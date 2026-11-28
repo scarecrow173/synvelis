@@ -78,7 +78,7 @@ pub enum CaptureMode {
     BestEffort,
 }
 
-/// Save-time quality policy.
+/// Quality policy for plugin-state save/restore admission.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StateQualityPolicy {
@@ -117,9 +117,9 @@ pub enum PluginStateFailureKind {
 }
 
 /// Live plugin binding identity recorded at bind time — enough to
-/// detect a plugin/version/capability change across reloads
-/// (`NeedsRebind` stays a routing-layer concern; this record makes
-/// the mismatch visible instead of silently substituting).
+/// detect a plugin/version/capability change across reloads. The
+/// routing layer owns rebind actions; restore admission uses this
+/// record to make a mismatch visible instead of silently substituting.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PluginStateBinding {
@@ -338,6 +338,29 @@ pub struct PluginStateReceipt {
     pub reconciled: bool,
 }
 
+/// Why a captured record cannot be applied to the currently bound
+/// plugin instance. Only the stable authored identity participates:
+/// `host_runtime_instance` and `graph_generation` are volatile runtime
+/// facts and never produce these reasons by themselves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PluginStateRebindReason {
+    /// The captured record carries no binding evidence.
+    MissingCapturedBinding,
+    /// The semantic processor no longer exists in the project.
+    ProcessorRemoved,
+    /// The project processor is currently unresolved.
+    ProjectBindingUnresolved,
+    /// The port has no live binding for the processor.
+    LiveBindingAbsent,
+    /// Captured and current plugin descriptor identities differ.
+    DescriptorMismatch,
+    /// Captured and current authored plugin versions differ.
+    VersionMismatch,
+    /// Captured and current capability revisions differ.
+    CapabilityRevisionMismatch,
+}
+
 /// Per-record restore outcome.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "outcome", rename_all = "snake_case", deny_unknown_fields)]
@@ -350,6 +373,14 @@ pub enum PluginStateRestoreOutcome {
     NotCaptured,
     /// The plugin refused the restore as unsupported.
     Unsupported,
+    /// Stable plugin identity admission rejected the record before
+    /// any blob bytes reached the plugin. This makes a blocked
+    /// substitution visible instead of folding it into a generic
+    /// unavailable/failed restore.
+    NeedsRebind {
+        /// Identity admission failure.
+        reason: PluginStateRebindReason,
+    },
     /// Typed failure — `Corrupt` on digest mismatch, `Missing` on
     /// absent blob, port-reported kinds otherwise.
     Failed {
@@ -378,6 +409,55 @@ pub struct PluginStateRestoreRecord {
     pub outcome: PluginStateRestoreOutcome,
 }
 
+/// One typed reason a `Strict` restore admission rejected the
+/// manifest before any plugin restore hook ran.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PluginStateRestoreAdmissionFailure {
+    /// A captured record is only `BestEffort`.
+    Degraded {
+        /// Processor whose record is degraded.
+        processor_id: ProcessorId,
+    },
+    /// A record is save-time `Unsupported`.
+    Unsupported {
+        /// Processor whose record is unsupported.
+        processor_id: ProcessorId,
+    },
+    /// A record is save-time `Failed` and carries no blob.
+    Failed {
+        /// Processor whose record failed.
+        processor_id: ProcessorId,
+    },
+    /// A live project processor has no manifest record.
+    MissingLiveCoverage {
+        /// Live processor missing from the manifest.
+        processor_id: ProcessorId,
+    },
+    /// The same processor appears more than once.
+    DuplicateProcessorRecord {
+        /// Processor with duplicate manifest records.
+        processor_id: ProcessorId,
+    },
+    /// Record count or distinct processor coverage does not match
+    /// the live project processor count. Count equality alone is not
+    /// coverage evidence because duplicate records can hide a gap.
+    CoverageCountMismatch {
+        /// Total manifest records.
+        records: u64,
+        /// Distinct processors named by the manifest.
+        distinct_processors: u64,
+        /// Processors in the live project.
+        live_processors: u64,
+    },
+    /// Stable identity admission rejected a captured record.
+    NeedsRebind {
+        /// Processor whose binding identity does not admit restore.
+        processor_id: ProcessorId,
+        /// Identity admission failure.
+        reason: PluginStateRebindReason,
+    },
+}
+
 /// Receipt for one plugin-state restore.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -404,6 +484,16 @@ pub enum PluginStateError {
         /// The summary that failed the gate.
         summary: PluginStateQualitySummary,
     },
+    /// `Strict` policy rejected restore admission — no plugin restore
+    /// hook was called, so admission rejection itself causes no partial
+    /// plugin mutation. Blob corruption or a port failure after a
+    /// manifest has been admitted remains a per-record outcome.
+    RestoreAdmissionRejected {
+        /// The manifest summary evaluated by the gate.
+        summary: PluginStateQualitySummary,
+        /// Typed admission failures detected across the whole manifest.
+        failures: Vec<PluginStateRestoreAdmissionFailure>,
+    },
     /// The store failed or could not prove a publish effect.
     Store(PluginStateStoreError),
     /// A publish effect was indeterminate and the readback needed
@@ -428,6 +518,11 @@ impl fmt::Display for PluginStateError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::QualityRejected { .. } => write!(f, "plugin state quality rejected"),
+            Self::RestoreAdmissionRejected { failures, .. } => write!(
+                f,
+                "plugin state restore admission rejected ({} failures)",
+                failures.len()
+            ),
             Self::Store(e) => write!(f, "plugin state store: {e}"),
             Self::ReadbackFailed {
                 publish_error,
@@ -1217,9 +1312,9 @@ impl<P: PluginStatePort, S: PluginStateStore> PluginStateSession<P, S> {
     }
 
     /// Restores every captured record of a manifest through the
-    /// port, verifying each blob against its recorded digest first.
-    /// Live processors absent from the manifest land in
-    /// `missing_states` — never silently skipped.
+    /// port under the `Standard` policy, verifying each blob against
+    /// its recorded digest first. Live processors absent from the
+    /// manifest land in `missing_states` — never silently skipped.
     ///
     /// # Errors
     /// [`PluginStateError::NotFound`] when no manifest exists;
@@ -1228,6 +1323,27 @@ impl<P: PluginStatePort, S: PluginStateStore> PluginStateSession<P, S> {
     pub fn restore(
         &mut self,
         request: &PluginStateRestoreRequest<'_>,
+    ) -> Result<PluginStateRestoreReceipt, PluginStateError> {
+        self.restore_with_policy(request, StateQualityPolicy::Standard)
+    }
+
+    /// Restores a manifest under `policy`. `Standard` keeps the
+    /// conditional per-record semantics of [`Self::restore`].
+    /// `Strict` first evaluates quality, live coverage, duplicate
+    /// records, count consistency and stable binding identity across
+    /// the whole manifest; any admission failure is a typed session
+    /// error before any `PluginStatePort::restore` call, so admission
+    /// rejection itself causes no partial plugin mutation. Blob
+    /// corruption or a port failure after admission remains per-record.
+    ///
+    /// # Errors
+    /// [`PluginStateError::RestoreAdmissionRejected`] under `Strict`
+    /// when manifest admission fails; otherwise the same errors as
+    /// [`Self::restore`].
+    pub fn restore_with_policy(
+        &mut self,
+        request: &PluginStateRestoreRequest<'_>,
+        policy: StateQualityPolicy,
     ) -> Result<PluginStateRestoreReceipt, PluginStateError> {
         let name = match &request.manifest {
             Some(name) => name.clone(),
@@ -1251,11 +1367,18 @@ impl<P: PluginStatePort, S: PluginStateStore> PluginStateSession<P, S> {
             )));
         }
 
+        if policy == StateQualityPolicy::Strict {
+            let (summary, failures) = self.strict_restore_admission(&manifest, request.project);
+            if !failures.is_empty() {
+                return Err(PluginStateError::RestoreAdmissionRejected { summary, failures });
+            }
+        }
+
         let mut records = Vec::with_capacity(manifest.entries.len());
         for entry in &manifest.entries {
             records.push(PluginStateRestoreRecord {
                 processor_id: entry.processor_id,
-                outcome: self.restore_record(entry),
+                outcome: self.restore_record(request.project, entry),
             });
         }
         let manifest_processors: std::collections::BTreeSet<ProcessorId> = manifest
@@ -1394,11 +1517,141 @@ impl<P: PluginStatePort, S: PluginStateStore> PluginStateSession<P, S> {
         Ok(head)
     }
 
+    /// Whole-manifest admission for `Strict` restore. The aggregate
+    /// exactness/coverage rule reuses
+    /// [`PluginStateQualitySummary::exact_eligible_for_processors`];
+    /// structural checks then cover what the aggregate cannot mean:
+    /// duplicate records, distinct-processor coverage and stable
+    /// identity admission. The port is only described here, never
+    /// restored, so admission cannot mutate plugin state.
+    fn strict_restore_admission(
+        &self,
+        manifest: &PluginStateManifest,
+        project: &Project,
+    ) -> (
+        PluginStateQualitySummary,
+        Vec<PluginStateRestoreAdmissionFailure>,
+    ) {
+        let summary = PluginStateQualitySummary::of(&manifest.entries);
+        let live_processors = project.routing.processors.len() as u64;
+        let exact_quality_coverage = summary.exact_eligible_for_processors(live_processors);
+        let mut failures = Vec::new();
+        let mut seen = std::collections::BTreeSet::new();
+
+        for entry in &manifest.entries {
+            if !seen.insert(entry.processor_id) {
+                failures.push(
+                    PluginStateRestoreAdmissionFailure::DuplicateProcessorRecord {
+                        processor_id: entry.processor_id,
+                    },
+                );
+            }
+            if !exact_quality_coverage {
+                match &entry.outcome {
+                    PluginStateOutcome::Captured { quality, .. } if !quality.exact_eligible() => {
+                        failures.push(PluginStateRestoreAdmissionFailure::Degraded {
+                            processor_id: entry.processor_id,
+                        });
+                    }
+                    PluginStateOutcome::Unsupported => {
+                        failures.push(PluginStateRestoreAdmissionFailure::Unsupported {
+                            processor_id: entry.processor_id,
+                        });
+                    }
+                    PluginStateOutcome::Failed { .. } => {
+                        failures.push(PluginStateRestoreAdmissionFailure::Failed {
+                            processor_id: entry.processor_id,
+                        });
+                    }
+                    PluginStateOutcome::Captured { .. } => {}
+                }
+            }
+            if matches!(entry.outcome, PluginStateOutcome::Captured { .. })
+                && let Err(reason) = self.restore_identity_admission(project, entry)
+            {
+                failures.push(PluginStateRestoreAdmissionFailure::NeedsRebind {
+                    processor_id: entry.processor_id,
+                    reason,
+                });
+            }
+        }
+
+        for processor_id in project
+            .routing
+            .processors
+            .keys()
+            .filter(|id| !seen.contains(*id))
+        {
+            failures.push(PluginStateRestoreAdmissionFailure::MissingLiveCoverage {
+                processor_id: *processor_id,
+            });
+        }
+
+        let records = manifest.entries.len() as u64;
+        let distinct_processors = seen.len() as u64;
+        if records != live_processors || distinct_processors != live_processors {
+            failures.push(PluginStateRestoreAdmissionFailure::CoverageCountMismatch {
+                records,
+                distinct_processors,
+                live_processors,
+            });
+        }
+
+        (summary, failures)
+    }
+
+    /// Stable authored identity admission for one captured record.
+    /// `descriptor`/`version`/`capability_revision` must match both
+    /// the current project binding and the live port binding. Runtime
+    /// volatility (`host_runtime_instance`, `graph_generation`) is
+    /// deliberately ignored: process restart and graph re-publication
+    /// are the normal reload path, not a plugin substitution.
+    fn restore_identity_admission(
+        &self,
+        project: &Project,
+        entry: &PluginStateRecord,
+    ) -> Result<(), PluginStateRebindReason> {
+        let captured = entry
+            .binding
+            .as_ref()
+            .ok_or(PluginStateRebindReason::MissingCapturedBinding)?;
+        let processor = project
+            .routing
+            .processors
+            .get(&entry.processor_id)
+            .ok_or(PluginStateRebindReason::ProcessorRemoved)?;
+        let crate::routing::ProcessorBinding::Resolved(project_ref) = &processor.binding else {
+            return Err(PluginStateRebindReason::ProjectBindingUnresolved);
+        };
+        let live = self
+            .port
+            .describe(entry.processor_id)
+            .ok_or(PluginStateRebindReason::LiveBindingAbsent)?;
+
+        if captured.descriptor != project_ref.descriptor || captured.descriptor != live.descriptor {
+            return Err(PluginStateRebindReason::DescriptorMismatch);
+        }
+        if captured.version != project_ref.version || captured.version != live.version {
+            return Err(PluginStateRebindReason::VersionMismatch);
+        }
+        if captured.capability_revision != project_ref.capability_revision
+            || captured.capability_revision != live.capability_revision
+        {
+            return Err(PluginStateRebindReason::CapabilityRevisionMismatch);
+        }
+        Ok(())
+    }
+
     /// One restore record: blob-less save outcomes restore as
-    /// `NotCaptured`/`Unsupported`; captured records verify the
-    /// blob digest (`Corrupt` on mismatch, `Missing` on absent
-    /// blob) before the port sees any bytes.
-    fn restore_record(&mut self, entry: &PluginStateRecord) -> PluginStateRestoreOutcome {
+    /// `NotCaptured`/`Unsupported`; captured records pass stable
+    /// identity admission and verify the blob digest (`Corrupt` on
+    /// mismatch, `Missing` on absent blob) before the port sees any
+    /// bytes.
+    fn restore_record(
+        &mut self,
+        project: &Project,
+        entry: &PluginStateRecord,
+    ) -> PluginStateRestoreOutcome {
         let PluginStateOutcome::Captured { blob_digest, .. } = &entry.outcome else {
             return match &entry.outcome {
                 PluginStateOutcome::Unsupported => PluginStateRestoreOutcome::Unsupported,
@@ -1406,6 +1659,9 @@ impl<P: PluginStatePort, S: PluginStateStore> PluginStateSession<P, S> {
                 PluginStateOutcome::Captured { .. } => unreachable!(),
             };
         };
+        if let Err(reason) = self.restore_identity_admission(project, entry) {
+            return PluginStateRestoreOutcome::NeedsRebind { reason };
+        }
         let blob = match self.store.read_blob(blob_digest) {
             Ok(blob) => blob,
             Err(PluginStateStoreError::NotFound) => {
