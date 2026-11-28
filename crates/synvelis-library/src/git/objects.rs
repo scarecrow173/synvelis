@@ -753,6 +753,13 @@ mod tests {
             ),
             ProviderErrorKind::NotFound
         );
+        assert_ne!(
+            classify_kind(
+                "fatal: 'C:/temp/synvelis-lib-gitfix-429-0/remote.git' does not appear to be a git repository",
+                Some(128)
+            ),
+            ProviderErrorKind::RateLimited
+        );
     }
 
     #[test]
