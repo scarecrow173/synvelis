@@ -511,9 +511,9 @@ impl SessionRoutingEngine {
                     let Some(dispatch) = dispatch.as_mut() else {
                         return;
                     };
-                    let Some(nodes) = dispatch.observe_block(
+                    let Some(nodes) = dispatch.observe_block_frames(
                         window.generation,
-                        window.call_start,
+                        window.call_start_frame,
                         window.call_frames,
                     ) else {
                         return;
@@ -842,13 +842,9 @@ impl SessionRoutingEngine {
             .last_observed_window
             .ok_or(TransportApplicationError::NoObservedWindow)?;
         let window_frames = u32::try_from(inner.config.engine.block_frames).unwrap_or(u32::MAX);
-        let call_start = EngineFrame::new(
-            observed.call_start.epoch(),
-            observed
-                .call_start
-                .frame()
-                .saturating_add(u64::from(observed.call_frames)),
-        );
+        let next_head = observed
+            .call_start_frame
+            .saturating_add(u64::from(observed.call_frames));
         let conversion = Self::convert_transport_application_inputs(
             project,
             frame_base,
@@ -856,8 +852,16 @@ impl SessionRoutingEngine {
             automation_position,
         )?;
 
+        // `TransportApplicationReport` retains the legacy EngineFrame
+        // evidence shape. Its epoch is not engine-minted: use the
+        // surface mirror's current scheduler epoch for this node
+        // (epoch 0 only when the surface has no clock evidence for it).
+        let report_epoch = dispatch
+            .clock_epoch(processor)
+            .unwrap_or_else(|| ruviform_media_core::ClockEpochId::new(0));
+        let call_start = EngineFrame::new(report_epoch, next_head);
         let loop_wraps = dispatch
-            .boundary_loop_wraps(processor, project, call_start, window_frames)
+            .boundary_loop_wraps_frames(processor, project, next_head, window_frames)
             .map_err(TransportApplicationError::LoopWraps)?;
         let active = observed_active_generation(&inner.bridge.engine().rt_status());
         let staged_commands: Vec<(TransportCommand, u64)> = conversion

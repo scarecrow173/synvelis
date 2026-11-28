@@ -58,9 +58,9 @@ window を engine が供給し、attach 済み control surface の
 
 ## 背景
 
-- `observe_block(generation, call_start, call_frames)` は node の
-  **cursor domain** の call window を要求する。plugin node の
-  cursor は attach 時に `EngineFrame(epoch=0, frame=0)` で始まり、
+- `observe_block_frames(generation, call_start_frame, call_frames)` は
+  node の **cursor frame series** の physical call window を要求する。
+  plugin node の cursor は attach 時に frame 0 で始まり、
   その plan が active な間の `rt.process` 回数分だけ進む
   （generation 切替で 0 に戻る）。engine の `cursor()` は seek で
   再 anchor される engine domain であり、publish 前に処理済みの
@@ -80,10 +80,10 @@ window を engine が供給し、attach 済み control surface の
 ## 目的
 
 1. `RoutingEngine` が処理した各 block について、node cursor domain
-   の call window（`call_start`/`call_frames`）と実際に走った
+   の call window（`call_start_frame`/`call_frames`）と実際に走った
    generation を非 RT 側へ報告する observer 経路を追加する。
 2. `SessionRoutingEngine::run` がその報告を受けて attach 済み
-   `RoutingControlDispatch::observe_block` を block ごとに駆動し、
+   `RoutingControlDispatch::observe_block_frames` を block ごとに駆動し、
    merged `DispatchCycle` を buffer する。
 3. app 層が buffer を drain して `feed_control_cycle` へ流し、
    `Reported` stage の観測だけが workspace の plugin-report
@@ -100,8 +100,11 @@ window を engine が供給し、attach 済み control surface の
   配線、観測 cycle buffer と drain accessor、`ui_pump` 周期の
   feed 駆動、`syn.control.status` の `observe` 節、
   `syn.control.observe`/DTO の deferred 記述更新、fixture テスト。
+- TIM-03 clock-restart amendment: `crates/synvelis-player/src/routing_control.rs`
+  の explicit `DeviceRestart` fan-out、restart-aware epoch projection、
+  mixed-epoch fail-closed/recovery。
 - doc-chain: `docs/{specs,designs,plans,tasks,test-specs,impl/ir,impl/exp}/pc-c4-observe-engine-wiring*`。
-- `evidence/sv101/`。
+- `evidence/sv101/`（元 slice）と `evidence/sv127/`（TIM-03 clock-restart amendment）。
 
 ## 非目標（本 slice の範囲外）
 
@@ -114,21 +117,24 @@ window を engine が供給し、attach 済み control surface の
   の責務。
 - `syn.control.observe` op の除去・wire schema 変更 — 明示的
   headless/driver drive として残す（deferred 記述のみ実態に更新）。
-- `crates/synvelis-player` の `routing_engine.rs` 以外、
+- 上記 scope に列挙しなかった `crates/synvelis-player` internals、
   `Cargo.lock`、他 crate。
 
 ## 要件
 
 ### A. engine 側 call-window 供給（`routing_engine.rs`）
 
-- 処理済み block ごとに `(generation, call_start, call_frames)` を
-  observer へ報告する。`generation` はその block を実際に走らせた
+- 処理済み block ごとに `(generation, call_start_frame, call_frames)`
+  を observer へ報告する。`generation` はその block を実際に走らせた
   RT `active_generation`（`0` = plan 未活性）。
-- `call_start` は **node cursor domain** の frame — plugin node が
-  自身の plan 活性化から数える callback head であり、engine
-  `cursor()` とは別 domain。generation 切替 block は head `0`
-  から数え直す。epoch は attach が mint する `ClockEpochId(0)`
-  （routing path は `SetClock`/`DeviceRestart` を送らない）。
+- `call_start_frame` は **node cursor frame series** の frame —
+  plugin node が自身の plan 活性化から数える callback head であり、
+  engine `cursor()` とは別 domain。generation 切替 block は head `0`
+  から数え直す。`ObservedBlock` は epoch を持たない。plugin scheduler
+  epoch は node ごとの状態であり、`RoutingControlDispatch` が
+  restart-aware mirror/receipt から導出する。新規 node instance は
+  epoch 0 で attach され、同一 generation 内の explicit clock
+  restart は `DeviceRestart` で epoch を進める。
 - `run` の既存 signature と `PumpPolicy` 意味を変えない — observer
   は `run_observed`（および `seek` の quiesce pass を含む
   `seek_observed`）という opt-in variant で供給し、既存 caller は
@@ -136,13 +142,20 @@ window を engine が供給し、attach 済み control surface の
 - node-head 追跡は**全ての** `rt.process` 成功を対象に行う
   （`run` の各 block と `seek` の quiesce pass）— 観測しない
   block でも head は進むため、後続の観測 window がずれない。
+- explicit clock restart の epoch ownership は control surface に置く。
+  `restart_clock` は surface 内の全 plugin node へ `DeviceRestart` を
+  uniform に stage し、successful push で mirror/WrapSim を更新して
+  pre-restart staged/scheduled transport を破棄する。bounded queue の
+  partial application で node epoch が diverge した場合、surface は
+  delivery/observation/staging を fail-closed にし、lagging node だけを
+  restart する recovery が uniform に成功するまで継続しない。
 
 ### B. app 側 observe 駆動と feed（`synvelis-app`）
 
 - `SessionRoutingEngine::run` が block ごとの window で
-  `dispatch.observe_block` を呼び、返った per-node
+  `dispatch.observe_block_frames` を呼び、返った per-node
   `DispatchCycle` を block ごとに merge して buffer する。
-  `observe_block` 自身の generation gate（surface generation ≠
+  `observe_block_frames` 自身の generation gate（surface generation ≠
   ran generation → `None`）にそのまま乗り、published 未活性・
   stale surface・pre-activation の window は観測されない
   （fail-closed）。
@@ -173,8 +186,13 @@ window を engine が供給し、attach 済み control surface の
   に届く。
 - [ ] `syn.control.status` が `last_observed_span`/`plan_generation`
   を surface generation と整合して露出する。
+- [ ] explicit clock restart 後の span evidence が surface mirror/receipt
+  の post-restart `ClockEpochId` を報告し、pending apply は stale として
+  reject される。bounded queue partial application は typed/fail-closed
+  であり、uniform recovery まで mixed-epoch observation/delivery を
+  継続しない。
 - [ ] 変更 crate の canonical 検証（`mise run` 経由
-  fmt-check/check/lint/test、player は routing_engine.rs 変更のため
-  check/lint/test）が exit 0。
+  fmt-check/check/lint/test。player/app は変更範囲の
+  package lane）が exit 0。
 - [ ] 外部 gate（実 plugin/OS/GUI/AudioLens/consumer 照合）は
   NotRun として PR に記載し `Refs #101`。
