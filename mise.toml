@@ -59,7 +59,8 @@ run = "cargo test --locked -p"
 
 [tasks.test-rt]
 description = "Run the rt_ contract tests (RT no-alloc/no-block) against the locked dependency graph"
-run = "cargo test --workspace --locked rt_"
+run = 'cargo test --workspace --locked{% if env.MISE_ENV is defined and env.MISE_ENV == "ci" %} --profile ci{% endif %} rt_'
+env = { CARGO_INCREMENTAL = '{% if env.MISE_ENV is defined and env.MISE_ENV == "ci" %}0{% else %}{{ env.CARGO_INCREMENTAL | default(value="1") }}{% endif %}' }
 
 # TIM-03 (#127): Synvelis-owned test-only L1 runner を先に build し、
 # その artifact path を production composition seam 経由の L1 oracle が
