@@ -1,0 +1,1 @@
+{"artifact":"evidence/sv659/slice6-krj02-finalhead-checkpoint.txt","started_at":"2026-11-28T20:11:41Z","command":"KANI_PACKAGE=synvelis-recording KANI_HARNESS=encode_replay_roundtrip_checkpoint_bounded KANI_JOBS=1 mise run test-formal-kani","exit_code":0,"ended_at":"2026-11-28T20:15:07Z","shell_elapsed_seconds":206.331}

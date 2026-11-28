@@ -208,3 +208,24 @@ slice 5 は K-RJ-01 `replay_journal_contract_bounded` だけを対象に、現�
 ## slice 5 結果の正本
 
 selective proof invocation は `evidence/sv659/formal-proof-runs.jsonl`、baseline raw output は `evidence/sv659/slice5-krj01-baseline-replay-journal-contract-bounded.txt` / `slice5-krj01-baseline420-replay-journal-contract-bounded.txt`、最終 raw output は `evidence/sv659/slice5-krj01-replay-journal-contract-bounded-final.txt`、対照実験と canonical lane は同じディレクトリの `slice5-*.txt` を正本とする。人間向けの完全な記録は `evidence/sv659/verification.md` に記録する。
+
+## slice 6 K-RJ-02 round-trip boundary の検証 matrix
+
+slice 6 は K-RJ-02 recording encode/replay round-trip だけを対象にした。K-RJ-01、K-GJ-01、Authorization、Recovery ordering、full lane は対象外である。
+
+| ID | 対象 | 方法 | Expected | 結果 |
+| --- | --- | --- | --- | --- |
+| SV659-S6-B1 | 現行 K-RJ-02 baseline | `KANI_PACKAGE=synvelis-recording KANI_HARNESS=encode_replay_roundtrip_bounded KANI_JOBS=1 mise run test-formal-kani` | 終了形を分類する | NotRun/cause class `infrastructure`。runner 575.481s・shell 577.190s。`CBMC failed with status 15`。反例なし |
+| SV659-S6-D1 | boundary 再設計 | fixed-size frame の固定位置 write と kind 別 harness 分割 | wire format・全固定 field symbolic・seq0・oracle を維持 | Pass。製品 `encode_record`/`replay_journal` 直接呼出し、`cfg(kani)` 製品差し替えなし。2 shard は元の kind 選択を覆う |
+| SV659-S6-K1 | Checkpoint shard | `KANI_PACKAGE=synvelis-recording KANI_HARNESS=encode_replay_roundtrip_checkpoint_bounded KANI_JOBS=1 mise run test-formal-kani` | SUCCESSFUL・runner pass・exit 0・matched=1・VT ≤300s | Pass。0/1521 failed（35 unreachable）、VT 154.95334s、runner 201.913s、shell 206.331s |
+| SV659-S6-K2 | Finalize shard | `KANI_PACKAGE=synvelis-recording KANI_HARNESS=encode_replay_roundtrip_finalize_bounded KANI_JOBS=1 mise run test-formal-kani` | 同上 | Pass。0/1521 failed（34 unreachable）、VT 211.01071s、runner 258.253s、shell 263.744s |
+| SV659-S6-N1 | 非回帰レーン | `mise run test-formal`、`check`、`lint`、`test`（いずれも synvelis-recording 対象） | exit 0 | すべて Pass |
+| SV659-S6-N2 | fmt lane | `mise run fmt-check` | exit 0 | Fail（環境/工具制約）。`os error 206`。補助 `mise exec -- cargo fmt -p synvelis-recording -- --check` は exit 0 |
+
+## slice 6 oracle detail
+
+2 shard は Checkpoint/Finalize の bool 選択を分割したもので、一方の kind を落としていない。全固定 payload field は symbolic、seq0、CleanEnd、1 record、seq 0、exact payload equality を維持する。Pass は固定長 kind・seq0・単一 record の内側だけであり、Chunk、`Vec<JournalSpan>`、可変長、複数 record、cap、任意 corrupted stream、FS recovery へ転用しない。peak memory は unmeasured。
+
+## slice 6 結果の正本
+
+`evidence/sv659/formal-proof-runs.jsonl`、`slice6-krj02-baseline-encode-replay-roundtrip-bounded.txt`、`slice6-krj02-finalhead-checkpoint.txt`、`slice6-krj02-finalhead-finalize.txt`、`slice6-final-*.txt`、および `evidence/sv659/verification.md` を正本とする。
