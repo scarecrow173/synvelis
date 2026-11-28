@@ -86,7 +86,7 @@ bounded-proof 適用を保留する（tool-fit 候補評価を参照）。先行
 | u128 tagged-id serde | `crates/synvelis-gateway/src/id.rs` | `"<kind>-<32 lowercase hex>"` 文字列として直列化・無損失往復・誤 tag・malformed hex（非 hex 文字・長さ 32 以外）を拒否 — u128 を JSON number として運ばない wire 契約 |
 | `WireRequest::parse` | `crates/synvelis-gateway/src/wire.rs` | 任意 `serde_json::Value` で panic しない・`Err` は閉じた 3 分類（`MalformedRequest`/`SelfDeclaredAuthority`/`ImplicitTargetRejected`）のみ・`FORBIDDEN_AUTHORITY_FIELDS` の全 key は top-level で `SelfDeclaredAuthority`（注入 field 名を echo、implicit より先に評価）・`FORBIDDEN_IMPLICIT_TARGET_FIELDS` は `ImplicitTargetRejected`・同 key を `args` 等の非走査位置に nest しても拒否にならない（top-level 限定）・受理入力は allow-list 構造契約を満たす（test 内の独立 model checker で検証）・`capability`/`schema`/`target`(既知 shape)/`consistency`(既知 kind) 内部の未知 key は `MalformedRequest`（internally tagged enum で `deny_unknown_fields` が無効な分を explicit scan で補う） |
 | `GrantPolicy`（`decide`/`evaluate_commit`/`evaluate_effects`） | `crates/synvelis-gateway/src/policy.rs` | 決定は閉じた `AuthorizationDecision` 集合・deny reason は契約文字列集合（test 内 `DENY_REASONS` 13 個に pin）・未 bind agent は全 8 stage で一律 `"no applicable authorization"`（存在秘匿）・trusted human は descriptor 一致で全 stage `PermitForStage`（descriptor mismatch は human 短絡より先に deny）・`DelegatedApply`+`Commit` は apply budget を単調消費（Permit 1 回 = 1 unit・枯渇後は `"apply budget exhausted"`・`try_consume_apply` と整合）・preflight と全 `Deny` は `consumed_applies` を動かさない・`evaluate_commit` ≡ `decide(Commit)`（同一評価・同一 spend）・scope coverage は再評価・resource 重複 dedup で不変・未解決/未カバー resource は `target outside grant scope`・create 欠陥は `creation outside grant constraints`・`effects.unsupported` 非空は `unverifiable effects`・disclosure/transfer が `data_access` 外なら `data access outside grant` |
-| `crc32` / `Crc32` | `crates/synvelis-recording/src/crc32.rs` | 一括 `crc32` と逐次 `Crc32::{new,update,finish}` が任意分割点で一致（table-driven 同一実装の 2 経路） |
+| `crc32` / `Crc32` | `crates/synvelis-recording/src/crc32.rs` | 一括 `crc32` と逐次 `Crc32::{new,update,finish}` が任意分割点で一致（同一の hybrid CRC 状態遷移を共有） |
 | `digest_fold` / `IntegrityDigest` | 同上 | `acc*K^v` fold が決定的（raw `digest_fold` 連鎖 = `IntegrityDigest::fold` 連鎖）・`to_hex` は固定 16 文字 lowercase hex |
 | session SM | `crates/synvelis-recording/src/session.rs` | `legal_transition` と `require_transition` が 4×4 pair 全域で一致・legal は `Created→Open`/`Open→Closed`/`Closed→Finalized` の 3 forward edge のみ・`accepts_registration` iff `Open`・`accepts_take_verification` iff `Open\|Closed` |
 | corruption 耐性 | 両 journal | frame の全 byte は直接 field 検査または末尾 CRC で覆われるため、record k 内部の 1 byte 変異は絶対に k 以降を intact 化できない（replay は k の直前で必ず停止） |
@@ -160,7 +160,7 @@ compile-time に保証される（新 variant 追加はコンパイルエラー�
 | `gateway::replay_contract_bounded` | stream = 長さ ≤44 byte の任意 byte 列。`#[kani::unwind(64)]` | 44 byte 超 stream・`MAX_PAYLOAD` cap 経路（bound 内では構造的に到達不可） | proptest `replay_arbitrary_bytes_contract`（≤512B）+ cap 実測 test |
 | `gateway::encode_replay_roundtrip_bounded` | payload = 固定 12 byte 任意列・seq0。`#[kani::unwind(48)]` | symbolic 長 payload（`Vec` 確保・memcpy の symbolic bound unwind を避けるため固定長） | proptest `encode_seq0_replays_clean`/`encode_stream_roundtrip` |
 | `gateway::nonzero_seq_is_gap_bounded` | payload = 固定 8 byte 任意列・seq = 0 以外任意 u64。`#[kani::unwind(48)]` | —（全 seq≠0 を symbolic に尽くす） | proptest `encode_nonzero_seq_is_gap` |
-| `recording::replay_journal_contract_bounded` | stream = 長さ ≤44 byte の任意 byte 列。`#[kani::unwind(64)]` | 44 byte 超 stream・cap 経路 | proptest `replay_journal_arbitrary_bytes_contract` + cap 実測 test |
+| `recording::replay_journal_contract_bounded` | stream = 長さ ≤44 byte の任意 byte 列。`#[kani::unwind(40)]` | 44 byte 超 stream・cap 経路・valid record decode 成功経路（最小 valid frame は 45 byte） | proptest `replay_journal_arbitrary_bytes_contract` + cap 実測 test |
 | `recording::encode_replay_roundtrip_bounded` | `Checkpoint`/`Finalize`（ともに固定長 payload）の全 field symbolic・seq0。`#[kani::unwind(64)]` | `Chunk` kind（`Vec<JournalSpan>` は symbolic span count に対し `Vec::with_capacity` で symbolic 確保 — CBMC コストのため除外）・symbolic payload 長 | proptest `encode_record_seq0_replays`（全 3 kind）+ Chunk cap 境界 test |
 | `recording::crc32_split_equivalence_bounded` | input = 固定 16 byte 任意列・split ≤16 symbolic。`#[kani::unwind(24)]` | 16 byte 超入力・3 以上の分割 | proptest `crc32_incremental_matches_oneshot`（≤256B・≤4 分割） |
 | `recording::session_transitions_exhaustive` | 4×4 = 全 16 pair concrete 展開 + 各 state の acceptance gate。`#[kani::unwind(8)]` | —（状態空間を全域網羅 — bound ではなく全数証明） | proptest `session_transition_agrees_with_require`/`session_acceptance_gates_are_total` |
@@ -171,16 +171,17 @@ compile-time に保証される（新 variant 追加はコンパイルエラー�
   （それ以外の入力制限 assume は置かない — 契約を弱めるため）。
   `nonzero_seq_is_gap_bounded` の `assume(seq != 0)` は証明対象の
   前件（non-zero seq の場合の契約）であって入力絞り込みではない。
-- `STREAM_LEN = 44`（gateway/recording 共通）は「最小 record 2 件
-  （header 16 + crc 4）+ slack」を根拠に選定。recording 側では追加の
-  効果がある: Chunk payload の `span_count` field は payload offset
-  26 にあり、`payload < 28` byte なら decode cursor が先に尽きて
-  `Vec::with_capacity(span_count)`（symbolic count への symbolic
-  確保）へ到達しない。44 < 48 byte によりこの CBMC 高コスト経路を
-  構造的に排除しつつ、全 `StopReason` 経路は到達可能のまま。
+- `STREAM_LEN = 44`（gateway/recording 共通）では全 `StopReason` 経路が
+  到達可能である。ただし recording の最小 valid frame は Finalize の
+  16+25+4=45 byte なので、44 byte 以下では valid record decode 成功、
+  verified record の非空列、Chunk allocation 経路を覆わない。44 byte
+  proof の分類保証は malformed/truncated stream と空入力の境界であり、
+  round-trip や cap の証明へ転用しない。`#[kani::unwind(40)]` は、
+  44 byte 入力で CRC 対象が最大 14+24=38 byte であるという wire 上の
+  上界に余裕を加えた coverage-preserving な境界である。
 - `#[kani::unwind(N)]` は replay/crc loop（gateway crc は bitwise
-  実装で byte あたり内側 8 loop、recording は table-driven で byte
-  あたり 1 loop）の unwind 上限。bound 超過は unwinding
+  実装で byte あたり内側 8 loop、recording は大入力では table-driven、64 byte 以下では
+  4-bit table の small-input path で byte あたり 2 step）の unwind 上限。bound 超過は unwinding
   assertion として検出される — silent な未完検証ではない。
 - serde_json は Kani 対象外: `JournalPayload` の serde 往復・
   `deny_unknown_fields`・tagged-id 契約は proptest 専任（serde の
@@ -357,6 +358,17 @@ Specification の再構成と証跡/手順分離は引き続き `scarecrow173/sy
 - boundary は 2 層である。test-only 側では proptest strategy・Property Test・concrete boundary test を `cfg(not(kani))` で Kani codegen 対象から外すが、通常の `mise run test-formal` では同じ 15 件を維持する。製品側では `require_transition` が返す illegal-transition error text を有限 static lookup から構成する。文字列契約、状態数、3 forward edge、acceptance gate、harness 名、`kani::unwind(8)` は変えない。
 - 切り分けの結果、proptest-only test code は solver 支配因ではなかった。cfg-only でも proof は完了しなかった。支配要因は `format!` 経由の illegal-transition error construction で、GOTO symbol map では `format` 39 entry・`fmt` 738 entry・`alloc` 1109 entry だったものが、再設計後は `format` 0・`fmt` 42・`alloc` 618 へ減り、proof は 5.1956944s で完走した。peak memory は計測基盤がないため unmeasured とする。
 - Pass の保証は `SessionState` 4×4 pair と acceptance gate の有限全域に限る。recording workflow、crash recovery、永続化 ordering、製品全体へ転用しない。
+
+
+## synvelis#659 slice 5 の同期点（2026-11-28）
+
+本節は K-RJ-01 `replay_journal_contract_bounded` の baseline、boundary 再設計、再実行方法だけを同期する。Verification Specification 全体の再構成は引き続き `scarecrow173/synvelis#662` に委譲する。
+
+- selective rerun は `KANI_PACKAGE=synvelis-recording KANI_HARNESS=replay_journal_contract_bounded KANI_JOBS=1 mise run test-formal-kani` である。runner が timeout を持たないため、slice 5 では shell 側 wrapper で compile/loading を含む外部 budget を監視した。wrapper exit 124、cargo-kani exit 143、runner verdict `fail` を proof failure や Pass と混同しない。
+- baseline は現行 harnessに対して 2 回記録した。360s wrapper は runner elapsed 356.808s・shell 361s、420s wrapper は runner elapsed 418.234s・shell 420s で、いずれも `VERIFICATION:- SUCCESSFUL` がなく、cause class `solver` の NotRun である。反例、unwinding assertion failure、product oracle failure は観測していない。
+- 再設計では入力領域 ≤44 byte、任意 byte、harness の prefix/seq/CleanEnd/prefix 再 replay oracle、製品 `replay_journal` 呼出しを維持した。製品内部では固定 endian field の direct read、最小 valid frame 45 byte に基づく start-attempt cap と short-input frontier、small input の 4-bit table CRC を導入し、harness は `unwind(40)` とした。`unwind(40)` は ≤44 byte stream で CRC 対象が最大 38 byte という上界に余裕を持たせた coverage-preserving な境界である。
+- 最終 selective proof は sync base `240aaf0f262b13c27d62030f82a3843412f0cc37` に対し、worktree diff hash `80c014a6f475369c9f463172df1e8727f4b39cdb3f8c556bfea99c1efbdbbb2d`（commit `3a7c7c973704b7d3c1cabc3041d5686735cebb81` と一致） で実行したが、runner elapsed 354.804s・shell 364s・wrapper exit 124 で外部停止し、`VERIFICATION:- SUCCESSFUL` はなかった。したがって現行 verdict は Pass ではなく NotRun/cause class `solver` であり、Required proof 完了とは記録しない。peak memory は計測基盤がないため unmeasured とする。
+- 仮に将来この proof が Pass しても、保証は ≤44 byte stream の分類契約の内側だけである。最小 valid frame は 45 byte なので valid record decode 成功や非空 verified records を含まず、任意長、cap、Chunk allocation、FS recovery、round-trip proof へ転用しない。
 
 ## Tool-fit 候補評価（再設計は synvelis#659）
 

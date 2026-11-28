@@ -1,0 +1,13 @@
+synvelis_recording::crc32::update_small /* matches 1
+ lines 292 assign 33 call 3 goto 6 assert 30 decl 29
+synvelis_recording::crc32::update_state /* matches 1
+ lines 234 assign 25 call 4 goto 8 assert 19 decl 23
+synvelis_recording::journal::replay_short_journal /* matches 1
+ lines 194 assign 24 call 3 goto 10 assert 2 decl 23
+synvelis_recording::journal::replay_general_journal /* matches 1
+ lines 591 assign 63 call 11 goto 24 assert 9 decl 57
+synvelis_recording::journal::decode_payload /* matches 1
+ lines 1072 assign 118 call 34 goto 33 assert 40 decl 128
+proofs::replay_journal_contract_bounded /* matches 1
+ lines 399 assign 42 call 14 goto 6 assert 16 decl 50
+total blocks 383 file lines 21690

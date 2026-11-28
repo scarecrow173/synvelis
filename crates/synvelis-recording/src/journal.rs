@@ -15,7 +15,7 @@
 //! seq 欠番/逆転のいずれかで停止し、それまでを検証可能 prefix として
 //! 返す。破損以降の byte は削除・切詰めしない（保護・報告のみ）。
 
-use crate::crc32::crc32;
+use crate::crc32::{crc32, crc32_small};
 
 /// record magic（"JR"）。
 pub const MAGIC: u16 = 0x4A52;
@@ -30,6 +30,9 @@ pub const MAX_PAYLOAD: u32 = 1 << 20;
 const KIND_CHUNK: u8 = 1;
 const KIND_CHECKPOINT: u8 = 2;
 const KIND_FINALIZE: u8 = 3;
+const CHECKPOINT_PAYLOAD_LEN: usize = 36;
+const FINALIZE_PAYLOAD_LEN: usize = 25;
+const MIN_VALID_FRAME_WIRE_LEN: usize = HEADER_LEN + FINALIZE_PAYLOAD_LEN + 4;
 
 /// replay の停止理由。
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -186,40 +189,31 @@ fn put_i64(buf: &mut Vec<u8>, v: i64) {
     buf.extend_from_slice(&v.to_le_bytes());
 }
 
-// ---- decode cursor ----
+// ---- decode helpers ----
 
-struct Cursor<'a> {
-    buf: &'a [u8],
-    pos: usize,
+fn read_u16_at(buf: &[u8], pos: usize) -> u16 {
+    u16::from_le_bytes([buf[pos], buf[pos + 1]])
 }
 
-impl<'a> Cursor<'a> {
-    fn new(buf: &'a [u8]) -> Self {
-        Self { buf, pos: 0 }
-    }
-    fn take(&mut self, n: usize) -> Option<&'a [u8]> {
-        let end = self.pos.checked_add(n)?;
-        let s = self.buf.get(self.pos..end)?;
-        self.pos = end;
-        Some(s)
-    }
-    fn u8(&mut self) -> Option<u8> {
-        self.take(1).map(|s| s[0])
-    }
-    fn u16(&mut self) -> Option<u16> {
-        self.take(2).map(|s| u16::from_le_bytes([s[0], s[1]]))
-    }
-    fn u32(&mut self) -> Option<u32> {
-        self.take(4)
-            .map(|s| u32::from_le_bytes([s[0], s[1], s[2], s[3]]))
-    }
-    fn u64(&mut self) -> Option<u64> {
-        self.take(8)
-            .map(|s| u64::from_le_bytes([s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7]]))
-    }
-    fn i64(&mut self) -> Option<i64> {
-        self.u64().map(u64::cast_signed)
-    }
+fn read_u32_at(buf: &[u8], pos: usize) -> u32 {
+    u32::from_le_bytes([buf[pos], buf[pos + 1], buf[pos + 2], buf[pos + 3]])
+}
+
+fn read_u64_at(buf: &[u8], pos: usize) -> u64 {
+    u64::from_le_bytes([
+        buf[pos],
+        buf[pos + 1],
+        buf[pos + 2],
+        buf[pos + 3],
+        buf[pos + 4],
+        buf[pos + 5],
+        buf[pos + 6],
+        buf[pos + 7],
+    ])
+}
+
+fn read_i64_at(buf: &[u8], pos: usize) -> i64 {
+    read_u64_at(buf, pos).cast_signed()
 }
 
 fn encode_payload(payload: &RecordPayload) -> Vec<u8> {
@@ -264,34 +258,38 @@ fn encode_payload(payload: &RecordPayload) -> Vec<u8> {
 }
 
 fn decode_payload(kind: u8, buf: &[u8]) -> Option<RecordPayload> {
-    let mut c = Cursor::new(buf);
     match kind {
         KIND_CHUNK => {
-            let chunk_id = c.u32()?;
-            let first_input_frame = c.u64()?;
-            let session_start = c.i64()?;
-            let block_frames = c.u32()?;
-            let stored_frames = c.u32()?;
-            let span_count = usize::from(c.u16()?);
-            let media_offset = c.u64()?;
-            let media_len = c.u64()?;
-            let pcm_crc32 = c.u32()?;
-            let digest_fold = c.u64()?;
-            let mut spans = Vec::with_capacity(span_count);
-            for _ in 0..span_count {
-                spans.push(JournalSpan {
-                    pass_index: c.u32()?,
-                    session_start: c.i64()?,
-                    frame_count: c.u32()?,
-                    source_start: c.i64()?,
-                    project_in: c.i64()?,
-                    project_out: c.i64()?,
-                    media_offset: c.u64()?,
-                });
-            }
-            // payload 全体を消費しなければ破損。
-            if c.pos != buf.len() {
+            const FIXED_LEN: usize = 58;
+            const SPAN_LEN: usize = 48;
+            if buf.len() < FIXED_LEN || !(buf.len() - FIXED_LEN).is_multiple_of(SPAN_LEN) {
                 return None;
+            }
+            let span_count = (buf.len() - FIXED_LEN) / SPAN_LEN;
+            if usize::from(read_u16_at(buf, 28)) != span_count {
+                return None;
+            }
+            let chunk_id = read_u32_at(buf, 0);
+            let first_input_frame = read_u64_at(buf, 4);
+            let session_start = read_i64_at(buf, 12);
+            let block_frames = read_u32_at(buf, 20);
+            let stored_frames = read_u32_at(buf, 24);
+            let media_offset = read_u64_at(buf, 30);
+            let media_len = read_u64_at(buf, 38);
+            let pcm_crc32 = read_u32_at(buf, 46);
+            let digest_fold = read_u64_at(buf, 50);
+            let mut spans = Vec::with_capacity(span_count);
+            for i in 0..span_count {
+                let base = FIXED_LEN + i * SPAN_LEN;
+                spans.push(JournalSpan {
+                    pass_index: read_u32_at(buf, base),
+                    session_start: read_i64_at(buf, base + 4),
+                    frame_count: read_u32_at(buf, base + 12),
+                    source_start: read_i64_at(buf, base + 16),
+                    project_in: read_i64_at(buf, base + 24),
+                    project_out: read_i64_at(buf, base + 32),
+                    media_offset: read_u64_at(buf, base + 40),
+                });
             }
             Some(RecordPayload::Chunk(ChunkRecord {
                 chunk_id,
@@ -307,23 +305,27 @@ fn decode_payload(kind: u8, buf: &[u8]) -> Option<RecordPayload> {
             }))
         }
         KIND_CHECKPOINT => {
-            let payload = RecordPayload::Checkpoint(CheckpointRecord {
-                checkpoint_index: c.u64()?,
-                media_len: c.u64()?,
-                source_frames: c.u64()?,
-                digest_fold: c.u64()?,
-                chunk_records: c.u32()?,
-            });
-            (c.pos == buf.len()).then_some(payload)
+            if buf.len() != CHECKPOINT_PAYLOAD_LEN {
+                return None;
+            }
+            Some(RecordPayload::Checkpoint(CheckpointRecord {
+                checkpoint_index: read_u64_at(buf, 0),
+                media_len: read_u64_at(buf, 8),
+                source_frames: read_u64_at(buf, 16),
+                digest_fold: read_u64_at(buf, 24),
+                chunk_records: read_u32_at(buf, 32),
+            }))
         }
         KIND_FINALIZE => {
-            let payload = RecordPayload::Finalize(FinalizeRecord {
-                media_len: c.u64()?,
-                source_frames: c.u64()?,
-                digest_fold: c.u64()?,
-                outcome: FinalizeOutcome::from_u8(c.u8()?)?,
-            });
-            (c.pos == buf.len()).then_some(payload)
+            if buf.len() != FINALIZE_PAYLOAD_LEN {
+                return None;
+            }
+            Some(RecordPayload::Finalize(FinalizeRecord {
+                media_len: read_u64_at(buf, 0),
+                source_frames: read_u64_at(buf, 8),
+                digest_fold: read_u64_at(buf, 16),
+                outcome: FinalizeOutcome::from_u8(buf[24])?,
+            }))
         }
         _ => None,
     }
@@ -375,79 +377,128 @@ pub struct ReplayOutcome {
     pub last_seq: Option<u64>,
 }
 
-/// `bytes` を先頭から replay し、最初の破損点で停止する。
-/// `expected_first_seq` は通常 0（reopen 後の途中再開は将来拡張）。
-#[must_use]
-pub fn replay_journal(bytes: &[u8]) -> ReplayOutcome {
+struct FramePrefix<'a> {
+    kind: u8,
+    seq: u64,
+    record_end: usize,
+    body: &'a [u8],
+    crc_input: &'a [u8],
+    crc_stored: u32,
+}
+
+fn parse_frame_prefix(bytes: &[u8], pos: usize) -> Result<FramePrefix<'_>, StopReason> {
+    let Some(header) = bytes.get(pos..pos.saturating_add(HEADER_LEN)) else {
+        return Err(if pos == bytes.len() {
+            StopReason::CleanEnd
+        } else {
+            StopReason::TornTail
+        });
+    };
+    let magic = read_u16_at(header, 0);
+    if magic != MAGIC {
+        return Err(StopReason::BadMagic);
+    }
+    let version = header[2];
+    if version != VERSION {
+        return Err(StopReason::BadVersion);
+    }
+    let kind = header[3];
+    let seq = read_u64_at(header, 4);
+    let payload_len = read_u32_at(header, 12);
+    if payload_len > MAX_PAYLOAD {
+        return Err(StopReason::BadLength);
+    }
+    let plen = usize::try_from(payload_len).unwrap_or(usize::MAX);
+    let Some(record_end) = pos
+        .checked_add(HEADER_LEN)
+        .and_then(|v| v.checked_add(plen))
+        .and_then(|v| v.checked_add(4))
+    else {
+        return Err(StopReason::BadLength);
+    };
+    if record_end > bytes.len() {
+        return Err(StopReason::TornTail);
+    }
+    let body = &bytes[pos + HEADER_LEN..pos + HEADER_LEN + plen];
+    let crc_field = &bytes[pos + HEADER_LEN + plen..record_end];
+    let crc_stored = u32::from_le_bytes([crc_field[0], crc_field[1], crc_field[2], crc_field[3]]);
+    let crc_input = &bytes[pos + 2..pos + HEADER_LEN + plen];
+    Ok(FramePrefix {
+        kind,
+        seq,
+        record_end,
+        body,
+        crc_input,
+        crc_stored,
+    })
+}
+
+fn replay_short_journal(bytes: &[u8]) -> ReplayOutcome {
+    let stop = match parse_frame_prefix(bytes, 0) {
+        Err(stop) => stop,
+        Ok(frame) => {
+            if crc32_small(frame.crc_input) != frame.crc_stored {
+                StopReason::BadChecksum
+            } else if frame.seq != 0 {
+                StopReason::SequenceGap
+            } else {
+                StopReason::BadLength
+            }
+        }
+    };
+    ReplayOutcome {
+        last_seq: None,
+        records: Vec::new(),
+        prefix_len: 0,
+        stop,
+    }
+}
+
+fn replay_general_journal(bytes: &[u8]) -> ReplayOutcome {
     let mut pos = 0usize;
     let mut next_seq = 0u64;
     let mut records = Vec::new();
-    let stop = loop {
-        let Some(header) = bytes.get(pos..pos.saturating_add(HEADER_LEN)) else {
-            break if pos == bytes.len() {
-                StopReason::CleanEnd
-            } else {
-                StopReason::TornTail
+    let max_start_attempts = bytes.len() / MIN_VALID_FRAME_WIRE_LEN + 1;
+    let stop = 'replay: {
+        for _ in 0..max_start_attempts {
+            let frame = match parse_frame_prefix(bytes, pos) {
+                Ok(frame) => frame,
+                Err(stop) => break 'replay stop,
             };
-        };
-        let mut h = Cursor::new(header);
-        let Some(magic) = h.u16() else {
-            break StopReason::TornTail;
-        };
-        if magic != MAGIC {
-            break StopReason::BadMagic;
+            if crc32(frame.crc_input) != frame.crc_stored {
+                break 'replay StopReason::BadChecksum;
+            }
+            if frame.seq != next_seq {
+                break 'replay StopReason::SequenceGap;
+            }
+            let Some(payload) = decode_payload(frame.kind, frame.body) else {
+                break 'replay StopReason::BadLength;
+            };
+            records.push(JournalRecord {
+                seq: frame.seq,
+                payload,
+            });
+            next_seq = next_seq.saturating_add(1);
+            pos = frame.record_end;
         }
-        let Some(version) = h.u8() else {
-            break StopReason::TornTail;
-        };
-        if version != VERSION {
-            break StopReason::BadVersion;
-        }
-        let Some(kind) = h.u8() else {
-            break StopReason::TornTail;
-        };
-        let Some(seq) = h.u64() else {
-            break StopReason::TornTail;
-        };
-        let Some(payload_len) = h.u32() else {
-            break StopReason::TornTail;
-        };
-        if payload_len > MAX_PAYLOAD {
-            break StopReason::BadLength;
-        }
-        let plen = usize::try_from(payload_len).unwrap_or(usize::MAX);
-        let Some(record_end) = pos
-            .checked_add(HEADER_LEN)
-            .and_then(|v| v.checked_add(plen))
-            .and_then(|v| v.checked_add(4))
-        else {
-            break StopReason::BadLength;
-        };
-        if record_end > bytes.len() {
-            break StopReason::TornTail;
-        }
-        let body = &bytes[pos + HEADER_LEN..pos + HEADER_LEN + plen];
-        let crc_field = &bytes[pos + HEADER_LEN + plen..record_end];
-        let crc_stored =
-            u32::from_le_bytes([crc_field[0], crc_field[1], crc_field[2], crc_field[3]]);
-        if crc32(&bytes[pos + 2..pos + HEADER_LEN + plen]) != crc_stored {
-            break StopReason::BadChecksum;
-        }
-        if seq != next_seq {
-            break StopReason::SequenceGap;
-        }
-        let Some(payload) = decode_payload(kind, body) else {
-            break StopReason::BadLength;
-        };
-        records.push(JournalRecord { seq, payload });
-        next_seq = next_seq.saturating_add(1);
-        pos = record_end;
+        unreachable!("replay start-attempt cap must include the terminal classification")
     };
     ReplayOutcome {
         last_seq: records.last().map(|r| r.seq),
         records,
         prefix_len: pos,
         stop,
+    }
+}
+
+/// `bytes` を先頭から replay し、最初の破損点で停止する。
+/// `expected_first_seq` は通常 0（reopen 後の途中再開は将来拡張）。
+#[must_use]
+pub fn replay_journal(bytes: &[u8]) -> ReplayOutcome {
+    if bytes.len() < MIN_VALID_FRAME_WIRE_LEN {
+        replay_short_journal(bytes)
+    } else {
+        replay_general_journal(bytes)
     }
 }
 

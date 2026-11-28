@@ -554,11 +554,11 @@
       "id": "K-RJ-01",
       "harness_or_test": "replay_journal_contract_bounded",
       "old_contract": "≤44byte任意streamでRJ-P01相当の分類契約",
-      "current_verification_verdict_cost": "solver起動後OOM/VM crash・NotRun。cost不明",
+      "current_verification_verdict_cost": "NotRun・cause class solver。baseline runner wall-clock 418.234s/外部停止、再設計後 final runner wall-clock 354.804s/外部停止。いずれも VERIFICATION:- SUCCESSFUL なし。sync base 240aaf0f262b13c27d62030f82a3843412f0cc37（proof codeは commit 3a7c7c973704b7d3c1cabc3041d5686735cebb81）",
       "needed_assurance_risk_assurance_kind": "Required・致命・Bounded Exhaustive(未完了)",
       "subject_boundary": "製品recording replay",
-      "domain_assume_bounds_exclusions_unproven": "K-STREAM44。44<48でChunk symbolic allocation経路を構造除外。長大stream/cap/FSは未証明",
-      "new_verification_plan": "最優先代表proof。選択実行と資源分類で再測定"
+      "domain_assume_bounds_exclusions_unproven": "K-STREAM44。全StopReasonは到達可能だが最小valid frameは45byteで、valid record decode成功・非空verified records・Chunk allocation・長大stream/cap/FSは未証明",
+      "new_verification_plan": "slice5でshort-input frontier・flat decode・small-input CRC・unwind(40)へ再設計したがsolver未完了。次はharness分割または solver cost の更なる因果切り分け。proof weakeningはしない"
     },
     {
       "id": "K-RJ-02",
@@ -584,11 +584,11 @@
       "id": "K-RJ-04",
       "harness_or_test": "session_transitions_exhaustive",
       "old_contract": "4×4遷移とacceptance gatesを全網羅",
-      "current_verification_verdict_cost": "NotRun・solver が 300s 予算内に完了せず外部停止・runner wall-clock 634.49s・sync 24d2e2a25291d4e8ec75c7f1ea41bad049421be5",
-      "needed_assurance_risk_assurance_kind": "Required・高・Bounded Exhaustive(有限全域・未完了)",
+      "current_verification_verdict_cost": "Pass・0/269 failed (4 unreachable)・Verification Time 5.1956944s・runner wall-clock 30.248s・sync dbddb52f20d8a98e9f5a9d6e1a6571307cfb7659",
+      "needed_assurance_risk_assurance_kind": "Required・高・Bounded Exhaustive(有限全域)",
       "subject_boundary": "製品session SM",
       "domain_assume_bounds_exclusions_unproven": "K-SESSION4。上位操作列/crash/recoveryは未証明",
-      "new_verification_plan": "solver cost の原因調査と harness 分割可否を次 slice で判断。bound/weakening は行わず、完了まで Required proof は未完了"
+      "new_verification_plan": "slice4 Pass を現行 verdict とする。pass は有限全域の内側だけの保証として記録し、上位workflow/recoveryへ転用しない"
     }
   ]
 }

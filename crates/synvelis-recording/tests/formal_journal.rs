@@ -592,7 +592,7 @@ mod proofs {
     /// iff the whole input verified, verified seqs contiguous from 0,
     /// and the verified prefix replays to `CleanEnd`.
     #[kani::proof]
-    #[kani::unwind(64)]
+    #[kani::unwind(40)]
     fn replay_journal_contract_bounded() {
         let (bytes, len) = any_stream();
         let out = replay_journal(&bytes[..len]);

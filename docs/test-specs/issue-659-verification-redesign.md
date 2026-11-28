@@ -183,3 +183,28 @@ slice 4 は K-RJ-04 `session_transitions_exhaustive` だけを対象に、solver
 ## slice 4 結果の正本
 
 selective proof invocation は `evidence/sv659/formal-proof-runs.jsonl`、raw output は `evidence/sv659/slice4-krj04-session-transitions-exhaustive.txt`、cfg-only 対照は `evidence/sv659/slice4-krj04-cfg-only-experiment.txt`、GOTO symbol 補助抽出は `evidence/sv659/slice4-krj04-goto-symbols-cfg-only.txt` / `evidence/sv659/slice4-krj04-goto-symbols-redesigned.txt` とする。人間向けの完全な記録は `evidence/sv659/verification.md` に記録する。
+
+## slice 5 K-RJ-01 replay classification boundary の検証 matrix
+
+slice 5 は K-RJ-01 `replay_journal_contract_bounded` だけを対象に、現行 harness の baseline、cause 切り分け、proof boundary/製品内部構造の再設計、最終 selective proof、非回帰レーンを行った。K-RJ-02、K-GJ-01、Authorization、Recovery ordering、full lane は対象外である。
+
+| ID | 対象 | 方法 | Expected | 結果 |
+| --- | --- | --- | --- | --- |
+| SV659-S5-B1 | 現行 K-RJ-01 baseline | `KANI_PACKAGE=synvelis-recording KANI_HARNESS=replay_journal_contract_bounded KANI_JOBS=1 mise run test-formal-kani` を shell timeout wrapper 付きで実行 | raw output・matched harness・終了形を記録し、timeout を Pass と混同しない | NotRun/cause class `solver`。360s wrapper で runner 356.808s・exit 124、420s wrapper で runner 418.234s・exit 124。`VERIFICATION:- SUCCESSFUL` なし |
+| SV659-S5-D1 | cost 切り分け | GOTO symbol map、trip-count cap、flat decode、valid-frame cap、CRC small-input path の段階的対照 | oracle・入力領域・製品 `replay_journal` 呼出しを弱めず支配因を絞る | open outer loop だけでは不足。固定 offset decode、最小 valid frame 45 byte に基づく short-input frontier、4-bit small CRC、`unwind(40)` まで絞ったが solver 未完了 |
+| SV659-S5-K1 | 再設計後 K-RJ-01 selective proof | 同上 canonical invocation を最終 code head 相当で実行 | `VERIFICATION:- SUCCESSFUL`・runner pass・exit 0・matched=1 | NotRun/cause class `solver`。runner elapsed 354.804s、shell 364s、wrapper exit 124、cargo-kani exit 143、harnesses_matched=1。`VERIFICATION:- SUCCESSFUL` なし |
+| SV659-S5-O1 | oracle 非弱化 | diff・proptest・canonical test の確認 | ≤44 byte 任意 byte、prefix/seq/CleanEnd/prefix 再 replay oracle、全 StopReason 到達可能性、unwinding assertion を維持 | Pass。入力長・byte 内容を絞らず、prefix 再 replay を残し、`cfg(kani)` 製品差し替えなし。`unwind(40)` は CRC 対象最大 38 byte の上界に対する余裕付き境界 |
+| SV659-S5-N1 | 非回帰レーン | `mise run test-formal`、`mise run check synvelis-recording`、`mise run lint synvelis-recording`、`mise run test synvelis-recording` | exit 0 | すべて Pass。exit 0 |
+| SV659-S5-N2 | fmt lane | `mise run fmt-check` | exit 0 | Fail（環境/工具制約）。Windows 長パスで `os error 206`。補助 `mise exec -- cargo fmt -p synvelis-recording -- --check` は exit 0 |
+
+## slice 5 oracle detail
+
+- K-RJ-01 は引き続き Required proof 未完了である。shell exit 124、runner verdict `fail`、cargo-kani exit 143 は外部 timeout 停止を示し、product oracle failure ではない。反例と unwinding assertion failure は出力されていない。
+- 44 byte 以下では全 `StopReason` が到達可能だが、最小 valid frame は Finalize の 16+25+4=45 byte なので、valid record decode 成功、非空 verified records、Chunk allocation、cap、長大 stream、FS recovery はこの proof の保証外である。
+- 再設計は製品 wire format、公開 `replay_journal` 契約、CRC32 の意味、分類優先順位を変えない。short-input frontier は 45 byte 未満で valid record が存在しない wire invariant の責務分離であり、45 byte 以上は general replay を使う。
+- `crc32_small` は small input で同じ CRC32 を計算する 4-bit table 実装であり、`cfg(kani)` 限定の製品差し替えではない。大入力では従来の 256-entry table path を使う。
+- peak memory は runner が計測しないため unmeasured。観測 sample では再設計後の CBMC RSS は baseline 対比で低下したが、疎な sample を peak とは記録しない。
+
+## slice 5 結果の正本
+
+selective proof invocation は `evidence/sv659/formal-proof-runs.jsonl`、baseline raw output は `evidence/sv659/slice5-krj01-baseline-replay-journal-contract-bounded.txt` / `slice5-krj01-baseline420-replay-journal-contract-bounded.txt`、最終 raw output は `evidence/sv659/slice5-krj01-replay-journal-contract-bounded-final.txt`、対照実験と canonical lane は同じディレクトリの `slice5-*.txt` を正本とする。人間向けの完全な記録は `evidence/sv659/verification.md` に記録する。
