@@ -936,7 +936,8 @@ impl Project {
                 .map_err(|e| Error::Validation(format!("mod source {}: {e}", source.id)))?;
         }
         // Send gain bindings must reference targets the send itself
-        // owns (issue #121 owner mapping).
+        // owns (issue #121 owner mapping), and the referenced target
+        // must be the send's SendLevel authority.
         for send in self.routing.sends.values() {
             if let Some(target_id) = send.gain_target {
                 let target = ctl
@@ -947,6 +948,12 @@ impl Project {
                     return Err(Error::Validation(format!(
                         "send {} gain target {} is not send-owned",
                         send.id, target_id
+                    )));
+                }
+                if target.role != ParameterRole::SendLevel {
+                    return Err(Error::Validation(format!(
+                        "send {} gain target {} has role {:?}, expected SendLevel",
+                        send.id, target_id, target.role
                     )));
                 }
             }

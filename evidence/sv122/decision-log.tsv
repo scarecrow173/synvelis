@@ -4,3 +4,5 @@ ts	phase	decision	why	evidence	result
 2026-11-28T08:20:00Z	branch-ci	slice 起因の rustfmt 失敗を修正して follow-up CI を dispatch した	branch CI の fmt 失敗が変更済み app test file にあり、lane evidence の前に修正が必要だった	runs 46120887316 and 46121171867	closed
 2026-11-28T08:20:00Z	branch-ci	最終 dispatch 前に upstream の L1 artifact-test isolation を取り込んだ	test-full/msrv/rt の失敗は main baseline の missing-runner 失敗と同一で本 slice 起因ではない	main 1ef34192 and run 46122126803	closed
 2026-11-28T08:20:00Z	branch-ci	対象 SHA 52fa62925b063ab26c671a5d0f506dad91e6040b の成功した branch CI を記録した	completion gate が対象 SHA・run URL・decisive lane 状態を要求する	https://github.com/scarecrow173/synvelis/actions/runs/46122784565	closed
+2026-11-28T17:30:46Z	implementation	send gain reference の role invariant を current-schema load oracle に追加した	same-send owner だが非 SendLevel role の crafted snapshot が unconfigured に見える silent semantic drift を防ぐため	b603e5fd81dfbe09eaebbd8cd59afd73565e9eb8	closed
+2026-11-28T17:30:46Z	verification	role-only invalid snapshot rejection と positive control を含む canonical lane 結果を記録した	未実行と環境失敗を Pass と混同せず slice acceptance を追跡するため	evidence/sv122/send-level-role-oracle-verification.md	closed
