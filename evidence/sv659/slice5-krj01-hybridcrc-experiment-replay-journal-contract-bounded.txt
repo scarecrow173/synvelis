@@ -1,0 +1,14 @@
+# K-RJ-01 valid-frame-cap+flat-parse+hybrid-crc experiment selective proof raw output
+started_utc=2026-11-28T17:57:41Z
+pwd=/g/orca/workspaces/synvelis/sv659-krj01-replay-boundary
+git_head=78ff3bab317b2773994bc58edf3753dc462da2fa
+git_branch=test/659-krj01-replay-boundary
+worktree_diff_sha256=519182cc3d22abab85e358ba82080d4d9c4d3952d7fbd1a977d9f119e66f85bc
+command=KANI_PACKAGE=synvelis-recording KANI_HARNESS=replay_journal_contract_bounded KANI_JOBS=1 timeout --foreground --kill-after=5s 360s mise run test-formal-kani
+timeout_wrapper=timeout --foreground --kill-after=5s 360s (shell-side external budget; compile+verification included)
+--- raw command output follows ---
+[test-formal-kani] $ node tools/run-formal-kani.mjs
+[test-formal-kani] lane=WSL2 distro=Ubuntu repo=/mnt/g/orca/workspaces/synvelis/sv659-krj01-replay-boundary packages=synvelis-recording harness=replay_journal_contract_bounded jobs=1
+
+# worker note: hybrid-crc experiment invocation was externally terminated before completion because the short-input frontier redesign superseded this code head.
+terminated_utc=2026-11-28T18:01:47Z

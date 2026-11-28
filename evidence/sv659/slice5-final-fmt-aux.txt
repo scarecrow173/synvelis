@@ -1,0 +1,4 @@
+command=mise exec -- cargo fmt -p synvelis-recording -- --check
+started_utc=2026-11-28T18:09:23Z
+exit_code=0
+finished_utc=2026-11-28T18:09:24Z

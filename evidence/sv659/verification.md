@@ -213,12 +213,60 @@ raw output に `VERIFICATION:- SUCCESSFUL` があり、runner verdict は `pass`
 
 full lane（全 7 proof 一括実行）、K-RJ-01/K-RJ-02/K-GJ-01、Authorization pure core、Recovery ordering model は slice 4 の対象外であり、実行していない。
 
+
+## slice 5 の識別情報
+
+- branch: `test/659-krj01-replay-boundary`
+- base/`origin/main` at final verification: `240aaf0f262b13c27d62030f82a3843412f0cc37`
+- proof/product sync commit: `3a7c7c973704b7d3c1cabc3041d5686735cebb81`
+- proof worktree diff hash（`journal.rs`/`crc32.rs`/`formal_journal.rs`）: `80c014a6f475369c9f463172df1e8727f4b39cdb3f8c556bfea99c1efbdbbb2d`（commit `3a7c7c973704b7d3c1cabc3041d5686735cebb81` と一致）
+- OS: Windows x64。Kani proof は WSL2 Ubuntu（cargo 1.99.0、Kani 0.68.0、CBMC 6.11.0）で実行
+- scope: K-RJ-01 `replay_journal_contract_bounded` の baseline、boundary 再設計、selective proof 実走のみ
+
+## slice 5 — baseline と cause 切り分け
+
+現行 harness の baseline は 2 回実行した。360s wrapper では runner elapsed 356.808s・shell 361s・wrapper exit 124、420s wrapper では runner elapsed 418.234s・shell 420s・wrapper exit 124 だった。いずれも `VERIFICATION:- SUCCESSFUL`、反例、unwinding assertion failure はなく、cargo-kani exit 143 は外部 timeout 停止である。cause class は `solver` と記録し、product oracle failure とはしない。baseline raw output は `slice5-krj01-baseline-replay-journal-contract-bounded.txt` と `slice5-krj01-baseline420-replay-journal-contract-bounded.txt` である。
+
+GOTO 補助抽出では、open-ended replay loop、dynamic decode/crc、prefix 再 replay が solver 入力を大きくしている仮説を立てた。段階的対照では、wire 最小 frame 20 byte に基づく trip-count cap 単独でも runner 388.784s で外部停止した。次に fixed-offset decode/header read、最小 valid frame 45 byte に基づく cap、short-input frontier、4-bit small-input CRC、`unwind(40)` へ再設計した。CBMC RSS の疎な観測 sample は低下したが、runner は peak memory を計測しないため memory は `unmeasured` とし、sample を peak としない。
+
+## slice 5 — 再設計内容と非弱化条件
+
+- 入力領域は長さ ≤44 byte の任意 byte 列のままである。byte 内容、`StopReason`、prefix 再 replay、製品 `replay_journal` 呼出しを除外していない。
+- `parse_frame_prefix` に wire field の direct little-endian read を集約し、従来の分類優先順位（header/magic/version/length/torn/crc/seq/decode）を維持した。
+- valid record の最小 wire 長は Finalize の 16+25+4=45 byte なので、45 byte 未満では valid record が存在しない。`replay_short_journal` はこの invariant に基づく zero-record frontier であり、45 byte 以上は `replay_general_journal` を使う。wire format・公開契約は変えない。
+- CRC32 は大入力で従来の 256-entry table、64 byte 以下で同じ CRC を計算する 4-bit table small path を使う hybrid とした。`crc32_small` は `cfg(kani)` 限定の差し替えではない。
+- `#[kani::unwind(40)]` は、≤44 byte stream で CRC 対象が最大 14+24=38 byte という上界に余裕を加えた coverage-preserving な境界である。bound 超過は unwinding assertion として検出される。
+- 通常 Property lane は最終的に gateway 35/35・recording 15/15 で Pass した。
+
+## slice 5 — selective proof result
+
+| proof | canonical invocation | verdict | failed checks | Kani Verification Time | runner elapsed | shell wall-clock | raw output |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| K-RJ-01 baseline | `KANI_PACKAGE=synvelis-recording KANI_HARNESS=replay_journal_contract_bounded KANI_JOBS=1 mise run test-formal-kani` | NotRun/cause class `solver` | 未到達 | null | 418.234s | 420s | `slice5-krj01-baseline420-replay-journal-contract-bounded.txt` |
+| K-RJ-01 redesigned final | 同上 | NotRun/cause class `solver` | 未到達 | null | 354.804s | 364s | `slice5-krj01-replay-journal-contract-bounded-final.txt` |
+
+final raw output に `VERIFICATION:- SUCCESSFUL` はなく、runner verdict は `fail`、wrapper exit code は 124、cargo-kani exit code は 143、runner JSON の `harnesses_matched` は 1 で `proofs::replay_journal_contract_bounded` のみだった。timeout・外部停止を Pass としない。Required proof は未完了である。
+
+## slice 5 — canonical verification
+
+| command | OS/environment | exit | result |
+| --- | --- | ---: | --- |
+| `mise run test-formal` | Windows x64 | 0 | Pass。gateway 35/35・recording 15/15。`slice5-final-canonical-verification.txt` |
+| `KANI_PACKAGE=synvelis-recording KANI_HARNESS=replay_journal_contract_bounded KANI_JOBS=1 mise run test-formal-kani` | Windows x64 host / WSL2 Ubuntu | 124（shell wrapper） | NotRun/cause class `solver`。proof Pass ではない |
+| `mise run check synvelis-recording` | Windows x64 | 0 | Pass。`slice5-final-canonical-verification.txt` |
+| `mise run lint synvelis-recording` | Windows x64 | 0 | Pass。`slice5-final-canonical-verification.txt` |
+| `mise run test synvelis-recording` | Windows x64 | 0 | Pass。`slice5-final-canonical-verification.txt` |
+| `mise run fmt-check` | Windows x64 | 1 | Fail（環境/工具制約）。`os error 206`。コード差分由来の rustfmt 差ではない |
+| `mise exec -- cargo fmt -p synvelis-recording -- --check`（補助証拠、canonical = mise） | Windows x64 | 0 | Pass。`slice5-final-fmt-aux.txt`。canonical fmt lane の失敗を代替しない |
+
+full lane（全 7 proof 一括実行）、K-RJ-02/K-GJ-01、Authorization pure core、Recovery ordering model は slice 5 の対象外であり、実行していない。
+
 ## 保証範囲と残件
 
 K-RJ-03 は製品実装 `crc32` と incremental `Crc32` API の局所的な bounded proof であり、全体ジャーナル形式・任意長入力・製品全体へ転用しない。K-RJ-04 は slice 4 で Pass しており（sync `dbddb52f20d8a98e9f5a9d6e1a6571307cfb7659`、`formal-proof-runs.jsonl` の最終 record）、`SessionState` 4×4 と acceptance gate の有限全域の内側で新しい保証が追加された。ただしこの保証は有限全域の内側だけであり、recording workflow、crash recovery、永続化 ordering の証明ではない。slice 2 時点の solver 未完了（NotRun・cause class `solver`）は歴史的記録であり、現行 verdict は slice 4 の Pass である。
 
-残件は K-RJ-01/K-RJ-02/K-GJ-01、Authorization pure-core verification、Recovery ordering model、full cause classifier、peak memory 計測基盤、全件 cost comparison の残り、Sync Commit 整備である。slice 3 の 5 件 mutation matrix は完了し、いずれも killed だったが、これは oracle 検出能力の証拠であって assurance kind の引き上げではない。docs index は Coordinator が統合時に整備する。
+残件は K-RJ-01 の solver 完走、K-RJ-02/K-GJ-01、Authorization pure-core verification、Recovery ordering model、full cause classifier、peak memory 計測基盤、全件 cost comparison の残り、Sync Commit 整備である。slice 3 の 5 件 mutation matrix は完了し、いずれも killed だったが、これは oracle 検出能力の証拠であって assurance kind の引き上げではない。docs index は Coordinator が統合時に整備する。
 
 ## Conclusion
 
-slice 1 は scope 内で完了した。slice 2 は selective interface、fail-closed configuration、zero-match fail-closed を実装・確認し、K-RJ-03 を記録された bound 内で完了した。K-RJ-04 は証明を弱めず NotRun/solver と正直に分類した。slice 3 は低コスト selective proof 3 件を再実行して cost を記録し、5 件の mutation matrix を killed として記録した。slice 4 は K-RJ-04 を有限全域の内側で Pass させたが、Issue #659 全体は未完了であり、この記録は partial slice の証拠である。
+slice 1 は scope 内で完了した。slice 2 は selective interface、fail-closed configuration、zero-match fail-closed を実装・確認し、K-RJ-03 を記録された bound 内で完了した。K-RJ-04 は証明を弱めず NotRun/solver と正直に分類した。slice 3 は低コスト selective proof 3 件を再実行して cost を記録し、5 件の mutation matrix を killed として記録した。slice 4 は K-RJ-04 を有限全域の内側で Pass させた。slice 5 は K-RJ-01 の baseline と再設計後 final を実走したが、いずれも solver 未完了の NotRun であり、Required proof 完了とは記録しない。Issue #659 全体は未完了であり、この記録は partial slice の証拠である。
