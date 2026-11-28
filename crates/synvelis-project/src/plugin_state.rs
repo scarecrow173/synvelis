@@ -757,6 +757,22 @@ pub trait PluginStateStore {
     /// [`PluginStateStoreError::Failed`] on read errors.
     fn head(&self) -> Result<Option<String>, PluginStateStoreError>;
 
+    /// Names the immutable manifest objects visible in this store,
+    /// sorted by name. The mutable HEAD pointer is only one observer
+    /// of those objects; advancing HEAD must not make older immutable
+    /// manifests unreadable.
+    ///
+    /// The default implementation preserves compatibility for stores
+    /// written before historical restore existed by exposing only the
+    /// current HEAD. Stores that retain immutable objects should
+    /// override it with the full visible set.
+    ///
+    /// # Errors
+    /// [`PluginStateStoreError::Failed`] on enumeration errors.
+    fn manifest_names(&self) -> Result<Vec<String>, PluginStateStoreError> {
+        Ok(self.head()?.into_iter().collect())
+    }
+
     /// Reads manifest `name` (validated — no path traversal).
     ///
     /// # Errors
@@ -850,6 +866,10 @@ impl PluginStateStore for InMemoryPluginStateStore {
 
     fn head(&self) -> Result<Option<String>, PluginStateStoreError> {
         Ok(self.head_name.clone())
+    }
+
+    fn manifest_names(&self) -> Result<Vec<String>, PluginStateStoreError> {
+        Ok(self.manifests.keys().cloned().collect())
     }
 
     fn read_manifest(&self, name: &str) -> Result<Vec<u8>, PluginStateStoreError> {
@@ -1147,6 +1167,39 @@ impl PluginStateStore for DirectoryPluginStateStore {
             }
             Err(e) => Err(PluginStateStoreError::Failed(format!("read HEAD: {e}"))),
         }
+    }
+
+    fn manifest_names(&self) -> Result<Vec<String>, PluginStateStoreError> {
+        let entries = fs::read_dir(self.manifests_dir()).map_err(|e| {
+            read_io_error(PluginStateStoreOperation::ManifestRead, &e, |error| {
+                format!("list manifests: {error}")
+            })
+        })?;
+        let mut names = Vec::new();
+        for entry in entries {
+            let entry = entry.map_err(|e| {
+                read_io_error(PluginStateStoreOperation::ManifestRead, &e, |error| {
+                    format!("list manifests entry: {error}")
+                })
+            })?;
+            let file_type = entry.file_type().map_err(|e| {
+                read_io_error(PluginStateStoreOperation::ManifestRead, &e, |error| {
+                    format!("stat manifest entry: {error}")
+                })
+            })?;
+            if !file_type.is_file() {
+                continue;
+            }
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else {
+                continue;
+            };
+            if is_manifest_name(name) {
+                names.push(name.to_owned());
+            }
+        }
+        names.sort_unstable();
+        Ok(names)
     }
 
     fn read_manifest(&self, name: &str) -> Result<Vec<u8>, PluginStateStoreError> {
