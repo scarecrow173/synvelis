@@ -48,7 +48,7 @@ use ruviform_audio_core::AudioFormat;
 use ruviform_graph::{
     GraphProject, GraphSpec, NodeId, NodeSpec, PortId, PrepareError, ValidationError,
 };
-use ruviform_media_core::{ClockEpochId, EngineFrame, TimeBase};
+use ruviform_media_core::TimeBase;
 use ruviform_media_reader::{PrefetchHandle, PrefetchProducer, PumpOutcome, SourceFrame};
 use ruviform_rt::RtContext;
 
@@ -295,19 +295,25 @@ struct Ledger {
     published_host_capability_generation: Option<u64>,
 }
 
-/// One processed block's node-domain call window — the
-/// [`RoutingControlDispatch::observe_block`] input triple the engine
-/// reports per successful `rt.process`: the generation whose plan ran
-/// the block and the `[call_start, call_start + call_frames)` window
-/// in *node cursor* frames.
+/// One processed block's node-domain call window — the physical
+/// frame-series input [`RoutingControlDispatch::observe_block_frames`]
+/// needs per successful `rt.process`: the generation whose plan ran the
+/// block and the `[call_start_frame, call_start_frame + call_frames)`
+/// window in *node cursor* frames.
 ///
-/// The node cursor domain is per-generation and attach-anchored —
+/// This is deliberately a frame series, not an [`ruviform_media_core::EngineFrame`]: plugin
+/// scheduler clock epochs are per-node control/scheduler state. They
+/// restart through explicit `DeviceRestart` controls without any
+/// corresponding graph-wide engine event, so the engine cannot truthfully
+/// mint one. `RoutingControlDispatch` owns the restart-aware epoch
+/// projection from its per-node transport mirrors and drained receipts.
+///
+/// The node cursor frame domain is per-generation and attach-anchored —
 /// plugin nodes count frames from their own plan's activation (cursor
-/// `0` at the first callback under it, epoch `ClockEpochId::new(0)`),
-/// which diverges from the engine `cursor`: seeks re-anchor `cursor`
-/// while node cursors keep counting, and a generation switch restarts
-/// every node's count. Callers must never substitute `cursor()` for
-/// `call_start`.
+/// `0` at the first callback under it), which diverges from the engine
+/// `cursor`: seeks re-anchor `cursor` while node cursors keep counting,
+/// and a generation switch restarts every node's count. Callers must
+/// never substitute `cursor()` for `call_start_frame`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ObservedBlock {
     /// RT-observed generation that ran the block — the post-`process`
@@ -315,7 +321,7 @@ pub struct ObservedBlock {
     /// nodes exist then, so control surfaces reject the window).
     pub generation: u64,
     /// Node-cursor frame the block's callback head started at.
-    pub call_start: EngineFrame,
+    pub call_start_frame: u64,
     /// Block length in frames (saturated to `u32::MAX`).
     pub call_frames: u32,
 }
@@ -1634,7 +1640,7 @@ impl RoutingEngine {
         self.observe_head = start.saturating_add(frames);
         Some(ObservedBlock {
             generation: ran,
-            call_start: EngineFrame::new(ClockEpochId::new(0), start),
+            call_start_frame: start,
             call_frames: u32::try_from(frames).unwrap_or(u32::MAX),
         })
     }

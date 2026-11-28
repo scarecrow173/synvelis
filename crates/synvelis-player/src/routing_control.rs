@@ -68,7 +68,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use ruviform_media_core::{
-    EngineFrame, MediaTime, MidiEvent, PlanGeneration, TimeBase, TransportCommand,
+    ClockEpochId, EngineFrame, MediaTime, MidiEvent, PlanGeneration, TimeBase, TransportCommand,
     TransportGeneration, TransportPlan, TransportSpan, media_time_ticks,
 };
 use ruviform_plugin_core::{Event, EventKind, ParamInfo, ParamWriteMeans, TimedParamEvent};
@@ -225,6 +225,10 @@ pub enum BoundaryStageError {
     /// oracle refusal, or node-side `QueueFull`; the typed
     /// [`BoundarySessionError`] is preserved verbatim.
     Session(BoundarySessionError),
+    /// A partially applied clock restart left the surface's node
+    /// epochs divergent. Staging/wrap derivation is fail-closed until
+    /// [`RoutingControlDispatch::restart_clock`] realigns every node.
+    ClockEpochDiverged,
 }
 
 impl fmt::Display for BoundaryStageError {
@@ -242,11 +246,85 @@ impl fmt::Display for BoundaryStageError {
                 write!(f, "processor {processor} has no boundary session")
             }
             Self::Session(e) => write!(f, "boundary session refused: {e}"),
+            Self::ClockEpochDiverged => write!(f, "surface clock epochs diverged"),
         }
     }
 }
 
 impl std::error::Error for BoundaryStageError {}
+
+/// Evidence for one uniform surface clock restart.
+///
+/// `clock_epoch` is command-predicted from the surface mirrors after a
+/// successful push to every applicable node; drained scheduler receipts
+/// remain the confirming truth on later observations.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClockRestartReport {
+    /// Routing generation whose surface restarted.
+    pub generation: u64,
+    /// Node-cursor frame at which the new epoch starts.
+    pub base_frame: u64,
+    /// Uniform post-restart plugin scheduler epoch predicted for the surface.
+    pub clock_epoch: ClockEpochId,
+    /// Nodes that received `DeviceRestart` in this call. During divergence
+    /// recovery already-restarted nodes are deliberately absent.
+    pub restarted: Vec<ProcessorId>,
+    /// Whether this call repaired a previously divergent surface.
+    pub recovered_divergence: bool,
+}
+
+/// Why [`RoutingControlDispatch::restart_clock`] refused or partially
+/// applied a clock restart — typed, never a silent mixed-epoch success.
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum ClockRestartError {
+    /// No generation surface is attached yet.
+    NoSurface,
+    /// The RT-observed `active_generation` does not match the surface's
+    /// generation — restart application is gated on activation evidence.
+    InactiveGeneration {
+        /// The generation the attached surface serves.
+        surface: u64,
+        /// The caller's RT-observed activation (`None` = not active).
+        active: Option<u64>,
+    },
+    /// The surface has no vended plugin control nodes to restart.
+    NoControlNodes,
+    /// A node's bounded control queue refused `DeviceRestart`. `diverged`
+    /// reports whether earlier nodes in this surface had already accepted
+    /// a restart; when true the surface is fail-closed until a later
+    /// restart call realigns the lagging nodes.
+    QueueFull {
+        /// Node whose queue refused the control.
+        processor: ProcessorId,
+        /// Whether the surface now has divergent node clock epochs.
+        diverged: bool,
+    },
+}
+
+impl fmt::Display for ClockRestartError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoSurface => write!(f, "no control surface attached"),
+            Self::InactiveGeneration { surface, active } => {
+                write!(
+                    f,
+                    "generation {surface} is not RT-active (observed {active:?})"
+                )
+            }
+            Self::NoControlNodes => write!(f, "surface has no plugin control nodes"),
+            Self::QueueFull {
+                processor,
+                diverged,
+            } => write!(
+                f,
+                "processor {processor} control queue full (clock epochs diverged: {diverged})"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for ClockRestartError {}
 
 /// Result of [`RoutingControlDispatch::fast_control`].
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -320,6 +398,29 @@ pub struct SurfaceReport {
     pub musical_refresh_errors: BTreeMap<ProcessorId, String>,
 }
 
+/// Whether the surface's per-node plugin scheduler clock epochs are
+/// uniform enough for honest single-window observation.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub enum ClockEpochSurfaceState {
+    /// Every node mirror reports the same epoch (or no divergence has
+    /// been detected). Observation may proceed within the ordinary
+    /// generation gates.
+    #[default]
+    Uniform,
+    /// A partially applied clock restart left node epochs divergent.
+    /// Delivery, staging, and observation are fail-closed until a
+    /// uniform recovery succeeds.
+    Diverged,
+}
+
+impl ClockEpochSurfaceState {
+    /// `true` when the surface is fail-closed for mixed clock epochs.
+    #[must_use]
+    pub const fn is_diverged(self) -> bool {
+        matches!(self, Self::Diverged)
+    }
+}
+
 /// Counters from one [`RoutingControlDispatch::tick`] call.
 #[derive(Clone, Debug, Default)]
 pub struct TickReport {
@@ -334,6 +435,10 @@ pub struct TickReport {
     /// `true` when capability/graph pins drifted — the surface is
     /// stale and requires [`RoutingControlDispatch::sync`].
     pub stale: bool,
+    /// Clock-epoch uniformity evidence for this tick. `Diverged`
+    /// means the tick dispatched nothing until a uniform
+    /// [`RoutingControlDispatch::restart_clock`] recovery succeeds.
+    pub clock_epochs: ClockEpochSurfaceState,
     /// Queue writes accepted into this tick's dispatch batches.
     pub queue_delivered: usize,
     /// Queue writes dropped during drain (defunct binding, lowering
@@ -447,6 +552,10 @@ pub enum MidiStageError {
     /// or the plan install, or `PositionUnrepresentable` on a frame
     /// the plan base cannot express.
     Dispatch(DispatchError),
+    /// A partially applied clock restart left the surface's node
+    /// epochs divergent. MIDI staging is fail-closed until
+    /// [`RoutingControlDispatch::restart_clock`] realigns every node.
+    ClockEpochDiverged,
 }
 
 impl fmt::Display for MidiStageError {
@@ -459,6 +568,7 @@ impl fmt::Display for MidiStageError {
             }
             Self::Boundary(e) => write!(f, "boundary session refused: {e}"),
             Self::Dispatch(e) => write!(f, "midi dispatch refused: {e}"),
+            Self::ClockEpochDiverged => write!(f, "surface clock epochs diverged"),
         }
     }
 }
@@ -503,6 +613,11 @@ struct GenerationSurface {
     /// same pin; freshness is always checked against the *live*
     /// project value, never this snapshot.
     capability_generation: u64,
+    /// A partially applied clock restart left node epochs divergent.
+    /// While set, delivery and observation are fail-closed; a later
+    /// [`RoutingControlDispatch::restart_clock`] call restarts only the
+    /// lagging nodes and clears the flag once their mirror epochs realign.
+    clock_epoch_diverged: bool,
     nodes: BTreeMap<ProcessorId, NodeSurface>,
     catalogs: ParamCatalog,
     plan: EvalPlan,
@@ -669,6 +784,152 @@ impl RoutingControlDispatch {
         self.surface.as_ref().map(|s| &s.report)
     }
 
+    /// Whether a partially applied clock restart left the attached
+    /// surface's node scheduler epochs divergent. While true the
+    /// surface is fail-closed for delivery and observation; only
+    /// [`Self::restart_clock`] may run, restarting lagging nodes until
+    /// every mirror epoch realigns. `false` before attach.
+    #[must_use]
+    pub fn clock_epoch_diverged(&self) -> bool {
+        self.surface
+            .as_ref()
+            .is_some_and(|surface| surface.clock_epoch_diverged)
+    }
+
+    /// The surface mirror's current plugin scheduler clock epoch for
+    /// `processor` — command-predicted after a successful restart push
+    /// and corrected by same-or-newer epoch receipts. `None` before
+    /// attach or when the processor has no control node.
+    #[must_use]
+    pub fn clock_epoch(&self, processor: ProcessorId) -> Option<ClockEpochId> {
+        self.surface
+            .as_ref()?
+            .nodes
+            .get(&processor)
+            .map(|node| node.transport.clock_epoch())
+    }
+
+    fn nodes_clock_epoch_diverged(nodes: &BTreeMap<ProcessorId, NodeSurface>) -> bool {
+        let mut epochs = nodes.values().map(|node| node.transport.clock_epoch());
+        let Some(first) = epochs.next() else {
+            return false;
+        };
+        epochs.any(|epoch| epoch != first)
+    }
+
+    /// Explicitly restarts the plugin-node clock epoch for the attached
+    /// routing surface at `base_frame` in the shared node-cursor frame
+    /// series. `base_frame` must be the current shared cursor head —
+    /// including recovery calls — so the rebase preserves frame continuity
+    /// instead of rewinding node cursors.
+    ///
+    /// This is the routing-path counterpart of
+    /// [`crate::HeadlessDriver::restart_attached_clock`]: every surface
+    /// node receives `DeviceRestart`, the optimistic transport mirrors
+    /// and scheduler-faithful wrap sims move to the new epoch/base frame,
+    /// and pre-restart staged/scheduled transport entries are cleared
+    /// because upstream rejects every pending apply as stale. A restart
+    /// is not a seek, transport-generation bump, plan install, or frame
+    /// re-validation; post-restart transport requires explicit command
+    /// staging through [`Self::boundary_stage_window`], and post-restart
+    /// events require an explicit plan install.
+    ///
+    /// Epoch ownership boundary: [`crate::routing_engine::ObservedBlock`]
+    /// supplies only the physical node-cursor frame series. This surface
+    /// owns per-node scheduler epoch projection through these
+    /// command-predicted mirror updates and later receipt correction.
+    ///
+    /// Uniform application is required. If a bounded node queue refuses
+    /// after earlier nodes accepted, the surface records clock divergence
+    /// and becomes fail-closed. Calling this method again restarts only
+    /// nodes behind the maximum mirror epoch; once every node aligns, the
+    /// divergence clears. A failure before any divergence leaves the
+    /// surface usable, with the refusal typed as [`ClockRestartError`].
+    ///
+    /// # Errors
+    /// [`ClockRestartError::NoSurface`] before attach,
+    /// [`ClockRestartError::InactiveGeneration`] unless the surface is
+    /// RT-active, [`ClockRestartError::NoControlNodes`] when nothing can
+    /// restart, or [`ClockRestartError::QueueFull`] on a node queue
+    /// refusal (possibly after partial application).
+    pub fn restart_clock(
+        &mut self,
+        base_frame: u64,
+        active_generation: Option<u64>,
+    ) -> Result<ClockRestartReport, ClockRestartError> {
+        let surface = self.surface.as_mut().ok_or(ClockRestartError::NoSurface)?;
+        if active_generation != Some(surface.generation) {
+            return Err(ClockRestartError::InactiveGeneration {
+                surface: surface.generation,
+                active: active_generation,
+            });
+        }
+        if surface.nodes.is_empty() {
+            return Err(ClockRestartError::NoControlNodes);
+        }
+        let diverged_before = surface.clock_epoch_diverged;
+        let max_epoch = surface
+            .nodes
+            .values()
+            .map(|node| node.transport.clock_epoch().get())
+            .max()
+            .unwrap_or(0);
+        let target_raw = if diverged_before {
+            max_epoch
+        } else {
+            max_epoch.saturating_add(1)
+        };
+        let target = ClockEpochId::new(target_raw);
+        let mut restarted = Vec::new();
+        let mut epochs: Vec<u64> = surface
+            .nodes
+            .values()
+            .map(|node| node.transport.clock_epoch().get())
+            .collect();
+        for (index, (processor, node)) in surface.nodes.iter_mut().enumerate() {
+            let mut node_restarted = false;
+            while node.transport.clock_epoch().get() < target_raw {
+                if node.dispatch.control().device_restart(base_frame).is_err() {
+                    let diverged = epochs
+                        .iter()
+                        .any(|epoch| Some(*epoch) != epochs.first().copied());
+                    surface.clock_epoch_diverged = diverged;
+                    return Err(ClockRestartError::QueueFull {
+                        processor: *processor,
+                        diverged,
+                    });
+                }
+                node.transport.note_device_restart(base_frame);
+                node.wrap_sim.device_restart(base_frame);
+                epochs[index] = epochs[index].saturating_add(1);
+                node_restarted = true;
+            }
+            if node_restarted {
+                node.staged_transport.clear();
+                node.scheduled_transport.clear();
+                restarted.push(*processor);
+            }
+        }
+        let diverged = Self::nodes_clock_epoch_diverged(&surface.nodes);
+        surface.clock_epoch_diverged = diverged;
+        if diverged {
+            // Internal invariant: successful pushes always advance the
+            // lagging node toward the maximum epoch. This branch is
+            // defensive evidence, not a silent success path.
+            return Err(ClockRestartError::QueueFull {
+                processor: *surface.nodes.keys().next().unwrap_or(&ProcessorId::new(0)),
+                diverged: true,
+            });
+        }
+        Ok(ClockRestartReport {
+            generation: surface.generation,
+            base_frame,
+            clock_epoch: target,
+            restarted,
+            recovered_divergence: diverged_before,
+        })
+    }
+
     /// Reconciles every surface node's production plan with the current
     /// project's complete musical source. Refresh rebuilds copy the prior
     /// plan's payload exactly; unavailable project state is compiled into
@@ -735,6 +996,7 @@ impl RoutingControlDispatch {
         let mut surface = GenerationSurface {
             generation,
             capability_generation: port_capability_generation(project),
+            clock_epoch_diverged: false,
             nodes: BTreeMap::new(),
             catalogs: catalogs.clone(),
             scratch: plan.scratch(),
@@ -810,6 +1072,10 @@ impl RoutingControlDispatch {
             report.stale = true;
             return;
         }
+        if surface.clock_epoch_diverged {
+            report.clock_epochs = ClockEpochSurfaceState::Diverged;
+            return;
+        }
         if surface.plan.is_stale(project) {
             let catalogs = surface.catalogs.clone();
             Self::refresh_surface(surface, project, &catalogs);
@@ -861,6 +1127,12 @@ impl RoutingControlDispatch {
     ) -> FastControlOutcome {
         if !Self::surface_is_current(surface, project) {
             return self.block(FastControlBlock::StaleSurface);
+        }
+        if surface.clock_epoch_diverged {
+            return self.block(FastControlBlock::Dispatch(BindingError::WriteRejected {
+                means: "clock_restart".into(),
+                rejection: "clock_epoch_diverged".into(),
+            }));
         }
         if surface.plan.is_stale(project) {
             let catalogs = surface.catalogs.clone();
@@ -1027,7 +1299,7 @@ impl RoutingControlDispatch {
         call_frames: u32,
     ) -> Option<DispatchCycle> {
         let surface = self.surface.as_mut()?;
-        if surface.generation != generation {
+        if surface.generation != generation || surface.clock_epoch_diverged {
             return None;
         }
         let node = surface.nodes.get_mut(&processor)?;
@@ -1070,18 +1342,37 @@ impl RoutingControlDispatch {
         call_start: EngineFrame,
         call_frames: u32,
     ) -> Option<BTreeMap<ProcessorId, DispatchCycle>> {
+        // Backwards-compatible frame-only adapter: plugin scheduler epochs
+        // are owned by the surface mirrors, so the caller's epoch is not
+        // evidence and is deliberately ignored.
+        self.observe_block_frames(generation, call_start.frame(), call_frames)
+    }
+
+    /// [`Self::observe_block`] with the physical window expressed as the
+    /// node-cursor frame series the engine actually owns. This is the
+    /// production observation contract: `call_start_frame` carries no
+    /// clock-epoch claim. Each node's epoch comes from its restart-aware
+    /// [`TransportMirror`], command-predicted at successful restart push
+    /// and corrected by drained scheduler receipts.
+    #[must_use]
+    pub fn observe_block_frames(
+        &mut self,
+        generation: u64,
+        call_start_frame: u64,
+        call_frames: u32,
+    ) -> Option<BTreeMap<ProcessorId, DispatchCycle>> {
         self.last_observed_loop_discontinuity = false;
         let surface = self.surface.as_mut()?;
-        if surface.generation != generation {
+        if surface.generation != generation || surface.clock_epoch_diverged {
             return None;
         }
-        let start_frame = call_start.frame();
+        let start_frame = call_start_frame;
         let end_frame = start_frame.saturating_add(u64::from(call_frames));
         let mut out = BTreeMap::new();
         let mut discontinuity = false;
         for (processor, node) in &mut surface.nodes {
             let (cycle, node_discontinuity) =
-                Self::observe_node_block(node, call_start, start_frame, end_frame);
+                Self::observe_node_block(node, start_frame, end_frame);
             discontinuity |= node_discontinuity;
             out.insert(*processor, cycle);
         }
@@ -1099,7 +1390,6 @@ impl RoutingControlDispatch {
     /// actually noted into the mirror.
     fn observe_node_block(
         node: &mut NodeSurface,
-        call_start: EngineFrame,
         start_frame: u64,
         end_frame: u64,
     ) -> (DispatchCycle, bool) {
@@ -1137,13 +1427,13 @@ impl RoutingControlDispatch {
         bounds.sort_unstable();
         bounds.dedup();
 
-        let epoch = call_start.epoch();
+        let epoch = node.transport.clock_epoch();
         let mut merged = DispatchCycle {
             observations: Vec::new(),
             receipts: Vec::new(),
         };
         let mut loop_apply = false;
-        let mut first = true;
+        let mut first_span = None;
         for window in bounds.windows(2) {
             let (seg_start, seg_end) = (window[0], window[1]);
             // Commands due at or before this segment head have applied
@@ -1192,17 +1482,56 @@ impl RoutingControlDispatch {
                 }
             }
             merged.receipts.extend(cycle.receipts);
-            if first {
-                node.last_span = Some(span);
-                first = false;
+            if first_span.is_none() {
+                first_span = Some(span);
             }
         }
-        node.transport.note_receipts(&merged.receipts);
+        Self::note_observed_receipts(node, &merged, first_span);
         // Applies due at or past the window end belong to later
         // callbacks — they stay scheduled for the next observation.
         node.scheduled_transport
             .retain(|(due, _)| *due >= end_frame);
         (merged, loop_wrap || loop_apply)
+    }
+
+    /// Folds same-or-newer epoch receipts into the node mirror and
+    /// stores post-block span evidence. Clock epochs are monotonic for
+    /// one plugin scheduler instance: receipts produced before a
+    /// restart can remain in the bounded report channel until a later
+    /// observation (notably while a diverged surface was fail-closed),
+    /// but folding their old epoch tags into the mirror would regress
+    /// the post-restart epoch. They remain in the returned cycle as
+    /// evidence; they just cannot correct current mirror state.
+    fn note_observed_receipts(
+        node: &mut NodeSurface,
+        cycle: &DispatchCycle,
+        first_span: Option<TransportSpan>,
+    ) {
+        let mirror_epoch = node.transport.clock_epoch();
+        let current_receipts: Vec<_> = cycle
+            .receipts
+            .iter()
+            .copied()
+            .filter(|receipt| receipt.clock_epoch.get() >= mirror_epoch.get())
+            .collect();
+        node.transport.note_receipts(&current_receipts);
+        // Projection inside `observe_cycle` uses the staged plan
+        // generation because same-head installs apply before events in
+        // the block; the receipt gate suppresses `Dispatched` when that
+        // install never became live. Stored span evidence is post-block
+        // truth, so correct its epoch/transport/plan axes with the
+        // receipts just drained (the driver path uses the same split).
+        if let Some(mut span) = first_span {
+            let epoch = node.transport.clock_epoch();
+            span.start = EngineFrame::new(epoch, span.start.frame());
+            span.end = EngineFrame::new(epoch, span.end.frame());
+            span.ctx.clock_epoch = epoch;
+            span.ctx.transport_generation = node.transport.effective_generation();
+            if let Some(live_plan) = node.dispatch.scheduler_plan_generation() {
+                span.ctx.plan_generation = live_plan;
+            }
+            node.last_span = Some(span);
+        }
     }
 
     /// Folds one staged [`TransportCommand`] into the mirror at its
@@ -1337,6 +1666,9 @@ impl RoutingControlDispatch {
         if !Self::surface_is_current(surface, project) {
             return Err(BoundaryStageError::StaleSurface);
         }
+        if surface.clock_epoch_diverged {
+            return Err(BoundaryStageError::ClockEpochDiverged);
+        }
         let node = surface
             .nodes
             .get(&processor)
@@ -1387,6 +1719,9 @@ impl RoutingControlDispatch {
         if !Self::surface_is_current(surface, project) {
             return Err(BoundaryStageError::StaleSurface);
         }
+        if surface.clock_epoch_diverged {
+            return Err(BoundaryStageError::ClockEpochDiverged);
+        }
         if active_generation != Some(surface.generation) {
             return Err(BoundaryStageError::InactiveGeneration {
                 surface: surface.generation,
@@ -1423,6 +1758,23 @@ impl RoutingControlDispatch {
         Ok(plan)
     }
 
+    /// Backwards-compatible adapter for hand-constructed windows. The
+    /// epoch half of `call_start` is ignored; loop-wrap derivation uses
+    /// only the physical node-cursor frame series plus the surface's
+    /// restart-aware mirrors.
+    ///
+    /// # Errors
+    /// Same as [`Self::boundary_loop_wraps_frames`].
+    pub fn boundary_loop_wraps(
+        &self,
+        processor: ProcessorId,
+        project: &Project,
+        call_start: EngineFrame,
+        call_frames: u32,
+    ) -> Result<Vec<BoundaryPoint>, BoundaryStageError> {
+        self.boundary_loop_wraps_frames(processor, project, call_start.frame(), call_frames)
+    }
+
     /// Derives the loop-wrap [`BoundaryPoint`]s inside the upcoming
     /// window `[call_start, call_start + call_frames)` from the
     /// node's scheduler-faithful [`WrapSim`] state and its pending
@@ -1452,22 +1804,25 @@ impl RoutingControlDispatch {
     /// surface gating (same as [`Self::boundary_plan_window`]) and
     /// [`BoundaryStageError::NoSession`] when the processor has no
     /// vended control node on the surface.
-    pub fn boundary_loop_wraps(
+    pub fn boundary_loop_wraps_frames(
         &self,
         processor: ProcessorId,
         project: &Project,
-        call_start: EngineFrame,
+        call_start_frame: u64,
         call_frames: u32,
     ) -> Result<Vec<BoundaryPoint>, BoundaryStageError> {
         let surface = self.surface.as_ref().ok_or(BoundaryStageError::NoSurface)?;
         if !Self::surface_is_current(surface, project) {
             return Err(BoundaryStageError::StaleSurface);
         }
+        if surface.clock_epoch_diverged {
+            return Err(BoundaryStageError::ClockEpochDiverged);
+        }
         let node = surface
             .nodes
             .get(&processor)
             .ok_or(BoundaryStageError::NoSession(processor))?;
-        let ws = call_start.frame();
+        let ws = call_start_frame;
         let we = ws.saturating_add(u64::from(call_frames));
         // Scheduled applies carry absolute dues resolved by earlier
         // `observe_block` calls; staged ones resolve against this
@@ -1546,6 +1901,9 @@ impl RoutingControlDispatch {
         if !Self::surface_is_current(surface, project) {
             return Err(MidiStageError::StaleSurface);
         }
+        if surface.clock_epoch_diverged {
+            return Err(MidiStageError::ClockEpochDiverged);
+        }
         let generation = surface.generation;
         let capability = port_capability_generation(project);
         let node = surface
@@ -1595,6 +1953,9 @@ impl RoutingControlDispatch {
         let surface = self.surface.as_mut().ok_or(MidiStageError::NoSurface)?;
         if !Self::surface_is_current(surface, project) {
             return Err(MidiStageError::StaleSurface);
+        }
+        if surface.clock_epoch_diverged {
+            return Err(MidiStageError::ClockEpochDiverged);
         }
         let node = surface
             .nodes

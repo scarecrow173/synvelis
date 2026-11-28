@@ -105,6 +105,7 @@ pub use publish::{
 };
 pub use resolver::PreparedClip;
 pub use routing_control::{
+    BoundaryStageError, ClockEpochSurfaceState, ClockRestartError, ClockRestartReport,
     ControlDispatchError, FastControlBlock, FastControlBlockKind, FastControlOutcome,
     FastControlWrite, MidiStageError, MidiStageReport, MusicalTransportEvidence,
     MusicalTransportSyncReport, ParamCatalog, ReportDrainReport, RoutingControlDispatch,

@@ -54,16 +54,16 @@ relations:
 `rt.process` 呼出し（`run` の各 block と `seek` の quiesce pass）を
 見る唯一の場所なので、node cursor domain の head 追跡と generation
 判定をここに置き、処理済み block ごとに observer callback で
-`(generation, call_start, call_frames)` を報告する。
+`(generation, call_start_frame, call_frames)` を報告する。
 `SessionRoutingEngine::run` がその報告を受けて attach 済み
-`RoutingControlDispatch::observe_block` を駆動し、merged
+`RoutingControlDispatch::observe_block_frames` を駆動し、merged
 `DispatchCycle` を `Inner` に buffer する。app は `ui_pump` 周期で
 buffer を drain し `feed_control_cycle` へ流す。
 
 ## cursor domain の根拠（設計の中核）
 
-`observe_block` の `call_start` は **node cursor domain** でなければ
-ならない:
+`observe_block_frames` の `call_start_frame` は **node cursor frame
+series** でなければならない:
 
 - `PluginNode.cursor` は attach 時に `EngineFrame(ClockEpochId(0), 0)`
   で始まり（ruviform `attach.rs`/`node.rs`）、その plan が
@@ -74,10 +74,15 @@ buffer を drain し `feed_control_cycle` へ流す。
   engine domain であり、rt が実際に処理した frame 数とも node
   cursor とも一致しない（publish 前の処理 block・seek・activation
   タイミングの全てで乖離し得る）。
-- node cursor の epoch は routing path では常に `ClockEpochId(0)` —
-  `boundary_stage_window`/`ParamDispatch` は `request`/
-  `install_plan` のみを送り、`SetClock`/`DeviceRestart`/
-  `set_clock_anchor` を routing-path node へ送る経路は存在しない。
+- engine は plugin scheduler の epoch を所有しない。`DeviceRestart`
+  は node ごとの control queue へ届き、partial application の可能性も
+  あるため、単一の engine-wide epoch を honest に mint できない。
+  そこで `ObservedBlock` は physical node-cursor frame series だけを
+  供給し、`RoutingControlDispatch` が node ごとの restart-aware
+  `TransportMirror`（successful `DeviceRestart` push による予測 +
+  drained receipt による補正）から span epoch を導出する。新規 node
+  instance は依然 epoch 0 で attach されるが、同一 generation 内の
+  explicit restart 後は epoch 0 を主張しない。
 
 したがって engine は「最後に処理した block がどの generation の
 node cursor をいくつ進めたか」だけを追跡すればよい:
@@ -86,10 +91,10 @@ node cursor をいくつ進めたか」だけを追跡すればよい:
 - `observe_head`: 次の `rt.process` が始まる node frame
   （= 直近 block の開始 head + その frames）。
 - block 完了後に `ran = active_generation`（process 後 snapshot）を
-  読み、`ran == observe_gen` なら `call_start = observe_head`、
-  異なればその block が activation block なので `call_start = 0`
+  読み、`ran == observe_gen` なら `call_start_frame = observe_head`、
+  異なればその block が activation block なので `call_start_frame = 0`
   （node cursor は活性化 block で 0 から数え始める）。その後
-  `observe_gen = ran`、`observe_head = call_start + frames`。
+  `observe_gen = ran`、`observe_head = call_start_frame + frames`。
 
 この規則は seek の quiesce pass を含む全 `rt.process` に適用する —
 観測の有無に関わらず head は進む（観測しない block の report は
@@ -105,8 +110,10 @@ node cursor をいくつ進めたか」だけを追跡すればよい:
 - `RoutingEngine::seek_observed(engine_frame, observe)` — quiesce
   pass の `rt.process` 成功時に同じ window を報告する。
   `seek` は no-op observer へ delegate。
-- `ObservedBlock { generation: u64, call_start: EngineFrame,
-  call_frames: u32 }` — observer へ渡す 1 block 分の証拠。
+- `ObservedBlock { generation: u64, call_start_frame: u64,
+  call_frames: u32 }` — observer へ渡す 1 block 分の物理証拠。
+  epoch を持たないのは意図的であり、plugin scheduler epoch は
+  control surface の per-node mirror/receipt authority に置く。
   `call_frames` は `u32::try_from(frames).unwrap_or(u32::MAX)`
   （`observe_node_block` と同じ飽和規則）。
 
@@ -114,7 +121,20 @@ callback 形状を選んだ理由: `SessionRoutingEngine` は `Inner` 内の
 `dispatch: Option<RoutingControlDispatch>` と `bridge.engine` を同時に
 借りる必要があり、engine が dispatch を直接知る設計（同一 crate
 とはいえ循環参照的）より「engine は window の真実だけを報告し、
-消費側が `observe_block` を呼ぶ」分離が境界として正しい。
+消費側が `observe_block_frames` を呼ぶ」分離が境界として正しい。
+
+### restart epoch ownership
+
+clock restart は routing engine ではなく `RoutingControlDispatch` が
+所有する。engine は graph/process 境界の物理 frame series しか観測できず、
+one-shot vend 済みの node control を再取得できない。一方 surface は各
+node の control handle・`TransportMirror`・`WrapSim`・receipt drain を
+既に所有する。したがって `restart_clock(base_frame)` は全 node へ
+`DeviceRestart` を送り、成功した push だけを optimistic に mirror へ
+fold し、後続 receipt を最終 truth とする。partial application が起きた
+場合は single generation-wide epoch を装わず、surface を diverged として
+fail-closed にする。これが mixed-epoch delivery/observation を防ぐ境界
+である。
 
 ## app 側の流れ
 
@@ -122,8 +142,8 @@ callback 形状を選んだ理由: `SessionRoutingEngine` は `Inner` 内の
 
 1. `inner.borrow_mut()` → `inner.bridge.engine_mut()` と
    `inner.dispatch` を disjoint field borrow で同時に取る。
-2. `run_observed` の observer 内で `dispatch.observe_block(
-   window.generation, window.call_start, window.call_frames)` を呼ぶ。
+2. `run_observed` の observer 内で `dispatch.observe_block_frames(
+   window.generation, window.call_start_frame, window.call_frames)` を呼ぶ。
    surface generation が ran generation と一致しない window は
    `None` で捨てられる（published 未活性・stale surface・
    pre-activation 全て fail-closed）。

@@ -64,10 +64,24 @@ composition root 経路を使い、engine 駆動は
   plan（generation 1）
 - **When** `engine.run(blocks, policy)` を連続で呼ぶ
 - **Then** 最初の block は activation block なので
-  `call_start = EngineFrame(ClockEpochId(0), 0)` で観測され、
-  以降の block は node cursor が block 長ずつ進んだ head
-  （`block_frames` 刻み）で観測される。engine `cursor()` の値とは
-  独立（publish 前処理・seek で乖離し得ることを別 Rule で pin）。
+  `call_start_frame = 0` で観測され、以降の block は node cursor が
+  block 長ずつ進んだ head（`block_frames` 刻み）で観測される。
+  `ObservedBlock` は物理 frame series のみを供給し、epoch は
+  control surface の restart-aware mirror/receipt が導出する。
+  engine `cursor()` の値とは独立（publish 前処理・seek で乖離し得る
+  ことを別 Rule で pin）。
+
+### Rule: restart 後の epoch は control surface が導出する
+
+- **Given** RT-active generation の surface に explicit clock restart
+  （`restart_clock` → `DeviceRestart`）が uniform に staged されている
+- **When** 次の production engine-driven block を `run_observed` +
+  `observe_block_frames` で観測する
+- **Then** `ObservedBlock` は frame series のみを供給し、span/start
+  frame の epoch は surface mirror が予測し receipt が補正した
+  post-restart `ClockEpochId` を報告する。engine が黙って epoch 0 を
+  mint しない。pending apply は upstream が stale として reject し、
+  拒否された staged plan は live として報告されない。
 
 ### Rule: generation 不一致 window は fail-closed
 
@@ -82,7 +96,7 @@ composition root 経路を使い、engine 駆動は
 - **Given** node cursor が `N` まで進んだ状態で `seek` を実行
 - **When** quiesce pass の `rt.process` が成功する
 - **Then** その pass 分の node head が追跡され、後続 `run` の
-  `call_start` が node 実体の cursor と一致する（engine cursor の
+  `call_start_frame` が node 実体の cursor frame と一致する（engine cursor の
   seek 再 anchor に引きずられない）。
 
 ### Rule: staged 制御の配送が正しい window で Dispatched
