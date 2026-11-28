@@ -41,13 +41,13 @@ relations:
     - "https://github.com/scarecrow173/synvelis/issues/662"
 ---
 
-# Issue #659 Journal・Authorization 形式的検証再設計 — slice1-3 ledger/matrix
+# Issue #659 Journal・Authorization 形式的検証再設計 — slice1-4 ledger/matrix
 
 ## 1. 目的と境界
 
-本書は `scarecrow173/synvelis#659` の slice 1 として、Issue #601 で導入された Journal・Authorization 検証を Property 起点で棚卸し、後続 slice が実装する representative proof・runner 分類・mutation 設計の基盤を定め、slice 2 の selective proof 結果と slice 3 の selective proof cost/mutation matrix を同期したものである。上位の規範は `POLICIES.md` §6.1〜§6.6 と `evidence/rf1014/verification.md` であり、本書はそこから派生する製品固有の検証設計である。
+本書は `scarecrow173/synvelis#659` の slice 1 として、Issue #601 で導入された Journal・Authorization 検証を Property 起点で棚卸し、後続 slice が実装する representative proof・runner 分類・mutation 設計の基盤を定め、slice 2 の selective proof 結果、slice 3 の selective proof cost/mutation matrix、slice 4 の K-RJ-04 session proof boundary 再設計と selective proof Pass を同期したものである。上位の規範は `POLICIES.md` §6.1〜§6.6 と `evidence/rf1014/verification.md` であり、本書はそこから派生する製品固有の検証設計である。
 
-slice 1 は設計と inventory に限定し、製品コード、proof harness、Property Test、`tools/run-formal-kani.mjs`、mise lane、CI/workflow を変更しなかった。slice 2 は selective runner interface と `K-RJ-03`/`K-RJ-04` の実走結果だけを同期し、slice 3 は低コスト proof 3 件の cost と 5 件の mutation matrix を同期した。slice 4 は K-RJ-04 に限定し、proptest-only test code を Kani codegen から外す test-only boundary と、illegal-transition error text の有限 static lookup への再設計を行った。bound、assume、unwind、状態数、acceptance gate、mise lane、CI/workflow は変更していない。`docs/specs/formal-verification.md` の最終的な Verification Specification 再構成と証跡/手順分離は `scarecrow173/synvelis#662` が担うため、本書はその構成を先取りせず、Issue #601 当時の spec と slice 1/2/3 で確定した設計判断を分けて記録する。
+slice 1 は設計と inventory に限定し、製品コード、proof harness、Property Test、`tools/run-formal-kani.mjs`、mise lane、CI/workflow を変更しなかった。slice 2 は selective runner interface と `K-RJ-03`/`K-RJ-04` の実走結果だけを同期し、slice 3 は低コスト proof 3 件の cost と 5 件の mutation matrix を同期した。slice 4 は K-RJ-04 に限定し、proptest-only test code を Kani codegen から外す test-only boundary と、illegal-transition error text の有限 static lookup への再設計を行った。bound、assume、unwind、状態数、acceptance gate、mise lane、CI/workflow は変更していない。`docs/specs/formal-verification.md` の最終的な Verification Specification 再構成と証跡/手順分離は `scarecrow173/synvelis#662` が担うため、本書はその構成を先取りせず、Issue #601 当時の spec と slice 1/2/3/4 で確定した設計判断を分けて記録する。
 
 ## 2. 入力正本と inventory の作り方
 
