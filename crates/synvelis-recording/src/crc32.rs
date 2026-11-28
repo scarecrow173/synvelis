@@ -27,14 +27,59 @@ const fn build_table() -> [u32; 256] {
 
 static TABLE: [u32; 256] = build_table();
 
+const SMALL_INPUT_LEN: usize = 64;
+const POLYNOMIAL: u32 = 0xEDB8_8320;
+
+const fn build_small_table() -> [u32; 16] {
+    let mut table = [0u32; 16];
+    let mut i = 0usize;
+    while i < 16 {
+        #[allow(clippy::cast_possible_truncation)]
+        let mut c = i as u32;
+        let mut k = 0;
+        while k < 4 {
+            c = if c & 1 != 0 {
+                POLYNOMIAL ^ (c >> 1)
+            } else {
+                c >> 1
+            };
+            k += 1;
+        }
+        table[i] = c;
+        i += 1;
+    }
+    table
+}
+
+static SMALL_TABLE: [u32; 16] = build_small_table();
+
+fn update_small(mut state: u32, bytes: &[u8]) -> u32 {
+    for &b in bytes {
+        state ^= u32::from(b);
+        state = SMALL_TABLE[(state & 0xF) as usize] ^ (state >> 4);
+        state = SMALL_TABLE[(state & 0xF) as usize] ^ (state >> 4);
+    }
+    state
+}
+
+fn update_state(mut state: u32, bytes: &[u8]) -> u32 {
+    if bytes.len() <= SMALL_INPUT_LEN {
+        return update_small(state, bytes);
+    }
+    for &b in bytes {
+        state = TABLE[((state ^ u32::from(b)) & 0xFF) as usize] ^ (state >> 8);
+    }
+    state
+}
+
+pub(crate) fn crc32_small(bytes: &[u8]) -> u32 {
+    !update_small(!0u32, bytes)
+}
+
 /// `bytes` の CRC32（初期 0・最終 XOR 込みの標準値）。
 #[must_use]
 pub fn crc32(bytes: &[u8]) -> u32 {
-    let mut c = !0u32;
-    for &b in bytes {
-        c = TABLE[((c ^ u32::from(b)) & 0xFF) as usize] ^ (c >> 8);
-    }
-    !c
+    !update_state(!0u32, bytes)
 }
 
 /// 逐次 CRC32。`update` を繰り返して `finish` で確定する。
@@ -52,9 +97,7 @@ impl Crc32 {
 
     /// `bytes` を畳み込む。
     pub fn update(&mut self, bytes: &[u8]) {
-        for &b in bytes {
-            self.state = TABLE[((self.state ^ u32::from(b)) & 0xFF) as usize] ^ (self.state >> 8);
-        }
+        self.state = update_state(self.state, bytes);
     }
 
     /// 確定値（標準 CRC32）。
