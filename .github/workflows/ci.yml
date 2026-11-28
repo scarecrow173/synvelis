@@ -517,7 +517,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test_list="$(mise exec -- cargo test --workspace --locked rt_ -- --list)"
+          cargo_profile_args=()
+          if [ "${MISE_ENV:-}" = "ci" ]; then
+            cargo_profile_args+=(--profile ci)
+          fi
+          test_list="$(mise exec -- cargo test --workspace --locked "${cargo_profile_args[@]}" rt_ -- --list)"
           strict_count="$(printf '%s\n' "$test_list" | grep -Ec '(^|::)rt_[^[:space:]]+: test$' || true)"
           echo "Strict rt_ contract tests: $strict_count"
           test "$strict_count" -gt 0
