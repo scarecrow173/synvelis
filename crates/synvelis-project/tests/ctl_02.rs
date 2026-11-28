@@ -2041,6 +2041,63 @@ fn v16_snapshot_rejects_each_noncanonical_internal_spec_field() {
     }
 }
 
+/// A current-schema snapshot whose send gain reference still names a
+/// send-owned, otherwise canonical target is foreign when only the
+/// target role deviates from `SendLevel`: load rejects it instead of
+/// repairing or silently treating the send as unconfigured. The valid
+/// fixture is the positive control and must round-trip to the same
+/// target identity.
+#[test]
+fn current_schema_rejects_send_gain_target_with_non_send_level_role() {
+    let mut f = adopt_fixture();
+    let canonical = (
+        ValueKind::Continuous,
+        ParamMapping::Linear,
+        AutomationTimeScope::ProjectMusical,
+        None,
+    );
+    let target = add_free_target(&mut f.c, ControlOwner::Track(f.track), canonical);
+    f.c.apply(cmd(
+        &f.c,
+        ProjectOp::SetSendGainTarget {
+            send_id: f.send,
+            gain_target: Some(target),
+        },
+    ))
+    .unwrap();
+    assert_eq!(send_level_target_id(f.c.live(), f.send), Some(target));
+    f.c.live().validate_references().unwrap();
+
+    let valid_store = save_envelope_at_schema(f.c.live(), f.c.live_revision(), SCHEMA_VERSION);
+    let mut valid_loaded = controller();
+    valid_loaded.load(&valid_store).unwrap();
+    valid_loaded.live().validate_references().unwrap();
+    assert_eq!(
+        send_level_target_id(valid_loaded.live(), f.send),
+        Some(target)
+    );
+
+    let mut current = f.c.live().clone();
+    let mutated = current.control.targets.get_mut(&target).unwrap();
+    mutated.role = ParameterRole::Generic;
+    assert_eq!(mutated.owner, ControlOwner::Send(f.send));
+    assert_eq!(mutated.kind, ValueKind::Continuous);
+    assert_eq!(mutated.mapping, ParamMapping::Linear);
+    assert_eq!(mutated.time_scope, AutomationTimeScope::ProjectMusical);
+    assert_eq!(mutated.capability, None);
+
+    let store = save_envelope_at_schema(&current, f.c.live_revision(), SCHEMA_VERSION);
+    let mut loaded = controller();
+    let err = loaded.load(&store).unwrap_err();
+    let Error::Validation(message) = err else {
+        panic!("non-SendLevel send gain target must fail as validation: {err:?}");
+    };
+    assert!(message.contains(&f.send.to_string()), "{message}");
+    assert!(message.contains(&target.to_string()), "{message}");
+    assert!(message.contains("Generic"), "{message}");
+    assert!(message.contains("SendLevel"), "{message}");
+}
+
 /// Current-state validity covers both a fresh project and a legacy body
 /// after the full ordered ladder. The existing v9 strip seeding step and
 /// v15 canonicalization compose; neither leaves state the v16 oracle
