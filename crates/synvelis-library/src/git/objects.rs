@@ -22,6 +22,7 @@ use std::time::{Duration, Instant};
 
 use crate::context::ProviderContext;
 use crate::error::{ProviderError, ProviderErrorKind};
+use crate::git::GitRemoteScheme;
 use crate::git::url::GitRemoteUrl;
 use crate::id::CredentialKey;
 
@@ -206,6 +207,7 @@ impl GitRunner {
         Err(classify_failure(
             String::from_utf8_lossy(&output.stderr).as_ref(),
             output.status.code(),
+            self.remote.scheme(),
         ))
     }
 
@@ -271,6 +273,7 @@ impl GitRunner {
                 return Err(classify_failure(
                     String::from_utf8_lossy(&stderr_bytes).as_ref(),
                     status.code(),
+                    self.remote.scheme(),
                 ));
             }
         }
@@ -306,6 +309,7 @@ impl GitRunner {
             stdout,
             err_h: Some(err_h),
             done,
+            transport: self.remote.scheme(),
         })
     }
 }
@@ -376,6 +380,7 @@ pub(crate) struct GitObjectStream {
     stdout: ChildStdout,
     err_h: Option<JoinHandle<Vec<u8>>>,
     done: Arc<AtomicBool>,
+    transport: GitRemoteScheme,
 }
 
 impl GitObjectStream {
@@ -395,6 +400,7 @@ impl GitObjectStream {
             Err(classify_failure(
                 String::from_utf8_lossy(&stderr).as_ref(),
                 status.code(),
+                self.transport,
             ))
         }
     }
@@ -597,16 +603,21 @@ pub(crate) fn is_pointer_sized(size: u64) -> bool {
     size <= LFS_POINTER_MAX as u64
 }
 
-/// Classifies git's stderr + exit status into a typed error kind.
+/// Classifies git's stderr + exit status in the context of the remote
+/// transport into a typed error kind.
 /// Pure function — the unit-testable heart of failure mapping.
 /// Credential-bearing stderr is never echoed into `detail` beyond a
 /// short sanitized classification tag.
-pub(crate) fn classify_failure(stderr: &str, code: Option<i32>) -> ProviderError {
-    let kind = classify_kind(stderr, code);
+pub(crate) fn classify_failure(
+    stderr: &str,
+    code: Option<i32>,
+    transport: GitRemoteScheme,
+) -> ProviderError {
+    let kind = classify_kind(stderr, code, transport);
     ProviderError::new(kind, sanitize_detail(stderr))
 }
 
-fn classify_kind(stderr: &str, code: Option<i32>) -> ProviderErrorKind {
+fn classify_kind(stderr: &str, code: Option<i32>, transport: GitRemoteScheme) -> ProviderErrorKind {
     let s = stderr.to_ascii_lowercase();
     // Authentication first — git reports auth failures through many
     // transports (http 401/403, ssh, credential helper).
@@ -622,7 +633,9 @@ fn classify_kind(stderr: &str, code: Option<i32>) -> ProviderErrorKind {
     {
         return ProviderErrorKind::AuthExpired;
     }
-    if s.contains("429")
+    let numeric_http_429 = matches!(transport, GitRemoteScheme::Http | GitRemoteScheme::Https)
+        && contains_http_status_429(&s);
+    if numeric_http_429
         || s.contains("too many requests")
         || s.contains("rate limit")
         || s.contains("secondary rate limit")
@@ -675,6 +688,68 @@ fn classify_kind(stderr: &str, code: Option<i32>) -> ProviderErrorKind {
     }
 }
 
+fn contains_http_status_429(s: &str) -> bool {
+    contains_http_version_status_429(s) || contains_returned_error_429(s)
+}
+
+fn contains_http_version_status_429(s: &str) -> bool {
+    let mut tokens = s.split_ascii_whitespace().peekable();
+    while let Some(token) = tokens.next() {
+        if is_http_version_token(token)
+            && tokens.peek().is_some_and(|next| is_status_429_token(next))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn contains_returned_error_429(s: &str) -> bool {
+    const PHRASE: &str = "returned error:";
+    s.match_indices(PHRASE).any(|(idx, _)| {
+        s[idx + PHRASE.len()..]
+            .split_ascii_whitespace()
+            .next()
+            .is_some_and(is_status_429_token)
+    })
+}
+
+fn is_http_version_token(token: &str) -> bool {
+    let token = trim_token_punctuation(token);
+    if token == "http" {
+        return true;
+    }
+    let Some(version) = token.strip_prefix("http/") else {
+        return false;
+    };
+    let mut parts = version.split('.');
+    if !is_decimal(parts.next().unwrap_or_default()) {
+        return false;
+    }
+    match (parts.next(), parts.next()) {
+        (None, None) => true,
+        (Some(minor), None) => is_decimal(minor),
+        _ => false,
+    }
+}
+
+fn is_status_429_token(token: &str) -> bool {
+    trim_token_punctuation(token) == "429"
+}
+
+fn is_decimal(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn trim_token_punctuation(token: &str) -> &str {
+    token.trim_matches(|c: char| {
+        matches!(
+            c,
+            ';' | ',' | '.' | ':' | '(' | ')' | '[' | ']' | '"' | '\''
+        )
+    })
+}
+
 /// Reduces stderr to a bounded, credential-safe diagnostic tag.
 /// Git can echo URLs (and historically tokens in them) into stderr;
 /// when a URL is present we keep only `scheme://host/` — userinfo
@@ -708,51 +783,131 @@ fn spawn_error(op: &'static str, e: &std::io::Error) -> ProviderError {
 mod tests {
     use super::*;
 
+    fn assert_kind(stderr: &str, transport: GitRemoteScheme, expected: ProviderErrorKind) {
+        assert_eq!(
+            classify_kind(stderr, Some(128), transport),
+            expected,
+            "{stderr}"
+        );
+    }
+
+    fn assert_not_rate_limited(stderr: &str, transport: GitRemoteScheme) {
+        assert_ne!(
+            classify_kind(stderr, Some(128), transport),
+            ProviderErrorKind::RateLimited,
+            "{stderr}"
+        );
+    }
+
     #[test]
     fn classifies_common_failures() {
-        assert_eq!(
-            classify_kind(
-                "fatal: Authentication failed for 'https://x/r.git/'",
-                Some(128)
+        let https = GitRemoteScheme::Https;
+        let file = GitRemoteScheme::File;
+        assert_kind(
+            "fatal: Authentication failed for 'https://x/r.git/'",
+            https,
+            ProviderErrorKind::AuthExpired,
+        );
+        assert_kind(
+            "fatal: unable to access 'https://x/r.git/': The requested URL returned error: 403",
+            https,
+            ProviderErrorKind::AuthExpired,
+        );
+        for stderr in [
+            "error: RPC failed; HTTP 429 curl 22",
+            "fatal: unable to access 'https://example.invalid/repo.git/': The requested URL returned error: 429",
+            "error: RPC failed; HTTP/1.1 429",
+        ] {
+            assert_kind(stderr, https, ProviderErrorKind::RateLimited);
+        }
+        assert_kind(
+            "error: RPC failed; http/2 429",
+            GitRemoteScheme::Http,
+            ProviderErrorKind::RateLimited,
+        );
+        assert_kind(
+            "remote: rate limit exceeded",
+            file,
+            ProviderErrorKind::RateLimited,
+        );
+        assert_kind(
+            "remote: Too Many Requests",
+            https,
+            ProviderErrorKind::RateLimited,
+        );
+        assert_kind(
+            "remote: secondary rate limit",
+            https,
+            ProviderErrorKind::RateLimited,
+        );
+        assert_kind(
+            "fatal: unable to access 'https://x/r.git/': Could not resolve host: x",
+            https,
+            ProviderErrorKind::Offline,
+        );
+        assert_kind(
+            "fatal: remote error: uploadpack: not our ref filtering not recognized",
+            https,
+            ProviderErrorKind::UnsupportedCapability,
+        );
+        assert_kind(
+            "fatal: Not a valid object name abc123",
+            https,
+            ProviderErrorKind::NotFound,
+        );
+        assert_kind(
+            "fatal: ambiguous argument 'main': unknown revision",
+            https,
+            ProviderErrorKind::NotFound,
+        );
+    }
+
+    #[test]
+    fn does_not_classify_non_status_429_as_rate_limit() {
+        let https = GitRemoteScheme::Https;
+        let file = GitRemoteScheme::File;
+        for stderr in [
+            "fatal: 'C:/temp/synvelis-lib-gitfix-429-0/remote.git' does not appear to be a git repository",
+            "fatal: '/tmp/synvelis-lib-gitfix-429-0/remote.git' does not appear to be a git repository",
+        ] {
+            let kind = classify_kind(stderr, Some(128), file);
+            assert!(
+                matches!(
+                    kind,
+                    ProviderErrorKind::Offline
+                        | ProviderErrorKind::TransientIo
+                        | ProviderErrorKind::NotFound
+                ),
+                "{stderr}: {kind:?}"
+            );
+        }
+        assert_kind(
+            "fatal: unable to access 'https://example.invalid/repos/429/repo.git/': Could not resolve host: example.invalid",
+            https,
+            ProviderErrorKind::Offline,
+        );
+        assert_kind(
+            "fatal: Not a valid object name 19c10ccecaa1815078cbfa4dc1113eb06038429",
+            https,
+            ProviderErrorKind::NotFound,
+        );
+        for (stderr, transport) in [
+            (
+                "fatal: could not create work tree dir 'synvelis-lib-gitfix-429-0/mirror'",
+                file,
             ),
-            ProviderErrorKind::AuthExpired
-        );
-        assert_eq!(
-            classify_kind(
-                "fatal: unable to access 'https://x/r.git/': The requested URL returned error: 403",
-                Some(128)
+            (
+                "fatal: diagnostic artifact 429 without an HTTP status",
+                https,
             ),
-            ProviderErrorKind::AuthExpired
-        );
-        assert_eq!(
-            classify_kind("error: RPC failed; HTTP 429 curl 22", Some(128)),
-            ProviderErrorKind::RateLimited
-        );
-        assert_eq!(
-            classify_kind(
-                "fatal: unable to access 'https://x/r.git/': Could not resolve host: x",
-                Some(128)
+            ("error: RPC failed; HTTP 429 curl 22", file),
+            (
+                "fatal: unable to access 'file:///tmp/repo.git/': The requested URL returned error: 429",
+                file,
             ),
-            ProviderErrorKind::Offline
-        );
-        assert_eq!(
-            classify_kind(
-                "fatal: remote error: uploadpack: not our ref filtering not recognized",
-                Some(128)
-            ),
-            ProviderErrorKind::UnsupportedCapability
-        );
-        assert_eq!(
-            classify_kind("fatal: Not a valid object name abc123", Some(128)),
-            ProviderErrorKind::NotFound
-        );
-        assert_eq!(
-            classify_kind(
-                "fatal: ambiguous argument 'main': unknown revision",
-                Some(128)
-            ),
-            ProviderErrorKind::NotFound
-        );
+        ] {
+            assert_not_rate_limited(stderr, transport);
+        }
     }
 
     #[test]
