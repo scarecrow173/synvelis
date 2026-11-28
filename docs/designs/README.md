@@ -319,3 +319,4 @@ Directory: `docs/designs`
 | DESIGN-dynTm03Qw8Lm4Vx7Kr | TIM-03 dynamic musical transport | approved | [tim-03-dynamic-musical-transport.md](./tim-03-dynamic-musical-transport.md) |
 | DESIGN-fbD127mQw4Ln8KrTyVzB | TIM-03 frame/boundary matrix | approved | [tim-03-frame-boundary-matrix.md](./tim-03-frame-boundary-matrix.md) |
 | DESIGN-tm03De127UndoRedo | TIM-03 tempo undo/redo identity | approved | [tim-03-dynamic-tempo-undo-redo.md](./tim-03-dynamic-tempo-undo-redo.md) |
+| DESIGN-Tim04RestoreAdmission01 | TIM-04 restore admission design | approved | [tim-04-restore-admission.md](./tim-04-restore-admission.md) |

@@ -8,8 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use synvelis_project::plugin_state::{
-    PLUGIN_STATE_SCHEMA_VERSION, PluginStateStoreOperation, PluginStateStorePublishEffect,
-    plugin_state_manifest_name,
+    PLUGIN_STATE_SCHEMA_VERSION, PluginStateRebindReason, PluginStateRestoreAdmissionFailure,
+    PluginStateStoreOperation, PluginStateStorePublishEffect, plugin_state_manifest_name,
 };
 use synvelis_project::*;
 
@@ -51,19 +51,23 @@ fn add_processor(c: &mut ProjectController, name: &str, binding: ProcessorBindin
     *c.live().routing.processors.keys().next_back().unwrap()
 }
 
-fn resolved(name: &str) -> ProcessorBinding {
-    ProcessorBinding::Resolved(PluginRef {
+fn plugin_ref(name: &str) -> PluginRef {
+    PluginRef {
         descriptor: format!("vendor.{name}"),
         version: "1.0.0".into(),
         capability_revision: 7,
-    })
+    }
 }
 
-fn binding_for(pid: u128) -> PluginStateBinding {
+fn resolved(name: &str) -> ProcessorBinding {
+    ProcessorBinding::Resolved(plugin_ref(name))
+}
+
+fn binding_for(reference: &PluginRef) -> PluginStateBinding {
     PluginStateBinding {
-        descriptor: format!("vendor.p{pid}"),
-        version: "1.0.0".into(),
-        capability_revision: 7,
+        descriptor: reference.descriptor.clone(),
+        version: reference.version.clone(),
+        capability_revision: reference.capability_revision,
         host_runtime_instance: "mock-host".into(),
         graph_generation: 3,
     }
@@ -96,9 +100,14 @@ impl MockPort {
         }
     }
 
-    fn bind_all(&mut self, ids: &[ProcessorId]) {
+    fn bind_all(&mut self, project: &Project, ids: &[ProcessorId]) {
         for id in ids {
-            self.bindings.insert(*id, binding_for(id.raw()));
+            let Some(processor) = project.routing.processors.get(id) else {
+                continue;
+            };
+            if let ProcessorBinding::Resolved(reference) = &processor.binding {
+                self.bindings.insert(*id, binding_for(reference));
+            }
         }
     }
 }
@@ -153,6 +162,48 @@ fn restore_request(
         manifest,
         project: c.live(),
     }
+}
+
+fn read_published_manifest<S: PluginStateStore>(store: &S, name: &str) -> PluginStateManifest {
+    let bytes = store.read_manifest(name).unwrap();
+    serde_json::from_slice(&bytes).unwrap()
+}
+
+fn republish_manifest<S: PluginStateStore>(
+    store: &mut S,
+    manifest: &PluginStateManifest,
+) -> String {
+    let bytes = serde_json::to_vec(manifest).unwrap();
+    store.save_manifest(&bytes).unwrap()
+}
+
+fn save_memory_fixture(
+    blob: &[u8],
+) -> (
+    ProjectController,
+    ProcessorId,
+    PluginStateSession<MockPort, InMemoryPluginStateStore>,
+    String,
+) {
+    let (c, processor, port) = captured_matrix_fixture(blob, StateCaptureQuality::Coordinated);
+    let mut session = PluginStateSession::new(port, InMemoryPluginStateStore::new());
+    let receipt = session
+        .save(&save_request(&c, StateQualityPolicy::Standard))
+        .unwrap();
+    (c, processor, session, receipt.manifest_name.unwrap())
+}
+
+fn assert_strict_admission_failure(
+    error: &PluginStateError,
+    expected: impl Fn(&PluginStateRestoreAdmissionFailure) -> bool,
+) {
+    let PluginStateError::RestoreAdmissionRejected { failures, .. } = error else {
+        panic!("expected RestoreAdmissionRejected, got {error:?}");
+    };
+    assert!(
+        failures.iter().any(expected),
+        "expected admission failure kind missing from {failures:?}"
+    );
 }
 
 /// Store wrapper injecting publish-effect faults while delegating
@@ -443,7 +494,7 @@ fn captured_matrix_fixture(
     let mut c = controller();
     let processor = add_processor(&mut c, "matrix", resolved("matrix"));
     let mut port = MockPort::default();
-    port.bind_all(&[processor]);
+    port.bind_all(c.live(), &[processor]);
     port.captures
         .insert(processor, Ok(MockPort::capture_ok(blob, quality)));
     (c, processor, port)
@@ -475,7 +526,7 @@ fn standard_save_records_all_quality_classes_and_publishes() {
     let unsup = add_processor(&mut c, "unsup", resolved("unsup"));
 
     let mut port = MockPort::default();
-    port.bind_all(&[coord, quiet, best, unsup]);
+    port.bind_all(c.live(), &[coord, quiet, best, unsup]);
     port.captures.insert(
         coord,
         Ok(MockPort::capture_ok(
@@ -549,7 +600,7 @@ fn strict_save_rejects_degraded_and_publishes_nothing() {
     let best = add_processor(&mut c, "best", resolved("best"));
 
     let mut port = MockPort::default();
-    port.bind_all(&[coord, best]);
+    port.bind_all(c.live(), &[coord, best]);
     port.captures.insert(
         best,
         Ok(MockPort::capture_ok(b"b", StateCaptureQuality::BestEffort)),
@@ -612,7 +663,7 @@ fn strict_save_accepts_exact_quality() {
     let quiet = add_processor(&mut c, "quiet", resolved("quiet"));
 
     let mut port = MockPort::default();
-    port.bind_all(&[coord, quiet]);
+    port.bind_all(c.live(), &[coord, quiet]);
 
     let mut session = PluginStateSession::new(port, InMemoryPluginStateStore::new());
     let receipt = session
@@ -630,7 +681,7 @@ fn typed_failures_record_without_blobs() {
     let denied = add_processor(&mut c, "denied", resolved("denied"));
 
     let mut port = MockPort::default();
-    port.bind_all(&[crash, timeout, denied]);
+    port.bind_all(c.live(), &[crash, timeout, denied]);
     for (id, kind) in [
         (crash, PluginStateFailureKind::Crashed),
         (timeout, PluginStateFailureKind::Timeout),
@@ -710,7 +761,7 @@ fn restore_roundtrip_restores_captured_and_reports_rest() {
     let unsup = add_processor(&mut c, "u", resolved("u"));
 
     let mut port = MockPort::default();
-    port.bind_all(&[a, b, unsup]);
+    port.bind_all(c.live(), &[a, b, unsup]);
     port.captures
         .insert(unsup, Err(PluginStateCaptureError::Unsupported));
     let restored = Rc::clone(&port.restored);
@@ -750,7 +801,7 @@ fn restore_detects_blob_corruption_and_missing_blob() {
     let b = add_processor(&mut c, "b", resolved("b"));
 
     let mut port = MockPort::default();
-    port.bind_all(&[a, b]);
+    port.bind_all(c.live(), &[a, b]);
     port.captures.insert(
         a,
         Ok(MockPort::capture_ok(
@@ -838,7 +889,7 @@ fn restore_reports_missing_states_for_processors_absent_from_manifest() {
     let a = add_processor(&mut c, "a", resolved("a"));
 
     let mut port = MockPort::default();
-    port.bind_all(&[a]);
+    port.bind_all(c.live(), &[a]);
     let mut session = PluginStateSession::new(port, InMemoryPluginStateStore::new());
     session
         .save(&save_request(&c, StateQualityPolicy::Standard))
@@ -858,7 +909,7 @@ fn copy_restore_preserves_records_quality_and_digests() {
     let best = add_processor(&mut c, "b", resolved("b"));
 
     let mut port = MockPort::default();
-    port.bind_all(&[a, best]);
+    port.bind_all(c.live(), &[a, best]);
     port.captures.insert(
         best,
         Ok(MockPort::capture_ok(
@@ -897,6 +948,405 @@ fn copy_restore_preserves_records_quality_and_digests() {
     assert_eq!(restored.borrow().len(), 2);
 }
 
+// ── Restore admission ────────────────────────────────────────────
+
+#[test]
+fn strict_restore_rejects_non_exact_quality_before_any_restore() {
+    fn strict_error_for_capture(
+        capture: Result<PluginStateCapture, PluginStateCaptureError>,
+    ) -> (PluginStateError, RestoredLog) {
+        let mut c = controller();
+        let processor = add_processor(&mut c, "quality", resolved("quality"));
+        let mut port = MockPort::default();
+        port.bind_all(c.live(), &[processor]);
+        port.captures.insert(processor, capture);
+        let restored = Rc::clone(&port.restored);
+        let mut session = PluginStateSession::new(port, InMemoryPluginStateStore::new());
+        session
+            .save(&save_request(&c, StateQualityPolicy::Standard))
+            .unwrap();
+        let error = session
+            .restore_with_policy(&restore_request(&c, None), StateQualityPolicy::Strict)
+            .unwrap_err();
+        (error, restored)
+    }
+
+    let (error, restored) = strict_error_for_capture(Ok(MockPort::capture_ok(
+        b"degraded",
+        StateCaptureQuality::BestEffort,
+    )));
+    assert_strict_admission_failure(&error, |failure| {
+        matches!(failure, PluginStateRestoreAdmissionFailure::Degraded { .. })
+    });
+    assert!(restored.borrow().is_empty());
+
+    let (error, restored) = strict_error_for_capture(Err(PluginStateCaptureError::Unsupported));
+    assert_strict_admission_failure(&error, |failure| {
+        matches!(
+            failure,
+            PluginStateRestoreAdmissionFailure::Unsupported { .. }
+        )
+    });
+    assert!(restored.borrow().is_empty());
+
+    let (error, restored) = strict_error_for_capture(Err(PluginStateCaptureError::Failed(
+        PluginStateFailureKind::CaptureFailed,
+    )));
+    assert_strict_admission_failure(&error, |failure| {
+        matches!(failure, PluginStateRestoreAdmissionFailure::Failed { .. })
+    });
+    assert!(restored.borrow().is_empty());
+}
+
+#[test]
+fn strict_restore_rejects_coverage_count_and_duplicate_inconsistency_before_mutation() {
+    // A processor added after capture is missing live coverage.
+    let mut c = controller();
+    let a = add_processor(&mut c, "a", resolved("a"));
+    let mut port = MockPort::default();
+    port.bind_all(c.live(), &[a]);
+    let restored = Rc::clone(&port.restored);
+    let mut session = PluginStateSession::new(port, InMemoryPluginStateStore::new());
+    session
+        .save(&save_request(&c, StateQualityPolicy::Standard))
+        .unwrap();
+    let missing = add_processor(&mut c, "missing", resolved("missing"));
+
+    let error = session
+        .restore_with_policy(&restore_request(&c, None), StateQualityPolicy::Strict)
+        .unwrap_err();
+    assert_strict_admission_failure(&error, |failure| {
+        matches!(
+            failure,
+            PluginStateRestoreAdmissionFailure::MissingLiveCoverage { processor_id }
+                if *processor_id == missing
+        )
+    });
+    assert_strict_admission_failure(&error, |failure| {
+        matches!(
+            failure,
+            PluginStateRestoreAdmissionFailure::CoverageCountMismatch {
+                records: 1,
+                distinct_processors: 1,
+                live_processors: 2,
+            }
+        )
+    });
+    assert!(restored.borrow().is_empty());
+
+    // Two records for `a` cannot masquerade as coverage of `b` merely
+    // because the total record count equals the live processor count.
+    let mut c = controller();
+    let a = add_processor(&mut c, "a", resolved("a"));
+    let b = add_processor(&mut c, "b", resolved("b"));
+    let mut port = MockPort::default();
+    port.bind_all(c.live(), &[a, b]);
+    let restored = Rc::clone(&port.restored);
+    let mut session = PluginStateSession::new(port, InMemoryPluginStateStore::new());
+    let receipt = session
+        .save(&save_request(&c, StateQualityPolicy::Standard))
+        .unwrap();
+    let original_name = receipt.manifest_name.unwrap();
+
+    let (port, mut store) = session.into_parts();
+    let mut manifest = read_published_manifest(&store, &original_name);
+    let a_record = manifest
+        .entries
+        .iter()
+        .find(|entry| entry.processor_id == a)
+        .cloned()
+        .unwrap();
+    manifest.entries = vec![a_record.clone(), a_record];
+    let duplicate_name = republish_manifest(&mut store, &manifest);
+    let mut session = PluginStateSession::new(port, store);
+
+    let error = session
+        .restore_with_policy(
+            &restore_request(&c, Some(duplicate_name)),
+            StateQualityPolicy::Strict,
+        )
+        .unwrap_err();
+    assert_strict_admission_failure(&error, |failure| {
+        matches!(
+            failure,
+            PluginStateRestoreAdmissionFailure::DuplicateProcessorRecord { processor_id }
+                if *processor_id == a
+        )
+    });
+    assert_strict_admission_failure(&error, |failure| {
+        matches!(
+            failure,
+            PluginStateRestoreAdmissionFailure::MissingLiveCoverage { processor_id }
+                if *processor_id == b
+        )
+    });
+    assert_strict_admission_failure(&error, |failure| {
+        matches!(
+            failure,
+            PluginStateRestoreAdmissionFailure::CoverageCountMismatch {
+                records: 2,
+                distinct_processors: 1,
+                live_processors: 2,
+            }
+        )
+    });
+    assert!(restored.borrow().is_empty());
+}
+
+#[test]
+fn strict_restore_accepts_exact_identity_and_ignores_volatile_runtime_identity() {
+    let (c, processor, mut session, _) = save_memory_fixture(b"exact-state");
+    {
+        let live = session.port_mut().bindings.get_mut(&processor).unwrap();
+        live.host_runtime_instance = "restarted-host".into();
+        live.graph_generation = 99;
+    }
+
+    let receipt = session
+        .restore_with_policy(&restore_request(&c, None), StateQualityPolicy::Strict)
+        .unwrap();
+    assert!(matches!(
+        receipt.records[0].outcome,
+        PluginStateRestoreOutcome::Restored
+    ));
+    assert_eq!(session.port().restored.borrow()[0].1, b"exact-state");
+}
+
+fn assert_needs_rebind(
+    receipt: &PluginStateRestoreReceipt,
+    processor_id: ProcessorId,
+    reason: PluginStateRebindReason,
+) {
+    let record = receipt
+        .records
+        .iter()
+        .find(|record| record.processor_id == processor_id)
+        .unwrap();
+    assert!(
+        matches!(
+            record.outcome,
+            PluginStateRestoreOutcome::NeedsRebind { reason: actual } if actual == reason
+        ),
+        "expected NeedsRebind::{reason:?}, got {:?}",
+        record.outcome
+    );
+}
+
+#[test]
+fn standard_restore_identity_admission_is_fail_closed_per_record() {
+    // A captured record without binding evidence is inadmissible.
+    let (c, processor, session, original_name) = save_memory_fixture(b"state");
+    let restored = Rc::clone(&session.port().restored);
+    let (port, mut store) = session.into_parts();
+    let mut manifest = read_published_manifest(&store, &original_name);
+    manifest.entries[0].binding = None;
+    let altered_name = republish_manifest(&mut store, &manifest);
+    let mut session = PluginStateSession::new(port, store);
+    let receipt = session
+        .restore(&restore_request(&c, Some(altered_name)))
+        .unwrap();
+    assert_needs_rebind(
+        &receipt,
+        processor,
+        PluginStateRebindReason::MissingCapturedBinding,
+    );
+    assert!(restored.borrow().is_empty());
+
+    // A record naming a semantic processor absent from the current
+    // project is a removed processor, not a substitution candidate.
+    let (c, processor, session, original_name) = save_memory_fixture(b"state");
+    let restored = Rc::clone(&session.port().restored);
+    let (port, mut store) = session.into_parts();
+    let mut manifest = read_published_manifest(&store, &original_name);
+    let removed = ProcessorId::new(999_999);
+    manifest.entries[0].processor_id = removed;
+    let altered_name = republish_manifest(&mut store, &manifest);
+    let mut session = PluginStateSession::new(port, store);
+    let receipt = session
+        .restore(&restore_request(&c, Some(altered_name)))
+        .unwrap();
+    assert_needs_rebind(&receipt, removed, PluginStateRebindReason::ProcessorRemoved);
+    assert!(restored.borrow().is_empty());
+    assert_eq!(receipt.missing_states, vec![processor]);
+
+    // An unresolved project binding is fail-closed even if a port
+    // binding still exists.
+    let (mut c, processor, mut session, _) = save_memory_fixture(b"state");
+    let restored = Rc::clone(&session.port().restored);
+    c.apply(cmd(
+        &c,
+        ProjectOp::SetProcessorBinding {
+            processor_id: processor,
+            binding: ProcessorBinding::Unresolved {
+                descriptor: "vendor.state".into(),
+            },
+        },
+    ))
+    .unwrap();
+    let receipt = session.restore(&restore_request(&c, None)).unwrap();
+    assert_needs_rebind(
+        &receipt,
+        processor,
+        PluginStateRebindReason::ProjectBindingUnresolved,
+    );
+    assert!(restored.borrow().is_empty());
+
+    // No live port binding means there is no instance whose identity
+    // can be admitted.
+    let (c, processor, mut session, _) = save_memory_fixture(b"state");
+    let restored = Rc::clone(&session.port().restored);
+    session.port_mut().bindings.remove(&processor);
+    let receipt = session.restore(&restore_request(&c, None)).unwrap();
+    assert_needs_rebind(
+        &receipt,
+        processor,
+        PluginStateRebindReason::LiveBindingAbsent,
+    );
+    assert!(restored.borrow().is_empty());
+}
+
+#[test]
+fn standard_restore_detects_each_stable_identity_mismatch_before_blob_bytes() {
+    for (field, reason) in [
+        ("descriptor", PluginStateRebindReason::DescriptorMismatch),
+        ("version", PluginStateRebindReason::VersionMismatch),
+        (
+            "capability",
+            PluginStateRebindReason::CapabilityRevisionMismatch,
+        ),
+    ] {
+        let (c, processor, mut session, _) = save_memory_fixture(b"state");
+        let restored = Rc::clone(&session.port().restored);
+        {
+            let live = session.port_mut().bindings.get_mut(&processor).unwrap();
+            match field {
+                "descriptor" => live.descriptor = "vendor.other".into(),
+                "version" => live.version = "2.0.0".into(),
+                "capability" => live.capability_revision = 8,
+                _ => unreachable!(),
+            }
+        }
+        let receipt = session.restore(&restore_request(&c, None)).unwrap();
+        assert_needs_rebind(&receipt, processor, reason);
+        assert!(
+            restored.borrow().is_empty(),
+            "{field} mismatch applied bytes"
+        );
+    }
+
+    // The project binding is independently authoritative: mutating
+    // only it, while the live binding still matches the capture, is
+    // enough to reject restore.
+    let (mut c, processor, mut session, _) = save_memory_fixture(b"state");
+    let restored = Rc::clone(&session.port().restored);
+    let ProcessorBinding::Resolved(mut changed) =
+        c.live().routing.processors[&processor].binding.clone()
+    else {
+        panic!("fixture binding must be resolved");
+    };
+    changed.version = "2.0.0".into();
+    c.apply(cmd(
+        &c,
+        ProjectOp::SetProcessorBinding {
+            processor_id: processor,
+            binding: ProcessorBinding::Resolved(changed),
+        },
+    ))
+    .unwrap();
+    let receipt = session.restore(&restore_request(&c, None)).unwrap();
+    assert_needs_rebind(
+        &receipt,
+        processor,
+        PluginStateRebindReason::VersionMismatch,
+    );
+    assert!(restored.borrow().is_empty());
+}
+
+#[test]
+fn rebind_blocks_bytes_until_original_identity_matches_again() {
+    let mut c = controller();
+    let original_ref = plugin_ref("a");
+    let processor = add_processor(
+        &mut c,
+        "a",
+        ProcessorBinding::Resolved(original_ref.clone()),
+    );
+    let mut port = MockPort::default();
+    port.bind_all(c.live(), &[processor]);
+    let restored = Rc::clone(&port.restored);
+    let mut session = PluginStateSession::new(port, InMemoryPluginStateStore::new());
+    session
+        .save(&save_request(&c, StateQualityPolicy::Standard))
+        .unwrap();
+
+    // Rebind the same semantic processor to plugin B. Both the
+    // authored project binding and the live port binding change, so
+    // captured A-state must not reach B.
+    let replacement_ref = PluginRef {
+        descriptor: "vendor.b".into(),
+        version: "1.0.0".into(),
+        capability_revision: 7,
+    };
+    c.apply(cmd(
+        &c,
+        ProjectOp::SetProcessorBinding {
+            processor_id: processor,
+            binding: ProcessorBinding::Resolved(replacement_ref.clone()),
+        },
+    ))
+    .unwrap();
+    session
+        .port_mut()
+        .bindings
+        .insert(processor, binding_for(&replacement_ref));
+
+    let strict_error = session
+        .restore_with_policy(&restore_request(&c, None), StateQualityPolicy::Strict)
+        .unwrap_err();
+    assert_strict_admission_failure(&strict_error, |failure| {
+        matches!(
+            failure,
+            PluginStateRestoreAdmissionFailure::NeedsRebind {
+                processor_id: actual,
+                reason: PluginStateRebindReason::DescriptorMismatch,
+            } if *actual == processor
+        )
+    });
+    assert!(restored.borrow().is_empty());
+
+    let standard = session.restore(&restore_request(&c, None)).unwrap();
+    assert_needs_rebind(
+        &standard,
+        processor,
+        PluginStateRebindReason::DescriptorMismatch,
+    );
+    assert!(restored.borrow().is_empty());
+
+    // Restoring the original binding makes the stable identity match
+    // again; only then may the captured bytes reach the plugin.
+    c.apply(cmd(
+        &c,
+        ProjectOp::SetProcessorBinding {
+            processor_id: processor,
+            binding: ProcessorBinding::Resolved(original_ref.clone()),
+        },
+    ))
+    .unwrap();
+    session
+        .port_mut()
+        .bindings
+        .insert(processor, binding_for(&original_ref));
+    let receipt = session
+        .restore_with_policy(&restore_request(&c, None), StateQualityPolicy::Strict)
+        .unwrap();
+    assert!(matches!(
+        receipt.records[0].outcome,
+        PluginStateRestoreOutcome::Restored
+    ));
+    assert_eq!(restored.borrow().len(), 1);
+    assert_eq!(restored.borrow()[0].1, b"state");
+}
+
 // ── Indeterminate publish reconciliation ─────────────────────────
 
 #[test]
@@ -905,7 +1355,7 @@ fn indeterminate_manifest_publish_reconciles_via_head_readback() {
     let a = add_processor(&mut c, "a", resolved("a"));
 
     let mut port = MockPort::default();
-    port.bind_all(&[a]);
+    port.bind_all(c.live(), &[a]);
     // Inject before session construction: publish for real, then
     // report Indeterminate — the session must reconcile by readback.
     let mut store = FaultStore::new();
@@ -929,7 +1379,7 @@ fn indeterminate_manifest_publish_without_effect_stays_error() {
     let a = add_processor(&mut c, "a", resolved("a"));
 
     let mut port = MockPort::default();
-    port.bind_all(&[a]);
+    port.bind_all(c.live(), &[a]);
     let mut store = FaultStore::new();
     store.manifest_indeterminate = Some(false); // report Indeterminate, publish nothing
     let mut session = PluginStateSession::new(port, store);
@@ -953,7 +1403,7 @@ fn indeterminate_blob_put_reconciles_and_unreconciled_aborts_before_manifest() {
     // Case 1: blob put publishes then reports Indeterminate → readback
     // proves it → save proceeds.
     let mut port = MockPort::default();
-    port.bind_all(&[a]);
+    port.bind_all(c.live(), &[a]);
     port.captures.insert(
         a,
         Ok(MockPort::capture_ok(
@@ -974,7 +1424,7 @@ fn indeterminate_blob_put_reconciles_and_unreconciled_aborts_before_manifest() {
     // readback fails → save aborts BEFORE manifest publish; HEAD
     // stays empty.
     let mut port2 = MockPort::default();
-    port2.bind_all(&[a]);
+    port2.bind_all(c.live(), &[a]);
     port2.captures.insert(
         a,
         Ok(MockPort::capture_ok(
@@ -1058,7 +1508,7 @@ fn strict_quality_gate_precedes_store_denial_while_standard_reaches_store() {
     let failed = add_processor(&mut c, "failed", resolved("failed"));
 
     let mut port = MockPort::default();
-    port.bind_all(&[exact, degraded, unsupported, failed]);
+    port.bind_all(c.live(), &[exact, degraded, unsupported, failed]);
     port.captures.insert(
         degraded,
         Ok(MockPort::capture_ok(
@@ -1286,7 +1736,7 @@ fn directory_store_roundtrip_and_head_file() {
     let mut c = controller();
     let a = add_processor(&mut c, "a", resolved("a"));
     let mut port = MockPort::default();
-    port.bind_all(&[a]);
+    port.bind_all(c.live(), &[a]);
     port.captures.insert(
         a,
         Ok(MockPort::capture_ok(
