@@ -18,12 +18,17 @@
 //! new session's media root is the deferred project-switch engine
 //! wiring slice (SF-03 slice 5), not this root's job.
 
+use std::cell::RefCell;
 use std::path::PathBuf;
+use std::rc::Rc;
 
-use ruviform_plugin_core::{ParamInfo, PluginFactory};
-use ruviform_plugin_host::{HostError, OutOfProcessSpec};
+use ruviform_plugin_core::{LifecycleState, ParamInfo, PluginFactory};
+use ruviform_plugin_host::{
+    AudioCounterSnapshot, FailureCause, HostError, HostNotification, OutOfProcessSpec,
+    PluginHandle, PluginHost,
+};
 
-use synvelis_player::host::{BoundaryDeclaration, PluginHostProcessors};
+use synvelis_player::host::{BoundaryDeclaration, PluginHostProcessors, PluginReportDrain};
 use synvelis_project::{
     BuildBudget, BuildMode, ProcessorId, RuntimeClockEpochRef, RuntimeInstanceId,
 };
@@ -128,6 +133,100 @@ pub fn compose_routing_engine_with_out_of_process_and_boundaries(
 ) -> Result<SessionRoutingEngine, HostError> {
     let processors = processors_for_routes(plugins, out_of_process, boundaries)?;
     Ok(finish_composition(app, config, processors))
+}
+
+/// Read-only failure/liveness observation over the plugin host owned by
+/// a composed routing engine. The composition root uses this seam only
+/// to expose upstream typed evidence (`HostNotification`, lifecycle and
+/// audio counters) that already exists inside `PluginHost`; it provides
+/// no restart, recovery, UI-notification or lifecycle-mutation policy.
+///
+/// The observer is intentionally narrow: callers can drain the host's
+/// asynchronous failure queue and inspect instance state, but cannot
+/// send lifecycle commands through this type. `try_recv_notification`
+/// consumes the upstream notification queue because that is the only
+/// typed failure surface the pinned host exposes.
+#[derive(Clone)]
+pub struct PluginHostFailureObserver {
+    host: Rc<RefCell<PluginHost>>,
+}
+
+impl PluginHostFailureObserver {
+    fn new(host: Rc<RefCell<PluginHost>>) -> Self {
+        Self { host }
+    }
+
+    /// Current lifecycle mirror for `handle`, or `None` after the slot
+    /// was destroyed. Non-RT only.
+    #[must_use]
+    pub fn lifecycle_state(&self, handle: PluginHandle) -> Option<LifecycleState> {
+        self.host.borrow().lifecycle_state(handle)
+    }
+
+    /// L1 audio-leg counters for `handle` when available. Non-RT only.
+    #[must_use]
+    pub fn audio_counters(&self, handle: PluginHandle) -> Option<AudioCounterSnapshot> {
+        self.host.borrow().audio_counters(handle)
+    }
+
+    /// Drains one asynchronous host notification. Non-RT only.
+    #[must_use]
+    pub fn try_recv_notification(&self) -> Option<HostNotification> {
+        self.host.borrow_mut().try_recv_notification()
+    }
+
+    /// Retained typed failure cause in the host diagnostics registry,
+    /// when the L1 convergence already attributed one. Non-RT only.
+    #[must_use]
+    pub fn failure_cause(&self, handle: PluginHandle) -> Option<FailureCause> {
+        self.host
+            .borrow()
+            .diagnostics_for_handle(handle)
+            .and_then(|record| record.cause)
+    }
+}
+
+/// Engine plus its composition-owned host observation seam. Returning
+/// the two together keeps the production composition path explicit:
+/// tests and future product diagnostics observe the same host instances
+/// that were connected into the routing engine, never a parallel host.
+pub struct ObservedRoutingComposition {
+    /// The composed production routing engine.
+    pub engine: SessionRoutingEngine,
+    /// Typed failure/liveness observer over the composed plugin host.
+    pub failure_observer: PluginHostFailureObserver,
+    /// Production plugin-output report drain handle for the same host.
+    /// The engine remains the control-plane owner; this field only
+    /// preserves the composition-time pairing that `finish_composition`
+    /// also registers on the app.
+    pub report_drain: PluginReportDrain,
+}
+
+/// Production composition for a mixed L0/L1 registry plus TIM-03
+/// boundary declarations, additionally returning a narrow typed failure
+/// observer over the same `PluginHost`. This is the minimal evidence
+/// seam for fault isolation: it does not alter engine behavior and adds
+/// no restart/recovery/notification policy.
+///
+/// # Errors
+///
+/// [`HostError`] from `PluginHost::register_out_of_process`.
+pub fn compose_routing_engine_with_out_of_process_and_boundaries_observed(
+    app: &mut SynvelisApp,
+    config: SessionEngineConfig,
+    plugins: Vec<ProductPlugin>,
+    out_of_process: Vec<ProductOutOfProcessPlugin>,
+    boundaries: Vec<(ProcessorId, BoundaryDeclaration)>,
+) -> Result<ObservedRoutingComposition, HostError> {
+    let processors = processors_for_routes(plugins, out_of_process, boundaries)?;
+    let failure_observer = PluginHostFailureObserver::new(processors.host());
+    let report_drain = processors.report_drain();
+    let engine = finish_composition(app, config, processors);
+    Ok(ObservedRoutingComposition {
+        engine,
+        failure_observer,
+        report_drain,
+    })
 }
 
 fn processors_for_routes(

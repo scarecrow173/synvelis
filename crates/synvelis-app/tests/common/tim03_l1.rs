@@ -53,6 +53,8 @@ pub const CLAP_RUNNER_STEM: &str = "synvelis-plugin-test-clap-l1-runner";
 pub const TEST_GAIN: &str = "test_gain";
 /// Instrument fixture plugin name.
 pub const TEST_INSTRUMENT: &str = "test_instrument";
+/// Fault-injection fixture plugin name.
+pub const TEST_FAULT: &str = "test_fault";
 /// Harness sample rate.
 pub const SAMPLE_RATE: u32 = 48_000;
 /// Harness block size.
@@ -241,6 +243,21 @@ pub fn ruviform_revision() -> String {
                 .map(str::to_owned)
         })
         .expect("ruviform git revision in Cargo.lock")
+}
+
+/// `test_fault` production-visible parameter catalog. The pinned
+/// upstream descriptor defines `Fault` as plain range `[0.0, 9.0]` with
+/// default `0.0`; the older README `[0, 8]` notation is not authoritative.
+pub fn fault_param() -> ParamInfo {
+    ParamInfo {
+        id: ParamId(0),
+        name: "Fault",
+        unit: "",
+        min_value: 0.0,
+        max_value: 9.0,
+        default_value: 0.0,
+        flags: ParamFlags::AUTOMATABLE.union(ParamFlags::STEPPED),
+    }
 }
 
 pub fn gain_param() -> ParamInfo {
