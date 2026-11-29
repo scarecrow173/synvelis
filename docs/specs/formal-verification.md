@@ -161,7 +161,7 @@ compile-time に保証される（新 variant 追加はコンパイルエラー�
 | `gateway::encode_replay_roundtrip_bounded` | payload = 固定 12 byte 任意列・seq0。`#[kani::unwind(48)]` | symbolic 長 payload（`Vec` 確保・memcpy の symbolic bound unwind を避けるため固定長） | proptest `encode_seq0_replays_clean`/`encode_stream_roundtrip` |
 | `gateway::nonzero_seq_is_gap_bounded` | payload = 固定 8 byte 任意列・seq = 0 以外任意 u64。`#[kani::unwind(48)]` | —（全 seq≠0 を symbolic に尽くす） | proptest `encode_nonzero_seq_is_gap` |
 | `recording::replay_journal_contract_bounded` | stream = 長さ ≤44 byte の任意 byte 列。`#[kani::unwind(40)]` | 44 byte 超 stream・cap 経路・valid record decode 成功経路（最小 valid frame は 45 byte） | proptest `replay_journal_arbitrary_bytes_contract` + cap 実測 test |
-| `recording::encode_replay_roundtrip_bounded` | `Checkpoint`/`Finalize`（ともに固定長 payload）の全 field symbolic・seq0。`#[kani::unwind(64)]` | `Chunk` kind（`Vec<JournalSpan>` は symbolic span count に対し `Vec::with_capacity` で symbolic 確保 — CBMC コストのため除外）・symbolic payload 長 | proptest `encode_record_seq0_replays`（全 3 kind）+ Chunk cap 境界 test |
+| `recording::encode_replay_roundtrip_checkpoint_bounded` / `recording::encode_replay_roundtrip_finalize_bounded` | `Checkpoint`/`Finalize` を kind 別 harness に分割し、各 shard で全 field symbolic・seq0。`#[kani::unwind(64)]` | `Chunk` kind（`Vec<JournalSpan>` は symbolic span count に対し `Vec::with_capacity` で symbolic 確保 — CBMC コストのため除外）・symbolic payload 長・複数 record・FS recovery | proptest `encode_record_seq0_replays`（全 3 kind）+ Chunk cap 境界 test |
 | `recording::crc32_split_equivalence_bounded` | input = 固定 16 byte 任意列・split ≤16 symbolic。`#[kani::unwind(24)]` | 16 byte 超入力・3 以上の分割 | proptest `crc32_incremental_matches_oneshot`（≤256B・≤4 分割） |
 | `recording::session_transitions_exhaustive` | 4×4 = 全 16 pair concrete 展開 + 各 state の acceptance gate。`#[kani::unwind(8)]` | —（状態空間を全域網羅 — bound ではなく全数証明） | proptest `session_transition_agrees_with_require`/`session_acceptance_gates_are_total` |
 
@@ -369,6 +369,16 @@ Specification の再構成と証跡/手順分離は引き続き `scarecrow173/sy
 - 再設計では入力領域 ≤44 byte、任意 byte、harness の prefix/seq/CleanEnd/prefix 再 replay oracle、製品 `replay_journal` 呼出しを維持した。製品内部では固定 endian field の direct read、最小 valid frame 45 byte に基づく start-attempt cap と short-input frontier、small input の 4-bit table CRC を導入し、harness は `unwind(40)` とした。`unwind(40)` は ≤44 byte stream で CRC 対象が最大 38 byte という上界に余裕を持たせた coverage-preserving な境界である。
 - 最終 selective proof は sync base `240aaf0f262b13c27d62030f82a3843412f0cc37` に対し、worktree diff hash `80c014a6f475369c9f463172df1e8727f4b39cdb3f8c556bfea99c1efbdbbb2d`（commit `3a7c7c973704b7d3c1cabc3041d5686735cebb81` と一致） で実行したが、runner elapsed 354.804s・shell 364s・wrapper exit 124 で外部停止し、`VERIFICATION:- SUCCESSFUL` はなかった。したがって現行 verdict は Pass ではなく NotRun/cause class `solver` であり、Required proof 完了とは記録しない。peak memory は計測基盤がないため unmeasured とする。
 - 仮に将来この proof が Pass しても、保証は ≤44 byte stream の分類契約の内側だけである。最小 valid frame は 45 byte なので valid record decode 成功や非空 verified records を含まず、任意長、cap、Chunk allocation、FS recovery、round-trip proof へ転用しない。
+
+## synvelis#659 slice 6 の同期点（2026-11-28）
+
+本節は K-RJ-02 recording encode/replay round-trip の baseline、boundary 再設計、再実行方法だけを同期する。
+
+- selective rerun は kind 分割後の 2 件である。`KANI_PACKAGE=synvelis-recording KANI_HARNESS=encode_replay_roundtrip_checkpoint_bounded KANI_JOBS=1 mise run test-formal-kani` と `KANI_PACKAGE=synvelis-recording KANI_HARNESS=encode_replay_roundtrip_finalize_bounded KANI_JOBS=1 mise run test-formal-kani`。両 shard の実行が必要である。
+- baseline の単一 harness は sync `9ead7011fb4cfcd74092dc8c04d16668174b66b8` で runner elapsed 575.481s・shell 577.190s の後 `CBMC failed with status 15` / `VERIFICATION:- FAILED` だった。反例と unwinding assertion failure はなく product oracle failure ではない。cause class は `infrastructure` と記録する。sibling load/memory pressure は観測したが因果は断定しない。
+- 再設計は wire format、公開 API、payload layout、CRC coverage、seq0、CleanEnd/1 record/payload equality oracle を変えない。fixed-size frame を固定位置 write で一度だけ構成し、Checkpoint/Finalize の kind 選択を 2 shard に分割した。両 shard は元の入力領域を覆い、全固定 field は symbolic のままである。
+- proof execution head `e68b3668ed86d05ec5467be6867c2e578861bd15` で Checkpoint は 0/1521 failed（35 unreachable）・Verification Time 154.95334s・runner 201.913s・shell 206.331s、Finalize は 0/1521 failed（34 unreachable）・Verification Time 211.01071s・runner 258.253s・shell 263.744sで Pass した。両方とも 300s Verification Time budget 内である。peak memory は unmeasured。`e68b3668ed86d05ec5467be6867c2e578861bd15` は proof/product code を含む実行基準 head であり、PR head はその docs/evidence/skill 同期だけを加えた descendant である（初回 evidence sync head `aac1cff2c0f06c15206f289cf4d93cc3282f51c1`。後続の docs-only correction も proof/product code を変えない）。
+- この Pass は Checkpoint/Finalize 固定長 kind・seq0・単一 record の内側だけの保証であり、Chunk、可変長、複数 record、cap、任意 corrupted stream、FS recovery、製品全体へ転用しない。
 
 ## Tool-fit 候補評価（再設計は synvelis#659）
 

@@ -562,13 +562,13 @@
     },
     {
       "id": "K-RJ-02",
-      "harness_or_test": "encode_replay_roundtrip_bounded",
+      "harness_or_test": "encode_replay_roundtrip_checkpoint_bounded / encode_replay_roundtrip_finalize_bounded",
       "old_contract": "Checkpoint/Finalizeの全field symbolic・seq0 roundtrip",
-      "current_verification_verdict_cost": "solver起動後OOM/VM crash・NotRun。cost不明",
-      "needed_assurance_risk_assurance_kind": "Required・高・Bounded Exhaustive(未完了)",
+      "current_verification_verdict_cost": "Pass。slice6 proof execution head `e68b3668ed86d05ec5467be6867c2e578861bd15` で Checkpoint VT 154.95334s/runner 201.913s、Finalize VT 211.01071s/runner 258.253s。PR head は `aac1cff2c0f06c15206f289cf4d93cc3282f51c1` 以降の docs/evidence-only descendant であり proof/product code は `e68b3668ed86d05ec5467be6867c2e578861bd15` と同一。baseline は CBMC status 15 で NotRun/infrastructure",
+      "needed_assurance_risk_assurance_kind": "Required・高・Bounded Exhaustive",
       "subject_boundary": "製品recording encode/replay",
       "domain_assume_bounds_exclusions_unproven": "K-FIXED-KINDS。Chunk/Vec<JournalSpan>/可変長は未証明",
-      "new_verification_plan": "代表proof。Chunkは別harnessまたはPTとして分離"
+      "new_verification_plan": "代表proofとして維持。kind 分割 2 shard を両方実行し、Chunk/可変長/複数 record/FS recovery へ転用しない"
     },
     {
       "id": "K-RJ-03",

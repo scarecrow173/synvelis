@@ -261,12 +261,54 @@ final raw output に `VERIFICATION:- SUCCESSFUL` はなく、runner verdict は 
 
 full lane（全 7 proof 一括実行）、K-RJ-02/K-GJ-01、Authorization pure core、Recovery ordering model は slice 5 の対象外であり、実行していない。
 
+
+## slice 6 の識別情報
+
+- branch: `test/659-krj02-roundtrip-boundary`
+- base/`origin/main` at branch creation: `9ead7011fb4cfcd74092dc8c04d16668174b66b8`
+- proof execution branch head: `e68b3668ed86d05ec5467be6867c2e578861bd15`（PR head はこの head の docs/evidence/skill-only descendant。初回 evidence sync head `aac1cff2c0f06c15206f289cf4d93cc3282f51c1`）（`origin/main` `37b3b4c58a1c0431c3e32c6ad72d9e23c8bf2cb8` を merge 済み。proof/product code commit は `077932d782274a62ea737953ffb3145840bd9749`）
+- OS: Windows x64。Kani proof は WSL2 Ubuntu（cargo 1.99.0、Kani 0.68.0、CBMC 6.11.0）で実行
+- scope: K-RJ-02 recording encode/replay round-trip のみ
+
+## slice 6 — baseline と cause 分類
+
+現行単一 harness の baseline は runner elapsed 575.481s・shell 577.190s の後、`CBMC failed with status 15` / `VERIFICATION:- FAILED` で終了した。反例、refuted assertion、unwinding assertion failure は出ていないため product oracle failure ではない。無関係な al-media Kani/CBMC sibling load と WSL memory pressure を観測したが因果は未証明なので cause class は `infrastructure` と記録する。raw output は `slice6-krj02-baseline-encode-replay-roundtrip-bounded.txt` である。
+
+## slice 6 — 再設計内容と非弱化条件
+
+製品 `encode_record`/`replay_journal` 直接呼出し、Checkpoint/Finalize 両 kind、全固定 payload field symbolic、seq0、CleanEnd/1 record/payload equality oracle、`kani::unwind(64)` を維持した。fixed-size frame を固定位置 write で一度だけ構成し、CRC を exact header+payload slice から計算する。wire format、公開 API、payload layout、CRC coverage、cap 判定を変えない。harness は Checkpoint/Finalize の 2 shard に分割し、元の bool による kind 選択を覆う。`cfg(kani)` で製品実装を置き換えていない。Chunk/`Vec<JournalSpan>`/可変長/複数 record/FS recovery は対象外のままである。
+
+## slice 6 — selective proof result
+
+| proof | verdict | failed checks | Kani Verification Time | runner elapsed | shell wall-clock | raw output |
+| --- | --- | --- | --- | --- | --- | --- |
+| K-RJ-02 baseline | NotRun/cause class `infrastructure` | 未到達 | null | 575.481s | 577.190s | `slice6-krj02-baseline-encode-replay-roundtrip-bounded.txt` |
+| K-RJ-02 Checkpoint final | Pass | 0/1521 failed (35 unreachable) | 154.95334s | 201.913s | 206.331s | `slice6-krj02-finalhead-checkpoint.txt` |
+| K-RJ-02 Finalize final | Pass | 0/1521 failed (34 unreachable) | 211.01071s | 258.253s | 263.744s | `slice6-krj02-finalhead-finalize.txt` |
+
+両 shard の raw output に `VERIFICATION:- SUCCESSFUL` があり、runner verdict は `pass`、exit code は 0、`harnesses_matched` は 1 だった。この Pass は Checkpoint/Finalize 固定長 kind・seq0・単一 record の内側だけの保証であり、Chunk・可変長・複数 record・任意 corrupted stream・FS recovery・製品全体へ転用しない。
+
+## slice 6 — canonical verification
+
+| command | OS/environment | exit | result |
+| --- | --- | ---: | --- |
+| `mise run test-formal` | Windows x64 | 0 | Pass。gateway 35/35・recording 15/15。`slice6-final-test-formal.txt` |
+| `KANI_PACKAGE=synvelis-recording KANI_HARNESS=encode_replay_roundtrip_checkpoint_bounded KANI_JOBS=1 mise run test-formal-kani` | Windows x64 host / WSL2 Ubuntu | 0 | Pass。上記 selective proof |
+| `KANI_PACKAGE=synvelis-recording KANI_HARNESS=encode_replay_roundtrip_finalize_bounded KANI_JOBS=1 mise run test-formal-kani` | Windows x64 host / WSL2 Ubuntu | 0 | Pass。上記 selective proof |
+| `mise run check synvelis-recording` | Windows x64 | 0 | Pass。`slice6-final-check-recording.txt` |
+| `mise run lint synvelis-recording` | Windows x64 | 0 | Pass。`slice6-final-lint-recording.txt` |
+| `mise run test synvelis-recording` | Windows x64 | 0 | Pass。`slice6-final-test-recording.txt` |
+| `mise run fmt-check` | Windows x64 | 1 | Fail（環境/工具制約）。`os error 206`。`slice6-final-fmt-check.txt` |
+| `mise exec -- cargo fmt -p synvelis-recording -- --check`（補助証拠、canonical = mise） | Windows x64 | 0 | Pass。canonical fmt lane の失敗を代替しない |
+
+full lane、K-RJ-01/K-GJ-01、Authorization pure core、Recovery ordering model は slice 6 の対象外であり、実行していない。
+
 ## 保証範囲と残件
 
 K-RJ-03 は製品実装 `crc32` と incremental `Crc32` API の局所的な bounded proof であり、全体ジャーナル形式・任意長入力・製品全体へ転用しない。K-RJ-04 は slice 4 で Pass しており（sync `dbddb52f20d8a98e9f5a9d6e1a6571307cfb7659`、`formal-proof-runs.jsonl` の最終 record）、`SessionState` 4×4 と acceptance gate の有限全域の内側で新しい保証が追加された。ただしこの保証は有限全域の内側だけであり、recording workflow、crash recovery、永続化 ordering の証明ではない。slice 2 時点の solver 未完了（NotRun・cause class `solver`）は歴史的記録であり、現行 verdict は slice 4 の Pass である。
 
-残件は K-RJ-01 の solver 完走、K-RJ-02/K-GJ-01、Authorization pure-core verification、Recovery ordering model、full cause classifier、peak memory 計測基盤、全件 cost comparison の残り、Sync Commit 整備である。slice 3 の 5 件 mutation matrix は完了し、いずれも killed だったが、これは oracle 検出能力の証拠であって assurance kind の引き上げではない。docs index は Coordinator が統合時に整備する。
+残件は K-RJ-01 の solver 完走、K-GJ-01、Authorization pure-core verification、Recovery ordering model、full cause classifier、peak memory 計測基盤、全件 cost comparison の残り、Sync Commit 整備である。slice 3 の 5 件 mutation matrix は完了し、いずれも killed だったが、これは oracle 検出能力の証拠であって assurance kind の引き上げではない。docs index は Coordinator が統合時に整備する。
 
 ## Conclusion
 
-slice 1 は scope 内で完了した。slice 2 は selective interface、fail-closed configuration、zero-match fail-closed を実装・確認し、K-RJ-03 を記録された bound 内で完了した。K-RJ-04 は証明を弱めず NotRun/solver と正直に分類した。slice 3 は低コスト selective proof 3 件を再実行して cost を記録し、5 件の mutation matrix を killed として記録した。slice 4 は K-RJ-04 を有限全域の内側で Pass させた。slice 5 は K-RJ-01 の baseline と再設計後 final を実走したが、いずれも solver 未完了の NotRun であり、Required proof 完了とは記録しない。Issue #659 全体は未完了であり、この記録は partial slice の証拠である。
+slice 1 は scope 内で完了した。slice 2 は selective interface、fail-closed configuration、zero-match fail-closed を実装・確認し、K-RJ-03 を記録された bound 内で完了した。K-RJ-04 は証明を弱めず NotRun/solver と正直に分類した。slice 3 は低コスト selective proof 3 件を再実行して cost を記録し、5 件の mutation matrix を killed として記録した。slice 4 は K-RJ-04 を有限全域の内側で Pass させた。slice 5 は K-RJ-01 の baseline と再設計後 final を実走したが、いずれも solver 未完了の NotRun であり、Required proof 完了とは記録しない。slice 6 は K-RJ-02 を Checkpoint/Finalize の kind 分割 2 shard で Pass させたが、この保証は固定長 kind・seq0・単一 record の内側に限る。Issue #659 全体は未完了であり、この記録は partial slice の証拠である。

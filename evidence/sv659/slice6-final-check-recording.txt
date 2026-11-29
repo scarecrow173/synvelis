@@ -1,0 +1,3 @@
+[check] $ cargo check --locked --all-targets -p synvelis-recording
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.16s
+mbx[savings]: 311319 compilations dispensed from stock. inventory immaculate.

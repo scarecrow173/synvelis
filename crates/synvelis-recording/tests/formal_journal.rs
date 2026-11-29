@@ -610,31 +610,9 @@ mod proofs {
     /// fields. The Chunk path (`Vec<JournalSpan>` grow) is excluded —
     /// a symbolic span count forces CBMC through `Vec` allocation on a
     /// symbolic bound; it is covered by the proptest suite and the
-    /// concrete cap-boundary tests instead.
-    #[kani::proof]
-    #[kani::unwind(64)]
-    fn encode_replay_roundtrip_bounded() {
-        let is_checkpoint: bool = kani::any();
-        let payload = if is_checkpoint {
-            RecordPayload::Checkpoint(CheckpointRecord {
-                checkpoint_index: kani::any(),
-                media_len: kani::any(),
-                source_frames: kani::any(),
-                digest_fold: kani::any(),
-                chunk_records: kani::any(),
-            })
-        } else {
-            RecordPayload::Finalize(FinalizeRecord {
-                media_len: kani::any(),
-                source_frames: kani::any(),
-                digest_fold: kani::any(),
-                outcome: if kani::any() {
-                    FinalizeOutcome::Partial
-                } else {
-                    FinalizeOutcome::Complete
-                },
-            })
-        };
+    /// concrete cap-boundary tests instead. The two harnesses partition
+    /// the original kind choice without dropping either kind.
+    fn assert_encode_replay_roundtrip(payload: RecordPayload) {
         let Some(frame) = encode_record(0, &payload) else {
             unreachable!("in-cap payload must encode")
         };
@@ -643,6 +621,33 @@ mod proofs {
         assert!(out.records.len() == 1);
         assert!(out.records[0].seq == 0);
         assert!(out.records[0].payload == payload);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(64)]
+    fn encode_replay_roundtrip_checkpoint_bounded() {
+        assert_encode_replay_roundtrip(RecordPayload::Checkpoint(CheckpointRecord {
+            checkpoint_index: kani::any(),
+            media_len: kani::any(),
+            source_frames: kani::any(),
+            digest_fold: kani::any(),
+            chunk_records: kani::any(),
+        }));
+    }
+
+    #[kani::proof]
+    #[kani::unwind(64)]
+    fn encode_replay_roundtrip_finalize_bounded() {
+        assert_encode_replay_roundtrip(RecordPayload::Finalize(FinalizeRecord {
+            media_len: kani::any(),
+            source_frames: kani::any(),
+            digest_fold: kani::any(),
+            outcome: if kani::any() {
+                FinalizeOutcome::Partial
+            } else {
+                FinalizeOutcome::Complete
+            },
+        }));
     }
 
     /// Incremental `Crc32` equals one-shot `crc32` at every split

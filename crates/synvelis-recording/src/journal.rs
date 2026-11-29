@@ -33,6 +33,7 @@ const KIND_FINALIZE: u8 = 3;
 const CHECKPOINT_PAYLOAD_LEN: usize = 36;
 const FINALIZE_PAYLOAD_LEN: usize = 25;
 const MIN_VALID_FRAME_WIRE_LEN: usize = HEADER_LEN + FINALIZE_PAYLOAD_LEN + 4;
+const MAX_FIXED_FRAME_WIRE_LEN: usize = HEADER_LEN + CHECKPOINT_PAYLOAD_LEN + 4;
 
 /// replay の停止理由。
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -173,9 +174,6 @@ pub struct JournalRecord {
 
 // ---- encode helpers ----
 
-fn put_u8(buf: &mut Vec<u8>, v: u8) {
-    buf.push(v);
-}
 fn put_u16(buf: &mut Vec<u8>, v: u16) {
     buf.extend_from_slice(&v.to_le_bytes());
 }
@@ -216,45 +214,92 @@ fn read_i64_at(buf: &[u8], pos: usize) -> i64 {
     read_u64_at(buf, pos).cast_signed()
 }
 
-fn encode_payload(payload: &RecordPayload) -> Vec<u8> {
+fn write_u16_at(buf: &mut [u8], pos: usize, v: u16) {
+    buf[pos..pos + 2].copy_from_slice(&v.to_le_bytes());
+}
+
+fn write_u32_at(buf: &mut [u8], pos: usize, v: u32) {
+    buf[pos..pos + 4].copy_from_slice(&v.to_le_bytes());
+}
+
+fn write_u64_at(buf: &mut [u8], pos: usize, v: u64) {
+    buf[pos..pos + 8].copy_from_slice(&v.to_le_bytes());
+}
+
+fn write_frame_header_at(buf: &mut [u8], kind: u8, seq: u64, payload_len: u32) {
+    write_u16_at(buf, 0, MAGIC);
+    buf[2] = VERSION;
+    buf[3] = kind;
+    write_u64_at(buf, 4, seq);
+    write_u32_at(buf, 12, payload_len);
+}
+
+fn encode_chunk_payload(c: &ChunkRecord) -> Vec<u8> {
     let mut p = Vec::new();
-    match payload {
-        RecordPayload::Chunk(c) => {
-            put_u32(&mut p, c.chunk_id);
-            put_u64(&mut p, c.first_input_frame);
-            put_i64(&mut p, c.session_start);
-            put_u32(&mut p, c.block_frames);
-            put_u32(&mut p, c.stored_frames);
-            put_u16(&mut p, u16::try_from(c.spans.len()).unwrap_or(u16::MAX));
-            put_u64(&mut p, c.media_offset);
-            put_u64(&mut p, c.media_len);
-            put_u32(&mut p, c.pcm_crc32);
-            put_u64(&mut p, c.digest_fold);
-            for s in &c.spans {
-                put_u32(&mut p, s.pass_index);
-                put_i64(&mut p, s.session_start);
-                put_u32(&mut p, s.frame_count);
-                put_i64(&mut p, s.source_start);
-                put_i64(&mut p, s.project_in);
-                put_i64(&mut p, s.project_out);
-                put_u64(&mut p, s.media_offset);
-            }
-        }
-        RecordPayload::Checkpoint(c) => {
-            put_u64(&mut p, c.checkpoint_index);
-            put_u64(&mut p, c.media_len);
-            put_u64(&mut p, c.source_frames);
-            put_u64(&mut p, c.digest_fold);
-            put_u32(&mut p, c.chunk_records);
-        }
-        RecordPayload::Finalize(f) => {
-            put_u64(&mut p, f.media_len);
-            put_u64(&mut p, f.source_frames);
-            put_u64(&mut p, f.digest_fold);
-            put_u8(&mut p, f.outcome.to_u8());
-        }
+    put_u32(&mut p, c.chunk_id);
+    put_u64(&mut p, c.first_input_frame);
+    put_i64(&mut p, c.session_start);
+    put_u32(&mut p, c.block_frames);
+    put_u32(&mut p, c.stored_frames);
+    put_u16(&mut p, u16::try_from(c.spans.len()).unwrap_or(u16::MAX));
+    put_u64(&mut p, c.media_offset);
+    put_u64(&mut p, c.media_len);
+    put_u32(&mut p, c.pcm_crc32);
+    put_u64(&mut p, c.digest_fold);
+    for s in &c.spans {
+        put_u32(&mut p, s.pass_index);
+        put_i64(&mut p, s.session_start);
+        put_u32(&mut p, s.frame_count);
+        put_i64(&mut p, s.source_start);
+        put_i64(&mut p, s.project_in);
+        put_i64(&mut p, s.project_out);
+        put_u64(&mut p, s.media_offset);
     }
     p
+}
+
+fn encode_fixed_frame(seq: u64, payload: &RecordPayload) -> Option<Vec<u8>> {
+    let mut frame = [0u8; MAX_FIXED_FRAME_WIRE_LEN];
+    let (kind, payload_len) = match payload {
+        RecordPayload::Checkpoint(c) => {
+            write_u64_at(&mut frame, HEADER_LEN, c.checkpoint_index);
+            write_u64_at(&mut frame, HEADER_LEN + 8, c.media_len);
+            write_u64_at(&mut frame, HEADER_LEN + 16, c.source_frames);
+            write_u64_at(&mut frame, HEADER_LEN + 24, c.digest_fold);
+            write_u32_at(&mut frame, HEADER_LEN + 32, c.chunk_records);
+            (KIND_CHECKPOINT, CHECKPOINT_PAYLOAD_LEN)
+        }
+        RecordPayload::Finalize(f) => {
+            write_u64_at(&mut frame, HEADER_LEN, f.media_len);
+            write_u64_at(&mut frame, HEADER_LEN + 8, f.source_frames);
+            write_u64_at(&mut frame, HEADER_LEN + 16, f.digest_fold);
+            frame[HEADER_LEN + 24] = f.outcome.to_u8();
+            (KIND_FINALIZE, FINALIZE_PAYLOAD_LEN)
+        }
+        RecordPayload::Chunk(_) => return None,
+    };
+    let payload_len_u32 = u32::try_from(payload_len).ok()?;
+    write_frame_header_at(&mut frame, kind, seq, payload_len_u32);
+    let crc_input_end = HEADER_LEN + payload_len;
+    let crc = crc32(&frame[2..crc_input_end]);
+    write_u32_at(&mut frame, crc_input_end, crc);
+    Some(frame[..crc_input_end + 4].to_vec())
+}
+
+fn encode_chunk_frame(seq: u64, c: &ChunkRecord) -> Option<Vec<u8>> {
+    let body = encode_chunk_payload(c);
+    let payload_len = u32::try_from(body.len()).ok()?;
+    if payload_len > MAX_PAYLOAD {
+        return None;
+    }
+    let mut out = Vec::with_capacity(HEADER_LEN + body.len() + 4);
+    let mut header = [0u8; HEADER_LEN];
+    write_frame_header_at(&mut header, KIND_CHUNK, seq, payload_len);
+    out.extend_from_slice(&header);
+    out.extend_from_slice(&body);
+    let crc = crc32(&out[2..]);
+    out.extend_from_slice(&crc.to_le_bytes());
+    Some(out)
 }
 
 fn decode_payload(kind: u8, buf: &[u8]) -> Option<RecordPayload> {
@@ -331,37 +376,16 @@ fn decode_payload(kind: u8, buf: &[u8]) -> Option<RecordPayload> {
     }
 }
 
-fn kind_of(payload: &RecordPayload) -> u8 {
-    match payload {
-        RecordPayload::Chunk(_) => KIND_CHUNK,
-        RecordPayload::Checkpoint(_) => KIND_CHECKPOINT,
-        RecordPayload::Finalize(_) => KIND_FINALIZE,
-    }
-}
-
 /// `seq`/`payload` から 1 record の byte 列を encode する。
 /// `payload_len > MAX_PAYLOAD` なら `None`。
 #[must_use]
 pub fn encode_record(seq: u64, payload: &RecordPayload) -> Option<Vec<u8>> {
-    let body = encode_payload(payload);
-    let payload_len = u32::try_from(body.len()).ok()?;
-    if payload_len > MAX_PAYLOAD {
-        return None;
+    match payload {
+        RecordPayload::Chunk(c) => encode_chunk_frame(seq, c),
+        RecordPayload::Checkpoint(_) | RecordPayload::Finalize(_) => {
+            encode_fixed_frame(seq, payload)
+        }
     }
-    let mut out = Vec::with_capacity(HEADER_LEN + body.len() + 4);
-    put_u16(&mut out, MAGIC);
-    put_u8(&mut out, VERSION);
-    put_u8(&mut out, kind_of(payload));
-    put_u64(&mut out, seq);
-    put_u32(&mut out, payload_len);
-    let crc = {
-        let mut framed = out.clone();
-        framed.extend_from_slice(&body);
-        crc32(&framed[2..])
-    };
-    out.extend_from_slice(&body);
-    out.extend_from_slice(&crc.to_le_bytes());
-    Some(out)
 }
 
 /// replay の結果。
