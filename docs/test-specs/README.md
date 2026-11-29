@@ -542,3 +542,4 @@ Directory: `docs/test-specs`
 | TSPEC-a8douEqcPH4FFX9EXHidCU | SV#28 Ruviform pin ef848f5c 検証仕様 | approved | [sv28-ruviform-pin-ef848f5c.md](./sv28-ruviform-pin-ef848f5c.md) |
 | TESTSPEC-afm127nQw7Ln9KrTyVzM3 | TIM-03 automation/frame-offset finite matrix | approved | [tim-03-automation-frame-matrix.md](./tim-03-automation-frame-matrix.md) |
 | — | SV-GPUI-02 same-instance editor host test spec | approved | [sv-gpui-02-same-instance-editor-host.md](./sv-gpui-02-same-instance-editor-host.md) |
+| TSPEC-pcC4L1RtContract01 | PC-C4 L1 RT allocation-free/non-blocking contract test spec | approved | [pc-c4-l1-rt-contract.md](./pc-c4-l1-rt-contract.md) |

@@ -39,6 +39,7 @@ rust-embed = { workspace = true, optional = true }
 synvelis-theme = { workspace = true, optional = true }
 
 [dev-dependencies]
+stats_alloc = "0.1"
 ruviform-ui-test.workspace = true
 # synvelis#176 slice S1 — `tests/plugin_dock_probe.rs` runs the upstream
 # `rf631.plugin-dock` HEADLESS_MATRIX via `ruviform-plugin-dock-test`,
