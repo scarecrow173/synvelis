@@ -1,0 +1,110 @@
+=== run 1 ===
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.44s
+     Running tests\rt_cache.rs (target\debug\deps\rt_cache-ed44c078720a0fe4.exe)
+
+running 2 tests
+test rt_event_enqueue_is_alloc_and_dealloc_free ... ok
+test rt_alloc_measurement_excludes_other_threads ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+run 1: PASS
+=== run 2 ===
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.43s
+     Running tests\rt_cache.rs (target\debug\deps\rt_cache-ed44c078720a0fe4.exe)
+
+running 2 tests
+test rt_event_enqueue_is_alloc_and_dealloc_free ... ok
+test rt_alloc_measurement_excludes_other_threads ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+run 2: PASS
+=== run 3 ===
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.48s
+     Running tests\rt_cache.rs (target\debug\deps\rt_cache-ed44c078720a0fe4.exe)
+
+running 2 tests
+test rt_event_enqueue_is_alloc_and_dealloc_free ... ok
+test rt_alloc_measurement_excludes_other_threads ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+run 3: PASS
+=== run 4 ===
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.42s
+     Running tests\rt_cache.rs (target\debug\deps\rt_cache-ed44c078720a0fe4.exe)
+
+running 2 tests
+test rt_event_enqueue_is_alloc_and_dealloc_free ... ok
+test rt_alloc_measurement_excludes_other_threads ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+run 4: PASS
+=== run 5 ===
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.41s
+     Running tests\rt_cache.rs (target\debug\deps\rt_cache-ed44c078720a0fe4.exe)
+
+running 2 tests
+test rt_event_enqueue_is_alloc_and_dealloc_free ... ok
+test rt_alloc_measurement_excludes_other_threads ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+run 5: PASS
+=== run 6 ===
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.43s
+     Running tests\rt_cache.rs (target\debug\deps\rt_cache-ed44c078720a0fe4.exe)
+
+running 2 tests
+test rt_event_enqueue_is_alloc_and_dealloc_free ... ok
+test rt_alloc_measurement_excludes_other_threads ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+run 6: PASS
+=== run 7 ===
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.41s
+     Running tests\rt_cache.rs (target\debug\deps\rt_cache-ed44c078720a0fe4.exe)
+
+running 2 tests
+test rt_event_enqueue_is_alloc_and_dealloc_free ... ok
+test rt_alloc_measurement_excludes_other_threads ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+run 7: PASS
+=== run 8 ===
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.41s
+     Running tests\rt_cache.rs (target\debug\deps\rt_cache-ed44c078720a0fe4.exe)
+
+running 2 tests
+test rt_event_enqueue_is_alloc_and_dealloc_free ... ok
+test rt_alloc_measurement_excludes_other_threads ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+run 8: PASS
+=== run 9 ===
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.41s
+     Running tests\rt_cache.rs (target\debug\deps\rt_cache-ed44c078720a0fe4.exe)
+
+running 2 tests
+test rt_event_enqueue_is_alloc_and_dealloc_free ... ok
+test rt_alloc_measurement_excludes_other_threads ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+run 9: PASS
+=== run 10 ===
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.42s
+     Running tests\rt_cache.rs (target\debug\deps\rt_cache-ed44c078720a0fe4.exe)
+
+running 2 tests
+test rt_event_enqueue_is_alloc_and_dealloc_free ... ok
+test rt_alloc_measurement_excludes_other_threads ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+run 10: PASS
