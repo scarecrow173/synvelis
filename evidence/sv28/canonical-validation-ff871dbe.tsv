@@ -1,0 +1,21 @@
+sync-ui-deps	mise run sync-ui-deps	0	lane-sync-ui-deps.log
+check-ruviform-rev	mise run check-ruviform-rev	0	lane-check-ruviform-rev.log
+check-ruviform-rev-require-vendor	mise exec -- node tools/check-ruviform-rev.mjs --require-vendor	0	lane-check-ruviform-rev-require-vendor.log
+check-headless-deps	mise run check-headless-deps	0	lane-check-headless-deps.log
+check-ui	mise run check-ui	0	lane-check-ui.log
+test-ui	mise run test-ui	0	lane-test-ui.log
+build-ui	mise run build-ui	0	lane-build-ui.log
+prek-all-files	mise exec -- prek run --all-files	0	lane-prek-all-files.log
+lint-recording-real-input	mise run lint-recording-real-input	0	lane-lint-recording-real-input.log
+check-app-gpui	mise run check-app-gpui	0	lane-check-app-gpui.log
+lint-app-gpui	mise run lint-app-gpui	0	lane-lint-app-gpui.log
+check-app-native	mise run check-app-native	0	lane-check-app-native.log
+lint-app-native	mise run lint-app-native	0	lane-lint-app-native.log
+test-rt	mise run test-rt	0	lane-test-rt.log
+verify-full	mise run verify-full	0	lane-verify-full.log
+build-app-native	mise run build-app-native	0	lane-build-app-native.log
+test-app-gpui	mise run test-app-gpui	0	lane-test-app-gpui.log
+test-tim04-real-abi	mise run test-tim04-real-abi	0	lane-test-tim04-real-abi.log
+test-tim04-l1	mise run test-tim04-l1	0	lane-test-tim04-l1.log
+test-tim03-l1	mise run test-tim03-l1	0	lane-test-tim03-l1.log
+test-pc-c4-l1	mise run test-pc-c4-l1	0	lane-test-pc-c4-l1.log

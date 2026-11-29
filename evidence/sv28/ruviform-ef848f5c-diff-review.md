@@ -6,7 +6,7 @@
 - commit count: 41
 - `crates/` diff: 47 files / +10,284 / -715
 - synvelis dispatch base: `5f8e6a271870344f186e9b0de958c035f6a8b3eb`
-- final validation integration main: `78bbe53830dd2aeb51c7df87795d9350368e5aae`（fast-forward 取込。差分は sv659 docs/evidence/skills のみで本 slice 非重複）
+- final validation integration main: `ff871dbe3a7129b922c98ef0d257709881b69cfc`（merge commit `10ad10a517bd490d07ef8d763b5183102e2cea89` で取込。sv127 TIM-03 fault isolation を含み、TIM-04/player 変更とは非競合）
 - dispatch時 main は `697f7377de1abdaa9e2586134d52625aaf9b70e5` だが diff は docs/evidence-only のため candidate `ef848f5c` で freeze継続。`ef848f5c..697f7377` は rf#1009 の `docs/designs/README.md`、`docs/designs/issue-1009-output-render-underrun.md`、`docs/designs/issue-1009-virtual-xrun-injection.md`、`evidence/rf1009/output-render-underrun-investigation.md` のみ。
 
 ## 分類

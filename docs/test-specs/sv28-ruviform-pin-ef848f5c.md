@@ -73,7 +73,7 @@ relations:
 - before pin: `511e1a7944c35797942ba065c092b9263067c48a`
 - after pin: `ef848f5c12a7b31a86c4c8a7196c22a1517a1f11`（Cargo.lock の 36 ruviform sources が単一 SHA）
 - synvelis dispatch base: `5f8e6a271870344f186e9b0de958c035f6a8b3eb`
-- final validation integration main: `78bbe53830dd2aeb51c7df87795d9350368e5aae`（fast-forward 取込。差分は sv659 docs/evidence/skills のみで本 slice 非重複）
+- final validation integration main: `ff871dbe3a7129b922c98ef0d257709881b69cfc`（merge commit `10ad10a517bd490d07ef8d763b5183102e2cea89` で取込。sv127 TIM-03 fault isolation を含み、TIM-04/player 変更とは非競合）
 - candidate range: 41 commits、`crates/` は 47 files / +10,284 / -715
 - dispatch時 main は `697f7377de1abdaa9e2586134d52625aaf9b70e5` だが diff は docs/evidence-only のため candidate `ef848f5c` で freeze継続。対象は rf#1009 の `docs/designs/README.md`、`docs/designs/issue-1009-output-render-underrun.md`、`docs/designs/issue-1009-virtual-xrun-injection.md`、`evidence/rf1009/output-render-underrun-investigation.md` のみ。
 
@@ -91,5 +91,7 @@ relations:
 - `evidence/sv28/tim04-real-abi/vst3-fault-state-permission-trigger.jsonl` / `evidence/sv28/tim04-real-abi/clap-fault-state-permission-trigger.jsonl`（roundtrip/malformed/disarm/capability を含む per-case JSONL が同一 directory にある）
 - `evidence/sv28/tim04-l1/tim04_l1_abi_state.jsonl`
 - `evidence/sv28/validation-summary.md`
+- `evidence/sv28/canonical-validation-ff871dbe.tsv`
+- `evidence/sv28/verify-full-short-path-excerpt.txt`
 
 artifact-dependent lane は dedicated mise task が fixture/runner を build して実行した場合だけ Pass とする。rf#1071/rf#1072 seam は採用しないため `Unknown`/`NotApplicable`/`NotRun` を正直に残す。
