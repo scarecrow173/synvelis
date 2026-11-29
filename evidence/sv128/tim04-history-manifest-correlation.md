@@ -7,7 +7,7 @@ OS/Arch: Windows x86_64（MINGW64_NT-10.0-26300）
 Rust/Cargo: rustc 1.99.1 / cargo 1.99.1  
 ruviform resolved rev: `511e1a7944c35797942ba065c092b9263067c48a`  
 Base SHA: `37b3b4c58a1c0431c3e32c6ad72d9e23c8bf2cb8`（最終検証前に取り込んだ `origin/main`）  
-対象 SHA: `2dad10637955e7d60ff1a48d6744b7f1de075e0d`（implementation commit。evidence commit はこの記録だけを追加する）
+対象 SHA: `05e5cc949c0db2f5d1883a44487de011e336c83b`（implementation/test-oracle commit。evidence commit はこの記録だけを追加する）
 
 ローカル検証は変更範囲の検証であり、統合検証は merge 後の対象 SHA に対する必須 CI 結果が証拠である。この記録は Issue #128 全体の製品受入ではなく、headless copy restore の historical plugin-state manifest selection slice の検証である。
 
@@ -26,7 +26,7 @@ Base SHA: `37b3b4c58a1c0431c3e32c6ad72d9e23c8bf2cb8`（最終検証前に取り�
 | `mise run check synvelis-project` | Pass | 0 | `cargo check --locked --all-targets -p synvelis-project` が完了。 |
 | `mise run lint synvelis-project` | Pass | 0 | `cargo clippy --locked --all-targets -p synvelis-project -- -D warnings` が完了。 |
 | `mise run test synvelis-project --test plugin_state` | Pass | 0 | 27 passed / 0 failed / 0 ignored。manifest enumeration、save/restore admission、indeterminate/permission 非回帰。 |
-| `mise run test synvelis-project --test vcs06_restore_matrix` | Pass | 0 | 14 passed / 0 failed / 0 ignored。historical Live/Saved copy、no-match、foreign project、ambiguity、corrupt candidate、unsupported VCS locator、staging/resume 非回帰。 |
+| `mise run test synvelis-project --test vcs06_restore_matrix` | Pass | 0 | 15 passed / 0 failed / 0 ignored。historical Live/Saved copy、no-match、foreign project、ambiguity、corrupt candidate、unsupported VCS locator、invalid manifest/name-digest/schema、missing/corrupt blob、staging/resume 非回帰。 |
 | `mise run test synvelis-project --test vcs06_plugin_instance_matrix` | Pass | 0 | 9 passed / 0 failed / 0 ignored。plugin instance identity/stable ID preservation 非回帰。 |
 | `mise run test synvelis-project` | Pass | 0 | package の全 test binary が exit 0。 |
 | `mise run check synvelis-render` | Pass | 0 | downstream render crate compile 非回帰。 |
@@ -48,10 +48,10 @@ Base SHA: `37b3b4c58a1c0431c3e32c6ad72d9e23c8bf2cb8`（最終検証前に取り�
 
 | slice acceptance | verdict | evidence |
 | --- | --- | --- |
-| stable correlation 意味論を定義し、docs chain・実装・evidence を一致させる | Pass | docs chain と implementation commit `2dad1063`。volatile runtime identity は correlation key ではない。 |
+| stable correlation 意味論を定義し、docs chain・実装・evidence を一致させる | Pass | docs chain と branch commits `2dad1063` / `05e5cc9`。volatile runtime identity は correlation key ではない。 |
 | additive seam で source HEAD と独立に immutable historical manifest を候補取得・検証・選択できる | Pass | `manifest_names` / `read_manifest` / `manifest_candidates`。`stores_enumerate_immutable_manifests_after_head_advances`。 |
 | `restore_as_copy` が対象 snapshot revision/head に相関する manifest を選ぶ | Pass | `copy_restore_selects_historical_manifest_not_advanced_head` と `copy_restore_saved_head_correlation_is_required`。 |
-| no-match / ambiguous / corrupt / missing blob / unsupported locator を成功にしない | Pass | `copy_restore_rejects_missing_ambiguous_corrupt_and_unsupported_candidates` と既存 blob corruption/missing tests。 |
+| no-match / ambiguous / corrupt / missing blob / unsupported locator を成功にしない | Pass | `copy_restore_rejects_missing_ambiguous_corrupt_and_unsupported_candidates` と copy publish direct oracle `copy_restore_rejects_invalid_candidates_and_blob_failures_fail_closed`。後者が invalid manifest name、content-derived digest mismatch、unsupported schema、referenced blob missing、blob digest mismatch を copy restore publish path で直接観測する。Standard restore の blob corruption/missing test は copy publish evidence として転用しない。 |
 | manifest/blob bytes を verbatim copy し、staged bundle HEAD が selected historical manifest を指し、source HEAD を変更しない | Pass | historical copy test が copied manifest/blob bytes と source HEAD を観測。 |
 | headless seam と oracle を示し、production Undo/History UI 本体は実装しない | Pass | `vcs06_restore_matrix` / `plugin_state` / `vcs06_plugin_instance_matrix` が pass。production UI は残件。 |
 | schema / Project / render recipe / RT filesystem IO を変更しない | Pass | diff に schema/recipe/RT path 変更なし。`test-rt` exit 0。 |
