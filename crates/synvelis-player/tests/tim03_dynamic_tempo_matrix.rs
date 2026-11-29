@@ -1380,7 +1380,7 @@ fn unsupported_rows() -> Vec<Value> {
             json!({
                 "input": {"operation": operation},
                 "expected": "a committed ProjectOp representation",
-                "observed": "ProjectOp exposes AddTempoEvent/AddSignatureEvent/SetProjectPpqn only; no remove/update tempo operation exists in this slice",
+                "observed": "Tempo-affecting ProjectOp representations available in this slice are AddTempoEvent/AddSignatureEvent/SetProjectPpqn; no remove/update tempo operation exists",
                 "verdict": "Unsupported",
                 "unsupported_reason": "operation is not representable through the production ProjectOp surface"
             }),
