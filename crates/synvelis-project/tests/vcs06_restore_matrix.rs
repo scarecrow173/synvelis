@@ -468,6 +468,32 @@ impl synvelis_project::restore::RestorePluginStateSource for StoreBackedPluginSt
     }
 }
 
+/// Directly scripted restore read port used to inject malformed
+/// immutable candidates and blob read failures that a validating
+/// directory store layout would not intentionally create.
+struct ScriptPluginState {
+    head: (String, Vec<u8>),
+    candidates: Vec<(String, Vec<u8>)>,
+    blobs: std::collections::BTreeMap<String, Vec<u8>>,
+}
+
+impl synvelis_project::restore::RestorePluginStateSource for ScriptPluginState {
+    fn head_manifest(&self) -> Result<Option<(String, Vec<u8>)>, String> {
+        Ok(Some(self.head.clone()))
+    }
+
+    fn manifest_candidates(&self) -> Result<Vec<(String, Vec<u8>)>, String> {
+        Ok(self.candidates.clone())
+    }
+
+    fn read_blob(&self, digest: &ContentDigest) -> Result<Vec<u8>, String> {
+        self.blobs
+            .get(&digest.to_string())
+            .cloned()
+            .ok_or_else(|| format!("missing blob {digest}"))
+    }
+}
+
 /// Publishes one captured plugin-state manifest generation into
 /// `store`, returning its content-derived name/bytes and blob digest.
 fn write_plugin_state_generation(
@@ -744,6 +770,137 @@ fn copy_restore_rejects_missing_ambiguous_corrupt_and_unsupported_candidates() {
     let err = copy_error(&store_dir, vcs_snap, "r-ps-vcs");
     assert!(
         matches!(err, RestoreError::PluginStateSelection { ref detail } if detail.contains("VCS snapshot locators")),
+        "{err:?}"
+    );
+    let _ = std::fs::remove_dir_all(&store_dir);
+}
+
+fn script_copy_error(
+    snap: ImmutableSnapshot,
+    source: &ScriptPluginState,
+    tag: &str,
+) -> RestoreError {
+    let blobs = MapBlobs {
+        map: std::collections::BTreeMap::default(),
+    };
+    let parent = tmp_dir(tag);
+    let dest = parent.join("copy");
+    let ports = RestorePorts {
+        blobs: &blobs,
+        plugin_state: Some(source),
+        storage: None,
+        branch_content: None,
+    };
+    let err = restore_as_copy(
+        &request(snap, dest.clone(), tag),
+        &ports,
+        &SnapshotCancel::new(),
+    )
+    .unwrap_err();
+    assert!(!dest.exists(), "failed copy must not publish a bundle");
+    let _ = std::fs::remove_dir_all(&parent);
+    err
+}
+
+#[test]
+fn copy_restore_rejects_invalid_candidates_and_blob_failures_fail_closed() {
+    let (c, pid) = plugin_project();
+    let revision = c.live_revision().0;
+    let snap = snap_live(&c);
+    let store_dir = tmp_dir("psinvalidstore");
+    let mut store = DirectoryPluginStateStore::create(&store_dir).unwrap();
+    let (valid_name, valid_bytes, valid_blob_digest) =
+        write_plugin_state_generation(&mut store, &c, pid, revision, None, b"valid-state");
+    let valid_blob = b"valid-state".to_vec();
+    let mut valid_blobs = std::collections::BTreeMap::new();
+    valid_blobs.insert(valid_blob_digest.to_string(), valid_blob.clone());
+
+    let source = |candidates: Vec<(String, Vec<u8>)>,
+                  blobs: std::collections::BTreeMap<String, Vec<u8>>| {
+        ScriptPluginState {
+            head: (valid_name.clone(), valid_bytes.clone()),
+            candidates,
+            blobs,
+        }
+    };
+
+    // A restore read port must not be able to smuggle an invalid manifest
+    // name into the publish bundle.
+    let err = script_copy_error(
+        snap.clone(),
+        &source(
+            vec![("not-a-plugin-manifest".into(), valid_bytes.clone())],
+            valid_blobs.clone(),
+        ),
+        "r-ps-invalid-name",
+    );
+    assert!(
+        matches!(err, RestoreError::PluginStateSelection { ref detail } if detail.contains("invalid plugin manifest candidate name")),
+        "{err:?}"
+    );
+
+    // A valid-looking object name must match the candidate bytes'
+    // content-derived immutable name.
+    let err = script_copy_error(
+        snap.clone(),
+        &source(
+            vec![(
+                plugin_state_manifest_name(b"other bytes"),
+                valid_bytes.clone(),
+            )],
+            valid_blobs.clone(),
+        ),
+        "r-ps-name-digest-mismatch",
+    );
+    assert!(
+        matches!(err, RestoreError::PluginStateSelection { ref detail } if detail.contains("does not match its content-derived name")),
+        "{err:?}"
+    );
+
+    // Schema version is validated before bytes are copied.
+    let mut unsupported: PluginStateManifest = serde_json::from_slice(&valid_bytes).unwrap();
+    unsupported.schema_version += 1;
+    let unsupported_bytes = serde_json::to_vec(&unsupported).unwrap();
+    let unsupported_name = plugin_state_manifest_name(&unsupported_bytes);
+    let err = script_copy_error(
+        snap.clone(),
+        &source(
+            vec![(unsupported_name, unsupported_bytes)],
+            valid_blobs.clone(),
+        ),
+        "r-ps-unsupported-schema",
+    );
+    assert!(
+        matches!(err, RestoreError::PluginStateSelection { ref detail } if detail.contains("unsupported schema_version")),
+        "{err:?}"
+    );
+
+    // A referenced blob absent from the source must not produce a partial
+    // publish bundle.
+    let err = script_copy_error(
+        snap.clone(),
+        &source(
+            vec![(valid_name.clone(), valid_bytes.clone())],
+            std::collections::BTreeMap::new(),
+        ),
+        "r-ps-missing-blob",
+    );
+    assert!(matches!(err, RestoreError::Io { .. }), "{err:?}");
+
+    // Source bytes that do not match the referenced content digest are
+    // rejected before the manifest is published.
+    let mut corrupt_blobs = std::collections::BTreeMap::new();
+    corrupt_blobs.insert(valid_blob_digest.to_string(), b"corrupt-state".to_vec());
+    let err = script_copy_error(
+        snap,
+        &source(
+            vec![(valid_name.clone(), valid_bytes.clone())],
+            corrupt_blobs,
+        ),
+        "r-ps-corrupt-blob",
+    );
+    assert!(
+        matches!(err, RestoreError::Validation { ref detail } if detail.contains("plugin blob digest mismatch")),
         "{err:?}"
     );
     let _ = std::fs::remove_dir_all(&store_dir);

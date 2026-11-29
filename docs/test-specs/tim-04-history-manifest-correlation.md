@@ -34,7 +34,7 @@ restore-as-copy が対象 snapshot に相関する immutable plugin-state manife
 
 `crates/synvelis-project/tests/plugin_state.rs` では、in-memory/directory store が HEAD 1件だけでなく複数 immutable manifest を列挙し、HEAD更新後も古い object を readback できることを確認する。fault-injection storeと既存 save/restore/permission/indeterminate testsで Standard restore API と HEAD/readback semantics の非回帰を確認する。
 
-`crates/synvelis-project/tests/vcs06_restore_matrix.rs` では、historical Live/Saved copy、current HEAD non-regression、mismatch matrix、ambiguous/corrupt candidate、missing/corrupt blob、unsupported locator、source HEAD unchanged、staged destination HEAD selection を確認する。
+`crates/synvelis-project/tests/vcs06_restore_matrix.rs` では、historical Live/Saved copy、current HEAD non-regression、mismatch matrix、ambiguous/corrupt candidate、unsupported locator、source HEAD unchanged、staged destination HEAD selection を確認する。さらに `copy_restore_rejects_invalid_candidates_and_blob_failures_fail_closed` が copy restore publish path の direct oracle として、invalid manifest name、content-derived digest mismatch、unsupported schema version、referenced blob missing、blob digest mismatch を観測し、いずれも destination bundle を publish しないことを確認する。Standard restore の blob corruption/missing test はこの copy publish evidence として転用しない。
 
 `crates/synvelis-project/tests/vcs06_plugin_instance_matrix.rs` では、historical manifest selection を有効にした copy でも `Project::plugin_instances` と stable IDs が verbatim に保たれることを確認する。
 
