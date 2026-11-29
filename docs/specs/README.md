@@ -283,3 +283,4 @@ Directory: `docs/specs`
 | SPEC-Tim04RestoreAdmission01 | TIM-04 restore admission | approved | [tim-04-restore-admission.md](./tim-04-restore-admission.md) |
 | SPEC-Tim04HistoryManifestCorrelation01 | TIM-04 history manifest correlation | approved | [tim-04-history-manifest-correlation.md](./tim-04-history-manifest-correlation.md) |
 | SPEC-DWMLNpBpuraZG8AYXGINhH | SV#28 Ruviform pin ef848f5c 追従仕様 | approved | [sv28-ruviform-pin-ef848f5c.md](./sv28-ruviform-pin-ef848f5c.md) |
+| — | SV-GPUI-02 same-instance editor host spec | approved | [sv-gpui-02-same-instance-editor-host.md](./sv-gpui-02-same-instance-editor-host.md) |
