@@ -326,4 +326,5 @@ Directory: `docs/designs`
 | DESIGN-Tim04HistoryManifestCorrelation01 | TIM-04 history manifest correlation design | approved | [tim-04-history-manifest-correlation.md](./tim-04-history-manifest-correlation.md) |
 | DESIGN-QcHZlfhcfHpFtd9s | TIM-03 fault isolation consumer oracle | approved | [tim-03-fault-isolation.md](./tim-03-fault-isolation.md) |
 | DESIGN-SUG9rPAOFoDfmakB0eUSzg | SV#28 Ruviform pin ef848f5c 適応設計 | approved | [sv28-ruviform-pin-ef848f5c.md](./sv28-ruviform-pin-ef848f5c.md) |
+| DESIGN-afm127Qw3Ln8KrTyVzM1 | TIM-03 automation/frame-offset finite matrix | approved | [tim-03-automation-frame-matrix.md](./tim-03-automation-frame-matrix.md) |
 | — | SV-GPUI-02 same-instance editor host 設計 | approved | [sv-gpui-02-same-instance-editor-host.md](./sv-gpui-02-same-instance-editor-host.md) |
