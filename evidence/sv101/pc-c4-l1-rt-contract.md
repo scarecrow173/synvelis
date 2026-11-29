@@ -37,3 +37,18 @@ allocation 測定窓の外で、paced production run + control ledger により 
 
 - ruviform upstream の `rt_l1_process_path_no_alloc` 等の Pass は参照点に留め、consumer Pass に転用していない(`upstream_pass_transferred: false`)。
 - wall-clock 閾値や timeout 内完了を Pass 根拠にしていない(`wall_clock_used_as_pass_evidence: false`)。
+
+## canonical fmt-check 証拠(short-path detached worktree)
+
+- 実施日時: 2026-11-30 (Windows)
+- 対象 HEAD: `3d958a33bda01ed0b886233e58adb8112b219252`(PR #729 head)
+- worktree: `G:/sv101f` — clean な detached same-HEAD short-path worktree(`git worktree add --detach`)。元 worktree `G:\orca\workspaces\synvelis\sv101-l1-rt-contract` の長いパスに依存しない。
+- コマンド: `mise run fmt-check`(内部で `cargo fmt --all -- --check`)
+- 結果: **exit 0 / Pass**。`cargo fmt --all -- --check` は開始・完了し diff 出力なし。
+- 切り分けの補助事実: 元の Orca worktree(パス長 +12 文字程度)では同一コマンドが `os error 206`(ファイル名または拡張子が長すぎます)で失敗し、無関係な sv122 worktree でも同様に失敗する。親 checkout `G:/repositry/audio-products/synvelis` では Pass。すなわち 206 は本 PR の差分ではなく Orca worktree のパス長に起因する環境問題であり、short-path worktree で canonical Pass を確認した。
+
+## pstack Verification 分類
+
+- Runtime Verification: 実施。`mise run check synvelis-app` / `lint synvelis-app` / `test synvelis-app` / `test-pc-c4-l1` / `test-rt` / `check-headless-deps` / `check-ruviform-rev` / `fmt-check`(short-path detached worktree)すべて exit 0。`test-pc-c4-l1` 内で本 slice の rt contract test が VST3/CLAP 両 format Pass。
+- Formal Verification: NotApplicable。本 slice は production invariant/proof target を変更しない test-only の evidence 追加であり、形式検証の対象となる production 仕様変更を含まない。
+- pstack session subagent review: NotRun。Coordinator 指定により pstack session subagents / swarm / poteto-agent へ escalate せず親セッションで直接作業したため。
