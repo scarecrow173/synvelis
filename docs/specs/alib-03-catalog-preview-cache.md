@@ -4,7 +4,7 @@ type: "spec"
 status: "approved"
 title: "ALIB-03 — Catalog/Preview Cache・Principal 隔離・bounded cache（synvelis-library slice）"
 created: "2026-11-09"
-updated: "2026-11-09"
+updated: "2026-11-29"
 owners: ["scarecrow173"]
 relations:
   source:
@@ -132,8 +132,9 @@ credential-change の各状態を**正直に区別したまま**、principal
   `RtEventQueue`（bounded・try_lock・queue 投入のみの RT-safe
   sink。callback から network/disk/hashing/blocking/alloc を
   行わない）。
-- `stats_alloc` dev-dependency（`rt_` alloc 計測、他 crate と
-  同一手法）と `tests/cache.rs`/`tests/rt_cache.rs`。
+- `assert_no_alloc` dev-dependency（`rt_` alloc 計測。測定窓は
+  対象 thread にだけ有効化し、libtest/runtime/他 thread の
+  allocation を集計しない）と `tests/cache.rs`/`tests/rt_cache.rs`。
 - docs チェーン（spec/design/plan/task/test-spec）。
 
 ### Out of Scope
@@ -169,7 +170,7 @@ credential-change の各状態を**正直に区別したまま**、principal
 - Provider→Player/Workspace 向け port として generation 付き
   非同期通知を提供し、stale generation を抑制する。RT callback
   経路は queue 投入のみで network/disk/hashing/blocking/alloc
-  を行わない（`test-rt` の `stats_alloc` 計測で証明）。
+  を行わない（`test-rt` の thread-local `assert_no_alloc` 測定窓で証明）。
 - secret・生 token・credential 値を cache key・disk・log・
   event・job evidence に含めない。principal 識別は fingerprint
   （SHA-256）のみを disk path に使う。
@@ -202,7 +203,8 @@ credential-change の各状態を**正直に区別したまま**、principal
 - [ ] `LibraryEvent` が generation stamp 付きで emit され、
   `SuppressingSink` が古い generation を drop、`RtEventQueue`
   の `emit` が warm 後 alloc/dealloc 0・非 blocking・
-  bounded（溢れは drop 計数）であることを `rt_` test で示す。
+  bounded（溢れは drop 計数）であることを、対象 thread にだけ
+  有効化する `rt_` test で示す。
 - [ ] `mise run fmt-check`/`check`/`lint`/`test`/`test-rt`/
   `test-msrv`/`build` が全て pass。既存 test の非退行。
 

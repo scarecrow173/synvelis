@@ -1,0 +1,18 @@
+# final rt-verify excerpt — run 46220690722 job 141214435801
+2026-11-29T03:35:26.7968392Z [32m[test-rt][0m [1m$ cargo test --workspace --locked --profile ci rt_[0m
+2026-11-29T03:35:30.4930224Z test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 20 filtered out; finished in 0.02s
+2026-11-29T03:35:30.4930584Z
+2026-11-29T03:35:30.4934301Z      Running tests/rt_cache.rs (target/ci/deps/rt_cache-727230decfc4f2ca)
+2026-11-29T03:35:30.4945170Z
+2026-11-29T03:35:30.4945364Z running 2 tests
+2026-11-29T03:35:30.4950473Z test rt_event_enqueue_is_alloc_and_dealloc_free ... ok
+2026-11-29T03:35:30.4951169Z test rt_alloc_measurement_excludes_other_threads ... ok
+2026-11-29T03:35:30.4951644Z
+2026-11-29T03:35:30.4952263Z test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+2026-11-29T03:35:30.4952873Z
+2026-11-29T03:35:30.4953178Z      Running tests/types.rs (target/ci/deps/types-d84ce39b29bf6995)
+2026-11-29T03:35:33.0873580Z [36;1m  echo "|---|---|"[0m
+2026-11-29T03:35:33.0873866Z [36;1m  echo "| rt_ non-empty guard | success |"[0m
+2026-11-29T03:35:33.0874184Z [36;1m  echo "| test-rt | success |"[0m
+2026-11-29T03:35:33.0874464Z [36;1m} >> "$GITHUB_STEP_SUMMARY"[0m
+2026-11-29T03:35:33.0917382Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}

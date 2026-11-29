@@ -1,0 +1,18 @@
+# final msrv-verify rt_cache excerpt — run 46220690722 job 141214435747
+2026-11-29T03:31:11.1322677Z [35m[1m[test-msrv][0m [1m$ mise exec rust@1.89.0 -- cargo test --workspace --locked[0m
+2026-11-29T03:53:26.4862256Z test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+2026-11-29T03:53:26.4862603Z
+2026-11-29T03:53:26.4865117Z      Running tests/rt_cache.rs (target/debug/deps/rt_cache-b464bbd8b94ed406)
+2026-11-29T03:53:26.4883069Z
+2026-11-29T03:53:26.4883258Z running 2 tests
+2026-11-29T03:53:26.4888491Z test rt_event_enqueue_is_alloc_and_dealloc_free ... ok
+2026-11-29T03:53:26.4888767Z test rt_alloc_measurement_excludes_other_threads ... ok
+2026-11-29T03:53:26.4888935Z
+2026-11-29T03:53:26.4889139Z test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+2026-11-29T03:53:26.4889435Z
+2026-11-29T03:53:26.4890519Z      Running tests/types.rs (target/debug/deps/types-12594d2beac4cbba)
+2026-11-29T03:53:50.3103026Z [36;1m  echo "| step | result |"[0m
+2026-11-29T03:53:50.3103218Z [36;1m  echo "|---|---|"[0m
+2026-11-29T03:53:50.3103427Z [36;1m  echo "| test-msrv (rust@1.89.0) | success |"[0m
+2026-11-29T03:53:50.3103650Z [36;1m} >> "$GITHUB_STEP_SUMMARY"[0m
+2026-11-29T03:53:50.3388230Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
