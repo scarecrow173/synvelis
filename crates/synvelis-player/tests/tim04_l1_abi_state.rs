@@ -619,6 +619,85 @@ fn parse_rfst(blob: &[u8]) -> RfstBlob {
     };
     RfstBlob { gain, checksum }
 }
+fn fnv1a32(bytes: &[u8]) -> u32 {
+    bytes.iter().fold(0x811c_9dc5_u32, |hash, byte| {
+        (hash ^ u32::from(*byte)).wrapping_mul(0x0100_0193)
+    })
+}
+
+fn parse_rffd(blob: &[u8]) -> f64 {
+    let framed = u32::from_le_bytes(blob[0..4].try_into().unwrap()) as usize;
+    let stream = if framed == 20 && blob.len() >= 4 + framed && &blob[4..8] == b"RFFD" {
+        &blob[4..4 + framed]
+    } else {
+        blob
+    };
+    assert_eq!(stream.len(), 20, "unexpected RFFD length");
+    assert_eq!(&stream[0..4], b"RFFD");
+    assert_eq!(u32::from_le_bytes(stream[4..8].try_into().unwrap()), 1);
+    let checksum = u32::from_le_bytes(stream[16..20].try_into().unwrap());
+    assert_eq!(checksum, fnv1a32(&stream[0..16]), "bad RFFD checksum");
+    let value = f64::from_le_bytes(stream[8..16].try_into().unwrap());
+    assert!(value.is_finite(), "non-finite RFFD value");
+    value
+}
+
+fn wait_rffd_plain(port: &mut PluginStateHost, processor: ProcessorId, wanted: f64) -> Vec<u8> {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match port.capture(processor, CaptureMode::Coordinated) {
+            Ok(capture) if (parse_rffd(&capture.blob) - wanted).abs() <= 1.0e-12 => {
+                return capture.blob;
+            }
+            Ok(_) => {
+                assert!(
+                    Instant::now() < deadline,
+                    "RFFD plain {wanted} never arrived"
+                );
+                thread::sleep(Duration::from_millis(5));
+            }
+            Err(error) => panic!("unexpected capture while waiting for RFFD {wanted}: {error:?}"),
+        }
+    }
+}
+
+fn wait_permission_denied(port: &mut PluginStateHost, processor: ProcessorId) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match port.capture(processor, CaptureMode::Coordinated) {
+            Err(synvelis_project::PluginStateCaptureError::Failed(
+                PluginStateFailureKind::PermissionDenied,
+            )) => return,
+            Ok(_) => {
+                assert!(
+                    Instant::now() < deadline,
+                    "typed permission denial never arrived"
+                );
+                thread::sleep(Duration::from_millis(5));
+            }
+            Err(error) => {
+                panic!("unexpected capture while waiting for permission denial: {error:?}")
+            }
+        }
+    }
+}
+
+fn wait_permission_recovery(port: &mut PluginStateHost, processor: ProcessorId) -> Vec<u8> {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match port.capture(processor, CaptureMode::Coordinated) {
+            Ok(capture) => return capture.blob,
+            Err(synvelis_project::PluginStateCaptureError::Failed(
+                PluginStateFailureKind::PermissionDenied,
+            )) => {
+                assert!(Instant::now() < deadline, "state surface never disarmed");
+                thread::sleep(Duration::from_millis(5));
+            }
+            Err(error) => panic!("unexpected capture while waiting for disarm: {error:?}"),
+        }
+    }
+}
+
 type RealSession = PluginStateSession<PluginStateHost, DirectoryPluginStateStore>;
 fn apply(c: &mut ProjectController, op: ProjectOp) {
     c.apply(Command {
@@ -1031,20 +1110,18 @@ fn l1_scan_lifecycle_and_capture_quality_matrix() {
             &environment(format, sd, 5000),
             &json!({"quality":format!("{:?}",stopped.achieved),"blob_len":stopped.blob.len(),"blob_sha256":sha256_hex(&stopped.blob),"observation":format!("{:?}",stopped.observation)}),
         );
-        let fault_err = session
+        let fault_capture = session
             .port_mut()
             .capture(fp, CaptureMode::Coordinated)
-            .unwrap_err();
-        assert_eq!(
-            fault_err,
-            synvelis_project::PluginStateCaptureError::Unsupported
-        );
+            .unwrap();
+        let fault_plain = parse_rffd(&fault_capture.blob);
+        assert_eq!(fault_plain, 0.0);
         write_evidence(
             &format!("{}_fault_state_capability", format.label()),
-            "Unsupported",
-            "test_fault honestly exposes no state capability",
+            "Pass",
+            "unarmed test_fault exposes an independent RFFD v1 state capability",
             &environment(format, fd, 5000),
-            &json!({"capture_error":format!("{fault_err:?}")}),
+            &json!({"blob_len":fault_capture.blob.len(),"blob_sha256":sha256_hex(&fault_capture.blob),"rffd_plain":fault_plain,"quality":format!("{:?}",fault_capture.achieved)}),
         );
     }
 }
@@ -1557,43 +1634,112 @@ fn l1_permission_fault_matrix_real_rfst() {
             );
         }
 
-        // Plugin-originated permission denial capability probe. The
-        // fault fixture has crash/hang/error/RT/NaN bands but no
-        // permission band and no state capability; ruviform HostError
-        // likewise has no PermissionDenied variant at this pin.
         let fp = insert_processor(&mut c, strip, 1, plugin_ref(fd), "fault");
         session
             .port_mut()
             .bind(fp, fault.handle, &plugin_ref(fd), 1);
-        let capture_error = session
+        let initial = session
             .port_mut()
             .capture(fp, CaptureMode::Coordinated)
-            .unwrap_err();
-        assert_eq!(
-            capture_error,
-            synvelis_project::PluginStateCaptureError::Unsupported
-        );
+            .unwrap();
+        assert_eq!(parse_rffd(&initial.blob), 0.0);
         let mut capability_environment = environment(format, fd, 5000);
         let object = capability_environment.as_object_mut().unwrap();
         object.insert(
             "store_backend".into(),
-            json!("not_applicable_capability_probe"),
+            json!("not_applicable_state_contract_probe"),
         );
         object.insert("fault_point".into(), json!("plugin_originated_state_hook"));
         object.insert("policy".into(), json!("not_applicable"));
-        object.insert("capture_quality".into(), json!("Unsupported"));
+        object.insert(
+            "capture_quality".into(),
+            json!(format!("{:?}", initial.achieved)),
+        );
         write_evidence(
-            &format!("{}_plugin_originated_permission_capability", format.label()),
-            "Unsupported",
-            "RF #630 fixtures and ruviform HostError expose no plugin-originated PermissionDenied state-hook capability",
+            &format!(
+                "{}_plugin_originated_unarmed_state_capability",
+                format.label()
+            ),
+            "Pass",
+            "unarmed test_fault exposes RFFD v1 through the L1 wire",
             &capability_environment,
             &json!({
-                "fixture_fault_modes": ["none","abort","exit","hang","error","rt_alloc","bad_time","invalid"],
-                "permission_fault_mode_present": false,
-                "host_error_permission_denied_variant_present": false,
-                "state_capture_error": format!("{capture_error:?}"),
-                "mock_permission_denied_is_not_real_abi_pass": true,
+                "blob_len": initial.blob.len(),
+                "blob_sha256": sha256_hex(&initial.blob),
+                "permission_fault_mode_present": true,
+                "host_error_permission_denied_variant_present": true,
             }),
+        );
+
+        arm_fault(&host, fault.handle, 4.0 / 9.0);
+        let mutated = wait_rffd_plain(session.port_mut(), fp, 4.0);
+        assert_ne!(mutated, initial.blob);
+        session
+            .port_mut()
+            .restore(fp, &initial.blob)
+            .expect("unarmed fault restore");
+        let restored = wait_rffd_plain(session.port_mut(), fp, 0.0);
+        assert_eq!(restored, initial.blob);
+        write_evidence(
+            &format!(
+                "{}_fault_roundtrip_without_permission_trigger",
+                format.label()
+            ),
+            "Pass",
+            "non-permission mutation then restore then save remains byte-exact through L1",
+            &capability_environment,
+            &json!({"initial_sha256":sha256_hex(&initial.blob),"mutated_sha256":sha256_hex(&mutated),"restored_sha256":sha256_hex(&restored),"uses_permission_trigger":false}),
+        );
+
+        let malformed_error = session.port_mut().restore(fp, &[0xAA, 0xBB]).unwrap_err();
+        assert_eq!(
+            malformed_error,
+            synvelis_project::PluginStateCaptureError::Failed(
+                PluginStateFailureKind::CaptureFailed
+            )
+        );
+        write_evidence(
+            &format!("{}_fault_malformed_not_permission", format.label()),
+            "Pass",
+            "malformed RFFD input remains ordinary CaptureFailed",
+            &capability_environment,
+            &json!({"restore_error":format!("{malformed_error:?}")}),
+        );
+
+        arm_fault(&host, fault.handle, 8.5 / 9.0);
+        wait_permission_denied(session.port_mut(), fp);
+        let restore_error = session.port_mut().restore(fp, &initial.blob).unwrap_err();
+        assert_eq!(
+            restore_error,
+            synvelis_project::PluginStateCaptureError::Failed(
+                PluginStateFailureKind::PermissionDenied
+            )
+        );
+        assert_eq!(
+            host.borrow().lifecycle_state(fault.handle),
+            Some(LifecycleState::Processing)
+        );
+        write_evidence(
+            &format!("{}_plugin_originated_permission_denial", format.label()),
+            "Pass",
+            "normalized 8.5/9.0 produces typed plugin-originated PermissionDenied without terminal failure",
+            &capability_environment,
+            &json!({"trigger_normalized":8.5/9.0,"trigger_plain":8.5,"restore_error":format!("{restore_error:?}"),"lifecycle":format!("{:?}",host.borrow().lifecycle_state(fault.handle))}),
+        );
+
+        arm_fault(&host, fault.handle, 0.0);
+        let recovered = wait_permission_recovery(session.port_mut(), fp);
+        assert_eq!(parse_rffd(&recovered), 0.0);
+        assert_eq!(recovered, initial.blob);
+        write_evidence(
+            &format!(
+                "{}_plugin_originated_permission_disarm_recovery",
+                format.label()
+            ),
+            "Pass",
+            "disarming restores the unarmed state surface on the same instance",
+            &capability_environment,
+            &json!({"recovered_sha256":sha256_hex(&recovered),"initial_sha256":sha256_hex(&initial.blob),"rffd_plain":parse_rffd(&recovered),"lifecycle":format!("{:?}",host.borrow().lifecycle_state(fault.handle))}),
         );
     }
 }
