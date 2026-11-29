@@ -19,13 +19,15 @@ use synvelis_project::plugin_state::{
 };
 use synvelis_project::project::Project;
 use synvelis_project::restore::{
-    MissingAssetsPolicy, RestoreBlobSource, RestoreError, RestoreOutcome, RestorePluginStateSource,
-    RestorePorts, RestoreRequest, restore_as_copy,
+    MissingAssetsPolicy, RestoreBlobSource, RestoreError, RestoreOutcome, RestorePorts,
+    RestoreRequest, restore_as_copy,
 };
 use synvelis_project::routing::{PluginRef, ProcessorBinding, StripOwner};
 use synvelis_project::snapshot::{
-    BlobProbe, BlobRead, ContentDigest, ImmutableSnapshot, SnapshotCancel, SnapshotResolver,
+    BlobProbe, BlobRead, ContentDigest, FixedSnapshotLocator, ImmutableSnapshot, SnapshotCancel,
+    SnapshotResolver,
 };
+use synvelis_project::store::snapshot_name;
 
 // ── fixtures (mirrors vcs05_restore.rs) ───────────────────────────
 
@@ -443,17 +445,88 @@ struct StoreBackedPluginState {
     manifest_bytes: Vec<u8>,
 }
 
-impl RestorePluginStateSource for StoreBackedPluginState {
+impl synvelis_project::restore::RestorePluginStateSource for StoreBackedPluginState {
     fn head_manifest(&self) -> Result<Option<(String, Vec<u8>)>, String> {
         Ok(Some((
             self.manifest_name.clone(),
             self.manifest_bytes.clone(),
         )))
     }
+    fn manifest_names(&self) -> Result<Vec<String>, String> {
+        let store = DirectoryPluginStateStore::create(&self.root).map_err(|e| e.to_string())?;
+        PluginStateStore::manifest_names(&store).map_err(|e| e.to_string())
+    }
+
+    fn read_manifest(&self, name: &str) -> Result<Vec<u8>, String> {
+        let store = DirectoryPluginStateStore::create(&self.root).map_err(|e| e.to_string())?;
+        PluginStateStore::read_manifest(&store, name).map_err(|e| e.to_string())
+    }
+
     fn read_blob(&self, digest: &ContentDigest) -> Result<Vec<u8>, String> {
         let store = DirectoryPluginStateStore::create(&self.root).map_err(|e| e.to_string())?;
-        store.read_blob(digest).map_err(|e| e.to_string())
+        PluginStateStore::read_blob(&store, digest).map_err(|e| e.to_string())
     }
+}
+
+/// Directly scripted restore read port used to inject malformed
+/// immutable candidates and blob read failures that a validating
+/// directory store layout would not intentionally create.
+struct ScriptPluginState {
+    head: (String, Vec<u8>),
+    candidates: Vec<(String, Vec<u8>)>,
+    blobs: std::collections::BTreeMap<String, Vec<u8>>,
+}
+
+impl synvelis_project::restore::RestorePluginStateSource for ScriptPluginState {
+    fn head_manifest(&self) -> Result<Option<(String, Vec<u8>)>, String> {
+        Ok(Some(self.head.clone()))
+    }
+
+    fn manifest_candidates(&self) -> Result<Vec<(String, Vec<u8>)>, String> {
+        Ok(self.candidates.clone())
+    }
+
+    fn read_blob(&self, digest: &ContentDigest) -> Result<Vec<u8>, String> {
+        self.blobs
+            .get(&digest.to_string())
+            .cloned()
+            .ok_or_else(|| format!("missing blob {digest}"))
+    }
+}
+
+/// Publishes one captured plugin-state manifest generation into
+/// `store`, returning its content-derived name/bytes and blob digest.
+fn write_plugin_state_generation(
+    store: &mut DirectoryPluginStateStore,
+    c: &ProjectController,
+    processor_id: ProcessorId,
+    project_revision: u64,
+    project_head: Option<String>,
+    blob: &[u8],
+) -> (String, Vec<u8>, ContentDigest) {
+    let blob_digest = ContentDigest::sha256(blob);
+    store.put_blob(&blob_digest, blob).unwrap();
+    let manifest = PluginStateManifest {
+        schema_version: synvelis_project::plugin_state::PLUGIN_STATE_SCHEMA_VERSION,
+        project_id: c.live().project_id,
+        project_revision,
+        project_head,
+        entries: vec![PluginStateRecord {
+            processor_id,
+            binding: None,
+            project_revision,
+            stored_at: "fixture".into(),
+            outcome: PluginStateOutcome::Captured {
+                quality: StateCaptureQuality::Quiescent,
+                blob_digest,
+                blob_len: blob.len() as u64,
+            },
+            detail: None,
+        }],
+    };
+    let manifest_bytes = serde_json::to_vec(&manifest).unwrap();
+    let manifest_name = store.save_manifest(&manifest_bytes).unwrap();
+    (manifest_name, manifest_bytes, blob_digest)
 }
 
 #[test]
@@ -528,6 +601,371 @@ fn plugin_state_manifest_and_blobs_are_copied() {
     );
     assert!(ps_dir.join("blobs").read_dir().unwrap().next().is_some());
     let _ = std::fs::remove_dir_all(&parent);
+    let _ = std::fs::remove_dir_all(&store_dir);
+}
+
+#[test]
+fn copy_restore_selects_historical_manifest_not_advanced_head() {
+    let (c, pid) = plugin_project();
+    let historical_revision = c.live_revision().0;
+    let snap = snap_live(&c);
+    let store_dir = tmp_dir("pshiststore");
+    let mut store = DirectoryPluginStateStore::create(&store_dir).unwrap();
+
+    let (_old_name, old_manifest_bytes, old_blob_digest) = write_plugin_state_generation(
+        &mut store,
+        &c,
+        pid,
+        historical_revision,
+        None,
+        b"old-plugin-state",
+    );
+    let (new_name, new_manifest_bytes, _new_blob_digest) = write_plugin_state_generation(
+        &mut store,
+        &c,
+        pid,
+        historical_revision + 1,
+        None,
+        b"new-plugin-state",
+    );
+    assert_eq!(store.head().unwrap().as_deref(), Some(new_name.as_str()));
+
+    let source = StoreBackedPluginState {
+        root: store_dir.clone(),
+        manifest_name: new_name.clone(),
+        manifest_bytes: new_manifest_bytes,
+    };
+    let blobs = MapBlobs {
+        map: std::collections::BTreeMap::default(),
+    };
+    let parent = tmp_dir("pshistcopy");
+    let dest = parent.join("copy-pshist");
+    let ports = RestorePorts {
+        blobs: &blobs,
+        plugin_state: Some(&source),
+        storage: None,
+        branch_content: None,
+    };
+    let receipt = restore_as_copy(
+        &request(snap, dest.clone(), "r-pshist"),
+        &ports,
+        &SnapshotCancel::new(),
+    )
+    .unwrap();
+    assert_eq!(receipt.outcome, RestoreOutcome::Published);
+
+    let copied_store = DirectoryPluginStateStore::create(dest.join("plugin-state")).unwrap();
+    let copied_head = copied_store.head().unwrap().unwrap();
+    let copied_manifest = copied_store.read_manifest(&copied_head).unwrap();
+    assert_eq!(
+        copied_manifest, old_manifest_bytes,
+        "historical copy must not copy the advanced source HEAD manifest"
+    );
+    assert_eq!(
+        copied_store.read_blob(&old_blob_digest).unwrap(),
+        b"old-plugin-state"
+    );
+    assert_eq!(
+        store.head().unwrap().as_deref(),
+        Some(new_name.as_str()),
+        "copy must not rewind or advance the source store HEAD"
+    );
+    let _ = std::fs::remove_dir_all(&parent);
+    let _ = std::fs::remove_dir_all(&store_dir);
+}
+
+fn copy_error(store_dir: &Path, snap: ImmutableSnapshot, tag: &str) -> RestoreError {
+    let store = DirectoryPluginStateStore::create(store_dir).unwrap();
+    let head = store.head().unwrap().expect("head");
+    let manifest_bytes = PluginStateStore::read_manifest(&store, &head).unwrap();
+    let source = StoreBackedPluginState {
+        root: store_dir.to_path_buf(),
+        manifest_name: head,
+        manifest_bytes,
+    };
+    let blobs = MapBlobs {
+        map: std::collections::BTreeMap::default(),
+    };
+    let parent = tmp_dir(tag);
+    let dest = parent.join("copy");
+    let ports = RestorePorts {
+        blobs: &blobs,
+        plugin_state: Some(&source),
+        storage: None,
+        branch_content: None,
+    };
+    let err = restore_as_copy(
+        &request(snap, dest.clone(), tag),
+        &ports,
+        &SnapshotCancel::new(),
+    )
+    .unwrap_err();
+    assert!(!dest.exists());
+    let _ = std::fs::remove_dir_all(&parent);
+    err
+}
+
+#[test]
+fn copy_restore_rejects_missing_ambiguous_corrupt_and_unsupported_candidates() {
+    let (c, pid) = plugin_project();
+    let revision = c.live_revision().0;
+    let snap = snap_live(&c);
+    let store_dir = tmp_dir("psnegstore");
+    let mut store = DirectoryPluginStateStore::create(&store_dir).unwrap();
+
+    // No candidate at the snapshot revision.
+    let (_newer_name, newer_bytes, _newer_digest) =
+        write_plugin_state_generation(&mut store, &c, pid, revision + 1, None, b"newer");
+    let mut foreign: PluginStateManifest = serde_json::from_slice(&newer_bytes).unwrap();
+    foreign.project_id = ProjectId::new(999);
+    foreign.project_revision = revision;
+    foreign.entries[0].project_revision = revision;
+    store
+        .save_manifest(&serde_json::to_vec(&foreign).unwrap())
+        .unwrap();
+    let err = copy_error(&store_dir, snap.clone(), "r-ps-nomatch");
+    assert!(
+        matches!(err, RestoreError::PluginStateSelection { ref detail } if detail.contains("foreign candidates: 1")),
+        "{err:?}"
+    );
+
+    // Two distinct immutable bytes can carry the same revision; no ordering
+    // exists in schema v1, so restore must not guess.
+    let mut store = DirectoryPluginStateStore::create(&store_dir).unwrap();
+    let (_name, bytes, _digest) =
+        write_plugin_state_generation(&mut store, &c, pid, revision, None, b"same-revision");
+    let mut first: PluginStateManifest = serde_json::from_slice(&bytes).unwrap();
+    first.entries[0].stored_at = "fixture-first".into();
+    store
+        .save_manifest(&serde_json::to_vec(&first).unwrap())
+        .unwrap();
+    let err = copy_error(&store_dir, snap.clone(), "r-ps-ambiguous");
+    assert!(
+        matches!(err, RestoreError::PluginStateSelection { ref detail } if detail.contains("2 immutable plugin manifests")),
+        "{err:?}"
+    );
+
+    // A corrupt visible candidate poisons selection even when another
+    // candidate would match: enumeration must not silently skip it.
+    let _ = std::fs::remove_dir_all(&store_dir);
+    let mut store = DirectoryPluginStateStore::create(&store_dir).unwrap();
+    write_plugin_state_generation(&mut store, &c, pid, revision, None, b"valid");
+    store.save_manifest(b"not-json").unwrap();
+    let err = copy_error(&store_dir, snap.clone(), "r-ps-corrupt");
+    assert!(
+        matches!(err, RestoreError::PluginStateSelection { ref detail } if detail.contains("parse")),
+        "{err:?}"
+    );
+
+    // VCS locators do not expose stable project revision/head metadata.
+    let _ = std::fs::remove_dir_all(&store_dir);
+    let mut store = DirectoryPluginStateStore::create(&store_dir).unwrap();
+    write_plugin_state_generation(&mut store, &c, pid, revision, None, b"valid");
+    let mut vcs_snap = snap;
+    vcs_snap.identity.locator = FixedSnapshotLocator::VcsCommitted {
+        repository_id: "repo".into(),
+        fixed_revision: "rev".into(),
+        project_path: "song.synv".into(),
+    };
+    let err = copy_error(&store_dir, vcs_snap, "r-ps-vcs");
+    assert!(
+        matches!(err, RestoreError::PluginStateSelection { ref detail } if detail.contains("VCS snapshot locators")),
+        "{err:?}"
+    );
+    let _ = std::fs::remove_dir_all(&store_dir);
+}
+
+fn script_copy_error(
+    snap: ImmutableSnapshot,
+    source: &ScriptPluginState,
+    tag: &str,
+) -> RestoreError {
+    let blobs = MapBlobs {
+        map: std::collections::BTreeMap::default(),
+    };
+    let parent = tmp_dir(tag);
+    let dest = parent.join("copy");
+    let ports = RestorePorts {
+        blobs: &blobs,
+        plugin_state: Some(source),
+        storage: None,
+        branch_content: None,
+    };
+    let err = restore_as_copy(
+        &request(snap, dest.clone(), tag),
+        &ports,
+        &SnapshotCancel::new(),
+    )
+    .unwrap_err();
+    assert!(!dest.exists(), "failed copy must not publish a bundle");
+    let _ = std::fs::remove_dir_all(&parent);
+    err
+}
+
+#[test]
+fn copy_restore_rejects_invalid_candidates_and_blob_failures_fail_closed() {
+    let (c, pid) = plugin_project();
+    let revision = c.live_revision().0;
+    let snap = snap_live(&c);
+    let store_dir = tmp_dir("psinvalidstore");
+    let mut store = DirectoryPluginStateStore::create(&store_dir).unwrap();
+    let (valid_name, valid_bytes, valid_blob_digest) =
+        write_plugin_state_generation(&mut store, &c, pid, revision, None, b"valid-state");
+    let valid_blob = b"valid-state".to_vec();
+    let mut valid_blobs = std::collections::BTreeMap::new();
+    valid_blobs.insert(valid_blob_digest.to_string(), valid_blob.clone());
+
+    let source = |candidates: Vec<(String, Vec<u8>)>,
+                  blobs: std::collections::BTreeMap<String, Vec<u8>>| {
+        ScriptPluginState {
+            head: (valid_name.clone(), valid_bytes.clone()),
+            candidates,
+            blobs,
+        }
+    };
+
+    // A restore read port must not be able to smuggle an invalid manifest
+    // name into the publish bundle.
+    let err = script_copy_error(
+        snap.clone(),
+        &source(
+            vec![("not-a-plugin-manifest".into(), valid_bytes.clone())],
+            valid_blobs.clone(),
+        ),
+        "r-ps-invalid-name",
+    );
+    assert!(
+        matches!(err, RestoreError::PluginStateSelection { ref detail } if detail.contains("invalid plugin manifest candidate name")),
+        "{err:?}"
+    );
+
+    // A valid-looking object name must match the candidate bytes'
+    // content-derived immutable name.
+    let err = script_copy_error(
+        snap.clone(),
+        &source(
+            vec![(
+                plugin_state_manifest_name(b"other bytes"),
+                valid_bytes.clone(),
+            )],
+            valid_blobs.clone(),
+        ),
+        "r-ps-name-digest-mismatch",
+    );
+    assert!(
+        matches!(err, RestoreError::PluginStateSelection { ref detail } if detail.contains("does not match its content-derived name")),
+        "{err:?}"
+    );
+
+    // Schema version is validated before bytes are copied.
+    let mut unsupported: PluginStateManifest = serde_json::from_slice(&valid_bytes).unwrap();
+    unsupported.schema_version += 1;
+    let unsupported_bytes = serde_json::to_vec(&unsupported).unwrap();
+    let unsupported_name = plugin_state_manifest_name(&unsupported_bytes);
+    let err = script_copy_error(
+        snap.clone(),
+        &source(
+            vec![(unsupported_name, unsupported_bytes)],
+            valid_blobs.clone(),
+        ),
+        "r-ps-unsupported-schema",
+    );
+    assert!(
+        matches!(err, RestoreError::PluginStateSelection { ref detail } if detail.contains("unsupported schema_version")),
+        "{err:?}"
+    );
+
+    // A referenced blob absent from the source must not produce a partial
+    // publish bundle.
+    let err = script_copy_error(
+        snap.clone(),
+        &source(
+            vec![(valid_name.clone(), valid_bytes.clone())],
+            std::collections::BTreeMap::new(),
+        ),
+        "r-ps-missing-blob",
+    );
+    assert!(matches!(err, RestoreError::Io { .. }), "{err:?}");
+
+    // Source bytes that do not match the referenced content digest are
+    // rejected before the manifest is published.
+    let mut corrupt_blobs = std::collections::BTreeMap::new();
+    corrupt_blobs.insert(valid_blob_digest.to_string(), b"corrupt-state".to_vec());
+    let err = script_copy_error(
+        snap,
+        &source(
+            vec![(valid_name.clone(), valid_bytes.clone())],
+            corrupt_blobs,
+        ),
+        "r-ps-corrupt-blob",
+    );
+    assert!(
+        matches!(err, RestoreError::Validation { ref detail } if detail.contains("plugin blob digest mismatch")),
+        "{err:?}"
+    );
+    let _ = std::fs::remove_dir_all(&store_dir);
+}
+
+#[test]
+fn copy_restore_saved_head_correlation_is_required() {
+    let (c, pid) = plugin_project();
+    let revision = c.live_revision().0;
+    let head = snapshot_name(c.live_revision());
+    let mut snap = snap_live(&c);
+    snap.identity.locator = FixedSnapshotLocator::Saved {
+        project_id: c.live().project_id,
+        head: head.clone(),
+    };
+    let store_dir = tmp_dir("pssavedstore");
+    let mut store = DirectoryPluginStateStore::create(&store_dir).unwrap();
+    write_plugin_state_generation(&mut store, &c, pid, revision, Some(head), b"saved-state");
+
+    let blobs = MapBlobs {
+        map: std::collections::BTreeMap::default(),
+    };
+    let parent = tmp_dir("pssavedcopy");
+    let dest = parent.join("copy");
+    let source = StoreBackedPluginState {
+        root: store_dir.clone(),
+        manifest_name: store.head().unwrap().unwrap(),
+        manifest_bytes: PluginStateStore::read_manifest(&store, &store.head().unwrap().unwrap())
+            .unwrap(),
+    };
+    let ports = RestorePorts {
+        blobs: &blobs,
+        plugin_state: Some(&source),
+        storage: None,
+        branch_content: None,
+    };
+    let receipt = restore_as_copy(
+        &request(snap, dest.clone(), "r-ps-saved"),
+        &ports,
+        &SnapshotCancel::new(),
+    )
+    .unwrap();
+    assert_eq!(receipt.outcome, RestoreOutcome::Published);
+    let _ = std::fs::remove_dir_all(&parent);
+
+    let _ = std::fs::remove_dir_all(&store_dir);
+    let mut store = DirectoryPluginStateStore::create(&store_dir).unwrap();
+    write_plugin_state_generation(
+        &mut store,
+        &c,
+        pid,
+        revision,
+        Some("wrong-head.json".into()),
+        b"wrong-head-state",
+    );
+    let mut snap = snap_live(&c);
+    snap.identity.locator = FixedSnapshotLocator::Saved {
+        project_id: c.live().project_id,
+        head: snapshot_name(c.live_revision()),
+    };
+    let err = copy_error(&store_dir, snap, "r-ps-head-mismatch");
+    assert!(
+        matches!(err, RestoreError::PluginStateSelection { .. }),
+        "{err:?}"
+    );
     let _ = std::fs::remove_dir_all(&store_dir);
 }
 

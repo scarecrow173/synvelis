@@ -258,7 +258,7 @@ impl PluginStateStore for FaultStore {
     }
 
     fn read_manifest(&self, name: &str) -> Result<Vec<u8>, PluginStateStoreError> {
-        self.inner.read_manifest(name)
+        PluginStateStore::read_manifest(&self.inner, name)
     }
 
     fn put_blob(
@@ -280,7 +280,7 @@ impl PluginStateStore for FaultStore {
     }
 
     fn read_blob(&self, digest: &ContentDigest) -> Result<Vec<u8>, PluginStateStoreError> {
-        self.inner.read_blob(digest)
+        PluginStateStore::read_blob(&self.inner, digest)
     }
 }
 
@@ -518,6 +518,41 @@ fn save_matrix_fixture(
 // ── Save: quality classes & policy ───────────────────────────────
 
 #[test]
+fn stores_enumerate_immutable_manifests_after_head_advances() {
+    let first = br#"{"schema_version":1,"generation":"first"}"#.to_vec();
+    let second = br#"{"schema_version":1,"generation":"second"}"#.to_vec();
+
+    let mut memory = InMemoryPluginStateStore::default();
+    let first_name = memory.save_manifest(&first).unwrap();
+    let second_name = memory.save_manifest(&second).unwrap();
+    assert_eq!(
+        memory.head().unwrap().as_deref(),
+        Some(second_name.as_str())
+    );
+    let names = PluginStateStore::manifest_names(&memory).unwrap();
+    let mut expected = vec![first_name.clone(), second_name.clone()];
+    expected.sort_unstable();
+    assert_eq!(names, expected);
+    assert_eq!(
+        PluginStateStore::read_manifest(&memory, &first_name).unwrap(),
+        first
+    );
+
+    let root =
+        std::env::temp_dir().join(format!("synvelis-plugin-state-list-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let mut directory = DirectoryPluginStateStore::create(&root).unwrap();
+    directory.save_manifest(&first).unwrap();
+    directory.save_manifest(&second).unwrap();
+    assert_eq!(PluginStateStore::manifest_names(&directory).unwrap(), names);
+    assert_eq!(
+        PluginStateStore::read_manifest(&directory, &first_name).unwrap(),
+        first
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
 fn standard_save_records_all_quality_classes_and_publishes() {
     let mut c = controller();
     let coord = add_processor(&mut c, "coord", resolved("coord"));
@@ -573,7 +608,7 @@ fn standard_save_records_all_quality_classes_and_publishes() {
     // HEAD points at the published manifest; blobs are content-addressed.
     let name = receipt.manifest_name.clone().unwrap();
     assert_eq!(session.store().head().unwrap(), Some(name.clone()));
-    let manifest_bytes = session.store().read_manifest(&name).unwrap();
+    let manifest_bytes = PluginStateStore::read_manifest(session.store(), &name).unwrap();
     let manifest: PluginStateManifest = serde_json::from_slice(&manifest_bytes).unwrap();
     assert_eq!(manifest.schema_version, PLUGIN_STATE_SCHEMA_VERSION);
     assert_eq!(manifest.project_revision, c.live_revision().0);
@@ -827,7 +862,7 @@ fn restore_detects_blob_corruption_and_missing_blob() {
     // public surface: delete is impossible, so rebuild a store with
     // tampered bytes by hand using the manifest's digest.
     let manifest_name = session.store().head().unwrap().unwrap();
-    let manifest_bytes = session.store().read_manifest(&manifest_name).unwrap();
+    let manifest_bytes = PluginStateStore::read_manifest(session.store(), &manifest_name).unwrap();
     let manifest: PluginStateManifest = serde_json::from_slice(&manifest_bytes).unwrap();
     let a_digest = manifest
         .entries

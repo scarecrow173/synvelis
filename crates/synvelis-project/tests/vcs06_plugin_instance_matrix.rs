@@ -36,8 +36,8 @@ use synvelis_project::plugin_state::{
 };
 use synvelis_project::project::Project;
 use synvelis_project::restore::{
-    MissingAssetsPolicy, RestoreBlobSource, RestoreOutcome, RestorePluginStateSource, RestorePorts,
-    RestoreRequest, restore_as_copy,
+    MissingAssetsPolicy, RestoreBlobSource, RestoreOutcome, RestorePorts, RestoreRequest,
+    restore_as_copy,
 };
 use synvelis_project::routing::{PluginRef, ProcessorBinding};
 use synvelis_project::snapshot::{
@@ -136,16 +136,26 @@ struct StoreBackedPluginState {
     manifest_bytes: Vec<u8>,
 }
 
-impl RestorePluginStateSource for StoreBackedPluginState {
+impl synvelis_project::restore::RestorePluginStateSource for StoreBackedPluginState {
     fn head_manifest(&self) -> Result<Option<(String, Vec<u8>)>, String> {
         Ok(Some((
             self.manifest_name.clone(),
             self.manifest_bytes.clone(),
         )))
     }
+    fn manifest_names(&self) -> Result<Vec<String>, String> {
+        let store = DirectoryPluginStateStore::create(&self.root).map_err(|e| e.to_string())?;
+        PluginStateStore::manifest_names(&store).map_err(|e| e.to_string())
+    }
+
+    fn read_manifest(&self, name: &str) -> Result<Vec<u8>, String> {
+        let store = DirectoryPluginStateStore::create(&self.root).map_err(|e| e.to_string())?;
+        PluginStateStore::read_manifest(&store, name).map_err(|e| e.to_string())
+    }
+
     fn read_blob(&self, digest: &ContentDigest) -> Result<Vec<u8>, String> {
         let store = DirectoryPluginStateStore::create(&self.root).map_err(|e| e.to_string())?;
-        store.read_blob(digest).map_err(|e| e.to_string())
+        PluginStateStore::read_blob(&store, digest).map_err(|e| e.to_string())
     }
 }
 
