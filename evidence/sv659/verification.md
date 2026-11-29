@@ -266,7 +266,7 @@ full lane（全 7 proof 一括実行）、K-RJ-02/K-GJ-01、Authorization pure c
 
 - branch: `test/659-krj02-roundtrip-boundary`
 - base/`origin/main` at branch creation: `9ead7011fb4cfcd74092dc8c04d16668174b66b8`
-- proof execution branch head: `e68b3668ed86d05ec5467be6867c2e578861bd15`（`origin/main` `37b3b4c58a1c0431c3e32c6ad72d9e23c8bf2cb8` を merge 済み。proof/product code commit は `077932d782274a62ea737953ffb3145840bd9749`）
+- proof execution branch head: `e68b3668ed86d05ec5467be6867c2e578861bd15`（PR head はこの head の docs/evidence/skill-only descendant。初回 evidence sync head `aac1cff2c0f06c15206f289cf4d93cc3282f51c1`）（`origin/main` `37b3b4c58a1c0431c3e32c6ad72d9e23c8bf2cb8` を merge 済み。proof/product code commit は `077932d782274a62ea737953ffb3145840bd9749`）
 - OS: Windows x64。Kani proof は WSL2 Ubuntu（cargo 1.99.0、Kani 0.68.0、CBMC 6.11.0）で実行
 - scope: K-RJ-02 recording encode/replay round-trip のみ
 
