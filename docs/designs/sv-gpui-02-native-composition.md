@@ -1,7 +1,7 @@
 # SV-GPUI-02 native composition authority 設計
 
 Status: partial slice（`Refs synvelis#176`）  
-Date: 2026-12-22
+Date: 2026-11-29
 
 ## 目的
 
