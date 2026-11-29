@@ -13,7 +13,7 @@ headless 実装+検証で充足し、S1 で実 ABI test-plugin 上の補強証�
 evidence: `evidence/sv176/pd-headless-contract.md`（semantic mount
 lane）+ `tests/plugin_dock.rs`（panel/op tier）+ S1 の
 `evidence/sv176/s1-headless-probe.md`/`s1-headless-probe.jsonl` +
-`tests/plugin_dock_probe.rs`（in-process real-ABI probe tier）。Session integration evidence: `evidence/sv176/s4-session-integration.md`。
+`tests/plugin_dock_probe.rs`（in-process real-ABI probe tier）。Session integration evidence: `evidence/sv176/s4-session-integration.md`。Native composition authority evidence: `evidence/sv176/s5-native-composition-authority.md`。
 
 The 9 lines below are transcribed verbatim from Issue #176
 「受入条件」as of 2026-11-15 (the 「仮想優先の置換DoD」 first line is
@@ -55,6 +55,16 @@ uniformly (POLICIES.md §2 / Issue AC「OS/機能別Evidence」).
 - PD-07 では project bundle の `plugin-docks.json` sidecar に logical state のみを保存し、session/slot/lease/handle/token を含まないことを recursive key scan で固定した。restore 後 panel は `Closed` 相当であり、window adoption 後の明示 open だけが editor を再 open する。
 - real ABI probe では ruviform#630 製 `test_gain` の `Unsupported` refusal が app 経路の `ui_pump` projection に exactly once で届くことを確認した。これは in-process headless evidence であり、real OS/native dock evidence ではない。
 - 受入分類は変えない。行 2・行 3 の headless session-integration 証拠を強化し、行 6・行 9 の verdict 分離規則に従うが、行 1・行 7 は `NotRun` のまま、行 4・行 8 の統合 CI 判定は merge 後対象 SHA の Coordinator 証拠工程に残る。
+
+
+## S5 native-composition-authority slice（2026-11-29）
+
+本節は `feat/176-native-composition-authority` の structural follow-up 実績を記録する。詳細な lane/verdict/non-claims は `evidence/sv176/s5-native-composition-authority.md` を参照。
+
+- normal native composition と uitest composition が同じ `compose_app` で `GpuiDriver::surface()` の canonical shared surface を単一の `NativeSlotAuthority` として `SynvelisApp` へ注入する。parallel product ledger や fresh/disconnected adapter は作らない。
+- PluginDock lifecycle は `ViewInstanceId` / `WindowId` / `ComponentKey` / `SurfaceSlotId` を保持する `NativeSlotProjection` を emit し、composition root の narrow applicatorが driver の `bind_native_slot` / `unbind_native_slot` へ適用する。projection queue/state は slot/lease truth ではない。
+- headless deterministic tests が open/close/detach/cross-window redock/window-loss/project-boundary/view-close の projection transition を検証し、GPUI-simulated tests が first-paint geometry/Visible projection、declarative Hidden suppression、Attached re-projection、unbind suppression、stale/foreign/released/unknown binding refusal を canonical ledger 上で検証した。
+- hide/show は bind/unbind ではなく declarative spec による renderer visibility projection に閉じる。受入分類は変えず、行 1・行 7 の Required real-window/native-dock gate は `NotRun` のまま、行 4・行 8 の統合 CI 判定は merge 後対象 SHA の Coordinator 証拠工程に残る。headless/GPUI-simulated/uitest/static build を Native Dock Pass と記録しない。
 
 ## 分類サマリ
 

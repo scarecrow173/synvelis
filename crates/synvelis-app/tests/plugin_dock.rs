@@ -2017,3 +2017,142 @@ fn shell_tick_drives_deadline_pump_without_a_frontend_op() {
     );
     assert_eq!(failed[0]["cause"], "Timeout");
 }
+
+fn drain_native_projections(
+    app: &SynvelisApp,
+) -> Vec<synvelis_app::plugin_dock::NativeSlotProjection> {
+    app.native_slot_projections()
+        .borrow_mut()
+        .drain(..)
+        .collect()
+}
+
+/// Composition projection lifecycle on the headless seam: open emits
+/// bind carrying view/window/key/slot, detach unbinds without releasing
+/// the slot, reattach rebinds the same canonical slot, and view close
+/// unbinds then releases it. No OS window/pixel/native-child evidence.
+#[test]
+fn native_slot_projection_follows_open_detach_reattach_and_close() {
+    use synvelis_app::plugin_dock::NativeSlotProjection;
+
+    let (mut app, authority) = direct_app_with_host(7);
+    direct_open_editor(&mut app, 7);
+    let slot = app
+        .plugin_dock_panel("view-9")
+        .and_then(PluginDock::slot)
+        .expect("live slot");
+    let w1 = WindowId::new(1).expect("w1");
+    let view = ViewInstanceId::new(9).expect("view");
+    let initial = drain_native_projections(&app);
+    assert!(
+        initial.iter().any(|p| matches!(
+            p,
+            NativeSlotProjection::Bind { view: v, window, key, slot: s }
+                if *v == view && *window == w1 && *s == slot && key.0 == "plugin.editor"
+        )),
+        "open must project bind with the full identity tuple: {initial:?}"
+    );
+
+    app.op_window_dock_detach(&json!({ "view_id": "view-9" }))
+        .expect("detach");
+    let detached = drain_native_projections(&app);
+    assert!(
+        detached.iter().any(|p| matches!(
+            p,
+            NativeSlotProjection::Unbind { view: v, window, key }
+                if *v == view && *window == w1 && key.0 == "plugin.editor"
+        )),
+        "detach must unbind the unmounted projection: {detached:?}"
+    );
+    assert_eq!(
+        authority.borrow().state(slot).ok().flatten(),
+        Some(SlotState::Leased),
+        "detach hides/unmounts the projection but keeps the live leased slot"
+    );
+
+    app.op_window_lifecycle(&json!({
+        "window_id": "w2", "event": "created", "title": "Secondary",
+    }))
+    .expect("adopt second window");
+    app.op_window_dock_reattach(&json!({ "view_id": "view-9", "window_id": "w2" }))
+        .expect("reattach");
+    let rebound = drain_native_projections(&app);
+    let w2 = WindowId::new(2).expect("w2");
+    assert!(
+        rebound
+            .iter()
+            .any(|p| matches!(p, NativeSlotProjection::Unbind { window, .. } if *window == w1)),
+        "cross-window reattach first unbinds the old owner: {rebound:?}"
+    );
+    let new_slot = rebound
+        .iter()
+        .find_map(|p| match p {
+            NativeSlotProjection::Bind {
+                view: v,
+                window,
+                key,
+                slot: s,
+            } if *v == view && *window == w2 && key.0 == "plugin.editor" => Some(*s),
+            _ => None,
+        })
+        .expect("reattach must bind a slot on the new owner");
+    assert_ne!(
+        new_slot, slot,
+        "cross-window reattach mints a fresh generation-checked slot"
+    );
+    assert_eq!(
+        authority.borrow().state(slot).ok().flatten(),
+        Some(SlotState::Released),
+        "the old owner's slot is released before the fresh bind"
+    );
+
+    app.op_view_close(&json!({ "view_id": "view-9" }))
+        .expect("view close");
+    let closed = drain_native_projections(&app);
+    assert!(
+        closed
+            .iter()
+            .any(|p| matches!(p, NativeSlotProjection::Unbind { view: v, .. } if *v == view)),
+        "view close unbinds the retired panel: {closed:?}"
+    );
+    assert_eq!(
+        authority.borrow().state(new_slot).ok().flatten(),
+        Some(SlotState::Released),
+        "view close must release the panel slot"
+    );
+}
+
+/// Project boundary projection: the old project's panel unbinds before
+/// its slot is released, and no runtime identity crosses the boundary.
+#[test]
+fn native_slot_projection_unbinds_at_project_boundary() {
+    use synvelis_app::plugin_dock::NativeSlotProjection;
+
+    let (mut app, authority) = direct_app_with_host(7);
+    let bundle = direct_temp_bundle("projection-boundary-a");
+    let next = direct_temp_bundle("projection-boundary-b");
+    app.project_new(&bundle.to_string_lossy(), Some("a"))
+        .expect("project a");
+    direct_open_editor(&mut app, 7);
+    let slot = app
+        .plugin_dock_panel("view-9")
+        .and_then(PluginDock::slot)
+        .expect("live slot");
+    let _initial = drain_native_projections(&app);
+
+    app.project_new(&next.to_string_lossy(), Some("b"))
+        .expect("project b");
+    let boundary = drain_native_projections(&app);
+    assert!(
+        boundary.iter().any(|p| matches!(
+            p,
+            NativeSlotProjection::Unbind { view, key, .. }
+                if *view == ViewInstanceId::new(9).expect("view") && key.0 == "plugin.editor"
+        )),
+        "project boundary must unbind the old panel projection: {boundary:?}"
+    );
+    assert_eq!(
+        authority.borrow().state(slot).ok().flatten(),
+        Some(SlotState::Released)
+    );
+}

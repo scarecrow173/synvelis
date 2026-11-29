@@ -50,7 +50,8 @@ use ruviform_ui_test::{
     ScenarioError, ScenarioId, ScenarioOutcome, ScenarioSpec, ScenarioVerdict, SemanticGuiTest,
     TargetQuery, plugin_dock_spec, plugin_dock_view_spec, run_scenario,
 };
-use synvelis_app::{PluginDockStatus, plugin_dock_screen_spec};
+use synvelis_app::plugin_dock::{NativeSlotProjection, NativeSlotProjectionState};
+use synvelis_app::{PluginDockStatus, SynvelisApp, plugin_dock_screen_spec};
 
 /// `plugin_dock_view_spec` を production composition と同じ形
 /// (`ViewHost` + `create_view_window`)で GPUI test window に mount
@@ -66,6 +67,60 @@ fn mount_plugin_dock_gpui(gui: &mut GpuiGuiTest, view: ViewInstanceId) -> Window
         .expect("create_view_window");
     gui.settle().expect("settle mount");
     window
+}
+
+/// The composition injection seam uses the driver-owned canonical
+/// shared surface itself: a slot declared through the handle installed
+/// into `SynvelisApp` is immediately visible through
+/// `GpuiDriver::surface()`, proving no parallel product ledger exists.
+#[cfg(target_os = "windows")]
+#[test]
+fn gpui_install_injects_the_drivers_canonical_shared_surface() {
+    let mut gui = GpuiGuiTest::new();
+    let view = ViewInstanceId::new(1).expect("view id 1 is non-zero");
+    let window = create_product_plugin_dock_window(&mut gui, view);
+    let mut app = SynvelisApp::new(ruviform_ui::BackendReport::available(
+        "gpui",
+        "test".to_string(),
+    ));
+    let authority = app.install_gpui_native_slot_authority(gui.observer().driver().surface());
+
+    let slot = authority
+        .borrow_mut()
+        .declare_slot(zero_hidden_slot_spec(window, view))
+        .expect("declare through installed authority");
+    assert!(
+        gui.observer()
+            .driver()
+            .surface()
+            .spec(slot)
+            .expect("driver canonical surface read")
+            .is_some(),
+        "driver canonical surface must observe the app-authority slot"
+    );
+}
+
+/// Non-Windows defined refusal for the same injection seam: the app
+/// receives the same canonical shared surface handle, but the upstream
+/// backend honestly refuses slot declaration as unsupported. No silent
+/// skip or fake positive lane.
+#[cfg(not(target_os = "windows"))]
+#[test]
+fn gpui_install_injects_canonical_surface_with_defined_unsupported_refusal() {
+    let mut gui = GpuiGuiTest::new();
+    let view = ViewInstanceId::new(1).expect("view id 1 is non-zero");
+    let window = create_product_plugin_dock_window(&mut gui, view);
+    let mut app = SynvelisApp::new(ruviform_ui::BackendReport::available(
+        "gpui",
+        "test".to_string(),
+    ));
+    let authority = app.install_gpui_native_slot_authority(gui.observer().driver().surface());
+    assert!(matches!(
+        authority
+            .borrow_mut()
+            .declare_slot(zero_hidden_slot_spec(window, view)),
+        Err(SlotError::Unsupported)
+    ));
 }
 
 /// `rf631.plugin-dock`/`view-mount` の scenario body — Fake lane と
@@ -265,6 +320,61 @@ fn assert_host_refusal(result: Result<(), UiError>, case: &str) {
     }
 }
 
+/// Assert declarative hide/show projection on an already-bound slot.
+/// Hidden omits `plugin.editor` from the painted tree and suppresses the
+/// slot; Attached reinserts the same key and projects it visible without
+/// dropping or rebinding the binding.
+#[cfg(target_os = "windows")]
+fn assert_declarative_hide_show_projection(
+    gui: &mut GpuiGuiTest,
+    window: WindowId,
+    view: ViewInstanceId,
+    surface: &ruviform_ui_gpui::SharedSurface,
+    slot: SurfaceSlotId,
+) {
+    // Product hide/show is declarative projection through the same
+    // binding: Hidden omits `plugin.editor` from the painted tree and
+    // the renderer suppresses the slot; Attached re-inserts the same key
+    // and the renderer projects it visible again. The binding itself is
+    // not dropped or rebound.
+    let mut hidden_status = empty_status(view);
+    hidden_status.session_state = Some(ruviform_plugin_host::EditorSessionState::Hidden {
+        mode: ruviform_plugin_host::AttachMode::Docked,
+    });
+    gui.observer_mut()
+        .driver_mut()
+        .update_view(window, plugin_dock_screen_spec(&hidden_status))
+        .expect("update_view hidden projection");
+    gui.settle().expect("settle hidden projection");
+    assert_eq!(
+        surface
+            .spec(slot)
+            .expect("surface borrow")
+            .expect("slot spec live")
+            .visibility,
+        SlotVisibility::Hidden,
+        "product Hidden session state suppresses the bound slot"
+    );
+    let mut shown_status = empty_status(view);
+    shown_status.session_state = Some(ruviform_plugin_host::EditorSessionState::Attached {
+        mode: ruviform_plugin_host::AttachMode::Docked,
+    });
+    gui.observer_mut()
+        .driver_mut()
+        .update_view(window, plugin_dock_screen_spec(&shown_status))
+        .expect("update_view shown projection");
+    gui.settle().expect("settle shown projection");
+    assert_eq!(
+        surface
+            .spec(slot)
+            .expect("surface borrow")
+            .expect("slot spec live")
+            .visibility,
+        SlotVisibility::Visible,
+        "product Attached session state re-projects the bound slot visible"
+    );
+}
+
 /// Windows positive lane: declare a zeroed Hidden slot on the canonical
 /// shared surface for the reserved window, bind `plugin.editor` before
 /// the first paint, and observe through the canonical public ledger API
@@ -294,10 +404,18 @@ fn gpui_native_slot_projection_visible_then_unbind_suppresses_hidden() {
     let slot = surface
         .declare_slot(zero_hidden_slot_spec(window, view))
         .expect("declare zeroed Hidden slot on canonical surface");
-    gui.observer_mut()
-        .driver_mut()
-        .bind_native_slot(window, key.clone(), slot)
-        .expect("bind plugin.editor before first paint");
+    let mut projection = NativeSlotProjectionState::new();
+    projection
+        .apply(
+            gui.observer_mut().driver_mut(),
+            NativeSlotProjection::Bind {
+                view,
+                window,
+                key: key.clone(),
+                slot,
+            },
+        )
+        .expect("project plugin.editor bind before first paint");
 
     gui.settle().expect("settle first paint");
 
@@ -335,14 +453,18 @@ fn gpui_native_slot_projection_visible_then_unbind_suppresses_hidden() {
         "visibility projection recorded on the canonical ledger: {events:?}"
     );
 
+    assert_declarative_hide_show_projection(&mut gui, window, view, &surface, slot);
+
     // Unbind → the slot leaves the painted set, so the next painted
     // frame suppresses it Hidden. GPUI repaints only on invalidation;
     // the public `update_view` seam re-applies the (unchanged) spec,
     // which notifies the view and forces that frame.
-    gui.observer_mut()
-        .driver_mut()
-        .unbind_native_slot(window, &key)
-        .expect("unbind plugin.editor");
+    projection
+        .apply(
+            gui.observer_mut().driver_mut(),
+            NativeSlotProjection::Unbind { view, window, key },
+        )
+        .expect("project plugin.editor unbind");
     gui.observer_mut()
         .driver_mut()
         .update_view(window, plugin_dock_screen_spec(&empty_status(view)))
@@ -447,11 +569,18 @@ fn gpui_bind_native_slot_refuses_duplicate_cross_window_and_released() {
     let foreign = surface
         .declare_slot(zero_hidden_slot_spec(window2, view2))
         .expect("declare foreign-window slot");
+    let mut foreign_projection = NativeSlotProjectionState::new();
     assert_host_refusal(
-        gui.observer_mut()
-            .driver_mut()
-            .bind_native_slot(window, other_key.clone(), foreign),
-        "bind of a slot owned by a different window",
+        foreign_projection.apply(
+            gui.observer_mut().driver_mut(),
+            NativeSlotProjection::Bind {
+                view: view2,
+                window,
+                key: other_key.clone(),
+                slot: foreign,
+            },
+        ),
+        "projection bind of a slot owned by a different window",
     );
 
     // Released/stale — a released slot refuses to bind.
@@ -459,11 +588,18 @@ fn gpui_bind_native_slot_refuses_duplicate_cross_window_and_released() {
         .declare_slot(zero_hidden_slot_spec(window, view))
         .expect("declare slot to release");
     surface.release_slot(released).expect("release slot");
+    let mut released_projection = NativeSlotProjectionState::new();
     assert_host_refusal(
-        gui.observer_mut()
-            .driver_mut()
-            .bind_native_slot(window, other_key.clone(), released),
-        "bind of a released slot",
+        released_projection.apply(
+            gui.observer_mut().driver_mut(),
+            NativeSlotProjection::Bind {
+                view,
+                window,
+                key: other_key.clone(),
+                slot: released,
+            },
+        ),
+        "projection bind of a released slot",
     );
 }
 
