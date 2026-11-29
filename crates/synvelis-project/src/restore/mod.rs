@@ -37,8 +37,9 @@ use ruviform_io_file::{Durability, PublishEffect, PublishMode, PublishOptions, S
 use crate::{
     ProjectId, ProjectRevision,
     plugin_state::{
-        DirectoryPluginStateStore, PluginStateManifest, PluginStateOutcome, PluginStateStore,
-        digest_hex, is_manifest_name,
+        DirectoryPluginStateStore, InMemoryPluginStateStore, PLUGIN_STATE_SCHEMA_VERSION,
+        PluginStateManifest, PluginStateOutcome, PluginStateStore, digest_hex, is_manifest_name,
+        plugin_state_manifest_name,
     },
     project::Project,
     snapshot::{
@@ -114,11 +115,107 @@ pub trait RestorePluginStateSource {
     /// Read/transport failure detail.
     fn head_manifest(&self) -> Result<Option<(String, Vec<u8>)>, String>;
 
+    /// Names the immutable manifest objects visible in the source.
+    ///
+    /// The default preserves compatibility for pre-historical-restore
+    /// adapters by exposing only HEAD. Adapters backed by a persistent
+    /// content-addressed store should override this and
+    /// [`Self::read_manifest`] so older immutable manifests remain
+    /// selectable after HEAD advances.
+    ///
+    /// # Errors
+    /// Read/transport failure detail.
+    fn manifest_names(&self) -> Result<Vec<String>, String> {
+        Ok(self
+            .head_manifest()?
+            .map(|(name, _)| vec![name])
+            .unwrap_or_default())
+    }
+
+    /// Reads immutable manifest `name`.
+    ///
+    /// The default compatibility implementation can serve only the
+    /// current HEAD manifest. Historical restores then fail closed as
+    /// no-match instead of guessing from mutable HEAD.
+    ///
+    /// # Errors
+    /// Read/transport failure detail, or when `name` is unavailable.
+    fn read_manifest(&self, name: &str) -> Result<Vec<u8>, String> {
+        let Some((head, bytes)) = self.head_manifest()? else {
+            return Err("plugin-state store has no HEAD manifest".into());
+        };
+        if head == name {
+            Ok(bytes)
+        } else {
+            Err(format!("plugin-state manifest {name} is not available"))
+        }
+    }
+
+    /// Reads every visible immutable manifest candidate.
+    ///
+    /// This method performs no correlation or validation; the restore
+    /// engine remains the single owner of candidate selection.
+    ///
+    /// # Errors
+    /// Read/transport failure detail.
+    fn manifest_candidates(&self) -> Result<Vec<(String, Vec<u8>)>, String> {
+        self.manifest_names()?
+            .into_iter()
+            .map(|name| self.read_manifest(&name).map(|bytes| (name, bytes)))
+            .collect()
+    }
+
     /// Reads a plugin-state blob by content digest.
     ///
     /// # Errors
     /// Read/transport failure detail.
     fn read_blob(&self, digest: &ContentDigest) -> Result<Vec<u8>, String>;
+}
+
+fn store_head_manifest<S: PluginStateStore + ?Sized>(
+    store: &S,
+) -> Result<Option<(String, Vec<u8>)>, String> {
+    let Some(name) = store.head().map_err(|e| e.to_string())? else {
+        return Ok(None);
+    };
+    let bytes = store.read_manifest(&name).map_err(|e| e.to_string())?;
+    Ok(Some((name, bytes)))
+}
+
+impl RestorePluginStateSource for InMemoryPluginStateStore {
+    fn head_manifest(&self) -> Result<Option<(String, Vec<u8>)>, String> {
+        store_head_manifest(self)
+    }
+
+    fn manifest_names(&self) -> Result<Vec<String>, String> {
+        PluginStateStore::manifest_names(self).map_err(|e| e.to_string())
+    }
+
+    fn read_manifest(&self, name: &str) -> Result<Vec<u8>, String> {
+        PluginStateStore::read_manifest(self, name).map_err(|e| e.to_string())
+    }
+
+    fn read_blob(&self, digest: &ContentDigest) -> Result<Vec<u8>, String> {
+        PluginStateStore::read_blob(self, digest).map_err(|e| e.to_string())
+    }
+}
+
+impl RestorePluginStateSource for DirectoryPluginStateStore {
+    fn head_manifest(&self) -> Result<Option<(String, Vec<u8>)>, String> {
+        store_head_manifest(self)
+    }
+
+    fn manifest_names(&self) -> Result<Vec<String>, String> {
+        PluginStateStore::manifest_names(self).map_err(|e| e.to_string())
+    }
+
+    fn read_manifest(&self, name: &str) -> Result<Vec<u8>, String> {
+        PluginStateStore::read_manifest(self, name).map_err(|e| e.to_string())
+    }
+
+    fn read_blob(&self, digest: &ContentDigest) -> Result<Vec<u8>, String> {
+        PluginStateStore::read_blob(self, digest).map_err(|e| e.to_string())
+    }
 }
 
 /// Optional free-space probe for the destination parent.
@@ -222,6 +319,13 @@ pub enum RestoreError {
         /// Detail.
         detail: String,
     },
+    /// No unique immutable plugin-state manifest can be correlated
+    /// with the source snapshot, or a candidate fails content/schema
+    /// validation.
+    PluginStateSelection {
+        /// Detail.
+        detail: String,
+    },
     /// Estimated output size exceeds the probed free space.
     LowDisk {
         /// Estimated required bytes.
@@ -259,6 +363,9 @@ impl std::fmt::Display for RestoreError {
             Self::MissingAsset { detail } => write!(f, "missing asset: {detail}"),
             Self::PluginStateRequired { detail } => {
                 write!(f, "plugin state required: {detail}")
+            }
+            Self::PluginStateSelection { detail } => {
+                write!(f, "plugin state selection: {detail}")
             }
             Self::LowDisk {
                 required,
@@ -765,6 +872,153 @@ fn locator_revision(locator: &FixedSnapshotLocator) -> ProjectRevision {
     }
 }
 
+/// Stable time/provenance key used to correlate an immutable
+/// plugin-state manifest with the snapshot being copied.
+struct PluginStateCorrelation {
+    revision: ProjectRevision,
+    project_head: Option<String>,
+}
+
+struct SelectedPluginStateManifest {
+    bytes: Vec<u8>,
+    manifest: PluginStateManifest,
+}
+
+fn plugin_state_correlation(
+    snapshot: &ImmutableSnapshot,
+) -> Result<PluginStateCorrelation, RestoreError> {
+    match &snapshot.identity.locator {
+        FixedSnapshotLocator::Live { live_revision, .. } => Ok(PluginStateCorrelation {
+            revision: *live_revision,
+            project_head: None,
+        }),
+        FixedSnapshotLocator::Saved { head, .. } => {
+            let revision =
+                snapshot_revision(head).ok_or_else(|| RestoreError::PluginStateSelection {
+                    detail: format!("saved snapshot head {head:?} is not canonical"),
+                })?;
+            Ok(PluginStateCorrelation {
+                revision,
+                project_head: Some(head.clone()),
+            })
+        }
+        FixedSnapshotLocator::Recovery { checkpoint, .. } => {
+            let revision = snapshot_revision(checkpoint).ok_or_else(|| {
+                RestoreError::PluginStateSelection {
+                    detail: format!(
+                        "recovery checkpoint {checkpoint:?} does not expose a stable project revision"
+                    ),
+                }
+            })?;
+            Ok(PluginStateCorrelation {
+                revision,
+                project_head: None,
+            })
+        }
+        FixedSnapshotLocator::VcsStaged { .. } | FixedSnapshotLocator::VcsCommitted { .. } => {
+            Err(RestoreError::PluginStateSelection {
+                detail: "VCS snapshot locators do not expose stable project revision/head metadata"
+                    .into(),
+            })
+        }
+    }
+}
+
+fn parse_plugin_state_candidate(
+    name: &str,
+    bytes: &[u8],
+) -> Result<PluginStateManifest, RestoreError> {
+    if !is_manifest_name(name) {
+        return Err(RestoreError::PluginStateSelection {
+            detail: format!("invalid plugin manifest candidate name {name:?}"),
+        });
+    }
+    let expected = plugin_state_manifest_name(bytes);
+    if expected != name {
+        return Err(RestoreError::PluginStateSelection {
+            detail: format!(
+                "plugin manifest candidate {name:?} does not match its content-derived name {expected:?}"
+            ),
+        });
+    }
+    let manifest: PluginStateManifest =
+        serde_json::from_slice(bytes).map_err(|e| RestoreError::PluginStateSelection {
+            detail: format!("plugin manifest candidate {name:?} parse: {e}"),
+        })?;
+    if manifest.schema_version != PLUGIN_STATE_SCHEMA_VERSION {
+        return Err(RestoreError::PluginStateSelection {
+            detail: format!(
+                "plugin manifest candidate {name:?} has unsupported schema_version {}",
+                manifest.schema_version
+            ),
+        });
+    }
+    Ok(manifest)
+}
+
+/// Selects the unique immutable plugin-state manifest correlated with
+/// `snapshot`. This is the single authoritative correlation decision
+/// for copy restore; callers never reimplement revision/head matching.
+fn select_plugin_state_manifest(
+    snapshot: &ImmutableSnapshot,
+    source: &dyn RestorePluginStateSource,
+) -> Result<SelectedPluginStateManifest, RestoreError> {
+    let correlation = plugin_state_correlation(snapshot)?;
+    let candidates = source.manifest_candidates().map_err(|e| RestoreError::Io {
+        detail: format!("plugin manifest candidates: {e}"),
+    })?;
+    if candidates.is_empty() {
+        return Err(RestoreError::PluginStateRequired {
+            detail: "plugin-state store has no immutable manifest candidates".into(),
+        });
+    }
+
+    let mut matches = Vec::new();
+    let mut foreign = 0_u64;
+    for (name, bytes) in candidates {
+        let manifest = parse_plugin_state_candidate(&name, &bytes)?;
+        if manifest.project_id != snapshot.identity.project_id {
+            foreign += 1;
+            continue;
+        }
+        if manifest.project_revision != correlation.revision.0 {
+            continue;
+        }
+        if let Some(expected_head) = &correlation.project_head
+            && manifest.project_head.as_deref() != Some(expected_head.as_str())
+        {
+            continue;
+        }
+        matches.push((name, bytes, manifest));
+    }
+
+    match matches.len() {
+        0 => Err(RestoreError::PluginStateSelection {
+            detail: format!(
+                "no immutable plugin manifest correlates with project revision {} (foreign candidates: {foreign})",
+                correlation.revision.0
+            ),
+        }),
+        1 => {
+            let (_name, bytes, manifest) = matches.pop().expect("one match");
+            Ok(SelectedPluginStateManifest { bytes, manifest })
+        }
+        count => {
+            let names = matches
+                .iter()
+                .map(|(name, _, _)| name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            Err(RestoreError::PluginStateSelection {
+                detail: format!(
+                    "{count} immutable plugin manifests correlate with project revision {}: {names}",
+                    correlation.revision.0
+                ),
+            })
+        }
+    }
+}
+
 fn fork_project(snapshot: &ImmutableSnapshot, new_id: ProjectId) -> Project {
     let mut fork = snapshot.projection.project().clone();
     fork.project_id = new_id;
@@ -1036,28 +1290,7 @@ fn preflight(
             .ok_or_else(|| RestoreError::PluginStateRequired {
                 detail: "project has routing processors but no plugin-state source".into(),
             })?;
-        let (name, bytes) = source
-            .head_manifest()
-            .map_err(|e| RestoreError::Io {
-                detail: format!("plugin head manifest: {e}"),
-            })?
-            .ok_or_else(|| RestoreError::PluginStateRequired {
-                detail: "plugin-state store has no HEAD manifest".into(),
-            })?;
-        if !is_manifest_name(&name) {
-            return Err(RestoreError::Validation {
-                detail: format!("invalid manifest name {name:?}"),
-            });
-        }
-        let manifest: PluginStateManifest =
-            serde_json::from_slice(&bytes).map_err(|e| RestoreError::Validation {
-                detail: format!("plugin manifest parse: {e}"),
-            })?;
-        if manifest.project_id != snapshot.identity.project_id {
-            return Err(RestoreError::Validation {
-                detail: "plugin manifest belongs to a different project".into(),
-            });
-        }
+        let _selection = select_plugin_state_manifest(snapshot, source)?;
     }
 
     // -- asset classification -------------------------------------------------
@@ -1312,18 +1545,9 @@ fn materialize_plugin_state(
         .ok_or_else(|| RestoreError::PluginStateRequired {
             detail: "plugin-state source missing at materialize".into(),
         })?;
-    let (_name, manifest_bytes) = source
-        .head_manifest()
-        .map_err(|e| RestoreError::Io {
-            detail: format!("plugin head manifest: {e}"),
-        })?
-        .ok_or_else(|| RestoreError::PluginStateRequired {
-            detail: "no plugin-state HEAD manifest".into(),
-        })?;
-    let manifest: PluginStateManifest =
-        serde_json::from_slice(&manifest_bytes).map_err(|e| RestoreError::Validation {
-            detail: format!("plugin manifest parse: {e}"),
-        })?;
+    let selection = select_plugin_state_manifest(snapshot, source)?;
+    let manifest_bytes = selection.bytes;
+    let manifest = selection.manifest;
     let mut store =
         DirectoryPluginStateStore::create(staging.join("plugin-state")).map_err(|e| {
             RestoreError::Io {
@@ -1357,6 +1581,44 @@ fn materialize_plugin_state(
         .map_err(|e| RestoreError::Io {
             detail: format!("plugin manifest publish: {e}"),
         })?;
+    Ok(())
+}
+
+fn validate_staged_plugin_state(staging: &Path) -> Result<(), RestoreError> {
+    let store = DirectoryPluginStateStore::create(staging.join("plugin-state")).map_err(|e| {
+        RestoreError::Io {
+            detail: format!("open staged plugin-state: {e}"),
+        }
+    })?;
+    let head = store.head().map_err(|e| RestoreError::Io {
+        detail: format!("plugin HEAD: {e}"),
+    })?;
+    let Some(head) = head else {
+        return Err(RestoreError::Validation {
+            detail: "staged plugin-state has no HEAD".into(),
+        });
+    };
+    let manifest_bytes =
+        PluginStateStore::read_manifest(&store, &head).map_err(|e| RestoreError::Io {
+            detail: format!("plugin manifest read: {e}"),
+        })?;
+    let plugin_manifest: PluginStateManifest =
+        serde_json::from_slice(&manifest_bytes).map_err(|e| RestoreError::Validation {
+            detail: format!("staged plugin manifest parse: {e}"),
+        })?;
+    for record in &plugin_manifest.entries {
+        if let PluginStateOutcome::Captured { blob_digest, .. } = &record.outcome {
+            let bytes =
+                PluginStateStore::read_blob(&store, blob_digest).map_err(|e| RestoreError::Io {
+                    detail: format!("plugin blob readback {blob_digest}: {e}"),
+                })?;
+            if ContentDigest::sha256(&bytes) != *blob_digest {
+                return Err(RestoreError::Validation {
+                    detail: format!("plugin blob readback digest mismatch {blob_digest}"),
+                });
+            }
+        }
+    }
     Ok(())
 }
 
@@ -1438,39 +1700,7 @@ fn validate_staged(
         .processors
         .is_empty()
     {
-        let store =
-            DirectoryPluginStateStore::create(staging.join("plugin-state")).map_err(|e| {
-                RestoreError::Io {
-                    detail: format!("open staged plugin-state: {e}"),
-                }
-            })?;
-        let head = store.head().map_err(|e| RestoreError::Io {
-            detail: format!("plugin HEAD: {e}"),
-        })?;
-        let Some(head) = head else {
-            return Err(RestoreError::Validation {
-                detail: "staged plugin-state has no HEAD".into(),
-            });
-        };
-        let manifest_bytes = store.read_manifest(&head).map_err(|e| RestoreError::Io {
-            detail: format!("plugin manifest read: {e}"),
-        })?;
-        let plugin_manifest: PluginStateManifest = serde_json::from_slice(&manifest_bytes)
-            .map_err(|e| RestoreError::Validation {
-                detail: format!("staged plugin manifest parse: {e}"),
-            })?;
-        for record in &plugin_manifest.entries {
-            if let PluginStateOutcome::Captured { blob_digest, .. } = &record.outcome {
-                let bytes = store.read_blob(blob_digest).map_err(|e| RestoreError::Io {
-                    detail: format!("plugin blob readback {blob_digest}: {e}"),
-                })?;
-                if ContentDigest::sha256(&bytes) != *blob_digest {
-                    return Err(RestoreError::Validation {
-                        detail: format!("plugin blob readback digest mismatch {blob_digest}"),
-                    });
-                }
-            }
-        }
+        validate_staged_plugin_state(staging)?;
     }
     Ok(())
 }
@@ -1582,7 +1812,7 @@ fn read_plugin_report(staging: &Path, req: &RestoreRequest) -> Option<RestorePlu
     }
     let store = DirectoryPluginStateStore::create(staging.join("plugin-state")).ok()?;
     let head = store.head().ok()??;
-    let bytes = store.read_manifest(&head).ok()?;
+    let bytes = PluginStateStore::read_manifest(&store, &head).ok()?;
     let manifest: PluginStateManifest = serde_json::from_slice(&bytes).ok()?;
     let blobs = manifest
         .entries

@@ -535,3 +535,4 @@ Directory: `docs/test-specs`
 | TESTSPEC-fbS127nQw7Ln9KrTyVzE | TIM-03 frame/boundary matrix | approved | [tim-03-frame-boundary-matrix.md](./tim-03-frame-boundary-matrix.md) |
 | TESTSPEC-tm03Ts127UndoRedo | TIM-03 tempo undo/redo identity | approved | [tim-03-dynamic-tempo-undo-redo.md](./tim-03-dynamic-tempo-undo-redo.md) |
 | TSPEC-Tim04RestoreAdmission01 | TIM-04 restore admission test spec | approved | [tim-04-restore-admission.md](./tim-04-restore-admission.md) |
+| TSPEC-Tim04HistoryManifestCorrelation01 | TIM-04 history manifest correlation test spec | approved | [tim-04-history-manifest-correlation.md](./tim-04-history-manifest-correlation.md) |

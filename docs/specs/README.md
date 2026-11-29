@@ -276,3 +276,4 @@ Directory: `docs/specs`
 | SPEC-fbM127xQw8Ln2KrTyVzA | TIM-03 frame/boundary matrix | approved | [tim-03-frame-boundary-matrix.md](./tim-03-frame-boundary-matrix.md) |
 | SPEC-tm03Sr127UndoRedo | TIM-03 tempo undo/redo identity | approved | [tim-03-dynamic-tempo-undo-redo.md](./tim-03-dynamic-tempo-undo-redo.md) |
 | SPEC-Tim04RestoreAdmission01 | TIM-04 restore admission | approved | [tim-04-restore-admission.md](./tim-04-restore-admission.md) |
+| SPEC-Tim04HistoryManifestCorrelation01 | TIM-04 history manifest correlation | approved | [tim-04-history-manifest-correlation.md](./tim-04-history-manifest-correlation.md) |
