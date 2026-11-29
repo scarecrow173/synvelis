@@ -195,6 +195,9 @@ impl PluginStateHost {
                 };
                 PluginStateCaptureError::Failed(kind)
             }
+            HostError::PermissionDenied => {
+                PluginStateCaptureError::Failed(PluginStateFailureKind::PermissionDenied)
+            }
             _ => PluginStateCaptureError::Failed(PluginStateFailureKind::CaptureFailed),
         }
     }

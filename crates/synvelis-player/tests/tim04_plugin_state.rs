@@ -110,6 +110,60 @@ impl Plugin for StatePlugin {
     }
 }
 
+/// State-capable plugin whose hooks reject with one configured
+/// `HostError`. The test owns the error class directly, so the adapter
+/// mapping is exercised without relying on fixture-private ABI seams.
+struct RejectingStatePlugin {
+    error: HostError,
+}
+
+impl PluginProcessor for RejectingStatePlugin {
+    fn prepare(
+        &mut self,
+        _config: &ProcessConfig,
+        _context: &mut ProcessContext,
+    ) -> Result<(), PrepareError> {
+        Ok(())
+    }
+
+    fn process<I, O>(
+        &mut self,
+        _inputs: &[I],
+        _outputs: &mut [O],
+        _events: EventList<'_>,
+        _transport: Option<TransportInfo>,
+        _context: &mut ProcessContext,
+    ) -> ProcessResult
+    where
+        I: BufferView,
+        O: BufferViewMut,
+    {
+        ProcessResult::CONTINUE
+    }
+}
+
+impl Plugin for RejectingStatePlugin {
+    fn descriptor(&self) -> PluginDescriptor {
+        descriptor(if self.error == HostError::PermissionDenied {
+            "org.synvelis.test.tim04-deny-state"
+        } else {
+            "org.synvelis.test.tim04-fail-state"
+        })
+    }
+    fn params(&self) -> &[ParamInfo] {
+        &[]
+    }
+    fn buses(&self) -> Option<&[BusDescriptor]> {
+        Some(&STATE_BUSES)
+    }
+    fn save_state(&mut self) -> Result<Vec<u8>, HostError> {
+        Err(self.error)
+    }
+    fn restore_state(&mut self, _state: &[u8]) -> Result<(), HostError> {
+        Err(self.error)
+    }
+}
+
 /// Plugin without state hooks — the default `Unsupported` surface.
 struct BarePlugin;
 
@@ -173,6 +227,23 @@ impl PluginFactory for BareFactory {
     }
 }
 
+struct RejectingStateFactory {
+    error: HostError,
+}
+
+impl PluginFactory for RejectingStateFactory {
+    fn descriptor(&self) -> PluginDescriptor {
+        descriptor(if self.error == HostError::PermissionDenied {
+            "org.synvelis.test.tim04-deny-state"
+        } else {
+            "org.synvelis.test.tim04-fail-state"
+        })
+    }
+    fn create(&self) -> Box<dyn ErasedPlugin> {
+        erase(RejectingStatePlugin { error: self.error })
+    }
+}
+
 // ── Host fixture ─────────────────────────────────────────────────
 
 struct Fixture {
@@ -192,10 +263,18 @@ fn fixture() -> Fixture {
         restored: Rc::clone(&restored),
     }));
     host.register_factory(Box::new(BareFactory));
+    host.register_factory(Box::new(RejectingStateFactory {
+        error: HostError::PermissionDenied,
+    }));
+    host.register_factory(Box::new(RejectingStateFactory {
+        error: HostError::PluginFailed,
+    }));
 
     let state_handle = instantiate(&mut host, "org.synvelis.test.tim04-state");
     let bare_handle = instantiate(&mut host, "org.synvelis.test.tim04-bare");
-    for handle in [state_handle, bare_handle] {
+    let deny_handle = instantiate(&mut host, "org.synvelis.test.tim04-deny-state");
+    let fail_handle = instantiate(&mut host, "org.synvelis.test.tim04-fail-state");
+    for handle in [state_handle, bare_handle, deny_handle, fail_handle] {
         exec(&mut host, HostCommand::Initialize { handle });
         exec(
             &mut host,
@@ -226,6 +305,26 @@ fn fixture() -> Fixture {
         bare_handle,
         &PluginRef {
             descriptor: "org.synvelis.test.tim04-bare".into(),
+            version: "0.1.0".into(),
+            capability_revision: 1,
+        },
+        42,
+    );
+    state.bind(
+        ProcessorId::new(3),
+        deny_handle,
+        &PluginRef {
+            descriptor: "org.synvelis.test.tim04-deny-state".into(),
+            version: "0.1.0".into(),
+            capability_revision: 1,
+        },
+        42,
+    );
+    state.bind(
+        ProcessorId::new(4),
+        fail_handle,
+        &PluginRef {
+            descriptor: "org.synvelis.test.tim04-fail-state".into(),
             version: "0.1.0".into(),
             capability_revision: 1,
         },
@@ -365,6 +464,38 @@ fn unsupported_plugin_reports_unsupported() {
         .restore(ProcessorId::new(2), b"anything")
         .unwrap_err();
     assert_eq!(error, PluginStateCaptureError::Unsupported);
+}
+
+#[test]
+fn plugin_originated_permission_denial_maps_typed_for_save_and_restore() {
+    let mut f = fixture();
+    let expected = PluginStateCaptureError::Failed(PluginStateFailureKind::PermissionDenied);
+    assert_eq!(
+        f.state
+            .capture(ProcessorId::new(3), CaptureMode::Coordinated)
+            .unwrap_err(),
+        expected
+    );
+    assert_eq!(
+        f.state.restore(ProcessorId::new(3), b"state").unwrap_err(),
+        expected
+    );
+}
+
+#[test]
+fn ordinary_plugin_failure_does_not_become_permission_denied() {
+    let mut f = fixture();
+    let expected = PluginStateCaptureError::Failed(PluginStateFailureKind::CaptureFailed);
+    assert_eq!(
+        f.state
+            .capture(ProcessorId::new(4), CaptureMode::Coordinated)
+            .unwrap_err(),
+        expected
+    );
+    assert_eq!(
+        f.state.restore(ProcessorId::new(4), b"state").unwrap_err(),
+        expected
+    );
 }
 
 #[test]

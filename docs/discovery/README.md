@@ -63,3 +63,4 @@ Directory: `docs/discovery`
 | DISC-571ProcessorBindingStale01 | Issue #571 discovery — SetProcessorBinding rebind が SemanticPort.binding を stale に残す UnresolvedPort 拒否迂回 | resolved | [issue-571-processor-binding-stale.md](./issue-571-processor-binding-stale.md) |
 | DISC-SV114SVOSCONSUMER00000001 | SV-OS consumer catalog 調査記録 (synvelis#114) | completed | [sv114-svos-consumer-catalog.md](./sv114-svos-consumer-catalog.md) |
 | DISC-rf1029m7Vx2Qp9Lw4Tz8Kn6Ys3H | SV#28 Ruviform pin 更新 discovery（87a7ba8f → 0479fa62 / rf#1029） | resolved | [sv28-ruviform-pin-rf1029.md](./sv28-ruviform-pin-rf1029.md) |
+| DISC-cX53mFxHkXEKCLagpEtJeK | SV#28 Ruviform pin ef848f5c 差分調査 | resolved | [sv28-ruviform-pin-ef848f5c.md](./sv28-ruviform-pin-ef848f5c.md) |

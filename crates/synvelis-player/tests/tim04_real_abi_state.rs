@@ -35,10 +35,10 @@ use synvelis_player::host::PluginHostProcessors;
 use synvelis_player::plugin_state::PluginStateHost;
 use synvelis_project::{
     CaptureMode, Command, CounterIdGenerator, DirectoryPluginStateStore, PluginRef,
-    PluginStateCaptureError, PluginStateOutcome, PluginStatePort, PluginStateRestoreOutcome,
-    PluginStateRestoreRequest, PluginStateSaveRequest, PluginStateSession, ProcessorBinding,
-    ProcessorId, Project, ProjectController, ProjectId, ProjectOp, StateCaptureQuality,
-    StateQualityPolicy, digest_hex,
+    PluginStateCaptureError, PluginStateFailureKind, PluginStateOutcome, PluginStatePort,
+    PluginStateRestoreOutcome, PluginStateRestoreRequest, PluginStateSaveRequest,
+    PluginStateSession, ProcessorBinding, ProcessorId, Project, ProjectController, ProjectId,
+    ProjectOp, StateCaptureQuality, StateQualityPolicy, digest_hex,
 };
 
 const FRAMES: usize = 64;
@@ -609,6 +609,31 @@ fn parse_rfst_v2_block(block: &[u8]) -> Result<f64, String> {
     Ok(value)
 }
 
+fn parse_rffd_v1_block(block: &[u8]) -> Result<f64, String> {
+    if block.len() != 20 {
+        return Err(format!("RFFD block length {}, expected 20", block.len()));
+    }
+    if block[0..4] != *b"RFFD" {
+        return Err("bad RFFD magic".to_owned());
+    }
+    let version = u32::from_le_bytes(block[4..8].try_into().unwrap());
+    if version != 1 {
+        return Err(format!("unsupported RFFD version {version}"));
+    }
+    let checksum = u32::from_le_bytes(block[16..20].try_into().unwrap());
+    let expected = fnv1a32(&block[0..16]);
+    if checksum != expected {
+        return Err(format!(
+            "RFFD checksum mismatch: stored {checksum:#x}, expected {expected:#x}"
+        ));
+    }
+    let value = f64::from_le_bytes(block[8..16].try_into().unwrap());
+    if !value.is_finite() {
+        return Err("non-finite RFFD value".to_owned());
+    }
+    Ok(value)
+}
+
 fn unframe_vst3_state(blob: &[u8]) -> Result<(&[u8], &[u8]), String> {
     if blob.len() < 8 {
         return Err(format!(
@@ -634,7 +659,23 @@ fn unframe_vst3_state(blob: &[u8]) -> Result<(&[u8], &[u8]), String> {
     ))
 }
 
+fn parse_fault_state_blob(blob: &[u8], format: Format) -> Result<RfstPayload, String> {
+    if format != Format::Vst3 {
+        return parse_rffd_v1_block(blob).map(RfstPayload::Plain);
+    }
+    let (component, controller) = unframe_vst3_state(blob)?;
+    let component_plain = parse_rffd_v1_block(component)?;
+    let controller_normalized = parse_rffd_v1_block(controller)?;
+    Ok(RfstPayload::Pair {
+        component_plain,
+        controller_normalized,
+    })
+}
+
 fn parse_state_blob(blob: &[u8], format: Format, plugin_name: &str) -> Result<RfstPayload, String> {
+    if plugin_name == "test_fault" {
+        return parse_fault_state_blob(blob, format);
+    }
     if format != Format::Vst3 {
         return parse_rfst_v2_block(blob).map(RfstPayload::Plain);
     }
@@ -680,11 +721,9 @@ fn rfst_normalized(payload: RfstPayload) -> Option<f64> {
 fn expected_blob_len(format: Format, plugin_name: &str) -> usize {
     if format != Format::Vst3 {
         20
-    } else if plugin_name == "test_stateful" {
-        // `[u32 comp_len][20-byte comp][u32 ctrl_len][20-byte ctrl]`.
+    } else if plugin_name == "test_stateful" || plugin_name == "test_fault" {
         48
     } else {
-        // `[u32 comp_len][20-byte comp][u32 ctrl_len = 0]`.
         28
     }
 }
@@ -1057,13 +1096,14 @@ fn capability_matrix_is_measured_for_real_test_plugins() {
                         format.label().to_lowercase()
                     )
                     .replace(' ', "-");
-                    let is_stateful = plugin_name.starts_with("test_stateful");
+                    let has_state =
+                        plugin_name.starts_with("test_stateful") || *plugin_name == "test_fault";
                     let (verdict, detail, mut observed) = match &result {
                         Ok(capture) => {
                             let parsed = parse_state_blob(&capture.blob, format, plugin_name);
                             let expected_len = expected_blob_len(format, plugin_name);
                             let quality_expected = expected_quality(processing);
-                            let pass = is_stateful
+                            let pass = has_state
                                 && capture.achieved == quality_expected
                                 && capture.blob.len() == expected_len
                                 && parsed.is_ok();
@@ -1088,7 +1128,7 @@ fn capability_matrix_is_measured_for_real_test_plugins() {
                         }
                         Err(error) => {
                             let expected_unsupported =
-                                !is_stateful && *error == PluginStateCaptureError::Unsupported;
+                                !has_state && *error == PluginStateCaptureError::Unsupported;
                             (
                                 if expected_unsupported {
                                     "Unsupported"
@@ -1113,7 +1153,7 @@ fn capability_matrix_is_measured_for_real_test_plugins() {
                         observed,
                         fixture.environment(Some(plugin.descriptor)),
                     );
-                    if is_stateful {
+                    if has_state {
                         assert_eq!(verdict, "Pass", "{case} failed");
                     } else {
                         assert_eq!(verdict, "Unsupported", "{case} failed");
@@ -1378,6 +1418,169 @@ fn vst3_single_stateful_roundtrip_oracle() {
 #[ignore = "artifact-dependent real ABI lane: requires prebuilt fixture artifacts (run `mise run test-tim04-real-abi`)"]
 fn clap_stateful_roundtrip_oracle() {
     stateful_roundtrip(Format::Clap, "test_stateful");
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "permission/state contract は同一インスタンスの証拠分離を保つ順序付き consumer oracle"
+)]
+fn fault_permission_contract(format: Format) {
+    const ERROR_MODE: f64 = 4.0 / 9.0;
+    const PERMISSION_MODE: f64 = 8.5 / 9.0;
+
+    let fixture = load_fixture(format);
+    let plugin = start_plugin(&fixture, "test_fault", ProcessorId::new(1));
+    let reference = plugin_ref(plugin.descriptor);
+    let mut port = PluginStateHost::new(Rc::clone(&plugin.host));
+    port.bind(plugin.processor_id, plugin.handle, &reference, 1);
+    let environment = fixture.environment(Some(plugin.descriptor));
+    let prefix = format!("{}-fault-state", format.label().to_lowercase());
+    let input_left = constant_block(0.5);
+    let input_right = constant_block(-0.25);
+    let lifecycle = || plugin.host.borrow().lifecycle_state(plugin.handle);
+    let denied = PluginStateCaptureError::Failed(PluginStateFailureKind::PermissionDenied);
+
+    let initial = port
+        .capture(plugin.processor_id, CaptureMode::Coordinated)
+        .expect("unarmed fault capture");
+    let initial_payload = parse_fault_state_blob(&initial.blob, format).expect("initial RFFD");
+    let unarmed_ok = initial.blob.len() == expected_blob_len(format, "test_fault")
+        && rfst_plain(initial_payload).abs() <= 1.0e-12
+        && rfst_normalized(initial_payload).is_none_or(|value| value.abs() <= 1.0e-12);
+    write_case(
+        &format!("{prefix}-unarmed-capability"),
+        "PluginStateHost::capture",
+        if unarmed_ok { "Pass" } else { "Fail" },
+        "unarmed test_fault exposes an independent RFFD v1 state surface",
+        json!({
+            "blob_len": initial.blob.len(),
+            "expected_blob_len": expected_blob_len(format, "test_fault"),
+            "blob_sha256": sha256_hex(&initial.blob),
+            "plain": rfst_plain(initial_payload),
+            "normalized": rfst_normalized(initial_payload),
+            "achieved_quality": format!("{:?}", initial.achieved),
+        }),
+        environment.clone(),
+    );
+    assert!(unarmed_ok);
+
+    let _ = process_stereo(
+        &plugin,
+        &input_left,
+        &input_right,
+        &[gain_event(ERROR_MODE)],
+    );
+    let mutated = port
+        .capture(plugin.processor_id, CaptureMode::Coordinated)
+        .expect("mutated fault capture");
+    let mutated_payload = parse_fault_state_blob(&mutated.blob, format).expect("mutated RFFD");
+    port.restore(plugin.processor_id, &initial.blob)
+        .expect("unarmed fault restore");
+    let restored = port
+        .capture(plugin.processor_id, CaptureMode::Coordinated)
+        .expect("restored fault capture");
+    let roundtrip_ok = mutated.blob != initial.blob
+        && (rfst_plain(mutated_payload) - 4.0).abs() <= 1.0e-12
+        && rfst_normalized(mutated_payload).is_none_or(|value| (0.0..=1.0).contains(&value))
+        && restored.blob == initial.blob;
+    write_case(
+        &format!("{prefix}-roundtrip-without-permission-trigger"),
+        "PluginStateHost::capture/restore",
+        if roundtrip_ok { "Pass" } else { "Fail" },
+        "test_fault non-permission mutation then restore then save remains byte-exact",
+        json!({
+            "initial_sha256": sha256_hex(&initial.blob),
+            "mutated_sha256": sha256_hex(&mutated.blob),
+            "restored_sha256": sha256_hex(&restored.blob),
+            "mutated_plain": rfst_plain(mutated_payload),
+            "mutated_normalized": rfst_normalized(mutated_payload),
+            "uses_permission_trigger": false,
+        }),
+        environment.clone(),
+    );
+    assert!(roundtrip_ok);
+
+    let malformed_error = port
+        .restore(plugin.processor_id, &[0xAA, 0xBB])
+        .expect_err("malformed fault state is rejected");
+    let malformed_ok =
+        malformed_error == PluginStateCaptureError::Failed(PluginStateFailureKind::CaptureFailed);
+    write_case(
+        &format!("{prefix}-malformed-not-permission"),
+        "PluginStateHost::restore",
+        if malformed_ok { "Pass" } else { "Fail" },
+        "malformed RFFD input remains ordinary CaptureFailed rather than PermissionDenied",
+        json!({ "restore_error": format!("{malformed_error:?}") }),
+        environment.clone(),
+    );
+    assert!(malformed_ok);
+
+    let _ = process_stereo(
+        &plugin,
+        &input_left,
+        &input_right,
+        &[gain_event(PERMISSION_MODE)],
+    );
+    let capture_error = port
+        .capture(plugin.processor_id, CaptureMode::Coordinated)
+        .expect_err("armed permission capture is denied");
+    let restore_error = port
+        .restore(plugin.processor_id, &initial.blob)
+        .expect_err("armed permission restore is denied");
+    let permission_ok = capture_error == denied
+        && restore_error == denied
+        && lifecycle() == Some(ruviform_plugin_core::LifecycleState::Processing);
+    write_case(
+        &format!("{prefix}-permission-trigger"),
+        "PluginStateHost::capture/restore",
+        if permission_ok { "Pass" } else { "Fail" },
+        "normalized 8.5/9.0 arms typed PermissionDenied without terminal instance failure",
+        json!({
+            "trigger_normalized": PERMISSION_MODE,
+            "trigger_plain": 8.5,
+            "capture_error": format!("{capture_error:?}"),
+            "restore_error": format!("{restore_error:?}"),
+            "lifecycle": format!("{:?}", lifecycle()),
+        }),
+        environment.clone(),
+    );
+    assert!(permission_ok);
+
+    let _ = process_stereo(&plugin, &input_left, &input_right, &[gain_event(0.0)]);
+    let recovered = port
+        .capture(plugin.processor_id, CaptureMode::Coordinated)
+        .expect("disarmed fault capture");
+    let recovered_payload =
+        parse_fault_state_blob(&recovered.blob, format).expect("recovered RFFD");
+    let recovery_ok = recovered.blob == initial.blob
+        && rfst_plain(recovered_payload).abs() <= 1.0e-12
+        && lifecycle() == Some(ruviform_plugin_core::LifecycleState::Processing);
+    write_case(
+        &format!("{prefix}-disarm-recovery"),
+        "PluginStateHost::capture",
+        if recovery_ok { "Pass" } else { "Fail" },
+        "disarming the permission trigger restores the unarmed state surface on the same instance",
+        json!({
+            "recovered_sha256": sha256_hex(&recovered.blob),
+            "initial_sha256": sha256_hex(&initial.blob),
+            "plain": rfst_plain(recovered_payload),
+            "lifecycle": format!("{:?}", lifecycle()),
+        }),
+        environment,
+    );
+    assert!(recovery_ok);
+}
+
+#[test]
+#[ignore = "artifact-dependent real ABI lane: requires prebuilt fixture artifacts (run `mise run test-tim04-real-abi`)"]
+fn vst3_fault_permission_state_contract() {
+    fault_permission_contract(Format::Vst3);
+}
+
+#[test]
+#[ignore = "artifact-dependent real ABI lane: requires prebuilt fixture artifacts (run `mise run test-tim04-real-abi`)"]
+fn clap_fault_permission_state_contract() {
+    fault_permission_contract(Format::Clap);
 }
 
 // ── Corrupt/missing blob integrity ───────────────────────────────

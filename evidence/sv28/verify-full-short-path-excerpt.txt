@@ -1,0 +1,44 @@
+# verify-full short-path excerpt
+validation_root=G:\sv28v
+target=6a30111c8757a648b8545bc491f7bd64860dd22e
+exit=0
+## phase markers
+1:[verify-full] $ mise run fmt-check
+2:[fmt-check] $ cargo fmt --all -- --check
+3:[verify-full] $ mise run check-full
+4:[check-full] $ cargo check --workspace --all-targets --locked
+298:[verify-full] $ mise run lint-full
+299:[lint-full] $ cargo clippy --workspace --all-targets --locked -- -D warnings
+323:[verify-full] $ mise run test-full
+324:[test-full] $ cargo test --workspace --locked
+## final tail
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests synvelis_script
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests synvelis_script_luau
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests synvelis_theme
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests synvelis_workspace
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+mbx[cache]: 210 hits, 371 misses, 1 not looked up, 21 bypassed; 0 B downloaded, 0 B uploaded, 69.0 GiB stored locally
+mbx[savings]: 210 compilations in, zero compiled. 5m 29s returned to circulation.
