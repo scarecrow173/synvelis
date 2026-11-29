@@ -66,6 +66,7 @@ use serde_json::json;
 use synvelis_theme::{ResolvedTheme, ThemeCatalog, ThemeSelection};
 
 use synvelis_app::logging::{self, EnvOverrides};
+use synvelis_app::plugin_dock::NativeSlotProjectionState;
 use synvelis_app::screens::mount_library_view;
 use synvelis_app::{
     AutomationScreenPublish, LibraryImportServices, LogSettings, MainScreenState, MountSpec,
@@ -706,13 +707,14 @@ fn run_loop(
     vcs_screens: Rc<RefCell<BTreeMap<ViewInstanceId, VcsScreenState>>>,
     autx_screens: Rc<RefCell<BTreeMap<ViewInstanceId, AutomationScreenPublish>>>,
 ) -> ExitCode {
-    let view_driver = driver.clone();
+    let mut view_driver = driver.clone();
     let mut applied_state = screen_state.borrow().clone();
     let mut applied_vcs = vcs_screens.borrow().clone();
     // Automation publishes carry no `PartialEq` — the rev stamp is
     // the change signal; a stamp move means "republished after an
     // op", and the pushed spec is rebuilt either way.
     let mut applied_autx: BTreeMap<ViewInstanceId, u64> = BTreeMap::new();
+    let mut slot_projection = NativeSlotProjectionState::new();
     let result = driver.run(Some(TICK), move |event, driver| {
         // First `Ready` per mount is detected before `handle` consumes
         // the event — `attach_view` needs the window registered in the
@@ -784,6 +786,11 @@ fn run_loop(
         // re-read through `syn.library.view` (the sealed model owns
         // the truth; the mount record only stores what was pushed)
         // and pushed like every other spec change.
+        for projection in shell.drain_native_slot_projections() {
+            if let Err(e) = slot_projection.apply(&mut view_driver, projection) {
+                tracing::error!(error = %e, "native slot projection failed");
+            }
+        }
         if shell.take_library_dirty() {
             for m in mounts.iter_mut().filter(|m| m.attached) {
                 if let MountSpec::Library(_, applied) = &mut m.spec_kind {
@@ -848,6 +855,11 @@ fn compose_app(
         ruviform_ui_gpui::version().to_string(),
     ));
     app.attach_logging(log_state, log_health, log_degraded);
+    // Canonical native-slot authority injection: every PluginDock is
+    // lent the same shared surface ledger the GPUI driver itself uses
+    // for bind_native_slot validation. No parallel product ledger is
+    // created here; the Rc is only the app-side shared handle shape.
+    let _ = app.install_gpui_native_slot_authority(driver.surface());
 
     open_boot_project(&mut app);
     compose_product_routing(&mut app);
@@ -935,14 +947,17 @@ fn run_uitest(mut host_log: logging::HostLog) -> ExitCode {
             else {
                 std::process::exit(3)
             };
-            let view_driver = driver.clone();
-            let adapter = synvelis_app::uitest::SynvelisTestApp::new(
+            let mut view_driver = driver.clone();
+            let spec_driver = view_driver.clone();
+            let mut slot_projection = NativeSlotProjectionState::new();
+            let adapter = synvelis_app::uitest::SynvelisTestApp::new_with_native_projection(
                 shell,
                 mounts,
                 screen_state,
                 vcs_screens,
                 autx_screens,
-                Box::new(move |window, spec| view_driver.update_view(window, spec)),
+                Box::new(move |window, spec| spec_driver.update_view(window, spec)),
+                Box::new(move |projection| slot_projection.apply(&mut view_driver, projection)),
             );
             if let Err(e) = ui.run(&mut driver, Some(TICK), adapter) {
                 eprintln!("synvelis-native: uitest driver failure: {e}");

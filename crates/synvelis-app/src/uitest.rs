@@ -41,6 +41,7 @@ use ruviform_ui_test::{
 use serde_json::{Value, json};
 
 use crate::automation::AutomationScreenPublish;
+use crate::plugin_dock::NativeSlotProjection;
 use crate::screens::{
     MainScreenState, MountSpec, PendingMount, VcsScreenState, log_screen_state_update,
 };
@@ -62,6 +63,11 @@ pub fn opted_in(disabled: bool, transport: &AgentTransport) -> bool {
 /// (or a recorder in tests) so the adapter stays driver-neutral.
 pub type SpecPush = Box<dyn FnMut(WindowId, ViewSpec) -> Result<(), UiError>>;
 
+/// How a queued native-slot bind/unbind projection is applied — the
+/// composition root injects the GPUI driver applicator (or a recorder
+/// in tests), keeping this module GPUI-free.
+pub type NativeProjectionPush = Box<dyn FnMut(NativeSlotProjection) -> Result<(), UiError>>;
+
 /// The app-under-test half of the seam — `synvelis-native`'s run loop
 /// as a [`TestApp`]: [`NativeShell::handle`] consumes every event
 /// (the same `syn.*` dispatch/`post_event` path as the normal loop),
@@ -79,6 +85,7 @@ pub struct SynvelisTestApp {
     applied_vcs: BTreeMap<ViewInstanceId, VcsScreenState>,
     applied_autx: BTreeMap<ViewInstanceId, u64>,
     push_spec: SpecPush,
+    push_projection: NativeProjectionPush,
 }
 
 impl SynvelisTestApp {
@@ -93,6 +100,32 @@ impl SynvelisTestApp {
         vcs_screens: Rc<RefCell<BTreeMap<ViewInstanceId, VcsScreenState>>>,
         autx_screens: Rc<RefCell<BTreeMap<ViewInstanceId, AutomationScreenPublish>>>,
         push_spec: SpecPush,
+    ) -> Self {
+        Self::new_with_native_projection(
+            shell,
+            mounts,
+            screen_state,
+            vcs_screens,
+            autx_screens,
+            push_spec,
+            Box::new(|_| Ok(())),
+        )
+    }
+
+    /// [`new`](Self::new) with the composition root's native-slot
+    /// projection applicator. Production passes the canonical GPUI
+    /// driver applicator; the default constructor keeps older headless
+    /// unit fixtures projection-inert without inventing a second slot
+    /// authority.
+    #[must_use]
+    pub fn new_with_native_projection(
+        shell: NativeShell,
+        mounts: Vec<PendingMount>,
+        screen_state: Rc<RefCell<MainScreenState>>,
+        vcs_screens: Rc<RefCell<BTreeMap<ViewInstanceId, VcsScreenState>>>,
+        autx_screens: Rc<RefCell<BTreeMap<ViewInstanceId, AutomationScreenPublish>>>,
+        push_spec: SpecPush,
+        push_projection: NativeProjectionPush,
     ) -> Self {
         // Automation publishes carry no `PartialEq` — the rev stamp
         // is the change signal; a stamp move means "republished after
@@ -109,6 +142,7 @@ impl SynvelisTestApp {
             vcs_screens,
             autx_screens,
             push_spec,
+            push_projection,
         }
     }
 }
@@ -206,6 +240,15 @@ impl TestApp for SynvelisTestApp {
                         }
                     }
                 }
+            }
+        }
+        // Attach/op-side projections are drained after view attach and
+        // spec refresh so a projection emitted by this very event is
+        // applied before the next frame; nothing waits for a later,
+        // possibly nonexistent event.
+        for projection in self.shell.drain_native_slot_projections() {
+            if let Err(e) = (self.push_projection)(projection) {
+                tracing::error!(error = %e, "native slot projection failed");
             }
         }
     }
@@ -528,6 +571,52 @@ mod tests {
             })
             .expect("syn.app.info result on the window");
         assert_eq!(result["name"], "synvelis");
+    }
+
+    /// Native-slot projection plumbing reaches the injected uitest
+    /// applicator on the same event pass — a projection emitted while
+    /// `NativeShell::handle` / attach processing runs never waits for a
+    /// later event. The recorder is projection plumbing only; no slot or
+    /// OS-native evidence is claimed here.
+    #[test]
+    fn native_projection_reaches_injected_uitest_applicator() {
+        let pushes = Rc::new(RefCell::new(Vec::new()));
+        let app = SynvelisApp::new(BackendReport::available("gpui", "test-0.1".to_string()));
+        let queue = app.native_slot_projections();
+        let screen_state = app.main_screen_cell();
+        let vcs_screens = app.vcs_screen_cell();
+        let autx_screens = app.automation_screen_cell();
+        let host = mount_main_view(&app.attach_epoch_allocator(), &screen_state.borrow())
+            .expect("main view mounts");
+        let shell = NativeShell::new(app, Duration::from_millis(16)).expect("compose shell");
+        let recorder = Rc::new(RefCell::new(Vec::new()));
+        let seen = Rc::clone(&recorder);
+        let mut app = SynvelisTestApp::new_with_native_projection(
+            shell,
+            Vec::new(),
+            screen_state,
+            vcs_screens,
+            autx_screens,
+            Box::new(move |window, spec| {
+                pushes.borrow_mut().push((window, spec));
+                Ok(())
+            }),
+            Box::new(move |projection| {
+                seen.borrow_mut().push(projection);
+                Ok(())
+            }),
+        );
+        let _host = host;
+        let projection = NativeSlotProjection::Bind {
+            view: ViewInstanceId::new(9).expect("view"),
+            window: WindowId::new(1).expect("window"),
+            key: "plugin.editor".into(),
+            slot: ruviform_ui::native_slot::SurfaceSlotId::new(0, 0),
+        };
+        queue.borrow_mut().push_back(projection.clone());
+        let mut driver = FakeDriver::new();
+        app.on_event(DriverEvent::Tick, &mut driver);
+        assert_eq!(recorder.borrow().as_slice(), &[projection]);
     }
 
     /// A malformed raw body is answered driver-side with an error

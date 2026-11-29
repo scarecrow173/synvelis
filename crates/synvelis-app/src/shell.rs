@@ -83,6 +83,7 @@ use crate::binding::{
     COMMAND_INTENT_OP, LIBRARY_TARGET, PPQN_ACTION_PREFIX, PROJECT_TARGET, VIEW_STATE_TARGET,
     decode_view_command, notify_to_view_event, project_action_op, view_command_dispatch,
 };
+use crate::plugin_dock::{NativeSlotProjection, NativeSlotProjectionQueue};
 use crate::service::AppService;
 use crate::ui_ops::{UiOutbox, WindowRequest};
 use synvelis_workspace::controls_ui::CommandIntent;
@@ -144,6 +145,10 @@ pub struct NativeShell {
     /// `driver.create_window` (the app→shell direction of the
     /// new-window dock saga).
     window_requests: Rc<RefCell<VecDeque<WindowRequest>>>,
+    /// Shared native-slot projection queue — app panel lifecycle
+    /// emits desired bind/unbind steps; composition applies them to
+    /// the driver. Not a slot/lease authority.
+    native_slot_projections: NativeSlotProjectionQueue,
     /// Session `AttachEpoch` allocator — shared cell captured before
     /// the app sealed, so mid-session host recreation still mints
     /// from the single allocator (RF387).
@@ -224,6 +229,7 @@ impl NativeShell {
         let outbox = app.event_outbox();
         let clock = app.ui_clock();
         let window_requests = app.window_requests();
+        let native_slot_projections = app.native_slot_projections();
         let attach_epochs = app.attach_epoch_allocator();
         let initial_notify = app.app_state_notify();
         let mut rt = UiRuntime::new(data);
@@ -234,6 +240,7 @@ impl NativeShell {
             outbox,
             clock,
             window_requests,
+            native_slot_projections,
             attach_epochs,
             initial_notify,
             tick_ms: u64::try_from(tick.as_millis()).unwrap_or(u64::MAX),
@@ -263,6 +270,17 @@ impl NativeShell {
     #[must_use]
     pub fn mint_attach_epoch(&self) -> AttachEpoch {
         self.attach_epochs.borrow_mut().mint()
+    }
+
+    /// Drains pending native-slot bind/unbind projections in emission
+    /// order. The composition root applies them through its concrete
+    /// driver; the shell never interprets or validates slots itself.
+    #[must_use]
+    pub fn drain_native_slot_projections(&mut self) -> Vec<NativeSlotProjection> {
+        self.native_slot_projections
+            .borrow_mut()
+            .drain(..)
+            .collect()
     }
 
     /// Creates the product's main window through the driver. Call

@@ -100,8 +100,9 @@ use crate::app::SynvelisApp;
 use crate::engine::SessionRoutingEngine;
 use crate::monitoring::{MonitorSessionParams, MonitorTransportAction, MonitorUxState, TrackPatch};
 use crate::plugin_dock::{
-    PluginDock, PluginDockError, PluginDockPlacement, PluginDockSnapshot, PluginEditorHost,
-    session_state_mode, session_state_name,
+    NativeSlotProjection, NativeSlotProjectionQueue, PLUGIN_DOCK_SLOT_KEY, PluginDock,
+    PluginDockError, PluginDockPlacement, PluginDockSnapshot, PluginEditorHost, session_state_mode,
+    session_state_name,
 };
 use crate::recording::{
     RecorderError, RecorderStartParams, RecorderStreamParams, RecorderTapParams,
@@ -308,6 +309,10 @@ pub struct UiOpsState {
     /// `unavailable` honestly: no authority means no native slot,
     /// never a panel-private ledger.
     pub(crate) native_slot_authority: Option<crate::plugin_dock::SharedNativeSlotAuthority>,
+    /// Desired driver-side native-slot bind/unbind steps emitted by
+    /// the panel lifecycle. This queue is projection plumbing only;
+    /// the injected authority remains the single slot/lease ledger.
+    pub(crate) native_slot_projections: NativeSlotProjectionQueue,
 }
 
 /// One Difference Explorer view's last compare — the pins the
@@ -387,6 +392,7 @@ impl UiOpsState {
             plugin_docks: HashMap::new(),
             plugin_editor_host: None,
             native_slot_authority: None,
+            native_slot_projections: Rc::new(RefCell::new(VecDeque::new())),
         }
     }
 }
@@ -2548,6 +2554,50 @@ fn viz_status_text(status: &VizStatus, view_stale: bool) -> String {
     }
 }
 
+fn projection_bind(
+    view: ViewInstanceId,
+    window: WindowId,
+    slot: SurfaceSlotId,
+) -> NativeSlotProjection {
+    NativeSlotProjection::Bind {
+        view,
+        window,
+        key: PLUGIN_DOCK_SLOT_KEY.into(),
+        slot,
+    }
+}
+
+fn projection_unbind(view: ViewInstanceId, window: WindowId) -> NativeSlotProjection {
+    NativeSlotProjection::Unbind {
+        view,
+        window,
+        key: PLUGIN_DOCK_SLOT_KEY.into(),
+    }
+}
+
+fn push_projection(queue: &NativeSlotProjectionQueue, projection: NativeSlotProjection) {
+    queue.borrow_mut().push_back(projection);
+}
+
+fn push_projection_transition(
+    queue: &NativeSlotProjectionQueue,
+    view: ViewInstanceId,
+    before: Option<(WindowId, SurfaceSlotId)>,
+    after: Option<(WindowId, SurfaceSlotId)>,
+    force_bind: bool,
+) {
+    if let Some((window, slot)) = before
+        && after != Some((window, slot))
+    {
+        push_projection(queue, projection_unbind(view, window));
+    }
+    if (force_bind || before != after)
+        && let Some((window, slot)) = after
+    {
+        push_projection(queue, projection_bind(view, window, slot));
+    }
+}
+
 impl SynvelisApp {
     /// Shared outbox handle — cloned by the host loop before the
     /// service moves into `UiRuntime`.
@@ -2672,6 +2722,10 @@ impl SynvelisApp {
                 let _ = dock.close(&mut self.ui.plugin_sessions, None);
             }
             if let Some(dock) = self.ui.plugin_docks.get_mut(&view) {
+                if let Some((window, _)) = dock.slot_binding() {
+                    let queue = Rc::clone(&self.ui.native_slot_projections);
+                    push_projection(&queue, projection_unbind(view, window));
+                }
                 dock.notify_window_lost(&mut self.ui.plugin_sessions);
             }
         }
@@ -3778,8 +3832,14 @@ impl SynvelisApp {
         if let Some(dock) = self.ui.plugin_docks.get_mut(&inst) {
             let host = self.ui.plugin_editor_host.as_deref_mut();
             let sessions = &mut self.ui.plugin_sessions;
+            let binding = dock.slot_binding();
             dock.close(sessions, host)
                 .map_err(|e| plugin_dock_err(&e))?;
+            if let Some((window, _)) = binding {
+                let queue = Rc::clone(&self.ui.native_slot_projections);
+                push_projection(&queue, projection_unbind(inst, window));
+            }
+            dock.release_slot().map_err(|e| plugin_dock_err(&e))?;
             self.ui.plugin_docks.remove(&inst);
         }
         match self.ui.dock_moves.remove(view) {
@@ -4760,6 +4820,7 @@ impl SynvelisApp {
         };
         self.dock_view_attach(view, &info, window)?;
         self.ui_bind_view(view, window);
+        let queue = Rc::clone(&self.ui.native_slot_projections);
         let dock = match self.ui.plugin_docks.entry(inst) {
             std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
             std::collections::hash_map::Entry::Vacant(e) => e.insert(
@@ -4767,8 +4828,11 @@ impl SynvelisApp {
                     .map_err(|e| plugin_dock_err(&e))?,
             ),
         };
-        dock.ensure_slot(&mut self.ui.plugin_sessions, win, geometry)
-            .map_err(|e| plugin_dock_err(&e))?;
+        let before = dock.slot_binding();
+        let ensure = dock.ensure_slot(&mut self.ui.plugin_sessions, win, geometry);
+        let after = dock.slot_binding();
+        push_projection_transition(&queue, inst, before, after, true);
+        ensure.map_err(|e| plugin_dock_err(&e))?;
         let host = self
             .ui
             .plugin_editor_host
@@ -4783,12 +4847,26 @@ impl SynvelisApp {
     /// so a re-parent refusal reports via notify rather than an op
     /// error that would imply the move itself failed.
     fn plugin_dock_relocate(&mut self, inst: ViewInstanceId, to: WindowId) {
+        let queue = Rc::clone(&self.ui.native_slot_projections);
         let Some(dock) = self.ui.plugin_docks.get_mut(&inst) else {
             return;
         };
+        let before = dock.slot_binding();
         let host = self.ui.plugin_editor_host.as_deref_mut();
         let sessions = &mut self.ui.plugin_sessions;
-        if let Err(e) = dock.relocate(sessions, host, to) {
+        let relocated = dock.relocate(sessions, host, to);
+        let after = dock.slot_binding();
+        if relocated.is_ok() {
+            push_projection_transition(&queue, inst, before, after, true);
+        } else if let Some((window, _)) = before {
+            // A failed re-parent intentionally keeps the old slot/lease
+            // alive for editor survival, but the view itself already
+            // moved or remounted away from that owner. Never rebind the
+            // stale region as if the failed move had succeeded; the next
+            // successful attach/open projects a fresh honest bind.
+            push_projection(&queue, projection_unbind(inst, window));
+        }
+        if let Err(e) = relocated {
             tracing::warn!(view = inst.get(), error = %e, "plugin dock re-parent failed");
             let status = plugin_dock_status_json(dock, sessions);
             self.push_notify(
@@ -4802,9 +4880,13 @@ impl SynvelisApp {
     /// the surface + session. A session refusal is notify-honest (the
     /// detach itself already landed).
     fn plugin_dock_notify_detached(&mut self, inst: ViewInstanceId) {
+        let queue = Rc::clone(&self.ui.native_slot_projections);
         let Some(dock) = self.ui.plugin_docks.get_mut(&inst) else {
             return;
         };
+        if let Some((window, _)) = dock.slot_binding() {
+            push_projection(&queue, projection_unbind(inst, window));
+        }
         let host = self.ui.plugin_editor_host.as_deref_mut();
         let sessions = &mut self.ui.plugin_sessions;
         if let Err(e) = dock.notify_detached(sessions, host) {
@@ -5027,6 +5109,10 @@ impl SynvelisApp {
             if let Some(inst) = parse_view_instance(view)
                 && let Some(dock) = self.ui.plugin_docks.get_mut(&inst)
             {
+                if let Some((window, _)) = dock.slot_binding() {
+                    let queue = Rc::clone(&self.ui.native_slot_projections);
+                    push_projection(&queue, projection_unbind(inst, window));
+                }
                 dock.notify_window_lost(&mut self.ui.plugin_sessions);
             }
         }

@@ -907,12 +907,39 @@ impl SynvelisApp {
         self.ui.native_slot_authority = Some(authority);
     }
 
+    /// Installs the GPUI driver's canonical shared surface as the app's
+    /// single native-slot authority and returns the shared handle. The
+    /// normal and uitest composition roots both use this seam; callers
+    /// must pass [`ruviform_ui_gpui::GpuiDriver::surface`] rather than a
+    /// freshly constructed adapter so binding validation and panel
+    /// lifecycle share one ledger.
+    #[cfg(feature = "native")]
+    #[must_use]
+    pub fn install_gpui_native_slot_authority(
+        &mut self,
+        surface: ruviform_ui_gpui::SharedSurface,
+    ) -> crate::plugin_dock::SharedNativeSlotAuthority {
+        let authority: crate::plugin_dock::SharedNativeSlotAuthority =
+            Rc::new(RefCell::new(surface));
+        self.set_native_slot_authority(Rc::clone(&authority));
+        authority
+    }
+
     /// A clone of the installed shared slot authority handle, when
     /// the composition root installed one — tests and the composition
     /// root inspect/validate through the same ledger the panels use.
     #[must_use]
     pub fn native_slot_authority(&self) -> Option<crate::plugin_dock::SharedNativeSlotAuthority> {
         self.ui.native_slot_authority.clone()
+    }
+
+    /// Shared native-slot projection queue the composition root drains
+    /// into the driver's bind/unbind port. The queue is app→driver
+    /// projection plumbing only; slot/lease truth remains the injected
+    /// canonical authority.
+    #[must_use]
+    pub fn native_slot_projections(&self) -> crate::plugin_dock::NativeSlotProjectionQueue {
+        Rc::clone(&self.ui.native_slot_projections)
     }
 
     /// The `PluginDock` panel record for a wire `view_id`, when the

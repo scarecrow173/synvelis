@@ -50,6 +50,7 @@
 //! a dead editor leaves the audio instance alive.
 
 use std::cell::RefCell;
+use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::rc::Rc;
 
@@ -422,6 +423,157 @@ pub trait NativeSlotAuthority: NativeSurfaceSlot {
 /// **RT contract:** non-RT only — UI-thread only.
 pub type SharedNativeSlotAuthority = Rc<RefCell<dyn NativeSlotAuthority>>;
 
+/// One desired driver-side projection step for a panel's
+/// `plugin.editor` native slot. The panel/op layer emits the product
+/// identities it owns (`view`/`window`/`key`/`slot`); the composition
+/// root applies them through the driver's `bind_native_slot` /
+/// `unbind_native_slot` port. `key` is always [`PLUGIN_DOCK_SLOT_KEY`]
+/// for this slice, but travels explicitly so no identity is re-derived
+/// driver-side.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NativeSlotProjection {
+    /// Bind the mounted view's component key to a live slot.
+    Bind {
+        /// Dock view whose spec declares the native slot.
+        view: ViewInstanceId,
+        /// Driver window owning the slot and binding.
+        window: WindowId,
+        /// Mounted component key (`plugin.editor`).
+        key: ComponentKey,
+        /// Canonical-authority slot id to project onto.
+        slot: SurfaceSlotId,
+    },
+    /// Remove the component binding because the view unmounted, its
+    /// window/slot was lost, or the panel closed.
+    Unbind {
+        /// Dock view whose binding is removed.
+        view: ViewInstanceId,
+        /// Driver window owning the binding.
+        window: WindowId,
+        /// Mounted component key (`plugin.editor`).
+        key: ComponentKey,
+    },
+}
+
+/// Shared app→composition projection queue. It carries desired
+/// bind/unbind steps only; it is not a slot/lease authority and never
+/// validates leases itself.
+pub type NativeSlotProjectionQueue = Rc<RefCell<VecDeque<NativeSlotProjection>>>;
+
+/// The small driver port the projection applicator needs. Production
+/// implements it for [`ruviform_ui_gpui::GpuiDriver`]; headless tests
+/// implement a recorder/fake. Slot validity remains the driver's
+/// canonical surface ledger responsibility — this trait adds no second
+/// ledger.
+pub trait NativeSlotBindingDriver {
+    /// Whether `window` currently exists driver-side.
+    fn has_window(&self, window: WindowId) -> bool;
+    /// Driver `bind_native_slot` port.
+    ///
+    /// # Errors
+    /// Returns [`UiError`] when the window/key/slot binding is invalid
+    /// or the slot is stale, foreign, busy, or released.
+    fn bind_native_slot(
+        &mut self,
+        window: WindowId,
+        key: ComponentKey,
+        slot: SurfaceSlotId,
+    ) -> Result<(), UiError>;
+    /// Driver `unbind_native_slot` port.
+    ///
+    /// # Errors
+    /// Returns [`UiError`] when the driver rejects the unbind.
+    fn unbind_native_slot(&mut self, window: WindowId, key: &ComponentKey) -> Result<(), UiError>;
+}
+
+#[cfg(feature = "native")]
+impl NativeSlotBindingDriver for ruviform_ui_gpui::GpuiDriver {
+    fn has_window(&self, window: WindowId) -> bool {
+        <Self as ruviform_ui::WindowDriver>::windows(self).contains(&window)
+    }
+
+    fn bind_native_slot(
+        &mut self,
+        window: WindowId,
+        key: ComponentKey,
+        slot: SurfaceSlotId,
+    ) -> Result<(), UiError> {
+        ruviform_ui_gpui::GpuiDriver::bind_native_slot(self, window, key, slot)
+    }
+
+    fn unbind_native_slot(&mut self, window: WindowId, key: &ComponentKey) -> Result<(), UiError> {
+        ruviform_ui_gpui::GpuiDriver::unbind_native_slot(self, window, key)
+    }
+}
+
+/// Composition-side projection bookkeeping. This mirrors only the
+/// bindings this composition itself applied so repeated desired-state
+/// projections are idempotent and a moved panel can re-bind its key to
+/// a fresh slot. It does not read, mint, or validate slots/leases.
+pub struct NativeSlotProjectionState {
+    bindings: HashMap<(WindowId, ComponentKey), SurfaceSlotId>,
+}
+
+impl NativeSlotProjectionState {
+    /// Empty projection bookkeeping for a fresh composition.
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            bindings: HashMap::new(),
+        }
+    }
+
+    /// Applies one desired projection step through the driver port.
+    /// Repeated binds of the same `(window,key,slot)` are no-ops;
+    /// repeated unbinds are no-ops; a bind over a different slot first
+    /// removes the composition's previous binding. A window that is
+    /// already gone is treated as already unbound because driver
+    /// bindings cannot outlive their window.
+    ///
+    /// # Errors
+    /// Propagates the driver refusal. The canonical surface ledger
+    /// performs stale/foreign/released slot validation inside
+    /// `bind_native_slot`.
+    pub fn apply(
+        &mut self,
+        driver: &mut dyn NativeSlotBindingDriver,
+        projection: NativeSlotProjection,
+    ) -> Result<(), UiError> {
+        match projection {
+            NativeSlotProjection::Bind {
+                window, key, slot, ..
+            } => {
+                let id = (window, key.clone());
+                if self.bindings.get(&id) == Some(&slot) {
+                    return Ok(());
+                }
+                if self.bindings.contains_key(&id) {
+                    driver.unbind_native_slot(window, &key)?;
+                    self.bindings.remove(&id);
+                }
+                driver.bind_native_slot(window, key.clone(), slot)?;
+                self.bindings.insert(id, slot);
+            }
+            NativeSlotProjection::Unbind { window, key, .. } => {
+                let id = (window, key.clone());
+                if self.bindings.contains_key(&id) {
+                    if driver.has_window(window) {
+                        driver.unbind_native_slot(window, &key)?;
+                    }
+                    self.bindings.remove(&id);
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Default for NativeSlotProjectionState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// Issuer-side half of the lease seam, following the upstream real
 /// reference shape (`ruviform-plugin-dock-test`'s `real_editor_ops`):
 /// the session-carried [`ParentSlotLease`] is opaque — its raw payload
@@ -727,6 +879,32 @@ impl PluginDock {
     #[must_use]
     pub const fn slot(&self) -> Option<SurfaceSlotId> {
         self.slot
+    }
+
+    /// The current slot binding tuple needed by composition
+    /// projection — owning window plus generation-carrying slot id.
+    /// `None` means no live slot exists (window loss or logical
+    /// restored panel).
+    #[must_use]
+    pub fn slot_binding(&self) -> Option<(WindowId, SurfaceSlotId)> {
+        self.slot
+            .and_then(|slot| self.spec_of(slot).map(|spec| (spec.window, slot)))
+    }
+
+    /// Releases the panel slot when the panel itself is retired.
+    /// Window loss uses [`Self::notify_window_lost`] because it must
+    /// also converge the editor session; view close uses this after
+    /// the session close so the generation-minted slot cannot leak as
+    /// a foreign/released candidate for later binds.
+    ///
+    /// # Errors
+    /// [`PluginDockError::Slot`] when the canonical authority refuses
+    /// the release.
+    pub fn release_slot(&mut self) -> Result<(), PluginDockError> {
+        if let Some(slot) = self.slot.take() {
+            self.authority.borrow_mut().release_slot(slot)?;
+        }
+        Ok(())
     }
 
     /// A clone of the shared slot/lease authority handle — the same
@@ -1524,27 +1702,35 @@ pub fn session_state_mode(state: &EditorSessionState) -> Option<AttachMode> {
 /// **RT contract:** non-RT only — UI-thread only.
 #[must_use]
 pub fn plugin_dock_screen_spec(status: &PluginDockStatus) -> ViewSpec {
+    let mut children = vec![ComponentSpec::Label(LabelSpec {
+        key: ComponentKey(PLUGIN_DOCK_STATUS_KEY.to_string()),
+        text: plugin_dock_status_text(status),
+        visual: ComponentVisualState::default(),
+        a11y: A11ySpec {
+            label: Some("Plugin editor status".to_string()),
+            ..A11ySpec::default()
+        },
+    })];
+    // Hidden is declarative too: the native-slot region leaves the
+    // painted tree, so the renderer suppresses the still-bound slot in
+    // the canonical surface ledger. Show re-inserts the same
+    // `plugin.editor` key; no rebind or second slot authority occurs.
+    if !matches!(
+        status.session_state,
+        Some(EditorSessionState::Hidden { .. })
+    ) {
+        children.push(ComponentSpec::NativeSlot(NativeSlotSpec {
+            key: ComponentKey(PLUGIN_DOCK_SLOT_KEY.to_string()),
+            min_size: Some([64.0, 64.0]),
+            visual: ComponentVisualState::default(),
+            a11y: A11ySpec::default(),
+        }));
+    }
     ViewSpec {
         root: ComponentSpec::Panel(PanelSpec {
             key: ComponentKey(PLUGIN_DOCK_PANEL_KEY.to_string()),
             title: Some("Plugin Dock".to_string()),
-            children: vec![
-                ComponentSpec::Label(LabelSpec {
-                    key: ComponentKey(PLUGIN_DOCK_STATUS_KEY.to_string()),
-                    text: plugin_dock_status_text(status),
-                    visual: ComponentVisualState::default(),
-                    a11y: A11ySpec {
-                        label: Some("Plugin editor status".to_string()),
-                        ..A11ySpec::default()
-                    },
-                }),
-                ComponentSpec::NativeSlot(NativeSlotSpec {
-                    key: ComponentKey(PLUGIN_DOCK_SLOT_KEY.to_string()),
-                    min_size: Some([64.0, 64.0]),
-                    visual: ComponentVisualState::default(),
-                    a11y: A11ySpec::default(),
-                }),
-            ],
+            children,
             visual: ComponentVisualState::default(),
             a11y: A11ySpec::default(),
         }),
