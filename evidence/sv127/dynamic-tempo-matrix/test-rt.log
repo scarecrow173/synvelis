@@ -1,211 +1,21 @@
 [test-rt] $ cargo test --workspace --locked rt_
-mbx[progress]: 15s elapsed; 0 hits, 0 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
-   Compiling unicode-ident v1.0.27
-   Compiling windows-sys v0.61.2
-   Compiling once_cell v1.21.4
-   Compiling serde_core v1.0.229
-   Compiling regex-syntax v0.8.11
-   Compiling log v0.4.35
-   Compiling deranged v0.5.9
-   Compiling proc-macro2 v1.0.107
-   Compiling serde_json v1.0.154
-   Compiling ruviform-io-file v0.1.0 (https://github.com/scarecrow173/ruviform.git#511e1a79)
-   Compiling num-conv v0.2.2
-   Compiling powerfmt v0.2.1
-   Compiling time-core v0.1.9
-mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\511e1a7\crates\ruviform-io-file\src\lib.rs
-   Compiling quote v1.0.47
-   Compiling getrandom v0.4.3
-   Compiling time v0.3.55
-   Compiling aho-corasick v1.1.5
-   Compiling tracing-core v0.1.36
-   Compiling syn v3.0.9
-   Compiling jobserver v0.1.35
-   Compiling syn v2.0.119
-   Compiling pin-project-lite v0.2.17
-   Compiling sharded-slab v0.1.7
-   Compiling audio_thread_priority v0.38.0
-   Compiling nu-ansi-term v0.50.3
-   Compiling serde_derive v1.0.229
-   Compiling cc v1.11.1
-   Compiling regex-automata v0.4.18
-   Compiling thiserror-impl v2.0.21
-   Compiling tracing-attributes v0.1.31
-   Compiling tracing-log v0.2.0
-   Compiling crossbeam-utils v0.8.23
-   Compiling thread_local v1.1.10
-   Compiling fearless_simd_macros v0.1.0
-   Compiling symlink v0.1.0
-   Compiling schannel v0.1.30
-   Compiling symphonia-core v0.6.1
-   Compiling ruviform-plugin-export v0.1.0 (https://github.com/scarecrow173/ruviform.git#511e1a79)
-   Compiling ruviform-plugin-test-clap v0.1.0 (https://github.com/scarecrow173/ruviform.git#511e1a79)
-   Compiling ring v0.17.14
-   Compiling ruviform-plugin-test-vst3 v0.1.0 (https://github.com/scarecrow173/ruviform.git#511e1a79)
-   Compiling rustls-native-certs v0.8.5
-   Compiling ruviform-numeric v0.1.0 (https://github.com/scarecrow173/ruviform.git#511e1a79)
-   Compiling simd-adler32 v0.3.10
-mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\511e1a7\crates\ruviform-plugin-export\src\lib.rs
-   Compiling crossbeam-channel v0.5.17
-   Compiling symphonia-metadata v0.6.1
-mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\511e1a7\crates\ruviform-numeric\src\lib.rs
-   Compiling symphonia-codec-pcm v0.6.1
-   Compiling symphonia-codec-adpcm v0.6.1
-   Compiling symphonia-common v0.6.1
-   Compiling symphonia-format-riff v0.6.1
-   Compiling adler2 v2.0.1
-   Compiling symphonia-bundle-flac v0.6.1
-   Compiling symphonia-format-mkv v0.6.1
-   Compiling matchers v0.2.0
-   Compiling symphonia-codec-vorbis v0.6.1
-   Compiling symphonia-format-ogg v0.6.1
-   Compiling symphonia v0.6.1
-   Compiling crc32fast v1.5.4
-   Compiling thiserror v2.0.21
-   Compiling tracing v0.1.44
-   Compiling ruviform-math v0.1.0 (https://github.com/scarecrow173/ruviform.git#511e1a79)
-   Compiling miniz_oxide v0.9.1
-   Compiling ruviform-io-symphonia v0.1.0 (https://github.com/scarecrow173/ruviform.git#511e1a79)
-   Compiling camino v1.2.6
-   Compiling miniz_oxide v0.8.9
-   Compiling serde v1.0.229
-   Compiling fdeflate v0.3.7
-   Compiling semver v1.0.28
-mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\511e1a7\crates\ruviform-math\src\lib.rs
-mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\511e1a7\crates\ruviform-io-symphonia\src\lib.rs
-   Compiling flate2 v1.1.11
-mbx[progress]: 30s elapsed; 56 hits, 0 misses, 3 bypassed, 0 not looked up; ~2m 43s compiler work saved
-   Compiling base64 v0.22.1
-   Compiling rand_core v0.10.1
-   Compiling tracing-serde v0.2.0
-   Compiling cargo-platform v0.1.9
-   Compiling synvelis-project v0.1.0 (G:\orca\workspaces\synvelis\sv127-tim03-dynamic-tempo-matrix\crates\synvelis-project)
-   Compiling ruviform-exec v0.1.0 (https://github.com/scarecrow173/ruviform.git#511e1a79)
-   Compiling png v0.18.1
-   Compiling tracing-subscriber v0.3.23
-   Compiling fastrand v2.5.0
-   Compiling fnv v1.0.7
-   Compiling cargo_metadata v0.19.2
-   Compiling tracing-appender v0.2.5
-   Compiling bit-vec v0.10.2
-mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\511e1a7\crates\ruviform-exec\src\lib.rs
-mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\511e1a7\crates\ruviform-io-file\src\lib.rs
-   Compiling cpufeatures v0.3.1
-   Compiling quick-error v1.2.3
-   Compiling wait-timeout v0.2.1
-   Compiling tempfile v3.27.0
-   Compiling rand v0.10.3
-   Compiling ruviform-observability v0.1.0 (https://github.com/scarecrow173/ruviform.git#511e1a79)
-   Compiling bit-set v0.11.1
-   Compiling chacha20 v0.10.2
-   Compiling rand_xorshift v0.5.0
-   Compiling unarray v0.1.4
-   Compiling rusty-fork v0.3.1
-   Compiling core_detect v1.0.0
-mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\511e1a7\crates\ruviform-observability\src\lib.rs
-   Compiling luau0-src v0.22.0+luau740
-   Compiling scopeguard v1.2.0
-   Compiling libc v0.2.189
-   Compiling parking_lot_core v0.9.12
-   Compiling ruviform-script-luau v0.1.0 (https://github.com/scarecrow173/ruviform.git#511e1a79)
-   Compiling mlua-sys v0.13.0
-   Compiling lock_api v0.4.14
-   Compiling proptest v1.12.0
-   Compiling bstr v1.13.1
-mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\511e1a7\crates\ruviform-script-luau\build.rs
-   Compiling parking_lot v0.12.5
-   Compiling either v1.19.0
-   Compiling rustc-hash v2.1.3
-   Compiling ruviform-script v0.1.0 (https://github.com/scarecrow173/ruviform.git#511e1a79)
-mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\511e1a7\crates\ruviform-script\src\lib.rs
-   Compiling base64 v0.23.1
-   Compiling yasna v0.6.0
-mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\511e1a7\crates\ruviform-plugin-export\src\lib.rs
-   Compiling ruviform-plugin-vst3 v0.1.0 (https://github.com/scarecrow173/ruviform.git#511e1a79)
-   Compiling ruviform-plugin-clap v0.1.0 (https://github.com/scarecrow173/ruviform.git#511e1a79)
-   Compiling pem v4.0.0
-   Compiling regex v1.13.1
-   Compiling keyring-core v1.0.1
-   Compiling byteorder v1.5.0
-   Compiling windows-native-keyring-store v1.1.0
-   Compiling keyring v4.2.0
-   Compiling ruviform-ui-theme v0.1.0 (https://github.com/scarecrow173/ruviform.git#511e1a79)
-mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\511e1a7\crates\ruviform-ui-theme\src\lib.rs
-mbx[warning]: build-script result was not stored: build-script stdout is not UTF-8: invalid utf-8 sequence of 1 bytes from index 5492
-   Compiling ruviform-dsp v0.1.0 (https://github.com/scarecrow173/ruviform.git#511e1a79)
-mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\511e1a7\crates\ruviform-dsp\src\lib.rs
-mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\511e1a7\crates\ruviform-io-symphonia\src\lib.rs
-mbx[warning]: rustc cache bypassed: failed to read Cargo's build-script declarations: stream did not contain valid UTF-8
-mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\511e1a7\crates\ruviform-numeric\src\lib.rs
-   Compiling rustls v0.23.46
-mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\511e1a7\crates\ruviform-math\src\lib.rs
-mbx[progress]: 45s elapsed; 106 hits, 0 misses, 6 bypassed, 2 not looked up; ~3m 51s compiler work saved
-   Compiling ruviform-ui v0.1.0 (https://github.com/scarecrow173/ruviform.git#511e1a79)
-   Compiling ruviform-viz v0.1.0 (https://github.com/scarecrow173/ruviform.git#511e1a79)
-mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\511e1a7\crates\ruviform-viz\src\lib.rs
-mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\511e1a7\crates\ruviform-ui\src\lib.rs
-mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\511e1a7\crates\ruviform-exec\src\lib.rs
-mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\511e1a7\crates\ruviform-script-luau\build.rs
-   Compiling ruviform-plugin-host v0.1.0 (https://github.com/scarecrow173/ruviform.git#511e1a79)
-   Compiling synvelis-theme v0.1.0 (G:\orca\workspaces\synvelis\sv127-tim03-dynamic-tempo-matrix\crates\synvelis-theme)
-mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\511e1a7\crates\ruviform-plugin-host\src\lib.rs
-mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\511e1a7\crates\ruviform-script\src\lib.rs
-mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\511e1a7\crates\ruviform-dsp\src\lib.rs
-   Compiling ruviform-audio-analysis v0.1.0 (https://github.com/scarecrow173/ruviform.git#511e1a79)
-mbx[progress]: 1m elapsed; 107 hits, 0 misses, 6 bypassed, 2 not looked up; ~3m 53s compiler work saved
-mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\511e1a7\crates\ruviform-ui-theme\src\lib.rs
-mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\511e1a7\crates\ruviform-audio-analysis\src\lib.rs
-   Compiling synvelis-plugin-test-l1-runner v0.1.0 (G:\orca\workspaces\synvelis\sv127-tim03-dynamic-tempo-matrix\crates\synvelis-plugin-test-l1-runner)
-mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\511e1a7\crates\ruviform-observability\src\lib.rs
-   Compiling rustls-webpki v0.103.16
-   Compiling rcgen v0.14.10
-mbx[progress]: 1m 15s elapsed; 107 hits, 0 misses, 6 bypassed, 2 not looked up; ~3m 53s compiler work saved
-mbx[progress]: 1m 30s elapsed; 107 hits, 0 misses, 6 bypassed, 2 not looked up; ~3m 53s compiler work saved
-mbx[progress]: 1m 45s elapsed; 107 hits, 0 misses, 6 bypassed, 2 not looked up; ~3m 53s compiler work saved
-   Compiling synvelis-recording v0.1.0 (G:\orca\workspaces\synvelis\sv127-tim03-dynamic-tempo-matrix\crates\synvelis-recording)
-mbx[progress]: 2m elapsed; 107 hits, 0 misses, 6 bypassed, 2 not looked up; ~3m 53s compiler work saved
-   Compiling synvelis-gateway v0.1.0 (G:\orca\workspaces\synvelis\sv127-tim03-dynamic-tempo-matrix\crates\synvelis-gateway)
-mbx[progress]: 3m elapsed; 107 hits, 1 misses, 6 bypassed, 2 not looked up; ~3m 53s compiler work saved
-mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\511e1a7\crates\ruviform-audio-analysis\src\lib.rs
-   Compiling ruviform-audio v0.1.0 (https://github.com/scarecrow173/ruviform.git#511e1a79)
-mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\511e1a7\crates\ruviform-audio\src\lib.rs
-mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\511e1a7\crates\ruviform-viz\src\lib.rs
-   Compiling ruviform-ui-test v0.1.0 (https://github.com/scarecrow173/ruviform.git#511e1a79)
-mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\511e1a7\crates\ruviform-ui-test\src\lib.rs
-mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\511e1a7\crates\ruviform-plugin-host\src\lib.rs
-mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\511e1a7\crates\ruviform-ui\src\lib.rs
-   Compiling recording-poc v0.1.0 (G:\orca\workspaces\synvelis\sv127-tim03-dynamic-tempo-matrix\crates\recording-poc)
-   Compiling mlua v0.12.2
-   Compiling synvelis-script v0.1.0 (G:\orca\workspaces\synvelis\sv127-tim03-dynamic-tempo-matrix\crates\synvelis-script)
-   Compiling ruviform-audio-plugin-bridge v0.1.0 (https://github.com/scarecrow173/ruviform.git#511e1a79)
-mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\511e1a7\crates\ruviform-audio\src\lib.rs
-mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\511e1a7\crates\ruviform-audio-plugin-bridge\src\lib.rs
-mbx[progress]: 4m elapsed; 107 hits, 12 misses, 6 bypassed, 2 not looked up; ~3m 53s compiler work saved
-   Compiling synvelis-library v0.1.0 (G:\orca\workspaces\synvelis\sv127-tim03-dynamic-tempo-matrix\crates\synvelis-library)
-mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\511e1a7\crates\ruviform-ui-test\src\lib.rs
-mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\511e1a7\crates\ruviform-audio-plugin-bridge\src\lib.rs
-   Compiling synvelis-automation v0.1.0 (G:\orca\workspaces\synvelis\sv127-tim03-dynamic-tempo-matrix\crates\synvelis-automation)
-mbx[progress]: 5m elapsed; 107 hits, 24 misses, 7 bypassed, 2 not looked up; ~3m 53s compiler work saved
-   Compiling ruviform-audio-test v0.1.0 (https://github.com/scarecrow173/ruviform.git#511e1a79)
-mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\511e1a7\crates\ruviform-audio-test\src\lib.rs
-   Compiling synvelis-player v0.1.0 (G:\orca\workspaces\synvelis\sv127-tim03-dynamic-tempo-matrix\crates\synvelis-player)
-   Compiling synvelis-script-luau v0.1.0 (G:\orca\workspaces\synvelis\sv127-tim03-dynamic-tempo-matrix\crates\synvelis-script-luau)
-mbx[progress]: 6m elapsed; 107 hits, 37 misses, 7 bypassed, 2 not looked up; ~3m 53s compiler work saved
-mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\511e1a7\crates\ruviform-audio-test\src\lib.rs
-   Compiling ruviform-plugin-dock-test v0.1.0 (https://github.com/scarecrow173/ruviform.git#511e1a79)
-mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\511e1a7\crates\ruviform-plugin-dock-test\src\lib.rs
-   Compiling synvelis-render v0.1.0 (G:\orca\workspaces\synvelis\sv127-tim03-dynamic-tempo-matrix\crates\synvelis-render)
-mbx[progress]: 7m elapsed; 107 hits, 48 misses, 7 bypassed, 2 not looked up; ~3m 53s compiler work saved
-mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\511e1a7\crates\ruviform-plugin-dock-test\src\lib.rs
-   Compiling synvelis-workspace v0.1.0 (G:\orca\workspaces\synvelis\sv127-tim03-dynamic-tempo-matrix\crates\synvelis-workspace)
-mbx[progress]: 8m elapsed; 107 hits, 62 misses, 7 bypassed, 2 not looked up; ~3m 53s compiler work saved
    Compiling synvelis-app v0.1.0 (G:\orca\workspaces\synvelis\sv127-tim03-dynamic-tempo-matrix\crates\synvelis-app)
-   Compiling synvelis-cli v0.1.0 (G:\orca\workspaces\synvelis\sv127-tim03-dynamic-tempo-matrix\crates\synvelis-cli)
-mbx[progress]: 9m elapsed; 107 hits, 82 misses, 7 bypassed, 3 not looked up; ~3m 53s compiler work saved
-mbx[progress]: 10m elapsed; 107 hits, 115 misses, 7 bypassed, 3 not looked up; ~3m 53s compiler work saved
-   Compiling mcp-poc v0.1.0 (G:\orca\workspaces\synvelis\sv127-tim03-dynamic-tempo-matrix\crates\mcp-poc)
-mbx[progress]: 15m elapsed; 107 hits, 279 misses, 7 bypassed, 3 not looked up; ~3m 53s compiler work saved
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 16m 18s
+   Compiling assert_no_alloc v1.1.2
+   Compiling synvelis-render v0.1.0 (G:\orca\workspaces\synvelis\sv127-tim03-dynamic-tempo-matrix\crates\synvelis-render)
+   Compiling synvelis-player v0.1.0 (G:\orca\workspaces\synvelis\sv127-tim03-dynamic-tempo-matrix\crates\synvelis-player)
+   Compiling synvelis-library v0.1.0 (G:\orca\workspaces\synvelis\sv127-tim03-dynamic-tempo-matrix\crates\synvelis-library)
+mbx[progress]: 15s elapsed; 1 hits, 0 misses, 0 bypassed, 1 not looked up; ~214.3ms compiler work saved
+mbx[progress]: 30s elapsed; 2 hits, 0 misses, 0 bypassed, 14 not looked up; ~4.16s compiler work saved
+mbx[progress]: 45s elapsed; 2 hits, 0 misses, 0 bypassed, 15 not looked up; ~4.16s compiler work saved
+mbx[progress]: 1m elapsed; 2 hits, 0 misses, 0 bypassed, 16 not looked up; ~4.16s compiler work saved
+mbx[progress]: 1m 15s elapsed; 2 hits, 2 misses, 0 bypassed, 16 not looked up; ~4.16s compiler work saved
+mbx[progress]: 1m 30s elapsed; 2 hits, 3 misses, 0 bypassed, 16 not looked up; ~4.16s compiler work saved
+mbx[progress]: 1m 45s elapsed; 2 hits, 3 misses, 0 bypassed, 16 not looked up; ~4.16s compiler work saved
+mbx[progress]: 2m elapsed; 2 hits, 3 misses, 0 bypassed, 16 not looked up; ~4.16s compiler work saved
+mbx[progress]: 3m elapsed; 2 hits, 18 misses, 0 bypassed, 16 not looked up; ~4.16s compiler work saved
+mbx[progress]: 4m elapsed; 2 hits, 39 misses, 0 bypassed, 16 not looked up; ~4.16s compiler work saved
+mbx[progress]: 5m elapsed; 2 hits, 62 misses, 0 bypassed, 16 not looked up; ~4.16s compiler work saved
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 5m 09s
      Running unittests src\main.rs (target\debug\deps\mcp_poc-6718d97eb1509495.exe)
 
 running 0 tests
@@ -217,7 +27,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 running 1 test
 test gw10f_delegated_apply_commits_and_survives_restart_real ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 1.08s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 1.34s
 
      Running tests\stdio_e2e.rs (target\debug\deps\stdio_e2e-8e31430f494133e2.exe)
 
@@ -297,35 +107,35 @@ running 2 tests
 test dock_abort_preserves_source_ownership ... ok
 test dock_transfer_preserves_project_and_transport_state ... ok
 
-test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.09s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.04s
 
      Running tests\library_browser.rs (target\debug\deps\library_browser-a6a1a1911e0c9525.exe)
 
 running 8 tests
 test import_without_backend_or_fetch_is_typed ... ok
-test import_commits_live_and_replays_idempotently ... ok
-test import_publish_failure_is_recoverable_and_resumes ... ok
 test import_cancel_is_cross_view ... ok
 test import_submit_dedups_in_flight ... ok
+test import_publish_failure_is_recoverable_and_resumes ... ok
+test import_commits_live_and_replays_idempotently ... ok
 test import_cancel_mid_flight_then_retry_recovers ... ok
 test provider_switch_scopes_import_surface ... ok
 test import_stale_revision_rebase_retry_recovers ... ok
 
-test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 16 filtered out; finished in 0.24s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 16 filtered out; finished in 0.28s
 
      Running tests\library_native_mount.rs (target\debug\deps\library_native_mount-95a1b39d4197bfe5.exe)
 
 running 1 test
 test import_submits_through_real_import_ports ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.17s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.10s
 
      Running tests\logging.rs (target\debug\deps\logging-d58ec09a6b68f646.exe)
 
 running 1 test
 test build_logging_reports_degraded_best_effort_sink ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.01s
 
      Running tests\monitor_arm.rs (target\debug\deps\monitor_arm-d06268ad61878bfb.exe)
 
@@ -333,7 +143,7 @@ running 2 tests
 test e5_view_window_and_project_transport_do_not_change_monitor_state ... ok
 test e1_route_matrix_off_auto_on_x_transport_x_punch_x_mute_solo ... ok
 
-test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 18 filtered out; finished in 0.09s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 18 filtered out; finished in 0.03s
 
      Running tests\pc_c4_04_app_composition.rs (target\debug\deps\pc_c4_04_app_composition-4910b69601332436.exe)
 
@@ -420,7 +230,7 @@ test recorder_wire_start_rejects_oversized_target_channels ... ok
 test recorder_wire_start_without_device_is_typed_error ... ok
 test recorder_wire_start_rejects_loop_before_transport ... ok
 
-test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.45s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.72s
 
      Running tests\recording_projection.rs (target\debug\deps\recording_projection-c3f11e1e65155aec.exe)
 
@@ -440,14 +250,14 @@ running 2 tests
 test fake_unrunnable_items_report_unsupported_not_run_not_pass ... ok
 test transport_play_invokes_and_inspector_table_is_read_only ... ok
 
-test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.02s
 
      Running tests\service_ops.rs (target\debug\deps\service_ops-736ce1b4736fdf3a.exe)
 
 running 1 test
 test transport_set_toggles_session_state ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 12 filtered out; finished in 0.07s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 12 filtered out; finished in 0.03s
 
      Running tests\sf03_revision.rs (target\debug\deps\sf03_revision-f0293d0a984f214a.exe)
 
@@ -484,7 +294,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; fini
 running 1 test
 test published_without_rt_observation_is_not_displayed_as_active ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.14s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.13s
 
      Running tests\shell.rs (target\debug\deps\shell-6226618f704d006d.exe)
 
@@ -499,6 +309,7 @@ running 0 tests
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s
 
      Running tests\sv266_wiring.rs (target\debug\deps\sv266_wiring-5e5b3a4a2dc46b5a.exe)
+mbx[progress]: 6m elapsed; 2 hits, 68 misses, 0 bypassed, 16 not looked up; ~4.16s compiler work saved
 
 running 0 tests
 
@@ -508,12 +319,12 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 12 filtered out; fin
 
 running 5 tests
 test generic_job_cancel_reaches_import_job ... ok
-test restart_restores_queued_preview_as_failed ... ok
-test restart_restores_inflight_import_as_recoverable ... ok
 test restart_restores_cancel_requested_as_cancelled ... ok
+test restart_restores_queued_preview_as_failed ... ok
 test restart_replays_pending_commit_to_committed_live ... ok
+test restart_restores_inflight_import_as_recoverable ... ok
 
-test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.30s
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 1.47s
 
      Running tests\sv646_pending_commit_replay.rs (target\debug\deps\sv646_pending_commit_replay-8a6104d480c953e1.exe)
 
@@ -538,7 +349,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; fini
 running 1 test
 test svt05_transport_receipt_projection_phase_progression ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.11s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.02s
 
      Running tests\svt_product_e2e_gpui.rs (target\debug\deps\svt_product_e2e_gpui-3577791aaeb69015.exe)
 
@@ -557,7 +368,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 running 1 test
 test set_ppqn_rejects_while_transport_playing ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.07s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.02s
 
      Running tests\tim01_ppqn_preview.rs (target\debug\deps\tim01_ppqn_preview-ae4461d7e9ed18b0.exe)
 
@@ -570,7 +381,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; fini
 running 1 test
 test preview_and_spec_report_snap_grid_policy ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.06s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.03s
 
      Running tests\tim01_ppqn_widget.rs (target\debug\deps\tim01_ppqn_widget-4dce701ef3ab4170.exe)
 
@@ -587,18 +398,18 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; fini
      Running tests\tim02_smf_app.rs (target\debug\deps\tim02_smf_app-4d9005eb7a362add.exe)
 
 running 10 tests
-test import_smf_typed_errors ... ok
 test import_smf_rejects_stale_expected_revision ... ok
-test import_smf_mints_source_and_reports_summary ... ok
-test export_smf_typed_errors ... ok
+test import_smf_typed_errors ... ok
 test import_smf_rejects_while_transport_playing ... ok
+test export_smf_typed_errors ... ok
+test import_smf_mints_source_and_reports_summary ... ok
 test export_smf_is_read_only ... ok
 test import_smf_undo_redo_round_trip ... ok
 test export_smf_writes_file_and_reports_conversion ... ok
 test import_export_reimport_round_trip ... ok
 test import_smf_survives_save_reload ... ok
 
-test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.30s
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.59s
 
      Running tests\tim03_l1_frame_boundary_matrix.rs (target\debug\deps\tim03_l1_frame_boundary_matrix-f7d8637a3b498711.exe)
 
@@ -648,15 +459,15 @@ running 2 tests
 test secondary_spec_is_a_transport_deck ... ok
 test both_views_display_the_same_transport_truth ... ok
 
-test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.10s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.23s
 
      Running tests\ui_ops.rs (target\debug\deps\ui_ops-00e74aac9e76d49a.exe)
 
 running 2 tests
-test project_undo_redo_ops_dispatch_and_report_empty_history ... ok
 test transport_action_receipt_and_projection_flow ... ok
+test project_undo_redo_ops_dispatch_and_report_empty_history ... ok
 
-test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.06s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.19s
 
      Running tests\uic5_app.rs (target\debug\deps\uic5_app-889e177f8f729e38.exe)
 
@@ -669,7 +480,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; fini
 running 1 test
 test staged_and_saved_endpoints_report_honestly ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.01s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.02s
 
      Running tests\vcs04_mount_gpui.rs (target\debug\deps\vcs04_mount_gpui-d7a0c2c243ab7bfe.exe)
 
@@ -688,7 +499,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; fini
 running 1 test
 test cross_project_committed_endpoints_report_unknown_not_equal ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.01s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.02s
 
      Running tests\vcs_backend_wiring.rs (target\debug\deps\vcs_backend_wiring-4c11026c6a144476.exe)
 
@@ -702,7 +513,7 @@ running 2 tests
 test main_spec_carries_transport_buttons_status_and_inspector_table ... ok
 test transport_buttons_play_and_stop_through_the_command_path ... ok
 
-test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 25 filtered out; finished in 0.11s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 25 filtered out; finished in 0.07s
 
      Running unittests src\lib.rs (target\debug\deps\synvelis_automation-61380895e5f4156b.exe)
 
@@ -744,10 +555,10 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 12 filtered out; fin
      Running tests\importer.rs (target\debug\deps\importer-382869053cb5087b.exe)
 
 running 2 tests
-test import_cycle_rejected ... ok
 test import_depth_exceeded_rejected ... ok
+test import_cycle_rejected ... ok
 
-test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 24 filtered out; finished in 0.01s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 24 filtered out; finished in 0.05s
 
      Running tests\live_adapters.rs (target\debug\deps\live_adapters-7a6f35132a625d1b.exe)
 
@@ -756,6 +567,7 @@ running 0 tests
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 15 filtered out; finished in 0.00s
 
      Running tests\macros.rs (target\debug\deps\macros-04cbe14da4658cb8.exe)
+mbx[progress]: 7m elapsed; 2 hits, 68 misses, 0 bypassed, 16 not looked up; ~4.16s compiler work saved
 
 running 0 tests
 
@@ -833,7 +645,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; fini
 running 1 test
 test cb06_strip_fields_insert_ops_wire_lowering ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.08s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.18s
 
      Running tests\cb10_variant_actions.rs (target\debug\deps\cb10_variant_actions-b89777608afe41e5.exe)
 
@@ -852,14 +664,14 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; fini
 running 1 test
 test wire_payloads_cannot_assert_authority_or_identity ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 29 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 29 filtered out; finished in 0.01s
 
      Running tests\commit_gate.rs (target\debug\deps\commit_gate-6f969d224800ccf4.exe)
 
 running 1 test
 test restart_recovers_committed_state_and_verdict ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 21 filtered out; finished in 0.06s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 21 filtered out; finished in 0.12s
 
      Running tests\context.rs (target\debug\deps\context-78b068bd2a2c5ad6.exe)
 
@@ -884,7 +696,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; fini
 running 1 test
 test transport_fixture_roundtrip ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.01s
 
      Running tests\formal_journal\main.rs (target\debug\deps\formal_journal-336cf465d20cdbd6.exe)
 
@@ -951,14 +763,14 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; fini
 running 1 test
 test sys07_rt_boundary_is_recorded_not_claimed ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.03s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.18s
 
      Running tests\job.rs (target\debug\deps\job-36304e3db6563ac6.exe)
 
 running 1 test
 test progress_polls_report_provider_truth ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 22 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 22 filtered out; finished in 0.03s
 
      Running tests\mcp_adapter.rs (target\debug\deps\mcp_adapter-719b85e9f95e1954.exe)
 
@@ -966,14 +778,15 @@ running 2 tests
 test settle_op_reports_committed_after_restart_scoped_reconcile ... ok
 test file_store_survives_restart_and_never_leaks_secrets ... ok
 
-test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 25 filtered out; finished in 0.02s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 25 filtered out; finished in 0.04s
 
      Running tests\prepare.rs (target\debug\deps\prepare-67a9712c207abdc6.exe)
+mbx[progress]: 8m elapsed; 2 hits, 68 misses, 0 bypassed, 16 not looked up; ~4.16s compiler work saved
 
 running 1 test
 test prepare_param_set_base_and_insert_processor_lower ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 31 filtered out; finished in 0.01s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 31 filtered out; finished in 0.05s
 
      Running tests\prepare_regressions.rs (target\debug\deps\prepare_regressions-6dfeb74535e7d10c.exe)
 
@@ -1010,106 +823,107 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; fini
 running 1 test
 test render_without_dispatch_port_fails_closed ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.02s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.08s
 
-     Running unittests src\lib.rs (target\debug\deps\synvelis_library-df0577b45d2f641b.exe)
+     Running unittests src\lib.rs (target\debug\deps\synvelis_library-cfbd132dd34ece6e.exe)
 
 running 0 tests
 
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 28 filtered out; finished in 0.00s
 
-     Running tests\cache.rs (target\debug\deps\cache-112ec6e5c965b84a.exe)
+     Running tests\cache.rs (target\debug\deps\cache-e2250d1be2fd648b.exe)
 
 running 1 test
 test rt_queue_is_bounded_and_accounts_drops ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 22 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 22 filtered out; finished in 0.02s
 
-     Running tests\containment_swap.rs (target\debug\deps\containment_swap-1cb3b95cb6402f13.exe)
+     Running tests\containment_swap.rs (target\debug\deps\containment_swap-8ac5783b9d55a737.exe)
 
 running 0 tests
 
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.00s
 
-     Running tests\contract.rs (target\debug\deps\contract-e8d0d6d0b0938779.exe)
+     Running tests\contract.rs (target\debug\deps\contract-9eaa80f7d3701cb7.exe)
 
 running 0 tests
 
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
 
-     Running tests\git.rs (target\debug\deps\git-44a0657378d2a798.exe)
+     Running tests\git.rs (target\debug\deps\git-b0029b3757731b97.exe)
 
 running 1 test
 test import_verified_consumes_git_blob_and_lfs_pins ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 27 filtered out; finished in 3.25s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 27 filtered out; finished in 13.82s
 
-     Running tests\import.rs (target\debug\deps\import-bbbc162ef770a837.exe)
+     Running tests\import.rs (target\debug\deps\import-6fef311c20471b13.exe)
 
 running 6 tests
-test cancel_during_verify_is_typed_and_same_import_resumes ... ok
+test same_import_id_different_content_is_conflict ... ok
 test cancel_during_publish_is_typed_and_same_import_resumes ... ok
 test cancel_mid_stream_is_typed_and_same_import_resumes ... ok
-test same_import_id_different_content_is_conflict ... ok
+test cancel_during_verify_is_typed_and_same_import_resumes ... ok
 test replay_same_import_is_idempotent ... ok
 test import_streams_verifies_publishes_and_commits ... ok
 
-test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 19 filtered out; finished in 0.19s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 19 filtered out; finished in 0.36s
 
-     Running tests\import_recovery.rs (target\debug\deps\import_recovery-c54b894382cbbe86.exe)
+     Running tests\import_recovery.rs (target\debug\deps\import_recovery-39dc589181c38920.exe)
 
 running 1 test
 test undo_after_commit_reimport_converges ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.04s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.09s
 
-     Running tests\lfs.rs (target\debug\deps\lfs-646f9db8950ecf82.exe)
+     Running tests\lfs.rs (target\debug\deps\lfs-2bff0949100cb8e1.exe)
 
 running 0 tests
 
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 24 filtered out; finished in 0.00s
 
-     Running tests\local.rs (target\debug\deps\local-992a3310dd434f99.exe)
+     Running tests\local.rs (target\debug\deps\local-c8c6cd94c47b90ee.exe)
 
 running 1 test
 test pin_failure_blocks_formal_import_path ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 33 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 33 filtered out; finished in 0.01s
 
-     Running tests\project.rs (target\debug\deps\project-8d06a31755fce7be.exe)
+     Running tests\project.rs (target\debug\deps\project-a23bae8aa0eed8be.exe)
 
 running 1 test
 test descending_size_sort_keeps_unknown_last ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 20 filtered out; finished in 0.01s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 20 filtered out; finished in 0.02s
 
-     Running tests\rt_cache.rs (target\debug\deps\rt_cache-c86c6c761fe53c77.exe)
+     Running tests\rt_cache.rs (target\debug\deps\rt_cache-b990a6ff3c3e8b4b.exe)
 
-running 1 test
+running 2 tests
 test rt_event_enqueue_is_alloc_and_dealloc_free ... ok
+test rt_alloc_measurement_excludes_other_threads ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
 
-     Running tests\types.rs (target\debug\deps\types-2c609906ae9b2e77.exe)
+     Running tests\types.rs (target\debug\deps\types-76aafad59357e956.exe)
 
 running 0 tests
 
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 15 filtered out; finished in 0.00s
 
-     Running tests\vcs03_git_provider.rs (target\debug\deps\vcs03_git_provider-d5625bfc689d7dd8.exe)
+     Running tests\vcs03_git_provider.rs (target\debug\deps\vcs03_git_provider-17fe79df4542c69e.exe)
 
 running 1 test
 test staged_snapshot_and_working_status_report_index_state ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 19 filtered out; finished in 1.33s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 19 filtered out; finished in 4.09s
 
-     Running tests\vcs06_git_matrix.rs (target\debug\deps\vcs06_git_matrix-1f91bd12472d2698.exe)
+     Running tests\vcs06_git_matrix.rs (target\debug\deps\vcs06_git_matrix-4502657436d381a2.exe)
 
 running 0 tests
 
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.00s
 
-     Running tests\webdav.rs (target\debug\deps\webdav-ee28d68f46635c23.exe)
+     Running tests\webdav.rs (target\debug\deps\webdav-276a51b84942306d.exe)
 
 running 2 tests
 test import_verified_consumes_webdav_pin ... ok
@@ -1136,12 +950,13 @@ running 0 tests
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
 
      Running tests\l1_e2e.rs (target\debug\deps\l1_e2e-68f28a2d1445099f.exe)
+mbx[progress]: 9m elapsed; 2 hits, 68 misses, 0 bypassed, 16 not looked up; ~4.16s compiler work saved
 
 running 2 tests
 test l1_01_import_verifies_and_materializes ... ok
 test l1_04_import_idempotency_and_orphan ... ok
 
-test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.14s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.12s
 
      Running tests\md_b.rs (target\debug\deps\md_b-107a20dd46f999fb.exe)
 
@@ -1154,7 +969,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; fini
 running 1 test
 test empty_report_resolves_to_unknown ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 14 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 14 filtered out; finished in 0.02s
 
      Running tests\monitor_engine.rs (target\debug\deps\monitor_engine-6a6e3c7f2abccac8.exe)
 
@@ -1165,24 +980,24 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; fin
      Running tests\monitor_rt_node.rs (target\debug\deps\monitor_rt_node-9914181a72bfe826.exe)
 
 running 9 tests
-test monitor_rt_node_constructor_rejects_invalid_config ... ok
 test monitor_rt_node_compiled_monitor_input_is_a_direct_edge ... ok
-test monitor_rt_node_frames_above_configured_max_write_zero_output ... ok
-test monitor_rt_node_distinguishes_supplied_silence_from_missing_input ... ok
 test monitor_rt_node_unused_missing_monitor_input_is_not_input_missing ... ok
 test monitor_rt_node_mid_block_boundaries_match_independent_oracle ... ok
-test monitor_rt_node_control_overflow_mutes_next_observed_block ... ok
+test monitor_rt_node_constructor_rejects_invalid_config ... ok
 test monitor_rt_node_playback_passthrough_preserves_bits_and_nonmonitor_path ... ok
 test monitor_rt_node_schedule_contract_violations_fail_closed ... ok
+test monitor_rt_node_frames_above_configured_max_write_zero_output ... ok
+test monitor_rt_node_control_overflow_mutes_next_observed_block ... ok
+test monitor_rt_node_distinguishes_supplied_silence_from_missing_input ... ok
 
-test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
 
      Running tests\monitor_rt_rt.rs (target\debug\deps\monitor_rt_rt-515e5717f4d0ad0b.exe)
 
 running 1 test
 test rt_monitor_node_process_hot_path_alloc_free ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
 
      Running tests\pc_b.rs (target\debug\deps\pc_b-3c12c2bf411ee0d4.exe)
 
@@ -1213,21 +1028,21 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; fini
 running 1 test
 test pc_c4_07_01_observe_block_derives_transport_span ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.16s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.15s
 
      Running tests\pc_c4_binding.rs (target\debug\deps\pc_c4_binding-9727c631814b2fa1.exe)
 
 running 1 test
 test pc_c4_01_eval_dispatch_receipt_rt_offline_parity ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.01s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.02s
 
      Running tests\pc_c4_binding_rt.rs (target\debug\deps\pc_c4_binding_rt-383fede611592c49.exe)
 
 running 1 test
 test rt_pc_c4_session_bound_dispatch_alloc_free ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
 
      Running tests\pc_c6_oracle_pl.rs (target\debug\deps\pc_c6_oracle_pl-0c813e3c741e4e30.exe)
 
@@ -1240,7 +1055,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; fini
 running 1 test
 test rt_pl05_param_delivery_alloc_free ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
 
      Running tests\pc_c6_oracle_tr_dispatch.rs (target\debug\deps\pc_c6_oracle_tr_dispatch-20ab2c4d7659621b.exe)
 
@@ -1253,7 +1068,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; fini
 running 1 test
 test report_carries_provenance_fields ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.03s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.06s
 
      Running tests\rcd_04_midi_phrase_boundary.rs (target\debug\deps\rcd_04_midi_phrase_boundary-5354b34f6f69a9e8.exe)
 
@@ -1264,8 +1079,8 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; fini
      Running tests\rcp_04.rs (target\debug\deps\rcp_04-e4977a58d03ebfe7.exe)
 
 running 2 tests
-test ex02_multiout_requires_every_output_port_covered ... ok
 test ex01_offline_render_and_export_require_exact ... ok
+test ex02_multiout_requires_every_output_port_covered ... ok
 
 test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 28 filtered out; finished in 0.00s
 
@@ -1298,7 +1113,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; fin
 running 1 test
 test sf03_l6_02_gate_holds_until_rt_observes_activation ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.07s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.12s
 
      Running tests\sf03_l9.rs (target\debug\deps\sf03_l9-840286c34030d1f2.exe)
 
@@ -1323,7 +1138,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; fini
 running 1 test
 test sf04_probe_request_queues_then_rt_confirms_bound_active ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.01s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.02s
 
      Running tests\sf04_s2_probe_trace_bridge.rs (target\debug\deps\sf04_s2_probe_trace_bridge-ea882d79e60ba73d.exe)
 
@@ -1378,14 +1193,14 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; fini
 running 1 test
 test tim02_rt_offline_parity ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.02s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.06s
 
      Running tests\tim02_midi_rt.rs (target\debug\deps\tim02_midi_rt-b9661e24efe2239d.exe)
 
 running 1 test
 test rt_midi_delivery_hot_path_alloc_free ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
 
      Running tests\tim03_attach_wiring.rs (target\debug\deps\tim03_attach_wiring-f39b2937efa0440c.exe)
 
@@ -1394,6 +1209,7 @@ running 0 tests
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.00s
 
      Running tests\tim03_driver_loop_boundary.rs (target\debug\deps\tim03_driver_loop_boundary-e13e11c468695604.exe)
+mbx[progress]: 10m elapsed; 2 hits, 68 misses, 0 bypassed, 16 not looked up; ~4.16s compiler work saved
 
 running 0 tests
 
@@ -1404,7 +1220,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; fini
 running 1 test
 test dynamic_tempo_edit_transport_state_matrix ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.04s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.09s
 
      Running tests\tim03_loop_boundary.rs (target\debug\deps\tim03_loop_boundary-8b989926e63c9b27.exe)
 
@@ -1423,14 +1239,14 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; fini
 running 1 test
 test tim03_node_stale_transport_generation_zero_delivery ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 20 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 20 filtered out; finished in 0.03s
 
      Running tests\tim03_process_boundary_rt.rs (target\debug\deps\tim03_process_boundary_rt-8cae48111ebda8d7.exe)
 
 running 1 test
 test rt_process_boundary_hot_path_alloc_free ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
 
      Running tests\tim03_request_plan.rs (target\debug\deps\tim03_request_plan-f2d06beb354eca3d.exe)
 
@@ -1445,15 +1261,15 @@ test tim03_rcr_03_restart_wrapsim_preserves_loop_without_stale_anchor ... ok
 test tim03_rcr_01_pending_restart_rejects_stale_without_misdelivery ... ok
 test tim03_rcr_04_partial_restart_fail_closed_until_uniform_recovery ... ok
 
-test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.17s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.13s
 
      Running tests\tim03_session_wiring.rs (target\debug\deps\tim03_session_wiring-47c42aa41d355537.exe)
 
 running 2 tests
-test tim03_sw_11_driver_clock_restart_rejects_stale_pending_plan ... ok
 test tim03_sw_12_driver_clock_restart_requires_explicit_replan_resume ... ok
+test tim03_sw_11_driver_clock_restart_rejects_stale_pending_plan ... ok
 
-test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.10s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.04s
 
      Running tests\tim04_l1_abi_state.rs (target\debug\deps\tim04_l1_abi_state-ee1e221784037279.exe)
 
@@ -1492,7 +1308,7 @@ running 2 tests
 test sha256_import_resolves_and_plays ... ok
 test undo_then_reimport_converges_reserved_ids ... ok
 
-test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.09s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.22s
 
      Running unittests src\lib.rs (target\debug\deps\synvelis_plugin_test_l1_runner-32543d0cb95468df.exe)
 
@@ -1523,7 +1339,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; fin
 running 1 test
 test applied_import_receipt_must_name_live_entities ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.02s
 
      Running tests\alib02_v5_real.rs (target\debug\deps\alib02_v5_real-33e2f0273d432cd5.exe)
 
@@ -1536,7 +1352,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; fini
 running 1 test
 test aut_02_rt_eval_matches_offline_after_replace ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 14 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 14 filtered out; finished in 0.01s
 
      Running tests\cb01_variant.rs (target\debug\deps\cb01_variant-9b901e1fb1bedd8c.exe)
 
@@ -1549,7 +1365,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 17 filtered out; fin
 running 1 test
 test cb_clip_02_capability_report_matches_edit_enforcement ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.01s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.03s
 
      Running tests\cb03_midi_clip.rs (target\debug\deps\cb03_midi_clip-4957c179426972ab.exe)
 
@@ -1574,7 +1390,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 13 filtered out; fin
 running 1 test
 test cb_strip_06_insert_state_assessment_verbatim ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 24 filtered out; finished in 0.02s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 24 filtered out; finished in 0.04s
 
      Running tests\cb07_arrangement.rs (target\debug\deps\cb07_arrangement-a0d1ac078eba617e.exe)
 
@@ -1587,7 +1403,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 18 filtered out; fin
 running 1 test
 test cb08_cmp_02_plugin_insert_marks_plugin_dimension_stale ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 12 filtered out; finished in 0.05s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 12 filtered out; finished in 0.10s
 
      Running tests\cb11_cross_gate.rs (target\debug\deps\cb11_cross_gate-a32ac2a4263725c6.exe)
 
@@ -1636,7 +1452,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; fini
 running 1 test
 test regression_media_region_sort_uses_time_not_raw_value ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 22 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 22 filtered out; finished in 0.02s
 
      Running tests\midi_source.rs (target\debug\deps\midi_source-f5b6fd714197d8b0.exe)
 
@@ -1655,7 +1471,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; fin
 running 1 test
 test rt_control_eval_and_lower_alloc_free ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
 
      Running tests\pc_c2_relation.rs (target\debug\deps\pc_c2_relation-da6dfa45af8c3f58.exe)
 
@@ -1727,7 +1543,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 15 filtered out; fin
 running 1 test
 test explicit_port_must_agree_with_the_boundary_selection ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.16s
 
      Running tests\sf06_oracle.rs (target\debug\deps\sf06_oracle-f6735cbe0f85fbc5.exe)
 
@@ -1740,7 +1556,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; fini
 running 1 test
 test a_stale_port_capability_generation_rejects ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 15 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 15 filtered out; finished in 0.02s
 
      Running tests\store_publish.rs (target\debug\deps\store_publish-9e20380a7dc39d10.exe)
 
@@ -1766,7 +1582,7 @@ running 2 tests
 test rebind_to_unresolved_marks_every_port_unresolved ... ok
 test rebind_to_unresolved_rejects_endpoints_like_insert_path ... ok
 
-test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.01s
 
      Running tests\sv572_port_capability_generation.rs (target\debug\deps\sv572_port_capability_generation-a2c7ad62585b36a7.exe)
 
@@ -1785,7 +1601,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; fini
 running 1 test
 test rt_ppqn_beat_to_frame_rounding_reproduces ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 24 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 24 filtered out; finished in 0.01s
 
      Running tests\tim_02_ppqn_smf.rs (target\debug\deps\tim_02_ppqn_smf-2820bc4e73d16fdd.exe)
 
@@ -1796,18 +1612,18 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; fini
      Running tests\tim_02_smf.rs (target\debug\deps\tim_02_smf-b1624a1833dc87ef.exe)
 
 running 10 tests
-test smf_export_overflow_is_typed ... ok
-test smf_export_ppqn_down_reports_rounding_and_max_error ... ok
 test smf_import_creates_source_with_native_division_and_projection ... ok
-test smf_export_ppqn_up_conversion_is_exact ... ok
-test smf_export_rejects_invalid_targets ... ok
-test smf_export_same_tick_noteoff_precedes_noteon ... ok
-test smf_export_format1_preserves_track_structure ... ok
-test smf_export_same_format_division_is_golden ... ok
-test smf_export_synthesizes_notes_only_source ... ok
 test smf_export_format0_merges_tracks_deterministically ... ok
+test smf_export_synthesizes_notes_only_source ... ok
+test smf_export_format1_preserves_track_structure ... ok
+test smf_export_ppqn_down_reports_rounding_and_max_error ... ok
+test smf_export_overflow_is_typed ... ok
+test smf_export_same_tick_noteoff_precedes_noteon ... ok
+test smf_export_same_format_division_is_golden ... ok
+test smf_export_rejects_invalid_targets ... ok
+test smf_export_ppqn_up_conversion_is_exact ... ok
 
-test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 18 filtered out; finished in 0.00s
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 18 filtered out; finished in 0.03s
 
      Running tests\trace_c3.rs (target\debug\deps\trace_c3-61f351371ac5af34.exe)
 
@@ -1844,7 +1660,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; fini
 running 1 test
 test directory_journal_survives_restart_and_replays ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.02s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.06s
 
      Running tests\vcs06_diff_matrix.rs (target\debug\deps\vcs06_diff_matrix-ea99c155410f48d7.exe)
 
@@ -1894,7 +1710,7 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 22 filtered out; fin
 running 1 test
 test fake_rt_queue_full_fails_stop ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 16 filtered out; finished in 0.02s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 16 filtered out; finished in 0.06s
 
      Running tests\formal_journal.rs (target\debug\deps\formal_journal-a8abd56d073b5f15.exe)
 
@@ -1913,7 +1729,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 26 filtered out; fin
 running 1 test
 test rt_callback_is_alloc_and_drop_free ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
 
      Running tests\monitor_gate.rs (target\debug\deps\monitor_gate-336b4dc1e8554489.exe)
 
@@ -1950,7 +1766,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; fini
 running 1 test
 test rcd04_comp_pcm_rt_vs_offline_fixture ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.37s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.52s
 
      Running tests\real_input.rs (target\debug\deps\real_input-ee0176d598861e8c.exe)
 
@@ -1969,7 +1785,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; fini
 running 1 test
 test rcd02_fault_matrix_journal_short_write_torn_append ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 15 filtered out; finished in 0.02s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 15 filtered out; finished in 0.03s
 
      Running tests\rf628_oracle.rs (target\debug\deps\rf628_oracle-b4a6b1d38c3387e8.exe)
 
@@ -1982,7 +1798,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; fin
 running 1 test
 test rt_scripted_input_callback_is_alloc_and_drop_free ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
 
      Running tests\staged_publish.rs (target\debug\deps\staged_publish-714307c1586bcd58.exe)
 
@@ -1996,7 +1812,7 @@ running 2 tests
 test smf_import_feeds_phrase_plan_with_zero_hanging_notes ... ok
 test smf_import_then_export_reimport_roundtrips_through_project ... ok
 
-test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
 
      Running tests\virtual_endpoint.rs (target\debug\deps\virtual_endpoint-46a883d0820de120.exe)
 
@@ -2015,7 +1831,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 15 filtered out; fin
 running 1 test
 test rt_path_is_alloc_and_drop_free ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
 
      Running tests\vs_c.rs (target\debug\deps\vs_c-381dfc64603c680a.exe)
 
@@ -2042,7 +1858,7 @@ test l2_04_unknown_tail_and_support_rejected ... ok
 test l2_01_master_export_reopen_pcm_match ... ok
 test md_b_comp_export_pcm_exact ... ok
 
-test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 14 filtered out; finished in 0.10s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 14 filtered out; finished in 0.30s
 
      Running tests\rcd_04_rt_comp_pcm.rs (target\debug\deps\rcd_04_rt_comp_pcm-34647d1e8ec2d773.exe)
 
@@ -2050,7 +1866,7 @@ running 2 tests
 test rcd_04_rt_engine_unsupported_mapping_fails_closed ... ok
 test rcd_04_rt_engine_comp_pcm_matches_offline_export ... ok
 
-test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.20s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.13s
 
      Running tests\rcp01_recipe.rs (target\debug\deps\rcp01_recipe-c0c8424e3499a2b9.exe)
 
@@ -2069,7 +1885,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 20 filtered out; fin
 running 1 test
 test pol05_besteffort_share_discloses_partial_never_complete ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 29 filtered out; finished in 0.06s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 29 filtered out; finished in 0.46s
 
      Running tests\rcp07_gate.rs (target\debug\deps\rcp07_gate-d5062ad41f0491a9.exe)
 
@@ -2087,10 +1903,10 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; fini
 
 running 3 tests
 test strict_export_fails_at_preflight_before_destination ... ok
-test standard_export_completes_and_records_evidence_verbatim ... ok
 test strict_export_with_exact_evidence_completes ... ok
+test standard_export_completes_and_records_evidence_verbatim ... ok
 
-test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.06s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.13s
 
      Running tests\tim04_rcp01_state_projection.rs (target\debug\deps\tim04_rcp01_state_projection-c1001f1eab8ad780.exe)
 
@@ -2103,7 +1919,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; fin
 running 1 test
 test x_01_recorded_playback_export_bit_exact ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.58s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 1.38s
 
      Running unittests src\lib.rs (target\debug\deps\synvelis_script-dcc060d1ba5ca0de.exe)
 
@@ -2187,11 +2003,11 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 18 filtered out; fin
 
 running 4 tests
 test probe_trace::tests::sf04_s5_port_failures_leave_local_state_untouched ... ok
-test probe_trace::tests::sf04_s5_two_views_share_one_port_request_and_fan_out ... ok
 test probe_trace::tests::sf04_s5_resubscribe_after_remove_is_a_fresh_port_request ... ok
+test probe_trace::tests::sf04_s5_two_views_share_one_port_request_and_fan_out ... ok
 test library_ui::tests::import_committed_live_with_receipt ... ok
 
-test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 25 filtered out; finished in 0.01s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 25 filtered out; finished in 0.02s
 
      Running tests\adopt.rs (target\debug\deps\adopt-8297cab51768a4af.exe)
 
@@ -2216,7 +2032,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 15 filtered out; fin
 running 1 test
 test aut_03_wrap_seals_at_exact_loop_end_transport_continues ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 18 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 18 filtered out; finished in 0.01s
 
      Running tests\aut_04.rs (target\debug\deps\aut_04-5a9e442e78465db4.exe)
 
@@ -2230,7 +2046,7 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 18 filtered out; fin
 running 1 test
 test record_event_rt_alloc_free_bounded_and_typed ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
 
      Running tests\autx01_action_catalog.rs (target\debug\deps\autx01_action_catalog-c42b803463f06fee.exe)
 
@@ -2271,10 +2087,10 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; fini
      Running tests\ed_b.rs (target\debug\deps\ed_b-c4286a8e6547315a.exe)
 
 running 2 tests
-test ed_b_02_start_trim_past_end_rejects ... ok
 test ed_b_02_start_trim_single_floor_across_bases ... ok
+test ed_b_02_start_trim_past_end_rejects ... ok
 
-test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 18 filtered out; finished in 0.00s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 18 filtered out; finished in 0.01s
 
      Running tests\fixture_bundle.rs (target\debug\deps\fixture_bundle-f6daa37621b9dbab.exe)
 
@@ -2299,7 +2115,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; fini
 running 1 test
 test pc_a_05_record_start_rejects_unbound_write_lane ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 12 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 12 filtered out; finished in 0.02s
 
      Running tests\pc_b.rs (target\debug\deps\pc_b-071afb0cc98045d6.exe)
 
@@ -2318,7 +2134,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 12 filtered out; fin
 running 1 test
 test pc_c6_r01_record_start_fixes_context ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.03s
 
      Running tests\pc_c6_oracle_ui.rs (target\debug\deps\pc_c6_oracle_ui-5a95484f81888360.exe)
 
@@ -2412,14 +2228,14 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; fini
 running 1 test
 test transport_actions_report_applied_vs_noop ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 24 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 24 filtered out; finished in 0.01s
 
      Running tests\sv48_viz.rs (target\debug\deps\sv48_viz-a7ddd8477354dd89.exe)
 
 running 1 test
 test wrong_kind_port_is_a_source_error ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 35 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 35 filtered out; finished in 0.03s
 
      Running tests\uic5.rs (target\debug\deps\uic5-ee7220d7e6fd93e4.exe)
 
@@ -2453,5 +2269,5 @@ running 0 tests
 
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.00s
 
-mbx[cache]: 107 hits, 366 misses, 3 not looked up, 7 bypassed; 0 B downloaded, 0 B uploaded, 68.5 GiB stored locally
-mbx[savings]: 315313 compilations served. the monocle stays on.
+mbx[cache]: 2 hits, 68 misses, 16 not looked up, 1 incremental; 0 B downloaded, 0 B uploaded, 27.7 GiB stored locally
+mbx[savings]: 5d 10h of compiling skipped across 9120 builds. rustc suspects nothing.

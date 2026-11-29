@@ -6,14 +6,14 @@
 
 | 項目 | 値 |
 | --- | --- |
-| matrix rows の `tested_sha` | `a7c35895b948407dd71dac86f36ebe9f886494f4` |
-| base `origin/main` | `de2e56e60aa1bbb1dd66988d2761f5c2082d7f8c`（最終確認時点で merge-base と一致） |
+| matrix rows の `tested_sha` | `af39fc76f3ed7362baf68cc3392dc046c84d00c0` |
+| base `origin/main` | `66dfcca20a24c30ca325232846b4b785f6fb32a3`（merge commit `af39fc76f3ed7362baf68cc3392dc046c84d00c0` で取り込み済み） |
 | OS | Microsoft Windows Version 10.0.26300.9974、x86_64 |
 | ruviform resolved revision | `511e1a7944c35797942ba065c092b9263067c48a`（変更なし） |
 | `Cargo.toml` / `Cargo.lock` / `mise.toml` | 変更なし |
 | production code | 変更なし。欠陥は再現せず、`musical_transport.rs` / `dispatch.rs` / `routing_control.rs` の修正は不要だった |
 
-`tested_sha` は test code が最後に変わった commit を示す。その後の evidence/docs commit は test・production code を変更しないため、matrix rows の SHA を最終 docs commit SHA へ置き換えていない。
+`tested_sha` は最新 `origin/main` 取り込み後の merge commit で targeted matrix を再実行した SHA を示す。その後の evidence/docs update は test・production code を変更しない。
 
 ## 証拠レベルと昇格禁止
 
@@ -56,7 +56,7 @@ canonical lane の raw output は `evidence/sv127/dynamic-tempo-matrix/` 配下�
 | `mise run check synvelis-player` | 0 | Pass |
 | `mise run lint synvelis-player` | 0 | Pass |
 | `mise run test synvelis-player` | 0 | Pass。package lane 内に本 matrix の 3 tests を含む。 |
-| `TIM03_VERIFIED_SHA=a7c35895b948407dd71dac86f36ebe9f886494f4 mise exec -- cargo test --locked -p synvelis-player --test tim03_dynamic_tempo_matrix -- --nocapture --test-threads=1` | 0 | 補助証拠。3 tests passed。stdout から 46 JSONL rows を抽出。 |
+| `TIM03_VERIFIED_SHA=af39fc76f3ed7362baf68cc3392dc046c84d00c0 mise exec -- cargo test --locked -p synvelis-player --test tim03_dynamic_tempo_matrix -- --nocapture --test-threads=1` | 0 | 補助証拠。3 tests passed。stdout から 46 JSONL rows を抽出。 |
 | `mise run test-rt` | 0 | Pass。workspace の RT no-alloc/no-block contract tests。 |
 | `mise run check-headless-deps` | 0 | Pass。12 headless crates に GUI framework dependency なし。 |
 | `mise exec -- prek run --all-files` | 0 | Pass。canonical batch。最終 staged tree へも supplement rerun を記録する。 |

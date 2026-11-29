@@ -1,5 +1,3 @@
 [lint] $ if [ "$#" -lt 1 ]; then
-    Checking synvelis-player v0.1.0 (G:\orca\workspaces\synvelis\sv127-tim03-dynamic-tempo-matrix\crates\synvelis-player)
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 12.74s
-mbx[cache]: 0 hits, 0 misses, 1 incremental; 0 B downloaded, 0 B uploaded, 0 B stored locally
-mbx[savings]: 315027 compilations served. the monocle stays on.
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.26s
+mbx[savings]: 5d 10h not spent compiling, over 9081 builds. what you did instead is between you and the terminal.
