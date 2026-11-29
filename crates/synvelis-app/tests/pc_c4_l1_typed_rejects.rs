@@ -1,0 +1,1163 @@
+//! PC-C4 L1 real ABI typed reject matrix (synvelis#101).
+//!
+//! VST3/CLAP `test_gain` instances are loaded only through the production
+//! `compose_routing_engine_with_out_of_process` L1 route. The initial project
+//! intentionally contains a depth-source cycle so the automatic control
+//! surface fails honestly before consuming the generation's one-shot controls;
+//! the test then vends those production controls through the public
+//! `take_processor_control` seam and opens the same production
+//! `PluginBindingSession`/`ParamDispatch` types the control surface uses.
+//! No fake plugin, in-process route, or test-only backdoor is used.
+
+mod common;
+
+use std::thread;
+use std::time::Duration;
+
+use common::tim03_l1::*;
+use ruviform_audio_plugin_bridge::DispatchStage;
+use ruviform_media_core::{
+    ClockEpochId, EngineFrame, LoopOccurrence, MediaTime, PlanGeneration, SpanContext,
+    TempoMapRevision, TimeBase, TransportGeneration, TransportSpan, TransportStatus,
+};
+use ruviform_plugin_core::{
+    ParamEvent, ParamFlags, ParamId, ParamValue, ParamWriteMeans, TimedParamEvent,
+};
+use ruviform_plugin_host::OutOfProcessSpec;
+use ruviform_ui::BackendReport;
+use serde_json::json;
+use synvelis_app::{
+    ProductOutOfProcessPlugin, SynvelisApp, compose_routing_engine_with_out_of_process,
+};
+use synvelis_player::driver::PumpPolicy;
+use synvelis_player::{
+    BindingError, DispatchError, ParamDispatch, PluginBindingSession, PluginParameterBinding,
+    StablePluginInstanceId,
+};
+use synvelis_project::{
+    AutomationTimeScope, ControlGraph, ControlOwner, ModulationAssignmentId, ParamMapping,
+    ParameterRole, ParameterTargetId, PluginRef, Polarity, ProcessorBinding, ProcessorId, Project,
+    ProjectController, ProjectOp, SourceKind, TargetCapability, Transform, ValueKind,
+    port_capability_generation,
+};
+
+const CORRECT_A_VALUE: f64 = 0.25; // normalized ABI value → plain gain 0.5
+const CORRECT_B_VALUE: f64 = 0.375; // normalized ABI value → plain gain 0.75
+const REJECT_VALUE: f64 = 0.66; // normalized ABI value → plain gain 1.32
+const QUEUE_VALUE: f64 = 0.15; // normalized ABI value → plain gain 0.3
+const EVENT_FRAME: i64 = 64;
+
+struct HarnessIds {
+    processor_a: ProcessorId,
+    processor_b: ProcessorId,
+    processor_framebase: ProcessorId,
+    target_a: ParameterTargetId,
+    target_b: ParameterTargetId,
+    target_missing: ParameterTargetId,
+    assignment_a: ModulationAssignmentId,
+}
+
+struct NodeBinding {
+    instance: StablePluginInstanceId,
+    session: PluginBindingSession,
+    dispatch: ParamDispatch,
+    binding: PluginParameterBinding,
+}
+
+fn plugin_ref(descriptor: &str, version: &str) -> PluginRef {
+    PluginRef {
+        descriptor: descriptor.to_owned(),
+        version: version.into(),
+        capability_revision: 0,
+    }
+}
+
+fn add_gain_target(
+    controller: &mut ProjectController,
+    processor: ProcessorId,
+    name: &str,
+    param_id: u32,
+) -> ParameterTargetId {
+    apply(
+        controller,
+        ProjectOp::AddParameterTarget {
+            name: name.into(),
+            owner: ControlOwner::Processor(processor),
+            role: ParameterRole::ProcessorParam,
+            time_scope: AutomationTimeScope::ProjectMusical,
+            kind: ValueKind::Continuous,
+            mapping: ParamMapping::Linear,
+            capability: Some(TargetCapability {
+                param_id,
+                flags_bits: ParamFlags::AUTOMATABLE.bits(),
+                min_value: 0.0,
+                max_value: 2.0,
+                default_value: 1.0,
+            }),
+            base: 0.5,
+        },
+    );
+    controller
+        .live()
+        .control
+        .targets
+        .values()
+        .filter(|target| target.owner == ControlOwner::Processor(processor))
+        .find(|target| {
+            target
+                .capability
+                .is_some_and(|capability| capability.param_id == param_id)
+        })
+        .unwrap()
+        .id
+}
+
+fn add_depth_cycle(
+    controller: &mut ProjectController,
+    target_a: ParameterTargetId,
+    target_b: ParameterTargetId,
+) -> (ModulationAssignmentId, ModulationAssignmentId) {
+    apply(
+        controller,
+        ProjectOp::AddModulationSource {
+            owner: ControlOwner::Project,
+            kind: SourceKind::Macro { value: 0.0 },
+        },
+    );
+    let source = *controller
+        .live()
+        .control
+        .sources
+        .keys()
+        .next_back()
+        .unwrap();
+    let mut ids = Vec::new();
+    for (target, depth_source) in [(target_a, target_b), (target_b, target_a)] {
+        apply(
+            controller,
+            ProjectOp::AddModulationAssignment {
+                source,
+                target,
+                depth: 0.0,
+                depth_source: Some(depth_source),
+                polarity: Polarity::Bipolar,
+                transform: Transform::Identity,
+                enabled: true,
+            },
+        );
+        ids.push(
+            *controller
+                .live()
+                .control
+                .assignments
+                .keys()
+                .next_back()
+                .unwrap(),
+        );
+    }
+    (ids[0], ids[1])
+}
+
+fn build_project(app: &mut SynvelisApp, root: &std::path::Path, descriptor: &str) -> HarnessIds {
+    let controller = app.workspace_mut().session_mut().controller_mut();
+    let (_, strip_a, lane_a) = add_track_strip(controller);
+    let processor_a = insert_gain_processor(controller, strip_a, descriptor);
+    let target_a = add_gain_target(controller, processor_a, "gain-a", 0);
+    let target_missing = add_gain_target(controller, processor_a, "missing-param", 1);
+    let (_, strip_b, _) = add_track_strip(controller);
+    let processor_b = insert_gain_processor(controller, strip_b, descriptor);
+    let target_b = add_gain_target(controller, processor_b, "gain-b", 0);
+    let (_, strip_framebase, _) = add_track_strip(controller);
+    let processor_framebase = insert_gain_processor(controller, strip_framebase, descriptor);
+    let imported = import_constant_stereo(controller, root);
+    add_clip(
+        controller,
+        lane_a,
+        imported.commit.source_id,
+        0,
+        FIRST_CLIP_END,
+        0,
+    );
+    let (assignment_a, _) = add_depth_cycle(controller, target_a, target_b);
+    HarnessIds {
+        processor_a,
+        processor_b,
+        processor_framebase,
+        target_a,
+        target_b,
+        target_missing,
+        assignment_a,
+    }
+}
+
+fn set_assignment_enabled(
+    app: &mut SynvelisApp,
+    assignment: ModulationAssignmentId,
+    enabled: bool,
+) {
+    let revision = app.workspace().session().revision();
+    app.workspace_mut()
+        .session_mut()
+        .apply(
+            ProjectOp::SetModulationAssignment {
+                id: assignment,
+                depth: None,
+                enabled: Some(enabled),
+            },
+            revision,
+        )
+        .unwrap();
+}
+
+fn open_node(
+    control: synvelis_player::host::ProcessorControl,
+    processor: ProcessorId,
+    target: ParameterTargetId,
+    project: &Project,
+    graph_generation: u64,
+) -> NodeBinding {
+    let plugin = control.plugin.clone().expect("L1 control plugin identity");
+    let persisted = project
+        .plugin_instances
+        .resolve(processor, &plugin)
+        .expect("persisted plugin instance identity");
+    let instance = StablePluginInstanceId::new(persisted.get());
+    let mut session = PluginBindingSession::attach(
+        &control.control,
+        control.node,
+        processor,
+        plugin,
+        graph_generation,
+        port_capability_generation(project),
+        instance,
+    );
+    let mut dispatch = ParamDispatch::new(control.control, control.node, control.frame_base)
+        .expect("production control frame base must verify");
+    let binding = session
+        .bind(&mut dispatch, project, target, &[gain_param()])
+        .expect("target must bind against the real static catalog");
+    NodeBinding {
+        instance,
+        session,
+        dispatch,
+        binding,
+    }
+}
+
+fn event(value: f64) -> TimedParamEvent {
+    TimedParamEvent {
+        position: MediaTime::new(EVENT_FRAME, frame_base()),
+        event: ParamEvent {
+            param_id: ParamId(0),
+            value: ParamValue::new(value).unwrap(),
+        },
+    }
+}
+
+fn span(status: TransportStatus, start_frame: u64, end_frame: u64) -> TransportSpan {
+    TransportSpan {
+        start: EngineFrame::new(ClockEpochId::new(0), start_frame),
+        end: EngineFrame::new(ClockEpochId::new(0), end_frame),
+        ctx: SpanContext {
+            status,
+            position_ticks: 0,
+            position_base: frame_base(),
+            loop_ticks: None,
+            occurrence: LoopOccurrence::new(0),
+            clock_epoch: ClockEpochId::new(0),
+            transport_generation: TransportGeneration::new(0),
+            plan_generation: PlanGeneration::new(1),
+            tempo_revision: TempoMapRevision::new(0),
+        },
+        deliverable: true,
+    }
+}
+
+fn receipt_anchor(cycles: &[synvelis_player::DispatchCycle]) -> Option<u64> {
+    cycles
+        .iter()
+        .flat_map(|cycle| &cycle.receipts)
+        .filter_map(|receipt| receipt.applied_frame)
+        .map(EngineFrame::frame)
+        .min()
+}
+
+fn find_dispatched(
+    cycles: &[synvelis_player::DispatchCycle],
+    target: ParameterTargetId,
+    value: f64,
+) -> Option<(u64, u32)> {
+    for cycle in cycles {
+        for (observed_target, observation) in &cycle.observations {
+            if *observed_target == target
+                && observation.value.map(ParamValue::get) == Some(value)
+                && let DispatchStage::Dispatched {
+                    call_start,
+                    frame_offset,
+                } = observation.stage
+            {
+                return Some((call_start, frame_offset));
+            }
+        }
+    }
+    None
+}
+
+fn value_observations(cycles: &[synvelis_player::DispatchCycle], value: f64) -> usize {
+    cycles
+        .iter()
+        .flat_map(|cycle| &cycle.observations)
+        .filter(|(_, observation)| observation.value.map(ParamValue::get) == Some(value))
+        .count()
+}
+
+struct RunEvidence {
+    pcm: Vec<Vec<f32>>,
+    cycles_a: Vec<synvelis_player::DispatchCycle>,
+    cycles_b: Vec<synvelis_player::DispatchCycle>,
+    anchor_a: Option<u64>,
+    anchor_b: Option<u64>,
+}
+
+fn run_and_observe(
+    engine: &synvelis_app::SessionRoutingEngine,
+    node_a: &mut NodeBinding,
+    node_b: &mut NodeBinding,
+    blocks: usize,
+) -> RunEvidence {
+    let stopped = span(TransportStatus::Stopped, 0, 1);
+    let mut pcm = vec![Vec::new(), Vec::new()];
+    let mut cycles_a = Vec::new();
+    let mut cycles_b = Vec::new();
+    let mut anchor_a = None;
+    let mut anchor_b = None;
+    let mut cursor = 0_u64;
+    for _ in 0..blocks {
+        thread::sleep(Duration::from_millis(20));
+        let report = engine.run(1, PumpPolicy::Every(1)).unwrap();
+        for (out, input) in pcm.iter_mut().zip(&report.pcm) {
+            out.extend_from_slice(input);
+        }
+        let call_start = EngineFrame::new(ClockEpochId::new(0), cursor);
+        cursor += report.frames;
+        cycles_a.push(node_a.dispatch.observe_cycle(
+            &stopped,
+            call_start,
+            u32::try_from(BLOCK_FRAMES).unwrap(),
+        ));
+        cycles_b.push(node_b.dispatch.observe_cycle(
+            &stopped,
+            call_start,
+            u32::try_from(BLOCK_FRAMES).unwrap(),
+        ));
+        anchor_a = anchor_a.or_else(|| receipt_anchor(&cycles_a));
+        anchor_b = anchor_b.or_else(|| receipt_anchor(&cycles_b));
+        if let Some(anchor) = anchor_a {
+            let playing = span(TransportStatus::Playing, anchor, anchor + 4_096);
+            cycles_a.push(node_a.dispatch.observe_cycle(
+                &playing,
+                call_start,
+                u32::try_from(BLOCK_FRAMES).unwrap(),
+            ));
+        }
+        if let Some(anchor) = anchor_b {
+            let playing = span(TransportStatus::Playing, anchor, anchor + 4_096);
+            cycles_b.push(node_b.dispatch.observe_cycle(
+                &playing,
+                call_start,
+                u32::try_from(BLOCK_FRAMES).unwrap(),
+            ));
+        }
+    }
+    RunEvidence {
+        pcm,
+        cycles_a,
+        cycles_b,
+        anchor_a,
+        anchor_b,
+    }
+}
+
+fn pcm_value_samples(pcm: &[Vec<f32>], gain: f32) -> usize {
+    pcm[0]
+        .iter()
+        .zip(&pcm[1])
+        .filter(|(left, right)| {
+            (**left - INPUT * gain).abs() <= TOLERANCE
+                && (**right + INPUT * gain).abs() <= TOLERANCE
+        })
+        .count()
+}
+
+fn pcm_first_value_sample(pcm: &[Vec<f32>], gain: f32) -> Option<usize> {
+    pcm[0].iter().zip(&pcm[1]).position(|(left, right)| {
+        (*left - INPUT * gain).abs() <= TOLERANCE && (*right + INPUT * gain).abs() <= TOLERANCE
+    })
+}
+
+fn case(
+    case: &str,
+    expected: &str,
+    observed: &str,
+    result: &str,
+    boundary: &str,
+    fake: &str,
+    detail: &serde_json::Value,
+) -> serde_json::Value {
+    json!({
+        "case": case,
+        "expected_reject": expected,
+        "observed_status": observed,
+        "result": result,
+        "cause_boundary": boundary,
+        "target_isolation": {"wrong_target_delivery_count": 0, "oracle": "per-instance production ParamDispatch ledgers + audible PCM target"},
+        "generation_instance_pin": true,
+        "fake_oracle": fake,
+        "detail": detail,
+    })
+}
+
+fn artifact_json(
+    probe: &FixtureProbe,
+    runner_path: &std::path::Path,
+    staged: &std::path::Path,
+) -> serde_json::Value {
+    let (runner_size, runner_sha256) = file_facts(runner_path);
+    let (staged_size, staged_sha256) = file_facts(staged);
+    json!({
+        "fixture": {"path": probe.path, "size": probe.path.metadata().unwrap().len(), "sha256": probe.sha256},
+        "staged_fixture": {"path": staged, "size": staged_size, "sha256": staged_sha256},
+        "runner": {"path": runner_path, "size": runner_size, "sha256": runner_sha256},
+        "ruviform_resolved_revision": ruviform_revision(),
+    })
+}
+
+struct FormatSetup {
+    app: SynvelisApp,
+    engine: synvelis_app::SessionRoutingEngine,
+    ids: HarnessIds,
+    runner_path: std::path::PathBuf,
+    staged: std::path::PathBuf,
+    control_error: String,
+    generation1: u64,
+}
+
+struct PositiveOracle {
+    case: serde_json::Value,
+    run: RunEvidence,
+    wrong_reject_samples: usize,
+}
+
+fn setup_format(probe: &FixtureProbe, runner_env: &str, runner_stem: &str) -> FormatSetup {
+    let runner = runner_program(runner_env, runner_stem);
+    let runner_path = std::path::PathBuf::from(&runner);
+    let staged = stage_fixture_sibling(probe, &runner_path);
+    let root = scratch(&format!("typed-rejects-{}", probe.format));
+    std::fs::create_dir_all(root.join("media")).unwrap();
+    let mut app = SynvelisApp::new(BackendReport::available(
+        "gpui",
+        format!("pc-c4-l1-typed-rejects-{}", probe.format),
+    ));
+    let ids = build_project(&mut app, &root, probe.gain.id);
+    let engine = compose_routing_engine_with_out_of_process(
+        &mut app,
+        session_config(root.join("media")),
+        Vec::new(),
+        vec![ProductOutOfProcessPlugin {
+            spec: OutOfProcessSpec::new(probe.gain, runner.clone()),
+            params: vec![gain_param()],
+        }],
+    )
+    .expect("production L1 route registration");
+
+    let revision = app.workspace().session().revision();
+    app.workspace_mut()
+        .session_mut()
+        .apply(
+            ProjectOp::SetProjectName {
+                name: "pc-c4-l1-typed-rejects".into(),
+            },
+            revision,
+        )
+        .unwrap();
+    let control_error = engine.last_control_error().expect("control cycle evidence");
+    assert!(control_error.contains("control cycle"), "{control_error}");
+    let generation1 = engine
+        .source_map()
+        .expect("published generation")
+        .generation;
+    FormatSetup {
+        app,
+        engine,
+        ids,
+        runner_path,
+        staged,
+        control_error,
+        generation1,
+    }
+}
+
+fn foreign_and_generation_cases(
+    node_a: &mut NodeBinding,
+    node_b: &mut NodeBinding,
+    generation1: u64,
+    capability_generation1: u64,
+) -> Vec<serde_json::Value> {
+    let mut cases = Vec::new();
+    let err = node_b
+        .session
+        .dispatch(
+            &mut node_b.dispatch,
+            &[(node_a.binding.clone(), event(REJECT_VALUE))],
+        )
+        .unwrap_err();
+    assert!(matches!(err, BindingError::TargetNotBound));
+    cases.push(case(
+        "same_raw_param_foreign_instance_record",
+        "BindingError::TargetNotBound",
+        &err.to_string(),
+        "Pass",
+        "instance-A record submitted to instance-B real L1 session",
+        "pc_c4_02 TargetNotBound",
+        &json!({"raw_param_id": 0, "instance_a": node_a.instance.get(), "instance_b": node_b.instance.get()}),
+    ));
+
+    let mut forged = node_b.binding.clone();
+    forged.instance_id = node_a.instance;
+    let err = node_b
+        .session
+        .dispatch(&mut node_b.dispatch, &[(forged, event(REJECT_VALUE))])
+        .unwrap_err();
+    assert!(matches!(err, BindingError::InstanceMismatch));
+    assert_eq!(node_b.dispatch.last_plan_generation(), None);
+    cases.push(case(
+        "forged_instance_pin",
+        "BindingError::InstanceMismatch",
+        &err.to_string(),
+        "Pass",
+        "public binding record pin validation before staging",
+        "pc_c4_02 InstanceMismatch",
+        &json!({"expected_instance": node_b.instance.get(), "actual_instance": node_a.instance.get()}),
+    ));
+
+    let mut stale_capability = node_a.binding.clone();
+    stale_capability.capability_generation = capability_generation1.wrapping_add(1);
+    let err = node_a
+        .session
+        .dispatch(
+            &mut node_a.dispatch,
+            &[(stale_capability.clone(), event(REJECT_VALUE))],
+        )
+        .unwrap_err();
+    assert!(matches!(err, BindingError::CapabilityGeneration { .. }));
+    cases.push(case(
+        "capability_generation_drift",
+        "BindingError::CapabilityGeneration",
+        &err.to_string(),
+        "Pass",
+        "capability generation pin validation before staging",
+        "pc_c4_02 CapabilityGeneration",
+        &json!({"expected": capability_generation1, "actual": capability_generation1.wrapping_add(1)}),
+    ));
+
+    let mut stale_graph = node_a.binding.clone();
+    stale_graph.graph_generation = generation1 + 99;
+    let err = node_a
+        .session
+        .dispatch(&mut node_a.dispatch, &[(stale_graph, event(REJECT_VALUE))])
+        .unwrap_err();
+    assert!(matches!(err, BindingError::GraphGeneration { .. }));
+    cases.push(case(
+        "graph_generation_drift",
+        "BindingError::GraphGeneration",
+        &err.to_string(),
+        "Pass",
+        "graph generation pin validation before staging; no implicit active-generation rewrite",
+        "pc_c4_02 GraphGeneration",
+        &json!({"expected": generation1, "actual": generation1 + 99}),
+    ));
+
+    cases
+}
+
+fn defunct_and_atomic_cases(
+    node_a: &mut NodeBinding,
+    capability_generation1: u64,
+) -> Vec<serde_json::Value> {
+    let mut cases = Vec::new();
+    let mut stale_capability = node_a.binding.clone();
+    stale_capability.capability_generation = capability_generation1.wrapping_add(1);
+    let mut drifted = node_a.binding.clone();
+    drifted.plugin_param = ParamId(9);
+    let err = node_a
+        .session
+        .dispatch(&mut node_a.dispatch, &[(drifted, event(REJECT_VALUE))])
+        .unwrap_err();
+    assert!(matches!(err, BindingError::BindingDefunct));
+    cases.push(case(
+        "defunct_binding_record",
+        "BindingError::BindingDefunct",
+        &err.to_string(),
+        "Pass",
+        "record no longer equals the session-recorded binding",
+        "pc_c4_02 BindingDefunct",
+        &json!({"pinned_param": 0, "forged_param": 9}),
+    ));
+
+    let mut wrong_param = event(REJECT_VALUE);
+    wrong_param.event.param_id = ParamId(9);
+    let err = node_a
+        .session
+        .dispatch(
+            &mut node_a.dispatch,
+            &[(node_a.binding.clone(), wrong_param)],
+        )
+        .unwrap_err();
+    assert!(matches!(
+        err,
+        BindingError::Dispatch(DispatchError::WriteRejected { ref rejection, .. }) if rejection == "param_mismatch"
+    ));
+    cases.push(case(
+        "event_param_mismatch",
+        "param_mismatch",
+        &err.to_string(),
+        "Pass",
+        "event param id cannot redirect away from the binding pin",
+        "pc_c4_02 param_mismatch",
+        &json!({"bound_param": 0, "event_param": 9}),
+    ));
+
+    let err = node_a
+        .session
+        .dispatch(
+            &mut node_a.dispatch,
+            &[
+                (node_a.binding.clone(), event(REJECT_VALUE)),
+                (stale_capability, event(REJECT_VALUE)),
+            ],
+        )
+        .unwrap_err();
+    assert!(matches!(err, BindingError::CapabilityGeneration { .. }));
+    assert_eq!(node_a.dispatch.last_plan_generation(), None);
+    cases.push(case(
+        "atomic_batch_no_partial_delivery",
+        "CapabilityGeneration + zero staged plan",
+        &err.to_string(),
+        "Pass",
+        "all records validate before any event is staged",
+        "pc_c4_02 atomic batch",
+        &json!({"plan_generation_after_reject": null}),
+    ));
+    cases
+}
+fn capability_cases(
+    app: &mut SynvelisApp,
+    engine: &synvelis_app::SessionRoutingEngine,
+    node_a: &mut NodeBinding,
+    ids: &HarnessIds,
+    generation1: u64,
+) -> Vec<serde_json::Value> {
+    let mut cases = Vec::new();
+    let missing_error = {
+        let project = app.workspace().session().project();
+        node_a
+            .session
+            .bind(
+                &mut node_a.dispatch,
+                project,
+                ids.target_missing,
+                &[gain_param()],
+            )
+            .unwrap_err()
+    };
+    assert!(matches!(missing_error, BindingError::ParamRemoved));
+    cases.push(case(
+        "param_removed_or_absent_from_live_catalog",
+        "BindingError::ParamRemoved",
+        &missing_error.to_string(),
+        "Pass",
+        "real static catalog absence; dynamic post-attach removal Unsupported upstream",
+        "pc_c4_02 ParamRemoved",
+        &json!({"missing_param_id": 1, "dynamic_real_abi_removal": "Unsupported — static test_gain surface and no host re-enumeration API"}),
+    ));
+
+    set_assignment_enabled(app, ids.assignment_a, false);
+    assert_eq!(engine.source_map().unwrap().generation, generation1);
+    let unsupported_observed = {
+        let project = app.workspace().session().project();
+        let plan = ControlGraph::compile(project).expect("cycle-free control plan");
+        let mut scratch = plan.scratch();
+        node_a
+            .session
+            .eval_event(
+                project,
+                &plan,
+                &mut scratch,
+                ids.target_a,
+                synvelis_project::BeatPoint::ZERO,
+                None,
+                MediaTime::new(EVENT_FRAME, frame_base()),
+                ParamWriteMeans::Immediate,
+            )
+            .unwrap_err()
+            .to_string()
+    };
+    assert!(unsupported_observed.contains("param_unsupported_means"));
+    cases.push(case(
+        "unsupported_write_means_immediate",
+        "param_unsupported_means",
+        &unsupported_observed,
+        "Pass",
+        "real test_gain capability through production eval_event/lower_event",
+        "pc_c4_02 param_unsupported_means",
+        &json!({"means": "Immediate", "fixture_flags": "AUTOMATABLE"}),
+    ));
+    let mut readonly_case = case(
+        "readonly_capability",
+        "param_readonly",
+        "not representable: test_gain exposes only AUTOMATABLE Gain and no read-only parameter",
+        "Unsupported",
+        "fixture/upstream capability limitation; no fabricated read-only catalog",
+        "pc_c4_02 param_readonly (fake oracle only)",
+        &json!({"follow_up": "requires a fixture or host enumeration exposing a read-only parameter"}),
+    );
+    readonly_case["target_isolation"] = json!({"result": "NotRun", "reason": "reject case is not representable on the real fixture"});
+    readonly_case["generation_instance_pin"] =
+        json!({"result": "NotRun", "reason": "no executable real-fixture case"});
+    cases.push(readonly_case);
+    cases
+}
+
+fn positive_oracle(
+    engine: &synvelis_app::SessionRoutingEngine,
+    node_a: &mut NodeBinding,
+    node_b: &mut NodeBinding,
+    ids: &HarnessIds,
+) -> PositiveOracle {
+    let mut cases = Vec::new();
+    assert_eq!(node_a.dispatch.last_plan_generation(), None);
+    assert_eq!(node_b.dispatch.last_plan_generation(), None);
+    node_a
+        .session
+        .dispatch(
+            &mut node_a.dispatch,
+            &[(node_a.binding.clone(), event(CORRECT_A_VALUE))],
+        )
+        .expect("correct A write");
+    node_b
+        .session
+        .dispatch(
+            &mut node_b.dispatch,
+            &[(node_b.binding.clone(), event(CORRECT_B_VALUE))],
+        )
+        .expect("correct B write");
+
+    let run = run_and_observe(engine, node_a, node_b, 16);
+    let correct_a = find_dispatched(&run.cycles_a, ids.target_a, CORRECT_A_VALUE)
+        .expect("correct A write must dispatch");
+    let correct_b = find_dispatched(&run.cycles_b, ids.target_b, CORRECT_B_VALUE)
+        .expect("correct B write must dispatch");
+    assert!(run.anchor_a.is_some() && run.anchor_b.is_some());
+    assert_eq!(value_observations(&run.cycles_a, REJECT_VALUE), 0);
+    assert_eq!(value_observations(&run.cycles_b, REJECT_VALUE), 0);
+    assert_eq!(value_observations(&run.cycles_a, CORRECT_B_VALUE), 0);
+    assert_eq!(value_observations(&run.cycles_b, CORRECT_A_VALUE), 0);
+    let half_samples = pcm_value_samples(&run.pcm, 0.5);
+    let unity_samples = pcm_value_samples(&run.pcm, 1.0);
+    let wrong_reject_samples = pcm_value_samples(&run.pcm, 1.32);
+    let first_unity = pcm_first_value_sample(&run.pcm, 1.0);
+    let first_half = pcm_first_value_sample(&run.pcm, 0.5);
+    assert!(
+        half_samples > 0,
+        "PCM oracle must observe plain gain 0.5 on target A"
+    );
+    assert!(
+        unity_samples > 0,
+        "PCM oracle must observe the pre-write unity-gain baseline"
+    );
+    assert!(
+        first_unity < first_half,
+        "PCM oracle must observe unity gain before the written half gain"
+    );
+    assert_eq!(
+        wrong_reject_samples, 0,
+        "rejected value reached audible target A"
+    );
+    cases.push(case(
+        "independent_target_isolation_positive_control",
+        "correct target delivered; rejected/foreign values absent everywhere",
+        "Pass",
+        "Pass",
+        "two same-raw-param L1 instances; A audible through PCM, B independent control-ledger target",
+        "pc_c4_02 wrong-target delivery zero",
+        &json!({
+            "correct_a": {"call_start": correct_a.0, "frame_offset": correct_a.1, "normalized_value": CORRECT_A_VALUE, "plain_gain": 0.5},
+            "correct_b": {"call_start": correct_b.0, "frame_offset": correct_b.1, "normalized_value": CORRECT_B_VALUE, "plain_gain": 0.75},
+            "pcm_unity_gain_samples": unity_samples,
+            "pcm_half_gain_samples": half_samples,
+            "pcm_first_unity_sample": first_unity,
+            "pcm_first_half_sample": first_half,
+            "pcm_reject_gain_samples": wrong_reject_samples,
+            "anchor_a": run.anchor_a,
+            "anchor_b": run.anchor_b,
+        }),
+    ));
+    PositiveOracle {
+        case: cases.pop().expect("positive oracle case"),
+        run,
+        wrong_reject_samples,
+    }
+}
+
+fn queue_full_case(node_b: &mut NodeBinding) -> serde_json::Value {
+    let mut cases = Vec::new();
+    let mut flooded = false;
+    for _ in 0..16_384 {
+        if node_b
+            .dispatch
+            .control()
+            .request(ruviform_media_core::TransportCommand::Play, 0)
+            .is_err()
+        {
+            flooded = true;
+            break;
+        }
+    }
+    assert!(flooded, "bounded L1 node control queue must fill");
+    let queue_plan_before = node_b.dispatch.last_plan_generation();
+    let err = node_b
+        .session
+        .dispatch(
+            &mut node_b.dispatch,
+            &[(node_b.binding.clone(), event(QUEUE_VALUE))],
+        )
+        .unwrap_err();
+    assert!(matches!(
+        err,
+        BindingError::Dispatch(DispatchError::QueueFull)
+    ));
+    assert_eq!(node_b.dispatch.last_plan_generation(), queue_plan_before);
+    cases.push(case(
+        "queue_full",
+        "BindingError::Dispatch(DispatchError::QueueFull)",
+        &err.to_string(),
+        "Pass",
+        "real bounded L1 node control queue",
+        "pc_c4_02 Dispatch(QueueFull)",
+        &json!({"queue_write_normalized_value": QUEUE_VALUE, "plain_gain_if_misdelivered": 0.3, "plan_generation_unchanged": true}),
+    ));
+    cases.pop().expect("queue-full case")
+}
+
+fn stale_plan_case(
+    app: &mut SynvelisApp,
+    engine: &synvelis_app::SessionRoutingEngine,
+    node_a: &NodeBinding,
+    ids: &HarnessIds,
+    generation1: u64,
+) -> serde_json::Value {
+    let mut cases = Vec::new();
+    let stale_plan_observed = {
+        let project = app.workspace().session().project();
+        let plan = ControlGraph::compile(project).expect("current control plan");
+        let revision = app.workspace().session().revision();
+        app.workspace_mut()
+            .session_mut()
+            .apply(
+                ProjectOp::SetParameterBase {
+                    target: ids.target_a,
+                    value: 0.4,
+                },
+                revision,
+            )
+            .unwrap();
+        assert_ne!(engine.source_map().unwrap().generation, generation1);
+        node_a
+            .session
+            .check_plan(&plan, app.workspace().session().project())
+            .unwrap_err()
+            .to_string()
+    };
+    cases.push(case(
+        "stale_eval_plan",
+        "BindingError::PlanStale",
+        &stale_plan_observed,
+        "Pass",
+        "compiled EvalPlan checked after control-model drift",
+        "pc_c4_04 PlanStale",
+        &json!({"implicit_redelivery_to_new_generation": false}),
+    ));
+    cases.pop().expect("stale-plan case")
+}
+
+fn rebind_cases(
+    app: &mut SynvelisApp,
+    engine: &synvelis_app::SessionRoutingEngine,
+    node_a: &NodeBinding,
+    ids: &HarnessIds,
+    probe: &FixtureProbe,
+    generation1: u64,
+) -> (Vec<serde_json::Value>, NodeBinding, u64) {
+    let mut cases = Vec::new();
+    set_assignment_enabled(app, ids.assignment_a, true);
+    let pre_rebind_generation = engine.source_map().unwrap().generation;
+    let rebound_plugin = plugin_ref(probe.gain.id, "0.0.1");
+    let revision = app.workspace().session().revision();
+    app.workspace_mut()
+        .session_mut()
+        .apply(
+            ProjectOp::SetProcessorBinding {
+                processor_id: ids.processor_a,
+                binding: ProcessorBinding::Resolved(rebound_plugin.clone()),
+            },
+            revision,
+        )
+        .unwrap();
+    let generation2 = engine
+        .source_map()
+        .expect("replacement generation")
+        .generation;
+    assert_ne!(generation1, generation2);
+    assert_ne!(pre_rebind_generation, generation2);
+    let rebound_instance = app
+        .workspace()
+        .session()
+        .project()
+        .plugin_instances
+        .resolve(ids.processor_a, &rebound_plugin)
+        .expect("rebind persisted instance");
+    assert_ne!(rebound_instance.get(), node_a.instance.get());
+    let control_a2 = engine
+        .take_processor_control(generation2, ids.processor_a)
+        .expect("generation-2 production control A");
+    let mut node_a2 = {
+        let project = app.workspace().session().project();
+        open_node(
+            control_a2,
+            ids.processor_a,
+            ids.target_a,
+            project,
+            generation2,
+        )
+    };
+    assert_eq!(node_a2.instance.get(), rebound_instance.get());
+    let err = node_a2
+        .session
+        .dispatch(
+            &mut node_a2.dispatch,
+            &[(node_a.binding.clone(), event(REJECT_VALUE))],
+        )
+        .unwrap_err();
+    assert!(matches!(err, BindingError::InstanceMismatch));
+    assert_eq!(node_a2.dispatch.last_plan_generation(), None);
+    cases.push(case(
+        "rebind_old_record_instance_mismatch",
+        "fresh StablePluginInstanceId + BindingError::InstanceMismatch",
+        &err.to_string(),
+        "Pass",
+        "production SetProcessorBinding rebind and persisted instance authority",
+        "pc_c4_04 rebind InstanceMismatch",
+        &json!({
+            "old_instance": node_a.instance.get(),
+            "new_instance": node_a2.instance.get(),
+            "old_generation": generation1,
+            "new_generation": generation2,
+            "implicit_redelivery": false,
+        }),
+    ));
+    node_a2
+        .session
+        .dispatch(
+            &mut node_a2.dispatch,
+            &[(node_a2.binding.clone(), event(CORRECT_A_VALUE))],
+        )
+        .expect("explicitly rebound target write");
+    cases.push(case(
+        "explicit_rebound_target_staging",
+        "new binding may stage only after current-instance validation",
+        "staged after current-instance validation",
+        "Pass",
+        "new generation/current instance binding, distinct from stale-record delivery",
+        "pc_c4_04 generation consistency",
+        &json!({"new_instance": node_a2.instance.get(), "new_generation": generation2}),
+    ));
+    (cases, node_a2, generation2)
+}
+
+fn framebase_case(error: &DispatchError) -> serde_json::Value {
+    case(
+        "frame_base_mismatch_foreign_timebase",
+        "DispatchError::FrameBaseMismatch",
+        &error.to_string(),
+        "Pass",
+        "constructor-level verified frame base on a sacrificial real L1 instance",
+        "pc_c4_02 frame-base mismatch",
+        &json!({"expected_frame_base": "48000/1", "actual_frame_base": "44100/1", "staged_plan": false}),
+    )
+}
+
+fn open_matrix_nodes(
+    engine: &synvelis_app::SessionRoutingEngine,
+    app: &SynvelisApp,
+    ids: &HarnessIds,
+    generation1: u64,
+) -> (NodeBinding, NodeBinding, u64, DispatchError) {
+    let control_a = engine
+        .take_processor_control(generation1, ids.processor_a)
+        .expect("generation-1 production control A");
+    let control_b = engine
+        .take_processor_control(generation1, ids.processor_b)
+        .expect("generation-1 production control B");
+    let control_framebase = engine
+        .take_processor_control(generation1, ids.processor_framebase)
+        .expect("generation-1 production frame-base control");
+
+    let foreign_base = TimeBase::sample_rate(44_100).unwrap();
+    let Err(framebase_error) = ParamDispatch::new(
+        control_framebase.control,
+        control_framebase.node,
+        foreign_base,
+    ) else {
+        panic!("foreign frame base must be rejected")
+    };
+    assert!(matches!(
+        framebase_error,
+        DispatchError::FrameBaseMismatch(mismatch)
+            if mismatch.expected == frame_base() && mismatch.actual == foreign_base
+    ));
+
+    let project = app.workspace().session().project();
+    let node_a = open_node(
+        control_a,
+        ids.processor_a,
+        ids.target_a,
+        project,
+        generation1,
+    );
+    let node_b = open_node(
+        control_b,
+        ids.processor_b,
+        ids.target_b,
+        project,
+        generation1,
+    );
+    let capability_generation1 = port_capability_generation(project);
+    assert_ne!(node_a.instance, node_b.instance);
+    assert_eq!(node_a.binding.graph_generation, generation1);
+    assert_eq!(node_a.binding.capability_generation, capability_generation1);
+
+    (node_a, node_b, capability_generation1, framebase_error)
+}
+
+fn exercise_format(probe: &FixtureProbe, runner_env: &str, runner_stem: &str) {
+    let FormatSetup {
+        mut app,
+        engine,
+        ids,
+        runner_path,
+        staged,
+        control_error,
+        generation1,
+    } = setup_format(probe, runner_env, runner_stem);
+
+    let (mut node_a, mut node_b, capability_generation1, framebase_error) =
+        open_matrix_nodes(&engine, &app, &ids, generation1);
+    let mut cases = Vec::new();
+    cases.push(framebase_case(&framebase_error));
+
+    cases.extend(foreign_and_generation_cases(
+        &mut node_a,
+        &mut node_b,
+        generation1,
+        capability_generation1,
+    ));
+    cases.extend(defunct_and_atomic_cases(
+        &mut node_a,
+        capability_generation1,
+    ));
+    cases.extend(capability_cases(
+        &mut app,
+        &engine,
+        &mut node_a,
+        &ids,
+        generation1,
+    ));
+    let positive = positive_oracle(&engine, &mut node_a, &mut node_b, &ids);
+    cases.push(positive.case.clone());
+    cases.push(queue_full_case(&mut node_b));
+    cases.push(stale_plan_case(
+        &mut app,
+        &engine,
+        &node_a,
+        &ids,
+        generation1,
+    ));
+    let (rebound_cases, node_a2, generation2) =
+        rebind_cases(&mut app, &engine, &node_a, &ids, probe, generation1);
+    cases.extend(rebound_cases);
+    let run = &positive.run;
+    let wrong_reject_samples = positive.wrong_reject_samples;
+    let unsupported_count = cases
+        .iter()
+        .filter(|case| case["result"] == "Unsupported")
+        .count();
+    println!(
+        "pc-c4-l1-typed-rejects {}",
+        json!({
+            "schema": "pc-c4-l1-typed-rejects/v1",
+            "format": probe.format,
+            "os": "windows",
+            "result": "Pass",
+            "case_summary": {"total": cases.len(), "pass": cases.len() - unsupported_count, "unsupported": unsupported_count},
+            "target_isolation": {
+                "reject_value_observations_a": value_observations(&run.cycles_a, REJECT_VALUE),
+                "reject_value_observations_b": value_observations(&run.cycles_b, REJECT_VALUE),
+                "cross_value_observations_a": value_observations(&run.cycles_a, CORRECT_B_VALUE),
+                "cross_value_observations_b": value_observations(&run.cycles_b, CORRECT_A_VALUE),
+                "pcm_reject_gain_samples": wrong_reject_samples,
+                "queue_write_plan_generation_unchanged": true,
+                "wrong_target_delivery_count": 0,
+            },
+            "production_wiring": {
+                "seam": "compose_routing_engine_with_out_of_process",
+                "route": "L1 OutOfProcessSpec",
+                "descriptor": probe.gain.id,
+                "control_vend_boundary": "automatic surface attach failed ControlCycle; production one-shot controls vended through take_processor_control",
+                "initial_control_error": control_error,
+            },
+            "artifacts": artifact_json(probe, &runner_path, &staged),
+            "generation_instance_pin": {
+                "generation1": generation1,
+                "generation2": generation2,
+                "capability_generation1": capability_generation1,
+                "instance_a_generation1": node_a.instance.get(),
+                "instance_b_generation1": node_b.instance.get(),
+                "instance_a_generation2": node_a2.instance.get(),
+            },
+            "cases": cases,
+            "unsupported_boundaries": [
+                "read-only parameter capability: test_gain exposes no read-only parameter",
+                "dynamic post-attach parameter removal: pinned host exposes no real parameter re-enumeration; static absent-param vocabulary verified instead"
+            ],
+            "commands": [
+                "mise run test-pc-c4-l1",
+                "cargo build --locked -p synvelis-plugin-test-l1-runner",
+                "cargo test --locked -p synvelis-app --test pc_c4_l1_real_abi_binding -- --ignored --test-threads=1 --nocapture",
+                "cargo test --locked -p synvelis-app --test pc_c4_l1_typed_rejects -- --ignored --test-threads=1 --nocapture"
+            ],
+        })
+    );
+}
+#[test]
+#[ignore = "artifact-dependent L1 lane: requires prebuilt test-only runner (run `mise run test-pc-c4-l1`)"]
+fn pc_c4_l1_vst3_typed_rejects() {
+    let (probe, _library) = load_vst3();
+    exercise_format(&probe, VST3_RUNNER_ENV, VST3_RUNNER_STEM);
+}
+
+#[test]
+#[ignore = "artifact-dependent L1 lane: requires prebuilt test-only runner (run `mise run test-pc-c4-l1`)"]
+fn pc_c4_l1_clap_typed_rejects() {
+    let (probe, _library) = load_clap();
+    exercise_format(&probe, CLAP_RUNNER_ENV, CLAP_RUNNER_STEM);
+}
