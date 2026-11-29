@@ -324,3 +324,4 @@ Directory: `docs/designs`
 | DESIGN-tm03De127DynMatrix | TIM-03 dynamic tempo edit matrix | approved | [tim-03-dynamic-tempo-matrix.md](./tim-03-dynamic-tempo-matrix.md) |
 | DESIGN-Tim04RestoreAdmission01 | TIM-04 restore admission design | approved | [tim-04-restore-admission.md](./tim-04-restore-admission.md) |
 | DESIGN-Tim04HistoryManifestCorrelation01 | TIM-04 history manifest correlation design | approved | [tim-04-history-manifest-correlation.md](./tim-04-history-manifest-correlation.md) |
+| DESIGN-QcHZlfhcfHpFtd9s | TIM-03 fault isolation consumer oracle | approved | [tim-03-fault-isolation.md](./tim-03-fault-isolation.md) |
