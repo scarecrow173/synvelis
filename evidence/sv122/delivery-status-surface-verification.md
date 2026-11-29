@@ -1,6 +1,7 @@
 # CTL-02 delivery status surface verification
 
 - Base SHA: `20088f32c0e319776e4b3ccb98ec2b6b3be9394c`
+- Verification HEAD: `16bfdb3eee5d454bd6ef941292c17d9b59366039`
 - OS/Arch: Windows x86_64 (MSVC), headless OS-L1 evidence only
 - Branch: `feat/122-delivery-status-surface`
 
@@ -22,15 +23,15 @@
 |---|---:|---|
 | `mise run check synvelis-workspace` | 0 | Pass |
 | `mise run check synvelis-app` | 0 | Pass |
-| `mise run test synvelis-app --test pc_c4_06_control_op_surface --test view_mount` | 0 | Pass: `pc_c4_06` 7/7, `view_mount` 27/27 |
+| `mise run test synvelis-app --test pc_c4_06_control_op_surface --test view_mount` | 0 | Pass: 34 passed / 2 test binaries (`pc_c4_06` 7/7, `view_mount` 27/27) |
 | `mise run test synvelis-app --test view_mount` | 0 | Pass 27/27 |
-| `mise run fmt-check` | failure | `cargo fmt` cannot spawn on this Windows worktree: `os error 206`; auxiliary `rustfmt --edition 2024` on every edited Rust file plus `git diff --check` exited 0 |
-| `mise run test synvelis-workspace` | 0 | Pass |
+| `mise run fmt-check` | 0 | Pass — rerun in clean same-HEAD detached short-path worktree `G:/sv122f` at `16bfdb3eee5d454bd6ef941292c17d9b59366039`; canonical output `[fmt-check] $ cargo fmt --all -- --check` completed with exit 0. The original long-path worktree failure was Windows `os error 206`; auxiliary rustfmt/diff-check evidence is not used as the canonical verdict |
+| `mise run test synvelis-workspace` | 0 | Pass: 535 passed across 43 cargo test-result sections |
 | `mise run lint synvelis-workspace` | 0 | Pass |
 | `mise run lint synvelis-app` | 0 | Pass |
 | `mise run check synvelis-player` | 0 | Pass |
 | `mise run test synvelis-player --test ctl_02` | 0 | Pass 3/3 |
-| `mise run test-rt` | 0 | Pass (workspace `rt_` filter; at least one RT test executed, no failures) |
+| `mise run test-rt` | 0 | Pass: 178 passed across 347 cargo test-result sections for the workspace `rt_` filter |
 | `mise run check-app-native` | 0 | Pass |
 | `mise run lint-app-native` | 0 | Pass |
 
