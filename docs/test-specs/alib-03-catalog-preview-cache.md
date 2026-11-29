@@ -26,7 +26,7 @@ stream）で cache 契約を検証する。`tests/rt_cache.rs` が
 操作を実行する thread でのみ有効化され、libtest runtime・他 test
 thread・helper thread の allocation を集計しない。
 `rt_alloc_measurement_excludes_other_threads` は、窓の時間内に heap
-traffic を行う helper thread を Barrier で同期し、その allocation が
+traffic を行う helper thread を atomic spin で同期し、その allocation が
 対象 thread の測定窓を失敗させない negative control である。
 double の結果は fault *分類* の証拠であり実 Provider の証拠
 ではない（実負荷・OS 別実測は NotRun/Unsupported）。

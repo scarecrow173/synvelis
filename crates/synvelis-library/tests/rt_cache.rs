@@ -10,8 +10,8 @@
 //! 有効化前に行われるため、測定機構専用の dummy window は測定精度を
 //! 変えない。
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Barrier};
 use std::thread;
 use std::time::SystemTime;
 
@@ -88,30 +88,37 @@ fn rt_event_enqueue_is_alloc_and_dealloc_free() {
 fn rt_alloc_measurement_excludes_other_threads() {
     // helper thread が測定窓の時間内に allocation/deallocation を行っても、
     // その thread には forbid counter がないため測定対象 thread の窓は
-    // 失敗しない。Barrier で helper の heap traffic が窓の時間内に入る
-    // ことを保証する。
-    let start = Arc::new(Barrier::new(2));
-    let finish = Arc::new(Barrier::new(2));
+    // 失敗しない。同期は atomic spin で行い、OS により初回利用時へ
+    // heap allocation を伴い得る Mutex/Condvar ベースの Barrier を測定窓へ
+    // 入れない。
+    const IDLE: usize = 0;
+    const START: usize = 1;
+    const DONE: usize = 2;
+
+    let state = Arc::new(AtomicUsize::new(IDLE));
     let allocated_bytes = Arc::new(AtomicUsize::new(0));
 
     let helper = {
-        let start = Arc::clone(&start);
-        let finish = Arc::clone(&finish);
+        let state = Arc::clone(&state);
         let allocated_bytes = Arc::clone(&allocated_bytes);
         thread::spawn(move || {
-            start.wait();
+            while state.load(Ordering::Acquire) == IDLE {
+                std::hint::spin_loop();
+            }
             let mut block = Vec::<u8>::with_capacity(4096);
             block.push(1);
             std::hint::black_box(block.as_ptr());
             allocated_bytes.store(block.capacity(), Ordering::Release);
             drop(block);
-            finish.wait();
+            state.store(DONE, Ordering::Release);
         })
     };
 
     assert_no_alloc::assert_no_alloc(|| {
-        start.wait();
-        finish.wait();
+        state.store(START, Ordering::Release);
+        while state.load(Ordering::Acquire) != DONE {
+            std::hint::spin_loop();
+        }
     });
     helper.join().unwrap();
 
