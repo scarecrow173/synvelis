@@ -1027,13 +1027,29 @@ fn inspector_table_shows_the_subscribed_targets_breakdown() {
             "writer",
             "read_only",
             "capability",
+            "delivery",
         ] {
             assert!(
                 fields.contains(&expected),
                 "missing `{expected}`: {fields:?}"
             );
         }
-        assert_eq!(screen.inspector.rows.len(), 8);
+        assert!(
+            screen.inspector.rows.len() >= 9,
+            "delivery row is separate from the existing eight breakdown rows: {:?}",
+            screen.inspector.rows
+        );
+        let delivery = screen
+            .inspector
+            .rows
+            .iter()
+            .find(|row| row.field == "delivery")
+            .expect("delivery row");
+        assert_eq!(delivery.value, "unknown");
+        assert_ne!(
+            delivery.field, "observation",
+            "delivery is a separate label from automation observation"
+        );
     }
 
     f.push_screen_state();
@@ -1044,7 +1060,11 @@ fn inspector_table_shows_the_subscribed_targets_breakdown() {
     );
     let table = spec_table(spec, "inspector.table");
     assert_eq!(table.columns, ["Field", "Value"]);
-    assert_eq!(table.rows.len(), 8);
+    assert!(
+        table.rows.len() >= 9,
+        "delivery row rendered: {:?}",
+        table.rows
+    );
     assert!(table.selection.is_none(), "inspector table is read-only");
     for (row, field) in table.rows.iter().zip([
         "plain",
@@ -1055,6 +1075,7 @@ fn inspector_table_shows_the_subscribed_targets_breakdown() {
         "writer",
         "read_only",
         "capability",
+        "delivery",
     ]) {
         assert_eq!(row.len(), 2, "row `{field}` has two cells");
         assert_eq!(row[0], Some(CellValue::Text(field.to_string())));
@@ -1367,6 +1388,21 @@ fn mixer_strip_toggles_mount_and_subscribe_after_attach() {
         ],
         "strip toggles bound to the discovered targets"
     );
+
+    // Mixer delivery status is a non-color text surface separate from
+    // the fader/toggle controlled values. Without a routing engine the
+    // honest state is `unknown`; it is never presented as delivered.
+    for key in [
+        "mixer.delivery.gain",
+        "mixer.delivery.mute",
+        "mixer.delivery.solo",
+    ] {
+        let text = spec_label_text(&spec, key);
+        assert!(
+            text.contains("delivery: unknown"),
+            "{key} renders honest unknown delivery text: {text}"
+        );
+    }
 }
 
 /// One atomic `Set` — the Toggle's click contract — mints the

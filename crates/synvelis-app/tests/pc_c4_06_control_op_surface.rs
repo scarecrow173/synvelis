@@ -838,9 +838,11 @@ impl Service for SharedService {
 struct Fixture {
     svc: Rc<RefCell<AppService>>,
     rt: UiRuntime,
+    outbox: UiOutbox,
     engine: SessionRoutingEngine,
     processor: ProcessorId,
     target: ParameterTargetId,
+    strip_fader: ParameterTargetId,
     host: Rc<RefCell<PluginHost>>,
 }
 
@@ -851,7 +853,8 @@ struct Fixture {
 /// the tests below goes through `syn.*` ops.
 fn fixture(root: &Path) -> Fixture {
     let mut app = SynvelisApp::new(BackendReport::available("gpui", "test-0.1".to_string()));
-    let (processor, _strip, target) = {
+    let outbox = app.event_outbox();
+    let (processor, strip, target) = {
         let c = app.workspace_mut().session_mut().controller_mut();
         let out = import_stereo(c, root, "a.wav", 4_800);
         let (_track, strip, lane) = add_track_strip(c);
@@ -893,12 +896,20 @@ fn fixture(root: &Path) -> Fixture {
     rt.register_service(SharedService(Rc::clone(&svc)))
         .expect("register AppService");
 
+    let strip_fader = {
+        let svc_project = svc.borrow();
+        let project = svc_project.app().workspace().session().project();
+        strip_channel_target_id(project, strip, ParameterRole::Fader)
+            .expect("fixture strip has a fader target")
+    };
     Fixture {
         svc,
         rt,
+        outbox,
         engine,
         processor,
         target,
+        strip_fader,
         host: host_rc,
     }
 }
@@ -1024,6 +1035,14 @@ fn drain_and_record(fx: &mut Fixture, generation: u64) -> synvelis_player::Repor
     report
 }
 
+fn latest_projection_row(outbox: &UiOutbox, target: ParameterTargetId) -> Value {
+    let rows = ctl_notifies(outbox, "syn.control.projection");
+    rows.iter()
+        .rfind(|row| row["target"] == target.to_tagged())
+        .unwrap_or_else(|| panic!("missing projection for {}: {rows:?}", target.to_tagged()))
+        .clone()
+}
+
 // ---------------------------------------------------------------- tests
 
 /// Registration + honest empty state: the three ops exist on the
@@ -1140,6 +1159,119 @@ fn fast_control_and_status_return_typed_evidence() {
         json!({ "target": "not-a-tagged-id" }),
     );
     assert_eq!(err["code"], "invalid_params");
+}
+
+/// Delivery status surfacing: pre-activation evidence is `pending`,
+/// active delivered evidence is `observed`, and typed unsupported /
+/// unbound refusals are `blocked` with their block kind preserved.
+/// The projection field is distinct from value truth, automation
+/// `observation`, and receipt `phase`.
+#[test]
+fn delivery_status_projection_distinguishes_pending_observed_and_blocked() {
+    let root = scratch("delivery-surface");
+    let mut fx = fixture(&root);
+    ctl_attach(&mut fx.rt, "delivery-view", "win-delivery");
+    ctl_subscribe(&mut fx.rt, "delivery-view", fx.target);
+
+    // Pre-activation: the binding pins agree but no RT-active
+    // generation exists, so the canonical host-param evidence is
+    // Pending — not delivered/observed and not automation observation.
+    let row = latest_projection_row(&fx.outbox, fx.target);
+    let delivery = &row["row"]["observed"]["value"]["delivery"];
+    assert_eq!(delivery["state"], "pending");
+    assert_eq!(delivery["generation"], 1);
+    assert!(delivery["active_generation"].is_null());
+    assert!(
+        row["row"]["observed"]["value"]["observation"].is_string(),
+        "automation observation remains a separate evidence field"
+    );
+
+    let mut params = fast_params(fx.target, 0.7, "timed_event", 100);
+    params["project_revision"] = json!(revision(&fx));
+    let outcome = ok(&mut fx.rt, "syn.control.fast_control", params);
+    assert_eq!(outcome["outcome"], "queued");
+    let row = latest_projection_row(&fx.outbox, fx.target);
+    let delivery = &row["row"]["observed"]["value"]["delivery"];
+    assert_eq!(delivery["state"], "pending");
+    assert!(delivery["queue_depth"].as_u64().is_some());
+
+    activate(&fx.engine);
+    let mut params = fast_params(fx.target, 0.7, "timed_event", 100);
+    params["project_revision"] = json!(revision(&fx));
+    let outcome = ok(&mut fx.rt, "syn.control.fast_control", params);
+    assert_eq!(outcome["outcome"], "delivered");
+    let row = latest_projection_row(&fx.outbox, fx.target);
+    let delivery = &row["row"]["observed"]["value"]["delivery"];
+    assert_eq!(delivery["state"], "observed");
+    assert_eq!(delivery["generation"], 1);
+    assert_eq!(delivery["active_generation"], 1);
+
+    // Unsupported means is a typed lowering refusal; the display keeps
+    // the block kind instead of relabeling it as a rejected command or
+    // an automation observation.
+    let mut params = fast_params(fx.target, 0.7, "immediate", 100);
+    params["project_revision"] = json!(revision(&fx));
+    let outcome = ok(&mut fx.rt, "syn.control.fast_control", params);
+    assert_eq!(outcome["outcome"], "blocked");
+    assert_eq!(outcome["block"], "lowering");
+    let row = latest_projection_row(&fx.outbox, fx.target);
+    let delivery = &row["row"]["observed"]["value"]["delivery"];
+    assert_eq!(delivery["state"], "blocked");
+    assert_eq!(delivery["block_kind"], "lowering");
+    assert!(
+        delivery["detail"]
+            .as_str()
+            .unwrap()
+            .contains("project_revision")
+    );
+
+    // A persisted internal strip target is canonical HostParamDelivery
+    // `Unbound`; a fast-control write against it is a typed
+    // `unbound_target` refusal, surfaced separately from its base value.
+    ctl_subscribe(&mut fx.rt, "delivery-view", fx.strip_fader);
+    let row = latest_projection_row(&fx.outbox, fx.strip_fader);
+    assert_eq!(
+        row["row"]["observed"]["value"]["delivery"]["state"],
+        "unbound"
+    );
+    let mut params = fast_params(fx.strip_fader, 0.4, "timed_event", 100);
+    params["project_revision"] = json!(revision(&fx));
+    let outcome = ok(&mut fx.rt, "syn.control.fast_control", params);
+    assert_eq!(outcome["outcome"], "blocked");
+    assert_eq!(outcome["block"], "unbound_target");
+    let row = latest_projection_row(&fx.outbox, fx.strip_fader);
+    let delivery = &row["row"]["observed"]["value"]["delivery"];
+    assert_eq!(delivery["state"], "blocked");
+    assert_eq!(delivery["block_kind"], "unbound_target");
+
+    // The projection and `syn.control.status` name the same generation
+    // evidence rather than diverging into a display-only success model.
+    let status = ok(&mut fx.rt, "syn.control.status", json!({}));
+    assert_eq!(status["generation"], 1);
+    assert_eq!(status["active_generation"], 1);
+    assert_eq!(delivery["generation"], status["generation"]);
+    assert_eq!(delivery["active_generation"], status["active_generation"]);
+
+    // A direct controller mutation advances port capability generation
+    // without notifying the engine (the same fixture-level stale-surface
+    // seam PC-C4 uses). The next fast write fails closed as typed
+    // `stale_surface`; the projection preserves that block kind instead
+    // of retargeting or reusing the old generation's evidence.
+    {
+        let mut svc = fx.svc.borrow_mut();
+        let session = svc.app_mut().workspace_mut().session_mut();
+        let (_track, strip, _lane) = add_track_strip(session.controller_mut());
+        insert_rec_processor(session.controller_mut(), strip, "stale-capability");
+    }
+    let mut params = fast_params(fx.target, 0.8, "timed_event", 100);
+    params["project_revision"] = json!(revision(&fx));
+    let outcome = ok(&mut fx.rt, "syn.control.fast_control", params);
+    assert_eq!(outcome["outcome"], "blocked");
+    assert_eq!(outcome["block"], "stale_surface");
+    let row = latest_projection_row(&fx.outbox, fx.target);
+    let delivery = &row["row"]["observed"]["value"]["delivery"];
+    assert_eq!(delivery["state"], "blocked");
+    assert_eq!(delivery["block_kind"], "stale_surface");
 }
 
 /// `syn.control.observe` advances the node's ledger through the
