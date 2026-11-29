@@ -4,7 +4,7 @@ type: "design"
 status: "approved"
 title: "ALIB-03 — Catalog/Preview Cache 設計（synvelis-library）"
 created: "2026-11-09"
-updated: "2026-11-09"
+updated: "2026-11-29"
 owners: ["scarecrow173"]
 relations:
   source:
@@ -287,9 +287,13 @@ pub trait LibraryEventSink: Send + Sync { fn emit(&self, event: LibraryEvent); }
   事前確保）+ `AtomicUsize dropped`。`emit` は `try_lock` →
   空きがあれば move して push、満杯/lock 失敗時は `dropped`
   を increment して return — **block も alloc もしない**。
-  `rt_` test が warm 後の `emit` を `stats_alloc` Region で
-  計測し alloc/dealloc 0 を確認する（他 crate の
-  `rt_*_alloc` test と同手法）。
+  `rt_` test が warm 後の `emit` を `assert_no_alloc` の
+  thread-local 測定窓で実行し、対象 thread の alloc/dealloc が
+  0 であることを確認する。process-wide counter ではないため
+  libtest runtime や他 thread の allocation は混入しない。
+  測定機構の TLS 初期化は dummy window で測定前に済ませ、
+  negative control test が helper thread の heap traffic の
+  非混入を示す。
 - 本層は blocking worker 前提のまま — RT thread からは
   `RtEventQueue` の `emit` のみを呼ぶ契約。cache API
   （browse/search/preview）は非 RT で呼ぶ。
@@ -320,5 +324,6 @@ pub enum CacheError {
 - 実 Provider の credential/secret 解決は consumer の
   `CredentialResolver` port — 本層は `credential_epoch` の
   bump/退役 API のみ提供し secret を保持しない。
-- `Cargo.toml`/`Cargo.lock` の変更は `stats_alloc` dev-dep
-  追加のみ（Issue の共有ファイル条項に従い PR に記録）。
+- `Cargo.toml`/`Cargo.lock` の変更は `assert_no_alloc` dev-dep
+  追加と `stats_alloc` dev-dep 除去のみ（Issue の共有ファイル条項に
+  従い PR に記録）。
