@@ -1,5 +1,77 @@
 === run 1 ===
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.44s
+   Compiling shlex v2.0.1
+   Compiling find-msvc-tools v0.1.15
+   Compiling version_check v0.9.5
+   Compiling proc-macro2 v1.0.107
+   Compiling cfg-if v1.0.5
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.27
+   Compiling serde_core v1.0.229
+   Compiling ruviform-media-core v0.1.0 (https://github.com/scarecrow173/ruviform.git#511e1a79)
+   Compiling zeroize v1.9.1
+   Compiling windows-link v0.2.1
+   Compiling typenum v1.20.1
+   Compiling zmij v1.0.23
+   Compiling autocfg v1.5.1
+   Compiling untrusted v0.9.0
+   Compiling serde_json v1.0.154
+   Compiling serde v1.0.229
+   Compiling generic-array v0.14.7
+   Compiling getrandom v0.2.17
+   Compiling cc v1.11.1
+   Compiling memchr v2.8.3
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\511e1a7\crates\ruviform-media-core\src\lib.rs
+   Compiling windows-sys v0.61.2
+   Compiling rustls-pki-types v1.15.1
+   Compiling num-traits v0.2.19
+   Compiling time-core v0.1.9
+   Compiling deranged v0.5.9
+   Compiling ruviform-audio-core v0.1.0 (https://github.com/scarecrow173/ruviform.git#511e1a79)
+   Compiling ring v0.17.14
+   Compiling ruviform-video-core v0.1.0 (https://github.com/scarecrow173/ruviform.git#511e1a79)
+   Compiling powerfmt v0.2.1
+   Compiling rustls v0.23.46
+   Compiling num-conv v0.2.2
+   Compiling itoa v1.0.18
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\511e1a7\crates\ruviform-video-core\src\lib.rs
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\511e1a7\crates\ruviform-audio-core\src\lib.rs
+   Compiling schannel v0.1.30
+   Compiling time v0.3.55
+   Compiling ruviform-io-file v0.1.0 (https://github.com/scarecrow173/ruviform.git#511e1a79)
+   Compiling cpufeatures v0.2.17
+   Compiling base64 v0.23.1
+   Compiling subtle v2.6.1
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\511e1a7\crates\ruviform-video-core\src\lib.rs
+   Compiling ruviform-plugin-core v0.1.0 (https://github.com/scarecrow173/ruviform.git#511e1a79)
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\511e1a7\crates\ruviform-audio-core\src\lib.rs
+   Compiling ruviform-graph v0.1.0 (https://github.com/scarecrow173/ruviform.git#511e1a79)
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\511e1a7\crates\ruviform-media-core\src\lib.rs
+   Compiling once_cell v1.21.4
+   Compiling rustls-native-certs v0.8.5
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\511e1a7\crates\ruviform-io-file\src\lib.rs
+   Compiling yasna v0.6.0
+   Compiling pem v4.0.0
+   Compiling assert_no_alloc v1.1.2
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\511e1a7\crates\ruviform-io-file\src\lib.rs
+mbx[warning]: build-script result was not stored: build-script stdout is not UTF-8: invalid utf-8 sequence of 1 bytes from index 5485
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\511e1a7\crates\ruviform-plugin-core\src\lib.rs
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\511e1a7\crates\ruviform-graph\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\511e1a7\crates\ruviform-plugin-core\src\lib.rs
+mbx[progress]: 15s elapsed; 51 hits, 0 misses, 0 bypassed, 1 not looked up; ~58.73s compiler work saved
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\511e1a7\crates\ruviform-graph\src\lib.rs
+mbx[warning]: rustc cache bypassed: failed to read Cargo's build-script declarations: stream did not contain valid UTF-8
+   Compiling crypto-common v0.1.7
+   Compiling block-buffer v0.10.4
+   Compiling syn v3.0.9
+   Compiling digest v0.10.7
+   Compiling sha2 v0.10.9
+   Compiling serde_derive v1.0.229
+   Compiling synvelis-project v0.1.0 (G:\orca\workspaces\synvelis\sv715-rt-cache-alloc-flake\crates\synvelis-project)
+   Compiling rustls-webpki v0.103.16
+   Compiling rcgen v0.14.10
+   Compiling synvelis-library v0.1.0 (G:\orca\workspaces\synvelis\sv715-rt-cache-alloc-flake\crates\synvelis-library)
+mbx[progress]: 30s elapsed; 64 hits, 3 misses, 1 bypassed, 1 not looked up; ~1m 33s compiler work saved
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 40.05s
      Running tests\rt_cache.rs (target\debug\deps\rt_cache-ed44c078720a0fe4.exe)
 
 running 2 tests
@@ -8,9 +80,11 @@ test rt_alloc_measurement_excludes_other_threads ... ok
 
 test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
+mbx[cache]: 64 hits, 5 misses, 1 not looked up, 1 bypassed; 0 B downloaded, 0 B uploaded, 94.6 MiB stored locally
+mbx[savings]: 676.0 GiB of outputs materialized without a copy. the copy machine stays off.
 run 1: PASS
 === run 2 ===
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.43s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.51s
      Running tests\rt_cache.rs (target\debug\deps\rt_cache-ed44c078720a0fe4.exe)
 
 running 2 tests
@@ -21,7 +95,7 @@ test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 
 run 2: PASS
 === run 3 ===
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.48s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.46s
      Running tests\rt_cache.rs (target\debug\deps\rt_cache-ed44c078720a0fe4.exe)
 
 running 2 tests
@@ -32,7 +106,7 @@ test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 
 run 3: PASS
 === run 4 ===
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.42s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.51s
      Running tests\rt_cache.rs (target\debug\deps\rt_cache-ed44c078720a0fe4.exe)
 
 running 2 tests
@@ -43,7 +117,7 @@ test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 
 run 4: PASS
 === run 5 ===
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.41s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.49s
      Running tests\rt_cache.rs (target\debug\deps\rt_cache-ed44c078720a0fe4.exe)
 
 running 2 tests
@@ -54,7 +128,7 @@ test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 
 run 5: PASS
 === run 6 ===
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.43s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.55s
      Running tests\rt_cache.rs (target\debug\deps\rt_cache-ed44c078720a0fe4.exe)
 
 running 2 tests
@@ -65,7 +139,7 @@ test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 
 run 6: PASS
 === run 7 ===
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.41s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.63s
      Running tests\rt_cache.rs (target\debug\deps\rt_cache-ed44c078720a0fe4.exe)
 
 running 2 tests
@@ -76,7 +150,7 @@ test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 
 run 7: PASS
 === run 8 ===
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.41s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.69s
      Running tests\rt_cache.rs (target\debug\deps\rt_cache-ed44c078720a0fe4.exe)
 
 running 2 tests
@@ -87,7 +161,7 @@ test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 
 run 8: PASS
 === run 9 ===
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.41s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.66s
      Running tests\rt_cache.rs (target\debug\deps\rt_cache-ed44c078720a0fe4.exe)
 
 running 2 tests
@@ -98,7 +172,7 @@ test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 
 run 9: PASS
 === run 10 ===
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.42s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.72s
      Running tests\rt_cache.rs (target\debug\deps\rt_cache-ed44c078720a0fe4.exe)
 
 running 2 tests
