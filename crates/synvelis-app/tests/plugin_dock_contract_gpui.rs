@@ -50,6 +50,7 @@ use ruviform_ui_test::{
     ScenarioError, ScenarioId, ScenarioOutcome, ScenarioSpec, ScenarioVerdict, SemanticGuiTest,
     TargetQuery, plugin_dock_spec, plugin_dock_view_spec, run_scenario,
 };
+#[cfg(target_os = "windows")]
 use synvelis_app::plugin_dock::{NativeSlotProjection, NativeSlotProjectionState};
 use synvelis_app::{PluginDockStatus, SynvelisApp, plugin_dock_screen_spec};
 
