@@ -539,3 +539,4 @@ Directory: `docs/test-specs`
 | TESTSPEC-tm03Ts127DynMatrix | TIM-03 dynamic tempo edit matrix | approved | [tim-03-dynamic-tempo-matrix.md](./tim-03-dynamic-tempo-matrix.md) |
 | TSPEC-Tim04RestoreAdmission01 | TIM-04 restore admission test spec | approved | [tim-04-restore-admission.md](./tim-04-restore-admission.md) |
 | TSPEC-Tim04HistoryManifestCorrelation01 | TIM-04 history manifest correlation test spec | approved | [tim-04-history-manifest-correlation.md](./tim-04-history-manifest-correlation.md) |
+| TSPEC-a8douEqcPH4FFX9EXHidCU | SV#28 Ruviform pin ef848f5c 検証仕様 | approved | [sv28-ruviform-pin-ef848f5c.md](./sv28-ruviform-pin-ef848f5c.md) |
