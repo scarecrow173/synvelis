@@ -1,0 +1,3 @@
+[check-headless-deps] $ node tools/check-headless-deps.mjs
+    Blocking waiting for file lock on package cache
+check-headless-deps: no GUI framework deps in 12 headless crates

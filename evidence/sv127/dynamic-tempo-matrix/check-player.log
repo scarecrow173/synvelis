@@ -1,0 +1,6 @@
+[check] $ cargo check --locked --all-targets -p synvelis-player
+    Checking synvelis-player v0.1.0 (G:\orca\workspaces\synvelis\sv127-tim03-dynamic-tempo-matrix\crates\synvelis-player)
+mbx[progress]: 15s elapsed; 0 hits, 0 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 15.95s
+mbx[cache]: 0 hits, 0 misses, 1 incremental; 0 B downloaded, 0 B uploaded, 0 B stored locally
+mbx[savings]: 315027 compilations on file. the box remembers.

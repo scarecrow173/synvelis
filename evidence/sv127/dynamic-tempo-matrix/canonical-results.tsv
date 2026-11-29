@@ -1,0 +1,8 @@
+lane	exit	log
+fmt-check	1	evidence/sv127/dynamic-tempo-matrix/fmt-check.log
+check-player	0	evidence/sv127/dynamic-tempo-matrix/check-player.log
+lint-player	0	evidence/sv127/dynamic-tempo-matrix/lint-player.log
+test-player	0	evidence/sv127/dynamic-tempo-matrix/test-player.log
+test-rt	0	evidence/sv127/dynamic-tempo-matrix/test-rt.log
+check-headless-deps	0	evidence/sv127/dynamic-tempo-matrix/check-headless-deps.log
+prek	0	evidence/sv127/dynamic-tempo-matrix/prek.log
