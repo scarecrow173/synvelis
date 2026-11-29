@@ -4,7 +4,7 @@ type: "test-spec"
 status: "approved"
 title: "ALIB-03 Catalog/Preview Cache — テスト仕様"
 created: "2026-11-09"
-updated: "2026-11-09"
+updated: "2026-11-29"
 owners: ["scarecrow173"]
 relations:
   verifies:
@@ -21,7 +21,13 @@ relations:
 `AssetProvider` double（in-memory catalog・fault 注入・
 open-stream counter・per-principal preview bytes・gated slow
 stream）で cache 契約を検証する。`tests/rt_cache.rs` が
-`stats_alloc` で `RtEventQueue::emit` の RT 安全性を計測する。
+`assert_no_alloc` の thread-local 測定窓で `RtEventQueue::try_emit`
+と `SuppressingSink` 経由 enqueue の RT 安全性を検証する。測定窓は
+操作を実行する thread でのみ有効化され、libtest runtime・他 test
+thread・helper thread の allocation を集計しない。
+`rt_alloc_measurement_excludes_other_threads` は、窓の時間内に heap
+traffic を行う helper thread を atomic spin で同期し、その allocation が
+対象 thread の測定窓を失敗させない negative control である。
 double の結果は fault *分類* の証拠であり実 Provider の証拠
 ではない（実負荷・OS 別実測は NotRun/Unsupported）。
 
@@ -82,4 +88,5 @@ double の結果は fault *分類* の証拠であり実 Provider の証拠
 - Rule: event は generation stamp 付きで emit、stale generation
   は suppress、RT callback は queue 投入のみ（alloc/block なし）。
 - Example: `events_carry_generation_and_suppress_stale`、
-  `rt_event_queue_push_is_alloc_and_drop_free`（rt_cache.rs）。
+  `rt_event_enqueue_is_alloc_and_dealloc_free`、
+  `rt_alloc_measurement_excludes_other_threads`（rt_cache.rs）。

@@ -1,0 +1,23 @@
+# verify-macos rt_cache failure excerpt — run 46218130635 job 141206736587
+2026-11-29T03:04:14.4695730Z test search_is_typed_unsupported_not_empty ... ok
+2026-11-29T03:04:14.4697260Z test snapshot_catalog_supports_paging ... ok
+2026-11-29T03:04:14.4698310Z      Running tests/rt_cache.rs (target/ci/deps/rt_cache-bb3c8708bc58b646)
+2026-11-29T03:04:14.4699270Z test symlinked_blob_cannot_escape_the_store ... ok
+2026-11-29T03:04:14.4699680Z test stat_reports_provenance_and_blob_facts ... ok
+2026-11-29T03:04:14.4700120Z test tampered_blob_fails_integrity_not_serves ... ok
+2026-11-29T03:04:14.4700370Z
+2026-11-29T03:04:14.4700630Z test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+2026-11-29T03:04:14.4701850Z
+2026-11-29T03:04:14.4898530Z
+2026-11-29T03:04:14.4900900Z running 2 tests
+2026-11-29T03:04:14.4905440Z memory allocation of 64 bytes failed
+2026-11-29T03:04:14.4906410Z memory allocation of 64 bytes failed
+2026-11-29T03:04:14.4907560Z skipping backtrace printing to avoid potential recursion
+2026-11-29T03:04:14.4972490Z error: test failed, to rerun pass `-p synvelis-library --test rt_cache`
+2026-11-29T03:04:14.4973620Z
+2026-11-29T03:04:14.4974200Z Caused by:
+2026-11-29T03:04:14.4980810Z   process didn't exit successfully: `/Users/runner/work/synvelis/synvelis/target/ci/deps/rt_cache-bb3c8708bc58b646` (signal: 6, SIGABRT: process abort signal)
+2026-11-29T03:04:14.5845580Z [34m[test-full][0m [31mERROR[0m task failed
+2026-11-29T03:04:14.6056780Z ##[error]Process completed with exit code 101.
+2026-11-29T03:04:14.6503820Z ##[group]Run sccache --show-stats || true
+2026-11-29T03:04:14.6505190Z [36;1msccache --show-stats || true[0m
