@@ -74,6 +74,7 @@ use ruviform_ui::view::{
 use ruviform_ui::{UiError, WindowId};
 use serde::{Deserialize, Serialize};
 use synvelis_player::StablePluginInstanceId;
+use synvelis_project::Project;
 
 /// Root panel [`ComponentKey`] — the vocabulary the upstream
 /// `plugin_dock_view_spec` contract test pins (`plugin.dock`).
@@ -310,6 +311,9 @@ pub enum PluginDockError {
     NoSlot,
     /// The stable instance identity resolved to no live host handle.
     UnknownInstance,
+    /// The identity is authored but the live host endpoint is absent
+    /// or generation-retired — an honest unavailable, never a fallback.
+    Unavailable,
     /// The surface-slot ledger declined.
     Slot(SlotError),
     /// The editor-session layer declined.
@@ -325,6 +329,7 @@ impl fmt::Display for PluginDockError {
             Self::Occupied => f.write_str("panel already hosts an editor"),
             Self::NoSlot => f.write_str("panel has no declared surface slot"),
             Self::UnknownInstance => f.write_str("instance has no live host handle"),
+            Self::Unavailable => f.write_str("live host endpoint is unavailable"),
             Self::Slot(e) => write!(f, "surface slot: {e}"),
             Self::Session(e) => write!(f, "editor session: {e}"),
             Self::Ops(e) => write!(f, "editor ops adapter: {e}"),
@@ -619,6 +624,28 @@ impl NativeSlotAuthority for ruviform_ui_gpui::SharedSurface {
     }
 }
 
+/// Typed result of project-aware plugin-instance resolution.
+///
+/// `Live` is the only payload-carrying success. `UnknownInstance`
+/// means the caller named no authored stable identity in the current
+/// project; `Unavailable` means the identity is authored but its live,
+/// same-generation host endpoint is absent or retired. Neither failure
+/// fabricates a handle.
+///
+/// **RT contract:** non-RT only — UI-thread only.
+#[non_exhaustive]
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum PluginEditorResolution {
+    /// The stable identity resolves to a live handle in the host that
+    /// serves the published routing generation.
+    Live(PluginHandle),
+    /// No authored stable identity with this id exists in the project.
+    UnknownInstance,
+    /// The identity is authored but no live same-generation endpoint is
+    /// available (host absent, unpublished, stale, or retired).
+    Unavailable,
+}
+
 /// The composition seam: resolves a stable instance identity to a
 /// live host handle and lends an [`EditorSessionOps`] adapter for one
 /// command — the same role `InProcessEditorOps::with_redeemer` fills
@@ -635,7 +662,26 @@ pub trait PluginEditorHost {
     /// Resolves the project-side stable instance identity to its live
     /// host handle; `None` = no such live instance (an honest
     /// `UnknownInstance` refusal, not a fabricated handle).
+    ///
+    /// This is the legacy panel-only lookup. Production resolution is
+    /// [`Self::resolve_in_project`], whose default keeps existing test
+    /// fakes source-compatible while production adapters override it.
     fn resolve(&mut self, instance: StablePluginInstanceId) -> Option<PluginHandle>;
+
+    /// Resolves `instance` against the current project. The default
+    /// preserves the legacy seam exactly; production adapters override
+    /// it with the project-identity/published-generation cross-check.
+    fn resolve_in_project(
+        &mut self,
+        project: &Project,
+        instance: StablePluginInstanceId,
+    ) -> PluginEditorResolution {
+        let _ = project;
+        self.resolve(instance).map_or(
+            PluginEditorResolution::UnknownInstance,
+            PluginEditorResolution::Live,
+        )
+    }
 
     /// Lends the editor-ops adapter for `handle`; `redeem` is the
     /// issuer-side lease validator the panel supplies.
@@ -1084,14 +1130,57 @@ impl PluginDock {
         size: EditorSize,
         mode: AttachMode,
     ) -> Result<PluginDockReport, PluginDockError> {
+        self.open_impl(sessions, host, instance, size, mode, None)
+    }
+
+    /// [`Self::open`] with the project-aware resolution contract —
+    /// production composition calls this form so stable identities are
+    /// checked against the authored project and the published host
+    /// generation before any session or lease is minted.
+    ///
+    /// # Errors
+    /// Same as [`Self::open`]; resolution failures are typed
+    /// `UnknownInstance`/`Unavailable` before any session is minted.
+    ///
+    /// **RT contract:** non-RT only — UI-thread only.
+    pub fn open_with_project(
+        &mut self,
+        sessions: &mut PluginEditorSessions,
+        host: &mut PluginEditorHostObj,
+        project: &Project,
+        instance: StablePluginInstanceId,
+        size: EditorSize,
+        mode: AttachMode,
+    ) -> Result<PluginDockReport, PluginDockError> {
+        self.open_impl(sessions, host, instance, size, mode, Some(project))
+    }
+
+    fn open_impl(
+        &mut self,
+        sessions: &mut PluginEditorSessions,
+        host: &mut PluginEditorHostObj,
+        instance: StablePluginInstanceId,
+        size: EditorSize,
+        mode: AttachMode,
+        project: Option<&Project>,
+    ) -> Result<PluginDockReport, PluginDockError> {
         self.restored_logical = None;
         let slot = self.slot.ok_or(PluginDockError::NoSlot)?;
         if self.binding.is_some() {
             return Err(PluginDockError::Occupied);
         }
-        let handle = host
-            .resolve(instance)
-            .ok_or(PluginDockError::UnknownInstance)?;
+        let handle = match project {
+            Some(project) => match host.resolve_in_project(project, instance) {
+                PluginEditorResolution::Live(handle) => handle,
+                PluginEditorResolution::UnknownInstance => {
+                    return Err(PluginDockError::UnknownInstance);
+                }
+                PluginEditorResolution::Unavailable => return Err(PluginDockError::Unavailable),
+            },
+            None => host
+                .resolve(instance)
+                .ok_or(PluginDockError::UnknownInstance)?,
+        };
         let session = sessions.begin_session(handle)?;
         let leased = self.authority.borrow_mut().lease_parent(slot);
         let lease = match leased {
@@ -1615,6 +1704,40 @@ impl PluginDock {
         let report = self.open(
             sessions,
             &mut *host,
+            StablePluginInstanceId::new(snapshot.instance),
+            EditorSize {
+                width: snapshot.size[0],
+                height: snapshot.size[1],
+            },
+            snapshot.placement.to_attach_mode(),
+        )?;
+        if !snapshot.visible {
+            self.set_visibility(sessions, &mut *host, false)?;
+        }
+        Ok(report)
+    }
+
+    /// [`Self::restore`] with project-aware production resolution.
+    ///
+    /// # Errors
+    /// Propagates `close`/`open_with_project`/`set_visibility` errors,
+    /// including typed resolution failure.
+    ///
+    /// **RT contract:** non-RT only — UI-thread only.
+    pub fn restore_with_project(
+        &mut self,
+        sessions: &mut PluginEditorSessions,
+        host: &mut PluginEditorHostObj,
+        project: &Project,
+        snapshot: &PluginDockSnapshot,
+    ) -> Result<PluginDockReport, PluginDockError> {
+        if self.binding.is_some() {
+            self.close(sessions, Some(&mut *host))?;
+        }
+        let report = self.open_with_project(
+            sessions,
+            &mut *host,
+            project,
             StablePluginInstanceId::new(snapshot.instance),
             EditorSize {
                 width: snapshot.size[0],

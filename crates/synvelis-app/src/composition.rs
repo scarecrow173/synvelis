@@ -22,19 +22,25 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use ruviform_plugin_core::{LifecycleState, ParamInfo, PluginFactory};
+use ruviform_plugin_core::{
+    GuiSize, LifecycleState, ParamInfo, ParentSlotLease, PluginEditorSessionId, PluginFactory, wire,
+};
 use ruviform_plugin_host::{
-    AudioCounterSnapshot, FailureCause, HostError, HostNotification, OutOfProcessSpec,
-    PluginHandle, PluginHost,
+    AttachMode, AudioCounterSnapshot, EditorCapabilities, EditorOpError, EditorSessionOps,
+    EditorSize, FailureCause, HostCommand, HostError, HostNotification, HostReply, LeaseRedeemer,
+    OutOfProcessSpec, PluginHandle, PluginHost, Support as EditorSupport,
 };
 
 use synvelis_player::host::{BoundaryDeclaration, PluginHostProcessors, PluginReportDrain};
 use synvelis_project::{
-    BuildBudget, BuildMode, ProcessorId, RuntimeClockEpochRef, RuntimeInstanceId,
+    BuildBudget, BuildMode, ProcessorBinding, ProcessorId, Project, RuntimeClockEpochRef,
+    RuntimeInstanceId,
 };
 
 use crate::SynvelisApp;
 use crate::engine::{SessionEngineConfig, SessionRoutingEngine};
+use crate::plugin_dock::{PluginEditorHost, PluginEditorResolution};
+use synvelis_player::StablePluginInstanceId;
 
 /// One product plugin registration for [`compose_routing_engine`]:
 /// the factory the host instantiates for `Scan`/`Instantiate` plus
@@ -186,6 +192,303 @@ impl PluginHostFailureObserver {
     }
 }
 
+/// Production same-instance editor-host adapter (synvelis#176).
+///
+/// This is the single authoritative bridge between project-side stable
+/// plugin instance identities and the live plugin host owned by routing
+/// composition. It never mints a parallel host or fabricates a handle.
+pub struct SameInstancePluginEditorHost {
+    host: Rc<RefCell<PluginHost>>,
+    engine: SessionRoutingEngine,
+}
+
+impl SameInstancePluginEditorHost {
+    fn new(host: Rc<RefCell<PluginHost>>, engine: SessionRoutingEngine) -> Self {
+        Self { host, engine }
+    }
+}
+
+impl PluginEditorHost for SameInstancePluginEditorHost {
+    fn resolve(&mut self, _instance: StablePluginInstanceId) -> Option<PluginHandle> {
+        // A context-free lookup cannot prove authored identity or the
+        // published generation, so production resolution must not vend one.
+        None
+    }
+
+    fn resolve_in_project(
+        &mut self,
+        project: &Project,
+        instance: StablePluginInstanceId,
+    ) -> PluginEditorResolution {
+        let Some((processor, identity)) = project
+            .plugin_instances
+            .instances
+            .iter()
+            .find(|(_, identity)| identity.id.get() == instance.get())
+        else {
+            return PluginEditorResolution::UnknownInstance;
+        };
+        let Some(processor_model) = project.routing.processors.get(processor) else {
+            return PluginEditorResolution::Unavailable;
+        };
+        let ProcessorBinding::Resolved(plugin) = &processor_model.binding else {
+            return PluginEditorResolution::Unavailable;
+        };
+        if plugin != &identity.plugin {
+            return PluginEditorResolution::Unavailable;
+        }
+        let Some(generation) = self
+            .engine
+            .receipt()
+            .and_then(|receipt| receipt.published_generation)
+        else {
+            return PluginEditorResolution::Unavailable;
+        };
+        let endpoints = self.engine.plugin_state_handles(generation);
+        let Some(endpoint) = endpoints
+            .iter()
+            .find(|endpoint| endpoint.processor == *processor)
+        else {
+            return PluginEditorResolution::Unavailable;
+        };
+        if self
+            .host
+            .borrow()
+            .lifecycle_state(endpoint.handle)
+            .is_none()
+        {
+            return PluginEditorResolution::Unavailable;
+        }
+        PluginEditorResolution::Live(endpoint.handle)
+    }
+
+    fn ops<'a>(
+        &'a mut self,
+        handle: PluginHandle,
+        redeem: Box<LeaseRedeemer<'a>>,
+    ) -> Result<Box<dyn EditorSessionOps + 'a>, EditorOpError> {
+        if self.host.borrow().lifecycle_state(handle).is_none() {
+            return Err(EditorOpError::HostLost);
+        }
+        Ok(Box::new(SharedHostEditorOps {
+            host: Rc::clone(&self.host),
+            instance: handle,
+            redeem,
+            opened_capabilities: None,
+        }))
+    }
+}
+
+/// `EditorSessionOps` over the composition-owned shared `PluginHost`.
+/// L0 slots accept docked opens/reattach; L1 slots are floating-only
+/// and refuse dock/reparent before a lease is redeemed.
+struct SharedHostEditorOps<'a> {
+    host: Rc<RefCell<PluginHost>>,
+    instance: PluginHandle,
+    redeem: Box<LeaseRedeemer<'a>>,
+    opened_capabilities: Option<EditorCapabilities>,
+}
+
+impl SharedHostEditorOps<'_> {
+    fn route(&self) -> Result<EditorRoute, EditorOpError> {
+        match self
+            .host
+            .borrow()
+            .negotiated_gui_capabilities(self.instance)
+        {
+            Ok(mask) => Ok(EditorRoute::OutOfProcess {
+                floating_advertised: mask & wire::WIRE_CAPABILITY_GUI_FLOATING != 0,
+            }),
+            Err(HostError::Unsupported) => Ok(EditorRoute::InProcess),
+            Err(error) => Err(map_host_error(error)),
+        }
+    }
+
+    fn execute(&mut self, command: HostCommand) -> Result<HostReply, EditorOpError> {
+        self.host
+            .borrow_mut()
+            .execute(command)
+            .map_err(map_host_error)
+    }
+
+    fn execute_ok(&mut self, command: HostCommand) -> Result<(), EditorOpError> {
+        match self.execute(command)? {
+            HostReply::Ok => Ok(()),
+            _ => Err(EditorOpError::Plugin),
+        }
+    }
+}
+
+#[derive(Copy, Clone)]
+enum EditorRoute {
+    InProcess,
+    OutOfProcess { floating_advertised: bool },
+}
+
+impl EditorSessionOps for SharedHostEditorOps<'_> {
+    fn capabilities(
+        &self,
+        _session: PluginEditorSessionId,
+    ) -> Result<EditorCapabilities, EditorOpError> {
+        match self.route()? {
+            EditorRoute::InProcess => Ok(self.opened_capabilities.unwrap_or_default()),
+            EditorRoute::OutOfProcess {
+                floating_advertised,
+            } => {
+                if !floating_advertised {
+                    return Err(EditorOpError::Unsupported);
+                }
+                Ok(self.opened_capabilities.unwrap_or(EditorCapabilities {
+                    float: EditorSupport::Supported,
+                    close: EditorSupport::Supported,
+                    ..EditorCapabilities::default()
+                }))
+            }
+        }
+    }
+
+    fn open(
+        &mut self,
+        _session: PluginEditorSessionId,
+        lease: &ParentSlotLease,
+        size: EditorSize,
+        mode: AttachMode,
+    ) -> Result<EditorCapabilities, EditorOpError> {
+        match self.route()? {
+            EditorRoute::InProcess => {
+                if mode != AttachMode::Docked {
+                    return Err(EditorOpError::Unsupported);
+                }
+            }
+            EditorRoute::OutOfProcess {
+                floating_advertised,
+            } => {
+                if mode != AttachMode::Floating || !floating_advertised {
+                    return Err(EditorOpError::Unsupported);
+                }
+            }
+        }
+        let parent = (self.redeem)(lease)?;
+        match self.execute(HostCommand::OpenGui {
+            handle: self.instance,
+            parent,
+            size: GuiSize {
+                width: size.width,
+                height: size.height,
+            },
+        })? {
+            HostReply::Opened { capabilities, .. } => {
+                let capabilities = capabilities_from_bits(capabilities);
+                self.opened_capabilities = Some(capabilities);
+                Ok(capabilities)
+            }
+            _ => Err(EditorOpError::Plugin),
+        }
+    }
+
+    fn close(&mut self, _session: PluginEditorSessionId) -> Result<(), EditorOpError> {
+        self.execute_ok(HostCommand::CloseGui {
+            handle: self.instance,
+        })
+    }
+
+    fn set_size(
+        &mut self,
+        _session: PluginEditorSessionId,
+        size: EditorSize,
+    ) -> Result<(), EditorOpError> {
+        self.execute_ok(HostCommand::SetGuiSize {
+            handle: self.instance,
+            size: GuiSize {
+                width: size.width,
+                height: size.height,
+            },
+        })
+    }
+
+    fn set_visibility(
+        &mut self,
+        _session: PluginEditorSessionId,
+        visible: bool,
+    ) -> Result<(), EditorOpError> {
+        self.execute_ok(HostCommand::SetGuiVisibility {
+            handle: self.instance,
+            visible,
+        })
+    }
+
+    fn reattach(
+        &mut self,
+        _session: PluginEditorSessionId,
+        lease: &ParentSlotLease,
+    ) -> Result<(), EditorOpError> {
+        if matches!(self.route()?, EditorRoute::OutOfProcess { .. }) {
+            return Err(EditorOpError::Unsupported);
+        }
+        let parent = (self.redeem)(lease)?;
+        self.execute_ok(HostCommand::SetGuiParent {
+            handle: self.instance,
+            parent,
+        })
+    }
+
+    fn set_focus(
+        &mut self,
+        _session: PluginEditorSessionId,
+        focused: bool,
+    ) -> Result<(), EditorOpError> {
+        self.execute_ok(HostCommand::SetGuiFocus {
+            handle: self.instance,
+            focused,
+        })
+    }
+
+    fn send_key(
+        &mut self,
+        _session: PluginEditorSessionId,
+        event: ruviform_plugin_core::GuiKeyEvent,
+    ) -> Result<(), EditorOpError> {
+        self.execute_ok(HostCommand::SendGuiKey {
+            handle: self.instance,
+            event,
+        })
+    }
+}
+
+fn capabilities_from_bits(bits: u32) -> EditorCapabilities {
+    let support = |bit: u32| {
+        if bits & (1 << bit) != 0 {
+            EditorSupport::Supported
+        } else {
+            EditorSupport::Unsupported
+        }
+    };
+    EditorCapabilities {
+        dock: support(0),
+        float: support(1),
+        resize: support(2),
+        hide_show: support(3),
+        reparent: support(4),
+        ime: support(5),
+        popup: support(6),
+        close: support(7),
+        input: support(8),
+        focus: support(9),
+    }
+}
+
+fn map_host_error(error: HostError) -> EditorOpError {
+    match error {
+        HostError::Unsupported => EditorOpError::Unsupported,
+        HostError::InvalidHandle | HostError::Failed => EditorOpError::HostLost,
+        HostError::PluginFailed => EditorOpError::Plugin,
+        HostError::Ipc => EditorOpError::Io,
+        HostError::InvalidValue => EditorOpError::InvalidValue,
+        HostError::EndpointUnavailable => EditorOpError::InvalidState,
+        _ => EditorOpError::Internal,
+    }
+}
+
 /// Engine plus its composition-owned host observation seam. Returning
 /// the two together keeps the production composition path explicit:
 /// tests and future product diagnostics observe the same host instances
@@ -260,6 +563,7 @@ fn finish_composition(
     config: SessionEngineConfig,
     processors: PluginHostProcessors,
 ) -> SessionRoutingEngine {
+    let host = processors.host();
     let cell = processors.param_catalog_cell();
     let drain = processors.report_drain();
     let engine = SessionRoutingEngine::new(config);
@@ -267,6 +571,10 @@ fn finish_composition(
     engine.set_param_catalog(cell);
     app.attach_routing_engine(engine.clone());
     app.set_control_report_drain(drain);
+    app.set_plugin_editor_host(Box::new(SameInstancePluginEditorHost::new(
+        host,
+        engine.clone(),
+    )));
     engine
 }
 

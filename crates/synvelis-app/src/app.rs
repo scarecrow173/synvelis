@@ -1161,12 +1161,12 @@ impl SynvelisApp {
                 continue;
             };
             let instance = synvelis_player::StablePluginInstanceId::new(entry.snapshot.instance);
-            let host_has_instance = self
-                .ui
-                .plugin_editor_host
-                .as_mut()
-                .and_then(|host| host.resolve(instance))
-                .is_some();
+            let host_has_instance = self.ui.plugin_editor_host.as_mut().is_some_and(|host| {
+                matches!(
+                    host.resolve_in_project(self.workspace.session().project(), instance),
+                    crate::plugin_dock::PluginEditorResolution::Live(_)
+                )
+            });
             if !host_has_instance {
                 rejected.push(json!({
                     "view_id": entry.view_id,
