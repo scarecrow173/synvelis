@@ -177,7 +177,7 @@ matrix で使う領域 ID を先に定義する。
 
 | Property ID / harness | 旧契約 | 現行検証・verdict・cost | 必要保証・risk・assurance | subject/境界 | 領域・除外・未証明 | 新検証案 |
 | --- | --- | --- | --- | --- | --- | --- |
-| K-GJ-01 `replay_contract_bounded` | ≤44byte任意streamでGJ-P01相当の分類契約 | sv601ではsolver起動後OOM/VM crash・NotRun。cost不明 | Required・致命・Bounded Exhaustive(未完了) | 製品gateway replay | K-STREAM44。44byte超・cap・file/recoveryは未証明 | 代表proof。runner分割/選択実行/KANI_JOBS=1または2で再測定し、proof boundaryを縮めずに原因分類 |
+| K-GJ-01 `replay_contract_bounded` | ≤44byte任意streamでGJ-P01相当の分類契約 | slice7 selective baseline/final は shell timeout・NotRun/cause class solver。VT未取得。len0..19 input-partition 対照も timeout | Required・致命・Bounded Exhaustive(未完了) | 製品gateway replay | K-STREAM44。44byte超・cap・file/recoveryは未証明 | selective rerun は記録済み。次は replay allocation/prefix再replay/parse loop を coverage-preserving に分離する |
 | K-GJ-02 `encode_replay_roundtrip_bounded` | 固定12byte payloadのseq0 roundtrip | Pass・0/642 failed (6 unreachable)・Verification Time 33.076668s・runner wall-clock 104.125s・sync `34e69fb27774f41f6aded1a24320be90ffd7477a`（historical sv601 45.5s） | Required・高・Bounded Exhaustive | gateway encode/replay | K-FIXED12。可変長・複数recordは未証明 | 代表proofとして維持。passを全長証明へ転用しない |
 | K-GJ-03 `nonzero_seq_is_gap_bounded` | 固定8byte payload・任意seq≠0がSequenceGap | Pass・0/610 failed (10 unreachable)・Verification Time 24.030256s・runner wall-clock 67.862s・sync `34e69fb27774f41f6aded1a24320be90ffd7477a`（historical sv601 31.4s） | Required候補・高・Bounded Exhaustive | gateway encode/replay | K-FIXED8-NONZERO。複数record欠番は未証明 | 維持。録音側同型proof追加は次sliceで費用比較 |
 | K-RJ-01 `replay_journal_contract_bounded` | ≤44byte任意streamでRJ-P01相当の分類契約 | NotRun/cause class solver。slice5 baseline runner 418.234s/外部停止、再設計後 final runner 354.804s/外部停止。`VERIFICATION:- SUCCESSFUL` なし | Required・致命・Bounded Exhaustive(未完了) | 製品recording replay | K-STREAM44。全StopReasonは到達可能だが、最小valid frame 45byte未満のため valid record decode成功・非空verified records・Chunk allocation・長大stream/cap/FSは未証明 | slice5で short-input frontier/flat decode/small-input CRC/unwind(40) へ再設計したが solver 未完了。次は harness 分割または更なる solver cost 切り分け |
@@ -316,7 +316,7 @@ slice 2 の runner は `pass`/`fail`/`not_run(environment_blocked)` の語彙を
 
 ### 9.2 選択実行と反復手順
 
-1. 選択実行 interface は `KANI_PACKAGE` と `KANI_HARNESS` として実装済みである。`K-RJ-04`・`K-RJ-03` は `KANI_PACKAGE=synvelis-recording KANI_JOBS=1` で実行し、実測コマンドと raw output を `evidence/sv659/formal-proof-runs.jsonl` に記録した。`K-RJ-01` は slice 5 で selective baseline と boundary 再設計後の最終候補を実行し、その verdict を同 ledger に記録する。`K-RJ-02` は slice 6 で kind 分割した 2 shard の selective proof を実行し、その verdict を同 ledger に記録する。`K-GJ-01` は未実行である。
+1. 選択実行 interface は `KANI_PACKAGE` と `KANI_HARNESS` として実装済みである。`K-RJ-04`・`K-RJ-03` は `KANI_PACKAGE=synvelis-recording KANI_JOBS=1` で実行し、実測コマンドと raw output を `evidence/sv659/formal-proof-runs.jsonl` に記録した。`K-RJ-01` は slice 5 で selective baseline と boundary 再設計後の最終候補を実行し、その verdict を同 ledger に記録する。`K-RJ-02` は slice 6 で kind 分割した 2 shard の selective proof を実行し、その verdict を同 ledger に記録する。`K-GJ-01` は slice 7 で selective baseline/final を実行し、いずれも NotRun/cause class solver として記録した。Required proof は未完了である。
 2. 既定 `-j4` で memory class が疑われたら、proof boundを変えずに `KANI_JOBS=2`、次に `KANI_JOBS=1` で再実行する。
 3. 同一 harness を同一環境で 2 回実行し、wall-clock/peak memory/終了形を比較する。1回だけ成功しても不安定なら pass とせず、再現条件を書く。
 4. WSL VM crash が出たら同じVMで連続再試行せず、Windows event/WSL journal/sibling CBMC有無を記録してから再起動またはクリーン環境で再実行する。
@@ -330,6 +330,14 @@ slice 3 では次の 3 件を `KANI_JOBS=1` で再実行した。いずれも ca
 
 mutation は 1 件ずつ適用し、変異 diff、canonical `mise run test-formal` の exit code、検出 test、revert 後の緑を `evidence/sv659/mutation-runs.jsonl` に記録する。mutation killed は oracle の検出能力証拠であり、Property 自体の assurance kind を引き上げない。
 
+### 9.3 slice 7 — K-GJ-01 replay classification の cost/cause 観測
+
+slice 7 では `KANI_PACKAGE=synvelis-gateway KANI_HARNESS=replay_contract_bounded KANI_JOBS=1 mise run test-formal-kani` を shell 側 timeout wrapper 付きで実行した。baseline は runner elapsed 358.582s・shell 360s・wrapper exit 124・cargo-kani exit 143・`harnesses_matched=1` で、`VERIFICATION:- SUCCESSFUL`、反例、unwinding assertion failure はなかった。cause class は `solver` であり、product oracle failure ではない。
+
+coverage-preserving な input-domain partition を検討し、長さ帯と先頭 frame の CRC 到達/一致で元の ≤44 byte 領域を分ける shard 草案を作った。しかし最も簡単な `len00_19` 域でさえ、元実装、`unwind(40)`、fixed-offset parse/start-attempt cap/short-input frontier、4-bit small CRC、proptest-only code の `cfg(not(kani))` 除外を組み合わせた対照で 180〜240s の shell budget を超えて外部停止した。zero-length valid frame を排除できない gateway では input-domain partition だけでは solver 完走に十分でないと判断し、proof を通さない再設計を最終コードへ残さなかった。したがって最終 head の製品 `journal.rs` と `replay_contract_bounded` harness は baseline と同じである。
+
+この観測は支配因を一意に確定するものではない。CBMC は symbolic branch を単純に全除去するわけではないため、`len00_19` が止まっても CRC だけが原因とは言えない。次の分解は replay loop、dynamic `Vec<JournalRecord>` allocation/copy、prefix 再 replay、parse loop の責務を coverage-preserving に分離し、zero-length valid frame と非空 verified records を coverage から落とさない設計を要する。
+
 ## 10. Ruviform への還元判定
 
 Ruviform へ還元すべきものは、製品固有 Property ではなく、複数製品で再利用できる runner/evidence 基盤だけである。具体的には、harnessごとの verdict/cause/resource 使用量を機械可読に残す実行器、Kani/WSL環境検出、選択実行・再実行計画、assurance metadata schema が候補になる。一方、Journal frame、WireRequest、GrantPolicy、SessionState、Recording recovery は Synvelis の製品契約なので Ruviform に移さない。Ruviform 側の proof や runner pass を Synvelis 製品契約の pass へ転用もしない。
@@ -338,7 +346,7 @@ Ruviform へ還元すべきものは、製品固有 Property ではなく、複�
 
 ## 11. 次 slice への引き継ぎ
 
-- `K-RJ-01` の solver 完走（slice5 は NotRun/cause class solver）、`K-GJ-01` の実走、既存 pass 3 件を含む回帰、harnessごとの peak memory 計測と full cause classifier。
+- `K-RJ-01` の solver 完走（slice5 は NotRun/cause class solver）、`K-GJ-01` の coverage-preserving な次分解（slice7 は NotRun/cause class solver）、既存 pass 3 件を含む回帰、harnessごとの peak memory 計測と full cause classifier。
 - Authorization pure core の抽出可否を判断し、Wire scan・存在秘匿・descriptor・budget・grant次元・scope/effectsの代表BEを設計どおり実装するかを決める。
 - Recovery ordering model の atomic action/仮定を確定し、TLA+ 等の tool-fit と最小modelを作る。
 - mutation は slice3 で CRC除去、seq検査除去、wire forbidden token削除、deny先攻順序、budget消費条件の 5 件を実施し、いずれも killed として記録した。検出能力の詳細は mutation ledger と cost matrix を正本とする。

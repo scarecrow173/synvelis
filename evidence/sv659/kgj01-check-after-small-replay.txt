@@ -1,0 +1,9 @@
+[check] $ cargo check --locked --all-targets -p synvelis-gateway
+    Checking synvelis-gateway v0.1.0 (G:\orca\workspaces\synvelis\sv659-kgj01\crates\synvelis-gateway)
+    Checking synvelis-script v0.1.0 (G:\orca\workspaces\synvelis\sv659-kgj01\crates\synvelis-script)
+    Checking synvelis-automation v0.1.0 (G:\orca\workspaces\synvelis\sv659-kgj01\crates\synvelis-automation)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 14.37s
+mbx[cache]: 0 hits, 1 misses, 36 not looked up, 37 incremental; 0 B downloaded, 0 B uploaded, 0 B stored locally
+mbx[gc]: removed 1 target directories (2.6 GiB logical, 1 abandoned and 0 live); 4.7 GiB logical remain, 2.6 GiB released on disk
+mbx[gc]: evicted 0 objects and 0 action results (34.3 MiB logical); 130.0 GiB logical remain
+mbx[savings]: the checkouts are gone. their 12.2 TiB logical has gone to join them.

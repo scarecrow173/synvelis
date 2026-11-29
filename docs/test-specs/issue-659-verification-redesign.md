@@ -229,3 +229,26 @@ slice 6 は K-RJ-02 recording encode/replay round-trip だけを対象にした�
 ## slice 6 結果の正本
 
 `evidence/sv659/formal-proof-runs.jsonl`、`slice6-krj02-baseline-encode-replay-roundtrip-bounded.txt`、`slice6-krj02-finalhead-checkpoint.txt`、`slice6-krj02-finalhead-finalize.txt`、`slice6-final-*.txt`、および `evidence/sv659/verification.md` を正本とする。
+
+## slice 7 K-GJ-01 replay classification boundary の検証 matrix
+
+slice 7 は K-GJ-01 `replay_contract_bounded` だけを対象に、現行 harness の baseline、cause 切り分け、coverage-preserving 再設計の可否判断、最終 selective proof、非回帰レーンを行った。K-RJ-01/K-RJ-02、Authorization、Recovery ordering、full lane は対象外である。
+
+| ID | 対象 | 方法 | Expected | 結果 |
+| --- | --- | --- | --- | --- |
+| SV659-S7-B1 | 現行 K-GJ-01 baseline | `KANI_PACKAGE=synvelis-gateway KANI_HARNESS=replay_contract_bounded KANI_JOBS=1 mise run test-formal-kani` を shell timeout wrapper 付きで実行 | raw output・matched harness・終了形を記録し、timeout を Pass と混同しない | NotRun/cause class `solver`。runner 358.582s・shell 360s・wrapper exit 124・cargo-kani exit 143。`VERIFICATION:- SUCCESSFUL` なし |
+| SV659-S7-D1 | cost 切り分け | 長さ帯/先頭 CRC 到達の input-domain partition 草案と、fixed-offset parse、short-input frontier、small CRC、proptest-only code 除外の対照を `len00_19` で実行 | oracle・入力領域・製品 `replay` 呼出しを弱めず支配因を絞る | 最も簡単な `len00_19` 域でも各対照が 180〜240s shell timeout。支配因は未確定だが input-domain partition だけでは不足。proof を通せない再設計は最終コードに残さない |
+| SV659-S7-K1 | 最終 head 相当の K-GJ-01 selective proof | 同上 canonical invocation を実行 | `VERIFICATION:- SUCCESSFUL`・runner pass・exit 0・matched=1 | NotRun/cause class `solver`。runner 358.64s・shell 361s・wrapper exit 124・cargo-kani exit 143・harnesses_matched=1。`VERIFICATION:- SUCCESSFUL` なし |
+| SV659-S7-O1 | oracle 非弱化 | diff と対照実験の coverage map を確認 | ≤44 byte 任意 byte、prefix/seq/CleanEnd/prefix 再 replay oracle、zero-length valid frame、非空 valid records、製品 `replay` 呼出し、unwinding assertion を維持 | Pass（設計判断）。shard 草案は元領域を覆う分割だったが、完走しないため採用せず、最終製品/harness は baseline と同一。oracle weakening は導入していない |
+| SV659-S7-N1 | 非回帰レーン | `mise run test-formal`、`mise run check synvelis-gateway`、`mise run lint synvelis-gateway`、`mise run test synvelis-gateway` | exit 0 | すべて Pass。exit 0。`mise run test-formal` は gateway 35/35・recording 15/15 |
+| SV659-S7-N2 | fmt lane | `mise run fmt-check` | exit 0 | Pass。exit 0 |
+
+## slice 7 oracle detail
+
+K-GJ-01 は引き続き Required proof 未完了である。shell exit 124、runner verdict `fail`、cargo-kani exit 143 は外部 timeout 停止を示し、product oracle failure ではない。反例と unwinding assertion failure は出力されていない。gateway の最小 valid frame は 20 byte（16 byte header + 0 byte payload + 4 byte crc）なので、≤44 byte proof が Pass した場合でもその保証は zero-length valid frame と一部の非空 valid records を含む ≤44 byte stream の内側だけである。44 byte 超、`MAX_PAYLOAD`/cap、可変長大 payload、file journal、FS recovery、Authorization、製品全体へ転用しない。
+
+`len00_19` が完走しなかったことは、CRC、replay loop、dynamic `Vec<JournalRecord>` allocation/copy、prefix 再 replay のどれが支配因かを確定しない。CBMC は symbolic branch を単純に全除去しないためである。次の coverage-preserving 分解は input-domain partition だけでなく、replay/parse/allocation/prefix 再 replay の責務分離を検討する必要がある。製品 CRC32 は最終的に変更していないため、M-GJ-CRC の既存 mutation 証拠は現行実装に対して有効である。
+
+## slice 7 結果の正本
+
+selective proof invocation は `evidence/sv659/formal-proof-runs.jsonl`、baseline raw output は `evidence/sv659/kgj01-baseline-replay-contract-bounded.txt`、最終 raw output は `evidence/sv659/kgj01-final-replay-contract-bounded.txt`、対照実験は `evidence/sv659/kgj01-exp-*.txt`、非回帰レーンは `evidence/sv659/kgj01-canonical-nonproof.txt` を正本とする。人間向けの完全な記録は `evidence/sv659/verification.md` に記録する。
