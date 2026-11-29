@@ -72,7 +72,7 @@ run = "cargo build --locked -p synvelis-plugin-test-l1-runner && cargo test --lo
 
 [tasks.test-pc-c4-l1]
 description = "Build the test-only L1 runners and run the PC-C4 real ABI binding tests"
-run = "cargo build --locked -p synvelis-plugin-test-l1-runner && cargo test --locked -p synvelis-app --test pc_c4_l1_real_abi_binding -- --ignored --test-threads=1 --nocapture"
+run = "cargo build --locked -p synvelis-plugin-test-l1-runner && cargo test --locked -p synvelis-app --test pc_c4_l1_real_abi_binding -- --ignored --test-threads=1 --nocapture && cargo test --locked -p synvelis-app --test pc_c4_l1_typed_rejects -- --ignored --test-threads=1 --nocapture"
 
 # TIM-03 (#127) transport application slice: production composition に
 # BoundaryDeclaration を供給し、tempo/loop/seek/automation を実 L1

@@ -524,6 +524,7 @@ Directory: `docs/test-specs`
 | TSPEC-iHM3SpiejBbfVhTbjCGjfdoT | SV-GPUI-02 PluginDock native slot テスト仕様 — shared surface authority + GPUI-simulated binding (synvelis#176) | approved | [sv-gpui-02-plugin-dock-native-slot.md](./sv-gpui-02-plugin-dock-native-slot.md) |
 | TSPEC-svgpui02-native-composition | SV-GPUI-02 native composition authority テスト仕様 — headless/GPUI-simulated/uitest/native build-link 証拠分類 | draft | [sv-gpui-02-native-composition.md](./sv-gpui-02-native-composition.md) |
 | TSPEC-pcC4L1RealAbi01 | PC-C4 L1 real ABI binding test spec | approved | [pc-c4-l1-real-abi-binding.md](./pc-c4-l1-real-abi-binding.md) |
+| TSPEC-pcC4L1TypedReject01 | PC-C4 L1 typed reject matrix test spec | approved | [pc-c4-l1-typed-rejects.md](./pc-c4-l1-typed-rejects.md) |
 | TSPEC-SV114SVOSCONSUMER000001 | SV-OS consumer catalog verification matrix (synvelis#114) | approved | [sv114-svos-consumer-catalog.md](./sv114-svos-consumer-catalog.md) |
 | TSPEC-Tim04PermissionMatrix01 | TIM-04 permission fault matrix test spec | approved | [tim-04-permission-matrix.md](./tim-04-permission-matrix.md) |
 | TSPEC-rf1029v5Nx8Lp2Qw7Km4Ty6Zs1Jd | SV#28 Ruviform pin 更新 検証仕様（87a7ba8f → 0479fa62 / rf#1029） | approved | [sv28-ruviform-pin-rf1029.md](./sv28-ruviform-pin-rf1029.md) |
