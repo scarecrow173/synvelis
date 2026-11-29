@@ -875,7 +875,7 @@ fn plugin_dock_err(e: &PluginDockError) -> ErrorBody {
         | PluginDockError::Session(
             EditorSessionError::InvalidValue | EditorSessionError::SessionBusy,
         ) => codes::INVALID_PARAMS,
-        PluginDockError::NoSlot => codes::UNAVAILABLE,
+        PluginDockError::NoSlot | PluginDockError::Unavailable => codes::UNAVAILABLE,
         PluginDockError::Session(EditorSessionError::Ops(op)) | PluginDockError::Ops(op) => {
             match op {
                 EditorOpError::Unsupported | EditorOpError::HostLost => codes::UNAVAILABLE,
@@ -4491,8 +4491,15 @@ impl SynvelisApp {
             &title,
             geometry,
             Some(instance),
-            |dock, sessions, host| {
-                dock.open(sessions, host, instance, size, placement.to_attach_mode())
+            |dock, sessions, host, project| {
+                dock.open_with_project(
+                    sessions,
+                    host,
+                    project,
+                    instance,
+                    size,
+                    placement.to_attach_mode(),
+                )
             },
         )?;
         let status = self.plugin_dock_status_of(report.view)?;
@@ -4640,7 +4647,9 @@ impl SynvelisApp {
             &title,
             geometry,
             Some(instance),
-            |dock, sessions, host| dock.restore(sessions, host, &snapshot),
+            |dock, sessions, host, project| {
+                dock.restore_with_project(sessions, host, project, &snapshot)
+            },
         )?;
         let status = self.plugin_dock_status_of(report.view)?;
         self.ui_pump();
@@ -4771,6 +4780,7 @@ impl SynvelisApp {
             &mut PluginDock,
             &mut PluginEditorSessions,
             &mut crate::plugin_dock::PluginEditorHostObj,
+            &synvelis_project::Project,
         ) -> Result<R, PluginDockError>,
     ) -> Result<R, ErrorBody> {
         let inst = parse_view_instance(view)
@@ -4839,7 +4849,8 @@ impl SynvelisApp {
             .as_deref_mut()
             .ok_or_else(|| internal("plugin editor host vanished"))?;
         let sessions = &mut self.ui.plugin_sessions;
-        f(dock, sessions, host).map_err(|e| plugin_dock_err(&e))
+        let project = self.workspace.session().project();
+        f(dock, sessions, host, project).map_err(|e| plugin_dock_err(&e))
     }
 
     /// Commit/reattach hook — migrates/re-parents the panel's slot and

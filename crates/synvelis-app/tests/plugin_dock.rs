@@ -21,11 +21,17 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use ruviform_plugin_core::{ParentSlotLease, PluginEditorSessionId, PluginHandle};
+use ruviform_plugin_core::{
+    BufferView, BufferViewMut, ErasedPlugin, EventList, GuiHandle, GuiSize, HostError, ParentLease,
+    ParentSlotLease, Plugin, PluginDescriptor, PluginEditorSessionId, PluginFactory, PluginHandle,
+    PluginProcessor, PrepareError, ProcessConfig, ProcessContext, ProcessResult, TransportInfo,
+    erase, erase_sendable,
+};
 use ruviform_plugin_host::{
     AttachMode, EditorCapabilities, EditorOpError, EditorSessionError, EditorSessionOps,
     EditorSessionState, EditorSize, LeaseRedeemer, PluginEditorSessions, SessionClock,
@@ -43,10 +49,15 @@ use ruviform_ui_test::{FakeDriver, FakeNativeSlot};
 
 use synvelis_app::plugin_dock::{NativeSlotAuthority, SharedNativeSlotAuthority};
 use synvelis_app::{
-    NativeShell, PluginDock, PluginDockError, PluginDockPlacement, PluginEditorHost, SynvelisApp,
-    main_view_id, main_view_targets, secondary_view_id, secondary_view_targets,
+    NativeShell, PluginDock, PluginDockError, PluginDockPlacement, PluginEditorHost, ProductPlugin,
+    SessionEngineConfig, SynvelisApp, compose_routing_engine, main_view_id, main_view_targets,
+    secondary_view_id, secondary_view_targets,
 };
 use synvelis_player::StablePluginInstanceId;
+use synvelis_project::{
+    BuildBudget, BuildMode, Command, PluginRef, ProcessorBinding, ProjectOp, RuntimeClockEpochRef,
+    RuntimeInstanceId,
+};
 
 // ---------------------------------------------------------------------------
 // Shared test slot authority — headless `FakeNativeSlot` fixture
@@ -1093,6 +1104,287 @@ fn ops_fixture_full(host: Option<FakeEditorHost>, with_authority: bool) -> OpFix
     }
 }
 
+fn sv176_engine_config() -> SessionEngineConfig {
+    SessionEngineConfig {
+        media_root: std::env::temp_dir().join("synvelis-sv176-editor-host-media"),
+        engine: synvelis_player::lowering::EngineConfig {
+            sample_rate: 48_000,
+            channels: 2,
+            block_frames: 256,
+        },
+        prefetch: ruviform_media_reader::PrefetchConfig {
+            block_frames: 256,
+            block_count: 8,
+            channels: 2,
+            sample_rate: 48_000,
+        },
+        budget: BuildBudget {
+            max_nodes: 4_096,
+            max_connections: 16_384,
+            max_frames: 512,
+        },
+        mode: BuildMode::Realtime,
+        runtime_instance: RuntimeInstanceId(1),
+        device_clock_epoch: RuntimeClockEpochRef(1),
+        engine_config_generation: 1,
+    }
+}
+
+fn insert_test_processor(app: &mut SynvelisApp, descriptor: &str) -> u64 {
+    let c = app.workspace_mut().session_mut().controller_mut();
+    let strip = c
+        .live()
+        .routing
+        .strips
+        .values()
+        .next()
+        .expect("bootstrap strip")
+        .id;
+    c.apply(Command {
+        expected_revision: c.live_revision(),
+        op: ProjectOp::InsertProcessor {
+            strip_id: strip,
+            index: 0,
+            name: "sv176-test".into(),
+            binding: ProcessorBinding::Resolved(PluginRef {
+                descriptor: descriptor.into(),
+                version: "0.1.0".into(),
+                capability_revision: 0,
+            }),
+            sidechain_input: false,
+        },
+    })
+    .expect("insert processor");
+    c.live()
+        .plugin_instances
+        .instances
+        .values()
+        .next()
+        .expect("processor identity minted")
+        .id
+        .get()
+}
+
+const SV176_TEST_DESCRIPTOR: PluginDescriptor = PluginDescriptor {
+    id: "org.synvelis.test.sv176-editor-host",
+    name: "SV176 Editor Host Probe",
+    vendor: "Synvelis",
+    version: "0.1.0",
+    features: &[],
+};
+
+type GuiLog = Arc<Mutex<Vec<String>>>;
+
+struct Sv176EditorPlugin {
+    log: GuiLog,
+}
+
+impl PluginProcessor for Sv176EditorPlugin {
+    fn prepare(
+        &mut self,
+        _config: &ProcessConfig,
+        _context: &mut ProcessContext,
+    ) -> Result<(), PrepareError> {
+        Ok(())
+    }
+
+    fn process<I, O>(
+        &mut self,
+        _inputs: &[I],
+        _outputs: &mut [O],
+        _events: EventList<'_>,
+        _transport: Option<TransportInfo>,
+        _context: &mut ProcessContext,
+    ) -> ProcessResult
+    where
+        I: BufferView,
+        O: BufferViewMut,
+    {
+        ProcessResult::CONTINUE
+    }
+}
+
+impl Plugin for Sv176EditorPlugin {
+    fn descriptor(&self) -> PluginDescriptor {
+        SV176_TEST_DESCRIPTOR
+    }
+
+    fn params(&self) -> &[ruviform_plugin_core::ParamInfo] {
+        &[]
+    }
+
+    fn open_gui(&mut self, parent: ParentLease) -> Result<GuiHandle, HostError> {
+        self.log
+            .lock()
+            .unwrap()
+            .push(format!("open:{}:{}", parent.generation(), parent.payload()));
+        Ok(GuiHandle::new(1))
+    }
+
+    fn close_gui(&mut self) -> Result<(), HostError> {
+        self.log.lock().unwrap().push("close".into());
+        Ok(())
+    }
+
+    fn set_gui_size(&mut self, size: GuiSize) -> Result<(), HostError> {
+        self.log
+            .lock()
+            .unwrap()
+            .push(format!("size:{}x{}", size.width, size.height));
+        Ok(())
+    }
+
+    fn set_gui_visibility(&mut self, visible: bool) -> Result<(), HostError> {
+        self.log.lock().unwrap().push(format!("visible:{visible}"));
+        Ok(())
+    }
+
+    fn set_gui_parent(&mut self, parent: ParentLease) -> Result<(), HostError> {
+        self.log.lock().unwrap().push(format!(
+            "parent:{}:{}",
+            parent.generation(),
+            parent.payload()
+        ));
+        Ok(())
+    }
+
+    fn set_gui_focus(&mut self, focused: bool) -> Result<(), HostError> {
+        self.log.lock().unwrap().push(format!("focus:{focused}"));
+        Ok(())
+    }
+}
+
+struct Sv176EditorFactory {
+    log: GuiLog,
+}
+
+impl PluginFactory for Sv176EditorFactory {
+    fn descriptor(&self) -> PluginDescriptor {
+        SV176_TEST_DESCRIPTOR
+    }
+
+    fn create(&self) -> Box<dyn ErasedPlugin> {
+        erase(Sv176EditorPlugin {
+            log: Arc::clone(&self.log),
+        })
+    }
+
+    fn create_sendable(&self) -> Option<Box<dyn ErasedPlugin + Send>> {
+        Some(erase_sendable(Sv176EditorPlugin {
+            log: Arc::clone(&self.log),
+        }))
+    }
+}
+
+fn production_editor_ops_fixture() -> (OpFixture, u64, GuiLog) {
+    let mut app = SynvelisApp::new(BackendReport::available("gpui", "test-0.1".to_string()));
+    let instance = insert_test_processor(&mut app, SV176_TEST_DESCRIPTOR.id);
+    let log: GuiLog = Arc::new(Mutex::new(Vec::new()));
+    compose_routing_engine(
+        &mut app,
+        sv176_engine_config(),
+        vec![ProductPlugin {
+            factory: Box::new(Sv176EditorFactory {
+                log: Arc::clone(&log),
+            }),
+            params: Vec::new(),
+        }],
+    );
+    let rev = app.workspace().session().revision();
+    app.workspace_mut()
+        .session_mut()
+        .apply(
+            ProjectOp::SetProjectName {
+                name: "sv176-production-live".into(),
+            },
+            rev,
+        )
+        .expect("trigger routing publish");
+    app.set_native_slot_authority(test_authority());
+    let mut shell = NativeShell::new(app, Duration::from_millis(16)).expect("compose shell");
+    let mut driver = FakeDriver::new();
+    let w1 = shell.open_main(&mut driver).expect("main window");
+    ready(&mut shell, &mut driver, w1);
+    let w2 = driver
+        .create_window(&WindowSpec {
+            title: "Synvelis — Secondary".to_string(),
+            ..WindowSpec::default()
+        })
+        .expect("second window");
+    ready(&mut shell, &mut driver, w2);
+    shell
+        .attach_view(&mut driver, w1, &main_view_id(), &main_view_targets())
+        .expect("attach view-1");
+    shell
+        .attach_view(
+            &mut driver,
+            w2,
+            &secondary_view_id(),
+            &secondary_view_targets(),
+        )
+        .expect("attach view-2");
+    (
+        OpFixture {
+            shell,
+            driver,
+            w1,
+            w2,
+        },
+        instance,
+        log,
+    )
+}
+
+fn production_ops_fixture() -> (OpFixture, u64) {
+    let mut app = SynvelisApp::new(BackendReport::available("gpui", "test-0.1".to_string()));
+    let instance = insert_test_processor(&mut app, "org.synvelis.test.sv176-missing-plugin");
+    compose_routing_engine(&mut app, sv176_engine_config(), Vec::new());
+    // The engine attaches after the insert above; one more committed
+    // revision makes it attempt a publish of the current project.
+    let rev = app.workspace().session().revision();
+    app.workspace_mut()
+        .session_mut()
+        .apply(
+            ProjectOp::SetProjectName {
+                name: "sv176-production".into(),
+            },
+            rev,
+        )
+        .expect("trigger routing publish");
+    app.set_native_slot_authority(test_authority());
+    let mut shell = NativeShell::new(app, Duration::from_millis(16)).expect("compose shell");
+    let mut driver = FakeDriver::new();
+    let w1 = shell.open_main(&mut driver).expect("main window");
+    ready(&mut shell, &mut driver, w1);
+    let w2 = driver
+        .create_window(&WindowSpec {
+            title: "Synvelis — Secondary".to_string(),
+            ..WindowSpec::default()
+        })
+        .expect("second window");
+    ready(&mut shell, &mut driver, w2);
+    shell
+        .attach_view(&mut driver, w1, &main_view_id(), &main_view_targets())
+        .expect("attach view-1");
+    shell
+        .attach_view(
+            &mut driver,
+            w2,
+            &secondary_view_id(),
+            &secondary_view_targets(),
+        )
+        .expect("attach view-2");
+    (
+        OpFixture {
+            shell,
+            driver,
+            w1,
+            w2,
+        },
+        instance,
+    )
+}
+
 fn ready(shell: &mut NativeShell, driver: &mut FakeDriver, window: WindowId) {
     driver.inject(DriverEvent::Windowed {
         window,
@@ -1399,6 +1691,55 @@ fn duplicate_instance_across_views_is_refused() {
     assert!(!ok, "duplicate instance must refuse");
     assert_eq!(err.unwrap().code, "invalid_params");
     assert!(panel_state(&mut f, w1, "view-9")["session"].is_string());
+}
+
+/// The injected production seam resolves the authored project stable id
+/// to the live instance owned by the same composition host. Successful
+/// open evidence is the test plugin's own host-side GUI call receiving
+/// the redeemed parent lease — no parallel host or fabricated handle
+/// could produce that call.
+#[test]
+fn production_injected_host_opens_same_live_instance() {
+    let (mut f, instance, log) = production_editor_ops_fixture();
+    let w1 = f.w1;
+    let opened = open_ok(&mut f, w1, "view-9", instance);
+    assert_eq!(opened["opened"], true);
+    assert_eq!(opened["mode"], "docked");
+    let log = log.lock().unwrap().clone();
+    assert_eq!(log.len(), 1, "exactly one same-host open call: {log:?}");
+    assert!(
+        log[0].starts_with("open:"),
+        "same-host open evidence missing: {log:?}"
+    );
+}
+
+/// Production composition injects the same-instance seam even for an
+/// empty registry. An authored stable identity whose plugin has no
+/// live endpoint is typed `unavailable` — not an unknown-instance
+/// caller fault and never a fabricated handle.
+#[test]
+fn production_injected_host_empty_registry_is_unavailable() {
+    let (mut f, instance) = production_ops_fixture();
+    let w1 = f.w1;
+    let (ok, _, err) = op(
+        &mut f,
+        w1,
+        "popen-prod-empty",
+        "syn.plugin_dock.open",
+        json!({
+            "view_id": "view-9",
+            "window_id": w1.to_string(),
+            "instance": instance,
+        }),
+    );
+    assert!(!ok);
+    let err = err.unwrap();
+    assert_eq!(err.code, "unavailable");
+    assert!(
+        err.message.contains("live host endpoint"),
+        "unexpected refusal: {}",
+        err.message
+    );
 }
 
 /// No installed adapter → `unavailable`, never a fake attach. This is
