@@ -1,0 +1,7 @@
+[check] $ cargo check --locked --all-targets -p synvelis-gateway
+    Checking synvelis-gateway v0.1.0 (G:\orca\workspaces\synvelis\sv659-kgj01\crates\synvelis-gateway)
+    Checking synvelis-script v0.1.0 (G:\orca\workspaces\synvelis\sv659-kgj01\crates\synvelis-script)
+    Checking synvelis-automation v0.1.0 (G:\orca\workspaces\synvelis\sv659-kgj01\crates\synvelis-automation)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 8.86s
+mbx[cache]: 0 hits, 0 misses, 36 not looked up, 37 incremental; 0 B downloaded, 0 B uploaded, 0 B stored locally
+mbx[savings]: 12.2 TiB logical of outputs had survived their checkouts. an unnatural state, now corrected.

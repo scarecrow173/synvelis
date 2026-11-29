@@ -157,7 +157,7 @@ compile-time に保証される（新 variant 追加はコンパイルエラー�
 
 | Harness | Bound | 未証明領域 | 補完 |
 | --- | --- | --- | --- |
-| `gateway::replay_contract_bounded` | stream = 長さ ≤44 byte の任意 byte 列。`#[kani::unwind(64)]` | 44 byte 超 stream・`MAX_PAYLOAD` cap 経路（bound 内では構造的に到達不可） | proptest `replay_arbitrary_bytes_contract`（≤512B）+ cap 実測 test |
+| `gateway::replay_contract_bounded` | stream = 長さ ≤44 byte の任意 byte 列。`#[kani::unwind(64)]`。slice7 の現行 verdict は NotRun/cause class `solver` | 44 byte 超 stream・`MAX_PAYLOAD` cap 経路（bound 内では構造的に到達不可）。Pass していないため ≤44 byte 内の保証も未確立 | proptest `replay_arbitrary_bytes_contract`（≤512B）+ cap 実測 test |
 | `gateway::encode_replay_roundtrip_bounded` | payload = 固定 12 byte 任意列・seq0。`#[kani::unwind(48)]` | symbolic 長 payload（`Vec` 確保・memcpy の symbolic bound unwind を避けるため固定長） | proptest `encode_seq0_replays_clean`/`encode_stream_roundtrip` |
 | `gateway::nonzero_seq_is_gap_bounded` | payload = 固定 8 byte 任意列・seq = 0 以外任意 u64。`#[kani::unwind(48)]` | —（全 seq≠0 を symbolic に尽くす） | proptest `encode_nonzero_seq_is_gap` |
 | `recording::replay_journal_contract_bounded` | stream = 長さ ≤44 byte の任意 byte 列。`#[kani::unwind(40)]` | 44 byte 超 stream・cap 経路・valid record decode 成功経路（最小 valid frame は 45 byte） | proptest `replay_journal_arbitrary_bytes_contract` + cap 実測 test |
@@ -379,6 +379,16 @@ Specification の再構成と証跡/手順分離は引き続き `scarecrow173/sy
 - 再設計は wire format、公開 API、payload layout、CRC coverage、seq0、CleanEnd/1 record/payload equality oracle を変えない。fixed-size frame を固定位置 write で一度だけ構成し、Checkpoint/Finalize の kind 選択を 2 shard に分割した。両 shard は元の入力領域を覆い、全固定 field は symbolic のままである。
 - proof execution head `e68b3668ed86d05ec5467be6867c2e578861bd15` で Checkpoint は 0/1521 failed（35 unreachable）・Verification Time 154.95334s・runner 201.913s・shell 206.331s、Finalize は 0/1521 failed（34 unreachable）・Verification Time 211.01071s・runner 258.253s・shell 263.744sで Pass した。両方とも 300s Verification Time budget 内である。peak memory は unmeasured。`e68b3668ed86d05ec5467be6867c2e578861bd15` は proof/product code を含む実行基準 head であり、PR head はその docs/evidence/skill 同期だけを加えた descendant である（初回 evidence sync head `aac1cff2c0f06c15206f289cf4d93cc3282f51c1`。後続の docs-only correction も proof/product code を変えない）。
 - この Pass は Checkpoint/Finalize 固定長 kind・seq0・単一 record の内側だけの保証であり、Chunk、可変長、複数 record、cap、任意 corrupted stream、FS recovery、製品全体へ転用しない。
+
+## synvelis#659 slice 7 の同期点（2026-11-29）
+
+本節は K-GJ-01 `replay_contract_bounded` の baseline、cause 分類、再実行方法だけを同期する。Verification Specification 全体の再構成は引き続き `scarecrow173/synvelis#662` に委譲する。
+
+- selective rerun は `KANI_PACKAGE=synvelis-gateway KANI_HARNESS=replay_contract_bounded KANI_JOBS=1 mise run test-formal-kani` である。runner が timeout を持たないため、slice 7 では shell 側 wrapper で compile/loading を含む外部 budget を監視した。wrapper exit 124、cargo-kani exit 143、runner verdict `fail` を proof failure や Pass と混同しない。
+- baseline は runner elapsed 358.582s・shell 360s で外部停止した。最終 head 相当の実行も runner elapsed 358.64s・shell 361s で外部停止した。いずれも `VERIFICATION:- SUCCESSFUL`、反例、unwinding assertion failure はなく、cause class `solver` の NotRun である。product oracle failure ではない。peak memory は unmeasured。
+- input-domain partition（長さ帯と先頭 frame の CRC 到達/一致）と、fixed-offset parse、short-input frontier、small CRC、proptest-only code 除外の対照を試したが、最も簡単な `len00_19` 域でも 180〜240s shell budget で外部停止した。proof を通せない再設計を残す根拠がないため、最終コードは baseline の製品 `journal.rs` と harness を維持する。CRC32 実装は変更していないため、M-GJ-CRC の既存 mutation 証拠は有効である。
+- 現行 verdict は Pass ではないため、≤44 byte stream に対する新しい形式的保証はない。仮に将来 Pass しても、保証は ≤44 byte arbitrary byte stream の gateway replay 分類契約の内側だけである。gateway の最小 valid frame は 20 byte であり、この領域には zero-length valid frame と一部の非空 valid records が含まれるが、44 byte 超、`MAX_PAYLOAD`/cap、可変長大 payload、file journal、FS recovery、Authorization、製品全体へ転用しない。
+- 次の coverage-preserving 分解は input-domain partition だけでなく、replay loop、dynamic `Vec<JournalRecord>` allocation/copy、prefix 再 replay、parse loop の責務を分離し、zero-length valid frame と非空 verified records を coverage から落とさない設計を要する。
 
 ## Tool-fit 候補評価（再設計は synvelis#659）
 

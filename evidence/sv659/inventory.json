@@ -524,11 +524,11 @@
       "id": "K-GJ-01",
       "harness_or_test": "replay_contract_bounded",
       "old_contract": "≤44byte任意streamでGJ-P01相当の分類契約",
-      "current_verification_verdict_cost": "sv601ではsolver起動後OOM/VM crash・NotRun。cost不明",
+      "current_verification_verdict_cost": "sv601ではsolver起動後OOM/VM crash・NotRun。slice7 selective baseline/final も shell timeout・NotRun/cause class solver。Kani Verification Time 未取得。cost不明",
       "needed_assurance_risk_assurance_kind": "Required・致命・Bounded Exhaustive(未完了)",
       "subject_boundary": "製品gateway replay",
       "domain_assume_bounds_exclusions_unproven": "K-STREAM44。44byte超・cap・file/recoveryは未証明",
-      "new_verification_plan": "代表proof。runner分割/選択実行/KANI_JOBS=1または2で再測定し、proof boundaryを縮めずに原因分類"
+      "new_verification_plan": "selective rerun は記録済みだが未完了。次は replay allocation/prefix再replay/parse loop を coverage-preserving に分離し、zero-length valid frame を除外しない input/function decomposition を再設計する"
     },
     {
       "id": "K-GJ-02",

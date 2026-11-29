@@ -1,0 +1,1 @@
+{"shell_wrapper":"timeout --kill-after=10s 360s","timeout_seconds":360,"exit_code":124,"shell_elapsed_seconds":361,"artifact":"evidence/sv659/kgj01-final-replay-contract-bounded.txt"}
