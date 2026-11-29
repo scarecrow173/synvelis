@@ -464,6 +464,42 @@ impl EditorSessionOps for SharedHostEditorOps<'_> {
             event,
         })
     }
+
+    fn set_focus_target(
+        &mut self,
+        _session: PluginEditorSessionId,
+        target: ruviform_plugin_core::GuiFocusTarget,
+    ) -> Result<(), EditorOpError> {
+        self.execute_ok(HostCommand::SetGuiFocusTarget {
+            handle: self.instance,
+            target,
+        })
+    }
+
+    fn set_popup(
+        &mut self,
+        _session: PluginEditorSessionId,
+        kind: ruviform_plugin_core::GuiPopupKind,
+        open: bool,
+    ) -> Result<(), EditorOpError> {
+        self.execute_ok(HostCommand::SetGuiPopup {
+            handle: self.instance,
+            kind,
+            open,
+        })
+    }
+
+    fn drain_gui_requests(
+        &mut self,
+        _session: PluginEditorSessionId,
+        out: &mut Vec<ruviform_plugin_core::GuiRequest>,
+    ) -> Result<(), EditorOpError> {
+        // The pinned composite `PluginHost` does not vend the L0 queued
+        // request drain through its unified surface. Refuse the channel
+        // explicitly rather than reporting a possibly-false empty drain.
+        let _ = out;
+        Err(EditorOpError::Unsupported)
+    }
 }
 
 fn capabilities_from_bits(bits: u32) -> EditorCapabilities {

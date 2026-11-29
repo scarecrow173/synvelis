@@ -17,4 +17,6 @@ empty registry では authored stable identity が存在しても endpoint を�
 
 ## evidence の解釈
 
+queued GUI request drain は composite host endpoint が不足するため `Unsupported` とし、空の成功を報告しない。
+
 本 slice の成功 evidence は headless deterministic test、GPUI-simulated/semantic wiring、static native build-link の範囲である。real child HWND、pixel、input、IME、focus の real GUI evidence と混同しない。rf#630 real ABI test plugin を使ったとしても、in-process/headless の defined refusal または capability evidence に留め、Native Dock Pass に昇格しない。

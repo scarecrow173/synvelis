@@ -24,7 +24,7 @@ context-free な legacy `resolve` は production adapter では常に `None` と
 
 ## editor ops
 
-editor command は同じ shared `PluginHost` cell 経由で `HostCommand` に変換する。L0 slot は docked open/reattach を許し、L1 slot は現行 ruviform pin の構造制約どおり floating-only とし、`Docked` と reattach は lease redeem 前に `Unsupported` で拒否する。これは real Native Dock Pass ではなく、headless/in-process の defined refusal evidence である。
+editor command は同じ shared `PluginHost` cell 経由で `HostCommand` に変換する。L0 slot は docked open/reattach を許し、L1 slot は現行 ruviform pin の構造制約どおり floating-only とし、`Docked` と reattach は lease redeem 前に `Unsupported` で拒否する。focus target/popup verb は同じ composite command surface に委譲する。queued plugin→host GUI request drain は現行 pin の composite `PluginHost` が unified surface を vend しないため、空 drain を偽装せず `Unsupported` の defined refusal とする。これらは real Native Dock Pass ではなく、headless/in-process の defined refusal/capability evidence である。
 
 ## 除外事項
 
