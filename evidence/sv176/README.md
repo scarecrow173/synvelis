@@ -22,7 +22,7 @@
 | `mise run lint-app-uitest` | 0 | Required | Pass |
 | `mise run test-app-uitest` | 0 | Required | Pass（external-control/headless seam。real OS GUI ではない） |
 | `mise run check-headless-deps` | 0 | Required | Pass |
-| `mise run fmt-check` | 1 | Required | Unsupported/Fail（環境構造）: `cargo fmt --all` が全 workspace ファイルを 1 つの rustfmt コマンドへ連結し、verbose 実測 34,130 chars が Windows `CreateProcess` 上限 32,767 chars を超えて `os error 206`（ファイル名または拡張子が長すぎます）で起動失敗。変更した Rust ファイルは `mise exec -- rustfmt --edition 2024 <file>` で個別 formatting 済みだが canonical pass ではない |
+| `mise run fmt-check` | 0 | Required | Pass（short-path detached worktree `G:\s176fmt` で同一 HEAD を検査）。長い Orca worktree path 上では `cargo fmt --all` が全 workspace ファイルを 1 つの rustfmt コマンドへ連結し、verbose 実測 34,130 chars が Windows `CreateProcess` 上限 32,767 chars を超えて `os error 206` で起動失敗する環境制約を確認。short path では canonical コマンドが exit 0 |
 
 `crates/synvelis-player/src/host.rs` / `routing_engine.rs` は変更していないため synvelis-player lane はこの slice の必須対象外。
 
