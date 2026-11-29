@@ -328,3 +328,4 @@ Directory: `docs/designs`
 | DESIGN-SUG9rPAOFoDfmakB0eUSzg | SV#28 Ruviform pin ef848f5c 適応設計 | approved | [sv28-ruviform-pin-ef848f5c.md](./sv28-ruviform-pin-ef848f5c.md) |
 | DESIGN-afm127Qw3Ln8KrTyVzM1 | TIM-03 automation/frame-offset finite matrix | approved | [tim-03-automation-frame-matrix.md](./tim-03-automation-frame-matrix.md) |
 | — | SV-GPUI-02 same-instance editor host 設計 | approved | [sv-gpui-02-same-instance-editor-host.md](./sv-gpui-02-same-instance-editor-host.md) |
+| DES-pcC4L1RtContract01 | PC-C4 L1 RT allocation-free/non-blocking contract design | approved | [pc-c4-l1-rt-contract.md](./pc-c4-l1-rt-contract.md) |
