@@ -1,0 +1,3 @@
+[check] $ cargo check --locked --all-targets -p synvelis-player
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.05s
+mbx[savings]: 678.6 GiB shared among checkouts that each believe they are an only child.

@@ -276,5 +276,6 @@ Directory: `docs/specs`
 | SPEC-d7Tm03DynQw8Ln4Vx2Kr | TIM-03 dynamic musical transport | approved | [tim-03-dynamic-musical-transport.md](./tim-03-dynamic-musical-transport.md) |
 | SPEC-fbM127xQw8Ln2KrTyVzA | TIM-03 frame/boundary matrix | approved | [tim-03-frame-boundary-matrix.md](./tim-03-frame-boundary-matrix.md) |
 | SPEC-tm03Sr127UndoRedo | TIM-03 tempo undo/redo identity | approved | [tim-03-dynamic-tempo-undo-redo.md](./tim-03-dynamic-tempo-undo-redo.md) |
+| SPEC-tm03Sr127DynMatrix | TIM-03 dynamic tempo edit matrix | approved | [tim-03-dynamic-tempo-matrix.md](./tim-03-dynamic-tempo-matrix.md) |
 | SPEC-Tim04RestoreAdmission01 | TIM-04 restore admission | approved | [tim-04-restore-admission.md](./tim-04-restore-admission.md) |
 | SPEC-Tim04HistoryManifestCorrelation01 | TIM-04 history manifest correlation | approved | [tim-04-history-manifest-correlation.md](./tim-04-history-manifest-correlation.md) |
