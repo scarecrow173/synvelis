@@ -88,7 +88,7 @@ relations:
 
 ## evidence
 
-- `evidence/sv28/tim04-real-abi/tim04_real_abi_state.jsonl`
+- `evidence/sv28/tim04-real-abi/vst3-fault-state-permission-trigger.jsonl` / `evidence/sv28/tim04-real-abi/clap-fault-state-permission-trigger.jsonl`（roundtrip/malformed/disarm/capability を含む per-case JSONL が同一 directory にある）
 - `evidence/sv28/tim04-l1/tim04_l1_abi_state.jsonl`
 - `evidence/sv28/validation-summary.md`
 
