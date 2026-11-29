@@ -966,24 +966,8 @@ fn relation_name(edit_tick: i64, current_tick: i64) -> &'static str {
     }
 }
 
-fn run_state_case(case: &StateCase) -> Value {
-    let mut fixture = MatrixFixture::new();
-    let before = fixture.stage_mixed_plan(10_000);
-    fixture.process(100);
-    fixture.process(100);
-    for command in setup_commands(case.state, case.geometry) {
-        fixture.dispatch.control().request(command, 0).unwrap();
-    }
-    fixture.process(100);
-
-    let current_position = fixture.current_position();
-    assert_eq!(
-        current_position % 50,
-        0,
-        "120 BPM fixture positions use exact ticks"
-    );
-    let current_tick = current_position / 50;
-    let (geometry_name, edit_tick, requested_relation) = match case.geometry {
+fn state_edit_position(geometry: Geometry, current_tick: i64) -> (String, i64, String) {
+    match geometry {
         Geometry::Linear { relation } => (
             "linear".to_owned(),
             current_tick + relation.delta(),
@@ -1006,7 +990,28 @@ fn run_state_case(case: &StateCase) -> Value {
             edit_position.edit_tick(),
             edit_position.name().to_owned(),
         ),
-    };
+    }
+}
+
+fn run_state_case(case: &StateCase) -> Value {
+    let mut fixture = MatrixFixture::new();
+    let before = fixture.stage_mixed_plan(10_000);
+    fixture.process(100);
+    fixture.process(100);
+    for command in setup_commands(case.state, case.geometry) {
+        fixture.dispatch.control().request(command, 0).unwrap();
+    }
+    fixture.process(100);
+
+    let current_position = fixture.current_position();
+    assert_eq!(
+        current_position % 50,
+        0,
+        "120 BPM fixture positions use exact ticks"
+    );
+    let current_tick = current_position / 50;
+    let (geometry_name, edit_tick, requested_relation) =
+        state_edit_position(case.geometry, current_tick);
 
     let (_source, refreshed) = fixture.add_tempo_and_refresh(edit_tick, EDITED_BPM);
     assert_plan_events_preserved(&before, &refreshed);
@@ -1192,6 +1197,7 @@ fn run_sequence_cases() -> Vec<Value> {
         common_row("sequence-consecutive-edit-1", "edit_sequence"),
         json!({
             "input": {"sequence_stage": "add A tick 960"},
+            "expected": {"exact_source_identity": true, "events_preserved": true},
             "observed": {"tempo_revision": 2, "events_preserved": true},
             "verdict": "Pass"
         }),
@@ -1210,6 +1216,7 @@ fn run_sequence_cases() -> Vec<Value> {
         common_row("sequence-consecutive-edit-2", "edit_sequence"),
         json!({
             "input": {"sequence_stage": "add B tick 1920"},
+            "expected": {"exact_source_identity": true, "events_preserved": true},
             "observed": {"tempo_revision": 3, "events_preserved": true},
             "verdict": "Pass"
         }),
@@ -1281,14 +1288,32 @@ fn run_ppqn_cases() -> Vec<Value> {
     fixture.process(100);
     apply_project_op(
         &mut fixture.controller,
+        ProjectOp::AddTempoEvent {
+            tick: 480,
+            bpm_milli: 100_000,
+        },
+    );
+    let pre_ppqn = fixture.refresh_project().1;
+    assert_plan_events_preserved(&before, &pre_ppqn);
+    apply_project_op(
+        &mut fixture.controller,
         ProjectOp::SetProjectPpqn {
             old_ppqn: 480,
             new_ppqn: 960,
             policy: PpqnConversionPolicy::Exact,
         },
     );
+    assert!(
+        fixture
+            .controller
+            .live()
+            .tempo_map
+            .tempo_events
+            .iter()
+            .any(|event| event.tick == 960 && event.bpm_milli == 100_000)
+    );
     let (_source, refreshed) = fixture.refresh_project();
-    assert_plan_events_preserved(&before, &refreshed);
+    assert_plan_events_preserved(&pre_ppqn, &refreshed);
     assert_eq!(
         refreshed.musical_ppqn.map(Ppqn::ticks_per_quarter),
         Some(960)
@@ -1299,11 +1324,12 @@ fn run_ppqn_cases() -> Vec<Value> {
     rows.push(merge_row(
         common_row("ppqn-exact-change-480-to-960", "ppqn_change"),
         json!({
-            "input": {"old_ppqn": 480, "new_ppqn": 960, "policy": "Exact"},
-            "expected": {"musical_ppqn": 960, "fixed_fallback": false},
+            "input": {"old_ppqn": 480, "new_ppqn": 960, "policy": "Exact", "nonzero_tempo_tick_before": 480},
+            "expected": {"musical_ppqn": 960, "fixed_fallback": false, "nonzero_tempo_tick_after": 960},
             "observed": {
                 "plan_ppqn": refreshed.musical_ppqn.map(Ppqn::ticks_per_quarter),
                 "endpoint_ppqn": call.musical_ppqn,
+                "nonzero_tempo_tick_after": 960,
                 "events_preserved": true,
             },
             "verdict": "Pass"
