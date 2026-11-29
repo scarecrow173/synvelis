@@ -540,3 +540,4 @@ Directory: `docs/test-specs`
 | TSPEC-Tim04RestoreAdmission01 | TIM-04 restore admission test spec | approved | [tim-04-restore-admission.md](./tim-04-restore-admission.md) |
 | TSPEC-Tim04HistoryManifestCorrelation01 | TIM-04 history manifest correlation test spec | approved | [tim-04-history-manifest-correlation.md](./tim-04-history-manifest-correlation.md) |
 | TSPEC-a8douEqcPH4FFX9EXHidCU | SV#28 Ruviform pin ef848f5c 検証仕様 | approved | [sv28-ruviform-pin-ef848f5c.md](./sv28-ruviform-pin-ef848f5c.md) |
+| TESTSPEC-afm127nQw7Ln9KrTyVzM3 | TIM-03 automation/frame-offset finite matrix | approved | [tim-03-automation-frame-matrix.md](./tim-03-automation-frame-matrix.md) |
