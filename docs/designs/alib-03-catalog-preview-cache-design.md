@@ -291,7 +291,6 @@ pub trait LibraryEventSink: Send + Sync { fn emit(&self, event: LibraryEvent); }
   thread-local 測定窓で実行し、対象 thread の alloc/dealloc が
   0 であることを確認する。process-wide counter ではないため
   libtest runtime や他 thread の allocation は混入しない。
-  測定機構の TLS 初期化は dummy window で測定前に済ませ、
   negative control test が helper thread の heap traffic の
   非混入を示す。
 - 本層は blocking worker 前提のまま — RT thread からは

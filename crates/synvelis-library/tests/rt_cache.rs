@@ -6,8 +6,9 @@
 //!
 //! `assert_no_alloc` は測定窓を有効化した thread だけに forbid
 //! counter を立てる。libtest runtime や他テスト thread の割当ては
-//! この測定窓へ混入しない。測定機構自体の TLS 初期化は、実測前の
-//! dummy window で測定対象の外へ出す。
+//! この測定窓へ混入しない。counter の初回アクセスは forbid counter
+//! 有効化前に行われるため、測定機構専用の dummy window は測定精度を
+//! 変えない。
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier};
@@ -33,24 +34,8 @@ fn ev(n: u64) -> LibraryEvent {
     }
 }
 
-fn warm_up_measurement_thread() {
-    // `assert_no_alloc` 自体が使う thread-local counter と allocator
-    // check の初回経路を初期化する。実測対象の RT operation ではなく
-    // 測定機構の lazy 初期化を窓の外へ出すため、明示的に許可した
-    // 1 回の allocation/deallocation だけを dummy window に含める。
-    assert_no_alloc::assert_no_alloc(|| {
-        assert_no_alloc::permit_alloc(|| {
-            let byte = Box::new(0u8);
-            std::hint::black_box(&byte);
-            drop(byte);
-        });
-    });
-}
-
 #[test]
 fn rt_event_enqueue_is_alloc_and_dealloc_free() {
-    warm_up_measurement_thread();
-
     // 計測対象インスタンス自身を warm-up する。slot ring を満たし、
     // drain して空へ戻すことで、初回アクセス系の遅延初期化を測定窓の
     // 外へ出す。
@@ -101,8 +86,6 @@ fn rt_event_enqueue_is_alloc_and_dealloc_free() {
 
 #[test]
 fn rt_alloc_measurement_excludes_other_threads() {
-    warm_up_measurement_thread();
-
     // helper thread が測定窓の時間内に allocation/deallocation を行っても、
     // その thread には forbid counter がないため測定対象 thread の窓は
     // 失敗しない。Barrier で helper の heap traffic が窓の時間内に入る
