@@ -41,6 +41,7 @@ use crate::SynvelisApp;
 use crate::engine::{SessionEngineConfig, SessionRoutingEngine};
 use crate::plugin_dock::{PluginEditorHost, PluginEditorResolution};
 use synvelis_player::StablePluginInstanceId;
+use synvelis_player::plugin_state::PluginStateEndpoint;
 
 /// One product plugin registration for [`compose_routing_engine`]:
 /// the factory the host instantiates for `Scan`/`Instantiate` plus
@@ -208,6 +209,45 @@ impl SameInstancePluginEditorHost {
     }
 }
 
+/// The same-instance resolution rule, isolated from the engine/host
+/// borrow shape so its fail-closed matrix is deterministically testable.
+/// `endpoints` must already belong to one published generation of the
+/// same host whose liveness `is_live` queries.
+fn resolve_same_instance(
+    project: &Project,
+    instance: StablePluginInstanceId,
+    endpoints: &[PluginStateEndpoint],
+    is_live: impl FnOnce(PluginHandle) -> bool,
+) -> PluginEditorResolution {
+    let Some((processor, identity)) = project
+        .plugin_instances
+        .instances
+        .iter()
+        .find(|(_, identity)| identity.id.get() == instance.get())
+    else {
+        return PluginEditorResolution::UnknownInstance;
+    };
+    let Some(processor_model) = project.routing.processors.get(processor) else {
+        return PluginEditorResolution::Unavailable;
+    };
+    let ProcessorBinding::Resolved(plugin) = &processor_model.binding else {
+        return PluginEditorResolution::Unavailable;
+    };
+    if plugin != &identity.plugin {
+        return PluginEditorResolution::Unavailable;
+    }
+    let Some(endpoint) = endpoints
+        .iter()
+        .find(|endpoint| endpoint.processor == *processor)
+    else {
+        return PluginEditorResolution::Unavailable;
+    };
+    if !is_live(endpoint.handle) {
+        return PluginEditorResolution::Unavailable;
+    }
+    PluginEditorResolution::Live(endpoint.handle)
+}
+
 impl PluginEditorHost for SameInstancePluginEditorHost {
     fn resolve(&mut self, _instance: StablePluginInstanceId) -> Option<PluginHandle> {
         // A context-free lookup cannot prove authored identity or the
@@ -220,23 +260,6 @@ impl PluginEditorHost for SameInstancePluginEditorHost {
         project: &Project,
         instance: StablePluginInstanceId,
     ) -> PluginEditorResolution {
-        let Some((processor, identity)) = project
-            .plugin_instances
-            .instances
-            .iter()
-            .find(|(_, identity)| identity.id.get() == instance.get())
-        else {
-            return PluginEditorResolution::UnknownInstance;
-        };
-        let Some(processor_model) = project.routing.processors.get(processor) else {
-            return PluginEditorResolution::Unavailable;
-        };
-        let ProcessorBinding::Resolved(plugin) = &processor_model.binding else {
-            return PluginEditorResolution::Unavailable;
-        };
-        if plugin != &identity.plugin {
-            return PluginEditorResolution::Unavailable;
-        }
         let Some(generation) = self
             .engine
             .receipt()
@@ -245,21 +268,9 @@ impl PluginEditorHost for SameInstancePluginEditorHost {
             return PluginEditorResolution::Unavailable;
         };
         let endpoints = self.engine.plugin_state_handles(generation);
-        let Some(endpoint) = endpoints
-            .iter()
-            .find(|endpoint| endpoint.processor == *processor)
-        else {
-            return PluginEditorResolution::Unavailable;
-        };
-        if self
-            .host
-            .borrow()
-            .lifecycle_state(endpoint.handle)
-            .is_none()
-        {
-            return PluginEditorResolution::Unavailable;
-        }
-        PluginEditorResolution::Live(endpoint.handle)
+        resolve_same_instance(project, instance, &endpoints, |handle| {
+            self.host.borrow().lifecycle_state(handle).is_some()
+        })
     }
 
     fn ops<'a>(
@@ -628,5 +639,134 @@ fn product_engine_config(media_root: PathBuf) -> SessionEngineConfig {
         runtime_instance: RuntimeInstanceId(1),
         device_clock_epoch: RuntimeClockEpochRef(1),
         engine_config_generation: 1,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use synvelis_project::{
+        PluginInstanceId, PluginInstanceIdentity, PluginRef, Processor, ProjectId,
+    };
+
+    fn plugin(capability_revision: u64) -> PluginRef {
+        PluginRef {
+            descriptor: "org.synvelis.test.same-instance".into(),
+            version: "0.1.0".into(),
+            capability_revision,
+        }
+    }
+
+    fn project_with_instance(processor: ProcessorId, stable_id: u64, plugin: PluginRef) -> Project {
+        let mut project = Project::new(ProjectId::new(1), "same-instance-test");
+        project.routing.processors.insert(
+            processor,
+            Processor {
+                id: processor,
+                name: "p".into(),
+                binding: ProcessorBinding::Resolved(plugin.clone()),
+                port_ids: Vec::new(),
+            },
+        );
+        project.plugin_instances.watermark = stable_id + 1;
+        project.plugin_instances.instances.insert(
+            processor,
+            PluginInstanceIdentity {
+                id: PluginInstanceId::new(stable_id),
+                plugin,
+            },
+        );
+        project
+    }
+
+    fn endpoint(processor: ProcessorId, slot: u32, generation: u16) -> PluginStateEndpoint {
+        PluginStateEndpoint {
+            processor,
+            handle: PluginHandle::new(slot, generation),
+        }
+    }
+
+    #[test]
+    fn same_instance_resolution_vends_only_the_matching_live_endpoint() {
+        let processor = ProcessorId::new(7);
+        let project = project_with_instance(processor, 42, plugin(0));
+        let endpoints = [
+            endpoint(processor, 3, 9),
+            endpoint(ProcessorId::new(8), 4, 9),
+        ];
+        let resolved = resolve_same_instance(
+            &project,
+            StablePluginInstanceId::new(42),
+            &endpoints,
+            |handle| handle == PluginHandle::new(3, 9),
+        );
+        assert_eq!(
+            resolved,
+            PluginEditorResolution::Live(PluginHandle::new(3, 9))
+        );
+    }
+
+    #[test]
+    fn same_instance_resolution_unknown_id_is_unknown_instance() {
+        let processor = ProcessorId::new(7);
+        let project = project_with_instance(processor, 42, plugin(0));
+        let endpoints = [endpoint(processor, 3, 9)];
+        let resolved = resolve_same_instance(
+            &project,
+            StablePluginInstanceId::new(41),
+            &endpoints,
+            |_| true,
+        );
+        assert_eq!(resolved, PluginEditorResolution::UnknownInstance);
+    }
+
+    #[test]
+    fn same_instance_resolution_missing_or_foreign_endpoint_is_unavailable() {
+        let processor = ProcessorId::new(7);
+        let project = project_with_instance(processor, 42, plugin(0));
+        for endpoints in [Vec::new(), vec![endpoint(ProcessorId::new(8), 3, 9)]] {
+            let resolved = resolve_same_instance(
+                &project,
+                StablePluginInstanceId::new(42),
+                &endpoints,
+                |_| true,
+            );
+            assert_eq!(resolved, PluginEditorResolution::Unavailable);
+        }
+    }
+
+    #[test]
+    fn same_instance_resolution_retired_handle_is_fail_closed() {
+        let processor = ProcessorId::new(7);
+        let project = project_with_instance(processor, 42, plugin(0));
+        let endpoints = [endpoint(processor, 3, 9)];
+        let resolved = resolve_same_instance(
+            &project,
+            StablePluginInstanceId::new(42),
+            &endpoints,
+            |_| false,
+        );
+        assert_eq!(resolved, PluginEditorResolution::Unavailable);
+    }
+
+    #[test]
+    fn same_instance_resolution_identity_drift_is_fail_closed() {
+        let processor = ProcessorId::new(7);
+        let mut project = project_with_instance(processor, 42, plugin(0));
+        project
+            .plugin_instances
+            .instances
+            .get_mut(&processor)
+            .expect("identity")
+            .plugin
+            .capability_revision = 1;
+        let endpoints = [endpoint(processor, 3, 9)];
+        let resolved = resolve_same_instance(
+            &project,
+            StablePluginInstanceId::new(42),
+            &endpoints,
+            |_| true,
+        );
+        assert_eq!(resolved, PluginEditorResolution::Unavailable);
     }
 }

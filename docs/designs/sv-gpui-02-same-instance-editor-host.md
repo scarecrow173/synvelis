@@ -18,6 +18,8 @@ production composition が所有する `PluginHost` と、`PluginDock` が要求
 2. entry はあるが processor 不在、binding 不一致、`capability_revision` を含む authored identity drift、published generation 不在、same-processor endpoint 不在、または host 側 generation check 不成立なら `Unavailable`。
 3. すべて一致した場合だけ、その endpoint の `PluginHandle` を返す。
 
+この判定は `resolve_same_instance` に集約し、engine/host の borrow shape から分離する。これにより matching live endpoint、unknown id、missing/foreign endpoint、generation-retired handle、identity drift の fail-closed matrix を deterministic unit test で固定できる。
+
 context-free な legacy `resolve` は production adapter では常に `None` とする。project を伴わない解決は authored identity と generation を証明できないためである。
 
 ## editor ops

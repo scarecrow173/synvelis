@@ -12,6 +12,9 @@
    - authored stable identity はあるが registry/endpoint が無い構成で open する。
    - `invalid_params` ではなく `unavailable` が返ることを固定する。
 
+3. `composition::tests::same_instance_resolution_*`
+   - matching live endpoint だけが `Live(handle)` になること、unknown stable id、missing/foreign endpoint、generation-retired handle、`capability_revision` drift がそれぞれ `UnknownInstance` または `Unavailable` に fail-closed することを unit level で固定する。
+
 既存 fake host/panel tests は lease redemption、二重 open、close/save/restore、window loss、foreign authority refusal を引き続き固定する。
 
 ## 検証分類

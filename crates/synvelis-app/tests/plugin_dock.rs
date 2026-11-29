@@ -1335,14 +1335,9 @@ fn production_editor_ops_fixture() -> (OpFixture, u64, GuiLog) {
     )
 }
 
-fn production_ops_fixture(registry_has_plugin: bool) -> (OpFixture, u64) {
+fn production_ops_fixture() -> (OpFixture, u64) {
     let mut app = SynvelisApp::new(BackendReport::available("gpui", "test-0.1".to_string()));
     let instance = insert_test_processor(&mut app, "org.synvelis.test.sv176-missing-plugin");
-    if registry_has_plugin {
-        // This slice's deterministic registry coverage is exercised by
-        // the dedicated same-instance tests below; the empty-registry
-        // fixture keeps this helper honest for the unavailable case.
-    }
     compose_routing_engine(&mut app, sv176_engine_config(), Vec::new());
     // The engine attaches after the insert above; one more committed
     // revision makes it attempt a publish of the current project.
@@ -1724,7 +1719,7 @@ fn production_injected_host_opens_same_live_instance() {
 /// caller fault and never a fabricated handle.
 #[test]
 fn production_injected_host_empty_registry_is_unavailable() {
-    let (mut f, instance) = production_ops_fixture(false);
+    let (mut f, instance) = production_ops_fixture();
     let w1 = f.w1;
     let (ok, _, err) = op(
         &mut f,
