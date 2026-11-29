@@ -1,0 +1,160 @@
+{
+  "allocation_free": {
+    "control_write": {
+      "outcome": "Delivered",
+      "position_frame": 14336,
+      "value": 0.25
+    },
+    "stats": {
+      "allocations": 0,
+      "bytes_allocated": 0,
+      "bytes_deallocated": 0,
+      "bytes_reallocated": 0,
+      "deallocations": 0,
+      "reallocations": 0
+    },
+    "verdict": "Pass"
+  },
+  "artifacts": {
+    "fixture": {
+      "path": "G:\\orca\\workspaces\\synvelis\\sv101-l1-rt-contract\\target\\debug\\ruviform_plugin_test_clap.dll",
+      "sha256": "d3ca3bf2b1ab014b0d4d89ce9f7a213ef69818cf8983d485552a58e30e0687d3",
+      "size": 1095168
+    },
+    "runner": {
+      "path": "G:\\orca\\workspaces\\synvelis\\sv101-l1-rt-contract\\target\\debug\\synvelis-plugin-test-clap-l1-runner.exe",
+      "resolution_env": "SYNVELIS_TIM03_L1_CLAP_RUNNER",
+      "sha256": "3191d039a43c6e078ec6dc06f4b3b9e93e1da1ca6d3760c41cff222da2ad9c93",
+      "size": 1395712
+    },
+    "ruviform_resolved_revision": "ef848f5c12a7b31a86c4c8a7196c22a1517a1f11",
+    "staged_fixture": {
+      "path": "G:\\orca\\workspaces\\synvelis\\sv101-l1-rt-contract\\target\\debug\\ruviform_plugin_test_clap.dll",
+      "sha256": "d3ca3bf2b1ab014b0d4d89ce9f7a213ef69818cf8983d485552a58e30e0687d3",
+      "size": 1095168
+    }
+  },
+  "control_delivery_oracle": {
+    "call_start": 5632,
+    "frame_offset": 0,
+    "observation_path": "paced production SessionRoutingEngine::run + control_drain_observations outside the allocation window",
+    "outcome": "Delivered",
+    "position_frame": 1024,
+    "stage": "Dispatched",
+    "value": 0.625
+  },
+  "format": "clap",
+  "measurement_boundary": {
+    "excluded": [
+      "artifact staging and child process spawn",
+      "project composition and plugin instantiation",
+      "control batch authoring and non-RT fast_control plan construction",
+      "test PCM capture allocation/deallocation and JSON evidence writing",
+      "non-RT report draining",
+      "media decode/prefetch producer pumping and clip playback input feeding"
+    ],
+    "host_process_only": true,
+    "included": [
+      "RoutingEngine RT process pump",
+      "plugin-node control consumption and due parameter-event dispatch",
+      "L1 submit/result legs on the host caller thread",
+      "routing activation observation"
+    ],
+    "measured_blocks": 24,
+    "mechanism": "stats_alloc::INSTRUMENTED_SYSTEM global allocator in this dedicated test binary",
+    "warmup": {
+      "activation_blocks": 2,
+      "leading_unpaced_blocks_inside_run": 40,
+      "paced_blocks": 16
+    }
+  },
+  "non_blocking": {
+    "bounded_control_queue": {
+      "accepted_delivered": 0,
+      "accepted_queued": 64,
+      "defined_queue_full_at_write_index": 64,
+      "phase": "pre_activation_inactive_surface",
+      "queue_probe_write_bound": 160,
+      "verdict": "Pass"
+    },
+    "bounded_submit_queue": {
+      "evidence": "dropped_submits increased during a fixed-count unpaced pump; upstream documents this as a busy-slot/full-channel try_push refusal, not a blocking wait",
+      "stress_blocks": 96,
+      "verdict": "Pass"
+    },
+    "control_liveness": {
+      "outcomes_during_backpressure": [
+        {
+          "outcome": "Delivered",
+          "round": 0
+        },
+        {
+          "outcome": "Delivered",
+          "round": 5
+        },
+        {
+          "outcome": "Delivered",
+          "round": 10
+        }
+      ],
+      "verdict": "Pass"
+    },
+    "counters": {
+      "after_measurement": {
+        "dropped_submits": 62,
+        "dropped_submits_chan_full": 0,
+        "dropped_submits_slot_busy": 62,
+        "passthrough_submits": 65,
+        "results_dropped": 0,
+        "results_failed_observed": 0
+      },
+      "after_stress": {
+        "dropped_submits": 158,
+        "dropped_submits_chan_full": 0,
+        "dropped_submits_slot_busy": 158,
+        "passthrough_submits": 161,
+        "results_dropped": 0,
+        "results_failed_observed": 0
+      },
+      "baseline": {
+        "dropped_submits": 0,
+        "dropped_submits_chan_full": 0,
+        "dropped_submits_slot_busy": 0,
+        "passthrough_submits": 2,
+        "results_dropped": 0,
+        "results_failed_observed": 0
+      },
+      "measurement_delta": {
+        "dropped_submits": 62,
+        "passthrough_submits": 63
+      },
+      "stress_delta": {
+        "dropped_submits": 96,
+        "passthrough_submits": 96
+      }
+    },
+    "late_or_missing_child_result": {
+      "evidence": "passthrough_submits increased; upstream documents this as substituted output when the expected child result is absent",
+      "verdict": "Pass"
+    },
+    "upstream_pass_transferred": false,
+    "wall_clock_used_as_pass_evidence": false
+  },
+  "pcm_oracle": {
+    "delivery_oracle": "separate paced control-ledger oracle below; PCM gain oracle intentionally not claimed on silent input",
+    "input": "silence — media decode/prefetch is outside this slice's L1 dispatch measurement boundary",
+    "measured_block_classes": {
+      "other": 0,
+      "silence_or_zero_gain_substituted": 24
+    }
+  },
+  "production_wiring": {
+    "activation_generation": 1,
+    "canonical_composition_family": "compose_routing_engine_with_out_of_process",
+    "descriptor": "org.ruviform-test.clap-test-gain",
+    "descriptor_count": 6,
+    "route": "L1 OutOfProcessSpec",
+    "seam": "compose_routing_engine_with_out_of_process_and_boundaries_observed"
+  },
+  "schema": "pc-c4-l1-rt-contract/v1"
+}
