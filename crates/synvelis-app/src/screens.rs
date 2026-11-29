@@ -181,6 +181,23 @@ pub struct MixerScreenState {
     pub solo_target: Option<String>,
 }
 
+/// One non-color Mixer delivery-status readout for a strip control target.
+/// The text is projected from control delivery evidence by the composition
+/// layer; it is not a value, receipt phase, or automation observation.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MixerDeliveryRow {
+    /// Stable key suffix (`gain`/`mute`/`solo`).
+    pub key: String,
+    /// Human-facing control label (`Gain`/`Mute`/`Solo`).
+    pub label: String,
+    /// Tagged parameter target the row describes.
+    pub target: String,
+    /// Coarse delivery state (`pending`/`blocked`/`observed`/`stale`/`unbound`/`unknown`).
+    pub status: String,
+    /// Optional typed evidence detail (generation, block kind, queue depth, detail).
+    pub detail: Option<String>,
+}
+
 /// Resolves the master strip's seeded channel-toggle targets from the
 /// project's control model — the strip that owns the well-known
 /// [`mixer_gain_target`] fader. Discovery is by role+owner, never by
@@ -482,6 +499,9 @@ pub struct MainScreenState {
     /// Mixer strip channel-toggle targets (synvelis#112 slice 3) —
     /// project-derived, refreshed by `publish_project_length`.
     pub mixer: MixerScreenState,
+    /// Mixer control delivery-status readouts — refreshed only by the
+    /// UI pump's screen-state capture, separate from control values.
+    pub mixer_delivery: Vec<MixerDeliveryRow>,
     /// Meter/Waveform surface payloads (synvelis#112 slice 4) —
     /// refreshed by the UI pump's screen-state capture.
     pub viz: VizScreenState,
@@ -1171,7 +1191,28 @@ fn strip_toggle(key_name: &str, label: &str, target: &str) -> ComponentSpec {
 /// `Toggle` per discovered strip target ([`MixerScreenState`]). A
 /// `None` target omits its toggle so a degenerate project never
 /// binds a phantom target.
-fn mixer_strip(state: &MixerScreenState) -> ComponentSpec {
+fn mixer_delivery_label(row: &MixerDeliveryRow) -> ComponentSpec {
+    let mut text = format!("{} delivery: {}", row.label, row.status);
+    if let Some(detail) = &row.detail {
+        text.push_str(" — ");
+        text.push_str(detail);
+    }
+    ComponentSpec::Label(LabelSpec {
+        key: key(&format!("mixer.delivery.{}", row.key)),
+        text,
+        visual: ComponentVisualState::default(),
+        a11y: A11ySpec {
+            label: Some(format!("{} delivery status", row.label)),
+            ..A11ySpec::default()
+        },
+    })
+}
+
+/// The Mixer tab's channel strip — the gain [`mixer_fader`] plus a
+/// `Toggle` per discovered strip target ([`MixerScreenState`]). Delivery
+/// status readouts are text labels, not color coding and not part of the
+/// controls' requested/preview/applied value display.
+fn mixer_strip(state: &MixerScreenState, delivery: &[MixerDeliveryRow]) -> ComponentSpec {
     let mut children = vec![mixer_fader()];
     if let Some(target) = &state.mute_target {
         children.push(strip_toggle("toggle.mute", "Mute", target));
@@ -1179,6 +1220,33 @@ fn mixer_strip(state: &MixerScreenState) -> ComponentSpec {
     if let Some(target) = &state.solo_target {
         children.push(strip_toggle("toggle.solo", "Solo", target));
     }
+    let mut rows = delivery.to_vec();
+    if !rows.iter().any(|row| row.key == "gain") {
+        rows.push(MixerDeliveryRow {
+            key: "gain".to_string(),
+            label: "Gain".to_string(),
+            target: mixer_gain_target(),
+            status: "unknown".to_string(),
+            detail: None,
+        });
+    }
+    for (key_name, label, target) in [
+        ("mute", "Mute", state.mute_target.clone()),
+        ("solo", "Solo", state.solo_target.clone()),
+    ] {
+        if let Some(target) = target
+            && !rows.iter().any(|row| row.key == key_name)
+        {
+            rows.push(MixerDeliveryRow {
+                key: key_name.to_string(),
+                label: label.to_string(),
+                target,
+                status: "unknown".to_string(),
+                detail: None,
+            });
+        }
+    }
+    children.extend(rows.iter().map(mixer_delivery_label));
     panel("tab.mixer.strip", Some("Master"), children)
 }
 
@@ -1879,7 +1947,10 @@ fn main_tabs(state: &MainScreenState, seek_range: f64) -> Vec<TabSpec> {
             child: Box::new(panel(
                 "tab.mixer.panel",
                 None,
-                vec![mixer_strip(&state.mixer), meter_panel(&state.viz.meter)],
+                vec![
+                    mixer_strip(&state.mixer, &state.mixer_delivery),
+                    meter_panel(&state.viz.meter),
+                ],
             )),
         },
         TabSpec {

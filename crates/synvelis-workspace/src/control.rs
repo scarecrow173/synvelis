@@ -1017,6 +1017,97 @@ pub struct AssignmentView<'a> {
     pub enabled: bool,
 }
 
+/// Driver-neutral delivery visibility for one parameter target.
+///
+/// This is deliberately separate from automation observation,
+/// requested/applied control truth, and command receipt lifecycle:
+/// it names whether the host-param delivery path is gated, deliverable,
+/// refused, stale, unbound, or unknown. Generation fields are evidence
+/// pins, not display formatting state.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ControlDeliveryStatus {
+    /// Coarse display state.
+    pub state: ControlDeliveryState,
+    /// Current surface/published generation when evidenced.
+    pub generation: Option<u64>,
+    /// RT-observed active generation when evidenced.
+    pub active_generation: Option<u64>,
+    /// Binding-pinned generation when it differs or is otherwise relevant.
+    pub pinned_generation: Option<u64>,
+    /// Fast-control queue depth evidence for a queued write.
+    pub queue_depth: Option<u64>,
+    /// Typed block kind for `Blocked`, preserved downstream.
+    pub block_kind: Option<ControlDeliveryBlockKind>,
+    /// Typed detail rendered by the producer, when available.
+    pub detail: Option<String>,
+}
+
+/// Coarse driver-neutral delivery state.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ControlDeliveryState {
+    /// No engine/surface/evidence exists, or the target cannot be classified.
+    #[default]
+    Unknown,
+    /// Delivery is gated or queued pending RT activation.
+    Pending,
+    /// A typed downstream refusal is the latest delivery evidence.
+    Blocked,
+    /// Generation pins agree and the surface is RT-active/deliverable.
+    Observed,
+    /// The binding evidence pins a stale or foreign generation.
+    Stale,
+    /// No runtime plugin binding exists for the target.
+    Unbound,
+}
+
+impl ControlDeliveryState {
+    /// Stable lowercase display/wire token.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Unknown => "unknown",
+            Self::Pending => "pending",
+            Self::Blocked => "blocked",
+            Self::Observed => "observed",
+            Self::Stale => "stale",
+            Self::Unbound => "unbound",
+        }
+    }
+}
+
+/// Typed fast-control block kinds mirrored without naming player
+/// implementation details in the display model.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ControlDeliveryBlockKind {
+    /// No control surface existed.
+    NoSurface,
+    /// Surface pins were stale.
+    StaleSurface,
+    /// The bounded queue was full.
+    QueueFull,
+    /// The target had no verified binding.
+    UnboundTarget,
+    /// Capability/write lowering rejected the write (including unsupported means).
+    Lowering,
+    /// The pinned dispatch rejected the write.
+    Dispatch,
+}
+
+impl ControlDeliveryBlockKind {
+    /// Stable lowercase display/wire token.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::NoSurface => "no_surface",
+            Self::StaleSurface => "stale_surface",
+            Self::QueueFull => "queue_full",
+            Self::UnboundTarget => "unbound_target",
+            Self::Lowering => "lowering",
+            Self::Dispatch => "dispatch",
+        }
+    }
+}
+
 /// The Inspector's combined breakdown for one target at one position:
 /// evaluation + observation + UI mode + arm + capability — the `#6`
 /// agreed value-projection shape.

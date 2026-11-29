@@ -56,7 +56,8 @@ use synvelis_project::{
 
 use crate::{
     control::{
-        AutomationMode, GestureEnd, InspectorBreakdown, PlaybackStatus, RecordingOutcome, WriteArm,
+        AutomationMode, ControlDeliveryStatus, GestureEnd, InspectorBreakdown, PlaybackStatus,
+        RecordingOutcome, WriteArm,
     },
     session::ProjectSession,
 };
@@ -433,6 +434,9 @@ pub struct ParamProjection {
     pub breakdown: InspectorBreakdown,
     /// Whether the target's capability marks it read-only.
     pub read_only: bool,
+    /// Driver-neutral delivery status evidence for the target —
+    /// distinct from the value/automation observation breakdown above.
+    pub delivery: ControlDeliveryStatus,
 }
 
 /// Authoritative projection of the transport surface.
@@ -866,6 +870,10 @@ pub struct ControlsUi {
     wire: VecDeque<WireReceipt>,
     /// Monotone projection revision per canonical target.
     revisions: BTreeMap<String, u64>,
+    /// Driver-neutral delivery display evidence supplied by the host
+    /// application. The gateway owns projection/revision propagation,
+    /// never the player-side evidence interpretation.
+    delivery_statuses: BTreeMap<ParameterTargetId, ControlDeliveryStatus>,
     clock_ms: u64,
     ack_timeout_ms: u64,
     diagnostics: UiDiagnostics,
@@ -1884,6 +1892,35 @@ impl ControlsUi {
         *rev
     }
 
+    /// Synchronizes driver-neutral delivery status evidence for
+    /// parameter targets. The caller owns translation from engine or
+    /// plugin evidence; this gateway owns only display propagation.
+    /// Changed or removed entries bump the same projection revision as
+    /// value truth, so a delivery update can never justify a stale
+    /// projection or bypass the observe guard.
+    pub fn sync_param_delivery(
+        &mut self,
+        session: &ProjectSession,
+        statuses: BTreeMap<ParameterTargetId, ControlDeliveryStatus>,
+    ) {
+        if self.delivery_statuses == statuses {
+            return;
+        }
+        let mut changed: Vec<ParameterTargetId> = self
+            .delivery_statuses
+            .keys()
+            .chain(statuses.keys())
+            .copied()
+            .collect();
+        changed.sort();
+        changed.dedup();
+        changed.retain(|target| self.delivery_statuses.get(target) != statuses.get(target));
+        self.delivery_statuses = statuses;
+        for target in changed {
+            self.touch_and_broadcast_param(session, target);
+        }
+    }
+
     /// Re-reads the current truth into a subscribed binding — the
     /// subscribe/attach contract. The revision is bumped first so the
     /// fresh read always lands: truth that changed while the binding
@@ -1943,6 +1980,11 @@ impl ControlsUi {
             value: ProjectionValue::Parameter(Box::new(ParamProjection {
                 breakdown,
                 read_only,
+                delivery: self
+                    .delivery_statuses
+                    .get(&param)
+                    .cloned()
+                    .unwrap_or_default(),
             })),
             provenance: None,
         })

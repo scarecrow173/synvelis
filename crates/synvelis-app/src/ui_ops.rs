@@ -37,9 +37,9 @@ use ruviform_ui::window::WindowId;
 use serde_json::{Value, json};
 
 use synvelis_player::{
-    DispatchCycle, FastControlBlockKind, FastControlOutcome, FastControlWrite, LatencyBasis,
-    LatencyComponent, LatencyQuality, LatencyReport, LowLatencyReadiness, ReportDrainReport,
-    StablePluginInstanceId, SurfaceReport, TickReport,
+    DispatchCycle, FastControlBlockKind, FastControlOutcome, FastControlWrite, HostParamDelivery,
+    LatencyBasis, LatencyComponent, LatencyQuality, LatencyReport, LowLatencyReadiness,
+    ReportDrainReport, StablePluginInstanceId, SurfaceReport, TickReport, binding_evidence,
 };
 use synvelis_project::probe::{
     AcousticObservation, ClockContextRef, ProbeAlignCondition, ProbeComparisonBasis,
@@ -82,18 +82,19 @@ use synvelis_workspace::viz_ui::{
     waveform_clip_target,
 };
 use synvelis_workspace::{
-    ArrangementRow, AutomationCatalog, AutomationUiError, CancelReason, ControlEdgeOutcome,
-    ControlEdgePreview, ControlRelationInspectionFocus, EditingSelection, EndpointRequest,
-    FollowSource, InspectionMode, LinkGroupId, PinSide, ProbeDrainReport, ProbePrincipal,
-    ProbeTraceError, ProjectSession, RebasePreview, RecordingAction, RecordingDisplayState,
-    RecordingOutcome, RecordingProvenance, RecordingStatusView, RelationView,
-    RoutingGestureFixation, RoutingGestureOutcome, RoutingGesturePreview, RoutingPortAssessment,
-    SemanticTarget, SignalFlowEdgeRole, SignalFlowEntityRef, SignalFlowInspectionFocus,
-    SignalFlowScope, SignalFlowView, SignalFlowViewOptions, SignalFlowViewState, VcsDiffView,
-    VcsEndpointView, VcsHistoryView, VcsSession, VcsUiError, VcsViewMode, ViewType,
-    control_entity_parse, control_entity_tag, recording_status, relation_rows, signal_flow_graph,
-    vcs_history_view, visual_fold, visual_move_node, visual_set_group, visual_set_link_focus,
-    visual_set_pan, visual_set_scope, visual_set_zoom,
+    ArrangementRow, AutomationCatalog, AutomationUiError, CancelReason, ControlDeliveryBlockKind,
+    ControlDeliveryState, ControlDeliveryStatus, ControlEdgeOutcome, ControlEdgePreview,
+    ControlRelationInspectionFocus, EditingSelection, EndpointRequest, FollowSource,
+    InspectionMode, LinkGroupId, PinSide, ProbeDrainReport, ProbePrincipal, ProbeTraceError,
+    ProjectSession, RebasePreview, RecordingAction, RecordingDisplayState, RecordingOutcome,
+    RecordingProvenance, RecordingStatusView, RelationView, RoutingGestureFixation,
+    RoutingGestureOutcome, RoutingGesturePreview, RoutingPortAssessment, SemanticTarget,
+    SignalFlowEdgeRole, SignalFlowEntityRef, SignalFlowInspectionFocus, SignalFlowScope,
+    SignalFlowView, SignalFlowViewOptions, SignalFlowViewState, VcsDiffView, VcsEndpointView,
+    VcsHistoryView, VcsSession, VcsUiError, VcsViewMode, ViewType, control_entity_parse,
+    control_entity_tag, recording_status, relation_rows, signal_flow_graph, vcs_history_view,
+    visual_fold, visual_move_node, visual_set_group, visual_set_link_focus, visual_set_pan,
+    visual_set_scope, visual_set_zoom,
 };
 
 use crate::app::SynvelisApp;
@@ -109,10 +110,11 @@ use crate::recording::{
     commit_outcome_name, take_state_name,
 };
 use crate::screens::{
-    DockViewInfo, InspectorRow, InspectorScreenState, MeterScreenState, SignalFlowProbeRow,
-    TransportScreenState, VizScreenState, WaveformScreenState, dock_view_info, main_view_id,
-    main_view_instance, mixer_strip_targets, vcs_equality_str, vcs_freshness_reason,
-    vcs_freshness_str, vcs_kind_str, vcs_mode_str, vcs_status_detail, vcs_status_str,
+    DockViewInfo, InspectorRow, InspectorScreenState, MeterScreenState, MixerDeliveryRow,
+    SignalFlowProbeRow, TransportScreenState, VizScreenState, WaveformScreenState, dock_view_info,
+    main_view_id, main_view_instance, mixer_gain_target, mixer_strip_targets, vcs_equality_str,
+    vcs_freshness_reason, vcs_freshness_str, vcs_kind_str, vcs_mode_str, vcs_status_detail,
+    vcs_status_str,
 };
 
 /// Outbox depth cap — receipts/projections are never silently
@@ -250,6 +252,11 @@ pub struct UiOpsState {
     pub(crate) window_requests: Rc<RefCell<VecDeque<WindowRequest>>>,
     /// Monotonic id for `dock_prepare_new_window` requests.
     pub(crate) window_request_seq: u64,
+    /// Latest `syn.control.fast_control` outcome per parameter target,
+    /// pinned to the surface/source-map generations it was issued for.
+    /// Display evidence only — never applied truth — and removed when
+    /// those generation pins no longer match the live routing surface.
+    pub(crate) control_delivery_writes: BTreeMap<ParameterTargetId, ControlDeliveryWriteEvidence>,
     /// Last `ControlSession::probe_drain` report — session-scoped
     /// evidence surfaced by `syn.probe.state` (SF-04 slice 4).
     pub(crate) last_probe_drain: ProbeDrainReport,
@@ -313,6 +320,22 @@ pub struct UiOpsState {
     /// the panel lifecycle. This queue is projection plumbing only;
     /// the injected authority remains the single slot/lease ledger.
     pub(crate) native_slot_projections: NativeSlotProjectionQueue,
+}
+
+/// Fast-control write evidence kept for delivery display. This records
+/// the typed outcome at the generation pins it was issued for; it is not
+/// command lifecycle state and never becomes applied/observed truth.
+pub(crate) struct ControlDeliveryWriteEvidence {
+    /// Typed fast-control outcome returned by the routing dispatch.
+    pub outcome: FastControlOutcome,
+    /// Detailed typed block body when the outcome was blocked.
+    pub block_detail: Option<String>,
+    /// Published control-surface generation at issue time.
+    pub surface_generation: u64,
+    /// Source-map generation at issue time, when a source map exists.
+    pub source_map_generation: Option<u64>,
+    /// Project revision asserted by the write.
+    pub project_revision: ProjectRevision,
 }
 
 /// One Difference Explorer view's last compare — the pins the
@@ -384,6 +407,7 @@ impl UiOpsState {
             window_requests: Rc::new(RefCell::new(VecDeque::new())),
             window_request_seq: 0,
             last_probe_drain: ProbeDrainReport::default(),
+            control_delivery_writes: BTreeMap::new(),
             last_control_tick: None,
             last_control_drain: ReportDrainReport::default(),
             ppqn_ui: RefCell::new(PpqnUi::new(ProjectPpqn::default().0)),
@@ -2292,6 +2316,104 @@ pub(crate) fn parse_view_instance(s: &str) -> Option<ViewInstanceId> {
     ViewInstanceId::new(s.strip_prefix("view-")?.parse().ok()?)
 }
 
+/// Player-side fast-control block kind → the workspace display
+/// vocabulary. Player evidence stays upstream; this one mapping is the
+/// app boundary's driver-neutral translation.
+fn delivery_block_kind(kind: FastControlBlockKind) -> ControlDeliveryBlockKind {
+    match kind {
+        FastControlBlockKind::NoSurface => ControlDeliveryBlockKind::NoSurface,
+        FastControlBlockKind::StaleSurface => ControlDeliveryBlockKind::StaleSurface,
+        FastControlBlockKind::QueueFull => ControlDeliveryBlockKind::QueueFull,
+        FastControlBlockKind::UnboundTarget => ControlDeliveryBlockKind::UnboundTarget,
+        FastControlBlockKind::Lowering => ControlDeliveryBlockKind::Lowering,
+        FastControlBlockKind::Dispatch => ControlDeliveryBlockKind::Dispatch,
+    }
+}
+
+/// [`HostParamDelivery`] → driver-neutral display status, preserving
+/// generation pins and never converting absence of evidence into a
+/// success state.
+fn host_delivery_status(
+    delivery: HostParamDelivery,
+    surface_generation: Option<u64>,
+    active_generation: Option<u64>,
+) -> ControlDeliveryStatus {
+    let mut status = ControlDeliveryStatus {
+        generation: surface_generation,
+        active_generation,
+        ..ControlDeliveryStatus::default()
+    };
+    match delivery {
+        HostParamDelivery::Unbound => {
+            status.state = ControlDeliveryState::Unbound;
+        }
+        HostParamDelivery::Stale { pinned, current } => {
+            status.state = ControlDeliveryState::Stale;
+            status.generation = Some(current);
+            status.pinned_generation = Some(pinned);
+        }
+        HostParamDelivery::Pending { generation, active } => {
+            status.state = ControlDeliveryState::Pending;
+            status.generation = Some(generation);
+            status.active_generation = active;
+        }
+        HostParamDelivery::Observed { generation } => {
+            status.state = ControlDeliveryState::Observed;
+            status.generation = Some(generation);
+        }
+    }
+    status
+}
+
+/// Wire projection for a delivery status. Missing evidence stays `null`;
+/// no generation, block kind, or detail is fabricated.
+fn delivery_status_json(status: &ControlDeliveryStatus) -> Value {
+    json!({
+        "state": status.state.as_str(),
+        "generation": status.generation,
+        "active_generation": status.active_generation,
+        "pinned_generation": status.pinned_generation,
+        "queue_depth": status.queue_depth,
+        "block_kind": status.block_kind.map(ControlDeliveryBlockKind::as_str),
+        "detail": status.detail,
+    })
+}
+
+/// Detail text for one generation-pinned fast-control write. The
+/// asserted project revision is correlation evidence and stays visible
+/// beside any typed block detail.
+fn delivery_write_detail(write: &ControlDeliveryWriteEvidence) -> String {
+    let revision = format!("project_revision {}", write.project_revision.0);
+    match &write.block_detail {
+        Some(detail) => format!("{revision}; {detail}"),
+        None => revision,
+    }
+}
+
+/// Compact non-color evidence detail for Inspector/Mixer text rows.
+fn delivery_detail_text(status: &ControlDeliveryStatus) -> Option<String> {
+    let mut parts = Vec::new();
+    if let Some(kind) = status.block_kind {
+        parts.push(format!("block {}", kind.as_str()));
+    }
+    if let Some(generation) = status.generation {
+        parts.push(format!("generation {generation}"));
+    }
+    if let Some(active) = status.active_generation {
+        parts.push(format!("active {active}"));
+    }
+    if let Some(pinned) = status.pinned_generation {
+        parts.push(format!("pinned {pinned}"));
+    }
+    if let Some(depth) = status.queue_depth {
+        parts.push(format!("queue depth {depth}"));
+    }
+    if let Some(detail) = &status.detail {
+        parts.push(detail.clone());
+    }
+    (!parts.is_empty()).then(|| parts.join(", "))
+}
+
 /// Flattens a [`ParamProjection`]'s `InspectorBreakdown` into display
 /// rows — the agreed breakdown fields (evaluation, observation, mode,
 /// arm, writer state, capability) plus the resolved read-only flag.
@@ -2302,7 +2424,7 @@ fn inspector_rows(p: &ParamProjection) -> Vec<InspectorRow> {
         field: field.to_string(),
         value,
     };
-    vec![
+    let mut rows = vec![
         row("plain", format!("{}", e.host_plain)),
         row("normalized", format!("{}", e.host_normalized)),
         row("mode", format!("{:?}", b.mode)),
@@ -2311,7 +2433,27 @@ fn inspector_rows(p: &ParamProjection) -> Vec<InspectorRow> {
         row("writer", format!("{:?}", b.writer_state)),
         row("read_only", p.read_only.to_string()),
         row("capability", b.capability.is_some().to_string()),
-    ]
+        row("delivery", p.delivery.state.as_str().to_string()),
+    ];
+    if let Some(generation) = p.delivery.generation {
+        rows.push(row("delivery_generation", generation.to_string()));
+    }
+    if let Some(active) = p.delivery.active_generation {
+        rows.push(row("delivery_active_generation", active.to_string()));
+    }
+    if let Some(pinned) = p.delivery.pinned_generation {
+        rows.push(row("delivery_pinned_generation", pinned.to_string()));
+    }
+    if let Some(depth) = p.delivery.queue_depth {
+        rows.push(row("delivery_queue_depth", depth.to_string()));
+    }
+    if let Some(kind) = p.delivery.block_kind {
+        rows.push(row("delivery_block_kind", kind.as_str().to_string()));
+    }
+    if let Some(detail) = &p.delivery.detail {
+        rows.push(row("delivery_detail", detail.clone()));
+    }
+    rows
 }
 
 /// Tagged-id projection of a [`SemanticTarget`] — the Inspector
@@ -2810,6 +2952,7 @@ impl SynvelisApp {
             }
         }
         self.reconcile_mixer_subscriptions();
+        self.reconcile_control_delivery();
         self.reconcile_viz_surfaces();
         self.push_subscription_rows();
         self.push_surface_frames();
@@ -3321,9 +3464,11 @@ impl SynvelisApp {
             }
         }
         let signal_flow_probes = self.signal_flow_probe_rows();
+        let mixer_delivery = self.mixer_delivery_rows();
         let mut screen = self.main_screen.borrow_mut();
         screen.transport = transport;
         screen.inspector = inspector;
+        screen.mixer_delivery = mixer_delivery;
         screen.signal_flow_probes = signal_flow_probes;
         screen.viz = self.capture_viz_state();
     }
@@ -3373,6 +3518,188 @@ impl SynvelisApp {
     /// carries the upstream `StateProjection` shape (`revision` +
     /// `value` + `provenance`) so the frontend's `observe` can apply
     /// its own revision guard without a second format.
+    /// Clears session-scoped delivery write/display evidence before an
+    /// engine replacement. The workspace projection is re-broadcast as
+    /// unknown rather than carrying the previous engine's evidence.
+    pub(crate) fn clear_control_delivery_evidence(&mut self) {
+        self.ui.control_delivery_writes.clear();
+        let session = self.workspace.session();
+        self.ui
+            .controls
+            .sync_param_delivery(session, BTreeMap::new());
+    }
+
+    /// Current generation pins for control-delivery display. `None`
+    /// means no surface exists, so display evidence must be cleared.
+    fn control_delivery_pins(&self) -> Option<(u64, Option<u64>, Option<u64>)> {
+        let engine = self.routing_engine.as_ref()?;
+        let surface_generation = engine.control_generation()?;
+        let source_map_generation = engine.source_map().map(|map| map.generation);
+        let active = engine.rt_status().active_generation;
+        Some((
+            surface_generation,
+            source_map_generation,
+            (active != 0).then_some(active),
+        ))
+    }
+
+    /// Recomputes delivery display evidence and synchronizes it into
+    /// the workspace projection owner. Generation-pinned write evidence
+    /// that no longer belongs to the current surface is dropped; no
+    /// engine/surface clears every session-scoped entry.
+    fn reconcile_control_delivery(&mut self) {
+        let pins = self.control_delivery_pins();
+        match pins {
+            Some((surface_generation, source_map_generation, _)) => {
+                self.ui.control_delivery_writes.retain(|_, write| {
+                    write.surface_generation == surface_generation
+                        && write.source_map_generation == source_map_generation
+                });
+            }
+            None => self.ui.control_delivery_writes.clear(),
+        }
+        let statuses = self.control_delivery_statuses(pins);
+        let session = self.workspace.session();
+        self.ui.controls.sync_param_delivery(session, statuses);
+    }
+
+    /// Delivery statuses for targets the product surface displays:
+    /// explicit subscriptions plus the Mixer strip fader/toggles.
+    fn control_delivery_statuses(
+        &self,
+        pins: Option<(u64, Option<u64>, Option<u64>)>,
+    ) -> BTreeMap<ParameterTargetId, ControlDeliveryStatus> {
+        let project = self.workspace.session().project();
+        let mut targets = BTreeSet::new();
+        for (_, target) in &self.ui.subscriptions {
+            if let Ok(target) = ParameterTargetId::from_tagged(target) {
+                targets.insert(target);
+            }
+        }
+        if let Ok(gain) = ParameterTargetId::from_tagged(&mixer_gain_target()) {
+            targets.insert(gain);
+        }
+        let mixer = mixer_strip_targets(&project.control);
+        for target in [mixer.mute_target, mixer.solo_target].into_iter().flatten() {
+            if let Ok(target) = ParameterTargetId::from_tagged(&target) {
+                targets.insert(target);
+            }
+        }
+        targets
+            .into_iter()
+            .filter(|target| project.control.targets.contains_key(target))
+            .map(|target| (target, self.control_delivery_status(target, pins)))
+            .collect()
+    }
+
+    /// Resolves one target's display status from typed host-param
+    /// evidence and generation-pinned fast-control outcome evidence.
+    fn control_delivery_status(
+        &self,
+        target: ParameterTargetId,
+        pins: Option<(u64, Option<u64>, Option<u64>)>,
+    ) -> ControlDeliveryStatus {
+        let Some((surface_generation, source_map_generation, active_generation)) = pins else {
+            return ControlDeliveryStatus::default();
+        };
+        let project = self.workspace.session().project();
+        let host = self.routing_engine.as_ref().and_then(|engine| {
+            engine
+                .with_control_dispatch(|dispatch| {
+                    binding_evidence(
+                        project,
+                        dispatch,
+                        source_map_generation,
+                        active_generation,
+                        target,
+                    )
+                    .ok()
+                })
+                .flatten()
+        });
+        let mut status = host.map_or_else(
+            || ControlDeliveryStatus {
+                generation: Some(surface_generation),
+                active_generation,
+                ..ControlDeliveryStatus::default()
+            },
+            |evidence| {
+                host_delivery_status(
+                    evidence.delivery(),
+                    Some(surface_generation),
+                    active_generation,
+                )
+            },
+        );
+        if let Some(write) = self.ui.control_delivery_writes.get(&target)
+            && write.surface_generation == surface_generation
+            && write.source_map_generation == source_map_generation
+        {
+            match write.outcome {
+                FastControlOutcome::Blocked(kind) => {
+                    status = ControlDeliveryStatus {
+                        state: ControlDeliveryState::Blocked,
+                        generation: Some(surface_generation),
+                        active_generation,
+                        pinned_generation: status.pinned_generation,
+                        queue_depth: None,
+                        block_kind: Some(delivery_block_kind(kind)),
+                        detail: Some(delivery_write_detail(write)),
+                    };
+                }
+                FastControlOutcome::Queued { depth }
+                    if active_generation != Some(surface_generation) =>
+                {
+                    status.state = ControlDeliveryState::Pending;
+                    status.queue_depth = Some(depth as u64);
+                    status.block_kind = None;
+                    status.detail = Some(delivery_write_detail(write));
+                }
+                FastControlOutcome::Delivered if active_generation == Some(surface_generation) => {
+                    status.state = ControlDeliveryState::Observed;
+                    status.queue_depth = None;
+                    status.block_kind = None;
+                    status.detail = Some(delivery_write_detail(write));
+                }
+                _ => {}
+            }
+        }
+        status
+    }
+
+    /// Mixer strip delivery rows — gain plus whichever channel toggles
+    /// the project exposes. Rows remain `unknown` before projection
+    /// evidence lands; silence is never displayed as success.
+    fn mixer_delivery_rows(&self) -> Vec<MixerDeliveryRow> {
+        let view = main_view_id();
+        let mixer = mixer_strip_targets(&self.workspace.session().project().control);
+        [
+            ("gain", "Gain", Some(mixer_gain_target())),
+            ("mute", "Mute", mixer.mute_target),
+            ("solo", "Solo", mixer.solo_target),
+        ]
+        .into_iter()
+        .filter_map(|(key, label, target)| {
+            target.map(|target| {
+                let delivery = self
+                    .ui
+                    .controls
+                    .strip_row(&view, &target)
+                    .and_then(|row| row.observed)
+                    .map(|projection| projection.delivery)
+                    .unwrap_or_default();
+                MixerDeliveryRow {
+                    key: key.to_string(),
+                    label: label.to_string(),
+                    target,
+                    status: delivery.state.as_str().to_string(),
+                    detail: delivery_detail_text(&delivery),
+                }
+            })
+        })
+        .collect()
+    }
+
     fn push_subscription_rows(&mut self) {
         let subs: Vec<(String, String)> = self.ui.subscriptions.iter().cloned().collect();
         let tempo = TickTimeMapping::new(&self.workspace.session().project().tempo_map).ok();
@@ -3419,6 +3746,7 @@ impl SynvelisApp {
                             "arm": format!("{:?}", p.breakdown.arm),
                             "observation": format!("{:?}", p.breakdown.observation),
                             "capability": p.breakdown.capability.is_some(),
+                            "delivery": delivery_status_json(&p.delivery),
                         })
                     }
                     synvelis_workspace::controls_ui::ProjectionValue::Transport(p) => {
@@ -7642,8 +7970,22 @@ impl SynvelisApp {
             None
         };
         let mut row = fast_control_outcome_json(outcome);
-        if let Some(detail) = block_detail {
+        if let Some(detail) = &block_detail {
             row["block_detail"] = json!(detail);
+        }
+        if let Some(engine) = self.routing_engine.as_ref()
+            && let Some(surface_generation) = engine.control_generation()
+        {
+            self.ui.control_delivery_writes.insert(
+                target,
+                ControlDeliveryWriteEvidence {
+                    outcome,
+                    block_detail,
+                    surface_generation,
+                    source_map_generation: engine.source_map().map(|map| map.generation),
+                    project_revision,
+                },
+            );
         }
         self.ui_pump();
         Ok(row)

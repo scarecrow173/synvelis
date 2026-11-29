@@ -616,6 +616,7 @@ fn finish_composition(
     let engine = SessionRoutingEngine::new(config);
     engine.set_processor_host(Box::new(processors));
     engine.set_param_catalog(cell);
+    app.clear_control_delivery_evidence();
     app.attach_routing_engine(engine.clone());
     app.set_control_report_drain(drain);
     app.set_plugin_editor_host(Box::new(SameInstancePluginEditorHost::new(
