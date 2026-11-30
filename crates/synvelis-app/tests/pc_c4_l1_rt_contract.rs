@@ -3,8 +3,8 @@
 //! This dedicated integration test drives the production out-of-process
 //! composition route with the ruviform#630 `test_gain` VST3/CLAP fixtures.
 //! The measured window is the warm steady-state host-side production pump:
-//! prefetch producer pumping, runtime graph processing, plugin-node control
-//! consumption/parameter event dispatch, L1 submit/result handling, and
+//! prefetched clip-input feeding, runtime graph processing, plugin-node
+//! control consumption/parameter event dispatch, L1 submit/result handling, and
 //! activation observation. Non-RT orchestration (project editing, host
 //! construction, spawning, artifact staging, control batch authoring, and
 //! report draining) is outside the window. Wall-clock duration is never a
@@ -49,6 +49,14 @@ const STRESS_BLOCKS_PER_ROUND: usize = 8;
 const CONTROL_WRITE_VALUE: f64 = 0.25;
 const STRESS_WRITE_VALUE: f64 = 0.35;
 const QUEUE_PROBE_WRITES: usize = 160;
+const CLIP_INPUT_FRAMES: u64 = 32_768;
+// The RT consumer measurement deliberately excludes non-RT decode/producer
+// pumping. This enlarged test-fixture ring is pre-filled before the unpaced run
+// (during activation, warm-up, and the paced oracle) so the whole 64-block
+// run consumes real clip input without invoking the non-RT producer inside
+// the allocation window. It is measurement geometry only; the ClipPlayer RT
+// path under test is the production one.
+const CLIP_PREFETCH_BLOCKS: usize = 80;
 
 fn add_gain_target(
     controller: &mut ProjectController,
@@ -85,13 +93,26 @@ fn add_gain_target(
 
 fn build_project(
     app: &mut SynvelisApp,
-    _root: &Path,
+    root: &Path,
     descriptor: &str,
 ) -> (ProcessorId, ParameterTargetId) {
     let controller = app.workspace_mut().session_mut().controller_mut();
-    let (_, strip, _lane) = add_track_strip(controller);
+    let (_, strip, lane) = add_track_strip(controller);
     let processor = insert_gain_processor(controller, strip, descriptor);
     let target = add_gain_target(controller, processor);
+    let imported = import_constant_stereo_frames(
+        controller,
+        root,
+        usize::try_from(CLIP_INPUT_FRAMES).unwrap(),
+    );
+    add_clip(
+        controller,
+        lane,
+        imported.commit.source_id,
+        0,
+        CLIP_INPUT_FRAMES,
+        0,
+    );
     (processor, target)
 }
 
@@ -142,8 +163,8 @@ fn measure_allocation_window(engine: &SessionRoutingEngine) -> AllocationMeasure
 fn measured_pcm_evidence(report: &PlayReport) -> serde_json::Value {
     let left = &report.pcm[0];
     let right = &report.pcm[1];
+    let mut clip_input = 0_usize;
     let mut silent = 0_usize;
-    let mut other = 0_usize;
     for block in MEASUREMENT_LEADING_BLOCKS..MEASUREMENT_TOTAL_BLOCKS {
         let start = block * BLOCK_FRAMES;
         let end = start + BLOCK_FRAMES;
@@ -154,20 +175,20 @@ fn measured_pcm_evidence(report: &PlayReport) -> serde_json::Value {
         {
             silent += 1;
         } else {
-            other += 1;
+            clip_input += 1;
         }
     }
     assert_eq!(
-        other, 0,
-        "silent-input production pump produced non-silent or torn output"
+        silent, 0,
+        "clip-input production pump produced a silent measured block"
     );
     json!({
-        "input": "silence — media decode/prefetch is outside this slice's L1 dispatch measurement boundary",
+        "input": "constant stereo media clip — prefetched before the measured window; non-RT decode/producer pumping stays outside it",
         "measured_block_classes": {
-            "silence_or_zero_gain_substituted": silent,
-            "other": other,
+            "non_silent_clip_input_or_passthrough": clip_input,
+            "silent": silent,
         },
-        "delivery_oracle": "separate paced control-ledger oracle below; PCM gain oracle intentionally not claimed on silent input",
+        "delivery_oracle": "separate paced control-ledger oracle below; PCM gain oracle intentionally not claimed because the unpaced L1 measurement legitimately exercises late-result passthrough",
     })
 }
 
@@ -392,8 +413,14 @@ fn boundary_json() -> serde_json::Value {
             "leading_unpaced_blocks_inside_run": MEASUREMENT_LEADING_BLOCKS,
         },
         "measured_blocks": MEASURED_BLOCKS,
+        "clip_input_fixture": {
+            "frames": CLIP_INPUT_FRAMES,
+            "prefetch_block_count": CLIP_PREFETCH_BLOCKS,
+            "prefetch_geometry_note": "enlarged test fixture ring sustains the 64-block unpaced run; it does not change the production ClipPlayer RT path under test",
+        },
         "included": [
             "RoutingEngine RT process pump",
+            "ClipPlayer prefetched media input feeding",
             "plugin-node control consumption and due parameter-event dispatch",
             "L1 submit/result legs on the host caller thread",
             "routing activation observation",
@@ -404,7 +431,7 @@ fn boundary_json() -> serde_json::Value {
             "control batch authoring and non-RT fast_control plan construction",
             "test PCM capture allocation/deallocation and JSON evidence writing",
             "non-RT report draining",
-            "media decode/prefetch producer pumping and clip playback input feeding",
+            "media decode and prefetch producer pumping (non-RT by upstream contract; pre-filled before the window)",
         ],
     })
 }
@@ -552,7 +579,7 @@ struct EvidenceInputs<'a> {
 fn evidence_json(input: &EvidenceInputs) -> serde_json::Value {
     let probe = input.probe;
     json!({
-        "schema": "pc-c4-l1-rt-contract/v1",
+        "schema": "pc-c4-l1-rt-contract/v2",
         "format": probe.format,
         "production_wiring": wiring_json(probe, input.generation),
         "artifacts": artifacts_json(probe, input.runner_env, input.runner_path, input.staged_fixture),
@@ -601,9 +628,11 @@ fn exercise_format(probe: &FixtureProbe, runner_env: &str, runner_stem: &str) {
         "pc-c4-l1-rt-contract".to_owned(),
     ));
     let (processor, target) = build_project(&mut app, &root, probe.gain.id);
+    let mut engine_config = session_config(root.join("media"));
+    engine_config.prefetch.block_count = CLIP_PREFETCH_BLOCKS;
     let composition = compose_routing_engine_with_out_of_process_and_boundaries_observed(
         &mut app,
-        session_config(root.join("media")),
+        engine_config,
         Vec::new(),
         vec![ProductOutOfProcessPlugin {
             spec: OutOfProcessSpec::new(probe.gain, runner.clone()),

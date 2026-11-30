@@ -1,0 +1,156 @@
+{
+  "schema": "pc-c4-clip-input-rt-alloc/v1",
+  "issue": "Refs #101",
+  "slice": "clip-input RT allocation diagnosis and measurement boundary",
+  "os": "windows",
+  "branch": "fix/101-clip-input-rt-alloc",
+  "base_sha": "4d0ce65ecb9efef5ea58b7d73df207cacf598461",
+  "ruviform_resolved_revision": "36867defc8db395768ddf397bfe746466dcb8542",
+  "diagnosis": {
+    "reproduced": true,
+    "low_level_command": "mise run test synvelis-player --test clip_input_rt",
+    "pre_fix_observation": {
+      "measured_blocks": 16,
+      "allocations": 16,
+      "deallocations": 16,
+      "reallocations": 0,
+      "bytes_allocated": 512,
+      "bytes_deallocated": 512,
+      "allocation_bytes_per_block": 32
+    },
+    "root_cause_owner": "synvelis",
+    "root_cause": "ClipPlayer RT fill paths constructed a heap Vec<&mut [f32]> for every PrefetchConsumer::fill call",
+    "affected_paths": [
+      "crates/synvelis-player/src/processor.rs::ClipPlayer::fill_window",
+      "crates/synvelis-player/src/processor.rs::ClipPlayer::probe_one",
+      "crates/synvelis-player/src/processor.rs::ClipPlayer::drain_inflight"
+    ],
+    "ruviform_changed": false,
+    "ruviform_rt_consumer_cause": false,
+    "non_rt_boundary_note": "media decode/prefetch producer pumping is non-RT by upstream contract and is intentionally outside the RT consumer allocation measurement"
+  },
+  "fix": {
+    "mechanism": "fixed-capacity inline array of mutable channel views; only the channel-count prefix is passed to PrefetchConsumer::fill",
+    "rt_allocation_added": false,
+    "rt_contract_weakened": false,
+    "measurement_window_shifted_to_hide_allocation": false
+  },
+  "results": {
+    "low_level_clip_player": {
+      "command": "mise run test synvelis-player --test clip_input_rt",
+      "exit": 0,
+      "measured_blocks": 16,
+      "allocations": 0,
+      "deallocations": 0,
+      "reallocations": 0,
+      "written_frames": 5120,
+      "underrun": 0,
+      "result": "Pass"
+    },
+    "l1_vst3": {
+      "canonical_command": "mise run test-pc-c4-l1",
+      "exit": 0,
+      "measured_blocks": 24,
+      "allocations": 0,
+      "deallocations": 0,
+      "reallocations": 0,
+      "non_silent_clip_input_or_passthrough_blocks": 24,
+      "silent_blocks": 0,
+      "result": "Pass",
+      "machine_readable_evidence": "evidence/sv101/pc-c4-l1-rt-contract-vst3.json"
+    },
+    "l1_clap": {
+      "canonical_command": "mise run test-pc-c4-l1",
+      "exit": 0,
+      "measured_blocks": 24,
+      "allocations": 0,
+      "deallocations": 0,
+      "reallocations": 0,
+      "non_silent_clip_input_or_passthrough_blocks": 24,
+      "silent_blocks": 0,
+      "result": "Pass",
+      "machine_readable_evidence": "evidence/sv101/pc-c4-l1-rt-contract-clap.json"
+    }
+  },
+  "measurement_boundary": {
+    "included": [
+      "production ClipPlayer prefetched media input feeding",
+      "RoutingEngine RT process pump",
+      "plugin-node control consumption and due parameter-event dispatch",
+      "L1 submit/result legs on the host caller thread",
+      "routing activation observation"
+    ],
+    "excluded": [
+      "media decode and prefetch producer pumping (non-RT; pre-filled before measurement)",
+      "artifact staging and child process spawn",
+      "project composition and plugin instantiation",
+      "control batch authoring and non-RT fast_control plan construction",
+      "test PCM capture allocation/deallocation and JSON evidence writing",
+      "non-RT report draining"
+    ],
+    "clip_input_fixture": {
+      "frames": 32768,
+      "prefetch_block_count": 80,
+      "note": "enlarged test fixture ring sustains the 64-block unpaced run without invoking the non-RT producer inside the allocation window"
+    }
+  },
+  "verification": [
+    {
+      "command": "mise run fmt-check",
+      "exit": 0,
+      "result": "Pass",
+      "environment": "canonical command run in short-path detached worktree G:/sv101c containing the exact working-tree diff; the Orca long-path worktree itself hit Windows os error 206 before rustfmt execution"
+    },
+    {
+      "command": "mise run check synvelis-player",
+      "exit": 0,
+      "result": "Pass"
+    },
+    {
+      "command": "mise run lint synvelis-player",
+      "exit": 0,
+      "result": "Pass"
+    },
+    {
+      "command": "mise run test synvelis-player",
+      "exit": 0,
+      "result": "Pass"
+    },
+    {
+      "command": "mise run check synvelis-app",
+      "exit": 0,
+      "result": "Pass"
+    },
+    {
+      "command": "mise run lint synvelis-app",
+      "exit": 0,
+      "result": "Pass"
+    },
+    {
+      "command": "mise run test synvelis-app",
+      "exit": 0,
+      "result": "Pass"
+    },
+    {
+      "command": "mise run test-pc-c4-l1",
+      "exit": 0,
+      "result": "Pass"
+    },
+    {
+      "command": "mise run test-rt",
+      "exit": 0,
+      "result": "Pass"
+    },
+    {
+      "command": "mise run check-headless-deps",
+      "exit": 0,
+      "result": "Pass"
+    },
+    {
+      "command": "mise run sync-ui-deps && mise run check-ruviform-rev",
+      "exit": 0,
+      "result": "Pass",
+      "note": "initial check-ruviform-rev detected stale generated ui vendor REV 20a24a66; sync-ui-deps regenerated the gitignored vendor copy at the unchanged lockfile pin 36867def, after which the canonical check passed"
+    }
+  ]
+}

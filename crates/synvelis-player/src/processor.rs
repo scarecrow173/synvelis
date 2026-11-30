@@ -34,6 +34,34 @@ use crate::lowering::{ClipWindow, FadeWindow};
 /// ring depth, so resync always converges or stalls on underrun/EOF.
 const MAX_PROBES: u64 = 4_096;
 
+/// Maximum channel count representable by the upstream speaker-mask
+/// layout contract (`u32` bits). The fill-view array is inline stack
+/// storage: the RT path must not allocate a `Vec` of channel slices.
+const MAX_FILL_CHANNELS: usize = u32::BITS as usize;
+
+/// Builds borrowed per-channel mutable views without heap storage.
+/// The zero-length entries past the channel count are never exposed;
+/// the returned count selects the exact prefix passed to the consumer.
+fn fill_views<'a>(
+    planes: impl Iterator<Item = &'a mut [f32]>,
+) -> ([&'a mut [f32]; MAX_FILL_CHANNELS], usize) {
+    let mut planes = planes;
+    let mut count = 0_usize;
+    let views: [&mut [f32]; MAX_FILL_CHANNELS] = std::array::from_fn(|_| {
+        if let Some(plane) = planes.next() {
+            count += 1;
+            plane
+        } else {
+            &mut []
+        }
+    });
+    assert!(
+        planes.next().is_none(),
+        "prefetch fill supports at most {MAX_FILL_CHANNELS} channels"
+    );
+    (views, count)
+}
+
 /// Observable per-clip playback accounting (RT-written, non-RT read).
 #[derive(Debug, Default)]
 pub struct PlaybackStats {
@@ -135,6 +163,11 @@ impl ClipPlayer {
     /// Creates the processor. `scratch`/`probe` planes are allocated
     /// here — never inside `process` — so the RT path does not allocate.
     /// `fade` is the node's crossfade envelope (`None` = unity gain).
+    ///
+    /// # Panics
+    ///
+    /// Panics when `channels` exceeds the upstream speaker-mask layout
+    /// bound. Validated production media cannot reach that state.
     #[must_use]
     pub fn new(
         consumer: PrefetchConsumer,
@@ -145,6 +178,10 @@ impl ClipPlayer {
         block_frames: usize,
         channels: usize,
     ) -> Self {
+        assert!(
+            channels <= MAX_FILL_CHANNELS,
+            "prefetch fill supports at most {MAX_FILL_CHANNELS} channels"
+        );
         let base_generation = consumer.generation();
         Self {
             consumer,
@@ -200,8 +237,8 @@ impl ClipPlayer {
     /// position is attributable across a boundary adoption.
     fn probe_one(&mut self, ctx: &RtContext) -> Probe {
         let before = self.consumer.position();
-        let mut views: Vec<&mut [f32]> = self.probe.iter_mut().map(Vec::as_mut_slice).collect();
-        let report = self.consumer.fill(&mut views, before, ctx);
+        let (mut views, channels) = fill_views(self.probe.iter_mut().map(Vec::as_mut_slice));
+        let report = self.consumer.fill(&mut views[..channels], before, ctx);
         self.account(&report);
         let after = self.consumer.position();
         if after == before {
@@ -234,9 +271,8 @@ impl ClipPlayer {
     fn drain_inflight(&mut self, ctx: &RtContext) {
         loop {
             let position = self.consumer.position();
-            let mut views: Vec<&mut [f32]> =
-                self.scratch.iter_mut().map(Vec::as_mut_slice).collect();
-            let report = self.consumer.fill(&mut views, position, ctx);
+            let (mut views, channels) = fill_views(self.scratch.iter_mut().map(Vec::as_mut_slice));
+            let report = self.consumer.fill(&mut views[..channels], position, ctx);
             self.account(&report);
             let consumed = report.written + report.faulted;
             self.stats
@@ -263,13 +299,13 @@ impl ClipPlayer {
             if !self.needs_resync(want) {
                 // Aligned steady state: bulk-serve the rest of the
                 // window span — no boundary can be in flight.
-                let mut views: Vec<&mut [f32]> = self
-                    .scratch
-                    .iter_mut()
-                    .map(|channel| &mut channel[done + filled..done + take])
-                    .collect();
+                let (mut views, channels) = fill_views(
+                    self.scratch
+                        .iter_mut()
+                        .map(|channel| &mut channel[done + filled..done + take]),
+                );
                 let position = self.consumer.position();
-                let report = self.consumer.fill(&mut views, position, ctx);
+                let report = self.consumer.fill(&mut views[..channels], position, ctx);
                 self.account(&report);
                 let served = report.written + report.faulted;
                 if served == 0 {
