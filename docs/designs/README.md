@@ -331,3 +331,4 @@ Directory: `docs/designs`
 | — | SV-GPUI-02 same-instance editor host 設計 | approved | [sv-gpui-02-same-instance-editor-host.md](./sv-gpui-02-same-instance-editor-host.md) |
 | DES-pcC4L1RtContract01 | PC-C4 L1 RT allocation-free/non-blocking contract design | approved | [pc-c4-l1-rt-contract.md](./pc-c4-l1-rt-contract.md) |
 | DESIGN-sv122ctltrace0001 | sv122 CTL-02 SourceMap/ControlTrace 統合設計 | approved | [sv122-control-trace-sourcemap.md](./sv122-control-trace-sourcemap.md) |
+| DES-pcC4ClipInputRtAlloc01 | PC-C4 clip input RT allocation diagnosis and measurement boundary design | approved | [pc-c4-clip-input-rt-alloc.md](./pc-c4-clip-input-rt-alloc.md) |
