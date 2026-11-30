@@ -10,8 +10,30 @@ relations:
   source:
     - "https://github.com/scarecrow173/synvelis/issues/122"
   changes:
-    added: []
-    modified: []
+    added:
+      - type: "file"
+        path: "docs/discovery/ctl-02-readonly-real-fixture.md"
+      - type: "file"
+        path: "docs/specs/ctl-02-readonly-real-fixture.md"
+      - type: "file"
+        path: "docs/designs/ctl-02-readonly-real-fixture.md"
+      - type: "file"
+        path: "docs/plans/ctl-02-readonly-real-fixture.md"
+      - type: "file"
+        path: "docs/test-specs/ctl-02-readonly-real-fixture.md"
+      - type: "file"
+        path: "docs/tasks/ctl-02-readonly-real-fixture.md"
+      - type: "file"
+        path: "docs/impl/ir/ctl-02-readonly-real-fixture.md"
+      - type: "file"
+        path: "evidence/sv122/readonly-real-fixture-verification.md"
+      - type: "file"
+        path: "evidence/sv122/pc_c4_l1_typed_rejects_readonly.jsonl"
+    modified:
+      - type: "file"
+        path: "crates/synvelis-app/tests/pc_c4_l1_typed_rejects.rs"
+      - type: "file"
+        path: "crates/synvelis-app/tests/common/tim03_l1.rs"
     deleted: []
     renamed: []
     moved: []
