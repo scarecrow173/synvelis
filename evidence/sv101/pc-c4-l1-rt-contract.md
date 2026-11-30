@@ -1,21 +1,25 @@
 # PC-C4 L1 RT allocation-free/non-blocking contract — verification record
 
-- 実行日時: 2026-12-01 (Windows)
-- base main: `20088f32` (`feat(app): same-instance editor host resolution (#727)`)
-- ブランチ: `test/101-pc-c4-l1-rt-contract`
-- machine-readable evidence: `evidence/sv101/pc-c4-l1-rt-contract-vst3.json` / `evidence/sv101/pc-c4-l1-rt-contract-clap.json`(test stdout にも同一 JSON を出力)
+- 実行日時: 2026-11-30 (Windows)
+- base main: `4d0ce65ecb9efef5ea58b7d73df207cacf598461`
+- ブランチ: `fix/101-clip-input-rt-alloc`
+- machine-readable evidence: `evidence/sv101/pc-c4-l1-rt-contract-vst3.json` / `evidence/sv101/pc-c4-l1-rt-contract-clap.json` (`schema=pc-c4-l1-rt-contract/v2`)
 - canonical lane: `mise run test-pc-c4-l1`(runner build、real ABI binding、typed rejects、rt contract の順)
+- clip-input diagnosis detail: `evidence/sv101/pc-c4-clip-input-rt-alloc.md` / `.json`
 
 ## 結果サマリ
 
-VST3/CLAP 両 format で `rt_pc_c4_l1_*_allocation_free_nonblocking_contract` が Pass。production composition の out-of-process L1 経路で、warm steady-state の measured window 24 blocks について host process の allocations=0 / deallocations=0 / reallocations=0 を `stats_alloc` で計測した。
+VST3/CLAP 両 format で `rt_pc_c4_l1_*_allocation_free_nonblocking_contract` が Pass。production composition の out-of-process L1 経路で、constant stereo media clip を配置した warm steady-state measured window 24 blocks について、host process の allocations=0 / deallocations=0 / reallocations=0 を `stats_alloc` で計測した。measured 24 blocks は両 format とも 24/24 non-silent clip input/passthrough、silent=0。
+
+この記録は以前の silence-input measurement boundary を拡張した v2 である。旧 boundary で除外されていた clip playback input feeding は、root cause だった synvelis `ClipPlayer` の per-fill `Vec<&mut [f32]>` allocation を修正したうえで測定対象へ追加した。media decode/prefetch producer pumping は upstream contract 上 non-RT であり、引き続き測定窓の外に明示する。
 
 ## 測定境界
 
-- 含む: RoutingEngine RT process pump、plugin node の control 消費と due parameter event dispatch、host caller スレッドの L1 submit/result leg、routing activation observation。
-- 含まない: artifact staging、child process spawn、project composition、control batch authoring、PCM capture、non-RT report draining、media decode/prefetch producer pump と clip 入力供給。
-- warm-up: activation 2 blocks + paced 16 blocks。`run_observed` 内で leading 40 blocks を測定外とし、PCM capture vector の growth が測定開始前に完了することを確認したうえで 24 blocks を測定。
-- media clip 入力供給経路は block ごとに host allocation を伴うことを実測で確認したため本 slice の測定対象外とし、silence 入力で L1 dispatch 経路を測定した。PCM gain oracle は claim せず、delivery は control ledger oracle で証明。
+- 含む: production `ClipPlayer` prefetched media input feeding、RoutingEngine RT process pump、plugin node の control 消費と due parameter event dispatch、host caller スレッドの L1 submit/result leg、routing activation observation。
+- 含まない: artifact staging、child process spawn、project composition、control batch authoring、PCM capture、non-RT report draining、media decode/prefetch producer pumping。
+- warm-up: activation 2 blocks + paced 16 blocks。`run_observed` 内で leading 40 blocks を測定外とし、PCM capture vector の growth が測定開始前に完了したうえで末尾 24 blocks を測定。
+- clip fixture: constant stereo 32,768 frames、prefetch ring 80 blocks。ring geometry は unpaced 64-block run 全体を non-RT producer pump なしで clip-fed に保つ test fixture であり、production `ClipPlayer` RT path や RT 契約を変更しない。
+- PCM gain oracle は unpaced L1 measurement の legitimate late-result passthrough により claim しない。PCM presence oracle(non-silent 24/24, silent=0)と、測定窓外の paced control ledger oracle を記録する。
 
 ## non-blocking evidence(wall-clock 不使用)
 
@@ -31,24 +35,15 @@ allocation 測定窓の外で、paced production run + control ledger により 
 
 ## artifact provenance
 
-各 JSON の `artifacts` に fixture/staged fixture/runner の path・size・SHA-256 と ruviform resolved revision `ef848f5c12a7b31a86c4c8a7196c22a1517a1f11` を記録。
+各 JSON の `artifacts` に fixture/staged fixture/runner の path・size・SHA-256 と ruviform resolved revision `36867defc8db395768ddf397bfe746466dcb8542` を記録。
 
 ## 転用していないもの
 
-- ruviform upstream の `rt_l1_process_path_no_alloc` 等の Pass は参照点に留め、consumer Pass に転用していない(`upstream_pass_transferred: false`)。
+- ruviform upstream の RT test Pass は参照点に留め、consumer Pass に転用していない(`upstream_pass_transferred: false`)。
 - wall-clock 閾値や timeout 内完了を Pass 根拠にしていない(`wall_clock_used_as_pass_evidence: false`)。
-
-## canonical fmt-check 証拠(short-path detached worktree)
-
-- 実施日時: 2026-11-30 (Windows)
-- 対象 HEAD: `3d958a33bda01ed0b886233e58adb8112b219252`(PR #729 head)
-- worktree: `G:/sv101f` — clean な detached same-HEAD short-path worktree(`git worktree add --detach`)。元 worktree `G:\orca\workspaces\synvelis\sv101-l1-rt-contract` の長いパスに依存しない。
-- コマンド: `mise run fmt-check`(内部で `cargo fmt --all -- --check`)
-- 結果: **exit 0 / Pass**。`cargo fmt --all -- --check` は開始・完了し diff 出力なし。
-- 切り分けの補助事実: 元の Orca worktree(パス長 +12 文字程度)では同一コマンドが `os error 206`(ファイル名または拡張子が長すぎます)で失敗し、無関係な sv122 worktree でも同様に失敗する。親 checkout `G:/repositry/audio-products/synvelis` では Pass。すなわち 206 は本 PR の差分ではなく Orca worktree のパス長に起因する環境問題であり、short-path worktree で canonical Pass を確認した。
 
 ## pstack Verification 分類
 
-- Runtime Verification: 実施。`mise run check synvelis-app` / `lint synvelis-app` / `test synvelis-app` / `test-pc-c4-l1` / `test-rt` / `check-headless-deps` / `check-ruviform-rev` / `fmt-check`(short-path detached worktree)すべて exit 0。`test-pc-c4-l1` 内で本 slice の rt contract test が VST3/CLAP 両 format Pass。
-- Formal Verification: NotApplicable。本 slice は production invariant/proof target を変更しない test-only の evidence 追加であり、形式検証の対象となる production 仕様変更を含まない。
+- Runtime Verification: 実施。canonical lanes の最終結果は PR 本文の Verification 表に記録する。
+- Formal Verification: NotApplicable。本 slice は形式検証対象の新規 production invariant/proof target を追加しない。
 - pstack session subagent review: NotRun。Coordinator 指定により pstack session subagents / swarm / poteto-agent へ escalate せず親セッションで直接作業したため。

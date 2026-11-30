@@ -379,8 +379,19 @@ pub fn import_constant_stereo(
     controller: &mut ProjectController,
     root: &Path,
 ) -> synvelis_player::ImportOutcome {
+    import_constant_stereo_frames(controller, root, SOURCE_FRAMES)
+}
+
+/// Imports the shared constant stereo fixture with an explicit frame count.
+/// The default [`import_constant_stereo`] length remains unchanged for
+/// existing fixture users; longer-running measurements opt in explicitly.
+pub fn import_constant_stereo_frames(
+    controller: &mut ProjectController,
+    root: &Path,
+    frames: usize,
+) -> synvelis_player::ImportOutcome {
     let wav = root.join("constant.wav");
-    write_constant_wav(&wav, SOURCE_FRAMES);
+    write_constant_wav(&wav, frames);
     import_local(
         controller,
         &ImportRequest {

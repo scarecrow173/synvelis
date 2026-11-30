@@ -17,21 +17,21 @@
   },
   "artifacts": {
     "fixture": {
-      "path": "G:\\orca\\workspaces\\synvelis\\sv101-l1-rt-contract\\target\\debug\\ruviform_plugin_test_clap.dll",
-      "sha256": "d3ca3bf2b1ab014b0d4d89ce9f7a213ef69818cf8983d485552a58e30e0687d3",
-      "size": 1095168
+      "path": "G:\\orca\\workspaces\\synvelis\\sv101-clip-input-rt-alloc\\target\\debug\\ruviform_plugin_test_clap.dll",
+      "sha256": "8778564f21eb888ebe3ac986d8197592bcb13b11f613dcb509abee4c08f1d51c",
+      "size": 1108992
     },
     "runner": {
-      "path": "G:\\orca\\workspaces\\synvelis\\sv101-l1-rt-contract\\target\\debug\\synvelis-plugin-test-clap-l1-runner.exe",
+      "path": "G:\\orca\\workspaces\\synvelis\\sv101-clip-input-rt-alloc\\target\\debug\\synvelis-plugin-test-clap-l1-runner.exe",
       "resolution_env": "SYNVELIS_TIM03_L1_CLAP_RUNNER",
-      "sha256": "3191d039a43c6e078ec6dc06f4b3b9e93e1da1ca6d3760c41cff222da2ad9c93",
-      "size": 1395712
+      "sha256": "c18148d222bd3ec98033dea22b581811bd35f926e77bf9e9b23254b4162d6c08",
+      "size": 1414656
     },
-    "ruviform_resolved_revision": "ef848f5c12a7b31a86c4c8a7196c22a1517a1f11",
+    "ruviform_resolved_revision": "36867defc8db395768ddf397bfe746466dcb8542",
     "staged_fixture": {
-      "path": "G:\\orca\\workspaces\\synvelis\\sv101-l1-rt-contract\\target\\debug\\ruviform_plugin_test_clap.dll",
-      "sha256": "d3ca3bf2b1ab014b0d4d89ce9f7a213ef69818cf8983d485552a58e30e0687d3",
-      "size": 1095168
+      "path": "G:\\orca\\workspaces\\synvelis\\sv101-clip-input-rt-alloc\\target\\debug\\ruviform_plugin_test_clap.dll",
+      "sha256": "8778564f21eb888ebe3ac986d8197592bcb13b11f613dcb509abee4c08f1d51c",
+      "size": 1108992
     }
   },
   "control_delivery_oracle": {
@@ -45,17 +45,23 @@
   },
   "format": "clap",
   "measurement_boundary": {
+    "clip_input_fixture": {
+      "frames": 32768,
+      "prefetch_block_count": 80,
+      "prefetch_geometry_note": "enlarged test fixture ring sustains the 64-block unpaced run; it does not change the production ClipPlayer RT path under test"
+    },
     "excluded": [
       "artifact staging and child process spawn",
       "project composition and plugin instantiation",
       "control batch authoring and non-RT fast_control plan construction",
       "test PCM capture allocation/deallocation and JSON evidence writing",
       "non-RT report draining",
-      "media decode/prefetch producer pumping and clip playback input feeding"
+      "media decode and prefetch producer pumping (non-RT by upstream contract; pre-filled before the window)"
     ],
     "host_process_only": true,
     "included": [
       "RoutingEngine RT process pump",
+      "ClipPlayer prefetched media input feeding",
       "plugin-node control consumption and due parameter-event dispatch",
       "L1 submit/result legs on the host caller thread",
       "routing activation observation"
@@ -109,9 +115,9 @@
         "results_failed_observed": 0
       },
       "after_stress": {
-        "dropped_submits": 158,
+        "dropped_submits": 155,
         "dropped_submits_chan_full": 0,
-        "dropped_submits_slot_busy": 158,
+        "dropped_submits_slot_busy": 155,
         "passthrough_submits": 161,
         "results_dropped": 0,
         "results_failed_observed": 0
@@ -129,7 +135,7 @@
         "passthrough_submits": 63
       },
       "stress_delta": {
-        "dropped_submits": 96,
+        "dropped_submits": 93,
         "passthrough_submits": 96
       }
     },
@@ -141,11 +147,11 @@
     "wall_clock_used_as_pass_evidence": false
   },
   "pcm_oracle": {
-    "delivery_oracle": "separate paced control-ledger oracle below; PCM gain oracle intentionally not claimed on silent input",
-    "input": "silence — media decode/prefetch is outside this slice's L1 dispatch measurement boundary",
+    "delivery_oracle": "separate paced control-ledger oracle below; PCM gain oracle intentionally not claimed because the unpaced L1 measurement legitimately exercises late-result passthrough",
+    "input": "constant stereo media clip — prefetched before the measured window; non-RT decode/producer pumping stays outside it",
     "measured_block_classes": {
-      "other": 0,
-      "silence_or_zero_gain_substituted": 24
+      "non_silent_clip_input_or_passthrough": 24,
+      "silent": 0
     }
   },
   "production_wiring": {
@@ -156,5 +162,5 @@
     "route": "L1 OutOfProcessSpec",
     "seam": "compose_routing_engine_with_out_of_process_and_boundaries_observed"
   },
-  "schema": "pc-c4-l1-rt-contract/v1"
+  "schema": "pc-c4-l1-rt-contract/v2"
 }
