@@ -2989,6 +2989,12 @@ impl SynvelisApp {
         self.pump_plugin_dock_sessions();
     }
 
+    fn pump_control_delivery_projection(&mut self) {
+        self.reconcile_control_delivery();
+        self.push_subscription_rows();
+        self.push_surface_frames();
+    }
+
     /// PC-C4-04 control-cadence drive — one
     /// [`synvelis_player::RoutingControlDispatch::tick`] per pump:
     /// automation evaluation plus the fast-control queue drain,
@@ -7988,6 +7994,7 @@ impl SynvelisApp {
             project_revision,
             transport_generation: None,
         };
+        self.ui_pump();
         let outcome = self
             .control_fast_control(write)
             .ok_or_else(|| internal("no control surface attached"))?;
@@ -8016,7 +8023,7 @@ impl SynvelisApp {
                 },
             );
         }
-        self.ui_pump();
+        self.pump_control_delivery_projection();
         Ok(row)
     }
 

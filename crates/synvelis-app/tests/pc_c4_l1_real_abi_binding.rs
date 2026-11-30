@@ -7,10 +7,12 @@
 //! normalized/plain PCM value oracle are in scope; the full automation,
 //! tempo/loop, GUI, fault, and RT/offline parity matrices are not.
 
+use std::cell::RefCell;
 use std::env;
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::Duration;
@@ -21,22 +23,23 @@ use ruviform_media_core::{
     TempoMapRevision, TimeBase, TransportGeneration, TransportSpan, TransportStatus,
 };
 use ruviform_plugin_clap::host::ClapLibrary;
-use ruviform_plugin_core::{ParamFlags, ParamId, ParamInfo, ParamWriteMeans, PluginDescriptor};
+use ruviform_plugin_core::{ParamFlags, ParamId, ParamInfo, PluginDescriptor};
 use ruviform_plugin_dock_test::artifact::resolve_artifact_named;
 use ruviform_plugin_dock_test::sha256_hex;
 use ruviform_plugin_host::OutOfProcessSpec;
 use ruviform_plugin_vst3::host::Vst3Library;
-use ruviform_ui::BackendReport;
-use serde_json::json;
+use ruviform_ui::ipc::{ErrorBody, Event as UiEvent};
+use ruviform_ui::{
+    BackendReport, CallOutcome, DataRegistry, OpInfo, Service, ServiceContext, UiRuntime,
+};
+use serde_json::{Value, json};
 use synvelis_app::{
-    ProductOutOfProcessPlugin, SessionEngineConfig, SynvelisApp,
+    AppService, OPS, ProductOutOfProcessPlugin, SessionEngineConfig, SynvelisApp,
     compose_routing_engine_with_out_of_process,
 };
 use synvelis_player::driver::PumpPolicy;
 use synvelis_player::import::{ImportRequest, import_local};
-use synvelis_player::{
-    FastControlOutcome, FastControlWrite, PluginParameterBinding, SurfaceReport, TickReport,
-};
+use synvelis_player::{PluginParameterBinding, SurfaceReport, TickReport};
 use synvelis_project::{
     AutomationPoint, AutomationRegion, AutomationTimeScope, BeatPoint, BeatRange, BuildBudget,
     BuildMode, ClipExtent, ClipId, ClipPlacement, ClipPlayback, Command, ConflictPolicy,
@@ -240,6 +243,99 @@ fn apply(controller: &mut ProjectController, op: ProjectOp) -> ProjectRevision {
             op,
         })
         .unwrap()
+}
+
+/// `AppService` behind a shared handle — the same shape
+/// `pc_c4_06_control_op_surface.rs` uses, duplicated locally because
+/// integration-test helpers are not shared across test targets.
+struct SharedService(Rc<RefCell<AppService>>);
+
+impl Service for SharedService {
+    fn ops(&self) -> &'static [OpInfo] {
+        OPS
+    }
+
+    fn call(
+        &mut self,
+        op: &str,
+        params: &Value,
+        ctx: &mut ServiceContext<'_>,
+    ) -> Result<CallOutcome, ErrorBody> {
+        self.0.borrow_mut().call(op, params, ctx)
+    }
+}
+
+/// Headless driver over the production `syn.*` op surface. The engine
+/// handle remains outside for RT pumping and independent oracle reads;
+/// every control write/assertion marked `wire` in the evidence enters
+/// through `UiRuntime::dispatch_op`.
+struct WireControl {
+    svc: Rc<RefCell<AppService>>,
+    rt: UiRuntime,
+}
+
+impl WireControl {
+    fn new(app: SynvelisApp) -> Self {
+        let svc = Rc::new(RefCell::new(AppService::new(app)));
+        let mut rt = UiRuntime::new(DataRegistry::new());
+        rt.register_service(SharedService(Rc::clone(&svc)))
+            .expect("register AppService");
+        Self { svc, rt }
+    }
+
+    fn call(&mut self, op: &str, params: Value) -> (bool, Option<Value>, Option<ErrorBody>) {
+        let events = self.rt.dispatch_op("pc-c4-l1-wire", op, params);
+        events
+            .iter()
+            .find_map(|event| match event {
+                UiEvent::Result {
+                    ok, data, error, ..
+                } => Some((*ok, data.clone(), error.clone())),
+                _ => None,
+            })
+            .expect("every op dispatch yields one result event")
+    }
+
+    fn ok(&mut self, op: &str, params: Value) -> Value {
+        let (ok, data, error) = self.call(op, params);
+        assert!(ok, "{op} failed: {error:?}");
+        data.expect("successful op carries data")
+    }
+
+    fn fail(&mut self, op: &str, params: Value) -> Value {
+        let (ok, _, error) = self.call(op, params);
+        assert!(!ok, "{op} unexpectedly succeeded");
+        serde_json::to_value(error.expect("failed op carries an error body"))
+            .expect("error body serializes")
+    }
+
+    fn revision(&self) -> u64 {
+        self.svc.borrow().app().workspace().session().revision().0
+    }
+
+    fn with_app<R>(&self, f: impl FnOnce(&SynvelisApp) -> R) -> R {
+        f(self.svc.borrow().app())
+    }
+
+    fn with_app_mut<R>(&mut self, f: impl FnOnce(&mut SynvelisApp) -> R) -> R {
+        f(self.svc.borrow_mut().app_mut())
+    }
+}
+
+fn wire_fast_params(
+    target: ParameterTargetId,
+    value: f64,
+    means: &str,
+    position_frames: i64,
+    project_revision: u64,
+) -> Value {
+    json!({
+        "target": target.to_tagged(),
+        "value": value,
+        "means": means,
+        "position_frames": position_frames,
+        "project_revision": project_revision,
+    })
 }
 
 fn media_placement(start_frame: u64, end_frame: u64) -> ClipPlacement {
@@ -449,14 +545,14 @@ fn add_gain_target(
             lane,
             region: AutomationRegion {
                 range: BeatRange::try_new(
-                    BeatPoint::new(0, 1).unwrap(),
+                    BeatPoint::new(1, 1).unwrap(),
                     BeatPoint::new(5, 1).unwrap(),
                 )
                 .unwrap(),
                 interpolation: Interpolation::Linear,
                 points: vec![
                     AutomationPoint {
-                        pos: BeatPoint::new(0, 1).unwrap(),
+                        pos: BeatPoint::new(1, 1).unwrap(),
                         value: AUTOMATION_VALUE,
                     },
                     AutomationPoint {
@@ -683,6 +779,16 @@ struct InitialBindingEvidence {
     binding: PluginParameterBinding,
 }
 
+struct WireEvidence {
+    fast_outcome: Value,
+    status: Value,
+    observe_request: Value,
+    observe_success: Value,
+    negative: Value,
+    stale_generation: Value,
+    wrong_target_observations: usize,
+}
+
 struct ControlEvidence {
     automation_tick: TickReport,
     fast_call_start: u64,
@@ -692,6 +798,7 @@ struct ControlEvidence {
     pcm_classes: Vec<serde_json::Value>,
     unity_index: usize,
     half_index: usize,
+    wire: WireEvidence,
 }
 
 struct GenerationEvidence {
@@ -808,31 +915,321 @@ fn assert_pcm_oracle(pcm_classes: &[serde_json::Value]) -> (usize, usize) {
     (unity_index, half_index)
 }
 
+fn count_foreign_targets(
+    cycles: &[synvelis_player::DispatchCycle],
+    target: ParameterTargetId,
+) -> usize {
+    cycles
+        .iter()
+        .flat_map(|cycle| &cycle.observations)
+        .filter(|(observed_target, _)| *observed_target != target)
+        .count()
+}
+
+fn verify_wire_status(status: &Value, generation: u64, processor: ProcessorId) {
+    assert_eq!(status["engine"], true);
+    assert_eq!(status["generation"], generation);
+    assert_eq!(status["active_generation"], generation);
+    assert_eq!(status["frame_base"]["numerator"], 1);
+    assert_eq!(status["frame_base"]["denominator"], SAMPLE_RATE);
+    assert_eq!(status["surface"]["generation"], generation);
+    assert_eq!(status["surface"]["bound_targets"], 1);
+    assert!(
+        status["surface"]["controlled_processors"]
+            .as_array()
+            .expect("controlled processors array")
+            .iter()
+            .any(|row| row == &json!(processor.to_tagged())),
+        "status surface does not name the attached processor: {status:?}"
+    );
+    assert_eq!(status["tick"]["attached"], true);
+    assert_eq!(status["tick"]["generation"], generation);
+    assert_eq!(status["drain"]["attached"], true);
+    assert_eq!(status["drain"]["generation"], generation);
+    assert_eq!(status["drain"]["generation_gated"], false);
+    assert_eq!(status["drain"]["inactive_gated"], false);
+    let tag = processor.to_tagged();
+    let span = status["observe"]["last_observed_span"]
+        .get(tag.as_str())
+        .unwrap_or_else(|| panic!("status lacks observe span for {tag}: {status:?}"));
+    assert!(span.is_object(), "observe span was not observed: {span:?}");
+    assert_eq!(
+        status["observe"]["plan_generation"][tag.as_str()],
+        span["plan_generation"],
+        "status observe generation must come from the same observed span"
+    );
+}
+
+fn observe_request_from_status(status: &Value, processor: ProcessorId, generation: u64) -> Value {
+    let tag = processor.to_tagged();
+    let span = status["observe"]["last_observed_span"][tag.as_str()].clone();
+    assert!(span.is_object(), "no engine-observed span for {tag}");
+    let start_epoch = span["start"]["epoch"].as_u64().expect("span start epoch");
+    let end_epoch = span["end"]["epoch"].as_u64().expect("span end epoch");
+    assert_eq!(start_epoch, end_epoch, "test window stays in one epoch");
+    let start_frame = span["start"]["frame"].as_u64().expect("span start frame");
+    let end_frame = span["end"]["frame"].as_u64().expect("span end frame");
+    let frames = end_frame
+        .checked_sub(start_frame)
+        .expect("span end after start");
+    assert!(
+        frames > 0 && u32::try_from(frames).is_ok(),
+        "observed span is not a representable call window: {span:?}"
+    );
+    json!({
+        "processor": tag,
+        "generation": generation,
+        "call": { "epoch": start_epoch, "frame": start_frame, "frames": frames },
+        "span": span,
+    })
+}
+
+fn fast_invalid_cases(target: ParameterTargetId, revision: u64) -> [(&'static str, Value); 5] {
+    [
+        (
+            "target",
+            json!({
+                "target": "not-a-tagged-id", "value": 0.5, "means": "timed_event",
+                "position_frames": 0, "project_revision": revision,
+            }),
+        ),
+        (
+            "value",
+            json!({
+                "target": target.to_tagged(), "value": "not-a-number", "means": "timed_event",
+                "position_frames": 0, "project_revision": revision,
+            }),
+        ),
+        (
+            "means",
+            json!({
+                "target": target.to_tagged(), "value": 0.5, "means": "bogus_means",
+                "position_frames": 0, "project_revision": revision,
+            }),
+        ),
+        (
+            "position_frames",
+            json!({
+                "target": target.to_tagged(), "value": 0.5, "means": "timed_event",
+                "position_frames": "not-an-integer", "project_revision": revision,
+            }),
+        ),
+        (
+            "project_revision",
+            json!({
+                "target": target.to_tagged(), "value": 0.5, "means": "timed_event",
+                "position_frames": 0, "project_revision": "not-a-revision",
+            }),
+        ),
+    ]
+}
+
+fn exercise_fast_negative(
+    wire: &mut WireControl,
+    target: ParameterTargetId,
+) -> (serde_json::Map<String, Value>, Value, Value) {
+    let revision = wire.revision();
+    let mut invalid_params = serde_json::Map::new();
+    for (name, params) in fast_invalid_cases(target, revision) {
+        let err = wire.fail("syn.control.fast_control", params);
+        assert_eq!(err["code"], "invalid_params", "{name}: {err:?}");
+        invalid_params.insert(name.to_owned(), err["code"].clone());
+    }
+    let unsupported = wire.ok(
+        "syn.control.fast_control",
+        wire_fast_params(target, 0.7, "immediate", 100, revision),
+    );
+    assert_eq!(unsupported["outcome"], "blocked");
+    assert_eq!(unsupported["block"], "lowering");
+    assert!(unsupported["block_detail"].is_string());
+    let unbound = wire.ok(
+        "syn.control.fast_control",
+        wire_fast_params(
+            ParameterTargetId::new(0xdead),
+            0.5,
+            "timed_event",
+            0,
+            revision,
+        ),
+    );
+    assert_eq!(unbound["outcome"], "blocked");
+    assert_eq!(unbound["block"], "unbound_target");
+    (invalid_params, unsupported, unbound)
+}
+
+fn exercise_observe_negative(
+    wire: &mut WireControl,
+    generation: u64,
+    valid_observe: &Value,
+) -> (Value, Value, Value, Value) {
+    let mut malformed_span = valid_observe.clone();
+    malformed_span["span"]["status"] = json!("bogus");
+    let err = wire.fail("syn.control.observe", malformed_span);
+    assert_eq!(err["code"], "invalid_params");
+    let malformed_span_code = err["code"].clone();
+
+    let mut malformed_processor = valid_observe.clone();
+    malformed_processor["processor"] = json!("x");
+    let err = wire.fail("syn.control.observe", malformed_processor);
+    assert_eq!(err["code"], "invalid_params");
+    let malformed_processor_code = err["code"].clone();
+
+    let mut unknown_processor = valid_observe.clone();
+    unknown_processor["processor"] = json!(ProcessorId::new(0xdead).to_tagged());
+    let err = wire.fail("syn.control.observe", unknown_processor);
+    assert_eq!(err["code"], "service_error");
+    let unknown_processor_code = err["code"].clone();
+
+    let mut mismatched_generation = valid_observe.clone();
+    mismatched_generation["generation"] = json!(generation + 1);
+    let err = wire.fail("syn.control.observe", mismatched_generation);
+    assert_eq!(err["code"], "service_error");
+    (
+        malformed_span_code,
+        malformed_processor_code,
+        unknown_processor_code,
+        err["code"].clone(),
+    )
+}
+
+fn exercise_wire_fail_closed(
+    wire: &mut WireControl,
+    target: ParameterTargetId,
+    processor: ProcessorId,
+    generation: u64,
+    valid_observe: &Value,
+) -> Value {
+    let (invalid_params, unsupported, unbound) = exercise_fast_negative(wire, target);
+    let (malformed_span, malformed_processor, unknown_processor, generation_mismatch) =
+        exercise_observe_negative(wire, generation, valid_observe);
+    json!({
+        "fast_control_invalid_params": Value::Object(invalid_params),
+        "fast_control_typed": {
+            "unsupported_means": unsupported,
+            "unbound_target": unbound,
+        },
+        "observe_fail_closed": {
+            "malformed_span": malformed_span,
+            "malformed_processor": malformed_processor,
+            "unknown_processor": unknown_processor,
+            "generation_mismatch": generation_mismatch,
+            "processor_under_test": processor.to_tagged(),
+        },
+    })
+}
+
+fn assert_fast_delivery(
+    cycles: &[synvelis_player::DispatchCycle],
+    target: ParameterTargetId,
+    transport_anchor: u64,
+) -> (usize, u64, u32) {
+    let foreign = count_foreign_targets(cycles, target);
+    assert_eq!(
+        foreign, 0,
+        "wire write observations escaped target: {cycles:?}"
+    );
+    let (call_start, frame_offset, position) = find_dispatched(cycles, target, FAST_VALUE);
+    assert_eq!(position, FAST_FRAME);
+    assert_eq!(frame_offset, block_offset(FAST_FRAME));
+    assert_eq!(
+        call_start + u64::from(frame_offset),
+        u64::try_from(FAST_FRAME).unwrap() + transport_anchor,
+        "control ledger frame projection does not reconstruct the write frame"
+    );
+    assert!(
+        frame_offset > 0,
+        "write must carry an in-block frame offset"
+    );
+    (foreign, call_start, frame_offset)
+}
+
+fn assert_automation_delivery(
+    cycles: &[synvelis_player::DispatchCycle],
+    target: ParameterTargetId,
+    transport_anchor: u64,
+) -> (usize, u64, u32) {
+    let foreign = count_foreign_targets(cycles, target);
+    assert_eq!(
+        foreign, 0,
+        "automation observations escaped target: {cycles:?}"
+    );
+    let (call_start, frame_offset, position) = find_dispatched(cycles, target, AUTOMATION_VALUE);
+    assert_eq!(position, AUTOMATION_FRAME);
+    assert_eq!(frame_offset, block_offset(AUTOMATION_FRAME));
+    assert_eq!(
+        call_start + u64::from(frame_offset),
+        u64::try_from(AUTOMATION_FRAME).unwrap() + transport_anchor,
+        "automation frame projection does not reconstruct the write frame"
+    );
+    (foreign, call_start, frame_offset)
+}
+
+fn exercise_wire_surface(
+    wire: &mut WireControl,
+    processor: ProcessorId,
+    target: ParameterTargetId,
+    generation: u64,
+) -> (Value, Value, Value, Value) {
+    let status = wire.ok("syn.control.status", json!({}));
+    verify_wire_status(&status, generation, processor);
+    let observe_request = observe_request_from_status(&status, processor, generation);
+    let observe_success = wire.ok("syn.control.observe", observe_request.clone());
+    let observations = observe_success["observations"]
+        .as_array()
+        .expect("observations array");
+    assert!(
+        observations.iter().any(|row| {
+            row["target"] == json!(target.to_tagged())
+                && matches!(row["stage"].as_str(), Some("dispatched" | "reported"))
+                && row["value"].is_number()
+        }),
+        "observe lacks the target's honest row: {observe_success:?}"
+    );
+    let reported_rows = observations
+        .iter()
+        .filter(|row| row["stage"] == "reported")
+        .count();
+    assert_eq!(
+        usize::try_from(observe_success["fed"].as_u64().expect("fed count"))
+            .expect("fed fits usize"),
+        reported_rows,
+        "fed must count only reported rows"
+    );
+    assert!(
+        observe_success["receipts"]
+            .as_array()
+            .expect("receipts array")
+            .is_empty(),
+        "engine-driven observe consumes scheduler receipts first: {observe_success:?}"
+    );
+    let negative = exercise_wire_fail_closed(wire, target, processor, generation, &observe_request);
+    (status, observe_request, observe_success, negative)
+}
+
 fn exercise_control_pcm(
     engine: &synvelis_app::SessionRoutingEngine,
-    project: &Project,
+    wire: &mut WireControl,
+    processor: ProcessorId,
     target: ParameterTargetId,
     write_revision: ProjectRevision,
     activation_report: &synvelis_player::driver::PlayReport,
 ) -> ControlEvidence {
     let _ = engine.control_drain_observations();
-    let outcome = engine
-        .control_fast_control(
-            project,
-            FastControlWrite {
-                target,
-                value: FAST_VALUE,
-                means: ParamWriteMeans::TimedEvent,
-                position: MediaTime::new(FAST_FRAME, frame_base()),
-                project_revision: write_revision,
-                transport_generation: None,
-            },
-        )
-        .expect("attached control surface");
-    assert!(
-        matches!(outcome, FastControlOutcome::Delivered),
-        "fast control was not delivered on the active generation: {outcome:?}"
+    let fast_outcome = wire.ok(
+        "syn.control.fast_control",
+        wire_fast_params(
+            target,
+            FAST_VALUE,
+            "timed_event",
+            FAST_FRAME,
+            write_revision.0,
+        ),
     );
+    assert_eq!(
+        fast_outcome["outcome"], "delivered",
+        "wire fast control was not delivered on the active generation: {fast_outcome:?}"
+    );
+
     let mut pcm_classes = Vec::new();
     classify_blocks(
         0,
@@ -857,26 +1254,17 @@ fn exercise_control_pcm(
         .min()
         .expect("control receipts must expose the transport anchor frame");
     assert_eq!(transport_anchor, activation_report.frames);
-    let (fast_call_start, fast_frame_offset, fast_position) =
-        find_dispatched(&fast_cycles, target, FAST_VALUE);
-    assert_eq!(fast_position, FAST_FRAME);
-    assert_eq!(fast_frame_offset, block_offset(FAST_FRAME));
-    assert_eq!(
-        fast_call_start + u64::from(fast_frame_offset),
-        u64::try_from(FAST_FRAME).unwrap() + transport_anchor,
-        "control ledger frame projection does not reconstruct the transport-anchored write frame"
-    );
-    assert!(
-        fast_frame_offset > 0,
-        "write must carry an explicit in-block frame offset"
-    );
+    let (foreign_fast, fast_call_start, fast_frame_offset) =
+        assert_fast_delivery(&fast_cycles, target, transport_anchor);
 
-    let automation_tick = engine
-        .control_tick(
-            project,
-            BeatPoint::new(1, 1).unwrap(),
-            MediaTime::new(AUTOMATION_FRAME, frame_base()),
-        )
+    let automation_tick = wire
+        .with_app(|app| {
+            engine.control_tick(
+                app.workspace().session().project(),
+                BeatPoint::new(1, 1).unwrap(),
+                MediaTime::new(AUTOMATION_FRAME, frame_base()),
+            )
+        })
         .expect("attached control surface");
     assert!(automation_tick.attached);
     assert!(!automation_tick.gated);
@@ -892,17 +1280,16 @@ fn exercise_control_pcm(
         &mut pcm_classes,
     );
     let automation_cycles = engine.control_drain_observations();
-    let (automation_call_start, automation_frame_offset, automation_position) =
-        find_dispatched(&automation_cycles, target, AUTOMATION_VALUE);
-    assert_eq!(automation_position, AUTOMATION_FRAME);
-    assert_eq!(automation_frame_offset, block_offset(AUTOMATION_FRAME));
-    assert_eq!(
-        automation_call_start + u64::from(automation_frame_offset),
-        u64::try_from(AUTOMATION_FRAME).unwrap() + transport_anchor,
-        "automation frame projection does not reconstruct the transport-anchored write frame"
-    );
+    let (foreign_automation, automation_call_start, automation_frame_offset) =
+        assert_automation_delivery(&automation_cycles, target, transport_anchor);
 
     let (unity_index, half_index) = assert_pcm_oracle(&pcm_classes);
+
+    let generation = engine
+        .control_generation()
+        .expect("control surface generation");
+    let (status, observe_request, observe_success, negative) =
+        exercise_wire_surface(wire, processor, target, generation);
 
     ControlEvidence {
         automation_tick,
@@ -913,33 +1300,44 @@ fn exercise_control_pcm(
         pcm_classes,
         unity_index,
         half_index,
+        wire: WireEvidence {
+            fast_outcome,
+            status,
+            observe_request,
+            observe_success,
+            negative,
+            stale_generation: Value::Null,
+            wrong_target_observations: foreign_fast + foreign_automation,
+        },
     }
 }
 
 fn exercise_generation(
-    app: &mut SynvelisApp,
+    wire: &mut WireControl,
     engine: &synvelis_app::SessionRoutingEngine,
     processor: ProcessorId,
     lane: LaneId,
     source: SourceId,
     initial: &InitialBindingEvidence,
 ) -> GenerationEvidence {
-    let revision = app.workspace().session().revision();
-    app.workspace_mut()
-        .session_mut()
-        .apply(
-            ProjectOp::AddClip {
-                lane_id: lane,
-                source_id: source,
-                placement: media_placement(FIRST_CLIP_END, SOURCE_FRAMES as u64),
-                playback: natural_playback(
-                    0,
-                    i64::try_from(SOURCE_FRAMES as u64 - FIRST_CLIP_END).unwrap(),
-                ),
-            },
-            revision,
-        )
-        .unwrap();
+    let revision = wire.revision();
+    wire.with_app_mut(|app| {
+        app.workspace_mut()
+            .session_mut()
+            .apply(
+                ProjectOp::AddClip {
+                    lane_id: lane,
+                    source_id: source,
+                    placement: media_placement(FIRST_CLIP_END, SOURCE_FRAMES as u64),
+                    playback: natural_playback(
+                        0,
+                        i64::try_from(SOURCE_FRAMES as u64 - FIRST_CLIP_END).unwrap(),
+                    ),
+                },
+                ProjectRevision(revision),
+            )
+            .unwrap();
+    });
     assert_eq!(engine.control_generation(), Some(initial.generation + 1));
     let (replacement, _) = activate_generation(engine, "replacement generation did not activate");
     assert_ne!(initial.generation, replacement);
@@ -964,8 +1362,8 @@ fn exercise_generation(
             .is_none(),
         "stale-generation observe must fail closed"
     );
-    let project2 = app.workspace().session().project();
-    let capability_generation2 = port_capability_generation(project2);
+    let capability_generation2 =
+        wire.with_app(|app| port_capability_generation(app.workspace().session().project()));
     let binding2 = engine
         .with_control_dispatch(|dispatch| dispatch.binding(initial.binding.synvelis_target))
         .flatten()
@@ -1097,6 +1495,21 @@ fn generation_json(
     })
 }
 
+fn wire_json(control: &ControlEvidence) -> serde_json::Value {
+    json!({
+        "fast_control": control.wire.fast_outcome,
+        "status": control.wire.status,
+        "observe": {
+            "request": control.wire.observe_request,
+            "success": control.wire.observe_success,
+            "scheduler_receipts": "empty on the explicit op because engine-driven observe_block drains them first; applied-generation evidence is checked on control_drain_observations",
+        },
+        "negative": control.wire.negative,
+        "stale_generation_after_replacement": control.wire.stale_generation,
+        "wrong_target_observations": control.wire.wrong_target_observations,
+    })
+}
+
 struct EvidenceInput<'a> {
     probe: &'a FixtureProbe,
     artifacts: &'a ArtifactEvidence,
@@ -1125,6 +1538,34 @@ fn print_evidence(input: &EvidenceInput<'_>) {
             "binding": binding_json(input.initial, input.processor, input.target),
             "control_oracle": control_json(input.control),
             "pcm_oracle": pcm_json(input.control),
+            "generation": generation_json(input.initial, input.generation),
+            "commands": [
+                "cargo build --locked -p synvelis-plugin-test-l1-runner",
+                "cargo test --locked -p synvelis-app --test pc_c4_l1_real_abi_binding -- --ignored --test-threads=1 --nocapture"
+            ],
+        })
+    );
+    println!(
+        "pc-c4-l1-control-wire {}",
+        json!({
+            "schema": "pc-c4-l1-control-wire/v1",
+            "format": input.probe.format,
+            "production_wiring": {
+                "seam": "compose_routing_engine_with_out_of_process + UiRuntime::dispatch_op",
+                "route": "L1 OutOfProcessSpec",
+                "write_op": "syn.control.fast_control",
+                "status_op": "syn.control.status",
+                "observe_op": "syn.control.observe",
+                "descriptor": input.probe.gain.id,
+            },
+            "artifacts": artifact_json(input.probe, input.artifacts, input.runner_env),
+            "wire": wire_json(input.control),
+            "control_oracle": control_json(input.control),
+            "pcm_oracle": {
+                "unity_block_index": input.control.unity_index,
+                "half_block_index": input.control.half_index,
+                "wrong_quarter_blocks": 0,
+            },
             "generation": generation_json(input.initial, input.generation),
             "commands": [
                 "cargo build --locked -p synvelis-plugin-test-l1-runner",
@@ -1187,17 +1628,28 @@ fn exercise_format(probe: &FixtureProbe, runner_env: &str, runner_stem: &str) {
         verify_initial_binding(&engine, project, processor, target, probe)
     };
     let write_revision = app.workspace().session().revision();
-    let control = {
-        let project = app.workspace().session().project();
-        exercise_control_pcm(
-            &engine,
-            project,
-            target,
-            write_revision,
-            &initial.activation_report,
-        )
-    };
-    let generation = exercise_generation(&mut app, &engine, processor, lane, source, &initial);
+    let mut wire = WireControl::new(app);
+    let mut control = exercise_control_pcm(
+        &engine,
+        &mut wire,
+        processor,
+        target,
+        write_revision,
+        &initial.activation_report,
+    );
+    let generation = exercise_generation(&mut wire, &engine, processor, lane, source, &initial);
+    let mut stale_observe = control.wire.observe_request.clone();
+    stale_observe["generation"] = json!(initial.generation);
+    let err = wire.fail("syn.control.observe", stale_observe);
+    assert_eq!(
+        err["code"], "service_error",
+        "stale generation must fail closed on the wire: {err:?}"
+    );
+    control.wire.stale_generation = json!({
+        "generation": initial.generation,
+        "replacement_generation": generation.replacement,
+        "error_code": err["code"],
+    });
     print_evidence(&EvidenceInput {
         probe,
         artifacts: &artifacts,
