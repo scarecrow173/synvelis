@@ -549,3 +549,4 @@ Directory: `docs/test-specs`
 | TSPEC-pcC4ClipInputRtAlloc01 | PC-C4 clip input RT allocation diagnosis and measurement boundary test spec | approved | [pc-c4-clip-input-rt-alloc.md](./pc-c4-clip-input-rt-alloc.md) |
 | TESTSPEC-lac127Zx4Cv6Bn8Mm0Qw | TIM-03 loop/transport + automation coexistence matrix | approved | [tim-03-loop-automation-coexistence.md](./tim-03-loop-automation-coexistence.md) |
 | TSPEC-pcC4L1ControlWire01 | PC-C4 L1 syn.control wire test spec | approved | [pc-c4-l1-control-wire.md](./pc-c4-l1-control-wire.md) |
+| TSPEC-gwaajp1Ng8k9Hy2WYWxlk3 | CTL-02 readonly real fixture test spec | approved | [ctl-02-readonly-real-fixture.md](./ctl-02-readonly-real-fixture.md) |
