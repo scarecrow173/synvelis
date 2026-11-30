@@ -188,6 +188,40 @@ jobs:
         id: test
         run: mise run test-full
 
+      - name: Clean up target/ci before native feature lanes
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "disk before target/ci cleanup:"
+          df -h .
+          if [ -d target ]; then
+            echo "target usage before cleanup:"
+            du -sh target
+          else
+            echo "target usage before cleanup: target absent"
+          fi
+          if [ -d target/ci ]; then
+            echo "target/ci usage before cleanup:"
+            du -sh target/ci
+            rm -rf -- target/ci
+          else
+            echo "target/ci usage before cleanup: target/ci absent"
+          fi
+          if [ -e target/ci ] || [ -L target/ci ]; then
+            echo "::error::target/ci still exists after cleanup"
+            exit 1
+          fi
+          echo "disk after target/ci cleanup:"
+          df -h .
+          if [ -d target ]; then
+            echo "target usage after cleanup:"
+            du -sh target
+          else
+            echo "target usage after cleanup: target absent"
+          fi
+          echo "target/ci usage after cleanup: target/ci absent"
+
       # Issue #377 (SV-CI-L1-01): synvelis-app 非既定 Feature の OS-L1
       # lane を既存 verify leg へ追加する。`native` feature の
       # check(3 OS)/Clippy(Linux) と `synvelis-native` bin の Build/Link、

@@ -1,0 +1,13 @@
+9211:verify (ubuntu-latest)	UNKNOWN STEP	2026-11-30T03:00:05.7807523Z ##[group]Run mise run test-app-gpui
+9232:verify (ubuntu-latest)	UNKNOWN STEP	2026-11-30T03:00:05.9144538Z ^[[34m[test-app-gpui]^[[0m ^[[1m$ cargo test -p synvelis-app --features gpui-test^[[0m
+9238:verify (ubuntu-latest)	UNKNOWN STEP	2026-11-30T03:02:54.8606057Z   = note: collect2: fatal error: ld terminated with signal 7 [Bus error], core dumped
+9242:verify (ubuntu-latest)	UNKNOWN STEP	2026-11-30T03:02:54.8636773Z error: could not compile `synvelis-app` (test "pc_c4_04_app_composition") due to 1 previous error
+9244:verify (ubuntu-latest)	UNKNOWN STEP	2026-11-30T03:02:57.9899225Z ##[warning]You are running out of disk space. The runner will stop working when the machine runs out of disk space. Free space left: 0 MB
+9262:verify (ubuntu-latest)	UNKNOWN STEP	2026-11-30T03:03:01.3603927Z           collect2: fatal error: ld terminated with signal 7 [Bus error], core dumped
+9266:verify (ubuntu-latest)	UNKNOWN STEP	2026-11-30T03:03:01.3688560Z error: could not compile `synvelis-app` (test "sf04_probe_compare_op") due to 1 previous error
+9272:verify (ubuntu-latest)	UNKNOWN STEP	2026-11-30T03:03:01.4770960Z           collect2: fatal error: ld terminated with signal 7 [Bus error], core dumped
+9276:verify (ubuntu-latest)	UNKNOWN STEP	2026-11-30T03:03:01.4785344Z error: could not compile `synvelis-app` (test "ui_ops") due to 1 previous error
+9283:verify (ubuntu-latest)	UNKNOWN STEP	2026-11-30T03:03:01.8710060Z           0  libLLVM.so.23.1-rust-1.99.0-stable 0x00007178add3a39a llvm::sys::PrintStackTrace(llvm::raw_ostream&, int)collect2: fatal error: ld terminated with signal 7 [Bus error], core dumped
+9287:verify (ubuntu-latest)	UNKNOWN STEP	2026-11-30T03:03:01.8718538Z error: could not compile `synvelis-app` (test "tim03_l1_process_oracle") due to 1 previous error
+9288:verify (ubuntu-latest)	UNKNOWN STEP	2026-11-30T03:03:03.9059545Z ^[[34m[test-app-gpui]^[[0m ^[[31mERROR^[[0m task failed
+9289:verify (ubuntu-latest)	UNKNOWN STEP	2026-11-30T03:03:03.9379558Z ##[error]Process completed with exit code 101.

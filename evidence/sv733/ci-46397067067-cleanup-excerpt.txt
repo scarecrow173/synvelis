@@ -1,0 +1,21 @@
+2026-11-30T10:15:18.2640533Z   SCCACHE_GHA_ENABLED: true
+2026-11-30T10:15:18.2640812Z   SCCACHE_GHA_VERSION: synvelis-v1-Linux
+2026-11-30T10:15:18.2641124Z   RUSTC_WRAPPER: sccache
+2026-11-30T10:15:18.2641354Z ##[endgroup]
+2026-11-30T10:15:18.2761460Z disk before target/ci cleanup:
+2026-11-30T10:15:18.2781505Z Filesystem      Size  Used Avail Use% Mounted on
+2026-11-30T10:15:18.2781930Z /dev/root       145G   81G   65G  56% /
+2026-11-30T10:15:18.2787401Z target usage before cleanup:
+2026-11-30T10:15:18.3910773Z 21G	target
+2026-11-30T10:15:18.3919357Z target/ci usage before cleanup:
+2026-11-30T10:15:18.4484218Z 21G	target/ci
+2026-11-30T10:15:21.1643093Z disk after target/ci cleanup:
+2026-11-30T10:15:21.1659690Z Filesystem      Size  Used Avail Use% Mounted on
+2026-11-30T10:15:21.1660301Z /dev/root       145G   60G   85G  42% /
+2026-11-30T10:15:21.1661611Z target usage after cleanup:
+2026-11-30T10:15:21.1696443Z 88K	target
+2026-11-30T10:15:21.1702224Z target/ci usage after cleanup: target/ci absent
+2026-11-30T10:15:21.1752946Z ##[group]Run set -euo pipefail
+2026-11-30T10:15:21.1753483Z [36;1mset -euo pipefail[0m
+2026-11-30T10:15:21.1754072Z [36;1m# gpui(Linux)の link 依存は libxkbcommon / libxkbcommon-x11[0m
+2026-11-30T10:15:21.1755075Z [36;1m# のみ — x11rb/wayland/fontconfig/vulkan は pure Rust か[0m
