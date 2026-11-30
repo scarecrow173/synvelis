@@ -21,7 +21,7 @@ use ruviform_media_core::{
     TempoMapRevision, TimeBase, TransportGeneration, TransportSpan, TransportStatus,
 };
 use ruviform_plugin_core::{
-    ParamEvent, ParamFlags, ParamId, ParamValue, ParamWriteMeans, TimedParamEvent,
+    ParamEvent, ParamFlags, ParamId, ParamInfo, ParamValue, ParamWriteMeans, TimedParamEvent,
 };
 use ruviform_plugin_host::OutOfProcessSpec;
 use ruviform_ui::BackendReport;
@@ -46,6 +46,8 @@ const CORRECT_B_VALUE: f64 = 0.375; // normalized ABI value → plain gain 0.75
 const REJECT_VALUE: f64 = 0.66; // normalized ABI value → plain gain 1.32
 const QUEUE_VALUE: f64 = 0.15; // normalized ABI value → plain gain 0.3
 const EVENT_FRAME: i64 = 64;
+const READONLY_PARAM_ID: u32 = 1;
+const MISSING_PARAM_ID: u32 = 2;
 
 struct HarnessIds {
     processor_a: ProcessorId,
@@ -53,6 +55,7 @@ struct HarnessIds {
     processor_framebase: ProcessorId,
     target_a: ParameterTargetId,
     target_b: ParameterTargetId,
+    target_readonly: ParameterTargetId,
     target_missing: ParameterTargetId,
     assignment_a: ModulationAssignmentId,
 }
@@ -72,11 +75,12 @@ fn plugin_ref(descriptor: &str, version: &str) -> PluginRef {
     }
 }
 
-fn add_gain_target(
+fn add_processor_param_target(
     controller: &mut ProjectController,
     processor: ProcessorId,
     name: &str,
-    param_id: u32,
+    param: ParamInfo,
+    base: f64,
 ) -> ParameterTargetId {
     apply(
         controller,
@@ -88,13 +92,13 @@ fn add_gain_target(
             kind: ValueKind::Continuous,
             mapping: ParamMapping::Linear,
             capability: Some(TargetCapability {
-                param_id,
-                flags_bits: ParamFlags::AUTOMATABLE.bits(),
-                min_value: 0.0,
-                max_value: 2.0,
-                default_value: 1.0,
+                param_id: param.id.0,
+                flags_bits: param.flags.bits(),
+                min_value: param.min_value,
+                max_value: param.max_value,
+                default_value: param.default_value,
             }),
-            base: 0.5,
+            base,
         },
     );
     controller
@@ -106,10 +110,43 @@ fn add_gain_target(
         .find(|target| {
             target
                 .capability
-                .is_some_and(|capability| capability.param_id == param_id)
+                .is_some_and(|capability| capability.param_id == param.id.0)
         })
         .unwrap()
         .id
+}
+
+fn add_gain_target(
+    controller: &mut ProjectController,
+    processor: ProcessorId,
+    name: &str,
+) -> ParameterTargetId {
+    add_processor_param_target(controller, processor, name, gain_param(), 0.5)
+}
+
+fn add_readonly_meter_target(
+    controller: &mut ProjectController,
+    processor: ProcessorId,
+    name: &str,
+) -> ParameterTargetId {
+    add_processor_param_target(controller, processor, name, readonly_meter_param(), 1.0)
+}
+
+fn add_missing_param_target(
+    controller: &mut ProjectController,
+    processor: ProcessorId,
+    name: &str,
+) -> ParameterTargetId {
+    let missing = ParamInfo {
+        id: ParamId(MISSING_PARAM_ID),
+        name: "MissingParam",
+        unit: "",
+        min_value: 0.0,
+        max_value: 2.0,
+        default_value: 1.0,
+        flags: ParamFlags::AUTOMATABLE,
+    };
+    add_processor_param_target(controller, processor, name, missing, 0.5)
 }
 
 fn add_depth_cycle(
@@ -162,11 +199,12 @@ fn build_project(app: &mut SynvelisApp, root: &std::path::Path, descriptor: &str
     let controller = app.workspace_mut().session_mut().controller_mut();
     let (_, strip_a, lane_a) = add_track_strip(controller);
     let processor_a = insert_gain_processor(controller, strip_a, descriptor);
-    let target_a = add_gain_target(controller, processor_a, "gain-a", 0);
-    let target_missing = add_gain_target(controller, processor_a, "missing-param", 1);
+    let target_a = add_gain_target(controller, processor_a, "gain-a");
+    let target_readonly = add_readonly_meter_target(controller, processor_a, "readonly-meter-a");
+    let target_missing = add_missing_param_target(controller, processor_a, "missing-param");
     let (_, strip_b, _) = add_track_strip(controller);
     let processor_b = insert_gain_processor(controller, strip_b, descriptor);
-    let target_b = add_gain_target(controller, processor_b, "gain-b", 0);
+    let target_b = add_gain_target(controller, processor_b, "gain-b");
     let (_, strip_framebase, _) = add_track_strip(controller);
     let processor_framebase = insert_gain_processor(controller, strip_framebase, descriptor);
     let imported = import_constant_stereo(controller, root);
@@ -185,6 +223,7 @@ fn build_project(app: &mut SynvelisApp, root: &std::path::Path, descriptor: &str
         processor_framebase,
         target_a,
         target_b,
+        target_readonly,
         target_missing,
         assignment_a,
     }
@@ -234,7 +273,7 @@ fn open_node(
     let mut dispatch = ParamDispatch::new(control.control, control.node, control.frame_base)
         .expect("production control frame base must verify");
     let binding = session
-        .bind(&mut dispatch, project, target, &[gain_param()])
+        .bind(&mut dispatch, project, target, &test_gain_params())
         .expect("target must bind against the real static catalog");
     NodeBinding {
         instance,
@@ -465,7 +504,7 @@ fn setup_format(probe: &FixtureProbe, runner_env: &str, runner_stem: &str) -> Fo
         Vec::new(),
         vec![ProductOutOfProcessPlugin {
             spec: OutOfProcessSpec::new(probe.gain, runner.clone()),
-            params: vec![gain_param()],
+            params: test_gain_params().to_vec(),
         }],
     )
     .expect("production L1 route registration");
@@ -650,6 +689,75 @@ fn defunct_and_atomic_cases(
     ));
     cases
 }
+fn exact_param_value(actual: f64, expected: f64) -> bool {
+    actual.to_bits() == expected.to_bits()
+}
+
+fn assert_test_gain_catalog(catalog: &[ParamInfo]) {
+    assert_eq!(catalog.len(), 2);
+    assert!(catalog.iter().any(|param| {
+        param.id == ParamId(0)
+            && param.name == "Gain"
+            && param.flags == ParamFlags::AUTOMATABLE
+            && exact_param_value(param.min_value, 0.0)
+            && exact_param_value(param.max_value, 2.0)
+            && exact_param_value(param.default_value, 1.0)
+    }));
+    assert!(catalog.iter().any(|param| {
+        param.id == ParamId(READONLY_PARAM_ID)
+            && param.name == "ReadOnlyMeter"
+            && param.flags == ParamFlags::READONLY
+            && exact_param_value(param.min_value, 0.0)
+            && exact_param_value(param.max_value, 1.0)
+            && exact_param_value(param.default_value, 1.0)
+    }));
+    assert!(
+        !catalog
+            .iter()
+            .any(|param| param.id == ParamId(MISSING_PARAM_ID))
+    );
+}
+
+fn readonly_capability_case(
+    app: &SynvelisApp,
+    node_a: &mut NodeBinding,
+    ids: &HarnessIds,
+    catalog: &[ParamInfo],
+) -> serde_json::Value {
+    let readonly_error = {
+        let project = app.workspace().session().project();
+        node_a
+            .session
+            .bind(&mut node_a.dispatch, project, ids.target_readonly, catalog)
+            .unwrap_err()
+    };
+    assert!(matches!(
+        readonly_error,
+        BindingError::WriteRejected { ref rejection, .. } if rejection == "param_readonly"
+    ));
+    assert_eq!(node_a.dispatch.last_plan_generation(), None);
+    assert!(node_a.session.binding(ids.target_readonly).is_none());
+    case(
+        "readonly_capability",
+        "param_readonly",
+        &readonly_error.to_string(),
+        "Pass",
+        "real ReadOnlyMeter capability in the production static catalog; bind rejects before staging",
+        "pc_c4_02 param_readonly (fake oracle parity only; this case is the real fixture)",
+        &json!({
+            "readonly_param_id": READONLY_PARAM_ID,
+            "fixture_param_name": "ReadOnlyMeter",
+            "fixture_flags": "READONLY",
+            "means": "bind",
+            "cause_token": "param_readonly",
+            "plan_staging": false,
+            "session_binding_recorded": false,
+            "wrong_target_delivery_count": 0,
+            "catalog_param_ids": [0, READONLY_PARAM_ID],
+        }),
+    )
+}
+
 fn capability_cases(
     app: &mut SynvelisApp,
     engine: &synvelis_app::SessionRoutingEngine,
@@ -658,16 +766,13 @@ fn capability_cases(
     generation1: u64,
 ) -> Vec<serde_json::Value> {
     let mut cases = Vec::new();
+    let catalog = test_gain_params();
+    assert_test_gain_catalog(&catalog);
     let missing_error = {
         let project = app.workspace().session().project();
         node_a
             .session
-            .bind(
-                &mut node_a.dispatch,
-                project,
-                ids.target_missing,
-                &[gain_param()],
-            )
+            .bind(&mut node_a.dispatch, project, ids.target_missing, &catalog)
             .unwrap_err()
     };
     assert!(matches!(missing_error, BindingError::ParamRemoved));
@@ -678,7 +783,12 @@ fn capability_cases(
         "Pass",
         "real static catalog absence; dynamic post-attach removal Unsupported upstream",
         "pc_c4_02 ParamRemoved",
-        &json!({"missing_param_id": 1, "dynamic_real_abi_removal": "Unsupported — static test_gain surface and no host re-enumeration API"}),
+        &json!({
+            "missing_param_id": MISSING_PARAM_ID,
+            "catalog_param_ids": [0, READONLY_PARAM_ID],
+            "missing_param_in_catalog": false,
+            "dynamic_real_abi_removal": "Unsupported — static test_gain surface and no host re-enumeration API",
+        }),
     ));
 
     set_assignment_enabled(app, ids.assignment_a, false);
@@ -712,19 +822,7 @@ fn capability_cases(
         "pc_c4_02 param_unsupported_means",
         &json!({"means": "Immediate", "fixture_flags": "AUTOMATABLE"}),
     ));
-    let mut readonly_case = case(
-        "readonly_capability",
-        "param_readonly",
-        "not representable: test_gain exposes only AUTOMATABLE Gain and no read-only parameter",
-        "Unsupported",
-        "fixture/upstream capability limitation; no fabricated read-only catalog",
-        "pc_c4_02 param_readonly (fake oracle only)",
-        &json!({"follow_up": "requires a fixture or host enumeration exposing a read-only parameter"}),
-    );
-    readonly_case["target_isolation"] = json!({"result": "NotRun", "reason": "reject case is not representable on the real fixture"});
-    readonly_case["generation_instance_pin"] =
-        json!({"result": "NotRun", "reason": "no executable real-fixture case"});
-    cases.push(readonly_case);
+    cases.push(readonly_capability_case(app, node_a, ids, &catalog));
     cases
 }
 
@@ -1049,6 +1147,83 @@ fn open_matrix_nodes(
     (node_a, node_b, capability_generation1, framebase_error)
 }
 
+struct MatrixResultInput<'a> {
+    probe: &'a FixtureProbe,
+    runner_path: &'a std::path::Path,
+    staged: &'a std::path::Path,
+    control_error: &'a str,
+    generation1: u64,
+    generation2: u64,
+    capability_generation1: u64,
+    node_a: &'a NodeBinding,
+    node_b: &'a NodeBinding,
+    node_a2: &'a NodeBinding,
+    positive: &'a PositiveOracle,
+}
+
+fn matrix_result_json(
+    input: &MatrixResultInput<'_>,
+    cases: &[serde_json::Value],
+) -> serde_json::Value {
+    let probe = input.probe;
+    let run = &input.positive.run;
+    let unsupported_count = cases
+        .iter()
+        .filter(|case| case["result"] == "Unsupported")
+        .count();
+    json!({
+        "schema": "pc-c4-l1-typed-rejects/v1",
+        "format": probe.format,
+        "os": "windows",
+        "result": "Pass",
+        "case_summary": {"total": cases.len(), "pass": cases.len() - unsupported_count, "unsupported": unsupported_count},
+        "target_isolation": {
+            "reject_value_observations_a": value_observations(&run.cycles_a, REJECT_VALUE),
+            "reject_value_observations_b": value_observations(&run.cycles_b, REJECT_VALUE),
+            "cross_value_observations_a": value_observations(&run.cycles_a, CORRECT_B_VALUE),
+            "cross_value_observations_b": value_observations(&run.cycles_b, CORRECT_A_VALUE),
+            "pcm_reject_gain_samples": input.positive.wrong_reject_samples,
+            "queue_write_plan_generation_unchanged": true,
+            "wrong_target_delivery_count": 0,
+        },
+        "static_catalog": {
+            "authority": "production composition explicit catalog for the pinned test_gain fixture surface",
+            "params": [
+                {"id": 0, "name": "Gain", "flags": "AUTOMATABLE", "min_value": 0.0, "max_value": 2.0, "default_value": 1.0},
+                {"id": READONLY_PARAM_ID, "name": "ReadOnlyMeter", "flags": "READONLY", "min_value": 0.0, "max_value": 1.0, "default_value": 1.0},
+            ],
+            "missing_param_id": MISSING_PARAM_ID,
+            "missing_param_in_catalog": false,
+        },
+        "production_wiring": {
+            "seam": "compose_routing_engine_with_out_of_process",
+            "route": "L1 OutOfProcessSpec",
+            "descriptor": probe.gain.id,
+            "control_vend_boundary": "automatic surface attach failed ControlCycle; production one-shot controls vended through take_processor_control",
+            "initial_control_error": input.control_error,
+        },
+        "artifacts": artifact_json(probe, input.runner_path, input.staged),
+        "generation_instance_pin": {
+            "generation1": input.generation1,
+            "generation2": input.generation2,
+            "capability_generation1": input.capability_generation1,
+            "instance_a_generation1": input.node_a.instance.get(),
+            "instance_b_generation1": input.node_b.instance.get(),
+            "instance_a_generation2": input.node_a2.instance.get(),
+        },
+        "cases": cases,
+        "unsupported_boundaries": [
+            "dynamic post-attach parameter removal: pinned host exposes no real parameter re-enumeration; static absent-param vocabulary verified instead"
+        ],
+        "commands": [
+            "mise run test-pc-c4-l1",
+            "cargo build --locked -p synvelis-plugin-test-l1-runner",
+            "cargo test --locked -p synvelis-app --test pc_c4_l1_real_abi_binding -- --ignored --test-threads=1 --nocapture",
+            "cargo test --locked -p synvelis-app --test pc_c4_l1_typed_rejects -- --ignored --test-threads=1 --nocapture"
+        ],
+    })
+}
+
 fn exercise_format(probe: &FixtureProbe, runner_env: &str, runner_stem: &str) {
     let FormatSetup {
         mut app,
@@ -1095,58 +1270,23 @@ fn exercise_format(probe: &FixtureProbe, runner_env: &str, runner_stem: &str) {
     let (rebound_cases, node_a2, generation2) =
         rebind_cases(&mut app, &engine, &node_a, &ids, probe, generation1);
     cases.extend(rebound_cases);
-    let run = &positive.run;
-    let wrong_reject_samples = positive.wrong_reject_samples;
-    let unsupported_count = cases
-        .iter()
-        .filter(|case| case["result"] == "Unsupported")
-        .count();
-    println!(
-        "pc-c4-l1-typed-rejects {}",
-        json!({
-            "schema": "pc-c4-l1-typed-rejects/v1",
-            "format": probe.format,
-            "os": "windows",
-            "result": "Pass",
-            "case_summary": {"total": cases.len(), "pass": cases.len() - unsupported_count, "unsupported": unsupported_count},
-            "target_isolation": {
-                "reject_value_observations_a": value_observations(&run.cycles_a, REJECT_VALUE),
-                "reject_value_observations_b": value_observations(&run.cycles_b, REJECT_VALUE),
-                "cross_value_observations_a": value_observations(&run.cycles_a, CORRECT_B_VALUE),
-                "cross_value_observations_b": value_observations(&run.cycles_b, CORRECT_A_VALUE),
-                "pcm_reject_gain_samples": wrong_reject_samples,
-                "queue_write_plan_generation_unchanged": true,
-                "wrong_target_delivery_count": 0,
-            },
-            "production_wiring": {
-                "seam": "compose_routing_engine_with_out_of_process",
-                "route": "L1 OutOfProcessSpec",
-                "descriptor": probe.gain.id,
-                "control_vend_boundary": "automatic surface attach failed ControlCycle; production one-shot controls vended through take_processor_control",
-                "initial_control_error": control_error,
-            },
-            "artifacts": artifact_json(probe, &runner_path, &staged),
-            "generation_instance_pin": {
-                "generation1": generation1,
-                "generation2": generation2,
-                "capability_generation1": capability_generation1,
-                "instance_a_generation1": node_a.instance.get(),
-                "instance_b_generation1": node_b.instance.get(),
-                "instance_a_generation2": node_a2.instance.get(),
-            },
-            "cases": cases,
-            "unsupported_boundaries": [
-                "read-only parameter capability: test_gain exposes no read-only parameter",
-                "dynamic post-attach parameter removal: pinned host exposes no real parameter re-enumeration; static absent-param vocabulary verified instead"
-            ],
-            "commands": [
-                "mise run test-pc-c4-l1",
-                "cargo build --locked -p synvelis-plugin-test-l1-runner",
-                "cargo test --locked -p synvelis-app --test pc_c4_l1_real_abi_binding -- --ignored --test-threads=1 --nocapture",
-                "cargo test --locked -p synvelis-app --test pc_c4_l1_typed_rejects -- --ignored --test-threads=1 --nocapture"
-            ],
-        })
+    let result = matrix_result_json(
+        &MatrixResultInput {
+            probe,
+            runner_path: &runner_path,
+            staged: &staged,
+            control_error: &control_error,
+            generation1,
+            generation2,
+            capability_generation1,
+            node_a: &node_a,
+            node_b: &node_b,
+            node_a2: &node_a2,
+            positive: &positive,
+        },
+        &cases,
     );
+    println!("pc-c4-l1-typed-rejects {result}");
 }
 #[test]
 #[ignore = "artifact-dependent L1 lane: requires prebuilt test-only runner (run `mise run test-pc-c4-l1`)"]
