@@ -513,23 +513,20 @@ fn control_fixture(root: &Path) -> ControlFixture {
         let fader = strip_channel_target_id(c.live(), strip, ParameterRole::Fader).unwrap();
         let mute = strip_channel_target_id(c.live(), strip, ParameterRole::Mute).unwrap();
         let solo = strip_channel_target_id(c.live(), strip, ParameterRole::Solo).unwrap();
+        // Pan の初回明示利用は production `ProjectOp::SetStripPan`。
+        // fixture が `AddParameterTarget` で canonical target を手動seedして
+        // adapter の discover/ensure 契約を測れないようにしない。
         apply(
             c,
-            ProjectOp::AddParameterTarget {
-                name: "Pan".into(),
-                owner: ControlOwner::Strip(strip),
-                role: ParameterRole::Pan,
-                time_scope: AutomationTimeScope::ProjectMusical,
-                kind: ValueKind::Continuous,
-                mapping: ParamMapping::Linear,
-                capability: None,
-                base: 0.5,
+            ProjectOp::SetStripPan {
+                strip_id: strip,
+                pan: 0.5,
             },
         );
         let pan = strip_channel_target_id(c.live(), strip, ParameterRole::Pan).unwrap();
         let send_level = send_level_target_id(c.live(), send).unwrap();
         let project = c.live().clone();
-        for target in [fader, send_level] {
+        for target in [fader, send_level, pan, mute, solo] {
             session
                 .control_mut()
                 .set_mode(&project, target, AutomationMode::Off)
@@ -760,6 +757,121 @@ fn strip_and_send_endpoint_authority_survives_history_and_reload() {
     }
     let listed = ok(&mut fx.rt, "syn.control.targets", json!({}));
     for target in [fx.fader, fx.send_level] {
+        assert!(
+            listed["targets"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|row| row["target"] == target.to_tagged()),
+            "{} missing from control targets",
+            target.to_tagged()
+        );
+    }
+}
+
+/// 5 role endpoint matrix: Fader/Pan/Mute/Solo/SendLevel を同じ
+/// `syn.control.subscribe`/`syn.control.dispatch` gesture で書き、
+/// projection/readback・Undo/Redo・Save/Reload を通して canonical
+/// `ParameterTargetId` と単一 base が保たれることを確認する。
+#[test]
+fn five_role_endpoint_matrix_survives_history_and_reload() {
+    let root = scratch("endpoint-five-role-matrix");
+    let mut fx = control_fixture(&root);
+    ctl_attach(&mut fx.rt, "mixer", "win-1");
+    let roles = [
+        ("fader", fx.fader, 0.625, 1.0),
+        ("pan", fx.pan, 0.25, 0.5),
+        ("mute", fx.mute, 1.0, 0.0),
+        ("solo", fx.solo, 1.0, 0.0),
+        ("send-level", fx.send_level, 0.375, 1.0),
+    ];
+    for (_, target, ..) in roles {
+        ctl_subscribe(&mut fx.rt, "mixer", target);
+    }
+    ctl_drain(&fx.outbox);
+
+    for (name, target, written, _) in roles {
+        commit_param(
+            &mut fx.rt,
+            &fx.outbox,
+            target,
+            &format!("g-{name}"),
+            written,
+        );
+        assert_eq!(target_base(&fx, target), written, "{name} persisted base");
+    }
+
+    // Subscription readback is the projection surface. A fresh view
+    // observes the persisted values written by the endpoint gestures;
+    // no UI-local value cache participates.
+    ctl_attach(&mut fx.rt, "mixer-readback", "win-1");
+    for (_, target, ..) in roles {
+        ctl_subscribe(&mut fx.rt, "mixer-readback", target);
+    }
+    let rows = ctl_notifies(&fx.outbox, "syn.control.projection");
+    for (name, target, written, _) in roles {
+        let row = rows
+            .iter()
+            .rfind(|row| row["target"] == target.to_tagged())
+            .unwrap_or_else(|| panic!("missing readback row for {name}: {rows:?}"));
+        assert_eq!(
+            row["row"]["observed"]["value"]["normalized"],
+            json!(written),
+            "{name} projection readback"
+        );
+    }
+
+    for (name, target, _, default) in roles.iter().rev() {
+        assert_eq!(
+            ok(&mut fx.rt, "syn.project.undo", json!({}))["undone"],
+            true
+        );
+        assert_eq!(target_base(&fx, *target), *default, "{name} undo");
+    }
+    for (name, target, written, _) in roles {
+        assert_eq!(
+            ok(&mut fx.rt, "syn.project.redo", json!({}))["redone"],
+            true
+        );
+        assert_eq!(target_base(&fx, target), written, "{name} redo");
+    }
+
+    ok(&mut fx.rt, "syn.project.save", json!({}));
+    ok(&mut fx.rt, "syn.view.close", json!({ "view_id": "mixer" }));
+    ok(&mut fx.rt, "syn.project.reload", json!({}));
+    for (name, target, written, _) in roles {
+        assert_eq!(target_base(&fx, target), written, "{name} reload base");
+    }
+    {
+        let svc = fx.svc.borrow();
+        let project = svc.app().workspace().session().project();
+        assert_eq!(
+            project.routing.sends[&fx.send].gain_target,
+            Some(fx.send_level)
+        );
+        for (_, target, ..) in roles {
+            assert_eq!(project.control.targets[&target].capability, None);
+        }
+    }
+
+    ctl_attach(&mut fx.rt, "mixer-reload", "win-1");
+    for (_, target, ..) in roles {
+        ctl_subscribe(&mut fx.rt, "mixer-reload", target);
+    }
+    let rows = ctl_notifies(&fx.outbox, "syn.control.projection");
+    for (name, target, written, _) in roles {
+        let row = rows
+            .iter()
+            .rfind(|row| row["target"] == target.to_tagged())
+            .unwrap_or_else(|| panic!("missing reload row for {name}: {rows:?}"));
+        assert_eq!(
+            row["row"]["observed"]["value"]["normalized"],
+            json!(written),
+            "{name} reload projection"
+        );
+    }
+    let listed = ok(&mut fx.rt, "syn.control.targets", json!({}));
+    for (_, target, ..) in roles {
         assert!(
             listed["targets"]
                 .as_array()

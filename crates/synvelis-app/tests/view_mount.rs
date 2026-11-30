@@ -38,9 +38,11 @@ use synvelis_app::{
     main_view_targets, mixer_gain_target, mixer_strip_targets, mount_main_view, seek_range_seconds,
 };
 use synvelis_project::{
-    ClipExtent, ClipPlacement, ClipPlayback, ControlModel, CounterIdGenerator,
-    DirectoryBundleStore, MusicalDuration, MusicalTick, PlaybackMapping, Project,
-    ProjectController, ProjectId, ProjectOp, ProjectRevision, SourceFrame, SourceRange, TimeAnchor,
+    BusKind, ClipExtent, ClipPlacement, ClipPlayback, ControlModel, CounterIdGenerator,
+    DirectoryBundleStore, ExplicitConversionPolicy, MusicalDuration, MusicalTick, PlaybackMapping,
+    PortDirection, PortRef, Project, ProjectController, ProjectId, ProjectOp, ProjectRevision,
+    RoutingEdit, RoutingEditIntent, SendGainSpec, SendTap, SourceFrame, SourceRange, StripRef,
+    TempConnectionId, TempSendId, TimeAnchor, port_capability_generation,
 };
 use synvelis_workspace::ProjectSession;
 
@@ -1322,6 +1324,128 @@ fn collect_toggles(spec: &ComponentSpec, out: &mut Vec<(String, Option<String>)>
         }
         _ => {}
     }
+}
+
+fn apply_project_op(c: &mut ProjectController, op: ProjectOp) {
+    c.apply(synvelis_project::Command {
+        expected_revision: c.live_revision(),
+        op,
+    })
+    .unwrap();
+}
+
+/// Pan/SendLevel を production `ProjectOp` で登録した master-strip
+/// fixture。topology setup だけを直接 controller に行い、adapter の
+/// 対象は project control model から discover する。
+fn mixer_matrix_state() -> MixerScreenState {
+    let mut c = ProjectController::new(
+        Project::new(ProjectId::new(0x122), "mixer-matrix"),
+        Box::new(CounterIdGenerator::new(1)),
+    );
+    let master = c.live().routing.buses[&c.live().routing.master].strip;
+    apply_project_op(
+        &mut c,
+        ProjectOp::SetStripPan {
+            strip_id: master,
+            pan: 0.25,
+        },
+    );
+    apply_project_op(
+        &mut c,
+        ProjectOp::AddBus {
+            kind: BusKind::Group,
+            name: "bus".into(),
+        },
+    );
+    let bus = *c.live().routing.buses.keys().next_back().unwrap();
+    let ret_strip = c.live().routing.buses[&bus].strip;
+    apply_project_op(&mut c, ProjectOp::AddTrack { name: "vox".into() });
+    let track = *c.live().tracks.keys().next_back().unwrap();
+    apply_project_op(&mut c, ProjectOp::AddTrackStrip { track_id: track });
+    let source_strip = c.live().routing.strip_of_track(track).unwrap().id;
+    let port = |strip, direction| PortRef::StripMain {
+        strip: StripRef::Existing(strip),
+        direction,
+    };
+    let generation = port_capability_generation(c.live());
+    apply_project_op(
+        &mut c,
+        ProjectOp::Routing {
+            intent: RoutingEditIntent {
+                operation_id: "mixer-matrix-op".into(),
+                expected_port_capability_generation: generation,
+                edits: vec![RoutingEdit::CreateSend {
+                    temp_id: TempSendId(1),
+                    temp_connection: TempConnectionId(1),
+                    source: port(source_strip, PortDirection::Output),
+                    destination: port(ret_strip, PortDirection::Input),
+                    tap: SendTap::PostFader,
+                    level: SendGainSpec::Create {
+                        name: "send level".into(),
+                        initial: 1.0,
+                    },
+                    channel_map: None,
+                }],
+                approved_conversion: ExplicitConversionPolicy::None,
+            },
+        },
+    );
+    mixer_strip_targets(&c.live().control)
+}
+
+fn collect_faders(spec: &ComponentSpec, out: &mut Vec<(String, Option<String>)>) {
+    match spec {
+        ComponentSpec::Fader(c) => out.push((c.key.0.clone(), c.control_id.clone())),
+        ComponentSpec::Panel(p) => {
+            for child in &p.children {
+                collect_faders(child, out);
+            }
+        }
+        ComponentSpec::Tabs(t) => {
+            for tab in &t.tabs {
+                collect_faders(&tab.child, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Driver-neutral Mixer adapter は first-use Pan と canonical `SendLevel`
+/// target を project control model から discover し、headless spec の
+/// binding に同じ tagged target id を載せる。pixel/GUI layout の証拠にはしない。
+#[test]
+fn mixer_adapter_discovers_pan_and_send_level_targets() {
+    let state = mixer_matrix_state();
+    let pan = state.pan_target.clone().expect("pan target");
+    assert_eq!(state.send_level_targets.len(), 1);
+    let send_level = state.send_level_targets[0].clone();
+    assert!(pan.starts_with("param-") && send_level.starts_with("param-"));
+
+    let screen = MainScreenState {
+        mixer: state,
+        ..MainScreenState::default()
+    };
+    let spec = main_screen_spec(&screen);
+    let mut faders = Vec::new();
+    collect_faders(&spec.root, &mut faders);
+    assert!(
+        faders.contains(&("fader.pan".to_string(), Some(pan.clone()))),
+        "pan fader binding: {faders:?}"
+    );
+    let send_key = format!("fader.send-level.{send_level}");
+    assert!(
+        faders.contains(&(send_key, Some(send_level.clone()))),
+        "send-level fader binding: {faders:?}"
+    );
+    assert!(
+        spec_label_text(&spec, "mixer.delivery.pan").contains("delivery: unknown"),
+        "pan delivery row"
+    );
+    let send_delivery = format!("mixer.delivery.send-level.{send_level}");
+    assert!(
+        spec_label_text(&spec, &send_delivery).contains("delivery: unknown"),
+        "send-level delivery row"
+    );
 }
 
 /// `mixer_strip_targets` resolves the master strip's seeded

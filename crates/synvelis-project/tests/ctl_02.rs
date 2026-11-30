@@ -522,6 +522,198 @@ fn strip_and_send_automation_lanes_keep_one_target_identity() {
     );
 }
 
+type RoleMatrixRow = (&'static str, ParameterTargetId, f64, f64, f64);
+
+fn write_role_automation(
+    c: &mut ProjectController,
+    roles: &[RoleMatrixRow; 5],
+) -> Vec<(AutomationLaneId, ParameterTargetId, f64)> {
+    let mut lanes = Vec::new();
+    for &(_, target, _, _, automated) in roles {
+        c.apply(cmd(c, ProjectOp::AddAutomationLane { target }))
+            .unwrap();
+        let lane = *c.live().control.lanes.keys().next_back().unwrap();
+        c.apply(cmd(
+            c,
+            ProjectOp::WriteAutomationRegion {
+                lane,
+                region: AutomationRegion {
+                    range: BeatRange::try_new(
+                        BeatPoint::new(0, 1).unwrap(),
+                        BeatPoint::new(4, 1).unwrap(),
+                    )
+                    .unwrap(),
+                    interpolation: Interpolation::Step,
+                    points: vec![AutomationPoint {
+                        pos: BeatPoint::new(0, 1).unwrap(),
+                        value: automated,
+                    }],
+                },
+                policy: ConflictPolicy::Reject,
+            },
+        ))
+        .unwrap();
+        lanes.push((lane, target, automated));
+    }
+    lanes
+}
+
+fn five_role_rows(c: &ProjectController, strip: StripId, send: SendId) -> [RoleMatrixRow; 5] {
+    [
+        (
+            "fader",
+            strip_channel_target_id(c.live(), strip, ParameterRole::Fader).unwrap(),
+            0.625,
+            1.0,
+            0.75,
+        ),
+        (
+            "pan",
+            strip_channel_target_id(c.live(), strip, ParameterRole::Pan).unwrap(),
+            0.25,
+            0.5,
+            0.375,
+        ),
+        (
+            "mute",
+            strip_channel_target_id(c.live(), strip, ParameterRole::Mute).unwrap(),
+            1.0,
+            0.0,
+            1.0,
+        ),
+        (
+            "solo",
+            strip_channel_target_id(c.live(), strip, ParameterRole::Solo).unwrap(),
+            1.0,
+            0.0,
+            1.0,
+        ),
+        (
+            "send-level",
+            send_level_target_id(c.live(), send).unwrap(),
+            0.375,
+            0.75,
+            0.5,
+        ),
+    ]
+}
+
+#[test]
+fn five_role_matrix_keeps_one_target_identity_through_write_history_reload_and_automation() {
+    let mut c = controller();
+    let track = add_track(&mut c, "vox");
+    let strip = add_track_strip(&mut c, track);
+    let ret = add_bus(&mut c, BusKind::Return, "verb");
+    let ret_strip = c.live().routing.buses[&ret].strip;
+    let send = create_send_to_return(&mut c, strip, ret_strip);
+
+    // `SetStripPan` is the production first-explicit-use path: no seed
+    // and no fixture-authored `AddParameterTarget` stand-in.
+    assert!(strip_channel_target_id(c.live(), strip, ParameterRole::Pan).is_none());
+    c.apply(cmd(
+        &c,
+        ProjectOp::SetStripPan {
+            strip_id: strip,
+            pan: 0.5,
+        },
+    ))
+    .unwrap();
+
+    let roles = five_role_rows(&c, strip, send);
+
+    // write/commit → readback: every write is the production
+    // `SetParameterBase` op and readback resolves the same target's
+    // persisted base through the control evaluator.
+    for (name, target, written, ..) in roles {
+        c.apply(cmd(
+            &c,
+            ProjectOp::SetParameterBase {
+                target,
+                value: written,
+            },
+        ))
+        .unwrap();
+        assert_eq!(
+            c.live().control.targets[&target].base,
+            written,
+            "{name} base"
+        );
+        let eval = evaluate_control(c.live(), target, BeatPoint::new(1, 1).unwrap(), None).unwrap();
+        assert_eq!(
+            eval.reference_source,
+            ReferenceSource::Base,
+            "{name} readback source"
+        );
+        assert_eq!(eval.host_normalized, written, "{name} readback value");
+    }
+
+    // Undo/replay the five writes in reverse command order. The Pan
+    // registration itself is older than these writes and survives them.
+    for (name, target, _, default, _) in roles.iter().rev() {
+        assert!(c.undo().unwrap(), "undo {name}");
+        assert_eq!(
+            c.live().control.targets[target].base,
+            *default,
+            "{name} undo"
+        );
+    }
+    for (name, target, written, ..) in roles {
+        assert!(c.redo().unwrap(), "redo {name}");
+        assert_eq!(
+            c.live().control.targets[&target].base,
+            written,
+            "{name} redo"
+        );
+    }
+
+    // Save/reload keeps the canonical identities and the single persisted
+    // base values. References such as send.gain_target remain references;
+    // no strip/send struct carries a second gain value.
+    let mut store = InMemoryStore::new();
+    c.save(&mut store).unwrap();
+    let mut reloaded = controller();
+    reloaded.load(&store).unwrap();
+    for (name, target, written, ..) in roles {
+        assert_eq!(
+            reloaded.live().control.targets[&target].base,
+            written,
+            "{name} reload base"
+        );
+        assert_eq!(reloaded.live().control.targets[&target].capability, None);
+    }
+    assert_eq!(
+        reloaded.live().routing.sends[&send].gain_target,
+        Some(roles[4].1),
+        "reload keeps SendLevel as a reference to the same target"
+    );
+
+    // Automation lane evaluation/reload: lane creation and region writes
+    // are production ops. Evaluation and reload observe the same target
+    // identity, never a lane-local value copy.
+    let lanes = write_role_automation(&mut c, &roles);
+    for (name, target, _, _, automated) in roles {
+        let eval = evaluate_control(c.live(), target, BeatPoint::new(1, 1).unwrap(), None).unwrap();
+        assert_eq!(
+            eval.reference_source,
+            ReferenceSource::Automation,
+            "{name} automation source"
+        );
+        assert_eq!(eval.host_normalized, automated, "{name} automation value");
+    }
+
+    // Reuse the store above so the second save is a CAS successor.
+    c.save(&mut store).unwrap();
+    let mut reloaded = controller();
+    reloaded.load(&store).unwrap();
+    for (lane, target, automated) in lanes {
+        assert_eq!(reloaded.live().control.lanes[&lane].target, target);
+        let eval =
+            evaluate_control(reloaded.live(), target, BeatPoint::new(1, 1).unwrap(), None).unwrap();
+        assert_eq!(eval.reference_source, ReferenceSource::Automation);
+        assert_eq!(eval.host_normalized, automated);
+    }
+}
+
 #[test]
 fn low_level_add_send_keeps_unconfigured_option() {
     let mut c = controller();
@@ -657,6 +849,64 @@ fn adoption_and_removal_guards_protect_registered_targets() {
         .id;
     c.apply(cmd(&c, ProjectOp::RemoveParameterTarget { target: aux }))
         .unwrap();
+}
+
+#[test]
+fn set_strip_pan_is_the_atomic_first_use_registration() {
+    let mut c = controller();
+    let track = add_track(&mut c, "t");
+    let strip = add_track_strip(&mut c, track);
+    assert!(strip_channel_target_id(c.live(), strip, ParameterRole::Pan).is_none());
+
+    c.apply(cmd(
+        &c,
+        ProjectOp::SetStripPan {
+            strip_id: strip,
+            pan: 0.25,
+        },
+    ))
+    .unwrap();
+    let pan = strip_channel_target_id(c.live(), strip, ParameterRole::Pan).unwrap();
+    let target = &c.live().control.targets[&pan];
+    assert_eq!(target.owner, ControlOwner::Strip(strip));
+    assert_eq!(target.role, ParameterRole::Pan);
+    assert_eq!(target.kind, ValueKind::Continuous);
+    assert_eq!(target.mapping, ParamMapping::Linear);
+    assert_eq!(target.time_scope, AutomationTimeScope::ProjectMusical);
+    assert_eq!(target.capability, None);
+    assert_eq!(target.base, 0.25);
+
+    // Undo removes the first-use registration as one atomic op; redo
+    // restores the same canonical identity rather than renumbering it.
+    assert!(c.undo().unwrap());
+    assert!(strip_channel_target_id(c.live(), strip, ParameterRole::Pan).is_none());
+    assert!(c.redo().unwrap());
+    assert_eq!(
+        strip_channel_target_id(c.live(), strip, ParameterRole::Pan),
+        Some(pan)
+    );
+    assert_eq!(c.live().control.targets[&pan].base, 0.25);
+
+    assert!(matches!(
+        c.apply(cmd(
+            &c,
+            ProjectOp::SetStripPan {
+                strip_id: strip,
+                pan: 1.5,
+            },
+        )),
+        Err(Error::Validation(_))
+    ));
+    assert!(matches!(
+        c.apply(cmd(
+            &c,
+            ProjectOp::SetStripPan {
+                strip_id: StripId::new(0xdead),
+                pan: 0.5,
+            },
+        )),
+        Err(Error::NotFound(_))
+    ));
 }
 
 #[test]

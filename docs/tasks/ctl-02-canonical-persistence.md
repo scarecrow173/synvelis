@@ -4,7 +4,7 @@ type: "task"
 status: "approved"
 title: "CTL-02 canonical persistence tasks"
 created: "2026-11-27"
-updated: "2026-11-27"
+updated: "2026-11-30"
 owners: ["scarecrow173"]
 relations:
   source:
@@ -75,3 +75,27 @@ relations:
   非回帰。
 - [ ] EXT-L3 / GUI-L2 / 3OS / provisioned runner。
 - [ ] docs index 整備（Coordinator 統合時）。
+
+## SV122 strip role authority matrix slice
+
+- [x] Pan を seed せず、production `ProjectOp::SetStripPan` を first
+  explicit use の atomic registration/write 経路として追加した。Undo では
+  登録ごと 1 操作として戻り、Redo では同じ canonical `ParameterTargetId`
+  が復帰する。
+- [x] Fader/Pan/Mute/Solo/SendLevel の write/readback、Undo/Redo、
+  Save/Reload、automation lane evaluation/reload matrix を `ctl_02.rs` に
+  追加した。
+- [x] 同じ 5 role を `syn.control.subscribe`/`syn.control.dispatch` gesture、
+  projection readback、`syn.project.undo/redo/save/reload` で通す endpoint
+  matrix を `pc_c4_06_control_op_surface.rs` に追加した。
+- [x] driver-neutral Mixer adapter に first-use Pan と canonical SendLevel
+  target の discovery/binding/delivery row を追加し、`view_mount.rs` で
+  headless spec binding を確認した。実画素・実入力・full mixer visual
+  redesign は行っていない。
+- [x] Send create failure / orphan target なし / 正当な 1 Undo の既存
+  regression を維持した。
+- [x] `ProjectOp` enum 適合のため、Coordinator 許可により
+  `crates/synvelis-gateway/src/prepare.rs` のみ lease 拡張した。gateway 側
+  には新しい authority を複製していない。
+- [ ] canonical mise 検証結果は
+  `evidence/sv122/strip-role-authority-matrix-verification.md` を正本とする。
