@@ -1,0 +1,15 @@
+[lint] $ if [ "$#" -lt 1 ]; then
+    Checking synvelis-project v0.1.0 (G:\orca\workspaces\synvelis\sv127-loop-automation\crates\synvelis-project)
+   Compiling synvelis-app v0.1.0 (G:\orca\workspaces\synvelis\sv127-loop-automation\crates\synvelis-app)
+    Checking synvelis-recording v0.1.0 (G:\orca\workspaces\synvelis\sv127-loop-automation\crates\synvelis-recording)
+    Checking synvelis-library v0.1.0 (G:\orca\workspaces\synvelis\sv127-loop-automation\crates\synvelis-library)
+    Checking synvelis-gateway v0.1.0 (G:\orca\workspaces\synvelis\sv127-loop-automation\crates\synvelis-gateway)
+    Checking synvelis-player v0.1.0 (G:\orca\workspaces\synvelis\sv127-loop-automation\crates\synvelis-player)
+    Checking synvelis-script v0.1.0 (G:\orca\workspaces\synvelis\sv127-loop-automation\crates\synvelis-script)
+    Checking synvelis-render v0.1.0 (G:\orca\workspaces\synvelis\sv127-loop-automation\crates\synvelis-render)
+    Checking synvelis-workspace v0.1.0 (G:\orca\workspaces\synvelis\sv127-loop-automation\crates\synvelis-workspace)
+mbx[progress]: 15s elapsed; 2 hits, 6 misses, 0 bypassed, 1 not looked up; ~10.65s compiler work saved
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 29.79s
+mbx[progress]: 30s elapsed; 2 hits, 78 misses, 0 bypassed, 2 not looked up; ~10.65s compiler work saved
+mbx[cache]: 2 hits, 78 misses, 2 not looked up; 0 B downloaded, 0 B uploaded, 20.1 MiB stored locally
+mbx[savings]: 730.8 GiB of outputs exist once and appear everywhere. do not tell the checkouts.

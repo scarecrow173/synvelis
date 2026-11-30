@@ -1,0 +1,8 @@
+[lint] $ if [ "$#" -lt 1 ]; then
+    Checking synvelis-project v0.1.0 (G:\orca\workspaces\synvelis\sv127-loop-automation\crates\synvelis-project)
+    Checking synvelis-library v0.1.0 (G:\orca\workspaces\synvelis\sv127-loop-automation\crates\synvelis-library)
+    Checking synvelis-recording v0.1.0 (G:\orca\workspaces\synvelis\sv127-loop-automation\crates\synvelis-recording)
+    Checking synvelis-player v0.1.0 (G:\orca\workspaces\synvelis\sv127-loop-automation\crates\synvelis-player)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 11.34s
+mbx[cache]: 2 hits, 61 misses; 0 B downloaded, 0 B uploaded, 4.9 MiB stored locally
+mbx[savings]: 730.9 GiB in every checkout, 730.9 GiB on disk. arithmetic declined to comment.
