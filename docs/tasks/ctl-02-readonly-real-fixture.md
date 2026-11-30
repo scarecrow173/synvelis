@@ -1,7 +1,7 @@
 ---
 id: "TASK-O5kpaObGa2wCRPVh0KXY9U"
 type: "task"
-status: "in-progress"
+status: "done"
 title: "CTL-02 readonly real fixture tasks"
 created: "2026-12-01"
 updated: "2026-12-01"
@@ -55,7 +55,7 @@ relations:
 ## 完了処理
 
 - [x] canonical verification lane を記録。
-- [ ] commit、push、PR 作成。
+- [x] commit、push、PR 作成。
 - [ ] docs index 整備（Coordinator 統合時）。
 
 ## 後続 slice / gate
