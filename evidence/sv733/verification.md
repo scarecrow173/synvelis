@@ -5,7 +5,7 @@
 記録日: 2026-11-30 UTC  
 OS/Arch: Windows 11 x86_64（MINGW64_NT-10.0-26300）  
 Base SHA: `a62ec9258e0389050f46dfd33d50c0f1c2b52188`（branch 作成直前の `origin/main`）  
-検証対象 SHA: 初回コミット前の working tree（local verification 時点）
+検証対象 SHA: 初回 branch CI は `27cb4c40cc5119b3db1cd36c5be19d4e75903a0c`。final exact-head CI は evidence 更新後の branch head で実行する
 
 ローカル検証は変更範囲の検証であり、統合検証は merge 後の対象 SHA に対する必須 CI 結果が証拠である。docs index（`docs/**/README.md`）は編集していない。Coordinator が統合時に整備する。
 
@@ -13,7 +13,7 @@ Base SHA: `a62ec9258e0389050f46dfd33d50c0f1c2b52188`（branch 作成直前の `o
 
 Issue #733 の latest failing run は <https://github.com/scarecrow173/synvelis/actions/runs/46343011542>（run id 46343011542、SHA `3cf745e0605e8cd25826f28a04dad51f75cf37b0`）である。この SHA は branch 作成時点の `origin/main` `a62ec9258e0389050f46dfd33d50c0f1c2b52188` の ancestor であることを `git merge-base --is-ancestor` exit 0 で確認した。
 
-失敗 job は `verify (ubuntu-latest)`（job id 141598803840）だった。ログでは `Test synvelis-app gpui-test feature (mise run test-app-gpui)` の link 中に、複数の test binary で `collect2: fatal error: ld terminated with signal 7 [Bus error]` が出た。同じ時系列で GitHub Actions から `Free space left: 0 MB` の警告が出ている。production code の panic や test assertion failure は観測されていない。このため分類は environment / resource-limit とする。
+失敗 job は `verify (ubuntu-latest)`（job id 141598803840）だった。ログでは `Test synvelis-app gpui-test feature (mise run test-app-gpui)` の link 中に、複数の test binary で `collect2: fatal error: ld terminated with signal 7 [Bus error]` が出た。同じ時系列で GitHub Actions から `Free space left: 0 MB` の警告が出ている。production code の panic や test assertion failure は観測されていない。このため分類は environment / resource-limit とする。抜粋は `ci-46343011542-verify-ubuntu-excerpt.txt` に記録した。
 
 linker Bus error と disk exhaustion の因果は強く示唆されるが、lld / rust-lld 自体の defect はログだけでは完全には排除できない。本 slice では cleanup 後の branch CI 実測で再発するかを確認し、再発時は fallback を別途検討する。
 
@@ -47,8 +47,14 @@ Coordinator との確認により、branch CI は二段で記録する。初回 
 
 | run | SHA | result | classification |
 | --- | --- | --- | --- |
-| 初回 branch CI | 初回 commit 後に確定 | NotRun | push 後に workflow_dispatch する |
+| <https://github.com/scarecrow173/synvelis/actions/runs/46397067067> | `27cb4c40cc5119b3db1cd36c5be19d4e75903a0c` | Pass | 初回 branch CI。foreground `gh run watch 46397067067 --exit-status` は exit 0。全 14 job success |
 | final exact-head branch CI | evidence 更新後の final head で確定 | NotRun | final run 結果は PR 本文に記録する。このファイルへは circularity のため追記しない |
+
+### 初回 branch CI で観測した cleanup 効果
+
+run 46397067067 の `verify (ubuntu-latest)`（job id 141773681024）は success だった。cleanup step は `target/ci` 21G を削除し、`df -h .` の avail は 65G から 85G へ増えた。削除後の `target` は 88K で、`target/ci usage after cleanup: target/ci absent` が Job Log に残っている。抜粋は `ci-46397067067-cleanup-excerpt.txt` に記録した。
+
+同じ job で `Test synvelis-app gpui-test feature (mise run test-app-gpui)` は success だった。job log 内の `Bus error`、`Free space left: 0 MB`、`No space left` の count はいずれも 0 だった。step conclusion と count の抜粋は `ci-46397067067-test-app-gpui-excerpt.txt` に記録した。この結果は初回 branch head の実測であり、final exact-head run の結果としては転用しない。
 
 ## main CI と tracker
 

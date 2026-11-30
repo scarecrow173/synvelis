@@ -1,0 +1,8 @@
+run: https://github.com/scarecrow173/synvelis/actions/runs/46397067067
+job: verify (ubuntu-latest) / 141773681024
+job conclusion: success
+Clean up target/ci before native feature lanes: success
+Test synvelis-app gpui-test feature (mise run test-app-gpui): success
+Bus error count: 0
+Free space left: 0 MB count: 0
+No space left count: 0
