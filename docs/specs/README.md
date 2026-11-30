@@ -283,6 +283,7 @@ Directory: `docs/specs`
 | SPEC-Tim04RestoreAdmission01 | TIM-04 restore admission | approved | [tim-04-restore-admission.md](./tim-04-restore-admission.md) |
 | SPEC-Tim04HistoryManifestCorrelation01 | TIM-04 history manifest correlation | approved | [tim-04-history-manifest-correlation.md](./tim-04-history-manifest-correlation.md) |
 | SPEC-DWMLNpBpuraZG8AYXGINhH | SV#28 Ruviform pin ef848f5c 追従仕様 | approved | [sv28-ruviform-pin-ef848f5c.md](./sv28-ruviform-pin-ef848f5c.md) |
+| SPEC-V8BoDuq2XqKVv1g0xS0atj | SV#28 Ruviform pin 36867def 追従仕様 | approved | [sv28-ruviform-pin-36867def.md](./sv28-ruviform-pin-36867def.md) |
 | SPEC-afm127xQw8Ln2KrTyVzM2 | TIM-03 automation/frame-offset finite matrix | approved | [tim-03-automation-frame-matrix.md](./tim-03-automation-frame-matrix.md) |
 | — | SV-GPUI-02 same-instance editor host spec | approved | [sv-gpui-02-same-instance-editor-host.md](./sv-gpui-02-same-instance-editor-host.md) |
 | SPEC-pcC4L1RtContract01 | PC-C4 L1 RT allocation-free/non-blocking contract spec | approved | [pc-c4-l1-rt-contract.md](./pc-c4-l1-rt-contract.md) |

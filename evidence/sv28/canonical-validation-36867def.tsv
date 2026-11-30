@@ -1,0 +1,22 @@
+lane	validation_root	command	started_utc	finished_utc	exit_code	log
+01	/g/sv28pin36867	mise run sync-ui-deps	2026-11-30T04:06:24Z	2026-11-30T04:06:25Z	0	evidence/sv28/lanes-36867def/01-sync-ui-deps.log
+02	/g/sv28pin36867	mise run check-ruviform-rev	2026-11-30T04:20:59Z	2026-11-30T04:21:01Z	0	evidence/sv28/lanes-36867def/02-check-ruviform-rev.log
+03	/g/sv28pin36867	mise exec -- node tools/check-ruviform-rev.mjs --require-vendor	2026-11-30T04:21:04Z	2026-11-30T04:21:06Z	0	evidence/sv28/lanes-36867def/03-check-ruviform-rev-require-vendor.log
+04	/g/sv28pin36867	mise run verify-full	2026-11-30T04:06:31Z	2026-11-30T04:24:21Z	0	evidence/sv28/lanes-36867def/04-verify-full.log
+05	/g/sv28pin36867	mise run test-rt	2026-11-30T04:23:39Z	2026-11-30T04:24:29Z	0	evidence/sv28/lanes-36867def/05-test-rt.log
+06	/g/sv28pin36867	mise run check-headless-deps	2026-11-30T04:14:21Z	2026-11-30T04:15:03Z	0	evidence/sv28/lanes-36867def/06-check-headless-deps.log
+07	/g/sv28pin36867	SYNVELIS_TIM04_REAL_ABI_EVIDENCE_DIR=G:/orca/workspaces/synvelis/sv28-pin-36867/evidence/sv28/tim04-real-abi-36867def mise run test-tim04-real-abi	2026-11-30T04:24:29Z	2026-11-30T04:25:12Z	0	evidence/sv28/lanes-36867def/07-test-tim04-real-abi.log
+08	/g/sv28pin36867	SYNVELIS_TIM04_L1_EVIDENCE_DIR=G:/orca/workspaces/synvelis/sv28-pin-36867/evidence/sv28/tim04-l1-36867def mise run test-tim04-l1	2026-11-30T04:25:12Z	2026-11-30T04:25:43Z	0	evidence/sv28/lanes-36867def/08-test-tim04-l1.log
+09	/g/sv28pin36867	mise run test-tim03-l1	2026-11-30T04:25:43Z	2026-11-30T04:26:29Z	0	evidence/sv28/lanes-36867def/09-test-tim03-l1.log
+10	/g/sv28pin36867	mise run test-pc-c4-l1	2026-11-30T04:26:29Z	2026-11-30T04:27:04Z	0	evidence/sv28/lanes-36867def/10-test-pc-c4-l1.log
+11	/g/sv28pin36867	mise run check-ui	2026-11-30T04:15:17Z	2026-11-30T04:16:31Z	0	evidence/sv28/lanes-36867def/11-check-ui.log
+12	/g/sv28pin36867	mise run test-ui	2026-11-30T04:17:27Z	2026-11-30T04:17:43Z	0	evidence/sv28/lanes-36867def/12-test-ui.log
+13	/g/sv28pin36867	mise run build-ui	2026-11-30T04:17:43Z	2026-11-30T04:17:56Z	0	evidence/sv28/lanes-36867def/13-build-ui.log
+14	/g/sv28pin36867	mise run check-app-native	2026-11-30T04:27:05Z	2026-11-30T04:28:21Z	0	evidence/sv28/lanes-36867def/14-check-app-native.log
+15	/g/sv28pin36867	mise run lint-app-native	2026-11-30T04:28:22Z	2026-11-30T04:28:56Z	0	evidence/sv28/lanes-36867def/15-lint-app-native.log
+16	/g/sv28pin36867	mise run build-app-native	2026-11-30T04:28:57Z	2026-11-30T04:30:47Z	0	evidence/sv28/lanes-36867def/16-build-app-native.log
+17	/g/sv28pin36867	mise run check-app-gpui	2026-11-30T04:30:47Z	2026-11-30T04:31:43Z	0	evidence/sv28/lanes-36867def/17-check-app-gpui.log
+18	/g/sv28pin36867	mise run lint-app-gpui	2026-11-30T04:31:44Z	2026-11-30T04:32:18Z	0	evidence/sv28/lanes-36867def/18-lint-app-gpui.log
+19	/g/sv28pin36867	mise run test-app-gpui	2026-11-30T04:32:18Z	2026-11-30T04:38:34Z	0	evidence/sv28/lanes-36867def/19-test-app-gpui.log
+20	/g/sv28pin36867	mise run lint-recording-real-input	2026-11-30T04:38:35Z	2026-11-30T04:38:59Z	0	evidence/sv28/lanes-36867def/20-lint-recording-real-input.log
+21	/g/sv28pin36867	mise exec -- prek run --all-files	2026-11-30T04:41:13Z	2026-11-30T04:41:14Z	0	evidence/sv28/lanes-36867def/21-prek-all-files.log

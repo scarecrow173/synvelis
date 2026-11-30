@@ -1,0 +1,49 @@
+# verify-full short-path excerpt
+validation_root=G:\sv28pin36867
+target_ruviform=36867defc8db395768ddf397bfe746466dcb8542
+exit=0
+## phase markers
+4:[verify-full] $ mise run fmt-check
+5:[fmt-check] $ cargo fmt --all -- --check
+6:[verify-full] $ mise run check-full
+7:[check-full] $ cargo check --workspace --all-targets --locked
+300:[verify-full] $ mise run lint-full
+301:[lint-full] $ cargo clippy --workspace --all-targets --locked -- -D warnings
+324:[verify-full] $ mise run test-full
+325:[test-full] $ cargo test --workspace --locked
+## final tail
+
+   Doc-tests synvelis_render
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests synvelis_script
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests synvelis_script_luau
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests synvelis_theme
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests synvelis_workspace
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+mbx[cache]: 210 hits, 373 misses, 1 not looked up, 21 bypassed; 0 B downloaded, 0 B uploaded, 70.4 GiB stored locally
+mbx[savings]: 13.1 TiB logical of target/ was waiting for checkouts that are never coming back. it has stopped waiting.
+finished_utc: 2026-11-30T04:24:21Z
+exit_code: 0
