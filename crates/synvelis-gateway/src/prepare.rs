@@ -1036,6 +1036,7 @@ pub(crate) fn op_name(op: &ProjectOp) -> &'static str {
         ProjectOp::ConfigureBus { .. } => "configure-bus",
         ProjectOp::SetStripMute { .. } => "set-strip-mute",
         ProjectOp::SetStripSolo { .. } => "set-strip-solo",
+        ProjectOp::SetStripPan { .. } => "set-strip-pan",
         ProjectOp::SetTrackMonitor { .. } => "set-track-monitor",
         ProjectOp::ClearTrackMonitor { .. } => "clear-track-monitor",
         ProjectOp::SetPunchMarks { .. } => "set-punch-marks",
@@ -1399,6 +1400,22 @@ pub(crate) fn op_facts(op: &ProjectOp, project: &Project) -> OpFacts {
                 Some(ResourceRef::Strip(*strip_id)),
                 "",
             ));
+        }
+        ProjectOp::SetStripPan { strip_id, .. } => {
+            read(ResourceRef::Strip(*strip_id));
+            if let Some(target) =
+                project.control.targets.values().find(|t| {
+                    t.owner == ControlOwner::Strip(*strip_id) && t.role == ParameterRole::Pan
+                })
+            {
+                read(ResourceRef::ParameterTarget(target.id));
+            }
+            preconditions.push(cond(
+                "strip-exists",
+                Some(ResourceRef::Strip(*strip_id)),
+                "",
+            ));
+            preconditions.push(cond("pan-in-normalized-range", None, ""));
         }
         ProjectOp::InsertProcessor { strip_id, .. } => {
             read(ResourceRef::Strip(*strip_id));

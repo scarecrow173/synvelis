@@ -179,6 +179,13 @@ pub struct MixerScreenState {
     pub mute_target: Option<String>,
     /// Tagged id of the master strip's `ParameterRole::Solo` target.
     pub solo_target: Option<String>,
+    /// Tagged id of the master strip's first-explicit-use
+    /// `ParameterRole::Pan` target, when registered.
+    pub pan_target: Option<String>,
+    /// Tagged ids of canonical `ParameterRole::SendLevel` targets
+    /// visible to the driver-neutral mixer/inspector adapter. This is a
+    /// deterministic target listing, not a full mixer send visual model.
+    pub send_level_targets: Vec<String>,
 }
 
 /// One non-color Mixer delivery-status readout for a strip control target.
@@ -186,9 +193,9 @@ pub struct MixerScreenState {
 /// layer; it is not a value, receipt phase, or automation observation.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MixerDeliveryRow {
-    /// Stable key suffix (`gain`/`mute`/`solo`).
+    /// Stable key suffix (`gain`/`pan`/`mute`/`solo` or target-keyed `SendLevel`).
     pub key: String,
-    /// Human-facing control label (`Gain`/`Mute`/`Solo`).
+    /// Human-facing control label (`Gain`/`Pan`/`Mute`/`Solo`/`Send Level`).
     pub label: String,
     /// Tagged parameter target the row describes.
     pub target: String,
@@ -198,14 +205,14 @@ pub struct MixerDeliveryRow {
     pub detail: Option<String>,
 }
 
-/// Resolves the master strip's seeded channel-toggle targets from the
-/// project's control model — the strip that owns the well-known
+/// Resolves the master strip's channel targets and the canonical `SendLevel`
+/// targets from the project's control model — the strip that owns the well-known
 /// [`mixer_gain_target`] fader. Discovery is by role+owner, never by
 /// well-known raw-ID arithmetic (those IDs are `pub(crate)` in
 /// synvelis-project), so it stays correct if the numbering moves.
-/// `Mute`/`Solo` are seeded by `ControlModel::bootstrap` and cannot
-/// be removed, so every legal project resolves both; a degenerate
-/// model resolves neither.
+/// `Mute`/`Solo` are seeded by `ControlModel::bootstrap`; `Pan` appears only
+/// after first explicit use, and `SendLevel` rows follow the sends present in
+/// the project. A degenerate model resolves neither.
 #[must_use]
 pub fn mixer_strip_targets(control: &ControlModel) -> MixerScreenState {
     let Some(strip) = control
@@ -217,16 +224,46 @@ pub fn mixer_strip_targets(control: &ControlModel) -> MixerScreenState {
     };
     let mut state = MixerScreenState::default();
     for target in control.targets.values() {
-        if target.owner != strip {
-            continue;
+        if target.owner == strip {
+            match target.role {
+                ParameterRole::Mute => state.mute_target = Some(target.id.to_tagged()),
+                ParameterRole::Solo => state.solo_target = Some(target.id.to_tagged()),
+                ParameterRole::Pan => state.pan_target = Some(target.id.to_tagged()),
+                _ => {}
+            }
         }
-        match target.role {
-            ParameterRole::Mute => state.mute_target = Some(target.id.to_tagged()),
-            ParameterRole::Solo => state.solo_target = Some(target.id.to_tagged()),
-            _ => {}
+        if target.role == ParameterRole::SendLevel {
+            state.send_level_targets.push(target.id.to_tagged());
         }
     }
     state
+}
+
+/// Driver-neutral Mixer delivery rows for every control target the
+/// adapter exposes. Keys are stable for a fixed target set; `SendLevel`
+/// rows key by canonical target id because send ordering is routing
+/// data outside this headless adapter slice.
+pub(crate) fn mixer_delivery_row_specs(state: &MixerScreenState) -> Vec<(String, String, String)> {
+    let mut rows = vec![("gain".to_string(), "Gain".to_string(), mixer_gain_target())];
+    if let Some(target) = &state.pan_target {
+        rows.push(("pan".to_string(), "Pan".to_string(), target.clone()));
+    }
+    for (key, label, target) in [
+        ("mute", "Mute", state.mute_target.clone()),
+        ("solo", "Solo", state.solo_target.clone()),
+    ] {
+        if let Some(target) = target {
+            rows.push((key.to_string(), label.to_string(), target));
+        }
+    }
+    for target in &state.send_level_targets {
+        rows.push((
+            format!("send-level.{target}"),
+            "Send Level".to_string(),
+            target.clone(),
+        ));
+    }
+    rows
 }
 
 /// Transport readout state — captured from the authoritative
@@ -1140,14 +1177,18 @@ fn meter_panel(m: &MeterScreenState) -> ComponentSpec {
 /// normalized `[0, 1]` domain is the domain contract: the controlled
 /// display is the projection's `host_normalized` and commits write
 /// `target.base` through `SetParameterBase`.
-fn mixer_fader() -> ComponentSpec {
-    let target = mixer_gain_target();
+fn continuous_strip_fader(
+    key_name: &str,
+    label: &str,
+    target: &str,
+    default_value: f64,
+) -> ComponentSpec {
     ComponentSpec::Fader(ControlSpec {
-        key: key("fader.gain"),
-        control_id: Some(target.clone()),
-        target: Some(target),
+        key: key(key_name),
+        control_id: Some(target.to_string()),
+        target: Some(target.to_string()),
         descriptor: ValueDescriptor {
-            default_value: Some(1.0),
+            default_value: Some(default_value),
             step: Some(0.05),
             ..ValueDescriptor::ranged(0.0, 1.0)
         },
@@ -1155,8 +1196,12 @@ fn mixer_fader() -> ComponentSpec {
         detach_policy: DetachPolicy::Cancel,
         unsupported: false,
         visual: ComponentVisualState::default(),
-        a11y: a11y_slider("Gain", Orientation::Vertical),
+        a11y: a11y_slider(label, Orientation::Vertical),
     })
+}
+
+fn mixer_fader() -> ComponentSpec {
+    continuous_strip_fader("fader.gain", "Gain", &mixer_gain_target(), 1.0)
 }
 
 /// A strip channel `Toggle` — `Mute`/`Solo` on the master strip
@@ -1214,6 +1259,17 @@ fn mixer_delivery_label(row: &MixerDeliveryRow) -> ComponentSpec {
 /// controls' requested/preview/applied value display.
 fn mixer_strip(state: &MixerScreenState, delivery: &[MixerDeliveryRow]) -> ComponentSpec {
     let mut children = vec![mixer_fader()];
+    if let Some(target) = &state.pan_target {
+        children.push(continuous_strip_fader("fader.pan", "Pan", target, 0.5));
+    }
+    for target in &state.send_level_targets {
+        children.push(continuous_strip_fader(
+            &format!("fader.send-level.{target}"),
+            "Send Level",
+            target,
+            1.0,
+        ));
+    }
     if let Some(target) = &state.mute_target {
         children.push(strip_toggle("toggle.mute", "Mute", target));
     }
@@ -1221,25 +1277,11 @@ fn mixer_strip(state: &MixerScreenState, delivery: &[MixerDeliveryRow]) -> Compo
         children.push(strip_toggle("toggle.solo", "Solo", target));
     }
     let mut rows = delivery.to_vec();
-    if !rows.iter().any(|row| row.key == "gain") {
-        rows.push(MixerDeliveryRow {
-            key: "gain".to_string(),
-            label: "Gain".to_string(),
-            target: mixer_gain_target(),
-            status: "unknown".to_string(),
-            detail: None,
-        });
-    }
-    for (key_name, label, target) in [
-        ("mute", "Mute", state.mute_target.clone()),
-        ("solo", "Solo", state.solo_target.clone()),
-    ] {
-        if let Some(target) = target
-            && !rows.iter().any(|row| row.key == key_name)
-        {
+    for (key_name, label, target) in mixer_delivery_row_specs(state) {
+        if !rows.iter().any(|row| row.key == key_name) {
             rows.push(MixerDeliveryRow {
-                key: key_name.to_string(),
-                label: label.to_string(),
+                key: key_name,
+                label,
                 target,
                 status: "unknown".to_string(),
                 detail: None,

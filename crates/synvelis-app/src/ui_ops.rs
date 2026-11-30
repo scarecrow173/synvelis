@@ -112,9 +112,9 @@ use crate::recording::{
 use crate::screens::{
     DockViewInfo, InspectorRow, InspectorScreenState, MeterScreenState, MixerDeliveryRow,
     SignalFlowProbeRow, TransportScreenState, VizScreenState, WaveformScreenState, dock_view_info,
-    main_view_id, main_view_instance, mixer_gain_target, mixer_strip_targets, vcs_equality_str,
-    vcs_freshness_reason, vcs_freshness_str, vcs_kind_str, vcs_mode_str, vcs_status_detail,
-    vcs_status_str,
+    main_view_id, main_view_instance, mixer_delivery_row_specs, mixer_gain_target,
+    mixer_strip_targets, vcs_equality_str, vcs_freshness_reason, vcs_freshness_str, vcs_kind_str,
+    vcs_mode_str, vcs_status_detail, vcs_status_str,
 };
 
 /// Outbox depth cap — receipts/projections are never silently
@@ -3179,9 +3179,10 @@ impl SynvelisApp {
             return;
         }
         let desired = mixer_strip_targets(&self.workspace.session().project().control);
-        for target in [desired.mute_target, desired.solo_target]
+        for target in [desired.mute_target, desired.solo_target, desired.pan_target]
             .into_iter()
             .flatten()
+            .chain(desired.send_level_targets)
         {
             if self
                 .ui
@@ -3451,9 +3452,9 @@ impl SynvelisApp {
                 &self.arrangement_rows(),
             );
         } else {
-            // Strip channel toggles (slice 3) are mixer controls, not
-            // inspector candidates — the breakdown stays on the gain
-            // fader regardless of tagged-id sort order.
+            // Boolean strip toggles (slice 3) are mixer controls, not
+            // inspector candidates. Continuous Pan/SendLevel targets remain
+            // role-neutral inspector parameter rows when subscribed.
             let strip_toggles: HashSet<String> = {
                 let mixer = mixer_strip_targets(&self.workspace.session().project().control);
                 [mixer.mute_target, mixer.solo_target]
@@ -3605,7 +3606,11 @@ impl SynvelisApp {
             targets.insert(gain);
         }
         let mixer = mixer_strip_targets(&project.control);
-        for target in [mixer.mute_target, mixer.solo_target].into_iter().flatten() {
+        for target in [mixer.mute_target, mixer.solo_target, mixer.pan_target]
+            .into_iter()
+            .flatten()
+            .chain(mixer.send_level_targets)
+        {
             if let Ok(target) = ParameterTargetId::from_tagged(&target) {
                 targets.insert(target);
             }
@@ -3703,14 +3708,9 @@ impl SynvelisApp {
     fn mixer_delivery_rows(&self) -> Vec<MixerDeliveryRow> {
         let view = main_view_id();
         let mixer = mixer_strip_targets(&self.workspace.session().project().control);
-        [
-            ("gain", "Gain", Some(mixer_gain_target())),
-            ("mute", "Mute", mixer.mute_target),
-            ("solo", "Solo", mixer.solo_target),
-        ]
-        .into_iter()
-        .filter_map(|(key, label, target)| {
-            target.map(|target| {
+        mixer_delivery_row_specs(&mixer)
+            .into_iter()
+            .map(|(key, label, target)| {
                 let delivery = self
                     .ui
                     .controls
@@ -3719,15 +3719,14 @@ impl SynvelisApp {
                     .map(|projection| projection.delivery)
                     .unwrap_or_default();
                 MixerDeliveryRow {
-                    key: key.to_string(),
-                    label: label.to_string(),
+                    key,
+                    label,
                     target,
                     status: delivery.state.as_str().to_string(),
                     detail: delivery_detail_text(&delivery),
                 }
             })
-        })
-        .collect()
+            .collect()
     }
 
     fn push_subscription_rows(&mut self) {

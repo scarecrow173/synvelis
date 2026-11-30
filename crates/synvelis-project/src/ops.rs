@@ -591,6 +591,19 @@ pub enum ProjectOp {
         /// Soloed flag.
         soloed: bool,
     },
+    /// Set a strip's persisted pan — the `ControlOwner::Strip` +
+    /// `ParameterRole::Pan` continuous target is the authority. `Pan`
+    /// is intentionally absent from newly created strips because its
+    /// canonical center is not bit-exact with the unity bypass; this
+    /// explicit write is the first-use registration path and creates
+    /// the canonical target only inside the same atomic op that writes
+    /// the authored value.
+    SetStripPan {
+        /// Target strip.
+        strip_id: StripId,
+        /// Normalized pan in `[0, 1]` (`0.5` is center).
+        pan: f64,
+    },
     /// Upsert a track's authored monitor declaration — Arm/Monitor
     /// mode, channel map and lane binding (synvelis#117, schema v12).
     /// Session observations (`input_output_ready`, hardware-direct
@@ -1555,6 +1568,15 @@ impl Operation for ProjectOp {
                 .contains_key(strip_id)
                 .then_some(())
                 .ok_or_else(|| Error::NotFound(format!("strip {strip_id}"))),
+            Self::SetStripPan { strip_id, pan } => {
+                if !project.routing.strips.contains_key(strip_id) {
+                    return Err(Error::NotFound(format!("strip {strip_id}")));
+                }
+                if !pan.is_finite() || !(0.0..=1.0).contains(pan) {
+                    return Err(Error::Validation("pan outside [0,1]".into()));
+                }
+                Ok(())
+            }
             Self::SetTrackMonitor { track, decl } => {
                 let t = project
                     .tracks
@@ -2478,6 +2500,9 @@ impl Operation for ProjectOp {
             Self::SetStripSolo { strip_id, soloed } => {
                 set_strip_bool(project, ids, *strip_id, ParameterRole::Solo, *soloed);
             }
+            Self::SetStripPan { strip_id, pan } => {
+                set_strip_channel_base(project, ids, *strip_id, ParameterRole::Pan, *pan);
+            }
             Self::SetTrackMonitor { track, decl } => {
                 project.monitoring.tracks.insert(*track, decl.clone());
             }
@@ -2643,7 +2668,20 @@ fn set_strip_bool(
     role: ParameterRole,
     on: bool,
 ) {
-    let base = if on { 1.0 } else { 0.0 };
+    set_strip_channel_base(project, ids, strip_id, role, if on { 1.0 } else { 0.0 });
+}
+
+/// Writes a strip channel role's persisted base through its singleton
+/// canonical target, registering that target inside the same op when
+/// the role is a first-use target (`Pan`). Existing registrations keep
+/// their canonical `ParameterTargetId`; only `base` changes.
+fn set_strip_channel_base(
+    project: &mut Project,
+    ids: &mut dyn IdGenerator,
+    strip_id: StripId,
+    role: ParameterRole,
+    base: f64,
+) {
     let existing = project
         .control
         .targets
