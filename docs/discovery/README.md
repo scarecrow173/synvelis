@@ -67,3 +67,4 @@ Directory: `docs/discovery`
 | DISC-JaYgcGdxDf8wPjmsm7NvCz | SV#28 Ruviform pin 36867def 差分調査 | resolved | [sv28-ruviform-pin-36867def.md](./sv28-ruviform-pin-36867def.md) |
 | DISC-cEJPoJzYpOdLNcwvi0t9EEUo | SV#28 Ruviform pin f4d1334e 差分調査 | resolved | [sv28-ruviform-pin-f4d1334e.md](./sv28-ruviform-pin-f4d1334e.md) |
 | DISC-sv122ctltrace0001 | sv122 CTL-02 SourceMap/ControlTrace 統合 discovery | approved | [sv122-control-trace-sourcemap.md](./sv122-control-trace-sourcemap.md) |
+| DISC-pcC4L1ControlWire01 | PC-C4 L1 syn.control wire discovery | resolved | [pc-c4-l1-control-wire.md](./pc-c4-l1-control-wire.md) |

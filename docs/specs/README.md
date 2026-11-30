@@ -291,3 +291,4 @@ Directory: `docs/specs`
 | SPEC-sv122ctltrace0001 | sv122 CTL-02 SourceMap/ControlTrace 統合仕様 | approved | [sv122-control-trace-sourcemap.md](./sv122-control-trace-sourcemap.md) |
 | SPEC-pcC4ClipInputRtAlloc01 | PC-C4 clip input RT allocation diagnosis and measurement boundary spec | approved | [pc-c4-clip-input-rt-alloc.md](./pc-c4-clip-input-rt-alloc.md) |
 | SPEC-lac127aB8cD2eF4gH6jK8mN | TIM-03 loop/transport + automation coexistence matrix | approved | [tim-03-loop-automation-coexistence.md](./tim-03-loop-automation-coexistence.md) |
+| SPEC-pcC4L1ControlWire01 | PC-C4 L1 syn.control wire real ABI verification | approved | [pc-c4-l1-control-wire.md](./pc-c4-l1-control-wire.md) |
