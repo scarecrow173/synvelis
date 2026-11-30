@@ -1,0 +1,13 @@
+$ mise exec -- prek run --all-files
+validation_root=G:\sv28pinf4d
+note=previous run end-of-file-fixer normalized generated evidence/sv101 JSON outputs in validation worktree; rerun starts from hook-fixed tree
+trim trailing whitespace.................................................Passed
+fix end of files.........................................................Passed
+check yaml...............................................................Passed
+check toml...............................................................Passed
+mixed line ending........................................................Passed
+fix utf-8 byte order marker..............................................Passed
+detect private key.......................................................Passed
+check illegal windows names..........................(no files to check)Skipped
+actionlint (changed workflows)...........................................Passed
+exit_code=0

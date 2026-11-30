@@ -1,0 +1,4 @@
+$ mise exec -- node tools/check-ruviform-rev.mjs --require-vendor
+validation_root=G:\sv28pinf4d
+check-ruviform-rev: resolved f4d1334ef22af7b9781b27166c763512e8b1f44c (36 lockfile sources, lockfile-primary, REV match)
+exit_code=0

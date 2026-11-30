@@ -1,0 +1,21 @@
+$ mise run lint-app-native
+validation_root=G:\sv28pinf4d
+[lint-app-native] $ cargo clippy -p synvelis-app --all-targets --features native -- -D warnings
+    Checking synvelis-project v0.1.0 (G:\sv28pinf4d\crates\synvelis-project)
+   Compiling synvelis-app v0.1.0 (G:\sv28pinf4d\crates\synvelis-app)
+    Checking synvelis-theme v0.1.0 (G:\sv28pinf4d\crates\synvelis-theme)
+    Checking synvelis-library v0.1.0 (G:\sv28pinf4d\crates\synvelis-library)
+    Checking synvelis-recording v0.1.0 (G:\sv28pinf4d\crates\synvelis-recording)
+    Checking synvelis-gateway v0.1.0 (G:\sv28pinf4d\crates\synvelis-gateway)
+    Checking synvelis-player v0.1.0 (G:\sv28pinf4d\crates\synvelis-player)
+mbx[progress]: 15s elapsed; 0 hits, 5 misses, 0 bypassed, 1 not looked up; ~0s compiler work saved
+    Checking synvelis-script v0.1.0 (G:\sv28pinf4d\crates\synvelis-script)
+    Checking synvelis-render v0.1.0 (G:\sv28pinf4d\crates\synvelis-render)
+    Checking synvelis-workspace v0.1.0 (G:\sv28pinf4d\crates\synvelis-workspace)
+mbx[progress]: 30s elapsed; 0 hits, 10 misses, 0 bypassed, 1 not looked up; ~0s compiler work saved
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 42.12s
+warning: the following packages contain code that will be rejected by a future version of Rust: proc-macro-error2 v2.0.1
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+mbx[cache]: 0 hits, 83 misses, 2 not looked up; 0 B downloaded, 0 B uploaded, 30.1 MiB stored locally
+mbx[savings]: 23.6 TiB logical of old files removed while you were busy compiling other things.
+exit_code=0

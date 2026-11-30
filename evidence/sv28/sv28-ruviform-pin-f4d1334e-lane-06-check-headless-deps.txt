@@ -1,0 +1,5 @@
+$ mise run check-headless-deps
+validation_root=G:\sv28pinf4d
+[check-headless-deps] $ node tools/check-headless-deps.mjs
+check-headless-deps: no GUI framework deps in 12 headless crates
+exit_code=0

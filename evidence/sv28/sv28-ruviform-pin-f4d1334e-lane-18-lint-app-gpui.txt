@@ -1,0 +1,16 @@
+$ mise run lint-app-gpui
+validation_root=G:\sv28pinf4d
+[lint-app-gpui] $ cargo clippy -p synvelis-app --all-targets --features gpui-test -- -D warnings
+    Checking synvelis-library v0.1.0 (G:\sv28pinf4d\crates\synvelis-library)
+   Compiling synvelis-app v0.1.0 (G:\sv28pinf4d\crates\synvelis-app)
+    Checking synvelis-player v0.1.0 (G:\sv28pinf4d\crates\synvelis-player)
+    Checking synvelis-render v0.1.0 (G:\sv28pinf4d\crates\synvelis-render)
+    Checking synvelis-workspace v0.1.0 (G:\sv28pinf4d\crates\synvelis-workspace)
+mbx[progress]: 15s elapsed; 0 hits, 4 misses, 0 bypassed, 1 not looked up; ~0s compiler work saved
+mbx[progress]: 30s elapsed; 0 hits, 44 misses, 0 bypassed, 2 not looked up; ~0s compiler work saved
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 35.72s
+warning: the following packages contain code that will be rejected by a future version of Rust: proc-macro-error2 v2.0.1
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+mbx[cache]: 0 hits, 78 misses, 2 not looked up; 0 B downloaded, 0 B uploaded, 19.5 MiB stored locally
+mbx[savings]: 735.0 GiB on loan to every checkout simultaneously. the paperwork is an inode.
+exit_code=0

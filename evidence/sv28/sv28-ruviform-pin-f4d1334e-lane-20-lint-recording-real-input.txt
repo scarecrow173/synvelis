@@ -1,0 +1,8 @@
+# excerpted canonical lane log
+# repository evidence keeps command markers, test summaries, errors, and exit status; compile progress noise is omitted.
+$ mise run lint-recording-real-input
+validation_root=G:\sv28pinf4d
+[lint-recording-real-input] $ cargo clippy -p synvelis-recording --all-targets --locked --features real-device -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 26.73s
+mbx[cache]: 23 hits, 37 misses; 0 B downloaded, 0 B uploaded, 59.9 MiB stored locally
+exit_code=0

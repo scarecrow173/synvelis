@@ -1,0 +1,16 @@
+# excerpted canonical lane log
+# repository evidence keeps command markers, test summaries, errors, and exit status; compile progress noise is omitted.
+$ mise run build-app-native
+validation_root=G:\sv28pinf4d
+[build-app-native] $ cargo build -p synvelis-app --features native --bin synvelis-native --locked
+   Compiling thiserror-impl v2.0.21
+   Compiling thiserror v2.0.21
+   Compiling thiserror v1.0.69
+   Compiling thiserror-impl v1.0.69
+   Compiling quick-error v2.0.1
+   Compiling proc-macro-error-attr2 v2.0.0
+   Compiling proc-macro-error2 v2.0.1
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 3m 18s
+warning: the following packages contain code that will be rejected by a future version of Rust: proc-macro-error2 v2.0.1
+mbx[cache]: 106 hits, 429 misses, 4 not looked up, 5 bypassed; 0 B downloaded, 0 B uploaded, 4.1 GiB stored locally
+exit_code=0

@@ -1,0 +1,22 @@
+lane	validation_root	command	started_utc	finished_utc	exit_code	log
+01	/g/sv28pinf4d	mise run sync-ui-deps	2026-11-30T12:59:06Z	2026-11-30T12:59:08Z	0	evidence/sv28/sv28-ruviform-pin-f4d1334e-lane-01-sync-ui-deps.txt
+02	/g/sv28pinf4d	mise run check-ruviform-rev	2026-11-30T12:59:08Z	2026-11-30T12:59:11Z	0	evidence/sv28/sv28-ruviform-pin-f4d1334e-lane-02-check-ruviform-rev.txt
+03	/g/sv28pinf4d	mise exec -- node tools/check-ruviform-rev.mjs --require-vendor	2026-11-30T12:59:11Z	2026-11-30T12:59:13Z	0	evidence/sv28/sv28-ruviform-pin-f4d1334e-lane-03-check-ruviform-rev-require-vendor.txt
+04	/g/sv28pinf4d	mise run verify-full	2026-11-30T12:48:06Z	2026-11-30T13:05:45Z	0	evidence/sv28/sv28-ruviform-pin-f4d1334e-lane-04-verify-full-excerpt.txt
+05	/g/sv28pinf4d	mise run test-rt	2026-11-30T13:06:41Z	2026-11-30T13:07:09Z	0	evidence/sv28/sv28-ruviform-pin-f4d1334e-lane-05-test-rt.txt
+06	/g/sv28pinf4d	mise run check-headless-deps	2026-11-30T12:59:24Z	2026-11-30T13:00:10Z	0	evidence/sv28/sv28-ruviform-pin-f4d1334e-lane-06-check-headless-deps.txt
+07	/g/sv28pinf4d	SYNVELIS_TIM04_REAL_ABI_EVIDENCE_DIR=G:/orca/workspaces/synvelis/sv28-pin-f4d1334e/evidence/sv28/sv28-ruviform-pin-f4d1334e-tim04-real-abi mise run test-tim04-real-abi	2026-11-30T13:07:09Z	2026-11-30T13:07:53Z	0	evidence/sv28/sv28-ruviform-pin-f4d1334e-lane-07-test-tim04-real-abi.txt
+08	/g/sv28pinf4d	SYNVELIS_TIM04_L1_EVIDENCE_DIR=G:/orca/workspaces/synvelis/sv28-pin-f4d1334e/evidence/sv28/sv28-ruviform-pin-f4d1334e-tim04-l1 mise run test-tim04-l1	2026-11-30T13:07:53Z	2026-11-30T13:11:36Z	0	evidence/sv28/sv28-ruviform-pin-f4d1334e-lane-08-test-tim04-l1.txt
+09	/g/sv28pinf4d	mise run test-tim03-l1	2026-11-30T13:11:36Z	2026-11-30T13:12:45Z	0	evidence/sv28/sv28-ruviform-pin-f4d1334e-lane-09-test-tim03-l1.txt
+10	/g/sv28pinf4d	mise run test-pc-c4-l1	2026-11-30T13:12:45Z	2026-11-30T13:19:39Z	0	evidence/sv28/sv28-ruviform-pin-f4d1334e-lane-10-test-pc-c4-l1.txt
+11	/g/sv28pinf4d	mise run check-ui	2026-11-30T12:54:23Z	2026-11-30T12:56:07Z	0	evidence/sv28/sv28-ruviform-pin-f4d1334e-lane-11-check-ui.txt
+12	/g/sv28pinf4d	mise run test-ui	2026-11-30T12:56:07Z	2026-11-30T12:56:23Z	0	evidence/sv28/sv28-ruviform-pin-f4d1334e-lane-12-test-ui.txt
+13	/g/sv28pinf4d	mise run build-ui	2026-11-30T12:59:13Z	2026-11-30T12:59:24Z	0	evidence/sv28/sv28-ruviform-pin-f4d1334e-lane-13-build-ui.txt
+14	/g/sv28pinf4d	mise run check-app-native	2026-11-30T13:04:27Z	2026-11-30T13:05:57Z	0	evidence/sv28/sv28-ruviform-pin-f4d1334e-lane-14-check-app-native.txt
+15	/g/sv28pinf4d	mise run lint-app-native	2026-11-30T13:06:48Z	2026-11-30T13:07:32Z	0	evidence/sv28/sv28-ruviform-pin-f4d1334e-lane-15-lint-app-native.txt
+16	/g/sv28pinf4d	mise run build-app-native	2026-11-30T13:07:32Z	2026-11-30T13:10:53Z	0	evidence/sv28/sv28-ruviform-pin-f4d1334e-lane-16-build-app-native.txt
+17	/g/sv28pinf4d	mise run check-app-gpui	2026-11-30T13:10:53Z	2026-11-30T13:11:52Z	0	evidence/sv28/sv28-ruviform-pin-f4d1334e-lane-17-check-app-gpui.txt
+18	/g/sv28pinf4d	mise run lint-app-gpui	2026-11-30T13:11:52Z	2026-11-30T13:12:31Z	0	evidence/sv28/sv28-ruviform-pin-f4d1334e-lane-18-lint-app-gpui.txt
+19	/g/sv28pinf4d	mise run test-app-gpui	2026-11-30T13:12:31Z	2026-11-30T13:20:19Z	0	evidence/sv28/sv28-ruviform-pin-f4d1334e-lane-19-test-app-gpui.txt
+20	/g/sv28pinf4d	mise run lint-recording-real-input	2026-11-30T13:19:40Z	2026-11-30T13:20:08Z	0	evidence/sv28/sv28-ruviform-pin-f4d1334e-lane-20-lint-recording-real-input.txt
+21	/g/sv28pinf4d	mise exec -- prek run --all-files	2026-11-30T13:20:55Z	2026-11-30T13:22:22Z	0	evidence/sv28/sv28-ruviform-pin-f4d1334e-lane-21-prek-all-files.txt

@@ -1,0 +1,13 @@
+$ mise run check-ui
+validation_root=G:\sv28pinf4d
+[install-ui] $ npm --prefix ui ci --no-audit --no-fund
+
+added 101 packages in 1m
+[check-ui] $ node tools/sync-ruviform-ui.mjs --check
+[check-ui] $ npm --prefix ui run typecheck
+
+> @synvelis/ui@0.1.0 typecheck
+> tsc --noEmit -p tsconfig.json
+
+Finished in 102.10s
+exit_code=0
