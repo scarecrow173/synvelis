@@ -60,12 +60,14 @@ use synvelis_player::{
     ProbeRequestError, ReportDrainReport, SurfaceReport, TickReport, compile_midi_events,
     instrument_node_for_clip,
 };
+use synvelis_project::trace::ProbeObservation;
 use synvelis_project::{
-    BeatPoint, BuildBudget, BuildMode, ClipId, MidiCompSelection, MidiControllerLane,
-    MidiControllerLanes, ProcessorId, Project, ProjectRevision, RoutingActivationReceipt,
-    RoutingBuildRequestId, RoutingCompileRequest, RoutingReconcileReport, RoutingSourceMap,
-    RuntimeClockEpochRef, RuntimeInstanceId, SemanticProbeBinding, SourceId, TickTimeMapping,
-    compile_midi_comp,
+    BeatPoint, BuildBudget, BuildMode, ClipId, ControlTrace, MidiCompSelection, MidiControllerLane,
+    MidiControllerLanes, ParameterTargetId, ProbeCaptureSegment, ProbeMode, ProbeObservationUpdate,
+    ProbePortError, ProbeSubscriptionKey, ProbeTracePort, ProcessorId, Project, ProjectRevision,
+    RoutingActivationReceipt, RoutingBuildRequestId, RoutingCompileRequest, RoutingReconcileReport,
+    RoutingSourceMap, RuntimeClockEpochRef, RuntimeInstanceId, SemanticProbeBinding, SourceId,
+    TickTimeMapping, compile_midi_comp,
 };
 use synvelis_workspace::EnginePort;
 
@@ -377,6 +379,81 @@ struct Inner {
     last_observed_window: Option<ObservedBlock>,
 }
 
+/// Composite probe/trace port over the two disjoint owners inside
+/// [`Inner`]: the bridge owns probe lifecycle/drain evidence, while the
+/// control surface owns the `DispatchTraceAdapter`s that can honestly
+/// record target traces. This split is the composition-root integration
+/// point — no adapter ownership is duplicated and no probe observation
+/// is recorded through a second parameter path.
+struct SessionProbeTracePort<'a> {
+    bridge: &'a mut ProbeTraceBridge,
+    dispatch: Option<&'a mut RoutingControlDispatch>,
+}
+
+impl ProbeTracePort for SessionProbeTracePort<'_> {
+    fn probe_request(
+        &mut self,
+        project: &Project,
+        key: ProbeSubscriptionKey,
+        mode: ProbeMode,
+    ) -> Result<(), ProbePortError> {
+        self.bridge.probe_request(project, key, mode)
+    }
+
+    fn probe_set_mode(
+        &mut self,
+        key: ProbeSubscriptionKey,
+        mode: ProbeMode,
+    ) -> Result<(), ProbePortError> {
+        self.bridge.probe_set_mode(key, mode)
+    }
+
+    fn probe_capture(
+        &mut self,
+        key: ProbeSubscriptionKey,
+        max_frames: u64,
+    ) -> Result<(), ProbePortError> {
+        self.bridge.probe_capture(key, max_frames)
+    }
+
+    fn probe_stop_capture(&mut self, key: ProbeSubscriptionKey) -> Result<(), ProbePortError> {
+        self.bridge.probe_stop_capture(key)
+    }
+
+    fn probe_remove(&mut self, key: ProbeSubscriptionKey) -> Result<(), ProbePortError> {
+        self.bridge.probe_remove(key)
+    }
+
+    fn probe_drain(&mut self) -> Vec<ProbeObservationUpdate> {
+        self.bridge.probe_drain()
+    }
+
+    fn probe_bindings(&self) -> &BTreeMap<ProbeSubscriptionKey, SemanticProbeBinding> {
+        self.bridge.probe_bindings()
+    }
+
+    fn probe_segments(&self) -> &[ProbeCaptureSegment] {
+        self.bridge.probe_segments()
+    }
+
+    fn record_probe(&mut self, target: ParameterTargetId, observation: ProbeObservation) -> bool {
+        let Some(dispatch) = self.dispatch.as_deref_mut() else {
+            return false;
+        };
+        dispatch.record_probe(target, observation)
+    }
+
+    fn trace(&self, target: ParameterTargetId) -> Option<&ControlTrace> {
+        self.dispatch.as_deref()?.trace(target)
+    }
+
+    fn traces(&self) -> Vec<(ParameterTargetId, ControlTrace)> {
+        self.dispatch
+            .as_deref()
+            .map_or_else(Vec::new, synvelis_player::RoutingControlDispatch::traces)
+    }
+}
+
 /// The session-facing routing engine: an [`EnginePort`] that drives a
 /// [`RoutingEngine`] through the `ProcessorHost` boundary on every
 /// committed project revision. Clone the handle freely — all clones
@@ -597,6 +674,23 @@ impl SessionRoutingEngine {
     /// `f` — they re-borrow the same `RefCell` and would panic.
     pub fn with_probe_bridge<R>(&self, f: impl FnOnce(&mut ProbeTraceBridge) -> R) -> R {
         f(&mut self.inner.borrow_mut().bridge)
+    }
+
+    /// Scoped access to the composite probe/trace port. Use this for
+    /// every workspace `ProbeTracePort` call: lifecycle and drain stay
+    /// in the bridge, while `record_probe`/`trace` resolve into the
+    /// control surface's real dispatch adapters.
+    ///
+    /// Do not call engine lifecycle methods inside `f` — they re-borrow
+    /// the same `RefCell` and would panic.
+    pub fn with_probe_port<R>(&self, f: impl FnOnce(&mut dyn ProbeTracePort) -> R) -> R {
+        let mut borrowed = self.inner.borrow_mut();
+        let inner = &mut *borrowed;
+        let mut port = SessionProbeTracePort {
+            bridge: &mut inner.bridge,
+            dispatch: inner.dispatch.as_mut(),
+        };
+        f(&mut port)
     }
 
     /// The latest activation receipt — `None` before the first
@@ -1003,6 +1097,22 @@ impl SessionRoutingEngine {
             .as_ref()
             .and_then(|dispatch| dispatch.last_block())
             .map(ToString::to_string)
+    }
+
+    /// The control trace key currently tracked for `target`, cloned
+    /// out of the surface. `None` means no target-linked trace evidence
+    /// exists — never a fabricated key.
+    #[must_use]
+    pub fn control_trace_key(
+        &self,
+        target: ParameterTargetId,
+    ) -> Option<synvelis_project::ControlTraceKey> {
+        self.inner
+            .borrow()
+            .dispatch
+            .as_ref()?
+            .trace(target)
+            .map(|trace| trace.key)
     }
 
     /// Scoped mutable access to the owned control surface — the
