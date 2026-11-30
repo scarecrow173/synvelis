@@ -17,21 +17,21 @@
   },
   "artifacts": {
     "fixture": {
-      "path": "G:\\sv28pin36867\\target\\debug\\ruviform_plugin_test_clap.dll",
-      "sha256": "b62a8e10ea040f247e6fcf40c44f7c4d537cf375e8b9aeb2646c14f9d1dc8141",
-      "size": 1108992
+      "path": "G:\\orca\\workspaces\\synvelis\\sv101-l1-rt-contract\\target\\debug\\ruviform_plugin_test_clap.dll",
+      "sha256": "d3ca3bf2b1ab014b0d4d89ce9f7a213ef69818cf8983d485552a58e30e0687d3",
+      "size": 1095168
     },
     "runner": {
-      "path": "G:\\sv28pin36867\\target\\debug\\synvelis-plugin-test-clap-l1-runner.exe",
+      "path": "G:\\orca\\workspaces\\synvelis\\sv101-l1-rt-contract\\target\\debug\\synvelis-plugin-test-clap-l1-runner.exe",
       "resolution_env": "SYNVELIS_TIM03_L1_CLAP_RUNNER",
-      "sha256": "e4aa9d00b649a7b19d16f8de332c29f64756ee741a7015355c7ba34b1e8e4a48",
-      "size": 1414656
+      "sha256": "3191d039a43c6e078ec6dc06f4b3b9e93e1da1ca6d3760c41cff222da2ad9c93",
+      "size": 1395712
     },
-    "ruviform_resolved_revision": "36867defc8db395768ddf397bfe746466dcb8542",
+    "ruviform_resolved_revision": "ef848f5c12a7b31a86c4c8a7196c22a1517a1f11",
     "staged_fixture": {
-      "path": "G:\\sv28pin36867\\target\\debug\\ruviform_plugin_test_clap.dll",
-      "sha256": "b62a8e10ea040f247e6fcf40c44f7c4d537cf375e8b9aeb2646c14f9d1dc8141",
-      "size": 1108992
+      "path": "G:\\orca\\workspaces\\synvelis\\sv101-l1-rt-contract\\target\\debug\\ruviform_plugin_test_clap.dll",
+      "sha256": "d3ca3bf2b1ab014b0d4d89ce9f7a213ef69818cf8983d485552a58e30e0687d3",
+      "size": 1095168
     }
   },
   "control_delivery_oracle": {
@@ -109,9 +109,9 @@
         "results_failed_observed": 0
       },
       "after_stress": {
-        "dropped_submits": 155,
+        "dropped_submits": 158,
         "dropped_submits_chan_full": 0,
-        "dropped_submits_slot_busy": 155,
+        "dropped_submits_slot_busy": 158,
         "passthrough_submits": 161,
         "results_dropped": 0,
         "results_failed_observed": 0
@@ -129,7 +129,7 @@
         "passthrough_submits": 63
       },
       "stress_delta": {
-        "dropped_submits": 93,
+        "dropped_submits": 96,
         "passthrough_submits": 96
       }
     },
