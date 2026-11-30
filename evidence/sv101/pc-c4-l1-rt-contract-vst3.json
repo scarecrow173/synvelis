@@ -17,21 +17,21 @@
   },
   "artifacts": {
     "fixture": {
-      "path": "G:\\orca\\workspaces\\synvelis\\sv101-l1-rt-contract\\target\\debug\\ruviform_plugin_test_vst3.dll",
-      "sha256": "1958c810644cc907b3607a735ab46a7392f53a2c56f5809132a202982cf8ac00",
-      "size": 678912
+      "path": "G:\\sv28pin36867\\target\\debug\\ruviform_plugin_test_vst3.dll",
+      "sha256": "942163b697cd6f047c77f61f17904558540bcb440f0d8e227c91b811bebb51b1",
+      "size": 687104
     },
     "runner": {
-      "path": "G:\\orca\\workspaces\\synvelis\\sv101-l1-rt-contract\\target\\debug\\synvelis-plugin-test-vst3-l1-runner.exe",
+      "path": "G:\\sv28pin36867\\target\\debug\\synvelis-plugin-test-vst3-l1-runner.exe",
       "resolution_env": "SYNVELIS_TIM03_L1_VST3_RUNNER",
-      "sha256": "e6cad55553a954320665fa04f2dd1925ca21c8c686549b798aeb758247f38f54",
-      "size": 1378304
+      "sha256": "ffb59f7b72403fdfad07447fa0d56f2d73e9f7cde5d2ae50607ff072f47ba5f2",
+      "size": 1398272
     },
-    "ruviform_resolved_revision": "ef848f5c12a7b31a86c4c8a7196c22a1517a1f11",
+    "ruviform_resolved_revision": "36867defc8db395768ddf397bfe746466dcb8542",
     "staged_fixture": {
-      "path": "G:\\orca\\workspaces\\synvelis\\sv101-l1-rt-contract\\target\\debug\\ruviform_plugin_test_vst3.dll",
-      "sha256": "1958c810644cc907b3607a735ab46a7392f53a2c56f5809132a202982cf8ac00",
-      "size": 678912
+      "path": "G:\\sv28pin36867\\target\\debug\\ruviform_plugin_test_vst3.dll",
+      "sha256": "942163b697cd6f047c77f61f17904558540bcb440f0d8e227c91b811bebb51b1",
+      "size": 687104
     }
   },
   "control_delivery_oracle": {
