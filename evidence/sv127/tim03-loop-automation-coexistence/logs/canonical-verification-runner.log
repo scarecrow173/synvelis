@@ -1,0 +1,17 @@
+01 fmt-check exit=1
+02 check-synvelis-app exit=0
+03 lint-synvelis-app exit=0
+04 test-synvelis-app exit=0
+05 check-synvelis-player exit=0
+06 lint-synvelis-player exit=0
+07 test-synvelis-player exit=0
+09 test-tim03-automation-frame-matrix exit=0
+10 test-tim03-frame-boundary-matrix exit=0
+11 test-tim03-instrument-transport exit=0
+12 test-tim03-production-transport exit=0
+13 test-tim03-dynamic-musical-transport exit=0
+14 test-tim03-fault-isolation exit=0
+15 test-rt exit=0
+16 check-headless-deps exit=0
+17 check-ruviform-rev exit=1
+18 prek-all-files exit=0

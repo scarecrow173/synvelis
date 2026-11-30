@@ -1,0 +1,5 @@
+[check] $ cargo check --locked --all-targets -p synvelis-app
+    Checking synvelis-app v0.1.0 (G:\orca\workspaces\synvelis\sv127-loop-automation\crates\synvelis-app)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 9.19s
+mbx[cache]: 0 hits, 70 misses, 1 incremental; 0 B downloaded, 0 B uploaded, 955.5 KiB stored locally
+mbx[savings]: 335339 compilations on file. the box remembers.
