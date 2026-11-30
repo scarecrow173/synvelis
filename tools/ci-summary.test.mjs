@@ -322,4 +322,24 @@ describe("CI workflow: Linux-only shared lint with native OS-L1 coverage", () =>
       assert.ok(block.includes("gpui-test scenario tests:"), j + " missing test guard");
     }
   });
+
+  it("pins the Ubuntu-only target/ci cleanup between test-full and native feature checks", () => {
+    const v = job("verify");
+    const testStep = v.indexOf("      - name: Test workspace (mise run test-full)\n");
+    const cleanupStep = v.indexOf("      - name: Clean up target/ci before native feature lanes\n");
+    const nativeStep = v.indexOf("      - name: Check synvelis-app native feature (mise run check-app-native)\n");
+    assert.ok(testStep >= 0, "missing test-full step");
+    assert.ok(cleanupStep >= 0, "missing target/ci cleanup step");
+    assert.ok(nativeStep >= 0, "missing check-app-native step");
+    assert.ok(testStep < cleanupStep, "cleanup must run after test-full");
+    assert.ok(cleanupStep < nativeStep, "cleanup must run before check-app-native");
+
+    const next = v.indexOf("\n      - name:", cleanupStep + 1);
+    const step = v.slice(cleanupStep, next < 0 ? v.length : next);
+    assert.ok(step.includes("if: matrix.os == 'ubuntu-latest'"), "cleanup is not Ubuntu-only");
+    assert.ok(step.includes("rm -rf -- target/ci"), "cleanup must remove target/ci");
+    assert.ok(step.includes("df -h ."), "cleanup must record df output");
+    assert.ok(step.includes("du -sh target/ci"), "cleanup must record target/ci du output");
+    assert.ok(!step.includes("target/debug"), "cleanup must not touch target/debug");
+  });
 });
