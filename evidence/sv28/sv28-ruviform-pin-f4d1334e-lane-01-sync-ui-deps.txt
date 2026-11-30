@@ -1,0 +1,5 @@
+$ mise run sync-ui-deps
+validation_root=G:\sv28pinf4d
+[sync-ui-deps] $ node tools/sync-ruviform-ui.mjs
+ruviform ui/* already synced @ f4d1334ef2
+exit_code=0

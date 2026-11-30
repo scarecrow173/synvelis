@@ -1,0 +1,14 @@
+# excerpted canonical lane log
+# repository evidence keeps command markers, test summaries, errors, and exit status; compile progress noise is omitted.
+$ SYNVELIS_TIM04_REAL_ABI_EVIDENCE_DIR=G:/orca/workspaces/synvelis/sv28-pin-f4d1334e/evidence/sv28/sv28-ruviform-pin-f4d1334e-tim04-real-abi mise run test-tim04-real-abi
+validation_root=G:\sv28pinf4d
+[test-tim04-real-abi] $ cargo build --locked -p ruviform-plugin-test-vst3 -p ruviform-plugin-test-clap && cargo test --locked -p synvelis-player --test tim04_real_abi_state -- --ignored --test-threads=1 --nocapture
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.48s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 38.37s
+running 8 tests
+[CLAP_PLUGIN_ERROR] malformed state blob
+[CLAP_PLUGIN_ERROR] state save denied by fixture policy
+[CLAP_PLUGIN_ERROR] state restore denied by fixture policy
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.07s
+mbx[cache]: 32 hits, 8 misses, 1 not looked up, 6 bypassed; 0 B downloaded, 0 B uploaded, 795.7 MiB stored locally
+exit_code=0

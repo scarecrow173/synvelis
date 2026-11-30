@@ -1,0 +1,20 @@
+$ mise run test-ui
+validation_root=G:\sv28pinf4d
+[install-ui] sources up-to-date, skipping
+[test-ui] $ node tools/sync-ruviform-ui.mjs --check
+[test-ui] $ npm --prefix ui test
+
+> @synvelis/ui@0.1.0 test
+> vitest run
+
+
+ RUN  v5.0.5 G:/sv28pinf4d/ui
+
+
+ Test Files  8 passed (8)
+      Tests  73 passed (73)
+   Start at  21:56:15
+   Duration  7.50s (transform 58%, environment 33%, import 6%, tests 3%)
+
+Finished in 14.95s
+exit_code=0

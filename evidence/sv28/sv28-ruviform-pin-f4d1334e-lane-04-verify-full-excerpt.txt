@@ -1,0 +1,93 @@
+# verify-full short-path excerpt
+validation_root=G:\sv28pinf4d
+target_ruviform=f4d1334ef22af7b9781b27166c763512e8b1f44c
+## phase markers
+3:[verify-full] $ mise run fmt-check
+4:[fmt-check] $ cargo fmt --all -- --check
+5:[verify-full] $ mise run check-full
+6:[check-full] $ cargo check --workspace --all-targets --locked
+299:[verify-full] $ mise run lint-full
+300:[lint-full] $ cargo clippy --workspace --all-targets --locked -- -D warnings
+323:[verify-full] $ mise run test-full
+324:[test-full] $ cargo test --workspace --locked
+## final tail
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests synvelis_cli
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests synvelis_gateway
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests synvelis_library
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests synvelis_player
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests synvelis_plugin_test_l1_runner
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests synvelis_project
+
+running 2 tests
+test crates\synvelis-project\src\id.rs - id (line 10) - compile fail ... ok
+test crates\synvelis-project\src\id.rs - id (line 16) - compile fail ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.16s
+
+   Doc-tests synvelis_recording
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests synvelis_render
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests synvelis_script
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests synvelis_script_luau
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests synvelis_theme
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests synvelis_workspace
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+mbx[cache]: 209 hits, 376 misses, 1 not looked up, 21 bypassed; 0 B downloaded, 0 B uploaded, 71.3 GiB stored locally
+mbx[savings]: 336787 compilations, and the box has forgotten none of them.
+exit_code=0

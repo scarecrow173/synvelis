@@ -1,0 +1,35 @@
+$ SYNVELIS_TIM04_L1_EVIDENCE_DIR=G:/orca/workspaces/synvelis/sv28-pin-f4d1334e/evidence/sv28/sv28-ruviform-pin-f4d1334e-tim04-l1 mise run test-tim04-l1
+validation_root=G:\sv28pinf4d
+[test-tim04-l1] $ cargo build --locked -p ruviform-plugin-test-vst3 -p ruviform-plugin-test-clap && cargo build --locked -p synvelis-player --bin tim04-l1-plugin-runner && cargo test --locked -p synvelis-player --test tim04_l1_abi_state -- --ignored --test-threads=1 --nocapture
+    Blocking waiting for file lock on build directory
+mbx[progress]: 15s elapsed; 0 hits, 0 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
+mbx[progress]: 30s elapsed; 0 hits, 0 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
+mbx[progress]: 45s elapsed; 0 hits, 0 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
+mbx[progress]: 1m elapsed; 0 hits, 0 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
+mbx[progress]: 1m 15s elapsed; 0 hits, 0 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
+mbx[progress]: 1m 30s elapsed; 0 hits, 0 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
+mbx[progress]: 1m 45s elapsed; 0 hits, 0 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
+mbx[progress]: 2m elapsed; 0 hits, 0 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2m 57s
+   Compiling clack-extensions v0.2.0
+   Compiling ruviform-plugin-clap v0.1.0 (https://github.com/scarecrow173/ruviform.git#f4d1334e)
+   Compiling synvelis-player v0.1.0 (G:\sv28pinf4d\crates\synvelis-player)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 12.87s
+mbx[cache]: 1 hits, 2 misses, 1 bypassed; 0 B downloaded, 0 B uploaded, 134.9 MiB stored locally
+mbx[savings]: has quietly disposed of 23.6 TiB logical of build leftovers. nobody saw anything.
+   Compiling synvelis-player v0.1.0 (G:\sv28pinf4d\crates\synvelis-player)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 9.00s
+     Running tests\tim04_l1_abi_state.rs (target\debug\deps\tim04_l1_abi_state-b3bd085efd9aa42f.exe)
+
+running 4 tests
+test l1_fault_projection_and_old_blob_protection ... mbx[progress]: 15s elapsed; 1 hits, 1 misses, 0 bypassed, 0 not looked up; ~669.9ms compiler work saved
+ok
+test l1_permission_fault_matrix_real_rfst ... ok
+test l1_scan_lifecycle_and_capture_quality_matrix ... ok
+test l1_stateful_save_mutate_restore_save_roundtrip ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 15.65s
+
+mbx[cache]: 1 hits, 1 misses; 0 B downloaded, 0 B uploaded, 183.5 MiB stored locally
+mbx[savings]: 337589 compilations. rustc did each once; mbx did the rest of the showing up.
+exit_code=0
