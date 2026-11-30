@@ -5,13 +5,37 @@ status: "approved"
 title: "sv122 CTL-02 SourceMap/ControlTrace 統合 test spec"
 created: "2026-05-21"
 updated: "2026-05-21"
-owners: []
+owners: ["scarecrow173"]
 relations:
   source:
     - "https://github.com/scarecrow173/synvelis/issues/122"
   changes:
-    added: []
-    modified: []
+    added:
+      - type: "file"
+        path: "docs/discovery/sv122-control-trace-sourcemap.md"
+      - type: "file"
+        path: "docs/specs/sv122-control-trace-sourcemap.md"
+      - type: "file"
+        path: "docs/designs/sv122-control-trace-sourcemap.md"
+      - type: "file"
+        path: "docs/test-specs/sv122-control-trace-sourcemap.md"
+      - type: "file"
+        path: "evidence/sv122/control-trace-sourcemap-verification.md"
+    modified:
+      - type: "file"
+        path: "crates/synvelis-player/src/routing_control.rs"
+      - type: "file"
+        path: "crates/synvelis-player/src/trace.rs"
+      - type: "file"
+        path: "crates/synvelis-player/tests/trace_c3_05.rs"
+      - type: "file"
+        path: "crates/synvelis-app/src/engine.rs"
+      - type: "file"
+        path: "crates/synvelis-app/src/ui_ops.rs"
+      - type: "file"
+        path: "crates/synvelis-app/tests/pc_c4_06_control_op_surface.rs"
+      - type: "file"
+        path: "crates/synvelis-workspace/src/control.rs"
     deleted: []
     renamed: []
     moved: []
@@ -19,7 +43,10 @@ relations:
   implements: []
   implemented-by: []
   depends-on:
-    - "DESIGN-sv122ctltrace001"
+    - "docs/designs/sv122-control-trace-sourcemap.md"
+    - "docs/test-specs/pc-c3-e2e-control-trace.md"
+    - "docs/test-specs/sf-03-slice6-act06-control-surface.md"
+    - "docs/test-specs/sf-04-slice2-controlsession-probe-trace.md"
   blocks: []
   supersedes: []
   superseded-by: []
@@ -29,7 +56,7 @@ relations:
   derives-from: []
   derived-by: []
   verifies:
-    - "SPEC-sv122ctltrace0001"
+    - "docs/specs/sv122-control-trace-sourcemap.md"
   verified-by: []
   references:
     - "crates/synvelis-app/tests/pc_c4_06_control_op_surface.rs"
