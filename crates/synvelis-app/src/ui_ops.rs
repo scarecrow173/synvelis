@@ -49,8 +49,8 @@ use synvelis_project::probe::{
 use synvelis_project::variant::{CompareError, RuntimePublishState, SessionOptions};
 use synvelis_project::vcs::{RevisionSelector, VcsCancel};
 use synvelis_project::{
-    BranchId, BusId, ClipId, ClockEpochId, ControlEntityRef, ExplicitChannelMap, LaneId,
-    ModulationAssignmentId, MusicalTick, ParameterTargetId, Polarity, PpqnConversionPolicy,
+    BranchId, BusId, ClipId, ClockEpochId, ControlEntityRef, ControlTraceKey, ExplicitChannelMap,
+    LaneId, ModulationAssignmentId, MusicalTick, ParameterTargetId, Polarity, PpqnConversionPolicy,
     ProbeCaptureSegment, ProbeMode, ProbeObservation, ProbePortError, ProbeStatusReceipt,
     ProbeSubscriptionKey, ProbeTracePort, ProcessorId, Project, ProjectOp, ProjectPpqn,
     ProjectRevision, ProjectStore, RelationDirection, RoutingConnectionId, SemanticPortId,
@@ -2365,6 +2365,30 @@ fn host_delivery_status(
     status
 }
 
+/// Wire projection of a control-trace correlation key. Contract ids
+/// retain their tagged serde forms; runtime generation axes are raw
+/// `u64` evidence and evaluation position is raw ticks plus its base.
+fn control_trace_key_json(key: &ControlTraceKey) -> Value {
+    let base = key.evaluation_position.base();
+    json!({
+        "project_id": key.project_id,
+        "parameter_target_id": key.parameter_target_id,
+        "project_revision": key.project_revision.0,
+        "control_plan_generation": key.control_plan_generation.get(),
+        "graph_generation": key.graph_generation,
+        "transport_generation": key.transport_generation.get(),
+        "clock_epoch": key.clock_epoch.get(),
+        "loop_occurrence": key.loop_occurrence.get(),
+        "evaluation_position": {
+            "value": key.evaluation_position.value(),
+            "base": {
+                "numerator": base.numerator(),
+                "denominator": base.denominator(),
+            },
+        },
+    })
+}
+
 /// Wire projection for a delivery status. Missing evidence stays `null`;
 /// no generation, block kind, or detail is fabricated.
 fn delivery_status_json(status: &ControlDeliveryStatus) -> Value {
@@ -2376,6 +2400,7 @@ fn delivery_status_json(status: &ControlDeliveryStatus) -> Value {
         "queue_depth": status.queue_depth,
         "block_kind": status.block_kind.map(ControlDeliveryBlockKind::as_str),
         "detail": status.detail,
+        "trace_key": status.trace_key.as_ref().map(control_trace_key_json),
     })
 }
 
@@ -3130,7 +3155,7 @@ impl SynvelisApp {
             return;
         };
         self.ui.last_probe_drain = engine
-            .with_probe_bridge(|port| self.workspace.session_mut().control_mut().probe_drain(port));
+            .with_probe_port(|port| self.workspace.session_mut().control_mut().probe_drain(port));
     }
 
     /// Keeps the main view's strip-toggle subscriptions in step with
@@ -3484,7 +3509,7 @@ impl SynvelisApp {
             return Vec::new();
         };
         let subscriber = main_view_instance();
-        engine.with_probe_bridge(|port| {
+        engine.with_probe_port(|port| {
             let control = self.workspace.session().control();
             control
                 .probe_subscriber_keys(subscriber)
@@ -3645,6 +3670,7 @@ impl SynvelisApp {
                         queue_depth: None,
                         block_kind: Some(delivery_block_kind(kind)),
                         detail: Some(delivery_write_detail(write)),
+                        trace_key: status.trace_key,
                     };
                 }
                 FastControlOutcome::Queued { depth }
@@ -3664,6 +3690,10 @@ impl SynvelisApp {
                 _ => {}
             }
         }
+        status.trace_key = self
+            .routing_engine
+            .as_ref()
+            .and_then(|engine| engine.control_trace_key(target));
         status
     }
 
@@ -4139,7 +4169,7 @@ impl SynvelisApp {
         let Some(engine) = self.routing_engine.clone() else {
             return Ok(());
         };
-        engine.with_probe_bridge(|port| -> Result<(), ErrorBody> {
+        engine.with_probe_port(|port| -> Result<(), ErrorBody> {
             self.workspace
                 .session_mut()
                 .control_mut()
@@ -9044,7 +9074,7 @@ impl SynvelisApp {
             .routing_engine
             .clone()
             .ok_or_else(|| internal("no routing engine attached"))?;
-        let result = engine.with_probe_bridge(|port| -> Result<Value, ErrorBody> {
+        let result = engine.with_probe_port(|port| -> Result<Value, ErrorBody> {
             let session = self.workspace.session_mut();
             match action {
                 "request" => {
@@ -9130,7 +9160,7 @@ impl SynvelisApp {
             });
         };
         let drain = self.ui.last_probe_drain;
-        engine.with_probe_bridge(|port| {
+        engine.with_probe_port(|port| {
             let control = self.workspace.session().control();
             let bindings: Vec<Value> = port
                 .probe_bindings()
@@ -9195,6 +9225,7 @@ impl SynvelisApp {
                 .map(|(target, trace)| {
                     json!({
                         "target": target.to_tagged(),
+                        "key": control_trace_key_json(&trace.key),
                         "observed": probe_observed_json(&trace.observed),
                     })
                 })
@@ -9241,7 +9272,7 @@ impl SynvelisApp {
                 "observation": Value::Null,
             }));
         };
-        let observation = engine.with_probe_bridge(|port| port.compare_probes(&request));
+        let observation = engine.with_probe_bridge(|bridge| bridge.compare_probes(&request));
         Ok(json!({
             "engine_attached": true,
             "observation": probe_observation_json(&observation),

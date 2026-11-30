@@ -308,6 +308,17 @@ fn trace_c3_05_stages_fill_from_ledger_events() {
         other => panic!("expected Dispatched evidence, got {other:?}"),
     }
     assert!(trace.is_coherent());
+    assert!(
+        matches!(
+            trace.configured,
+            TraceSlot::Present(ConfiguredEvidence {
+                host_normalized: 0.75,
+                saturated: false,
+                quantized: false,
+            })
+        ),
+        "successful parameter planning records the host-normalized configured evidence"
+    );
 
     ad.record_configured(
         target,
@@ -631,4 +642,55 @@ fn trace_c3_05_bounded_history_and_expired() {
     }
     assert!(ad.target_count() <= 8);
     assert!(ad.metrics().targets_lost > 0);
+}
+
+/// CTL-02/SourceMap integration regression: a MIDI replacement plan
+/// preserves the staged parameter events upstream, so their prepared
+/// evidence must move to the replacement generation rather than stay
+/// correlated to the superseded plan.
+#[test]
+fn trace_c3_05_midi_replacement_preserves_param_correlation() {
+    let mut ad = fabricated_adapter(host_plugin(), TraceAdapterConfig::default());
+    let target = ParameterTargetId::new(1);
+    ad.bind(target, ParamId(7), &PARAMS).unwrap();
+    let param_plan = ad.dispatch(&writes_for(target, 7)).unwrap();
+
+    let midi = ruviform_media_core::MidiEvent {
+        group: ruviform_media_core::MidiGroup::ZERO,
+        channel: ruviform_media_core::MidiChannel::new(0).unwrap(),
+        kind: ruviform_media_core::MidiKind::NoteOn {
+            key: ruviform_media_core::NoteKey::new(60).unwrap(),
+            velocity: 100,
+        },
+    };
+    let replacement = ad.dispatch_midi(&[(0, midi)]).unwrap();
+    assert_ne!(replacement.generation, param_plan.generation);
+
+    let trace = ad.trace(target).unwrap();
+    assert_eq!(trace.key.control_plan_generation, replacement.generation);
+    match trace.prepared {
+        TraceSlot::Present(evidence) => {
+            assert_eq!(evidence.plan_generation, replacement.generation);
+        }
+        ref other => panic!("expected prepared evidence after MIDI replacement, got {other:?}"),
+    }
+    assert!(trace.is_coherent());
+
+    ad.observe_cycle(
+        &span_for(replacement.generation, 384),
+        EngineFrame::new(ClockEpochId::new(0), 0),
+        384,
+        &ctx(),
+    );
+    match &ad.trace(target).unwrap().dispatched {
+        TraceSlot::Present(
+            DispatchEvidence::Dispatched {
+                plan_generation, ..
+            }
+            | DispatchEvidence::Scheduled {
+                plan_generation, ..
+            },
+        ) => assert_eq!(*plan_generation, replacement.generation),
+        other => panic!("expected replacement-generation dispatch evidence, got {other:?}"),
+    }
 }

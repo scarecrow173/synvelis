@@ -30,14 +30,15 @@
 //! inside an RT callback.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::sync::Arc;
 
 use ruviform_audio_plugin_bridge::{
-    DispatchStage, DropReason, ParamBinding, ParamValueObservation,
+    DispatchStage, DropReason, ParamBinding, ParamValueObservation, PluginNodeControl,
 };
 use ruviform_media_core::{
     AppliedReceipt, ApplyStatus, ClockEpochId, EngineFrame, LoopOccurrence, MediaDuration,
-    MediaTime, MediaTimestamp, PlanGeneration, TimeBase, TimestampProvenance, TransportGeneration,
-    TransportSpan,
+    MediaTime, MediaTimestamp, MidiEvent, PlanGeneration, TimeBase, TimestampProvenance,
+    TransportGeneration, TransportPlan, TransportSpan,
 };
 use ruviform_plugin_core::{EventKind, ParamId, ParamInfo, ParamValue, TimedParamEvent};
 use synvelis_project::trace::{
@@ -45,9 +46,11 @@ use synvelis_project::trace::{
     DispatchEvidence, PluginReportedEvidence, PreparedEvidence, ProbeObservation, ReceiptEvidence,
     ScheduledReceipt, TraceSlot,
 };
-use synvelis_project::{ParameterTargetId, ProjectId, ProjectRevision};
+use synvelis_project::{ParameterTargetId, Project, ProjectId, ProjectRevision};
 
-use crate::dispatch::{DispatchError, ParamDispatch, in_range};
+use crate::binding::{BindingError, PluginBindingSession, PluginParameterBinding};
+use crate::dispatch::{DispatchCycle, DispatchError, ParamDispatch, in_range};
+use crate::musical_transport::PlanMusicalTransport;
 
 /// Bounded-history and correlation-window configuration. Every cap
 /// is explicit; defaults keep memory bounded for inspector-scale
@@ -262,30 +265,88 @@ impl DispatchTraceAdapter {
     pub fn dispatch(
         &mut self,
         writes: &[(ParameterTargetId, TimedParamEvent)],
-    ) -> Result<std::sync::Arc<ruviform_media_core::TransportPlan<EventKind>>, DispatchError> {
+    ) -> Result<Arc<TransportPlan<EventKind>>, DispatchError> {
         let plan = self.dispatch.dispatch(writes)?;
-        self.dispatches = self.dispatches.wrapping_add(1);
-        let revision = self.dispatches;
-        let generation = plan.generation;
-        self.plan_gens.push_back((revision, generation));
-        while self.plan_gens.len() > self.config.plan_gen_window.max(1) {
-            self.plan_gens.pop_front();
-        }
-        self.metrics.last_plan_generation = Some(generation);
-        let ctx = self.ctx;
-        for (target, event) in writes {
-            let seq = self.next_seq();
-            let t = self.target_slot(*target, seq);
-            t.trace.prepared = TraceSlot::Present(PreparedEvidence {
-                plan_generation: generation,
-            });
-            t.trace.key.control_plan_generation = generation;
-            t.trace.key.evaluation_position = event.position;
-            Self::refresh_key_ctx(&ctx, t);
-            t.last_obs = None;
-            self.push_event(*target, TraceEventKind::DispatchPlanned);
-        }
+        self.record_param_plan(&plan, writes);
         Ok(plan)
+    }
+
+    /// [`Self::dispatch`] with explicit per-event transport-generation
+    /// binding — delegates to
+    /// [`ParamDispatch::dispatch_with_transport_generations`] and records
+    /// the same prepared/configured trace evidence on success. Non-RT.
+    ///
+    /// # Errors
+    /// Same as [`ParamDispatch::dispatch_with_transport_generations`].
+    pub fn dispatch_with_transport_generations(
+        &mut self,
+        writes: &[(
+            ParameterTargetId,
+            TimedParamEvent,
+            Option<TransportGeneration>,
+        )],
+    ) -> Result<Arc<TransportPlan<EventKind>>, DispatchError> {
+        let plan = self.dispatch.dispatch_with_transport_generations(writes)?;
+        let target_writes: Vec<(ParameterTargetId, TimedParamEvent)> = writes
+            .iter()
+            .map(|(target, event, _)| (*target, *event))
+            .collect();
+        self.record_param_plan(&plan, &target_writes);
+        Ok(plan)
+    }
+
+    /// Validates and stages one ordinary parameter batch through
+    /// `session`, keeping the session's atomic pin validation as the
+    /// authority while this adapter remains the only owner of the
+    /// underlying dispatcher. On success the staged plan is correlated
+    /// into trace evidence exactly like [`Self::dispatch`]. Non-RT.
+    ///
+    /// # Errors
+    /// Same as [`PluginBindingSession::dispatch`].
+    pub fn dispatch_with_session(
+        &mut self,
+        session: &PluginBindingSession,
+        writes: &[(PluginParameterBinding, TimedParamEvent)],
+    ) -> Result<Arc<TransportPlan<EventKind>>, BindingError> {
+        let plan = session.dispatch(&mut self.dispatch, writes)?;
+        let target_writes: Vec<(ParameterTargetId, TimedParamEvent)> = writes
+            .iter()
+            .map(|(binding, event)| (binding.synvelis_target, *event))
+            .collect();
+        self.record_param_plan(&plan, &target_writes);
+        Ok(plan)
+    }
+
+    /// Binds through `session` while preserving this adapter's
+    /// dispatcher ownership. Binding-table operations do not stage a
+    /// plan, so no trace evidence is minted here. Non-RT.
+    ///
+    /// # Errors
+    /// Same as [`PluginBindingSession::bind`].
+    pub fn bind_with_session(
+        &mut self,
+        session: &mut PluginBindingSession,
+        project: &Project,
+        target: ParameterTargetId,
+        params: &[ParamInfo],
+    ) -> Result<PluginParameterBinding, BindingError> {
+        session.bind(&mut self.dispatch, project, target, params)
+    }
+
+    /// Revalidates through `session` against the owned dispatcher.
+    /// Non-RT.
+    pub fn revalidate_with_session(
+        &mut self,
+        session: &mut PluginBindingSession,
+        target: ParameterTargetId,
+        params: &[ParamInfo],
+    ) -> bool {
+        session.revalidate(&mut self.dispatch, target, params)
+    }
+
+    /// Invalidates every session/dispatcher binding. Non-RT.
+    pub fn invalidate_with_session(&mut self, session: &mut PluginBindingSession) {
+        session.invalidate(&mut self.dispatch);
     }
 
     /// Advances the trace projection one cycle: drains node reports
@@ -305,7 +366,7 @@ impl DispatchTraceAdapter {
         call_start: EngineFrame,
         call_frames: u32,
         ctx: &TraceContext,
-    ) {
+    ) -> DispatchCycle {
         self.ctx = *ctx;
         self.live_transport = Some(span.ctx.transport_generation);
         self.live_clock_epoch = Some(span.ctx.clock_epoch);
@@ -324,6 +385,147 @@ impl DispatchTraceAdapter {
         for (target, obs) in &cycle.observations {
             self.apply_observation(*target, obs, span, &attributed);
         }
+        cycle
+    }
+
+    /// The graph node this dispatcher drives.
+    #[must_use]
+    pub const fn node(&self) -> ruviform_graph::NodeId {
+        self.dispatch.node()
+    }
+
+    /// The underlying node control handle for transport requests.
+    /// Out-of-band control pushes bypass the dispatcher ledger exactly
+    /// as documented on [`ParamDispatch::control`]; callers must use
+    /// the adapter's plan-staging methods whenever parameter evidence
+    /// has to remain correlated.
+    pub fn control(&mut self) -> &mut PluginNodeControl {
+        self.dispatch.control()
+    }
+
+    /// The plan frame base this dispatcher builds positions in.
+    #[must_use]
+    pub const fn frame_base(&self) -> TimeBase {
+        self.dispatch.frame_base()
+    }
+
+    /// The generation of the last staged plan, if any.
+    #[must_use]
+    pub fn last_plan_generation(&self) -> Option<PlanGeneration> {
+        self.dispatch.last_plan_generation()
+    }
+
+    /// The plan generation the node scheduler last reported live.
+    #[must_use]
+    pub(crate) const fn scheduler_plan_generation(&self) -> Option<PlanGeneration> {
+        self.dispatch.scheduler_plan_generation()
+    }
+
+    /// The node's staged clip MIDI content.
+    #[must_use]
+    pub fn staged_midi(&self) -> &[(i64, MidiEvent)] {
+        self.dispatch.staged_midi()
+    }
+
+    /// The last staged plan, if any.
+    #[must_use]
+    pub fn last_plan(&self) -> Option<&Arc<TransportPlan<EventKind>>> {
+        self.dispatch.last_plan()
+    }
+
+    /// Replaces the complete musical source future plans carry.
+    pub fn set_musical_transport(&mut self, source: Option<PlanMusicalTransport>) -> bool {
+        self.dispatch.set_musical_transport(source)
+    }
+
+    /// Whether the last staged plan carries the current musical source.
+    #[must_use]
+    pub fn last_plan_musical_is_current(&self) -> bool {
+        self.dispatch.last_plan_musical_is_current()
+    }
+
+    /// Stages clip MIDI through the owned dispatcher and accounts for
+    /// the successful plan in the ledger-revision correlation window.
+    /// Non-RT.
+    ///
+    /// # Errors
+    /// Same as [`ParamDispatch::dispatch_midi`].
+    pub fn dispatch_midi(
+        &mut self,
+        events: &[(i64, MidiEvent)],
+    ) -> Result<Arc<TransportPlan<EventKind>>, DispatchError> {
+        let previous_generation = self.dispatch.last_plan_generation();
+        let plan = self.dispatch.dispatch_midi(events)?;
+        self.note_preserved_plan(&plan, previous_generation);
+        Ok(plan)
+    }
+
+    /// Clears staged clip MIDI through the owned dispatcher and
+    /// accounts for the successful replacement plan in the correlation
+    /// window. Non-RT.
+    ///
+    /// # Errors
+    /// Same as [`ParamDispatch::clear_midi_plan`].
+    pub fn clear_midi_plan(&mut self) -> Result<Arc<TransportPlan<EventKind>>, DispatchError> {
+        let previous_generation = self.dispatch.last_plan_generation();
+        let plan = self.dispatch.clear_midi_plan()?;
+        self.note_preserved_plan(&plan, previous_generation);
+        Ok(plan)
+    }
+
+    /// Rebuilds the last staged plan with the current musical source,
+    /// accounting for a successful replacement in the correlation
+    /// window so preserved parameter events never become spuriously
+    /// expired. Non-RT.
+    ///
+    /// # Errors
+    /// Same as [`ParamDispatch::refresh_musical_plan`].
+    pub fn refresh_musical_plan(
+        &mut self,
+    ) -> Result<Option<Arc<TransportPlan<EventKind>>>, DispatchError> {
+        let previous_generation = self.dispatch.last_plan_generation();
+        let Some(plan) = self.dispatch.refresh_musical_plan()? else {
+            return Ok(None);
+        };
+        self.note_preserved_plan(&plan, previous_generation);
+        Ok(Some(plan))
+    }
+
+    /// The latest stage a target reached in the ledger, if tracked.
+    #[must_use]
+    pub fn stage(&self, target: ParameterTargetId) -> Option<DispatchStage> {
+        self.dispatch.stage(target)
+    }
+
+    /// Refreshes the project-side key context without recording
+    /// evidence. The control surface calls this when a same-generation
+    /// refresh observes a newer committed revision in the source map.
+    pub fn update_context(&mut self, ctx: TraceContext) {
+        self.ctx = ctx;
+    }
+
+    /// Mutable dispatcher access for the boundary-session API, whose
+    /// signature predates this adapter and still names
+    /// [`ParamDispatch`]. Every successful plan install through this
+    /// seam must be reported back through
+    /// [`Self::note_external_plan_revision`] so revision correlation
+    /// cannot silently expire. Non-RT.
+    pub(crate) fn boundary_dispatch_mut(&mut self) -> &mut ParamDispatch {
+        &mut self.dispatch
+    }
+
+    /// Accounts for a successful plan install performed through
+    /// [`Self::boundary_dispatch_mut`]. Non-RT.
+    pub(crate) fn note_external_plan_revision(
+        &mut self,
+        generation: PlanGeneration,
+        previous_generation: Option<PlanGeneration>,
+    ) {
+        // The boundary API returns the plan but not a reference tied to
+        // this adapter; reconstruct the smallest honest evidence view
+        // from the two generations.
+        self.note_plan_revision(generation);
+        self.rewrite_preserved_prepared(generation, previous_generation);
     }
 
     /// Records a plugin-reported value into the ledger — the stage
@@ -519,6 +721,104 @@ impl DispatchTraceAdapter {
             self.metrics.history_lost += 1;
         }
         self.history.push_back(event);
+    }
+
+    /// Accounts for one successful `ParamDispatch::record_plan` in
+    /// the bounded revision→generation correlation window. Every
+    /// plan-installing forwarding method must call this exactly once
+    /// after success — including MIDI-only replacement plans, whose
+    /// preserved parameter events are re-recorded under the new
+    /// ledger revision upstream.
+    fn note_plan_revision(&mut self, generation: PlanGeneration) {
+        self.dispatches = self.dispatches.wrapping_add(1);
+        let revision = self.dispatches;
+        self.plan_gens.push_back((revision, generation));
+        while self.plan_gens.len() > self.config.plan_gen_window.max(1) {
+            self.plan_gens.pop_front();
+        }
+        self.metrics.last_plan_generation = Some(generation);
+    }
+
+    /// Records configured/prepared evidence for one successful
+    /// parameter plan. The lowered `ParamValue` is already the
+    /// host-normalized dispatch domain; this dispatcher performs no
+    /// saturation or quantization beyond the project lowering gate,
+    /// so both flags are honestly false.
+    fn record_param_plan(
+        &mut self,
+        plan: &Arc<TransportPlan<EventKind>>,
+        writes: &[(ParameterTargetId, TimedParamEvent)],
+    ) {
+        let generation = plan.generation;
+        self.note_plan_revision(generation);
+        let ctx = self.ctx;
+        for (target, event) in writes {
+            let seq = self.next_seq();
+            let t = self.target_slot(*target, seq);
+            t.trace.configured = TraceSlot::Present(ConfiguredEvidence {
+                host_normalized: event.event.value.get(),
+                saturated: false,
+                quantized: false,
+            });
+            t.trace.prepared = TraceSlot::Present(PreparedEvidence {
+                plan_generation: generation,
+            });
+            t.trace.key.control_plan_generation = generation;
+            t.trace.key.evaluation_position = event.position;
+            Self::refresh_key_ctx(&ctx, t);
+            t.last_obs = None;
+            self.push_event(*target, TraceEventKind::DispatchPlanned);
+        }
+    }
+
+    /// Accounts for a wholesale replacement plan that preserves every
+    /// non-MIDI event from `previous_generation`. Targets whose trace
+    /// key still names that previous live plan were part of the plan
+    /// being preserved; targets omitted by an intervening parameter
+    /// batch keep an older generation and are deliberately not
+    /// re-attributed.
+    fn note_preserved_plan(
+        &mut self,
+        plan: &Arc<TransportPlan<EventKind>>,
+        previous_generation: Option<PlanGeneration>,
+    ) {
+        let generation = plan.generation;
+        self.note_plan_revision(generation);
+        self.rewrite_preserved_prepared(generation, previous_generation);
+    }
+
+    /// Moves prepared evidence for preserved events to the replacement
+    /// plan generation. Configured evidence is not rewritten — the
+    /// host value did not change merely because the plan was rebuilt.
+    fn rewrite_preserved_prepared(
+        &mut self,
+        generation: PlanGeneration,
+        previous_generation: Option<PlanGeneration>,
+    ) {
+        let Some(previous_generation) = previous_generation else {
+            return;
+        };
+        if previous_generation == generation {
+            return;
+        }
+        let ctx = self.ctx;
+        let targets: Vec<ParameterTargetId> = self
+            .targets
+            .iter()
+            .filter(|(_, t)| t.trace.key.control_plan_generation == previous_generation)
+            .map(|(target, _)| *target)
+            .collect();
+        for target in targets {
+            let seq = self.next_seq();
+            let t = self.target_slot(target, seq);
+            t.trace.prepared = TraceSlot::Present(PreparedEvidence {
+                plan_generation: generation,
+            });
+            t.trace.key.control_plan_generation = generation;
+            Self::refresh_key_ctx(&ctx, t);
+            t.last_obs = None;
+            self.push_event(target, TraceEventKind::DispatchPlanned);
+        }
     }
 
     /// Maps a ledger revision to its plan generation through the

@@ -43,9 +43,9 @@ use ruviform_plugin_core::{ParamWriteMeans, TimedParamEvent};
 use ruviform_rt::{Consumer, Producer};
 use synvelis_project::{
     AutomationCurveView, AutomationLaneId, AutomationPoint, AutomationRegion, AutomationTimeScope,
-    BeatPoint, BeatRange, ControlEvaluation, ControlOwner, CurveQuery, Error, Interpolation,
-    ModulationAssignmentId, ParameterTargetId, ProcessorId, Project, ProjectOp, ProjectRevision,
-    ReferenceSource, TargetCapability, evaluate_control,
+    BeatPoint, BeatRange, ControlEvaluation, ControlOwner, ControlTraceKey, CurveQuery, Error,
+    Interpolation, ModulationAssignmentId, ParameterTargetId, ProcessorId, Project, ProjectOp,
+    ProjectRevision, ReferenceSource, TargetCapability, evaluate_control,
 };
 
 use crate::probe_trace::ProbeTraceSession;
@@ -1040,6 +1040,10 @@ pub struct ControlDeliveryStatus {
     pub block_kind: Option<ControlDeliveryBlockKind>,
     /// Typed detail rendered by the producer, when available.
     pub detail: Option<String>,
+    /// Source-map-keyed control trace identity observed for the same
+    /// target. `None` means no trace evidence exists; absence is
+    /// preserved rather than fabricated.
+    pub trace_key: Option<ControlTraceKey>,
 }
 
 /// Coarse driver-neutral delivery state.

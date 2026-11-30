@@ -73,9 +73,11 @@ use ruviform_media_core::{
 };
 use ruviform_plugin_core::{Event, EventKind, ParamInfo, ParamWriteMeans, TimedParamEvent};
 use ruviform_plugin_host::{HostError, PluginHandle, ReportDrain};
+use synvelis_project::trace::ProbeObservation;
 use synvelis_project::{
-    BeatPoint, ClipId, ControlGraph, ControlOwner, EvalPlan, EvalScratch, ParameterTargetId,
-    ProcessorId, Project, ProjectRevision, lower_event, port_capability_generation,
+    BeatPoint, ClipId, ControlGraph, ControlOwner, ControlTrace, EvalPlan, EvalScratch,
+    ParameterTargetId, ProcessorId, Project, ProjectRevision, lower_event,
+    port_capability_generation,
 };
 
 use crate::binding::{
@@ -90,6 +92,7 @@ use crate::process_boundary::{
     ProcessBoundarySession, WrapSim,
 };
 use crate::routing_engine::RoutingEngine;
+use crate::trace::{DispatchTraceAdapter, TraceAdapterConfig, TraceContext};
 
 /// Caller-vended plugin parameter enumeration per semantic processor —
 /// the evidence [`PluginBindingSession::bind`] checks declared target
@@ -527,6 +530,13 @@ pub enum ControlDispatchError {
     /// base — unreachable through [`RoutingEngine`] (the engine mints
     /// `frame_base` from its own sample rate) but typed anyway.
     Dispatch(DispatchError),
+    /// The requested generation has no matching published
+    /// [`synvelis_project::RoutingSourceMap`], so no honest
+    /// project-revision/graph-generation trace context exists.
+    SourceMap {
+        /// Generation the caller asked to attach.
+        generation: u64,
+    },
 }
 
 /// Why a [`RoutingControlDispatch::stage_midi_plan`] /
@@ -597,6 +607,12 @@ impl fmt::Display for ControlDispatchError {
         match self {
             Self::Project(e) => write!(f, "control plan compile failed: {e}"),
             Self::Dispatch(e) => write!(f, "param dispatch attach failed: {e}"),
+            Self::SourceMap { generation } => {
+                write!(
+                    f,
+                    "no published source map for control generation {generation}"
+                )
+            }
         }
     }
 }
@@ -618,6 +634,10 @@ struct GenerationSurface {
     /// [`RoutingControlDispatch::restart_clock`] call restarts only the
     /// lagging nodes and clears the flag once their mirror epochs realign.
     clock_epoch_diverged: bool,
+    /// Source-map-backed trace key context for this exact routing
+    /// generation. Every adapter evidence write refreshes from this
+    /// pin; it is never caller-fabricated.
+    trace_context: TraceContext,
     nodes: BTreeMap<ProcessorId, NodeSurface>,
     catalogs: ParamCatalog,
     plan: EvalPlan,
@@ -628,7 +648,7 @@ struct GenerationSurface {
 /// One chain processor's verified control pair.
 struct NodeSurface {
     session: PluginBindingSession,
-    dispatch: ParamDispatch,
+    dispatch: DispatchTraceAdapter,
     /// TIM-03 per-generation [`ProcessBoundarySession`] — `Some` only
     /// when the vended [`crate::ProcessorControl`] carried a
     /// [`crate::BoundarySessionSpec`] (the processor was attached
@@ -970,6 +990,72 @@ impl RoutingControlDispatch {
             .find_map(|node| node.session.binding(target).cloned())
     }
 
+    /// The control trace for `target`, when this surface owns evidence
+    /// for it. Traces are keyed by the same persisted
+    /// [`ParameterTargetId`] the control model and probe subscriptions
+    /// use — never by a raw node/plugin parameter id.
+    #[must_use]
+    pub fn trace(&self, target: ParameterTargetId) -> Option<&ControlTrace> {
+        self.surface
+            .as_ref()?
+            .nodes
+            .values()
+            .find_map(|node| node.dispatch.trace(target))
+    }
+
+    /// Every control trace currently tracked by this surface.
+    /// Non-RT (allocates).
+    #[must_use]
+    pub fn traces(&self) -> Vec<(ParameterTargetId, ControlTrace)> {
+        let Some(surface) = self.surface.as_ref() else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for node in surface.nodes.values() {
+            out.extend(node.dispatch.traces());
+        }
+        out
+    }
+
+    /// Records probe-channel evidence into the adapter that owns the
+    /// target's verified binding or existing trace. Returns `false`
+    /// when no surface node can honestly claim the target — the caller
+    /// surfaces that as an unrouted drop, never as observed evidence.
+    pub fn record_probe(
+        &mut self,
+        target: ParameterTargetId,
+        observation: ProbeObservation,
+    ) -> bool {
+        let Some(surface) = self.surface.as_mut() else {
+            return false;
+        };
+        let Some((_, node)) = surface.nodes.iter_mut().find(|(_, node)| {
+            node.session.binding(target).is_some() || node.dispatch.trace(target).is_some()
+        }) else {
+            return false;
+        };
+        node.dispatch.record_probe(target, observation);
+        true
+    }
+
+    /// The source-map-backed trace context for `generation` — the
+    /// only honest source of project revision and graph generation
+    /// for [`DispatchTraceAdapter`] keys.
+    fn trace_context(
+        engine: &RoutingEngine,
+        generation: u64,
+    ) -> Result<TraceContext, ControlDispatchError> {
+        let map = engine
+            .source_map()
+            .filter(|map| map.generation == generation)
+            .ok_or(ControlDispatchError::SourceMap { generation })?;
+        Ok(TraceContext {
+            project_id: map.project_id,
+            project_revision: map.project_revision,
+            graph_generation: map.generation,
+        })
+    }
+
     /// Swaps the control surface to `generation`: same generation
     /// refreshes bindings in place (one-shot controls are *not*
     /// re-vended — sessions and dispatches persist); a different
@@ -985,9 +1071,14 @@ impl RoutingControlDispatch {
         project: &Project,
         catalogs: &ParamCatalog,
     ) -> Result<SyncOutcome, ControlDispatchError> {
+        let trace_context = Self::trace_context(engine, generation)?;
         if let Some(surface) = self.surface.as_mut()
             && surface.generation == generation
         {
+            surface.trace_context = trace_context;
+            for node in surface.nodes.values_mut() {
+                node.dispatch.update_context(trace_context);
+            }
             Self::refresh_surface(surface, project, catalogs);
             Self::sync_surface_musical_transport(surface, project, false);
             return Ok(SyncOutcome::Current(surface.report.clone()));
@@ -997,6 +1088,7 @@ impl RoutingControlDispatch {
             generation,
             capability_generation: port_capability_generation(project),
             clock_epoch_diverged: false,
+            trace_context,
             nodes: BTreeMap::new(),
             catalogs: catalogs.clone(),
             scratch: plan.scratch(),
@@ -1303,7 +1395,10 @@ impl RoutingControlDispatch {
             return None;
         }
         let node = surface.nodes.get_mut(&processor)?;
-        Some(node.dispatch.observe_cycle(span, call_start, call_frames))
+        Some(
+            node.dispatch
+                .observe_cycle(span, call_start, call_frames, &surface.trace_context),
+        )
     }
 
     /// Advances every surface node's dispatch ledger through one
@@ -1372,7 +1467,7 @@ impl RoutingControlDispatch {
         let mut discontinuity = false;
         for (processor, node) in &mut surface.nodes {
             let (cycle, node_discontinuity) =
-                Self::observe_node_block(node, start_frame, end_frame);
+                Self::observe_node_block(node, start_frame, end_frame, &surface.trace_context);
             discontinuity |= node_discontinuity;
             out.insert(*processor, cycle);
         }
@@ -1392,6 +1487,7 @@ impl RoutingControlDispatch {
         node: &mut NodeSurface,
         start_frame: u64,
         end_frame: u64,
+        trace_context: &TraceContext,
     ) -> (DispatchCycle, bool) {
         for (command, due) in std::mem::take(&mut node.staged_transport) {
             node.scheduled_transport
@@ -1468,9 +1564,9 @@ impl RoutingControlDispatch {
                 deliverable: true,
             };
             let call_frames = u32::try_from(seg_end - seg_start).unwrap_or(u32::MAX);
-            let cycle = node
-                .dispatch
-                .observe_cycle(&span, seg_start_frame, call_frames);
+            let cycle =
+                node.dispatch
+                    .observe_cycle(&span, seg_start_frame, call_frames, trace_context);
             for (target, observation) in cycle.observations {
                 match merged
                     .observations
@@ -1919,9 +2015,15 @@ impl RoutingControlDispatch {
                 let pin = session.provenance();
                 let current =
                     PrecisionProvenance::new(pin.instance(), pin.node(), capability, generation);
-                session
-                    .dispatch_midi(&mut node.dispatch, &current, events)
-                    .map_err(MidiStageError::Boundary)?
+                {
+                    let previous_generation = node.dispatch.last_plan_generation();
+                    let plan = session
+                        .dispatch_midi(node.dispatch.boundary_dispatch_mut(), &current, events)
+                        .map_err(MidiStageError::Boundary)?;
+                    node.dispatch
+                        .note_external_plan_revision(plan.generation, previous_generation);
+                    plan
+                }
             }
             None => node
                 .dispatch
@@ -2186,6 +2288,12 @@ impl RoutingControlDispatch {
                 surface.report.without_control.push(*processor);
                 continue;
             };
+            let dispatch = DispatchTraceAdapter::new(
+                dispatch,
+                control.frame_base,
+                TraceAdapterConfig::default(),
+                surface.trace_context,
+            );
             let mut node = NodeSurface {
                 session,
                 wrap_sim: WrapSim::new(control.frame_base),
@@ -2225,8 +2333,8 @@ impl RoutingControlDispatch {
                 continue;
             }
             match node
-                .session
-                .bind(&mut node.dispatch, project, target.id, params)
+                .dispatch
+                .bind_with_session(&mut node.session, project, target.id, params)
             {
                 Ok(_) => {
                     report.unbound.remove(&target.id);
@@ -2328,7 +2436,8 @@ impl RoutingControlDispatch {
             let bound: Vec<ParameterTargetId> =
                 node.session.bindings().map(|b| b.synvelis_target).collect();
             for target in bound {
-                node.session.revalidate(&mut node.dispatch, target, params);
+                node.dispatch
+                    .revalidate_with_session(&mut node.session, target, params);
             }
             Self::bind_node(node, catalogs, &mut surface.report, project, *processor);
             surface.report.bound_targets += node.session.bindings().count();
@@ -2448,7 +2557,7 @@ impl RoutingControlDispatch {
                 .iter()
                 .map(|(binding, event, _)| (binding.clone(), *event))
                 .collect();
-            return node.session.dispatch(&mut node.dispatch, &unbound);
+            return node.dispatch.dispatch_with_session(&node.session, &unbound);
         }
         if writes.is_empty() {
             return Err(DispatchError::Empty.into());

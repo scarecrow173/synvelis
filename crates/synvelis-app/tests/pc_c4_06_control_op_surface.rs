@@ -45,13 +45,13 @@ use synvelis_player::import::{ImportRequest, import_local};
 use synvelis_project::{
     AutomationPoint, AutomationRegion, AutomationTimeScope, BeatPoint, BeatRange, BuildBudget,
     BuildMode, BusKind, ClipExtent, ClipId, ClipPlacement, ClipPlayback, Command, ConflictPolicy,
-    ControlOwner, ExplicitConversionPolicy, Interpolation, LaneId, MediaDuration, MediaTimeValue,
-    ParamMapping, ParameterRole, ParameterTargetId, PlaybackMapping, PluginRef, PortDirection,
-    PortRef, ProcessorBinding, ProcessorId, ProjectController, ProjectOp, ProjectRevision,
-    RoutingActivationState, RoutingEdit, RoutingEditIntent, SendGainSpec, SendId, SendTap,
-    SourceFrame, SourceId, SourceRange, StripId, StripRef, TargetCapability, TempConnectionId,
-    TempSendId, TimeAnchor, TrackId, ValueKind, port_capability_generation, send_level_target_id,
-    strip_channel_target_id,
+    ControlOwner, ExplicitConversionPolicy, Interpolation, LaneId, MeasuredValue, MediaDuration,
+    MediaTimeValue, ParamMapping, ParameterRole, ParameterTargetId, PlaybackMapping, PluginRef,
+    PortDirection, PortRef, ProbeObservation, ProcessorBinding, ProcessorId, ProjectController,
+    ProjectOp, ProjectRevision, RoutingActivationState, RoutingEdit, RoutingEditIntent,
+    SendGainSpec, SendId, SendTap, SourceFrame, SourceId, SourceRange, StripId, StripRef,
+    TargetCapability, TempConnectionId, TempSendId, TimeAnchor, TrackId, ValueKind,
+    port_capability_generation, send_level_target_id, strip_channel_target_id,
 };
 use synvelis_workspace::AutomationMode;
 
@@ -1205,6 +1205,21 @@ fn delivery_status_projection_distinguishes_pending_observed_and_blocked() {
     assert_eq!(delivery["state"], "observed");
     assert_eq!(delivery["generation"], 1);
     assert_eq!(delivery["active_generation"], 1);
+    let key = &delivery["trace_key"];
+    assert!(
+        key.is_object(),
+        "delivered target carries trace correlation evidence"
+    );
+    assert_eq!(key["parameter_target_id"], fx.target.to_tagged());
+    assert_eq!(key["graph_generation"], 1);
+    assert_eq!(key["project_revision"], revision(&fx));
+    let map = fx.engine.source_map().expect("published source map");
+    assert_eq!(
+        key["project_id"],
+        serde_json::to_value(map.project_id).unwrap()
+    );
+    assert_eq!(key["project_revision"], map.project_revision.0);
+    assert_eq!(key["graph_generation"], map.generation);
 
     // Unsupported means is a typed lowering refusal; the display keeps
     // the block kind instead of relabeling it as a rejected command or
@@ -1233,6 +1248,10 @@ fn delivery_status_projection_distinguishes_pending_observed_and_blocked() {
     assert_eq!(
         row["row"]["observed"]["value"]["delivery"]["state"],
         "unbound"
+    );
+    assert!(
+        row["row"]["observed"]["value"]["delivery"]["trace_key"].is_null(),
+        "internal strip target has no plugin dispatch trace and stays honestly absent"
     );
     let mut params = fast_params(fx.strip_fader, 0.4, "timed_event", 100);
     params["project_revision"] = json!(revision(&fx));
@@ -1272,6 +1291,158 @@ fn delivery_status_projection_distinguishes_pending_observed_and_blocked() {
     let delivery = &row["row"]["observed"]["value"]["delivery"];
     assert_eq!(delivery["state"], "blocked");
     assert_eq!(delivery["block_kind"], "stale_surface");
+}
+
+/// Probe evidence shares the same persisted-target control trace as
+/// delivery evidence. Routing is explicit: an unknown target is a
+/// visible `false` drop rather than a fabricated observation.
+#[test]
+fn probe_evidence_shares_delivery_trace_identity() {
+    let root = scratch("probe-trace-identity");
+    let mut fx = fixture(&root);
+    ctl_attach(&mut fx.rt, "probe-trace-view", "win-probe-trace");
+    ctl_subscribe(&mut fx.rt, "probe-trace-view", fx.target);
+    activate(&fx.engine);
+    let mut params = fast_params(fx.target, 0.7, "timed_event", 100);
+    params["project_revision"] = json!(revision(&fx));
+    assert_eq!(
+        ok(&mut fx.rt, "syn.control.fast_control", params)["outcome"],
+        "delivered"
+    );
+    let map = fx.engine.source_map().expect("published source map");
+
+    // The composition root records through the same target trace — no
+    // second dispatch owner or node/raw-param parallel map.
+    let stamp =
+        ruviform_media_core::MediaTimestamp::estimated(ruviform_media_core::MediaTime::new(
+            100,
+            fx.engine.control_frame_base().expect("surface frame base"),
+        ));
+    let recorded = fx.engine.with_probe_port(|port| {
+        port.record_probe(
+            fx.target,
+            ProbeObservation::Measuring {
+                stamp,
+                value: MeasuredValue::Signal(ParamValue::new(0.35).unwrap()),
+            },
+        )
+    });
+    assert!(recorded, "bound target has a control trace route");
+    let unrouted = fx.engine.with_probe_port(|port| {
+        port.record_probe(ParameterTargetId::new(0xdead), ProbeObservation::Missing)
+    });
+    assert!(
+        !unrouted,
+        "unrouted probe evidence is never silently claimed"
+    );
+    let trace = fx
+        .engine
+        .with_probe_port(|port| port.trace(fx.target).cloned())
+        .expect("trace retained for target");
+    assert_eq!(trace.key.parameter_target_id, fx.target);
+    assert_eq!(trace.key.project_revision.0, revision(&fx));
+    assert_eq!(trace.key.graph_generation, map.generation);
+    assert!(matches!(
+        trace.observed,
+        synvelis_project::TraceSlot::Present(ProbeObservation::Measuring { .. })
+    ));
+    let probe_state = ok(&mut fx.rt, "syn.probe.state", json!({}));
+    let wire_trace = probe_state["traces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["target"] == fx.target.to_tagged())
+        .expect("probe state projects the target trace");
+    assert_eq!(wire_trace["observed"]["state"], "present");
+    assert_eq!(
+        wire_trace["key"]["parameter_target_id"],
+        fx.target.to_tagged()
+    );
+    assert_eq!(wire_trace["key"]["graph_generation"], map.generation);
+    assert_eq!(
+        wire_trace["key"]["project_revision"],
+        map.project_revision.0
+    );
+}
+
+/// A republished routing generation re-keys control evidence from the
+/// new `RoutingSourceMap`: the same persisted target keeps its stable
+/// target/project identity, while graph generation and committed
+/// project revision move together. No old-generation trace key is
+/// reused after the surface swap.
+#[test]
+fn trace_key_follows_source_map_generation_and_project_revision() {
+    let root = scratch("trace-generation");
+    let mut fx = fixture(&root);
+    ctl_attach(&mut fx.rt, "trace-view", "win-trace");
+    ctl_subscribe(&mut fx.rt, "trace-view", fx.target);
+    activate(&fx.engine);
+
+    let first_map = fx.engine.source_map().expect("first source map");
+    let first_revision = first_map.project_revision.0;
+    let first_generation = first_map.generation;
+    let mut params = fast_params(fx.target, 0.6, "timed_event", 100);
+    params["project_revision"] = json!(first_revision);
+    assert_eq!(
+        ok(&mut fx.rt, "syn.control.fast_control", params)["outcome"],
+        "delivered"
+    );
+    let row = latest_projection_row(&fx.outbox, fx.target);
+    let first_key = row["row"]["observed"]["value"]["delivery"]["trace_key"].clone();
+    assert_eq!(first_key["graph_generation"], first_generation);
+    assert_eq!(first_key["project_revision"], first_revision);
+
+    // A committed routing-topology edit publishes a fresh routing
+    // generation through the normal session-notification path. The
+    // strip id is recovered from the persisted strip target owner —
+    // never from a runtime node or raw parameter id.
+    {
+        let mut svc = fx.svc.borrow_mut();
+        let session = svc.app_mut().workspace_mut().session_mut();
+        let strip = match session.project().control.targets[&fx.strip_fader].owner {
+            ControlOwner::Strip(strip) => strip,
+            ref owner => panic!("strip fader owner changed: {owner:?}"),
+        };
+        let revision = session.revision();
+        session
+            .apply(
+                ProjectOp::InsertProcessor {
+                    strip_id: strip,
+                    index: 1,
+                    name: "trace-generation-2".into(),
+                    binding: ProcessorBinding::Resolved(PluginRef {
+                        descriptor: REC_DESCRIPTOR.id.into(),
+                        version: "0.1.0".into(),
+                        capability_revision: 0,
+                    }),
+                    sidechain_input: false,
+                },
+                revision,
+            )
+            .unwrap();
+    }
+    let second_map = fx.engine.source_map().expect("second source map");
+    assert!(second_map.generation > first_generation);
+    assert!(second_map.project_revision.0 > first_revision);
+    activate(&fx.engine);
+
+    let mut params = fast_params(fx.target, 0.7, "timed_event", 200);
+    params["project_revision"] = json!(second_map.project_revision.0);
+    assert_eq!(
+        ok(&mut fx.rt, "syn.control.fast_control", params)["outcome"],
+        "delivered"
+    );
+    let row = latest_projection_row(&fx.outbox, fx.target);
+    let key = &row["row"]["observed"]["value"]["delivery"]["trace_key"];
+    assert_eq!(key["parameter_target_id"], fx.target.to_tagged());
+    assert_eq!(
+        key["project_id"],
+        serde_json::to_value(second_map.project_id).unwrap()
+    );
+    assert_eq!(key["graph_generation"], second_map.generation);
+    assert_eq!(key["project_revision"], second_map.project_revision.0);
+    assert_ne!(key["graph_generation"], first_key["graph_generation"]);
+    assert_ne!(key["project_revision"], first_key["project_revision"]);
 }
 
 /// `syn.control.observe` advances the node's ledger through the
