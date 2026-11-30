@@ -272,6 +272,28 @@ pub fn gain_param() -> ParamInfo {
     }
 }
 
+/// `test_gain` read-only capability added by pinned ruviform
+/// `f4d1334ef22af7b9781b27166c763512e8b1f44c` (rf#1089).
+pub fn readonly_meter_param() -> ParamInfo {
+    ParamInfo {
+        id: ParamId(1),
+        name: "ReadOnlyMeter",
+        unit: "",
+        min_value: 0.0,
+        max_value: 1.0,
+        default_value: 1.0,
+        flags: ParamFlags::READONLY,
+    }
+}
+
+/// The complete static `test_gain` parameter catalog at the pinned
+/// ruviform revision. Host enumeration is not exposed through the L1
+/// composition seam, so consumers must pass this honest fixture surface
+/// explicitly rather than a Gain-only subset.
+pub fn test_gain_params() -> [ParamInfo; 2] {
+    [gain_param(), readonly_meter_param()]
+}
+
 pub fn frame_base() -> TimeBase {
     TimeBase::sample_rate(SAMPLE_RATE).unwrap()
 }
