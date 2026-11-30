@@ -332,3 +332,4 @@ Directory: `docs/designs`
 | DES-pcC4L1RtContract01 | PC-C4 L1 RT allocation-free/non-blocking contract design | approved | [pc-c4-l1-rt-contract.md](./pc-c4-l1-rt-contract.md) |
 | DESIGN-sv122ctltrace0001 | sv122 CTL-02 SourceMap/ControlTrace 統合設計 | approved | [sv122-control-trace-sourcemap.md](./sv122-control-trace-sourcemap.md) |
 | DES-pcC4ClipInputRtAlloc01 | PC-C4 clip input RT allocation diagnosis and measurement boundary design | approved | [pc-c4-clip-input-rt-alloc.md](./pc-c4-clip-input-rt-alloc.md) |
+| DESIGN-lac127Pq3Rs5Tu7Vw9Xy1 | TIM-03 loop/transport + automation coexistence matrix | approved | [tim-03-loop-automation-coexistence.md](./tim-03-loop-automation-coexistence.md) |
