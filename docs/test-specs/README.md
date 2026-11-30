@@ -545,3 +545,4 @@ Directory: `docs/test-specs`
 | — | SV-GPUI-02 same-instance editor host test spec | approved | [sv-gpui-02-same-instance-editor-host.md](./sv-gpui-02-same-instance-editor-host.md) |
 | TSPEC-pcC4L1RtContract01 | PC-C4 L1 RT allocation-free/non-blocking contract test spec | approved | [pc-c4-l1-rt-contract.md](./pc-c4-l1-rt-contract.md) |
 | TSPEC-sv122ctltrace0001 | sv122 CTL-02 SourceMap/ControlTrace 統合 test spec | approved | [sv122-control-trace-sourcemap.md](./sv122-control-trace-sourcemap.md) |
+| TSPEC-pcC4ClipInputRtAlloc01 | PC-C4 clip input RT allocation diagnosis and measurement boundary test spec | approved | [pc-c4-clip-input-rt-alloc.md](./pc-c4-clip-input-rt-alloc.md) |
