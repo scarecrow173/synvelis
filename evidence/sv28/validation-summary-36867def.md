@@ -51,6 +51,12 @@ skip/env missing を Pass にしていない。TIM-04 lane は dedicated mise ta
 - rf#1071: `attach_with_offline_attestation` は Synvelis で未接続。通常 attach の `OfflineRenderSupport::Unknown` 維持を workspace regression で確認。real ABI `Verified` harness は NotRun/後続。
 - rf#1072: coordinated capture token/capability は未接続。`CaptureMode::Coordinated` は request vocabulary であり observed quality の実測主張ではない。
 
+## pstack Verification
+
+- Runtime Verification: Pass。21/21 canonical lanes が Windows x86_64 short-path worktreeで exit 0。artifact-dependent TIM-04 lane も fixture/runner build込みで実行し、skip/env missing を Pass にしていない。
+- Formal Verification: NotRun / NotApplicable。dependency pin と consumer evidence 再検証 slice であり、新規の formal model/proof obligation や proof-producing implementation change はない。rf#1071/rf#1072 の additive seam は未採用であり、upstream/consumer verification evidence を formal proof へ読み替えていない。
+- pstack session subagent review: NotRun。Coordinator 指定の direct session で作業し、subagent/helper worker review は使用しなかった。
+
 ## rollback / CI 境界
 
 - rollback memo: `rollback-36867def.md`。21/21 canonical lanes が exit 0 で rollback は NotRun。
