@@ -86,6 +86,31 @@ fn per_entry_type_aliases_and_functions() {
 }
 
 #[test]
+fn project_id_alias_is_shared_by_context_and_project_target() {
+    let mut snapshot = sample_snapshot();
+    let surface = sample_surface();
+    let entry = surface
+        .entries
+        .iter()
+        .find(|entry| entry.name == "addNote")
+        .unwrap();
+    let capability = snapshot
+        .capabilities
+        .iter_mut()
+        .find(|descriptor| descriptor.capability_ref() == entry.capability)
+        .unwrap();
+    capability.target = synvelis_gateway::TargetContract::Resource {
+        kind: synvelis_gateway::ResourceKind::Project,
+    };
+    let model = ScriptApiModel::build(&snapshot, &surface).unwrap();
+    let text = LuauStub::generate(&model).unwrap().text;
+    assert_eq!(text.matches("export type SynvelisProjectId =").count(), 1);
+    assert!(
+        text.contains("synvelisAddNote(project: SynvelisProjectId, target: SynvelisProjectId,")
+    );
+}
+
+#[test]
 fn schema_projection_covers_all_variants() {
     let text = &stub().text;
     // Integer in f64 range → number; out of range → SynvelisI64.

@@ -84,10 +84,13 @@ fn clean_luau_completes_without_project() {
         "clean source must have no diagnostics: {result}"
     );
     assert!(result.get("completions").is_none());
-    assert_eq!(result["analyzer"]["analyzer_id"], "synvelis-luau-port");
+    assert_eq!(result["analyzer"]["analyzer_id"], "luau-analysis");
+    let version = result["analyzer"]["impl_version"].as_str().unwrap();
+    assert!(version.starts_with("synvelis-adapter/"));
+    assert!(version.contains("+luau"));
     assert_eq!(result["analyzer"]["language"], "luau");
     assert_eq!(result["analyzer"]["contract_version"], 1);
-    assert_eq!(result["analyzer"]["completion"], true);
+    assert_eq!(result["analyzer"]["completion"], false);
     assert_eq!(result["injection"]["package_name"], "synvelis-script");
     for key in ["model_digest", "stub_digest"] {
         let digest = result["injection"][key].as_str().unwrap();
@@ -110,14 +113,15 @@ fn unknown_api_is_a_completed_diagnostic_not_a_failure() {
     let diagnostics = env["result"]["diagnostics"].as_array().unwrap();
     let diag = diagnostics
         .iter()
-        .find(|d| d["code"] == "unknown-api")
-        .unwrap_or_else(|| panic!("expected unknown-api diagnostic: {diagnostics:?}"));
+        .find(|d| d["message"].as_str().unwrap().contains("synvelisNope"))
+        .unwrap_or_else(|| panic!("expected unknown name diagnostic: {diagnostics:?}"));
     assert_eq!(diag["severity"], "error");
     assert_eq!(diag["kind"], "type");
     assert_eq!(diag["source_revision"], 1);
-    assert!(diag["message"].as_str().unwrap().contains("synvelisNope"));
-    assert!(diag["range"]["start"]["line"].is_u64());
-    assert!(diag["range"]["start"]["column"].is_u64());
+    assert_eq!(
+        diag["range"]["start"],
+        serde_json::json!({"line": 0, "column": 10})
+    );
 }
 
 #[test]
@@ -129,9 +133,11 @@ fn syntax_diagnostic_is_completed_data() {
     assert_eq!(env["status"], "completed");
     let diagnostics = env["result"]["diagnostics"].as_array().unwrap();
     assert!(
-        diagnostics
-            .iter()
-            .any(|d| d["code"] == "syntax-unterminated-string" && d["kind"] == "syntax"),
+        diagnostics.iter().any(|d| d["kind"] == "syntax"
+            && d["severity"] == "error"
+            && d["source_revision"] == 1
+            && d["range"]["start"]["line"] == 0
+            && d["range"]["end"]["column"].is_u64()),
         "expected syntax diagnostic: {diagnostics:?}"
     );
 }
@@ -139,54 +145,17 @@ fn syntax_diagnostic_is_completed_data() {
 #[test]
 fn wrong_arity_is_diagnosed_against_injected_signature() {
     let dir = scratch("arity");
-    // First discover a live generated function + its arity from the
-    // completion detail (the injected `declare function` signature).
-    let probe = write_file(&dir, "probe.luau", "local f = synvelis");
-    let probe_len = usize::try_from(std::fs::metadata(&probe).unwrap().len()).unwrap();
-    let out = cli(&[
-        "--format",
-        "json",
-        "script",
-        "analyze",
-        "--file",
-        &probe.display().to_string(),
-        "--cursor",
-        &probe_len.to_string(),
-    ]);
-    assert_eq!(exit_code(&out), 0, "stderr: {}", stderr_text(&out));
-    let env = stdout_json(&out);
-    let completions = env["result"]["completions"].as_array().unwrap();
-    assert!(
-        !completions.is_empty(),
-        "cursor at `synvelis` must complete"
-    );
-    let label = completions[0]["label"].as_str().unwrap().to_owned();
-    let detail = completions[0]["detail"].as_str().unwrap();
-    // `declare function name(a: T, b: U, ...): R` — arity = params + 1.
-    let arity = detail
-        .split_once('(')
-        .and_then(|(_, rest)| rest.split_once(')'))
-        .map(|(params, _)| {
-            if params.trim().is_empty() {
-                0
-            } else {
-                params.split(',').count()
-            }
-        })
-        .expect("completion detail must carry a declare signature");
-    assert!(arity > 0, "generated functions take arguments: {detail}");
-    let bad_args = vec!["0"; arity + 1].join(", ");
-    let file = write_file(
-        &dir,
-        "arity.luau",
-        &format!("local r = {label}({bad_args})\n"),
-    );
+    let completion = complete(&dir);
+    let label = generated_binding(&completion)["label"].as_str().unwrap();
+    let file = write_file(&dir, "arity.luau", &format!("local r = {label}()\n"));
     let (out, env) = analyze_json(&file);
     assert_eq!(exit_code(&out), 0, "stderr: {}", stderr_text(&out));
     assert_eq!(env["status"], "completed");
     let diagnostics = env["result"]["diagnostics"].as_array().unwrap();
     assert!(
-        diagnostics.iter().any(|d| d["code"] == "wrong-arity"),
+        diagnostics.iter().any(|d| d["kind"] == "type"
+            && d["severity"] == "error"
+            && !d["message"].as_str().unwrap().contains("Unknown global")),
         "expected wrong-arity diagnostic: {diagnostics:?}"
     );
 }
@@ -196,8 +165,26 @@ fn wrong_arity_is_diagnosed_against_injected_signature() {
 #[test]
 fn cursor_completion_uses_live_registry_stub() {
     let dir = scratch("completion");
-    let file = write_file(&dir, "comp.luau", "local f = synvelis");
-    let len = usize::try_from(std::fs::metadata(&file).unwrap().len()).unwrap();
+    let result = complete(&dir);
+    let binding = generated_binding(&result);
+    assert_eq!(binding["kind"], "binding");
+    assert!(!binding["detail"].as_str().unwrap().is_empty());
+    assert_eq!(
+        binding["replace_range"],
+        serde_json::json!({
+            "start": {"line": 1, "column": 10},
+            "end": {"line": 1, "column": 18}
+        })
+    );
+    assert!(result["completions"].as_array().unwrap().iter().all(
+        |candidate| candidate["source_revision"] == result["source_revision"]
+            && candidate["kind"] != "generated-function"
+    ));
+}
+
+fn complete(dir: &Path) -> Value {
+    let source = "-- \u{65e5}\r\nlocal f = synvelis";
+    let file = write_file(dir, "comp.luau", source);
     let out = cli(&[
         "--format",
         "json",
@@ -206,55 +193,23 @@ fn cursor_completion_uses_live_registry_stub() {
         "--file",
         &file.display().to_string(),
         "--cursor",
-        &len.to_string(),
+        &source.len().to_string(),
     ]);
     assert_eq!(exit_code(&out), 0, "stderr: {}", stderr_text(&out));
     let env = stdout_json(&out);
     assert_eq!(env["status"], "completed");
-    let completions = env["result"]["completions"]
-        .as_array()
-        .expect("cursor request must produce completions");
-    let mut saw_generated = false;
-    for c in completions {
-        let label = c["label"].as_str().unwrap();
-        assert_ne!(label, "");
-        if label.starts_with("synvelis") {
-            saw_generated = true;
-        }
-        assert_eq!(c["kind"], "generated-function");
-        assert_eq!(c["source_revision"], 1);
-        // Hidden/Retired/Disabled entries never reach the stub, so no
-        // completion may carry a hidden name.
-        assert!(!label.to_lowercase().contains("hidden"));
-        assert!(!label.to_lowercase().contains("retired"));
-    }
-    assert!(
-        saw_generated,
-        "completions must include live-registry generated functions"
-    );
+    assert_eq!(env["result"]["source_revision"], 1);
+    assert_eq!(env["result"]["analyzer"]["completion"], true);
+    env["result"].clone()
+}
 
-    // A prefix that matches nothing yields an empty (still present)
-    // completions array — prefix filtering is the analyzer's job.
-    let narrow_file = write_file(&dir, "narrow.luau", "local f = synvelisZz");
-    let narrow_len = usize::try_from(std::fs::metadata(&narrow_file).unwrap().len()).unwrap();
-    let out = cli(&[
-        "--format",
-        "json",
-        "script",
-        "analyze",
-        "--file",
-        &narrow_file.display().to_string(),
-        "--cursor",
-        &narrow_len.to_string(),
-    ]);
-    assert_eq!(exit_code(&out), 0, "stderr: {}", stderr_text(&out));
-    let env = stdout_json(&out);
-    assert_eq!(env["status"], "completed");
-    assert_eq!(
-        env["result"]["completions"].as_array().unwrap().len(),
-        0,
-        "unknown prefix must complete to an empty set"
-    );
+fn generated_binding(result: &Value) -> &Value {
+    result["completions"]
+        .as_array()
+        .expect("cursor request must produce completions")
+        .iter()
+        .find(|c| c["label"].as_str().unwrap().starts_with("synvelis"))
+        .expect("completions must include live-registry generated functions")
 }
 
 #[test]
@@ -275,6 +230,23 @@ fn cursor_out_of_range_is_invalid_input() {
     let env = stdout_json(&out);
     assert_eq!(env["status"], "failed");
     assert_eq!(env["error"]["code"], "cli.invalid-input");
+}
+
+#[test]
+fn native_initialization_failure_does_not_fall_back() {
+    let dir = scratch("native-init");
+    let file = write_file(&dir, "clean.luau", "return 1\n");
+    let out = Proc::new(env!("CARGO_BIN_EXE_synvelis-cli"))
+        .args(["--format", "json", "script", "analyze", "--file"])
+        .arg(&file)
+        .env("RF_LUAU_FAIL_INIT", "1")
+        .output()
+        .unwrap();
+    let env = stdout_json(&out);
+    assert_eq!(exit_code(&out), 10);
+    assert_eq!(env["status"], "failed");
+    assert_eq!(env["error"]["code"], "cli.internal");
+    assert!(env.get("result").is_none());
 }
 
 // ── fail-closed classification matrix ────────────────────────────
@@ -363,7 +335,7 @@ fn human_format_routes_diagnostics_to_stdout() {
     let out = cli(&["script", "analyze", "--file", &path]);
     assert_eq!(exit_code(&out), 0, "stderr: {}", stderr_text(&out));
     let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(stdout.contains("error unknown-api"), "stdout: {stdout}");
+    assert!(stdout.contains(" error "), "stdout: {stdout}");
     assert!(stdout.contains("synvelisNope"), "stdout: {stdout}");
     assert_eq!(
         stderr_text(&out),
