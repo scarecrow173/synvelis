@@ -18,6 +18,7 @@ pub mod diff;
 pub mod error;
 pub mod host_param;
 pub mod id;
+pub mod merge;
 pub mod midi;
 pub mod midi_comp;
 pub(crate) mod migration;
