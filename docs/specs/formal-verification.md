@@ -390,6 +390,12 @@ Specification の再構成と証跡/手順分離は引き続き `scarecrow173/sy
 - 現行 verdict は Pass ではないため、≤44 byte stream に対する新しい形式的保証はない。仮に将来 Pass しても、保証は ≤44 byte arbitrary byte stream の gateway replay 分類契約の内側だけである。gateway の最小 valid frame は 20 byte であり、この領域には zero-length valid frame と一部の非空 valid records が含まれるが、44 byte 超、`MAX_PAYLOAD`/cap、可変長大 payload、file journal、FS recovery、Authorization、製品全体へ転用しない。
 - 次の coverage-preserving 分解は input-domain partition だけでなく、replay loop、dynamic `Vec<JournalRecord>` allocation/copy、prefix 再 replay、parse loop の責務を分離し、zero-length valid frame と非空 verified records を coverage から落とさない設計を要する。
 
+## synvelis#659 slice 8 の同期点（2026-12-01）
+
+[Authorization boundary matrix](../../evidence/sv659/authorization-boundary-matrix.json) は GW-P01〜P09・GP-P01〜P12 を公開 WireRequest、bind/Operation、局所認可判定、外部依存の四層に対応付ける。後続 Required BE の入口は、`WireRequest::parse` が使う構造 scan と、`GrantPolicy` / store が使う descriptor・binding・grant 次元・消費規則の局所 helper である。公開結果への接続は [slice 8 の検証仕様](../test-specs/issue-659-verification-redesign.md#slice-8-authorization-boundary-oracle) に従う。
+
+slice 8 は設計のみで、helper 抽出・Required proof・ordering model は未実施である。JSON deserialize、adapter の authority、永続化・並行更新は局所 proof の保証外であり、既存 PT はこの証明を代替しない。Verification Specification 全体の再構成は引き続き `scarecrow173/synvelis#662` に委譲する。
+
 ## Tool-fit 候補評価（再設計は synvelis#659）
 
 以下は固定順序ではなく、Property が要求する保証強度に対する
