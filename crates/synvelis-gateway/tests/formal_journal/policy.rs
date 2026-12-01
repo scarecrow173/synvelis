@@ -94,6 +94,15 @@ const DATA_ACCESS_OUTSIDE: &str = "data access outside grant";
 const UNVERIFIABLE: &str = "unverifiable effects";
 const REVOKED: &str = "grant revoked";
 
+const GRANT_DIMENSION_REASONS: [&str; 6] = [
+    "grant revoked",
+    "grant expired",
+    "policy version superseded",
+    "capability outside grant",
+    "required permissions outside grant",
+    "data access outside grant",
+];
+
 const ALL_STAGES: [AuthorizationStage; 8] = [
     AuthorizationStage::DiscoverCapability,
     AuthorizationStage::ReadContext,
@@ -1090,67 +1099,62 @@ proptest! {
         prop_assert!(same_decision(&first, &second), "re-evaluation drifted");
     }
 
-    /// Grant-dimension denies stay inside the contract set and name
-    /// the dimension — revoked, expired, superseded, capability,
-    /// permission, or data-access outside the grant.
+    /// Each defect denies without spending; later defects must not change its reason.
     #[test]
-    fn grant_dimension_denies_stay_in_contract(
-        spine in arb_spine(),
-        defect in prop::sample::select(vec![
-            "revoked", "expired", "superseded", "capability", "permissions", "data_access",
-        ]),
-    ) {
-        let mut rig = rig(spine.now, |_| {});
-        issue_task(&rig.store, &spine);
-        let mut grant = wide_grant(
-            &spine,
-            cap_ref("synvelis.midi.add-note", 1),
-            ResourceScope::Exact {
-                resources: BTreeSet::new(),
-            },
-            ApprovalPolicy::DelegatedApply,
-            None,
-        );
-        let expected = match defect {
-            "revoked" => {
-                grant.validity.revoked = true;
-                "grant revoked"
+    fn grant_dimension_denies_stay_in_contract(spine in arb_spine()) {
+        for (first, expected) in GRANT_DIMENSION_REASONS.into_iter().enumerate() {
+            let single = 1_u8 << first;
+            let suffix = 0b11_1111 & (!0_u8 << first);
+            for defects in [Some(single), (single != suffix).then_some(suffix)].into_iter().flatten() {
+                let has_defect = |bit: u8| defects & (1_u8 << bit) != 0;
+                let mut rig = rig(spine.now, |_| {});
+                issue_task(&rig.store, &spine);
+                let mut grant = wide_grant(
+                    &spine,
+                    cap_ref("synvelis.midi.add-note", 1),
+                    ResourceScope::Exact {
+                        resources: BTreeSet::new(),
+                    },
+                    ApprovalPolicy::DelegatedApply,
+                    Some(4),
+                );
+                grant.validity.revoked = has_defect(0);
+                if has_defect(1) {
+                    grant.validity.expires_at = Some(PolicyInstant::new(0));
+                }
+                if has_defect(2) {
+                    rig.store.update_policy();
+                    grant.epoch_ceiling = Some(PolicyEpoch(0));
+                }
+                if has_defect(3) {
+                    grant.capabilities = BTreeSet::from([cap_ref("synvelis.midi.add-note", 0)]);
+                }
+                if has_defect(4) {
+                    grant.permissions = PermissionSet::of([PermissionKind::ReadContext]);
+                }
+                if has_defect(5) {
+                    grant.data_access = DataAccessSet::of([DataAccessClass::DerivedDataRead]);
+                }
+                let id = grant.id.clone();
+                rig.store.issue_grant(grant);
+                let consumed = |store: &InMemoryPolicyStore| {
+                    store.grant(&id).expect("issued grant").consumed_applies
+                };
+                let before = consumed(&rig.store);
+                let req = bind_ok(
+                    &mut rig,
+                    &add_note_wire(&spine, &ResourceRef::Source(SourceId::new(9))),
+                    agent_caller(&spine),
+                );
+                let desc = descriptor_of(&rig, "synvelis.midi.add-note", 1);
+                let decision = rig.policy.decide(&req, AuthorizationStage::RequestApply, &desc);
+                prop_assert_eq!(deny_reason(&decision), expected, "defects={:#08b}", defects);
+                let decision = rig.policy.evaluate_commit(&req, &desc);
+                prop_assert_eq!(deny_reason(&decision), expected, "defects={:#08b}", defects);
+                prop_assert_eq!(rig.observed.spend_calls.load(Ordering::Relaxed), 0);
+                prop_assert_eq!(consumed(&rig.store), before);
             }
-            "expired" => {
-                grant.validity.expires_at = Some(PolicyInstant::new(0));
-                "grant expired"
-            }
-            "superseded" => {
-                rig.store.update_policy();
-                grant.epoch_ceiling = Some(PolicyEpoch(0));
-                "policy version superseded"
-            }
-            "capability" => {
-                grant.capabilities = BTreeSet::from([cap_ref("synvelis.transport.set-position", 0)]);
-                "capability outside grant"
-            }
-            "permissions" => {
-                grant.permissions = PermissionSet::of([PermissionKind::ReadContext]);
-                "required permissions outside grant"
-            }
-            _ => {
-                grant.data_access = DataAccessSet::of([DataAccessClass::DerivedDataRead]);
-                "data access outside grant"
-            }
-        };
-        rig.store.issue_grant(grant);
-        let req = bind_ok(
-            &mut rig,
-            &add_note_wire(&spine, &ResourceRef::Source(SourceId::new(9))),
-            agent_caller(&spine),
-        );
-        let desc = descriptor_of(&rig, "synvelis.midi.add-note", 1);
-        let decision = rig.policy.decide(&req, AuthorizationStage::RequestApply, &desc);
-        assert_closed(&decision);
-        prop_assert_eq!(deny_reason(&decision), expected);
-        let decision = rig.policy.evaluate_commit(&req, &desc);
-        prop_assert_eq!(deny_reason(&decision), expected);
-        prop_assert_eq!(rig.observed.spend_calls.load(Ordering::Relaxed), 0);
+        }
     }
 }
 
@@ -1158,43 +1162,10 @@ proptest! {
 mod proofs {
     use super::*;
     use synvelis_gateway::policy::{
-        DescriptorGate, activation_matches, descriptor_gate, grant_binding_matches,
-        grant_dimension_denial,
+        DescriptorGate, activation_matches, descriptor_gate, first_grant_dimension_denial,
+        grant_allows_capability, grant_allows_data_access, grant_allows_permissions,
+        grant_binding_matches,
     };
-
-    fn bounded_spine() -> Spine {
-        Spine {
-            project: ProjectId::new(2),
-            principal: "a".to_owned(),
-            task: "t".to_owned(),
-            grant: "g".to_owned(),
-            now: 1,
-        }
-    }
-
-    fn bounded_grant(spine: &Spine) -> Grant {
-        Grant {
-            id: grant_ref(spine),
-            issued_by: Principal::new(PrincipalKind::Human, "h").expect("literal id"),
-            principal: agent_principal(spine),
-            project: spine.project,
-            binding: GrantBinding::Task {
-                task: task_ref(spine),
-            },
-            capabilities: BTreeSet::new(),
-            permissions: PermissionSet::new(),
-            data_access: DataAccessSet::new(),
-            scope: ResourceScope::Exact {
-                resources: BTreeSet::new(),
-            },
-            create_within: None,
-            approval_policy: ApprovalPolicy::DelegatedApply,
-            limits: GrantLimits::default(),
-            validity: Validity::default(),
-            epoch_ceiling: None,
-            issued_at_revision: None,
-        }
-    }
 
     fn principals() -> [Principal; 3] {
         [
@@ -1356,26 +1327,10 @@ mod proofs {
 
     #[kani::proof]
     #[kani::unwind(24)]
-    fn grant_dimension_denial_bounded() {
-        let revoked = kani::any::<bool>();
-        let expiry = usize::from(kani::any::<u8>() & 3);
-        let epoch = usize::from(kani::any::<u8>() & 3);
-        let cap = kani::any::<u8>() & 3;
-        let have_perm = kani::any::<u8>() & 3;
-        let need_perm = kani::any::<u8>() & 3;
-        let have_data = kani::any::<u8>() & 3;
-        let need_data = kani::any::<u8>() & 3;
-
-        let spine = bounded_spine();
-        let mut grant = bounded_grant(&spine);
-        let boundaries = [None, Some(0), Some(1), Some(2)];
-        grant.validity = Validity {
-            revoked,
-            expires_at: boundaries[expiry].map(PolicyInstant::new),
-        };
-        grant.epoch_ceiling = boundaries[epoch].map(PolicyEpoch);
-        grant.capabilities = select(
-            cap,
+    fn grant_capability_set_bounded() {
+        let mask = kani::any::<u8>() & 3;
+        let granted = select(
+            mask,
             [
                 BTreeSet::new(),
                 BTreeSet::from([cap_ref("c", 0)]),
@@ -1383,38 +1338,91 @@ mod proofs {
                 BTreeSet::from([cap_ref("c", 0), cap_ref("c", 1)]),
             ],
         );
-        grant.permissions = permissions(have_perm);
-        grant.data_access = data(have_data);
+        let actual = grant_allows_capability(&granted, &cap_ref("c", 0));
+        assert_eq!(actual, mask & 1 != 0);
+        kani::cover!(actual, "required capability admitted");
+        kani::cover!(!actual && mask == 2, "same ID at different version refused");
+    }
+
+    #[kani::proof]
+    #[kani::unwind(24)]
+    fn grant_permission_set_bounded() {
+        let have = kani::any::<u8>() & 3;
+        let need = kani::any::<u8>() & 3;
+        let actual = grant_allows_permissions(&permissions(have), &permissions(need));
+        assert_eq!(actual, need & !have == 0);
+        kani::cover!(actual && need != 0, "required permissions admitted");
+        kani::cover!(!actual, "missing permission refused");
+    }
+
+    #[kani::proof]
+    #[kani::unwind(24)]
+    fn grant_data_access_set_bounded() {
+        let have = kani::any::<u8>() & 3;
+        let need = kani::any::<u8>() & 3;
+        let actual = grant_allows_data_access(&data(have), &data(need));
+        assert_eq!(actual, need & !have == 0);
+        kani::cover!(actual && need != 0, "required data access admitted");
+        kani::cover!(!actual, "missing data access refused");
+    }
+
+    #[kani::proof]
+    #[kani::unwind(40)] // Includes memcmp for the longest denial reason.
+    fn grant_dimension_order_bounded() {
+        let revoked = kani::any::<bool>();
+        let expiry = usize::from(kani::any::<u8>() & 3);
+        let epoch = usize::from(kani::any::<u8>() & 3);
+        let capability = kani::any::<bool>();
+        let permissions = kani::any::<bool>();
+        let data_access = kani::any::<bool>();
+
+        let boundaries = [None, Some(0), Some(1), Some(2)];
         let mut read_epoch = false;
-        let actual = grant_dimension_denial(
-            &grant,
+        let mut checked_capability = false;
+        let mut checked_permissions = false;
+        let mut checked_data_access = false;
+        let actual = first_grant_dimension_denial(
+            &Validity {
+                revoked,
+                expires_at: boundaries[expiry].map(PolicyInstant::new),
+            },
             PolicyInstant::new(1),
+            boundaries[epoch].map(PolicyEpoch),
             || {
                 read_epoch = true;
                 PolicyEpoch(1)
             },
-            &cap_ref("c", 0),
-            &permissions(need_perm),
-            &data(need_data),
+            || {
+                checked_capability = true;
+                capability
+            },
+            || {
+                checked_permissions = true;
+                permissions
+            },
+            || {
+                checked_data_access = true;
+                data_access
+            },
         )
         .map(|denial| denial.reason());
 
-        let defects = [
-            (revoked, "grant revoked"),
-            (expiry == 1, "grant expired"),
-            (epoch == 1, "policy version superseded"),
-            (cap & 1 == 0, "capability outside grant"),
-            (
-                need_perm & !have_perm != 0,
-                "required permissions outside grant",
-            ),
-            (need_data & !have_data != 0, "data access outside grant"),
-        ];
-        let expected = defects
-            .into_iter()
-            .find_map(|(present, reason)| present.then_some(reason));
-        assert_eq!(actual, expected);
+        let first = [
+            revoked,
+            expiry == 1,
+            epoch == 1,
+            !capability,
+            !permissions,
+            !data_access,
+        ]
+        .into_iter()
+        .position(|present| present);
+        assert_eq!(actual, first.map(|index| GRANT_DIMENSION_REASONS[index]));
         assert_eq!(read_epoch, !revoked && expiry != 1 && epoch != 0);
+        let reached = first.unwrap_or(GRANT_DIMENSION_REASONS.len());
+        assert_eq!(checked_capability, reached >= 3);
+        assert_eq!(checked_permissions, reached >= 4);
+        assert_eq!(checked_data_access, reached >= 5);
         kani::cover!(actual.is_none(), "all dimensions admit");
         kani::cover!(
             actual.is_none() && expiry == 2 && epoch == 2,

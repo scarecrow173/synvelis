@@ -179,22 +179,61 @@ pub fn grant_dimension_denial(
     required_permissions: &PermissionSet,
     data_access: &DataAccessSet,
 ) -> Option<GrantDimensionDenial> {
+    first_grant_dimension_denial(
+        &grant.validity,
+        now,
+        grant.epoch_ceiling,
+        current_epoch,
+        || grant_allows_capability(&grant.capabilities, capability),
+        || grant_allows_permissions(&grant.permissions, required_permissions),
+        || grant_allows_data_access(&grant.data_access, data_access),
+    )
+}
+
+#[doc(hidden)]
+#[must_use]
+pub fn grant_allows_capability(
+    granted: &BTreeSet<CapabilityRef>,
+    required: &CapabilityRef,
+) -> bool {
+    granted.contains(required)
+}
+
+#[doc(hidden)]
+#[must_use]
+pub fn grant_allows_permissions(granted: &PermissionSet, required: &PermissionSet) -> bool {
+    required.is_subset_of(granted)
+}
+
+#[doc(hidden)]
+#[must_use]
+pub fn grant_allows_data_access(granted: &DataAccessSet, required: &DataAccessSet) -> bool {
+    required.is_subset_of(granted)
+}
+
+#[doc(hidden)]
+pub fn first_grant_dimension_denial(
+    validity: &Validity,
+    now: PolicyInstant,
+    epoch_ceiling: Option<PolicyEpoch>,
+    current_epoch: impl FnOnce() -> PolicyEpoch,
+    allows_capability: impl FnOnce() -> bool,
+    allows_permissions: impl FnOnce() -> bool,
+    allows_data_access: impl FnOnce() -> bool,
+) -> Option<GrantDimensionDenial> {
     use GrantDimensionDenial as Denial;
 
-    if grant.validity.revoked {
+    if validity.revoked {
         Some(Denial::Revoked)
-    } else if grant.validity.expires_at.is_some_and(|at| now > at) {
+    } else if validity.expires_at.is_some_and(|at| now > at) {
         Some(Denial::Expired)
-    } else if grant
-        .epoch_ceiling
-        .is_some_and(|ceiling| current_epoch() > ceiling)
-    {
+    } else if epoch_ceiling.is_some_and(|ceiling| current_epoch() > ceiling) {
         Some(Denial::Superseded)
-    } else if !grant.capabilities.contains(capability) {
+    } else if !allows_capability() {
         Some(Denial::Capability)
-    } else if !required_permissions.is_subset_of(&grant.permissions) {
+    } else if !allows_permissions() {
         Some(Denial::Permissions)
-    } else if !data_access.is_subset_of(&grant.data_access) {
+    } else if !allows_data_access() {
         Some(Denial::DataAccess)
     } else {
         None
