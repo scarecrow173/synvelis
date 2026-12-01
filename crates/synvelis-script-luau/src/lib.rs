@@ -55,6 +55,10 @@
 //!   (domain-qualified values, unknown variants).
 //! - Sessions remain owner-thread-only (mlua without `send`).
 
+mod analyzer;
+
+pub use analyzer::LuauAnalyzer;
+
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicU64, Ordering};

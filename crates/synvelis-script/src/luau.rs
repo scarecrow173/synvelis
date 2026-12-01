@@ -42,6 +42,7 @@ pub const STUB_SCHEMA_VERSION: u32 = 1;
 
 /// f64 represents every integer in `[-2^53, 2^53]` exactly.
 const F64_EXACT_INT: i64 = 1 << 53;
+const PROJECT_ID_ALIAS: &str = "SynvelisProjectId";
 
 /// Luau type aliases collected while rendering — emitted once, before
 /// the per-entry types that reference them.
@@ -391,7 +392,7 @@ fn render_stub(model: &ScriptApiModel, ns: &LuauNamespace, entries: &[RenderedEn
     out.push_str("    | { kind: \"fixed-snapshot\", snapshot: string }\n");
     out.push_str("    | { kind: \"expected-revision\", revision: number }\n");
     out.push_str("    | { kind: \"unconditional\" }\n");
-    out.push_str("export type SynvelisProjectId = string\n");
+    let _ = writeln!(out, "export type {PROJECT_ID_ALIAS} = string");
     if ns.uses_i64 {
         out.push_str(
             "-- decimal i64 text; the host binding decodes and range-checks it\n\
@@ -399,7 +400,11 @@ fn render_stub(model: &ScriptApiModel, ns: &LuauNamespace, entries: &[RenderedEn
              export type SynvelisI64 = string\n",
         );
     }
-    for kind in &ns.id_kinds {
+    for kind in ns
+        .id_kinds
+        .iter()
+        .filter(|kind| kind.as_str() != PROJECT_ID_ALIAS)
+    {
         let _ = writeln!(
             out,
             "-- branded id alias; the \"<kind>-<32hex>\" tag is checked at invoke\n\
@@ -422,7 +427,7 @@ fn render_stub(model: &ScriptApiModel, ns: &LuauNamespace, entries: &[RenderedEn
     // ---- declare functions ----
     for entry in entries {
         let pascal = pascal_case(&entry.name);
-        let mut params = vec!["project: SynvelisProjectId".to_owned()];
+        let mut params = vec![format!("project: {PROJECT_ID_ALIAS}")];
         if let Some(target_ty) = &entry.target_ty {
             params.push(format!("target: {target_ty}"));
         }

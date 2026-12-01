@@ -4,7 +4,7 @@
 //! Pipeline: extension→language classification →
 //! [`script::read_source`] → [`host::boot_discovery`] `ScriptStack` →
 //! [`LuauStub::generate`] → [`DefinitionInjection::from_stub`] →
-//! [`AnalyzerRegistry`] + [`LuauPortAnalyzer`] →
+//! [`AnalyzerRegistry`] + [`LuauAnalyzer`] →
 //! [`analyze_with_injection`] → [`verify_revision`] →
 //! [`CliEnvelope`].
 //!
@@ -25,14 +25,13 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use serde_json::{Value, json};
-use synvelis_automation::{
-    AnalyzerRegistry, LuauPortAnalyzer, analyze_with_injection, verify_revision,
-};
+use synvelis_automation::{AnalyzerRegistry, analyze_with_injection, verify_revision};
 use synvelis_script::{
     AnalyzeResult, AnalyzerError, Completion, CompletionKind, Cursor, DefinitionInjection,
     Diagnostic, DiagnosticKind, DiagnosticLevel, DiagnosticSeverity, LuauStub, ScriptLanguageId,
     ScriptSource, SourcePosition, SourceRange, SourceRevision, WantedCapabilities,
 };
+use synvelis_script_luau::LuauAnalyzer;
 
 use crate::args::Args;
 use crate::commands::{self, CommandResult};
@@ -66,9 +65,13 @@ pub fn analyze_command(
     })?;
     let injection = DefinitionInjection::from_stub(&stub);
     let mut registry = AnalyzerRegistry::new();
-    registry
-        .register(Box::new(LuauPortAnalyzer::new()))
-        .map_err(|e| CliError::Internal(format!("analyzer registration failed: {e}")))?;
+    if language == ScriptLanguageId::luau() {
+        let analyzer =
+            LuauAnalyzer::connect(cursor.is_some()).map_err(|e| analyzer_error(&e, &language))?;
+        registry
+            .register(Box::new(analyzer))
+            .map_err(|e| CliError::Internal(format!("analyzer registration failed: {e}")))?;
+    }
     let revision = SourceRevision(1);
     let result = analyze_with_injection(
         &registry,
