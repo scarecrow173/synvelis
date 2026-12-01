@@ -168,7 +168,7 @@ fn cursor_completion_uses_live_registry_stub() {
     let result = complete(&dir);
     let binding = generated_binding(&result);
     assert_eq!(binding["kind"], "binding");
-    assert!(!binding["detail"].as_str().unwrap().is_empty());
+    assert_ne!(binding["detail"].as_str().unwrap(), "");
     assert_eq!(
         binding["replace_range"],
         serde_json::json!({
