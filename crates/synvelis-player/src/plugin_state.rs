@@ -4,7 +4,7 @@
 //! [`PluginHost`].
 //!
 //! The adapter consumes Ruviform's generic state contract
-//! (`HostCommand::SaveState`/`RestoreState`, ruviform#196) — it does
+//! (`BeginStateCapture`/`CaptureState`/`RestoreState`) — it does
 //! not reimplement host lifecycle or state machinery. Every method
 //! is **non-RT**: capture/restore may allocate and call plugin
 //! hooks, so they must never run inside an RT callback.
@@ -24,7 +24,9 @@ use std::rc::Rc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use ruviform_plugin_core::LifecycleState;
+use ruviform_plugin_core::{
+    LifecycleState, StateCaptureMode, StateCaptureProvenance, stable_state_capture_boundary,
+};
 use ruviform_plugin_host::{
     FailureCause, HostCommand, HostError, HostNotification, HostReply, PluginHandle, PluginHost,
 };
@@ -203,6 +205,74 @@ impl PluginStateHost {
     }
 }
 
+fn capture_mode(
+    host: &mut PluginHost,
+    handle: PluginHandle,
+    requested: CaptureMode,
+    before: Option<LifecycleState>,
+) -> Result<(StateCaptureMode, &'static str), HostError> {
+    if requested != CaptureMode::Coordinated {
+        return Ok((StateCaptureMode::AdHoc, "not-requested"));
+    }
+    match host.execute(HostCommand::BeginStateCapture { handle }) {
+        Ok(HostReply::StateCaptureAgreement { context }) => Ok((
+            StateCaptureMode::Agreed {
+                token: context.token(),
+            },
+            "acknowledged",
+        )),
+        Err(HostError::Unsupported) => Ok((StateCaptureMode::AdHoc, "unsupported")),
+        Err(HostError::InvalidValue) if before == Some(LifecycleState::Processing) => {
+            Ok((StateCaptureMode::AdHoc, "processing-boundary"))
+        }
+        Ok(_) => Err(HostError::PluginFailed),
+        Err(error) => Err(error),
+    }
+}
+
+fn observe_capture(
+    provenance: StateCaptureProvenance,
+    before: Option<LifecycleState>,
+    after: Option<LifecycleState>,
+) -> (StateCaptureQuality, CaptureObservation, &'static str) {
+    let (lifecycle, quality, source) = match provenance {
+        StateCaptureProvenance::VerifiedAgreement { lifecycle, .. } => (
+            Some(lifecycle),
+            StateCaptureQuality::Coordinated,
+            "VerifiedAgreement",
+        ),
+        StateCaptureProvenance::HostStableBoundary { lifecycle } => (
+            Some(lifecycle),
+            StateCaptureQuality::Quiescent,
+            "HostStableBoundary",
+        ),
+        StateCaptureProvenance::Unverified { lifecycle } => (
+            Some(lifecycle),
+            StateCaptureQuality::BestEffort,
+            "Unverified",
+        ),
+        _ => (None, StateCaptureQuality::BestEffort, "Unknown"),
+    };
+    let processing = [before, lifecycle, after].contains(&Some(LifecycleState::Processing));
+    let stable_boundary = quality != StateCaptureQuality::BestEffort
+        && lifecycle.is_some_and(stable_state_capture_boundary)
+        && before == lifecycle
+        && after == lifecycle
+        && !processing;
+    (
+        if stable_boundary {
+            quality
+        } else {
+            StateCaptureQuality::BestEffort
+        },
+        CaptureObservation {
+            processing,
+            stable_boundary,
+        },
+        source,
+    )
+}
+
 impl PluginStatePort for PluginStateHost {
     fn describe(&self, processor: ProcessorId) -> Option<PluginStateBinding> {
         let instance = self.instances.get(&processor)?;
@@ -218,49 +288,40 @@ impl PluginStatePort for PluginStateHost {
     fn capture(
         &mut self,
         processor: ProcessorId,
-        _mode: CaptureMode,
+        mode: CaptureMode,
     ) -> Result<PluginStateCapture, PluginStateCaptureError> {
         let Some(instance) = self.instances.get(&processor).cloned() else {
             return Err(PluginStateCaptureError::Failed(
                 PluginStateFailureKind::Unavailable,
             ));
         };
-        let mut host = self.host.borrow_mut();
-        // Observe the lifecycle on both sides of the state call: a
-        // processing instance yields at best `BestEffort` — the host
-        // cannot attest a point-in-time agreement while the RT stream
-        // is live.
-        let before = host.lifecycle_state(instance.handle);
-        let result = host.execute(HostCommand::SaveState {
-            handle: instance.handle,
-        });
-        let after = host.lifecycle_state(instance.handle);
-        drop(host);
-
-        let processing = matches!(before, Some(LifecycleState::Processing))
-            || matches!(after, Some(LifecycleState::Processing));
-        let stable_boundary = before.is_some() && before == after && !processing;
-        let achieved = if stable_boundary {
-            StateCaptureQuality::Quiescent
-        } else {
-            StateCaptureQuality::BestEffort
-        };
-        let observation = CaptureObservation {
-            processing,
-            stable_boundary,
+        let handle = instance.handle;
+        let (result, before, after) = {
+            let mut host = self.host.borrow_mut();
+            let before = host.lifecycle_state(handle);
+            let result =
+                capture_mode(&mut host, handle, mode, before).and_then(|(mode, agreement)| {
+                    host.execute(HostCommand::CaptureState { handle, mode })
+                        .map(|reply| (reply, agreement))
+                });
+            (result, before, host.lifecycle_state(handle))
         };
 
         match result {
-            Ok(HostReply::State { bytes }) => Ok(PluginStateCapture {
-                blob: bytes,
-                achieved,
-                observation,
-                detail: None,
-            }),
+            Ok((HostReply::CapturedState { outcome }, agreement)) => {
+                let (achieved, observation, provenance) =
+                    observe_capture(outcome.provenance, before, after);
+                Ok(PluginStateCapture {
+                    blob: outcome.bytes,
+                    achieved,
+                    observation,
+                    detail: Some(format!("agreement={agreement}; provenance={provenance}")),
+                })
+            }
             Ok(_) => Err(PluginStateCaptureError::Failed(
                 PluginStateFailureKind::CaptureFailed,
             )),
-            Err(error) => Err(self.map_host_error(instance.handle, error)),
+            Err(error) => Err(self.map_host_error(handle, error)),
         }
     }
 
@@ -287,6 +348,44 @@ impl PluginStatePort for PluginStateHost {
                 PluginStateFailureKind::CaptureFailed,
             )),
             Err(error) => Err(self.map_host_error(instance.handle, error)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ruviform_plugin_core::StateCaptureIssuer;
+
+    #[test]
+    fn contradictory_or_unverified_lifecycle_does_not_qualify_as_exact() {
+        let stopped = LifecycleState::Activated;
+        let processing = LifecycleState::Processing;
+        let token = StateCaptureIssuer::new().begin(stopped).unwrap().token();
+        let agreement = StateCaptureProvenance::VerifiedAgreement {
+            token,
+            lifecycle: stopped,
+        };
+        let stable = StateCaptureProvenance::HostStableBoundary { lifecycle: stopped };
+        let unverified = StateCaptureProvenance::Unverified { lifecycle: stopped };
+        for (provenance, before, after, observed_processing) in [
+            (agreement, processing, stopped, true),
+            (agreement, stopped, processing, true),
+            (stable, stopped, LifecycleState::Initialized, false),
+            (unverified, stopped, stopped, false),
+            (
+                StateCaptureProvenance::Unverified {
+                    lifecycle: processing,
+                },
+                stopped,
+                stopped,
+                true,
+            ),
+        ] {
+            let (quality, observation, _) = observe_capture(provenance, Some(before), Some(after));
+            assert_eq!(quality, StateCaptureQuality::BestEffort);
+            assert_eq!(observation.processing, observed_processing);
+            assert!(!observation.stable_boundary);
         }
     }
 }
