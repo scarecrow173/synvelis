@@ -108,6 +108,7 @@ pub struct GitVcsProvider {
     pub(super) repository_id: String,
     pub(super) object_format: VcsObjectFormat,
     pub(super) commit_receipt: std::sync::Mutex<Option<super::commit::CompletedCommit>>,
+    pub(super) stage_receipt: std::sync::Mutex<Option<super::stage::CompletedStage>>,
     /// Binding context stored on every [`FixedVcsRevision`] — the
     /// canonical common-dir path; foreign revisions fail the check.
     context: String,
@@ -170,6 +171,7 @@ impl GitVcsProvider {
             repository_id,
             object_format: probe.object_format,
             commit_receipt: std::sync::Mutex::new(None),
+            stage_receipt: std::sync::Mutex::new(None),
             context,
             project_root,
             blob_root,
@@ -1212,7 +1214,7 @@ fn parse_ls_files_stage(bytes: &[u8]) -> (Vec<IndexRecord>, usize) {
 
 /// Parses `git status --porcelain=v1 -z --no-renames` output.
 /// Record: `XY SP <path> NUL`; `??` = untracked.
-fn parse_status_z(bytes: &[u8]) -> Vec<WorkingStatusEntry> {
+pub(super) fn parse_status_z(bytes: &[u8]) -> Vec<WorkingStatusEntry> {
     let mut entries = Vec::new();
     for record in bytes.split(|&b| b == 0) {
         if record.len() < 4 {

@@ -48,11 +48,11 @@ impl VcsWriteProvider for GitVcsProvider {
 
     fn apply_stage(
         &self,
-        _intent: &StagePlanIntent,
-        _actual_revision: ProjectRevision,
-        _cancel: &VcsCancel,
+        intent: &StagePlanIntent,
+        actual_revision: ProjectRevision,
+        cancel: &VcsCancel,
     ) -> StageReceipt {
-        empty_receipt()
+        super::stage::apply(self, intent, actual_revision, cancel)
     }
 
     fn commit(&self, intent: &CommitIntent, cancel: &VcsCancel) -> CommitReceipt {
@@ -76,7 +76,7 @@ impl VcsWriteProvider for GitVcsProvider {
     }
 }
 
-fn empty_receipt() -> StageReceipt {
+pub(super) fn empty_receipt() -> StageReceipt {
     StageReceipt {
         outcome: StageOutcome::Unsupported,
         paths: Vec::new(),
@@ -183,7 +183,7 @@ fn plan(
     boundary(cancel, StageBoundary::FinalStatus)
 }
 
-fn head_matches(expected: &StageHead, actual: Option<&str>) -> bool {
+pub(super) fn head_matches(expected: &StageHead, actual: Option<&str>) -> bool {
     match (expected, actual) {
         (StageHead::Unborn, None) => true,
         (StageHead::Commit(expected), Some(actual)) => expected.eq_ignore_ascii_case(actual),
@@ -298,7 +298,7 @@ fn classify_path(
     }
 }
 
-fn under_scope(path: &str, scope: &str) -> bool {
+pub(super) fn under_scope(path: &str, scope: &str) -> bool {
     scope.is_empty()
         || path
             .strip_prefix(scope)
@@ -336,7 +336,7 @@ fn regular_worktree_path(root: &Path, path: &str) -> Result<(), StagePathOutcome
     Ok(())
 }
 
-fn is_link(info: &fs::Metadata) -> bool {
+pub(super) fn is_link(info: &fs::Metadata) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;

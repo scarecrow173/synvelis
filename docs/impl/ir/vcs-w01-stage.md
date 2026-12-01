@@ -2,9 +2,9 @@
 id: "IMPL-VCSW01StageContract755"
 type: "impl"
 status: "completed"
-title: "VCS-W01 Stage Plan 実装記録"
+title: "VCS-W01 Stage Plan / Apply 実装記録"
 created: "2026-12-01"
-updated: "2026-12-01"
+updated: "2026-12-02"
 owners: ["scarecrow173"]
 relations:
   source: ["https://github.com/scarecrow173/synvelis/issues/755"]
@@ -12,7 +12,7 @@ relations:
   related: ["docs/test-specs/vcs-w01-stage.md"]
 ---
 
-# VCS-W01 Stage Plan 実装記録
+# VCS-W01 Stage Plan / Apply 実装記録
 
 ## 変更前の診断
 
@@ -31,4 +31,14 @@ Project の `vcs/{mod,write}.rs` に write port と pure validation、Library �
 
 対象 SHA、正規検証、実 Git の観測結果は [実行証拠](../../../evidence/sv755/vcs-w01-stage-plan.md) に記録する。観測前後の比較は実適用 CAS の証明ではない。形式証明・GUI・外部 gate は実行していない。
 
-後続 slice では `git/write.rs` と write port の lease に加え、必要なら Git runner/config と index transaction、永続 journal の格納先、承認と Project revision を供給する controller 接続、実適用用 fixture の lease を確保する。その段階で shared 基盤への還元を判定する。docs index は Coordinator が統合時に整備する。
+## Apply continuation
+
+開始 base `472bae9db2ba671966b16746a6c1da3a546c7035` の write 実装では Plan が read port で status と staged snapshot を分類し、Apply は `Unsupported` 固定だった。`git/commit.rs` は private index と `index.lock` で W02 の入力を固定するが、公開対象は ref なので Stage の実 index 置換には流用しない。`git/objects.rs` のローカル子プロセス捕捉は固定引数・出力量・取消処理を再利用できる。
+
+`git/stage.rs` が事前検査、private index、実 index との全バイト比較、atomic rename を担当する。`git/write.rs` は新しい adapter を呼び出し、既存の Plan 分類を保持する。`vcs.rs` には provider 内の最新成功 receipt の保管だけを追加し、read trait、read semantics、read-only oracle、W02/W03 の振る舞いを変更しない。`vcs/write.rs` に理由・公開境界・全体失敗の語彙を追加し、intent の Debug は選択件数だけを出す。
+
+実 index に適用してから復元する方式は採用しない。他の Git writer の成果を巻き戻すおそれがあるためである。scoped `IndexGeneration` 単独の CAS も採用しない。通常の Git writer とは index lock で排他し、公開直前に生 index を再照合する。成功の再送キャッシュは W02 と同様に provider ローカルとし、Project の `ApplyJournal` を複製しない。再起動と複数成功をまたぐ永続的な再送、全パス解決の OS sandbox、電源断の耐久性は別途設計が必要である。
+
+Ruviform 還元候補は、Git の排他 index lock・private index・原子的置換・取消の組である。Project scope や DAW の asset/role を必要とせず、別のローカル Git consumer にも適用できる。一方、二番目の consumer と OS 横断の要件は本 slice で検証しないため、共通化の実装は行わない。
+
+Apply の実行結果は [Apply 実行証拠](../../../evidence/sv755/vcs-w01-stage-apply.md) を参照。docs index は Coordinator が統合時に整備する。

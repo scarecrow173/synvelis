@@ -353,7 +353,7 @@ struct CommitGit<'a> {
     index: Option<&'a Path>,
 }
 
-fn git_path(path: &Path) -> std::borrow::Cow<'_, str> {
+pub(super) fn git_path(path: &Path) -> std::borrow::Cow<'_, str> {
     let spelling = path.to_string_lossy();
     #[cfg(windows)]
     {

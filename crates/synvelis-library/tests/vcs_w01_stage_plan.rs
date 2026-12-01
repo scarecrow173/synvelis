@@ -115,7 +115,7 @@ fn unchanged(
 }
 
 #[test]
-fn tracked_modification_can_be_planned_and_replayed_but_not_applied() {
+fn tracked_modification_can_be_planned_and_replayed_without_mutation() {
     let fx = tracked_fixture();
     let provider = fx.provider();
     let intent = intent(&provider, &[TARGET]);
@@ -135,11 +135,6 @@ fn tracked_modification_can_be_planned_and_replayed_but_not_applied() {
             .contains(&StageDeferredCheck::ApplyTimeRevalidation)
     );
     assert_eq!(first, unchanged("REPLAY", &fx, &provider, plan));
-    let unsupported = unchanged("APPLY-UNSUPPORTED", &fx, &provider, || {
-        provider.apply_stage(&intent, REVISION, &cancel)
-    });
-    assert_eq!(unsupported.outcome, StageOutcome::Unsupported);
-    assert!(unsupported.before_index_generation.is_none());
 }
 
 #[test]

@@ -76,7 +76,15 @@ fn approval_revision_and_explicit_unique_paths_are_required() {
 
 #[test]
 fn validates_paths_even_when_deserialized_without_the_constructor() {
-    for invalid in ["/abs", "C:/abs", "../escape", "a/../b", "a\\b", "a\nb"] {
+    for invalid in [
+        "/abs",
+        "C:/abs",
+        "../escape",
+        "a/../b",
+        "a\\b",
+        "a\nb",
+        "a:stream",
+    ] {
         let mut request = intent();
         request.paths[0].path = serde_json::from_value(serde_json::json!(invalid)).unwrap();
         assert_eq!(validate(&request), Err(StageViolation::UnsafePath));
@@ -112,4 +120,16 @@ fn partial_write_and_recovery_are_distinct_in_the_receipt_contract() {
         receipt.before_index_generation,
         receipt.after_index_generation
     );
+}
+
+#[test]
+fn intent_debug_keeps_untrusted_values_out_of_diagnostics() {
+    let mut intent = intent();
+    intent.approval.ticket = "secret-ticket".into();
+    intent.scope = ProjectScope::new("secret-scope").unwrap();
+    intent.paths[0].path = ProjectRelativePath::new("secret-path").unwrap();
+    intent.expected_index_generation = IndexGeneration("secret-generation".into());
+    let debug = format!("{intent:?} {:?}", intent.approval);
+    assert!(debug.contains("selection_count: 1"));
+    assert!(!debug.contains("secret-"));
 }
