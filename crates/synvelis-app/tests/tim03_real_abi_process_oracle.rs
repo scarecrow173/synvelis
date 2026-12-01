@@ -44,8 +44,8 @@ const CLAP_STEM: &str = "ruviform_plugin_test_clap";
 const VST3_ENV: &str = "SYNVELIS_TIM03_REAL_ABI_VST3";
 const CLAP_ENV: &str = "SYNVELIS_TIM03_REAL_ABI_CLAP";
 const TEST_GAIN: &str = "test_gain";
-const EXPECTED_VST3_DESCRIPTORS: usize = 7;
-const EXPECTED_CLAP_DESCRIPTORS: usize = 6;
+const EXPECTED_VST3_DESCRIPTORS: usize = 8;
+const EXPECTED_CLAP_DESCRIPTORS: usize = 7;
 // The fixture class id is built from one logical value —
 // `vst3::uid(0x6D4F8A21, 0x3B7C9E05, 0xF1A24C68, 0xB9D37E51)` in
 // `ruviform-plugin-test-vst3/src/component.rs` — but the `vst3` binding
