@@ -1,6 +1,6 @@
 # TIM-01 任意 PPQN 入力の headless 証跡
 
-- 対象: Synvelis base `6a214985cc4d948db7cc9598630b6b4926256a34`、Ruviform `4ad7e1e1bbadbac4c018fdd01689bf765eb5b491`。Rust 3 ファイルの `git diff --binary` を `git hash-object --stdin` で照合した値は `f1ca27aa7443b74b25188ceb5584f3083ac98673`。
+- 対象: Synvelis base `6a214985cc4d948db7cc9598630b6b4926256a34`、実装 commit `65d97ba790336c640b33e570f9efe43533f9b16a`、Ruviform `4ad7e1e1bbadbac4c018fdd01689bf765eb5b491`。Rust 3 ファイルの `git diff --binary` を `git hash-object --stdin` で照合した値は `f1ca27aa7443b74b25188ceb5584f3083ac98673`。
 - 環境: Windows x86_64 `10.0.26300.9974`、Rust `1.99.1` MSVC、mise `2026.11.2`。MSRV レーンは Rust `1.89.0` 指定。
 - OS-L1 fixture: `ViewHost::submit_input` → `rvf.ui.command.v1` Action → 本番 `NativeShell` / `syn.project.ppqn` → FakeDriver のコマンドレシート → spec 再投影。
 - 検証条件: [任意 PPQN 入力のテスト仕様](../../docs/test-specs/tim-01-ppqn-input.md)を参照。
@@ -14,8 +14,13 @@
 | `mise run check synvelis-app` | 0 | Pass |
 | `mise run lint synvelis-app` | 0 | Pass |
 | `mise run test synvelis-app` | 0 | Pass。513 passed / 0 failed。30 ignored は NotRun |
+| `mise run test-rt` | 0 | Pass。`rt_` フィルターで 179 passed / 0 failed。10 ignored は NotRun |
+| `mise run check-app-native` | 0 | Pass。`native` の全ターゲットを型チェック |
+| `mise run lint-app-native` | 0 | Pass。`native` の全ターゲットに Clippy `-D warnings` |
+| `mise run test-app-gpui` | 0 | Pass。534 passed / 0 failed（`scenario_gpui` 5 件を含む）。30 ignored は NotRun |
+| `mise run test-msrv` | 0 | Pass。Rust `1.89.0` で 3,710 passed / 0 failed。48 ignored は NotRun |
 
-RT・native・GPUI-simulated・MSRV の各レーンはローカル実行中。判定は未記録。
+native の両レーンで依存 `proc-macro-error2 v2.0.1` の将来互換性に関する Cargo 警告が出た。抑制はしていない。
 
 補助証拠（canonical = mise）: `mise exec -- rustfmt --check --edition 2024 crates/synvelis-app/src/screens.rs crates/synvelis-app/src/ui_ops.rs crates/synvelis-app/tests/tim01_ppqn_widget.rs` は exit 0。変更した Rust ファイルだけを対象とし、Workspace の `fmt-check` を代替しない。
 
