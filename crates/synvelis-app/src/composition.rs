@@ -23,7 +23,8 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use ruviform_plugin_core::{
-    GuiSize, LifecycleState, ParamInfo, ParentSlotLease, PluginEditorSessionId, PluginFactory, wire,
+    GuiSize, LifecycleState, ParamInfo, ParentSlotLease, PluginEditorSessionId, PluginFactory,
+    PluginProvenance, StateCaptureMode, StateCaptureOutcome, wire,
 };
 use ruviform_plugin_host::{
     AttachMode, AudioCounterSnapshot, EditorCapabilities, EditorOpError, EditorSessionOps,
@@ -33,8 +34,8 @@ use ruviform_plugin_host::{
 
 use synvelis_player::host::{BoundaryDeclaration, PluginHostProcessors, PluginReportDrain};
 use synvelis_project::{
-    BuildBudget, BuildMode, ProcessorBinding, ProcessorId, Project, RuntimeClockEpochRef,
-    RuntimeInstanceId,
+    BuildBudget, BuildMode, ProcessorBinding, ProcessorId, Project, RoutingActivationState,
+    RuntimeClockEpochRef, RuntimeInstanceId,
 };
 
 use crate::SynvelisApp;
@@ -546,6 +547,61 @@ pub struct ObservedRoutingComposition {
     pub report_drain: PluginReportDrain,
 }
 
+/// Production routing and its generation-gated state capture surface.
+pub struct StatefulRoutingComposition(ObservedRoutingComposition);
+
+impl StatefulRoutingComposition {
+    /// The engine paired with the capture surface.
+    #[must_use]
+    pub const fn engine(&self) -> &SessionRoutingEngine {
+        &self.0.engine
+    }
+
+    /// Host-side liveness and audio observations for the same composition.
+    #[must_use]
+    pub const fn observer(&self) -> &PluginHostFailureObserver {
+        &self.0.failure_observer
+    }
+
+    /// Captures state and queries provenance for the exact active graph binding.
+    ///
+    /// Non-RT only: the composed host may round-trip to its L1 child. This is
+    /// an ad-hoc observation, not a save-quality or agreement guarantee.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HostError::InvalidHandle`] for a stale generation or endpoint,
+    /// or propagates a failure from the host's query or state capture.
+    pub fn capture_plugin_state(
+        &self,
+        generation: u64,
+        endpoint: PluginStateEndpoint,
+    ) -> Result<(StateCaptureOutcome, Box<PluginProvenance>), HostError> {
+        if !self.engine().receipt().is_some_and(|receipt| {
+            matches!(receipt.state, RoutingActivationState::Active { generation: active, .. } if active == generation)
+        }) || !self.engine().plugin_state_handles(generation).iter().any(|live| {
+            live.processor == endpoint.processor && live.handle == endpoint.handle
+        }) {
+            return Err(HostError::InvalidHandle);
+        }
+        let handle = endpoint.handle;
+        let mut host = self.observer().host.borrow_mut();
+        let HostReply::Provenance { provenance } =
+            host.execute(HostCommand::QueryProvenance { handle })?
+        else {
+            return Err(HostError::PluginFailed);
+        };
+        let HostReply::CapturedState { outcome } = host.execute(HostCommand::CaptureState {
+            handle,
+            mode: StateCaptureMode::AdHoc,
+        })?
+        else {
+            return Err(HostError::PluginFailed);
+        };
+        Ok((outcome, provenance))
+    }
+}
+
 /// Production composition for a mixed L0/L1 registry plus TIM-03
 /// boundary declarations, additionally returning a narrow typed failure
 /// observer over the same `PluginHost`. This is the minimal evidence
@@ -571,6 +627,27 @@ pub fn compose_routing_engine_with_out_of_process_and_boundaries_observed(
         failure_observer,
         report_drain,
     })
+}
+
+/// Composes production routing with non-RT state capture on that same host.
+///
+/// # Errors
+///
+/// Returns a registration error if an out-of-process route cannot be registered.
+pub fn compose_routing_engine_with_state_capture(
+    app: &mut SynvelisApp,
+    config: SessionEngineConfig,
+    out_of_process: Vec<ProductOutOfProcessPlugin>,
+    boundaries: Vec<(ProcessorId, BoundaryDeclaration)>,
+) -> Result<StatefulRoutingComposition, HostError> {
+    compose_routing_engine_with_out_of_process_and_boundaries_observed(
+        app,
+        config,
+        Vec::new(),
+        out_of_process,
+        boundaries,
+    )
+    .map(StatefulRoutingComposition)
 }
 
 fn processors_for_routes(
