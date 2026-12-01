@@ -35,8 +35,8 @@ use synvelis_player::host::PluginHostProcessors;
 use synvelis_player::plugin_state::PluginStateHost;
 use synvelis_project::{
     CaptureMode, Command, CounterIdGenerator, DirectoryPluginStateStore, PluginRef,
-    PluginStateCaptureError, PluginStateFailureKind, PluginStateOutcome, PluginStatePort,
-    PluginStateRestoreOutcome, PluginStateRestoreRequest, PluginStateSaveRequest,
+    PluginStateCaptureError, PluginStateError, PluginStateFailureKind, PluginStateOutcome,
+    PluginStatePort, PluginStateRestoreOutcome, PluginStateRestoreRequest, PluginStateSaveRequest,
     PluginStateSession, ProcessorBinding, ProcessorId, Project, ProjectController, ProjectId,
     ProjectOp, StateCaptureQuality, StateQualityPolicy, digest_hex,
 };
@@ -1053,12 +1053,120 @@ fn artifact_resolution_and_scan_surface_fail_closed() {
     }
 }
 
-fn expected_quality(processing: bool) -> StateCaptureQuality {
+fn expected_quality(plugin_name: &str, mode: CaptureMode, processing: bool) -> StateCaptureQuality {
     if processing {
         StateCaptureQuality::BestEffort
+    } else if plugin_name == "test_stateful" && mode == CaptureMode::Coordinated {
+        StateCaptureQuality::Coordinated
     } else {
         StateCaptureQuality::Quiescent
     }
+}
+
+fn capture_diagnostics(detail: Option<&str>) -> (&str, &str) {
+    detail
+        .and_then(|text| text.strip_prefix("agreement="))
+        .and_then(|text| text.split_once("; provenance="))
+        .expect("capture detail includes agreement result and host provenance")
+}
+
+fn measure_capture(
+    format: Format,
+    plugin: &RunningPlugin,
+    port: &mut PluginStateHost,
+    processing: bool,
+    mode: CaptureMode,
+) -> (&'static str, Value) {
+    let plugin_name = plugin.descriptor.name;
+    let has_state = plugin_name != "test_gain";
+    let agreement_capable = plugin_name == "test_stateful";
+    let attempt = mode == CaptureMode::Coordinated;
+    let lifecycle = plugin.host.borrow().lifecycle_state(plugin.handle).unwrap();
+    let (verdict, mut row) = match port.capture(plugin.processor_id, mode) {
+        Ok(capture) => {
+            let parsed = parse_state_blob(&capture.blob, format, plugin_name);
+            let expected_len = expected_blob_len(format, plugin_name);
+            let quality_expected = expected_quality(plugin_name, mode, processing);
+            let (agreement, provenance) = capture_diagnostics(capture.detail.as_deref());
+            let expected_agreement = match (attempt, agreement_capable, processing) {
+                (false, _, _) => "not-requested",
+                (true, false, _) => "unsupported",
+                (true, true, true) => "processing-boundary",
+                (true, true, false) => "acknowledged",
+            };
+            let pass = has_state
+                && capture.achieved == quality_expected
+                && agreement == expected_agreement
+                && capture.observation.processing == processing
+                && capture.observation.stable_boundary != processing
+                && capture.blob.len() == expected_len
+                && parsed.is_ok();
+            (
+                if pass { "Pass" } else { "Fail" },
+                json!({
+                    "capture_outcome": "Captured",
+                    "achieved_quality": format!("{:?}", capture.achieved),
+                    "expected_quality": format!("{quality_expected:?}"),
+                    "agreement_result": agreement,
+                    "provenance": provenance,
+                    "processing_observed": capture.observation.processing,
+                    "stable_boundary_observed": capture.observation.stable_boundary,
+                    "blob_len": capture.blob.len(),
+                    "expected_blob_len": expected_len,
+                    "blob_sha256": sha256_hex(&capture.blob),
+                    "rfst_parse": parsed.map(|payload| json!({
+                        "plain": rfst_plain(payload),
+                        "normalized": rfst_normalized(payload),
+                    })).map_err(|error| json!({ "error": error })),
+                }),
+            )
+        }
+        Err(error) => {
+            let expected_unsupported = !has_state && error == PluginStateCaptureError::Unsupported;
+            let agreement = if attempt && expected_unsupported {
+                assert!(matches!(
+                    plugin
+                        .host
+                        .borrow_mut()
+                        .execute(HostCommand::BeginStateCapture {
+                            handle: plugin.handle,
+                        }),
+                    Err(HostError::Unsupported)
+                ));
+                "unsupported (separate host probe)"
+            } else if attempt {
+                "no-capture-detail"
+            } else {
+                "not-requested"
+            };
+            (
+                if expected_unsupported {
+                    "Unsupported"
+                } else {
+                    "Fail"
+                },
+                json!({
+                    "capture_outcome": format!("{error:?}"),
+                    "agreement_result": agreement,
+                    "provenance": null,
+                    "achieved_quality": null,
+                    "blob_len": null,
+                    "blob_sha256": null,
+                }),
+            )
+        }
+    };
+    row["mode"] = json!(format!("{mode:?}"));
+    row["fixture"] = json!(plugin_name);
+    row["lifecycle"] = json!(format!("{lifecycle:?}"));
+    row["agreement_attempted"] = json!(attempt);
+    row["fixture_private_agreement"] = json!(agreement_capable);
+    row["non_claims"] = json!([
+        "general production agreement",
+        "offline attestation",
+        "product acceptance"
+    ]);
+    (verdict, row)
 }
 
 #[test]
@@ -1067,8 +1175,13 @@ fn capability_matrix_is_measured_for_real_test_plugins() {
     for format in Format::ALL {
         let fixture = load_fixture(format);
         let plugin_names: &[&str] = match format {
-            Format::Vst3 => &["test_stateful", "test_stateful_single", "test_fault"],
-            Format::Clap => &["test_stateful", "test_fault"],
+            Format::Vst3 => &[
+                "test_stateful",
+                "test_stateful_single",
+                "test_fault",
+                "test_gain",
+            ],
+            Format::Clap => &["test_stateful", "test_fault", "test_gain"],
         };
         let mut endpoint_recorded = false;
         for (index, plugin_name) in plugin_names.iter().enumerate() {
@@ -1077,6 +1190,9 @@ fn capability_matrix_is_measured_for_real_test_plugins() {
                 record_endpoint_gap(&fixture, &plugin);
                 endpoint_recorded = true;
             }
+            let reference = plugin_ref(plugin.descriptor);
+            let mut port = PluginStateHost::new(Rc::clone(&plugin.host));
+            port.bind(plugin.processor_id, plugin.handle, &reference, 1);
             for processing in [true, false] {
                 if !processing {
                     stop_processing(&plugin);
@@ -1086,78 +1202,22 @@ fn capability_matrix_is_measured_for_real_test_plugins() {
                     CaptureMode::Quiescent,
                     CaptureMode::BestEffort,
                 ] {
-                    let reference = plugin_ref(plugin.descriptor);
-                    let mut port = PluginStateHost::new(Rc::clone(&plugin.host));
-                    port.bind(plugin.processor_id, plugin.handle, &reference, 1);
-                    let result = port.capture(plugin.processor_id, mode);
                     let lifecycle = if processing { "processing" } else { "stopped" };
                     let case = format!(
                         "{}-matrix-{plugin_name}-{lifecycle}-{mode:?}",
                         format.label().to_lowercase()
-                    )
-                    .replace(' ', "-");
-                    let has_state =
-                        plugin_name.starts_with("test_stateful") || *plugin_name == "test_fault";
-                    let (verdict, detail, mut observed) = match &result {
-                        Ok(capture) => {
-                            let parsed = parse_state_blob(&capture.blob, format, plugin_name);
-                            let expected_len = expected_blob_len(format, plugin_name);
-                            let quality_expected = expected_quality(processing);
-                            let pass = has_state
-                                && capture.achieved == quality_expected
-                                && capture.blob.len() == expected_len
-                                && parsed.is_ok();
-                            (
-                                if pass { "Pass" } else { "Fail" },
-                                "stateful capture quality, RFST shape, checksum, and length",
-                                json!({
-                                    "capture_outcome": "Captured",
-                                    "achieved_quality": format!("{:?}", capture.achieved),
-                                    "expected_quality": format!("{quality_expected:?}"),
-                                    "processing_observed": capture.observation.processing,
-                                    "stable_boundary_observed": capture.observation.stable_boundary,
-                                    "blob_len": capture.blob.len(),
-                                    "expected_blob_len": expected_len,
-                                    "blob_sha256": sha256_hex(&capture.blob),
-                                    "rfst_parse": parsed.map(|payload| json!({
-                                        "plain": rfst_plain(payload),
-                                        "normalized": rfst_normalized(payload),
-                                    })).map_err(|error| json!({ "error": error })),
-                                }),
-                            )
-                        }
-                        Err(error) => {
-                            let expected_unsupported =
-                                !has_state && *error == PluginStateCaptureError::Unsupported;
-                            (
-                                if expected_unsupported {
-                                    "Unsupported"
-                                } else {
-                                    "Fail"
-                                },
-                                "stateless fixture reports the typed Unsupported capability verdict",
-                                json!({
-                                    "capture_outcome": format!("{error:?}"),
-                                    "expected_unsupported": expected_unsupported,
-                                }),
-                            )
-                        }
-                    };
-                    observed["mode"] = json!(format!("{mode:?}"));
-                    observed["processing_lifecycle"] = json!(processing);
+                    );
+                    let (verdict, observed) =
+                        measure_capture(format, &plugin, &mut port, processing, mode);
                     write_case(
                         &case,
                         "PluginStateHost::capture",
                         verdict,
-                        detail,
+                        "real ABI fixture state capture quality and blob oracle",
                         observed,
                         fixture.environment(Some(plugin.descriptor)),
                     );
-                    if has_state {
-                        assert_eq!(verdict, "Pass", "{case} failed");
-                    } else {
-                        assert_eq!(verdict, "Unsupported", "{case} failed");
-                    }
+                    assert_ne!(verdict, "Fail", "{case} failed");
                 }
             }
         }
@@ -1195,12 +1255,19 @@ fn measure_stateful_roundtrip(
     session: &mut RealSession,
     controller: &ProjectController,
     store_root: &Path,
-    format: Format,
+    fixture: &LoadedFixture,
     plugin_name: &str,
 ) -> RoundtripEvidence {
+    let format = fixture.format;
     let initial_receipt = session
         .save(&save_request(controller))
         .expect("initial save");
+    let quality = expected_quality(plugin_name, CaptureMode::Coordinated, false);
+    assert!(matches!(
+        initial_receipt.records[0].outcome,
+        PluginStateOutcome::Captured { quality: actual, .. } if actual == quality
+    ));
+    assert!(initial_receipt.summary.exact_eligible_for_processors(1));
     let (initial_digest, initial_len) = captured_digest(&initial_receipt);
     let initial_blob = blob_bytes(store_root, &initial_digest);
     let initial_payload =
@@ -1211,6 +1278,31 @@ fn measure_stateful_roundtrip(
         .expect("initial manifest name");
 
     start_processing(plugin);
+    let strict_error = session.save(&save_request(controller)).unwrap_err();
+    let PluginStateError::QualityRejected { summary } = strict_error else {
+        panic!("processing Strict save must be quality-rejected: {strict_error:?}");
+    };
+    assert_eq!(summary.degraded, 1);
+    assert!(!summary.exact_eligible());
+    write_case(
+        &format!(
+            "{}-{plugin_name}-strict-quality",
+            format.label().to_lowercase()
+        ),
+        "PluginStateSession::save",
+        "Pass",
+        "Strict accepts exact-eligible stopped capture and rejects processing BestEffort",
+        json!({
+            "mode": "Coordinated",
+            "stopped_quality": format!("{quality:?}"),
+            "stopped_summary": initial_receipt.summary,
+            "stopped_blob_len": initial_len,
+            "stopped_blob_sha256": digest_hex(&initial_digest),
+            "processing_rejected_summary": summary,
+            "non_claims": ["offline attestation", "product acceptance"],
+        }),
+        fixture.environment(Some(plugin.descriptor)),
+    );
     let input_left = constant_block(0.5);
     let input_right = constant_block(-0.25);
     let (initial_left, initial_right) = process_stereo(plugin, &input_left, &input_right, &[]);
@@ -1388,7 +1480,7 @@ fn stateful_roundtrip(format: Format, plugin_name: &str) {
         &mut session,
         &controller,
         &store_root,
-        format,
+        &fixture,
         plugin_name,
     );
     let pass = evidence.pass;

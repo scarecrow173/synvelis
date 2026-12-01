@@ -79,7 +79,9 @@ impl Format {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum FixtureKind {
     Stateful,
+    StatefulSingle,
     Fault,
+    Gain,
 }
 
 fn hex_nibble(byte: u8) -> char {
@@ -162,6 +164,24 @@ fn descriptor(format: Format, kind: FixtureKind) -> PluginDescriptor {
             version: "0.0.0",
             features: &["Fx"],
         },
+        (Format::Vst3, FixtureKind::StatefulSingle) => PluginDescriptor {
+            id: Box::leak(
+                vst3_id(0x7A3E_5C91, 0x2D4F_8B36, 0xE9A1_6C42, 0xB5D8_3F07).into_boxed_str(),
+            ),
+            name: "test_stateful_single",
+            vendor: "Ruviform Test",
+            version: "0.0.0",
+            features: &["Fx"],
+        },
+        (Format::Vst3, FixtureKind::Gain) => PluginDescriptor {
+            id: Box::leak(
+                vst3_id(0x6D4F_8A21, 0x3B7C_9E05, 0xF1A2_4C68, 0xB9D3_7E51).into_boxed_str(),
+            ),
+            name: "test_gain",
+            vendor: "Ruviform Test",
+            version: "0.0.0",
+            features: &["Fx"],
+        },
         (Format::Clap, FixtureKind::Stateful) => PluginDescriptor {
             id: "org.ruviform-test.clap-test-stateful",
             name: "test_stateful",
@@ -176,6 +196,14 @@ fn descriptor(format: Format, kind: FixtureKind) -> PluginDescriptor {
             version: "0.0.0",
             features: &["audio-effect", "stereo"],
         },
+        (Format::Clap, FixtureKind::Gain) => PluginDescriptor {
+            id: "org.ruviform-test.clap-test-gain",
+            name: "test_gain",
+            vendor: "Ruviform Test",
+            version: "0.0.0",
+            features: &["audio-effect", "stereo"],
+        },
+        (Format::Clap, FixtureKind::StatefulSingle) => unreachable!("VST3-only fixture"),
     }
 }
 
@@ -1055,75 +1083,145 @@ fn state_snapshot(store: &L1MatrixStore) -> Value {
 #[ignore = "artifact-dependent L1 lane: requires prebuilt test-only runner and fixture artifacts (run `mise run test-tim04-l1`)"]
 fn l1_scan_lifecycle_and_capture_quality_matrix() {
     for format in [Format::Vst3, Format::Clap] {
-        let (host, ds) = prepare_host(
-            &[
-                (format, FixtureKind::Stateful),
-                (format, FixtureKind::Fault),
-            ],
-            Duration::from_secs(5),
-        );
-        let sd = ds[0];
-        let fd = ds[1];
-        let stateful = spawn_instance(&host, sd);
-        let fault = spawn_instance(&host, fd);
-        let (mut c, track, strip, sp) = project_with_processor(sd);
-        let root = temp_store_root("matrix");
-        let fp = insert_processor(&mut c, strip, 1, plugin_ref(fd), "fault");
-        assert_ne!(sp, fp);
-        let _ = track;
-        let mut session = session_for(
-            &root,
-            host.clone(),
-            &[(sp, stateful.handle, sd), (fp, fault.handle, fd)],
-        );
-        let processing = session
-            .port_mut()
-            .capture(sp, CaptureMode::Coordinated)
-            .unwrap();
-        assert_eq!(processing.achieved, StateCaptureQuality::BestEffort);
-        assert!(processing.observation.processing);
-        parse_rfst(&processing.blob);
-        write_evidence(
-            &format!("{}_stateful_processing_capture", format.label()),
-            "Pass",
-            "processing capture remains BestEffort",
-            &environment(format, sd, 5000),
-            &json!({"quality":format!("{:?}",processing.achieved),"blob_len":processing.blob.len(),"blob_sha256":sha256_hex(&processing.blob),"observation":format!("{:?}",processing.observation)}),
-        );
-        host.borrow_mut()
-            .execute(HostCommand::StopProcessing {
-                handle: stateful.handle,
-            })
-            .unwrap();
-        let stopped = session
-            .port_mut()
-            .capture(sp, CaptureMode::Coordinated)
-            .unwrap();
-        assert_eq!(stopped.achieved, StateCaptureQuality::Quiescent);
-        assert!(!stopped.observation.processing);
-        assert!(stopped.observation.stable_boundary);
-        parse_rfst(&stopped.blob);
-        write_evidence(
-            &format!("{}_stateful_stopped_capture", format.label()),
-            "Pass",
-            "stable stopped boundary captures Quiescent",
-            &environment(format, sd, 5000),
-            &json!({"quality":format!("{:?}",stopped.achieved),"blob_len":stopped.blob.len(),"blob_sha256":sha256_hex(&stopped.blob),"observation":format!("{:?}",stopped.observation)}),
-        );
-        let fault_capture = session
-            .port_mut()
-            .capture(fp, CaptureMode::Coordinated)
-            .unwrap();
-        let fault_plain = parse_rffd(&fault_capture.blob);
-        assert_eq!(fault_plain, 0.0);
-        write_evidence(
-            &format!("{}_fault_state_capability", format.label()),
-            "Pass",
-            "unarmed test_fault exposes an independent RFFD v1 state capability",
-            &environment(format, fd, 5000),
-            &json!({"blob_len":fault_capture.blob.len(),"blob_sha256":sha256_hex(&fault_capture.blob),"rffd_plain":fault_plain,"quality":format!("{:?}",fault_capture.achieved)}),
-        );
+        let mut routes = vec![
+            (format, FixtureKind::Stateful),
+            (format, FixtureKind::Fault),
+            (format, FixtureKind::Gain),
+        ];
+        if format == Format::Vst3 {
+            routes.push((format, FixtureKind::StatefulSingle));
+        }
+        let (host, descriptors) = prepare_host(&routes, Duration::from_secs(5));
+        for ((_, kind), descriptor) in routes.into_iter().zip(descriptors) {
+            let instance = spawn_instance(&host, descriptor);
+            let processor = ProcessorId::new(1);
+            let mut port = PluginStateHost::new(host.clone());
+            port.bind(processor, instance.handle, &plugin_ref(descriptor), 1);
+            let mut environment = environment(format, descriptor, 5000);
+            environment["runner_wire_capability"] = json!("WIRE_CAPABILITY_STATE_CAPTURE");
+            for lifecycle in [LifecycleState::Processing, LifecycleState::Activated] {
+                if lifecycle == LifecycleState::Activated {
+                    host.borrow_mut()
+                        .execute(HostCommand::StopProcessing {
+                            handle: instance.handle,
+                        })
+                        .unwrap();
+                }
+                assert_eq!(
+                    host.borrow().lifecycle_state(instance.handle),
+                    Some(lifecycle)
+                );
+                for mode in [
+                    CaptureMode::Coordinated,
+                    CaptureMode::Quiescent,
+                    CaptureMode::BestEffort,
+                ] {
+                    let result = port.capture(processor, mode);
+                    let mut observed = l1_capture_case(format, kind, lifecycle, mode, &result);
+                    observed["fixture"] = json!(descriptor.name);
+                    if kind == FixtureKind::Gain && mode == CaptureMode::Coordinated {
+                        assert!(matches!(
+                            host.borrow_mut().execute(HostCommand::BeginStateCapture {
+                                handle: instance.handle,
+                            }),
+                            Err(HostError::Unsupported)
+                        ));
+                        observed["agreement_result"] = json!("unsupported (separate host probe)");
+                    }
+                    write_evidence(
+                        &format!(
+                            "{}-matrix-{}-{lifecycle:?}-{mode:?}",
+                            format.label(),
+                            descriptor.name
+                        ),
+                        if result.is_ok() {
+                            "Pass"
+                        } else {
+                            "Unsupported"
+                        },
+                        "L1 fixture state capture quality and blob oracle",
+                        &environment,
+                        &observed,
+                    );
+                }
+            }
+        }
     }
+}
+
+fn l1_capture_case(
+    format: Format,
+    kind: FixtureKind,
+    lifecycle: LifecycleState,
+    mode: CaptureMode,
+    result: &Result<
+        synvelis_project::PluginStateCapture,
+        synvelis_project::PluginStateCaptureError,
+    >,
+) -> Value {
+    let attempt = mode == CaptureMode::Coordinated;
+    let processing = lifecycle == LifecycleState::Processing;
+    let agreement_capable = kind == FixtureKind::Stateful;
+    let mut row = json!({
+        "mode": format!("{mode:?}"),
+        "lifecycle": format!("{lifecycle:?}"),
+        "agreement_attempted": attempt,
+        "fixture_private_agreement": agreement_capable,
+        "non_claims": ["general production agreement", "offline attestation", "product acceptance"],
+    });
+    if kind == FixtureKind::Gain {
+        assert_eq!(
+            result.as_ref().unwrap_err(),
+            &synvelis_project::PluginStateCaptureError::Unsupported
+        );
+        row["agreement_result"] = json!(if attempt {
+            "no-capture-detail"
+        } else {
+            "not-requested"
+        });
+        row["provenance"] = Value::Null;
+        row["achieved_quality"] = Value::Null;
+        row["blob_len"] = Value::Null;
+        row["blob_sha256"] = Value::Null;
+        return row;
+    }
+
+    let capture = result.as_ref().unwrap();
+    let (expected_agreement, expected_quality) = match (attempt, agreement_capable, processing) {
+        (false, _, true) => ("not-requested", StateCaptureQuality::BestEffort),
+        (false, _, false) => ("not-requested", StateCaptureQuality::Quiescent),
+        (true, true, true) => ("processing-boundary", StateCaptureQuality::BestEffort),
+        (true, true, false) => ("acknowledged", StateCaptureQuality::Coordinated),
+        (true, false, true) => ("unsupported", StateCaptureQuality::BestEffort),
+        (true, false, false) => ("unsupported", StateCaptureQuality::Quiescent),
+    };
+    let (agreement, provenance) = capture
+        .detail
+        .as_deref()
+        .and_then(|text| text.strip_prefix("agreement="))
+        .and_then(|text| text.split_once("; provenance="))
+        .expect("capture detail includes agreement result and host provenance");
+    assert_eq!(agreement, expected_agreement);
+    assert_eq!(capture.achieved, expected_quality);
+    assert_eq!(capture.observation.processing, processing);
+    assert_eq!(capture.observation.stable_boundary, !processing);
+    let expected_len = match (format, kind) {
+        (Format::Clap, _) => 20,
+        (Format::Vst3, FixtureKind::StatefulSingle) => 28,
+        (Format::Vst3, _) => 48,
+    };
+    assert_eq!(capture.blob.len(), expected_len);
+    if kind == FixtureKind::Fault {
+        assert_eq!(parse_rffd(&capture.blob), 0.0);
+    } else {
+        assert_eq!(parse_rfst(&capture.blob).gain, 1.0);
+    }
+    row["agreement_result"] = json!(agreement);
+    row["provenance"] = json!(provenance);
+    row["achieved_quality"] = json!(format!("{:?}", capture.achieved));
+    row["blob_len"] = json!(capture.blob.len());
+    row["blob_sha256"] = json!(sha256_hex(&capture.blob));
+    row
 }
 
 #[test]
@@ -1147,12 +1245,34 @@ fn l1_stateful_save_mutate_restore_save_roundtrip() {
         let parsed = parse_rfst(&initial_bytes);
         assert_eq!(parsed.gain, 1.0);
         assert_eq!(initial_len, initial_bytes.len() as u64);
-        assert_eq!(initial_quality, StateCaptureQuality::Quiescent);
+        assert_eq!(initial_quality, StateCaptureQuality::Coordinated);
+        assert!(initial.summary.exact_eligible_for_processors(1));
         host.borrow_mut()
             .execute(HostCommand::StartProcessing {
                 handle: instance.handle,
             })
             .unwrap();
+        let strict_error = session.save(&save_request(&c)).unwrap_err();
+        let PluginStateError::QualityRejected { summary } = strict_error else {
+            panic!("processing Strict save must be quality-rejected: {strict_error:?}");
+        };
+        assert_eq!(summary.degraded, 1);
+        assert!(!summary.exact_eligible());
+        write_evidence(
+            &format!("{}-stateful-strict-quality", format.label()),
+            "Pass",
+            "Strict accepts Coordinated at a stopped boundary and rejects processing BestEffort",
+            &environment(format, sd, 5000),
+            &json!({
+                "mode": "Coordinated",
+                "stopped_quality": format!("{initial_quality:?}"),
+                "stopped_summary": initial.summary,
+                "stopped_blob_len": initial_len,
+                "stopped_blob_sha256": digest_hex(&initial_digest),
+                "processing_rejected_summary": summary,
+                "non_claims": ["offline attestation", "product acceptance"],
+            }),
+        );
         let resend = submit_event_until_landed(&host, instance.handle, 0.375);
         let (seen, calls, substituted) =
             wait_for_gain_output(&host, instance.handle, 0.375, -0.1875);
@@ -1371,7 +1491,7 @@ fn l1_permission_fault_matrix_real_rfst() {
             .expect("captured real RFST blob")
             .clone();
         let parsed = parse_rfst(&input_bytes);
-        assert_eq!(input_quality, StateCaptureQuality::Quiescent);
+        assert_eq!(input_quality, StateCaptureQuality::Coordinated);
         let input_evidence = json!({
             "len": input_bytes.len(),
             "sha256": sha256_hex(&input_bytes),
