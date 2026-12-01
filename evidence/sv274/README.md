@@ -16,6 +16,10 @@ consumer / 別リース / 範囲外）。
 検証環境: Windows 11 (x86_64)、rustc は `mise` 管理
 toolchain。canonical 検証は `mise run` レーン（PR 本文に記録）。
 
+後続の native analyzer 接続と、実 CLI の検証は
+[native Luau analyzer の検証台帳](issue-274-native-luau-analyzer-ledger.md) に記録する。
+以下の AC-01〜06 は当初の headless/fake 証跡であり、実 Editor の受入には用いない。
+
 ## 1. 受入条件 → Case → test → 結果
 
 | Issue #274 受入行 | Case | 検証内容 | test / 証跡 | Expected | Observed | Result |
@@ -42,7 +46,7 @@ toolchain。canonical 検証は `mise run` レーン（PR 本文に記録）。
 | Case | 内容 | 状態 | Required/Deferred | 後続 gate / 必要ファイル |
 | --- | --- | --- | --- | --- |
 | SV274-NR-01 | 実 GPUI Script Editor（テキスト編集 widget・IME・2Window・Focus・Undo・DPI・pixel）と実 OS 受入 | **NotRun** | Required（GUI-L2）だが本スライスは headless-first | synvelis#114/#267。`ComponentSpec` にテキスト編集 kind が無いため real lane で Ruviform 側 component 追加が前提になり得る |
-| SV274-NR-02 | 実 Luau.Analysis Native Bridge（ruviform#560）結合・mlua 同一バイナリ・3OS Native Link/配布・外部 luau-lsp 非依存の実配布検証 | **NotRun** | Deferred（ruviform#560/#558/#559 lane gate） | ruviform 側 PoC の製品統合 slice。`LuauPortAnalyzer` の `AnalyzeRequest`/`AnalyzeResult`/`AnalyzerError` 契約はそのまま bridge 実装に使える形 |
+| SV274-NR-02 | 実 Luau.Analysis Native Bridge（ruviform#560）結合・mlua 同一バイナリ・3OS Native Link/配布・外部 luau-lsp 非依存の実配布検証 | **Pass（Windows headless 結合）**、3OS・配布は **NotRun** | Deferred（3OS・配布 gate） | [別台帳](issue-274-native-luau-analyzer-ledger.md) に adapter/CLI の実環境テストを記録。実 Editor・配布は別 gate。 |
 | SV274-NR-03 | `synvelis-cli` への Script Analyzer verb 配線（headless CLI 入口の製品配線） | **Pass（Windows headless）** | 本 slice（`issue-274-cli-script-analyze`）で `script analyze --file` を実配線 | `issue-274-cli-script-analyze-ledger.md` — 実バイナリ E2E 9 tests pass |
 | SV274-NR-04 | composition root（`SynvelisApp`/`NativeShell`）への Script Editor mount 配線・dock open 導線 | **NotRun** | Deferred（`crates/synvelis-app` の shell/composition は編集範囲外） | `mount_script_editor_view` + `decode_script_editor_command` + `ViewState.script_editor` + `ViewType::ScriptEditor` の呼出側配線 slice |
 | SV274-NR-05 | `assets/themes/synvelis-{dark,light}.dtcg.json` への新規 `color.status-*` token 値追加 | **NotRun** | Deferred（`assets/` は repo root、編集範囲外） | `StatusTone::token_path` の新規 6 path に対応する `$value` を product document に追加する slice |
