@@ -49,8 +49,8 @@ use synvelis_project::{
 };
 
 use crate::process_boundary::{
-    AttachDelivery, BoundarySessionSpec, DegradedConsent, ExecutionMode, ProcessBoundaryError,
-    ProcessCapability, TimingPrecision,
+    AttachDelivery, BoundarySessionSpec, CapabilityMatrix, CapabilityScope, DegradedConsent,
+    ExecutionMode, ProcessBoundaryError, ProcessCapability, TimingPrecision,
 };
 
 /// One processor provisioning request — everything a host needs to
@@ -363,6 +363,29 @@ pub struct BoundaryDeclaration {
     pub consent: Option<DegradedConsent>,
     /// The node's bounded-work budget.
     pub budget: ScheduleBudget,
+}
+
+impl BoundaryDeclaration {
+    /// Projects an exact-scope matrix lookup into the existing attach seam.
+    ///
+    /// The caller supplies the live scope and adapter attestation. Missing
+    /// evidence leaves precision `Unknown`; this never grants degraded consent.
+    #[must_use]
+    pub fn from_matrix(
+        matrix: &CapabilityMatrix,
+        scope: &CapabilityScope,
+        in_block: InBlockTransportSupport,
+        budget: ScheduleBudget,
+    ) -> Self {
+        Self {
+            precision: matrix
+                .cell(scope)
+                .map_or(TimingPrecision::Unknown, |cell| cell.precision(in_block)),
+            in_block,
+            consent: None,
+            budget,
+        }
+    }
 }
 
 /// Real `ruviform-plugin-host` adapter. Owns (a shared handle to) one

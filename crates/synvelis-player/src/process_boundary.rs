@@ -58,6 +58,7 @@
 //! the audio path; the RT delivery path is upstream and covered by
 //! `rt_` contract tests.
 
+use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
 
@@ -112,6 +113,234 @@ impl TimingPrecision {
             self,
             Self::ExactWithinVerifiedCapability | Self::FrameAccurateEvents
         )
+    }
+}
+
+/// ABI exercised by a real plugin measurement.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub enum CapabilityAbi {
+    /// CLAP.
+    Clap,
+    /// VST3.
+    Vst3,
+}
+
+/// Timing behavior and coverage within a measurement cell.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub enum CapabilityCoverage {
+    /// One parameter event per window at the specified physical offset.
+    SingleAutomationOffset(u32),
+    /// In-block transport behavior checked against an independent oracle.
+    InBlockTransport,
+    /// One boundary-aligned timing case, without interior precision.
+    BlockBoundary,
+    /// A capability outside the current certifiable cases.
+    Other(&'static str),
+}
+
+/// Exact context of a measurement; all fields participate in lookup.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct CapabilityScope {
+    /// Plugin descriptor identifier.
+    pub plugin_id: String,
+    /// Plugin descriptor name.
+    pub plugin_name: String,
+    /// Plugin descriptor version.
+    pub plugin_version: String,
+    /// Plugin binary format.
+    pub abi: CapabilityAbi,
+    /// Host operating system.
+    pub os: String,
+    /// Host CPU architecture.
+    pub arch: String,
+    /// Backend identifier, including process mode.
+    pub backend: String,
+    /// Sample rate in Hz.
+    pub sample_rate: u32,
+    /// Callback window size in frames.
+    pub window_frames: u32,
+    /// Physical process block size exercised by the oracle.
+    pub block_frames: u32,
+    /// Event family and exact scope of coverage.
+    pub coverage: CapabilityCoverage,
+    /// SHA-256 of the fixture binary actually loaded.
+    pub fixture_sha256: String,
+    /// SHA-256 of the runner binary actually launched.
+    pub runner_sha256: String,
+}
+
+/// Fixture and oracle evidence for an executed measurement, not an
+/// instance/node/generation pin (see [`PrecisionProvenance`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MeasurementProvenance {
+    /// RF fixture identity, including the selected descriptor.
+    pub fixture_id: String,
+    /// Path of the resolved fixture binary.
+    pub fixture_path: String,
+    /// Path of the fixture staged beside the runner.
+    pub staged_fixture_path: String,
+    /// SHA-256 of the staged fixture.
+    pub staged_fixture_sha256: String,
+    /// Path of the runner binary.
+    pub runner_path: String,
+    /// Independent oracle identifier and version.
+    pub oracle_id: String,
+    /// SHA-256 of the canonical oracle input.
+    pub oracle_input_sha256: String,
+    /// SHA-256 of the observed PCM/event data used by the oracle.
+    pub observation_sha256: String,
+    /// Git revision of the resolved Ruviform dependency.
+    pub ruviform_revision: String,
+    /// Git revision used as the baseline.
+    pub base_revision: String,
+    /// Git revision tested by the measurement.
+    pub head_revision: String,
+    /// Production composition entry point traversed by the measurement.
+    pub production_seam: String,
+    /// Command used to run the measurement.
+    pub command: String,
+}
+
+/// Boundary that does not express an unsupported cell.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum UnsupportedBoundary {
+    /// Synvelis production API or project model.
+    Product,
+    /// Fixture contract and observable outputs.
+    Fixture,
+    /// Locked upstream API or adapter.
+    Upstream,
+}
+
+/// Test result, kept independent of the precision it can certify.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CapabilityMeasurement {
+    /// No measured result is known.
+    Unknown,
+    /// The measurement was not executed.
+    NotRun(String),
+    /// The requested coverage is not expressible.
+    Unsupported {
+        /// Boundary that prevents coverage.
+        boundary: UnsupportedBoundary,
+        /// Explanation of the missing contract.
+        reason: String,
+    },
+    /// Execution or evaluation failed.
+    Fail(String),
+    /// The independent oracle passed on this cell's declared coverage.
+    Pass(Box<MeasurementProvenance>),
+}
+
+/// One precision measurement tied to a complete scope.
+#[derive(Clone, Debug)]
+pub struct CapabilityCell {
+    /// Identity and geometry exercised.
+    pub scope: CapabilityScope,
+    /// Measurement result.
+    pub measurement: CapabilityMeasurement,
+}
+
+impl CapabilityCell {
+    /// Derives a claim for this cell, without changing the measurement
+    /// verdict. Adapter attestation cannot substitute for a measurement.
+    #[must_use]
+    pub(crate) fn precision(&self, adapter: InBlockTransportSupport) -> TimingPrecision {
+        match &self.measurement {
+            CapabilityMeasurement::Pass(_) => {}
+            CapabilityMeasurement::Unsupported { .. } => return TimingPrecision::Unsupported,
+            _ => return TimingPrecision::Unknown,
+        }
+        match self.scope.coverage {
+            CapabilityCoverage::SingleAutomationOffset(offset)
+                if offset > 0 && offset < self.scope.block_frames =>
+            {
+                TimingPrecision::FrameAccurateEvents
+            }
+            CapabilityCoverage::SingleAutomationOffset(0) | CapabilityCoverage::BlockBoundary => {
+                TimingPrecision::BlockBoundaryOnly
+            }
+            CapabilityCoverage::InBlockTransport
+                if adapter == InBlockTransportSupport::Verified =>
+            {
+                TimingPrecision::ExactWithinVerifiedCapability
+            }
+            _ => TimingPrecision::Unknown,
+        }
+    }
+}
+
+impl MeasurementProvenance {
+    fn complete_for(&self, scope: &CapabilityScope) -> bool {
+        scope.sample_rate > 0
+            && (1..=scope.window_frames).contains(&scope.block_frames)
+            && [
+                &scope.plugin_id,
+                &scope.plugin_name,
+                &scope.plugin_version,
+                &scope.os,
+                &scope.arch,
+                &scope.backend,
+                &self.fixture_id,
+                &self.fixture_path,
+                &self.staged_fixture_path,
+                &self.runner_path,
+                &self.oracle_id,
+                &self.production_seam,
+                &self.command,
+            ]
+            .iter()
+            .all(|value| !value.trim().is_empty())
+            && [
+                &scope.fixture_sha256,
+                &scope.runner_sha256,
+                &self.oracle_input_sha256,
+                &self.observation_sha256,
+            ]
+            .iter()
+            .all(|value| is_hex(value, 64))
+            && self
+                .staged_fixture_sha256
+                .eq_ignore_ascii_case(&scope.fixture_sha256)
+            && [
+                &self.ruviform_revision,
+                &self.base_revision,
+                &self.head_revision,
+            ]
+            .iter()
+            .all(|value| is_hex(value, 40))
+    }
+}
+
+fn is_hex(value: &str, len: usize) -> bool {
+    value.len() == len && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+/// Consumer-side measurement ledger. Exact lookup prevents promotion
+/// across unmeasured plugin builds, offsets, formats, or environments.
+#[derive(Clone, Debug, Default)]
+pub struct CapabilityMatrix {
+    cells: HashMap<CapabilityScope, CapabilityCell>,
+}
+
+impl CapabilityMatrix {
+    /// Records the latest outcome for this exact scope, replacing any older
+    /// outcome (including a previously passing measurement). A passing
+    /// result without complete provenance is stored as a failure.
+    pub fn record(&mut self, mut cell: CapabilityCell) {
+        if let CapabilityMeasurement::Pass(evidence) = &cell.measurement
+            && !evidence.complete_for(&cell.scope)
+        {
+            cell.measurement =
+                CapabilityMeasurement::Fail("incomplete measurement provenance".into());
+        }
+        self.cells.insert(cell.scope.clone(), cell);
+    }
+
+    /// Looks up a measurement without widening its coverage.
+    #[must_use]
+    pub fn cell(&self, scope: &CapabilityScope) -> Option<&CapabilityCell> {
+        self.cells.get(scope)
     }
 }
 
