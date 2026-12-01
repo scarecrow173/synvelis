@@ -230,6 +230,10 @@ Directory: `docs/specs`
 | SPEC-wVS4pCX5veOtjhEh013pJ0 | X — Recorded Source→Generic Playback/Export integration with Frame/ID/Content integrity | approved | [x-recorded-verified-source-playback-export.md](./x-recorded-verified-source-playback-export.md) |
 
 | SPEC-tP8okJEyy6PbslN4 | TIM-03 fault isolation consumer oracle | approved | [tim-03-fault-isolation.md](./tim-03-fault-isolation.md) |
+| SPEC-sv28-ruviform-pin-4ad7e1e1 | SV#28 Ruviform pin 4ad7e1e1 追従仕様 | approved | [sv28-ruviform-pin-4ad7e1e1.md](./sv28-ruviform-pin-4ad7e1e1.md) |
+| SPEC-TiM01pPqNiNpUt00000001 | TIM-01 任意 PPQN 入力の headless 契約 | approved | [tim-01-ppqn-input.md](./tim-01-ppqn-input.md) |
+| SPEC-sv274-native-luau-analyzer | SV274: native Luau analyzer の CLI 契約 | approved | [sv274-native-luau-analyzer.md](./sv274-native-luau-analyzer.md) |
+| SPEC-4NKf3XN1oZEBspw2ux67kM | CTL-02 パラメータ snapshot 消費基盤 | proposed | [ctl-02-param-snapshot-consumer.md](./ctl-02-param-snapshot-consumer.md) |
 
 ## Settled <!-- doc-suite:settled-index -->
 

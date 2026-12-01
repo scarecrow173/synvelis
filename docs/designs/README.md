@@ -336,3 +336,7 @@ Directory: `docs/designs`
 | DESIGN-lac127Pq3Rs5Tu7Vw9Xy1 | TIM-03 loop/transport + automation coexistence matrix | approved | [tim-03-loop-automation-coexistence.md](./tim-03-loop-automation-coexistence.md) |
 | DESIGN-pcC4L1ControlWire01 | PC-C4 L1 syn.control wire design | approved | [pc-c4-l1-control-wire.md](./pc-c4-l1-control-wire.md) |
 | DESIGN-H5jdoRH8VMKfwoNfZTnmJI | CTL-02 readonly real fixture design | approved | [ctl-02-readonly-real-fixture.md](./ctl-02-readonly-real-fixture.md) |
+| DESIGN-sv28-ruviform-pin-4ad7e1e1 | SV#28 Ruviform pin 4ad7e1e1 適応設計 | approved | [sv28-ruviform-pin-4ad7e1e1.md](./sv28-ruviform-pin-4ad7e1e1.md) |
+| DESIGN-TiM01pPqNiNpUt00000002 | TIM-01 任意 PPQN 入力と既存プレビューの接続 | approved | [tim-01-ppqn-input.md](./tim-01-ppqn-input.md) |
+| DESIGN-sv274-native-luau-analyzer | SV274: native analyzer の契約変換と定義寿命 | approved | [sv274-native-luau-analyzer.md](./sv274-native-luau-analyzer.md) |
+| DESIGN-5uRP8chPbGa4mDf3exVXzB | CTL-02 host snapshot と stamped install の接続 | draft | [ctl-02-param-snapshot-consumer.md](./ctl-02-param-snapshot-consumer.md) |

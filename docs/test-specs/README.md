@@ -550,3 +550,7 @@ Directory: `docs/test-specs`
 | TESTSPEC-lac127Zx4Cv6Bn8Mm0Qw | TIM-03 loop/transport + automation coexistence matrix | approved | [tim-03-loop-automation-coexistence.md](./tim-03-loop-automation-coexistence.md) |
 | TSPEC-pcC4L1ControlWire01 | PC-C4 L1 syn.control wire test spec | approved | [pc-c4-l1-control-wire.md](./pc-c4-l1-control-wire.md) |
 | TSPEC-gwaajp1Ng8k9Hy2WYWxlk3 | CTL-02 readonly real fixture test spec | approved | [ctl-02-readonly-real-fixture.md](./ctl-02-readonly-real-fixture.md) |
+| TSPEC-sv28-ruviform-pin-4ad7e1e1 | SV#28 Ruviform pin 4ad7e1e1 検証仕様 | approved | [sv28-ruviform-pin-4ad7e1e1.md](./sv28-ruviform-pin-4ad7e1e1.md) |
+| TSPEC-TiM01pPqNiNpUt00000003 | TIM-01 任意 PPQN 入力の headless 検証 | approved | [tim-01-ppqn-input.md](./tim-01-ppqn-input.md) |
+| TSPEC-sv274-native-luau-analyzer | SV274: native Luau analyzer の OS-L1 検証 | approved | [sv274-native-luau-analyzer.md](./sv274-native-luau-analyzer.md) |
+| TSPEC-4MrSfYq3cd2QwDpTxW76tH | CTL-02 snapshot consumer の検証仕様 | proposed | [ctl-02-param-snapshot-consumer.md](./ctl-02-param-snapshot-consumer.md) |

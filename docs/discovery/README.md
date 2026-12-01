@@ -9,6 +9,9 @@ Directory: `docs/discovery`
 | DISC-034YXLcmkmPrMKdfo8fomq | SV177 design tokens canonical semantic vocabulary exploration | active | [issue-177-design-tokens.md](./issue-177-design-tokens.md) |
 | DISC-034YBx7Qm2vNpLkR9sTd | issue-262-run-file-real-vm — run --file 実実行の探索結果 | completed | [issue-262-run-file-real-vm.md](./issue-262-run-file-real-vm.md) |
 | DISC-UFuXWskbvDWdDScv2CA8XP | sv293 semantic→selection integration 調査記録 (synvelis#293 deferred residual) | completed | [sv293-semantic-selection-integration.md](./sv293-semantic-selection-integration.md) |
+| DISC-sv28-ruviform-pin-4ad7e1e1 | SV#28 Ruviform pin 4ad7e1e1 差分調査 | resolved | [sv28-ruviform-pin-4ad7e1e1.md](./sv28-ruviform-pin-4ad7e1e1.md) |
+| DISC-sv274-native-luau-analyzer | SV274: native Luau analyzer 接続の調査 | resolved | [sv274-native-luau-analyzer.md](./sv274-native-luau-analyzer.md) |
+| DISC-145sfnZ4eQxsmrL92cTJvP | CTL-02 インスタンス別パラメータ列挙の移行調査 | resolved | [ctl-02-param-snapshot-consumer.md](./ctl-02-param-snapshot-consumer.md) |
 
 ## Settled <!-- doc-suite:settled-index -->
 
