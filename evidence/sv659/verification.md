@@ -549,6 +549,8 @@ GP-P12 は **Required / NotRun**。typed set の事前構築で 32,768 入力と
 
 局所結果と公開 PT は認可全体、bind/serde、実 store/oracle/clock の conformance、永続化、並行 revoke、scope/effects exact BE、budget store transition、Recovery ordering を証明しない。K-RJ-01/K-GJ-01 の再設計、runner full cause classifier、peak memory 計測基盤、全件コスト比較、Sync Commit は残件とする。docs index は Coordinator が統合時に整備する。Synvelis 固有の規則を抽出したため Ruviform 還元候補はなく、Issue は起票しない。ローカル結果と統合受入は別であり、後者は merge 後の対象 SHA の CI 証拠で判定する。
 
+PR `768` 作成直後の head `b343943b52e6c4d2ec87a467a0b45f9e528268a6` に対し、`gh pr view` の `statusCheckRollup` と `gh run list --branch feature/659-grant-policy-proof` はともに空だった。CI workflow は `workflow_dispatch` 専用で branch 自動起動がなく、manual dispatch は行っていない。
+
 ## 保証範囲と残件
 
 K-RJ-03 は製品実装 `crc32` と incremental `Crc32` API の局所的な bounded proof であり、全体ジャーナル形式・任意長入力・製品全体へ転用しない。K-RJ-04 は slice 4 で Pass しており（sync `dbddb52f20d8a98e9f5a9d6e1a6571307cfb7659`、`formal-proof-runs.jsonl` の最終 record）、`SessionState` 4×4 と acceptance gate の有限全域の内側で新しい保証が追加された。ただしこの保証は有限全域の内側だけであり、recording workflow、crash recovery、永続化 ordering の証明ではない。slice 2 時点の solver 未完了（NotRun・cause class `solver`）は歴史的記録であり、現行 verdict は slice 4 の Pass である。
