@@ -94,9 +94,10 @@ pub use probe_compare::{PROBE_COVERAGE_MAX_EVENTS, ProbeCoverage, probe_compare}
 pub use probe_trace::ProbeTraceBridge;
 pub use process_boundary::{
     AttachDelivery, BoundaryDegradation, BoundaryKind, BoundaryPoint, BoundarySessionError,
-    DegradedConsent, ExecutionMode, PrecisionProvenance, ProcessBoundaryError, ProcessBoundaryPlan,
-    ProcessBoundaryRequest, ProcessBoundarySession, ProcessCapability, SegmentPlan,
-    TimingPrecision,
+    CapabilityAbi, CapabilityCell, CapabilityCoverage, CapabilityMatrix, CapabilityMeasurement,
+    CapabilityScope, DegradedConsent, ExecutionMode, MeasurementProvenance, PrecisionProvenance,
+    ProcessBoundaryError, ProcessBoundaryPlan, ProcessBoundaryRequest, ProcessBoundarySession,
+    ProcessCapability, SegmentPlan, TimingPrecision, UnsupportedBoundary,
 };
 pub use processor::{ClipPlayer, PlaybackStats};
 pub use publish::{
