@@ -306,8 +306,8 @@ harness は独立リテラルに対する完全一致でキーの有無を produ
 | --- | --- | --- |
 | GP-P01 | 取得済み task/permit の 48 入力と grant binding の 30 入力を、principal・project・期限または binding の関係表で照合する。別 allocation の同値入力を含む。 | 16 欠陥を各生成 spine で全 8 stage の `decide` と `evaluate_commit` に渡す。`no applicable authorization`、消費呼出し 0、存在する grant の消費差 0 を照合。 |
 | GP-P02/P03 | caller、ID、版の 8 関係を真理値表で分類する。descriptor が一致した human と agent の継続先を区別。 | `decide` / `evaluate_effects` で全 8 stage と effects なし/空/unsupported を照合し、`evaluate_commit` でも分類と消費呼出し 0 を確認。 |
-| GP-P12 | 期限・epoch の境界表と、独立な 2-bit 集合モデルから欠陥を求める。規定の優先順位表で最初の理由を選ぶ。 | `decide(RequestApply)` と `evaluate_commit` で六次元の契約 reason と消費呼出し 0 を照合。 |
+| GP-P12 | 三つの型付き集合述語を独立な 2-bit 集合モデルと照合する。順序判定は期限・epoch の境界表と三つの述語の全結果を入力とし、契約順で最初の理由と短絡を照合する。 | `decide(RequestApply)` と `evaluate_commit` で六つの単独欠陥と後続欠陥が重なる五つのケースを各生成 spine で照合し、契約 reason、消費呼出し 0、消費差 0 を確認。 |
 
-Kani には実 `CapabilityRef`、`PermissionSet`、`DataAccessSet` と値照合を渡す。oracle の mask は入力の構成と期待値に使い、製品側へ集合判定の結論を渡さない。GP-P01 の lookup の合成全体と一律拒否は Kani では証明せず、公開 PT で検査する。各局所 harness の拒否と継続側を個別に cover する。`M-GP-DESCRIPTOR-HUMAN-ORDER` では human を descriptor 照合前に受理させ、選択 Kani と `policy::descriptor_mismatch_denies_first` の検出を確認する。再実行コマンドは [形式検証仕様](../specs/formal-verification.md#synvelis659-slice-10-grantpolicy)、結果と対象外は [実走証跡](../../evidence/sv659/verification.md#slice-10-grantpolicy-の局所判定) に記録する。
+集合 harness は実 `CapabilityRef`、`PermissionSet`、`DataAccessSet` を production の述語に渡す。mask は入力の構成と独立 oracle にだけ使う。順序 harness は三つの述語の結果を全組合せで渡し、集合判定自体は各集合 harness が検査する。各 harness は拒否と継続の両方を cover する。
 
-GP-P01 の二つの局所判定と GP-P02/P03 の gate は Pass。GP-P12 の公開 PT は Pass したが、局所 proof は timeout のため Required / NotRun。prioritization の正式な検証は、集合判定との境界分離を検討する後続に残す。
+GP-P01 の lookup 合成と一律拒否、および GP-P12 の集合述語から公開拒否・非消費までの合成は Kani では証明せず、公開 PT で検査する。`M-GP-DESCRIPTOR-HUMAN-ORDER` は descriptor 照合より前に human を受理させる。`M-GP-DIMENSION-ORDER` は permissions より先に data-access を評価する。いずれも局所 Kani と公開 PT で検出し、復元後に再実行する。再実行コマンドは [形式検証仕様](../specs/formal-verification.md#synvelis659-slice-10-grantpolicy) を参照する。

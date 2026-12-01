@@ -15,7 +15,7 @@
     "gateway_wire_property_tests": 10,
     "gateway_policy_property_tests": 12,
     "recording_property_tests": 15,
-    "kani_proofs": 13,
+    "kani_proofs": 16,
     "kani_proof_rows": 11,
     "property_tests": 51,
     "total_rows": 62
@@ -633,12 +633,12 @@
     },
     {
       "id": "K-GP-03",
-      "harness_or_test": "grant_dimension_denial_bounded",
+      "harness_or_test": "grant_capability_set_bounded / grant_permission_set_bounded / grant_data_access_set_bounded / grant_dimension_order_bounded",
       "old_contract": "GP-P12 の grant 次元境界、優先順位、理由",
-      "current_verification_verdict_cost": "slice 10 の formal-proof-runs.jsonl を参照",
+      "current_verification_verdict_cost": "局所実測は formal-proof-runs.jsonl を参照。上位 GP-P12 は Required / NotRun",
       "needed_assurance_risk_assurance_kind": "Required・Bounded Exhaustive",
-      "subject_boundary": "grant_dimension_denial",
-      "domain_assume_bounds_exclusions_unproven": "境界値と 2 atom 集合。任意集合、消費失敗時の再読取は対象外",
+      "subject_boundary": "三つの型付き集合述語と first_grant_dimension_denial",
+      "domain_assume_bounds_exclusions_unproven": "境界値と 2 atom 集合。公開入口までの形式的合成、任意集合、消費失敗時の再読取は対象外",
       "new_verification_plan": "authorization-boundary-matrix.json の grant_dimensions_selective_kani"
     }
   ]

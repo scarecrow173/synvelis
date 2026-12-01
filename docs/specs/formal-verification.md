@@ -415,12 +415,17 @@ Kani Verification Time の予算は 300 秒。最終 code head では 79.09208 �
 KANI_PACKAGE=synvelis-gateway KANI_HARNESS=policy::proofs::task_permit_activation_bounded KANI_JOBS=1 mise run test-formal-kani
 KANI_PACKAGE=synvelis-gateway KANI_HARNESS=policy::proofs::grant_binding_bounded KANI_JOBS=1 mise run test-formal-kani
 KANI_PACKAGE=synvelis-gateway KANI_HARNESS=policy::proofs::descriptor_gate_bounded KANI_JOBS=1 mise run test-formal-kani
-KANI_PACKAGE=synvelis-gateway KANI_HARNESS=policy::proofs::grant_dimension_denial_bounded KANI_JOBS=1 mise run test-formal-kani
+KANI_PACKAGE=synvelis-gateway KANI_HARNESS=policy::proofs::grant_capability_set_bounded KANI_JOBS=1 mise run test-formal-kani
+KANI_PACKAGE=synvelis-gateway KANI_HARNESS=policy::proofs::grant_permission_set_bounded KANI_JOBS=1 mise run test-formal-kani
+KANI_PACKAGE=synvelis-gateway KANI_HARNESS=policy::proofs::grant_data_access_set_bounded KANI_JOBS=1 mise run test-formal-kani
+KANI_PACKAGE=synvelis-gateway KANI_HARNESS=policy::proofs::grant_dimension_order_bounded KANI_JOBS=1 mise run test-formal-kani
 ```
 
 GP-P01 の Kani 対象は取得済みの値を借用する activation と grant binding の比較であり、lookup の合成全体は Kani では証明しない。全 16 欠陥 × 8 stage の公開 reason、stage/effects の短絡および消費呼出しゼロは `mise run test-formal` の接続 PT で確認する。局所 proof は実 store/oracle/clock、bind/serde、並行更新、scope/effects の exact 判定、budget の store 遷移、Recovery または認可全体を証明しない。結果は [slice 10 の証跡](../../evidence/sv659/verification.md#slice-10-grantpolicy-の局所判定) を参照する。
 
-GP-P12 の grant 次元は Required / NotRun。型付き集合を事前に構築しても外部時間上限で停止した。集合判定と拒否の優先順位を分ける案は [境界定義](../../evidence/sv659/slice10-grant-policy-boundary.md) に記録し、未実装の案を証明済みとは扱わない。
+GP-P12 は Required / NotRun のままとする。旧単一 harness の 32,768 入力から、集合述語はそれぞれ 4・16・16 の全入力を取り、順序判定は revoked × 期限境界 × epoch 境界 × 三つの述語結果の全 256 入力を取る。production は証明対象の述語を順序判定から遅延評価する。公開入口の接続は PT で確認するが、32,768 入力を単一 harness で走査したわけではなく、production の接続自体も形式証明していない。[境界定義](../../evidence/sv659/slice10-grant-policy-boundary.md) と [分離後の実走証跡](../../evidence/sv659/verification.md#gp-p12-集合述語と順序判定) を参照する。
+
+分離後は permissions・data-access・順序判定が Pass、capability は NotRun。capability の再実行ではメモリ使用量を監視し、WSL の他の処理を巻き込まないようにする。
 
 ## Tool-fit 候補評価（再設計は synvelis#659）
 
