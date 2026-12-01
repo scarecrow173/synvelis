@@ -5681,6 +5681,9 @@ impl SynvelisApp {
     ///   pending candidate is recorded and its preview op runs in one
     ///   step. Returns `{view_id, selected, preview}` (`preview` is
     ///   the `syn.project.preview_ppqn` result verbatim).
+    /// - `input_exact` / `input_round` — the same selection and preview
+    ///   with only `{new_ppqn}` as input payload; the action fixes the
+    ///   policy to `exact` or `round` with `nearest_even`.
     /// - `confirm` — `ppqn_confirm`: `syn.project.set_ppqn` carrying
     ///   the preview-time `expected_revision` CAS. Returns
     ///   `{view_id, confirmed, project}` (`project` is the
@@ -5699,18 +5702,34 @@ impl SynvelisApp {
         let view = str_param(params, "view_id")?;
         self.require_attached_view(view)?;
         match str_param(params, "action")? {
-            "select" => {
+            action @ ("select" | "input_exact" | "input_round") => {
                 let new_ppqn = u32::try_from(u64_param(params, "new_ppqn")?)
                     .map_err(|_| invalid("params.new_ppqn exceeds u32 range"))?;
-                let rounding = match params.get("rounding") {
-                    None | Some(Value::Null) => None,
-                    Some(value) => Some(
-                        value
-                            .as_str()
-                            .ok_or_else(|| invalid("params.rounding (string) required"))?,
-                    ),
+                let (policy, rounding) = if action == "select" {
+                    let rounding = match params.get("rounding") {
+                        None | Some(Value::Null) => None,
+                        Some(value) => Some(
+                            value
+                                .as_str()
+                                .ok_or_else(|| invalid("params.rounding (string) required"))?,
+                        ),
+                    };
+                    (str_param(params, "policy")?, rounding)
+                } else {
+                    if params.as_object().is_some_and(|fields| {
+                        fields
+                            .keys()
+                            .any(|key| !matches!(key.as_str(), "view_id" | "action" | "new_ppqn"))
+                    }) {
+                        return Err(invalid("PPQN input action only accepts new_ppqn"));
+                    }
+                    if action == "input_exact" {
+                        ("exact", None)
+                    } else {
+                        ("round", Some("nearest_even"))
+                    }
                 };
-                let policy = ppqn_policy_wire_decode(str_param(params, "policy")?, rounding)
+                let policy = ppqn_policy_wire_decode(policy, rounding)
                     .map_err(|e| invalid(format!("params: {e}")))?;
                 self.ppqn_select(new_ppqn, policy)
                     .map_err(|e| invalid(format!("ppqn select: {e}")))?;

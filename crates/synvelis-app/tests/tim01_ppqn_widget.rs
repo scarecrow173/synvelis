@@ -1,10 +1,10 @@
 //! TIM-01 PPQN widget slice (synvelis#125) — headless fixture for
-//! the *real widget intent path*, end to end: Project-tab `Button`
-//! press → `ViewHost::invoke` → `rvf.ui.command.v1` `Action` carrying
-//! `params {new_ppqn, policy, rounding?}` → `NativeShell` view-state
+//! the widget intent path, end to end: Project-tab `Button` press or
+//! `Input` submission → `ViewHost` → `rvf.ui.command.v1` `Action`
+//! carrying selection params → `NativeShell` view-state
 //! routing → `syn.project.ppqn` → the view-owned `ppqn_*` gesture →
-//! `syn.project.*` ops → the command `Result` receipt the pressing
-//! Button settles on → spec reprojection of the `ppqn.*` surface.
+//! `syn.project.*` ops → the widget's command `Result` receipt →
+//! spec reprojection of the `ppqn.*` surface.
 //!
 //! The fixture is `common::mounted` — the same composition root
 //! `synvelis-native` uses (app → mounted `ViewHost` → `NativeShell`
@@ -12,15 +12,16 @@
 //! no second project model and no test-only op surface.
 //!
 //! Boundary: headless OS-L1 semantic evidence only. Real OS window/
-//! pixel/IME driving (GUI-L2) stays the deferred external gate
-//! (`synvelis#114` + `ruviform#631`) — nothing here claims it.
+//! pixel/focus/IME driving (GUI-L2) stays deferred. The GPUI Input
+//! renderer is tracked in ruviform#1112.
 
 mod common;
 
 use common::mounted::*;
 
+use ruviform_ui::behavior::CommandPhase;
 use ruviform_ui::ipc::Intent;
-use ruviform_ui::view::{ButtonSpec, ComponentSpec};
+use ruviform_ui::view::{ButtonSpec, ComponentSpec, InputValueSpec, ViewError, ViewEvent};
 use serde_json::{Value, json};
 
 use synvelis_app::{MainScreenState, main_screen_spec};
@@ -117,6 +118,27 @@ fn button_spec<'a>(spec: &'a ComponentSpec, name: &str) -> &'a ButtonSpec {
 fn rendered_label(f: &MountedFixture, name: &str) -> String {
     let screen = f.screen.borrow().clone();
     label_text(&main_screen_spec(&screen).root, name)
+}
+
+fn submit_ppqn(f: &mut MountedFixture, name: &str, text: &str) -> Value {
+    let input = key(name);
+    let id = f
+        .host
+        .submit_input(f.host.generation(), &input, text)
+        .expect("submit PPQN");
+    assert_eq!(f.host.observe(&input).unwrap().phase, CommandPhase::Pending);
+    f.pump_view_intents();
+    f.deliver_to_host();
+    assert_eq!(
+        f.host.observe(&input).unwrap().phase,
+        CommandPhase::Accepted
+    );
+    let results = results_for(&f.driver, f.window, &id);
+    let [(true, Some(data))] = results.as_slice() else {
+        panic!("expected one successful preview receipt for {id}: {results:?}");
+    };
+    f.push_screen_state();
+    data.clone()
 }
 
 /// Writes a project bundle whose clip is anchored at an *odd*
@@ -234,6 +256,130 @@ fn project_tab_mounts_ppqn_widgets() {
     let cancel = button_spec(&spec.root, "ppqn.cancel");
     assert_eq!(cancel.action, "ppqn.cancel");
     assert!(cancel.params.is_none());
+}
+
+#[test]
+fn project_tab_mounts_bounded_ppqn_inputs() {
+    let spec = main_screen_spec(&MainScreenState::default());
+    let Some(ComponentSpec::Panel(candidates)) = find_component(&spec.root, "ppqn.candidates")
+    else {
+        panic!("missing PPQN candidates panel");
+    };
+    for name in ["ppqn.input_exact", "ppqn.input_round"] {
+        let Some(ComponentSpec::Input(input)) =
+            candidates.children.iter().find(|c| c.key().0 == name)
+        else {
+            panic!("missing PPQN input {name}");
+        };
+        assert_eq!(input.target, "view");
+        assert_eq!(input.action, name);
+        assert_eq!(input.param, "new_ppqn");
+        assert_eq!(
+            input.value,
+            InputValueSpec::Integer {
+                min: Some(1),
+                max: Some(32767),
+            }
+        );
+    }
+}
+
+#[test]
+fn widget_ppqn_exact_input_previews_and_confirms() {
+    let mut f = fixture();
+    let mut old = 960;
+    for (text, ppqn) in [(" 2400 ", 2400), ("1", 1), ("32767", 32767)] {
+        let data = submit_ppqn(&mut f, "ppqn.input_exact", text);
+        assert_eq!(data["selected"], ppqn);
+        assert_eq!(data["preview"]["policy"], "exact");
+        assert_eq!(data["preview"]["applies"], true);
+        assert!(rendered_label(&f, "ppqn.preview").contains(&format!("{old} → {ppqn}")));
+        assert!(rendered_label(&f, "ppqn.status").starts_with(&format!("PPQN {old} ")));
+
+        f.press("ppqn.confirm");
+        let (ok, data) = last_result(&f.driver, f.window).expect("confirm receipt");
+        assert!(ok);
+        assert_eq!(data.unwrap()["project"]["ppqn"], ppqn);
+        assert!(rendered_label(&f, "ppqn.status").starts_with(&format!("PPQN {ppqn} ")));
+        assert!(rendered_label(&f, "ppqn.preview").contains("no pending selection"));
+        old = ppqn;
+    }
+}
+
+#[test]
+fn widget_ppqn_round_input_previews_inexact_candidate_and_cancels() {
+    let mut f = fixture();
+    open_odd_tick_project(&mut f, "round-input");
+    f.push_screen_state();
+    let exact = submit_ppqn(&mut f, "ppqn.input_exact", "2400");
+    assert_eq!(exact["preview"]["applies"], false);
+
+    let rounded = submit_ppqn(&mut f, "ppqn.input_round", "2400");
+    assert_eq!(rounded["selected"], 2400);
+    assert_eq!(rounded["preview"]["applies"], true);
+    assert!(rendered_label(&f, "ppqn.preview").contains("960 → 2400 ppqn (round/nearest_even)"));
+
+    f.press("ppqn.cancel");
+    let (ok, data) = last_result(&f.driver, f.window).expect("cancel receipt");
+    assert!(ok);
+    assert_eq!(data.unwrap()["canceled"], true);
+    assert!(rendered_label(&f, "ppqn.preview").contains("no pending selection"));
+    assert!(rendered_label(&f, "ppqn.status").starts_with("PPQN 960 "));
+}
+
+#[test]
+fn widget_invalid_ppqn_text_emits_no_intent() {
+    let mut f = fixture();
+    f.host.drain_events();
+    for name in ["ppqn.input_exact", "ppqn.input_round"] {
+        for text in ["0", "32768", "1.5", "not a number"] {
+            let result = f.host.submit_input(f.host.generation(), &key(name), text);
+            assert!(
+                matches!(result, Err(ViewError::InvalidInput { .. })),
+                "{name}: {text}: {result:?}"
+            );
+            assert!(
+                !f.host
+                    .drain_events()
+                    .iter()
+                    .any(|event| matches!(event, ViewEvent::Intent { .. })),
+                "{name}: {text} emitted an intent"
+            );
+        }
+    }
+}
+
+#[test]
+fn widget_forged_ppqn_input_params_rejected() {
+    let mut f = fixture();
+    let cases = [
+        ("ppqn.input_exact", json!({ "new_ppqn": 0 })),
+        ("ppqn.input_round", json!({ "new_ppqn": 32768 })),
+        ("ppqn.input_exact", json!({ "new_ppqn": "2400" })),
+        ("ppqn.input_round", json!({})),
+        (
+            "ppqn.input_exact",
+            json!({ "new_ppqn": 2400, "policy": "bogus" }),
+        ),
+        (
+            "ppqn.input_round",
+            json!({ "new_ppqn": 2400, "rounding": "floor" }),
+        ),
+        ("ppqn.input_bogus", json!({ "new_ppqn": 2400 })),
+    ];
+    for (i, (name, params)) in cases.into_iter().enumerate() {
+        let id = format!("bad-input-{i}");
+        forged_action(&mut f, &id, "view", name, Some(params));
+        assert!(
+            matches!(
+                results_for(&f.driver, f.window, &id).as_slice(),
+                [(false, _)]
+            ),
+            "{name} ({id}) must reject"
+        );
+        assert!(rendered_label(&f, "ppqn.preview").contains("no pending selection"));
+    }
+    assert!(rendered_label(&f, "ppqn.status").starts_with("PPQN 960 "));
 }
 
 // ---------- widget → intent → gesture → op → receipt → spec ----------
