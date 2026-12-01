@@ -18,7 +18,8 @@ use synvelis_library::{
     AssetProvider, BlobPublishError, BlobPublishReceipt, BlobPublisher, ContentDigest,
     ImportError as LibImportError, ImportIntent, ImportStore, ImportTarget, LocalBlobDir,
     LocalFolderProvider, OpaqueLocator, PrincipalId, ProviderContext, ProviderErrorKind,
-    PublishDurability, RemoteAssetRef, StagedBlobPublisher, inspect_imports, rebase_import,
+    ProviderId, PublishDurability, RemoteAssetRef, StagedBlobPublisher, inspect_imports,
+    rebase_import,
 };
 use synvelis_player::blob::open_blob_verified;
 use synvelis_player::driver::HeadlessDriver;
@@ -28,7 +29,8 @@ use synvelis_player::import::{ImportRequest, import_local};
 use synvelis_player::lowering::{EngineConfig, lower};
 use synvelis_player::resolver::prepare;
 use synvelis_player::verified_import::{
-    VERIFIED_IMPORT_PROVIDER, VerifiedImportRequest, import_verified_local,
+    PinnedVerifiedImportRequest, VERIFIED_IMPORT_PROVIDER, VerifiedImportRequest,
+    import_verified_local, import_verified_pinned,
 };
 use synvelis_player::{DriverState, PumpPolicy, ResolveError};
 use synvelis_project::{
@@ -259,8 +261,31 @@ fn sha256_import_resolves_and_plays() {
     let mut c = controller();
     let target = clip_target(&mut c);
 
-    let out =
-        import_verified_local(&mut c, &request(&root, &wav, Some(target), None), &cx()).unwrap();
+    let cx = cx();
+    let provider_id = ProviderId::new(42);
+    let provider = LocalFolderProvider::new(provider_id, &root).unwrap();
+    let pin = provider
+        .pin(
+            &RemoteAssetRef {
+                provider: provider_id,
+                locator: OpaqueLocator::new("a.wav").unwrap(),
+            },
+            &cx,
+        )
+        .unwrap();
+    let out = import_verified_pinned(
+        &mut c,
+        &provider,
+        PinnedVerifiedImportRequest {
+            pin,
+            staging_root: root.join("staging"),
+            media_root: root.join("media"),
+            target: Some(target),
+            import_id: None,
+        },
+        &cx,
+    )
+    .unwrap();
 
     // Receipt: library commit + media facts + state-advance revision.
     assert!(!out.import.reused);

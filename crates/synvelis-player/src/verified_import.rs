@@ -20,8 +20,8 @@ use std::path::PathBuf;
 
 use synvelis_library::{
     AssetProvider, ImportIntent, ImportStore, ImportTarget, LocalBlobDir, LocalFolderProvider,
-    OpaqueLocator, ProviderContext, ProviderId, RemoteAssetRef, StagedBlobPublisher,
-    import_verified,
+    OpaqueLocator, PinnedAssetRef, ProviderContext, ProviderId, RemoteAssetRef,
+    StagedBlobPublisher, import_verified,
 };
 use synvelis_project::{
     Command, ImportId, ProjectController, ProjectOp, ProjectRevision, SourceState,
@@ -63,7 +63,22 @@ pub struct VerifiedImportRequest {
     pub import_id: Option<ImportId>,
 }
 
-/// Result of [`import_verified_local`].
+/// 固定済みアセットをプロジェクトに取り込むための入力。
+#[derive(Clone, Debug)]
+pub struct PinnedVerifiedImportRequest {
+    /// 呼び出し元が同じプロバイダーから取得した pin。
+    pub pin: PinnedAssetRef,
+    /// 再開可能な import job の staging root。
+    pub staging_root: PathBuf,
+    /// 公開先の media root (`<media_root>/blobs/sha256/<hex>`)。
+    pub media_root: PathBuf,
+    /// import と同じコミットで配置するクリップ。
+    pub target: Option<ImportTarget>,
+    /// `None` なら採番し、`Some` なら同じ ID の job を再開する。
+    pub import_id: Option<ImportId>,
+}
+
+/// Result of [`import_verified_local`] or [`import_verified_pinned`].
 #[derive(Clone, Debug)]
 pub struct VerifiedImportOutcome {
     /// Library pipeline receipt (blob publish + project commit +
@@ -127,6 +142,34 @@ pub fn import_verified_local(
         .pin(&asset, cx)
         .map_err(VerifiedImportError::Provider)?;
 
+    import_verified_pinned(
+        controller,
+        &provider,
+        PinnedVerifiedImportRequest {
+            pin,
+            staging_root: request.staging_root.clone(),
+            media_root: request.media_root.clone(),
+            target: request.target,
+            import_id: request.import_id,
+        },
+        cx,
+    )
+}
+
+/// pin を使ってバイト列を検証・公開し、公開済み blob のデコードを検証する。
+///
+/// デコード成功後に `Imported` のソースを `Verified` に進める。
+/// 非リアルタイムスレッドで実行し、プロジェクトの保存は呼び出し元が行う。
+///
+/// # Errors
+/// import、blob の解決、デコード、または状態更新に失敗すると
+/// [`VerifiedImportError`] を返す。デコード失敗時は `Imported` のまま残る。
+pub fn import_verified_pinned(
+    controller: &mut ProjectController,
+    provider: &dyn AssetProvider,
+    request: PinnedVerifiedImportRequest,
+    cx: &ProviderContext,
+) -> Result<VerifiedImportOutcome, VerifiedImportError> {
     // ---- pipeline: import_verified (staged→verified→published→commit)
     let import_id = request
         .import_id
@@ -134,13 +177,13 @@ pub fn import_verified_local(
     let intent = ImportIntent {
         import_id,
         expected_project_revision: controller.live_revision(),
-        source: pin,
+        source: request.pin,
         target: request.target,
     };
     let store = ImportStore::new(&request.staging_root, &request.media_root);
     let blobs = LocalBlobDir::new(store.blob_dir());
     let outcome = import_verified(
-        &provider,
+        provider,
         &intent,
         &store,
         &blobs,
