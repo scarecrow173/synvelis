@@ -1196,12 +1196,10 @@ mod proofs {
         }
     }
 
-    #[kani::proof]
-    #[kani::unwind(24)]
-    fn unbound_agent_uniform_no_auth_bounded() {
-        let defect =
-            kani::any::<bool>().then(|| UNBOUND_DEFECTS[usize::from(kani::any::<u8>() & 15)]);
-        let success = kani::any::<u8>() & 3;
+    fn binding_case(
+        defect: Option<UnboundDefect>,
+        success: u8,
+    ) -> Result<GrantRecord, UnboundAgent> {
         let spine = bounded_spine();
         let caller = agent_caller(&spine);
         let task_id = task_ref(&spine);
@@ -1228,7 +1226,7 @@ mod proofs {
                 consumed_applies: 0,
             })
         };
-        let actual = resolve_agent_binding(
+        resolve_agent_binding(
             AgentBindingRequest {
                 caller: &caller,
                 project: spine.project,
@@ -1248,21 +1246,71 @@ mod proofs {
                 assert!(id == &grant_id);
                 record
             },
-        );
+        )
+    }
+
+    fn assert_unbound<const N: usize>(defects: [UnboundDefect; N]) {
+        let defect = defects[usize::from(kani::any::<u8>()) % N];
+        let actual = binding_case(Some(defect), 0);
         assert_eq!(
             actual.as_ref().err().copied().map(UnboundAgent::reason),
-            defect.map(|_| NO_AUTH)
+            Some(NO_AUTH)
         );
         kani::cover!(actual.is_err(), "uniform refusal");
+    }
+
+    #[kani::proof]
+    #[kani::unwind(24)]
+    fn unbound_agent_task_no_auth_bounded() {
+        use UnboundDefect as D;
+        assert_unbound([
+            D::NoTaskRef,
+            D::TaskMissing,
+            D::TaskPrincipalMismatch,
+            D::TaskProjectMismatch,
+            D::TaskRevoked,
+            D::TaskExpired,
+        ]);
+        let control = binding_case(None, 0);
+        assert!(control.is_ok());
+        kani::cover!(control.is_ok(), "aligned task continues");
+    }
+
+    #[kani::proof]
+    #[kani::unwind(24)]
+    fn unbound_agent_permit_no_auth_bounded() {
+        use UnboundDefect as D;
+        assert_unbound([
+            D::PermitMissing,
+            D::PermitDead,
+            D::PermitPrincipalMismatch,
+            D::PermitProjectMismatch,
+        ]);
+        let control = binding_case(None, 3);
+        assert!(control.is_ok());
+        kani::cover!(control.is_ok(), "aligned proactive permit continues");
+    }
+
+    #[kani::proof]
+    #[kani::unwind(24)]
+    fn unbound_agent_grant_no_auth_bounded() {
+        use UnboundDefect as D;
+        assert_unbound([
+            D::NoGrantRef,
+            D::GrantMissing,
+            D::GrantPrincipalMismatch,
+            D::GrantProjectMismatch,
+            D::GrantBoundOtherTask,
+            D::GrantBoundOtherSession,
+        ]);
+        let success = kani::any::<u8>() % 3;
+        let actual = binding_case(None, success);
+        assert!(actual.is_ok());
         kani::cover!(actual.is_ok() && success == 0, "task binding continues");
         kani::cover!(actual.is_ok() && success == 1, "session binding continues");
         kani::cover!(
             actual.is_ok() && success == 2,
             "persistent binding continues"
-        );
-        kani::cover!(
-            actual.is_ok() && success == 3,
-            "proactive activation continues"
         );
     }
 
@@ -1305,27 +1353,40 @@ mod proofs {
         );
     }
 
-    fn pair<T>(mask: u8, first: T, second: T) -> impl Iterator<Item = T> {
-        [first, second]
-            .into_iter()
-            .enumerate()
-            .filter_map(move |(bit, atom)| (mask & (1 << bit) != 0).then_some(atom))
+    fn select<T>(mask: u8, cases: [T; 4]) -> T {
+        let [empty, first, second, both] = cases;
+        match mask {
+            0 => empty,
+            1 => first,
+            2 => second,
+            _ => both,
+        }
     }
 
     fn permissions(mask: u8) -> PermissionSet {
-        PermissionSet::of(pair(
+        use PermissionKind as P;
+        select(
             mask,
-            PermissionKind::ReadContext,
-            PermissionKind::ControlTransport,
-        ))
+            [
+                PermissionSet::new(),
+                PermissionSet::of([P::ReadContext]),
+                PermissionSet::of([P::ControlTransport]),
+                PermissionSet::of([P::ReadContext, P::ControlTransport]),
+            ],
+        )
     }
 
     fn data(mask: u8) -> DataAccessSet {
-        DataAccessSet::of(pair(
+        use DataAccessClass as D;
+        select(
             mask,
-            DataAccessClass::MetadataRead,
-            DataAccessClass::DerivedDataRead,
-        ))
+            [
+                DataAccessSet::new(),
+                DataAccessSet::of([D::MetadataRead]),
+                DataAccessSet::of([D::DerivedDataRead]),
+                DataAccessSet::of([D::MetadataRead, D::DerivedDataRead]),
+            ],
+        )
     }
 
     #[kani::proof]
@@ -1348,7 +1409,15 @@ mod proofs {
             expires_at: boundaries[expiry].map(PolicyInstant::new),
         };
         grant.epoch_ceiling = boundaries[epoch].map(PolicyEpoch);
-        grant.capabilities = pair(cap, cap_ref("c", 0), cap_ref("c", 1)).collect();
+        grant.capabilities = select(
+            cap,
+            [
+                BTreeSet::new(),
+                BTreeSet::from([cap_ref("c", 0)]),
+                BTreeSet::from([cap_ref("c", 1)]),
+                BTreeSet::from([cap_ref("c", 0), cap_ref("c", 1)]),
+            ],
+        );
         grant.permissions = permissions(have_perm);
         grant.data_access = data(have_data);
         let mut read_epoch = false;
