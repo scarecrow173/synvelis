@@ -1289,81 +1289,93 @@ mod proofs {
         );
     }
 
-    fn select<T>(mask: u8, cases: [T; 4]) -> T {
-        let [empty, first, second, both] = cases;
-        match mask {
-            0 => empty,
-            1 => first,
-            2 => second,
-            _ => both,
-        }
-    }
-
-    fn permissions(mask: u8) -> PermissionSet {
+    fn permission_sets() -> [PermissionSet; 4] {
         use PermissionKind as P;
-        select(
-            mask,
-            [
-                PermissionSet::new(),
-                PermissionSet::of([P::ReadContext]),
-                PermissionSet::of([P::ControlTransport]),
-                PermissionSet::of([P::ReadContext, P::ControlTransport]),
-            ],
-        )
+        [
+            PermissionSet::new(),
+            PermissionSet::of([P::ReadContext]),
+            PermissionSet::of([P::ControlTransport]),
+            PermissionSet::of([P::ReadContext, P::ControlTransport]),
+        ]
     }
 
-    fn data(mask: u8) -> DataAccessSet {
+    fn data_access_sets() -> [DataAccessSet; 4] {
         use DataAccessClass as D;
-        select(
-            mask,
-            [
-                DataAccessSet::new(),
-                DataAccessSet::of([D::MetadataRead]),
-                DataAccessSet::of([D::DerivedDataRead]),
-                DataAccessSet::of([D::MetadataRead, D::DerivedDataRead]),
-            ],
-        )
+        [
+            DataAccessSet::new(),
+            DataAccessSet::of([D::MetadataRead]),
+            DataAccessSet::of([D::DerivedDataRead]),
+            DataAccessSet::of([D::MetadataRead, D::DerivedDataRead]),
+        ]
+    }
+
+    fn check_subset_table<T>(granted: &[T; 4], required: &[T; 4], allows: impl Fn(&T, &T) -> bool) {
+        // Enumerate the full product without selecting a BTreeSet allocation symbolically.
+        let mut admitted = false;
+        let mut refused = false;
+        for (have, granted) in granted.iter().enumerate() {
+            for (need, required) in required.iter().enumerate() {
+                let actual = allows(granted, required);
+                assert_eq!(actual, need & !have == 0);
+                admitted |= actual && need != 0;
+                refused |= !actual;
+            }
+        }
+        kani::cover!(admitted, "nonempty required set admitted");
+        kani::cover!(refused, "missing member refused");
     }
 
     #[kani::proof]
-    #[kani::unwind(24)]
+    #[kani::unwind(6)]
     fn grant_capability_set_bounded() {
-        let mask = kani::any::<u8>() & 3;
-        let granted = select(
-            mask,
-            [
-                BTreeSet::new(),
-                BTreeSet::from([cap_ref("c", 0)]),
-                BTreeSet::from([cap_ref("c", 1)]),
-                BTreeSet::from([cap_ref("c", 0), cap_ref("c", 1)]),
-            ],
+        fn capability_set<const N: usize>(versions: [u32; N]) -> BTreeSet<CapabilityRef> {
+            let mut set = BTreeSet::new();
+            for version in versions {
+                set.insert(cap_ref("c", version));
+            }
+            set
+        }
+
+        let granted = [
+            BTreeSet::new(),
+            capability_set([0]),
+            capability_set([1]),
+            capability_set([0, 1]),
+        ];
+        let required = cap_ref("c", 0);
+        let mut admitted = false;
+        let mut refused_other_version = false;
+        for (mask, granted) in granted.iter().enumerate() {
+            let actual = grant_allows_capability(granted, &required);
+            assert_eq!(actual, mask & 1 != 0);
+            admitted |= actual;
+            refused_other_version |= !actual && mask == 2;
+        }
+        kani::cover!(admitted, "required capability admitted");
+        kani::cover!(
+            refused_other_version,
+            "same ID at different version refused"
         );
-        let actual = grant_allows_capability(&granted, &cap_ref("c", 0));
-        assert_eq!(actual, mask & 1 != 0);
-        kani::cover!(actual, "required capability admitted");
-        kani::cover!(!actual && mask == 2, "same ID at different version refused");
     }
 
     #[kani::proof]
-    #[kani::unwind(24)]
+    #[kani::unwind(6)]
     fn grant_permission_set_bounded() {
-        let have = kani::any::<u8>() & 3;
-        let need = kani::any::<u8>() & 3;
-        let actual = grant_allows_permissions(&permissions(have), &permissions(need));
-        assert_eq!(actual, need & !have == 0);
-        kani::cover!(actual && need != 0, "required permissions admitted");
-        kani::cover!(!actual, "missing permission refused");
+        check_subset_table(
+            &permission_sets(),
+            &permission_sets(),
+            grant_allows_permissions,
+        );
     }
 
     #[kani::proof]
-    #[kani::unwind(24)]
+    #[kani::unwind(6)]
     fn grant_data_access_set_bounded() {
-        let have = kani::any::<u8>() & 3;
-        let need = kani::any::<u8>() & 3;
-        let actual = grant_allows_data_access(&data(have), &data(need));
-        assert_eq!(actual, need & !have == 0);
-        kani::cover!(actual && need != 0, "required data access admitted");
-        kani::cover!(!actual, "missing data access refused");
+        check_subset_table(
+            &data_access_sets(),
+            &data_access_sets(),
+            grant_allows_data_access,
+        );
     }
 
     #[kani::proof]
