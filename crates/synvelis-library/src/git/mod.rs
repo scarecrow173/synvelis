@@ -24,6 +24,7 @@ mod mirror;
 mod objects;
 mod url;
 mod vcs;
+mod write;
 
 use std::io::Read;
 use std::path::PathBuf;
