@@ -9,7 +9,8 @@ use synvelis_project::ProjectRevision;
 use synvelis_project::vcs::write::{
     CommitIntent, CommitReceipt, StageBoundary, StageDeferredCheck, StageHead, StageOutcome,
     StagePathOutcome, StagePathResult, StagePlanIntent, StageReceipt, StageRecovery,
-    StageViolation, VcsWriteProvider,
+    StageViolation, SyncIntent, SyncOutcome, SyncPreview, SyncReceipt, SyncRecheck, SyncRequest,
+    VcsWriteProvider,
 };
 use synvelis_project::vcs::{
     IndexEntryMode, ProjectScope, StagedSnapshot, VcsCancel, VcsError, VcsReadProvider,
@@ -56,6 +57,22 @@ impl VcsWriteProvider for GitVcsProvider {
 
     fn commit(&self, intent: &CommitIntent, cancel: &VcsCancel) -> CommitReceipt {
         super::commit::commit(self, intent, cancel)
+    }
+
+    fn preview_sync(
+        &self,
+        request: &SyncRequest,
+        cancel: &VcsCancel,
+    ) -> Result<SyncPreview, SyncOutcome> {
+        super::sync::preview(self, request, cancel)
+    }
+
+    fn push_sync(&self, intent: SyncIntent, cancel: &VcsCancel) -> SyncReceipt {
+        super::sync::push(self, intent, cancel)
+    }
+
+    fn reconcile_sync(&self, recheck: &SyncRecheck, cancel: &VcsCancel) -> SyncReceipt {
+        super::sync::reconcile(self, recheck, cancel)
     }
 }
 

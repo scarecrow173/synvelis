@@ -11,7 +11,7 @@
 //! [`LfsPointer`] (the small text pointer that *names* an LFS
 //! object — it is never the object's bytes).
 
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdout, Command, Output, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -209,6 +209,82 @@ impl GitRunner {
             output.status.code(),
             self.remote.scheme(),
         ))
+    }
+
+    /// Local sync plumbing needs exact exit codes and optional binary stdin.
+    /// Bound captured bytes without exposing raw output beyond the adapter.
+    pub(super) fn run_sync(
+        &self,
+        dir: &Path,
+        args: &[&str],
+        input: Option<Vec<u8>>,
+        stdout_limit: usize,
+        cx: &ProviderContext,
+    ) -> Result<Output, ProviderError> {
+        let mut cmd = self.command(Some(dir), args, cx)?;
+        for key in [
+            "GIT_DIR",
+            "GIT_COMMON_DIR",
+            "GIT_WORK_TREE",
+            "GIT_NAMESPACE",
+            "GIT_OBJECT_DIRECTORY",
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+            "GIT_INDEX_FILE",
+            "GIT_SHALLOW_FILE",
+            "GIT_GRAFT_FILE",
+            "GIT_CONFIG",
+            "GIT_CONFIG_PARAMETERS",
+        ] {
+            cmd.env_remove(key);
+        }
+        for (key, _) in std::env::vars_os() {
+            if key
+                .to_string_lossy()
+                .to_ascii_uppercase()
+                .starts_with("GIT_TRACE")
+            {
+                cmd.env_remove(key);
+            }
+        }
+        cmd.env("LC_ALL", "C")
+            .stdin(if input.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = cmd.spawn().map_err(|e| spawn_error("git", &e))?;
+        if let Some(bytes) = input {
+            let mut stdin = child.stdin.take().expect("piped");
+            // A rejecting receiver may close stdin before consuming the pack.
+            // Its exit status and report, not a broken pipe, determine the outcome.
+            std::thread::spawn(move || {
+                let _ = stdin.write_all(&bytes);
+            });
+        }
+        let stdout = child.stdout.take().expect("piped");
+        let stderr = child.stderr.take().expect("piped");
+        let stdout = drain_prefix(stdout, stdout_limit);
+        let stderr = drain_prefix(stderr, 8192);
+        wait_bounded(&mut child, cx)?;
+        let status = child
+            .try_wait()
+            .map_err(|_| ProviderError::new(ProviderErrorKind::TransientIo, "git wait failed"))?
+            .expect("reaped by wait_bounded");
+        let (stdout, truncated) = wait_for_drain(&stdout, cx)?;
+        let (stderr, _) = wait_for_drain(&stderr, cx)?;
+        if truncated {
+            return Err(ProviderError::new(
+                ProviderErrorKind::BudgetExceeded,
+                "git output exceeded sync size bound",
+            ));
+        }
+        Ok(Output {
+            status,
+            stdout,
+            stderr,
+        })
     }
 
     /// Runs `git <args>` returning stdout bytes, killing the child
@@ -446,6 +522,49 @@ fn drain(mut pipe: impl Read + Send + 'static) -> JoinHandle<Vec<u8>> {
 
 fn join_drain(h: JoinHandle<Vec<u8>>) -> Vec<u8> {
     h.join().unwrap_or_default()
+}
+
+fn drain_prefix(
+    mut pipe: impl Read + Send + 'static,
+    limit: usize,
+) -> mpsc::Receiver<(Vec<u8>, bool)> {
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let mut truncated = false;
+        let mut chunk = [0u8; 8192];
+        loop {
+            match pipe.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(n) => {
+                    let kept = n.min(limit - buf.len());
+                    buf.extend_from_slice(&chunk[..kept]);
+                    truncated |= kept < n;
+                }
+                Err(_) => return,
+            }
+        }
+        let _ = tx.send((buf, truncated));
+    });
+    rx
+}
+
+fn wait_for_drain(
+    rx: &mpsc::Receiver<(Vec<u8>, bool)>,
+    cx: &ProviderContext,
+) -> Result<(Vec<u8>, bool), ProviderError> {
+    loop {
+        match rx.recv_timeout(WAIT_POLL) {
+            Ok(bytes) => return Ok(bytes),
+            Err(mpsc::RecvTimeoutError::Timeout) => cx.check_interrupts()?,
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                return Err(ProviderError::new(
+                    ProviderErrorKind::TransientIo,
+                    "git output read failed",
+                ));
+            }
+        }
+    }
 }
 
 /// Polls the child until exit, killing it on cancel/deadline.

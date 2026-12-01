@@ -1,4 +1,4 @@
-//! Explicit stage and commit contracts, independent of the read port.
+//! Explicit stage, commit, and remote sync contracts, independent of the read port.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -8,6 +8,10 @@ use crate::{IndexGeneration, ProjectRevision};
 
 pub use super::commit::{
     CommitHook, CommitIdentity, CommitIntent, CommitOutcome, CommitReceipt, CommitViolation,
+};
+pub use super::sync::{
+    SyncIntent, SyncOutcome, SyncPreview, SyncReceipt, SyncRecheck, SyncRelation, SyncRequest,
+    SyncTracking,
 };
 
 /// Caller-supplied approval for the exact intent. The caller owns consent.
@@ -277,5 +281,27 @@ pub trait VcsWriteProvider {
     /// Commits the exact approved staged input, without implicitly staging files.
     fn commit(&self, _intent: &CommitIntent, _cancel: &VcsCancel) -> CommitReceipt {
         CommitReceipt::unsupported()
+    }
+
+    /// Reads the remote and compares fixed commits without a remote write.
+    ///
+    /// # Errors
+    /// Returns a typed sync failure if the comparison cannot be established.
+    fn preview_sync(
+        &self,
+        _request: &SyncRequest,
+        _cancel: &VcsCancel,
+    ) -> Result<SyncPreview, SyncOutcome> {
+        Err(SyncOutcome::Unsupported)
+    }
+
+    /// Consumes approval for one conditional fast-forward attempt; never retries.
+    fn push_sync(&self, _intent: SyncIntent, _cancel: &VcsCancel) -> SyncReceipt {
+        SyncReceipt::new(SyncOutcome::Unsupported)
+    }
+
+    /// Reads the remote after an ambiguous attempt; never sends another push.
+    fn reconcile_sync(&self, _recheck: &SyncRecheck, _cancel: &VcsCancel) -> SyncReceipt {
+        SyncReceipt::new(SyncOutcome::Unsupported)
     }
 }

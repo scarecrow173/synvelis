@@ -13,7 +13,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use synvelis_library::{GitVcsConfig, GitVcsProvider};
+use synvelis_library::{GitRemoteUrl, GitVcsConfig, GitVcsProvider};
 use synvelis_project::vcs::{ProjectPath, VcsReadProvider};
 
 use super::TempTree;
@@ -121,13 +121,34 @@ impl VcsGitFixture {
 
     /// Installs an executable shell hook in the fixture's isolated hook directory.
     pub fn hook(&self, name: &str, body: &str) {
-        let path = self.tmp.join("no-hooks").join(name);
-        fs::write(&path, format!("#!/bin/sh\nset -eu\n{body}\n")).expect("write hook");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("make executable");
-        }
+        install_hook(&self.tmp.join("no-hooks").join(name), body);
+    }
+
+    /// Creates a sibling bare remote, using a real file URL and isolated hooks.
+    pub fn bare_remote(&self, name: &str) -> PathBuf {
+        let remote = self.tmp.join(name);
+        fs::create_dir(&remote).expect("bare remote dir");
+        let format = format!(
+            "--object-format={}",
+            self.git(&["rev-parse", "--show-object-format"])
+        );
+        git(
+            &remote,
+            &["init", "--bare", "--initial-branch=main", &format],
+        );
+        let hooks = plain_path(&remote.join("hooks"))
+            .to_string_lossy()
+            .replace('\\', "/");
+        git(&remote, &["config", "core.hooksPath", &hooks]);
+        let url = GitRemoteUrl::parse(remote.to_str().unwrap()).expect("file URL");
+        self.git(&["remote", "add", name, url.as_str()]);
+        self.git(&[
+            "push",
+            "--no-verify",
+            name,
+            "refs/heads/main:refs/heads/main",
+        ]);
+        remote
     }
 
     /// Lays down a local LFS object for `oid` (64-hex sha256) with
@@ -174,5 +195,19 @@ impl VcsGitFixture {
         )
         .expect("detect");
         info.repository_id
+    }
+}
+
+/// Installs a receiver hook in a bare fixture.
+pub fn bare_hook(remote: &Path, name: &str, body: &str) {
+    install_hook(&remote.join("hooks").join(name), body);
+}
+
+fn install_hook(path: &Path, body: &str) {
+    fs::write(path, format!("#!/bin/sh\nset -eu\n{body}\n")).expect("write hook");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("make executable");
     }
 }
