@@ -1,0 +1,1499 @@
+{
+  "schema": "syn.sv659.authorization-boundary-matrix/v1",
+  "issue": "https://github.com/scarecrow173/synvelis/issues/659",
+  "metadata": {
+    "slice": 8,
+    "branch": "design/659-authorization-boundary",
+    "date": "2026-12-01",
+    "base_sha": "6fe19b057cd3c45dfa1169a4a3b3d38ccb9f4e74",
+    "source_inventory": "evidence/sv659/inventory.json",
+    "head_sha": null,
+    "head_resolution": "自参照する commit SHA は本文に埋め込めない。同ファイルを公開した PR の head SHA / git rev-parse HEAD を照合する。",
+    "pr_745_merged_at_base": false,
+    "sync_state": "設計同期のみ。Required proof は NotRun、検証済み Sync Commit は更新しない。"
+  },
+  "vocabulary": {
+    "extractable": "局所判定の semantics を保って production から抽出可能。実装済みではない。",
+    "blocked": "指定 subject 全体を直接 proof する抽出は不可。局所部分が抽出可能な場合は seam に記す。",
+    "not_required": "必要保証を公開経路の PT 等で満たすためこの Property 専用の抽出は不要。",
+    "classification": "要求状態と実行結果を分ける。Deferred BE は PT を外さない。PT十分は残留リスク・mutation・レビュー条件を伴う。Required候補は接続後に保証強度を確定する。"
+  },
+  "execution_budgets": {
+    "wire_pt": {
+      "cases_per_test": 256,
+      "wall_clock_seconds": 120,
+      "scope": "後続の選択 PT の事前上限。既存ケース数、build 冷間時間は別計測。"
+    },
+    "policy_pt": {
+      "cases_per_test": 64,
+      "wall_clock_seconds": 120,
+      "scope": "後続の選択 PT の事前上限。既存ケース数、build 冷間時間は別計測。"
+    },
+    "local_be": {
+      "wall_clock_seconds": 300,
+      "scope": "後続の 1 harness 単位、compile/symex/solver を含む仮上限。超過は原因と bound を再評価し Pass にしない。peak memory 未計測。"
+    },
+    "conformance": {
+      "wall_clock_seconds": 180,
+      "scope": "後続の 1 接続 profile 当たりの仮上限。build 冷間時間は別計測。"
+    },
+    "ordering_model": {
+      "wall_clock_seconds": 300,
+      "scope": "後続で Required と判定された場合の 1 有限構成当たりの仮上限。model と state bound は未確定。"
+    }
+  },
+  "rerun_methods": {
+    "formal_property_lane": "既存は mise run test-formal。seed と対象 Property ID を記録し、変更影響に応じて公開入口の対象 regression を含める。",
+    "future_selective_kani": "後続に harness ID を登録し、mise run test-formal-kani の選択入口で synvelis-gateway の該当 harness だけ再実行する。ID、bound、時間、verdict、mutation/revert/post-revert を記録。この slice では実行しない。",
+    "future_conformance": "後続でケースを formal lane または mise run test synvelis-gateway に登録。対象実装、対象ケースと決定的な入力/trace を記録して再実行。",
+    "future_ordering_model": "必要性を判定してから model、設定、正規再実行入口を別 slice で登録。局所 proof の Pass では代用しない。"
+  },
+  "connection_profiles": {
+    "bind_operation": {
+      "property_group": "bind_operation_interpretation",
+      "primary_layer": "bind_operation",
+      "property_ids": [
+        "GP-P01",
+        "GP-P02",
+        "GP-P03",
+        "GP-P04",
+        "GP-P05",
+        "GP-P06",
+        "GP-P07",
+        "GP-P08",
+        "GP-P09",
+        "GP-P10",
+        "GP-P11",
+        "GP-P12"
+      ],
+      "subject": "Gateway::bind / OperationRequest / AdapterSeal",
+      "source_refs": [
+        "crates/synvelis-gateway/src/gateway.rs::Gateway::bind",
+        "crates/synvelis-gateway/src/request.rs::AdapterSeal",
+        "crates/synvelis-gateway/src/request.rs::OperationRequest"
+      ],
+      "input_state_domain": "WireRequest、adapter 発行 caller、capability/schema registry、target/consistency/args、参照候補",
+      "included_dependencies": "公開 parse → bind、registry と schema 選択、adapter metadata",
+      "excluded_dependencies": "transport 認証全体、実 executor、認可 proof",
+      "assumptions": "caller は信頼済み adapter、参照文字列は grant の付与ではない",
+      "bounds": "登録済み fixture と各不一致の代表。BE なし",
+      "abstractions": "権限 subject と payload の由来を区別",
+      "required_assurance_kind": "Property Tested + 公開 API conformance",
+      "classification": "PT/統合",
+      "classification_reason": "registry/transport 契約の接続を公開入口で観測する必要がある",
+      "residual_risks": "認証、registry 全実装、実 dispatch の整合は未証明",
+      "independent_oracle": "adapter metadata の期待値と fixture の operation/拒否を比較。wire/args の同名メタデータと caller を混同しない。",
+      "production_connection_conditions": "parse した payload と別経路の CallerIdentity を bind し、principal/adapter、project、registered descriptor 由来 domain、target と consistency を照合。task/grant は後段で store と照合。",
+      "execution_budget": [
+        "conformance"
+      ],
+      "execution_trigger": "adapter、registry、schema、bind target/consistency の変更",
+      "rerun_method": [
+        "formal_property_lane",
+        "future_conformance"
+      ],
+      "pure_extraction": {
+        "target": "not_applicable",
+        "status": "blocked",
+        "seam": "公開 Gateway::bind を seam として維持",
+        "production_connection": "公開 API と実 adapter metadata を経由",
+        "blockers": "registry、schema、id 発行、adapter seal の依存を除くと公開契約ではなくなる",
+        "fallback_method": "公開 API PT と adapter conformance"
+      },
+      "docs_refs": [
+        {
+          "path": "docs/designs/issue-659-verification-redesign.md",
+          "heading": "7.3 slice 8 Authorization boundary"
+        },
+        {
+          "path": "docs/specs/formal-verification.md",
+          "heading": "synvelis#659 slice 8 の同期点（2026-12-01）"
+        }
+      ],
+      "test_spec_refs": [
+        {
+          "path": "docs/test-specs/issue-659-verification-redesign.md",
+          "heading": "slice 8 Authorization boundary oracle"
+        }
+      ]
+    },
+    "external_dependencies": {
+      "property_group": "external_store_oracle_clock",
+      "primary_layer": "external_dependencies",
+      "property_ids": [
+        "GP-P01",
+        "GP-P02",
+        "GP-P03",
+        "GP-P04",
+        "GP-P05",
+        "GP-P06",
+        "GP-P07",
+        "GP-P08",
+        "GP-P09",
+        "GP-P10",
+        "GP-P11",
+        "GP-P12"
+      ],
+      "subject": "PolicyStore / ResourceOracle / PolicyClock と評価時の呼出順",
+      "source_refs": [
+        "crates/synvelis-gateway/src/store.rs::PolicyStore",
+        "crates/synvelis-gateway/src/durable_policy.rs::FilePolicyStore",
+        "crates/synvelis-gateway/src/grant.rs::ResourceOracle",
+        "crates/synvelis-gateway/src/snapshot.rs::ProjectOracle",
+        "crates/synvelis-gateway/src/clock.rs::PolicyClock"
+      ],
+      "input_state_domain": "task/permit/grant miss/hit、時計の境界、epoch、resource known/unresolved、spend の成功/失敗",
+      "included_dependencies": "InMemoryPolicyStore/FilePolicyStore、StaticOracle/ProjectOracle、ManualClock/SystemClock、呼出しと副作用の観測",
+      "excluded_dependencies": "FS crash、project fence と並行性の全順序、時刻源の単調性",
+      "assumptions": "ResourceOracle は評価 snapshot の facts、PolicyStore は一操作ずつ原子的。同一評価に全体 snapshot は仮定しない。",
+      "bounds": "単一評価の scripted trace と小さい順次状態。ordering model の有限軸は後続で決定。",
+      "abstractions": "production shell の各観測点を保持し、層をまたいだ原子性は仮定しない",
+      "required_assurance_kind": "Property Tested + 実装 conformance；ordering は Model Checked 候補",
+      "classification": "PT/conformance + Model候補",
+      "classification_reason": "副作用と順序を pure helper の Pass に含められない",
+      "residual_risks": "永続化の失敗、poison、並行更新、revoke/commit の直列化は未証明。FilePolicyStore はメモリ消費に成功してから append に失敗した場合に poison し、当該呼出しはメモリ側の成功値を返す。",
+      "independent_oracle": "独立した呼出 trace・前後状態・deny reason。実依存と test double の観測を個別に期待契約と比較。",
+      "production_connection_conditions": "短絡時は未到達依存を呼ばず、呼出時の now/epoch/record と project/resource を保つ。try_consume_apply は fresh revalidation、失敗時は fresh reason。公開 decision と消費の一致を確認。",
+      "execution_budget": [
+        "conformance",
+        "ordering_model"
+      ],
+      "execution_trigger": "store/oracle/clock、評価時参照順、durable log・fence の変更",
+      "rerun_method": [
+        "future_conformance",
+        "future_ordering_model"
+      ],
+      "pure_extraction": {
+        "target": "decision_core",
+        "status": "blocked",
+        "seam": "外部呼出しは shell に残す。局所の純粋な再検証は GP-P04/P12。",
+        "production_connection": "実 store/oracle/clock と script double を別々に conformance",
+        "blockers": "Arc<dyn ...> の呼出し、lock、FS、実時刻は純粋な状態遷移で直接証明できない",
+        "fallback_method": "実実装 conformance、必要に応じ ordering model"
+      },
+      "docs_refs": [
+        {
+          "path": "docs/designs/issue-659-verification-redesign.md",
+          "heading": "7.3 slice 8 Authorization boundary"
+        },
+        {
+          "path": "docs/specs/formal-verification.md",
+          "heading": "synvelis#659 slice 8 の同期点（2026-12-01）"
+        }
+      ],
+      "test_spec_refs": [
+        {
+          "path": "docs/test-specs/issue-659-verification-redesign.md",
+          "heading": "slice 8 Authorization boundary oracle"
+        }
+      ]
+    }
+  },
+  "rows": [
+    {
+      "property_id": "GW-P01",
+      "property_group": "wire_authority_implicit_scan",
+      "primary_layer": "wire_request",
+      "subject": "文書化済み forbidden key が production scan で欠落しない",
+      "source_refs": [
+        "crates/synvelis-gateway/src/wire.rs::FORBIDDEN_AUTHORITY_FIELDS",
+        "crates/synvelis-gateway/src/wire.rs::FORBIDDEN_IMPLICIT_TARGET_FIELDS",
+        "crates/synvelis-gateway/src/wire.rs::WireRequest::parse"
+      ],
+      "existing_test": {
+        "path": "crates/synvelis-gateway/tests/formal_journal/wire.rs",
+        "symbol": "documented_forbidden_lists_stay_in_product"
+      },
+      "input_state_domain": "test-local authority/implicit 集合の各キー",
+      "included_dependencies": "トップレベルキーの所属判定と走査",
+      "excluded_dependencies": "serde_json::from_value、internally tagged enum、raw JSON decode",
+      "assumptions": "テスト側の契約は製品 const から生成しない",
+      "bounds": "authority 13、implicit 5 を全件確認",
+      "abstractions": "製品表との完全一致でなく契約集合の包含",
+      "required_assurance_kind": "Bounded Exhaustive + Property Tested",
+      "classification": "Required",
+      "classification_reason": "宣言済みの権限境界を守るには全契約キーの拒否が必要",
+      "residual_risks": "製品追加キーの契約妥当性、wire 以外の入力",
+      "independent_oracle": "test-local literal から subset pin。製品側に追加を許すが、削除は検出する。既存 M-WIRE-TOKEN を参照。",
+      "production_connection_conditions": "公開 const の包含を保ち、公開 parse でも全契約キーが対応する分類とキーを返す",
+      "execution_budget": [
+        "wire_pt",
+        "local_be"
+      ],
+      "execution_trigger": "forbidden 表、キー比較、parse 接続の変更",
+      "rerun_method": [
+        "formal_property_lane",
+        "future_selective_kani"
+      ],
+      "pure_extraction": {
+        "target": "structural_scan",
+        "status": "extractable",
+        "seam": "Value の借用キー view を受ける同一 production scan。判定と該当キーを返し、公開 error は呼出側で構築。",
+        "production_connection": "公開 const の包含を保ち、公開 parse でも全契約キーが対応する分類とキーを返す",
+        "blockers": "有限キー射影の一致が未確認なら proof は成立しない",
+        "fallback_method": "現行 subset pin + parse PT と削除 mutation。Required BE は未達のまま。"
+      },
+      "connection_profiles": [],
+      "docs_refs": [
+        {
+          "path": "docs/designs/issue-659-verification-redesign.md",
+          "heading": "7.3 slice 8 Authorization boundary"
+        },
+        {
+          "path": "docs/specs/formal-verification.md",
+          "heading": "synvelis#659 slice 8 の同期点（2026-12-01）"
+        }
+      ],
+      "test_spec_refs": [
+        {
+          "path": "docs/test-specs/issue-659-verification-redesign.md",
+          "heading": "slice 8 Authorization boundary oracle"
+        }
+      ],
+      "proof_verdict": "NotRun"
+    },
+    {
+      "property_id": "GW-P02",
+      "property_group": "parse_closedness_acceptance",
+      "primary_layer": "wire_request",
+      "subject": "JSON Value の parse が panic せず、拒否分類が閉じる",
+      "source_refs": [
+        "crates/synvelis-gateway/src/wire.rs::WireRequest::parse"
+      ],
+      "existing_test": {
+        "path": "crates/synvelis-gateway/tests/formal_journal/wire.rs",
+        "symbol": "parse_never_panics_and_errors_are_closed"
+      },
+      "input_state_domain": "生成された object/array/scalar Value",
+      "included_dependencies": "トップレベルと nested scan、serde 変換",
+      "excluded_dependencies": "raw byte decoder、全深さ・サイズ、OOM",
+      "assumptions": "既に構築済みの Value を渡す",
+      "bounds": "既存 arb_json_value の prop_recursive(4, 48, 8) と各 collection 0..8（256 cases）。bounded proof なし",
+      "abstractions": "理由本文でなくエラー分類を照合",
+      "required_assurance_kind": "Property Tested",
+      "classification": "Deferred BE",
+      "classification_reason": "serde 全結合を局所化できない。段階的な scan 抽出後に局所 BE を再評価",
+      "residual_risks": "深い/巨大な JSON、重複キー、serde 実装、allocation",
+      "independent_oracle": "独立の三分類照合（SelfDeclaredAuthority / ImplicitTargetRejected / MalformedRequest）と panic 不発",
+      "production_connection_conditions": "Value から公開 parse へ渡し、エラー variant が独立集合内",
+      "execution_budget": [
+        "wire_pt"
+      ],
+      "execution_trigger": "serde、エラー変換、parse branch の変更",
+      "rerun_method": [
+        "formal_property_lane"
+      ],
+      "pure_extraction": {
+        "target": "structural_scan",
+        "status": "blocked",
+        "seam": "scan と serde 変換を分け、変換そのものは production parse のまま",
+        "production_connection": "Value から公開 parse へ渡し、エラー variant が独立集合内",
+        "blockers": "Value と serde の型変換・割当てを置換すると同一実装でなくなる",
+        "fallback_method": "生成 PT と invalid shape の負例。"
+      },
+      "connection_profiles": [],
+      "docs_refs": [
+        {
+          "path": "docs/designs/issue-659-verification-redesign.md",
+          "heading": "7.3 slice 8 Authorization boundary"
+        },
+        {
+          "path": "docs/specs/formal-verification.md",
+          "heading": "synvelis#659 slice 8 の同期点（2026-12-01）"
+        }
+      ],
+      "test_spec_refs": [
+        {
+          "path": "docs/test-specs/issue-659-verification-redesign.md",
+          "heading": "slice 8 Authorization boundary oracle"
+        }
+      ],
+      "proof_verdict": "NotRun"
+    },
+    {
+      "property_id": "GW-P03",
+      "property_group": "parse_closedness_acceptance",
+      "primary_layer": "wire_request",
+      "subject": "公開 parse が受理した Value は独立 allow-list model を満たす",
+      "source_refs": [
+        "crates/synvelis-gateway/src/wire.rs::WireRequest::parse",
+        "crates/synvelis-gateway/src/wire.rs::allowed_target_keys"
+      ],
+      "existing_test": {
+        "path": "crates/synvelis-gateway/tests/formal_journal/wire.rs",
+        "symbol": "accepted_values_satisfy_allowlist_model"
+      },
+      "input_state_domain": "near-valid request と不正候補",
+      "included_dependencies": "公開 parser と独立構造 model",
+      "excluded_dependencies": "全 JSON での双方向等価、schema args 解釈",
+      "assumptions": "受理を assume せず、成功時のみ含意を検査。別に正例を確保",
+      "bounds": "既存 arb_wire_request（256 cases）。bounded proof なし",
+      "abstractions": "型・タグ・位置を持つ test-local 構造 model",
+      "required_assurance_kind": "Required Property Tested + independent model（BE は Deferred）",
+      "classification": "Deferred BE",
+      "classification_reason": "受理 model/PT 自体は Required。構造 scan と serde 結合を切り分けた後に前者を BE 再評価",
+      "residual_risks": "含意の逆、未生成 JSON、内部タグ変換",
+      "independent_oracle": "model_allows の test-local 許可表。production parser・許可配列から期待値を生成しない。",
+      "production_connection_conditions": "公開 parse の成功側で independent model を比較し、有効な各形状の正例も通す",
+      "execution_budget": [
+        "wire_pt"
+      ],
+      "execution_trigger": "wire 形状、タグ、field allow-list、serde 属性の変更",
+      "rerun_method": [
+        "formal_property_lane"
+      ],
+      "pure_extraction": {
+        "target": "structural_scan",
+        "status": "blocked",
+        "seam": "既知 variant の nested 構造だけは scan に抽出",
+        "production_connection": "公開 parse の成功側で independent model を比較し、有効な各形状の正例も通す",
+        "blockers": "構造 scan 成功は deserialize 成功と同値でない",
+        "fallback_method": "既存独立 model/PT、許可判定の mutation と正例レビュー。"
+      },
+      "connection_profiles": [],
+      "docs_refs": [
+        {
+          "path": "docs/designs/issue-659-verification-redesign.md",
+          "heading": "7.3 slice 8 Authorization boundary"
+        },
+        {
+          "path": "docs/specs/formal-verification.md",
+          "heading": "synvelis#659 slice 8 の同期点（2026-12-01）"
+        }
+      ],
+      "test_spec_refs": [
+        {
+          "path": "docs/test-specs/issue-659-verification-redesign.md",
+          "heading": "slice 8 Authorization boundary oracle"
+        }
+      ],
+      "proof_verdict": "NotRun"
+    },
+    {
+      "property_id": "GW-P04",
+      "property_group": "wire_authority_implicit_scan",
+      "primary_layer": "wire_request",
+      "subject": "トップレベル authority key を分類・field echo 付きで拒否",
+      "source_refs": [
+        "crates/synvelis-gateway/src/wire.rs::WireRequest::parse"
+      ],
+      "existing_test": {
+        "path": "crates/synvelis-gateway/tests/formal_journal/wire.rs",
+        "symbol": "authority_fields_rejected"
+      },
+      "input_state_domain": "authority key と任意の JSON 値、他キーの有無",
+      "included_dependencies": "トップレベル存在照合と authority 選択",
+      "excluded_dependencies": "serde_json::from_value、internally tagged enum、raw JSON decode",
+      "assumptions": "値は読まないことを production helper のインターフェースで保証",
+      "bounds": "契約 13 キーの各 singleton と同じクラスの複数キー代表",
+      "abstractions": "値を観測しないキー view。文字列照合は維持",
+      "required_assurance_kind": "Bounded Exhaustive + Property Tested",
+      "classification": "Required",
+      "classification_reason": "authority 拒否が値や serde 結果に左右されないことを有界網羅する",
+      "residual_risks": "契約外キー、全オブジェクト構造、通信経路",
+      "independent_oracle": "test-local authority literal と期待 variant/field。M-WIRE-TOKEN の既存検出証拠。",
+      "production_connection_conditions": "公開 parse のエラー variant と選ばれた field が一致。複数同クラス時の順序は production 表の走査順",
+      "execution_budget": [
+        "wire_pt",
+        "local_be"
+      ],
+      "execution_trigger": "authority 表、探索・field 変換の変更",
+      "rerun_method": [
+        "formal_property_lane",
+        "future_selective_kani"
+      ],
+      "pure_extraction": {
+        "target": "structural_scan",
+        "status": "extractable",
+        "seam": "Value の借用キー view を受ける同一 production scan。判定と該当キーを返し、公開 error は呼出側で構築。",
+        "production_connection": "公開 parse のエラー variant と選ばれた field が一致。複数同クラス時の順序は production 表の走査順",
+        "blockers": "列挙トークンへの翻訳が衝突・欠落すると適用不能",
+        "fallback_method": "公開 parse PT とキー削除の負例。Required BE は未達のまま。"
+      },
+      "connection_profiles": [],
+      "docs_refs": [
+        {
+          "path": "docs/designs/issue-659-verification-redesign.md",
+          "heading": "7.3 slice 8 Authorization boundary"
+        },
+        {
+          "path": "docs/specs/formal-verification.md",
+          "heading": "synvelis#659 slice 8 の同期点（2026-12-01）"
+        }
+      ],
+      "test_spec_refs": [
+        {
+          "path": "docs/test-specs/issue-659-verification-redesign.md",
+          "heading": "slice 8 Authorization boundary oracle"
+        }
+      ],
+      "proof_verdict": "NotRun"
+    },
+    {
+      "property_id": "GW-P05",
+      "property_group": "wire_authority_implicit_scan",
+      "primary_layer": "wire_request",
+      "subject": "トップレベル implicit key を分類・field echo 付きで拒否",
+      "source_refs": [
+        "crates/synvelis-gateway/src/wire.rs::WireRequest::parse"
+      ],
+      "existing_test": {
+        "path": "crates/synvelis-gateway/tests/formal_journal/wire.rs",
+        "symbol": "implicit_target_fields_rejected"
+      },
+      "input_state_domain": "implicit key と任意の JSON 値、authority なし",
+      "included_dependencies": "implicit key 選択、トップレベル照合",
+      "excluded_dependencies": "serde_json::from_value、internally tagged enum、raw JSON decode",
+      "assumptions": "authority は含めない。競合は GW-P06 で担保",
+      "bounds": "契約 5 キーの各 singleton と同じクラスの複数キー代表",
+      "abstractions": "値を除くがキーと位置は保持",
+      "required_assurance_kind": "Bounded Exhaustive + Property Tested",
+      "classification": "Required",
+      "classification_reason": "暗黙 target を拒否する有限クラスを全件確認する",
+      "residual_risks": "追加キーや bind 後の target 解決は別契約",
+      "independent_oracle": "test-local implicit literal と期待 variant/field。",
+      "production_connection_conditions": "公開 parse で implicit variant と選択 field が一致。複数時は現行の表の順序を保つ",
+      "execution_budget": [
+        "wire_pt",
+        "local_be"
+      ],
+      "execution_trigger": "implicit 表、探索・field 変換の変更",
+      "rerun_method": [
+        "formal_property_lane",
+        "future_selective_kani"
+      ],
+      "pure_extraction": {
+        "target": "structural_scan",
+        "status": "extractable",
+        "seam": "Value の借用キー view を受ける同一 production scan。判定と該当キーを返し、公開 error は呼出側で構築。",
+        "production_connection": "公開 parse で implicit variant と選択 field が一致。複数時は現行の表の順序を保つ",
+        "blockers": "serde 後の拒否では scan の正しい分類を代替できない",
+        "fallback_method": "公開 parse PT と implicit check の負例。Required BE は未達のまま。"
+      },
+      "connection_profiles": [],
+      "docs_refs": [
+        {
+          "path": "docs/designs/issue-659-verification-redesign.md",
+          "heading": "7.3 slice 8 Authorization boundary"
+        },
+        {
+          "path": "docs/specs/formal-verification.md",
+          "heading": "synvelis#659 slice 8 の同期点（2026-12-01）"
+        }
+      ],
+      "test_spec_refs": [
+        {
+          "path": "docs/test-specs/issue-659-verification-redesign.md",
+          "heading": "slice 8 Authorization boundary oracle"
+        }
+      ],
+      "proof_verdict": "NotRun"
+    },
+    {
+      "property_id": "GW-P06",
+      "property_group": "wire_authority_implicit_scan",
+      "primary_layer": "wire_request",
+      "subject": "authority 拒否が implicit 拒否より先行",
+      "source_refs": [
+        "crates/synvelis-gateway/src/wire.rs::WireRequest::parse"
+      ],
+      "existing_test": {
+        "path": "crates/synvelis-gateway/tests/formal_journal/wire.rs",
+        "symbol": "authority_precedes_implicit_target"
+      },
+      "input_state_domain": "両クラスがトップレベルに存在",
+      "included_dependencies": "二段 scan と短絡順",
+      "excluded_dependencies": "serde_json::from_value、internally tagged enum、raw JSON decode",
+      "assumptions": "両方を正確なキーとして表現",
+      "bounds": "契約 13×5 組を網羅。重複・同クラス全組合せは含めない",
+      "abstractions": "キー存在だけを見て値を除外",
+      "required_assurance_kind": "Bounded Exhaustive + Property Tested",
+      "classification": "Required",
+      "classification_reason": "片方ずつの拒否では競合時の分類回帰を検出できない",
+      "residual_risks": "全 malformed/serde 誤り間の優先順位",
+      "independent_oracle": "test-local 二集合を交差させて authority variant とキーを期待。",
+      "production_connection_conditions": "公開 parse の分類・field echo が同じであり、後段エラーで上書きされない",
+      "execution_budget": [
+        "wire_pt",
+        "local_be"
+      ],
+      "execution_trigger": "scan 順序、早期 return、エラー合成の変更",
+      "rerun_method": [
+        "formal_property_lane",
+        "future_selective_kani"
+      ],
+      "pure_extraction": {
+        "target": "structural_scan",
+        "status": "extractable",
+        "seam": "Value の借用キー view を受ける同一 production scan。判定と該当キーを返し、公開 error は呼出側で構築。",
+        "production_connection": "公開 parse の分類・field echo が同じであり、後段エラーで上書きされない",
+        "blockers": "一つの合成フラグだけでは両方存在する分岐が消える",
+        "fallback_method": "公開 parse PT と順序変更の負例。Required BE は未達のまま。"
+      },
+      "connection_profiles": [],
+      "docs_refs": [
+        {
+          "path": "docs/designs/issue-659-verification-redesign.md",
+          "heading": "7.3 slice 8 Authorization boundary"
+        },
+        {
+          "path": "docs/specs/formal-verification.md",
+          "heading": "synvelis#659 slice 8 の同期点（2026-12-01）"
+        }
+      ],
+      "test_spec_refs": [
+        {
+          "path": "docs/test-specs/issue-659-verification-redesign.md",
+          "heading": "slice 8 Authorization boundary oracle"
+        }
+      ],
+      "proof_verdict": "NotRun"
+    },
+    {
+      "property_id": "GW-P07",
+      "property_group": "wire_authority_implicit_scan",
+      "primary_layer": "wire_request",
+      "subject": "args 下の同名キーをトップレベル拒否にしない",
+      "source_refs": [
+        "crates/synvelis-gateway/src/wire.rs::WireRequest::parse"
+      ],
+      "existing_test": {
+        "path": "crates/synvelis-gateway/tests/formal_journal/wire.rs",
+        "symbol": "forbidden_keys_nested_under_args_not_rejected"
+      },
+      "input_state_domain": "妥当な外形と args 内に置いた契約キー",
+      "included_dependencies": "公開 parse と args の不透明通過",
+      "excluded_dependencies": "Gateway::bind の args schema、他の nested 位置",
+      "assumptions": "トップレベルは独立の有効 fixture、args schema は未評価",
+      "bounds": "現行 256 cases。有限 proof なし",
+      "abstractions": "位置を保持し、値の業務意味は評価しない",
+      "required_assurance_kind": "Property Tested",
+      "classification": "PT十分",
+      "classification_reason": "公開 parser の結合挙動は位置対照の PT・mutation・レビューで確認できる",
+      "residual_risks": "任意深さ・args schema での受理までは保証しない",
+      "independent_oracle": "test-local キーを args と top-level に置く位置対照。再帰 scan の mutation 候補。",
+      "production_connection_conditions": "公開 parse で args 内の同名キーを authority/implicit 分類にしない",
+      "execution_budget": [
+        "wire_pt"
+      ],
+      "execution_trigger": "args 処理、キー view の位置、再帰導入の変更",
+      "rerun_method": [
+        "formal_property_lane"
+      ],
+      "pure_extraction": {
+        "target": "structural_scan",
+        "status": "not_required",
+        "seam": "Value の借用キー view を受ける同一 production scan。判定と該当キーを返し、公開 error は呼出側で構築。",
+        "production_connection": "公開 parse で args 内の同名キーを authority/implicit 分類にしない",
+        "blockers": "位置を落とした view では非拒否を保証できない",
+        "fallback_method": "位置対照 PT・不要な再帰の負例レビュー。"
+      },
+      "connection_profiles": [],
+      "docs_refs": [
+        {
+          "path": "docs/designs/issue-659-verification-redesign.md",
+          "heading": "7.3 slice 8 Authorization boundary"
+        },
+        {
+          "path": "docs/specs/formal-verification.md",
+          "heading": "synvelis#659 slice 8 の同期点（2026-12-01）"
+        }
+      ],
+      "test_spec_refs": [
+        {
+          "path": "docs/test-specs/issue-659-verification-redesign.md",
+          "heading": "slice 8 Authorization boundary oracle"
+        }
+      ],
+      "proof_verdict": "NotRun"
+    },
+    {
+      "property_id": "GW-P08",
+      "property_group": "parse_closedness_acceptance",
+      "primary_layer": "wire_request",
+      "subject": "管理対象 nested object の未知フィールドを Malformed にする",
+      "source_refs": [
+        "crates/synvelis-gateway/src/wire.rs::deny_extra_keys",
+        "crates/synvelis-gateway/src/wire.rs::allowed_target_keys",
+        "crates/synvelis-gateway/src/wire.rs::allowed_consistency_keys",
+        "crates/synvelis-gateway/src/wire.rs::WireRequest::parse"
+      ],
+      "existing_test": {
+        "path": "crates/synvelis-gateway/tests/formal_journal/wire.rs",
+        "symbol": "unknown_nested_keys_are_malformed"
+      },
+      "input_state_domain": "既知タグ variant または capability/schema とその version",
+      "included_dependencies": "nested allow-list、現行 check 順序",
+      "excluded_dependencies": "args、未知・不正タグから先の serde 型判定",
+      "assumptions": "既知 variant を作る。未知タグは helper に強制的に正規化しない",
+      "bounds": "既存 4 箇所重点・256 cases。target/consistency 全形状の BE なし",
+      "abstractions": "分類と field path、型変換は分離",
+      "required_assurance_kind": "Property Tested",
+      "classification": "Deferred BE",
+      "classification_reason": "現行 PT 必須。全既知形状を同じ production scan に接続後に再評価",
+      "residual_risks": "未生成 variant、複数未知キー時の選択、serde 依存",
+      "independent_oracle": "test-local allow-list と未知キー注入。internally tagged enum の scan 無効化が負例候補。",
+      "production_connection_conditions": "Value view が variant/位置と最初の未知キーを保ち、公開 parse で Malformed になる",
+      "execution_budget": [
+        "wire_pt"
+      ],
+      "execution_trigger": "nested schema 形状、タグ、allow-list、serde 変更",
+      "rerun_method": [
+        "formal_property_lane"
+      ],
+      "pure_extraction": {
+        "target": "structural_scan",
+        "status": "extractable",
+        "seam": "Value の借用キー view を受ける同一 production scan。判定と該当キーを返し、公開 error は呼出側で構築。",
+        "production_connection": "Value view が variant/位置と最初の未知キーを保ち、公開 parse で Malformed になる",
+        "blockers": "serde だけでは internally tagged enum の未知キー拒否を代替できない",
+        "fallback_method": "現行 PT と各 variant の conformance。"
+      },
+      "connection_profiles": [],
+      "docs_refs": [
+        {
+          "path": "docs/designs/issue-659-verification-redesign.md",
+          "heading": "7.3 slice 8 Authorization boundary"
+        },
+        {
+          "path": "docs/specs/formal-verification.md",
+          "heading": "synvelis#659 slice 8 の同期点（2026-12-01）"
+        }
+      ],
+      "test_spec_refs": [
+        {
+          "path": "docs/test-specs/issue-659-verification-redesign.md",
+          "heading": "slice 8 Authorization boundary oracle"
+        }
+      ],
+      "proof_verdict": "NotRun"
+    },
+    {
+      "property_id": "GW-P09",
+      "property_group": "parse_closedness_acceptance",
+      "primary_layer": "wire_request",
+      "subject": "必須キーを欠く request が Malformed",
+      "source_refs": [
+        "crates/synvelis-gateway/src/wire.rs::WireRequest::parse",
+        "crates/synvelis-gateway/src/wire.rs::WireRequest"
+      ],
+      "existing_test": {
+        "path": "crates/synvelis-gateway/tests/formal_journal/wire.rs",
+        "symbol": "missing_required_keys_are_malformed"
+      },
+      "input_state_domain": "有効 fixture から必須キーを個別に除いた JSON",
+      "included_dependencies": "公開 serde parse",
+      "excluded_dependencies": "全欠落の組合せ、下流 schema validation",
+      "assumptions": "他のキーを有効に保つ",
+      "bounds": "独立必須集合・256 cases。組合せ BE なし",
+      "abstractions": "フィールドの有無を比較",
+      "required_assurance_kind": "Property Tested",
+      "classification": "PT十分",
+      "classification_reason": "serde が所有する有限の契約を一件欠落の生成 PT・mutation・レビューで確認する",
+      "residual_risks": "多重欠落と新しい serde default、型不正との競合",
+      "independent_oracle": "test-local required field list。必須属性を optional/default 化する mutation 候補。",
+      "production_connection_conditions": "公開 parse が欠落入力を Malformed とし、同じ fixture の正例は成功する",
+      "execution_budget": [
+        "wire_pt"
+      ],
+      "execution_trigger": "WireRequest のフィールドや serde 属性の変更",
+      "rerun_method": [
+        "formal_property_lane"
+      ],
+      "pure_extraction": {
+        "target": "structural_scan",
+        "status": "not_required",
+        "seam": "serde shape は抽出せず production parse を通す",
+        "production_connection": "公開 parse が欠落入力を Malformed とし、同じ fixture の正例は成功する",
+        "blockers": "serde を別 validator に置くと型・default が二重定義になる",
+        "fallback_method": "既存 PT と serde 属性レビュー。"
+      },
+      "connection_profiles": [],
+      "docs_refs": [
+        {
+          "path": "docs/designs/issue-659-verification-redesign.md",
+          "heading": "7.3 slice 8 Authorization boundary"
+        },
+        {
+          "path": "docs/specs/formal-verification.md",
+          "heading": "synvelis#659 slice 8 の同期点（2026-12-01）"
+        }
+      ],
+      "test_spec_refs": [
+        {
+          "path": "docs/test-specs/issue-659-verification-redesign.md",
+          "heading": "slice 8 Authorization boundary oracle"
+        }
+      ],
+      "proof_verdict": "NotRun"
+    },
+    {
+      "property_id": "GP-P01",
+      "property_group": "existence_hiding",
+      "primary_layer": "decision_core",
+      "subject": "agent の binding chain 不成立を全 stage で同一拒否にする",
+      "source_refs": [
+        "crates/synvelis-gateway/src/policy.rs::GrantPolicy::authorize_agent",
+        "crates/synvelis-gateway/src/policy.rs::GrantPolicy::evaluate_with",
+        "crates/synvelis-gateway/src/authorization.rs::AuthorizationStage"
+      ],
+      "existing_test": {
+        "path": "crates/synvelis-gateway/tests/formal_journal/policy.rs",
+        "symbol": "unbound_agent_gets_uniform_no_auth"
+      },
+      "input_state_domain": "task/permit/grant の存在・有効性・principal/project/binding の不一致と対照正例",
+      "included_dependencies": "descriptor gate 後の binding 判定と一律出力",
+      "excluded_dependencies": "durable/concurrent state、時間や処理量の秘匿",
+      "assumptions": "descriptor 一致、adapter 由来 agent。欠陥の成功・失敗両側の到達を確認",
+      "bounds": "全 8 stage × 13 既存 defect、加えて permit principal/project 不一致と正例。単一評価",
+      "abstractions": "参照は型付き同値、取得結果は Option。binding 成否そのものは assume しない",
+      "required_assurance_kind": "Bounded Exhaustive + Property Tested",
+      "classification": "Required",
+      "classification_reason": "存在・所有関係の異なる失敗が公開 reason を分岐させないことを網羅する",
+      "residual_risks": "時刻・アクセス回数による side channel、並行失効、adapter 認証",
+      "independent_oracle": "テストの異なる binding fixture 全てで一律の契約 NO_AUTH と消費なしを期待。",
+      "production_connection_conditions": "GrantPolicy::evaluate_with の到達順に facts を渡す production shell。全依存の一括取得はしない。 bind 済み OperationRequest から同じ値を使い、決定と消費ゼロを比較。ContextAuthorizer と binding 判定を共有。",
+      "execution_budget": [
+        "policy_pt",
+        "local_be"
+      ],
+      "execution_trigger": "binding、stage、NO_AUTH、task/permit/grant adapter の変更",
+      "rerun_method": [
+        "formal_property_lane",
+        "future_selective_kani"
+      ],
+      "pure_extraction": {
+        "target": "decision_core",
+        "status": "extractable",
+        "seam": "task/proactive permit/grant の各比較と失敗出力を局所 helper へ抽出",
+        "production_connection": "GrantPolicy::evaluate_with の到達順に facts を渡す production shell。全依存の一括取得はしない。 bind 済み OperationRequest から同じ値を使い、決定と消費ゼロを比較。ContextAuthorizer と binding 判定を共有。",
+        "blockers": "store/clock を単一 snapshot 化すると到達した読取順と観測状態が変わる",
+        "fallback_method": "stage×defect の公開 PT・読取 conformance。Required BE は未達のまま。"
+      },
+      "connection_profiles": [
+        "bind_operation",
+        "external_dependencies"
+      ],
+      "docs_refs": [
+        {
+          "path": "docs/designs/issue-659-verification-redesign.md",
+          "heading": "7.3 slice 8 Authorization boundary"
+        },
+        {
+          "path": "docs/specs/formal-verification.md",
+          "heading": "synvelis#659 slice 8 の同期点（2026-12-01）"
+        }
+      ],
+      "test_spec_refs": [
+        {
+          "path": "docs/test-specs/issue-659-verification-redesign.md",
+          "heading": "slice 8 Authorization boundary oracle"
+        }
+      ],
+      "proof_verdict": "NotRun"
+    },
+    {
+      "property_id": "GP-P02",
+      "property_group": "descriptor_gate",
+      "primary_layer": "decision_core",
+      "subject": "descriptor 一致の trusted human を全 stage で非消費 Permit",
+      "source_refs": [
+        "crates/synvelis-gateway/src/policy.rs::GrantPolicy::evaluate_with",
+        "crates/synvelis-gateway/src/authorization.rs::AuthorizationStage"
+      ],
+      "existing_test": {
+        "path": "crates/synvelis-gateway/tests/formal_journal/policy.rs",
+        "symbol": "human_permitted_at_every_stage"
+      },
+      "input_state_domain": "trusted human、descriptor 一致、effects なし/あり",
+      "included_dependencies": "descriptor 判定と human 短絡",
+      "excluded_dependencies": "adapter の実認証、executor の許可/成功",
+      "assumptions": "caller は AdapterSeal 由来、偽装入力ではない",
+      "bounds": "8 stage × effects なし/空/unsupported 代表",
+      "abstractions": "caller 種別と descriptor の型付き比較。effects 内容を短絡",
+      "required_assurance_kind": "Bounded Exhaustive + Property Tested",
+      "classification": "Required",
+      "classification_reason": "human の別権限が agent grant・effects・消費に依存しないことを全 stage で確認",
+      "residual_risks": "trusted caller の発行と descriptor registry",
+      "independent_oracle": "手動権限契約を期待値とし、spy で消費呼出なし、公開各入口で Permit を確認。",
+      "production_connection_conditions": "GrantPolicy::evaluate_with の到達順に facts を渡す production shell。全依存の一括取得はしない。 decide/evaluate_effects/evaluate_commit の結果・ゼロ消費を検査。",
+      "execution_budget": [
+        "policy_pt",
+        "local_be"
+      ],
+      "execution_trigger": "principal 種別、stage、descriptor gate、短絡順の変更",
+      "rerun_method": [
+        "formal_property_lane",
+        "future_selective_kani"
+      ],
+      "pure_extraction": {
+        "target": "decision_core",
+        "status": "extractable",
+        "seam": "descriptor と human 短絡を side-effect 前の局所判定へ抽出",
+        "production_connection": "GrantPolicy::evaluate_with の到達順に facts を渡す production shell。全依存の一括取得はしない。 decide/evaluate_effects/evaluate_commit の結果・ゼロ消費を検査。",
+        "blockers": "human ラベルの正当性は pure helper で証明できない",
+        "fallback_method": "公開 API PT、AdapterSeal conformance。Required BE は未達のまま。"
+      },
+      "connection_profiles": [
+        "bind_operation",
+        "external_dependencies"
+      ],
+      "docs_refs": [
+        {
+          "path": "docs/designs/issue-659-verification-redesign.md",
+          "heading": "7.3 slice 8 Authorization boundary"
+        },
+        {
+          "path": "docs/specs/formal-verification.md",
+          "heading": "synvelis#659 slice 8 の同期点（2026-12-01）"
+        }
+      ],
+      "test_spec_refs": [
+        {
+          "path": "docs/test-specs/issue-659-verification-redesign.md",
+          "heading": "slice 8 Authorization boundary oracle"
+        }
+      ],
+      "proof_verdict": "NotRun"
+    },
+    {
+      "property_id": "GP-P03",
+      "property_group": "descriptor_gate",
+      "primary_layer": "decision_core",
+      "subject": "descriptor ID/version 不一致が human 短絡を含む後続評価に先行",
+      "source_refs": [
+        "crates/synvelis-gateway/src/policy.rs::GrantPolicy::evaluate_with",
+        "crates/synvelis-gateway/src/authorization.rs::AuthorizationDecision"
+      ],
+      "existing_test": {
+        "path": "crates/synvelis-gateway/tests/formal_journal/policy.rs",
+        "symbol": "descriptor_mismatch_denies_first"
+      },
+      "input_state_domain": "human/agent、ID と version の一致/不一致",
+      "included_dependencies": "descriptor の値比較と最初の gate",
+      "excluded_dependencies": "registry 解決、同 ref の descriptor 同一内容性",
+      "assumptions": "各 mismatch を独立に構成し、一致の対照も到達可能",
+      "bounds": "caller 2 × ID 一致/不一致 × version 一致/不一致 × 8 stage",
+      "abstractions": "型付き ID/版を比較。Arc pointer 同一性にしない",
+      "required_assurance_kind": "Bounded Exhaustive + Property Tested",
+      "classification": "Required",
+      "classification_reason": "trusted human 短絡より先行することを全代表関係で確かめる",
+      "residual_risks": "同 ID/version の descriptor 内容を registry が保証する条件",
+      "independent_oracle": "tests/formal_journal/policy.rs の製品実装を参照しない契約 literal。 M-POL-DENY-ORDER を既存検出証拠とする。",
+      "production_connection_conditions": "GrantPolicy::evaluate_with の到達順に facts を渡す production shell。全依存の一括取得はしない。 registry 由来との対応、同一 reason、依存呼出・消費なしを確認。",
+      "execution_budget": [
+        "policy_pt",
+        "local_be"
+      ],
+      "execution_trigger": "descriptor 比較、human 短絡、registry 接続の変更",
+      "rerun_method": [
+        "formal_property_lane",
+        "future_selective_kani"
+      ],
+      "pure_extraction": {
+        "target": "decision_core",
+        "status": "extractable",
+        "seam": "評価冒頭の descriptor gate を production helper 化",
+        "production_connection": "GrantPolicy::evaluate_with の到達順に facts を渡す production shell。全依存の一括取得はしない。 registry 由来との対応、同一 reason、依存呼出・消費なしを確認。",
+        "blockers": "テスト専用の mismatch bool では実際の ID/version 比較を保証しない",
+        "fallback_method": "公開 API PT と gate 順序 mutation。Required BE は未達のまま。"
+      },
+      "connection_profiles": [
+        "bind_operation",
+        "external_dependencies"
+      ],
+      "docs_refs": [
+        {
+          "path": "docs/designs/issue-659-verification-redesign.md",
+          "heading": "7.3 slice 8 Authorization boundary"
+        },
+        {
+          "path": "docs/specs/formal-verification.md",
+          "heading": "synvelis#659 slice 8 の同期点（2026-12-01）"
+        }
+      ],
+      "test_spec_refs": [
+        {
+          "path": "docs/test-specs/issue-659-verification-redesign.md",
+          "heading": "slice 8 Authorization boundary oracle"
+        }
+      ],
+      "proof_verdict": "NotRun"
+    },
+    {
+      "property_id": "GP-P04",
+      "property_group": "budget_consumption",
+      "primary_layer": "decision_core",
+      "subject": "DelegatedApply Commit の許可と原子的な単位消費",
+      "source_refs": [
+        "crates/synvelis-gateway/src/policy.rs::GrantPolicy::stage_gate",
+        "crates/synvelis-gateway/src/policy.rs::GrantPolicy::spend_failure_reason",
+        "crates/synvelis-gateway/src/store.rs::InMemoryPolicyStore::try_consume_apply"
+      ],
+      "existing_test": {
+        "path": "crates/synvelis-gateway/tests/formal_journal/policy.rs",
+        "symbol": "delegated_apply_commit_spend_is_monotone"
+      },
+      "input_state_domain": "Commit、単一 grant、有限 budget/None、成功・枯渇・fresh 状態での失敗",
+      "included_dependencies": "stage の消費要求と store 内カウンタ遷移",
+      "excluded_dependencies": "crash・durable log・並行 commit/revoke・project fence",
+      "assumptions": "初期認可と実際の spend 時点の状態を別に与える。成功は assume しない",
+      "bounds": "単一 grant、budget Some(0..=5)/None、最大 8 Commit。飽和は別の u64::MAX 近傍検査",
+      "abstractions": "atomic store の順次遷移。通常の計数と飽和を区別",
+      "required_assurance_kind": "Bounded Exhaustive + Property Tested",
+      "classification": "Required",
+      "classification_reason": "消費呼出と実際のカウンタ増減を別に判断し過/無消費を検出する",
+      "residual_risks": "None の長期運用、poison と durable log、request 間線形化",
+      "independent_oracle": "独立な permit 累計と予算上限、deny 時の差分ゼロ。既存 M-POL-BUDGET の直接検出対象。",
+      "production_connection_conditions": "GrantPolicy::evaluate_with の到達順に facts を渡す production shell。全依存の一括取得はしない。 evaluate_commit は try_consume_apply の返答を待ち、decision、消費差分、失敗理由を照合。",
+      "execution_budget": [
+        "policy_pt",
+        "local_be"
+      ],
+      "execution_trigger": "approval、budget、store spend、fresh read の変更",
+      "rerun_method": [
+        "formal_property_lane",
+        "future_selective_kani"
+      ],
+      "pure_extraction": {
+        "target": "decision_core",
+        "status": "extractable",
+        "seam": "消費要求 helper ＋ current record の再検証・遷移 helper。失敗理由は fresh read 側。",
+        "production_connection": "GrantPolicy::evaluate_with の到達順に facts を渡す production shell。全依存の一括取得はしない。 evaluate_commit は try_consume_apply の返答を待ち、decision、消費差分、失敗理由を照合。",
+        "blockers": "事前 snapshot から Commit 成功を予測して置換すると fresh revalidation が消える",
+        "fallback_method": "逐次 PT、store conformance、fence は ordering model 候補。Required BE は未達のまま。"
+      },
+      "connection_profiles": [
+        "bind_operation",
+        "external_dependencies"
+      ],
+      "docs_refs": [
+        {
+          "path": "docs/designs/issue-659-verification-redesign.md",
+          "heading": "7.3 slice 8 Authorization boundary"
+        },
+        {
+          "path": "docs/specs/formal-verification.md",
+          "heading": "synvelis#659 slice 8 の同期点（2026-12-01）"
+        }
+      ],
+      "test_spec_refs": [
+        {
+          "path": "docs/test-specs/issue-659-verification-redesign.md",
+          "heading": "slice 8 Authorization boundary oracle"
+        }
+      ],
+      "proof_verdict": "NotRun"
+    },
+    {
+      "property_id": "GP-P05",
+      "property_group": "budget_consumption",
+      "primary_layer": "decision_core",
+      "subject": "非Commit・既に Deny の評価で消費しない",
+      "source_refs": [
+        "crates/synvelis-gateway/src/policy.rs::GrantPolicy::evaluate_with",
+        "crates/synvelis-gateway/src/policy.rs::GrantPolicy::stage_gate",
+        "crates/synvelis-gateway/src/policy.rs::GrantPolicy::evaluate_effects",
+        "crates/synvelis-gateway/src/authorization.rs::AuthorizationStage"
+      ],
+      "existing_test": {
+        "path": "crates/synvelis-gateway/tests/formal_journal/policy.rs",
+        "symbol": "preflight_and_deny_never_spend"
+      },
+      "input_state_domain": "stage と approval の組合せ、および拒否で短絡する経路",
+      "included_dependencies": "stage 遷移、effects 拒否までの消費要求有無",
+      "excluded_dependencies": "fence 原子性、中断、durable side effects",
+      "assumptions": "認可前に失敗する場合と store が原子的に拒否する場合を区別",
+      "bounds": "8 stage × 3 approval、effects なし/あり、代表的な deny gate × 成功対照",
+      "abstractions": "非Commit は call ゼロ、消費失敗は成功遷移ゼロとして分ける",
+      "required_assurance_kind": "Bounded Exhaustive + Property Tested",
+      "classification": "Required",
+      "classification_reason": "stage や early return の移動が外部状態を壊さないことを保証する",
+      "residual_risks": "production 依存が返答契約に違反する場合、途中中断",
+      "independent_oracle": "spy 呼出履歴と前後カウンタ差分。M-POL-BUDGET は GP-P04 の直接証拠であり GP-P05 単独の mutation 検出は後続。",
+      "production_connection_conditions": "GrantPolicy::evaluate_with の到達順に facts を渡す production shell。全依存の一括取得はしない。 evaluate_effects は stage が Commit なら成功経路で消費し得るため、非Commit と effects 拒否を個別比較。",
+      "execution_budget": [
+        "policy_pt",
+        "local_be"
+      ],
+      "execution_trigger": "stage、effects gate、消費呼出条件の変更",
+      "rerun_method": [
+        "formal_property_lane",
+        "future_selective_kani"
+      ],
+      "pure_extraction": {
+        "target": "decision_core",
+        "status": "extractable",
+        "seam": "stage と early-deny が消費要求を出すかを共通 helper 化",
+        "production_connection": "GrantPolicy::evaluate_with の到達順に facts を渡す production shell。全依存の一括取得はしない。 evaluate_effects は stage が Commit なら成功経路で消費し得るため、非Commit と effects 拒否を個別比較。",
+        "blockers": "decision tag の一致だけでは拒否時の副作用を検出できない",
+        "fallback_method": "公開 API PT、消費要求を早める負例、store contract。Required BE は未達のまま。"
+      },
+      "connection_profiles": [
+        "bind_operation",
+        "external_dependencies"
+      ],
+      "docs_refs": [
+        {
+          "path": "docs/designs/issue-659-verification-redesign.md",
+          "heading": "7.3 slice 8 Authorization boundary"
+        },
+        {
+          "path": "docs/specs/formal-verification.md",
+          "heading": "synvelis#659 slice 8 の同期点（2026-12-01）"
+        }
+      ],
+      "test_spec_refs": [
+        {
+          "path": "docs/test-specs/issue-659-verification-redesign.md",
+          "heading": "slice 8 Authorization boundary oracle"
+        }
+      ],
+      "proof_verdict": "NotRun"
+    },
+    {
+      "property_id": "GP-P06",
+      "property_group": "budget_consumption",
+      "primary_layer": "decision_core",
+      "subject": "evaluate_commit と decide(Commit) の同値",
+      "source_refs": [
+        "crates/synvelis-gateway/src/policy.rs::GrantPolicy::evaluate_commit",
+        "crates/synvelis-gateway/src/policy.rs::PolicyEvaluator::decide",
+        "crates/synvelis-gateway/src/authorization.rs::PolicyEvaluator"
+      ],
+      "existing_test": {
+        "path": "crates/synvelis-gateway/tests/formal_journal/policy.rs",
+        "symbol": "commit_entry_points_agree"
+      },
+      "input_state_domain": "等しい初期状態の独立した二つの rig",
+      "included_dependencies": "両公開 API の decision/reason と消費",
+      "excluded_dependencies": "並行同一 store での連続実行",
+      "assumptions": "store/oracle/clock の状態と入力を揃え、一方の消費を他方に持ち込まない",
+      "bounds": "64 cases、budget Some(0..=4)/None、各入口一評価",
+      "abstractions": "決定 tag・reason・消費差分の関係を比較",
+      "required_assurance_kind": "Property Tested",
+      "classification": "PT十分",
+      "classification_reason": "比較対象は production の入口 wiring であり twin rig PT・mutation・レビューが直接検査する",
+      "residual_risks": "両入口が同じ誤りを共有し得るため policy の正しさは他 ID が担う",
+      "independent_oracle": "metamorphic twin rig と GP-P04/P05 の独立期待値。片側 stage 差替えを負例にする。",
+      "production_connection_conditions": "同一 bind/descriptor と独立依存で決定全体と消費差分を照合",
+      "execution_budget": [
+        "policy_pt"
+      ],
+      "execution_trigger": "公開入口、Commit routing、store wiring の変更",
+      "rerun_method": [
+        "formal_property_lane"
+      ],
+      "pure_extraction": {
+        "target": "decision_core",
+        "status": "not_required",
+        "seam": "共通判定の入口は公開 API のまま",
+        "production_connection": "同一 bind/descriptor と独立依存で決定全体と消費差分を照合",
+        "blockers": "pure helper だけでは入口の wiring を保証できない",
+        "fallback_method": "公開 API の PT と入口レビュー。"
+      },
+      "connection_profiles": [
+        "bind_operation",
+        "external_dependencies"
+      ],
+      "docs_refs": [
+        {
+          "path": "docs/designs/issue-659-verification-redesign.md",
+          "heading": "7.3 slice 8 Authorization boundary"
+        },
+        {
+          "path": "docs/specs/formal-verification.md",
+          "heading": "synvelis#659 slice 8 の同期点（2026-12-01）"
+        }
+      ],
+      "test_spec_refs": [
+        {
+          "path": "docs/test-specs/issue-659-verification-redesign.md",
+          "heading": "slice 8 Authorization boundary oracle"
+        }
+      ],
+      "proof_verdict": "NotRun"
+    },
+    {
+      "property_id": "GP-P07",
+      "property_group": "grant_dimension_denial",
+      "primary_layer": "decision_core",
+      "subject": "公開 decision と deny reason が閉集合に収まる",
+      "source_refs": [
+        "crates/synvelis-gateway/src/authorization.rs::AuthorizationDecision",
+        "crates/synvelis-gateway/src/policy.rs::GrantPolicy::evaluate_with",
+        "crates/synvelis-gateway/src/policy.rs::GrantPolicy::stage_gate"
+      ],
+      "existing_test": {
+        "path": "crates/synvelis-gateway/tests/formal_journal/policy.rs",
+        "symbol": "decisions_stay_in_closed_set"
+      },
+      "input_state_domain": "各 stage と approval policy の公開決定",
+      "included_dependencies": "GrantPolicy の三 variant と契約 deny reasons",
+      "excluded_dependencies": "他 PolicyEvaluator、全 gate 組合せ、ErrorEnvelope の外部表現",
+      "assumptions": "in-scope の公開入口で生成する",
+      "bounds": "64 cases、8 stage、3 policy、deny literal 13 種の pin",
+      "abstractions": "文字列は公開結果で照合。型だけの closure と区別",
+      "required_assurance_kind": "Property Tested",
+      "classification": "PT十分",
+      "classification_reason": "enum は型で閉じ、literal reason の追加・逸脱は PT・mutation・レビューで扱う",
+      "residual_risks": "生成されない分岐や観測外の新 reason は残る",
+      "independent_oracle": "tests/formal_journal/policy.rs の製品実装を参照しない契約 literal。 変更時は契約レビュー。reason の未承認差替えを負例にする。",
+      "production_connection_conditions": "実際の AuthorizationDecision を比較し、内部コードだけで合格にしない",
+      "execution_budget": [
+        "policy_pt"
+      ],
+      "execution_trigger": "decision enum、reason、grant/stage gate 変更",
+      "rerun_method": [
+        "formal_property_lane"
+      ],
+      "pure_extraction": {
+        "target": "decision_core",
+        "status": "not_required",
+        "seam": "型は現行 API、reason 組立てを含む PT を維持",
+        "production_connection": "実際の AuthorizationDecision を比較し、内部コードだけで合格にしない",
+        "blockers": "型だけの proof では文字列契約を保証できない",
+        "fallback_method": "literal pin の PT と公開契約レビュー。"
+      },
+      "connection_profiles": [
+        "bind_operation",
+        "external_dependencies"
+      ],
+      "docs_refs": [
+        {
+          "path": "docs/designs/issue-659-verification-redesign.md",
+          "heading": "7.3 slice 8 Authorization boundary"
+        },
+        {
+          "path": "docs/specs/formal-verification.md",
+          "heading": "synvelis#659 slice 8 の同期点（2026-12-01）"
+        }
+      ],
+      "test_spec_refs": [
+        {
+          "path": "docs/test-specs/issue-659-verification-redesign.md",
+          "heading": "slice 8 Authorization boundary oracle"
+        }
+      ],
+      "proof_verdict": "NotRun"
+    },
+    {
+      "property_id": "GP-P08",
+      "property_group": "scope_effects_matching",
+      "primary_layer": "decision_core",
+      "subject": "未解決または Exact scope 外の target を拒否",
+      "source_refs": [
+        "crates/synvelis-gateway/src/policy.rs::GrantPolicy::check_target_scope",
+        "crates/synvelis-gateway/src/policy.rs::GrantPolicy::check_resources",
+        "crates/synvelis-gateway/src/policy.rs::GrantPolicy::coverage"
+      ],
+      "existing_test": {
+        "path": "crates/synvelis-gateway/tests/formal_journal/policy.rs",
+        "symbol": "unresolved_or_uncovered_target_denies"
+      },
+      "input_state_domain": "単一 target の Known/Unresolved と Exact 所属関係",
+      "included_dependencies": "project-scoped oracle facts、Exact 比較と拒否",
+      "excluded_dependencies": "Dynamic/Snapshot、関連グラフ、実 resource の整合",
+      "assumptions": "descriptor と agent binding/次元は正常。既知かつ所属する正例を確保",
+      "bounds": "8 stage × Known/Unresolved × 所属有無、単一 resource、関連なし",
+      "abstractions": "型付き ResourceRef の有限代表、所属は同じ production 比較",
+      "required_assurance_kind": "Property Tested",
+      "classification": "Required候補",
+      "classification_reason": "Exact の局所性から代表 BE を評価できる。まず oracle/集合射影の接続を確認",
+      "residual_risks": "ResourceSet、関連 resource の推移閉包、他 scope",
+      "independent_oracle": "scope と visibility を test-local fixture で別々に設定し、契約上の同一 reason を期待。",
+      "production_connection_conditions": "GrantPolicy::evaluate_with の到達順に facts を渡す production shell。全依存の一括取得はしない。 同じ project/resource で oracle を呼び、公開 decide の reason と非消費を比較。",
+      "execution_budget": [
+        "policy_pt",
+        "local_be"
+      ],
+      "execution_trigger": "scope membership、target、oracle visibility の変更",
+      "rerun_method": [
+        "formal_property_lane",
+        "future_selective_kani"
+      ],
+      "pure_extraction": {
+        "target": "decision_core",
+        "status": "extractable",
+        "seam": "Known 判定と Exact membership の production helper を切り出す",
+        "production_connection": "GrantPolicy::evaluate_with の到達順に facts を渡す production shell。全依存の一括取得はしない。 同じ project/resource で oracle を呼び、公開 decide の reason と非消費を比較。",
+        "blockers": "Related/Dynamic/Snapshot は単一 Known/所属フラグと同値でない",
+        "fallback_method": "現行 PT と oracle conformance。局所 BE を昇格するか再評価。"
+      },
+      "connection_profiles": [
+        "bind_operation",
+        "external_dependencies"
+      ],
+      "docs_refs": [
+        {
+          "path": "docs/designs/issue-659-verification-redesign.md",
+          "heading": "7.3 slice 8 Authorization boundary"
+        },
+        {
+          "path": "docs/specs/formal-verification.md",
+          "heading": "synvelis#659 slice 8 の同期点（2026-12-01）"
+        }
+      ],
+      "test_spec_refs": [
+        {
+          "path": "docs/test-specs/issue-659-verification-redesign.md",
+          "heading": "slice 8 Authorization boundary oracle"
+        }
+      ],
+      "proof_verdict": "NotRun"
+    },
+    {
+      "property_id": "GP-P09",
+      "property_group": "scope_effects_matching",
+      "primary_layer": "decision_core",
+      "subject": "create axis の欠陥で拒否",
+      "source_refs": [
+        "crates/synvelis-gateway/src/policy.rs::GrantPolicy::check_target_scope",
+        "crates/synvelis-gateway/src/policy.rs::GrantPolicy::check_create"
+      ],
+      "existing_test": {
+        "path": "crates/synvelis-gateway/tests/formal_journal/policy.rs",
+        "symbol": "create_target_defects_deny"
+      },
+      "input_state_domain": "create_within 欠落・親未解決・親不許可・kind 不許可",
+      "included_dependencies": "親の facts と create 制約",
+      "excluded_dependencies": "全 placement/型付き range、実 project の作成結果",
+      "assumptions": "四つの欠陥は独立、他の grant 次元は正常",
+      "bounds": "既存 PT 64 cases × 4 欠陥の生成領域。BE なし",
+      "abstractions": "parent/kind の具体的 fixture で関係を表す",
+      "required_assurance_kind": "Property Tested",
+      "classification": "Deferred BE",
+      "classification_reason": "現行 PT 必須。args-derived placement と typed placement の接続ができた時点で BE 再評価",
+      "residual_risks": "範囲の端点・型不一致、effect 側の全 create",
+      "independent_oracle": "4 欠陥を個別に組み立て、契約上の create 拒否を検査。",
+      "production_connection_conditions": "target と effects の両方で同じ check_create を使い、args-derived と typed placement を conformance する",
+      "execution_budget": [
+        "policy_pt"
+      ],
+      "execution_trigger": "create_within、placement、parent facts の変更",
+      "rerun_method": [
+        "formal_property_lane"
+      ],
+      "pure_extraction": {
+        "target": "decision_core",
+        "status": "extractable",
+        "seam": "parent/kind/range を受ける create 判定は局所抽出可能",
+        "production_connection": "target と effects の両方で同じ check_create を使い、args-derived と typed placement を conformance する",
+        "blockers": "placement を無条件に成功扱いとする抽象化では保証を弱める",
+        "fallback_method": "公開 PT に placement の実データ接続を追加。"
+      },
+      "connection_profiles": [
+        "bind_operation",
+        "external_dependencies"
+      ],
+      "docs_refs": [
+        {
+          "path": "docs/designs/issue-659-verification-redesign.md",
+          "heading": "7.3 slice 8 Authorization boundary"
+        },
+        {
+          "path": "docs/specs/formal-verification.md",
+          "heading": "synvelis#659 slice 8 の同期点（2026-12-01）"
+        }
+      ],
+      "test_spec_refs": [
+        {
+          "path": "docs/test-specs/issue-659-verification-redesign.md",
+          "heading": "slice 8 Authorization boundary oracle"
+        }
+      ],
+      "proof_verdict": "NotRun"
+    },
+    {
+      "property_id": "GP-P10",
+      "property_group": "scope_effects_matching",
+      "primary_layer": "decision_core",
+      "subject": "実 resource と class を effects で再照合",
+      "source_refs": [
+        "crates/synvelis-gateway/src/policy.rs::GrantPolicy::evaluate_effects",
+        "crates/synvelis-gateway/src/policy.rs::GrantPolicy::check_effects"
+      ],
+      "existing_test": {
+        "path": "crates/synvelis-gateway/tests/formal_journal/policy.rs",
+        "symbol": "effects_recheck_actual_resources_and_classes"
+      },
+      "input_state_domain": "unsupported、scope 外 read、disclosure、transfer の四代表欠陥",
+      "included_dependencies": "ScopedEffects、ResourceFacts、DataAccessSet と stage gate の順序",
+      "excluded_dependencies": "effects の導出、全 create/write/delete 形状、Dynamic の全域",
+      "assumptions": "effects は production の準備段階が導出し、agent の宣言ではない",
+      "bounds": "初期 BE 候補は四欠陥＋正例、resource 最大2、transfer 0/1、RequestApply/Commit",
+      "abstractions": "小さい resource と class の集合。membership の意味を保持",
+      "required_assurance_kind": "Property Tested",
+      "classification": "Required候補",
+      "classification_reason": "代表の fail-closed 判定を BE で確認する価値があり、導出接続後に昇格を評価",
+      "residual_risks": "実 effects の取りこぼし、共有カウンタ、複数欠陥時の優先順位",
+      "independent_oracle": "独立した四欠陥 fixture と reason 期待値。対象別に判定除去の負例を用意。",
+      "production_connection_conditions": "実 prepared effects の metadata から evaluate_effects を通し、decision・reason・消費の一致を確認",
+      "execution_budget": [
+        "policy_pt",
+        "local_be"
+      ],
+      "execution_trigger": "effects 導出、membership、data access と判定順の変更",
+      "rerun_method": [
+        "formal_property_lane",
+        "future_selective_kani"
+      ],
+      "pure_extraction": {
+        "target": "decision_core",
+        "status": "extractable",
+        "seam": "unsupported、Exact membership、class 照合の局所 helper",
+        "production_connection": "実 prepared effects の metadata から evaluate_effects を通し、decision・reason・消費の一致を確認",
+        "blockers": "effect 導出なしの合成 fixture だけでは実 effect が照合された保証にはならない",
+        "fallback_method": "実 prepared effects の conformance と現行 PT。"
+      },
+      "connection_profiles": [
+        "bind_operation",
+        "external_dependencies"
+      ],
+      "docs_refs": [
+        {
+          "path": "docs/designs/issue-659-verification-redesign.md",
+          "heading": "7.3 slice 8 Authorization boundary"
+        },
+        {
+          "path": "docs/specs/formal-verification.md",
+          "heading": "synvelis#659 slice 8 の同期点（2026-12-01）"
+        }
+      ],
+      "test_spec_refs": [
+        {
+          "path": "docs/test-specs/issue-659-verification-redesign.md",
+          "heading": "slice 8 Authorization boundary oracle"
+        }
+      ],
+      "proof_verdict": "NotRun"
+    },
+    {
+      "property_id": "GP-P11",
+      "property_group": "scope_effects_matching",
+      "primary_layer": "decision_core",
+      "subject": "重複 resource と反復評価で decision が変わらない",
+      "source_refs": [
+        "crates/synvelis-gateway/src/policy.rs::GrantPolicy::coverage",
+        "crates/synvelis-gateway/src/policy.rs::GrantPolicy::check_effects",
+        "crates/synvelis-gateway/src/policy.rs::GrantPolicy::check_resources"
+      ],
+      "existing_test": {
+        "path": "crates/synvelis-gateway/tests/formal_journal/policy.rs",
+        "symbol": "coverage_stable_under_repeat_and_dedup"
+      },
+      "input_state_domain": "現行の Exact scope fixture、重複した reads と同一 writes、同じ評価の反復",
+      "included_dependencies": "現行 PT は Exact 照合。後続の BE 候補は target/effects 共通 ScopeCounters と Dynamic dedup",
+      "excluded_dependencies": "並行更新、Commit 消費、グラフ全域",
+      "assumptions": "非Commit・同じ facts/time。別評価ごとに counters を作り直す",
+      "bounds": "現行 64 cases、Exact の単一 resource を 1 回または 3 回 reads に含める。Dynamic max_members・集合 cardinality の BE なし",
+      "abstractions": "入力の重複有無だけを変える。target と effects の overlap を別検査",
+      "required_assurance_kind": "Property Tested",
+      "classification": "Deferred BE",
+      "classification_reason": "共有 counter と集合の意味を維持する局所化後に代数的な BE を再評価",
+      "residual_risks": "later-created、after-state、related traversal の複合ケース",
+      "independent_oracle": "metamorphic: 重複有無と同一再評価で reason も含む decision 一致。dedup 無効化の負例候補。",
+      "production_connection_conditions": "実 evaluate_effects と target traversal が同一の request 内 counter を共有し、公開決定と消費ゼロが一致",
+      "execution_budget": [
+        "policy_pt"
+      ],
+      "execution_trigger": "BTreeSet、max_members、after-state、counter lifetime の変更",
+      "rerun_method": [
+        "formal_property_lane"
+      ],
+      "pure_extraction": {
+        "target": "decision_core",
+        "status": "extractable",
+        "seam": "共有 ScopeCounters の更新規則に限定して局所抽出候補",
+        "production_connection": "実 evaluate_effects と target traversal が同一の request 内 counter を共有し、公開決定と消費ゼロが一致",
+        "blockers": "全入力を harness で先に重複排除すると production の dedup を検査しない",
+        "fallback_method": "現行 PT と overlap/再評価の conformance。"
+      },
+      "connection_profiles": [
+        "bind_operation",
+        "external_dependencies"
+      ],
+      "docs_refs": [
+        {
+          "path": "docs/designs/issue-659-verification-redesign.md",
+          "heading": "7.3 slice 8 Authorization boundary"
+        },
+        {
+          "path": "docs/specs/formal-verification.md",
+          "heading": "synvelis#659 slice 8 の同期点（2026-12-01）"
+        }
+      ],
+      "test_spec_refs": [
+        {
+          "path": "docs/test-specs/issue-659-verification-redesign.md",
+          "heading": "slice 8 Authorization boundary oracle"
+        }
+      ],
+      "proof_verdict": "NotRun"
+    },
+    {
+      "property_id": "GP-P12",
+      "property_group": "grant_dimension_denial",
+      "primary_layer": "decision_core",
+      "subject": "binding 済み grant の六次元を契約 reason で拒否",
+      "source_refs": [
+        "crates/synvelis-gateway/src/policy.rs::GrantPolicy::check_grant_dimensions",
+        "crates/synvelis-gateway/src/policy.rs::GrantPolicy::spend_failure_reason"
+      ],
+      "existing_test": {
+        "path": "crates/synvelis-gateway/tests/formal_journal/policy.rs",
+        "symbol": "grant_dimension_denies_stay_in_contract"
+      },
+      "input_state_domain": "revoked、期限、epoch、capability、permissions、data_access",
+      "included_dependencies": "check_grant_dimensions の比較・集合・短絡",
+      "excluded_dependencies": "連続観測・並行更新・spend 失敗再読取の全履歴",
+      "assumptions": "binding 成立、同じ clock の時刻。正常な対照と複数欠陥も到達",
+      "bounds": "6 defect の有無、期限/epoch は欠落・未満・等しい・超過、各集合は小さい型付き代表",
+      "abstractions": "u64 の順序関係、値等価と部分集合を production 演算で保持",
+      "required_assurance_kind": "Bounded Exhaustive + Property Tested",
+      "classification": "Required",
+      "classification_reason": "認可次元の欠落と拒否の優先順位を bounded domain で確かめる",
+      "residual_risks": "文字列/集合の全宇宙、clock source、評価と消費の間の失効",
+      "independent_oracle": "tests/formal_journal/policy.rs の製品実装を参照しない契約 literal。 独立な境界値と、同時欠陥時は契約順の最初の reason を期待。",
+      "production_connection_conditions": "GrantPolicy::evaluate_with の到達順に facts を渡す production shell。全依存の一括取得はしない。 公開 decision/reason・非消費、期限と epoch の等号境界、時計読み出し順を確認。",
+      "execution_budget": [
+        "policy_pt",
+        "local_be"
+      ],
+      "execution_trigger": "validity、epoch、capability/permission/data_access の比較や順序変更",
+      "rerun_method": [
+        "formal_property_lane",
+        "future_selective_kani"
+      ],
+      "pure_extraction": {
+        "target": "decision_core",
+        "status": "extractable",
+        "seam": "grant 次元比較 helper と reason 変換。spend 失敗は別時点の値を用いる。",
+        "production_connection": "GrantPolicy::evaluate_with の到達順に facts を渡す production shell。全依存の一括取得はしない。 公開 decision/reason・非消費、期限と epoch の等号境界、時計読み出し順を確認。",
+        "blockers": "early read だけを用いると spend 時に観測できる変更を失う",
+        "fallback_method": "公開 API PT と時計・store conformance。Required BE は未達のまま。"
+      },
+      "connection_profiles": [
+        "bind_operation",
+        "external_dependencies"
+      ],
+      "docs_refs": [
+        {
+          "path": "docs/designs/issue-659-verification-redesign.md",
+          "heading": "7.3 slice 8 Authorization boundary"
+        },
+        {
+          "path": "docs/specs/formal-verification.md",
+          "heading": "synvelis#659 slice 8 の同期点（2026-12-01）"
+        }
+      ],
+      "test_spec_refs": [
+        {
+          "path": "docs/test-specs/issue-659-verification-redesign.md",
+          "heading": "slice 8 Authorization boundary oracle"
+        }
+      ],
+      "proof_verdict": "NotRun"
+    }
+  ]
+}

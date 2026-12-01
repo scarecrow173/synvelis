@@ -358,6 +358,115 @@ full lane（全 7 proof 一括実行）、K-RJ-01/K-RJ-02、Authorization pure c
 K-GJ-01 は Pass していないため、≤44 byte stream に対する新しい形式的保証は追加されていない。仮に将来 Pass しても、その保証は ≤44 byte arbitrary byte stream の gateway replay 分類契約の内側だけであり、44 byte 超、`MAX_PAYLOAD`/cap、可変長大 payload、file journal、FS recovery、Authorization、製品全体へ転用しない。次の coverage-preserving 分解は replay loop、dynamic `Vec<JournalRecord>` allocation/copy、prefix 再 replay、parse loop の責務を分離し、zero-length valid frame と非空 verified records を coverage から落とさない必要がある。input-domain partition だけでは不足だった。
 
 
+## slice 8 — 識別情報と設計判断
+
+- ブランチ: `design/659-authorization-boundary`。開始 base / `origin/main`: `6fe19b057cd3c45dfa1169a4a3b3d38ccb9f4e74`。`git fetch origin` 後、PR `#745` は open、merge commit なし。
+- 最終 head はこの記録を含むコミットのため SHA の自己参照ができない。公開 PR の `headRefOid` と `git rev-parse HEAD` を照合し、実値は PR 本文へ記録する。検証済み Sync Commit は更新しない。
+- 正本: [design §7](../../docs/designs/issue-659-verification-redesign.md#7-authorization-の分離案と-property-分類)、[検証仕様](../../docs/test-specs/issue-659-verification-redesign.md#slice-8-authorization-boundary-oracle)、[製品仕様の同期点](../../docs/specs/formal-verification.md#synvelis659-slice-8-の同期点2026-12-01)、[inventory](inventory.json)。`wire.rs`、`authorization.rs`、`policy.rs`、bind/adapter、store/oracle/clock と wire/policy の既存 harness を読み取り専用で照合した。
+- [matrix](authorization-boundary-matrix.json) は 21 Property と 9 領域を対応付ける。構造 scan は `Value` のキー view から局所抽出できるが、serde 変換は PT に残す。判定 core は依存を読み取った時点の値で局所抽出できるが、評価全体の単一 snapshot 化はしない。Commit は消費要求と store 内の原子的な遷移を区別する。
+- 次は production helper と公開 API の接続、Required BE と mutation/revert/post-revert、bind と実依存の conformance の順で検証する。serde 深部、adapter 認証、Dynamic/Snapshot の全域、並行失効、durable store と project fence は局所保証から除く。
+
+## slice 8 — 実行結果
+
+| 種別 | コマンド | OS | exit | 結果 |
+| --- | --- | --- | ---: | --- |
+| 正規 | `mise run test-formal` | Windows 11 Pro x64 | 0 | Pass。gateway 35/35、recording 15/15。既存 Property/Example の回帰証拠のみ |
+| 正規 | `mise run fmt-check` | Windows 11 Pro x64 | 1 | Fail（環境・工具制約）。workspace の `cargo fmt --all -- --check` 起動時に Windows `os error 206`。既存 slice 1/3/4/5/6 と同じ現象であり、Rust 差分はない |
+| 正規 | `mise exec -- prek run --all-files` | Windows 11 Pro x64 | 0 | Pass。設定済み hook が成功。Windows 名の hook は対象なしで Skip |
+| 補助 | matrix 整合検査（下記） | Windows 11 Pro x64 | 0 | Pass。JSON parse・schema・必須列・21 unique ID・9 領域/四層・実 test 名・docs/test-spec 見出しを照合 |
+| 補助 | `git diff --name-only`; `git status --short`; `git diff --cached --name-only`; `git diff --check` | Windows 11 Pro x64 | 0（各） | Pass。stage 前は tracked 4 件と新規 matrix 1 件、stage 後は lease 内 5 パスのみ |
+
+Kani proof、spike、新規 mutation、TLA+/Recovery model、full lane、K-RJ-01/K-GJ-01 solver 分解は実行していない（対象外 / NotRun）。peak memory は未計測。上記のローカル実行は、統合後の対象 main SHA に対する CI 証拠ではない。
+
+### slice 8 — matrix 整合検査コマンド
+
+下記の Python 本体は確認用であり、正規 lane を代替しない。Windows PowerShell で次の抽出コマンドを実行する。
+
+```powershell
+$OutputEncoding = [Text.UTF8Encoding]::new($false)
+$record = Get-Content -Encoding UTF8 evidence/sv659/verification.md -Raw
+[regex]::Match($record, '(?s)```python\r?\n(.*?)\r?\n```').Groups[1].Value | mise exec -- python -X utf8 -
+```
+
+```python
+import json
+import re
+from collections import Counter
+from pathlib import Path
+
+def read(path):
+    return Path(path).read_text(encoding="utf-8")
+
+def unique_keys(pairs):
+    result = {}
+    for key, value in pairs:
+        assert key not in result, key
+        result[key] = value
+    return result
+
+matrix = json.loads(read("evidence/sv659/authorization-boundary-matrix.json"),
+                    object_pairs_hook=unique_keys)
+assert matrix["schema"] == "syn.sv659.authorization-boundary-matrix/v1"
+assert matrix["issue"] == "https://github.com/scarecrow173/synvelis/issues/659"
+assert matrix["metadata"]["slice"] == 8
+inventory = {row["id"]: row["harness_or_test"] for row in json.loads(
+    read(matrix["metadata"]["source_inventory"]))["rows"]
+    if re.fullmatch(r"(?:GW|GP)-P\d+", row["id"])}
+expected = {f"GW-P{i:02d}" for i in range(1, 10)} | {f"GP-P{i:02d}" for i in range(1, 13)}
+assert set(inventory) == expected
+assert Counter(row["property_id"] for row in matrix["rows"]) == Counter(expected)
+
+required = """property_group primary_layer subject input_state_domain included_dependencies
+excluded_dependencies assumptions bounds abstractions required_assurance_kind classification
+classification_reason residual_risks independent_oracle production_connection_conditions
+execution_budget execution_trigger rerun_method pure_extraction docs_refs test_spec_refs source_refs""".split()
+extraction = "target status seam production_connection blockers fallback_method".split()
+profiles = matrix["connection_profiles"]
+sections = {
+    "docs/designs/issue-659-verification-redesign.md": "7.3 slice 8 Authorization boundary",
+    "docs/specs/formal-verification.md": "synvelis#659 slice 8 の同期点（2026-12-01）",
+    "docs/test-specs/issue-659-verification-redesign.md": "slice 8 Authorization boundary oracle",
+}
+
+for row in [*matrix["rows"], *profiles.values()]:
+    assert all(row.get(key) for key in required), row.get("property_id", row["subject"])
+    assert all(row["pure_extraction"].get(key) for key in extraction)
+    assert row["pure_extraction"]["target"] in {"structural_scan", "decision_core", "not_applicable"}
+    assert row["pure_extraction"]["status"] in {"extractable", "blocked", "not_required"}
+    assert set(row["execution_budget"]) <= matrix["execution_budgets"].keys()
+    assert set(row["rerun_method"]) <= matrix["rerun_methods"].keys()
+    assert len(row["docs_refs"]) == 2 and len(row["test_spec_refs"]) == 1
+    refs = {ref["path"]: ref["heading"] for ref in row["docs_refs"] + row["test_spec_refs"]}
+    assert refs == sections
+    for path, heading in refs.items():
+        assert re.search(r"^#{1,6} " + re.escape(heading) + "$", read(path), re.M), path
+
+for row in matrix["rows"]:
+    prop = row["property_id"]
+    test = row["existing_test"]
+    assert test["symbol"] == inventory[prop]
+    assert re.search(r"\bfn " + re.escape(test["symbol"]) + r"\(", read(test["path"]))
+    assert row["proof_verdict"] == "NotRun"
+    assert row["classification"] in {"Required", "Required候補", "Deferred BE", "PT十分"}
+    assert set(row["connection_profiles"]) <= profiles.keys()
+
+for key, profile in profiles.items():
+    assert profile["property_ids"]
+    assert Counter(profile["property_ids"]) == Counter(
+        row["property_id"] for row in matrix["rows"] if key in row["connection_profiles"])
+
+all_subjects = [*matrix["rows"], *profiles.values()]
+assert {row["property_group"] for row in all_subjects} == {
+    "wire_authority_implicit_scan", "existence_hiding", "descriptor_gate",
+    "budget_consumption", "grant_dimension_denial", "scope_effects_matching",
+    "parse_closedness_acceptance", "bind_operation_interpretation", "external_store_oracle_clock",
+}
+assert {row["primary_layer"] for row in all_subjects} == {
+    "wire_request", "bind_operation", "decision_core", "external_dependencies",
+}
+print("21 unique Properties, 9 groups, 4 layers; schema, inventory, tests and headings OK")
+```
+
 ## 保証範囲と残件
 
 K-RJ-03 は製品実装 `crc32` と incremental `Crc32` API の局所的な bounded proof であり、全体ジャーナル形式・任意長入力・製品全体へ転用しない。K-RJ-04 は slice 4 で Pass しており（sync `dbddb52f20d8a98e9f5a9d6e1a6571307cfb7659`、`formal-proof-runs.jsonl` の最終 record）、`SessionState` 4×4 と acceptance gate の有限全域の内側で新しい保証が追加された。ただしこの保証は有限全域の内側だけであり、recording workflow、crash recovery、永続化 ordering の証明ではない。slice 2 時点の solver 未完了（NotRun・cause class `solver`）は歴史的記録であり、現行 verdict は slice 4 の Pass である。
