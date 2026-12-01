@@ -25,9 +25,16 @@ const MERGE_POLICY_VERSION: u32 = 1;
 /// Returns [`MergeError`] if a budget is exceeded, snapshot metadata is
 /// inconsistent, or canonical comparison/serialization fails.
 pub fn plan_merge(input: &MergeInput<'_>) -> Result<MergePlan, MergeError> {
+    plan_with_changes(input).map(|(plan, _)| plan)
+}
+
+pub(super) fn plan_with_changes(
+    input: &MergeInput<'_>,
+) -> Result<(MergePlan, [Vec<SemanticChange>; 2]), MergeError> {
     let budget = input.budget.capped();
     preflight(input, budget)?;
     let mut rows = Rows::default();
+    let mut changes = <[Vec<_>; 2]>::default();
     if rows.check_endpoints(input)? {
         let ours = compare(input.base, input.ours, input, budget)?;
         let theirs = compare(input.base, input.theirs, input, budget)?;
@@ -53,14 +60,15 @@ pub fn plan_merge(input: &MergeInput<'_>) -> Result<MergePlan, MergeError> {
                 }),
             );
         }
-        rows.classify(ours.changes, theirs.changes);
+        changes = [ours.changes, theirs.changes];
+        rows.classify(&changes[0], &changes[1]);
         if !rows.unresolved.is_empty() {
             // VCS-02 does not supply a complete dependency graph for
             // unresolved regions; no candidate can be marked independent.
             rows.changes.clear();
         }
     }
-    rows.finish(input, budget)
+    Ok((rows.finish(input, budget)?, changes))
 }
 
 fn compare(
@@ -201,7 +209,7 @@ impl Rows {
         }
     }
 
-    fn classify(&mut self, ours: Vec<SemanticChange>, theirs: Vec<SemanticChange>) {
+    fn classify(&mut self, ours: &[SemanticChange], theirs: &[SemanticChange]) {
         let mut objects = BTreeMap::<_, (Vec<_>, Vec<_>)>::new();
         for change in ours {
             objects
@@ -288,8 +296,8 @@ impl Rows {
 }
 
 fn competing_edits(
-    ours: &[SemanticChange],
-    theirs: &[SemanticChange],
+    ours: &[&SemanticChange],
+    theirs: &[&SemanticChange],
     object: SemanticObjectRef,
 ) -> Option<MergeConflict> {
     match (ours[0].kind, theirs[0].kind) {
@@ -312,8 +320,8 @@ fn competing_edits(
     }
 }
 
-fn overlap(ours: &[SemanticChange], theirs: &[SemanticChange]) -> bool {
-    fn fields(rows: &[SemanticChange]) -> BTreeSet<&str> {
+fn overlap(ours: &[&SemanticChange], theirs: &[&SemanticChange]) -> bool {
+    fn fields<'a>(rows: &[&'a SemanticChange]) -> BTreeSet<&'a str> {
         rows.iter()
             .flat_map(|change| &change.evidence.fields)
             .map(|field| field.field.as_str())
@@ -330,19 +338,19 @@ fn overlap(ours: &[SemanticChange], theirs: &[SemanticChange]) -> bool {
     ours.iter().any(|path| covered(&theirs, path)) || theirs.iter().any(|path| covered(&ours, path))
 }
 
-fn candidate(change: SemanticChange, side: MergeSide) -> MergedChange {
+fn candidate(change: &SemanticChange, side: MergeSide) -> MergedChange {
     MergedChange {
         side,
-        id: change.id,
-        object: change.object,
+        id: change.id.clone(),
+        object: change.object.clone(),
         kind: change.kind,
         before: change.before,
         after: change.after,
         fields: change
             .evidence
             .fields
-            .into_iter()
-            .map(|field| field.field)
+            .iter()
+            .map(|field| field.field.clone())
             .collect(),
     }
 }

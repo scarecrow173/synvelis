@@ -104,6 +104,16 @@ pub(super) fn preflight(input: &MergeInput<'_>, budget: MergeBudget) -> Result<(
     Ok(())
 }
 
+pub(super) fn resolution_bytes(material: &impl Serialize) -> Option<Vec<u8>> {
+    let mut writer = ByteLimit {
+        writer: Vec::new(),
+        remaining: MergeBudget::default().max_plan_bytes,
+    };
+    let mut serializer = serde_json::Serializer::with_formatter(&mut writer, DepthLimit::default());
+    material.serialize(&mut serializer).ok()?;
+    Some(writer.writer)
+}
+
 fn check_smf_clone(project: &Project, mut remaining: usize) -> Result<(), MergeError> {
     // SmfDocument's serde `into` clones tracks before reaching the writer.
     // Charge a lower bound on its encoded size before permitting that clone.
