@@ -15,7 +15,7 @@ relations:
 
 ## What Should Be Built
 
-Issue #128 の TIM-04 slice として、`synvelis-project` の `PluginStateStore` / `PluginStateManifest` に保存された plugin state outcome を、`synvelis-render` の RCP-01 `PluginStateProbe` から `RecipeResolution`、さらに RCP-02 artifact `CacheLookup` の eligibility まで fail-closed に接続する。対象は保存済み state evidence の projection であり、実 plugin を使った Offline render 実行ではない。
+Issue #128 の TIM-04 slice として、`synvelis-project` の `PluginStateStore` / `PluginStateManifest` に保存された plugin state outcome を、RCP-01 `PluginStateProbe` から `RecipeResolution`、RCP-02 artifact `CacheLookup` の eligibility まで fail-closed に接続する。実 ABI の検証対象は、L1 out-of-process の VST3/CLAP `test_stateful` に限定する。
 
 projection は manifest の `Captured { quality, blob_digest, blob_len }` を processor ごとの evidence として保持する。`Coordinated` と `Quiescent` は exact-eligible、`BestEffort` は exact-ineligible である。`Unsupported` と `Failed` は blob を持たない outcome なので、空 digest・zero digest・fake digest を作らず、typed に exact-ineligible へ写像する。`Failed` は少なくとも `CaptureFailed`、`Timeout`、`PermissionDenied`、`Crashed`、`Corrupt`、`Unavailable`、`Missing` を区別できる。
 
@@ -33,16 +33,16 @@ projection は store HEAD または explicit manifest を読む経路で、次�
 
 ## Candidate decision
 
-本 slice は、外部 capability を待たず現行 main で完結する最小縦断として、persisted TIM-04 state → RCP-01 Recipe → RCP-02 Eligibility の projection を選ぶ。候補外の判断は次のとおりである。
+persisted TIM-04 state → RCP-01 Recipe → RCP-02 Eligibility の projection に、scoped offline attestation の実測を接続する。対象は 48 kHz stereo、activation 1–8192 frames、callback 8192、L1 lookahead 64 blocks、latency 524288 frames、range `0..4096`、tail `Known(4096)`、live input なしの fixture baseline である。実行前の attestation は測定入力であり、同一インスタンスの host provenance、coordinated capture、runtime program digest、独立 PCM oracle、L1 counter がそろった場合だけ最終証跡を `Pass` とする。
 
 - plugin-originated PermissionDenied capability は選ばない。現行 ruviform resolved rev `0479fa62e77e669a7bf84320d3d5418ffb949fc6` の `test_fault` fault bands は `none/abort/exit/hang/error/rt_alloc/bad_time/invalid` で permission band がなく、`HostError` に PermissionDenied variant がない。PR #676 でも VST3/CLAP capability verdict は `Unsupported` であり、実測 Pass 化は ruviform fixture/contract が hard blocker である。
-- 実 plugin を組み込んだ Offline render 実行は選ばない。`synvelis-render/src/export.rs` は `OfflineRenderSupport::Verified` 以外を preflight で reject し、ruviform `GraphProcessor::offline_support` default は `Unknown`、bridge `PluginNode` に Verified override が確認できない。L1 の pass-through/substitution/lookahead を offline exact へ転用できないため、upstream capability が hard blocker である。
+- full Synvelis export は対象外とする。fixture baseline の実行は `BuildMode::Offline` の routing preflight と Ruviform `PreparedRender` を使い、export の decode budget と runtime program 検査は変更しない。
 - typed runtime process oracle は選ばない。real ABI wrapper は `create_sendable` capability 不足で `EndpointUnavailable` と既測であり、ruviform 側 capability が hard blocker である。sv#127 transport application Worker が同じ検証面とファイルを占有していることも重複回避の理由である。
 - 製品 registry/discovery は選ばない。scan、descriptor provenance、format 判定、per-plugin child route、runner 配布/解決の設計が必要であり、現行 runner 契約だけでは production composition を閉じられない。
 
 ## Out of scope / non-claims
 
-- 実 plugin の Offline render 実行、実 ABI による Pass、typed runtime process oracle、製品 registry/discovery を主張しない。
+- L0、callback 128 の sub-max split、ABI 全体の `Verified`、full Synvelis export、製品 registry/discovery は対象外とする。
 - GUI/Native Editor、AU、市販 plugin、物理機材、AudioLens cross-gate、3OS final acceptance を主張しない。
 - `BestEffort` や `Unsupported` から BitExact/Exact cache eligibility を主張しない。
 - ruviform pin bump、ruviform 側修正、実 runner 変更、`synvelis-project` の保存契約変更、`synvelis-player` host adapter の複製を行わない。

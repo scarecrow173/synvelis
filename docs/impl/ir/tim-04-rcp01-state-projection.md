@@ -31,6 +31,12 @@ relations:
 
 machine-readable rows は `evidence/sv128/tim04_rcp01_state_projection.jsonl`、日本語 summary は `evidence/sv128/tim04-rcp01-projection.md` にある。
 
+## L1 offline adoption
+
+`crates/synvelis-player/src/host.rs` に、offline connect の `Activated` 境界で attestation を受け取る seam を追加した。旧 attach と realtime connect は従来どおりであり、routing の capability gate は変更していない。`crates/synvelis-player/tests/tim04_l1_abi_state.rs` は VST3/CLAP の production host と `PreparedRender` を通して同一インスタンスを測定し、attestation 不在および別インスタンスへの流用を routing で拒否する。
+
+`crates/synvelis-render/tests/tim04_rcp01_state_projection.rs` は実測 WAV と coordinated state を使い、独立 PCM digest と readback が合う artifact の `EligibleExact`、同じ blob の `BestEffort` record に対する `Unknown` を確認する。recipe と artifact の schema および key layout に変更はない。
+
 ## 残件 / non-claims
 
-実 plugin Offline render、plugin-originated PermissionDenied capability、typed runtime process oracle、製品 registry/discovery、GUI/Native Editor、AU/市販 plugin、物理機材、AudioLens cross-gate、3OS final acceptance は未実施である。docs index は Coordinator が統合時に整備する。
+full Synvelis export、L0、sub-max split、製品 registry/discovery、GUI/Native Editor、AU/市販 plugin、外部 asset determinism、物理機材、AudioLens cross-gate、3OS final acceptance は対象外である。docs index は Coordinator が統合時に整備する。

@@ -1,5 +1,32 @@
 # Verification — synvelis#128 TIM-04 real ABI Plugin State Snapshot slice
 
+## Offline attestation adoption — Windows x86_64
+
+- branch: `feature/128-offline-render-adoption`
+- fetch 後の base: `afe8388dcc11d6b41068f7dbff7313780c5415ac`。PR #750 (`03c622bb003ff92d802dfae5125e0b2a839b501f`) と PR #752 (`825e64b59a3eef242c01c496aa5ff9c7271fb0d4`) の両方が祖先である。
+- 検証対象コードの head: `7a0de13f6c1c07e4858574202c5f9c73d3ee442b`。後続 commit は docs と evidence のみ。最終 PR head は GitHub が記録する。
+- Ruviform resolved rev: `4ad7e1e1bbadbac4c018fdd01689bf765eb5b491`（変更なし）。
+- 下表はローカル検証のみ。main の merge 後 SHA に対する Daily CI、製品受入、3OS 最終受入は `NotRun`。
+- evidence 環境変数の `<dir>` は、PowerShell の `Join-Path $env:TEMP 'sv128-offline-l1'`。実行時の結果を本ディレクトリへ転記した。再実行時は新規ディレクトリを指定するか、既存 evidence への追記を区別する。
+
+| command | exit code | verdict / observed |
+| --- | ---: | --- |
+| `mise run fmt-check` | 1 | InfrastructureFailure。Windows の command-line length 制限で `os error 206`。変更した Rust 3 ファイルに対する補助検査 `mise exec -- rustfmt --edition 2024 --check crates/synvelis-player/src/host.rs crates/synvelis-player/tests/tim04_l1_abi_state.rs crates/synvelis-render/tests/tim04_rcp01_state_projection.rs` は exit 0。 |
+| `mise run check synvelis-player` | 0 | Pass |
+| `mise run lint synvelis-player` | 0 | Pass |
+| `mise run test synvelis-player` | 0 | 391 passed、13 opt-in ignored、0 failed |
+| `SYNVELIS_TIM04_REAL_ABI_EVIDENCE_DIR=<dir> mise run test-tim04-real-abi` | 0 | 8 passed。L0 endpoint gap は `Unsupported`。L1 offline Pass に転用しない。 |
+| `SYNVELIS_TIM04_L1_EVIDENCE_DIR=<dir> mise run test-tim04-l1` | 0 | 5 passed。VST3/CLAP の独立 PCM、capture、provenance、digest、counters、routing preflight を [測定行](tim04-offline-attestation.jsonl) に記録。 |
+| `mise run check synvelis-render` | 0 | Pass |
+| `mise run lint synvelis-render` | 0 | Pass |
+| `SYNVELIS_TIM04_RCP01_EVIDENCE_DIR=<dir> mise run test synvelis-render` | 0 | 110 passed、0 failed。実測 WAV と coordinated state を [RCP evidence](tim04_rcp01_state_projection.jsonl) で照合。 |
+| `mise run test-rt` | 0 | filter `rt_` で 179 passed、0 failed、10 ignored、3580 filtered out。 |
+| `mise run check-headless-deps` | 0 | 対象 12 crate に GUI framework 依存なし。 |
+| `mise run check-ruviform-rev` | 1 | 既存 UI vendor REV `20a24a66ee90f4d462224391e78c10c93f4f31ba` と lock の不一致。UI は変更範囲外。 |
+| `mise exec -- prek run --all-files` | 0 | Pass（Windows 名検査は対象なしで Skip）。 |
+
+以下は過去の real ABI snapshot slice の記録であり、offline adoption の判定には使わない。
+
 本ファイルは local verification laneの結果を記録する。real ABI caseごとの
 仕様証拠・artifact hash・capability matrix・round-trip oracleは
 `real-abi-state.md` と同 directoryの `*.jsonl` を参照する。
