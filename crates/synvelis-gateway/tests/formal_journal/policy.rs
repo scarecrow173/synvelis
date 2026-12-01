@@ -39,6 +39,7 @@
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use proptest::prelude::*;
 use serde_json::{Value, json};
@@ -60,7 +61,7 @@ use synvelis_gateway::request::{
     CallerIdentity, OperationRequest, Principal, PrincipalKind, ResourceKind, ResourceRef,
 };
 use synvelis_gateway::store::{
-    Activation, AuthorizedTask, InMemoryPolicyStore, PolicyStore, ProactivePermit,
+    Activation, AuthorizedTask, GrantRecord, InMemoryPolicyStore, PolicyStore, ProactivePermit,
 };
 use synvelis_project::{ProjectId, ProjectRevision, SourceId};
 
@@ -148,8 +149,37 @@ fn same_decision(a: &AuthorizationDecision, b: &AuthorizationDecision) -> bool {
 
 struct Rig {
     store: Arc<InMemoryPolicyStore>,
+    observed: Arc<ObservedStore>,
     policy: GrantPolicy,
     gw: Gateway,
+}
+
+struct ObservedStore {
+    inner: Arc<InMemoryPolicyStore>,
+    spend_calls: AtomicUsize,
+}
+
+impl PolicyStore for ObservedStore {
+    fn grant(&self, id: &GrantRef) -> Option<GrantRecord> {
+        self.inner.grant(id)
+    }
+
+    fn task(&self, id: &TaskRef) -> Option<AuthorizedTask> {
+        self.inner.task(id)
+    }
+
+    fn proactive_permit(&self, id: &ProactivePermitRef) -> Option<ProactivePermit> {
+        self.inner.proactive_permit(id)
+    }
+
+    fn policy_epoch(&self) -> PolicyEpoch {
+        self.inner.policy_epoch()
+    }
+
+    fn try_consume_apply(&self, id: &GrantRef, now: PolicyInstant) -> bool {
+        self.spend_calls.fetch_add(1, Ordering::Relaxed);
+        self.inner.try_consume_apply(id, now)
+    }
 }
 
 /// Fresh store/clock/oracle/gateway per case — no cross-case state.
@@ -159,10 +189,19 @@ fn rig(now: u64, build: impl FnOnce(&mut StaticOracle)) -> Rig {
     let mut oracle = StaticOracle::new();
     build(&mut oracle);
     let oracle = Arc::new(oracle);
-    let policy = GrantPolicy::new(store.clone(), clock.clone(), oracle.clone());
+    let observed = Arc::new(ObservedStore {
+        inner: store.clone(),
+        spend_calls: AtomicUsize::new(0),
+    });
+    let policy = GrantPolicy::new(observed.clone(), clock.clone(), oracle.clone());
     let mut gw = Gateway::with_evaluator(Box::new(GrantPolicy::new(store.clone(), clock, oracle)));
     fixture::install(&mut gw).expect("fixture install");
-    Rig { store, policy, gw }
+    Rig {
+        store,
+        observed,
+        policy,
+        gw,
+    }
 }
 
 /// The generated identity spine a case is built around.
@@ -420,9 +459,12 @@ enum UnboundDefect {
     GrantProjectMismatch,
     GrantBoundOtherTask,
     GrantBoundOtherSession,
+    PermitPrincipalMismatch,
+    PermitProjectMismatch,
+    TaskMissing,
 }
 
-const UNBOUND_DEFECTS: [UnboundDefect; 13] = [
+const UNBOUND_DEFECTS: [UnboundDefect; 16] = [
     UnboundDefect::NoTaskRef,
     UnboundDefect::NoGrantRef,
     UnboundDefect::TaskPrincipalMismatch,
@@ -436,6 +478,9 @@ const UNBOUND_DEFECTS: [UnboundDefect; 13] = [
     UnboundDefect::GrantProjectMismatch,
     UnboundDefect::GrantBoundOtherTask,
     UnboundDefect::GrantBoundOtherSession,
+    UnboundDefect::PermitPrincipalMismatch,
+    UnboundDefect::PermitProjectMismatch,
+    UnboundDefect::TaskMissing,
 ];
 
 /// A validity that is dead at every generated `now` (`now >= 1`).
@@ -459,105 +504,82 @@ fn aligned_grant(spine: &Spine) -> Grant {
     )
 }
 
-/// Issues the task record for one unbound-agent defect; falls back to
-/// the aligned task for defects on the grant side.
-fn issue_defect_task(store: &InMemoryPolicyStore, spine: &Spine, defect: UnboundDefect) {
-    match defect {
-        UnboundDefect::TaskPrincipalMismatch => store.issue_task(AuthorizedTask {
-            task: task_ref(spine),
-            principal: other_principal(spine),
-            project: spine.project,
-            activation: Activation::UserIssued,
-            validity: Validity::default(),
-        }),
-        UnboundDefect::TaskProjectMismatch => store.issue_task(AuthorizedTask {
-            task: task_ref(spine),
-            principal: agent_principal(spine),
-            project: other_project(spine),
-            activation: Activation::UserIssued,
-            validity: Validity::default(),
-        }),
-        UnboundDefect::TaskRevoked => store.issue_task(AuthorizedTask {
-            task: task_ref(spine),
-            principal: agent_principal(spine),
-            project: spine.project,
-            activation: Activation::UserIssued,
-            validity: Validity {
-                expires_at: None,
-                revoked: true,
-            },
-        }),
-        UnboundDefect::TaskExpired => store.issue_task(AuthorizedTask {
-            task: task_ref(spine),
-            principal: agent_principal(spine),
-            project: spine.project,
-            activation: Activation::UserIssued,
-            validity: dead_validity(),
-        }),
-        UnboundDefect::PermitMissing => store.issue_task(AuthorizedTask {
-            task: task_ref(spine),
-            principal: agent_principal(spine),
-            project: spine.project,
-            activation: Activation::Proactive {
-                permit: ProactivePermitRef::new("p-missing").expect("literal ref"),
-            },
-            validity: Validity::default(),
-        }),
-        UnboundDefect::PermitDead => {
-            let permit = ProactivePermitRef::new("p-dead").expect("literal ref");
-            store.issue_task(AuthorizedTask {
-                task: task_ref(spine),
-                principal: agent_principal(spine),
-                project: spine.project,
-                activation: Activation::Proactive {
-                    permit: permit.clone(),
-                },
-                validity: Validity::default(),
-            });
-            store.issue_proactive_permit(ProactivePermit {
-                id: permit,
-                principal: agent_principal(spine),
-                project: spine.project,
-                condition: "n/a".to_owned(),
-                validity: dead_validity(),
-            });
-        }
-        _ => issue_task(store, spine),
+fn proactive(spine: &Spine) -> ProactivePermit {
+    ProactivePermit {
+        id: ProactivePermitRef::new("p").expect("literal ref"),
+        principal: agent_principal(spine),
+        project: spine.project,
+        condition: "n/a".to_owned(),
+        validity: Validity::default(),
     }
 }
 
-/// Issues the grant record for one unbound-agent defect; falls back
-/// to the aligned grant for task-side defects so exactly one link
-/// fails.
-fn issue_defect_grant(store: &InMemoryPolicyStore, spine: &Spine, defect: UnboundDefect) {
+fn task_and_permit(
+    spine: &Spine,
+    defect: Option<UnboundDefect>,
+    proactive_success: bool,
+) -> (Option<AuthorizedTask>, Option<ProactivePermit>) {
+    use UnboundDefect as Defect;
+    let mut task = AuthorizedTask {
+        task: task_ref(spine),
+        principal: agent_principal(spine),
+        project: spine.project,
+        activation: Activation::UserIssued,
+        validity: Validity::default(),
+    };
+    let mut permit = None;
     match defect {
-        UnboundDefect::NoGrantRef | UnboundDefect::GrantMissing => {}
-        UnboundDefect::GrantPrincipalMismatch => {
-            let mut grant = aligned_grant(spine);
-            grant.principal = other_principal(spine);
-            store.issue_grant(grant);
+        Some(Defect::TaskMissing) => return (None, None),
+        Some(Defect::TaskPrincipalMismatch) => task.principal = other_principal(spine),
+        Some(Defect::TaskProjectMismatch) => task.project = other_project(spine),
+        Some(Defect::TaskRevoked) => task.validity.revoked = true,
+        Some(Defect::TaskExpired) => task.validity = dead_validity(),
+        Some(
+            Defect::PermitMissing
+            | Defect::PermitDead
+            | Defect::PermitPrincipalMismatch
+            | Defect::PermitProjectMismatch,
+        )
+        | None
+            if defect.is_some() || proactive_success =>
+        {
+            let mut issued = proactive(spine);
+            task.activation = Activation::Proactive {
+                permit: issued.id.clone(),
+            };
+            match defect {
+                Some(Defect::PermitDead) => issued.validity = dead_validity(),
+                Some(Defect::PermitPrincipalMismatch) => issued.principal = other_principal(spine),
+                Some(Defect::PermitProjectMismatch) => issued.project = other_project(spine),
+                _ => {}
+            }
+            if !matches!(defect, Some(Defect::PermitMissing)) {
+                permit = Some(issued);
+            }
         }
-        UnboundDefect::GrantProjectMismatch => {
-            let mut grant = aligned_grant(spine);
-            grant.project = other_project(spine);
-            store.issue_grant(grant);
-        }
+        _ => {}
+    }
+    (Some(task), permit)
+}
+
+fn grant_with_defect(mut grant: Grant, spine: &Spine, defect: UnboundDefect) -> Option<Grant> {
+    match defect {
+        UnboundDefect::GrantMissing => return None,
+        UnboundDefect::GrantPrincipalMismatch => grant.principal = other_principal(spine),
+        UnboundDefect::GrantProjectMismatch => grant.project = other_project(spine),
         UnboundDefect::GrantBoundOtherTask => {
-            let mut grant = aligned_grant(spine);
             grant.binding = GrantBinding::Task {
                 task: other_task_ref(spine),
             };
-            store.issue_grant(grant);
         }
         UnboundDefect::GrantBoundOtherSession => {
-            let mut grant = aligned_grant(spine);
             grant.binding = GrantBinding::Session {
                 adapter: AdapterId::new(TEST_ADAPTER_RAW.wrapping_add(1)),
             };
-            store.issue_grant(grant);
         }
-        _ => store.issue_grant(aligned_grant(spine)),
+        _ => {}
     }
+    Some(grant)
 }
 
 /// Builds the store state for one unbound-agent defect. The task/
@@ -565,8 +587,16 @@ fn issue_defect_grant(store: &InMemoryPolicyStore, spine: &Spine, defect: Unboun
 /// defect removes them, so resolution reaches exactly the injected
 /// failing link.
 fn issue_unbound(store: &InMemoryPolicyStore, spine: &Spine, defect: UnboundDefect) {
-    issue_defect_task(store, spine, defect);
-    issue_defect_grant(store, spine, defect);
+    let (task, permit) = task_and_permit(spine, Some(defect), false);
+    if let Some(task) = task {
+        store.issue_task(task);
+    }
+    if let Some(permit) = permit {
+        store.issue_proactive_permit(permit);
+    }
+    if let Some(grant) = grant_with_defect(aligned_grant(spine), spine, defect) {
+        store.issue_grant(grant);
+    }
 }
 
 proptest! {
@@ -575,23 +605,28 @@ proptest! {
     /// (b) Every authority-chain failure collapses to the uniform
     /// existence-blind deny, at every stage.
     #[test]
-    fn unbound_agent_gets_uniform_no_auth(
-        spine in arb_spine(),
-        defect in prop::sample::select(UNBOUND_DEFECTS.to_vec()),
-    ) {
-        let mut rig = rig(spine.now, |_| {});
-        issue_unbound(&rig.store, &spine, defect);
-        let wire = transport_wire(
-            &spine,
-            !matches!(defect, UnboundDefect::NoTaskRef),
-            !matches!(defect, UnboundDefect::NoGrantRef),
-        );
-        let req = bind_ok(&mut rig, &wire, agent_caller(&spine));
-        let desc = descriptor_of(&rig, "synvelis.transport.set-position", 0);
-        for stage in ALL_STAGES {
-            let decision = rig.policy.decide(&req, stage, &desc);
-            assert_closed(&decision);
-            prop_assert_eq!(deny_reason(&decision), NO_AUTH);
+    fn unbound_agent_gets_uniform_no_auth(spine in arb_spine()) {
+        for defect in UNBOUND_DEFECTS {
+            let mut rig = rig(spine.now, |_| {});
+            issue_unbound(&rig.store, &spine, defect);
+            let wire = transport_wire(
+                &spine,
+                !matches!(defect, UnboundDefect::NoTaskRef),
+                !matches!(defect, UnboundDefect::NoGrantRef),
+            );
+            let req = bind_ok(&mut rig, &wire, agent_caller(&spine));
+            let desc = descriptor_of(&rig, "synvelis.transport.set-position", 0);
+            for stage in ALL_STAGES {
+                let decision = rig.policy.decide(&req, stage, &desc);
+                assert_closed(&decision);
+                prop_assert_eq!(deny_reason(&decision), NO_AUTH, "stage={:?}, defect={:?}", stage, defect);
+            }
+            let commit = rig.policy.evaluate_commit(&req, &desc);
+            prop_assert_eq!(deny_reason(&commit), NO_AUTH);
+            prop_assert_eq!(rig.observed.spend_calls.load(Ordering::Relaxed), 0);
+            if let Some(record) = rig.store.grant(&grant_ref(&spine)) {
+                prop_assert_eq!(record.consumed_applies, 0);
+            }
         }
     }
 
@@ -603,32 +638,34 @@ proptest! {
         let mut rig = rig(spine.now, |_| {});
         let req = bind_ok(&mut rig, &transport_wire(&spine, true, true), human_caller("user-1"));
         let desc = descriptor_of(&rig, "synvelis.transport.set-position", 0);
+        let effects = [
+            ScopedEffects::default(),
+            ScopedEffects {
+                unsupported: vec!["opaque".to_owned()],
+                ..ScopedEffects::default()
+            },
+        ];
         for stage in ALL_STAGES {
             let decision = rig.policy.decide(&req, stage, &desc);
             assert_closed(&decision);
             prop_assert!(matches!(decision, AuthorizationDecision::PermitForStage));
-            let with_effects = rig.policy.evaluate_effects(
-                &req,
-                stage,
-                &desc,
-                &ScopedEffects {
-                    unsupported: vec!["opaque".to_owned()],
-                    ..ScopedEffects::default()
-                },
-            );
-            assert_closed(&with_effects);
-            prop_assert!(matches!(with_effects, AuthorizationDecision::PermitForStage));
+            for effects in &effects {
+                let with_effects = rig.policy.evaluate_effects(&req, stage, &desc, effects);
+                assert_closed(&with_effects);
+                prop_assert!(matches!(with_effects, AuthorizationDecision::PermitForStage));
+            }
         }
         prop_assert!(matches!(
             rig.policy.evaluate_commit(&req, &desc),
             AuthorizationDecision::PermitForStage
         ));
+        prop_assert_eq!(rig.observed.spend_calls.load(Ordering::Relaxed), 0);
     }
 
     /// (pin) Descriptor mismatch denies before the human
     /// short-circuit — for agent and human callers alike.
     #[test]
-    fn descriptor_mismatch_denies_first(spine in arb_spine(), human in any::<bool>()) {
+    fn descriptor_mismatch_denies_first(spine in arb_spine()) {
         let mut rig = rig(spine.now, |_| {});
         issue_bound(
             &rig.store,
@@ -640,24 +677,37 @@ proptest! {
             ApprovalPolicy::DelegatedApply,
             None,
         );
-        let caller = if human {
-            human_caller("user-1")
-        } else {
-            agent_caller(&spine)
-        };
-        let req = bind_ok(&mut rig, &transport_wire(&spine, true, true), caller);
         // A descriptor naming a different registered capability —
         // id mismatch, not just version drift.
-        let wrong = descriptor_of(&rig, "synvelis.midi.add-note", 1);
+        let both = descriptor_of(&rig, "synvelis.midi.add-note", 1);
+        let mut wrong = both.clone();
+        wrong.version = CapabilityVersion::new(1, 0);
         let mut drifted = descriptor_of(&rig, "synvelis.transport.set-position", 0);
         drifted.version = CapabilityVersion::new(1, 7);
-        for desc in [&wrong, &drifted] {
-            for stage in ALL_STAGES {
-                let decision = rig.policy.decide(&req, stage, desc);
-                assert_closed(&decision);
+        let effects = [
+            ScopedEffects::default(),
+            ScopedEffects {
+                unsupported: vec!["opaque".to_owned()],
+                ..ScopedEffects::default()
+            },
+        ];
+        for caller in [agent_caller(&spine), human_caller("user-1")] {
+            let req = bind_ok(&mut rig, &transport_wire(&spine, true, true), caller);
+            for desc in [&wrong, &drifted, &both] {
+                for stage in ALL_STAGES {
+                    let decision = rig.policy.decide(&req, stage, desc);
+                    assert_closed(&decision);
+                    prop_assert_eq!(deny_reason(&decision), DESCRIPTOR_MISMATCH);
+                    for effects in &effects {
+                        let decision = rig.policy.evaluate_effects(&req, stage, desc, effects);
+                        prop_assert_eq!(deny_reason(&decision), DESCRIPTOR_MISMATCH);
+                    }
+                }
+                let decision = rig.policy.evaluate_commit(&req, desc);
                 prop_assert_eq!(deny_reason(&decision), DESCRIPTOR_MISMATCH);
             }
         }
+        prop_assert_eq!(rig.observed.spend_calls.load(Ordering::Relaxed), 0);
     }
 
     /// (d) DelegatedApply commit consumes budget monotonically:
@@ -1098,5 +1148,261 @@ proptest! {
         let decision = rig.policy.decide(&req, AuthorizationStage::RequestApply, &desc);
         assert_closed(&decision);
         prop_assert_eq!(deny_reason(&decision), expected);
+        let decision = rig.policy.evaluate_commit(&req, &desc);
+        prop_assert_eq!(deny_reason(&decision), expected);
+        prop_assert_eq!(rig.observed.spend_calls.load(Ordering::Relaxed), 0);
+    }
+}
+
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+    use synvelis_gateway::policy::{
+        AgentBindingRequest, DescriptorGate, UnboundAgent, descriptor_gate, grant_dimension_denial,
+        resolve_agent_binding,
+    };
+
+    fn bounded_spine() -> Spine {
+        Spine {
+            project: ProjectId::new(2),
+            principal: "a".to_owned(),
+            task: "t".to_owned(),
+            grant: "g".to_owned(),
+            now: 1,
+        }
+    }
+
+    fn bounded_grant(spine: &Spine) -> Grant {
+        Grant {
+            id: grant_ref(spine),
+            issued_by: Principal::new(PrincipalKind::Human, "h").expect("literal id"),
+            principal: agent_principal(spine),
+            project: spine.project,
+            binding: GrantBinding::Task {
+                task: task_ref(spine),
+            },
+            capabilities: BTreeSet::new(),
+            permissions: PermissionSet::new(),
+            data_access: DataAccessSet::new(),
+            scope: ResourceScope::Exact {
+                resources: BTreeSet::new(),
+            },
+            create_within: None,
+            approval_policy: ApprovalPolicy::DelegatedApply,
+            limits: GrantLimits::default(),
+            validity: Validity::default(),
+            epoch_ceiling: None,
+            issued_at_revision: None,
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(24)]
+    fn unbound_agent_uniform_no_auth_bounded() {
+        let defect =
+            kani::any::<bool>().then(|| UNBOUND_DEFECTS[usize::from(kani::any::<u8>() & 15)]);
+        let success = kani::any::<u8>() & 3;
+        let spine = bounded_spine();
+        let caller = agent_caller(&spine);
+        let task_id = task_ref(&spine);
+        let grant_id = grant_ref(&spine);
+        let (task, permit) = task_and_permit(&spine, defect, success == 3);
+        let record = {
+            let mut grant = bounded_grant(&spine);
+            let grant = if let Some(defect) = defect {
+                grant_with_defect(grant, &spine, defect)
+            } else {
+                match success {
+                    1 => {
+                        grant.binding = GrantBinding::Session {
+                            adapter: caller.adapter(),
+                        }
+                    }
+                    2 => grant.binding = GrantBinding::PersistentProject,
+                    _ => {}
+                }
+                Some(grant)
+            };
+            grant.map(|grant| GrantRecord {
+                grant,
+                consumed_applies: 0,
+            })
+        };
+        let actual = resolve_agent_binding(
+            AgentBindingRequest {
+                caller: &caller,
+                project: spine.project,
+                task: (!matches!(defect, Some(UnboundDefect::NoTaskRef))).then_some(&task_id),
+                grant: (!matches!(defect, Some(UnboundDefect::NoGrantRef))).then_some(&grant_id),
+            },
+            PolicyInstant::new(spine.now),
+            |id| {
+                assert!(id == &task_id);
+                task
+            },
+            |id| {
+                assert!(id == &ProactivePermitRef::new("p").expect("literal ref"));
+                permit
+            },
+            |id| {
+                assert!(id == &grant_id);
+                record
+            },
+        );
+        assert_eq!(
+            actual.as_ref().err().copied().map(UnboundAgent::reason),
+            defect.map(|_| NO_AUTH)
+        );
+        kani::cover!(actual.is_err(), "uniform refusal");
+        kani::cover!(actual.is_ok() && success == 0, "task binding continues");
+        kani::cover!(actual.is_ok() && success == 1, "session binding continues");
+        kani::cover!(
+            actual.is_ok() && success == 2,
+            "persistent binding continues"
+        );
+        kani::cover!(
+            actual.is_ok() && success == 3,
+            "proactive activation continues"
+        );
+    }
+
+    #[kani::proof]
+    #[kani::unwind(12)]
+    fn descriptor_gate_bounded() {
+        use DescriptorGate as Gate;
+        let fixture = kani::any::<u8>() & 7;
+        let kind = if fixture & 4 == 0 {
+            PrincipalKind::Agent
+        } else {
+            PrincipalKind::Human
+        };
+        let requested = cap_ref("c", 0);
+        let descriptor = cap_ref(
+            if fixture & 1 == 0 { "c" } else { "d" },
+            u32::from((fixture >> 1) & 1),
+        );
+        let expected = [
+            Gate::CheckAgentBinding,
+            Gate::Mismatch,
+            Gate::Mismatch,
+            Gate::Mismatch,
+            Gate::ManualPermit,
+            Gate::Mismatch,
+            Gate::Mismatch,
+            Gate::Mismatch,
+        ][usize::from(fixture)];
+        let actual = descriptor_gate(kind, &requested, &descriptor.id, descriptor.version);
+        assert_eq!(actual, expected);
+        kani::cover!(actual == Gate::CheckAgentBinding, "agent binding reached");
+        kani::cover!(actual == Gate::ManualPermit, "human permitted");
+        kani::cover!(
+            kind == PrincipalKind::Human && actual == Gate::Mismatch,
+            "human descriptor mismatch"
+        );
+        kani::cover!(
+            kind == PrincipalKind::Agent && actual == Gate::Mismatch,
+            "agent descriptor mismatch"
+        );
+    }
+
+    fn pair<T>(mask: u8, first: T, second: T) -> impl Iterator<Item = T> {
+        [first, second]
+            .into_iter()
+            .enumerate()
+            .filter_map(move |(bit, atom)| (mask & (1 << bit) != 0).then_some(atom))
+    }
+
+    fn permissions(mask: u8) -> PermissionSet {
+        PermissionSet::of(pair(
+            mask,
+            PermissionKind::ReadContext,
+            PermissionKind::ControlTransport,
+        ))
+    }
+
+    fn data(mask: u8) -> DataAccessSet {
+        DataAccessSet::of(pair(
+            mask,
+            DataAccessClass::MetadataRead,
+            DataAccessClass::DerivedDataRead,
+        ))
+    }
+
+    #[kani::proof]
+    #[kani::unwind(24)]
+    fn grant_dimension_denial_bounded() {
+        let revoked = kani::any::<bool>();
+        let expiry = usize::from(kani::any::<u8>() & 3);
+        let epoch = usize::from(kani::any::<u8>() & 3);
+        let cap = kani::any::<u8>() & 3;
+        let have_perm = kani::any::<u8>() & 3;
+        let need_perm = kani::any::<u8>() & 3;
+        let have_data = kani::any::<u8>() & 3;
+        let need_data = kani::any::<u8>() & 3;
+
+        let spine = bounded_spine();
+        let mut grant = bounded_grant(&spine);
+        let boundaries = [None, Some(0), Some(1), Some(2)];
+        grant.validity = Validity {
+            revoked,
+            expires_at: boundaries[expiry].map(PolicyInstant::new),
+        };
+        grant.epoch_ceiling = boundaries[epoch].map(PolicyEpoch);
+        grant.capabilities = pair(cap, cap_ref("c", 0), cap_ref("c", 1)).collect();
+        grant.permissions = permissions(have_perm);
+        grant.data_access = data(have_data);
+        let mut read_epoch = false;
+        let actual = grant_dimension_denial(
+            &grant,
+            PolicyInstant::new(1),
+            || {
+                read_epoch = true;
+                PolicyEpoch(1)
+            },
+            &cap_ref("c", 0),
+            &permissions(need_perm),
+            &data(need_data),
+        )
+        .map(|denial| denial.reason());
+
+        let defects = [
+            (revoked, "grant revoked"),
+            (expiry == 1, "grant expired"),
+            (epoch == 1, "policy version superseded"),
+            (cap & 1 == 0, "capability outside grant"),
+            (
+                need_perm & !have_perm != 0,
+                "required permissions outside grant",
+            ),
+            (need_data & !have_data != 0, "data access outside grant"),
+        ];
+        let expected = defects
+            .into_iter()
+            .find_map(|(present, reason)| present.then_some(reason));
+        assert_eq!(actual, expected);
+        assert_eq!(read_epoch, !revoked && expiry != 1 && epoch != 0);
+        kani::cover!(actual.is_none(), "all dimensions admit");
+        kani::cover!(
+            actual.is_none() && expiry == 2 && epoch == 2,
+            "both ceilings inclusive"
+        );
+        kani::cover!(
+            actual == Some("grant revoked") && expiry == 1,
+            "overlapping defects"
+        );
+        kani::cover!(actual == Some("grant expired"), "expiry wins");
+        kani::cover!(actual == Some("policy version superseded"), "epoch wins");
+        kani::cover!(
+            actual == Some("capability outside grant"),
+            "capability wins"
+        );
+        kani::cover!(
+            actual == Some("required permissions outside grant"),
+            "permissions win"
+        );
+        kani::cover!(
+            actual == Some("data access outside grant"),
+            "data access wins"
+        );
     }
 }

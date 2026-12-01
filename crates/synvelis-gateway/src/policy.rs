@@ -49,17 +49,21 @@ use serde_json::Value;
 use synvelis_project::ProjectId;
 
 use crate::authorization::{AuthorizationDecision, AuthorizationStage, PolicyEvaluator};
-use crate::capability::{CapabilityDescriptor, DataAccessClass, EffectKind};
-use crate::clock::PolicyClock;
+use crate::capability::{
+    CapabilityDescriptor, CapabilityId, CapabilityRef, CapabilityVersion, DataAccessClass,
+    DataAccessSet, EffectKind, PermissionSet,
+};
+use crate::clock::{PolicyClock, PolicyInstant};
 use crate::grant::{
-    ApprovalPolicy, CreateWithin, Grant, GrantBinding, MoveArgs, OwnerConstraint,
+    ApprovalPolicy, CreateWithin, Grant, GrantBinding, MoveArgs, OwnerConstraint, PolicyEpoch,
     ResourceAttributes, ResourceFacts, ResourceOracle, ResourceScope, ScopedEffects,
 };
+use crate::id::{GrantRef, ProactivePermitRef, TaskRef};
 use crate::request::{
-    OperationRequest, OperationTarget, PrincipalKind, ResourceKind, ResourceRef, TimeDomain,
-    TypedRange,
+    CallerIdentity, OperationRequest, OperationTarget, PrincipalKind, ResourceKind, ResourceRef,
+    TimeDomain, TypedRange,
 };
-use crate::store::{Activation, GrantRecord, PolicyStore};
+use crate::store::{Activation, AuthorizedTask, GrantRecord, PolicyStore, ProactivePermit};
 
 /// Uniform pre-binding deny reason — no task/grant/resource existence
 /// is disclosed before ownership is proven.
@@ -76,6 +80,147 @@ pub(crate) const OUTSIDE_SCOPE: &str = "target outside grant scope";
 /// Deny reason when a create exceeds `create_within`.
 /// Crate-visible: the GW-04 prepare authorizer emits this same reason.
 pub(crate) const OUTSIDE_CREATE: &str = "creation outside grant constraints";
+
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DescriptorGate {
+    Mismatch,
+    ManualPermit,
+    CheckAgentBinding,
+}
+
+#[doc(hidden)]
+#[must_use]
+pub fn descriptor_gate(
+    caller: PrincipalKind,
+    requested: &CapabilityRef,
+    id: &CapabilityId,
+    version: CapabilityVersion,
+) -> DescriptorGate {
+    if *id != requested.id || version != requested.version {
+        DescriptorGate::Mismatch
+    } else if caller == PrincipalKind::Human {
+        // Unsupported effects constrain delegated authority, not the manual verifier.
+        DescriptorGate::ManualPermit
+    } else {
+        DescriptorGate::CheckAgentBinding
+    }
+}
+
+#[doc(hidden)]
+#[derive(Clone, Copy)]
+pub struct AgentBindingRequest<'a> {
+    pub caller: &'a CallerIdentity,
+    pub project: ProjectId,
+    pub task: Option<&'a TaskRef>,
+    pub grant: Option<&'a GrantRef>,
+}
+
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UnboundAgent;
+
+impl UnboundAgent {
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn reason(self) -> &'static str {
+        NO_AUTH
+    }
+}
+
+#[doc(hidden)]
+pub fn resolve_agent_binding(
+    request: AgentBindingRequest<'_>,
+    now: PolicyInstant,
+    task: impl FnOnce(&TaskRef) -> Option<AuthorizedTask>,
+    permit: impl FnOnce(&ProactivePermitRef) -> Option<ProactivePermit>,
+    grant: impl FnOnce(&GrantRef) -> Option<GrantRecord>,
+) -> Result<GrantRecord, UnboundAgent> {
+    let task_ref = request.task.ok_or(UnboundAgent)?;
+    let task = task(task_ref).ok_or(UnboundAgent)?;
+    let principal = request.caller.principal();
+    if task.principal != *principal || task.project != request.project || !task.validity.live(now) {
+        return Err(UnboundAgent);
+    }
+    if let Activation::Proactive { permit: permit_ref } = &task.activation {
+        let permit = permit(permit_ref).ok_or(UnboundAgent)?;
+        if permit.principal != *principal
+            || permit.project != request.project
+            || !permit.validity.live(now)
+        {
+            return Err(UnboundAgent);
+        }
+    }
+
+    let record = grant(request.grant.ok_or(UnboundAgent)?).ok_or(UnboundAgent)?;
+    let grant = &record.grant;
+    if grant.principal != *principal || grant.project != request.project {
+        return Err(UnboundAgent);
+    }
+    let bound = match &grant.binding {
+        GrantBinding::Task { task } => task_ref == task,
+        GrantBinding::Session { adapter } => *adapter == request.caller.adapter(),
+        GrantBinding::PersistentProject => true,
+    };
+    bound.then_some(record).ok_or(UnboundAgent)
+}
+
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GrantDimensionDenial {
+    Revoked,
+    Expired,
+    Superseded,
+    Capability,
+    Permissions,
+    DataAccess,
+}
+
+impl GrantDimensionDenial {
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn reason(self) -> &'static str {
+        match self {
+            Self::Revoked => "grant revoked",
+            Self::Expired => "grant expired",
+            Self::Superseded => "policy version superseded",
+            Self::Capability => "capability outside grant",
+            Self::Permissions => "required permissions outside grant",
+            Self::DataAccess => "data access outside grant",
+        }
+    }
+}
+
+#[doc(hidden)]
+pub fn grant_dimension_denial(
+    grant: &Grant,
+    now: PolicyInstant,
+    current_epoch: impl FnOnce() -> PolicyEpoch,
+    capability: &CapabilityRef,
+    required_permissions: &PermissionSet,
+    data_access: &DataAccessSet,
+) -> Option<GrantDimensionDenial> {
+    use GrantDimensionDenial as Denial;
+
+    if grant.validity.revoked {
+        Some(Denial::Revoked)
+    } else if grant.validity.expires_at.is_some_and(|at| now > at) {
+        Some(Denial::Expired)
+    } else if grant
+        .epoch_ceiling
+        .is_some_and(|ceiling| current_epoch() > ceiling)
+    {
+        Some(Denial::Superseded)
+    } else if !grant.capabilities.contains(capability) {
+        Some(Denial::Capability)
+    } else if !required_permissions.is_subset_of(&grant.permissions) {
+        Some(Denial::Permissions)
+    } else if !data_access.is_subset_of(&grant.data_access) {
+        Some(Denial::DataAccess)
+    } else {
+        None
+    }
+}
 
 /// Per-request count of distinct dynamically-covered members —
 /// compared against [`DynamicScope::max_members`][crate::grant::DynamicScope].
@@ -192,25 +337,23 @@ impl GrantPolicy {
         capability: &CapabilityDescriptor,
         effects: Option<&ScopedEffects>,
     ) -> AuthorizationDecision {
-        // The descriptor must describe the capability the request
-        // names — a caller passing a weakened descriptor for the same
-        // ref must not soften the declared bounds.
-        if capability.id != req.capability().id || capability.version != req.capability().version {
-            return AuthorizationDecision::Deny {
-                reason: "capability descriptor mismatch".to_owned(),
-            };
-        }
-        if req.caller().principal().kind() == PrincipalKind::Human {
-            // Trusted manual authority — manual DAW operation never
-            // depends on agent grants (AHG-007). The human is the
-            // verifier for effect-level checks too: unsupported/
-            // unverifiable effects constrain *delegated* authority,
-            // not the manual operator.
-            return AuthorizationDecision::PermitForStage;
+        match descriptor_gate(
+            req.caller().principal().kind(),
+            req.capability(),
+            &capability.id,
+            capability.version,
+        ) {
+            DescriptorGate::Mismatch => {
+                return AuthorizationDecision::Deny {
+                    reason: "capability descriptor mismatch".to_owned(),
+                };
+            }
+            DescriptorGate::ManualPermit => return AuthorizationDecision::PermitForStage,
+            DescriptorGate::CheckAgentBinding => {}
         }
         let Some(record) = self.authorize_agent(req) else {
             return AuthorizationDecision::Deny {
-                reason: NO_AUTH.to_owned(),
+                reason: UnboundAgent.reason().to_owned(),
             };
         };
         if let Some(reason) = self.check_grant_dimensions(req, &record.grant, capability) {
@@ -240,46 +383,19 @@ impl GrantPolicy {
     /// binding proof rather than re-deriving task/grant resolution
     /// (one authoritative chain).
     pub(crate) fn authorize_agent(&self, req: &OperationRequest) -> Option<GrantRecord> {
-        let caller = req.caller();
-        let now = self.clock.now();
-
-        // Activation: the task ref must resolve to a live task bound to
-        // this principal and project (AHG-007).
-        let task = self.store.task(req.task()?)?;
-        if task.principal != *caller.principal()
-            || task.project != req.project()
-            || !task.validity.live(now)
-        {
-            return None;
-        }
-        match &task.activation {
-            Activation::UserIssued => {}
-            Activation::Proactive { permit } => {
-                let permit = self.store.proactive_permit(permit)?;
-                if permit.principal != *caller.principal()
-                    || permit.project != req.project()
-                    || !permit.validity.live(now)
-                {
-                    // A delegated-apply grant is not proactive
-                    // authority — only a live permit activates
-                    // (AHG-007).
-                    return None;
-                }
-            }
-        }
-
-        // Execution grant: resolve and prove binding.
-        let record = self.store.grant(req.grant()?)?;
-        let grant = &record.grant;
-        if grant.principal != *caller.principal() || grant.project != req.project() {
-            return None;
-        }
-        let bound = match &grant.binding {
-            GrantBinding::Task { task } => req.task().is_some_and(|t| t == task),
-            GrantBinding::Session { adapter } => *adapter == caller.adapter(),
-            GrantBinding::PersistentProject => true,
-        };
-        bound.then_some(record)
+        resolve_agent_binding(
+            AgentBindingRequest {
+                caller: req.caller(),
+                project: req.project(),
+                task: req.task(),
+                grant: req.grant(),
+            },
+            self.clock.now(),
+            |id| self.store.task(id),
+            |id| self.store.proactive_permit(id),
+            |id| self.store.grant(id),
+        )
+        .ok()
     }
 
     /// Grant dimensions evaluated after binding is proven — reasons
@@ -290,32 +406,15 @@ impl GrantPolicy {
         grant: &Grant,
         capability: &CapabilityDescriptor,
     ) -> Option<String> {
-        let now = self.clock.now();
-        if grant.validity.revoked {
-            return Some("grant revoked".to_owned());
-        }
-        if grant.validity.expires_at.is_some_and(|at| now > at) {
-            return Some("grant expired".to_owned());
-        }
-        if grant
-            .epoch_ceiling
-            .is_some_and(|ceiling| self.store.policy_epoch() > ceiling)
-        {
-            return Some("policy version superseded".to_owned());
-        }
-        if !grant.capabilities.contains(req.capability()) {
-            return Some("capability outside grant".to_owned());
-        }
-        if !capability
-            .required_permissions
-            .is_subset_of(&grant.permissions)
-        {
-            return Some("required permissions outside grant".to_owned());
-        }
-        if !capability.data_access.is_subset_of(&grant.data_access) {
-            return Some("data access outside grant".to_owned());
-        }
-        None
+        grant_dimension_denial(
+            grant,
+            self.clock.now(),
+            || self.store.policy_epoch(),
+            req.capability(),
+            &capability.required_permissions,
+            &capability.data_access,
+        )
+        .map(|denial| denial.reason().to_owned())
     }
 
     /// The apply-mode gate — derived from the grant's approval policy,
