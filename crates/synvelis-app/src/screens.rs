@@ -70,14 +70,14 @@ use ruviform_ui::behavior::{DetachPolicy, ValueDescriptor};
 use ruviform_ui::dock::ViewInstanceId;
 use ruviform_ui::view::{
     A11yRole, A11ySpec, AttachEpochAllocator, ButtonSpec, CellValue, ComponentKey, ComponentSpec,
-    ComponentVisualState, ControlSpec, LabelSpec, MeterBin, MeterSpec, Orientation, PanelSpec,
-    TabSpec, TableSelectionSpec, TableSpec, TabsSelectionSpec, TabsSpec, ViewHost, ViewSpec,
-    WaveformBin, WaveformSpec,
+    ComponentVisualState, ControlSpec, InputSpec, InputValueSpec, LabelSpec, MeterBin, MeterSpec,
+    Orientation, PanelSpec, TabSpec, TableSelectionSpec, TableSpec, TabsSelectionSpec, TabsSpec,
+    ViewHost, ViewSpec, WaveformBin, WaveformSpec,
 };
 use ruviform_ui::{UiError, WindowId};
 use synvelis_project::{
-    ControlModel, MASTER_FADER_RAW, ModulationAssignmentId, ParameterRole, ParameterTargetId,
-    RelationCoverage,
+    ControlModel, MASTER_FADER_RAW, ModulationAssignmentId, PPQN_MAX, PPQN_MIN, ParameterRole,
+    ParameterTargetId, RelationCoverage,
 };
 use synvelis_workspace::controls_ui::{TRANSPORT_POSITION_TARGET, TRANSPORT_TARGET};
 use synvelis_workspace::{
@@ -1860,15 +1860,34 @@ fn ppqn_gesture_button(key_name: &str, label: &str, action: &str) -> ComponentSp
     })
 }
 
-/// The candidate-selector row — one `exact`/`round` Button pair per
-/// [`RECOMMENDED_PPQN`](synvelis_workspace::state::RECOMMENDED_PPQN)
-/// value.
+fn ppqn_input(action: &str, label: &str) -> ComponentSpec {
+    let action = format!("{PPQN_ACTION_PREFIX}{action}");
+    ComponentSpec::Input(InputSpec {
+        key: key(&action),
+        label: label.to_string(),
+        target: VIEW_STATE_TARGET.to_string(),
+        action,
+        param: "new_ppqn".to_string(),
+        value: InputValueSpec::Integer {
+            min: Some(i64::from(PPQN_MIN)),
+            max: Some(i64::from(PPQN_MAX)),
+        },
+        visual: ComponentVisualState::default(),
+        a11y: A11ySpec::default(),
+    })
+}
+
 fn ppqn_candidates_panel() -> ComponentSpec {
     let mut children = Vec::new();
     for &new_ppqn in synvelis_workspace::state::RECOMMENDED_PPQN {
         children.push(ppqn_select_button(new_ppqn, "exact", None));
         children.push(ppqn_select_button(new_ppqn, "round", Some("nearest_even")));
     }
+    children.push(ppqn_input("input_exact", "Custom PPQN (exact)"));
+    children.push(ppqn_input(
+        "input_round",
+        "Custom PPQN (round nearest even)",
+    ));
     panel("ppqn.candidates", Some("Select PPQN"), children)
 }
 
