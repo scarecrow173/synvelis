@@ -55,7 +55,8 @@ fi
 
 set -a; . docker/.env; set +a
 PORT="${WEBDAV_PORT:-8443}"
-export WEBDAV_URL="${WEBDAV_URL:-$BASE:$PORT}"
+# 検証対象をこのスクリプトで起動・停止するサーバに限定する。
+export WEBDAV_URL="$BASE:$PORT"
 
 echo "=== 1. docker compose config -q ==="
 "${COMPOSE[@]}" config -q && echo "[verify] PASS compose config -q (exit 0)" || { echo "[verify] FAIL compose config -q"; exit 1; }
