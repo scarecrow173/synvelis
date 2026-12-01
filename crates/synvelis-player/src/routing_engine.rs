@@ -1366,7 +1366,11 @@ impl RoutingEngine {
             .iter_mut()
             .find(|connection| connection.processor == processor)?;
         let control = retained.control.take()?;
+        let parameter_snapshot = retained
+            .state_handle
+            .and_then(|handle| self.host.parameter_snapshot_endpoint(handle));
         Some(ProcessorControl {
+            parameter_snapshot,
             node: retained.node,
             control,
             frame_base,

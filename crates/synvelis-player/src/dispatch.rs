@@ -20,15 +20,20 @@ use std::fmt;
 use std::sync::Arc;
 
 use ruviform_audio_plugin_bridge::{
-    DispatchStage, FrameBaseMismatch, NodeReport, ParamBinding, ParamDispatchLedger,
-    ParamTargetTable, ParamValueObservation, PluginNodeControl, TargetId, TargetResolution,
+    DispatchStage, FrameBaseMismatch, InstallPlanError, InstallValidatedPlanError, NodeReport,
+    ParamBinding, ParamDispatchLedger, ParamPlanValidationError, ParamTargetTable,
+    ParamValueObservation, ParamWriteToken, ParamWriteValidationError, ParameterObservationError,
+    PluginNodeControl, TargetId, TargetResolution,
 };
 use ruviform_graph::NodeId;
 use ruviform_media_core::{
     EngineFrame, MediaTime, MidiEvent, PlanGeneration, TimeBase, TransportCommand,
     TransportGeneration, TransportPlan, TransportPlanBuilder, TransportSpan,
 };
-use ruviform_plugin_core::{EventKind, ParamId, ParamInfo, TimedParamEvent};
+use ruviform_plugin_core::{
+    CapabilityGeneration, EventKind, ParamId, ParamInfo, ParamWriteMeans, ParamWriteRejection,
+    ParameterEnumerationStatus, ParameterIdLineage, TimedParamEvent, check_param_write_capability,
+};
 use synvelis_project::ParameterTargetId;
 
 use crate::musical_transport::PlanMusicalTransport;
@@ -86,6 +91,33 @@ impl fmt::Display for DispatchError {
 
 impl std::error::Error for DispatchError {}
 
+fn rejected(means: &str, reason: impl fmt::Display) -> DispatchError {
+    DispatchError::WriteRejected {
+        means: means.into(),
+        rejection: reason.to_string(),
+    }
+}
+
+fn plan_rejected(error: ParamPlanValidationError) -> DispatchError {
+    if let ParamPlanValidationError::Event {
+        error: ParamWriteValidationError::Write(reason),
+        ..
+    } = error
+    {
+        rejected("dispatch", reason)
+    } else {
+        rejected("dispatch", error)
+    }
+}
+
+fn install_rejected(error: InstallPlanError) -> DispatchError {
+    match error {
+        InstallPlanError::QueueFull(_) => DispatchError::QueueFull,
+        InstallPlanError::FrameBaseMismatch(mismatch) => DispatchError::FrameBaseMismatch(mismatch),
+        other => rejected("dispatch", other),
+    }
+}
+
 /// Maps a synvelis [`ParameterTargetId`] to a bridge [`TargetId`].
 /// Stable ids come from a monotonic generator whose values fit in
 /// `u64`; the conversion is injective within one table. Callers must
@@ -138,6 +170,8 @@ pub struct ParamDispatch {
     /// The last staged plan — `observe` projects through exactly this,
     /// so a stale/foreign `Arc` can never misattribute stages.
     last_plan: Option<Arc<TransportPlan<EventKind>>>,
+    last_plan_tokens: Vec<ParamWriteToken>,
+    revoked_capability: Option<CapabilityGeneration>,
     /// The plan generation the node's scheduler last reported live in
     /// an [`ruviform_media_core::AppliedReceipt`] — the node's own
     /// truth. `None` until any receipt arrives. Projection is gated
@@ -198,6 +232,8 @@ impl ParamDispatch {
             frame_base,
             next_generation: 1,
             last_plan: None,
+            last_plan_tokens: Vec::new(),
+            revoked_capability: None,
             scheduler_gen: None,
             param_owners: BTreeMap::new(),
             staged_midi: Vec::new(),
@@ -328,9 +364,7 @@ impl ParamDispatch {
             result.map_err(|_| DispatchError::PositionUnrepresentable)?;
         }
         let plan = Arc::new(builder.build());
-        self.control
-            .install_plan(Arc::clone(&plan), 0)
-            .map_err(|_| DispatchError::QueueFull)?;
+        self.install_plan(Arc::clone(&plan), None)?;
         self.ledger.mark_plan_replaced();
         self.ledger.record_plan(&plan, &self.table, self.node);
         self.last_plan = Some(Arc::clone(&plan));
@@ -365,6 +399,26 @@ impl ParamDispatch {
         param: ParamId,
         params: &[ParamInfo],
     ) -> Result<ParamBinding, DispatchError> {
+        if self.parameter_status().is_some() {
+            return Err(rejected(
+                "bind",
+                ParamWriteRejection::CapabilityGenerationMismatch,
+            ));
+        }
+        self.check_param_owner(target, param)?;
+        let binding = self
+            .table
+            .bind(to_target_id(target), self.node, param, params)
+            .map_err(|reason| rejected("bind", reason))?;
+        self.record_param_owner(target, param);
+        Ok(binding)
+    }
+
+    fn check_param_owner(
+        &self,
+        target: ParameterTargetId,
+        param: ParamId,
+    ) -> Result<(), DispatchError> {
         if !in_range(target) {
             return Err(DispatchError::WriteRejected {
                 means: "bind".into(),
@@ -379,17 +433,119 @@ impl ParamDispatch {
                 rejection: "param_in_use".into(),
             });
         }
-        let binding = self
-            .table
-            .bind(to_target_id(target), self.node, param, params)
-            .map_err(|rej| DispatchError::WriteRejected {
-                means: "bind".into(),
-                rejection: rej.to_string(),
-            })?;
+        Ok(())
+    }
+
+    fn record_param_owner(&mut self, target: ParameterTargetId, param: ParamId) {
         self.param_owners
             .retain(|key, owner| !(key.0 == self.node && *owner == target));
         self.param_owners.insert((self.node, param), target);
-        Ok(binding)
+    }
+
+    /// The last host-owned parameter publication observed for this node.
+    #[must_use]
+    pub fn parameter_status(&self) -> Option<&ParameterEnumerationStatus> {
+        self.table.parameter_status(self.node)
+    }
+
+    /// Synchronizes an instance's host publication on the control plane.
+    ///
+    /// # Errors
+    /// Returns a lineage limit error; capability validation then fails closed.
+    pub fn sync_parameter_status(
+        &mut self,
+        status: ParameterEnumerationStatus,
+    ) -> Result<(), ParameterObservationError> {
+        if let Some(ParameterEnumerationStatus::Current(previous)) = self.parameter_status()
+            && !matches!(&status, ParameterEnumerationStatus::Current(next)
+                if previous.generation() == next.generation())
+        {
+            let generation = previous.generation();
+            self.control.invalidate_parameter_capability(generation);
+            self.revoked_capability = self.revoked_capability.max(Some(generation));
+        }
+        if let ParameterEnumerationStatus::Invalidated {
+            last_generation, ..
+        } = status
+        {
+            self.revoked_capability = self.revoked_capability.max(Some(last_generation));
+        }
+        self.table
+            .sync_parameter_status(self.node, status, &self.control)
+    }
+
+    pub(crate) fn snapshot_bind_candidate(
+        &mut self,
+        target: ParameterTargetId,
+        param: ParamId,
+    ) -> Result<(ruviform_plugin_core::ParamFlags, f64, f64, f64), DispatchError> {
+        self.check_param_owner(target, param)?;
+        let id = to_target_id(target);
+        if let Some(token) = self.table.resolve_token(id) {
+            if token.param() != param {
+                return Err(rejected("bind", "param_mismatch"));
+            }
+            self.table
+                .validate_token_write(token, ParamWriteMeans::TimedEvent)
+                .map_err(|error| rejected("bind", error))?;
+        }
+        let Some(status @ ParameterEnumerationStatus::Current(snapshot)) = self.parameter_status()
+        else {
+            return Err(rejected(
+                "bind",
+                ParamWriteRejection::CapabilityGenerationMismatch,
+            ));
+        };
+        if let Some(row) = snapshot.params().iter().find(|row| row.id == param) {
+            self.check_capability_not_revoked(snapshot.generation())?;
+            check_param_write_capability(
+                status,
+                ParameterIdLineage::Current,
+                param,
+                snapshot.generation(),
+                ParamWriteMeans::TimedEvent,
+            )
+            .map_err(|error| rejected("bind", error))?;
+            return Ok((row.flags, row.min_value, row.max_value, row.default_value));
+        }
+        // Only the bridge knows whether an absent id is a tombstone.
+        match self.table.bind_with_capability(id, self.node, param) {
+            Err(reason) => Err(rejected("bind", reason)),
+            Ok(_) => unreachable!("the bridge cannot bind an id absent from its snapshot"),
+        }
+    }
+
+    fn check_capability_not_revoked(
+        &self,
+        generation: CapabilityGeneration,
+    ) -> Result<(), DispatchError> {
+        if self
+            .revoked_capability
+            .is_some_and(|revoked| generation <= revoked)
+        {
+            return Err(rejected(
+                "dispatch",
+                ParamWriteRejection::CapabilityGenerationMismatch,
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn commit_snapshot_binding(
+        &mut self,
+        target: ParameterTargetId,
+        param: ParamId,
+    ) -> Result<ParamWriteToken, DispatchError> {
+        let id = to_target_id(target);
+        if let Some(token) = self.table.resolve_token(id) {
+            return Ok(token);
+        }
+        let token = self
+            .table
+            .bind_with_capability(id, self.node, param)
+            .map_err(|error| rejected("bind", error))?;
+        self.record_param_owner(target, param);
+        Ok(token)
     }
 
     /// Revalidates `target`'s binding against the plugin's live
@@ -398,7 +554,7 @@ impl ParamDispatch {
     /// `param_defunct`. Returns `false` when the binding went defunct
     /// (or was absent), or when `target` exceeds the bridge id space.
     pub fn revalidate(&mut self, target: ParameterTargetId, params: &[ParamInfo]) -> bool {
-        if !in_range(target) {
+        if self.parameter_status().is_some() || !in_range(target) {
             return false;
         }
         let ok = self
@@ -441,7 +597,24 @@ impl ParamDispatch {
             });
         }
         match self.table.resolve(to_target_id(target)) {
-            TargetResolution::Resolved(binding) => Ok(binding),
+            TargetResolution::Resolved(binding) => {
+                if self.parameter_status().is_some() {
+                    let token =
+                        self.table
+                            .resolve_token(to_target_id(target))
+                            .ok_or_else(|| {
+                                rejected(
+                                    "resolve",
+                                    ParamWriteRejection::CapabilityGenerationMismatch,
+                                )
+                            })?;
+                    self.table
+                        .validate_token_write(token, ParamWriteMeans::TimedEvent)
+                        .map_err(|error| rejected("resolve", error))?;
+                    self.check_capability_not_revoked(token.capability_generation())?;
+                }
+                Ok(binding)
+            }
             TargetResolution::Unresolved => Err(DispatchError::WriteRejected {
                 means: "resolve".into(),
                 rejection: "param_unresolved".into(),
@@ -516,6 +689,7 @@ impl ParamDispatch {
         if writes.is_empty() {
             return Err(DispatchError::Empty);
         }
+        let mut tokens = Vec::new();
         for (target, event, _) in writes {
             let binding = self.resolve_write(*target)?;
             if binding.param != event.event.param_id {
@@ -523,6 +697,11 @@ impl ParamDispatch {
                     means: "dispatch".into(),
                     rejection: "param_mismatch".into(),
                 });
+            }
+            if let Some(token) = self.table.resolve_token(to_target_id(*target))
+                && !tokens.contains(&token)
+            {
+                tokens.push(token);
             }
         }
         let mut builder = self.next_plan_builder();
@@ -557,16 +736,52 @@ impl ParamDispatch {
             seq += 1;
         }
         let plan = Arc::new(builder.build());
-        self.control
-            .request(TransportCommand::Play, 0)
-            .map_err(|_| DispatchError::QueueFull)?;
-        self.control
-            .install_plan(Arc::clone(&plan), 0)
-            .map_err(|_| DispatchError::QueueFull)?;
+        self.install_plan(Arc::clone(&plan), Some(&tokens))?;
         self.ledger.mark_plan_replaced();
         self.ledger.record_plan(&plan, &self.table, self.node);
         self.last_plan = Some(Arc::clone(&plan));
+        self.last_plan_tokens = tokens;
         Ok(plan)
+    }
+
+    fn install_plan(
+        &mut self,
+        plan: Arc<TransportPlan<EventKind>>,
+        writes: Option<&[ParamWriteToken]>,
+    ) -> Result<(), DispatchError> {
+        let tokens = writes.unwrap_or(&self.last_plan_tokens);
+        let stamped = self.table.parameter_status(self.node).is_some()
+            && plan
+                .events
+                .iter()
+                .any(|event| matches!(event.payload, EventKind::ParamValue(_)));
+        if stamped {
+            for token in tokens {
+                self.check_capability_not_revoked(token.capability_generation())?;
+            }
+        }
+        if writes.is_some() {
+            if stamped {
+                self.table
+                    .validate_plan(self.node, &plan, tokens)
+                    .map_err(plan_rejected)?;
+            }
+            self.control
+                .request(TransportCommand::Play, 0)
+                .map_err(|_| DispatchError::QueueFull)?;
+        }
+        if stamped {
+            self.table
+                .install_validated_plan(&mut self.control, self.node, plan, 0, tokens)
+                .map(|_| ())
+                .map_err(|error| match error {
+                    InstallValidatedPlanError::Validation(error) => plan_rejected(error),
+                    InstallValidatedPlanError::Install(error) => install_rejected(error),
+                    other => rejected("dispatch", other),
+                })
+        } else {
+            self.control.install_plan(plan, 0).map_err(install_rejected)
+        }
     }
 
     /// Stages `events` — `(engine frame, MidiEvent)` pairs — as the
@@ -653,9 +868,7 @@ impl ParamDispatch {
             seq = seq.saturating_add(1);
         }
         let plan = Arc::new(builder.build());
-        self.control
-            .install_plan(Arc::clone(&plan), 0)
-            .map_err(|_| DispatchError::QueueFull)?;
+        self.install_plan(Arc::clone(&plan), None)?;
         self.ledger.mark_plan_replaced();
         self.ledger.record_plan(&plan, &self.table, self.node);
         self.last_plan = Some(Arc::clone(&plan));
@@ -704,9 +917,7 @@ impl ParamDispatch {
             result.map_err(|_| DispatchError::PositionUnrepresentable)?;
         }
         let plan = Arc::new(builder.build());
-        self.control
-            .install_plan(Arc::clone(&plan), 0)
-            .map_err(|_| DispatchError::QueueFull)?;
+        self.install_plan(Arc::clone(&plan), None)?;
         self.ledger.mark_plan_replaced();
         self.ledger.record_plan(&plan, &self.table, self.node);
         self.last_plan = Some(Arc::clone(&plan));

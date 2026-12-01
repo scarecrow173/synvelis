@@ -5,13 +5,13 @@
 //! "plugin registry + engine geometry" into a live
 //! [`SessionRoutingEngine`] attached to [`SynvelisApp`]: it builds
 //! [`PluginHostProcessors`] over a fresh `PluginHost`
-//! ([`PluginHostProcessors::product`]), vends the static `ParamInfo`
-//! catalog each plugin declares, hands the shared catalog cell and
-//! the [`PluginReportDrain`] handle to the engine/app pair, and
+//! ([`PluginHostProcessors::product`]), vends a parameter snapshot endpoint
+//! for each connected instance, hands the [`PluginReportDrain`] handle
+//! to the engine/app pair, and
 //! attaches the engine as the session's
 //! [`EnginePort`](synvelis_workspace::EnginePort). The app and
 //! the entry binaries never name `PluginHost` — the shared
-//! `Rc<RefCell>` cell stays inside the player adapter.
+//! parameter registry stays inside the host.
 //!
 //! Project recreate (`project.new`/`project.open`) detaches the
 //! engine and clears the drain registration; re-composition for the
@@ -44,17 +44,12 @@ use synvelis_player::StablePluginInstanceId;
 use synvelis_player::plugin_state::PluginStateEndpoint;
 
 /// One product plugin registration for [`compose_routing_engine`]:
-/// the factory the host instantiates for `Scan`/`Instantiate` plus
-/// the static [`ParamInfo`] table the composition root registers as
-/// the connect-time catalog evidence (PC-C4-04 catalog vend — the
-/// pinned host exposes no parameter enumeration for attached
-/// instances, so the product declares it). An empty `params` table
-/// vends no binds — typed rejections, never fabricated metadata.
+/// the factory the host instantiates for `Scan`/`Instantiate`.
 pub struct ProductPlugin {
     /// Factory registered on the host.
     pub factory: Box<dyn PluginFactory>,
-    /// Static parameter table vendored under the factory's
-    /// descriptor id.
+    /// Legacy pre-attach metadata retained for source compatibility.
+    /// Production binding ignores it and reads the instance's host snapshot.
     pub params: Vec<ParamInfo>,
 }
 
@@ -63,19 +58,18 @@ pub struct ProductPlugin {
 /// to `PluginHost::register_out_of_process` verbatim: the composition
 /// root does not reinterpret the descriptor, runner program/argv,
 /// lookahead, timeout or isolation fields, and never upgrades an L1
-/// route to a precision-exact claim. `params` remains the product's
-/// explicit static catalog evidence for the same descriptor id.
+/// route to a precision-exact claim.
 pub struct ProductOutOfProcessPlugin {
     /// Out-of-process route registered on the host.
     pub spec: OutOfProcessSpec,
-    /// Static parameter table vendored under the route descriptor id.
+    /// Legacy pre-attach metadata retained for source compatibility.
+    /// Production binding ignores it and reads the instance's host snapshot.
     pub params: Vec<ParamInfo>,
 }
 
 /// Composes and attaches the production routing engine: fresh
-/// `PluginHost` + registered factories + per-plugin `ParamInfo`
-/// tables → `PluginHostProcessors` → `SessionRoutingEngine` with
-/// processor host, catalog cell, and report drain wired — then
+/// `PluginHost` + registered factories → `PluginHostProcessors` →
+/// `SessionRoutingEngine` with processor host and report drain wired — then
 /// attaches the engine to `app`'s session and registers the drain
 /// so `ui_pump`/`drain_control_reports` drive the periodic
 /// `drain_output_reports` pass. Returns the engine handle for the
@@ -584,21 +578,9 @@ fn processors_for_routes(
     out_of_process: Vec<ProductOutOfProcessPlugin>,
     boundaries: Vec<(ProcessorId, BoundaryDeclaration)>,
 ) -> Result<PluginHostProcessors, HostError> {
-    let mut param_tables = Vec::with_capacity(plugins.len() + out_of_process.len());
-    let mut factories = Vec::with_capacity(plugins.len());
-    for plugin in plugins {
-        param_tables.push((plugin.factory.descriptor().id, plugin.params));
-        factories.push(plugin.factory);
-    }
-    let mut specs = Vec::with_capacity(out_of_process.len());
-    for plugin in out_of_process {
-        param_tables.push((plugin.spec.descriptor.id, plugin.params));
-        specs.push(plugin.spec);
-    }
+    let factories = plugins.into_iter().map(|plugin| plugin.factory);
+    let specs = out_of_process.into_iter().map(|plugin| plugin.spec);
     let mut processors = PluginHostProcessors::product_with_out_of_process(factories, specs)?;
-    for (plugin_id, params) in param_tables {
-        processors.register_params(plugin_id, params);
-    }
     for (processor, declaration) in boundaries {
         processors.register_boundary(processor, declaration);
     }
@@ -611,11 +593,9 @@ fn finish_composition(
     processors: PluginHostProcessors,
 ) -> SessionRoutingEngine {
     let host = processors.host();
-    let cell = processors.param_catalog_cell();
     let drain = processors.report_drain();
     let engine = SessionRoutingEngine::new(config);
     engine.set_processor_host(Box::new(processors));
-    engine.set_param_catalog(cell);
     app.clear_control_delivery_evidence();
     app.attach_routing_engine(engine.clone());
     app.set_control_report_drain(drain);
