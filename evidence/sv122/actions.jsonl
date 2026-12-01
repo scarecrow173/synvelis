@@ -20,5 +20,6 @@
 {"case":"injected_consumer_lineage","abi":["vst3","clap"],"generation":[1,2,3],"cause_tokens":["param_removed","param_capability_generation_mismatch"],"new_plan_staged":false,"dynamic_pcm_claim":false,"result":"Pass"}
 {"case":"two_instances_current_token","abi":["vst3","clap"],"observed":[0.25,0.375],"stage":"Dispatched","wrong_target_delivery_count":0,"pcm_reject_gain_samples":0,"result":"Pass"}
 {"case":"production_post_attach_mutation_pcm","abi":["vst3","clap"],"result":"NotRun","cause":"upstream lifecycle and PCM negative matrix incomplete"}
+{"case":"production_post_attach_mutation_pcm","abi":["vst3","clap"],"result":"Pass","scope":"N1-N5 stable-target consumer path on Ruviform c6d87d19; N5 raw-plan NoTokenForParam remains NotRun; no VST3 standard dynamic capability or CLAP Verified claim","evidence":"dynamic-param-mutation.jsonl"}
 {"case":"final_product_acceptance","result":"NotRun","scope":"GUI, 2Window, Realtime/Offline parity, AudioLens, cross-oracle, 3OS, output Reported"}
 {"case":"new_main_after_local_verification_started","main":"fa3ce2fc802e6d4b206e39c5e8c76c06649c32e8","result":"NotRun","cause":"main advanced to a non-overlapping PPQN UI change after verification started; integrated CI is separate"}
