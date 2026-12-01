@@ -1328,19 +1328,11 @@ mod proofs {
     #[kani::proof]
     #[kani::unwind(6)]
     fn grant_capability_set_bounded() {
-        fn capability_set<const N: usize>(versions: [u32; N]) -> BTreeSet<CapabilityRef> {
-            let mut set = BTreeSet::new();
-            for version in versions {
-                set.insert(cap_ref("c", version));
-            }
-            set
-        }
-
         let granted = [
             BTreeSet::new(),
-            capability_set([0]),
-            capability_set([1]),
-            capability_set([0, 1]),
+            BTreeSet::from([cap_ref("c", 0)]),
+            BTreeSet::from([cap_ref("c", 1)]),
+            BTreeSet::from([cap_ref("c", 0), cap_ref("c", 1)]),
         ];
         let required = cap_ref("c", 0);
         let mut admitted = false;
