@@ -25,14 +25,17 @@
 //! `synvelis_workspace` types only. **RT contract:** non-RT only.
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use ruviform_ui::UiError;
 use ruviform_ui::dock::ViewInstanceId;
+use ruviform_ui::driver::{WindowDriver, WindowSpec};
 use ruviform_ui::view::{
     A11ySpec, AttachEpochAllocator, ButtonSpec, CellValue, ComponentSpec, ComponentVisualState,
     LabelSpec, TableSelectionSpec, TableSpec, ViewHost, ViewSpec,
 };
+use ruviform_ui::window::WindowId;
 use serde_json::Value;
 use synvelis_workspace::{
     ScriptApiRow, ScriptCompletionRow, ScriptDiagnosticRow, ScriptEditorView,
@@ -51,17 +54,52 @@ pub const SV_SCRIPT_COMPLETIONS_TARGET: &str = "svscript.completions";
 /// Logical target of API-verdict-table selections.
 pub const SV_SCRIPT_API_TARGET: &str = "svscript.api";
 
+pub(crate) const SCRIPT_EDITOR_TITLE: &str = "Script Editor";
+
+pub(crate) fn is_script_editor_target(target: &str) -> bool {
+    matches!(
+        target,
+        SV_SCRIPT_TARGET
+            | SV_SCRIPT_DIAGNOSTICS_TARGET
+            | SV_SCRIPT_COMPLETIONS_TARGET
+            | SV_SCRIPT_API_TARGET
+    )
+}
+
 // ── screen state ──────────────────────────────────────────────────────
 
 /// Script Editor screen state — the projected editor view plus the
 /// persisted view-local selections/toggles. `editor: None` renders
 /// the empty-state spec.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct ScriptEditorScreenState {
     /// Latest applied editor projection.
     pub editor: Option<ScriptEditorView>,
     /// Per-view persisted state.
     pub view: ScriptEditorViewState,
+}
+
+pub(crate) type ScriptEditorScreens =
+    Rc<RefCell<BTreeMap<ViewInstanceId, Rc<ScriptEditorScreenState>>>>;
+
+/// Host-side mount/update port for Script Editor dock windows.
+pub trait ScriptEditorHost {
+    /// Presents a mounted host in a new window.
+    ///
+    /// # Errors
+    /// Returns the driver's window creation error.
+    fn mount(
+        &mut self,
+        driver: &mut dyn WindowDriver,
+        spec: &WindowSpec,
+        host: ViewHost,
+    ) -> Result<WindowId, UiError>;
+
+    /// Replaces the window's current view spec.
+    ///
+    /// # Errors
+    /// Returns the driver's view update error.
+    fn update(&mut self, window: WindowId, spec: ViewSpec) -> Result<(), UiError>;
 }
 
 // ── shared spec helpers ───────────────────────────────────────────────
@@ -409,12 +447,11 @@ pub fn mount_script_editor_view(
 /// A decoded Script Editor command.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ScriptEditorCommand {
-    /// View-local mutation — updates `ScriptEditorViewState` and the
-    /// document's view-local selections only.
+    /// Mutation confined to `ScriptEditorViewState`.
     ViewLocal(ScriptEditorViewAction),
     /// Run an analysis pass at the current revision — the composition
-    /// layer resolves the analyzer through `AnalyzerRegistry` and
-    /// feeds the result back via `ScriptEditorDocument`.
+    /// layer invokes the injected analysis authority and projects the
+    /// document's settled result.
     Analyze,
 }
 

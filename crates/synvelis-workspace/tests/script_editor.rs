@@ -7,16 +7,47 @@
 //! `ScriptApiModel` verdict projection (Hidden never leaks) and the
 //! tolerant `ViewState::script_editor` persistence decode.
 
+use synvelis_automation::analyzer::{AnalyzerRegistry, LuauPortAnalyzer};
 use synvelis_gateway::{CapabilityId, CapabilityRef, CapabilityVersion};
 use synvelis_script::{
     AnalyzerDescriptor, AnalyzerError, DefinitionInjection, DiagnosticLevel, LuauStub,
     RegistrySnapshot, ScriptApiModel, ScriptBackendVersion, ScriptLanguageId, ScriptSurfaceEntry,
     ScriptSurfaceSpec, ScriptVisibility, SourceRevision, WantedCapabilities,
 };
+use synvelis_workspace::script_editor::ScriptEditorAuthority;
 use synvelis_workspace::{
     ScriptAnalyzerStatus, ScriptEditorDocument, ScriptEditorError, ScriptEditorViewState,
     ViewState, project_script_api,
 };
+
+#[test]
+fn editor_authority_dispatches_through_registry_without_runtime() {
+    let mut registry = AnalyzerRegistry::new();
+    registry
+        .register(Box::new(LuauPortAnalyzer::new()))
+        .unwrap();
+    let authority = ScriptEditorAuthority::new(&model_for(false), move |request| {
+        registry.analyze_described(request)
+    })
+    .unwrap();
+    let mut luau =
+        ScriptEditorDocument::open("main", "luau", "synvelisAddNote()", None, Some(&authority));
+    luau.analyze(Some(&authority)).unwrap();
+    assert!(matches!(luau.status(), ScriptAnalyzerStatus::Ready { .. }));
+    assert!(
+        luau.diagnostics()
+            .iter()
+            .any(|row| row.code == "wrong-arity")
+    );
+    assert!(luau.view().definitions.is_some());
+    let mut rhai = ScriptEditorDocument::open("script", "rhai", "", None, Some(&authority));
+    assert_eq!(
+        rhai.analyze(Some(&authority)),
+        Err(AnalyzerError::Unavailable)
+    );
+    assert_eq!(rhai.status(), &ScriptAnalyzerStatus::Unavailable);
+    assert_eq!(rhai.pending_count(), 0);
+}
 
 fn vid(text: &str) -> CapabilityId {
     CapabilityId::new(text).expect("fixture capability id")

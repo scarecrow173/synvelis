@@ -48,17 +48,17 @@ toolchain。canonical 検証は `mise run` レーン（PR 本文に記録）。
 | SV274-NR-01 | 実 GPUI Script Editor（テキスト編集 widget・IME・2Window・Focus・Undo・DPI・pixel）と実 OS 受入 | **NotRun** | Required（GUI-L2）だが本スライスは headless-first | synvelis#114/#267。`ComponentSpec` にテキスト編集 kind が無いため real lane で Ruviform 側 component 追加が前提になり得る |
 | SV274-NR-02 | 実 Luau.Analysis Native Bridge（ruviform#560）結合・mlua 同一バイナリ・3OS Native Link/配布・外部 luau-lsp 非依存の実配布検証 | **Pass（Windows headless 結合）**、3OS・配布は **NotRun** | Deferred（3OS・配布 gate） | [別台帳](issue-274-native-luau-analyzer-ledger.md) に adapter/CLI の実環境テストを記録。実 Editor・配布は別 gate。 |
 | SV274-NR-03 | `synvelis-cli` への Script Analyzer verb 配線（headless CLI 入口の製品配線） | **Pass（Windows headless）** | 本 slice（`issue-274-cli-script-analyze`）で `script analyze --file` を実配線 | `issue-274-cli-script-analyze-ledger.md` — 実バイナリ E2E 9 tests pass |
-| SV274-NR-04 | composition root（`SynvelisApp`/`NativeShell`）への Script Editor mount 配線・dock open 導線 | **NotRun** | Deferred（`crates/synvelis-app` の shell/composition は編集範囲外） | `mount_script_editor_view` + `decode_script_editor_command` + `ViewState.script_editor` + `ViewType::ScriptEditor` の呼出側配線 slice |
-| SV274-NR-05 | `assets/themes/synvelis-{dark,light}.dtcg.json` への新規 `color.status-*` token 値追加 | **NotRun** | Deferred（`assets/` は repo root、編集範囲外） | `StatusTone::token_path` の新規 6 path に対応する `$value` を product document に追加する slice |
+| SV274-NR-04 | `SynvelisApp` / `NativeShell` の Script Editor dock・mount 配線 | **Pass（Windows headless fixture）**、実 GUI は **NotRun** | Required（配線）、実 GUI 受入は NR-01 | [Composition の検証台帳](script-editor-wiring-ledger.md) |
+| SV274-NR-05 | `assets/themes/synvelis-{dark,light}.dtcg.json` の `color.status-*` token 値 | **Pass（token 契約）**、実 GUI は **NotRun** | Required（token 契約） | [PR 470](https://github.com/scarecrow173/synvelis/pull/470) の [theme parity 台帳](../sv266/theme-parity.md) |
 | SV274-NR-06 | `gpui-test` feature の GPUI Semantic scenario への Script Editor surface 追加 | **NotRun** | Deferred（spec builder/mount は headless test で検証済み） | `mise run check-app-gpui`/`lint-app-gpui`/`test-app-gpui` が必要になる後続 slice |
 | SV274-NR-07 | Rhai analyzer（および Yaml workflow 言語）の実装 | **NotRun** | Deferred（本スライスは Luau port-level adapter のみ。未登録言語は typed `Unavailable` で fail-closed） | 言語別 analyzer slice。`AnalyzerRegistry` は登録のみで解決ロジックは言語非依存 |
 
 ## 4. 補足
 
 - `synvelis-app` は `synvelis-gateway`/`synvelis-script` に
-  依存しないため、app 層 test は decode/spec/mount のみを対象とし、
-  projection/stale reject の oracle は `synvelis-workspace` 側
-  test が `synvelis-script` 型を使って担保する（依存方向の維持）。
+  直接依存しない。NR-04 の app fixture では `synvelis-workspace` の
+  authority seam に分析器の fixture を設定し、投影を検証する。注入された
+  定義の扱いと stale reject の詳細は workspace の文書モデルで検証する。
 - analyzer 成功は実行権限を生まない: `ScriptApiModel` の
   `is_invocable` verdict と stub 内容は analysis 結果と独立に
   保たれ、Hidden/Retired/Disabled/Planned/Unknown/非対応

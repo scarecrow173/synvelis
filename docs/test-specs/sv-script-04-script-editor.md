@@ -4,7 +4,7 @@ type: "test-spec"
 status: "approved"
 title: "sv-script-04-script-editor"
 created: "2026-11-14"
-updated: "2026-11-14"
+updated: "2026-12-02"
 owners: []
 relations:
   source:
@@ -191,3 +191,35 @@ completions/analyzer status を既存 `ComponentSpec` kind へ
 - `ComponentSpec` に editor kind が無いため source 本文の
   リッチ投影は行わず、メタ/一覧投影に留まる。実編集 UX の
   受入は後続 Gate に依存する。
+
+## SV274-NR-04: Composition と dock
+
+`syn.script-editor.visual` の `open` は `name`、`language`、`text` と、
+任意の UTF-8 バイト位置 `cursor` を受け取る。アプリは `ViewType::ScriptEditor`
+を detached pool に登録し、`view_id` を返す。この応答は dock 登録の結果であり、
+ウィンドウの表示完了を表さない。`NativeShell` は公開された状態から同じ ID の
+`ViewHost` を mount し、ウィンドウの `Ready` 後に `syn.view.attach` を実行する。
+同 op の `close` は、対象の `view_id` の dock・view state・インメモリ文書を削除する。
+論理 view の削除に合わせて、シェルが生成したウィンドウを破棄する。
+
+`svscript.*` の Action intent は、送信元ウィンドウと view の対応を検証してから
+`syn.script-editor.action` に渡す。op が command を一度だけ decode し、行選択と
+API 表の表示切り替えを `ViewState.script_editor` に反映する。状態が変化すると、
+既存の attach epoch を維持したまま `ViewSpec` を更新する。
+
+解析は `ScriptEditorAuthority` に注入された resolver を同期的に呼ぶ。Luau の
+定義と API 表は、注入された単一の `ScriptApiModel` から生成する。`Analyze` は
+構文・型診断を要求し、cursor があるときだけ補完を要求する。authority 未設定時は
+`unavailable` を返す。revision の不一致と capability 不足は成功扱いにせず、
+エラー詳細と投影をそれぞれ `stale`、`unsupported` にする。標準 native 構成は
+authority を自動生成せず、未設定時の経路を使う。
+
+| Case | 操作 | 期待する観測 |
+| --- | --- | --- |
+| SV274-NR-04-A | `open`、`Ready`、行選択・API 表切り替え、`Analyze`、`close` | dock 所有先、同一 host の spec 変更、解析要求の件数・revision・型定義、close 後の dock・ウィンドウ除去 |
+| SV274-NR-04-B | authority 未設定で `Analyze` | op が `unavailable` で失敗し、mount 済み spec に同状態を表示 |
+| SV274-NR-04-C | revision の異なる応答と capability 不足を返す authority で `Analyze` | 失敗応答と更新後の spec が、それぞれ `stale`、`unsupported` を区別 |
+| SV274-NR-04-D | 注入 resolver を実 `AnalyzerRegistry` に接続 | Luau は定義を使って診断を返し、未登録言語は `Unavailable` で要求を完了 |
+
+実ウィンドウの描画・入力・IME・Undo と OS 別の配布受入は対象外とする。
+実施結果は [SV274 の検証台帳](../../evidence/sv274/README.md) に記録する。

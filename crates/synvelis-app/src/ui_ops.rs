@@ -67,6 +67,7 @@ use synvelis_workspace::controls_ui::{
     TRANSPORT_POSITION_TARGET, TRANSPORT_TARGET,
 };
 use synvelis_workspace::ppqn_ui::ppqn_policy_wire_decode;
+use synvelis_workspace::script_editor::AnalyzerError;
 use synvelis_workspace::state::{PpqnUi, PpqnUiError};
 use synvelis_workspace::variant_diff::{
     ACTION_VARIANT_DIFF_ADOPT, AuxLayerEvidence, BranchPin, CapabilityEvidence, EvidenceState,
@@ -88,13 +89,14 @@ use synvelis_workspace::{
     InspectionMode, LinkGroupId, PinSide, ProbeDrainReport, ProbePrincipal, ProbeTraceError,
     ProjectSession, RebasePreview, RecordingAction, RecordingDisplayState, RecordingOutcome,
     RecordingProvenance, RecordingStatusView, RelationView, RoutingGestureFixation,
-    RoutingGestureOutcome, RoutingGesturePreview, RoutingPortAssessment, SemanticTarget,
-    SignalFlowEdgeRole, SignalFlowEntityRef, SignalFlowInspectionFocus, SignalFlowScope,
-    SignalFlowView, SignalFlowViewOptions, SignalFlowViewState, VcsDiffView, VcsEndpointView,
-    VcsHistoryView, VcsSession, VcsUiError, VcsViewMode, ViewType, control_entity_parse,
-    control_entity_tag, recording_status, relation_rows, signal_flow_graph, vcs_history_view,
-    visual_fold, visual_move_node, visual_set_group, visual_set_link_focus, visual_set_pan,
-    visual_set_scope, visual_set_zoom,
+    RoutingGestureOutcome, RoutingGesturePreview, RoutingPortAssessment, ScriptEditorDocument,
+    ScriptEditorViewAction, ScriptEditorViewState, SemanticTarget, SignalFlowEdgeRole,
+    SignalFlowEntityRef, SignalFlowInspectionFocus, SignalFlowScope, SignalFlowView,
+    SignalFlowViewOptions, SignalFlowViewState, VcsDiffView, VcsEndpointView, VcsHistoryView,
+    VcsSession, VcsUiError, VcsViewMode, ViewType, control_entity_parse, control_entity_tag,
+    recording_status, relation_rows, signal_flow_graph, vcs_history_view, visual_fold,
+    visual_move_node, visual_set_group, visual_set_link_focus, visual_set_pan, visual_set_scope,
+    visual_set_zoom,
 };
 
 use crate::app::SynvelisApp;
@@ -115,6 +117,9 @@ use crate::screens::{
     main_view_id, main_view_instance, mixer_delivery_row_specs, mixer_gain_target,
     mixer_strip_targets, vcs_equality_str, vcs_freshness_reason, vcs_freshness_str, vcs_kind_str,
     vcs_mode_str, vcs_status_detail, vcs_status_str,
+};
+use crate::script_editor::{
+    SCRIPT_EDITOR_TITLE, ScriptEditorCommand, decode_script_editor_command,
 };
 
 /// Outbox depth cap — receipts/projections are never silently
@@ -7025,6 +7030,132 @@ impl SynvelisApp {
                 }
                 Ok(result)
             })
+    }
+
+    pub(crate) fn op_script_editor_visual(&mut self, params: &Value) -> Result<Value, ErrorBody> {
+        match str_param(params, "action")? {
+            "open" => {
+                let name = str_param(params, "name")?;
+                let language = str_param(params, "language")?;
+                let text = str_param(params, "text")?;
+                if name.trim().is_empty() || language.trim().is_empty() {
+                    return Err(invalid("Script Editor name and language must not be empty"));
+                }
+                let cursor = match params.get("cursor") {
+                    None | Some(Value::Null) => None,
+                    Some(value) => Some(
+                        value
+                            .as_u64()
+                            .and_then(|offset| usize::try_from(offset).ok())
+                            .filter(|&offset| text.is_char_boundary(offset))
+                            .ok_or_else(|| {
+                                invalid("params.cursor must be a UTF-8 byte boundary")
+                            })?,
+                    ),
+                };
+                let next = self
+                    .workspace
+                    .view_id_watermark()
+                    .max(2)
+                    .checked_add(1)
+                    .and_then(ViewInstanceId::new)
+                    .ok_or_else(|| internal("script editor view id space exhausted"))?;
+                self.workspace
+                    .adopt_view(next, ViewType::ScriptEditor, SCRIPT_EDITOR_TITLE, None)
+                    .map_err(|e| dock_err(&e))?;
+                self.workspace.states_mut().ensure(next).script_editor =
+                    Some(ScriptEditorViewState::default());
+                self.script_editor_documents.insert(
+                    next,
+                    ScriptEditorDocument::open(
+                        name,
+                        language,
+                        text,
+                        cursor,
+                        self.script_editor_authority.as_ref(),
+                    ),
+                );
+                Ok(json!({ "view_id": format!("view-{}", next.get()) }))
+            }
+            "close" => {
+                let view = str_param(params, "view_id")?;
+                let is_editor = self.dock_domain_view(view)?.is_some_and(|info| {
+                    info.kind == ViewType::ScriptEditor
+                        && view == format!("view-{}", info.instance.get())
+                });
+                if !is_editor {
+                    return Err(invalid(format!("view {view} is not a Script Editor")));
+                }
+                self.op_view_close(params)
+            }
+            other => Err(invalid(format!(
+                "unknown script editor visual action {other}"
+            ))),
+        }
+    }
+
+    pub(crate) fn op_script_editor_action(&mut self, params: &Value) -> Result<Value, ErrorBody> {
+        let view = str_param(params, "view_id")?;
+        let id = parse_view_instance(view)
+            .ok_or_else(|| invalid("params.view_id must be \"view-{n}\""))?;
+        let document = self
+            .script_editor_documents
+            .get_mut(&id)
+            .ok_or_else(|| invalid(format!("view {view} is not an open Script Editor")))?;
+        let target = str_param(params, "target")?;
+        let action = str_param(params, "action")?;
+        let command =
+            decode_script_editor_command(target, action, &params["params"]).ok_or_else(|| {
+                invalid(format!(
+                    "unknown or malformed script editor command {target}/{action}"
+                ))
+            })?;
+        let state = self
+            .workspace
+            .states_mut()
+            .get_mut(id)
+            .and_then(|state| state.script_editor.as_mut())
+            .ok_or_else(|| internal("Script Editor view state missing"))?;
+        match command {
+            ScriptEditorCommand::ViewLocal(action) => {
+                let valid = match action {
+                    ScriptEditorViewAction::SelectDiagnostic { index } => {
+                        index < document.diagnostics().len()
+                    }
+                    ScriptEditorViewAction::SelectCompletion { index } => {
+                        index < document.completions().len()
+                    }
+                    ScriptEditorViewAction::SelectApi { index } => {
+                        state.show_api && index < document.api().len()
+                    }
+                    ScriptEditorViewAction::ToggleApi => true,
+                };
+                if !valid {
+                    return Err(invalid("script editor row is not visible"));
+                }
+                state.apply(&action);
+            }
+            ScriptEditorCommand::Analyze => {
+                document
+                    .analyze(self.script_editor_authority.as_ref())
+                    .map_err(|error| {
+                        let code = match error {
+                            AnalyzerError::Unavailable => codes::UNAVAILABLE,
+                            AnalyzerError::InvalidRequest { .. } => codes::INVALID_PARAMS,
+                            _ => codes::SERVICE_ERROR,
+                        };
+                        let mut body = ErrorBody::new(code, error.to_string());
+                        body.details = Some(json!({
+                            "status": document.status().label(),
+                            "detail": document.status().detail(),
+                        }));
+                        body
+                    })?;
+                state.selected_diagnostic = None;
+                state.selected_completion = None;
+            }
+        }
+        Ok(json!({ "view_id": view, "status": document.status().label(), "state": state }))
     }
 
     // -- syn.autx.* ---------------------------------------------------------
