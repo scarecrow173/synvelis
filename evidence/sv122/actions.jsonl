@@ -1,0 +1,24 @@
+{"action":"environment","base":"66da6e3d61f9239e725fd046cb677dfc5b2c49d0","synvelis":"d317ce673eac0d42984cb83cd2c43247c909450c","ruviform":"4ad7e1e1bbadbac4c018fdd01689bf765eb5b491","target":"x86_64-pc-windows-msvc","rust":"1.99.1"}
+{"command":"mise run test-pc-c4-l1","exit":0,"result":"Pass","tests":{"real_abi_binding":2,"typed_rejects":2,"rt_contract":2}}
+{"command":"mise run check synvelis-player","exit":0,"result":"Pass"}
+{"command":"mise run lint synvelis-player","exit":0,"result":"Pass"}
+{"command":"mise run test synvelis-player","attempt":1,"exit":101,"result":"Fail","cause":"ctl_02 expected the existing fast-control lowering rejection kind"}
+{"command":"mise run test synvelis-player","attempt":2,"exit":0,"result":"Pass"}
+{"command":"mise run check synvelis-app","exit":0,"result":"Pass"}
+{"command":"mise run lint synvelis-app","exit":0,"result":"Pass"}
+{"command":"mise run test synvelis-app","exit":0,"result":"Pass"}
+{"command":"mise run test-tim03-l1","exit":0,"result":"Pass"}
+{"command":"mise run test-rt","exit":0,"result":"Pass"}
+{"command":"mise run fmt-check","exit":1,"result":"Blocked","cause":"Windows os error 206"}
+{"command":"mise exec -- rustfmt --edition 2024 --check <changed Rust files>","exit":0,"result":"Pass","canonical":false}
+{"command":"mise run check-ruviform-rev","exit":1,"result":"Fail","cause":"stale UI vendor REV 20a24a66ee90f4d462224391e78c10c93f4f31ba; vendor is not in lease"}
+{"case":"test_gain_registry_query_scan","abi":"vst3","descriptor":"218a4f6d7c3b059ef1a24c68b9d37e51","fixture_sha256":"301a725bfb42d16c3a3570a8ea78aca4ee46d532afc13f21150d70b84c4772c2","initial":[1,1],"query":[1,1],"rescan":[1,2],"result":"Pass"}
+{"case":"test_gain_registry_query_scan","abi":"clap","descriptor":"org.ruviform-test.clap-test-gain","fixture_sha256":"b0e9db10a15a8aecbf2cb88653b2db57fdcd4226bc1cff2fc92519d794329a10","initial":[1,1],"query":[1,1],"after_failed_rescan":[1,1],"query_result":"Pass","rescan_result":"Blocked","cause":"PluginFailed"}
+{"case":"test_dynamic_params_registry_query_scan","abi":"vst3","descriptor":"e5b3703280951448ab394234cf078d0c","ids":[0,1],"initial":[1,1],"rescan":[1,2],"result":"Pass"}
+{"case":"test_dynamic_params_registry_query_scan","abi":"clap","descriptor":"org.ruviform-test.clap-test-dynamic-params","ids":[0,1],"initial":[1,1],"after_failed_rescan":[1,1],"query_result":"Pass","rescan_result":"Blocked","cause":"PluginFailed"}
+{"case":"readonly_and_unknown","abi":["vst3","clap"],"cause_tokens":["param_readonly","param_unknown"],"readonly_plan_staged":false,"readonly_binding_recorded":false,"result":"Pass"}
+{"case":"injected_consumer_lineage","abi":["vst3","clap"],"generation":[1,2,3],"cause_tokens":["param_removed","param_capability_generation_mismatch"],"new_plan_staged":false,"dynamic_pcm_claim":false,"result":"Pass"}
+{"case":"two_instances_current_token","abi":["vst3","clap"],"observed":[0.25,0.375],"stage":"Dispatched","wrong_target_delivery_count":0,"pcm_reject_gain_samples":0,"result":"Pass"}
+{"case":"production_post_attach_mutation_pcm","abi":["vst3","clap"],"result":"NotRun","cause":"upstream lifecycle and PCM negative matrix incomplete"}
+{"case":"final_product_acceptance","result":"NotRun","scope":"GUI, 2Window, Realtime/Offline parity, AudioLens, cross-oracle, 3OS, output Reported"}
+{"case":"new_main_after_local_verification_started","main":"fa3ce2fc802e6d4b206e39c5e8c76c06649c32e8","result":"NotRun","cause":"main advanced to a non-overlapping PPQN UI change after verification started; integrated CI is separate"}
