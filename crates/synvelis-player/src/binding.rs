@@ -151,8 +151,8 @@ pub struct PluginParameterBinding {
     pub node: NodeId,
     /// The plugin-local parameter id (raw `ParamId`).
     pub plugin_param: ParamId,
-    /// Capability generation pinned at bind time — bumped by the
-    /// composition root when the plugin's parameter surface changes.
+    /// Project port-capability fingerprint pinned at bind time. Host
+    /// parameter epochs are pinned independently by the bridge's write tokens.
     pub capability_generation: u64,
     /// Graph/control generation pinned at bind time — bumped when the
     /// control graph plan is swapped.
@@ -362,7 +362,7 @@ pub struct PluginBindingSession {
     plugin: PluginRef,
     /// Verified attach-time clock context.
     clock: AttachClockContext,
-    /// Capability generation pinned at attach.
+    /// Project port-capability fingerprint pinned at attach, not a host epoch.
     capability_generation: u64,
     /// Graph/control generation pinned at attach.
     graph_generation: u64,
@@ -496,8 +496,8 @@ impl PluginBindingSession {
     }
 
     /// Binds `target` to its declared plugin parameter, gated by the
-    /// project capability contract **and** the plugin's live
-    /// `params` enumeration.
+    /// project capability contract and the dispatcher's observed host snapshot.
+    /// `params` is consulted only for legacy dispatchers with no snapshot source.
     ///
     /// Checks, in order: dispatcher node/frame-base pin → target
     /// exists → `owner == ControlOwner::Processor(this.processor)` →
@@ -512,9 +512,8 @@ impl PluginBindingSession {
     /// → [`ParamDispatch::bind`]. Any failure is typed and leaves
     /// both tables unchanged.
     ///
-    /// `params` must be the plugin's **current** enumeration — after a
-    /// plugin re-enumerates parameters the caller runs
-    /// [`Self::revalidate`] before trusting existing bindings.
+    /// Snapshot bindings retain their original write token across refreshes.
+    /// A changed host epoch does not authorize an automatic rebind.
     ///
     /// # Errors
     /// [`BindingError`] per the check order above, or
@@ -563,27 +562,45 @@ impl PluginBindingSession {
             return Err(BindingError::InstanceMismatch);
         }
         let param = semantic.param_id;
-        let info = params
-            .iter()
-            .find(|info| info.id == param)
-            .ok_or(BindingError::ParamRemoved)?;
         let declared_flags = capability.flags()?;
+        let snapshot_backed = dispatch.parameter_status().is_some();
+        let (flags, min_value, max_value, default_value) = if snapshot_backed {
+            dispatch
+                .snapshot_bind_candidate(target, param)
+                .map_err(|error| match error {
+                    DispatchError::WriteRejected { means, rejection } => {
+                        BindingError::WriteRejected { means, rejection }
+                    }
+                    other => other.into(),
+                })?
+        } else {
+            let info = params
+                .iter()
+                .find(|info| info.id == param)
+                .ok_or(BindingError::ParamRemoved)?;
+            check_param_write(info, ParamWriteMeans::TimedEvent).map_err(|rejection| {
+                BindingError::WriteRejected {
+                    means: "bind".into(),
+                    rejection: rejection.to_string(),
+                }
+            })?;
+            (
+                info.flags,
+                info.min_value,
+                info.max_value,
+                info.default_value,
+            )
+        };
         // Bit-exact comparison: the declared contract and the live
         // enumeration must agree on the same f64 values — any drift,
         // however small, is a capability mismatch, not an epsilon.
-        if declared_flags != info.flags
-            || capability.min_value.to_bits() != info.min_value.to_bits()
-            || capability.max_value.to_bits() != info.max_value.to_bits()
-            || capability.default_value.to_bits() != info.default_value.to_bits()
+        if declared_flags != flags
+            || capability.min_value.to_bits() != min_value.to_bits()
+            || capability.max_value.to_bits() != max_value.to_bits()
+            || capability.default_value.to_bits() != default_value.to_bits()
         {
             return Err(BindingError::CapabilityMismatch { param });
         }
-        check_param_write(info, ParamWriteMeans::TimedEvent).map_err(|rejection| {
-            BindingError::WriteRejected {
-                means: "bind".into(),
-                rejection: rejection.to_string(),
-            }
-        })?;
         dispatch_check(project_target, ParamWriteMeans::TimedEvent).map_err(write_rejected)?;
         if !modulation_allowed(project_target.kind)
             && project
@@ -594,7 +611,11 @@ impl PluginBindingSession {
         {
             return Err(BindingError::UnsupportedModulation { target });
         }
-        dispatch.bind(target, param, params)?;
+        if snapshot_backed {
+            dispatch.commit_snapshot_binding(target, param)?;
+        } else {
+            dispatch.bind(target, param, params)?;
+        }
         let binding = PluginParameterBinding {
             synvelis_target: target,
             plugin: self.plugin.clone(),
@@ -687,9 +708,9 @@ impl PluginBindingSession {
             if binding.node != self.node {
                 return Err(BindingError::NodeMismatch);
             }
-            if binding.capability_generation != self.capability_generation {
+            if binding.capability_generation != recorded.capability_generation {
                 return Err(BindingError::CapabilityGeneration {
-                    expected: self.capability_generation,
+                    expected: recorded.capability_generation,
                     actual: binding.capability_generation,
                 });
             }

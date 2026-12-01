@@ -58,10 +58,8 @@
 //!   a drain.
 //!
 //! Non-RT only: attach/sync/drain run on the orchestration thread.
-//! The plugin parameter catalogs are caller-vended evidence — the same
-//! `&[ParamInfo]` snapshots [`PluginBindingSession::bind`] validates
-//! declared capabilities against; live re-enumeration is the caller's
-//! [`RoutingControlDispatch::refresh_catalogs`] responsibility.
+//! Instance snapshots take precedence over legacy caller catalogs.
+//! An explicit rescan runs only on the non-RT control plane.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
@@ -71,7 +69,9 @@ use ruviform_media_core::{
     ClockEpochId, EngineFrame, MediaTime, MidiEvent, PlanGeneration, TimeBase, TransportCommand,
     TransportGeneration, TransportPlan, TransportSpan, media_time_ticks,
 };
-use ruviform_plugin_core::{Event, EventKind, ParamInfo, ParamWriteMeans, TimedParamEvent};
+use ruviform_plugin_core::{
+    Event, EventKind, ParamInfo, ParamWriteMeans, ParameterEnumerationStatus, TimedParamEvent,
+};
 use ruviform_plugin_host::{HostError, PluginHandle, ReportDrain};
 use synvelis_project::trace::ProbeObservation;
 use synvelis_project::{
@@ -85,6 +85,7 @@ use crate::binding::{
 };
 use crate::dispatch::{DispatchCycle, DispatchError, ParamDispatch};
 use crate::driver::TransportMirror;
+use crate::host::PluginParameterSnapshotEndpoint;
 use crate::musical_transport::{MusicalTransportError, compile_project_musical_transport};
 use crate::plugin_state::PluginStateEndpoint;
 use crate::process_boundary::{
@@ -94,10 +95,7 @@ use crate::process_boundary::{
 use crate::routing_engine::RoutingEngine;
 use crate::trace::{DispatchTraceAdapter, TraceAdapterConfig, TraceContext};
 
-/// Caller-vended plugin parameter enumeration per semantic processor —
-/// the evidence [`PluginBindingSession::bind`] checks declared target
-/// capabilities against. Missing entries behave as an empty
-/// enumeration (every capability bind fails `ParamRemoved`).
+/// Legacy static discovery evidence for processors without a host snapshot endpoint.
 pub type ParamCatalog = BTreeMap<ProcessorId, Vec<ParamInfo>>;
 
 /// A point-in-time fast-control write in the normalized host domain —
@@ -649,6 +647,8 @@ struct GenerationSurface {
 struct NodeSurface {
     session: PluginBindingSession,
     dispatch: DispatchTraceAdapter,
+    parameter_snapshot: Option<PluginParameterSnapshotEndpoint>,
+    write_rejections: BTreeMap<ParameterTargetId, String>,
     /// TIM-03 per-generation [`ProcessBoundarySession`] — `Some` only
     /// when the vended [`crate::ProcessorControl`] carried a
     /// [`crate::BoundarySessionSpec`] (the processor was attached
@@ -745,9 +745,8 @@ impl RoutingControlDispatch {
     /// the [`EvalPlan`], and binds every `ControlOwner::Processor`
     /// target that declares a plugin capability.
     ///
-    /// `catalogs` is the caller's current plugin parameter evidence —
-    /// stored for later revalidation/rebind; refresh it through
-    /// [`Self::refresh_catalogs`] when a plugin re-enumerates.
+    /// `catalogs` is compatibility evidence only for nodes without a
+    /// host snapshot endpoint.
     ///
     /// # Errors
     /// [`ControlDispatchError::Project`] when the control model does
@@ -984,6 +983,9 @@ impl RoutingControlDispatch {
     #[must_use]
     pub fn binding(&self, target: ParameterTargetId) -> Option<PluginParameterBinding> {
         let surface = self.surface.as_ref()?;
+        if surface.report.unbound.contains_key(&target) {
+            return None;
+        }
         surface
             .nodes
             .values()
@@ -1076,8 +1078,11 @@ impl RoutingControlDispatch {
             && surface.generation == generation
         {
             surface.trace_context = trace_context;
-            for node in surface.nodes.values_mut() {
+            for (processor, node) in &mut surface.nodes {
                 node.dispatch.update_context(trace_context);
+                if Self::query_node_parameter_status(node) {
+                    Self::discard_queued_writes(&mut self.queue, project, *processor);
+                }
             }
             Self::refresh_surface(surface, project, catalogs);
             Self::sync_surface_musical_transport(surface, project, false);
@@ -1105,15 +1110,62 @@ impl RoutingControlDispatch {
         Ok(SyncOutcome::Swapped(report))
     }
 
-    /// Replaces the stored parameter catalogs (plugin re-enumeration
-    /// evidence) and re-runs every bind/revalidate against them on the
-    /// current surface. Targets whose live enumeration drifted flip
-    /// defunct; new or changed capabilities bind fresh.
+    /// Replaces legacy static catalogs. This never replaces or refreshes
+    /// host publications.
     pub fn refresh_catalogs(&mut self, project: &Project, catalogs: &ParamCatalog) {
         let Some(surface) = self.surface.as_mut() else {
             return;
         };
         Self::refresh_surface(surface, project, catalogs);
+    }
+
+    /// Last host publication observed for `processor`, if snapshot-backed.
+    #[must_use]
+    pub fn parameter_status(
+        &mut self,
+        processor: ProcessorId,
+    ) -> Option<&ParameterEnumerationStatus> {
+        self.surface
+            .as_mut()?
+            .nodes
+            .get_mut(&processor)?
+            .dispatch
+            .boundary_dispatch_mut()
+            .parameter_status()
+    }
+
+    /// Explicitly rescans the attached instance and synchronizes its publication
+    /// before admitting another write. Call only on the control plane with
+    /// processing quiesced; no tick or render path invokes this method.
+    ///
+    /// # Errors
+    /// Propagates host errors or `Unsupported` for a processor without a snapshot
+    /// endpoint. A bridge lineage limit fails closed as `PluginFailed`.
+    pub fn reenumerate_parameters(
+        &mut self,
+        project: &Project,
+        processor: ProcessorId,
+    ) -> Result<ParameterEnumerationStatus, HostError> {
+        let surface = self.surface.as_mut().ok_or(HostError::InvalidHandle)?;
+        let node = surface
+            .nodes
+            .get_mut(&processor)
+            .ok_or(HostError::InvalidHandle)?;
+        let endpoint = node
+            .parameter_snapshot
+            .as_ref()
+            .ok_or(HostError::Unsupported)?;
+        let status = endpoint.reenumerate()?;
+        let dispatch = node.dispatch.boundary_dispatch_mut();
+        let authority_changed = Self::parameter_authority_changed(dispatch, &status);
+        let result = dispatch.sync_parameter_status(status.clone());
+        if authority_changed || result.is_err() {
+            Self::discard_queued_writes(&mut self.queue, project, processor);
+        }
+        let catalogs = surface.catalogs.clone();
+        Self::refresh_surface(surface, project, &catalogs);
+        result.map_err(|_| HostError::PluginFailed)?;
+        Ok(status)
     }
 
     /// Evaluates every bound automation target at `pos` (beat domain)
@@ -2296,6 +2348,8 @@ impl RoutingControlDispatch {
             );
             let mut node = NodeSurface {
                 session,
+                parameter_snapshot: control.parameter_snapshot,
+                write_rejections: BTreeMap::new(),
                 wrap_sim: WrapSim::new(control.frame_base),
                 dispatch,
                 boundary,
@@ -2304,6 +2358,7 @@ impl RoutingControlDispatch {
                 scheduled_transport: Vec::new(),
                 last_span: None,
             };
+            Self::query_node_parameter_status(&mut node);
             Self::bind_node(
                 &mut node,
                 &surface.catalogs,
@@ -2312,9 +2367,49 @@ impl RoutingControlDispatch {
                 *processor,
             );
             surface.report.controlled_processors.push(*processor);
-            surface.report.bound_targets += node.session.bindings().count();
             surface.nodes.insert(*processor, node);
         }
+    }
+
+    fn query_node_parameter_status(node: &mut NodeSurface) -> bool {
+        let Some(endpoint) = &node.parameter_snapshot else {
+            return false;
+        };
+        let status = match endpoint.query() {
+            Ok(status) => status,
+            Err(HostError::Unsupported) => ParameterEnumerationStatus::Unsupported,
+            Err(_) => ParameterEnumerationStatus::Unknown,
+        };
+        let dispatch = node.dispatch.boundary_dispatch_mut();
+        let authority_changed = Self::parameter_authority_changed(dispatch, &status);
+        dispatch.sync_parameter_status(status).is_err() || authority_changed
+    }
+
+    fn parameter_authority_changed(
+        dispatch: &ParamDispatch,
+        status: &ParameterEnumerationStatus,
+    ) -> bool {
+        match (dispatch.parameter_status(), status) {
+            (
+                Some(ParameterEnumerationStatus::Current(previous)),
+                ParameterEnumerationStatus::Current(next),
+            ) => previous.generation() != next.generation(),
+            (previous, next) => previous != Some(next),
+        }
+    }
+
+    fn discard_queued_writes(
+        queue: &mut VecDeque<FastControlWrite>,
+        project: &Project,
+        processor: ProcessorId,
+    ) {
+        queue.retain(|write| {
+            project
+                .control
+                .targets
+                .get(&write.target)
+                .is_some_and(|target| target.owner != ControlOwner::Processor(processor))
+        });
     }
 
     /// Rebinds every eligible target on `node` against the stored
@@ -2328,6 +2423,7 @@ impl RoutingControlDispatch {
         processor: ProcessorId,
     ) {
         let params: &[ParamInfo] = catalogs.get(&processor).map_or(&[], Vec::as_slice);
+        node.write_rejections.clear();
         for target in project.control.targets.values() {
             if target.owner != ControlOwner::Processor(processor) || target.capability.is_none() {
                 continue;
@@ -2338,8 +2434,14 @@ impl RoutingControlDispatch {
             {
                 Ok(_) => {
                     report.unbound.remove(&target.id);
+                    report.bound_targets += 1;
                 }
                 Err(e) => {
+                    if node.parameter_snapshot.is_some()
+                        && let BindingError::WriteRejected { rejection, .. } = &e
+                    {
+                        node.write_rejections.insert(target.id, rejection.clone());
+                    }
                     report.unbound.insert(target.id, e.to_string());
                 }
             }
@@ -2432,15 +2534,16 @@ impl RoutingControlDispatch {
             }
             // Enumeration drift flips bindings defunct before rebind —
             // a param the plugin dropped can never keep delivering.
-            let params: &[ParamInfo] = catalogs.get(processor).map_or(&[], Vec::as_slice);
-            let bound: Vec<ParameterTargetId> =
-                node.session.bindings().map(|b| b.synvelis_target).collect();
-            for target in bound {
-                node.dispatch
-                    .revalidate_with_session(&mut node.session, target, params);
+            if node.parameter_snapshot.is_none() {
+                let params: &[ParamInfo] = catalogs.get(processor).map_or(&[], Vec::as_slice);
+                let bound: Vec<ParameterTargetId> =
+                    node.session.bindings().map(|b| b.synvelis_target).collect();
+                for target in bound {
+                    node.dispatch
+                        .revalidate_with_session(&mut node.session, target, params);
+                }
             }
             Self::bind_node(node, catalogs, &mut surface.report, project, *processor);
-            surface.report.bound_targets += node.session.bindings().count();
         }
         surface.report.controlled_processors = surface.nodes.keys().copied().collect();
         surface.report.without_control = project
@@ -2501,11 +2604,13 @@ impl RoutingControlDispatch {
                 .bindings()
                 .map(|b| b.synvelis_target)
                 .filter(|target| {
-                    project
-                        .control
-                        .targets
-                        .get(target)
-                        .is_some_and(|t| t.owner == ControlOwner::Processor(*processor))
+                    (node.parameter_snapshot.is_none()
+                        || !surface.report.unbound.contains_key(target))
+                        && project
+                            .control
+                            .targets
+                            .get(target)
+                            .is_some_and(|t| t.owner == ControlOwner::Processor(*processor))
                 })
                 .collect();
             for target in targets {
@@ -2580,9 +2685,9 @@ impl RoutingControlDispatch {
             if binding.node != node.session.node() {
                 return Err(BindingError::NodeMismatch);
             }
-            if binding.capability_generation != node.session.capability_generation() {
+            if binding.capability_generation != recorded.capability_generation {
                 return Err(BindingError::CapabilityGeneration {
-                    expected: node.session.capability_generation(),
+                    expected: recorded.capability_generation,
                     actual: binding.capability_generation,
                 });
             }
@@ -2693,6 +2798,17 @@ impl RoutingControlDispatch {
             return Err(LowerFail::Unbound);
         };
         let node = surface.nodes.get(&processor).ok_or(LowerFail::Unbound)?;
+        if let Some(rejection) = node.write_rejections.get(&write.target) {
+            return Err(LowerFail::Lowering(
+                synvelis_project::Error::WriteRejected {
+                    means: "bind".into(),
+                    rejection: rejection.clone(),
+                },
+            ));
+        }
+        if node.parameter_snapshot.is_some() && surface.report.unbound.contains_key(&write.target) {
+            return Err(LowerFail::Unbound);
+        }
         let Some(binding) = node.session.binding(write.target).cloned() else {
             return Err(LowerFail::Unbound);
         };

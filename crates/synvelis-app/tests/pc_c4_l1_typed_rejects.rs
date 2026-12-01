@@ -21,9 +21,10 @@ use ruviform_media_core::{
     TempoMapRevision, TimeBase, TransportGeneration, TransportSpan, TransportStatus,
 };
 use ruviform_plugin_core::{
-    ParamEvent, ParamFlags, ParamId, ParamInfo, ParamValue, ParamWriteMeans, TimedParamEvent,
+    ParamEvent, ParamFlags, ParamId, ParamInfo, ParamInfoOwned, ParamValue, ParamWriteMeans,
+    ParameterEnumerationStatus, ParameterGenerationTracker, TimedParamEvent,
 };
-use ruviform_plugin_host::OutOfProcessSpec;
+use ruviform_plugin_host::{HostError, OutOfProcessSpec};
 use ruviform_ui::BackendReport;
 use serde_json::json;
 use synvelis_app::{
@@ -65,6 +66,7 @@ struct NodeBinding {
     session: PluginBindingSession,
     dispatch: ParamDispatch,
     binding: PluginParameterBinding,
+    scan: serde_json::Value,
 }
 
 fn plugin_ref(descriptor: &str, version: &str) -> PluginRef {
@@ -272,14 +274,45 @@ fn open_node(
     );
     let mut dispatch = ParamDispatch::new(control.control, control.node, control.frame_base)
         .expect("production control frame base must verify");
+    let endpoint = control
+        .parameter_snapshot
+        .expect("production snapshot endpoint");
+    let initial = endpoint.query().expect("initial registry publication");
+    let ParameterEnumerationStatus::Current(snapshot) = &initial else {
+        panic!("test_gain must publish a current snapshot: {initial:?}");
+    };
+    assert_test_gain_catalog(snapshot.params());
+    assert_eq!(snapshot.generation().get(), 1);
+    assert_eq!(snapshot.enumeration_revision(), 1);
+    assert_eq!(endpoint.query().unwrap(), initial, "query must not scan");
+    dispatch.sync_parameter_status(initial.clone()).unwrap();
     let binding = session
-        .bind(&mut dispatch, project, target, &test_gain_params())
-        .expect("target must bind against the real static catalog");
+        .bind(&mut dispatch, project, target, &[])
+        .expect("target must bind against the host snapshot without a static catalog");
+    // The attached graph is not being pumped while the control-plane scan runs.
+    let scan = match endpoint.reenumerate() {
+        Ok(ParameterEnumerationStatus::Current(refreshed)) => {
+            assert_eq!(refreshed.generation(), snapshot.generation());
+            assert_eq!(refreshed.enumeration_revision(), 2);
+            assert_eq!(refreshed.params(), snapshot.params());
+            let status = ParameterEnumerationStatus::Current(refreshed);
+            assert_eq!(endpoint.query().unwrap(), status);
+            dispatch.sync_parameter_status(status).unwrap();
+            json!({"result": "Pass", "generation": 1, "revision": 2})
+        }
+        Err(HostError::PluginFailed) if binding.plugin.descriptor.contains("clap") => {
+            assert_eq!(endpoint.query().unwrap(), initial);
+            json!({"result": "Blocked", "cause": "active CLAP adapter returns PluginFailed",
+                   "generation": 1, "revision": 1})
+        }
+        other => panic!("unexpected test_gain re-enumeration: {other:?}"),
+    };
     NodeBinding {
         instance,
         session,
         dispatch,
         binding,
+        scan,
     }
 }
 
@@ -504,7 +537,7 @@ fn setup_format(probe: &FixtureProbe, runner_env: &str, runner_stem: &str) -> Fo
         Vec::new(),
         vec![ProductOutOfProcessPlugin {
             spec: OutOfProcessSpec::new(probe.gain, runner.clone()),
-            params: test_gain_params().to_vec(),
+            params: Vec::new(),
         }],
     )
     .expect("production L1 route registration");
@@ -693,7 +726,54 @@ fn exact_param_value(actual: f64, expected: f64) -> bool {
     actual.to_bits() == expected.to_bits()
 }
 
-fn assert_test_gain_catalog(catalog: &[ParamInfo]) {
+fn observed_lineage_case(node: &mut NodeBinding) -> serde_json::Value {
+    let Some(ParameterEnumerationStatus::Current(snapshot)) = node.dispatch.parameter_status()
+    else {
+        panic!("fixture snapshot must be current");
+    };
+    let original = snapshot.params().to_vec();
+    let mut tracker = ParameterGenerationTracker::new();
+    tracker.publish(original.clone()).unwrap();
+    let old_plan = node.dispatch.last_plan_generation();
+    let mut same_name_new_id = original.clone();
+    same_name_new_id[0].id = ParamId(9);
+    for (rows, expected) in [
+        (same_name_new_id, "param_removed"),
+        (original, "param_capability_generation_mismatch"),
+    ] {
+        tracker.publish(rows).unwrap();
+        node.dispatch
+            .sync_parameter_status(tracker.status().clone())
+            .unwrap();
+        let refusal = node
+            .session
+            .dispatch(
+                &mut node.dispatch,
+                &[(node.binding.clone(), event(REJECT_VALUE))],
+            )
+            .unwrap_err();
+        assert!(
+            matches!(
+                refusal,
+                BindingError::Dispatch(DispatchError::WriteRejected { ref rejection, .. })
+                    if rejection == expected
+            ),
+            "{refusal}"
+        );
+        assert_eq!(node.dispatch.last_plan_generation(), old_plan);
+    }
+    case(
+        "observed_lineage_stale_token",
+        "param_removed for same-name different-id; param_capability_generation_mismatch after raw id returns",
+        "both tokens preserved; neither write staged a new plan",
+        "Pass",
+        "consumer test with injected publications; not a real ABI layout mutation or a PCM negative matrix",
+        "param_removed / param_capability_generation_mismatch",
+        &json!({"old_generation": 1, "removed_generation": 2, "readded_generation": 3, "new_plan_staged": false}),
+    )
+}
+
+fn assert_test_gain_catalog(catalog: &[ParamInfoOwned]) {
     assert_eq!(catalog.len(), 2);
     assert!(catalog.iter().any(|param| {
         param.id == ParamId(0)
@@ -722,13 +802,12 @@ fn readonly_capability_case(
     app: &SynvelisApp,
     node_a: &mut NodeBinding,
     ids: &HarnessIds,
-    catalog: &[ParamInfo],
 ) -> serde_json::Value {
     let readonly_error = {
         let project = app.workspace().session().project();
         node_a
             .session
-            .bind(&mut node_a.dispatch, project, ids.target_readonly, catalog)
+            .bind(&mut node_a.dispatch, project, ids.target_readonly, &[])
             .unwrap_err()
     };
     assert!(matches!(
@@ -742,7 +821,7 @@ fn readonly_capability_case(
         "param_readonly",
         &readonly_error.to_string(),
         "Pass",
-        "real ReadOnlyMeter capability in the production static catalog; bind rejects before staging",
+        "real ReadOnlyMeter capability in the instance's host snapshot; bind rejects before staging",
         "pc_c4_02 param_readonly (fake oracle parity only; this case is the real fixture)",
         &json!({
             "readonly_param_id": READONLY_PARAM_ID,
@@ -766,28 +845,28 @@ fn capability_cases(
     generation1: u64,
 ) -> Vec<serde_json::Value> {
     let mut cases = Vec::new();
-    let catalog = test_gain_params();
-    assert_test_gain_catalog(&catalog);
     let missing_error = {
         let project = app.workspace().session().project();
         node_a
             .session
-            .bind(&mut node_a.dispatch, project, ids.target_missing, &catalog)
+            .bind(&mut node_a.dispatch, project, ids.target_missing, &[])
             .unwrap_err()
     };
-    assert!(matches!(missing_error, BindingError::ParamRemoved));
+    assert!(matches!(
+        missing_error,
+        BindingError::WriteRejected { ref rejection, .. } if rejection == "param_unknown"
+    ));
     cases.push(case(
-        "param_removed_or_absent_from_live_catalog",
-        "BindingError::ParamRemoved",
+        "never_enumerated_parameter",
+        "param_unknown",
         &missing_error.to_string(),
         "Pass",
-        "real static catalog absence; dynamic post-attach removal Unsupported upstream",
-        "pc_c4_02 ParamRemoved",
+        "raw id absent from host history; not a removal",
+        "param_unknown",
         &json!({
             "missing_param_id": MISSING_PARAM_ID,
             "catalog_param_ids": [0, READONLY_PARAM_ID],
             "missing_param_in_catalog": false,
-            "dynamic_real_abi_removal": "Unsupported — static test_gain surface and no host re-enumeration API",
         }),
     ));
 
@@ -822,7 +901,7 @@ fn capability_cases(
         "pc_c4_02 param_unsupported_means",
         &json!({"means": "Immediate", "fixture_flags": "AUTOMATABLE"}),
     ));
-    cases.push(readonly_capability_case(app, node_a, ids, &catalog));
+    cases.push(readonly_capability_case(app, node_a, ids));
     cases
 }
 
@@ -1186,8 +1265,11 @@ fn matrix_result_json(
             "queue_write_plan_generation_unchanged": true,
             "wrong_target_delivery_count": 0,
         },
-        "static_catalog": {
-            "authority": "production composition explicit catalog for the pinned test_gain fixture surface",
+        "host_snapshot": {
+            "authority": "host registry for the production L1 instance",
+            "initial_generation": 1,
+            "initial_revision": 1,
+            "same_layout_rescan": input.node_a.scan,
             "params": [
                 {"id": 0, "name": "Gain", "flags": "AUTOMATABLE", "min_value": 0.0, "max_value": 2.0, "default_value": 1.0},
                 {"id": READONLY_PARAM_ID, "name": "ReadOnlyMeter", "flags": "READONLY", "min_value": 0.0, "max_value": 1.0, "default_value": 1.0},
@@ -1213,7 +1295,7 @@ fn matrix_result_json(
         },
         "cases": cases,
         "unsupported_boundaries": [
-            "dynamic post-attach parameter removal: pinned host exposes no real parameter re-enumeration; static absent-param vocabulary verified instead"
+            "dynamic post-attach removal: snapshot API available; production lifecycle and upstream PCM negative matrix remain unverified"
         ],
         "commands": [
             "mise run test-pc-c4-l1",
@@ -1267,9 +1349,10 @@ fn exercise_format(probe: &FixtureProbe, runner_env: &str, runner_stem: &str) {
         &ids,
         generation1,
     ));
-    let (rebound_cases, node_a2, generation2) =
+    let (rebound_cases, mut node_a2, generation2) =
         rebind_cases(&mut app, &engine, &node_a, &ids, probe, generation1);
     cases.extend(rebound_cases);
+    cases.push(observed_lineage_case(&mut node_a2));
     let result = matrix_result_json(
         &MatrixResultInput {
             probe,
@@ -1288,11 +1371,88 @@ fn exercise_format(probe: &FixtureProbe, runner_env: &str, runner_stem: &str) {
     );
     println!("pc-c4-l1-typed-rejects {result}");
 }
+
+fn exercise_dynamic_initial(probe: &FixtureProbe, runner_env: &str, runner_stem: &str) {
+    let runner = runner_program(runner_env, runner_stem);
+    let _staged = stage_fixture_sibling(probe, std::path::Path::new(&runner));
+    let descriptor = descriptor_named(probe, TEST_DYNAMIC_PARAMS);
+    let root = scratch(&format!("snapshot-dynamic-{}", probe.format));
+    std::fs::create_dir_all(root.join("media")).unwrap();
+    let mut app = SynvelisApp::new(BackendReport::available("gpui", "dynamic-initial".into()));
+    let controller = app.workspace_mut().session_mut().controller_mut();
+    let (_, strip, _) = add_track_strip(controller);
+    let processor = insert_gain_processor(controller, strip, descriptor.id);
+    let engine = compose_routing_engine_with_out_of_process(
+        &mut app,
+        session_config(root.join("media")),
+        Vec::new(),
+        vec![ProductOutOfProcessPlugin {
+            spec: OutOfProcessSpec::new(descriptor, runner),
+            params: Vec::new(),
+        }],
+    )
+    .unwrap();
+    let revision = app.workspace().session().revision();
+    app.workspace_mut()
+        .session_mut()
+        .apply(
+            ProjectOp::SetProjectName {
+                name: "dynamic-initial".into(),
+            },
+            revision,
+        )
+        .unwrap();
+    let initial = engine
+        .with_control_dispatch(|dispatch| dispatch.parameter_status(processor).cloned())
+        .flatten()
+        .expect("automatic production surface publication");
+    let ParameterEnumerationStatus::Current(snapshot) = &initial else {
+        panic!("expected current dynamic fixture snapshot: {initial:?}");
+    };
+    assert_eq!(snapshot.generation().get(), 1);
+    assert_eq!(snapshot.enumeration_revision(), 1);
+    let ids: Vec<_> = snapshot.params().iter().map(|row| row.id.0).collect();
+    assert_eq!(ids, [0, 1]);
+    let rescan = engine
+        .with_control_dispatch(|dispatch| {
+            dispatch.reenumerate_parameters(app.workspace().session().project(), processor)
+        })
+        .unwrap();
+    let scan = match rescan {
+        Ok(ParameterEnumerationStatus::Current(current)) => {
+            assert_eq!(current.generation(), snapshot.generation());
+            assert_eq!(current.enumeration_revision(), 2);
+            assert_eq!(current.params(), snapshot.params());
+            "Pass: generation 1, revision 2"
+        }
+        Err(HostError::PluginFailed) if probe.format.eq_ignore_ascii_case("clap") => {
+            assert_eq!(
+                engine
+                    .with_control_dispatch(|dispatch| {
+                        dispatch.parameter_status(processor).cloned()
+                    })
+                    .flatten(),
+                Some(initial)
+            );
+            "Blocked: active CLAP adapter returns PluginFailed; generation 1, revision 1"
+        }
+        other => panic!("unexpected dynamic fixture rescan: {other:?}"),
+    };
+    println!(
+        "param-snapshot-dynamic {}",
+        json!({
+            "format": probe.format, "descriptor": descriptor.id, "fixture_sha256": probe.sha256,
+            "initial_ids": ids, "initial_generation": 1, "initial_revision": 1, "scan": scan,
+            "production_layout_mutation": "NotRun",
+        })
+    );
+}
 #[test]
 #[ignore = "artifact-dependent L1 lane: requires prebuilt test-only runner (run `mise run test-pc-c4-l1`)"]
 fn pc_c4_l1_vst3_typed_rejects() {
     let (probe, _library) = load_vst3();
     exercise_format(&probe, VST3_RUNNER_ENV, VST3_RUNNER_STEM);
+    exercise_dynamic_initial(&probe, VST3_RUNNER_ENV, VST3_RUNNER_STEM);
 }
 
 #[test]
@@ -1300,4 +1460,5 @@ fn pc_c4_l1_vst3_typed_rejects() {
 fn pc_c4_l1_clap_typed_rejects() {
     let (probe, _library) = load_clap();
     exercise_format(&probe, CLAP_RUNNER_ENV, CLAP_RUNNER_STEM);
+    exercise_dynamic_initial(&probe, CLAP_RUNNER_ENV, CLAP_RUNNER_STEM);
 }

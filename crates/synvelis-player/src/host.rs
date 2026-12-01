@@ -33,7 +33,8 @@ use ruviform_audio_plugin_bridge::{AttachConfig, AttachError, PluginNodeControl,
 use ruviform_graph::NodeId;
 use ruviform_media_core::{DeliveryPolicy, InBlockTransportSupport, ScheduleBudget, TimeBase};
 use ruviform_plugin_core::{
-    BusDescriptor, BusDirection, BusRole, ParamInfo, PluginFactory, ProcessConfig,
+    BusDescriptor, BusDirection, BusRole, ParamInfo, ParameterEnumerationStatus, PluginFactory,
+    ProcessConfig,
 };
 use ruviform_plugin_host::{
     EndpointBounds, HostCommand, HostError, HostReply, OutOfProcessSpec, PluginHandle, PluginHost,
@@ -103,6 +104,8 @@ pub struct ProcessorConnection {
 /// [`crate::ParamDispatch`] for exactly this generation's plugin
 /// instance.
 pub struct ProcessorControl {
+    /// Non-RT registry endpoint for this exact connection, when the host provides one.
+    pub parameter_snapshot: Option<PluginParameterSnapshotEndpoint>,
     /// Generation-local graph node the control drives.
     pub node: NodeId,
     /// The node's non-RT control handle — its channel is dedicated
@@ -238,6 +241,14 @@ pub trait ProcessorHost {
         request: ProcessorConnectRequest,
     ) -> Result<ProcessorConnection, ProcessorConnectError>;
 
+    /// Vends a non-RT parameter endpoint for a retained instance.
+    fn parameter_snapshot_endpoint(
+        &self,
+        _handle: PluginHandle,
+    ) -> Option<PluginParameterSnapshotEndpoint> {
+        None
+    }
+
     /// The [`BoundarySessionSpec`] this host will attach `request`'s
     /// processor under — resolved from the same inputs `connect`
     /// projects onto `AttachConfig::{policy, budget}`. The engine
@@ -364,21 +375,9 @@ pub struct PluginHostProcessors {
     /// [`ProcessorId`] — processors without a declaration keep the
     /// legacy `Exact` + default-budget attach.
     boundaries: BTreeMap<ProcessorId, BoundaryDeclaration>,
-    /// Caller-registered plugin parameter tables keyed by plugin
-    /// descriptor id (PC-C4-04 catalog vend). The composition root
-    /// that registers factories also registers each plugin's static
-    /// [`ParamInfo`] evidence — the pinned ruviform host exposes no
-    /// public parameter enumeration for attached (`Shared`/L1)
-    /// instances, so the host adapter cannot capture it itself.
-    /// Unregistered plugins vend an empty table: binds fail
-    /// `ParamRemoved`-style typed rejections, never fabricated
-    /// metadata.
+    /// Legacy static catalog registrations, not instance snapshot evidence.
     catalogs: BTreeMap<String, Vec<ParamInfo>>,
-    /// Processor-keyed catalog accumulated at every successful
-    /// `connect` — the [`crate::ParamCatalog`] the control surface
-    /// binds against. Shared through an `Rc` so the composition root
-    /// keeps live read access after the host is boxed into the
-    /// engine.
+    /// Compatibility cell for pre-snapshot consumers.
     vendored: Rc<RefCell<crate::ParamCatalog>>,
     /// Registration-mutation epoch — bumped by every
     /// [`Self::register_boundary`]/[`Self::register_params`] call.
@@ -414,7 +413,7 @@ impl PluginHostProcessors {
         self.registration_epoch = self.registration_epoch.saturating_add(1);
     }
 
-    /// Registers (or replaces) the [`ParamInfo`] table for the plugin
+    /// Registers (or replaces) a legacy static [`ParamInfo`] table for the plugin
     /// whose descriptor id is `plugin_id` — the same id
     /// [`ProcessorBinding::Resolved`] carries. Non-RT orchestration —
     /// takes effect on the next `connect` for instances of that
@@ -550,6 +549,43 @@ impl PluginHostProcessors {
     }
 }
 
+/// An instance-scoped, non-RT parameter registry endpoint.
+#[derive(Clone)]
+pub struct PluginParameterSnapshotEndpoint {
+    host: Rc<RefCell<PluginHost>>,
+    handle: PluginHandle,
+}
+
+impl PluginParameterSnapshotEndpoint {
+    /// Reads the published registry state without invoking the plugin's scan hook.
+    ///
+    /// # Errors
+    /// Propagates host errors, including an invalid handle or unsupported wire peer.
+    pub fn query(&self) -> Result<ParameterEnumerationStatus, HostError> {
+        self.execute(HostCommand::GetParameterSnapshot {
+            handle: self.handle,
+        })
+    }
+
+    /// Explicitly asks the host to scan on the non-RT control plane.
+    /// The caller must quiesce processing before invoking a scan.
+    ///
+    /// # Errors
+    /// Propagates host and plugin scan errors without substituting static metadata.
+    pub fn reenumerate(&self) -> Result<ParameterEnumerationStatus, HostError> {
+        self.execute(HostCommand::ReenumerateParameters {
+            handle: self.handle,
+        })
+    }
+
+    fn execute(&self, command: HostCommand) -> Result<ParameterEnumerationStatus, HostError> {
+        match self.host.borrow_mut().execute(command)? {
+            HostReply::ParameterSnapshot { status } => Ok(status),
+            _ => Err(HostError::PluginFailed),
+        }
+    }
+}
+
 /// Composition-root driver for the periodic plugin→host output
 /// report drain (PC-C4 drain slice, synvelis#101).
 ///
@@ -599,6 +635,16 @@ impl PluginReportDrain {
 }
 
 impl ProcessorHost for PluginHostProcessors {
+    fn parameter_snapshot_endpoint(
+        &self,
+        handle: PluginHandle,
+    ) -> Option<PluginParameterSnapshotEndpoint> {
+        Some(PluginParameterSnapshotEndpoint {
+            host: Rc::clone(&self.host),
+            handle,
+        })
+    }
+
     fn connect(
         &mut self,
         request: ProcessorConnectRequest,
@@ -633,19 +679,11 @@ impl ProcessorHost for PluginHostProcessors {
                         teardown(&mut host, handle);
                     }
                 });
-                // Catalog vend (PC-C4-04): the connected processor's
-                // parameter evidence is whatever the composition root
-                // registered for this plugin descriptor — `None`
-                // registered means an honestly empty table, never a
-                // fabricated enumeration.
-                let params = self
-                    .catalogs
-                    .get(&plugin.descriptor)
-                    .cloned()
-                    .unwrap_or_default();
-                self.vendored
-                    .borrow_mut()
-                    .insert(request.processor.id, params);
+                if let Some(params) = self.catalogs.get(&plugin.descriptor) {
+                    self.vendored
+                        .borrow_mut()
+                        .insert(request.processor.id, params.clone());
+                }
                 Ok(ProcessorConnection {
                     processor: Box::new(attached.node),
                     lease,
