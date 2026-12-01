@@ -30,7 +30,7 @@ relations:
 
 | matrix 行 | 実サーバで検証できる部分 |
 | --- | --- |
-| LIB-PIN-03（WebDAV If-Match strong/weak） | strong ETag の pin・`If-Match` conditional GET・412→`PreconditionFailed`・weak/missing ETag の fail closed（weak は fixture 調整が要るため後述の制約を参照） |
+| LIB-PIN-03（WebDAV If-Match strong/weak） | strong ETag の pin・`If-Match` conditional GET・curl で 412。weak/missing ETag と 412 の型付きエラーは in-process fixture で確認する |
 | LIB-PIN-05（auth revoke / permission denied）のうちサーバ起因の部分 | 401→`AuthExpired`（誤 credential）・403 系（権限設定を変えた場合） |
 | browse/stat/preview 系の行（scripted mock を実サーバへ置き換える確認） | `coverage=Complete` の browse・`byte_len` の stat・Range preview |
 
@@ -39,7 +39,9 @@ relations:
 - Docker Desktop（docker compose v2 以降）が動作すること。
 - 初回のみ `cp docker/.env.example docker/.env` して `WEBDAV_USER` / `WEBDAV_PASSWORD` を設定する。ポートを変える場合は `WEBDAV_PORT` も設定する。
 - リポジトリルートをカレントにして実行する（probe は `WEBDAV_CA` の相対パスをカレントから解決する）。
-- cargo が PATH 上にあること（probe は workspace 外の独立 crate で、root `Cargo.toml`/`Cargo.lock` を変更しない）。
+- `mise exec -- cargo` が使えること（probe は独立 workspace の `Cargo.lock` を使う）。
+- Git LFS の `verified-playback.wav` が展開済みであること。未取得なら `mise exec -- git lfs pull` を実行する。
+- 同じ Compose プロジェクトを使う別の検証を同時に実行しないこと。
 
 ## 手順
 
@@ -49,27 +51,54 @@ relations:
 bash docker/verify.sh
 ```
 
-`config -q` → `up -d --build` → curl contract checks（補助証拠）→ probe → `down` までを一括で行い、終了時に `verdict=PASS/FAIL/NotRun/SETUP` を印字する。docker が使えない環境では `NotRun` で exit 0、`.env` 未作成では `SETUP` で exit 2 を返し、失敗を Pass に偽装しない。
+`config -q` → `up -d --build` → `sample.txt` の curl 契約確認
+→ online import と保存 → `stop webdav` と停止確認 → offline 再生
+→ `down` を順に実行する。Docker が使えない環境は `verdict=NotRun`（exit 0）、
+`.env` 未作成は `verdict=SETUP`（exit 2）。検証失敗は exit 1 とし、
+全確認と `down` が成功した場合にだけ `verdict=PASS` を出す。
+一括実行では、停止する Compose サーバと接続先を一致させるため、
+オンライン側の URL を `https://localhost:${WEBDAV_PORT:-8443}` に固定する。
 
 ### 個別操作
 
 ```sh
-# 起動（certgen が初回のみ証明書・htpasswd を docker/webdav/certs/ に生成）
-docker compose -f docker-compose.webdav.yml --env-file docker/.env up -d --build
-
-# 実 provider での接続確認
-set -a && . docker/.env && set +a
-cargo run --manifest-path docker/webdav-probe/Cargo.toml
-
-# 停止
-docker compose -f docker-compose.webdav.yml --env-file docker/.env down
+compose=(docker compose -f docker-compose.webdav.yml --env-file docker/.env)
+probe=(mise exec -- cargo run --locked --manifest-path docker/webdav-probe/Cargo.toml)
+mkdir -p docker/.verify-tmp
+scratch=$(mktemp -d docker/.verify-tmp/webdav.XXXXXX)
+"${compose[@]}" up -d --build
+# サーバの起動を確認してから取り込む。WEBDAV_PORT を変えた場合は URL に反映する。
+(
+  set -a; . docker/.env; set +a
+  WEBDAV_URL="https://localhost:${WEBDAV_PORT:-8443}" "${probe[@]}" -- online "$scratch"
+)
+"${compose[@]}" stop webdav
+"${compose[@]}" ps --status running --quiet webdav
+# 上の停止が成功し、稼働中の webdav コンテナが 0 件の場合にだけ再生する。
+env -u WEBDAV_USER -u WEBDAV_PASSWORD -u WEBDAV_URL -u WEBDAV_ROOT \
+  -u WEBDAV_CA -u WEBDAV_FOREIGN_CA "${probe[@]}" --offline -- offline "$scratch"
+"${compose[@]}" down
 ```
 
-probe は browse（Root scope）→ stat → pin → open_pinned → open_preview の順に実走し、続けて誤 credential（`AuthExpired` 期待）と foreign CA（`TlsVerification` 期待）の negative check を行う。最後に `PROBE PASS` が出れば成功である。
+online は browse で `verified-playback.wav` を名前で選び、stat と
+strong ETag の pin（`ConditionalStrong` / `StrongValidator` / `IfMatch`）
+を確認する。ライブラリの Verified Import で条件付き GET を行い、公開済み
+blob の PCM デコードを検証し、ソースを `Verified` に進めて保存する。
+Range preview、誤 credential（`AuthExpired`）、foreign CA
+（`TlsVerification`）まで成功すると `PROBE ONLINE PASS` を出す。
+
+offline はプロバイダーを構築せず、認証情報も読まない。保存済みバンドルと
+公開済み blob からソースを解決し、`HeadlessDriver` の 6 ブロック全体
+（2 ch × 1,536 フレーム）を照合する。出力 `[64,764)` は素材の
+`[13,713)`、それ以外は無音である。完全一致で `PROBE OFFLINE PASS` を
+出す。一括実行では終了時に今回の一時ディレクトリを削除する。
+個別実行では `down` 後、作成した一時ディレクトリを削除する。
 
 ### verdict の記録方法
 
-実走者は実行コマンド・exit code・観測を `evidence/sv633/`（または実走時点の evidence ディレクトリ）に記録し、matrix の対象行の verdict を「Pass: scripted mock」から「実 WebDAV server（`docker-compose.webdav.yml`、Apache `mod_dav`）で実走」と更新する。未実施の軸は推測せず `NotRun` と理由を残す。`evidence/sv633/verification.md` が記録例である。
+再生検証のコマンド・exit code・観測は `evidence/sv90/verification.md` に
+記録する。未実施の軸は `NotRun` と理由を残し、fault matrix の verdict は
+後続の受入作業で更新する。
 
 ## 接続設定の正本
 
@@ -83,7 +112,13 @@ probe は browse（Root scope）→ stat → pin → open_pinned → open_previe
 
 ## 制約と既知事項
 
-- `docker/webdav/conf/webdav.conf` は `DirectorySlash Off` を指定している。provider が redirect 解決で trailing slash を落として 301 ping-pong になる不具合（`crates/` 側）への環境側 workaround である。provider 側は `scarecrow173/synvelis#634` で修正済み — stock mod_dir（`DirectorySlash On`、slashless PROPFIND に `301 → /library/` を返す構成）で `evidence/sv634/` の compose override（vhost conf の bind mount 差し替え）を使った再検証を実施し、修正前は `PROBE FAIL: TransientIo: too many redirects`、修正後は `PROBE PASS` を観測した。tracked conf の workaround を恒久的に外す判断は別 Issue/Coordinator の責務であり、本ファイルの手順は現行の `Off` 構成を正本とする。
-- fixture は read-only のため、PUT/DELETE/LOCK・weak ETag の注入（Apache の `FileETag` 調整で可能だが本環境では未配線）・権限別 403 は環境の現構成では扱わない。これらは実走記録では `NotRun` とする。
+- 現行の `docker/webdav/conf/webdav.conf` に `DirectorySlash Off` は
+  ない。既定の `mod_dir` は `/library` への PROPFIND を `/library/` に
+  301 リダイレクトする。末尾の `/` を落としてリダイレクトを繰り返す
+  provider の不具合は synvelis の `#634` で修正済みであり、
+  `evidence/sv634/` に修正前後の記録がある。curl も `-L` で追従する。
+- 現構成では PUT/DELETE/LOCK・weak/missing ETag・権限別 403 を検証
+  しない。実サーバの実走記録では `NotRun` とする。
 - Windows 版 curl（schannel）は私有 CA の revocation check で失敗するため、スクリプト内の curl は全て `--ssl-no-revoke` 付きである（他プラットフォームでは無害）。
-- 生成物（`docker/webdav/certs/`・`docker/.env`・probe の `target/`）は gitignore 済みであり、実値・秘密鍵はコミットしない。
+- 生成物（`docker/webdav/certs/`・`docker/.env`・`docker/.verify-tmp/`・
+  probe の `target/`）は gitignore 済みであり、認証情報や秘密鍵はコミットしない。

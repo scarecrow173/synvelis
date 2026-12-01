@@ -268,9 +268,10 @@ strong validator による conditional pin が唯一の強い固定手段
   Server は安全に Unsupported となり、勝手な可変 Object
   Import はしない。（producer 側は Pass — pin→`import_verified`
   →offline blob 再読を `import_verified_consumes_webdav_pin`
-  で、実 server 適合を `docker/verify.sh` で実測。
-  Offline Project Playback E2E は製品受入 gate（synvelis#114
-  系）として NotRun）
+  で確認した。実サーバの headless 結合は `docker/verify.sh` で
+  WAV の選択と Verified Import、プロジェクト保存、サーバ停止後の
+  サンプル単位の再生照合までを検証する。実 GUI を含む Project
+  Playback E2E は別の製品受入 gate）
 - [ ] 受入 Byte Budget/Cache 隔離・Credential redaction・
   URI/Path traversal・Cross OS 差・Cancellable nonRT での
   再生/録音非阻害を記録する。（headless の Byte Budget・
@@ -294,9 +295,10 @@ strong validator による conditional pin が唯一の強い固定手段
 - 実 WebDAV Server（SabreDAV/Nextcloud/Windows IIS 等）・
   実 network 障害 | Apache `mod_dav` + TLS + Basic の補助
   lane（`docker/verify.sh`、synvelis#633 で導入）は実測済み
-  で、browse/stat/pin/open_pinned/open_preview と curl
-  contract（strong ETag・If-Match 412・Range 206・401）を
-  実 provider で確認した（`evidence/sv90/`）。他 server
+  で、browse/stat/pin/preview と curl contract（strong ETag・
+  If-Match 412・Range 206・401）を確認した。B3 の lane は
+  同じ構成で Verified Import と停止後の headless 再生を検証する
+  （実測結果は `evidence/sv90/verification.md`）。他 server
   実装・実 network 障害・Cross OS は引き続き未検証であり
   Pass としない | 実 network を持つ検証 slice（#91
   consumer 別判定へ伝達）| network 依存を fixture に

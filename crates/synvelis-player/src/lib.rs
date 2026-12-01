@@ -116,5 +116,6 @@ pub use trace::{
     TraceMetrics,
 };
 pub use verified_import::{
-    VERIFIED_IMPORT_PROVIDER, VerifiedImportOutcome, VerifiedImportRequest, import_verified_local,
+    PinnedVerifiedImportRequest, VERIFIED_IMPORT_PROVIDER, VerifiedImportOutcome,
+    VerifiedImportRequest, import_verified_local, import_verified_pinned,
 };

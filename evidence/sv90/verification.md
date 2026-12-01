@@ -142,3 +142,56 @@ OS: Windows（`x86_64-pc-windows-msvc`）、記録日: 2026-11-24
 | 実 WebDAV Server（SabreDAV/Nextcloud/IIS 等）・実 network・Cross OS 差・実 TLS capability matrix | NotRun — in-process fixture（`MockTlsServer`、rcgen fixture CA、IP SAN `127.0.0.1`）のみ検証 | synvelis#91（ALIB-REAL-04 fault matrix Owner）|
 | 実 OS credential store（`CredentialResolver` 本番実装） | NotRun — app 層の責務。test は `TestResolver` stub | 別 gate（専任 Issue 未起票）|
 | 実 GUI・Offline Project Playback E2E | NotRun | synvelis#89/#114 系 |
+
+## 2026-12-01 — B3: 実 WebDAV からの Verified Import と停止後の headless 再生
+
+検証対象は `cf6cf1de0ecbb52344a23a3d9fc9b81efce6b723`
+（base `6a214985cc4d948db7cc9598630b6b4926256a34`）。
+Rust の検証は同じ Rust 実装を含む `f1c54033` の作業ツリーから開始した。
+ホストは Windows x64（`10.0.26300.9974`、Git Bash）。
+Docker Engine `29.9.2`（Linux/amd64）、Compose `v5.6.1`、
+Apache `httpd:2.4.71-alpine` を使用した。
+
+### OS-L1 と補助チェック
+
+下表の OS はすべて Windows。正規入口は `mise run`。
+
+| コマンド | exit code | 結果 |
+| --- | --- | --- |
+| `mise run fmt-check` | 1 | Fail：この worktree では `rustfmt` 起動時に Windows `os error 206`。`--verbose` の表示上、起動行は 34,198 文字で、base checkout の 31,350 文字より長い。同じ base の元 checkout では正規コマンドが exit 0。 |
+| `mise run check synvelis-player` | 0 | Pass：`--all-targets`。 |
+| `mise run lint synvelis-player` | 0 | Pass：`--all-targets`、`-D warnings`。 |
+| `mise run test synvelis-player verified_import` | 0 | コマンドは成功。58 テスト実行ファイルの名前フィルターに合致したテストは 0 件であり、非回帰の判定は NotRun。 |
+| `mise run test synvelis-player --test verified_import` | 0 | Pass：8 件。共通入口の SHA-256 import・再生と、既存ローカル入口の保存・読み直し、undo/re-import、interrupted resume、negative を含む。 |
+| `mise run test-rt` | 0 | Pass：`rt_` に合致した 179 件が成功、既存の ignore は 10 件。 |
+| `mise exec -- cargo fmt -p synvelis-player -- --check` | 0 | Pass：変更クレートに限定した補助証拠。workspace の正規 fmt 判定とは別。 |
+| `mise exec -- cargo fmt --manifest-path docker/webdav-probe/Cargo.toml -- --check` | 0 | Pass：独立 probe の補助証拠。 |
+| `bash -n docker/verify.sh` | 0 | Pass：補助のシェル構文確認。 |
+
+### EXT-L3: Apache `mod_dav`（補助、正規 mise レーン外）
+
+Windows で `bash docker/verify.sh` を実行し、exit 0、
+`verdict=PASS` を観測した。接続先固定後も外部環境に
+`WEBDAV_URL=https://localhost:1` を設定して同じスクリプトを再実行し、
+Compose 側のポートを使うことを確認した。各行は再実行の観測結果。
+
+| 段階 | 観測 | 結果 |
+| --- | --- | --- |
+| `docker compose config -q`、`up -d --build` | exit 0。私有 CA と Basic 認証を設定したコンテナを起動。 | Pass |
+| `sample.txt` の curl 契約 | 未認証 401、PROPFIND 207 と `getetag`、GET strong ETag、`If-Match` 不一致 412・一致 200、Range 206。 | Pass |
+| `online`: WAV 選択・固定 | browse 3 件、`coverage=Complete`。`verified-playback.wav` を名前で選択、stat 4,140 bytes。`ConditionalStrong` / `StrongValidator`、ETag `"102c-6618af0d150e0"` と `IfMatch` を観測。 | Pass |
+| `online`: 取り込みと保存 | `sha256:aba3fb1fdcb6534809e89964f856cd23d8ad44074e703a720d16493c8c81d042`。公開済み blob は fixture と完全一致し、WAV/PCM として 1,024 frames、2 ch、48 kHz をデコード。`Imported` → `Verified` の後にプロジェクトを保存。 | Pass |
+| `online`: preview と拒否 | Range preview は先頭 16 bytes と一致。誤 credential は `AuthExpired`、foreign CA は `TlsVerification`。`PROBE ONLINE PASS`。 | Pass |
+| `docker compose stop webdav` | exit 0。`ps --status running --quiet webdav` が exit 0、出力なし。 | Pass |
+| `offline`: 再生 | WebDAV の接続設定と認証変数を除去して別プロセスを起動。保存済みの `Verified` と同じ SHA-256 を読み直し、`HeadlessDriver` の 2 ch × 1,536 frames（6 ブロック）が完全一致。出力 `[64,764)` は素材 `[13,713)`、範囲外は無音。`PROBE OFFLINE PASS`。 | Pass |
+| `docker compose down` | exit 0。webdav/certgen コンテナと Compose ネットワークの削除を観測。 | Pass |
+
+実サーバへの weak/missing ETag の注入、権限別 403、PUT/DELETE/LOCK、
+実ネットワーク障害、他サーバ、Cross OS は NotRun。weak/missing ETag の
+fail-closed は既存 in-process fixture の契約であり、この実行の結果ではない。
+OS credential store、GUI、実録音/再生の非阻害、fault matrix の判定更新も
+対象外。統合検証は merge 後の main SHA に対する必須 CI で行う。
+
+検証中に公開された `origin/main` の `3dcf3d5d` も取り込んだ。この更新は
+別 Issue の形式検証文書・証拠だけを変更しており、本レーンのコード・依存・
+設定には差分がない。

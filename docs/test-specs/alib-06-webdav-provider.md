@@ -145,6 +145,21 @@ credential store・GUI は対象外（NotRun/Unsupported）。
   `capabilities_declared`、`webdav_provider_info_reports_
   scheme_and_auth`、`search_is_typed_unsupported`。
 
+## Feature: 実 WebDAV からのオフライン再生
+
+- Rule: `bash docker/verify.sh` で Apache `mod_dav` の TLS・Basic 認証を
+  通して `verified-playback.wav` を選択する。strong ETag の `IfMatch`
+  pin を `import_verified_pinned` に渡し、公開済み WAV の PCM デコード、
+  `Verified` への遷移、プロジェクト保存を確認する。
+- Example: 稼働中の `webdav` コンテナがなくなってから、認証情報なしで
+  バンドルと SHA-256 blob を読み直す。`HeadlessDriver` の 2 ch ×
+  1,536 フレーム全体が、予定したクリップ範囲の PCM と範囲外の無音に
+  一致すること。curl の 412、誤 credential の `AuthExpired`、
+  foreign CA の `TlsVerification` も確認する。weak/missing ETag
+  の拒否は既存の in-process fixture が検証する。
+- Evidence: `evidence/sv90/verification.md`。実 GUI、OS credential
+  store、Cross OS、実録音/再生の非阻害はこの lane の対象外。
+
 ## Feature: 非回帰
 
 - Rule: 既存 ALIB-01/02/03/04 test が全て pass。
