@@ -23,6 +23,7 @@ mod lfs;
 mod locator;
 mod mirror;
 mod objects;
+mod stage;
 mod sync;
 mod url;
 mod vcs;

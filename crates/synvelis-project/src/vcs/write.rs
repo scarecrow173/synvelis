@@ -71,6 +71,14 @@ pub struct StagePlanIntent {
     pub approval: StageApproval,
 }
 
+impl fmt::Debug for StagePlanIntent {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("StagePlanIntent")
+            .field("selection_count", &self.paths.len())
+            .finish_non_exhaustive()
+    }
+}
+
 impl StagePlanIntent {
     /// Checks request shape and project revision without repository I/O.
     ///
@@ -160,6 +168,10 @@ pub enum StageViolation {
     ConflictedInput,
     /// The read port cannot establish the relevant facts.
     IncompleteObservation,
+    /// Git could not prepare or publish the index update.
+    BackendFailure,
+    /// A non-LFS content filter is not supported for staging.
+    ContentFilter,
 }
 
 /// Checks not established for an eventual apply, even when planning succeeds.
@@ -180,13 +192,13 @@ pub enum StageDeferredCheck {
 pub enum StagePathOutcome {
     /// Eligible under observed checks only; not authorization to apply.
     Candidate,
-    /// No worktree change was reported for this tracked file.
+    /// No change was needed, or this operation did not publish the prepared path.
     Skipped,
     /// A known violation prevented selection.
     Failed(StageViolation),
     /// A required observation was unavailable or the mode is unsupported.
     Unsupported(StageViolation),
-    /// Future apply: the path was actually staged.
+    /// The path was published to the real index.
     Staged,
 }
 
@@ -210,6 +222,10 @@ pub enum StageBoundary {
     Paths,
     /// Before or during the closing status observation.
     FinalStatus,
+    /// Before or during scratch index preparation.
+    PrepareIndex,
+    /// Before the atomic index replacement.
+    PublishIndex,
 }
 
 /// Overall stage disposition. Planning outcomes do not imply mutation.
@@ -217,26 +233,28 @@ pub enum StageBoundary {
 pub enum StageOutcome {
     /// Classification completed with no detected blocker; apply is not validated.
     Planned,
-    /// A known violation prevented planning.
+    /// A known violation prevented planning or applying.
     Rejected,
     /// The operation or a required observation is unsupported.
     Unsupported,
     /// Cancellation was observed without a write.
     Cancelled(StageBoundary),
-    /// Future apply: all applicable paths were staged.
+    /// All applicable paths were staged, or the successful result was replayed.
     Staged,
-    /// Future apply: staging was attempted but did not fully succeed.
+    /// Preparation succeeded for some paths but failed for others; see the recovery state.
     PartiallyStaged,
+    /// Apply failed without successfully preparing any applicable path, or publication failed.
+    Failed,
 }
 
 /// Recovery disposition, separate from the outcome of the attempted operation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StageRecovery {
-    /// No recovery ran; planning and unsupported apply never mutate.
+    /// No recovery was needed or performed.
     NotPerformed,
-    /// Future apply: the original index was restored.
+    /// Prepared changes were discarded, preserving the original index.
     Restored,
-    /// Future apply: automatic restoration did not complete.
+    /// Automatic recovery did not complete; see the typed violations.
     Required,
 }
 
@@ -253,7 +271,7 @@ pub struct StageReceipt {
     pub deferred_checks: Vec<StageDeferredCheck>,
     /// Observed input generation, if read.
     pub before_index_generation: Option<IndexGeneration>,
-    /// Generation after an actual apply, not the plan's closing observation.
+    /// Generation at apply publication or after verified recovery; absent when unknown or not attempted.
     pub after_index_generation: Option<IndexGeneration>,
     /// Whether recovery was needed and performed.
     pub recovery: StageRecovery,

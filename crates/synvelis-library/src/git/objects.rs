@@ -246,14 +246,23 @@ impl GitRunner {
                 cmd.env_remove(key);
             }
         }
-        cmd.env("LC_ALL", "C")
-            .stdin(if input.is_some() {
-                Stdio::piped()
-            } else {
-                Stdio::null()
-            })
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+        cmd.env("LC_ALL", "C");
+        Self::capture_local(cmd, input, stdout_limit, cx)
+    }
+
+    pub(super) fn capture_local(
+        mut cmd: Command,
+        input: Option<Vec<u8>>,
+        stdout_limit: usize,
+        cx: &ProviderContext,
+    ) -> Result<Output, ProviderError> {
+        cmd.stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
         let mut child = cmd.spawn().map_err(|e| spawn_error("git", &e))?;
         if let Some(bytes) = input {
             let mut stdin = child.stdin.take().expect("piped");
