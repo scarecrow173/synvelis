@@ -111,6 +111,14 @@ pub const OPS: &[OpInfo] = &[
         summary: "VCS history op — open|close|refresh|load_more|select_node|pin|compare|view_mode|clear (read-only)",
     },
     OpInfo {
+        name: "syn.script-editor.visual",
+        summary: "Script Editor lifecycle — open {name,language,text,cursor?} | close {view_id}",
+    },
+    OpInfo {
+        name: "syn.script-editor.action",
+        summary: "dispatch one svscript.* command {view_id,target,action,params?}",
+    },
+    OpInfo {
         name: "syn.library.providers",
         summary: "asset library provider catalog — registered providers with capability tags (ALIB-UX-H)",
     },
@@ -481,6 +489,8 @@ impl AppService {
             "syn.signal_flow.routing" => self.app.op_signal_flow_routing(params),
             "syn.vcs.view" => self.app.op_vcs_view(params),
             "syn.vcs.visual" => self.app.op_vcs_visual(params),
+            "syn.script-editor.visual" => self.app.op_script_editor_visual(params),
+            "syn.script-editor.action" => self.app.op_script_editor_action(params),
             "syn.library.providers" => self.app.op_library_providers(params),
             "syn.library.visual" => self.app.op_library_visual(params),
             "syn.library.view" => self.app.op_library_view(params),
@@ -688,6 +698,10 @@ impl Service for AppService {
             tracing::warn!(op, code = %error.code, "syn op failed");
         }
         self.app.publish_project_length();
+        self.app.publish_script_editor_screens(matches!(
+            op,
+            "syn.script-editor.visual" | "syn.script-editor.action"
+        ));
         result
     }
 }

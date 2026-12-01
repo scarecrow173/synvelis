@@ -172,6 +172,20 @@ impl AnalyzerRegistry {
         Ok(analyzer)
     }
 
+    /// Resolves and runs a request, returning the descriptor of the exact
+    /// implementation used. Suitable for analysis-only composition ports.
+    ///
+    /// # Errors
+    /// Returns the registry resolution or analyzer request error.
+    pub fn analyze_described(
+        &self,
+        request: &AnalyzeRequest,
+    ) -> Result<(AnalyzeResult, AnalyzerDescriptor), AnalyzerError> {
+        let analyzer = self.resolve(&request.language, &request.wanted)?;
+        let result = analyzer.analyze(request)?;
+        Ok((result, analyzer.descriptor().clone()))
+    }
+
     /// The descriptor of the analyzer registered for `language`,
     /// regardless of wanted capabilities — for status display.
     #[must_use]

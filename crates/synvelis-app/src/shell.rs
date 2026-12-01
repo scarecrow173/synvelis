@@ -69,6 +69,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
+use ruviform_ui::dock::ViewInstanceId;
 use ruviform_ui::driver::{DriverEvent, WindowDriver, WindowLifecycle, WindowSpec};
 use ruviform_ui::ipc::{ErrorBody, Event, LifecycleState, codes};
 use ruviform_ui::view::{
@@ -84,6 +85,10 @@ use crate::binding::{
     decode_view_command, notify_to_view_event, project_action_op, view_command_dispatch,
 };
 use crate::plugin_dock::{NativeSlotProjection, NativeSlotProjectionQueue};
+use crate::script_editor::{
+    SCRIPT_EDITOR_TITLE, ScriptEditorHost, ScriptEditorScreenState, ScriptEditorScreens,
+    is_script_editor_target, mount_script_editor_view, script_editor_screen_spec,
+};
 use crate::service::AppService;
 use crate::ui_ops::{UiOutbox, WindowRequest};
 use synvelis_workspace::controls_ui::CommandIntent;
@@ -153,6 +158,9 @@ pub struct NativeShell {
     /// the app sealed, so mid-session host recreation still mints
     /// from the single allocator (RF387).
     attach_epochs: Rc<RefCell<AttachEpochAllocator>>,
+    script_editor_screens: ScriptEditorScreens,
+    script_editor_host: Option<Box<dyn ScriptEditorHost>>,
+    script_editor_mounts: BTreeMap<ViewInstanceId, ScriptEditorMount>,
     /// Boot app-state push — delivered to each window on `Ready`.
     initial_notify: Event,
     /// `Tick` cadence in ms — the clock advance per tick.
@@ -201,6 +209,12 @@ pub struct NativeShell {
     teardown_seq: u64,
 }
 
+struct ScriptEditorMount {
+    window: Option<WindowId>,
+    attached: bool,
+    state: Rc<ScriptEditorScreenState>,
+}
+
 impl NativeShell {
     /// Composes the shell: captures the host-side handles from `app`,
     /// then seals the app into `AppService` on a fresh [`UiRuntime`].
@@ -231,6 +245,7 @@ impl NativeShell {
         let window_requests = app.window_requests();
         let native_slot_projections = app.native_slot_projections();
         let attach_epochs = app.attach_epoch_allocator();
+        let script_editor_screens = Rc::clone(&app.script_editor_screens);
         let initial_notify = app.app_state_notify();
         let mut rt = UiRuntime::new(data);
         rt.register_service(AppService::new(app))?;
@@ -242,6 +257,9 @@ impl NativeShell {
             window_requests,
             native_slot_projections,
             attach_epochs,
+            script_editor_screens,
+            script_editor_host: None,
+            script_editor_mounts: BTreeMap::new(),
             initial_notify,
             tick_ms: u64::try_from(tick.as_millis()).unwrap_or(u64::MAX),
             windows: BTreeMap::new(),
@@ -254,6 +272,11 @@ impl NativeShell {
             library_dirty: false,
             teardown_seq: 0,
         })
+    }
+
+    /// Installs the view-host adapter before the driver loop starts.
+    pub fn install_script_editor_host(&mut self, host: impl ScriptEditorHost + 'static) {
+        self.script_editor_host = Some(Box::new(host));
     }
 
     /// The session `AttachEpoch` allocator — mints every `ViewHost`'s
@@ -467,9 +490,99 @@ impl NativeShell {
         // quit check so a `syn.app.quit`'s trailing notifies still land.
         self.drain_outbox(driver);
         self.drain_window_requests(driver);
+        self.sync_script_editor_mounts(driver);
         if self.quit.swap(false, Ordering::AcqRel) {
             for window in driver.windows() {
                 driver.request_close(window);
+            }
+        }
+    }
+
+    fn sync_script_editor_mounts(&mut self, driver: &mut dyn WindowDriver) {
+        if self.script_editor_host.is_none() {
+            return;
+        }
+        let screens = self.script_editor_screens.borrow().clone();
+        self.script_editor_mounts.retain(|id, mount| {
+            if screens.contains_key(id) {
+                return true;
+            }
+            if let Some(window) = mount.window
+                && let Err(error) = driver.destroy_window(window)
+            {
+                tracing::warn!(%window, %error, "Script Editor window destruction failed");
+            }
+            false
+        });
+        for (id, state) in screens {
+            if self.script_editor_mounts.contains_key(&id) {
+                self.refresh_script_editor_mount(id, state, driver);
+                continue;
+            }
+            let spec = WindowSpec {
+                title: SCRIPT_EDITOR_TITLE.to_owned(),
+                ..WindowSpec::default()
+            };
+            let window = mount_script_editor_view(&self.attach_epochs, id, &state)
+                .and_then(|host| {
+                    self.script_editor_host
+                        .as_mut()
+                        .expect("host installed")
+                        .mount(driver, &spec, host)
+                })
+                .map_err(|error| tracing::error!(%error, "Script Editor mount failed"))
+                .ok();
+            if let Some(window) = window {
+                self.window_titles.insert(window, spec.title);
+            }
+            self.script_editor_mounts.insert(
+                id,
+                ScriptEditorMount {
+                    window,
+                    attached: false,
+                    state,
+                },
+            );
+        }
+    }
+
+    fn refresh_script_editor_mount(
+        &mut self,
+        id: ViewInstanceId,
+        state: Rc<ScriptEditorScreenState>,
+        driver: &mut dyn WindowDriver,
+    ) {
+        let mount = &self.script_editor_mounts[&id];
+        let Some(window) = mount.window.filter(|w| self.windows.get(w) == Some(&true)) else {
+            return;
+        };
+        let view = format!("view-{}", id.get());
+        if !mount.attached
+            && let Err(error) = self.attach_view(driver, window, &view, &[])
+        {
+            tracing::error!(%error, %view, "Script Editor attach failed");
+            if let Some(mount) = self.script_editor_mounts.get_mut(&id) {
+                mount.window = None;
+            }
+            if let Err(error) = driver.destroy_window(window) {
+                tracing::warn!(%error, %window, "Script Editor window destruction failed");
+            }
+            return;
+        }
+        let mount = self
+            .script_editor_mounts
+            .get_mut(&id)
+            .expect("existing mount");
+        mount.attached = true;
+        if !Rc::ptr_eq(&mount.state, &state) {
+            match self
+                .script_editor_host
+                .as_mut()
+                .expect("host installed")
+                .update(window, script_editor_screen_spec(&state))
+            {
+                Ok(()) => mount.state = state,
+                Err(error) => tracing::warn!(%error, %view, "Script Editor view update failed"),
             }
         }
     }
@@ -955,8 +1068,15 @@ impl NativeShell {
             // are app-level surface commands, not control gestures —
             // they route to `syn.autx.action` like `project` routes to
             // its ops, never through `syn.control.dispatch`.
-            if crate::automation::is_autx_target(target) {
-                self.dispatch_autx_action(window, &view, &cmd, driver);
+            let surface_op = if crate::automation::is_autx_target(target) {
+                Some("syn.autx.action")
+            } else if is_script_editor_target(target) {
+                Some("syn.script-editor.action")
+            } else {
+                None
+            };
+            if let Some(op) = surface_op {
+                self.dispatch_surface_action(window, &view, op, &cmd, driver);
                 return;
             }
             // ALIB-05 (synvelis#89): mounted Asset Library controls
@@ -1119,20 +1239,21 @@ impl NativeShell {
     /// on the arriving channel exactly like `syn.view.select`.
     /// Ownership and origin checks already ran in `on_view_command`;
     /// the op re-validates the view's automation kind itself.
-    fn dispatch_autx_action(
+    fn dispatch_surface_action(
         &mut self,
         window: WindowId,
         view: &str,
+        op: &str,
         cmd: &crate::binding::ViewCommand,
         driver: &mut dyn WindowDriver,
     ) {
         let (target, action) = match &cmd.intent {
             CommandIntent::Action { target, action, .. } => (target.clone(), action.clone()),
-            _ => unreachable!("autx branch only sees Action intents"),
+            _ => unreachable!("surface action branch only sees Action intents"),
         };
         let intent = ruviform_ui::ipc::Intent::new(
             cmd.command_id.clone(),
-            "syn.autx.action",
+            op,
             json!({
                 "view_id": view,
                 "target": target,
@@ -1308,6 +1429,7 @@ impl NativeShell {
             "syn.view.attach" => ViewOp::Attach,
             "syn.view.detach" => ViewOp::Detach,
             "syn.view.close" => ViewOp::Close,
+            "syn.script-editor.visual" if intent.params["action"] == "close" => ViewOp::Close,
             "syn.window.dock_commit" | "syn.window.dock_reattach" => ViewOp::DockCommit,
             "syn.window.dock_detach" => ViewOp::DockDetach,
             "syn.window.dock_abort" => ViewOp::DockAbort,
@@ -1465,6 +1587,11 @@ impl NativeShell {
     /// bookkeeping, and exit the loop when no window remains
     /// (app-exit is consumer policy).
     fn on_destroyed(&mut self, window: WindowId, driver: &mut dyn WindowDriver) {
+        for mount in self.script_editor_mounts.values_mut() {
+            if mount.window == Some(window) {
+                mount.window = None;
+            }
+        }
         let cancelled = self.rt.cancel_window_jobs(window);
         if cancelled > 0 {
             tracing::info!(window = %window, cancelled, "cancelled window jobs");

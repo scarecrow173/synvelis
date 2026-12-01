@@ -265,6 +265,11 @@ pub struct SynvelisApp {
     /// the `ui` gateway state (method accessors would borrow all of
     /// `self`).
     pub(crate) workspace: WorkspaceManager<ShellWindowHost>,
+    pub(crate) script_editor_authority:
+        Option<synvelis_workspace::script_editor::ScriptEditorAuthority>,
+    pub(crate) script_editor_documents:
+        BTreeMap<ViewInstanceId, synvelis_workspace::ScriptEditorDocument>,
+    pub(crate) script_editor_screens: crate::script_editor::ScriptEditorScreens,
     /// `pub(crate)` so `ui_ops` can compose Saved-endpoint reads
     /// without borrowing all of `self`.
     pub(crate) store: Option<DirectoryBundleStore>,
@@ -430,6 +435,9 @@ impl SynvelisApp {
             main_screen: Rc::new(RefCell::new(MainScreenState::default())),
             vcs_backend: None,
             vcs_screens: Rc::new(RefCell::new(BTreeMap::new())),
+            script_editor_authority: None,
+            script_editor_documents: BTreeMap::new(),
+            script_editor_screens: Rc::default(),
             monitoring: crate::monitoring::MonitorUxState::default(),
             automation_catalog: None,
             autx_request_seq: 0,
@@ -458,6 +466,45 @@ impl SynvelisApp {
     fn bind_library_backend(&mut self) {
         if let Some(backend) = &self.library_backend {
             self.workspace.library_mut().set_backend(backend.clone());
+        }
+    }
+
+    /// Supplies the read-only Script API model and analyzer registry before
+    /// composing the UI service; never grants script execution authority.
+    #[must_use]
+    pub fn with_script_editor_authority(
+        mut self,
+        authority: synvelis_workspace::script_editor::ScriptEditorAuthority,
+    ) -> Self {
+        self.script_editor_authority = Some(authority);
+        self
+    }
+
+    pub(crate) fn publish_script_editor_screens(&mut self, refresh: bool) {
+        self.script_editor_documents.retain(|&id, _| {
+            self.workspace
+                .registry()
+                .descriptor(id)
+                .is_some_and(|descriptor| descriptor.kind == ViewType::ScriptEditor)
+        });
+        let mut screens = self.script_editor_screens.borrow_mut();
+        screens.retain(|id, _| self.script_editor_documents.contains_key(id));
+        if !refresh {
+            return;
+        }
+        for (&id, document) in &self.script_editor_documents {
+            let state = crate::script_editor::ScriptEditorScreenState {
+                editor: Some(document.view()),
+                view: self
+                    .workspace
+                    .states()
+                    .get(id)
+                    .and_then(|state| state.script_editor.clone())
+                    .unwrap_or_default(),
+            };
+            if screens.get(&id).is_none_or(|current| **current != state) {
+                screens.insert(id, Rc::new(state));
+            }
         }
     }
 
@@ -1235,6 +1282,7 @@ impl SynvelisApp {
         )?;
         Self::refresh_project_file(&store, path)?;
         self.converge_plugin_docks_for_project_boundary();
+        self.script_editor_documents.clear();
         self.workspace = workspace;
         self.store = Some(store);
         self.bundle_path = Some(path.to_string());
@@ -1296,6 +1344,7 @@ impl SynvelisApp {
             .map_err(|e| AppError::store(e.to_string()))?;
         Self::refresh_project_file(&store, path)?;
         self.converge_plugin_docks_for_project_boundary();
+        self.script_editor_documents.clear();
         self.workspace = workspace;
         self.store = Some(store);
         self.bundle_path = Some(path.to_string());

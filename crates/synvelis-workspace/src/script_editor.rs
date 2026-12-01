@@ -27,11 +27,52 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
-use synvelis_script::{
-    AnalyzeRequest, AnalyzeResult, AnalyzerDescriptor, AnalyzerError, Completion, CompletionKind,
-    Cursor, DefinitionInjection, Diagnostic, DiagnosticKind, DiagnosticSeverity, ScriptLanguageId,
-    ScriptSource, SourceRevision, TypeDefinition, WantedCapabilities, verify_result_revision,
+pub use synvelis_script::{
+    AnalyzeRequest, AnalyzeResult, AnalyzerCapabilities, AnalyzerDescriptor, AnalyzerError,
+    DiagnosticLevel, ScriptApiModel, ScriptBackendVersion, ScriptLanguageId, SourceRevision,
 };
+use synvelis_script::{
+    Completion, CompletionKind, Cursor, DefinitionInjection, Diagnostic, DiagnosticKind,
+    DiagnosticSeverity, LuauStub, ScriptApiError, ScriptSource, TypeDefinition, WantedCapabilities,
+    verify_result_revision,
+};
+
+type Analyze =
+    dyn Fn(&AnalyzeRequest) -> Result<(AnalyzeResult, AnalyzerDescriptor), AnalyzerError>;
+
+/// Read-only analysis authority supplied by composition. Verdict rows and
+/// Luau definitions are derived together from the same public API model.
+pub struct ScriptEditorAuthority {
+    analyze: Box<Analyze>,
+    definitions: DefinitionInjection,
+    api: Vec<ScriptApiRow>,
+}
+
+impl ScriptEditorAuthority {
+    /// Binds the caller's analyzer dispatch and public API model. The dispatch
+    /// resolves the requested language and capabilities before invoking an analyzer.
+    ///
+    /// # Errors
+    /// Fails when the model cannot produce Luau definitions.
+    pub fn new(
+        model: &ScriptApiModel,
+        analyze: impl Fn(&AnalyzeRequest) -> Result<(AnalyzeResult, AnalyzerDescriptor), AnalyzerError>
+        + 'static,
+    ) -> Result<Self, ScriptApiError> {
+        Ok(Self {
+            analyze: Box::new(analyze),
+            definitions: DefinitionInjection::from_stub(&LuauStub::generate(model)?),
+            api: project_script_api(model),
+        })
+    }
+
+    fn prepare(&self, document: &mut ScriptEditorDocument) {
+        if *document.language() == ScriptLanguageId::luau() {
+            document.set_definitions(&self.definitions);
+        }
+        document.set_api_rows(self.api.clone());
+    }
+}
 
 /// Digest pin of the type definitions an analysis was computed
 /// against — model/stub drift makes in-flight results stale.
@@ -355,6 +396,53 @@ impl ScriptEditorDocument {
         }
     }
 
+    /// Opens an in-memory document for the composition surface.
+    #[must_use]
+    pub fn open(
+        name: &str,
+        language: &str,
+        text: &str,
+        cursor: Option<usize>,
+        authority: Option<&ScriptEditorAuthority>,
+    ) -> Self {
+        let mut document = Self::new(name, ScriptLanguageId(language.to_owned()));
+        text.clone_into(&mut document.text);
+        document.set_cursor(cursor.map(|byte_offset| Cursor { byte_offset }));
+        if let Some(authority) = authority {
+            authority.prepare(&mut document);
+        } else {
+            document.status = ScriptAnalyzerStatus::Unavailable;
+        }
+        document
+    }
+
+    /// Requests diagnostics and, with a cursor, completion. The return
+    /// value and the published document use the same typed outcome.
+    ///
+    /// # Errors
+    /// Returns a typed error for missing authority, unsupported requests,
+    /// analyzer failures, or rejected results.
+    pub fn analyze(
+        &mut self,
+        authority: Option<&ScriptEditorAuthority>,
+    ) -> Result<(), AnalyzerError> {
+        let request = self.begin_analysis(WantedCapabilities {
+            diagnostics: Some(DiagnosticLevel::SyntaxAndType),
+            completion: self.cursor.is_some(),
+        });
+        let outcome = (|| {
+            let authority = authority.ok_or(AnalyzerError::Unavailable)?;
+            let (result, descriptor) = (authority.analyze)(&request)?;
+            verify_result_revision(&result, request.source.revision)?;
+            self.apply_result(&result, &descriptor)
+                .map_err(|_| AnalyzerError::StaleResult)
+        })();
+        if let Err(error) = &outcome {
+            self.apply_error(request.source.revision, error);
+        }
+        outcome
+    }
+
     /// Document display name.
     #[must_use]
     pub fn name(&self) -> &str {
@@ -609,7 +697,7 @@ fn completion_row(c: &Completion) -> ScriptCompletionRow {
 
 /// The driver-neutral Script Editor projection consumed by
 /// `synvelis-app`'s `ViewSpec` builders — plain data only.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct ScriptEditorView {
     /// Document display name.
     pub name: String,

@@ -68,6 +68,7 @@ use synvelis_theme::{ResolvedTheme, ThemeCatalog, ThemeSelection};
 use synvelis_app::logging::{self, EnvOverrides};
 use synvelis_app::plugin_dock::NativeSlotProjectionState;
 use synvelis_app::screens::mount_library_view;
+use synvelis_app::script_editor::ScriptEditorHost;
 use synvelis_app::{
     AutomationScreenPublish, LibraryImportServices, LogSettings, MainScreenState, MountSpec,
     NativeShell, PendingMount, SessionEngineConfig, SynvelisApp, VcsScreenState,
@@ -421,6 +422,32 @@ fn create_view_window(
             tracing::error!(error = %e, "{what} failed");
             ExitCode::from(3)
         })
+}
+
+struct GpuiScriptEditorHost {
+    driver: GpuiDriver,
+    theme: Option<ResolvedTheme>,
+}
+
+impl ScriptEditorHost for GpuiScriptEditorHost {
+    fn mount(
+        &mut self,
+        _driver: &mut dyn WindowDriver,
+        spec: &WindowSpec,
+        host: ViewHost,
+    ) -> Result<WindowId, ruviform_ui::UiError> {
+        self.driver.create_view_window(
+            spec,
+            ViewMount {
+                host,
+                theme: self.theme.clone(),
+            },
+        )
+    }
+
+    fn update(&mut self, window: WindowId, spec: ViewSpec) -> Result<(), ruviform_ui::UiError> {
+        self.driver.update_view(window, spec)
+    }
 }
 
 /// Opens a detached `VcsHistory` view through the real op surface
@@ -891,12 +918,16 @@ fn compose_app(
         None
     };
 
-    let shell = NativeShell::new(app, TICK).map_err(|e| {
+    let mut shell = NativeShell::new(app, TICK).map_err(|e| {
         eprintln!("synvelis-native: failed to compose shell: {e}");
         tracing::error!(error = %e, "service registration failed");
         ExitCode::from(3)
     })?;
     let theme = product_theme();
+    shell.install_script_editor_host(GpuiScriptEditorHost {
+        driver: driver.clone(),
+        theme: theme.clone(),
+    });
     let mounts = open_windows(
         driver,
         theme.as_ref(),

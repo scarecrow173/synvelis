@@ -936,7 +936,7 @@ pub struct ViewCommand {
     pub origin_view: Option<String>,
     /// View-local action payload (`params`) — only ever `Some` for
     /// the [`VIEW_STATE_TARGET`] action arm, the five `autx.*`
-    /// automation targets, and [`LIBRARY_TARGET`], the only targets
+    /// automation targets, the Script Editor targets, and [`LIBRARY_TARGET`], the only targets
     /// the decoder lets carry params (the Tabs `{"index": n}`, the
     /// Arrangement table's `{"row": n}` selection — synvelis#112
     /// slice 4 — the PPQN widget's `{"new_ppqn", "policy",
@@ -1000,7 +1000,7 @@ pub fn decode_view_command(params: &Value) -> Result<ViewCommand, WireTranslateE
             // automation surface's select/capture arguments, a library
             // action's arguments). The view owns that state, so only
             // the view-local targets may carry it — `view`, the five
-            // `autx.*` automation targets, and `synvelis.library`; a
+            // `autx.*` automation targets, `svscript.*`, and `synvelis.library`; a
             // domain action with params is not representable. The
             // `autx.*` params still face the strict
             // `decode_automation_command` table at dispatch, the ppqn
@@ -1011,6 +1011,7 @@ pub fn decode_view_command(params: &Value) -> Result<ViewCommand, WireTranslateE
                 && w.target != VIEW_STATE_TARGET
                 && w.target != LIBRARY_TARGET
                 && !crate::automation::is_autx_target(&w.target)
+                && !crate::script_editor::is_script_editor_target(&w.target)
             {
                 return Err(werr(format!(
                     "action params not representable for target {}",
