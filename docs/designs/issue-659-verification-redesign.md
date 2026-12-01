@@ -237,7 +237,7 @@ Authorization は次の 4 層に分離して検証対象を決める。現行コ
 3. **純粋認可判定層**: immutable snapshot 化した grant/store/oracle/clock 入力、`OperationRequest`、approval policy から decision/effects/budget消費を計算する。ここが最も proof 適性が高い。
 4. **外部 store/oracle/clock 層**: revocation、permit spend、resource resolution、時刻を供給する。durable store・並行更新・時刻源は副作用を持つため、単体BEではなく test double との conformance、PT、必要なら ordering model で扱う。
 
-serde 入力は `serde_json::Value` と internally tagged enum への依存が大きく、現行 tool-fit 評価どおり Kani 直証明には向かない。したがって serde 結合部は PT に残し、pure structural scan と pure decision core だけを BE 対象へ分離する。`Arc<String>` や dynamic trait object をまたぐ現行 `GrantPolicy::evaluate_commit` をそのまま Kani に入れない。
+serde 結合部と外部依存を含む認可全体は直接 BE の対象にしない。slice 8 では製品コードを変更せず、局所的な production seam の抽出条件を §7.3 に定める。
 
 ### 7.2 Property 一覧と分類
 
@@ -250,11 +250,26 @@ serde 入力は `serde_json::Value` と internally tagged enum への依存が�
 | Required | grant次元拒否（GP-P12） | revoked/expired/superseded等の核心gate | 連続clockの全値ではなく境界代表 |
 | Required候補 | scope/effects照合（GP-P08/GP-P10） | resource/data-accessの権限拡大防止 | Dynamic/Snapshotとeffect導出は pure core 外 |
 | Deferred BE | parse closedness/受理model（GW-P02/P03/P08） | 重要だが serde_json 依存が大きい | pure scan分離後に再評価するまでBEなし |
-| PT十分 | nested args非拒否、required欠落、entrypoint同値、closed decision set、coverage冪等、create defect | 生成検査とliteral pinでリスクに比例した保証になる | 入力空間の完全網羅ではない |
+| Deferred BE | coverage 冪等（GP-P11）、create defect（GP-P09） | §5.3 のとおり PT は必須とし、共有カウンタ・placement の抽出時に BE を再評価する | Dynamic の全域・全 placement は未証明 |
+| PT十分 | nested args 非拒否、required 欠落、entrypoint 同値、closed decision set（GW-P07/P09、GP-P06/P07） | 生成検査・独立 literal pin・mutation・レビューで必要保証を満たす | 入力空間の完全網羅ではない |
 | PT/統合 | bind/Operation解釈 | Gateway文脈・adapter metadata依存が大きい | wire-only proofではbindを保証しない |
 | PT/conformance + Model候補 | 外部store/oracle/clock | durable状態と時間は副作用を持つ | test doubleと実storeの同値性は実装契約レビューに依存 |
 
-この分類は slice 1 の設計確定であり、proof 実装・実走ではない。`Required` は後続 slice で pure core 抽出または既存 proof 維持の形で実走計画を立てる。`PT十分` は「形式的証明が不要」ではなく、Property Test・mutation・レビューで必要保証を満たすと判断したものであり、未証明領域を matrix に残す。
+Property 単位の正本は [Authorization boundary matrix](../../evidence/sv659/authorization-boundary-matrix.json) とする。GW-P03 は Required の独立受理 model/PT を維持し、Deferred は BE に限る。`Required` の局所 BE は後続 slice で実装・実走し、同等手法へ変更する場合も保証範囲と接続条件を明示する。`PT十分` は形式的証明の永久免除ではなく、残留リスクを管理する判断である。bind と外部依存は既存 ID を増やさず、関連 Property の接続プロファイルに記録する。
+
+### 7.3 slice 8 Authorization boundary
+
+**構造 scan は局所抽出できる。** `WireRequest::parse` が `serde_json::Value` から現在のオブジェクトだけを見せる借用 view を作り、同じ内部 scan を呼ぶ。scan はトップレベルの authority 表、implicit 表の順に現行表の順序で探索し、該当キーをそのまま返す。次に capability、capability.version、schema、schema.version、既知タグの target、既知タグの consistency の順に許可キーを確認する。未知・非文字列・欠落タグと非 object の型判定は従来どおり serde に残す。`args` は再帰走査しない。既存の `deny_extra_keys` / `allowed_target_keys` に別の呼出元があるため、既存呼出元の結果も維持する。
+
+有限 proof はテスト側の契約キーごとの存在、両クラスの優先順位、値非依存を同一 production scan で確かめる（GW-P01/P04/P05/P06）。view のキー照合を製品と異なるロジックに置き換えない。契約外キーは production 表に追加されうるため、独立 subset pin を完全一致へ変えない。公開 `parse` の分類・field echo・エラー優先順位と受理結果を PT で接続する。raw JSON の重複キー、深さ、allocation、internally tagged enum の変換はこの proof の対象外である。
+
+**意思決定は局所抽出できるが、評価全体を単一 snapshot に置き換えない。** `evaluate_with` は descriptor、human 短絡、agent binding、grant 次元、target、effects、stage の順に評価する。production shell は到達した分岐でのみ `PolicyStore` / `ResourceOracle` / `PolicyClock` を呼び、各呼出時に得た不変の値を局所判定へ渡す。`authorize_agent` の binding 判定は ContextAuthorizer でも使う。時刻は task/permit、grant 次元、消費、消費失敗理由の各時点で採取されるため、一つの `now` に畳まない。epoch も現在の短絡条件でのみ参照する。
+
+局所判定には、descriptor の ID/version と caller 種別、task/permit/grant の照合、grant の期限・epoch・集合関係、stage と approval policy に基づく消費要求を含める。`Arc<String>` は参照の同一性ではなく値で照合する。`String` の reason は既存の公開出力を生成する境界に残す。`BTreeSet` の有限射影は型・比較・部分集合の意味を保ち、結論を真偽値として harness に与えない。小さな ID と集合を production helper に渡すか、同じ production 演算で照合事実を求める。後者の場合の proof は照合後の判定に限り、射影と元の比較は別に検証する。Exact scope と effects の代表 BE は候補のままとし、Dynamic/Snapshot・関連グラフ・placement・effect 導出まで保証したとはしない。
+
+Commit の pure seam は「消費要求なし」または「対象 grant に対して原子的な消費を要求」を決めるところまでである。別の seam で store 内の現レコードに対する再検証とカウンタ遷移を判定し、呼び出しただけで消費成功とはみなさない。production shell は `try_consume_apply` の観測結果を decision に反映し、失敗時の fresh read と理由の順序を保つ。`None` budget の飽和加算、store の fail-closed、durable 記録との順序、project commit/revoke fence は別境界である。`Arc<dyn …>` を除いた harness の Pass でこれらを代用しない。
+
+後続実装は (1) scan と `Value` 接続、(2) 判定 helper と短絡・理由の接続、(3) 消費要求と store 内遷移・公開 API の接続、(4) bind と実依存の conformance、の単位で検証する。各 Required proof は production と同じ helper を通し、同じ入力の成功側も到達可能と示す。次に独立 oracle の mutation、revert、post-revert を採取する。抽出すると評価順序や比較を維持できない箇所は PT/conformance または ordering model の対象に残し、Required BE の代替 Pass にはしない。proof と探索 spike を別に記録し、timeout は Pass にせず、peak memory を取得しなければ未計測と記録する。
 
 ## 8. Recovery・操作順序の inventory と必要性判定
 

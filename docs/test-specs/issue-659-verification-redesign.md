@@ -252,3 +252,29 @@ K-GJ-01 は引き続き Required proof 未完了である。shell exit 124、run
 ## slice 7 結果の正本
 
 selective proof invocation は `evidence/sv659/formal-proof-runs.jsonl`、baseline raw output は `evidence/sv659/kgj01-baseline-replay-contract-bounded.txt`、最終 raw output は `evidence/sv659/kgj01-final-replay-contract-bounded.txt`、対照実験は `evidence/sv659/kgj01-exp-*.txt`、非回帰レーンは `evidence/sv659/kgj01-canonical-nonproof.txt` を正本とする。人間向けの完全な記録は `evidence/sv659/verification.md` に記録する。
+
+## slice 8 Authorization boundary の検証 matrix
+
+| ID | 検証 | 判定条件 | 結果 |
+| --- | --- | --- | --- |
+| SV659-S8-D1 | JSON 構造と参照（補助） | 21 ID が inventory と一対一で対応し、必須列・9 領域・四層・参照先が揃う | Pass |
+| SV659-S8-D2 | 対象ファイル（補助） | lease 内の 5 ファイルのみが変更対象。別作業の untracked ファイルを含めない | Pass |
+| SV659-S8-V1 | 既存 Property/Example lane | `mise run test-formal` が exit 0。Authorization proof とは別判定 | Pass（35 + 15 件） |
+| SV659-S8-V2 | workspace fmt | `mise run fmt-check` が exit 0 | Fail（Windows `os error 206`） |
+| SV659-S8-V3 | hooks | `mise exec -- prek run --all-files` が exit 0 | Pass |
+| SV659-S8-F1 | Authorization Required BE・新規 mutation | production seam に接続し、bound 内の成功側の到達と負例検出後の復元を記録 | NotRun（後続 slice） |
+| SV659-S8-F2 | ordering model・既存 Kani 全件 | この slice の対象外 | Unsupported / NotRun |
+
+コマンド・OS・exit の正本は [slice 8 の証跡](../../evidence/sv659/verification.md#slice-8--実行結果) とする。
+
+## slice 8 Authorization boundary oracle
+
+[機械可読 matrix](../../evidence/sv659/authorization-boundary-matrix.json) の schema は `syn.sv659.authorization-boundary-matrix/v1` である。`rows` の `property_id` は既存 inventory の 21 ID を一度ずつ含む。`existing_test` は inventory の test 名と実ファイルに一致する。`property_group` と `primary_layer` は主対象を示し、`connection_profiles` は同じ ID を層間接続から逆引きする。bind/Operation と外部依存に新しい Property ID は付けない。
+
+各行には `property_id`、`property_group`、`primary_layer`、`subject`、`input_state_domain`、`included_dependencies`、`excluded_dependencies`、`assumptions`、`bounds`、`abstractions`、`required_assurance_kind`、`classification`、`classification_reason`、`residual_risks`、`independent_oracle`、`production_connection_conditions`、`execution_budget`、`execution_trigger`、`rerun_method`、`pure_extraction`、`docs_refs`、`test_spec_refs` を置く。`pure_extraction` は `target`、`status`、`seam`、`production_connection`、`blockers`、`fallback_method` を区別する。`extractable` は実装済みを意味しない。`blocked` は subject 全体の直接抽出が不可、`not_required` は当該 Property 専用の抽出を要求しない。予算と再実行入口はトップレベル定義を ID で参照する。文書参照はリポジトリ相対パスと Markdown 見出しの完全一致で照合する。
+
+Wire の期待値は製品の forbidden 表を読み取って作らない。独立した契約 literal を製品表の subset として pin し、製品側の追加は許す。受理 model も test-local であり、受理から model 適合への片方向だけを主張する。認可結果は独立した契約 reason、stage・approval・欠陥 fixture の期待値、および消費の前後差分を比較する。公開 API 同値性には独立した twin rig を使うが、同じ誤りを共有する可能性は独立期待値を持つ GP-P04/P05 で補う。
+
+後続の接続検証は `parse`、`Gateway::bind` と adapter metadata、`GrantPolicy` の公開 decision、store/oracle/clock の順に対象を区別する。`try_consume_apply` の呼出し有無とカウンタ差分は別々に観測する。局所 proof に接続できない serde・adapter・外部依存は PT/conformance に残す。既存の M-WIRE-TOKEN、M-POL-DENY-ORDER、M-POL-BUDGET は historical PT mutation であり、新しい proof の検出能力には転用しない。
+
+`Required` / `Required候補` / `Deferred BE` / `PT十分` は保証要求の分類で、`Pass` / `Fail` / `NotRun` / `Unsupported` は実行結果である。予算は事前制約であり実績ではない。production helper、同一実装への接続、独立 oracle、到達する正例、mutation/revert/post-revert が揃わなければ、局所 BE が通っても上位契約は証明済みとしない。
