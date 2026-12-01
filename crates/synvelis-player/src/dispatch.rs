@@ -463,6 +463,8 @@ impl ParamDispatch {
             let generation = previous.generation();
             self.control.invalidate_parameter_capability(generation);
             self.revoked_capability = self.revoked_capability.max(Some(generation));
+            // Keep historical tokens for typed rejection, not as live ID owners.
+            self.param_owners.clear();
         }
         if let ParameterEnumerationStatus::Invalidated {
             last_generation, ..
@@ -479,9 +481,9 @@ impl ParamDispatch {
         target: ParameterTargetId,
         param: ParamId,
     ) -> Result<(ruviform_plugin_core::ParamFlags, f64, f64, f64), DispatchError> {
-        self.check_param_owner(target, param)?;
-        let id = to_target_id(target);
-        if let Some(token) = self.table.resolve_token(id) {
+        if in_range(target)
+            && let Some(token) = self.table.resolve_token(to_target_id(target))
+        {
             if token.param() != param {
                 return Err(rejected("bind", "param_mismatch"));
             }
@@ -489,6 +491,7 @@ impl ParamDispatch {
                 .validate_token_write(token, ParamWriteMeans::TimedEvent)
                 .map_err(|error| rejected("bind", error))?;
         }
+        self.check_param_owner(target, param)?;
         let Some(status @ ParameterEnumerationStatus::Current(snapshot)) = self.parameter_status()
         else {
             return Err(rejected(
@@ -509,7 +512,10 @@ impl ParamDispatch {
             return Ok((row.flags, row.min_value, row.max_value, row.default_value));
         }
         // Only the bridge knows whether an absent id is a tombstone.
-        match self.table.bind_with_capability(id, self.node, param) {
+        match self
+            .table
+            .bind_with_capability(to_target_id(target), self.node, param)
+        {
             Err(reason) => Err(rejected("bind", reason)),
             Ok(_) => unreachable!("the bridge cannot bind an id absent from its snapshot"),
         }

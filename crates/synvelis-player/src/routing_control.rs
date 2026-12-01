@@ -1153,9 +1153,19 @@ impl RoutingControlDispatch {
             .ok_or(HostError::InvalidHandle)?;
         let endpoint = node
             .parameter_snapshot
-            .as_ref()
+            .clone()
             .ok_or(HostError::Unsupported)?;
+        // A failed scan must not leave the preceding capability writable.
+        if Self::query_node_parameter_status(node) {
+            Self::discard_queued_writes(&mut self.queue, project, processor);
+            let catalogs = surface.catalogs.clone();
+            Self::refresh_surface(surface, project, &catalogs);
+        }
         let status = endpoint.reenumerate()?;
+        let node = surface
+            .nodes
+            .get_mut(&processor)
+            .ok_or(HostError::InvalidHandle)?;
         let dispatch = node.dispatch.boundary_dispatch_mut();
         let authority_changed = Self::parameter_authority_changed(dispatch, &status);
         let result = dispatch.sync_parameter_status(status.clone());

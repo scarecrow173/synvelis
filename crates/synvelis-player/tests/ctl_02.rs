@@ -16,7 +16,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use synvelis_player::driver::PumpPolicy;
@@ -45,10 +45,11 @@ use ruviform_media_core::{MediaTime, TimeBase};
 use ruviform_media_reader::PrefetchConfig;
 use ruviform_plugin_core::{
     BusDescriptor, BusDirection, BusRole, ErasedPlugin, EventKind, EventList, ParamFlags, ParamId,
-    ParamInfo, Plugin, PluginDescriptor, PluginFactory, PluginProcessor, PrepareError,
-    ProcessConfig, ProcessContext, ProcessResult, TransportInfo, erase, erase_sendable,
+    ParamInfo, ParamInfoOwned, ParamNotice, ParameterEnumerationStatus, Plugin, PluginDescriptor,
+    PluginFactory, PluginProcessor, PrepareError, ProcessConfig, ProcessContext, ProcessResult,
+    RescanAspects, TransportInfo, erase, erase_sendable,
 };
-use ruviform_plugin_host::PluginHost;
+use ruviform_plugin_host::{HostError, PluginHost, ReportDrain};
 
 static TEST_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -361,6 +362,7 @@ struct Delivered {
 
 struct RecPlugin {
     delivered: Arc<Mutex<Vec<Delivered>>>,
+    fail_scan: Option<Arc<AtomicBool>>,
 }
 
 impl PluginProcessor for RecPlugin {
@@ -406,6 +408,24 @@ impl Plugin for RecPlugin {
     fn params(&self) -> &[ParamInfo] {
         &REC_PARAMS
     }
+    fn enumerate_parameters(&mut self) -> Result<Vec<ParamInfoOwned>, HostError> {
+        match &self.fail_scan {
+            Some(flag) if flag.load(Ordering::Relaxed) => Err(HostError::PluginFailed),
+            Some(_) => Ok(REC_PARAMS.iter().map(ParamInfoOwned::from).collect()),
+            None => Err(HostError::Unsupported),
+        }
+    }
+    fn drain_param_notices(&mut self, out: &mut Vec<ParamNotice>) {
+        if self
+            .fail_scan
+            .as_ref()
+            .is_some_and(|flag| flag.load(Ordering::Relaxed))
+        {
+            out.push(ParamNotice::RescanRequested {
+                aspects: RescanAspects::ALL,
+            });
+        }
+    }
     fn buses(&self) -> Option<&[BusDescriptor]> {
         Some(&STEREO_BUSES)
     }
@@ -416,6 +436,7 @@ type InstanceLogs = Arc<Mutex<Vec<Arc<Mutex<Vec<Delivered>>>>>>;
 
 struct RecFactory {
     instances: InstanceLogs,
+    fail_scan: Option<Arc<AtomicBool>>,
 }
 
 impl PluginFactory for RecFactory {
@@ -425,22 +446,99 @@ impl PluginFactory for RecFactory {
     fn create(&self) -> Box<dyn ErasedPlugin> {
         let delivered = Arc::new(Mutex::new(Vec::new()));
         self.instances.lock().unwrap().push(Arc::clone(&delivered));
-        erase(RecPlugin { delivered })
+        erase(RecPlugin {
+            delivered,
+            fail_scan: self.fail_scan.clone(),
+        })
     }
     fn create_sendable(&self) -> Option<Box<dyn ErasedPlugin + Send>> {
         let delivered = Arc::new(Mutex::new(Vec::new()));
         self.instances.lock().unwrap().push(Arc::clone(&delivered));
-        Some(erase_sendable(RecPlugin { delivered }))
+        Some(erase_sendable(RecPlugin {
+            delivered,
+            fail_scan: self.fail_scan.clone(),
+        }))
     }
 }
 
 fn rec_host() -> (PluginHostProcessors, InstanceLogs) {
+    rec_host_with_scan(None)
+}
+
+fn rec_host_with_scan(fail_scan: Option<Arc<AtomicBool>>) -> (PluginHostProcessors, InstanceLogs) {
     let instances = Arc::new(Mutex::new(Vec::new()));
     let mut host = PluginHost::new();
     host.register_factory(Box::new(RecFactory {
         instances: Arc::clone(&instances),
+        fail_scan,
     }));
     (PluginHostProcessors::new(host), instances)
+}
+
+#[test]
+fn failed_rescan_revokes_old_authority_and_discards_queued_writes() {
+    let root = scratch("failed-scan");
+    let (mut controller, media, processor, _) = plugin_project(&root);
+    let target = add_plugin_param(&mut controller, processor, "gain", 7);
+    let revision = controller.live_revision();
+    let project = controller.live();
+    let fail_scan = Arc::new(AtomicBool::new(false));
+    let (adapter, instances) = rec_host_with_scan(Some(Arc::clone(&fail_scan)));
+    let host = adapter.host();
+    let mut engine = new_engine();
+    engine.set_processor_host(Box::new(adapter));
+    let prepared = engine
+        .prepare(
+            &request(1, revision),
+            project,
+            revision,
+            deps_default(project, &media),
+        )
+        .unwrap()
+        .expect_built();
+    engine.publish(prepared, project, revision).unwrap();
+    engine.run(1, PumpPolicy::Every(1)).unwrap();
+    let mut dispatch =
+        RoutingControlDispatch::attach(&mut engine, 1, project, &catalog(processor)).unwrap();
+    assert!(dispatch.binding(target).is_some());
+    assert_eq!(
+        dispatch.fast_control(project, fast_write(target, 300, 0.9, revision), None),
+        FastControlOutcome::Queued { depth: 1 }
+    );
+    fail_scan.store(true, Ordering::Relaxed);
+    let handle = engine.plugin_state_handles(1)[0].handle;
+    let mut notices = Vec::new();
+    assert_eq!(
+        host.borrow_mut().drain_param_notices(handle, &mut notices),
+        Ok(ReportDrain::Drained)
+    );
+    assert_eq!(
+        notices,
+        [ParamNotice::RescanRequested {
+            aspects: RescanAspects::ALL
+        }]
+    );
+    assert!(matches!(
+        dispatch.parameter_status(processor),
+        Some(ParameterEnumerationStatus::Current(_))
+    ));
+
+    assert_eq!(
+        dispatch.reenumerate_parameters(project, processor),
+        Err(HostError::PluginFailed)
+    );
+    assert!(matches!(
+        dispatch.parameter_status(processor),
+        Some(ParameterEnumerationStatus::Invalidated { .. })
+    ));
+    assert_eq!(dispatch.queue_depth(), 0);
+    assert!(dispatch.binding(target).is_none());
+    assert_eq!(
+        dispatch.fast_control(project, fast_write(target, 300, 0.8, revision), Some(1)),
+        FastControlOutcome::Blocked(FastControlBlockKind::Lowering)
+    );
+    engine.run(4, PumpPolicy::Every(1)).unwrap();
+    assert!(instances.lock().unwrap()[0].lock().unwrap().is_empty());
 }
 
 // ---------------------------------------------------------------- tests
