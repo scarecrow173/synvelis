@@ -6,6 +6,7 @@
 
 mod budget;
 mod engine;
+mod resolve;
 
 use std::fmt;
 
@@ -18,6 +19,11 @@ use crate::id::{AssetId, ProcessorId};
 use crate::snapshot::{ContentDigest, ImmutableSnapshot, SnapshotIdentity};
 
 pub use engine::plan_merge;
+pub use resolve::{
+    ConflictFieldPreview, ConflictProjection, ConflictSelection, MergePlanSource, PinnedMergeInput,
+    ResolutionCandidate, ResolveIntent, ResolveOutcome, ResolveReceipt, ResolveServices,
+    ResolveUnsupported, ResolvedMerge, apply_resolution, resolve_merge,
+};
 
 /// Fixed endpoints in Base, Ours, Theirs order, and the requested domain scope.
 pub struct MergeInput<'a> {
