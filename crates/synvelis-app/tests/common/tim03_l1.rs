@@ -365,6 +365,10 @@ pub fn session_config_with_block_frames(
 }
 
 pub fn write_constant_wav(path: &Path, frames: usize) {
+    write_stereo_wav(path, frames, [8_192, -8_192]);
+}
+
+pub fn write_stereo_wav(path: &Path, frames: usize, stereo: [i16; 2]) {
     let channels = 2_u16;
     let bits = 16_u16;
     let block_align = channels * (bits / 8);
@@ -384,8 +388,9 @@ pub fn write_constant_wav(path: &Path, frames: usize) {
     bytes.extend_from_slice(b"data");
     bytes.extend_from_slice(&data_len.to_le_bytes());
     for _ in 0..frames {
-        bytes.extend_from_slice(&8_192_i16.to_le_bytes());
-        bytes.extend_from_slice(&(-8_192_i16).to_le_bytes());
+        for sample in stereo {
+            bytes.extend_from_slice(&sample.to_le_bytes());
+        }
     }
     fs::write(path, bytes).unwrap();
 }
@@ -407,6 +412,25 @@ pub fn import_constant_stereo_frames(
 ) -> synvelis_player::ImportOutcome {
     let wav = root.join("constant.wav");
     write_constant_wav(&wav, frames);
+    import_wav(controller, root, wav)
+}
+
+pub fn import_stereo_frames(
+    controller: &mut ProjectController,
+    root: &Path,
+    frames: usize,
+    stereo: [i16; 2],
+) -> synvelis_player::ImportOutcome {
+    let wav = root.join("constant.wav");
+    write_stereo_wav(&wav, frames, stereo);
+    import_wav(controller, root, wav)
+}
+
+fn import_wav(
+    controller: &mut ProjectController,
+    root: &Path,
+    wav: PathBuf,
+) -> synvelis_player::ImportOutcome {
     import_local(
         controller,
         &ImportRequest {

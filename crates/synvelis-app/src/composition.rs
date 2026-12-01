@@ -22,14 +22,16 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use ruviform_audio_core::SampleRate;
 use ruviform_plugin_core::{
-    GuiSize, LifecycleState, ParamInfo, ParentSlotLease, PluginEditorSessionId, PluginFactory,
-    PluginProvenance, StateCaptureMode, StateCaptureOutcome, wire,
+    GuiSize, LifecycleState, ParamInfo, ParamNotice, ParameterEnumerationStatus, ParentSlotLease,
+    PluginEditorSessionId, PluginFactory, PluginProvenance, ProcessConfig, StateCaptureMode,
+    StateCaptureOutcome, wire,
 };
 use ruviform_plugin_host::{
     AttachMode, AudioCounterSnapshot, EditorCapabilities, EditorOpError, EditorSessionOps,
     EditorSize, FailureCause, HostCommand, HostError, HostNotification, HostReply, LeaseRedeemer,
-    OutOfProcessSpec, PluginHandle, PluginHost, Support as EditorSupport,
+    OutOfProcessSpec, PluginHandle, PluginHost, ReportDrain, Support as EditorSupport,
 };
 
 use synvelis_player::host::{BoundaryDeclaration, PluginHostProcessors, PluginReportDrain};
@@ -42,7 +44,7 @@ use crate::SynvelisApp;
 use crate::engine::{SessionEngineConfig, SessionRoutingEngine};
 use crate::plugin_dock::{PluginEditorHost, PluginEditorResolution};
 use synvelis_player::StablePluginInstanceId;
-use synvelis_player::plugin_state::PluginStateEndpoint;
+use synvelis_player::{lowering::EngineConfig, plugin_state::PluginStateEndpoint};
 
 /// One product plugin registration for [`compose_routing_engine`]:
 /// the factory the host instantiates for `Scan`/`Instantiate`.
@@ -547,8 +549,8 @@ pub struct ObservedRoutingComposition {
     pub report_drain: PluginReportDrain,
 }
 
-/// Production routing and its generation-gated state capture surface.
-pub struct StatefulRoutingComposition(ObservedRoutingComposition);
+/// Production routing and its generation-gated plugin state surface.
+pub struct StatefulRoutingComposition(ObservedRoutingComposition, EngineConfig);
 
 impl StatefulRoutingComposition {
     /// The engine paired with the capture surface.
@@ -577,11 +579,7 @@ impl StatefulRoutingComposition {
         generation: u64,
         endpoint: PluginStateEndpoint,
     ) -> Result<(StateCaptureOutcome, Box<PluginProvenance>), HostError> {
-        if !self.engine().receipt().is_some_and(|receipt| {
-            matches!(receipt.state, RoutingActivationState::Active { generation: active, .. } if active == generation)
-        }) || !self.engine().plugin_state_handles(generation).iter().any(|live| {
-            live.processor == endpoint.processor && live.handle == endpoint.handle
-        }) {
+        if !self.contains_active_endpoint(generation, endpoint) {
             return Err(HostError::InvalidHandle);
         }
         let handle = endpoint.handle;
@@ -599,6 +597,64 @@ impl StatefulRoutingComposition {
             return Err(HostError::PluginFailed);
         };
         Ok((outcome, provenance))
+    }
+
+    /// Restores opaque state on the attached instance and refreshes its
+    /// parameter authority before resuming the plugin.
+    ///
+    /// Call on the control plane with the graph's audio driver quiesced
+    /// for the entire operation. The graph and instance handle are retained.
+    ///
+    /// # Errors
+    /// Rejects a stale endpoint or divergent control generation, and propagates
+    /// lifecycle, restore, notice-drain and scan errors. Once stopped, the
+    /// plugin is not restarted on failure.
+    pub fn restore_plugin_state_quiesced(
+        &self,
+        generation: u64,
+        endpoint: PluginStateEndpoint,
+        project: &Project,
+        bytes: Vec<u8>,
+    ) -> Result<(ParameterEnumerationStatus, Vec<ParamNotice>), HostError> {
+        if !self.contains_active_endpoint(generation, endpoint)
+            || self.engine().control_generation() != Some(generation)
+        {
+            return Err(HostError::InvalidHandle);
+        }
+        let sample_rate =
+            SampleRate::new(self.1.sample_rate).map_err(|_| HostError::InvalidValue)?;
+        let max_frames = u32::try_from(self.1.block_frames).map_err(|_| HostError::InvalidValue)?;
+        let config =
+            ProcessConfig::new(sample_rate, 1, max_frames).map_err(|_| HostError::InvalidValue)?;
+        let handle = endpoint.handle;
+        let mut notices = Vec::new();
+        {
+            let mut host = self.observer().host.borrow_mut();
+            host.execute(HostCommand::StopProcessing { handle })?;
+            host.execute(HostCommand::Deactivate { handle })?;
+            host.execute(HostCommand::RestoreState { handle, bytes })?;
+            if host.drain_param_notices(handle, &mut notices)? != ReportDrain::Drained {
+                return Err(HostError::Unsupported);
+            }
+        }
+        let status = self
+            .engine()
+            .with_control_dispatch(|dispatch| {
+                dispatch.reenumerate_parameters(project, endpoint.processor)
+            })
+            .ok_or(HostError::InvalidHandle)??;
+        let mut host = self.observer().host.borrow_mut();
+        host.execute(HostCommand::Activate { handle, config })?;
+        host.execute(HostCommand::StartProcessing { handle })?;
+        Ok((status, notices))
+    }
+
+    fn contains_active_endpoint(&self, generation: u64, endpoint: PluginStateEndpoint) -> bool {
+        self.engine().receipt().is_some_and(|receipt| {
+            matches!(receipt.state, RoutingActivationState::Active { generation: active, .. } if active == generation)
+        }) && self.engine().plugin_state_handles(generation).iter().any(|live| {
+            live.processor == endpoint.processor && live.handle == endpoint.handle
+        })
     }
 }
 
@@ -640,6 +696,7 @@ pub fn compose_routing_engine_with_state_capture(
     out_of_process: Vec<ProductOutOfProcessPlugin>,
     boundaries: Vec<(ProcessorId, BoundaryDeclaration)>,
 ) -> Result<StatefulRoutingComposition, HostError> {
+    let geometry = config.engine;
     compose_routing_engine_with_out_of_process_and_boundaries_observed(
         app,
         config,
@@ -647,7 +704,7 @@ pub fn compose_routing_engine_with_state_capture(
         out_of_process,
         boundaries,
     )
-    .map(StatefulRoutingComposition)
+    .map(|observed| StatefulRoutingComposition(observed, geometry))
 }
 
 fn processors_for_routes(

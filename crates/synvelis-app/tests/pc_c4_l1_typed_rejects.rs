@@ -21,19 +21,25 @@ use ruviform_media_core::{
     TempoMapRevision, TimeBase, TransportGeneration, TransportSpan, TransportStatus,
 };
 use ruviform_plugin_core::{
-    ParamEvent, ParamFlags, ParamId, ParamInfo, ParamInfoOwned, ParamValue, ParamWriteMeans,
-    ParameterEnumerationStatus, ParameterGenerationTracker, TimedParamEvent,
+    LifecycleState, ParamEvent, ParamFlags, ParamId, ParamInfo, ParamInfoOwned, ParamNotice,
+    ParamValue, ParamWriteMeans, ParamWriteRejection, ParameterEnumerationStatus,
+    ParameterGenerationTracker, ParameterSnapshot, RescanAspects, TimedParamEvent,
 };
 use ruviform_plugin_host::{HostError, OutOfProcessSpec};
 use ruviform_ui::BackendReport;
 use serde_json::json;
+use synvelis_app::composition::{
+    StatefulRoutingComposition, compose_routing_engine_with_state_capture,
+};
 use synvelis_app::{
     ProductOutOfProcessPlugin, SynvelisApp, compose_routing_engine_with_out_of_process,
 };
 use synvelis_player::driver::PumpPolicy;
+use synvelis_player::plugin_state::PluginStateEndpoint;
+use synvelis_player::routing_control::FastControlOutcome;
 use synvelis_player::{
-    BindingError, DispatchError, ParamDispatch, PluginBindingSession, PluginParameterBinding,
-    StablePluginInstanceId,
+    BindingError, DispatchError, FastControlBlock, FastControlWrite, ParamDispatch,
+    PluginBindingSession, PluginParameterBinding, StablePluginInstanceId,
 };
 use synvelis_project::{
     AutomationTimeScope, ControlGraph, ControlOwner, ModulationAssignmentId, ParamMapping,
@@ -110,9 +116,10 @@ fn add_processor_param_target(
         .values()
         .filter(|target| target.owner == ControlOwner::Processor(processor))
         .find(|target| {
-            target
-                .capability
-                .is_some_and(|capability| capability.param_id == param.id.0)
+            target.name == name
+                && target
+                    .capability
+                    .is_some_and(|capability| capability.param_id == param.id.0)
         })
         .unwrap()
         .id
@@ -1447,12 +1454,382 @@ fn exercise_dynamic_initial(probe: &FixtureProbe, runner_env: &str, runner_stem:
         })
     );
 }
+
+fn dynamic_target(
+    controller: &mut ProjectController,
+    processor: ProcessorId,
+    name: &str,
+    id: u32,
+) -> ParameterTargetId {
+    add_processor_param_target(
+        controller,
+        processor,
+        name,
+        ParamInfo {
+            id: ParamId(id),
+            name: "Removable",
+            unit: "",
+            min_value: 0.0,
+            max_value: 1.0,
+            default_value: 0.0,
+            flags: ParamFlags::AUTOMATABLE,
+        },
+        0.0,
+    )
+}
+
+fn dynamic_write(
+    engine: &synvelis_app::SessionRoutingEngine,
+    app: &SynvelisApp,
+    processor: ProcessorId,
+    target: ParameterTargetId,
+    value: f64,
+    rejection: Option<ParamWriteRejection>,
+) {
+    let session = app.workspace().session();
+    let position = engine
+        .with_control_dispatch(|dispatch| {
+            dispatch
+                .last_observed_span(processor)
+                .map_or(EVENT_FRAME, |span| {
+                    span.ctx.position_at_offset(span.frames()).value() + 512
+                })
+        })
+        .unwrap();
+    let write = FastControlWrite {
+        target,
+        value,
+        means: ParamWriteMeans::TimedEvent,
+        position: MediaTime::new(position, frame_base()),
+        project_revision: session.revision(),
+        transport_generation: None,
+    };
+    let outcome = engine
+        .control_fast_control(session.project(), write)
+        .unwrap();
+    if let Some(reason) = rejection {
+        assert!(
+            matches!(outcome, FastControlOutcome::Blocked(_)),
+            "{outcome:?}"
+        );
+        engine.with_control_dispatch(|dispatch| {
+            assert!(matches!(
+                dispatch.last_block(),
+                Some(FastControlBlock::Lowering(synvelis_project::Error::WriteRejected { means, rejection }))
+                    if means == "bind" && *rejection == reason.to_string()
+            ), "{:?}", dispatch.last_block());
+        }).unwrap();
+    } else {
+        assert!(
+            matches!(outcome, FastControlOutcome::Delivered),
+            "{outcome:?}"
+        );
+    }
+}
+
+fn dynamic_pcm(
+    composition: &StatefulRoutingComposition,
+    endpoints: [PluginStateEndpoint; 2],
+    gain_a: f32,
+    settle: bool,
+) -> usize {
+    let expected = [INPUT * gain_a, -INPUT * 1.25];
+    let counters = || {
+        endpoints.map(|endpoint| {
+            composition
+                .observer()
+                .audio_counters(endpoint.handle)
+                .unwrap()
+        })
+    };
+    let mut matched = 0;
+    for block in 0..16 {
+        let before = counters();
+        thread::sleep(Duration::from_millis(20));
+        let report = composition.engine().run(1, PumpPolicy::Every(1)).unwrap();
+        let after = counters();
+        for (before, after) in before.iter().zip(&after) {
+            assert_eq!(
+                after.results_failed_observed,
+                before.results_failed_observed
+            );
+        }
+        if (settle && block < 8)
+            || before
+                .iter()
+                .zip(&after)
+                .any(|(before, after)| after.passthrough_submits != before.passthrough_submits)
+        {
+            continue;
+        }
+        for (pcm, sample) in report.pcm.iter().zip(expected) {
+            assert_eq!(pcm.len(), BLOCK_FRAMES);
+            assert!(
+                pcm.iter().all(|v| (*v - sample).abs() <= TOLERANCE),
+                "expected {sample}, observed {:?}",
+                &pcm[..4]
+            );
+        }
+        matched += 1;
+    }
+    assert!(matched >= 2, "need actual child PCM from both instances");
+    matched
+}
+
+fn dynamic_snapshot(
+    status: ParameterEnumerationStatus,
+    epoch: u64,
+    ids: &[u32],
+) -> ParameterSnapshot {
+    let ParameterEnumerationStatus::Current(snapshot) = status else {
+        panic!("expected current dynamic snapshot: {status:?}");
+    };
+    assert_eq!(
+        (snapshot.generation().get(), snapshot.enumeration_revision()),
+        (epoch, epoch)
+    );
+    assert_eq!(
+        snapshot
+            .params()
+            .iter()
+            .map(|row| row.id.0)
+            .collect::<Vec<_>>(),
+        ids
+    );
+    for row in &snapshot.params()[1..] {
+        assert_eq!(row.name, "Removable");
+    }
+    snapshot
+}
+
+struct DynamicFixture {
+    app: SynvelisApp,
+    composition: StatefulRoutingComposition,
+    generation: u64,
+    endpoints: [PluginStateEndpoint; 2],
+    old: ParameterTargetId,
+    different: ParameterTargetId,
+    new: ParameterTargetId,
+    unknown: ParameterTargetId,
+    sibling: ParameterTargetId,
+}
+
+fn setup_dynamic_fixture(
+    probe: &FixtureProbe,
+    runner_env: &str,
+    runner_stem: &str,
+) -> DynamicFixture {
+    let runner = runner_program(runner_env, runner_stem);
+    let _staged = stage_fixture_sibling(probe, std::path::Path::new(&runner));
+    let descriptor = descriptor_named(probe, TEST_DYNAMIC_PARAMS);
+    let root = scratch(&format!("snapshot-mutation-{}", probe.format));
+    std::fs::create_dir_all(root.join("media")).unwrap();
+    let mut app = SynvelisApp::new(BackendReport::available("gpui", "dynamic-mutation".into()));
+    let controller = app.workspace_mut().session_mut().controller_mut();
+    let (_, strip_a, lane_a) = add_track_strip(controller);
+    let (_, strip_b, lane_b) = add_track_strip(controller);
+    let a = insert_processor(controller, strip_a, TEST_DYNAMIC_PARAMS, descriptor.id);
+    let b = insert_processor(controller, strip_b, TEST_DYNAMIC_PARAMS, descriptor.id);
+    let old = dynamic_target(controller, a, "old id 1", 1);
+    let different = dynamic_target(controller, a, "different id 2", 2);
+    let new = dynamic_target(controller, a, "new id 1", 1);
+    let unknown = dynamic_target(controller, a, "unknown id 99", 99);
+    let sibling = dynamic_target(controller, b, "sibling id 1", 1);
+    let clip_frames = 48_000;
+    for (lane, stereo) in [(lane_a, [8_192, 0]), (lane_b, [0, -8_192])] {
+        let media = import_stereo_frames(controller, &root, clip_frames, stereo);
+        add_clip(controller, lane, media.commit.source_id, 0, 48_000, 0);
+    }
+    let composition = compose_routing_engine_with_state_capture(
+        &mut app,
+        session_config(root.join("media")),
+        vec![ProductOutOfProcessPlugin {
+            spec: OutOfProcessSpec::new(descriptor, runner),
+            params: Vec::new(),
+        }],
+        Vec::new(),
+    )
+    .unwrap();
+    let engine = composition.engine();
+    let revision = app.workspace().session().revision();
+    app.workspace_mut()
+        .session_mut()
+        .apply(
+            ProjectOp::SetProjectName {
+                name: "dynamic-mutation".into(),
+            },
+            revision,
+        )
+        .unwrap();
+    let (generation, _) = activate_generation_paced(engine, "dynamic mutation");
+    let endpoints = engine.plugin_state_handles(generation);
+    let endpoints =
+        [a, b].map(|processor| *endpoints.iter().find(|e| e.processor == processor).unwrap());
+    DynamicFixture {
+        app,
+        composition,
+        generation,
+        endpoints,
+        old,
+        different,
+        new,
+        unknown,
+        sibling,
+    }
+}
+
+impl DynamicFixture {
+    fn status(&self, processor: ProcessorId) -> ParameterEnumerationStatus {
+        self.composition
+            .engine()
+            .with_control_dispatch(|dispatch| dispatch.parameter_status(processor).unwrap().clone())
+            .unwrap()
+    }
+
+    fn restore(&self, layout: u8, epoch: u64, ids: &[u32]) -> (ParameterSnapshot, String) {
+        let [a, b] = self.endpoints;
+        let sibling_status = self.status(b.processor);
+        thread::sleep(Duration::from_millis(25));
+        let (current, notices) = self
+            .composition
+            .restore_plugin_state_quiesced(
+                self.generation,
+                a,
+                self.app.workspace().session().project(),
+                vec![b'R', b'F', b'D', b'P', 1, layout, 0],
+            )
+            .unwrap();
+        assert!(notices.iter().any(|notice| matches!(notice,
+            ParamNotice::RescanRequested { aspects } if aspects.contains(RescanAspects::ALL))));
+        assert_eq!(self.status(a.processor), current);
+        assert_eq!(self.status(b.processor), sibling_status);
+        assert!(
+            self.composition
+                .engine()
+                .plugin_state_handles(self.generation)
+                .iter()
+                .any(|endpoint| {
+                    endpoint.processor == a.processor && endpoint.handle == a.handle
+                })
+        );
+        assert_eq!(
+            self.composition.observer().lifecycle_state(a.handle),
+            Some(LifecycleState::Processing)
+        );
+        let snapshot = dynamic_snapshot(current, epoch, ids);
+        (snapshot, format!("{notices:?}"))
+    }
+
+    fn write(&self, target: ParameterTargetId, value: f64, rejection: Option<ParamWriteRejection>) {
+        let processor = self.endpoints[usize::from(target == self.sibling)].processor;
+        dynamic_write(
+            self.composition.engine(),
+            &self.app,
+            processor,
+            target,
+            value,
+            rejection,
+        );
+    }
+
+    fn pcm(&self, gain: f32, settle: bool) -> usize {
+        dynamic_pcm(&self.composition, self.endpoints, gain, settle)
+    }
+}
+
+fn dynamic_misdeliveries(
+    cycles: &[synvelis_player::DispatchCycle],
+    sibling: ParameterTargetId,
+) -> usize {
+    cycles
+        .iter()
+        .flat_map(|cycle| &cycle.observations)
+        .filter(|(target, observation)| {
+            matches!(observation.stage, DispatchStage::Dispatched { .. })
+                && observation.value.is_some_and(|value| {
+                    let value = value.get().to_bits();
+                    value == 0.5_f64.to_bits()
+                        || (*target == sibling && value == 0.25_f64.to_bits())
+                        || (*target != sibling && value == 0.125_f64.to_bits())
+                })
+        })
+        .count()
+}
+
+fn exercise_dynamic_mutation(probe: &FixtureProbe, runner_env: &str, runner_stem: &str) {
+    let fixture = setup_dynamic_fixture(probe, runner_env, runner_stem);
+    let engine = fixture.composition.engine();
+    let binding = |target| {
+        engine
+            .with_control_dispatch(|dispatch| dispatch.binding(target))
+            .flatten()
+    };
+    let baseline = dynamic_snapshot(fixture.status(fixture.endpoints[0].processor), 1, &[0, 1]);
+    let initial_binding = binding(fixture.old).unwrap();
+    assert!(binding(fixture.new).is_none());
+    fixture.write(fixture.old, 0.25, None);
+    fixture.write(fixture.sibling, 0.125, None);
+    let baseline_pcm = fixture.pcm(1.5, true);
+
+    let (removed, removal_notices) = fixture.restore(2, 2, &[0, 2]);
+    fixture.write(fixture.different, 0.25, None);
+    fixture.pcm(2.0, true);
+    fixture.write(fixture.old, 0.5, Some(ParamWriteRejection::ParamRemoved));
+    let removal_pcm = fixture.pcm(2.0, false);
+
+    let (readded, readd_notices) = fixture.restore(3, 3, &[0, 1, 2]);
+    let stale = ParamWriteRejection::CapabilityGenerationMismatch;
+    fixture.write(fixture.old, 0.5, Some(stale));
+    let readd_pcm = fixture.pcm(2.0, false);
+    let new_binding = binding(fixture.new).unwrap();
+    assert_eq!(new_binding.instance_id, initial_binding.instance_id);
+    assert_eq!(
+        new_binding.graph_generation,
+        initial_binding.graph_generation
+    );
+    assert_eq!(new_binding.plugin_param, initial_binding.plugin_param);
+    assert_ne!(new_binding.synvelis_target, initial_binding.synvelis_target);
+    fixture.write(fixture.new, 0.25, None);
+    let positive_pcm = fixture.pcm(2.5, true);
+    fixture.write(fixture.old, 0.5, Some(stale));
+    fixture.write(
+        fixture.unknown,
+        0.5,
+        Some(ParamWriteRejection::UnknownParam),
+    );
+    let unknown_pcm = fixture.pcm(2.5, false);
+    let wrong_target_delivery_count =
+        dynamic_misdeliveries(&engine.control_drain_observations(), fixture.sibling);
+    assert_eq!(wrong_target_delivery_count, 0);
+
+    let descriptor = descriptor_named(probe, TEST_DYNAMIC_PARAMS);
+    println!(
+        "sv122-dynamic {}",
+        json!({
+            "abi": probe.format, "descriptor": descriptor.id, "fixture_sha256": probe.sha256,
+            "driver": "SessionRoutingEngine + production L1 control surface",
+            "lifecycle": ["StopProcessing", "Deactivate", "RestoreState", "DrainParamNotices",
+                          "InvalidatedSync", "ReenumerateParameters", "Activate", "StartProcessing"],
+            "epochs": ([baseline, removed, readded].map(|s| [s.generation().get(), s.enumeration_revision()])),
+            "notices": [removal_notices, readd_notices],
+            "graph_generation": fixture.generation, "sibling_gain": 1.25, "wrong_target_delivery_count": wrong_target_delivery_count,
+            "baseline": {"actual_pcm_blocks": baseline_pcm, "gain": 1.5},
+            "N1_N2": {"reject": "ParamRemoved", "actual_pcm_blocks": removal_pcm, "gain": 2.0},
+            "N3": {"reject": "CapabilityGenerationMismatch", "actual_pcm_blocks": readd_pcm, "gain": 2.0},
+            "N4": {"actual_pcm_blocks": positive_pcm, "gain": 2.5, "capability_generation": 3},
+            "N5": {"reject": "UnknownParam", "actual_pcm_blocks": unknown_pcm, "gain": 2.5,
+                   "NoTokenForParam": "NotRun: stable-target entry rejects before forming a bare raw-ID plan"}
+        })
+    );
+}
+
 #[test]
 #[ignore = "artifact-dependent L1 lane: requires prebuilt test-only runner (run `mise run test-pc-c4-l1`)"]
 fn pc_c4_l1_vst3_typed_rejects() {
     let (probe, _library) = load_vst3();
     exercise_format(&probe, VST3_RUNNER_ENV, VST3_RUNNER_STEM);
     exercise_dynamic_initial(&probe, VST3_RUNNER_ENV, VST3_RUNNER_STEM);
+    exercise_dynamic_mutation(&probe, VST3_RUNNER_ENV, VST3_RUNNER_STEM);
 }
 
 #[test]
@@ -1461,4 +1838,5 @@ fn pc_c4_l1_clap_typed_rejects() {
     let (probe, _library) = load_clap();
     exercise_format(&probe, CLAP_RUNNER_ENV, CLAP_RUNNER_STEM);
     exercise_dynamic_initial(&probe, CLAP_RUNNER_ENV, CLAP_RUNNER_STEM);
+    exercise_dynamic_mutation(&probe, CLAP_RUNNER_ENV, CLAP_RUNNER_STEM);
 }
