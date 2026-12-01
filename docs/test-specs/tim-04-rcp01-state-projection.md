@@ -18,11 +18,11 @@ relations:
 
 ## Purpose
 
-persisted TIM-04 plugin state が RCP-01 recipe resolution と RCP-02 artifact lookup eligibility へ fail-closed に投影されることを固定する。実 plugin Offline render や real ABI capability の Pass を主張しない。
+persisted TIM-04 plugin state が RCP-01 recipe resolution と RCP-02 artifact lookup eligibility へ fail-closed に投影されることを検証する。実 plugin を使う case は、L1 の VST3/CLAP `test_stateful` fixture baseline に限る。
 
 ## Candidate boundary
 
-この test-spec が対象にするのは、persisted TIM-04 state を RCP-01/RCP-02 eligibility へ投影する contract である。実 plugin Offline render、real ABI permission capability、typed runtime process oracle、製品 registry/discovery は upstream capability または別 owner の設計が必要な候補外であり、ここでは Pass を主張しない。
+実 ABI case は `PluginHostProcessors` の attach、`BuildMode::Offline` の routing preflight、Ruviform `PreparedRender` から WAV の publish/readback までを通る。full Synvelis export、L0、callback 128 の sub-max split、全 ABI、市販 plugin、外部 asset determinism は対象外である。
 
 ## Rules
 
@@ -35,11 +35,14 @@ persisted TIM-04 plugin state が RCP-01 recipe resolution と RCP-02 artifact l
 - R7: non-`Resolved` resolution を artifact `CacheLookup` へ渡した場合、verified artifact candidate が存在しても `LookupOutcome::Unknown` であり、`EligibleExact`/`EligiblePreview` に昇格しない。
 - R8: `PluginStateEvidence { digest, quality }` の serialized shape、recipe schema version、canonicalization version、exact recipe key layout は変えない。
 - R9: 状態操作は non-RT control path に限定する。RT callback から state save/restore/FS IO を呼ばない。
+- R10: `Activated` で coordinated capture の exact echo を確認し、同一 state の `SaveState` と byte 比較する。bridge が `QueryProvenance` と attach geometry を照合し、別インスタンスへの流用や attestation 不在は `OfflineCapabilityMismatch` とする。
+- R11: 実行する transport program digest を再計算する。digest が一致した場合だけ 8192-frame callback で実行する。独立 oracle は raw F32 PCM の全サンプルを `to_bits` で比較し、frame 137、2048、5000 で gain を切り替える。8192 frames の出力、524288-frame latency、`Known(4096)` tail、warmup pass-through 64 回、drop/failure 0 を確認する。
+- R12: 実測 state と PCM digest を用いた artifact lookup が `EligibleExact` となり、同じ state を `BestEffort` とした場合は `Unknown` となる。
 
 ## Evidence schema
 
-`evidence/sv128/tim04_rcp01_state_projection.jsonl` は JSONL とし、各行は `case`、`driver`、`verdict`、`detail`、`observed`、`environment` を持つ。`environment` は OS/arch、ruviform resolved rev、store backend、projection input source、manifest schema version を持つ。`observed` は fixture/projection input、processor outcome、digest、resolution verdict、lookup verdict、typed error、non-claim を持つ。`Pass`/`Fail`/`NotRun`/`Unsupported` を区別し、実 plugin Offline render Pass と書かない。
+`evidence/sv128/tim04-offline-attestation.jsonl` と `evidence/sv128/tim04_rcp01_state_projection.jsonl` は、各行に `case`、`driver`、`verdict`、`detail`、`observed`、`environment` を持つ。`Pass`/`Fail`/`NotRun`/`Unsupported` を区別し、routing preflight だけの成功を実行証跡にしない。
 
 ## Cases
 
-`crates/synvelis-render/tests/tim04_rcp01_state_projection.rs` は projection matrix、recipe resolution、artifact lookup eligibility を headless に実走する。evidence row は deterministic fixture の実観測であり、real ABI、実 plugin、Offline render、GUI、3OS final acceptance の証拠ではない。
+Windows x86_64 では VST3/CLAP の両 baseline で独立 PCM oracle と artifact lookup が Pass。別インスタンスの negative は `OfflineCapabilityMismatch` で停止し、offline capability の Pass に数えない。詳細と再実行順は [offline attestation 証跡](../../evidence/sv128/tim04-offline-attestation.md) を参照。

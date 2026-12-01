@@ -56,10 +56,18 @@ processor の record が valid な manifest にない場合は probe が `None` 
 
 RCP-02 `CacheLookup` は non-`Resolved` resolution を受け取った時点で `LookupOutcome::Unknown` を返し、candidate を評価しない。本 slice はその既存契約を、verified artifact candidate が存在する状態で縦断 test する。projection 由来の `Unknown` resolution が `EligibleExact` または `EligiblePreview` に昇格しないことを固定する。
 
+## Scoped offline attestation
+
+`PluginHostProcessors` は、offline connect の `Activate` 後、`StartProcessing` 前に、そのインスタンスの attestation を明示的に取得できる。未指定または取得結果が `None` のときは従来の `attach` を使う。`attach_with_offline_attestation` は `QueryProvenance` で観測した descriptor、artifact、ABI、host mode、adapter revision、instance binding と attach geometry を照合する。上流証跡の token は host と instance に束縛されるため、別の connect へ流用できない。上流の transport digest 手順も fixture test 内部であり、Synvelis の測定は公開 API と独自の canonical program digest を使う。
+
+fixture driver は、`Activated` の agreed capture と同一 state の `SaveState` を byte 比較し、実行する transport/event program、render geometry、入力波形の digest を直前に照合する。RCP-01 は実測 state を保存済み manifest から読み、scope digest を fixture renderer の compatibility profile に結び付ける。RCP-02 は実測 WAV をステージして再読込みし、decode 後の PCM を独立 oracle の結果と照合する。`BitExactCertified` はこの fixture renderer profile に限定し、通常の export recipe と共有しない。
+
 ## Error boundary
 
 projection error は store read、manifest integrity、blob integrity の失敗を表す。missing evidence、save-time `Unsupported`、save-time `Failed` は projection error ではなく valid manifest 内の outcome なので、RCP-01 の typed `Unknown` となる。この分離により、persistence が壊れた場合と plugin state が exact-eligible でない場合を evidence で区別する。
 
 ## Deferred concerns
 
-実 plugin Offline render、plugin-originated PermissionDenied capability、typed runtime process oracle、製品 registry/discovery は upstream capability または別 owner の設計が必要な残件である。本設計はそれらを fake-pass しない。
+full Synvelis export では `crates/synvelis-render/src/export.rs` が built-in insert の latency だけから decode budget を計算する。8192-frame callback、lookahead 64 の L1 fixture を接続すると、`Verified` preflight 後も plugin latency 524288 frames を含むグラフが compile 後に拒否される。同ファイルには fixture の gain-event plan の install と runtime digest の照合もない。export での scoped attestation 実行には、plugin latency を含む decode budget と、実行前に program digest を検査する設計が必要である。
+
+製品 registry/discovery、GUI、AudioLens、3OS 最終受入は対象外である。L0 の real ABI endpoint gap と callback 128 の sub-max split は、この baseline で解消しない。
