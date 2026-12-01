@@ -1,0 +1,2 @@
+{'gateway_journal_property_tests': 14, 'gateway_wire_property_tests': 10, 'gateway_policy_property_tests': 12, 'recording_property_tests': 15, 'kani_proofs': 13, 'kani_proof_rows': 11, 'property_tests': 51, 'total_rows': 62}
+authorization matrix IDs: 21

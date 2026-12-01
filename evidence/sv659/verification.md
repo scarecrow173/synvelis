@@ -509,6 +509,48 @@ Kani の raw output は空白と警告を含む stdout/stderr をそのまま gz
 
 残件: GrantPolicy の Required 局所 proof、bind と外部依存の conformance、Recovery ordering、K-RJ-01/K-GJ-01 の分解、全件コスト比較、full cause classifier、peak memory、検証済み Sync Commit。docs index は Coordinator が統合時に整備する。ローカル実走は変更範囲の証拠であり、統合は merge 後の対象 SHA の CI 証拠で判定する。
 
+## slice 10 GrantPolicy の局所判定
+
+開始時の `origin/main` は `87c30d8fab4dbcb927c26e299bf0abdd5762b226`、`afe8388d` の祖先確認は exit 0。最終検証前に `41688c02129fb578395f9868bfffbb286befb661` を取り込んだ。最終検証対象は `96d4b5bff7017a505136d180babf96aad7a86f1a`。`e2978e1b` との gateway、`Cargo.lock`、runner の差分はない。対象は `feature/659-grant-policy-proof`。境界・有限入力・oracle は [境界定義](slice10-grant-policy-boundary.md)、再実行は [形式検証仕様](../../docs/specs/formal-verification.md#synvelis659-slice-10-grantpolicy) を参照。作業中の失敗と変更は [action ledger](slice10-actions.jsonl) に残した。
+
+環境は Windows x64 10.0.26300.9974、native Cargo 1.99.1。Kani は Ubuntu 24.04.4 LTS / WSL2 6.6.87.2 x86_64、Cargo 1.99.0、Kani 0.68.0、CBMC 6.11.0。provisioning は不要だった（[環境ログ](slice10-environment.txt.gz)）。raw log は `gzip -cd` で読める。peak memory は `unmeasured`。
+
+### slice 10 Runtime Verification
+
+| コマンド | OS | exit | 判定 |
+| --- | --- | --- | --- |
+| `mise run test-formal` | Windows | 0 | Pass。gateway 36 件・recording 15 件 |
+| `mise run check synvelis-gateway` | Windows | 0 | Pass |
+| `mise run lint synvelis-gateway` | Windows | 0 | Pass |
+| `mise run test synvelis-gateway` | Windows | 0 | Pass。548 件 |
+| `mise run fmt-check` | Windows | 1 | Fail / InfrastructureFailure。rustfmt 起動前の `os error 206` |
+| `mise exec -- cargo fmt -p synvelis-gateway -- --check` | Windows | 0 | 補助証拠は Pass（canonical = mise task） |
+| `mise exec -- prek run --all-files` | Windows | 0 | Pass（[raw output](slice10-prek.txt)） |
+
+時刻・exit・raw output は [runtime](slice10-runtime-refreshed.txt.gz)。GP-P01 の 16 欠陥すべてについて生成した各 identity spine で 8 stage と明示 Commit 入口を検査する。human/descriptor/grant 次元 PT では store spy で消費呼出しが 0 回であることを確認する。budget を消費する正常経路は既存回帰を維持した。
+
+### slice 10 Formal Verification
+
+Kani の判定は `VERIFICATION:- SUCCESSFUL`、該当 1 harness、失敗 0、成功側 cover 到達、Verification Time 300 秒以内で行う。外部監視には `timeout --kill-after=10s 360s` を使う。初回の binding 一括・grant 次元はそれぞれ shell exit 124 / runner 観測 exit 143 で NotRun。Verification Time は未取得であり、360 秒を proof 完了コストとはみなさない。全実走の時刻・exit・runner JSON は [proof ledger](formal-proof-runs.jsonl) に記録する。
+
+GP-P01 は取得済み task/permit の activation 判定（48 入力）と grant binding 判定（30 入力）について、局所 Kani が Pass。lookup の合成全体・公開理由・消費なしは Kani で証明しておらず、公開 PT の結果で区別する。一括 proof と 6/4/6 の試行は外部監視で停止し、採用境界の証拠に含めない。
+
+| 局所 harness | exit / runner | failed / unreachable / cover | Kani / runner / shell（秒） |
+| --- | --- | --- | --- |
+| `task_permit_activation_bounded` | 0 / pass | 0/3863 / 451 / 3/3 | 8.680201 / 121.276 / 123 |
+| `grant_binding_bounded` | 0 / pass | 0/3875 / 451 / 4/4 | 11.18118 / 63.799 / 66 |
+| `descriptor_gate_bounded` | 0 / pass | 0/423 / 9 / 4/4 | 3.4663548 / 35.089 / 37 |
+
+上の二つは借用比較のコストであり、lookup 合成の timeout と同じ対象の速度比較ではない。unreachable 件数は Kani の内部チェック集計であり、いずれも指定した cover はすべて到達した。
+
+`M-GP-DESCRIPTOR-HUMAN-ORDER` は human の短絡を descriptor 照合より前に移した。選択 proof は `actual == expected` だけが失敗し、exit 1 / runner `fail`、1/423 failed、9 unreachable、3/4 cover、Kani 3.2394264 秒 / runner 48.815 秒 / shell 51 秒だった。公開 PT の同名選択は exit 101（不一致時の `PermitForStage`）。復元後のファイル blob は `fcc644e92ef6c167490786f115a1ad01d588ca13`、変異 blob は `849678d38427df02c96f33b8292c8556a82d3999`、変異 diff blob は `86e871f106ebbee840f10f67f427d1110fe716f9`。`git diff --exit-code HEAD -- crates/synvelis-gateway` は 0。復元後は選択 PT と `mise run test-formal` が exit 0、選択 Kani も exit 0 / runner `pass`、0/423 failed、9 unreachable、4/4 cover、Kani 3.1622372 秒 / runner 45.098 秒 / shell 47 秒。変異 lane の Fail は最終ローカル検証と区別する。
+
+GP-P12 は **Required / NotRun**。typed set の事前構築で 32,768 入力と oracle を維持したが、`e2978e1b` では shell 361 秒 / exit 124、runner 357.237 秒 / 観測 exit 143。最新 base の再実行も shell 360 秒 / exit 124、runner 358.716 秒 / 観測 exit 143。Kani Verification Time、check と cover は未取得。後続の [設計メモ](slice10-grant-policy-boundary.md) は集合判定と優先順位の境界を分ける案であり、完了した証明ではない。
+
+局所結果と公開 PT は認可全体、bind/serde、実 store/oracle/clock の conformance、永続化、並行 revoke、scope/effects exact BE、budget store transition、Recovery ordering を証明しない。K-RJ-01/K-GJ-01 の再設計、runner full cause classifier、peak memory 計測基盤、全件コスト比較、Sync Commit は残件とする。docs index は Coordinator が統合時に整備する。Synvelis 固有の規則を抽出したため Ruviform 還元候補はなく、Issue は起票しない。ローカル結果と統合受入は別であり、後者は merge 後の対象 SHA の CI 証拠で判定する。
+
+PR `768` 作成直後の head `b343943b52e6c4d2ec87a467a0b45f9e528268a6` に対し、`gh pr view` の `statusCheckRollup` と `gh run list --branch feature/659-grant-policy-proof` はともに空だった。CI workflow は `workflow_dispatch` 専用で branch 自動起動がなく、manual dispatch は行っていない。
+
 ## 保証範囲と残件
 
 K-RJ-03 は製品実装 `crc32` と incremental `Crc32` API の局所的な bounded proof であり、全体ジャーナル形式・任意長入力・製品全体へ転用しない。K-RJ-04 は slice 4 で Pass しており（sync `dbddb52f20d8a98e9f5a9d6e1a6571307cfb7659`、`formal-proof-runs.jsonl` の最終 record）、`SessionState` 4×4 と acceptance gate の有限全域の内側で新しい保証が追加された。ただしこの保証は有限全域の内側だけであり、recording workflow、crash recovery、永続化 ordering の証明ではない。slice 2 時点の solver 未完了（NotRun・cause class `solver`）は歴史的記録であり、現行 verdict は slice 4 の Pass である。

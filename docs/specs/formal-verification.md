@@ -407,6 +407,21 @@ KANI_JOBS=1 mise run test-formal-kani
 
 Kani Verification Time の予算は 300 秒。最終 code head では 79.09208 秒で Pass（該当 1 harness、失敗 0、到達 4/4）。実行結果は [slice 9 の証跡](../../evidence/sv659/verification.md#slice-9-authorization-wire-scan) を参照する。この BE は任意文字列集合、raw JSON duplicate key、深さ、allocation、internally tagged enum 変換、nested allow-list、`args` の意味論を検証しない。`parse` 全体、bind、GrantPolicy、認可全体の証明にはならない。
 
+## synvelis#659 slice 10 GrantPolicy
+
+以下は [局所判定境界](../../evidence/sv659/slice10-grant-policy-boundary.md) 用の選択レーンである。各行は別々に実行し、harness が 1 件一致すること、`VERIFICATION:- SUCCESSFUL`、失敗 0、成功側 cover 到達、および Kani Verification Time 300 秒以内を確認する。起動・コンパイル込みの外部監視は 360 秒。
+
+```sh
+KANI_PACKAGE=synvelis-gateway KANI_HARNESS=policy::proofs::task_permit_activation_bounded KANI_JOBS=1 mise run test-formal-kani
+KANI_PACKAGE=synvelis-gateway KANI_HARNESS=policy::proofs::grant_binding_bounded KANI_JOBS=1 mise run test-formal-kani
+KANI_PACKAGE=synvelis-gateway KANI_HARNESS=policy::proofs::descriptor_gate_bounded KANI_JOBS=1 mise run test-formal-kani
+KANI_PACKAGE=synvelis-gateway KANI_HARNESS=policy::proofs::grant_dimension_denial_bounded KANI_JOBS=1 mise run test-formal-kani
+```
+
+GP-P01 の Kani 対象は取得済みの値を借用する activation と grant binding の比較であり、lookup の合成全体は Kani では証明しない。全 16 欠陥 × 8 stage の公開 reason、stage/effects の短絡および消費呼出しゼロは `mise run test-formal` の接続 PT で確認する。局所 proof は実 store/oracle/clock、bind/serde、並行更新、scope/effects の exact 判定、budget の store 遷移、Recovery または認可全体を証明しない。結果は [slice 10 の証跡](../../evidence/sv659/verification.md#slice-10-grantpolicy-の局所判定) を参照する。
+
+GP-P12 の grant 次元は Required / NotRun。型付き集合を事前に構築しても外部時間上限で停止した。集合判定と拒否の優先順位を分ける案は [境界定義](../../evidence/sv659/slice10-grant-policy-boundary.md) に記録し、未実装の案を証明済みとは扱わない。
+
 ## Tool-fit 候補評価（再設計は synvelis#659）
 
 以下は固定順序ではなく、Property が要求する保証強度に対する
@@ -419,7 +434,7 @@ tool-fit 候補の記録である。適用可否・境界・予算は `POLICIES.
 | 候補 target | 対象 crate / 契約 | Kani が向く理由 |
 | --- | --- | --- |
 | `WireRequest::parse` | `synvelis-gateway` wire layer — forbidden authority/implicit-target field gate・envelope 検証 | **slice 2 で proptest 化済み**。slice 9 でトップレベルの有限キー射影を Kani 対象とした。`serde_json::Value` を入力とする `parse` 全体への適用は引き続き保留 |
-| `GrantPolicy::evaluate_commit` | `synvelis-gateway` — grant/task/epoch/scope/effects の評価分岐 | 有限分岐の決定関数 — bounded symbolic `Grant`/`Task`/`scope` 入力で「決定が安定集合・deny なら拒否理由が契約内」を尽きられる。**slice 2 で proptest 化済み**（`tests/formal_journal/policy.rs`）。Kani への適用は保留: `Arc<String>`・`Arc<dyn PolicyStore>`/`Arc<dyn ResourceOracle>`/`Arc<dyn PolicyClock>` の trait object 境界が symbolic 化の前に決定的 mock 注入への設計を要求し、`String`/`BTreeSet` 系の CBMC コストも残る |
+| `GrantPolicy::evaluate_commit` | `synvelis-gateway` — grant/task/epoch/scope/effects の評価分岐 | slice 2 で proptest 化し、slice 10 で descriptor・binding・grant 次元の局所判定を Kani 対象にした。`evaluate_commit` 全体への Kani 適用は対象外。 |
 | CommitGate CAS / idempotent ledger | `synvelis-gateway` — expected-revision CAS・`JournalIdem` keyed retry の replay 契約 | 有限状態の ledger 不変条件（同一 key は同一 outcome を replay・CAS 衝突は Conflicted）を bounded trace で尽きられる |
 
 ### TLA+ 候補（ordering / state machine）
