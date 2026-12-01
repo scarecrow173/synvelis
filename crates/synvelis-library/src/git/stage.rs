@@ -490,7 +490,7 @@ impl StageGit<'_> {
             None,
             StageBoundary::InitialStatus,
         )?;
-        if !matches!(output.status.code(), Some(0 | 1)) {
+        if !matches!(output.status.code(), Some(0 | 1)) || !output.stderr.is_empty() {
             return Err(UNKNOWN);
         }
         let mut drivers = BTreeSet::new();
@@ -525,7 +525,7 @@ impl StageGit<'_> {
     }
 
     fn status(&self, at: StageBoundary) -> Result<Vec<u8>, Stop> {
-        self.success(
+        let output = self.run(
             &[
                 "status",
                 "--porcelain=v1",
@@ -536,7 +536,11 @@ impl StageGit<'_> {
             ],
             None,
             at,
-        )
+        )?;
+        if !output.status.success() || !output.stderr.is_empty() {
+            return Err(UNKNOWN);
+        }
+        Ok(output.stdout)
     }
 
     fn listing(&self, index: Option<&Path>, at: StageBoundary) -> Result<Vec<u8>, Stop> {
@@ -620,15 +624,15 @@ impl StageGit<'_> {
             if input.is_none() {
                 return Ok((Failed(MissingInput), None));
             }
-            match self
-                .run(
-                    &["check-ignore", "--no-index", "--quiet", "--", path],
-                    None,
-                    Paths,
-                )?
-                .status
-                .code()
-            {
+            let ignore = self.run(
+                &["check-ignore", "--no-index", "--quiet", "--", path],
+                None,
+                Paths,
+            )?;
+            if !ignore.stderr.is_empty() {
+                return Err(UNKNOWN);
+            }
+            match ignore.status.code() {
                 Some(0) => return Ok((Failed(Ignored), None)),
                 Some(1) => {}
                 _ => return Err(UNKNOWN),

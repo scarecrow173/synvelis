@@ -18,7 +18,7 @@ relations:
 
 Project の write module が intent と receipt を定義し、Git adapter が既存の `GitVcsProvider` に実装する。`ProjectScope` / `ProjectRelativePath` は既存コンストラクターで再検査し、write 対象ではドライブ・代替ストリーム構文に使われる `:` も拒否する。`StagePathRole` は保存プロジェクト文書と関連 asset を区別するための暫定分類である。Library の `AssetKind` はファイル、リンクなど観測対象の種類を表し、stage の用途を表さないため採用しない。
 
-`IndexGeneration` は観測範囲の比較トークンであり、tree OID や Project の content digest ではない。HEAD OID の長さはリポジトリの object format に従う。`ProjectRevision` 比較と承認チケットの検査は I/O なしで行う。利用者の承認取得と、承認対象の workspace への provider binding は呼び出し元の責務とする。
+`IndexGeneration` は観測範囲の比較トークンであり、tree OID や Project の content digest ではない。HEAD OID の長さはリポジトリの object format に従う。`ProjectRevision` の比較と承認チケットの検査は I/O なしで行う。承認の取得、workspace への provider binding、呼び出し中の Project revision の直列化は呼び出し元の責務とする。Git adapter は Project の状態を取得する port を持たない。
 
 ## Plan の観測
 
