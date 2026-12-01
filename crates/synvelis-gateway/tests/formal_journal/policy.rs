@@ -1158,8 +1158,8 @@ proptest! {
 mod proofs {
     use super::*;
     use synvelis_gateway::policy::{
-        AgentBindingRequest, DescriptorGate, UnboundAgent, descriptor_gate, grant_dimension_denial,
-        resolve_agent_binding,
+        DescriptorGate, activation_matches, descriptor_gate, grant_binding_matches,
+        grant_dimension_denial,
     };
 
     fn bounded_spine() -> Spine {
@@ -1196,122 +1196,87 @@ mod proofs {
         }
     }
 
-    fn binding_case(
-        defect: Option<UnboundDefect>,
-        success: u8,
-    ) -> Result<GrantRecord, UnboundAgent> {
-        let spine = bounded_spine();
-        let caller = agent_caller(&spine);
-        let task_id = task_ref(&spine);
-        let grant_id = grant_ref(&spine);
-        let (task, permit) = task_and_permit(&spine, defect, success == 3);
-        let record = {
-            let mut grant = bounded_grant(&spine);
-            let grant = if let Some(defect) = defect {
-                grant_with_defect(grant, &spine, defect)
-            } else {
-                match success {
-                    1 => {
-                        grant.binding = GrantBinding::Session {
-                            adapter: caller.adapter(),
-                        }
-                    }
-                    2 => grant.binding = GrantBinding::PersistentProject,
-                    _ => {}
-                }
-                Some(grant)
-            };
-            grant.map(|grant| GrantRecord {
-                grant,
-                consumed_applies: 0,
-            })
-        };
-        resolve_agent_binding(
-            AgentBindingRequest {
-                caller: &caller,
-                project: spine.project,
-                task: (!matches!(defect, Some(UnboundDefect::NoTaskRef))).then_some(&task_id),
-                grant: (!matches!(defect, Some(UnboundDefect::NoGrantRef))).then_some(&grant_id),
-            },
-            PolicyInstant::new(spine.now),
-            |id| {
-                assert!(id == &task_id);
-                task
-            },
-            |id| {
-                assert!(id == &ProactivePermitRef::new("p").expect("literal ref"));
-                permit
-            },
-            |id| {
-                assert!(id == &grant_id);
-                record
-            },
-        )
+    fn principals() -> [Principal; 3] {
+        [
+            Principal::new(PrincipalKind::Agent, "a").expect("literal id"),
+            Principal::new(PrincipalKind::Agent, "b").expect("literal id"),
+            Principal::new(PrincipalKind::Human, "a").expect("literal id"),
+        ]
     }
 
-    fn assert_unbound<const N: usize>(defects: [UnboundDefect; N]) {
-        let defect = defects[usize::from(kani::any::<u8>()) % N];
-        let actual = binding_case(Some(defect), 0);
+    #[kani::proof]
+    #[kani::unwind(12)]
+    fn task_permit_activation_bounded() {
+        let [same, other, human] = principals();
+        let caller = Principal::new(PrincipalKind::Agent, "a").expect("literal id");
+        let person = usize::from(kani::any::<u8>() % 3);
+        let project = kani::any::<bool>();
+        let revoked = kani::any::<bool>();
+        let expiry = usize::from(kani::any::<u8>() & 3);
+        let deadlines = [None, Some(0), Some(1), Some(2)];
+        let actual = activation_matches(
+            (&caller, ProjectId::new(2)),
+            (
+                [&same, &other, &human][person],
+                ProjectId::new(if project { 2 } else { 3 }),
+            ),
+            &Validity {
+                revoked,
+                expires_at: deadlines[expiry].map(PolicyInstant::new),
+            },
+            PolicyInstant::new(1),
+        );
+        let admissible = [true, false, true, true];
         assert_eq!(
-            actual.as_ref().err().copied().map(UnboundAgent::reason),
-            Some(NO_AUTH)
+            actual,
+            person == 0 && project && !revoked && admissible[expiry]
         );
-        kani::cover!(actual.is_err(), "uniform refusal");
+        kani::cover!(actual, "active task or permit");
+        kani::cover!(actual && expiry == 2, "deadline inclusive");
+        kani::cover!(!actual, "activation refused");
     }
 
     #[kani::proof]
-    #[kani::unwind(24)]
-    fn unbound_agent_task_no_auth_bounded() {
-        use UnboundDefect as D;
-        assert_unbound([
-            D::NoTaskRef,
-            D::TaskMissing,
-            D::TaskPrincipalMismatch,
-            D::TaskProjectMismatch,
-            D::TaskRevoked,
-            D::TaskExpired,
-        ]);
-        let control = binding_case(None, 0);
-        assert!(control.is_ok());
-        kani::cover!(control.is_ok(), "aligned task continues");
-    }
-
-    #[kani::proof]
-    #[kani::unwind(24)]
-    fn unbound_agent_permit_no_auth_bounded() {
-        use UnboundDefect as D;
-        assert_unbound([
-            D::PermitMissing,
-            D::PermitDead,
-            D::PermitPrincipalMismatch,
-            D::PermitProjectMismatch,
-        ]);
-        let control = binding_case(None, 3);
-        assert!(control.is_ok());
-        kani::cover!(control.is_ok(), "aligned proactive permit continues");
-    }
-
-    #[kani::proof]
-    #[kani::unwind(24)]
-    fn unbound_agent_grant_no_auth_bounded() {
-        use UnboundDefect as D;
-        assert_unbound([
-            D::NoGrantRef,
-            D::GrantMissing,
-            D::GrantPrincipalMismatch,
-            D::GrantProjectMismatch,
-            D::GrantBoundOtherTask,
-            D::GrantBoundOtherSession,
-        ]);
-        let success = kani::any::<u8>() % 3;
-        let actual = binding_case(None, success);
-        assert!(actual.is_ok());
-        kani::cover!(actual.is_ok() && success == 0, "task binding continues");
-        kani::cover!(actual.is_ok() && success == 1, "session binding continues");
-        kani::cover!(
-            actual.is_ok() && success == 2,
-            "persistent binding continues"
+    #[kani::unwind(12)]
+    fn grant_binding_bounded() {
+        let [same, other, human] = principals();
+        let caller = Principal::new(PrincipalKind::Agent, "a").expect("literal id");
+        let task = TaskRef::new("t").expect("literal ref");
+        let adapter = AdapterId::new(1);
+        let cases = [
+            GrantBinding::Task {
+                task: TaskRef::new("t").expect("literal ref"),
+            },
+            GrantBinding::Task {
+                task: TaskRef::new("u").expect("literal ref"),
+            },
+            GrantBinding::Session { adapter },
+            GrantBinding::Session {
+                adapter: AdapterId::new(2),
+            },
+            GrantBinding::PersistentProject,
+        ];
+        let person = usize::from(kani::any::<u8>() % 3);
+        let project = kani::any::<bool>();
+        let binding = usize::from(kani::any::<u8>() % 5);
+        let actual = grant_binding_matches(
+            (&caller, ProjectId::new(2)),
+            (
+                [&same, &other, &human][person],
+                ProjectId::new(if project { 2 } else { 3 }),
+            ),
+            &task,
+            adapter,
+            &cases[binding],
         );
+        assert_eq!(
+            actual,
+            person == 0 && project && [true, false, true, false, true][binding]
+        );
+        kani::cover!(actual && binding == 0, "task binding continues");
+        kani::cover!(actual && binding == 2, "session binding continues");
+        kani::cover!(actual && binding == 4, "persistent binding continues");
+        kani::cover!(!actual, "binding refused");
     }
 
     #[kani::proof]

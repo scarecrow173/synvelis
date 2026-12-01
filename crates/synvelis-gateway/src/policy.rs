@@ -56,14 +56,14 @@ use crate::capability::{
 use crate::clock::{PolicyClock, PolicyInstant};
 use crate::grant::{
     ApprovalPolicy, CreateWithin, Grant, GrantBinding, MoveArgs, OwnerConstraint, PolicyEpoch,
-    ResourceAttributes, ResourceFacts, ResourceOracle, ResourceScope, ScopedEffects,
+    ResourceAttributes, ResourceFacts, ResourceOracle, ResourceScope, ScopedEffects, Validity,
 };
-use crate::id::{GrantRef, ProactivePermitRef, TaskRef};
+use crate::id::{AdapterId, TaskRef};
 use crate::request::{
-    CallerIdentity, OperationRequest, OperationTarget, PrincipalKind, ResourceKind, ResourceRef,
+    OperationRequest, OperationTarget, Principal, PrincipalKind, ResourceKind, ResourceRef,
     TimeDomain, TypedRange,
 };
-use crate::store::{Activation, AuthorizedTask, GrantRecord, PolicyStore, ProactivePermit};
+use crate::store::{Activation, GrantRecord, PolicyStore};
 
 /// Uniform pre-binding deny reason — no task/grant/resource existence
 /// is disclosed before ownership is proven.
@@ -108,61 +108,40 @@ pub fn descriptor_gate(
 }
 
 #[doc(hidden)]
-#[derive(Clone, Copy)]
-pub struct AgentBindingRequest<'a> {
-    pub caller: &'a CallerIdentity,
-    pub project: ProjectId,
-    pub task: Option<&'a TaskRef>,
-    pub grant: Option<&'a GrantRef>,
+#[must_use]
+pub fn authority_matches(
+    requested: (&Principal, ProjectId),
+    recorded: (&Principal, ProjectId),
+) -> bool {
+    requested == recorded
 }
 
 #[doc(hidden)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct UnboundAgent;
-
-impl UnboundAgent {
-    #[doc(hidden)]
-    #[must_use]
-    pub const fn reason(self) -> &'static str {
-        NO_AUTH
-    }
-}
-
-#[doc(hidden)]
-pub fn resolve_agent_binding(
-    request: AgentBindingRequest<'_>,
+#[must_use]
+pub fn activation_matches(
+    requested: (&Principal, ProjectId),
+    recorded: (&Principal, ProjectId),
+    validity: &Validity,
     now: PolicyInstant,
-    task: impl FnOnce(&TaskRef) -> Option<AuthorizedTask>,
-    permit: impl FnOnce(&ProactivePermitRef) -> Option<ProactivePermit>,
-    grant: impl FnOnce(&GrantRef) -> Option<GrantRecord>,
-) -> Result<GrantRecord, UnboundAgent> {
-    let task_ref = request.task.ok_or(UnboundAgent)?;
-    let task = task(task_ref).ok_or(UnboundAgent)?;
-    let principal = request.caller.principal();
-    if task.principal != *principal || task.project != request.project || !task.validity.live(now) {
-        return Err(UnboundAgent);
-    }
-    if let Activation::Proactive { permit: permit_ref } = &task.activation {
-        let permit = permit(permit_ref).ok_or(UnboundAgent)?;
-        if permit.principal != *principal
-            || permit.project != request.project
-            || !permit.validity.live(now)
-        {
-            return Err(UnboundAgent);
-        }
-    }
+) -> bool {
+    authority_matches(requested, recorded) && validity.live(now)
+}
 
-    let record = grant(request.grant.ok_or(UnboundAgent)?).ok_or(UnboundAgent)?;
-    let grant = &record.grant;
-    if grant.principal != *principal || grant.project != request.project {
-        return Err(UnboundAgent);
-    }
-    let bound = match &grant.binding {
-        GrantBinding::Task { task } => task_ref == task,
-        GrantBinding::Session { adapter } => *adapter == request.caller.adapter(),
-        GrantBinding::PersistentProject => true,
-    };
-    bound.then_some(record).ok_or(UnboundAgent)
+#[doc(hidden)]
+#[must_use]
+pub fn grant_binding_matches(
+    requested: (&Principal, ProjectId),
+    recorded: (&Principal, ProjectId),
+    task_ref: &TaskRef,
+    adapter_id: AdapterId,
+    binding: &GrantBinding,
+) -> bool {
+    authority_matches(requested, recorded)
+        && match binding {
+            GrantBinding::Task { task } => task_ref == task,
+            GrantBinding::Session { adapter } => *adapter == adapter_id,
+            GrantBinding::PersistentProject => true,
+        }
 }
 
 #[doc(hidden)]
@@ -353,7 +332,7 @@ impl GrantPolicy {
         }
         let Some(record) = self.authorize_agent(req) else {
             return AuthorizationDecision::Deny {
-                reason: UnboundAgent.reason().to_owned(),
+                reason: NO_AUTH.to_owned(),
             };
         };
         if let Some(reason) = self.check_grant_dimensions(req, &record.grant, capability) {
@@ -383,19 +362,40 @@ impl GrantPolicy {
     /// binding proof rather than re-deriving task/grant resolution
     /// (one authoritative chain).
     pub(crate) fn authorize_agent(&self, req: &OperationRequest) -> Option<GrantRecord> {
-        resolve_agent_binding(
-            AgentBindingRequest {
-                caller: req.caller(),
-                project: req.project(),
-                task: req.task(),
-                grant: req.grant(),
-            },
-            self.clock.now(),
-            |id| self.store.task(id),
-            |id| self.store.proactive_permit(id),
-            |id| self.store.grant(id),
+        let caller = req.caller();
+        let now = self.clock.now();
+        let requested = (caller.principal(), req.project());
+        let task_ref = req.task()?;
+        let task = self.store.task(task_ref)?;
+        if !activation_matches(
+            requested,
+            (&task.principal, task.project),
+            &task.validity,
+            now,
+        ) {
+            return None;
+        }
+        if let Activation::Proactive { permit } = &task.activation {
+            let permit = self.store.proactive_permit(permit)?;
+            if !activation_matches(
+                requested,
+                (&permit.principal, permit.project),
+                &permit.validity,
+                now,
+            ) {
+                return None;
+            }
+        }
+        let record = self.store.grant(req.grant()?)?;
+        let grant = &record.grant;
+        grant_binding_matches(
+            requested,
+            (&grant.principal, grant.project),
+            task_ref,
+            caller.adapter(),
+            &grant.binding,
         )
-        .ok()
+        .then_some(record)
     }
 
     /// Grant dimensions evaluated after binding is proven — reasons
