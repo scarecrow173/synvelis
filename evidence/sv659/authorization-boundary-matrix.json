@@ -28,8 +28,25 @@
     "test_spec": "docs/test-specs/issue-659-verification-redesign.md#slice-9-authorization-wire-scan-oracle",
     "verification": "evidence/sv659/verification.md#slice-9-authorization-wire-scan"
   },
+  "slice_10": {
+    "branch": "feature/659-grant-policy-proof",
+    "base_sha": "87c30d8fab4dbcb927c26e299bf0abdd5762b226",
+    "final_base_sha": "41688c02129fb578395f9868bfffbb286befb661",
+    "code_head_sha": "e2978e1be7f266b16e503daecc8cac078043f705",
+    "final_verification_head_sha": "96d4b5bff7017a505136d180babf96aad7a86f1a",
+    "property_ids": ["GP-P01", "GP-P02", "GP-P03", "GP-P12"],
+    "classification": "Required",
+    "bounds": "取得済み activation 48 と grant binding 30 関係、descriptor の 8 関係、grant 次元の 32768 入力。binding の合成全体、公開 reason、stage と effects は公開 PT で照合。",
+    "boundary": "evidence/sv659/slice10-grant-policy-boundary.md",
+    "kani_verification_budget_seconds": 300,
+    "shell_watchdog_seconds": 360,
+    "run_ledger": "evidence/sv659/formal-proof-runs.jsonl",
+    "test_spec": "docs/test-specs/issue-659-verification-redesign.md#slice-10-grantpolicy-の検証",
+    "verification": "evidence/sv659/verification.md#slice-10-grantpolicy-の局所判定"
+  },
   "vocabulary": {
     "extractable": "局所判定の semantics を保って production から抽出可能。この分類だけでは実装済みを意味しない。",
+    "implemented": "production helper を追加し、対象の公開入口から呼ぶ。proof の採否は proof_verdict で判定する。",
     "blocked": "指定 subject 全体を直接 proof する抽出は不可。局所部分が抽出可能な場合は seam に記す。",
     "not_required": "必要保証を公開経路の PT 等で満たすためこの Property 専用の抽出は不要。",
     "classification": "要求状態と実行結果を分ける。Deferred BE は PT を外さない。PT十分は残留リスク・mutation・レビュー条件を伴う。Required候補は接続後に保証強度を確定する。"
@@ -62,6 +79,10 @@
     "formal_property_lane": "既存は mise run test-formal。seed と対象 Property ID を記録し、変更影響に応じて公開入口の対象 regression を含める。",
     "future_selective_kani": "後続に harness ID を登録し、mise run test-formal-kani の選択入口で synvelis-gateway の該当 harness だけ再実行する。ID、bound、時間、verdict、mutation/revert/post-revert を記録。この slice では実行しない。",
     "wire_scan_selective_kani": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=wire::proofs::top_level_authorization_scan_bounded KANI_JOBS=1 mise run test-formal-kani",
+    "activation_selective_kani": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=policy::proofs::task_permit_activation_bounded KANI_JOBS=1 mise run test-formal-kani",
+    "grant_binding_selective_kani": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=policy::proofs::grant_binding_bounded KANI_JOBS=1 mise run test-formal-kani",
+    "descriptor_gate_selective_kani": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=policy::proofs::descriptor_gate_bounded KANI_JOBS=1 mise run test-formal-kani",
+    "grant_dimensions_selective_kani": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=policy::proofs::grant_dimension_denial_bounded KANI_JOBS=1 mise run test-formal-kani",
     "future_conformance": "後続でケースを formal lane または mise run test synvelis-gateway に登録。対象実装、対象ケースと決定的な入力/trace を記録して再実行。",
     "future_ordering_model": "必要性を判定してから model、設定、正規再実行入口を別 slice で登録。局所 proof の Pass では代用しない。"
   },
@@ -762,7 +783,7 @@
       "included_dependencies": "descriptor gate 後の binding 判定と一律出力",
       "excluded_dependencies": "durable/concurrent state、時間や処理量の秘匿",
       "assumptions": "descriptor 一致、adapter 由来 agent。欠陥の成功・失敗両側の到達を確認",
-      "bounds": "全 8 stage × 13 既存 defect、加えて permit principal/project 不一致と正例。単一評価",
+      "bounds": "取得済み activation 48 と grant binding 30 関係。公開 PT は既存 13 欠陥、permit principal/project 不一致と task 不在の全 16 × 8 stage を検査する。",
       "abstractions": "参照は型付き同値、取得結果は Option。binding 成否そのものは assume しない",
       "required_assurance_kind": "Bounded Exhaustive + Property Tested",
       "classification": "Required",
@@ -777,12 +798,13 @@
       "execution_trigger": "binding、stage、NO_AUTH、task/permit/grant adapter の変更",
       "rerun_method": [
         "formal_property_lane",
-        "future_selective_kani"
+        "activation_selective_kani",
+        "grant_binding_selective_kani"
       ],
       "pure_extraction": {
         "target": "decision_core",
-        "status": "extractable",
-        "seam": "task/proactive permit/grant の各比較と失敗出力を局所 helper へ抽出",
+        "status": "implemented",
+        "seam": "activation_matches と grant_binding_matches は取得済みの値を比較する。lookup の合成と一律の失敗分類は Kani の対象外。",
         "production_connection": "GrantPolicy::evaluate_with の到達順に facts を渡す production shell。全依存の一括取得はしない。 bind 済み OperationRequest から同じ値を使い、決定と消費ゼロを比較。ContextAuthorizer と binding 判定を共有。",
         "blockers": "store/clock を単一 snapshot 化すると到達した読取順と観測状態が変わる",
         "fallback_method": "stage×defect の公開 PT・読取 conformance。Required BE は未達のまま。"
@@ -807,7 +829,8 @@
           "heading": "slice 8 Authorization boundary oracle"
         }
       ],
-      "proof_verdict": "NotRun"
+      "proof_verdict": "Pass",
+      "proof_verdict_scope": "activation と grant binding の借用比較のみ。合成・一律理由・非消費は公開 PT。"
     },
     {
       "property_id": "GP-P02",
@@ -841,12 +864,12 @@
       "execution_trigger": "principal 種別、stage、descriptor gate、短絡順の変更",
       "rerun_method": [
         "formal_property_lane",
-        "future_selective_kani"
+        "descriptor_gate_selective_kani"
       ],
       "pure_extraction": {
         "target": "decision_core",
-        "status": "extractable",
-        "seam": "descriptor と human 短絡を side-effect 前の局所判定へ抽出",
+        "status": "implemented",
+        "seam": "descriptor_gate の human 短絡",
         "production_connection": "GrantPolicy::evaluate_with の到達順に facts を渡す production shell。全依存の一括取得はしない。 decide/evaluate_effects/evaluate_commit の結果・ゼロ消費を検査。",
         "blockers": "human ラベルの正当性は pure helper で証明できない",
         "fallback_method": "公開 API PT、AdapterSeal conformance。Required BE は未達のまま。"
@@ -871,7 +894,8 @@
           "heading": "slice 8 Authorization boundary oracle"
         }
       ],
-      "proof_verdict": "NotRun"
+      "proof_verdict": "Pass",
+      "proof_verdict_scope": "局所 descriptor gate。stage/effects と非消費は公開 PT。"
     },
     {
       "property_id": "GP-P03",
@@ -896,7 +920,7 @@
       "classification": "Required",
       "classification_reason": "trusted human 短絡より先行することを全代表関係で確かめる",
       "residual_risks": "同 ID/version の descriptor 内容を registry が保証する条件",
-      "independent_oracle": "tests/formal_journal/policy.rs の製品実装を参照しない契約 literal。 M-POL-DENY-ORDER を既存検出証拠とする。",
+      "independent_oracle": "caller・ID・版の関係を契約の真理値表で分類する。公開 reason は独立した literal と比較する。M-POL-DENY-ORDER は歴史的 PT 証跡であり、slice 10 proof の証跡には転用しない。",
       "production_connection_conditions": "GrantPolicy::evaluate_with の到達順に facts を渡す production shell。全依存の一括取得はしない。 registry 由来との対応、同一 reason、依存呼出・消費なしを確認。",
       "execution_budget": [
         "policy_pt",
@@ -905,12 +929,12 @@
       "execution_trigger": "descriptor 比較、human 短絡、registry 接続の変更",
       "rerun_method": [
         "formal_property_lane",
-        "future_selective_kani"
+        "descriptor_gate_selective_kani"
       ],
       "pure_extraction": {
         "target": "decision_core",
-        "status": "extractable",
-        "seam": "評価冒頭の descriptor gate を production helper 化",
+        "status": "implemented",
+        "seam": "descriptor_gate の値比較と短絡の優先順位",
         "production_connection": "GrantPolicy::evaluate_with の到達順に facts を渡す production shell。全依存の一括取得はしない。 registry 由来との対応、同一 reason、依存呼出・消費なしを確認。",
         "blockers": "テスト専用の mismatch bool では実際の ID/version 比較を保証しない",
         "fallback_method": "公開 API PT と gate 順序 mutation。Required BE は未達のまま。"
@@ -935,7 +959,8 @@
           "heading": "slice 8 Authorization boundary oracle"
         }
       ],
-      "proof_verdict": "NotRun"
+      "proof_verdict": "Pass",
+      "proof_verdict_scope": "局所 descriptor gate。公開 reason と非消費は公開 PT。"
     },
     {
       "property_id": "GP-P04",
@@ -1480,12 +1505,12 @@
       "execution_trigger": "validity、epoch、capability/permission/data_access の比較や順序変更",
       "rerun_method": [
         "formal_property_lane",
-        "future_selective_kani"
+        "grant_dimensions_selective_kani"
       ],
       "pure_extraction": {
         "target": "decision_core",
-        "status": "extractable",
-        "seam": "grant 次元比較 helper と reason 変換。spend 失敗は別時点の値を用いる。",
+        "status": "implemented",
+        "seam": "grant_dimension_denial の六次元比較と reason 変換。spend 失敗は別時点の値を用いる。",
         "production_connection": "GrantPolicy::evaluate_with の到達順に facts を渡す production shell。全依存の一括取得はしない。 公開 decision/reason・非消費、期限と epoch の等号境界、時計読み出し順を確認。",
         "blockers": "early read だけを用いると spend 時に観測できる変更を失う",
         "fallback_method": "公開 API PT と時計・store conformance。Required BE は未達のまま。"

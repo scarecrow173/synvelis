@@ -295,6 +295,27 @@
       ]
     }
   ],
+  "slice_10": {
+    "comparison_scope": "選択実行のみ。lookup 合成 timeout と借用判定 Pass は同じ保証範囲の速度比較ではない。",
+    "peak_memory": "unmeasured",
+    "proof_run_ledger": "evidence/sv659/formal-proof-runs.jsonl",
+    "mutation_run_ledger": "evidence/sv659/mutation-runs.jsonl",
+    "properties": {
+      "GP-P01": {"local_verdict": "Pass", "composition": "Property Tested; not proved in Kani"},
+      "GP-P02": {"local_verdict": "Pass"},
+      "GP-P03": {"local_verdict": "Pass", "mutation_id": "M-GP-DESCRIPTOR-HUMAN-ORDER", "mutation_verdict": "killed"},
+      "GP-P12": {
+        "classification": "Required",
+        "local_verdict": "NotRun",
+        "candidate_shell_elapsed_seconds": 361,
+        "candidate_runner_elapsed_seconds": 357.237,
+        "final_shell_elapsed_seconds": 360,
+        "final_runner_elapsed_seconds": 358.716,
+        "kani_verification_seconds": null,
+        "reason": "全入力を維持した typed set の事前構築でも timeout。集合判定と優先順位の境界分離は後続。"
+      }
+    }
+  },
   "evidence_refs": [
     "evidence/sv659/formal-proof-runs.jsonl",
     "evidence/sv659/mutation-runs.jsonl",

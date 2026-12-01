@@ -12,12 +12,13 @@
   ],
   "counts": {
     "gateway_journal_property_tests": 14,
-    "gateway_wire_property_tests": 9,
+    "gateway_wire_property_tests": 10,
     "gateway_policy_property_tests": 12,
     "recording_property_tests": 15,
-    "kani_proofs": 7,
-    "property_tests": 50,
-    "total_rows": 57
+    "kani_proofs": 13,
+    "kani_proof_rows": 11,
+    "property_tests": 51,
+    "total_rows": 62
   },
   "rows": [
     {
@@ -521,6 +522,16 @@
       "new_verification_plan": "具体境界を維持。BEへ拡大しない"
     },
     {
+      "id": "GW-E01",
+      "harness_or_test": "valid_request_with_forbidden_keys_in_args_is_accepted",
+      "old_contract": "禁止キーを args 内に含む有効な request を受理し、args の値を保持する",
+      "current_verification_verdict_cost": "slice 9 接続 PT Pass",
+      "needed_assurance_risk_assurance_kind": "K-GW-01 の公開接続回帰",
+      "subject_boundary": "wire の公開 parse と args 不透明性",
+      "domain_assume_bounds_exclusions_unproven": "有効な request と生成した args の値。個々の capability の args 解釈は対象外",
+      "new_verification_plan": "mise run test-formal"
+    },
+    {
       "id": "K-GJ-01",
       "harness_or_test": "replay_contract_bounded",
       "old_contract": "≤44byte任意streamでGJ-P01相当の分類契約",
@@ -589,6 +600,46 @@
       "subject_boundary": "製品session SM",
       "domain_assume_bounds_exclusions_unproven": "K-SESSION4。上位操作列/crash/recoveryは未証明",
       "new_verification_plan": "slice4 Pass を現行 verdict とする。pass は有限全域の内側だけの保証として記録し、上位workflow/recoveryへ転用しない"
+    },
+    {
+      "id": "K-GW-01",
+      "harness_or_test": "top_level_authorization_scan_bounded",
+      "old_contract": "GW-P01/P04/P05/P06 の禁止キーと拒否順序",
+      "current_verification_verdict_cost": "slice 9 final Pass・79.09208s Kani Verification Time",
+      "needed_assurance_risk_assurance_kind": "Required・Bounded Exhaustive",
+      "subject_boundary": "製品 wire scan",
+      "domain_assume_bounds_exclusions_unproven": "13 + 5 契約リテラルの全 2^18 部分集合。任意文字列集合・serde は対象外",
+      "new_verification_plan": "authorization-boundary-matrix.json の wire_scan_selective_kani"
+    },
+    {
+      "id": "K-GP-01",
+      "harness_or_test": "task_permit_activation_bounded / grant_binding_bounded",
+      "old_contract": "GP-P01 の一律拒否と正例継続",
+      "current_verification_verdict_cost": "slice 10 の formal-proof-runs.jsonl を参照",
+      "needed_assurance_risk_assurance_kind": "Required・Bounded Exhaustive",
+      "subject_boundary": "activation_matches / grant_binding_matches",
+      "domain_assume_bounds_exclusions_unproven": "取得済みの値の 48 + 30 入力。lookup の合成・公開 reason と非消費は PT（16 欠陥 × 8 stage）",
+      "new_verification_plan": "authorization-boundary-matrix.json の activation_selective_kani / grant_binding_selective_kani"
+    },
+    {
+      "id": "K-GP-02",
+      "harness_or_test": "descriptor_gate_bounded",
+      "old_contract": "GP-P02/P03 の descriptor 優先と human 短絡",
+      "current_verification_verdict_cost": "slice 10 の formal-proof-runs.jsonl を参照",
+      "needed_assurance_risk_assurance_kind": "Required・Bounded Exhaustive",
+      "subject_boundary": "descriptor_gate",
+      "domain_assume_bounds_exclusions_unproven": "caller 2 × ID 2 × version 2。registry、adapter 認証は対象外",
+      "new_verification_plan": "authorization-boundary-matrix.json の descriptor_gate_selective_kani"
+    },
+    {
+      "id": "K-GP-03",
+      "harness_or_test": "grant_dimension_denial_bounded",
+      "old_contract": "GP-P12 の grant 次元境界、優先順位、理由",
+      "current_verification_verdict_cost": "slice 10 の formal-proof-runs.jsonl を参照",
+      "needed_assurance_risk_assurance_kind": "Required・Bounded Exhaustive",
+      "subject_boundary": "grant_dimension_denial",
+      "domain_assume_bounds_exclusions_unproven": "境界値と 2 atom 集合。任意集合、消費失敗時の再読取は対象外",
+      "new_verification_plan": "authorization-boundary-matrix.json の grant_dimensions_selective_kani"
     }
   ]
 }

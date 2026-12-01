@@ -65,6 +65,8 @@ inventory の入力正本は次の通りである。
 
 `evidence/sv601/verification.md` の Kani bound 要約には、現行コードと一致しない古い数値（例: payload 4 byte、CRC 32 byte、seq 1..=4）が残っている。現行 harness は `docs/specs/formal-verification.md` の表と一致し、gateway round-trip は固定 12 byte、nonzero-seq は任意 `u64` の非零 seq、CRC32 は固定 16 byte である。本書の matrix は現行コードと現行 spec を正本とし、sv601 evidence は実行結果・環境断・mutation の証跡として使う。
 
+上記件数は slice 1 の棚卸し時点。slice 6 の K-RJ-02 分割、slice 9 の wire scan と subset 接続、slice 10 の GrantPolicy harness を加えた現行件数は、[inventory](../../evidence/sv659/inventory.json) の `counts` を参照する。K-RJ-02 は 1 契約行に 2 harness を対応付ける。
+
 ## 3. 用語と判定軸
 
 - **assurance 種別**: `Example Tested`（具体例）、`Property Tested`（生成検査）、`Bounded Exhaustive`（bound 内の尽きる検査）、`Model Checked`（状態/順序モデル）、`Theorem Proved`（数学的定理）を区別する。実行 verdict ではない。
@@ -278,6 +280,14 @@ Commit の pure seam は「消費要求なし」または「対象 grant に対�
 `wire::proofs::top_level_authorization_scan_bounded` は独立リテラル 13 + 5 キーの全 `2^18` 部分集合で、無該当・authority のみ・implicit のみ・両クラス競合の分類と、該当クラスで先頭のキーを検査する。helper の型に JSON 値がなく、実 `Map` 接続の値非依存は公開 `parse` の PT で確認する。任意文字列集合との同値性、raw JSON、深さ、allocation、serde の internally tagged enum 変換、nested allow-list、`args` の意味論は proof 対象外である。
 
 復元後の最終 code head で局所 Required BE は Pass。Kani Verification Time は 79.09208 秒で、300 秒の予算内だった。runner 124.449 秒とシェル 127 秒は起動・コンパイルを含む。ベースラインと最終実走の時間差は設計変更による高速化を示さない。走査順を逆転した変異を Kani と公開 PT が検出し、復元後に両方が Pass した。詳細は [slice 9 の証跡](../../evidence/sv659/verification.md#slice-9-authorization-wire-scan) を参照する。GrantPolicy、Recovery、K-RJ-01/K-GJ-01 の分解、runner の原因分類と peak memory 計測は本 slice に含めない。
+
+### 7.5 slice 10 GrantPolicy の局所判定
+
+単位 (2) の GP-P01/P02/P03/P12 を、descriptor gate、binding chain、grant 次元の三つの境界に分ける。`evaluate_with` は従来の順序で境界を呼び、公開 decision/reason を生成する。binding の store lookup と grant 次元の epoch lookup は短絡時に実行しない。`authorize_agent` の既存呼出元は同じ binding 判定を使い、消費時と消費失敗時の再読取は変更しない。
+
+有限入力は [境界定義](../../evidence/sv659/slice10-grant-policy-boundary.md)、独立 oracle と公開入口への接続は [検証仕様](../test-specs/issue-659-verification-redesign.md#slice-10-grantpolicy-の検証)、再実行結果は [実走証跡](../../evidence/sv659/verification.md#slice-10-grantpolicy-の局所判定) に記録する。stage/effects の差は局所判定ではなく公開入口で検査する。局所判定の結果は scope/effects の exact BE、budget の store 遷移、bind/serde、外部依存との conformance、永続化、並行更新、Recovery、認可全体には適用しない。
+
+GP-P12 は型付き集合を事前に構築しても予算内に完走せず、Required / NotRun とする。後続では集合の値比較と最初の拒否理由を選ぶ優先順位を別々の production 境界で証明し、公開入口で接続する方法を評価する。
 
 ## 8. Recovery・操作順序の inventory と必要性判定
 
