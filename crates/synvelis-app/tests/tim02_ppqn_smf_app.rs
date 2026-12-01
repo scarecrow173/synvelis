@@ -16,8 +16,8 @@ use sha2::{Digest, Sha256};
 use synvelis_app::{AppService, SynvelisApp};
 use synvelis_project::{
     ClipExtent, ClipId, ClipPlacement, ClipPlayback, MidiSource, MusicalDuration, MusicalTick,
-    PlaybackMapping, Project, ProjectOp, SmfEventKind, SourceFrame, SourceId, SourceRange,
-    TimeAnchor, parse_smf,
+    PlaybackMapping, Project, ProjectOp, SmfDocument, SmfEventKind, SourceFrame, SourceId,
+    SourceRange, TimeAnchor, parse_smf,
 };
 
 // Format 1, three tracks, division 480. At tick 240 on channel 0, pedal
@@ -223,6 +223,21 @@ fn assert_native(project: &Project, baseline: &Project) {
     assert_eq!(project.midi_sources, baseline.midi_sources);
 }
 
+fn assert_fixture_provenance(doc: &SmfDocument) {
+    let count = |predicate: fn(&SmfEventKind) -> bool| {
+        doc.tracks
+            .iter()
+            .flat_map(|t| &t.events)
+            .filter(|e| predicate(&e.kind))
+            .count()
+    };
+    assert_eq!(count(|k| matches!(k, SmfEventKind::Tempo { .. })), 2);
+    assert_eq!(
+        count(|k| matches!(k, SmfEventKind::Cc { controller: 64, .. })),
+        3
+    );
+}
+
 #[test]
 fn exact_ppqn_preserves_source_across_app_round_trip() {
     verify_chain("exact", 3_840, 480, placement(1_920, 960), false);
@@ -250,26 +265,7 @@ fn verify_chain(label: &str, anchor: i64, new_ppqn: u32, expected: ClipPlacement
     );
     let notes = note_tuples(&before.midi_sources[&source]);
     assert_eq!(notes, [(60, 100, 240, 480), (64, 90, 120, 360)]);
-    let kinds: Vec<_> = doc
-        .tracks
-        .iter()
-        .flat_map(|t| &t.events)
-        .map(|e| &e.kind)
-        .collect();
-    assert_eq!(
-        kinds
-            .iter()
-            .filter(|k| matches!(k, SmfEventKind::Tempo { .. }))
-            .count(),
-        2
-    );
-    assert_eq!(
-        kinds
-            .iter()
-            .filter(|k| matches!(k, SmfEventKind::Cc { controller: 64, .. }))
-            .count(),
-        3
-    );
+    assert_fixture_provenance(&doc);
     let golden = f.export(source, "before.mid", true);
     assert_native(&f.project(), &before);
 
