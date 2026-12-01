@@ -12,14 +12,44 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use ruviform_audio_core::{PlanarBufferView, PlanarBufferViewMut};
+use ruviform_audio::render::{
+    FeedContext, InputFeeder, OutputFacts, PreparedRender, RenderOutput, RenderReceipt, RenderSpec,
+    RenderTransport, StagedCommand, TailEvidence, TailSpec, render,
+};
+use ruviform_audio::typed::{
+    CompilerConfig, FactoryError, InstalledInfo, NodeEvent, OfflineRenderSupport, PrepareOutcome,
+    Slot,
+};
+use ruviform_audio_core::{
+    AudioFormat, ChannelLayout, PlanarBufferView, PlanarBufferViewMut, SampleFormat, SampleRate,
+};
+use ruviform_audio_plugin_bridge::{
+    AttachConfig, OfflineCaptureMode, OfflineCaptureProvenance, OfflineCaptureTokenOutcome,
+    OfflineHostMode, OfflineInitialStateSource, OfflinePluginAbi, OfflinePluginArtifact,
+    OfflineRenderAttestation, OfflineRenderCaptureEvidence, OfflineRenderCaptureScope,
+    OfflineRenderEvidenceRef, OfflineRenderScope,
+};
+use ruviform_exec::{CancellationToken, Progress};
+use ruviform_graph::{
+    Activation, Availability, ConnDef, Direction, EdgeDelay, GraphBuilder, Multiplicity, NodeDef,
+    NodeKind, NodeSpec, PortDef, PortFormat, PortId, PortRef, Validator,
+};
+use ruviform_io_file::{Durability, PublishMode, PublishOptions, SealedFile, StagedFile};
+use ruviform_io_wav::WavOutputSpec;
+use ruviform_media_core::{
+    BlockContract, DeliveryPolicy, EngineFrame, InBlockTransportSupport, MediaTime, PlanGeneration,
+    ScheduleBudget, ScheduledEvent, TimeBase, TransportCommand, TransportPlan,
+    TransportPlanBuilder, TransportScheduler,
+};
+use ruviform_media_io::{Error as MediaError, Muxer};
 use ruviform_plugin_core::{
     Event, EventKind, EventList, HostInput, HostOutput, LifecycleState, ParamEvent, ParamId,
-    ParamValue, PluginDescriptor, ProcessConfig, ProcessResult,
+    ParamValue, PluginDescriptor, ProcessConfig, ProcessResult, ProvenanceAuthority,
+    ProvenanceField, StateCaptureAgreementCapability, StateCaptureMode, StateCaptureProvenance,
 };
 use ruviform_plugin_host::{
     DiagnosticQuery, FailureCause, HostCommand, HostError, HostNotification, HostReply,
@@ -27,16 +57,20 @@ use ruviform_plugin_host::{
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use synvelis_player::EngineConfig;
+use synvelis_player::host::{PluginHostProcessors, ProcessorConnectRequest, ProcessorHost};
 use synvelis_player::plugin_state::PluginStateHost;
+use synvelis_player::routing_engine::{RoutingDeps, RoutingEngine};
 use synvelis_project::plugin_state::{
     PluginStateStoreOperation, PluginStateStorePublishEffect, plugin_state_manifest_name,
 };
 use synvelis_project::{
-    CaptureMode, Command, CounterIdGenerator, DirectoryPluginStateStore, PluginRef,
-    PluginStateError, PluginStateFailureKind, PluginStateOutcome, PluginStatePort,
+    BuildBudget, BuildMode, CaptureMode, Command, CounterIdGenerator, DirectoryPluginStateStore,
+    PluginRef, PluginStateError, PluginStateFailureKind, PluginStateOutcome, PluginStatePort,
     PluginStateRestoreOutcome, PluginStateRestoreRequest, PluginStateSaveRequest,
     PluginStateSession, PluginStateStore, PluginStateStoreError, ProcessorBinding, ProcessorId,
-    Project, ProjectController, ProjectId, ProjectOp, StateCaptureQuality, StateQualityPolicy,
+    Project, ProjectController, ProjectId, ProjectOp, RoutingBuildRequestId, RoutingCompileRequest,
+    RoutingFault, RuntimeClockEpochRef, RuntimeInstanceId, StateCaptureQuality, StateQualityPolicy,
     StripId, digest_hex,
 };
 
@@ -46,6 +80,18 @@ const FRAMES_U32: u32 = 512;
 const MUTATION_RESEND_CALLS: u32 = 8;
 const MAX_FOLLOW_UPS: u32 = 96;
 const SPAWN_TIMEOUT_RETRIES: u32 = 3;
+
+const OFFLINE_RATE: u32 = 48_000;
+const OFFLINE_BLOCK: u32 = 8_192;
+const OFFLINE_LOOKAHEAD: u32 = 64;
+const OFFLINE_LATENCY: u32 = OFFLINE_BLOCK * OFFLINE_LOOKAHEAD;
+const OFFLINE_RANGE_END: u64 = 4_096;
+const OFFLINE_TAIL: u64 = 4_096;
+const OFFLINE_FRAMES: u64 = OFFLINE_RANGE_END + OFFLINE_TAIL;
+const OFFLINE_ORACLE: &str = "sv128-stateful-gain-pcm-v1";
+const OFFLINE_EVIDENCE: &str = "tim04-offline-attestation.jsonl";
+const OFFLINE_EVENTS: [(i64, f64); 3] = [(137, 0.375), (2_048, 0.875), (5_000, 0.5)];
+const OFFLINE_INPUT: (u64, u64, u8, f32, f32) = (7, 31, 97, 1.5, -0.75);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Format {
@@ -549,21 +595,33 @@ fn prepare_host(
     routes: &[(Format, FixtureKind)],
     command_timeout: Duration,
 ) -> (Rc<RefCell<PluginHost>>, Vec<PluginDescriptor>) {
+    let (host, expected) = registered_host(routes, command_timeout, None);
+    (Rc::new(RefCell::new(host)), expected)
+}
+
+fn registered_host(
+    routes: &[(Format, FixtureKind)],
+    command_timeout: Duration,
+    lookahead: Option<u32>,
+) -> (PluginHost, Vec<PluginDescriptor>) {
     let runner = runner_program();
     stage_runner_fixtures(&runner);
     assert!(resolve_artifact(Format::Vst3).is_file());
     assert!(resolve_artifact(Format::Clap).is_file());
-    let host = Rc::new(RefCell::new(PluginHost::new()));
+    let mut host = PluginHost::new();
     let mut expected = Vec::new();
     for &(format, kind) in routes {
         let d = descriptor(format, kind);
         let mut spec = OutOfProcessSpec::new(d, runner.clone().into_os_string());
         spec.isolation = OutOfProcessIsolation::Dedicated;
         spec.command_timeout = command_timeout;
-        host.borrow_mut().register_out_of_process(spec).unwrap();
+        if let Some(lookahead) = lookahead {
+            spec.lookahead_blocks = lookahead;
+        }
+        host.register_out_of_process(spec).unwrap();
         expected.push(d);
     }
-    let scanned = match host.borrow_mut().execute(HostCommand::Scan).unwrap() {
+    let scanned = match host.execute(HostCommand::Scan).unwrap() {
         HostReply::Scanned(d) => d,
         other => panic!("unexpected scan reply: {other:?}"),
     };
@@ -781,6 +839,743 @@ fn project_with_processor(
     let p = insert_processor(&mut c, strip, 0, plugin_ref(d), "stateful");
     (c, track, strip, p)
 }
+fn offline_format() -> AudioFormat {
+    AudioFormat {
+        sample_rate: SampleRate::new(OFFLINE_RATE).unwrap(),
+        layout: ChannelLayout::Stereo,
+        sample_format: SampleFormat::F32,
+    }
+}
+
+fn offline_spec(output_port: PortId) -> RenderSpec {
+    RenderSpec {
+        sample_rate: offline_format().sample_rate,
+        layout: ChannelLayout::Stereo,
+        output_port,
+        range_start: 0,
+        range_end: OFFLINE_RANGE_END,
+        tail: TailSpec::Known(OFFLINE_TAIL),
+        job_start: 0,
+        job_end: OFFLINE_FRAMES + u64::from(OFFLINE_LATENCY),
+        callback_chunk: OFFLINE_BLOCK,
+    }
+}
+
+fn offline_program() -> (RenderTransport<u32>, Arc<TransportPlan<EventKind>>) {
+    let base = TimeBase::sample_rate(OFFLINE_RATE).unwrap();
+    let scheduler = TransportScheduler::new(
+        base,
+        BlockContract::new(1, OFFLINE_BLOCK, InBlockTransportSupport::Unknown),
+        DeliveryPolicy::Exact,
+        ScheduleBudget::default(),
+    );
+    let commands = vec![StagedCommand {
+        command: TransportCommand::Play,
+        due: EngineFrame::new(scheduler.epoch(), 0),
+    }];
+    let mut plan = TransportPlanBuilder::new(base, PlanGeneration::new(1));
+    for (sequence, (frame, normalized)) in OFFLINE_EVENTS.into_iter().enumerate() {
+        plan.event(
+            MediaTime::new(frame, base),
+            u64::try_from(sequence).unwrap(),
+            param_event(normalized).kind(),
+        )
+        .unwrap();
+    }
+    (
+        RenderTransport {
+            scheduler,
+            commands,
+            plans: Vec::new(),
+        },
+        Arc::new(plan.build()),
+    )
+}
+
+fn offline_program_digest(
+    spec: &RenderSpec,
+    transport: &RenderTransport<u32>,
+    plan: &TransportPlan<EventKind>,
+    node_play_at: u64,
+    input: (u64, u64, u8, f32, f32),
+) -> String {
+    assert!(transport.plans.is_empty() && plan.tempo_map.is_none() && plan.musical_ppqn.is_none());
+    assert_eq!(plan.frame_base, transport.scheduler.frame_base());
+    assert_eq!(
+        plan.frame_base,
+        TimeBase::sample_rate(spec.sample_rate.get()).unwrap()
+    );
+    let commands: Vec<_> = transport
+        .commands
+        .iter()
+        .map(|command| {
+            assert_eq!(command.command, TransportCommand::Play);
+            assert_eq!(command.due.epoch(), transport.scheduler.epoch());
+            ("play", command.due.frame())
+        })
+        .collect();
+    let events: Vec<_> = plan
+        .events
+        .iter()
+        .map(|event| {
+            let EventKind::ParamValue(param) = event.payload else {
+                panic!("unexpected offline event kind");
+            };
+            assert!(event.transport_generation.is_none());
+            (
+                event.position_ticks(),
+                event.source_sequence,
+                param.param_id.0,
+                param.value.get().to_bits(),
+            )
+        })
+        .collect();
+    let TailSpec::Known(tail) = spec.tail else {
+        panic!("unexpected tail")
+    };
+    assert_eq!(spec.layout, ChannelLayout::Stereo);
+    sha256_hex(
+        &serde_json::to_vec(&json!([
+            "sv128-render-program/1",
+            spec.sample_rate.get(),
+            "stereo",
+            [spec.range_start, spec.range_end],
+            ["known", tail],
+            [spec.job_start, spec.job_end],
+            spec.callback_chunk,
+            [
+                input.0,
+                input.1,
+                input.2,
+                input.3.to_bits(),
+                input.4.to_bits()
+            ],
+            commands,
+            node_play_at,
+            events,
+        ]))
+        .unwrap(),
+    )
+}
+
+fn coordinated_initial_state(host: &mut PluginHost, handle: PluginHandle) -> Vec<u8> {
+    let HostReply::StateCaptureAgreement { context } = host
+        .execute(HostCommand::BeginStateCapture { handle })
+        .unwrap()
+    else {
+        panic!("expected capture agreement");
+    };
+    assert_eq!(context.boundary(), LifecycleState::Activated);
+    let token = context.token();
+    let HostReply::CapturedState { outcome } = host
+        .execute(HostCommand::CaptureState {
+            handle,
+            mode: StateCaptureMode::Agreed { token },
+        })
+        .unwrap()
+    else {
+        panic!("expected agreed capture");
+    };
+    assert!(matches!(
+        outcome.provenance,
+        StateCaptureProvenance::VerifiedAgreement {
+            token: echoed, lifecycle: LifecycleState::Activated,
+        } if echoed == token
+    ));
+    let HostReply::State { bytes } = host.execute(HostCommand::SaveState { handle }).unwrap()
+    else {
+        panic!("expected SaveState byte oracle");
+    };
+    assert_eq!(bytes, outcome.bytes);
+    assert_eq!(parse_rfst(&bytes).gain, 1.0);
+    outcome.bytes
+}
+
+struct OfflineMeasurement {
+    attestation: OfflineRenderAttestation,
+    initial_state: Vec<u8>,
+}
+
+fn provisional_attestation(
+    host: &mut PluginHost,
+    handle: PluginHandle,
+    cfg: &AttachConfig,
+    format: Format,
+    d: PluginDescriptor,
+    artifact_sha256: &str,
+    output_port: PortId,
+) -> OfflineMeasurement {
+    let initial_state = coordinated_initial_state(host, handle);
+    let HostReply::Provenance { provenance } = host
+        .execute(HostCommand::QueryProvenance { handle })
+        .unwrap()
+    else {
+        panic!("expected host provenance");
+    };
+    let ProvenanceField::Value {
+        authority: ProvenanceAuthority::HostObserved,
+        value: instance,
+    } = provenance.instance
+    else {
+        panic!("expected host-observed instance binding");
+    };
+    let (abi, adapter_revision) = match format {
+        Format::Vst3 => (
+            OfflinePluginAbi::Vst3,
+            ruviform_plugin_vst3::host::ADAPTER_REVISION,
+        ),
+        Format::Clap => (
+            OfflinePluginAbi::Clap,
+            ruviform_plugin_clap::host::ADAPTER_REVISION,
+        ),
+    };
+    let (transport, plan) = offline_program();
+    let scope = OfflineRenderScope {
+        plugin_id: d.id.into(),
+        plugin_version: d.version.into(),
+        artifact: OfflinePluginArtifact::BinarySha256(artifact_sha256.into()),
+        abi,
+        host_mode: OfflineHostMode::L1,
+        adapter_revision: adapter_revision.into(),
+        buses: cfg.buses.clone(),
+        port_format: cfg.port_format,
+        bounds: cfg.bounds,
+        process_config: cfg.process_config,
+        frame_base: cfg.frame_base,
+        policy: cfg.policy,
+        budget: cfg.budget,
+        live_input: false,
+        latency_frames: OFFLINE_LATENCY,
+        capture: OfflineRenderCaptureScope {
+            capability: StateCaptureAgreementCapability::Declared,
+            mode: OfflineCaptureMode::Agreed,
+            provenance: OfflineCaptureProvenance::VerifiedAgreement,
+            lifecycle_boundary: LifecycleState::Activated,
+            initial_state_source: OfflineInitialStateSource::CoordinatedCapture,
+        },
+        initial_state_sha256: sha256_hex(&initial_state),
+        transport_program_sha256: offline_program_digest(
+            &offline_spec(output_port),
+            &transport,
+            &plan,
+            0,
+            OFFLINE_INPUT,
+        ),
+        tail: TailSpec::Known(OFFLINE_TAIL),
+    };
+    let evidence = OfflineRenderEvidenceRef {
+        artifact: format!(
+            "evidence/sv128/{OFFLINE_EVIDENCE}#{}-baseline",
+            format.label()
+        ),
+        oracle: OFFLINE_ORACLE.into(),
+        capture: OfflineRenderCaptureEvidence {
+            token_outcome: OfflineCaptureTokenOutcome::ExactEchoConsumed,
+            save_state_oracle_byte_identical: Some(true),
+        },
+    };
+    // The bridge needs this as input before the measurement can run.
+    let attestation = OfflineRenderAttestation::verified(scope, evidence)
+        .unwrap()
+        .bind_instance(instance.token);
+    OfflineMeasurement {
+        attestation,
+        initial_state,
+    }
+}
+
+fn offline_graph() -> (
+    ruviform_graph::ValidatedGraph,
+    ruviform_graph::NodeId,
+    PortId,
+) {
+    let port = |direction| PortDef {
+        direction,
+        role: ruviform_graph::PortRole::Main,
+        format: PortFormat::Audio(offline_format()),
+        multiplicity: Multiplicity::unbounded(0),
+        capabilities: Vec::new(),
+        availability: Availability::Always,
+        activation: Activation::Enabled,
+    };
+    let mut graph = GraphBuilder::new();
+    let (source, out) = graph.add_node(&NodeDef {
+        kind: NodeKind::Source,
+        ports: vec![port(Direction::Output)],
+    });
+    let (plugin, io) = graph.add_node(&NodeDef {
+        kind: NodeKind::Processor,
+        ports: vec![port(Direction::Input), port(Direction::Output)],
+    });
+    let (sink, input) = graph.add_node(&NodeDef {
+        kind: NodeKind::Sink,
+        ports: vec![port(Direction::Input)],
+    });
+    for (from, to) in [
+        (
+            PortRef {
+                node: source,
+                port: out[0],
+            },
+            PortRef {
+                node: plugin,
+                port: io[0],
+            },
+        ),
+        (
+            PortRef {
+                node: plugin,
+                port: io[1],
+            },
+            PortRef {
+                node: sink,
+                port: input[0],
+            },
+        ),
+    ] {
+        graph.connect(&ConnDef {
+            from,
+            to,
+            delay: EdgeDelay::Zero,
+            channel_map: None,
+        });
+    }
+    (
+        Validator::validate(&graph.build()).unwrap(),
+        plugin,
+        input[0],
+    )
+}
+
+struct OfflineFeeder((u64, u64, u8, f32, f32));
+
+impl InputFeeder for OfflineFeeder {
+    fn feed(&mut self, _port: PortId, ctx: &FeedContext, slot: &mut Slot) {
+        let (frame_factor, channel_factor, modulus, scale, offset) = self.0;
+        let position = u64::try_from(ctx.position_ticks).unwrap();
+        for channel in 0..slot.channels {
+            let bias = u64::from(channel) * channel_factor;
+            let plane = slot.data.channel_mut(usize::from(channel)).unwrap();
+            for (frame, sample) in plane[..ctx.frames].iter_mut().enumerate() {
+                let phase = ((position + frame as u64) * frame_factor + bias) % u64::from(modulus);
+                *sample =
+                    (f32::from(u8::try_from(phase).unwrap()) / f32::from(modulus)) * scale + offset;
+            }
+        }
+    }
+}
+
+type OfflineMuxerCtor =
+    Box<dyn for<'a> FnOnce(&'a mut StagedFile) -> Result<Box<dyn Muxer + 'a>, MediaError>>;
+
+fn render_offline_wav(
+    prepared: &mut PreparedRender,
+    spec: &RenderSpec,
+    transport: &mut RenderTransport<u32>,
+    feeder: &mut OfflineFeeder,
+    destination: &Path,
+) -> RenderReceipt {
+    let info = WavOutputSpec {
+        sample_rate: spec.sample_rate,
+        layout: spec.layout,
+        sample_format: SampleFormat::F32,
+    }
+    .stream_info();
+    let encoder = ruviform_io_wav::make_encoder(&info).unwrap();
+    let make_muxer: OfflineMuxerCtor = Box::new(move |staged| {
+        ruviform_io_wav::open_muxer(staged, std::slice::from_ref(&info))
+            .map(|muxer| Box::new(muxer) as Box<dyn Muxer>)
+    });
+    render(
+        prepared,
+        transport,
+        spec,
+        feeder,
+        RenderOutput {
+            staged: StagedFile::create(destination).unwrap(),
+            make_muxer,
+            encoder: Box::new(encoder),
+            publish_options: PublishOptions::new(PublishMode::CreateNew, Durability::FileSync),
+            verify: None::<fn(&mut SealedFile, &OutputFacts) -> Result<(), MediaError>>,
+            publish: SealedFile::publish,
+        },
+        &Progress::new(),
+        &CancellationToken::new(),
+        &mut |_: &ScheduledEvent<u32>, _| -> Option<NodeEvent> { None },
+    )
+    .unwrap()
+}
+
+fn compare_offline_pcm(wav: &[u8]) -> String {
+    assert_eq!(&wav[..4], b"RIFF");
+    assert_eq!(&wav[8..12], b"WAVE");
+    let mut chunks = &wav[12..];
+    let pcm = loop {
+        let len = u32::from_le_bytes(chunks[4..8].try_into().unwrap()) as usize;
+        if &chunks[..4] == b"data" {
+            break &chunks[8..8 + len];
+        }
+        chunks = &chunks[8 + len + len % 2..];
+    };
+    assert_eq!(pcm.len() as u64, OFFLINE_FRAMES * 8);
+    for (frame, stereo) in pcm.as_chunks::<8>().0.iter().enumerate() {
+        let gain = match frame {
+            0..137 | 5_000.. => 1.0,
+            137..2_048 => 0.75,
+            _ => 1.75,
+        };
+        for (channel, float) in stereo.as_chunks::<4>().0.iter().enumerate() {
+            let phase = u8::try_from((7 * frame + 31 * channel) % 97).unwrap();
+            let expected = ((f32::from(phase) / 97.0) * 1.5 - 0.75) * gain;
+            assert_eq!(
+                u32::from_le_bytes(*float),
+                expected.to_bits(),
+                "independent gain oracle at frame {frame}, channel {channel}"
+            );
+        }
+    }
+    sha256_hex(pcm)
+}
+
+fn offline_host(format: Format) -> PluginHostProcessors {
+    let (host, _) = registered_host(
+        &[(format, FixtureKind::Stateful)],
+        Duration::from_secs(10),
+        Some(OFFLINE_LOOKAHEAD),
+    );
+    PluginHostProcessors::new(host)
+}
+
+fn offline_routing_preflight(
+    host: PluginHostProcessors,
+    project: &ProjectController,
+) -> Result<(), RoutingFault> {
+    let instance = RuntimeInstanceId(1);
+    let epoch = RuntimeClockEpochRef(1);
+    let mut engine = RoutingEngine::new(
+        EngineConfig {
+            sample_rate: OFFLINE_RATE,
+            channels: 2,
+            block_frames: OFFLINE_BLOCK as usize,
+        },
+        instance,
+        epoch,
+    );
+    engine.set_processor_host(Box::new(host));
+    let revision = project.live_revision();
+    engine
+        .prepare(
+            &RoutingCompileRequest {
+                request_id: RoutingBuildRequestId(1),
+                expected_project_revision: revision,
+                mode: BuildMode::Offline,
+                resource_budget: BuildBudget {
+                    max_nodes: 64,
+                    max_connections: 128,
+                    max_frames: OFFLINE_BLOCK as usize,
+                },
+                runtime_instance: instance,
+                device_clock_epoch: epoch,
+            },
+            project.live(),
+            revision,
+            RoutingDeps {
+                canonical_of: &|_| None,
+                clips: Vec::new(),
+                engine_config_generation: 1,
+                source_format_generation: 1,
+            },
+        )
+        .map(|_| ())
+}
+
+fn measure_offline_format(format: Format, observed: &mut Value) {
+    let d = descriptor(format, FixtureKind::Stateful);
+    let artifact = resolve_artifact(format);
+    let hash = file_sha256(&artifact);
+    let (project, _, _, id) = project_with_processor(d);
+    let mut host = offline_host(format);
+    let host_cell = host.host();
+    let measurement = Rc::new(RefCell::new(None));
+    let slot = Rc::clone(&measurement);
+    let source_hash = hash.clone();
+    let graph = offline_graph();
+    let (_, node, output_port) = graph;
+    host = host.with_offline_attestation_source(move |host, handle, _, cfg| {
+        let measured =
+            provisional_attestation(host, handle, cfg, format, d, &source_hash, output_port);
+        let provisional = measured.attestation.clone();
+        *slot.borrow_mut() = Some(measured);
+        Some(provisional)
+    });
+    let routing = &project.live().routing;
+    let processor = routing.processors[&id].clone();
+    let ports = processor
+        .port_ids
+        .iter()
+        .map(|id| routing.ports[id].clone())
+        .collect();
+    let connection = host
+        .connect(ProcessorConnectRequest {
+            processor,
+            ports,
+            mode: BuildMode::Offline,
+            generation: 1,
+            node,
+            port_format: offline_format(),
+            max_frames: OFFLINE_BLOCK,
+        })
+        .expect("production offline host connect");
+    let measured = measurement.borrow_mut().take().unwrap();
+    let state_handle = connection.state_handle.unwrap();
+    let HostReply::State { bytes } = host_cell
+        .borrow_mut()
+        .execute(HostCommand::SaveState {
+            handle: state_handle,
+        })
+        .unwrap()
+    else {
+        panic!("expected SaveState after StartProcessing");
+    };
+    assert_eq!(measured.initial_state, bytes);
+    observed["post_start_state_matches_capture"] = json!(true);
+    render_offline_measurement(format, observed, &graph, connection, &host_cell, &measured);
+
+    assert!(matches!(
+        offline_routing_preflight(offline_host(format), &project),
+        Err(RoutingFault::OfflineCapabilityMismatch)
+    ));
+    // A different instance must be rejected even for an identical binary and geometry.
+    let previous = measured.attestation;
+    let reuse = offline_host(format)
+        .with_offline_attestation_source(move |_, _, _, _| Some(previous.clone()));
+    assert!(matches!(
+        offline_routing_preflight(reuse, &project),
+        Err(RoutingFault::OfflineCapabilityMismatch)
+    ));
+    observed["negative_cross_instance"] = json!({
+        "projected_support": "not-verified", "routing_fault": "OfflineCapabilityMismatch",
+        "verified_issued": false, "render_executed": false,
+    });
+    let scoped_host =
+        offline_host(format).with_offline_attestation_source(move |host, handle, _, cfg| {
+            Some(
+                provisional_attestation(host, handle, cfg, format, d, &hash, output_port)
+                    .attestation,
+            )
+        });
+    offline_routing_preflight(scoped_host, &project).expect("scoped offline routing preflight");
+    observed["routing_preflight"] = json!({
+        "same_instance_bound_provisional": "prepared",
+        "absent_attestation": "OfflineCapabilityMismatch",
+        "reused_attestation": "OfflineCapabilityMismatch",
+    });
+    observed["verified_issued"] = json!(true);
+}
+
+fn observe_offline_attach(
+    observed: &mut Value,
+    measured: &OfflineMeasurement,
+    support: OfflineRenderSupport,
+) {
+    let scope = measured.attestation.scope();
+    observed["attach_projected_support"] = json!(format!("{support:?}"));
+    assert_eq!(support, OfflineRenderSupport::Verified);
+    observed["provenance_match"] = json!(true);
+    observed["capture"] = json!({
+        "token_outcome": "ExactEchoConsumed", "save_state_oracle_byte_identical": true,
+        "quality": "Coordinated", "boundary": "Activated", "provenance": "VerifiedAgreement",
+        "initial_state_sha256": scope.initial_state_sha256,
+        "state_hex": hex_encode(&measured.initial_state),
+    });
+    observed["scope"] = json!({
+        "sample_rate_hz": OFFLINE_RATE, "channels": 2, "sample_format": "F32",
+        "min_frames": scope.process_config.min_frames(), "max_frames": scope.process_config.max_frames(),
+        "callback_chunk": OFFLINE_BLOCK, "lookahead_blocks": OFFLINE_LOOKAHEAD,
+        "latency_frames": scope.latency_frames, "range": [0, OFFLINE_RANGE_END],
+        "tail": ["Known", OFFLINE_TAIL], "live_input": scope.live_input,
+        "transport_program_sha256": scope.transport_program_sha256,
+        "buses": ["main-stereo-in", "main-stereo-out"],
+        "bounds": [scope.bounds.max_frames, scope.bounds.channels],
+        "delivery_policy": format!("{:?}", scope.policy),
+        "schedule_budget": [
+            scope.budget.max_spans_per_callback, scope.budget.max_events_per_span,
+            scope.budget.max_pending_applies, scope.budget.max_deferral,
+        ],
+    });
+}
+
+fn render_offline_measurement(
+    format: Format,
+    observed: &mut Value,
+    graph: &(
+        ruviform_graph::ValidatedGraph,
+        ruviform_graph::NodeId,
+        PortId,
+    ),
+    mut connection: synvelis_player::ProcessorConnection,
+    host: &RefCell<PluginHost>,
+    measured: &OfflineMeasurement,
+) {
+    let (graph, node, output_port) = graph;
+    observe_offline_attach(observed, measured, connection.processor.offline_support());
+    let mut processor = Some(connection.processor);
+    let mut factory = |spec: &NodeSpec, _: Option<&InstalledInfo>| -> Result<_, FactoryError> {
+        Ok(if spec.id() == *node {
+            PrepareOutcome::New(processor.take().unwrap())
+        } else {
+            PrepareOutcome::Boundary
+        })
+    };
+    let mut prepared = PreparedRender::compile(
+        graph,
+        &mut factory,
+        CompilerConfig {
+            max_frames: OFFLINE_BLOCK as usize,
+            ..Default::default()
+        },
+        8,
+        OFFLINE_LOOKAHEAD as usize,
+    )
+    .unwrap();
+    prepared.validate_offline_capabilities().unwrap();
+    assert_eq!(prepared.total_latency(), u64::from(OFFLINE_LATENCY));
+    let (mut transport, plan) = offline_program();
+    let spec = offline_spec(*output_port);
+    let mut feeder = OfflineFeeder(OFFLINE_INPUT);
+    let node_play_at = 0;
+    let digest = offline_program_digest(&spec, &transport, &plan, node_play_at, feeder.0);
+    let digest_match = measured
+        .attestation
+        .runtime_transport_program_matches(&digest);
+    observed["runtime_transport_program_sha256"] = json!(digest);
+    observed["runtime_transport_digest_match"] = json!(digest_match);
+    assert!(
+        digest_match,
+        "stop before render on a runtime program digest mismatch"
+    );
+    let control = connection.control.as_mut().unwrap();
+    control.install_plan(plan, 0).unwrap();
+    control
+        .request(TransportCommand::Play, node_play_at)
+        .unwrap();
+    let run = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let destination = env::temp_dir().join(format!("synvelis-tim04-{}-{run}.wav", format.label()));
+    let receipt = render_offline_wav(
+        &mut prepared,
+        &spec,
+        &mut transport,
+        &mut feeder,
+        &destination,
+    );
+    observed["render_receipt"] = json!({
+        "frames_emitted": receipt.frames_emitted, "blocks_processed": receipt.blocks_processed,
+        "range_start": receipt.range_start, "range_end_with_tail": receipt.range_end_with_tail,
+        "tail_evidence": format!("{:?}", receipt.tail_evidence),
+        "latency_frames": prepared.total_latency(), "stale_events_skipped": receipt.stale_events_skipped,
+    });
+    assert_eq!(receipt.frames_emitted, OFFLINE_FRAMES);
+    assert_eq!(receipt.tail_evidence, TailEvidence::Known);
+    assert_eq!(receipt.stale_events_skipped, 0);
+    drop(prepared);
+    let counters = host
+        .borrow()
+        .audio_counters(connection.state_handle.unwrap())
+        .unwrap();
+    observed["l1_counters"] = json!({
+        "passthrough_submits": counters.passthrough_submits, "dropped_submits": counters.dropped_submits,
+        "results_failed_observed": counters.results_failed_observed, "results_dropped": counters.results_dropped,
+    });
+    assert_eq!(counters.passthrough_submits, u64::from(OFFLINE_LOOKAHEAD));
+    assert_eq!(counters.dropped_submits, 0);
+    assert_eq!(counters.results_failed_observed, 0);
+    assert_eq!(counters.results_dropped, 0);
+    let wav = fs::read(&receipt.path).unwrap();
+    let pcm_hash = compare_offline_pcm(&wav);
+    observed["independent_oracle"] = json!("bit-exact");
+    observed["output"] = json!({
+        "path": receipt.path, "sha256": sha256_hex(&wav), "pcm_sha256": pcm_hash,
+    });
+}
+
+#[test]
+#[ignore = "artifact-dependent L1 offline measurement (run `mise run test-tim04-l1`)"]
+fn l1_stateful_offline_attestation() {
+    let mut file = env::var_os(EVIDENCE_ENV).map(|dir| {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join(dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::File::create(dir.join(OFFLINE_EVIDENCE)).unwrap()
+    });
+    let mut failed = Vec::new();
+    for format in [Format::Vst3, Format::Clap] {
+        let d = descriptor(format, FixtureKind::Stateful);
+        let mut environment = json!({
+            "os": env::consts::OS, "arch": env::consts::ARCH,
+            "ruviform_resolved_rev": ruviform_revision(), "abi": format.label(),
+            "host_mode": "L1", "isolation": "Dedicated",
+        });
+        let mut observed = json!({
+            "verified_issued": false,
+            "artifact_eligibility": "tim04_rcp01_state_projection.jsonl#real-plugin-offline-render",
+            "non_claims": ["full Synvelis export", "L0", "sub-max split", "commercial plugins", "ABI-wide", "external asset determinism", "product acceptance"],
+        });
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            environment = self::environment(format, d, 10_000);
+            environment["abi"] = json!(format.label());
+            environment["host_mode"] = json!("L1");
+            environment["adapter_revision"] = json!(match format {
+                Format::Vst3 => ruviform_plugin_vst3::host::ADAPTER_REVISION,
+                Format::Clap => ruviform_plugin_clap::host::ADAPTER_REVISION,
+            });
+            environment["evidence_artifact"] = json!(OFFLINE_EVIDENCE);
+            environment["oracle"] = json!(OFFLINE_ORACLE);
+            measure_offline_format(format, &mut observed);
+            environment["scope_digest"] = json!(sha256_hex(
+                &serde_json::to_vec(&json!([
+                    environment["descriptor"],
+                    environment["fixture_artifact_sha256"],
+                    environment["abi"],
+                    environment["host_mode"],
+                    environment["adapter_revision"],
+                    observed["scope"],
+                    observed["capture"]["initial_state_sha256"],
+                ]))
+                .unwrap()
+            ));
+        }));
+        let (verdict, detail) = match outcome {
+            Ok(()) => (
+                "Pass",
+                "L1 scoped baseline matched the bit-exact PCM oracle".to_owned(),
+            ),
+            Err(error) => {
+                failed.push(format.label());
+                let message = error
+                    .downcast_ref::<String>()
+                    .map(String::as_str)
+                    .or_else(|| error.downcast_ref::<&str>().copied())
+                    .unwrap_or("offline harness panic");
+                observed["verified_issued"] = json!(false);
+                ("Fail", message.to_owned())
+            }
+        };
+        let row = json!({
+            "case": format!("{}-baseline", format.label()), "verdict": verdict, "detail": detail,
+            "driver": "tim04_l1_abi_state/PluginHostProcessors+PreparedRender",
+            "observed": observed, "environment": environment,
+        });
+        if let Some(file) = &mut file {
+            writeln!(file, "{row}").unwrap();
+        }
+    }
+    assert!(failed.is_empty(), "offline measurement failed: {failed:?}");
+}
+
 fn temp_store_root(case: &str) -> PathBuf {
     env::temp_dir().join(format!("synvelis-tim04-l1-{case}-{}", std::process::id()))
 }

@@ -26,7 +26,7 @@ use synvelis_project::routing::{PluginRef, ProcessorBinding, StripOwner};
 use synvelis_project::snapshot::ContentDigest;
 use synvelis_project::store::SCHEMA_VERSION;
 use synvelis_project::{
-    ProcessorId, Project, RENDER_INPUT_SCHEMA_VERSION, StateCaptureQuality, StripId,
+    ProcessorId, Project, RENDER_INPUT_SCHEMA_VERSION, StateCaptureQuality, StripId, digest_hex,
     render_input::resolve_render_project,
 };
 use synvelis_render::artifact::lookup::{
@@ -149,6 +149,15 @@ fn output_for(boundary: &RenderBoundary) -> OutputContract {
 }
 
 fn resolve_with_probe(project: &Project, plugins: &dyn PluginStateProbe) -> RecipeResolution {
+    resolve_with_profile(project, plugins, temporal(), renderer())
+}
+
+fn resolve_with_profile(
+    project: &Project,
+    plugins: &dyn PluginStateProbe,
+    temporal: TemporalDomain,
+    renderer: RendererProfile,
+) -> RecipeResolution {
     let resolved = resolve_render_project(project, None).unwrap();
     let boundary = RenderBoundary::master(&resolved.project).expect("master boundary");
     let assets = NoExternalAssets;
@@ -160,8 +169,8 @@ fn resolve_with_probe(project: &Project, plugins: &dyn PluginStateProbe) -> Reci
     resolve_recipe(&RecipeRequest {
         project: &resolved.project,
         boundary,
-        temporal: temporal(),
-        renderer: renderer(),
+        temporal,
+        renderer,
         output,
         environment: &env,
         branch: None,
@@ -473,9 +482,17 @@ fn write_evidence_row(
 }
 
 fn evidence_file() -> Option<File> {
-    let dir = env::var_os(EVIDENCE_ENV)?;
+    let dir = evidence_dir()?;
     fs::create_dir_all(&dir).unwrap();
-    Some(File::create(PathBuf::from(dir).join(EVIDENCE_FILE)).unwrap())
+    Some(File::create(dir.join(EVIDENCE_FILE)).unwrap())
+}
+
+fn evidence_dir() -> Option<PathBuf> {
+    Some(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join(env::var_os(EVIDENCE_ENV)?),
+    )
 }
 
 #[test]
@@ -1285,19 +1302,263 @@ fn projection_matrix_evidence_rows() {
     write_blob_less_matrix_rows(&mut file, c.live(), processor, &non_claims);
     write_missing_matrix_rows(&mut file, c.live(), processor, &non_claims);
     write_lookup_matrix_row(&mut file, c.live(), processor, &non_claims);
-    write_evidence_row(
-        &mut file,
-        "real-plugin-offline-render",
-        "NotRun",
-        "outside this slice because OfflineRenderSupport::Verified capability is unavailable",
-        &json!({
-            "processor_outcome": "not-run",
-            "digest": Value::Null,
-            "resolution_verdict": "not-run",
-            "lookup_verdict": "not-run",
-            "non_claims": ["no-real-plugin-offline-render-pass-claimed"],
-        }),
-        "not-applicable",
-        "not-applicable",
+    if let Some(dir) = evidence_dir() {
+        let evidence = fs::read_to_string(dir.join("tim04-offline-attestation.jsonl"))
+            .unwrap_or_else(|error| {
+                write_evidence_row(
+                    &mut file,
+                    "real-plugin-offline-render",
+                    "NotRun",
+                    "L1 measurement evidence missing or unreadable",
+                    &json!({"error": error.to_string()}),
+                    "L1 measurement",
+                    "not-applicable",
+                );
+                panic!("run the TIM-04 L1 evidence lane into the same directory first: {error}");
+            });
+        let rows: Vec<Value> = evidence
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        for abi in ["vst3", "clap"] {
+            let case = format!("{abi}-baseline");
+            let row = rows
+                .iter()
+                .find(|row| row["case"] == case)
+                .expect("missing measured ABI row");
+            let observed = std::panic::catch_unwind(|| verify_offline_artifact(row))
+                .unwrap_or_else(|error| {
+                    write_evidence_row(
+                        &mut file,
+                        "real-plugin-offline-render",
+                        "Fail",
+                        "Scoped L1 evidence or artifact verification failed",
+                        &json!({"abi": abi, "measurement_verdict": row["verdict"]}),
+                        "L1 measurement + store-head",
+                        "in-memory-plugin-state-store",
+                    );
+                    std::panic::resume_unwind(error);
+                });
+            write_evidence_row(
+                &mut file,
+                "real-plugin-offline-render",
+                "Pass",
+                "Scoped L1 WAV decode/PCM and coordinated state verified; exact lookup rejects a BestEffort projection",
+                &observed,
+                "L1 measurement + store-head",
+                "in-memory-plugin-state-store",
+            );
+        }
+    }
+}
+
+fn verified_state_for(
+    project: &Project,
+    processor: ProcessorId,
+    quality: StateCaptureQuality,
+    bytes: &[u8],
+) -> PersistedPluginStateProjection {
+    let ProcessorBinding::Resolved(plugin) = &project.routing.processors[&processor].binding else {
+        panic!("expected resolved fixture plugin");
+    };
+    let (outcome, digest, blob) = captured(quality, bytes);
+    let mut entry = record(processor, outcome);
+    let binding = entry.binding.as_mut().unwrap();
+    binding.descriptor.clone_from(&plugin.descriptor);
+    binding.version.clone_from(&plugin.version);
+    binding.capability_revision = plugin.capability_revision;
+    let (store, _, _) = publish_manifest(vec![entry], &[(digest, blob)], project);
+    PersistedPluginStateProjection::from_store_head(&store).unwrap()
+}
+
+struct MeasuredOfflineOutput {
+    state: Vec<u8>,
+    wav: Vec<u8>,
+    frames: u64,
+    latency: u64,
+}
+
+fn read_offline_measurement(row: &Value) -> MeasuredOfflineOutput {
+    let observed = &row["observed"];
+    let environment = &row["environment"];
+    assert_eq!(row["verdict"], "Pass", "L1 measurement did not pass: {row}");
+    assert_eq!(environment["ruviform_resolved_rev"], ruviform_rev());
+    assert_eq!(environment["os"], env::consts::OS);
+    assert_eq!(environment["arch"], env::consts::ARCH);
+    assert_eq!(environment["host_mode"], "L1");
+    for key in [
+        "verified_issued",
+        "provenance_match",
+        "runtime_transport_digest_match",
+        "post_start_state_matches_capture",
+    ] {
+        assert_eq!(observed[key], true, "missing L1 evidence: {key}");
+    }
+    assert_eq!(observed["capture"]["token_outcome"], "ExactEchoConsumed");
+    assert_eq!(
+        observed["capture"]["save_state_oracle_byte_identical"],
+        true
     );
+    assert_eq!(observed["independent_oracle"], "bit-exact");
+    assert_eq!(
+        observed["l1_counters"],
+        json!({
+            "passthrough_submits": 64, "dropped_submits": 0,
+            "results_failed_observed": 0, "results_dropped": 0,
+        })
+    );
+    let capture = &observed["capture"];
+    let state_hex = capture["state_hex"].as_str().unwrap();
+    let state: Vec<u8> = (0..state_hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&state_hex[i..i + 2], 16).unwrap())
+        .collect();
+    assert_eq!(
+        capture["initial_state_sha256"],
+        digest_hex(&ContentDigest::sha256(&state))
+    );
+    let wav = fs::read(observed["output"]["path"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        observed["output"]["sha256"],
+        digest_hex(&ContentDigest::sha256(&wav))
+    );
+    let frames = observed["render_receipt"]["frames_emitted"]
+        .as_u64()
+        .unwrap();
+    assert_eq!(frames, 8_192);
+    let latency = observed["render_receipt"]["latency_frames"]
+        .as_u64()
+        .unwrap();
+    assert_eq!(latency, 524_288);
+    MeasuredOfflineOutput {
+        state,
+        wav,
+        frames,
+        latency,
+    }
+}
+
+fn measured_project(environment: &Value) -> (ProjectController, ProcessorId) {
+    let (mut project, _, processor) = base_fx();
+    apply(
+        &mut project,
+        ProjectOp::SetProcessorBinding {
+            processor_id: processor,
+            binding: ProcessorBinding::Resolved(PluginRef {
+                descriptor: environment["descriptor"]["id"].as_str().unwrap().into(),
+                version: environment["descriptor"]["version"]
+                    .as_str()
+                    .unwrap()
+                    .into(),
+                capability_revision: 1,
+            }),
+        },
+    );
+    (project, processor)
+}
+
+fn interleaved_pcm_matches(planes: &[Vec<f32>], frames: u64, pcm_hash: &str) -> bool {
+    let [left, right] = planes else { return false };
+    if left.len() as u64 != frames || right.len() != left.len() {
+        return false;
+    }
+    let interleaved: Vec<_> = left
+        .iter()
+        .zip(right)
+        .flat_map(|(l, r)| [l.to_le_bytes(), r.to_le_bytes()].into_iter().flatten())
+        .collect();
+    digest_hex(&ContentDigest::sha256(&interleaved)) == pcm_hash
+}
+
+fn verify_offline_artifact(row: &Value) -> Value {
+    let MeasuredOfflineOutput {
+        state,
+        wav,
+        frames,
+        latency,
+    } = read_offline_measurement(row);
+    let observed = &row["observed"];
+    let environment = &row["environment"];
+    let state_digest = ContentDigest::sha256(&state);
+    let (project, processor) = measured_project(environment);
+    let project = project.live();
+    // The fixture renderer profile binds the generated source and gain program.
+    let measured_renderer = RendererProfile {
+        renderer_id: "tim04-l1-fixture".into(),
+        compatibility_profile: ContentDigest::sha256(
+            environment["scope_digest"].as_str().unwrap().as_bytes(),
+        ),
+        ..renderer()
+    };
+    let measured_temporal = TemporalDomain {
+        interval: FrameInterval::new(0, 4_096).unwrap(),
+        tail_frames: 4_096,
+        lookahead_frames: latency,
+        pdc_frames: latency,
+        ..temporal()
+    };
+    let exact = verified_state_for(project, processor, StateCaptureQuality::Coordinated, &state);
+    let resolution = resolve_with_profile(
+        project,
+        &exact,
+        measured_temporal.clone(),
+        measured_renderer.clone(),
+    );
+    let RecipeResolution::Resolved { recipe, key, .. } = &resolution else {
+        panic!("measured recipe must resolve: {resolution:?}");
+    };
+    assert_eq!(
+        recipe.closure.plugin_states[&processor].digest,
+        state_digest
+    );
+    assert_eq!(
+        recipe.closure.plugin_states[&processor].quality,
+        StateCaptureQuality::Coordinated
+    );
+    let mut draft = draft_for(*key, recipe, frames);
+    draft.renderer = measured_renderer.clone();
+    draft.temporal = measured_temporal.clone();
+    draft.latency_frames = latency;
+    draft.provenance.produced_by = format!(
+        "tim04-offline-attestation.jsonl#{}",
+        row["case"].as_str().unwrap()
+    );
+    let pcm_hash = observed["output"]["pcm_sha256"].as_str().unwrap();
+    let pcm_matches = |planes: &[Vec<f32>]| interleaved_pcm_matches(planes, frames, pcm_hash);
+    let mut artifacts = InMemoryArtifactStore::new();
+    let PublishOutcome::Published { artifact, manifest } = publish_artifact(
+        &mut artifacts,
+        &draft,
+        &wav,
+        &expectation(frames),
+        Some(&pcm_matches),
+        None,
+        None::<ArtifactReference>,
+    ) else {
+        panic!("the independently checked measurement WAV did not verify during publish");
+    };
+    let query = CacheLookup {
+        requested_span: draft.temporal.interval,
+        compatibility_profile: draft.renderer.compatibility_profile,
+        ..query(*key, recipe)
+    };
+    assert!(matches!(
+        lookup(&artifacts, &query, &resolution).unwrap().outcome,
+        LookupOutcome::EligibleExact { artifact: id } if id == artifact
+    ));
+    let weaker = verified_state_for(project, processor, StateCaptureQuality::BestEffort, &state);
+    let degraded = resolve_with_profile(project, &weaker, measured_temporal, measured_renderer);
+    assert!(matches!(degraded, RecipeResolution::Unknown { .. }));
+    let rejected = lookup(&artifacts, &query, &degraded).unwrap();
+    assert!(matches!(rejected.outcome, LookupOutcome::Unknown { .. }));
+    assert!(rejected.candidates.is_empty());
+    json!({
+        "abi": environment["abi"], "evidence_case": row["case"], "scope_digest": environment["scope_digest"],
+        "quality": "Coordinated", "state_sha256": digest_hex(&state_digest),
+        "output_sha256": observed["output"]["sha256"], "pcm_sha256": pcm_hash,
+        "artifact_id": format!("{artifact:?}"), "resolution_verdict": resolution_label(&resolution),
+        "lookup_verdict": "EligibleExact", "reproducibility": format!("{:?}", manifest.reproducibility),
+        "best_effort_resolution": resolution_label(&degraded), "best_effort_lookup": "Unknown",
+        "non_claims": observed["non_claims"],
+    })
 }

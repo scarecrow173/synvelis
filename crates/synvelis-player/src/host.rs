@@ -29,7 +29,10 @@ use std::rc::Rc;
 
 use ruviform_audio::typed::GraphProcessor;
 use ruviform_audio_core::AudioFormat;
-use ruviform_audio_plugin_bridge::{AttachConfig, AttachError, PluginNodeControl, attach};
+use ruviform_audio_plugin_bridge::{
+    AttachConfig, AttachError, OfflineRenderAttestation, PluginNodeControl, attach,
+    attach_with_offline_attestation,
+};
 use ruviform_graph::NodeId;
 use ruviform_media_core::{DeliveryPolicy, InBlockTransportSupport, ScheduleBudget, TimeBase};
 use ruviform_plugin_core::{
@@ -371,6 +374,7 @@ pub struct BoundaryDeclaration {
 /// `!Send` by design — `PluginHost` is single-owner non-RT state.
 pub struct PluginHostProcessors {
     host: Rc<RefCell<PluginHost>>,
+    offline_attestation: Option<Box<OfflineAttestationSource>>,
     /// TIM-03 attach-time boundary declarations keyed by semantic
     /// [`ProcessorId`] — processors without a declaration keep the
     /// legacy `Exact` + default-budget attach.
@@ -387,6 +391,13 @@ pub struct PluginHostProcessors {
     registration_epoch: u64,
 }
 
+type OfflineAttestationSource = dyn FnMut(
+    &mut PluginHost,
+    PluginHandle,
+    &ProcessorConnectRequest,
+    &AttachConfig,
+) -> Option<OfflineRenderAttestation>;
+
 impl PluginHostProcessors {
     /// Wraps `host`. The same `Rc` is shared with every minted lease so
     /// teardown reaches the host regardless of which generation drops
@@ -395,11 +406,37 @@ impl PluginHostProcessors {
     pub fn new(host: PluginHost) -> Self {
         Self {
             host: Rc::new(RefCell::new(host)),
+            offline_attestation: None,
             boundaries: BTreeMap::new(),
             catalogs: BTreeMap::new(),
             vendored: Rc::new(RefCell::new(BTreeMap::new())),
             registration_epoch: 0,
         }
+    }
+
+    /// Installs a trusted, non-RT source of scoped offline attestations.
+    ///
+    /// Offline connects invoke it for the freshly activated instance before
+    /// `StartProcessing`, so the source can capture the actual initial state
+    /// and bind its attestation to that instance. The bridge rechecks host
+    /// provenance and attach geometry. The offline driver remains responsible
+    /// for checking the runtime program digest and the rest of the render
+    /// scope. Returning `None` leaves offline support `Unknown`; realtime
+    /// connects never invoke the source.
+    #[must_use]
+    pub fn with_offline_attestation_source(
+        mut self,
+        source: impl FnMut(
+            &mut PluginHost,
+            PluginHandle,
+            &ProcessorConnectRequest,
+            &AttachConfig,
+        ) -> Option<OfflineRenderAttestation>
+        + 'static,
+    ) -> Self {
+        self.offline_attestation = Some(Box::new(source));
+        self.registration_epoch = self.registration_epoch.saturating_add(1);
+        self
     }
 
     /// Registers (or replaces) the TIM-03 [`BoundaryDeclaration`] for
@@ -666,7 +703,14 @@ impl ProcessorHost for PluginHostProcessors {
         let handle = instantiate(&mut host, plugin)?;
         // From here on the instance exists — every failure path must
         // run the same best-effort teardown before returning.
-        let result = connect_attached(&mut host, handle, &request, process_config, delivery);
+        let result = connect_attached(
+            &mut host,
+            handle,
+            &request,
+            process_config,
+            delivery,
+            self.offline_attestation.as_deref_mut(),
+        );
         match result {
             Ok(attached) => {
                 let host_rc = Rc::clone(&self.host);
@@ -768,6 +812,7 @@ fn connect_attached(
     request: &ProcessorConnectRequest,
     process_config: ProcessConfig,
     delivery: Option<AttachDelivery>,
+    offline_attestation: Option<&mut OfflineAttestationSource>,
 ) -> Result<ruviform_audio_plugin_bridge::Attached, ProcessorConnectError> {
     exec(host, HostCommand::Initialize { handle }).map_err(lifecycle)?;
     exec(
@@ -778,8 +823,10 @@ fn connect_attached(
         },
     )
     .map_err(lifecycle)?;
-    exec(host, HostCommand::StartProcessing { handle }).map_err(lifecycle)?;
-    let buses = semantic_buses(request)?;
+    let source = offline_attestation.filter(|_| request.mode == BuildMode::Offline);
+    if source.is_none() {
+        exec(host, HostCommand::StartProcessing { handle }).map_err(lifecycle)?;
+    }
     let bounds = EndpointBounds {
         max_frames: request.max_frames,
         channels: request.port_format.layout.channels(),
@@ -792,20 +839,27 @@ fn connect_attached(
         || (DeliveryPolicy::Exact, ScheduleBudget::default()),
         |delivery| (delivery.policy, delivery.budget),
     );
-    attach(
-        host,
-        handle,
-        &AttachConfig {
-            buses,
-            port_format: request.port_format,
-            bounds,
-            process_config,
-            frame_base,
-            policy,
-            budget,
-            input: None,
-        },
-    )
+    let config = AttachConfig {
+        buses: semantic_buses(request)?,
+        port_format: request.port_format,
+        bounds,
+        process_config,
+        frame_base,
+        policy,
+        budget,
+        input: None,
+    };
+    let attestation = if let Some(source) = source {
+        let attestation = source(host, handle, request, &config);
+        exec(host, HostCommand::StartProcessing { handle }).map_err(lifecycle)?;
+        attestation
+    } else {
+        None
+    };
+    match attestation {
+        Some(attestation) => attach_with_offline_attestation(host, handle, &config, &attestation),
+        None => attach(host, handle, &config),
+    }
     .map_err(|error| attach_error(&error))
 }
 
