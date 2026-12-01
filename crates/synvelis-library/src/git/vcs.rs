@@ -101,10 +101,10 @@ impl GitVcsConfig {
 /// provider is non-RT: calls may block on git subprocess I/O and are
 /// bounded by [`GitVcsConfig`] limits plus [`VcsCancel`].
 pub struct GitVcsProvider {
-    runner: GitRunner,
+    pub(super) runner: GitRunner,
     worktree: PathBuf,
     pub(super) git_dir: PathBuf,
-    git_common: PathBuf,
+    pub(super) git_common: PathBuf,
     pub(super) repository_id: String,
     pub(super) object_format: VcsObjectFormat,
     pub(super) commit_receipt: std::sync::Mutex<Option<super::commit::CompletedCommit>>,
@@ -200,7 +200,7 @@ impl GitVcsProvider {
     /// Per-call provider context; `cancel` (when given) is bridged
     /// into the runner's cancellation token so in-flight git reads
     /// are interruptible.
-    fn cx(&self, cancel: Option<&VcsCancel>) -> ProviderContext {
+    pub(super) fn cx(&self, cancel: Option<&VcsCancel>) -> ProviderContext {
         let mut cx = ProviderContext::new(self.principal.clone());
         if let Some(c) = cancel {
             cx.cancel = CancellationToken::from_shared(c.shared_flag());

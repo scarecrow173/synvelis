@@ -178,6 +178,10 @@ impl GitRemoteUrl {
         self.scheme
     }
 
+    pub(super) fn local_path(&self) -> Option<&Path> {
+        self.local_path.as_deref()
+    }
+
     /// `<remote>/lfs/objects` root for local transports.
     #[must_use]
     pub fn lfs_objects_root(&self) -> Option<PathBuf> {

@@ -18,6 +18,7 @@
 
 mod commit;
 mod history;
+mod sync;
 mod types;
 pub mod write;
 
