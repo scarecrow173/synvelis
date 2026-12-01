@@ -1,0 +1,12 @@
+$ mise run test synvelis-gateway --test formal_journal policy::grant_dimension_denies_stay_in_contract
+start=2026-12-01T19:36:29Z
+[test] $ cargo test --locked -p synvelis-gateway --test formal_journal policy::grant_dimension_denies_stay_in_contract
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.56s
+     Running tests\formal_journal\main.rs (target\debug\deps\formal_journal-938b20b7ddaa216e.exe)
+
+running 1 test
+test policy::grant_dimension_denies_stay_in_contract ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 35 filtered out; finished in 0.23s
+
+finish=2026-12-01T19:36:40Z shell_seconds=11 shell_exit=0

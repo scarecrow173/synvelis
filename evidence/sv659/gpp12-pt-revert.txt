@@ -1,0 +1,17 @@
+$ PROPTEST_DISABLE_FAILURE_PERSISTENCE=1 mise run test synvelis-gateway --test formal_journal policy::grant_dimension_denies_stay_in_contract
+start=2026-12-01T19:56:36Z
+[test] $ cargo test --locked -p synvelis-gateway --test formal_journal policy::grant_dimension_denies_stay_in_contract
+   Compiling synvelis-gateway v0.1.0 (G:\orca\workspaces\synvelis\sv659-gpp12-boundary\crates\synvelis-gateway)
+   Compiling synvelis-script v0.1.0 (G:\orca\workspaces\synvelis\sv659-gpp12-boundary\crates\synvelis-script)
+   Compiling synvelis-automation v0.1.0 (G:\orca\workspaces\synvelis\sv659-gpp12-boundary\crates\synvelis-automation)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 11.72s
+     Running tests\formal_journal\main.rs (target\debug\deps\formal_journal-938b20b7ddaa216e.exe)
+
+running 1 test
+test policy::grant_dimension_denies_stay_in_contract ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 35 filtered out; finished in 0.11s
+
+mbx[cache]: 0 hits, 0 misses, 4 not looked up, 5 incremental; 0 B downloaded, 0 B uploaded, 0 B stored locally
+mbx[savings]: has saved 6d 2h across 11070 builds. this line is the only thanks it needs.
+finish=2026-12-01T19:56:53Z shell_seconds=17 shell_exit=0

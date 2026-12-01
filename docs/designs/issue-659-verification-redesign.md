@@ -65,7 +65,7 @@ inventory の入力正本は次の通りである。
 
 `evidence/sv601/verification.md` の Kani bound 要約には、現行コードと一致しない古い数値（例: payload 4 byte、CRC 32 byte、seq 1..=4）が残っている。現行 harness は `docs/specs/formal-verification.md` の表と一致し、gateway round-trip は固定 12 byte、nonzero-seq は任意 `u64` の非零 seq、CRC32 は固定 16 byte である。本書の matrix は現行コードと現行 spec を正本とし、sv601 evidence は実行結果・環境断・mutation の証跡として使う。
 
-上記件数は slice 1 の棚卸し時点。slice 6 の K-RJ-02 分割、slice 9 の wire scan と subset 接続、slice 10 の GrantPolicy harness を加えた現行件数は、[inventory](../../evidence/sv659/inventory.json) の `counts` を参照する。K-RJ-02 は 1 契約行に 2 harness を対応付ける。
+上記件数は slice 1 の棚卸し時点。現行件数は [inventory](../../evidence/sv659/inventory.json) の `counts` を参照する。K-RJ-02 は 1 契約行に 2 harness、K-GP-03 は 1 契約行に 4 harness を対応付ける。
 
 ## 3. 用語と判定軸
 
@@ -287,7 +287,7 @@ Commit の pure seam は「消費要求なし」または「対象 grant に対�
 
 有限入力は [境界定義](../../evidence/sv659/slice10-grant-policy-boundary.md)、独立 oracle と公開入口への接続は [検証仕様](../test-specs/issue-659-verification-redesign.md#slice-10-grantpolicy-の検証)、再実行結果は [実走証跡](../../evidence/sv659/verification.md#slice-10-grantpolicy-の局所判定) に記録する。stage/effects の差は局所判定ではなく公開入口で検査する。局所判定の結果は scope/effects の exact BE、budget の store 遷移、bind/serde、外部依存との conformance、永続化、並行更新、Recovery、認可全体には適用しない。
 
-GP-P12 は型付き集合を事前に構築しても予算内に完走せず、Required / NotRun とする。後続では集合の値比較と最初の拒否理由を選ぶ優先順位を別々の production 境界で証明し、公開入口で接続する方法を評価する。
+GP-P12 の単一 harness は型付き集合を事前に構築しても予算内に完走しなかった。後続実装では、型付き集合を比較する三つの述語と、最初の拒否理由を選ぶ順序判定を分ける。`grant_dimension_denial` は各述語を遅延評価として順序判定に渡すため、先行する条件で拒否した場合は後続の集合比較を行わない。epoch の取得と消費失敗時の再読取も従来どおりである。局所 proof と公開入口の接続 PT は、合成全体の形式証明を代替しない。上位の GP-P12 は Required / NotRun のままとする。
 
 ## 8. Recovery・操作順序の inventory と必要性判定
 

@@ -82,7 +82,7 @@
     "activation_selective_kani": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=policy::proofs::task_permit_activation_bounded KANI_JOBS=1 mise run test-formal-kani",
     "grant_binding_selective_kani": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=policy::proofs::grant_binding_bounded KANI_JOBS=1 mise run test-formal-kani",
     "descriptor_gate_selective_kani": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=policy::proofs::descriptor_gate_bounded KANI_JOBS=1 mise run test-formal-kani",
-    "grant_dimensions_selective_kani": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=policy::proofs::grant_dimension_denial_bounded KANI_JOBS=1 mise run test-formal-kani",
+    "grant_dimensions_selective_kani": "KANI_PACKAGE=synvelis-gateway KANI_JOBS=1 KANI_HARNESS=policy::proofs::<harness> mise run test-formal-kani; 各 harness を別々に選択: grant_capability_set_bounded, grant_permission_set_bounded, grant_data_access_set_bounded, grant_dimension_order_bounded",
     "future_conformance": "後続でケースを formal lane または mise run test synvelis-gateway に登録。対象実装、対象ケースと決定的な入力/trace を記録して再実行。",
     "future_ordering_model": "必要性を判定してから model、設定、正規再実行入口を別 slice で登録。局所 proof の Pass では代用しない。"
   },
@@ -1480,6 +1480,11 @@
       "subject": "binding 済み grant の六次元を契約 reason で拒否",
       "source_refs": [
         "crates/synvelis-gateway/src/policy.rs::GrantPolicy::check_grant_dimensions",
+        "crates/synvelis-gateway/src/policy.rs::grant_dimension_denial",
+        "crates/synvelis-gateway/src/policy.rs::first_grant_dimension_denial",
+        "crates/synvelis-gateway/src/policy.rs::grant_allows_capability",
+        "crates/synvelis-gateway/src/policy.rs::grant_allows_permissions",
+        "crates/synvelis-gateway/src/policy.rs::grant_allows_data_access",
         "crates/synvelis-gateway/src/policy.rs::GrantPolicy::spend_failure_reason"
       ],
       "existing_test": {
@@ -1487,22 +1492,35 @@
         "symbol": "grant_dimension_denies_stay_in_contract"
       },
       "input_state_domain": "revoked、期限、epoch、capability、permissions、data_access",
-      "included_dependencies": "check_grant_dimensions の比較・集合・短絡",
-      "excluded_dependencies": "連続観測・並行更新・spend 失敗再読取の全履歴",
-      "assumptions": "binding 成立、同じ clock の時刻。正常な対照と複数欠陥も到達",
-      "bounds": "6 defect の有無、期限/epoch は欠落・未満・等しい・超過、各集合は小さい型付き代表",
-      "abstractions": "u64 の順序関係、値等価と部分集合を production 演算で保持",
+      "included_dependencies": "production の三つの型付き集合述語と順序判定を個別に検証。公開 reason と非消費への接続は PT",
+      "excluded_dependencies": "公開入口までの合成 proof、連続観測、並行更新、spend 失敗再読取の全履歴",
+      "assumptions": "binding 成立。局所順序判定では期限・epoch の比較基準を 1 に固定し、述語結果を独立に選択",
+      "bounds": "旧 32768 入力の全射影: capability 4、permissions 16、data-access 16。順序判定は revoked 2 × 期限 4 × epoch 4 × 述語結果 8",
+      "abstractions": "集合 proof は実型の値等価・部分集合を評価。順序 proof は三つの述語の結果だけを受け取る",
       "required_assurance_kind": "Bounded Exhaustive + Property Tested",
       "classification": "Required",
       "classification_reason": "認可次元の欠落と拒否の優先順位を bounded domain で確かめる",
-      "residual_risks": "文字列/集合の全宇宙、clock source、評価と消費の間の失効",
+      "residual_risks": "公開入口への形式的合成、文字列/集合の全宇宙、連続時刻・全 epoch、clock source、評価と消費の間の失効",
       "independent_oracle": "tests/formal_journal/policy.rs の製品実装を参照しない契約 literal。 独立な境界値と、同時欠陥時は契約順の最初の reason を期待。",
-      "production_connection_conditions": "GrantPolicy::evaluate_with の到達順に facts を渡す production shell。全依存の一括取得はしない。 公開 decision/reason・非消費、期限と epoch の等号境界、時計読み出し順を確認。",
+      "production_connection_conditions": "grant_dimension_denial が三つの実述語を順序判定へ遅延評価として渡す。局所 proof は期限・epoch の等号境界、epoch 取得と述語の短絡を確認し、公開 PT は指定入口で単独・重複欠陥の reason と非消費を確認。",
       "execution_budget": [
         "policy_pt",
         "local_be"
       ],
       "execution_trigger": "validity、epoch、capability/permission/data_access の比較や順序変更",
+      "local_harnesses": [
+        "policy::proofs::grant_capability_set_bounded",
+        "policy::proofs::grant_permission_set_bounded",
+        "policy::proofs::grant_data_access_set_bounded",
+        "policy::proofs::grant_dimension_order_bounded"
+      ],
+      "local_proof_verdicts": {
+        "grant_capability_set_bounded": "NotRun",
+        "grant_permission_set_bounded": "Pass",
+        "grant_data_access_set_bounded": "Pass",
+        "grant_dimension_order_bounded": "Pass"
+      },
+      "local_run_ledger": "evidence/sv659/formal-proof-runs.jsonl",
       "rerun_method": [
         "formal_property_lane",
         "grant_dimensions_selective_kani"
@@ -1510,8 +1528,8 @@
       "pure_extraction": {
         "target": "decision_core",
         "status": "implemented",
-        "seam": "grant_dimension_denial の六次元比較と reason 変換。spend 失敗は別時点の値を用いる。",
-        "production_connection": "GrantPolicy::evaluate_with の到達順に facts を渡す production shell。全依存の一括取得はしない。 公開 decision/reason・非消費、期限と epoch の等号境界、時計読み出し順を確認。",
+        "seam": "三つの型付き集合述語と first_grant_dimension_denial。spend 失敗は別時点の値を用いる。",
+        "production_connection": "GrantPolicy::check_grant_dimensions → grant_dimension_denial → first_grant_dimension_denial と実述語。接続自体は PT のみ。",
         "blockers": "early read だけを用いると spend 時に観測できる変更を失う",
         "fallback_method": "公開 API PT と時計・store conformance。Required BE は未達のまま。"
       },

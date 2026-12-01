@@ -21,3 +21,18 @@ GP-P12 は typed set を事前に構築して選択する変更後も、code hea
 予算は 1 harness 当たり Kani Verification Time 300 秒、起動・コンパイル込み外部監視 360 秒。Windows x64 上 Ubuntu WSL2 x86_64 に cargo 1.99.0 / Kani 0.68.0 / CBMC 6.11.0 が導入済み。provisioning 不要。peak memory が取れなければ `unmeasured` とする。結果は別に記録し、timeout・環境不足・zero match を Pass としない。
 
 認可全体、bind/adapter/serde、実 store・oracle・clock の conformance、永続化、並行 revoke、時間等の副チャネル、budget store transition、scope/effects の exact BE、Recovery、K-RJ-01/K-GJ-01、runner 基盤、全件コスト比較および Sync Commit は対象外。設計・matrix・正規入口は `POLICIES.md` §5/§6、設計 §7.3–7.4、slice 8–9 検証仕様と証跡、`mise.toml` / `tools/run-formal-kani.mjs` と照合した。
+
+## GP-P12 の境界分離
+
+旧 harness の 32,768 入力は `2 × 4 × 4 × 4 × 16 × 16` だった。集合 harness は、各射影の型付き集合を構築し、借用して全入力を列挙する。型付き比較を boolean に置き換えない。順序 harness は集合述語の結果を独立に組み合わせる。
+
+| 局所 harness | 入力 | 独立 oracle |
+| --- | --- | --- |
+| `grant_capability_set_bounded` | 同一 ID の要求版と異版の全 4 subset | 要求版の bit が存在する |
+| `grant_permission_set_bounded` | 2 atom の要求・付与各 4 subset（16 組） | 要求 mask に付与側にない bit がない |
+| `grant_data_access_set_bounded` | 2 atom の要求・付与各 4 subset（16 組） | 要求 mask に付与側にない bit がない |
+| `grant_dimension_order_bounded` | revoked 2 × 期限 4 × epoch 4 × 述語結果 8（256 組） | 契約順の先頭の reason。epoch 取得と集合述語の短絡も照合 |
+
+`grant_dimension_denial` は同じ production の集合述語を順序判定のクロージャとして渡す。公開 PT は単独欠陥と後続欠陥の重複を `decide(RequestApply)` と `evaluate_commit` に渡す。両方の拒否理由、消費呼出し 0、有限 apply budget の消費差 0 を照合する。
+
+この分離は上位 GP-P12 の Required / NotRun を変更しない。任意の集合・時刻・epoch、公開入口からの合成全体、実 store の変更、並行失効、消費失敗時の再読取は局所 proof の対象外である。[実走証跡](verification.md#gp-p12-集合述語と順序判定) に局所結果と変異検出を記録する。

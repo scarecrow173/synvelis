@@ -1,0 +1,17 @@
+diff --git a/crates/synvelis-gateway/src/policy.rs b/crates/synvelis-gateway/src/policy.rs
+index 628ce595..e1d47c62 100644
+--- a/crates/synvelis-gateway/src/policy.rs
++++ b/crates/synvelis-gateway/src/policy.rs
+@@ -231,10 +231,10 @@ pub fn first_grant_dimension_denial(
+         Some(Denial::Superseded)
+     } else if !allows_capability() {
+         Some(Denial::Capability)
+-    } else if !allows_permissions() {
+-        Some(Denial::Permissions)
+     } else if !allows_data_access() {
+         Some(Denial::DataAccess)
++    } else if !allows_permissions() {
++        Some(Denial::Permissions)
+     } else {
+         None
+     }
