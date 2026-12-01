@@ -7,8 +7,9 @@ use std::path::Path;
 
 use synvelis_project::ProjectRevision;
 use synvelis_project::vcs::write::{
-    StageBoundary, StageDeferredCheck, StageHead, StageOutcome, StagePathOutcome, StagePathResult,
-    StagePlanIntent, StageReceipt, StageRecovery, StageViolation, VcsWriteProvider,
+    CommitIntent, CommitReceipt, StageBoundary, StageDeferredCheck, StageHead, StageOutcome,
+    StagePathOutcome, StagePathResult, StagePlanIntent, StageReceipt, StageRecovery,
+    StageViolation, VcsWriteProvider,
 };
 use synvelis_project::vcs::{
     IndexEntryMode, ProjectScope, StagedSnapshot, VcsCancel, VcsError, VcsReadProvider,
@@ -51,6 +52,10 @@ impl VcsWriteProvider for GitVcsProvider {
         _cancel: &VcsCancel,
     ) -> StageReceipt {
         empty_receipt()
+    }
+
+    fn commit(&self, intent: &CommitIntent, cancel: &VcsCancel) -> CommitReceipt {
+        super::commit::commit(self, intent, cancel)
     }
 }
 

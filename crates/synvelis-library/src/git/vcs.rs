@@ -51,7 +51,7 @@ const HARD_MAX_HISTORY_PAGE: usize = 500;
 /// Bound on a revision expression's text length.
 const MAX_REV_EXPR_LEN: usize = 256;
 /// `ls-files --stage` record bound (same spirit as `LS_TREE_MAX_*`).
-const LS_FILES_MAX_BYTES: u64 = 64 * 1024 * 1024;
+pub(super) const LS_FILES_MAX_BYTES: u64 = 64 * 1024 * 1024;
 /// DOS device basenames never valid as blob path components on
 /// Windows — mirrors `project::DOS_DEVICES`.
 const DOS_DEVICES: &[&str] = &[
@@ -94,7 +94,7 @@ impl GitVcsConfig {
     }
 }
 
-/// A read-only Git VCS provider bound to one local worktree.
+/// A Git VCS provider bound to one local worktree.
 ///
 /// Construct via [`GitVcsProvider::open`] (or
 /// [`VcsReadProvider::detect_workspace`] for inspection first). The
@@ -103,9 +103,11 @@ impl GitVcsConfig {
 pub struct GitVcsProvider {
     runner: GitRunner,
     worktree: PathBuf,
+    pub(super) git_dir: PathBuf,
     git_common: PathBuf,
-    repository_id: String,
-    object_format: VcsObjectFormat,
+    pub(super) repository_id: String,
+    pub(super) object_format: VcsObjectFormat,
+    pub(super) commit_receipt: std::sync::Mutex<Option<super::commit::CompletedCommit>>,
     /// Binding context stored on every [`FixedVcsRevision`] — the
     /// canonical common-dir path; foreign revisions fail the check.
     context: String,
@@ -163,9 +165,11 @@ impl GitVcsProvider {
         Ok(Self {
             runner,
             worktree: probe.worktree,
+            git_dir: probe.git_dir,
             git_common: probe.git_common,
             repository_id,
             object_format: probe.object_format,
+            commit_receipt: std::sync::Mutex::new(None),
             context,
             project_root,
             blob_root,
@@ -319,7 +323,7 @@ impl GitVcsProvider {
 
     /// Pathspecs scoping index/generation reads to the bound project
     /// + blob directories. Empty result = whole index.
-    fn index_scopes(&self) -> Vec<String> {
+    pub(super) fn index_scopes(&self) -> Vec<String> {
         let mut scopes: Vec<String> = Vec::new();
         if self.project_root.is_empty() || self.blob_root.is_empty() {
             // Project at repo root, or blobs at repo root: only the
@@ -356,10 +360,7 @@ impl GitVcsProvider {
                 detail: "index listing exceeded capture bound".to_owned(),
             });
         }
-        Ok(IndexGeneration(format!(
-            "lsfiles-sha256:{}",
-            hex_lower(&Sha256::digest(&out.0))
-        )))
+        Ok(index_generation_for_listing(&out.0))
     }
 
     /// All `ls-files --stage` records under `pathspecs` (empty =
@@ -1039,8 +1040,16 @@ fn hex_lower(digest: &[u8]) -> String {
     s
 }
 
+/// W01 generation for an exact `ls-files --stage -z` byte stream.
+pub(super) fn index_generation_for_listing(listing: &[u8]) -> IndexGeneration {
+    IndexGeneration(format!(
+        "lsfiles-sha256:{}",
+        hex_lower(&Sha256::digest(listing))
+    ))
+}
+
 /// `true` when `oid` is lowercase-hex of the format's length.
-fn is_hex_oid(oid: &str, format: VcsObjectFormat) -> bool {
+pub(super) fn is_hex_oid(oid: &str, format: VcsObjectFormat) -> bool {
     oid.len() == format.oid_len()
         && oid
             .bytes()
