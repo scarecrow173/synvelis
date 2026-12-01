@@ -278,3 +278,24 @@ Wire の期待値は製品の forbidden 表を読み取って作らない。独�
 後続の接続検証は `parse`、`Gateway::bind` と adapter metadata、`GrantPolicy` の公開 decision、store/oracle/clock の順に対象を区別する。`try_consume_apply` の呼出し有無とカウンタ差分は別々に観測する。局所 proof に接続できない serde・adapter・外部依存は PT/conformance に残す。既存の M-WIRE-TOKEN、M-POL-DENY-ORDER、M-POL-BUDGET は historical PT mutation であり、新しい proof の検出能力には転用しない。
 
 `Required` / `Required候補` / `Deferred BE` / `PT十分` は保証要求の分類で、`Pass` / `Fail` / `NotRun` / `Unsupported` は実行結果である。予算は事前制約であり実績ではない。production helper、同一実装への接続、独立 oracle、到達する正例、mutation/revert/post-revert が揃わなければ、局所 BE が通っても上位契約は証明済みとしない。
+
+## slice 9 Authorization wire scan oracle
+
+| Property | 独立 oracle | 公開 `parse` の接続 |
+| --- | --- | --- |
+| GW-P01 | 独立リテラル 13 + 5 キーの全 singleton を含む。製品表との完全一致は要求しない | `documented_forbidden_lists_stay_in_product` が subset を確認 |
+| GW-P04 | authority ビットがあれば `Authority` と先頭の一致キー | `authority_fields_rejected` が生成した JSON 値で分類と field echo を確認 |
+| GW-P05 | authority がなく implicit ビットがあれば `ImplicitTarget` と先頭の一致キー | `implicit_target_fields_rejected` が生成した JSON 値で分類と field echo を確認 |
+| GW-P06 | 両ビット集合が非空なら authority が優先。両方空なら `None`。四つの分類入力の到達も確認 | `authority_precedes_implicit_target` が両方の値を生成して分類と field echo を確認 |
+
+harness は独立リテラルに対する完全一致でキーの有無を production `scan_top_level_keys` に返す。期待キーは該当 mask の最下位 set bit から求める。両 mask は上位ビットを切り落とし、仮定で入力を除外せず `2^18` 部分集合を扱う。値は helper に渡さない。実 `Map` との接続では、`valid_request_with_forbidden_keys_in_args_is_accepted` が有効な公開入力の受理と `args` の保持を確認する（GW-P07 の接続回帰であり、この BE の保証外）。
+
+対象外は任意キー集合、raw JSON の重複キーと深さ、allocation、internally tagged enum 変換、nested allow-list、`args` の意味論である。再実行・結果・変異の判定は [slice 9 の証跡](../../evidence/sv659/verification.md#slice-9-authorization-wire-scan) を参照する。
+
+`M-WIRE-SCAN-ORDER` は production helper の二つの走査順だけを逆転する。両クラスが存在する場合も拒否するが、誤った分類と field を返す。変異時は選択 Kani の期待値比較が Fail（exit 1）、公開 PT `wire::authority_precedes_implicit_target` も Fail（exit 101）。変異の復元は code head との diff が空であることと同じ選択レーンの再実行で判定する。この負例は oracle の検出能力を示すが、保証範囲は広げない。
+
+| 検証 | 結果 |
+| --- | --- |
+| GW-P01/P04/P05/P06 の Required BE | Pass。復元後 1 harness、0/271 failed、4/4 到達、79.09208 秒 |
+| 公開 `parse` と独立 subset PT | `mise run test-formal` Pass（gateway 36 件・recording 15 件）。選択 PT は復元後も Pass |
+| GW-P06 の変異対照 | Killed。二つの選択レーンが変異時に Fail し、復元後に Pass |

@@ -220,6 +220,17 @@ KANI_HARNESS=session_transitions_exhaustive \
 KANI_JOBS=1 mise run test-formal-kani   # rerun K-RJ-04
 ```
 
+Authorization wire scan（GW-P01/P04/P05/P06）の選択実行:
+
+```sh
+KANI_PACKAGE=synvelis-gateway KANI_HARNESS=wire::proofs::top_level_authorization_scan_bounded \
+KANI_JOBS=1 mise run test-formal-kani
+```
+
+Kani Verification Time の予算は 300 秒。シェルの監視上限・停止方法を記録し、Kani Verification Time、runner elapsed、shell wall-clock を分ける。該当 harness が 1 件、失敗 check が 0 件、到達条件が 4/4 件、`VERIFICATION:- SUCCESSFUL`、runner `pass`、exit 0 を確認して Pass とする。zero-match、環境不足、未完走は Pass にせず、`NotRun` と観測に基づく原因（例: `environment_blocked`、`compile`、`symex`、`solver`）を記録する。原因の自動分類や runner による peak memory 計測は未実装で、未計測なら `unmeasured` とする。
+
+この proof は `scan_top_level_keys` の有限キー射影に限る。公開 `parse` との接続は `mise run test-formal` で確認する。raw JSON の重複キーと深さ、allocation、internally tagged enum 変換、nested allow-list、`args` の意味論、認可全体を proof の Pass に含めない。
+
 - `test-formal` runs `cargo test --locked … --test formal_journal`
   for both crates — same entry as every test lane, no environment
   requirements.

@@ -467,6 +467,48 @@ assert {row["primary_layer"] for row in all_subjects} == {
 print("21 unique Properties, 9 groups, 4 layers; schema, inventory, tests and headings OK")
 ```
 
+## slice 9 Authorization wire scan
+
+- ブランチ: `feature/659-authorization-proof`。開始時と最終検証前の `git fetch origin` で `origin/main` は `825e64b59a3eef242c01c496aa5ff9c7271fb0d4`。前提 SHA と一致。
+- 最終 code head: `1f5c44711bde191f0c31d0da97e022155dcb36df`。証跡を含む PR head は自己参照できないため、PR 本文と `headRefOid` で識別する。検証済み Sync Commit は更新しない。
+- 準拠先: `POLICIES.md` §6、設計 §7.3/§7.4、検証仕様の slice 8/9、`docs/specs/formal-verification.md`、`authorization-boundary-matrix.json`、`formal-proof-runs.jsonl`。
+- `WireRequest::parse` は top-level `Map::contains_key` を production `scan_top_level_keys` に接続する。helper は値を受け取らず、分類と最初の一致キーを返す。公開エラー、nested allow-list、serde、`args` の非再走査は維持する。公開 PT は独立 subset、分類、field echo、競合時の優先順位、有効リクエストの受理と `args` の保持を照合する。
+- Required BE は独立 13 + 5 リテラルの全 `2^18` 部分集合（GW-P01/P04/P05/P06）。production 表の走査と優先順位を含むが、任意文字列集合、raw JSON の重複キーと深さ、allocation、internally tagged enum 変換、nested allow-list、`args` の意味論、`parse` 全体と製品全体の認可は含まない。
+
+### slice 9 正規レーン
+
+ホストは Windows x64（build 26300）。Kani は Ubuntu 24.04.4 / WSL2 x86_64、Cargo 1.99.0、Kani 0.68.0、CBMC 6.11.0。Windows 側 Cargo は 1.99.1。Windows 実行ログは [canonical raw output](slice9-canonical.txt)。
+
+| コマンド | OS | exit | 判定 |
+| --- | --- | --- | --- |
+| `mise run test-formal` | Windows | 0 | Pass。gateway 36 件・recording 15 件 |
+| `mise run check synvelis-gateway` | Windows | 0 | Pass |
+| `mise run lint synvelis-gateway` | Windows | 0 | Pass |
+| `mise run test synvelis-gateway` | Windows | 0 | Pass。548 件 |
+| `mise run fmt-check` | Windows | 1 | Fail / InfrastructureFailure。`os error 206` |
+| `mise exec -- prek run --all-files` | Windows | 0 | Pass（[raw output](slice9-prek.txt)） |
+| `mise exec -- cargo fmt -p synvelis-gateway -- --check` | Windows | 0 | 補助証拠は Pass。正規の workspace fmt の代替ではない |
+
+Kani は `KANI_PACKAGE=synvelis-gateway KANI_HARNESS=wire::proofs::top_level_authorization_scan_bounded KANI_JOBS=1 mise run test-formal-kani` を使用した。起動・コンパイル込みの監視は Windows Git Bash の `timeout --kill-after=10s 360s`（TERM、10 秒の猶予後 KILL）、合否判定に使う Kani Verification Time の予算は 300 秒。runner は出力を実行終了時に返すため、両タイマーは別に扱う。peak memory は `unmeasured`。
+
+| Kani 実走 | exit / runner / proof | 一致・check・到達 | Kani / runner / shell（秒） | raw output |
+| --- | --- | --- | --- | --- |
+| baseline | `0` / `pass` / Pass | 1 harness、0/271 failed、4/4 到達 | 149.46413 / 273.311 / 276 | [baseline](slice9-wire-scan-baseline.txt.gz) |
+| 変異 | `1` / `fail` / Fail | 1 harness、期待値比較のみ 1/271 failed、3/4 到達 | 58.928825 / 97.812 / 100 | [mutant](slice9-wire-scan-mutant.txt.gz) |
+| 復元後の最終 code head | `0` / `pass` / Pass | 1 harness、0/271 failed、4/4 到達 | 79.09208 / 124.449 / 127 | [final](slice9-wire-scan-final.txt.gz) |
+
+Kani の raw output は空白と警告を含む stdout/stderr をそのまま gzip 化した。`gzip -cd` で元のログを読める。実走の機械可読記録は `formal-proof-runs.jsonl`。
+
+### slice 9 変異検出
+
+`M-WIRE-SCAN-ORDER` は `scan_top_level_keys` の `authority → implicit` を `implicit → authority` に入れ替え、表・照合・戻り値の組み立ては変えなかった。一時 diff の Git blob ID は `bd1839ce61142b268275cfd482fa9b2f645cce5d`。変異差分そのものはコミットせず、完全復元の `git diff --exit-code HEAD` は exit 0（[diff check](slice9-wire-scan-revert-diff-check.txt)）。
+
+同じ選択 Kani の `actual == expected` が失敗した。Windows の選択 PT `mise run test synvelis-gateway --test formal_journal wire::authority_precedes_implicit_target` は、[baseline](slice9-wire-pt-baseline.txt) が exit 0、[変異](slice9-wire-pt-mutant.txt) が exit 101、[復元後](slice9-wire-pt-revert.txt) が exit 0。変異 PT の縮小例は `principal=null` と `selection=null` を持ち、authority ではなく `ImplicitTargetRejected { field: "selection" }` になった。変異・復元後の PT は `PROPTEST_DISABLE_FAILURE_PERSISTENCE=1` で一時回帰ファイル出力だけを抑止した。変異検出は局所 BE の保証範囲を広げない。
+
+差分確認は `git diff --check` と `git diff --cached --check` が exit 0。独立 JSON 検査で 21 件の Property ID、slice 9 の 4 件の Pass 行、3 件の proof ledger と raw output、変異 ledger を照合した。開始 base からの変更は lease 内のみ。UI・実機・外部サービスを使用しない headless slice のため、GUI/EXT 検証は対象外とした。
+
+残件: GrantPolicy の Required 局所 proof、bind と外部依存の conformance、Recovery ordering、K-RJ-01/K-GJ-01 の分解、全件コスト比較、full cause classifier、peak memory、検証済み Sync Commit。docs index は Coordinator が統合時に整備する。ローカル実走は変更範囲の証拠であり、統合は merge 後の対象 SHA の CI 証拠で判定する。
+
 ## 保証範囲と残件
 
 K-RJ-03 は製品実装 `crc32` と incremental `Crc32` API の局所的な bounded proof であり、全体ジャーナル形式・任意長入力・製品全体へ転用しない。K-RJ-04 は slice 4 で Pass しており（sync `dbddb52f20d8a98e9f5a9d6e1a6571307cfb7659`、`formal-proof-runs.jsonl` の最終 record）、`SessionState` 4×4 と acceptance gate の有限全域の内側で新しい保証が追加された。ただしこの保証は有限全域の内側だけであり、recording workflow、crash recovery、永続化 ordering の証明ではない。slice 2 時点の solver 未完了（NotRun・cause class `solver`）は歴史的記録であり、現行 verdict は slice 4 の Pass である。
