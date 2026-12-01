@@ -56,6 +56,8 @@ bash docker/verify.sh
 → `down` を順に実行する。Docker が使えない環境は `verdict=NotRun`（exit 0）、
 `.env` 未作成は `verdict=SETUP`（exit 2）。検証失敗は exit 1 とし、
 全確認と `down` が成功した場合にだけ `verdict=PASS` を出す。
+一括実行では、停止する Compose サーバと接続先を一致させるため、
+オンライン側の URL を `https://localhost:${WEBDAV_PORT:-8443}` に固定する。
 
 ### 個別操作
 
