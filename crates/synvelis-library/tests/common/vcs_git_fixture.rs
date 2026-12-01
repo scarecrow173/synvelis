@@ -62,7 +62,7 @@ impl VcsGitFixture {
         git(&repo, &["config", "filter.lfs.required", "false"]);
         let no_hooks = tmp.join("no-hooks");
         fs::create_dir_all(&no_hooks).expect("no-hooks dir");
-        let hooks_path = no_hooks.to_string_lossy().replace('\\', "/");
+        let hooks_path = plain_path(&no_hooks).to_string_lossy().replace('\\', "/");
         git(&repo, &["config", "core.hooksPath", hooks_path.as_str()]);
 
         Some(Self { tmp, repo })
@@ -117,6 +117,17 @@ impl VcsGitFixture {
     /// The repo's git common dir (`.git` for a normal worktree).
     pub fn git_common(&self) -> PathBuf {
         self.repo.join(".git")
+    }
+
+    /// Installs an executable shell hook in the fixture's isolated hook directory.
+    pub fn hook(&self, name: &str, body: &str) {
+        let path = self.tmp.join("no-hooks").join(name);
+        fs::write(&path, format!("#!/bin/sh\nset -eu\n{body}\n")).expect("write hook");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("make executable");
+        }
     }
 
     /// Lays down a local LFS object for `oid` (64-hex sha256) with

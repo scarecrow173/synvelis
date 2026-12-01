@@ -16,6 +16,7 @@
 //! can read staged/committed project bytes through it without knowing
 //! it is Git.
 
+mod commit;
 mod history;
 mod types;
 pub mod write;

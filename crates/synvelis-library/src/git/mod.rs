@@ -18,6 +18,7 @@
 //! honor `--filter` is rejected or explicitly mirrored whole per
 //! [`UnsupportedFilterPolicy`], never silently checked out.
 
+mod commit;
 mod lfs;
 mod locator;
 mod mirror;

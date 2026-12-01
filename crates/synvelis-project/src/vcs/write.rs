@@ -1,10 +1,14 @@
-//! Explicit stage planning and write contracts, independent of the read port.
+//! Explicit stage and commit contracts, independent of the read port.
 
 use std::collections::BTreeSet;
 use std::fmt;
 
 use super::{ProjectRelativePath, ProjectScope, VcsCancel, VcsObjectFormat};
 use crate::{IndexGeneration, ProjectRevision};
+
+pub use super::commit::{
+    CommitHook, CommitIdentity, CommitIntent, CommitOutcome, CommitReceipt, CommitViolation,
+};
 
 /// Caller-supplied approval for the exact intent. The caller owns consent.
 #[derive(Clone, PartialEq, Eq)]
@@ -251,7 +255,7 @@ pub struct StageReceipt {
     pub recovery: StageRecovery,
 }
 
-/// Explicit staging port, not a supertrait or extension of the read provider.
+/// Explicit write port, not a supertrait or extension of the read provider.
 pub trait VcsWriteProvider {
     /// Observes and classifies a stage request without mutating repository state.
     fn plan_stage(
@@ -269,4 +273,9 @@ pub trait VcsWriteProvider {
         actual_revision: ProjectRevision,
         cancel: &VcsCancel,
     ) -> StageReceipt;
+
+    /// Commits the exact approved staged input, without implicitly staging files.
+    fn commit(&self, _intent: &CommitIntent, _cancel: &VcsCancel) -> CommitReceipt {
+        CommitReceipt::unsupported()
+    }
 }
