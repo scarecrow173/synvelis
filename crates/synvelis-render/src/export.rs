@@ -28,7 +28,7 @@ use ruviform_audio::typed::{
     PrepareOutcome,
 };
 use ruviform_audio_core::{AudioFormat, ChannelLayout, SampleRate};
-use ruviform_graph::{GraphProject, NodeSpec};
+use ruviform_graph::{EdgeDelay, GraphProject, NodeId, NodeSpec, PortFormat, ValidatedGraph};
 use ruviform_io_file::{Durability, PublishMode, PublishOptions, SealedFile, StagedFile};
 use ruviform_io_wav::WavOutputSpec;
 use ruviform_media_core::{
@@ -104,6 +104,67 @@ const LOWER_MAX_CONNECTIONS: usize = 1 << 17;
 /// The offline build's single plan generation — a stateless export
 /// has no generation lineage; `1` is its first and only generation.
 const OFFLINE_GENERATION: u64 = 1;
+
+fn graph_failure(detail: impl Into<String>) -> ExportOutcome {
+    failed(
+        ExportStage::Compile,
+        ExportError::Graph {
+            detail: detail.into(),
+        },
+    )
+}
+
+// Match the compiler's PDC path lengths, not its delay-line allocation.
+// Playback renderers (not yet constructed) and graph boundaries have zero latency.
+fn decode_latency(
+    graph: &ValidatedGraph,
+    pending: &BTreeMap<NodeId, Box<dyn GraphProcessor>>,
+    max_delay_frames: u32,
+) -> Result<u64, ExportOutcome> {
+    let spec = graph.spec();
+    let mut parents: BTreeMap<NodeId, Vec<NodeId>> = BTreeMap::new();
+    for edge in spec.connections() {
+        let port = spec
+            .port(edge.to().port)
+            .ok_or_else(|| graph_failure("decode budget edge has no destination port"))?;
+        if !matches!(port.format(), PortFormat::Audio(_)) {
+            continue;
+        }
+        if edge.delay() != EdgeDelay::Zero {
+            return Err(graph_failure(
+                "decode budget does not support delayed audio edges",
+            ));
+        }
+        parents
+            .entry(port.owner())
+            .or_default()
+            .push(edge.from().node);
+    }
+
+    let mut accumulated = BTreeMap::new();
+    let mut total = 0;
+    for node in graph.mapping().node_order() {
+        let mut upstream_max = 0;
+        for parent in parents.get(node).into_iter().flatten() {
+            let latency = accumulated.get(parent).ok_or_else(|| {
+                graph_failure(format!(
+                    "decode budget has no upstream latency for {parent}"
+                ))
+            })?;
+            upstream_max = upstream_max.max(*latency);
+        }
+        let own = pending.get(node).map_or(0, |p| p.latency());
+        let path = u64::from(own) + upstream_max;
+        if path > u64::from(max_delay_frames) {
+            return Err(graph_failure(format!(
+                "decode budget graph latency {path} exceeds compiler limit {max_delay_frames}"
+            )));
+        }
+        accumulated.insert(*node, path);
+        total = total.max(path);
+    }
+    Ok(total)
+}
 
 #[expect(clippy::too_many_lines, reason = "one orchestration pass")]
 fn run(
@@ -258,58 +319,8 @@ fn run(
     }
     let tail = request.tail.unwrap_or(TailPolicy::None);
     let play_pos = request.range_start.saturating_sub(request.preroll);
-    let play_pos_i64 = i64::try_from(play_pos).unwrap_or(i64::MAX);
-    // The drive touches positions `[play_pos, end + tail + latency)` —
-    // declared insert latency is the only latency source in the graph,
-    // checked against `total_latency` after compile below.
-    let declared_latency: u64 = request.inserts.iter().map(Insert::declared_latency).sum();
-    let needed = play_pos
-        ..request
-            .range_end
-            .saturating_add(tail.frames())
-            .saturating_add(declared_latency);
+    let mut pending: BTreeMap<NodeId, Box<dyn GraphProcessor>> = BTreeMap::new();
 
-    let mut pending: BTreeMap<ruviform_graph::NodeId, Box<dyn GraphProcessor>> = BTreeMap::new();
-    for binding in &lowered.playbacks {
-        let opened_src = opened.get_mut(&binding.source_id).ok_or_else(|| {
-            let error = match binding.content {
-                NodeContent::Clip(clip_id) => PreflightError::MissingSource {
-                    clip_id,
-                    source_id: binding.source_id,
-                },
-                content => PreflightError::UnrenderableComp {
-                    comp_id: content.comp_id().expect("comp content carries a comp id"),
-                    detail: format!(
-                        "{content:?} references missing source {}",
-                        binding.source_id
-                    ),
-                },
-            };
-            failed(ExportStage::Prepare, error)
-        })?;
-        let decoded = decode_window(
-            &mut opened_src.reader,
-            binding.canonical,
-            binding.window,
-            needed.clone(),
-            &job.cancel,
-        )
-        .map_err(|e| match e {
-            ResolveError::Cancelled => ExportOutcome::Cancelled { phase: "prepare" },
-            e => failed(ExportStage::Prepare, e),
-        })?;
-        pending.insert(
-            binding.node_id,
-            Box::new(ClipRenderer::new(
-                decoded.planes,
-                decoded.base,
-                binding.window,
-                binding.fade,
-                play_pos_i64,
-                request.clip_support,
-            )),
-        );
-    }
     // Semantic graph nodes the lowering emitted beyond playbacks:
     // strip faders, send gains and chain processors. Fader/gain
     // stages are deterministic Synvelis processors; chain processors
@@ -321,6 +332,9 @@ fn run(
     let mut held = Vec::new();
     let block = request.max_block.max(1);
     for (node, role) in &lowered.node_roles {
+        if job.cancel.is_cancelled() {
+            return Err(ExportOutcome::Cancelled { phase: "prepare" });
+        }
         match role {
             SemanticNodeRole::Playback(_) => {}
             SemanticNodeRole::StripFader { gains, .. } => {
@@ -418,15 +432,7 @@ fn run(
         };
         pending.insert(insert.node_id, proc);
     }
-    let mut factory = |node: &NodeSpec,
-                       _existing: Option<&InstalledInfo>|
-     -> Result<PrepareOutcome, FactoryError> {
-        pending
-            .remove(&node.id())
-            .map_or(Ok(PrepareOutcome::Boundary), |p| Ok(PrepareOutcome::New(p)))
-    };
-
-    // ---- validate + compile ------------------------------------------
+    // ---- validate + size the decode window ---------------------------
     let mut graph_project = GraphProject::new();
     graph_project.prepare(lowered.spec.clone()).map_err(|e| {
         failed(
@@ -444,24 +450,81 @@ fn run(
         max_frames: usize::try_from(block).unwrap_or(usize::MAX),
         ..CompilerConfig::default()
     };
+    let budget_latency = decode_latency(validated, &pending, config.max_delay_frames)?;
+    let invalid_geometry = || {
+        failed(
+            ExportStage::Preflight,
+            PreflightError::InvalidRange {
+                detail: "render drive including tail and graph latency exceeds signed frame range"
+                    .into(),
+            },
+        )
+    };
+    let play_pos_i64 = i64::try_from(play_pos).map_err(|_| invalid_geometry())?;
+    let drive_end = request
+        .range_end
+        .checked_add(tail.frames())
+        .and_then(|end| end.checked_add(budget_latency))
+        .filter(|end| i64::try_from(*end).is_ok())
+        .ok_or_else(invalid_geometry)?;
+
+    for binding in &lowered.playbacks {
+        let opened_src = opened.get_mut(&binding.source_id).ok_or_else(|| {
+            let error = match binding.content {
+                NodeContent::Clip(clip_id) => PreflightError::MissingSource {
+                    clip_id,
+                    source_id: binding.source_id,
+                },
+                content => PreflightError::UnrenderableComp {
+                    comp_id: content.comp_id().expect("comp content carries a comp id"),
+                    detail: format!(
+                        "{content:?} references missing source {}",
+                        binding.source_id
+                    ),
+                },
+            };
+            failed(ExportStage::Prepare, error)
+        })?;
+        let decoded = decode_window(
+            &mut opened_src.reader,
+            binding.canonical,
+            binding.window,
+            play_pos..drive_end,
+            &job.cancel,
+        )
+        .map_err(|e| match e {
+            ResolveError::Cancelled => ExportOutcome::Cancelled { phase: "prepare" },
+            e => failed(ExportStage::Prepare, e),
+        })?;
+        pending.insert(
+            binding.node_id,
+            Box::new(ClipRenderer::new(
+                decoded.planes,
+                decoded.base,
+                binding.window,
+                binding.fade,
+                play_pos_i64,
+                request.clip_support,
+            )),
+        );
+    }
+
+    // ---- compile + validate the decode budget ------------------------
+    let mut factory = |node: &NodeSpec,
+                       _existing: Option<&InstalledInfo>|
+     -> Result<PrepareOutcome, FactoryError> {
+        pending
+            .remove(&node.id())
+            .map_or(Ok(PrepareOutcome::Boundary), |p| Ok(PrepareOutcome::New(p)))
+    };
     let mut prepared = PreparedRender::compile(validated, &mut factory, config, 64, 64)
         .map_err(|e| failed(ExportStage::Compile, e))?;
     let node_support = prepared.capabilities().clone();
     let total_latency = prepared.total_latency();
-    // The decode bound assumed declared insert latency is the only
-    // latency source — if the compiled graph reports more, the bound
-    // under-decoded and continuing would emit silence where content
-    // belongs. Refuse rather than ship wrong output.
-    if total_latency > declared_latency {
-        return Err(failed(
-            ExportStage::Compile,
-            ExportError::Graph {
-                detail: format!(
-                    "graph latency {total_latency} exceeds declared insert \
-                     latency {declared_latency}"
-                ),
-            },
-        ));
+    if total_latency != budget_latency {
+        return Err(graph_failure(format!(
+            "compiled graph latency {total_latency} differs from decode budget latency {budget_latency}"
+        )));
     }
 
     // ---- transport + render geometry ----------------------------------
@@ -497,11 +560,7 @@ fn run(
     });
     // Emitted position = position − total_latency ∈ [start, end+tail);
     // the job covers positions [play_pos, end+tail+latency).
-    let job_end = request
-        .range_end
-        .saturating_add(tail.frames())
-        .saturating_add(total_latency)
-        .saturating_sub(play_pos);
+    let job_end = drive_end - play_pos;
     let layout = if engine.channels == 1 {
         ChannelLayout::Mono
     } else {
