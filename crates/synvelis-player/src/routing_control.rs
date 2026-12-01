@@ -708,8 +708,6 @@ enum LowerFail {
     Unbound,
     /// [`lower_event`]'s capability/write gate rejected the write.
     Lowering(synvelis_project::Error),
-    /// Host-backed binding rejected the write before staging.
-    WriteRejected(String),
 }
 
 /// SF-ACT-06 headless control dispatcher: attaches one verified
@@ -1292,12 +1290,6 @@ impl RoutingControlDispatch {
             Err(LowerFail::Unbound) => return self.block(FastControlBlock::UnboundTarget),
             Err(LowerFail::Lowering(e)) => {
                 return self.block(FastControlBlock::Lowering(e));
-            }
-            Err(LowerFail::WriteRejected(rejection)) => {
-                return self.block(FastControlBlock::Dispatch(BindingError::WriteRejected {
-                    means: "bind".into(),
-                    rejection,
-                }));
             }
         };
         let Some(node) = surface.nodes.get_mut(&processor) else {
@@ -2807,7 +2799,12 @@ impl RoutingControlDispatch {
         };
         let node = surface.nodes.get(&processor).ok_or(LowerFail::Unbound)?;
         if let Some(rejection) = node.write_rejections.get(&write.target) {
-            return Err(LowerFail::WriteRejected(rejection.clone()));
+            return Err(LowerFail::Lowering(
+                synvelis_project::Error::WriteRejected {
+                    means: "bind".into(),
+                    rejection: rejection.clone(),
+                },
+            ));
         }
         if node.parameter_snapshot.is_some() && surface.report.unbound.contains_key(&write.target) {
             return Err(LowerFail::Unbound);
