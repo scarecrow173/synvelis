@@ -12,8 +12,24 @@
     "pr_745_merged_at_base": false,
     "sync_state": "設計同期のみ。Required proof は NotRun、検証済み Sync Commit は更新しない。"
   },
+  "slice_9": {
+    "branch": "feature/659-authorization-proof",
+    "base_sha": "825e64b59a3eef242c01c496aa5ff9c7271fb0d4",
+    "code_head_sha": "1f5c44711bde191f0c31d0da97e022155dcb36df",
+    "property_ids": ["GW-P01", "GW-P04", "GW-P05", "GW-P06"],
+    "classification": "Required",
+    "harness": "wire::proofs::top_level_authorization_scan_bounded",
+    "production_helper": "crates/synvelis-gateway/src/wire.rs::scan_top_level_keys",
+    "bounds": "独立した authority 13 + implicit 5 リテラルの全 2^18 部分集合。値は helper に渡さない。",
+    "excluded_dependencies": "任意キー集合、raw JSON 重複キーと深さ、allocation、serde internally tagged enum 変換、nested allow-list、args の意味論",
+    "kani_verification_budget_seconds": 300,
+    "rerun_method": "wire_scan_selective_kani",
+    "run_ledger": "evidence/sv659/formal-proof-runs.jsonl",
+    "test_spec": "docs/test-specs/issue-659-verification-redesign.md#slice-9-authorization-wire-scan-oracle",
+    "verification": "evidence/sv659/verification.md#slice-9-authorization-wire-scan"
+  },
   "vocabulary": {
-    "extractable": "局所判定の semantics を保って production から抽出可能。実装済みではない。",
+    "extractable": "局所判定の semantics を保って production から抽出可能。この分類だけでは実装済みを意味しない。",
     "blocked": "指定 subject 全体を直接 proof する抽出は不可。局所部分が抽出可能な場合は seam に記す。",
     "not_required": "必要保証を公開経路の PT 等で満たすためこの Property 専用の抽出は不要。",
     "classification": "要求状態と実行結果を分ける。Deferred BE は PT を外さない。PT十分は残留リスク・mutation・レビュー条件を伴う。Required候補は接続後に保証強度を確定する。"
@@ -45,6 +61,7 @@
   "rerun_methods": {
     "formal_property_lane": "既存は mise run test-formal。seed と対象 Property ID を記録し、変更影響に応じて公開入口の対象 regression を含める。",
     "future_selective_kani": "後続に harness ID を登録し、mise run test-formal-kani の選択入口で synvelis-gateway の該当 harness だけ再実行する。ID、bound、時間、verdict、mutation/revert/post-revert を記録。この slice では実行しない。",
+    "wire_scan_selective_kani": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=wire::proofs::top_level_authorization_scan_bounded KANI_JOBS=1 mise run test-formal-kani",
     "future_conformance": "後続でケースを formal lane または mise run test synvelis-gateway に登録。対象実装、対象ケースと決定的な入力/trace を記録して再実行。",
     "future_ordering_model": "必要性を判定してから model、設定、正規再実行入口を別 slice で登録。局所 proof の Pass では代用しない。"
   },
@@ -208,7 +225,7 @@
       "included_dependencies": "トップレベルキーの所属判定と走査",
       "excluded_dependencies": "serde_json::from_value、internally tagged enum、raw JSON decode",
       "assumptions": "テスト側の契約は製品 const から生成しない",
-      "bounds": "authority 13、implicit 5 を全件確認",
+      "bounds": "authority 13、implicit 5 の全 2^18 部分集合。各 singleton を含む",
       "abstractions": "製品表との完全一致でなく契約集合の包含",
       "required_assurance_kind": "Bounded Exhaustive + Property Tested",
       "classification": "Required",
@@ -223,7 +240,7 @@
       "execution_trigger": "forbidden 表、キー比較、parse 接続の変更",
       "rerun_method": [
         "formal_property_lane",
-        "future_selective_kani"
+        "wire_scan_selective_kani"
       ],
       "pure_extraction": {
         "target": "structural_scan",
@@ -250,7 +267,7 @@
           "heading": "slice 8 Authorization boundary oracle"
         }
       ],
-      "proof_verdict": "NotRun"
+      "proof_verdict": "Pass"
     },
     {
       "property_id": "GW-P02",
@@ -385,7 +402,7 @@
       "included_dependencies": "トップレベル存在照合と authority 選択",
       "excluded_dependencies": "serde_json::from_value、internally tagged enum、raw JSON decode",
       "assumptions": "値は読まないことを production helper のインターフェースで保証",
-      "bounds": "契約 13 キーの各 singleton と同じクラスの複数キー代表",
+      "bounds": "契約 13 キーの非空部分集合すべて。implicit 5 キーの有無も全組合せ",
       "abstractions": "値を観測しないキー view。文字列照合は維持",
       "required_assurance_kind": "Bounded Exhaustive + Property Tested",
       "classification": "Required",
@@ -400,7 +417,7 @@
       "execution_trigger": "authority 表、探索・field 変換の変更",
       "rerun_method": [
         "formal_property_lane",
-        "future_selective_kani"
+        "wire_scan_selective_kani"
       ],
       "pure_extraction": {
         "target": "structural_scan",
@@ -427,7 +444,7 @@
           "heading": "slice 8 Authorization boundary oracle"
         }
       ],
-      "proof_verdict": "NotRun"
+      "proof_verdict": "Pass"
     },
     {
       "property_id": "GW-P05",
@@ -445,7 +462,7 @@
       "included_dependencies": "implicit key 選択、トップレベル照合",
       "excluded_dependencies": "serde_json::from_value、internally tagged enum、raw JSON decode",
       "assumptions": "authority は含めない。競合は GW-P06 で担保",
-      "bounds": "契約 5 キーの各 singleton と同じクラスの複数キー代表",
+      "bounds": "authority キーなしで契約 5 キーの非空部分集合すべて",
       "abstractions": "値を除くがキーと位置は保持",
       "required_assurance_kind": "Bounded Exhaustive + Property Tested",
       "classification": "Required",
@@ -460,7 +477,7 @@
       "execution_trigger": "implicit 表、探索・field 変換の変更",
       "rerun_method": [
         "formal_property_lane",
-        "future_selective_kani"
+        "wire_scan_selective_kani"
       ],
       "pure_extraction": {
         "target": "structural_scan",
@@ -487,7 +504,7 @@
           "heading": "slice 8 Authorization boundary oracle"
         }
       ],
-      "proof_verdict": "NotRun"
+      "proof_verdict": "Pass"
     },
     {
       "property_id": "GW-P06",
@@ -505,7 +522,7 @@
       "included_dependencies": "二段 scan と短絡順",
       "excluded_dependencies": "serde_json::from_value、internally tagged enum、raw JSON decode",
       "assumptions": "両方を正確なキーとして表現",
-      "bounds": "契約 13×5 組を網羅。重複・同クラス全組合せは含めない",
+      "bounds": "両クラスの非空部分集合の全組合せ。各 13×5 キー対を含み、raw JSON の重複キーは含めない",
       "abstractions": "キー存在だけを見て値を除外",
       "required_assurance_kind": "Bounded Exhaustive + Property Tested",
       "classification": "Required",
@@ -520,7 +537,7 @@
       "execution_trigger": "scan 順序、早期 return、エラー合成の変更",
       "rerun_method": [
         "formal_property_lane",
-        "future_selective_kani"
+        "wire_scan_selective_kani"
       ],
       "pure_extraction": {
         "target": "structural_scan",
@@ -547,7 +564,7 @@
           "heading": "slice 8 Authorization boundary oracle"
         }
       ],
-      "proof_verdict": "NotRun"
+      "proof_verdict": "Pass"
     },
     {
       "property_id": "GW-P07",

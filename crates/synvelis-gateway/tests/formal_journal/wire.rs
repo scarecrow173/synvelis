@@ -309,10 +309,6 @@ fn is_contract_error(err: &GatewayError) -> bool {
     )
 }
 
-fn is_self_declared(result: &Result<WireRequest, GatewayError>) -> bool {
-    matches!(result, Err(GatewayError::SelfDeclaredAuthority { .. }))
-}
-
 /// Either forbidden-key rejection — the contract is top-level only.
 fn is_forbidden_rejection(result: &Result<WireRequest, GatewayError>) -> bool {
     matches!(
@@ -409,10 +405,30 @@ proptest! {
         req in arb_wire_request(),
         auth in prop::sample::select(AUTHORITY_FIELDS.to_vec()),
         implicit in prop::sample::select(IMPLICIT_TARGET_FIELDS.to_vec()),
+        auth_value in arb_json_value(),
+        implicit_value in arb_json_value(),
     ) {
-        let req = inject_top_level(&req, auth, Value::Null);
-        let req = inject_top_level(&req, implicit, Value::Null);
-        prop_assert!(is_self_declared(&WireRequest::parse(&req)));
+        let req = inject_top_level(&req, auth, auth_value);
+        let req = inject_top_level(&req, implicit, implicit_value);
+        match WireRequest::parse(&req) {
+            Err(GatewayError::SelfDeclaredAuthority { field }) => prop_assert_eq!(field, auth),
+            other => prop_assert!(false, "expected SelfDeclaredAuthority, got {:?}", other),
+        }
+    }
+
+    /// 同名キーが `args` の中だけにある有効なリクエストは受理し、値を保持する。
+    #[test]
+    fn valid_request_with_forbidden_keys_in_args_is_accepted(value in arb_json_value()) {
+        let args = json!({"principal": value, "selection": false});
+        let req = json!({
+            "request_id": "request-1",
+            "capability": {"id": "transport.play", "version": {"major": 1, "minor": 0}},
+            "schema": {"name": "transport.play", "version": {"major": 1, "minor": 0}},
+            "project": "project-00000000000000000000000000000001",
+            "consistency": {"kind": "latest"},
+            "args": args,
+        });
+        prop_assert_eq!(WireRequest::parse(&req)?.args, args);
     }
 
     /// Top-level-only contract: the same keys nested under `args`
@@ -477,5 +493,47 @@ proptest! {
             .expect("wire request is an object")
             .remove(key);
         prop_assert!(is_malformed(&WireRequest::parse(&req)));
+    }
+}
+
+#[cfg(kani)]
+mod proofs {
+    use super::{AUTHORITY_FIELDS, IMPLICIT_TARGET_FIELDS};
+    use synvelis_gateway::wire::{TopLevelScanRejection, scan_top_level_keys};
+
+    fn contains(fields: &[&str], mask: u16, key: &str) -> bool {
+        fields
+            .iter()
+            .position(|field| *field == key)
+            .is_some_and(|index| mask & (1 << index) != 0)
+    }
+
+    #[kani::proof]
+    #[kani::unwind(24)]
+    fn top_level_authorization_scan_bounded() {
+        let authority = kani::any::<u16>() & ((1 << AUTHORITY_FIELDS.len()) - 1);
+        let implicit = kani::any::<u16>() & ((1 << IMPLICIT_TARGET_FIELDS.len()) - 1);
+
+        // 値を渡さず、独立した契約リテラルを完全一致で照合する。
+        let actual = scan_top_level_keys(|key| {
+            contains(AUTHORITY_FIELDS, authority, key)
+                || contains(IMPLICIT_TARGET_FIELDS, implicit, key)
+        });
+        let expected = if authority != 0 {
+            Some(TopLevelScanRejection::Authority(
+                AUTHORITY_FIELDS[authority.trailing_zeros() as usize],
+            ))
+        } else if implicit != 0 {
+            Some(TopLevelScanRejection::ImplicitTarget(
+                IMPLICIT_TARGET_FIELDS[implicit.trailing_zeros() as usize],
+            ))
+        } else {
+            None
+        };
+        assert_eq!(actual, expected);
+        kani::cover!(authority == 0 && implicit == 0, "scan success");
+        kani::cover!(authority != 0 && implicit == 0, "authority only");
+        kani::cover!(authority == 0 && implicit != 0, "implicit target only");
+        kani::cover!(authority != 0 && implicit != 0, "both classes");
     }
 }

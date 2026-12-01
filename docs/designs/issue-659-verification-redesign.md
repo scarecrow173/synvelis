@@ -261,7 +261,7 @@ Property 単位の正本は [Authorization boundary matrix](../../evidence/sv659
 
 **構造 scan は局所抽出できる。** `WireRequest::parse` が `serde_json::Value` から現在のオブジェクトだけを見せる借用 view を作り、同じ内部 scan を呼ぶ。scan はトップレベルの authority 表、implicit 表の順に現行表の順序で探索し、該当キーをそのまま返す。次に capability、capability.version、schema、schema.version、既知タグの target、既知タグの consistency の順に許可キーを確認する。未知・非文字列・欠落タグと非 object の型判定は従来どおり serde に残す。`args` は再帰走査しない。既存の `deny_extra_keys` / `allowed_target_keys` に別の呼出元があるため、既存呼出元の結果も維持する。
 
-有限 proof はテスト側の契約キーごとの存在、両クラスの優先順位、値非依存を同一 production scan で確かめる（GW-P01/P04/P05/P06）。view のキー照合を製品と異なるロジックに置き換えない。契約外キーは production 表に追加されうるため、独立 subset pin を完全一致へ変えない。公開 `parse` の分類・field echo・エラー優先順位と受理結果を PT で接続する。raw JSON の重複キー、深さ、allocation、internally tagged enum の変換はこの proof の対象外である。
+有限 proof はテスト側の契約キーごとの存在、両クラスの優先順位、値非依存を同一 production scan で確かめる（GW-P01/P04/P05/P06）。契約外キーは production 表に追加されうるため、独立 subset pin を完全一致へ変えない。公開 `parse` の分類・field echo・エラー優先順位と受理結果を PT で接続する。raw JSON の重複キー、深さ、allocation、internally tagged enum の変換はこの proof の対象外である。
 
 **意思決定は局所抽出できるが、評価全体を単一 snapshot に置き換えない。** `evaluate_with` は descriptor、human 短絡、agent binding、grant 次元、target、effects、stage の順に評価する。production shell は到達した分岐でのみ `PolicyStore` / `ResourceOracle` / `PolicyClock` を呼び、各呼出時に得た不変の値を局所判定へ渡す。`authorize_agent` の binding 判定は ContextAuthorizer でも使う。時刻は task/permit、grant 次元、消費、消費失敗理由の各時点で採取されるため、一つの `now` に畳まない。epoch も現在の短絡条件でのみ参照する。
 
@@ -270,6 +270,14 @@ Property 単位の正本は [Authorization boundary matrix](../../evidence/sv659
 Commit の pure seam は「消費要求なし」または「対象 grant に対して原子的な消費を要求」を決めるところまでである。別の seam で store 内の現レコードに対する再検証とカウンタ遷移を判定し、呼び出しただけで消費成功とはみなさない。production shell は `try_consume_apply` の観測結果を decision に反映し、失敗時の fresh read と理由の順序を保つ。`None` budget の飽和加算、store の fail-closed、durable 記録との順序、project commit/revoke fence は別境界である。`Arc<dyn …>` を除いた harness の Pass でこれらを代用しない。
 
 後続実装は (1) scan と `Value` 接続、(2) 判定 helper と短絡・理由の接続、(3) 消費要求と store 内遷移・公開 API の接続、(4) bind と実依存の conformance、の単位で検証する。各 Required proof は production と同じ helper を通し、同じ入力の成功側も到達可能と示す。次に独立 oracle の mutation、revert、post-revert を採取する。抽出すると評価順序や比較を維持できない箇所は PT/conformance または ordering model の対象に残し、Required BE の代替 Pass にはしない。proof と探索 spike を別に記録し、timeout は Pass にせず、peak memory を取得しなければ未計測と記録する。
+
+### 7.4 slice 9 Authorization wire scan
+
+`WireRequest::parse` は object の `contains_key` を `scan_top_level_keys` に渡す。helper は分類と一致キーを `TopLevelScanRejection` で返し、公開エラーの組み立て、nested allow-list、serde 変換は `parse` に残す。結合テストの harness が製品実装を呼べるよう、helper と分類型のみ `#[doc(hidden)]` で公開する。
+
+`wire::proofs::top_level_authorization_scan_bounded` は独立リテラル 13 + 5 キーの全 `2^18` 部分集合で、無該当・authority のみ・implicit のみ・両クラス競合の分類と、該当クラスで先頭のキーを検査する。helper の型に JSON 値がなく、実 `Map` 接続の値非依存は公開 `parse` の PT で確認する。任意文字列集合との同値性、raw JSON、深さ、allocation、serde の internally tagged enum 変換、nested allow-list、`args` の意味論は proof 対象外である。
+
+復元後の最終 code head で局所 Required BE は Pass。Kani Verification Time は 79.09208 秒で、300 秒の予算内だった。runner 124.449 秒とシェル 127 秒は起動・コンパイルを含む。ベースラインと最終実走の時間差は設計変更による高速化を示さない。走査順を逆転した変異を Kani と公開 PT が検出し、復元後に両方が Pass した。詳細は [slice 9 の証跡](../../evidence/sv659/verification.md#slice-9-authorization-wire-scan) を参照する。GrantPolicy、Recovery、K-RJ-01/K-GJ-01 の分解、runner の原因分類と peak memory 計測は本 slice に含めない。
 
 ## 8. Recovery・操作順序の inventory と必要性判定
 
@@ -362,7 +370,7 @@ Ruviform へ還元すべきものは、製品固有 Property ではなく、複�
 ## 11. 次 slice への引き継ぎ
 
 - `K-RJ-01` の solver 完走（slice5 は NotRun/cause class solver）、`K-GJ-01` の coverage-preserving な次分解（slice7 は NotRun/cause class solver）、既存 pass 3 件を含む回帰、harnessごとの peak memory 計測と full cause classifier。
-- Authorization pure core の抽出可否を判断し、Wire scan・存在秘匿・descriptor・budget・grant次元・scope/effectsの代表BEを設計どおり実装するかを決める。
+- Wire scan は slice 9 の局所 helper と公開 `parse` の接続を §7.4 に記録する。次の Authorization slice は、存在秘匿・descriptor・budget・grant 次元・scope/effects の局所判定と公開 API の接続を個別に検証する。
 - Recovery ordering model の atomic action/仮定を確定し、TLA+ 等の tool-fit と最小modelを作る。
 - mutation は slice3 で CRC除去、seq検査除去、wire forbidden token削除、deny先攻順序、budget消費条件の 5 件を実施し、いずれも killed として記録した。検出能力の詳細は mutation ledger と cost matrix を正本とする。
-- slice 2 は selective interface、`K-RJ-03` の bounded pass、`K-RJ-04` の solver NotRun までを確定した。slice 3 は低コスト proof 3 件の再実行と 5 件の mutation matrix を確定した。slice 4 は K-RJ-04 の boundary 再設計と bounded pass を確定した。slice 5 は K-RJ-01 の baseline を solver 未完了として分類し、oracle を弱めず製品内部構造を再設計したが、最終 selective proof も solver 未完了だった。重い round-trip proof、Authorization pure core、Recovery ordering、full cause classifier、peak memory 計測、全件 cost comparison、Sync Commit 整備は未実装または未実走であり、証明済みとして扱わない。
+- slice 2 は selective interface、`K-RJ-03` の bounded pass、`K-RJ-04` の solver NotRun までを確定した。slice 3 は低コスト proof 3 件の再実行と 5 件の mutation matrix を確定した。slice 4 は K-RJ-04 の boundary 再設計と bounded pass を確定した。slice 5 は K-RJ-01 の baseline を solver 未完了として分類し、oracle を弱めず製品内部構造を再設計したが、最終 selective proof も solver 未完了だった。K-RJ-01/K-GJ-01 の分解、GrantPolicy の局所 proof、Recovery ordering、full cause classifier、peak memory 計測、全件 cost comparison、Sync Commit 整備は未完了であり、slice 9 の結果で代替しない。

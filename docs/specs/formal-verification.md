@@ -396,6 +396,17 @@ Specification の再構成と証跡/手順分離は引き続き `scarecrow173/sy
 
 slice 8 は設計のみで、helper 抽出・Required proof・ordering model は未実施である。JSON deserialize、adapter の authority、永続化・並行更新は局所 proof の保証外であり、既存 PT はこの証明を代替しない。Verification Specification 全体の再構成は引き続き `scarecrow173/synvelis#662` に委譲する。
 
+## synvelis#659 slice 9 Authorization wire scan
+
+Required BE `wire::proofs::top_level_authorization_scan_bounded` は、`WireRequest::parse` と同じ `scan_top_level_keys` を直接呼ぶ。独立した 13 authority + 5 implicit リテラルの全 `2^18` 部分集合（`kani::unwind(24)`）で分類・クラス優先順位・先頭一致キーを照合し、空集合を含む四つの分類入力の到達を確認する。値は helper に渡さない。`parse` との接続は実 `Map` 上の分類、field echo、複数クラスの値を変えた競合、成功側受理、`args` 非再走査を公開 PT で別に確認する。
+
+```sh
+KANI_PACKAGE=synvelis-gateway KANI_HARNESS=wire::proofs::top_level_authorization_scan_bounded \
+KANI_JOBS=1 mise run test-formal-kani
+```
+
+Kani Verification Time の予算は 300 秒。最終 code head では 79.09208 秒で Pass（該当 1 harness、失敗 0、到達 4/4）。実行結果は [slice 9 の証跡](../../evidence/sv659/verification.md#slice-9-authorization-wire-scan) を参照する。この BE は任意文字列集合、raw JSON duplicate key、深さ、allocation、internally tagged enum 変換、nested allow-list、`args` の意味論を検証しない。`parse` 全体、bind、GrantPolicy、認可全体の証明にはならない。
+
 ## Tool-fit 候補評価（再設計は synvelis#659）
 
 以下は固定順序ではなく、Property が要求する保証強度に対する
@@ -407,7 +418,7 @@ tool-fit 候補の記録である。適用可否・境界・予算は `POLICIES.
 
 | 候補 target | 対象 crate / 契約 | Kani が向く理由 |
 | --- | --- | --- |
-| `WireRequest::parse` | `synvelis-gateway` wire layer — forbidden authority/implicit-target field gate・envelope 検証 | wire codec と同型 — bounded symbolic byte 列/field 列に対し「panic なし・拒否分類が安定集合・受理なら構造契約」を尽きられる。**slice 2 で proptest 化済み**（`tests/formal_journal/wire.rs`）。Kani への適用は保留: 入力が `serde_json::Value`（CBMC 変換コスト非実用 — slice 1 と同判断）で、JSON object の symbolic 生成は harness 側で bounded key/field 列に写す設計が別途要る |
+| `WireRequest::parse` | `synvelis-gateway` wire layer — forbidden authority/implicit-target field gate・envelope 検証 | **slice 2 で proptest 化済み**。slice 9 でトップレベルの有限キー射影を Kani 対象とした。`serde_json::Value` を入力とする `parse` 全体への適用は引き続き保留 |
 | `GrantPolicy::evaluate_commit` | `synvelis-gateway` — grant/task/epoch/scope/effects の評価分岐 | 有限分岐の決定関数 — bounded symbolic `Grant`/`Task`/`scope` 入力で「決定が安定集合・deny なら拒否理由が契約内」を尽きられる。**slice 2 で proptest 化済み**（`tests/formal_journal/policy.rs`）。Kani への適用は保留: `Arc<String>`・`Arc<dyn PolicyStore>`/`Arc<dyn ResourceOracle>`/`Arc<dyn PolicyClock>` の trait object 境界が symbolic 化の前に決定的 mock 注入への設計を要求し、`String`/`BTreeSet` 系の CBMC コストも残る |
 | CommitGate CAS / idempotent ledger | `synvelis-gateway` — expected-revision CAS・`JournalIdem` keyed retry の replay 契約 | 有限状態の ledger 不変条件（同一 key は同一 outcome を replay・CAS 衝突は Conflicted）を bounded trace で尽きられる |
 
