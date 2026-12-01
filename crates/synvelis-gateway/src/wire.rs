@@ -50,6 +50,36 @@ pub const FORBIDDEN_IMPLICIT_TARGET_FIELDS: &[&str] = &[
     "current_selection",
 ];
 
+/// トップレベルキーの拒否分類と、製品表で最初に一致したフィールド名。
+#[doc(hidden)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum TopLevelScanRejection {
+    /// 自己申告の権限キー。
+    Authority(&'static str),
+    /// 暗黙の対象を指すキー。
+    ImplicitTarget(&'static str),
+}
+
+/// トップレベルキーの存在だけを照合する。権限キーを先に、各分類では製品表順に調べる。
+/// `contains_key` は当該オブジェクトのキーの有無を返す。値、入れ子、serde 変換は対象外。
+/// 結合テストの proof から `WireRequest::parse` と同じ実装を呼ぶために公開する。
+#[doc(hidden)]
+pub fn scan_top_level_keys(
+    mut contains_key: impl FnMut(&str) -> bool,
+) -> Option<TopLevelScanRejection> {
+    for &field in FORBIDDEN_AUTHORITY_FIELDS {
+        if contains_key(field) {
+            return Some(TopLevelScanRejection::Authority(field));
+        }
+    }
+    for &field in FORBIDDEN_IMPLICIT_TARGET_FIELDS {
+        if contains_key(field) {
+            return Some(TopLevelScanRejection::ImplicitTarget(field));
+        }
+    }
+    None
+}
+
 /// The wire form of an operation request.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -195,19 +225,19 @@ impl WireRequest {
     /// - [`GatewayError::MalformedRequest`] — anything else invalid.
     pub fn parse(value: &Value) -> Result<Self, GatewayError> {
         if let Some(obj) = value.as_object() {
-            for field in FORBIDDEN_AUTHORITY_FIELDS {
-                if obj.contains_key(*field) {
-                    return Err(GatewayError::SelfDeclaredAuthority {
-                        field: (*field).to_owned(),
-                    });
-                }
-            }
-            for field in FORBIDDEN_IMPLICIT_TARGET_FIELDS {
-                if obj.contains_key(*field) {
-                    return Err(GatewayError::ImplicitTargetRejected {
-                        field: (*field).to_owned(),
-                    });
-                }
+            if let Some(rejection) = scan_top_level_keys(|field| obj.contains_key(field)) {
+                return Err(match rejection {
+                    TopLevelScanRejection::Authority(field) => {
+                        GatewayError::SelfDeclaredAuthority {
+                            field: field.to_owned(),
+                        }
+                    }
+                    TopLevelScanRejection::ImplicitTarget(field) => {
+                        GatewayError::ImplicitTargetRejected {
+                            field: field.to_owned(),
+                        }
+                    }
+                });
             }
             if let Some(capability) = obj.get("capability") {
                 deny_extra_keys(capability, "capability", &["id", "version"])?;
