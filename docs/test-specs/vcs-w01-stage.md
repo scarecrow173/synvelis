@@ -32,14 +32,14 @@ Plan の接尾辞は `VCSW-STAGE-PLAN-` を前置する。[Plan 証拠台帳](..
 
 Apply の実行結果は [Apply 証拠台帳](../../evidence/sv755/vcs-w01-stage-apply.md) に記録する。
 
-| Case | 成功と判定する観測 |
-| --- | --- |
-| `VCSW-STAGE-01` | 選択した通常ファイルの更新・削除・非 ignored の追加を実 index に公開する。`[` を含む名前（Unix は `*` と `?` も含む）は literal とする。HEAD、選択外の index entry、worktree bytes は不変 |
-| `VCSW-STAGE-02` | 組み込み文字コード変換の失敗が `PartiallyStaged` / `Restored` になる。失敗パスは `Failed`、準備済みパスは `Skipped` で、実 index はバイト単位で不変 |
-| `VCSW-STAGE-03` | 未承認、不一致 revision、traversal、範囲外、ignored、欠落、LFS、gitlink、unmerged と読み取り専用 index を拒否する。Unix では symlink も確認し、合成チケット・パス・credential は診断に出さない |
-| `VCSW-STAGE-04` | 外部 writer の lock、範囲外に staged 済みの入力、準備中に変化した worktree、同じ scoped generation の外部 index 書き込みを検出する。外部 index・lock を上書きしない |
-| `VCSW-STAGE-05` | lock 取得後に取消。観測した境界を記録し、実 index・HEAD・status が不変で private index・自分の lock を残さない |
-| `VCSW-STAGE-06` | 成功の応答を失った intent を同じ provider へ再送すると、作業中の新しい内容を stage せず元の receipt を返す。provider 再作成後は stale intent を拒否する |
+| Case | 成功と判定する観測 | Windows headless |
+| --- | --- | --- |
+| `VCSW-STAGE-01` | 選択した通常ファイルの更新・削除・非 ignored の追加を実 index に公開する。`[` を含む名前（Unix は `*` と `?` も含む）は literal とする。HEAD、選択外の index entry、worktree bytes は不変 | Pass。Unix 固有の文字は NotRun |
+| `VCSW-STAGE-02` | 組み込み文字コード変換の失敗が `PartiallyStaged` / `Restored` になる。失敗パスは `Failed`、準備済みパスは `Skipped` で、実 index はバイト単位で不変 | Pass |
+| `VCSW-STAGE-03` | 未承認、不一致 revision、traversal、範囲外、ignored、欠落、LFS、gitlink、unmerged と読み取り専用 index を拒否する。Unix では symlink も確認し、合成チケット・パス・credential は診断に出さない | Pass。symlink/reparse point の実 OS 検証は NotRun |
+| `VCSW-STAGE-04` | 外部 writer の lock、範囲外に staged 済みの入力、準備中に変化した worktree、同じ scoped generation の外部 index 書き込みを検出する。外部 index・lock を上書きしない | Pass |
+| `VCSW-STAGE-05` | lock 取得後に取消。観測した境界を記録し、実 index・HEAD・status が不変で private index・自分の lock を残さない | Pass |
+| `VCSW-STAGE-06` | 成功の応答を失った intent を同じ provider へ再送すると、作業中の新しい内容を stage せず元の receipt を返す。provider 再作成後は stale intent を拒否する | Pass |
 
 ## Guarantees
 
