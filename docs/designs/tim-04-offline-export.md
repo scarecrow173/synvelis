@@ -27,4 +27,8 @@ scope は runtime `NodeId` ではなく frozen snapshot の semantic `ProcessorI
 
 install は compile と decode budget 照合の後、render geometry 構築の前に行う。これにより control traffic は capability を通過した node だけへ送られ、install/seek/play の queue rejection は最初の render callback より前に同期検出できる。control が返す frame base を正本として plan base を照合し、export 本体と同じ `play_pos` 規則で必要な `Seek` と `Play` を due 0 で stage する。program がない場合は従来どおり何も送らず、既存挙動を変えない。
 
-全 node の単純合算は分岐で過剰な decode を要求するため採用しない。先に compile する方式は未 decode の clip renderer を載せてから PCM を供給する仕組みが要る。この slice ではそれを導入せず、予測を export 内に限定する。project automation compile、実行直前 digest/provenance 照合、host seam 変更、real ABI lane は後続の責務として分離する。
+全 node の単純合算は分岐で過剰な decode を要求するため採用しない。先に compile する方式は未 decode の clip renderer を載せてから PCM を供給する仕組みが要る。この slice ではそれを導入せず、予測を export 内に限定する。
+
+AC3 の attestation 受け渡しは `ProcessorConnection` construction を変えず、trait の additive method `connect_with_offline_attestation` が sidecar を返す。real `PluginHostProcessors` は attach 済み `PluginNode` の scoped attestation を clone し、既存 `connect` 呼び出し側は従来どおり sidecar なしの connection だけを受け取る。export は sidecar を `held` と同じ lifetime で保持する。digest canonicalization は `synvelis-render` 側の versioned schema に集約し、install/seek/play 後・最初の render callback 前に実際の runtime input から再計算する。real plugin control/state を持つのに attestation がない connection、非 `Verified`、plugin binding/port format 不整合、digest mismatch はすべて output 作成前に拒否する。
+
+AC4 では attestation issuance closure が activated instance から coordinated initial state capture、host provenance、artifact hash、adapter revision、runtime digest を採取する。bridge が attach geometry と instance provenance を projection し、export が runtime digest gate を再検査する二段構成にする。PCM oracle は export 実装や WAV readback を正解にせず、fixture source PCM と event gain law から直接計算する。project automation compile、app/UI wiring、fixture scope 外の real ABI generalization は後続の責務として分離する。

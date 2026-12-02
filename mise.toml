@@ -171,6 +171,11 @@ run = "cargo build --locked -p ruviform-plugin-test-vst3 -p ruviform-plugin-test
 description = "Build the TIM-04 fixture artifacts and run the real ABI state tests"
 run = "cargo build --locked -p ruviform-plugin-test-vst3 -p ruviform-plugin-test-clap && cargo test --locked -p synvelis-player --test tim04_real_abi_state -- --ignored --test-threads=1 --nocapture"
 
+[tasks.test-tim04-offline-export-l1]
+description = "Build the TIM-04 L1 runner/fixtures and run full offline export VST3/CLAP tests"
+env = { SYNVELIS_TIM04_OFFLINE_EXPORT_L1_EVIDENCE_DIR = "../../evidence/sv764" }
+run = "cargo build --locked -p ruviform-plugin-test-vst3 -p ruviform-plugin-test-clap && cargo build --locked -p synvelis-player --bin tim04-l1-plugin-runner && cargo test --locked -p synvelis-render --test tim04_offline_export_l1 -- --ignored --test-threads=1 --nocapture"
+
 # RCD-01 opt-in 実機 lane（CI 対象外・hardware 依存）。
 # real-device feature で ruviform-audio-device/cpal を有効化し、
 # tests/real_input.rs の #[ignore] test のみを実行する。

@@ -126,6 +126,35 @@ pub enum PreflightError {
         /// Human-readable detail.
         detail: String,
     },
+    /// A host connection that presents real plugin control/state or an
+    /// offline `Verified` capability has no scoped offline attestation
+    /// for this render. Offline export fails closed rather than silently
+    /// widening the evidence scope.
+    OfflineAttestationMissing {
+        /// Semantic chain processor that owns the target node.
+        processor: ProcessorId,
+        /// Human-readable detail.
+        detail: String,
+    },
+    /// A scoped offline attestation is present but its status, plugin
+    /// identity, capture provenance or scope geometry does not match the
+    /// connection/export input.
+    OfflineAttestationScope {
+        /// Semantic chain processor that owns the target node.
+        processor: ProcessorId,
+        /// Human-readable detail.
+        detail: String,
+    },
+    /// The transport/event program digest recomputed from the exact
+    /// runtime export input differs from the attestation scope digest.
+    OfflineTransportDigestMismatch {
+        /// Semantic chain processor that owns the target node.
+        processor: ProcessorId,
+        /// Digest carried by the attestation scope.
+        expected: String,
+        /// Digest recomputed from runtime input.
+        actual: String,
+    },
     /// Semantic lowering or processor provisioning refused the
     /// build — the typed [`RoutingFault`] classification plus detail
     /// (missing port/source binding, unsupported format or channel
@@ -188,6 +217,25 @@ impl fmt::Display for PreflightError {
                 write!(
                     f,
                     "transport seek/play staging failed for {processor}: {detail}"
+                )
+            }
+            Self::OfflineAttestationMissing { processor, detail } => {
+                write!(f, "missing offline attestation for {processor}: {detail}")
+            }
+            Self::OfflineAttestationScope { processor, detail } => {
+                write!(
+                    f,
+                    "offline attestation scope mismatch for {processor}: {detail}"
+                )
+            }
+            Self::OfflineTransportDigestMismatch {
+                processor,
+                expected,
+                actual,
+            } => {
+                write!(
+                    f,
+                    "offline transport digest mismatch for {processor}: scope {expected}, runtime {actual}"
                 )
             }
             Self::RoutingLowering { fault, detail } => {

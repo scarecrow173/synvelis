@@ -18,4 +18,4 @@ relations:
 3. `tim04_offline_export.rs` で frames 137、2048、5000 の gain program、空 program の従来挙動、frame-base 不一致、control seam 不在、seek/play 不整合を headless fixture で検証する。
 4. Windows の正規 mise lane の実行結果を [証跡](../../evidence/sv764/verification.md) に記録する。ローカル検証と merge 後の SHA に対する統合 CI は別に判定する。
 
-後続は AC3 digest・scope・provenance 照合、AC4 実 ABI の独立 PCM oracle の順で進める。AC3 の seam は本 slice で決定しない。project automation compiler、app/UI wiring、ProcessorConnection/host seam 変更、real ABI lane は本 slice に含めない。docs index は Coordinator が統合時に整備する。
+AC3 は `ProcessorHost::connect_with_offline_attestation` の additive sidecar で scoped attestation を export へ渡し、`offline_attestation.rs` の schema v1 で runtime input から digest を再計算して render 前に照合する。AC4 は production scan/load/instantiate/activate/start/attach と full export API を使い、VST3/CLAP `test_stateful` L1 fixture の PCM を独立 oracle と bit-exact に照合する。project automation compiler、app/UI wiring、fixture scope 外の generalization は本 slice に含めない。docs index は Coordinator が統合時に整備する。

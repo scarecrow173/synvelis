@@ -26,8 +26,12 @@ ruviform-audio-core.workspace = true
 ruviform-rt.workspace = true
 ruviform-exec.workspace = true
 ruviform-plugin-core.workspace = true
+ruviform-audio-plugin-bridge.workspace = true
+ruviform-plugin-host.workspace = true
 
 [dev-dependencies]
+ruviform-plugin-vst3 = { workspace = true, features = ["host"] }
+ruviform-plugin-clap = { workspace = true, features = ["host"] }
 synvelis-recording = { path = "../synvelis-recording" }
 serde_json.workspace = true
 stats_alloc = "0.1"
