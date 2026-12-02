@@ -41,12 +41,12 @@ use ruviform_ui::view::{
 use serde::{Deserialize, Serialize};
 use synvelis_library::{
     AssetObservation, AssetProvider, Availability, BlobPublisher, BrowseEntry, BrowsePage,
-    BrowseRequest, BrowseScope, Coverage, EntryFacts, EntryKind, FilterSpec, ImportError,
-    ImportIntent, ImportManifest, ImportOutcome, ImportStage, ImportStore, ImportTarget,
-    ObservedAt, OpaqueLocator, OpaquePageCursor, PinnedAssetRef, PreviewPlan, PrincipalId,
-    ProjectBlobStore, ProvenanceRecord, ProviderCapabilities, ProviderContext, ProviderError,
-    ProviderErrorKind, ProviderId, ProviderRegistry, RemoteAssetRef, SearchQuery, SortSpec,
-    import_verified, rebase_import,
+    BrowseRequest, BrowseScope, Coverage, CredentialResolver, EntryFacts, EntryKind, FilterSpec,
+    ImportError, ImportIntent, ImportManifest, ImportOutcome, ImportStage, ImportStore,
+    ImportTarget, ObservedAt, OpaqueLocator, OpaquePageCursor, PinnedAssetRef, PreviewPlan,
+    PrincipalId, ProjectBlobStore, ProvenanceRecord, ProviderCapabilities, ProviderContext,
+    ProviderError, ProviderErrorKind, ProviderId, ProviderRegistry, RemoteAssetRef, SearchQuery,
+    SortSpec, import_verified, rebase_import,
 };
 use synvelis_project::{ClipId, ImportId, ProjectController, ProjectRevision};
 
@@ -60,6 +60,8 @@ fn kind_tag(kind: ProviderErrorKind) -> String {
         ProviderErrorKind::RevisionGone => "revision-gone",
         ProviderErrorKind::PermissionDenied => "permission-denied",
         ProviderErrorKind::AuthExpired => "auth-expired",
+        ProviderErrorKind::CredentialMissing => "credential-missing",
+        ProviderErrorKind::CredentialStoreUnavailable => "credential-store-unavailable",
         ProviderErrorKind::Offline => "offline",
         ProviderErrorKind::RateLimited => "rate-limited",
         ProviderErrorKind::TransientIo => "transient-io",
@@ -92,6 +94,8 @@ fn provider_kind_from_tag(tag: &str) -> Option<ProviderErrorKind> {
         "revision-gone" => ProviderErrorKind::RevisionGone,
         "permission-denied" => ProviderErrorKind::PermissionDenied,
         "auth-expired" => ProviderErrorKind::AuthExpired,
+        "credential-missing" => ProviderErrorKind::CredentialMissing,
+        "credential-store-unavailable" => ProviderErrorKind::CredentialStoreUnavailable,
         "offline" => ProviderErrorKind::Offline,
         "rate-limited" => ProviderErrorKind::RateLimited,
         "transient-io" => ProviderErrorKind::TransientIo,
@@ -146,6 +150,12 @@ pub enum LibraryReason {
     PermissionDenied,
     /// Credentials expired or were revoked.
     AuthExpired,
+    /// The credential the operation needs is absent — re-authentication
+    /// can supply it.
+    CredentialMissing,
+    /// The credential store itself cannot be used — unreachable,
+    /// locked, or unsupported on this platform.
+    CredentialStoreUnavailable,
     /// The object is missing on the provider.
     Missing,
     /// A page cursor failed validation (foreign provider, changed
@@ -186,6 +196,8 @@ impl LibraryReason {
             Self::Offline => "offline",
             Self::PermissionDenied => "permission-denied",
             Self::AuthExpired => "auth-expired",
+            Self::CredentialMissing => "credential-missing",
+            Self::CredentialStoreUnavailable => "credential-store-unavailable",
             Self::Missing => "missing",
             Self::CursorInvalid => "cursor-invalid",
             Self::SourceChanged => "source-changed",
@@ -235,6 +247,10 @@ impl LibraryFault {
             ProviderErrorKind::NotFound => LibraryReason::Missing,
             ProviderErrorKind::PermissionDenied => LibraryReason::PermissionDenied,
             ProviderErrorKind::AuthExpired => LibraryReason::AuthExpired,
+            ProviderErrorKind::CredentialMissing => LibraryReason::CredentialMissing,
+            ProviderErrorKind::CredentialStoreUnavailable => {
+                LibraryReason::CredentialStoreUnavailable
+            }
             ProviderErrorKind::Offline => LibraryReason::Offline,
             ProviderErrorKind::UnsupportedCapability => LibraryReason::UnsupportedCapability,
             ProviderErrorKind::PreconditionFailed
@@ -706,6 +722,11 @@ pub struct LibraryViewModel {
     /// The pinned ref + intent of the last import attempt, kept so
     /// `import.retry`/`import.rebase` replay the same digest.
     pending_import: Option<(PinnedAssetRef, ImportIntent)>,
+    /// App-owned credential resolver shared into every provider
+    /// context this model builds. `None` leaves provider calls
+    /// credentialless; remote providers then fail typed instead of
+    /// receiving a substitute secret.
+    credentials: Option<Arc<dyn CredentialResolver>>,
 }
 
 impl LibraryViewModel {
@@ -718,7 +739,15 @@ impl LibraryViewModel {
             state: LibraryViewState::default(),
             preview_cancel: synvelis_library::CancellationToken::new(),
             pending_import: None,
+            credentials: None,
         }
+    }
+
+    /// Shares the app-owned credential resolver into contexts built
+    /// after this call. The resolver itself remains owned by the app;
+    /// models retain only the same `Arc` handle.
+    pub fn set_credentials(&mut self, credentials: Option<Arc<dyn CredentialResolver>>) {
+        self.credentials = credentials;
     }
 
     /// The view-local state (read-only projection source).
@@ -854,7 +883,9 @@ impl LibraryViewModel {
     /// cancel token so a `preview.cancel` can never leak cancellation
     /// into browse/stat/pin/import calls.
     fn context(&self) -> ProviderContext {
-        ProviderContext::new(self.principal.clone())
+        let mut cx = ProviderContext::new(self.principal.clone());
+        cx.credentials.clone_from(&self.credentials);
+        cx
     }
 
     /// The preview-scoped context — the only call family that carries
@@ -2612,6 +2643,9 @@ pub struct LibraryViews {
     /// close. Worker threads hold the `Arc`; `Mutex` guards never
     /// cover provider or filesystem I/O.
     jobs: std::sync::Arc<std::sync::Mutex<LibraryJobLedger>>,
+    /// Optional app-owned credential resolver attached directly to
+    /// every provider context built for browse/preview/import/reconcile.
+    credentials: Option<Arc<dyn CredentialResolver>>,
 }
 
 impl std::fmt::Debug for LibraryViews {
@@ -2619,6 +2653,7 @@ impl std::fmt::Debug for LibraryViews {
         f.debug_struct("LibraryViews")
             .field("models", &self.models.keys().collect::<Vec<_>>())
             .field("backend", &self.backend.is_some())
+            .field("credentials", &self.credentials.is_some())
             .field(
                 "jobs",
                 &self
@@ -2645,7 +2680,24 @@ impl LibraryViews {
             models: std::collections::BTreeMap::new(),
             backend: None,
             jobs: std::sync::Arc::new(std::sync::Mutex::new(LibraryJobLedger::default())),
+            credentials: None,
         }
+    }
+
+    /// Attaches (or replaces) the app-owned credential resolver. The
+    /// same `Arc` is propagated to already-materialized models and to
+    /// models created later, so job/sync/reconcile paths never diverge.
+    pub fn set_credentials(&mut self, credentials: Option<Arc<dyn CredentialResolver>>) {
+        for model in self.models.values_mut() {
+            model.set_credentials(credentials.clone());
+        }
+        self.credentials = credentials;
+    }
+
+    /// The attached credential resolver, when one is bound.
+    #[must_use]
+    pub fn credentials(&self) -> Option<Arc<dyn CredentialResolver>> {
+        self.credentials.clone()
     }
 
     /// Binds (or rebinds) the provider registry + principal every
@@ -2678,10 +2730,10 @@ impl LibraryViews {
     ) -> Option<&mut LibraryViewModel> {
         if !self.models.contains_key(&view) {
             let backend = self.backend.as_ref()?;
-            self.models.insert(
-                view,
-                LibraryViewModel::new(Arc::clone(&backend.registry), backend.principal.clone()),
-            );
+            let mut model =
+                LibraryViewModel::new(Arc::clone(&backend.registry), backend.principal.clone());
+            model.set_credentials(self.credentials.clone());
+            self.models.insert(view, model);
         }
         self.models.get_mut(&view)
     }
@@ -2761,7 +2813,8 @@ impl LibraryViews {
                     .map(|p| (p, b.principal.clone()))
             })) {
                 Some((ports, (provider, principal))) => {
-                    let cx = ProviderContext::new(principal);
+                    let mut cx = ProviderContext::new(principal);
+                    cx.credentials.clone_from(&self.credentials);
                     let rev_before = controller.live_revision();
                     let stage_dir = ports.store.staging_dir(intent.import_id);
                     match import_verified(

@@ -73,11 +73,11 @@ use synvelis_app::plugin_dock::NativeSlotProjectionState;
 use synvelis_app::screens::mount_library_view;
 use synvelis_app::script_editor::ScriptEditorHost;
 use synvelis_app::{
-    AutomationScreenPublish, ExplicitPluginRegistry, LibraryImportServices, LogSettings,
-    MainScreenState, MountSpec, NativeShell, PendingMount, SynvelisApp, VcsScreenState,
-    compose_product_routing_with_plugins, log_screen_state_update, main_view_id, main_view_targets,
-    mount_automation_view, mount_main_view, mount_secondary_view, mount_vcs_history_view,
-    parse_artifact_specs, secondary_view_id, secondary_view_targets,
+    AssetCredentialResolver, AutomationScreenPublish, ExplicitPluginRegistry,
+    LibraryImportServices, LogSettings, MainScreenState, MountSpec, NativeShell, PendingMount,
+    SynvelisApp, VcsScreenState, compose_product_routing_with_plugins, log_screen_state_update,
+    main_view_id, main_view_targets, mount_automation_view, mount_main_view, mount_secondary_view,
+    mount_vcs_history_view, parse_artifact_specs, secondary_view_id, secondary_view_targets,
 };
 
 /// UI tick cadence — job drain, outbox flush, and clock advance rate.
@@ -900,6 +900,7 @@ fn compose_app(
 
     open_boot_project(&mut app);
     compose_product_routing(&mut app)?;
+    app.set_credential_resolver(Arc::new(AssetCredentialResolver::system()));
     compose_library_backend(&mut app);
     compose_library_import(&mut app);
 

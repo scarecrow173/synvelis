@@ -6745,11 +6745,13 @@ impl SynvelisApp {
                     .backend()
                     .map(|b| b.principal.clone())
                     .ok_or_else(Self::library_unavailable)?;
+                let credentials = views.credentials();
                 let model = views
                     .model_mut(inst)
                     .ok_or_else(Self::library_unavailable)?;
-                let job_cx = |token: synvelis_library::CancellationToken| {
+                let job_cx = move |token: synvelis_library::CancellationToken| {
                     let mut cx = synvelis_library::ProviderContext::new(principal.clone());
+                    cx.credentials.clone_from(&credentials);
                     cx.cancel = token;
                     cx
                 };

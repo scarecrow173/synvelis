@@ -34,7 +34,7 @@ use ruviform_ui::view::{AttachEpoch, AttachEpochAllocator};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use synvelis_library::{GitVcsConfig, GitVcsProvider};
+use synvelis_library::{CredentialResolver, GitVcsConfig, GitVcsProvider};
 use synvelis_project::vcs::{
     ProjectPath, VcsError, VcsHistoryAdapter, VcsHistoryBackend, VcsReadProvider,
 };
@@ -393,6 +393,10 @@ pub struct SynvelisApp {
     /// every library op silently degrades to `unavailable` after any
     /// project switch.
     pub(crate) library_backend: Option<synvelis_workspace::LibraryBackend>,
+    /// App-owned credential resolver shared into non-realtime Asset
+    /// Library provider contexts. The `Arc` is cloned into workspace
+    /// views/job contexts; no secret is retained by the app itself.
+    pub(crate) credential_resolver: Option<Arc<dyn CredentialResolver>>,
 }
 
 /// The import-side backends `syn.library.*` import actions borrow for
@@ -445,6 +449,7 @@ impl SynvelisApp {
             autx_publish_rev: Cell::new(0),
             library_import: None,
             library_backend: None,
+            credential_resolver: None,
         }
     }
 
@@ -457,7 +462,20 @@ impl SynvelisApp {
     /// `project.new`/`open`/`reload`.
     pub fn set_library_backend(&mut self, backend: synvelis_workspace::LibraryBackend) {
         self.workspace.library_mut().set_backend(backend.clone());
+        self.workspace
+            .library_mut()
+            .set_credentials(self.credential_resolver.clone());
         self.library_backend = Some(backend);
+    }
+
+    /// Retains the app-owned credential resolver and attaches it to the
+    /// current Asset Library views. Project rebuilds re-apply this same
+    /// resolver through [`Self::bind_library_backend`].
+    pub fn set_credential_resolver(&mut self, resolver: Arc<dyn CredentialResolver>) {
+        self.credential_resolver = Some(resolver);
+        self.workspace
+            .library_mut()
+            .set_credentials(self.credential_resolver.clone());
     }
 
     /// Rebinds the retained [`Self::library_backend`] onto the current
@@ -467,6 +485,9 @@ impl SynvelisApp {
         if let Some(backend) = &self.library_backend {
             self.workspace.library_mut().set_backend(backend.clone());
         }
+        self.workspace
+            .library_mut()
+            .set_credentials(self.credential_resolver.clone());
     }
 
     /// Supplies the read-only Script API model and analyzer registry before

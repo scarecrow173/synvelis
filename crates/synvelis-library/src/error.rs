@@ -21,6 +21,17 @@ pub enum ProviderErrorKind {
     PermissionDenied,
     /// Credentials expired or were revoked.
     AuthExpired,
+    /// The credential the operation needs is absent — the store has
+    /// no entry for the key, or the principal context carries none.
+    /// Distinct from [`ProviderErrorKind::AuthExpired`] (a credential
+    /// exists but is no longer valid): re-authentication can supply
+    /// the missing entry.
+    CredentialMissing,
+    /// The credential store itself cannot be used — the backend is
+    /// unreachable, locked, or unsupported on this platform. Distinct
+    /// from [`ProviderErrorKind::CredentialMissing`] (the store works
+    /// but holds no entry): the lookup never completed.
+    CredentialStoreUnavailable,
     /// The provider backend is unreachable (remote providers).
     Offline,
     /// The backend asked the caller to slow down.
@@ -148,9 +159,13 @@ const fn default_retry(kind: ProviderErrorKind) -> RetryAdvice {
         | ProviderErrorKind::CursorInvalid
         | ProviderErrorKind::TlsVerification
         | ProviderErrorKind::Cancelled => RetryAdvice::Never,
-        ProviderErrorKind::TransientIo | ProviderErrorKind::Offline => RetryAdvice::After(None),
+        ProviderErrorKind::TransientIo
+        | ProviderErrorKind::Offline
+        | ProviderErrorKind::CredentialStoreUnavailable => RetryAdvice::After(None),
         ProviderErrorKind::RateLimited => RetryAdvice::After(Some(Duration::from_secs(1))),
-        ProviderErrorKind::AuthExpired => RetryAdvice::AfterAuth,
+        ProviderErrorKind::AuthExpired | ProviderErrorKind::CredentialMissing => {
+            RetryAdvice::AfterAuth
+        }
         ProviderErrorKind::RevisionGone
         | ProviderErrorKind::PreconditionFailed
         | ProviderErrorKind::SourceChanged => RetryAdvice::AfterUserRePin,
@@ -172,9 +187,10 @@ impl From<ProviderError> for std::io::Error {
     fn from(err: ProviderError) -> Self {
         let kind = match err.kind() {
             ProviderErrorKind::NotFound => std::io::ErrorKind::NotFound,
-            ProviderErrorKind::PermissionDenied | ProviderErrorKind::AuthExpired => {
-                std::io::ErrorKind::PermissionDenied
-            }
+            ProviderErrorKind::PermissionDenied
+            | ProviderErrorKind::AuthExpired
+            | ProviderErrorKind::CredentialMissing => std::io::ErrorKind::PermissionDenied,
+            ProviderErrorKind::CredentialStoreUnavailable => std::io::ErrorKind::Unsupported,
             ProviderErrorKind::Cancelled => std::io::ErrorKind::Interrupted,
             ProviderErrorKind::IntegrityMismatch
             | ProviderErrorKind::InvalidMedia

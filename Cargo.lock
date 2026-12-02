@@ -7706,6 +7706,7 @@ dependencies = [
 name = "synvelis-app"
 version = "0.1.0"
 dependencies = [
+ "keyring",
  "rust-embed",
  "ruviform-audio",
  "ruviform-audio-core",

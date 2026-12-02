@@ -42,6 +42,9 @@ ruviform-ui-test = { workspace = true, optional = true }
 rust-embed = { workspace = true, optional = true }
 synvelis-theme = { workspace = true, optional = true }
 
+[target.'cfg(windows)'.dependencies]
+keyring.workspace = true
+
 [dev-dependencies]
 stats_alloc = "0.1"
 ruviform-ui-test.workspace = true
