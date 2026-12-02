@@ -39,6 +39,7 @@ pub mod assets;
 pub mod automation;
 pub mod binding;
 pub mod composition;
+pub mod credentials;
 pub mod engine;
 pub mod error;
 pub mod host;
@@ -76,6 +77,11 @@ pub use composition::{
     ProductOutOfProcessPlugin, ProductPlugin, compose_product_routing,
     compose_product_routing_with_plugins, compose_routing_engine,
     compose_routing_engine_with_out_of_process,
+};
+pub use credentials::{
+    AssetCredentialResolver, CREDENTIAL_ENVELOPE_PREFIX, CREDENTIAL_STORE_SERVICE,
+    CredentialEntryState, CredentialStore, CredentialStoreFailure, credential_store_user,
+    encode_credential_envelope,
 };
 pub use engine::{SessionEngineConfig, SessionEngineError, SessionRoutingEngine};
 pub use error::{AppError, AssetError, AssetErrorKind};
