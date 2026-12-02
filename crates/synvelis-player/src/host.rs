@@ -102,6 +102,18 @@ pub struct ProcessorConnection {
     pub state_handle: Option<PluginHandle>,
 }
 
+/// A successful connect plus the scoped offline-render attestation the
+/// attached node carried. The sidecar keeps non-RT verification evidence
+/// out of the RT processor while giving offline render exactly the same
+/// lifetime boundary as the connection itself.
+pub struct AttestedProcessorConnection {
+    /// The processor connection.
+    pub connection: ProcessorConnection,
+    /// Scoped attestation cloned from the attached [`PluginNode`], when
+    /// the host issued one for this exact instance.
+    pub offline_attestation: Option<OfflineRenderAttestation>,
+}
+
 /// One-shot access to a published generation's chain-processor
 /// control channel — the non-RT halves a caller needs to drive
 /// [`crate::ParamDispatch`] for exactly this generation's plugin
@@ -243,6 +255,24 @@ pub trait ProcessorHost {
         &mut self,
         request: ProcessorConnectRequest,
     ) -> Result<ProcessorConnection, ProcessorConnectError>;
+
+    /// Connects and returns any scoped offline attestation beside the
+    /// connection. Hosts without attestation evidence use this default;
+    /// real plugin hosts override it so offline render does not need to
+    /// reach through the type-erased RT processor.
+    ///
+    /// # Errors
+    /// Same as [`Self::connect`].
+    fn connect_with_offline_attestation(
+        &mut self,
+        request: ProcessorConnectRequest,
+    ) -> Result<AttestedProcessorConnection, ProcessorConnectError> {
+        self.connect(request)
+            .map(|connection| AttestedProcessorConnection {
+                connection,
+                offline_attestation: None,
+            })
+    }
 
     /// Vends a non-RT parameter endpoint for a retained instance.
     fn parameter_snapshot_endpoint(
@@ -694,21 +724,12 @@ impl PluginReportDrain {
     }
 }
 
-impl ProcessorHost for PluginHostProcessors {
-    fn parameter_snapshot_endpoint(
-        &self,
-        handle: PluginHandle,
-    ) -> Option<PluginParameterSnapshotEndpoint> {
-        Some(PluginParameterSnapshotEndpoint {
-            host: Rc::clone(&self.host),
-            handle,
-        })
-    }
-
-    fn connect(
+impl PluginHostProcessors {
+    fn connect_core(
         &mut self,
-        request: ProcessorConnectRequest,
-    ) -> Result<ProcessorConnection, ProcessorConnectError> {
+        request: &ProcessorConnectRequest,
+    ) -> Result<(ProcessorConnection, Option<OfflineRenderAttestation>), ProcessorConnectError>
+    {
         let ProcessorBinding::Resolved(plugin) = &request.processor.binding else {
             return Err(ProcessorConnectError::Unavailable);
         };
@@ -721,7 +742,7 @@ impl ProcessorHost for PluginHostProcessors {
         // TIM-03: the boundary declaration is evaluated before any
         // instance exists — a refused capability/precision fails the
         // connect with nothing to tear down.
-        let delivery = self.boundary_delivery(&request, &process_config)?;
+        let delivery = self.boundary_delivery(request, &process_config)?;
         let mut host = self.host.borrow_mut();
         let handle = instantiate(&mut host, plugin)?;
         // From here on the instance exists — every failure path must
@@ -729,7 +750,7 @@ impl ProcessorHost for PluginHostProcessors {
         let result = connect_attached(
             &mut host,
             handle,
-            &request,
+            request,
             process_config,
             delivery,
             self.offline_attestation.as_deref_mut(),
@@ -751,18 +772,55 @@ impl ProcessorHost for PluginHostProcessors {
                         .borrow_mut()
                         .insert(request.processor.id, params.clone());
                 }
-                Ok(ProcessorConnection {
-                    processor: Box::new(attached.node),
-                    lease,
-                    control: Some(attached.control),
-                    state_handle: Some(handle),
-                })
+                let offline_attestation = attached.node.offline_attestation().cloned();
+                Ok((
+                    ProcessorConnection {
+                        processor: Box::new(attached.node),
+                        lease,
+                        control: Some(attached.control),
+                        state_handle: Some(handle),
+                    },
+                    offline_attestation,
+                ))
             }
             Err(error) => {
                 teardown(&mut host, handle);
                 Err(error)
             }
         }
+    }
+}
+
+impl ProcessorHost for PluginHostProcessors {
+    fn parameter_snapshot_endpoint(
+        &self,
+        handle: PluginHandle,
+    ) -> Option<PluginParameterSnapshotEndpoint> {
+        Some(PluginParameterSnapshotEndpoint {
+            host: Rc::clone(&self.host),
+            handle,
+        })
+    }
+
+    fn connect(
+        &mut self,
+        request: ProcessorConnectRequest,
+    ) -> Result<ProcessorConnection, ProcessorConnectError> {
+        self.connect_core(&request)
+            .map(|(connection, _)| connection)
+    }
+
+    fn connect_with_offline_attestation(
+        &mut self,
+        request: ProcessorConnectRequest,
+    ) -> Result<AttestedProcessorConnection, ProcessorConnectError> {
+        self.connect_core(&request)
+            .map(
+                |(connection, offline_attestation)| AttestedProcessorConnection {
+                    connection,
+                    offline_attestation,
+                },
+            )
     }
 
     /// Vends the [`BoundarySessionSpec`] `connect` resolved for this

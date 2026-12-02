@@ -23,4 +23,8 @@ program の対象は frozen snapshot に存在し、offline lowering で chain p
 
 重複 scope、snapshot に存在しない scope、chain processor node へ lower されない scope、frame-base 不一致は `InvalidTransportProgram` とする。control seam 不在または install queue rejection は `TransportProgramInstall`、必要な seek/play の staging rejection は `TransportProgramSeekPlay` とする。いずれも output を作らず fail closed で停止し、呼び出し側が区別できる。install 済みの別 node があっても render は開始せず、generation の lease drop による従来の teardown に任せる。
 
-host 不在の chain processor は `PluginUnavailable`、`Verified` でない instance は `OfflineCapabilityMismatch` のまま拒否する。既存の scoped attestation の意味は変更しない。実行直前の digest・scope・provenance 照合 (AC3)、実 VST3/CLAP の full export (AC4) は後続とする。
+host 不在の chain processor は `PluginUnavailable`、`Verified` でない instance は `OfflineCapabilityMismatch` のまま拒否する。既存の scoped attestation の意味は変更しない。
+
+AC3 では、real plugin control/state を持つ offline connection に scoped attestation を要求する。attestation は `Verified` で、semantic plugin binding の id/version と接続 port format に一致しなければならない。export は schema `synvelis-offline-transport-program/1` に従い、export geometry、seek/play、node scope、frame base、event position/source sequence/param id/value bits、decode する verified source の content digest/window/range から runtime digest を再計算する。最初の render callback の前に照合し、digest mismatch、必要な attestation 欠落、scope/provenance 不整合を `OfflineTransportDigestMismatch`、`OfflineAttestationMissing`、`OfflineAttestationScope` として fail closed にする。attestation 内 digest を正解として再利用しない。
+
+AC4 の fixture scope は 48 kHz stereo、8192-frame block、lookahead 64、latency 524288、live input なし、range `0..4096`、tail `Known(4096)`、frames 137/2048/5000 の gain programである。production host/bridge 経由の VST3/CLAP `test_stateful` L1 instance を full export API で render し、deterministic source PCM と event gain law から独立に計算した PCM oracle と bit-exact で照合する。fixture scope 外への generalization はしない。

@@ -19,6 +19,7 @@ pub mod error;
 pub mod export;
 pub mod invalidation;
 pub mod job;
+pub mod offline_attestation;
 pub mod plugin_state;
 pub mod policy;
 pub mod preflight;
@@ -42,6 +43,10 @@ pub use invalidation::{
     ChangedObject, InvalidationPlan, InvalidationReason, classify_invalidation,
 };
 pub use job::{CapabilityEvidence, ExportJob, ExportOutcome, ExportReceipt, ExportStage, stage_of};
+pub use offline_attestation::{
+    RuntimeDigestGeometry, RuntimeDigestNode, RuntimeDigestSource, TRANSPORT_PROGRAM_SCHEMA_V1,
+    offline_node_transport_commands, runtime_transport_program_digest, sha256_hex,
+};
 pub use plugin_state::{
     PersistedPluginStateProjection, PluginStateProjectionError, PluginStateProjectionSource,
 };

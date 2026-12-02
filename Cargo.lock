@@ -7877,6 +7877,7 @@ version = "0.1.0"
 dependencies = [
  "ruviform-audio",
  "ruviform-audio-core",
+ "ruviform-audio-plugin-bridge",
  "ruviform-exec",
  "ruviform-graph",
  "ruviform-io-file",
@@ -7885,7 +7886,10 @@ dependencies = [
  "ruviform-media-core",
  "ruviform-media-io",
  "ruviform-media-reader",
+ "ruviform-plugin-clap",
  "ruviform-plugin-core",
+ "ruviform-plugin-host",
+ "ruviform-plugin-vst3",
  "ruviform-rt",
  "serde",
  "serde_json",
