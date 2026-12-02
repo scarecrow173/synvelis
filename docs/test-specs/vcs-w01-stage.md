@@ -37,13 +37,13 @@ Apply の実行結果は [Apply 証拠台帳](../../evidence/sv755/vcs-w01-stage
 | `VCSW-STAGE-01` | 選択した通常ファイルの更新・削除・非 ignored の追加を実 index に公開する。`[` を含む名前（Unix は `*` と `?` も含む）は literal とする。HEAD、選択外の index entry、worktree bytes は不変 | Pass。Unix 固有の文字は NotRun |
 | `VCSW-STAGE-02` | 組み込み文字コード変換の失敗が `PartiallyStaged` / `Restored` になる。失敗パスは `Failed`、準備済みパスは `Skipped` で、実 index はバイト単位で不変 | Pass |
 | `VCSW-STAGE-03` | 未承認、不一致 revision、traversal、範囲外、ignored、欠落、LFS、gitlink、unmerged と読み取り専用 index を拒否する。Unix では symlink も確認し、合成チケット・パス・credential は診断に出さない | Pass。symlink/reparse point の実 OS 検証は NotRun |
-| `VCSW-STAGE-04` | 外部 writer の lock、範囲外に staged 済みの入力、準備中に変化した worktree、同じ scoped generation の外部 index 書き込みを検出する。外部 index・lock を上書きしない | Pass |
+| `VCSW-STAGE-04` | 外部 writer の lock、範囲外に staged 済みの入力、準備中に原子置換で変化した worktree、準備用 Git コマンド失敗と同時の外部変更、同じ scoped generation の外部 index 書き込みを検出する。外部 index・lock を上書きしない | Pass |
 | `VCSW-STAGE-05` | lock 取得後に取消。観測した境界を記録し、実 index・HEAD・status が不変で private index・自分の lock を残さない | Pass |
 | `VCSW-STAGE-06` | 成功の応答を失った intent を同じ provider へ再送すると、作業中の新しい内容を stage せず元の receipt を返す。provider 再作成後は stale intent を拒否する | Pass |
 
 ## Guarantees
 
-Git fixture は `git rev-parse`、index 世代、`git ls-files --stage`、`git status --porcelain`、生 index と必要な worktree bytes を独立の oracle とする。fixture setup の stage や commit は比較区間の外で行い、並行 case だけ明示的な外部変更を区間内に入れる。拒否の Pass は拒否が正しいことを示し、stage 成功を示さない。
+Git fixture は `git rev-parse`、index 世代、`git ls-files --stage`、`git status --porcelain`、生 index と必要な worktree bytes を独立の oracle とする。fixture setup の stage や commit は比較区間の外で行い、並行 case だけ明示的な外部変更を区間内に入れる。準備中の編集は private index 出現を同期点とし、準備時間を保持する sparse ファイルと原子置換を使う。truncate 中の非原子的なバイト列を Git へ読ませることは oracle にしない。拒否の Pass は拒否が正しいことを示し、stage 成功を示さない。
 
 ## Non-goals
 
