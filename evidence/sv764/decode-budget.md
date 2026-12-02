@@ -12,6 +12,6 @@ Windows x86_64 で `StaticProcessorHost` に headless Rust processor を登録�
 
 oracle は入力 WAV の位置関数から出力を計算する。単一経路で最初と最後の stereo PCM は `[-0.25, -0.2491455078125]` と `[0.12310791015625, 0.12353515625]`。末尾の gain に使う入力は frame 532479 にあり、従来の `0..8192` decode で無音になれば最終 PCM が変わる。並列ケースでは 526359 の単純合算ではなく、`max(524288, 2048) + 23` の 524311 を確認した。
 
-AC2 event-install contract は headless fixture で実施済みだが、real ABI/scoped offline equivalence の証拠ではない（[event-program](event-program.md)）。AC3 digest・scope・provenance 照合、AC4 実 VST3/CLAP full export は `NotRun`。sv128 の direct `PreparedRender` 実測は AC4 の証拠に含めない。ABI 全体、市販 plugin、GUI、AudioLens、3OS、製品最終受入については判定しない。
+AC2 event-install contract は headless fixture で実施済みだが、real ABI/scoped offline equivalence の証拠ではない（[event-program](event-program.md)）。AC3/AC4 は fixture scope で実施済み（[attested-offline-export](attested-offline-export.md)）。sv128 の direct `PreparedRender` 実測は AC4 の証拠に含めない。fixture scope 外の ABI 一般、市販 plugin、GUI、AudioLens、3OS、製品最終受入については判定しない。
 
-[測定行](decode-budget.jsonl) · [event-program 測定行](event-program.jsonl) · [検証コマンドと結果](verification.md)
+[測定行](decode-budget.jsonl) · [event-program 測定行](event-program.jsonl) · [AC3/AC4](attested-offline-export.md) · [検証コマンドと結果](verification.md)

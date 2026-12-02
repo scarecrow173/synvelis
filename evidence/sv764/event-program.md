@@ -12,6 +12,6 @@ Windows x86_64 で in-process headless plugin endpoint を ruviform plugin bridg
 
 positive の oracle は test を組み立てた schedule 定数を再利用せず、assertion 側に frame、param id、value を独立した literal として書いた。event delivery は install が最初の callback 前に適用され、Seek/Play が node scheduler に効いた場合にだけ成立する behavioral oracle である。literal な control-message payload を外部ファイルへ採取したわけではない。
 
-AC3 runtime digest・scope・provenance 照合、AC4 実 VST3/CLAP full export は `NotRun`。この fixture の Pass を real ABI、scoped offline equivalence、project automation compiler、app/UI wiring の証拠に読み替えない。
+AC3 gate contract は headless fixtureで、AC4 real VST3/CLAP full export は dedicated laneで実施済み（[attested-offline-export](attested-offline-export.md)）。ただしこの fixture の Pass を fixture scope を超えた real ABI、scoped offline equivalence、project automation compiler、app/UI wiring の証拠に読み替えない。
 
-[測定行](event-program.jsonl) · [検証コマンドと結果](verification.md)
+[測定行](event-program.jsonl) · [AC3/AC4](attested-offline-export.md) · [検証コマンドと結果](verification.md)
