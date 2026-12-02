@@ -1,0 +1,17 @@
+[check-app-gpui] $ cargo check -p synvelis-app --features gpui-test --all-targets
+    Checking gpui_http_client v0.2.2
+    Checking synvelis-render v0.1.0 (G:\orca\workspaces\synvelis\sv176-plugin-registry\crates\synvelis-render)
+    Checking gpui v0.2.2 (https://github.com/scarecrow173/gpui?tag=v0.2.2-rf2#b3144f28)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\gpui-c4f59ca55eb5adbc\b3144f2\src\gpui.rs
+    Checking synvelis-workspace v0.1.0 (G:\orca\workspaces\synvelis\sv176-plugin-registry\crates\synvelis-workspace)
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\gpui-c4f59ca55eb5adbc\b3144f2\src\gpui.rs
+    Checking ruviform-ui-gpui v0.1.0 (https://github.com/scarecrow173/ruviform.git#c6d87d19)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\c6d87d1\crates\ruviform-ui-gpui\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\c6d87d1\crates\ruviform-ui-gpui\src\lib.rs
+    Checking synvelis-app v0.1.0 (G:\orca\workspaces\synvelis\sv176-plugin-registry\crates\synvelis-app)
+mbx[progress]: 15s elapsed; 0 hits, 1 misses, 0 bypassed, 4 not looked up; ~0s compiler work saved
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 28.83s
+warning: the following packages contain code that will be rejected by a future version of Rust: proc-macro-error2 v2.0.1
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+mbx[cache]: 0 hits, 1 misses, 81 not looked up; 0 B downloaded, 0 B uploaded, 16.0 MiB stored locally
+mbx[savings]: 818.8 GiB on loan to every checkout simultaneously. the paperwork is an inode.

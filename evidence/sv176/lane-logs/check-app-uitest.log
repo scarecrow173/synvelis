@@ -1,0 +1,24 @@
+[check-app-uitest] $ cargo check -p synvelis-app --features uitest --all-targets
+    Checking ref-cast v1.0.27
+    Checking pulp v0.22.3
+    Checking rav1e v0.8.1
+   Compiling synvelis-app v0.1.0 (G:\orca\workspaces\synvelis\sv176-plugin-registry\crates\synvelis-app)
+    Checking schemars v1.2.3
+    Checking exr v1.74.2
+    Checking gpui_util v0.2.2
+    Checking gpui_http_client v0.2.2
+    Checking ravif v0.13.0
+    Checking image v0.25.10
+    Checking gpui v0.2.2 (https://github.com/scarecrow173/gpui?tag=v0.2.2-rf2#b3144f28)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\gpui-c4f59ca55eb5adbc\b3144f2\src\gpui.rs
+mbx[progress]: 15s elapsed; 8 hits, 2 misses, 0 bypassed, 1 not looked up; ~24.30s compiler work saved
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\gpui-c4f59ca55eb5adbc\b3144f2\src\gpui.rs
+    Checking ruviform-ui-gpui v0.1.0 (https://github.com/scarecrow173/ruviform.git#c6d87d19)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\c6d87d1\crates\ruviform-ui-gpui\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\c6d87d1\crates\ruviform-ui-gpui\src\lib.rs
+mbx[progress]: 30s elapsed; 8 hits, 2 misses, 0 bypassed, 78 not looked up; ~24.30s compiler work saved
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 31.87s
+warning: the following packages contain code that will be rejected by a future version of Rust: proc-macro-error2 v2.0.1
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+mbx[cache]: 8 hits, 2 misses, 82 not looked up; 0 B downloaded, 0 B uploaded, 4.1 MiB stored locally
+mbx[savings]: 6d 6h saved across 11536 builds. put it toward something with a progress bar.
