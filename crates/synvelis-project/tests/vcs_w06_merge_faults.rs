@@ -5,6 +5,7 @@ mod fixture;
 
 use std::fs;
 use std::path::Path;
+use std::process::Command;
 
 use fixture::{BASS, LEAD, PinnedPlan, Temp, capture, trio, writer};
 use synvelis_project::diff::ComparisonDomain::{Arrangement, Media, Routing};
@@ -19,7 +20,7 @@ use synvelis_project::snapshot::{
 use synvelis_project::{
     ApplyJournal, ApplyJournalError, ApplyJournalRecord, ApplyJournalState, Asset, AssetId,
     ContentDigest, CounterIdGenerator, DirectoryApplyJournal, DirectoryBundleStore, ProcessorId,
-    ProjectController, ProjectRevision, SnapshotCancel, SnapshotResolver,
+    ProjectRevision, ProjectStore, SnapshotCancel, SnapshotResolver,
 };
 
 fn journal_bytes(dir: &Path) -> Vec<u8> {
@@ -29,6 +30,31 @@ fn journal_bytes(dir: &Path) -> Vec<u8> {
         .collect();
     assert_eq!(paths.len(), 1);
     fs::read(&paths[0]).unwrap()
+}
+
+fn git(repo: &Path, args: &[&str]) -> Vec<u8> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .args([
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "-c",
+            "commit.gpgSign=false",
+            "-c",
+            "core.hooksPath=.no-hooks",
+        ])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    output.stdout
 }
 
 struct JournalBoundary<'a> {
@@ -95,6 +121,26 @@ fn vcsw_fault_03_merge_cancel_after_pending_is_durable() {
 fn vcsw_fault_04_reopened_apply_with_pending_but_no_history() {
     let temp = Temp::new();
     let dir = temp.0.join("journal");
+    let repo = temp.0.join("repo");
+    fs::create_dir(&repo).unwrap();
+    git(&repo, &["init"]);
+    let tracked = repo.join("project-marker");
+    fs::write(&tracked, b"committed").unwrap();
+    git(&repo, &["add", "project-marker"]);
+    git(&repo, &["commit", "-m", "fixture"]);
+    fs::write(&tracked, b"staged").unwrap();
+    git(&repo, &["add", "project-marker"]);
+    fs::write(&tracked, b"unstaged").unwrap();
+    let observe_git = || {
+        [
+            git(&repo, &["rev-parse", "HEAD"]),
+            fs::read(repo.join(".git/HEAD")).unwrap(),
+            fs::read(repo.join(".git/index")).unwrap(),
+            fs::read(&tracked).unwrap(),
+            git(&repo, &["--no-optional-locks", "status", "--porcelain=v1"]),
+        ]
+    };
+    let git_before = observe_git();
     let [base, ours, theirs] = trio();
     let plans = PinnedPlan::new([&base, &ours, &theirs].map(capture), &[Arrangement]);
     let intent = plans.intent(ConflictSelection::Theirs).unwrap();
@@ -122,33 +168,164 @@ fn vcsw_fault_04_reopened_apply_with_pending_but_no_history() {
     assert_eq!(controller.live(), &theirs);
     assert_eq!(controller.live_revision(), ProjectRevision(1));
     let mut bundle = DirectoryBundleStore::create(temp.0.join("bundle")).unwrap();
-    controller.save(&mut bundle).unwrap();
+    let saved = controller.save(&mut bundle).unwrap();
     assert!(controller.undo().unwrap());
     assert_eq!(controller.live(), &ours);
     assert!(!controller.undo().unwrap());
 
-    let mut reloaded = writer(&ours);
-    reloaded.load(&bundle).unwrap();
-    let mut reopened = ProjectController::new_at_revision(
-        reloaded.live().clone(),
-        ProjectRevision(1),
-        Box::new(CounterIdGenerator::new(reloaded.live().id_watermark)),
-    );
+    let mut reopened = writer(&ours);
+    reopened.load(&bundle).unwrap();
+    assert_eq!(reopened.live(), &theirs);
+    assert_eq!(reopened.live_revision(), ProjectRevision(1));
+    assert_eq!(reopened.history_states().count(), 0);
     let mut disk = DirectoryApplyJournal::new(&dir);
+    assert_eq!(observe_git(), git_before);
+    let recover = |reopened: &mut _, disk: &mut DirectoryApplyJournal| {
+        apply_resolution(reopened, &intent, &services, disk, &SnapshotCancel::new())
+    };
+    let recovered = recover(&mut reopened, &mut disk);
+    assert_eq!(recovered.outcome, ResolveOutcome::Applied);
+    let terminal = journal_bytes(&dir);
+    assert_ne!(terminal, pending);
+    let record: ApplyJournalRecord = serde_json::from_slice(&terminal).unwrap();
+    assert!(matches!(record.state, ApplyJournalState::Applied(_)));
+    assert_eq!(recover(&mut reopened, &mut disk), recovered);
+    assert_eq!(journal_bytes(&dir), terminal);
+    assert_eq!(reopened.live(), &theirs);
+    assert_eq!(reopened.live_revision(), ProjectRevision(1));
+    assert_eq!(reopened.saved(), Some(&saved));
+    assert_eq!(bundle.head().unwrap().as_deref(), Some(saved.head.as_str()));
+    assert_eq!(observe_git(), git_before);
+    assert!(!reopened.undo().unwrap());
+    println!(
+        "VCSW-FAULT-04 Applied pending_digest={} terminal_digest={} saved_head={} revision=1 undo=1->0",
+        ContentDigest::sha256(&pending),
+        ContentDigest::sha256(&terminal),
+        saved.head
+    );
+}
+
+#[test]
+fn vcsw_fault_04_reopened_preimage_is_terminal_without_applying() {
+    let temp = Temp::new();
+    let dir = temp.0.join("journal");
+    let [base, ours, theirs] = trio();
+    let plans = PinnedPlan::new([&base, &ours, &theirs].map(capture), &[Arrangement]);
+    let intent = plans.intent(ConflictSelection::Theirs).unwrap();
+    let services = ResolveServices {
+        plans: &plans,
+        assets: None,
+    };
+    let mut controller = writer(&ours);
+    let mut bundle = DirectoryBundleStore::create(temp.0.join("bundle")).unwrap();
+    let saved = controller.save(&mut bundle).unwrap();
+    let cancel = SnapshotCancel::new();
+    let mut journal = JournalBoundary {
+        disk: DirectoryApplyJournal::new(&dir),
+        cancel_on_pending: Some(&cancel),
+        reject_terminal: true,
+    };
+    assert_eq!(
+        apply_resolution(&mut controller, &intent, &services, &mut journal, &cancel).outcome,
+        ResolveOutcome::Cancelled
+    );
+    assert_eq!(controller.live(), &ours);
+    assert_eq!(controller.live_revision(), ProjectRevision(0));
+    let pending = journal_bytes(&dir);
+    let record: ApplyJournalRecord = serde_json::from_slice(&pending).unwrap();
+    assert_eq!(record.state, ApplyJournalState::Pending);
+    let mut reopened = writer(&ours);
+    reopened.load(&bundle).unwrap();
+    let ids = reopened.peek_raw_id();
+    let recover = |reopened: &mut _, journal: &mut dyn ApplyJournal| {
+        apply_resolution(
+            reopened,
+            &intent,
+            &services,
+            journal,
+            &SnapshotCancel::new(),
+        )
+    };
+    assert_eq!(
+        recover(&mut reopened, &mut journal).outcome,
+        ResolveOutcome::JournalUnavailable
+    );
+    assert_eq!(journal_bytes(&dir), pending);
+    assert_eq!(reopened.live(), &ours);
+    assert_eq!(reopened.live_revision(), ProjectRevision(0));
+    assert!(!reopened.undo().unwrap());
+    let mut disk = DirectoryApplyJournal::new(&dir);
+    let rejected = recover(&mut reopened, &mut disk);
+    assert_eq!(
+        rejected.outcome,
+        ResolveOutcome::Failed { rolled_back: true }
+    );
+    let terminal = journal_bytes(&dir);
+    assert_ne!(terminal, pending);
+    let record: ApplyJournalRecord = serde_json::from_slice(&terminal).unwrap();
+    assert!(matches!(record.state, ApplyJournalState::Failed { .. }));
+    assert_eq!(recover(&mut reopened, &mut disk), rejected);
+    assert_eq!(journal_bytes(&dir), terminal);
+    assert_eq!(reopened.live(), &ours);
+    assert_eq!(reopened.live_revision(), ProjectRevision(0));
+    assert_eq!(reopened.peek_raw_id(), ids);
+    assert_eq!(reopened.saved(), Some(&saved));
+    assert_eq!(bundle.head().unwrap().as_deref(), Some(saved.head.as_str()));
+    assert!(!reopened.undo().unwrap());
+    println!(
+        "VCSW-FAULT-04 Failed pending_digest={} terminal_digest={} saved_head={} revision=0 undo=0",
+        ContentDigest::sha256(&pending),
+        ContentDigest::sha256(&terminal),
+        saved.head
+    );
+}
+
+#[test]
+fn vcsw_fault_04_matching_target_is_not_a_whole_postimage() {
+    let temp = Temp::new();
+    let [base, ours, theirs] = trio();
+    let plans = PinnedPlan::new([&base, &ours, &theirs].map(capture), &[Arrangement]);
+    let intent = plans.intent(ConflictSelection::Theirs).unwrap();
+    let services = ResolveServices {
+        plans: &plans,
+        assets: None,
+    };
+    let mut controller = writer(&ours);
+    let mut journal = JournalBoundary {
+        disk: DirectoryApplyJournal::new(&temp.0),
+        cancel_on_pending: None,
+        reject_terminal: true,
+    };
+    let response = apply_resolution(
+        &mut controller,
+        &intent,
+        &services,
+        &mut journal,
+        &SnapshotCancel::new(),
+    );
+    assert_eq!(response.outcome, ResolveOutcome::CommittedPending);
+    let pending = journal_bytes(&temp.0);
+    let mut other = theirs;
+    other.name = "Unrelated edit".into();
+    let mut reopened = synvelis_project::ProjectController::new_at_revision(
+        other.clone(),
+        ProjectRevision(1),
+        Box::new(CounterIdGenerator::new(other.id_watermark)),
+    );
     assert_eq!(
         apply_resolution(
             &mut reopened,
             &intent,
             &services,
-            &mut disk,
+            &mut journal.disk,
             &SnapshotCancel::new()
         )
         .outcome,
         ResolveOutcome::JournalIndeterminate
     );
-    assert_eq!(reopened.live(), &theirs);
+    assert_eq!(reopened.live(), &other);
     assert_eq!(reopened.live_revision(), ProjectRevision(1));
-    assert_eq!(journal_bytes(&dir), pending);
+    assert_eq!(journal_bytes(&temp.0), pending);
     assert!(!reopened.undo().unwrap());
 }
 
