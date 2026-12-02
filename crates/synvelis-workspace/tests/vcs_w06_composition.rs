@@ -209,24 +209,29 @@ fn assert_views(
     });
 }
 
+fn diverge(repo: &Path, [base, ours, theirs]: [&Project; 3]) -> [String; 3] {
+    let ancestor = setup_commit(repo, base);
+    let local = setup_commit(repo, ours);
+    git(repo, &["switch", "-c", "theirs", &ancestor]);
+    let other = setup_commit(repo, theirs);
+    git(repo, &["switch", "main"]);
+    assert_eq!(text(repo, &["merge-base", &local, &other]), ancestor);
+    assert_eq!(
+        text(
+            repo,
+            &["rev-list", "--left-right", "--count", "main...theirs"]
+        ),
+        "1\t1"
+    );
+    [ancestor, local, other]
+}
+
 fn integrate(check_views: bool) -> Integrated {
     let temp = Temp::new();
     let repo = temp.0.join("repository");
     initialize(&repo);
     let [base, ours, theirs] = trio();
-    let ancestor = setup_commit(&repo, &base);
-    let local = setup_commit(&repo, &ours);
-    git(&repo, &["switch", "-c", "theirs", &ancestor]);
-    let other = setup_commit(&repo, &theirs);
-    git(&repo, &["switch", "main"]);
-    assert_eq!(text(&repo, &["merge-base", &local, &other]), ancestor);
-    assert_eq!(
-        text(
-            &repo,
-            &["rev-list", "--left-right", "--count", "main...theirs"]
-        ),
-        "1\t1"
-    );
+    let [ancestor, local, other] = diverge(&repo, [&base, &ours, &theirs]);
     let writer_port = provider(&repo);
     let backend = VcsHistoryAdapter::new(provider(&repo), &info(&repo), FILE).unwrap();
     let cancel = VcsCancel::new();
