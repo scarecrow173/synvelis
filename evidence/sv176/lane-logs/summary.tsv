@@ -1,0 +1,16 @@
+check synvelis-app	0
+lint synvelis-app	0
+test synvelis-app	0
+check-app-native	0
+lint-app-native	0
+build-app-native	0
+check-app-native	0
+lint-app-native	0
+build-app-native	0
+check-app-gpui	0
+lint-app-gpui	0
+test-app-gpui	0
+check-app-uitest	0
+lint-app-uitest	0
+test-app-uitest	0
+check-headless-deps	0

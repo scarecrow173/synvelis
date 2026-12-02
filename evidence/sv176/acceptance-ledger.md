@@ -66,6 +66,16 @@ uniformly (POLICIES.md §2 / Issue AC「OS/機能別Evidence」).
 - headless deterministic tests が open/close/detach/cross-window redock/window-loss/project-boundary/view-close の projection transition を検証し、GPUI-simulated tests が first-paint geometry/Visible projection、declarative Hidden suppression、Attached re-projection、unbind suppression、stale/foreign/released/unknown binding refusal を canonical ledger 上で検証した。
 - hide/show は bind/unbind ではなく declarative spec による renderer visibility projection に閉じる。受入分類は変えず、行 1・行 7 の Required real-window/native-dock gate は `NotRun` のまま、行 4・行 8 の統合 CI 判定は merge 後対象 SHA の Coordinator 証拠工程に残る。headless/GPUI-simulated/uitest/static build を Native Dock Pass と記録しない。
 
+## S6 explicit-plugin-registry slice（2026-12-03）
+
+本節は `feat/176-real-plugin-registry` の partial slice 実績を記録する。詳細な lane/verdict/non-claims は `evidence/sv176/s6-explicit-plugin-registry.md` を参照。
+
+- production registry は explicit artifact path だけを入力とし、upstream `Vst3Library` / `ClapLibrary` host bridge で load/scan する。system-wide scan、既定ディレクトリ走査、cache、browser、trust policy、target/fixture の暗黙探索は production に入れていない。
+- `synvelis-native` は `SYNVELIS_PLUGIN_ARTIFACTS`（`vst3=PATH|clap=PATH`）を process boundary で解釈し、未設定/空では従来どおり空 registry、不正 input では exit code 3 で fail-closed に起動を拒否する。registry factory は composition-owned `PluginHost` へ登録し、別 host/resolver/second source of truth は作らない。
+- deterministic tests は explicit spec parse、unsupported format、missing artifact、invalid binary load、duplicate plugin id、VST3/CLAP descriptor/provenance、composition host 登録を固定した。production same-instance probe は rf#630 test plugin の descriptor を test-only L1 runner route へ登録し、`StablePluginInstanceId` → same composition-owned host endpoint → editor session open attempt を headless に確認した。
+- probe の docked open verdict は upstream 設計どおり typed `Unsupported` であり、resolution 到達の証拠であって Native Dock Pass ではない。現行 upstream pin では L0 in-process factory に `create_sendable()` がなく、production generic L1 runner もこの slice にないため、real production audio hosting/editor dock の最終受入は残作業である。
+- 受入分類は変えない。行 1・行 7 の Required real-window/native-dock gate は `NotRun` のまま、行 4・行 8 の統合 CI 判定は merge 後対象 SHA の Coordinator 証拠工程に残る。headless/static/build-link evidence を Native Dock Pass と記録しない。
+
 ## 分類サマリ
 
 - **merged-evidence pointer**: 行 3（L0/L1 部分）, 5（記録の再確認 — `ruviform#532` CLOSED 再記録）, 6（方針 + S1 で非昇格規則を実走確認）, 9（分類規則 + S1 verdict 分離記録）

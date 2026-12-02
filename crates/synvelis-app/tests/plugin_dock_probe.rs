@@ -38,7 +38,7 @@ use ruviform_plugin_dock_test::{
 use ruviform_plugin_host::{
     AttachMode, EditorOpError, EditorSessionError, EditorSessionEvent, EditorSessionOps,
     EditorSessionState, EditorSize, HostCommand, HostError, HostReply, InProcessEditorOps,
-    InProcessHost, LeaseRedeemer, PluginEditorSessions, SessionFailCause,
+    InProcessHost, LeaseRedeemer, OutOfProcessSpec, PluginEditorSessions, SessionFailCause,
 };
 use ruviform_plugin_vst3::host::Vst3Library;
 use ruviform_ui::dock::ViewInstanceId;
@@ -50,8 +50,17 @@ use ruviform_ui::native_slot::{
 use ruviform_ui::{BackendReport, WindowId};
 use ruviform_ui_test::{FakeNativeSlot, ScenarioReport, ScenarioVerdict};
 use synvelis_app::plugin_dock::{NativeSlotAuthority, SharedNativeSlotAuthority};
-use synvelis_app::{PluginDock, PluginDockError, PluginEditorHost, SynvelisApp};
+use synvelis_app::{
+    ExplicitPluginArtifact, ExplicitPluginRegistry, PluginArtifactFormat, PluginDock,
+    PluginDockError, PluginEditorHost, ProductOutOfProcessPlugin, SessionEngineConfig, SynvelisApp,
+    compose_routing_engine_with_out_of_process,
+};
 use synvelis_player::StablePluginInstanceId;
+use synvelis_player::driver::PumpPolicy;
+use synvelis_project::{
+    BuildBudget, BuildMode, Command, PluginRef, ProcessorBinding, ProjectOp,
+    RoutingActivationState, RuntimeClockEpochRef, RuntimeInstanceId,
+};
 
 /// Canonical lane artifact — set to a file path to have the `run_all`
 /// document written next to the evidence (upstream convention: the
@@ -1031,4 +1040,340 @@ fn product_app_pump_projects_vst3_test_gain_refusal_once() {
             "failed_events": failed,
         }),
     );
+}
+
+/// Test-only L1 runner resolution. Production registry input remains the
+/// explicit plugin artifact; the runner path is harness evidence wiring,
+/// never a production discovery rule.
+fn l1_runner(env_name: &str, stem: &str) -> Result<PathBuf, String> {
+    if let Some(path) = env::var_os(env_name).map(PathBuf::from) {
+        return if path.is_file() {
+            Ok(path)
+        } else {
+            Err(format!(
+                "{env_name} is not a runner file: {}",
+                path.display()
+            ))
+        };
+    }
+    let exe = env::current_exe().map_err(|error| format!("current_exe failed: {error}"))?;
+    let deps = exe
+        .parent()
+        .ok_or_else(|| "test executable has no parent".to_owned())?;
+    let profile = deps
+        .parent()
+        .ok_or_else(|| "test executable is not under a cargo profile directory".to_owned())?;
+    let path = profile.join(format!("{stem}{}", env::consts::EXE_SUFFIX));
+    if path.is_file() {
+        Ok(path)
+    } else {
+        Err(format!(
+            "L1 runner missing at {} — build synvelis-plugin-test-l1-runner first",
+            path.display()
+        ))
+    }
+}
+
+/// The runners dlopen the fixture beside themselves. Stage the explicitly
+/// resolved artifact there only when needed, and never overwrite a differing artifact.
+fn stage_l1_fixture(format: &str, artifact: &Path, runner: &Path) -> Result<PathBuf, String> {
+    let stem = match format {
+        "vst3" => "ruviform_plugin_test_vst3",
+        "clap" => "ruviform_plugin_test_clap",
+        other => return Err(format!("unknown fixture format {other}")),
+    };
+    let name = format!(
+        "{}{}{}",
+        env::consts::DLL_PREFIX,
+        stem,
+        env::consts::DLL_SUFFIX
+    );
+    let staged = runner
+        .parent()
+        .ok_or_else(|| "runner has no parent directory".to_owned())?
+        .join(name);
+    if staged == artifact {
+        return Ok(staged);
+    }
+    let source_sha = sha256_hex(artifact).map_err(|error| error.to_string())?;
+    if staged.exists() {
+        let staged_sha = sha256_hex(&staged).map_err(|error| error.to_string())?;
+        return if staged_sha == source_sha {
+            Ok(staged)
+        } else {
+            Err(format!(
+                "staged fixture {} conflicts with explicit artifact {}",
+                staged.display(),
+                artifact.display()
+            ))
+        };
+    }
+    std::fs::copy(artifact, &staged).map_err(|error| {
+        format!(
+            "cannot stage {} as {}: {error}",
+            artifact.display(),
+            staged.display()
+        )
+    })?;
+    Ok(staged)
+}
+
+fn registry_probe_config(root: &Path) -> SessionEngineConfig {
+    SessionEngineConfig {
+        media_root: root.join("media"),
+        engine: synvelis_player::lowering::EngineConfig {
+            sample_rate: 48_000,
+            channels: 2,
+            block_frames: 256,
+        },
+        prefetch: ruviform_media_reader::PrefetchConfig {
+            block_frames: 256,
+            block_count: 8,
+            channels: 2,
+            sample_rate: 48_000,
+        },
+        budget: BuildBudget {
+            max_nodes: 4_096,
+            max_connections: 16_384,
+            max_frames: 512,
+        },
+        mode: BuildMode::Realtime,
+        runtime_instance: RuntimeInstanceId(1),
+        device_clock_epoch: RuntimeClockEpochRef(1),
+        engine_config_generation: 1,
+    }
+}
+
+fn insert_real_processor(app: &mut SynvelisApp, descriptor: PluginDescriptor) -> u64 {
+    let controller = app.workspace_mut().session_mut().controller_mut();
+    let strip = controller
+        .live()
+        .routing
+        .strips
+        .values()
+        .next()
+        .expect("bootstrap strip")
+        .id;
+    controller
+        .apply(Command {
+            expected_revision: controller.live_revision(),
+            op: ProjectOp::InsertProcessor {
+                strip_id: strip,
+                index: 0,
+                name: descriptor.name.into(),
+                binding: ProcessorBinding::Resolved(PluginRef {
+                    descriptor: descriptor.id.into(),
+                    version: descriptor.version.into(),
+                    capability_revision: 0,
+                }),
+                sidechain_input: false,
+            },
+        })
+        .expect("insert real ABI processor");
+    controller
+        .live()
+        .plugin_instances
+        .instances
+        .values()
+        .next()
+        .expect("processor identity minted")
+        .id
+        .get()
+}
+
+fn trigger_project_publish(app: &mut SynvelisApp, name: &str) {
+    let revision = app.workspace().session().revision();
+    app.workspace_mut()
+        .session_mut()
+        .apply(ProjectOp::SetProjectName { name: name.into() }, revision)
+        .expect("trigger routing publish");
+}
+
+struct RegistryL1Case {
+    case: String,
+    artifact: PathBuf,
+    runner: PathBuf,
+    staged: PathBuf,
+    entry: synvelis_app::PluginRegistryEntry,
+}
+
+fn resolve_registry_l1_case(format: &str, plugin_name: &str) -> Option<RegistryL1Case> {
+    let (artifact_env, artifact_stem, runner_env, runner_stem) = match format {
+        "vst3" => (
+            PLUGIN_PATH_ENV,
+            "ruviform_plugin_test_vst3",
+            "SYNVELIS_TIM03_L1_VST3_RUNNER",
+            "synvelis-plugin-test-vst3-l1-runner",
+        ),
+        "clap" => (
+            PLUGIN_PATH_ENV_CLAP,
+            "ruviform_plugin_test_clap",
+            "SYNVELIS_TIM03_L1_CLAP_RUNNER",
+            "synvelis-plugin-test-clap-l1-runner",
+        ),
+        other => panic!("unknown format {other}"),
+    };
+    let case = format!("production-same-instance-{format}-{plugin_name}");
+    let explicit = env::var_os(artifact_env).map(PathBuf::from);
+    let artifact = match resolve_fixture(explicit.as_deref(), artifact_stem) {
+        Ok(path) => path,
+        Err(reason) => {
+            record_leg(
+                &case,
+                "synvelis-app+production-l1",
+                "notrun",
+                "fixture artifact unresolved",
+                &serde_json::json!({ "reason": reason }),
+            );
+            return None;
+        }
+    };
+    let runner = match l1_runner(runner_env, runner_stem) {
+        Ok(path) => path,
+        Err(reason) => {
+            record_leg(
+                &case,
+                "synvelis-app+production-l1",
+                "notrun",
+                "test-only L1 runner unresolved",
+                &serde_json::json!({ "reason": reason }),
+            );
+            return None;
+        }
+    };
+    let staged = match stage_l1_fixture(format, &artifact, &runner) {
+        Ok(path) => path,
+        Err(reason) => panic!("fixture staging must fail closed: {reason}"),
+    };
+    let registry_format = match format {
+        "vst3" => PluginArtifactFormat::Vst3,
+        "clap" => PluginArtifactFormat::Clap,
+        other => unreachable!("unknown format {other}"),
+    };
+    let registry = ExplicitPluginRegistry::load([ExplicitPluginArtifact {
+        format: registry_format,
+        path: artifact.clone(),
+    }])
+    .expect("explicit production registry loads the fixture artifact");
+    let entry = registry
+        .entries()
+        .iter()
+        .find(|entry| entry.descriptor.name == plugin_name)
+        .unwrap_or_else(|| panic!("registry missing {plugin_name}"))
+        .clone();
+    Some(RegistryL1Case {
+        case,
+        artifact,
+        runner,
+        staged,
+        entry,
+    })
+}
+
+fn exercise_registry_same_instance(format: &str, plugin_name: &str) {
+    let Some(input) = resolve_registry_l1_case(format, plugin_name) else {
+        return;
+    };
+    let root = env::temp_dir().join(format!(
+        "sv176-registry-same-instance-{format}-{plugin_name}-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(root.join("media")).expect("create media root");
+    let mut app = SynvelisApp::new(BackendReport::available(
+        "gpui",
+        "sv176-registry".to_owned(),
+    ));
+    let instance = insert_real_processor(&mut app, input.entry.descriptor);
+    let engine = compose_routing_engine_with_out_of_process(
+        &mut app,
+        registry_probe_config(&root),
+        Vec::new(),
+        vec![ProductOutOfProcessPlugin {
+            spec: OutOfProcessSpec::new(
+                input.entry.descriptor,
+                input.runner.clone().into_os_string(),
+            ),
+            params: Vec::new(),
+        }],
+    )
+    .expect("register the scanned descriptor as an L1 route on the composition host");
+    trigger_project_publish(&mut app, &input.case);
+    let _report = engine
+        .run(1, PumpPolicy::Every(1))
+        .expect("run one production routing block");
+    assert!(
+        matches!(
+            engine.receipt().map(|receipt| receipt.state),
+            Some(RoutingActivationState::Active { .. })
+        ),
+        "production routing did not activate the real L1 endpoint"
+    );
+
+    app.set_native_slot_authority(test_authority());
+    app.op_window_lifecycle(&serde_json::json!({
+        "window_id": "w1",
+        "event": "created",
+        "title": "Synvelis registry probe",
+    }))
+    .expect("adopt probe window");
+    let error = app
+        .op_plugin_dock_open(&serde_json::json!({
+            "view_id": "view-176",
+            "window_id": "w1",
+            "instance": instance,
+            "mode": "docked",
+        }))
+        .expect_err("L1 docked attach is upstream-unsupported by design");
+    let message = error.message.clone();
+    assert_ne!(
+        message, "live host endpoint is unavailable",
+        "same-instance resolution did not reach the composition-owned host endpoint"
+    );
+    assert!(
+        message.contains("editor adapter") && message.contains("unsupported"),
+        "expected typed Unsupported after same-instance resolution, got: {message}"
+    );
+
+    record_leg(
+        &input.case,
+        "synvelis-app+production-l1",
+        "unsupported",
+        "explicit registry descriptor reached the same composition host endpoint; docked open stopped at upstream Unsupported",
+        &serde_json::json!({
+            "artifact": input.artifact,
+            "artifact_sha256": input.entry.artifact_identity.as_ref().map(ruviform_plugin_core::PluginArtifactIdentity::value),
+            "adapter_revision": input.entry.adapter_revision,
+            "descriptor": {
+                "id": input.entry.descriptor.id,
+                "name": input.entry.descriptor.name,
+                "vendor": input.entry.descriptor.vendor,
+                "version": input.entry.descriptor.version,
+            },
+            "runner": input.runner,
+            "staged_fixture": input.staged,
+            "stable_instance": instance,
+            "open_error": message,
+            "native_dock_pass": false,
+        }),
+    );
+}
+
+#[test]
+fn production_registry_vst3_test_editor_reaches_same_instance_open_attempt() {
+    exercise_registry_same_instance("vst3", "test_editor");
+}
+
+#[test]
+fn production_registry_vst3_test_gain_reaches_same_instance_open_attempt() {
+    exercise_registry_same_instance("vst3", "test_gain");
+}
+
+#[test]
+fn production_registry_clap_test_editor_reaches_same_instance_open_attempt() {
+    exercise_registry_same_instance("clap", "test_editor");
+}
+
+#[test]
+fn production_registry_clap_test_gain_reaches_same_instance_open_attempt() {
+    exercise_registry_same_instance("clap", "test_gain");
 }

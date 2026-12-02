@@ -1,0 +1,8 @@
+[lint-app-uitest] $ cargo clippy -p synvelis-app --all-targets --features uitest -- -D warnings
+   Compiling synvelis-app v0.1.0 (G:\orca\workspaces\synvelis\sv176-plugin-registry\crates\synvelis-app)
+mbx[progress]: 15s elapsed; 0 hits, 1 misses, 0 bypassed, 52 not looked up; ~0s compiler work saved
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 21.28s
+warning: the following packages contain code that will be rejected by a future version of Rust: proc-macro-error2 v2.0.1
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+mbx[cache]: 0 hits, 1 misses, 82 not looked up; 0 B downloaded, 0 B uploaded, 3.9 MiB stored locally
+mbx[savings]: 15.8 TiB logical of target/ was waiting for checkouts that are never coming back. it has stopped waiting.

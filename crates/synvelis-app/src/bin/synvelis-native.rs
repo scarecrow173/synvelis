@@ -24,6 +24,9 @@
 //! `--log-format text|jsonl` — same contract as `synvelis`.
 //! Environment: `SYNVELIS_LOG`, `SYNVELIS_LOG_FILE`,
 //! `SYNVELIS_LOG_FORMAT`, `SYNVELIS_PROJECT_DIR`,
+//! `SYNVELIS_PLUGIN_ARTIFACTS` (sv#176 explicit plugin registry —
+//! `vst3=PATH|clap=PATH`; unset keeps the empty registry and malformed
+//! input fails startup closed),
 //! `SYNVELIS_SECOND_WINDOW` (SV-GUI-04 slice 1 — `1`/`true`/`yes`/`on`
 //! mounts a second window carrying the transport-deck view `view-2`
 //! on the same app/session; unset keeps the single-window boot),
@@ -42,8 +45,8 @@
 //! no library window).
 //!
 //! Exit codes: `0` clean shutdown (last window destroyed /
-//! `syn.app.quit`), `3` service-registration, window-creation, or
-//! driver-loop failure, `4` logging configuration error.
+//! `syn.app.quit`), `3` plugin-registry, service-registration,
+//! window-creation, or driver-loop failure, `4` logging configuration error.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -70,13 +73,12 @@ use synvelis_app::plugin_dock::NativeSlotProjectionState;
 use synvelis_app::screens::mount_library_view;
 use synvelis_app::script_editor::ScriptEditorHost;
 use synvelis_app::{
-    AutomationScreenPublish, LibraryImportServices, LogSettings, MainScreenState, MountSpec,
-    NativeShell, PendingMount, SessionEngineConfig, SynvelisApp, VcsScreenState,
-    compose_routing_engine, log_screen_state_update, main_view_id, main_view_targets,
+    AutomationScreenPublish, ExplicitPluginRegistry, LibraryImportServices, LogSettings,
+    MainScreenState, MountSpec, NativeShell, PendingMount, SynvelisApp, VcsScreenState,
+    compose_product_routing_with_plugins, log_screen_state_update, main_view_id, main_view_targets,
     mount_automation_view, mount_main_view, mount_secondary_view, mount_vcs_history_view,
-    secondary_view_id, secondary_view_targets,
+    parse_artifact_specs, secondary_view_id, secondary_view_targets,
 };
-use synvelis_project::{BuildBudget, BuildMode, RuntimeClockEpochRef, RuntimeInstanceId};
 
 /// UI tick cadence — job drain, outbox flush, and clock advance rate.
 const TICK: Duration = Duration::from_millis(16);
@@ -104,52 +106,60 @@ fn open_boot_project(app: &mut SynvelisApp) {
 /// a fresh `PluginHost`, catalog cell, report drain — through
 /// [`compose_routing_engine`], so `syn.control.*` ops and the
 /// `ui_pump` control/drain cadence run the real path. The product
-/// currently ships no plugin factories (real VST3/OS backend is
-/// ruviform#253, NotRun): the registry is empty and plugin-bound
-/// processors fail typed `PluginUnavailable`, never fabricated.
+/// loads only the explicit artifacts named by
+/// `SYNVELIS_PLUGIN_ARTIFACTS`; unset keeps the historical empty
+/// registry and plugin-bound processors fail typed `PluginUnavailable`,
+/// never fabricated.
 /// `media_root` is the verified blob store beside the bundle —
 /// `<SYNVELIS_PROJECT_DIR>/media`; without a boot project dir the
 /// untitled session keeps the engine stub (no media root exists to
 /// serve, and project recreate detaches anyway — per-project
 /// re-attach is the deferred engine-wiring slice).
-fn compose_product_routing(app: &mut SynvelisApp) {
-    let Some(dir) = std::env::var_os("SYNVELIS_PROJECT_DIR") else {
-        return;
+fn compose_product_routing(app: &mut SynvelisApp) -> Result<(), ExitCode> {
+    let plugins = match explicit_product_plugins() {
+        Ok(plugins) => plugins,
+        Err(error) => {
+            eprintln!("synvelis-native: plugin registry rejected: {error}");
+            tracing::error!(error = %error, "explicit plugin registry rejected");
+            return Err(ExitCode::from(3));
+        }
     };
-    compose_routing_engine(
-        app,
-        product_engine_config(PathBuf::from(dir).join("media")),
-        Vec::new(),
-    );
+    let Some(dir) = std::env::var_os("SYNVELIS_PROJECT_DIR") else {
+        return Ok(());
+    };
+    compose_product_routing_with_plugins(app, Some(PathBuf::from(dir)), plugins);
+    Ok(())
 }
 
-/// Product engine geometry — 48 kHz/stereo/256-frame Realtime build,
-/// single runtime instance/epoch, generation 1. Matches the headless
-/// fixture geometry so composed evidence is comparable.
-fn product_engine_config(media_root: PathBuf) -> SessionEngineConfig {
-    SessionEngineConfig {
-        media_root,
-        engine: synvelis_player::lowering::EngineConfig {
-            sample_rate: 48_000,
-            channels: 2,
-            block_frames: 256,
-        },
-        prefetch: ruviform_media_reader::PrefetchConfig {
-            block_frames: 256,
-            block_count: 8,
-            channels: 2,
-            sample_rate: 48_000,
-        },
-        budget: BuildBudget {
-            max_nodes: 4_096,
-            max_connections: 16_384,
-            max_frames: 512,
-        },
-        mode: BuildMode::Realtime,
-        runtime_instance: RuntimeInstanceId(1),
-        device_clock_epoch: RuntimeClockEpochRef(1),
-        engine_config_generation: 1,
+/// `SYNVELIS_PLUGIN_ARTIFACTS` を process boundary で解釈する。
+/// 形式は `vst3=PATH|clap=PATH`。未設定は従来どおり空 registry、
+/// 設定済みで不正なら製品は fail-closed に起動を拒否する。
+fn explicit_product_plugins()
+-> Result<Vec<synvelis_app::ProductPlugin>, synvelis_app::PluginRegistryError> {
+    let raw = match std::env::var("SYNVELIS_PLUGIN_ARTIFACTS") {
+        Ok(raw) => raw,
+        Err(std::env::VarError::NotPresent) => return Ok(Vec::new()),
+        Err(std::env::VarError::NotUnicode(_)) => {
+            return Err(synvelis_app::PluginRegistryError::InvalidSpecEncoding);
+        }
+    };
+    let artifacts = parse_artifact_specs(&raw)?;
+    if artifacts.is_empty() {
+        return Ok(Vec::new());
     }
+    let registry = ExplicitPluginRegistry::load(artifacts)?;
+    for entry in registry.entries() {
+        tracing::info!(
+            format = entry.format.as_str(),
+            artifact = %entry.artifact_path.display(),
+            plugin_id = entry.descriptor.id,
+            plugin_name = entry.descriptor.name,
+            version = entry.descriptor.version,
+            artifact_sha256 = entry.artifact_identity.as_ref().map(ruviform_plugin_core::PluginArtifactIdentity::value),
+            "explicit plugin artifact registered"
+        );
+    }
+    Ok(registry.into_product_plugins())
 }
 
 /// Reads `SYNVELIS_LOG*` at the process boundary — the library never
@@ -889,7 +899,7 @@ fn compose_app(
     let _ = app.install_gpui_native_slot_authority(driver.surface());
 
     open_boot_project(&mut app);
-    compose_product_routing(&mut app);
+    compose_product_routing(&mut app)?;
     compose_library_backend(&mut app);
     compose_library_import(&mut app);
 

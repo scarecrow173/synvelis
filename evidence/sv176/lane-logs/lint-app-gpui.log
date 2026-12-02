@@ -1,0 +1,13 @@
+[lint-app-gpui] $ cargo clippy -p synvelis-app --all-targets --features gpui-test -- -D warnings
+    Checking synvelis-library v0.1.0 (G:\orca\workspaces\synvelis\sv176-plugin-registry\crates\synvelis-library)
+   Compiling synvelis-app v0.1.0 (G:\orca\workspaces\synvelis\sv176-plugin-registry\crates\synvelis-app)
+    Checking synvelis-player v0.1.0 (G:\orca\workspaces\synvelis\sv176-plugin-registry\crates\synvelis-player)
+    Checking synvelis-render v0.1.0 (G:\orca\workspaces\synvelis\sv176-plugin-registry\crates\synvelis-render)
+    Checking synvelis-workspace v0.1.0 (G:\orca\workspaces\synvelis\sv176-plugin-registry\crates\synvelis-workspace)
+mbx[progress]: 15s elapsed; 0 hits, 3 misses, 0 bypassed, 3 not looked up; ~0s compiler work saved
+mbx[progress]: 30s elapsed; 0 hits, 3 misses, 0 bypassed, 62 not looked up; ~0s compiler work saved
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 34.93s
+warning: the following packages contain code that will be rejected by a future version of Rust: proc-macro-error2 v2.0.1
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+mbx[cache]: 0 hits, 3 misses, 82 not looked up; 0 B downloaded, 0 B uploaded, 20.3 MiB stored locally
+mbx[savings]: has saved 6d 6h across 11525 builds. this line is the only thanks it needs.

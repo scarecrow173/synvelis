@@ -29,6 +29,10 @@ ruviform-plugin-core.workspace = true
 # code uses it. The adapter itself is injected via `PluginEditorHost`;
 # no OS/plugin binary is linked by this crate.
 ruviform-plugin-host.workspace = true
+# sv#176: production explicit-artifact registry は upstream host bridge で
+# 実 VST3/CLAP artifact を load/scan する。test fixture crate は dev-dep のまま。
+ruviform-plugin-vst3 = { workspace = true, features = ["host"] }
+ruviform-plugin-clap = { workspace = true, features = ["host"] }
 ruviform-ui.workspace = true
 ruviform-observability = { workspace = true, features = ["logging"] }
 tracing.workspace = true
@@ -48,8 +52,6 @@ ruviform-ui-test.workspace = true
 # the ruviform#630 test-plugin cdylibs — the dev-dep edge builds them
 # into `target/<profile>/deps/` where `resolve_artifact` finds them.
 ruviform-plugin-dock-test.workspace = true
-ruviform-plugin-vst3 = { workspace = true, features = ["host"] }
-ruviform-plugin-clap = { workspace = true, features = ["host"] }
 ruviform-plugin-test-vst3.workspace = true
 ruviform-plugin-test-clap.workspace = true
 

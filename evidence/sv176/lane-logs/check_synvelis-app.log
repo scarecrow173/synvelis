@@ -1,0 +1,5 @@
+[check] $ cargo check --locked --all-targets -p synvelis-app
+    Checking synvelis-app v0.1.0 (G:\orca\workspaces\synvelis\sv176-plugin-registry\crates\synvelis-app)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 8.45s
+mbx[cache]: 0 hits, 0 misses, 75 not looked up, 77 incremental; 0 B downloaded, 0 B uploaded, 0 B stored locally
+mbx[savings]: linked 819.9 GiB into place. copying is for people with disk to spare.
