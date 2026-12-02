@@ -298,3 +298,6 @@ Directory: `docs/specs`
 | SPEC-pcC4L1ControlWire01 | PC-C4 L1 syn.control wire real ABI verification | approved | [pc-c4-l1-control-wire.md](./pc-c4-l1-control-wire.md) |
 | SPEC-PNHCtDyMCfr812cBJXHOrP | CTL-02 readonly real fixture spec | approved | [ctl-02-readonly-real-fixture.md](./ctl-02-readonly-real-fixture.md) |
 | SPEC-Tim04OfflineExport01 | TIM-04 offline export decode budget | approved | [tim-04-offline-export.md](./tim-04-offline-export.md) |
+| SPEC-Cb06StripRenderCache01 | CB-06 Strip render cache identity — headless recipe/artifact contract | approved | [cb-06-strip-render-cache.md](./cb-06-strip-render-cache.md) |
+| SPEC-126tim02midiTransportProd01 | TIM-02 MIDI transport production matrix — app-owned transport と staging ownership (synvelis#126) | proposed | [tim-02-midi-transport-production.md](./tim-02-midi-transport-production.md) |
+| — | 仕様: 明示 artifact path real plugin registry（sv#176 partial slice） | approved | [sv-gpui-02-real-plugin-registry.md](./sv-gpui-02-real-plugin-registry.md) |
