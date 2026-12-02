@@ -5,22 +5,31 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use ruviform_audio::render::TailSpec;
 use ruviform_audio::typed::{GraphProcessor, NodeIo, OfflineRenderSupport};
-use ruviform_audio_core::SampleFormat;
+use ruviform_audio_core::{AudioFormat, ChannelLayout, SampleFormat, SampleRate};
+use ruviform_audio_plugin_bridge::{
+    OfflineCaptureMode, OfflineCaptureProvenance, OfflineCaptureTokenOutcome, OfflineHostMode,
+    OfflineInitialStateSource, OfflinePluginAbi, OfflinePluginArtifact, OfflineRenderAttestation,
+    OfflineRenderCaptureEvidence, OfflineRenderCaptureScope, OfflineRenderEvidenceRef,
+    OfflineRenderScope,
+};
 use ruviform_media_core::{
-    MediaTime, PlanGeneration, TimeBase, TransportCommand, TransportPlan, TransportPlanBuilder,
-    TransportStatus,
+    DeliveryPolicy, MediaTime, PlanGeneration, ScheduleBudget, TimeBase, TransportCommand,
+    TransportPlan, TransportPlanBuilder, TransportStatus,
 };
 use ruviform_plugin_core::{
     BufferView, BufferViewMut, BusDescriptor, BusDirection, BusRole, ErasedPlugin, EventKind,
-    EventList, ParamEvent, ParamFlags, ParamId, ParamInfo, ParamValue, Plugin, PluginDescriptor,
-    PluginFactory, PluginProcessor, PrepareError, ProcessConfig, ProcessContext, ProcessResult,
-    TransportInfo, erase_sendable,
+    EventList, LifecycleState, ParamEvent, ParamFlags, ParamId, ParamInfo, ParamValue, Plugin,
+    PluginDescriptor, PluginFactory, PluginProcessor, PrepareError, ProcessConfig, ProcessContext,
+    ProcessResult, StateCaptureAgreementCapability, TransportInfo, erase_sendable,
 };
+use ruviform_plugin_host::EndpointBounds;
 use ruviform_rt::RtContext;
 use synvelis_player::fixture::{fixture_sample_f32, write_fixture};
+use synvelis_player::host::AttestedProcessorConnection;
 use synvelis_player::import::{ImportRequest, import_local};
-use synvelis_player::lowering::EngineConfig;
+use synvelis_player::lowering::{ClipWindow, EngineConfig};
 use synvelis_player::{
     PluginHostProcessors, ProcessorConnectError, ProcessorConnectRequest, ProcessorConnection,
     ProcessorHost, StaticProcessorHost,
@@ -32,6 +41,10 @@ use synvelis_project::{
 };
 use synvelis_render::export::export_with_host_and_event_programs;
 use synvelis_render::job::{ExportJob, ExportOutcome, ExportStage};
+use synvelis_render::offline_attestation::{
+    RuntimeDigestGeometry, RuntimeDigestNode, RuntimeDigestSource, offline_node_transport_commands,
+    runtime_transport_program_digest, sha256_hex,
+};
 use synvelis_render::snapshot::RenderSnapshot;
 use synvelis_render::spec::{
     ExportRequest, Insert, OfflineTransportEventProgram, OutputHooks, TailPolicy,
@@ -338,18 +351,161 @@ impl GraphProcessor for VerifiedNode {
     }
 }
 
+fn event_audio_format() -> AudioFormat {
+    AudioFormat {
+        sample_rate: SampleRate::new(RATE).unwrap(),
+        layout: ChannelLayout::Stereo,
+        sample_format: SampleFormat::F32,
+    }
+}
+
+fn headless_runtime_digest(
+    processor: ProcessorId,
+    range_start: u64,
+    include_plan: bool,
+    source_id: SourceId,
+    content_digest: &str,
+    frame_base: TimeBase,
+) -> String {
+    let drive_end = RANGE_END + TAIL;
+    let geometry = RuntimeDigestGeometry {
+        sample_rate: RATE,
+        graph_channels: 2,
+        output_layout: ChannelLayout::Stereo,
+        range_start,
+        range_end: RANGE_END,
+        tail: TailPolicy::Known(TAIL),
+        preroll: 0,
+        max_block: u32::try_from(MAX_BLOCK).unwrap(),
+        play_pos: range_start,
+        job_start: 0,
+        job_end: drive_end - range_start,
+        total_latency: 0,
+        wire_format: "F32".into(),
+    };
+    let commands = offline_node_transport_commands(range_start, frame_base);
+    let plan = include_plan.then(|| event_plan(frame_base));
+    let node = RuntimeDigestNode {
+        processor,
+        frame_base,
+        commands: &commands,
+        plan: plan.as_ref().map(AsRef::as_ref),
+    };
+    let sources = [RuntimeDigestSource {
+        source_id,
+        content_digest: content_digest.into(),
+        canonical: event_audio_format(),
+        window: ClipWindow {
+            engine_start: 0,
+            engine_len: SOURCE_FRAMES as u64,
+            source_start: 0,
+            source_len: SOURCE_FRAMES as u64,
+        },
+        decode_range: range_start..drive_end,
+    }];
+    runtime_transport_program_digest(&geometry, &node, &sources)
+}
+
+fn headless_attestation(
+    request: &ProcessorConnectRequest,
+    range_start: u64,
+    include_plan: bool,
+    source_id: SourceId,
+    content_digest: &str,
+    wrong_plugin_scope: bool,
+) -> OfflineRenderAttestation {
+    let process_config =
+        ProcessConfig::new(request.port_format.sample_rate, 1, request.max_frames).unwrap();
+    let frame_base = TimeBase::sample_rate(RATE).unwrap();
+    let transport_digest = headless_runtime_digest(
+        request.processor.id,
+        range_start,
+        include_plan,
+        source_id,
+        content_digest,
+        frame_base,
+    );
+    let scope = OfflineRenderScope {
+        plugin_id: EVENT_DESCRIPTOR.id.into(),
+        plugin_version: if wrong_plugin_scope {
+            "9.9.9-wrong".into()
+        } else {
+            EVENT_DESCRIPTOR.version.into()
+        },
+        artifact: OfflinePluginArtifact::FixtureVersion("headless-ac3-double".into()),
+        abi: OfflinePluginAbi::Vst3,
+        host_mode: OfflineHostMode::L1,
+        adapter_revision: "headless-ac3-double".into(),
+        buses: EVENT_BUSES.to_vec(),
+        port_format: request.port_format,
+        bounds: EndpointBounds {
+            max_frames: request.max_frames,
+            channels: request.port_format.layout.channels(),
+        },
+        process_config,
+        frame_base,
+        policy: DeliveryPolicy::Exact,
+        budget: ScheduleBudget::default(),
+        live_input: false,
+        latency_frames: 0,
+        capture: OfflineRenderCaptureScope {
+            capability: StateCaptureAgreementCapability::Declared,
+            mode: OfflineCaptureMode::Agreed,
+            provenance: OfflineCaptureProvenance::VerifiedAgreement,
+            lifecycle_boundary: LifecycleState::Activated,
+            initial_state_source: OfflineInitialStateSource::CoordinatedCapture,
+        },
+        initial_state_sha256: sha256_hex(&[]),
+        transport_program_sha256: transport_digest,
+        tail: TailSpec::Known(TAIL),
+    };
+    let evidence = OfflineRenderEvidenceRef {
+        artifact: "headless-ac3-double://transport-digest".into(),
+        oracle: "headless-ac3-double-oracle".into(),
+        capture: OfflineRenderCaptureEvidence {
+            token_outcome: OfflineCaptureTokenOutcome::ExactEchoConsumed,
+            save_state_oracle_byte_identical: Some(true),
+        },
+    };
+    OfflineRenderAttestation::verified(scope, evidence)
+        .unwrap()
+        .bind_instance("headless-ac3-double")
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EventAttestationMode {
+    Valid,
+    Missing,
+    WrongPluginScope,
+}
+
 struct EventProgramHost {
     inner: PluginHostProcessors,
     poison_seek_play: bool,
+    source_id: SourceId,
+    content_digest: String,
+    digest_range_start: u64,
+    digest_include_plan: bool,
+    attestation_mode: EventAttestationMode,
 }
 
 impl EventProgramHost {
-    fn new(probe: Arc<Mutex<EventProbe>>, poison_seek_play: bool) -> Self {
+    fn new(
+        probe: Arc<Mutex<EventProbe>>,
+        poison_seek_play: bool,
+        source_id: SourceId,
+        content_digest: String,
+    ) -> Self {
         Self {
             inner: PluginHostProcessors::product([
                 Box::new(EventRecorderFactory { probe }) as Box<dyn PluginFactory>
             ]),
             poison_seek_play,
+            source_id,
+            content_digest,
+            digest_range_start: 0,
+            digest_include_plan: true,
+            attestation_mode: EventAttestationMode::Valid,
         }
     }
 
@@ -372,9 +528,18 @@ impl ProcessorHost for EventProgramHost {
         &mut self,
         request: ProcessorConnectRequest,
     ) -> Result<ProcessorConnection, ProcessorConnectError> {
+        self.connect_with_offline_attestation(request)
+            .map(|attested| attested.connection)
+    }
+
+    fn connect_with_offline_attestation(
+        &mut self,
+        request: ProcessorConnectRequest,
+    ) -> Result<AttestedProcessorConnection, ProcessorConnectError> {
         let poison_capacity = self
             .poison_seek_play
             .then(|| self.control_capacity(request.clone()));
+        let scope_request = request.clone();
         let connection = self.inner.connect(request)?;
         let ProcessorConnection {
             processor,
@@ -390,11 +555,25 @@ impl ProcessorHost for EventProgramHost {
                     .expect("seek/play poison prefill must fit");
             }
         }
-        Ok(ProcessorConnection {
-            processor: Box::new(VerifiedNode(processor)),
-            lease,
-            control,
-            state_handle,
+        let offline_attestation =
+            (self.attestation_mode != EventAttestationMode::Missing).then(|| {
+                headless_attestation(
+                    &scope_request,
+                    self.digest_range_start,
+                    self.digest_include_plan,
+                    self.source_id,
+                    &self.content_digest,
+                    self.attestation_mode == EventAttestationMode::WrongPluginScope,
+                )
+            });
+        Ok(AttestedProcessorConnection {
+            connection: ProcessorConnection {
+                processor: Box::new(VerifiedNode(processor)),
+                lease,
+                control,
+                state_handle,
+            },
+            offline_attestation,
         })
     }
 }
@@ -460,8 +639,14 @@ fn setup_event_program(
             capability_revision: 1,
         }),
     );
+    let content_digest = controller.live().sources[&source_id].content_digest.clone();
     let probe = Arc::new(Mutex::new(EventProbe::default()));
-    let host = EventProgramHost::new(Arc::clone(&probe), poison_seek_play);
+    let host = EventProgramHost::new(
+        Arc::clone(&probe),
+        poison_seek_play,
+        source_id,
+        content_digest,
+    );
     (
         RenderSnapshot::freeze(&controller, media_root),
         processor,
@@ -633,6 +818,7 @@ fn offline_event_program_installs_and_delivers_fixture_positions() {
     let (snapshot, processor, probe, mut host) = setup_event_program(&root.0, false);
     let mut request = request(&root.0, vec![]);
     request.range_start = 64;
+    host.digest_range_start = 64;
     let programs = [OfflineTransportEventProgram {
         processor,
         plan: event_plan(event_frame_base()),
@@ -679,6 +865,7 @@ fn offline_event_program_installs_and_delivers_fixture_positions() {
 fn empty_event_program_input_preserves_existing_export_behavior() {
     let root = Scratch::new("event-empty");
     let (snapshot, _, probe, mut host) = setup_event_program(&root.0, false);
+    host.digest_include_plan = false;
     let request = request(&root.0, vec![]);
 
     let outcome = export_with_host_and_event_programs(
@@ -800,6 +987,115 @@ fn event_program_seek_play_inconsistency_fails_before_render() {
     };
     assert_eq!(offending, processor);
     assert!(detail.contains("play request rejected"));
+    assert_eq!(probe.lock().unwrap().delivered.as_slice(), &[]);
+    assert!(!request.destination.exists());
+}
+
+#[test]
+fn runtime_transport_digest_mismatch_fails_before_render_and_publish() {
+    let root = Scratch::new("event-digest-mismatch");
+    let (snapshot, processor, probe, mut host) = setup_event_program(&root.0, false);
+    let mut request = request(&root.0, vec![]);
+    request.range_start = 64;
+    let programs = [OfflineTransportEventProgram {
+        processor,
+        plan: event_plan(event_frame_base()),
+    }];
+
+    let outcome = export_with_host_and_event_programs(
+        &snapshot,
+        &request,
+        &programs,
+        OutputHooks::default(),
+        &ExportJob::new(),
+        &mut host,
+    );
+    let ExportOutcome::Failed {
+        stage: ExportStage::Preflight,
+        error:
+            ExportError::Preflight(PreflightError::OfflineTransportDigestMismatch {
+                processor: offending,
+                expected,
+                actual,
+            }),
+    } = outcome
+    else {
+        panic!("expected runtime digest mismatch refusal, got {outcome:?}");
+    };
+    assert_eq!(offending, processor);
+    assert_ne!(expected, actual);
+    assert_eq!(probe.lock().unwrap().delivered.as_slice(), &[]);
+    assert!(!request.destination.exists());
+}
+
+#[test]
+fn missing_required_attestation_fails_closed_before_render() {
+    let root = Scratch::new("event-attestation-missing");
+    let (snapshot, processor, probe, mut host) = setup_event_program(&root.0, false);
+    host.attestation_mode = EventAttestationMode::Missing;
+    let request = request(&root.0, vec![]);
+    let programs = [OfflineTransportEventProgram {
+        processor,
+        plan: event_plan(event_frame_base()),
+    }];
+
+    let outcome = export_with_host_and_event_programs(
+        &snapshot,
+        &request,
+        &programs,
+        OutputHooks::default(),
+        &ExportJob::new(),
+        &mut host,
+    );
+    let ExportOutcome::Failed {
+        stage: ExportStage::Preflight,
+        error:
+            ExportError::Preflight(PreflightError::OfflineAttestationMissing {
+                processor: offending,
+                detail,
+            }),
+    } = outcome
+    else {
+        panic!("expected missing attestation refusal, got {outcome:?}");
+    };
+    assert_eq!(offending, processor);
+    assert!(detail.contains("no scoped attestation"));
+    assert_eq!(probe.lock().unwrap().delivered.as_slice(), &[]);
+    assert!(!request.destination.exists());
+}
+
+#[test]
+fn attestation_plugin_scope_mismatch_fails_closed_before_render() {
+    let root = Scratch::new("event-attestation-scope");
+    let (snapshot, processor, probe, mut host) = setup_event_program(&root.0, false);
+    host.attestation_mode = EventAttestationMode::WrongPluginScope;
+    let request = request(&root.0, vec![]);
+    let programs = [OfflineTransportEventProgram {
+        processor,
+        plan: event_plan(event_frame_base()),
+    }];
+
+    let outcome = export_with_host_and_event_programs(
+        &snapshot,
+        &request,
+        &programs,
+        OutputHooks::default(),
+        &ExportJob::new(),
+        &mut host,
+    );
+    let ExportOutcome::Failed {
+        stage: ExportStage::Preflight,
+        error:
+            ExportError::Preflight(PreflightError::OfflineAttestationScope {
+                processor: offending,
+                detail,
+            }),
+    } = outcome
+    else {
+        panic!("expected attestation scope refusal, got {outcome:?}");
+    };
+    assert_eq!(offending, processor);
+    assert!(detail.contains("does not match binding"));
     assert_eq!(probe.lock().unwrap().delivered.as_slice(), &[]);
     assert!(!request.destination.exists());
 }

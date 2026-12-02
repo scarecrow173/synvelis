@@ -28,6 +28,7 @@ use ruviform_audio::typed::{
     PrepareOutcome,
 };
 use ruviform_audio_core::{AudioFormat, ChannelLayout, SampleRate};
+use ruviform_audio_plugin_bridge::OfflineAttestationStatus;
 use ruviform_graph::{EdgeDelay, GraphProject, NodeId, NodeSpec, PortFormat, ValidatedGraph};
 use ruviform_io_file::{Durability, PublishMode, PublishOptions, SealedFile, StagedFile};
 use ruviform_io_wav::WavOutputSpec;
@@ -40,6 +41,10 @@ use ruviform_media_io::{Error as MediaError, ErrorKind, Muxer};
 use crate::error::{ExportError, PreflightError};
 use crate::job::{
     CapabilityEvidence, ExportJob, ExportOutcome, ExportReceipt, ExportStage, stage_of,
+};
+use crate::offline_attestation::{
+    RuntimeDigestGeometry, RuntimeDigestNode, RuntimeDigestSource, offline_node_transport_commands,
+    runtime_transport_program_digest,
 };
 use crate::preflight::{canonical_of, preflight_canonical, preflight_static};
 use crate::prepare::{decode_window, open_sources};
@@ -442,8 +447,8 @@ fn run(
                     };
                     ports.push(port.clone());
                 }
-                let connection = host
-                    .connect(ProcessorConnectRequest {
+                let attested = host
+                    .connect_with_offline_attestation(ProcessorConnectRequest {
                         processor: semantic.clone(),
                         ports,
                         mode: BuildMode::Offline,
@@ -461,6 +466,8 @@ fn run(
                             },
                         )
                     })?;
+                let offline_attestation = attested.offline_attestation;
+                let connection = attested.connection;
                 // Offline builds accept only certified-exact instances —
                 // `Unknown`/`Declared` are never treated as verified.
                 if connection.processor.offline_support() != OfflineRenderSupport::Verified {
@@ -474,6 +481,78 @@ fn run(
                         },
                     ));
                 }
+                // A real plugin connection (the host halves that can drive
+                // control/state) must carry the scoped attestation whose
+                // measurement made it `Verified`. Static in-memory test
+                // processors have no such halves and remain unattested.
+                let requires_attestation =
+                    connection.control.is_some() || connection.state_handle.is_some();
+                if requires_attestation {
+                    let Some(attestation) = offline_attestation.as_ref() else {
+                        return Err(failed(
+                            ExportStage::Preflight,
+                            PreflightError::OfflineAttestationMissing {
+                                processor: *processor,
+                                detail:
+                                    "plugin control/state connection carries no scoped attestation"
+                                        .into(),
+                            },
+                        ));
+                    };
+                    if attestation.status() != OfflineAttestationStatus::Verified {
+                        return Err(failed(
+                            ExportStage::Preflight,
+                            PreflightError::OfflineAttestationScope {
+                                processor: *processor,
+                                detail: format!(
+                                    "attestation status is {:?}, not Verified",
+                                    attestation.status()
+                                ),
+                            },
+                        ));
+                    }
+                    let synvelis_project::ProcessorBinding::Resolved(plugin) = &semantic.binding
+                    else {
+                        return Err(failed(
+                            ExportStage::Preflight,
+                            PreflightError::OfflineAttestationScope {
+                                processor: *processor,
+                                detail: "attested connection is not a resolved plugin binding"
+                                    .into(),
+                            },
+                        ));
+                    };
+                    let scope = attestation.scope();
+                    if scope.plugin_id != plugin.descriptor
+                        || scope.plugin_version != plugin.version
+                    {
+                        return Err(failed(
+                            ExportStage::Preflight,
+                            PreflightError::OfflineAttestationScope {
+                                processor: *processor,
+                                detail: format!(
+                                    "attestation plugin {}@{} does not match binding {}@{}",
+                                    scope.plugin_id,
+                                    scope.plugin_version,
+                                    plugin.descriptor,
+                                    plugin.version
+                                ),
+                            },
+                        ));
+                    }
+                    if scope.port_format != graph_format {
+                        return Err(failed(
+                            ExportStage::Preflight,
+                            PreflightError::OfflineAttestationScope {
+                                processor: *processor,
+                                detail: format!(
+                                    "attestation port format {:?} does not match graph format {:?}",
+                                    scope.port_format, graph_format
+                                ),
+                            },
+                        ));
+                    }
+                }
                 let synvelis_player::ProcessorConnection {
                     processor: instance,
                     lease,
@@ -481,7 +560,13 @@ fn run(
                     state_handle,
                 } = connection;
                 pending.insert(*node, instance);
-                held.push((*processor, lease, control, state_handle));
+                held.push((
+                    *processor,
+                    lease,
+                    control,
+                    state_handle,
+                    offline_attestation,
+                ));
             }
         }
     }
@@ -533,6 +618,7 @@ fn run(
         .filter(|end| i64::try_from(*end).is_ok())
         .ok_or_else(invalid_geometry)?;
 
+    let mut digest_sources = Vec::new();
     for binding in &lowered.playbacks {
         let opened_src = opened.get_mut(&binding.source_id).ok_or_else(|| {
             let error = match binding.content {
@@ -561,6 +647,13 @@ fn run(
             ResolveError::Cancelled => ExportOutcome::Cancelled { phase: "prepare" },
             e => failed(ExportStage::Prepare, e),
         })?;
+        digest_sources.push(RuntimeDigestSource {
+            source_id: binding.source_id,
+            content_digest: opened_src.digest.clone(),
+            canonical: binding.canonical,
+            window: binding.window,
+            decode_range: play_pos..drive_end,
+        });
         pending.insert(
             binding.node_id,
             Box::new(ClipRenderer::new(
@@ -612,7 +705,7 @@ fn run(
             ));
         }
     }
-    for (processor, _, control, _) in &mut held {
+    for (processor, _, control, _, _) in &mut held {
         let Some(program) = event_program_map.get(processor) else {
             continue;
         };
@@ -731,6 +824,60 @@ fn run(
         job_end,
         callback_chunk: block,
     };
+
+    // ---- scoped attestation runtime-digest gate ------------------------
+    // This is the last non-RT gate before the first render callback. The
+    // digest inputs are the values staged above and the exact decode/render
+    // geometry below — never the digest already present in the attestation.
+    let digest_geometry = RuntimeDigestGeometry {
+        sample_rate: engine.sample_rate,
+        graph_channels,
+        output_layout: layout,
+        range_start: request.range_start,
+        range_end: request.range_end,
+        tail,
+        preroll: request.preroll,
+        max_block: block,
+        play_pos,
+        job_start: spec.job_start,
+        job_end: spec.job_end,
+        total_latency,
+        wire_format: format!("{:?}", request.wire_format),
+    };
+    for (processor, _, control, _, attestation) in &held {
+        let Some(attestation) = attestation else {
+            continue;
+        };
+        let Some(control) = control.as_ref() else {
+            return Err(failed(
+                ExportStage::Preflight,
+                PreflightError::OfflineAttestationScope {
+                    processor: *processor,
+                    detail: "attested node has no control frame base".into(),
+                },
+            ));
+        };
+        let commands = offline_node_transport_commands(play_pos, control.frame_base());
+        let node = RuntimeDigestNode {
+            processor: *processor,
+            frame_base: control.frame_base(),
+            commands: &commands,
+            plan: event_program_map
+                .get(processor)
+                .map(|program| program.plan.as_ref()),
+        };
+        let actual = runtime_transport_program_digest(&digest_geometry, &node, &digest_sources);
+        if !attestation.runtime_transport_program_matches(&actual) {
+            return Err(failed(
+                ExportStage::Preflight,
+                PreflightError::OfflineTransportDigestMismatch {
+                    processor: *processor,
+                    expected: attestation.scope().transport_program_sha256.clone(),
+                    actual,
+                },
+            ));
+        }
+    }
 
     // ---- staged output + verify/publish --------------------------------
     let OutputHooks {
