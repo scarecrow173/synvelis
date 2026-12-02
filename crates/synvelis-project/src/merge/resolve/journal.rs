@@ -65,6 +65,8 @@ struct Attempt<'a> {
     cancel: &'a SnapshotCancel,
 }
 
+const INTERRUPTED: &str = "interrupted-before-apply";
+
 impl Attempt<'_> {
     fn run(
         &self,
@@ -72,22 +74,20 @@ impl Attempt<'_> {
         journal: &mut dyn ApplyJournal,
         receipt: &mut ResolveReceipt,
     ) -> Result<(), ResolveOutcome> {
-        let prior = self.load(journal)?;
-        if let Some(ApplyJournalState::Applied(recorded)) = prior {
-            return self.replay(&recorded, receipt);
+        match self.load(journal)? {
+            Some(ApplyJournalState::Applied(recorded)) => return self.replay(&recorded, receipt),
+            Some(ApplyJournalState::Pending) => {
+                return self.reconcile(controller, journal, receipt);
+            }
+            Some(ApplyJournalState::Failed { detail }) if detail == INTERRUPTED => {
+                return Err(failed());
+            }
+            _ => {}
         }
 
-        let revision = controller.live_revision();
         let expected = self.intent.expected_project_revision;
-        let pending = matches!(prior, Some(ApplyJournalState::Pending));
-        if !pending && revision != expected {
+        if controller.live_revision() != expected {
             return Err(ResolveOutcome::RevisionConflict);
-        }
-        if pending && revision != expected {
-            let source_digest = self
-                .recover(controller, expected, revision)
-                .ok_or(ResolveOutcome::JournalIndeterminate)?;
-            return self.finish(journal, receipt, expected, revision, source_digest);
         }
 
         let resolved = resolve_merge(self.services.plans, self.intent.plan_digest, self.cancel)?;
@@ -107,7 +107,7 @@ impl Attempt<'_> {
         self.store(journal, ApplyJournalState::Pending)
             .map_err(|()| ResolveOutcome::JournalUnavailable)?;
         if self.cancel.is_cancelled() {
-            self.record_failure(journal, "cancelled");
+            let _ = self.record_failure(journal, "cancelled");
             return Err(ResolveOutcome::Cancelled);
         }
 
@@ -120,11 +120,11 @@ impl Attempt<'_> {
             }) {
                 Ok(after) => after,
                 Err(Error::StaleRevision { .. }) => {
-                    self.record_failure(journal, "revision-conflict");
+                    let _ = self.record_failure(journal, "revision-conflict");
                     return Err(ResolveOutcome::RevisionConflict);
                 }
                 Err(_) => {
-                    self.record_failure(journal, "rolled-back");
+                    let _ = self.record_failure(journal, "rolled-back");
                     return Err(failed());
                 }
             }
@@ -165,13 +165,17 @@ impl Attempt<'_> {
             .map_err(|_| ())
     }
 
-    fn record_failure(&self, journal: &mut dyn ApplyJournal, reason: &'static str) {
-        let _ = self.store(
+    fn record_failure(
+        &self,
+        journal: &mut dyn ApplyJournal,
+        reason: &'static str,
+    ) -> Result<(), ()> {
+        self.store(
             journal,
             ApplyJournalState::Failed {
                 detail: reason.into(),
             },
-        );
+        )
     }
 
     fn replay(
@@ -201,32 +205,75 @@ impl Attempt<'_> {
         Ok(())
     }
 
-    fn recover(
+    fn reconcile(
         &self,
         controller: &ProjectController,
-        expected: ProjectRevision,
-        actual: ProjectRevision,
-    ) -> Option<ContentDigest> {
-        // Compare the entire reconstructed postimage from the last undo
-        // snapshot. A target-only match can mistake an unrelated edit,
-        // redo or reopened project for this transaction's commit.
-        if expected.0.checked_add(1) != Some(actual.0) {
-            return None;
+        journal: &mut dyn ApplyJournal,
+        receipt: &mut ResolveReceipt,
+    ) -> Result<(), ResolveOutcome> {
+        let unknown = ResolveOutcome::JournalIndeterminate;
+        let expected = self.intent.expected_project_revision;
+        let actual = controller.live_revision();
+        if actual != expected && expected.0.checked_add(1) != Some(actual.0) {
+            return Err(unknown);
         }
-        let mut before = controller.history_states().last()?.clone();
-        let resolved =
-            resolve_merge(self.services.plans, self.intent.plan_digest, self.cancel).ok()?;
-        verify_choices(&resolved, self.intent).ok()?;
+        let resolved = resolve_merge(self.services.plans, self.intent.plan_digest, self.cancel)
+            .map_err(|outcome| {
+                if outcome == ResolveOutcome::Cancelled {
+                    outcome
+                } else {
+                    unknown
+                }
+            })?;
+        verify_choices(&resolved, self.intent).map_err(|_| unknown)?;
+        let ours = resolved.input.ours.projection.project();
+        let before = if actual == expected {
+            ours
+        } else {
+            controller.history_states().last().unwrap_or(ours)
+        };
         resolved
-            .verify_target(&before, self.intent.expected_target_fingerprint)
-            .ok()?;
-        let op = writes::plan(&resolved, &before, self.intent, None, self.cancel).ok()?;
-        if op.is_empty() {
-            return None;
+            .verify_target(before, self.intent.expected_target_fingerprint)
+            .map_err(|_| unknown)?;
+        let op =
+            writes::plan(&resolved, before, self.intent, None, self.cancel).map_err(|outcome| {
+                if outcome == ResolveOutcome::Cancelled {
+                    outcome
+                } else {
+                    unknown
+                }
+            })?;
+        if actual == expected {
+            if before != controller.live() {
+                return Err(unknown);
+            }
+            check_cancel(self.cancel)?;
+            if !op.is_empty() {
+                self.record_failure(journal, INTERRUPTED)
+                    .map_err(|()| ResolveOutcome::JournalUnavailable)?;
+                return Err(failed());
+            }
+        } else {
+            if op.is_empty() {
+                return Err(unknown);
+            }
+            // Recovery only stages on a clone. A match on selected fields alone
+            // does not prove that the complete resolution reached Live.
+            let mut after = before.clone();
+            op.stage(&mut after, before.id_watermark, false)
+                .map_err(|_| unknown)?;
+            if after != *controller.live() {
+                return Err(unknown);
+            }
+            check_cancel(self.cancel)?;
         }
-        let watermark = before.id_watermark;
-        op.stage(&mut before, watermark, false).ok()?;
-        (before == *controller.live()).then_some(resolved.input.ours.identity.digest)
+        self.finish(
+            journal,
+            receipt,
+            expected,
+            actual,
+            resolved.input.ours.identity.digest,
+        )
     }
 
     fn finish(

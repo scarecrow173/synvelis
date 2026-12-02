@@ -11,15 +11,15 @@ use std::time::{Duration, Instant};
 use common::git_fixture::{git, plain_path};
 use common::vcs_git_fixture::{VcsGitFixture, bare_hook};
 use synvelis_library::GitVcsProvider;
-use synvelis_project::ProjectRevision;
 use synvelis_project::vcs::write::{
-    CommitHook, CommitIdentity, CommitIntent, CommitOutcome, StageApproval, StageHead,
-    StageOutcome, StagePath, StagePathRole, StagePlanIntent, SyncOutcome, SyncRelation,
+    CommitHook, CommitIdentity, CommitIntent, CommitOutcome, CommitViolation, StageApproval,
+    StageHead, StageOutcome, StagePath, StagePathRole, StagePlanIntent, SyncOutcome, SyncRelation,
     SyncRequest, VcsWriteProvider,
 };
 use synvelis_project::vcs::{
     HistoryQuery, ProjectPath, ProjectRelativePath, ProjectScope, VcsCancel, VcsReadProvider,
 };
+use synvelis_project::{ContentDigest, ProjectRevision};
 
 const FILE: &str = "proj/session";
 const MAIN: &str = "refs/heads/main";
@@ -497,6 +497,18 @@ fn vcsw_fault_04_commit_process_interruption() {
             thread::sleep(Duration::from_millis(20));
         }
         let reached = dir.join("entered").is_file();
+        let live_observation = reached.then(|| {
+            let lock = fs::read(dir.join("index.lock")).unwrap();
+            let scratch = scratch_count(&dir);
+            let outcome = fx.provider().commit(&request, &VcsCancel::new()).outcome;
+            (
+                child.try_wait().unwrap().is_none(),
+                outcome,
+                fs::read(dir.join("index.lock")).unwrap() == lock,
+                scratch,
+                scratch_count(&dir),
+            )
+        });
         let _ = child.kill();
         assert!(!child.wait().unwrap().success());
         fs::write(dir.join("release"), b"").unwrap();
@@ -505,21 +517,98 @@ fn vcsw_fault_04_commit_process_interruption() {
             "commit subprocess did not reach the pre-commit gate"
         );
         wait_for(&dir.join("exited"));
+        assert_eq!(
+            live_observation,
+            Some((
+                true,
+                CommitOutcome::Rejected(CommitViolation::IndexLocked),
+                true,
+                1,
+                1
+            ))
+        );
         assert_eq!(observe(fx.path()), before);
         assert_eq!(objects(fx.path()), inventory);
-        let lock_left = dir.join("index.lock").is_file();
-        let scratch_left = scratch_count(&dir);
-        let retry = fx.provider().commit(&request, &VcsCancel::new());
-        println!(
-            "VCSW-FAULT-04 index_lock={lock_left} scratch_dirs={scratch_left} retry={:?}",
-            retry.outcome
-        );
+        assert!(dir.join("index.lock").is_file());
+        assert_eq!(scratch_count(&dir), 1);
+        assert_recovered_once(&fx, &request, &before, &inventory);
         return;
     };
     let repo = PathBuf::from(root);
     let provider = VcsGitFixture::open_at(&repo, "proj");
     let _ = provider.commit(&commit_intent(&repo, &provider), &VcsCancel::new());
     panic!("commit subprocess returned before it was killed");
+}
+
+fn assert_recovered_once(
+    fx: &VcsGitFixture,
+    request: &CommitIntent,
+    before: &Worktree,
+    inventory: &str,
+) {
+    let repo = fx.path();
+    let dir = fx.git_common();
+    assert_eq!(git(repo, &["rev-parse", MAIN]), before.head);
+    let reopened = fx.provider();
+    let retry = reopened.commit(request, &VcsCancel::new());
+    assert_eq!(retry.outcome, CommitOutcome::Committed);
+    let after = observe(repo);
+    assert_eq!(after.head, git(repo, &["rev-parse", MAIN]));
+    assert_eq!(after.index, before.index);
+    assert_eq!(after.file, before.file);
+    assert_eq!(after.status, "");
+    assert_eq!(git(repo, &["rev-parse", "HEAD^"]), before.head);
+    assert_eq!(
+        git(repo, &["rev-parse", "HEAD^{tree}"]),
+        request.index_tree_oid
+    );
+    assert_eq!(git(repo, &["cat-file", "-t", &after.head]), "commit");
+    let mut expected: Vec<_> = inventory.lines().map(str::to_owned).collect();
+    expected.push(format!("{} commit", after.head));
+    expected.sort_unstable();
+    let published = objects(repo);
+    let mut actual: Vec<_> = published.lines().collect();
+    actual.sort_unstable();
+    assert_eq!(actual, expected);
+    assert!(!dir.join("index.lock").exists());
+    assert_eq!(scratch_count(&dir), 0);
+    assert_eq!(
+        reopened.commit(request, &VcsCancel::new()).outcome,
+        CommitOutcome::Committed
+    );
+    assert_eq!(observe(repo), after);
+    assert_eq!(objects(repo), published);
+    println!(
+        "VCSW-FAULT-04 live_child=true parent={} commit={} tree={} index={} objects={}->{} scratch=1->0",
+        before.head,
+        after.head,
+        request.index_tree_oid,
+        ContentDigest::sha256(&after.index),
+        inventory.lines().count(),
+        actual.len()
+    );
+}
+
+#[test]
+fn vcsw_fault_04_foreign_index_lock_is_not_recovered() {
+    let fx = fixture(false);
+    let provider = fx.provider();
+    stage(fx.path(), &provider, "blocked by foreign index writer");
+    let request = commit_intent(fx.path(), &provider);
+    let before = observe(fx.path());
+    let inventory = objects(fx.path());
+    let lock = fx.git_common().join("index.lock");
+    for contents in [b"".as_slice(), b"DIRC foreign index writer"] {
+        fs::write(&lock, contents).unwrap();
+        assert_eq!(
+            provider.commit(&request, &VcsCancel::new()).outcome,
+            CommitOutcome::Rejected(CommitViolation::IndexLocked)
+        );
+        assert_eq!(fs::read(&lock).unwrap(), contents);
+        assert_eq!(observe(fx.path()), before);
+        assert_eq!(objects(fx.path()), inventory);
+        assert_eq!(scratch_count(&fx.git_common()), 0);
+    }
 }
 
 #[test]

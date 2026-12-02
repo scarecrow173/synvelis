@@ -485,7 +485,7 @@ fn vcsw_resolve_05_ack_gap_and_terminal_record_never_double_apply() {
 }
 
 #[test]
-fn vcsw_resolve_05_pending_cannot_be_replayed_on_a_reopened_writer_without_history() {
+fn vcsw_resolve_05_pending_can_be_reconciled_on_a_reopened_writer_without_history() {
     let (_, ours, _, plans) = competing();
     let mut controller = writer(&ours);
     let intent = plans.intent(Some(ConflictSelection::Theirs));
@@ -503,8 +503,9 @@ fn vcsw_resolve_05_pending_cannot_be_replayed_on_a_reopened_writer_without_histo
         Box::new(CounterIdGenerator::new(controller.live().id_watermark)),
     );
     let receipt = run(&mut reopened, &intent, &plans, &mut journal);
-    assert_eq!(receipt.outcome, ResolveOutcome::JournalIndeterminate);
-    assert_eq!(receipt.effects, None);
+    assert_eq!(receipt.outcome, ResolveOutcome::Applied);
+    assert_eq!(receipt.before_revision, ProjectRevision(0));
+    assert_eq!(receipt.after_revision, ProjectRevision(1));
     assert_eq!(reopened.live(), controller.live());
     assert!(!reopened.undo().unwrap());
 }

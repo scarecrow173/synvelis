@@ -1,10 +1,11 @@
 //! Local commit adapter. Only the final ref CAS publishes the commit.
 
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use synvelis_project::vcs::VcsCancel;
 use synvelis_project::vcs::write::{
@@ -17,6 +18,8 @@ use super::vcs::{LS_FILES_MAX_BYTES, index_generation_for_listing, is_hex_oid};
 
 const BACKEND: CommitOutcome = CommitOutcome::Rejected(CommitViolation::BackendFailure);
 const INDEX_CHANGED: CommitOutcome = CommitOutcome::Rejected(CommitViolation::InvalidIndex);
+const INDEX_LOCKED: CommitOutcome = CommitOutcome::Rejected(CommitViolation::IndexLocked);
+const SCRATCH_PREFIX: &str = "synvelis-commit-v1-";
 
 pub(super) struct CompletedCommit {
     branch: String,
@@ -72,6 +75,8 @@ fn run(
         &["hash-object", "-t", "commit", "--stdin"],
         Some(contents.as_bytes()),
     )?;
+    let _guard = commit_guard(&provider.git_dir)?;
+    recover_artifacts(&provider.git_dir)?;
     let before = git.head(&intent.branch)?;
     receipt.before_head_oid.clone_from(&before);
     receipt.after_head_oid.clone_from(&before);
@@ -82,10 +87,9 @@ fn run(
         return Err(CommitOutcome::HeadMoved);
     }
 
-    let _lock = IndexLock::acquire(&provider.git_dir)?;
+    let scratch = Scratch::acquire(&provider.git_dir)?;
     require_ordinary_commit(&provider.git_dir)?;
-    let scratch = Scratch::new(&provider.git_dir)?;
-    let private_index = scratch.0.join("index");
+    let private_index = scratch.path.join("index");
     match fs::copy(provider.git_dir.join("index"), &private_index) {
         Ok(_) => {}
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
@@ -275,7 +279,7 @@ fn run_pre_hooks(
     scratch: &Scratch,
     cancel: &VcsCancel,
 ) -> Result<(), CommitOutcome> {
-    let path = scratch.0.join("COMMIT_EDITMSG");
+    let path = scratch.path.join("COMMIT_EDITMSG");
     let arg = git_path(&path);
     fs::write(&path, &intent.message).map_err(|_| BACKEND)?;
     git.hook(CommitHook::PreCommit, &[])?;
@@ -497,32 +501,101 @@ impl CommitGit<'_> {
     }
 }
 
-struct IndexLock(PathBuf);
-
-impl IndexLock {
-    fn acquire(git_dir: &Path) -> Result<Self, CommitOutcome> {
-        let path = git_dir.join("index.lock");
-        OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-            .map_err(|_| BACKEND)?;
-        Ok(Self(path))
+fn commit_guard(git_dir: &Path) -> Result<File, CommitOutcome> {
+    // Keep this inode permanent: unlinking the guard would split the lock domain.
+    let guard = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(git_dir.join("synvelis.commit.guard"))
+        .map_err(|_| BACKEND)?;
+    match guard.try_lock() {
+        Ok(()) => Ok(guard),
+        Err(TryLockError::WouldBlock) => Err(INDEX_LOCKED),
+        Err(TryLockError::Error(_)) => Err(BACKEND),
     }
 }
 
-impl Drop for IndexLock {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
+fn read_marker(path: &Path) -> io::Result<Option<Vec<u8>>> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if ordinary(&metadata) && metadata.is_file() => {}
+        Ok(_) => return Err(io::ErrorKind::InvalidData.into()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    }
+    let mut marker = Vec::new();
+    File::open(path)?.take(128).read_to_end(&mut marker)?;
+    Ok(Some(marker))
+}
+
+fn ordinary(metadata: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const REPARSE_POINT: u32 = 0x400;
+        metadata.file_attributes() & REPARSE_POINT == 0
+    }
+    #[cfg(not(windows))]
+    {
+        !metadata.is_symlink()
     }
 }
 
-struct Scratch(PathBuf);
+fn recover_artifacts(git_dir: &Path) -> Result<(), CommitOutcome> {
+    let lock = git_dir.join("index.lock");
+    let marker = read_marker(&lock).map_err(|_| INDEX_LOCKED)?;
+    let mut scratch = Vec::new();
+    let mut owns_lock = false;
+    for entry in fs::read_dir(git_dir).map_err(|_| BACKEND)? {
+        let entry = entry.map_err(|_| BACKEND)?;
+        let name = entry.file_name();
+        let Some(name) = name
+            .to_str()
+            .filter(|name| name.starts_with(SCRATCH_PREFIX))
+        else {
+            continue;
+        };
+        let path = entry.path();
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if !ordinary(&meta) || !meta.is_dir() {
+            continue;
+        }
+        if let Ok(Some(owner)) = read_marker(&path.join("owner"))
+            && owner == name.as_bytes()
+        {
+            owns_lock |= marker.as_ref() == Some(&owner);
+            scratch.push(path);
+        }
+    }
+    if marker.is_some() {
+        if !owns_lock {
+            return Err(INDEX_LOCKED);
+        }
+        // Git cannot create a successor until this unlink; never unlink again
+        // without first acquiring a new lock using atomic no-replace creation.
+        fs::remove_file(lock).map_err(|_| INDEX_LOCKED)?;
+    }
+    for path in scratch {
+        fs::remove_dir_all(path).map_err(|_| INDEX_LOCKED)?;
+    }
+    Ok(())
+}
+
+struct Scratch {
+    path: PathBuf,
+    lock: Option<PathBuf>,
+}
 
 impl Scratch {
-    fn new(git_dir: &Path) -> Result<Self, CommitOutcome> {
+    fn acquire(git_dir: &Path) -> Result<Self, CommitOutcome> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
-        // Unpublished messages are private even in a shared repository.
+        let epoch = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| BACKEND)?
+            .as_nanos();
         let dir = fs::DirBuilder::new();
         #[cfg(unix)]
         let dir = {
@@ -533,12 +606,28 @@ impl Scratch {
         };
         for _ in 0..16 {
             let id = NEXT.fetch_add(1, Ordering::Relaxed);
-            let path = git_dir.join(format!("synvelis-commit-{}-{id}", std::process::id()));
+            let name = format!("{SCRATCH_PREFIX}{}-{epoch:x}-{id:x}", std::process::id());
+            let path = git_dir.join(&name);
             match dir.create(&path) {
-                Ok(()) => return Ok(Self(path)),
-                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+                Ok(()) => {}
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
                 Err(_) => return Err(BACKEND),
             }
+            let mut scratch = Self { path, lock: None };
+            let owner = scratch.path.join("owner");
+            fs::write(&owner, name.as_bytes()).map_err(|_| BACKEND)?;
+            let lock = git_dir.join("index.lock");
+            // Publish the complete ownership marker at Git's lock path, or leave
+            // an existing lock untouched. Git hooks use the private scratch index.
+            fs::hard_link(&owner, &lock).map_err(|e| {
+                if e.kind() == io::ErrorKind::AlreadyExists {
+                    INDEX_LOCKED
+                } else {
+                    BACKEND
+                }
+            })?;
+            scratch.lock = Some(lock);
+            return Ok(scratch);
         }
         Err(BACKEND)
     }
@@ -546,6 +635,11 @@ impl Scratch {
 
 impl Drop for Scratch {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        if let Some(lock) = &self.lock
+            && fs::remove_file(lock).is_err()
+        {
+            return;
+        }
+        let _ = fs::remove_dir_all(&self.path);
     }
 }
