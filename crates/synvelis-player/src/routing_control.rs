@@ -556,8 +556,8 @@ pub enum MidiStageError {
     /// node-side `QueueFull`; the typed [`BoundarySessionError`] is
     /// preserved verbatim.
     Boundary(BoundarySessionError),
-    /// [`ParamDispatch`] refused — `QueueFull` on the transport push
-    /// or the plan install, or `PositionUnrepresentable` on a frame
+    /// [`ParamDispatch`] refused — `QueueFull` on the plan install,
+    /// or `PositionUnrepresentable` on a frame
     /// the plan base cannot express.
     Dispatch(DispatchError),
     /// A partially applied clock restart left the surface's node
@@ -2017,15 +2017,14 @@ impl RoutingControlDispatch {
     /// plan, so the single-live-plan wholesale replace keeps the
     /// clip content instead of dropping it on the next tick.
     ///
-    /// A `Play` command (`due = 0`) is pushed **before** the plan
-    /// install — the same convention [`ParamDispatch::dispatch`]
-    /// uses internally: a queued `Play` is idempotent transport
-    /// state, so an install `QueueFull` can never orphan a staged
-    /// plan. This surface has no driver owning transport anchors,
-    /// so staging clip content carries the same "writes imply
-    /// playing" semantics the param path already establishes; the
-    /// pushed command is recorded in `staged_transport` so
-    /// `observe_block`'s mirror sees it.
+    /// No transport command is pushed. Clip staging is content
+    /// installation only: Play/Pause/Stop/Seek/loop ownership stays
+    /// with the explicit transport control seam (the app-owned
+    /// boundary-stage window, or a driver where one owns the node).
+    /// In particular a generation swap that reinstalls unchanged
+    /// clip content must never fabricate `Play` behind a paused or
+    /// stopped app transport. `staged_transport` therefore records
+    /// only commands the transport owner explicitly staged.
     ///
     /// Boundary-declared processors route the install through the
     /// node's [`ProcessBoundarySession::dispatch_midi`] — the
@@ -2068,10 +2067,6 @@ impl RoutingControlDispatch {
             .nodes
             .get_mut(&processor)
             .ok_or(MidiStageError::NoNode(processor))?;
-        node.dispatch
-            .control()
-            .request(TransportCommand::Play, 0)
-            .map_err(|_| MidiStageError::Dispatch(DispatchError::QueueFull))?;
         let plan = match node.boundary.as_ref() {
             Some(session) => {
                 let pin = session.provenance();
@@ -2092,7 +2087,6 @@ impl RoutingControlDispatch {
                 .dispatch_midi(events)
                 .map_err(MidiStageError::Dispatch)?,
         };
-        node.staged_transport.push((TransportCommand::Play, 0));
         Ok(plan)
     }
 
