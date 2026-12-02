@@ -7884,6 +7884,7 @@ dependencies = [
  "ruviform-media-core",
  "ruviform-media-io",
  "ruviform-media-reader",
+ "ruviform-plugin-core",
  "ruviform-rt",
  "serde",
  "serde_json",

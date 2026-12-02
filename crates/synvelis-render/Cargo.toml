@@ -25,6 +25,7 @@ ruviform-audio.workspace = true
 ruviform-audio-core.workspace = true
 ruviform-rt.workspace = true
 ruviform-exec.workspace = true
+ruviform-plugin-core.workspace = true
 
 [dev-dependencies]
 synvelis-recording = { path = "../synvelis-recording" }

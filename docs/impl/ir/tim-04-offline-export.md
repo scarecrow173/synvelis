@@ -2,19 +2,21 @@
 id: "IMPL-Tim04OfflineExport01"
 type: "impl"
 status: "approved"
-title: "TIM-04 offline export decode budget implementation record"
+title: "TIM-04 offline export decode budget and event program implementation record"
 created: "2026-12-02"
-updated: "2026-12-02"
+updated: "2026-12-03"
 owners: ["scarecrow173"]
 relations:
   source:
     - "https://github.com/scarecrow173/synvelis/issues/764"
 ---
 
-# TIM-04 offline export decode budget implementation record
+# TIM-04 offline export decode budget and event program implementation record
 
 `crates/synvelis-render/src/export.rs` は、接続済み processor を検証済み graph の順で参照し、audio path の最大累積遅延を decode budget に加える。decode 済み clip renderer と同じ factory に processor を渡し、compile 後の遅延が予測と異なる場合は出力を開始しない。
 
-`crates/synvelis-render/tests/tim04_offline_export.rs` は WAV readback の PCM oracle と frame count で公開 API を検証し、遅延不一致では Compile failure と destination 不在を確認する。実行結果は [検証記録](../../../evidence/sv764/verification.md) を参照。
+AC2 では `crates/synvelis-render/src/spec.rs` の `OfflineTransportEventProgram` が semantic `ProcessorId` と `Arc<TransportPlan<EventKind>>` を保持する。`export_with_host_and_event_programs` はこの slice を受け取り、duplicate/unknown scope を decode 前に拒否し、compile 成功後に lowering 済み chain processor と照合する。対象 node の existing `PluginNodeControl` に対し、frame base を確認して `install_plan`、必要な `Seek`、`Play` を due 0 で stage する。error は `InvalidTransportProgram`、`TransportProgramInstall`、`TransportProgramSeekPlay` に分かれ、出力前に fail closed で停止する。`export` と `export_with_host` は空 slice へ委譲するため、program なしの既存挙動を維持する。
 
-AC2/AC3/AC4、host seam、基盤 pin、専用 lane は変更していない。sv128 の direct `PreparedRender` 証跡は本 slice の full export 証跡とは別に扱う。docs index と merge 後の統合 CI 確認は Coordinator が担当する。
+`crates/synvelis-render/tests/tim04_offline_export.rs` は WAV readback の PCM oracle と frame count で公開 API を検証し、遅延不一致では Compile failure と destination 不在を確認する。event program test は in-process headless plugin を ruviform plugin bridge へ接続し、test-scoped `Verified` wrapper で offline gate を通す。frame 137/2048/5000 の delivery、param id/value、seek 後の transport position/status、空 program、frame-base 不一致、control seam 不在、bounded queue による Play rejection を検証する。実行結果は [検証記録](../../../evidence/sv764/verification.md) を参照。
+
+`ruviform-plugin-core.workspace = true` を `synvelis-render` に追加し、`Cargo.lock` にはその package dependency 1 行だけを反映した。AC3/AC4、host seam、ProcessorConnection、synvelis-player、app/UI wiring、project automation compiler、real ABI lane、専用 mise lane は変更していない。sv128 の direct `PreparedRender` 証跡は本 slice の full export 証跡とは別に扱う。docs index と merge 後の統合 CI 確認は Coordinator が担当する。
