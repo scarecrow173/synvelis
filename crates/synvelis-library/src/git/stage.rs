@@ -267,6 +267,51 @@ impl Preflight {
     }
 }
 
+fn external_change_observed(
+    git: &StageGit<'_>,
+    intent: &StagePlanIntent,
+    before: &Preflight,
+    original: &[u8],
+) -> bool {
+    use StageBoundary::PrepareIndex;
+    if git
+        .status(PrepareIndex)
+        .is_ok_and(|status| status != before.status)
+    {
+        return true;
+    }
+    if git
+        .head(PrepareIndex)
+        .is_ok_and(|head| !head_matches(&intent.expected_head, Some(&head)))
+    {
+        return true;
+    }
+    if git
+        .generation(None, PrepareIndex)
+        .is_ok_and(|generation| generation != intent.expected_index_generation)
+    {
+        return true;
+    }
+    let real_index = git.provider.git_dir.join("index");
+    if read_index(&real_index).is_ok_and(|current| current != original) {
+        return true;
+    }
+    for (selected, previous) in intent.paths.iter().zip(&before.inputs) {
+        let path = selected.path.as_str();
+        if git.filter(path, PrepareIndex).ok().flatten().is_some() {
+            return true;
+        }
+        if worktree_input(git.provider.worktree_root(), path)
+            .ok()
+            .as_ref()
+            != Some(previous)
+        {
+            return true;
+        }
+    }
+    false
+}
+
 fn prepare_and_publish(
     git: &StageGit<'_>,
     intent: &StagePlanIntent,
@@ -287,19 +332,20 @@ fn prepare_and_publish(
             continue;
         }
         let path = selected.path.as_str();
-        let output = git.run(
-            &["update-index", "--add", "--remove", "--", path],
-            Some(scratch_index),
-            PrepareIndex,
-        )?;
+        let args = ["update-index", "--add", "--remove", "--", path];
+        let output = git.run(&args, Some(scratch_index), PrepareIndex)?;
         if output.status.success() {
             prepared.insert(path.as_bytes());
         } else {
+            git.failure(&args, &output, PrepareIndex);
             path_result.outcome = StagePathOutcome::Failed(StageViolation::BackendFailure);
             failed = true;
         }
     }
     if failed {
+        if external_change_observed(git, intent, before, original) {
+            return Err(EXTERNAL);
+        }
         return Err(BACKEND);
     }
     let listing = git.listing(Some(scratch_index), PrepareIndex)?;
@@ -399,7 +445,78 @@ struct StageGit<'a> {
     overrides: Vec<String>,
 }
 
+#[cfg(debug_assertions)]
+fn push_path_redactions(redactions: &mut Vec<String>, path: &Path) {
+    for value in [
+        path.to_string_lossy().into_owned(),
+        git_path(path).into_owned(),
+    ] {
+        if value.len() > 1 && !redactions.contains(&value) {
+            redactions.push(value);
+        }
+    }
+}
+
+#[cfg(debug_assertions)]
+fn sanitized_git_stderr(stderr: &[u8], args: &[&str], provider: &GitVcsProvider) -> String {
+    let mut text = String::from_utf8_lossy(stderr).replace('\0', "\\0");
+    let mut redactions = Vec::new();
+    let mut positional = false;
+    for arg in args {
+        if *arg == "--" {
+            positional = true;
+            continue;
+        }
+        if positional && !arg.is_empty() {
+            redactions.push((*arg).to_owned());
+        }
+        if let Some(path) = arg.strip_prefix("--path=") {
+            redactions.push(path.to_owned());
+        }
+    }
+    push_path_redactions(&mut redactions, provider.worktree_root());
+    push_path_redactions(&mut redactions, &provider.git_dir);
+    redactions.sort_unstable_by_key(|redaction| std::cmp::Reverse(redaction.len()));
+    for redaction in redactions {
+        if !redaction.is_empty() {
+            text = text.replace(&redaction, "<redacted-path>");
+        }
+    }
+    text.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .take(4)
+        .map(|line| line.chars().take(240).collect::<String>())
+        .collect::<Vec<_>>()
+        .join(" | ")
+}
+
 impl StageGit<'_> {
+    fn failure(&self, args: &[&str], output: &Output, at: StageBoundary) {
+        #[cfg(debug_assertions)]
+        {
+            #[cfg(unix)]
+            let signal = {
+                use std::os::unix::process::ExitStatusExt;
+                output.status.signal()
+            };
+            #[cfg(not(unix))]
+            let signal: Option<i32> = None;
+            eprintln!(
+                "STAGE_GIT_FAILURE {}",
+                serde_json::json!({
+                    "boundary": format!("{at:?}"),
+                    "operation": args.first().copied().unwrap_or("unknown"),
+                    "exit_code": output.status.code(),
+                    "signal": signal,
+                    "stderr": sanitized_git_stderr(&output.stderr, args, self.provider),
+                })
+            );
+        }
+        #[cfg(not(debug_assertions))]
+        let _ = (args, output, at);
+    }
+
     fn boundary(&self, at: StageBoundary) -> Result<(), Stop> {
         if self.cancel.is_cancelled() {
             Err(Stop::Cancelled(at))
@@ -474,23 +591,22 @@ impl StageGit<'_> {
         if output.status.success() {
             Ok(output.stdout)
         } else {
+            self.failure(args, &output, at);
             Err(UNKNOWN)
         }
     }
 
     fn disable_filters(&mut self) -> Result<(), Stop> {
-        let output = self.run(
-            &[
-                "config",
-                "--null",
-                "--name-only",
-                "--get-regexp",
-                r"^filter\.",
-            ],
-            None,
-            StageBoundary::InitialStatus,
-        )?;
+        let args = [
+            "config",
+            "--null",
+            "--name-only",
+            "--get-regexp",
+            r"^filter\.",
+        ];
+        let output = self.run(&args, None, StageBoundary::InitialStatus)?;
         if !matches!(output.status.code(), Some(0 | 1)) || !output.stderr.is_empty() {
+            self.failure(&args, &output, StageBoundary::InitialStatus);
             return Err(UNKNOWN);
         }
         let mut drivers = BTreeSet::new();
@@ -525,19 +641,17 @@ impl StageGit<'_> {
     }
 
     fn status(&self, at: StageBoundary) -> Result<Vec<u8>, Stop> {
-        let output = self.run(
-            &[
-                "status",
-                "--porcelain=v1",
-                "-z",
-                "--no-renames",
-                "--untracked-files=all",
-                "--ignore-submodules=dirty",
-            ],
-            None,
-            at,
-        )?;
+        let args = [
+            "status",
+            "--porcelain=v1",
+            "-z",
+            "--no-renames",
+            "--untracked-files=all",
+            "--ignore-submodules=dirty",
+        ];
+        let output = self.run(&args, None, at)?;
         if !output.status.success() || !output.stderr.is_empty() {
+            self.failure(&args, &output, at);
             return Err(UNKNOWN);
         }
         Ok(output.stdout)
@@ -624,18 +738,19 @@ impl StageGit<'_> {
             if input.is_none() {
                 return Ok((Failed(MissingInput), None));
             }
-            let ignore = self.run(
-                &["check-ignore", "--no-index", "--quiet", "--", path],
-                None,
-                Paths,
-            )?;
+            let args = ["check-ignore", "--no-index", "--quiet", "--", path];
+            let ignore = self.run(&args, None, Paths)?;
             if !ignore.stderr.is_empty() {
+                self.failure(&args, &ignore, Paths);
                 return Err(UNKNOWN);
             }
             match ignore.status.code() {
                 Some(0) => return Ok((Failed(Ignored), None)),
                 Some(1) => {}
-                _ => return Err(UNKNOWN),
+                _ => {
+                    self.failure(&args, &ignore, Paths);
+                    return Err(UNKNOWN);
+                }
             }
             if !change.is_some_and(|entry| entry.untracked) {
                 return Ok((Failed(MissingInput), None));

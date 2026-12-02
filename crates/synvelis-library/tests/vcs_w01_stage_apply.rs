@@ -110,6 +110,37 @@ fn while_locked(
     })
 }
 
+fn preparation_started(fx: &VcsGitFixture) -> bool {
+    fs::read_dir(fx.git_common()).unwrap().any(|entry| {
+        let entry = entry.unwrap();
+        entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with("synvelis-stage-")
+            && entry.path().join("index").exists()
+    })
+}
+
+fn while_preparing(
+    fx: &VcsGitFixture,
+    run: impl FnOnce() -> StageReceipt + Send,
+    action: impl FnOnce(),
+) -> StageReceipt {
+    std::thread::scope(|scope| {
+        let apply = scope.spawn(run);
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !preparation_started(fx) && !apply.is_finished() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(
+            preparation_started(fx),
+            "apply did not reach index preparation"
+        );
+        action();
+        apply.join().unwrap()
+    })
+}
+
 fn record(case: &str, before: &Observation, after: &Observation, receipt: &StageReceipt) {
     eprintln!(
         "STAGE_APPLY {}",
@@ -385,19 +416,22 @@ fn vcsw_stage_04_preserves_an_external_index_and_lock() {
 
 #[test]
 fn vcsw_stage_04_detects_worktree_edit_during_preparation() {
+    const HOLD: &str = "proj/preparation-hold";
     let fx = fixture();
+    fx.write_sparse(HOLD, 4 * 1024 * 1024);
     fx.write(TARGET, b"approved change\n");
     fx.write("proj/new", b"new\n");
     let provider = fx.provider();
-    let request = intent(&provider, &[TARGET, "proj/new"]);
+    let request = intent(&provider, &[HOLD, TARGET, "proj/new"]);
     let before = observe(&fx, &provider);
-    let receipt = while_locked(
+    let receipt = while_preparing(
         &fx,
         || provider.apply_stage(&request, REV, &VcsCancel::new()),
-        || fx.write(TARGET, b"concurrent change\n"),
+        || fx.write_atomic(TARGET, b"concurrent change\n"),
     );
     let after = observe(&fx, &provider);
     assert_eq!(before, after);
+    assert_eq!(receipt.outcome, StageOutcome::Rejected);
     assert_eq!(receipt.violations, [StageViolation::ExternalChange]);
     assert_eq!(receipt.recovery, StageRecovery::Restored);
     assert_eq!(
@@ -405,6 +439,39 @@ fn vcsw_stage_04_detects_worktree_edit_during_preparation() {
         b"concurrent change\n"
     );
     record("VCSW-STAGE-04-WORKTREE", &before, &after, &receipt);
+    no_artifacts(&fx);
+}
+
+#[test]
+fn vcsw_stage_04_classifies_interrupted_backend_as_external_change() {
+    const HOLD: &str = "proj/preparation-hold";
+    let fx = fixture();
+    fx.write(
+        ".gitattributes",
+        b"proj/invalid working-tree-encoding=UTF-16LE\n",
+    );
+    fx.commit_all("built-in encoding rule");
+    fx.write_sparse(HOLD, 4 * 1024 * 1024);
+    fx.write(TARGET, b"approved change\n");
+    fx.write("proj/invalid", b"a");
+    let provider = fx.provider();
+    let request = intent(&provider, &[HOLD, "proj/invalid", TARGET]);
+    let before = observe(&fx, &provider);
+    let receipt = while_preparing(
+        &fx,
+        || provider.apply_stage(&request, REV, &VcsCancel::new()),
+        || fx.write_atomic(TARGET, b"concurrent change\n"),
+    );
+    let after = observe(&fx, &provider);
+    assert_eq!(before, after);
+    assert_eq!(receipt.outcome, StageOutcome::Rejected);
+    assert_eq!(receipt.violations, [StageViolation::ExternalChange]);
+    assert_eq!(receipt.recovery, StageRecovery::Restored);
+    assert_eq!(
+        fs::read(fx.path().join(TARGET)).unwrap(),
+        b"concurrent change\n"
+    );
+    record("VCSW-STAGE-04-INTERRUPTED", &before, &after, &receipt);
     no_artifacts(&fx);
 }
 
