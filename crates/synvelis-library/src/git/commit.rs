@@ -87,8 +87,8 @@ fn run(
         return Err(CommitOutcome::HeadMoved);
     }
 
-    require_ordinary_commit(&provider.git_dir)?;
     let scratch = Scratch::acquire(&provider.git_dir)?;
+    require_ordinary_commit(&provider.git_dir)?;
     let private_index = scratch.path.join("index");
     match fs::copy(provider.git_dir.join("index"), &private_index) {
         Ok(_) => {}
