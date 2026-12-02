@@ -555,3 +555,6 @@ Directory: `docs/test-specs`
 | TSPEC-sv274-native-luau-analyzer | SV274: native Luau analyzer の OS-L1 検証 | approved | [sv274-native-luau-analyzer.md](./sv274-native-luau-analyzer.md) |
 | TSPEC-4MrSfYq3cd2QwDpTxW76tH | CTL-02 snapshot consumer の検証仕様 | proposed | [ctl-02-param-snapshot-consumer.md](./ctl-02-param-snapshot-consumer.md) |
 | TSPEC-Tim04OfflineExport01 | TIM-04 offline export decode budget test spec | approved | [tim-04-offline-export.md](./tim-04-offline-export.md) |
+| TSPEC-Cb06StripRenderCache01 | CB-06 Strip render cache identity — headless test specification | approved | [cb-06-strip-render-cache.md](./cb-06-strip-render-cache.md) |
+| TSPEC-126tim02midiTransportProd01 | TIM-02 MIDI transport production matrix — headless fixture matrix | proposed | [tim-02-midi-transport-production.md](./tim-02-midi-transport-production.md) |
+| — | 検証仕様: 明示 artifact path real plugin registry（sv#176 partial slice） | approved | [sv-gpui-02-real-plugin-registry.md](./sv-gpui-02-real-plugin-registry.md) |

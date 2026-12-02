@@ -341,3 +341,6 @@ Directory: `docs/designs`
 | DESIGN-sv274-native-luau-analyzer | SV274: native analyzer の契約変換と定義寿命 | approved | [sv274-native-luau-analyzer.md](./sv274-native-luau-analyzer.md) |
 | DESIGN-5uRP8chPbGa4mDf3exVXzB | CTL-02 host snapshot と stamped install の接続 | draft | [ctl-02-param-snapshot-consumer.md](./ctl-02-param-snapshot-consumer.md) |
 | DESIGN-Tim04OfflineExport01 | TIM-04 offline export decode budget design | approved | [tim-04-offline-export.md](./tim-04-offline-export.md) |
+| DESIGN-Cb06StripRenderCache01 | CB-06 Strip render cache identity — headless design | approved | [cb-06-strip-render-cache.md](./cb-06-strip-render-cache.md) |
+| DESIGN-126tim02midiTransportProd01 | TIM-02 MIDI transport production matrix — staging/transport ownership boundary | draft | [tim-02-midi-transport-production.md](./tim-02-midi-transport-production.md) |
+| — | 設計: 明示 artifact path による real plugin registry（sv#176 partial slice） | approved | [sv-gpui-02-real-plugin-registry.md](./sv-gpui-02-real-plugin-registry.md) |
