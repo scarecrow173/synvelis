@@ -1,0 +1,41 @@
+---
+id: "TEST-VCSW06Integration760"
+type: "test-spec"
+status: "active"
+title: "VCS-W06 統合・故障マトリクス"
+created: "2026-12-02"
+updated: "2026-12-02"
+owners: ["scarecrow173"]
+relations:
+  verifies: ["docs/specs/vcs-w06-integration.md"]
+  related: ["docs/designs/vcs-w06-integration.md"]
+---
+
+# VCS-W06 統合・故障マトリクス
+
+OS-L1 の対象は以下のとおり。個別再現には `mise run test <package> --test <target> -- -- --nocapture` を使う。最初の `--` は mise、二つ目は Cargo の引数区切り。Case の接尾辞は必須 Case の観測範囲を示し、部分試験の Pass で親 Case の未実施部分を充足しない。
+
+| Case | Target | 独立 Oracle と合格条件 |
+| --- | --- | --- |
+| `VCSW-E2E-01` | L | 提供 API で Stage → Commit。CLI の staged blob、選択外の status、branch/parent/tree/object、新しい History reader の OID と本文が一致する。 |
+| `VCSW-E2E-02` | L | Stage → Commit → file Push。remote ref と object inventory が承認対象に一致し、ローカル tracking ref と index は Push 前のまま。 |
+| `VCSW-E2E-03` | L | SHA-1/SHA-256 と primary/linked の組で、共有 store と別 index を実測。片側の Stage/Commit で反対側の HEAD・index・status・ファイルは変わらない。 |
+| `VCSW-E2E-04` | W | headless の二つの window/view が同じ Git commit OID と Live/Committed のトラック名をそれぞれ観測する。実 UI は別判定。 |
+| `VCSW-E2E-05` | L | fetch/preview 後に別 writer が進めた ref を古い承認で上書きしない。再 preview は non-fast-forward 承認を拒否し、receiver hook は走らない。 |
+| `VCSW-E2E-06` | W | CLI で分岐と共通祖先を確認。競合解決は一度の Undo で戻り、保存・再読込後の snapshot bytes が製品 Commit の Git blob と一致する。 |
+| `VCSW-FAULT-01` | L | 非零 pre-commit を実行した痕跡と型付き拒否があり、HEAD・index・object inventory は不変、lock/scratch は残らない。 |
+| `VCSW-FAULT-02` | L | file remote の post-receive で ACK を停止し、キャンセルする。`UnknownOutcome`、読み取り再照合、再試行 `UpToDate` を区別し、受信回数が 1 のまま。 |
+| `VCSW-FAULT-03` | L・P | A: Git 三操作の事前キャンセルで ref・index・object は不変。B: Apply の journal が `Pending` を記録した後のキャンセルで Live・revision・Undo は不変、journal は `failed/cancelled` に終わる。 |
+| `VCSW-FAULT-04` | L・P | A: 実 process kill 後に ref・index・object、lock/scratch、再試行を検査。B: terminal publish 障害後に bundle/journal を開き直し、確定できなければ `JournalIndeterminate` で二重適用しない。 |
+| `VCSW-FAULT-05` | P | missing asset、opaque state、schema mismatch と、別の適用可能な編集を用意。競合を保持して拒否し、Live・revision・Undo・journal は不変。 |
+| `VCSW-FAULT-06` | W | headless 補助試験は、両非 RT 操作のゲートを開ける前に RT ingress が進み、allocator 増分が 0、投入イベントが全件 drain されることを要求する。製品の audio callback と write/merge 操作の接続は別判定。 |
+| `VCSW-FAULT-07` | L | synthetic canary を remote URL、ticket、hook stderr に注入。子プロセスの stdout/stderr（Debug と receipt を含む）と配布証拠に canary がない。 |
+| `VCSW-RCP-01`（Issue 表記 `VCS-W-RCP-01`） | W | attach registry に fixed locator の artifact が追加され、CLI の Git SHA/commit bytes は不変。OnCommit Unsupported、実 Push 拒否の外部 receipt、Render の job receipt を区別。 |
+
+| Target | Package | Test target |
+| --- | --- | --- |
+| L | `synvelis-library` | `vcs_w06_git` |
+| P | `synvelis-project` | `vcs_w06_merge_faults` |
+| W | `synvelis-workspace` | `vcs_w06_composition` |
+
+実走と非対象の区別は [証拠台帳](../../evidence/sv760/ledger.md) に記録する。既存 read-only gate はこの表の結果に含めない。

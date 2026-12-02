@@ -30,7 +30,7 @@ pub struct VcsGitFixture {
 impl VcsGitFixture {
     /// A SHA-1-object-format repo, or `None` without git.
     pub fn new() -> Option<Self> {
-        Self::build(&[])
+        Self::build(&["--object-format=sha1"])
     }
 
     /// A SHA-256-object-format repo (`git init --object-format=sha256`).
@@ -178,8 +178,13 @@ impl VcsGitFixture {
     /// A provider bound to an explicit repository-relative
     /// `project_root`.
     pub fn provider_at(&self, project_root: &str) -> GitVcsProvider {
+        Self::open_at(&self.repo, project_root)
+    }
+
+    /// Binds the same fixture provider to a linked worktree or reopened repository.
+    pub fn open_at(root: &Path, project_root: &str) -> GitVcsProvider {
         GitVcsProvider::open(&GitVcsConfig {
-            root: plain_path(&self.repo),
+            root: plain_path(root),
             project_root: Some(project_root.to_owned()),
             blob_root: None,
             max_blob_bytes: 64 * 1024 * 1024,
