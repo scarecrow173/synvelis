@@ -4,7 +4,7 @@ type: "impl"
 status: "completed"
 title: "VCS-W01 Stage Plan / Apply 実装記録"
 created: "2026-12-01"
-updated: "2026-12-02"
+updated: "2026-12-03"
 owners: ["scarecrow173"]
 relations:
   source: ["https://github.com/scarecrow173/synvelis/issues/755"]
@@ -42,3 +42,16 @@ Project の `vcs/{mod,write}.rs` に write port と pure validation、Library �
 Ruviform 還元候補は、Git の排他 index lock・private index・原子的置換・取消の組である。Project scope や DAW の asset/role を必要とせず、別のローカル Git consumer にも適用できる。一方、二番目の consumer と OS 横断の要件は本 slice で検証しないため、共通化の実装は行わない。
 
 Apply の実行結果は [Apply 実行証拠](../../../evidence/sv755/vcs-w01-stage-apply.md) を参照。docs index は Coordinator が統合時に整備する。
+
+
+## SV790 race/timing continuation
+
+開始 base は `74a835823db8f8eb88d69252609124474dd0b5f6`。Ubuntu CI run 46933388539 では `vcsw_stage_04_detects_worktree_edit_during_preparation` が `[BackendFailure]` を返し、同 run の Windows/macOS と次の main run は成功した。`86095c6a..4b041443` は TIM-02 だけの差分で、VCS-W01 のコード差はない。
+
+`BackendFailure` に到達する経路は次の通り。replay cache の mutex poison、実 index/scratch index の読み取り・書き込みエラー、`index.lock` / scratch / private index の作成エラー、private index への `git update-index` の非ゼロ終了または signal、`index.lock` への書き込み・sync・rename エラー、cleanup/release エラーである。権限エラーだけは `PermissionDenied` に分類する。`git` 子プロセスの spawn/capture 失敗と、`ls-files`・`status`・`check-attr`・`hash-object` などの非ゼロ終了は `IncompleteObservation` へ潰れ、boundary と stderr が失われていた。`update-index` も exit status と stderr を receipt または test outputへ残さなかったため、CI の一度きりの失敗では prepare/publish/lock/cleanup のどこで何が起きたか判別できなかった。
+
+WSL Ubuntu（git 2.43.0）の補助再現では、large file を truncate しながら private index の `git update-index` と競合させると、stderr を出さない exit 135（SIGBUS）が 40 回中 35 回観測された。これは fixture が使っていた非原子的な truncate/write が Linux 上で Git の worktree 読み取りと重なった場合に、子プロセスが内容を返す前に落ちることを示す。Windows では同じ test がローカルで再現せず、CI の単発失敗はインフラ flake ではなく、外部編集 race と fixture の注入位置に依存する Linux で顕在化しやすい事象と分類した。同時に、prepare 失敗後に外部変更を再観測しない実装は、原因として外部変更が見える場合でも `BackendFailure` に倒れる分類上の欠陥だった。
+
+修正は二つの境界に分けた。製品コードは `update-index` 失敗後に HEAD、scoped generation、生 index、status、選択ファイルの内容ハッシュを再観測し、差異を確認できた場合だけ `ExternalChange`、確認できない場合は従来どおり `BackendFailure` とする。公開契約は変えない。debug build では `STAGE_GIT_FAILURE` JSON に boundary、コマンド種別、exit code/signal、パス伏字済み stderr を出す。fixture は `VcsGitFixture::write_atomic` で編集を原子置換にし、private index の出現を同期点、sparse file を準備時間の保持に使う。`vcsw_stage_04_classifies_interrupted_backend_as_external_change` は encoding error による backend 失敗と外部編集が共存したときの分類を直接検証し、`vcsw_stage_02` は外部変更がない失敗が `BackendFailure` のままであることを確認する。
+
+残存する不確実性は、最終照合後から rename までの worktree 変更を Git の仕組みだけでは排除できない既存の設計限界である。ローカルの反復 Pass は Ubuntu CI の非再発を証明しない。再発時は `STAGE_GIT_FAILURE` の boundary/exit/signal/stderr で prepare の Git 子プロセス失敗と lock/cleanup 系を切り分ける。

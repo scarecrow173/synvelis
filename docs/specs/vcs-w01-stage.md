@@ -24,7 +24,7 @@ relations:
 - Receipt は計画、拒否、未対応、取消を区別する。パスの状態は元の選択位置で参照する。`Candidate` は観測できた追跡済み変更であり、実適用可能を意味しない。判定が残る検査は明示する。
 - `Planned` は適用許可ではない。Apply は追跡済み通常ファイルの更新・削除と、明示された未追跡・非 ignored の通常ファイル追加を扱う。ignored、範囲外、選択外の変更、ステージ済み変更、競合は index 更新前に拒否する。symlink/reparse point、gitlink、LFS、外部 content filter、判定不能な状態は未対応とする。
 - Apply は公開直前に HEAD、index 世代、生 index、選択ファイルと status を再照合する。実 index の置換は一回に限り、選択外の index パスの内容・モード、HEAD、ref、worktree、Project を更新しない。
-- 一部の準備が失敗したら `PartiallyStaged` と個別結果を返し、準備済みのパスも公開しない。`Staged` は公開されたパスに限る。Receipt に世代、復旧状態、取消を観測した境界を記録し、チケット、パス名、credential、Git の生エラー文は含めない。
+- 一部の準備が失敗したら `PartiallyStaged` と個別結果を返し、準備済みのパスも公開しない。準備用 Git コマンドが失敗した場合は、HEAD、index、status、選択ファイルを再観測し、外部変更を確認できたときは `ExternalChange`、確認できないときは backend の失敗として fail-closed に分類する。`Staged` は公開されたパスに限る。Receipt に世代、復旧状態、取消を観測した境界を記録し、チケット、パス名、credential、Git の生エラー文は含めない。
 - 成功後に応答を失っても、同じ provider に同一 intent を再送し、HEAD と実 index が公開時のままなら再実行せず結果を返す。公開後の取消は、公開を取り消したことを意味しない。
 
 ## 後続の受入
