@@ -554,3 +554,4 @@ Directory: `docs/test-specs`
 | TSPEC-TiM01pPqNiNpUt00000003 | TIM-01 任意 PPQN 入力の headless 検証 | approved | [tim-01-ppqn-input.md](./tim-01-ppqn-input.md) |
 | TSPEC-sv274-native-luau-analyzer | SV274: native Luau analyzer の OS-L1 検証 | approved | [sv274-native-luau-analyzer.md](./sv274-native-luau-analyzer.md) |
 | TSPEC-4MrSfYq3cd2QwDpTxW76tH | CTL-02 snapshot consumer の検証仕様 | proposed | [ctl-02-param-snapshot-consumer.md](./ctl-02-param-snapshot-consumer.md) |
+| TSPEC-Tim04OfflineExport01 | TIM-04 offline export decode budget test spec | approved | [tim-04-offline-export.md](./tim-04-offline-export.md) |

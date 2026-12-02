@@ -340,3 +340,4 @@ Directory: `docs/designs`
 | DESIGN-TiM01pPqNiNpUt00000002 | TIM-01 任意 PPQN 入力と既存プレビューの接続 | approved | [tim-01-ppqn-input.md](./tim-01-ppqn-input.md) |
 | DESIGN-sv274-native-luau-analyzer | SV274: native analyzer の契約変換と定義寿命 | approved | [sv274-native-luau-analyzer.md](./sv274-native-luau-analyzer.md) |
 | DESIGN-5uRP8chPbGa4mDf3exVXzB | CTL-02 host snapshot と stamped install の接続 | draft | [ctl-02-param-snapshot-consumer.md](./ctl-02-param-snapshot-consumer.md) |
+| DESIGN-Tim04OfflineExport01 | TIM-04 offline export decode budget design | approved | [tim-04-offline-export.md](./tim-04-offline-export.md) |
