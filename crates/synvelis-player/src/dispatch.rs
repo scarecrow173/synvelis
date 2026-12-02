@@ -814,10 +814,10 @@ impl ParamDispatch {
     /// after `Stop` would restart position at 0, diverging from the
     /// engine cursor the driver owns. Transport Play/Seek anchoring
     /// stays with `HeadlessDriver` (activation, `seek`,
-    /// `resume_attached_transport`) or the consumer's own seam
-    /// ([`crate::RoutingControlDispatch::stage_midi_plan`]);
-    /// standalone consumers start transport through
-    /// [`Self::control`] themselves.
+    /// `resume_attached_transport`) or the consumer's explicit
+    /// transport control seam (for app-owned routing, the boundary
+    /// transport stage window). Standalone consumers start transport
+    /// through [`Self::control`] themselves.
     ///
     /// The node's live plan is single — `install_plan` replaces it
     /// wholesale. The plan generation change is itself a transport

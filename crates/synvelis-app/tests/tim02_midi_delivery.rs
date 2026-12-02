@@ -19,10 +19,10 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use synvelis_app::engine::{MidiClipDelivery, MidiClipEvidence};
+use synvelis_app::engine::{MidiClipDelivery, MidiClipEvidence, TransportApplicationCommand};
 use synvelis_app::{SessionEngineConfig, SessionRoutingEngine, SynvelisApp};
 use synvelis_player::driver::PumpPolicy;
-use synvelis_player::host::PluginHostProcessors;
+use synvelis_player::host::{BoundaryDeclaration, PluginHostProcessors};
 use synvelis_project::{
     BuildBudget, BuildMode, ClipExtent, ClipId, ClipPlacement, ClipPlayback, Command, LaneId,
     MusicalDuration, MusicalTick, PlaybackMapping, PluginRef, ProcessorBinding, ProcessorId,
@@ -40,8 +40,9 @@ use ruviform_plugin_core::{
 };
 use ruviform_plugin_host::PluginHost;
 use ruviform_ui::BackendReport;
+use synvelis_player::process_boundary::TimingPrecision;
 
-use ruviform_media_core::{MidiEvent, MidiKind};
+use ruviform_media_core::{InBlockTransportSupport, MidiEvent, MidiKind, ScheduleBudget};
 
 static TEST_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -400,13 +401,35 @@ fn insert_instrument(f: &mut Fixture, strip: StripId) -> ProcessorId {
 
 /// Bind the instrument host + shared catalog cell before attach —
 /// the same composition order `pc_c4_04` uses.
-fn bind_instrument_host(f: &mut Fixture) {
+fn bind_instrument_host(f: &mut Fixture, processor: ProcessorId) {
     let (mut processors, instances) = instrument_host();
     processors.register_params(INSTRUMENT_DESCRIPTOR.id, INSTRUMENT_PARAMS.to_vec());
+    processors.register_boundary(
+        processor,
+        BoundaryDeclaration {
+            precision: TimingPrecision::FrameAccurateEvents,
+            in_block: InBlockTransportSupport::Unknown,
+            consent: None,
+            budget: ScheduleBudget::new(64, 256, 16, 4096),
+        },
+    );
     let cell = processors.param_catalog_cell();
     f.engine.set_processor_host(Box::new(processors));
     f.engine.set_param_catalog(cell);
     f.instances = Some(instances);
+}
+
+/// Start playback through the app-owned production transport seam.
+/// MIDI staging itself deliberately does not authorize transport.
+fn apply_play(f: &Fixture, processor: ProcessorId) {
+    f.engine
+        .control_apply_transport(
+            f.app.workspace().session().controller().live(),
+            processor,
+            &[TransportApplicationCommand::Play],
+            None,
+        )
+        .unwrap();
 }
 
 /// Attach the engine and push a no-op revision so the notification
@@ -440,10 +463,10 @@ fn evidence(f: &Fixture) -> Vec<MidiClipEvidence> {
 #[test]
 fn compiled_clip_stages_on_chain_head_instrument() {
     let mut f = fixture("staged");
-    bind_instrument_host(&mut f);
     let source = import_midi(&mut f, &note_smf(60, 96));
     let (_track, strip, lane) = add_track_strip(&mut f);
     let processor = insert_instrument(&mut f, strip);
+    bind_instrument_host(&mut f, processor);
     add_midi_clip(&mut f, lane, source, 0, 1_920);
     attach_and_rebuild(&mut f);
 
@@ -457,7 +480,11 @@ fn compiled_clip_stages_on_chain_head_instrument() {
         "compiled clip must stage on the chain-head instrument"
     );
 
-    // 12 blocks = 3_072 frames — covers the note_off at frame 2_400.
+    // Activate/observe the generation, start transport through the
+    // app-owned seam, then run 12 playing blocks = 3_072 frames —
+    // covering the note_off at frame 2_400.
+    f.engine.run(2, PumpPolicy::Every(1)).unwrap();
+    apply_play(&f, processor);
     f.engine.run(12, PumpPolicy::Every(1)).unwrap();
     let got = delivered(f.instances.as_ref().unwrap(), 0);
     let expected: Vec<Rec> = entry
@@ -488,11 +515,11 @@ fn compiled_clip_stages_on_chain_head_instrument() {
 #[test]
 fn sibling_clips_merge_into_one_staged_set() {
     let mut f = fixture("merge");
-    bind_instrument_host(&mut f);
     let source_a = import_midi(&mut f, &note_smf(60, 96));
     let source_b = import_midi(&mut f, &note_smf(64, 96));
     let (track, strip, lane_a) = add_track_strip(&mut f);
     let processor = insert_instrument(&mut f, strip);
+    bind_instrument_host(&mut f, processor);
     let lane_b = add_lane(&mut f, track);
     add_midi_clip(&mut f, lane_a, source_a, 0, 1_920);
     add_midi_clip(&mut f, lane_b, source_b, 0, 1_920);
@@ -508,6 +535,8 @@ fn sibling_clips_merge_into_one_staged_set() {
         );
     }
 
+    f.engine.run(2, PumpPolicy::Every(1)).unwrap();
+    apply_play(&f, processor);
     f.engine.run(12, PumpPolicy::Every(1)).unwrap();
     let got = delivered(f.instances.as_ref().unwrap(), 0);
     for key in [60u8, 64] {

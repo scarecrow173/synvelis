@@ -46,7 +46,7 @@ use synvelis_project::{
 use ruviform_audio_core::{AudioFormat, ChannelLayout, SampleFormat, SampleRate};
 use ruviform_media_core::{
     InBlockTransportSupport, MediaTime, MidiChannel, MidiEvent, MidiGroup, MidiKind, MidiValue,
-    NoteKey, ScheduleBudget, TimeBase,
+    NoteKey, ScheduleBudget, TimeBase, TransportCommand,
 };
 use ruviform_media_reader::PrefetchConfig;
 use ruviform_plugin_core::{
@@ -509,11 +509,12 @@ fn delivered_midi(instances: &InstanceLogs, index: usize) -> Vec<Rec> {
 // ---------------------------------------------------------------- tests
 
 /// AC1: `instrument_node_for_clip` resolves the chain-head
-/// processor and `stage_midi_plan` installs the compiled events —
-/// the plugin's `EventList` receives `EventKind::Midi` at the
-/// plan's absolute frames.
+/// processor and `stage_midi_plan` installs the compiled events as
+/// content. Staging alone is not transport ownership: until an
+/// explicit transport command reaches the node, the plugin's
+/// `EventList` stays silent.
 #[test]
-fn clip_events_deliver_to_chain_head_node() {
+fn clip_events_stage_without_starting_transport() {
     let root = scratch("deliver");
     let (c, media, clip, processor) = plugin_project(&root);
     assert_eq!(
@@ -544,19 +545,9 @@ fn clip_events_deliver_to_chain_head_node() {
     eng.run(2, PumpPolicy::Every(1)).unwrap();
     eng.collect();
     let delivered = delivered_midi(&instances, 0);
-    assert_eq!(
-        delivered,
-        vec![
-            Rec::Midi {
-                abs_frame: 100,
-                event: note_on(0, 60, 100)
-            },
-            Rec::Midi {
-                abs_frame: 200,
-                event: note_off(0, 60)
-            },
-        ],
-        "compiled clip events must reach the instrument node's EventList"
+    assert!(
+        delivered.is_empty(),
+        "content staging must not fabricate playback: {delivered:?}"
     );
 }
 
@@ -720,8 +711,8 @@ fn instrument_resolution_is_strict_chain_head() {
 }
 
 /// Generation swap: the new surface mints fresh node controls, so
-/// previously staged MIDI is gone — re-staging on the new
-/// generation delivers again.
+/// previously staged MIDI is gone. Re-staging installs the content
+/// again without resurrecting an implicit Play state.
 #[test]
 fn generation_swap_requires_restage() {
     let root = scratch("genswap");
@@ -776,18 +767,17 @@ fn generation_swap_requires_restage() {
         "a surface swap mints fresh node controls — staged content is gone"
     );
 
+    let events = vec![(80, note_on(0, 62, 90))];
     dispatch
-        .stage_midi_plan(c.live(), processor, &[(80, note_on(0, 62, 90))])
+        .stage_midi_plan(c.live(), processor, &events)
         .unwrap();
+    assert_eq!(dispatch.staged_midi(processor), Some(events.as_slice()));
     eng.run(2, PumpPolicy::Every(1)).unwrap();
     eng.collect();
     let delivered = delivered_midi(&instances, 1);
     assert!(
-        delivered.contains(&Rec::Midi {
-            abs_frame: 80,
-            event: note_on(0, 62, 90)
-        }),
-        "re-staged content must deliver on the new generation: {delivered:?}"
+        delivered.is_empty(),
+        "re-staged content must not fabricate playback on the new generation: {delivered:?}"
     );
 }
 
@@ -821,6 +811,16 @@ fn boundary_declared_node_stages_through_session_gate() {
     );
     dispatch
         .stage_midi_plan(c.live(), processor, &[(120, note_on(0, 65, 80))])
+        .unwrap();
+    dispatch
+        .boundary_stage_window(
+            processor,
+            c.live(),
+            256,
+            vec![],
+            &[(TransportCommand::Play, 0)],
+            active_generation(&eng),
+        )
         .unwrap();
 
     eng.run(2, PumpPolicy::Every(1)).unwrap();
