@@ -297,3 +297,4 @@ Directory: `docs/specs`
 | SPEC-lac127aB8cD2eF4gH6jK8mN | TIM-03 loop/transport + automation coexistence matrix | approved | [tim-03-loop-automation-coexistence.md](./tim-03-loop-automation-coexistence.md) |
 | SPEC-pcC4L1ControlWire01 | PC-C4 L1 syn.control wire real ABI verification | approved | [pc-c4-l1-control-wire.md](./pc-c4-l1-control-wire.md) |
 | SPEC-PNHCtDyMCfr812cBJXHOrP | CTL-02 readonly real fixture spec | approved | [ctl-02-readonly-real-fixture.md](./ctl-02-readonly-real-fixture.md) |
+| SPEC-Tim04OfflineExport01 | TIM-04 offline export decode budget | approved | [tim-04-offline-export.md](./tim-04-offline-export.md) |
