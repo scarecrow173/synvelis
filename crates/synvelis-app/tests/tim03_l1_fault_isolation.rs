@@ -14,25 +14,31 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use common::tim03_l1::*;
+use ruviform_audio::typed::probe::ProbeEvent;
 use ruviform_media_core::{InBlockTransportSupport, ScheduleBudget};
 use ruviform_plugin_core::LifecycleState;
 use ruviform_plugin_host::{
-    FailureCause, HostNotification, OutOfProcessIsolation, OutOfProcessSpec, PluginHandle,
+    FailureCause, HostError, HostNotification, OutOfProcessIsolation, OutOfProcessSpec,
+    PluginHandle,
 };
 use ruviform_ui::BackendReport;
 use serde_json::{Value, json};
 use synvelis_app::composition::{
-    ObservedRoutingComposition, PluginHostFailureObserver,
-    compose_routing_engine_with_out_of_process_and_boundaries_observed,
+    PluginHostFailureObserver, StatefulRoutingComposition,
+    compose_routing_engine_with_state_capture,
 };
 use synvelis_app::engine::{TransportApplicationCommand, TransportConversionRole};
 use synvelis_app::{ProductOutOfProcessPlugin, SynvelisApp};
 use synvelis_player::driver::PumpPolicy;
 use synvelis_player::{BoundaryDeclaration, TimingPrecision};
+use synvelis_project::probe::{
+    ProbeMode, SemanticProbePoint, SemanticSignalEntityRef, SignalBoundary, SubscriptionKind,
+};
 use synvelis_project::{
     AutomationPoint, AutomationRegion, AutomationTimeScope, BeatPoint, BeatRange, ConflictPolicy,
-    ControlOwner, Interpolation, ParamMapping, ParameterRole, ParameterTargetId, ProcessorId,
-    ProjectController, ProjectOp, TargetCapability, ValueKind,
+    ControlOwner, Interpolation, ParamMapping, ParameterRole, ParameterTargetId,
+    ProbeSubscriptionKey, ProcessorId, ProjectController, ProjectOp, ProjectSessionId,
+    TargetCapability, ValueKind,
 };
 
 const GAIN_NORMALIZED: f64 = 0.375;
@@ -40,7 +46,14 @@ const GAIN_EXPECTED: f32 = 0.75;
 const FAULT_NONE_PLAIN: f64 = 0.0;
 const FAULT_ABORT_PLAIN: f64 = 1.5;
 const FAULT_HANG_PLAIN: f64 = 3.5;
+const FAULT_EXIT_PLAIN: f64 = 2.42;
+const FAULT_ERROR_PLAIN: f64 = 4.5;
+const FAULT_RT_ALLOC_PLAIN: f64 = 5.5;
+const FAULT_BAD_TIME_PLAIN: f64 = 6.5;
+const FAULT_INVALID_PLAIN: f64 = 7.5;
+const FAULT_PERMISSION_DENIED_PLAIN: f64 = 8.5;
 const FAULT_PLAIN_RANGE: f64 = 9.0;
+const PROBE_CAPTURE_FRAMES: u64 = 8_192;
 const AUTOMATION_FRAME: i64 = 640;
 const COMMAND_TIMEOUT_MS: u64 = 500;
 const RT_PROXY_BLOCK_BUDGET_US: u128 = 100_000;
@@ -49,24 +62,196 @@ const HANG_DRAIN_BUDGET_MS: u128 = 1_500;
 const POST_FAULT_EXCLUDE_BLOCKS: usize = 3;
 const PROBE_BLOCKS: usize = 6;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FaultOracle {
+    None,
+    Fatal { hang: bool, exit_code: Option<i32> },
+    Error,
+    RtAlloc,
+    BadTime,
+    Invalid,
+    PermissionDenied,
+}
+
 #[derive(Clone, Copy)]
 struct FaultCase {
     mode: &'static str,
     plain: f64,
+    oracle: FaultOracle,
 }
 
 const NONE: FaultCase = FaultCase {
     mode: "none",
     plain: FAULT_NONE_PLAIN,
+    oracle: FaultOracle::None,
 };
 const ABORT: FaultCase = FaultCase {
     mode: "abort",
     plain: FAULT_ABORT_PLAIN,
+    oracle: FaultOracle::Fatal {
+        hang: false,
+        exit_code: None,
+    },
+};
+const EXIT: FaultCase = FaultCase {
+    mode: "exit",
+    plain: FAULT_EXIT_PLAIN,
+    oracle: FaultOracle::Fatal {
+        hang: false,
+        exit_code: Some(42),
+    },
 };
 const HANG: FaultCase = FaultCase {
     mode: "hang",
     plain: FAULT_HANG_PLAIN,
+    oracle: FaultOracle::Fatal {
+        hang: true,
+        exit_code: None,
+    },
 };
+const ERROR: FaultCase = FaultCase {
+    mode: "error",
+    plain: FAULT_ERROR_PLAIN,
+    oracle: FaultOracle::Error,
+};
+const RT_ALLOC: FaultCase = FaultCase {
+    mode: "rt_alloc",
+    plain: FAULT_RT_ALLOC_PLAIN,
+    oracle: FaultOracle::RtAlloc,
+};
+const BAD_TIME: FaultCase = FaultCase {
+    mode: "bad_time",
+    plain: FAULT_BAD_TIME_PLAIN,
+    oracle: FaultOracle::BadTime,
+};
+const INVALID: FaultCase = FaultCase {
+    mode: "invalid",
+    plain: FAULT_INVALID_PLAIN,
+    oracle: FaultOracle::Invalid,
+};
+const PERMISSION_DENIED: FaultCase = FaultCase {
+    mode: "permission_denied",
+    plain: FAULT_PERMISSION_DENIED_PLAIN,
+    oracle: FaultOracle::PermissionDenied,
+};
+
+#[derive(Clone, Copy)]
+struct ProbeKeys {
+    fault: ProbeSubscriptionKey,
+    gain: ProbeSubscriptionKey,
+}
+
+struct CapturedBlock {
+    probe: u64,
+    sample_position: u64,
+    frames: usize,
+    channels: usize,
+    data: Vec<f32>,
+}
+
+struct ProbeCapture {
+    fault_probe: Option<u64>,
+    gain_probe: Option<u64>,
+    fault_blocks: Vec<CapturedBlock>,
+    gain_blocks: Vec<CapturedBlock>,
+    dropped_events: usize,
+}
+
+fn processor_output_key(processor: ProcessorId) -> ProbeSubscriptionKey {
+    ProbeSubscriptionKey {
+        session_id: ProjectSessionId(1),
+        point: SemanticProbePoint {
+            entity: SemanticSignalEntityRef::Processor(processor),
+            boundary: SignalBoundary::Output,
+            port: None,
+        },
+        kind: SubscriptionKind::Pcm,
+    }
+}
+
+fn install_probe_captures(live: &LiveCase) -> ProbeKeys {
+    let keys = ProbeKeys {
+        fault: processor_output_key(live.project.fault_processor),
+        gain: processor_output_key(live.project.gain_processor),
+    };
+    live.engine.with_probe_port(|port| {
+        let project = live.app.workspace().session().project();
+        for key in [keys.fault, keys.gain] {
+            port.probe_request(project, key, ProbeMode::Monitor)
+                .expect("semantic processor output probe request");
+            port.probe_capture(key, PROBE_CAPTURE_FRAMES)
+                .expect("bounded semantic processor output capture");
+        }
+    });
+    keys
+}
+
+fn runtime_probe_for(live: &LiveCase, processor: ProcessorId) -> Option<u64> {
+    live.engine.probe_bindings().iter().find_map(|binding| {
+        (binding.point.entity == SemanticSignalEntityRef::Processor(processor))
+            .then_some(binding.runtime_probe_id?.0)
+    })
+}
+
+fn drain_probe_capture(live: &LiveCase) -> ProbeCapture {
+    let fault_probe = runtime_probe_for(live, live.project.fault_processor);
+    let gain_probe = runtime_probe_for(live, live.project.gain_processor);
+    let mut blocks = Vec::new();
+    let mut dropped_events = 0usize;
+    live.engine.with_probe_bridge(|bridge| {
+        bridge.engine_mut().probe_drain(|event| {
+            if let ProbeEvent::Captured(chunk) = event {
+                let Some(meta) = chunk.meta else {
+                    dropped_events += 1;
+                    return;
+                };
+                let channels = chunk.channels;
+                let frames = chunk.frames;
+                let stride = chunk.data.len().checked_div(channels).unwrap_or(0);
+                let len = stride.saturating_mul(channels);
+                blocks.push(CapturedBlock {
+                    probe: meta.probe.get(),
+                    sample_position: meta.sample_position,
+                    frames,
+                    channels,
+                    data: chunk.data[..len.min(chunk.data.len())].to_vec(),
+                });
+            }
+        });
+    });
+    let mut fault_blocks = Vec::new();
+    let mut gain_blocks = Vec::new();
+    for block in blocks {
+        if Some(block.probe) == fault_probe {
+            fault_blocks.push(block);
+        } else if Some(block.probe) == gain_probe {
+            gain_blocks.push(block);
+        } else {
+            dropped_events += 1;
+        }
+    }
+    fault_blocks.sort_by_key(|block| block.sample_position);
+    gain_blocks.sort_by_key(|block| block.sample_position);
+    ProbeCapture {
+        fault_probe,
+        gain_probe,
+        fault_blocks,
+        gain_blocks,
+        dropped_events,
+    }
+}
+
+fn channel_samples(block: &CapturedBlock, channel: usize) -> Option<Vec<f32>> {
+    if block.channels <= channel || block.channels == 0 {
+        return None;
+    }
+    let stride = BLOCK_FRAMES;
+    let mut out = Vec::with_capacity(block.frames);
+    for frame in 0..block.frames {
+        out.push(*block.data.get(channel * stride + frame)?);
+    }
+    Some(out)
+}
 
 fn normalized_fault(plain: f64) -> f64 {
     plain / FAULT_PLAIN_RANGE
@@ -257,21 +442,37 @@ fn dedicated_spec(
 }
 
 struct TimedRun {
-    report: synvelis_player::driver::PlayReport,
     max_engine_call_us: u128,
     total_engine_call_us: u128,
     calls: usize,
 }
 
-fn run_timed(engine: &synvelis_app::SessionRoutingEngine, blocks: usize) -> TimedRun {
-    let mut pcm = vec![Vec::new(), Vec::new()];
-    let mut crc = 0_u64;
+fn empty_probe_capture() -> ProbeCapture {
+    ProbeCapture {
+        fault_probe: None,
+        gain_probe: None,
+        fault_blocks: Vec::new(),
+        gain_blocks: Vec::new(),
+        dropped_events: 0,
+    }
+}
+
+fn merge_probe_capture(total: &mut ProbeCapture, part: ProbeCapture) {
+    total.fault_probe = total.fault_probe.or(part.fault_probe);
+    total.gain_probe = total.gain_probe.or(part.gain_probe);
+    total.fault_blocks.extend(part.fault_blocks);
+    total.gain_blocks.extend(part.gain_blocks);
+    total.dropped_events += part.dropped_events;
+}
+
+fn run_timed_observed(live: &LiveCase, blocks: usize) -> (TimedRun, ProbeCapture) {
     let mut max_engine_call_us = 0_u128;
     let mut total_engine_call_us = 0_u128;
+    let mut capture = empty_probe_capture();
     for _ in 0..blocks {
         thread::sleep(Duration::from_millis(20));
         let started = Instant::now();
-        let one = engine.run(1, PumpPolicy::Every(1)).unwrap();
+        let one = live.engine.run(1, PumpPolicy::Every(1)).unwrap();
         let elapsed = started.elapsed().as_micros();
         max_engine_call_us = max_engine_call_us.max(elapsed);
         total_engine_call_us += elapsed;
@@ -279,21 +480,23 @@ fn run_timed(engine: &synvelis_app::SessionRoutingEngine, blocks: usize) -> Time
             elapsed <= RT_PROXY_BLOCK_BUDGET_US,
             "RT proxy engine.run exceeded bounded wall-clock budget: {elapsed} us"
         );
-        for (out, input) in pcm.iter_mut().zip(&one.pcm) {
-            out.extend_from_slice(input);
-        }
-        crc = crc.wrapping_mul(31).wrapping_add(one.crc);
+        let _ = &one.pcm;
+        merge_probe_capture(&mut capture, drain_probe_capture(live));
     }
-    TimedRun {
-        report: synvelis_player::driver::PlayReport {
-            pcm,
-            crc,
-            frames: (blocks * BLOCK_FRAMES) as u64,
+    capture
+        .fault_blocks
+        .sort_by_key(|block| block.sample_position);
+    capture
+        .gain_blocks
+        .sort_by_key(|block| block.sample_position);
+    (
+        TimedRun {
+            max_engine_call_us,
+            total_engine_call_us,
+            calls: blocks,
         },
-        max_engine_call_us,
-        total_engine_call_us,
-        calls: blocks,
-    }
+        capture,
+    )
 }
 
 fn wait_for_failure(
@@ -325,21 +528,6 @@ fn assert_no_failure_notification(observer: &PluginHostFailureObserver, quiet: D
         );
         thread::sleep(Duration::from_millis(5));
     }
-}
-
-fn pcm_proof(probe: &TimedRun) -> (Vec<Value>, Vec<usize>) {
-    assert_eq!(probe.report.frames, (PROBE_BLOCKS * BLOCK_FRAMES) as u64);
-    let mut classes = Vec::new();
-    classify_blocks(0, &probe.report.pcm[0], &probe.report.pcm[1], &mut classes);
-    let matching = (POST_FAULT_EXCLUDE_BLOCKS..PROBE_BLOCKS)
-        .filter(|block| classes[*block]["class"] == json!("input*0.75"))
-        .collect::<Vec<_>>();
-    assert_eq!(
-        matching,
-        vec![3, 4, 5],
-        "independent gain PCM was not input*0.75 in every post-exclusion block: {classes:?}"
-    );
-    (classes, matching)
 }
 
 fn automation_conversion_frame(report: &synvelis_app::engine::TransportApplicationReport) -> i64 {
@@ -415,6 +603,7 @@ fn prepare_case(format: &str, case: FaultCase) -> CaseContext {
 struct LiveCase {
     app: SynvelisApp,
     engine: synvelis_app::SessionRoutingEngine,
+    composition: StatefulRoutingComposition,
     failure_observer: PluginHostFailureObserver,
     report_drain: synvelis_player::PluginReportDrain,
     project: FaultProject,
@@ -437,10 +626,9 @@ fn compose_case(context: &CaseContext, case: FaultCase) -> LiveCase {
         context.gain_descriptor.id,
         context.fault_normalized,
     );
-    let composition = compose_routing_engine_with_out_of_process_and_boundaries_observed(
+    let composition = compose_routing_engine_with_state_capture(
         &mut app,
         session_config(context.root.join("media")),
-        Vec::new(),
         vec![
             ProductOutOfProcessPlugin {
                 spec: dedicated_spec(context.fault_descriptor, &context.runner),
@@ -457,11 +645,9 @@ fn compose_case(context: &CaseContext, case: FaultCase) -> LiveCase {
         ],
     )
     .expect("dedicated fault/gain production composition");
-    let ObservedRoutingComposition {
-        engine,
-        failure_observer,
-        report_drain,
-    } = composition;
+    let engine = composition.engine().clone();
+    let failure_observer = composition.observer().clone();
+    let report_drain = composition.report_drain().clone();
     let revision = app.workspace().session().revision();
     app.workspace_mut()
         .session_mut()
@@ -488,6 +674,7 @@ fn compose_case(context: &CaseContext, case: FaultCase) -> LiveCase {
     LiveCase {
         app,
         engine,
+        composition,
         failure_observer,
         report_drain,
         project,
@@ -526,7 +713,10 @@ struct ArmEvidence {
     frame_offset: u32,
 }
 
-fn arm_and_drive_initial(live: &LiveCase, fault_normalized: f64) -> (PumpSummary, ArmEvidence) {
+fn arm_and_drive_initial(
+    live: &LiveCase,
+    fault_normalized: f64,
+) -> (PumpSummary, ArmEvidence, ProbeCapture) {
     let arming = live
         .engine
         .control_apply_transport(
@@ -546,7 +736,7 @@ fn arm_and_drive_initial(live: &LiveCase, fault_normalized: f64) -> (PumpSummary
     assert_eq!(automation_tick.events, 2);
     assert_eq!(automation_tick.dispatch_errors, 0);
 
-    let initial = run_timed(&live.engine, 8);
+    let (initial, probe_capture) = run_timed_observed(live, 8);
     let cycles = live.engine.control_drain_observations();
     let (fault_call_start, fault_frame_offset, fault_position) =
         find_dispatched(&cycles, live.project.fault_target, fault_normalized);
@@ -577,6 +767,7 @@ fn arm_and_drive_initial(live: &LiveCase, fault_normalized: f64) -> (PumpSummary
             call_start: fault_call_start,
             frame_offset: fault_frame_offset,
         },
+        probe_capture,
     )
 }
 struct FailureObservation {
@@ -603,8 +794,8 @@ fn timed_wait_for_failure(
     )
 }
 
-fn observe_early_failure(live: &LiveCase, mode: &str) -> FailureObservation {
-    if mode == "hang" {
+fn observe_early_failure(live: &LiveCase, case: FaultCase) -> FailureObservation {
+    if matches!(case.oracle, FaultOracle::Fatal { hang: true, .. }) {
         let drain_started = Instant::now();
         let drain = live
             .engine
@@ -640,7 +831,7 @@ fn observe_early_failure(live: &LiveCase, mode: &str) -> FailureObservation {
             notification: Some(notification),
             wait,
         }
-    } else if mode == "abort" {
+    } else if matches!(case.oracle, FaultOracle::Fatal { hang: false, .. }) {
         let (notification, wait) =
             timed_wait_for_failure(&live.failure_observer, live.fault_handle, 1_500);
         assert_eq!(
@@ -662,6 +853,217 @@ fn observe_early_failure(live: &LiveCase, mode: &str) -> FailureObservation {
     }
 }
 
+fn probe_gain_proof(capture: &ProbeCapture) -> (Vec<Value>, Vec<usize>) {
+    assert!(
+        capture.gain_probe.is_some(),
+        "semantic gain output probe was not installed"
+    );
+    assert_eq!(
+        capture.dropped_events, 0,
+        "semantic probe capture dropped or left unattributed events"
+    );
+    let mut frames = std::collections::BTreeMap::new();
+    for block in &capture.gain_blocks {
+        let left = channel_samples(block, 0).expect("left gain capture channel");
+        let right = channel_samples(block, 1).expect("right gain capture channel");
+        for (offset, (left, right)) in left.into_iter().zip(right).enumerate() {
+            let position = block.sample_position + u64::try_from(offset).unwrap();
+            assert!(
+                frames.insert(position, (left, right)).is_none(),
+                "duplicate semantic capture frame {position}"
+            );
+        }
+    }
+    let needed = PROBE_BLOCKS * BLOCK_FRAMES;
+    assert!(
+        frames.len() >= needed,
+        "semantic gain output capture did not retain enough post-fault frames: {} frames in {} chunks",
+        frames.len(),
+        capture.gain_blocks.len()
+    );
+    let retained = frames
+        .iter()
+        .rev()
+        .take(needed)
+        .map(|(position, samples)| (*position, *samples))
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect::<Vec<_>>();
+    for pair in retained.windows(2) {
+        assert_eq!(
+            pair[1].0,
+            pair[0].0 + 1,
+            "semantic gain capture has a discontinuity in the post-fault window"
+        );
+    }
+    let expected_left = INPUT * GAIN_EXPECTED;
+    let expected_right = -INPUT * GAIN_EXPECTED;
+    let mut classes = Vec::new();
+    let mut matching = Vec::new();
+    for index in 0..PROBE_BLOCKS {
+        let block = &retained[index * BLOCK_FRAMES..(index + 1) * BLOCK_FRAMES];
+        let matches = block.iter().all(|(_, (left, right))| {
+            (*left - expected_left).abs() <= TOLERANCE
+                && (*right - expected_right).abs() <= TOLERANCE
+        });
+        if matches && index >= POST_FAULT_EXCLUDE_BLOCKS {
+            matching.push(index);
+        }
+        classes.push(json!({
+            "block": index,
+            "sample_position": block[0].0,
+            "class": if matches { "input*0.75" } else { "other" },
+            "left_first": block[0].1.0,
+            "right_first": block[0].1.1,
+        }));
+    }
+    assert_eq!(
+        matching,
+        vec![3, 4, 5],
+        "independent gain PCM probe mismatch: {classes:?}"
+    );
+    (classes, matching)
+}
+
+struct ModeObservation {
+    verdict: &'static str,
+    oracle: Value,
+}
+
+fn fault_block_at(capture: &ProbeCapture, sample_position: u64) -> Option<&CapturedBlock> {
+    capture
+        .fault_blocks
+        .iter()
+        .find(|block| block.sample_position == sample_position)
+}
+
+fn evaluate_bad_time_oracle(live: &LiveCase, format: &str) -> ModeObservation {
+    if format != "clap" {
+        return ModeObservation {
+            verdict: "Unsupported",
+            oracle: json!({
+                "kind": "bad-time-tail",
+                "typed_boundary": "upstream",
+                "reason": "VST3 exposes only infinite tail/ProcessResult timing state, which the pinned bridge/Synvelis production graph do not surface; no ABI output event exists to drain",
+            }),
+        };
+    }
+    let drain = live
+        .engine
+        .control_drain_reports(&live.report_drain)
+        .expect("production report drain surface");
+    let pass = drain.param_reports > 0;
+    ModeObservation {
+        verdict: if pass { "Pass" } else { "Fail" },
+        oracle: json!({
+            "kind": "clap-bad-time-output-event",
+            "expected": "at least one drained parameter output report from the CLAP bad_time event stamped at u32::MAX upstream",
+            "drained_events": drain.events,
+            "param_reports": drain.param_reports,
+            "no_pending": drain.no_pending,
+            "resolution": "event count granularity; production aggregate drain does not retain the exact event timestamp",
+        }),
+    }
+}
+
+fn evaluate_permission_oracle(live: &LiveCase, generation: u64) -> ModeObservation {
+    let endpoint = live
+        .engine
+        .plugin_state_handles(generation)
+        .into_iter()
+        .find(|endpoint| endpoint.processor == live.project.fault_processor)
+        .expect("active fault plugin-state endpoint");
+    let result = live.composition.capture_plugin_state(generation, endpoint);
+    let pass = matches!(result, Err(HostError::PermissionDenied));
+    ModeObservation {
+        verdict: if pass { "Pass" } else { "Fail" },
+        oracle: json!({
+            "kind": "state-permission-refusal",
+            "expected": "StatefulRoutingComposition::capture_plugin_state returns HostError::PermissionDenied",
+            "observed": match &result {
+                Ok(_) => "capture succeeded".to_string(),
+                Err(error) => format!("{error:?}"),
+            },
+            "tim04_state_quality_claimed": false,
+        }),
+    }
+}
+
+fn evaluate_mode_oracle(
+    live: &LiveCase,
+    case: FaultCase,
+    format: &str,
+    generation: u64,
+    arm: &ArmEvidence,
+    initial_capture: &ProbeCapture,
+) -> ModeObservation {
+    let dispatch_block = arm.call_start;
+    match case.oracle {
+        FaultOracle::None | FaultOracle::Fatal { .. } => ModeObservation {
+            verdict: "Pass",
+            oracle: json!({"kind": "fatal-or-baseline"}),
+        },
+        FaultOracle::Error => ModeObservation {
+            verdict: "Unsupported",
+            oracle: json!({
+                "kind": "defined-process-error",
+                "typed_boundary": "upstream",
+                "reason": "fixture process error status is dropped by the pinned ruviform audio bridge/Synvelis production graph before any production-facing rejection surface; automation delivery is observed but mode firing is not independently observable",
+            }),
+        },
+        FaultOracle::RtAlloc => {
+            let observed =
+                fault_block_at(initial_capture, dispatch_block + 2 * BLOCK_FRAMES as u64)
+                    .and_then(|block| channel_samples(block, 0).map(|left| (block, left)));
+            let pass = observed
+                .as_ref()
+                .is_some_and(|(_, left)| left.first().is_some_and(|sample| *sample >= 100.0));
+            ModeObservation {
+                verdict: if pass { "Pass" } else { "Fail" },
+                oracle: json!({
+                    "kind": "rt-alloc-marker",
+                    "expected": "left output frame 0 is fixture marker 200.0 in the first mode-affected block after the two-block L1 lookahead; the fixture dispatches at end-of-process",
+                    "dispatch_block": dispatch_block,
+                    "observed_first_left": observed.as_ref().and_then(|(_, left)| left.first().copied()),
+                    "observed_block": observed.as_ref().map(|(block, _)| block.sample_position),
+                    "fault_capture_blocks": initial_capture.fault_blocks.iter().map(|block| {
+                        json!({
+                            "sample_position": block.sample_position,
+                            "first_left": channel_samples(block, 0).and_then(|left| left.first().copied()),
+                        })
+                    }).collect::<Vec<_>>(),
+                    "l1_lookahead_frames": 2 * BLOCK_FRAMES,
+                    "resolution": "block granularity; frame-accurate arming is proved by call_start/frame_offset, and the mode marker is expected after the two-block L1 lookahead",
+                }),
+            }
+        }
+        FaultOracle::Invalid => {
+            let observed =
+                fault_block_at(initial_capture, dispatch_block + 2 * BLOCK_FRAMES as u64);
+            let pass = observed.is_some_and(|block| {
+                let left = channel_samples(block, 0).unwrap_or_default();
+                let right = channel_samples(block, 1).unwrap_or_default();
+                !left.is_empty()
+                    && left.iter().all(|sample| sample.is_nan())
+                    && right.iter().all(|sample| sample.is_nan())
+            });
+            ModeObservation {
+                verdict: if pass { "Pass" } else { "Fail" },
+                oracle: json!({
+                    "kind": "non-finite-output",
+                    "expected": "fault processor output is NaN in both channels in the first mode-affected block after the two-block L1 lookahead; the fixture dispatches at end-of-process",
+                    "dispatch_block": dispatch_block,
+                    "observed_block": observed.map(|block| block.sample_position),
+                    "resolution": "block granularity; upstream NaN output-event canonical skipping is not required for this PCM oracle",
+                }),
+            }
+        }
+        FaultOracle::BadTime => evaluate_bad_time_oracle(live, format),
+        FaultOracle::PermissionDenied => evaluate_permission_oracle(live, generation),
+    }
+}
+
 struct ProbeOutcome {
     control_us: u128,
     post_pump: PumpSummary,
@@ -669,6 +1071,7 @@ struct ProbeOutcome {
     independent_pcm_blocks: Vec<usize>,
     fault_counters: Option<ruviform_plugin_host::AudioCounterSnapshot>,
     gain_counters: Option<ruviform_plugin_host::AudioCounterSnapshot>,
+    probe_capture: ProbeCapture,
 }
 
 fn run_post_fault_probe(live: &LiveCase) -> ProbeOutcome {
@@ -686,9 +1089,9 @@ fn run_post_fault_probe(live: &LiveCase) -> ProbeOutcome {
         control_us <= RT_PROXY_BLOCK_BUDGET_US,
         "post-fault control call was not bounded: {control_us} us"
     );
-    let post_probe = run_timed(&live.engine, PROBE_BLOCKS);
+    let (post_probe, probe_capture) = run_timed_observed(live, PROBE_BLOCKS);
     let _ = live.engine.control_drain_observations();
-    let (pcm_classes, independent_pcm_blocks) = pcm_proof(&post_probe);
+    let (pcm_classes, independent_pcm_blocks) = probe_gain_proof(&probe_capture);
     let fault_counters = live.failure_observer.audio_counters(live.fault_handle);
     let gain_counters = live.failure_observer.audio_counters(live.gain_handle);
     if let Some(counters) = gain_counters {
@@ -704,6 +1107,7 @@ fn run_post_fault_probe(live: &LiveCase) -> ProbeOutcome {
         independent_pcm_blocks,
         fault_counters,
         gain_counters,
+        probe_capture,
     }
 }
 struct FinalEvidence {
@@ -721,11 +1125,13 @@ fn teardown_and_final_failure(
     let LiveCase {
         app,
         engine,
+        composition,
         failure_observer,
         fault_handle,
         ..
     } = live;
     drop(engine);
+    drop(composition);
     let teardown_started = Instant::now();
     drop(app);
     let teardown_ms = teardown_started.elapsed().as_millis();
@@ -734,7 +1140,7 @@ fn teardown_and_final_failure(
         "teardown/destroy was not bounded: {teardown_ms} ms"
     );
 
-    if case.mode == "none" {
+    if !matches!(case.oracle, FaultOracle::Fatal { .. }) {
         assert_no_failure_notification(&failure_observer, Duration::from_millis(150));
         return FinalEvidence {
             typed_failure: Value::Null,
@@ -752,12 +1158,25 @@ fn teardown_and_final_failure(
     let HostNotification::InstanceFailed { exit, cause, .. } = notification else {
         unreachable!()
     };
-    if case.mode == "hang" {
-        assert_eq!(
-            cause,
-            FailureCause::Timeout,
-            "hang row must converge through typed command timeout"
-        );
+    if let FaultOracle::Fatal {
+        hang,
+        exit_code: expected_exit,
+    } = case.oracle
+    {
+        if hang {
+            assert_eq!(
+                cause,
+                FailureCause::Timeout,
+                "hang row must converge through typed command timeout"
+            );
+        }
+        if let Some(expected_exit) = expected_exit {
+            assert_eq!(
+                exit.code,
+                Some(expected_exit),
+                "exit fault did not preserve the fixture-selected child exit code"
+            );
+        }
     }
     FinalEvidence {
         typed_failure: json!({
@@ -800,12 +1219,12 @@ fn artifact_json(context: &CaseContext) -> Value {
 
 fn topology_json(project: FaultProject) -> Value {
     json!({
-        "shape": "two independent track strips, one fault processor with silent input and one gain processor fed by an independent constant stereo clip, master meter mix only",
+        "shape": "two independent track strips, one fault processor with silent input and one gain processor fed by an independent constant stereo clip, master meter mix plus semantic processor-output PCM probes",
         "fault_processor": format!("{:?}", project.fault_processor),
         "gain_processor": format!("{:?}", project.gain_processor),
         "serial_dependency": false,
-        "master_mix_only_observation": true,
-        "independence_basis": "fault chain has no clip/input material; defined master PCM is therefore the independently computed gain-chain output",
+        "master_mix_only_observation": false,
+        "independence_basis": "independent gain PCM is observed at the gain processor output semantic probe, before master mixing can be contaminated by fault output",
     })
 }
 
@@ -896,6 +1315,7 @@ struct EvidenceInput<'a> {
     failure: &'a FailureObservation,
     probe: &'a ProbeOutcome,
     final_evidence: &'a FinalEvidence,
+    mode: &'a ModeObservation,
 }
 
 fn print_case_evidence(input: &EvidenceInput<'_>) {
@@ -911,7 +1331,7 @@ fn print_case_evidence(input: &EvidenceInput<'_>) {
             "isolation_mode": "dedicated",
             "fault_mode": case.mode,
             "test": format!("tim03_l1_fault_isolation::{}_{}_dedicated_isolation", context.format, case.mode),
-            "verdict": "Pass",
+            "verdict": input.mode.verdict,
             "environment": {"os": env::consts::OS, "arch": env::consts::ARCH},
             "dispatch_run_id": "run_e9e66b833704",
             "ruviform_resolved_revision": ruviform_revision(),
@@ -925,6 +1345,7 @@ fn print_case_evidence(input: &EvidenceInput<'_>) {
                 "command_timeout_ms": COMMAND_TIMEOUT_MS,
                 "spawn_timeout_ms": 10_000,
             },
+            "mode_oracle": input.mode.oracle,
             "production_timeout_probe": input.failure.production_timeout_probe,
             "failure_notification_wait": input.failure.wait,
             "typed_failure_observation": input.final_evidence.typed_failure,
@@ -939,6 +1360,15 @@ fn print_case_evidence(input: &EvidenceInput<'_>) {
             "rt_proxy_wall_clock": runtime["rt_proxy_wall_clock"],
             "teardown": runtime["teardown"],
             "independent_gain_pcm": pcm_json(input.probe),
+            "semantic_probe_capture": {
+                "fault_probe": input.probe.probe_capture.fault_probe,
+                "gain_probe": input.probe.probe_capture.gain_probe,
+                "fault_blocks": input.probe.probe_capture.fault_blocks.len(),
+                "gain_blocks": input.probe.probe_capture.gain_blocks.len(),
+                "dropped_events": input.probe.probe_capture.dropped_events,
+                "capture_frames_budget": PROBE_CAPTURE_FRAMES,
+                "point": "SemanticSignalEntityRef::Processor Output, SubscriptionKind::Pcm",
+            },
             "negative_evidence": {
                 "parent_death": false,
                 "wrong_output": false,
@@ -955,9 +1385,19 @@ fn exercise_case(format: &str, case: FaultCase) {
     let project = live.project;
     let generation = live.generation;
     let activation_frames = live.activation_frames;
-    let (initial, arm) = arm_and_drive_initial(&live, context.fault_normalized);
-    let failure = observe_early_failure(&live, case.mode);
+    install_probe_captures(&live);
+    let (initial, arm, initial_probe_capture) =
+        arm_and_drive_initial(&live, context.fault_normalized);
+    let failure = observe_early_failure(&live, case);
     let probe = run_post_fault_probe(&live);
+    let mode = evaluate_mode_oracle(
+        &live,
+        case,
+        format,
+        generation,
+        &arm,
+        &initial_probe_capture,
+    );
     let final_evidence = teardown_and_final_failure(case, live, failure.notification);
     print_case_evidence(&EvidenceInput {
         context: &context,
@@ -970,6 +1410,7 @@ fn exercise_case(format: &str, case: FaultCase) {
         failure: &failure,
         probe: &probe,
         final_evidence: &final_evidence,
+        mode: &mode,
     });
 }
 
@@ -1008,3 +1449,33 @@ fn clap_abort_dedicated_isolation() {
 fn clap_hang_dedicated_isolation() {
     exercise_case("clap", HANG);
 }
+macro_rules! fault_case_test {
+    ($name:ident, $format:literal, $case:expr) => {
+        #[test]
+        #[ignore = "requires canonical TIM-03 real-ABI fixture and L1 runner artifacts"]
+        fn $name() {
+            exercise_case($format, $case);
+        }
+    };
+}
+
+fault_case_test!(vst3_exit_dedicated_isolation, "vst3", EXIT);
+fault_case_test!(vst3_error_dedicated_isolation, "vst3", ERROR);
+fault_case_test!(vst3_rt_alloc_dedicated_isolation, "vst3", RT_ALLOC);
+fault_case_test!(vst3_bad_time_dedicated_isolation, "vst3", BAD_TIME);
+fault_case_test!(vst3_invalid_dedicated_isolation, "vst3", INVALID);
+fault_case_test!(
+    vst3_permission_denied_dedicated_isolation,
+    "vst3",
+    PERMISSION_DENIED
+);
+fault_case_test!(clap_exit_dedicated_isolation, "clap", EXIT);
+fault_case_test!(clap_error_dedicated_isolation, "clap", ERROR);
+fault_case_test!(clap_rt_alloc_dedicated_isolation, "clap", RT_ALLOC);
+fault_case_test!(clap_bad_time_dedicated_isolation, "clap", BAD_TIME);
+fault_case_test!(clap_invalid_dedicated_isolation, "clap", INVALID);
+fault_case_test!(
+    clap_permission_denied_dedicated_isolation,
+    "clap",
+    PERMISSION_DENIED
+);

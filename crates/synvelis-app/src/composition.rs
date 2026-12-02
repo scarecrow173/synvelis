@@ -565,6 +565,12 @@ impl StatefulRoutingComposition {
         &self.0.failure_observer
     }
 
+    /// Production plugin-output report drain paired with the same composition.
+    #[must_use]
+    pub const fn report_drain(&self) -> &PluginReportDrain {
+        &self.0.report_drain
+    }
+
     /// Captures state and queries provenance for the exact active graph binding.
     ///
     /// Non-RT only: the composed host may round-trip to its L1 child. This is

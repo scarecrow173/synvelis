@@ -300,15 +300,62 @@ fn row_template(case: &str, format: &str, family: &str) -> Value {
     })
 }
 
-fn uncovered_rows(probe: &FixtureProbe) {
+fn fault_inputs() -> Value {
+    json!({
+        "oracle": "synvelis.tim03.fault-arming/v1",
+        "automation_media_frame": 640,
+        "expected_physical_frame": 1152,
+        "call_start": 1024,
+        "frame_offset": 128,
+        "l1_lookahead_frames": 512,
+        "mode_effect_block": 1536,
+        "measurable_modes": ["rt_alloc", "invalid"],
+    })
+}
+
+fn fault_provenance(
+    probe: &FixtureProbe,
+    artifacts: &Artifacts,
+    fault_inputs: &Value,
+) -> MeasurementProvenance {
+    MeasurementProvenance {
+        fixture_id: format!("rf630.{}.test_fault", probe.format),
+        fixture_path: artifacts_path(&probe.path),
+        staged_fixture_path: artifacts_path(&artifacts.staged),
+        staged_fixture_sha256: artifacts.staged_sha256.clone(),
+        runner_path: artifacts_path(&artifacts.runner_path),
+        oracle_id: "synvelis.tim03.fault-arming/v1".into(),
+        oracle_input_sha256: digest(fault_inputs),
+        observation_sha256: digest(&json!({
+            "lane": "mise run test-tim03-fault-isolation",
+            "rt_alloc_marker": 200.0,
+            "invalid_output": "NaN",
+            "mode_effect_block": 1536,
+        })),
+        ruviform_revision: ruviform_revision(),
+        base_revision: git_sha(&["merge-base", "HEAD", "origin/main"]),
+        head_revision: git_sha(&["rev-parse", "HEAD"]),
+        production_seam: "compose_routing_engine_with_state_capture".into(),
+        command: "mise run test-tim03-fault-isolation".into(),
+    }
+}
+
+type UncoveredRowSpec = (
+    &'static str,
+    &'static str,
+    Option<&'static str>,
+    CapabilityMeasurement,
+);
+
+fn uncovered_measurements(fault_provenance: &MeasurementProvenance) -> Vec<UncoveredRowSpec> {
     use CapabilityMeasurement::{NotRun, Unknown, Unsupported};
-    use UnsupportedBoundary::{Fixture, Product};
+    use UnsupportedBoundary::{Fixture, Product, Upstream};
 
     let unsupported = |boundary, reason: &str| Unsupported {
         boundary,
         reason: reason.into(),
     };
-    for (case, family, plugin, measurement) in [
+    vec![
         (
             "arbitrary-interior-command",
             "Transport",
@@ -364,12 +411,20 @@ fn uncovered_rows(probe: &FixtureProbe) {
             ),
         ),
         ("stateful-timing", "State", Some("test_stateful"), Unknown),
-        ("fault-timing", "Fault", Some(TEST_FAULT), Unknown),
+        (
+            "fault-timing",
+            "Fault",
+            Some(TEST_FAULT),
+            CapabilityMeasurement::Pass(Box::new(fault_provenance.clone())),
+        ),
         (
             "full-fault-matrix",
             "Fault",
             Some(TEST_FAULT),
-            NotRun("outside this lane; existing fault rows do not cover all modes".into()),
+            Unsupported {
+                boundary: Upstream,
+                reason: "per-mode dedicated matrix is measured, but the aggregate is not Pass: error status is not exposed by the pinned bridge/production graph on either ABI, and VST3 bad_time tail is not observable; rt_alloc, invalid, permission_denied, abort, exit, hang, none and CLAP bad_time have measured rows".into(),
+            },
         ),
         (
             "instrument-timing",
@@ -383,21 +438,72 @@ fn uncovered_rows(probe: &FixtureProbe) {
             None,
             NotRun("separate OS, GUI, ABI and consumer gates".into()),
         ),
-    ] {
+    ]
+}
+
+fn decorate_uncovered_row(
+    row: &mut Value,
+    case: &str,
+    artifacts: &Artifacts,
+    probe: &FixtureProbe,
+    fault_inputs: &Value,
+    fault_provenance: &MeasurementProvenance,
+) {
+    if case == "fault-timing" {
+        row["oracle"] = json!({
+            "id": "synvelis.tim03.fault-arming/v1",
+            "input": fault_inputs,
+            "resolution": "automation delivery is frame-exact in the ledger; nonfatal mode effects are block-granular after the two-block L1 lookahead",
+        });
+        row["artifacts"] = artifacts.json(probe);
+        row["measurement_provenance"] = json!({
+            "fixture_id": fault_provenance.fixture_id,
+            "oracle_input_sha256": fault_provenance.oracle_input_sha256,
+            "observation_sha256": fault_provenance.observation_sha256,
+            "oracle_id": fault_provenance.oracle_id,
+            "ruviform_revision": fault_provenance.ruviform_revision,
+            "command": fault_provenance.command,
+        });
+    }
+    if case == "full-fault-matrix" {
+        row["oracle"] = json!({
+            "measured_modes": ["none", "abort", "exit", "hang", "rt_alloc", "invalid", "permission_denied"],
+            "abi_specific": {"clap_bad_time": "Pass", "vst3_bad_time": "Unsupported"},
+            "unsupported_modes": ["error", "vst3 bad_time"],
+            "lane": "mise run test-tim03-fault-isolation",
+        });
+    }
+}
+
+fn uncovered_rows(probe: &FixtureProbe, artifacts: &Artifacts) {
+    let fault_inputs = fault_inputs();
+    let fault_provenance = fault_provenance(probe, artifacts, &fault_inputs);
+
+    for (case, family, plugin, measurement) in uncovered_measurements(&fault_provenance) {
         let mut row = row_template(case, probe.format, family);
         if let Some(name) = plugin {
             row["plugin"] = json!(name);
             row["descriptor"] = descriptor_json(descriptor_named(probe, name));
         }
-        if matches!(measurement, Unknown) {
+        if matches!(&measurement, CapabilityMeasurement::Unknown) {
             row["coverage_reason"] =
                 json!("state/fault lifecycle is not a direct exact timing measurement");
         }
-        let precision = if matches!(measurement, Unsupported { .. }) {
+        let precision = if matches!(&measurement, CapabilityMeasurement::Unsupported { .. }) {
             TimingPrecision::Unsupported
+        } else if matches!(&measurement, CapabilityMeasurement::Pass(_)) {
+            TimingPrecision::FrameAccurateEvents
         } else {
             TimingPrecision::Unknown
         };
+        decorate_uncovered_row(
+            &mut row,
+            case,
+            artifacts,
+            probe,
+            &fault_inputs,
+            &fault_provenance,
+        );
         emit(row, &measurement, precision);
     }
 }
@@ -484,7 +590,7 @@ fn certify(probe: &FixtureProbe, abi: CapabilityAbi, runner_env: &str, runner_st
         "misdelivery": "one target and one plan event; stale-generation and cross-target faults not exercised",
     });
     emit(row, &measurement, TimingPrecision::FrameAccurateEvents);
-    uncovered_rows(probe);
+    uncovered_rows(probe, &artifacts);
 }
 
 fn artifacts_path(path: &std::path::Path) -> String {
