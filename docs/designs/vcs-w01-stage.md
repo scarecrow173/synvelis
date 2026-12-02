@@ -62,6 +62,8 @@ Apply は Plan receipt を受け取らない。intent と provider の結合を�
 
 ## 診断と復旧
 
-一部のパスだけを準備できた場合は `PartiallyStaged`、全部失敗または公開処理が失敗した場合は `Failed` を返す。どちらも公開前なら private index を破棄する。実 index が元のバイト列のままなら `Restored`、自分が作ったファイルの後始末ができなければ `Required` と安全な理由を返す。第三者が書いた index を復元操作で上書きしない。失敗パスは `Failed`、公開しなかった準備済みパスは `Skipped` と記録する。object store に書いた未到達 blob は削除しない。
+一部のパスだけを準備できた場合は `PartiallyStaged`、全部失敗または公開処理が失敗した場合は `Failed` を返す。どちらも公開前なら private index を破棄する。`git update-index` が非ゼロ終了または signal で終了した場合は、分類前に HEAD、scoped generation、生 index、status、選択ファイルの内容ハッシュを再観測する。外部変更を確認できれば `ExternalChange` とし、確認できない失敗だけを backend の失敗とする。これは fail-closed を弱めず、外部変更を backend 故障として誤分類しないための再分類である。実 index が元のバイト列のままなら `Restored`、自分が作ったファイルの後始末ができなければ `Required` と安全な理由を返す。第三者が書いた index を復元操作で上書きしない。失敗パスは `Failed`、公開しなかった準備済みパスは `Skipped` と記録する。object store に書いた未到達 blob は削除しない。
+
+Receipt の公開契約には生の stderr を載せない。開発/debug build では、失敗した Git コマンドについて `STAGE_GIT_FAILURE` の JSON 行を stderr へ出し、boundary、コマンド種別、exit code/signal、パスを伏字にした stderr を残す。credential helper は無効のままとし、release build では出力しない。
 
 取消は read、準備、公開の各境界で確認する。rename 後に取消結果へ変換せず、その時点で確定した世代を返す。Receipt は元の選択位置だけを出し、生の stderr は返さない。成功結果は同一 provider の最新一件を保持し、同一 intent と HEAD・公開 index の一致を確認した場合だけ再送する。`ApplyJournal` は ProjectController 向けのため再利用しない。この履歴は provider 終了で失われ、永続 ACK gap やクラッシュ後の lock 回収を保証しない。

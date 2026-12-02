@@ -82,6 +82,28 @@ impl VcsGitFixture {
         fs::write(&path, bytes).expect("fixture write");
     }
 
+    /// Atomically replaces `rel` with `bytes` through a sibling temporary file.
+    pub fn write_atomic(&self, rel: impl AsRef<Path>, bytes: &[u8]) {
+        let path = self.repo.join(rel.as_ref());
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).expect("parent dirs");
+        }
+        let name = path.file_name().expect("file name").to_string_lossy();
+        let temporary = path.with_file_name(format!(".{name}.synvelis-write-tmp"));
+        fs::write(&temporary, bytes).expect("fixture atomic write");
+        fs::rename(&temporary, &path).expect("fixture atomic rename");
+    }
+
+    /// Creates `rel` as a logically zero-filled file of `len` bytes.
+    pub fn write_sparse(&self, rel: impl AsRef<Path>, len: u64) {
+        let path = self.repo.join(rel.as_ref());
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).expect("parent dirs");
+        }
+        let file = fs::File::create(&path).expect("fixture sparse write");
+        file.set_len(len).expect("fixture sparse length");
+    }
+
     /// Removes `rel` from the worktree.
     pub fn remove(&self, rel: impl AsRef<Path>) {
         fs::remove_file(self.repo.join(rel.as_ref())).expect("fixture remove");
