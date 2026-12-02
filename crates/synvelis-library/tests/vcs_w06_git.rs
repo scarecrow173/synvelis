@@ -1,0 +1,600 @@
+//! Real-Git write integration. CLI mutations only construct inputs or inject faults.
+
+mod common;
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use common::git_fixture::{git, plain_path};
+use common::vcs_git_fixture::{VcsGitFixture, bare_hook};
+use synvelis_library::GitVcsProvider;
+use synvelis_project::ProjectRevision;
+use synvelis_project::vcs::write::{
+    CommitHook, CommitIdentity, CommitIntent, CommitOutcome, StageApproval, StageHead,
+    StageOutcome, StagePath, StagePathRole, StagePlanIntent, SyncOutcome, SyncRelation,
+    SyncRequest, VcsWriteProvider,
+};
+use synvelis_project::vcs::{
+    HistoryQuery, ProjectPath, ProjectRelativePath, ProjectScope, VcsCancel, VcsReadProvider,
+};
+
+const FILE: &str = "proj/session";
+const MAIN: &str = "refs/heads/main";
+const TRACKING: &str = "refs/remotes/origin/main";
+const REV: ProjectRevision = ProjectRevision(12);
+const TICKET: &str = "synthetic-w06-ticket-canary";
+const URL_SECRET: &str = "synthetic-w06-url-canary";
+const HOOK_SECRET: &str = "synthetic-w06-hook-canary";
+const CHILD: &str = "SYNVELIS_W06_CHILD";
+const GATE: &str = r#"
+touch entered
+n=0
+while test "$n" -lt 250; do
+    if test -f release; then touch exited; exit 0; fi
+    n=$((n+1))
+    sleep 0.1
+done
+exit 1
+"#;
+
+fn fixture(sha256: bool) -> VcsGitFixture {
+    let fx = if sha256 {
+        VcsGitFixture::new_sha256()
+    } else {
+        VcsGitFixture::new()
+    }
+    .expect("W06 requires Git with SHA-1 and SHA-256 support");
+    fx.write(FILE, b"baseline\n");
+    fx.write("outside", b"untouched\n");
+    fx.commit_all("setup");
+    fx
+}
+
+fn approval() -> StageApproval {
+    StageApproval {
+        ticket: TICKET.into(),
+    }
+}
+
+fn stage_intent(provider: &GitVcsProvider) -> StagePlanIntent {
+    let status = provider
+        .working_status(&ProjectScope::root(), &VcsCancel::new())
+        .unwrap();
+    StagePlanIntent {
+        scope: ProjectScope::new("proj").unwrap(),
+        expected_head: StageHead::Commit(status.head_commit.unwrap()),
+        expected_index_generation: status.index_generation,
+        expected_project_revision: REV,
+        approval: approval(),
+        paths: vec![StagePath {
+            path: ProjectRelativePath::new(FILE).unwrap(),
+            role: StagePathRole::ProjectAsset,
+        }],
+    }
+}
+
+fn commit_intent(repo: &Path, provider: &GitVcsProvider) -> CommitIntent {
+    let identity = CommitIdentity {
+        name: "W06 Fixture".into(),
+        email: "fixture@example.invalid".into(),
+        unix_seconds: 1_740_000_000,
+        offset_minutes: 0,
+    };
+    let parent = StageHead::Commit(git(repo, &["rev-parse", "HEAD"]));
+    CommitIntent {
+        repository_id: GitVcsProvider::detect_workspace(
+            &ProjectPath::new(plain_path(repo).to_string_lossy().into_owned()).unwrap(),
+        )
+        .unwrap()
+        .repository_id,
+        branch: git(repo, &["symbolic-ref", "HEAD"]),
+        index_tree_oid: git(repo, &["write-tree"]),
+        expected_index_generation: provider
+            .resolve_staged_snapshot(&VcsCancel::new())
+            .unwrap()
+            .index_generation,
+        expected_head: parent.clone(),
+        parent,
+        author: identity.clone(),
+        committer: identity,
+        message: "W06 approved edit\n".into(),
+        approval: approval(),
+    }
+}
+
+fn stage(repo: &Path, provider: &GitVcsProvider, content: &str) {
+    fs::write(repo.join(FILE), format!("{content}\n")).unwrap();
+    let base = git(repo, &["rev-parse", "HEAD"]);
+    assert_eq!(
+        provider
+            .apply_stage(&stage_intent(provider), REV, &VcsCancel::new())
+            .outcome,
+        StageOutcome::Staged
+    );
+    assert_eq!(git(repo, &["rev-parse", "HEAD"]), base);
+    assert_eq!(git(repo, &["diff", "--cached", "--name-only"]), FILE);
+    assert_eq!(git(repo, &["show", &format!(":{FILE}")]), content);
+    assert_eq!(git(repo, &["diff", "--name-only"]), "");
+}
+
+fn objects(repo: &Path) -> String {
+    git(
+        repo,
+        &[
+            "cat-file",
+            "--batch-all-objects",
+            "--batch-check=%(objectname) %(objecttype)",
+        ],
+    )
+}
+
+fn commit_count(repo: &Path) -> usize {
+    objects(repo)
+        .lines()
+        .filter(|line| line.ends_with(" commit"))
+        .count()
+}
+
+fn git_dir(repo: &Path, arg: &str) -> PathBuf {
+    fs::canonicalize(git(repo, &["rev-parse", "--path-format=absolute", arg])).unwrap()
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct Worktree {
+    head: String,
+    index: Vec<u8>,
+    status: String,
+    file: Vec<u8>,
+}
+
+fn observe(repo: &Path) -> Worktree {
+    Worktree {
+        head: git(repo, &["rev-parse", "HEAD"]),
+        index: fs::read(git_dir(repo, "--git-dir").join("index")).unwrap(),
+        status: git(repo, &["--no-optional-locks", "status", "--porcelain=v1"]),
+        file: fs::read(repo.join(FILE)).unwrap(),
+    }
+}
+
+fn commit(repo: &Path, provider: &GitVcsProvider, content: &str) -> String {
+    let request = commit_intent(repo, provider);
+    let before = observe(repo);
+    let count = commit_count(repo);
+    let receipt = provider.commit(&request, &VcsCancel::new());
+    let after = observe(repo);
+    assert_eq!(receipt.outcome, CommitOutcome::Committed);
+    let head = after.head;
+    assert_eq!(receipt.commit_oid.as_deref(), Some(head.as_str()));
+    assert_eq!(git(repo, &["cat-file", "-t", &head]), "commit");
+    assert_eq!(git(repo, &["rev-parse", "HEAD^"]), before.head);
+    assert_eq!(
+        git(repo, &["rev-parse", "HEAD^{tree}"]),
+        request.index_tree_oid
+    );
+    assert_eq!(git(repo, &["show", &format!("HEAD:{FILE}")]), content);
+    assert_eq!(after.index, before.index);
+    assert_eq!(after.file, before.file);
+    assert_eq!(commit_count(repo), count + 1);
+    head
+}
+
+fn sync_request(head: &str) -> SyncRequest {
+    SyncRequest {
+        remote: "origin".into(),
+        branch: MAIN.into(),
+        local_oid: head.into(),
+    }
+}
+
+fn wait_for(path: &Path) {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while !path.is_file() {
+        assert!(Instant::now() < deadline, "hook did not signal in time");
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn vcsw_e2e_01_stage_commit_history() {
+    let fx = fixture(false);
+    let provider = fx.provider();
+    let base = fx.head();
+    let branch = fx.git(&["symbolic-ref", "HEAD"]);
+    stage(fx.path(), &provider, "approved session");
+    fx.write("outside", b"not staged\n");
+    let head = commit(fx.path(), &provider, "approved session");
+    assert_eq!(fx.git(&["rev-parse", &branch]), head);
+    assert_eq!(fx.git(&["show", "HEAD:outside"]), "untouched");
+    assert_eq!(observe(fx.path()).status, "M outside");
+    let reader = fx.provider();
+    let cancel = VcsCancel::new();
+    let history = reader
+        .list_history(&HistoryQuery::default(), &cancel)
+        .unwrap();
+    let node = &history.nodes[0];
+    assert_eq!(node.revision.commit_oid, head);
+    assert_eq!(node.parents.len(), 1);
+    assert_eq!(node.parents[0].commit_oid, base);
+    assert_eq!(
+        reader
+            .read_revision_file(
+                &node.revision,
+                &ProjectRelativePath::new(FILE).unwrap(),
+                &cancel
+            )
+            .unwrap(),
+        b"approved session\n"
+    );
+}
+
+#[test]
+fn vcsw_e2e_02_stage_commit_push() {
+    let fx = fixture(false);
+    let base = fx.head();
+    let remote = fx.bare_remote("origin");
+    let provider = fx.provider();
+    let remote_objects = objects(&remote);
+    stage(fx.path(), &provider, "published session");
+    let head = commit(fx.path(), &provider, "published session");
+    let state = observe(fx.path());
+    let local_objects = objects(fx.path());
+    let cancel = VcsCancel::new();
+    let preview = provider
+        .preview_sync(&sync_request(&head), &cancel)
+        .unwrap();
+    assert_eq!(preview.relation(), SyncRelation::Ahead);
+    assert_eq!(preview.expected_remote_oid(), base);
+    assert_eq!(
+        provider
+            .push_sync(preview.approve(&approval()).unwrap(), &cancel)
+            .outcome,
+        SyncOutcome::Pushed
+    );
+    assert_eq!(git(&remote, &["rev-parse", MAIN]), head);
+    assert_eq!(objects(&remote), local_objects);
+    assert_ne!(objects(&remote), remote_objects);
+    assert_eq!(fx.git(&["rev-parse", TRACKING]), base);
+    assert_eq!(observe(fx.path()), state);
+}
+
+#[test]
+fn vcsw_e2e_03_linked_worktrees() {
+    for sha256 in [false, true] {
+        let fx = fixture(sha256);
+        let linked = plain_path(&fx.tmp.join("linked worktree"));
+        fx.git(&["worktree", "add", "-b", "linked", linked.to_str().unwrap()]);
+        assert_ne!(
+            git_dir(fx.path(), "--git-dir"),
+            git_dir(&linked, "--git-dir")
+        );
+        assert_eq!(
+            git_dir(fx.path(), "--git-common-dir"),
+            git_dir(&linked, "--git-common-dir")
+        );
+        let main = fx.provider();
+        let other = VcsGitFixture::open_at(&linked, "proj");
+        let linked_before = observe(&linked);
+        stage(fx.path(), &main, "primary edit");
+        let primary = commit(fx.path(), &main, "primary edit");
+        assert_eq!(observe(&linked), linked_before);
+        let main_before = observe(fx.path());
+        stage(&linked, &other, "linked edit");
+        let secondary = commit(&linked, &other, "linked edit");
+        assert_ne!(primary, secondary);
+        assert_eq!(primary.len(), if sha256 { 64 } else { 40 });
+        assert_eq!(fx.git(&["rev-parse", MAIN]), primary);
+        assert_eq!(fx.git(&["rev-parse", "refs/heads/linked"]), secondary);
+        assert_eq!(observe(fx.path()), main_before);
+    }
+}
+
+#[test]
+fn vcsw_e2e_05_stale_remote_preview() {
+    let fx = fixture(false);
+    let base = fx.head();
+    let remote = fx.bare_remote("origin");
+    let provider = fx.provider();
+    stage(fx.path(), &provider, "approved local");
+    let ours = commit(fx.path(), &provider, "approved local");
+    fx.git(&["fetch", "origin"]);
+    let cancel = VcsCancel::new();
+    let request = sync_request(&ours);
+    let preview = provider.preview_sync(&request, &cancel).unwrap();
+    assert_eq!(preview.expected_remote_oid(), base);
+    let stale = preview.approve(&approval()).unwrap();
+
+    // An independent writer advances the remote after approval; fetch is setup.
+    let writer = fixture(false);
+    let url = fx.git(&["remote", "get-url", "origin"]);
+    writer.git(&["fetch", &url, MAIN]);
+    writer.git(&["switch", "--detach", "FETCH_HEAD"]);
+    writer.write(FILE, b"concurrent remote\n");
+    let theirs = writer.commit_all("concurrent");
+    writer.git(&["push", "--no-verify", &url, &format!("HEAD:{MAIN}")]);
+    fx.git(&["fetch", "origin"]);
+    let remote_state = objects(&remote);
+    let local_state = observe(fx.path());
+    bare_hook(&remote, "pre-receive", "touch unexpected-write; exit 1");
+
+    assert_eq!(
+        provider.push_sync(stale, &cancel).outcome,
+        SyncOutcome::RemoteChanged
+    );
+    let fresh = provider.preview_sync(&request, &cancel).unwrap();
+    assert_eq!(fresh.expected_remote_oid(), theirs);
+    assert_eq!(fresh.relation(), SyncRelation::Diverged);
+    assert_eq!(
+        fresh.approve(&approval()).unwrap_err(),
+        SyncOutcome::RejectedNonFastForward
+    );
+    assert_eq!(git(&remote, &["rev-parse", MAIN]), theirs);
+    assert_eq!(objects(&remote), remote_state);
+    assert_eq!(fx.git(&["rev-parse", TRACKING]), theirs);
+    assert_eq!(observe(fx.path()), local_state);
+    assert!(!remote.join("unexpected-write").exists());
+}
+
+#[test]
+fn vcsw_fault_01_rejected_commit_hook_is_atomic() {
+    let fx = fixture(false);
+    let provider = fx.provider();
+    stage(fx.path(), &provider, "rejected edit");
+    let request = commit_intent(fx.path(), &provider);
+    let before = observe(fx.path());
+    let inventory = objects(fx.path());
+    fx.hook("pre-commit", "touch \"$GIT_DIR/hook-rejected\"; exit 23");
+    let receipt = provider.commit(&request, &VcsCancel::new());
+    assert!(fx.git_common().join("hook-rejected").is_file());
+    assert_eq!(
+        receipt.outcome,
+        CommitOutcome::HookFailed(CommitHook::PreCommit)
+    );
+    assert!(receipt.commit_oid.is_none());
+    assert_eq!(observe(fx.path()), before);
+    assert_eq!(objects(fx.path()), inventory);
+    assert!(!fx.git_common().join("index.lock").exists());
+    assert_eq!(scratch_count(&fx.git_common()), 0);
+}
+
+#[test]
+fn vcsw_fault_02_ack_gap_rechecks_without_double_push() {
+    let fx = fixture(false);
+    let base = fx.head();
+    let remote = fx.bare_remote("origin");
+    let provider = fx.provider();
+    stage(fx.path(), &provider, "published before acknowledgement");
+    let head = commit(fx.path(), &provider, "published before acknowledgement");
+    let request = sync_request(&head);
+    let cancel = VcsCancel::new();
+    let intent = provider
+        .preview_sync(&request, &cancel)
+        .unwrap()
+        .approve(&approval())
+        .unwrap();
+    bare_hook(
+        &remote,
+        "post-receive",
+        &format!("printf 'once\\n' >> receives\n{GATE}"),
+    );
+    let unknown = thread::scope(|scope| {
+        let work = scope.spawn(|| provider.push_sync(intent, &cancel));
+        wait_for(&remote.join("entered"));
+        let ref_during_stall = git(&remote, &["rev-parse", MAIN]);
+        cancel.cancel();
+        let unknown = work.join().unwrap();
+        fs::write(remote.join("release"), b"").unwrap();
+        assert_eq!(ref_during_stall, head);
+        unknown
+    });
+    assert_eq!(unknown.outcome, SyncOutcome::UnknownOutcome);
+    let inventory = objects(&remote);
+    let fresh = fx.provider();
+    let live = VcsCancel::new();
+    assert_eq!(
+        fresh
+            .reconcile_sync(unknown.recheck.as_ref().unwrap(), &live)
+            .outcome,
+        SyncOutcome::RemoteAtTarget
+    );
+    let retry = fresh
+        .preview_sync(&request, &live)
+        .unwrap()
+        .approve(&approval())
+        .unwrap();
+    assert_eq!(fresh.push_sync(retry, &live).outcome, SyncOutcome::UpToDate);
+    assert_eq!(git(&remote, &["rev-parse", MAIN]), head);
+    assert_eq!(objects(&remote), inventory);
+    assert_eq!(fx.git(&["rev-parse", TRACKING]), base);
+    assert_eq!(fs::read(remote.join("receives")).unwrap(), b"once\n");
+}
+
+#[test]
+fn vcsw_fault_03_pre_dispatch_cancel_preserves_git() {
+    let fx = fixture(false);
+    let base = fx.head();
+    let remote = fx.bare_remote("origin");
+    let provider = fx.provider();
+    let cancel = VcsCancel::new();
+    cancel.cancel();
+    fx.write(FILE, b"pending edit\n");
+    let before = observe(fx.path());
+    let local_objects = objects(fx.path());
+    assert!(matches!(
+        provider
+            .apply_stage(&stage_intent(&provider), REV, &cancel)
+            .outcome,
+        StageOutcome::Cancelled(_)
+    ));
+    assert_eq!(observe(fx.path()), before);
+    assert_eq!(objects(fx.path()), local_objects);
+    stage(fx.path(), &provider, "pending edit");
+    let request = commit_intent(fx.path(), &provider);
+    let before = observe(fx.path());
+    let local_objects = objects(fx.path());
+    assert_eq!(
+        provider.commit(&request, &cancel).outcome,
+        CommitOutcome::Cancelled
+    );
+    assert_eq!(observe(fx.path()), before);
+    assert_eq!(objects(fx.path()), local_objects);
+    let head = commit(fx.path(), &provider, "pending edit");
+    let intent = provider
+        .preview_sync(&sync_request(&head), &VcsCancel::new())
+        .unwrap()
+        .approve(&approval())
+        .unwrap();
+    let inventory = objects(&remote);
+    let local = observe(fx.path());
+    assert_eq!(
+        provider.push_sync(intent, &cancel).outcome,
+        SyncOutcome::Cancelled
+    );
+    assert_eq!(git(&remote, &["rev-parse", MAIN]), base);
+    assert_eq!(objects(&remote), inventory);
+    assert_eq!(observe(fx.path()), local);
+}
+
+fn scratch_count(git_dir: &Path) -> usize {
+    fs::read_dir(git_dir)
+        .unwrap()
+        .filter(|e| {
+            e.as_ref()
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with("synvelis-commit-")
+        })
+        .count()
+}
+
+#[test]
+fn vcsw_fault_04_commit_process_interruption() {
+    let Some(root) = std::env::var_os(CHILD) else {
+        let fx = fixture(false);
+        let provider = fx.provider();
+        stage(fx.path(), &provider, "interrupted commit");
+        // Prime the tree object before capture; this is intent construction, not publication.
+        let request = commit_intent(fx.path(), &provider);
+        let before = observe(fx.path());
+        let inventory = objects(fx.path());
+        fx.hook("pre-commit", &format!("cd \"$GIT_DIR\"\n{GATE}"));
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "vcsw_fault_04_commit_process_interruption"])
+            .env(CHILD, fx.path())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let dir = fx.git_common();
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while !dir.join("entered").is_file() && Instant::now() < deadline {
+            if child.try_wait().unwrap().is_some() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        let reached = dir.join("entered").is_file();
+        let _ = child.kill();
+        assert!(!child.wait().unwrap().success());
+        fs::write(dir.join("release"), b"").unwrap();
+        assert!(
+            reached,
+            "commit subprocess did not reach the pre-commit gate"
+        );
+        wait_for(&dir.join("exited"));
+        assert_eq!(observe(fx.path()), before);
+        assert_eq!(objects(fx.path()), inventory);
+        let lock_left = dir.join("index.lock").is_file();
+        let scratch_left = scratch_count(&dir);
+        let retry = fx.provider().commit(&request, &VcsCancel::new());
+        println!(
+            "VCSW-FAULT-04 index_lock={lock_left} scratch_dirs={scratch_left} retry={:?}",
+            retry.outcome
+        );
+        return;
+    };
+    let repo = PathBuf::from(root);
+    let provider = VcsGitFixture::open_at(&repo, "proj");
+    let _ = provider.commit(&commit_intent(&repo, &provider), &VcsCancel::new());
+    panic!("commit subprocess returned before it was killed");
+}
+
+#[test]
+fn vcsw_fault_07_diagnostics_exclude_canaries() {
+    if let Some(root) = std::env::var_os(CHILD) {
+        let repo = PathBuf::from(root);
+        let provider = VcsGitFixture::open_at(&repo, "proj");
+        let cancel = VcsCancel::new();
+        let stage_request = stage_intent(&provider);
+        let staged = provider.apply_stage(&stage_request, REV, &cancel);
+        assert_eq!(staged.outcome, StageOutcome::Staged);
+        let request = commit_intent(&repo, &provider);
+        let receipt = provider.commit(&request, &cancel);
+        assert_eq!(
+            receipt.outcome,
+            CommitOutcome::HookFailed(CommitHook::PreCommit)
+        );
+        let sync = sync_request(&git(&repo, &["rev-parse", "HEAD"]));
+        let preview = provider.preview_sync(&sync, &cancel).unwrap();
+        let intent = preview.clone().approve(&approval()).unwrap();
+        println!("{preview:?} {intent:?}");
+        let push = provider.push_sync(intent, &cancel);
+        assert_eq!(push.outcome, SyncOutcome::Rejected);
+        git(
+            &repo,
+            &[
+                "remote",
+                "set-url",
+                "origin",
+                &format!("https://user:{URL_SECRET}@invalid.test/private.git"),
+            ],
+        );
+        let url_error = provider.preview_sync(&sync, &cancel);
+        assert_eq!(url_error, Err(SyncOutcome::Unsupported));
+        println!("{stage_request:?} {staged:?} {request:?} {receipt:?} {push:?} {url_error:?}");
+        return;
+    }
+    let fx = fixture(false);
+    let base = fx.head();
+    let remote = fx.bare_remote("origin");
+    fx.write(FILE, b"push rejection fixture target\n");
+    fx.commit_all("fixture endpoint for push");
+    fx.write(FILE, b"redaction input\n");
+    fx.hook(
+        "pre-commit",
+        &format!("printf '%s\\n' '{HOOK_SECRET}' >&2; exit 1"),
+    );
+    bare_hook(
+        &remote,
+        "pre-receive",
+        &format!("printf '%s\\n' '{HOOK_SECRET}' >&2; exit 1"),
+    );
+    let child = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "vcsw_fault_07_diagnostics_exclude_canaries",
+            "--nocapture",
+        ])
+        .env(CHILD, fx.path())
+        .output()
+        .unwrap();
+    for secret in [TICKET, URL_SECRET, HOOK_SECRET] {
+        for channel in [&child.stdout, &child.stderr] {
+            assert!(
+                !channel
+                    .windows(secret.len())
+                    .any(|bytes| bytes == secret.as_bytes()),
+                "synthetic canary escaped into diagnostic output"
+            );
+        }
+    }
+    assert_eq!(git(&remote, &["rev-parse", MAIN]), base);
+    assert!(
+        child.status.success(),
+        "redaction child failed ({})",
+        child.status
+    );
+}
