@@ -1,6 +1,6 @@
 # TIM-03 full fault matrix / fault timing の実 ABI 検証
 
-Windows の production composition/routing/control 経路で、locked ruviform `c6d87d19167aa56f23d9eaa46f02e85f2faf1fa7` の実 VST3/CLAP `test_fault` を dedicated out-of-process isolation に置き、9 mode × 2 ABI を測定した。fault arming は `ProjectOp::AddParameterTarget` / `AddAutomationLane` / `WriteAutomationRegion` と `SessionRoutingEngine::control_apply_transport` の production surface のみを通し、direct endpoint injection、runner bypass、caller-supplied `TransportInfo`、child argv/env による武装は使っていない。Refs #127。
+Windows の production composition/routing/control 経路で、implementation SHA `84760350280655de6c0646f56e243d920285531c` で locked ruviform `c6d87d19167aa56f23d9eaa46f02e85f2faf1fa7` の実 VST3/CLAP `test_fault` を dedicated out-of-process isolation に置き、9 mode × 2 ABI を測定した。fault arming は `ProjectOp::AddParameterTarget` / `AddAutomationLane` / `WriteAutomationRegion` と `SessionRoutingEngine::control_apply_transport` の production surface のみを通し、direct endpoint injection、runner bypass、caller-supplied `TransportInfo`、child argv/env による武装は使っていない。Refs #127。
 
 ## 結果
 
