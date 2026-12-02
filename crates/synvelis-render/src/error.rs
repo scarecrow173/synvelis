@@ -6,7 +6,7 @@ use std::fmt;
 use std::path::PathBuf;
 
 use synvelis_player::ResolveError;
-use synvelis_project::{AssetId, ClipId, CompId, RoutingFault, SourceId};
+use synvelis_project::{AssetId, ClipId, CompId, ProcessorId, RoutingFault, SourceId};
 
 use ruviform_audio::render::RenderError;
 
@@ -95,6 +95,37 @@ pub enum PreflightError {
         /// Human-readable detail naming the failing evidence.
         detail: String,
     },
+    /// An explicit offline transport event program is structurally
+    /// invalid for this render — unknown or duplicated scope, a scope
+    /// that did not lower to a chain-processor node, or a plan frame
+    /// base that cannot represent this render clock. This is caller
+    /// input rejection, distinct from a target-side install failure.
+    InvalidTransportProgram {
+        /// The offending program scope when one is known.
+        processor: Option<ProcessorId>,
+        /// Human-readable detail.
+        detail: String,
+    },
+    /// The target node's control seam rejected installation of an
+    /// otherwise valid offline transport event program, or the host
+    /// supplied no control seam for a targeted node.
+    TransportProgramInstall {
+        /// Semantic chain processor that owns the target node.
+        processor: ProcessorId,
+        /// Human-readable detail.
+        detail: String,
+    },
+    /// Seek/play staging for an installed offline transport event
+    /// program is inconsistent with the target control seam — for
+    /// example a bounded non-RT control queue rejects the required
+    /// command. Rendering must fail closed rather than start from an
+    /// inconsistent transport state.
+    TransportProgramSeekPlay {
+        /// Semantic chain processor that owns the target node.
+        processor: ProcessorId,
+        /// Human-readable detail.
+        detail: String,
+    },
     /// Semantic lowering or processor provisioning refused the
     /// build — the typed [`RoutingFault`] classification plus detail
     /// (missing port/source binding, unsupported format or channel
@@ -139,6 +170,25 @@ impl fmt::Display for PreflightError {
             Self::NothingToRender => write!(f, "no clips to render"),
             Self::PluginStateQuality { detail } => {
                 write!(f, "plugin state quality insufficient: {detail}")
+            }
+            Self::InvalidTransportProgram { processor, detail } => {
+                if let Some(processor) = processor {
+                    write!(f, "invalid transport program for {processor}: {detail}")
+                } else {
+                    write!(f, "invalid transport program: {detail}")
+                }
+            }
+            Self::TransportProgramInstall { processor, detail } => {
+                write!(
+                    f,
+                    "transport program install failed for {processor}: {detail}"
+                )
+            }
+            Self::TransportProgramSeekPlay { processor, detail } => {
+                write!(
+                    f,
+                    "transport seek/play staging failed for {processor}: {detail}"
+                )
             }
             Self::RoutingLowering { fault, detail } => {
                 write!(

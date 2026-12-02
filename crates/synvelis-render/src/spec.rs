@@ -5,14 +5,17 @@
 //! and the master-bus insert chain.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use ruviform_audio::render::OutputFacts;
 use ruviform_audio::typed::OfflineRenderSupport;
 use ruviform_audio_core::SampleFormat;
 use ruviform_io_file::{PublishFailure, PublishOptions, PublishReceipt, SealedFile, StagedFile};
+use ruviform_media_core::TransportPlan;
 use ruviform_media_io::{Error as MediaError, MediaSink, Muxer};
+use ruviform_plugin_core::EventKind;
 use synvelis_player::EngineConfig;
-use synvelis_project::{ContentDigest, PluginStateQualitySummary, StateQualityPolicy};
+use synvelis_project::{ContentDigest, PluginStateQualitySummary, ProcessorId, StateQualityPolicy};
 
 /// Plugin-state quality evidence attached to an offline export
 /// recipe (TIM-04, issue #128).
@@ -164,6 +167,27 @@ pub struct OutputHooks {
     /// Extra PCM comparison run inside the default verify hook.
     /// Ignored when `verify` is set.
     pub expect_pcm: Option<PcmExpect>,
+}
+
+/// One node-scoped offline transport event program.
+///
+/// `processor` is the stable semantic chain-processor node in the
+/// frozen project snapshot. `plan` is the already-compiled ruviform
+/// transport plan to install into that node's existing
+/// `PluginNodeControl` before rendering starts. The plan is explicit
+/// input data rather than a type-erased installer callback; its frame
+/// base must match the plugin control's frame base and its positions
+/// are transport positions in the exported render clock.
+///
+/// This representation deliberately does not compile project
+/// automation lanes. Compilation of authored automation into a
+/// `TransportPlan` is a separate responsibility.
+#[derive(Clone, Debug)]
+pub struct OfflineTransportEventProgram {
+    /// Semantic chain processor that owns the target plugin node.
+    pub processor: ProcessorId,
+    /// Event payload plan installed before the first render callback.
+    pub plan: Arc<TransportPlan<EventKind>>,
 }
 
 /// Everything an export needs beyond the frozen snapshot.

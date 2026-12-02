@@ -45,7 +45,10 @@ use crate::preflight::{canonical_of, preflight_canonical, preflight_static};
 use crate::prepare::{decode_window, open_sources};
 use crate::processor::{ClipRenderer, DelayProc, GainProc, OnePoleProc};
 use crate::snapshot::RenderSnapshot;
-use crate::spec::{DynPublish, DynVerify, ExportRequest, Insert, OutputHooks, TailPolicy};
+use crate::spec::{
+    DynPublish, DynVerify, ExportRequest, Insert, OfflineTransportEventProgram, OutputHooks,
+    TailPolicy,
+};
 use crate::verify::{VerifiedOutput, facts_evidence, reopen_check};
 
 fn no_events(_: &ScheduledEvent<u32>, _: u64) -> Option<NodeEvent> {
@@ -74,7 +77,7 @@ pub fn export(
     hooks: OutputHooks,
     job: &ExportJob,
 ) -> ExportOutcome {
-    match run(snapshot, request, hooks, job, None) {
+    match run(snapshot, request, &[], hooks, job, None) {
         Ok(outcome) | Err(outcome) => outcome,
     }
 }
@@ -90,7 +93,34 @@ pub fn export_with_host(
     job: &ExportJob,
     host: &mut dyn ProcessorHost,
 ) -> ExportOutcome {
-    match run(snapshot, request, hooks, job, Some(host)) {
+    export_with_host_and_event_programs(snapshot, request, &[], hooks, job, host)
+}
+
+/// [`export_with_host`] with explicit node-scoped offline transport
+/// event programs.
+///
+/// Programs are passed beside [`ExportRequest`] rather than hidden in
+/// the frozen project snapshot or a type-erased installer callback.
+/// Keeping them a companion input preserves source compatibility for
+/// existing `ExportRequest` construction while making every target
+/// scope and `TransportPlan` explicit at the render boundary. When the
+/// slice is empty the behavior is exactly [`export_with_host`].
+///
+/// Every targeted node must lower to a semantic chain processor and
+/// expose the existing plugin control seam. Installation and the
+/// render start seek/play requests are completed before the first
+/// render callback; invalid programs, install rejection and seek/play
+/// staging inconsistency fail closed before output is produced.
+#[must_use]
+pub fn export_with_host_and_event_programs(
+    snapshot: &RenderSnapshot,
+    request: &ExportRequest,
+    event_programs: &[OfflineTransportEventProgram],
+    hooks: OutputHooks,
+    job: &ExportJob,
+    host: &mut dyn ProcessorHost,
+) -> ExportOutcome {
+    match run(snapshot, request, event_programs, hooks, job, Some(host)) {
         Ok(outcome) | Err(outcome) => outcome,
     }
 }
@@ -170,12 +200,47 @@ fn decode_latency(
 fn run(
     snapshot: &RenderSnapshot,
     request: &ExportRequest,
+    event_programs: &[OfflineTransportEventProgram],
     hooks: OutputHooks,
     job: &ExportJob,
     mut host: Option<&mut dyn ProcessorHost>,
 ) -> Result<ExportOutcome, ExportOutcome> {
     // ---- preflight (static) ----------------------------------------
     preflight_static(snapshot, request).map_err(|e| failed(ExportStage::Preflight, e))?;
+
+    // Event-program scopes are explicit render input, so reject
+    // duplicate or nonexistent semantic processor nodes before any
+    // decode, instance creation or output staging. Frame-base
+    // consistency is checked against the connected control below.
+    let mut event_program_map = BTreeMap::new();
+    for program in event_programs {
+        if event_program_map
+            .insert(program.processor, program)
+            .is_some()
+        {
+            return Err(failed(
+                ExportStage::Preflight,
+                PreflightError::InvalidTransportProgram {
+                    processor: Some(program.processor),
+                    detail: "duplicate offline transport program scope".into(),
+                },
+            ));
+        }
+        if !snapshot
+            .project
+            .routing
+            .processors
+            .contains_key(&program.processor)
+        {
+            return Err(failed(
+                ExportStage::Preflight,
+                PreflightError::InvalidTransportProgram {
+                    processor: Some(program.processor),
+                    detail: "program scope is absent from the frozen routing snapshot".into(),
+                },
+            ));
+        }
+    }
 
     // ---- verified prepare ------------------------------------------
     // An unsupported codec is a *preflight* refusal — the codec is a
@@ -416,7 +481,7 @@ fn run(
                     state_handle,
                 } = connection;
                 pending.insert(*node, instance);
-                held.push((lease, control, state_handle));
+                held.push((*processor, lease, control, state_handle));
             }
         }
     }
@@ -525,6 +590,91 @@ fn run(
         return Err(graph_failure(format!(
             "compiled graph latency {total_latency} differs from decode budget latency {budget_latency}"
         )));
+    }
+
+    // ---- install explicit offline event programs ----------------------
+    // Installation is deliberately after compile and before the first
+    // render callback: only successfully provisioned, capability-
+    // verified nodes receive control traffic. The control objects are
+    // non-RT staging halves, so a failed push is known synchronously
+    // and the export can refuse before touching the destination.
+    for processor in event_program_map.keys() {
+        if !held
+            .iter()
+            .any(|(held_processor, ..)| held_processor == processor)
+        {
+            return Err(failed(
+                ExportStage::Preflight,
+                PreflightError::InvalidTransportProgram {
+                    processor: Some(*processor),
+                    detail: "program scope did not lower to a chain-processor node".into(),
+                },
+            ));
+        }
+    }
+    for (processor, _, control, _) in &mut held {
+        let Some(program) = event_program_map.get(processor) else {
+            continue;
+        };
+        let Some(control) = control.as_mut() else {
+            return Err(failed(
+                ExportStage::Preflight,
+                PreflightError::TransportProgramInstall {
+                    processor: *processor,
+                    detail: "host supplied no plugin control seam for the targeted node".into(),
+                },
+            ));
+        };
+        if program.plan.frame_base != control.frame_base() {
+            return Err(failed(
+                ExportStage::Preflight,
+                PreflightError::InvalidTransportProgram {
+                    processor: Some(*processor),
+                    detail: format!(
+                        "plan frame base {:?} does not match control frame base {:?}",
+                        program.plan.frame_base,
+                        control.frame_base()
+                    ),
+                },
+            ));
+        }
+        let control_base = control.frame_base();
+        control
+            .install_plan(Arc::clone(&program.plan), 0)
+            .map_err(|e| {
+                failed(
+                    ExportStage::Preflight,
+                    PreflightError::TransportProgramInstall {
+                        processor: *processor,
+                        detail: format!("{e:?}"),
+                    },
+                )
+            })?;
+        if play_pos > 0 {
+            control
+                .request(
+                    TransportCommand::Seek(MediaTime::new(play_pos_i64, control_base)),
+                    0,
+                )
+                .map_err(|e| {
+                    failed(
+                        ExportStage::Preflight,
+                        PreflightError::TransportProgramSeekPlay {
+                            processor: *processor,
+                            detail: format!("seek request rejected: {e:?}"),
+                        },
+                    )
+                })?;
+        }
+        control.request(TransportCommand::Play, 0).map_err(|e| {
+            failed(
+                ExportStage::Preflight,
+                PreflightError::TransportProgramSeekPlay {
+                    processor: *processor,
+                    detail: format!("play request rejected: {e:?}"),
+                },
+            )
+        })?;
     }
 
     // ---- transport + render geometry ----------------------------------
