@@ -137,6 +137,8 @@ pub enum CommitViolation {
     ForeignRepository,
     /// Invalid or changed index generation or tree.
     InvalidIndex,
+    /// Another writer holds the index, or abandoned lock ownership could not be verified.
+    IndexLocked,
     /// Expected HEAD and parent do not describe the same valid commit state.
     InvalidParent,
     /// Not a valid local branch ref.
