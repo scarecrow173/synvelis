@@ -46,6 +46,7 @@ mod library_jobs;
 pub mod logging;
 pub mod monitoring;
 pub mod plugin_dock;
+pub mod plugin_registry;
 pub mod recording;
 pub mod render;
 pub mod revision;
@@ -72,7 +73,8 @@ pub use automation::{
 };
 pub use binding::{BindingNotice, ProjectionRow, ViewBinding};
 pub use composition::{
-    ProductOutOfProcessPlugin, ProductPlugin, compose_product_routing, compose_routing_engine,
+    ProductOutOfProcessPlugin, ProductPlugin, compose_product_routing,
+    compose_product_routing_with_plugins, compose_routing_engine,
     compose_routing_engine_with_out_of_process,
 };
 pub use engine::{SessionEngineConfig, SessionEngineError, SessionRoutingEngine};
@@ -87,6 +89,10 @@ pub use plugin_dock::{
     PluginDockBinding, PluginDockError, PluginDockPlacement, PluginDockReport, PluginDockSnapshot,
     PluginDockStatus, PluginEditorHost, mount_plugin_dock_view, plugin_dock_screen_spec,
     session_state_mode, session_state_name,
+};
+pub use plugin_registry::{
+    ExplicitPluginArtifact, ExplicitPluginRegistry, PluginArtifactFormat, PluginRegistryEntry,
+    PluginRegistryError, parse_artifact_spec, parse_artifact_specs,
 };
 pub use render::{
     BranchDiffScreenState, RCP_BRANCH_TARGET, RCP_RENDER_TARGET, RCP_REQUEST_TARGET,

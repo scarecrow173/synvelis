@@ -749,10 +749,10 @@ fn finish_composition(
 /// Product routing composition for the desktop bins (PC-C4 webview
 /// composition, synvelis#101): attaches the session routing engine
 /// for a boot project directory — `media_root` is the verified blob
-/// store beside the bundle at `<dir>/media`, the plugin registry is
-/// empty (real VST3/OS factories are ruviform#253, `NotRun` —
-/// plugin-bound processors fail typed `PluginUnavailable`, never
-/// fabricated), and the engine geometry is the product Realtime
+/// store beside the bundle at `<dir>/media`, the compatibility wrapper passes an empty plugin registry
+/// (plugin-bound processors fail typed `PluginUnavailable`, never
+/// fabricated; explicit registries use
+/// [`compose_product_routing_with_plugins`]), and the engine geometry is the product Realtime
 /// build ([`product_engine_config`]).
 ///
 /// `project_dir` is the `SYNVELIS_PROJECT_DIR` value resolved by the
@@ -763,10 +763,22 @@ fn finish_composition(
 /// re-attach for the new session's media root is the deferred
 /// project-switch engine wiring slice, not this root's job.
 pub fn compose_product_routing(app: &mut SynvelisApp, project_dir: Option<PathBuf>) {
+    compose_product_routing_with_plugins(app, project_dir, Vec::new());
+}
+
+/// [`compose_product_routing`] with an explicit caller-supplied plugin
+/// registry. The factories are registered on the same composition-owned
+/// host that `finish_composition` also lends to `SameInstancePluginEditorHost`;
+/// no parallel host or resolver is created.
+pub fn compose_product_routing_with_plugins(
+    app: &mut SynvelisApp,
+    project_dir: Option<PathBuf>,
+    plugins: Vec<ProductPlugin>,
+) {
     let Some(dir) = project_dir else {
         return;
     };
-    compose_routing_engine(app, product_engine_config(dir.join("media")), Vec::new());
+    compose_routing_engine(app, product_engine_config(dir.join("media")), plugins);
 }
 
 /// Product engine geometry — 48 kHz/stereo/256-frame Realtime build,
