@@ -1,0 +1,17 @@
+[lint] $ if [ "$#" -lt 1 ]; then
+    Checking synvelis-project v0.1.0 (G:\orca\workspaces\synvelis\sv659-create-target-proof\crates\synvelis-project)
+    Checking synvelis-gateway v0.1.0 (G:\orca\workspaces\synvelis\sv659-create-target-proof\crates\synvelis-gateway)
+mbx[progress]: 15s elapsed; 1 hits, 0 misses, 0 bypassed, 0 not looked up; ~11.12s compiler work saved
+mbx[progress]: 30s elapsed; 1 hits, 0 misses, 0 bypassed, 0 not looked up; ~11.12s compiler work saved
+mbx[progress]: 45s elapsed; 1 hits, 0 misses, 0 bypassed, 0 not looked up; ~11.12s compiler work saved
+    Checking synvelis-script v0.1.0 (G:\orca\workspaces\synvelis\sv659-create-target-proof\crates\synvelis-script)
+mbx[progress]: 1m elapsed; 1 hits, 1 misses, 0 bypassed, 0 not looked up; ~11.12s compiler work saved
+mbx[progress]: 1m 15s elapsed; 1 hits, 1 misses, 0 bypassed, 0 not looked up; ~11.12s compiler work saved
+    Checking synvelis-automation v0.1.0 (G:\orca\workspaces\synvelis\sv659-create-target-proof\crates\synvelis-automation)
+mbx[progress]: 1m 30s elapsed; 1 hits, 3 misses, 0 bypassed, 0 not looked up; ~11.12s compiler work saved
+mbx[progress]: 1m 45s elapsed; 1 hits, 3 misses, 0 bypassed, 0 not looked up; ~11.12s compiler work saved
+mbx[progress]: 2m elapsed; 1 hits, 3 misses, 0 bypassed, 0 not looked up; ~11.12s compiler work saved
+mbx[progress]: 3m elapsed; 1 hits, 35 misses, 0 bypassed, 0 not looked up; ~11.12s compiler work saved
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 3m 13s
+mbx[cache]: 1 hits, 37 misses; 0 B downloaded, 0 B uploaded, 6.5 MiB stored locally
+mbx[savings]: 384889 compilations old. not one compiled twice.

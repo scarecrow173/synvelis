@@ -689,6 +689,8 @@ GP-P08/GP-P10 は bounded representative domain で **Pass** とする。ただ�
 
 base `e7096a1001be4aba5f900f9aba2e0551d4223303`、branch `feature/659-create-target-proof`。対象は GP-P09 の create axis で、production seam、bounded representative proof、公開接続 conformance、mutation/revert を記録する。peak memory は計測手段がないため全件 `unmeasured`。
 
+最終検証前に `origin/main` `fac3472f86c5b731878933a7643e16f4a6ef4452` を merge した（merge commit `c5cda64ce684814f2d0602f7fcf2cbe9ca417fe7`）。merge は `crates/synvelis-gateway` を変更しなかったが、依存する `synvelis-project` が更新されたため runtime lanes と新規 harness を再実行した。post-merge は package fmt exit 0・check exit 0・lint exit 0・test exit 0・test-formal exit 0（gateway 60/60、recording 15/15）・prek exit 0。新規 harness は exit 0、0/740 failed、cover 8/8、VT 3.8019104 秒、runner 36.714 秒、shell 38 秒だった（[final kani](slice14-final-create-target-defects.kani.txt.gz)）。selective regression は merge が gateway を変更しないため直前の Pass を regression 証拠として用いる。
+
 ### slice 14 Runtime Verification
 
 | Windows x64 の実行入口 | exit | 結果 |

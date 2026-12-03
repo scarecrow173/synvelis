@@ -1691,6 +1691,8 @@
       "policy::proofs::scoped_effects_denial_bounded"
     ],
     "peak_memory": "unmeasured",
-    "verdict": "local_pass_pending_final_verification"
+    "verdict": "local_pass_pending_merge_ci",
+    "final_base_sha": "fac3472f86c5b731878933a7643e16f4a6ef4452",
+    "postmerge_note": "origin/main fac3472 を merge 後に runtime lanes と新規 harness を再実行。merge は crates/synvelis-gateway を変更しなかった。"
   }
 }
