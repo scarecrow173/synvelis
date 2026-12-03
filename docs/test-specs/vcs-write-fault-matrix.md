@@ -40,3 +40,7 @@ commit 中断追加後の全コマンドは `pwsh -NoProfile -File evidence/vcs-
 `pwsh -NoProfile -File evidence/vcs-write/integration/run.ps1` は既存の `vcs_w01_stage_apply`（library）、`vcs_w06_merge_faults`（project）、`vcs_w06_composition`（workspace）を package 限定 mise task で実行し、完全ログと integration-checks.json を保存する。結果が一つでも非零なら exit 1。RT 補助試験は composition に含まれるが、RT Case の追加・変更はなく、全 workspace の `test-rt` は今回の必須再実行に含めない。
 
 library の通常検証と deadline Case は `pwsh -NoProfile -File evidence/vcs-write/run-checks.ps1 -EvidenceDirectory evidence/vcs-write/integration` で保存する。両 runner は先行 slice の証拠を保持し、再実行時には integration ディレクトリの記録を更新する。統合台帳には二つの JSON の対象 SHA を明記し、実走していない Case を Pass へ昇格させない。台帳と検証対象の整合、観測行、canary、リンクは `pwsh -NoProfile -File evidence/vcs-write/integration/audit.ps1` で確認する。
+
+## RT process と Apply process kill の追加 Case
+
+Pending 永続化後の実 child kill（保存済み pre/postimage）と、本番 RtRuntime::process を headless で駆動する PCM/no-alloc Case を追加した。独立 Oracle・再実行方法・未保証範囲は [追加台帳](../../evidence/vcs-write/rt-process/ledger.md) を参照する。既存統合台帳は当時の証拠として保持する。

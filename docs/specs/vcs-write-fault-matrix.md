@@ -26,3 +26,7 @@ relations:
 この追加境界の証拠は [commit 中断台帳](../../evidence/vcs-write/commit-cancel/ledger.md) に分離する。Stage 実行途中の中断、merge apply、実 GUI、RT、本番 transport の受入は独立して残る。
 
 既存 Stage / merge / composition テストを同じ SHA で実行する統合証拠は [統合台帳](../../evidence/vcs-write/integration/ledger.md) に記録する。Stage の index lock 取得後の取消し、Apply の Pending 後の取消し・再開、merge 入力の拒否、RCP の契約消費をそれぞれ独立して判定する。既存テストの再利用は Case ID の新設や製品契約の変更を意味しない。2Window の FakeWindowHost と RT ingress の headless 試験は、実 GUI と本番 audio callback の受入を充足しない。
+
+## RT process と Apply process kill の追加 Case
+
+Pending 永続化後の実 child kill（保存済み pre/postimage）と、本番 RtRuntime::process を headless で駆動する PCM/no-alloc Case を追加した。独立 Oracle・再実行方法・未保証範囲は [追加台帳](../../evidence/vcs-write/rt-process/ledger.md) を参照する。既存統合台帳は当時の証拠として保持する。
