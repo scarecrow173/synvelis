@@ -59,6 +59,8 @@ fn complete_frame_rejection(frame: &[u8], expected_seq: u64) -> Option<StopReaso
     }
 }
 
+mod outcomes;
+
 fn assert_outcome<const FIRST_END: usize, const SECOND_END: usize>(
     bytes: &[u8],
     second_stop: StopReason,
@@ -73,6 +75,15 @@ fn assert_outcome<const FIRST_END: usize, const SECOND_END: usize>(
             (second_stop, FIRST_END, 1)
         };
 
+    assert_expected::<FIRST_END, SECOND_END>(bytes, stop, prefix, count);
+}
+
+fn assert_expected<const FIRST_END: usize, const SECOND_END: usize>(
+    bytes: &[u8],
+    stop: StopReason,
+    prefix: usize,
+    count: usize,
+) {
     let out = assert_single_replay_contract(bytes);
     assert!(out.stop == stop);
     assert!(out.prefix_len == prefix as u64);
