@@ -1,0 +1,7 @@
+diff --git a/crates/synvelis-gateway/src/journal.rs b/crates/synvelis-gateway/src/journal.rs
+index 18274c0a..de10fc42 100644
+--- a/crates/synvelis-gateway/src/journal.rs
++++ b/crates/synvelis-gateway/src/journal.rs
+@@ -147 +147 @@ pub fn replay(bytes: &[u8]) -> ReplayOutcome {
+-                    StopReason::TornTail
++                    StopReason::BadMagic

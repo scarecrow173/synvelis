@@ -414,3 +414,16 @@ wall-clock は compile/loading を含み、Verification Time と分ける。memo
 | SV659-S17-N1 | Windows OS-L1 | fmt-check、check/lint/test gateway、test-formal、prek。fmt-check が os error 206 の場合は package fmt で補足する |
 
 K-GJ-01 全域の Pass には 0..=44 の全入力を覆う成功結果が必要である。実走対象、完走、外側 timeout、反例、OOM および未実行を別々に記録する。
+
+## slice 18 K-GJ-01 末尾長分割の検証 matrix
+
+既存の正規入口は `KANI_PACKAGE=synvelis-gateway KANI_JOBS=1 KANI_HARNESS=<filter> mise run test-formal-kani`。完全な先頭フレームの filter は `trailing::pXX::tYY`。末尾が20 byte以上なら `::bad_header`、`::incomplete`、または固定第2 payload 長の `::qZZ` まで指定すると1件を選択できる。harness ごとに failed checks 0 と `VERIFICATION:- SUCCESSFUL` を確認し、CBMC の外側300秒予算を適用する。
+
+| ID | 検証 |
+| --- | --- |
+| SV659-S18-D1 | `replay_len43_payload23_bounded` と `replay_len44_payload23_bounded` を選択し、固定23 byte payload で残量0と1を比較する |
+| SV659-S18-K1 | 397件の [matrix](../../evidence/sv659/slice18-matrix.tsv) を照合する。各 shard の実行結果と coverage を検査する |
+| SV659-S18-R1 | len00〜19、先頭拒否2件、既存 class 8件、K-GJ-02/03、Windows の正規 package/native lane と prek を記録する |
+| SV659-S18-M1 | 本番 replay の短い末尾の分類を変異させる。native と固定末尾の oracle で検出を確認し、変異除去後に同じ検証を再実行する |
+
+固定 P23 診断と class proof は補助証拠として扱う。可変長の親 shard や未実走の子 shard への Pass の転用を認めない。

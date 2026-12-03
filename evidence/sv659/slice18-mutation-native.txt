@@ -1,0 +1,27 @@
+mutant: exit=101
+[test-formal] $ cargo test --locked -p synvelis-gateway -p synvelis-recording --test formal_journal
+test payload00_classification_and_nonempty_prefix ... FAILED
+test minimum_frames_leave_a_terminal_classification_attempt ... FAILED
+test trailing_garbage_stops_at_boundary ... FAILED
+test truncation_is_torn_tail_or_boundary_clean ... FAILED
+thread 'payload00_classification_and_nonempty_prefix' (54096) panicked at crates\synvelis-gateway\tests\formal_journal\main.rs:412:5:
+assertion `left == right` failed
+  left: BadMagic
+ right: TornTail
+thread 'minimum_frames_leave_a_terminal_classification_attempt' (24256) panicked at crates\synvelis-gateway\tests\formal_journal\main.rs:436:13:
+assertion `left == right` failed
+  left: BadMagic
+ right: TornTail
+thread 'trailing_garbage_stops_at_boundary' (42544) panicked at crates\synvelis-gateway\tests\formal_journal\main.rs:111:1:
+  left: `BadMagic`,
+ right: `TornTail` at crates\synvelis-gateway\tests\formal_journal\main.rs:282.
+thread 'truncation_is_torn_tail_or_boundary_clean' (53660) panicked at crates\synvelis-gateway\tests\formal_journal\main.rs:111:1:
+  left: `BadMagic`,
+ right: `TornTail` at crates\synvelis-gateway\tests\formal_journal\main.rs:253.
+test result: FAILED. 58 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.92s
+error: test failed, to rerun pass `-p synvelis-gateway --test formal_journal`
+[test-formal] ERROR task failed
+postrevert: exit=0
+[test-formal] $ cargo test --locked -p synvelis-gateway -p synvelis-recording --test formal_journal
+test result: ok. 62 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.92s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
