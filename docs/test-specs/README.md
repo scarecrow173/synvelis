@@ -558,3 +558,5 @@ Directory: `docs/test-specs`
 | TSPEC-Cb06StripRenderCache01 | CB-06 Strip render cache identity — headless test specification | approved | [cb-06-strip-render-cache.md](./cb-06-strip-render-cache.md) |
 | TSPEC-126tim02midiTransportProd01 | TIM-02 MIDI transport production matrix — headless fixture matrix | proposed | [tim-02-midi-transport-production.md](./tim-02-midi-transport-production.md) |
 | — | 検証仕様: 明示 artifact path real plugin registry（sv#176 partial slice） | approved | [sv-gpui-02-real-plugin-registry.md](./sv-gpui-02-real-plugin-registry.md) |
+| TSPEC-VCSW01StageContract755 | VCS-W01 Stage — Plan / Apply Git fixture 検証 | draft | [vcs-w01-stage.md](./vcs-w01-stage.md) |
+| TSPEC-Vcs06RenderPolicyMatrix01 | VCS-06 render_policy matrix tests | approved | [vcs-06-render-policy-matrix.md](./vcs-06-render-policy-matrix.md) |

@@ -344,3 +344,5 @@ Directory: `docs/designs`
 | DESIGN-Cb06StripRenderCache01 | CB-06 Strip render cache identity — headless design | approved | [cb-06-strip-render-cache.md](./cb-06-strip-render-cache.md) |
 | DESIGN-126tim02midiTransportProd01 | TIM-02 MIDI transport production matrix — staging/transport ownership boundary | draft | [tim-02-midi-transport-production.md](./tim-02-midi-transport-production.md) |
 | — | 設計: 明示 artifact path による real plugin registry（sv#176 partial slice） | approved | [sv-gpui-02-real-plugin-registry.md](./sv-gpui-02-real-plugin-registry.md) |
+| DESIGN-VCSW01StageContract755 | VCS-W01 Stage — 観測と適用の境界 | draft | [vcs-w01-stage.md](./vcs-w01-stage.md) |
+| DESIGN-Vcs06RenderPolicyMtx01 | VCS-06 render_policy matrix — fixture 設計 | approved | [vcs-06-render-policy-matrix.md](./vcs-06-render-policy-matrix.md) |

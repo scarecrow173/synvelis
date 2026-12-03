@@ -301,3 +301,5 @@ Directory: `docs/specs`
 | SPEC-Cb06StripRenderCache01 | CB-06 Strip render cache identity — headless recipe/artifact contract | approved | [cb-06-strip-render-cache.md](./cb-06-strip-render-cache.md) |
 | SPEC-126tim02midiTransportProd01 | TIM-02 MIDI transport production matrix — app-owned transport と staging ownership (synvelis#126) | proposed | [tim-02-midi-transport-production.md](./tim-02-midi-transport-production.md) |
 | — | 仕様: 明示 artifact path real plugin registry（sv#176 partial slice） | approved | [sv-gpui-02-real-plugin-registry.md](./sv-gpui-02-real-plugin-registry.md) |
+| SPEC-VCSW01StageContract755 | VCS-W01 Stage — 計画と Git index への適用 | draft | [vcs-w01-stage.md](./vcs-w01-stage.md) |
+| SPEC-Vcs06RenderPolicyMtx01 | VCS-06 render_policy matrix — schema v15 opaque JSON の正直記録証拠行 | approved | [vcs-06-render-policy-matrix.md](./vcs-06-render-policy-matrix.md) |
