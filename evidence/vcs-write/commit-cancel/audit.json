@@ -1,0 +1,11 @@
+{
+  "sha": "1f5a2cd95ae0b04542914983833070cba4afb144",
+  "checked_utc": "2026-12-03T17:52:16.3241356+00:00",
+  "source_unchanged": "Pass",
+  "evidence_canary_scan": "Pass",
+  "canary_count": 3,
+  "prepublication_observations": 6,
+  "postpublication_observations": 2,
+  "local_links": "Pass",
+  "diff_check": "Pass"
+}

@@ -525,6 +525,127 @@ fn vcsw_fault_03_pre_dispatch_cancel_preserves_git() {
     assert_eq!(observe(fx.path()), local);
 }
 
+#[test]
+fn vcsw_fault_03_cancel_during_prepublication_hooks() {
+    for sha256 in [false, true] {
+        for hook in ["pre-commit", "prepare-commit-msg", "commit-msg"] {
+            let fx = fixture(sha256);
+            let provider = fx.provider();
+            stage(fx.path(), &provider, "cancelled before publication");
+            let request = commit_intent(fx.path(), &provider);
+            let before = observe(fx.path());
+            let inventory = objects(fx.path());
+            let dir = fx.git_common();
+            fx.hook(hook, &format!("cd \"$GIT_DIR\"\n{GATE}"));
+            fx.hook("post-commit", "echo once >> \"$GIT_DIR/published\"");
+            let cancel = VcsCancel::new();
+            let receipt = thread::scope(|scope| {
+                let work = scope.spawn(|| provider.commit(&request, &cancel));
+                wait_for(&dir.join("entered"));
+                cancel.cancel();
+                fs::write(dir.join("release"), b"").unwrap();
+                work.join().unwrap()
+            });
+            assert_eq!(receipt.outcome, CommitOutcome::Cancelled);
+            assert!(receipt.commit_oid.is_none());
+            assert_eq!(
+                receipt.before_head_oid.as_deref(),
+                Some(before.head.as_str())
+            );
+            assert_eq!(receipt.after_head_oid, receipt.before_head_oid);
+            assert!(dir.join("exited").is_file());
+            assert!(!dir.join("published").exists());
+            assert_eq!(observe(fx.path()), before);
+            assert_eq!(objects(fx.path()), inventory);
+            assert!(!dir.join("index.lock").exists());
+            assert_eq!(scratch_count(&dir), 0);
+
+            let reopened = fx.provider();
+            let head = commit(fx.path(), &reopened, "cancelled before publication");
+            let published = observe(fx.path());
+            let published_objects = objects(fx.path());
+            assert_eq!(
+                reopened.commit(&request, &VcsCancel::new()).outcome,
+                CommitOutcome::Committed
+            );
+            assert_eq!(observe(fx.path()), published);
+            assert_eq!(objects(fx.path()), published_objects);
+            assert_eq!(fs::read(dir.join("published")).unwrap(), b"once\n");
+            println!(
+                "VCSW-FAULT-03-pre sha256={sha256} hook={hook} outcome=Cancelled parent={} retry={head} publications=1",
+                before.head
+            );
+        }
+    }
+}
+
+#[test]
+fn vcsw_fault_03_cancel_after_commit_publication() {
+    for sha256 in [false, true] {
+        let fx = fixture(sha256);
+        let provider = fx.provider();
+        stage(
+            fx.path(),
+            &provider,
+            "published before commit acknowledgement",
+        );
+        let request = commit_intent(fx.path(), &provider);
+        let before = observe(fx.path());
+        let count = commit_count(fx.path());
+        let dir = fx.git_common();
+        fx.hook(
+            "post-commit",
+            &format!("echo once >> \"$GIT_DIR/published\"\ncd \"$GIT_DIR\"\n{GATE}"),
+        );
+        let cancel = VcsCancel::new();
+        let receipt = thread::scope(|scope| {
+            let work = scope.spawn(|| provider.commit(&request, &cancel));
+            wait_for(&dir.join("entered"));
+            let head = fx.head();
+            cancel.cancel();
+            fs::write(dir.join("release"), b"").unwrap();
+            let receipt = work.join().unwrap();
+            assert_ne!(head, before.head);
+            assert_eq!(receipt.commit_oid.as_deref(), Some(head.as_str()));
+            receipt
+        });
+        assert_eq!(receipt.outcome, CommitOutcome::UnknownOutcome);
+        let after = observe(fx.path());
+        assert_eq!(after.index, before.index);
+        assert_eq!(after.file, before.file);
+        assert_eq!(after.status, "");
+        assert_eq!(git(fx.path(), &["rev-parse", "HEAD^"]), before.head);
+        assert_eq!(
+            git(fx.path(), &["rev-parse", "HEAD^{tree}"]),
+            request.index_tree_oid
+        );
+        assert_eq!(
+            git(fx.path(), &["show", &format!("HEAD:{FILE}")]),
+            "published before commit acknowledgement"
+        );
+        assert_eq!(commit_count(fx.path()), count + 1);
+        let inventory = objects(fx.path());
+        assert!(!dir.join("index.lock").exists());
+        assert_eq!(scratch_count(&dir), 0);
+        let reopened = fx.provider();
+        for (current, expected) in [
+            (&provider, CommitOutcome::Committed),
+            (&reopened, CommitOutcome::UnknownOutcome),
+        ] {
+            let retry = current.commit(&request, &VcsCancel::new());
+            assert_eq!(retry.outcome, expected);
+            assert_eq!(retry.commit_oid, receipt.commit_oid);
+            assert_eq!(observe(fx.path()), after);
+            assert_eq!(objects(fx.path()), inventory);
+            assert_eq!(fs::read(dir.join("published")).unwrap(), b"once\n");
+        }
+        println!(
+            "VCSW-FAULT-03-post sha256={sha256} outcome=UnknownOutcome parent={} commit={} publications=1",
+            before.head, after.head
+        );
+    }
+}
+
 fn scratch_count(git_dir: &Path) -> usize {
     fs::read_dir(git_dir)
         .unwrap()

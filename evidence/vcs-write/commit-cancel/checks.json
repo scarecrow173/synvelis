@@ -1,0 +1,82 @@
+[
+  {
+    "command": "mise run fmt-check",
+    "sha": "1f5a2cd95ae0b04542914983833070cba4afb144",
+    "os": "Microsoft Windows NT 10.0.26300.0",
+    "arch": "X64",
+    "started_utc": "2026-12-03T17:45:21.7488316+00:00",
+    "ended_utc": "2026-12-03T17:45:22.6993776+00:00",
+    "exit_code": 1,
+    "log": "fmt-check.log"
+  },
+  {
+    "command": "mise exec -- cargo fmt -p synvelis-library -- --check",
+    "sha": "1f5a2cd95ae0b04542914983833070cba4afb144",
+    "os": "Microsoft Windows NT 10.0.26300.0",
+    "arch": "X64",
+    "started_utc": "2026-12-03T17:45:22.7120397+00:00",
+    "ended_utc": "2026-12-03T17:45:23.9799368+00:00",
+    "exit_code": 0,
+    "log": "fmt-package.log"
+  },
+  {
+    "command": "mise run check synvelis-library",
+    "sha": "1f5a2cd95ae0b04542914983833070cba4afb144",
+    "os": "Microsoft Windows NT 10.0.26300.0",
+    "arch": "X64",
+    "started_utc": "2026-12-03T17:45:23.9817448+00:00",
+    "ended_utc": "2026-12-03T17:45:41.5095259+00:00",
+    "exit_code": 0,
+    "log": "check.log"
+  },
+  {
+    "command": "mise run lint synvelis-library",
+    "sha": "1f5a2cd95ae0b04542914983833070cba4afb144",
+    "os": "Microsoft Windows NT 10.0.26300.0",
+    "arch": "X64",
+    "started_utc": "2026-12-03T17:45:41.5104799+00:00",
+    "ended_utc": "2026-12-03T17:45:48.0221606+00:00",
+    "exit_code": 0,
+    "log": "lint.log"
+  },
+  {
+    "command": "mise run test synvelis-library",
+    "sha": "1f5a2cd95ae0b04542914983833070cba4afb144",
+    "os": "Microsoft Windows NT 10.0.26300.0",
+    "arch": "X64",
+    "started_utc": "2026-12-03T17:45:48.0231413+00:00",
+    "ended_utc": "2026-12-03T17:48:52.6283397+00:00",
+    "exit_code": 0,
+    "log": "test.log"
+  },
+  {
+    "command": "mise run test-vcs-write",
+    "sha": "1f5a2cd95ae0b04542914983833070cba4afb144",
+    "os": "Microsoft Windows NT 10.0.26300.0",
+    "arch": "X64",
+    "started_utc": "2026-12-03T17:48:52.6292784+00:00",
+    "ended_utc": "2026-12-03T17:49:48.9026356+00:00",
+    "exit_code": 0,
+    "log": "vcs-write.log"
+  },
+  {
+    "command": "mise run test-vcs-write-timeout",
+    "sha": "1f5a2cd95ae0b04542914983833070cba4afb144",
+    "os": "Microsoft Windows NT 10.0.26300.0",
+    "arch": "X64",
+    "started_utc": "2026-12-03T17:49:48.9035561+00:00",
+    "ended_utc": "2026-12-03T17:50:58.0512693+00:00",
+    "exit_code": 0,
+    "log": "vcs-write-timeout.log"
+  },
+  {
+    "command": "mise exec -- prek run --all-files",
+    "sha": "1f5a2cd95ae0b04542914983833070cba4afb144",
+    "os": "Microsoft Windows NT 10.0.26300.0",
+    "arch": "X64",
+    "started_utc": "2026-12-03T17:50:58.0523731+00:00",
+    "ended_utc": "2026-12-03T17:51:00.7671861+00:00",
+    "exit_code": 1,
+    "log": "prek.log"
+  }
+]

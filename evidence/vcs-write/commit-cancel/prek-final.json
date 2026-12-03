@@ -1,0 +1,10 @@
+{
+  "command": "mise exec -- prek run --all-files",
+  "sha": "1f5a2cd95ae0b04542914983833070cba4afb144",
+  "os": "Microsoft Windows NT 10.0.26300.0",
+  "arch": "X64",
+  "started_utc": "2026-12-03T17:51:52.4664717+00:00",
+  "ended_utc": "2026-12-03T17:51:53.4696107+00:00",
+  "exit_code": 0,
+  "log": "prek-final.log"
+}

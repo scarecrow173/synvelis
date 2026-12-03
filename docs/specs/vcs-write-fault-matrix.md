@@ -20,3 +20,7 @@ relations:
 `02-C` は本番の 60 秒 deadline を変更せず実行する。外部ネットワーク、HTTP/SSH、実 credential の検証は含めない。file transport の hook 待機を外部 transport の Pass へ昇格させない。
 
 各 Case の現在の証拠は [今回の台帳](../../evidence/vcs-write/ledger.md) に記録する。旧 `evidence/sv760/` の記録と対象 SHA を区別し、#97 の read-only 証拠を転用しない。Required の NotRun または Fail が残る限り #760 は未受入であり、本 slice だけでは close しない。
+
+`VCSW-FAULT-03` の commit 部分には、公開前の三つの hook 実行中と公開後の `post-commit` 実行中のキャンセルを含める。公開前は `Cancelled` と永続状態の不変、公開後は `UnknownOutcome` と単一 commit を要求する。同じ provider が hook の正常終了を確認済みなら、再試行は保持した `Committed` を返せる。再起動相当の fresh provider は hook の成否を推定せず `UnknownOutcome` を維持する。両経路とも再公開と hook の再実行を禁止する。
+
+この追加境界の証拠は [commit 中断台帳](../../evidence/vcs-write/commit-cancel/ledger.md) に分離する。Stage 実行途中の中断、merge apply、実 GUI、RT、本番 transport の受入は独立して残る。

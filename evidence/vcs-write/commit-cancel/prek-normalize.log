@@ -1,0 +1,21 @@
+trim trailing whitespace.................................................Passed
+fix end of files.........................................................Passed
+check yaml...............................................................Passed
+check toml...............................................................Passed
+mixed line ending........................................................Failed
+- hook id: mixed-line-ending
+- description: Replaces or checks mixed line endings
+- exit code: 1
+- files were modified by this hook
+
+  Fixing evidence/vcs-write/commit-cancel/check.log
+  Fixing evidence/vcs-write/commit-cancel/lint.log
+  Fixing evidence/vcs-write/commit-cancel/vcs-write-timeout.log
+  Fixing evidence/vcs-write/commit-cancel/prek.log
+  Fixing evidence/vcs-write/commit-cancel/fmt-check.log
+  Fixing evidence/vcs-write/commit-cancel/test.log
+  Fixing evidence/vcs-write/commit-cancel/vcs-write.log
+fix utf-8 byte order marker..............................................Passed
+detect private key.......................................................Passed
+check illegal windows names..........................(no files to check)Skipped
+actionlint (changed workflows)...........................................Passed
