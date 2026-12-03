@@ -1,0 +1,85 @@
+# dispatch-time measurements (read-only auxiliary evidence; canonical verification = mise lanes)
+date_utc=2026-12-03T15:36:22Z
+ruviform_origin_main_at_dispatch=29ee79587b4c80327e7a6532722a7a519a976c52
+ruviform_origin_main_later_observed=9a96500573b49cb1e300b0be3cf71ccf3f505094 # post-dispatch drift; outside Rust dependency tree, frozen for next rev-watch
+synvelis_origin_main=bc61c936829b17678a24ac96cf26ae07f0c0001e
+before_rev=c6d87d19167aa56f23d9eaa46f02e85f2faf1fa7
+candidate_rev=29ee79587b4c80327e7a6532722a7a519a976c52
+merge_base=c6d87d19167aa56f23d9eaa46f02e85f2faf1fa7
+commit_count=34
+overall_shortstat= 348 files changed, 3185942 insertions(+), 976 deletions(-)
+crates_shortstat= 30 files changed, 10478 insertions(+), 477 deletions(-)
+wire_version_before=13
+wire_version_candidate=13
+post_update_lock_ruviform_sources=36
+post_update_lock_unique_revs=29ee79587b4c80327e7a6532722a7a519a976c52
+lock_package_added_removed_version_changed=none/none/none (auxiliary python comparison against HEAD:Cargo.lock)
+leased_fixture_files=36 old_buses_signature=0 option_buses_signature=36 missing=0
+
+## commit list
+9e3bd27a 9e3bd27a784a000c79956e94031f39b3d53e6c8a test(rf1034): driver WMI control/callsite probe (#1057)
+e0fa105f e0fa105fa83b1d0d805b225d01a7b4c8b6408a22 test(audio): correlate WASAPI trace payloads with regressions (#1119)
+8c1db4a3 8c1db4a30af5190730aa67efac5379e19ffd167b ci(midi): add the opt-in MIDI reference comparison lane (#1120)
+d38c7c8f d38c7c8fece0786a340cca0002322dea7bc06294 docs/test: positive capture overflow を正式 Unsupported に再定義 (#1122)
+8bd289c0 8bd289c06dd494acbf107777aaf4c285362586c4 docs: add rf1009 overflow design to index (#1124)
+57b9f7ac 57b9f7ac178aa3df4ca26fb952ee83a34c6b8b36 fix(ui-gpui): real Input GUI-L2 の初期 focus 観測を修正 (#1126)
+cb7d2802 cb7d28023af87168d08b7489d68f2010fd49f8f2 fix(plugin-test): L1 attach note-off oracle を output-loss contract に整合 (#1127)
+b8d8b994 b8d8b9942e9c5bb6767f145e9504349bf906eae0 feat(audio): rf1118 output position source probe を追加 (#1130)
+b9c55eb2 b9c55eb2e5c9406b53c3259bced296ef78aa4b75 feat(plugin): process outcome observability を追加 (#1133)
+8a830a4d 8a830a4d6fb666030390297a470f95814af717a9 feat(audio): rf1118 transient position probe を追加 (#1134)
+41fed79b 41fed79ba73cebceefe378883917b087d43ece7a docs(rf1129): index process result observability documents (#1135)
+3405036a 3405036a3020f35809f134a2b8995f9b467fbd10 docs: refresh rf465 legacy webview retirement ledger (#1136)
+a1dec6e1 a1dec6e1bcc9a30afa3c9137d803f598b9cf41db test: stabilize os endpoint probe harness legs (#1137)
+629e26a3 629e26a3c18491f22c73436af7cc67bf896b2c79 feat(plugin): L1 endpoint detach receipt を追加 (#1138)
+bc31a492 bc31a492083536f5e86c58b63991af643e39dd9c test(plugin): L1 delivery budget oracle を追加 (#1139)
+829eeded 829eeded149434244d157b42f4a86502ceeaf4bf test(audio): add rf1118 native scheduling probe (#1140)
+00df0933 00df0933ac1c60b84d361c015a4fe043965a3d37 test(audio): add rf1118 cpal raw scheduling probe (#1141)
+8a9aa694 8a9aa6946e585f848c38536ad34c553b15216717 test(audio): rf#1118 adapter chunk timestamp attribution (#1142)
+68d89b6a 68d89b6a9278003658c12850b59a25dabbd99424 fix(audio): output callback timestamp の契約を修正 (#1143)
+e205df66 e205df668029ebe383ab4fa5071f8c5a065b895e docs: sync document indexes (#1144)
+22784ac0 22784ac0c5e7c87f14fb957e7a3d0d6eafba16b6 docs: evaluate rf1118 closeout evidence (#1145)
+cb5d2c60 cb5d2c60f41302f06659326518f0550724360003 docs: index rf1118 closeout evaluation (#1146)
+f3885ff1 f3885ff19fabe812b40656de219294bf079da13d test(audio): rf#1118 input chunk timestamp attribution (#1147)
+60f4717d 60f4717d05a9e98fd3c679c02b26189f9cabfbb2 docs: index rf1118 input attribution (#1148)
+e207e245 e207e245ad9250b5563d62a3b9f12efb6f186bf0 fix(audio): input callback timestamp の契約を修正 (#1149)
+98590aa8 98590aa8f036677ec173d569007452e1217a950c docs: index rf1118 input callback timestamp fix (#1150)
+037ecff7 037ecff7e4a9e111824f857048e2dbf5d0acfb84 test(audio): rf#1118 input live attribution evidence (#1151)
+7937f696 7937f6962e29c20724fcfa288d081b6cf7d12d1d docs: index rf1118 input live attribution (#1152)
+24ae72be 24ae72be379a79209b1a8208a2a1491b1ae60e30 docs: record rf1118 input ext-l3 evidence (#1153)
+f9985c4c f9985c4c28e57a499ebee5151b73ed1705ba24fc test(audio): rf#1118 upstream SysVAD comparison lane を追加 (#1155)
+8cf9fee0 8cf9fee0db62a8282a72bfb60e794d19db5dea34 fix(audio): upstream SysVAD build の MSBuild host を x64 に修正 (#1157)
+1b6a03da 1b6a03da5c00495383caeed1e4f3b7739d9efeb4 fix(audio): upstream SysVAD signing tool の host architecture を考慮する (#1158)
+00d1aa2c 00d1aa2c4f2b68f545fa8e0898a51d238964b1ef docs: sync rf1118 upstream sysvad comparison index (#1159)
+29ee7958 29ee79587b4c80327e7a6532722a7a519a976c52 fix(audio): upstream SysVAD endpoint selection を endpoint contract ベースに修正 (#1160)
+
+## crates name-status
+M	crates/ruviform-audio-device/Cargo.toml
+M	crates/ruviform-audio-device/src/convert.rs
+M	crates/ruviform-audio-device/src/stream.rs
+M	crates/ruviform-audio-device/src/wasapi_input.rs
+M	crates/ruviform-audio-device/tests/mock_input_backend.rs
+M	crates/ruviform-audio-plugin-bridge/src/attach.rs
+M	crates/ruviform-audio-plugin-bridge/src/control.rs
+M	crates/ruviform-audio-plugin-bridge/src/lib.rs
+M	crates/ruviform-audio-plugin-bridge/src/node.rs
+M	crates/ruviform-audio-plugin-bridge/src/status.rs
+A	crates/ruviform-audio-plugin-bridge/tests/detach_receipt.rs
+A	crates/ruviform-audio-plugin-bridge/tests/process_result_observability.rs
+M	crates/ruviform-audio-test/Cargo.toml
+A	crates/ruviform-audio-test/tests/cpal_wasapi_clock_probe.rs
+A	crates/ruviform-audio-test/tests/native_wasapi_clock_probe.rs
+M	crates/ruviform-audio-test/tests/os_endpoint.rs
+M	crates/ruviform-midi-device/tests/loopback.rs
+M	crates/ruviform-plugin-host/src/bin/l1-test-worker.rs
+M	crates/ruviform-plugin-host/src/composite.rs
+M	crates/ruviform-plugin-host/src/endpoint.rs
+M	crates/ruviform-plugin-host/src/l1/data.rs
+M	crates/ruviform-plugin-host/src/l1/mod.rs
+M	crates/ruviform-plugin-host/src/lib.rs
+A	crates/ruviform-plugin-host/tests/l1_delivery_budget_e2e.rs
+A	crates/ruviform-plugin-host/tests/l1_detach_receipt.rs
+M	crates/ruviform-plugin-test-clap/tests/l1_fault_test_plugin_e2e.rs
+M	crates/ruviform-plugin-test-clap/tests/l1_real_test_plugin_e2e.rs
+M	crates/ruviform-plugin-test-vst3/tests/l1_fault_test_plugin_e2e.rs
+M	crates/ruviform-plugin-test-vst3/tests/l1_real_test_plugin_e2e.rs
+M	crates/ruviform-ui-gpui/src/gpui_driver/real_window.rs
