@@ -1,7 +1,7 @@
 # TIM-02 live MIDI input seam 証跡
 
 - Base: `0b57739bc3769e5b2bdc089a9edbf0a4834e20e8`（slice 着手時 main。最終統合対象 main は PR 本文に記録）
-- 検証対象の実装 head: 未コミット/PR head は PR 本文に記録する。
+- 検証対象の実装 head: PR head（値は PR 本文に記録）。
 - Ruviform resolved rev: `c6d87d19167aa56f23d9eaa46f02e85f2faf1fa7`
 - 環境: Windows x86_64、Rust 1.99 系 MSVC、mise 管理タスク。
 
