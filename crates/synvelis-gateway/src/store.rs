@@ -25,6 +25,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::{Deserialize, Serialize};
 
+use crate::clock::PolicyInstant;
 use crate::grant::{Grant, PolicyEpoch, Validity};
 use crate::id::{GrantRef, ProactivePermitRef, TaskRef};
 use crate::request::Principal;
@@ -120,7 +121,33 @@ pub trait PolicyStore: Send + Sync {
     /// the check and the spend are one operation, so a revoke landing
     /// between the decision read and the spend is observed here
     /// (ACG-003).
-    fn try_consume_apply(&self, id: &GrantRef, now: crate::clock::PolicyInstant) -> bool;
+    fn try_consume_apply(&self, id: &GrantRef, now: PolicyInstant) -> bool;
+}
+
+/// Revalidates the current grant record facts for one delegated-apply
+/// consumption and returns the next counter value when the atomic
+/// transition may commit. `None` means rejected without consumption.
+///
+/// This pure seam owns the liveness, epoch, budget, and counter-transition
+/// rule. The store owns the atomic lock and the actual mutation; calling
+/// this helper is never itself a successful spend.
+#[doc(hidden)]
+#[must_use]
+pub fn apply_consumption_transition(
+    validity: &Validity,
+    epoch_ceiling: Option<PolicyEpoch>,
+    apply_budget: Option<u64>,
+    consumed_applies: u64,
+    now: PolicyInstant,
+    current_epoch: PolicyEpoch,
+) -> Option<u64> {
+    if !validity.live(now)
+        || epoch_ceiling.is_some_and(|ceiling| current_epoch > ceiling)
+        || apply_budget.is_some_and(|budget| consumed_applies >= budget)
+    {
+        return None;
+    }
+    Some(consumed_applies.saturating_add(1))
 }
 
 #[derive(Default)]
@@ -317,7 +344,7 @@ impl PolicyStore for InMemoryPolicyStore {
         self.state.read().expect("policy store poisoned").epoch
     }
 
-    fn try_consume_apply(&self, id: &GrantRef, now: crate::clock::PolicyInstant) -> bool {
+    fn try_consume_apply(&self, id: &GrantRef, now: PolicyInstant) -> bool {
         if self.poisoned() {
             return false;
         }
@@ -326,20 +353,17 @@ impl PolicyStore for InMemoryPolicyStore {
         let Some(record) = state.grants.get_mut(id) else {
             return false;
         };
-        if !record.grant.validity.live(now)
-            || record
-                .grant
-                .epoch_ceiling
-                .is_some_and(|ceiling| epoch > ceiling)
-            || record
-                .grant
-                .limits
-                .apply_budget
-                .is_some_and(|budget| record.consumed_applies >= budget)
-        {
+        let Some(next) = apply_consumption_transition(
+            &record.grant.validity,
+            record.grant.epoch_ceiling,
+            record.grant.limits.apply_budget,
+            record.consumed_applies,
+            now,
+            epoch,
+        ) else {
             return false;
-        }
-        record.consumed_applies = record.consumed_applies.saturating_add(1);
+        };
+        record.consumed_applies = next;
         true
     }
 }

@@ -58,7 +58,7 @@ use crate::grant::{
     ApprovalPolicy, CreateWithin, Grant, GrantBinding, MoveArgs, OwnerConstraint, PolicyEpoch,
     ResourceAttributes, ResourceFacts, ResourceOracle, ResourceScope, ScopedEffects, Validity,
 };
-use crate::id::{AdapterId, TaskRef};
+use crate::id::{AdapterId, GrantRef, TaskRef};
 use crate::request::{
     OperationRequest, OperationTarget, Principal, PrincipalKind, ResourceKind, ResourceRef,
     TimeDomain, TypedRange,
@@ -246,6 +246,128 @@ pub fn first_grant_dimension_denial(
         Some(Denial::DataAccess)
     } else {
         None
+    }
+}
+
+/// The action a stage gate may take after all earlier authorization
+/// dimensions passed. `ConsumeApplyUnit` is the only action that may
+/// request an atomic delegated-apply budget spend.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StageGateAction<'a> {
+    /// The stage/policy combination denies without consumption.
+    Deny(&'static str),
+    /// The stage requires a separate approval receipt.
+    ApprovalRequired,
+    /// The stage permits without consumption.
+    PermitForStage,
+    /// The commit authorization must atomically consume one unit from
+    /// this grant before it may permit.
+    ConsumeApplyUnit {
+        /// The grant whose current store record must be revalidated.
+        grant: &'a GrantRef,
+    },
+}
+
+/// The pure stage/approval boundary for delegated-apply consumption.
+/// Only `DelegatedApply` at `Commit` produces a consumption request;
+/// every non-Commit stage, approval-mode gate, and preflight denial is
+/// consumption-free. `preflight_budget_exhausted` is the already-read
+/// record's snapshot fact and is relevant only to `RequestApply`.
+#[doc(hidden)]
+#[must_use]
+pub fn stage_gate_action(
+    stage: AuthorizationStage,
+    approval_policy: ApprovalPolicy,
+    preflight_budget_exhausted: bool,
+    grant: &GrantRef,
+) -> StageGateAction<'_> {
+    use StageGateAction as Action;
+
+    match stage {
+        AuthorizationStage::RequestApply => match approval_policy {
+            ApprovalPolicy::Suggest => {
+                Action::Deny("apply is not permitted under a suggest-mode grant")
+            }
+            ApprovalPolicy::ApproveToApply => Action::ApprovalRequired,
+            ApprovalPolicy::DelegatedApply => {
+                if preflight_budget_exhausted {
+                    Action::Deny("apply budget exhausted")
+                } else {
+                    Action::PermitForStage
+                }
+            }
+        },
+        AuthorizationStage::Commit => match approval_policy {
+            ApprovalPolicy::Suggest => {
+                Action::Deny("apply is not permitted under a suggest-mode grant")
+            }
+            ApprovalPolicy::ApproveToApply => Action::ApprovalRequired,
+            ApprovalPolicy::DelegatedApply => Action::ConsumeApplyUnit { grant },
+        },
+        AuthorizationStage::DiscoverCapability
+        | AuthorizationStage::ReadContext
+        | AuthorizationStage::PrepareProposal
+        | AuthorizationStage::StartRuntimeOperation
+        | AuthorizationStage::StartAsyncOperation
+        | AuthorizationStage::ReadOperationResult => Action::PermitForStage,
+    }
+}
+
+/// The failure reason selected after an atomic consumption request
+/// rejects. The order names fresher authorization-loss dimensions
+/// before the budget fallback.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpendFailureReason {
+    /// The grant was revoked.
+    Revoked,
+    /// The grant expired.
+    Expired,
+    /// The grant's policy epoch ceiling was superseded.
+    Superseded,
+    /// No fresher dimension was observed, so the spend is treated as budget exhaustion.
+    BudgetExhausted,
+}
+
+impl SpendFailureReason {
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn reason(self) -> &'static str {
+        match self {
+            Self::Revoked => "grant revoked",
+            Self::Expired => "grant expired",
+            Self::Superseded => "policy version superseded",
+            Self::BudgetExhausted => "apply budget exhausted",
+        }
+    }
+}
+
+/// Selects the commit-spend failure reason from a fresh record read.
+/// `current_epoch` is lazy so the shell reads it only for a record that
+/// actually has an epoch ceiling.
+#[doc(hidden)]
+pub fn spend_failure_denial(
+    fresh: Option<&GrantRecord>,
+    now: PolicyInstant,
+    current_epoch: impl FnOnce() -> PolicyEpoch,
+) -> SpendFailureReason {
+    use SpendFailureReason as Reason;
+
+    match fresh {
+        Some(record) if record.grant.validity.revoked => Reason::Revoked,
+        Some(record) if record.grant.validity.expires_at.is_some_and(|at| now > at) => {
+            Reason::Expired
+        }
+        Some(record)
+            if record
+                .grant
+                .epoch_ceiling
+                .is_some_and(|ceiling| current_epoch() > ceiling) =>
+        {
+            Reason::Superseded
+        }
+        _ => Reason::BudgetExhausted,
     }
 }
 
@@ -466,89 +588,51 @@ impl GrantPolicy {
     }
 
     /// The apply-mode gate — derived from the grant's approval policy,
-    /// never from anything the agent declared (AHG-009). Stages are
-    /// enumerated explicitly: a stage added later does not inherit a
-    /// permissive default by accident.
+    /// never from anything the agent declared (AHG-009). The pure
+    /// boundary decides whether this stage may request consumption;
+    /// only the store's observed atomic spend may produce a commit permit.
     fn stage_gate(&self, stage: AuthorizationStage, record: &GrantRecord) -> AuthorizationDecision {
-        let deny = |reason: &str| AuthorizationDecision::Deny {
-            reason: reason.to_owned(),
-        };
-        match stage {
-            AuthorizationStage::RequestApply => match record.grant.approval_policy {
-                ApprovalPolicy::Suggest => {
-                    deny("apply is not permitted under a suggest-mode grant")
-                }
-                ApprovalPolicy::ApproveToApply => AuthorizationDecision::ApprovalRequired,
-                ApprovalPolicy::DelegatedApply => {
-                    // Preflight only reports — consumption is monotone
-                    // (single-issuance store), so an exhausted snapshot
-                    // denies accurately. The unit itself spends at the
-                    // Commit authorization.
-                    if record
-                        .grant
-                        .limits
-                        .apply_budget
-                        .is_some_and(|b| record.consumed_applies >= b)
-                    {
-                        deny("apply budget exhausted")
-                    } else {
-                        AuthorizationDecision::PermitForStage
+        let preflight_budget_exhausted = record
+            .grant
+            .limits
+            .apply_budget
+            .is_some_and(|budget| record.consumed_applies >= budget);
+        match stage_gate_action(
+            stage,
+            record.grant.approval_policy,
+            preflight_budget_exhausted,
+            &record.grant.id,
+        ) {
+            StageGateAction::Deny(reason) => AuthorizationDecision::Deny {
+                reason: reason.to_owned(),
+            },
+            StageGateAction::ApprovalRequired => AuthorizationDecision::ApprovalRequired,
+            StageGateAction::PermitForStage => AuthorizationDecision::PermitForStage,
+            StageGateAction::ConsumeApplyUnit { grant } => {
+                // The budget unit binds here: the commit authorization is
+                // where an apply actually becomes authorized. Calling the
+                // pure seam only made the request; the store's atomic
+                // revalidation and counter transition decide the outcome.
+                if self.store.try_consume_apply(grant, self.clock.now()) {
+                    AuthorizationDecision::PermitForStage
+                } else {
+                    AuthorizationDecision::Deny {
+                        reason: self.spend_failure_reason(grant),
                     }
                 }
-            },
-            AuthorizationStage::Commit => match record.grant.approval_policy {
-                ApprovalPolicy::Suggest => {
-                    deny("apply is not permitted under a suggest-mode grant")
-                }
-                // Receipt verification belongs to GW-05/06 — the gate
-                // reports the requirement, not a permit.
-                ApprovalPolicy::ApproveToApply => AuthorizationDecision::ApprovalRequired,
-                ApprovalPolicy::DelegatedApply => {
-                    // The budget unit binds here: the commit
-                    // authorization is where an apply actually becomes
-                    // authorized, and `try_consume_apply` revalidates
-                    // liveness/epoch/budget on the current record
-                    // atomically (ACG-003). Exactly one unit per commit
-                    // authorization — preflight evaluations never spend.
-                    if self
-                        .store
-                        .try_consume_apply(&record.grant.id, self.clock.now())
-                    {
-                        AuthorizationDecision::PermitForStage
-                    } else {
-                        deny(&self.spend_failure_reason(&record.grant.id))
-                    }
-                }
-            },
-            AuthorizationStage::DiscoverCapability
-            | AuthorizationStage::ReadContext
-            | AuthorizationStage::PrepareProposal
-            | AuthorizationStage::StartRuntimeOperation
-            | AuthorizationStage::StartAsyncOperation
-            | AuthorizationStage::ReadOperationResult => AuthorizationDecision::PermitForStage,
+            }
         }
     }
 
     /// Why a commit-time apply spend failed — re-reads the record to
     /// name the actual dimension (a revoke or expiry landing between
     /// the decision read and the spend is reported precisely).
-    fn spend_failure_reason(&self, id: &crate::id::GrantRef) -> String {
+    fn spend_failure_reason(&self, id: &GrantRef) -> String {
         let now = self.clock.now();
-        match self.store.grant(id) {
-            Some(fresh) if fresh.grant.validity.revoked => "grant revoked".to_owned(),
-            Some(fresh) if fresh.grant.validity.expires_at.is_some_and(|at| now > at) => {
-                "grant expired".to_owned()
-            }
-            Some(fresh)
-                if fresh
-                    .grant
-                    .epoch_ceiling
-                    .is_some_and(|c| self.store.policy_epoch() > c) =>
-            {
-                "policy version superseded".to_owned()
-            }
-            _ => "apply budget exhausted".to_owned(),
-        }
+        let fresh = self.store.grant(id);
+        spend_failure_denial(fresh.as_ref(), now, || self.store.policy_epoch())
+            .reason()
+            .to_owned()
     }
 
     /// Target-level scope evaluation (preflight). Returns a deny

@@ -291,6 +291,14 @@ Commit の pure seam は「消費要求なし」または「対象 grant に対�
 
 GP-P12 の単一 harness は型付き集合を事前に構築しても予算内に完走しなかった。後続実装では、型付き集合を比較する三つの述語と、最初の拒否理由を選ぶ順序判定を分ける。`grant_dimension_denial` は各述語を遅延評価として順序判定に渡すため、先行する条件で拒否した場合は後続の集合比較を行わない。epoch の取得と消費失敗時の再読取も従来どおりである。局所 proof と公開入口の接続 PT は、合成全体の形式証明を代替しない。上位の GP-P12 は Required / NotRun のままとする。
 
+### 7.6 slice 11 GrantPolicy の budget 消費
+
+単位 (3) は、commit 判定が消費を要求する条件と、store 内の現レコードに対する再検証・counter 遷移を別の境界に分ける。`stage_gate_action` は stage・approval・preflight の枯渇 snapshot から、`PermitForStage`、`Deny`、`ApprovalRequired`、または対象 grant への `ConsumeApplyUnit` のいずれかを返す。`DelegatedApply` の `Commit` だけが消費要求であり、`RequestApply` は消費せず、非 commit/effects 側 stage も消費しない。
+
+store 側の `apply_consumption_transition` は、write lock 内で再読取した現レコードの revoked・期限・epoch ceiling・budget を再検査し、成功時だけ `consumed_applies` の次値を返す。`InMemoryPolicyStore::try_consume_apply` は返された次値を同じ write lock 内で commit するため、「消費 API を呼んだ」ことと「counter が遷移した」ことを混同しない。`None` budget はこの bounded proof 内では飽和せず次へ進む入力として扱い、全 `u64` の飽和加算責務・durable 記録順序・crash/並行 commit・Recovery には拡大しない。
+
+有限入力、独立 oracle、公開入口への接続は [検証仕様](../test-specs/issue-659-verification-redesign.md#slice-11-grantpolicy-の-budget-消費) に記録する。実行結果・mutation/revert は [実走証跡](../../evidence/sv659/verification.md#slice-11-grantpolicy-の-budget-消費) に記録する。
+
 ## 8. Recovery・操作順序の inventory と必要性判定
 
 ### 8.1 状態 inventory

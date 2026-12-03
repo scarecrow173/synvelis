@@ -39,7 +39,7 @@
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use proptest::prelude::*;
 use serde_json::{Value, json};
@@ -48,7 +48,7 @@ use synvelis_gateway::capability::{
     CapabilityDescriptor, CapabilityId, CapabilityRef, CapabilityVersion, DataAccessClass,
     DataAccessSet, PermissionKind, PermissionSet,
 };
-use synvelis_gateway::clock::{ManualClock, PolicyInstant};
+use synvelis_gateway::clock::{ManualClock, PolicyClock, PolicyInstant};
 use synvelis_gateway::fixture::{self, FixtureAdapter, StaticOracle};
 use synvelis_gateway::gateway::Gateway;
 use synvelis_gateway::grant::{
@@ -191,6 +191,75 @@ impl PolicyStore for ObservedStore {
     }
 }
 
+/// A clock whose every observation advances by one instant. It lets a
+/// connection test cross an expiry boundary after the pre-read but before
+/// the atomic commit spend, without rewriting the grant record.
+struct AdvancingClock {
+    next: AtomicU64,
+}
+
+impl AdvancingClock {
+    fn new(start: u64) -> Self {
+        Self {
+            next: AtomicU64::new(start),
+        }
+    }
+}
+
+impl PolicyClock for AdvancingClock {
+    fn now(&self) -> PolicyInstant {
+        PolicyInstant::new(self.next.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
+/// State changes the test store injects at the consumption boundary,
+/// modeling a concurrent store mutation landing after the decision read.
+#[derive(Clone, Copy, Default)]
+struct SpendInterference {
+    revoke: bool,
+    advance_epoch: bool,
+    exhaust_budget: bool,
+}
+
+struct InterferingStore {
+    inner: Arc<InMemoryPolicyStore>,
+    grant: GrantRef,
+    interference: SpendInterference,
+}
+
+impl PolicyStore for InterferingStore {
+    fn grant(&self, id: &GrantRef) -> Option<GrantRecord> {
+        self.inner.grant(id)
+    }
+
+    fn task(&self, id: &TaskRef) -> Option<AuthorizedTask> {
+        self.inner.task(id)
+    }
+
+    fn proactive_permit(&self, id: &ProactivePermitRef) -> Option<ProactivePermit> {
+        self.inner.proactive_permit(id)
+    }
+
+    fn policy_epoch(&self) -> PolicyEpoch {
+        self.inner.policy_epoch()
+    }
+
+    fn try_consume_apply(&self, id: &GrantRef, now: PolicyInstant) -> bool {
+        if id == &self.grant {
+            if self.interference.revoke {
+                self.inner.revoke_grant(id);
+            }
+            if self.interference.advance_epoch {
+                self.inner.update_policy();
+            }
+            if self.interference.exhaust_budget {
+                self.inner.note_consumption(id);
+            }
+        }
+        self.inner.try_consume_apply(id, now)
+    }
+}
+
 /// Fresh store/clock/oracle/gateway per case — no cross-case state.
 fn rig(now: u64, build: impl FnOnce(&mut StaticOracle)) -> Rig {
     let store = Arc::new(InMemoryPolicyStore::new());
@@ -238,6 +307,16 @@ fn arb_spine() -> impl Strategy<Value = Spine> {
             grant,
             now,
         })
+}
+
+fn fixed_budget_spine() -> Spine {
+    Spine {
+        project: ProjectId::new(42),
+        principal: "agent".to_owned(),
+        task: "task".to_owned(),
+        grant: "grant".to_owned(),
+        now: 0,
+    }
 }
 
 fn agent_caller(spine: &Spine) -> CallerIdentity {
@@ -308,6 +387,103 @@ fn grant_capability_btree_shell_matches_bounded_truth_table() {
     for (granted, expected) in cases {
         assert_eq!(grant_allows_capability(&granted, &required), expected);
     }
+}
+
+fn commit_spend_failure_connection_case(
+    expires_mid_evaluation: bool,
+    epoch_ceiling: Option<PolicyEpoch>,
+    interference: SpendInterference,
+    expected: &str,
+) {
+    let spine = fixed_budget_spine();
+    let mut rig = rig(0, |_| {});
+    issue_task(&rig.store, &spine);
+    let capability = cap_ref("synvelis.transport.set-position", 0);
+    let mut grant = wide_grant(
+        &spine,
+        capability,
+        ResourceScope::Exact {
+            resources: BTreeSet::new(),
+        },
+        ApprovalPolicy::DelegatedApply,
+        Some(1),
+    );
+    if expires_mid_evaluation {
+        // authorize_agent observes 0, the dimension check observes 1
+        // (still inclusive-live), and the commit spend observes 2.
+        grant.validity.expires_at = Some(PolicyInstant::new(1));
+    }
+    grant.epoch_ceiling = epoch_ceiling;
+    rig.store.issue_grant(grant);
+
+    let req = bind_ok(
+        &mut rig,
+        &transport_wire(&spine, true, true),
+        agent_caller(&spine),
+    );
+    let desc = descriptor_of(&rig, "synvelis.transport.set-position", 0);
+    let clock: Arc<dyn PolicyClock> = if expires_mid_evaluation {
+        Arc::new(AdvancingClock::new(0))
+    } else {
+        Arc::new(ManualClock::new(PolicyInstant::new(0)))
+    };
+    let store = Arc::new(InterferingStore {
+        inner: rig.store.clone(),
+        grant: grant_ref(&spine),
+        interference,
+    });
+    let policy = GrantPolicy::new(store, clock, Arc::new(StaticOracle::new()));
+
+    let decision = policy.evaluate_commit(&req, &desc);
+    assert_closed(&decision);
+    assert_eq!(deny_reason(&decision), expected);
+}
+
+/// The public commit entry point must wait for the atomic spend result.
+/// When it rejects, the reason comes from a fresh record read, with
+/// authorization-loss dimensions ordered before the budget fallback.
+#[test]
+fn commit_spend_failure_uses_fresh_read_reason_order() {
+    commit_spend_failure_connection_case(
+        true,
+        Some(PolicyEpoch(0)),
+        SpendInterference {
+            revoke: true,
+            advance_epoch: true,
+            exhaust_budget: false,
+        },
+        "grant revoked",
+    );
+    commit_spend_failure_connection_case(
+        true,
+        Some(PolicyEpoch(0)),
+        SpendInterference {
+            revoke: false,
+            advance_epoch: true,
+            exhaust_budget: false,
+        },
+        "grant expired",
+    );
+    commit_spend_failure_connection_case(
+        false,
+        Some(PolicyEpoch(0)),
+        SpendInterference {
+            revoke: false,
+            advance_epoch: true,
+            exhaust_budget: true,
+        },
+        "policy version superseded",
+    );
+    commit_spend_failure_connection_case(
+        false,
+        None,
+        SpendInterference {
+            revoke: false,
+            advance_epoch: false,
+            exhaust_budget: true,
+        },
+        "apply budget exhausted",
+    );
 }
 
 /// Live task bound to the spine's principal/project.
@@ -1180,10 +1356,11 @@ proptest! {
 mod proofs {
     use super::*;
     use synvelis_gateway::policy::{
-        DescriptorGate, activation_matches, capability_ref_membership, descriptor_gate,
-        first_grant_dimension_denial, grant_allows_data_access, grant_allows_permissions,
-        grant_binding_matches,
+        DescriptorGate, StageGateAction, activation_matches, capability_ref_membership,
+        descriptor_gate, first_grant_dimension_denial, grant_allows_data_access,
+        grant_allows_permissions, grant_binding_matches, stage_gate_action,
     };
+    use synvelis_gateway::store::apply_consumption_transition;
 
     fn principals() -> [Principal; 3] {
         [
@@ -1467,5 +1644,180 @@ mod proofs {
             actual == Some("data access outside grant"),
             "data access wins"
         );
+    }
+
+    #[kani::proof]
+    #[kani::unwind(80)] // Includes memcmp for the suggest-mode denial reason.
+    fn stage_consumption_request_bounded() {
+        let grant = GrantRef::new("grant").expect("literal ref");
+        let stages = [
+            AuthorizationStage::DiscoverCapability,
+            AuthorizationStage::ReadContext,
+            AuthorizationStage::PrepareProposal,
+            AuthorizationStage::RequestApply,
+            AuthorizationStage::Commit,
+            AuthorizationStage::StartRuntimeOperation,
+            AuthorizationStage::StartAsyncOperation,
+            AuthorizationStage::ReadOperationResult,
+        ];
+        let approvals = [
+            ApprovalPolicy::Suggest,
+            ApprovalPolicy::ApproveToApply,
+            ApprovalPolicy::DelegatedApply,
+        ];
+        let mut saw_consumption = false;
+        let mut saw_noncommit_permit = false;
+        let mut saw_exhausted_preflight_deny = false;
+        let mut saw_approval_required = false;
+
+        for stage in stages {
+            for approval in approvals {
+                for preflight_exhausted in [false, true] {
+                    let action = stage_gate_action(stage, approval, preflight_exhausted, &grant);
+                    let expected = match stage {
+                        AuthorizationStage::RequestApply => match approval {
+                            ApprovalPolicy::Suggest => StageGateAction::Deny(
+                                "apply is not permitted under a suggest-mode grant",
+                            ),
+                            ApprovalPolicy::ApproveToApply => StageGateAction::ApprovalRequired,
+                            ApprovalPolicy::DelegatedApply => {
+                                if preflight_exhausted {
+                                    StageGateAction::Deny("apply budget exhausted")
+                                } else {
+                                    StageGateAction::PermitForStage
+                                }
+                            }
+                        },
+                        AuthorizationStage::Commit => match approval {
+                            ApprovalPolicy::Suggest => StageGateAction::Deny(
+                                "apply is not permitted under a suggest-mode grant",
+                            ),
+                            ApprovalPolicy::ApproveToApply => StageGateAction::ApprovalRequired,
+                            ApprovalPolicy::DelegatedApply => {
+                                StageGateAction::ConsumeApplyUnit { grant: &grant }
+                            }
+                        },
+                        AuthorizationStage::DiscoverCapability
+                        | AuthorizationStage::ReadContext
+                        | AuthorizationStage::PrepareProposal
+                        | AuthorizationStage::StartRuntimeOperation
+                        | AuthorizationStage::StartAsyncOperation
+                        | AuthorizationStage::ReadOperationResult => {
+                            StageGateAction::PermitForStage
+                        }
+                    };
+                    assert_eq!(action, expected);
+                    assert_eq!(
+                        matches!(
+                            action,
+                            StageGateAction::ConsumeApplyUnit { grant: actual } if actual == &grant
+                        ),
+                        stage == AuthorizationStage::Commit
+                            && approval == ApprovalPolicy::DelegatedApply
+                    );
+                    saw_consumption |= matches!(
+                        action,
+                        StageGateAction::ConsumeApplyUnit { grant: actual } if actual == &grant
+                    );
+                    saw_noncommit_permit |= stage != AuthorizationStage::Commit
+                        && action == StageGateAction::PermitForStage;
+                    saw_exhausted_preflight_deny |= stage == AuthorizationStage::RequestApply
+                        && approval == ApprovalPolicy::DelegatedApply
+                        && preflight_exhausted
+                        && action == StageGateAction::Deny("apply budget exhausted");
+                    saw_approval_required |= action == StageGateAction::ApprovalRequired;
+                }
+            }
+        }
+        kani::cover!(saw_consumption, "commit requests target-grant consumption");
+        kani::cover!(saw_noncommit_permit, "non-commit permit does not consume");
+        kani::cover!(
+            saw_exhausted_preflight_deny,
+            "exhausted preflight denies without consumption"
+        );
+        kani::cover!(saw_approval_required, "approval boundary reached");
+    }
+
+    #[kani::proof]
+    #[kani::unwind(8)]
+    fn apply_budget_state_machine_bounded() {
+        let expiries = [None, Some(0), Some(1), Some(2)];
+        let ceilings = [
+            None,
+            Some(PolicyEpoch(0)),
+            Some(PolicyEpoch(1)),
+            Some(PolicyEpoch(2)),
+        ];
+        let budgets = [
+            None,
+            Some(0),
+            Some(1),
+            Some(2),
+            Some(3),
+            Some(4),
+            Some(5),
+            Some(6),
+        ];
+        let revoked = kani::any::<bool>();
+        let expires_at = expiries[usize::from(kani::any::<u8>() & 3)];
+        let ceiling = ceilings[usize::from(kani::any::<u8>() & 3)];
+        let budget = budgets[usize::from(kani::any::<u8>() & 7)];
+        let consumed = u64::from(kani::any::<u8>() & 7);
+        let validity = Validity {
+            expires_at: expires_at.map(PolicyInstant::new),
+            revoked,
+        };
+        let transition = apply_consumption_transition(
+            &validity,
+            ceiling,
+            budget,
+            consumed,
+            PolicyInstant::new(1),
+            PolicyEpoch(1),
+        );
+        let live =
+            !revoked && expires_at.is_none_or(|at| PolicyInstant::new(1) <= PolicyInstant::new(at));
+        let stale = ceiling.is_some_and(|at| PolicyEpoch(1) > at);
+        let exhausted = budget.is_some_and(|limit| consumed >= limit);
+        assert_eq!(transition.is_some(), live && !stale && !exhausted);
+        if let Some(next) = transition {
+            assert!(live && !stale && !exhausted);
+            assert_eq!(next, consumed + 1);
+            assert!(budget.is_none_or(|limit| next <= limit));
+        }
+
+        // Iterate the same production transition as a small sequential
+        // machine: successful permits move the counter by one, finite
+        // budgets saturate exactly, and `None` reaches the bounded end.
+        for budget in [None, Some(0), Some(1), Some(2)] {
+            let mut consumed = 0_u64;
+            let mut permits = 0_u64;
+            for _ in 0..4 {
+                if let Some(next) = apply_consumption_transition(
+                    &Validity::default(),
+                    None,
+                    budget,
+                    consumed,
+                    PolicyInstant::new(1),
+                    PolicyEpoch(1),
+                ) {
+                    assert_eq!(next, consumed + 1);
+                    consumed = next;
+                    permits += 1;
+                } else {
+                    assert!(budget.is_some_and(|limit| consumed >= limit));
+                    assert_eq!(consumed, permits);
+                }
+            }
+            match budget {
+                Some(limit) => assert_eq!(permits, limit),
+                None => assert_eq!(permits, 4),
+            }
+        }
+
+        kani::cover!(transition.is_some(), "successful consumption reached");
+        kani::cover!(live && !stale && exhausted, "budget exhaustion rejects");
+        kani::cover!(!live, "dead validity rejects");
+        kani::cover!(live && stale, "superseded epoch rejects");
     }
 }
