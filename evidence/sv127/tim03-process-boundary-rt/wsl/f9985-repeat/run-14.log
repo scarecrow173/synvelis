@@ -1,0 +1,7 @@
+    Finished `ci` profile [unoptimized + debuginfo] target(s) in 2.88s
+     Running tests/tim03_process_boundary_rt.rs (target/ci/deps/tim03_process_boundary_rt-32767ec190a12f20)
+
+running 1 test
+test rt_process_boundary_hot_path_alloc_free ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s

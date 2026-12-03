@@ -1,0 +1,4 @@
+command: direct Linux ci-profile test binary repeated 200 times
+binary: /mnt/g/cache/mbx/targets/v1/915d7922ac66c990a9eb4053dac639ca5f59a3913157fd9ed7fe22d64211036a/ci/deps/tim03_process_boundary_rt-32767ec190a12f20
+binary_mtime: 2026-12-03 23:14:48.466986800 +0900
+summary: pass=200 fail=0 total=200

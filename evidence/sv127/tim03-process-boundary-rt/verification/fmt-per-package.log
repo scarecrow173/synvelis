@@ -1,0 +1,19 @@
+auxiliary evidence: cargo fmt -p <package> -- --check for every workspace package
+reason: cargo fmt --all fails before formatting with Windows os error 206 in this long worktree path
+synvelis-theme: exit 0
+synvelis-project: exit 0
+synvelis-library: exit 0
+synvelis-recording: exit 0
+recording-poc: exit 0
+synvelis-player: exit 0
+synvelis-render: exit 0
+synvelis-workspace: exit 0
+synvelis-gateway: exit 0
+synvelis-automation: exit 0
+synvelis-script: exit 0
+synvelis-script-luau: exit 0
+synvelis-cli: exit 0
+mcp-poc: exit 0
+synvelis-app: exit 0
+synvelis-plugin-test-l1-runner: exit 0
+summary: pass
