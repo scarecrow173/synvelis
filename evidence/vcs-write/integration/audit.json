@@ -1,0 +1,10 @@
+{
+  "sha": "f23208c2c17d52cae76306af390b1eb7a372ebb2",
+  "checked_utc": "2026-12-03T18:08:09.8408959+00:00",
+  "source_unchanged": "Pass",
+  "integration_observations": "Pass",
+  "evidence_canary_scan": "Pass",
+  "local_links": "Pass",
+  "diff_check": "Pass",
+  "scope": "観測行と証拠の整合監査。全体受入や fmt-check の Pass を意味しない"
+}

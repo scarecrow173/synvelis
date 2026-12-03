@@ -1,0 +1,32 @@
+[
+  {
+    "command": "mise run test synvelis-library --test vcs_w01_stage_apply -- -- --nocapture",
+    "sha": "f23208c2c17d52cae76306af390b1eb7a372ebb2",
+    "os": "Microsoft Windows NT 10.0.26300.0",
+    "arch": "X64",
+    "started_utc": "2026-12-03T17:57:53.8890489+00:00",
+    "ended_utc": "2026-12-03T17:58:35.3387474+00:00",
+    "exit_code": 0,
+    "log": "stage.log"
+  },
+  {
+    "command": "mise run test synvelis-project --test vcs_w06_merge_faults -- -- --nocapture",
+    "sha": "f23208c2c17d52cae76306af390b1eb7a372ebb2",
+    "os": "Microsoft Windows NT 10.0.26300.0",
+    "arch": "X64",
+    "started_utc": "2026-12-03T17:58:35.3755649+00:00",
+    "ended_utc": "2026-12-03T17:59:11.4932638+00:00",
+    "exit_code": 0,
+    "log": "merge.log"
+  },
+  {
+    "command": "mise run test synvelis-workspace --test vcs_w06_composition -- -- --nocapture",
+    "sha": "f23208c2c17d52cae76306af390b1eb7a372ebb2",
+    "os": "Microsoft Windows NT 10.0.26300.0",
+    "arch": "X64",
+    "started_utc": "2026-12-03T17:59:11.4955551+00:00",
+    "ended_utc": "2026-12-03T18:00:32.7273850+00:00",
+    "exit_code": 0,
+    "log": "composition.log"
+  }
+]

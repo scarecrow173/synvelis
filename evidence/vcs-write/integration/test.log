@@ -1,0 +1,61 @@
+ログ末尾 60 行。1200 文字を超える行は省略。
+test browse_cursor_pages_listing ... ok
+test https_credentials_never_echo_in_typed_errors ... ok
+test collection_slash_redirect_merges_relative_location ... ok
+test https_downgrade_redirect_never_reaches_plaintext ... ok
+test https_cross_origin_redirect_never_reaches_other_origin ... ok
+test https_browse_and_stat_follow_plaintext_contract ... ok
+test https_same_origin_redirect_is_followed_over_tls ... ok
+test https_pin_and_open_pinned_keep_if_match_contract ... ok
+test malformed_chunked_body_fails_typed ... ok
+test missing_resolver_is_auth_expired ... ok
+test max_bytes_enforced_on_pinned_read ... ok
+test non_dav_server_is_unsupported ... ok
+test cancel_observed_inside_stalled_body ... ok
+test open_pinned_412_is_precondition_failed ... ok
+test open_pinned_response_etag_mismatch_is_source_changed ... ok
+test pin_rejects_collection ... ok
+test open_pinned_sends_if_match_and_verifies ... ok
+test pin_strong_etag_produces_if_match_proof ... ok
+test malformed_response_head_is_typed_transient ... ok
+test pin_rejects_weak_and_missing_etags ... ok
+test import_verified_consumes_webdav_pin ... ok
+test preview_416_yields_empty_read ... ok
+test preview_range_honored_206 ... ok
+test preview_range_ignored_falls_back_to_client_skip ... ok
+test requests_declare_identity_encoding ... ok
+test same_origin_redirect_is_followed ... ok
+test same_origin_redirect_keeps_credentials_in_origin ... ok
+test stat_not_found ... ok
+test stat_reports_facts ... ok
+test status_401_maps_auth_expired ... ok
+test truncated_body_fails_mid_stream_not_silent ... ok
+test url_authority_matches_default_ports ... ok
+test url_parse_accepts_origins ... ok
+test url_parse_rejects_unsafe_forms ... ok
+test status_mapping_table ... ok
+test fixture_serves_request_written_after_accept ... ok
+test mid_body_stall_fails_budget_typed ... ok
+test https_deadline_fails_during_tls_handshake ... ok
+test silent_response_head_fails_budget_typed ... ok
+test https_silent_response_fails_budget_typed ... ok
+test auth_revoked_between_pin_and_conditional_get ... ok
+test open_pinned_rejects_foreign_proof ... ok
+test https_native_roots_reject_self_signed ... ok
+test https_untrusted_ca_is_tls_verification ... ok
+test locator_outside_root_rejected ... ok
+test https_dead_port_fails_typed_not_unsupported ... ok
+test provider_rejects_bad_root ... ok
+test stat_wrong_owner_rejected ... ok
+test offline_server_fails_typed_on_every_op ... ok
+
+test result: ok. 60 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.16s
+
+   Doc-tests synvelis_library
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+mbx[cache]: 0 hits, 20 misses, 1 bypassed; 0 B downloaded, 0 B uploaded, 2.3 GiB stored locally
+mbx[savings]: has quietly disposed of 30.2 TiB logical of build leftovers. nobody saw anything.

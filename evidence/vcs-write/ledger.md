@@ -2,6 +2,8 @@
 
 後続の commit 中断 slice は [別台帳](commit-cancel/ledger.md) に記録する。この台帳の Pass は以下に記載した過去のテストコード SHA の結果である。
 
+Stage / merge / RCP / RT 補助を同じ SHA で再実行した後続の結果は [統合台帳](integration/ledger.md) を参照する。以下の過去の観測値は保持する。
+
 対象リポジトリは `scarecrow173/synvelis`。基準 main は `11b4ebc6cb572b3f0b490b5b48b404583fde4409`。
 今回のテストコード SHA とコマンド別の OS/Arch・時刻・exit code は [checks.json](checks.json) に記録する。
 検証は Windows x64、Rust 1.99.1、Git 2.54.0.windows.1、既定 Feature、temp repo/bare remote で実行する。

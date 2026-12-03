@@ -7,3 +7,6 @@ ts	phase	decision	why	evidence	result
 2026-12-03T17:44:59.0959963+00:00	契約確認	元providerの再送期待値をCommittedへ訂正	W02はhook正常終了の保持receiptを返しfresh providerだけUnknownOutcome	docs/specs/vcs-w02-commit.md / 初回test-vcs-write exit1	production変更なし、最終実走で再確認
 2026-12-03T17:45:13.9696116+00:00	記録訂正	今回start行の既存3行は既存runの4行へ訂正	旧runの時刻範囲は2026-12-03T17:27:29Zから17:36:36.4452959+00:00	evidence/vcs-write/decisions.tsv	先行runの記録は不変
 2026-12-03T17:52:14.8404747+00:00	検証	commit hook 8入力と既存Git matrixを確定	公開前後のReceiptと再送時単一書込みをCLIで検証	evidence/vcs-write/commit-cancel/checks.json	check/lint/test/通常13本/deadline1本Pass、全体fmt環境制限、prek最終Pass
+2026-12-03T17:59:35.9459295+00:00	start	既存Caseを同一SHAで統合実走する	初回sliceとpush/commit追加はmainへ統合済みのため重複実装しない	f23208c2 / orca_session_id:3619f554-b767-4004-a392-a0f6b4c18078	先行行の時刻範囲は2026-12-03T17:27:29Zから17:52:14.8404747+00:00、今回は別run
+2026-12-03T18:07:08.1121814+00:00	検証	既存統合CaseのWindows実走結果を収集	未実行のGUI・製品callback・外部認証を補助試験で置換しない	evidence/vcs-write/integration/checks.json / integration-checks.json	Stage11・merge5・composition3・W06通常13・deadline1件Pass、library check/lint/test Pass、全体fmt環境制限・初回prek改行修正
+2026-12-03T18:07:51.3988617+00:00	監査	新しい統合証拠の整合と秘密情報canaryを確認	製品・テスト・依存の検証後変更と未実測Passを防ぐ	evidence/vcs-write/integration/audit.json / prek-final.json	監査Pass、最終prek Pass、全体fmt Fail(Environment)とRequired NotRunは保持

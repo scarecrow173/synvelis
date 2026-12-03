@@ -2,7 +2,7 @@
 id: "DESIGN-VCSWriteFaultMatrix760"
 type: "design"
 status: "active"
-title: "VCS push 中断の独立 Oracle"
+title: "VCS write/merge の独立 Oracle"
 created: "2026-12-04"
 updated: "2026-12-04"
 owners: ["scarecrow173"]
@@ -10,7 +10,7 @@ relations:
   implements: ["docs/specs/vcs-write-fault-matrix.md"]
 ---
 
-# VCS push 中断の独立 Oracle
+# VCS write/merge の独立 Oracle
 
 既存 `VcsGitFixture` の temp repo、bare remote、isolated hook を使う。被検証の Stage、Commit、Push は公開 `VcsWriteProvider` 経由で実行し、期待値は CLI の ref、object inventory、生 index、worktree bytes、hook の受信カウンターから求める。実装内部の結果だけで成功を判定しない。
 
@@ -29,3 +29,11 @@ fixture と観測型 `Worktree` を再利用し、新しい fault runner は作�
 公開前の Oracle は CLI の HEAD・status・全 object inventory と生 index・作業ファイル bytes の完全一致である。`post-commit` の実行 marker は存在せず、lock/scratch は残らない。同じ意図を fresh provider で完了し、さらに再送しても commit と `post-commit` は一度だけであることを確認する。
 
 公開後は `post-commit` の entered marker と CLI HEAD の進行を確認してからキャンセルする。CLI parent/tree/blob と commit 数により公開を検証し、最初の Receipt は `UnknownOutcome` を要求する。正常終了済み hook を記憶する元 provider の再送は `Committed`、記憶のない fresh provider は `UnknownOutcome` を返す。これは既存 W02 契約の消費であり、Receipt の意味を変更しない。両者の再送後に全 object inventory、HEAD/index/file/status、hook カウンターが不変であることを要求する。
+
+## 既存テストの統合実走
+
+追加の実装や fault runner を製品へ入れず、W01 の実 Git index lock 観測と W06 の project/workspace テストを利用する。Stage は lock の生成をポーリングして取消す既存試験であり、特定の命令位置で停止させる新しい seam は作らない。境界到達を観測できなければテストは失敗する。Apply は実 DirectoryApplyJournal の Pending 永続化後に取消し、terminal 書込み障害を注入して bundle/journal を再度開く。実 process kill は Git commit Case に限り、Apply の障害注入を process kill の証拠にはしない。
+
+merge E2E は CLI の共通祖先、save/reload bytes と commit blob、Undo 回数を照合する。保存 bytes を Git 作業ファイルへ転記する test-only bridge を含むため、製品の自動保存連携の受入にはしない。RCP は実 Commit と拒否される bare Push に既存 Render 契約を接続し、fixture executor と in-memory registry の範囲で SHA 不変・Receipt 区別を確認する。実 renderer の成功をこの試験から主張しない。
+
+RT 補助試験は commit と Apply のゲート待機中に 64 イベントを RT ingress へ投入し、allocator 増分 0 と warmup を含む 65 件の drain を照合する。両操作の release 前の進行を確認するが、製品 audio callback と同じ project/session を共有する統合ではない。
