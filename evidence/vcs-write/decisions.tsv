@@ -6,3 +6,4 @@ ts	phase	decision	why	evidence	result
 2026-12-03T17:43:45.5431469+00:00	start	先行 slice の証拠を保持し commit hook 中断を追加	最新 main は push 中断まで統合済み、入力は 2 object format と 4 hook	30af84f5 / orca_session_id:4d88f692-1c87-448b-a936-ae83bb9c9a1a	既存3行は別runの記録
 2026-12-03T17:44:59.0959963+00:00	契約確認	元providerの再送期待値をCommittedへ訂正	W02はhook正常終了の保持receiptを返しfresh providerだけUnknownOutcome	docs/specs/vcs-w02-commit.md / 初回test-vcs-write exit1	production変更なし、最終実走で再確認
 2026-12-03T17:45:13.9696116+00:00	記録訂正	今回start行の既存3行は既存runの4行へ訂正	旧runの時刻範囲は2026-12-03T17:27:29Zから17:36:36.4452959+00:00	evidence/vcs-write/decisions.tsv	先行runの記録は不変
+2026-12-03T17:52:14.8404747+00:00	検証	commit hook 8入力と既存Git matrixを確定	公開前後のReceiptと再送時単一書込みをCLIで検証	evidence/vcs-write/commit-cancel/checks.json	check/lint/test/通常13本/deadline1本Pass、全体fmt環境制限、prek最終Pass
