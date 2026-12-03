@@ -14,6 +14,7 @@
 
 mod adapters;
 mod engine;
+pub(crate) mod render_policy;
 mod types;
 
 pub use engine::{ChangeSetCache, compare_snapshots};
