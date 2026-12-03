@@ -361,6 +361,16 @@ fn vcsw_fault_01_rejected_commit_hook_is_atomic() {
 
 #[test]
 fn vcsw_fault_02_ack_gap_rechecks_without_double_push() {
+    ack_gap(false);
+}
+
+#[test]
+#[ignore = "本番の 60 秒 deadline を待つため、test-vcs-write-timeout で実行する"]
+fn vcsw_fault_02_deadline_rechecks_without_double_push() {
+    ack_gap(true);
+}
+
+fn ack_gap(deadline: bool) {
     let fx = fixture(false);
     let base = fx.head();
     let remote = fx.bare_remote("origin");
@@ -377,18 +387,29 @@ fn vcsw_fault_02_ack_gap_rechecks_without_double_push() {
     bare_hook(
         &remote,
         "post-receive",
-        &format!("printf 'once\\n' >> receives\n{GATE}"),
+        &format!(
+            "printf 'once\\n' >> receives\n{}",
+            GATE.replace("-lt 250", "-lt 1200")
+        ),
     );
+    let started = Instant::now();
     let unknown = thread::scope(|scope| {
         let work = scope.spawn(|| provider.push_sync(intent, &cancel));
         wait_for(&remote.join("entered"));
         let ref_during_stall = git(&remote, &["rev-parse", MAIN]);
-        cancel.cancel();
+        if !deadline {
+            cancel.cancel();
+        }
         let unknown = work.join().unwrap();
         fs::write(remote.join("release"), b"").unwrap();
         assert_eq!(ref_during_stall, head);
         unknown
     });
+    assert!(!deadline || !cancel.is_cancelled());
+    if deadline {
+        assert!(started.elapsed() >= Duration::from_secs(50));
+        assert!(started.elapsed() < Duration::from_secs(110));
+    }
     assert_eq!(unknown.outcome, SyncOutcome::UnknownOutcome);
     let inventory = objects(&remote);
     let fresh = fx.provider();
@@ -409,6 +430,53 @@ fn vcsw_fault_02_ack_gap_rechecks_without_double_push() {
     assert_eq!(objects(&remote), inventory);
     assert_eq!(fx.git(&["rev-parse", TRACKING]), base);
     assert_eq!(fs::read(remote.join("receives")).unwrap(), b"once\n");
+}
+
+#[test]
+fn vcsw_fault_02_cancel_before_publication_reconciles_expected() {
+    let fx = fixture(false);
+    let base = fx.head();
+    let remote = fx.bare_remote("origin");
+    let provider = fx.provider();
+    stage(fx.path(), &provider, "publication withheld");
+    let head = commit(fx.path(), &provider, "publication withheld");
+    let cancel = VcsCancel::new();
+    let request = sync_request(&head);
+    let intent = provider
+        .preview_sync(&request, &cancel)
+        .unwrap()
+        .approve(&approval())
+        .unwrap();
+    let before = observe(fx.path());
+    let inventory = objects(&remote);
+    bare_hook(
+        &remote,
+        "pre-receive",
+        &format!("{}\nexit 23", GATE.replace("exit 0", "exit 23")),
+    );
+    let unknown = thread::scope(|scope| {
+        let work = scope.spawn(|| provider.push_sync(intent, &cancel));
+        wait_for(&remote.join("entered"));
+        assert_eq!(git(&remote, &["rev-parse", MAIN]), base);
+        cancel.cancel();
+        let result = work.join().unwrap();
+        fs::write(remote.join("release"), b"").unwrap();
+        result
+    });
+    wait_for(&remote.join("exited"));
+    assert_eq!(unknown.outcome, SyncOutcome::UnknownOutcome);
+    let fresh = fx.provider();
+    let live = VcsCancel::new();
+    assert_eq!(
+        fresh
+            .reconcile_sync(unknown.recheck.as_ref().unwrap(), &live)
+            .outcome,
+        SyncOutcome::RemoteAtExpected
+    );
+    assert_eq!(git(&remote, &["rev-parse", MAIN]), base);
+    assert_eq!(objects(&remote), inventory);
+    assert_eq!(observe(fx.path()), before);
+    assert_eq!(fx.git(&["rev-parse", TRACKING]), base);
 }
 
 #[test]

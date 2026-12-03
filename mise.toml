@@ -62,6 +62,14 @@ description = "Run the rt_ contract tests (RT no-alloc/no-block) against the loc
 run = 'cargo test --workspace --locked{% if env.MISE_ENV is defined and env.MISE_ENV == "ci" %} --profile ci{% endif %} rt_'
 env = { CARGO_INCREMENTAL = '{% if env.MISE_ENV is defined and env.MISE_ENV == "ci" %}0{% else %}{{ env.CARGO_INCREMENTAL | default(value="1") }}{% endif %}' }
 
+[tasks.test-vcs-write]
+description = "VCS-W06 の実 Git 統合・故障テスト（deadline 長時間 Case は別 task）"
+run = "cargo test --locked -p synvelis-library --test vcs_w06_git -- --nocapture"
+
+[tasks.test-vcs-write-timeout]
+description = "VCS-W06 の本番 60 秒 push deadline と公開後の読み取り再照合"
+run = "cargo test --locked -p synvelis-library --test vcs_w06_git vcsw_fault_02_deadline_rechecks_without_double_push -- --ignored --exact --nocapture"
+
 # TIM-03 (#127): Synvelis-owned test-only L1 runner を先に build し、
 # その artifact path を production composition seam 経由の L1 oracle が
 # target profile root から再現可能に解決する。dedicated task は runner と
