@@ -17,8 +17,8 @@ large-history/resource/performance-envelope slice である。Issue #97 の clos
 
 | Field | Value |
 | --- | --- |
-| Synvelis commit | base `5549beab169bf04dd5df353c9f42ee38fd9c2e45` + this branch change set |
-| Cargo.lock Ruviform SHA | `c6d87d19167aa56f23d9eaa46f02e85f2faf1fa7` |
+| Synvelis commit | `4d0933e7` (merged origin/main) + this branch change set |
+| Cargo.lock Ruviform SHA | `29ee79587b4c80327e7a6532722a7a519a976c52` |
 | OS/FS | Windows, NTFS (local temp fixture) |
 | Git | `git version 2.54.0.windows.1` |
 | Rust | `rustc 1.99.1 (58cf8f9c3 2026-10-13)` |
@@ -30,7 +30,7 @@ large-history/resource/performance-envelope slice である。Issue #97 の clos
 
 | Case | Expected | Observed | Status | Recovery/Rollback |
 | --- | --- | --- | --- | --- |
-| B-02 large-history bounded-resource local lane | page cap 100 を保ち、first/middle page が baseline-derived wall envelope 内、parent RSS delta が 64 MiB 以下、cancel が partial state を残さず、oracle で index/worktree/HEAD/ref が不変 | 5 回の page test が全て Pass。raw first baseline 77〜82 ms、raw middle baseline 65〜103 ms、provider first 181〜265 ms、provider middle 178〜230 ms。parent peak-RSS delta は全計測で 0 bytes。cancel test Pass、cancel observation 42 ms。read-only oracle と index-lock absence は両 test で一致 | **Pass\***（headless local real-git lane only） | failure は test failure として顕在化。provider は read-only inquiry で rollback 不要 |
+| B-02 large-history bounded-resource local lane | page cap 100 を保ち、first/middle page が baseline-derived wall envelope 内、parent RSS delta が 64 MiB 以下、cancel が partial state を残さず、oracle で index/worktree/HEAD/ref が不変 | 5 回の page test が全て Pass。raw first baseline 77〜82 ms、raw middle baseline 65〜103 ms、provider first 181〜265 ms、provider middle 178〜230 ms。parent peak RSS は約 10.8〜10.9 MiB、delta は全計測で 0 bytes。cancel test Pass、cancel observation 42 ms。read-only oracle と index-lock absence は両 test で一致 | **Pass\***（headless local real-git lane only） | failure は test failure として顕在化。provider は read-only inquiry で rollback 不要 |
 
 `Pass*` は固定 matrix row の product close ではなく、この fixture lane の実測合格だけを意味する。
 
@@ -83,12 +83,13 @@ Canonical は mise。直接 cargo の repeat measurement は補助証拠。
 | `mise run fmt-check` | 1 | **Fail（environment/tool invocation）**: workspace-wide `cargo fmt --all -- --check` が Windows `os error 206`（file name or extension too long）で起動失敗。Rust source の format diff 検査まで到達していない |
 | `cargo fmt -p synvelis-library -- --check`（補助） | 0 | Pass |
 | `cargo fmt -p synvelis-project -- --check`（補助） | 0 | Pass |
-| `mise run check synvelis-library` | 0 | Pass |
-| `mise run lint synvelis-library` | 0 | Pass |
-| `mise run test synvelis-library` | 0 | Pass。`vcs03_git_provider` 20/20、`vcs06_git_matrix` 9/9 を含む全 package test Pass |
-| `mise run check synvelis-project` | 0 | Pass |
-| `mise run lint synvelis-project` | 0 | Pass |
-| `mise run test synvelis-project` | 0 | Pass |
+| `mise run check synvelis-library` | 0 | Pass（main merge 後も再実施） |
+| `mise run lint synvelis-library` | 0 | Pass（main merge 後も再実施） |
+| `mise run test synvelis-library` | 0 | Pass（main merge 前の全 package test。`vcs03_git_provider` 20/20、`vcs06_git_matrix` 9/9 を含む） |
+| `mise run test synvelis-library --test vcs06_git_matrix` | 0 | Pass（main merge 後の最終対象 test。9/9） |
+| `mise run check synvelis-project` | 0 | Pass（main merge 後も再実施） |
+| `mise run lint synvelis-project` | 0 | Pass（main merge 後も再実施） |
+| `mise run test synvelis-project` | 0 | Pass（main merge 後も再実施） |
 | `mise run test-rt` | NotRun | 変更は read-only VCS history inquiry で RT audio callback を触らないため本 slice では未実施 |
 | 補助: `cargo test --locked -p synvelis-library --test vcs06_git_matrix large_history_pages_stay_bounded -- --nocapture` ×5 | 0 | Pass。上記 5 repeats |
 | 補助: `cargo test --locked -p synvelis-library --test vcs06_git_matrix large_history_cancellation -- --nocapture` | 0 | Pass。cancel 42 ms |

@@ -1,7 +1,7 @@
 ---
 id: "IMPL-vcs-git-large-history"
 type: "impl"
-status: "in-progress"
+status: "completed"
 title: "VCS-GIT large-history bounded-resource implementation report"
 created: "2026-12-04"
 updated: "2026-12-04"
