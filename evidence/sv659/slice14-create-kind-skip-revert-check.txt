@@ -1,0 +1,4 @@
+sha256 comparison: crates/synvelis-gateway/src/policy.rs vs evidence/sv659/slice14-create-policy-premutation.sha256
+c47dec19bd1ebbdc5997cb65162beb53111b56afa61abad711bc714dd472b41d *crates/synvelis-gateway/src/policy.rs
+c47dec19bd1ebbdc5997cb65162beb53111b56afa61abad711bc714dd472b41d *crates/synvelis-gateway/src/policy.rs
+result: exact match; mutation diff fully reverted

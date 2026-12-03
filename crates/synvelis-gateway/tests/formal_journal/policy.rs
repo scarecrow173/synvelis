@@ -57,7 +57,8 @@ use synvelis_gateway::grant::{
 };
 use synvelis_gateway::id::{AdapterId, GrantRef, ProactivePermitRef, TaskRef};
 use synvelis_gateway::policy::{
-    GrantPolicy, exact_resource_coverage, exact_scope_membership, grant_allows_capability,
+    CreateAxisDenial, GrantPolicy, create_axis_denial, exact_resource_coverage,
+    exact_scope_membership, grant_allows_capability, resource_kind_membership,
 };
 use synvelis_gateway::request::{
     CallerIdentity, OperationRequest, Principal, PrincipalKind, ResourceKind, ResourceRef,
@@ -424,6 +425,119 @@ fn exact_resource_btree_shell_matches_bounded_truth_table() {
             expected
         );
     }
+}
+
+/// The production `BTreeSet` shell preserves the bounded resource-kind
+/// rows. The Kani harness proves the typed iterator projection; this
+/// deterministic test connects that projection to the container used
+/// by `CreateWithin::kinds` without claiming anything about tree internals.
+#[test]
+fn resource_kind_btree_shell_matches_bounded_truth_table() {
+    let source = ResourceKind::Source;
+    let clip = ResourceKind::Clip;
+    let cases = [
+        (BTreeSet::new(), false, false),
+        (BTreeSet::from([source]), true, false),
+        (BTreeSet::from([clip]), false, true),
+        (BTreeSet::from([source, clip]), true, true),
+    ];
+    for (kinds, source_expected, clip_expected) in cases {
+        assert_eq!(
+            resource_kind_membership(kinds.iter(), &source),
+            source_expected
+        );
+        assert_eq!(resource_kind_membership(kinds.iter(), &clip), clip_expected);
+    }
+}
+
+/// Deterministic finite oracle for the pure create axis. This is the
+/// same truth table the bounded Kani harness proves for the no-placement
+/// projection; placement rows are included here as connection evidence,
+/// while full placement-shape verification remains outside this slice.
+#[test]
+fn create_axis_denial_matches_independent_truth_table() {
+    let mut saw_success = false;
+    let mut saw_missing = false;
+    let mut saw_unresolved = false;
+    let mut saw_parent = false;
+    let mut saw_kind = false;
+    let mut saw_placement = false;
+
+    for bits in 0_u8..64 {
+        let has_create_within = bits & 1 != 0;
+        let parent_known = bits & 2 != 0;
+        let parent_allowed = bits & 4 != 0;
+        let kind_allowed = bits & 8 != 0;
+        let placement_required = bits & 16 != 0;
+        let placement_allowed = bits & 32 != 0;
+        let mut resolution_probed = false;
+        let mut parent_probed = false;
+        let mut kind_probed = false;
+        let mut placement_probed = false;
+
+        let actual = create_axis_denial(
+            has_create_within,
+            || {
+                resolution_probed = true;
+                parent_known
+            },
+            || {
+                parent_probed = true;
+                parent_allowed
+            },
+            || {
+                kind_probed = true;
+                kind_allowed
+            },
+            placement_required,
+            || {
+                placement_probed = true;
+                placement_allowed
+            },
+        );
+        let expected = if !has_create_within {
+            Some(CreateAxisDenial::MissingCreateWithin)
+        } else if !parent_known {
+            Some(CreateAxisDenial::ParentUnresolved)
+        } else if !parent_allowed {
+            Some(CreateAxisDenial::ParentNotPermitted)
+        } else if !kind_allowed {
+            Some(CreateAxisDenial::KindNotPermitted)
+        } else if placement_required && !placement_allowed {
+            Some(CreateAxisDenial::PlacementNotPermitted)
+        } else {
+            None
+        };
+        assert_eq!(actual, expected, "bits {bits:06b}");
+        assert_eq!(resolution_probed, has_create_within);
+        assert_eq!(parent_probed, has_create_within && parent_known);
+        assert_eq!(
+            kind_probed,
+            has_create_within && parent_known && parent_allowed
+        );
+        assert_eq!(
+            placement_probed,
+            has_create_within
+                && parent_known
+                && parent_allowed
+                && kind_allowed
+                && placement_required
+        );
+
+        saw_success |= actual.is_none();
+        saw_missing |= actual == Some(CreateAxisDenial::MissingCreateWithin);
+        saw_unresolved |= actual == Some(CreateAxisDenial::ParentUnresolved);
+        saw_parent |= actual == Some(CreateAxisDenial::ParentNotPermitted);
+        saw_kind |= actual == Some(CreateAxisDenial::KindNotPermitted);
+        saw_placement |= actual == Some(CreateAxisDenial::PlacementNotPermitted);
+    }
+
+    assert!(saw_success);
+    assert!(saw_missing);
+    assert!(saw_unresolved);
+    assert!(saw_parent);
+    assert!(saw_kind);
+    assert!(saw_placement);
 }
 
 fn commit_spend_failure_connection_case(
@@ -1447,11 +1561,11 @@ fn effects_uncovered_write_denies_exact_scope() {
 mod proofs {
     use super::*;
     use synvelis_gateway::policy::{
-        DescriptorGate, ScopedEffectsDenial, ScopedEffectsInput, StageGateAction,
-        activation_matches, capability_ref_membership, descriptor_gate, exact_fact_coverage,
-        exact_resource_coverage, exact_resource_membership, first_grant_dimension_denial,
-        grant_allows_data_access, grant_allows_permissions, grant_binding_matches,
-        scoped_effects_denial, stage_gate_action,
+        CreateAxisDenial, DescriptorGate, ScopedEffectsDenial, ScopedEffectsInput, StageGateAction,
+        activation_matches, capability_ref_membership, create_axis_denial, descriptor_gate,
+        exact_fact_coverage, exact_resource_coverage, exact_resource_membership,
+        first_grant_dimension_denial, grant_allows_data_access, grant_allows_permissions,
+        grant_binding_matches, resource_kind_membership, scoped_effects_denial, stage_gate_action,
     };
     use synvelis_gateway::store::apply_consumption_transition;
 
@@ -1580,6 +1694,118 @@ mod proofs {
         kani::cover!(saw_success, "known member admitted");
         kani::cover!(saw_unresolved_member, "unresolved member fails closed");
         kani::cover!(saw_known_nonmember, "known non-member fails closed");
+    }
+
+    #[kani::proof]
+    #[kani::unwind(8)]
+    fn create_target_defects_bounded() {
+        let parent = ResourceRef::Project(ProjectId::new(1));
+        let other_parent = ResourceRef::Project(ProjectId::new(2));
+        let parent_only = [parent];
+        let other_parent_only = [other_parent];
+        let both_parents = [parent, other_parent];
+        let parent_subset = usize::from(kani::any::<u8>() & 3);
+        let parents: &[ResourceRef] = match parent_subset {
+            0 => &[],
+            1 => &parent_only,
+            2 => &other_parent_only,
+            _ => &both_parents,
+        };
+
+        let creates = ResourceKind::Source;
+        let other_kind = ResourceKind::Clip;
+        let source_only = [creates];
+        let clip_only = [other_kind];
+        let both_kinds = [creates, other_kind];
+        let kind_subset = usize::from(kani::any::<u8>() & 3);
+        let kinds: &[ResourceKind] = match kind_subset {
+            0 => &[],
+            1 => &source_only,
+            2 => &clip_only,
+            _ => &both_kinds,
+        };
+
+        let has_create_within = kani::any::<bool>();
+        let parent_known = kani::any::<bool>();
+        let any_parent = kani::any::<bool>();
+        let parent_member = parent_subset & 1 != 0;
+        let kind_member = kind_subset & 1 != 0;
+        let parent_allowed_expected = any_parent || parent_member;
+
+        let mut resolution_probed = false;
+        let mut parent_probed = false;
+        let mut kind_probed = false;
+        let mut placement_probed = false;
+        let actual = create_axis_denial(
+            has_create_within,
+            || {
+                resolution_probed = true;
+                parent_known
+            },
+            || {
+                parent_probed = true;
+                any_parent || exact_resource_membership(parents.iter(), &parent)
+            },
+            || {
+                kind_probed = true;
+                resource_kind_membership(kinds.iter(), &creates)
+            },
+            false,
+            || {
+                placement_probed = true;
+                true
+            },
+        );
+
+        let expected = if !has_create_within {
+            Some(CreateAxisDenial::MissingCreateWithin)
+        } else if !parent_known {
+            Some(CreateAxisDenial::ParentUnresolved)
+        } else if !parent_allowed_expected {
+            Some(CreateAxisDenial::ParentNotPermitted)
+        } else if !kind_member {
+            Some(CreateAxisDenial::KindNotPermitted)
+        } else {
+            None
+        };
+        assert_eq!(actual, expected);
+        assert_eq!(resolution_probed, has_create_within);
+        assert_eq!(parent_probed, has_create_within && parent_known);
+        assert_eq!(
+            kind_probed,
+            has_create_within && parent_known && parent_allowed_expected
+        );
+        assert!(!placement_probed);
+
+        kani::cover!(actual.is_none(), "create admitted");
+        kani::cover!(
+            actual == Some(CreateAxisDenial::MissingCreateWithin),
+            "missing create axis refuses"
+        );
+        kani::cover!(
+            actual == Some(CreateAxisDenial::ParentUnresolved),
+            "unresolved parent refuses"
+        );
+        kani::cover!(
+            actual == Some(CreateAxisDenial::ParentNotPermitted),
+            "unpermitted parent refuses"
+        );
+        kani::cover!(
+            actual == Some(CreateAxisDenial::KindNotPermitted),
+            "unpermitted kind refuses"
+        );
+        kani::cover!(
+            actual == Some(CreateAxisDenial::MissingCreateWithin) && !parent_known,
+            "missing create axis precedes resolution"
+        );
+        kani::cover!(
+            actual == Some(CreateAxisDenial::ParentUnresolved) && !kind_member,
+            "parent resolution precedes kind"
+        );
+        kani::cover!(
+            actual == Some(CreateAxisDenial::ParentNotPermitted) && !kind_member,
+            "parent constraint precedes kind"
+        );
     }
 
     struct ResourceRows<'a> {

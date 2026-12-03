@@ -24,8 +24,9 @@ use synvelis_gateway::durable_policy::FilePolicyStore;
 use synvelis_gateway::fixture::{self, FixtureAdapter, StaticOracle};
 use synvelis_gateway::gateway::Gateway;
 use synvelis_gateway::grant::{
-    ApprovalPolicy, Grant, GrantBinding, GrantLimits, PolicyEpoch, ResourceAttributes,
-    ResourceFacts, ResourceOracle, ResourceScope, Validity,
+    ApprovalPolicy, CreateEffect, CreateWithin, Grant, GrantBinding, GrantLimits, OwnerConstraint,
+    PlacementConstraint, PolicyEpoch, ResourceAttributes, ResourceFacts, ResourceOracle,
+    ResourceScope, ScopedEffects, Validity,
 };
 use synvelis_gateway::id::{AdapterId, GrantRef, ProactivePermitRef, TaskRef};
 use synvelis_gateway::outcome::GatewayError;
@@ -504,7 +505,7 @@ struct EvalRig {
     gw: Gateway,
 }
 
-fn eval_rig() -> EvalRig {
+fn eval_rig_with_oracle(oracle: StaticOracle) -> EvalRig {
     let inner = Arc::new(InMemoryPolicyStore::new());
     let trace = Arc::new(Trace::default());
     let store = Arc::new(TracedStore {
@@ -515,8 +516,6 @@ fn eval_rig() -> EvalRig {
         inner: ManualClock::new(PolicyInstant::new(10)),
         trace: trace.clone(),
     });
-    let mut oracle = StaticOracle::new();
-    oracle.known(project(), source(), source_attrs());
     let oracle = Arc::new(TracedOracle {
         inner: oracle,
         trace: trace.clone(),
@@ -531,12 +530,70 @@ fn eval_rig() -> EvalRig {
     }
 }
 
+fn eval_rig() -> EvalRig {
+    let mut oracle = StaticOracle::new();
+    oracle.known(project(), source(), source_attrs());
+    eval_rig_with_oracle(oracle)
+}
+
 fn bind_add_note(gw: &mut Gateway) -> synvelis_gateway::request::OperationRequest {
     bind(gw, &add_note_wire(), agent_caller())
 }
 
 fn add_note_descriptor(gw: &Gateway) -> CapabilityDescriptor {
     descriptor(gw, "synvelis.midi.add-note", 1)
+}
+
+fn bind_create_source(gw: &mut Gateway) -> synvelis_gateway::request::OperationRequest {
+    bind(gw, &create_source_wire(), agent_caller())
+}
+
+fn create_source_descriptor(gw: &Gateway) -> CapabilityDescriptor {
+    descriptor(gw, "synvelis.midi.create-source", 0)
+}
+
+fn project_ref() -> ResourceRef {
+    ResourceRef::Project(project())
+}
+
+fn project_attrs() -> ResourceAttributes {
+    ResourceAttributes {
+        kind: ResourceKind::Project,
+        owner: None,
+        range: None,
+        created_revision: None,
+        related: vec![],
+    }
+}
+
+fn create_eval_rig() -> EvalRig {
+    let mut oracle = StaticOracle::new();
+    oracle.known(project(), project_ref(), project_attrs());
+    eval_rig_with_oracle(oracle)
+}
+
+fn create_within(parents: OwnerConstraint, kinds: BTreeSet<ResourceKind>) -> CreateWithin {
+    CreateWithin {
+        parents,
+        kinds,
+        placement: None,
+    }
+}
+
+fn issue_create_grant(
+    store: &InMemoryPolicyStore,
+    within: Option<CreateWithin>,
+    budget: Option<u64>,
+) {
+    let mut grant = valid_grant(budget, None);
+    grant.capabilities = BTreeSet::from([cap_ref("synvelis.midi.create-source", 0)]);
+    grant.data_access = DataAccessSet::of([]);
+    grant.scope = ResourceScope::Exact {
+        resources: BTreeSet::new(),
+    };
+    grant.create_within = within;
+    store.issue_task(valid_task());
+    store.issue_grant(grant);
 }
 
 fn issue_valid_pair(
@@ -714,6 +771,187 @@ fn evaluation_dependency_trace_preflight_never_spends() {
             .expect("grant")
             .consumed_applies,
         0
+    );
+}
+
+/// The public create-target matrix: each structured defect denies with
+/// the same non-disclosing reason, stops before the apply-budget gate,
+/// and probes the oracle only after the create axis itself exists.
+#[test]
+fn create_target_public_matrix_fail_closed_without_budget() {
+    let permitted = || create_within(OwnerConstraint::Any, BTreeSet::from([ResourceKind::Source]));
+    let parent_not_permitted = || {
+        create_within(
+            OwnerConstraint::OneOf {
+                refs: BTreeSet::from([ResourceRef::Project(ProjectId::new(43))]),
+            },
+            BTreeSet::from([ResourceKind::Source]),
+        )
+    };
+    let kind_not_permitted =
+        || create_within(OwnerConstraint::Any, BTreeSet::from([ResourceKind::Clip]));
+    let rows: [(&str, Option<CreateWithin>, bool, usize); 4] = [
+        ("missing create axis", None, true, 0),
+        ("unresolved parent", Some(permitted()), false, 1),
+        (
+            "parent not permitted",
+            Some(parent_not_permitted()),
+            true,
+            1,
+        ),
+        ("kind not permitted", Some(kind_not_permitted()), true, 1),
+    ];
+
+    for (name, within, parent_known, oracle_calls) in rows {
+        let mut oracle = StaticOracle::new();
+        if parent_known {
+            oracle.known(project(), project_ref(), project_attrs());
+        }
+        let mut rig = eval_rig_with_oracle(oracle);
+        issue_create_grant(&rig.inner, within, Some(1));
+        let req = bind_create_source(&mut rig.gw);
+        let desc = create_source_descriptor(&rig.gw);
+
+        let decision = rig.policy.evaluate_commit(&req, &desc);
+        assert_eq!(
+            deny_reason(&decision),
+            "creation outside grant constraints",
+            "{name}"
+        );
+        assert_eq!(
+            rig.inner
+                .grant(&grant_ref())
+                .expect("grant")
+                .consumed_applies,
+            0,
+            "{name} must stop before budget consumption"
+        );
+        assert_eq!(
+            rig.trace
+                .events()
+                .iter()
+                .filter(|event| matches!(event, TraceEvent::Oracle { .. }))
+                .count(),
+            oracle_calls,
+            "{name} oracle probe count"
+        );
+    }
+}
+
+/// The positive public target path reaches the normal commit gate and
+/// consumes exactly the one delegated apply it authorizes.
+#[test]
+fn create_target_positive_consumes_commit_budget() {
+    let mut rig = create_eval_rig();
+    issue_create_grant(
+        &rig.inner,
+        Some(create_within(
+            OwnerConstraint::Any,
+            BTreeSet::from([ResourceKind::Source]),
+        )),
+        Some(1),
+    );
+    let req = bind_create_source(&mut rig.gw);
+    let desc = create_source_descriptor(&rig.gw);
+
+    let decision = rig.policy.evaluate_commit(&req, &desc);
+    assert!(matches!(decision, AuthorizationDecision::PermitForStage));
+    assert_eq!(
+        rig.inner
+            .grant(&grant_ref())
+            .expect("grant")
+            .consumed_applies,
+        1
+    );
+    assert!(
+        rig.trace.events().iter().any(|event| matches!(
+            event,
+            TraceEvent::Oracle { resource, .. } if resource == &project().to_tagged()
+        )),
+        "the public path must resolve the create parent through the oracle"
+    );
+}
+
+/// A grant placement bound is fail-closed when the public create
+/// operation carries no placement range. Placement shape coverage is
+/// outside this slice; this row pins only the missing-range boundary.
+#[test]
+fn create_target_missing_required_placement_denies_without_budget() {
+    let mut rig = create_eval_rig();
+    let mut within = create_within(OwnerConstraint::Any, BTreeSet::from([ResourceKind::Source]));
+    within.placement = Some(PlacementConstraint {
+        arg: "position".to_owned(),
+        bound: TypedRange {
+            domain: TimeDomain::ProjectMusical,
+            start: 0,
+            len: 960,
+        },
+    });
+    issue_create_grant(&rig.inner, Some(within), Some(1));
+    let req = bind_create_source(&mut rig.gw);
+    let desc = create_source_descriptor(&rig.gw);
+
+    let decision = rig.policy.evaluate_commit(&req, &desc);
+    assert_eq!(deny_reason(&decision), "creation outside grant constraints");
+    assert_eq!(
+        rig.inner
+            .grant(&grant_ref())
+            .expect("grant")
+            .consumed_applies,
+        0
+    );
+}
+
+/// The effect-aware public authorization path uses the same create axis
+/// after the target preflight: a valid target passes first, then the
+/// handwritten typed `CreateEffect` rows decide the effect verdict.
+#[test]
+fn create_effect_public_path_matches_target_axis_contract() {
+    let mut rig = create_eval_rig();
+    issue_create_grant(
+        &rig.inner,
+        Some(create_within(
+            OwnerConstraint::Any,
+            BTreeSet::from([ResourceKind::Source]),
+        )),
+        Some(1),
+    );
+    let req = bind_create_source(&mut rig.gw);
+    let desc = create_source_descriptor(&rig.gw);
+    let rows = [(ResourceKind::Clip, false), (ResourceKind::Source, true)];
+
+    for (creates, expected_permit) in rows {
+        let effects = ScopedEffects {
+            creates: vec![CreateEffect {
+                parent: project_ref(),
+                creates,
+                range: None,
+            }],
+            ..ScopedEffects::default()
+        };
+        let decision =
+            rig.policy
+                .evaluate_effects(&req, AuthorizationStage::RequestApply, &desc, &effects);
+        if expected_permit {
+            assert!(
+                matches!(decision, AuthorizationDecision::PermitForStage),
+                "typed create effect for {creates:?} must be admitted"
+            );
+        } else {
+            assert_eq!(
+                deny_reason(&decision),
+                "creation outside grant constraints",
+                "typed create effect for {creates:?} must use the same opaque denial"
+            );
+        }
+    }
+    assert_eq!(
+        rig.inner
+            .grant(&grant_ref())
+            .expect("grant")
+            .consumed_applies,
+        0,
+        "RequestApply effect authorization must not consume budget"
     );
 }
 

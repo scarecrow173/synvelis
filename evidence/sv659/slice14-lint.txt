@@ -1,0 +1,8 @@
+[lint] $ if [ "$#" -lt 1 ]; then
+    Checking synvelis-project v0.1.0 (G:\orca\workspaces\synvelis\sv659-create-target-proof\crates\synvelis-project)
+    Checking synvelis-gateway v0.1.0 (G:\orca\workspaces\synvelis\sv659-create-target-proof\crates\synvelis-gateway)
+    Checking synvelis-script v0.1.0 (G:\orca\workspaces\synvelis\sv659-create-target-proof\crates\synvelis-script)
+    Checking synvelis-automation v0.1.0 (G:\orca\workspaces\synvelis\sv659-create-target-proof\crates\synvelis-automation)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 14.35s
+mbx[cache]: 1 hits, 37 misses; 0 B downloaded, 0 B uploaded, 6.5 MiB stored locally
+mbx[savings]: your deleted worktrees left 17.1 TiB logical behind. left. past tense.

@@ -1,0 +1,27 @@
+[check] $ cargo check --locked --all-targets -p synvelis-gateway
+    Checking rand_core v0.10.1
+   Compiling getrandom v0.4.3
+    Checking once_cell v1.21.4
+    Checking fastrand v2.5.0
+    Checking bit-vec v0.10.2
+    Checking quick-error v1.2.3
+    Checking cpufeatures v0.3.1
+    Checking fnv v1.0.7
+    Checking wait-timeout v0.2.1
+    Checking core_detect v1.0.0
+    Checking bitflags v2.13.2
+    Checking regex-syntax v0.8.11
+    Checking unarray v0.1.4
+    Checking synvelis-gateway v0.1.0 (G:\orca\workspaces\synvelis\sv659-create-target-proof\crates\synvelis-gateway)
+    Checking bit-set v0.11.1
+    Checking rand_xorshift v0.5.0
+    Checking chacha20 v0.10.2
+    Checking tempfile v3.27.0
+    Checking rand v0.10.3
+    Checking rusty-fork v0.3.1
+    Checking proptest v1.12.0
+    Checking synvelis-script v0.1.0 (G:\orca\workspaces\synvelis\sv659-create-target-proof\crates\synvelis-script)
+    Checking synvelis-automation v0.1.0 (G:\orca\workspaces\synvelis\sv659-create-target-proof\crates\synvelis-automation)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 13.65s
+mbx[cache]: 20 hits, 3 misses, 36 not looked up, 37 incremental; 0 B downloaded, 0 B uploaded, 159.4 KiB stored locally
+mbx[savings]: 17.1 TiB logical of target/ belonged to checkouts that no longer exist. neither does it.

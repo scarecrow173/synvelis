@@ -1,0 +1,20 @@
+[check] $ cargo check --locked --all-targets -p synvelis-gateway
+    Checking synvelis-project v0.1.0 (G:\orca\workspaces\synvelis\sv659-create-target-proof\crates\synvelis-project)
+mbx[progress]: 15s elapsed; 0 hits, 0 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
+mbx[progress]: 30s elapsed; 0 hits, 0 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
+mbx[progress]: 45s elapsed; 0 hits, 0 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
+mbx[progress]: 1m elapsed; 0 hits, 0 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
+    Checking synvelis-gateway v0.1.0 (G:\orca\workspaces\synvelis\sv659-create-target-proof\crates\synvelis-gateway)
+mbx[progress]: 1m 15s elapsed; 0 hits, 1 misses, 0 bypassed, 1 not looked up; ~0s compiler work saved
+mbx[progress]: 1m 30s elapsed; 0 hits, 1 misses, 0 bypassed, 1 not looked up; ~0s compiler work saved
+mbx[progress]: 1m 45s elapsed; 0 hits, 1 misses, 0 bypassed, 1 not looked up; ~0s compiler work saved
+mbx[progress]: 2m elapsed; 0 hits, 1 misses, 0 bypassed, 1 not looked up; ~0s compiler work saved
+    Checking synvelis-script v0.1.0 (G:\orca\workspaces\synvelis\sv659-create-target-proof\crates\synvelis-script)
+mbx[progress]: 3m elapsed; 0 hits, 1 misses, 0 bypassed, 3 not looked up; ~0s compiler work saved
+    Checking synvelis-automation v0.1.0 (G:\orca\workspaces\synvelis\sv659-create-target-proof\crates\synvelis-automation)
+mbx[progress]: 4m elapsed; 0 hits, 1 misses, 0 bypassed, 20 not looked up; ~0s compiler work saved
+mbx[progress]: 5m elapsed; 0 hits, 1 misses, 0 bypassed, 36 not looked up; ~0s compiler work saved
+mbx[progress]: 6m elapsed; 0 hits, 1 misses, 0 bypassed, 37 not looked up; ~0s compiler work saved
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 6m 03s
+mbx[cache]: 0 hits, 1 misses, 37 not looked up, 38 incremental; 0 B downloaded, 0 B uploaded, 0 B stored locally
+mbx[savings]: 853.0 GiB of target/ is an elaborate illusion. the disk is in on it.

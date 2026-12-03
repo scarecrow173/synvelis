@@ -267,6 +267,81 @@ pub fn exact_resource_coverage(
     )
 }
 
+/// Resource-kind membership over a typed iterator projection. The
+/// production `BTreeSet` shell feeds its iterator here; bounded proof
+/// covers only the finite projection, never the tree's construction,
+/// node search, or iterator completion.
+#[doc(hidden)]
+#[must_use]
+pub fn resource_kind_membership<'a>(
+    kinds: impl IntoIterator<Item = &'a ResourceKind>,
+    kind: &ResourceKind,
+) -> bool {
+    kinds.into_iter().any(|candidate| candidate == kind)
+}
+
+/// The first defect selected by create-axis evaluation. Every variant
+/// maps to the same public reason so resource existence and constraint
+/// details are not disclosed; the typed variant exists so the bounded
+/// proof can check fail-closed ordering without weakening that public
+/// contract.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CreateAxisDenial {
+    /// The grant carries no create axis.
+    MissingCreateWithin,
+    /// The parent could not be resolved by the resource oracle.
+    ParentUnresolved,
+    /// The resolved parent is outside `create_within.parents`.
+    ParentNotPermitted,
+    /// The created kind is outside `create_within.kinds`.
+    KindNotPermitted,
+    /// The placement is absent, malformed, or outside its bound.
+    PlacementNotPermitted,
+}
+
+impl CreateAxisDenial {
+    /// The public deny reason for every create-axis defect.
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn reason(self) -> &'static str {
+        OUTSIDE_CREATE
+    }
+}
+
+/// Ordered fail-closed create-axis evaluation. The dimension closures
+/// are invoked lazily, so a missing create axis does not probe the
+/// oracle, and an earlier defect does not evaluate later dimensions.
+/// `placement_required` is separate from its verdict so the no-placement
+/// boundary can be represented without inventing a successful range.
+#[doc(hidden)]
+#[must_use]
+pub fn create_axis_denial(
+    has_create_within: bool,
+    parent_known: impl FnOnce() -> bool,
+    parent_allowed: impl FnOnce() -> bool,
+    kind_allowed: impl FnOnce() -> bool,
+    placement_required: bool,
+    placement_allowed: impl FnOnce() -> bool,
+) -> Option<CreateAxisDenial> {
+    if !has_create_within {
+        return Some(CreateAxisDenial::MissingCreateWithin);
+    }
+    if !parent_known() {
+        return Some(CreateAxisDenial::ParentUnresolved);
+    }
+    if !parent_allowed() {
+        return Some(CreateAxisDenial::ParentNotPermitted);
+    }
+    if !kind_allowed() {
+        return Some(CreateAxisDenial::KindNotPermitted);
+    }
+    if placement_required && !placement_allowed() {
+        return Some(CreateAxisDenial::PlacementNotPermitted);
+    }
+    None
+}
+
 /// The denial selected by effect-aware scope evaluation.
 #[doc(hidden)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -782,17 +857,22 @@ impl GrantPolicy {
         match req.target() {
             OperationTarget::None => None,
             OperationTarget::Create { parent, creates } => {
-                // The create axis is off by default — a grant that
-                // names no `create_within` permits no creation.
-                let Some(within) = grant.create_within.as_ref() else {
-                    return Some(OUTSIDE_CREATE.to_owned());
-                };
-                let placed = within.placement.as_ref().and_then(|p| {
-                    req.args()
-                        .get(&p.arg)
-                        .and_then(|v| parse_typed_range(v).ok())
-                });
-                self.check_create(req.project(), within, *parent, *creates, placed)
+                let placed = grant
+                    .create_within
+                    .as_ref()
+                    .and_then(|within| within.placement.as_ref())
+                    .and_then(|p| {
+                        req.args()
+                            .get(&p.arg)
+                            .and_then(|v| parse_typed_range(v).ok())
+                    });
+                self.check_create(
+                    req.project(),
+                    grant.create_within.as_ref(),
+                    *parent,
+                    *creates,
+                    placed,
+                )
             }
             OperationTarget::Resource { resource } => {
                 self.check_resources(req, grant, capability, vec![*resource], counters)
@@ -946,34 +1026,35 @@ impl GrantPolicy {
     fn check_create(
         &self,
         project: ProjectId,
-        within: &CreateWithin,
+        within: Option<&CreateWithin>,
         parent: ResourceRef,
         creates: ResourceKind,
         placed: Option<TypedRange>,
     ) -> Option<String> {
-        // The parent must be resolvable to be verified — an
-        // unresolvable parent denies like any other unknown resource.
-        if !matches!(self.oracle.facts(project, &parent), ResourceFacts::Known(_)) {
-            return Some(OUTSIDE_CREATE.to_owned());
-        }
-        match &within.parents {
-            OwnerConstraint::Any => {}
-            OwnerConstraint::OneOf { refs } => {
-                if !refs.contains(&parent) {
-                    return Some(OUTSIDE_CREATE.to_owned());
-                }
-            }
-        }
-        if !within.kinds.contains(&creates) {
-            return Some(OUTSIDE_CREATE.to_owned());
-        }
-        if let Some(placement) = &within.placement {
-            match placed {
-                Some(range) if range_within(&placement.bound, &range) => {}
-                _ => return Some(OUTSIDE_CREATE.to_owned()),
-            }
-        }
-        None
+        create_axis_denial(
+            within.is_some(),
+            || matches!(self.oracle.facts(project, &parent), ResourceFacts::Known(_)),
+            || {
+                within.is_some_and(|within| match &within.parents {
+                    OwnerConstraint::Any => true,
+                    OwnerConstraint::OneOf { refs } => {
+                        exact_resource_membership(refs.iter(), &parent)
+                    }
+                })
+            },
+            || within.is_some_and(|within| resource_kind_membership(within.kinds.iter(), &creates)),
+            within
+                .and_then(|within| within.placement.as_ref())
+                .is_some(),
+            || {
+                within
+                    .and_then(|within| within.placement.as_ref())
+                    .is_some_and(|placement| {
+                        placed.is_some_and(|range| range_within(&placement.bound, &range))
+                    })
+            },
+        )
+        .map(|denial| denial.reason().to_owned())
     }
 
     /// Effect-aware evaluation over the Synvelis-derived effect set.
@@ -991,16 +1072,14 @@ impl GrantPolicy {
             Self::coverage_with_facts(grant, resource, &facts, counters).is_some()
         };
         let mut create_allowed = |create: &CreateEffect| {
-            grant.create_within.as_ref().is_some_and(|within| {
-                self.check_create(
-                    req.project(),
-                    within,
-                    create.parent,
-                    create.creates,
-                    create.range,
-                )
-                .is_none()
-            })
+            self.check_create(
+                req.project(),
+                grant.create_within.as_ref(),
+                create.parent,
+                create.creates,
+                create.range,
+            )
+            .is_none()
         };
         scoped_effects_denial(
             &ScopedEffectsInput {

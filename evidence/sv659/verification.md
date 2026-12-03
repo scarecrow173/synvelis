@@ -683,3 +683,48 @@ branch 作成時 base `a4b58bedc36b97e9b26cfd0a12f9f3d3bba4c7d1`、最終検証�
 ### slice 13 の保証範囲と残件
 
 GP-P08/GP-P10 は bounded representative domain で **Pass** とする。ただし保証は typed finite projection と代表 truth table に限る。`BTreeSet` 内部構造、node 探索、iterator completeness、任意長/任意構成の集合、Dynamic/Snapshot scope、related graph closure、create/placement の GP-P09 全域、effects 導出全域、実 project executor、transport 認証、Recovery ordering、並行 revoke/commit、unsupported/disclosure/provider transfer の real prepared-effects 全到達は保証しない。docs index は Coordinator が統合時に整備する。ローカル実走は変更範囲の証拠であり、統合受入は merge 後の対象 SHA の CI 証拠で判定する。
+
+
+## slice 14 create target defects bounded proof
+
+base `e7096a1001be4aba5f900f9aba2e0551d4223303`、branch `feature/659-create-target-proof`。対象は GP-P09 の create axis で、production seam、bounded representative proof、公開接続 conformance、mutation/revert を記録する。peak memory は計測手段がないため全件 `unmeasured`。
+
+最終検証前に `origin/main` `fac3472f86c5b731878933a7643e16f4a6ef4452` を merge した（merge commit `c5cda64ce684814f2d0602f7fcf2cbe9ca417fe7`）。merge は `crates/synvelis-gateway` を変更しなかったが、依存する `synvelis-project` が更新されたため runtime lanes と新規 harness を再実行した。post-merge は package fmt exit 0・check exit 0・lint exit 0・test exit 0・test-formal exit 0（gateway 60/60、recording 15/15）・prek exit 0。新規 harness は exit 0、0/740 failed、cover 8/8、VT 3.8019104 秒、runner 36.714 秒、shell 38 秒だった（[final kani](slice14-final-create-target-defects.kani.txt.gz)）。selective regression は merge が gateway を変更しないため直前の Pass を regression 証拠として用いる。
+
+### slice 14 Runtime Verification
+
+| Windows x64 の実行入口 | exit | 結果 |
+| --- | ---: | --- |
+| `mise run fmt-check` | 1 | 環境依存の Windows コマンド長制限 `os error 206`（[log](slice14-fmt-check.txt)）。workspace 全体の Pass ではない。 |
+| `mise exec -- cargo fmt -p synvelis-gateway -- --check` | 0 | 対象 package の整形 Pass（補助証拠、canonical = mise）（[log](slice14-cargo-fmt-package.txt)）。 |
+| `mise run check synvelis-gateway` | 0 | Pass（[log](slice14-check.txt)、15 秒）。 |
+| `mise run lint synvelis-gateway` | 0 | Pass（[log](slice14-lint.txt)、17 秒）。 |
+| `mise run test synvelis-gateway` | 0 | Pass（[log](slice14-test.txt)、90 秒）。 |
+| `mise run test-formal` | 0 | Pass。gateway formal 60/60、recording formal 15/15（[log](slice14-test-formal.txt)、29 秒）。 |
+| `mise exec -- prek run --all-files` | 0 | Pass（[log](slice14-prek.txt)、18 秒）。 |
+
+公開接続は `create_target_public_matrix_fail_closed_without_budget` が 4 欠陥の opaque reason・oracle probe 有無・apply budget 非消費を、`create_target_positive_consumes_commit_budget` が正例 commit の 1 unit 消費を、`create_effect_public_path_matches_target_axis_contract` が typed `CreateEffect` でも同じ production create axis を使うことを、`create_target_missing_required_placement_denies_without_budget` が placement required の missing range を fail-closed で拒否することを確認した。
+
+### slice 14 Formal Verification
+
+実行環境は Windows x64 上の `mise` から WSL2 Ubuntu x86_64、Kani 0.68.0、CBMC 6.11.0。コマンドは各行とも `KANI_PACKAGE=synvelis-gateway KANI_HARNESS=<harness> KANI_JOBS=1 mise run test-formal-kani`。
+
+| harness | exit / verdict | failed / cover | Kani Verification Time / runner elapsed / shell（秒） | artifact |
+| --- | --- | --- | --- | --- |
+| `policy::proofs::create_target_defects_bounded` | 0 / Pass | 0 of 740 failed（1 unreachable） / 8 of 8 | 2.456504 / 76.133 / 78 | [kani](slice14-create-target-defects.kani.txt.gz) |
+| `policy::proofs::exact_resource_membership_bounded`（regression） | 0 / Pass | 0 of 729 failed（1 unreachable） / 2 of 2 | 1.0033811 / 47.337 / 49 | [kani](slice14-kani-policy--proofs--exact_resource_membership_bounded.txt.gz) |
+| `policy::proofs::exact_resource_coverage_bounded`（regression） | 0 / Pass | 0 of 94 failed（1 unreachable） / 3 of 3 | 0.32470962 / 44.667 / 46 | [kani](slice14-kani-policy--proofs--exact_resource_coverage_bounded.txt.gz) |
+| `policy::proofs::grant_dimension_order_bounded`（regression） | 0 / Pass | 0 of 306 failed（1 unreachable） / 8 of 8 | 5.3176217 / 50.153 / 51 | [kani](slice14-kani-policy--proofs--grant_dimension_order_bounded.txt.gz) |
+| `policy::proofs::scoped_effects_denial_bounded`（regression） | 0 / Pass | 0 of 986 failed（1 unreachable） / 4 of 4 | 177.7267 / 223.352 / 225 | [kani](slice14-kani-policy--proofs--scoped_effects_denial_bounded.txt.gz) |
+
+成功側到達は `create admitted` を含む 8/8 cover で確認できた。run ledger は [formal-proof-runs.jsonl](formal-proof-runs.jsonl) に記録した。`1 unreachable` は既存 harness と同じ Kani 内部の到達不能 check 表記であり、cover 到達を代替しない。timeout/external stop は Pass にしていない。
+
+### slice 14 mutation / revert
+
+`M-SV659-CREATE-KIND-SKIP` は production `create_axis_denial` から kind 欠陥分岐を除去する変異（[diff](slice14-create-kind-skip-mutation.diff)）。baseline の公開 conformance は exit 0（shell 6 秒）、baseline Kani は exit 0・VT 2.456504 秒だった。変異時、公開 conformance は exit 101 で kind 不許可行が `PermitForStage` になり（[mutant test](slice14-create-kind-skip-mutant-test.txt.gz)、shell 14 秒）、Kani は exit 1・2/652 failed・cover 6/8 だった（[mutant kani](slice14-create-kind-skip-mutant.kani.txt.gz)、VT 2.2728782 秒、runner 66.703 秒、shell 68 秒）。
+
+復元後は `crates/synvelis-gateway/src/policy.rs` の sha256 が pre-mutation snapshot `c47dec19bd1ebbdc5997cb65162beb53111b56afa61abad711bc714dd472b41d` と一致した（[check](slice14-create-kind-skip-revert-check.txt)）。post-revert の公開 conformance は exit 0（shell 107 秒、[log](slice14-create-kind-skip-postrevert-test.txt)）、post-revert Kani は exit 0・0/740 failed・cover 8/8・VT 9.618241 秒・runner 217.458 秒・shell 223 秒だった（[kani](slice14-create-kind-skip-postrevert.kani.txt.gz)）。mutation ledger は [mutation-runs.jsonl](mutation-runs.jsonl) に記録した。
+
+### slice 14 の保証範囲と残件
+
+GP-P09 は bounded representative domain で **Pass** とする。ただし保証は no-placement 射影における create axis の有限 truth table、親/kind の typed finite projection、公開 target/effects 接続に限る。`BTreeSet` 内部構造、node 探索、iterator completeness、任意長/任意構成の集合、Dynamic/Snapshot scope、related graph closure、placement 全形態、range 端点・型不一致、args-derived/typed placement の全データ接続、実 project 作成後状態、実 executor、transport 認証、Recovery ordering は保証しない。現行 fixture capability は placement args を持たず schema が unknown field を拒否するため、malformed placement args の public bind 注入は Unsupported とする。docs index は Coordinator が統合時に整備する。ローカル実走は変更範囲の証拠であり、統合受入は merge 後の対象 SHA の CI 証拠で判定する。

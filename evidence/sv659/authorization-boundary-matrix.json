@@ -1370,18 +1370,18 @@
         "path": "crates/synvelis-gateway/tests/formal_journal/policy.rs",
         "symbol": "create_target_defects_deny"
       },
-      "input_state_domain": "create_within 欠落・親未解決・親不許可・kind 不許可",
+      "input_state_domain": "create_within 欠落・親未解決・親不許可・kind 不許可・正例。親集合は空/対象/別/両方、kind 集合は空/Source/Clip/両方の有限射影",
       "included_dependencies": "親の facts と create 制約",
-      "excluded_dependencies": "全 placement/型付き range、実 project の作成結果",
+      "excluded_dependencies": "placement 全形態・range 端点/型不一致・args-derived/typed placement 全データ接続・実 project の作成結果・BTreeSet internals",
       "assumptions": "四つの欠陥は独立、他の grant 次元は正常",
-      "bounds": "既存 PT 64 cases × 4 欠陥の生成領域。BE なし",
-      "abstractions": "parent/kind の具体的 fixture で関係を表す",
-      "required_assurance_kind": "Property Tested",
-      "classification": "Deferred BE",
-      "classification_reason": "現行 PT 必須。args-derived placement と typed placement の接続ができた時点で BE 再評価",
-      "residual_risks": "範囲の端点・型不一致、effect 側の全 create",
-      "independent_oracle": "4 欠陥を個別に組み立て、契約上の create 拒否を検査。",
-      "production_connection_conditions": "target と effects の両方で同じ check_create を使い、args-derived と typed placement を conformance する",
+      "bounds": "単一 create target、親 Known/Unresolved、親制約 Any/OneOf、kind 許可/不許可の有限代表。Kani は no-placement 射影。公開接続は RequestApply/Commit",
+      "abstractions": "parent/kind 制約を typed finite iterator 射影へ分離し、create axis 欠陥順序を pure core で表す",
+      "required_assurance_kind": "Property Tested + Bounded Exhaustive",
+      "classification": "Required候補",
+      "classification_reason": "slice 14 で pure create axis の有限代表 bounded proof が Pass。公開 reason opacity、budget/stage、placement 全形態は proof 対象外なので PT/conformance を必須維持",
+      "residual_risks": "placement 全形態、range 端点・型不一致、args-derived/typed placement の全データ接続、実 project 作成後状態、BTreeSet internals",
+      "independent_oracle": "4 欠陥と正例について handwritten truth table と closure probe 順を照合し、公開経路では opaque reason・oracle probe・budget 消費/非消費を独立期待表で照合する。",
+      "production_connection_conditions": "target と effects の両方で同じ check_create を使う。kind shell は deterministic test、missing placement は public conformance で接続する。placement 全形態は未接続。",
       "execution_budget": [
         "policy_pt"
       ],
@@ -1391,11 +1391,11 @@
       ],
       "pure_extraction": {
         "target": "decision_core",
-        "status": "extractable",
-        "seam": "parent/kind/range を受ける create 判定は局所抽出可能",
-        "production_connection": "target と effects の両方で同じ check_create を使い、args-derived と typed placement を conformance する",
-        "blockers": "placement を無条件に成功扱いとする抽象化では保証を弱める",
-        "fallback_method": "公開 PT に placement の実データ接続を追加。"
+        "status": "extracted",
+        "seam": "create_axis_denial は create axis 有無・親解決・親許可・kind 許可・placement の ordered fail-closed core。resource_kind_membership は kind の typed iterator 射影",
+        "production_connection": "GrantPolicy::check_create が target/effects 両経路から呼ばれ、args-derived placement と typed placement の入口差だけを shell が供給する",
+        "blockers": "placement 全形態と実 project 作成後状態はこの有限射影に入らない",
+        "fallback_method": "公開 PT/conformance に placement missing・budget/stage 接続を維持。"
       },
       "connection_profiles": [
         "bind_operation",
@@ -1417,7 +1417,11 @@
           "heading": "slice 8 Authorization boundary oracle"
         }
       ],
-      "proof_verdict": "NotRun"
+      "proof_verdict": "Pass",
+      "proof_harness": {
+        "path": "crates/synvelis-gateway/tests/formal_journal/policy.rs",
+        "symbol": "policy::proofs::create_target_defects_bounded"
+      }
     },
     {
       "property_id": "GP-P10",
@@ -1656,5 +1660,39 @@
     ],
     "verdict": "local_pass（fmt-check workspace lane は Windows os error 206 の environment_blocked、package fmt/check/lint/test/test-formal/selective Kani/mutation revert は Pass）",
     "mutation": "M-SV659-FILE-CONSUME-SKIP killed; complete revert diff zero; post-revert test-formal Pass"
+  },
+  "slice_14": {
+    "branch": "feature/659-create-target-proof",
+    "base_sha": "e7096a1001be4aba5f900f9aba2e0551d4223303",
+    "property_ids": [
+      "GP-P09"
+    ],
+    "classification": "Required候補・bounded representative Pass",
+    "harnesses": [
+      "policy::proofs::create_target_defects_bounded"
+    ],
+    "production_helpers": [
+      "crates/synvelis-gateway/src/policy.rs::create_axis_denial",
+      "crates/synvelis-gateway/src/policy.rs::resource_kind_membership",
+      "crates/synvelis-gateway/src/policy.rs::GrantPolicy::check_create"
+    ],
+    "bounds": "単一 create target、親 Known/Unresolved、親制約 Any/OneOf の有限射影、kind 許可/不許可の有限射影、4 defect と正例。Kani proof は no-placement 射影。representative stage 接続は RequestApply/Commit。",
+    "excluded_dependencies": "BTreeSet internals/node search/iterator completeness、Dynamic/Snapshot scope、related graph closure、placement 全形態、range 端点・型不一致、args-derived/typed placement の全データ接続、実 project 作成後状態、executor、Recovery ordering",
+    "boundary": "evidence/sv659/slice14-create-target-boundary.md",
+    "kani_verification_budget_seconds": 300,
+    "run_ledger": "evidence/sv659/formal-proof-runs.jsonl",
+    "mutation_ledger": "evidence/sv659/mutation-runs.jsonl",
+    "test_spec": "docs/test-specs/issue-659-verification-redesign.md#slice-14-create-target-defects-proof",
+    "verification": "evidence/sv659/verification.md#slice-14-create-target-defects-bounded-proof",
+    "selective_regressions": [
+      "policy::proofs::exact_resource_membership_bounded",
+      "policy::proofs::exact_resource_coverage_bounded",
+      "policy::proofs::grant_dimension_order_bounded",
+      "policy::proofs::scoped_effects_denial_bounded"
+    ],
+    "peak_memory": "unmeasured",
+    "verdict": "local_pass_pending_merge_ci",
+    "final_base_sha": "fac3472f86c5b731878933a7643e16f4a6ef4452",
+    "postmerge_note": "origin/main fac3472 を merge 後に runtime lanes と新規 harness を再実行。merge は crates/synvelis-gateway を変更しなかった。"
   }
 }

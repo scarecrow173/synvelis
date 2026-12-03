@@ -354,3 +354,18 @@ mutation は `M-SV659-FILE-CONSUME-SKIP` とし、`FilePolicyStore::try_consume_
 | S13-PREPARED | 実 prepared effects metadata |公開 `synvelis.operation.prepare` の clip mute | recording authorizer に実 `PreparedEffects`/facts oracle、retained record と独立期待表 | provisional/derived 2 回、write metadata と emission が一致 |
 
 unsupported effect は prepare が derivation completeness を先に拒否するため authorizer 経由の real prepared effects では到達しない。disclosure は `authorize_emission` の実呼出しで接続し、provider transfer は現行 derivation が emit しないため Unsupported とする。`BTreeSet` internals/iterator completeness、Dynamic/Snapshot、related closure、GP-P09、effects 導出全域は対象外である。
+
+
+## slice 14 create target defects proof
+
+| ID | 対象 | 入力境界 | 独立 oracle / 接続 | 判定 |
+| --- | --- | --- | --- | --- |
+| S14-P09-AXIS | pure create axis ordering | `create_within` 有無 × 親 Known × 親許可 × kind 許可。親集合は空/対象/別/両方、kind 集合は空/Source/Clip/両方の有限射影。placement は proof では required=false に固定 | `create_axis_denial` の handwritten truth table と closure probe 順 | missing → unresolved → parent → kind、lazy short-circuit、正例到達 |
+| S14-KIND-CONTAINER | production `BTreeSet<ResourceKind>` shell | 空/Source/Clip/両方 | `resource_kind_btree_shell_matches_bounded_truth_table` | shell が typed iterator 射影と一致 |
+| S14-PUBLIC-TARGET | 公開 `evaluate_commit` create target | 4 defect＋正例、budget 1 | `create_target_public_matrix_fail_closed_without_budget` / `create_target_positive_consumes_commit_budget` | defect は opaque reason・budget 非消費、正例は 1 unit 消費 |
+| S14-PUBLIC-EFFECT | 公開 `evaluate_effects` typed `CreateEffect` | 有効 target preflight 後の Source/Clip 2 行 | `create_effect_public_path_matches_target_axis_contract` | effect-based create が同じ production axis を通る |
+| S14-PLACEMENT-MISSING | placement required の missing range | public fixture create source（placement args なし） | `create_target_missing_required_placement_denies_without_budget` | fail-closed・budget 非消費 |
+
+mutation は `M-SV659-CREATE-KIND-SKIP` とし、production `create_axis_denial` の kind 欠陥分岐を除去する。選択 Kani harness `policy::proofs::create_target_defects_bounded` と公開 conformance `create_target_public_matrix_fail_closed_without_budget` が Fail になること、完全 revert 後に両方が Pass になることを確認する。負例は oracle の検出能力証拠であり、保証範囲を拡大しない。
+
+対象外は `BTreeSet` internals/iterator completion、Dynamic/Snapshot scope、related closure、placement 全形態、range 端点・型不一致、args-derived/typed placement の全データ接続、実 project 作成後状態、executor、Recovery ordering である。現行 public fixture は placement args を持たず unknown field を拒否するため、malformed placement args の public bind 注入は Unsupported とする。
