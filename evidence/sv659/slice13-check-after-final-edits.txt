@@ -1,7 +1,0 @@
-[check] $ cargo check --locked --all-targets -p synvelis-gateway
-    Checking synvelis-gateway v0.1.0 (G:\orca\workspaces\synvelis\sv659-scope-effects-proof\crates\synvelis-gateway)
-    Checking synvelis-script v0.1.0 (G:\orca\workspaces\synvelis\sv659-scope-effects-proof\crates\synvelis-script)
-    Checking synvelis-automation v0.1.0 (G:\orca\workspaces\synvelis\sv659-scope-effects-proof\crates\synvelis-automation)
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 13.06s
-mbx[cache]: 0 hits, 1 misses, 36 not looked up, 37 incremental; 0 B downloaded, 0 B uploaded, 0 B stored locally
-mbx[savings]: 6d 10h of compilation avoided across 12059 builds. imagine the fan noise. now stop.

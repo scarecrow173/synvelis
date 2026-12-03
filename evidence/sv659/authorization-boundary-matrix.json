@@ -82,7 +82,9 @@
     "test_spec": "docs/test-specs/issue-659-verification-redesign.md#slice-13-exact-scopeeffects-proof",
     "verification": "evidence/sv659/verification.md#slice-13-exact-scopeeffects-bounded-proof",
     "peak_memory": "unmeasured",
-    "verdict": "local_pass_pending_merge_ci"
+    "verdict": "local_pass_pending_merge_ci",
+    "final_base_sha": "c626f757a7715e8f06eb6fdf078e838ede97d4f6",
+    "postmerge_note": "origin/main c626f757 を merge 後に runtime/formal lanes を再実行。merge は crates/synvelis-gateway を変更しなかった。"
   },
   "vocabulary": {
     "extractable": "局所判定の semantics を保って production から抽出可能。この分類だけでは実装済みを意味しない。",

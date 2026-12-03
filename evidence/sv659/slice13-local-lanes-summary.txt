@@ -5,9 +5,9 @@ lint:0
 test:0
 test_formal:0
 prek:0
-kani_exact_resource_membership:0
-kani_exact_resource_coverage:0
-kani_scoped_effects_denial:0
-kani_stage_consumption_request_regression:0
-kani_apply_budget_state_machine_regression:0
-kani_grant_dimension_order_regression:0
+kani_exact_resource_membership_bounded:0
+kani_exact_resource_coverage_bounded:0
+kani_scoped_effects_denial_bounded:0
+kani_stage_consumption_request_bounded:0
+kani_apply_budget_state_machine_bounded:0
+kani_grant_dimension_order_bounded:0
