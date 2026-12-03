@@ -1,0 +1,11 @@
+--- a/crates/synvelis-recording/src/journal.rs
++++ b/crates/synvelis-recording/src/journal.rs
+@@ -504,7 +504,7 @@
+         Ok(frame) => {
+             if crc32_small(frame.crc_input) != frame.crc_stored {
+                 StopReason::BadChecksum
+-            } else if frame.seq != 0 {
++            } else if frame.seq == 0 {
+                 StopReason::SequenceGap
+             } else {
+                 StopReason::BadLength

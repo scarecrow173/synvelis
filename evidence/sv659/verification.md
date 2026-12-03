@@ -728,3 +728,60 @@ base `e7096a1001be4aba5f900f9aba2e0551d4223303`、branch `feature/659-create-tar
 ### slice 14 の保証範囲と残件
 
 GP-P09 は bounded representative domain で **Pass** とする。ただし保証は no-placement 射影における create axis の有限 truth table、親/kind の typed finite projection、公開 target/effects 接続に限る。`BTreeSet` 内部構造、node 探索、iterator completeness、任意長/任意構成の集合、Dynamic/Snapshot scope、related graph closure、placement 全形態、range 端点・型不一致、args-derived/typed placement の全データ接続、実 project 作成後状態、実 executor、transport 認証、Recovery ordering は保証しない。現行 fixture capability は placement args を持たず schema が unknown field を拒否するため、malformed placement args の public bind 注入は Unsupported とする。docs index は Coordinator が統合時に整備する。ローカル実走は変更範囲の証拠であり、統合受入は merge 後の対象 SHA の CI 証拠で判定する。
+
+## slice 15 K-RJ-01 exact-length decomposition proof
+
+最終検証前に `origin/main` `30af84f53669c4099fab789998d17f22b592f950` を取り込んだ。merge は `crates/synvelis-recording` と本 slice の検証文書に触れず、主に vcs-write fault matrix と docs index だった。branch `proof/659-recording-replay-decomposition`。対象は RJ-P01/K-RJ-01 の ≤44 byte replay 分類契約だけで、K-GJ-01、Recovery ordering、gateway proof は対象外。peak memory は計測手段がないため `unmeasured`。
+
+### slice 15 Runtime Verification
+
+| Windows x64 の実行入口 | exit | 結果 |
+| --- | ---: | --- |
+| `mise run fmt-check` | 1 | 環境依存の Windows コマンド長制限 `os error 206`（[log](slice15-postmerge-runtime-lanes.txt)）。workspace 全体の Pass ではない。 |
+| `mise exec -- cargo fmt -p synvelis-recording -- --check` | 0 | 対象 package の整形 Pass（補助証拠、canonical = mise）（[log](slice15-postmerge-runtime-lanes.txt)）。 |
+| `mise run check synvelis-recording` | 0 | Pass（[log](slice15-postmerge-runtime-lanes.txt)）。 |
+| `mise run lint synvelis-recording` | 0 | Pass（[log](slice15-postmerge-runtime-lanes.txt)）。 |
+| `mise run test synvelis-recording` | 0 | Pass。unit/integration test は全件 Pass（[log](slice15-postmerge-runtime-lanes.txt)）。 |
+| `mise run test-formal` | 0 | Pass。gateway 60/60、recording 16/16（[log](slice15-postmerge-runtime-lanes.txt)）。 |
+
+追加した deterministic oracle `short_complete_frame_classification_branches` は、zero-length payload frame について valid CRC + seq0 が `BadLength`、valid CRC + seq1 が `SequenceGap`、CRC 不一致が `BadChecksum` になることを固定する。zero-length payload frame は valid record ではない。
+
+### slice 15 solver-bound の実測分類
+
+失敗は timeout/external termination であり Pass ではない。正規 lane は `mise run test-formal-kani`、probe も同じ lane から実行した。
+
+| probe | verdict / exit | 計測 | artifact |
+| --- | --- | --- | --- |
+| 旧 monolithic `replay_journal_contract_bounded`（short parser 適用後） | NotRun/cause class `solver`、runner exit 143・wrapper exit 124 | runner 358.564 秒、`VERIFICATION:- SUCCESSFUL` なし | [probe](slice15-probe-shortparse-original.txt) |
+| dynamic-length complete-frame shard | NotRun/cause class `solver`、runner exit 143・wrapper exit 124 | runner 358.942 秒 | [probe](slice15-probe-complete-frame.txt) |
+| dynamic-length header boundary shard | NotRun/cause class `solver`、runner exit 143・wrapper exit 124 | runner 178.458 秒 | [probe](slice15-probe-header-boundary.txt) |
+| payload24 固定・trailing length symbolic | NotRun/cause class `solver`、runner exit 143・wrapper exit 124 | runner 234.381 秒 | [probe](slice15-probe-complete-p24-trailing.txt) |
+| len44 固定・payload length symbolic | Pass | VT 16.594875 秒、runner 48.257 秒 | [probe](slice15-probe-complete-len44-anypayload.txt) |
+| len44 固定・全 byte 完全任意 | Pass | VT 6.481427 秒、runner 34.838 秒 | [probe](slice15-probe-exact-len44-unconstrained.txt) |
+
+したがって支配的な未完走境界は CRC 単独ではなく、動的 slice 長を solver 入力に含む形である。coverage を落とさないため、最終 proof は入力長を harness 境界で 0..=44 に分割し、各 shard 内の byte 内容を完全に任意とする。
+
+### slice 15 Formal Verification
+
+実行環境は Windows x64 上の `mise` から WSL2 Ubuntu x86_64、Kani 0.68.0、CBMC 6.11.0、`KANI_JOBS=1`。
+
+| harness / 実行 | exit / verdict | failed | Kani Verification Time / runner elapsed（秒） | artifact |
+| --- | --- | --- | --- | --- |
+| `replay_exact_len00_bounded` … `replay_exact_len44_bounded`（45 harness） | 0 / Pass | 各 harness 0 failed | max 17.80634（`replay_exact_len36_bounded`）・sum 230.89725592 / runner 379.508 | [kani](slice15-krj01-exact-length-matrix-postmerge.txt) |
+| `replay_len*` classification shards（15 harness） | 0 / Pass | 各 harness 0 failed | max 10.663963（`replay_len44_complete_frame_bounded`）・sum 49.69999255 / runner 109.241 | [kani](slice15-krj01-replay-len-shards.txt) |
+| `replay_len44_complete_payload00_bounded` | 0 / Pass | 0 of 997 failed（42 unreachable） | 16.946337 / 43.323 | [kani](slice15-krj01-payload00-exact-oracle.txt) |
+| `encode_replay_roundtrip_checkpoint_bounded` / `encode_replay_roundtrip_finalize_bounded`（regression） | 0 / Pass | 各 harness 0 of 1568 failed | finalize 140.46748・checkpoint 222.40695 / runner 405.626（直列 2 件） | [kani](slice15-krj02-roundtrip-regression.txt) |
+
+exact-length matrix は入力長以外の assume を置かない。45 shard の union は旧 `len <= 44` 任意入力領域を重複なく覆う。class 別 shardは coverage の代替ではなく、magic/version/cap/torn boundary/complete frame/zero-length/max payload の `StopReason` を pin する補助 oracle である。zero-length payload harness は独立に CRC を再計算し、CRC 不一致 → seq 非零 → payload shape 不正の分類順を検査する。run ledger は [formal-proof-runs.jsonl](formal-proof-runs.jsonl) に記録した。
+
+### slice 15 mutation / revert
+
+`M-SV659-SHORT-SEQ-CLASSIFICATION-FLIP` は short replay の seq 分類を `seq != 0` から `seq == 0` へ反転する変異（[diff](slice15-seq-classification-mutation.diff)）。変異時 `mise run test-formal` は exit 101 で、`short_complete_frame_classification_branches` が失敗した（[mutant test](slice15-seq-mutant-test-formal.txt)）。選択 Kani harness `replay_len44_complete_payload00_bounded` も exit 1・2/997 failed・`VERIFICATION:- FAILED` だった（[mutant kani](slice15-seq-mutant-payload00.kani.txt)、VT 43.038605 秒、runner 69.278 秒）。
+
+復元後は `crates/synvelis-recording/src/journal.rs` の sha256 が pre-mutation snapshot `1242e10db48a41e7aad6353a4a472b5da5cb1e472b1075c663615a894fbf31d5` と一致し、pre-mutation copy との `cmp` は exit 0 だった（[check](slice15-seq-revert-check.txt)）。post-revert `mise run test-formal` は exit 0（[runtime log](slice15-postmerge-runtime-lanes.txt)）、post-revert Kani は exit 0・0/997 failed・VT 19.726189 秒・runner 58.509 秒だった（[kani](slice15-seq-postrevert-payload00.kani.txt)）。mutation ledger は [mutation-runs.jsonl](mutation-runs.jsonl) に記録した。
+
+### slice 15 の保証範囲と残件
+
+RJ-P01/K-RJ-01 は ≤44 byte 任意入力について **Pass** とする。保証するのは panic なし、closed `StopReason`、prefix/seq/last_seq 整合、`CleanEnd` iff 全 byte 検証、verified prefix 再 replay である。この領域では最小 valid frame が 45 byte なので valid record は存在せず、verified records は常に空である。したがって valid record decode 成功、非空 verified records に対する prefix 再 replay、Chunk allocation、複数 record stream、44 byte 超入力、`MAX_PAYLOAD` 近傍の大 frame、FS recovery は保証しない。valid decode 成功は K-RJ-02 の Checkpoint/Finalize round-trip proof が固定長 kind・seq0・単一 recordに限って補うが、Chunk や複数 record へ転用しない。cap 超過 length は ≤44 byte 入力でも header 内に表現できるため class shardで `BadLength` を証明した。
+
+ローカル実走は変更範囲の証拠であり、統合受入は merge 後の対象 SHA の CI 証拠で判定する。docs index は Coordinator が統合時に整備する。K-GJ-01、Recovery ordering、runner full cause classifier、peak memory 計測基盤、Sync Commit 整備は残件である。

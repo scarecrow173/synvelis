@@ -1,0 +1,7 @@
+# revert byte comparison
+post_restore_sha256=1242e10db48a41e7aad6353a4a472b5da5cb1e472b1075c663615a894fbf31d5
+expected:
+1242e10db48a41e7aad6353a4a472b5da5cb1e472b1075c663615a894fbf31d5 *crates/synvelis-recording/src/journal.rs
+cmp_exit=0
+feature diff excluding pre-existing implementation is not used for byte check; mutation delta reversed exactly
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 *-

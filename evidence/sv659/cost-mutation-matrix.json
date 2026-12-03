@@ -367,5 +367,32 @@
     "evidence/sv659/formal-proof-runs.jsonl",
     "evidence/sv659/mutation-runs.jsonl",
     "evidence/sv659/slice3-baseline-test-formal.txt"
-  ]
+  ],
+  "slice_15": {
+    "krj01_exact_length_matrix": {
+      "harnesses": 45,
+      "verification_time_sum_seconds": 230.89725592,
+      "verification_time_max_seconds": 17.80634,
+      "runner_elapsed_seconds": 379.508,
+      "verdict": "Pass"
+    },
+    "classification_shards": {
+      "harnesses": 15,
+      "verification_time_sum_seconds": 49.69999255,
+      "runner_elapsed_seconds": 109.241,
+      "verdict": "Pass"
+    },
+    "roundtrip_regression": {
+      "verification_time_seconds": {
+        "finalize": 140.46748,
+        "checkpoint": 222.40695
+      },
+      "runner_elapsed_seconds": 405.626,
+      "verdict": "Pass"
+    },
+    "mutation": {
+      "mutation_id": "M-SV659-SHORT-SEQ-CLASSIFICATION-FLIP",
+      "verdict": "killed"
+    }
+  }
 }

@@ -160,17 +160,21 @@ compile-time に保証される（新 variant 追加はコンパイルエラー�
 | `gateway::replay_contract_bounded` | stream = 長さ ≤44 byte の任意 byte 列。`#[kani::unwind(64)]`。slice7 の現行 verdict は NotRun/cause class `solver` | 44 byte 超 stream・`MAX_PAYLOAD` cap 経路（bound 内では構造的に到達不可）。Pass していないため ≤44 byte 内の保証も未確立 | proptest `replay_arbitrary_bytes_contract`（≤512B）+ cap 実測 test |
 | `gateway::encode_replay_roundtrip_bounded` | payload = 固定 12 byte 任意列・seq0。`#[kani::unwind(48)]` | symbolic 長 payload（`Vec` 確保・memcpy の symbolic bound unwind を避けるため固定長） | proptest `encode_seq0_replays_clean`/`encode_stream_roundtrip` |
 | `gateway::nonzero_seq_is_gap_bounded` | payload = 固定 8 byte 任意列・seq = 0 以外任意 u64。`#[kani::unwind(48)]` | —（全 seq≠0 を symbolic に尽くす） | proptest `encode_nonzero_seq_is_gap` |
-| `recording::replay_journal_contract_bounded` | stream = 長さ ≤44 byte の任意 byte 列。`#[kani::unwind(40)]` | 44 byte 超 stream・cap 経路・valid record decode 成功経路（最小 valid frame は 45 byte） | proptest `replay_journal_arbitrary_bytes_contract` + cap 実測 test |
+| `recording::replay_exact_len00_bounded` … `recording::replay_exact_len44_bounded`（K-RJ-01 exact-length matrix） | 各 harness は固定長 0..=44 byte のいずれか 1 長さで、byte 内容は完全に任意。45 harness の union は元の ≤44 byte 任意 byte 列を重複なく覆う。`#[kani::unwind(40)]` | 44 byte 超 stream・valid record decode 成功経路（最小 valid frame は 45 byte）・非空 verified records・Chunk allocation・複数 record | proptest `replay_journal_arbitrary_bytes_contract` + cap 実測 test + `short_complete_frame_classification_branches` |
 | `recording::encode_replay_roundtrip_checkpoint_bounded` / `recording::encode_replay_roundtrip_finalize_bounded` | `Checkpoint`/`Finalize` を kind 別 harness に分割し、各 shard で全 field symbolic・seq0。`#[kani::unwind(64)]` | `Chunk` kind（`Vec<JournalSpan>` は symbolic span count に対し `Vec::with_capacity` で symbolic 確保 — CBMC コストのため除外）・symbolic payload 長・複数 record・FS recovery | proptest `encode_record_seq0_replays`（全 3 kind）+ Chunk cap 境界 test |
 | `recording::crc32_split_equivalence_bounded` | input = 固定 16 byte 任意列・split ≤16 symbolic。`#[kani::unwind(24)]` | 16 byte 超入力・3 以上の分割 | proptest `crc32_incremental_matches_oneshot`（≤256B・≤4 分割） |
 | `recording::session_transitions_exhaustive` | 4×4 = 全 16 pair concrete 展開 + 各 state の acceptance gate。`#[kani::unwind(8)]` | —（状態空間を全域網羅 — bound ではなく全数証明） | proptest `session_transition_agrees_with_require`/`session_acceptance_gates_are_total` |
 
 仮定:
 
-- `kani::assume(len <= STREAM_LEN)` で stream 長を bound 内に制限
-  （それ以外の入力制限 assume は置かない — 契約を弱めるため）。
-  `nonzero_seq_is_gap_bounded` の `assume(seq != 0)` は証明対象の
-  前件（non-zero seq の場合の契約）であって入力絞り込みではない。
+- K-RJ-01 の exact-length matrix は入力長を const generic な harness 境目で
+  0..=44 に分割する。各 harness は byte 内容を完全に任意とし、長さ以外の
+  入力制限 assume を置かない。したがって 45 harness の union は旧
+  `len <= 44` の入力領域を coverage-preserving に覆う。補助の class 別
+  harness（bad magic/version、cap、incomplete boundary、complete frame）
+  は期待 `StopReason` を pin する追加 oracle であり、exact-length matrix
+  の代替ではない。`nonzero_seq_is_gap_bounded` の `assume(seq != 0)` は
+  証明対象の前件（non-zero seq の場合の契約）であって入力絞り込みではない。
 - `STREAM_LEN = 44`（gateway/recording 共通）では全 `StopReason` 経路が
   到達可能である。ただし recording の最小 valid frame は Finalize の
   16+25+4=45 byte なので、44 byte 以下では valid record decode 成功、
@@ -528,3 +532,15 @@ KANI_PACKAGE=synvelis-gateway KANI_HARNESS=policy::proofs::exact_resource_covera
 KANI_PACKAGE=synvelis-gateway KANI_HARNESS=policy::proofs::grant_dimension_order_bounded KANI_JOBS=1 mise run test-formal-kani
 KANI_PACKAGE=synvelis-gateway KANI_HARNESS=policy::proofs::scoped_effects_denial_bounded KANI_JOBS=1 mise run test-formal-kani
 ```
+
+## synvelis#659 slice 15 K-RJ-01 exact-length decomposition
+
+本節は K-RJ-01 recording replay 分類契約の coverage-preserving 分解、再実行方法、保証範囲だけを同期する。K-GJ-01、Recovery ordering、gateway proof、full lane は対象外である。
+
+- selective rerun は `KANI_PACKAGE=synvelis-recording KANI_HARNESS=replay_exact_len KANI_JOBS=1 mise run test-formal-kani` である。filter は `proofs::replay_exact_len00_bounded` … `proofs::replay_exact_len44_bounded` の 45 harness に一致する。class 別 oracle は `KANI_PACKAGE=synvelis-recording KANI_HARNESS=replay_len KANI_JOBS=1 mise run test-formal-kani`、zero-length payload の強い分類 oracle は `KANI_PACKAGE=synvelis-recording KANI_HARNESS=replay_len44_complete_payload00_bounded KANI_JOBS=1 mise run test-formal-kani` で再実行する。
+- 分解は入力長だけを harness 境界で固定する。各 exact-length harness は byte 内容を完全に任意とし、magic/version/kind/seq/payload_len/payload/crc/trailing byte を条件で絞らない。45 shard の union は旧 `len <= 44` 入力領域を重複なく覆う。class 別 shard は追加 oracle であり、coverage の代替ではない。
+- 原因分類は solver bound である。dynamic length shard は header 未到達だけの領域でも 180 秒 budget を超え、complete-frame shard と symbolic trailing shardも外部停止した。一方、len44 固定の完全任意 byte probe と exact len/payload probe は完走した。したがって最小未完走境界は「CRC 単独」ではなく「動的 slice 長を含む solver 入力」である。timeout/exit 143/exit 124 は Pass に数えない。
+- 製品側では 45 byte 未満では valid record が存在しない wire invariant を `parse_short_frame_prefix` に分離し、short input が `decode_payload` と Chunk allocation へ到達しないことを明示した。wire format、CRC32、stop 優先順位、公開契約は変えない。45 byte 以上は general replay を使う。
+- exact-length matrix は WSL2 Ubuntu・Kani 0.68.0・CBMC 6.11.0・`KANI_JOBS=1` で 45/45 harness `VERIFICATION:- SUCCESSFUL`、failed checks 0、runner verdict pass、exit 0 だった。最大 Verification Time は `replay_exact_len36_bounded` の 17.80634 秒で、45 件の Verification Time 合計は 230.89725592 秒、runner elapsed は 379.508 秒だった。Verification Time はいずれも 300 秒 budget 内である。runner elapsed は compile/loading と直列 45 件の合計を含むため、個々の proof budget と混同しない。
+- 補助 class shard 15 件も `VERIFICATION:- SUCCESSFUL`・failed checks 0・runner verdict pass で、Verification Time 合計 49.69999255 秒、最大は `replay_len44_complete_frame_bounded` の 10.663963 秒だった。zero-length payload frame oracle は独立 CRC 再計算で `BadChecksum`/`SequenceGap`/`BadLength` の優先順位を pin する。
+- 保証は ≤44 byte 任意入力の malformed/truncated stream と空入力の分類契約に限る。この領域では valid record が存在しないため、valid record decode 成功、非空 verified records、非空 prefix 再 replay、Chunk allocation、複数 record、44 byte 超、cap 近傍の大 frame、FS recovery は保証しない。valid decode 成功は K-RJ-02 の Checkpoint/Finalize round-trip proof が固定長 kind・seq0・単一 record に限って補う。zero-length payload frame は valid record ではなく、CRC が正しく seq 0 でも payload shape 不正で `BadLength` である。

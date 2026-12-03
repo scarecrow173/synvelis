@@ -369,3 +369,18 @@ unsupported effect は prepare が derivation completeness を先に拒否する
 mutation は `M-SV659-CREATE-KIND-SKIP` とし、production `create_axis_denial` の kind 欠陥分岐を除去する。選択 Kani harness `policy::proofs::create_target_defects_bounded` と公開 conformance `create_target_public_matrix_fail_closed_without_budget` が Fail になること、完全 revert 後に両方が Pass になることを確認する。負例は oracle の検出能力証拠であり、保証範囲を拡大しない。
 
 対象外は `BTreeSet` internals/iterator completion、Dynamic/Snapshot scope、related closure、placement 全形態、range 端点・型不一致、args-derived/typed placement の全データ接続、実 project 作成後状態、executor、Recovery ordering である。現行 public fixture は placement args を持たず unknown field を拒否するため、malformed placement args の public bind 注入は Unsupported とする。
+
+## slice 15 K-RJ-01 exact-length decomposition の検証 matrix
+
+slice 15 は K-RJ-01 の coverage-preserving 分解だけを対象にする。K-GJ-01、Recovery ordering、gateway proof、full lane は対象外である。
+
+| ID | 対象 | 方法 | Expected | 結果 |
+| --- | --- | --- | --- | --- |
+| SV659-S15-D1 | 動的 slice 長の cost 切り分け | monolithic、dynamic complete-frame、exact len/payload、symbolic trailing の selective probe | timeout を Pass にせず最小未完走境界を記録する | monolithic/dynamic len は NotRun/cause class `solver`、exact len44 は Pass。symbolic trailing len40..44 は NotRun |
+| SV659-S15-K1 | exact-length matrix | `KANI_PACKAGE=synvelis-recording KANI_HARNESS=replay_exact_len KANI_JOBS=1 mise run test-formal-kani` | len00..44 の 45 harness が全て `VERIFICATION:- SUCCESSFUL`・failed checks 0・VT≤300s | 実施結果は evidence/sv659/verification.md |
+| SV659-S15-K2 | class 別 StopReason oracle | `KANI_PACKAGE=synvelis-recording KANI_HARNESS=replay_len KANI_JOBS=1 mise run test-formal-kani` | 空/header/bad magic/bad version/cap/torn/complete/zero-length/max payload shardが Pass | 実施結果は evidence/sv659/verification.md |
+| SV659-S15-O1 | oracle 非弱化 | diff・proptest・concrete branch test | byte 内容を任意に保ち、prefix 再 replay を残し、zero-length frame の CRC→seq→shape 分類を pin する | Pass。`short_complete_frame_classification_branches` を追加 |
+| SV659-S15-M1 | mutation/負例 | short replay の seq 分類変異を適用し、公開 test / selective Kani で検出後 byte-for-byte revert | mutant は Fail、復元後は Pass、revert diff zero | 実施結果は evidence/sv659/verification.md |
+| SV659-S15-N1 | 非回帰レーン | `mise run test-formal`、`mise run check synvelis-recording`、`mise run lint synvelis-recording`、`mise run test synvelis-recording` | exit 0 | 実施結果は evidence/sv659/verification.md |
+
+zero-length payload frame は valid record ではない。payload 0 byte の frame は wire 上 complete になり得るが、どの kind の payload shape でもないため、CRC が正しく seq 0 でも `BadLength` でなければならない。非空 verified records に対する prefix 再 replay、Chunk allocation、複数 record、44 byte 超はこの slice の保証外に残す。
