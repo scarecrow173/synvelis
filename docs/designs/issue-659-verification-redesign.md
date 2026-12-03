@@ -299,6 +299,17 @@ store 側の `apply_consumption_transition` は、write lock 内で再読取し�
 
 有限入力、独立 oracle、公開入口への接続は [検証仕様](../test-specs/issue-659-verification-redesign.md#slice-11-grantpolicy-の-budget-消費) に記録する。実行結果・mutation/revert は [実走証跡](../../evidence/sv659/verification.md#slice-11-grantpolicy-の-budget-消費) に記録する。
 
+### 7.7 slice 12 Authorization bind / external dependency conformance
+
+単位 (4) は新規 Kani proof を追加しない。`Arc<dyn ...>`、store lock、filesystem、wall clock を pure core へ写すと公開契約ではなくなるため、本単位は公開入口の conformance と既存 selective proof regression で検証する。対象は二つの connection profile であり、Property ID は増やさない。
+
+- `bind_operation`: 公開 `parse_wire` → `Gateway::bind` を通し、adapter が attest した principal/origin/adapter が wire の lookup key や payload と混同されないこと、domain が registered descriptor 由来であること、target shape/kind、domain 別 consistency、schema validation、task/grant の型付けを独立した handwritten expectation table と照合する。bind は task/grant を lookup key として型付けするだけで、存在や権限を解決しない。
+- `external_dependencies`: `GrantPolicy` を instrumented store/oracle/clock spy で観測し、短絡時に未到達依存を呼ばないこと、proactive permit → grant → lazy epoch → exact resource oracle → atomic spend の順序、commit 成功時の fresh re-read なし、spend 失敗時の fresh grant/epoch 再読取、preflight 非消費を scripted trace で照合する。oracle は個別 resource facts のみを観測し、全体 snapshot の事前取得は production seam にも test double にも存在しないことを trace で確認する。
+- store equivalence: `InMemoryPolicyStore` と `FilePolicyStore` に同一の小さい順次 script（miss/hit、issue/revoke task/permit/grant、epoch advance、consume success、revoked/expired/superseded/budget-exhausted failure）を与え、observable trace/state を比較する。`FilePolicyStore` は close/reopen 後も同じ observable state を返す。
+- oracle/clock: 小さい project fixture の `ProjectOracle` facts を handwritten expectation と独立 twin `StaticOracle` に照合する。`ManualClock` は deterministic scripted instants、`SystemClock` は smoke/type integration のみで、外部時計源の単調性は主張しない。
+
+有限入力と接続条件は [検証仕様](../test-specs/issue-659-verification-redesign.md#slice-12-authorization-bind--external-dependency-conformance)、実行結果は [実走証跡](../../evidence/sv659/verification.md#slice-12-authorization-bind--external-dependency-conformance) に記録する。本 slice の Pass は認可全体、scope/effects exact bounded proof、serde/raw JSON、transport 認証、実 executor、FS crash、append/fsync fault、並行 revoke/commit、project fence、durable ordering、Recovery model、時計源の単調性には拡大しない。
+
 ## 8. Recovery・操作順序の inventory と必要性判定
 
 ### 8.1 状態 inventory

@@ -440,6 +440,18 @@ KANI_PACKAGE=synvelis-gateway KANI_HARNESS=policy::proofs::apply_budget_state_ma
 
 公開 shell が消費要求を atomic store API へ渡し、false を Permit に変換しないこと、preflight/非 commit/Deny が消費しないこと、失敗時の fresh read と理由順序は `mise run test-formal` の接続 PT で確認する。局所 proof は実 store の lock、durable 記録順序、project commit/revoke fence、crash・並行 commit、`None` budget の全 `u64` 飽和加算、Recovery または認可全体を証明しない。結果は [slice 11 の証跡](../../evidence/sv659/verification.md#slice-11-grantpolicy-の-budget-消費) を参照する。
 
+## synvelis#659 slice 12 Authorization bind / external dependency conformance
+
+本 slice は新規 Kani proof を追加しない。`Arc<dyn ...>`、store lock、filesystem、実時計は pure proof に直接写せない blocked 領域なので、公開 PT/conformance で接続し、既存 selective proof regression 3 件を再実行する。各行は別々に実行し、harness が 1 件一致すること、`VERIFICATION:- SUCCESSFUL`、失敗 0、成功側 cover 到達、Verification Time/runner elapsed/shell wall-clock/exit を記録する。peak memory は計測手段がなければ `unmeasured` と記録する。
+
+```sh
+KANI_PACKAGE=synvelis-gateway KANI_HARNESS=policy::proofs::stage_consumption_request_bounded KANI_JOBS=1 mise run test-formal-kani
+KANI_PACKAGE=synvelis-gateway KANI_HARNESS=policy::proofs::apply_budget_state_machine_bounded KANI_JOBS=1 mise run test-formal-kani
+KANI_PACKAGE=synvelis-gateway KANI_HARNESS=policy::proofs::grant_dimension_order_bounded KANI_JOBS=1 mise run test-formal-kani
+```
+
+公開 bind/store/oracle/clock conformance は `mise run test-formal` の `formal_journal::conformance` module が担う。selective Pass は既存局所 proof の regression であり、本 slice の外部依存 conformance、認可全体、Recovery ordering、scope/effects exact bounded proof を証明しない。結果は [slice 12 の証跡](../../evidence/sv659/verification.md#slice-12-authorization-bind--external-dependency-conformance) を参照する。
+
 ## Tool-fit 候補評価（再設計は synvelis#659）
 
 以下は固定順序ではなく、Property が要求する保証強度に対する
