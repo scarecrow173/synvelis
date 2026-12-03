@@ -450,7 +450,7 @@ fn minimum_frames_leave_a_terminal_classification_attempt() {
 #[cfg(kani)]
 mod proofs {
     use super::*;
-    use synvelis_gateway::journal::ReplayOutcome;
+    use synvelis_gateway::journal::{JournalRecord, ReplayOutcome};
 
     #[kani::proof]
     #[kani::unwind(64)]
@@ -477,14 +477,17 @@ mod proofs {
         assert!(actual.records.len() == expected.records.len());
         for index in 0..bound / 20 {
             if index < expected.records.len() {
-                let expected = &expected.records[index];
-                let actual = &actual.records[index];
-                assert!(actual.seq == expected.seq);
-                assert!(expected.payload.len() <= bound);
-                assert!(actual.payload.len() == expected.payload.len());
+                let JournalRecord { seq, payload } = &expected.records[index];
+                let JournalRecord {
+                    seq: actual_seq,
+                    payload: actual_payload,
+                } = &actual.records[index];
+                assert!(actual_seq == seq);
+                assert!(payload.len() <= bound);
+                assert!(actual_payload.len() == payload.len());
                 for offset in 0..bound {
-                    if offset < expected.payload.len() {
-                        assert!(actual.payload[offset] == expected.payload[offset]);
+                    if offset < payload.len() {
+                        assert!(actual_payload[offset] == payload[offset]);
                     }
                 }
             }
