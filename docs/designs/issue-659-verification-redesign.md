@@ -150,7 +150,7 @@ matrix で使う領域 ID を先に定義する。
 | GP-P06 `commit_entry_points_agree` | `evaluate_commit`と`decide(Commit)`は同じdecision/spend | PT 64cases・Pass | PT十分・高・PT | 2つの公開entrypoint | identical twin rig。並行store変更は未証明 | 公開API接続条件としてPT維持 |
 | GP-P07 `decisions_stay_in_closed_set` | decisionは閉集合、deny reasonは契約13集合 | PT 64cases・Pass | PT十分・高・PT | decision出力 | DENY_REASONS literal pin。新reason審査は運用外 | literal pin維持。reason追加時は契約変更として同期 |
 | GP-P08 `unresolved_or_uncovered_target_denies` | unresolved/scope外targetは全stageで`target outside grant scope` | PT 64cases・Pass | Required候補・致命・PT | target coverage+oracle resolution | Exact scope中心。Dynamic/Snapshot/relatedは未証明 | Exact membershipをpure scope algebraへ分離しBE。Dynamic関連はPT/別proof |
-| GP-P09 `create_target_defects_deny` | create_within欠如/親未解決/親不許可/kind不許可はcreate拒否 | PT 64cases・Pass | Deferred BE・高・PT必須 | create axis+owner constraint | 4 defect構造化。placement全形態・実project作成後状態は未証明 | pure判定化後にBE再評価。現行はPT必須 |
+| GP-P09 `create_target_defects_deny` | create_within欠如/親未解決/親不許可/kind不許可はcreate拒否 | PT 64cases・Pass。slice 14 で finite representative bounded proof Pass | Required候補・高・PT+代表BE | create axis+owner constraint | 4 defect構造化。有限親/kind射影を証明。placement全形態・実project作成後状態は未証明 | pure `create_axis_denial` を BE 化し、公開 target/effects 接続は conformance を必須維持 |
 | GP-P10 `effects_recheck_actual_resources_and_classes` | unsupported/disclosure/transfer/uncovered readは対応reasonでdeny | PT 64cases・Pass | Required候補・致命・PT | `ScopedEffects`照合 | 4 defect。covered/stray source固定軸。effect導出と全DataAccess組合せは未証明 | effect照合をpure coreへ分離し、resource/data-access algebraの代表BE候補 |
 | GP-P11 `coverage_stable_under_repeat_and_dedup` | 重複resourceと反復評価でdecisionが変わらない | PT 64cases・Pass | Deferred BE・中・PT必須 | scope counter/dedup | reads重複+writes、非commit stage。dynamic max_members全域は未証明 | 集合へ正規化できれば代数的proof候補。現行はPT |
 | GP-P12 `grant_dimension_denies_stay_in_contract` | revoked/expired/superseded/capability/permissions/data_accessは対応reasonでdeny | PT 64cases・Pass | Required・致命・PT→BE候補 | grant dimension gate | 6 defect。clock/epochは決定的注入。連続時刻・並行更新は未証明 | 有限次元×境界前後clockでBE。clock連続域は単調性Propertyへ分離 |
@@ -315,6 +315,14 @@ store 側の `apply_consumption_transition` は、write lock 内で再読取し�
 slice 13 は GP-P08/GP-P10 のうち Exact scope と effect scope 判定の局所 core を production seam へ分離する。対象は単一 target の Known/Unresolved × Exact membership、および unsupported/read/write/delete/create/disclosure/provider transfer の有限 truth table である。入力境界は GP-P08 が 8 stage・単一 resource・関連なし、GP-P10 が四欠陥＋正例・resource 最大2・transfer 0/1・RequestApply/Commit に固定する。
 
 production では `exact_resource_membership` が typed iterator 射影、`exact_fact_coverage` が Known flag × membership boolean、`scoped_effects_denial` が unsupported → read/write/delete → create → disclosure → provider transfer の fail-closed 順序を持つ。`GrantPolicy::coverage_with_facts` と `check_effects` はこの seam を呼び、Exact shell だけを差し替える。Dynamic/Snapshot、related graph closure、create/placement の GP-P09、effects 導出全域はこの slice の proof 対象外である。
+
+### 7.9 slice 14 create target representative bounded proof
+
+slice 14 は GP-P09 の create axis を production seam へ分離する。対象は単一 create target、親 Known/Unresolved、親制約 `Any`/`OneOf` の有限射影、kind 許可/不許可の有限射影、`create_within` 欠如・親未解決・親不許可・kind 不許可・正例である。入力境界は既定どおり placement 全形態と実 project 作成後状態を除外する。
+
+production では `create_axis_denial` が create axis 有無 → 親解決 → 親許可 → kind 許可 → placement の fail-closed 順序を持ち、`resource_kind_membership` が kind の typed iterator 射影を担う。`GrantPolicy::check_create` は target-based create と effect-based create の両方から同じ seam を呼ぶ。`CreateAxisDenial` は proof 内部の順序検査用で、公開 reason は全欠陥で `creation outside grant constraints` に固定し、non-disclosure 契約を弱めない。
+
+Kani proof は no-placement 射影の有限 truth table、欠陥 precedence、lazy short-circuit、成功側到達を対象とする。placement 必須時の range 欠如は公開 conformance で fail-closed を接続するが、range 端点・型不一致・args-derived/typed placement の全データ接続は未証明に残す。現行 fixture capability は placement args を持たず schema が unknown field を拒否するため、malformed args を public bind 経路へ注入する conformance は Unsupported とする。
 
 実 `BTreeSet` 構築を直接 solver に入れる設計は採用しない。Kani 0.68.0 では `BTreeSet::from_sorted_iter` または enum 直接 codegen が infrastructure ICE になることを確認したため、typed finite projection proof と deterministic container shell connection に分離する。`BTreeSet` internals/iterator completeness を証明済みとは記録しない。prepared effects の接続は recording `PrepareAuthorizer` が production `PrepareEngine` の渡す実 `PreparedEffects` と facts oracle を記録し、実 `PreparePolicy` へ委譲する公開経路 conformance で行う。
 

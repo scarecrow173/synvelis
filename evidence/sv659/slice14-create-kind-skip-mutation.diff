@@ -1,0 +1,21 @@
+--- a/crates/synvelis-gateway/src/policy.rs
++++ b/crates/synvelis-gateway/src/policy.rs
+@@ -320,7 +320,7 @@
+     has_create_within: bool,
+     parent_known: impl FnOnce() -> bool,
+     parent_allowed: impl FnOnce() -> bool,
+-    kind_allowed: impl FnOnce() -> bool,
++    _kind_allowed: impl FnOnce() -> bool,
+     placement_required: bool,
+     placement_allowed: impl FnOnce() -> bool,
+ ) -> Option<CreateAxisDenial> {
+@@ -333,9 +333,6 @@
+     if !parent_allowed() {
+         return Some(CreateAxisDenial::ParentNotPermitted);
+     }
+-    if !kind_allowed() {
+-        return Some(CreateAxisDenial::KindNotPermitted);
+-    }
+     if placement_required && !placement_allowed() {
+         return Some(CreateAxisDenial::PlacementNotPermitted);
+     }
