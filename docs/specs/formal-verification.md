@@ -158,6 +158,7 @@ compile-time に保証される（新 variant 追加はコンパイルエラー�
 | Harness | Bound | 未証明領域 | 補完 |
 | --- | --- | --- | --- |
 | `gateway::replay_exact_len00_bounded` … `replay_exact_len44_bounded` | stream = 長さ 0..=44 byte の完全任意 byte 列を45分割。`#[kani::unwind(64)]`。slice16 の部分実走は後掲。全45件の Pass 未取得のため K-GJ-01 全体は Required / NotRun | 44 byte 超 stream・cap 近傍の有効 payload・file/recovery。cap 超過 length field の拒否は bound 内でも到達可能。部分 Pass を全域へ転用しない | proptest `replay_arbitrary_bytes_contract`（≤512B）、class/payload00 oracle、cap 実測 test |
+| `gateway::replay_partition_*` | 長さ 20..=44 byte を先頭ヘッダー不正、先頭フレーム不足、完全な先頭フレームの payload 長 0..=24 に分割。最初の2 shard の unwind 上限は4で、完全フレームは payload 長に応じて20、27、34、40。実走は後掲 | seq・CRC・payload・後続 byte は任意。全域 verdict は長さ 0..=19 と全分割の完走状況から判定する | 同上。payload00/payload24 および2件の最小 frame の独立 class oracle を併用 |
 | `gateway::encode_replay_roundtrip_bounded` | payload = 固定 12 byte 任意列・seq0。`#[kani::unwind(48)]` | symbolic 長 payload（`Vec` 確保・memcpy の symbolic bound unwind を避けるため固定長） | proptest `encode_seq0_replays_clean`/`encode_stream_roundtrip` |
 | `gateway::nonzero_seq_is_gap_bounded` | payload = 固定 8 byte 任意列・seq = 0 以外任意 u64。`#[kani::unwind(48)]` | —（全 seq≠0 を symbolic に尽くす） | proptest `encode_nonzero_seq_is_gap` |
 | `recording::replay_exact_len00_bounded` … `recording::replay_exact_len44_bounded`（K-RJ-01 exact-length matrix） | 各 harness は固定長 0..=44 byte のいずれか 1 長さで、byte 内容は完全に任意。45 harness の union は元の ≤44 byte 任意 byte 列を重複なく覆う。`#[kani::unwind(40)]` | 44 byte 超 stream・valid record decode 成功経路（最小 valid frame は 45 byte）・非空 verified records・Chunk allocation・複数 record | proptest `replay_journal_arbitrary_bytes_contract` + cap 実測 test + `short_complete_frame_classification_branches` |
@@ -559,3 +560,13 @@ K-GJ-01 は **Required / NotRun** のままである。長さ 0..=44 の45 harne
 全域未完了のため K-GJ-01 の全域 Sync Commit は更新しない。実走済みの局所 shard と K-GJ-02/03 回帰には個別の対象 SHA/source hash を残す。次は exact input length に加えて先頭 payload length を固定し、malformed header・cap/torn域との union を監査する。必要なら production parse/CRC と allocation の seam を分けるが、下位契約と caller 接続を検証せず上位 K-GJ-01 を Pass としない。Recovery/Authorization 等の残る blocking row は別の未完了事項であり、この slice で完了扱いにしない。
 
 oracle の seq 走査と records 深い比較も入力長由来の固定上限へ分解した。`records.len() <= input_len / 20` と payload 長上限を assume せず assert し、record 数・全 seq・payload 長・全 byte を比較する。上限内の全要素を検査するので元の Vec 同一性と等価で、上限超過は失敗する。`JournalRecord` の field は `..` なしの網羅的 destructuring で扱い、field 追加時に oracle 更新を要求する。
+
+## synvelis#659 slice 17 K-GJ-01 先頭フレーム分割
+
+長さ 20..=44 の任意入力を、不正ヘッダー、正常ヘッダーで先頭フレーム不足、正常ヘッダーで先頭フレームが収まる payload 長 0..=24 の各領域に分割する。入力長 0..=19 は既存の exact-length harness を使う。完全な先頭フレームの shard でも、seq、payload、CRC、後続 byte は任意であり、CRC/seq の通過や第2フレームの有無を仮定しない。
+
+各 shard は production `replay` を呼び、prefix 上限、CleanEnd と全 byte 検証の同値、0起点の seq 連番と、prefix 再 replay の CleanEnd・全 record 同一性を検査する。wire 検査順は magic、version、reserved、length/cap、入力残量、CRC、seq である。借用フレーム解析版では既存の2フレーム class が外側予算で停止したため、最終の入力分割は slice 16 の production 実装を対象とする。
+
+`replay_len43_payload23_bounded` は len43 かつ `P=23` の固定入力形状の診断 shard である。この形状は、完全な P23 frame に末尾を含み得る shard の部分集合である。
+
+K-GJ-01 全域は **Required / NotRun**。可変末尾の P23 shard が CBMC の外側予算で停止したため、全域 Sync Commit は未更新である。実走範囲と局所 verdict は [slice17 evidence](../../evidence/sv659/verification.md#slice-17-gateway-replay-decomposition) に記録する。最小 valid frame は 20 byte であり、保証対象は 44 byte 以内の stream に限る。cap 近傍の有効 payload、44 byte 超、file/FS/recovery、Authorization および製品全体は保証範囲外である。

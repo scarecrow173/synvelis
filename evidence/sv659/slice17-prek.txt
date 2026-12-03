@@ -1,0 +1,61 @@
+trim trailing whitespace.................................................Failed
+- hook id: trailing-whitespace
+- description: Trims trailing whitespace
+- exit code: 1
+- files were modified by this hook
+
+  Fixing evidence/sv659/slice17-probe-partition-incomplete.txt
+  Fixing evidence/sv659/slice17-probe-borrowed-len20.txt
+  Fixing evidence/sv659/slice17-regression-kgj02.txt
+  Fixing evidence/sv659/slice17-final-regression-classes.txt
+  Fixing evidence/sv659/slice17-regression-short-10.txt
+  Fixing evidence/sv659/slice17-final-regression-short-10.txt
+  Fixing evidence/sv659/slice17-final-regression-short-00.txt
+  Fixing evidence/sv659/slice17-final-payload-matrix.txt
+  Fixing evidence/sv659/slice17-postrevert-payload00.txt
+  Fixing evidence/sv659/slice17-probe-partition-p09.txt
+  Fixing evidence/sv659/slice17-regression-short-00.txt
+  Fixing evidence/sv659/slice17-partition-incomplete.txt
+  Fixing evidence/sv659/slice17-probe-partition-header.txt
+  Fixing evidence/sv659/slice17-partition-header.txt
+  Fixing evidence/sv659/slice17-partition-exact43-p23.txt
+  Fixing evidence/sv659/slice17-final-postrevert-payload00.txt
+  Fixing evidence/sv659/slice17-probe-partition-p00.txt
+  Fixing evidence/sv659/slice17-regression-kgj03.txt
+  Fixing evidence/sv659/slice17-final-regression-kgj02.txt
+  Fixing evidence/sv659/slice17-final-header.txt
+  Fixing evidence/sv659/slice17-partition-p09.txt
+  Fixing evidence/sv659/slice17-regression-classes.txt
+  Fixing evidence/sv659/slice17-final-incomplete.txt
+  Fixing evidence/sv659/slice17-final-regression-kgj03.txt
+  Fixing evidence/sv659/slice17-final-mutant-payload00.txt
+  Fixing evidence/sv659/slice17-final-exact43-p23.txt
+  Fixing evidence/sv659/slice17-mutant-payload00.txt
+fix end of files.........................................................Passed
+check yaml...........................................(no files to check)Skipped
+check toml...........................................(no files to check)Skipped
+mixed line ending........................................................Failed
+- hook id: mixed-line-ending
+- description: Replaces or checks mixed line endings
+- exit code: 1
+- files were modified by this hook
+
+  Fixing evidence/sv659/slice17-final-native.txt
+  Fixing evidence/sv659/slice17-native.txt
+fix utf-8 byte order marker..............................................Passed
+detect private key.......................................................Passed
+check illegal windows names..........................(no files to check)Skipped
+actionlint (changed workflows).......................(no files to check)Skipped
+Windows x64; exit=1
+
+Rerun after whitespace and line-ending normalization
+trim trailing whitespace.................................................Passed
+fix end of files.........................................................Passed
+check yaml...........................................(no files to check)Skipped
+check toml...........................................(no files to check)Skipped
+mixed line ending........................................................Passed
+fix utf-8 byte order marker..............................................Passed
+detect private key.......................................................Passed
+check illegal windows names..........................(no files to check)Skipped
+actionlint (changed workflows).......................(no files to check)Skipped
+Windows x64; exit=0

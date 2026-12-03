@@ -1,0 +1,6 @@
+pre_merge_head=9c68ef077ef9f01beb81c388f64781b09b5bae37
+main=ed1870dbb4d7968636fe8cf144f93b168c7a138a
+merged_head=0e3c6d9be710af47db2a6bcb1170a74952e6b7d2
+upstream_paths:
+evidence/vcs-write/closeout-reassessment/ledger.md
+evidence/vcs-write/closeout-reassessment/windows-run.txt

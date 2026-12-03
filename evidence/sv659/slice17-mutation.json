@@ -1,0 +1,12 @@
+{
+  "head": "7988436ed501555741467b883d336648f137cb77",
+  "source": "crates/synvelis-gateway/src/journal.rs",
+  "baseline_sha256": "DA82CAE3EC6E840CCB4E9BE04CF5A5E8227F632512D8C53A12E48E5C6F882751",
+  "mutant_sha256": "0D32680B91F82658DAE4EEAED86B90D03D8AA6609D891AFD85CBC0B27B5465C0",
+  "revert_sha256": "DA82CAE3EC6E840CCB4E9BE04CF5A5E8227F632512D8C53A12E48E5C6F882751",
+  "byte_equal": true,
+  "native_mutant_exit": 101,
+  "kani_mutant_exit": 1,
+  "native_revert_exit": 0,
+  "kani_revert_exit": 0
+}

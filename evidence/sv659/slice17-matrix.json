@@ -1,0 +1,2152 @@
+{
+  "property_id": "GJ-P01",
+  "proof_id": "K-GJ-01",
+  "requirement": "Required",
+  "property_verdict": "NotRun",
+  "whole_property_sync_commit": null,
+  "code_head": "9c68ef077ef9f01beb81c388f64781b09b5bae37",
+  "main_sync": {
+    "pre_merge_head": "9c68ef077ef9f01beb81c388f64781b09b5bae37",
+    "main": "ed1870dbb4d7968636fe8cf144f93b168c7a138a",
+    "merged_head": "0e3c6d9be710af47db2a6bcb1170a74952e6b7d2"
+  },
+  "baseline": "6d9d22ecbc099b3a6e94bb153273e5ded1d500cd",
+  "role_of_fixed_len43_payload23": "Diagnostic overlapping the payload23 shard, not its replacement.",
+  "proof_budget_seconds_per_cbmc_process": 300,
+  "existing_exact_len00_19": [
+    {
+      "harness": "replay_exact_len00_bounded",
+      "verdict": "Pass",
+      "cause": null,
+      "verification_seconds": 0.4492272,
+      "artifact": "evidence/sv659/slice17-final-regression-short-00.txt",
+      "target_sha": "9c68ef077ef9f01beb81c388f64781b09b5bae37"
+    },
+    {
+      "harness": "replay_exact_len01_bounded",
+      "verdict": "Pass",
+      "cause": null,
+      "verification_seconds": 0.48461294,
+      "artifact": "evidence/sv659/slice17-final-regression-short-00.txt",
+      "target_sha": "9c68ef077ef9f01beb81c388f64781b09b5bae37"
+    },
+    {
+      "harness": "replay_exact_len02_bounded",
+      "verdict": "Pass",
+      "cause": null,
+      "verification_seconds": 0.48831865,
+      "artifact": "evidence/sv659/slice17-final-regression-short-00.txt",
+      "target_sha": "9c68ef077ef9f01beb81c388f64781b09b5bae37"
+    },
+    {
+      "harness": "replay_exact_len03_bounded",
+      "verdict": "Pass",
+      "cause": null,
+      "verification_seconds": 0.49235198,
+      "artifact": "evidence/sv659/slice17-final-regression-short-00.txt",
+      "target_sha": "9c68ef077ef9f01beb81c388f64781b09b5bae37"
+    },
+    {
+      "harness": "replay_exact_len04_bounded",
+      "verdict": "Pass",
+      "cause": null,
+      "verification_seconds": 0.5010434,
+      "artifact": "evidence/sv659/slice17-final-regression-short-00.txt",
+      "target_sha": "9c68ef077ef9f01beb81c388f64781b09b5bae37"
+    },
+    {
+      "harness": "replay_exact_len05_bounded",
+      "verdict": "Pass",
+      "cause": null,
+      "verification_seconds": 0.46709204,
+      "artifact": "evidence/sv659/slice17-final-regression-short-00.txt",
+      "target_sha": "9c68ef077ef9f01beb81c388f64781b09b5bae37"
+    },
+    {
+      "harness": "replay_exact_len06_bounded",
+      "verdict": "Pass",
+      "cause": null,
+      "verification_seconds": 0.43609634,
+      "artifact": "evidence/sv659/slice17-final-regression-short-00.txt",
+      "target_sha": "9c68ef077ef9f01beb81c388f64781b09b5bae37"
+    },
+    {
+      "harness": "replay_exact_len07_bounded",
+      "verdict": "Pass",
+      "cause": null,
+      "verification_seconds": 0.48553535,
+      "artifact": "evidence/sv659/slice17-final-regression-short-00.txt",
+      "target_sha": "9c68ef077ef9f01beb81c388f64781b09b5bae37"
+    },
+    {
+      "harness": "replay_exact_len08_bounded",
+      "verdict": "Pass",
+      "cause": null,
+      "verification_seconds": 0.49480453,
+      "artifact": "evidence/sv659/slice17-final-regression-short-00.txt",
+      "target_sha": "9c68ef077ef9f01beb81c388f64781b09b5bae37"
+    },
+    {
+      "harness": "replay_exact_len09_bounded",
+      "verdict": "Pass",
+      "cause": null,
+      "verification_seconds": 0.47569278,
+      "artifact": "evidence/sv659/slice17-final-regression-short-00.txt",
+      "target_sha": "9c68ef077ef9f01beb81c388f64781b09b5bae37"
+    },
+    {
+      "harness": "replay_exact_len10_bounded",
+      "verdict": "Pass",
+      "cause": null,
+      "verification_seconds": 0.45651188,
+      "artifact": "evidence/sv659/slice17-final-regression-short-10.txt",
+      "target_sha": "9c68ef077ef9f01beb81c388f64781b09b5bae37"
+    },
+    {
+      "harness": "replay_exact_len11_bounded",
+      "verdict": "Pass",
+      "cause": null,
+      "verification_seconds": 0.49120525,
+      "artifact": "evidence/sv659/slice17-final-regression-short-10.txt",
+      "target_sha": "9c68ef077ef9f01beb81c388f64781b09b5bae37"
+    },
+    {
+      "harness": "replay_exact_len12_bounded",
+      "verdict": "Pass",
+      "cause": null,
+      "verification_seconds": 0.5097046,
+      "artifact": "evidence/sv659/slice17-final-regression-short-10.txt",
+      "target_sha": "9c68ef077ef9f01beb81c388f64781b09b5bae37"
+    },
+    {
+      "harness": "replay_exact_len13_bounded",
+      "verdict": "Pass",
+      "cause": null,
+      "verification_seconds": 0.45062333,
+      "artifact": "evidence/sv659/slice17-final-regression-short-10.txt",
+      "target_sha": "9c68ef077ef9f01beb81c388f64781b09b5bae37"
+    },
+    {
+      "harness": "replay_exact_len14_bounded",
+      "verdict": "Pass",
+      "cause": null,
+      "verification_seconds": 0.46443182,
+      "artifact": "evidence/sv659/slice17-final-regression-short-10.txt",
+      "target_sha": "9c68ef077ef9f01beb81c388f64781b09b5bae37"
+    },
+    {
+      "harness": "replay_exact_len15_bounded",
+      "verdict": "Pass",
+      "cause": null,
+      "verification_seconds": 0.5299988,
+      "artifact": "evidence/sv659/slice17-final-regression-short-10.txt",
+      "target_sha": "9c68ef077ef9f01beb81c388f64781b09b5bae37"
+    },
+    {
+      "harness": "replay_exact_len16_bounded",
+      "verdict": "Pass",
+      "cause": null,
+      "verification_seconds": 26.15255,
+      "artifact": "evidence/sv659/slice17-final-regression-short-10.txt",
+      "target_sha": "9c68ef077ef9f01beb81c388f64781b09b5bae37"
+    },
+    {
+      "harness": "replay_exact_len17_bounded",
+      "verdict": "Pass",
+      "cause": null,
+      "verification_seconds": 29.122688,
+      "artifact": "evidence/sv659/slice17-final-regression-short-10.txt",
+      "target_sha": "9c68ef077ef9f01beb81c388f64781b09b5bae37"
+    },
+    {
+      "harness": "replay_exact_len18_bounded",
+      "verdict": "Pass",
+      "cause": null,
+      "verification_seconds": 24.799921,
+      "artifact": "evidence/sv659/slice17-final-regression-short-10.txt",
+      "target_sha": "9c68ef077ef9f01beb81c388f64781b09b5bae37"
+    },
+    {
+      "harness": "replay_exact_len19_bounded",
+      "verdict": "Pass",
+      "cause": null,
+      "verification_seconds": 24.81065,
+      "artifact": "evidence/sv659/slice17-final-regression-short-10.txt",
+      "target_sha": "9c68ef077ef9f01beb81c388f64781b09b5bae37"
+    }
+  ],
+  "new_header_and_first_length_partitions": [
+    {
+      "harness": "replay_partition_bad_header_bounded",
+      "verdict": "Pass",
+      "cause": null,
+      "verification_seconds": 36.994495,
+      "artifact": "evidence/sv659/slice17-final-header.txt",
+      "target_sha": "9c68ef077ef9f01beb81c388f64781b09b5bae37"
+    },
+    {
+      "harness": "replay_partition_incomplete_first_frame_bounded",
+      "verdict": "Pass",
+      "cause": null,
+      "verification_seconds": 53.373295,
+      "artifact": "evidence/sv659/slice17-final-incomplete.txt",
+      "target_sha": "9c68ef077ef9f01beb81c388f64781b09b5bae37"
+    }
+  ],
+  "new_first_payload_partitions": [
+    {
+      "harness": "replay_partition_payload00_bounded",
+      "verdict": "NotRun",
+      "cause": "No run reached this harness"
+    },
+    {
+      "harness": "replay_partition_payload01_bounded",
+      "verdict": "NotRun",
+      "cause": "No run reached this harness"
+    },
+    {
+      "harness": "replay_partition_payload02_bounded",
+      "verdict": "NotRun",
+      "cause": "No run reached this harness"
+    },
+    {
+      "harness": "replay_partition_payload03_bounded",
+      "verdict": "NotRun",
+      "cause": "No run reached this harness"
+    },
+    {
+      "harness": "replay_partition_payload04_bounded",
+      "verdict": "NotRun",
+      "cause": "No run reached this harness"
+    },
+    {
+      "harness": "replay_partition_payload05_bounded",
+      "verdict": "NotRun",
+      "cause": "No run reached this harness"
+    },
+    {
+      "harness": "replay_partition_payload06_bounded",
+      "verdict": "NotRun",
+      "cause": "No run reached this harness"
+    },
+    {
+      "harness": "replay_partition_payload07_bounded",
+      "verdict": "NotRun",
+      "cause": "No run reached this harness"
+    },
+    {
+      "harness": "replay_partition_payload08_bounded",
+      "verdict": "NotRun",
+      "cause": "No run reached this harness"
+    },
+    {
+      "harness": "replay_partition_payload09_bounded",
+      "verdict": "NotRun",
+      "cause": "No run reached this harness"
+    },
+    {
+      "harness": "replay_partition_payload10_bounded",
+      "verdict": "NotRun",
+      "cause": "No run reached this harness"
+    },
+    {
+      "harness": "replay_partition_payload11_bounded",
+      "verdict": "NotRun",
+      "cause": "No run reached this harness"
+    },
+    {
+      "harness": "replay_partition_payload12_bounded",
+      "verdict": "NotRun",
+      "cause": "No run reached this harness"
+    },
+    {
+      "harness": "replay_partition_payload13_bounded",
+      "verdict": "NotRun",
+      "cause": "No run reached this harness"
+    },
+    {
+      "harness": "replay_partition_payload14_bounded",
+      "verdict": "NotRun",
+      "cause": "No run reached this harness"
+    },
+    {
+      "harness": "replay_partition_payload15_bounded",
+      "verdict": "NotRun",
+      "cause": "No run reached this harness"
+    },
+    {
+      "harness": "replay_partition_payload16_bounded",
+      "verdict": "NotRun",
+      "cause": "No run reached this harness"
+    },
+    {
+      "harness": "replay_partition_payload17_bounded",
+      "verdict": "NotRun",
+      "cause": "No run reached this harness"
+    },
+    {
+      "harness": "replay_partition_payload18_bounded",
+      "verdict": "NotRun",
+      "cause": "No run reached this harness"
+    },
+    {
+      "harness": "replay_partition_payload19_bounded",
+      "verdict": "NotRun",
+      "cause": "No run reached this harness"
+    },
+    {
+      "harness": "replay_partition_payload20_bounded",
+      "verdict": "NotRun",
+      "cause": "No run reached this harness"
+    },
+    {
+      "harness": "replay_partition_payload21_bounded",
+      "verdict": "NotRun",
+      "cause": "No run reached this harness"
+    },
+    {
+      "harness": "replay_partition_payload22_bounded",
+      "verdict": "NotRun",
+      "cause": "No run reached this harness"
+    },
+    {
+      "harness": "replay_partition_payload23_bounded",
+      "verdict": "NotRun",
+      "cause": "Resource Limit / external CBMC timeout",
+      "verification_seconds": null,
+      "artifact": "evidence/sv659/slice17-final-payload-matrix.txt",
+      "target_sha": "0e3c6d9be710af47db2a6bcb1170a74952e6b7d2"
+    },
+    {
+      "harness": "replay_partition_payload24_bounded",
+      "verdict": "NotRun",
+      "cause": "No run reached this harness"
+    }
+  ],
+  "fixed_len43_payload23_diagnostic": {
+    "harness": "replay_len43_payload23_bounded",
+    "verdict": "Pass",
+    "cause": null,
+    "verification_seconds": 74.26243,
+    "artifact": "evidence/sv659/slice17-final-exact43-p23.txt",
+    "target_sha": "9c68ef077ef9f01beb81c388f64781b09b5bae37"
+  },
+  "existing_class_oracles": [
+    {
+      "harness": "replay_class_bad_magic_bounded",
+      "verdict": "Pass",
+      "cause": null,
+      "verification_seconds": 137.84708,
+      "artifact": "evidence/sv659/slice17-final-regression-classes.txt",
+      "target_sha": "9c68ef077ef9f01beb81c388f64781b09b5bae37"
+    },
+    {
+      "harness": "replay_class_bad_version_bounded",
+      "verdict": "Pass",
+      "cause": null,
+      "verification_seconds": 142.40096,
+      "artifact": "evidence/sv659/slice17-final-regression-classes.txt",
+      "target_sha": "9c68ef077ef9f01beb81c388f64781b09b5bae37"
+    },
+    {
+      "harness": "replay_class_bad_reserved_bounded",
+      "verdict": "Pass",
+      "cause": null,
+      "verification_seconds": 135.34877,
+      "artifact": "evidence/sv659/slice17-final-regression-classes.txt",
+      "target_sha": "9c68ef077ef9f01beb81c388f64781b09b5bae37"
+    },
+    {
+      "harness": "replay_class_cap_bounded",
+      "verdict": "Pass",
+      "cause": null,
+      "verification_seconds": 146.8866,
+      "artifact": "evidence/sv659/slice17-final-regression-classes.txt",
+      "target_sha": "9c68ef077ef9f01beb81c388f64781b09b5bae37"
+    },
+    {
+      "harness": "replay_class_torn_payload_bounded",
+      "verdict": "Pass",
+      "cause": null,
+      "verification_seconds": 157.53584,
+      "artifact": "evidence/sv659/slice17-final-regression-classes.txt",
+      "target_sha": "9c68ef077ef9f01beb81c388f64781b09b5bae37"
+    },
+    {
+      "harness": "replay_class_payload00_bounded",
+      "verdict": "Pass",
+      "cause": null,
+      "verification_seconds": 76.11811,
+      "artifact": "evidence/sv659/slice17-final-postrevert-payload00.txt",
+      "target_sha": "0e3c6d9be710af47db2a6bcb1170a74952e6b7d2"
+    },
+    {
+      "harness": "replay_class_payload24_bounded",
+      "verdict": "Pass",
+      "cause": null,
+      "verification_seconds": 167.88104,
+      "artifact": "evidence/sv659/slice17-final-regression-classes.txt",
+      "target_sha": "9c68ef077ef9f01beb81c388f64781b09b5bae37"
+    },
+    {
+      "harness": "replay_class_two_minimum_frames_bounded",
+      "verdict": "Pass",
+      "cause": null,
+      "verification_seconds": 160.71272,
+      "artifact": "evidence/sv659/slice17-final-regression-classes.txt",
+      "target_sha": "9c68ef077ef9f01beb81c388f64781b09b5bae37"
+    }
+  ],
+  "regressions": {
+    "K-GJ-02": {
+      "harness": "encode_replay_roundtrip_bounded",
+      "verdict": "Pass",
+      "cause": null,
+      "verification_seconds": 37.411556,
+      "artifact": "evidence/sv659/slice17-final-regression-kgj02.txt",
+      "target_sha": "9c68ef077ef9f01beb81c388f64781b09b5bae37"
+    },
+    "K-GJ-03": {
+      "harness": "nonzero_seq_is_gap_bounded",
+      "verdict": "Pass",
+      "cause": null,
+      "verification_seconds": 27.347088,
+      "artifact": "evidence/sv659/slice17-final-regression-kgj03.txt",
+      "target_sha": "9c68ef077ef9f01beb81c388f64781b09b5bae37"
+    }
+  },
+  "runs": [
+    {
+      "schema": "syn.sv659.formal-proof-run/v1",
+      "type": "formal_proof_run",
+      "recorded_at": "2026-12-03T21:29:57.9124147Z",
+      "context": "slice17-final-exact43-p23",
+      "property_ids": [
+        "GJ-P01"
+      ],
+      "harness": "replay_len43_payload23_bounded",
+      "proof_verdict": "Pass",
+      "command": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=replay_len43_payload23_bounded KANI_JOBS=1 mise run test-formal-kani",
+      "artifact": "evidence/sv659/slice17-final-exact43-p23.txt",
+      "target_sha": "9c68ef077ef9f01beb81c388f64781b09b5bae37",
+      "source_sha256": "199FED50FEC4AD41B92D9246F4C04ECF95F35AD3F66FDE260C54F0A34D1EF0AC",
+      "harness_sha256": "016BA71ADC4F7A5F87F5EF5C36DBD48D89ADE2032CBE251C70186A26C733AA84",
+      "source_snapshot_matches_head": true,
+      "sync_sha": "9c68ef077ef9f01beb81c388f64781b09b5bae37",
+      "sync_note": "Executed local subdomain only",
+      "global_property_verdict": "NotRun",
+      "proof_group_complete": false,
+      "coverage_subdomain": "Harness-specific domain",
+      "exit_code": {
+        "mise": 0,
+        "runner_observed_cargo_kani": 0
+      },
+      "harnesses_matched": 1,
+      "harness_results": [
+        {
+          "harness": "proofs::replay_len43_payload23_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 74.26243,
+          "checks_failed": 0,
+          "checks_total": 658
+        }
+      ],
+      "runner_elapsed_seconds": 257.313,
+      "shell_elapsed_seconds": 262.8494463,
+      "cause_class": null,
+      "cbmc_internal_phase": null,
+      "oom": null,
+      "sampled_tree_peak_rss_kib": 4325376,
+      "sampled_cbmc_peak_rss_kib": 2506836,
+      "exact_peak_memory": false,
+      "environment": {
+        "host": "Windows x64",
+        "lane": "WSL2 Ubuntu",
+        "arch": "x86_64",
+        "kani": "0.68.0",
+        "cbmc": "6.11.0"
+      },
+      "branch": "proof/659-gateway-replay-decomposition-2",
+      "scope_note": "Coverage within the given bounded gateway journal input. Product acceptance is separate."
+    },
+    {
+      "schema": "syn.sv659.formal-proof-run/v1",
+      "type": "formal_proof_run",
+      "recorded_at": "2026-12-03T21:21:27.0647831Z",
+      "context": "slice17-final-header",
+      "property_ids": [
+        "GJ-P01"
+      ],
+      "harness": "replay_partition_bad_header_bounded",
+      "proof_verdict": "Pass",
+      "command": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=replay_partition_bad_header_bounded KANI_JOBS=1 mise run test-formal-kani",
+      "artifact": "evidence/sv659/slice17-final-header.txt",
+      "target_sha": "9c68ef077ef9f01beb81c388f64781b09b5bae37",
+      "source_sha256": "199FED50FEC4AD41B92D9246F4C04ECF95F35AD3F66FDE260C54F0A34D1EF0AC",
+      "harness_sha256": "016BA71ADC4F7A5F87F5EF5C36DBD48D89ADE2032CBE251C70186A26C733AA84",
+      "source_snapshot_matches_head": true,
+      "sync_sha": "9c68ef077ef9f01beb81c388f64781b09b5bae37",
+      "sync_note": "Executed local subdomain only",
+      "global_property_verdict": "NotRun",
+      "proof_group_complete": false,
+      "coverage_subdomain": "Harness-specific domain",
+      "exit_code": {
+        "mise": 0,
+        "runner_observed_cargo_kani": 0
+      },
+      "harnesses_matched": 1,
+      "harness_results": [
+        {
+          "harness": "proofs::replay_partition_bad_header_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 36.994495,
+          "checks_failed": 0,
+          "checks_total": 705
+        }
+      ],
+      "runner_elapsed_seconds": 127.579,
+      "shell_elapsed_seconds": 129.7442864,
+      "cause_class": null,
+      "cbmc_internal_phase": null,
+      "oom": null,
+      "sampled_tree_peak_rss_kib": 777300,
+      "sampled_cbmc_peak_rss_kib": 765412,
+      "exact_peak_memory": false,
+      "environment": {
+        "host": "Windows x64",
+        "lane": "WSL2 Ubuntu",
+        "arch": "x86_64",
+        "kani": "0.68.0",
+        "cbmc": "6.11.0"
+      },
+      "branch": "proof/659-gateway-replay-decomposition-2",
+      "scope_note": "Coverage within the given bounded gateway journal input. Product acceptance is separate."
+    },
+    {
+      "schema": "syn.sv659.formal-proof-run/v1",
+      "type": "formal_proof_run",
+      "recorded_at": "2026-12-03T21:23:40.0292257Z",
+      "context": "slice17-final-incomplete",
+      "property_ids": [
+        "GJ-P01"
+      ],
+      "harness": "replay_partition_incomplete_first_frame_bounded",
+      "proof_verdict": "Pass",
+      "command": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=replay_partition_incomplete_first_frame_bounded KANI_JOBS=1 mise run test-formal-kani",
+      "artifact": "evidence/sv659/slice17-final-incomplete.txt",
+      "target_sha": "9c68ef077ef9f01beb81c388f64781b09b5bae37",
+      "source_sha256": "199FED50FEC4AD41B92D9246F4C04ECF95F35AD3F66FDE260C54F0A34D1EF0AC",
+      "harness_sha256": "016BA71ADC4F7A5F87F5EF5C36DBD48D89ADE2032CBE251C70186A26C733AA84",
+      "source_snapshot_matches_head": true,
+      "sync_sha": "9c68ef077ef9f01beb81c388f64781b09b5bae37",
+      "sync_note": "Executed local subdomain only",
+      "global_property_verdict": "NotRun",
+      "proof_group_complete": false,
+      "coverage_subdomain": "Harness-specific domain",
+      "exit_code": {
+        "mise": 0,
+        "runner_observed_cargo_kani": 0
+      },
+      "harnesses_matched": 1,
+      "harness_results": [
+        {
+          "harness": "proofs::replay_partition_incomplete_first_frame_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 53.373295,
+          "checks_failed": 0,
+          "checks_total": 690
+        }
+      ],
+      "runner_elapsed_seconds": 365.497,
+      "shell_elapsed_seconds": 373.8154005,
+      "cause_class": null,
+      "cbmc_internal_phase": null,
+      "oom": null,
+      "sampled_tree_peak_rss_kib": 745416,
+      "sampled_cbmc_peak_rss_kib": 698972,
+      "exact_peak_memory": false,
+      "environment": {
+        "host": "Windows x64",
+        "lane": "WSL2 Ubuntu",
+        "arch": "x86_64",
+        "kani": "0.68.0",
+        "cbmc": "6.11.0"
+      },
+      "branch": "proof/659-gateway-replay-decomposition-2",
+      "scope_note": "Coverage within the given bounded gateway journal input. Product acceptance is separate."
+    },
+    {
+      "schema": "syn.sv659.formal-proof-run/v1",
+      "type": "formal_proof_run",
+      "recorded_at": "2026-12-03T22:02:21.4960688Z",
+      "context": "slice17-final-mutant-payload00",
+      "property_ids": [
+        "GJ-P01"
+      ],
+      "harness": "replay_class_payload00_bounded",
+      "proof_verdict": "Fail",
+      "command": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=replay_class_payload00_bounded KANI_JOBS=1 mise run test-formal-kani",
+      "artifact": "evidence/sv659/slice17-final-mutant-payload00.txt",
+      "target_sha": "0e3c6d9be710af47db2a6bcb1170a74952e6b7d2",
+      "source_sha256": "AAC771D4FA89CB4D661159A9FD92B65D4E3D3EA27240A2C6EC407F7CBBF4679B",
+      "harness_sha256": "016BA71ADC4F7A5F87F5EF5C36DBD48D89ADE2032CBE251C70186A26C733AA84",
+      "source_snapshot_matches_head": false,
+      "sync_sha": null,
+      "sync_note": "Launch snapshot differs from recorded HEAD",
+      "global_property_verdict": "NotRun",
+      "proof_group_complete": false,
+      "coverage_subdomain": "Harness-specific domain",
+      "exit_code": {
+        "mise": 1,
+        "runner_observed_cargo_kani": 1
+      },
+      "harnesses_matched": 1,
+      "harness_results": [
+        {
+          "harness": "proofs::replay_class_payload00_bounded",
+          "verdict": "Fail",
+          "verification_seconds": 59.927414,
+          "checks_failed": 1,
+          "checks_total": 676
+        }
+      ],
+      "runner_elapsed_seconds": 114.523,
+      "shell_elapsed_seconds": 115.9952952,
+      "cause_class": "Oracle or safety check failure",
+      "cbmc_internal_phase": null,
+      "oom": null,
+      "sampled_tree_peak_rss_kib": 3538392,
+      "sampled_cbmc_peak_rss_kib": 2010668,
+      "exact_peak_memory": false,
+      "environment": {
+        "host": "Windows x64",
+        "lane": "WSL2 Ubuntu",
+        "arch": "x86_64",
+        "kani": "0.68.0",
+        "cbmc": "6.11.0"
+      },
+      "branch": "proof/659-gateway-replay-decomposition-2",
+      "scope_note": "Coverage within the given bounded gateway journal input. Product acceptance is separate."
+    },
+    {
+      "schema": "syn.sv659.formal-proof-run/v1",
+      "type": "formal_proof_run",
+      "recorded_at": "2026-12-03T22:06:58.9729068Z",
+      "context": "slice17-final-payload-matrix",
+      "property_ids": [
+        "GJ-P01"
+      ],
+      "harness": "replay_partition_payload",
+      "proof_verdict": "NotRun",
+      "command": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=replay_partition_payload KANI_JOBS=1 mise run test-formal-kani",
+      "artifact": "evidence/sv659/slice17-final-payload-matrix.txt",
+      "target_sha": "0e3c6d9be710af47db2a6bcb1170a74952e6b7d2",
+      "source_sha256": "199FED50FEC4AD41B92D9246F4C04ECF95F35AD3F66FDE260C54F0A34D1EF0AC",
+      "harness_sha256": "016BA71ADC4F7A5F87F5EF5C36DBD48D89ADE2032CBE251C70186A26C733AA84",
+      "source_snapshot_matches_head": true,
+      "sync_sha": null,
+      "sync_note": null,
+      "global_property_verdict": "NotRun",
+      "proof_group_complete": false,
+      "coverage_subdomain": "Harness-specific domain",
+      "exit_code": {
+        "mise": 1,
+        "runner_observed_cargo_kani": 15
+      },
+      "harnesses_matched": 1,
+      "harness_results": [
+        {
+          "harness": "proofs::replay_partition_payload23_bounded",
+          "verdict": "NotRun",
+          "verification_seconds": null,
+          "checks_failed": null,
+          "checks_total": null
+        }
+      ],
+      "runner_elapsed_seconds": 376.459,
+      "shell_elapsed_seconds": 377.9932409,
+      "cause_class": "Resource Limit / external CBMC timeout",
+      "cbmc_internal_phase": "unknown with terse output",
+      "oom": "not observed; termination requested by monitor",
+      "sampled_tree_peak_rss_kib": 4750580,
+      "sampled_cbmc_peak_rss_kib": 4737284,
+      "exact_peak_memory": false,
+      "environment": {
+        "host": "Windows x64",
+        "lane": "WSL2 Ubuntu",
+        "arch": "x86_64",
+        "kani": "0.68.0",
+        "cbmc": "6.11.0"
+      },
+      "branch": "proof/659-gateway-replay-decomposition-2",
+      "scope_note": "Coverage within the given bounded gateway journal input. Product acceptance is separate."
+    },
+    {
+      "schema": "syn.sv659.formal-proof-run/v1",
+      "type": "formal_proof_run",
+      "recorded_at": "2026-12-03T22:04:49.7334863Z",
+      "context": "slice17-final-postrevert-payload00",
+      "property_ids": [
+        "GJ-P01"
+      ],
+      "harness": "replay_class_payload00_bounded",
+      "proof_verdict": "Pass",
+      "command": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=replay_class_payload00_bounded KANI_JOBS=1 mise run test-formal-kani",
+      "artifact": "evidence/sv659/slice17-final-postrevert-payload00.txt",
+      "target_sha": "0e3c6d9be710af47db2a6bcb1170a74952e6b7d2",
+      "source_sha256": "199FED50FEC4AD41B92D9246F4C04ECF95F35AD3F66FDE260C54F0A34D1EF0AC",
+      "harness_sha256": "016BA71ADC4F7A5F87F5EF5C36DBD48D89ADE2032CBE251C70186A26C733AA84",
+      "source_snapshot_matches_head": true,
+      "sync_sha": "0e3c6d9be710af47db2a6bcb1170a74952e6b7d2",
+      "sync_note": "Executed local subdomain only",
+      "global_property_verdict": "NotRun",
+      "proof_group_complete": false,
+      "coverage_subdomain": "Harness-specific domain",
+      "exit_code": {
+        "mise": 0,
+        "runner_observed_cargo_kani": 0
+      },
+      "harnesses_matched": 1,
+      "harness_results": [
+        {
+          "harness": "proofs::replay_class_payload00_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 76.11811,
+          "checks_failed": 0,
+          "checks_total": 676
+        }
+      ],
+      "runner_elapsed_seconds": 125.978,
+      "shell_elapsed_seconds": 127.55094,
+      "cause_class": null,
+      "cbmc_internal_phase": null,
+      "oom": null,
+      "sampled_tree_peak_rss_kib": 3475732,
+      "sampled_cbmc_peak_rss_kib": 2206376,
+      "exact_peak_memory": false,
+      "environment": {
+        "host": "Windows x64",
+        "lane": "WSL2 Ubuntu",
+        "arch": "x86_64",
+        "kani": "0.68.0",
+        "cbmc": "6.11.0"
+      },
+      "branch": "proof/659-gateway-replay-decomposition-2",
+      "scope_note": "Coverage within the given bounded gateway journal input. Product acceptance is separate."
+    },
+    {
+      "schema": "syn.sv659.formal-proof-run/v1",
+      "type": "formal_proof_run",
+      "recorded_at": "2026-12-03T21:34:22.5207425Z",
+      "context": "slice17-final-regression-classes",
+      "property_ids": [
+        "GJ-P01"
+      ],
+      "harness": "replay_class_",
+      "proof_verdict": "Pass",
+      "command": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=replay_class_ KANI_JOBS=1 mise run test-formal-kani",
+      "artifact": "evidence/sv659/slice17-final-regression-classes.txt",
+      "target_sha": "9c68ef077ef9f01beb81c388f64781b09b5bae37",
+      "source_sha256": "199FED50FEC4AD41B92D9246F4C04ECF95F35AD3F66FDE260C54F0A34D1EF0AC",
+      "harness_sha256": "016BA71ADC4F7A5F87F5EF5C36DBD48D89ADE2032CBE251C70186A26C733AA84",
+      "source_snapshot_matches_head": true,
+      "sync_sha": "9c68ef077ef9f01beb81c388f64781b09b5bae37",
+      "sync_note": "Executed local subdomain only",
+      "global_property_verdict": "NotRun",
+      "proof_group_complete": false,
+      "coverage_subdomain": "Harness-specific domain",
+      "exit_code": {
+        "mise": 0,
+        "runner_observed_cargo_kani": 0
+      },
+      "harnesses_matched": 8,
+      "harness_results": [
+        {
+          "harness": "proofs::replay_class_two_minimum_frames_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 160.71272,
+          "checks_failed": 0,
+          "checks_total": 731
+        },
+        {
+          "harness": "proofs::replay_class_payload24_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 167.88104,
+          "checks_failed": 0,
+          "checks_total": 692
+        },
+        {
+          "harness": "proofs::replay_class_payload00_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 71.94201,
+          "checks_failed": 0,
+          "checks_total": 676
+        },
+        {
+          "harness": "proofs::replay_class_torn_payload_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 157.53584,
+          "checks_failed": 0,
+          "checks_total": 656
+        },
+        {
+          "harness": "proofs::replay_class_cap_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 146.8866,
+          "checks_failed": 0,
+          "checks_total": 656
+        },
+        {
+          "harness": "proofs::replay_class_bad_reserved_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 135.34877,
+          "checks_failed": 0,
+          "checks_total": 657
+        },
+        {
+          "harness": "proofs::replay_class_bad_version_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 142.40096,
+          "checks_failed": 0,
+          "checks_total": 655
+        },
+        {
+          "harness": "proofs::replay_class_bad_magic_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 137.84708,
+          "checks_failed": 0,
+          "checks_total": 653
+        }
+      ],
+      "runner_elapsed_seconds": 1250.583,
+      "shell_elapsed_seconds": 1251.8867922,
+      "cause_class": null,
+      "cbmc_internal_phase": null,
+      "oom": null,
+      "sampled_tree_peak_rss_kib": 8843148,
+      "sampled_cbmc_peak_rss_kib": 5486576,
+      "exact_peak_memory": false,
+      "environment": {
+        "host": "Windows x64",
+        "lane": "WSL2 Ubuntu",
+        "arch": "x86_64",
+        "kani": "0.68.0",
+        "cbmc": "6.11.0"
+      },
+      "branch": "proof/659-gateway-replay-decomposition-2",
+      "scope_note": "Coverage within the given bounded gateway journal input. Product acceptance is separate."
+    },
+    {
+      "schema": "syn.sv659.formal-proof-run/v1",
+      "type": "formal_proof_run",
+      "recorded_at": "2026-12-03T21:59:22.9134370Z",
+      "context": "slice17-final-regression-kgj02",
+      "property_ids": [
+        "GJ-P03"
+      ],
+      "harness": "encode_replay_roundtrip_bounded",
+      "proof_verdict": "Pass",
+      "command": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=encode_replay_roundtrip_bounded KANI_JOBS=1 mise run test-formal-kani",
+      "artifact": "evidence/sv659/slice17-final-regression-kgj02.txt",
+      "target_sha": "9c68ef077ef9f01beb81c388f64781b09b5bae37",
+      "source_sha256": "199FED50FEC4AD41B92D9246F4C04ECF95F35AD3F66FDE260C54F0A34D1EF0AC",
+      "harness_sha256": "016BA71ADC4F7A5F87F5EF5C36DBD48D89ADE2032CBE251C70186A26C733AA84",
+      "source_snapshot_matches_head": true,
+      "sync_sha": "9c68ef077ef9f01beb81c388f64781b09b5bae37",
+      "sync_note": "Executed local subdomain only",
+      "global_property_verdict": "Pass",
+      "proof_group_complete": true,
+      "coverage_subdomain": "Harness-specific domain",
+      "exit_code": {
+        "mise": 0,
+        "runner_observed_cargo_kani": 0
+      },
+      "harnesses_matched": 1,
+      "harness_results": [
+        {
+          "harness": "proofs::encode_replay_roundtrip_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 37.411556,
+          "checks_failed": 0,
+          "checks_total": 690
+        }
+      ],
+      "runner_elapsed_seconds": 83.761,
+      "shell_elapsed_seconds": 85.0695506,
+      "cause_class": null,
+      "cbmc_internal_phase": null,
+      "oom": null,
+      "sampled_tree_peak_rss_kib": 1985452,
+      "sampled_cbmc_peak_rss_kib": 1139868,
+      "exact_peak_memory": false,
+      "environment": {
+        "host": "Windows x64",
+        "lane": "WSL2 Ubuntu",
+        "arch": "x86_64",
+        "kani": "0.68.0",
+        "cbmc": "6.11.0"
+      },
+      "branch": "proof/659-gateway-replay-decomposition-2",
+      "scope_note": "Coverage within the given bounded gateway journal input. Product acceptance is separate."
+    },
+    {
+      "schema": "syn.sv659.formal-proof-run/v1",
+      "type": "formal_proof_run",
+      "recorded_at": "2026-12-03T22:00:48.8024401Z",
+      "context": "slice17-final-regression-kgj03",
+      "property_ids": [
+        "GJ-P04"
+      ],
+      "harness": "nonzero_seq_is_gap_bounded",
+      "proof_verdict": "Pass",
+      "command": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=nonzero_seq_is_gap_bounded KANI_JOBS=1 mise run test-formal-kani",
+      "artifact": "evidence/sv659/slice17-final-regression-kgj03.txt",
+      "target_sha": "9c68ef077ef9f01beb81c388f64781b09b5bae37",
+      "source_sha256": "199FED50FEC4AD41B92D9246F4C04ECF95F35AD3F66FDE260C54F0A34D1EF0AC",
+      "harness_sha256": "016BA71ADC4F7A5F87F5EF5C36DBD48D89ADE2032CBE251C70186A26C733AA84",
+      "source_snapshot_matches_head": true,
+      "sync_sha": "9c68ef077ef9f01beb81c388f64781b09b5bae37",
+      "sync_note": "Executed local subdomain only",
+      "global_property_verdict": "Pass",
+      "proof_group_complete": true,
+      "coverage_subdomain": "Harness-specific domain",
+      "exit_code": {
+        "mise": 0,
+        "runner_observed_cargo_kani": 0
+      },
+      "harnesses_matched": 1,
+      "harness_results": [
+        {
+          "harness": "proofs::nonzero_seq_is_gap_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 27.347088,
+          "checks_failed": 0,
+          "checks_total": 658
+        }
+      ],
+      "runner_elapsed_seconds": 77.522,
+      "shell_elapsed_seconds": 78.8369609,
+      "cause_class": null,
+      "cbmc_internal_phase": null,
+      "oom": null,
+      "sampled_tree_peak_rss_kib": 1464036,
+      "sampled_cbmc_peak_rss_kib": 997496,
+      "exact_peak_memory": false,
+      "environment": {
+        "host": "Windows x64",
+        "lane": "WSL2 Ubuntu",
+        "arch": "x86_64",
+        "kani": "0.68.0",
+        "cbmc": "6.11.0"
+      },
+      "branch": "proof/659-gateway-replay-decomposition-2",
+      "scope_note": "Coverage within the given bounded gateway journal input. Product acceptance is separate."
+    },
+    {
+      "schema": "syn.sv659.formal-proof-run/v1",
+      "type": "formal_proof_run",
+      "recorded_at": "2026-12-03T21:55:15.5567366Z",
+      "context": "slice17-final-regression-short-00",
+      "property_ids": [
+        "GJ-P01"
+      ],
+      "harness": "replay_exact_len0",
+      "proof_verdict": "Pass",
+      "command": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=replay_exact_len0 KANI_JOBS=1 mise run test-formal-kani",
+      "artifact": "evidence/sv659/slice17-final-regression-short-00.txt",
+      "target_sha": "9c68ef077ef9f01beb81c388f64781b09b5bae37",
+      "source_sha256": "199FED50FEC4AD41B92D9246F4C04ECF95F35AD3F66FDE260C54F0A34D1EF0AC",
+      "harness_sha256": "016BA71ADC4F7A5F87F5EF5C36DBD48D89ADE2032CBE251C70186A26C733AA84",
+      "source_snapshot_matches_head": true,
+      "sync_sha": "9c68ef077ef9f01beb81c388f64781b09b5bae37",
+      "sync_note": "Executed local subdomain only",
+      "global_property_verdict": "NotRun",
+      "proof_group_complete": false,
+      "coverage_subdomain": "Harness-specific domain",
+      "exit_code": {
+        "mise": 0,
+        "runner_observed_cargo_kani": 0
+      },
+      "harnesses_matched": 10,
+      "harness_results": [
+        {
+          "harness": "proofs::replay_exact_len09_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.47569278,
+          "checks_failed": 0,
+          "checks_total": 637
+        },
+        {
+          "harness": "proofs::replay_exact_len08_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.49480453,
+          "checks_failed": 0,
+          "checks_total": 637
+        },
+        {
+          "harness": "proofs::replay_exact_len07_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.48553535,
+          "checks_failed": 0,
+          "checks_total": 637
+        },
+        {
+          "harness": "proofs::replay_exact_len06_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.43609634,
+          "checks_failed": 0,
+          "checks_total": 637
+        },
+        {
+          "harness": "proofs::replay_exact_len05_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.46709204,
+          "checks_failed": 0,
+          "checks_total": 637
+        },
+        {
+          "harness": "proofs::replay_exact_len04_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.5010434,
+          "checks_failed": 0,
+          "checks_total": 637
+        },
+        {
+          "harness": "proofs::replay_exact_len03_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.49235198,
+          "checks_failed": 0,
+          "checks_total": 637
+        },
+        {
+          "harness": "proofs::replay_exact_len02_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.48831865,
+          "checks_failed": 0,
+          "checks_total": 637
+        },
+        {
+          "harness": "proofs::replay_exact_len01_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.48461294,
+          "checks_failed": 0,
+          "checks_total": 637
+        },
+        {
+          "harness": "proofs::replay_exact_len00_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.4492272,
+          "checks_failed": 0,
+          "checks_total": 637
+        }
+      ],
+      "runner_elapsed_seconds": 66.634,
+      "shell_elapsed_seconds": 68.2867045,
+      "cause_class": null,
+      "cbmc_internal_phase": null,
+      "oom": null,
+      "sampled_tree_peak_rss_kib": 966236,
+      "sampled_cbmc_peak_rss_kib": 47092,
+      "exact_peak_memory": false,
+      "environment": {
+        "host": "Windows x64",
+        "lane": "WSL2 Ubuntu",
+        "arch": "x86_64",
+        "kani": "0.68.0",
+        "cbmc": "6.11.0"
+      },
+      "branch": "proof/659-gateway-replay-decomposition-2",
+      "scope_note": "Coverage within the given bounded gateway journal input. Product acceptance is separate."
+    },
+    {
+      "schema": "syn.sv659.formal-proof-run/v1",
+      "type": "formal_proof_run",
+      "recorded_at": "2026-12-03T21:56:25.6442504Z",
+      "context": "slice17-final-regression-short-10",
+      "property_ids": [
+        "GJ-P01"
+      ],
+      "harness": "replay_exact_len1",
+      "proof_verdict": "Pass",
+      "command": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=replay_exact_len1 KANI_JOBS=1 mise run test-formal-kani",
+      "artifact": "evidence/sv659/slice17-final-regression-short-10.txt",
+      "target_sha": "9c68ef077ef9f01beb81c388f64781b09b5bae37",
+      "source_sha256": "199FED50FEC4AD41B92D9246F4C04ECF95F35AD3F66FDE260C54F0A34D1EF0AC",
+      "harness_sha256": "016BA71ADC4F7A5F87F5EF5C36DBD48D89ADE2032CBE251C70186A26C733AA84",
+      "source_snapshot_matches_head": true,
+      "sync_sha": "9c68ef077ef9f01beb81c388f64781b09b5bae37",
+      "sync_note": "Executed local subdomain only",
+      "global_property_verdict": "NotRun",
+      "proof_group_complete": false,
+      "coverage_subdomain": "Harness-specific domain",
+      "exit_code": {
+        "mise": 0,
+        "runner_observed_cargo_kani": 0
+      },
+      "harnesses_matched": 10,
+      "harness_results": [
+        {
+          "harness": "proofs::replay_exact_len19_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 24.81065,
+          "checks_failed": 0,
+          "checks_total": 638
+        },
+        {
+          "harness": "proofs::replay_exact_len18_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 24.799921,
+          "checks_failed": 0,
+          "checks_total": 638
+        },
+        {
+          "harness": "proofs::replay_exact_len17_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 29.122688,
+          "checks_failed": 0,
+          "checks_total": 638
+        },
+        {
+          "harness": "proofs::replay_exact_len16_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 26.15255,
+          "checks_failed": 0,
+          "checks_total": 638
+        },
+        {
+          "harness": "proofs::replay_exact_len15_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.5299988,
+          "checks_failed": 0,
+          "checks_total": 637
+        },
+        {
+          "harness": "proofs::replay_exact_len14_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.46443182,
+          "checks_failed": 0,
+          "checks_total": 637
+        },
+        {
+          "harness": "proofs::replay_exact_len13_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.45062333,
+          "checks_failed": 0,
+          "checks_total": 637
+        },
+        {
+          "harness": "proofs::replay_exact_len12_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.5097046,
+          "checks_failed": 0,
+          "checks_total": 637
+        },
+        {
+          "harness": "proofs::replay_exact_len11_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.49120525,
+          "checks_failed": 0,
+          "checks_total": 637
+        },
+        {
+          "harness": "proofs::replay_exact_len10_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.45651188,
+          "checks_failed": 0,
+          "checks_total": 637
+        }
+      ],
+      "runner_elapsed_seconds": 174.972,
+      "shell_elapsed_seconds": 176.3722533,
+      "cause_class": null,
+      "cbmc_internal_phase": null,
+      "oom": null,
+      "sampled_tree_peak_rss_kib": 1240532,
+      "sampled_cbmc_peak_rss_kib": 1227700,
+      "exact_peak_memory": false,
+      "environment": {
+        "host": "Windows x64",
+        "lane": "WSL2 Ubuntu",
+        "arch": "x86_64",
+        "kani": "0.68.0",
+        "cbmc": "6.11.0"
+      },
+      "branch": "proof/659-gateway-replay-decomposition-2",
+      "scope_note": "Coverage within the given bounded gateway journal input. Product acceptance is separate."
+    },
+    {
+      "schema": "syn.sv659.formal-proof-run/v1",
+      "type": "formal_proof_run",
+      "recorded_at": "2026-12-03T21:11:22.2334169Z",
+      "context": "slice17-mutant-payload00",
+      "property_ids": [
+        "GJ-P01"
+      ],
+      "harness": "replay_class_payload00_bounded",
+      "proof_verdict": "Fail",
+      "command": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=replay_class_payload00_bounded KANI_JOBS=1 mise run test-formal-kani",
+      "artifact": "evidence/sv659/slice17-mutant-payload00.txt",
+      "target_sha": "7988436ed501555741467b883d336648f137cb77",
+      "source_sha256": "0D32680B91F82658DAE4EEAED86B90D03D8AA6609D891AFD85CBC0B27B5465C0",
+      "harness_sha256": "016BA71ADC4F7A5F87F5EF5C36DBD48D89ADE2032CBE251C70186A26C733AA84",
+      "source_snapshot_matches_head": false,
+      "sync_sha": null,
+      "sync_note": "Launch snapshot differs from recorded HEAD",
+      "global_property_verdict": "NotRun",
+      "proof_group_complete": false,
+      "coverage_subdomain": "Harness-specific domain",
+      "exit_code": {
+        "mise": 1,
+        "runner_observed_cargo_kani": 1
+      },
+      "harnesses_matched": 1,
+      "harness_results": [
+        {
+          "harness": "proofs::replay_class_payload00_bounded",
+          "verdict": "Fail",
+          "verification_seconds": 176.05696,
+          "checks_failed": 1,
+          "checks_total": 694
+        }
+      ],
+      "runner_elapsed_seconds": 236.474,
+      "shell_elapsed_seconds": 237.8915521,
+      "cause_class": "Oracle or safety check failure",
+      "cbmc_internal_phase": null,
+      "oom": null,
+      "sampled_tree_peak_rss_kib": 6346300,
+      "sampled_cbmc_peak_rss_kib": 5801708,
+      "exact_peak_memory": false,
+      "environment": {
+        "host": "Windows x64",
+        "lane": "WSL2 Ubuntu",
+        "arch": "x86_64",
+        "kani": "0.68.0",
+        "cbmc": "6.11.0"
+      },
+      "branch": "proof/659-gateway-replay-decomposition-2",
+      "scope_note": "Coverage within the given bounded gateway journal input. Product acceptance is separate."
+    },
+    {
+      "schema": "syn.sv659.formal-proof-run/v1",
+      "type": "formal_proof_run",
+      "recorded_at": "2026-12-03T20:50:30.5243015Z",
+      "context": "slice17-partition-exact43-p23",
+      "property_ids": [
+        "GJ-P01"
+      ],
+      "harness": "replay_len43_payload23_bounded",
+      "proof_verdict": "NotRun",
+      "command": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=replay_len43_payload23_bounded KANI_JOBS=1 mise run test-formal-kani",
+      "artifact": "evidence/sv659/slice17-partition-exact43-p23.txt",
+      "target_sha": "7988436ed501555741467b883d336648f137cb77",
+      "source_sha256": "DA82CAE3EC6E840CCB4E9BE04CF5A5E8227F632512D8C53A12E48E5C6F882751",
+      "harness_sha256": "016BA71ADC4F7A5F87F5EF5C36DBD48D89ADE2032CBE251C70186A26C733AA84",
+      "source_snapshot_matches_head": true,
+      "sync_sha": null,
+      "sync_note": null,
+      "global_property_verdict": "NotRun",
+      "proof_group_complete": false,
+      "coverage_subdomain": "Harness-specific domain",
+      "exit_code": {
+        "mise": 1,
+        "runner_observed_cargo_kani": 15
+      },
+      "harnesses_matched": 1,
+      "harness_results": [
+        {
+          "harness": "proofs::replay_len43_payload23_bounded",
+          "verdict": "NotRun",
+          "verification_seconds": null,
+          "checks_failed": null,
+          "checks_total": null
+        }
+      ],
+      "runner_elapsed_seconds": 364.998,
+      "shell_elapsed_seconds": 366.8972392,
+      "cause_class": "Resource Limit / external CBMC timeout",
+      "cbmc_internal_phase": "unknown with terse output",
+      "oom": "not observed; termination requested by monitor",
+      "sampled_tree_peak_rss_kib": 8835344,
+      "sampled_cbmc_peak_rss_kib": 8676736,
+      "exact_peak_memory": false,
+      "environment": {
+        "host": "Windows x64",
+        "lane": "WSL2 Ubuntu",
+        "arch": "x86_64",
+        "kani": "0.68.0",
+        "cbmc": "6.11.0"
+      },
+      "branch": "proof/659-gateway-replay-decomposition-2",
+      "scope_note": "Coverage within the given bounded gateway journal input. Product acceptance is separate."
+    },
+    {
+      "schema": "syn.sv659.formal-proof-run/v1",
+      "type": "formal_proof_run",
+      "recorded_at": "2026-12-03T20:43:02.0497406Z",
+      "context": "slice17-partition-header",
+      "property_ids": [
+        "GJ-P01"
+      ],
+      "harness": "replay_partition_bad_header_bounded",
+      "proof_verdict": "Pass",
+      "command": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=replay_partition_bad_header_bounded KANI_JOBS=1 mise run test-formal-kani",
+      "artifact": "evidence/sv659/slice17-partition-header.txt",
+      "target_sha": "7988436ed501555741467b883d336648f137cb77",
+      "source_sha256": "DA82CAE3EC6E840CCB4E9BE04CF5A5E8227F632512D8C53A12E48E5C6F882751",
+      "harness_sha256": "016BA71ADC4F7A5F87F5EF5C36DBD48D89ADE2032CBE251C70186A26C733AA84",
+      "source_snapshot_matches_head": true,
+      "sync_sha": "7988436ed501555741467b883d336648f137cb77",
+      "sync_note": "Executed local subdomain only",
+      "global_property_verdict": "NotRun",
+      "proof_group_complete": false,
+      "coverage_subdomain": "Harness-specific domain",
+      "exit_code": {
+        "mise": 0,
+        "runner_observed_cargo_kani": 0
+      },
+      "harnesses_matched": 1,
+      "harness_results": [
+        {
+          "harness": "proofs::replay_partition_bad_header_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 12.6175785,
+          "checks_failed": 0,
+          "checks_total": 722
+        }
+      ],
+      "runner_elapsed_seconds": 45.144,
+      "shell_elapsed_seconds": 46.4455358,
+      "cause_class": null,
+      "cbmc_internal_phase": null,
+      "oom": null,
+      "sampled_tree_peak_rss_kib": 879168,
+      "sampled_cbmc_peak_rss_kib": 867112,
+      "exact_peak_memory": false,
+      "environment": {
+        "host": "Windows x64",
+        "lane": "WSL2 Ubuntu",
+        "arch": "x86_64",
+        "kani": "0.68.0",
+        "cbmc": "6.11.0"
+      },
+      "branch": "proof/659-gateway-replay-decomposition-2",
+      "scope_note": "Coverage within the given bounded gateway journal input. Product acceptance is separate."
+    },
+    {
+      "schema": "syn.sv659.formal-proof-run/v1",
+      "type": "formal_proof_run",
+      "recorded_at": "2026-12-03T20:43:49.4177304Z",
+      "context": "slice17-partition-incomplete",
+      "property_ids": [
+        "GJ-P01"
+      ],
+      "harness": "replay_partition_incomplete_first_frame_bounded",
+      "proof_verdict": "Pass",
+      "command": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=replay_partition_incomplete_first_frame_bounded KANI_JOBS=1 mise run test-formal-kani",
+      "artifact": "evidence/sv659/slice17-partition-incomplete.txt",
+      "target_sha": "7988436ed501555741467b883d336648f137cb77",
+      "source_sha256": "DA82CAE3EC6E840CCB4E9BE04CF5A5E8227F632512D8C53A12E48E5C6F882751",
+      "harness_sha256": "016BA71ADC4F7A5F87F5EF5C36DBD48D89ADE2032CBE251C70186A26C733AA84",
+      "source_snapshot_matches_head": true,
+      "sync_sha": "7988436ed501555741467b883d336648f137cb77",
+      "sync_note": "Executed local subdomain only",
+      "global_property_verdict": "NotRun",
+      "proof_group_complete": false,
+      "coverage_subdomain": "Harness-specific domain",
+      "exit_code": {
+        "mise": 0,
+        "runner_observed_cargo_kani": 0
+      },
+      "harnesses_matched": 1,
+      "harness_results": [
+        {
+          "harness": "proofs::replay_partition_incomplete_first_frame_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 12.519564,
+          "checks_failed": 0,
+          "checks_total": 707
+        }
+      ],
+      "runner_elapsed_seconds": 44.701,
+      "shell_elapsed_seconds": 46.0975541,
+      "cause_class": null,
+      "cbmc_internal_phase": null,
+      "oom": null,
+      "sampled_tree_peak_rss_kib": 816436,
+      "sampled_cbmc_peak_rss_kib": 804420,
+      "exact_peak_memory": false,
+      "environment": {
+        "host": "Windows x64",
+        "lane": "WSL2 Ubuntu",
+        "arch": "x86_64",
+        "kani": "0.68.0",
+        "cbmc": "6.11.0"
+      },
+      "branch": "proof/659-gateway-replay-decomposition-2",
+      "scope_note": "Coverage within the given bounded gateway journal input. Product acceptance is separate."
+    },
+    {
+      "schema": "syn.sv659.formal-proof-run/v1",
+      "type": "formal_proof_run",
+      "recorded_at": "2026-12-03T20:44:36.8170453Z",
+      "context": "slice17-partition-p09",
+      "property_ids": [
+        "GJ-P01"
+      ],
+      "harness": "replay_partition_payload09_bounded",
+      "proof_verdict": "NotRun",
+      "command": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=replay_partition_payload09_bounded KANI_JOBS=1 mise run test-formal-kani",
+      "artifact": "evidence/sv659/slice17-partition-p09.txt",
+      "target_sha": "7988436ed501555741467b883d336648f137cb77",
+      "source_sha256": "DA82CAE3EC6E840CCB4E9BE04CF5A5E8227F632512D8C53A12E48E5C6F882751",
+      "harness_sha256": "016BA71ADC4F7A5F87F5EF5C36DBD48D89ADE2032CBE251C70186A26C733AA84",
+      "source_snapshot_matches_head": true,
+      "sync_sha": null,
+      "sync_note": null,
+      "global_property_verdict": "NotRun",
+      "proof_group_complete": false,
+      "coverage_subdomain": "Harness-specific domain",
+      "exit_code": {
+        "mise": 1,
+        "runner_observed_cargo_kani": 15
+      },
+      "harnesses_matched": 1,
+      "harness_results": [
+        {
+          "harness": "proofs::replay_partition_payload09_bounded",
+          "verdict": "NotRun",
+          "verification_seconds": null,
+          "checks_failed": null,
+          "checks_total": null
+        }
+      ],
+      "runner_elapsed_seconds": 348.344,
+      "shell_elapsed_seconds": 349.6844286,
+      "cause_class": "Resource Limit / external CBMC timeout",
+      "cbmc_internal_phase": "unknown with terse output",
+      "oom": "not observed; termination requested by monitor",
+      "sampled_tree_peak_rss_kib": 4816856,
+      "sampled_cbmc_peak_rss_kib": 4803396,
+      "exact_peak_memory": false,
+      "environment": {
+        "host": "Windows x64",
+        "lane": "WSL2 Ubuntu",
+        "arch": "x86_64",
+        "kani": "0.68.0",
+        "cbmc": "6.11.0"
+      },
+      "branch": "proof/659-gateway-replay-decomposition-2",
+      "scope_note": "Coverage within the given bounded gateway journal input. Product acceptance is separate."
+    },
+    {
+      "schema": "syn.sv659.formal-proof-run/v1",
+      "type": "formal_proof_run",
+      "recorded_at": "2026-12-03T21:15:43.3641595Z",
+      "context": "slice17-postrevert-payload00",
+      "property_ids": [
+        "GJ-P01"
+      ],
+      "harness": "replay_class_payload00_bounded",
+      "proof_verdict": "Pass",
+      "command": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=replay_class_payload00_bounded KANI_JOBS=1 mise run test-formal-kani",
+      "artifact": "evidence/sv659/slice17-postrevert-payload00.txt",
+      "target_sha": "7988436ed501555741467b883d336648f137cb77",
+      "source_sha256": "DA82CAE3EC6E840CCB4E9BE04CF5A5E8227F632512D8C53A12E48E5C6F882751",
+      "harness_sha256": "016BA71ADC4F7A5F87F5EF5C36DBD48D89ADE2032CBE251C70186A26C733AA84",
+      "source_snapshot_matches_head": true,
+      "sync_sha": "7988436ed501555741467b883d336648f137cb77",
+      "sync_note": "Executed local subdomain only",
+      "global_property_verdict": "NotRun",
+      "proof_group_complete": false,
+      "coverage_subdomain": "Harness-specific domain",
+      "exit_code": {
+        "mise": 0,
+        "runner_observed_cargo_kani": 0
+      },
+      "harnesses_matched": 1,
+      "harness_results": [
+        {
+          "harness": "proofs::replay_class_payload00_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 276.05713,
+          "checks_failed": 0,
+          "checks_total": 694
+        }
+      ],
+      "runner_elapsed_seconds": 331.525,
+      "shell_elapsed_seconds": 332.8773935,
+      "cause_class": null,
+      "cbmc_internal_phase": null,
+      "oom": null,
+      "sampled_tree_peak_rss_kib": 6561772,
+      "sampled_cbmc_peak_rss_kib": 5825756,
+      "exact_peak_memory": false,
+      "environment": {
+        "host": "Windows x64",
+        "lane": "WSL2 Ubuntu",
+        "arch": "x86_64",
+        "kani": "0.68.0",
+        "cbmc": "6.11.0"
+      },
+      "branch": "proof/659-gateway-replay-decomposition-2",
+      "scope_note": "Coverage within the given bounded gateway journal input. Product acceptance is separate."
+    },
+    {
+      "schema": "syn.sv659.formal-proof-run/v1",
+      "type": "formal_proof_run",
+      "recorded_at": "2026-12-03T20:16:59.9350915Z",
+      "context": "slice17-probe-borrowed-len20",
+      "property_ids": [
+        "GJ-P01"
+      ],
+      "harness": "replay_exact_len20_bounded",
+      "proof_verdict": "NotRun",
+      "command": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=replay_exact_len20_bounded KANI_JOBS=1 mise run test-formal-kani",
+      "artifact": "evidence/sv659/slice17-probe-borrowed-len20.txt",
+      "target_sha": "6d9d22ecbc099b3a6e94bb153273e5ded1d500cd",
+      "source_sha256": "DA82CAE3EC6E840CCB4E9BE04CF5A5E8227F632512D8C53A12E48E5C6F882751",
+      "harness_sha256": "0F4438EADD448DB66AEA209C2A7AD782B198AC4D3391DA24BA2E68F52630E383",
+      "source_snapshot_matches_head": false,
+      "sync_sha": null,
+      "sync_note": "Launch snapshot differs from recorded HEAD",
+      "global_property_verdict": "NotRun",
+      "proof_group_complete": false,
+      "coverage_subdomain": "Harness-specific domain",
+      "exit_code": {
+        "mise": 1,
+        "runner_observed_cargo_kani": 15
+      },
+      "harnesses_matched": 1,
+      "harness_results": [
+        {
+          "harness": "proofs::replay_exact_len20_bounded",
+          "verdict": "NotRun",
+          "verification_seconds": null,
+          "checks_failed": null,
+          "checks_total": null
+        }
+      ],
+      "runner_elapsed_seconds": 400.102,
+      "shell_elapsed_seconds": 401.708574,
+      "cause_class": "Resource Limit / external CBMC timeout",
+      "cbmc_internal_phase": "unknown with terse output",
+      "oom": "not observed; termination requested by monitor",
+      "sampled_tree_peak_rss_kib": 8236916,
+      "sampled_cbmc_peak_rss_kib": 8224040,
+      "exact_peak_memory": false,
+      "environment": {
+        "host": "Windows x64",
+        "lane": "WSL2 Ubuntu",
+        "arch": "x86_64",
+        "kani": "0.68.0",
+        "cbmc": "6.11.0"
+      },
+      "branch": "proof/659-gateway-replay-decomposition-2",
+      "scope_note": "Coverage within the given bounded gateway journal input. Product acceptance is separate."
+    },
+    {
+      "schema": "syn.sv659.formal-proof-run/v1",
+      "type": "formal_proof_run",
+      "recorded_at": "2026-12-03T20:23:43.5544068Z",
+      "context": "slice17-probe-partition-header",
+      "property_ids": [
+        "GJ-P01"
+      ],
+      "harness": "replay_partition_bad_header_bounded",
+      "proof_verdict": "NotRun",
+      "command": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=replay_partition_bad_header_bounded KANI_JOBS=1 mise run test-formal-kani",
+      "artifact": "evidence/sv659/slice17-probe-partition-header.txt",
+      "target_sha": "470a2b11c0db7529555f25a6a207a82dcd8e3ebc",
+      "source_sha256": "DA82CAE3EC6E840CCB4E9BE04CF5A5E8227F632512D8C53A12E48E5C6F882751",
+      "harness_sha256": "5365B8EB701672940BE27B24E4103F9330D1D211AA6E575E967388FC0C677781",
+      "source_snapshot_matches_head": true,
+      "sync_sha": null,
+      "sync_note": null,
+      "global_property_verdict": "NotRun",
+      "proof_group_complete": false,
+      "coverage_subdomain": "Harness-specific domain",
+      "exit_code": {
+        "mise": 1,
+        "runner_observed_cargo_kani": 15
+      },
+      "harnesses_matched": 1,
+      "harness_results": [
+        {
+          "harness": "proofs::replay_partition_bad_header_bounded",
+          "verdict": "NotRun",
+          "verification_seconds": null,
+          "checks_failed": null,
+          "checks_total": null
+        }
+      ],
+      "runner_elapsed_seconds": 364.135,
+      "shell_elapsed_seconds": 365.507854,
+      "cause_class": "Resource Limit / external CBMC timeout",
+      "cbmc_internal_phase": "unknown with terse output",
+      "oom": "not observed; termination requested by monitor",
+      "sampled_tree_peak_rss_kib": 5698428,
+      "sampled_cbmc_peak_rss_kib": 5685296,
+      "exact_peak_memory": false,
+      "environment": {
+        "host": "Windows x64",
+        "lane": "WSL2 Ubuntu",
+        "arch": "x86_64",
+        "kani": "0.68.0",
+        "cbmc": "6.11.0"
+      },
+      "branch": "proof/659-gateway-replay-decomposition-2",
+      "scope_note": "Coverage within the given bounded gateway journal input. Product acceptance is separate."
+    },
+    {
+      "schema": "syn.sv659.formal-proof-run/v1",
+      "type": "formal_proof_run",
+      "recorded_at": "2026-12-03T20:29:53.1759634Z",
+      "context": "slice17-probe-partition-incomplete",
+      "property_ids": [
+        "GJ-P01"
+      ],
+      "harness": "replay_partition_incomplete_first_frame_bounded",
+      "proof_verdict": "Pass",
+      "command": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=replay_partition_incomplete_first_frame_bounded KANI_JOBS=1 mise run test-formal-kani",
+      "artifact": "evidence/sv659/slice17-probe-partition-incomplete.txt",
+      "target_sha": "2d0b09ef088d67e3eb931de6cfa4d68a573e0267",
+      "source_sha256": "DA82CAE3EC6E840CCB4E9BE04CF5A5E8227F632512D8C53A12E48E5C6F882751",
+      "harness_sha256": "323DE11EDF46B009A01B1ABD5726BEA30C31C9597CE1529DE8EEB76FCC9B9D9C",
+      "source_snapshot_matches_head": false,
+      "sync_sha": null,
+      "sync_note": "Launch snapshot differs from recorded HEAD",
+      "global_property_verdict": "NotRun",
+      "proof_group_complete": false,
+      "coverage_subdomain": "Harness-specific domain",
+      "exit_code": {
+        "mise": 0,
+        "runner_observed_cargo_kani": 0
+      },
+      "harnesses_matched": 1,
+      "harness_results": [
+        {
+          "harness": "proofs::replay_partition_incomplete_first_frame_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 12.350795,
+          "checks_failed": 0,
+          "checks_total": 709
+        }
+      ],
+      "runner_elapsed_seconds": 57.097,
+      "shell_elapsed_seconds": 58.4574097,
+      "cause_class": null,
+      "cbmc_internal_phase": null,
+      "oom": null,
+      "sampled_tree_peak_rss_kib": 819980,
+      "sampled_cbmc_peak_rss_kib": 808140,
+      "exact_peak_memory": false,
+      "environment": {
+        "host": "Windows x64",
+        "lane": "WSL2 Ubuntu",
+        "arch": "x86_64",
+        "kani": "0.68.0",
+        "cbmc": "6.11.0"
+      },
+      "branch": "proof/659-gateway-replay-decomposition-2",
+      "scope_note": "Coverage within the given bounded gateway journal input. Product acceptance is separate."
+    },
+    {
+      "schema": "syn.sv659.formal-proof-run/v1",
+      "type": "formal_proof_run",
+      "recorded_at": "2026-12-03T20:36:58.0713566Z",
+      "context": "slice17-probe-partition-p00",
+      "property_ids": [
+        "GJ-P01"
+      ],
+      "harness": "replay_partition_payload00_bounded",
+      "proof_verdict": "NotRun",
+      "command": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=replay_partition_payload00_bounded KANI_JOBS=1 mise run test-formal-kani",
+      "artifact": "evidence/sv659/slice17-probe-partition-p00.txt",
+      "target_sha": "7988436ed501555741467b883d336648f137cb77",
+      "source_sha256": "DA82CAE3EC6E840CCB4E9BE04CF5A5E8227F632512D8C53A12E48E5C6F882751",
+      "harness_sha256": "016BA71ADC4F7A5F87F5EF5C36DBD48D89ADE2032CBE251C70186A26C733AA84",
+      "source_snapshot_matches_head": true,
+      "sync_sha": null,
+      "sync_note": null,
+      "global_property_verdict": "NotRun",
+      "proof_group_complete": false,
+      "coverage_subdomain": "Harness-specific domain",
+      "exit_code": {
+        "mise": 1,
+        "runner_observed_cargo_kani": 15
+      },
+      "harnesses_matched": 1,
+      "harness_results": [
+        {
+          "harness": "proofs::replay_partition_payload00_bounded",
+          "verdict": "NotRun",
+          "verification_seconds": null,
+          "checks_failed": null,
+          "checks_total": null
+        }
+      ],
+      "runner_elapsed_seconds": 359.861,
+      "shell_elapsed_seconds": 361.1819723,
+      "cause_class": "Resource Limit / external CBMC timeout",
+      "cbmc_internal_phase": "unknown with terse output",
+      "oom": "not observed; termination requested by monitor",
+      "sampled_tree_peak_rss_kib": 4823756,
+      "sampled_cbmc_peak_rss_kib": 4810296,
+      "exact_peak_memory": false,
+      "environment": {
+        "host": "Windows x64",
+        "lane": "WSL2 Ubuntu",
+        "arch": "x86_64",
+        "kani": "0.68.0",
+        "cbmc": "6.11.0"
+      },
+      "branch": "proof/659-gateway-replay-decomposition-2",
+      "scope_note": "Coverage within the given bounded gateway journal input. Product acceptance is separate."
+    },
+    {
+      "schema": "syn.sv659.formal-proof-run/v1",
+      "type": "formal_proof_run",
+      "recorded_at": "2026-12-03T20:30:53.3868028Z",
+      "context": "slice17-probe-partition-p09",
+      "property_ids": [
+        "GJ-P01"
+      ],
+      "harness": "replay_partition_payload09_bounded",
+      "proof_verdict": "NotRun",
+      "command": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=replay_partition_payload09_bounded KANI_JOBS=1 mise run test-formal-kani",
+      "artifact": "evidence/sv659/slice17-probe-partition-p09.txt",
+      "target_sha": "0feb4b8fb1fad786c8ba4c93f4ebc4dbee1d4bbe",
+      "source_sha256": "DA82CAE3EC6E840CCB4E9BE04CF5A5E8227F632512D8C53A12E48E5C6F882751",
+      "harness_sha256": "323DE11EDF46B009A01B1ABD5726BEA30C31C9597CE1529DE8EEB76FCC9B9D9C",
+      "source_snapshot_matches_head": true,
+      "sync_sha": null,
+      "sync_note": null,
+      "global_property_verdict": "NotRun",
+      "proof_group_complete": false,
+      "coverage_subdomain": "Harness-specific domain",
+      "exit_code": {
+        "mise": 1,
+        "runner_observed_cargo_kani": 15
+      },
+      "harnesses_matched": 1,
+      "harness_results": [
+        {
+          "harness": "proofs::replay_partition_payload09_bounded",
+          "verdict": "NotRun",
+          "verification_seconds": null,
+          "checks_failed": null,
+          "checks_total": null
+        }
+      ],
+      "runner_elapsed_seconds": 359.561,
+      "shell_elapsed_seconds": 360.8440406,
+      "cause_class": "Resource Limit / external CBMC timeout",
+      "cbmc_internal_phase": "unknown with terse output",
+      "oom": "not observed; termination requested by monitor",
+      "sampled_tree_peak_rss_kib": 6448200,
+      "sampled_cbmc_peak_rss_kib": 6434648,
+      "exact_peak_memory": false,
+      "environment": {
+        "host": "Windows x64",
+        "lane": "WSL2 Ubuntu",
+        "arch": "x86_64",
+        "kani": "0.68.0",
+        "cbmc": "6.11.0"
+      },
+      "branch": "proof/659-gateway-replay-decomposition-2",
+      "scope_note": "Coverage within the given bounded gateway journal input. Product acceptance is separate."
+    },
+    {
+      "schema": "syn.sv659.formal-proof-run/v1",
+      "type": "formal_proof_run",
+      "recorded_at": "2026-12-03T21:04:26.2174176Z",
+      "context": "slice17-regression-classes",
+      "property_ids": [
+        "GJ-P01"
+      ],
+      "harness": "replay_class_",
+      "proof_verdict": "NotRun",
+      "command": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=replay_class_ KANI_JOBS=1 mise run test-formal-kani",
+      "artifact": "evidence/sv659/slice17-regression-classes.txt",
+      "target_sha": "7988436ed501555741467b883d336648f137cb77",
+      "source_sha256": "DA82CAE3EC6E840CCB4E9BE04CF5A5E8227F632512D8C53A12E48E5C6F882751",
+      "harness_sha256": "016BA71ADC4F7A5F87F5EF5C36DBD48D89ADE2032CBE251C70186A26C733AA84",
+      "source_snapshot_matches_head": true,
+      "sync_sha": null,
+      "sync_note": null,
+      "global_property_verdict": "NotRun",
+      "proof_group_complete": false,
+      "coverage_subdomain": "Harness-specific domain",
+      "exit_code": {
+        "mise": 1,
+        "runner_observed_cargo_kani": 15
+      },
+      "harnesses_matched": 1,
+      "harness_results": [
+        {
+          "harness": "proofs::replay_class_two_minimum_frames_bounded",
+          "verdict": "NotRun",
+          "verification_seconds": null,
+          "checks_failed": null,
+          "checks_total": null
+        }
+      ],
+      "runner_elapsed_seconds": 364.836,
+      "shell_elapsed_seconds": 366.3604741,
+      "cause_class": "Resource Limit / external CBMC timeout",
+      "cbmc_internal_phase": "unknown with terse output",
+      "oom": "not observed; termination requested by monitor",
+      "sampled_tree_peak_rss_kib": 4579892,
+      "sampled_cbmc_peak_rss_kib": 4566816,
+      "exact_peak_memory": false,
+      "environment": {
+        "host": "Windows x64",
+        "lane": "WSL2 Ubuntu",
+        "arch": "x86_64",
+        "kani": "0.68.0",
+        "cbmc": "6.11.0"
+      },
+      "branch": "proof/659-gateway-replay-decomposition-2",
+      "scope_note": "Coverage within the given bounded gateway journal input. Product acceptance is separate."
+    },
+    {
+      "schema": "syn.sv659.formal-proof-run/v1",
+      "type": "formal_proof_run",
+      "recorded_at": "2026-12-03T21:00:47.7233164Z",
+      "context": "slice17-regression-kgj02",
+      "property_ids": [
+        "GJ-P03"
+      ],
+      "harness": "encode_replay_roundtrip_bounded",
+      "proof_verdict": "Pass",
+      "command": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=encode_replay_roundtrip_bounded KANI_JOBS=1 mise run test-formal-kani",
+      "artifact": "evidence/sv659/slice17-regression-kgj02.txt",
+      "target_sha": "7988436ed501555741467b883d336648f137cb77",
+      "source_sha256": "DA82CAE3EC6E840CCB4E9BE04CF5A5E8227F632512D8C53A12E48E5C6F882751",
+      "harness_sha256": "016BA71ADC4F7A5F87F5EF5C36DBD48D89ADE2032CBE251C70186A26C733AA84",
+      "source_snapshot_matches_head": true,
+      "sync_sha": "7988436ed501555741467b883d336648f137cb77",
+      "sync_note": "Executed local subdomain only",
+      "global_property_verdict": "Pass",
+      "proof_group_complete": true,
+      "coverage_subdomain": "Harness-specific domain",
+      "exit_code": {
+        "mise": 0,
+        "runner_observed_cargo_kani": 0
+      },
+      "harnesses_matched": 1,
+      "harness_results": [
+        {
+          "harness": "proofs::encode_replay_roundtrip_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 59.732285,
+          "checks_failed": 0,
+          "checks_total": 700
+        }
+      ],
+      "runner_elapsed_seconds": 107.722,
+      "shell_elapsed_seconds": 109.0010306,
+      "cause_class": null,
+      "cbmc_internal_phase": null,
+      "oom": null,
+      "sampled_tree_peak_rss_kib": 2893736,
+      "sampled_cbmc_peak_rss_kib": 2498500,
+      "exact_peak_memory": false,
+      "environment": {
+        "host": "Windows x64",
+        "lane": "WSL2 Ubuntu",
+        "arch": "x86_64",
+        "kani": "0.68.0",
+        "cbmc": "6.11.0"
+      },
+      "branch": "proof/659-gateway-replay-decomposition-2",
+      "scope_note": "Coverage within the given bounded gateway journal input. Product acceptance is separate."
+    },
+    {
+      "schema": "syn.sv659.formal-proof-run/v1",
+      "type": "formal_proof_run",
+      "recorded_at": "2026-12-03T21:02:37.4976909Z",
+      "context": "slice17-regression-kgj03",
+      "property_ids": [
+        "GJ-P04"
+      ],
+      "harness": "nonzero_seq_is_gap_bounded",
+      "proof_verdict": "Pass",
+      "command": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=nonzero_seq_is_gap_bounded KANI_JOBS=1 mise run test-formal-kani",
+      "artifact": "evidence/sv659/slice17-regression-kgj03.txt",
+      "target_sha": "7988436ed501555741467b883d336648f137cb77",
+      "source_sha256": "DA82CAE3EC6E840CCB4E9BE04CF5A5E8227F632512D8C53A12E48E5C6F882751",
+      "harness_sha256": "016BA71ADC4F7A5F87F5EF5C36DBD48D89ADE2032CBE251C70186A26C733AA84",
+      "source_snapshot_matches_head": true,
+      "sync_sha": "7988436ed501555741467b883d336648f137cb77",
+      "sync_note": "Executed local subdomain only",
+      "global_property_verdict": "Pass",
+      "proof_group_complete": true,
+      "coverage_subdomain": "Harness-specific domain",
+      "exit_code": {
+        "mise": 0,
+        "runner_observed_cargo_kani": 0
+      },
+      "harnesses_matched": 1,
+      "harness_results": [
+        {
+          "harness": "proofs::nonzero_seq_is_gap_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 57.09831,
+          "checks_failed": 0,
+          "checks_total": 668
+        }
+      ],
+      "runner_elapsed_seconds": 106.3,
+      "shell_elapsed_seconds": 107.5903726,
+      "cause_class": null,
+      "cbmc_internal_phase": null,
+      "oom": null,
+      "sampled_tree_peak_rss_kib": 2454356,
+      "sampled_cbmc_peak_rss_kib": 2335920,
+      "exact_peak_memory": false,
+      "environment": {
+        "host": "Windows x64",
+        "lane": "WSL2 Ubuntu",
+        "arch": "x86_64",
+        "kani": "0.68.0",
+        "cbmc": "6.11.0"
+      },
+      "branch": "proof/659-gateway-replay-decomposition-2",
+      "scope_note": "Coverage within the given bounded gateway journal input. Product acceptance is separate."
+    },
+    {
+      "schema": "syn.sv659.formal-proof-run/v1",
+      "type": "formal_proof_run",
+      "recorded_at": "2026-12-03T20:56:40.8463751Z",
+      "context": "slice17-regression-short-00",
+      "property_ids": [
+        "GJ-P01"
+      ],
+      "harness": "replay_exact_len0",
+      "proof_verdict": "Pass",
+      "command": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=replay_exact_len0 KANI_JOBS=1 mise run test-formal-kani",
+      "artifact": "evidence/sv659/slice17-regression-short-00.txt",
+      "target_sha": "7988436ed501555741467b883d336648f137cb77",
+      "source_sha256": "DA82CAE3EC6E840CCB4E9BE04CF5A5E8227F632512D8C53A12E48E5C6F882751",
+      "harness_sha256": "016BA71ADC4F7A5F87F5EF5C36DBD48D89ADE2032CBE251C70186A26C733AA84",
+      "source_snapshot_matches_head": true,
+      "sync_sha": "7988436ed501555741467b883d336648f137cb77",
+      "sync_note": "Executed local subdomain only",
+      "global_property_verdict": "NotRun",
+      "proof_group_complete": false,
+      "coverage_subdomain": "Harness-specific domain",
+      "exit_code": {
+        "mise": 0,
+        "runner_observed_cargo_kani": 0
+      },
+      "harnesses_matched": 10,
+      "harness_results": [
+        {
+          "harness": "proofs::replay_exact_len09_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.5011271,
+          "checks_failed": 0,
+          "checks_total": 654
+        },
+        {
+          "harness": "proofs::replay_exact_len08_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.5204587,
+          "checks_failed": 0,
+          "checks_total": 654
+        },
+        {
+          "harness": "proofs::replay_exact_len07_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.5074289,
+          "checks_failed": 0,
+          "checks_total": 654
+        },
+        {
+          "harness": "proofs::replay_exact_len06_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.51631296,
+          "checks_failed": 0,
+          "checks_total": 654
+        },
+        {
+          "harness": "proofs::replay_exact_len05_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.47167462,
+          "checks_failed": 0,
+          "checks_total": 654
+        },
+        {
+          "harness": "proofs::replay_exact_len04_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.49038872,
+          "checks_failed": 0,
+          "checks_total": 654
+        },
+        {
+          "harness": "proofs::replay_exact_len03_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.45418486,
+          "checks_failed": 0,
+          "checks_total": 654
+        },
+        {
+          "harness": "proofs::replay_exact_len02_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.4603088,
+          "checks_failed": 0,
+          "checks_total": 654
+        },
+        {
+          "harness": "proofs::replay_exact_len01_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.4601666,
+          "checks_failed": 0,
+          "checks_total": 654
+        },
+        {
+          "harness": "proofs::replay_exact_len00_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.45245987,
+          "checks_failed": 0,
+          "checks_total": 654
+        }
+      ],
+      "runner_elapsed_seconds": 68.349,
+      "shell_elapsed_seconds": 69.7793206,
+      "cause_class": null,
+      "cbmc_internal_phase": null,
+      "oom": null,
+      "sampled_tree_peak_rss_kib": 971716,
+      "sampled_cbmc_peak_rss_kib": 44800,
+      "exact_peak_memory": false,
+      "environment": {
+        "host": "Windows x64",
+        "lane": "WSL2 Ubuntu",
+        "arch": "x86_64",
+        "kani": "0.68.0",
+        "cbmc": "6.11.0"
+      },
+      "branch": "proof/659-gateway-replay-decomposition-2",
+      "scope_note": "Coverage within the given bounded gateway journal input. Product acceptance is separate."
+    },
+    {
+      "schema": "syn.sv659.formal-proof-run/v1",
+      "type": "formal_proof_run",
+      "recorded_at": "2026-12-03T20:57:51.5005140Z",
+      "context": "slice17-regression-short-10",
+      "property_ids": [
+        "GJ-P01"
+      ],
+      "harness": "replay_exact_len1",
+      "proof_verdict": "Pass",
+      "command": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=replay_exact_len1 KANI_JOBS=1 mise run test-formal-kani",
+      "artifact": "evidence/sv659/slice17-regression-short-10.txt",
+      "target_sha": "7988436ed501555741467b883d336648f137cb77",
+      "source_sha256": "DA82CAE3EC6E840CCB4E9BE04CF5A5E8227F632512D8C53A12E48E5C6F882751",
+      "harness_sha256": "016BA71ADC4F7A5F87F5EF5C36DBD48D89ADE2032CBE251C70186A26C733AA84",
+      "source_snapshot_matches_head": true,
+      "sync_sha": "7988436ed501555741467b883d336648f137cb77",
+      "sync_note": "Executed local subdomain only",
+      "global_property_verdict": "NotRun",
+      "proof_group_complete": false,
+      "coverage_subdomain": "Harness-specific domain",
+      "exit_code": {
+        "mise": 0,
+        "runner_observed_cargo_kani": 0
+      },
+      "harnesses_matched": 10,
+      "harness_results": [
+        {
+          "harness": "proofs::replay_exact_len19_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 25.85805,
+          "checks_failed": 0,
+          "checks_total": 655
+        },
+        {
+          "harness": "proofs::replay_exact_len18_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 26.225475,
+          "checks_failed": 0,
+          "checks_total": 655
+        },
+        {
+          "harness": "proofs::replay_exact_len17_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 25.799072,
+          "checks_failed": 0,
+          "checks_total": 655
+        },
+        {
+          "harness": "proofs::replay_exact_len16_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 25.64597,
+          "checks_failed": 0,
+          "checks_total": 655
+        },
+        {
+          "harness": "proofs::replay_exact_len15_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.47388786,
+          "checks_failed": 0,
+          "checks_total": 654
+        },
+        {
+          "harness": "proofs::replay_exact_len14_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.5467375,
+          "checks_failed": 0,
+          "checks_total": 654
+        },
+        {
+          "harness": "proofs::replay_exact_len13_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.53104866,
+          "checks_failed": 0,
+          "checks_total": 654
+        },
+        {
+          "harness": "proofs::replay_exact_len12_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.50882244,
+          "checks_failed": 0,
+          "checks_total": 654
+        },
+        {
+          "harness": "proofs::replay_exact_len11_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.4348765,
+          "checks_failed": 0,
+          "checks_total": 654
+        },
+        {
+          "harness": "proofs::replay_exact_len10_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.45629132,
+          "checks_failed": 0,
+          "checks_total": 654
+        }
+      ],
+      "runner_elapsed_seconds": 173.863,
+      "shell_elapsed_seconds": 175.1492837,
+      "cause_class": null,
+      "cbmc_internal_phase": null,
+      "oom": null,
+      "sampled_tree_peak_rss_kib": 1451292,
+      "sampled_cbmc_peak_rss_kib": 1399300,
+      "exact_peak_memory": false,
+      "environment": {
+        "host": "Windows x64",
+        "lane": "WSL2 Ubuntu",
+        "arch": "x86_64",
+        "kani": "0.68.0",
+        "cbmc": "6.11.0"
+      },
+      "branch": "proof/659-gateway-replay-decomposition-2",
+      "scope_note": "Coverage within the given bounded gateway journal input. Product acceptance is separate."
+    }
+  ]
+}
