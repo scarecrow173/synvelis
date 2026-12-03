@@ -353,3 +353,4 @@ Directory: `docs/designs`
 | DESIGN-036Sv97CloseoutEval01 | sv#97 closeout evaluation — evidence 照合・lane 分離・close 判定の設計 | approved | [sv97-closeout-evaluation.md](./sv97-closeout-evaluation.md) |
 | DESIGN-oUrOomvnZMA5AM8kCylUEWGZH | SV#28 Ruviform pin 更新設計（c6d87d19 → 29ee7958） | approved | [sv28-ruviform-pin-29ee7958.md](./sv28-ruviform-pin-29ee7958.md) |
 | DESIGN-vcs-git-large-history | VCS-GIT large-history batched metadata design | approved | [vcs-git-large-history.md](./vcs-git-large-history.md) |
+| — | sv659 closeout reassessment — 照合設計 | draft | [sv659-closeout-reassessment.md](./sv659-closeout-reassessment.md) |
