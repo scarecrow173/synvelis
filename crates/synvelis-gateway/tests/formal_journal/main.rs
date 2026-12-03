@@ -35,6 +35,7 @@
 //! bounds and assumptions are documented in
 //! `docs/specs/formal-verification.md`.
 
+mod conformance;
 mod policy;
 mod strategies;
 mod wire;

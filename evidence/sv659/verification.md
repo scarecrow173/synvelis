@@ -606,3 +606,39 @@ slice 1 は scope 内で完了した。slice 2 は selective interface、fail-cl
 | M-GP-STAGE-NONCOMMIT-SPEND | Killed。変異時 Kani exit 1・公開 PT exit 101。復元は `slice11-mgp-stage-noncommit-spend-revert-check.txt.gz` で確認し、復元後 Kani exit 0・PT exit 0。peak memory は全件 `unmeasured`。 |
 
 初回の budget harness 実装は concrete 全件展開で外部 360 秒監視に達し、配列 index 境界の harness 誤りもあった。いずれも製品反証ではなく、symbolic な有限射影と 4 回の逐次 machine へ境界を修正した後の結果だけを上表の verdict とする。対象外は durable ordering、crash/並行 commit、Recovery、`None` budget の全 `u64` 飽和責務である。
+
+## slice 12 Authorization bind / external dependency conformance
+
+base `744a852844db047e6bbc50cf37f26a505903aa03`、branch `feature/659-authorization-conformance`。本 slice は新規 Kani proof を追加せず、bind/store/oracle/clock の公開 conformance と既存 selective regression を検証した。peak memory は計測手段がないため全件 `unmeasured`。
+
+### slice 12 Runtime Verification
+
+| Windows x64 の実行入口 | exit | 結果 |
+| --- | ---: | --- |
+| `mise run fmt-check` | 1 | 環境依存の Windows コマンド長制限 `os error 206`（[log](slice12-fmt-check.txt)）。workspace 全体の Pass ではない。 |
+| `mise exec -- cargo fmt -p synvelis-gateway -- --check` | 0 | 対象 package の整形 Pass（補助証拠、canonical = mise）。 |
+| `mise run check synvelis-gateway` | 0 | Pass（[log](slice12-check.txt)）。 |
+| `mise run lint synvelis-gateway` | 0 | Pass（[log](slice12-lint.txt)）。 |
+| `mise run test synvelis-gateway` | 0 | Pass（[log](slice12-test.txt)）。 |
+| `mise run test-formal` | 0 | Pass。gateway 51/51、recording 15/15（[log](slice12-test-formal.txt)）。 |
+| `mise exec -- prek run --all-files` | 0 | Pass（[final log](slice12-prek-final.txt)）。 |
+
+`formal_journal::conformance` の 13 test が bind positive/negative、dependency trace、store reopen equivalence、project oracle、clock smoke をカバーする。`memory_and_file_stores_are_observably_equivalent_across_reopen` は memory/file の同一 script trace と file reopen 後 state を照合した。
+
+### slice 12 Formal Verification（selective regression）
+
+| harness | exit / runner | failed / cover | Kani / runner / shell（秒） | artifact |
+| --- | --- | --- | --- | --- |
+| `policy::proofs::stage_consumption_request_bounded` | 0 / pass | 0 of 774 failed（29 unreachable）/ 4 of 4 | 12.221252 / 87.757 / 89 | [kani](slice12-stage-consumption-request.kani.txt.gz) |
+| `policy::proofs::apply_budget_state_machine_bounded` | 0 / pass | 0 of 199 failed（1 unreachable）/ 4 of 4 | 1.7465048 / 45.8 / 47 | [kani](slice12-apply-budget-state-machine.kani.txt.gz) |
+| `policy::proofs::grant_dimension_order_bounded` | 0 / pass | 0 of 306 failed（1 unreachable）/ 8 of 8 | 4.76491 / 49.921 / 51 | [kani](slice12-grant-dimension-order.kani.txt.gz) |
+
+実行環境は Windows x64 上の `mise` から WSL2 Ubuntu 24.04.4 LTS x86_64、Kani 0.68.0、CBMC 6.11.0。成功側 cover はいずれも到達した。これらは既存局所 proof の regression であり、外部依存 shell・認可全体・Recovery ordering を新たに証明しない。run ledger は [formal-proof-runs.jsonl](formal-proof-runs.jsonl) に記録した。
+
+### slice 12 mutation / revert
+
+`M-SV659-FILE-CONSUME-SKIP` は `FilePolicyStore::try_consume_apply` が durable `Consume` append をスキップする変異（[diff](slice12-msv659-file-consume-skip-mutation.diff)）。変異時 `mise run test-formal` は exit 101、`conformance::memory_and_file_stores_are_observably_equivalent_across_reopen` が reopen 後の `consumed_applies` 欠落を検出した（[mutant](slice12-msv659-file-consume-skip-mutant-test-formal.txt.gz)、shell 33 秒）。`git apply -R` で完全 revert し、`git diff --exit-code -- crates/synvelis-gateway/src/durable_policy.rs` は exit 0（[check](slice12-msv659-file-consume-skip-revert-diff-check.txt.gz)）。post-revert `mise run test-formal` は exit 0（[log](slice12-msv659-file-consume-skip-post-revert-test-formal.txt.gz)、shell 10 秒）。mutation ledger は [mutation-runs.jsonl](mutation-runs.jsonl) に記録した。
+
+### slice 12 の保証範囲と残件
+
+bind/store/oracle/clock の positive conformance と negative/fail-closed case は公開入口で Pass。ただしこの結果は serde/raw JSON 全域、transport 認証、実 executor、scope/effects exact bounded proof、FS crash、append/fsync fault、並行 revoke/commit、project fence、durable ordering、Recovery model、時計源の単調性を証明しない。ordering model、K-RJ-01/K-GJ-01、runner full cause classifier、peak memory 計測基盤、Sync Commit は残件。docs index は Coordinator が統合時に整備する。ローカル実走は変更範囲の証拠であり、統合受入は merge 後の対象 SHA の CI 証拠で判定する。

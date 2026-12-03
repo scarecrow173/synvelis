@@ -94,7 +94,8 @@
     "descriptor_gate_selective_kani": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=policy::proofs::descriptor_gate_bounded KANI_JOBS=1 mise run test-formal-kani",
     "grant_dimensions_selective_kani": "KANI_PACKAGE=synvelis-gateway KANI_JOBS=1 KANI_HARNESS=policy::proofs::<harness> mise run test-formal-kani; 各 harness を別々に選択: grant_capability_set_bounded, grant_permission_set_bounded, grant_data_access_set_bounded, grant_dimension_order_bounded",
     "future_conformance": "後続でケースを formal lane または mise run test synvelis-gateway に登録。対象実装、対象ケースと決定的な入力/trace を記録して再実行。",
-    "future_ordering_model": "必要性を判定してから model、設定、正規再実行入口を別 slice で登録。局所 proof の Pass では代用しない。"
+    "future_ordering_model": "必要性を判定してから model、設定、正規再実行入口を別 slice で登録。局所 proof の Pass では代用しない。",
+    "authorization_conformance_lane": "mise run test-formal（formal_journal::conformance を含む）。個別観測は mise run test synvelis-gateway --test formal_journal conformance::<test>。selective regression は slice 12 の 3 harness を個別に mise run test-formal-kani で実行する。"
   },
   "connection_profiles": {
     "bind_operation": {
@@ -151,19 +152,26 @@
       "docs_refs": [
         {
           "path": "docs/designs/issue-659-verification-redesign.md",
-          "heading": "7.3 slice 8 Authorization boundary"
+          "heading": "7.7 slice 12 Authorization bind / external dependency conformance"
         },
         {
           "path": "docs/specs/formal-verification.md",
-          "heading": "synvelis#659 slice 8 の同期点（2026-12-01）"
+          "heading": "synvelis#659 slice 12 Authorization bind / external dependency conformance"
         }
       ],
       "test_spec_refs": [
         {
           "path": "docs/test-specs/issue-659-verification-redesign.md",
-          "heading": "slice 8 Authorization boundary oracle"
+          "heading": "slice 12 Authorization bind / external dependency conformance"
         }
-      ]
+      ],
+      "slice_12_tests": {
+        "path": "crates/synvelis-gateway/tests/formal_journal/conformance.rs",
+        "symbols": [
+          "bind_positive_contract_table",
+          "bind_negative_contract_table"
+        ]
+      }
     },
     "external_dependencies": {
       "property_group": "external_store_oracle_clock",
@@ -208,8 +216,8 @@
       ],
       "execution_trigger": "store/oracle/clock、評価時参照順、durable log・fence の変更",
       "rerun_method": [
-        "future_conformance",
-        "future_ordering_model"
+        "formal_property_lane",
+        "authorization_conformance_lane"
       ],
       "pure_extraction": {
         "target": "decision_core",
@@ -222,19 +230,35 @@
       "docs_refs": [
         {
           "path": "docs/designs/issue-659-verification-redesign.md",
-          "heading": "7.3 slice 8 Authorization boundary"
+          "heading": "7.7 slice 12 Authorization bind / external dependency conformance"
         },
         {
           "path": "docs/specs/formal-verification.md",
-          "heading": "synvelis#659 slice 8 の同期点（2026-12-01）"
+          "heading": "synvelis#659 slice 12 Authorization bind / external dependency conformance"
         }
       ],
       "test_spec_refs": [
         {
           "path": "docs/test-specs/issue-659-verification-redesign.md",
-          "heading": "slice 8 Authorization boundary oracle"
+          "heading": "slice 12 Authorization bind / external dependency conformance"
         }
-      ]
+      ],
+      "slice_12_tests": {
+        "path": "crates/synvelis-gateway/tests/formal_journal/conformance.rs",
+        "symbols": [
+          "evaluation_dependency_trace_positive_commit",
+          "evaluation_dependency_trace_proactive_permit_chain",
+          "evaluation_dependency_trace_short_circuits_before_unreached_dependencies",
+          "evaluation_dependency_trace_dead_permit_short_circuits_before_grant",
+          "evaluation_dependency_trace_dimension_short_circuit",
+          "evaluation_dependency_trace_failed_spend_fresh_reread",
+          "evaluation_dependency_trace_preflight_never_spends",
+          "memory_and_file_stores_are_observably_equivalent_across_reopen",
+          "project_oracle_matches_independent_handwritten_expectations",
+          "manual_clock_replays_scripted_instants_exactly",
+          "system_clock_smoke_type_integration_only"
+        ]
+      }
     }
   },
   "rows": [
@@ -1565,5 +1589,28 @@
       ],
       "proof_verdict": "Pass"
     }
-  ]
+  ],
+  "slice_12": {
+    "branch": "feature/659-authorization-conformance",
+    "base_sha": "744a852844db047e6bbc50cf37f26a505903aa03",
+    "connection_profiles": [
+      "bind_operation",
+      "external_dependencies"
+    ],
+    "classification": "PT/conformance（新規 Kani proof なし）",
+    "bounds": "fixture 3 capability の positive/negative bind、scripted dependency trace、小さい順次 store script、小さい project oracle fixture、deterministic/system clock smoke。全集合・並行・crash ordering は対象外。",
+    "boundary": "evidence/sv659/slice12-authorization-conformance-boundary.md",
+    "kani_verification_budget_seconds": 300,
+    "shell_watchdog_seconds": 360,
+    "run_ledger": "evidence/sv659/formal-proof-runs.jsonl",
+    "test_spec": "docs/test-specs/issue-659-verification-redesign.md#slice-12-authorization-bind--external-dependency-conformance",
+    "verification": "evidence/sv659/verification.md#slice-12-authorization-bind--external-dependency-conformance",
+    "selective_regressions": [
+      "policy::proofs::stage_consumption_request_bounded",
+      "policy::proofs::apply_budget_state_machine_bounded",
+      "policy::proofs::grant_dimension_order_bounded"
+    ],
+    "verdict": "local_pass（fmt-check workspace lane は Windows os error 206 の environment_blocked、package fmt/check/lint/test/test-formal/selective Kani/mutation revert は Pass）",
+    "mutation": "M-SV659-FILE-CONSUME-SKIP killed; complete revert diff zero; post-revert test-formal Pass"
+  }
 }

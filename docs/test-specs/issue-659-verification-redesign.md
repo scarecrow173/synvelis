@@ -324,3 +324,19 @@ GP-P01 の lookup 合成と一律拒否、および GP-P12 の集合述語から
 `M-GP-STAGE-NONCOMMIT-SPEND` は、preflight `RequestApply` の `DelegatedApply` 成功分岐を消費要求へ変える。選択 Kani harness `policy::proofs::stage_consumption_request_bounded` と公開 PT `preflight_and_deny_never_spend` が Fail になることを確認し、完全 revert 後に同じ選択レーンと PT を再 Pass させる。この負例は GP-P05 の oracle が非 commit 消費を検出できることを示すが、認可全体や durable ordering の保証には拡大しない。
 
 対象外は `None` budget の全 `u64` 飽和加算、durable 記録との順序、project commit/revoke fence、crash・並行 commit、Recovery model、bind/serde/外部依存 conformance である。これらは別境界に残し、本 slice の bounded Pass で代替しない。
+
+## slice 12 Authorization bind / external dependency conformance
+
+本 slice は新規 Kani proof を追加せず、公開 PT/conformance と selective regression を同期する。verdict は Required/Deferred/PT十分 の assurance 分類と独立に実行結果 Pass/Fail/NotRun/Unsupported で記録し、timeout を Pass にしない。
+
+| 対象 | 独立 oracle | 公開入口への接続 |
+| --- | --- | --- |
+| bind positive | fixture 3 件（transport/add-note/create-source）について、principal・origin・adapter、descriptor 由来 domain、typed target、consistency、input schema、task/grant ref を handwritten literal table で照合する。wire の task/grant 文字列は lookup key であり authority ではない。 | 実 `Gateway::parse_wire` → `Gateway::bind` に trusted `FixtureAdapter` identity を渡し、`OperationRequest` getter の観測だけを比較する。 |
+| bind negative/fail-closed | wrong resource kind、target shape mismatch、domain 不適合 consistency、schema violation、empty lookup key を independent expectation table で typed error へ対応付ける。 | 実 parse→bind が対応する `GatewayError` で拒否し、partial OperationRequest を作らないことを確認する。negative-only verdict にはしない。 |
+| dependency trace | user/proactive 正例、missing task、dead permit、revoked grant、spend failure、preflight の script ごとに store/oracle/clock event の完全列を handwritten で定義する。`try_consume_apply` 呼出しと counter 差分は別々に観測する。 | `GrantPolicy::evaluate_commit` / `decide` を instrumented production seam で実行し、短絡、lazy epoch、exact resource lookup、atomic spend、失敗時 fresh re-read、preflight 非消費を照合する。 |
+| store equivalence | miss/hit、issue/revoke task/permit/grant、epoch advance、consume success、revoked/expired/superseded/budget-exhausted failure の小さい順次 script と観測 state を store 実装に依存しない文字列表で定義する。 | `InMemoryPolicyStore` と `FilePolicyStore` の trace/state を比較し、file store は reopen 後にも同じ observable state を返すことを確認する。 |
+| project oracle / clock | 小さい project fixture の project/source/clip facts、owner/range/related、unknown/project mismatch を handwritten expectation と独立 twin `StaticOracle` で定義する。`ManualClock` は script 位置完全一致、`SystemClock` は型統合 smoke のみ。 | `ProjectOracle::facts` と `PolicyClock::now` の public seam で照合する。時計源の単調性は主張しない。 |
+
+mutation は `M-SV659-FILE-CONSUME-SKIP` とし、`FilePolicyStore::try_consume_apply` が durable `Consume` append をスキップする。conformance lane が observable state/trace の不一致または reopen 後の消費欠落を検出することを確認し、完全 revert・diff zero・post-revert Pass を残す。この mutation は oracle の検出能力証拠であり、assurance kind を引き上げない。
+
+対象外は FS crash、append/fsync fault、並行 revoke/commit、project fence、durable ordering、Recovery model、scope/effects exact bounded proof、Dynamic/Snapshot scope 全域、transport 認証、実 executor、時計源の単調性である。selective regression 3 件は既存 proof の再実行証拠であり、本 slice の conformance を新しい形式証明へ拡大しない。

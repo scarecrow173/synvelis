@@ -1,0 +1,18 @@
+diff --git a/crates/synvelis-gateway/src/durable_policy.rs b/crates/synvelis-gateway/src/durable_policy.rs
+index 9cace963..d29f14a2 100644
+--- a/crates/synvelis-gateway/src/durable_policy.rs
++++ b/crates/synvelis-gateway/src/durable_policy.rs
+@@ -201,13 +201,6 @@ impl PolicyStore for FilePolicyStore {
+         // poisons the store instead: every later mutation must fail
+         // rather than diverge from the log.
+         let ok = self.inner.try_consume_apply(id, now);
+-        if ok
+-            && self
+-                .mutate(&PolicyLogEvent::Consume(id.clone()), |_| {})
+-                .is_err()
+-        {
+-            self.inner.poison();
+-        }
+         ok
+     }
+ }
