@@ -350,3 +350,4 @@ Directory: `docs/designs`
 | DESIGN-Vcs06RenderPolicyMtx01 | VCS-06 render_policy matrix — fixture 設計 | approved | [vcs-06-render-policy-matrix.md](./vcs-06-render-policy-matrix.md) |
 | DESIGN-126tim02liveMidiInput01 | TIM-02 live MIDI input seam — registry ownership と generation fail-closed | draft | [tim-02-live-midi-input.md](./tim-02-live-midi-input.md) |
 | DESIGN-126tim02liveMidiInputApp01 | TIM-02 live MIDI input app composition — owner/pump/anchor ownership | draft | [tim-02-live-midi-input-app.md](./tim-02-live-midi-input-app.md) |
+| DESIGN-036Sv97CloseoutEval01 | sv#97 closeout evaluation — evidence 照合・lane 分離・close 判定の設計 | approved | [sv97-closeout-evaluation.md](./sv97-closeout-evaluation.md) |

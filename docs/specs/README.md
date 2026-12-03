@@ -237,6 +237,7 @@ Directory: `docs/specs`
 | SPEC-sv274-native-luau-analyzer | SV274: native Luau analyzer の CLI 契約 | approved | [sv274-native-luau-analyzer.md](./sv274-native-luau-analyzer.md) |
 | SPEC-4NKf3XN1oZEBspw2ux67kM | CTL-02 パラメータ snapshot 消費基盤 | proposed | [ctl-02-param-snapshot-consumer.md](./ctl-02-param-snapshot-consumer.md) |
 | SPEC-126tim02liveMidiInputApp01 | TIM-02 live MIDI input app composition — explicit headless subscription slice (synvelis#126) | proposed | [tim-02-live-midi-input-app.md](./tim-02-live-midi-input-app.md) |
+| SPEC-036Sv97CloseoutEval01 | sv#97 closeout evaluation — VCS-06 case evidence 照合と close 判定材料 | implemented | [sv97-closeout-evaluation.md](./sv97-closeout-evaluation.md) |
 
 ## Settled <!-- doc-suite:settled-index -->
 

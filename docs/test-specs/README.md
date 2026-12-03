@@ -564,3 +564,4 @@ Directory: `docs/test-specs`
 | TSPEC-Vcs06RenderPolicyMatrix01 | VCS-06 render_policy matrix tests | approved | [vcs-06-render-policy-matrix.md](./vcs-06-render-policy-matrix.md) |
 | TSPEC-126tim02liveMidiInput01 | TIM-02 live MIDI input seam — headless fixture matrix | proposed | [tim-02-live-midi-input.md](./tim-02-live-midi-input.md) |
 | TSPEC-126tim02liveMidiInputApp01 | TIM-02 live MIDI input app composition — headless production fixture matrix | proposed | [tim-02-live-midi-input-app.md](./tim-02-live-midi-input-app.md) |
+| TSPEC-036Sv97CloseoutEval01 | sv#97 closeout evaluation — evidence 照合表と close 判定材料の検証仕様 | approved | [sv97-closeout-evaluation.md](./sv97-closeout-evaluation.md) |
