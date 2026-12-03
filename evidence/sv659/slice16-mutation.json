@@ -1,0 +1,51 @@
+{
+  "schema": "syn.sv659.mutation-run/v1",
+  "type": "mutation_run",
+  "recorded_at": "2026-12-03T19:58:58.5077488Z",
+  "mutation_id": "M-SV659-GATEWAY-SEQ-CLASSIFICATION-FLIP",
+  "property_ids": [
+    "GJ-P01"
+  ],
+  "head": "8b6e63f2cd631c9c00f43672cfd2c8df2046c8ae",
+  "branch": "proof/659-gateway-replay-decomposition",
+  "environment": {
+    "kani": "WSL2 Ubuntu x86_64 / Kani 0.68.0 / CBMC 6.11.0",
+    "native": "Windows x64"
+  },
+  "target_tests": [
+    "payload00_classification_and_nonempty_prefix",
+    "proofs::replay_class_payload00_bounded"
+  ],
+  "commands": {
+    "native_postrevert": "mise run test-formal",
+    "kani": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=replay_class_payload00_bounded KANI_JOBS=1 mise run test-formal-kani",
+    "native_mutant": "mise run test synvelis-gateway --test formal_journal payload00_classification_and_nonempty_prefix"
+  },
+  "target_file": "crates/synvelis-gateway/src/journal.rs",
+  "mutation_summary": "production sequence guard seq != next_seq inverted to seq == next_seq",
+  "mutation_diff_artifact": "evidence/sv659/slice16-seq-mutation.diff",
+  "baseline": {
+    "kani_artifact": "evidence/sv659/slice16-final-bounded-payload00.txt",
+    "native_artifact": "evidence/sv659/slice16-final8-test-formal.txt",
+    "kani_pass": true
+  },
+  "mutant": {
+    "kani_artifact": "evidence/sv659/slice16-mutant-payload00.txt",
+    "native_detected": true,
+    "native_artifact": "evidence/sv659/slice16-mutant-native.txt",
+    "native_exit": 101,
+    "kani_exit": 1,
+    "kani_detected": true
+  },
+  "revert": {
+    "native_artifact": "evidence/sv659/slice16-postrevert-test-formal.txt",
+    "sha256": "199FED50FEC4AD41B92D9246F4C04ECF95F35AD3F66FDE260C54F0A34D1EF0AC",
+    "byte_equal": true,
+    "check_artifact": "evidence/sv659/slice16-revert-check.json",
+    "kani_exit": 0,
+    "native_exit": 0,
+    "kani_artifact": "evidence/sv659/slice16-postrevert-payload00.txt"
+  },
+  "verdict": "killed",
+  "verdict_reason": "Only killed when native and bounded proof detect the mutant and both pass after exact restoration; individual outcomes retained."
+}

@@ -157,7 +157,7 @@ compile-time に保証される（新 variant 追加はコンパイルエラー�
 
 | Harness | Bound | 未証明領域 | 補完 |
 | --- | --- | --- | --- |
-| `gateway::replay_contract_bounded` | stream = 長さ ≤44 byte の任意 byte 列。`#[kani::unwind(64)]`。slice7 の現行 verdict は NotRun/cause class `solver` | 44 byte 超 stream・`MAX_PAYLOAD` cap 経路（bound 内では構造的に到達不可）。Pass していないため ≤44 byte 内の保証も未確立 | proptest `replay_arbitrary_bytes_contract`（≤512B）+ cap 実測 test |
+| `gateway::replay_exact_len00_bounded` … `replay_exact_len44_bounded` | stream = 長さ 0..=44 byte の完全任意 byte 列を45分割。`#[kani::unwind(64)]`。slice16 の部分実走は後掲。全45件の Pass 未取得のため K-GJ-01 全体は Required / NotRun | 44 byte 超 stream・cap 近傍の有効 payload・file/recovery。cap 超過 length field の拒否は bound 内でも到達可能。部分 Pass を全域へ転用しない | proptest `replay_arbitrary_bytes_contract`（≤512B）、class/payload00 oracle、cap 実測 test |
 | `gateway::encode_replay_roundtrip_bounded` | payload = 固定 12 byte 任意列・seq0。`#[kani::unwind(48)]` | symbolic 長 payload（`Vec` 確保・memcpy の symbolic bound unwind を避けるため固定長） | proptest `encode_seq0_replays_clean`/`encode_stream_roundtrip` |
 | `gateway::nonzero_seq_is_gap_bounded` | payload = 固定 8 byte 任意列・seq = 0 以外任意 u64。`#[kani::unwind(48)]` | —（全 seq≠0 を symbolic に尽くす） | proptest `encode_nonzero_seq_is_gap` |
 | `recording::replay_exact_len00_bounded` … `recording::replay_exact_len44_bounded`（K-RJ-01 exact-length matrix） | 各 harness は固定長 0..=44 byte のいずれか 1 長さで、byte 内容は完全に任意。45 harness の union は元の ≤44 byte 任意 byte 列を重複なく覆う。`#[kani::unwind(40)]` | 44 byte 超 stream・valid record decode 成功経路（最小 valid frame は 45 byte）・非空 verified records・Chunk allocation・複数 record | proptest `replay_journal_arbitrary_bytes_contract` + cap 実測 test + `short_complete_frame_classification_branches` |
@@ -544,3 +544,18 @@ KANI_PACKAGE=synvelis-gateway KANI_HARNESS=policy::proofs::scoped_effects_denial
 - exact-length matrix は WSL2 Ubuntu・Kani 0.68.0・CBMC 6.11.0・`KANI_JOBS=1` で 45/45 harness `VERIFICATION:- SUCCESSFUL`、failed checks 0、runner verdict pass、exit 0 だった。最大 Verification Time は `replay_exact_len36_bounded` の 17.80634 秒で、45 件の Verification Time 合計は 230.89725592 秒、runner elapsed は 379.508 秒だった。Verification Time はいずれも 300 秒 budget 内である。runner elapsed は compile/loading と直列 45 件の合計を含むため、個々の proof budget と混同しない。
 - 補助 class shard 15 件も `VERIFICATION:- SUCCESSFUL`・failed checks 0・runner verdict pass で、Verification Time 合計 49.69999255 秒、最大は `replay_len44_complete_frame_bounded` の 10.663963 秒だった。zero-length payload frame oracle は独立 CRC 再計算で `BadChecksum`/`SequenceGap`/`BadLength` の優先順位を pin する。
 - 保証は ≤44 byte 任意入力の malformed/truncated stream と空入力の分類契約に限る。この領域では valid record が存在しないため、valid record decode 成功、非空 verified records、非空 prefix 再 replay、Chunk allocation、複数 record、44 byte 超、cap 近傍の大 frame、FS recovery は保証しない。valid decode 成功は K-RJ-02 の Checkpoint/Finalize round-trip proof が固定長 kind・seq0・単一 record に限って補う。zero-length payload frame は valid record ではなく、CRC が正しく seq 0 でも payload shape 不正で `BadLength` である。
+
+## synvelis#659 slice 16 K-GJ-01 gateway replay decomposition
+
+K-GJ-01 は **Required / NotRun** のままである。長さ 0..=44 の45 harness を定義したことと、全45件を証明したことを区別する。実走した shard ごとの verdict、対象 SHA/source hash、cost、mutation/revert は [slice16 evidence](../../evidence/sv659/verification.md#slice-16-gateway-replay-decomposition) と [matrix](../../evidence/sv659/slice16-cost-mutation-matrix.json) を正本とする。
+
+- `KANI_PACKAGE=synvelis-gateway KANI_HARNESS=replay_exact_len KANI_JOBS=1 mise run test-formal-kani` は45件を選ぶ。部分再実行は `replay_exact_len0`（00..09）、`replay_exact_len1`（10..19）、`replay_exact_len20_bounded` 等を用いる。旧 monolithic `replay_contract_bounded` は45件に置き換えた。
+- 各 harness は固定長 `[u8; N]` 全体を `kani::any()` で生成し、byte 内容に assume を置かない。union は旧 `len <= 44` 領域を重複なく覆う。production `replay` の panic 不在、prefix 上限、CleanEnd iff 全 byte 検証、seq の0起点連番、prefix 再 replay の CleanEnd を維持し、records 同一性も追加で検査する。unwinding assertions を無効化しない。
+- production の走査回数を `len / (HEADER_LEN + 4) + 1` に明示した。成功 frame は最低20 byteを消費し、最後に終端分類を1回行う。wire format、検査順、CRC、allocation/copy、公開 API を変えず、proof-only parser/model/stub を導入しない。44 byte 専用の製品分岐も置かない。
+- `KANI_HARNESS=replay_class_` は補助 class oracle を選ぶ。bad magic/version/reserved、cap超過 length、torn payload、payload00/payload24、最小 frame 2件を対象にする。complete frame の oracle は test-local CRC と literal wire header を用い、CRC 不一致 → seq gap →受理の優先順位を pin する。class oracle は任意 byte matrix の代替ではない。
+- 44 byte 全契約、初回 replay 単独、走査上限候補、固定長 prefix 再 replay 候補は、いずれも CBMC の300秒予算で外部停止した。fixed44 全 prefix の一括展開候補は最終コードに残さない。class/最小 frame の導出済み prefix 値は assert 後に固定長再検証する。cause は Resource Limit / external CBMC timeout で、terse output から Symex と Solver の内部段階は一意に確定できない。CPU の増加を伴う未完走を deadlock と断定せず、監視側停止を OOM や製品反例と混同しない。
+- 最小 valid frame は20 byteなので、44 byte 内でも valid record、非空 payload、2件の record、allocation、非空 verified prefix に到達する。短い入力域の Pass だけではこれらを保証しない。44 byte 超、cap近傍の有効 payload、file/FS/recovery、Authorization、製品全体は保証外である。cap超過 length field の拒否は44 byte内でも到達可能である。
+
+全域未完了のため K-GJ-01 の全域 Sync Commit は更新しない。実走済みの局所 shard と K-GJ-02/03 回帰には個別の対象 SHA/source hash を残す。次は exact input length に加えて先頭 payload length を固定し、malformed header・cap/torn域との union を監査する。必要なら production parse/CRC と allocation の seam を分けるが、下位契約と caller 接続を検証せず上位 K-GJ-01 を Pass としない。Recovery/Authorization 等の残る blocking row は別の未完了事項であり、この slice で完了扱いにしない。
+
+oracle の seq 走査と records 深い比較も入力長由来の固定上限へ分解した。`records.len() <= input_len / 20` と payload 長上限を assume せず assert し、record 数・全 seq・payload 長・全 byte を比較する。上限内の全要素を検査するので元の Vec 同一性と等価で、上限超過は失敗する。`JournalRecord` の field は `..` なしの網羅的 destructuring で扱い、field 追加時に oracle 更新を要求する。

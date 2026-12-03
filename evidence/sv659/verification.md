@@ -785,3 +785,22 @@ exact-length matrix は入力長以外の assume を置かない。45 shard の 
 RJ-P01/K-RJ-01 は ≤44 byte 任意入力について **Pass** とする。保証するのは panic なし、closed `StopReason`、prefix/seq/last_seq 整合、`CleanEnd` iff 全 byte 検証、verified prefix 再 replay である。この領域では最小 valid frame が 45 byte なので valid record は存在せず、verified records は常に空である。したがって valid record decode 成功、非空 verified records に対する prefix 再 replay、Chunk allocation、複数 record stream、44 byte 超入力、`MAX_PAYLOAD` 近傍の大 frame、FS recovery は保証しない。valid decode 成功は K-RJ-02 の Checkpoint/Finalize round-trip proof が固定長 kind・seq0・単一 recordに限って補うが、Chunk や複数 record へ転用しない。cap 超過 length は ≤44 byte 入力でも header 内に表現できるため class shardで `BadLength` を証明した。
 
 ローカル実走は変更範囲の証拠であり、統合受入は merge 後の対象 SHA の CI 証拠で判定する。docs index は Coordinator が統合時に整備する。K-GJ-01、Recovery ordering、runner full cause classifier、peak memory 計測基盤、Sync Commit 整備は残件である。
+
+## slice 16 gateway replay decomposition
+
+K-GJ-01 は **Required / NotRun**。目標の全45 shard Pass は未達であり、#659 を close しない。詳細な command・OS・exit・cost・harness別結果は [slice16 report](slice16-report.md)、[45行の matrix](slice16-cost-mutation-matrix.json)、[proof ledger](formal-proof-runs.jsonl) を参照する。
+
+- 入力長 0..=44 の45 shardを定義し、byte 内容は完全に任意のまま維持した。最終コード `8b6e63f2cd631c9c00f43672cfd2c8df2046c8ae` の len00..19 は20/45件 Pass。残る行は NotRun。最新の全 matrix 実行は最初の len43 が CBMC 300秒の外側予算で停止したため、残りを実施済みとしない。
+- class oracle 8件は全て Pass、0 failed、VT最大174.44226秒・合計1054.014726秒、runner1146.078秒。payload00単独は VT65.344734秒・runner114.979秒で Pass。classは固定header/length等の限定領域で、任意byte matrixの代替ではない。
+- K-GJ-02/03回帰は Pass。VT36.805035秒/24.104198秒、runner82.35秒/69.63秒、対象コードは各 metadata/ledger に記録する。固定payload長・単一frameの保証を可変長streamへ転用しない。
+- Windows の canonical check/lint/test gateway と test-formal は exit0 / Pass。test-formal は gateway62件・recording16件 Pass。fmt-check は os error206、exit1 / verification NotRun。package fmtは exit0 / Passの補助証拠で、canonical成功へ読み替えない。
+
+productionでは受理frameが最低20byte進む条件を明示した有限走査へ変更した。oracleでは record数とpayload長の上限を assert した上で全field・全byteを比較し、元のseq/prefix/CleanEnd oracleとrecords同一性を維持した。parser/CRC/allocationのproof-only置換、unwinding assertions無効化、出力状態へのassumeはない。class/最小frameでは期待prefixをassertしてから固定長でproduction replayを呼ぶ。
+
+`M-SV659-GATEWAY-SEQ-CLASSIFICATION-FLIP` は production seq guard を反転する変異である（[diff](slice16-seq-mutation.diff)）。native oracleは exit101 / Fail、Kaniは exit1 / Fail、2/678 failedでstop分類とseq連番のassertionを検出した。byte-for-byte revert後のSHA256は `199FED50FEC4AD41B92D9246F4C04ECF95F35AD3F66FDE260C54F0A34D1EF0AC` と一致し、test-formal exit0、Kani exit0 / Pass（VT65.13415秒・runner110.855秒）だった。[mutation receipt](slice16-mutation.json) と [revert check](slice16-revert-check.json) に記録する。
+
+全域 Sync Commit は更新しない。frozen shard/class と既存回帰の局所対象SHAを全域の証明済みSHAと混同しない。開始HEADのみの候補snapshotにはverified Sync Commitを付けない。最新code/hashと各実走の対応はmetadata/ledgerに分離した。
+
+Kani関連22 receiptのcanonical invocation stopwatch合計は5800.4871079秒で、compile/loadingと失敗probe・mutation/revertも含む。単発の計測値で性能改善の因果は主張しない。memoryは約1秒採取のprocess tree RSSで正確なpeakではなく、外側停止はResource Limit、CBMC内部のSymex/Solver段階は未確定である。監視側のSIGTERM/SIGKILLをOOM・反例・内部deadlockと混同しない。
+
+残るのは任意入力20..44byteの全域証明、必要なparse/CRC/allocation接続の次分解、Authorization/Recovery等の別blocking rowである。class正例でallocation/非空prefix/2recordへ到達しても、それを44byte全域・cap近傍の有効payload・file/FS/recovery・製品全体へ転用しない。独立レビューはtaskのsubagent禁止指定によりNotRun。docs indexはCoordinatorが統合時に整備し、統合受入はmerge後main SHAのCI証拠で別途判定する。

@@ -179,9 +179,9 @@ matrix で使う領域 ID を先に定義する。
 
 | Property ID / harness | 旧契約 | 現行検証・verdict・cost | 必要保証・risk・assurance | subject/境界 | 領域・除外・未証明 | 新検証案 |
 | --- | --- | --- | --- | --- | --- | --- |
-| K-GJ-01 `replay_contract_bounded` | ≤44byte任意streamでGJ-P01相当の分類契約 | slice7 selective baseline/final は shell timeout・NotRun/cause class solver。VT未取得。len0..19 input-partition 対照も timeout | Required・致命・Bounded Exhaustive(未完了) | 製品gateway replay | K-STREAM44。44byte超・cap・file/recoveryは未証明 | selective rerun は記録済み。次は replay allocation/prefix再replay/parse loop を coverage-preserving に分離する |
-| K-GJ-02 `encode_replay_roundtrip_bounded` | 固定12byte payloadのseq0 roundtrip | Pass・0/642 failed (6 unreachable)・Verification Time 33.076668s・runner wall-clock 104.125s・sync `34e69fb27774f41f6aded1a24320be90ffd7477a`（historical sv601 45.5s） | Required・高・Bounded Exhaustive | gateway encode/replay | K-FIXED12。可変長・複数recordは未証明 | 代表proofとして維持。passを全長証明へ転用しない |
-| K-GJ-03 `nonzero_seq_is_gap_bounded` | 固定8byte payload・任意seq≠0がSequenceGap | Pass・0/610 failed (10 unreachable)・Verification Time 24.030256s・runner wall-clock 67.862s・sync `34e69fb27774f41f6aded1a24320be90ffd7477a`（historical sv601 31.4s） | Required候補・高・Bounded Exhaustive | gateway encode/replay | K-FIXED8-NONZERO。複数record欠番は未証明 | 維持。録音側同型proof追加は次sliceで費用比較 |
+| K-GJ-01 `replay_exact_len00_bounded` … `replay_exact_len44_bounded` | ≤44byte任意streamでGJ-P01相当の分類契約を長さ45分割。元の oracle と records 同一性を検査 | slice16 の44byte全契約、初回 replay 単独、走査上限候補、固定prefix候補は CBMC 300秒外部停止で NotRun。部分実走は slice16 evidence を参照 | Required・致命・Bounded Exhaustive(未完了) | 製品gateway replay。proof-only parser/CRC model なし | K-STREAM44。全45 shard の Pass 未取得。44byte超・cap近傍の有効payload・file/recoveryは未証明 | 長さ分割の coverage と実走済み領域を分離し、次は payload長固定と parse/allocation の接続条件を検証する |
+| K-GJ-02 `encode_replay_roundtrip_bounded` | 固定12byte payloadのseq0 roundtrip | slice16 Pass・0 failed・VT 36.805035s・runner 82.35s・sync `bfbf6a35e8a5c4165df1f6dcfdbb51bfad818cbf`。historical slice3 は VT 33.076668s | Required・高・Bounded Exhaustive | gateway encode/replay | K-FIXED12。可変長・複数recordは未証明 | 最新の回帰は slice16 ledger。全長保証へ転用しない |
+| K-GJ-03 `nonzero_seq_is_gap_bounded` | 固定8byte payload・任意seq≠0がSequenceGap | slice16 Pass・0 failed・VT 24.104198s・runner 69.63s・sync `bfbf6a35e8a5c4165df1f6dcfdbb51bfad818cbf`。historical slice3 は VT 24.030256s | Required候補・高・Bounded Exhaustive | gateway encode/replay | K-FIXED8-NONZERO。複数record欠番は未証明 | 最新の回帰は slice16 ledger。上位resumeへ転用しない |
 | K-RJ-01 `replay_exact_len00_bounded` … `replay_exact_len44_bounded` | ≤44byte任意streamでRJ-P01相当の分類契約。長さを45 shardに分割し、各shardはbyte内容を完全に任意とする | slice15で Pass（15 class shardの補助 oracle を含む。詳細は verification.md） | Required・致命・Bounded Exhaustive | 製品recording replay | K-STREAM44。最小valid frame 45byte未満のため valid record decode成功・非空verified records・Chunk allocation・長大stream/cap/FSは未証明 | slice5の monolithic harnessは solver 未完了。slice15は動的slice長を harness 境界の固定長へ移し、short-input parser で decode_payload 未到達を明示した |
 | K-RJ-02 `encode_replay_roundtrip_checkpoint_bounded` / `encode_replay_roundtrip_finalize_bounded` | Checkpoint/Finalizeの全field symbolic・seq0 roundtrip | Pass。slice6 proof execution head で Checkpoint VT 154.95334s/runner 201.913s、Finalize VT 211.01071s/runner 258.253s。baseline は CBMC status 15 の NotRun/infrastructure・proof execution sync `e68b3668ed86d05ec5467be6867c2e578861bd15`（PR head は docs/evidence-only descendant） | Required・高・Bounded Exhaustive | 製品recording encode/replay | K-FIXED-KINDS。Chunk/Vec<JournalSpan>/可変長は未証明 | kind 分割 2 shard を代表proofとして維持。ChunkはPT+cap例証で補完し、BEへ拡大しない |
 | K-RJ-03 `crc32_split_equivalence_bounded` | 固定16byte・任意split≤16でincremental=one-shot | Pass・0/131 failed (1 unreachable)・slice3 Verification Time 234.04366s・runner wall-clock 288.605s・sync `34e69fb27774f41f6aded1a24320be90ffd7477a`（slice2: 282.0517s/310.115s） | Required・高・Bounded Exhaustive | 製品crc32/Crc32 | K-CRC16。16byte超・多数分割・任意長数学証明は未証明 | pass は K-CRC16 の内側だけの保証として記録。変更時は選択実行で再検証する |
@@ -438,3 +438,23 @@ slice 15 は RJ-P01/K-RJ-01 の solver 未完走に限定し、coverage-preservi
 証明するのは ≤44 byte 任意入力について、panic なし、closed `StopReason`、`prefix_len <= len`、`CleanEnd` iff 全 byte 検証、verified seq 連番、`last_seq` 整合、verified prefix の再 replay が `CleanEnd` であることである。この領域では valid record が存在しないため、verified records は常に空であり、prefix 再 replay は空 prefix の性質になる。zero-length payload frame は valid record ではなく、CRC/seq 分類を通っても payload shape 不正で `BadLength` となることを証明する。cap 超過 length は class shard で `BadLength` を証明する。
 
 残すのは 44 byte 超、valid record decode 成功後の非空 verified records に対する prefix 再 replay、Chunk allocation、複数 record stream、`MAX_PAYLOAD` に近い大 frame、FS recovery である。valid decode 成功は既存 K-RJ-02 の Checkpoint/Finalize round-trip proof が固定長 kind・seq0・単一 record に限って補うが、Chunk と複数 record へ転用しない。
+
+## slice 16 K-GJ-01 gateway replay decomposition
+
+この slice は長さ分割の coverage を保つが、全45 shard の Pass は取得していない。K-GJ-01 は Required / NotRun とし、#659 を close しない。局所結果と cost は [slice16 evidence](../../evidence/sv659/verification.md#slice-16-gateway-replay-decomposition) と [matrix](../../evidence/sv659/slice16-cost-mutation-matrix.json) に記録する。
+
+### 所有する不変条件と分解
+
+production `replay` が所有する進行条件は、受理 frame ごとに `HEADER_LEN + payload_len + 4 >= 20` byte を消費することである。走査は最大 `len / 20` 件の受理と1回の終端分類なので、同じ検査本体を有限の start-attempt loop に置く。CRC・seq・stop の優先順位、checked frame-end 計算、payload/record allocation と copy は維持する。一般の入力長に適用し、44 byte 専用処理や proof-only parser は設けない。
+
+入力長は `replay_exact_len00_bounded` … `replay_exact_len44_bounded` に分割する。各 shard は全 byte を任意にし、旧 oracle と records 再 replay 同一性を検査する。45件の定義上の union は元の `len <= 44` を覆うが、未実走・未完走の行を Pass にしない。
+
+class oracle は別の責務を持つ。malformed header、cap超過 length、torn payload の期待 stop と、payload00/payload24/最小 frame 2件の checksum→seq→受理の分類を独立 CRC で pin する。固定 header/length は literal から構築し、残りの seq/payload/checksum/trailing byte は class ごとに任意とする。既に equality assume で固定していた field を構築時に確定する変更なので、その class の入力集合を減らさない。これらは全任意 byte matrix の代替ではない。
+
+### 未完走の扱いと次の境界
+
+全契約 fixed44、初回 replay 単独、進行上限候補、固定長 prefix 分岐候補はいずれも CBMC の300秒予算で外部停止した。fixed44 全 prefix の一括展開は最終コードに残さない。class/最小 frame の導出済み prefix 値は assert 後に固定長再検証する。prefix 再 replay だけを唯一の支配因とはできず、CRC・parse・allocation のどれか単独を原因と断定する証拠もない。terse output は CBMC 内の Symex/Solver 段階を分離しない。RSS は1秒採取の tree sum で正確な peak ではない。終了は監視側が要求したもので、反例・unwind failure・OOM と区別する。
+
+次の分割は、exact input length ごとに malformed header、cap/torn length、complete first frame を分け、complete 域の先頭 payload length を 0..=24 に固定する。CRC/seq を valid に assume して負例を落としてはならない。44 byte 内の2件目は最大片 payload 4 byteなので、必要ならそこも固定長分割する。全域生成の前に len44/payload00・payload24 の代表 cost と union を確認する。production の borrowed parse/CRC と allocation の seam が必要なら、その下位契約と caller 接続も検証する。局所 parse proof だけを上位 K-GJ-01 の Pass としない。
+
+短い入力域の成功は valid record や非空 prefix を保証しない。gateway の最小 valid frame は20 byteであり、44 byte内でも allocation、非空 payload、2件の record を落とせない。44 byte超、cap近傍の有効 payload、file/FS/recovery、Authorization と製品全体は保証外である。全域 Sync Commit は未更新とし、Authorization/Recovery 等の他の blocking row も独立した残件として維持する。

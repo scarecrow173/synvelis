@@ -1,0 +1,10 @@
+{
+  "command": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=replay_class_ KANI_JOBS=1 mise run test-formal-kani",
+  "started_utc": "2026-12-03T18:57:03.7351965Z",
+  "head": "44d34342a5a8b33d351380ea6a5090764c5339db",
+  "source_sha256": "199FED50FEC4AD41B92D9246F4C04ECF95F35AD3F66FDE260C54F0A34D1EF0AC",
+  "harness_sha256": "58C44E2953381E55537D0265AED6C4922551D209AB90D6981C192F097BC0550F",
+  "environment": "Windows x64 -> WSL2 Ubuntu; canonical runner owns target directory",
+  "timeout": "external SIGTERM after 300 sampled seconds per CBMC process; compile time excluded",
+  "peak_memory": "1 second sampled process tree RSS; not exact peak or unique physical memory"
+}

@@ -384,3 +384,19 @@ slice 15 は K-RJ-01 の coverage-preserving 分解だけを対象にする。K-
 | SV659-S15-N1 | 非回帰レーン | `mise run test-formal`、`mise run check synvelis-recording`、`mise run lint synvelis-recording`、`mise run test synvelis-recording` | exit 0 | 実施結果は evidence/sv659/verification.md |
 
 zero-length payload frame は valid record ではない。payload 0 byte の frame は wire 上 complete になり得るが、どの kind の payload shape でもないため、CRC が正しく seq 0 でも `BadLength` でなければならない。非空 verified records に対する prefix 再 replay、Chunk allocation、複数 record、44 byte 超はこの slice の保証外に残す。
+
+## slice 16 K-GJ-01 gateway replay decomposition の検証 matrix
+
+gateway の zero-length payload frame は、CRC と seq が正しければ valid record である。最小 frame は20 byteで、recording の slice15 のように records を常に空と仮定しない。全45 shard の Pass を取得していないため K-GJ-01 は Required / NotRun とする。
+
+| ID | 対象 | 方法 | Expected | 結果の正本 |
+| --- | --- | --- | --- | --- |
+| SV659-S16-D1 | 未完走境界 | fixed44全契約、初回 replay 単独、進行上限、固定 prefix の selective probe | 外部停止と反例/内部停止/OOMを区別し、VT未取得を成功にしない | slice16-cost-mutation-matrix.json。各 probe は300秒外部停止で NotRun、CBMC内部段階は未確定 |
+| SV659-S16-K1 | 長さ45分割 | `KANI_PACKAGE=synvelis-gateway KANI_HARNESS=replay_exact_len KANI_JOBS=1 mise run test-formal-kani`。部分選択は `replay_exact_len0`、`replay_exact_len1`、`replay_exact_len20_bounded` 等 | 各 shard で元の oracle・records 同一性、failed=0、SUCCESSFUL、VT≤300s | slice16 matrix の45行。定義上の coverage と実証済み領域を分離する |
+| SV659-S16-O1 | class / payload00 oracle | `KANI_HARNESS=replay_class_`、必要に応じ個別選択 | malformed header、cap超過 length、torn payload、payload00/payload24/最小frame2件の独立分類を pin | raw output と各 harness の個別 verdict。classを全域 proof に転用しない |
+| SV659-S16-P1 | production progress | 最小 frame 0/1/2/3/32件の独立 fixture、末尾0/1/15/16 byte | 最大受理件数の後にも CleanEnd/TornTail/BadMagic を分類する。seq/payload/prefixを保持 | `minimum_frames_leave_a_terminal_classification_attempt` と `payload00_classification_and_nonempty_prefix` |
+| SV659-S16-R1 | K-GJ-02/03 回帰 | 個別 `KANI_HARNESS=encode_replay_roundtrip_bounded` / `nonzero_seq_is_gap_bounded`、package gateway・jobs1 | 既存 bound のまま SUCCESSFUL、failed=0、VT≤300s | slice16 raw output / ledger |
+| SV659-S16-M1 | mutation / revert | production seq 判定反転。native oracle と payload00 Kani を実行し、byte-for-byte復元、post-revert再検証 | mutant は Fail、復元 hash 一致、post-revert は Pass。未完走なら killed としない | mutation-runs.jsonl と slice16 evidence |
+| SV659-S16-N1 | 正規 native lane | fmt-check、check/lint/test gateway、test-formal、prek | 各 exit/verdict を記録する。fmt-check の Windows os error206 は package fmt で補足 | slice16 final receipts。GUI/外部接続はこの変更では NotApplicable |
+
+wall-clock は compile/loading を含み、Verification Time と分ける。memory は1秒採取 RSS tree sumで、正確な peak と偽らない。局所 Pass の対象 SHA/source hash を残し、K-GJ-01 全域の Sync Commit は更新しない。44 byte超・cap近傍の有効 payload・file/FS/recovery・Authorization は保証外で、他の blocking row は本 slice の結果で完了にしない。ローカル検証は変更範囲の証拠で、統合受入は merge 後 main SHA の CI 証拠を別途必要とする。

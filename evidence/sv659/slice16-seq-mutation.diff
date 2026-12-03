@@ -1,0 +1,13 @@
+diff --git a/crates/synvelis-gateway/src/journal.rs b/crates/synvelis-gateway/src/journal.rs
+index 18274c0a..c3ead9f2 100644
+--- a/crates/synvelis-gateway/src/journal.rs
++++ b/crates/synvelis-gateway/src/journal.rs
+@@ -177,7 +177,7 @@ pub fn replay(bytes: &[u8]) -> ReplayOutcome {
+             if crc32(&bytes[pos + 2..pos + HEADER_LEN + plen]) != crc_stored {
+                 break 'scan StopReason::BadChecksum;
+             }
+-            if seq != next_seq {
++            if seq == next_seq {
+                 break 'scan StopReason::SequenceGap;
+             }
+             records.push(JournalRecord {

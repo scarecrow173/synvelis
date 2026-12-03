@@ -1,0 +1,22 @@
+Unstaged changes detected. Temporarily saving them to `G:\cache\prek\patches\1796328201015-18352.patch`
+Hook changes conflicted with the saved unstaged changes. Reverting the hook changes
+error: Failed to clean work tree
+  caused by: Failed to checkout working tree: Command `C:\Program Files\Git\cmd\git.exe -c submodule.recurse=0 checkout -- G:\orca\workspaces\synvelis\sv659-gateway-replay-proof` exited with an error:
+
+[status]
+exit code: 255
+
+[stderr]
+error: unable to unlink old 'evidence/sv659/slice16-final-prek.txt': Invalid argument
+
+
+Recovery also failed:
+Failed to restore unstaged changes.
+Your changes are saved in `G:\cache\prek\patches\1796328201015-18352.patch`.
+Pre-hook index tree: a5b4f7c35ac2f417207a284dcc221bf6b255135a: Failed to checkout working tree: Command `C:\Program Files\Git\cmd\git.exe -c submodule.recurse=0 checkout -- G:\orca\workspaces\synvelis\sv659-gateway-replay-proof` exited with an error:
+
+[status]
+exit code: 255
+
+[stderr]
+error: unable to unlink old 'evidence/sv659/slice16-final-prek.txt': Invalid argument
