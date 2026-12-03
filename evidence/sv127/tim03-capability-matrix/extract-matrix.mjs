@@ -31,12 +31,25 @@ for (const format of ["clap", "vst3"]) {
   assert.equal(positive.measurement_provenance.head_sha, testedSha);
   assert.equal(positive.measurement_provenance.rf628.verdict, "Integrated");
   assert.equal(positive.measurement_provenance.rf628.run_metadata.result, "pass");
+  assert.equal(
+    positive.measurement_provenance.rf628.run_metadata.expected,
+    positive.measurement_provenance.rf628.run_metadata.observed,
+  );
+  assert.match(
+    positive.measurement_provenance.rf628.input_materialization,
+    /PcmFixture::sample_at/u,
+  );
   positive.measurement_provenance.canonical_exit_code = Number(exitCode);
   assert.equal(instrument.verdict, "Pass");
   assert.equal(instrument.precision, "FrameAccurateEvents");
   assert.equal(instrument.measurement_provenance.head_sha, testedSha);
   assert.equal(instrument.measurement_provenance.rf628.verdict, "Integrated");
+  assert.equal(
+    instrument.measurement_provenance.rf628.run_metadata.expected,
+    instrument.measurement_provenance.rf628.run_metadata.observed,
+  );
   assert.equal(instrument.oracle.observation.onset_output_frame, 612);
+  assert.equal(instrument.oracle.observation.measured_first_nonzero_frame, 612);
   assert.equal(instrument.oracle.observation.onset_sample, -1.0);
   assert.equal(instrument.production_wiring.caller_supplied_transport_info, false);
   assert.equal(instrument.production_wiring.direct_endpoint_injection, false);

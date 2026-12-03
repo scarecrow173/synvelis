@@ -145,6 +145,31 @@ fn pcm_fixture_json(fixture: &PcmFixture, channel: &str) -> Value {
     })
 }
 
+/// Converts one deterministic RF#628 fixture sample to the signed PCM16
+/// media input. The harness fixtures are constants strictly inside the
+/// PCM16 range after scaling, so the conversion is exact for them.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "range is validated immediately before the narrowing conversion"
+)]
+fn rf628_pcm16_sample(sample: f32) -> i16 {
+    assert!(
+        sample.is_finite() && (-1.0..1.0).contains(&sample),
+        "RF628 constant input must fit signed PCM16: {sample}"
+    );
+    (sample * 32_768.0).round() as i16
+}
+
+/// Signed PCM16 stereo input materialized from the two RF#628 fixture
+/// specs. This is the byte input imported into the production media path.
+fn rf628_input_s16() -> [i16; 2] {
+    let (left_fixture, right_fixture) = rf628_input_fixtures();
+    [
+        rf628_pcm16_sample(left_fixture.sample_at(0, 0)),
+        rf628_pcm16_sample(right_fixture.sample_at(0, 0)),
+    ]
+}
+
 /// Case Schema v1 run metadata for one measured row. The virtual
 /// clock config is the zero-drift/zero-jitter deterministic identity
 /// at the harness sample rate: these lanes do not drive a virtual
@@ -238,7 +263,7 @@ fn observe(probe: &FixtureProbe, artifacts: &Artifacts, declaration: BoundaryDec
     let (_, strip, lane) = add_track_strip(controller);
     let processor = insert_gain_processor(controller, strip, probe.gain.id);
     let target = add_automation(controller, processor);
-    let imported = import_constant_stereo(controller, &root);
+    let imported = import_stereo_frames(controller, &root, SOURCE_FRAMES, rf628_input_s16());
     add_clip(
         controller,
         lane,
@@ -676,6 +701,14 @@ fn verify_note_on_pcm(
             "stereo output diverged at frame {index}"
         );
     }
+    let measured_onset = left
+        .iter()
+        .position(|sample| *sample != 0.0)
+        .unwrap_or_else(|| panic!("no note-on onset sounded in the measured window"));
+    assert_eq!(
+        measured_onset, onset,
+        "first non-zero output frame must be the independent expected onset"
+    );
     for (index, sample) in left.iter().take(onset).enumerate() {
         assert_eq!(
             sample.to_bits(),
@@ -702,13 +735,34 @@ fn verify_note_on_pcm(
         .iter()
         .map(|channel| channel.iter().map(|s| s.to_bits()).collect())
         .collect();
+    let expected_summary = json!({
+        "first_nonzero_frame": onset,
+        "onset_sample_bits": (-1.0f32).to_bits(),
+        "stereo_identical": true,
+        "sustained_at_least_24_of_next_32": true,
+    });
+    let observed_summary = json!({
+        "first_nonzero_frame": measured_onset,
+        "onset_sample_bits": left[measured_onset].to_bits(),
+        "stereo_identical": true,
+        "sustained_at_least_24_of_next_32": sustained >= 24,
+    });
+    assert_eq!(
+        observed_summary, expected_summary,
+        "observed onset summary must match the independent oracle summary"
+    );
     json!({
         "onset_output_frame": onset,
+        "measured_first_nonzero_frame": measured_onset,
         "onset_sample": left[onset],
         "pre_onset_silent_frames": onset,
         "sustained_nonzero_in_next_32": sustained,
         "stereo_identical": true,
         "pcm_sha256": digest(&json!(pcm_bits)),
+        "expected_summary": expected_summary.clone(),
+        "observed_summary": observed_summary.clone(),
+        "expected_summary_sha256": digest(&expected_summary),
+        "observed_summary_sha256": digest(&observed_summary),
         "transport_call_start": call_start,
         "generation": generation,
     })
@@ -770,6 +824,11 @@ fn measure_note_on(probe: &FixtureProbe, artifacts: &Artifacts) -> NoteOnRun {
             None,
         )
         .expect("instrument note-on transport application");
+    assert_eq!(report.generation, generation);
+    assert_eq!(report.window_frames, WINDOW);
+    assert_eq!(report.frame_base, frame_base());
+    assert_eq!(report.plan.policy, DeliveryPolicy::Exact);
+    assert_eq!(report.plan.degradations, []);
     let played = run_paced(&fixture.engine, NOTE_ON_RUN_BLOCKS);
     let observation = verify_note_on_pcm(
         &played,
@@ -831,8 +890,17 @@ fn instrument_timing_row(
         &format!("rf628.{}.instrument-note-on-onset", probe.format),
         NOTE_ON_ORACLE,
     )
-    .with_expected(provenance.oracle_input_sha256.clone())
-    .with_result(CaseResult::Pass, provenance.observation_sha256.clone())
+    .with_expected(
+        run.oracle["observation"]["expected_summary_sha256"]
+            .as_str()
+            .expect("expected onset summary digest"),
+    )
+    .with_result(
+        CaseResult::Pass,
+        run.oracle["observation"]["observed_summary_sha256"]
+            .as_str()
+            .expect("observed onset summary digest"),
+    )
     .with_evidence("evidence/sv127/tim03-capability-matrix/matrix.jsonl")
     .with_evidence(COMMAND);
 
@@ -1131,6 +1199,7 @@ fn decorate_gain_row_provenance(
                 pcm_fixture_json(&left_fixture, "left"),
                 pcm_fixture_json(&right_fixture, "right"),
             ],
+            "input_materialization": "PcmFixture::sample_at(0, 0) per channel -> exact signed PCM16 -> imported WAV -> production media path",
             "comparison_primitive": "ruviform_audio_test::oracle::pcm_assert_eq(PcmCompare::AbsEpsilon)",
             "reference_primitive": "ruviform_audio_test::oracle::pcm_reference_block",
             "run_metadata": run_metadata_json(&run_metadata),
@@ -1169,7 +1238,7 @@ fn certify(probe: &FixtureProbe, abi: CapabilityAbi, runner_env: &str, runner_st
     artifacts.assert_unchanged(probe);
     let inputs = json!({
         "sample_rate": SAMPLE_RATE, "window": WINDOW, "offset": OFFSET,
-        "input_s16_stereo": [8192, -8192], "source_frames": SOURCE_FRAMES,
+        "input_s16_stereo": rf628_input_s16(), "source_frames": SOURCE_FRAMES,
         "gain_normalized": NORMALIZED, "tempo_bpm": 120, "lookahead_blocks": LOOKAHEAD_BLOCKS,
         "commands": ["Seek(0)", "Play"],
     });
