@@ -4,16 +4,14 @@
 //! crate, so these fixtures never interpret keys, defaults, or render
 //! outcomes.
 //!
-//! The diff rows are honest coverage-gap pins, not passes: policy v4
-//! `ProjectMetaAdapter` compares name/ppqn/tempo only, so a
-//! render-policy-only difference currently reports zero typed changes
-//! and zero unresolved issues as `Equal`/`Complete` even when the
-//! canonical snapshot content digests differ. That observation is a
-//! VCS-02 compare-surface gap and must flip to typed-change coverage
-//! in a follow-up implementation. The restore row measures verbatim
-//! persistence. The apply row measures only the existing fail-closed
-//! singleton field boundary; render-policy apply capability remains
-//! unimplemented.
+//! The diff rows pin typed-change coverage: policy v5
+//! `ProjectMetaAdapter` compares render_policy as one presence-aware
+//! opaque exact leaf inside the Project singleton, so a
+//! render-policy-only difference reports a deterministic typed
+//! `Modified` change as `Different`/`Complete`. The restore row
+//! measures verbatim persistence. The apply row measures the existing
+//! fail-closed singleton field boundary against the real emitted
+//! change; render-policy apply capability remains unimplemented.
 //!
 //! Same headless contract as the other `vcs06_*` matrices: real
 //! GUI/plugin/render/provider/consumer lanes remain `NotRun`
@@ -28,9 +26,8 @@ use synvelis_project::apply::{
 };
 use synvelis_project::controller::{ProjectController, ProjectRevision};
 use synvelis_project::diff::{
-    ChangeEvidence, ChangeId, ChangeKind, ChangeSet, ComparisonCompleteness, ComparisonDomain,
-    ComparisonEquality, ComparisonSpec, DIFF_POLICY_VERSION, ObjectKind, SemanticChange,
-    SemanticFieldDiff, SemanticObjectRef, SemanticValueRef, compare_snapshots,
+    ChangeKind, ChangeSet, ComparisonCompleteness, ComparisonDomain, ComparisonEquality,
+    ComparisonSpec, DIFF_POLICY_VERSION, ObjectKind, compare_snapshots,
 };
 use synvelis_project::id::{CounterIdGenerator, ProjectId};
 use synvelis_project::project::Project;
@@ -252,15 +249,10 @@ fn journal_key(intent: &ApplyChangeIntent) -> String {
     format!("apply-{}", digest.to_string().replace(':', ""))
 }
 
-// ── VCS-DIFF-12: render_policy compare-surface gap ───────────────
-//
-// These assertions intentionally pin the current misreport. They are
-// coverage evidence for VCS-02 follow-up work, not semantic equality
-// acceptance: the persisted bytes differ, but the curated compare
-// projection has no render-policy adapter surface in policy v4.
+// ── VCS-DIFF-12: render_policy typed-change compare coverage ─────
 
 #[test]
-fn render_policy_only_difference_is_compare_surface_gap() {
+fn render_policy_only_difference_is_typed_change() {
     let (controller, before, after, alpha, beta) = render_policy_pair();
     let revision_before = controller.live_revision();
     let history_before = controller.history_states().count();
@@ -268,7 +260,7 @@ fn render_policy_only_difference_is_compare_surface_gap() {
     assert_eq!(before.identity.schema_version, SCHEMA_VERSION);
     assert_eq!(after.identity.schema_version, SCHEMA_VERSION);
     assert_eq!(SCHEMA_VERSION, 16);
-    assert_eq!(DIFF_POLICY_VERSION, 4);
+    assert_eq!(DIFF_POLICY_VERSION, 5);
     assert_eq!(before.projection.project().render_policy(), Some(&alpha));
     assert_eq!(after.projection.project().render_policy(), Some(&beta));
     assert_ne!(before.identity.digest, after.identity.digest);
@@ -277,12 +269,38 @@ fn render_policy_only_difference_is_compare_surface_gap() {
         let cs = compare(left, right);
         assert_eq!(cs.comparison.policy_version, DIFF_POLICY_VERSION);
         assert!(cs.comparison.domains.contains(ComparisonDomain::Project));
-        assert_eq!(cs.changes.len(), 0);
-        assert_eq!(cs.unresolved.len(), 0);
-        assert_eq!(cs.summary.total, 0);
         assert_eq!(cs.completeness, ComparisonCompleteness::Complete);
-        assert_eq!(cs.overall, ComparisonEquality::Equal);
+        assert_eq!(cs.overall, ComparisonEquality::Different);
+        assert_eq!(cs.unresolved.len(), 0);
+        assert_eq!(cs.summary.total, 1);
+        assert_eq!(cs.summary.modified, 1);
+
+        assert_eq!(cs.changes.len(), 1);
+        let change = &cs.changes[0];
+        assert_eq!(change.object.kind, ObjectKind::Project);
+        assert_eq!(change.kind, ChangeKind::Modified);
+        // One opaque exact leaf — never a per-key decomposition into
+        // the policy's internal structure.
+        assert_eq!(change.evidence.fields.len(), 1);
+        assert_eq!(change.evidence.fields[0].field, "render_policy");
+        assert!(change.before.is_some());
+        assert!(change.after.is_some());
+        assert_ne!(
+            change.before.unwrap().digest,
+            change.after.unwrap().digest
+        );
+
+        // Deterministic: repeated comparison is bit-identical.
+        assert_eq!(&cs, &compare(left, right));
     }
+
+    // Directional symmetry: both directions encode the same endpoints.
+    let ab = compare(&before, &after);
+    let ba = compare(&after, &before);
+    let ab_field = &ab.changes[0].evidence.fields[0];
+    let ba_field = &ba.changes[0].evidence.fields[0];
+    assert_eq!(ab_field.before, ba_field.after);
+    assert_eq!(ab_field.after, ba_field.before);
 
     // Read-only oracle: comparison consumed immutable snapshots only.
     assert_eq!(controller.live_revision(), revision_before);
@@ -291,13 +309,12 @@ fn render_policy_only_difference_is_compare_surface_gap() {
 }
 
 #[test]
-fn render_policy_aa_equal_is_fast_path_not_gap() {
+fn render_policy_aa_equal_is_fast_path() {
     let (_controller, before, _after, _alpha, _beta) = render_policy_pair();
     let same = before.clone();
     assert_eq!(before.identity.digest, same.identity.digest);
 
-    // AA is the existing identical-bytes fast path. It is genuinely
-    // equal input, unlike the AB/BA coverage-gap observation above.
+    // AA is the existing identical-bytes fast path.
     let cs = compare(&before, &same);
     assert_eq!(cs.changes.len(), 0);
     assert_eq!(cs.unresolved.len(), 0);
@@ -379,109 +396,21 @@ fn restore_as_copy_preserves_render_policy_verbatim() {
 
 // ── VCS-APPLY-11: render_policy field evidence stays fail-closed ──
 
-fn project_meta_view(project: &Project) -> serde_json::Value {
-    serde_json::json!({
-        "name": project.name.clone(),
-        "ppqn": project.ppqn,
-        "tempo_map": project.tempo_map.clone(),
-    })
-}
-
-fn semantic_value_ref<T: serde::Serialize>(entity: &T) -> SemanticValueRef {
-    SemanticValueRef {
-        digest: ContentDigest::sha256(&serde_json::to_vec(entity).unwrap()),
-    }
-}
-
-/// Mirrors the deterministic VCS-02 change-ID shape using public value
-/// types. This is a synthetic selection fixture: the current diff
-/// engine emits no render-policy change, so the test does not claim a
-/// product render-policy apply capability.
-fn synthetic_change_id(
-    key_digest: ContentDigest,
-    object: &SemanticObjectRef,
-    kind: ChangeKind,
-    fields: &[SemanticFieldDiff],
-) -> ChangeId {
-    let field_key = fields
-        .iter()
-        .map(|f| f.field.as_str())
-        .collect::<Vec<_>>()
-        .join(";");
-    let material = format!(
-        "{}|{}|{}|{}|{}|{}",
-        key_digest,
-        object.kind as u8,
-        object.stable_id,
-        kind as u8,
-        field_key,
-        object.project_id.to_tagged(),
-    );
-    let digest = ContentDigest::sha256(material.as_bytes()).to_string();
-    ChangeId(format!("chg-{}", &digest[7..31]))
-}
-
-fn synthetic_render_policy_changeset(
-    observed: &ChangeSet,
-    before: &ImmutableSnapshot,
-    after: &ImmutableSnapshot,
-    alpha: &serde_json::Value,
-    beta: &serde_json::Value,
-) -> (ChangeSet, SemanticChange) {
-    let object = SemanticObjectRef {
-        project_id: before.identity.project_id,
-        kind: ObjectKind::Project,
-        stable_id: before.identity.project_id.to_tagged(),
-        lineage: None,
-    };
-    let fields = vec![SemanticFieldDiff {
-        field: "render_policy".into(),
-        before: alpha.clone(),
-        after: beta.clone(),
-    }];
-    let before_view = project_meta_view(before.projection.project());
-    let after_view = project_meta_view(after.projection.project());
-    let change = SemanticChange {
-        id: synthetic_change_id(
-            observed.key.digest(),
-            &object,
-            ChangeKind::Modified,
-            &fields,
-        ),
-        object,
-        kind: ChangeKind::Modified,
-        before: Some(semantic_value_ref(&before_view)),
-        after: Some(semantic_value_ref(&after_view)),
-        affected_range: None,
-        evidence: ChangeEvidence { fields },
-        dependencies: Vec::new(),
-    };
-
-    let mut cs = observed.clone();
-    cs.changes.push(change.clone());
-    cs.overall = ComparisonEquality::Different;
-    cs.completeness = ComparisonCompleteness::Complete;
-    cs.summary.total = 1;
-    cs.summary.modified = 1;
-    cs.summary.unresolved = 0;
-    (cs, change)
-}
-
 #[test]
 fn render_policy_field_evidence_is_fail_closed_unsupported() {
-    let (mut controller, before, after, alpha, beta) = render_policy_pair();
+    let (mut controller, before, after, alpha, _beta) = render_policy_pair();
     let live_before = controller.live().clone();
     let revision_before = controller.live_revision();
     let history_before = controller.history_states().count();
 
-    // First pin the prerequisite: the real policy-v4 comparison emits
-    // no render-policy change for these endpoints.
-    let observed = compare(&before, &after);
-    assert_eq!(observed.overall, ComparisonEquality::Equal);
-    assert_eq!(observed.changes.len(), 0);
-    assert_eq!(observed.unresolved.len(), 0);
-
-    let (cs, change) = synthetic_render_policy_changeset(&observed, &before, &after, &alpha, &beta);
+    // The real policy-v5 comparison now emits the render-policy change;
+    // the apply surface stays fail-closed against it.
+    let cs = compare(&before, &after);
+    assert_eq!(cs.overall, ComparisonEquality::Different);
+    assert_eq!(cs.changes.len(), 1);
+    assert_eq!(cs.unresolved.len(), 0);
+    let change = cs.changes[0].clone();
+    assert_eq!(change.object.kind, ObjectKind::Project);
     assert_eq!(change.evidence.fields.len(), 1);
     assert_eq!(change.evidence.fields[0].field, "render_policy");
 
