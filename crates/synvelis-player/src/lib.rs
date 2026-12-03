@@ -56,7 +56,8 @@ pub use dispatch::{DispatchCycle, DispatchError, ParamDispatch};
 pub use driver::{AttachedNode, DriverState, HeadlessDriver, PlayReport, PumpPolicy};
 pub use error::{ImportError, ResolveError, VerifiedImportError};
 pub use host::{
-    BoundaryDeclaration, PluginHostProcessors, PluginReportDrain, ProcessorConnectError,
+    BoundaryDeclaration, LiveMidiInputError, LiveMidiInputHandle, LiveMidiInputRegistry,
+    LiveMidiInputSnapshot, PluginHostProcessors, PluginReportDrain, ProcessorConnectError,
     ProcessorConnectRequest, ProcessorConnection, ProcessorControl, ProcessorHost, ProcessorLease,
     StaticProcessorHost,
 };
