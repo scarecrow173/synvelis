@@ -621,6 +621,20 @@ mod proofs {
     }
 
     #[kani::proof]
+    #[kani::unwind(48)]
+    fn replay_len43_payload23_bounded() {
+        let mut bytes: [u8; 43] = kani::any();
+        bytes[..4].copy_from_slice(&[0x4a, 0x4a, 1, 0]);
+        bytes[12..16].copy_from_slice(&23u32.to_le_bytes());
+        let out = assert_single_replay_contract(&bytes);
+        match out.prefix_len {
+            0 => assert_prefix_at::<0>(&bytes, &out),
+            43 => assert_prefix_at::<43>(&bytes, &out),
+            _ => panic!("a complete 43-byte frame consumes the entire input"),
+        }
+    }
+
+    #[kani::proof]
     #[kani::unwind(64)]
     fn replay_class_bad_magic_bounded() {
         let bytes: [u8; 44] = kani::any();
