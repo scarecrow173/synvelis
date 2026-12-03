@@ -354,3 +354,4 @@ Directory: `docs/designs`
 | DESIGN-oUrOomvnZMA5AM8kCylUEWGZH | SV#28 Ruviform pin 更新設計（c6d87d19 → 29ee7958） | approved | [sv28-ruviform-pin-29ee7958.md](./sv28-ruviform-pin-29ee7958.md) |
 | DESIGN-vcs-git-large-history | VCS-GIT large-history batched metadata design | approved | [vcs-git-large-history.md](./vcs-git-large-history.md) |
 | — | sv659 closeout reassessment — 照合設計 | draft | [sv659-closeout-reassessment.md](./sv659-closeout-reassessment.md) |
+| DESIGN-VCSWriteFaultMatrix760 | VCS push 中断の独立 Oracle | active | [vcs-write-fault-matrix.md](./vcs-write-fault-matrix.md) |
