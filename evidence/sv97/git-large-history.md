@@ -24,7 +24,7 @@ large-history/resource/performance-envelope slice である。Issue #97 の clos
 | Rust | `rustc 1.99.1 (58cf8f9c3 2026-10-13)` |
 | Plugin | not applicable — headless VCS provider fixture |
 | Fixture | real local git object store; deterministic linear 8192 commits; scoped project path `proj`; page cap 100 |
-| CI/PR URL | PR created from this branch; canonical integration CI is post-merge Coordinator evidence |
+| CI/PR URL | https://github.com/scarecrow173/synvelis/pull/817 ; canonical integration CI is post-merge Coordinator evidence |
 
 ## Acceptance ledger row
 
