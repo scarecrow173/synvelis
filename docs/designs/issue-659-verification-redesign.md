@@ -182,7 +182,7 @@ matrix で使う領域 ID を先に定義する。
 | K-GJ-01 `replay_contract_bounded` | ≤44byte任意streamでGJ-P01相当の分類契約 | slice7 selective baseline/final は shell timeout・NotRun/cause class solver。VT未取得。len0..19 input-partition 対照も timeout | Required・致命・Bounded Exhaustive(未完了) | 製品gateway replay | K-STREAM44。44byte超・cap・file/recoveryは未証明 | selective rerun は記録済み。次は replay allocation/prefix再replay/parse loop を coverage-preserving に分離する |
 | K-GJ-02 `encode_replay_roundtrip_bounded` | 固定12byte payloadのseq0 roundtrip | Pass・0/642 failed (6 unreachable)・Verification Time 33.076668s・runner wall-clock 104.125s・sync `34e69fb27774f41f6aded1a24320be90ffd7477a`（historical sv601 45.5s） | Required・高・Bounded Exhaustive | gateway encode/replay | K-FIXED12。可変長・複数recordは未証明 | 代表proofとして維持。passを全長証明へ転用しない |
 | K-GJ-03 `nonzero_seq_is_gap_bounded` | 固定8byte payload・任意seq≠0がSequenceGap | Pass・0/610 failed (10 unreachable)・Verification Time 24.030256s・runner wall-clock 67.862s・sync `34e69fb27774f41f6aded1a24320be90ffd7477a`（historical sv601 31.4s） | Required候補・高・Bounded Exhaustive | gateway encode/replay | K-FIXED8-NONZERO。複数record欠番は未証明 | 維持。録音側同型proof追加は次sliceで費用比較 |
-| K-RJ-01 `replay_journal_contract_bounded` | ≤44byte任意streamでRJ-P01相当の分類契約 | NotRun/cause class solver。slice5 baseline runner 418.234s/外部停止、再設計後 final runner 354.804s/外部停止。`VERIFICATION:- SUCCESSFUL` なし | Required・致命・Bounded Exhaustive(未完了) | 製品recording replay | K-STREAM44。全StopReasonは到達可能だが、最小valid frame 45byte未満のため valid record decode成功・非空verified records・Chunk allocation・長大stream/cap/FSは未証明 | slice5で short-input frontier/flat decode/small-input CRC/unwind(40) へ再設計したが solver 未完了。次は harness 分割または更なる solver cost 切り分け |
+| K-RJ-01 `replay_exact_len00_bounded` … `replay_exact_len44_bounded` | ≤44byte任意streamでRJ-P01相当の分類契約。長さを45 shardに分割し、各shardはbyte内容を完全に任意とする | slice15で Pass（15 class shardの補助 oracle を含む。詳細は verification.md） | Required・致命・Bounded Exhaustive | 製品recording replay | K-STREAM44。最小valid frame 45byte未満のため valid record decode成功・非空verified records・Chunk allocation・長大stream/cap/FSは未証明 | slice5の monolithic harnessは solver 未完了。slice15は動的slice長を harness 境界の固定長へ移し、short-input parser で decode_payload 未到達を明示した |
 | K-RJ-02 `encode_replay_roundtrip_checkpoint_bounded` / `encode_replay_roundtrip_finalize_bounded` | Checkpoint/Finalizeの全field symbolic・seq0 roundtrip | Pass。slice6 proof execution head で Checkpoint VT 154.95334s/runner 201.913s、Finalize VT 211.01071s/runner 258.253s。baseline は CBMC status 15 の NotRun/infrastructure・proof execution sync `e68b3668ed86d05ec5467be6867c2e578861bd15`（PR head は docs/evidence-only descendant） | Required・高・Bounded Exhaustive | 製品recording encode/replay | K-FIXED-KINDS。Chunk/Vec<JournalSpan>/可変長は未証明 | kind 分割 2 shard を代表proofとして維持。ChunkはPT+cap例証で補完し、BEへ拡大しない |
 | K-RJ-03 `crc32_split_equivalence_bounded` | 固定16byte・任意split≤16でincremental=one-shot | Pass・0/131 failed (1 unreachable)・slice3 Verification Time 234.04366s・runner wall-clock 288.605s・sync `34e69fb27774f41f6aded1a24320be90ffd7477a`（slice2: 282.0517s/310.115s） | Required・高・Bounded Exhaustive | 製品crc32/Crc32 | K-CRC16。16byte超・多数分割・任意長数学証明は未証明 | pass は K-CRC16 の内側だけの保証として記録。変更時は選択実行で再検証する |
 | K-RJ-04 `session_transitions_exhaustive` | 4×4遷移とacceptance gatesを全網羅 | Pass・0/269 failed (4 unreachable)・Verification Time 5.1956944s・runner wall-clock 30.248s・sync `dbddb52f20d8a98e9f5a9d6e1a6571307cfb7659` | Required・高・Bounded Exhaustive(有限全域) | 製品session SM | K-SESSION4。上位操作列/crash/recoveryは未証明 | slice4 で完走。pass は有限全域の内側だけの保証として記録し、上位workflow/recoveryへ転用しない |
@@ -386,7 +386,7 @@ slice 2 の runner は `pass`/`fail`/`not_run(environment_blocked)` の語彙を
 
 ### 9.2 選択実行と反復手順
 
-1. 選択実行 interface は `KANI_PACKAGE` と `KANI_HARNESS` として実装済みである。`K-RJ-04`・`K-RJ-03` は `KANI_PACKAGE=synvelis-recording KANI_JOBS=1` で実行し、実測コマンドと raw output を `evidence/sv659/formal-proof-runs.jsonl` に記録した。`K-RJ-01` は slice 5 で selective baseline と boundary 再設計後の最終候補を実行し、その verdict を同 ledger に記録する。`K-RJ-02` は slice 6 で kind 分割した 2 shard の selective proof を実行し、その verdict を同 ledger に記録する。`K-GJ-01` は slice 7 で selective baseline/final を実行し、いずれも NotRun/cause class solver として記録した。Required proof は未完了である。
+1. 選択実行 interface は `KANI_PACKAGE` と `KANI_HARNESS` として実装済みである。`K-RJ-04`・`K-RJ-03` は `KANI_PACKAGE=synvelis-recording KANI_JOBS=1` で実行し、実測コマンドと raw output を `evidence/sv659/formal-proof-runs.jsonl` に記録した。`K-RJ-01` は slice 5 で selective baseline と boundary 再設計後の最終候補を実行し、その verdict を同 ledger に記録する。`K-RJ-02` は slice 6 で kind 分割した 2 shard の selective proof を実行し、その verdict を同 ledger に記録する。`K-GJ-01` は slice 7 で selective baseline/final を実行し、いずれも NotRun/cause class solver として記録した。`K-RJ-01` は slice 15 で exact-length matrix へ分解して Pass したが、`K-GJ-01` は未完了である。
 2. 既定 `-j4` で memory class が疑われたら、proof boundを変えずに `KANI_JOBS=2`、次に `KANI_JOBS=1` で再実行する。
 3. 同一 harness を同一環境で 2 回実行し、wall-clock/peak memory/終了形を比較する。1回だけ成功しても不安定なら pass とせず、再現条件を書く。
 4. WSL VM crash が出たら同じVMで連続再試行せず、Windows event/WSL journal/sibling CBMC有無を記録してから再起動またはクリーン環境で再実行する。
@@ -416,8 +416,25 @@ Ruviform へ還元すべきものは、製品固有 Property ではなく、複�
 
 ## 11. 次 slice への引き継ぎ
 
-- `K-RJ-01` の solver 完走（slice5 は NotRun/cause class solver）、`K-GJ-01` の coverage-preserving な次分解（slice7 は NotRun/cause class solver）、既存 pass 3 件を含む回帰、harnessごとの peak memory 計測と full cause classifier。
+- `K-GJ-01` の coverage-preserving な次分解（slice7 は NotRun/cause class solver）、harnessごとの peak memory 計測と full cause classifier。`K-RJ-01` は slice 15 で Pass した。
 - Wire scan は slice 9 の局所 helper と公開 `parse` の接続を §7.4 に記録する。次の Authorization slice は、存在秘匿・descriptor・budget・grant 次元・scope/effects の局所判定と公開 API の接続を個別に検証する。
 - Recovery ordering model の atomic action/仮定を確定し、TLA+ 等の tool-fit と最小modelを作る。
 - mutation は slice3 で CRC除去、seq検査除去、wire forbidden token削除、deny先攻順序、budget消費条件の 5 件を実施し、いずれも killed として記録した。検出能力の詳細は mutation ledger と cost matrix を正本とする。
-- slice 2 は selective interface、`K-RJ-03` の bounded pass、`K-RJ-04` の solver NotRun までを確定した。slice 3 は低コスト proof 3 件の再実行と 5 件の mutation matrix を確定した。slice 4 は K-RJ-04 の boundary 再設計と bounded pass を確定した。slice 5 は K-RJ-01 の baseline を solver 未完了として分類し、oracle を弱めず製品内部構造を再設計したが、最終 selective proof も solver 未完了だった。K-RJ-01/K-GJ-01 の分解、GrantPolicy の局所 proof、Recovery ordering、full cause classifier、peak memory 計測、全件 cost comparison、Sync Commit 整備は未完了であり、slice 9 の結果で代替しない。
+- slice 2 は selective interface、`K-RJ-03` の bounded pass、`K-RJ-04` の solver NotRun までを確定した。slice 3 は低コスト proof 3 件の再実行と 5 件の mutation matrix を確定した。slice 4 は K-RJ-04 の boundary 再設計と bounded pass を確定した。slice 5 は K-RJ-01 の baseline を solver 未完了として分類し、oracle を弱めず製品内部構造を再設計したが、最終 selective proof も solver 未完了だった。K-GJ-01 の分解、Recovery ordering、full cause classifier、peak memory 計測、全件 cost comparison、Sync Commit 整備は未完了であり、slice 9 の結果で代替しない。K-RJ-01 は slice 15 で解決した。
+
+## slice 15 K-RJ-01 recording replay decomposition
+
+slice 15 は RJ-P01/K-RJ-01 の solver 未完走に限定し、coverage-preserving な proof 分解を行う。K-GJ-01、Recovery ordering、gateway proof、新規検証ツール導入は対象外である。
+
+### 分解設計
+
+- 旧 `replay_journal_contract_bounded` は `len <= 44` の動的 slice 長と全分類分岐、CRC、prefix 再 replay を 1 proof に集中させていた。slice 5 の再設計後も solver が 300 秒 budget 内に完了しなかった。
+- slice 15 では入力長を `replay_exact_len00_bounded` … `replay_exact_len44_bounded` の 45 shard に分割する。各 shard は固定長 slice を const generic な harness 境界で渡し、byte 内容を完全に任意とする。したがって長さ 0..=44 の union は旧入力領域を重複なく覆い、class 条件や CRC 結果で入力を落とさない。
+- 補助 shard は exact-length matrix の代替ではなく、期待 `StopReason` を pin する oracle である。空入力、header 未到達、bad magic/version、cap 超過、incomplete boundary、wide payload、complete frame、zero-length payload frame、最大 payload frame を分ける。zero-length payload frame では独立に CRC を再計算し、CRC 不一致 → seq 非零 → payload shape 不正の分類順を検査する。
+- 製品側では 45 byte 未満では valid record が存在しない wire invariant を `parse_short_frame_prefix` に分離し、short input で `decode_payload` と Chunk allocation へ到達しないことを明示する。wire format、stop 優先順位、prefix/record 返却、CRC32 の意味は変えない。45 byte 以上は従来どおり general replay を使う。
+
+### 証明するもの / 残すもの
+
+証明するのは ≤44 byte 任意入力について、panic なし、closed `StopReason`、`prefix_len <= len`、`CleanEnd` iff 全 byte 検証、verified seq 連番、`last_seq` 整合、verified prefix の再 replay が `CleanEnd` であることである。この領域では valid record が存在しないため、verified records は常に空であり、prefix 再 replay は空 prefix の性質になる。zero-length payload frame は valid record ではなく、CRC/seq 分類を通っても payload shape 不正で `BadLength` となることを証明する。cap 超過 length は class shard で `BadLength` を証明する。
+
+残すのは 44 byte 超、valid record decode 成功後の非空 verified records に対する prefix 再 replay、Chunk allocation、複数 record stream、`MAX_PAYLOAD` に近い大 frame、FS recovery である。valid decode 成功は既存 K-RJ-02 の Checkpoint/Finalize round-trip proof が固定長 kind・seq0・単一 record に限って補うが、Chunk と複数 record へ転用しない。

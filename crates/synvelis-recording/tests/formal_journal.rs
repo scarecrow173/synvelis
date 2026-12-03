@@ -485,6 +485,55 @@ proptest! {
     }
 }
 
+/// 45 byte 未満でも header・payload・CRC が揃った frame は構築できる。
+/// ただし最小 valid record は 45 byte なので、CRC が正しい seq0 frame も
+/// payload shape が不正であり `BadLength` で止まらなければならない。
+/// seq 非零は `SequenceGap`、CRC 不一致は `BadChecksum` が先行する。
+#[cfg(not(kani))]
+fn manual_frame(kind: u8, seq: u64, payload: &[u8], crc_xor: u32) -> Vec<u8> {
+    let mut frame = Vec::with_capacity(HEADER_LEN + payload.len() + 4);
+    frame.extend_from_slice(&MAGIC.to_le_bytes());
+    frame.push(VERSION);
+    frame.push(kind);
+    frame.extend_from_slice(&seq.to_le_bytes());
+    frame.extend_from_slice(
+        &u32::try_from(payload.len())
+            .unwrap_or(u32::MAX)
+            .to_le_bytes(),
+    );
+    frame.extend_from_slice(payload);
+    let crc = crc32(&frame[2..]) ^ crc_xor;
+    frame.extend_from_slice(&crc.to_le_bytes());
+    frame
+}
+
+#[cfg(not(kani))]
+#[test]
+fn short_complete_frame_classification_branches() {
+    let valid_crc_seq0 = manual_frame(3, 0, &[], 0);
+    assert_eq!(valid_crc_seq0.len(), 20);
+    let out = replay_journal(&valid_crc_seq0);
+    assert_eq!(out.stop, StopReason::BadLength);
+    assert_eq!(out.prefix_len, 0);
+    assert_eq!(out.records.len(), 0);
+
+    let valid_crc_seq1 = manual_frame(3, 1, &[], 0);
+    let out = replay_journal(&valid_crc_seq1);
+    assert_eq!(out.stop, StopReason::SequenceGap);
+    assert_eq!(out.prefix_len, 0);
+
+    let bad_crc = manual_frame(3, 0, &[], 1);
+    let out = replay_journal(&bad_crc);
+    assert_eq!(out.stop, StopReason::BadChecksum);
+    assert_eq!(out.prefix_len, 0);
+
+    let mut trailing = valid_crc_seq0.clone();
+    trailing.extend_from_slice(&[0xAA, 0xBB, 0xCC]);
+    let out = replay_journal(&trailing);
+    assert_eq!(out.stop, StopReason::BadLength);
+    assert_eq!(out.prefix_len, 0);
+}
+
 /// A Chunk whose span list pushes the record past `MAX_PAYLOAD` is
 /// refused by `encode_record` — the `u16` count field saturates first,
 /// but the byte size alone already exceeds the frame cap.
@@ -570,39 +619,574 @@ fn chunk_record_at_cap_boundary() {
 #[cfg(kani)]
 mod proofs {
     use super::*;
+    use synvelis_recording::journal::{MAX_PAYLOAD, ReplayOutcome};
 
-    /// Bounded stream length — covers two minimal records (each
-    /// 16-byte header + 4-byte crc) plus slack so every `StopReason`
-    /// path is reachable. Kept under 48 bytes so the Chunk decode path
-    /// never reaches `Vec::with_capacity(span_count)` on a symbolic
-    /// count (the `span_count` field sits at payload offset 26 —
-    /// `payload < 28` fails earlier in the cursor reads).
+    /// 元の K-RJ-01 と同じ入力長上界。最小 valid frame は 45 byte
+    /// （Finalize）なので、≤44 byte では valid record decode 成功に到達せず、
+    /// Chunk allocation も発生しない。一方で全 malformed class、zero-length
+    /// payload frame、cap 超過 length、CRC/seq 分類には到達できる。
     const STREAM_LEN: usize = 44;
 
-    /// A symbolic stream of symbolic length ≤ `STREAM_LEN`.
-    fn any_stream() -> ([u8; STREAM_LEN], usize) {
-        let bytes: [u8; STREAM_LEN] = kani::any();
-        let len: usize = kani::any();
-        kani::assume(len <= STREAM_LEN);
-        (bytes, len)
+    /// A symbolic backing array. Each shard chooses its own symbolic
+    /// logical length and header preconditions; bytes outside the logical
+    /// length remain irrelevant to the proof.
+    fn any_bytes() -> [u8; STREAM_LEN] {
+        kani::any()
     }
 
-    /// `replay_journal` terminates on every bounded stream and honors
-    /// the classification contract: `prefix_len <= len`, `CleanEnd`
-    /// iff the whole input verified, verified seqs contiguous from 0,
-    /// and the verified prefix replays to `CleanEnd`.
-    #[kani::proof]
-    #[kani::unwind(40)]
-    fn replay_journal_contract_bounded() {
-        let (bytes, len) = any_stream();
-        let out = replay_journal(&bytes[..len]);
-        assert!(out.prefix_len <= len);
-        assert!((out.stop == StopReason::CleanEnd) == (out.prefix_len == len));
+    fn payload_len_of(bytes: &[u8; STREAM_LEN]) -> u32 {
+        u32::from_le_bytes([bytes[12], bytes[13], bytes[14], bytes[15]])
+    }
+
+    fn magic_of(bytes: &[u8; STREAM_LEN]) -> u16 {
+        u16::from_le_bytes([bytes[0], bytes[1]])
+    }
+
+    fn seq_of(bytes: &[u8; STREAM_LEN]) -> u64 {
+        u64::from_le_bytes([
+            bytes[4], bytes[5], bytes[6], bytes[7], bytes[8], bytes[9], bytes[10], bytes[11],
+        ])
+    }
+
+    fn crc_stored_at(bytes: &[u8; STREAM_LEN], pos: usize) -> u32 {
+        u32::from_le_bytes([bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]])
+    }
+
+    fn frame_wire_len(payload_len: u32) -> u64 {
+        u64::from(HEADER_LEN as u32) + u64::from(payload_len) + 4
+    }
+
+    /// 元の K-RJ-01 oracle。各 shard は同じ postcondition を証明し、
+    /// 入力 class 別 harness は期待する `StopReason` も固定する。
+    /// `STREAM_LEN` は最小 valid frame より 1 byte 小さいため、この
+    /// 入力領域で正しい replay が record を返すことはない。
+    fn assert_short_replay_contract_at<const LEN: usize>(
+        bytes: &[u8; STREAM_LEN],
+    ) -> ReplayOutcome {
+        let input = &bytes[..LEN];
+        let out = replay_journal(input);
+        assert!(out.records.is_empty());
+        assert!(out.prefix_len == 0);
+        assert!(out.last_seq.is_none());
+        assert!(out.prefix_len <= LEN);
+        assert!((out.stop == StopReason::CleanEnd) == (out.prefix_len == LEN));
         for (i, rec) in out.records.iter().enumerate() {
             assert!(rec.seq == i as u64);
         }
-        let again = replay_journal(&bytes[..out.prefix_len]);
+        let again = replay_journal(&input[..out.prefix_len]);
         assert!(again.stop == StopReason::CleanEnd);
+        assert!(again.records.is_empty());
+        out
+    }
+
+    fn correct_magic_version(bytes: &[u8; STREAM_LEN]) {
+        kani::assume(magic_of(bytes) == MAGIC);
+        kani::assume(bytes[2] == VERSION);
+    }
+
+    fn assert_bad_magic_at<const LEN: usize>() {
+        let bytes = any_bytes();
+        kani::assume(magic_of(&bytes) != MAGIC);
+        let out = assert_short_replay_contract_at::<LEN>(&bytes);
+        assert!(out.stop == StopReason::BadMagic);
+    }
+
+    fn assert_bad_version_at<const LEN: usize>() {
+        let bytes = any_bytes();
+        kani::assume(magic_of(&bytes) == MAGIC);
+        kani::assume(bytes[2] != VERSION);
+        let out = assert_short_replay_contract_at::<LEN>(&bytes);
+        assert!(out.stop == StopReason::BadVersion);
+    }
+
+    fn assert_payload_over_cap_at<const LEN: usize>() {
+        let bytes = any_bytes();
+        correct_magic_version(&bytes);
+        kani::assume(payload_len_of(&bytes) > MAX_PAYLOAD);
+        let out = assert_short_replay_contract_at::<LEN>(&bytes);
+        assert!(out.stop == StopReason::BadLength);
+    }
+
+    /// K-RJ-01 shard: 空入力は prefix 全体が検証済みなので `CleanEnd`。
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn replay_len00_clean_end_bounded() {
+        let bytes = any_bytes();
+        let out = assert_short_replay_contract_at::<0>(&bytes);
+        assert!(out.stop == StopReason::CleanEnd);
+    }
+
+    /// K-RJ-01 shard: header 未満の最長入力は `TornTail`。1..=14 byte は
+    /// 同じ header 不到達 class に属し、通常 proptest 側でも任意長を検査する。
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn replay_len15_torn_header_bounded() {
+        let bytes = any_bytes();
+        let out = assert_short_replay_contract_at::<15>(&bytes);
+        assert!(out.stop == StopReason::TornTail);
+    }
+
+    /// K-RJ-01 shard: header 完備直後の wrong magic。trailing byte を持つ
+    /// 最大長側も別 shard で固定し、分類が後続 byte に依存しないことを検査する。
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn replay_len16_bad_magic_bounded() {
+        assert_bad_magic_at::<16>();
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn replay_len44_bad_magic_bounded() {
+        assert_bad_magic_at::<44>();
+    }
+
+    /// K-RJ-01 shard: correct magic + unsupported version。
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn replay_len16_bad_version_bounded() {
+        assert_bad_version_at::<16>();
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn replay_len44_bad_version_bounded() {
+        assert_bad_version_at::<44>();
+    }
+
+    /// K-RJ-01 shard: correct header で payload length が cap 超過。
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn replay_len16_payload_over_cap_bounded() {
+        assert_payload_over_cap_at::<16>();
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn replay_len44_payload_over_cap_bounded() {
+        assert_payload_over_cap_at::<44>();
+    }
+
+    /// K-RJ-01 shard: header だけの入力。payload length が cap 内なら
+    /// 最小 frame でも 20 byte 必要なので、必ず `TornTail`。
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn replay_len16_torn_frame_bounded() {
+        let bytes = any_bytes();
+        correct_magic_version(&bytes);
+        kani::assume(payload_len_of(&bytes) <= MAX_PAYLOAD);
+        let out = assert_short_replay_contract_at::<16>(&bytes);
+        assert!(out.stop == StopReason::TornTail);
+    }
+
+    /// K-RJ-01 shard: cap 内でも 24 byte を超える payload は 44 byte
+    /// 入力に収まらない。frame 未到達側の大 payload class を固定長で検査する。
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn replay_len44_torn_wide_payload_bounded() {
+        let bytes = any_bytes();
+        correct_magic_version(&bytes);
+        let payload_len = payload_len_of(&bytes);
+        kani::assume(payload_len > 24);
+        kani::assume(payload_len <= MAX_PAYLOAD);
+        let out = assert_short_replay_contract_at::<44>(&bytes);
+        assert!(out.stop == StopReason::TornTail);
+    }
+
+    /// K-RJ-01 shard: zero-length payload の incomplete 境界（19 byte）。
+    /// 20 byte で complete になる直前の長さを固定する。
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn replay_len19_torn_payload00_boundary_bounded() {
+        let bytes = any_bytes();
+        correct_magic_version(&bytes);
+        kani::assume(payload_len_of(&bytes) == 0);
+        let out = assert_short_replay_contract_at::<19>(&bytes);
+        assert!(out.stop == StopReason::TornTail);
+    }
+
+    /// K-RJ-01 shard: 44 byte 以下に収まる最大 payload の incomplete 境界
+    /// （43 byte）。44 byte で complete になる直前の長さを固定する。
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn replay_len43_torn_payload24_boundary_bounded() {
+        let bytes = any_bytes();
+        correct_magic_version(&bytes);
+        kani::assume(payload_len_of(&bytes) == 24);
+        let out = assert_short_replay_contract_at::<43>(&bytes);
+        assert!(out.stop == StopReason::TornTail);
+    }
+
+    /// K-RJ-01 exact-length matrix: len 0..=44 を 1 harness ずつに分割し、
+    /// 各 harness では byte 内容を完全に任意とする。入力長の union は元の
+    /// ≤44 byte 任意入力領域を重複なく覆い、class ごとの入力絞り込みはない。
+    #[kani::proof]
+    #[kani::unwind(40)]
+    fn replay_exact_len00_bounded() {
+        let bytes = any_bytes();
+        let _out = assert_short_replay_contract_at::<0>(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(40)]
+    fn replay_exact_len01_bounded() {
+        let bytes = any_bytes();
+        let _out = assert_short_replay_contract_at::<1>(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(40)]
+    fn replay_exact_len02_bounded() {
+        let bytes = any_bytes();
+        let _out = assert_short_replay_contract_at::<2>(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(40)]
+    fn replay_exact_len03_bounded() {
+        let bytes = any_bytes();
+        let _out = assert_short_replay_contract_at::<3>(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(40)]
+    fn replay_exact_len04_bounded() {
+        let bytes = any_bytes();
+        let _out = assert_short_replay_contract_at::<4>(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(40)]
+    fn replay_exact_len05_bounded() {
+        let bytes = any_bytes();
+        let _out = assert_short_replay_contract_at::<5>(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(40)]
+    fn replay_exact_len06_bounded() {
+        let bytes = any_bytes();
+        let _out = assert_short_replay_contract_at::<6>(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(40)]
+    fn replay_exact_len07_bounded() {
+        let bytes = any_bytes();
+        let _out = assert_short_replay_contract_at::<7>(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(40)]
+    fn replay_exact_len08_bounded() {
+        let bytes = any_bytes();
+        let _out = assert_short_replay_contract_at::<8>(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(40)]
+    fn replay_exact_len09_bounded() {
+        let bytes = any_bytes();
+        let _out = assert_short_replay_contract_at::<9>(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(40)]
+    fn replay_exact_len10_bounded() {
+        let bytes = any_bytes();
+        let _out = assert_short_replay_contract_at::<10>(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(40)]
+    fn replay_exact_len11_bounded() {
+        let bytes = any_bytes();
+        let _out = assert_short_replay_contract_at::<11>(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(40)]
+    fn replay_exact_len12_bounded() {
+        let bytes = any_bytes();
+        let _out = assert_short_replay_contract_at::<12>(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(40)]
+    fn replay_exact_len13_bounded() {
+        let bytes = any_bytes();
+        let _out = assert_short_replay_contract_at::<13>(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(40)]
+    fn replay_exact_len14_bounded() {
+        let bytes = any_bytes();
+        let _out = assert_short_replay_contract_at::<14>(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(40)]
+    fn replay_exact_len15_bounded() {
+        let bytes = any_bytes();
+        let _out = assert_short_replay_contract_at::<15>(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(40)]
+    fn replay_exact_len16_bounded() {
+        let bytes = any_bytes();
+        let _out = assert_short_replay_contract_at::<16>(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(40)]
+    fn replay_exact_len17_bounded() {
+        let bytes = any_bytes();
+        let _out = assert_short_replay_contract_at::<17>(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(40)]
+    fn replay_exact_len18_bounded() {
+        let bytes = any_bytes();
+        let _out = assert_short_replay_contract_at::<18>(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(40)]
+    fn replay_exact_len19_bounded() {
+        let bytes = any_bytes();
+        let _out = assert_short_replay_contract_at::<19>(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(40)]
+    fn replay_exact_len20_bounded() {
+        let bytes = any_bytes();
+        let _out = assert_short_replay_contract_at::<20>(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(40)]
+    fn replay_exact_len21_bounded() {
+        let bytes = any_bytes();
+        let _out = assert_short_replay_contract_at::<21>(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(40)]
+    fn replay_exact_len22_bounded() {
+        let bytes = any_bytes();
+        let _out = assert_short_replay_contract_at::<22>(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(40)]
+    fn replay_exact_len23_bounded() {
+        let bytes = any_bytes();
+        let _out = assert_short_replay_contract_at::<23>(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(40)]
+    fn replay_exact_len24_bounded() {
+        let bytes = any_bytes();
+        let _out = assert_short_replay_contract_at::<24>(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(40)]
+    fn replay_exact_len25_bounded() {
+        let bytes = any_bytes();
+        let _out = assert_short_replay_contract_at::<25>(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(40)]
+    fn replay_exact_len26_bounded() {
+        let bytes = any_bytes();
+        let _out = assert_short_replay_contract_at::<26>(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(40)]
+    fn replay_exact_len27_bounded() {
+        let bytes = any_bytes();
+        let _out = assert_short_replay_contract_at::<27>(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(40)]
+    fn replay_exact_len28_bounded() {
+        let bytes = any_bytes();
+        let _out = assert_short_replay_contract_at::<28>(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(40)]
+    fn replay_exact_len29_bounded() {
+        let bytes = any_bytes();
+        let _out = assert_short_replay_contract_at::<29>(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(40)]
+    fn replay_exact_len30_bounded() {
+        let bytes = any_bytes();
+        let _out = assert_short_replay_contract_at::<30>(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(40)]
+    fn replay_exact_len31_bounded() {
+        let bytes = any_bytes();
+        let _out = assert_short_replay_contract_at::<31>(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(40)]
+    fn replay_exact_len32_bounded() {
+        let bytes = any_bytes();
+        let _out = assert_short_replay_contract_at::<32>(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(40)]
+    fn replay_exact_len33_bounded() {
+        let bytes = any_bytes();
+        let _out = assert_short_replay_contract_at::<33>(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(40)]
+    fn replay_exact_len34_bounded() {
+        let bytes = any_bytes();
+        let _out = assert_short_replay_contract_at::<34>(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(40)]
+    fn replay_exact_len35_bounded() {
+        let bytes = any_bytes();
+        let _out = assert_short_replay_contract_at::<35>(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(40)]
+    fn replay_exact_len36_bounded() {
+        let bytes = any_bytes();
+        let _out = assert_short_replay_contract_at::<36>(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(40)]
+    fn replay_exact_len37_bounded() {
+        let bytes = any_bytes();
+        let _out = assert_short_replay_contract_at::<37>(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(40)]
+    fn replay_exact_len38_bounded() {
+        let bytes = any_bytes();
+        let _out = assert_short_replay_contract_at::<38>(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(40)]
+    fn replay_exact_len39_bounded() {
+        let bytes = any_bytes();
+        let _out = assert_short_replay_contract_at::<39>(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(40)]
+    fn replay_exact_len40_bounded() {
+        let bytes = any_bytes();
+        let _out = assert_short_replay_contract_at::<40>(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(40)]
+    fn replay_exact_len41_bounded() {
+        let bytes = any_bytes();
+        let _out = assert_short_replay_contract_at::<41>(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(40)]
+    fn replay_exact_len42_bounded() {
+        let bytes = any_bytes();
+        let _out = assert_short_replay_contract_at::<42>(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(40)]
+    fn replay_exact_len43_bounded() {
+        let bytes = any_bytes();
+        let _out = assert_short_replay_contract_at::<43>(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(40)]
+    fn replay_exact_len44_bounded() {
+        let bytes = any_bytes();
+        let _out = assert_short_replay_contract_at::<44>(&bytes);
+    }
+
+    /// K-RJ-01 shard: 入力長 44・complete frame・payload 長は 0..=24 の
+    /// 全値に symbolic。CRC 結果、kind、seq、payload byte、trailing byte は
+    /// 制約しない。valid record はこの領域に存在しないため、結果集合は
+    /// `BadChecksum` / `SequenceGap` / `BadLength` に閉じる。
+    #[kani::proof]
+    #[kani::unwind(40)]
+    fn replay_len44_complete_frame_bounded() {
+        let bytes = any_bytes();
+        correct_magic_version(&bytes);
+        let payload_len = payload_len_of(&bytes);
+        kani::assume(payload_len <= MAX_PAYLOAD);
+        kani::assume(frame_wire_len(payload_len) <= STREAM_LEN as u64);
+        let out = assert_short_replay_contract_at::<44>(&bytes);
+        assert!(matches!(
+            out.stop,
+            StopReason::BadChecksum | StopReason::SequenceGap | StopReason::BadLength
+        ));
+    }
+
+    /// K-RJ-01 shard: zero-length payload の complete frame。CRC が正しく
+    /// seq 0でも payload shape が不正なので `BadLength`、seq 非零では
+    /// `SequenceGap`、CRC 不一致では `BadChecksum` となる closed set を検査する。
+    #[kani::proof]
+    #[kani::unwind(24)]
+    fn replay_len44_complete_payload00_bounded() {
+        let bytes = any_bytes();
+        correct_magic_version(&bytes);
+        kani::assume(payload_len_of(&bytes) == 0);
+        let out = assert_short_replay_contract_at::<44>(&bytes);
+        let expected_crc = crc32(&bytes[2..HEADER_LEN]);
+        let stored_crc = crc_stored_at(&bytes, HEADER_LEN);
+        if expected_crc != stored_crc {
+            assert!(out.stop == StopReason::BadChecksum);
+        } else if seq_of(&bytes) != 0 {
+            assert!(out.stop == StopReason::SequenceGap);
+        } else {
+            assert!(out.stop == StopReason::BadLength);
+        }
+    }
+
+    /// K-RJ-01 shard: 44 byte 以下に収まる最大 payload（24 byte）の
+    /// complete frame。CRC 入力長が最大の worst-size shard。
+    #[kani::proof]
+    #[kani::unwind(40)]
+    fn replay_len44_complete_payload24_bounded() {
+        let bytes = any_bytes();
+        correct_magic_version(&bytes);
+        kani::assume(payload_len_of(&bytes) == 24);
+        let out = assert_short_replay_contract_at::<44>(&bytes);
+        assert!(matches!(
+            out.stop,
+            StopReason::BadChecksum | StopReason::SequenceGap | StopReason::BadLength
+        ));
     }
 
     /// `encode_record` → `replay_journal` is the identity for the two

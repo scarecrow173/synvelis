@@ -1,0 +1,1118 @@
+# slice15 K-RJ-01 exact-length matrix len00..44 post-merge final
+started_utc=2026-12-03T17:58:52Z
+git_head=30af84f53669c4099fab789998d17f22b592f950
+warning: in the working copy of 'crates/synvelis-recording/src/journal.rs', CRLF will be replaced by LF the next time Git touches it
+warning: in the working copy of 'crates/synvelis-recording/tests/formal_journal.rs', CRLF will be replaced by LF the next time Git touches it
+worktree_diff_sha256=8eddc6b1068f3a2d9d43fc4651d9ab2881f0f17e0ea847c75c221b23727f2f66
+command=KANI_PACKAGE=synvelis-recording KANI_HARNESS=replay_exact_len KANI_JOBS=1 mise run test-formal-kani
+--- raw command output follows ---
+[test-formal-kani] $ node tools/run-formal-kani.mjs
+[test-formal-kani] lane=WSL2 distro=Ubuntu repo=/mnt/g/orca/workspaces/synvelis/sv659-recording-replay-proof packages=synvelis-recording harness=replay_exact_len jobs=1
+Kani Rust Verifier 0.68.0 (cargo plugin)
+CBMC 6.11.0
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: unused variable: `i`
+    --> crates/synvelis-recording/tests/common/mod.rs:1315:10
+     |
+1315 | ...or (i, bytes) in cap.media[..journaled].as_chunks::<4>().0.iter()....
+     |        ^
+1316 | ...   let v = f32::from_le_bytes(*bytes);
+1317 | ...   asser...{i}");
+     |       -----...----- you might have meant to use string interpolation in this string literal
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+help: if this is intentional, prefix it with an underscore
+     |
+1315 |     for (_i, bytes) in cap.media[..journaled].as_chunks::<4>().0.iter().enumerate() {
+     |          +
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: unused imports: `ChunkRecord`, `JournalAppender`, and `JournalSpan`
+  --> crates/synvelis-recording/tests/formal_journal.rs:40:23
+   |
+40 |     CheckpointRecord, ChunkRecord, FinalizeOutcome, FinalizeRecord, HEADER_LEN, Journ...ender,
+   |                       ^^^^^^^^^^^                                               ^^^^^...^^^^^
+41 |     JournalSpan, MAGIC, RecordPayload, StopReason, VERSION, encode_record, replay_journal,
+   |     ^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused imports: `IntegrityDigest` and `digest_fold`
+  --> crates/synvelis-recording/tests/formal_journal.rs:44:12
+   |
+44 | ...2, Integ...igest, accepts_registration, accepts_take_verification, crc32, digest_fold,
+   |       ^^^^^...^^^^^                                                          ^^^^^^^^^^^
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: Found the following unsupported constructs:
+             - caller_location (1)
+             - foreign function (2)
+
+         Verification will fail if one or more of these constructs is reachable.
+         See https://model-checking.github.io/kani/rust-feature-support.html for more details.
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: unused variable: `i`
+    --> crates/synvelis-recording/tests/common/mod.rs:1315:10
+     |
+1315 | ...or (i, bytes) in cap.media[..journaled].as_chunks::<4>().0.iter()....
+     |        ^
+1316 | ...   let v = f32::from_le_bytes(*bytes);
+1317 | ...   asser...{i}");
+     |       -----...----- you might have meant to use string interpolation in this string literal
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+help: if this is intentional, prefix it with an underscore
+     |
+1315 |     for (_i, bytes) in cap.media[..journaled].as_chunks::<4>().0.iter().enumerate() {
+     |          +
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: unused variable: `i`
+    --> crates/synvelis-recording/tests/common/mod.rs:1315:10
+     |
+1315 | ...or (i, bytes) in cap.media[..journaled].as_chunks::<4>().0.iter()....
+     |        ^
+1316 | ...   let v = f32::from_le_bytes(*bytes);
+1317 | ...   asser...{i}");
+     |       -----...----- you might have meant to use string interpolation in this string literal
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+help: if this is intentional, prefix it with an underscore
+     |
+1315 |     for (_i, bytes) in cap.media[..journaled].as_chunks::<4>().0.iter().enumerate() {
+     |          +
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: unused variable: `i`
+    --> crates/synvelis-recording/tests/common/mod.rs:1315:10
+     |
+1315 | ...or (i, bytes) in cap.media[..journaled].as_chunks::<4>().0.iter()....
+     |        ^
+1316 | ...   let v = f32::from_le_bytes(*bytes);
+1317 | ...   asser...{i}");
+     |       -----...----- you might have meant to use string interpolation in this string literal
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+help: if this is intentional, prefix it with an underscore
+     |
+1315 |     for (_i, bytes) in cap.media[..journaled].as_chunks::<4>().0.iter().enumerate() {
+     |          +
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: unused variable: `i`
+    --> crates/synvelis-recording/tests/common/mod.rs:1315:10
+     |
+1315 | ...or (i, bytes) in cap.media[..journaled].as_chunks::<4>().0.iter()....
+     |        ^
+1316 | ...   let v = f32::from_le_bytes(*bytes);
+1317 | ...   asser...{i}");
+     |       -----...----- you might have meant to use string interpolation in this string literal
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+help: if this is intentional, prefix it with an underscore
+     |
+1315 |     for (_i, bytes) in cap.media[..journaled].as_chunks::<4>().0.iter().enumerate() {
+     |          +
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: unused variable: `i`
+    --> crates/synvelis-recording/tests/common/mod.rs:1315:10
+     |
+1315 | ...or (i, bytes) in cap.media[..journaled].as_chunks::<4>().0.iter()....
+     |        ^
+1316 | ...   let v = f32::from_le_bytes(*bytes);
+1317 | ...   asser...{i}");
+     |       -----...----- you might have meant to use string interpolation in this string literal
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+help: if this is intentional, prefix it with an underscore
+     |
+1315 |     for (_i, bytes) in cap.media[..journaled].as_chunks::<4>().0.iter().enumerate() {
+     |          +
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: unused variable: `i`
+    --> crates/synvelis-recording/tests/common/mod.rs:1315:10
+     |
+1315 | ...or (i, bytes) in cap.media[..journaled].as_chunks::<4>().0.iter()....
+     |        ^
+1316 | ...   let v = f32::from_le_bytes(*bytes);
+1317 | ...   asser...{i}");
+     |       -----...----- you might have meant to use string interpolation in this string literal
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+help: if this is intentional, prefix it with an underscore
+     |
+1315 |     for (_i, bytes) in cap.media[..journaled].as_chunks::<4>().0.iter().enumerate() {
+     |          +
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: unused variable: `i`
+    --> crates/synvelis-recording/tests/common/mod.rs:1315:10
+     |
+1315 | ...or (i, bytes) in cap.media[..journaled].as_chunks::<4>().0.iter()....
+     |        ^
+1316 | ...   let v = f32::from_le_bytes(*bytes);
+1317 | ...   asser...{i}");
+     |       -----...----- you might have meant to use string interpolation in this string literal
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+help: if this is intentional, prefix it with an underscore
+     |
+1315 |     for (_i, bytes) in cap.media[..journaled].as_chunks::<4>().0.iter().enumerate() {
+     |          +
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: unused variable: `i`
+    --> crates/synvelis-recording/tests/common/mod.rs:1315:10
+     |
+1315 | ...or (i, bytes) in cap.media[..journaled].as_chunks::<4>().0.iter()....
+     |        ^
+1316 | ...   let v = f32::from_le_bytes(*bytes);
+1317 | ...   asser...{i}");
+     |       -----...----- you might have meant to use string interpolation in this string literal
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+help: if this is intentional, prefix it with an underscore
+     |
+1315 |     for (_i, bytes) in cap.media[..journaled].as_chunks::<4>().0.iter().enumerate() {
+     |          +
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: unused variable: `i`
+    --> crates/synvelis-recording/tests/common/mod.rs:1315:10
+     |
+1315 | ...or (i, bytes) in cap.media[..journaled].as_chunks::<4>().0.iter()....
+     |        ^
+1316 | ...   let v = f32::from_le_bytes(*bytes);
+1317 | ...   asser...{i}");
+     |       -----...----- you might have meant to use string interpolation in this string literal
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+help: if this is intentional, prefix it with an underscore
+     |
+1315 |     for (_i, bytes) in cap.media[..journaled].as_chunks::<4>().0.iter().enumerate() {
+     |          +
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+Checking harness proofs::replay_exact_len44_bounded...
+
+VERIFICATION RESULT:
+ ** 0 of 839 failed (42 unreachable)
+
+VERIFICATION:- SUCCESSFUL
+Verification Time: 6.6443915s
+
+Checking harness proofs::replay_exact_len43_bounded...
+
+VERIFICATION RESULT:
+ ** 0 of 839 failed (42 unreachable)
+
+VERIFICATION:- SUCCESSFUL
+Verification Time: 7.192863s
+
+Checking harness proofs::replay_exact_len42_bounded...
+
+VERIFICATION RESULT:
+ ** 0 of 839 failed (42 unreachable)
+
+VERIFICATION:- SUCCESSFUL
+Verification Time: 6.6482334s
+
+Checking harness proofs::replay_exact_len41_bounded...
+
+VERIFICATION RESULT:
+ ** 0 of 839 failed (42 unreachable)
+
+VERIFICATION:- SUCCESSFUL
+Verification Time: 6.1779356s
+
+Checking harness proofs::replay_exact_len40_bounded...
+
+VERIFICATION RESULT:
+ ** 0 of 839 failed (42 unreachable)
+
+VERIFICATION:- SUCCESSFUL
+Verification Time: 6.2249827s
+
+Checking harness proofs::replay_exact_len39_bounded...
+
+VERIFICATION RESULT:
+ ** 0 of 839 failed (42 unreachable)
+
+VERIFICATION:- SUCCESSFUL
+Verification Time: 7.433614s
+
+Checking harness proofs::replay_exact_len38_bounded...
+
+VERIFICATION RESULT:
+ ** 0 of 839 failed (42 unreachable)
+
+VERIFICATION:- SUCCESSFUL
+Verification Time: 6.502624s
+
+Checking harness proofs::replay_exact_len37_bounded...
+
+VERIFICATION RESULT:
+ ** 0 of 839 failed (42 unreachable)
+
+VERIFICATION:- SUCCESSFUL
+Verification Time: 7.4997807s
+
+Checking harness proofs::replay_exact_len36_bounded...
+
+VERIFICATION RESULT:
+ ** 0 of 839 failed (42 unreachable)
+
+VERIFICATION:- SUCCESSFUL
+Verification Time: 17.80634s
+
+Checking harness proofs::replay_exact_len35_bounded...
+
+VERIFICATION RESULT:
+ ** 0 of 839 failed (42 unreachable)
+
+VERIFICATION:- SUCCESSFUL
+Verification Time: 9.76478s
+
+Checking harness proofs::replay_exact_len34_bounded...
+
+VERIFICATION RESULT:
+ ** 0 of 839 failed (42 unreachable)
+
+VERIFICATION:- SUCCESSFUL
+Verification Time: 9.124649s
+
+Checking harness proofs::replay_exact_len33_bounded...
+
+VERIFICATION RESULT:
+ ** 0 of 839 failed (42 unreachable)
+
+VERIFICATION:- SUCCESSFUL
+Verification Time: 8.947973s
+
+Checking harness proofs::replay_exact_len32_bounded...
+
+VERIFICATION RESULT:
+ ** 0 of 839 failed (42 unreachable)
+
+VERIFICATION:- SUCCESSFUL
+Verification Time: 7.584258s
+
+Checking harness proofs::replay_exact_len31_bounded...
+
+VERIFICATION RESULT:
+ ** 0 of 839 failed (42 unreachable)
+
+VERIFICATION:- SUCCESSFUL
+Verification Time: 7.9162126s
+
+Checking harness proofs::replay_exact_len30_bounded...
+
+VERIFICATION RESULT:
+ ** 0 of 839 failed (42 unreachable)
+
+VERIFICATION:- SUCCESSFUL
+Verification Time: 7.7995887s
+
+Checking harness proofs::replay_exact_len29_bounded...
+
+VERIFICATION RESULT:
+ ** 0 of 839 failed (42 unreachable)
+
+VERIFICATION:- SUCCESSFUL
+Verification Time: 7.1216683s
+
+Checking harness proofs::replay_exact_len28_bounded...
+
+VERIFICATION RESULT:
+ ** 0 of 839 failed (42 unreachable)
+
+VERIFICATION:- SUCCESSFUL
+Verification Time: 7.659255s
+
+Checking harness proofs::replay_exact_len27_bounded...
+
+VERIFICATION RESULT:
+ ** 0 of 839 failed (42 unreachable)
+
+VERIFICATION:- SUCCESSFUL
+Verification Time: 7.9341407s
+
+Checking harness proofs::replay_exact_len26_bounded...
+
+VERIFICATION RESULT:
+ ** 0 of 839 failed (42 unreachable)
+
+VERIFICATION:- SUCCESSFUL
+Verification Time: 7.658196s
+
+Checking harness proofs::replay_exact_len25_bounded...
+
+VERIFICATION RESULT:
+ ** 0 of 839 failed (42 unreachable)
+
+VERIFICATION:- SUCCESSFUL
+Verification Time: 8.843328s
+
+Checking harness proofs::replay_exact_len24_bounded...
+
+VERIFICATION RESULT:
+ ** 0 of 839 failed (42 unreachable)
+
+VERIFICATION:- SUCCESSFUL
+Verification Time: 7.2649083s
+
+Checking harness proofs::replay_exact_len23_bounded...
+
+VERIFICATION RESULT:
+ ** 0 of 839 failed (42 unreachable)
+
+VERIFICATION:- SUCCESSFUL
+Verification Time: 6.527092s
+
+Checking harness proofs::replay_exact_len22_bounded...
+
+VERIFICATION RESULT:
+ ** 0 of 839 failed (42 unreachable)
+
+VERIFICATION:- SUCCESSFUL
+Verification Time: 6.3947005s
+
+Checking harness proofs::replay_exact_len21_bounded...
+
+VERIFICATION RESULT:
+ ** 0 of 839 failed (42 unreachable)
+
+VERIFICATION:- SUCCESSFUL
+Verification Time: 6.383562s
+
+Checking harness proofs::replay_exact_len20_bounded...
+
+VERIFICATION RESULT:
+ ** 0 of 839 failed (42 unreachable)
+
+VERIFICATION:- SUCCESSFUL
+Verification Time: 6.1402926s
+
+Checking harness proofs::replay_exact_len19_bounded...
+
+VERIFICATION RESULT:
+ ** 0 of 839 failed (54 unreachable)
+
+VERIFICATION:- SUCCESSFUL
+Verification Time: 5.0929933s
+
+Checking harness proofs::replay_exact_len18_bounded...
+
+VERIFICATION RESULT:
+ ** 0 of 839 failed (54 unreachable)
+
+VERIFICATION:- SUCCESSFUL
+Verification Time: 6.8786755s
+
+Checking harness proofs::replay_exact_len17_bounded...
+
+VERIFICATION RESULT:
+ ** 0 of 839 failed (54 unreachable)
+
+VERIFICATION:- SUCCESSFUL
+Verification Time: 6.864542s
+
+Checking harness proofs::replay_exact_len16_bounded...
+
+VERIFICATION RESULT:
+ ** 0 of 839 failed (54 unreachable)
+
+VERIFICATION:- SUCCESSFUL
+Verification Time: 8.953703s
+
+Checking harness proofs::replay_exact_len15_bounded...
+
+VERIFICATION RESULT:
+ ** 0 of 838 failed (82 unreachable)
+
+VERIFICATION:- SUCCESSFUL
+Verification Time: 0.5066525s
+
+Checking harness proofs::replay_exact_len14_bounded...
+
+VERIFICATION RESULT:
+ ** 0 of 838 failed (82 unreachable)
+
+VERIFICATION:- SUCCESSFUL
+Verification Time: 0.5176691s
+
+Checking harness proofs::replay_exact_len13_bounded...
+
+VERIFICATION RESULT:
+ ** 0 of 838 failed (82 unreachable)
+
+VERIFICATION:- SUCCESSFUL
+Verification Time: 0.5132717s
+
+Checking harness proofs::replay_exact_len12_bounded...
+
+VERIFICATION RESULT:
+ ** 0 of 838 failed (82 unreachable)
+
+VERIFICATION:- SUCCESSFUL
+Verification Time: 0.49834293s
+
+Checking harness proofs::replay_exact_len11_bounded...
+
+VERIFICATION RESULT:
+ ** 0 of 838 failed (82 unreachable)
+
+VERIFICATION:- SUCCESSFUL
+Verification Time: 0.48435095s
+
+Checking harness proofs::replay_exact_len10_bounded...
+
+VERIFICATION RESULT:
+ ** 0 of 838 failed (82 unreachable)
+
+VERIFICATION:- SUCCESSFUL
+Verification Time: 0.47938234s
+
+Checking harness proofs::replay_exact_len09_bounded...
+
+VERIFICATION RESULT:
+ ** 0 of 838 failed (82 unreachable)
+
+VERIFICATION:- SUCCESSFUL
+Verification Time: 0.48053935s
+
+Checking harness proofs::replay_exact_len08_bounded...
+
+VERIFICATION RESULT:
+ ** 0 of 838 failed (82 unreachable)
+
+VERIFICATION:- SUCCESSFUL
+Verification Time: 0.55138016s
+
+Checking harness proofs::replay_exact_len07_bounded...
+
+VERIFICATION RESULT:
+ ** 0 of 838 failed (82 unreachable)
+
+VERIFICATION:- SUCCESSFUL
+Verification Time: 0.47008637s
+
+Checking harness proofs::replay_exact_len06_bounded...
+
+VERIFICATION RESULT:
+ ** 0 of 838 failed (82 unreachable)
+
+VERIFICATION:- SUCCESSFUL
+Verification Time: 0.4834752s
+
+Checking harness proofs::replay_exact_len05_bounded...
+
+VERIFICATION RESULT:
+ ** 0 of 838 failed (82 unreachable)
+
+VERIFICATION:- SUCCESSFUL
+Verification Time: 0.4838847s
+
+Checking harness proofs::replay_exact_len04_bounded...
+
+VERIFICATION RESULT:
+ ** 0 of 838 failed (82 unreachable)
+
+VERIFICATION:- SUCCESSFUL
+Verification Time: 0.49215844s
+
+Checking harness proofs::replay_exact_len03_bounded...
+
+VERIFICATION RESULT:
+ ** 0 of 838 failed (82 unreachable)
+
+VERIFICATION:- SUCCESSFUL
+Verification Time: 0.4889062s
+
+Checking harness proofs::replay_exact_len02_bounded...
+
+VERIFICATION RESULT:
+ ** 0 of 838 failed (82 unreachable)
+
+VERIFICATION:- SUCCESSFUL
+Verification Time: 0.49165815s
+
+Checking harness proofs::replay_exact_len01_bounded...
+
+VERIFICATION RESULT:
+ ** 0 of 838 failed (82 unreachable)
+
+VERIFICATION:- SUCCESSFUL
+Verification Time: 0.49558887s
+
+Checking harness proofs::replay_exact_len00_bounded...
+
+VERIFICATION RESULT:
+ ** 0 of 838 failed (82 unreachable)
+
+VERIFICATION:- SUCCESSFUL
+Verification Time: 0.47462556s
+
+Manual Harness Summary:
+Complete - 45 successfully verified harnesses, 0 failures, 45 total.
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.64s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.91s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.04s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.06s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.82s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.69s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.63s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.68s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.67s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.72s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.78s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.42s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.85s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.69s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.24s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.71s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.74s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.70s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 5.84s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.65s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.88s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.34s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 4.85s
+{"lane":"test-formal-kani","verdict":"pass","reason":"WSL2 (Ubuntu) cargo kani verification succeeded","package":"synvelis-recording","packages":["synvelis-recording"],"harness":"replay_exact_len","jobs":1,"environment":{"kind":"wsl2","distro":"Ubuntu"},"elapsed_seconds":379.508,"exit_code":0,"harnesses_matched":45,"harnesses":["proofs::replay_exact_len44_bounded","proofs::replay_exact_len43_bounded","proofs::replay_exact_len42_bounded","proofs::replay_exact_len41_bounded","proofs::replay_exact_len40_bounded","proofs::replay_exact_len39_bounded","proofs::replay_exact_len38_bounded","proofs::replay_exact_len37_bounded","proofs::replay_exact_len36_bounded","proofs::replay_exact_len35_bounded","proofs::replay_exact_len34_bounded","proofs::replay_exact_len33_bounded","proofs::replay_exact_len32_bounded","proofs::replay_exact_len31_bounded","proofs::replay_exact_len30_bounded","proofs::replay_exact_len29_bounded","proofs::replay_exact_len28_bounded","proofs::replay_exact_len27_bounded","proofs::replay_exact_len26_bounded","proofs::replay_exact_len25_bounded","proofs::replay_exact_len24_bounded","proofs::replay_exact_len23_bounded","proofs::replay_exact_len22_bounded","proofs::replay_exact_len21_bounded","proofs::replay_exact_len20_bounded","proofs::replay_exact_len19_bounded","proofs::replay_exact_len18_bounded","proofs::replay_exact_len17_bounded","proofs::replay_exact_len16_bounded","proofs::replay_exact_len15_bounded","proofs::replay_exact_len14_bounded","proofs::replay_exact_len13_bounded","proofs::replay_exact_len12_bounded","proofs::replay_exact_len11_bounded","proofs::replay_exact_len10_bounded","proofs::replay_exact_len09_bounded","proofs::replay_exact_len08_bounded","proofs::replay_exact_len07_bounded","proofs::replay_exact_len06_bounded","proofs::replay_exact_len05_bounded","proofs::replay_exact_len04_bounded","proofs::replay_exact_len03_bounded","proofs::replay_exact_len02_bounded","proofs::replay_exact_len01_bounded","proofs::replay_exact_len00_bounded"]}
+--- raw command output ends ---
+exit_code=0
+shell_finished_utc=2026-12-03T18:05:14Z

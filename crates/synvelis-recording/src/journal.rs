@@ -457,8 +457,49 @@ fn parse_frame_prefix(bytes: &[u8], pos: usize) -> Result<FramePrefix<'_>, StopR
     })
 }
 
+// 最小 valid frame 未満の入力専用の先頭 frame parser。pos は常に 0 であり、
+// complete frame が存在しても payload shape が必ず不正なので、後段の
+// `decode_payload` を呼ばずに CRC/seq 分類までの最小情報だけを返す。
+struct ShortFramePrefix<'a> {
+    seq: u64,
+    crc_input: &'a [u8],
+    crc_stored: u32,
+}
+
+fn parse_short_frame_prefix(bytes: &[u8]) -> Result<ShortFramePrefix<'_>, StopReason> {
+    if bytes.is_empty() {
+        return Err(StopReason::CleanEnd);
+    }
+    if bytes.len() < HEADER_LEN {
+        return Err(StopReason::TornTail);
+    }
+    if read_u16_at(bytes, 0) != MAGIC {
+        return Err(StopReason::BadMagic);
+    }
+    if bytes[2] != VERSION {
+        return Err(StopReason::BadVersion);
+    }
+    let seq = read_u64_at(bytes, 4);
+    let payload_len = read_u32_at(bytes, 12);
+    if payload_len > MAX_PAYLOAD {
+        return Err(StopReason::BadLength);
+    }
+    let required_len = HEADER_LEN as u64 + u64::from(payload_len) + 4;
+    if required_len > bytes.len() as u64 {
+        return Err(StopReason::TornTail);
+    }
+    let plen = usize::try_from(payload_len).unwrap_or(usize::MAX);
+    let record_end = HEADER_LEN + plen + 4;
+    let crc_field = &bytes[HEADER_LEN + plen..record_end];
+    Ok(ShortFramePrefix {
+        seq,
+        crc_input: &bytes[2..HEADER_LEN + plen],
+        crc_stored: u32::from_le_bytes([crc_field[0], crc_field[1], crc_field[2], crc_field[3]]),
+    })
+}
+
 fn replay_short_journal(bytes: &[u8]) -> ReplayOutcome {
-    let stop = match parse_frame_prefix(bytes, 0) {
+    let stop = match parse_short_frame_prefix(bytes) {
         Err(stop) => stop,
         Ok(frame) => {
             if crc32_small(frame.crc_input) != frame.crc_stored {
