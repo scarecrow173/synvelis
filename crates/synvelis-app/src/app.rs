@@ -53,6 +53,7 @@ use crate::engine::SessionRoutingEngine;
 use crate::error::AppError;
 use crate::host::ShellWindowHost;
 use crate::logging::InstallState;
+use crate::midi_input::{LiveMidiInputOwner, LiveMidiInputPumpReport, LiveMidiInputStatus};
 use crate::plugin_dock::{PluginDock, PluginDockSnapshot, PluginEditorHost};
 use crate::revision::HOST_REVISION;
 use crate::screens::{
@@ -310,6 +311,11 @@ pub struct SynvelisApp {
     /// `pub(crate)` so `ui_ops` can reach the probe bridge for the
     /// `syn.probe.*` ops and the `ui_pump` drain hook (SF-04 slice 4).
     pub(crate) routing_engine: Option<SessionRoutingEngine>,
+    /// Explicit live MIDI input subscriptions paired with the current
+    /// engine/host generation (TIM-02). Cleared whenever the engine or
+    /// project session is replaced so a stale backend is never pumped
+    /// against a retired input channel.
+    pub(crate) live_midi_inputs: LiveMidiInputOwner,
     /// Composition-registered plugin→host report drain handle
     /// (PC-C4 drain slice, synvelis#101) — `ui_pump` and
     /// [`Self::drain_control_reports`] drive one
@@ -435,6 +441,7 @@ impl SynvelisApp {
             attach_epochs: Rc::new(RefCell::new(AttachEpochAllocator::new())),
             bundle_path: None,
             routing_engine: None,
+            live_midi_inputs: LiveMidiInputOwner::default(),
             control_report_drain: None,
             main_screen: Rc::new(RefCell::new(MainScreenState::default())),
             vcs_backend: None,
@@ -922,9 +929,66 @@ impl SynvelisApp {
     /// does, after attach).
     pub fn attach_routing_engine(&mut self, engine: SessionRoutingEngine) {
         self.routing_engine = Some(engine.clone());
+        self.live_midi_inputs.clear();
         self.control_report_drain = None;
         self.ui.last_control_drain = synvelis_player::ReportDrainReport::default();
         self.workspace.session_mut().set_engine(Box::new(engine));
+    }
+
+    /// engine/host compositionと対になった live-input ownerを install
+    /// する。attach自身に clear されないよう、
+    /// [`Self::attach_routing_engine`] の後に呼ぶ。
+    pub(crate) fn install_live_midi_inputs(&mut self, owner: LiveMidiInputOwner) {
+        self.live_midi_inputs = owner;
+    }
+
+    /// 現在の control generationで non-RT live-input pumpを 1回行う。
+    /// ownerは呼び出しごとに generation-scoped handleを引き直す。この
+    /// methodは `ui_pump` から駆動し、audio callbackや engine run loop
+    /// に入れてはいけない。
+    pub fn pump_live_midi_inputs(&mut self) -> LiveMidiInputPumpReport {
+        let generation = self
+            .routing_engine
+            .as_ref()
+            .and_then(SessionRoutingEngine::control_generation);
+        self.live_midi_inputs.pump(generation)
+    }
+
+    /// subscribed processor 1件の copyable live-input status。
+    #[must_use]
+    pub fn live_midi_input_status(
+        &self,
+        processor: synvelis_project::ProcessorId,
+    ) -> Option<LiveMidiInputStatus> {
+        self.live_midi_inputs.status(processor)
+    }
+
+    /// appが所有する explicit live-input subscription数。
+    #[must_use]
+    pub fn live_midi_input_subscription_count(&self) -> usize {
+        self.live_midi_inputs.subscription_count()
+    }
+
+    /// generation/processor pairに対する live-input handle evidence。
+    #[must_use]
+    pub fn live_midi_input_handle(
+        &self,
+        generation: u64,
+        processor: synvelis_project::ProcessorId,
+    ) -> Option<synvelis_player::LiveMidiInputHandle> {
+        self.live_midi_inputs.handle(generation, processor)
+    }
+
+    /// appが backend ownershipを保持したまま registry の stale-generation
+    /// fail-closed契約を deterministic に検査する test専用入口。
+    #[doc(hidden)]
+    pub fn pump_live_midi_input_handle_for_test(
+        &mut self,
+        processor: synvelis_project::ProcessorId,
+        handle: synvelis_player::LiveMidiInputHandle,
+    ) -> Result<ruviform_audio_plugin_bridge::PumpStats, synvelis_player::LiveMidiInputError> {
+        self.live_midi_inputs
+            .pump_handle_for_test(processor, handle)
     }
 
     /// Registers the composition root's plugin→host report drain —
@@ -1308,6 +1372,7 @@ impl SynvelisApp {
         self.store = Some(store);
         self.bundle_path = Some(path.to_string());
         self.routing_engine = None;
+        self.live_midi_inputs.clear();
         self.control_report_drain = None;
         // Drain evidence is session-scoped — a report recorded
         // against the destroyed engine's surface must never surface
@@ -1370,6 +1435,7 @@ impl SynvelisApp {
         self.store = Some(store);
         self.bundle_path = Some(path.to_string());
         self.routing_engine = None;
+        self.live_midi_inputs.clear();
         self.control_report_drain = None;
         // Same session-scoped evidence rule as `project_new_inner`.
         self.ui.last_control_drain = synvelis_player::ReportDrainReport::default();
@@ -1876,7 +1942,26 @@ impl SynvelisApp {
     /// MIDI 2.0 は synvelis#130/ruviform#317 で deferred。
     /// clip→MIDI は clip→plan→wire event の compile まで headless;
     /// instrument node への配送 seam は別 gate。
-    fn midi_capabilities() -> Value {
+    fn midi_capabilities(&self) -> Value {
+        let subscriptions = self.live_midi_input_subscription_count();
+        let live_input = if subscriptions == 0 {
+            json!({
+                "state": "unavailable",
+                "reason": "no explicit live MIDI input subscription composed",
+                "subscriptions": 0,
+                "pump": "non_rt_ui_pump",
+                "backend": "caller_supplied",
+                "os_backend": "not_run",
+            })
+        } else {
+            json!({
+                "state": "available",
+                "subscriptions": subscriptions,
+                "pump": "non_rt_ui_pump",
+                "backend": "caller_supplied",
+                "os_backend": "not_run",
+            })
+        };
         json!({
             "smf": {
                 "state": "available",
@@ -1905,6 +1990,7 @@ impl SynvelisApp {
                 { "feature": "smf_format2", "state": "unsupported", "reason": "deferred to synvelis#129" },
                 { "feature": "midi2", "state": "unsupported", "reason": "future — synvelis#130 / ruviform#317" },
             ],
+            "live_input": live_input,
             "player_clip": {
                 "state": "partial",
                 "note": "midi-source clips compile to engine-frame MIDI event plans and stage onto the track strip's chain-head instrument node headless; real-plugin playback acceptance is an external gate",
@@ -1936,7 +2022,7 @@ impl SynvelisApp {
             },
             "plugins": { "state": "unavailable", "reason": "not wired in SV-GUI-01" },
             "ai": { "state": "unavailable", "reason": "out of scope" },
-            "midi": Self::midi_capabilities(),
+            "midi": self.midi_capabilities(),
         })
     }
 

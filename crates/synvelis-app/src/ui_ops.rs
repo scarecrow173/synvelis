@@ -2988,6 +2988,10 @@ impl SynvelisApp {
         self.push_surface_frames();
         self.capture_screen_state();
         self.pump_control();
+        // TIM-02: live MIDI input の pump は non-RT cadenceでのみ行う。
+        // owner は現在の control generation から handle を毎回引き直し、
+        // RT callback / engine run loop からは呼ばない。
+        self.pump_live_midi_inputs();
         self.drain_control_reports();
         let _ = self.drain_control_observations();
         self.drain_probe();
