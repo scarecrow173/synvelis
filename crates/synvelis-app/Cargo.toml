@@ -57,6 +57,14 @@ ruviform-ui-test.workspace = true
 ruviform-plugin-dock-test.workspace = true
 ruviform-plugin-test-vst3.workspace = true
 ruviform-plugin-test-clap.workspace = true
+# synvelis#127 (TIM-03 RF#628 oracle integration) — test-only fixed
+# PCM/Event oracle primitives: `PcmFixture`/`pcm_reference_block`/
+# `pcm_assert_eq` input provenance and comparison for the capability
+# matrix gain cell, `MidiScenario`/`MidiCue` fixed note-on input for
+# the instrument-timing cell, and Case Schema v1 `RunMetadata` JSON
+# recorded in emitted evidence rows. Test-only crate; never a
+# production dependency.
+ruviform-audio-test.workspace = true
 
 [features]
 webview = [

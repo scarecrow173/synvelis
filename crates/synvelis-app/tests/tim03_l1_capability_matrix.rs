@@ -8,13 +8,28 @@ use common::tim03_l1::*;
 use common::tim03_l1_capability::{
     Artifacts, BACKEND, COMMAND, SEAM, digest, dispatched_parameters, emit, git_sha,
 };
-use ruviform_media_core::{DeliveryPolicy, InBlockTransportSupport, ScheduleBudget};
+use ruviform_audio_core::SampleRate;
+use ruviform_audio_test::clock::{JitterSpec, VirtualClockConfig};
+use ruviform_audio_test::metadata::{
+    CaseRequirement, CaseResult, EnvironmentKind, RunMetadata, RunParameters, VerificationLevel,
+};
+use ruviform_audio_test::midi::{MidiCue, MidiScenario};
+use ruviform_audio_test::oracle::{
+    PcmCompare, midi_expected_playthrough, pcm_assert_eq, pcm_reference_block,
+};
+use ruviform_audio_test::pcm::{PcmFixture, PcmPattern};
+use ruviform_media_core::{
+    DeliveryPolicy, InBlockTransportSupport, MediaTime, MidiChannel, MidiEvent, MidiGroup,
+    MidiKind, NoteKey, ScheduleBudget,
+};
 use ruviform_plugin_core::{EventKind, ParamFlags, PluginDescriptor};
 use ruviform_plugin_host::OutOfProcessSpec;
 use ruviform_ui::BackendReport;
 use serde_json::{Value, json};
 use synvelis_app::composition::compose_routing_engine_with_out_of_process_and_boundaries;
-use synvelis_app::engine::{TransportApplicationCommand, TransportApplicationReport};
+use synvelis_app::engine::{
+    MidiClipDelivery, TransportApplicationCommand, TransportApplicationReport,
+};
 use synvelis_app::{ProductOutOfProcessPlugin, SessionRoutingEngine, SynvelisApp};
 use synvelis_player::{
     BoundaryDeclaration, CapabilityAbi, CapabilityCell, CapabilityCoverage, CapabilityMatrix,
@@ -22,9 +37,11 @@ use synvelis_player::{
     UnsupportedBoundary,
 };
 use synvelis_project::{
-    AutomationPoint, AutomationRegion, AutomationTimeScope, BeatPoint, BeatRange, ConflictPolicy,
-    ControlOwner, Interpolation, ParamMapping, ParameterRole, ParameterTargetId, ProcessorId,
-    ProjectController, ProjectOp, TargetCapability, ValueKind,
+    AutomationPoint, AutomationRegion, AutomationTimeScope, BeatPoint, BeatRange, ClipExtent,
+    ClipPlacement, ClipPlayback, ConflictPolicy, ControlOwner, Interpolation, MidiDivision,
+    MidiTick, MusicalDuration, MusicalTick, ParamMapping, ParameterRole, ParameterTargetId,
+    PlaybackMapping, ProcessorId, ProjectController, ProjectOp, SourceFrame, SourceRange,
+    TargetCapability, TimeAnchor, ValueKind,
 };
 
 const OFFSET: u32 = 100;
@@ -94,27 +111,143 @@ fn add_automation(controller: &mut ProjectController, processor: ProcessorId) ->
     target
 }
 
+// ---------- RF#628 fixed-oracle integration ----------
+//
+// RF#628 (`ruviform-audio-test`) supplies the deterministic input
+// provenance (`PcmFixture`/`PcmScenario` spec data), the independent
+// reference PCM generator (`pcm_reference_block`), the comparison
+// primitives (`pcm_assert_eq`/`PcmCompare`), the fixed MIDI input
+// representation (`MidiScenario`/`MidiCue`) with its independent
+// playthrough oracle, and the Case Schema v1 `RunMetadata` record.
+// It does **not** define the RF#630 gain-step law or the production
+// note-on onset law — those remain Synvelis-owned oracles built on
+// top of the RF#628 primitives, and the rows say so explicitly.
+
+/// RF#628 constant-input fixture specs matching the imported stereo
+/// media: left `+INPUT`, right `-INPUT` after 16-bit normalization.
+/// `PcmPattern::Constant` is channel-identical, so each channel gets
+/// its own mono fixture spec; the pair is the input provenance.
+fn rf628_input_fixtures() -> (PcmFixture, PcmFixture) {
+    let rate = SampleRate::new(SAMPLE_RATE).unwrap();
+    let fixture = |value| {
+        PcmFixture::new(rate, 1, PcmPattern::Constant { value }).expect("valid constant fixture")
+    };
+    (fixture(INPUT), fixture(-INPUT))
+}
+
+fn pcm_fixture_json(fixture: &PcmFixture, channel: &str) -> Value {
+    json!({
+        "channel": channel,
+        "spec": "ruviform_audio_test::pcm::PcmFixture",
+        "pattern": format!("{:?}", fixture.pattern),
+        "channels": fixture.channels,
+        "sample_rate": fixture.sample_rate.get(),
+    })
+}
+
+/// Converts one deterministic RF#628 fixture sample to the signed PCM16
+/// media input. The harness fixtures are constants strictly inside the
+/// PCM16 range after scaling, so the conversion is exact for them.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "range is validated immediately before the narrowing conversion"
+)]
+fn rf628_pcm16_sample(sample: f32) -> i16 {
+    assert!(
+        sample.is_finite() && (-1.0..1.0).contains(&sample),
+        "RF628 constant input must fit signed PCM16: {sample}"
+    );
+    (sample * 32_768.0).round() as i16
+}
+
+/// Signed PCM16 stereo input materialized from the two RF#628 fixture
+/// specs. This is the byte input imported into the production media path.
+fn rf628_input_s16() -> [i16; 2] {
+    let (left_fixture, right_fixture) = rf628_input_fixtures();
+    [
+        rf628_pcm16_sample(left_fixture.sample_at(0, 0)),
+        rf628_pcm16_sample(right_fixture.sample_at(0, 0)),
+    ]
+}
+
+/// Case Schema v1 run metadata for one measured row. The virtual
+/// clock config is the zero-drift/zero-jitter deterministic identity
+/// at the harness sample rate: these lanes do not drive a virtual
+/// clock, so the reproducibility key is the fixed input itself.
+fn rf628_run_metadata(case_id: &str, oracle: &str) -> RunMetadata {
+    RunMetadata::for_environment(
+        case_id,
+        CaseRequirement::Required,
+        VerificationLevel::OsL1,
+        EnvironmentKind::RealAbiTestPlugin,
+        oracle,
+        RunParameters {
+            seed: 0,
+            fixture_version: 1,
+            clock_config: VirtualClockConfig {
+                sample_rate: SAMPLE_RATE,
+                epoch: 0,
+                offset_ticks: 0,
+                drift_ppm: 0,
+                jitter: JitterSpec::DISABLED,
+            },
+        },
+        "scarecrow173/synvelis",
+        git_sha(&["rev-parse", "HEAD"]),
+    )
+    .with_platform(env::consts::OS, env::consts::ARCH)
+}
+
+fn run_metadata_json(metadata: &RunMetadata) -> Value {
+    serde_json::to_value(metadata).expect("RunMetadata serializes to JSON")
+}
+
+/// The RF#630 gain-step expectation for one channel: the RF#628
+/// independent reference of the constant input, multiplied by the
+/// Synvelis-owned step law (unity before the event frame, `2*n` from
+/// the event frame inclusive). RF#628 generates the reference samples;
+/// it does not know the gain-step law.
+fn rf630_expected_channel(fixture: &PcmFixture) -> Vec<f32> {
+    let reference = pcm_reference_block(fixture, 0, u32::try_from(BLOCK_FRAMES).unwrap(), 0);
+    reference
+        .iter()
+        .enumerate()
+        .map(|(frame, &sample)| {
+            let gain = if frame < OFFSET as usize { 1.0 } else { 0.5 };
+            sample * gain
+        })
+        .collect()
+}
+
 fn pcm_oracle(pcm: &[[f32; BLOCK_FRAMES]; 2]) -> Value {
-    let mut max_abs_diff = 0.0_f32;
-    for (frame, (&left, &right)) in pcm[0].iter().zip(&pcm[1]).enumerate() {
-        let gain = if frame < OFFSET as usize { 1.0 } else { 0.5 };
-        let difference = (left - INPUT * gain)
-            .abs()
-            .max((right + INPUT * gain).abs());
+    let (left_fixture, right_fixture) = rf628_input_fixtures();
+    let expected = [
+        rf630_expected_channel(&left_fixture),
+        rf630_expected_channel(&right_fixture),
+    ];
+    for channel in pcm {
         assert!(
-            left.is_finite() && right.is_finite() && difference <= TOLERANCE,
-            "frame {frame}: got ({left}, {right}), expected ±{}",
-            INPUT * gain
+            channel.iter().all(|sample| sample.is_finite()),
+            "non-finite output sample"
         );
-        max_abs_diff = max_abs_diff.max(difference);
+    }
+    let mut max_abs_diff = 0.0_f32;
+    for (channel, (got, want)) in pcm.iter().zip(&expected).enumerate() {
+        match pcm_assert_eq(got, want, PcmCompare::AbsEpsilon(TOLERANCE)) {
+            Ok(diff) => max_abs_diff = max_abs_diff.max(diff),
+            Err(reason) => panic!("channel {channel} failed RF628 pcm comparison: {reason}"),
+        }
     }
     json!({
         "compared_frames_per_channel": BLOCK_FRAMES,
         "observed_stereo_transition": [pcm[0][OFFSET as usize - 1], pcm[0][OFFSET as usize],
                                        pcm[1][OFFSET as usize - 1], pcm[1][OFFSET as usize]],
         "pcm_sha256": digest(&json!(pcm.iter().map(|c| c.iter().map(|s| s.to_bits()).collect::<Vec<_>>()).collect::<Vec<_>>())),
+        "expected_sha256": digest(&json!(expected.iter().map(|c| c.iter().map(|s| s.to_bits()).collect::<Vec<_>>()).collect::<Vec<_>>())),
         "max_abs_diff": max_abs_diff,
         "tolerance": TOLERANCE,
+        "rf628_comparison": "ruviform_audio_test::oracle::pcm_assert_eq(PcmCompare::AbsEpsilon)",
+        "rf628_reference": "ruviform_audio_test::oracle::pcm_reference_block",
     })
 }
 
@@ -130,7 +263,7 @@ fn observe(probe: &FixtureProbe, artifacts: &Artifacts, declaration: BoundaryDec
     let (_, strip, lane) = add_track_strip(controller);
     let processor = insert_gain_processor(controller, strip, probe.gain.id);
     let target = add_automation(controller, processor);
-    let imported = import_constant_stereo(controller, &root);
+    let imported = import_stereo_frames(controller, &root, SOURCE_FRAMES, rf628_input_s16());
     add_clip(
         controller,
         lane,
@@ -285,6 +418,536 @@ fn descriptor_json(descriptor: PluginDescriptor) -> Value {
            "vendor": descriptor.vendor})
 }
 
+// ---------- instrument-timing: production MIDI clip note-on onset ----------
+//
+// One fixed note-on derived from an RF#628 `MidiScenario`/`MidiCue`
+// travels the production clip pipeline (`plan_midi_clips` →
+// `compile_midi_comp` → `compile_midi_events` → `stage_midi_delivery`)
+// into the real L1 `test_instrument` through
+// `compose_routing_engine_with_out_of_process_and_boundaries`. The test
+// never injects into the endpoint and never supplies a caller-built
+// `TransportInfo`; the only musical input is the project-owned tempo
+// map and the staged clip events. The measured oracle is the upstream
+// fixture voice law (a full-velocity note-on starts a triangle voice
+// whose first sample is exactly `-1.0`, silence before it) anchored
+// at the RF#628-independent expected delivery frame. NoteOff/release
+// stays out of scope: ruviform#1127 is not in the pinned revision.
+
+/// RF#628 cue frame — the fixed note-on position relative to the
+/// play-from anchor, in frame-base ticks (one tick = one 48 kHz frame).
+const CUE_FRAME: i64 = 100;
+/// Note-on key (middle C).
+const NOTE_KEY: u8 = 60;
+/// Project default PPQN and MIDI source division — identical so the
+/// comp mapping is the exact 1:1 natural mapping the compiler requires.
+const NOTE_PPQN: u32 = 960;
+/// Musical tick the clip starts at (and the transport seeks to).
+/// Large enough that activation-time playback can never reach the
+/// note even if transport is already playing: paced activation runs
+/// at most 16 blocks (~4096 frames) while the note sounds at frame
+/// 9700.
+const CLIP_START_TICK: i64 = 384;
+/// Clip length in project/source ticks (division == PPQN → 1:1).
+const CLIP_LEN_TICKS: i64 = 1920;
+/// Note length in source-native ticks — the note-off lands far
+/// outside the measured window and is not part of the oracle.
+const NOTE_LEN_TICKS: i64 = 960;
+/// Post-command blocks captured for the onset measurement.
+const NOTE_ON_RUN_BLOCKS: usize = 5;
+/// Oracle id for the note-on onset cell — a Synvelis-owned integration
+/// oracle over RF#628 fixed inputs, not an upstream RF#628 law.
+const NOTE_ON_ORACLE: &str = "synvelis.tim03.note-on-onset/v1";
+
+/// 120 BPM at 48 kHz: one quarter is 24,000 frames, so one tick of a
+/// 960-division source spans exactly 25 frames.
+fn frames_per_tick() -> i64 {
+    24_000 / i64::from(NOTE_PPQN)
+}
+
+/// The RF#628 fixed note-on scenario: one full-velocity note-on cue at
+/// frame [`CUE_FRAME`] in the frame base, compiled and cross-checked
+/// through the RF#628-independent playthrough oracle.
+fn rf628_note_on_scenario() -> (MidiScenario, MidiCue, i64) {
+    let base = frame_base();
+    let cue = MidiCue {
+        position: MediaTime::new(CUE_FRAME, base),
+        source_sequence: 0,
+        event: MidiEvent {
+            group: MidiGroup::ZERO,
+            channel: MidiChannel::new(0).unwrap(),
+            kind: MidiKind::NoteOn {
+                key: NoteKey::new(NOTE_KEY).unwrap(),
+                velocity: u32::MAX,
+            },
+        },
+    };
+    let scenario = MidiScenario::new(base, vec![cue]);
+    scenario
+        .compile()
+        .expect("RF628 cue position must compile in the frame base");
+    let expected = midi_expected_playthrough(base, &[cue], 4_096);
+    assert_eq!(
+        expected.len(),
+        1,
+        "RF628 oracle must expect exactly the one cue"
+    );
+    let onset_frame = expected[0].frame.frame();
+    assert_eq!(onset_frame, u64::try_from(CUE_FRAME).unwrap());
+    (scenario, cue, CUE_FRAME)
+}
+
+/// Adds the MIDI source/note/clip derived from the RF#628 cue and
+/// returns the compiled note-on engine frame for evidence cross-checks.
+fn add_rf628_note_clip(
+    controller: &mut ProjectController,
+    lane: synvelis_project::LaneId,
+    cue_onset_frame: i64,
+) -> (i64, Value) {
+    let frames_per_tick = frames_per_tick();
+    assert_eq!(
+        cue_onset_frame % frames_per_tick,
+        0,
+        "cue frame must map exactly onto source ticks"
+    );
+    let source_tick = cue_onset_frame / frames_per_tick;
+    apply(
+        controller,
+        ProjectOp::AddMidiSource {
+            division: MidiDivision::ppqn(NOTE_PPQN).unwrap(),
+        },
+    );
+    let source = *controller.live().midi_sources.keys().next_back().unwrap();
+    apply(
+        controller,
+        ProjectOp::AddMidiNote {
+            source_id: source,
+            key: NOTE_KEY,
+            velocity: 127,
+            start: MidiTick::new(source_tick).unwrap(),
+            len: MidiTick::new(NOTE_LEN_TICKS).unwrap(),
+        },
+    );
+    apply(
+        controller,
+        ProjectOp::AddClip {
+            lane_id: lane,
+            source_id: source,
+            placement: ClipPlacement {
+                anchor: TimeAnchor::Musical(MusicalTick::new(CLIP_START_TICK)),
+                extent: ClipExtent::Musical(MusicalDuration::new(CLIP_LEN_TICKS).unwrap()),
+            },
+            playback: ClipPlayback {
+                source_region: SourceRange::try_new(
+                    SourceFrame::ZERO,
+                    SourceFrame::new(CLIP_LEN_TICKS).unwrap(),
+                )
+                .unwrap(),
+                mapping: PlaybackMapping::Natural,
+            },
+        },
+    );
+    let note_project_tick = CLIP_START_TICK + source_tick;
+    let note_media_frame = note_project_tick * frames_per_tick;
+    let derivation = json!({
+        "cue_frame": cue_onset_frame,
+        "tempo_bpm": 120,
+        "project_ppqn": NOTE_PPQN,
+        "source_division": NOTE_PPQN,
+        "frames_per_tick": frames_per_tick,
+        "source_tick": source_tick,
+        "clip_start_project_tick": CLIP_START_TICK,
+        "note_project_tick": note_project_tick,
+        "note_media_frame": note_media_frame,
+        "seek_project_tick": CLIP_START_TICK,
+        "seek_media_frame": CLIP_START_TICK * frames_per_tick,
+        "note_len_ticks": NOTE_LEN_TICKS,
+        "note_off_out_of_scope": "rf#1127 release is not in the pinned ruviform revision; the note-off lands outside the measured window",
+    });
+    (note_media_frame, derivation)
+}
+
+struct NoteOnRun {
+    provenance: MeasurementProvenance,
+    oracle: Value,
+    wiring: Value,
+}
+
+struct InstrumentFixture {
+    app: SynvelisApp,
+    engine: SessionRoutingEngine,
+    processor: ProcessorId,
+    note_media_frame: i64,
+    derivation: Value,
+}
+
+/// Builds the instrument project (track/strip/lane, chain-head real
+/// L1 `test_instrument`, the RF#628-derived MIDI source/note/clip) and
+/// composes the production routing engine for it.
+fn instrument_fixture(
+    probe: &FixtureProbe,
+    artifacts: &Artifacts,
+    cue_onset_frame: i64,
+) -> InstrumentFixture {
+    let instrument = descriptor_named(probe, TEST_INSTRUMENT);
+    let root = scratch(&format!("{}-capability-matrix-instrument", probe.format));
+    fs::create_dir_all(root.join("media")).unwrap();
+    let mut app = SynvelisApp::new(BackendReport::available(
+        "gpui",
+        "tim03-l1-capability-matrix-instrument".into(),
+    ));
+    let (processor, note_media_frame, derivation) = {
+        let controller = app.workspace_mut().session_mut().controller_mut();
+        let (_, strip, lane) = add_track_strip(controller);
+        let processor = insert_processor(controller, strip, TEST_INSTRUMENT, instrument.id);
+        let (note_media_frame, derivation) = add_rf628_note_clip(controller, lane, cue_onset_frame);
+        (processor, note_media_frame, derivation)
+    };
+    let engine = compose_routing_engine_with_out_of_process_and_boundaries(
+        &mut app,
+        session_config(root.join("media")),
+        Vec::new(),
+        vec![ProductOutOfProcessPlugin {
+            spec: OutOfProcessSpec::new(instrument, artifacts.runner.clone()),
+            params: Vec::new(),
+        }],
+        vec![(processor, instrument_boundary_declaration())],
+    )
+    .expect("production instrument route registration");
+    let session = app.workspace_mut().session_mut();
+    session
+        .apply(
+            ProjectOp::SetProjectName {
+                name: "tim03-l1-capability-matrix-instrument".into(),
+            },
+            session.revision(),
+        )
+        .unwrap();
+    InstrumentFixture {
+        app,
+        engine,
+        processor,
+        note_media_frame,
+        derivation,
+    }
+}
+
+/// MIDI clip compile/staging evidence: the production pipeline must
+/// accept the clip and stage its events onto the chain-head
+/// instrument node before any transport runs. Returns the wiring
+/// evidence JSON for the row.
+fn staged_clip_wiring(
+    engine: &SessionRoutingEngine,
+    processor: ProcessorId,
+    note_media_frame: i64,
+    generation: u64,
+) -> Value {
+    let clip_evidence = engine.midi_clip_evidence();
+    assert_eq!(clip_evidence.len(), 1, "exactly one MIDI clip is planned");
+    let clip = &clip_evidence[0];
+    assert_eq!(clip.error, None, "clip compile must succeed");
+    assert!(
+        matches!(clip.delivery, MidiClipDelivery::Staged(id) if id == processor),
+        "clip must stage on the instrument node: {:?}",
+        clip.delivery
+    );
+    let note_on_frame = clip
+        .events
+        .iter()
+        .filter(|(_, event)| matches!(event.kind, MidiKind::NoteOn { .. }))
+        .map(|(frame, _)| *frame)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        note_on_frame,
+        vec![note_media_frame],
+        "compiled note-on frame differs from the independent derivation"
+    );
+    json!({
+        "seam": SEAM,
+        "pipeline": "plan_midi_clips -> compile_midi_comp -> compile_midi_events -> stage_midi_delivery",
+        "generation": generation,
+        "direct_endpoint_injection": false,
+        "caller_supplied_transport_info": false,
+        "clip_delivery": format!("{:?}", clip.delivery),
+        "compiled_event_frames": clip.events.iter().map(|(frame, _)| *frame).collect::<Vec<_>>(),
+        "compiled_event_kinds": clip.events.iter().map(|(_, event)| format!("{:?}", event.kind)).collect::<Vec<_>>(),
+        "compiled_note_on_frame": note_on_frame,
+    })
+}
+
+/// The onset oracle over one post-command run: output frame =
+/// RF628-independent cue frame + the two-block L1 lookahead, measured
+/// exactly like the production click measurements. Every assertion is
+/// part of the oracle — a mismatch panics, it never records a Pass.
+fn verify_note_on_pcm(
+    played: &synvelis_player::driver::PlayReport,
+    cue_onset_frame: i64,
+    call_start: u64,
+    generation: u64,
+) -> Value {
+    let onset = usize::try_from(cue_onset_frame).unwrap() + LOOKAHEAD_BLOCKS * BLOCK_FRAMES;
+    let frames = NOTE_ON_RUN_BLOCKS * BLOCK_FRAMES;
+    assert!(
+        onset + 64 <= frames,
+        "measurement window must cover the onset"
+    );
+    let left = &played.pcm[0];
+    let right = &played.pcm[1];
+    assert_eq!(left.len(), frames);
+    assert_eq!(right.len(), frames);
+    for (index, (l, r)) in left.iter().zip(right).enumerate() {
+        assert_eq!(
+            l.to_bits(),
+            r.to_bits(),
+            "stereo output diverged at frame {index}"
+        );
+    }
+    let measured_onset = left
+        .iter()
+        .position(|sample| *sample != 0.0)
+        .unwrap_or_else(|| panic!("no note-on onset sounded in the measured window"));
+    assert_eq!(
+        measured_onset, onset,
+        "first non-zero output frame must be the independent expected onset"
+    );
+    for (index, sample) in left.iter().take(onset).enumerate() {
+        assert_eq!(
+            sample.to_bits(),
+            0.0f32.to_bits(),
+            "frame {index} before the onset must be silent, got {sample}"
+        );
+    }
+    assert_eq!(
+        left[onset].to_bits(),
+        (-1.0f32).to_bits(),
+        "first voice sample at onset frame {onset} must be exactly -1.0, got {}",
+        left[onset]
+    );
+    let sustained = left[onset..onset + 32]
+        .iter()
+        .filter(|sample| **sample != 0.0)
+        .count();
+    assert!(
+        sustained >= 24,
+        "voice must sustain after the onset (not a click): {sustained}/32 nonzero"
+    );
+    let pcm_bits: Vec<Vec<u32>> = played
+        .pcm
+        .iter()
+        .map(|channel| channel.iter().map(|s| s.to_bits()).collect())
+        .collect();
+    let expected_summary = json!({
+        "first_nonzero_frame": onset,
+        "onset_sample_bits": (-1.0f32).to_bits(),
+        "stereo_identical": true,
+        "sustained_at_least_24_of_next_32": true,
+    });
+    let observed_summary = json!({
+        "first_nonzero_frame": measured_onset,
+        "onset_sample_bits": left[measured_onset].to_bits(),
+        "stereo_identical": true,
+        "sustained_at_least_24_of_next_32": sustained >= 24,
+    });
+    assert_eq!(
+        observed_summary, expected_summary,
+        "observed onset summary must match the independent oracle summary"
+    );
+    json!({
+        "onset_output_frame": onset,
+        "measured_first_nonzero_frame": measured_onset,
+        "onset_sample": left[onset],
+        "pre_onset_silent_frames": onset,
+        "sustained_nonzero_in_next_32": sustained,
+        "stereo_identical": true,
+        "pcm_sha256": digest(&json!(pcm_bits)),
+        "expected_summary": expected_summary.clone(),
+        "observed_summary": observed_summary.clone(),
+        "expected_summary_sha256": digest(&expected_summary),
+        "observed_summary_sha256": digest(&observed_summary),
+        "transport_call_start": call_start,
+        "generation": generation,
+    })
+}
+
+fn note_on_inputs(cue: &MidiCue, derivation: &Value) -> Value {
+    json!({
+        "rf628_scenario": {
+            "spec": "ruviform_audio_test::midi::MidiScenario",
+            "frame_base_sample_rate": SAMPLE_RATE,
+            "cue": {
+                "position_frame": CUE_FRAME,
+                "source_sequence": cue.source_sequence,
+                "kind": "NoteOn",
+                "key": NOTE_KEY,
+                "velocity_canonical": u32::MAX,
+                "project_velocity_u7": 127,
+            },
+        },
+        "derivation": derivation,
+        "commands": ["Seek(tick 384 ppqn 960)", "Play"],
+        "lookahead_blocks": LOOKAHEAD_BLOCKS,
+        "run_blocks": NOTE_ON_RUN_BLOCKS,
+        "sample_rate": SAMPLE_RATE,
+    })
+}
+
+/// Measures the production-composition note-on onset for the real L1
+/// `test_instrument` and returns the provenance plus oracle/wiring
+/// evidence for the matrix row. Every assertion inside is part of the
+/// oracle: a failing measurement panics, it never records a Pass.
+fn measure_note_on(probe: &FixtureProbe, artifacts: &Artifacts) -> NoteOnRun {
+    let instrument = descriptor_named(probe, TEST_INSTRUMENT);
+    let (_scenario, cue, cue_onset_frame) = rf628_note_on_scenario();
+    let fixture = instrument_fixture(probe, artifacts, cue_onset_frame);
+    let (generation, activation) =
+        activate_generation_paced(&fixture.engine, "instrument matrix activation");
+    assert!(
+        activation.pcm.iter().flatten().all(|sample| *sample == 0.0),
+        "activation output must be silent: the note sits beyond any activation-time position"
+    );
+    let wiring = staged_clip_wiring(
+        &fixture.engine,
+        fixture.processor,
+        fixture.note_media_frame,
+        generation,
+    );
+    let report = fixture
+        .engine
+        .control_apply_transport(
+            fixture.app.workspace().session().project(),
+            fixture.processor,
+            &[
+                TransportApplicationCommand::Seek(
+                    BeatPoint::new(CLIP_START_TICK, NOTE_PPQN).unwrap(),
+                ),
+                TransportApplicationCommand::Play,
+            ],
+            None,
+        )
+        .expect("instrument note-on transport application");
+    assert_eq!(report.generation, generation);
+    assert_eq!(report.window_frames, WINDOW);
+    assert_eq!(report.frame_base, frame_base());
+    assert_eq!(report.plan.policy, DeliveryPolicy::Exact);
+    assert_eq!(report.plan.degradations, []);
+    let played = run_paced(&fixture.engine, NOTE_ON_RUN_BLOCKS);
+    let observation = verify_note_on_pcm(
+        &played,
+        cue_onset_frame,
+        report.call_start.frame(),
+        generation,
+    );
+    let inputs = note_on_inputs(&cue, &fixture.derivation);
+    let provenance = MeasurementProvenance {
+        fixture_id: format!("rf630.{}.{}", probe.format, instrument.name),
+        fixture_path: artifacts_path(&probe.path),
+        staged_fixture_path: artifacts_path(&artifacts.staged),
+        staged_fixture_sha256: artifacts.staged_sha256.clone(),
+        runner_path: artifacts_path(&artifacts.runner_path),
+        oracle_id: NOTE_ON_ORACLE.into(),
+        oracle_input_sha256: digest(&inputs),
+        observation_sha256: digest(&observation),
+        ruviform_revision: ruviform_revision(),
+        base_revision: git_sha(&["merge-base", "HEAD", "origin/main"]),
+        head_revision: git_sha(&["rev-parse", "HEAD"]),
+        production_seam: SEAM.into(),
+        command: COMMAND.into(),
+    };
+    let oracle = json!({
+        "id": NOTE_ON_ORACLE,
+        "law": "silence before the RF628-independent expected onset frame (cue frame + two L1 lookahead blocks); the first voice sample at that frame is exactly -1.0 (full-velocity triangle onset); the voice sustains afterwards; note-off/release is out of scope (rf#1127 not pinned)",
+        "independence": "the expected delivery frame comes from ruviform_audio_test::oracle::midi_expected_playthrough over the fixed MidiScenario, never from the production compile; the production compile is only cross-checked against the derivation",
+        "input": inputs,
+        "observation": observation,
+    });
+    NoteOnRun {
+        provenance,
+        oracle,
+        wiring,
+    }
+}
+
+fn instrument_boundary_declaration() -> BoundaryDeclaration {
+    BoundaryDeclaration {
+        precision: TimingPrecision::FrameAccurateEvents,
+        in_block: InBlockTransportSupport::Unknown,
+        consent: None,
+        budget: ScheduleBudget::new(64, 256, 16, 4096),
+    }
+}
+
+/// The measured `instrument-timing` row: the production MIDI clip
+/// pipeline plus the real L1 `test_instrument`, measured against the
+/// RF#628-derived fixed note-on.
+fn instrument_timing_row(
+    probe: &FixtureProbe,
+    artifacts: &Artifacts,
+) -> (Value, CapabilityMeasurement) {
+    let instrument = descriptor_named(probe, TEST_INSTRUMENT);
+    let run = measure_note_on(probe, artifacts);
+    let provenance = run.provenance;
+    let measurement = CapabilityMeasurement::Pass(Box::new(provenance.clone()));
+    let run_metadata = rf628_run_metadata(
+        &format!("rf628.{}.instrument-note-on-onset", probe.format),
+        NOTE_ON_ORACLE,
+    )
+    .with_expected(
+        run.oracle["observation"]["expected_summary_sha256"]
+            .as_str()
+            .expect("expected onset summary digest"),
+    )
+    .with_result(
+        CaseResult::Pass,
+        run.oracle["observation"]["observed_summary_sha256"]
+            .as_str()
+            .expect("observed onset summary digest"),
+    )
+    .with_evidence("evidence/sv127/tim03-capability-matrix/matrix.jsonl")
+    .with_evidence(COMMAND);
+
+    let mut row = row_template("instrument-timing", probe.format, "MusicalTransport");
+    row["plugin"] = json!(instrument.name);
+    row["descriptor"] = descriptor_json(instrument);
+    row["block_geometry"] = json!({
+        "block_frames": BLOCK_FRAMES,
+        "lookahead_blocks": LOOKAHEAD_BLOCKS,
+        "run_blocks": NOTE_ON_RUN_BLOCKS,
+        "cue_frame": CUE_FRAME,
+        "expected_onset_output_frame": usize::try_from(CUE_FRAME).unwrap() + LOOKAHEAD_BLOCKS * BLOCK_FRAMES,
+    });
+    row["measurement_provenance"] = json!({
+        "fixture_id": provenance.fixture_id,
+        "oracle_input_sha256": provenance.oracle_input_sha256,
+        "observation_sha256": provenance.observation_sha256,
+        "oracle_id": provenance.oracle_id,
+        "ruviform_revision": provenance.ruviform_revision,
+        "base_sha": provenance.base_revision,
+        "head_sha": provenance.head_revision,
+        "command": COMMAND,
+        "canonical_exit_code": null,
+        "rf628": {
+            "verdict": "Integrated",
+            "input": "ruviform_audio_test::midi::MidiScenario/MidiCue fixed note-on",
+            "independent_oracle": "ruviform_audio_test::oracle::midi_expected_playthrough",
+            "run_metadata": run_metadata_json(&run_metadata),
+            "scope_note": "RF628 supplies the fixed note-on input representation and the independent delivery-frame oracle; the production-pipeline onset law (lookahead offset, fixture voice law) is the Synvelis-owned oracle synvelis.tim03.note-on-onset/v1, not an upstream RF628 oracle; note-off/release is out of scope because rf#1127 is not in the pinned ruviform revision",
+        },
+    });
+    row["oracle"] = run.oracle;
+    row["artifacts"] = artifacts.json(probe);
+    row["production_wiring"] = run.wiring;
+    (row, measurement)
+}
+
+/// Emits the measured instrument-timing cell: a fixed RF#628 note-on
+/// through the production MIDI clip pipeline and the real L1
+/// `test_instrument`. A failing measurement panics inside
+/// `measure_note_on`; reaching `emit` means it passed.
+fn emit_instrument_row(probe: &FixtureProbe, artifacts: &Artifacts) {
+    let (row, measurement) = instrument_timing_row(probe, artifacts);
+    artifacts.assert_unchanged(probe);
+    emit(row, &measurement, TimingPrecision::FrameAccurateEvents);
+}
+
 fn row_template(case: &str, format: &str, family: &str) -> Value {
     json!({
         "schema": "synvelis.tim03.capability-matrix/v1",
@@ -427,12 +1090,6 @@ fn uncovered_measurements(fault_provenance: &MeasurementProvenance) -> Vec<Uncov
             },
         ),
         (
-            "instrument-timing",
-            "MusicalTransport",
-            Some(TEST_INSTRUMENT),
-            NotRun("gain offset only in this lane".into()),
-        ),
-        (
             "external-gates",
             "GUI/EXT-L3/3OS/AudioLens",
             None,
@@ -508,6 +1165,49 @@ fn uncovered_rows(probe: &FixtureProbe, artifacts: &Artifacts) {
     }
 }
 
+/// RF#628 measurement-provenance decoration for the positive gain
+/// row: deterministic input provenance as `PcmFixture` spec data, the
+/// comparison/reference primitives actually used, and the Case Schema
+/// v1 `RunMetadata` record with evidence digests.
+fn decorate_gain_row_provenance(
+    row: &mut Value,
+    probe: &FixtureProbe,
+    repeated: &Value,
+    provenance: &MeasurementProvenance,
+) {
+    let (left_fixture, right_fixture) = rf628_input_fixtures();
+    let run_metadata = rf628_run_metadata(
+        &format!("rf630.{}.gain-single-offset-100", probe.format),
+        ORACLE,
+    )
+    .with_expected(repeated["pcm"]["expected_sha256"].as_str().unwrap())
+    .with_result(
+        CaseResult::Pass,
+        repeated["pcm"]["pcm_sha256"].as_str().unwrap(),
+    )
+    .with_evidence("evidence/sv127/tim03-capability-matrix/matrix.jsonl")
+    .with_evidence(COMMAND);
+    row["measurement_provenance"] = json!({
+        "fixture_id": provenance.fixture_id, "oracle_input_sha256": provenance.oracle_input_sha256,
+        "observation_sha256": provenance.observation_sha256, "oracle_id": ORACLE,
+        "ruviform_revision": provenance.ruviform_revision, "base_sha": provenance.base_revision,
+        "head_sha": provenance.head_revision, "command": COMMAND,
+        "canonical_exit_code": null,
+        "rf628": {
+            "verdict": "Integrated",
+            "input_provenance": [
+                pcm_fixture_json(&left_fixture, "left"),
+                pcm_fixture_json(&right_fixture, "right"),
+            ],
+            "input_materialization": "PcmFixture::sample_at(0, 0) per channel -> exact signed PCM16 -> imported WAV -> production media path",
+            "comparison_primitive": "ruviform_audio_test::oracle::pcm_assert_eq(PcmCompare::AbsEpsilon)",
+            "reference_primitive": "ruviform_audio_test::oracle::pcm_reference_block",
+            "run_metadata": run_metadata_json(&run_metadata),
+            "scope_note": "RF628 supplies the deterministic input provenance, the independent constant-input reference samples and the PCM comparison primitive; the gain-step multiplication law itself is the Synvelis-owned oracle synvelis.rf630.gain-step/v1, not an upstream RF628 oracle",
+        },
+    });
+}
+
 fn certify(probe: &FixtureProbe, abi: CapabilityAbi, runner_env: &str, runner_stem: &str) {
     let artifacts = Artifacts::resolve(probe, runner_env, runner_stem);
     let scope = CapabilityScope {
@@ -538,7 +1238,7 @@ fn certify(probe: &FixtureProbe, abi: CapabilityAbi, runner_env: &str, runner_st
     artifacts.assert_unchanged(probe);
     let inputs = json!({
         "sample_rate": SAMPLE_RATE, "window": WINDOW, "offset": OFFSET,
-        "input_s16_stereo": [8192, -8192], "source_frames": SOURCE_FRAMES,
+        "input_s16_stereo": rf628_input_s16(), "source_frames": SOURCE_FRAMES,
         "gain_normalized": NORMALIZED, "tempo_bpm": 120, "lookahead_blocks": LOOKAHEAD_BLOCKS,
         "commands": ["Seek(0)", "Play"],
     });
@@ -573,14 +1273,7 @@ fn certify(probe: &FixtureProbe, abi: CapabilityAbi, runner_env: &str, runner_st
     row["descriptor"] = descriptor_json(probe.gain);
     row["block_geometry"] = json!({"window_frames": WINDOW, "block_frames": WINDOW,
                                   "event_offset": OFFSET, "lookahead_blocks": LOOKAHEAD_BLOCKS});
-    row["measurement_provenance"] = json!({
-        "fixture_id": provenance.fixture_id, "oracle_input_sha256": provenance.oracle_input_sha256,
-        "observation_sha256": provenance.observation_sha256, "oracle_id": ORACLE,
-        "ruviform_revision": provenance.ruviform_revision, "base_sha": provenance.base_revision,
-        "head_sha": provenance.head_revision, "command": COMMAND,
-        "canonical_exit_code": null,
-        "rf628": {"verdict": "NotRun", "reason": "locked RF628 PCM/MIDI oracles do not specify the RF630 gain automation step; app has no direct audio-test dependency"},
-    });
+    decorate_gain_row_provenance(&mut row, probe, &repeated, &provenance);
     row["oracle"] = json!({"id": ORACLE, "law": LAW, "input": inputs,
                           "baseline": baseline["pcm"], "certified": repeated["pcm"]});
     row["artifacts"] = artifacts.json(probe);
@@ -590,6 +1283,7 @@ fn certify(probe: &FixtureProbe, abi: CapabilityAbi, runner_env: &str, runner_st
         "misdelivery": "one target and one plan event; stale-generation and cross-target faults not exercised",
     });
     emit(row, &measurement, TimingPrecision::FrameAccurateEvents);
+    emit_instrument_row(probe, &artifacts);
     uncovered_rows(probe, &artifacts);
 }
 

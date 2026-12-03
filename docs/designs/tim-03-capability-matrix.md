@@ -4,7 +4,7 @@ type: "design"
 status: "approved"
 title: "TIM-03 Capability Matrix"
 created: "2026-12-02"
-updated: "2026-12-02"
+updated: "2026-12-03"
 owners: ["scarecrow173"]
 relations:
   source: ["https://github.com/scarecrow173/synvelis/issues/127"]
@@ -18,4 +18,4 @@ relations:
 
 期待値は plugin に渡した値だけから合否を決めない。最初の composition は宣言 `Unknown` で開始し、実 ABI の PCM と parameter dispatch を観測する。合格後に同じ scope から宣言を作り、新しい production composition の attach、connect、plan、report で照合する。従来の plan が返す配送形態の精度は、attach された測定済み精度と別に記録する。
 
-Locked RF `#628` の `ruviform-audio-test` は決定的 PCM 生成・照合や MIDI playthrough を公開する。ただし `test_gain` の ABI パラメーター変化を表す固定 oracle はなく、Synvelis app は同クレートの直接依存を持たない。PCM 比較関数だけを呼んでも RF `#628` の固定 PCM/Event との照合にはならないため、依存追加や上流 API 変更は行わず、その統合を `NotRun` とする。
+Locked RF `#628` の `ruviform-audio-test` は決定的 PCM 生成・照合、MIDI 固定入力と独立 playthrough oracle、Case Schema v1 `RunMetadata` を公開する。Synvelis app は同クレートを test-only の dev-dependency として採用した。gain セルは `PcmFixture` を入力 provenance とし、独立参照 `pcm_reference_block` の出力へ Synvelis 所有の gain step 則を掛けた期待値を `pcm_assert_eq` で照合する。instrument-timing セルは `MidiScenario`/`MidiCue` の固定 note-on を project の MIDI source/clip へ正確に写像し、production clip pipeline(`plan_midi_clips` → `compile_midi_comp` → `compile_midi_events` → `stage_midi_delivery`)と実 L1 `test_instrument` を通じて onset を測定する。期待配送 frame は `midi_expected_playthrough` に由来し、production compile は派生の cross-check に留まる。RF `#628` は gain step 則や production onset 則を定義しないため、両則は Synvelis 所有 oracle として明記し、両セルの証跡に `RunMetadata` JSON と digest を記録する。
