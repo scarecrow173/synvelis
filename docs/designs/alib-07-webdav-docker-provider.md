@@ -4,7 +4,7 @@ type: "design"
 status: "approved"
 title: "ALIB-07 — WebDAV 実 provider 検証環境のイメージ選定と構成設計（synvelis#633）"
 created: "2026-11-25"
-updated: "2026-11-25"
+updated: "2026-12-03"
 owners: ["scarecrow173"]
 relations:
   source:
@@ -70,11 +70,11 @@ dufs と httpd の二者は実際にコンテナを立てて curl で計測し�
 
 ### 秘密情報の配置
 
-生成物はすべて `docker/webdav/certs/`（gitignored）に閉じる。Basic 認証の実値は `docker/.env`（gitignored）に置き、テンプレートを `docker/.env.example` として追跡する。`detect-private-key` が fail する配置（秘密鍵のコミット）は構造上起きない。証明書を初回 up の init で都度生成する方式を選んだのは、生成物をコミットしない方針と手順ゼロで立ち上がることの両立のためである。
+生成物はすべて `docker/webdav/certs/`（gitignored）に閉じる。Basic 認証の実値は `docker/.env`（gitignored）に置き、テンプレートを `docker/.env.example` として追跡する。ただしこの値の利用は htpasswd 初回生成と throwaway OS credential entry の bootstrap に限定し、provider call 時の resolver 入力には使わない。`detect-private-key` が fail する配置（秘密鍵のコミット）は構造上起きない。証明書を初回 up の init で都度生成する方式を選んだのは、生成物をコミットしない方針と手順ゼロで立ち上がることの両立のためである。
 
 ### 接続 probe
 
-実 provider を通す入口が `synvelis-cli` に存在しないため、`docker/webdav-probe/` に `[workspace]` 宣言で独立させた小さな crate を置いた。path 依存で `synvelis-library` を参照し、`WebDavUrl::parse` → `WebDavConfig{root_path:"/library"}` → `TlsTrust::from_pem(ca.crt)` → `CredentialResolver`（env 由来の `Authorization: Basic …`）で `ProviderContext` を組み立てる。workspace から独立させるのは、root `Cargo.toml`・`Cargo.lock` が編集範囲外であるためであり、probe 側の `Cargo.lock` は ruviform の解決 rev を root lock に合わせた上で追跡対象とする。
+実 provider を通す入口が `synvelis-cli` に存在しないため、`docker/webdav-probe/` に `[workspace]` 宣言で独立させた小さな crate を置いた。path 依存で `synvelis-library` と `synvelis-app` を参照し、`WebDavUrl::parse` → `WebDavConfig{root_path:"/library"}` → `TlsTrust::from_pem(ca.crt)` → production `AssetCredentialResolver::system()` で `ProviderContext` を組み立てる。`docker/.env` の user/password は probe 側 bootstrap subcommand が `synvelis-credential/v1` envelope へ変換して Windows Credential Manager の一意な throwaway entry に書き込む入力に限定し、online/credential probe からは env を外す。revoked state は同じ envelope へ書き戻して `AuthExpired` を確認し、cleanup subcommand は missing を含む全 key を冪等削除する。macOS/Linux には plaintext/env fallback を追加しない。workspace から独立させるのは、root `Cargo.toml`・`Cargo.lock` が編集範囲外であるためであり、probe 側の `Cargo.lock` は ruviform の解決 rev を root lock に合わせた上で追跡対象とする。`docker/verify.sh` は root/probe lock の rev が一意で一致することを lane 開始前に確認する fail-closed guard であり、現在は両者とも `c6d87d19167aa56f23d9eaa46f02e85f2faf1fa7` を解決する。
 
 ### `DirectorySlash Off` による回避（計測上の注意）
 

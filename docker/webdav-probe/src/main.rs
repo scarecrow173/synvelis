@@ -3,6 +3,7 @@
 
 use std::env;
 use std::error::Error;
+use std::ffi::OsString;
 use std::fs;
 use std::io::Read;
 use std::path::Path;
@@ -10,12 +11,15 @@ use std::sync::Arc;
 
 use base64::Engine as _;
 use ruviform_media_reader::PrefetchConfig;
+use synvelis_app::{
+    AssetCredentialResolver, CREDENTIAL_STORE_SERVICE, CredentialEntryState, credential_store_user,
+    encode_credential_envelope,
+};
 use synvelis_library::{
-    AssetProvider, Availability, BrowseRequest, BrowseScope, ByteRange, CredentialKey,
-    CredentialResolver, EntryKind, FilterSpec, ImportTarget, OpaqueCredential, PinProof,
-    PreconditionKind, PrincipalId, ProviderContext, ProviderError, ProviderErrorKind, ProviderId,
-    RemoteAssetRef, SortSpec, StrongRevisionToken, TlsTrust, WebDavConfig, WebDavProvider,
-    WebDavUrl,
+    AssetProvider, Availability, BrowseRequest, BrowseScope, ByteRange, CredentialKey, EntryKind,
+    FilterSpec, ImportTarget, PinProof, PreconditionKind, PrincipalId, ProviderContext,
+    ProviderErrorKind, ProviderId, RemoteAssetRef, SortSpec, StrongRevisionToken, TlsTrust,
+    WebDavConfig, WebDavProvider, WebDavUrl,
 };
 use synvelis_player::fixture::{fixture_sample_f32, wav_pcm16};
 use synvelis_player::lowering::{EngineConfig, lower};
@@ -39,46 +43,183 @@ const SOURCE_START: usize = 13;
 const BLOCK_FRAMES: usize = 256;
 const BLOCKS: usize = 6;
 
-/// env で与えた `Authorization` header 値をそのまま返す最小の
-/// `CredentialResolver`。アプリ層の OS credential store とは別に、
-/// probe は env 由来の固定値を key に束ねるだけでよい。
-struct StaticResolver(String);
-
-impl CredentialResolver for StaticResolver {
-    fn resolve(&self, key: &CredentialKey) -> Result<OpaqueCredential, ProviderError> {
-        Ok(OpaqueCredential::new(key.clone(), self.0.clone()))
-    }
-}
-
 fn required_env(name: &str) -> Result<String, Box<dyn Error>> {
     env::var(name).map_err(|_| {
-        format!("{name} is not set — `set -a && . docker/.env && set +a` してから実行する").into()
+        format!("{name} is not set — credential bootstrap には `set -a && . docker/.env && set +a` が必要").into()
     })
 }
 
-fn online(scratch: &Path) -> Result<(), Box<dyn Error>> {
-    let url_text = env::var("WEBDAV_URL").unwrap_or_else(|_| "https://localhost:8443".to_owned());
-    let root = env::var("WEBDAV_ROOT").unwrap_or_else(|_| "/library".to_owned());
-    let ca_path = env::var("WEBDAV_CA").unwrap_or_else(|_| "docker/webdav/certs/ca.crt".to_owned());
-    let user = required_env("WEBDAV_USER")?;
-    let password = required_env("WEBDAV_PASSWORD")?;
+fn arg_text<'a>(arg: &'a OsString, what: &str) -> Result<&'a str, Box<dyn Error>> {
+    arg.to_str()
+        .ok_or_else(|| format!("{what} must be valid UTF-8").into())
+}
 
+fn ca_trust() -> Result<TlsTrust, Box<dyn Error>> {
+    let ca_path = env::var("WEBDAV_CA").unwrap_or_else(|_| "docker/webdav/certs/ca.crt".to_owned());
     let ca_pem = fs::read(&ca_path)
         .map_err(|e| format!("cannot read CA pem {ca_path}: {e} — compose up を先に実行する"))?;
-    let trust = TlsTrust::from_pem(&ca_pem)?;
+    Ok(TlsTrust::from_pem(&ca_pem)?)
+}
 
+fn webdav_provider(key: &CredentialKey) -> Result<WebDavProvider, Box<dyn Error>> {
+    let url_text = env::var("WEBDAV_URL").unwrap_or_else(|_| "https://localhost:8443".to_owned());
+    let root = env::var("WEBDAV_ROOT").unwrap_or_else(|_| "/library".to_owned());
     let mut config = WebDavConfig::new(WebDavUrl::parse(&url_text)?);
-    config.root_path = root.clone();
-    config.credential_key = Some(CredentialKey::new("synvelis-webdav-docker")?);
-    let provider = WebDavProvider::new(ProviderId::new(0x633), config)?;
+    config.root_path = root;
+    config.credential_key = Some(key.clone());
+    Ok(WebDavProvider::new(ProviderId::new(0x633), config)?)
+}
 
+fn production_context(trust: TlsTrust) -> Result<ProviderContext, Box<dyn Error>> {
+    let mut cx = ProviderContext::new(PrincipalId::new("webdav-probe")?);
+    cx.tls = Some(trust);
+    cx.credentials = Some(Arc::new(AssetCredentialResolver::system()));
+    Ok(cx)
+}
+
+fn browse_request() -> BrowseRequest {
+    BrowseRequest {
+        scope: BrowseScope::Root,
+        page_limit: 64,
+        cursor: None,
+        sort: SortSpec::default(),
+        filter: FilterSpec::default(),
+    }
+}
+
+#[cfg(windows)]
+fn write_credential_entry(key: &CredentialKey, payload: &str) -> Result<(), Box<dyn Error>> {
+    let user = credential_store_user(key);
+    let entry = keyring::Entry::new(CREDENTIAL_STORE_SERVICE, &user)?;
+    entry.set_password(payload)?;
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn write_credential_entry(_key: &CredentialKey, _payload: &str) -> Result<(), Box<dyn Error>> {
+    Err("production credential store backend is unsupported on this platform".into())
+}
+
+#[cfg(windows)]
+fn delete_credential_entry(key: &CredentialKey) -> Result<bool, Box<dyn Error>> {
+    let user = credential_store_user(key);
+    let entry = keyring::Entry::new(CREDENTIAL_STORE_SERVICE, &user)?;
+    match entry.delete_credential() {
+        Ok(()) => Ok(true),
+        Err(keyring::Error::NoEntry) => Ok(false),
+        Err(e) => Err(e.into()),
+    }
+}
+
+#[cfg(not(windows))]
+fn delete_credential_entry(_key: &CredentialKey) -> Result<bool, Box<dyn Error>> {
+    Err("production credential store backend is unsupported on this platform".into())
+}
+
+fn provision_credential(key_text: &str, secret_kind: &str) -> Result<(), Box<dyn Error>> {
+    let key = CredentialKey::new(key_text)?;
+    let user = required_env("WEBDAV_USER")?;
+    let password = match secret_kind {
+        "correct" => required_env("WEBDAV_PASSWORD")?,
+        "wrong" => format!("{}-wrong", required_env("WEBDAV_PASSWORD")?),
+        other => {
+            return Err(format!("secret kind は correct または wrong を指定する: {other}").into());
+        }
+    };
     let authorization = format!(
         "Basic {}",
         base64::engine::general_purpose::STANDARD.encode(format!("{user}:{password}"))
     );
-    let mut cx = ProviderContext::new(PrincipalId::new("webdav-probe")?);
-    cx.tls = Some(trust);
-    cx.credentials = Some(Arc::new(StaticResolver(authorization.clone())));
+    let envelope = encode_credential_envelope(CredentialEntryState::Active, None, &authorization)?;
+    write_credential_entry(&key, &envelope)?;
+    println!(
+        "[probe] credential provisioned: key={} state=active secret={secret_kind}",
+        key.as_str()
+    );
+    Ok(())
+}
+
+fn revoke_credential(key_text: &str) -> Result<(), Box<dyn Error>> {
+    let key = CredentialKey::new(key_text)?;
+    let envelope =
+        encode_credential_envelope(CredentialEntryState::Revoked, None, "Basic revoked")?;
+    write_credential_entry(&key, &envelope)?;
+    println!(
+        "[probe] credential provisioned: key={} state=revoked",
+        key.as_str()
+    );
+    Ok(())
+}
+
+fn cleanup_credentials(key_args: &[OsString]) -> Result<(), Box<dyn Error>> {
+    if key_args.is_empty() {
+        return Err("credential-cleanup には少なくとも 1 つの key が必要".into());
+    }
+    let mut failures = Vec::new();
+    for arg in key_args {
+        let key_text = arg_text(arg, "credential key")?;
+        match CredentialKey::new(key_text)
+            .map_err(Box::<dyn Error>::from)
+            .and_then(|key| delete_credential_entry(&key))
+        {
+            Ok(true) => println!("[probe] credential cleanup: key={key_text} state=deleted"),
+            Ok(false) => {
+                println!("[probe] credential cleanup: key={key_text} state=already-absent")
+            }
+            Err(e) => {
+                println!("[probe] credential cleanup: key={key_text} state=failed");
+                failures.push(format!("{key_text}: {e}"));
+            }
+        }
+    }
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("credential cleanup failed: {}", failures.join("; ")).into())
+    }
+}
+
+fn credential_check(key_text: &str, expected: &str) -> Result<(), Box<dyn Error>> {
+    match expected {
+        "success" | "credential-missing" | "auth-expired" | "unsupported" => {}
+        other => {
+            return Err(format!(
+                "expected は success/credential-missing/auth-expired/unsupported を指定する: {other}"
+            )
+            .into());
+        }
+    }
+    let key = CredentialKey::new(key_text)?;
+    let provider = webdav_provider(&key)?;
+    let cx = production_context(ca_trust()?)?;
+    let actual = match provider.browse(&browse_request(), &cx) {
+        Ok(_) => "success",
+        Err(e) => match e.kind() {
+            ProviderErrorKind::CredentialMissing => "credential-missing",
+            ProviderErrorKind::AuthExpired => "auth-expired",
+            ProviderErrorKind::CredentialStoreUnavailable if !cfg!(windows) => "unsupported",
+            other => {
+                return Err(format!(
+                    "credential check が予期しない provider error を返した: {other:?}"
+                )
+                .into());
+            }
+        },
+    };
+    if actual != expected {
+        return Err(
+            format!("credential check mismatch: expected={expected} actual={actual}").into(),
+        );
+    }
+    println!("[probe] credential check: expected={expected} actual={actual}");
+    Ok(())
+}
+
+fn online(scratch: &Path, key_text: &str) -> Result<(), Box<dyn Error>> {
+    let key = CredentialKey::new(key_text)?;
+    let provider = webdav_provider(&key)?;
+    let cx = production_context(ca_trust()?)?;
+    println!("[probe] credential resolver: production AssetCredentialResolver::system()");
 
     let caps = provider.capabilities(None);
     println!(
@@ -86,13 +227,7 @@ fn online(scratch: &Path) -> Result<(), Box<dyn Error>> {
         caps.browse, caps.stat, caps.pin, caps.range_read, caps.preview, caps.access
     );
 
-    let req = BrowseRequest {
-        scope: BrowseScope::Root,
-        page_limit: 64,
-        cursor: None,
-        sort: SortSpec::default(),
-        filter: FilterSpec::default(),
-    };
+    let req = browse_request();
     let page = provider.browse(&req, &cx)?;
     println!(
         "[probe] browse root: {} entries coverage={:?}",
@@ -208,31 +343,13 @@ fn online(scratch: &Path) -> Result<(), Box<dyn Error>> {
         pv_receipt.bytes_read
     );
 
-    // negative: 誤った credential は server が 401 で拒否し、
-    // provider は認証系の kind で Err を返すはず。
-    let mut bad_cx = ProviderContext::new(PrincipalId::new("webdav-probe")?);
-    bad_cx.tls = Some(TlsTrust::from_pem(&ca_pem)?);
-    bad_cx.credentials = Some(Arc::new(StaticResolver(format!(
-        "Basic {}",
-        base64::engine::general_purpose::STANDARD.encode(format!("{user}:{password}-wrong"))
-    ))));
-    match provider.browse(&req, &bad_cx) {
-        Err(e) if e.kind() == ProviderErrorKind::AuthExpired => {
-            println!("[probe] bad credential rejected: kind={:?}", e.kind());
-        }
-        Err(e) => return Err(format!("誤 credential の拒否理由が異なる: {:?}", e.kind()).into()),
-        Ok(_) => return Err("誤った credential が受理された".into()),
-    }
-
     // negative: サーバ証明書の署名 CA と無関係な foreign CA を
     // anchor にした TLS は検証失敗（TlsVerification）するはず。
     let foreign_path = env::var("WEBDAV_FOREIGN_CA")
         .unwrap_or_else(|_| "docker/webdav/certs/ca-foreign.crt".to_owned());
     let foreign_pem = fs::read(&foreign_path)
         .map_err(|e| format!("cannot read foreign CA pem {foreign_path}: {e}"))?;
-    let mut foreign_cx = ProviderContext::new(PrincipalId::new("webdav-probe")?);
-    foreign_cx.tls = Some(TlsTrust::from_pem(&foreign_pem)?);
-    foreign_cx.credentials = Some(Arc::new(StaticResolver(authorization)));
+    let foreign_cx = production_context(TlsTrust::from_pem(&foreign_pem)?)?;
     match provider.browse(&req, &foreign_cx) {
         Err(e) if e.kind() == ProviderErrorKind::TlsVerification => {
             println!("[probe] foreign CA rejected: kind={:?}", e.kind());
@@ -348,19 +465,47 @@ fn offline(scratch: &Path) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+fn usage() -> &'static str {
+    "使用法: synvelis-webdav-probe <online <scratch-dir> <credential-key>|offline <scratch-dir>|credential-provision <key> <correct|wrong>|credential-revoke <key>|credential-cleanup <key>...|credential-check <key> <success|credential-missing|auth-expired|unsupported>>"
+}
+
 fn run() -> Result<(), Box<dyn Error>> {
     let args: Vec<_> = env::args_os().skip(1).collect();
-    let [mode, scratch] = args.as_slice() else {
-        return Err("使用法: synvelis-webdav-probe <online|offline> <scratch-dir>".into());
+    let Some(mode) = args.first().and_then(|arg| arg.to_str()) else {
+        return Err(usage().into());
     };
-    if mode == "online" {
-        online(Path::new(scratch))?;
-        println!("PROBE ONLINE PASS");
-    } else if mode == "offline" {
-        offline(Path::new(scratch))?;
-        println!("PROBE OFFLINE PASS");
-    } else {
-        return Err("phase は online または offline を指定する".into());
+    match mode {
+        "online" if args.len() == 3 => {
+            online(Path::new(&args[1]), arg_text(&args[2], "credential key")?)?;
+            println!("PROBE ONLINE PASS");
+        }
+        "offline" if args.len() == 2 => {
+            offline(Path::new(&args[1]))?;
+            println!("PROBE OFFLINE PASS");
+        }
+        "credential-provision" if args.len() == 3 => {
+            provision_credential(
+                arg_text(&args[1], "credential key")?,
+                arg_text(&args[2], "secret kind")?,
+            )?;
+            println!("PROBE CREDENTIAL PROVISION PASS");
+        }
+        "credential-revoke" if args.len() == 2 => {
+            revoke_credential(arg_text(&args[1], "credential key")?)?;
+            println!("PROBE CREDENTIAL REVOKE PASS");
+        }
+        "credential-cleanup" if args.len() >= 2 => {
+            cleanup_credentials(&args[1..])?;
+            println!("PROBE CREDENTIAL CLEANUP PASS");
+        }
+        "credential-check" if args.len() == 3 => {
+            credential_check(
+                arg_text(&args[1], "credential key")?,
+                arg_text(&args[2], "expected credential result")?,
+            )?;
+            println!("PROBE CREDENTIAL CHECK PASS");
+        }
+        _ => return Err(usage().into()),
     }
     Ok(())
 }
