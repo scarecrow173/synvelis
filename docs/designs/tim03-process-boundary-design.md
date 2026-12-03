@@ -163,7 +163,9 @@ ScheduleBudget は plan から導出) ──► PluginNode::process ──► pl
 - **RT 分離**: oracle は non-RT。RT hot path
   （`input_writer`/`rt.process`/`PluginNode`/`CallSink`/plugin
   `process`）は upstream RT contract に従い、`stats_alloc` で
-  allocations=deallocations=0 を実測。
+  allocations=deallocations=0 を実測。`stats_alloc` の counter は
+  process-wide なので、measured window の前に harness startup noise
+  分離の quiet window を置き、zero assertion 自体は緩めない。
 - **generation 安全性**: oracle は generation を直接扱わないが、
   event 配送の generation 照合は upstream `event_engine_frame`/
   `SpanSink` が担い、stale tag は `StaleEventGeneration` fault +
@@ -303,8 +305,8 @@ RT callback・plugin `process` には一切触れない。generation
 - `tim03_node_*`: 実 `PluginNode`/`GraphRuntime` で物理 call
   length legality・deferral・per-occurrence event・stale 世代
   非配送を固定。
-- `tim03_process_boundary_rt.rs`: `stats_alloc` Region で
-  64 callback 分の hot path allocations=deallocations=0。
+- `tim03_process_boundary_rt.rs`: quiet window 後の `stats_alloc`
+  Region で 64 callback 分の hot path allocations=deallocations=0。
 - `tim03_aw_*`（task2）: `attach_delivery` 投影の mode/consent/
   budget clamp・offline certified gate・typed refusal と、
   `connect` の instantiate 前 fail-closed（fake `PluginHost` +

@@ -112,7 +112,10 @@ Issue #127 process boundary slice の受入条件を headless mock で
   verified frame base 配送（abs = position + offset）。
 - **PB-13 RT no-alloc**: `stats_alloc` Region 内で 64 callback
   （wrap boundary + in-loop event 含む）allocations=0/
-  deallocations=0。
+  deallocations=0。`stats_alloc` は process-wide なので、Region 開始前に
+  libtest controller 等の startup bookkeeping が落ち着く quiet window
+  （10 ms 連続 quiet、最大 100 ms）を確認する。quiet window は計測
+  setup であり、Region 内の zero assertion は緩めない。
 - **PB-14 attach delivery 投影**: `attach_delivery` は
   Realtime 無同意 → `DeliveryPolicy::Exact` + そのままの
   budget、consent あり → `Degraded` +

@@ -1,0 +1,11 @@
+[lint] $ if [ "$#" -lt 1 ]; then
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Checking synvelis-project v0.1.0 (G:\orca\workspaces\synvelis\sv127-tim03-alloc-flake\crates\synvelis-project)
+mbx[progress]: 15s elapsed; 0 hits, 0 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
+    Checking synvelis-library v0.1.0 (G:\orca\workspaces\synvelis\sv127-tim03-alloc-flake\crates\synvelis-library)
+    Checking synvelis-recording v0.1.0 (G:\orca\workspaces\synvelis\sv127-tim03-alloc-flake\crates\synvelis-recording)
+    Checking synvelis-player v0.1.0 (G:\orca\workspaces\synvelis\sv127-tim03-alloc-flake\crates\synvelis-player)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 28.08s
+mbx[cache]: 0 hits, 65 misses; 0 B downloaded, 0 B uploaded, 15.4 MiB stored locally
+mbx[savings]: lent the same 852.7 GiB to every checkout at once. none of them has checked.

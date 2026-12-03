@@ -113,6 +113,10 @@ error とする契約が必要。
   物理 call の 3 層検証。
 - `crates/synvelis-player/tests/tim03_process_boundary_rt.rs`:
   `stats_alloc` による RT hot path no-alloc/no-dealloc 実測。
+  `stats_alloc` は process-wide counter なので、measured window へ入る前に
+  test harness 側の一回きりの startup bookkeeping が落ち着く quiet window
+  を挟む。成功条件は measured window 内 allocations=0/deallocations=0
+  のまま緩めない。
 - 本 doc chain（spec/design/plan/task/test-spec/impl record）。
 
 ### Out of Scope
@@ -167,7 +171,13 @@ error とする契約が必要。
   staging 前に拒否 — `tim03_req_*`/`tim03_cap_*`/`tim03_prov_*`。
 - [x] headless mock で検証・RT noalloc/no blocking（`test-rt`）—
   `tim03_process_boundary_rt.rs` の `stats_alloc` Region で
-  allocations=0/deallocations=0。
+  allocations=0/deallocations=0。consumer-verify run `47084911327`
+  の初回失敗（4 allocations/900 bytes）は、rerun 成功・WSL 120+ 連続
+  pass・ruviform hot path の bounded/preallocated 構造確認から、
+  恒久 RT 回帰ではない flaky な process-wide 計測污染と判定し、
+  最有力候補である harness startup noise を分離する quiet window で
+  計測境界を明示した
+  （`evidence/sv127/tim03-process-boundary-rt/investigation-report.md`）。
 
 ## Deferred Design Concerns
 
