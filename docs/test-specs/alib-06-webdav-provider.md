@@ -4,7 +4,7 @@ type: "test-spec"
 status: "approved"
 title: "ALIB-06 WebDAV File-Server Provider — テスト仕様"
 created: "2026-11-09"
-updated: "2026-11-09"
+updated: "2026-12-03"
 owners: ["scarecrow173"]
 relations:
   verifies:
@@ -26,8 +26,10 @@ IP SAN leaf）が `https://127.0.0.1` の TLS handshake を
 in-process で再現する。`tests/webdav.rs` が
 `AssetProvider` 契約・ETag/If-Match・Range・bounded
 listing・failure 分類・redaction・import 接続・https/TLS
-opt-in を検証する。実 WebDAV server・実 network・実 OS
-credential store・GUI は対象外（NotRun/Unsupported）。
+opt-in を検証する。in-process fixture の対象外は実 WebDAV server・
+実 network・実 OS credential store・GUI だが、docker lane では Windows
+Credential Manager と production resolver を通す実 server 結合を別途
+検証する。macOS/Linux credential backend は NotRun/Unsupported のまま。
 
 ## Feature: Metadata-first browse/stat
 
@@ -155,10 +157,14 @@ credential store・GUI は対象外（NotRun/Unsupported）。
   バンドルと SHA-256 blob を読み直す。`HeadlessDriver` の 2 ch ×
   1,536 フレーム全体が、予定したクリップ範囲の PCM と範囲外の無音に
   一致すること。curl の 412、誤 credential の `AuthExpired`、
-  foreign CA の `TlsVerification` も確認する。weak/missing ETag
-  の拒否は既存の in-process fixture が検証する。
-- Evidence: `evidence/sv90/verification.md`。実 GUI、OS credential
-  store、Cross OS、実録音/再生の非阻害はこの lane の対象外。
+  foreign CA の `TlsVerification` も確認する。Windows Credential Manager
+  の throwaway entry について、active は production resolver 経由の
+  browse/pin/verified-import、missing は `CredentialMissing`、revoked は
+  `AuthExpired`、誤 credential は server 401 由来の `AuthExpired` を確認し、
+  probe 出力に credential material がないことと cleanup を確認する。
+  weak/missing ETag の拒否は既存の in-process fixture が検証する。
+- Evidence: `evidence/sv90/verification.md`。実 GUI、macOS/Linux
+  credential backend、Cross OS、実録音/再生の非阻害はこの lane の対象外。
 
 ## Feature: 非回帰
 

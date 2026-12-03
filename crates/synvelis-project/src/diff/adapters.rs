@@ -339,6 +339,58 @@ fn classify_variants(kind: ObjectKind, top: &str) -> FieldClass {
 // Domain adapters
 // ---------------------------------------------------------------------
 
+fn write_canonical_json(value: &Value, out: &mut String) {
+    match value {
+        Value::Null => out.push_str("null"),
+        Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+        Value::Number(n) => out.push_str(&n.to_string()),
+        Value::String(s) => out
+            .push_str(&serde_json::to_string(s).expect("JSON string serialization is infallible")),
+        Value::Array(items) => {
+            out.push('[');
+            for (index, item) in items.iter().enumerate() {
+                if index > 0 {
+                    out.push(',');
+                }
+                write_canonical_json(item, out);
+            }
+            out.push(']');
+        }
+        Value::Object(map) => {
+            out.push('{');
+            let mut keys: Vec<&String> = map.keys().collect();
+            keys.sort_unstable();
+            for (index, key) in keys.iter().enumerate() {
+                if index > 0 {
+                    out.push(',');
+                }
+                out.push_str(
+                    &serde_json::to_string(key)
+                        .expect("JSON object key serialization is infallible"),
+                );
+                out.push(':');
+                write_canonical_json(&map[*key], out);
+            }
+            out.push('}');
+        }
+    }
+}
+
+/// Presence-aware opaque leaf encoding for `Project::render_policy`.
+/// The diff does not interpret policy keys: presence is the outer tag,
+/// and a present value is compared by deterministic serialized bytes.
+fn render_policy_leaf(policy: Option<&Value>) -> Value {
+    let encoded = match policy {
+        None => "absent".to_owned(),
+        Some(value) => {
+            let mut canonical = String::new();
+            write_canonical_json(value, &mut canonical);
+            format!("present:{canonical}")
+        }
+    };
+    Value::String(encoded)
+}
+
 struct ProjectMetaAdapter;
 
 impl DomainAdapter for ProjectMetaAdapter {
@@ -357,6 +409,7 @@ impl DomainAdapter for ProjectMetaAdapter {
                     "tempo_events": p.tempo_map.tempo_events,
                     "signature_events": p.tempo_map.signature_events,
                 },
+                "render_policy": render_policy_leaf(p.render_policy.as_ref()),
             })
         };
         let before = view(ctx.before);

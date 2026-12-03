@@ -11,7 +11,7 @@ Directory: `docs/specs`
 | SPEC-alib03-catalog-preview-cache | ALIB-03 — Catalog/Preview Cache・Principal 隔離・bounded cache（synvelis-library slice） | approved | [alib-03-catalog-preview-cache.md](./alib-03-catalog-preview-cache.md) |
 | SPEC-alib04-git-remote-provider | ALIB-04 — Git Remote Provider（fixed Commit/Tree・Git LFS・selective fetch・auth）（synvelis-library slice） | approved | [alib-04-git-remote-provider.md](./alib-04-git-remote-provider.md) |
 | SPEC-alib04-lfs-remote-fetch | ALIB-04 LFS Remote Fetch — Git LFS batch API / HTTP download による remote LFS object 実Byte取得（synvelis-library slice） | approved | [alib-04-lfs-remote-fetch.md](./alib-04-lfs-remote-fetch.md) |
-| SPEC-alib06-webdav-provider | ALIB-06 — WebDAV File-Server Provider（strong ETag/If-Match pin・conditional read・auth・cancel）（synvelis-library slice） | approved | [alib-06-webdav-provider.md](./alib-06-webdav-provider.md) |
+| SPEC-alib06-webdav-provider | ALIB-06 — WebDAV File-Server Provider（strong ETag/If-Match pin・conditional read・auth・cancel）（synvelis-library slice） | implemented | [alib-06-webdav-provider.md](./alib-06-webdav-provider.md) |
 | SPEC-034X9CdwK3h8dbogUdZSER | Remote-aware Asset Library — metadata-first browse, pinned intent, verified import, offline/permission UX (synvelis#9) | approved | [asset-library.md](./asset-library.md) |
 | SPEC-034AUT01T7xRw4mNcQ8pZbV2 | AUT-01 Automation Mode 境界 State — Read/Touch/Latch/Write・Touch Return 150ms Smoothstep | approved | [aut-01-automation-mode-boundary-touch-return-writer-state.md](./aut-01-automation-mode-boundary-touch-return-writer-state.md) |
 | SPEC-034AUT03AW1Qq4l4VCpTSK | AUT-03 Loop 録音 1 Pass・Write Range 半開区間閉鎖・明示 Rearm | approved | [aut-03-loop-write-one-pass-write-range-rearm.md](./aut-03-loop-write-one-pass-write-range-rearm.md) |
@@ -117,6 +117,7 @@ Directory: `docs/specs`
 | SPEC-034XJxBZyIYAfzQFLeIAWA | RCD-F02 Advanced Monitoring / Overdub Layering / Pre-Punch Handles — 要求仕様（synvelis#120） | approved | [rcd-f02-monitoring-overdub.md](./rcd-f02-monitoring-overdub.md) |
 | SPEC-QIpUDjWLLusOo4TEiv6CjZ | Recording / Take / Comping — Session・Take・Comp・Raw Writer・Monitor・Recovery・Source Native Frame の基本契約（synvelis#12） | approved | [recording-take-comping.md](./recording-take-comping.md) |
 | SPEC-g52wQZrVCdTt4O37271f7f | Render Checkpoint — Render Recipe・依存閉包・有効性・Branch/Execution/Policy 統合仕様正本 (synvelis#289) | approved | [render-checkpoint.md](./render-checkpoint.md) |
+| SPEC-036RnDrPvLcy9mKx0wQeUa | render_policy VCS semantic diff compare coverage (synvelis#97) | approved | [render-policy-vcs-diff.md](./render-policy-vcs-diff.md) |
 | SPEC-034SF01Km7pQr2sT9uVwXyZaB | SF-01 Semantic Routing Model — Bus/Send/Processor Chain/Stable Port IDs・Project Schema v6 | approved | [sf-01-semantic-routing-model-bus-send-chain-stable-ports.md](./sf-01-semantic-routing-model-bus-send-chain-stable-ports.md) |
 | SPEC-034SF02Tx9kLm4nQ7rVw2yZaBc | SF-02 DAW Routing Commands — RoutingTransaction/TempRef・Semantic+Generic Validation・Mute/Solo Signal Gate | approved | [sf-02-routing-transaction-commands-semantic-validation.md](./sf-02-routing-transaction-commands-semantic-validation.md) |
 | SPEC-034Ux7RxHxcEmVfIrLzcfM | SF-03 semantic→Ruviform runtime 写像 — 世代証拠・SourceMap・失敗不変条件の統合契約 | approved | [sf-03-map-semantic-runtime-contract.md](./sf-03-map-semantic-runtime-contract.md) |

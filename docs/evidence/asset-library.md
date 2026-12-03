@@ -68,7 +68,7 @@ LFS remote の request trace 検証として、`POST /repo.git/info/lfs/objects/
 
 ## ALIB-06 WebDAV Provider（synvelis#90）
 
-`cargo test -p synvelis-library --test webdav` 34/34 pass（in-process local fixture）。`mise run` fmt-check/check/lint/test/test-rt/build/test-msrv/check-app-native/lint-app-native 全 pass（workspace 全 target、locked dependency graph、MSRV rust 1.89.0）。実 network・実 WebDAV server・`https`・実 OS credential store・GUI・実 server 障害は NotRun/Unsupported（synvelis#90）。
+`cargo test -p synvelis-library --test webdav` 34/34 pass（in-process local fixture）。`mise run` fmt-check/check/lint/test/test-rt/build/test-msrv/check-app-native/lint-app-native 全 pass（workspace 全 target、locked dependency graph、MSRV rust 1.89.0）。後続の docker lane では Apache `mod_dav` + TLS + Basic に production `AssetCredentialResolver::system()` を通し、Windows Credential Manager 上の throwaway active/missing/revoked credential と secret non-leakage・cleanup を Pass した。macOS/Linux credential backend は typed Unsupported/NotRun のままで、実 network・他 WebDAV server・GUI・実 server 障害は NotRun/Unsupported（synvelis#90）。
 
 ## ALIB-07 Fault Matrix（synvelis#91）
 

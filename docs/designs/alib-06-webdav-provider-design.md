@@ -381,7 +381,7 @@ timeout/disconnect・coverage/budget を検証する。
 
 ## 11. 非対象の明示
 
-- 実 WebDAV server・実 network・OS credential store・
+- 実 WebDAV server 全般・実 network・macOS/Linux credential backend・
   GUI・auth handshake（Digest 等）: capability/info で
   区別し NotRun/Unsupported。https/TLS transport 自体は
   実装済みで fixture が検証する — 対象外は実 server・実
