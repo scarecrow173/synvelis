@@ -804,3 +804,13 @@ productionでは受理frameが最低20byte進む条件を明示した有限走�
 Kani関連22 receiptのcanonical invocation stopwatch合計は5800.4871079秒で、compile/loadingと失敗probe・mutation/revertも含む。単発の計測値で性能改善の因果は主張しない。memoryは約1秒採取のprocess tree RSSで正確なpeakではなく、外側停止はResource Limit、CBMC内部のSymex/Solver段階は未確定である。監視側のSIGTERM/SIGKILLをOOM・反例・内部deadlockと混同しない。
 
 残るのは任意入力20..44byteの全域証明、必要なparse/CRC/allocation接続の次分解、Authorization/Recovery等の別blocking rowである。class正例でallocation/非空prefix/2recordへ到達しても、それを44byte全域・cap近傍の有効payload・file/FS/recovery・製品全体へ転用しない。独立レビューはtaskのsubagent禁止指定によりNotRun。docs indexはCoordinatorが統合時に整備し、統合受入はmerge後main SHAのCI証拠で別途判定する。
+
+## slice 17 gateway replay decomposition
+
+[実行報告](slice17-report.md)、[shard 別 matrix](slice17-matrix.json)、[proof ledger](formal-proof-runs.jsonl) を参照する。長さ 20〜44 byte の入力を、先頭ヘッダー不正、先頭フレーム不足、完全な先頭フレームの payload 長ごとに分割した。公開 replay と prefix 再 replay の oracle を共有し、CRC・seq・payload・末尾 byte の任意性を保っている。
+
+K-GJ-01 は **Required / NotRun**。最終コードでは既存 len00〜19 の20件、拒否領域の2件、および固定 len43/P23 が Pass。可変末尾を含む payload 長別 matrix は最初の P23 が CBMC の外側300秒で停止し、残り24件には到達しなかった。全域 Sync Commit は未更新である。
+
+既存 class 8件（payload00 を含む）、K-GJ-02/03 は最終コードで Pass。CRC 不一致の分類変異を native と Kani の両方で検出し、byte-for-byte 復元後の test-formal と payload00 を再実行して Pass を確認した。借用 parser の比較結果は [実行報告](slice17-report.md) に残し、production の `journal.rs` は main と同じ実装に復元した。
+
+部分 proof の保証は実走した入力領域に限る。44 byte 超、cap 近傍の有効 payload、実行時 allocation failure、file/FS/recovery、Authorization、製品全体は保証外である。Recovery と Authorization の blocking row は別途追跡する。

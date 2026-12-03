@@ -1,0 +1,13 @@
+diff --git a/crates/synvelis-gateway/src/journal.rs b/crates/synvelis-gateway/src/journal.rs
+index da1f5e40..36324bcc 100644
+--- a/crates/synvelis-gateway/src/journal.rs
++++ b/crates/synvelis-gateway/src/journal.rs
+@@ -199,7 +199,7 @@ fn decode_frame(bytes: &[u8]) -> Result<DecodedFrame<'_>, StopReason> {
+         .ok_or(StopReason::TornTail)?;
+     let crc_stored = u32::from_le_bytes(frame[payload_end..].try_into().unwrap_or_default());
+     if crc32(&frame[2..payload_end]) != crc_stored {
+-        return Err(StopReason::BadChecksum);
++        return Err(StopReason::SequenceGap);
+     }
+     Ok(DecodedFrame {
+         seq,

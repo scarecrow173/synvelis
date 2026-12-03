@@ -400,3 +400,17 @@ gateway の zero-length payload frame は、CRC と seq が正しければ valid
 | SV659-S16-N1 | 正規 native lane | fmt-check、check/lint/test gateway、test-formal、prek | 各 exit/verdict を記録する。fmt-check の Windows os error206 は package fmt で補足 | slice16 final receipts。GUI/外部接続はこの変更では NotApplicable |
 
 wall-clock は compile/loading を含み、Verification Time と分ける。memory は1秒採取 RSS tree sumで、正確な peak と偽らない。局所 Pass の対象 SHA/source hash を残し、K-GJ-01 全域の Sync Commit は更新しない。44 byte超・cap近傍の有効 payload・file/FS/recovery・Authorization は保証外で、他の blocking row は本 slice の結果で完了にしない。ローカル検証は変更範囲の証拠で、統合受入は merge 後 main SHA の CI 証拠を別途必要とする。
+
+## slice 17 K-GJ-01 先頭フレーム分割の検証 matrix
+
+選択 proof は `KANI_PACKAGE=synvelis-gateway KANI_HARNESS=<filter> KANI_JOBS=1 mise run test-formal-kani` で実行する。shard ごとに SUCCESSFUL、failed checks 0、300秒以内の実走を確認する。具体的な verdict と実行条件は [slice17 evidence](../../evidence/sv659/verification.md#slice-17-gateway-replay-decomposition) に記録する。
+
+| ID | 対象 | 検証 |
+| --- | --- | --- |
+| SV659-S17-D1 | len20..44 の未完走境界 | 借用版と本番復元版の CBMC elapsed、RSS、外側停止理由を照合する。`replay_len43_payload23_bounded` で同じ固定フレーム形状を比較する |
+| SV659-S17-K1 | 入力分割と公開 replay | `replay_partition_` を選択する。ヘッダー/長さの条件が排他的かつ完全であり、元の oracle と全 record 同一性を維持することを確認する |
+| SV659-S17-R1 | 既存の回帰 | `replay_exact_len0` / `replay_exact_len1`、`replay_class_`（payload00 を含む）、`encode_replay_roundtrip_bounded`、`nonzero_seq_is_gap_bounded` を選択する |
+| SV659-S17-M1 | Mutation / revert | 分類を変異させ、対象分類 oracle の失敗と復元後の再実行を記録する。復元前後の source hash を照合する |
+| SV659-S17-N1 | Windows OS-L1 | fmt-check、check/lint/test gateway、test-formal、prek。fmt-check が os error 206 の場合は package fmt で補足する |
+
+K-GJ-01 全域の Pass には 0..=44 の全入力を覆う成功結果が必要である。実走対象、完走、外側 timeout、反例、OOM および未実行を別々に記録する。

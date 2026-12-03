@@ -458,3 +458,25 @@ class oracle は別の責務を持つ。malformed header、cap超過 length、to
 次の分割は、exact input length ごとに malformed header、cap/torn length、complete first frame を分け、complete 域の先頭 payload length を 0..=24 に固定する。CRC/seq を valid に assume して負例を落としてはならない。44 byte 内の2件目は最大片 payload 4 byteなので、必要ならそこも固定長分割する。全域生成の前に len44/payload00・payload24 の代表 cost と union を確認する。production の borrowed parse/CRC と allocation の seam が必要なら、その下位契約と caller 接続も検証する。局所 parse proof だけを上位 K-GJ-01 の Pass としない。
 
 短い入力域の成功は valid record や非空 prefix を保証しない。gateway の最小 valid frame は20 byteであり、44 byte内でも allocation、非空 payload、2件の record を落とせない。44 byte超、cap近傍の有効 payload、file/FS/recovery、Authorization と製品全体は保証外である。全域 Sync Commit は未更新とし、Authorization/Recovery 等の他の blocking row も独立した残件として維持する。
+
+## slice 17 K-GJ-01 先頭フレーム分割
+
+長さ 0..=19 の既存 shard に、次の `20 <= n <= 44` の分割を加える。ここで `n` は stream の長さ、`P` は先頭ヘッダーの little-endian u32 payload length である。
+
+| 領域 | 条件 | 実装と oracle |
+| --- | --- | --- |
+| 不正ヘッダー | magic/version/reserved のいずれかが不正 | 最初の違反に対応する stop、空 records、prefix 0、空 prefix の再 replay |
+| 不完全な先頭フレームまたは cap 超過 | ヘッダー正常、`P > n - 20` | cap 超過は BadLength、残量不足は TornTail。空 records と空 prefix |
+| 完全な先頭フレーム | ヘッダー正常、`P <= n - 20`。P ごとに 25 shard | 全 seq・CRC・payload・末尾に対する公開 replay と prefix 再 replay |
+
+ヘッダー正常な入力は比較 `P > n - 20` の真偽で分かれ、後者の `P` は必ず 0..=24 である。固定ヘッダーと固定 `P` は等値条件を生成時に適用したもので、分割内部の任意 byte を削らない。prefix の候補 0 と先頭フレーム末尾では固定長で再 replay する。それより長い prefix に対しては第2フレーム分の長さを assert し、実際の prefix で再 replay する。第2フレームに許される payload は `4 - P` byte までである。
+
+比較のため、残りスライスから借用 payload と後続スライスを返す `decode_frame` を試した。この版でも任意 len20 と完全 frame の試行が外側予算を超え、既存の2フレーム class も完走しなかった。比較結果を保存し、最終の分割は slice 16 の production `replay` に適用する。実測と残るコスト要因は [slice17 evidence](../../evidence/sv659/verification.md#slice-17-gateway-replay-decomposition) を参照する。
+
+拒否 shard は先頭で停止し、oracle が検査する record slot は最大2件なので `unwind(4)` を使う。unwinding assertion が成立することも Pass の条件である。完全フレーム shard の CRC 入力は最大38 byteで、payload 同一性は `max(P, saturating_sub(4, P))` から得た上限を assert した上で全 byte を比較する。最初の CRC 入力は `14 + P` byte、2件目を受理し得る場合はその CRC 入力が最大18 byteなので、payload 長のグループごとに unwind 上限を20、27、34、40に設定する。len43 の `P=23` は、可変末尾長を持つ shard との比較のため、入力長・フレーム末尾を固定して別に実行する。
+
+固定 len43/P23 の同一 harness は、借用版で外側300秒停止、復元後の本番コードで VT 74.26 秒の Pass を観測した。この結果は43 byte の単一フレームがちょうど収まる領域に対応する。固定 len43 全 byte 任意および P23 の可変末尾 shard は、それぞれ別の判定を必要とする。
+
+可変末尾の完全フレーム shard が予算を超える場合は、入力長を固定し、先頭フレームの後に残る 0〜15、16〜19、20 byte 以上を個別に扱う。20 byte 以上では第2ヘッダーの不正、フレーム不足、完全フレームの全 payload 長を覆う。CRC 不一致と seq gap の経路は各入力領域に含める。
+
+処理境界でさらに分ける場合は、実装から導いた frame span と CRC 対象 byte の一致を検査する。受理済みの境界で入力を切り詰めた後も、受理済み frame の CRC 入力、格納 CRC、seq、payload が一致すれば、純粋な同一 CRC 処理の結果も一致する。公開 replay については、受理した span の順序と所有化した records の順序・全 payload byte が対応し、切詰め後に CleanEnd を返す接続条件を別途検査する。各局所 proof の成功だけで、これらの接続条件を Pass にしない。

@@ -1,0 +1,21 @@
+ts	phase	decision	why	evidence	result
+2026-12-03T20:20:44.3393889Z	start	PR #827 の len43 停止から再開	20..44 の元の任意入力領域を維持する	slice16-report.md	0..19 と class は既存回帰
+2026-12-03T20:20:44.3393889Z	boundary	フレーム解析を残りスライスから行い Vec 構築を replay に置く	CRC と書式検査を record 所有化から切り分ける	../../crates/synvelis-gateway/src/journal.rs	len20 の比較を開始
+2026-12-03T20:20:44.3393889Z	partition	先頭フレームのヘッダーと payload 長で分割	有効フレームも末尾も任意 CRC と seq を含む	../../crates/synvelis-gateway/tests/formal_journal/main.rs	局所 shard を選択実走
+2026-12-03T20:24:54.8485400Z	probe	借用 frame parser 版 len20 を観測	短い有効 frame でも解析と所有化を分けるだけで完走するかを測る	slice17-probe-borrowed-len20.txt	CBMC 300 秒の外側停止で NotRun
+2026-12-03T20:25:33.2981675Z	native	code head 470a2b11 で Windows 検証	借用 frame parser への変更を公開 replay と既存テストで確認	slice17-native.txt	check/lint/test/test-formal は Pass、workspace fmt は os error 206、package fmt Pass
+2026-12-03T20:33:43.3605341Z	partition	拒否 shard の unwind を4に分離	先頭で停止し、高々2件の record slot だけを oracle が検査する	slice17-probe-partition-incomplete.txt	cap/残量不足は Pass、VT 12.350795 秒
+2026-12-03T20:44:15.9820055Z	partition	不正ヘッダー shard を最終 code head で再実行	初回の unwind(64) と同じ入力領域で到達可能な拒否経路を検査する	slice17-partition-header.txt	Pass、VT 12.6175785 秒
+2026-12-03T20:44:15.9820055Z	probe	payload00 の可変末尾を試行	2件目を含み得る入力で CRC と record 再 replay の負担を測る	slice17-probe-partition-p00.txt	CBMC の外側停止で NotRun
+2026-12-03T20:51:03.6386158Z	probe	payload09 の unwind を27にして再試行	第2ヘッダーへ到達しない条件で負荷を再計測する	slice17-partition-p09.txt	外側300秒で NotRun
+2026-12-03T20:51:03.6386158Z	probe	len43/P23 を長さ固定で実走	CRC・seq・payload を任意のまま末尾長と prefix を固定する	slice17-partition-exact43-p23.txt	実走中
+2026-12-03T20:57:12.2130942Z	probe	len43/P23 の長さ固定でも外側停止	可変末尾長だけでは未完走を説明できない	slice17-partition-exact43-p23.txt	NotRun、solver 内部段階と allocation の単独負荷は未特定
+2026-12-03T21:01:03.0606938Z	regression	既存 len00..19 を同じ名前で最終コードに対して実走	先頭 frame が受理されない領域の回帰を確認する	slice17-regression-short-00.txt; slice17-regression-short-10.txt	20件全て Pass
+2026-12-03T21:24:13.5686255Z	boundary	本番パーサーを 6d9d22ec の実装に復元	借用版で既存2フレーム class が予算を超え、任意入力 proof の完走も増えなかった	slice17-regression-classes.txt; slice17-final-code-head.txt	最終対象は9c68ef07。journal.rsはmainと同一
+2026-12-03T21:24:13.5686255Z	mutation	借用版の CRC 分類変異を検出して byte-for-byte 復元	独立 payload00 oracle の検出能力を観測する	slice17-mutation.json	native/Kani Fail、復元後 native/Kani Pass
+2026-12-03T21:37:25.6638541Z	boundary	同一の固定 len43/P23 harness を復元版で再実行	借用版と同じ入力・oracle・unwindで比較する	slice17-final-exact43-p23.txt	Pass、74.26243秒。保証は単一 frame の固定長領域
+2026-12-03T21:56:19.9101183Z	regression	復元した本番実装で既存 class 8件を再実行	借用版で停止した2フレーム class と独立 payload00 oracle を維持する	slice17-final-regression-classes.txt	8/8 Pass、最大VT 167.88104秒
+2026-12-03T22:01:22.9097671Z	base	最新 origin/main ed1870db を取り込む	差分が VCS-W06 証跡2件のみで gateway 検証 closure が同一	slice17-main-sync.txt	既存結果の対象SHAを維持し、後続実走は0e3c6d9bで記録
+2026-12-03T22:02:56.2455790Z	regression	本番復元後に短尺20件と K-GJ-02/03 を再実行	既存 harness による回帰を固定した範囲で確認する	slice17-final-regression-short-00.txt; slice17-final-regression-short-10.txt; slice17-final-regression-kgj02.txt; slice17-final-regression-kgj03.txt	すべて Pass
+2026-12-03T22:09:14.5040272Z	mutation	最終コードの CRC 分類変異を検出し byte-for-byte で復元	現行コードの独立 payload00 oracle と復元後の再現性を確認	slice17-final-mutation.json	mutant native101/Kani1、復元後 native0/Kani0
+2026-12-03T22:14:44.5138788Z	matrix	最終コードで完全 frame の payload 長別 matrix を実走	可変末尾を含む全25件を同じ予算で試行する	slice17-final-payload-matrix.txt; slice17-matrix.json	P23が外側300秒で停止、後続24件NotRun
