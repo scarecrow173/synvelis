@@ -37,3 +37,7 @@ fixture と観測型 `Worktree` を再利用し、新しい fault runner は作�
 merge E2E は CLI の共通祖先、save/reload bytes と commit blob、Undo 回数を照合する。保存 bytes を Git 作業ファイルへ転記する test-only bridge を含むため、製品の自動保存連携の受入にはしない。RCP は実 Commit と拒否される bare Push に既存 Render 契約を接続し、fixture executor と in-memory registry の範囲で SHA 不変・Receipt 区別を確認する。実 renderer の成功をこの試験から主張しない。
 
 RT 補助試験は commit と Apply のゲート待機中に 64 イベントを RT ingress へ投入し、allocator 増分 0 と warmup を含む 65 件の drain を照合する。両操作の release 前の進行を確認するが、製品 audio callback と同じ project/session を共有する統合ではない。
+
+## RT process と Apply process kill の追加 Case
+
+Pending 永続化後の実 child kill（保存済み pre/postimage）と、本番 RtRuntime::process を headless で駆動する PCM/no-alloc Case を追加した。独立 Oracle・再実行方法・未保証範囲は [追加台帳](../../evidence/vcs-write/rt-process/ledger.md) を参照する。既存統合台帳は当時の証拠として保持する。

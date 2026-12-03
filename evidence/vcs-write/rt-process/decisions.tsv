@@ -1,0 +1,4 @@
+ts	phase	decision	why	evidence	result
+2026-12-03T18:21:35.2208238Z	scope	既存 first slice の重複を作らず RT/process kill へ限定	Coordinator が残存 headless Case を指定	PR #824 / msg_a6355dea0de4	lease 拡張済み
+2026-12-03T18:21:35.2208238Z	boundary	公開 ApplyJournal port だけで gate と故障を注入	production と依存を変更せず観測可能な永続状態で判定	crates/synvelis-project/tests/vcs_w06_process_recovery.rs	実 child kill の2地点を検証
+2026-12-03T18:21:35.2208238Z	oracle	RT の安定区間の全 sample を入力と比較	有限非零だけでは誤った PCM を検出できない	crates/synvelis-player/tests/vcs_w06_rt.rs	初回対象試験は合格
