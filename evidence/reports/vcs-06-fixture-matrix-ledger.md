@@ -11,11 +11,11 @@ in `docs/specs/sf-06-cross-gate-oracle-case-ledger.md`.
 
 | Field | Value |
 | --- | --- |
-| Synvelis commit | `74a835823db8f8eb88d69252609124474dd0b5f6` (origin/main) + this change set — VCS-DIFF-12/VCS-RESTORE-11/VCS-APPLY-11 measured on the render_policy matrix slice (Refs synvelis#97); earlier base `34387c4e31afb90d7e0d5266d4e87d81d4e8b329` — VCS-DIFF-11 re-measured on the variant diff adapter slice (synvelis#457); VCS-RESTORE-10 re-measured on the variant provenance restore slice (synvelis#458); earlier rows measured under `3da82c5`/`1093530`/`7822857`/`7925660`/`099e7ea`. VCS-GIT-REAL-local / RESTORE/ APPLY-WIN-FS rows measured on `test/97-vcs06-real-git-fs-fault` (base `7c206289`) |
+| Synvelis commit | `d3d23477` (origin/main at branch point) + merge `e7096a10` + this change set — VCS-DIFF-12 typed-change flip + VCS-APPLY-11 real-emitted-change update measured on the render_policy VCS-02 compare coverage slice (Refs synvelis#97); `74a835823db8f8eb88d69252609124474dd0b5f6` (origin/main) + matrix slice change set — VCS-DIFF-12/VCS-RESTORE-11/VCS-APPLY-11 originally measured on the render_policy matrix slice (Refs synvelis#97); earlier base `34387c4e31afb90d7e0d5266d4e87d81d4e8b329` — VCS-DIFF-11 re-measured on the variant diff adapter slice (synvelis#457); VCS-RESTORE-10 re-measured on the variant provenance restore slice (synvelis#458); earlier rows measured under `3da82c5`/`1093530`/`7822857`/`7925660`/`099e7ea`. VCS-GIT-REAL-local / RESTORE/ APPLY-WIN-FS rows measured on `test/97-vcs06-real-git-fs-fault` (base `7c206289`) |
 | Cargo.lock Ruviform SHA | `c6d87d19167aa56f23d9eaa46f02e85f2faf1fa7` (VCS-DIFF-12/RESTORE-11/APPLY-11 rows); `fd1d4d5f4de57092b96ad1cd309b85fe47cbef38` (VCS-DIFF-11/RESTORE-10 rows; earlier rows measured under `9865cd57`/`b02942c2`/`0f5b5737`) |
 | OS | Windows (win32), NTFS |
 | Toolchain | rustc 1.99.1 (58cf8f9c3; VCS-DIFF-11/RESTORE-10 rows — earlier rows under rustc 1.99.0), git 2.54.0.windows.1 |
-| Schema | `SCHEMA_VERSION = 16` (render_policy persisted since v15 — synvelis#518; variant_sets since v14; monitoring since v12, plugin_instances since v13); v5 projection fixture |
+| Schema | `SCHEMA_VERSION = 16` (render_policy persisted since v15 — synvelis#518; variant_sets since v14; monitoring since v12, plugin_instances since v13); `DIFF_POLICY_VERSION = 5` for VCS-DIFF-12/APPLY-11 re-measured rows (policy v4 for original matrix rows); v5 projection fixture |
 | Fixture | temp-dir `ProjectController` + `ImmutableSnapshot`; real temp git repos via `git` CLI; `DirectoryApplyJournal`/`DirectoryPluginStateStore` on real FS |
 | CI/PR | see PR body (Refs synvelis#97) |
 
@@ -42,7 +42,8 @@ Fixture: `crates/synvelis-project/tests/vcs01_snapshot.rs` (+
 
 ## VCS-DIFF-01..12 — semantic diff / ChangeSet
 
-Fixture: `vcs02_diff.rs` + `vcs06_diff_matrix.rs` +
+Fixture: `vcs02_diff.rs` + `vcs02_render_policy_diff.rs` +
+`vcs06_diff_matrix.rs` +
 `vcs06_monitoring_matrix.rs` + `vcs06_variant_matrix.rs` +
 `vcs06_render_policy_matrix.rs`. Lane:
 headless compare only.
@@ -61,7 +62,7 @@ headless compare only.
 | VCS-DIFF-09 TrackMonitorDecl | decl upsert → `Added` keyed on `TrackId`; field edit → `Modified` + field evidence; clear → `Removed`; no `Track` duplicate; `Recording` domain; AA = `Equal`; Recording 除外で monitor-only 差分 `Equal` / Recording のみで `Different`; 異 `project_id` → `Unknown` + `AmbiguousIdentity{CrossProject}` | `track_monitor_decl_add_modify_clear_are_typed_changes` (vcs06, `a218944b` policy v2 / schema v13) Pass | Pass | — |
 | VCS-DIFF-10 PunchMarks | `{None,None}`→declared → `Added` + `SemanticTimeRange::Musical [in,out)`; mark edit → `Modified` + `punch_in` evidence; declared→`{None,None}` → `Removed` + covered span; partial `{in,None}` → `Added` + range 無し; inverted `{out<in}` → `Modified` + range 無し; `Recording` domain | `punch_marks_presence_transitions_are_typed_changes` (vcs06, policy v2 / schema v13) Pass | Pass | — |
 | VCS-DIFF-11 variant_sets | variant-set insertion/mutation のみ差分 → typed change として観測されるべき（`Unknown` を `Equal` にしない方針と整合） | `variant_set_presence_and_mutation_are_typed_changes`・`mixed_diff_reports_track_and_variant_changes` (vcs06, schema v14, policy v4) — fork/adopt のみ差分で `overall=Different`・`VariantSet` `Added` + `VariantBranch` `Added`×2 の typed change、mixed diff（variant set + track rename）で Track `Modified` + variant typed change の双方を emit。vcs07 で presence/field/adopt-swap/content-swap/domain-exclusion/cross-kind-collision/apply-fail-closed を pin | **Pass** | `ObjectKind::VariantSet`/`VariantBranch` + `ComparisonDomain::Variants` + `VariantsAdapter` + `raw_kind_map` 登録を実装（synvelis#457・`docs/designs/variant-sets-vcs-diff.md`）。apply surface は `Unsupported` fail-closed のまま（VCS-APPLY-10 Blocked 維持） |
-| VCS-DIFF-12 render_policy | render_policy のみ差分（digest 差あり）→ typed change として観測されるべき（persisted 差分を `Equal` にしない方針と整合） | `render_policy_only_difference_is_compare_surface_gap`・`render_policy_aa_equal_is_fast_path_not_gap` (vcs06, schema v16 / render_policy since v15, policy v4) — nested opaque JSON の render policy のみ差分で identity digest が異なることを確認したうえで、AB/BA とも `compare_snapshots` が 0 typed change・0 unresolved の `Equal`/`Complete` を返す現行観測を pin。AA は同一 bytes に対する既存 fast path の `Equal` であり gap 観測とは区別 | **Blocked** | `ProjectMetaAdapter` が name/ppqn/tempo_map のみを比較し `render_policy` を projection に含めないための compare-surface gap（`docs/discovery/render-policy-vcs-diff-gap.md`）。merge engine は `render-policy-not-in-vcs02-projection` の `PartialProjection` で downstream fail-closed 補償済みだが diff coverage の代替ではない。VCS-02 implementation owner で opaque exact comparison + policy version bump が必要。`Equal` 観測を Pass に昇格しない |
+| VCS-DIFF-12 render_policy | render_policy のみ差分（digest 差あり）→ deterministic typed change として観測され `Equal`/`Complete` に落ちない（persisted 差分を `Equal` にしない方針と整合） | `render_policy_only_difference_is_typed_change`・`render_policy_aa_equal_is_fast_path` (vcs06, schema v16 / render_policy since v15, policy v5) + `render_policy_only_difference_is_deterministic_typed_change_ab_ba`・`render_policy_absence_null_and_congruence_are_distinguished`・`render_policy_nested_value_is_one_opaque_exact_leaf`・`pre_v15_absence_is_true_absence_not_migration_projection`・`render_policy_respects_project_domain_exclusion`・`render_policy_some_null_collapses_at_persistence_boundary` (vcs02_render_policy_diff, policy v5) — policy v5 `ProjectMetaAdapter` が render_policy を presence-aware opaque exact leaf（`"absent"` / `"present:{canonical}"`）として比較し、render-policy-only 差分が AB/BA 両方向・反復で deterministic な Project singleton `Modified`×1（`render_policy` 1 leaf・nested 内部 path 再帰なし・before/after `SemanticValueRef` digest 差あり）の `Different`/`Complete`・0 unresolved。encoding-level で `None`（absent）と `Some(Value::Null)` を区別（manual projection pin）。`1` vs `1.0`・nested scalar 差異も `Different`。pre-v15 absence は true absence（実 migration ladder・suppression なし）。Project domain exclusion で `Equal`。AA は同一 bytes fast path | **Pass** | compare coverage は policy v5 で実装済み（`docs/specs/render-policy-vcs-diff.md`・`docs/designs/render-policy-vcs-diff.md`）。正直な境界: real persistence pipeline では `Some(Value::Null)` が serde round-trip で `None` へ collapse するため end-to-end の null-present vs absent は projection-level `Equal` に収束する（storage 表現の性質・diff gap ではない — `render_policy_some_null_collapses_at_persistence_boundary` が pin、`project.rs` serde 契約は本 slice scope 外）。merge engine guard `render-policy-not-in-vcs02-projection` の整理・render-policy apply capability は引き続き未対応 |
 | VCS-DIFF real plugin/consumer diff view | — | not measured | **NotRun** | consumer/precision lanes #219/#294 |
 
 ## VCS-GIT-01..06 — git read provider
@@ -123,9 +124,9 @@ Lane: headless
 | VCS-APPLY-07 monitoring kinds | `TrackMonitorDecl`/`PunchMarks` の `Added`/`Modified` selection が typed entity transplant で適用され、`Removed` は fail-closed | `target_fingerprint` が両 kind で解決（旧来の `Unsupported` を返さない）; `Added` 2-change selection → `Applied`、live `monitoring.tracks`/`punch` が after と一致、1 apply = 1 undo step で undo/redo が monitoring 状態を往復 — `monitor_kind_added_selection_applies_typed_entities` (vcs06)・`monitor_decl_and_punch_apply_as_one_undo_step` (vcs05) Pass; `Modified` 適用 + 連続 undo が S1→S0 へ 1 step ずつ復帰 — `monitor_kind_modified_selection_applies_typed_entities` Pass; `Removed` → `ApplyError::Unsupported{kind, change: Removed, "removal changes are deferred (cascade design)"}`、journal `Failed`、live `monitoring` 不変（両 kind）— `monitor_kind_removed_selection_stays_fail_closed` Pass | **Pass** | `Removed` cascade は全 kind deferred のまま; `PluginInstance` apply は VCS-APPLY-09 で実装; 実 OS/GUI/RT lanes は NotRun |
 | VCS-APPLY-08 journal FS fault (Windows) | journal record の排他 share-lock (`share_mode(0)`) / read-only attribute は mutation 前に typed `ApplyError::Journal` で失敗し、解除後は元の typed `UnsupportedField` に回復 | `locked_journal_record_fails_typed_before_mutation_and_recovers`, `readonly_journal_record_fails_typed_before_mutation_and_recovers` (vcs06, `#[cfg(windows)]`, PPQN 960→480 drift fixture, 実 `DirectoryApplyJournal`) Pass — Win32 NTFS のみ; POSIX 側は `#[cfg(windows)]` で **NotRun**（readonly/lock 意味論が異なるため別 lane） | Pass | journal record が recovery record; fault 解除で replay が元の typed failure を返す |
 | VCS-APPLY-09 plugin-instance kind | `PluginInstance` の `Added`/`Replaced` selection が typed entity transplant で適用され、byte-faithful な persisted `PluginInstanceIdentity`（issued `PluginInstanceId` + pinned `PluginRef`）と monotone watermark reseed（`max(live, after)`）が行われ、`Removed`・presence 違反・entry↔binding 不整合・plugin unavailable は fail-closed | `target_fingerprint` が `PluginInstance` keyed-synthetic entity で解決 — `plugin_instance_change_is_on_apply_surface` (vcs02) Pass; `Added` selection → `Applied`、live entry が after の `{id=7, plugin}`/`watermark=8` と byte-faithful 一致（live mint の id=1 ではない）、1 apply = 1 undo step で undo/redo 往復 — `plugin_instance_added_selection_transplants_identity_verbatim` Pass; `Replaced`（capability bump rebind + `PluginDeclared` port stamp を同梱）→ `{id=9, plugin_b}`/`watermark=10` verbatim、undo で `{id=1, plugin_a}`/wm2 復帰 — `plugin_instance_replaced_selection_transplants_new_identity` Pass; `Removed` → `ApplyError::Unsupported{PluginInstance, Removed, "removal changes are deferred (cascade design)"}`、journal `Failed`、live store 不変 — `plugin_instance_removed_selection_stays_fail_closed` Pass; Processor change を伴わない `plugin` drift → write 後 `validate_against` が `ApplyError::Rejected`、live/journal 不変 — `plugin_instance_rebind_without_processor_change_fails_closed` Pass; `Replaced` on absent → `TargetMissing`、`Added` on present → `TargetConflict` — `plugin_instance_target_missing_and_conflict_fail_closed` Pass; after watermark < live（id-only `Replaced`）→ entry id は after 値・watermark は live 保持で never backward — `plugin_instance_watermark_never_moves_backward` Pass; plugin unavailable → `MissingPlugin` で preflight reject、processor/entry/undo 不変 — `plugin_instance_added_selection_rejects_unavailable_plugin` Pass; Applied receipt 喪失（ACK gap）後 retry → `Replayed`、store 再採番・二重 mutation なし — `plugin_instance_ack_gap_replays_without_double_mutation` Pass | **Pass** | `Removed` cascade は全 kind deferred のまま; divergent lineage の retired-id 衝突追跡（store 履歴化）は別設計; 実 OS/GUI/RT/plugin-host lanes は NotRun |
-| VCS-APPLY-11 render_policy | diff が render-policy change を emit しない現行において、Project singleton `render_policy` field evidence が fail-closed に拒否されること | `render_policy_field_evidence_is_fail_closed_unsupported` (vcs06, policy v4) — real diff が 0 change であることを確認したうえで、公開型で構成した synthetic Project singleton `render_policy` field evidence が `ApplyError::UnsupportedField` で拒否され、live project・journal・undo 境界が無変更に保たれることを pin。render-policy apply capability は実装されていない | **Unsupported** | diff change 不在のため real selection 不能（capability 未実装）。synthetic evidence は field gate の fail-closed 境界を観測するための fixture であり、製品 capability を意味しない。VCS-02 implementation follow-up で typed diff + apply surface が必要 |
+| VCS-APPLY-11 render_policy | real emitted render-policy change に対して Project singleton `render_policy` field evidence が fail-closed に拒否されること | `render_policy_field_evidence_is_fail_closed_unsupported` (vcs06, policy v5) — policy v5 の real diff が emit する Project singleton `render_policy` change をそのまま `apply_selected` に渡し、既存 singleton field gate が mutation 前に `ApplyError::UnsupportedField` で拒否・live project/revision/history 不変・journal terminal `Failed` を pin（prior slice の synthetic fixture は real emitted change に置き換え）。render-policy apply capability は実装されていない | **Unsupported** | apply capability 未実装（`target_fingerprint`/`payload_for`/singleton gate 拡張は本 slice 非目標）。compare coverage は VCS-DIFF-12 で確立済みなので、残件は apply surface 本体の実装（別 Issue） |
 | VCS-APPLY-10 variant_sets + comping kinds | variant/comp change selection の typed transplant（whole-entity CAS/fingerprint-guarded replay） | synvelis#513 で apply surface を拡張: `supported_kind` に `VariantSet`/`VariantBranch`/`TakeGroup`/`Comp`/`CompRegion`/`CompTransition` を追加し、`variant_changes_replay_through_apply_selected`・`variant_set_without_branch_changes_fails_closed` (vcs07)・`comping_changes_replay_through_apply_selected`（rcd_04、Added 6-change selection → `Applied`、registry 完全性 assert + region-only partial selection の fail-closed pin）Pass。`target_fingerprint` は新 kind を typed entity として解決。`Removed` は全 kind deferred のまま `ApplyError::Unsupported` | **Pass** | `Removed` cascade は依然 `Unsupported`（synvelis#513 で維持 disposition を ADR/設計に確定）。comp/clip domain の replay は whole-entity transplant が契約 — `CompOp` の選択的 replay は対象外。実 OS/GUI/RT/plugin-host lanes は NotRun |
-| VCS-APPLY-11 render_policy | diff が render-policy change を emit しない現行において、Project singleton `render_policy` field evidence が fail-closed に拒否されること | `render_policy_field_evidence_is_fail_closed_unsupported` (vcs06, policy v4) — real diff が 0 change であることを確認したうえで、公開型で構成した synthetic Project singleton `render_policy` field evidence が `ApplyError::UnsupportedField` で拒否され、live project・journal・undo 境界が無変更に保たれることを pin。render-policy apply capability は実装されていない | **Unsupported** | diff change 不在のため real selection 不能（capability 未実装）。synthetic evidence は field gate の fail-closed 境界を観測するための fixture であり、製品 capability を意味しない。VCS-02 implementation follow-up で typed diff + apply surface が必要 |
+| VCS-APPLY-11 render_policy | real emitted render-policy change に対して Project singleton `render_policy` field evidence が fail-closed に拒否されること | `render_policy_field_evidence_is_fail_closed_unsupported` (vcs06, policy v5) — policy v5 の real diff が emit する Project singleton `render_policy` change をそのまま `apply_selected` に渡し、既存 singleton field gate が mutation 前に `ApplyError::UnsupportedField` で拒否・live project/revision/history 不変・journal terminal `Failed` を pin（prior slice の synthetic fixture は real emitted change に置き換え）。render-policy apply capability は実装されていない | **Unsupported** | apply capability 未実装（`target_fingerprint`/`payload_for`/singleton gate 拡張は本 slice 非目標）。compare coverage は VCS-DIFF-12 で確立済みなので、残件は apply surface 本体の実装（別 Issue） |
 | VCS-APPLY-REAL-* (real engine hot-swap, GUI approval UX) | — | not measured | **NotRun** | engine/GUI lanes external |
 
 ## VCS-RESTORE-01..11 — restore as new copy
@@ -184,13 +185,15 @@ FS staging→manifest→readback→atomic rename; `DirSync` honestly reported.
   `CandidateUnavailable` は port 不在・confirmed-absent の場合
   のみ（receipt `branch_content.unavailable` に列挙）。詳細は
   VCS-RESTORE-10 row の最終更新を参照。
-- render_policy semantic diff coverage — **Blocked**: `ProjectMetaAdapter`
-  projection に含まれず render-policy-only 差分が zero-change `Equal`
-  （VCS-DIFF-12）。VCS-02 implementation owner で opaque exact
-  comparison + policy version bump が必要
-  （`docs/discovery/render-policy-vcs-diff-gap.md`）。
-- render_policy apply surface — **Unsupported**: diff change 不在、
-  singleton field gate は fail-closed（VCS-APPLY-11）。
+- render_policy semantic diff coverage — implemented in this slice
+  （VCS-DIFF-12 **Pass**、policy v5）: `ProjectMetaAdapter` が
+  render_policy を presence-aware opaque exact leaf として比較し
+  render-policy-only 差分は deterministic typed change。
+  merge engine guard `render-policy-not-in-vcs02-projection` の整理は
+  merge engine 側の残件（本 slice 非目標）。
+- render_policy apply surface — **Unsupported**: typed diff は emit
+  されるが singleton field gate は fail-closed のまま（VCS-APPLY-11）。
+  apply capability 本体は別 Issue。
 - Additional VCS providers (non-git) — **Unsupported** in this slice.
 - Real GUI/IME/two-window (#114), native plugin dock (#176), RT/device,
   consumer/precision (#219/#294), CI gate (#83) — **NotRun**.
@@ -218,11 +221,17 @@ FS staging→manifest→readback→atomic rename; `DirSync` honestly reported.
   schema v14 `variant_sets` — synvelis#458 で Fail pin から
   `Published` + envelope readback へ flip）
 - `crates/synvelis-project/tests/vcs06_render_policy_matrix.rs` —
-  4 tests（VCS-DIFF-12 render_policy compare-surface gap pin 2 test
-  — diff-only 差分 `Equal`/`Complete` 観測 + AA fast path 区別 — +
+  4 tests（VCS-DIFF-12 render_policy typed-change pin 2 test
+  — 本 slice で Blocked gap pin から flip: render-policy-only 差分
+  deterministic typed change + AA fast path — +
   VCS-RESTORE-11 restore-as-copy verbatim pin 1 test +
-  VCS-APPLY-11 fail-closed `UnsupportedField` pin 1 test、
-  schema v15 `render_policy` — 正直記録型、src 非変更）
+  VCS-APPLY-11 real emitted change fail-closed `UnsupportedField`
+  pin 1 test、schema v15 `render_policy`）
+- `crates/synvelis-project/tests/vcs02_render_policy_diff.rs` —
+  6 tests（VCS-DIFF-12 補強: AB/BA deterministic typed change +
+  policy v5・presence/null encoding-level 契約・persistence
+  boundary 正直 pin・opaque exact leaf・pre-v15 migration ladder
+  true absence・Project domain exclusion — 本 slice で新規）
 - `crates/synvelis-project/tests/vcs07_variant_diff.rs` —
   7 tests（VCS-DIFF-11 補強: variant-only `Different` +
   policy v4・presence typed change・adopt swap・content ref

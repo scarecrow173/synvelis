@@ -565,7 +565,13 @@ pub struct ComparisonSpec {
 /// the compared entity set under the new `Variants` domain — a
 /// variant-only difference that reported `Equal`/`Complete` under v3
 /// now reports `Different`. Same `ComparisonKey` collision argument.
-pub const DIFF_POLICY_VERSION: u32 = 4;
+///
+/// v5 (synvelis#97): persisted `Project::render_policy` joined the
+/// Project singleton compare view as one presence-aware opaque exact
+/// leaf — a render-policy-only difference that reported
+/// `Equal`/`Complete` under v4 now reports `Different`. Same
+/// `ComparisonKey` collision argument.
+pub const DIFF_POLICY_VERSION: u32 = 5;
 
 impl ComparisonSpec {
     /// A spec comparing `before` → `after` over all domains.
