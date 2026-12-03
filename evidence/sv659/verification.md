@@ -814,3 +814,9 @@ K-GJ-01 は **Required / NotRun**。最終コードでは既存 len00〜19 の20
 既存 class 8件（payload00 を含む）、K-GJ-02/03 は最終コードで Pass。CRC 不一致の分類変異を native と Kani の両方で検出し、byte-for-byte 復元後の test-formal と payload00 を再実行して Pass を確認した。借用 parser の比較結果は [実行報告](slice17-report.md) に残し、production の `journal.rs` は main と同じ実装に復元した。
 
 部分 proof の保証は実走した入力領域に限る。44 byte 超、cap 近傍の有効 payload、実行時 allocation failure、file/FS/recovery、Authorization、製品全体は保証外である。Recovery と Authorization の blocking row は別途追跡する。
+
+## Slice 18 gateway replay の末尾長分割
+
+先頭フレームが収まる入力を固定の入力長、先頭 payload 長、末尾長で分けた。末尾20 byte以上では第2ヘッダー拒否、フレーム不足、収まる第2 payload 各長を個別に検証できる。短い入力と先頭拒否の既存 shard を含めた397件で、0〜44 byte の入力領域を覆う。[入力分割 matrix](slice18-matrix.tsv)。
+
+K-GJ-01 は **Required / NotRun**。部分 proof、固定 P23 の比較、回帰、mutation と復元、コスト、実行対象の SHA は [実行報告](slice18-report.md) を参照する。全域の Sync Commit は未更新である。
