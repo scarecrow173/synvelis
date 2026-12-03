@@ -450,6 +450,7 @@ fn minimum_frames_leave_a_terminal_classification_attempt() {
 #[cfg(kani)]
 mod proofs {
     use super::*;
+    use synvelis_gateway::journal::ReplayOutcome;
 
     #[kani::proof]
     #[kani::unwind(64)]
@@ -458,32 +459,51 @@ mod proofs {
         assert_replay_contract(&bytes);
     }
 
-    fn assert_single_replay_contract(bytes: &[u8]) -> synvelis_gateway::journal::ReplayOutcome {
+    fn assert_single_replay_contract(bytes: &[u8]) -> ReplayOutcome {
         let out = replay(bytes);
         assert!(out.prefix_len <= bytes.len() as u64);
         assert!((out.stop == StopReason::CleanEnd) == (out.prefix_len == bytes.len() as u64));
-        for (i, rec) in out.records.iter().enumerate() {
-            assert!(rec.seq == i as u64);
+        assert!(out.records.len() <= bytes.len() / 20);
+        for index in 0..bytes.len() / 20 {
+            if index < out.records.len() {
+                assert!(out.records[index].seq == index as u64);
+            }
         }
         out
     }
 
-    fn assert_replay_contract(bytes: &[u8]) -> synvelis_gateway::journal::ReplayOutcome {
+    fn assert_same_records(bound: usize, expected: &ReplayOutcome, actual: &ReplayOutcome) {
+        assert!(expected.records.len() <= bound / 20);
+        assert!(actual.records.len() == expected.records.len());
+        for index in 0..bound / 20 {
+            if index < expected.records.len() {
+                let expected = &expected.records[index];
+                let actual = &actual.records[index];
+                assert!(actual.seq == expected.seq);
+                assert!(expected.payload.len() <= bound);
+                assert!(actual.payload.len() == expected.payload.len());
+                for offset in 0..bound {
+                    if offset < expected.payload.len() {
+                        assert!(actual.payload[offset] == expected.payload[offset]);
+                    }
+                }
+            }
+        }
+    }
+
+    fn assert_replay_contract(bytes: &[u8]) -> ReplayOutcome {
         let out = assert_single_replay_contract(bytes);
         let again = replay(&bytes[..out.prefix_len as usize]);
         assert!(again.stop == StopReason::CleanEnd);
-        assert!(again.records == out.records);
+        assert_same_records(bytes.len(), &out, &again);
         out
     }
 
-    fn assert_prefix_at<const PREFIX: usize>(
-        bytes: &[u8],
-        out: &synvelis_gateway::journal::ReplayOutcome,
-    ) {
+    fn assert_prefix_at<const PREFIX: usize>(bytes: &[u8], out: &ReplayOutcome) {
         assert!(out.prefix_len == PREFIX as u64);
         let again = replay(&bytes[..PREFIX]);
         assert!(again.stop == StopReason::CleanEnd);
-        assert!(again.records == out.records);
+        assert_same_records(PREFIX, out, &again);
     }
 
     fn assert_empty_stop(bytes: &[u8], expected: StopReason) {
