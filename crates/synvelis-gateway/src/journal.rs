@@ -133,79 +133,67 @@ pub fn encode_frame(seq: u64, payload: &[u8]) -> Option<Vec<u8>> {
 /// `bytes` を先頭から replay し、最初の破損点で停止する。
 #[must_use]
 pub fn replay(bytes: &[u8]) -> ReplayOutcome {
-    let mut remaining = bytes;
+    let mut pos = 0usize;
     let mut next_seq = 0u64;
     let mut records = Vec::new();
     // Each accepted frame consumes at least a header and a checksum.
     // Include one terminal attempt after the maximum number of records.
     let stop = 'scan: {
         for _ in 0..=bytes.len() / (HEADER_LEN + 4) {
-            let frame = match decode_frame(remaining) {
-                Ok(frame) => frame,
-                Err(stop) => break 'scan stop,
+            let Some(header) = bytes.get(pos..pos.saturating_add(HEADER_LEN)) else {
+                break 'scan if pos == bytes.len() {
+                    StopReason::CleanEnd
+                } else {
+                    StopReason::TornTail
+                };
             };
-            if frame.seq != next_seq {
+            if u16::from_le_bytes([header[0], header[1]]) != MAGIC {
+                break 'scan StopReason::BadMagic;
+            }
+            if header[2] != VERSION {
+                break 'scan StopReason::BadVersion;
+            }
+            if header[3] != 0 {
+                break 'scan StopReason::BadReserved;
+            }
+            let seq = u64::from_le_bytes(header[4..12].try_into().unwrap_or_default());
+            let payload_len = u32::from_le_bytes(header[12..16].try_into().unwrap_or_default());
+            if payload_len > MAX_PAYLOAD {
+                break 'scan StopReason::BadLength;
+            }
+            let plen = usize::try_from(payload_len).unwrap_or(usize::MAX);
+            let Some(record_end) = pos
+                .checked_add(HEADER_LEN)
+                .and_then(|v| v.checked_add(plen))
+                .and_then(|v| v.checked_add(4))
+            else {
+                break 'scan StopReason::BadLength;
+            };
+            if record_end > bytes.len() {
+                break 'scan StopReason::TornTail;
+            }
+            let crc_field = &bytes[pos + HEADER_LEN + plen..record_end];
+            let crc_stored = u32::from_le_bytes(crc_field.try_into().unwrap_or_default());
+            if crc32(&bytes[pos + 2..pos + HEADER_LEN + plen]) != crc_stored {
+                break 'scan StopReason::BadChecksum;
+            }
+            if seq != next_seq {
                 break 'scan StopReason::SequenceGap;
             }
             records.push(JournalRecord {
-                seq: frame.seq,
-                payload: frame.payload.to_vec(),
+                seq,
+                payload: bytes[pos + HEADER_LEN..pos + HEADER_LEN + plen].to_vec(),
             });
             next_seq = next_seq.saturating_add(1);
-            remaining = frame.remaining;
+            pos = record_end;
         }
         unreachable!("frame progress bound includes the terminal classification")
     };
     ReplayOutcome {
         records,
-        prefix_len: u64::try_from(bytes.len() - remaining.len()).unwrap_or(u64::MAX),
+        prefix_len: u64::try_from(pos).unwrap_or(u64::MAX),
         stop,
     }
-}
-
-struct DecodedFrame<'a> {
-    seq: u64,
-    payload: &'a [u8],
-    remaining: &'a [u8],
-}
-
-fn decode_frame(bytes: &[u8]) -> Result<DecodedFrame<'_>, StopReason> {
-    let Some(header) = bytes.first_chunk::<HEADER_LEN>() else {
-        return Err(if bytes.is_empty() {
-            StopReason::CleanEnd
-        } else {
-            StopReason::TornTail
-        });
-    };
-    if u16::from_le_bytes([header[0], header[1]]) != MAGIC {
-        return Err(StopReason::BadMagic);
-    }
-    if header[2] != VERSION {
-        return Err(StopReason::BadVersion);
-    }
-    if header[3] != 0 {
-        return Err(StopReason::BadReserved);
-    }
-    let seq = u64::from_le_bytes(header[4..12].try_into().unwrap_or_default());
-    let payload_len = u32::from_le_bytes(header[12..16].try_into().unwrap_or_default());
-    if payload_len > MAX_PAYLOAD {
-        return Err(StopReason::BadLength);
-    }
-    let plen = usize::try_from(payload_len).map_err(|_| StopReason::BadLength)?;
-    let payload_end = HEADER_LEN.checked_add(plen).ok_or(StopReason::BadLength)?;
-    let record_end = payload_end.checked_add(4).ok_or(StopReason::BadLength)?;
-    let (frame, remaining) = bytes
-        .split_at_checked(record_end)
-        .ok_or(StopReason::TornTail)?;
-    let crc_stored = u32::from_le_bytes(frame[payload_end..].try_into().unwrap_or_default());
-    if crc32(&frame[2..payload_end]) != crc_stored {
-        return Err(StopReason::BadChecksum);
-    }
-    Ok(DecodedFrame {
-        seq,
-        payload: &frame[HEADER_LEN..payload_end],
-        remaining,
-    })
 }
 
 /// `FileJournal::open` の報告 — torn tail の切詰めなど、再起動時の修復を
