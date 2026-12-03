@@ -23,15 +23,17 @@
 //! — the engine is a single-owner headless object; moving it across
 //! threads is out of this slice's contract.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use ruviform_audio::typed::GraphProcessor;
 use ruviform_audio_core::AudioFormat;
+use ruviform_audio_core::device::DeviceError;
+use ruviform_audio_core::midi_input::MidiInput;
 use ruviform_audio_plugin_bridge::{
-    AttachConfig, AttachError, OfflineRenderAttestation, PluginNodeControl, attach,
-    attach_with_offline_attestation,
+    AttachConfig, AttachError, InputConfig, InputTx, OfflineRenderAttestation, PluginNodeControl,
+    PumpStats, attach, attach_with_offline_attestation,
 };
 use ruviform_graph::NodeId;
 use ruviform_media_core::{DeliveryPolicy, InBlockTransportSupport, ScheduleBudget, TimeBase};
@@ -239,6 +241,270 @@ impl ProcessorConnectError {
     }
 }
 
+/// generation 内の 1 processor に対応する live MIDI input の識別子。
+///
+/// このハンドルは `InputTx` そのものではなく、registry 内の generation
+/// scoped slot を指す写し可能な証跡である。generation の lease が退役すると
+/// slot は削除され、残ったハンドルは [`LiveMidiInputError::StaleGeneration`]
+/// で fail-closed する。フィールドは非公開なので、呼び出し側が別 generation
+/// の node へ向けたハンドルを構成することはできない。
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct LiveMidiInputHandle {
+    generation: u64,
+    processor: ProcessorId,
+    node: NodeId,
+}
+
+impl LiveMidiInputHandle {
+    /// この input slot を mint した routing generation。
+    #[must_use]
+    pub const fn generation(self) -> u64 {
+        self.generation
+    }
+
+    /// input を opt-in した semantic processor。
+    #[must_use]
+    pub const fn processor(self) -> ProcessorId {
+        self.processor
+    }
+
+    /// generation 内で attach された graph node。
+    #[must_use]
+    pub const fn node(self) -> NodeId {
+        self.node
+    }
+
+    const fn key(self) -> LiveMidiInputKey {
+        LiveMidiInputKey {
+            generation: self.generation,
+            processor: self.processor,
+        }
+    }
+}
+
+/// live input pump の失敗分類。
+///
+/// stale handle は backend error より先に返す。これは退役済み generation の
+/// channel へイベントを送らないための fail-closed 契約である。
+#[non_exhaustive]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub enum LiveMidiInputError {
+    /// handle の generation/processor slot は既に退役した。
+    StaleGeneration,
+    /// backend subscription の `read` が失敗した。既に channel へ入った
+    /// event は upstream `InputTx` 契約どおり配送済みとして残る。
+    Input(DeviceError),
+}
+
+impl core::fmt::Display for LiveMidiInputError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::StaleGeneration => f.write_str("live MIDI input generation is stale"),
+            Self::Input(error) => write!(f, "live MIDI input read failed: {error}"),
+        }
+    }
+}
+
+impl core::error::Error for LiveMidiInputError {
+    fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
+        match self {
+            Self::Input(error) => Some(error),
+            _ => None,
+        }
+    }
+}
+
+/// registry が観測した cumulative input カウンタ。
+///
+/// upstream `InputTx` の counter をそのまま写す。backend 側の drop と
+/// unsupported vocabulary は別種の事象なので合計しない。
+#[non_exhaustive]
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct LiveMidiInputSnapshot {
+    /// backend queue が `read` までに落とした event 数の累計。
+    pub dropped_backend: u64,
+    /// channel-voice vocabulary に写せなかった message 数の累計。
+    pub unsupported_backend: u64,
+    /// channel 側の空き待ちで `InputTx` staging に残っている event 数。
+    pub deferred: usize,
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+struct LiveMidiInputKey {
+    generation: u64,
+    processor: ProcessorId,
+}
+
+struct LiveMidiInputSlot {
+    node: NodeId,
+    tx: InputTx,
+    live: Rc<Cell<bool>>,
+}
+
+/// `PluginHostProcessors` が generation lease と同じ寿命で管理する live
+/// MIDI input registry。
+///
+/// composition root は engine へ host を渡す前に [`Self::clone`] しておき、
+/// publish 済み generation と semantic processor から handle を引いて非RT
+/// pump を駆動する。`InputTx` は expose せず、すべての pump は generation
+/// scoped handle を再検査する。これにより generation 切替後の stale handle
+/// が旧 instance へ誤配送することを structural に防ぐ。
+///
+/// **RT contract:** non-RT only。registry の `pump` は backend queue の
+/// lock と bounded staging buffer を使い、RT callback 内では呼ばない。
+#[derive(Clone)]
+pub struct LiveMidiInputRegistry {
+    slots: Rc<RefCell<BTreeMap<LiveMidiInputKey, LiveMidiInputSlot>>>,
+}
+
+impl LiveMidiInputRegistry {
+    /// 空の registry。通常は [`PluginHostProcessors::live_input_registry`]
+    /// から共有ハンドルを取得する。
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            slots: Rc::new(RefCell::new(BTreeMap::new())),
+        }
+    }
+
+    /// publish 済み generation と processor に対応する live handle を返す。
+    /// input を opt-in していない processor、未接続 generation、退役済み
+    /// generation では `None`。
+    #[must_use]
+    pub fn handle(&self, generation: u64, processor: ProcessorId) -> Option<LiveMidiInputHandle> {
+        let key = LiveMidiInputKey {
+            generation,
+            processor,
+        };
+        self.slots.borrow().get(&key).and_then(|slot| {
+            slot.live.get().then_some(LiveMidiInputHandle {
+                generation,
+                processor,
+                node: slot.node,
+            })
+        })
+    }
+
+    /// 現在 live な handle を generation/processor 順で列挙する。
+    #[must_use]
+    pub fn handles(&self) -> Vec<LiveMidiInputHandle> {
+        self.slots
+            .borrow()
+            .iter()
+            .filter(|(_, slot)| slot.live.get())
+            .map(|(key, slot)| LiveMidiInputHandle {
+                generation: key.generation,
+                processor: key.processor,
+                node: slot.node,
+            })
+            .collect()
+    }
+
+    /// 1回分の non-RT pump を実行する。
+    ///
+    /// handle が指す `(generation, processor, node)` slot が live でなければ
+    /// backend を読まずに [`LiveMidiInputError::StaleGeneration`] を返す。
+    /// したがって generation 切替や detach 後に残ったハンドルから新規
+    /// event は配送されない。
+    ///
+    /// # Errors
+    /// [`LiveMidiInputError::StaleGeneration`] は handle が退役済みまたは
+    /// 不明な場合、[`LiveMidiInputError::Input`] は backend `read` の
+    /// 失敗を表す。
+    pub fn pump(
+        &self,
+        handle: LiveMidiInputHandle,
+        input: &mut dyn MidiInput,
+    ) -> Result<PumpStats, LiveMidiInputError> {
+        let key = handle.key();
+        let mut slots = self.slots.borrow_mut();
+        let Some(slot) = slots.get_mut(&key) else {
+            return Err(LiveMidiInputError::StaleGeneration);
+        };
+        if slot.node != handle.node || !slot.live.get() {
+            return Err(LiveMidiInputError::StaleGeneration);
+        }
+        slot.tx.pump(input).map_err(LiveMidiInputError::Input)
+    }
+
+    /// cumulative counter の snapshot。stale/unknown handle では `None`。
+    #[must_use]
+    pub fn snapshot(&self, handle: LiveMidiInputHandle) -> Option<LiveMidiInputSnapshot> {
+        let key = handle.key();
+        self.slots.borrow().get(&key).and_then(|slot| {
+            (slot.node == handle.node && slot.live.get()).then_some(LiveMidiInputSnapshot {
+                dropped_backend: slot.tx.dropped_backend(),
+                unsupported_backend: slot.tx.unsupported_backend(),
+                deferred: slot.tx.deferred(),
+            })
+        })
+    }
+
+    fn contains(&self, generation: u64, processor: ProcessorId) -> bool {
+        self.slots.borrow().contains_key(&LiveMidiInputKey {
+            generation,
+            processor,
+        })
+    }
+
+    fn insert(
+        &self,
+        generation: u64,
+        processor: ProcessorId,
+        node: NodeId,
+        tx: InputTx,
+    ) -> Option<LiveMidiInputLease> {
+        let key = LiveMidiInputKey {
+            generation,
+            processor,
+        };
+        let live = Rc::new(Cell::new(true));
+        let mut slots = self.slots.borrow_mut();
+        if slots.contains_key(&key) {
+            return None;
+        }
+        slots.insert(
+            key,
+            LiveMidiInputSlot {
+                node,
+                tx,
+                live: Rc::clone(&live),
+            },
+        );
+        drop(slots);
+        Some(LiveMidiInputLease {
+            registry: self.clone(),
+            key,
+            live,
+        })
+    }
+}
+
+impl Default for LiveMidiInputRegistry {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// attach 成功時に mint され、`ProcessorLease` の teardown に捕捉される
+/// input slot の退役 token。drop は常に non-RT teardown の一部である。
+struct LiveMidiInputLease {
+    registry: LiveMidiInputRegistry,
+    key: LiveMidiInputKey,
+    live: Rc<Cell<bool>>,
+}
+
+impl Drop for LiveMidiInputLease {
+    fn drop(&mut self) {
+        // `pump` の再入で registry が借用中でも、先に live flag を倒す。
+        // slot 削除に失敗しても後続 pump は必ず stale で止まる。
+        self.live.set(false);
+        if let Ok(mut slots) = self.registry.slots.try_borrow_mut() {
+            slots.remove(&self.key);
+        }
+    }
+}
+
 /// Processor provisioning boundary — the only way semantic chain
 /// processors reach the runtime graph.
 ///
@@ -279,6 +545,12 @@ pub trait ProcessorHost {
         &self,
         _handle: PluginHandle,
     ) -> Option<PluginParameterSnapshotEndpoint> {
+        None
+    }
+
+    /// host が generation lease と同期して管理する live MIDI input registry。
+    /// input seam を持たない host は `None`。
+    fn live_input_registry(&self) -> Option<LiveMidiInputRegistry> {
         None
     }
 
@@ -432,6 +704,12 @@ pub struct PluginHostProcessors {
     /// [`ProcessorId`] — processors without a declaration keep the
     /// legacy `Exact` + default-budget attach.
     boundaries: BTreeMap<ProcessorId, BoundaryDeclaration>,
+    /// live MIDI input を opt-in した processor の attach config。
+    /// registration drift は `registration_epoch` で publish gate に見える。
+    inputs: BTreeMap<ProcessorId, InputConfig>,
+    /// attach 済み input の generation lifetime registry。lease teardown
+    /// と同じ境界で退役する。
+    live_inputs: LiveMidiInputRegistry,
     /// Legacy static catalog registrations, not instance snapshot evidence.
     catalogs: BTreeMap<String, Vec<ParamInfo>>,
     /// Compatibility cell for pre-snapshot consumers.
@@ -461,6 +739,8 @@ impl PluginHostProcessors {
             host: Rc::new(RefCell::new(host)),
             offline_attestation: None,
             boundaries: BTreeMap::new(),
+            inputs: BTreeMap::new(),
+            live_inputs: LiveMidiInputRegistry::new(),
             catalogs: BTreeMap::new(),
             vendored: Rc::new(RefCell::new(BTreeMap::new())),
             registration_epoch: 0,
@@ -501,6 +781,34 @@ impl PluginHostProcessors {
     pub fn register_boundary(&mut self, processor: ProcessorId, declaration: BoundaryDeclaration) {
         self.boundaries.insert(processor, declaration);
         self.registration_epoch = self.registration_epoch.saturating_add(1);
+    }
+
+    /// Registers (or replaces) the live-MIDI input leg for `processor`。
+    ///
+    /// 次の `connect` で `AttachConfig::input = Some(config)` を投影する。
+    /// 未登録 processor は従来どおり `input = None` で、登録済みでも外した
+    /// 既存 generation は影響を受けない。登録変更は registration epoch を
+    /// 進め、prepare/publish 間の drift を `PluginCapabilityChanged` にする。
+    pub fn register_input(&mut self, processor: ProcessorId, config: InputConfig) {
+        self.inputs.insert(processor, config);
+        self.registration_epoch = self.registration_epoch.saturating_add(1);
+    }
+
+    /// Removes `processor`'s live-input opt-in. Returns whether a registration existed.
+    /// 既に attach 済みの generation は lease 退役まで live のまま残る。
+    pub fn unregister_input(&mut self, processor: ProcessorId) -> bool {
+        let removed = self.inputs.remove(&processor).is_some();
+        if removed {
+            self.registration_epoch = self.registration_epoch.saturating_add(1);
+        }
+        removed
+    }
+
+    /// The shared generation-scoped live-input registry. Clone it before boxing
+    /// this host into an engine; every handle in it retires with the connection lease.
+    #[must_use]
+    pub fn live_input_registry(&self) -> LiveMidiInputRegistry {
+        self.live_inputs.clone()
     }
 
     /// Registers (or replaces) a legacy static [`ParamInfo`] table for the plugin
@@ -743,6 +1051,16 @@ impl PluginHostProcessors {
         // instance exists — a refused capability/precision fails the
         // connect with nothing to tear down.
         let delivery = self.boundary_delivery(request, &process_config)?;
+        let input = self.inputs.get(&request.processor.id).copied();
+        // `(generation, processor)` is the registry key. A duplicate connect
+        // for the same key cannot own one authoritative input pump.
+        if input.is_some()
+            && self
+                .live_inputs
+                .contains(request.generation, request.processor.id)
+        {
+            return Err(ProcessorConnectError::Invalid);
+        }
         let mut host = self.host.borrow_mut();
         let handle = instantiate(&mut host, plugin)?;
         // From here on the instance exists — every failure path must
@@ -753,12 +1071,38 @@ impl PluginHostProcessors {
             request,
             process_config,
             delivery,
+            input,
             self.offline_attestation.as_deref_mut(),
         );
         match result {
             Ok(attached) => {
+                let input_lease = match (input, attached.input_tx) {
+                    (Some(_), Some(tx)) => {
+                        if let Some(lease) = self.live_inputs.insert(
+                            request.generation,
+                            request.processor.id,
+                            request.node,
+                            tx,
+                        ) {
+                            Some(lease)
+                        } else {
+                            teardown(&mut host, handle);
+                            return Err(ProcessorConnectError::Invalid);
+                        }
+                    }
+                    (Some(_), None) => {
+                        teardown(&mut host, handle);
+                        return Err(ProcessorConnectError::Invalid);
+                    }
+                    (None, _) => None,
+                };
                 let host_rc = Rc::clone(&self.host);
                 let lease = ProcessorLease::new(move || {
+                    // Retire the input slot before plugin teardown. Its drop
+                    // is deliberately inside the same generation lease, so a
+                    // stale registry handle stops pumping even while the old
+                    // plugin instance is still being torn down.
+                    drop(input_lease);
                     // `try_borrow_mut`: a lease may drop while the host
                     // is mutably borrowed elsewhere only on a bug —
                     // teardown is best-effort and must never panic in
@@ -800,6 +1144,10 @@ impl ProcessorHost for PluginHostProcessors {
             host: Rc::clone(&self.host),
             handle,
         })
+    }
+
+    fn live_input_registry(&self) -> Option<LiveMidiInputRegistry> {
+        Some(self.live_inputs.clone())
     }
 
     fn connect(
@@ -893,6 +1241,7 @@ fn connect_attached(
     request: &ProcessorConnectRequest,
     process_config: ProcessConfig,
     delivery: Option<AttachDelivery>,
+    input: Option<InputConfig>,
     offline_attestation: Option<&mut OfflineAttestationSource>,
 ) -> Result<ruviform_audio_plugin_bridge::Attached, ProcessorConnectError> {
     exec(host, HostCommand::Initialize { handle }).map_err(lifecycle)?;
@@ -928,7 +1277,7 @@ fn connect_attached(
         frame_base,
         policy,
         budget,
-        input: None,
+        input,
     };
     let attestation = if let Some(source) = source {
         let attestation = source(host, handle, request, &config);
@@ -937,11 +1286,18 @@ fn connect_attached(
     } else {
         None
     };
-    match attestation {
+    let attached = match attestation {
         Some(attestation) => attach_with_offline_attestation(host, handle, &config, &attestation),
         None => attach(host, handle, &config),
     }
-    .map_err(|error| attach_error(&error))
+    .map_err(|error| attach_error(&error))?;
+    // upstream attach currently always honors this pair. Validate at the
+    // seam anyway: a silently missing input half must fail closed rather
+    // than minting a processor that can never be pumped.
+    if config.input.is_some() != attached.input_tx.is_some() {
+        return Err(ProcessorConnectError::Invalid);
+    }
+    Ok(attached)
 }
 
 /// `Instantiate { plugin_id }` → handle. Unknown/exhausted plugin
