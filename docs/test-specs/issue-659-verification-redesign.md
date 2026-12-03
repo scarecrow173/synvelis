@@ -311,3 +311,16 @@ harness は独立リテラルに対する完全一致でキーの有無を produ
 集合 harness は実 `CapabilityRef`、`PermissionSet`、`DataAccessSet` を production の述語または production shell が呼ぶ typed core に渡す。mask は入力の構成と独立 oracle にだけ使う。順序 harness は三つの述語の結果を全組合せで渡し、集合判定自体は各集合 harness が検査する。capability proof が検査するのは有限 iterator 射影の membership core であり、`BTreeSet` 構築・node 探索・iterator 完走は対象外、実 shell 接続は deterministic test とする。各 harness は拒否と継続の両方を cover する。
 
 GP-P01 の lookup 合成と一律拒否、および GP-P12 の集合述語から公開拒否・非消費までの合成は Kani では証明せず、公開 PT で検査する。`M-GP-DESCRIPTOR-HUMAN-ORDER` は descriptor 照合より前に human を受理させる。`M-GP-DIMENSION-ORDER` は permissions より先に data-access を評価する。`M-GP-CAPABILITY-VERSION-BLIND` は capability membership を ID のみ比較へ変える。いずれも局所 Kani と公開/接続 test で検出し、復元後に再実行する。再実行コマンドは [形式検証仕様](../specs/formal-verification.md#synvelis659-slice-10-grantpolicy) を参照する。
+
+## slice 11 GrantPolicy の budget 消費
+
+| Property | 局所判定で比較する独立 oracle | 公開入口への接続 |
+| --- | --- | --- |
+| GP-P04 | 8 stage × 3 approval × preflight 枯渇 bool の全 48 入力で、`DelegatedApply` の `Commit` だけが対象 grant の `ConsumeApplyUnit` になることを真理値表で照合する。store 遷移は revoked・期限境界・epoch 境界・budget `None/0..=6`・consumed `0..=7` の有限射影で、成功なら次値が現在値 + 1、拒否なら遷移なしと照合する。`None` と finite budget を 4 回試行する列で、finite budget が exact に飽和し、`None` が bounded 末尾まで進むことを照合する。 | `evaluate_commit` が成功した場合だけ観測 store で消費呼出し 1・counter +1 を照合する。budget 枯渇は Deny `apply budget exhausted`、呼出し 1・counter 差 0 とする。再試行が無限に通らないことを有限 budget で確認する。 |
+| GP-P05 | 同じ 48 入力で、`RequestApply` の preflight Deny/Permit、approval-required、Suggest Deny、非 commit stage の Permit がいずれも `ConsumeApplyUnit` でないことを照合する。 | 全 stage の `decide` / `evaluate_effects`、preflight、commit の Deny 経路で消費呼出し 0 または counter 差 0 を spy store で照合する。 |
+
+消費失敗時の理由は、最初の decision 読取りに残った古い record ではなく、`try_consume_apply` が false を返した後の fresh read から選ぶ。接続 test は atomic spend 直前に revoke・epoch advance・budget exhaustion を注入し、revoked → expired → superseded → budget-exhausted fallback の優先順位を照合する。期限は dimension check では inclusive-live、spend 時点では expired になる clock を使い、stale snapshot では検出できない fresh read を区別する。
+
+`M-GP-STAGE-NONCOMMIT-SPEND` は、preflight `RequestApply` の `DelegatedApply` 成功分岐を消費要求へ変える。選択 Kani harness `policy::proofs::stage_consumption_request_bounded` と公開 PT `preflight_and_deny_never_spend` が Fail になることを確認し、完全 revert 後に同じ選択レーンと PT を再 Pass させる。この負例は GP-P05 の oracle が非 commit 消費を検出できることを示すが、認可全体や durable ordering の保証には拡大しない。
+
+対象外は `None` budget の全 `u64` 飽和加算、durable 記録との順序、project commit/revoke fence、crash・並行 commit、Recovery model、bind/serde/外部依存 conformance である。これらは別境界に残し、本 slice の bounded Pass で代替しない。

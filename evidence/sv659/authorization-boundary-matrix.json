@@ -990,7 +990,7 @@
       "included_dependencies": "stage の消費要求と store 内カウンタ遷移",
       "excluded_dependencies": "crash・durable log・並行 commit/revoke・project fence",
       "assumptions": "初期認可と実際の spend 時点の状態を別に与える。成功は assume しない",
-      "bounds": "単一 grant、budget Some(0..=5)/None、最大 8 Commit。飽和は別の u64::MAX 近傍検査",
+      "bounds": "8 stage × 3 approval × preflight bool、validity/epoch 境界、budget Some(0..=6)/None、consumed 0..=7、最大 4 Commit",
       "abstractions": "atomic store の順次遷移。通常の計数と飽和を区別",
       "required_assurance_kind": "Bounded Exhaustive + Property Tested",
       "classification": "Required",
@@ -1005,15 +1005,15 @@
       "execution_trigger": "approval、budget、store spend、fresh read の変更",
       "rerun_method": [
         "formal_property_lane",
-        "future_selective_kani"
+        "selective_kani"
       ],
       "pure_extraction": {
         "target": "decision_core",
-        "status": "extractable",
-        "seam": "消費要求 helper ＋ current record の再検証・遷移 helper。失敗理由は fresh read 側。",
-        "production_connection": "GrantPolicy::evaluate_with の到達順に facts を渡す production shell。全依存の一括取得はしない。 evaluate_commit は try_consume_apply の返答を待ち、decision、消費差分、失敗理由を照合。",
+        "status": "implemented",
+        "seam": "stage_gate_action（消費要求）＋ apply_consumption_transition（現レコード再検証と counter 遷移）",
+        "production_connection": "GrantPolicy::stage_gate は ConsumeApplyUnit のみ try_consume_apply を呼び、失敗時 fresh read の理由を返す。InMemoryPolicyStore は write lock 内で次値を commit する。公開接続 PT で呼出し回数・counter 差分・fresh reason 順序を照合。",
         "blockers": "事前 snapshot から Commit 成功を予測して置換すると fresh revalidation が消える",
-        "fallback_method": "逐次 PT、store conformance、fence は ordering model 候補。Required BE は未達のまま。"
+        "fallback_method": "durable ordering・crash/並行 commit・Recovery は別境界。None budget の全 u64 飽和責務も残る。"
       },
       "connection_profiles": [
         "bind_operation",
@@ -1022,20 +1022,20 @@
       "docs_refs": [
         {
           "path": "docs/designs/issue-659-verification-redesign.md",
-          "heading": "7.3 slice 8 Authorization boundary"
+          "heading": "7.6 slice 11 GrantPolicy の budget 消費"
         },
         {
           "path": "docs/specs/formal-verification.md",
-          "heading": "synvelis#659 slice 8 の同期点（2026-12-01）"
+          "heading": "synvelis#659 slice 11 GrantPolicy budget consumption"
         }
       ],
       "test_spec_refs": [
         {
           "path": "docs/test-specs/issue-659-verification-redesign.md",
-          "heading": "slice 8 Authorization boundary oracle"
+          "heading": "slice 11 GrantPolicy の budget 消費"
         }
       ],
-      "proof_verdict": "NotRun"
+      "proof_verdict": "Pass"
     },
     {
       "property_id": "GP-P05",
@@ -1056,7 +1056,7 @@
       "included_dependencies": "stage 遷移、effects 拒否までの消費要求有無",
       "excluded_dependencies": "fence 原子性、中断、durable side effects",
       "assumptions": "認可前に失敗する場合と store が原子的に拒否する場合を区別",
-      "bounds": "8 stage × 3 approval、effects なし/あり、代表的な deny gate × 成功対照",
+      "bounds": "8 stage × 3 approval × preflight bool、validity/epoch 境界、budget Some(0..=6)/None、consumed 0..=7、最大 4 Commit",
       "abstractions": "非Commit は call ゼロ、消費失敗は成功遷移ゼロとして分ける",
       "required_assurance_kind": "Bounded Exhaustive + Property Tested",
       "classification": "Required",
@@ -1071,15 +1071,15 @@
       "execution_trigger": "stage、effects gate、消費呼出条件の変更",
       "rerun_method": [
         "formal_property_lane",
-        "future_selective_kani"
+        "selective_kani"
       ],
       "pure_extraction": {
         "target": "decision_core",
-        "status": "extractable",
-        "seam": "stage と early-deny が消費要求を出すかを共通 helper 化",
-        "production_connection": "GrantPolicy::evaluate_with の到達順に facts を渡す production shell。全依存の一括取得はしない。 evaluate_effects は stage が Commit なら成功経路で消費し得るため、非Commit と effects 拒否を個別比較。",
+        "status": "implemented",
+        "seam": "stage_gate_action（消費要求）＋ apply_consumption_transition（現レコード再検証と counter 遷移）",
+        "production_connection": "GrantPolicy::stage_gate は ConsumeApplyUnit のみ try_consume_apply を呼び、失敗時 fresh read の理由を返す。InMemoryPolicyStore は write lock 内で次値を commit する。公開接続 PT で呼出し回数・counter 差分・fresh reason 順序を照合。",
         "blockers": "decision tag の一致だけでは拒否時の副作用を検出できない",
-        "fallback_method": "公開 API PT、消費要求を早める負例、store contract。Required BE は未達のまま。"
+        "fallback_method": "durable ordering・crash/並行 commit・Recovery は別境界。None budget の全 u64 飽和責務も残る。"
       },
       "connection_profiles": [
         "bind_operation",
@@ -1088,20 +1088,20 @@
       "docs_refs": [
         {
           "path": "docs/designs/issue-659-verification-redesign.md",
-          "heading": "7.3 slice 8 Authorization boundary"
+          "heading": "7.6 slice 11 GrantPolicy の budget 消費"
         },
         {
           "path": "docs/specs/formal-verification.md",
-          "heading": "synvelis#659 slice 8 の同期点（2026-12-01）"
+          "heading": "synvelis#659 slice 11 GrantPolicy budget consumption"
         }
       ],
       "test_spec_refs": [
         {
           "path": "docs/test-specs/issue-659-verification-redesign.md",
-          "heading": "slice 8 Authorization boundary oracle"
+          "heading": "slice 11 GrantPolicy の budget 消費"
         }
       ],
-      "proof_verdict": "NotRun"
+      "proof_verdict": "Pass"
     },
     {
       "property_id": "GP-P06",

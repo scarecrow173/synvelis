@@ -595,3 +595,14 @@ K-RJ-03 は製品実装 `crc32` と incremental `Crc32` API の局所的な boun
 ## Conclusion
 
 slice 1 は scope 内で完了した。slice 2 は selective interface、fail-closed configuration、zero-match fail-closed を実装・確認し、K-RJ-03 を記録された bound 内で完了した。K-RJ-04 は証明を弱めず NotRun/solver と正直に分類した。slice 3 は低コスト selective proof 3 件を再実行して cost を記録し、5 件の mutation matrix を killed として記録した。slice 4 は K-RJ-04 を有限全域の内側で Pass させた。slice 5 は K-RJ-01 の baseline と再設計後 final を実走したが、いずれも solver 未完了の NotRun であり、Required proof 完了とは記録しない。slice 6 は K-RJ-02 を Checkpoint/Finalize の kind 分割 2 shard で Pass させたが、この保証は固定長 kind・seq0・単一 record の内側に限る。slice 7 は K-GJ-01 の baseline/final selective proof を実走したが、いずれも solver 未完了の NotRun であり、Required proof 完了とは記録しない。Issue #659 全体は未完了であり、この記録は partial slice の証拠である。
+
+## slice 11 GrantPolicy の budget 消費
+
+| 検証 | 結果 |
+| --- | --- |
+| `policy::proofs::stage_consumption_request_bounded` | Pass。1 harness、0/774 failed、4/4 cover、Kani Verification Time 11.627008 秒、runner 46.220 秒。`evidence/sv659/slice11-stage-consumption-request.kani.txt.gz` |
+| `policy::proofs::apply_budget_state_machine_bounded` | Pass。1 harness、0/199 failed、4/4 cover、Kani Verification Time 1.403998 秒、runner 43.178 秒。`evidence/sv659/slice11-apply-budget-state-machine.kani.txt.gz` |
+| 公開 API 接続 | `mise run test-formal` Pass（gateway 38 件、recording 15 件）。`commit_spend_failure_uses_fresh_read_reason_order` が fresh read と revoked → expired → superseded → budget fallback を確認。 |
+| M-GP-STAGE-NONCOMMIT-SPEND | Killed。変異時 Kani exit 1・公開 PT exit 101。復元は `slice11-mgp-stage-noncommit-spend-revert-check.txt.gz` で確認し、復元後 Kani exit 0・PT exit 0。peak memory は全件 `unmeasured`。 |
+
+初回の budget harness 実装は concrete 全件展開で外部 360 秒監視に達し、配列 index 境界の harness 誤りもあった。いずれも製品反証ではなく、symbolic な有限射影と 4 回の逐次 machine へ境界を修正した後の結果だけを上表の verdict とする。対象外は durable ordering、crash/並行 commit、Recovery、`None` budget の全 `u64` 飽和責務である。

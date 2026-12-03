@@ -427,6 +427,19 @@ GP-P12 は旧単一 harness の 32,768 入力から、集合述語はそれぞ�
 
 分離・capability 射影後は permissions・data-access・順序判定・capability membership core が Pass。capability の direct `BTreeSet` proof は resource non-completion だった歴史的記録であり、現行の Pass を任意集合や container 内部の証明へ拡大解釈しない。
 
+## synvelis#659 slice 11 GrantPolicy budget consumption
+
+以下は [局所判定境界](../../evidence/sv659/slice11-budget-consumption-boundary.md) 用の選択レーンである。各行は別々に実行し、harness が 1 件一致すること、`VERIFICATION:- SUCCESSFUL`、失敗 0、成功側 cover 到達、および Kani Verification Time 300 秒以内を確認する。起動・コンパイル込みの外部監視は 360 秒。
+
+```sh
+KANI_PACKAGE=synvelis-gateway KANI_HARNESS=policy::proofs::stage_consumption_request_bounded KANI_JOBS=1 mise run test-formal-kani
+KANI_PACKAGE=synvelis-gateway KANI_HARNESS=policy::proofs::apply_budget_state_machine_bounded KANI_JOBS=1 mise run test-formal-kani
+```
+
+`stage_consumption_request_bounded` は 8 stage × 3 approval × preflight 枯渇 bool の全 48 入力を走査し、`DelegatedApply` の `Commit` だけが対象 grant への消費要求になることを照合する。`apply_budget_state_machine_bounded` は revoked・期限境界・epoch 境界・budget `None/0..=6`・consumed `0..=7` の有限射影で成功時 +1 / 拒否時遷移なしを照合し、同じ transition を 4 回繰り返す列で finite budget の exact 飽和と `None` の bounded 到達を確認する。両方の harness は成功側到達を cover する。
+
+公開 shell が消費要求を atomic store API へ渡し、false を Permit に変換しないこと、preflight/非 commit/Deny が消費しないこと、失敗時の fresh read と理由順序は `mise run test-formal` の接続 PT で確認する。局所 proof は実 store の lock、durable 記録順序、project commit/revoke fence、crash・並行 commit、`None` budget の全 `u64` 飽和加算、Recovery または認可全体を証明しない。結果は [slice 11 の証跡](../../evidence/sv659/verification.md#slice-11-grantpolicy-の-budget-消費) を参照する。
+
 ## Tool-fit 候補評価（再設計は synvelis#659）
 
 以下は固定順序ではなく、Property が要求する保証強度に対する
