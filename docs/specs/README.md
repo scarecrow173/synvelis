@@ -118,6 +118,7 @@ Directory: `docs/specs`
 | SPEC-QIpUDjWLLusOo4TEiv6CjZ | Recording / Take / Comping — Session・Take・Comp・Raw Writer・Monitor・Recovery・Source Native Frame の基本契約（synvelis#12） | approved | [recording-take-comping.md](./recording-take-comping.md) |
 | SPEC-g52wQZrVCdTt4O37271f7f | Render Checkpoint — Render Recipe・依存閉包・有効性・Branch/Execution/Policy 統合仕様正本 (synvelis#289) | approved | [render-checkpoint.md](./render-checkpoint.md) |
 | SPEC-036RnDrPvLcy9mKx0wQeUa | render_policy VCS semantic diff compare coverage (synvelis#97) | approved | [render-policy-vcs-diff.md](./render-policy-vcs-diff.md) |
+| SPEC-036Sv808Apl7Qw2Zx9LmNp | render_policy VCS Safe Apply capability (synvelis#808) | approved | [render-policy-vcs-apply.md](./render-policy-vcs-apply.md) |
 | SPEC-034SF01Km7pQr2sT9uVwXyZaB | SF-01 Semantic Routing Model — Bus/Send/Processor Chain/Stable Port IDs・Project Schema v6 | approved | [sf-01-semantic-routing-model-bus-send-chain-stable-ports.md](./sf-01-semantic-routing-model-bus-send-chain-stable-ports.md) |
 | SPEC-034SF02Tx9kLm4nQ7rVw2yZaBc | SF-02 DAW Routing Commands — RoutingTransaction/TempRef・Semantic+Generic Validation・Mute/Solo Signal Gate | approved | [sf-02-routing-transaction-commands-semantic-validation.md](./sf-02-routing-transaction-commands-semantic-validation.md) |
 | SPEC-034Ux7RxHxcEmVfIrLzcfM | SF-03 semantic→Ruviform runtime 写像 — 世代証拠・SourceMap・失敗不変条件の統合契約 | approved | [sf-03-map-semantic-runtime-contract.md](./sf-03-map-semantic-runtime-contract.md) |
