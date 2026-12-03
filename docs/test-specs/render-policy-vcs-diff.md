@@ -5,38 +5,16 @@ status: "approved"
 title: "render_policy VCS semantic diff fixture matrix"
 created: "2026-12-03"
 updated: "2026-12-03"
-owners: []
+owners: ["scarecrow173"]
 relations:
   source:
     - "https://github.com/scarecrow173/synvelis/issues/97"
-  changes:
-    added: []
-    modified: []
-    deleted: []
-    renamed: []
-    moved: []
-    generated: []
-  implements: []
-  implemented-by: []
-  depends-on: []
-  blocks: []
-  supersedes: []
-  superseded-by: []
-  related:
-    - "docs/specs/render-policy-vcs-diff.md"
-  refines: []
-  refined-by: []
   derives-from:
-    - "docs/designs/render-policy-vcs-diff.md"
-  derived-by: []
-  verifies:
-    - "docs/designs/render-policy-vcs-diff.md"
     - "docs/specs/render-policy-vcs-diff.md"
-  verified-by: []
-  references: []
-  defers: []
-  deferred-by: []
-metadata: {}
+    - "docs/designs/render-policy-vcs-diff.md"
+  verifies:
+    - "docs/specs/render-policy-vcs-diff.md"
+    - "docs/designs/render-policy-vcs-diff.md"
 ---
 
 # render_policy VCS semantic diff fixture matrix

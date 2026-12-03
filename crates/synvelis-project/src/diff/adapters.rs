@@ -344,9 +344,8 @@ fn write_canonical_json(value: &Value, out: &mut String) {
         Value::Null => out.push_str("null"),
         Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
         Value::Number(n) => out.push_str(&n.to_string()),
-        Value::String(s) => out.push_str(
-            &serde_json::to_string(s).expect("JSON string serialization is infallible"),
-        ),
+        Value::String(s) => out
+            .push_str(&serde_json::to_string(s).expect("JSON string serialization is infallible")),
         Value::Array(items) => {
             out.push('[');
             for (index, item) in items.iter().enumerate() {

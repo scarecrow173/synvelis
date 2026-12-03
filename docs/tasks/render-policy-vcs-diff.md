@@ -1,72 +1,17 @@
 ---
 id: "TASK-036RnH2xWqNv7mRf4sZcKp"
 type: "task"
-status: "done"
+status: "approved"
 title: "render_policy VCS semantic diff compare coverage tasks"
 created: "2026-12-03"
 updated: "2026-12-03"
-owners: []
+owners: ["scarecrow173"]
 relations:
   source:
     - "https://github.com/scarecrow173/synvelis/issues/97"
-  changes:
-    added:
-      - type: "file"
-        path: "crates/synvelis-project/tests/vcs02_render_policy_diff.rs"
-      - type: "file"
-        path: "docs/specs/render-policy-vcs-diff.md"
-      - type: "file"
-        path: "docs/designs/render-policy-vcs-diff.md"
-      - type: "file"
-        path: "docs/plans/render-policy-vcs-diff.md"
-      - type: "file"
-        path: "docs/test-specs/render-policy-vcs-diff.md"
-      - type: "file"
-        path: "docs/tasks/render-policy-vcs-diff.md"
-      - type: "file"
-        path: "docs/impl/ir/render-policy-vcs-diff.md"
-      - type: "file"
-        path: "docs/impl/exp/render-policy-vcs-diff.md"
-      - type: "file"
-        path: "evidence/sv97/render-policy-vcs-diff-verification.md"
-      - type: "file"
-        path: "evidence/sv97/render-policy-vcs-diff-verification.jsonl"
-    modified:
-      - type: "file"
-        path: "crates/synvelis-project/src/diff/adapters.rs"
-      - type: "file"
-        path: "crates/synvelis-project/src/diff/types.rs"
-      - type: "file"
-        path: "crates/synvelis-project/tests/vcs02_diff.rs"
-      - type: "file"
-        path: "crates/synvelis-project/tests/vcs06_render_policy_matrix.rs"
-      - type: "file"
-        path: "evidence/reports/vcs-06-fixture-matrix-ledger.md"
-    deleted: []
-    renamed: []
-    moved: []
-    generated: []
-  implements:
     - "docs/plans/render-policy-vcs-diff.md"
-  implemented-by:
-    - "docs/impl/ir/render-policy-vcs-diff.md"
-  depends-on: []
-  blocks: []
-  supersedes: []
-  superseded-by: []
-  related:
-    - "docs/test-specs/render-policy-vcs-diff.md"
-  refines: []
-  refined-by: []
-  derives-from: []
-  derived-by: []
-  verifies: []
-  verified-by: []
-  references:
-    - "evidence/sv97/render-policy-vcs-diff-verification.md"
-    - "evidence/sv97/render-policy-vcs-diff-verification.jsonl"
-  defers: []
-  deferred-by: []
+  derives-from:
+    - "docs/plans/render-policy-vcs-diff.md"
 ---
 
 # render_policy VCS semantic diff compare coverage tasks
@@ -83,8 +28,8 @@ relations:
 - [x] `mise run test synvelis-project` 全 test pass を確認。
 - [x] docs chain（spec/design/test-spec/plan/tasks/ir/exp）を更新。docs index は未同期のまま（Coordinator が統合時に整備）。
 
-## 残件
+## 残件（slice 完了時点）
 
-- [ ] ledger `VCS-DIFF-12` flip・環境 header 更新。
-- [ ] `evidence/sv97/render-policy-vcs-diff-verification.{md,jsonl}` 作成。
-- [ ] 最新 main 取り込み後の canonical lane 最終検証。
+- [x] ledger `VCS-DIFF-12` flip・VCS-APPLY-11 更新・環境 header 更新。
+- [x] `evidence/sv97/render-policy-vcs-diff-verification.{md,jsonl}` 作成。
+- [x] 最新 main（`e7096a10`）取り込み後の canonical lane 最終検証（fmt-check は既知の環境 Fail、他 Pass — evidence 参照）。

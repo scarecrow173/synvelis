@@ -5,7 +5,7 @@ status: "approved"
 title: "render_policy VCS semantic diff compare coverage experiment record"
 created: "2026-12-03"
 updated: "2026-12-03"
-owners: []
+owners: ["scarecrow173"]
 relations:
   source:
     - "https://github.com/scarecrow173/synvelis/issues/97"

@@ -2,44 +2,18 @@
 id: "DESIGN-036RnE4sKxTm8vBq2wZyHd"
 type: "design"
 status: "approved"
+lifecycle: "current"
 title: "render_policy VCS semantic diff 設計 — presence-aware opaque exact leaf"
 created: "2026-12-03"
 updated: "2026-12-03"
-owners: []
+owners: ["scarecrow173"]
 relations:
   source:
     - "https://github.com/scarecrow173/synvelis/issues/97"
-  changes:
-    added: []
-    modified: []
-    deleted: []
-    renamed: []
-    moved: []
-    generated: []
-  implements:
-    - "docs/specs/render-policy-vcs-diff.md"
-  implemented-by:
-    - "docs/impl/ir/render-policy-vcs-diff.md"
-  depends-on: []
-  blocks: []
-  supersedes: []
-  superseded-by: []
-  related:
-    - "docs/discovery/render-policy-vcs-diff-gap.md"
-    - "docs/designs/variant-sets-vcs-diff.md"
-  refines: []
-  refined-by: []
-  derives-from:
     - "docs/specs/render-policy-vcs-diff.md"
     - "docs/discovery/render-policy-vcs-diff-gap.md"
-  derived-by:
-    - "docs/plans/render-policy-vcs-diff.md"
-  verifies: []
-  verified-by: []
-  references: []
-  defers: []
-  deferred-by: []
-metadata: {}
+  realizes:
+    - "docs/specs/render-policy-vcs-diff.md"
 ---
 
 # render_policy VCS semantic diff 設計 — presence-aware opaque exact leaf

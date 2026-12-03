@@ -2,43 +2,15 @@
 id: "SPEC-036RnDrPvLcy9mKx0wQeUa"
 type: "spec"
 status: "approved"
+lifecycle: "current"
 title: "render_policy VCS semantic diff compare coverage (synvelis#97)"
 created: "2026-12-03"
 updated: "2026-12-03"
-owners: []
+owners: ["scarecrow173"]
 relations:
   source:
     - "https://github.com/scarecrow173/synvelis/issues/97"
-  changes:
-    added: []
-    modified: []
-    deleted: []
-    renamed: []
-    moved: []
-    generated: []
-  implements: []
-  implemented-by: []
-  depends-on: []
-  blocks: []
-  supersedes: []
-  superseded-by: []
-  related:
     - "docs/discovery/render-policy-vcs-diff-gap.md"
-    - "docs/specs/vcs-02-semantic-diff-changeset.md"
-    - "docs/specs/variant-sets-vcs-diff.md"
-  refines: []
-  refined-by: []
-  derives-from:
-    - "docs/discovery/render-policy-vcs-diff-gap.md"
-  derived-by:
-    - "docs/designs/render-policy-vcs-diff.md"
-  verifies: []
-  verified-by:
-    - "docs/test-specs/render-policy-vcs-diff.md"
-  references: []
-  defers: []
-  deferred-by: []
-metadata: {}
 ---
 
 # render_policy VCS semantic diff compare coverage (synvelis#97)

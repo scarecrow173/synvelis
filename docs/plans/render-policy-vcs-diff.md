@@ -5,70 +5,13 @@ status: "approved"
 title: "render_policy VCS semantic diff compare coverage plan"
 created: "2026-12-03"
 updated: "2026-12-03"
-owners: []
+owners: ["scarecrow173"]
 relations:
   source:
     - "https://github.com/scarecrow173/synvelis/issues/97"
-  changes:
-    added:
-      - type: "file"
-        path: "crates/synvelis-project/tests/vcs02_render_policy_diff.rs"
-      - type: "file"
-        path: "docs/specs/render-policy-vcs-diff.md"
-      - type: "file"
-        path: "docs/designs/render-policy-vcs-diff.md"
-      - type: "file"
-        path: "docs/plans/render-policy-vcs-diff.md"
-      - type: "file"
-        path: "docs/test-specs/render-policy-vcs-diff.md"
-      - type: "file"
-        path: "docs/tasks/render-policy-vcs-diff.md"
-      - type: "file"
-        path: "docs/impl/ir/render-policy-vcs-diff.md"
-      - type: "file"
-        path: "docs/impl/exp/render-policy-vcs-diff.md"
-      - type: "file"
-        path: "evidence/sv97/render-policy-vcs-diff-verification.md"
-      - type: "file"
-        path: "evidence/sv97/render-policy-vcs-diff-verification.jsonl"
-    modified:
-      - type: "file"
-        path: "crates/synvelis-project/src/diff/adapters.rs"
-      - type: "file"
-        path: "crates/synvelis-project/src/diff/types.rs"
-      - type: "file"
-        path: "crates/synvelis-project/tests/vcs02_diff.rs"
-      - type: "file"
-        path: "crates/synvelis-project/tests/vcs06_render_policy_matrix.rs"
-      - type: "file"
-        path: "evidence/reports/vcs-06-fixture-matrix-ledger.md"
-    deleted: []
-    renamed: []
-    moved: []
-    generated: []
-  implements:
-    - "docs/specs/render-policy-vcs-diff.md"
     - "docs/designs/render-policy-vcs-diff.md"
-  implemented-by:
-    - "docs/tasks/render-policy-vcs-diff.md"
-    - "docs/impl/ir/render-policy-vcs-diff.md"
-  depends-on:
+  derives-from:
     - "docs/designs/render-policy-vcs-diff.md"
-  blocks: []
-  supersedes: []
-  superseded-by: []
-  related: []
-  refines: []
-  refined-by: []
-  derives-from: []
-  derived-by: []
-  verifies: []
-  verified-by: []
-  references:
-    - "evidence/sv97/render-policy-vcs-diff-verification.md"
-    - "evidence/sv97/render-policy-vcs-diff-verification.jsonl"
-  defers: []
-  deferred-by: []
 ---
 
 # render_policy VCS semantic diff compare coverage plan

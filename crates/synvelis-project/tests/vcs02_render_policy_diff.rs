@@ -147,10 +147,7 @@ fn render_policy_only_difference_is_deterministic_typed_change_ab_ba() {
         let change = single_render_policy_change(cs);
         assert!(change.before.is_some());
         assert!(change.after.is_some());
-        assert_ne!(
-            change.before.unwrap().digest,
-            change.after.unwrap().digest
-        );
+        assert_ne!(change.before.unwrap().digest, change.after.unwrap().digest);
     }
 
     // Directional symmetry: both directions observe the same encoded
@@ -178,16 +175,8 @@ fn render_policy_absence_null_and_congruence_are_distinguished() {
     ];
 
     for (before_policy, after_policy, expect_different) in cases {
-        let before = snap_manual(
-            project_with_policy(before_policy),
-            SCHEMA_VERSION,
-            "before",
-        );
-        let after = snap_manual(
-            project_with_policy(after_policy),
-            SCHEMA_VERSION,
-            "after",
-        );
+        let before = snap_manual(project_with_policy(before_policy), SCHEMA_VERSION, "before");
+        let after = snap_manual(project_with_policy(after_policy), SCHEMA_VERSION, "after");
         assert_ne!(before.identity.digest, after.identity.digest);
         let cs = compare(&before, &after);
         assert_eq!(cs.unresolved.len(), 0);

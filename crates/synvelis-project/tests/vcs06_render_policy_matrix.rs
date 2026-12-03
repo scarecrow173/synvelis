@@ -5,7 +5,7 @@
 //! outcomes.
 //!
 //! The diff rows pin typed-change coverage: policy v5
-//! `ProjectMetaAdapter` compares render_policy as one presence-aware
+//! `ProjectMetaAdapter` compares `render_policy` as one presence-aware
 //! opaque exact leaf inside the Project singleton, so a
 //! render-policy-only difference reports a deterministic typed
 //! `Modified` change as `Different`/`Complete`. The restore row
@@ -285,10 +285,7 @@ fn render_policy_only_difference_is_typed_change() {
         assert_eq!(change.evidence.fields[0].field, "render_policy");
         assert!(change.before.is_some());
         assert!(change.after.is_some());
-        assert_ne!(
-            change.before.unwrap().digest,
-            change.after.unwrap().digest
-        );
+        assert_ne!(change.before.unwrap().digest, change.after.unwrap().digest);
 
         // Deterministic: repeated comparison is bit-identical.
         assert_eq!(&cs, &compare(left, right));
