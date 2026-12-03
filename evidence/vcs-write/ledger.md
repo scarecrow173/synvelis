@@ -1,4 +1,6 @@
-# VCS write fault matrix の現 SHA 再検証
+# VCS write fault matrix の push 中断 slice 証拠
+
+後続の commit 中断 slice は [別台帳](commit-cancel/ledger.md) に記録する。この台帳の Pass は以下に記載した過去のテストコード SHA の結果である。
 
 対象リポジトリは `scarecrow173/synvelis`。基準 main は `11b4ebc6cb572b3f0b490b5b48b404583fde4409`。
 今回のテストコード SHA とコマンド別の OS/Arch・時刻・exit code は [checks.json](checks.json) に記録する。
