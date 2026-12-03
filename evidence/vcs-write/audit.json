@@ -1,0 +1,10 @@
+{
+  "sha": "f695e042872fb851342764827a43ae8bd30087b9",
+  "checked_utc": "2026-12-03T17:36:22.8377405+00:00",
+  "canary_count": 3,
+  "evidence_canary_scan": "Pass",
+  "local_links": "Pass",
+  "diff_check": "Pass",
+  "source_unchanged": "Pass",
+  "scope": "追加文書と evidence/vcs-write 全ファイル。canary 値は記録しない"
+}

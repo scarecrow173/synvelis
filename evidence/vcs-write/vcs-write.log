@@ -1,0 +1,22 @@
+ログ末尾 30 行。1200 文字を超える行は省略。
+[test-vcs-write] $ cargo test --locked -p synvelis-library --test vcs_w06_git -- --nocapture
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.51s
+     Running tests\vcs_w06_git.rs (target\debug\deps\vcs_w06_git-914be3dccd4a5000.exe)
+
+running 12 tests
+test vcsw_fault_02_deadline_rechecks_without_double_push ... ignored, 本番の 60 秒 deadline を待つため、test-vcs-write-timeout で実行する
+test vcsw_fault_04_foreign_index_lock_is_not_recovered ... ok
+test vcsw_fault_01_rejected_commit_hook_is_atomic ... ok
+test vcsw_fault_07_diagnostics_exclude_canaries ... ok
+test vcsw_e2e_01_stage_commit_history ... ok
+mbx[progress]: 15s elapsed; 0 hits, 0 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
+VCSW-FAULT-04 live_child=true parent=94df8f358f84504210d919c9d9ecda327c61a63a commit=3f71eea9d3d77060b8048b01c6768bd1849d3de5 tree=de1680bb5e798503e7180c3e3da69d72dfc81ce0 index=sha256:4d00916d297cd17888d1993d092b0cb8f552c2a544c871449cef46e7a4955890 objects=8->9 scratch=1->0
+test vcsw_fault_04_commit_process_interruption ... ok
+test vcsw_e2e_02_stage_commit_push ... ok
+test vcsw_fault_03_pre_dispatch_cancel_preserves_git ... ok
+test vcsw_fault_02_cancel_before_publication_reconciles_expected ... ok
+test vcsw_fault_02_ack_gap_rechecks_without_double_push ... ok
+test vcsw_e2e_05_stale_remote_preview ... ok
+test vcsw_e2e_03_linked_worktrees ... ok
+
+test result: ok. 11 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 28.53s

@@ -1,3 +1,5 @@
 ts	phase	decision	why	evidence	result
 2026-12-03T17:27:29Z	start	既存 W06 に追加する	最新 main に統合 suite が存在する	11b4ebc6cb572b3f0b490b5b48b404583fde4409	既存 production は変更しない
 2026-12-03T17:32:00Z	設計	公開前 cancel と公開後 deadline を分離する	未知の公開結果を同じ成功扱いにしない	docs/designs/vcs-write-fault-matrix.md	独立 CLI Oracle を共有
+2026-12-03T17:33:56.4657837+00:00	記録訂正	前行の設計時刻は記入値であり実測時刻ではない	正確な検証時刻は checks.json を参照する	evidence/vcs-write/checks.json	設計決定は source commit f695e042 に記録
+2026-12-03T17:36:36.4452959+00:00	検証	最終コード SHA の Windows 証拠を確定	未実施 lane を Pass にしない	evidence/vcs-write/checks.json	check/lint/test と W06 通常11本・deadline1本 Pass、全体fmtは環境制限、prek再実行Pass

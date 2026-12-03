@@ -1,0 +1,31 @@
+ログ末尾 30 行。1200 文字を超える行は省略。
+    Checking base64 v0.23.1
+    Checking subtle v2.6.1
+    Checking once_cell v1.21.4
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-plugin-core\src\lib.rs
+    Checking assert_no_alloc v1.1.2
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-graph\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-plugin-core\src\lib.rs
+   Compiling syn v3.0.9
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-graph\src\lib.rs
+    Checking pem v4.0.0
+    Checking time v0.3.55
+    Checking ruviform-io-file v0.1.0 (https://github.com/scarecrow173/ruviform.git#29ee7958)
+    Checking schannel v0.1.30
+    Checking crypto-common v0.1.7
+    Checking block-buffer v0.10.4
+   Compiling serde_derive v1.0.229
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-io-file\src\lib.rs
+    Checking rustls-webpki v0.103.16
+    Checking digest v0.10.7
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-io-file\src\lib.rs
+    Checking rustls-native-certs v0.8.5
+    Checking sha2 v0.10.9
+    Checking yasna v0.6.0
+    Checking synvelis-project v0.1.0 (G:\orca\workspaces\synvelis\sv760-vcs-write-fault-matrix\crates\synvelis-project)
+    Checking rcgen v0.14.10
+mbx[progress]: 15s elapsed; 16 hits, 52 misses, 0 bypassed, 0 not looked up; ~11.75s compiler work saved
+    Checking synvelis-library v0.1.0 (G:\orca\workspaces\synvelis\sv760-vcs-write-fault-matrix\crates\synvelis-library)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 25.22s
+mbx[cache]: 16 hits, 75 misses; 0 B downloaded, 0 B uploaded, 59.7 MiB stored locally
+mbx[savings]: escorted 17.6 TiB logical of ownerless outputs off the premises.
