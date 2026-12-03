@@ -239,6 +239,7 @@ Directory: `docs/specs`
 | SPEC-126tim02liveMidiInputApp01 | TIM-02 live MIDI input app composition — explicit headless subscription slice (synvelis#126) | proposed | [tim-02-live-midi-input-app.md](./tim-02-live-midi-input-app.md) |
 | SPEC-036Sv97CloseoutEval01 | sv#97 closeout evaluation — VCS-06 case evidence 照合と close 判定材料 | implemented | [sv97-closeout-evaluation.md](./sv97-closeout-evaluation.md) |
 
+| SPEC-6tYY13RWfOM8WHVKjIWqJHKpb | SV#28 Ruviform pin 更新仕様（c6d87d19 → 29ee7958） | approved | [sv28-ruviform-pin-29ee7958.md](./sv28-ruviform-pin-29ee7958.md) |
 ## Settled <!-- doc-suite:settled-index -->
 
 | ID | Title | Status | File |
