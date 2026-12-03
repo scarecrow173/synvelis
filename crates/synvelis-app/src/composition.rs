@@ -19,6 +19,7 @@
 //! wiring slice (SF-03 slice 5), not this root's job.
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -34,7 +35,15 @@ use ruviform_plugin_host::{
     OutOfProcessSpec, PluginHandle, PluginHost, ReportDrain, Support as EditorSupport,
 };
 
-use synvelis_player::host::{BoundaryDeclaration, PluginHostProcessors, PluginReportDrain};
+use synvelis_player::host::{
+    AttestedProcessorConnection, BoundaryDeclaration, PluginHostProcessors,
+    PluginParameterSnapshotEndpoint, PluginReportDrain,
+};
+use synvelis_player::process_boundary::BoundarySessionSpec;
+use synvelis_player::{
+    LiveMidiInputRegistry, ProcessorConnectError, ProcessorConnectRequest, ProcessorConnection,
+    ProcessorHost,
+};
 use synvelis_project::{
     BuildBudget, BuildMode, ProcessorBinding, ProcessorId, Project, RoutingActivationState,
     RuntimeClockEpochRef, RuntimeInstanceId,
@@ -42,9 +51,89 @@ use synvelis_project::{
 
 use crate::SynvelisApp;
 use crate::engine::{SessionEngineConfig, SessionRoutingEngine};
+use crate::midi_input::{LiveMidiInputOwner, LiveMidiInputSubscriptions};
 use crate::plugin_dock::{PluginEditorHost, PluginEditorResolution};
 use synvelis_player::StablePluginInstanceId;
 use synvelis_player::{lowering::EngineConfig, plugin_state::PluginStateEndpoint};
+
+/// live input subscription を持つ場合だけ使う processor host adapter。
+///
+/// provisioning は `PluginHostProcessors` へ委譲し、新しく attach された
+/// node の one-shot control を routing control surface へ渡す前に、
+/// subscription の timestamp anchor を queue へ publish する。message は
+/// callback head で適用されるため、input leg は anchor 未設定の stampを
+/// 受け付けない。
+struct LiveInputProcessorHost {
+    inner: PluginHostProcessors,
+    anchors: BTreeMap<ProcessorId, ruviform_media_core::ClockAnchor>,
+}
+
+impl LiveInputProcessorHost {
+    fn new(
+        inner: PluginHostProcessors,
+        anchors: BTreeMap<ProcessorId, ruviform_media_core::ClockAnchor>,
+    ) -> Self {
+        Self { inner, anchors }
+    }
+
+    fn publish_anchor(
+        &self,
+        processor: ProcessorId,
+        connection: &mut ProcessorConnection,
+    ) -> Result<(), ProcessorConnectError> {
+        let Some(anchor) = self.anchors.get(&processor) else {
+            return Ok(());
+        };
+        let control = connection
+            .control
+            .as_mut()
+            .ok_or(ProcessorConnectError::Invalid)?;
+        control
+            .set_clock_anchor(Some(*anchor))
+            .map_err(|_| ProcessorConnectError::Lifecycle)
+    }
+}
+
+impl ProcessorHost for LiveInputProcessorHost {
+    fn connect(
+        &mut self,
+        request: ProcessorConnectRequest,
+    ) -> Result<ProcessorConnection, ProcessorConnectError> {
+        let processor = request.processor.id;
+        let mut connection = self.inner.connect(request)?;
+        self.publish_anchor(processor, &mut connection)?;
+        Ok(connection)
+    }
+
+    fn connect_with_offline_attestation(
+        &mut self,
+        request: ProcessorConnectRequest,
+    ) -> Result<AttestedProcessorConnection, ProcessorConnectError> {
+        let processor = request.processor.id;
+        let mut attested = self.inner.connect_with_offline_attestation(request)?;
+        self.publish_anchor(processor, &mut attested.connection)?;
+        Ok(attested)
+    }
+
+    fn parameter_snapshot_endpoint(
+        &self,
+        handle: PluginHandle,
+    ) -> Option<PluginParameterSnapshotEndpoint> {
+        self.inner.parameter_snapshot_endpoint(handle)
+    }
+
+    fn live_input_registry(&self) -> Option<LiveMidiInputRegistry> {
+        Some(self.inner.live_input_registry())
+    }
+
+    fn boundary_attach(&self, request: &ProcessorConnectRequest) -> Option<BoundarySessionSpec> {
+        self.inner.boundary_attach(request)
+    }
+
+    fn capability_generation(&self) -> u64 {
+        self.inner.capability_generation()
+    }
+}
 
 /// One product plugin registration for [`compose_routing_engine`]:
 /// the factory the host instantiates for `Scan`/`Instantiate`.
@@ -87,9 +176,26 @@ pub fn compose_routing_engine(
     config: SessionEngineConfig,
     plugins: Vec<ProductPlugin>,
 ) -> SessionRoutingEngine {
+    compose_routing_engine_with_live_inputs(app, config, plugins, BTreeMap::new())
+}
+
+/// [`compose_routing_engine`] に明示的な live MIDI input subscriptionを
+/// 加える production composition。processor ごとの `InputConfig` は最初の
+/// attach より前に `PluginHostProcessors` へ投影され、app-side owner は
+/// generation-scoped registry cloneと backend ownershipを受け取る。
+///
+/// この slice は headless subscription のみを扱う。OS port enumeration/open
+/// や real OS backend の注入は行わない。
+#[must_use]
+pub fn compose_routing_engine_with_live_inputs(
+    app: &mut SynvelisApp,
+    config: SessionEngineConfig,
+    plugins: Vec<ProductPlugin>,
+    live_inputs: LiveMidiInputSubscriptions,
+) -> SessionRoutingEngine {
     let processors = processors_for_routes(plugins, Vec::new(), Vec::new())
         .unwrap_or_else(|error| unreachable!("an empty L1 route table cannot fail: {error:?}"));
-    finish_composition(app, config, processors)
+    finish_composition_with_live_inputs(app, config, processors, live_inputs)
 }
 
 /// Production composition for a mixed L0/L1 registry. This is the
@@ -732,12 +838,35 @@ fn finish_composition(
     config: SessionEngineConfig,
     processors: PluginHostProcessors,
 ) -> SessionRoutingEngine {
+    finish_composition_with_live_inputs(app, config, processors, BTreeMap::new())
+}
+
+fn finish_composition_with_live_inputs(
+    app: &mut SynvelisApp,
+    config: SessionEngineConfig,
+    mut processors: PluginHostProcessors,
+    live_inputs: LiveMidiInputSubscriptions,
+) -> SessionRoutingEngine {
+    for (&processor, input) in &live_inputs {
+        processors.register_input(processor, input.config());
+    }
+    let registry = processors.live_input_registry();
+    let anchors = live_inputs
+        .iter()
+        .map(|(&processor, input)| (processor, input.anchor()))
+        .collect::<BTreeMap<_, _>>();
+    let owner = LiveMidiInputOwner::new(registry, live_inputs);
     let host = processors.host();
     let drain = processors.report_drain();
     let engine = SessionRoutingEngine::new(config);
-    engine.set_processor_host(Box::new(processors));
+    if anchors.is_empty() {
+        engine.set_processor_host(Box::new(processors));
+    } else {
+        engine.set_processor_host(Box::new(LiveInputProcessorHost::new(processors, anchors)));
+    }
     app.clear_control_delivery_evidence();
     app.attach_routing_engine(engine.clone());
+    app.install_live_midi_inputs(owner);
     app.set_control_report_drain(drain);
     app.set_plugin_editor_host(Box::new(SameInstancePluginEditorHost::new(
         host,

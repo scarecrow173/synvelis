@@ -45,6 +45,7 @@ pub mod error;
 pub mod host;
 mod library_jobs;
 pub mod logging;
+pub mod midi_input;
 pub mod monitoring;
 pub mod plugin_dock;
 pub mod plugin_registry;
@@ -76,7 +77,7 @@ pub use binding::{BindingNotice, ProjectionRow, ViewBinding};
 pub use composition::{
     ProductOutOfProcessPlugin, ProductPlugin, compose_product_routing,
     compose_product_routing_with_plugins, compose_routing_engine,
-    compose_routing_engine_with_out_of_process,
+    compose_routing_engine_with_live_inputs, compose_routing_engine_with_out_of_process,
 };
 pub use credentials::{
     AssetCredentialResolver, CREDENTIAL_ENVELOPE_PREFIX, CREDENTIAL_STORE_SERVICE,
@@ -89,6 +90,10 @@ pub use host::{HeadlessWindowHost, ShellWindowHost};
 pub use logging::{
     CliOverrides, EnvOverrides, HostLog, InstallState, LogInstallError, LogSettings, SettingsError,
     install, parse_args, to_logging_config,
+};
+pub use midi_input::{
+    LiveMidiInput, LiveMidiInputOwner, LiveMidiInputPumpReport, LiveMidiInputStatus,
+    LiveMidiInputSubscriptions,
 };
 pub use plugin_dock::{
     PLUGIN_DOCK_PANEL_KEY, PLUGIN_DOCK_SLOT_KEY, PLUGIN_DOCK_STATUS_KEY, PluginDock,
