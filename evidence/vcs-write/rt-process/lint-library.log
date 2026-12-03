@@ -1,0 +1,6 @@
+[lint] $ if [ "$#" -lt 1 ]; then
+    Checking synvelis-project v0.1.0 (G:\orca\workspaces\synvelis\sv760-vcs-write-fault-matrix-4\crates\synvelis-project)
+    Checking synvelis-library v0.1.0 (G:\orca\workspaces\synvelis\sv760-vcs-write-fault-matrix-4\crates\synvelis-library)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 7.28s
+mbx[cache]: 1 hits, 22 misses; 0 B downloaded, 0 B uploaded, 2.5 MiB stored locally
+mbx[savings]: 17.6 TiB logical of target/ had outlived its checkouts. it has been dealt with.

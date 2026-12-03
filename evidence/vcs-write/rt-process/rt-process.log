@@ -1,0 +1,15 @@
+[test] $ cargo test --locked -p synvelis-player --test vcs_w06_rt -- --nocapture
+   Compiling synvelis-recording v0.1.0 (G:\orca\workspaces\synvelis\sv760-vcs-write-fault-matrix-4\crates\synvelis-recording)
+   Compiling synvelis-player v0.1.0 (G:\orca\workspaces\synvelis\sv760-vcs-write-fault-matrix-4\crates\synvelis-player)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 14.70s
+     Running tests\vcs_w06_rt.rs (target\debug\deps\vcs_w06_rt-3079dee993a5669c.exe)
+mbx[progress]: 15s elapsed; 0 hits, 1 misses, 0 bypassed, 3 not looked up; ~0s compiler work saved
+
+running 1 test
+VCSW-FAULT-06-process held=true blocks=64 frames=8192 pcm=direct-input-oracle alloc=0 realloc=0 dealloc=0 apply=Applied undo=1
+test rt_vcsw_fault_06_process_continues_during_pending_apply ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+mbx[cache]: 0 hits, 1 misses, 3 not looked up, 4 incremental; 0 B downloaded, 0 B uploaded, 0 B stored locally
+mbx[savings]: 392891 cache hits and counting. rustc thinks it has been busy.

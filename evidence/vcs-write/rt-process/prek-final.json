@@ -1,0 +1,7 @@
+{
+  "command": "mise exec -- prek run --all-files",
+  "sha": "c514c41b9af94857f7bec96a790bc6469fd7c94b",
+  "started_utc": "2026-12-03T18:42:28.7168303+00:00",
+  "ended_utc": "2026-12-03T18:42:29.7111370+00:00",
+  "exit_code": 0
+}

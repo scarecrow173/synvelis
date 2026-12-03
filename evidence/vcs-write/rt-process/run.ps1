@@ -30,7 +30,9 @@ foreach ($check in $checks) {
         & mise @arguments *> $raw
         $code = $LASTEXITCODE
         $lines = @(Get-Content -LiteralPath $raw)
-        [IO.File]::WriteAllText((Join-Path $PSScriptRoot ($check.Name + '.log')), (($lines -join "`n").TrimEnd() + "`n"))
+        $content = ($lines -join "`n").TrimEnd()
+        if ($content.Length -gt 0) { $content += "`n" }
+        [IO.File]::WriteAllText((Join-Path $PSScriptRoot ($check.Name + '.log')), $content)
     } finally {
         Remove-Item -LiteralPath $raw
     }

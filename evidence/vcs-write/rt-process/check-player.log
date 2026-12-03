@@ -1,0 +1,10 @@
+[check] $ cargo check --locked --all-targets -p synvelis-player
+    Checking synvelis-project v0.1.0 (G:\orca\workspaces\synvelis\sv760-vcs-write-fault-matrix-4\crates\synvelis-project)
+mbx[progress]: 15s elapsed; 0 hits, 0 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
+    Checking synvelis-library v0.1.0 (G:\orca\workspaces\synvelis\sv760-vcs-write-fault-matrix-4\crates\synvelis-library)
+    Checking synvelis-recording v0.1.0 (G:\orca\workspaces\synvelis\sv760-vcs-write-fault-matrix-4\crates\synvelis-recording)
+    Checking synvelis-player v0.1.0 (G:\orca\workspaces\synvelis\sv760-vcs-write-fault-matrix-4\crates\synvelis-player)
+mbx[progress]: 30s elapsed; 0 hits, 5 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 36.93s
+mbx[cache]: 0 hits, 65 misses, 1 not looked up; 0 B downloaded, 0 B uploaded, 15.3 MiB stored locally
+mbx[savings]: 392906 compilations served. ask rustc how many it remembers doing.

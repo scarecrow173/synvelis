@@ -1,0 +1,50 @@
+[test] $ cargo test --locked -p synvelis-project --test vcs_w06_merge_faults
+   Compiling proc-macro2 v1.0.107
+   Compiling unicode-ident v1.0.27
+   Compiling quote v1.0.47
+   Compiling ruviform-media-core v0.1.0 (https://github.com/scarecrow173/ruviform.git#29ee7958)
+   Compiling serde_core v1.0.229
+   Compiling zmij v1.0.23
+   Compiling autocfg v1.5.1
+   Compiling windows-link v0.2.1
+   Compiling serde v1.0.229
+   Compiling serde_json v1.0.154
+   Compiling memchr v2.8.3
+   Compiling itoa v1.0.18
+   Compiling stats_alloc v0.1.10
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-media-core\src\lib.rs
+   Compiling windows-sys v0.61.2
+   Compiling num-traits v0.2.19
+   Compiling ruviform-io-file v0.1.0 (https://github.com/scarecrow173/ruviform.git#29ee7958)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-io-file\src\lib.rs
+   Compiling ruviform-audio-core v0.1.0 (https://github.com/scarecrow173/ruviform.git#29ee7958)
+   Compiling ruviform-video-core v0.1.0 (https://github.com/scarecrow173/ruviform.git#29ee7958)
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-media-core\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-io-file\src\lib.rs
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-video-core\src\lib.rs
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-audio-core\src\lib.rs
+   Compiling syn v3.0.9
+   Compiling serde_derive v1.0.229
+   Compiling ruviform-plugin-core v0.1.0 (https://github.com/scarecrow173/ruviform.git#29ee7958)
+   Compiling ruviform-graph v0.1.0 (https://github.com/scarecrow173/ruviform.git#29ee7958)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-plugin-core\src\lib.rs
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-graph\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-video-core\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-audio-core\src\lib.rs
+   Compiling synvelis-project v0.1.0 (G:\orca\workspaces\synvelis\sv760-vcs-write-fault-matrix-4\crates\synvelis-project)
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-graph\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-plugin-core\src\lib.rs
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 9.77s
+     Running tests\vcs_w06_merge_faults.rs (target\debug\deps\vcs_w06_merge_faults-0b9f07f635b52402.exe)
+
+running 5 tests
+test vcsw_fault_05_unverifiable_inputs_never_apply_clean_subset ... ok
+test vcsw_fault_04_matching_target_is_not_a_whole_postimage ... ok
+test vcsw_fault_03_merge_cancel_after_pending_is_durable ... ok
+test vcsw_fault_04_reopened_preimage_is_terminal_without_applying ... ok
+test vcsw_fault_04_reopened_apply_with_pending_but_no_history ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.65s
+
+mbx[cache]: 31 hits, 1 misses; 0 B downloaded, 0 B uploaded, 139.8 MiB stored locally
+mbx[savings]: the running total stands at 6d 13h across 12298 builds. nobody is counting except the box.
