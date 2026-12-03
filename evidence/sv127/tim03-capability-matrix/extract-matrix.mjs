@@ -31,6 +31,7 @@ for (const format of ["clap", "vst3"]) {
   assert.equal(positive.measurement_provenance.head_sha, testedSha);
   assert.equal(positive.measurement_provenance.rf628.verdict, "Integrated");
   assert.equal(positive.measurement_provenance.rf628.run_metadata.result, "pass");
+  assert.equal(positive.measurement_provenance.rf628.run_metadata.level, "os-l1");
   assert.equal(
     positive.measurement_provenance.rf628.run_metadata.expected,
     positive.measurement_provenance.rf628.run_metadata.observed,
@@ -44,6 +45,7 @@ for (const format of ["clap", "vst3"]) {
   assert.equal(instrument.precision, "FrameAccurateEvents");
   assert.equal(instrument.measurement_provenance.head_sha, testedSha);
   assert.equal(instrument.measurement_provenance.rf628.verdict, "Integrated");
+  assert.equal(instrument.measurement_provenance.rf628.run_metadata.level, "os-l1");
   assert.equal(
     instrument.measurement_provenance.rf628.run_metadata.expected,
     instrument.measurement_provenance.rf628.run_metadata.observed,

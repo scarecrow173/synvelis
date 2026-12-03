@@ -178,7 +178,7 @@ fn rf628_run_metadata(case_id: &str, oracle: &str) -> RunMetadata {
     RunMetadata::for_environment(
         case_id,
         CaseRequirement::Required,
-        VerificationLevel::ExtL3,
+        VerificationLevel::OsL1,
         EnvironmentKind::RealAbiTestPlugin,
         oracle,
         RunParameters {
