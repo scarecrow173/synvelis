@@ -1,0 +1,32 @@
+{
+  "validated_sha": "c514c41b9af94857f7bec96a790bc6469fd7c94b",
+  "audited_head": "c514c41b9af94857f7bec96a790bc6469fd7c94b",
+  "utc": "2026-12-03T18:41:56.9541105+00:00",
+  "code_and_dependency_diff": "empty",
+  "observations_present": true,
+  "files": [
+    {
+      "path": "crates/synvelis-project/tests/vcs_w06_process_recovery.rs",
+      "sha256": "44BFE1C492DAC8D2056AB83D721C866DC07EC00661D5E74C2DF8FDA629339F3E"
+    },
+    {
+      "path": "crates/synvelis-player/tests/vcs_w06_rt.rs",
+      "sha256": "CDD66454E2F4159839131273F718EEB05DF0C1E253EFC8461E7FE30A415C3602"
+    },
+    {
+      "path": "crates/synvelis-project/tests/fixtures/vcs-w06/mod.rs",
+      "sha256": "2B5ADF430B37FAB29D182DAB602D5057845817119CE90637A260DD43EAB07783"
+    },
+    {
+      "path": "Cargo.lock",
+      "sha256": "61339BEA797DFDDF7E52D3D55CD0AB7C54E13F1DAACE54A2DEB6A83B17D399B7"
+    }
+  ],
+  "failed_checks": [
+    {
+      "command": "mise run fmt-check",
+      "exit_code": 1,
+      "log": "fmt.log"
+    }
+  ]
+}

@@ -1,0 +1,5 @@
+[check] $ cargo check --locked --all-targets -p synvelis-project
+    Checking synvelis-project v0.1.0 (G:\orca\workspaces\synvelis\sv760-vcs-write-fault-matrix-4\crates\synvelis-project)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 12.19s
+mbx[cache]: 1 hits, 65 misses, 1 not looked up; 0 B downloaded, 0 B uploaded, 252.2 KiB stored locally
+mbx[savings]: 392906 compilations old. not one compiled twice.
