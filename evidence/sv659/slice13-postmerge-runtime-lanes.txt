@@ -1136,3 +1136,14 @@ detect private key.......................................................Passed
 check illegal windows names..........................(no files to check)Skipped
 actionlint (changed workflows)...........................................Passed
 prek_exit:0
+=== prek-final-after-evidence-update ===
+trim trailing whitespace.................................................Passed
+fix end of files.........................................................Passed
+check yaml...............................................................Passed
+check toml...............................................................Passed
+mixed line ending........................................................Passed
+fix utf-8 byte order marker..............................................Passed
+detect private key.......................................................Passed
+check illegal windows names..........................(no files to check)Skipped
+actionlint (changed workflows)...........................................Passed
+prek_final_exit:0
