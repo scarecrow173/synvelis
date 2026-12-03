@@ -1,0 +1,97 @@
+Repo scarecrow173/synvelis | main 6d9d22ecbc099b3a6e94bb153273e5ded1d500cd
+Ruviform 29ee79587b4c80327e7a6532722a7a519a976c52
+Windows 11 Pro 10.0.26300 x64 | Rust 1.99.1 x86_64-pc-windows-msvc | Git 2.54.0.windows.1 | mise 2026.11.2 | default features
+標準出力・標準エラーの抜粋。テスト結果、対象 Case の観測行、RT 回帰の集計を収録。
+
+W | mise run test synvelis-workspace --test vcs_w06_composition
+2026-12-03T21:18:10.0967548Z | exit 0 | command wall 71.77s
+test rt_case::rt_vcsw_fault_06_active_record_ingress ... ok
+test vcsw_e2e_04_and_06_diverged_apply_save_commit_and_query ... ok
+test vcsw_rcp_01_commit_render_contract_composition ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.94s
+
+K | mise run test synvelis-project --test vcs_w06_process_recovery
+2026-12-03T21:19:21.8971387Z | exit 0 | command wall 8.85s
+test vcsw_fault_04_apply_process_kill_recovers_saved_pre_and_postimage ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
+
+R | mise run test synvelis-player --test vcs_w06_rt
+2026-12-03T21:19:30.7751026Z | exit 0 | command wall 16.36s
+test rt_vcsw_fault_06_process_continues_during_pending_apply ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+L | mise run test-vcs-write
+2026-12-03T21:19:47.1624432Z | exit 0 | command wall 82.86s
+test vcsw_fault_02_deadline_rechecks_without_double_push ... ignored, 本番の 60 秒 deadline を待つため、test-vcs-write-timeout で実行する
+test vcsw_fault_04_foreign_index_lock_is_not_recovered ... ok
+test vcsw_fault_01_rejected_commit_hook_is_atomic ... ok
+test vcsw_fault_07_diagnostics_exclude_canaries ... ok
+test vcsw_e2e_01_stage_commit_history ... ok
+VCSW-FAULT-03-post sha256=false outcome=UnknownOutcome parent=a6063a5e2624173d5bd8f950334e0bae9cc7bcd5 commit=8fbe06b9bdf10e9ff504bb82238e80834321be3a publications=1
+VCSW-FAULT-04 live_child=true parent=a6063a5e2624173d5bd8f950334e0bae9cc7bcd5 commit=ae493aa704ed2c5cbd54a34cef06deba1d0a24ca tree=de1680bb5e798503e7180c3e3da69d72dfc81ce0 index=sha256:62e16e2e2d0d55b83015a4460904f5c4136212d80265ed97d824c04f538a2ba9 objects=8->9 scratch=1->0
+test vcsw_fault_04_commit_process_interruption ... ok
+VCSW-FAULT-03-pre sha256=false hook=pre-commit outcome=Cancelled parent=a6063a5e2624173d5bd8f950334e0bae9cc7bcd5 retry=23c22b295f619da8c8f7ab243ff1e87fa5a53e68 publications=1
+test vcsw_e2e_02_stage_commit_push ... ok
+test vcsw_fault_03_pre_dispatch_cancel_preserves_git ... ok
+test vcsw_fault_02_cancel_before_publication_reconciles_expected ... ok
+test vcsw_fault_02_ack_gap_rechecks_without_double_push ... ok
+test vcsw_e2e_05_stale_remote_preview ... ok
+VCSW-FAULT-03-post sha256=true outcome=UnknownOutcome parent=1493840766e88508047faff388222eda4294c0d9953dc228213eef902ca20694 commit=366b6f4589753e1c892e549697d68c6baed3d6d8ed76c02073657d00b69ededa publications=1
+test vcsw_fault_03_cancel_after_commit_publication ... ok
+VCSW-FAULT-03-pre sha256=false hook=prepare-commit-msg outcome=Cancelled parent=546c47cc31afb254c2baca351901e435ade479d2 retry=23a84a70905e0c23c2bd2d668f50d244263a9d53 publications=1
+test vcsw_e2e_03_linked_worktrees ... ok
+VCSW-FAULT-03-pre sha256=false hook=commit-msg outcome=Cancelled parent=d25162e28f90506f800da588da50f214491f8cfb retry=e003321c809b3bb29855cccf3d502f36b8078cf7 publications=1
+VCSW-FAULT-03-pre sha256=true hook=pre-commit outcome=Cancelled parent=723f9d4e4ce4baa1b7bdbb0b403390f3c018444fbe5641a50172a57f1e3aa4ac retry=edb6c7b954f69d2d3f69f161ec05c7c459c51d97545afb1e18394d06ff74c6c2 publications=1
+VCSW-FAULT-03-pre sha256=true hook=prepare-commit-msg outcome=Cancelled parent=5b42647653a35b40a7d0b9aece51d1c5e4790197594bf94d3b65b2a39b1c7f69 retry=4fc30e7514a00a416644c71198b0f446cffde32f46c75057df9074989220d5d1 publications=1
+VCSW-FAULT-03-pre sha256=true hook=commit-msg outcome=Cancelled parent=ce474b3c177cf9f7dc2800385d55ce523180a59c67529e78860438e5edcd2df2 retry=3a9b99b4b85cecbf391c4b3b86590e6aa903f83012f42f425dd543c884fd6181 publications=1
+test vcsw_fault_03_cancel_during_prepublication_hooks ... ok
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 63.36s
+
+T | mise run test-vcs-write-timeout
+2026-12-03T21:21:10.0517356Z | exit 0 | command wall 71.4s
+test vcsw_fault_02_deadline_rechecks_without_double_push ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 13 filtered out; finished in 69.37s
+
+S | mise run test synvelis-library --test vcs_w01_stage_apply
+2026-12-03T21:22:21.4770724Z | exit 0 | command wall 36.59s
+test vcsw_stage_03_refuses_unmerged_index ... ok
+test vcsw_stage_02_failed_path_discards_prepared_index ... ok
+test vcsw_stage_03_blocks_readonly_index_and_gitlink ... ok
+test vcsw_stage_04_full_index_comparison_detects_unscoped_flags ... ok
+test vcsw_stage_04_detects_worktree_edit_during_preparation ... ok
+test vcsw_stage_06_retry_replays_after_lost_ack_without_restaging ... ok
+test vcsw_stage_04_classifies_interrupted_backend_as_external_change ... ok
+test vcsw_stage_04_preserves_an_external_index_and_lock ... ok
+test vcsw_stage_01_modify_delete_and_literal_untracked ... ok
+test vcsw_stage_05_cancel_after_index_lock_is_created ... ok
+test vcsw_stage_03_preflight_refuses_unsafe_or_unapproved_intents ... ok
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 30.10s
+
+P | mise run test synvelis-project --test vcs_w06_merge_faults
+2026-12-03T21:22:58.1218015Z | exit 0 | command wall 28.05s
+test vcsw_fault_05_unverifiable_inputs_never_apply_clean_subset ... ok
+test vcsw_fault_03_merge_cancel_after_pending_is_durable ... ok
+test vcsw_fault_04_matching_target_is_not_a_whole_postimage ... ok
+test vcsw_fault_04_reopened_preimage_is_terminal_without_applying ... ok
+test vcsw_fault_04_reopened_apply_with_pending_but_no_history ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.92s
+
+RT 回帰 | mise run test-rt
+2026-12-03T21:23:26.3040896Z | exit 0 | command wall 739.8s
+集計（381 test binary summaries） 189 passed, 0 failed, 14 ignored, 3795 filtered out
+test rt_pc_c4_l1_clap_allocation_free_nonblocking_contract ... ignored, artifact-dependent L1 lane: requires prebuilt test-only runner (run `mise run test-pc-c4-l1`)
+test rt_pc_c4_l1_vst3_allocation_free_nonblocking_contract ... ignored, artifact-dependent L1 lane: requires prebuilt test-only runner (run `mise run test-pc-c4-l1`)
+test clap_abort_dedicated_isolation ... ignored, requires canonical TIM-03 real-ABI fixture and L1 runner artifacts
+test clap_rt_alloc_dedicated_isolation ... ignored, requires canonical TIM-03 real-ABI fixture and L1 runner artifacts
+test vst3_abort_dedicated_isolation ... ignored, requires canonical TIM-03 real-ABI fixture and L1 runner artifacts
+test vst3_rt_alloc_dedicated_isolation ... ignored, requires canonical TIM-03 real-ABI fixture and L1 runner artifacts
+test clap_instrument_transport_clicks ... ignored, artifact-dependent L1 lane: requires prebuilt test-only runner (run `mise run test-tim03-instrument-transport`)
+test vst3_instrument_transport_clicks ... ignored, artifact-dependent L1 lane: requires prebuilt test-only runner (run `mise run test-tim03-instrument-transport`)
+test tim03_l1_clap_transport_application ... ignored, artifact-dependent L1 lane: requires prebuilt test-only runner (run `mise run test-tim03-transport`)
+test tim03_l1_clap_transport_application_above_unity ... ignored, artifact-dependent L1 lane: requires prebuilt test-only runner (run `mise run test-tim03-transport`)
+test tim03_l1_vst3_transport_application ... ignored, artifact-dependent L1 lane: requires prebuilt test-only runner (run `mise run test-tim03-transport`)
+test tim03_l1_vst3_transport_application_above_unity ... ignored, artifact-dependent L1 lane: requires prebuilt test-only runner (run `mise run test-tim03-transport`)
+test rt_vcsw_fault_06_process_continues_during_pending_apply ... ok
+test clap_stateful_full_export_matches_independent_pcm_oracle ... ignored, artifact-dependent L1 lane: run `mise run test-tim04-offline-export-l1`
+test vst3_stateful_full_export_matches_independent_pcm_oracle ... ignored, artifact-dependent L1 lane: run `mise run test-tim04-offline-export-l1`
+test rt_case::rt_vcsw_fault_06_active_record_ingress ... ok
