@@ -505,8 +505,8 @@ mod proofs {
     #[kani::proof]
     #[kani::unwind(64)]
     fn replay_class_cap_bounded() {
-        let bytes: [u8; 44] = kani::any();
-        kani::assume(bytes[..4] == [0x4a, 0x4a, 1, 0]);
+        let mut bytes: [u8; 44] = kani::any();
+        bytes[..4].copy_from_slice(&[0x4a, 0x4a, 1, 0]);
         let payload_len = u32::from_le_bytes(bytes[12..16].try_into().unwrap());
         kani::assume(payload_len > 1 << 24);
         assert_empty_stop(&bytes, StopReason::BadLength);
@@ -515,8 +515,8 @@ mod proofs {
     #[kani::proof]
     #[kani::unwind(64)]
     fn replay_class_torn_payload_bounded() {
-        let bytes: [u8; 44] = kani::any();
-        kani::assume(bytes[..4] == [0x4a, 0x4a, 1, 0]);
+        let mut bytes: [u8; 44] = kani::any();
+        bytes[..4].copy_from_slice(&[0x4a, 0x4a, 1, 0]);
         let payload_len = u32::from_le_bytes(bytes[12..16].try_into().unwrap());
         kani::assume(payload_len > 24 && payload_len <= 1 << 24);
         assert_empty_stop(&bytes, StopReason::TornTail);
@@ -525,9 +525,9 @@ mod proofs {
     #[kani::proof]
     #[kani::unwind(64)]
     fn replay_class_payload00_bounded() {
-        let bytes: [u8; 20] = kani::any();
-        kani::assume(bytes[..4] == [0x4a, 0x4a, 1, 0]);
-        kani::assume(bytes[12..16] == [0; 4]);
+        let mut bytes: [u8; 20] = kani::any();
+        bytes[..4].copy_from_slice(&[0x4a, 0x4a, 1, 0]);
+        bytes[12..16].copy_from_slice(&[0; 4]);
         let seq = u64::from_le_bytes(bytes[4..12].try_into().unwrap());
         let checksum = u32::from_le_bytes(bytes[16..20].try_into().unwrap());
         let expected = if reference_crc(&bytes[2..16]) != checksum {
@@ -552,9 +552,9 @@ mod proofs {
     #[kani::proof]
     #[kani::unwind(64)]
     fn replay_class_payload24_bounded() {
-        let bytes: [u8; 44] = kani::any();
-        kani::assume(bytes[..4] == [0x4a, 0x4a, 1, 0]);
-        kani::assume(bytes[12..16] == [24, 0, 0, 0]);
+        let mut bytes: [u8; 44] = kani::any();
+        bytes[..4].copy_from_slice(&[0x4a, 0x4a, 1, 0]);
+        bytes[12..16].copy_from_slice(&[24, 0, 0, 0]);
         let seq = u64::from_le_bytes(bytes[4..12].try_into().unwrap());
         let checksum = u32::from_le_bytes(bytes[40..44].try_into().unwrap());
         let expected = if reference_crc(&bytes[2..40]) != checksum {
@@ -579,9 +579,9 @@ mod proofs {
     #[kani::proof]
     #[kani::unwind(64)]
     fn replay_class_two_minimum_frames_bounded() {
-        let bytes: [u8; 44] = kani::any();
-        kani::assume(bytes[..16] == [0x4a, 0x4a, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-        kani::assume(bytes[20..36] == [0x4a, 0x4a, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let mut bytes: [u8; 44] = kani::any();
+        bytes[..16].copy_from_slice(&[0x4a, 0x4a, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        bytes[20..36].copy_from_slice(&[0x4a, 0x4a, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
         let first_crc = u32::from_le_bytes(bytes[16..20].try_into().unwrap());
         let second_crc = u32::from_le_bytes(bytes[36..40].try_into().unwrap());
         let (expected, prefix, count) = if first_crc != reference_crc(&bytes[2..16]) {
