@@ -527,7 +527,8 @@ mod proofs {
     }
 
     #[kani::proof]
-    #[kani::unwind(64)]
+    // No frame can be accepted. The oracle iterates over at most two slots.
+    #[kani::unwind(4)]
     fn replay_partition_bad_header_bounded() {
         let bytes: [u8; 44] = kani::any();
         let len = stream_len_at_least(20);
@@ -543,7 +544,7 @@ mod proofs {
     }
 
     #[kani::proof]
-    #[kani::unwind(64)]
+    #[kani::unwind(4)]
     fn replay_partition_incomplete_first_frame_bounded() {
         let mut bytes: [u8; 44] = kani::any();
         bytes[..4].copy_from_slice(&[0x4a, 0x4a, 1, 0]);
