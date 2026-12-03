@@ -20,6 +20,7 @@
 
 use std::alloc::System;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use ruviform_audio::typed::{Compiler, CompilerConfig, DEFAULT_ALIGNMENT, GraphRuntime, RtRuntime};
 use ruviform_audio_core::{AudioFormat, ChannelLayout, SampleFormat, SampleRate};
@@ -347,6 +348,34 @@ fn fixture() -> (PluginNodeControl, Drive, Arc<Mutex<CallLog>>) {
     (control, drive, log)
 }
 
+/// 計測対象の hot path の外側で発生する一回きりの process-wide allocation
+/// noise が落ち着くまで待つ。`stats_alloc` はこのテストプロセス内の全スレッドを
+/// 数え、libtest の controller は、この非常に短いテストと並行して別スレッドで
+/// startup bookkeeping を実行し得る。この quiet window は計測 setup にすぎず、
+/// 後段の measured hot path に対する zero allocation / zero deallocation 断言は
+/// 緩めない。
+fn settle_process_wide_allocation_noise() -> bool {
+    const REQUIRED_QUIET_POLLS: usize = 10;
+    const MAX_POLLS: usize = 100;
+
+    let mut previous = ALLOC.stats();
+    let mut quiet_polls = 0usize;
+    for _ in 0..MAX_POLLS {
+        std::thread::sleep(Duration::from_millis(1));
+        let current = ALLOC.stats();
+        if current == previous {
+            quiet_polls += 1;
+            if quiet_polls == REQUIRED_QUIET_POLLS {
+                return true;
+            }
+        } else {
+            quiet_polls = 0;
+            previous = current;
+        }
+    }
+    false
+}
+
 /// The boundary hot path — span splitting at loop wraps, legal call
 /// partitioning and per-occurrence param delivery — allocates nothing
 /// once warm.
@@ -377,6 +406,10 @@ fn rt_process_boundary_hot_path_alloc_free() {
     for _ in 0..8 {
         drive.process(256);
     }
+    assert!(
+        settle_process_wide_allocation_noise(),
+        "process-wide allocator noise did not settle before the RT measurement window"
+    );
     {
         let log = log.lock().unwrap();
         assert!(log.len > 0);
