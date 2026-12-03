@@ -269,6 +269,8 @@ Property 単位の正本は [Authorization boundary matrix](../../evidence/sv659
 
 局所判定には、descriptor の ID/version と caller 種別、task/permit/grant の照合、grant の期限・epoch・集合関係、stage と approval policy に基づく消費要求を含める。`Arc<String>` は参照の同一性ではなく値で照合する。`String` の reason は既存の公開出力を生成する境界に残す。`BTreeSet` の有限射影は型・比較・部分集合の意味を保ち、結論を真偽値として harness に与えない。小さな ID と集合を production helper に渡すか、同じ production 演算で照合事実を求める。後者の場合の proof は照合後の判定に限り、射影と元の比較は別に検証する。Exact scope と effects の代表 BE は候補のままとし、Dynamic/Snapshot・関連グラフ・placement・effect 導出まで保証したとはしない。
 
+capability membership では、slice 10 の実走で direct `BTreeSet` fixture が solver/resource budget に収まらなかったため、production shell は `BTreeSet` iterator を typed membership core `capability_ref_membership` へ渡す。Kani は同一 ID の要求版・異版を持つ有限 iterator 射影の全 4 subset を実 `CapabilityRef` 値等価で検証し、実 container shell は deterministic test で接続する。この射影は `BTreeSet` 構築・node 探索・iterator 完走を証明しない。走査は線形になるが、grant capability 集合は小さく、意味は exact equality のままとする。container 内部の保証を主張しない。
+
 Commit の pure seam は「消費要求なし」または「対象 grant に対して原子的な消費を要求」を決めるところまでである。別の seam で store 内の現レコードに対する再検証とカウンタ遷移を判定し、呼び出しただけで消費成功とはみなさない。production shell は `try_consume_apply` の観測結果を decision に反映し、失敗時の fresh read と理由の順序を保つ。`None` budget の飽和加算、store の fail-closed、durable 記録との順序、project commit/revoke fence は別境界である。`Arc<dyn …>` を除いた harness の Pass でこれらを代用しない。
 
 後続実装は (1) scan と `Value` 接続、(2) 判定 helper と短絡・理由の接続、(3) 消費要求と store 内遷移・公開 API の接続、(4) bind と実依存の conformance、の単位で検証する。各 Required proof は production と同じ helper を通し、同じ入力の成功側も到達可能と示す。次に独立 oracle の mutation、revert、post-revert を採取する。抽出すると評価順序や比較を維持できない箇所は PT/conformance または ordering model の対象に残し、Required BE の代替 Pass にはしない。proof と探索 spike を別に記録し、timeout は Pass にせず、peak memory を取得しなければ未計測と記録する。

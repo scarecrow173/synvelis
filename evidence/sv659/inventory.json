@@ -365,11 +365,11 @@
       "id": "GP-P12",
       "harness_or_test": "grant_dimension_denies_stay_in_contract",
       "old_contract": "revoked/expired/superseded/capability/permissions/data_accessは対応reasonでdeny",
-      "current_verification_verdict_cost": "PT 64cases・Pass",
+      "current_verification_verdict_cost": "PT 64cases・Pass。局所 BE: capability projection VT 3.2149532s、permissions 148.28676s、data-access 108.043106s、ordering 5.888836s（詳細は formal-proof-runs.jsonl）",
       "needed_assurance_risk_assurance_kind": "Required・致命・PT→BE候補",
       "subject_boundary": "grant dimension gate",
-      "domain_assume_bounds_exclusions_unproven": "6 defect。clock/epochは決定的注入。連続時刻・並行更新は未証明",
-      "new_verification_plan": "有限次元×境界前後clockでBE。clock連続域は単調性Propertyへ分離"
+      "domain_assume_bounds_exclusions_unproven": "6 defect。clock/epochは決定的注入。capability は有限 iterator 射影、BTreeSet 内部・任意長集合・連続時刻・並行更新は未証明",
+      "new_verification_plan": "有限次元×境界前後clockでBE。capability membership core は typed 有限射影でBEし、BTreeSet shell は deterministic testで接続。clock連続域は単調性Propertyへ分離"
     },
     {
       "id": "RJ-P01",

@@ -301,9 +301,18 @@
     "proof_run_ledger": "evidence/sv659/formal-proof-runs.jsonl",
     "mutation_run_ledger": "evidence/sv659/mutation-runs.jsonl",
     "properties": {
-      "GP-P01": {"local_verdict": "Pass", "composition": "Property Tested; not proved in Kani"},
-      "GP-P02": {"local_verdict": "Pass"},
-      "GP-P03": {"local_verdict": "Pass", "mutation_id": "M-GP-DESCRIPTOR-HUMAN-ORDER", "mutation_verdict": "killed"},
+      "GP-P01": {
+        "local_verdict": "Pass",
+        "composition": "Property Tested; not proved in Kani"
+      },
+      "GP-P02": {
+        "local_verdict": "Pass"
+      },
+      "GP-P03": {
+        "local_verdict": "Pass",
+        "mutation_id": "M-GP-DESCRIPTOR-HUMAN-ORDER",
+        "mutation_verdict": "killed"
+      },
       "GP-P12": {
         "classification": "Required",
         "local_verdict": "NotRun",
@@ -319,16 +328,38 @@
   "gp_p12_boundary_split": {
     "property_id": "GP-P12",
     "classification": "Required",
-    "proof_verdict": "NotRun",
+    "proof_verdict": "Pass",
     "kani_budget_seconds": 300,
     "shell_watchdog_seconds": 360,
     "local_harnesses": {
-      "grant_capability_set_bounded": {"verdict": "NotRun", "kani_seconds": null, "shell_seconds": 94, "cause": "WSL failure during resource-intensive verification"},
-      "grant_permission_set_bounded": {"verdict": "Pass", "kani_seconds": 148.28676, "shell_seconds": 255, "covers": "2/2"},
-      "grant_data_access_set_bounded": {"verdict": "Pass", "kani_seconds": 108.043106, "shell_seconds": 204, "covers": "2/2"},
-      "grant_dimension_order_bounded": {"verdict": "Pass", "kani_seconds": 5.888836, "shell_seconds": 92, "covers": "8/8"}
+      "grant_capability_set_bounded": {
+        "verdict": "Pass",
+        "kani_seconds": 3.2149532,
+        "shell_seconds": 49,
+        "covers": "2/2",
+        "boundary": "finite iterator projection of typed CapabilityRef rows; BTreeSet shell connected by deterministic test",
+        "peak_memory": "unmeasured"
+      },
+      "grant_permission_set_bounded": {
+        "verdict": "Pass",
+        "kani_seconds": 148.28676,
+        "shell_seconds": 255,
+        "covers": "2/2"
+      },
+      "grant_data_access_set_bounded": {
+        "verdict": "Pass",
+        "kani_seconds": 108.043106,
+        "shell_seconds": 204,
+        "covers": "2/2"
+      },
+      "grant_dimension_order_bounded": {
+        "verdict": "Pass",
+        "kani_seconds": 5.888836,
+        "shell_seconds": 92,
+        "covers": "8/8"
+      }
     },
-    "mutation_id": "M-GP-DIMENSION-ORDER",
+    "mutation_id": "M-GP-DIMENSION-ORDER / M-GP-CAPABILITY-VERSION-BLIND",
     "mutation_verdict": "killed",
     "verification": "evidence/sv659/verification.md#gp-p12-集合述語と順序判定"
   },

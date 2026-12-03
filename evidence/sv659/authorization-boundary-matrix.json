@@ -16,7 +16,12 @@
     "branch": "feature/659-authorization-proof",
     "base_sha": "825e64b59a3eef242c01c496aa5ff9c7271fb0d4",
     "code_head_sha": "1f5c44711bde191f0c31d0da97e022155dcb36df",
-    "property_ids": ["GW-P01", "GW-P04", "GW-P05", "GW-P06"],
+    "property_ids": [
+      "GW-P01",
+      "GW-P04",
+      "GW-P05",
+      "GW-P06"
+    ],
     "classification": "Required",
     "harness": "wire::proofs::top_level_authorization_scan_bounded",
     "production_helper": "crates/synvelis-gateway/src/wire.rs::scan_top_level_keys",
@@ -34,7 +39,12 @@
     "final_base_sha": "41688c02129fb578395f9868bfffbb286befb661",
     "code_head_sha": "e2978e1be7f266b16e503daecc8cac078043f705",
     "final_verification_head_sha": "96d4b5bff7017a505136d180babf96aad7a86f1a",
-    "property_ids": ["GP-P01", "GP-P02", "GP-P03", "GP-P12"],
+    "property_ids": [
+      "GP-P01",
+      "GP-P02",
+      "GP-P03",
+      "GP-P12"
+    ],
     "classification": "Required",
     "bounds": "取得済み activation 48 と grant binding 30 関係、descriptor の 8 関係、grant 次元の 32768 入力。binding の合成全体、公開 reason、stage と effects は公開 PT で照合。",
     "boundary": "evidence/sv659/slice10-grant-policy-boundary.md",
@@ -1492,15 +1502,15 @@
         "symbol": "grant_dimension_denies_stay_in_contract"
       },
       "input_state_domain": "revoked、期限、epoch、capability、permissions、data_access",
-      "included_dependencies": "production の三つの型付き集合述語と順序判定を個別に検証。公開 reason と非消費への接続は PT",
-      "excluded_dependencies": "公開入口までの合成 proof、連続観測、並行更新、spend 失敗再読取の全履歴",
+      "included_dependencies": "production の permissions/data-access 型付き集合述語、capability membership core、順序判定を個別に検証。capability の実 BTreeSet shell は deterministic test、公開 reason と非消費への接続は PT",
+      "excluded_dependencies": "capability の BTreeSet 構築・node 探索・iterator 完走、公開入口までの合成 proof、連続観測、並行更新、spend 失敗再読取の全履歴",
       "assumptions": "binding 成立。局所順序判定では期限・epoch の比較基準を 1 に固定し、述語結果を独立に選択",
       "bounds": "旧 32768 入力の全射影: capability 4、permissions 16、data-access 16。順序判定は revoked 2 × 期限 4 × epoch 4 × 述語結果 8",
-      "abstractions": "集合 proof は実型の値等価・部分集合を評価。順序 proof は三つの述語の結果だけを受け取る",
+      "abstractions": "permissions/data-access は実型の部分集合を直接評価。capability は同一 ID の要求版・異版を持つ有限 iterator 射影で実 CapabilityRef 値等価を評価し、実 container shell は test で接続。順序 proof は三つの述語の結果だけを受け取る",
       "required_assurance_kind": "Bounded Exhaustive + Property Tested",
       "classification": "Required",
       "classification_reason": "認可次元の欠落と拒否の優先順位を bounded domain で確かめる",
-      "residual_risks": "公開入口への形式的合成、文字列/集合の全宇宙、連続時刻・全 epoch、clock source、評価と消費の間の失効",
+      "residual_risks": "capability の BTreeSet 内部構造と iterator 完走、公開入口への形式的合成、文字列/集合の全宇宙、連続時刻・全 epoch、clock source、評価と消費の間の失効",
       "independent_oracle": "tests/formal_journal/policy.rs の製品実装を参照しない契約 literal。 独立な境界値と、同時欠陥時は契約順の最初の reason を期待。",
       "production_connection_conditions": "grant_dimension_denial が三つの実述語を順序判定へ遅延評価として渡す。局所 proof は期限・epoch の等号境界、epoch 取得と述語の短絡を確認し、公開 PT は指定入口で単独・重複欠陥の reason と非消費を確認。",
       "execution_budget": [
@@ -1515,7 +1525,7 @@
         "policy::proofs::grant_dimension_order_bounded"
       ],
       "local_proof_verdicts": {
-        "grant_capability_set_bounded": "NotRun",
+        "grant_capability_set_bounded": "Pass",
         "grant_permission_set_bounded": "Pass",
         "grant_data_access_set_bounded": "Pass",
         "grant_dimension_order_bounded": "Pass"
@@ -1528,8 +1538,8 @@
       "pure_extraction": {
         "target": "decision_core",
         "status": "implemented",
-        "seam": "三つの型付き集合述語と first_grant_dimension_denial。spend 失敗は別時点の値を用いる。",
-        "production_connection": "GrantPolicy::check_grant_dimensions → grant_dimension_denial → first_grant_dimension_denial と実述語。接続自体は PT のみ。",
+        "seam": "permissions/data-access の型付き集合述語、capability_ref_membership、first_grant_dimension_denial。capability shell は BTreeSet iterator から core へ委譲。spend 失敗は別時点の値を用いる。",
+        "production_connection": "GrantPolicy::check_grant_dimensions → grant_dimension_denial → first_grant_dimension_denial、grant_allows_capability → capability_ref_membership。container shell と公開入口の接続は deterministic test/PT。",
         "blockers": "early read だけを用いると spend 時に観測できる変更を失う",
         "fallback_method": "公開 API PT と時計・store conformance。Required BE は未達のまま。"
       },
@@ -1553,7 +1563,7 @@
           "heading": "slice 8 Authorization boundary oracle"
         }
       ],
-      "proof_verdict": "NotRun"
+      "proof_verdict": "Pass"
     }
   ]
 }

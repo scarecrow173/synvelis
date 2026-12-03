@@ -423,9 +423,9 @@ KANI_PACKAGE=synvelis-gateway KANI_HARNESS=policy::proofs::grant_dimension_order
 
 GP-P01 の Kani 対象は取得済みの値を借用する activation と grant binding の比較であり、lookup の合成全体は Kani では証明しない。全 16 欠陥 × 8 stage の公開 reason、stage/effects の短絡および消費呼出しゼロは `mise run test-formal` の接続 PT で確認する。局所 proof は実 store/oracle/clock、bind/serde、並行更新、scope/effects の exact 判定、budget の store 遷移、Recovery または認可全体を証明しない。結果は [slice 10 の証跡](../../evidence/sv659/verification.md#slice-10-grantpolicy-の局所判定) を参照する。
 
-GP-P12 は Required / NotRun のままとする。旧単一 harness の 32,768 入力から、集合述語はそれぞれ 4・16・16 の全入力を取り、順序判定は revoked × 期限境界 × epoch 境界 × 三つの述語結果の全 256 入力を取る。production は証明対象の述語を順序判定から遅延評価する。公開入口の接続は PT で確認するが、32,768 入力を単一 harness で走査したわけではなく、production の接続自体も形式証明していない。[境界定義](../../evidence/sv659/slice10-grant-policy-boundary.md) と [分離後の実走証跡](../../evidence/sv659/verification.md#gp-p12-集合述語と順序判定) を参照する。
+GP-P12 は旧単一 harness の 32,768 入力から、集合述語はそれぞれ 4・16・16 の全入力を取り、順序判定は revoked × 期限境界 × epoch 境界 × 三つの述語結果の全 256 入力を取る。capability だけは実 `BTreeSet` の直接検証が solver/resource non-completion だったため、production shell が呼ぶ typed membership core を有限 iterator 射影で検証し、実 container shell は deterministic test で接続する。射影は同一 ID の要求版・異版の全 4 subset と実 `CapabilityRef` 値等価を保持し、結論 boolean を oracle へ渡さない。production は証明対象の述語を順序判定から遅延評価する。公開入口の接続は PT で確認するが、32,768 入力を単一 harness で走査したわけではなく、production の接続自体、`BTreeSet` 内部構造・iterator 完走も形式証明していない。[境界定義](../../evidence/sv659/slice10-grant-policy-boundary.md) と [分離後の実走証跡](../../evidence/sv659/verification.md#gp-p12-集合述語と順序判定) を参照する。
 
-分離後は permissions・data-access・順序判定が Pass、capability は NotRun。capability の再実行ではメモリ使用量を監視し、WSL の他の処理を巻き込まないようにする。
+分離・capability 射影後は permissions・data-access・順序判定・capability membership core が Pass。capability の direct `BTreeSet` proof は resource non-completion だった歴史的記録であり、現行の Pass を任意集合や container 内部の証明へ拡大解釈しない。
 
 ## Tool-fit 候補評価（再設計は synvelis#659）
 

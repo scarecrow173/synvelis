@@ -555,22 +555,24 @@ PR `768` 作成直後の head `b343943b52e6c4d2ec87a467a0b45f9e528268a6` に対�
 
 PR `768` の merge commit `e1e6d18e77ad19c5a61c40a7c0eed07f25c1d007` を base とした。Windows x64 の `mise` から Ubuntu 24.04.4 LTS / WSL2 6.6.87.2 x86_64 の Cargo 1.99.0、Kani 0.68.0、CBMC 6.11.0 を使用した。Windows の runtime 検証は Cargo 1.99.1。peak memory は `unmeasured` とした。
 
-旧単一 harness の 32,768 入力を狭める代わりに、三つの集合 harness は各入力の全射影を対象とし、順序 harness は述語結果の全組合せを対象とする。production ではこれらの述語を順序判定から遅延評価する。条件と保証範囲は [境界定義](slice10-grant-policy-boundary.md#gp-p12-の境界分離) を参照する。
+旧単一 harness の 32,768 入力を狭める代わりに、permissions/data-access の集合 harness は各入力の全射影、capability は typed membership core の有限 iterator 射影の全 4 subset、順序 harness は述語結果の全組合せを対象とする。production ではこれらの述語を順序判定から遅延評価する。条件と保証範囲は [境界定義](slice10-grant-policy-boundary.md#gp-p12-の境界分離) を参照する。
 
 公開入口の PT は、各生成 spine で六つの単独欠陥と五つの重複欠陥を `decide(RequestApply)` と `evaluate_commit` に与えた。両方の契約 reason、消費呼出し 0、有限 budget の消費差 0 を確認した。
 
 | 局所 harness | checks failed / cover | Kani / shell 秒 | exit |
 | --- | --- | --- | ---: |
-| [`grant_capability_set_bounded`](gpp12-final-grant_capability_set_bounded.txt.gz) | 未取得 / 未取得（NotRun） | 未取得 / 94 | 1 |
+| [`grant_capability_set_bounded`（復元後）](gpp12-capability-projection-final.txt.gz) | 0/569 / 2/2 | 3.2149532 / 49 | 0 |
 | [`grant_permission_set_bounded`](gpp12-final-grant_permission_set_bounded.txt.gz) | 0/2684 / 2/2 | 148.28676 / 255 | 0 |
 | [`grant_data_access_set_bounded`](gpp12-final-grant_data_access_set_bounded.txt.gz) | 0/2684 / 2/2 | 108.043106 / 204 | 0 |
 | [`grant_dimension_order_bounded`（復元後）](gpp12-order-revert.txt.gz) | 0/306 / 8/8 | 5.888836 / 92 | 0 |
 
-capability の全 4 subset は残したが、局所 verdict は NotRun。所有値の選択と全 fixture の借用列挙はそれぞれ [360 秒で停止](gpp12-capability-owned-timeout.txt.gz)・[360 秒で停止](gpp12-capability-table-timeout.txt.gz) した。各分岐で比較する試行はメモリ枯渇を避けるため [CBMC を停止](gpp12-capability-branch-memory-stop.txt.gz) した。Ubuntu を復旧し、12 GiB のプロセス仮想メモリ上限で標準 fixture の列挙を再実行したが、harness 開始後に WSL が `Wsl/Service/E_UNEXPECTED` を返し、check と cover は取得できなかった。Ubuntu のみを再起動し `/bin/true` の exit 0 を確認した。原因は環境・リソース制約として扱い、assertion 失敗や Pass には分類しない。
+capability の全 4 subset を実 `BTreeSet` として直接検証する試行は、所有値の選択と全 fixture の借用列挙でそれぞれ [360 秒停止](gpp12-capability-owned-timeout.txt.gz)・[360 秒停止](gpp12-capability-table-timeout.txt.gz) し、各分岐で比較する試行はメモリ枯渇を避けるため [CBMC を停止](gpp12-capability-branch-memory-stop.txt.gz) した。最終設計では production `grant_allows_capability` が呼ぶ typed membership core `capability_ref_membership` を抽出し、Kani は同一 ID の要求版・異版を持つ有限 iterator 射影の全 4 subset を実 `CapabilityRef` 値等価で検証する。`BTreeSet` 構築・node 探索・iterator 完走自体は proof の対象外であり、実 container shell は `grant_capability_btree_shell_matches_bounded_truth_table` で全 4 行を接続する。復元後の選択 Kani は 0/569 failed、2/2 cover、Kani 3.2149532 秒、shell 49 秒、exit 0。接続 test は exit 0、shell 14 秒。
 
-permissions・data-access・順序判定の計測後に変更した proof は capability の fixture のみ。各試行の対象と終了状態は [proof ledger](formal-proof-runs.jsonl) に記録した。
+permissions・data-access・順序判定の既存計測は維持し、今回の変更は capability membership core の抽出、proof fixture、container shell 接続 test に限定した。各試行の対象と終了状態は [proof ledger](formal-proof-runs.jsonl) に記録した。
 
 `M-GP-DIMENSION-ORDER` は [production の二つの条件](gpp12-priority-mutation.diff) を入れ替え、data-access を permissions より先に評価させた。[変異 Kani](gpp12-order-mutant.txt.gz) は reason と短絡の計 3 assertion が失敗し、exit 1、Kani 6.811411 秒、shell 82 秒、cover 6/8。公開 PT も、欠陥 mask `0b110000` で permissions の代わりに data-access の理由を観測し、[exit 101](gpp12-pt-mutant.txt.gz) だった。復元後は選択 Kani、[選択 PT](gpp12-pt-revert.txt)、[全 formal PT](gpp12-post-revert-test-formal.txt) が Pass した。
+
+`M-GP-CAPABILITY-VERSION-BLIND` は `capability_ref_membership` を ID のみ比較へ変えた。変異 Kani は 1/533 failed、cover 0/2（2 unreachable）、Kani 18.588509 秒、runner 278.83 秒、shell 284 秒、exit 1。接続 test も `left: true / right: false` で exit 101、shell 144 秒。完全復元後は選択 Kani が Pass、接続 test が exit 0 へ戻った。変異 diff とログは [diff](gpp12-capability-version-mutation.diff.gz)、[変異 Kani](gpp12-capability-version-mutant-kani.txt.gz)、[変異 PT](gpp12-capability-version-mutant-pt.txt.gz)、[復元後 Kani](gpp12-capability-projection-final.txt.gz)、[復元後 PT](gpp12-capability-projection-pt-final.txt.gz) を参照する。
 
 | Windows の実行入口 | exit | 結果 |
 | --- | ---: | --- |
@@ -580,8 +582,9 @@ permissions・data-access・順序判定の計測後に変更した proof は ca
 | `mise run test synvelis-gateway` | 0 | Pass |
 | `mise run fmt-check` | 1 | Windows のコマンド長制限（os error 206） |
 | `mise exec -- cargo fmt -p synvelis-gateway -- --check` | 0 | 対象 package の整形 Pass |
+| `mise exec -- prek run --all-files` | 0 | Pass。初回は jsonl の mixed line ending を hook が修正し、再実行で Pass |
 
-実行ログは [runtime](gpp12-runtime.txt.gz) を参照する。上位の GP-P12 は **Required / NotRun** のままである。旧入力の直積を単一 harness で検証しておらず、局所結果を公開 reason と非消費に接続する production 配線も形式証明していない。任意長・任意構成の集合、連続時刻・全 epoch、実 store の並行更新、消費失敗時の再読取は対象外であり、Sync Commit は更新しない。
+実行ログは [runtime](gpp12-runtime.txt.gz)、[最終非回帰レーン](gpp12-capability-final-verification.txt.gz)、[prek 最終](gpp12-capability-prek-final.txt.gz)、[proof ledger](formal-proof-runs.jsonl) を参照する。上位の GP-P12 は bounded representative domain では **Pass** とするが、旧入力の直積を単一 harness で検証したわけではなく、局所結果を公開 reason と非消費に接続する production 配線も形式証明していない。capability の Pass は有限 iterator 射影の membership core に限り、`BTreeSet` 内部構造と iterator 完走は対象外である。任意長・任意構成の集合、連続時刻・全 epoch、実 store の並行更新、消費失敗時の再読取は対象外であり、Sync Commit は更新しない。
 
 ## 保証範囲と残件
 

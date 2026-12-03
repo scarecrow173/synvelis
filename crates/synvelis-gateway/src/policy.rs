@@ -192,11 +192,20 @@ pub fn grant_dimension_denial(
 
 #[doc(hidden)]
 #[must_use]
+pub fn capability_ref_membership<'a>(
+    granted: impl IntoIterator<Item = &'a CapabilityRef>,
+    required: &CapabilityRef,
+) -> bool {
+    granted.into_iter().any(|candidate| candidate == required)
+}
+
+#[doc(hidden)]
+#[must_use]
 pub fn grant_allows_capability(
     granted: &BTreeSet<CapabilityRef>,
     required: &CapabilityRef,
 ) -> bool {
-    granted.contains(required)
+    capability_ref_membership(granted.iter(), required)
 }
 
 #[doc(hidden)]
