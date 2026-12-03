@@ -1,0 +1,7 @@
+{
+  "command": "mise exec -- prek run --all-files",
+  "sha": "f23208c2c17d52cae76306af390b1eb7a372ebb2",
+  "checked_utc": "2026-12-04T03:07:09.501239+09:00",
+  "exit_code": 1,
+  "log": "prek-normalize.log"
+}

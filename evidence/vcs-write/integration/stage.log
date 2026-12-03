@@ -1,0 +1,99 @@
+[test] $ cargo test --locked -p synvelis-library --test vcs_w01_stage_apply -- --nocapture
+mbx[cache]: moved the existing target/ directory under the managed root (1.1 GiB logical)
+   Compiling proc-macro2 v1.0.107
+   Compiling cfg-if v1.0.5
+   Compiling serde_core v1.0.229
+   Compiling ruviform-media-core v0.1.0 (https://github.com/scarecrow173/ruviform.git#29ee7958)
+   Compiling zeroize v1.9.1
+   Compiling typenum v1.20.1
+   Compiling windows-link v0.2.1
+   Compiling untrusted v0.9.0
+   Compiling serde_json v1.0.154
+   Compiling cc v1.11.1
+   Compiling quote v1.0.47
+   Compiling num-traits v0.2.19
+   Compiling powerfmt v0.2.1
+   Compiling zmij v1.0.23
+   Compiling num-conv v0.2.2
+   Compiling deranged v0.5.9
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-media-core\src\lib.rs
+   Compiling getrandom v0.2.17
+   Compiling rustls-pki-types v1.15.1
+   Compiling generic-array v0.14.7
+   Compiling windows-sys v0.61.2
+   Compiling time-core v0.1.9
+   Compiling ring v0.17.14
+   Compiling memchr v2.8.3
+   Compiling itoa v1.0.18
+   Compiling cpufeatures v0.2.17
+   Compiling base64 v0.23.1
+   Compiling subtle v2.6.1
+   Compiling once_cell v1.21.4
+   Compiling assert_no_alloc v1.1.2
+   Compiling time v0.3.55
+   Compiling crypto-common v0.1.7
+   Compiling block-buffer v0.10.4
+   Compiling schannel v0.1.30
+   Compiling ruviform-io-file v0.1.0 (https://github.com/scarecrow173/ruviform.git#29ee7958)
+   Compiling pem v4.0.0
+   Compiling yasna v0.6.0
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-io-file\src\lib.rs
+   Compiling digest v0.10.7
+   Compiling rustls-native-certs v0.8.5
+   Compiling sha2 v0.10.9
+   Compiling ruviform-audio-core v0.1.0 (https://github.com/scarecrow173/ruviform.git#29ee7958)
+   Compiling ruviform-video-core v0.1.0 (https://github.com/scarecrow173/ruviform.git#29ee7958)
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-media-core\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-io-file\src\lib.rs
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-video-core\src\lib.rs
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-audio-core\src\lib.rs
+   Compiling ruviform-plugin-core v0.1.0 (https://github.com/scarecrow173/ruviform.git#29ee7958)
+   Compiling ruviform-graph v0.1.0 (https://github.com/scarecrow173/ruviform.git#29ee7958)
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-video-core\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-audio-core\src\lib.rs
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-plugin-core\src\lib.rs
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-graph\src\lib.rs
+   Compiling syn v3.0.9
+   Compiling serde_derive v1.0.229
+   Compiling serde v1.0.229
+   Compiling synvelis-project v0.1.0 (G:\orca\workspaces\synvelis\sv760-vcs-write-fault-matrix-3\crates\synvelis-project)
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-graph\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-plugin-core\src\lib.rs
+   Compiling rustls v0.23.46
+   Compiling rustls-webpki v0.103.16
+   Compiling rcgen v0.14.10
+   Compiling synvelis-library v0.1.0 (G:\orca\workspaces\synvelis\sv760-vcs-write-fault-matrix-3\crates\synvelis-library)
+mbx[progress]: 15s elapsed; 49 hits, 5 misses, 0 bypassed, 0 not looked up; ~1m 6s compiler work saved
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 22.85s
+     Running tests\vcs_w01_stage_apply.rs (target\debug\deps\vcs_w01_stage_apply-67735208ed466dda.exe)
+
+running 11 tests
+STAGE_APPLY {"after":{"head":"4f1b38fe66f2f159a6393d479c14e4ff0d373958","index_generation":"lsfiles-sha256:4b8c890c43dbcba24c45be7ce4efead8ba24364e439dc0cea721f679f5b0ab3f","status":"UD proj/target"},"before":{"head":"4f1b38fe66f2f159a6393d479c14e4ff0d373958","index_generation":"lsfiles-sha256:4b8c890c43dbcba24c45be7ce4efead8ba24364e439dc0cea721f679f5b0ab3f","status":"UD proj/target"},"case":"VCSW-STAGE-03-UNMERGED","index_bytes_equal":true,"index_listing_equal":true,"outcome":"Rejected","paths":[],"recovery":"NotPerformed","violations":"[ConflictedInput]"}
+test vcsw_stage_03_refuses_unmerged_index ... ok
+STAGE_GIT_FAILURE {"boundary":"PrepareIndex","exit_code":128,"operation":"update-index","signal":null,"stderr":"fatal: failed to encode '<redacted-path>' from UTF-16LE to UTF-8"}
+mbx[progress]: 30s elapsed; 49 hits, 7 misses, 0 bypassed, 0 not looked up; ~1m 6s compiler work saved
+STAGE_GIT_FAILURE {"boundary":"PrepareIndex","exit_code":128,"operation":"update-index","signal":null,"stderr":"fatal: failed to encode '<redacted-path>' from UTF-16LE to UTF-8"}
+test vcsw_stage_03_blocks_readonly_index_and_gitlink ... ok
+STAGE_APPLY {"after":{"head":"b87bcf075f55b07154c25c9ccfa7565307b24e29","index_generation":"lsfiles-sha256:9d793b2212fd91dbac214be8bb07bb5d62d21d52597832631f4de5835dfd3373","status":"M proj/target\n?? proj/invalid"},"before":{"head":"b87bcf075f55b07154c25c9ccfa7565307b24e29","index_generation":"lsfiles-sha256:9d793b2212fd91dbac214be8bb07bb5d62d21d52597832631f4de5835dfd3373","status":"M proj/target\n?? proj/invalid"},"case":"VCSW-STAGE-02","index_bytes_equal":true,"index_listing_equal":true,"outcome":"PartiallyStaged","paths":["Skipped","Failed(BackendFailure)"],"recovery":"Restored","violations":"[BackendFailure]"}
+test vcsw_stage_02_failed_path_discards_prepared_index ... ok
+STAGE_APPLY {"after":{"head":"4f1b38fe66f2f159a6393d479c14e4ff0d373958","index_generation":"lsfiles-sha256:9d793b2212fd91dbac214be8bb07bb5d62d21d52597832631f4de5835dfd3373","status":"M proj/target\n?? proj/new"},"before":{"head":"4f1b38fe66f2f159a6393d479c14e4ff0d373958","index_generation":"lsfiles-sha256:9d793b2212fd91dbac214be8bb07bb5d62d21d52597832631f4de5835dfd3373","status":"M proj/target\n?? proj/new"},"case":"VCSW-STAGE-04-FULL-INDEX","index_bytes_equal":false,"index_listing_equal":true,"outcome":"Rejected","paths":["Skipped","Skipped"],"recovery":"NotPerformed","violations":"[ExternalChange]"}
+test vcsw_stage_04_full_index_comparison_detects_unscoped_flags ... ok
+STAGE_APPLY {"after":{"head":"4f1b38fe66f2f159a6393d479c14e4ff0d373958","index_generation":"lsfiles-sha256:ce48b08c7d00a5418e90a16e9f32c4e7ea1f8f3251078ae8e1c3057671afe9b9","status":"MM proj/target"},"before":{"head":"4f1b38fe66f2f159a6393d479c14e4ff0d373958","index_generation":"lsfiles-sha256:ce48b08c7d00a5418e90a16e9f32c4e7ea1f8f3251078ae8e1c3057671afe9b9","status":"MM proj/target"},"case":"VCSW-STAGE-06","index_bytes_equal":true,"index_listing_equal":true,"outcome":"Staged","paths":["Staged"],"recovery":"NotPerformed","violations":"[]"}
+test vcsw_stage_06_retry_replays_after_lost_ack_without_restaging ... ok
+STAGE_APPLY {"after":{"head":"3bc2202b065f05382888ac7196ec18d94794e368","index_generation":"lsfiles-sha256:5ed01558cf23fe3dfecd2f89be2ccc05400a386ddd60afb90ae6a758bde45069","status":"A  proj/[b]\nD  proj/delete\nM  proj/target"},"before":{"head":"3bc2202b065f05382888ac7196ec18d94794e368","index_generation":"lsfiles-sha256:b954c04ccabf7b4c355cfa979afb0ba19fdb38fd71c6dee22020f54c676795a6","status":"D proj/delete\n M proj/target\n?? proj/[b]"},"case":"VCSW-STAGE-01","index_bytes_equal":false,"index_listing_equal":false,"outcome":"Staged","paths":["Staged","Staged","Staged"],"recovery":"NotPerformed","violations":"[]"}
+STAGE_APPLY {"after":{"head":"4f1b38fe66f2f159a6393d479c14e4ff0d373958","index_generation":"lsfiles-sha256:9d793b2212fd91dbac214be8bb07bb5d62d21d52597832631f4de5835dfd3373","status":"M proj/target\n?? proj/new\n?? proj/preparation-hold"},"before":{"head":"4f1b38fe66f2f159a6393d479c14e4ff0d373958","index_generation":"lsfiles-sha256:9d793b2212fd91dbac214be8bb07bb5d62d21d52597832631f4de5835dfd3373","status":"M proj/target\n?? proj/new\n?? proj/preparation-hold"},"case":"VCSW-STAGE-04-WORKTREE","index_bytes_equal":true,"index_listing_equal":true,"outcome":"Rejected","paths":["Skipped","Skipped","Skipped"],"recovery":"Restored","violations":"[ExternalChange]"}
+test vcsw_stage_04_detects_worktree_edit_during_preparation ... ok
+STAGE_APPLY {"after":{"head":"b87bcf075f55b07154c25c9ccfa7565307b24e29","index_generation":"lsfiles-sha256:9d793b2212fd91dbac214be8bb07bb5d62d21d52597832631f4de5835dfd3373","status":"M proj/target\n?? proj/invalid\n?? proj/preparation-hold"},"before":{"head":"b87bcf075f55b07154c25c9ccfa7565307b24e29","index_generation":"lsfiles-sha256:9d793b2212fd91dbac214be8bb07bb5d62d21d52597832631f4de5835dfd3373","status":"M proj/target\n?? proj/invalid\n?? proj/preparation-hold"},"case":"VCSW-STAGE-04-INTERRUPTED","index_bytes_equal":true,"index_listing_equal":true,"outcome":"Rejected","paths":["Skipped","Failed(BackendFailure)","Skipped"],"recovery":"Restored","violations":"[ExternalChange]"}
+test vcsw_stage_04_classifies_interrupted_backend_as_external_change ... ok
+test vcsw_stage_01_modify_delete_and_literal_untracked ... ok
+STAGE_APPLY {"after":{"head":"8bad4c957fecd1c641050e4c2cc3c0ccc8de2b01","index_generation":"lsfiles-sha256:9d793b2212fd91dbac214be8bb07bb5d62d21d52597832631f4de5835dfd3373","status":"M proj/target"},"before":{"head":"8bad4c957fecd1c641050e4c2cc3c0ccc8de2b01","index_generation":"lsfiles-sha256:9d793b2212fd91dbac214be8bb07bb5d62d21d52597832631f4de5835dfd3373","status":"M proj/target"},"case":"VCSW-STAGE-04","index_bytes_equal":true,"index_listing_equal":true,"outcome":"Rejected","paths":["Skipped"],"recovery":"NotPerformed","violations":"[ExternalChange]"}
+test vcsw_stage_04_preserves_an_external_index_and_lock ... ok
+STAGE_APPLY {"after":{"head":"4f1b38fe66f2f159a6393d479c14e4ff0d373958","index_generation":"lsfiles-sha256:9d793b2212fd91dbac214be8bb07bb5d62d21d52597832631f4de5835dfd3373","status":"?? proj/new-0\n?? proj/new-1\n?? proj/new-10\n?? proj/new-11\n?? proj/new-12\n?? proj/new-13\n?? proj/new-14\n?? proj/new-15\n?? proj/new-2\n?? proj/new-3\n?? proj/new-4\n?? proj/new-5\n?? proj/new-6\n?? proj/new-7\n?? proj/new-8\n?? proj/new-9"},"before":{"head":"4f1b38fe66f2f159a6393d479c14e4ff0d373958","index_generation":"lsfiles-sha256:9d793b2212fd91dbac214be8bb07bb5d62d21d52597832631f4de5835dfd3373","status":"?? proj/new-0\n?? proj/new-1\n?? proj/new-10\n?? proj/new-11\n?? proj/new-12\n?? proj/new-13\n?? proj/new-14\n?? proj/new-15\n?? proj/new-2\n?? proj/new-3\n?? proj/new-4\n?? proj/new-5\n?? proj/new-6\n?? proj/new-7\n?? proj/new-8\n?? proj/new-9"},"case":"VCSW-STAGE-05","index_bytes_equal":true,"index_listing_equal":true,"outcome":"Cancelled(PrepareIndex)","paths":["Skipped","Skipped","Skipped","Skipped","Skipped","Skipped","Skipped","Skipped","Skipped","Skipped","Skipped","Skipped","Skipped","Skipped","Skipped","Skipped"],"recovery":"Restored","violations":"[]"}
+test vcsw_stage_05_cancel_after_index_lock_is_created ... ok
+STAGE_APPLY {"after":{"head":"24b245fd1b8eff3a016aca615e2aff49c461d4a7","index_generation":"lsfiles-sha256:9d793b2212fd91dbac214be8bb07bb5d62d21d52597832631f4de5835dfd3373","status":"?? proj/lfs"},"before":{"head":"24b245fd1b8eff3a016aca615e2aff49c461d4a7","index_generation":"lsfiles-sha256:9d793b2212fd91dbac214be8bb07bb5d62d21d52597832631f4de5835dfd3373","status":"?? proj/lfs"},"case":"VCSW-STAGE-03","index_bytes_equal":true,"index_listing_equal":true,"outcome":"Rejected","paths":["Unsupported(Lfs)","Failed(MissingInput)"],"recovery":"NotPerformed","violations":"[]"}
+test vcsw_stage_03_preflight_refuses_unsafe_or_unapproved_intents ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 15.93s
+
+mbx[cache]: 49 hits, 7 misses; 0 B downloaded, 0 B uploaded, 256.0 MiB stored locally
+mbx[savings]: 391512 compilations, each compiled once and served warm ever since

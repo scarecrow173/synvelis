@@ -13,6 +13,8 @@ relations:
 
 # VCS write fault matrix の再実行
 
+## 先行 push/commit 中断 slice
+
 最終 Case 一覧と独立 Oracle は [既存の W06 一覧](vcs-w06-integration.md) と [今回の台帳](../../evidence/vcs-write/ledger.md) を使う。追加の境界は次のとおり。
 
 | Case | テスト名 | 入力と期待 |
@@ -30,3 +32,11 @@ relations:
 RT Case と production を変更していないため、この slice では `test-rt` を再実行しない。macOS/Linux OS-L1、GUI-L2、EXT-L3、merge/apply/RCP は本 slice では NotRun とし、旧台帳の結果を現在の SHA の Pass に転記しない。
 
 commit 中断追加後の全コマンドは `pwsh -NoProfile -File evidence/vcs-write/run-checks.ps1 -EvidenceDirectory evidence/vcs-write/commit-cancel` で再実行する。[追加台帳](../../evidence/vcs-write/commit-cancel/ledger.md) と同ディレクトリの checks.json に対象 SHA と実測結果を残す。旧ログを上書きしない。
+
+## 同一 SHA の統合証拠
+
+上記の NotRun は commit 中断 slice の履歴であり、後続の結果で書き換えない。最新の統合実走は [統合台帳](../../evidence/vcs-write/integration/ledger.md) を参照する。
+
+`pwsh -NoProfile -File evidence/vcs-write/integration/run.ps1` は既存の `vcs_w01_stage_apply`（library）、`vcs_w06_merge_faults`（project）、`vcs_w06_composition`（workspace）を package 限定 mise task で実行し、完全ログと integration-checks.json を保存する。結果が一つでも非零なら exit 1。RT 補助試験は composition に含まれるが、RT Case の追加・変更はなく、全 workspace の `test-rt` は今回の必須再実行に含めない。
+
+library の通常検証と deadline Case は `pwsh -NoProfile -File evidence/vcs-write/run-checks.ps1 -EvidenceDirectory evidence/vcs-write/integration` で保存する。両 runner は先行 slice の証拠を保持し、再実行時には integration ディレクトリの記録を更新する。統合台帳には二つの JSON の対象 SHA を明記し、実走していない Case を Pass へ昇格させない。台帳と検証対象の整合、観測行、canary、リンクは `pwsh -NoProfile -File evidence/vcs-write/integration/audit.ps1` で確認する。
