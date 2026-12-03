@@ -347,3 +347,4 @@ Directory: `docs/designs`
 | DESIGN-VCSW01StageContract755 | VCS-W01 Stage — 観測と適用の境界 | draft | [vcs-w01-stage.md](./vcs-w01-stage.md) |
 | DESIGN-Vcs06RenderPolicyMtx01 | VCS-06 render_policy matrix — fixture 設計 | approved | [vcs-06-render-policy-matrix.md](./vcs-06-render-policy-matrix.md) |
 | DESIGN-126tim02liveMidiInput01 | TIM-02 live MIDI input seam — registry ownership と generation fail-closed | draft | [tim-02-live-midi-input.md](./tim-02-live-midi-input.md) |
+| DESIGN-126tim02liveMidiInputApp01 | TIM-02 live MIDI input app composition — owner/pump/anchor ownership | draft | [tim-02-live-midi-input-app.md](./tim-02-live-midi-input-app.md) |
