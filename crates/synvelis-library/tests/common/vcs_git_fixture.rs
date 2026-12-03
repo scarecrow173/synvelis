@@ -11,13 +11,15 @@
 //! the read-only oracle in `vcs03_git_provider.rs` proves it.
 
 use std::fs;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 use synvelis_library::{GitRemoteUrl, GitVcsConfig, GitVcsProvider};
 use synvelis_project::vcs::{ProjectPath, VcsReadProvider};
 
 use super::TempTree;
-use super::git_fixture::{git, git_allow_fail, git_available, plain_path};
+use super::git_fixture::{git, git_allow_fail, git_available, plain_path, sha256_hex};
 
 /// A built local git worktree fixture.
 pub struct VcsGitFixture {
@@ -136,6 +138,63 @@ impl VcsGitFixture {
         self.head()
     }
 
+    /// Imports `commits` linear commits through `git fast-import`, then
+    /// materializes the final tree in the index and worktree.
+    ///
+    /// Each commit rewrites `path` with deterministic bytes. This is
+    /// much cheaper than shelling out for every commit and is fixture
+    /// setup only; the provider under test still reads the resulting
+    /// real object store.
+    pub fn import_linear_history(&self, commits: usize, path: &str) -> String {
+        assert!(commits > 0, "large-history fixture needs commits");
+        assert!(
+            !path.bytes().any(|b| b == b'\n' || b == b'\r'),
+            "fast-import path must be one line"
+        );
+        let mut input = Vec::new();
+        for i in 1..=commits {
+            let message = format!("c{i}\n");
+            let content = format!("{i}\n");
+            let timestamp = 1_700_000_000 + i;
+            input.extend_from_slice(b"commit refs/heads/main\n");
+            input.extend_from_slice(format!("mark :{i}\n").as_bytes());
+            input.extend_from_slice(
+                format!("author fixture <fixture@test> {timestamp} +0000\n").as_bytes(),
+            );
+            input.extend_from_slice(
+                format!("committer fixture <fixture@test> {timestamp} +0000\n").as_bytes(),
+            );
+            input.extend_from_slice(format!("data {}\n", message.len()).as_bytes());
+            input.extend_from_slice(message.as_bytes());
+            if i > 1 {
+                input.extend_from_slice(format!("from :{}\n", i - 1).as_bytes());
+            }
+            input.extend_from_slice(b"M 100644 inline ");
+            input.extend_from_slice(path.as_bytes());
+            input.extend_from_slice(b"\n");
+            input.extend_from_slice(format!("data {}\n", content.len()).as_bytes());
+            input.extend_from_slice(content.as_bytes());
+            input.extend_from_slice(b"\n");
+        }
+        self.fast_import(&input);
+        self.git(&["reset", "-q", "--hard", "HEAD"]);
+        self.head()
+    }
+
+    /// Repository state that a read-only provider must not change:
+    /// index bytes, status, HEAD commit/ref, and the staged set.
+    pub fn read_only_oracle(&self) -> String {
+        let index = self.repo.join(".git").join("index");
+        let index_hash = fs::read(&index).map_or_else(|_| "no-index".into(), |b| sha256_hex(&b));
+        let status = self.git(&["status", "--porcelain=v1", "-z", "--no-renames"]);
+        let head = self.git_allow_fail(&["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]);
+        let head = String::from_utf8_lossy(&head.stdout).trim().to_owned();
+        let head_ref = self.git_allow_fail(&["symbolic-ref", "-q", "HEAD"]);
+        let head_ref = String::from_utf8_lossy(&head_ref.stdout).trim().to_owned();
+        let staged = self.git(&["ls-files", "--stage", "-z"]);
+        format!("{index_hash}|{status}|{head}|{head_ref}|{staged}")
+    }
+
     /// The repo's git common dir (`.git` for a normal worktree).
     pub fn git_common(&self) -> PathBuf {
         self.repo.join(".git")
@@ -222,6 +281,28 @@ impl VcsGitFixture {
         )
         .expect("detect");
         info.repository_id
+    }
+
+    fn fast_import(&self, input: &[u8]) {
+        let mut child = Command::new("git")
+            .arg("-C")
+            .arg(plain_path(&self.repo))
+            .args(["fast-import", "--quiet"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("git fast-import spawn");
+        {
+            let mut stdin = child.stdin.take().expect("fast-import stdin");
+            stdin.write_all(input).expect("fast-import input");
+        }
+        let out = child.wait_with_output().expect("git fast-import wait");
+        assert!(
+            out.status.success(),
+            "git fast-import failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
     }
 }
 
