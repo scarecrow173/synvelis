@@ -4,14 +4,13 @@
 //! crate, so these fixtures never interpret keys, defaults, or render
 //! outcomes.
 //!
-//! The diff rows pin typed-change coverage: policy v5
-//! `ProjectMetaAdapter` compares `render_policy` as one presence-aware
-//! opaque exact leaf inside the Project singleton, so a
-//! render-policy-only difference reports a deterministic typed
-//! `Modified` change as `Different`/`Complete`. The restore row
-//! measures verbatim persistence. The apply row measures the existing
-//! fail-closed singleton field boundary against the real emitted
-//! change; render-policy apply capability remains unimplemented.
+//! diff rows は typed-change coverage を pin する。policy v5 の
+//! `ProjectMetaAdapter` は `render_policy` を Project singleton 内の
+//! presence-aware opaque exact leaf として比較し、render-policy-only
+//! 差分を deterministic な `Modified` change として報告する。restore
+//! row は verbatim persistence を測定し、apply rows は real emitted
+//! change に対する safe-apply capability、presence branches、journal
+//! replay、undo/redo、fail-closed rejection boundaries を測定する。
 //!
 //! Same headless contract as the other `vcs06_*` matrices: real
 //! GUI/plugin/render/provider/consumer lanes remain `NotRun`
@@ -21,15 +20,17 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use synvelis_project::apply::{
-    ApplyApproval, ApplyChangeIntent, ApplyError, ApplyJournal, ApplyJournalState, ApplySources,
-    ChangeSetSource, InMemoryApplyJournal, ResolvedChangeSet, apply_selected, target_fingerprint,
+    ApplyApproval, ApplyChangeIntent, ApplyError, ApplyJournal, ApplyJournalState, ApplyOutcome,
+    ApplySources, ChangeSetSource, InMemoryApplyJournal, ResolvedChangeSet, apply_selected,
+    target_fingerprint,
 };
 use synvelis_project::controller::{ProjectController, ProjectRevision};
 use synvelis_project::diff::{
     ChangeKind, ChangeSet, ComparisonCompleteness, ComparisonDomain, ComparisonEquality,
-    ComparisonSpec, DIFF_POLICY_VERSION, ObjectKind, compare_snapshots,
+    ComparisonSpec, DIFF_POLICY_VERSION, ObjectKind, SemanticChange, SemanticObjectRef,
+    compare_snapshots,
 };
-use synvelis_project::id::{CounterIdGenerator, ProjectId};
+use synvelis_project::id::{CounterIdGenerator, ProjectId, TrackId};
 use synvelis_project::project::Project;
 use synvelis_project::restore::{
     MissingAssetsPolicy, RestoreBlobSource, RestoreOutcome, RestorePorts, RestoreRequest,
@@ -42,10 +43,14 @@ use synvelis_project::store::{SCHEMA_VERSION, SnapshotEnvelope};
 
 // ── helpers (mirrors vcs06_* matrix files) ───────────────────────
 
-fn controller_with_policy(policy: serde_json::Value) -> ProjectController {
+fn controller_with_optional_policy(policy: Option<serde_json::Value>) -> ProjectController {
     let mut project = Project::new(ProjectId::new(1), "render-policy-fixture");
-    project.render_policy = Some(policy);
+    project.render_policy = policy;
     ProjectController::new(project, Box::new(CounterIdGenerator::new(1)))
+}
+
+fn controller_with_policy(policy: serde_json::Value) -> ProjectController {
+    controller_with_optional_policy(Some(policy))
 }
 
 struct AllPresentProbe;
@@ -147,6 +152,24 @@ fn assert_same_except_render_policy(before: &Project, after: &Project) {
     assert_eq!(before_without, after_without);
 }
 
+fn render_policy_transition_pair(
+    before_policy: Option<serde_json::Value>,
+    after_policy: Option<serde_json::Value>,
+) -> (ProjectController, ImmutableSnapshot, ImmutableSnapshot) {
+    let controller = controller_with_optional_policy(before_policy);
+    let before = snap_live(&controller);
+
+    // Start from the canonical before projection so schema/envelope
+    // bookkeeping such as id_watermark is identical; the authored
+    // delta is exactly `render_policy`.
+    let mut after_project = before.projection.project().clone();
+    after_project.render_policy = after_policy;
+    assert_same_except_render_policy(before.projection.project(), &after_project);
+    let after = snap_project(&after_project);
+
+    (controller, before, after)
+}
+
 fn render_policy_pair() -> (
     ProjectController,
     ImmutableSnapshot,
@@ -156,17 +179,8 @@ fn render_policy_pair() -> (
 ) {
     let alpha = render_policy_alpha();
     let beta = render_policy_beta();
-    let controller = controller_with_policy(alpha.clone());
-    let before = snap_live(&controller);
-
-    // Start from the canonical before projection so schema/envelope
-    // bookkeeping such as id_watermark is identical; the authored
-    // delta is exactly `render_policy`.
-    let mut after_project = before.projection.project().clone();
-    after_project.render_policy = Some(beta.clone());
-    assert_same_except_render_policy(before.projection.project(), &after_project);
-    let after = snap_project(&after_project);
-
+    let (controller, before, after) =
+        render_policy_transition_pair(Some(alpha.clone()), Some(beta.clone()));
     (controller, before, after, alpha, beta)
 }
 
@@ -247,6 +261,36 @@ fn run_apply(
 fn journal_key(intent: &ApplyChangeIntent) -> String {
     let digest = ContentDigest::sha256(&serde_json::to_vec(intent).unwrap());
     format!("apply-{}", digest.to_string().replace(':', ""))
+}
+
+fn intent_for(
+    c: &ProjectController,
+    cs: &ChangeSet,
+    after: &ImmutableSnapshot,
+    change: &SemanticChange,
+) -> ApplyChangeIntent {
+    let fingerprint = target_fingerprint(c.live(), std::slice::from_ref(&change.object)).unwrap();
+    ApplyChangeIntent {
+        change_set_id: cs.key.digest(),
+        source_snapshot_id: after.identity.digest,
+        target_object: change.object.clone(),
+        expected_project_revision: c.live_revision(),
+        selected_change_ids: vec![change.id.clone()],
+        expected_target_fingerprint: fingerprint,
+        approval: ApplyApproval {
+            ticket: "user-approved".into(),
+        },
+    }
+}
+
+fn single_render_policy_apply_change(cs: &ChangeSet) -> &SemanticChange {
+    assert_eq!(cs.changes.len(), 1);
+    let change = &cs.changes[0];
+    assert_eq!(change.object.kind, ObjectKind::Project);
+    assert_eq!(change.kind, ChangeKind::Modified);
+    assert_eq!(change.evidence.fields.len(), 1);
+    assert_eq!(change.evidence.fields[0].field, "render_policy");
+    change
 }
 
 // ── VCS-DIFF-12: render_policy typed-change compare coverage ─────
@@ -391,76 +435,258 @@ fn restore_as_copy_preserves_render_policy_verbatim() {
     let _ = std::fs::remove_dir_all(&parent);
 }
 
-// ── VCS-APPLY-11: render_policy field evidence stays fail-closed ──
+// ── VCS-APPLY-11: render_policy safe apply capability ───────────
 
 #[test]
-fn render_policy_field_evidence_is_fail_closed_unsupported() {
-    let (mut controller, before, after, alpha, _beta) = render_policy_pair();
-    let live_before = controller.live().clone();
-    let revision_before = controller.live_revision();
-    let history_before = controller.history_states().count();
+fn render_policy_real_emitted_change_applies_representative_presence_branches() {
+    let alpha = render_policy_alpha();
+    let beta = render_policy_beta();
+    let cases = [
+        ("absent-to-present", None, Some(alpha.clone())),
+        ("present-to-absent", Some(alpha.clone()), None),
+        (
+            "present-to-different-present",
+            Some(alpha.clone()),
+            Some(beta.clone()),
+        ),
+    ];
 
-    // The real policy-v5 comparison now emits the render-policy change;
-    // the apply surface stays fail-closed against it.
-    let cs = compare(&before, &after);
-    assert_eq!(cs.overall, ComparisonEquality::Different);
-    assert_eq!(cs.changes.len(), 1);
-    assert_eq!(cs.unresolved.len(), 0);
-    let change = cs.changes[0].clone();
-    assert_eq!(change.object.kind, ObjectKind::Project);
-    assert_eq!(change.evidence.fields.len(), 1);
-    assert_eq!(change.evidence.fields[0].field, "render_policy");
+    for (label, before_policy, after_policy) in cases {
+        let (mut controller, before, after) =
+            render_policy_transition_pair(before_policy.clone(), after_policy.clone());
+        let revision_before = controller.live_revision();
+        let history_before = controller.history_states().count();
+        let cs = compare(&before, &after);
+        assert_eq!(cs.overall, ComparisonEquality::Different, "{label}");
+        assert_eq!(cs.completeness, ComparisonCompleteness::Complete, "{label}");
+        assert_eq!(cs.unresolved.len(), 0, "{label}");
+        let change = single_render_policy_apply_change(&cs).clone();
 
-    // The public fingerprint surface also has no render-policy input:
-    // before/after project singleton fingerprints are identical here.
-    assert_eq!(
-        target_fingerprint(controller.live(), std::slice::from_ref(&change.object)).unwrap(),
-        target_fingerprint(
+        // fingerprint extraction も presence-aware であり、同じ Project
+        // singleton が異なる render-policy state を潰さない。
+        let live_fp =
+            target_fingerprint(controller.live(), std::slice::from_ref(&change.object)).unwrap();
+        let after_fp = target_fingerprint(
             after.projection.project(),
-            std::slice::from_ref(&change.object)
-        )
-        .unwrap()
-    );
-
-    let intent = ApplyChangeIntent {
-        change_set_id: cs.key.digest(),
-        source_snapshot_id: after.identity.digest,
-        target_object: change.object.clone(),
-        expected_project_revision: controller.live_revision(),
-        selected_change_ids: vec![change.id.clone()],
-        expected_target_fingerprint: target_fingerprint(
-            controller.live(),
             std::slice::from_ref(&change.object),
         )
-        .unwrap(),
-        approval: ApplyApproval {
-            ticket: "user-approved".into(),
-        },
-    };
+        .unwrap();
+        assert_ne!(live_fp, after_fp, "{label}");
+
+        let intent = intent_for(&controller, &cs, &after, &change);
+        let src = sources_for(&cs, &before, &after);
+        let mut journal = InMemoryApplyJournal::new();
+        let receipt = run_apply(&mut controller, &intent, &src, &mut journal).unwrap();
+
+        assert_eq!(receipt.outcome, ApplyOutcome::Applied, "{label}");
+        assert_eq!(
+            receipt.applied_change_ids,
+            vec![change.id.clone()],
+            "{label}"
+        );
+        assert!(receipt.effects.live_applied, "{label}");
+        assert!(receipt.effects.single_undo_step, "{label}");
+        assert!(!receipt.effects.engine_applied, "{label}");
+        assert_eq!(controller.live().render_policy, after_policy, "{label}");
+        assert_eq!(
+            controller.live_revision().0,
+            revision_before.0 + 1,
+            "{label}"
+        );
+        assert_eq!(
+            controller.history_states().count(),
+            history_before + 1,
+            "{label}"
+        );
+
+        // journal replay は記録済み receipt を返し、2 つ目の undo step
+        // 追加や再 transplant を行わない。
+        let replayed = run_apply(&mut controller, &intent, &src, &mut journal).unwrap();
+        assert_eq!(replayed.outcome, ApplyOutcome::Replayed, "{label}");
+        assert_eq!(
+            controller.history_states().count(),
+            history_before + 1,
+            "{label}"
+        );
+        assert_eq!(controller.live().render_policy, after_policy, "{label}");
+
+        // undo はちょうど 1 step で以前の presence state を復元し、
+        // redo は transplant 後の state を復元する。
+        assert!(controller.undo().unwrap(), "{label}");
+        assert_eq!(controller.live().render_policy, before_policy, "{label}");
+        assert!(controller.redo().unwrap(), "{label}");
+        assert_eq!(controller.live().render_policy, after_policy, "{label}");
+
+        let record = journal.load(&journal_key(&intent)).unwrap().unwrap();
+        match record.state {
+            ApplyJournalState::Applied(recorded) => {
+                assert_eq!(
+                    recorded.applied_change_ids,
+                    vec![change.id.clone()],
+                    "{label}"
+                );
+            }
+            other => panic!("expected terminal Applied journal record for {label}, got {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn render_policy_and_name_in_one_emitted_change_apply_atomically() {
+    let alpha = render_policy_alpha();
+    let beta = render_policy_beta();
+    let controller = controller_with_policy(alpha.clone());
+    let before = snap_live(&controller);
+    let mut after_project = before.projection.project().clone();
+    after_project.name = "renamed-render-policy".into();
+    after_project.render_policy = Some(beta.clone());
+    let after = snap_project(&after_project);
+    let cs = compare(&before, &after);
+    assert_eq!(cs.changes.len(), 1);
+    let change = cs.changes[0].clone();
+    assert_eq!(change.object.kind, ObjectKind::Project);
+    let fields: std::collections::BTreeSet<&str> = change
+        .evidence
+        .fields
+        .iter()
+        .map(|field| field.field.as_str())
+        .collect();
+    assert_eq!(
+        fields,
+        std::collections::BTreeSet::from(["name", "render_policy"])
+    );
+
+    let mut live = controller;
+    let intent = intent_for(&live, &cs, &after, &change);
     let src = sources_for(&cs, &before, &after);
     let mut journal = InMemoryApplyJournal::new();
+    let receipt = run_apply(&mut live, &intent, &src, &mut journal).unwrap();
+
+    assert_eq!(receipt.outcome, ApplyOutcome::Applied);
+    assert_eq!(live.live().name, "renamed-render-policy");
+    assert_eq!(live.live().render_policy(), Some(&beta));
+    assert!(live.undo().unwrap());
+    assert_eq!(live.live().name, "render-policy-fixture");
+    assert_eq!(live.live().render_policy(), Some(&alpha));
+}
+
+#[test]
+fn render_policy_stale_target_fingerprint_fails_closed() {
+    let (controller, before, after, _alpha, beta) = render_policy_pair();
+    let cs = compare(&before, &after);
+    let change = single_render_policy_apply_change(&cs).clone();
+    let intent = intent_for(&controller, &cs, &after, &change);
+    let src = sources_for(&cs, &before, &after);
+
+    let mut gamma = beta.clone();
+    gamma["label"] = serde_json::json!("gamma");
+    let mut stale_live = controller_with_policy(gamma.clone());
+    let revision_before = stale_live.live_revision();
+    let mut journal = InMemoryApplyJournal::new();
+    let err = run_apply(&mut stale_live, &intent, &src, &mut journal).unwrap_err();
+
+    assert!(
+        matches!(err, ApplyError::FingerprintMismatch { .. }),
+        "expected fingerprint mismatch, got {err:?}"
+    );
+    assert_eq!(stale_live.live().render_policy(), Some(&gamma));
+    assert_eq!(stale_live.live_revision(), revision_before);
+    let record = journal.load(&journal_key(&intent)).unwrap().unwrap();
+    assert!(
+        matches!(record.state, ApplyJournalState::Failed { .. }),
+        "expected terminal Failed journal record"
+    );
+}
+
+#[test]
+fn render_policy_apply_with_missing_contextual_target_fails_closed() {
+    let (mut controller, before, after, alpha, _beta) = render_policy_pair();
+    let cs = compare(&before, &after);
+    let change = single_render_policy_apply_change(&cs).clone();
+    let mut intent = intent_for(&controller, &cs, &after, &change);
+    let ghost = SemanticObjectRef {
+        project_id: ProjectId::new(1),
+        kind: ObjectKind::Track,
+        stable_id: TrackId::new(0x0808).to_tagged(),
+        lineage: None,
+    };
+    intent.target_object = ghost.clone();
+    intent.expected_target_fingerprint =
+        target_fingerprint(controller.live(), &[change.object.clone(), ghost.clone()]).unwrap();
+    let src = sources_for(&cs, &before, &after);
+    let mut journal = InMemoryApplyJournal::new();
+    let revision_before = controller.live_revision();
+
+    let err = run_apply(&mut controller, &intent, &src, &mut journal).unwrap_err();
+    assert_eq!(err, ApplyError::TargetMissing { object: ghost });
+    assert_eq!(controller.live().render_policy(), Some(&alpha));
+    assert_eq!(controller.live_revision(), revision_before);
+}
+
+#[test]
+fn render_policy_nested_shape_is_rejected_without_partial_apply() {
+    let (mut controller, before, after, alpha, _beta) = render_policy_pair();
+    let mut cs = compare(&before, &after);
+    cs.changes[0].evidence.fields[0].field = "render_policy.render.tail".into();
+    let change = cs.changes[0].clone();
+    let intent = intent_for(&controller, &cs, &after, &change);
+    let src = sources_for(&cs, &before, &after);
+    let mut journal = InMemoryApplyJournal::new();
+    let revision_before = controller.live_revision();
 
     let err = run_apply(&mut controller, &intent, &src, &mut journal).unwrap_err();
     assert_eq!(
         err,
         ApplyError::UnsupportedField {
             kind: ObjectKind::Project,
-            field: "render_policy".into(),
+            field: "render_policy.render.tail".into(),
         }
     );
-
-    // Fail-closed boundary: no live mutation, no revision or undo
-    // entry, and the journal reaches a terminal Failed record rather
-    // than staying Pending or becoming Applied.
-    assert_eq!(controller.live(), &live_before);
     assert_eq!(controller.live().render_policy(), Some(&alpha));
     assert_eq!(controller.live_revision(), revision_before);
-    assert_eq!(controller.history_states().count(), history_before);
-    let record = journal.load(&journal_key(&intent)).unwrap().unwrap();
-    match record.state {
-        ApplyJournalState::Failed { detail } => {
-            assert!(detail.contains("render_policy"), "{detail}");
-        }
-        other => panic!("expected terminal Failed journal record, got {other:?}"),
-    }
+}
+
+#[test]
+fn render_policy_mixed_with_non_whitelisted_project_field_rejects_without_partial_apply() {
+    let alpha = render_policy_alpha();
+    let beta = render_policy_beta();
+    let mut controller = controller_with_policy(alpha.clone());
+    let before = snap_live(&controller);
+    let mut after_project = before.projection.project().clone();
+    after_project.render_policy = Some(beta);
+    after_project.ppqn.0 = 480;
+    after_project.tempo_map.ppqn = 480;
+    let after = snap_project(&after_project);
+    let cs = compare(&before, &after);
+    assert_eq!(cs.changes.len(), 1);
+    let change = cs.changes[0].clone();
+    assert_eq!(change.object.kind, ObjectKind::Project);
+    assert!(
+        change
+            .evidence
+            .fields
+            .iter()
+            .any(|field| field.field == "render_policy")
+    );
+    assert!(
+        change
+            .evidence
+            .fields
+            .iter()
+            .any(|field| field.field != "render_policy")
+    );
+
+    let intent = intent_for(&controller, &cs, &after, &change);
+    let src = sources_for(&cs, &before, &after);
+    let mut journal = InMemoryApplyJournal::new();
+    let revision_before = controller.live_revision();
+    let err = run_apply(&mut controller, &intent, &src, &mut journal).unwrap_err();
+
+    assert!(
+        matches!(err, ApplyError::UnsupportedField { .. }),
+        "expected unsupported field rejection, got {err:?}"
+    );
+    assert_eq!(controller.live().render_policy(), Some(&alpha));
+    assert_eq!(controller.live().ppqn.0, 960);
+    assert_eq!(controller.live_revision(), revision_before);
 }

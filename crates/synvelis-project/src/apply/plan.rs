@@ -154,17 +154,18 @@ fn change_supported(object: &SemanticObjectRef, change: &SemanticChange) -> Resu
     }
 }
 
-/// Field-evidence gate for the singleton kinds: `Project` accepts
-/// only `name`; `RoutingModel` accepts only `master`. Any other field
-/// diff fails closed as [`ApplyError::UnsupportedField`].
+/// singleton kind の field-evidence gate。`Project` は `name` と opaque
+/// `render_policy` leaf を受理し、`RoutingModel` は `master` のみを受理
+/// する。それ以外の field diff は [`ApplyError::UnsupportedField`] で
+/// fail-closed する。
 fn check_singleton_fields(change: &SemanticChange) -> Result<(), ApplyError> {
-    let allowed: &str = match change.object.kind {
-        ObjectKind::Project => "name",
-        ObjectKind::RoutingModel => "master",
+    let allowed: &[&str] = match change.object.kind {
+        ObjectKind::Project => &["name", "render_policy"],
+        ObjectKind::RoutingModel => &["master"],
         _ => return Ok(()),
     };
     for field in &change.evidence.fields {
-        if field.field != allowed {
+        if !allowed.contains(&field.field.as_str()) {
             return Err(ApplyError::UnsupportedField {
                 kind: change.object.kind,
                 field: field.field.clone(),
@@ -214,7 +215,7 @@ pub(crate) fn plan_changes(
             }
             _ => {}
         }
-        let payload = entity::payload_for(live, after, &change.object, change.kind, is_added)?;
+        let payload = entity::payload_for_change(live, after, &change.object, change, is_added)?;
         planned.push(PlannedWrite {
             object: change.object.clone(),
             change_id: change.id.clone(),

@@ -578,12 +578,24 @@ fn apply_inner(
     // case planning would fail on `Added`-now-present conflicts before
     // the reconcile could run.
     let live = controller.live();
-    let mut objects: BTreeSet<SemanticObjectRef> = BTreeSet::new();
+    let mut selected_objects: BTreeSet<SemanticObjectRef> = BTreeSet::new();
     for change in &changeset.changes {
         if intent.selected_change_ids.contains(&change.id) {
-            objects.insert(change.object.clone());
+            selected_objects.insert(change.object.clone());
         }
     }
+    // 選択済み change set の外側にある contextual target は live に
+    // 存在しなければならない。選択済み object はここでは除外する。
+    // `Added` target は absent が正しく、stale な `Modified` target は
+    // planner 側の kind 規則で拒否されるためである。
+    if !selected_objects.contains(&intent.target_object)
+        && entity::entity_value(live, &intent.target_object)?.is_none()
+    {
+        return Err(ApplyError::TargetMissing {
+            object: intent.target_object.clone(),
+        });
+    }
+    let mut objects = selected_objects;
     objects.insert(intent.target_object.clone());
     let live_fp = entity::fingerprint(live, &objects)?;
     let after_fp = entity::fingerprint(after.projection.project(), &objects)?;

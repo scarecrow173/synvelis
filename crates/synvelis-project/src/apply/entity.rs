@@ -11,7 +11,10 @@ use crate::{
     Error, IdGenerator, Project,
     comp::{Comp, CompRegion, CompTransition, TakeGroup},
     control::{AutomationLane, ModulationAssignment, ModulationSource, ParameterTarget},
-    diff::{ChangeKind, ObjectKind, SemanticObjectRef},
+    diff::{
+        ChangeKind, ObjectKind, SemanticChange, SemanticObjectRef,
+        render_policy as render_policy_coding,
+    },
     id::{
         AssetId, AutomationLaneId, BranchId, BusId, ChainId, ClipId, CompId, CompRegionId,
         CompTransitionId, LaneId, ModulationAssignmentId, ModulationSourceId, NoteId,
@@ -161,6 +164,9 @@ pub(crate) fn entity_value(
             "name": project.name,
             "ppqn": project.ppqn,
             "tempo_map": project.tempo_map,
+            "render_policy": render_policy_coding::render_policy_leaf(
+                project.render_policy.as_ref(),
+            ),
         }))),
         ObjectKind::RoutingModel => Ok(Some(json!({ "master": project.routing.master }))),
         ObjectKind::Track => keyed!(TrackId, &project.tracks),
@@ -320,6 +326,11 @@ fn protected_fields(kind: ObjectKind) -> &'static [&'static str] {
 /// live value for existing entities, to empty for `Added` (children
 /// selected in the same apply populate them during reconcile).
 /// `Reordered` keeps the after value (it is the change itself).
+///
+/// この legacy whole-entity form は、render-policy apply より前の
+/// round-trip contract を持つ merge/variant caller のため、Project
+/// singleton の従来挙動（`name` のみ）を維持する。VCS apply は exact
+/// typed field evidence を運ぶ [`payload_for_change`] を使う。
 pub(crate) fn payload_for(
     live: &Project,
     after: &Project,
@@ -328,9 +339,9 @@ pub(crate) fn payload_for(
     is_added: bool,
 ) -> Result<Value, ApplyError> {
     if object.kind == ObjectKind::Project {
-        // Only `name` is applicable — ppqn/tempo changes are rejected
-        // earlier at field-evidence check time; the payload carries
-        // just the name.
+        // legacy whole-entity payload で適用できるのは `name` のみ。
+        // ppqn/tempo/render_policy は VCS apply の evidence-driven
+        // patch 側で扱い、この caller 境界には持ち込まない。
         return Ok(json!({ "name": after.name }));
     }
     if object.kind == ObjectKind::RoutingModel {
@@ -371,6 +382,45 @@ pub(crate) fn payload_for(
         }
     }
     Ok(payload)
+}
+
+/// typed change evidence から VCS apply payload を構築する。singleton
+/// 以外の kind は [`payload_for`] の whole-entity transplant。Project
+/// singleton は field ごとの patch であり、`render_policy` は compare
+/// と同じ presence-aware canonical leaf encoding で運ぶ。したがって
+/// absence が apply payload 内で JSON `null` へ collapse しない。
+pub(crate) fn payload_for_change(
+    live: &Project,
+    after: &Project,
+    object: &SemanticObjectRef,
+    change: &SemanticChange,
+    is_added: bool,
+) -> Result<Value, ApplyError> {
+    if object.kind != ObjectKind::Project {
+        return payload_for(live, after, object, change.kind, is_added);
+    }
+    let mut patch = serde_json::Map::new();
+    for field in &change.evidence.fields {
+        let value = match field.field.as_str() {
+            "name" => json!(after.name),
+            "render_policy" => {
+                render_policy_coding::render_policy_leaf(after.render_policy.as_ref())
+            }
+            other => {
+                return Err(ApplyError::UnsupportedField {
+                    kind: object.kind,
+                    field: other.to_owned(),
+                });
+            }
+        };
+        patch.insert(field.field.clone(), value);
+    }
+    if patch.is_empty() {
+        return Err(ApplyError::Source {
+            detail: "project change carries no applicable field evidence".into(),
+        });
+    }
+    Ok(Value::Object(patch))
 }
 
 // ---------------------------------------------------------------------------
@@ -444,6 +494,56 @@ fn reseed_past(ids: &mut dyn IdGenerator, max_new_id: u128) -> Result<(), Error>
     Ok(())
 }
 
+/// Project singleton patch を decode して書き込む。未知 field と
+/// 非 canonical leaf はここで拒否し、解釈済みの値だけを `Project`
+/// へ反映する。
+fn write_project_singleton(project: &mut Project, payload: &Value) -> Result<(), Error> {
+    let Some(patch) = payload.as_object() else {
+        return Err(Error::Validation(
+            "project apply payload is not an object".into(),
+        ));
+    };
+    if patch.is_empty() {
+        return Err(Error::Validation("project apply payload is empty".into()));
+    }
+    let mut name = None;
+    let mut render_policy = None;
+    for (field, value) in patch {
+        match field.as_str() {
+            "name" => {
+                let Some(text) = value.as_str() else {
+                    return Err(Error::Validation(
+                        "project apply name payload is not a string".into(),
+                    ));
+                };
+                name = Some(text.to_owned());
+            }
+            "render_policy" => {
+                let Some(encoded) = value.as_str() else {
+                    return Err(Error::Validation(
+                        "project apply render_policy payload is not a leaf string".into(),
+                    ));
+                };
+                let decoded = render_policy_coding::decode_render_policy_leaf(encoded)
+                    .map_err(Error::Validation)?;
+                render_policy = Some(decoded);
+            }
+            other => {
+                return Err(Error::Validation(format!(
+                    "unsupported project apply payload field: {other}"
+                )));
+            }
+        }
+    }
+    if let Some(name) = name {
+        project.name = name;
+    }
+    if let Some(policy) = render_policy {
+        project.render_policy = policy;
+    }
+    Ok(())
+}
+
 fn write_entity(
     project: &mut Project,
     after: &Project,
@@ -460,15 +560,7 @@ fn write_entity(
         }};
     }
     match object.kind {
-        ObjectKind::Project => {
-            #[derive(serde::Deserialize)]
-            #[serde(deny_unknown_fields)]
-            struct NameOnly {
-                name: String,
-            }
-            let view: NameOnly = from_value(payload, "project name")?;
-            project.name = view.name;
-        }
+        ObjectKind::Project => write_project_singleton(project, &payload)?,
         ObjectKind::RoutingModel => {
             #[derive(serde::Deserialize)]
             #[serde(deny_unknown_fields)]

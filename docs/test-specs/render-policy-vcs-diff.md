@@ -57,8 +57,10 @@ domain filter・apply 境界を既存 VCS-02 契約どおりに報告する。
   typed change かつ `Complete`（`PartialProjection` なし）。
 - `ComparisonSpec.domains` から Project を外すと
   render-policy-only 差分は `Equal`（domain filter 契約）。
-- apply surface は real emitted change を
-  `ApplyError::UnsupportedField` で fail-closed し project 不変。
+- apply surface 自体の capability/rejection 契約は
+  `docs/test-specs/render-policy-vcs-apply.md` で検証する。本 diff
+  test-spec は compare が emit する typed evidence の形状だけを
+  保証する。
 - AA（identical bytes）は fast path で `Equal`。
 - 比較は read-only oracle — controller の live project・
   revision・history を変更しない。
@@ -79,9 +81,9 @@ domain filter・apply 境界を既存 VCS-02 契約どおりに報告する。
 - Given schema v14 envelope を migration ladder で resolve した
   snapshot、When current absence/presence と比較、Then absence
   同士は `Equal`・presence とは typed change で `Complete`。
-- Given real emitted change を含む ChangeSet、When
-  `apply_selected` を実行、Then `ApplyError::UnsupportedField`・
-  live project/revision/history 不変・journal は terminal `Failed`。
+- Given real emitted typed change、When apply surface がそれを
+  消費、Then 比較 evidence は `render_policy` 1 leaf のまま
+  内部 key へ分解されない（apply 結果本体は apply test-spec）。
 
 ## Guarantees
 
@@ -95,8 +97,8 @@ domain filter・apply 境界を既存 VCS-02 契約どおりに報告する。
 
 ## Non-goals
 
-- render-policy change の apply transplant（別 Issue）。
-- `target_fingerprint`/`payload_for`/singleton gate の拡張。
+- render-policy change の apply transplant 本体（
+  `docs/specs/render-policy-vcs-apply.md` の責務）。
 - merge engine/guard（`render-policy-not-in-vcs02-projection`）
   の整理。
 - persistence 層の `Some(Value::Null)` 表現変更（`project.rs`

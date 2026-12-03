@@ -123,19 +123,17 @@ digest 衝突による silent equality は起きない（
 `vcs02_render_policy_diff.rs` が `before.digest != after.digest`
 を pin）。
 
-### D7: apply surface — 変更なし・real emitted change で fail-closed 観測
+### D7: apply surface との責務分離
 
-`target_fingerprint`/`payload_for`/singleton field gate は拡張
-しない（editable scope 外かつ非目標）。policy v5 で実際に
-emit されるようになった render_policy change をそのまま
-`apply_selected` に渡し、既存 gate が `ApplyError::
-UnsupportedField { kind: Project, field: "render_policy" }` で
-mutation 前に拒否し journal が terminal `Failed` に到達する
-ことを観測する。prior slice の synthetic fixture（公開型で
-change を手組みするもの）は削除し、real emitted change に
-置き換える — これは VCS-APPLY-11 の正直な更新であって apply
-capability の実装ではない。ledger の VCS-APPLY-11 は
-`Unsupported` のまま。
+compare slice 当時は `target_fingerprint`/`payload_for`/singleton
+field gate を拡張せず、real emitted change が `UnsupportedField`
+で拒否されることを境界観測した。sv#808 で apply capability が
+実装された現在、この記述は歴史的な scope 注記であり現行契約
+ではない。現行では diff 側が presence-aware canonical encoding
+の正本を提供し、apply 側が同じ encoding を fingerprint と
+payload に再利用する。apply の判断・検証は
+`docs/designs/render-policy-vcs-apply.md` と
+`docs/test-specs/render-policy-vcs-apply.md` を正本とする。
 
 ### D8: merge engine/guard — 本 slice では触らない
 
@@ -147,9 +145,10 @@ editable scope 外。非目標として docs/PR に明記する。
 
 ## File map
 
+- `crates/synvelis-project/src/diff/render_policy.rs` —
+  `write_canonical_json`・`render_policy_leaf`・apply 用 decoder
 - `crates/synvelis-project/src/diff/adapters.rs` —
-  `write_canonical_json`・`render_policy_leaf`・Project singleton
-  view への leaf 追加
+  共有 encoder を使う Project singleton view への leaf 追加
 - `crates/synvelis-project/src/diff/types.rs` —
   `DIFF_POLICY_VERSION` = 5
 - `crates/synvelis-project/tests/vcs02_render_policy_diff.rs` —
@@ -157,14 +156,15 @@ editable scope 外。非目標として docs/PR に明記する。
   opaque exact leaf・pre-v15 migration ladder・domain exclusion・
   persistence boundary pin）
 - `crates/synvelis-project/tests/vcs06_render_policy_matrix.rs` —
-  gap pin を typed-change pin へ flip・apply test を real
-  emitted change へ更新
+  gap pin を typed-change pin へ flip。apply rows は sv#808 で
+  safe-apply capability/rejection matrix へ更新
 - `crates/synvelis-project/tests/vcs02_diff.rs` — policy pin
   literal のみ
 - `evidence/reports/vcs-06-fixture-matrix-ledger.md` —
   VCS-DIFF-12 flip・VCS-APPLY-11 更新・env 更新
 - `evidence/sv97/render-policy-vcs-diff-verification.{md,jsonl}` —
-  本 slice の verification evidence
+  compare slice の verification evidence（sv#808 apply evidence は
+  `evidence/sv808/`）
 
 ## Risks / rollback
 
