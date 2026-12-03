@@ -1,0 +1,210 @@
+[test] $ cargo test --locked -p synvelis-gateway effects_uncovered_write_denies_exact_scope
+   Compiling synvelis-gateway v0.1.0 (G:\orca\workspaces\synvelis\sv659-scope-effects-proof\crates\synvelis-gateway)
+   Compiling synvelis-script v0.1.0 (G:\orca\workspaces\synvelis\sv659-scope-effects-proof\crates\synvelis-script)
+   Compiling synvelis-automation v0.1.0 (G:\orca\workspaces\synvelis\sv659-scope-effects-proof\crates\synvelis-automation)
+mbx[progress]: 15s elapsed; 0 hits, 1 misses, 0 bypassed, 3 not looked up; ~0s compiler work saved
+mbx[progress]: 30s elapsed; 0 hits, 1 misses, 0 bypassed, 31 not looked up; ~0s compiler work saved
+mbx[progress]: 45s elapsed; 0 hits, 1 misses, 0 bypassed, 36 not looked up; ~0s compiler work saved
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 54.69s
+     Running unittests src\lib.rs (target\debug\deps\synvelis_gateway-299b68ab338192e3.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 13 filtered out; finished in 0.00s
+
+     Running unittests src\bin\gw10_report.rs (target\debug\deps\gw10_report-294c5d1f3ac13b65.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\authorization.rs (target\debug\deps\authorization-559f432fa32482e4.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 74 filtered out; finished in 0.00s
+
+     Running tests\autx06_live_adapters.rs (target\debug\deps\autx06_live_adapters-7b8de249a03f323b.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s
+
+     Running tests\cb06_strip_gateway.rs (target\debug\deps\cb06_strip_gateway-0225a25adf4b3fcf.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.00s
+
+     Running tests\cb10_variant_actions.rs (target\debug\deps\cb10_variant_actions-eff86fe1fb5ca51b.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 14 filtered out; finished in 0.00s
+
+     Running tests\cb11_ai_vcs_off.rs (target\debug\deps\cb11_ai_vcs_off-579f38b08d6d02d6.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+
+     Running tests\cli_adapter.rs (target\debug\deps\cli_adapter-d151fa184c51ceb8.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 30 filtered out; finished in 0.00s
+
+     Running tests\commit_gate.rs (target\debug\deps\commit_gate-e542f136e4ded1ee.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 22 filtered out; finished in 0.00s
+
+     Running tests\context.rs (target\debug\deps\context-469e255c8242e53d.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 43 filtered out; finished in 0.00s
+
+     Running tests\contract.rs (target\debug\deps\contract-5d673b88b889dafc.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 42 filtered out; finished in 0.00s
+
+     Running tests\ctl_01.rs (target\debug\deps\ctl_01-70a033dd27f29f71.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
+
+     Running tests\fixtures.rs (target\debug\deps\fixtures-b63499d9be1fb2f9.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.00s
+
+     Running tests\formal_journal\main.rs (target\debug\deps\formal_journal-938b20b7ddaa216e.exe)
+mbx[progress]: 1m elapsed; 0 hits, 1 misses, 0 bypassed, 36 not looked up; ~0s compiler work saved
+
+running 1 test
+test policy::effects_uncovered_write_denies_exact_scope ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 53 filtered out; finished in 0.00s
+
+     Running tests\gw04_bindings.rs (target\debug\deps\gw04_bindings-afae28c5e66f3840.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 12 filtered out; finished in 0.00s
+
+     Running tests\gw10_authorization.rs (target\debug\deps\gw10_authorization-218d4f2abe53371b.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 25 filtered out; finished in 0.00s
+
+     Running tests\gw10_concurrency.rs (target\debug\deps\gw10_concurrency-6b09b7c102a293a5.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.00s
+
+     Running tests\gw10_contract.rs (target\debug\deps\gw10_contract-42bd0a735d615cf6.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+
+     Running tests\gw10_harness.rs (target\debug\deps\gw10_harness-4edac73fb03dbc16.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.00s
+
+     Running tests\gw10_job.rs (target\debug\deps\gw10_job-47bb74009750054e.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.00s
+
+     Running tests\gw10_mcp.rs (target\debug\deps\gw10_mcp-bbca84e3f9525c88.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.00s
+
+     Running tests\gw10_persistence.rs (target\debug\deps\gw10_persistence-04f4609d401b2e95.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.00s
+
+     Running tests\gw10_project.rs (target\debug\deps\gw10_project-6e00e09e4554f279.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.00s
+
+     Running tests\gw10_system.rs (target\debug\deps\gw10_system-6bed709d84f9766e.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.00s
+
+     Running tests\job.rs (target\debug\deps\job-d13d89a2f95e9436.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 23 filtered out; finished in 0.00s
+
+     Running tests\mcp_adapter.rs (target\debug\deps\mcp_adapter-37c86117286dda0e.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 27 filtered out; finished in 0.00s
+
+     Running tests\prepare.rs (target\debug\deps\prepare-984b0000abaeb48a.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 32 filtered out; finished in 0.00s
+
+     Running tests\prepare_regressions.rs (target\debug\deps\prepare_regressions-51528705fe9afe86.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.00s
+
+     Running tests\proposal.rs (target\debug\deps\proposal-62d462c38c000939.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 30 filtered out; finished in 0.00s
+
+     Running tests\proposal_regressions.rs (target\debug\deps\proposal_regressions-b7f2aad66f469594.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 16 filtered out; finished in 0.00s
+
+     Running tests\schema_compat.rs (target\debug\deps\schema_compat-baa6da6dab03e952.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.00s
+
+     Running tests\script_action.rs (target\debug\deps\script_action-2c84c836c2bac216.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.00s
+
+     Running tests\sv517_render_actions.rs (target\debug\deps\sv517_render_actions-a96e080e9d7b30d0.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.00s
+
+mbx[cache]: 0 hits, 1 misses, 36 not looked up, 37 incremental; 0 B downloaded, 0 B uploaded, 0 B stored locally
+mbx[savings]: 382136 compilations retrieved with a straight face.

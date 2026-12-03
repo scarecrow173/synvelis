@@ -30,14 +30,19 @@ use synvelis_gateway::grant::{
 use synvelis_gateway::id::{AdapterId, GrantRef, ProactivePermitRef, TaskRef};
 use synvelis_gateway::outcome::GatewayError;
 use synvelis_gateway::policy::GrantPolicy;
+use synvelis_gateway::prepare::{PrepareAuthorizer, PreparedEffects};
 use synvelis_gateway::request::{
     CallerIdentity, Consistency, OperationTarget, OriginKind, Principal, PrincipalKind,
     ResourceKind, ResourceRef, TimeDomain, TypedRange,
 };
 use synvelis_gateway::schema::SchemaVersion;
-use synvelis_gateway::snapshot::ProjectOracle;
+use synvelis_gateway::snapshot::{MemorySnapshotSource, ProjectOracle, SnapshotSource, attributes};
 use synvelis_gateway::store::{
     Activation, AuthorizedTask, GrantRecord, InMemoryPolicyStore, PolicyStore, ProactivePermit,
+};
+use synvelis_gateway::{
+    ContextBudget, ContextProjectionEngine, GatewayOutcome, NoSelectionSource, PrepareBudget,
+    PrepareEngine, PreparePolicy, ProposalStore,
 };
 use synvelis_project::{
     Asset, AssetId, Clip, ClipExtent, ClipId, ClipPlacement, ClipPlayback, Lane, LaneId,
@@ -1234,4 +1239,350 @@ fn system_clock_smoke_type_integration_only() {
     let clock: Arc<dyn PolicyClock> = Arc::new(SystemClock);
     let instant = clock.now();
     assert!(instant.raw() > 0);
+}
+
+// ── Real prepared-effects authorization conformance ─────────
+
+struct RecordingPrepareAuthorizer {
+    inner: PreparePolicy,
+    effects: Mutex<Vec<(PreparedEffects, Arc<dyn ResourceOracle>)>>,
+    emissions: Mutex<
+        Vec<(
+            BTreeSet<synvelis_gateway::capability::DataAccessClass>,
+            bool,
+        )>,
+    >,
+}
+
+impl RecordingPrepareAuthorizer {
+    fn new(store: Arc<dyn PolicyStore>, clock: Arc<dyn PolicyClock>) -> Self {
+        Self {
+            inner: PreparePolicy::new(store, clock),
+            effects: Mutex::new(Vec::new()),
+            emissions: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn effect_calls(&self) -> Vec<PreparedEffects> {
+        self.effects
+            .lock()
+            .expect("recorded effects poisoned")
+            .iter()
+            .map(|(prepared, _)| prepared.clone())
+            .collect()
+    }
+
+    fn fact_oracles(&self) -> Vec<Arc<dyn ResourceOracle>> {
+        self.effects
+            .lock()
+            .expect("recorded effects poisoned")
+            .iter()
+            .map(|(_, facts)| facts.clone())
+            .collect()
+    }
+
+    fn emission_calls(
+        &self,
+    ) -> Vec<(
+        BTreeSet<synvelis_gateway::capability::DataAccessClass>,
+        bool,
+    )> {
+        self.emissions
+            .lock()
+            .expect("recorded emissions poisoned")
+            .clone()
+    }
+}
+
+impl PrepareAuthorizer for RecordingPrepareAuthorizer {
+    fn authorize_effects(
+        &self,
+        req: &synvelis_gateway::request::OperationRequest,
+        capability: &CapabilityDescriptor,
+        prepared: &PreparedEffects,
+        facts: Arc<dyn ResourceOracle>,
+    ) -> AuthorizationDecision {
+        self.effects
+            .lock()
+            .expect("recorded effects poisoned")
+            .push((prepared.clone(), facts.clone()));
+        self.inner
+            .authorize_effects(req, capability, prepared, facts)
+    }
+
+    fn authorize_emission(
+        &self,
+        req: &synvelis_gateway::request::OperationRequest,
+        capability: &CapabilityDescriptor,
+        classes: &BTreeSet<synvelis_gateway::capability::DataAccessClass>,
+        external: bool,
+    ) -> AuthorizationDecision {
+        self.emissions
+            .lock()
+            .expect("recorded emissions poisoned")
+            .push((classes.clone(), external));
+        self.inner
+            .authorize_emission(req, capability, classes, external)
+    }
+}
+
+struct PrepareLatestOracle {
+    source: Arc<MemorySnapshotSource>,
+}
+
+impl ResourceOracle for PrepareLatestOracle {
+    fn facts(&self, project: ProjectId, resource: &ResourceRef) -> ResourceFacts {
+        let Some(revision) = self.source.latest_revision(project) else {
+            return ResourceFacts::Unresolved;
+        };
+        let Some(state) = self.source.pin(project, revision) else {
+            return ResourceFacts::Unresolved;
+        };
+        match attributes(&state, resource) {
+            Some(attrs) => ResourceFacts::Known(attrs),
+            None => ResourceFacts::Unresolved,
+        }
+    }
+}
+
+fn clip() -> ResourceRef {
+    ResourceRef::Clip(ClipId::new(11))
+}
+
+fn prepare_project_fixture() -> Project {
+    let mut project_state = Project::new(project(), "sv659-prepare-fixture");
+    project_state.id_watermark = 1_000;
+    let track = TrackId::new(3);
+    let lane = LaneId::new(4);
+    let source_id = SourceId::new(SOURCE_RAW);
+    project_state.tracks.insert(
+        track,
+        Track {
+            id: track,
+            name: "track".to_owned(),
+            lane_ids: vec![lane],
+        },
+    );
+    project_state.lanes.insert(
+        lane,
+        Lane {
+            id: lane,
+            track_id: track,
+            clip_ids: vec![ClipId::new(11)],
+        },
+    );
+    project_state.assets.insert(
+        AssetId::new(5),
+        Asset {
+            id: AssetId::new(5),
+            digest: "sha256:asset5".to_owned(),
+        },
+    );
+    project_state.sources.insert(
+        source_id,
+        Source {
+            id: source_id,
+            asset_id: AssetId::new(5),
+            content_digest: "sha256:source10".to_owned(),
+            state: SourceState::Verified,
+        },
+    );
+    project_state.clips.insert(
+        ClipId::new(11),
+        Clip {
+            id: ClipId::new(11),
+            lane_id: lane,
+            source_id,
+            placement: ClipPlacement {
+                anchor: TimeAnchor::Musical(MusicalTick::new(120)),
+                extent: ClipExtent::Musical(MusicalDuration::new(240).expect("nonzero duration")),
+            },
+            playback: ClipPlayback {
+                source_region: SourceRange::try_new(
+                    SourceFrame::new(0).expect("zero frame"),
+                    SourceFrame::new(48_000).expect("nonzero frame"),
+                )
+                .expect("valid source range"),
+                mapping: PlaybackMapping::Natural,
+            },
+            muted: false,
+        },
+    );
+    project_state
+}
+
+fn prepare_grant() -> Grant {
+    let mut grant = valid_grant(Some(2), None);
+    grant.capabilities = BTreeSet::from([
+        cap_ref("synvelis.operation.prepare", 0),
+        cap_ref("synvelis.clip.mute", 0),
+    ]);
+    grant.data_access = DataAccessSet::of([
+        synvelis_gateway::capability::DataAccessClass::MetadataRead,
+        synvelis_gateway::capability::DataAccessClass::ExternalDisclosure,
+    ]);
+    grant.scope = ResourceScope::Exact {
+        resources: BTreeSet::from([clip()]),
+    };
+    grant
+}
+
+fn prepare_wire() -> Value {
+    json!({
+        "request_id": "sv659-prepare-scope-effects",
+        "capability": {"id": "synvelis.operation.prepare", "version": {"major": 1, "minor": 0}},
+        "schema": {"name": "synvelis.operation.prepare.input", "version": {"major": 1, "minor": 0}},
+        "project": project().to_tagged(),
+        "args": {"operation": {
+            "capability": {"id": "synvelis.clip.mute", "version": {"major": 1, "minor": 0}},
+            "target": {"shape": "resource", "kind": "clip", "id": ClipId::new(11).to_tagged()},
+            "args": {"muted": true},
+        }},
+        "consistency": {"kind": "expected-revision", "revision": 10},
+        "task": TASK_TEXT,
+        "grant": GRANT_TEXT,
+    })
+}
+
+struct PreparedConformanceRig {
+    engine: Arc<PrepareEngine>,
+    gateway: Gateway,
+    authorizer: Arc<RecordingPrepareAuthorizer>,
+}
+
+fn prepared_conformance_rig() -> PreparedConformanceRig {
+    let store = Arc::new(InMemoryPolicyStore::new());
+    store.issue_task(valid_task());
+    store.issue_grant(prepare_grant());
+    let clock: Arc<dyn PolicyClock> = Arc::new(ManualClock::new(PolicyInstant::new(1_000)));
+    let source = Arc::new(MemorySnapshotSource::new());
+    source.commit(project(), ProjectRevision(10), prepare_project_fixture());
+    let oracle: Arc<dyn ResourceOracle> = Arc::new(PrepareLatestOracle {
+        source: source.clone(),
+    });
+    let context = Arc::new(ContextProjectionEngine::new(
+        source,
+        Arc::new(NoSelectionSource),
+        Arc::new(GrantPolicy::new(
+            store.clone(),
+            clock.clone(),
+            oracle.clone(),
+        )),
+        clock.clone(),
+        ContextBudget::default(),
+    ));
+    let proposals = Arc::new(ProposalStore::new(clock.clone(), 60_000, 30_000, 16));
+    let gateway_policy = GrantPolicy::new(store.clone(), clock.clone(), oracle);
+    let authorizer = Arc::new(RecordingPrepareAuthorizer::new(store, clock));
+    let engine = Arc::new(PrepareEngine::new(
+        context,
+        authorizer.clone(),
+        PrepareBudget::default(),
+        proposals,
+    ));
+    let mut gateway = Gateway::with_evaluator(Box::new(gateway_policy));
+    engine
+        .install(&mut gateway)
+        .expect("prepare engine installs");
+    PreparedConformanceRig {
+        engine,
+        gateway,
+        authorizer,
+    }
+}
+
+/// The public `synvelis.operation.prepare` path feeds the real derived
+/// effect metadata into `evaluate_effects`. The expectations here are
+/// handwritten from the operation contract: the provisional gate sees
+/// the target's impact set, the derived gate sees exactly the clip
+/// write, and the retained record is the same metadata the commit path
+/// will consume. This test is conformance evidence, not a proof oracle.
+#[test]
+fn prepared_effects_metadata_feeds_public_authorization_path() {
+    let mut rig = prepared_conformance_rig();
+    let outcome = rig
+        .gateway
+        .handle(&prepare_wire(), agent_caller())
+        .expect("clip mute preparation succeeds");
+    let GatewayOutcome::Completed { result } = outcome else {
+        panic!("prepare must complete synchronously");
+    };
+    let proposal = result["proposal"].as_str().expect("proposal id").to_owned();
+
+    let calls = rig.authorizer.effect_calls();
+    assert_eq!(calls.len(), 2, "provisional and derived gates both run");
+    let clip_ref = clip();
+    let provisional = &calls[0];
+    assert_eq!(provisional.scoped.reads, vec![clip_ref]);
+    assert_eq!(provisional.scoped.writes, Vec::new());
+    assert_eq!(provisional.scoped.creates, Vec::new());
+    assert_eq!(provisional.scoped.deletes, Vec::new());
+    assert_eq!(provisional.scoped.unsupported, Vec::<String>::new());
+    assert_eq!(
+        provisional.capabilities,
+        vec![cap_ref("synvelis.clip.mute", 0)]
+    );
+
+    let derived = &calls[1];
+    assert_eq!(derived.scoped.reads, vec![clip_ref]);
+    assert_eq!(derived.scoped.writes, vec![clip_ref]);
+    assert_eq!(derived.scoped.creates, Vec::new());
+    assert_eq!(derived.scoped.deletes, Vec::new());
+    assert_eq!(derived.scoped.disclosures, Vec::new());
+    assert_eq!(derived.scoped.external_transfers, 0);
+    assert_eq!(derived.scoped.unsupported, Vec::<String>::new());
+    assert_eq!(derived.after_states, Vec::new());
+    assert_eq!(derived.capabilities, vec![cap_ref("synvelis.clip.mute", 0)]);
+
+    let record = rig
+        .engine
+        .prepared(&synvelis_gateway::id::ProposalRef::new(&proposal).expect("proposal ref"))
+        .expect("retained prepared record");
+    let writes: Vec<_> = record
+        .prepared
+        .effects
+        .iter()
+        .filter(|effect| effect.kind == synvelis_gateway::capability::EffectKind::Write)
+        .collect();
+    assert_eq!(writes.len(), 1);
+    assert_eq!(writes[0].resource, clip_ref);
+    assert_eq!(
+        writes[0].before.as_ref().expect("before").kind,
+        ResourceKind::Clip
+    );
+    assert_eq!(
+        writes[0].after.as_ref().expect("after").kind,
+        ResourceKind::Clip
+    );
+    assert_eq!(
+        writes[0].before_detail.as_ref().expect("before detail")["muted"],
+        json!(false)
+    );
+    assert_eq!(
+        writes[0].after_detail.as_ref().expect("after detail")["muted"],
+        json!(true)
+    );
+
+    let oracles = rig.authorizer.fact_oracles();
+    assert_eq!(oracles.len(), 2);
+    for oracle in oracles {
+        let facts = oracle.facts(project(), &clip_ref);
+        let ResourceFacts::Known(attrs) = facts else {
+            panic!("pinned oracle must resolve the base clip");
+        };
+        assert_eq!(attrs.kind, ResourceKind::Clip);
+        assert_eq!(attrs.owner, Some(ResourceRef::Lane(LaneId::new(4))));
+        assert_eq!(
+            oracle.facts(project(), &ResourceRef::Clip(ClipId::new(999))),
+            ResourceFacts::Unresolved
+        );
+    }
+
+    assert_eq!(
+        rig.authorizer.emission_calls(),
+        vec![(
+            BTreeSet::from([synvelis_gateway::capability::DataAccessClass::MetadataRead]),
+            true,
+        )]
+    );
 }

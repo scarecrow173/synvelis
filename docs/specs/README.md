@@ -234,6 +234,7 @@ Directory: `docs/specs`
 | SPEC-TiM01pPqNiNpUt00000001 | TIM-01 任意 PPQN 入力の headless 契約 | approved | [tim-01-ppqn-input.md](./tim-01-ppqn-input.md) |
 | SPEC-sv274-native-luau-analyzer | SV274: native Luau analyzer の CLI 契約 | approved | [sv274-native-luau-analyzer.md](./sv274-native-luau-analyzer.md) |
 | SPEC-4NKf3XN1oZEBspw2ux67kM | CTL-02 パラメータ snapshot 消費基盤 | proposed | [ctl-02-param-snapshot-consumer.md](./ctl-02-param-snapshot-consumer.md) |
+| SPEC-126tim02liveMidiInputApp01 | TIM-02 live MIDI input app composition — explicit headless subscription slice (synvelis#126) | proposed | [tim-02-live-midi-input-app.md](./tim-02-live-midi-input-app.md) |
 
 ## Settled <!-- doc-suite:settled-index -->
 

@@ -340,3 +340,17 @@ GP-P01 の lookup 合成と一律拒否、および GP-P12 の集合述語から
 mutation は `M-SV659-FILE-CONSUME-SKIP` とし、`FilePolicyStore::try_consume_apply` が durable `Consume` append をスキップする。conformance lane が observable state/trace の不一致または reopen 後の消費欠落を検出することを確認し、完全 revert・diff zero・post-revert Pass を残す。この mutation は oracle の検出能力証拠であり、assurance kind を引き上げない。
 
 対象外は FS crash、append/fsync fault、並行 revoke/commit、project fence、durable ordering、Recovery model、scope/effects exact bounded proof、Dynamic/Snapshot scope 全域、transport 認証、実 executor、時計源の単調性である。selective regression 3 件は既存 proof の再実行証拠であり、本 slice の conformance を新しい形式証明へ拡大しない。
+
+
+## slice 13 Exact scope/effects proof
+
+| ID | 対象 | 入力境界 | 独立 oracle / 接続 | 判定 |
+| --- | --- | --- | --- | --- |
+| S13-P08-MEMBER | Exact membership | 2 resource の空/member/non-member/both subset | `exact_resource_membership` の handwritten truth table | member のみ true |
+| S13-P08-FACT | Known/Unresolved coverage | Known flag × membership boolean の 4 行 | `exact_fact_coverage` truth table | Known member のみ coverage |
+| S13-P10-EFFECTS | scoped effects ordering | resource 最大2、transfer 0/1、正例＋unsupported/read/write/delete/create/disclosure/transfer 欠陥 | coverage/create/class closure の呼出し回数を含む handwritten truth table | unsupported → resource → create → class/transfer、lazy short-circuit |
+| S13-CONTAINER | production `BTreeSet` shell | membership 4 行＋Known/Unresolved 合成 | `exact_resource_btree_shell_matches_bounded_truth_table` | shell が射影と一致 |
+| S13-PUBLIC | 公開 `evaluate_effects` | covered read + Exact 外 write、RequestApply/Commit | `effects_uncovered_write_denies_exact_scope` | `target outside grant scope` |
+| S13-PREPARED | 実 prepared effects metadata |公開 `synvelis.operation.prepare` の clip mute | recording authorizer に実 `PreparedEffects`/facts oracle、retained record と独立期待表 | provisional/derived 2 回、write metadata と emission が一致 |
+
+unsupported effect は prepare が derivation completeness を先に拒否するため authorizer 経由の real prepared effects では到達しない。disclosure は `authorize_emission` の実呼出しで接続し、provider transfer は現行 derivation が emit しないため Unsupported とする。`BTreeSet` internals/iterator completeness、Dynamic/Snapshot、related closure、GP-P09、effects 導出全域は対象外である。

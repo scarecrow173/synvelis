@@ -1,0 +1,5 @@
+--- a/crates/synvelis-gateway/src/policy.rs
++++ b/crates/synvelis-gateway/src/policy.rs
+@@ scoped_effects_denial mutation: write effects are not chained into scope coverage
+-    for resource in input.reads.iter().chain(input.writes).chain(input.deletes) {
++    for resource in input.reads.iter().chain(input.deletes) {
