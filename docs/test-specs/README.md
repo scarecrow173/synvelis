@@ -567,3 +567,4 @@ Directory: `docs/test-specs`
 | TSPEC-036Sv97CloseoutEval01 | sv#97 closeout evaluation — evidence 照合表と close 判定材料の検証仕様 | approved | [sv97-closeout-evaluation.md](./sv97-closeout-evaluation.md) |
 | TSPEC-hRhe9SmlpSoeZNMNu9PU2gYQQ | SV#28 Ruviform pin 更新 検証仕様（c6d87d19 → 29ee7958） | approved | [sv28-ruviform-pin-29ee7958.md](./sv28-ruviform-pin-29ee7958.md) |
 | TSPEC-vcs-git-large-history | VCS-GIT large-history bounded-resource tests | approved | [vcs-git-large-history.md](./vcs-git-large-history.md) |
+| — | sv659 closeout reassessment — 検証設計 | draft | [sv659-closeout-reassessment.md](./sv659-closeout-reassessment.md) |

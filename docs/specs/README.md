@@ -241,6 +241,7 @@ Directory: `docs/specs`
 
 | SPEC-6tYY13RWfOM8WHVKjIWqJHKpb | SV#28 Ruviform pin 更新仕様（c6d87d19 → 29ee7958） | approved | [sv28-ruviform-pin-29ee7958.md](./sv28-ruviform-pin-29ee7958.md) |
 | SPEC-vcs-git-large-history | VCS-GIT large-history bounded-resource inquiry | approved | [vcs-git-large-history.md](./vcs-git-large-history.md) |
+| — | sv659 closeout reassessment — close 判定仕様 | draft | [sv659-closeout-reassessment.md](./sv659-closeout-reassessment.md) |
 ## Settled <!-- doc-suite:settled-index -->
 
 | ID | Title | Status | File |
