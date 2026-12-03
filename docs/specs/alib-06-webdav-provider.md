@@ -4,7 +4,7 @@ type: "spec"
 status: "implemented"
 title: "ALIB-06 — WebDAV File-Server Provider（strong ETag/If-Match pin・conditional read・auth・cancel）（synvelis-library slice）"
 created: "2026-11-09"
-updated: "2026-11-25"
+updated: "2026-12-03"
 owners: ["scarecrow173"]
 relations:
   source:
@@ -73,9 +73,10 @@ synvelis#633 が導入した補助 lane（`docker/verify.sh` —
 localhost の Apache `mod_dav` + TLS + Basic 認証に、
 `docker/webdav-probe` が実 `WebDavProvider` を通す）で確認
 済みである（実測: `evidence/sv633/`・`evidence/sv90/`）。実
-network 障害・実 OS credential store・実 GUI・Cross OS は
-引き続き本 slice の対象外であり、capability として正直に
-宣言し、NotRun/Unsupported を Pass にしない。
+network 障害・実 GUI・Cross OS は引き続き本 slice の対象外であり、
+capability として正直に宣言し、NotRun/Unsupported を Pass にしない。
+Windows の実 OS credential store は docker lane で production resolver
+経路を実測し、macOS/Linux は typed Unsupported/NotRun のまま残す。
 
 SMB/NAS・SVN・P4・S3 は将来独立 Adapter であり、本 Issue は
 WebDAV/File Server adapter のみを約束する。
@@ -197,11 +198,11 @@ strong validator による conditional pin が唯一の強い固定手段
   配線。Project Commit/Asset 正本との統合は #86 の公開
   契約（`import_verified`）で行い、本 slice は provider+pin
   の供給側のみ。
-- 実 WebDAV Server・実 network・実 OS credential store・
+- 実 WebDAV Server 全般・実 network・macOS/Linux credential backend・
   Digest/Negotiate 等の auth scheme（`Authorization`
-  header value は opaque に転送するのみ）・GUI。
-  https/TLS transport 自体は実装済みであり、対象外は実
-  server・実 network に依存する検証に限る。
+  header value は opaque に転送するのみ）・GUI。Windows の実 OS
+  credential store は docker lane で検証し、他 server 実装や実 network
+  に依存する検証だけを対象外とする。
 - SMB/NAS・SVN・P4・S3 adapter、WebDAV locking/
   versioning（RFC 3253/4918 lock・`DAV:` version props）、
   `SEARCH` method、CalDAV/CardDAV。
@@ -287,8 +288,9 @@ strong validator による conditional pin が唯一の強い固定手段
   pass。既存 test の非退行。実 WebDAV Server/network・
   実 OS・GUI は NotRun/Unsupported として記録。
   （`evidence/sv90/` を参照。実 WebDAV Server は docker 補助
-  lane で実測済み。実 network 障害・実 OS credential
-  store・実 GUI は引き続き NotRun）
+  lane で実測済み。Windows の実 OS credential store も同 lane で
+  Pass。実 network 障害・macOS/Linux credential backend・実 GUI は
+  引き続き NotRun/Unsupported）
 
 ## Deferred Design Concerns
 

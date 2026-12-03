@@ -2,6 +2,62 @@
 
 Issue #90 の検証記録を slice 毎に時系列で積む。各節は当該 slice の対象 SHA・OS・結果を記す。
 
+
+## 2026-12-03 — Credential-real B3 closeout（production OS credential resolver）
+
+対象: `e7096a1001be4aba5f900f9aba2e0551d4223303` 時点の main + 本 PR 差分。
+OS: Windows x64（Git Bash）、Docker Engine 29.9.2 / Compose v5.6.1。
+transcript: `docker-verify-transcript.txt`。
+
+### 変更の要約
+
+- `docker/webdav-probe` の provider 解決を env-backed `StaticResolver` から
+  production `synvelis_app::AssetCredentialResolver::system()` へ変更した。
+- `docker/.env` の user/password は `synvelis-credential/v1` envelope を持つ
+  実行毎に一意な throwaway entry を Windows Credential Manager へ provision
+  する bootstrap input に限定した。provider probe プロセスからは
+  `WEBDAV_USER`/`WEBDAV_PASSWORD` を除去した。
+- active/missing/revoked/wrong credential を `credential-check` で確認し、
+  全終了経路で `credential-cleanup` を実行するようにした。macOS/Linux は
+  plaintext/env fallback なしの typed Unsupported/NotRun のまま。
+- probe lock の ruviform revision を root product lock と同じ
+  `c6d87d19167aa56f23d9eaa46f02e85f2faf1fa7` に揃え、`docker/verify.sh` に
+  root/probe 両方が一意で一致しない場合に開始前失敗する fail-closed guard
+  を追加した。
+
+### 正規検証 lane（canonical = mise）
+
+| コマンド | exit code | 結果 |
+| --- | --- | --- |
+| `mise exec -- cargo fmt --manifest-path docker/webdav-probe/Cargo.toml -- --check` | 0 | Pass |
+| `mise exec -- cargo check --locked --manifest-path docker/webdav-probe/Cargo.toml` | 0 | Pass |
+| `mise exec -- cargo test --locked --manifest-path docker/webdav-probe/Cargo.toml` | 0 | Pass（unit test 0 件、binary の compile/link 確認） |
+| `mise run check synvelis-library` | 0 | Pass |
+| `mise run test synvelis-library --test webdav` | 0 | Pass（60/60） |
+| `mise run test synvelis-app --test credential_resolver` | 0 | Pass（5 passed・1 ignored opt-in） |
+| `mise run test-rt` | 0 | Pass |
+| `bash -n docker/verify.sh` | 0 | Pass |
+| `mise exec -- prek run --all-files` | 0 | Pass |
+
+### EXT-L3: Windows Credential Manager + Apache `mod_dav`
+
+`bash docker/verify.sh` は exit 0・`verdict=PASS`。観測は transcript のとおり。
+
+| 検証点 | 観測 | 結果 |
+| --- | --- | --- |
+| ruviform revision guard | root/probe とも `c6d87d19167aa56f23d9eaa46f02e85f2faf1fa7` | Pass |
+| active credential | `credential-check` が `success`、production resolver 経由の browse/stat/pin/verified-import が `PROBE ONLINE PASS` | Pass |
+| missing credential | `CredentialMissing` に対応する `credential-missing` | Pass |
+| wrong credential | server 401 を `AuthExpired` として `auth-expired` | Pass |
+| revoked credential | envelope を revoked へ書き戻した後 `AuthExpired` として `auth-expired` | Pass |
+| secret non-leakage | probe log に raw password と `Authorization` value がないことをスキャン | Pass |
+| offline playback | WebDAV 停止後、保存済み bundle/blob だけで 2ch x 1536 frames が sample-exact | Pass |
+| cleanup | active/wrong/missing の throwaway key が deleted/already-absent で冪等除去 | Pass |
+
+macOS/Linux credential backend、実 network fault、他 server matrix、GUI、
+fault matrix verdict は引き続き NotRun/Unsupported。統合検証は merge 後の
+main SHA に対する必須 CI で行う。
+
 ## 2026-11-25 — producer 側残行収束 slice（timeout named test・実 server 実走）
 
 対象 SHA（worktree HEAD）: `f8600b96`（検証時点の origin/main HEAD と同一。検証は

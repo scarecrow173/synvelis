@@ -23,7 +23,7 @@ httpd + mod_dav サーバを docker compose で立てる。
 | `webdav/data/` | 検証用 fixture（`/library` 配下の読み取り専用データ） |
 | `webdav-probe/` | 実 `WebDavProvider` で取り込み、停止後の headless 再生を照合する独立 crate |
 | `.env.example` | `docker/.env` のテンプレ（実値はコミットしない） |
-| `verify.sh` | up → curl 契約 → online import → stop → offline 再生 → down |
+| `verify.sh` | ruviform rev guard → up → curl 契約 → credential bootstrap/state matrix → online import → stop → offline 再生 → credential cleanup → down |
 
 ## 使い方
 
@@ -36,6 +36,8 @@ bash docker/verify.sh                # 一括実行（推奨）
 
 probe は `mise exec -- cargo` で起動する。個別実行と一時ディレクトリの
 扱いは [実サーバ検証手順](../docs/specs/alib-07-webdav-real-run.md) を参照。
+macOS/Linux では production credential backend が未対応なので lane は
+`NotRun` で終了する。plaintext/env fallback は用意しない。
 
 ## 接続設定（provider 側）
 
@@ -44,7 +46,7 @@ probe は `mise exec -- cargo` で起動する。個別実行と一時ディレ�
 | `WebDavUrl` | `https://localhost:<WEBDAV_PORT>`（default 8443） |
 | `WebDavConfig.root_path` | `/library` |
 | `TlsTrust::from_pem` | `docker/webdav/certs/ca.crt`（生成された私有 CA） |
-| `credential_key` | 任意の key 名。resolver が `Basic <b64(user:pass)>` を返す |
+| `credential_key` | 実行毎に一意な throwaway key。`docker/.env` の user/password は bootstrap 時だけ使い、`synvelis-credential/v1` envelope を Windows Credential Manager へ provision する。online/credential probe プロセスからは `WEBDAV_USER`/`WEBDAV_PASSWORD` を外し、production `AssetCredentialResolver::system()` が解決する |
 | foreign CA | `docker/webdav/certs/ca-foreign.crt`（TLS 拒否の確認用） |
 
 証明書・鍵・htpasswd は `docker/webdav/certs/` に生成されるだけで
