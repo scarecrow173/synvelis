@@ -517,6 +517,108 @@ mod proofs {
         assert_prefix_at::<0>(bytes, &out);
     }
 
+    // The first four wire bytes and the first payload length partition all
+    // streams of 20..=44 bytes. Sequence, checksum, payload and trailing
+    // bytes remain unconstrained, including when another frame fits.
+    fn stream_len_at_least(minimum: usize) -> usize {
+        let len = usize::from(kani::any::<u8>());
+        kani::assume((minimum..=44).contains(&len));
+        len
+    }
+
+    #[kani::proof]
+    #[kani::unwind(64)]
+    fn replay_partition_bad_header_bounded() {
+        let bytes: [u8; 44] = kani::any();
+        let len = stream_len_at_least(20);
+        let expected = if bytes[..2] != [0x4a, 0x4a] {
+            StopReason::BadMagic
+        } else if bytes[2] != 1 {
+            StopReason::BadVersion
+        } else {
+            kani::assume(bytes[3] != 0);
+            StopReason::BadReserved
+        };
+        assert_empty_stop(&bytes[..len], expected);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(64)]
+    fn replay_partition_incomplete_first_frame_bounded() {
+        let mut bytes: [u8; 44] = kani::any();
+        bytes[..4].copy_from_slice(&[0x4a, 0x4a, 1, 0]);
+        let len = stream_len_at_least(20);
+        let payload_len = u32::from_le_bytes(bytes[12..16].try_into().unwrap());
+        kani::assume(payload_len > (len - 20) as u32);
+        let expected = if payload_len > 1 << 24 {
+            StopReason::BadLength
+        } else {
+            StopReason::TornTail
+        };
+        assert_empty_stop(&bytes[..len], expected);
+    }
+
+    fn assert_complete_first_frame<const FIRST_END: usize>() {
+        let payload_len = FIRST_END - 20;
+        let mut bytes: [u8; 44] = kani::any();
+        bytes[..4].copy_from_slice(&[0x4a, 0x4a, 1, 0]);
+        bytes[12..16].copy_from_slice(&(payload_len as u32).to_le_bytes());
+        let len = stream_len_at_least(FIRST_END);
+        let bytes = &bytes[..len];
+        let out = assert_single_replay_contract(bytes);
+        match out.prefix_len {
+            0 => assert_prefix_at::<0>(bytes, &out),
+            prefix if prefix == FIRST_END as u64 => assert_prefix_at::<FIRST_END>(bytes, &out),
+            prefix => {
+                assert!(FIRST_END + 20 <= 44);
+                assert!(prefix >= (FIRST_END + 20) as u64);
+                let again = replay(&bytes[..prefix as usize]);
+                assert!(again.stop == StopReason::CleanEnd);
+                assert_same_records(bytes.len(), &out, &again);
+            }
+        }
+    }
+
+    macro_rules! complete_first_frame_partitions {
+        ($($name:ident: $payload:literal),+ $(,)?) => {
+            $(
+                #[kani::proof]
+                #[kani::unwind(64)]
+                fn $name() {
+                    assert_complete_first_frame::<{ $payload + 20 }>();
+                }
+            )+
+        };
+    }
+
+    complete_first_frame_partitions! {
+        replay_partition_payload00_bounded: 0,
+        replay_partition_payload01_bounded: 1,
+        replay_partition_payload02_bounded: 2,
+        replay_partition_payload03_bounded: 3,
+        replay_partition_payload04_bounded: 4,
+        replay_partition_payload05_bounded: 5,
+        replay_partition_payload06_bounded: 6,
+        replay_partition_payload07_bounded: 7,
+        replay_partition_payload08_bounded: 8,
+        replay_partition_payload09_bounded: 9,
+        replay_partition_payload10_bounded: 10,
+        replay_partition_payload11_bounded: 11,
+        replay_partition_payload12_bounded: 12,
+        replay_partition_payload13_bounded: 13,
+        replay_partition_payload14_bounded: 14,
+        replay_partition_payload15_bounded: 15,
+        replay_partition_payload16_bounded: 16,
+        replay_partition_payload17_bounded: 17,
+        replay_partition_payload18_bounded: 18,
+        replay_partition_payload19_bounded: 19,
+        replay_partition_payload20_bounded: 20,
+        replay_partition_payload21_bounded: 21,
+        replay_partition_payload22_bounded: 22,
+        replay_partition_payload23_bounded: 23,
+        replay_partition_payload24_bounded: 24,
+    }
+
     #[kani::proof]
     #[kani::unwind(64)]
     fn replay_class_bad_magic_bounded() {
