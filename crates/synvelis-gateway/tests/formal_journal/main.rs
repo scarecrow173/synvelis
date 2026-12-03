@@ -591,10 +591,10 @@ mod proofs {
     }
 
     macro_rules! complete_first_frame_partitions {
-        ($($name:ident: $payload:literal),+ $(,)?) => {
+        ($unwind:literal; $($name:ident: $payload:literal),+ $(,)?) => {
             $(
                 #[kani::proof]
-                #[kani::unwind(40)]
+                #[kani::unwind($unwind)]
                 fn $name() {
                     assert_complete_first_frame::<{ $payload + 20 }>();
                 }
@@ -602,12 +602,18 @@ mod proofs {
         };
     }
 
+    // CRC covers 14 bytes of header plus payload. The second frame can
+    // only fit when both payloads total at most four bytes.
     complete_first_frame_partitions! {
+        20;
         replay_partition_payload00_bounded: 0,
         replay_partition_payload01_bounded: 1,
         replay_partition_payload02_bounded: 2,
         replay_partition_payload03_bounded: 3,
         replay_partition_payload04_bounded: 4,
+    }
+    complete_first_frame_partitions! {
+        27;
         replay_partition_payload05_bounded: 5,
         replay_partition_payload06_bounded: 6,
         replay_partition_payload07_bounded: 7,
@@ -615,6 +621,9 @@ mod proofs {
         replay_partition_payload09_bounded: 9,
         replay_partition_payload10_bounded: 10,
         replay_partition_payload11_bounded: 11,
+    }
+    complete_first_frame_partitions! {
+        34;
         replay_partition_payload12_bounded: 12,
         replay_partition_payload13_bounded: 13,
         replay_partition_payload14_bounded: 14,
@@ -622,6 +631,9 @@ mod proofs {
         replay_partition_payload16_bounded: 16,
         replay_partition_payload17_bounded: 17,
         replay_partition_payload18_bounded: 18,
+    }
+    complete_first_frame_partitions! {
+        40;
         replay_partition_payload19_bounded: 19,
         replay_partition_payload20_bounded: 20,
         replay_partition_payload21_bounded: 21,
