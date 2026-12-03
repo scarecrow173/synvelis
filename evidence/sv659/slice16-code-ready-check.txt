@@ -1,0 +1,5 @@
+[check] $ cargo check --locked --all-targets -p synvelis-gateway
+    Checking synvelis-gateway v0.1.0 (G:\orca\workspaces\synvelis\sv659-gateway-replay-proof\crates\synvelis-gateway)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.04s
+mbx[cache]: 0 hits, 0 misses, 1 not looked up, 1 incremental; 0 B downloaded, 0 B uploaded, 0 B stored locally
+mbx[savings]: has saved 6d 13h across 12304 builds. this line is the only thanks it needs.

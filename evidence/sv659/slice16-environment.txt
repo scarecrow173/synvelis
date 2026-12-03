@@ -1,0 +1,22 @@
+2026.11.2 windows-x64 (2026-11-05)
+mise WARN  mise version 2026.11.14 available
+mise WARN  mise was installed by WinGet, update it with:
+
+  winget upgrade jdx.mise
+
+cargo 1.99.1 (5f94df478 2026-08-27)
+Linux DESKTOP-NH00KUI 6.6.87.2-microsoft-standard-WSL2 #1 SMP PREEMPT_DYNAMIC Thu Jun  5 18:30:46 UTC 2025 x86_64 x86_64 x86_64 GNU/Linux
+ 03:32:09 up 1 day,  6:44,  2 users,  load average: 1.08, 0.98, 0.91
+16
+MemTotal:       32825508 kB
+MemFree:        29039212 kB
+MemAvailable:   30915756 kB
+Buffers:           19820 kB
+Cached:          1796204 kB
+Kani Rust Verifier 0.68.0 (cargo plugin)
+CBMC 6.11.0
+378b8369-54a8-4d0e-a18d-8f87df66ce67
+Microsoft Windows NT 10.0.26300.0
+AMD64
+source = "git+https://github.com/scarecrow173/ruviform.git#29ee79587b4c80327e7a6532722a7a519a976c52"
+cargo 1.99.0 (5f94df478 2026-08-27)

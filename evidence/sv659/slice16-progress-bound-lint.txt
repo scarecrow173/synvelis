@@ -1,0 +1,8 @@
+[lint] $ if [ "$#" -lt 1 ]; then
+    Checking synvelis-gateway v0.1.0 (G:\orca\workspaces\synvelis\sv659-gateway-replay-proof\crates\synvelis-gateway)
+    Checking synvelis-script v0.1.0 (G:\orca\workspaces\synvelis\sv659-gateway-replay-proof\crates\synvelis-script)
+    Checking synvelis-automation v0.1.0 (G:\orca\workspaces\synvelis\sv659-gateway-replay-proof\crates\synvelis-automation)
+mbx[progress]: 15s elapsed; 0 hits, 1 misses, 0 bypassed, 19 not looked up; ~0s compiler work saved
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 22.32s
+mbx[cache]: 0 hits, 1 misses, 36 not looked up, 37 incremental; 0 B downloaded, 0 B uploaded, 0 B stored locally
+mbx[savings]: 869.8 GiB in every checkout, 869.8 GiB on disk. arithmetic declined to comment.

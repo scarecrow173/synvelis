@@ -1,0 +1,2148 @@
+{
+  "schema": "syn.sv659.slice16-gateway-replay/v1",
+  "property": "K-GJ-01 / GJ-P01",
+  "requirement": "Required",
+  "assurance_kind": "Bounded Exhaustive (only completed subdomains)",
+  "target": "production implementation; no parser/CRC/allocation stubs",
+  "verdict": "NotRun",
+  "global_sync_commit": null,
+  "sync_note": "Do not advance global K-GJ-01 Sync Commit while any required length shard is NotRun.",
+  "matrix": [
+    {
+      "length_bytes": 0,
+      "harness": "proofs::replay_exact_len00_bounded",
+      "verdict": "Pass",
+      "receipt": "slice16-final-frozen-short00",
+      "verification_seconds": 0.4422762
+    },
+    {
+      "length_bytes": 1,
+      "harness": "proofs::replay_exact_len01_bounded",
+      "verdict": "Pass",
+      "receipt": "slice16-final-frozen-short00",
+      "verification_seconds": 0.45429334
+    },
+    {
+      "length_bytes": 2,
+      "harness": "proofs::replay_exact_len02_bounded",
+      "verdict": "Pass",
+      "receipt": "slice16-final-frozen-short00",
+      "verification_seconds": 0.45625612
+    },
+    {
+      "length_bytes": 3,
+      "harness": "proofs::replay_exact_len03_bounded",
+      "verdict": "Pass",
+      "receipt": "slice16-final-frozen-short00",
+      "verification_seconds": 0.46271273
+    },
+    {
+      "length_bytes": 4,
+      "harness": "proofs::replay_exact_len04_bounded",
+      "verdict": "Pass",
+      "receipt": "slice16-final-frozen-short00",
+      "verification_seconds": 0.46121037
+    },
+    {
+      "length_bytes": 5,
+      "harness": "proofs::replay_exact_len05_bounded",
+      "verdict": "Pass",
+      "receipt": "slice16-final-frozen-short00",
+      "verification_seconds": 0.46010718
+    },
+    {
+      "length_bytes": 6,
+      "harness": "proofs::replay_exact_len06_bounded",
+      "verdict": "Pass",
+      "receipt": "slice16-final-frozen-short00",
+      "verification_seconds": 0.43794948
+    },
+    {
+      "length_bytes": 7,
+      "harness": "proofs::replay_exact_len07_bounded",
+      "verdict": "Pass",
+      "receipt": "slice16-final-frozen-short00",
+      "verification_seconds": 0.42882177
+    },
+    {
+      "length_bytes": 8,
+      "harness": "proofs::replay_exact_len08_bounded",
+      "verdict": "Pass",
+      "receipt": "slice16-final-frozen-short00",
+      "verification_seconds": 0.44865364
+    },
+    {
+      "length_bytes": 9,
+      "harness": "proofs::replay_exact_len09_bounded",
+      "verdict": "Pass",
+      "receipt": "slice16-final-frozen-short00",
+      "verification_seconds": 0.44922638
+    },
+    {
+      "length_bytes": 10,
+      "harness": "proofs::replay_exact_len10_bounded",
+      "verdict": "Pass",
+      "receipt": "slice16-final-frozen-short10",
+      "verification_seconds": 0.4475931
+    },
+    {
+      "length_bytes": 11,
+      "harness": "proofs::replay_exact_len11_bounded",
+      "verdict": "Pass",
+      "receipt": "slice16-final-frozen-short10",
+      "verification_seconds": 0.4814657
+    },
+    {
+      "length_bytes": 12,
+      "harness": "proofs::replay_exact_len12_bounded",
+      "verdict": "Pass",
+      "receipt": "slice16-final-frozen-short10",
+      "verification_seconds": 0.44301757
+    },
+    {
+      "length_bytes": 13,
+      "harness": "proofs::replay_exact_len13_bounded",
+      "verdict": "Pass",
+      "receipt": "slice16-final-frozen-short10",
+      "verification_seconds": 0.48697615
+    },
+    {
+      "length_bytes": 14,
+      "harness": "proofs::replay_exact_len14_bounded",
+      "verdict": "Pass",
+      "receipt": "slice16-final-frozen-short10",
+      "verification_seconds": 0.45317203
+    },
+    {
+      "length_bytes": 15,
+      "harness": "proofs::replay_exact_len15_bounded",
+      "verdict": "Pass",
+      "receipt": "slice16-final-frozen-short10",
+      "verification_seconds": 0.45610538
+    },
+    {
+      "length_bytes": 16,
+      "harness": "proofs::replay_exact_len16_bounded",
+      "verdict": "Pass",
+      "receipt": "slice16-final-frozen-short10",
+      "verification_seconds": 24.224558
+    },
+    {
+      "length_bytes": 17,
+      "harness": "proofs::replay_exact_len17_bounded",
+      "verdict": "Pass",
+      "receipt": "slice16-final-frozen-short10",
+      "verification_seconds": 24.086191
+    },
+    {
+      "length_bytes": 18,
+      "harness": "proofs::replay_exact_len18_bounded",
+      "verdict": "Pass",
+      "receipt": "slice16-final-frozen-short10",
+      "verification_seconds": 24.09209
+    },
+    {
+      "length_bytes": 19,
+      "harness": "proofs::replay_exact_len19_bounded",
+      "verdict": "Pass",
+      "receipt": "slice16-final-frozen-short10",
+      "verification_seconds": 24.087063
+    },
+    {
+      "length_bytes": 20,
+      "harness": "proofs::replay_exact_len20_bounded",
+      "verdict": "NotRun",
+      "receipt": "slice16-final-exact20-static-prefix",
+      "verification_seconds": null
+    },
+    {
+      "length_bytes": 21,
+      "harness": "proofs::replay_exact_len21_bounded",
+      "verdict": "NotRun",
+      "receipt": null
+    },
+    {
+      "length_bytes": 22,
+      "harness": "proofs::replay_exact_len22_bounded",
+      "verdict": "NotRun",
+      "receipt": null
+    },
+    {
+      "length_bytes": 23,
+      "harness": "proofs::replay_exact_len23_bounded",
+      "verdict": "NotRun",
+      "receipt": null
+    },
+    {
+      "length_bytes": 24,
+      "harness": "proofs::replay_exact_len24_bounded",
+      "verdict": "NotRun",
+      "receipt": null
+    },
+    {
+      "length_bytes": 25,
+      "harness": "proofs::replay_exact_len25_bounded",
+      "verdict": "NotRun",
+      "receipt": null
+    },
+    {
+      "length_bytes": 26,
+      "harness": "proofs::replay_exact_len26_bounded",
+      "verdict": "NotRun",
+      "receipt": null
+    },
+    {
+      "length_bytes": 27,
+      "harness": "proofs::replay_exact_len27_bounded",
+      "verdict": "NotRun",
+      "receipt": null
+    },
+    {
+      "length_bytes": 28,
+      "harness": "proofs::replay_exact_len28_bounded",
+      "verdict": "NotRun",
+      "receipt": null
+    },
+    {
+      "length_bytes": 29,
+      "harness": "proofs::replay_exact_len29_bounded",
+      "verdict": "NotRun",
+      "receipt": null
+    },
+    {
+      "length_bytes": 30,
+      "harness": "proofs::replay_exact_len30_bounded",
+      "verdict": "NotRun",
+      "receipt": null
+    },
+    {
+      "length_bytes": 31,
+      "harness": "proofs::replay_exact_len31_bounded",
+      "verdict": "NotRun",
+      "receipt": null
+    },
+    {
+      "length_bytes": 32,
+      "harness": "proofs::replay_exact_len32_bounded",
+      "verdict": "NotRun",
+      "receipt": null
+    },
+    {
+      "length_bytes": 33,
+      "harness": "proofs::replay_exact_len33_bounded",
+      "verdict": "NotRun",
+      "receipt": null
+    },
+    {
+      "length_bytes": 34,
+      "harness": "proofs::replay_exact_len34_bounded",
+      "verdict": "NotRun",
+      "receipt": null
+    },
+    {
+      "length_bytes": 35,
+      "harness": "proofs::replay_exact_len35_bounded",
+      "verdict": "NotRun",
+      "receipt": null
+    },
+    {
+      "length_bytes": 36,
+      "harness": "proofs::replay_exact_len36_bounded",
+      "verdict": "NotRun",
+      "receipt": null
+    },
+    {
+      "length_bytes": 37,
+      "harness": "proofs::replay_exact_len37_bounded",
+      "verdict": "NotRun",
+      "receipt": null
+    },
+    {
+      "length_bytes": 38,
+      "harness": "proofs::replay_exact_len38_bounded",
+      "verdict": "NotRun",
+      "receipt": null
+    },
+    {
+      "length_bytes": 39,
+      "harness": "proofs::replay_exact_len39_bounded",
+      "verdict": "NotRun",
+      "receipt": null
+    },
+    {
+      "length_bytes": 40,
+      "harness": "proofs::replay_exact_len40_bounded",
+      "verdict": "NotRun",
+      "receipt": null
+    },
+    {
+      "length_bytes": 41,
+      "harness": "proofs::replay_exact_len41_bounded",
+      "verdict": "NotRun",
+      "receipt": null
+    },
+    {
+      "length_bytes": 42,
+      "harness": "proofs::replay_exact_len42_bounded",
+      "verdict": "NotRun",
+      "receipt": null
+    },
+    {
+      "length_bytes": 43,
+      "harness": "proofs::replay_exact_len43_bounded",
+      "verdict": "NotRun",
+      "receipt": "slice16-final-bounded-matrix",
+      "verification_seconds": null
+    },
+    {
+      "length_bytes": 44,
+      "harness": "proofs::replay_exact_len44_bounded",
+      "verdict": "NotRun",
+      "receipt": null
+    }
+  ],
+  "runs": [
+    {
+      "name": "slice16-probe-exact44",
+      "verdict": "NotRun",
+      "exit_code": 1,
+      "runner": {
+        "lane": "test-formal-kani",
+        "verdict": "fail",
+        "reason": "WSL2 (Ubuntu) cargo kani verification failed",
+        "package": "synvelis-gateway",
+        "packages": [
+          "synvelis-gateway"
+        ],
+        "harness": "replay_exact_len44_bounded",
+        "jobs": 1,
+        "environment": {
+          "kind": "wsl2",
+          "distro": "Ubuntu"
+        },
+        "elapsed_seconds": 411.969,
+        "exit_code": 15,
+        "harnesses_matched": 1,
+        "harnesses": [
+          "proofs::replay_exact_len44_bounded"
+        ]
+      },
+      "metadata": {
+        "head": "96b5eede8a31d76d1d4340734b62ebe868b7518e",
+        "note": "initial uncommitted probe; source excerpt in slice16-probe-exact44-source.rs"
+      },
+      "harnesses": [
+        {
+          "harness": "proofs::replay_exact_len44_bounded",
+          "verdict": "NotRun",
+          "verification_seconds": null,
+          "checks_failed": null,
+          "checks_total": null
+        }
+      ],
+      "artifact": "evidence/sv659/slice16-probe-exact44.txt",
+      "shell_elapsed_seconds": 413.9787056,
+      "cause_class": "Resource Limit / external CBMC timeout",
+      "cbmc_internal_phase": "unknown with terse output",
+      "oom": "not observed; termination requested by monitor",
+      "sampled_tree_peak_rss_kib": 4710324,
+      "sampled_cbmc_peak_rss_kib": 4696900,
+      "exact_peak_memory": false
+    },
+    {
+      "name": "slice16-probe-single44",
+      "verdict": "NotRun",
+      "exit_code": 1,
+      "runner": {
+        "lane": "test-formal-kani",
+        "verdict": "fail",
+        "reason": "WSL2 (Ubuntu) cargo kani verification failed",
+        "package": "synvelis-gateway",
+        "packages": [
+          "synvelis-gateway"
+        ],
+        "harness": "replay_probe_single_pass_len44_bounded",
+        "jobs": 1,
+        "environment": {
+          "kind": "wsl2",
+          "distro": "Ubuntu"
+        },
+        "elapsed_seconds": 370.983,
+        "exit_code": 15,
+        "harnesses_matched": 1,
+        "harnesses": [
+          "proofs::replay_probe_single_pass_len44_bounded"
+        ]
+      },
+      "metadata": {
+        "command": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=replay_probe_single_pass_len44_bounded KANI_JOBS=1 mise run test-formal-kani",
+        "started_utc": "2026-12-03T18:22:59.7464797Z",
+        "head": "96b5eede8a31d76d1d4340734b62ebe868b7518e",
+        "source_sha256": "836F130AE7C9FDC715DFAF86E81FEBA31B938DF37EAE4F9AA91352D275D957DC",
+        "harness_sha256": "4A14AED4A1CFA7A50DC5E000412E85C20C0A9A91CFE7081BCE77956081067885",
+        "environment": "Windows x64 -> WSL2 Ubuntu; canonical runner owns target directory",
+        "timeout": "external SIGTERM after 300 sampled seconds per CBMC process; compile time excluded",
+        "peak_memory": "1 second sampled process tree RSS; not exact peak or unique physical memory"
+      },
+      "harnesses": [
+        {
+          "harness": "proofs::replay_probe_single_pass_len44_bounded",
+          "verdict": "NotRun",
+          "verification_seconds": null,
+          "checks_failed": null,
+          "checks_total": null
+        }
+      ],
+      "artifact": "evidence/sv659/slice16-probe-single44.txt",
+      "shell_elapsed_seconds": 372.660345,
+      "cause_class": "Resource Limit / external CBMC timeout",
+      "cbmc_internal_phase": "unknown with terse output",
+      "oom": "not observed; termination requested by monitor",
+      "sampled_tree_peak_rss_kib": 3723248,
+      "sampled_cbmc_peak_rss_kib": 3710300,
+      "exact_peak_memory": false
+    },
+    {
+      "name": "slice16-probe-progress-bound44",
+      "verdict": "NotRun",
+      "exit_code": 1,
+      "runner": {
+        "lane": "test-formal-kani",
+        "verdict": "fail",
+        "reason": "WSL2 (Ubuntu) cargo kani verification failed",
+        "package": "synvelis-gateway",
+        "packages": [
+          "synvelis-gateway"
+        ],
+        "harness": "replay_exact_len44_bounded",
+        "jobs": 1,
+        "environment": {
+          "kind": "wsl2",
+          "distro": "Ubuntu"
+        },
+        "elapsed_seconds": 408.323,
+        "exit_code": 15,
+        "harnesses_matched": 1,
+        "harnesses": [
+          "proofs::replay_exact_len44_bounded"
+        ]
+      },
+      "metadata": {
+        "command": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=replay_exact_len44_bounded KANI_JOBS=1 mise run test-formal-kani",
+        "started_utc": "2026-12-03T18:29:28.8844195Z",
+        "head": "96b5eede8a31d76d1d4340734b62ebe868b7518e",
+        "source_sha256": "199FED50FEC4AD41B92D9246F4C04ECF95F35AD3F66FDE260C54F0A34D1EF0AC",
+        "harness_sha256": "927C074287C5BDD8AEA3F7417A9548376B7D7CCF95C2C1C3A3FA5F1EADC45066",
+        "environment": "Windows x64 -> WSL2 Ubuntu; canonical runner owns target directory",
+        "timeout": "external SIGTERM after 300 sampled seconds per CBMC process; compile time excluded",
+        "peak_memory": "1 second sampled process tree RSS; not exact peak or unique physical memory"
+      },
+      "harnesses": [
+        {
+          "harness": "proofs::replay_exact_len44_bounded",
+          "verdict": "NotRun",
+          "verification_seconds": null,
+          "checks_failed": null,
+          "checks_total": null
+        }
+      ],
+      "artifact": "evidence/sv659/slice16-probe-progress-bound44.txt",
+      "shell_elapsed_seconds": 410.6529659,
+      "cause_class": "Resource Limit / external CBMC timeout",
+      "cbmc_internal_phase": "unknown with terse output",
+      "oom": "not observed; termination requested by monitor",
+      "sampled_tree_peak_rss_kib": 1931092,
+      "sampled_cbmc_peak_rss_kib": 1918828,
+      "exact_peak_memory": false
+    },
+    {
+      "name": "slice16-probe-fixed-prefix44",
+      "verdict": "NotRun",
+      "exit_code": 1,
+      "runner": {
+        "lane": "test-formal-kani",
+        "verdict": "fail",
+        "reason": "WSL2 (Ubuntu) cargo kani verification failed",
+        "package": "synvelis-gateway",
+        "packages": [
+          "synvelis-gateway"
+        ],
+        "harness": "replay_probe_fixed_prefix44_bounded",
+        "jobs": 1,
+        "environment": {
+          "kind": "wsl2",
+          "distro": "Ubuntu"
+        },
+        "elapsed_seconds": 464.871,
+        "exit_code": 15,
+        "harnesses_matched": 1,
+        "harnesses": [
+          "proofs::replay_probe_fixed_prefix44_bounded"
+        ]
+      },
+      "metadata": {
+        "command": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=replay_probe_fixed_prefix44_bounded KANI_JOBS=1 mise run test-formal-kani",
+        "started_utc": "2026-12-03T18:36:20.5857045Z",
+        "head": "96b5eede8a31d76d1d4340734b62ebe868b7518e",
+        "source_sha256": "199FED50FEC4AD41B92D9246F4C04ECF95F35AD3F66FDE260C54F0A34D1EF0AC",
+        "harness_sha256": "E6D0FA0A771C2CC8D650365B95BF5B7D1237B74E41192D08C4DD7B9F53FAB29E",
+        "environment": "Windows x64 -> WSL2 Ubuntu; canonical runner owns target directory",
+        "timeout": "external SIGTERM after 300 sampled seconds per CBMC process; compile time excluded",
+        "peak_memory": "1 second sampled process tree RSS; not exact peak or unique physical memory"
+      },
+      "harnesses": [
+        {
+          "harness": "proofs::replay_probe_fixed_prefix44_bounded",
+          "verdict": "NotRun",
+          "verification_seconds": null,
+          "checks_failed": null,
+          "checks_total": null
+        }
+      ],
+      "artifact": "evidence/sv659/slice16-probe-fixed-prefix44.txt",
+      "shell_elapsed_seconds": 469.344431,
+      "cause_class": "Resource Limit / external CBMC timeout",
+      "cbmc_internal_phase": "unknown with terse output",
+      "oom": "not observed; termination requested by monitor",
+      "sampled_tree_peak_rss_kib": 5437880,
+      "sampled_cbmc_peak_rss_kib": 5424456,
+      "exact_peak_memory": false
+    },
+    {
+      "name": "slice16-exact-len00-09",
+      "verdict": "Pass",
+      "exit_code": 0,
+      "runner": {
+        "lane": "test-formal-kani",
+        "verdict": "pass",
+        "reason": "WSL2 (Ubuntu) cargo kani verification succeeded",
+        "package": "synvelis-gateway",
+        "packages": [
+          "synvelis-gateway"
+        ],
+        "harness": "replay_exact_len0",
+        "jobs": 1,
+        "environment": {
+          "kind": "wsl2",
+          "distro": "Ubuntu"
+        },
+        "elapsed_seconds": 64.557,
+        "exit_code": 0,
+        "harnesses_matched": 10,
+        "harnesses": [
+          "proofs::replay_exact_len09_bounded",
+          "proofs::replay_exact_len08_bounded",
+          "proofs::replay_exact_len07_bounded",
+          "proofs::replay_exact_len06_bounded",
+          "proofs::replay_exact_len05_bounded",
+          "proofs::replay_exact_len04_bounded",
+          "proofs::replay_exact_len03_bounded",
+          "proofs::replay_exact_len02_bounded",
+          "proofs::replay_exact_len01_bounded",
+          "proofs::replay_exact_len00_bounded"
+        ]
+      },
+      "metadata": {
+        "command": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=replay_exact_len0 KANI_JOBS=1 mise run test-formal-kani",
+        "started_utc": "2026-12-03T18:44:13.8695507Z",
+        "head": "96b5eede8a31d76d1d4340734b62ebe868b7518e",
+        "source_sha256": "199FED50FEC4AD41B92D9246F4C04ECF95F35AD3F66FDE260C54F0A34D1EF0AC",
+        "harness_sha256": "8E31AFCF6D2C44986BBE779949526DD4E75C5D9AF89F2C85ED25D30551A5AC32",
+        "environment": "Windows x64 -> WSL2 Ubuntu; canonical runner owns target directory",
+        "timeout": "external SIGTERM after 300 sampled seconds per CBMC process; compile time excluded",
+        "peak_memory": "1 second sampled process tree RSS; not exact peak or unique physical memory"
+      },
+      "harnesses": [
+        {
+          "harness": "proofs::replay_exact_len09_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.522574,
+          "checks_failed": 0,
+          "checks_total": 661
+        },
+        {
+          "harness": "proofs::replay_exact_len08_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.45507804,
+          "checks_failed": 0,
+          "checks_total": 661
+        },
+        {
+          "harness": "proofs::replay_exact_len07_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.44598553,
+          "checks_failed": 0,
+          "checks_total": 661
+        },
+        {
+          "harness": "proofs::replay_exact_len06_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.4274462,
+          "checks_failed": 0,
+          "checks_total": 661
+        },
+        {
+          "harness": "proofs::replay_exact_len05_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.48688054,
+          "checks_failed": 0,
+          "checks_total": 661
+        },
+        {
+          "harness": "proofs::replay_exact_len04_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.41089958,
+          "checks_failed": 0,
+          "checks_total": 661
+        },
+        {
+          "harness": "proofs::replay_exact_len03_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.43974727,
+          "checks_failed": 0,
+          "checks_total": 661
+        },
+        {
+          "harness": "proofs::replay_exact_len02_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.41081664,
+          "checks_failed": 0,
+          "checks_total": 661
+        },
+        {
+          "harness": "proofs::replay_exact_len01_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.40498933,
+          "checks_failed": 0,
+          "checks_total": 661
+        },
+        {
+          "harness": "proofs::replay_exact_len00_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.41824403,
+          "checks_failed": 0,
+          "checks_total": 661
+        }
+      ],
+      "artifact": "evidence/sv659/slice16-exact-len00-09.txt",
+      "shell_elapsed_seconds": 66.0223327,
+      "cause_class": null,
+      "cbmc_internal_phase": null,
+      "oom": null,
+      "sampled_tree_peak_rss_kib": 900576,
+      "sampled_cbmc_peak_rss_kib": 50460,
+      "exact_peak_memory": false
+    },
+    {
+      "name": "slice16-final-short-00-09",
+      "verdict": "Pass",
+      "exit_code": 0,
+      "runner": {
+        "lane": "test-formal-kani",
+        "verdict": "pass",
+        "reason": "WSL2 (Ubuntu) cargo kani verification succeeded",
+        "package": "synvelis-gateway",
+        "packages": [
+          "synvelis-gateway"
+        ],
+        "harness": "replay_exact_len0",
+        "jobs": 1,
+        "environment": {
+          "kind": "wsl2",
+          "distro": "Ubuntu"
+        },
+        "elapsed_seconds": 51.008,
+        "exit_code": 0,
+        "harnesses_matched": 10,
+        "harnesses": [
+          "proofs::replay_exact_len09_bounded",
+          "proofs::replay_exact_len08_bounded",
+          "proofs::replay_exact_len07_bounded",
+          "proofs::replay_exact_len06_bounded",
+          "proofs::replay_exact_len05_bounded",
+          "proofs::replay_exact_len04_bounded",
+          "proofs::replay_exact_len03_bounded",
+          "proofs::replay_exact_len02_bounded",
+          "proofs::replay_exact_len01_bounded",
+          "proofs::replay_exact_len00_bounded"
+        ]
+      },
+      "metadata": {
+        "command": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=replay_exact_len0 KANI_JOBS=1 mise run test-formal-kani",
+        "started_utc": "2026-12-03T18:47:11.5666664Z",
+        "head": "bc50dea6ca633bec2b42bda487be5b9dbfed862e",
+        "source_sha256": "199FED50FEC4AD41B92D9246F4C04ECF95F35AD3F66FDE260C54F0A34D1EF0AC",
+        "harness_sha256": "A7C5149D218C7F22170D297D74A10B21EDCEFD6535748C278411F29159EF49B4",
+        "environment": "Windows x64 -> WSL2 Ubuntu; canonical runner owns target directory",
+        "timeout": "external SIGTERM after 300 sampled seconds per CBMC process; compile time excluded",
+        "peak_memory": "1 second sampled process tree RSS; not exact peak or unique physical memory"
+      },
+      "harnesses": [
+        {
+          "harness": "proofs::replay_exact_len09_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.4127129,
+          "checks_failed": 0,
+          "checks_total": 661
+        },
+        {
+          "harness": "proofs::replay_exact_len08_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.40822503,
+          "checks_failed": 0,
+          "checks_total": 661
+        },
+        {
+          "harness": "proofs::replay_exact_len07_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.437327,
+          "checks_failed": 0,
+          "checks_total": 661
+        },
+        {
+          "harness": "proofs::replay_exact_len06_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.46765023,
+          "checks_failed": 0,
+          "checks_total": 661
+        },
+        {
+          "harness": "proofs::replay_exact_len05_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.59319407,
+          "checks_failed": 0,
+          "checks_total": 661
+        },
+        {
+          "harness": "proofs::replay_exact_len04_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.47334605,
+          "checks_failed": 0,
+          "checks_total": 661
+        },
+        {
+          "harness": "proofs::replay_exact_len03_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.47764403,
+          "checks_failed": 0,
+          "checks_total": 661
+        },
+        {
+          "harness": "proofs::replay_exact_len02_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.4657629,
+          "checks_failed": 0,
+          "checks_total": 661
+        },
+        {
+          "harness": "proofs::replay_exact_len01_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.4453997,
+          "checks_failed": 0,
+          "checks_total": 661
+        },
+        {
+          "harness": "proofs::replay_exact_len00_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.4447904,
+          "checks_failed": 0,
+          "checks_total": 661
+        }
+      ],
+      "artifact": "evidence/sv659/slice16-final-short-00-09.txt",
+      "shell_elapsed_seconds": 52.2466962,
+      "cause_class": null,
+      "cbmc_internal_phase": null,
+      "oom": null,
+      "sampled_tree_peak_rss_kib": 893700,
+      "sampled_cbmc_peak_rss_kib": 42148,
+      "exact_peak_memory": false
+    },
+    {
+      "name": "slice16-final-short-10-19",
+      "verdict": "Pass",
+      "exit_code": 0,
+      "runner": {
+        "lane": "test-formal-kani",
+        "verdict": "pass",
+        "reason": "WSL2 (Ubuntu) cargo kani verification succeeded",
+        "package": "synvelis-gateway",
+        "packages": [
+          "synvelis-gateway"
+        ],
+        "harness": "replay_exact_len1",
+        "jobs": 1,
+        "environment": {
+          "kind": "wsl2",
+          "distro": "Ubuntu"
+        },
+        "elapsed_seconds": 173.823,
+        "exit_code": 0,
+        "harnesses_matched": 10,
+        "harnesses": [
+          "proofs::replay_exact_len19_bounded",
+          "proofs::replay_exact_len18_bounded",
+          "proofs::replay_exact_len17_bounded",
+          "proofs::replay_exact_len16_bounded",
+          "proofs::replay_exact_len15_bounded",
+          "proofs::replay_exact_len14_bounded",
+          "proofs::replay_exact_len13_bounded",
+          "proofs::replay_exact_len12_bounded",
+          "proofs::replay_exact_len11_bounded",
+          "proofs::replay_exact_len10_bounded"
+        ]
+      },
+      "metadata": {
+        "command": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=replay_exact_len1 KANI_JOBS=1 mise run test-formal-kani",
+        "started_utc": "2026-12-03T18:48:04.9969842Z",
+        "head": "6d41fab3fe14ef76f3aca020a6493a1938e0e18f",
+        "source_sha256": "199FED50FEC4AD41B92D9246F4C04ECF95F35AD3F66FDE260C54F0A34D1EF0AC",
+        "harness_sha256": "A7C5149D218C7F22170D297D74A10B21EDCEFD6535748C278411F29159EF49B4",
+        "environment": "Windows x64 -> WSL2 Ubuntu; canonical runner owns target directory",
+        "timeout": "external SIGTERM after 300 sampled seconds per CBMC process; compile time excluded",
+        "peak_memory": "1 second sampled process tree RSS; not exact peak or unique physical memory"
+      },
+      "harnesses": [
+        {
+          "harness": "proofs::replay_exact_len19_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 21.815416,
+          "checks_failed": 0,
+          "checks_total": 662
+        },
+        {
+          "harness": "proofs::replay_exact_len18_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 21.712322,
+          "checks_failed": 0,
+          "checks_total": 662
+        },
+        {
+          "harness": "proofs::replay_exact_len17_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 21.78238,
+          "checks_failed": 0,
+          "checks_total": 662
+        },
+        {
+          "harness": "proofs::replay_exact_len16_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 21.57164,
+          "checks_failed": 0,
+          "checks_total": 662
+        },
+        {
+          "harness": "proofs::replay_exact_len15_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.41696247,
+          "checks_failed": 0,
+          "checks_total": 661
+        },
+        {
+          "harness": "proofs::replay_exact_len14_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.44851902,
+          "checks_failed": 0,
+          "checks_total": 661
+        },
+        {
+          "harness": "proofs::replay_exact_len13_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.41005594,
+          "checks_failed": 0,
+          "checks_total": 661
+        },
+        {
+          "harness": "proofs::replay_exact_len12_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.40383762,
+          "checks_failed": 0,
+          "checks_total": 661
+        },
+        {
+          "harness": "proofs::replay_exact_len11_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.42162266,
+          "checks_failed": 0,
+          "checks_total": 661
+        },
+        {
+          "harness": "proofs::replay_exact_len10_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.4142481,
+          "checks_failed": 0,
+          "checks_total": 661
+        }
+      ],
+      "artifact": "evidence/sv659/slice16-final-short-10-19.txt",
+      "shell_elapsed_seconds": 175.4786812,
+      "cause_class": null,
+      "cbmc_internal_phase": null,
+      "oom": null,
+      "sampled_tree_peak_rss_kib": 1247484,
+      "sampled_cbmc_peak_rss_kib": 1223896,
+      "exact_peak_memory": false
+    },
+    {
+      "name": "slice16-final-exact20",
+      "verdict": "NotRun",
+      "exit_code": 1,
+      "runner": {
+        "lane": "test-formal-kani",
+        "verdict": "fail",
+        "reason": "WSL2 (Ubuntu) cargo kani verification failed",
+        "package": "synvelis-gateway",
+        "packages": [
+          "synvelis-gateway"
+        ],
+        "harness": "replay_exact_len20_bounded",
+        "jobs": 1,
+        "environment": {
+          "kind": "wsl2",
+          "distro": "Ubuntu"
+        },
+        "elapsed_seconds": 357.316,
+        "exit_code": 15,
+        "harnesses_matched": 1,
+        "harnesses": [
+          "proofs::replay_exact_len20_bounded"
+        ]
+      },
+      "metadata": {
+        "command": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=replay_exact_len20_bounded KANI_JOBS=1 mise run test-formal-kani",
+        "started_utc": "2026-12-03T18:51:01.2486332Z",
+        "head": "6d41fab3fe14ef76f3aca020a6493a1938e0e18f",
+        "source_sha256": "199FED50FEC4AD41B92D9246F4C04ECF95F35AD3F66FDE260C54F0A34D1EF0AC",
+        "harness_sha256": "A7C5149D218C7F22170D297D74A10B21EDCEFD6535748C278411F29159EF49B4",
+        "environment": "Windows x64 -> WSL2 Ubuntu; canonical runner owns target directory",
+        "timeout": "external SIGTERM after 300 sampled seconds per CBMC process; compile time excluded",
+        "peak_memory": "1 second sampled process tree RSS; not exact peak or unique physical memory"
+      },
+      "harnesses": [
+        {
+          "harness": "proofs::replay_exact_len20_bounded",
+          "verdict": "NotRun",
+          "verification_seconds": null,
+          "checks_failed": null,
+          "checks_total": null
+        }
+      ],
+      "artifact": "evidence/sv659/slice16-final-exact20.txt",
+      "shell_elapsed_seconds": 358.6856441,
+      "cause_class": "Resource Limit / external CBMC timeout",
+      "cbmc_internal_phase": "unknown with terse output",
+      "oom": "not observed; termination requested by monitor",
+      "sampled_tree_peak_rss_kib": 5544044,
+      "sampled_cbmc_peak_rss_kib": 5530876,
+      "exact_peak_memory": false
+    },
+    {
+      "name": "slice16-final-classes",
+      "verdict": "NotRun",
+      "exit_code": 1,
+      "runner": {
+        "lane": "test-formal-kani",
+        "verdict": "fail",
+        "reason": "WSL2 (Ubuntu) cargo kani verification failed",
+        "package": "synvelis-gateway",
+        "packages": [
+          "synvelis-gateway"
+        ],
+        "harness": "replay_class_",
+        "jobs": 1,
+        "environment": {
+          "kind": "wsl2",
+          "distro": "Ubuntu"
+        },
+        "elapsed_seconds": 361.598,
+        "exit_code": 15,
+        "harnesses_matched": 1,
+        "harnesses": [
+          "proofs::replay_class_two_minimum_frames_bounded"
+        ]
+      },
+      "metadata": {
+        "command": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=replay_class_ KANI_JOBS=1 mise run test-formal-kani",
+        "started_utc": "2026-12-03T18:57:03.7351965Z",
+        "head": "44d34342a5a8b33d351380ea6a5090764c5339db",
+        "source_sha256": "199FED50FEC4AD41B92D9246F4C04ECF95F35AD3F66FDE260C54F0A34D1EF0AC",
+        "harness_sha256": "58C44E2953381E55537D0265AED6C4922551D209AB90D6981C192F097BC0550F",
+        "environment": "Windows x64 -> WSL2 Ubuntu; canonical runner owns target directory",
+        "timeout": "external SIGTERM after 300 sampled seconds per CBMC process; compile time excluded",
+        "peak_memory": "1 second sampled process tree RSS; not exact peak or unique physical memory"
+      },
+      "harnesses": [
+        {
+          "harness": "proofs::replay_class_two_minimum_frames_bounded",
+          "verdict": "NotRun",
+          "verification_seconds": null,
+          "checks_failed": null,
+          "checks_total": null
+        }
+      ],
+      "artifact": "evidence/sv659/slice16-final-classes.txt",
+      "shell_elapsed_seconds": 363.075621,
+      "cause_class": "Resource Limit / external CBMC timeout",
+      "cbmc_internal_phase": "unknown with terse output",
+      "oom": "not observed; termination requested by monitor",
+      "sampled_tree_peak_rss_kib": 5083640,
+      "sampled_cbmc_peak_rss_kib": 5070480,
+      "exact_peak_memory": false
+    },
+    {
+      "name": "slice16-final-kgj02",
+      "verdict": "Pass",
+      "exit_code": 0,
+      "runner": {
+        "lane": "test-formal-kani",
+        "verdict": "pass",
+        "reason": "WSL2 (Ubuntu) cargo kani verification succeeded",
+        "package": "synvelis-gateway",
+        "packages": [
+          "synvelis-gateway"
+        ],
+        "harness": "encode_replay_roundtrip_bounded",
+        "jobs": 1,
+        "environment": {
+          "kind": "wsl2",
+          "distro": "Ubuntu"
+        },
+        "elapsed_seconds": 82.35,
+        "exit_code": 0,
+        "harnesses_matched": 1,
+        "harnesses": [
+          "proofs::encode_replay_roundtrip_bounded"
+        ]
+      },
+      "metadata": {
+        "command": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=encode_replay_roundtrip_bounded KANI_JOBS=1 mise run test-formal-kani",
+        "started_utc": "2026-12-03T19:03:10.6206301Z",
+        "head": "bfbf6a35e8a5c4165df1f6dcfdbb51bfad818cbf",
+        "source_sha256": "199FED50FEC4AD41B92D9246F4C04ECF95F35AD3F66FDE260C54F0A34D1EF0AC",
+        "harness_sha256": "1AC5224395A3A70165C52BE32FEDD00846483321086C1856DC2FC19201E67BF1",
+        "environment": "Windows x64 -> WSL2 Ubuntu; canonical runner owns target directory",
+        "timeout": "external SIGTERM after 300 sampled seconds per CBMC process; compile time excluded",
+        "peak_memory": "1 second sampled process tree RSS; not exact peak or unique physical memory"
+      },
+      "harnesses": [
+        {
+          "harness": "proofs::encode_replay_roundtrip_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 36.805035,
+          "checks_failed": 0,
+          "checks_total": 690
+        }
+      ],
+      "artifact": "evidence/sv659/slice16-final-kgj02.txt",
+      "shell_elapsed_seconds": 83.7257635,
+      "cause_class": null,
+      "cbmc_internal_phase": null,
+      "oom": null,
+      "sampled_tree_peak_rss_kib": 2252528,
+      "sampled_cbmc_peak_rss_kib": 1139660,
+      "exact_peak_memory": false
+    },
+    {
+      "name": "slice16-final-kgj03",
+      "verdict": "Pass",
+      "exit_code": 0,
+      "runner": {
+        "lane": "test-formal-kani",
+        "verdict": "pass",
+        "reason": "WSL2 (Ubuntu) cargo kani verification succeeded",
+        "package": "synvelis-gateway",
+        "packages": [
+          "synvelis-gateway"
+        ],
+        "harness": "nonzero_seq_is_gap_bounded",
+        "jobs": 1,
+        "environment": {
+          "kind": "wsl2",
+          "distro": "Ubuntu"
+        },
+        "elapsed_seconds": 69.63,
+        "exit_code": 0,
+        "harnesses_matched": 1,
+        "harnesses": [
+          "proofs::nonzero_seq_is_gap_bounded"
+        ]
+      },
+      "metadata": {
+        "command": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=nonzero_seq_is_gap_bounded KANI_JOBS=1 mise run test-formal-kani",
+        "started_utc": "2026-12-03T19:04:35.5634028Z",
+        "head": "bfbf6a35e8a5c4165df1f6dcfdbb51bfad818cbf",
+        "source_sha256": "199FED50FEC4AD41B92D9246F4C04ECF95F35AD3F66FDE260C54F0A34D1EF0AC",
+        "harness_sha256": "1AC5224395A3A70165C52BE32FEDD00846483321086C1856DC2FC19201E67BF1",
+        "environment": "Windows x64 -> WSL2 Ubuntu; canonical runner owns target directory",
+        "timeout": "external SIGTERM after 300 sampled seconds per CBMC process; compile time excluded",
+        "peak_memory": "1 second sampled process tree RSS; not exact peak or unique physical memory"
+      },
+      "harnesses": [
+        {
+          "harness": "proofs::nonzero_seq_is_gap_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 24.104198,
+          "checks_failed": 0,
+          "checks_total": 658
+        }
+      ],
+      "artifact": "evidence/sv659/slice16-final-kgj03.txt",
+      "shell_elapsed_seconds": 71.0607613,
+      "cause_class": null,
+      "cbmc_internal_phase": null,
+      "oom": null,
+      "sampled_tree_peak_rss_kib": 1555300,
+      "sampled_cbmc_peak_rss_kib": 984188,
+      "exact_peak_memory": false
+    },
+    {
+      "name": "slice16-final-exact20-static-prefix",
+      "verdict": "NotRun",
+      "exit_code": 1,
+      "runner": {
+        "lane": "test-formal-kani",
+        "verdict": "fail",
+        "reason": "WSL2 (Ubuntu) cargo kani verification failed",
+        "package": "synvelis-gateway",
+        "packages": [
+          "synvelis-gateway"
+        ],
+        "harness": "replay_exact_len20_bounded",
+        "jobs": 1,
+        "environment": {
+          "kind": "wsl2",
+          "distro": "Ubuntu"
+        },
+        "elapsed_seconds": 347.112,
+        "exit_code": 15,
+        "harnesses_matched": 1,
+        "harnesses": [
+          "proofs::replay_exact_len20_bounded"
+        ]
+      },
+      "metadata": {
+        "command": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=replay_exact_len20_bounded KANI_JOBS=1 mise run test-formal-kani",
+        "started_utc": "2026-12-03T19:07:11.5479390Z",
+        "head": "bfbf6a35e8a5c4165df1f6dcfdbb51bfad818cbf",
+        "source_sha256": "199FED50FEC4AD41B92D9246F4C04ECF95F35AD3F66FDE260C54F0A34D1EF0AC",
+        "harness_sha256": "1AC5224395A3A70165C52BE32FEDD00846483321086C1856DC2FC19201E67BF1",
+        "environment": "Windows x64 -> WSL2 Ubuntu; canonical runner owns target directory",
+        "timeout": "external SIGTERM after 300 sampled seconds per CBMC process; compile time excluded",
+        "peak_memory": "1 second sampled process tree RSS; not exact peak or unique physical memory"
+      },
+      "harnesses": [
+        {
+          "harness": "proofs::replay_exact_len20_bounded",
+          "verdict": "NotRun",
+          "verification_seconds": null,
+          "checks_failed": null,
+          "checks_total": null
+        }
+      ],
+      "artifact": "evidence/sv659/slice16-final-exact20-static-prefix.txt",
+      "shell_elapsed_seconds": 348.4383338,
+      "cause_class": "Resource Limit / external CBMC timeout",
+      "cbmc_internal_phase": "unknown with terse output",
+      "oom": "not observed; termination requested by monitor",
+      "sampled_tree_peak_rss_kib": 4747312,
+      "sampled_cbmc_peak_rss_kib": 4733640,
+      "exact_peak_memory": false
+    },
+    {
+      "name": "slice16-final-classes-static-prefix",
+      "verdict": "NotRun",
+      "exit_code": 1,
+      "runner": {
+        "lane": "test-formal-kani",
+        "verdict": "fail",
+        "reason": "WSL2 (Ubuntu) cargo kani verification failed",
+        "package": "synvelis-gateway",
+        "packages": [
+          "synvelis-gateway"
+        ],
+        "harness": "replay_class_",
+        "jobs": 1,
+        "environment": {
+          "kind": "wsl2",
+          "distro": "Ubuntu"
+        },
+        "elapsed_seconds": 350.438,
+        "exit_code": 15,
+        "harnesses_matched": 1,
+        "harnesses": [
+          "proofs::replay_class_two_minimum_frames_bounded"
+        ]
+      },
+      "metadata": {
+        "command": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=replay_class_ KANI_JOBS=1 mise run test-formal-kani",
+        "started_utc": "2026-12-03T19:13:03.8574980Z",
+        "head": "bfbf6a35e8a5c4165df1f6dcfdbb51bfad818cbf",
+        "source_sha256": "199FED50FEC4AD41B92D9246F4C04ECF95F35AD3F66FDE260C54F0A34D1EF0AC",
+        "harness_sha256": "1AC5224395A3A70165C52BE32FEDD00846483321086C1856DC2FC19201E67BF1",
+        "environment": "Windows x64 -> WSL2 Ubuntu; canonical runner owns target directory",
+        "timeout": "external SIGTERM after 300 sampled seconds per CBMC process; compile time excluded",
+        "peak_memory": "1 second sampled process tree RSS; not exact peak or unique physical memory"
+      },
+      "harnesses": [
+        {
+          "harness": "proofs::replay_class_two_minimum_frames_bounded",
+          "verdict": "NotRun",
+          "verification_seconds": null,
+          "checks_failed": null,
+          "checks_total": null
+        }
+      ],
+      "artifact": "evidence/sv659/slice16-final-classes-static-prefix.txt",
+      "shell_elapsed_seconds": 351.799886,
+      "cause_class": "Resource Limit / external CBMC timeout",
+      "cbmc_internal_phase": "unknown with terse output",
+      "oom": "not observed; termination requested by monitor",
+      "sampled_tree_peak_rss_kib": 10984684,
+      "sampled_cbmc_peak_rss_kib": 10970884,
+      "exact_peak_memory": false
+    },
+    {
+      "name": "slice16-final-short-static-00-09",
+      "verdict": "Pass",
+      "exit_code": 0,
+      "runner": {
+        "lane": "test-formal-kani",
+        "verdict": "pass",
+        "reason": "WSL2 (Ubuntu) cargo kani verification succeeded",
+        "package": "synvelis-gateway",
+        "packages": [
+          "synvelis-gateway"
+        ],
+        "harness": "replay_exact_len0",
+        "jobs": 1,
+        "environment": {
+          "kind": "wsl2",
+          "distro": "Ubuntu"
+        },
+        "elapsed_seconds": 53.011,
+        "exit_code": 0,
+        "harnesses_matched": 10,
+        "harnesses": [
+          "proofs::replay_exact_len09_bounded",
+          "proofs::replay_exact_len08_bounded",
+          "proofs::replay_exact_len07_bounded",
+          "proofs::replay_exact_len06_bounded",
+          "proofs::replay_exact_len05_bounded",
+          "proofs::replay_exact_len04_bounded",
+          "proofs::replay_exact_len03_bounded",
+          "proofs::replay_exact_len02_bounded",
+          "proofs::replay_exact_len01_bounded",
+          "proofs::replay_exact_len00_bounded"
+        ]
+      },
+      "metadata": {
+        "command": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=replay_exact_len0 KANI_JOBS=1 mise run test-formal-kani",
+        "started_utc": "2026-12-03T19:18:59.5682612Z",
+        "head": "bfbf6a35e8a5c4165df1f6dcfdbb51bfad818cbf",
+        "source_sha256": "199FED50FEC4AD41B92D9246F4C04ECF95F35AD3F66FDE260C54F0A34D1EF0AC",
+        "harness_sha256": "1AC5224395A3A70165C52BE32FEDD00846483321086C1856DC2FC19201E67BF1",
+        "environment": "Windows x64 -> WSL2 Ubuntu; canonical runner owns target directory",
+        "timeout": "external SIGTERM after 300 sampled seconds per CBMC process; compile time excluded",
+        "peak_memory": "1 second sampled process tree RSS; not exact peak or unique physical memory"
+      },
+      "harnesses": [
+        {
+          "harness": "proofs::replay_exact_len09_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.45249835,
+          "checks_failed": 0,
+          "checks_total": 661
+        },
+        {
+          "harness": "proofs::replay_exact_len08_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.456948,
+          "checks_failed": 0,
+          "checks_total": 661
+        },
+        {
+          "harness": "proofs::replay_exact_len07_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.4284748,
+          "checks_failed": 0,
+          "checks_total": 661
+        },
+        {
+          "harness": "proofs::replay_exact_len06_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.44632038,
+          "checks_failed": 0,
+          "checks_total": 661
+        },
+        {
+          "harness": "proofs::replay_exact_len05_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.4427119,
+          "checks_failed": 0,
+          "checks_total": 661
+        },
+        {
+          "harness": "proofs::replay_exact_len04_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.44118235,
+          "checks_failed": 0,
+          "checks_total": 661
+        },
+        {
+          "harness": "proofs::replay_exact_len03_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.43341097,
+          "checks_failed": 0,
+          "checks_total": 661
+        },
+        {
+          "harness": "proofs::replay_exact_len02_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.4414563,
+          "checks_failed": 0,
+          "checks_total": 661
+        },
+        {
+          "harness": "proofs::replay_exact_len01_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.4334892,
+          "checks_failed": 0,
+          "checks_total": 661
+        },
+        {
+          "harness": "proofs::replay_exact_len00_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.43970224,
+          "checks_failed": 0,
+          "checks_total": 661
+        }
+      ],
+      "artifact": "evidence/sv659/slice16-final-short-static-00-09.txt",
+      "shell_elapsed_seconds": 54.3646722,
+      "cause_class": null,
+      "cbmc_internal_phase": null,
+      "oom": null,
+      "sampled_tree_peak_rss_kib": 966852,
+      "sampled_cbmc_peak_rss_kib": 50788,
+      "exact_peak_memory": false
+    },
+    {
+      "name": "slice16-final-short-static-10-19",
+      "verdict": "Pass",
+      "exit_code": 0,
+      "runner": {
+        "lane": "test-formal-kani",
+        "verdict": "pass",
+        "reason": "WSL2 (Ubuntu) cargo kani verification succeeded",
+        "package": "synvelis-gateway",
+        "packages": [
+          "synvelis-gateway"
+        ],
+        "harness": "replay_exact_len1",
+        "jobs": 1,
+        "environment": {
+          "kind": "wsl2",
+          "distro": "Ubuntu"
+        },
+        "elapsed_seconds": 144.474,
+        "exit_code": 0,
+        "harnesses_matched": 10,
+        "harnesses": [
+          "proofs::replay_exact_len19_bounded",
+          "proofs::replay_exact_len18_bounded",
+          "proofs::replay_exact_len17_bounded",
+          "proofs::replay_exact_len16_bounded",
+          "proofs::replay_exact_len15_bounded",
+          "proofs::replay_exact_len14_bounded",
+          "proofs::replay_exact_len13_bounded",
+          "proofs::replay_exact_len12_bounded",
+          "proofs::replay_exact_len11_bounded",
+          "proofs::replay_exact_len10_bounded"
+        ]
+      },
+      "metadata": {
+        "command": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=replay_exact_len1 KANI_JOBS=1 mise run test-formal-kani",
+        "started_utc": "2026-12-03T19:19:55.0540910Z",
+        "head": "bfbf6a35e8a5c4165df1f6dcfdbb51bfad818cbf",
+        "source_sha256": "199FED50FEC4AD41B92D9246F4C04ECF95F35AD3F66FDE260C54F0A34D1EF0AC",
+        "harness_sha256": "1AC5224395A3A70165C52BE32FEDD00846483321086C1856DC2FC19201E67BF1",
+        "environment": "Windows x64 -> WSL2 Ubuntu; canonical runner owns target directory",
+        "timeout": "external SIGTERM after 300 sampled seconds per CBMC process; compile time excluded",
+        "peak_memory": "1 second sampled process tree RSS; not exact peak or unique physical memory"
+      },
+      "harnesses": [
+        {
+          "harness": "proofs::replay_exact_len19_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 22.650198,
+          "checks_failed": 0,
+          "checks_total": 662
+        },
+        {
+          "harness": "proofs::replay_exact_len18_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 22.895298,
+          "checks_failed": 0,
+          "checks_total": 662
+        },
+        {
+          "harness": "proofs::replay_exact_len17_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 22.738361,
+          "checks_failed": 0,
+          "checks_total": 662
+        },
+        {
+          "harness": "proofs::replay_exact_len16_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 21.594471,
+          "checks_failed": 0,
+          "checks_total": 662
+        },
+        {
+          "harness": "proofs::replay_exact_len15_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.40971783,
+          "checks_failed": 0,
+          "checks_total": 661
+        },
+        {
+          "harness": "proofs::replay_exact_len14_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.41532046,
+          "checks_failed": 0,
+          "checks_total": 661
+        },
+        {
+          "harness": "proofs::replay_exact_len13_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.50514364,
+          "checks_failed": 0,
+          "checks_total": 661
+        },
+        {
+          "harness": "proofs::replay_exact_len12_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.4751766,
+          "checks_failed": 0,
+          "checks_total": 661
+        },
+        {
+          "harness": "proofs::replay_exact_len11_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.4702605,
+          "checks_failed": 0,
+          "checks_total": 661
+        },
+        {
+          "harness": "proofs::replay_exact_len10_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.43100077,
+          "checks_failed": 0,
+          "checks_total": 661
+        }
+      ],
+      "artifact": "evidence/sv659/slice16-final-short-static-10-19.txt",
+      "shell_elapsed_seconds": 145.7714008,
+      "cause_class": null,
+      "cbmc_internal_phase": null,
+      "oom": null,
+      "sampled_tree_peak_rss_kib": 1258968,
+      "sampled_cbmc_peak_rss_kib": 1233924,
+      "exact_peak_memory": false
+    },
+    {
+      "name": "slice16-final-bounded-matrix",
+      "verdict": "NotRun",
+      "exit_code": 1,
+      "runner": {
+        "lane": "test-formal-kani",
+        "verdict": "fail",
+        "reason": "WSL2 (Ubuntu) cargo kani verification failed",
+        "package": "synvelis-gateway",
+        "packages": [
+          "synvelis-gateway"
+        ],
+        "harness": "replay_exact_len",
+        "jobs": 1,
+        "environment": {
+          "kind": "wsl2",
+          "distro": "Ubuntu"
+        },
+        "elapsed_seconds": 378.09,
+        "exit_code": 15,
+        "harnesses_matched": 1,
+        "harnesses": [
+          "proofs::replay_exact_len43_bounded"
+        ]
+      },
+      "metadata": {
+        "command": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=replay_exact_len KANI_JOBS=1 mise run test-formal-kani",
+        "started_utc": "2026-12-03T19:22:49.2963706Z",
+        "head": "8b6e63f2cd631c9c00f43672cfd2c8df2046c8ae",
+        "source_sha256": "199FED50FEC4AD41B92D9246F4C04ECF95F35AD3F66FDE260C54F0A34D1EF0AC",
+        "harness_sha256": "0F4438EADD448DB66AEA209C2A7AD782B198AC4D3391DA24BA2E68F52630E383",
+        "environment": "Windows x64 -> WSL2 Ubuntu; canonical runner owns target directory",
+        "timeout": "external SIGTERM after 300 sampled seconds per CBMC process; compile time excluded",
+        "peak_memory": "1 second sampled process tree RSS; not exact peak or unique physical memory"
+      },
+      "harnesses": [
+        {
+          "harness": "proofs::replay_exact_len43_bounded",
+          "verdict": "NotRun",
+          "verification_seconds": null,
+          "checks_failed": null,
+          "checks_total": null
+        }
+      ],
+      "artifact": "evidence/sv659/slice16-final-bounded-matrix.txt",
+      "shell_elapsed_seconds": 379.3047555,
+      "cause_class": "Resource Limit / external CBMC timeout",
+      "cbmc_internal_phase": "unknown with terse output",
+      "oom": "not observed; termination requested by monitor",
+      "sampled_tree_peak_rss_kib": 6114768,
+      "sampled_cbmc_peak_rss_kib": 6101460,
+      "exact_peak_memory": false
+    },
+    {
+      "name": "slice16-final-bounded-payload00",
+      "verdict": "Pass",
+      "exit_code": 0,
+      "runner": {
+        "lane": "test-formal-kani",
+        "verdict": "pass",
+        "reason": "WSL2 (Ubuntu) cargo kani verification succeeded",
+        "package": "synvelis-gateway",
+        "packages": [
+          "synvelis-gateway"
+        ],
+        "harness": "replay_class_payload00_bounded",
+        "jobs": 1,
+        "environment": {
+          "kind": "wsl2",
+          "distro": "Ubuntu"
+        },
+        "elapsed_seconds": 114.979,
+        "exit_code": 0,
+        "harnesses_matched": 1,
+        "harnesses": [
+          "proofs::replay_class_payload00_bounded"
+        ]
+      },
+      "metadata": {
+        "command": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=replay_class_payload00_bounded KANI_JOBS=1 mise run test-formal-kani",
+        "started_utc": "2026-12-03T19:29:12.4881229Z",
+        "head": "8b6e63f2cd631c9c00f43672cfd2c8df2046c8ae",
+        "source_sha256": "199FED50FEC4AD41B92D9246F4C04ECF95F35AD3F66FDE260C54F0A34D1EF0AC",
+        "harness_sha256": "0F4438EADD448DB66AEA209C2A7AD782B198AC4D3391DA24BA2E68F52630E383",
+        "environment": "Windows x64 -> WSL2 Ubuntu; canonical runner owns target directory",
+        "timeout": "external SIGTERM after 300 sampled seconds per CBMC process; compile time excluded",
+        "peak_memory": "1 second sampled process tree RSS; not exact peak or unique physical memory"
+      },
+      "harnesses": [
+        {
+          "harness": "proofs::replay_class_payload00_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 65.344734,
+          "checks_failed": 0,
+          "checks_total": 678
+        }
+      ],
+      "artifact": "evidence/sv659/slice16-final-bounded-payload00.txt",
+      "shell_elapsed_seconds": 116.3303283,
+      "cause_class": null,
+      "cbmc_internal_phase": null,
+      "oom": null,
+      "sampled_tree_peak_rss_kib": 3687888,
+      "sampled_cbmc_peak_rss_kib": 2195436,
+      "exact_peak_memory": false
+    },
+    {
+      "name": "slice16-final-bounded-classes",
+      "verdict": "Pass",
+      "exit_code": 0,
+      "runner": {
+        "lane": "test-formal-kani",
+        "verdict": "pass",
+        "reason": "WSL2 (Ubuntu) cargo kani verification succeeded",
+        "package": "synvelis-gateway",
+        "packages": [
+          "synvelis-gateway"
+        ],
+        "harness": "replay_class_",
+        "jobs": 1,
+        "environment": {
+          "kind": "wsl2",
+          "distro": "Ubuntu"
+        },
+        "elapsed_seconds": 1146.078,
+        "exit_code": 0,
+        "harnesses_matched": 8,
+        "harnesses": [
+          "proofs::replay_class_two_minimum_frames_bounded",
+          "proofs::replay_class_payload24_bounded",
+          "proofs::replay_class_payload00_bounded",
+          "proofs::replay_class_torn_payload_bounded",
+          "proofs::replay_class_cap_bounded",
+          "proofs::replay_class_bad_reserved_bounded",
+          "proofs::replay_class_bad_version_bounded",
+          "proofs::replay_class_bad_magic_bounded"
+        ]
+      },
+      "metadata": {
+        "command": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=replay_class_ KANI_JOBS=1 mise run test-formal-kani",
+        "started_utc": "2026-12-03T19:31:10.0666350Z",
+        "head": "8b6e63f2cd631c9c00f43672cfd2c8df2046c8ae",
+        "source_sha256": "199FED50FEC4AD41B92D9246F4C04ECF95F35AD3F66FDE260C54F0A34D1EF0AC",
+        "harness_sha256": "0F4438EADD448DB66AEA209C2A7AD782B198AC4D3391DA24BA2E68F52630E383",
+        "environment": "Windows x64 -> WSL2 Ubuntu; canonical runner owns target directory",
+        "timeout": "external SIGTERM after 300 sampled seconds per CBMC process; compile time excluded",
+        "peak_memory": "1 second sampled process tree RSS; not exact peak or unique physical memory"
+      },
+      "harnesses": [
+        {
+          "harness": "proofs::replay_class_two_minimum_frames_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 151.48349,
+          "checks_failed": 0,
+          "checks_total": 733
+        },
+        {
+          "harness": "proofs::replay_class_payload24_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 174.44226,
+          "checks_failed": 0,
+          "checks_total": 694
+        },
+        {
+          "harness": "proofs::replay_class_payload00_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 66.638596,
+          "checks_failed": 0,
+          "checks_total": 678
+        },
+        {
+          "harness": "proofs::replay_class_torn_payload_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 131.72516,
+          "checks_failed": 0,
+          "checks_total": 658
+        },
+        {
+          "harness": "proofs::replay_class_cap_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 130.33443,
+          "checks_failed": 0,
+          "checks_total": 658
+        },
+        {
+          "harness": "proofs::replay_class_bad_reserved_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 135.2545,
+          "checks_failed": 0,
+          "checks_total": 659
+        },
+        {
+          "harness": "proofs::replay_class_bad_version_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 132.37518,
+          "checks_failed": 0,
+          "checks_total": 657
+        },
+        {
+          "harness": "proofs::replay_class_bad_magic_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 131.76111,
+          "checks_failed": 0,
+          "checks_total": 655
+        }
+      ],
+      "artifact": "evidence/sv659/slice16-final-bounded-classes.txt",
+      "shell_elapsed_seconds": 1147.4372415,
+      "cause_class": null,
+      "cbmc_internal_phase": null,
+      "oom": null,
+      "sampled_tree_peak_rss_kib": 8904712,
+      "sampled_cbmc_peak_rss_kib": 5483608,
+      "exact_peak_memory": false
+    },
+    {
+      "name": "slice16-final-frozen-short00",
+      "verdict": "Pass",
+      "exit_code": 0,
+      "runner": {
+        "lane": "test-formal-kani",
+        "verdict": "pass",
+        "reason": "WSL2 (Ubuntu) cargo kani verification succeeded",
+        "package": "synvelis-gateway",
+        "packages": [
+          "synvelis-gateway"
+        ],
+        "harness": "replay_exact_len0",
+        "jobs": 1,
+        "environment": {
+          "kind": "wsl2",
+          "distro": "Ubuntu"
+        },
+        "elapsed_seconds": 53.014,
+        "exit_code": 0,
+        "harnesses_matched": 10,
+        "harnesses": [
+          "proofs::replay_exact_len09_bounded",
+          "proofs::replay_exact_len08_bounded",
+          "proofs::replay_exact_len07_bounded",
+          "proofs::replay_exact_len06_bounded",
+          "proofs::replay_exact_len05_bounded",
+          "proofs::replay_exact_len04_bounded",
+          "proofs::replay_exact_len03_bounded",
+          "proofs::replay_exact_len02_bounded",
+          "proofs::replay_exact_len01_bounded",
+          "proofs::replay_exact_len00_bounded"
+        ]
+      },
+      "metadata": {
+        "command": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=replay_exact_len0 KANI_JOBS=1 mise run test-formal-kani",
+        "started_utc": "2026-12-03T19:51:22.0326277Z",
+        "head": "8b6e63f2cd631c9c00f43672cfd2c8df2046c8ae",
+        "source_sha256": "199FED50FEC4AD41B92D9246F4C04ECF95F35AD3F66FDE260C54F0A34D1EF0AC",
+        "harness_sha256": "0F4438EADD448DB66AEA209C2A7AD782B198AC4D3391DA24BA2E68F52630E383",
+        "environment": "Windows x64 -> WSL2 Ubuntu; canonical runner owns target directory",
+        "timeout": "external SIGTERM after 300 sampled seconds per CBMC process; compile time excluded",
+        "peak_memory": "1 second sampled process tree RSS; not exact peak or unique physical memory"
+      },
+      "harnesses": [
+        {
+          "harness": "proofs::replay_exact_len09_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.44922638,
+          "checks_failed": 0,
+          "checks_total": 639
+        },
+        {
+          "harness": "proofs::replay_exact_len08_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.44865364,
+          "checks_failed": 0,
+          "checks_total": 639
+        },
+        {
+          "harness": "proofs::replay_exact_len07_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.42882177,
+          "checks_failed": 0,
+          "checks_total": 639
+        },
+        {
+          "harness": "proofs::replay_exact_len06_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.43794948,
+          "checks_failed": 0,
+          "checks_total": 639
+        },
+        {
+          "harness": "proofs::replay_exact_len05_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.46010718,
+          "checks_failed": 0,
+          "checks_total": 639
+        },
+        {
+          "harness": "proofs::replay_exact_len04_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.46121037,
+          "checks_failed": 0,
+          "checks_total": 639
+        },
+        {
+          "harness": "proofs::replay_exact_len03_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.46271273,
+          "checks_failed": 0,
+          "checks_total": 639
+        },
+        {
+          "harness": "proofs::replay_exact_len02_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.45625612,
+          "checks_failed": 0,
+          "checks_total": 639
+        },
+        {
+          "harness": "proofs::replay_exact_len01_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.45429334,
+          "checks_failed": 0,
+          "checks_total": 639
+        },
+        {
+          "harness": "proofs::replay_exact_len00_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.4422762,
+          "checks_failed": 0,
+          "checks_total": 639
+        }
+      ],
+      "artifact": "evidence/sv659/slice16-final-frozen-short00.txt",
+      "shell_elapsed_seconds": 54.2969939,
+      "cause_class": null,
+      "cbmc_internal_phase": null,
+      "oom": null,
+      "sampled_tree_peak_rss_kib": 952848,
+      "sampled_cbmc_peak_rss_kib": 49888,
+      "exact_peak_memory": false
+    },
+    {
+      "name": "slice16-final-frozen-short10",
+      "verdict": "Pass",
+      "exit_code": 0,
+      "runner": {
+        "lane": "test-formal-kani",
+        "verdict": "pass",
+        "reason": "WSL2 (Ubuntu) cargo kani verification succeeded",
+        "package": "synvelis-gateway",
+        "packages": [
+          "synvelis-gateway"
+        ],
+        "harness": "replay_exact_len1",
+        "jobs": 1,
+        "environment": {
+          "kind": "wsl2",
+          "distro": "Ubuntu"
+        },
+        "elapsed_seconds": 151.613,
+        "exit_code": 0,
+        "harnesses_matched": 10,
+        "harnesses": [
+          "proofs::replay_exact_len19_bounded",
+          "proofs::replay_exact_len18_bounded",
+          "proofs::replay_exact_len17_bounded",
+          "proofs::replay_exact_len16_bounded",
+          "proofs::replay_exact_len15_bounded",
+          "proofs::replay_exact_len14_bounded",
+          "proofs::replay_exact_len13_bounded",
+          "proofs::replay_exact_len12_bounded",
+          "proofs::replay_exact_len11_bounded",
+          "proofs::replay_exact_len10_bounded"
+        ]
+      },
+      "metadata": {
+        "command": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=replay_exact_len1 KANI_JOBS=1 mise run test-formal-kani",
+        "started_utc": "2026-12-03T19:52:17.6757495Z",
+        "head": "8b6e63f2cd631c9c00f43672cfd2c8df2046c8ae",
+        "source_sha256": "199FED50FEC4AD41B92D9246F4C04ECF95F35AD3F66FDE260C54F0A34D1EF0AC",
+        "harness_sha256": "0F4438EADD448DB66AEA209C2A7AD782B198AC4D3391DA24BA2E68F52630E383",
+        "environment": "Windows x64 -> WSL2 Ubuntu; canonical runner owns target directory",
+        "timeout": "external SIGTERM after 300 sampled seconds per CBMC process; compile time excluded",
+        "peak_memory": "1 second sampled process tree RSS; not exact peak or unique physical memory"
+      },
+      "harnesses": [
+        {
+          "harness": "proofs::replay_exact_len19_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 24.087063,
+          "checks_failed": 0,
+          "checks_total": 640
+        },
+        {
+          "harness": "proofs::replay_exact_len18_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 24.09209,
+          "checks_failed": 0,
+          "checks_total": 640
+        },
+        {
+          "harness": "proofs::replay_exact_len17_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 24.086191,
+          "checks_failed": 0,
+          "checks_total": 640
+        },
+        {
+          "harness": "proofs::replay_exact_len16_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 24.224558,
+          "checks_failed": 0,
+          "checks_total": 640
+        },
+        {
+          "harness": "proofs::replay_exact_len15_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.45610538,
+          "checks_failed": 0,
+          "checks_total": 639
+        },
+        {
+          "harness": "proofs::replay_exact_len14_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.45317203,
+          "checks_failed": 0,
+          "checks_total": 639
+        },
+        {
+          "harness": "proofs::replay_exact_len13_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.48697615,
+          "checks_failed": 0,
+          "checks_total": 639
+        },
+        {
+          "harness": "proofs::replay_exact_len12_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.44301757,
+          "checks_failed": 0,
+          "checks_total": 639
+        },
+        {
+          "harness": "proofs::replay_exact_len11_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.4814657,
+          "checks_failed": 0,
+          "checks_total": 639
+        },
+        {
+          "harness": "proofs::replay_exact_len10_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 0.4475931,
+          "checks_failed": 0,
+          "checks_total": 639
+        }
+      ],
+      "artifact": "evidence/sv659/slice16-final-frozen-short10.txt",
+      "shell_elapsed_seconds": 152.8723343,
+      "cause_class": null,
+      "cbmc_internal_phase": null,
+      "oom": null,
+      "sampled_tree_peak_rss_kib": 1257344,
+      "sampled_cbmc_peak_rss_kib": 1228556,
+      "exact_peak_memory": false
+    },
+    {
+      "name": "slice16-mutant-payload00",
+      "verdict": "Fail",
+      "exit_code": 1,
+      "runner": {
+        "lane": "test-formal-kani",
+        "verdict": "fail",
+        "reason": "WSL2 (Ubuntu) cargo kani verification failed",
+        "package": "synvelis-gateway",
+        "packages": [
+          "synvelis-gateway"
+        ],
+        "harness": "replay_class_payload00_bounded",
+        "jobs": 1,
+        "environment": {
+          "kind": "wsl2",
+          "distro": "Ubuntu"
+        },
+        "elapsed_seconds": 99.699,
+        "exit_code": 1,
+        "harnesses_matched": 1,
+        "harnesses": [
+          "proofs::replay_class_payload00_bounded"
+        ]
+      },
+      "metadata": {
+        "command": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=replay_class_payload00_bounded KANI_JOBS=1 mise run test-formal-kani",
+        "started_utc": "2026-12-03T19:55:19.3720645Z",
+        "head": "8b6e63f2cd631c9c00f43672cfd2c8df2046c8ae",
+        "source_sha256": "B65299A40C507E19847CFB41D501700C3C193A7D06F479161195BD5E1030D52A",
+        "harness_sha256": "0F4438EADD448DB66AEA209C2A7AD782B198AC4D3391DA24BA2E68F52630E383",
+        "environment": "Windows x64 -> WSL2 Ubuntu; canonical runner owns target directory",
+        "timeout": "external SIGTERM after 300 sampled seconds per CBMC process; compile time excluded",
+        "peak_memory": "1 second sampled process tree RSS; not exact peak or unique physical memory"
+      },
+      "harnesses": [
+        {
+          "harness": "proofs::replay_class_payload00_bounded",
+          "verdict": "Fail",
+          "verification_seconds": 55.058277,
+          "checks_failed": 2,
+          "checks_total": 678
+        }
+      ],
+      "artifact": "evidence/sv659/slice16-mutant-payload00.txt",
+      "shell_elapsed_seconds": 100.8814415,
+      "cause_class": null,
+      "cbmc_internal_phase": null,
+      "oom": null,
+      "sampled_tree_peak_rss_kib": 3164104,
+      "sampled_cbmc_peak_rss_kib": 2146784,
+      "exact_peak_memory": false
+    },
+    {
+      "name": "slice16-postrevert-payload00",
+      "verdict": "Pass",
+      "exit_code": 0,
+      "runner": {
+        "lane": "test-formal-kani",
+        "verdict": "pass",
+        "reason": "WSL2 (Ubuntu) cargo kani verification succeeded",
+        "package": "synvelis-gateway",
+        "packages": [
+          "synvelis-gateway"
+        ],
+        "harness": "replay_class_payload00_bounded",
+        "jobs": 1,
+        "environment": {
+          "kind": "wsl2",
+          "distro": "Ubuntu"
+        },
+        "elapsed_seconds": 110.855,
+        "exit_code": 0,
+        "harnesses_matched": 1,
+        "harnesses": [
+          "proofs::replay_class_payload00_bounded"
+        ]
+      },
+      "metadata": {
+        "command": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=replay_class_payload00_bounded KANI_JOBS=1 mise run test-formal-kani",
+        "started_utc": "2026-12-03T19:57:05.4506266Z",
+        "head": "8b6e63f2cd631c9c00f43672cfd2c8df2046c8ae",
+        "source_sha256": "199FED50FEC4AD41B92D9246F4C04ECF95F35AD3F66FDE260C54F0A34D1EF0AC",
+        "harness_sha256": "0F4438EADD448DB66AEA209C2A7AD782B198AC4D3391DA24BA2E68F52630E383",
+        "environment": "Windows x64 -> WSL2 Ubuntu; canonical runner owns target directory",
+        "timeout": "external SIGTERM after 300 sampled seconds per CBMC process; compile time excluded",
+        "peak_memory": "1 second sampled process tree RSS; not exact peak or unique physical memory"
+      },
+      "harnesses": [
+        {
+          "harness": "proofs::replay_class_payload00_bounded",
+          "verdict": "Pass",
+          "verification_seconds": 65.13415,
+          "checks_failed": 0,
+          "checks_total": 678
+        }
+      ],
+      "artifact": "evidence/sv659/slice16-postrevert-payload00.txt",
+      "shell_elapsed_seconds": 112.0577726,
+      "cause_class": null,
+      "cbmc_internal_phase": null,
+      "oom": null,
+      "sampled_tree_peak_rss_kib": 3526628,
+      "sampled_cbmc_peak_rss_kib": 2199156,
+      "exact_peak_memory": false
+    }
+  ],
+  "total_kani_shell_elapsed_seconds": 5800.4871079,
+  "measurement_note": "Single runs; wall-clock includes compilation, runner and process sampling. RSS is a sampled tree sum, not exact peak or unique physical memory. No causal performance comparison.",
+  "native_checks": [
+    {
+      "command": "mise run fmt-check",
+      "os": "Windows x64",
+      "exit_code": 1,
+      "verdict": "NotRun",
+      "execution_status": "failed",
+      "cause_class": "Environment / Windows argument length (os error 206)",
+      "canonical": true,
+      "head": "8b6e63f2cd631c9c00f43672cfd2c8df2046c8ae",
+      "artifact": "evidence/sv659/slice16-final8-fmt-check.txt"
+    },
+    {
+      "command": "mise run check synvelis-gateway",
+      "os": "Windows x64",
+      "exit_code": 0,
+      "verdict": "Pass",
+      "execution_status": "succeeded",
+      "cause_class": null,
+      "canonical": true,
+      "head": "8b6e63f2cd631c9c00f43672cfd2c8df2046c8ae",
+      "artifact": "evidence/sv659/slice16-final8-check.txt"
+    },
+    {
+      "command": "mise run lint synvelis-gateway",
+      "os": "Windows x64",
+      "exit_code": 0,
+      "verdict": "Pass",
+      "execution_status": "succeeded",
+      "cause_class": null,
+      "canonical": true,
+      "head": "8b6e63f2cd631c9c00f43672cfd2c8df2046c8ae",
+      "artifact": "evidence/sv659/slice16-final8-lint.txt"
+    },
+    {
+      "command": "mise run test synvelis-gateway",
+      "os": "Windows x64",
+      "exit_code": 0,
+      "verdict": "Pass",
+      "execution_status": "succeeded",
+      "cause_class": null,
+      "canonical": true,
+      "head": "8b6e63f2cd631c9c00f43672cfd2c8df2046c8ae",
+      "artifact": "evidence/sv659/slice16-final8-test.txt"
+    },
+    {
+      "command": "mise run test-formal",
+      "os": "Windows x64",
+      "exit_code": 0,
+      "verdict": "Pass",
+      "execution_status": "succeeded",
+      "cause_class": null,
+      "canonical": true,
+      "head": "8b6e63f2cd631c9c00f43672cfd2c8df2046c8ae",
+      "artifact": "evidence/sv659/slice16-final8-test-formal.txt"
+    },
+    {
+      "command": "mise exec -- cargo fmt -p synvelis-gateway -- --check",
+      "os": "Windows x64",
+      "exit_code": 0,
+      "verdict": "Pass",
+      "execution_status": "succeeded",
+      "cause_class": null,
+      "canonical": false,
+      "head": "8b6e63f2cd631c9c00f43672cfd2c8df2046c8ae",
+      "artifact": "evidence/sv659/slice16-final8-package-fmt.txt"
+    }
+  ],
+  "total_other_measured_shell_elapsed_seconds": 657.9617485,
+  "mutation": {
+    "schema": "syn.sv659.mutation-run/v1",
+    "type": "mutation_run",
+    "recorded_at": "2026-12-03T19:58:58.5077488Z",
+    "mutation_id": "M-SV659-GATEWAY-SEQ-CLASSIFICATION-FLIP",
+    "property_ids": [
+      "GJ-P01"
+    ],
+    "head": "8b6e63f2cd631c9c00f43672cfd2c8df2046c8ae",
+    "branch": "proof/659-gateway-replay-decomposition",
+    "environment": {
+      "kani": "WSL2 Ubuntu x86_64 / Kani 0.68.0 / CBMC 6.11.0",
+      "native": "Windows x64"
+    },
+    "target_tests": [
+      "payload00_classification_and_nonempty_prefix",
+      "proofs::replay_class_payload00_bounded"
+    ],
+    "commands": {
+      "native_postrevert": "mise run test-formal",
+      "kani": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=replay_class_payload00_bounded KANI_JOBS=1 mise run test-formal-kani",
+      "native_mutant": "mise run test synvelis-gateway --test formal_journal payload00_classification_and_nonempty_prefix"
+    },
+    "target_file": "crates/synvelis-gateway/src/journal.rs",
+    "mutation_summary": "production sequence guard seq != next_seq inverted to seq == next_seq",
+    "mutation_diff_artifact": "evidence/sv659/slice16-seq-mutation.diff",
+    "baseline": {
+      "kani_artifact": "evidence/sv659/slice16-final-bounded-payload00.txt",
+      "native_artifact": "evidence/sv659/slice16-final8-test-formal.txt",
+      "kani_pass": true
+    },
+    "mutant": {
+      "kani_artifact": "evidence/sv659/slice16-mutant-payload00.txt",
+      "native_detected": true,
+      "native_artifact": "evidence/sv659/slice16-mutant-native.txt",
+      "native_exit": 101,
+      "kani_exit": 1,
+      "kani_detected": true
+    },
+    "revert": {
+      "native_artifact": "evidence/sv659/slice16-postrevert-test-formal.txt",
+      "sha256": "199FED50FEC4AD41B92D9246F4C04ECF95F35AD3F66FDE260C54F0A34D1EF0AC",
+      "byte_equal": true,
+      "check_artifact": "evidence/sv659/slice16-revert-check.json",
+      "kani_exit": 0,
+      "native_exit": 0,
+      "kani_artifact": "evidence/sv659/slice16-postrevert-payload00.txt"
+    },
+    "verdict": "killed",
+    "verdict_reason": "Only killed when native and bounded proof detect the mutant and both pass after exact restoration; individual outcomes retained."
+  }
+}

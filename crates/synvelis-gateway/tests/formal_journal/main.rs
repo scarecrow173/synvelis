@@ -366,6 +366,83 @@ fn saved_record_rejects_unknown_field() {
     );
 }
 
+// Test-local wire oracle: no product encoder or product CRC is used.
+fn reference_crc(bytes: &[u8]) -> u32 {
+    let mut value = u32::MAX;
+    for byte in bytes {
+        value ^= u32::from(*byte);
+        for _ in 0..8 {
+            value = if value & 1 == 0 {
+                value >> 1
+            } else {
+                (value >> 1) ^ 0xedb8_8320
+            };
+        }
+    }
+    !value
+}
+
+fn empty_payload_frame(seq: u64) -> Vec<u8> {
+    let mut bytes = vec![0x4a, 0x4a, 1, 0];
+    bytes.extend_from_slice(&seq.to_le_bytes());
+    bytes.extend_from_slice(&0u32.to_le_bytes());
+    let checksum = reference_crc(&bytes[2..]);
+    bytes.extend_from_slice(&checksum.to_le_bytes());
+    bytes
+}
+
+#[test]
+fn payload00_classification_and_nonempty_prefix() {
+    assert_eq!(reference_crc(b"123456789"), 0xcbf4_3926);
+    for (seq, expected) in [(0, StopReason::CleanEnd), (1, StopReason::SequenceGap)] {
+        let mut bytes = empty_payload_frame(seq);
+        let out = replay(&bytes);
+        assert_eq!(out.stop, expected);
+        assert_eq!(out.records.len(), usize::from(seq == 0));
+        assert_eq!(out.prefix_len, if seq == 0 { 20 } else { 0 });
+        bytes[16] ^= 1;
+        assert_eq!(replay(&bytes).stop, StopReason::BadChecksum);
+    }
+    let mut bytes = empty_payload_frame(0);
+    bytes.extend_from_slice(&empty_payload_frame(1));
+    bytes.extend_from_slice(&[0; 4]);
+    let out = replay(&bytes);
+    assert_eq!(out.stop, StopReason::TornTail);
+    assert_eq!(out.prefix_len, 40);
+    assert_eq!(out.records.len(), 2);
+    assert_eq!(replay(&bytes[..40]).records, out.records);
+    assert_eq!(replay(&bytes[..40]).stop, StopReason::CleanEnd);
+}
+
+#[test]
+fn minimum_frames_leave_a_terminal_classification_attempt() {
+    for count in [0, 1, 2, 3, 32] {
+        let mut bytes = Vec::new();
+        for seq in 0..count {
+            bytes.extend_from_slice(&empty_payload_frame(seq));
+        }
+        let clean = replay(&bytes);
+        assert_eq!(clean.stop, StopReason::CleanEnd);
+        assert_eq!(clean.records.len(), usize::try_from(count).unwrap());
+        assert_eq!(clean.prefix_len, 20 * count);
+        for tail_len in [1, 15, 16] {
+            let mut torn = bytes.clone();
+            torn.resize(bytes.len() + tail_len, 0);
+            let out = replay(&torn);
+            assert_eq!(out.records, clean.records);
+            assert_eq!(out.prefix_len, clean.prefix_len);
+            assert_eq!(
+                out.stop,
+                if tail_len < 16 {
+                    StopReason::TornTail
+                } else {
+                    StopReason::BadMagic
+                }
+            );
+        }
+    }
+}
+
 /// Bounded proofs of the same contracts, verified exhaustively over
 /// symbolic input by Kani (`cargo kani --tests`; run via
 /// `mise run test-formal-kani`). Bounds and assumptions:
@@ -373,41 +450,516 @@ fn saved_record_rejects_unknown_field() {
 #[cfg(kani)]
 mod proofs {
     use super::*;
+    use synvelis_gateway::journal::{JournalRecord, ReplayOutcome};
 
-    /// Bounded stream length — covers two minimal frames (each
-    /// 16-byte header + 4-byte crc) plus slack so every `StopReason`
-    /// path is reachable while keeping the crc/replay unwinding small.
-    /// The `MAX_PAYLOAD` cap path and multi-MiB payloads are covered
-    /// concretely by the proptest cases.
-    const STREAM_LEN: usize = 44;
-
-    /// A symbolic stream of symbolic length ≤ `STREAM_LEN`.
-    fn any_stream() -> ([u8; STREAM_LEN], usize) {
-        let bytes: [u8; STREAM_LEN] = kani::any();
-        let len: usize = kani::any();
-        kani::assume(len <= STREAM_LEN);
-        (bytes, len)
-    }
-
-    /// `replay` terminates on every bounded stream and honors the
-    /// classification contract: `prefix_len <= len`, `CleanEnd` iff
-    /// the whole input verified, verified seqs contiguous from 0, and
-    /// the verified prefix replays to `CleanEnd`. The unwind bound
-    /// caps the replay loop and the per-byte crc loop (8 iterations
-    /// per byte) over the ≤44-byte stream.
     #[kani::proof]
     #[kani::unwind(64)]
-    fn replay_contract_bounded() {
-        let (bytes, len) = any_stream();
-        let out = replay(&bytes[..len]);
-        let len64 = len as u64;
-        assert!(out.prefix_len <= len64);
-        assert!((out.stop == StopReason::CleanEnd) == (out.prefix_len == len64));
-        for (i, rec) in out.records.iter().enumerate() {
-            assert!(rec.seq == i as u64);
+    fn replay_exact_len44_bounded() {
+        let bytes: [u8; 44] = kani::any();
+        assert_replay_contract(&bytes);
+    }
+
+    fn assert_single_replay_contract(bytes: &[u8]) -> ReplayOutcome {
+        let out = replay(bytes);
+        assert!(out.prefix_len <= bytes.len() as u64);
+        assert!((out.stop == StopReason::CleanEnd) == (out.prefix_len == bytes.len() as u64));
+        assert!(out.records.len() <= bytes.len() / 20);
+        for index in 0..bytes.len() / 20 {
+            if index < out.records.len() {
+                assert!(out.records[index].seq == index as u64);
+            }
         }
+        out
+    }
+
+    fn assert_same_records(bound: usize, expected: &ReplayOutcome, actual: &ReplayOutcome) {
+        assert!(expected.records.len() <= bound / 20);
+        assert!(actual.records.len() == expected.records.len());
+        for index in 0..bound / 20 {
+            if index < expected.records.len() {
+                let JournalRecord { seq, payload } = &expected.records[index];
+                let JournalRecord {
+                    seq: actual_seq,
+                    payload: actual_payload,
+                } = &actual.records[index];
+                assert!(actual_seq == seq);
+                assert!(payload.len() <= bound);
+                assert!(actual_payload.len() == payload.len());
+                for offset in 0..bound {
+                    if offset < payload.len() {
+                        assert!(actual_payload[offset] == payload[offset]);
+                    }
+                }
+            }
+        }
+    }
+
+    fn assert_replay_contract(bytes: &[u8]) -> ReplayOutcome {
+        let out = assert_single_replay_contract(bytes);
         let again = replay(&bytes[..out.prefix_len as usize]);
         assert!(again.stop == StopReason::CleanEnd);
+        assert_same_records(bytes.len(), &out, &again);
+        out
+    }
+
+    fn assert_prefix_at<const PREFIX: usize>(bytes: &[u8], out: &ReplayOutcome) {
+        assert!(out.prefix_len == PREFIX as u64);
+        let again = replay(&bytes[..PREFIX]);
+        assert!(again.stop == StopReason::CleanEnd);
+        assert_same_records(PREFIX, out, &again);
+    }
+
+    fn assert_empty_stop(bytes: &[u8], expected: StopReason) {
+        let out = assert_single_replay_contract(bytes);
+        assert!(out.stop == expected);
+        assert!(out.records.is_empty());
+        assert!(out.prefix_len == 0);
+        assert_prefix_at::<0>(bytes, &out);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(64)]
+    fn replay_class_bad_magic_bounded() {
+        let bytes: [u8; 44] = kani::any();
+        kani::assume(bytes[0] != 0x4a || bytes[1] != 0x4a);
+        assert_empty_stop(&bytes, StopReason::BadMagic);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(64)]
+    fn replay_class_bad_version_bounded() {
+        let bytes: [u8; 44] = kani::any();
+        kani::assume(bytes[0] == 0x4a && bytes[1] == 0x4a && bytes[2] != 1);
+        assert_empty_stop(&bytes, StopReason::BadVersion);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(64)]
+    fn replay_class_bad_reserved_bounded() {
+        let bytes: [u8; 44] = kani::any();
+        kani::assume(bytes[0] == 0x4a && bytes[1] == 0x4a && bytes[2] == 1 && bytes[3] != 0);
+        assert_empty_stop(&bytes, StopReason::BadReserved);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(64)]
+    fn replay_class_cap_bounded() {
+        let mut bytes: [u8; 44] = kani::any();
+        bytes[..4].copy_from_slice(&[0x4a, 0x4a, 1, 0]);
+        let payload_len = u32::from_le_bytes(bytes[12..16].try_into().unwrap());
+        kani::assume(payload_len > 1 << 24);
+        assert_empty_stop(&bytes, StopReason::BadLength);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(64)]
+    fn replay_class_torn_payload_bounded() {
+        let mut bytes: [u8; 44] = kani::any();
+        bytes[..4].copy_from_slice(&[0x4a, 0x4a, 1, 0]);
+        let payload_len = u32::from_le_bytes(bytes[12..16].try_into().unwrap());
+        kani::assume(payload_len > 24 && payload_len <= 1 << 24);
+        assert_empty_stop(&bytes, StopReason::TornTail);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(64)]
+    fn replay_class_payload00_bounded() {
+        let mut bytes: [u8; 20] = kani::any();
+        bytes[..4].copy_from_slice(&[0x4a, 0x4a, 1, 0]);
+        bytes[12..16].copy_from_slice(&[0; 4]);
+        let seq = u64::from_le_bytes(bytes[4..12].try_into().unwrap());
+        let checksum = u32::from_le_bytes(bytes[16..20].try_into().unwrap());
+        let expected = if reference_crc(&bytes[2..16]) != checksum {
+            StopReason::BadChecksum
+        } else if seq != 0 {
+            StopReason::SequenceGap
+        } else {
+            StopReason::CleanEnd
+        };
+        let out = assert_single_replay_contract(&bytes);
+        assert!(out.stop == expected);
+        if expected == StopReason::CleanEnd {
+            assert!(out.records.len() == 1);
+            assert!(out.records[0].payload.is_empty());
+            assert!(out.prefix_len == 20);
+            assert_prefix_at::<20>(&bytes, &out);
+        } else {
+            assert!(out.records.is_empty());
+            assert!(out.prefix_len == 0);
+            assert_prefix_at::<0>(&bytes, &out);
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(64)]
+    fn replay_class_payload24_bounded() {
+        let mut bytes: [u8; 44] = kani::any();
+        bytes[..4].copy_from_slice(&[0x4a, 0x4a, 1, 0]);
+        bytes[12..16].copy_from_slice(&[24, 0, 0, 0]);
+        let seq = u64::from_le_bytes(bytes[4..12].try_into().unwrap());
+        let checksum = u32::from_le_bytes(bytes[40..44].try_into().unwrap());
+        let expected = if reference_crc(&bytes[2..40]) != checksum {
+            StopReason::BadChecksum
+        } else if seq != 0 {
+            StopReason::SequenceGap
+        } else {
+            StopReason::CleanEnd
+        };
+        let out = assert_single_replay_contract(&bytes);
+        assert!(out.stop == expected);
+        if expected == StopReason::CleanEnd {
+            assert!(out.records.len() == 1);
+            assert!(out.records[0].payload == bytes[16..40]);
+            assert!(out.prefix_len == 44);
+            assert_prefix_at::<44>(&bytes, &out);
+        } else {
+            assert!(out.records.is_empty());
+            assert!(out.prefix_len == 0);
+            assert_prefix_at::<0>(&bytes, &out);
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(64)]
+    fn replay_class_two_minimum_frames_bounded() {
+        let mut bytes: [u8; 44] = kani::any();
+        bytes[..16].copy_from_slice(&[0x4a, 0x4a, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        bytes[20..36].copy_from_slice(&[0x4a, 0x4a, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let first_crc = u32::from_le_bytes(bytes[16..20].try_into().unwrap());
+        let second_crc = u32::from_le_bytes(bytes[36..40].try_into().unwrap());
+        let (expected, prefix, count) = if first_crc != reference_crc(&bytes[2..16]) {
+            (StopReason::BadChecksum, 0, 0)
+        } else if second_crc != reference_crc(&bytes[22..36]) {
+            (StopReason::BadChecksum, 20, 1)
+        } else {
+            (StopReason::TornTail, 40, 2)
+        };
+        let out = assert_single_replay_contract(&bytes);
+        assert!(out.stop == expected);
+        assert!(out.prefix_len == prefix);
+        assert!(out.records.len() == count);
+        for rec in &out.records {
+            assert!(rec.payload.is_empty());
+        }
+        match prefix {
+            0 => assert_prefix_at::<0>(&bytes, &out),
+            20 => assert_prefix_at::<20>(&bytes, &out),
+            40 => assert_prefix_at::<40>(&bytes, &out),
+            _ => unreachable!(),
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(64)]
+    fn replay_exact_len00_bounded() {
+        let bytes: [u8; 0] = kani::any();
+        assert_replay_contract(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(64)]
+    fn replay_exact_len01_bounded() {
+        let bytes: [u8; 1] = kani::any();
+        assert_replay_contract(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(64)]
+    fn replay_exact_len02_bounded() {
+        let bytes: [u8; 2] = kani::any();
+        assert_replay_contract(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(64)]
+    fn replay_exact_len03_bounded() {
+        let bytes: [u8; 3] = kani::any();
+        assert_replay_contract(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(64)]
+    fn replay_exact_len04_bounded() {
+        let bytes: [u8; 4] = kani::any();
+        assert_replay_contract(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(64)]
+    fn replay_exact_len05_bounded() {
+        let bytes: [u8; 5] = kani::any();
+        assert_replay_contract(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(64)]
+    fn replay_exact_len06_bounded() {
+        let bytes: [u8; 6] = kani::any();
+        assert_replay_contract(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(64)]
+    fn replay_exact_len07_bounded() {
+        let bytes: [u8; 7] = kani::any();
+        assert_replay_contract(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(64)]
+    fn replay_exact_len08_bounded() {
+        let bytes: [u8; 8] = kani::any();
+        assert_replay_contract(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(64)]
+    fn replay_exact_len09_bounded() {
+        let bytes: [u8; 9] = kani::any();
+        assert_replay_contract(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(64)]
+    fn replay_exact_len10_bounded() {
+        let bytes: [u8; 10] = kani::any();
+        assert_replay_contract(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(64)]
+    fn replay_exact_len11_bounded() {
+        let bytes: [u8; 11] = kani::any();
+        assert_replay_contract(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(64)]
+    fn replay_exact_len12_bounded() {
+        let bytes: [u8; 12] = kani::any();
+        assert_replay_contract(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(64)]
+    fn replay_exact_len13_bounded() {
+        let bytes: [u8; 13] = kani::any();
+        assert_replay_contract(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(64)]
+    fn replay_exact_len14_bounded() {
+        let bytes: [u8; 14] = kani::any();
+        assert_replay_contract(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(64)]
+    fn replay_exact_len15_bounded() {
+        let bytes: [u8; 15] = kani::any();
+        assert_replay_contract(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(64)]
+    fn replay_exact_len16_bounded() {
+        let bytes: [u8; 16] = kani::any();
+        assert_replay_contract(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(64)]
+    fn replay_exact_len17_bounded() {
+        let bytes: [u8; 17] = kani::any();
+        assert_replay_contract(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(64)]
+    fn replay_exact_len18_bounded() {
+        let bytes: [u8; 18] = kani::any();
+        assert_replay_contract(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(64)]
+    fn replay_exact_len19_bounded() {
+        let bytes: [u8; 19] = kani::any();
+        assert_replay_contract(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(64)]
+    fn replay_exact_len20_bounded() {
+        let bytes: [u8; 20] = kani::any();
+        let out = assert_single_replay_contract(&bytes);
+        match out.prefix_len {
+            0 => assert_prefix_at::<0>(&bytes, &out),
+            20 => assert_prefix_at::<20>(&bytes, &out),
+            _ => unreachable!(),
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(64)]
+    fn replay_exact_len21_bounded() {
+        let bytes: [u8; 21] = kani::any();
+        assert_replay_contract(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(64)]
+    fn replay_exact_len22_bounded() {
+        let bytes: [u8; 22] = kani::any();
+        assert_replay_contract(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(64)]
+    fn replay_exact_len23_bounded() {
+        let bytes: [u8; 23] = kani::any();
+        assert_replay_contract(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(64)]
+    fn replay_exact_len24_bounded() {
+        let bytes: [u8; 24] = kani::any();
+        assert_replay_contract(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(64)]
+    fn replay_exact_len25_bounded() {
+        let bytes: [u8; 25] = kani::any();
+        assert_replay_contract(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(64)]
+    fn replay_exact_len26_bounded() {
+        let bytes: [u8; 26] = kani::any();
+        assert_replay_contract(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(64)]
+    fn replay_exact_len27_bounded() {
+        let bytes: [u8; 27] = kani::any();
+        assert_replay_contract(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(64)]
+    fn replay_exact_len28_bounded() {
+        let bytes: [u8; 28] = kani::any();
+        assert_replay_contract(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(64)]
+    fn replay_exact_len29_bounded() {
+        let bytes: [u8; 29] = kani::any();
+        assert_replay_contract(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(64)]
+    fn replay_exact_len30_bounded() {
+        let bytes: [u8; 30] = kani::any();
+        assert_replay_contract(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(64)]
+    fn replay_exact_len31_bounded() {
+        let bytes: [u8; 31] = kani::any();
+        assert_replay_contract(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(64)]
+    fn replay_exact_len32_bounded() {
+        let bytes: [u8; 32] = kani::any();
+        assert_replay_contract(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(64)]
+    fn replay_exact_len33_bounded() {
+        let bytes: [u8; 33] = kani::any();
+        assert_replay_contract(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(64)]
+    fn replay_exact_len34_bounded() {
+        let bytes: [u8; 34] = kani::any();
+        assert_replay_contract(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(64)]
+    fn replay_exact_len35_bounded() {
+        let bytes: [u8; 35] = kani::any();
+        assert_replay_contract(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(64)]
+    fn replay_exact_len36_bounded() {
+        let bytes: [u8; 36] = kani::any();
+        assert_replay_contract(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(64)]
+    fn replay_exact_len37_bounded() {
+        let bytes: [u8; 37] = kani::any();
+        assert_replay_contract(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(64)]
+    fn replay_exact_len38_bounded() {
+        let bytes: [u8; 38] = kani::any();
+        assert_replay_contract(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(64)]
+    fn replay_exact_len39_bounded() {
+        let bytes: [u8; 39] = kani::any();
+        assert_replay_contract(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(64)]
+    fn replay_exact_len40_bounded() {
+        let bytes: [u8; 40] = kani::any();
+        assert_replay_contract(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(64)]
+    fn replay_exact_len41_bounded() {
+        let bytes: [u8; 41] = kani::any();
+        assert_replay_contract(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(64)]
+    fn replay_exact_len42_bounded() {
+        let bytes: [u8; 42] = kani::any();
+        assert_replay_contract(&bytes);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(64)]
+    fn replay_exact_len43_bounded() {
+        let bytes: [u8; 43] = kani::any();
+        assert_replay_contract(&bytes);
     }
 
     /// `encode_frame` → `replay` is the identity for a bounded

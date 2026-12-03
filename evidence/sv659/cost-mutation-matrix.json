@@ -394,5 +394,11 @@
       "mutation_id": "M-SV659-SHORT-SEQ-CLASSIFICATION-FLIP",
       "verdict": "killed"
     }
+  },
+  "slice16_gateway_replay": {
+    "artifact": "evidence/sv659/slice16-cost-mutation-matrix.json",
+    "kgj01_verdict": "NotRun",
+    "kgj01_global_sync_commit": null,
+    "note": "Historical rows and sync_sha above are retained; slice16 local receipts are separate."
   }
 }
