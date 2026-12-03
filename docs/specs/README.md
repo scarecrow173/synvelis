@@ -303,3 +303,4 @@ Directory: `docs/specs`
 | — | 仕様: 明示 artifact path real plugin registry（sv#176 partial slice） | approved | [sv-gpui-02-real-plugin-registry.md](./sv-gpui-02-real-plugin-registry.md) |
 | SPEC-VCSW01StageContract755 | VCS-W01 Stage — 計画と Git index への適用 | draft | [vcs-w01-stage.md](./vcs-w01-stage.md) |
 | SPEC-Vcs06RenderPolicyMtx01 | VCS-06 render_policy matrix — schema v15 opaque JSON の正直記録証拠行 | approved | [vcs-06-render-policy-matrix.md](./vcs-06-render-policy-matrix.md) |
+| SPEC-126tim02liveMidiInput01 | TIM-02 live MIDI input seam — opt-in generation-scoped headless slice (synvelis#126) | proposed | [tim-02-live-midi-input.md](./tim-02-live-midi-input.md) |
