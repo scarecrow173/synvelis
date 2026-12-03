@@ -458,24 +458,40 @@ mod proofs {
         assert_replay_contract(&bytes);
     }
 
-    fn assert_replay_contract(bytes: &[u8]) -> synvelis_gateway::journal::ReplayOutcome {
+    fn assert_single_replay_contract(bytes: &[u8]) -> synvelis_gateway::journal::ReplayOutcome {
         let out = replay(bytes);
         assert!(out.prefix_len <= bytes.len() as u64);
         assert!((out.stop == StopReason::CleanEnd) == (out.prefix_len == bytes.len() as u64));
         for (i, rec) in out.records.iter().enumerate() {
             assert!(rec.seq == i as u64);
         }
+        out
+    }
+
+    fn assert_replay_contract(bytes: &[u8]) -> synvelis_gateway::journal::ReplayOutcome {
+        let out = assert_single_replay_contract(bytes);
         let again = replay(&bytes[..out.prefix_len as usize]);
         assert!(again.stop == StopReason::CleanEnd);
         assert!(again.records == out.records);
         out
     }
 
+    fn assert_prefix_at<const PREFIX: usize>(
+        bytes: &[u8],
+        out: &synvelis_gateway::journal::ReplayOutcome,
+    ) {
+        assert!(out.prefix_len == PREFIX as u64);
+        let again = replay(&bytes[..PREFIX]);
+        assert!(again.stop == StopReason::CleanEnd);
+        assert!(again.records == out.records);
+    }
+
     fn assert_empty_stop(bytes: &[u8], expected: StopReason) {
-        let out = assert_replay_contract(bytes);
+        let out = assert_single_replay_contract(bytes);
         assert!(out.stop == expected);
         assert!(out.records.is_empty());
         assert!(out.prefix_len == 0);
+        assert_prefix_at::<0>(bytes, &out);
     }
 
     #[kani::proof]
@@ -537,15 +553,17 @@ mod proofs {
         } else {
             StopReason::CleanEnd
         };
-        let out = assert_replay_contract(&bytes);
+        let out = assert_single_replay_contract(&bytes);
         assert!(out.stop == expected);
         if expected == StopReason::CleanEnd {
             assert!(out.records.len() == 1);
             assert!(out.records[0].payload.is_empty());
             assert!(out.prefix_len == 20);
+            assert_prefix_at::<20>(&bytes, &out);
         } else {
             assert!(out.records.is_empty());
             assert!(out.prefix_len == 0);
+            assert_prefix_at::<0>(&bytes, &out);
         }
     }
 
@@ -564,15 +582,17 @@ mod proofs {
         } else {
             StopReason::CleanEnd
         };
-        let out = assert_replay_contract(&bytes);
+        let out = assert_single_replay_contract(&bytes);
         assert!(out.stop == expected);
         if expected == StopReason::CleanEnd {
             assert!(out.records.len() == 1);
             assert!(out.records[0].payload == bytes[16..40]);
             assert!(out.prefix_len == 44);
+            assert_prefix_at::<44>(&bytes, &out);
         } else {
             assert!(out.records.is_empty());
             assert!(out.prefix_len == 0);
+            assert_prefix_at::<0>(&bytes, &out);
         }
     }
 
@@ -591,12 +611,18 @@ mod proofs {
         } else {
             (StopReason::TornTail, 40, 2)
         };
-        let out = assert_replay_contract(&bytes);
+        let out = assert_single_replay_contract(&bytes);
         assert!(out.stop == expected);
         assert!(out.prefix_len == prefix);
         assert!(out.records.len() == count);
         for rec in &out.records {
             assert!(rec.payload.is_empty());
+        }
+        match prefix {
+            0 => assert_prefix_at::<0>(&bytes, &out),
+            20 => assert_prefix_at::<20>(&bytes, &out),
+            40 => assert_prefix_at::<40>(&bytes, &out),
+            _ => unreachable!(),
         }
     }
 
@@ -744,7 +770,12 @@ mod proofs {
     #[kani::unwind(64)]
     fn replay_exact_len20_bounded() {
         let bytes: [u8; 20] = kani::any();
-        assert_replay_contract(&bytes);
+        let out = assert_single_replay_contract(&bytes);
+        match out.prefix_len {
+            0 => assert_prefix_at::<0>(&bytes, &out),
+            20 => assert_prefix_at::<20>(&bytes, &out),
+            _ => unreachable!(),
+        }
     }
 
     #[kani::proof]
