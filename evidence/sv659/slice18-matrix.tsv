@@ -9,18 +9,18 @@ proofs::replay_exact_len06_bounded	6	-	-	short_input	-	Required	Pass	-	short00	0
 proofs::replay_exact_len07_bounded	7	-	-	short_input	-	Required	Pass	-	short00	0.41218767	-
 proofs::replay_exact_len08_bounded	8	-	-	short_input	-	Required	Pass	-	short00	0.415495	-
 proofs::replay_exact_len09_bounded	9	-	-	short_input	-	Required	Pass	-	short00	0.43574715	-
-proofs::replay_exact_len10_bounded	10	-	-	short_input	-	Required	NotRun	NotSelected	-	-	固定 filter で個別に実行する
-proofs::replay_exact_len11_bounded	11	-	-	short_input	-	Required	NotRun	NotSelected	-	-	固定 filter で個別に実行する
-proofs::replay_exact_len12_bounded	12	-	-	short_input	-	Required	NotRun	NotSelected	-	-	固定 filter で個別に実行する
-proofs::replay_exact_len13_bounded	13	-	-	short_input	-	Required	NotRun	NotSelected	-	-	固定 filter で個別に実行する
-proofs::replay_exact_len14_bounded	14	-	-	short_input	-	Required	NotRun	NotSelected	-	-	固定 filter で個別に実行する
-proofs::replay_exact_len15_bounded	15	-	-	short_input	-	Required	NotRun	NotSelected	-	-	固定 filter で個別に実行する
-proofs::replay_exact_len16_bounded	16	-	-	short_input	-	Required	NotRun	NotSelected	-	-	固定 filter で個別に実行する
-proofs::replay_exact_len17_bounded	17	-	-	short_input	-	Required	NotRun	NotSelected	-	-	固定 filter で個別に実行する
-proofs::replay_exact_len18_bounded	18	-	-	short_input	-	Required	NotRun	NotSelected	-	-	固定 filter で個別に実行する
-proofs::replay_exact_len19_bounded	19	-	-	short_input	-	Required	NotRun	NotSelected	-	-	固定 filter で個別に実行する
-proofs::replay_partition_bad_header_bounded	20..44	-	-	first_bad_header	-	Required	NotRun	NotSelected	-	-	固定 filter で個別に実行する
-proofs::replay_partition_incomplete_first_frame_bounded	20..44	-	-	first_incomplete	-	Required	NotRun	NotSelected	-	-	固定 filter で個別に実行する
+proofs::replay_exact_len10_bounded	10	-	-	short_input	-	Required	Pass	-	short10	0.46566686	-
+proofs::replay_exact_len11_bounded	11	-	-	short_input	-	Required	Pass	-	short10	0.54079497	-
+proofs::replay_exact_len12_bounded	12	-	-	short_input	-	Required	Pass	-	short10	0.40957817	-
+proofs::replay_exact_len13_bounded	13	-	-	short_input	-	Required	Pass	-	short10	0.44963142	-
+proofs::replay_exact_len14_bounded	14	-	-	short_input	-	Required	Pass	-	short10	0.48361883	-
+proofs::replay_exact_len15_bounded	15	-	-	short_input	-	Required	Pass	-	short10	0.42036903	-
+proofs::replay_exact_len16_bounded	16	-	-	short_input	-	Required	Pass	-	short10	26.219345	-
+proofs::replay_exact_len17_bounded	17	-	-	short_input	-	Required	Pass	-	short10	23.186335	-
+proofs::replay_exact_len18_bounded	18	-	-	short_input	-	Required	Pass	-	short10	22.561956	-
+proofs::replay_exact_len19_bounded	19	-	-	short_input	-	Required	Pass	-	short10	22.73393	-
+proofs::replay_partition_bad_header_bounded	20..44	-	-	first_bad_header	-	Required	Pass	-	empty-header	10.979999	-
+proofs::replay_partition_incomplete_first_frame_bounded	20..44	-	-	first_incomplete	-	Required	Pass	-	empty-incomplete	11.083479	-
 trailing::p00::t00	20	0	0	short_tail	-	Required	NotRun	NotSelected	-	-	固定 filter で個別に実行する
 trailing::p00::t01	21	0	1	short_tail	-	Required	Pass	-	p00-t01	58.31185	-
 trailing::p00::t02	22	0	2	short_tail	-	Required	NotRun	NotSelected	-	-	固定 filter で個別に実行する
