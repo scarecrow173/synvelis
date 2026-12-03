@@ -1,0 +1,13 @@
+fmt_check_canonical:1 (Windows command length os error 206)
+fmt_check_gateway_supplemental:0
+check:0
+lint:0
+test:0
+test_formal:0
+prek:0
+kani_exact_resource_membership_bounded:0
+kani_exact_resource_coverage_bounded:0
+kani_scoped_effects_denial_bounded:0
+kani_stage_consumption_request_bounded:0
+kani_apply_budget_state_machine_bounded:0
+kani_grant_dimension_order_bounded:0

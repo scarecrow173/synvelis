@@ -310,6 +310,14 @@ store 側の `apply_consumption_transition` は、write lock 内で再読取し�
 
 有限入力と接続条件は [検証仕様](../test-specs/issue-659-verification-redesign.md#slice-12-authorization-bind--external-dependency-conformance)、実行結果は [実走証跡](../../evidence/sv659/verification.md#slice-12-authorization-bind--external-dependency-conformance) に記録する。本 slice の Pass は認可全体、scope/effects exact bounded proof、serde/raw JSON、transport 認証、実 executor、FS crash、append/fsync fault、並行 revoke/commit、project fence、durable ordering、Recovery model、時計源の単調性には拡大しない。
 
+### 7.8 slice 13 Exact scope/effects representative bounded proof
+
+slice 13 は GP-P08/GP-P10 のうち Exact scope と effect scope 判定の局所 core を production seam へ分離する。対象は単一 target の Known/Unresolved × Exact membership、および unsupported/read/write/delete/create/disclosure/provider transfer の有限 truth table である。入力境界は GP-P08 が 8 stage・単一 resource・関連なし、GP-P10 が四欠陥＋正例・resource 最大2・transfer 0/1・RequestApply/Commit に固定する。
+
+production では `exact_resource_membership` が typed iterator 射影、`exact_fact_coverage` が Known flag × membership boolean、`scoped_effects_denial` が unsupported → read/write/delete → create → disclosure → provider transfer の fail-closed 順序を持つ。`GrantPolicy::coverage_with_facts` と `check_effects` はこの seam を呼び、Exact shell だけを差し替える。Dynamic/Snapshot、related graph closure、create/placement の GP-P09、effects 導出全域はこの slice の proof 対象外である。
+
+実 `BTreeSet` 構築を直接 solver に入れる設計は採用しない。Kani 0.68.0 では `BTreeSet::from_sorted_iter` または enum 直接 codegen が infrastructure ICE になることを確認したため、typed finite projection proof と deterministic container shell connection に分離する。`BTreeSet` internals/iterator completeness を証明済みとは記録しない。prepared effects の接続は recording `PrepareAuthorizer` が production `PrepareEngine` の渡す実 `PreparedEffects` と facts oracle を記録し、実 `PreparePolicy` へ委譲する公開経路 conformance で行う。
+
 ## 8. Recovery・操作順序の inventory と必要性判定
 
 ### 8.1 状態 inventory
