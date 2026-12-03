@@ -56,7 +56,7 @@ use synvelis_gateway::grant::{
     ResourceAttributes, ResourceScope, ScopedEffects, Validity,
 };
 use synvelis_gateway::id::{AdapterId, GrantRef, ProactivePermitRef, TaskRef};
-use synvelis_gateway::policy::GrantPolicy;
+use synvelis_gateway::policy::{GrantPolicy, grant_allows_capability};
 use synvelis_gateway::request::{
     CallerIdentity, OperationRequest, Principal, PrincipalKind, ResourceKind, ResourceRef,
 };
@@ -289,6 +289,24 @@ fn cap_ref(id: &str, minor: u32) -> CapabilityRef {
     CapabilityRef {
         id: CapabilityId::new(id.to_owned()).expect("fixture capability ids are valid"),
         version: CapabilityVersion::new(1, minor),
+    }
+}
+
+/// The production `BTreeSet` shell preserves the four bounded
+/// capability-membership rows. The Kani harness proves the extracted
+/// typed membership core over its finite projection; this test connects
+/// that projection back to the real container used by `GrantPolicy`.
+#[test]
+fn grant_capability_btree_shell_matches_bounded_truth_table() {
+    let required = cap_ref("c", 0);
+    let cases = [
+        (BTreeSet::new(), false),
+        (BTreeSet::from([cap_ref("c", 0)]), true),
+        (BTreeSet::from([cap_ref("c", 1)]), false),
+        (BTreeSet::from([cap_ref("c", 0), cap_ref("c", 1)]), true),
+    ];
+    for (granted, expected) in cases {
+        assert_eq!(grant_allows_capability(&granted, &required), expected);
     }
 }
 
@@ -1162,8 +1180,8 @@ proptest! {
 mod proofs {
     use super::*;
     use synvelis_gateway::policy::{
-        DescriptorGate, activation_matches, descriptor_gate, first_grant_dimension_denial,
-        grant_allows_capability, grant_allows_data_access, grant_allows_permissions,
+        DescriptorGate, activation_matches, capability_ref_membership, descriptor_gate,
+        first_grant_dimension_denial, grant_allows_data_access, grant_allows_permissions,
         grant_binding_matches,
     };
 
@@ -1328,24 +1346,23 @@ mod proofs {
     #[kani::proof]
     #[kani::unwind(6)]
     fn grant_capability_set_bounded() {
-        let granted = [
-            BTreeSet::new(),
-            BTreeSet::from([cap_ref("c", 0)]),
-            BTreeSet::from([cap_ref("c", 1)]),
-            BTreeSet::from([cap_ref("c", 0), cap_ref("c", 1)]),
-        ];
+        let exact = cap_ref("c", 0);
+        let other_version = cap_ref("c", 1);
         let required = cap_ref("c", 0);
-        let mut admitted = false;
-        let mut refused_other_version = false;
-        for (mask, granted) in granted.iter().enumerate() {
-            let actual = grant_allows_capability(granted, &required);
-            assert_eq!(actual, mask & 1 != 0);
-            admitted |= actual;
-            refused_other_version |= !actual && mask == 2;
-        }
-        kani::cover!(admitted, "required capability admitted");
+        let empty: [&CapabilityRef; 0] = [];
+
+        let missing = capability_ref_membership(empty, &required);
+        let exact_only = capability_ref_membership([&exact], &required);
+        let other_only = capability_ref_membership([&other_version], &required);
+        let both = capability_ref_membership([&exact, &other_version], &required);
+
+        assert!(!missing);
+        assert!(exact_only);
+        assert!(!other_only);
+        assert!(both);
+        kani::cover!(exact_only && both, "required capability admitted");
         kani::cover!(
-            refused_other_version,
+            !missing && !other_only,
             "same ID at different version refused"
         );
     }
