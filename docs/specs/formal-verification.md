@@ -570,3 +570,11 @@ oracle の seq 走査と records 深い比較も入力長由来の固定上限�
 `replay_len43_payload23_bounded` は len43 かつ `P=23` の固定入力形状の診断 shard である。この形状は、完全な P23 frame に末尾を含み得る shard の部分集合である。
 
 K-GJ-01 全域は **Required / NotRun**。可変末尾の P23 shard が CBMC の外側予算で停止したため、全域 Sync Commit は未更新である。実走範囲と局所 verdict は [slice17 evidence](../../evidence/sv659/verification.md#slice-17-gateway-replay-decomposition) に記録する。最小 valid frame は 20 byte であり、保証対象は 44 byte 以内の stream に限る。cap 近傍の有効 payload、44 byte 超、file/FS/recovery、Authorization および製品全体は保証範囲外である。
+
+## synvelis#659 slice 18 K-GJ-01 末尾長分割
+
+先頭フレームが収まる入力では、入力長 `n` と先頭 payload 長 `P` を固定する。先頭フレーム末尾は `E = 20 + P`、残量は `T = n - E` である。残量 0〜15 byte、16〜19 byte、20 byte 以上をそれぞれ分ける。20 byte 以上では第2ヘッダー不正、正常ヘッダーでフレーム不足、収まる第2 payload 長 `Q = 0..=T-20` に分ける。
+
+各 shard で本番 `replay` を用いる。仕様値とテスト側 CRC から停止理由、受理数と prefix を期待し、受理した payload の全 byte を入力と比較する。従来の prefix 上限、CleanEnd と全 byte 検証の同値、0起点 seq 連番、verified prefix の CleanEnd と全 record 同一性も検査する。CRC・seq・payload は第1、第2フレームとも任意である。
+
+K-GJ-01 全域の状態、実走結果、対象 SHA と未完走の分類は [slice18 evidence](../../evidence/sv659/slice18-report.md) に記録する。全域 Sync Commit は未更新である。

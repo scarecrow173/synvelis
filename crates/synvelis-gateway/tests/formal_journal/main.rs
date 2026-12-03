@@ -38,6 +38,8 @@
 mod conformance;
 mod policy;
 mod strategies;
+#[cfg(kani)]
+mod trailing;
 mod wire;
 
 use proptest::prelude::*;
@@ -459,7 +461,7 @@ mod proofs {
         assert_replay_contract(&bytes);
     }
 
-    fn assert_single_replay_contract(bytes: &[u8]) -> ReplayOutcome {
+    pub(super) fn assert_single_replay_contract(bytes: &[u8]) -> ReplayOutcome {
         let out = replay(bytes);
         assert!(out.prefix_len <= bytes.len() as u64);
         assert!((out.stop == StopReason::CleanEnd) == (out.prefix_len == bytes.len() as u64));
@@ -476,7 +478,7 @@ mod proofs {
         assert_records_within_bounds(bound / 20, bound, expected, actual);
     }
 
-    fn assert_records_within_bounds(
+    pub(super) fn assert_records_within_bounds(
         max_records: usize,
         max_payload: usize,
         expected: &ReplayOutcome,
@@ -653,6 +655,23 @@ mod proofs {
             0 => assert_prefix_at::<0>(&bytes, &out),
             43 => assert_prefix_at::<43>(&bytes, &out),
             _ => panic!("a complete 43-byte frame consumes the entire input"),
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(48)]
+    fn replay_len44_payload23_bounded() {
+        let mut bytes: [u8; 44] = kani::any();
+        bytes[..4].copy_from_slice(&[0x4a, 0x4a, 1, 0]);
+        bytes[12..16].copy_from_slice(&23u32.to_le_bytes());
+        let out = assert_single_replay_contract(&bytes);
+        match out.prefix_len {
+            0 => assert_prefix_at::<0>(&bytes, &out),
+            43 => {
+                assert!(out.stop == StopReason::TornTail);
+                assert_prefix_at::<43>(&bytes, &out);
+            }
+            _ => panic!("a one-byte suffix cannot contain a frame"),
         }
     }
 
