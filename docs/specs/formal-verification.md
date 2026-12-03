@@ -578,3 +578,9 @@ K-GJ-01 全域は **Required / NotRun**。可変末尾の P23 shard が CBMC の
 各 shard で本番 `replay` を用いる。仕様値とテスト側 CRC から停止理由、受理数と prefix を期待し、受理した payload の全 byte を入力と比較する。従来の prefix 上限、CleanEnd と全 byte 検証の同値、0起点 seq 連番、verified prefix の CleanEnd と全 record 同一性も検査する。CRC・seq・payload は第1、第2フレームとも任意である。
 
 K-GJ-01 全域の状態、実走結果、対象 SHA と未完走の分類は [slice18 evidence](../../evidence/sv659/slice18-report.md) に記録する。全域 Sync Commit は未更新である。
+
+## synvelis#659 slice 19 K-GJ-01 完全フレームの結果による分割
+
+slice 18 の `P24/T00` と `P01/T23/Q03` を、それぞれ3件と5件に置き換える。完全な先頭フレームを CRC 不一致、CRC 一致かつ seq 不一致、CRC と seq の一致に分ける。第2フレームが収まる親では、先頭が受理される領域だけを第2フレームの同じ三条件で分ける。先頭拒否時の第2フレームは、親の固定ヘッダーと宣言長の下で残りの byte が任意である。
+
+各子は本番 `replay` を呼び、期待停止理由、prefix、受理数および payload の全 byte を検査する。prefix 上限、CleanEnd と全 byte 検証の同値、0起点 seq 連番、verified prefix の再 replay も検査する。入力生成にはテスト側の独立 CRC を用いる。分割の根拠と実走状態は [slice19 evidence](../../evidence/sv659/slice19-report.md) に記録する。全域の判定は Required / NotRun であり、全域 Sync Commit は未更新である。

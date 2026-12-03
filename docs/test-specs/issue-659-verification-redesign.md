@@ -427,3 +427,14 @@ K-GJ-01 全域の Pass には 0..=44 の全入力を覆う成功結果が必要�
 | SV659-S18-M1 | 本番 replay の短い末尾の分類を変異させる。native と固定末尾の oracle で検出を確認し、変異除去後に同じ検証を再実行する |
 
 固定 P23 診断と class proof は補助証拠として扱う。可変長の親 shard や未実走の子 shard への Pass の転用を認めない。
+
+## slice 19 K-GJ-01 完全フレームの結果による分割
+
+| ID | 検証 |
+| --- | --- |
+| SV659-S19-K1 | [置換 matrix](../../evidence/sv659/slice19-matrix.tsv) の親2件が slice 18 で Required / NotRun であること、子の条件が親内で互いに排他的かつ網羅的であること、合計403件になることを確認する |
+| SV659-S19-K2 | 正規 Kani 入口で `outcomes::p24_t00` と `outcomes::p01_t23_q03` 配下を選ぶ。各子の failed checks、成功文字列、実行時間および外側300秒予算を確認し、未完走時は観測できた原因と次の分解を記録する |
+| SV659-S19-R1 | len00〜19、先頭拒否2件、既存 class 8件、K-GJ-02/03、slice 18 の代表 Pass と、Windows の package/native lane・prek の証跡を記録する |
+| SV659-S19-M1 | CRC より seq を先に検査する変異に対し、同時不一致を含む新規 CRC 不一致 shard と native oracle が検出するか確認する。変異を戻し、同じ oracle の再実行と source hash を記録する |
+
+Pass は実走した対象 SHA・入力領域の成功だけに対応する。全域が完走するまで全域 Sync Commit は更新しない。

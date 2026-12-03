@@ -1,0 +1,14 @@
+host=Microsoft Windows NT 10.0.26300.0 AMD64
+base=8b56b4c76c69e7f59ed983ce2a6bacc3b12c1626
+code_target=9a4fecb4f311a9820212ffd65c96a43c511637c8
+mise=2026.11.2 windows-x64 (2026-11-05)
+cargo=cargo 1.99.1 (5f94df478 2026-08-27)
+Linux 6.6.87.2-microsoft-standard-WSL2 x86_64 GNU/Linux
+PRETTY_NAME="Ubuntu 24.04.4 LTS"
+Kani Rust Verifier 0.68.0 (cargo plugin)
+CBMC 6.11.0
+source = "git+https://github.com/scarecrow173/ruviform.git#29ee79587b4c80327e7a6532722a7a519a976c52"
+KANI_PACKAGE=synvelis-gateway
+KANI_JOBS=1
+CBMC process budget=300s per sampled process
+Initial Kani compilation and the Windows baseline may overlap.
