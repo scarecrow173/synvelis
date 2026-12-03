@@ -19,7 +19,7 @@
 //! from project [`synvelis_project::snapshot::ContentDigest`] values;
 //! this provider never compares or interchanges them.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
@@ -52,6 +52,10 @@ const HARD_MAX_HISTORY_PAGE: usize = 500;
 const MAX_REV_EXPR_LEN: usize = 256;
 /// `ls-files --stage` record bound (same spirit as `LS_TREE_MAX_*`).
 pub(super) const LS_FILES_MAX_BYTES: u64 = 64 * 1024 * 1024;
+/// Bound on one batched commit-metadata read for a history page.
+const HISTORY_COMMIT_BATCH_MAX_BYTES: usize = 64 * 1024 * 1024;
+/// Bound on one batched parent-existence check for a history page.
+const HISTORY_PARENT_CHECK_MAX_BYTES: usize = 1024 * 1024;
 /// DOS device basenames never valid as blob path components on
 /// Windows — mirrors `project::DOS_DEVICES`.
 const DOS_DEVICES: &[&str] = &[
@@ -622,11 +626,124 @@ impl GitVcsProvider {
         })
     }
 
-    /// `true` when commit object `oid` exists in the object store.
-    fn commit_exists(&self, oid: &str, cx: &ProviderContext) -> bool {
-        self.runner
-            .run(Some(&self.worktree), &["cat-file", "-e", oid], cx)
-            .is_ok()
+    /// Reads commit objects for one history page in a single
+    /// `cat-file --batch` invocation.
+    fn cat_commits_batch(
+        &self,
+        oids: &[&str],
+        cx: &ProviderContext,
+    ) -> Result<BTreeMap<String, CommitInfo>, VcsError> {
+        if oids.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let out = self
+            .runner
+            .run_sync(
+                &self.worktree,
+                &["cat-file", "--batch"],
+                Some(batch_input(oids)),
+                HISTORY_COMMIT_BATCH_MAX_BYTES,
+                cx,
+            )
+            .map_err(|e| map_provider_error(&e, Some("history commit batch")))?;
+        if !out.status.success() {
+            return Err(VcsError::Unavailable {
+                detail: "history commit batch read failed".to_owned(),
+            });
+        }
+        parse_cat_commit_batch(&out.stdout).ok_or_else(|| VcsError::Unavailable {
+            detail: "malformed commit batch output".to_owned(),
+        })
+    }
+
+    /// Checks parent commit existence/type in one
+    /// `cat-file --batch-check` invocation.
+    fn cat_commits_exist_batch(
+        &self,
+        oids: &[&str],
+        cx: &ProviderContext,
+    ) -> Result<BTreeMap<String, bool>, VcsError> {
+        if oids.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let out = self
+            .runner
+            .run_sync(
+                &self.worktree,
+                &["cat-file", "--batch-check"],
+                Some(batch_input(oids)),
+                HISTORY_PARENT_CHECK_MAX_BYTES,
+                cx,
+            )
+            .map_err(|e| map_provider_error(&e, Some("history parent batch")))?;
+        if !out.status.success() {
+            return Err(VcsError::Unavailable {
+                detail: "history parent batch check failed".to_owned(),
+            });
+        }
+        parse_cat_file_batch_check(&out.stdout).ok_or_else(|| VcsError::Unavailable {
+            detail: "malformed parent batch output".to_owned(),
+        })
+    }
+
+    /// Builds the nodes for one page through batched commit metadata
+    /// and parent-presence reads.
+    fn history_nodes_batch(
+        &self,
+        page_oids: &[&str],
+        cx: &ProviderContext,
+    ) -> Result<Vec<HistoryNode>, VcsError> {
+        let commit_infos = self.cat_commits_batch(page_oids, cx)?;
+        cx.check_interrupts()
+            .map_err(|e| map_provider_error(&e, None))?;
+        let mut infos_in_order = Vec::with_capacity(page_oids.len());
+        let mut parent_oids = BTreeSet::new();
+        for oid in page_oids {
+            let info = commit_infos
+                .get(*oid)
+                .ok_or_else(|| VcsError::RevisionGone {
+                    detail: format!("history commit {oid} disappeared during read"),
+                })?;
+            for parent in &info.parents {
+                if is_hex_oid(parent, self.object_format) {
+                    parent_oids.insert(parent.as_str());
+                }
+            }
+            infos_in_order.push((*oid, info));
+        }
+        let parent_oids: Vec<&str> = parent_oids.into_iter().collect();
+        let parent_presence = self.cat_commits_exist_batch(&parent_oids, cx)?;
+        cx.check_interrupts()
+            .map_err(|e| map_provider_error(&e, None))?;
+
+        let mut nodes = Vec::with_capacity(page_oids.len());
+        for (oid, info) in infos_in_order {
+            cx.check_interrupts()
+                .map_err(|e| map_provider_error(&e, None))?;
+            let mut parents = Vec::with_capacity(info.parents.len());
+            let mut complete = true;
+            for parent in &info.parents {
+                if !is_hex_oid(parent, self.object_format)
+                    || !parent_presence.get(parent).copied().unwrap_or(false)
+                {
+                    complete = false;
+                }
+                parents.push(self.fixed(parent.clone()));
+            }
+            nodes.push(HistoryNode {
+                revision: self.fixed(oid.to_owned()),
+                parents,
+                committed_at_unix: info.committed_at_unix,
+                author: info.author.clone(),
+                message: info.message.clone(),
+                completeness: if complete {
+                    HistoryCompleteness::Complete
+                } else {
+                    HistoryCompleteness::Partial
+                },
+            });
+        }
+        Ok(nodes)
     }
 }
 
@@ -785,12 +902,7 @@ impl VcsReadProvider for GitVcsProvider {
         let oids: Vec<&str> = text.lines().filter(|l| !l.is_empty()).collect();
         let has_more = oids.len() > limit;
         let page_oids = &oids[..oids.len().min(limit)];
-        let mut nodes = Vec::with_capacity(page_oids.len());
-        for oid in page_oids {
-            cx.check_interrupts()
-                .map_err(|e| map_provider_error(&e, None))?;
-            nodes.push(self.history_node(oid, &cx)?);
-        }
+        let nodes = self.history_nodes_batch(page_oids, &cx)?;
         let next_cursor =
             has_more.then(|| format!("v1:{}:{fingerprint}", offset + page_oids.len()));
         Ok(HistoryPage { nodes, next_cursor })
@@ -932,36 +1044,6 @@ impl GitVcsProvider {
                 self.resolve_oid(expr, cx)
             }
         }
-    }
-
-    /// Builds one [`HistoryNode`] for commit `oid`, verifying parent
-    /// object presence for the completeness flag.
-    fn history_node(&self, oid: &str, cx: &ProviderContext) -> Result<HistoryNode, VcsError> {
-        let info = self.cat_commit(oid, cx)?;
-        let mut parents = Vec::with_capacity(info.parents.len());
-        let mut complete = true;
-        for p in &info.parents {
-            if !is_hex_oid(p, self.object_format) {
-                complete = false;
-                continue;
-            }
-            if !self.commit_exists(p, cx) {
-                complete = false;
-            }
-            parents.push(self.fixed(p.clone()));
-        }
-        Ok(HistoryNode {
-            revision: self.fixed(oid.to_owned()),
-            parents,
-            committed_at_unix: info.committed_at_unix,
-            author: info.author,
-            message: info.message,
-            completeness: if complete {
-                HistoryCompleteness::Complete
-            } else {
-                HistoryCompleteness::Partial
-            },
-        })
     }
 }
 
@@ -1259,6 +1341,81 @@ fn status_kind(c: u8) -> Option<WorkingChangeKind> {
         b'?' | b'!' => Some(WorkingChangeKind::Untracked),
         _ => None,
     }
+}
+
+/// Newline input for `cat-file --batch`/`--batch-check`, deduplicated
+/// so shared parents are queried once.
+fn batch_input(oids: &[&str]) -> Vec<u8> {
+    let unique: BTreeSet<&str> = oids.iter().copied().collect();
+    let mut input = Vec::with_capacity(unique.len() * 41);
+    for oid in unique {
+        input.extend_from_slice(oid.as_bytes());
+        input.push(b'\n');
+    }
+    input
+}
+
+/// Parses `cat-file --batch` output for commit objects. Missing or
+/// non-commit answers are absent from the map; malformed framing fails
+/// the whole parse rather than being interpreted as partial history.
+fn parse_cat_commit_batch(bytes: &[u8]) -> Option<BTreeMap<String, CommitInfo>> {
+    let mut commits = BTreeMap::new();
+    let mut pos = 0usize;
+    while pos < bytes.len() {
+        let header_len = bytes[pos..].iter().position(|b| *b == b'\n')?;
+        let header_end = pos + header_len;
+        let header = std::str::from_utf8(&bytes[pos..header_end]).ok()?;
+        let mut parts = header.split_whitespace();
+        let oid = parts.next()?.to_owned();
+        let kind = parts.next()?;
+        if kind == "missing" {
+            pos = header_end + 1;
+            continue;
+        }
+        if kind != "commit" {
+            return None;
+        }
+        let size = parts.next()?.parse::<usize>().ok()?;
+        if parts.next().is_some() {
+            return None;
+        }
+        let content_start = header_end + 1;
+        let content_end = content_start.checked_add(size)?;
+        if content_end >= bytes.len() || bytes[content_end] != b'\n' {
+            return None;
+        }
+        let info = parse_commit_object(&bytes[content_start..content_end])?;
+        commits.insert(oid, info);
+        pos = content_end + 1;
+    }
+    Some(commits)
+}
+
+/// Parses `cat-file --batch-check` output into `oid -> is-commit`.
+fn parse_cat_file_batch_check(bytes: &[u8]) -> Option<BTreeMap<String, bool>> {
+    if !bytes.is_empty() && !bytes.ends_with(b"\n") {
+        return None;
+    }
+    let mut present = BTreeMap::new();
+    for raw_line in bytes.split(|b| *b == b'\n') {
+        if raw_line.is_empty() {
+            continue;
+        }
+        let line = std::str::from_utf8(raw_line).ok()?;
+        let mut parts = line.split_whitespace();
+        let oid = parts.next()?.to_owned();
+        let kind = parts.next()?;
+        if kind == "missing" {
+            present.insert(oid, false);
+            continue;
+        }
+        let _size = parts.next()?.parse::<usize>().ok()?;
+        if parts.next().is_some() {
+            return None;
+        }
+        present.insert(oid, kind == "commit");
+    }
+    Some(present)
 }
 
 /// Parses a `cat-file commit` object: headers to the first blank

@@ -9,6 +9,7 @@
 mod common;
 
 use std::fmt::Write as _;
+use std::time::{Duration, Instant};
 
 use common::vcs_git_fixture::VcsGitFixture;
 use synvelis_library::{GitVcsConfig, GitVcsProvider};
@@ -166,6 +167,270 @@ fn history_limit_is_clamped_and_zero_rejected() {
         err,
         synvelis_project::vcs::VcsError::InvalidRequest { .. }
     ));
+}
+
+// ── VCS-GIT-06: large-history resource envelope ─────────────────
+
+const LARGE_HISTORY_COMMITS: usize = 8192;
+const LARGE_HISTORY_PAGE: usize = 100;
+const LARGE_HISTORY_PATH: &str = "proj/history.txt";
+const LARGE_HISTORY_WALL_NOISE_FLOOR_MS: u128 = 1_000;
+const LARGE_HISTORY_WALL_BASELINE_MULTIPLIER: u128 = 20;
+const LARGE_HISTORY_RSS_TRIPWIRE_BYTES: u64 = 64 * 1024 * 1024;
+
+struct Measurement<T> {
+    value: T,
+    wall_ms: u128,
+    rss_before: Option<u64>,
+    rss_after: Option<u64>,
+}
+
+impl<T> Measurement<T> {
+    fn rss_delta(&self) -> Option<u64> {
+        self.rss_after
+            .zip(self.rss_before)
+            .map(|(after, before)| after.saturating_sub(before))
+    }
+}
+
+fn measure<T>(operation: impl FnOnce() -> T) -> Measurement<T> {
+    let rss_before = peak_rss_bytes();
+    let start = Instant::now();
+    let value = operation();
+    let wall_ms = start.elapsed().as_millis();
+    let rss_after = peak_rss_bytes();
+    Measurement {
+        value,
+        wall_ms,
+        rss_before,
+        rss_after,
+    }
+}
+
+fn optional_number(value: Option<u64>) -> String {
+    value.map_or_else(|| "unsupported".to_owned(), |v| v.to_string())
+}
+
+#[cfg(target_os = "linux")]
+fn peak_rss_bytes() -> Option<u64> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    let line = status.lines().find(|line| line.starts_with("VmHWM:"))?;
+    let kib = line.split_whitespace().nth(1)?.parse::<u64>().ok()?;
+    Some(kib * 1024)
+}
+
+#[cfg(windows)]
+fn peak_rss_bytes() -> Option<u64> {
+    let pid = std::process::id();
+    let script = format!("(Get-Process -Id {pid}).PeakWorkingSet64");
+    let out = std::process::Command::new("powershell")
+        .args(["-NoProfile", "-Command", script.as_str()])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    String::from_utf8(out.stdout).ok()?.trim().parse().ok()
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
+fn peak_rss_bytes() -> Option<u64> {
+    let pid = std::process::id().to_string();
+    let out = std::process::Command::new("ps")
+        .args(["-o", "rss=", "-p", pid.as_str()])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let kib = String::from_utf8(out.stdout)
+        .ok()?
+        .trim()
+        .parse::<u64>()
+        .ok()?;
+    Some(kib * 1024)
+}
+
+fn large_history_provider(fx: &VcsGitFixture) -> GitVcsProvider {
+    GitVcsProvider::open(&GitVcsConfig {
+        root: common::git_fixture::plain_path(fx.path()),
+        project_root: Some("proj".into()),
+        blob_root: None,
+        max_blob_bytes: 64 * 1024 * 1024,
+        max_history_page: LARGE_HISTORY_PAGE,
+    })
+    .expect("large-history provider")
+}
+
+fn large_history_fixture() -> VcsGitFixture {
+    let fx = fixture();
+    let head = fx.import_linear_history(LARGE_HISTORY_COMMITS, LARGE_HISTORY_PATH);
+    assert_eq!(head, fx.head());
+    assert_eq!(
+        fx.git(&["rev-list", "--count", "HEAD"]),
+        LARGE_HISTORY_COMMITS.to_string()
+    );
+    fx
+}
+
+#[test]
+fn large_history_pages_stay_bounded_and_leave_repo_unmodified() {
+    let fx = large_history_fixture();
+    let p = large_history_provider(&fx);
+    let cancel = no_cancel();
+
+    // `git status` may refresh index stat information once. The stable
+    // second oracle is the independent baseline for the provider calls.
+    let _ = fx.read_only_oracle();
+    let before = fx.read_only_oracle();
+
+    let raw_rev_list = measure(|| {
+        fx.git(&[
+            "rev-list",
+            "--topo-order",
+            "--skip=0",
+            "--max-count=101",
+            "HEAD",
+            "--",
+            ":(literal)proj",
+        ])
+    });
+
+    let first_query = HistoryQuery {
+        limit: usize::MAX,
+        ..HistoryQuery::default()
+    };
+    let first = measure(|| p.list_history(&first_query, &cancel).unwrap());
+    assert_eq!(first.value.nodes.len(), LARGE_HISTORY_PAGE);
+    assert!(first.value.next_cursor.is_some());
+    assert_eq!(
+        first.value.nodes[0].revision.commit_oid,
+        fx.head(),
+        "newest large-history commit must head the first page"
+    );
+
+    let mid_start = fx.git(&["rev-parse", "HEAD~4096"]);
+    let raw_mid_rev_list = measure(|| {
+        fx.git(&[
+            "rev-list",
+            "--topo-order",
+            "--skip=0",
+            "--max-count=101",
+            "HEAD~4096",
+            "--",
+            ":(literal)proj",
+        ])
+    });
+    let mid_query = HistoryQuery {
+        start: Some(RevisionSelector::Expr("HEAD~4096".into())),
+        limit: usize::MAX,
+        ..HistoryQuery::default()
+    };
+    let mid = measure(|| p.list_history(&mid_query, &cancel).unwrap());
+    assert_eq!(mid.value.nodes.len(), LARGE_HISTORY_PAGE);
+    assert_eq!(mid.value.nodes[0].revision.commit_oid, mid_start);
+
+    for (case, measurement, baseline) in [
+        ("first", &first, &raw_rev_list),
+        ("mid", &mid, &raw_mid_rev_list),
+    ] {
+        let wall_envelope = baseline
+            .wall_ms
+            .saturating_mul(LARGE_HISTORY_WALL_BASELINE_MULTIPLIER)
+            .max(LARGE_HISTORY_WALL_NOISE_FLOOR_MS);
+        assert!(
+            measurement.wall_ms <= wall_envelope,
+            "{case} history page exceeded the baseline-derived wall envelope: {} ms > {} ms",
+            measurement.wall_ms,
+            wall_envelope
+        );
+        if let Some(after) = measurement.rss_after {
+            assert!(
+                after <= LARGE_HISTORY_RSS_TRIPWIRE_BYTES,
+                "{case} history page exceeded the parent-process peak RSS envelope: {after} bytes"
+            );
+        }
+        if let Some(delta) = measurement.rss_delta() {
+            assert!(
+                delta <= LARGE_HISTORY_RSS_TRIPWIRE_BYTES,
+                "{case} history page exceeded the parent-process RSS delta tripwire: {delta} bytes"
+            );
+        }
+    }
+
+    println!(
+        "vcs06_large_history_measurement commits={LARGE_HISTORY_COMMITS} page_cap={LARGE_HISTORY_PAGE} \
+         raw_first_rev_list_wall_ms={} raw_mid_rev_list_wall_ms={} first_wall_ms={} first_rss_before={} \
+         first_rss_after={} first_rss_delta={} mid_wall_ms={} mid_rss_before={} mid_rss_after={} mid_rss_delta={}",
+        raw_rev_list.wall_ms,
+        raw_mid_rev_list.wall_ms,
+        first.wall_ms,
+        optional_number(first.rss_before),
+        optional_number(first.rss_after),
+        optional_number(first.rss_delta()),
+        mid.wall_ms,
+        optional_number(mid.rss_before),
+        optional_number(mid.rss_after),
+        optional_number(mid.rss_delta()),
+    );
+
+    assert_eq!(before, fx.read_only_oracle());
+    assert!(
+        !fx.git_common().join("index.lock").exists(),
+        "read-only history inquiry must not leave an index lock"
+    );
+}
+
+#[test]
+fn large_history_cancellation_leaves_no_partial_state() {
+    let fx = large_history_fixture();
+    let p = large_history_provider(&fx);
+
+    let _ = fx.read_only_oracle();
+    let before = fx.read_only_oracle();
+    let cancel = VcsCancel::new();
+    let canceller = {
+        let cancel = cancel.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(1));
+            cancel.cancel();
+        })
+    };
+    let started = Instant::now();
+    let result = p.list_history(
+        &HistoryQuery {
+            start: Some(RevisionSelector::Expr("HEAD~4096".into())),
+            limit: usize::MAX,
+            ..HistoryQuery::default()
+        },
+        &cancel,
+    );
+    let cancel_wall_ms = started.elapsed().as_millis();
+    canceller.join().expect("canceller thread");
+
+    assert!(
+        matches!(result, Err(synvelis_project::vcs::VcsError::Cancelled)),
+        "large-history inquiry must observe cancellation: {result:?}"
+    );
+    println!("vcs06_large_history_cancel_wall_ms={cancel_wall_ms}");
+    assert_eq!(before, fx.read_only_oracle());
+    assert!(
+        !fx.git_common().join("index.lock").exists(),
+        "cancelled history inquiry must not leave an index lock"
+    );
+
+    // A cancelled call leaves no cursor or partial page behind in the
+    // provider: the same binding can service a fresh request normally.
+    let page = p
+        .list_history(
+            &HistoryQuery {
+                limit: usize::MAX,
+                ..HistoryQuery::default()
+            },
+            &no_cancel(),
+        )
+        .unwrap();
+    assert_eq!(page.nodes.len(), LARGE_HISTORY_PAGE);
 }
 
 // ── VCS-GIT-REAL-01: packed object/ref read path ─────────────────
