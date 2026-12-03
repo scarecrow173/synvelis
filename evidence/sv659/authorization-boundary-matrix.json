@@ -54,6 +54,36 @@
     "test_spec": "docs/test-specs/issue-659-verification-redesign.md#slice-10-grantpolicy-の検証",
     "verification": "evidence/sv659/verification.md#slice-10-grantpolicy-の局所判定"
   },
+  "slice_13": {
+    "branch": "feature/659-scope-effects-proof",
+    "base_sha": "a4b58bedc36b97e9b26cfd0a12f9f3d3bba4c7d1",
+    "property_ids": [
+      "GP-P08",
+      "GP-P10"
+    ],
+    "classification": "Required候補・bounded representative Pass",
+    "harnesses": [
+      "policy::proofs::exact_resource_membership_bounded",
+      "policy::proofs::exact_resource_coverage_bounded",
+      "policy::proofs::scoped_effects_denial_bounded"
+    ],
+    "production_helpers": [
+      "crates/synvelis-gateway/src/policy.rs::exact_resource_membership",
+      "crates/synvelis-gateway/src/policy.rs::exact_scope_membership",
+      "crates/synvelis-gateway/src/policy.rs::exact_fact_coverage",
+      "crates/synvelis-gateway/src/policy.rs::scoped_effects_denial"
+    ],
+    "bounds": "GP-P08 は単一 target、Known/Unresolved、Exact 所属有無、8 stage、関連なし。GP-P10 は四欠陥＋正例、resource 最大2、transfer 0/1、RequestApply/Commit。scoped truth table は read/write/delete/create/disclosure/provider transfer の代表行と lazy short-circuit を含む。",
+    "excluded_dependencies": "BTreeSet internals/node search/iterator completeness、Dynamic/Snapshot scope、related graph closure、create/placement GP-P09、effects 導出全域、実 project executor、transport 認証、Recovery ordering、provider transfer の real prepared effects",
+    "boundary": "evidence/sv659/slice13-scope-effects-boundary.md",
+    "kani_verification_budget_seconds": 300,
+    "run_ledger": "evidence/sv659/formal-proof-runs.jsonl",
+    "mutation_ledger": "evidence/sv659/mutation-runs.jsonl",
+    "test_spec": "docs/test-specs/issue-659-verification-redesign.md#slice-13-exact-scopeeffects-proof",
+    "verification": "evidence/sv659/verification.md#slice-13-exact-scopeeffects-bounded-proof",
+    "peak_memory": "unmeasured",
+    "verdict": "local_pass_pending_merge_ci"
+  },
   "vocabulary": {
     "extractable": "局所判定の semantics を保って production から抽出可能。この分類だけでは実装済みを意味しない。",
     "implemented": "production helper を追加し、対象の公開入口から呼ぶ。proof の採否は proof_verdict で判定する。",
@@ -93,6 +123,8 @@
     "grant_binding_selective_kani": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=policy::proofs::grant_binding_bounded KANI_JOBS=1 mise run test-formal-kani",
     "descriptor_gate_selective_kani": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=policy::proofs::descriptor_gate_bounded KANI_JOBS=1 mise run test-formal-kani",
     "grant_dimensions_selective_kani": "KANI_PACKAGE=synvelis-gateway KANI_JOBS=1 KANI_HARNESS=policy::proofs::<harness> mise run test-formal-kani; 各 harness を別々に選択: grant_capability_set_bounded, grant_permission_set_bounded, grant_data_access_set_bounded, grant_dimension_order_bounded",
+    "exact_scope_selective_kani": "KANI_PACKAGE=synvelis-gateway KANI_JOBS=1 KANI_HARNESS=policy::proofs::<harness> mise run test-formal-kani; 各 harness を別々に選択: exact_resource_membership_bounded, exact_resource_coverage_bounded",
+    "scoped_effects_selective_kani": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=policy::proofs::scoped_effects_denial_bounded KANI_JOBS=1 mise run test-formal-kani",
     "future_conformance": "後続でケースを formal lane または mise run test synvelis-gateway に登録。対象実装、対象ケースと決定的な入力/trace を記録して再実行。",
     "future_ordering_model": "必要性を判定してから model、設定、正規再実行入口を別 slice で登録。局所 proof の Pass では代用しない。",
     "authorization_conformance_lane": "mise run test-formal（formal_journal::conformance を含む）。個別観測は mise run test synvelis-gateway --test formal_journal conformance::<test>。selective regression は slice 12 の 3 harness を個別に mise run test-formal-kani で実行する。"
@@ -1273,8 +1305,8 @@
       "assumptions": "descriptor と agent binding/次元は正常。既知かつ所属する正例を確保",
       "bounds": "8 stage × Known/Unresolved × 所属有無、単一 resource、関連なし",
       "abstractions": "型付き ResourceRef の有限代表、所属は同じ production 比較",
-      "required_assurance_kind": "Property Tested",
-      "classification": "Required候補",
+      "required_assurance_kind": "Bounded Proof + Property Tested",
+      "classification": "Required候補・bounded representative Pass",
       "classification_reason": "Exact の局所性から代表 BE を評価できる。まず oracle/集合射影の接続を確認",
       "residual_risks": "ResourceSet、関連 resource の推移閉包、他 scope",
       "independent_oracle": "scope と visibility を test-local fixture で別々に設定し、契約上の同一 reason を期待。",
@@ -1286,12 +1318,12 @@
       "execution_trigger": "scope membership、target、oracle visibility の変更",
       "rerun_method": [
         "formal_property_lane",
-        "future_selective_kani"
+        "exact_scope_selective_kani"
       ],
       "pure_extraction": {
         "target": "decision_core",
-        "status": "extractable",
-        "seam": "Known 判定と Exact membership の production helper を切り出す",
+        "status": "extracted",
+        "seam": "exact_resource_membership / exact_fact_coverage; production shell は coverage_with_facts 経由",
         "production_connection": "GrantPolicy::evaluate_with の到達順に facts を渡す production shell。全依存の一括取得はしない。 同じ project/resource で oracle を呼び、公開 decide の reason と非消費を比較。",
         "blockers": "Related/Dynamic/Snapshot は単一 Known/所属フラグと同値でない",
         "fallback_method": "現行 PT と oracle conformance。局所 BE を昇格するか再評価。"
@@ -1303,20 +1335,25 @@
       "docs_refs": [
         {
           "path": "docs/designs/issue-659-verification-redesign.md",
-          "heading": "7.3 slice 8 Authorization boundary"
+          "heading": "7.8 slice 13 Exact scope/effects representative bounded proof"
         },
         {
           "path": "docs/specs/formal-verification.md",
-          "heading": "synvelis#659 slice 8 の同期点（2026-12-01）"
+          "heading": "synvelis#659 slice 13 Exact scope/effects selective proof"
         }
       ],
       "test_spec_refs": [
         {
           "path": "docs/test-specs/issue-659-verification-redesign.md",
-          "heading": "slice 8 Authorization boundary oracle"
+          "heading": "slice 13 Exact scope/effects proof"
         }
       ],
-      "proof_verdict": "NotRun"
+      "proof_verdict": "Pass（typed finite projection; BTreeSet internals/iterator completeness は対象外）",
+      "slice_13_tests": [
+        "exact_resource_membership_bounded",
+        "exact_resource_coverage_bounded",
+        "exact_resource_btree_shell_matches_bounded_truth_table"
+      ]
     },
     {
       "property_id": "GP-P09",
@@ -1393,14 +1430,14 @@
         "path": "crates/synvelis-gateway/tests/formal_journal/policy.rs",
         "symbol": "effects_recheck_actual_resources_and_classes"
       },
-      "input_state_domain": "unsupported、scope 外 read、disclosure、transfer の四代表欠陥",
+      "input_state_domain": "unsupported、Exact scope 外 read/write/delete、create 欠陥、disclosure、provider transfer の代表欠陥と正例",
       "included_dependencies": "ScopedEffects、ResourceFacts、DataAccessSet と stage gate の順序",
       "excluded_dependencies": "effects の導出、全 create/write/delete 形状、Dynamic の全域",
       "assumptions": "effects は production の準備段階が導出し、agent の宣言ではない",
       "bounds": "初期 BE 候補は四欠陥＋正例、resource 最大2、transfer 0/1、RequestApply/Commit",
       "abstractions": "小さい resource と class の集合。membership の意味を保持",
-      "required_assurance_kind": "Property Tested",
-      "classification": "Required候補",
+      "required_assurance_kind": "Bounded Proof + Property Tested",
+      "classification": "Required候補・bounded representative Pass（provider transfer real effects は Unsupported）",
       "classification_reason": "代表の fail-closed 判定を BE で確認する価値があり、導出接続後に昇格を評価",
       "residual_risks": "実 effects の取りこぼし、共有カウンタ、複数欠陥時の優先順位",
       "independent_oracle": "独立した四欠陥 fixture と reason 期待値。対象別に判定除去の負例を用意。",
@@ -1412,12 +1449,12 @@
       "execution_trigger": "effects 導出、membership、data access と判定順の変更",
       "rerun_method": [
         "formal_property_lane",
-        "future_selective_kani"
+        "scoped_effects_selective_kani"
       ],
       "pure_extraction": {
         "target": "decision_core",
-        "status": "extractable",
-        "seam": "unsupported、Exact membership、class 照合の局所 helper",
+        "status": "extracted",
+        "seam": "scoped_effects_denial; production check_effects から lazy closure で接続",
         "production_connection": "実 prepared effects の metadata から evaluate_effects を通し、decision・reason・消費の一致を確認",
         "blockers": "effect 導出なしの合成 fixture だけでは実 effect が照合された保証にはならない",
         "fallback_method": "実 prepared effects の conformance と現行 PT。"
@@ -1429,20 +1466,25 @@
       "docs_refs": [
         {
           "path": "docs/designs/issue-659-verification-redesign.md",
-          "heading": "7.3 slice 8 Authorization boundary"
+          "heading": "7.8 slice 13 Exact scope/effects representative bounded proof"
         },
         {
           "path": "docs/specs/formal-verification.md",
-          "heading": "synvelis#659 slice 8 の同期点（2026-12-01）"
+          "heading": "synvelis#659 slice 13 Exact scope/effects selective proof"
         }
       ],
       "test_spec_refs": [
         {
           "path": "docs/test-specs/issue-659-verification-redesign.md",
-          "heading": "slice 8 Authorization boundary oracle"
+          "heading": "slice 13 Exact scope/effects proof"
         }
       ],
-      "proof_verdict": "NotRun"
+      "proof_verdict": "Pass（scoped representative truth table; real prepared effects では unsupported/disclosure/transfer の到達範囲を限定記録）",
+      "slice_13_tests": [
+        "scoped_effects_denial_bounded",
+        "effects_uncovered_write_denies_exact_scope",
+        "prepared_effects_metadata_feeds_public_authorization_path"
+      ]
     },
     {
       "property_id": "GP-P11",

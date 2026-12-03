@@ -1,0 +1,180 @@
+[test] $ cargo test --locked -p synvelis-gateway effects_uncovered_write_denies_exact_scope
+   Compiling cfg-if v1.0.5
+   Compiling version_check v0.9.5
+   Compiling proc-macro2 v1.0.107
+   Compiling windows-link v0.2.1
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.27
+   Compiling typenum v1.20.1
+   Compiling zerocopy v0.8.63
+   Compiling ruviform-media-core v0.1.0 (https://github.com/scarecrow173/ruviform.git#c6d87d19)
+   Compiling autocfg v1.5.1
+   Compiling serde_core v1.0.229
+   Compiling zmij v1.0.23
+   Compiling rand_core v0.10.1
+   Compiling serde_json v1.0.154
+   Compiling serde v1.0.229
+   Compiling getrandom v0.4.3
+   Compiling getrandom v0.2.17
+   Compiling generic-array v0.14.7
+   Compiling windows-sys v0.61.2
+   Compiling memchr v2.8.3
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\c6d87d1\crates\ruviform-media-core\src\lib.rs
+   Compiling itoa v1.0.18
+   Compiling num-traits v0.2.19
+   Compiling cpufeatures v0.2.17
+   Compiling rand_core v0.6.4
+   Compiling ruviform-io-file v0.1.0 (https://github.com/scarecrow173/ruviform.git#c6d87d19)
+   Compiling fastrand v2.5.0
+   Compiling once_cell v1.21.4
+   Compiling fnv v1.0.7
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\c6d87d1\crates\ruviform-io-file\src\lib.rs
+   Compiling bit-vec v0.10.2
+   Compiling cpufeatures v0.3.1
+   Compiling wait-timeout v0.2.1
+   Compiling quick-error v1.2.3
+   Compiling chacha20 v0.10.2
+   Compiling bit-set v0.11.1
+   Compiling rand_xorshift v0.5.0
+   Compiling regex-syntax v0.8.11
+   Compiling unarray v0.1.4
+   Compiling bitflags v2.13.2
+   Compiling core_detect v1.0.0
+   Compiling ruviform-audio-core v0.1.0 (https://github.com/scarecrow173/ruviform.git#c6d87d19)
+   Compiling ruviform-video-core v0.1.0 (https://github.com/scarecrow173/ruviform.git#c6d87d19)
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\c6d87d1\crates\ruviform-media-core\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\c6d87d1\crates\ruviform-io-file\src\lib.rs
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\c6d87d1\crates\ruviform-audio-core\src\lib.rs
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\c6d87d1\crates\ruviform-video-core\src\lib.rs
+   Compiling ruviform-plugin-core v0.1.0 (https://github.com/scarecrow173/ruviform.git#c6d87d19)
+   Compiling ruviform-graph v0.1.0 (https://github.com/scarecrow173/ruviform.git#c6d87d19)
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\c6d87d1\crates\ruviform-video-core\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\c6d87d1\crates\ruviform-audio-core\src\lib.rs
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\c6d87d1\crates\ruviform-graph\src\lib.rs
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\c6d87d1\crates\ruviform-plugin-core\src\lib.rs
+   Compiling ppv-lite86 v0.2.21
+   Compiling tempfile v3.27.0
+   Compiling rand v0.10.3
+   Compiling crypto-common v0.1.7
+   Compiling block-buffer v0.10.4
+   Compiling syn v3.0.9
+   Compiling rand_chacha v0.3.1
+   Compiling rusty-fork v0.3.1
+   Compiling digest v0.10.7
+   Compiling rand v0.8.8
+   Compiling proptest v1.12.0
+   Compiling serde_derive v1.0.229
+   Compiling sha2 v0.10.9
+   Compiling synvelis-project v0.1.0 (G:\orca\workspaces\synvelis\sv659-scope-effects-proof\crates\synvelis-project)
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\c6d87d1\crates\ruviform-graph\src\lib.rs
+   Compiling synvelis-gateway v0.1.0 (G:\orca\workspaces\synvelis\sv659-scope-effects-proof\crates\synvelis-gateway)
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\c6d87d1\crates\ruviform-plugin-core\src\lib.rs
+   Compiling synvelis-script v0.1.0 (G:\orca\workspaces\synvelis\sv659-scope-effects-proof\crates\synvelis-script)
+   Compiling synvelis-automation v0.1.0 (G:\orca\workspaces\synvelis\sv659-scope-effects-proof\crates\synvelis-automation)
+mbx[progress]: 15s elapsed; 71 hits, 0 misses, 0 bypassed, 0 not looked up; ~1m 19s compiler work saved
+mbx[progress]: 30s elapsed; 71 hits, 15 misses, 0 bypassed, 0 not looked up; ~1m 19s compiler work saved
+mbx[progress]: 45s elapsed; 71 hits, 27 misses, 0 bypassed, 0 not looked up; ~1m 19s compiler work saved
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 51.76s
+     Running unittests src\lib.rs (target\debug\deps\synvelis_gateway-299b68ab338192e3.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 13 filtered out; finished in 0.00s
+
+     Running unittests src\bin\gw10_report.rs (target\debug\deps\gw10_report-294c5d1f3ac13b65.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\authorization.rs (target\debug\deps\authorization-559f432fa32482e4.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 74 filtered out; finished in 0.00s
+
+     Running tests\autx06_live_adapters.rs (target\debug\deps\autx06_live_adapters-7b8de249a03f323b.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s
+
+     Running tests\cb06_strip_gateway.rs (target\debug\deps\cb06_strip_gateway-0225a25adf4b3fcf.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.00s
+
+     Running tests\cb10_variant_actions.rs (target\debug\deps\cb10_variant_actions-eff86fe1fb5ca51b.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 14 filtered out; finished in 0.00s
+
+     Running tests\cb11_ai_vcs_off.rs (target\debug\deps\cb11_ai_vcs_off-579f38b08d6d02d6.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+
+     Running tests\cli_adapter.rs (target\debug\deps\cli_adapter-d151fa184c51ceb8.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 30 filtered out; finished in 0.00s
+
+     Running tests\commit_gate.rs (target\debug\deps\commit_gate-e542f136e4ded1ee.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 22 filtered out; finished in 0.00s
+
+     Running tests\context.rs (target\debug\deps\context-469e255c8242e53d.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 43 filtered out; finished in 0.00s
+
+     Running tests\contract.rs (target\debug\deps\contract-5d673b88b889dafc.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 42 filtered out; finished in 0.00s
+
+     Running tests\ctl_01.rs (target\debug\deps\ctl_01-70a033dd27f29f71.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
+
+     Running tests\fixtures.rs (target\debug\deps\fixtures-b63499d9be1fb2f9.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.00s
+
+     Running tests\formal_journal\main.rs (target\debug\deps\formal_journal-938b20b7ddaa216e.exe)
+
+running 1 test
+test policy::effects_uncovered_write_denies_exact_scope ... FAILED
+
+failures:
+
+---- policy::effects_uncovered_write_denies_exact_scope stdout ----
+
+thread 'policy::effects_uncovered_write_denies_exact_scope' (26488) panicked at crates\synvelis-gateway\tests\formal_journal\policy.rs:679:18:
+expected deny, got PermitForStage
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    policy::effects_uncovered_write_denies_exact_scope
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 53 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p synvelis-gateway --test formal_journal`
+mbx[cache]: 71 hits, 37 misses; 0 B downloaded, 0 B uploaded, 5.4 GiB stored locally
+mbx[gc]: removed 1 target directories (8.7 GiB logical, 0 abandoned and 1 live); 0 B logical remain
+mbx[gc]: evicted 58 objects and 15 action results (2.1 GiB logical); 255.9 GiB logical remain
+mbx[savings]: 382136 cache hits and counting. rustc thinks it has been busy.
+[test] ERROR task failed

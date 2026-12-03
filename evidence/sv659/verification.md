@@ -642,3 +642,44 @@ base `744a852844db047e6bbc50cf37f26a505903aa03`、branch `feature/659-authorizat
 ### slice 12 の保証範囲と残件
 
 bind/store/oracle/clock の positive conformance と negative/fail-closed case は公開入口で Pass。ただしこの結果は serde/raw JSON 全域、transport 認証、実 executor、scope/effects exact bounded proof、FS crash、append/fsync fault、並行 revoke/commit、project fence、durable ordering、Recovery model、時計源の単調性を証明しない。ordering model、K-RJ-01/K-GJ-01、runner full cause classifier、peak memory 計測基盤、Sync Commit は残件。docs index は Coordinator が統合時に整備する。ローカル実走は変更範囲の証拠であり、統合受入は merge 後の対象 SHA の CI 証拠で判定する。
+
+## slice 13 Exact scope/effects bounded proof
+
+base `a4b58bedc36b97e9b26cfd0a12f9f3d3bba4c7d1`、branch `feature/659-scope-effects-proof`。対象は GP-P08/GP-P10 の Exact scope/effects 判定で、production seam、bounded representative proof、公開接続 conformance、mutation/revert を記録する。peak memory は計測手段がないため全件 `unmeasured`。
+
+### slice 13 Runtime Verification
+
+| Windows x64 の実行入口 | exit | 結果 |
+| --- | ---: | --- |
+| `mise run fmt-check` | 1 | 環境依存の Windows コマンド長制限 `os error 206`（[log](slice13-fmt-check.txt)）。workspace 全体の Pass ではない。 |
+| `mise exec -- cargo fmt -p synvelis-gateway -- --check` | 0 | 対象 package の整形 Pass（補助証拠、canonical = mise）（[log](slice13-fmt-check-gateway-supplemental.txt)）。 |
+| `mise run check synvelis-gateway` | 0 | Pass（[log](slice13-check-after-final-edits.txt)）。 |
+| `mise run lint synvelis-gateway` | 0 | Pass（[統合 log](slice13-final-lint-test-formal.txt)）。 |
+| `mise run test synvelis-gateway` | 0 | Pass（[統合 log](slice13-final-lint-test-formal.txt)）。 |
+| `mise run test-formal` | 0 | Pass。gateway formal 54/54、recording formal 15/15（[統合 log](slice13-final-lint-test-formal.txt)）。 |
+| `mise exec -- prek run --all-files` | 0 | Pass（[log](slice13-prek.txt)）。 |
+
+公開接続は `policy::exact_resource_btree_shell_matches_bounded_truth_table`、`policy::effects_uncovered_write_denies_exact_scope`、`conformance::prepared_effects_metadata_feeds_public_authorization_path` が `mise run test-formal` で Pass した。prepared-effects conformance は実 `synvelis.operation.prepare` が導出した `PreparedEffects` を recording `PrepareAuthorizer` 経由で実 `PreparePolicy` に渡し、provisional/derived authorization の metadata、retained record、pinned oracle、emission boundary を独立期待表で照合する。provider transfer の real prepared-effects emission は現行 derivation が生成しないため Unsupported として昇格しない。
+
+### slice 13 Formal Verification
+
+実行環境は Windows x64 上の `mise` から WSL2 Ubuntu x86_64、Kani 0.68.0、CBMC 6.11.0。コマンドは各行とも `KANI_PACKAGE=synvelis-gateway KANI_HARNESS=<harness> KANI_JOBS=1 mise run test-formal-kani`。
+
+| harness | exit / verdict | failed / cover | Kani Verification Time / runner elapsed（秒） | artifact |
+| --- | --- | --- | --- | --- |
+| `policy::proofs::exact_resource_membership_bounded` | 0 / Pass | 0 of 729 failed（1 unreachable）/ 2 of 2 | 1.0426476 / 50.149 | [kani](slice13-kani-policy--proofs--exact_resource_membership_bounded.txt.gz) |
+| `policy::proofs::exact_resource_coverage_bounded` | 0 / Pass | 0 of 94 failed（1 unreachable）/ 3 of 3 | 0.27605054 / 42.021 | [kani](slice13-kani-policy--proofs--exact_resource_coverage_bounded.txt.gz) |
+| `policy::proofs::scoped_effects_denial_bounded` | 0 / Pass | 0 of 986 failed（1 unreachable）/ 4 of 4 | 150.92674 / 191.122 | [kani](slice13-kani-policy--proofs--scoped_effects_denial_bounded.txt.gz) |
+| `policy::proofs::stage_consumption_request_bounded`（regression） | 0 / Pass | 0 of 774 failed（29 unreachable）/ 4 of 4 | 12.228255 / 56.893 | [kani](slice13-kani-policy--proofs--stage_consumption_request_bounded.txt.gz) |
+| `policy::proofs::apply_budget_state_machine_bounded`（regression） | 0 / Pass | 0 of 199 failed（1 unreachable）/ 4 of 4 | 1.410126 / 42.616 | [kani](slice13-kani-policy--proofs--apply_budget_state_machine_bounded.txt.gz) |
+| `policy::proofs::grant_dimension_order_bounded`（regression） | 0 / Pass | 0 of 306 failed（1 unreachable）/ 8 of 8 | 5.0974874 / 46.974 | [kani](slice13-kani-policy--proofs--grant_dimension_order_bounded.txt.gz) |
+
+成功側到達は新規 3 harness の cover で確認できた。run ledger は [formal-proof-runs.jsonl](formal-proof-runs.jsonl) に記録した。`scoped_effects_denial_bounded` は代表 truth table であり、unsupported 支配、read/write/delete の Exact scope fail-closed、create、disclosure、provider transfer の順序と lazy short-circuit を検証する。Kani 0.68.0 が実 `BTreeSet` 構築で compiler ICE になったため、typed finite projection proof と実 container shell の deterministic connection に分離した。ICE/timeout/external stop は Pass にしていない。
+
+### slice 13 mutation / revert
+
+`M-SV659-SCOPED-WRITE-CHAIN-SKIP` は `scoped_effects_denial` が `writes` を coverage chain へ連結しない変異（[diff](slice13-write-chain-mutation.diff)）。変異時 `mise run test synvelis-gateway effects_uncovered_write_denies_exact_scope` は exit 101 で、`expected deny, got PermitForStage` を観測した（[mutant](slice13-mutation-write-chain-mutant.txt)）。完全 revert 後、`crates/synvelis-gateway/src/policy.rs` の sha256 が pre-mutation snapshot `1c59b6fbe1fa3a39f97325f40a60c2f0185afb10c734c5d5002113b5ccd0ddf9` と一致し、同じ選択 test は exit 0 だった（[post-revert](slice13-mutation-write-chain-postrevert.txt)）。mutation ledger は [mutation-runs.jsonl](mutation-runs.jsonl) に記録した。Kani mutant run は NotRun。理由は、変異した chain を直接カバーする deterministic public authorization oracle が検出済みであり、限られた実行 budget を post-revert regression に使ったためである。
+
+### slice 13 の保証範囲と残件
+
+GP-P08/GP-P10 は bounded representative domain で **Pass** とする。ただし保証は typed finite projection と代表 truth table に限る。`BTreeSet` 内部構造、node 探索、iterator completeness、任意長/任意構成の集合、Dynamic/Snapshot scope、related graph closure、create/placement の GP-P09 全域、effects 導出全域、実 project executor、transport 認証、Recovery ordering、並行 revoke/commit、unsupported/disclosure/provider transfer の real prepared-effects 全到達は保証しない。docs index は Coordinator が統合時に整備する。ローカル実走は変更範囲の証拠であり、統合受入は merge 後の対象 SHA の CI 証拠で判定する。

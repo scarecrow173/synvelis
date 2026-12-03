@@ -491,3 +491,18 @@ tool-fit 候補の記録である。適用可否・境界・予算は `POLICIES.
 本 slice で確立した「coverage 記録 + sync commit + 1 コマンド
 再実行 + mutation-fail 証跡」の型を、Property に対して選定された
 検証手法にも適用する。
+
+
+## synvelis#659 slice 13 Exact scope/effects selective proof
+
+次の harness は slice 13 の selective proof である。
+
+```sh
+KANI_PACKAGE=synvelis-gateway KANI_HARNESS=policy::proofs::exact_resource_membership_bounded KANI_JOBS=1 mise run test-formal-kani
+KANI_PACKAGE=synvelis-gateway KANI_HARNESS=policy::proofs::exact_resource_coverage_bounded KANI_JOBS=1 mise run test-formal-kani
+KANI_PACKAGE=synvelis-gateway KANI_HARNESS=policy::proofs::scoped_effects_denial_bounded KANI_JOBS=1 mise run test-formal-kani
+```
+
+`exact_resource_membership_bounded` は 2 resource の有限 subset に対する typed iterator membership を検証する。`exact_resource_coverage_bounded` は Known flag × membership boolean の 4 行を検証する。`scoped_effects_denial_bounded` は resource 最大2、transfer 0/1 の代表 truth table で、unsupported 支配、read/write/delete/create/disclosure/provider transfer の順序、lazy short-circuit、成功側到達を検証する。
+
+実 `BTreeSet` 内部、node 探索、iterator completion、Dynamic/Snapshot scope、related closure、effects 導出全域、実 executor、Recovery ordering は保証しない。実 container shell は `exact_resource_btree_shell_matches_bounded_truth_table`、公開 `evaluate_effects` は `effects_uncovered_write_denies_exact_scope`、prepared effects metadata は `prepared_effects_metadata_feeds_public_authorization_path` で接続する。Kani の ICE/timeout/external stop は Pass にしない。

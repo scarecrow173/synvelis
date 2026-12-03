@@ -55,8 +55,9 @@ use crate::capability::{
 };
 use crate::clock::{PolicyClock, PolicyInstant};
 use crate::grant::{
-    ApprovalPolicy, CreateWithin, Grant, GrantBinding, MoveArgs, OwnerConstraint, PolicyEpoch,
-    ResourceAttributes, ResourceFacts, ResourceOracle, ResourceScope, ScopedEffects, Validity,
+    ApprovalPolicy, CreateEffect, CreateWithin, Grant, GrantBinding, MoveArgs, OwnerConstraint,
+    PolicyEpoch, ResourceAttributes, ResourceFacts, ResourceOracle, ResourceScope, ScopedEffects,
+    Validity,
 };
 use crate::id::{AdapterId, GrantRef, TaskRef};
 use crate::request::{
@@ -218,6 +219,140 @@ pub fn grant_allows_permissions(granted: &PermissionSet, required: &PermissionSe
 #[must_use]
 pub fn grant_allows_data_access(granted: &DataAccessSet, required: &DataAccessSet) -> bool {
     required.is_subset_of(granted)
+}
+
+/// Exact resource membership over a typed iterator projection. The
+/// production `BTreeSet` shell feeds its iterator here; the proof of
+/// this function covers only the finite projection, never the tree's
+/// construction, node search, or iterator completion.
+#[doc(hidden)]
+#[must_use]
+pub fn exact_resource_membership<'a>(
+    resources: impl IntoIterator<Item = &'a ResourceRef>,
+    resource: &ResourceRef,
+) -> bool {
+    resources.into_iter().any(|candidate| candidate == resource)
+}
+
+/// Exact resource membership in the production scope container.
+#[doc(hidden)]
+#[must_use]
+pub fn exact_scope_membership(resources: &BTreeSet<ResourceRef>, resource: &ResourceRef) -> bool {
+    exact_resource_membership(resources.iter(), resource)
+}
+
+/// Fail-closed coverage of one resource fact once Exact membership
+/// has been decided. This tiny composition is separated so bounded
+/// proof can enumerate Known/Unresolved × membership without asking
+/// the solver to reason about the production `BTreeSet` container.
+#[doc(hidden)]
+#[must_use]
+pub fn exact_fact_coverage(known: bool, member: bool) -> Option<()> {
+    if known && member { Some(()) } else { None }
+}
+
+/// Fail-closed Exact-scope coverage for one resource fact. Both an
+/// unresolved resource and a known non-member are non-coverage; the
+/// caller intentionally cannot distinguish them.
+#[doc(hidden)]
+#[must_use]
+pub fn exact_resource_coverage(
+    facts: &ResourceFacts,
+    resources: &BTreeSet<ResourceRef>,
+    resource: &ResourceRef,
+) -> Option<()> {
+    exact_fact_coverage(
+        matches!(facts, ResourceFacts::Known(_)),
+        exact_scope_membership(resources, resource),
+    )
+}
+
+/// The denial selected by effect-aware scope evaluation.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScopedEffectsDenial {
+    /// An effect could not be classified or verified.
+    Unverifiable,
+    /// A read, write, or delete is unresolved or outside the grant scope.
+    OutsideScope,
+    /// A create violates the grant's create axis.
+    OutsideCreate,
+    /// A disclosure class or provider transfer is outside data access.
+    DataAccess,
+}
+
+impl ScopedEffectsDenial {
+    /// The public deny reason for this denial.
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn reason(self) -> &'static str {
+        match self {
+            Self::Unverifiable => "unverifiable effects",
+            Self::OutsideScope => OUTSIDE_SCOPE,
+            Self::OutsideCreate => OUTSIDE_CREATE,
+            Self::DataAccess => "data access outside grant",
+        }
+    }
+}
+
+/// The finite input view evaluated by [`scoped_effects_denial`].
+/// Slices keep the proof boundary typed and finite while production
+/// passes the `ScopedEffects` vectors verbatim.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug)]
+pub struct ScopedEffectsInput<'a> {
+    /// Whether any effect was unclassifiable or unsupported.
+    pub unsupported: bool,
+    /// Resources structurally read.
+    pub reads: &'a [ResourceRef],
+    /// Resources written.
+    pub writes: &'a [ResourceRef],
+    /// Resources deleted.
+    pub deletes: &'a [ResourceRef],
+    /// Creation effects.
+    pub creates: &'a [CreateEffect],
+    /// Disclosed data-access classes.
+    pub disclosures: &'a [DataAccessClass],
+    /// Number of external provider transfers.
+    pub external_transfers: u32,
+}
+
+/// Ordered fail-closed evaluation of a scoped effect set. Resource
+/// effects are judged before creates, disclosure classes, and provider
+/// transfers; unsupported effects dominate every other defect. The
+/// coverage and create closures are invoked lazily, so evaluation stops
+/// at the first defect and does not probe later resources.
+#[doc(hidden)]
+#[must_use]
+pub fn scoped_effects_denial(
+    input: &ScopedEffectsInput<'_>,
+    mut covers: impl FnMut(&ResourceRef) -> bool,
+    mut create_allowed: impl FnMut(&CreateEffect) -> bool,
+    mut allows_data_access: impl FnMut(DataAccessClass) -> bool,
+    provider_transfer_allowed: bool,
+) -> Option<ScopedEffectsDenial> {
+    if input.unsupported {
+        return Some(ScopedEffectsDenial::Unverifiable);
+    }
+    for resource in input.reads.iter().chain(input.writes).chain(input.deletes) {
+        if !covers(resource) {
+            return Some(ScopedEffectsDenial::OutsideScope);
+        }
+    }
+    for create in input.creates {
+        if !create_allowed(create) {
+            return Some(ScopedEffectsDenial::OutsideCreate);
+        }
+    }
+    for class in input.disclosures {
+        if !allows_data_access(*class) {
+            return Some(ScopedEffectsDenial::DataAccess);
+        }
+    }
+    if input.external_transfers > 0 && !provider_transfer_allowed {
+        return Some(ScopedEffectsDenial::DataAccess);
+    }
+    None
 }
 
 #[doc(hidden)]
@@ -696,10 +831,11 @@ impl GrantPolicy {
             if !visited.insert(resource) {
                 continue;
             }
-            let ResourceFacts::Known(attrs) = self.oracle.facts(req.project(), &resource) else {
+            let facts = self.oracle.facts(req.project(), &resource);
+            let ResourceFacts::Known(attrs) = &facts else {
                 return Some(OUTSIDE_SCOPE.to_owned());
             };
-            if Self::coverage(grant, &resource, &attrs, counters).is_none() {
+            if Self::coverage_with_facts(grant, &resource, &facts, counters).is_none() {
                 return Some(OUTSIDE_SCOPE.to_owned());
             }
             // A move/reparent re-derives the member's after-state from
@@ -711,7 +847,7 @@ impl GrantPolicy {
                 && let ResourceScope::Dynamic(dynamic) = &grant.scope
                 && let Some(move_args) = &dynamic.move_args
             {
-                match after_attributes(&attrs, req.args(), move_args) {
+                match after_attributes(attrs, req.args(), move_args) {
                     Some(after) if Self::coverage(grant, &resource, &after, counters).is_some() => {
                     }
                     _ => return Some(OUTSIDE_SCOPE.to_owned()),
@@ -722,6 +858,24 @@ impl GrantPolicy {
             }
         }
         None
+    }
+
+    /// Coverage of one oracle fact, using the Exact-scope production
+    /// seam when the grant has Exact scope. Dynamic and Snapshot keep
+    /// their existing evaluation paths.
+    fn coverage_with_facts(
+        grant: &Grant,
+        resource: &ResourceRef,
+        facts: &ResourceFacts,
+        counters: &mut ScopeCounters,
+    ) -> Option<()> {
+        if let ResourceScope::Exact { resources } = &grant.scope {
+            return exact_resource_coverage(facts, resources, resource);
+        }
+        let ResourceFacts::Known(attrs) = facts else {
+            return None;
+        };
+        Self::coverage(grant, resource, attrs, counters)
     }
 
     /// Classifies `resource`'s membership under `grant.scope` —
@@ -735,9 +889,10 @@ impl GrantPolicy {
         counters: &mut ScopeCounters,
     ) -> Option<()> {
         match &grant.scope {
-            ResourceScope::Exact { resources } | ResourceScope::Snapshot { resources, .. } => {
-                resources.contains(resource).then_some(())
+            ResourceScope::Exact { resources } => {
+                exact_scope_membership(resources, resource).then_some(())
             }
+            ResourceScope::Snapshot { resources, .. } => resources.contains(resource).then_some(()),
             ResourceScope::Dynamic(dynamic) => {
                 if !dynamic.kinds.contains(&attrs.kind) {
                     return None;
@@ -831,51 +986,40 @@ impl GrantPolicy {
         effects: &ScopedEffects,
         counters: &mut ScopeCounters,
     ) -> Option<String> {
-        if !effects.unsupported.is_empty() {
-            // Opaque/unverifiable effects never auto-permit (SEC-14).
-            return Some("unverifiable effects".to_owned());
-        }
-        for resource in effects
-            .reads
-            .iter()
-            .chain(&effects.writes)
-            .chain(&effects.deletes)
-        {
-            let ResourceFacts::Known(attrs) = self.oracle.facts(req.project(), resource) else {
-                return Some(OUTSIDE_SCOPE.to_owned());
-            };
-            if Self::coverage(grant, resource, &attrs, counters).is_none() {
-                return Some(OUTSIDE_SCOPE.to_owned());
-            }
-        }
-        for create in &effects.creates {
-            if let Some(within) = grant.create_within.as_ref() {
-                if let reason @ Some(_) = self.check_create(
+        let mut covers = |resource: &ResourceRef| {
+            let facts = self.oracle.facts(req.project(), resource);
+            Self::coverage_with_facts(grant, resource, &facts, counters).is_some()
+        };
+        let mut create_allowed = |create: &CreateEffect| {
+            grant.create_within.as_ref().is_some_and(|within| {
+                self.check_create(
                     req.project(),
                     within,
                     create.parent,
                     create.creates,
                     create.range,
-                ) {
-                    return reason;
-                }
-            } else {
-                return Some(OUTSIDE_CREATE.to_owned());
-            }
-        }
-        for class in &effects.disclosures {
-            if !grant.data_access.contains(*class) {
-                return Some("data access outside grant".to_owned());
-            }
-        }
-        if effects.external_transfers > 0
-            && !grant
+                )
+                .is_none()
+            })
+        };
+        scoped_effects_denial(
+            &ScopedEffectsInput {
+                unsupported: !effects.unsupported.is_empty(),
+                reads: &effects.reads,
+                writes: &effects.writes,
+                deletes: &effects.deletes,
+                creates: &effects.creates,
+                disclosures: &effects.disclosures,
+                external_transfers: effects.external_transfers,
+            },
+            &mut covers,
+            &mut create_allowed,
+            |class| grant.data_access.contains(class),
+            grant
                 .data_access
-                .contains(DataAccessClass::ProviderTransfer)
-        {
-            return Some("data access outside grant".to_owned());
-        }
-        None
+                .contains(DataAccessClass::ProviderTransfer),
+        )
+        .map(|denial| denial.reason().to_owned())
     }
 }
 

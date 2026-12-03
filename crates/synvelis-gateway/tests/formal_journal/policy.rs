@@ -53,10 +53,12 @@ use synvelis_gateway::fixture::{self, FixtureAdapter, StaticOracle};
 use synvelis_gateway::gateway::Gateway;
 use synvelis_gateway::grant::{
     ApprovalPolicy, CreateWithin, Grant, GrantBinding, GrantLimits, OwnerConstraint, PolicyEpoch,
-    ResourceAttributes, ResourceScope, ScopedEffects, Validity,
+    ResourceAttributes, ResourceFacts, ResourceScope, ScopedEffects, Validity,
 };
 use synvelis_gateway::id::{AdapterId, GrantRef, ProactivePermitRef, TaskRef};
-use synvelis_gateway::policy::{GrantPolicy, grant_allows_capability};
+use synvelis_gateway::policy::{
+    GrantPolicy, exact_resource_coverage, exact_scope_membership, grant_allows_capability,
+};
 use synvelis_gateway::request::{
     CallerIdentity, OperationRequest, Principal, PrincipalKind, ResourceKind, ResourceRef,
 };
@@ -386,6 +388,41 @@ fn grant_capability_btree_shell_matches_bounded_truth_table() {
     ];
     for (granted, expected) in cases {
         assert_eq!(grant_allows_capability(&granted, &required), expected);
+    }
+}
+
+/// The production `BTreeSet` shell preserves the Exact-scope
+/// membership rows. The bounded proof covers the typed iterator
+/// projection; this deterministic test connects that projection back
+/// to the real container used by `GrantPolicy` without claiming
+/// anything about `BTreeSet` internals.
+#[test]
+fn exact_resource_btree_shell_matches_bounded_truth_table() {
+    let member = ResourceRef::Source(SourceId::new(9));
+    let absent = ResourceRef::Source(SourceId::new(11));
+    let cases = [
+        (BTreeSet::new(), false, false),
+        (BTreeSet::from([member]), true, false),
+        (BTreeSet::from([absent]), false, true),
+        (BTreeSet::from([member, absent]), true, true),
+    ];
+    for (resources, member_expected, absent_expected) in cases {
+        assert_eq!(exact_scope_membership(&resources, &member), member_expected);
+        assert_eq!(exact_scope_membership(&resources, &absent), absent_expected);
+    }
+
+    let scope = BTreeSet::from([member]);
+    let attrs = source_attrs();
+    for (facts, resource, expected) in [
+        (ResourceFacts::Known(attrs.clone()), member, true),
+        (ResourceFacts::Known(attrs), absent, false),
+        (ResourceFacts::Unresolved, member, false),
+        (ResourceFacts::Unresolved, absent, false),
+    ] {
+        assert_eq!(
+            exact_resource_coverage(&facts, &scope, &resource).is_some(),
+            expected
+        );
     }
 }
 
@@ -1192,7 +1229,13 @@ proptest! {
     #[test]
     fn effects_recheck_actual_resources_and_classes(
         spine in arb_spine(),
-        defect in prop::sample::select(vec!["unsupported", "disclosure", "transfer", "uncovered"]),
+        defect in prop::sample::select(vec![
+            "unsupported",
+            "disclosure",
+            "transfer",
+            "uncovered",
+            "uncovered-write",
+        ]),
     ) {
         let covered_source = ResourceRef::Source(SourceId::new(9));
         let stray = ResourceRef::Source(SourceId::new(11));
@@ -1229,6 +1272,11 @@ proptest! {
                 external_transfers: 1,
                 ..ScopedEffects::default()
             },
+            "uncovered-write" => ScopedEffects {
+                reads: vec![covered_source],
+                writes: vec![stray],
+                ..ScopedEffects::default()
+            },
             _ => ScopedEffects {
                 reads: vec![covered_source, stray],
                 ..ScopedEffects::default()
@@ -1236,7 +1284,7 @@ proptest! {
         };
         let expected = match defect {
             "unsupported" => UNVERIFIABLE,
-            "uncovered" => OUTSIDE_SCOPE,
+            "uncovered" | "uncovered-write" => OUTSIDE_SCOPE,
             _ => DATA_ACCESS_OUTSIDE,
         };
         let decision = rig.policy.evaluate_effects(
@@ -1352,13 +1400,58 @@ proptest! {
     }
 }
 
+/// A deterministic Exact-scope write defect: the target itself is
+/// covered, but the real derived write names a known resource
+/// outside the grant. This is the public mutation oracle for the
+/// scoped-effects ordering seam.
+#[test]
+fn effects_uncovered_write_denies_exact_scope() {
+    let spine = fixed_budget_spine();
+    let covered_source = ResourceRef::Source(SourceId::new(9));
+    let stray = ResourceRef::Source(SourceId::new(11));
+    let mut rig = rig(0, |oracle| {
+        oracle.known(spine.project, covered_source, source_attrs());
+        oracle.known(spine.project, stray, source_attrs());
+    });
+    let mut grant = wide_grant(
+        &spine,
+        cap_ref("synvelis.transport.set-position", 0),
+        ResourceScope::Exact {
+            resources: BTreeSet::from([covered_source]),
+        },
+        ApprovalPolicy::DelegatedApply,
+        None,
+    );
+    grant.data_access = DataAccessSet::of([DataAccessClass::MetadataRead]);
+    issue_task(&rig.store, &spine);
+    rig.store.issue_grant(grant);
+    let req = bind_ok(
+        &mut rig,
+        &transport_wire(&spine, true, true),
+        agent_caller(&spine),
+    );
+    let desc = descriptor_of(&rig, "synvelis.transport.set-position", 0);
+    let effects = ScopedEffects {
+        reads: vec![covered_source],
+        writes: vec![stray],
+        ..ScopedEffects::default()
+    };
+    for stage in [AuthorizationStage::RequestApply, AuthorizationStage::Commit] {
+        let decision = rig.policy.evaluate_effects(&req, stage, &desc, &effects);
+        assert_closed(&decision);
+        assert_eq!(deny_reason(&decision), OUTSIDE_SCOPE);
+    }
+}
+
 #[cfg(kani)]
 mod proofs {
     use super::*;
     use synvelis_gateway::policy::{
-        DescriptorGate, StageGateAction, activation_matches, capability_ref_membership,
-        descriptor_gate, first_grant_dimension_denial, grant_allows_data_access,
-        grant_allows_permissions, grant_binding_matches, stage_gate_action,
+        DescriptorGate, ScopedEffectsDenial, ScopedEffectsInput, StageGateAction,
+        activation_matches, capability_ref_membership, descriptor_gate, exact_fact_coverage,
+        exact_resource_coverage, exact_resource_membership, first_grant_dimension_denial,
+        grant_allows_data_access, grant_allows_permissions, grant_binding_matches,
+        scoped_effects_denial, stage_gate_action,
     };
     use synvelis_gateway::store::apply_consumption_transition;
 
@@ -1443,6 +1536,269 @@ mod proofs {
         kani::cover!(actual && binding == 2, "session binding continues");
         kani::cover!(actual && binding == 4, "persistent binding continues");
         kani::cover!(!actual, "binding refused");
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn exact_resource_membership_bounded() {
+        let member = ResourceRef::Source(SourceId::new(1));
+        let absent = ResourceRef::Source(SourceId::new(2));
+        let empty: [&ResourceRef; 0] = [];
+
+        assert!(!exact_resource_membership(empty, &member));
+        assert!(exact_resource_membership([&member], &member));
+        assert!(!exact_resource_membership([&absent], &member));
+        assert!(exact_resource_membership([&member, &absent], &member));
+        assert!(!exact_resource_membership([&member], &absent));
+        assert!(exact_resource_membership([&member, &absent], &absent));
+        kani::cover!(
+            exact_resource_membership([&member, &absent], &member),
+            "member admitted"
+        );
+        kani::cover!(
+            !exact_resource_membership([&member], &absent),
+            "non-member refused"
+        );
+    }
+
+    #[kani::proof]
+    #[kani::unwind(8)]
+    fn exact_resource_coverage_bounded() {
+        let mut saw_success = false;
+        let mut saw_unresolved_member = false;
+        let mut saw_known_nonmember = false;
+
+        for known in [false, true] {
+            for member in [false, true] {
+                let actual = exact_fact_coverage(known, member).is_some();
+                assert_eq!(actual, known && member);
+                saw_success |= actual;
+                saw_unresolved_member |= !known && member;
+                saw_known_nonmember |= known && !member;
+            }
+        }
+        kani::cover!(saw_success, "known member admitted");
+        kani::cover!(saw_unresolved_member, "unresolved member fails closed");
+        kani::cover!(saw_known_nonmember, "known non-member fails closed");
+    }
+
+    struct ResourceRows<'a> {
+        reads: &'a [ResourceRef],
+        writes: &'a [ResourceRef],
+        deletes: &'a [ResourceRef],
+        covered: &'a [ResourceRef],
+    }
+
+    fn scoped_truth_row(
+        unsupported: bool,
+        resources: ResourceRows<'_>,
+        create_granted: Option<bool>,
+        disclosure: Option<bool>,
+        external_transfers: u32,
+        provider_transfer_allowed: bool,
+    ) -> (Option<ScopedEffectsDenial>, usize, usize, usize) {
+        let create = synvelis_gateway::grant::CreateEffect {
+            parent: resources.reads[0],
+            creates: ResourceKind::Source,
+            range: None,
+        };
+        let creates: &[synvelis_gateway::grant::CreateEffect] = if create_granted.is_some() {
+            std::slice::from_ref(&create)
+        } else {
+            &[]
+        };
+        let disclosure_classes = [DataAccessClass::MetadataRead];
+        let disclosures: &[DataAccessClass] = if disclosure.is_some() {
+            &disclosure_classes
+        } else {
+            &[]
+        };
+        let mut cover_calls = 0_usize;
+        let mut create_calls = 0_usize;
+        let mut class_calls = 0_usize;
+        let denial = scoped_effects_denial(
+            &ScopedEffectsInput {
+                unsupported,
+                reads: resources.reads,
+                writes: resources.writes,
+                deletes: resources.deletes,
+                creates,
+                disclosures,
+                external_transfers,
+            },
+            |resource| {
+                cover_calls += 1;
+                resources.covered.contains(resource)
+            },
+            |_create| {
+                create_calls += 1;
+                matches!(create_granted, Some(true))
+            },
+            |class| {
+                class_calls += 1;
+                let _ = class;
+                matches!(disclosure, Some(true))
+            },
+            provider_transfer_allowed,
+        );
+        (denial, cover_calls, create_calls, class_calls)
+    }
+
+    #[kani::proof]
+    #[kani::unwind(8)]
+    fn scoped_effects_denial_bounded() {
+        use ScopedEffectsDenial as Denial;
+        let member = ResourceRef::Source(SourceId::new(1));
+        let other = ResourceRef::Source(SourceId::new(2));
+        let both = [member, other];
+        let positive = scoped_truth_row(
+            false,
+            ResourceRows {
+                reads: &[member],
+                writes: &[other],
+                deletes: &[],
+                covered: &both,
+            },
+            Some(true),
+            Some(true),
+            1,
+            true,
+        );
+        assert_eq!(positive, (None, 2, 1, 1));
+
+        let unsupported = scoped_truth_row(
+            true,
+            ResourceRows {
+                reads: &[other],
+                writes: &[],
+                deletes: &[],
+                covered: &[],
+            },
+            Some(false),
+            Some(false),
+            1,
+            false,
+        );
+        assert_eq!(unsupported, (Some(Denial::Unverifiable), 0, 0, 0));
+
+        let bad_read = scoped_truth_row(
+            false,
+            ResourceRows {
+                reads: &[other],
+                writes: &[],
+                deletes: &[],
+                covered: &[member],
+            },
+            Some(false),
+            Some(false),
+            0,
+            false,
+        );
+        assert_eq!(bad_read, (Some(Denial::OutsideScope), 1, 0, 0));
+
+        let bad_write = scoped_truth_row(
+            false,
+            ResourceRows {
+                reads: &[member],
+                writes: &[other],
+                deletes: &[],
+                covered: &[member],
+            },
+            None,
+            None,
+            0,
+            false,
+        );
+        assert_eq!(bad_write, (Some(Denial::OutsideScope), 2, 0, 0));
+
+        let bad_delete = scoped_truth_row(
+            false,
+            ResourceRows {
+                reads: &[member],
+                writes: &[],
+                deletes: &[other],
+                covered: &[member],
+            },
+            None,
+            None,
+            0,
+            false,
+        );
+        assert_eq!(bad_delete, (Some(Denial::OutsideScope), 2, 0, 0));
+
+        let bad_create = scoped_truth_row(
+            false,
+            ResourceRows {
+                reads: &[member],
+                writes: &[],
+                deletes: &[],
+                covered: &[member],
+            },
+            Some(false),
+            Some(false),
+            0,
+            false,
+        );
+        assert_eq!(bad_create, (Some(Denial::OutsideCreate), 1, 1, 0));
+
+        let bad_disclosure = scoped_truth_row(
+            false,
+            ResourceRows {
+                reads: &[member],
+                writes: &[],
+                deletes: &[],
+                covered: &[member],
+            },
+            None,
+            Some(false),
+            1,
+            true,
+        );
+        assert_eq!(bad_disclosure, (Some(Denial::DataAccess), 1, 0, 1));
+
+        let bad_transfer = scoped_truth_row(
+            false,
+            ResourceRows {
+                reads: &[member],
+                writes: &[],
+                deletes: &[],
+                covered: &[member],
+            },
+            None,
+            Some(true),
+            1,
+            false,
+        );
+        assert_eq!(bad_transfer, (Some(Denial::DataAccess), 1, 0, 1));
+
+        let zero_transfer = scoped_truth_row(
+            false,
+            ResourceRows {
+                reads: &[member],
+                writes: &[],
+                deletes: &[],
+                covered: &[member],
+            },
+            None,
+            Some(true),
+            0,
+            false,
+        );
+        assert_eq!(zero_transfer, (None, 1, 0, 1));
+
+        kani::cover!(positive.0.is_none(), "covered effects reach success");
+        kani::cover!(
+            unsupported.0 == Some(Denial::Unverifiable),
+            "unsupported dominates"
+        );
+        kani::cover!(
+            bad_write.0 == Some(Denial::OutsideScope),
+            "uncovered write refuses"
+        );
+        kani::cover!(
+            bad_transfer.0 == Some(Denial::DataAccess),
+            "provider transfer refuses"
+        );
     }
 
     #[kani::proof]
