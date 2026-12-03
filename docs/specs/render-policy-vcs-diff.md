@@ -59,12 +59,11 @@ compare surface を拡張する。
   `Equal`→`Different` は observable compare change で
   `ComparisonKey` collision 規約上必須）。`vcs02_diff.rs` の
   current-version assertion を更新する。
-- apply surface は変更しない。実際に emit されるようになった
-  render_policy change に対し、既存の singleton field gate が
-  `ApplyError::UnsupportedField` で fail-closed することを
-  real emitted change で観測する（synthetic fixture ではない）。
-  `target_fingerprint`/`payload_for`/singleton gate の拡張は
-  行わない。
+- 本 compare spec は apply capability を要求しない。compare surface
+  の責務は、後続の apply surface が再利用できる presence-aware
+  canonical encoding と typed field evidence を提供することに限定
+  される。現行の apply 契約は `docs/specs/render-policy-vcs-apply.md`
+  を正本とする。
 - merge engine/guard（`render-policy-not-in-vcs02-projection`）は
   本 slice では変更しない。
 
@@ -84,6 +83,7 @@ compare surface を拡張する。
   render-policy-only 差分が `Equal` になる（domain filter 契約）。
 - `DIFF_POLICY_VERSION` bump と既存 current-version test の整合
   が取れる。
-- real emitted change に対する apply が
-  `ApplyError::UnsupportedField` で fail-closed し project 不変。
+- compare slice 当時の fail-closed apply 観測は sv#808 の apply
+  capability によって supersede され、現行の apply 受入は
+  `docs/test-specs/render-policy-vcs-apply.md` で管理される。
 - VCS-06 matrix/ledger/evidence が実測どおり更新される。
