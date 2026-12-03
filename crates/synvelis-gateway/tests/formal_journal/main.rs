@@ -473,9 +473,18 @@ mod proofs {
     }
 
     fn assert_same_records(bound: usize, expected: &ReplayOutcome, actual: &ReplayOutcome) {
-        assert!(expected.records.len() <= bound / 20);
+        assert_records_within_bounds(bound / 20, bound, expected, actual);
+    }
+
+    fn assert_records_within_bounds(
+        max_records: usize,
+        max_payload: usize,
+        expected: &ReplayOutcome,
+        actual: &ReplayOutcome,
+    ) {
+        assert!(expected.records.len() <= max_records);
         assert!(actual.records.len() == expected.records.len());
-        for index in 0..bound / 20 {
+        for index in 0..max_records {
             if index < expected.records.len() {
                 let JournalRecord { seq, payload } = &expected.records[index];
                 let JournalRecord {
@@ -483,9 +492,9 @@ mod proofs {
                     payload: actual_payload,
                 } = &actual.records[index];
                 assert!(actual_seq == seq);
-                assert!(payload.len() <= bound);
+                assert!(payload.len() <= max_payload);
                 assert!(actual_payload.len() == payload.len());
-                for offset in 0..bound {
+                for offset in 0..max_payload {
                     if offset < payload.len() {
                         assert!(actual_payload[offset] == payload[offset]);
                     }
@@ -567,24 +576,25 @@ mod proofs {
         let len = stream_len_at_least(FIRST_END);
         let bytes = &bytes[..len];
         let out = assert_single_replay_contract(bytes);
-        match out.prefix_len {
-            0 => assert_prefix_at::<0>(bytes, &out),
-            prefix if prefix == FIRST_END as u64 => assert_prefix_at::<FIRST_END>(bytes, &out),
+        let again = match out.prefix_len {
+            0 => replay(&[]),
+            prefix if prefix == FIRST_END as u64 => replay(&bytes[..FIRST_END]),
             prefix => {
                 assert!(FIRST_END + 20 <= 44);
                 assert!(prefix >= (FIRST_END + 20) as u64);
-                let again = replay(&bytes[..prefix as usize]);
-                assert!(again.stop == StopReason::CleanEnd);
-                assert_same_records(bytes.len(), &out, &again);
+                replay(&bytes[..prefix as usize])
             }
-        }
+        };
+        assert!(again.stop == StopReason::CleanEnd);
+        let max_payload = payload_len.max(4usize.saturating_sub(payload_len));
+        assert_records_within_bounds(bytes.len() / 20, max_payload, &out, &again);
     }
 
     macro_rules! complete_first_frame_partitions {
         ($($name:ident: $payload:literal),+ $(,)?) => {
             $(
                 #[kani::proof]
-                #[kani::unwind(64)]
+                #[kani::unwind(40)]
                 fn $name() {
                     assert_complete_first_frame::<{ $payload + 20 }>();
                 }
