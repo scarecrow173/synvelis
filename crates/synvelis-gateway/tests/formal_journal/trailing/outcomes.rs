@@ -252,21 +252,19 @@ macro_rules! second_complete_outcomes {
     };
 }
 
+const fn valid_header_without_crc_shape(first: usize, tail: usize) -> bool {
+    tail >= 16 && tail <= 19 && first + tail <= 24
+}
+
 macro_rules! header_without_crc_outcomes {
     ($module:ident, $first:literal, $tail:literal $(,)?) => {
         mod $module {
             use super::*;
 
-            const _: () = {
-                assert!(
-                    $tail >= 16 && $tail <= 19,
-                    "header-without-crc outcome partition requires 16 <= T <= 19"
-                );
-                assert!(
-                    20 + $first + $tail <= 44,
-                    "header-without-crc parent must fit in the bounded input"
-                );
-            };
+            const _: () = assert!(
+                valid_header_without_crc_shape($first, $tail),
+                "header-without-crc outcome partition requires 16 <= T <= 19 and P + T <= 24"
+            );
 
             #[kani::proof]
             #[kani::unwind(48)]
@@ -335,3 +333,5 @@ short_tail_outcomes!(p20_t04, 20, 4);
 second_complete_outcomes!(p00_t21_q00, 0, 21, 0);
 header_without_crc_outcomes!(p00_t16, 0, 16);
 header_without_crc_outcomes!(p04_t19, 4, 19);
+header_without_crc_outcomes!(p01_t17, 1, 17);
+header_without_crc_outcomes!(p02_t18, 2, 18);
