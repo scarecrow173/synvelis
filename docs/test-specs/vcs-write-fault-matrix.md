@@ -70,3 +70,11 @@ Pending 永続化後の実 child kill（保存済み pre/postimage）と、本�
 2026-12-04 の S3 では、`synvelis-app` の session adapter を非 RT control half と callback owner half へ分解する。`compose_split_routing_engine` は control halfを session の `EnginePort` として attach し、callback halfは S1 `RoutingRt` だけを所有する。最終 Case は [W06 一覧](vcs-w06-integration.md) の `VCSW-S3-APP-ADAPTER-RT-SPLIT` を参照する。直接回帰は `mise run test synvelis-app --test vcs_w06_app_rt_split -- -- --nocapture`、既存の session adapter 回帰は `mise run test synvelis-app --test sf03_session_engine -- -- --nocapture`、player split 回帰は `mise run test synvelis-player --test vcs_w06_rt_split -- -- --nocapture` と `mise run test-rt` である。
 
 この slice は production write/merge integration、OS audio、EXT-L3、GUI を実装しない。`VCSW-FAULT-06-PROD-HEADLESS` と `VCSW-FAULT-06-OS-AUDIO` は Required / NotRun のままとし、app adapter split の headless Pass をそれらへ転用しない。macOS/Linux OS-L1 と GUI-L2 はこの Windows ローカル検証では NotRun であり、merge 後の対象 SHA の CI 証拠で確認する。実行記録は [app adapter RT split 台帳](../../evidence/vcs-write/app-adapter-rt-split/ledger.md) に残す。
+
+## production headless RT integration slice
+
+2026-12-04 の S4 では、S2 の session merge seam と S3 の app adapter split を同一 production `ProjectSession` へ接続し、`VCSW-FAULT-06-PROD-HEADLESS` を Windows OS-L1 headless で実走する。最終 Case は [W06 一覧](vcs-w06-integration.md) の同 Case を参照する。直接回帰は `mise run test synvelis-app --test vcs_w06_prod_headless_rt -- -- --nocapture` である。
+
+独立 Oracle は fixture sample law との PCM 一致、72 block / 18432 frame、journal `Pending` 保持中の 64 measured block、callback 測定窓の allocator 差分 0、write/callback worker join、journal `Applied`、merge 後 Live=`theirs` / revision 5→6 / Undo=`ours`→revision 7 である。RT thread へ渡す所有物は `SessionRoutingCallback` のみであり、Project/session/merge/journal/mutex/blocking I/O は渡さない。
+
+この slice は OS audio device、EXT-L3、GUI、3OS、external input feed を実装しない。`VCSW-FAULT-06-OS-AUDIO` は Required / NotRun のままとし、headless Pass を転用しない。input boundary / `input_writer` oracle は external input feed を持つ production graph を構成できないため NotRun のままである。macOS/Linux OS-L1 と GUI-L2 はこの Windows ローカル検証では NotRun であり、merge 後の対象 SHA の CI 証拠で確認する。実行記録は [production headless integration 台帳](../../evidence/vcs-write/prod-headless-integration/ledger.md) に残す。
