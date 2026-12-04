@@ -1,0 +1,14 @@
+[test] $ cargo test --locked -p synvelis-workspace --test vcs_w06_composition -- --nocapture
+   Compiling synvelis-workspace v0.1.0 (G:\orca\workspaces\synvelis\sv760-prod-headless-rt\crates\synvelis-workspace)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 7.13s
+     Running tests\vcs_w06_composition.rs (target\debug\deps\vcs_w06_composition-11793eceed533915.exe)
+
+running 3 tests
+test rt_case::rt_vcsw_fault_06_active_record_ingress ... ok
+test vcsw_e2e_04_and_06_diverged_apply_save_commit_and_query ... ok
+test vcsw_rcp_01_commit_render_contract_composition ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.75s
+
+mbx[cache]: 0 hits, 1 misses; 0 B downloaded, 0 B uploaded, 373.6 MiB stored locally
+mbx[savings]: cleaned up 18.4 TiB logical after checkouts that left without saying goodbye.

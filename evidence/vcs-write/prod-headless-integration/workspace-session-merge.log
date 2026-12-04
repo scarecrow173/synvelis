@@ -1,0 +1,33 @@
+[test] $ cargo test --locked -p synvelis-workspace --test vcs_w06_session_merge -- --nocapture
+   Compiling clack-extensions v0.2.0
+   Compiling ruviform-viz v0.1.0 (https://github.com/scarecrow173/ruviform.git#29ee7958)
+   Compiling ruviform-ui v0.1.0 (https://github.com/scarecrow173/ruviform.git#29ee7958)
+   Compiling synvelis-gateway v0.1.0 (G:\orca\workspaces\synvelis\sv760-prod-headless-rt\crates\synvelis-gateway)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-ui\src\lib.rs
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-viz\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-viz\src\lib.rs
+   Compiling ruviform-plugin-clap v0.1.0 (https://github.com/scarecrow173/ruviform.git#29ee7958)
+   Compiling synvelis-player v0.1.0 (G:\orca\workspaces\synvelis\sv760-prod-headless-rt\crates\synvelis-player)
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-ui\src\lib.rs
+   Compiling synvelis-script v0.1.0 (G:\orca\workspaces\synvelis\sv760-prod-headless-rt\crates\synvelis-script)
+   Compiling synvelis-render v0.1.0 (G:\orca\workspaces\synvelis\sv760-prod-headless-rt\crates\synvelis-render)
+   Compiling synvelis-automation v0.1.0 (G:\orca\workspaces\synvelis\sv760-prod-headless-rt\crates\synvelis-automation)
+mbx[progress]: 15s elapsed; 0 hits, 2 misses, 1 bypassed, 0 not looked up; ~0s compiler work saved
+   Compiling synvelis-workspace v0.1.0 (G:\orca\workspaces\synvelis\sv760-prod-headless-rt\crates\synvelis-workspace)
+mbx[progress]: 30s elapsed; 0 hits, 6 misses, 1 bypassed, 0 not looked up; ~0s compiler work saved
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 36.75s
+     Running tests\vcs_w06_session_merge.rs (target\debug\deps\vcs_w06_session_merge-96319ef52bb3ee7f.exe)
+
+running 7 tests
+test vcsw_session_merge_pre_cancel_never_writes_or_notifies ... ok
+test vcsw_session_merge_no_change_never_notifies_or_creates_undo ... ok
+test vcsw_session_merge_cancel_after_pending_records_failure_without_notification ... ok
+test vcsw_session_merge_apply_failure_rolls_back_without_notification ... ok
+test vcsw_session_merge_committed_pending_publishes_once_and_recovery_replays ... ok
+test vcsw_session_merge_indeterminate_does_not_notify_or_apply_again ... ok
+test vcsw_session_merge_success_notifies_once_and_preserves_single_undo ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+mbx[cache]: 0 hits, 8 misses, 1 bypassed; 0 B downloaded, 0 B uploaded, 975.7 MiB stored locally
+mbx[savings]: 18.4 TiB logical of outputs had survived their checkouts. an unnatural state, now corrected.
