@@ -1,0 +1,5 @@
+[lint] $ if [ "$#" -lt 1 ]; then
+    Checking synvelis-app v0.1.0 (G:\orca\workspaces\synvelis\sv760-app-rt-split\crates\synvelis-app)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 13.29s
+mbx[cache]: 0 hits, 2 misses, 79 not looked up, 81 incremental; 0 B downloaded, 0 B uploaded, 0 B stored locally
+mbx[savings]: 6d 18h refunded over 12665 builds. no receipt necessary.

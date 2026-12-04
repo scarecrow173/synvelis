@@ -1,0 +1,12 @@
+[test] $ cargo test --locked -p synvelis-app --test sf03_session_engine -- --nocapture
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.76s
+     Running tests\sf03_session_engine.rs (target\debug\deps\sf03_session_engine-4461ea534178c793.exe)
+
+running 5 tests
+test session_apply_publishes_and_activates ... ok
+test semantic_noop_is_equivalent ... ok
+test failed_build_keeps_last_good ... ok
+test missing_media_fails_build_and_keeps_last_good ... ok
+test stale_revision_rejected_and_bypass_surfaces_as_drift ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
