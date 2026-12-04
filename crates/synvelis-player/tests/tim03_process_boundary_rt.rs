@@ -2,9 +2,11 @@
 //! the real `PluginNode` hot path — `RtRuntime::process` → scheduler
 //! `run_callback` → `CallSink` partitioning → plugin `process` —
 //! performs no heap allocation or deallocation once warm, measured
-//! with `stats_alloc` (same method as `trace_c3_05_rt` and the
-//! ruviform RT contract tests; setup and warm-up stay outside the
-//! window).
+//! with `assert_no_alloc`'s thread-local oracle. The RT contract is
+//! owned by the caller thread that executes `RtRuntime::process`;
+//! harness bookkeeping on libtest's controller thread is outside that
+//! ownership boundary and therefore outside the measurement window.
+//! Setup and warm-up stay outside the window.
 //!
 //! The measured window contains *real* boundary work every callback:
 //! a `SetLoop[0,128)` wrap splits each 256-frame callback into two
@@ -18,9 +20,9 @@
 //! `ProcessCapability::evaluate` is a non-RT preflight oracle by
 //! contract and is deliberately excluded from the window.
 
-use std::alloc::System;
+#[cfg(debug_assertions)]
+use std::process::Command;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use ruviform_audio::typed::{Compiler, CompilerConfig, DEFAULT_ALIGNMENT, GraphRuntime, RtRuntime};
 use ruviform_audio_core::{AudioFormat, ChannelLayout, SampleFormat, SampleRate};
@@ -43,10 +45,13 @@ use ruviform_plugin_core::{
 };
 use ruviform_plugin_host::{EndpointBounds, HostCommand, HostReply, PluginHost};
 use ruviform_rt::RtContext;
-use stats_alloc::{INSTRUMENTED_SYSTEM, Region, StatsAlloc};
 
+/// Allocation violations inside a measured window abort this test binary in
+/// debug-capable profiles. The forbid counter is thread-local, so allocations
+/// owned by libtest's controller thread cannot false-positive this oracle.
+#[cfg(debug_assertions)]
 #[global_allocator]
-static ALLOC: &StatsAlloc<System> = &INSTRUMENTED_SYSTEM;
+static ALLOC: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;
 
 const DESCRIPTOR: PluginDescriptor = PluginDescriptor {
     id: "org.synvelis.test.tim03-rt",
@@ -348,34 +353,6 @@ fn fixture() -> (PluginNodeControl, Drive, Arc<Mutex<CallLog>>) {
     (control, drive, log)
 }
 
-/// 計測対象の hot path の外側で発生する一回きりの process-wide allocation
-/// noise が落ち着くまで待つ。`stats_alloc` はこのテストプロセス内の全スレッドを
-/// 数え、libtest の controller は、この非常に短いテストと並行して別スレッドで
-/// startup bookkeeping を実行し得る。この quiet window は計測 setup にすぎず、
-/// 後段の measured hot path に対する zero allocation / zero deallocation 断言は
-/// 緩めない。
-fn settle_process_wide_allocation_noise() -> bool {
-    const REQUIRED_QUIET_POLLS: usize = 10;
-    const MAX_POLLS: usize = 100;
-
-    let mut previous = ALLOC.stats();
-    let mut quiet_polls = 0usize;
-    for _ in 0..MAX_POLLS {
-        std::thread::sleep(Duration::from_millis(1));
-        let current = ALLOC.stats();
-        if current == previous {
-            quiet_polls += 1;
-            if quiet_polls == REQUIRED_QUIET_POLLS {
-                return true;
-            }
-        } else {
-            quiet_polls = 0;
-            previous = current;
-        }
-    }
-    false
-}
-
 /// The boundary hot path — span splitting at loop wraps, legal call
 /// partitioning and per-occurrence param delivery — allocates nothing
 /// once warm.
@@ -406,24 +383,23 @@ fn rt_process_boundary_hot_path_alloc_free() {
     for _ in 0..8 {
         drive.process(256);
     }
-    assert!(
-        settle_process_wide_allocation_noise(),
-        "process-wide allocator noise did not settle before the RT measurement window"
-    );
     {
         let log = log.lock().unwrap();
         assert!(log.len > 0);
     }
 
-    {
-        let region = Region::new(ALLOC);
+    // Prime both of the oracle's thread-local counters outside the measured
+    // window. The measured closure itself is the RT caller-thread ownership
+    // boundary: allocation or deallocation anywhere in these 64 callbacks
+    // aborts the test binary, while libtest controller bookkeeping remains
+    // unmeasured.
+    assert_no_alloc::permit_alloc(|| {});
+    assert_no_alloc::assert_no_alloc(|| {});
+    assert_no_alloc::assert_no_alloc(|| {
         for _ in 0..64 {
             drive.process(256);
         }
-        let stats = region.change();
-        assert_eq!(stats.allocations, 0, "allocations: {stats:?}");
-        assert_eq!(stats.deallocations, 0, "deallocations: {stats:?}");
-    }
+    });
 
     // Behavioural evidence collected under measurement: every
     // physical call is a legal 128-frame partition and the in-loop
@@ -444,4 +420,41 @@ fn rt_process_boundary_hot_path_alloc_free() {
     }
     assert_eq!(calls % 2, 0);
     assert!(param_calls > 0, "in-loop event must deliver per occurrence");
+}
+
+#[cfg(debug_assertions)]
+const NEGATIVE_CONTROL_ENV: &str = "TIM03_RT_ORACLE_NEGATIVE_CONTROL";
+
+/// Negative control for the oracle boundary: an intentional allocation on the
+/// same caller thread inside `assert_no_alloc` must make the child test binary
+/// fail. The child process is required because the oracle aborts on violation;
+/// running the violation in-process would prevent the parent assertion.
+#[cfg(debug_assertions)]
+#[test]
+fn rt_alloc_oracle_detects_caller_thread_allocation() {
+    if std::env::var_os(NEGATIVE_CONTROL_ENV).is_some() {
+        assert_no_alloc::permit_alloc(|| {});
+        assert_no_alloc::assert_no_alloc(|| {});
+        assert_no_alloc::assert_no_alloc(|| {
+            let mut bytes = Vec::with_capacity(64);
+            bytes.push(1);
+            std::hint::black_box(bytes.as_ptr());
+        });
+        unreachable!("the thread-local oracle must abort before this point");
+    }
+
+    let exe = std::env::current_exe().expect("current test executable");
+    let output = Command::new(exe)
+        .arg("--exact")
+        .arg("rt_alloc_oracle_detects_caller_thread_allocation")
+        .arg("--test-threads=1")
+        .env(NEGATIVE_CONTROL_ENV, "1")
+        .output()
+        .expect("spawn negative-control child");
+    assert!(
+        !output.status.success(),
+        "negative-control child unexpectedly passed; stdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
 }

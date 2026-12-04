@@ -4,7 +4,7 @@ type: "test-spec"
 status: "approved"
 title: "TIM-03 process boundary test spec — TIM-03-PB01..NN"
 created: "2026-11-09"
-updated: "2026-11-10"
+updated: "2026-12-04"
 owners: ["scarecrow173"]
 relations:
   source:
@@ -110,12 +110,19 @@ Issue #127 process boundary slice の受入条件を headless mock で
 - **PB-12 node event offset**: param event は process-start-
   relative `frame_offset` + call-start `transport.position` で
   verified frame base 配送（abs = position + offset）。
-- **PB-13 RT no-alloc**: `stats_alloc` Region 内で 64 callback
-  （wrap boundary + in-loop event 含む）allocations=0/
-  deallocations=0。`stats_alloc` は process-wide なので、Region 開始前に
-  libtest controller 等の startup bookkeeping が落ち着く quiet window
-  （10 ms 連続 quiet、最大 100 ms）を確認する。quiet window は計測
-  setup であり、Region 内の zero assertion は緩めない。
+- **PB-13 RT no-alloc**: `assert_no_alloc` の thread-local 測定窓で、
+  RT caller thread 上の 64 callback（wrap boundary + in-loop event
+  含む）の heap allocation/deallocation を 0 とする。測定対象は
+  `RtRuntime::process` を同期的に実行する caller thread が所有する
+  hot path（input staging、scheduler、CallSink partitioning、plugin
+  process）であり、libtest controller thread の harness bookkeeping は
+  この所有境界に入らない。`stats_alloc` の process-wide Region は
+  controller bookkeeping を RT 契約違反として誤分類し得るため、この
+  oracle には使わない。これは測定範囲を狭める変更ではなく、非 RT
+  harness 所有物の混入を除いて caller thread の RT 契約を直接測る境界
+  修正である。caller thread 上の allocation を検出できることは
+  `rt_alloc_oracle_detects_caller_thread_allocation` negative control
+  で固定する。
 - **PB-14 attach delivery 投影**: `attach_delivery` は
   Realtime 無同意 → `DeliveryPolicy::Exact` + そのままの
   budget、consent あり → `Degraded` +
