@@ -110,8 +110,9 @@ pub use routing_control::{
     BoundaryStageError, ClockEpochSurfaceState, ClockRestartError, ClockRestartReport,
     ControlDispatchError, FastControlBlock, FastControlBlockKind, FastControlOutcome,
     FastControlWrite, MidiStageError, MidiStageReport, MusicalTransportEvidence,
-    MusicalTransportSyncReport, ParamCatalog, ReportDrainReport, RoutingControlDispatch,
-    RoutingControlPlane, SurfaceReport, SyncOutcome, TickReport, instrument_node_for_clip,
+    MusicalTransportSyncReport, ParamCatalog, ProcessOutcomeDrainReport, ProcessOutcomeLossBracket,
+    ProcessOutcomeObservation, ReportDrainReport, RoutingControlDispatch, RoutingControlPlane,
+    SurfaceReport, SyncOutcome, TickReport, instrument_node_for_clip,
 };
 pub use ruviform_graph::PortId;
 pub use trace::{

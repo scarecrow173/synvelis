@@ -16,10 +16,10 @@ use std::time::{Duration, Instant};
 use common::tim03_l1::*;
 use ruviform_audio::typed::probe::ProbeEvent;
 use ruviform_media_core::{InBlockTransportSupport, ScheduleBudget};
-use ruviform_plugin_core::LifecycleState;
+use ruviform_plugin_core::{LifecycleState, ProcessResult, ProcessStatus};
 use ruviform_plugin_host::{
     FailureCause, HostError, HostNotification, OutOfProcessIsolation, OutOfProcessSpec,
-    PluginHandle,
+    PluginHandle, ProcessOutcomeProvenance,
 };
 use ruviform_ui::BackendReport;
 use serde_json::{Value, json};
@@ -938,21 +938,83 @@ fn fault_block_at(capture: &ProbeCapture, sample_position: u64) -> Option<&Captu
         .find(|block| block.sample_position == sample_position)
 }
 
+fn process_outcome_json(observation: &synvelis_player::ProcessOutcomeObservation) -> Value {
+    json!({
+        "processor": format!("{:?}", observation.processor),
+        "generation": observation.generation,
+        "instance_id": observation.instance_id.get(),
+        "node": format!("{:?}", observation.node),
+        "endpoint_detach_token": observation.endpoint_detach_token.map(|token| json!({
+            "host_run": token.host_run(),
+            "slot": token.slot(),
+            "instance_generation": token.instance_generation(),
+            "attach_sequence": token.attach_sequence(),
+        })),
+        "start": observation.report.start,
+        "frames": observation.report.frames,
+        "status": format!("{:?}", observation.report.result.status),
+        "tail_frames": observation.report.result.tail_frames,
+        "provenance": format!("{:?}", observation.report.provenance),
+    })
+}
+
+fn process_outcome_drain(live: &LiveCase) -> synvelis_player::ReportDrainReport {
+    live.engine
+        .control_drain_reports(&live.report_drain)
+        .expect("production report drain surface")
+}
+
+fn fault_outcome_evidence(
+    drain: &synvelis_player::ReportDrainReport,
+    processor: ProcessorId,
+) -> (Vec<Value>, Vec<Value>) {
+    let outcomes = drain
+        .process_outcomes
+        .outcomes
+        .iter()
+        .filter(|observation| observation.processor == processor)
+        .map(process_outcome_json)
+        .collect();
+    let loss = drain
+        .process_outcomes
+        .loss_brackets
+        .iter()
+        .filter(|bracket| bracket.processor == processor)
+        .map(|bracket| {
+            json!({
+                "outcome_overflows_before": bracket.outcome_overflows_before,
+                "outcome_overflows_after": bracket.outcome_overflows_after,
+                "loss_while_draining": bracket.loss_while_draining,
+                "loss_since_previous_drain": bracket.loss_since_previous_drain,
+            })
+        })
+        .collect();
+    (outcomes, loss)
+}
+
 fn evaluate_bad_time_oracle(live: &LiveCase, format: &str) -> ModeObservation {
+    let drain = process_outcome_drain(live);
+    let (outcomes, loss_brackets) = fault_outcome_evidence(&drain, live.project.fault_processor);
     if format != "clap" {
+        let observed = drain.process_outcomes.outcomes.iter().any(|observation| {
+            observation.processor == live.project.fault_processor
+                && observation.report.provenance == ProcessOutcomeProvenance::Observed
+                && observation.report.result.status == ProcessStatus::Continue
+                && observation.report.result.tail_frames == ProcessResult::TAIL_INFINITE
+        });
         return ModeObservation {
-            verdict: "Unsupported",
+            verdict: if observed { "Pass" } else { "Fail" },
             oracle: json!({
-                "kind": "bad-time-tail",
-                "typed_boundary": "upstream",
-                "reason": "VST3 exposes only infinite tail/ProcessResult timing state, which the pinned bridge/Synvelis production graph do not surface; no ABI output event exists to drain",
+                "kind": "vst3-bad-time-tail-process-outcome",
+                "typed_boundary": "production-control-drain",
+                "expected": "an Observed process outcome for the fault processor carries Continue plus ProcessResult::TAIL_INFINITE after the production automation arming",
+                "observed_infinite_tail": observed,
+                "outcomes": outcomes,
+                "loss_brackets": loss_brackets,
+                "fatal_or_defined_error_conflation": false,
             }),
         };
     }
-    let drain = live
-        .engine
-        .control_drain_reports(&live.report_drain)
-        .expect("production report drain surface");
     let pass = drain.param_reports > 0;
     ModeObservation {
         verdict: if pass { "Pass" } else { "Fail" },
@@ -962,6 +1024,8 @@ fn evaluate_bad_time_oracle(live: &LiveCase, format: &str) -> ModeObservation {
             "drained_events": drain.events,
             "param_reports": drain.param_reports,
             "no_pending": drain.no_pending,
+            "process_outcomes": outcomes,
+            "process_outcome_loss_brackets": loss_brackets,
             "resolution": "event count granularity; production aggregate drain does not retain the exact event timestamp",
         }),
     }
@@ -1004,14 +1068,28 @@ fn evaluate_mode_oracle(
             verdict: "Pass",
             oracle: json!({"kind": "fatal-or-baseline"}),
         },
-        FaultOracle::Error => ModeObservation {
-            verdict: "Unsupported",
-            oracle: json!({
-                "kind": "defined-process-error",
-                "typed_boundary": "upstream",
-                "reason": "fixture process error status is dropped by the pinned ruviform audio bridge/Synvelis production graph before any production-facing rejection surface; automation delivery is observed but mode firing is not independently observable",
-            }),
-        },
+        FaultOracle::Error => {
+            let drain = process_outcome_drain(live);
+            let (outcomes, loss_brackets) =
+                fault_outcome_evidence(&drain, live.project.fault_processor);
+            let observed_error = drain.process_outcomes.outcomes.iter().any(|observation| {
+                observation.processor == live.project.fault_processor
+                    && observation.report.provenance == ProcessOutcomeProvenance::Observed
+                    && observation.report.result.status == ProcessStatus::Error
+            });
+            ModeObservation {
+                verdict: if observed_error { "Pass" } else { "Fail" },
+                oracle: json!({
+                    "kind": "defined-process-error",
+                    "typed_boundary": "production-control-drain",
+                    "expected": "an Observed process outcome for the fault processor carries ProcessStatus::Error after the production automation arming; fallback Continue outcomes are not success evidence",
+                    "observed_error": observed_error,
+                    "outcomes": outcomes,
+                    "loss_brackets": loss_brackets,
+                    "fatal_or_defined_error_conflation": false,
+                }),
+            }
+        }
         FaultOracle::RtAlloc => {
             let observed =
                 fault_block_at(initial_capture, dispatch_block + 2 * BLOCK_FRAMES as u64)

@@ -1021,14 +1021,16 @@ impl PluginReportDrain {
         generation: u64,
         active_generation: Option<u64>,
     ) -> crate::ReportDrainReport {
-        dispatch.drain_output_reports(
+        let mut report = dispatch.drain_output_reports(
             endpoints,
             generation,
             active_generation,
             &mut |handle: PluginHandle, out: &mut Vec<ruviform_plugin_core::Event>| {
                 self.host.borrow_mut().drain_output_reports(handle, out)
             },
-        )
+        );
+        report.process_outcomes = dispatch.drain_process_outcomes(generation, active_generation);
+        report
     }
 }
 

@@ -319,6 +319,30 @@ impl PluginHostFailureObserver {
             .diagnostics_for_handle(handle)
             .and_then(|record| record.cause)
     }
+
+    /// Queries the upstream typed detach receipt for `token` verbatim.
+    /// Non-RT control/lifecycle evidence only — the query is a bounded
+    /// host-side read and must not be called from an audio callback.
+    #[must_use]
+    pub fn endpoint_detach_receipt(
+        &self,
+        token: ruviform_plugin_host::EndpointDetachToken,
+    ) -> ruviform_plugin_host::EndpointDetachReceipt {
+        self.host.borrow_mut().endpoint_detach_receipt(token)
+    }
+
+    /// Finalizes the upstream detach-receipt observation window for
+    /// `token` and returns the final typed receipt verbatim. Non-RT only;
+    /// finalization is lifecycle evidence, never an RT operation.
+    #[must_use]
+    pub fn finalize_endpoint_detach_receipt(
+        &self,
+        token: ruviform_plugin_host::EndpointDetachToken,
+    ) -> ruviform_plugin_host::EndpointDetachReceipt {
+        self.host
+            .borrow_mut()
+            .finalize_endpoint_detach_receipt(token)
+    }
 }
 
 /// Production same-instance editor-host adapter (synvelis#176).

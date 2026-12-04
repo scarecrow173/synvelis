@@ -1391,6 +1391,20 @@ impl<B: SessionRoutingBackend + ProbeTracePort> SessionRoutingEngine<B> {
             .observe_cycle(processor, generation, span, call_start, call_frames)
     }
 
+    /// The endpoint detach token for `processor` on the currently
+    /// attached control surface, when the plugin backend exposes L1
+    /// detach observability. The token is identity evidence only; its
+    /// receipt is queried through the composition's host observer on
+    /// the non-RT control plane.
+    #[must_use]
+    pub fn control_endpoint_detach_token(
+        &self,
+        processor: ProcessorId,
+    ) -> Option<ruviform_audio_plugin_bridge::EndpointDetachToken> {
+        self.with_control_dispatch(|dispatch| dispatch.endpoint_detach_token(processor))
+            .flatten()
+    }
+
     /// Runs one `drain_output_reports` pass against the
     /// composition-registered [`PluginReportDrain`] (PC-C4 drain
     /// slice, synvelis#101): the attached surface's own generation

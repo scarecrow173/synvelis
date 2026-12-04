@@ -12,7 +12,10 @@ use ruviform_plugin_core::{
     LifecycleState, ParamValue, PluginArtifactIdentity, PluginDescriptor, PluginHostMode,
     PluginProvenance, StateCaptureProvenance,
 };
-use ruviform_plugin_host::{HostError, OutOfProcessSpec};
+use ruviform_plugin_host::{
+    EndpointDetachStatus, EndpointDetachToken, EndpointDetachUnknown,
+    EndpointDetachUnobservability, HostError, OutOfProcessSpec,
+};
 use ruviform_ui::BackendReport;
 use serde_json::{Value, json};
 use synvelis_app::composition::{
@@ -495,10 +498,117 @@ fn boundary_row(fixture: &Fixture<'_>, case: &str, window: usize, offset: usize)
     })
 }
 
+struct DetachEvidence {
+    token: EndpointDetachToken,
+    pending_status: String,
+    foreign_status: String,
+    retired_status: String,
+    finalized_status: String,
+    replacement_pending_status: String,
+}
+
+fn probe_live_detach(run: &Run) -> (EndpointDetachToken, String, String) {
+    let token = run
+        .composition
+        .engine()
+        .control_endpoint_detach_token(run.processor)
+        .expect("L1 endpoint must expose its detach token");
+    let pending = run.composition.observer().endpoint_detach_receipt(token);
+    assert_eq!(pending.token, token);
+    assert_eq!(
+        pending.status,
+        EndpointDetachStatus::Unobserved(EndpointDetachUnobservability::ReturnPending)
+    );
+    let foreign_token = EndpointDetachToken::from_parts(
+        token.host_run().wrapping_add(1),
+        token.slot(),
+        token.instance_generation(),
+        token.attach_sequence(),
+    );
+    let foreign = run
+        .composition
+        .observer()
+        .endpoint_detach_receipt(foreign_token);
+    assert_eq!(
+        foreign.status,
+        EndpointDetachStatus::Unknown(EndpointDetachUnknown::ForeignToken)
+    );
+    (
+        token,
+        format!("{:?}", pending.status),
+        format!("{:?}", foreign.status),
+    )
+}
+
+fn probe_retired_detach(run: &Run, token: EndpointDetachToken) -> (String, String) {
+    let retired = run.composition.observer().endpoint_detach_receipt(token);
+    assert!(
+        matches!(
+            retired.status,
+            EndpointDetachStatus::Success | EndpointDetachStatus::Failure(_)
+        ),
+        "retired endpoint receipt must close as typed success or failure, got {:?}",
+        retired.status
+    );
+    let finalized = run
+        .composition
+        .observer()
+        .finalize_endpoint_detach_receipt(token);
+    assert_eq!(finalized.status, retired.status);
+    (
+        format!("{:?}", retired.status),
+        format!("{:?}", finalized.status),
+    )
+}
+
+fn probe_replacement_detach(run: &Run, token: EndpointDetachToken) -> String {
+    let replacement = run
+        .composition
+        .engine()
+        .control_endpoint_detach_token(run.processor)
+        .expect("replacement L1 endpoint must expose its detach token");
+    assert_ne!(replacement, token);
+    assert_eq!(replacement.slot(), token.slot());
+    assert_ne!(
+        replacement.instance_generation(),
+        token.instance_generation()
+    );
+    let receipt = run
+        .composition
+        .observer()
+        .endpoint_detach_receipt(replacement);
+    assert_eq!(
+        receipt.status,
+        EndpointDetachStatus::Unobserved(EndpointDetachUnobservability::ReturnPending)
+    );
+    format!("{:?}", receipt.status)
+}
+
+fn detach_json(evidence: &DetachEvidence) -> Value {
+    json!({
+        "verdict": "Pass",
+        "token": {
+            "host_run": evidence.token.host_run(),
+            "slot": evidence.token.slot(),
+            "instance_generation": evidence.token.instance_generation(),
+            "attach_sequence": evidence.token.attach_sequence(),
+        },
+        "pending_status": evidence.pending_status,
+        "foreign_status": evidence.foreign_status,
+        "retired_status": evidence.retired_status,
+        "finalized_status": evidence.finalized_status,
+        "replacement_token_distinct": true,
+        "replacement_pending_status": evidence.replacement_pending_status,
+        "expired_status": "not exercised in production lifecycle; upstream bounded-retention Expired variant is preserved without Synvelis remapping",
+        "rt_boundary": "query/finalize run only on the non-RT control/lifecycle plane through PluginHostFailureObserver",
+    })
+}
+
 fn lifecycle_row(fixture: &Fixture<'_>, case: &str, window: usize) -> Value {
     let mut run = compose(fixture, case, window, None);
     let engine = run.composition.engine();
     let (before, initial_state) = capture(fixture, &run, run.generation, run.endpoint);
+    let (detach_token, pending_status, foreign_status) = probe_live_detach(&run);
     let session = run.app.workspace_mut().session_mut();
     session
         .apply(
@@ -518,6 +628,7 @@ fn lifecycle_row(fixture: &Fixture<'_>, case: &str, window: usize) -> Value {
             .lifecycle_state(run.endpoint.handle),
         None
     );
+    let (retired_status, finalized_status) = probe_retired_detach(&run, detach_token);
     for generation in [run.generation, unloaded] {
         assert!(matches!(
             run.composition
@@ -542,6 +653,7 @@ fn lifecycle_row(fixture: &Fixture<'_>, case: &str, window: usize) -> Value {
     assert!(reattached > unloaded);
     let replacement = current_endpoint(engine, run.processor, reattached);
     assert_ne!(replacement.handle, run.endpoint.handle);
+    let replacement_pending_status = probe_replacement_detach(&run, detach_token);
     assert!(engine.plugin_state_handles(unloaded).is_empty());
     assert!(engine.plugin_state_handles(run.generation).is_empty());
     for (generation, endpoint) in [(reattached, run.endpoint), (run.generation, replacement)] {
@@ -582,7 +694,14 @@ fn lifecycle_row(fixture: &Fixture<'_>, case: &str, window: usize) -> Value {
         "wrong_old_generation_deliveries": 0,
         "wrong_old_instance_deliveries": 0,
         "replacement_pcm_max_abs_error": max_error,
-        "endpoint_object_detach_receipt": "Unsupported",
+        "endpoint_object_detach_receipt": detach_json(&DetachEvidence {
+            token: detach_token,
+            pending_status,
+            foreign_status,
+            retired_status,
+            finalized_status,
+            replacement_pending_status,
+        })
     })
 }
 

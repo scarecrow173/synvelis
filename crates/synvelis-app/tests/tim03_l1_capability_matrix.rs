@@ -431,7 +431,8 @@ fn descriptor_json(descriptor: PluginDescriptor) -> Value {
 // fixture voice law (a full-velocity note-on starts a triangle voice
 // whose first sample is exactly `-1.0`, silence before it) anchored
 // at the RF#628-independent expected delivery frame. NoteOff/release
-// stays out of scope: ruviform#1127 is not in the pinned revision.
+// is re-evaluated against the pinned rf#1127 revision; the current
+// fixture length still leaves it outside this onset oracle window.
 
 /// RF#628 cue frame — the fixed note-on position relative to the
 /// play-from anchor, in frame-base ticks (one tick = one 48 kHz frame).
@@ -561,7 +562,12 @@ fn add_rf628_note_clip(
         "seek_project_tick": CLIP_START_TICK,
         "seek_media_frame": CLIP_START_TICK * frames_per_tick,
         "note_len_ticks": NOTE_LEN_TICKS,
-        "note_off_out_of_scope": "rf#1127 release is not in the pinned ruviform revision; the note-off lands outside the measured window",
+        "note_off_release": {
+            "verdict": "Unsupported",
+            "typed_boundary": "test-oracle",
+            "rf1127_in_pinned_revision": true,
+            "reason": "the current matrix fixture uses a 960-tick note (24,000 frames), so the note-off is outside the 1,280-frame onset measurement window; no release PCM observation is claimed",
+        },
     });
     (note_media_frame, derivation)
 }
@@ -854,7 +860,7 @@ fn measure_note_on(probe: &FixtureProbe, artifacts: &Artifacts) -> NoteOnRun {
     };
     let oracle = json!({
         "id": NOTE_ON_ORACLE,
-        "law": "silence before the RF628-independent expected onset frame (cue frame + two L1 lookahead blocks); the first voice sample at that frame is exactly -1.0 (full-velocity triangle onset); the voice sustains afterwards; note-off/release is out of scope (rf#1127 not pinned)",
+        "law": "silence before the RF628-independent expected onset frame (cue frame + two L1 lookahead blocks); the first voice sample at that frame is exactly -1.0 (full-velocity triangle onset); the voice sustains afterwards; note-off/release is unsupported by the current measurement window (rf#1127 is pinned, but the fixture note-off is outside the measured window)",
         "independence": "the expected delivery frame comes from ruviform_audio_test::oracle::midi_expected_playthrough over the fixed MidiScenario, never from the production compile; the production compile is only cross-checked against the derivation",
         "input": inputs,
         "observation": observation,
@@ -929,7 +935,7 @@ fn instrument_timing_row(
             "input": "ruviform_audio_test::midi::MidiScenario/MidiCue fixed note-on",
             "independent_oracle": "ruviform_audio_test::oracle::midi_expected_playthrough",
             "run_metadata": run_metadata_json(&run_metadata),
-            "scope_note": "RF628 supplies the fixed note-on input representation and the independent delivery-frame oracle; the production-pipeline onset law (lookahead offset, fixture voice law) is the Synvelis-owned oracle synvelis.tim03.note-on-onset/v1, not an upstream RF628 oracle; note-off/release is out of scope because rf#1127 is not in the pinned ruviform revision",
+            "scope_note": "RF628 supplies the fixed note-on input representation and the independent delivery-frame oracle; the production-pipeline onset law (lookahead offset, fixture voice law) is the Synvelis-owned oracle synvelis.tim03.note-on-onset/v1, not an upstream RF628 oracle; note-off/release is Unsupported for the current consumer test-oracle boundary: rf#1127 is pinned, but this fixture's note-off lies outside the measured onset window and no release PCM evidence is claimed",
         },
     });
     row["oracle"] = run.oracle;
@@ -972,7 +978,7 @@ fn fault_inputs() -> Value {
         "frame_offset": 128,
         "l1_lookahead_frames": 512,
         "mode_effect_block": 1536,
-        "measurable_modes": ["rt_alloc", "invalid"],
+        "measurable_modes": ["error", "rt_alloc", "bad_time", "invalid", "permission_denied"],
     })
 }
 
@@ -991,6 +997,8 @@ fn fault_provenance(
         oracle_input_sha256: digest(fault_inputs),
         observation_sha256: digest(&json!({
             "lane": "mise run test-tim03-fault-isolation",
+            "error_status": "ProcessStatus::Error with Observed provenance",
+            "vst3_bad_time_tail": "ProcessResult::TAIL_INFINITE with Observed provenance",
             "rt_alloc_marker": 200.0,
             "invalid_output": "NaN",
             "mode_effect_block": 1536,
@@ -1003,6 +1011,30 @@ fn fault_provenance(
     }
 }
 
+fn detach_provenance(probe: &FixtureProbe, artifacts: &Artifacts) -> MeasurementProvenance {
+    MeasurementProvenance {
+        fixture_id: format!("rf630.{}.test_stateful", probe.format),
+        fixture_path: artifacts_path(&probe.path),
+        staged_fixture_path: artifacts_path(&artifacts.staged),
+        staged_fixture_sha256: artifacts.staged_sha256.clone(),
+        runner_path: artifacts_path(&artifacts.runner_path),
+        oracle_id: "synvelis.tim03.detach-receipt/v1".into(),
+        oracle_input_sha256: digest(&json!({
+            "lane": "mise run test-tim03-stateful-boundary",
+            "lifecycle": ["attach", "RemoveProcessor", "generation retire", "receipt query/finalize", "reattach"],
+        })),
+        observation_sha256: digest(&json!({
+            "lane": "mise run test-tim03-stateful-boundary",
+            "receipt_statuses": ["Unobserved(ReturnPending)", "Unknown(ForeignToken)", "Success|Failure(_)", "distinct replacement token"],
+        })),
+        ruviform_revision: ruviform_revision(),
+        base_revision: git_sha(&["merge-base", "HEAD", "origin/main"]),
+        head_revision: git_sha(&["rev-parse", "HEAD"]),
+        production_seam: "compose_routing_engine_with_state_capture".into(),
+        command: "mise run test-tim03-stateful-boundary".into(),
+    }
+}
+
 type UncoveredRowSpec = (
     &'static str,
     &'static str,
@@ -1010,9 +1042,12 @@ type UncoveredRowSpec = (
     CapabilityMeasurement,
 );
 
-fn uncovered_measurements(fault_provenance: &MeasurementProvenance) -> Vec<UncoveredRowSpec> {
+fn uncovered_measurements(
+    fault_provenance: &MeasurementProvenance,
+    detach_provenance: &MeasurementProvenance,
+) -> Vec<UncoveredRowSpec> {
     use CapabilityMeasurement::{NotRun, Unknown, Unsupported};
-    use UnsupportedBoundary::{Fixture, Product, Upstream};
+    use UnsupportedBoundary::{Fixture, Product};
 
     let unsupported = |boundary, reason: &str| Unsupported {
         boundary,
@@ -1059,10 +1094,7 @@ fn uncovered_measurements(fault_provenance: &MeasurementProvenance) -> Vec<Uncov
             "object-detach-receipt",
             "Lifecycle",
             Some("test_stateful"),
-            unsupported(
-                Product,
-                "lifecycle evidence does not expose an endpoint object detach receipt",
-            ),
+            CapabilityMeasurement::Pass(Box::new(detach_provenance.clone())),
         ),
         (
             "production-scan-registry",
@@ -1084,10 +1116,7 @@ fn uncovered_measurements(fault_provenance: &MeasurementProvenance) -> Vec<Uncov
             "full-fault-matrix",
             "Fault",
             Some(TEST_FAULT),
-            Unsupported {
-                boundary: Upstream,
-                reason: "per-mode dedicated matrix is measured, but the aggregate is not Pass: error status is not exposed by the pinned bridge/production graph on either ABI, and VST3 bad_time tail is not observable; rt_alloc, invalid, permission_denied, abort, exit, hang, none and CLAP bad_time have measured rows".into(),
-            },
+            CapabilityMeasurement::Pass(Box::new(fault_provenance.clone())),
         ),
         (
             "external-gates",
@@ -1119,14 +1148,53 @@ fn decorate_uncovered_row(
             "observation_sha256": fault_provenance.observation_sha256,
             "oracle_id": fault_provenance.oracle_id,
             "ruviform_revision": fault_provenance.ruviform_revision,
+            "base_sha": fault_provenance.base_revision,
+            "head_sha": fault_provenance.head_revision,
             "command": fault_provenance.command,
         });
     }
-    if case == "full-fault-matrix" {
+    if case == "object-detach-receipt" {
         row["oracle"] = json!({
-            "measured_modes": ["none", "abort", "exit", "hang", "rt_alloc", "invalid", "permission_denied"],
-            "abi_specific": {"clap_bad_time": "Pass", "vst3_bad_time": "Unsupported"},
-            "unsupported_modes": ["error", "vst3 bad_time"],
+            "id": "synvelis.tim03.detach-receipt/v1",
+            "lane": "mise run test-tim03-stateful-boundary",
+            "contract": "rf#1131/#1138 EndpointDetachToken/receipt status is queried through production composition lifecycle evidence without Synvelis vocabulary remapping",
+            "observed_statuses": ["Unobserved(ReturnPending)", "Unknown(ForeignToken)", "typed Success or Failure after retire", "distinct reattach token"],
+            "expired_status": "upstream bounded-retention variant preserved; not exercised by the single-attach production lifecycle case",
+        });
+        row["artifacts"] = artifacts.json(probe);
+        row["measurement_provenance"] = json!({
+            "fixture_id": format!("rf630.{}.test_stateful", probe.format),
+            "oracle_input_sha256": digest(&json!({
+                "lane": "mise run test-tim03-stateful-boundary",
+                "lifecycle": ["attach", "RemoveProcessor", "generation retire", "receipt query/finalize", "reattach"],
+            })),
+            "observation_sha256": digest(&json!({
+                "lane": "mise run test-tim03-stateful-boundary",
+                "receipt_statuses": ["Unobserved(ReturnPending)", "Unknown(ForeignToken)", "typed Success or Failure after retire", "distinct replacement token"],
+            })),
+            "oracle_id": "synvelis.tim03.detach-receipt/v1",
+            "ruviform_revision": fault_provenance.ruviform_revision,
+            "base_sha": fault_provenance.base_revision,
+            "head_sha": fault_provenance.head_revision,
+            "command": "mise run test-tim03-stateful-boundary",
+        });
+    }
+    if case == "full-fault-matrix" {
+        row["artifacts"] = artifacts.json(probe);
+        row["measurement_provenance"] = json!({
+            "fixture_id": fault_provenance.fixture_id,
+            "oracle_input_sha256": fault_provenance.oracle_input_sha256,
+            "observation_sha256": fault_provenance.observation_sha256,
+            "oracle_id": "synvelis.tim03.fault-matrix/v1",
+            "ruviform_revision": fault_provenance.ruviform_revision,
+            "base_sha": fault_provenance.base_revision,
+            "head_sha": fault_provenance.head_revision,
+            "command": fault_provenance.command,
+        });
+        row["oracle"] = json!({
+            "measured_modes": ["none", "abort", "exit", "hang", "error", "rt_alloc", "bad_time", "invalid", "permission_denied"],
+            "process_outcome_contract": "rf#1129/#1133 typed outcome provenance drained through the production control surface; fallback Continue is not treated as plugin success",
+            "abi_specific": {"clap_bad_time": "Pass(output event)", "vst3_bad_time": "Pass(Observed TAIL_INFINITE process outcome)"},
             "lane": "mise run test-tim03-fault-isolation",
         });
     }
@@ -1136,7 +1204,10 @@ fn uncovered_rows(probe: &FixtureProbe, artifacts: &Artifacts) {
     let fault_inputs = fault_inputs();
     let fault_provenance = fault_provenance(probe, artifacts, &fault_inputs);
 
-    for (case, family, plugin, measurement) in uncovered_measurements(&fault_provenance) {
+    let detach_provenance = detach_provenance(probe, artifacts);
+    for (case, family, plugin, measurement) in
+        uncovered_measurements(&fault_provenance, &detach_provenance)
+    {
         let mut row = row_template(case, probe.format, family);
         if let Some(name) = plugin {
             row["plugin"] = json!(name);

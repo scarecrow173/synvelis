@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 
-const [log, exitCode, testedSha] = process.argv.slice(2);
+const [log, exitCode, testedSha, outPath] = process.argv.slice(2);
 assert.equal(exitCode, "0", "canonical lane must exit successfully");
 assert.match(testedSha, /^[a-f0-9]{40}$/u);
 const transcript = readFileSync(log, "utf8");
@@ -13,18 +13,21 @@ for (const format of ["clap", "vst3"]) {
   const formatRows = rows.filter((row) => row.format === format);
   const byVerdict = (verdict) => formatRows.filter((row) => row.verdict === verdict);
   assert.equal(formatRows.length, 12);
-  assert.equal(byVerdict("Unsupported").length, 7);
+  assert.equal(byVerdict("Unsupported").length, 5);
   assert.equal(byVerdict("Unknown").length, 1);
   assert.equal(byVerdict("NotRun").length, 1);
-  assert.equal(byVerdict("Pass").length, 3);
+  assert.equal(byVerdict("Pass").length, 5);
   const positive = formatRows.find((row) => row.capability_cell === "gain-single-offset-100");
   const faultTiming = formatRows.find((row) => row.capability_cell === "fault-timing");
   const fullFault = formatRows.find((row) => row.capability_cell === "full-fault-matrix");
   const instrument = formatRows.find((row) => row.capability_cell === "instrument-timing");
   assert.equal(faultTiming.verdict, "Pass");
   assert.equal(faultTiming.precision, "FrameAccurateEvents");
-  assert.equal(fullFault.verdict, "Unsupported");
-  assert.equal(fullFault.unsupported.boundary, "Upstream");
+  assert.equal(fullFault.verdict, "Pass");
+  assert.equal(fullFault.precision, "FrameAccurateEvents");
+  const detach = formatRows.find((row) => row.capability_cell === "object-detach-receipt");
+  assert.equal(detach.verdict, "Pass");
+  assert.equal(detach.oracle.id, "synvelis.tim03.detach-receipt/v1");
   assert.equal(positive.precision, "FrameAccurateEvents");
   assert.equal(positive.production_wiring.uncertified_baseline.attached_claim, "Unknown");
   assert.equal(positive.production_wiring.certified.attached_claim, positive.precision);
@@ -58,4 +61,9 @@ for (const format of ["clap", "vst3"]) {
   instrument.measurement_provenance.canonical_exit_code = Number(exitCode);
 }
 assert.equal(rows.length, 24);
-for (const row of rows) console.log(JSON.stringify(row));
+const rendered = rows.map((row) => JSON.stringify(row)).join(String.fromCharCode(10)) + String.fromCharCode(10);
+if (outPath) {
+  writeFileSync(outPath, rendered);
+} else {
+  process.stdout.write(rendered);
+}
