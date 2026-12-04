@@ -1,0 +1,11 @@
+{
+  "command": "mise exec -- prek run --all-files",
+  "sha": "ec4cb76c0ef1232fe307c7e46d4db82e45c27964",
+  "os": "Microsoft Windows NT 10.0.26300.0",
+  "arch": "X64",
+  "started_utc": "2026-12-04T06:27:07.278428+00:00",
+  "ended_utc": "2026-12-04T06:27:08.196368+00:00",
+  "exit_code": 0,
+  "log": "prek-final.log",
+  "note": "final clean rerun after the first end-of-file-fixer normalization; subsequent runs pass without modifications"
+}
