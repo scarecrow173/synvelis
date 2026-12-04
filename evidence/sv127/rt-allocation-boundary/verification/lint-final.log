@@ -1,0 +1,35 @@
+== lint-final ==
+[lint] $ if [ "$#" -lt 1 ]; then
+   Compiling rustversion v1.0.23
+    Checking serde_core v1.0.229
+    Checking serde v1.0.229
+    Checking serde_json v1.0.154
+    Checking synvelis-project v0.1.0 (G:\orca\workspaces\synvelis\sv127-rt-allocation-boundary\crates\synvelis-project)
+    Checking synvelis-library v0.1.0 (G:\orca\workspaces\synvelis\sv127-rt-allocation-boundary\crates\synvelis-library)
+    Checking arc-swap v1.9.3
+    Checking ruviform-rt v0.1.0 (https://github.com/scarecrow173/ruviform.git#29ee7958)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-rt\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-rt\src\lib.rs
+    Checking ruviform-observability v0.1.0 (https://github.com/scarecrow173/ruviform.git#29ee7958)
+    Checking ruviform-exec v0.1.0 (https://github.com/scarecrow173/ruviform.git#29ee7958)
+    Checking synvelis-recording v0.1.0 (G:\orca\workspaces\synvelis\sv127-rt-allocation-boundary\crates\synvelis-recording)
+    Checking ruviform-media-reader v0.1.0 (https://github.com/scarecrow173/ruviform.git#29ee7958)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-exec\src\lib.rs
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-observability\src\lib.rs
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-media-reader\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-exec\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-media-reader\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-observability\src\lib.rs
+    Checking ruviform-audio v0.1.0 (https://github.com/scarecrow173/ruviform.git#29ee7958)
+    Checking ruviform-plugin-host v0.1.0 (https://github.com/scarecrow173/ruviform.git#29ee7958)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-audio\src\lib.rs
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-plugin-host\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-audio\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-plugin-host\src\lib.rs
+    Checking ruviform-audio-plugin-bridge v0.1.0 (https://github.com/scarecrow173/ruviform.git#29ee7958)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-audio-plugin-bridge\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-audio-plugin-bridge\src\lib.rs
+    Checking synvelis-player v0.1.0 (G:\orca\workspaces\synvelis\sv127-rt-allocation-boundary\crates\synvelis-player)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 7.93s
+mbx[cache]: 70 hits, 0 misses, 1 incremental; 0 B downloaded, 0 B uploaded, 0 B stored locally
+mbx[savings]: 911.5 GiB shared among checkouts that each believe they are an only child.

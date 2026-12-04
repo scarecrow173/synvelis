@@ -34,6 +34,7 @@ ruviform-audio-plugin-bridge.workspace = true
 ruviform-exec.workspace = true
 
 [dev-dependencies]
+assert_no_alloc = "1.1"
 serde_json.workspace = true
 stats_alloc = "0.1"
 ruviform-graph.workspace = true
