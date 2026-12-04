@@ -450,3 +450,15 @@ Pass は実走した対象 SHA・入力領域の成功だけに対応する。�
 | SV659-S20-M1 | 新規 outcome shard が検出できる mutation を一つ選び、native/Kani の検出、byte-for-byte revert、post-revert の再検証を記録する |
 
 Pass は実走した対象 SHA・入力領域の成功だけに対応する。親行と diagnostic run は coverage に二重計上せず、全域が完走するまで全域 Sync Commit は更新しない。
+
+## slice 21 K-GJ-01 header-only terminal 分割
+
+| ID | 検証 |
+| --- | --- |
+| SV659-S21-D1 | `T = 16..=19` の terminal が第2ヘッダー検査順と宣言長だけで決まり、第2 CRC/seq へ到達しないことを wire layout と production 検査順から確認する。production seam を変えず、oracle と unwinding assertion を弱めないことを diff で確認する |
+| SV659-S21-K1 | [置換 matrix](../../evidence/sv659/slice21-matrix.tsv) の親2件が slice 20 の coverage 上 Required / NotRun であること、先頭3結果と受理後5 terminal が親内で排他的かつ網羅的であること、合計421件になることを確認する |
+| SV659-S21-K2 | 正規 Kani 入口で `outcomes::p00_t16` と `outcomes::p04_t19` 配下を選ぶ。各子の failed checks、成功文字列、300秒以内の Verification Time、timeout、unwinding failure、OOM、内部停滞の区別を記録する |
+| SV659-S21-R1 | len00〜19、先頭拒否2件、既存 class、K-GJ-02/03、slice 20 新規8件の代表、Windows の package/native lane・prek を記録する |
+| SV659-S21-M1 | declared length を torn tail へ誤分類する mutation を native と新規 child shard で検出し、byte-for-byte revert、post-revert の再検証を記録する |
+
+Pass は実走した対象 SHA・入力領域の成功だけに対応する。親行と diagnostic run は coverage に二重計上せず、未完走は Required / NotRun のまま原因分類と次分解を持つ。全域が完走するまで全域 Sync Commit は更新しない。
