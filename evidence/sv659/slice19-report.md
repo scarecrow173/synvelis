@@ -1,6 +1,6 @@
 # Slice 19 gateway replay の結果分割
 
-K-GJ-01 全域は **Required / NotRun**。slice 18 の397行のうち Required / NotRun だった2行を置換する。ほかの395行は [slice 18 matrix](slice18-matrix.tsv) を参照する。新しい全域は395行と [置換する8行](slice19-matrix.tsv) を合わせた403行である。新規8件と、slice 18 の対象 SHA で完走した31件に実走証跡がある。残る364件は Required / NotRun。元の2行を選ぶ diagnostic filter は集計から外す。
+K-GJ-01 全域は **Required / NotRun**。slice 18 の397行のうち Required / NotRun だった2行を置換する。ほかの395行は [slice 18 matrix](slice18-matrix.tsv) を参照する。新しい全域は395行と [置換する8行](slice19-matrix.tsv) を合わせた403行である。[coverage audit](slice19-coverage-audit.json) は、親2行の状態、置換8行の排他形状、行数の整合を確認した。新規8件と、slice 18 の対象 SHA で完走した31件に実走証跡がある。残る364件は coverage 集計上 Required / NotRun。元の2行を選ぶ diagnostic filter は集計から外す。
 
 ## 分割の根拠
 
@@ -17,9 +17,9 @@ K-GJ-01 全域は **Required / NotRun**。slice 18 の397行のうち Required /
 
 ## 実行環境と判定
 
-正規入口は Windows x64 から WSL2 Ubuntu x86_64 の `KANI_PACKAGE=synvelis-gateway KANI_JOBS=1 KANI_HARNESS=<filter> mise run test-formal-kani`。各 CBMC process に外側300秒を適用する。Pass は failed checks が0、`VERIFICATION:- SUCCESSFUL`、Kani の Verification Time が300秒以内の子だけ。外側停止は timeout event、unwinding failure は unwind assertion の失敗、OOM は明示的なメモリ枯渇の記録で識別する。terse 出力で内部段階が分からない場合は Symex、Solver、内部停滞を断定しない。wall は compile/loading を含む。RSS はおよそ1秒間隔のサンプルで、tree RSS は各 process の採取値の和である。
+正規入口は Windows x64 から WSL2 Ubuntu x86_64 の `KANI_PACKAGE=synvelis-gateway KANI_JOBS=1 KANI_HARNESS=<filter> mise run test-formal-kani`。各 CBMC process に外側300秒を適用する。Pass は failed checks が0、`VERIFICATION:- SUCCESSFUL`、Kani の Verification Time が300秒以内の子だけ。外側停止は timeout event、unwinding failure は unwind assertion の失敗、OOM は明示的なメモリ枯渇の記録で識別する。terse 出力で内部段階が分からない場合は Symex、Solver、内部停滞を断定しない。wall は compile/loading を含む。RSS はおよそ1秒間隔のサンプルで、tree RSS は各 process の採取値の和である。len10〜19、先頭拒否2件、class 回帰では process sampler を起動できなかったため RSS は ledger で null にする。これらの行の cost は VT と wall だけを示す。
 
-コード対象は `9a4fecb4f311a9820212ffd65c96a43c511637c8`。[実行環境](slice19-environment.txt) と [proof ledger](formal-proof-runs.jsonl)。対象 SHA は各実行のソースと証跡を特定する値である。全域 Sync Commit は未更新。保証は 0〜44 byte 内の選択領域に限る。
+新規 shard のコード対象は `9a4fecb4f311a9820212ffd65c96a43c511637c8`。mutation と post-revert は `7eac9d8c11387869c436f3f57b10618aa0fffc30`、回帰と diagnostic parent は `72f7243f78b344221da5f921add1006e6bc2c8ab` を実行開始時の HEAD とする。3 commit は production/harness ソースを変えず、各 ledger row は実行時 SHA と source hash を記録する。これらは Sync Commit ではなく、全域 Sync Commit は未更新である。保証は 0〜44 byte 内の選択領域に限る。[実行環境](slice19-environment.txt) と [proof ledger](formal-proof-runs.jsonl)。
 
 ### 新規 shard の実測
 
@@ -28,9 +28,26 @@ K-GJ-01 全域は **Required / NotRun**。slice 18 の397行のうち Required /
 | [P01/T23/Q03](slice19-p01-t23-q03.log.gz) | Pass / 0 | 5 / 5 | 108.395 | 465.277 | 2333.9 / 5529.4 |
 | [P24/T00](slice19-p24-t00.log.gz) | Pass / 0 | 3 / 3 | 126.328 | 281.040 | 2801.4 / 4981.9 |
 
-P01/T23/Q03 で先頭から拒否する2件の VT は28.569〜31.498秒。第2まで進む3件は80.906〜108.395秒。P24/T00 で先頭から拒否する2件は44.271〜46.804秒。受理する子は126.328秒。各子の VT は [matrix](slice19-matrix.tsv) に記録した。新規8件をすべて実行した2 invocation の wall 合計は746.317秒。
+P01/T23/Q03 で先頭から拒否する2件の VT は28.569〜31.498秒。第2まで進む3件は80.906〜108.395秒。P24/T00 で先頭から拒否する2件は44.271〜46.804秒。受理する子は126.328秒。各子の VT は [matrix](slice19-matrix.tsv) に記録した。新規8件をすべて実行した2 invocation の wall 合計は746.317秒、VT 合計は548.784秒である。
+
+比較用に元の `trailing::p01::t23::q03` を実行すると Pass / exit 0、VT 127.590秒、wall 181.154秒だった。この diagnostic run は子と入力領域が重複するため coverage 集計に入れない。child 側の VT 合計は331.382秒なので、この分解は総 solver cost の削減を示さない。示すのは、枝ごとの最大 cost を127.590秒から108.395秒へ下げ、未完走形状を独立に選択・再分解できることである。いずれも1回の測定であり、wall は compile/loading を含む。
 
 残る364件は slice 18 の固定 filter を選択する。再実行で予算を超えた形状には、収まる先頭フレームと第2フレームに同じ三分割を適用できる。子でも超える場合は、CRC 不一致を xor 差分の上位 bit で、seq 不一致を期待 seq と初めて異なる最上位 byte の位置で、受理を payload の byte 値域でそれぞれ分割できる。CPU が増加して外側停止した場合、Symex と Solver の段階別計測が律速の切り分けに必要である。
+
+### Kani 回帰
+
+| 対象 | verdict / exit | 成功数 | VT 最大 (秒) | wall (秒) |
+| --- | --- | ---: | ---: | ---: |
+| [len00〜09](slice19-short00.log.gz) | Pass / 0 | 10 / 10 | 0.496 | 67.754 |
+| [len10〜19](slice19-short10.log.gz) | Pass / 0 | 10 / 10 | 23.194 | 143.311 |
+| [先頭ヘッダー拒否](slice19-empty-header.log.gz) | Pass / 0 | 1 / 1 | 9.866 | 55.398 |
+| [先頭フレーム不足](slice19-empty-incomplete.log.gz) | Pass / 0 | 1 / 1 | 10.339 | 56.669 |
+| [既存 class](slice19-classes.log.gz) | Pass / 0 | 8 / 8 | 136.998 | 1087.522 |
+| [slice 18 の P00/T01](slice19-regression-p00-t01.log.gz) | Pass / 0 | 1 / 1 | 55.431 | 104.819 |
+| [K-GJ-02](slice19-kgj02.log.gz) | Pass / 0 | 1 / 1 | 35.517 | 86.020 |
+| [K-GJ-03](slice19-kgj03.log.gz) | Pass / 0 | 1 / 1 | 27.667 | 76.044 |
+
+class の VT は slice 18 の166.956秒から136.998秒へ低下したが、1回ずつの測定であり、harness 追加による binary 差と cache 状態を分けていない。性能改善の因果とは記録しない。
 
 ## Windows OS-L1
 
@@ -42,8 +59,9 @@ P01/T23/Q03 で先頭から拒否する2件の VT は28.569〜31.498秒。第2�
 | `mise run lint synvelis-gateway` | 0 | Pass |
 | `mise run test synvelis-gateway` | 0 | Pass |
 | `mise run test-formal` | 0 | Pass。gateway 62件、recording 16件 |
+| `mise exec -- prek run --files …` | 0 | Pass。PR の変更ファイルを指定 |
 
-[Windows 実走ログ](slice19-native.log.gz)。GUI-L2 と EXT-L3 は NotApplicable。マージ後の対象 SHA の CI 結果で統合検証を判定する。
+[Windows 実走ログ](slice19-native.log.gz) と [prek 実走ログ](slice19-prek.txt)。GUI-L2 と EXT-L3 は NotApplicable。マージ後の対象 SHA の CI 結果で統合検証を判定する。
 
 ## Mutation と復元
 
