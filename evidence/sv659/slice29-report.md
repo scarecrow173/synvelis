@@ -12,7 +12,7 @@ K-GJ-01 全域は **Required / NotRun** のままである。この slice は `t
 
 正規入口は Windows x64 から WSL2 Ubuntu x86_64 の `KANI_PACKAGE=synvelis-gateway KANI_JOBS=1 KANI_HARNESS=<filter> mise run test-formal-kani`。Kani 0.68.0、CBMC 6.11.0、各 CBMC process の外側予算は300秒である。Pass は failed checks 0、`VERIFICATION:- SUCCESSFUL`、Kani Verification Time が300秒以内のものだけである。wall は compile/loading を含む。RSS は約1秒間隔の process tree sample であり正確な peak ではない。
 
-3 parent lane と回帰 lane は並列実行した。wall や VT の小さな差から性能因果を主張しない。parent proof、回帰、mutation の target SHA はいずれも `ff9f1939a4a3cd4c52ee6ce176091693e0c2907f` である。最終確認前に `origin/main` `e0436c6d802496f2081dbc65246cc04069627670` を fetch して確認し、main は base から進んでいなかったため merge commit は不要だった。`journal.rs`、formal harness、outcome harness、trailing harness の SHA256 は全 lane で同一である。
+3 parent lane と回帰 lane は並列実行した。wall や VT の小さな差から性能因果を主張しない。parent proof、回帰、mutation の target SHA はいずれも `ff9f1939a4a3cd4c52ee6ce176091693e0c2907f` である。最終確認前に `origin/main` `02a211ea2ecc5d0a0ef3ffeac2bc02e69b59cbcd` を merge commit `1967cefd28b05cc3702595ad44fd9799412f74c4` で取り込んだ。取込み差分は app/vcs-write の検証証跡であり、`journal.rs`、formal harness、outcome harness、trailing harness の SHA256 は変わらない。
 
 ## 新規 child shard の実測
 
