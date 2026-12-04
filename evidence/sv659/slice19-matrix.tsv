@@ -1,0 +1,9 @@
+parent_filter	filter	n	P	T	Q	first	second	expected_stop	prefix	records	requirement	verdict	receipt	verification_seconds	cause	next
+trailing::p24::t00	trailing::outcomes::p24_t00::first_bad_checksum	44	24	0	-	BadChecksum	-	BadChecksum	0	0	Required	Pass	slice19-p24-t00	44.27093	-	-
+trailing::p24::t00	trailing::outcomes::p24_t00::first_sequence_gap	44	24	0	-	SequenceGap	-	SequenceGap	0	0	Required	Pass	slice19-p24-t00	46.8039	-	-
+trailing::p24::t00	trailing::outcomes::p24_t00::first_accepted	44	24	0	-	Accepted	-	CleanEnd	44	1	Required	Pass	slice19-p24-t00	126.32764	-	-
+trailing::p01::t23::q03	trailing::outcomes::p01_t23_q03::first_bad_checksum	44	1	23	3	BadChecksum	Any	BadChecksum	0	0	Required	Pass	slice19-p01-t23-q03	31.49813	-	-
+trailing::p01::t23::q03	trailing::outcomes::p01_t23_q03::first_sequence_gap	44	1	23	3	SequenceGap	Any	SequenceGap	0	0	Required	Pass	slice19-p01-t23-q03	28.569166	-	-
+trailing::p01::t23::q03	trailing::outcomes::p01_t23_q03::second_bad_checksum	44	1	23	3	Accepted	BadChecksum	BadChecksum	21	1	Required	Pass	slice19-p01-t23-q03	80.90608	-	-
+trailing::p01::t23::q03	trailing::outcomes::p01_t23_q03::second_sequence_gap	44	1	23	3	Accepted	SequenceGap	SequenceGap	21	1	Required	Pass	slice19-p01-t23-q03	82.01367	-	-
+trailing::p01::t23::q03	trailing::outcomes::p01_t23_q03::second_accepted	44	1	23	3	Accepted	Accepted	CleanEnd	44	2	Required	Pass	slice19-p01-t23-q03	108.39466	-	-
