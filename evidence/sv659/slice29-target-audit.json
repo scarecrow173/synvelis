@@ -1,0 +1,119 @@
+{
+  "schema": "syn.sv659.slice29-target-selection/v1",
+  "selection_rule": "T < 16 の未分解 parent から、同一 short-tail helper が first outcome を落とさず適用でき、T=0 下端の次、T=8 中間、T=15 上限境界を1件ずつ選ぶ",
+  "excluded_existing_short_tail_parents": [
+    "trailing::p24::t00",
+    "trailing::p20::t04",
+    "trailing::p00::t00",
+    "trailing::p05::t07",
+    "trailing::p09::t15",
+    "trailing::p01::t00",
+    "trailing::p06::t08",
+    "trailing::p10::t14",
+    "trailing::p02::t00",
+    "trailing::p07::t08",
+    "trailing::p08::t15",
+    "trailing::p03::t00",
+    "trailing::p08::t08",
+    "trailing::p07::t15",
+    "trailing::p04::t00",
+    "trailing::p09::t08",
+    "trailing::p06::t15"
+  ],
+  "excluded_already_passed_or_diagnosed_parents": [
+    "trailing::p00::t01",
+    "trailing::p23::t00",
+    "trailing::p23::t01"
+  ],
+  "selected": [
+    {
+      "parent": "trailing::p05::t00",
+      "n": 25,
+      "P": 5,
+      "T": 0,
+      "selection_band": "lower_end_after_t00",
+      "selection_rationale": "T=0 の下端では P00/T00からP04/T00まで分解済みなので、次の最短 parent。n=25 は trailing byte を持たない非零 payload の下端形状を代表する",
+      "source_requirement": "Required",
+      "source_verdict": "NotRun",
+      "parent_present_in_trailing_macro": true,
+      "present_in_outcome_macro_before_change": false,
+      "same_short_tail_shape": true,
+      "outcome_partition": [
+        "first_bad_checksum",
+        "first_sequence_gap",
+        "first_accepted"
+      ],
+      "partition_coverage_basis": "完全な先頭フレームに対し、stored checksum != computed checksum、checksum 一致かつ seq != 0、checksum 一致かつ seq == 0 の3領域は排他的かつ網羅的。T < 16 では第2ヘッダーへ到達しないため受理後 stop は trailing byte 数だけで決まる",
+      "duplicate_existing_child_filters": []
+    },
+    {
+      "parent": "trailing::p10::t08",
+      "n": 38,
+      "P": 10,
+      "T": 8,
+      "selection_band": "intermediate",
+      "selection_rationale": "T=8 の中間帯では P06/T08からP09/T08まで分解済みなので、payload 10 byte の次形状。n=38 は非零 payload と 16 byte 未満の trailing byte が中程度に混在する",
+      "source_requirement": "Required",
+      "source_verdict": "NotRun",
+      "parent_present_in_trailing_macro": true,
+      "present_in_outcome_macro_before_change": false,
+      "same_short_tail_shape": true,
+      "outcome_partition": [
+        "first_bad_checksum",
+        "first_sequence_gap",
+        "first_accepted"
+      ],
+      "partition_coverage_basis": "完全な先頭フレームに対し、stored checksum != computed checksum、checksum 一致かつ seq != 0、checksum 一致かつ seq == 0 の3領域は排他的かつ網羅的。T < 16 では第2ヘッダーへ到達しないため受理後 stop は trailing byte 数だけで決まる",
+      "duplicate_existing_child_filters": []
+    },
+    {
+      "parent": "trailing::p05::t15",
+      "n": 40,
+      "P": 5,
+      "T": 15,
+      "selection_band": "t15_boundary",
+      "selection_rationale": "T=15 は header-only 領域 T=16 の直前にある short-tail 上限境界。n=40 は既分解の P06/T15からP09/T15に続く payload 5 byte の境界形状を代表する",
+      "source_requirement": "Required",
+      "source_verdict": "NotRun",
+      "parent_present_in_trailing_macro": true,
+      "present_in_outcome_macro_before_change": false,
+      "same_short_tail_shape": true,
+      "outcome_partition": [
+        "first_bad_checksum",
+        "first_sequence_gap",
+        "first_accepted"
+      ],
+      "partition_coverage_basis": "完全な先頭フレームに対し、stored checksum != computed checksum、checksum 一致かつ seq != 0、checksum 一致かつ seq == 0 の3領域は排他的かつ網羅的。T < 16 では第2ヘッダーへ到達しないため受理後 stop は trailing byte 数だけで決まる",
+      "duplicate_existing_child_filters": []
+    }
+  ],
+  "coverage_validation": {
+    "parents_absent_from_slice19_to_slice28_replacements": true,
+    "replacement_matrices_checked": [
+      "slice19-matrix.tsv",
+      "slice20-matrix.tsv",
+      "slice21-matrix.tsv",
+      "slice22-matrix.tsv",
+      "slice23-matrix.tsv",
+      "slice24-matrix.tsv",
+      "slice25-matrix.tsv",
+      "slice26-matrix.tsv",
+      "slice27-matrix.tsv",
+      "slice28-matrix.tsv"
+    ],
+    "all_parents_present_in_trailing_macro": true,
+    "all_parents_absent_from_outcome_macro_before_change": true,
+    "new_child_filters": [
+      "trailing::outcomes::p05_t00::first_bad_checksum",
+      "trailing::outcomes::p05_t00::first_sequence_gap",
+      "trailing::outcomes::p05_t00::first_accepted",
+      "trailing::outcomes::p10_t08::first_bad_checksum",
+      "trailing::outcomes::p10_t08::first_sequence_gap",
+      "trailing::outcomes::p10_t08::first_accepted",
+      "trailing::outcomes::p05_t15::first_bad_checksum",
+      "trailing::outcomes::p05_t15::first_sequence_gap",
+      "trailing::outcomes::p05_t15::first_accepted"
+    ],
+    "new_child_filters_absent_from_slice18_to_slice28": true
+  }
+}
