@@ -1,0 +1,26 @@
+{
+  "schema": "syn.sv659.slice23-coverage-audit/v1",
+  "generated_at": "2026-12-04T04:55:03.492405Z",
+  "slice22_merged_rows": 433,
+  "replacement_parent_rows": 3,
+  "retained_slice22_rows": 430,
+  "replacement_child_rows": 9,
+  "merged_rows": 439,
+  "parents": [
+    "trailing::p00::t00",
+    "trailing::p05::t07",
+    "trailing::p09::t15"
+  ],
+  "parent_rows_required_notrun": true,
+  "duplicate_child_filters": [],
+  "partition_shape": {
+    "trailing::p00::t00": true,
+    "trailing::p05::t07": true,
+    "trailing::p09::t15": true
+  },
+  "all_replacement_rows_pass": true,
+  "all_pass_within_300_seconds": true,
+  "coverage_accounting_valid": true,
+  "replacement_execution_complete": true,
+  "missing_results": []
+}
