@@ -326,3 +326,4 @@ Directory: `docs/specs`
 | SPEC-VCSW05Resolve759 | VCS-W05 競合解決と制御付き適用 | active | [vcs-w05-resolve.md](./vcs-w05-resolve.md) |
 | SPEC-VCSW06Integration760 | VCS-W06 書き込み・マージ統合受入 | active | [vcs-w06-integration.md](./vcs-w06-integration.md) |
 | — | TIM-03 observability contract adoption 仕様 | — | [tim-03-observability-adoption.md](./tim-03-observability-adoption.md) |
+| SPEC-SV28ObsNoninterference01 | SV28 OBS PCM/RT/Project non-interference canonical headless oracle | approved | [sv28-obs-noninterference-oracle.md](./sv28-obs-noninterference-oracle.md) |
