@@ -502,3 +502,13 @@ class oracle は別の責務を持つ。malformed header、cap超過 length、to
 各完全フレームについて、独立 CRC を `C`、格納値を `S`、wire seq を `s`、期待 seq を `e` とする。`S != C`、`S = C ∧ s != e`、`S = C ∧ s = e` は排他的かつ全域を覆う。CRC 不一致は任意の非零32 bit値 `d` を用いて `S = C xor d` と構成する。固定した `C` に対し `d = C xor S` が一意に逆算できる。CRC 一致領域では `S = C` を書き込み、seq 不一致では全ての `s != e` を残し、一致では `e` を書き込む。payload は任意である。
 
 先頭と第2で期待 seq はそれぞれ0と1。各一致値、不一致値 `s = e + 1`、`d = 1` を選べるため、任意の payload に対し各枝は構成可能である。第2フレームの条件は第1の一致領域の下だけで適用する。一致した第1フレームを前置できるので第2の各枝にも到達可能である。カバレッジは slice 18 の残り395行と [slice19 の置換8行](../../evidence/sv659/slice19-matrix.tsv) の非交和で403件となる。元の2件の filter は比較用として選択できる。カバレッジ集計では置換先8行だけを数える。
+
+## slice 20 K-GJ-01 outcome 分割の一般化
+
+slice 19 の2組の outcome proof は、同じ入力構成と判定を個別 module へ複製していた。slice 20 では、完全フレームの CRC・seq・受理の三条件を作る `constrain_complete_frame`、固定末尾を持つ単一フレーム parent 用の `check_short_tail`、完全第2フレームを持つ parent 用の `check_second_complete_*` を共有する。macro は harness 名の生成と `(P,T,Q)` の compile-time 形状検査だけを担い、判定ロジックを複製しない。
+
+適用対象は、短い残りを持つ `trailing::p20::t04` と、完全第2フレームの後に1 byte 残る `trailing::p00::t21::q00` である。既存の `P24/T00` と `P01/T23/Q03` も同じ helper へ移し、slice 19 の oracle と harness 名を変えない。production seam、wire 検査順、CRC、seq、payload copy、prefix 再 replay、unwinding assertion の扱いは変更しない。
+
+coverage は slice 19 と同じ三分解に依存する。独立 CRC を `C`、格納値を `S`、wire seq を `s`、期待 seq を `e` とすると、`S != C`、`S = C ∧ s != e`、`S = C ∧ s = e` は排他的かつ全域を覆う。CRC 不一致は非零32 bit値 `d` による `S = C xor d` で構成し、`d = C xor S` の一意な逆算がある。seq 不一致は `s != e` を仮定し、受理は `e` を書き込む。第2フレームの三分解は先頭受理領域だけに適用するため、先頭拒否の入力を失わない。
+
+この一般化がそのまま使えるのは、固定 `(P,T,Q)` から受理後の終端分類が一意に定まる parent である。`T = 0..=15` の parent では残りはヘッダー未満、`T = 20..=24` かつ `Q <= T-20` の parent では第2フレーム後の残りは0〜4 byteなので、受理枝の停止理由と prefix を固定長から導ける。`T = 16..=19` の header-only parent、第2ヘッダー拒否、第2フレーム不足では、 terminal classification が第2ヘッダーや宣言長の追加条件に依存する。これらに短い末尾用の helper を適用すると条件を落とすため、別の outcome helper として分ける。matrix と実走結果は [slice20 evidence](../../evidence/sv659/slice20-report.md) に記録する。

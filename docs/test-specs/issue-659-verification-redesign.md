@@ -438,3 +438,15 @@ K-GJ-01 全域の Pass には 0..=44 の全入力を覆う成功結果が必要�
 | SV659-S19-M1 | CRC より seq を先に検査する変異に対し、同時不一致を含む新規 CRC 不一致 shard と native oracle が検出するか確認する。変異を戻し、同じ oracle の再実行と source hash を記録する |
 
 Pass は実走した対象 SHA・入力領域の成功だけに対応する。全域が完走するまで全域 Sync Commit は更新しない。
+
+## slice 20 K-GJ-01 outcome 分割の一般化
+
+| ID | 検証 |
+| --- | --- |
+| SV659-S20-D1 | slice 19 の個別 module が共有 helper と harness 生成 macro へ移され、production seam や oracle の弱化がないことを diff で確認する |
+| SV659-S20-K1 | [置換 matrix](../../evidence/sv659/slice20-matrix.tsv) の親2件が slice 19 の coverage 上 Required / NotRun であること、子の条件が親内で排他的かつ網羅的であること、合計409件になることを確認する |
+| SV659-S20-K2 | 正規 Kani 入口で `outcomes::p20_t04` と `outcomes::p00_t21_q00` 配下を選ぶ。各子の failed checks、成功文字列、300秒以内の Verification Time、timeout、unwinding failure、OOM、内部停滞の区別を記録する |
+| SV659-S20-R1 | len00〜19、先頭拒否2件、既存 class、K-GJ-02/03、slice 19 新規8件の代表、Windows の package/native lane・prek を記録する |
+| SV659-S20-M1 | 新規 outcome shard が検出できる mutation を一つ選び、native/Kani の検出、byte-for-byte revert、post-revert の再検証を記録する |
+
+Pass は実走した対象 SHA・入力領域の成功だけに対応する。親行と diagnostic run は coverage に二重計上せず、全域が完走するまで全域 Sync Commit は更新しない。
