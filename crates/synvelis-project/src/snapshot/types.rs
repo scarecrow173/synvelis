@@ -178,16 +178,39 @@ pub struct SnapshotIdentity {
 pub struct ReadOnlyProjectProjection {
     source_schema_version: u32,
     projection_version: u32,
+    source_revision: Option<ProjectRevision>,
     project: Arc<Project>,
 }
 
 impl ReadOnlyProjectProjection {
-    /// Wraps an already-migrated project.
+    /// Wraps an already-migrated project without resolver metadata.
+    ///
+    /// This compatibility constructor is for manual fixtures and callers
+    /// that only need the project projection. Snapshots produced by
+    /// [`super::SnapshotResolver`] use [`Self::with_source_revision`]
+    /// instead so immutable envelope metadata remains available.
     #[must_use]
     pub fn new(source_schema_version: u32, project: Project) -> Self {
         Self {
             source_schema_version,
             projection_version: SCHEMA_VERSION,
+            source_revision: None,
+            project: Arc::new(project),
+        }
+    }
+
+    /// Wraps an already-migrated project together with the project
+    /// revision recorded in the immutable source envelope bytes.
+    #[must_use]
+    pub fn with_source_revision(
+        source_schema_version: u32,
+        project: Project,
+        source_revision: ProjectRevision,
+    ) -> Self {
+        Self {
+            source_schema_version,
+            projection_version: SCHEMA_VERSION,
+            source_revision: Some(source_revision),
             project: Arc::new(project),
         }
     }
@@ -202,6 +225,14 @@ impl ReadOnlyProjectProjection {
     #[must_use]
     pub const fn projection_version(&self) -> u32 {
         self.projection_version
+    }
+
+    /// Project revision recorded in the captured source envelope bytes,
+    /// when the snapshot was produced by the resolver. This is immutable
+    /// source-bytes metadata, never a mutable VCS revision or ref name.
+    #[must_use]
+    pub const fn source_revision(&self) -> Option<ProjectRevision> {
+        self.source_revision
     }
 
     /// The projected project (shared, read-only).
