@@ -338,3 +338,6 @@ header_without_crc_outcomes!(p02_t18, 2, 18);
 short_tail_outcomes!(p00_t00, 0, 0);
 short_tail_outcomes!(p05_t07, 5, 7);
 short_tail_outcomes!(p09_t15, 9, 15);
+short_tail_outcomes!(p01_t00, 1, 0);
+short_tail_outcomes!(p06_t08, 6, 8);
+short_tail_outcomes!(p10_t14, 10, 14);
