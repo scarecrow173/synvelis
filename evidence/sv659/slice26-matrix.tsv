@@ -1,0 +1,10 @@
+parent_filter	filter	input_len	shape	outcome	expected_stop	prefix	records	requirement	verdict	receipt	verification_seconds	cause	next
+replay_class_payload00_bounded	proofs::replay_class_payload00_outcomes::bad_checksum	20	payload00	bad_checksum	BadChecksum	0	0	Required	Pass	class-payload00-outcomes	27.935556	-	-
+replay_class_payload00_bounded	proofs::replay_class_payload00_outcomes::sequence_gap	20	payload00	sequence_gap	SequenceGap	0	0	Required	Pass	class-payload00-outcomes	28.183632	-	-
+replay_class_payload00_bounded	proofs::replay_class_payload00_outcomes::accepted	20	payload00	accepted	CleanEnd	20	1	Required	Pass	class-payload00-outcomes	23.622873	-	-
+replay_class_payload24_bounded	proofs::replay_class_payload24_outcomes::bad_checksum	44	payload24	bad_checksum	BadChecksum	0	0	Required	Pass	class-payload24-outcomes	52.933228	-	-
+replay_class_payload24_bounded	proofs::replay_class_payload24_outcomes::sequence_gap	44	payload24	sequence_gap	SequenceGap	0	0	Required	Pass	class-payload24-outcomes	51.48328	-	-
+replay_class_payload24_bounded	proofs::replay_class_payload24_outcomes::accepted	44	payload24	accepted	CleanEnd	44	1	Required	Pass	class-payload24-outcomes	218.01555	-	-
+replay_class_two_minimum_frames_bounded	proofs::replay_class_two_minimum_frames_outcomes::first_bad_checksum	44	two_empty_frames_tail04	first_bad_checksum	BadChecksum	0	0	Required	Pass	class-two-minimum-outcomes	42.442966	-	-
+replay_class_two_minimum_frames_bounded	proofs::replay_class_two_minimum_frames_outcomes::second_bad_checksum	44	two_empty_frames_tail04	second_bad_checksum	BadChecksum	20	1	Required	Pass	class-two-minimum-outcomes	99.2885	-	-
+replay_class_two_minimum_frames_bounded	proofs::replay_class_two_minimum_frames_outcomes::accepted_short_tail	44	two_empty_frames_tail04	accepted_short_tail	TornTail	40	2	Required	Pass	class-two-minimum-outcomes	85.56	-	-

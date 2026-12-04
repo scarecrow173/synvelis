@@ -554,3 +554,13 @@ slice 20 の short-tail helper は `T < 16` の parent を先頭フレームの�
 `T < 16` では先頭フレーム受理後の残り byte はヘッダー未満なので、第2ヘッダーの解釈へ進まない。受理枝の停止理由は `T=0` なら `CleanEnd`、`1 <= T <= 15` なら `TornTail` であり、先頭拒否では残り byte を読まない。したがって完全な先頭フレームの `S != C`、`S = C ∧ s != 0`、`S = C ∧ s = 0` は親内で排他的かつ網羅的である。ここで `C` は独立 CRC、`S` は格納 checksum、`s` は wire seq である。CRC 不一致は非零差分 `d` による `S = C xor d` で構成し、payload と残り byte は任意に残す。
 
 coverage accounting は、slice 24 の445行から親3行を外した442行へ子9行を加えた451行である。親行と diagnostic run は二重計上しない。実走 verdict、cost、mutation/revert、未完走時の原因分類は [slice25 evidence](../../evidence/sv659/slice25-report.md) に記録する。production seam、wire 検査順、CRC、seq、payload copy、prefix 再 replay、unwinding assertion は変更しない。全域 Sync Commit は更新しない。
+
+## slice 26 K-GJ-01 class oracle timeout decomposition
+
+slice 25 では既存 class lane が `two_minimum_frames` と `payload24` の Pass 後、`payload00` の CBMC process が外側300秒で停止した。単独診断では `payload00` parent が VT 94.825 秒で Pass したため、timeout は反例ではなく、直列 lane と数百分の marginal solver cost が絡む Resource Limit として扱う。cost を入力幅、CRC、sequence 分岐、Vec/prefix model、unwind 単位で分解し、payload00 に限らず同じ分岐構造を持つ payload24 と two minimum frames へ同じ分解規則を適用する。
+
+完全な単一 frame の親は、格納 checksum `S`、独立 CRC `C`、wire seq `s` について `S != C`、`S = C ∧ s != 0`、`S = C ∧ s = 0` の3領域に分ける。この三分解は排他的かつ網羅的である。`S != C` は任意の非零32 bit 値 `d` で `S = C xor d` と構成し、`d = C xor S` の一意な逆算があるため入力を落とさない。seq 不一致と受理では `S = C` を書き込み、CRC 不一致領域との重なりを除く。payload byte は任意のままである。
+
+two minimum frames では seq は親と同じく 0,1 に固定し、第1 CRC 不一致、第1 CRC 一致かつ第2 CRC 不一致、両方一致の3領域に分ける。3領域は CRC 判定の決定木に沿って排他的かつ網羅的である。末尾4 byte は任意に残し、受理枝の `TornTail`、prefix 40、2 records を変えない。
+
+`constrain_complete_frame` と checksum 差分の構成を `frame_outcome` へ集約し、trailing outcome と class oracle で共有する。これは判定ロジックの重複を除去する配置変更であり、production seam、wire 検査順、oracle、unwinding assertion を変えない。親 harness は削除し、子行だけを verdict に使う。coverage audit、cost の実測分解、mutation/revert、Sync Commit の扱いは [slice26 evidence](../../evidence/sv659/slice26-report.md) に記録する。全域 K-GJ-01 は Required / NotRun のままである。

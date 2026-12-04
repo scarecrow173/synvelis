@@ -36,6 +36,8 @@
 //! `docs/specs/formal-verification.md`.
 
 mod conformance;
+#[cfg(kani)]
+mod frame_outcome;
 mod policy;
 mod strategies;
 #[cfg(kani)]
@@ -488,6 +490,7 @@ fn header_without_crc_terminal_classification_branches() {
 #[cfg(kani)]
 mod proofs {
     use super::*;
+    use crate::frame_outcome::{FrameOutcome, constrain_checksum, constrain_complete_frame};
     use synvelis_gateway::journal::{JournalRecord, ReplayOutcome};
 
     #[kani::proof]
@@ -554,6 +557,99 @@ mod proofs {
         let again = replay(&bytes[..PREFIX]);
         assert!(again.stop == StopReason::CleanEnd);
         assert_same_records(PREFIX, out, &again);
+    }
+
+    fn check_single_frame_class<const FIRST_END: usize>(outcome: FrameOutcome) {
+        let payload_len = FIRST_END - 20;
+        let mut bytes: [u8; FIRST_END] = kani::any();
+        bytes[..4].copy_from_slice(&[0x4a, 0x4a, 1, 0]);
+        bytes[12..16].copy_from_slice(&(payload_len as u32).to_le_bytes());
+        constrain_complete_frame(&mut bytes, 0, outcome);
+        let (expected, prefix, count) = match outcome {
+            FrameOutcome::BadChecksum => (StopReason::BadChecksum, 0, 0),
+            FrameOutcome::SequenceGap => (StopReason::SequenceGap, 0, 0),
+            FrameOutcome::Accepted => (StopReason::CleanEnd, FIRST_END, 1),
+        };
+        let out = assert_single_replay_contract(&bytes);
+        assert!(out.stop == expected);
+        assert!(out.prefix_len == prefix as u64);
+        assert!(out.records.len() == count);
+        if count == 1 {
+            assert!(out.records[0].payload == bytes[16..FIRST_END - 4]);
+            assert_prefix_at::<FIRST_END>(&bytes, &out);
+        } else {
+            assert_prefix_at::<0>(&bytes, &out);
+        }
+    }
+
+    macro_rules! single_frame_class_outcomes {
+        ($module:ident, $first_end:literal $(,)?) => {
+            mod $module {
+                use super::*;
+
+                #[kani::proof]
+                #[kani::unwind(64)]
+                fn bad_checksum() {
+                    check_single_frame_class::<$first_end>(FrameOutcome::BadChecksum);
+                }
+
+                #[kani::proof]
+                #[kani::unwind(64)]
+                fn sequence_gap() {
+                    check_single_frame_class::<$first_end>(FrameOutcome::SequenceGap);
+                }
+
+                #[kani::proof]
+                #[kani::unwind(64)]
+                fn accepted() {
+                    check_single_frame_class::<$first_end>(FrameOutcome::Accepted);
+                }
+            }
+        };
+    }
+
+    #[derive(Clone, Copy)]
+    enum TwoMinimumFramesOutcome {
+        FirstBadChecksum,
+        SecondBadChecksum,
+        AcceptedShortTail,
+    }
+
+    fn check_two_minimum_frames(outcome: TwoMinimumFramesOutcome) {
+        let mut bytes: [u8; 44] = kani::any();
+        bytes[..16].copy_from_slice(&[0x4a, 0x4a, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        bytes[20..36].copy_from_slice(&[0x4a, 0x4a, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        match outcome {
+            TwoMinimumFramesOutcome::FirstBadChecksum => {
+                constrain_checksum(&mut bytes[..20], true);
+            }
+            TwoMinimumFramesOutcome::SecondBadChecksum => {
+                constrain_checksum(&mut bytes[..20], false);
+                constrain_checksum(&mut bytes[20..40], true);
+            }
+            TwoMinimumFramesOutcome::AcceptedShortTail => {
+                constrain_checksum(&mut bytes[..20], false);
+                constrain_checksum(&mut bytes[20..40], false);
+            }
+        }
+        let (expected, prefix, count) = match outcome {
+            TwoMinimumFramesOutcome::FirstBadChecksum => (StopReason::BadChecksum, 0, 0),
+            TwoMinimumFramesOutcome::SecondBadChecksum => (StopReason::BadChecksum, 20, 1),
+            TwoMinimumFramesOutcome::AcceptedShortTail => (StopReason::TornTail, 40, 2),
+        };
+        let out = assert_single_replay_contract(&bytes);
+        assert!(out.stop == expected);
+        assert!(out.prefix_len == prefix as u64);
+        assert!(out.records.len() == count);
+        for rec in &out.records {
+            assert!(rec.payload.is_empty());
+        }
+        match prefix {
+            0 => assert_prefix_at::<0>(&bytes, &out),
+            20 => assert_prefix_at::<20>(&bytes, &out),
+            40 => assert_prefix_at::<40>(&bytes, &out),
+            _ => unreachable!(),
+        }
     }
 
     fn assert_empty_stop(bytes: &[u8], expected: StopReason) {
@@ -755,91 +851,29 @@ mod proofs {
         assert_empty_stop(&bytes, StopReason::TornTail);
     }
 
-    #[kani::proof]
-    #[kani::unwind(64)]
-    fn replay_class_payload00_bounded() {
-        let mut bytes: [u8; 20] = kani::any();
-        bytes[..4].copy_from_slice(&[0x4a, 0x4a, 1, 0]);
-        bytes[12..16].copy_from_slice(&[0; 4]);
-        let seq = u64::from_le_bytes(bytes[4..12].try_into().unwrap());
-        let checksum = u32::from_le_bytes(bytes[16..20].try_into().unwrap());
-        let expected = if reference_crc(&bytes[2..16]) != checksum {
-            StopReason::BadChecksum
-        } else if seq != 0 {
-            StopReason::SequenceGap
-        } else {
-            StopReason::CleanEnd
-        };
-        let out = assert_single_replay_contract(&bytes);
-        assert!(out.stop == expected);
-        if expected == StopReason::CleanEnd {
-            assert!(out.records.len() == 1);
-            assert!(out.records[0].payload.is_empty());
-            assert!(out.prefix_len == 20);
-            assert_prefix_at::<20>(&bytes, &out);
-        } else {
-            assert!(out.records.is_empty());
-            assert!(out.prefix_len == 0);
-            assert_prefix_at::<0>(&bytes, &out);
-        }
-    }
+    single_frame_class_outcomes!(replay_class_payload00_outcomes, 20);
 
-    #[kani::proof]
-    #[kani::unwind(64)]
-    fn replay_class_payload24_bounded() {
-        let mut bytes: [u8; 44] = kani::any();
-        bytes[..4].copy_from_slice(&[0x4a, 0x4a, 1, 0]);
-        bytes[12..16].copy_from_slice(&[24, 0, 0, 0]);
-        let seq = u64::from_le_bytes(bytes[4..12].try_into().unwrap());
-        let checksum = u32::from_le_bytes(bytes[40..44].try_into().unwrap());
-        let expected = if reference_crc(&bytes[2..40]) != checksum {
-            StopReason::BadChecksum
-        } else if seq != 0 {
-            StopReason::SequenceGap
-        } else {
-            StopReason::CleanEnd
-        };
-        let out = assert_single_replay_contract(&bytes);
-        assert!(out.stop == expected);
-        if expected == StopReason::CleanEnd {
-            assert!(out.records.len() == 1);
-            assert!(out.records[0].payload == bytes[16..40]);
-            assert!(out.prefix_len == 44);
-            assert_prefix_at::<44>(&bytes, &out);
-        } else {
-            assert!(out.records.is_empty());
-            assert!(out.prefix_len == 0);
-            assert_prefix_at::<0>(&bytes, &out);
-        }
-    }
+    single_frame_class_outcomes!(replay_class_payload24_outcomes, 44);
 
-    #[kani::proof]
-    #[kani::unwind(64)]
-    fn replay_class_two_minimum_frames_bounded() {
-        let mut bytes: [u8; 44] = kani::any();
-        bytes[..16].copy_from_slice(&[0x4a, 0x4a, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-        bytes[20..36].copy_from_slice(&[0x4a, 0x4a, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-        let first_crc = u32::from_le_bytes(bytes[16..20].try_into().unwrap());
-        let second_crc = u32::from_le_bytes(bytes[36..40].try_into().unwrap());
-        let (expected, prefix, count) = if first_crc != reference_crc(&bytes[2..16]) {
-            (StopReason::BadChecksum, 0, 0)
-        } else if second_crc != reference_crc(&bytes[22..36]) {
-            (StopReason::BadChecksum, 20, 1)
-        } else {
-            (StopReason::TornTail, 40, 2)
-        };
-        let out = assert_single_replay_contract(&bytes);
-        assert!(out.stop == expected);
-        assert!(out.prefix_len == prefix);
-        assert!(out.records.len() == count);
-        for rec in &out.records {
-            assert!(rec.payload.is_empty());
+    mod replay_class_two_minimum_frames_outcomes {
+        use super::*;
+
+        #[kani::proof]
+        #[kani::unwind(64)]
+        fn first_bad_checksum() {
+            check_two_minimum_frames(TwoMinimumFramesOutcome::FirstBadChecksum);
         }
-        match prefix {
-            0 => assert_prefix_at::<0>(&bytes, &out),
-            20 => assert_prefix_at::<20>(&bytes, &out),
-            40 => assert_prefix_at::<40>(&bytes, &out),
-            _ => unreachable!(),
+
+        #[kani::proof]
+        #[kani::unwind(64)]
+        fn second_bad_checksum() {
+            check_two_minimum_frames(TwoMinimumFramesOutcome::SecondBadChecksum);
+        }
+
+        #[kani::proof]
+        #[kani::unwind(64)]
+        fn accepted_short_tail() {
+            check_two_minimum_frames(TwoMinimumFramesOutcome::AcceptedShortTail);
         }
     }
 
