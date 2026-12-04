@@ -1,13 +1,13 @@
 # sv128 TIM-04 VCS history manifest correlation 検証記録
 
-対象 Issue: `scarecrow173/synvelis#128`  
-対象ブランチ: `fix/128-tim04-vcs-state-correlation`  
-記録日: 2026-12-04 UTC（作業環境のローカル日付は 2026-12-05）  
-OS/Arch: Windows x86_64（MINGW64_NT-10.0-26300）  
-Rust/Cargo: rustc 1.99.1 / cargo 1.99.1  
-ruviform resolved rev: `29ee79587b4c80327e7a6532722a7a519a976c52`  
-Base SHA: `dc932999f0a6c55d7b5a60a92be02afd26bef188`（最終検証前に確認した `origin/main`）  
-対象 SHA: `64fb6f31207eb5db79ea2e6964694ced28236ff1`（implementation/test/docs commit。evidence commit はこの記録だけを追加する）
+- 対象 Issue: `scarecrow173/synvelis#128`
+- 対象ブランチ: `fix/128-tim04-vcs-state-correlation`
+- 記録日: 2026-12-04 UTC（作業環境のローカル日付は 2026-12-05）
+- OS/Arch: Windows x86_64（MINGW64_NT-10.0-26300）
+- Rust/Cargo: rustc 1.99.1 / cargo 1.99.1
+- ruviform resolved rev: `29ee79587b4c80327e7a6532722a7a519a976c52`
+- Base SHA: `dc932999f0a6c55d7b5a60a92be02afd26bef188`（最終検証前に確認した `origin/main`）
+- 対象 SHA: `64fb6f31207eb5db79ea2e6964694ced28236ff1`（implementation/test/docs commit。evidence commit はこの記録だけを追加する）
 
 ローカル検証は変更範囲の検証であり、統合検証は merge 後の対象 SHA に対する必須 CI 結果が証拠である。この記録は Issue #128 全体の製品受入ではなく、headless `synvelis-project` の VcsStaged/VcsCommitted copy restore correlation slice の検証である。
 
