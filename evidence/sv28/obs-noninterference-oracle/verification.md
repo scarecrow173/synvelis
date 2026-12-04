@@ -2,6 +2,8 @@
 
 - Base at work start: `dc932999f0a6c55d7b5a60a92be02afd26bef188`
 - Final base merged before verification: `b9ddba04b1a4d87b9d8f149e31d91559aedac625`
+- Implementation head SHA at first push: `90fd37f2cfedd08c7ed099bfeb8217ce624da7ad`
+- Documentation-sync note: commit SHA は内容に依存するため、evidence file 自身へ最終 documentation commit の SHA を自己参照として埋め込むことはできない。最終 branch head は PR 本文と worker_done 報告で特定する
 - OS/Arch: Windows x86_64 / rustc 1.99.1
 - ruviform resolved rev: `29ee79587b4c80327e7a6532722a7a519a976c52`（pin 変更なし）
 
@@ -15,9 +17,19 @@
 | `mise run test synvelis-app --test logging` | 0 | Pass | 非回帰 |
 | `mise run test synvelis-recording --test rf628_oracle` | 0 | Pass | 11 passed |
 | `mise run test synvelis-recording --test rf628_oracle_rt_alloc` | 0 | Pass | 1 passed |
-| `mise run test-rt` | 保留 | NotRun | 実行結果確定後に更新 |
+| `mise run test-rt` | 0 | Pass | 前回報告時点では実行中だったが、同一 source contents で起動済みの process が後に完了。documentation-only 修正では再実行していない |
 | `mise exec -- prek run --all-files` | 0 | Pass | 全 hook pass |
 
-`summary.jsonl` が machine-readable evidence。PCM media 40000 bytes、journal 1361 bytes、project snapshot 6075 bytes が 3 状態で一致。commit は source/take/clip 各 1、recoverable 0、`Applied { revision: 8 }`、reload project/revision 一致。RT allocation/deallocation は OFF/scoped/degraded いずれも 0。sentinel secret/path/PCM は stdout/stderr capture と scoped file sink に出なかった。
+## pstack Verification
+
+| 分類 | 結果 | 記録 |
+| --- | --- | --- |
+| Runtime Verification | Pass | 実行済み headless canonical lane は `check synvelis-app`、`lint synvelis-app`、`test synvelis-app --test obs_noninterference`、`logging`、rf628 oracle 2 件、`test-rt`、`prek` が exit 0。`fmt-check` は Pass/Fail ではなく Windows command line length による InfrastructureFailure として区別する |
+| Formal Verification | NotRun | 本 slice は test oracle と documentation/evidence の追加で、formal proof target となる production model・state machine・証明済み contract を変更していない。slice 固有の formal proof lane も指定されていない |
+| session subagent review | NotRun | Dispatch 条件が helper worker/sub-dispatch を認めず、本 slice は単一 worker で実施した。独立 session subagent review は実施していない |
+
+`verification.jsonl` は上記分類の machine-readable 写しである。`summary.jsonl` は oracle case ごとの expected/observed を保持する。
+
+`summary.jsonl` が oracle case の machine-readable evidence。PCM media 40000 bytes、journal 1361 bytes、project snapshot 6075 bytes が 3 状態で一致。commit は source/take/clip 各 1、recoverable 0、`Applied { revision: 8 }`、reload project/revision 一致。RT allocation/deallocation は OFF/scoped/degraded いずれも 0。sentinel secret/path/PCM は stdout/stderr capture と scoped file sink に出なかった。
 
 Non-claims: GUI-L2/EXT-L3、physical device、real plugin、macOS/Linux runtime、exact tuple、consumer-verify workflow 置換は NotRun/Deferred。Issue #28 は close しない。
