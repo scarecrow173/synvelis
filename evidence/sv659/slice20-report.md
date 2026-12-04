@@ -14,7 +14,7 @@ K-GJ-01 全域は **Required / NotRun**。slice 19 の403行のうち Required /
 
 ## 実行環境と判定
 
-正規入口は Windows x64 から WSL2 Ubuntu x86_64 の `KANI_PACKAGE=synvelis-gateway KANI_JOBS=1 KANI_HARNESS=<filter> mise run test-formal-kani`。各 CBMC process に外側300秒を適用する。Pass は failed checks が0、`VERIFICATION:- SUCCESSFUL`、Kani Verification Time が300秒以内の子だけである。wall は compile/loading を含み、RSS は約1秒間隔の process tree 採取値で正確な peak ではない。回帰の一部は2 lane を並行したため、wall と RSS は時間資源の比較に使わない。[実行環境](slice20-environment.txt) と [proof ledger](formal-proof-runs.jsonl) を参照する。
+正規入口は Windows x64 から WSL2 Ubuntu x86_64 の `KANI_PACKAGE=synvelis-gateway KANI_JOBS=1 KANI_HARNESS=<filter> mise run test-formal-kani`。各 CBMC process に外側300秒を適用する。Pass は failed checks が0、`VERIFICATION:- SUCCESSFUL`、Kani Verification Time が300秒以内の子だけである。wall は compile/loading を含み、RSS は約1秒間隔の process tree 採取値で正確な peak ではない。最終確認の一部と回帰は2 lane を並行したため、wall と RSS は lane 固有の上限として扱わず、時間資源の比較には使わない。[実行環境](slice20-environment.txt) と [proof ledger](formal-proof-runs.jsonl) を参照する。
 
 証拠の最終 code target は `99d44de264d1ad8dbf57acb39c558ae86a4852f1` である。最初の `P20/T04` と先頭拒否2件は commit 前または修正前 SHA で観測したが、coverage 集計には使わず、最終 SHA で再実行した。`journal.rs` は変更せず、SHA256 は `199FED50FEC4AD41B92D9246F4C04ECF95F35AD3F66FDE260C54F0A34D1EF0AC` である。
 
@@ -59,7 +59,7 @@ K-GJ-01 全域は **Required / NotRun**。slice 19 の403行のうち Required /
 | `mise run test-formal` | 0 | Pass。gateway 62件、recording 16件 |
 | `mise exec -- prek run --files …` | 0 | Pass。コミット時フックと最終確認 |
 
-[Windows 実走ログ](slice20-native.log.gz)。GUI-L2 と EXT-L3 は NotApplicable。ローカル検証は変更範囲の証拠であり、統合検証は merge 後の対象 SHA の CI 証拠で判定する。
+[Windows 実走ログ](slice20-native.log.gz) と [prek 実走ログ](slice20-prek.txt)。GUI-L2 と EXT-L3 は NotApplicable。ローカル検証は変更範囲の証拠であり、統合検証は merge 後の対象 SHA の CI 証拠で判定する。
 
 ## Mutation と復元
 

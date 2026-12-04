@@ -1,4 +1,5 @@
 """Render the slice 20 replacement matrix and coverage audit from proof ledger rows."""
+import csv
 import json
 from datetime import datetime, timezone
 from pathlib import Path
@@ -47,10 +48,55 @@ for row in rows:
     lines.append("\t".join(map(str, [parent, harness, n, p, t, q, first, second, stop, prefix, count, "Required", verdict, receipt, vt_text, cause, next_step])))
 (root / "slice20-matrix.tsv").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
 
+with (root / "slice18-matrix.tsv").open(encoding="utf-8", newline="") as handle:
+    slice18_rows = list(csv.DictReader(handle, delimiter="\t"))
+slice18_by_filter = {row["filter"]: row for row in slice18_rows}
+parents = sorted({row[0] for row in rows})
+parent_rows_required_notrun = all(
+    slice18_by_filter.get(parent, {}).get("requirement") == "Required"
+    and slice18_by_filter.get(parent, {}).get("verdict") == "NotRun"
+    for parent in parents
+)
+filters = [row[1] for row in rows]
+duplicate_child_filters = sorted({name for name in filters if filters.count(name) != 1})
+expected_shapes = {
+    "trailing::p20::t04": [
+        ("BadChecksum", "-"),
+        ("SequenceGap", "-"),
+        ("Accepted", "-"),
+    ],
+    "trailing::p00::t21::q00": [
+        ("BadChecksum", "Any"),
+        ("SequenceGap", "Any"),
+        ("Accepted", "BadChecksum"),
+        ("Accepted", "SequenceGap"),
+        ("Accepted", "Accepted"),
+    ],
+}
+partition_shape = {}
+for parent in parents:
+    actual = [(row[6], row[7]) for row in rows if row[0] == parent]
+    shape_matches = sorted(actual) == sorted(expected_shapes[parent])
+    source = slice18_by_filter.get(parent, {})
+    dimensions_match = all(
+        str(row[index]) == source[key]
+        for row in rows
+        if row[0] == parent
+        for index, key in [(2, "n"), (3, "P"), (4, "T"), (5, "Q")]
+    )
+    partition_shape[parent] = shape_matches and dimensions_match
 passes = []
 for row in rows:
     found = results.get(row[1])
     passes.append(bool(found and found[1].get("verdict") == "Pass" and (found[1].get("verification_seconds") or 999) <= 300))
+with (root / "slice19-matrix.tsv").open(encoding="utf-8", newline="") as handle:
+    slice19_child_rows = list(csv.DictReader(handle, delimiter="\t"))
+row_accounting_valid = (
+    len(slice18_rows) == 397
+    and len(slice19_child_rows) == 8
+    and len(rows) == 8
+    and len(slice18_rows) - 2 + len(slice19_child_rows) - 2 + len(rows) == 409
+)
 audit = {
     "schema": "syn.sv659.slice20-coverage-audit/v1",
     "generated_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
@@ -60,12 +106,12 @@ audit = {
     "replacement_child_rows": 8,
     "merged_rows": 409,
     "parents": ["trailing::p00::t21::q00", "trailing::p20::t04"],
-    "parent_rows_required_notrun": True,
-    "duplicate_child_filters": [],
-    "partition_shape": {"trailing::p20::t04": True, "trailing::p00::t21::q00": True},
+    "parent_rows_required_notrun": parent_rows_required_notrun,
+    "duplicate_child_filters": duplicate_child_filters,
+    "partition_shape": partition_shape,
     "all_replacement_rows_pass": all(passes),
     "all_pass_within_300_seconds": all(passes),
-    "coverage_accounting_valid": not missing,
+    "coverage_accounting_valid": row_accounting_valid and not missing and not duplicate_child_filters and parent_rows_required_notrun and all(partition_shape.values()),
     "missing_results": missing,
 }
 (root / "slice20-coverage-audit.json").write_text(json.dumps(audit, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
