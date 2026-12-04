@@ -68,7 +68,7 @@ fn check_second_complete_second<const N: usize, const FIRST_END: usize, const SE
 ) {
     let mut bytes = complete_two_frames::<N, FIRST_END, SECOND_END>();
     constrain_complete_frame(&mut bytes[..FIRST_END], 0, FrameOutcome::Accepted);
-    constrain_complete_frame(&mut bytes[FIRST_END..], 1, second);
+    constrain_complete_frame(&mut bytes[FIRST_END..SECOND_END], 1, second);
     let (stop, prefix, count) = match second {
         FrameOutcome::BadChecksum => (StopReason::BadChecksum, FIRST_END, 1),
         FrameOutcome::SequenceGap => (StopReason::SequenceGap, FIRST_END, 1),
