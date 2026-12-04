@@ -312,3 +312,15 @@ Directory: `docs/specs`
 | SPEC-VCSW01StageContract755 | VCS-W01 Stage — 計画と Git index への適用 | draft | [vcs-w01-stage.md](./vcs-w01-stage.md) |
 | SPEC-Vcs06RenderPolicyMtx01 | VCS-06 render_policy matrix — schema v15 opaque JSON の正直記録証拠行 | approved | [vcs-06-render-policy-matrix.md](./vcs-06-render-policy-matrix.md) |
 | SPEC-126tim02liveMidiInput01 | TIM-02 live MIDI input seam — opt-in generation-scoped headless slice (synvelis#126) | proposed | [tim-02-live-midi-input.md](./tim-02-live-midi-input.md) |
+| SPEC-ctl02-dynamic-param-mutation | CTL-02 接続後のプラグインパラメータ変更 | proposed | [ctl-02-dynamic-param-mutation.md](./ctl-02-dynamic-param-mutation.md) |
+| SPEC-sv115VirtualEndpointProvisioning | Issue #115 RCD-01 Virtual Endpoint Provisioning Consumer Contract | approved | [issue-115-virtual-endpoint-provisioning.md](./issue-115-virtual-endpoint-provisioning.md) |
+| SPEC-034WTmmqJyfamQB05HQxCEJC | RCD-05 RT monitor node — bounded primitive slice (synvelis#653) | proposed | [rcd-05-realtime-monitor-node.md](./rcd-05-realtime-monitor-node.md) |
+| SPEC-SV114SVOSREALINPUT00001 | SV-OS-01 real input/pixel vertical slice spec (synvelis#114) | approved | [sv114-svos-real-input-pixel.md](./sv114-svos-real-input-pixel.md) |
+| SPEC-Tim02PpqnSmfAppCross01 | TIM-02 PPQN × SMF app cross-chain | implemented | [tim-02-ppqn-smf-app-cross.md](./tim-02-ppqn-smf-app-cross.md) |
+| SPEC-tim03Capability127 | TIM-03 Capability Matrix | approved | [tim-03-capability-matrix.md](./tim-03-capability-matrix.md) |
+| SPEC-VCSCrashRecovery778 | VCS Commit と Apply の中断回復 | active | [vcs-crash-recovery.md](./vcs-crash-recovery.md) |
+| SPEC-VCSW02LocalCommit756 | VCS-W02 Local Commit 契約 | active | [vcs-w02-commit.md](./vcs-w02-commit.md) |
+| SPEC-VCSW03RemoteSync757 | VCS-W03 Remote Sync 契約 | active | [vcs-w03-sync.md](./vcs-w03-sync.md) |
+| SPEC-VCSW04SemanticMerge758 | VCS-W04 3-way Semantic Merge 契約 | active | [vcs-w04-merge.md](./vcs-w04-merge.md) |
+| SPEC-VCSW05Resolve759 | VCS-W05 競合解決と制御付き適用 | active | [vcs-w05-resolve.md](./vcs-w05-resolve.md) |
+| SPEC-VCSW06Integration760 | VCS-W06 書き込み・マージ統合受入 | active | [vcs-w06-integration.md](./vcs-w06-integration.md) |

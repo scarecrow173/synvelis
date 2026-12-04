@@ -569,3 +569,15 @@ Directory: `docs/test-specs`
 | TSPEC-vcs-git-large-history | VCS-GIT large-history bounded-resource tests | approved | [vcs-git-large-history.md](./vcs-git-large-history.md) |
 | — | sv659 closeout reassessment — 検証設計 | draft | [sv659-closeout-reassessment.md](./sv659-closeout-reassessment.md) |
 | TEST-VCSWriteFaultMatrix760 | VCS write fault matrix の再実行 | active | [vcs-write-fault-matrix.md](./vcs-write-fault-matrix.md) |
+| TSPEC-ctl02-dynamic-param-mutation | CTL-02 動的パラメータ変更の検証仕様 | proposed | [ctl-02-dynamic-param-mutation.md](./ctl-02-dynamic-param-mutation.md) |
+| TSPEC-sv115VirtualEndpointProvisioning | Issue #115 RCD-01 Virtual Endpoint Provisioning 検証仕様 | approved | [issue-115-virtual-endpoint-provisioning.md](./issue-115-virtual-endpoint-provisioning.md) |
+| TSPEC-034W0Cua86JYAEPuNPzSBT67 | RCD-05 RT monitor node test spec | approved | [rcd-05-realtime-monitor-node.md](./rcd-05-realtime-monitor-node.md) |
+| TSPEC-SV114SVOSREALINPUT00001 | SV-OS-01 real input/pixel vertical slice verification matrix (synvelis#114) | approved | [sv114-svos-real-input-pixel.md](./sv114-svos-real-input-pixel.md) |
+| TSPEC-Tim02PpqnSmfAppCross03 | TIM-02 PPQN × SMF app cross-chain test spec | proposed | [tim-02-ppqn-smf-app-cross.md](./tim-02-ppqn-smf-app-cross.md) |
+| TESTSPEC-tim03Capability127 | TIM-03 Capability Matrix | approved | [tim-03-capability-matrix.md](./tim-03-capability-matrix.md) |
+| TEST-VCSCrashRecovery778 | FAULT-04 中断回復のテスト仕様 | active | [vcs-crash-recovery.md](./vcs-crash-recovery.md) |
+| TEST-VCSW02LocalCommit756 | VCS-W02 Local Commit Headless 検証 | active | [vcs-w02-commit.md](./vcs-w02-commit.md) |
+| TEST-VCSW03RemoteSync757 | VCS-W03 ローカル bare remote 検証 | active | [vcs-w03-sync.md](./vcs-w03-sync.md) |
+| TEST-VCSW04SemanticMerge758 | VCS-W04 3-way Semantic Merge テスト仕様 | active | [vcs-w04-merge.md](./vcs-w04-merge.md) |
+| TEST-VCSW05Resolve759 | VCS-W05 競合解決のテスト仕様 | active | [vcs-w05-resolve.md](./vcs-w05-resolve.md) |
+| TEST-VCSW06Integration760 | VCS-W06 統合・故障マトリクス | active | [vcs-w06-integration.md](./vcs-w06-integration.md) |
