@@ -564,3 +564,11 @@ slice 25 では既存 class lane が `two_minimum_frames` と `payload24` の Pa
 two minimum frames では seq は親と同じく 0,1 に固定し、第1 CRC 不一致、第1 CRC 一致かつ第2 CRC 不一致、両方一致の3領域に分ける。3領域は CRC 判定の決定木に沿って排他的かつ網羅的である。末尾4 byte は任意に残し、受理枝の `TornTail`、prefix 40、2 records を変えない。
 
 `constrain_complete_frame` と checksum 差分の構成を `frame_outcome` へ集約し、trailing outcome と class oracle で共有する。これは判定ロジックの重複を除去する配置変更であり、production seam、wire 検査順、oracle、unwinding assertion を変えない。親 harness は削除し、子行だけを verdict に使う。coverage audit、cost の実測分解、mutation/revert、Sync Commit の扱いは [slice26 evidence](../../evidence/sv659/slice26-report.md) に記録する。全域 K-GJ-01 は Required / NotRun のままである。
+
+## slice 27 K-GJ-01 short-tail 分割の追加 parent 一般化
+
+slice 20 の short-tail helper は `T < 16` の parent を先頭フレームの三結果へ分解できる。slice 27 では、この helper を変更せず、slice 25 後も coverage 上 Required / NotRun のままだった `trailing::p03::t00`（n=23）、`trailing::p08::t08`（n=36）、`trailing::p07::t15`（n=42）へ適用する。`P03/T00` は既に分解した `T=0` の下端に続く最短形状、`P08/T08` は非零 payload と short tail が中程度に混在する中間形状、`P07/T15` は header-only 領域 `T=16` の直前にある short-tail 上限境界を代表する。3件とも既存 child filter と重複しない。
+
+`T < 16` では先頭フレーム受理後の残り byte はヘッダー未満なので、第2ヘッダーの解釈へ進まない。受理枝の停止理由は `T=0` なら `CleanEnd`、`1 <= T <= 15` なら `TornTail` であり、先頭拒否では残り byte を読まない。したがって完全な先頭フレームの `S != C`、`S = C ∧ s != 0`、`S = C ∧ s = 0` は親内で排他的かつ網羅的である。ここで `C` は独立 CRC、`S` は格納 checksum、`s` は wire seq である。CRC 不一致は非零差分 `d` による `S = C xor d` で構成し、payload と残り byte は任意に残す。
+
+coverage accounting は、slice 25 の451行から親3行を外した448行へ子9行を加えた457行である。親行と diagnostic run は二重計上しない。実走 verdict、cost、mutation/revert、未完走時の原因分類は [slice27 evidence](../../evidence/sv659/slice27-report.md) に記録する。production seam、wire 検査順、CRC、seq、payload copy、prefix 再 replay、unwinding assertion は変更しない。全域 Sync Commit は更新しない。

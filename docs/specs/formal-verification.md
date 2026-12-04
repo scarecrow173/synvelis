@@ -626,3 +626,9 @@ slice 20 の short-tail outcome 分割を `trailing::p02::t00`、`trailing::p07:
 補助 class oracle のうち `replay_class_payload00_bounded`、`replay_class_payload24_bounded`、`replay_class_two_minimum_frames_bounded` の monolithic parent を outcome shard へ置き換える。子は正規入口で `KANI_PACKAGE=synvelis-gateway KANI_HARNESS=replay_class_payload00_outcomes KANI_JOBS=1 mise run test-formal-kani`、`replay_class_payload24_outcomes`、`replay_class_two_minimum_frames_outcomes` を指定して選択する。`replay_class_` は malformed/cap/torn の既存 oracle とこれらの子をまとめて選択するが、削除した親行を集計へ戻さない。
 
 payload00/payload24 の3件は、格納 checksum `S`、独立 CRC `C`、wire seq `s` について `S != C`、`S = C ∧ s != 0`、`S = C ∧ s = 0` に分解する。最小 frame 2件は seq を親と同じく 0,1 に固定したまま、第1 CRC 不一致、第1 CRC 一致かつ第2 CRC 不一致、両方一致の3件に分解する。CRC 不一致は非零差分による再パラメータ化で構成し、oracle、production seam、wire 検査順、unwinding assertion は変更しない。coverage accounting、実走 verdict、cost driver、mutation/revert、未完走時の原因分類は [slice26 evidence](../../evidence/sv659/slice26-report.md) に記録し、全域 Sync Commit は更新しない。
+
+## synvelis#659 slice 27 K-GJ-01 short-tail の追加 parent 一般化
+
+slice 20 の short-tail outcome 分割を `trailing::p03::t00`、`trailing::p08::t08`、`trailing::p07::t15` へ coverage-preserving に適用する。共通の形状は `T < 16` であり、`n = 20 + P + T` がそれぞれ23、36、42である。子は正規入口で `KANI_PACKAGE=synvelis-gateway KANI_HARNESS=outcomes::p03_t00 KANI_JOBS=1 mise run test-formal-kani`、`outcomes::p08_t08`、`outcomes::p07_t15` を指定して選択する。
+
+各 parent は、先頭フレームの CRC 不一致、seq 不一致、受理の3件へ分解する。`T < 16` では第2ヘッダーへ到達せず、受理後は `T=0` なら `CleanEnd`、`T>0` なら `TornTail` である。oracle、production seam、wire 検査順、payload と残り byte の任意性、unwinding assertion は変更しない。coverage accounting、実走 verdict、cost、mutation/revert、未完走時の原因分類は [slice27 evidence](../../evidence/sv659/slice27-report.md) に記録し、全域 Sync Commit は更新しない。
