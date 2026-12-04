@@ -872,6 +872,29 @@ fn locator_revision(locator: &FixedSnapshotLocator) -> ProjectRevision {
     }
 }
 
+/// Project revision written into the copy envelope.
+///
+/// Live/Saved/Recovery keep their established locator-derived semantics.
+/// VCS locators intentionally do not treat repository ids, commit ids,
+/// refs, paths, or index generations as project revisions: their only
+/// authoritative revision is the immutable `SnapshotEnvelope.revision`
+/// metadata retained by the resolver. Absence of that metadata means the
+/// snapshot did not come through the resolver contract and is rejected
+/// rather than silently copying as revision zero.
+fn copy_project_revision(snapshot: &ImmutableSnapshot) -> Result<ProjectRevision, RestoreError> {
+    match &snapshot.identity.locator {
+        FixedSnapshotLocator::VcsStaged { .. } | FixedSnapshotLocator::VcsCommitted { .. } => {
+            snapshot
+                .projection
+                .source_revision()
+                .ok_or_else(|| RestoreError::InvalidRequest {
+                    detail: "VCS snapshot lacks immutable source envelope revision metadata".into(),
+                })
+        }
+        locator => Ok(locator_revision(locator)),
+    }
+}
+
 /// Stable time/provenance key used to correlate an immutable
 /// plugin-state manifest with the snapshot being copied.
 struct PluginStateCorrelation {
@@ -916,9 +939,18 @@ fn plugin_state_correlation(
             })
         }
         FixedSnapshotLocator::VcsStaged { .. } | FixedSnapshotLocator::VcsCommitted { .. } => {
-            Err(RestoreError::PluginStateSelection {
-                detail: "VCS snapshot locators do not expose stable project revision/head metadata"
-                    .into(),
+            let revision = snapshot.projection.source_revision().ok_or_else(|| {
+                RestoreError::PluginStateSelection {
+                    detail: "VCS snapshot lacks immutable source envelope revision metadata".into(),
+                }
+            })?;
+            Ok(PluginStateCorrelation {
+                revision,
+                // VCS bytes carry no saved-HEAD name. `None` therefore
+                // means head-insensitive matching here: every same-project
+                // manifest at this revision is a candidate, and more than
+                // one distinct match remains an ambiguity failure.
+                project_head: None,
             })
         }
     }
@@ -1221,7 +1253,7 @@ fn fresh_restore(
         detail: format!("create staging {}: {e}", paths.staging.display()),
     })?;
     let snapshot = &req.snapshot;
-    let revision = locator_revision(&snapshot.identity.locator);
+    let revision = copy_project_revision(snapshot)?;
     let mut manifest = RestoreManifest {
         format_version: MANIFEST_FORMAT,
         restore_id: req.restore_id.clone(),
@@ -1321,7 +1353,7 @@ fn preflight(
     let envelope_len = serde_json::to_vec(&SnapshotEnvelope {
         schema_version: SCHEMA_VERSION,
         project_id: req.new_project_id,
-        revision: locator_revision(&snapshot.identity.locator),
+        revision: copy_project_revision(snapshot)?,
         project: fork,
     })
     .map_or(0, |b| b.len() as u64);
@@ -1354,7 +1386,7 @@ fn materialize(
 ) -> Result<(), RestoreError> {
     let snapshot = &req.snapshot;
     let project = fork_project(snapshot, req.new_project_id);
-    let revision = locator_revision(&snapshot.identity.locator);
+    let revision = copy_project_revision(snapshot)?;
     let snap_name = snapshot_name(revision);
 
     // 1. project envelope (DirectoryBundleStore-compatible layout)

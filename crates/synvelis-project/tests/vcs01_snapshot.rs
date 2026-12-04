@@ -337,6 +337,7 @@ fn live_capture_is_immutable_across_edits_undo_and_save() {
         .capture_live(&c, rev, &cancel, None)
         .expect("live capture");
     assert_eq!(snap.origin, SnapshotOrigin::Live);
+    assert_eq!(snap.projection.source_revision(), Some(rev));
     assert_eq!(snap.projection.project().tracks.len(), 1);
     let digest = snap.identity.digest;
 
@@ -628,6 +629,7 @@ fn v5_snapshot_projects_read_only_into_current_schema() {
         .expect("v5 snapshot resolves");
 
     assert_eq!(snap.identity.schema_version, 5);
+    assert_eq!(snap.projection.source_revision(), Some(c.live_revision()));
     assert_eq!(snap.identity.projection_version, SCHEMA_VERSION);
     assert_eq!(snap.projection.source_schema_version(), 5);
     assert_eq!(snap.projection.projection_version(), SCHEMA_VERSION);
@@ -846,6 +848,7 @@ fn vcs_staged_capture_pins_stable_index_generation() {
         .expect("staged resolve");
 
     assert_eq!(snap.origin, SnapshotOrigin::VcsStaged);
+    assert_eq!(snap.projection.source_revision(), Some(c.live_revision()));
     assert_eq!(
         snap.identity.locator,
         FixedSnapshotLocator::VcsStaged {
@@ -972,6 +975,7 @@ fn vcs_committed_absent_blob_is_degraded_not_failure() {
         .expect("committed resolve tolerates absent blobs as degraded");
 
     assert_eq!(snap.origin, SnapshotOrigin::VcsCommitted);
+    assert_eq!(snap.projection.source_revision(), Some(c.live_revision()));
     assert_eq!(snap.assets.entries[0].status, ContentStatus::Missing);
     assert_eq!(snap.completeness, SnapshotCompleteness::Partial);
     assert_eq!(snap.validation, SnapshotValidation::Degraded);

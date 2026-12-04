@@ -706,7 +706,7 @@ fn copy_error(store_dir: &Path, snap: ImmutableSnapshot, tag: &str) -> RestoreEr
 }
 
 #[test]
-fn copy_restore_rejects_missing_ambiguous_corrupt_and_unsupported_candidates() {
+fn copy_restore_rejects_missing_ambiguous_and_corrupt_candidates() {
     let (c, pid) = plugin_project();
     let revision = c.live_revision().0;
     let snap = snap_live(&c);
@@ -757,21 +757,10 @@ fn copy_restore_rejects_missing_ambiguous_corrupt_and_unsupported_candidates() {
         "{err:?}"
     );
 
-    // VCS locators do not expose stable project revision/head metadata.
-    let _ = std::fs::remove_dir_all(&store_dir);
-    let mut store = DirectoryPluginStateStore::create(&store_dir).unwrap();
-    write_plugin_state_generation(&mut store, &c, pid, revision, None, b"valid");
-    let mut vcs_snap = snap;
-    vcs_snap.identity.locator = FixedSnapshotLocator::VcsCommitted {
-        repository_id: "repo".into(),
-        fixed_revision: "rev".into(),
-        project_path: "song.synv".into(),
-    };
-    let err = copy_error(&store_dir, vcs_snap, "r-ps-vcs");
-    assert!(
-        matches!(err, RestoreError::PluginStateSelection { ref detail } if detail.contains("VCS snapshot locators")),
-        "{err:?}"
-    );
+    // TIM-04 VCS history correlation intentionally changed the old pin
+    // that rejected every VCS locator here. VcsStaged/VcsCommitted now
+    // use immutable envelope revision metadata; their positive and
+    // fail-closed oracles live in `tim04_vcs_history_manifest_correlation.rs`.
     let _ = std::fs::remove_dir_all(&store_dir);
 }
 

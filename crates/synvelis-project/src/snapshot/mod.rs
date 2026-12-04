@@ -298,7 +298,8 @@ impl SnapshotResolver {
             .map_err(|err| SnapshotError::Serialize(err.to_string()))?;
         Self::check_budget(bytes.len(), self.limits)?;
         Self::check_cancel(cancel)?;
-        let (project, schema_version) = Self::parse_project(&bytes, &envelope.project_id, cancel)?;
+        let (project, schema_version, source_revision) =
+            Self::parse_project(&bytes, &envelope.project_id, cancel)?;
         let locator = FixedSnapshotLocator::Live {
             project_id: envelope.project_id,
             live_revision: expected_revision,
@@ -309,6 +310,7 @@ impl SnapshotResolver {
             &bytes,
             project,
             schema_version,
+            source_revision,
             blobs,
             cancel,
         )
@@ -343,7 +345,8 @@ impl SnapshotResolver {
             .map_err(|err| SnapshotError::Serialize(err.to_string()))?;
         Self::check_budget(bytes.len(), self.limits)?;
         Self::check_cancel(cancel)?;
-        let (project, schema_version) = Self::parse_project(&bytes, &envelope.project_id, cancel)?;
+        let (project, schema_version, source_revision) =
+            Self::parse_project(&bytes, &envelope.project_id, cancel)?;
         let locator = FixedSnapshotLocator::Live {
             project_id: envelope.project_id,
             live_revision: revision,
@@ -354,6 +357,7 @@ impl SnapshotResolver {
             &bytes,
             project,
             schema_version,
+            source_revision,
             blobs,
             cancel,
         )
@@ -418,7 +422,8 @@ impl SnapshotResolver {
         }
         Self::check_budget(bytes1.len(), self.limits)?;
         Self::check_cancel(cancel)?;
-        let (project, schema_version) = Self::parse_project(&bytes1, project_id, cancel)?;
+        let (project, schema_version, source_revision) =
+            Self::parse_project(&bytes1, project_id, cancel)?;
         let locator = FixedSnapshotLocator::Saved {
             project_id: *project_id,
             head: head1,
@@ -429,6 +434,7 @@ impl SnapshotResolver {
             &bytes1,
             project,
             schema_version,
+            source_revision,
             blobs,
             cancel,
         )
@@ -494,7 +500,8 @@ impl SnapshotResolver {
         }
         Self::check_budget(bytes1.len(), self.limits)?;
         Self::check_cancel(cancel)?;
-        let (project, schema_version) = Self::parse_project(&bytes1, project_id, cancel)?;
+        let (project, schema_version, source_revision) =
+            Self::parse_project(&bytes1, project_id, cancel)?;
         let locator = FixedSnapshotLocator::Recovery {
             project_id: *project_id,
             checkpoint: checkpoint.clone(),
@@ -505,6 +512,7 @@ impl SnapshotResolver {
             &bytes1,
             project,
             schema_version,
+            source_revision,
             blobs,
             cancel,
         )
@@ -556,7 +564,7 @@ impl SnapshotResolver {
                 // project_id is only known after parsing; VCS locators do
                 // not carry it, so validate structure first, then compare
                 // against the locator-implied identity below.
-                let (project, schema_version, project_id) =
+                let (project, schema_version, project_id, source_revision) =
                     Self::parse_project_untyped(&bytes, cancel)?;
                 let (manifest, opaque_state, missing) =
                     Self::probe_vcs_assets(port, &vcs_locator, &project, cancel)?;
@@ -583,6 +591,7 @@ impl SnapshotResolver {
                     project,
                     project_id,
                     schema_version,
+                    source_revision,
                     manifest,
                     opaque_state,
                 ))
@@ -600,7 +609,7 @@ impl SnapshotResolver {
                 let bytes = Self::read_vcs_file(port, &vcs_locator, project_path, false)?;
                 Self::check_budget(bytes.len(), self.limits)?;
                 Self::check_cancel(cancel)?;
-                let (project, schema_version, project_id) =
+                let (project, schema_version, project_id, source_revision) =
                     Self::parse_project_untyped(&bytes, cancel)?;
                 let (manifest, opaque_state, _missing) =
                     Self::probe_vcs_assets(port, &vcs_locator, &project, cancel)?;
@@ -617,6 +626,7 @@ impl SnapshotResolver {
                     project,
                     project_id,
                     schema_version,
+                    source_revision,
                     manifest,
                     opaque_state,
                 ))
@@ -664,8 +674,9 @@ impl SnapshotResolver {
         bytes: &[u8],
         expected_project_id: &ProjectId,
         cancel: &SnapshotCancel,
-    ) -> Result<(Project, u32), SnapshotError> {
-        let (project, schema_version, project_id) = Self::parse_project_untyped(bytes, cancel)?;
+    ) -> Result<(Project, u32, ProjectRevision), SnapshotError> {
+        let (project, schema_version, project_id, source_revision) =
+            Self::parse_project_untyped(bytes, cancel)?;
         if project_id != *expected_project_id {
             return Err(SnapshotError::InvalidSnapshot(format!(
                 "envelope project {} does not match locator project {}",
@@ -673,15 +684,16 @@ impl SnapshotResolver {
                 expected_project_id.to_tagged()
             )));
         }
-        Ok((project, schema_version))
+        Ok((project, schema_version, source_revision))
     }
 
     /// Parses without a caller-supplied project expectation (VCS
-    /// locators carry no project id); returns the envelope's identity.
+    /// locators carry no project id); returns the envelope's identity
+    /// and immutable revision metadata.
     fn parse_project_untyped(
         bytes: &[u8],
         cancel: &SnapshotCancel,
-    ) -> Result<(Project, u32, ProjectId), SnapshotError> {
+    ) -> Result<(Project, u32, ProjectId, ProjectRevision), SnapshotError> {
         Self::check_cancel(cancel)?;
         let envelope: SnapshotEnvelope = serde_json::from_slice(bytes)
             .map_err(|err| SnapshotError::InvalidSnapshot(err.to_string()))?;
@@ -704,7 +716,12 @@ impl SnapshotResolver {
         project
             .check_id_watermark()
             .map_err(|err| SnapshotError::InvalidSnapshot(err.to_string()))?;
-        Ok((project, envelope.schema_version, envelope.project_id))
+        Ok((
+            project,
+            envelope.schema_version,
+            envelope.project_id,
+            envelope.revision,
+        ))
     }
 
     fn read_vcs_file(
@@ -773,6 +790,7 @@ impl SnapshotResolver {
         bytes: &[u8],
         project: Project,
         schema_version: u32,
+        source_revision: ProjectRevision,
         blobs: Option<&dyn BlobProbe>,
         cancel: &SnapshotCancel,
     ) -> Result<ImmutableSnapshot, SnapshotError> {
@@ -801,6 +819,7 @@ impl SnapshotResolver {
             project,
             project_id,
             schema_version,
+            source_revision,
             manifest,
             opaque_state,
         ))
@@ -817,6 +836,7 @@ impl SnapshotResolver {
         project: Project,
         project_id: ProjectId,
         schema_version: u32,
+        source_revision: ProjectRevision,
         manifest: AssetAvailabilityManifest,
         opaque_state: Vec<OpaqueStateRef>,
     ) -> ImmutableSnapshot {
@@ -839,7 +859,11 @@ impl SnapshotResolver {
                 capture_generation,
             },
             origin,
-            projection: ReadOnlyProjectProjection::new(schema_version, project),
+            projection: ReadOnlyProjectProjection::with_source_revision(
+                schema_version,
+                project,
+                source_revision,
+            ),
             validation: if degraded {
                 SnapshotValidation::Degraded
             } else {
