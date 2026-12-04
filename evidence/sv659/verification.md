@@ -838,3 +838,9 @@ K-GJ-01 は **Required / NotRun**。子14件はすべて300秒以内に Pass し
 [実行報告](slice22-report.md)、[置換 matrix](slice22-matrix.tsv)、[coverage audit](slice22-coverage-audit.json)、[proof ledger](formal-proof-runs.jsonl) を参照する。slice 21 の header-only terminal 分割を `P01/T17` と `P02/T18` へ coverage-preserving に適用し、compile-time 形状を `16 <= T <= 19` かつ `P + T <= 24` へ一般化した。親2行は Required / NotRun のまま残し、全域は419+14=433行、75 Pass・358 Required / NotRunである。
 
 K-GJ-01 は **Required / NotRun**。parent proof の target `48f9c8968c1ddc2e3c3150a7ec53a414323b30bd` で子14件はすべて300秒以内に Pass し、VT 最大は145.646秒だった。len00〜19、先頭拒否2件、既存 class、K-GJ-02/03、slice 20/21 の代表も target `8315dcaabe765b5361f691113ce2fde7f3a9886b` で Pass。cap超過長を torn tail へ誤分類する mutation は native と新規 child shard の両方で検出し、byte-for-byte revert 後の再実行は Pass だった。全域 Sync Commit は未更新である。
+
+## Slice 23 gateway replay の short-tail parent 一般化
+
+[実行報告](slice23-report.md)、[置換 matrix](slice23-matrix.tsv)、[coverage audit](slice23-coverage-audit.json)、[proof ledger](formal-proof-runs.jsonl) を参照する。slice 20 の short-tail outcome 分割を `P00/T00`、`P05/T07`、`P09/T15` へ coverage-preserving に適用した。親3行は Required / NotRun のまま残し、全域は430+9=439行、84 Pass・355 Required / NotRunである。
+
+K-GJ-01 は **Required / NotRun**。parent proof の target `7d8a943eb53f15bb7d09337ea85f6a8bbb805f7c` で子9件はすべて300秒以内に Pass し、VT 最大は93.767秒だった。len00〜19、先頭拒否2件、既存 class、K-GJ-02/03、slice 20〜22 の代表も target `be8938e6188b9af0217f258e56a1c466519d5dcf` で Pass。ヘッダー未満の trailing bytes を BadMagic へ誤分類する mutation は native と新規 child shard の両方で検出し、byte-for-byte revert 後の再実行は Pass だった。全域 Sync Commit は未更新である。
