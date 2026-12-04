@@ -368,3 +368,4 @@ Directory: `docs/designs`
 | DESIGN-VCSW04SemanticMerge758 | VCS-W04 3-way Semantic Merge 設計 | active | [vcs-w04-merge.md](./vcs-w04-merge.md) |
 | DESIGN-VCSW05Resolve759 | VCS-W05 競合解決と制御付き適用の設計 | active | [vcs-w05-resolve.md](./vcs-w05-resolve.md) |
 | DESIGN-VCSW06Integration760 | VCS-W06 独立 Oracle の設計 | active | [vcs-w06-integration.md](./vcs-w06-integration.md) |
+| — | TIM-03 observability adoption 設計 | — | [tim-03-observability-adoption.md](./tim-03-observability-adoption.md) |
