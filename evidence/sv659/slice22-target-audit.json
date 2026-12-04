@@ -1,0 +1,48 @@
+{
+  "schema": "syn.sv659.slice22-target-selection/v1",
+  "selection_rule": "T=16..=19 の未分解 parent から、同一 helper が terminal 種別を落とさず適用でき、n<=40 で完走可能性が高い2件を選ぶ",
+  "excluded_existing_slice21_parents": [
+    "trailing::p00::t16",
+    "trailing::p04::t19"
+  ],
+  "selected": [
+    {
+      "parent": "trailing::p01::t17",
+      "n": 38,
+      "P": 1,
+      "T": 17,
+      "source_requirement": "Required",
+      "source_verdict": "NotRun",
+      "same_header_only_shape": true,
+      "terminal_partition": [
+        "first_bad_checksum",
+        "first_sequence_gap",
+        "accepted_bad_magic",
+        "accepted_bad_version",
+        "accepted_bad_reserved",
+        "accepted_declared_length",
+        "accepted_truncated_payload_or_crc"
+      ],
+      "duplicate_existing_child_filters": []
+    },
+    {
+      "parent": "trailing::p02::t18",
+      "n": 40,
+      "P": 2,
+      "T": 18,
+      "source_requirement": "Required",
+      "source_verdict": "NotRun",
+      "same_header_only_shape": true,
+      "terminal_partition": [
+        "first_bad_checksum",
+        "first_sequence_gap",
+        "accepted_bad_magic",
+        "accepted_bad_version",
+        "accepted_bad_reserved",
+        "accepted_declared_length",
+        "accepted_truncated_payload_or_crc"
+      ],
+      "duplicate_existing_child_filters": []
+    }
+  ]
+}
