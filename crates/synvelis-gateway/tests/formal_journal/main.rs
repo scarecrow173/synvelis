@@ -476,7 +476,7 @@ fn header_without_crc_terminal_classification_branches() {
             assert_eq!(out.stop, *expected);
             assert_eq!(out.prefix_len, 20);
             assert_eq!(out.records.len(), 1);
-            assert!(out.records[0].payload.is_empty());
+            assert_eq!(out.records[0].payload.len(), 0);
         }
     }
 }
