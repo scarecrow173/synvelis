@@ -1,0 +1,74 @@
+{
+  "schema": "tim03-observability-adoption/v1",
+  "base_origin_main": "dc932999f0a6c55d7b5a60a92be02afd26bef188",
+  "head_at_measurement": "dc932999f0a6c55d7b5a60a92be02afd26bef188",
+  "ruviform_resolved_revision": "29ee79587b4c80327e7a6532722a7a519a976c52",
+  "os": "windows",
+  "arch": "x86_64",
+  "rust_toolchain": "1.99.1",
+  "process_outcome_adoption": {
+    "production_surface": "SessionRoutingEngine control drain / PluginReportDrain / RoutingControlDispatch",
+    "typed_provenance_preserved": true,
+    "fallback_continue_not_success": true,
+    "loss_bracket_fields": [
+      "outcome_overflows_before",
+      "outcome_overflows_after",
+      "loss_while_draining",
+      "loss_since_previous_drain"
+    ],
+    "measured": {
+      "error": "both ABIs Observed ProcessStatus::Error",
+      "vst3_bad_time": "Observed Continue with TAIL_INFINITE",
+      "clap_bad_time": "output event evidence retained"
+    }
+  },
+  "detach_receipt": {
+    "verdict": "Pass",
+    "pending": "Unobserved(ReturnPending)",
+    "foreign": "Unknown(ForeignToken)",
+    "retired": "Failure(DestroyedBeforeReturn)",
+    "finalized": "Failure(DestroyedBeforeReturn)",
+    "expired": "NotRun in single-attach production lifecycle; upstream variant preserved",
+    "rt_boundary": "query/finalize only on non-RT control/lifecycle plane"
+  },
+  "note_off_release": {
+    "verdict": "Unsupported",
+    "typed_boundary": "test-oracle",
+    "rf1127_in_pin": true,
+    "reason": "fixture note-off is outside the 1280-frame onset measurement window"
+  },
+  "matrix_before_after": {
+    "full-fault-matrix": [
+      "Unsupported",
+      "Pass"
+    ],
+    "object-detach-receipt": [
+      "Unsupported",
+      "Pass"
+    ],
+    "per_abi_after": {
+      "Pass": 5,
+      "Unsupported": 5,
+      "Unknown": 1,
+      "NotRun": 1
+    }
+  },
+  "non_claims": [
+    "production scan/registry",
+    "same-window multi-event automation",
+    "same-instant duplicate",
+    "same-plugin simultaneous ordering",
+    "arbitrary interior transport command",
+    "GUI-L2/EXT-L3",
+    "macOS/Linux runtime",
+    "3OS CI",
+    "AudioLens cross-consumer",
+    "degradation/restart/recovery/UI policy"
+  ],
+  "raw_evidence": [
+    "fault-isolation.jsonl",
+    "stateful-boundary.jsonl",
+    "canonical-logs/",
+    "../tim03-capability-matrix/matrix.jsonl"
+  ]
+}

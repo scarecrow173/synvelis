@@ -65,6 +65,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 use std::sync::Arc;
 
+use ruviform_audio_plugin_bridge::ProcessOutcomeReport;
 use ruviform_media_core::{
     ClockEpochId, EngineFrame, MediaTime, MidiEvent, PlanGeneration, TimeBase, TransportCommand,
     TransportGeneration, TransportPlan, TransportSpan, media_time_ticks,
@@ -511,6 +512,74 @@ pub struct TickReport {
 
 /// Counters from one [`RoutingControlDispatch::drain_output_reports`]
 /// call — the generation-scoped plugin→host report consumption.
+///
+/// The embedded process-outcome half is the rf#1129/#1133 typed
+/// observability drain collected on the same control-plane pass.
+///
+/// One production process outcome drained from a plugin node, pinned to
+/// the generation/instance/node identity of the control surface that
+/// observed it. `report.provenance` remains the upstream rf#1129/#1133
+/// vocabulary verbatim: only `Observed` licenses interpreting
+/// `report.result` as the plugin's own answer.
+#[derive(Clone, Debug)]
+pub struct ProcessOutcomeObservation {
+    /// Semantic processor owning the plugin node.
+    pub processor: ProcessorId,
+    /// Generation of the control surface that drained the outcome.
+    pub generation: u64,
+    /// Stable runtime instance identity pinned by the surface session.
+    pub instance_id: crate::StablePluginInstanceId,
+    /// Graph node the outcome came from.
+    pub node: ruviform_graph::NodeId,
+    /// Endpoint detach token minted for the same attach, when the backend
+    /// exposes L1 detach observability. It is identity evidence only; it
+    /// never upgrades an unobserved process outcome.
+    pub endpoint_detach_token: Option<ruviform_audio_plugin_bridge::EndpointDetachToken>,
+    /// Upstream outcome report verbatim — physical call start/frames,
+    /// legacy result value and typed provenance.
+    pub report: ProcessOutcomeReport,
+}
+
+/// Loss-bracket evidence for one node's process-outcome channel.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct ProcessOutcomeLossBracket {
+    /// Semantic processor owning the node.
+    pub processor: ProcessorId,
+    /// Cumulative dropped-outcome count immediately before this drain.
+    pub outcome_overflows_before: u64,
+    /// Cumulative dropped-outcome count immediately after this drain.
+    pub outcome_overflows_after: u64,
+    /// Outcomes dropped while this drain was in progress.
+    pub loss_while_draining: u64,
+    /// Outcomes dropped since the previous production drain of this
+    /// surface. `None` on the first drain because no earlier consumer
+    /// exists to establish a tighter attribution than the cumulative
+    /// counters; the cumulative values above still record that loss.
+    pub loss_since_previous_drain: Option<u64>,
+}
+
+/// Typed result of draining production process-outcome channels.
+#[derive(Clone, Debug, Default)]
+pub struct ProcessOutcomeDrainReport {
+    /// Whether a control surface was attached.
+    pub attached: bool,
+    /// Attached surface generation when present.
+    pub generation: Option<u64>,
+    /// `generation` did not name the attached surface.
+    pub generation_gated: bool,
+    /// The RT-observed active generation did not match the surface.
+    pub inactive_gated: bool,
+    /// Nodes whose outcome channel was drained.
+    pub nodes_drained: usize,
+    /// drained outcomes in channel order per node, flattened in processor order.
+    pub outcomes: Vec<ProcessOutcomeObservation>,
+    /// Per-node loss brackets, including nodes that produced no outcome.
+    pub loss_brackets: Vec<ProcessOutcomeLossBracket>,
+}
+
+/// Counters from one control-plane output-report plus process-outcome
+/// drain pass. Neither half fabricates success: unavailable endpoints,
+/// host errors, unobservable outcomes and loss brackets remain typed.
 #[derive(Clone, Debug, Default)]
 pub struct ReportDrainReport {
     /// `false` when no surface is attached — nothing drained.
@@ -553,6 +622,10 @@ pub struct ReportDrainReport {
     /// Every `Err(HostError)` drain answer as `(processor, error)`;
     /// `unavailable`/`failed` record how each was classified.
     pub errors: Vec<(ProcessorId, HostError)>,
+    /// Production process-outcome drain evidence collected on the same
+    /// control-plane pass. This is observability only: no degradation,
+    /// recovery, restart or UI policy is derived from it here.
+    pub process_outcomes: ProcessOutcomeDrainReport,
 }
 
 /// Result of [`RoutingControlDispatch::sync`].
@@ -736,6 +809,12 @@ struct NodeSurface {
     /// The first span `observe_block` projected for this node —
     /// diagnostic evidence mirroring the driver's `last_span`.
     last_span: Option<TransportSpan>,
+    /// High-water mark of the upstream cumulative outcome-overflow
+    /// counter accepted by the previous production drain. The counter
+    /// starts at zero for a fresh attach, so zero is the correct initial
+    /// baseline; outcomes overflowing before the first drain appear in
+    /// `loss_since_previous_drain` as `Some(before)`.
+    outcome_overflow_high_water: Option<u64>,
 }
 
 /// A batch entry staged for one node — automation evaluations and
@@ -1010,6 +1089,24 @@ impl RoutingControlDispatch {
         report.attached = true;
         self.surface = Some(surface);
         report
+    }
+
+    /// The endpoint detach token of `processor`'s attached plugin node,
+    /// when the backend minted one. This is a read-only identity vend:
+    /// receipt query/finalize stays on the host control plane and this
+    /// method neither allocates nor blocks the RT path.
+    #[must_use]
+    pub fn endpoint_detach_token(
+        &mut self,
+        processor: ProcessorId,
+    ) -> Option<ruviform_audio_plugin_bridge::EndpointDetachToken> {
+        self.surface
+            .as_mut()?
+            .nodes
+            .get_mut(&processor)?
+            .dispatch
+            .control()
+            .endpoint_detach_token()
     }
 
     /// The verified attach-time frame base shared by the surface's
@@ -1397,6 +1494,74 @@ impl RoutingControlDispatch {
     /// deliveries resolve through, so a report can only land on a
     /// target this generation actually bound. `EventKind::ParamValue`
     /// advances the ledger via [`ParamDispatch::record_reported`];
+    /// Drains every attached node's typed process-outcome channel with
+    /// its upstream loss bracket. This is the single production consumer
+    /// of `PluginNodeControl::drain_process_outcomes_with_loss`; callers
+    /// must not drain that channel independently and then treat the
+    /// evidence here as complete. Generation gates match
+    /// [`Self::drain_output_reports`]: a foreign or RT-inactive generation
+    /// leaves the bounded channels queued rather than attributing their
+    /// outcomes to this surface.
+    ///
+    /// Non-RT only — draining allocates and is driven from the control
+    /// cadence, never the audio callback. The outcome vocabulary is kept
+    /// verbatim (`Observed`/`Substituted`/`Unobservable`); this method
+    /// performs no product policy action on fatal or defined errors.
+    pub fn drain_process_outcomes(
+        &mut self,
+        generation: u64,
+        active_generation: Option<u64>,
+    ) -> ProcessOutcomeDrainReport {
+        let mut report = ProcessOutcomeDrainReport::default();
+        let Some(mut surface) = self.surface.take() else {
+            return report;
+        };
+        report.attached = true;
+        report.generation = Some(surface.generation);
+        if generation != surface.generation {
+            report.generation_gated = true;
+        } else if active_generation != Some(surface.generation) {
+            report.inactive_gated = true;
+        } else {
+            for (processor, node) in &mut surface.nodes {
+                let instance_id = node.session.instance_id();
+                let graph_node = node.dispatch.node();
+                let control = node.dispatch.control();
+                let endpoint_detach_token = control.endpoint_detach_token();
+                let batch = control.drain_process_outcomes_with_loss();
+                let previous_high_water = node.outcome_overflow_high_water;
+                let loss_since_previous_drain = previous_high_water
+                    .map(|previous| batch.outcome_overflows_before.saturating_sub(previous));
+                report.nodes_drained += 1;
+                report.loss_brackets.push(ProcessOutcomeLossBracket {
+                    processor: *processor,
+                    outcome_overflows_before: batch.outcome_overflows_before,
+                    outcome_overflows_after: batch.outcome_overflows_after,
+                    loss_while_draining: batch.loss_while_draining(),
+                    loss_since_previous_drain,
+                });
+                node.outcome_overflow_high_water = Some(batch.outcome_overflows_after);
+                report
+                    .outcomes
+                    .extend(
+                        batch
+                            .outcomes
+                            .into_iter()
+                            .map(|outcome| ProcessOutcomeObservation {
+                                processor: *processor,
+                                generation: surface.generation,
+                                instance_id,
+                                node: graph_node,
+                                endpoint_detach_token,
+                                report: outcome,
+                            }),
+                    );
+            }
+        }
+        self.surface = Some(surface);
+        report
+    }
+
     /// `Unavailable` and stale/failed handles terminate pending
     /// entries honestly via
     /// [`ParamDispatch::mark_reporting_unavailable`]; non-terminal
@@ -2414,6 +2579,7 @@ impl RoutingControlDispatch {
                 staged_transport: Vec::new(),
                 scheduled_transport: Vec::new(),
                 last_span: None,
+                outcome_overflow_high_water: Some(0),
             };
             Self::query_node_parameter_status(&mut node);
             Self::bind_node(
