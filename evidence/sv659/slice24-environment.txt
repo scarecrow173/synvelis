@@ -1,0 +1,9 @@
+host=Windows x64
+lane=WSL2 Ubuntu x86_64
+windows=10.0.26300
+wsl_kani=Kani Rust Verifier 0.68.0 (cargo plugin)
+wsl_cbmc=CBMC 6.11.0
+mise=2026.11.2 windows-x64 (2026-11-05)
+rustc=rustc 1.99.1 (58cf8f9c3 2026-10-13)
+kani_jobs=1
+cbmc_process_budget_seconds=300

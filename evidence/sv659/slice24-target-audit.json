@@ -68,5 +68,27 @@
       "partition_coverage_basis": "完全な先頭フレームに対し、stored checksum != computed checksum、checksum 一致かつ seq != 0、checksum 一致かつ seq == 0 の3領域は排他的かつ網羅的。T < 16 では第2ヘッダーへ到達しないため受理後 stop は trailing byte 数だけで決まる",
       "duplicate_existing_child_filters": []
     }
-  ]
+  ],
+  "coverage_validation": {
+    "parents_absent_from_slice19_to_slice23_replacements": true,
+    "replacement_matrices_checked": [
+      "slice19-matrix.tsv",
+      "slice20-matrix.tsv",
+      "slice21-matrix.tsv",
+      "slice22-matrix.tsv",
+      "slice23-matrix.tsv"
+    ],
+    "new_child_filters": [
+      "trailing::outcomes::p01_t00::first_bad_checksum",
+      "trailing::outcomes::p01_t00::first_sequence_gap",
+      "trailing::outcomes::p01_t00::first_accepted",
+      "trailing::outcomes::p06_t08::first_bad_checksum",
+      "trailing::outcomes::p06_t08::first_sequence_gap",
+      "trailing::outcomes::p06_t08::first_accepted",
+      "trailing::outcomes::p10_t14::first_bad_checksum",
+      "trailing::outcomes::p10_t14::first_sequence_gap",
+      "trailing::outcomes::p10_t14::first_accepted"
+    ],
+    "new_child_filters_absent_from_slice18_to_slice23": true
+  }
 }
