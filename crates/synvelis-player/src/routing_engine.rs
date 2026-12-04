@@ -34,6 +34,7 @@
 //! mint-path table lives in
 //! `docs/designs/sf-03-slice2-fault-reconcile-design.md`.
 
+use std::cell::{Ref, RefMut};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -42,7 +43,7 @@ use ruviform_audio::typed::probe::{ProbeConfig, ProbeCounts, ProbeEvent};
 use ruviform_audio::typed::{
     CompileError, CompiledPlan, Compiler, CompilerConfig, FactoryError, GraphProcessor,
     GraphRuntime, InstalledInfo, OfflineRenderSupport, PrepareOutcome, ProcessError, RtRuntime,
-    SharedStatusSnapshot,
+    SharedStatusSnapshot, Slot,
 };
 use ruviform_audio_core::AudioFormat;
 use ruviform_graph::{
@@ -263,6 +264,8 @@ struct PendingActivation {
     project_revision: ProjectRevision,
     /// Frames processed since publish — activation requires > 0.
     frames: u64,
+    /// Shared processed-frame counter value at publish.
+    start_frames: u64,
 }
 
 /// Activation evidence ledger — the receipt is the honest answer to
@@ -332,9 +335,13 @@ pub struct RoutingEngine {
     project_rt: GraphProject,
     compiler: Compiler,
     graph: GraphRuntime,
-    rt: RtRuntime,
-    ctx: RtContext,
+    rt: Option<RtRuntime>,
+    ctx: Option<RtContext>,
     clock: Arc<AtomicU64>,
+    /// Successful callback frames since engine construction — shared
+    /// with a split [`RoutingRt`] so control can observe activation
+    /// without owning the callback.
+    processed_frames: Arc<AtomicU64>,
     cursor: u64,
     state: DriverState,
     producers: Vec<PrefetchProducer>,
@@ -383,6 +390,63 @@ pub struct RoutingEngine {
     observe_head: u64,
 }
 
+/// Non-RT routing owner after [`RoutingEngine::split_rt_ownership`].
+///
+/// This half owns graph publication, playback prefetch producers,
+/// activation evidence, processor control vending, probe control and
+/// retirement drains. It has no `process` method and cannot touch the
+/// callback-owned [`RtRuntime`]. Project, merge, journal and session
+/// types remain outside this type; callers supply project snapshots only
+/// to prepare/publish/reconcile calls on the non-RT side.
+pub struct RoutingControl {
+    engine: RoutingEngine,
+}
+
+/// Callback-owned RT half after [`RoutingEngine::split_rt_ownership`].
+///
+/// The public surface is deliberately limited to boundary input,
+/// processing and boundary output drain. It owns no Project, merge,
+/// journal, session, mutex or blocking-I/O object. Transport clock and
+/// processed-frame telemetry are atomics shared with the non-RT control
+/// half; ownership of the callback cursor itself stays here.
+pub struct RoutingRt {
+    rt: RtRuntime,
+    ctx: RtContext,
+    clock: Arc<AtomicU64>,
+    processed_frames: Arc<AtomicU64>,
+    cursor: u64,
+}
+
+impl RoutingRt {
+    /// Writes one boundary input for the next callback — see
+    /// [`RtRuntime::input_writer`]. RT-suitable.
+    pub fn input_writer(&self, port: PortId, frames: usize) -> Option<RefMut<'_, Slot>> {
+        self.rt.input_writer(port, frames)
+    }
+
+    /// Processes one callback block. RT-suitable: atomic clock/frame
+    /// telemetry only, plus upstream [`RtRuntime::process`].
+    ///
+    /// # Errors
+    /// [`ProcessError`] from the runtime.
+    pub fn process(&mut self, frames: usize) -> Result<(), ProcessError> {
+        self.clock.store(self.cursor, Ordering::Relaxed);
+        self.rt.process(frames, &self.ctx)?;
+        if frames > 0 {
+            self.processed_frames
+                .fetch_add(frames as u64, Ordering::Relaxed);
+            self.cursor = self.cursor.saturating_add(frames as u64);
+        }
+        Ok(())
+    }
+
+    /// Reads one boundary output after a callback — see
+    /// [`RtRuntime::output_reader`]. RT-suitable.
+    pub fn output_reader(&self, port: PortId) -> Option<Ref<'_, Slot>> {
+        self.rt.output_reader(port)
+    }
+}
+
 impl RoutingEngine {
     /// Creates an engine over `engine` geometry bound to one runtime
     /// instance and clock epoch. Requests carrying a different
@@ -412,14 +476,16 @@ impl RoutingEngine {
             engine.sample_rate,
         );
         rt.set_probe_deck(deck);
+        let processed_frames = Arc::new(AtomicU64::new(0));
         Self {
             engine,
             project_rt: GraphProject::new(),
             compiler: Compiler::new(config),
             graph,
-            rt,
-            ctx: RtContext::mint(),
+            rt: Some(rt),
+            ctx: Some(RtContext::mint()),
             clock: Arc::new(AtomicU64::new(0)),
+            processed_frames,
             cursor: 0,
             state: DriverState::Stopped,
             producers: Vec::new(),
@@ -988,6 +1054,7 @@ impl RoutingEngine {
                     generation,
                     project_revision: revision,
                     frames: 0,
+                    start_frames: self.processed_frames.load(Ordering::Relaxed),
                 });
                 Ok(self.record_state(
                     Some(request_id),
@@ -1454,22 +1521,15 @@ impl RoutingEngine {
         for index in 0..blocks as u64 {
             let PumpPolicy::Every(n) = policy;
             if n > 0 && index % n == 0 {
-                for producer in &mut self.producers {
-                    for _ in 0..64 {
-                        if !matches!(producer.pump(), Ok(PumpOutcome::Pushed)) {
-                            break;
-                        }
-                    }
-                }
+                let _ = self.pump_prefetch();
             }
-            self.clock.store(self.cursor, Ordering::Relaxed);
-            self.rt.process(block, &self.ctx)?;
-            self.observe_activation(block as u64);
+            self.process_rt(block)?;
+            self.observe_activation();
             if let Some(window) = self.note_processed_block(block as u64) {
                 observe(window);
             }
             if let Some(port) = self.device_in
-                && let Some(slot) = self.rt.output_reader(port)
+                && let Some(slot) = self.rt.as_ref().and_then(|rt| rt.output_reader(port))
             {
                 for (c, channel_pcm) in pcm.iter_mut().enumerate() {
                     if let Some(channel) = slot.data.channel(c) {
@@ -1477,7 +1537,6 @@ impl RoutingEngine {
                     }
                 }
             }
-            self.cursor += block as u64;
         }
         let mut crc = 0_u64;
         for channel in &pcm {
@@ -1513,12 +1572,11 @@ impl RoutingEngine {
             for nonce in &self.drain_nonces {
                 nonce.fetch_add(1, Ordering::Relaxed);
             }
-            self.clock.store(self.cursor, Ordering::Relaxed);
-            let processed = self.rt.process(self.engine.block_frames, &self.ctx).is_ok();
+            let processed = self.process_rt(self.engine.block_frames).is_ok();
             // The drain pass can activate a pending plan — observe it
             // so activation evidence and lease teardown do not wait
             // for the next `run`.
-            self.observe_activation(self.engine.block_frames as u64);
+            self.observe_activation();
             if processed
                 && let Some(window) = self.note_processed_block(self.engine.block_frames as u64)
             {
@@ -1652,11 +1710,12 @@ impl RoutingEngine {
     /// Compares the RT-observed active generation against the pending
     /// publish and, on agreement after real frames, transitions the
     /// receipt to `Active` and records last-good.
-    fn observe_activation(&mut self, frames: u64) {
+    fn observe_activation(&mut self) {
+        let processed = self.processed_frames.load(Ordering::Relaxed);
         let Some(pending) = self.ledger.pending.as_mut() else {
             return;
         };
-        pending.frames += frames;
+        pending.frames = processed.saturating_sub(pending.start_frames);
         let observed = self.graph.status().snapshot().active_generation;
         if observed != pending.generation || pending.frames == 0 {
             return;
@@ -1768,6 +1827,283 @@ impl RoutingEngine {
         };
         self.ledger.receipt = Some(receipt.clone());
         receipt
+    }
+
+    /// Processes one block through the still-attached headless RT half.
+    fn process_rt(&mut self, frames: usize) -> Result<(), ProcessError> {
+        self.clock.store(self.cursor, Ordering::Relaxed);
+        let rt = self.rt.as_mut().expect("headless RT half is attached");
+        let ctx = self.ctx.as_ref().expect("headless RT context is attached");
+        rt.process(frames, ctx)?;
+        if frames > 0 {
+            self.processed_frames
+                .fetch_add(frames as u64, Ordering::Relaxed);
+            self.cursor = self.cursor.saturating_add(frames as u64);
+        }
+        Ok(())
+    }
+
+    /// Pumps each prefetch producer once in the same bounded batch the
+    /// headless run loop uses. Returns the number of ring items pushed.
+    /// Non-RT only: decode and source I/O belong to this control side.
+    pub fn pump_prefetch(&mut self) -> usize {
+        let mut pushed = 0;
+        for producer in &mut self.producers {
+            for _ in 0..64 {
+                if matches!(producer.pump(), Ok(PumpOutcome::Pushed)) {
+                    pushed += 1;
+                } else {
+                    break;
+                }
+            }
+        }
+        pushed
+    }
+
+    /// Polls lock-free RT activation/frame telemetry and updates the
+    /// activation receipt. Non-RT only; safe to call while a split
+    /// callback owner continues processing.
+    pub fn poll_activation(&mut self) -> Option<&RoutingActivationReceipt> {
+        self.observe_activation();
+        self.receipt()
+    }
+
+    /// The graph output tap (device sink input port) of the latest
+    /// published plan. Non-RT metadata used by the caller to identify
+    /// which boundary output the callback owner may drain.
+    #[must_use]
+    pub const fn device_input(&self) -> Option<PortId> {
+        self.device_in
+    }
+
+    /// Splits this headless engine once into its non-RT control owner
+    /// and callback-owned RT half. Consuming `self` makes the move
+    /// one-shot by type: no second `RtRuntime` can be vended, and the
+    /// returned [`RoutingControl`] exposes no processing method.
+    ///
+    /// # Panics
+    /// Panics only if the private constructor invariant that the RT half
+    /// is still attached has already been broken inside this module;
+    /// consuming `self` makes that unreachable through the public API.
+    #[must_use]
+    pub fn split_rt_ownership(mut self) -> (RoutingControl, RoutingRt) {
+        let rt = self.rt.take().expect("RT runtime present before split");
+        let ctx = self.ctx.take().expect("RT context present before split");
+        let half = RoutingRt {
+            rt,
+            ctx,
+            clock: Arc::clone(&self.clock),
+            processed_frames: Arc::clone(&self.processed_frames),
+            cursor: self.cursor,
+        };
+        (RoutingControl { engine: self }, half)
+    }
+}
+
+impl RoutingControl {
+    /// Replaces the processor host used by future prepares.
+    pub fn set_processor_host(&mut self, host: Box<dyn ProcessorHost>) {
+        self.engine.set_processor_host(host);
+    }
+
+    /// Prepares one routing build on the non-RT owner.
+    ///
+    /// # Errors
+    /// [`RoutingFault`] from the underlying activation owner.
+    pub fn prepare(
+        &mut self,
+        request: &RoutingCompileRequest,
+        project: &Project,
+        revision: ProjectRevision,
+        deps: RoutingDeps<'_>,
+    ) -> Result<RoutingPrepare, RoutingFault> {
+        self.engine.prepare(request, project, revision, deps)
+    }
+
+    /// Publishes a prepared plan on the non-RT owner.
+    ///
+    /// # Errors
+    /// [`RoutingFault`] from the underlying activation owner.
+    pub fn publish(
+        &mut self,
+        prepared: PreparedRouting,
+        project: &Project,
+        revision: ProjectRevision,
+    ) -> Result<RoutingActivationReceipt, RoutingFault> {
+        self.engine.publish(prepared, project, revision)
+    }
+
+    /// Reconciles published state against a non-RT project snapshot.
+    #[must_use]
+    pub fn reconcile(
+        &mut self,
+        project: &Project,
+        revision: ProjectRevision,
+        engine_config_generation: u64,
+        source_format_generation: u64,
+    ) -> RoutingReconcileReport {
+        self.engine.reconcile(
+            project,
+            revision,
+            engine_config_generation,
+            source_format_generation,
+        )
+    }
+
+    /// Pumps non-RT prefetch producers once.
+    pub fn pump_prefetch(&mut self) -> usize {
+        self.engine.pump_prefetch()
+    }
+
+    /// Polls RT activation evidence without owning the callback.
+    pub fn poll_activation(&mut self) -> Option<&RoutingActivationReceipt> {
+        self.engine.poll_activation()
+    }
+
+    /// Drains retired plans/processors on the non-RT owner.
+    pub fn collect(&mut self) -> usize {
+        self.engine.collect()
+    }
+
+    /// The latest activation receipt.
+    #[must_use]
+    pub fn receipt(&self) -> Option<&RoutingActivationReceipt> {
+        self.engine.receipt()
+    }
+
+    /// Shared RT status counters.
+    #[must_use]
+    pub fn rt_status(&self) -> SharedStatusSnapshot {
+        self.engine.rt_status()
+    }
+
+    /// The latest generation-scoped source map.
+    #[must_use]
+    pub fn source_map(&self) -> Option<&RoutingSourceMap> {
+        self.engine.source_map()
+    }
+
+    /// The published device output tap.
+    #[must_use]
+    pub const fn device_input(&self) -> Option<PortId> {
+        self.engine.device_input()
+    }
+
+    /// Per-content playback statistics.
+    #[must_use]
+    pub fn stats(&self) -> &[(NodeContent, Arc<PlaybackStats>)] {
+        self.engine.stats()
+    }
+
+    /// Takes a one-shot non-RT processor control handle.
+    pub fn take_processor_control(
+        &mut self,
+        generation: u64,
+        processor: ProcessorId,
+    ) -> Option<ProcessorControl> {
+        self.engine.take_processor_control(generation, processor)
+    }
+
+    /// Vends non-RT plugin-state endpoints for a generation.
+    #[must_use]
+    pub fn plugin_state_handles(
+        &self,
+        generation: u64,
+    ) -> Vec<crate::plugin_state::PluginStateEndpoint> {
+        self.engine.plugin_state_handles(generation)
+    }
+
+    /// Declares a probe cursor discontinuity from the non-RT owner.
+    ///
+    /// # Errors
+    /// [`ProbeRequestError::Broker`] when the bounded command channel is full.
+    pub fn declare_probe_discontinuity(&mut self) -> Result<(), ProbeRequestError> {
+        self.engine.declare_probe_discontinuity()
+    }
+
+    /// Requests semantic probe observation.
+    ///
+    /// # Errors
+    /// [`ProbeRequestError`] from the probe control owner.
+    pub fn probe_request(
+        &mut self,
+        project: &Project,
+        key: ProbeSubscriptionKey,
+        mode: ProbeMode,
+    ) -> Result<(), ProbeRequestError> {
+        self.engine.probe_request(project, key, mode)
+    }
+
+    /// Changes a probe mode.
+    ///
+    /// # Errors
+    /// [`ProbeRequestError`] from the probe control owner.
+    pub fn probe_set_mode(
+        &mut self,
+        key: ProbeSubscriptionKey,
+        mode: ProbeMode,
+    ) -> Result<(), ProbeRequestError> {
+        self.engine.probe_set_mode(key, mode)
+    }
+
+    /// Starts a bounded probe capture.
+    ///
+    /// # Errors
+    /// [`ProbeRequestError`] from the probe control owner.
+    pub fn probe_capture(
+        &mut self,
+        key: ProbeSubscriptionKey,
+        max_frames: u64,
+    ) -> Result<(), ProbeRequestError> {
+        self.engine.probe_capture(key, max_frames)
+    }
+
+    /// Stops an in-flight probe capture.
+    ///
+    /// # Errors
+    /// [`ProbeRequestError`] from the probe control owner.
+    pub fn probe_stop_capture(
+        &mut self,
+        key: ProbeSubscriptionKey,
+    ) -> Result<(), ProbeRequestError> {
+        self.engine.probe_stop_capture(key)
+    }
+
+    /// Removes a probe subscription.
+    ///
+    /// # Errors
+    /// [`ProbeRequestError`] from the probe control owner.
+    pub fn probe_remove(&mut self, key: ProbeSubscriptionKey) -> Result<(), ProbeRequestError> {
+        self.engine.probe_remove(key)
+    }
+
+    /// Drains probe events on the non-RT owner.
+    pub fn probe_drain(&mut self, f: impl FnMut(ProbeEvent<'_>)) -> usize {
+        self.engine.probe_drain(f)
+    }
+
+    /// Probe binding ledger.
+    #[must_use]
+    pub fn probe_bindings(&self) -> &BTreeMap<ProbeSubscriptionKey, SemanticProbeBinding> {
+        self.engine.probe_bindings()
+    }
+
+    /// Closed probe capture segments.
+    #[must_use]
+    pub fn probe_segments(&self) -> &[ProbeCaptureSegment] {
+        self.engine.probe_segments()
+    }
+
+    /// Probe loss counters.
+    #[must_use]
+    pub fn probe_counts(&self) -> ProbeCounts {
+        self.engine.probe_counts()
+    }
+
+    /// Probe cursor-series time context.
+    #[must_use]
+    pub fn probe_time_context(&self) -> &ruviform_audio::typed::probe::ProbeTimeContext {
+        self.engine.probe_time_context()
     }
 }
 

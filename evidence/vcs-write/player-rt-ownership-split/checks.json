@@ -1,0 +1,92 @@
+[
+  {
+    "command": "mise run fmt-check",
+    "sha": "a6a58521c31ca1a9c5bb607e63db533fd88a7d54",
+    "os": "Microsoft Windows NT 10.0.26300.0",
+    "arch": "X64",
+    "started_utc": "2026-12-04T09:20:07.2137616+00:00",
+    "ended_utc": "2026-12-04T09:20:08.2951079+00:00",
+    "exit_code": 1,
+    "log": "fmt.log"
+  },
+  {
+    "command": "mise exec -- cargo fmt -p synvelis-player -- --check",
+    "sha": "a6a58521c31ca1a9c5bb607e63db533fd88a7d54",
+    "os": "Microsoft Windows NT 10.0.26300.0",
+    "arch": "X64",
+    "started_utc": "2026-12-04T09:20:08.3159806+00:00",
+    "ended_utc": "2026-12-04T09:20:09.8667380+00:00",
+    "exit_code": 0,
+    "log": "fmt-package.log"
+  },
+  {
+    "command": "mise run check synvelis-player",
+    "sha": "a6a58521c31ca1a9c5bb607e63db533fd88a7d54",
+    "os": "Microsoft Windows NT 10.0.26300.0",
+    "arch": "X64",
+    "started_utc": "2026-12-04T09:20:09.8686511+00:00",
+    "ended_utc": "2026-12-04T09:20:12.2625438+00:00",
+    "exit_code": 0,
+    "log": "check-player.log"
+  },
+  {
+    "command": "mise run lint synvelis-player",
+    "sha": "a6a58521c31ca1a9c5bb607e63db533fd88a7d54",
+    "os": "Microsoft Windows NT 10.0.26300.0",
+    "arch": "X64",
+    "started_utc": "2026-12-04T09:20:12.2642479+00:00",
+    "ended_utc": "2026-12-04T09:20:15.1198283+00:00",
+    "exit_code": 0,
+    "log": "lint-player.log"
+  },
+  {
+    "command": "mise run test synvelis-player",
+    "sha": "a6a58521c31ca1a9c5bb607e63db533fd88a7d54",
+    "os": "Microsoft Windows NT 10.0.26300.0",
+    "arch": "X64",
+    "started_utc": "2026-12-04T09:20:15.1212468+00:00",
+    "ended_utc": "2026-12-04T09:20:28.7487894+00:00",
+    "exit_code": 0,
+    "log": "test-player.log"
+  },
+  {
+    "command": "mise run test synvelis-player --test vcs_w06_rt_split -- -- --nocapture",
+    "sha": "a6a58521c31ca1a9c5bb607e63db533fd88a7d54",
+    "os": "Microsoft Windows NT 10.0.26300.0",
+    "arch": "X64",
+    "started_utc": "2026-12-04T09:20:28.7504221+00:00",
+    "ended_utc": "2026-12-04T09:20:32.3301379+00:00",
+    "exit_code": 0,
+    "log": "rt-split.log"
+  },
+  {
+    "command": "mise run test synvelis-player --test vcs_w06_rt -- -- --nocapture",
+    "sha": "a6a58521c31ca1a9c5bb607e63db533fd88a7d54",
+    "os": "Microsoft Windows NT 10.0.26300.0",
+    "arch": "X64",
+    "started_utc": "2026-12-04T09:20:32.3315529+00:00",
+    "ended_utc": "2026-12-04T09:20:34.0623438+00:00",
+    "exit_code": 0,
+    "log": "vcs-w06-rt.log"
+  },
+  {
+    "command": "mise run test-rt",
+    "sha": "a6a58521c31ca1a9c5bb607e63db533fd88a7d54",
+    "os": "Microsoft Windows NT 10.0.26300.0",
+    "arch": "X64",
+    "started_utc": "2026-12-04T09:20:34.0633640+00:00",
+    "ended_utc": "2026-12-04T09:21:09.3554906+00:00",
+    "exit_code": 0,
+    "log": "test-rt.log"
+  },
+  {
+    "command": "mise exec -- prek run --all-files",
+    "sha": "a6a58521c31ca1a9c5bb607e63db533fd88a7d54",
+    "os": "Microsoft Windows NT 10.0.26300.0",
+    "arch": "X64",
+    "started_utc": "2026-12-04T09:21:09.3566649+00:00",
+    "ended_utc": "2026-12-04T09:21:10.2883356+00:00",
+    "exit_code": 0,
+    "log": "prek.log"
+  }
+]

@@ -58,3 +58,9 @@ Pending 永続化後の実 child kill（保存済み pre/postimage）と、本�
 `mise run test synvelis-workspace --test vcs_w06_session_merge -- -- --nocapture` と `mise run test synvelis-workspace --test vcs_w06_composition -- -- --nocapture` がこの slice の直接回帰である。既存 W01〜W05 の低水準 Git/merge/journal 契約は変えず、`vcs_w06_merge_faults`・`vcs_w06_process_recovery`・`test-vcs-write`・`test-vcs-write-timeout` を再実行する。
 
 この slice は RT ownership split、app adapter 分割、production headless integration、OS audio/EXT-L3 を実装しない。`VCSW-FAULT-06-PROD-HEADLESS` と `VCSW-FAULT-06-OS-AUDIO` は Required / NotRun のままとし、session seam の headless Pass をそれらへ転用しない。macOS/Linux OS-L1、GUI-L2、EXT-L3 はこの Windows ローカル検証では NotRun であり、merge 後の対象 SHA の CI 証拠で確認する。
+
+## player RT ownership split slice
+
+2026-12-04 の S1 では、`synvelis-player::RoutingEngine` から callback 用 `RoutingRt` を一度だけ move する公開 seam を追加する。最終 Case は [W06 一覧](vcs-w06-integration.md) の `VCSW-S1-PLAYER-RT-SPLIT` を参照する。直接回帰は `mise run test synvelis-player --test vcs_w06_rt_split -- -- --nocapture`、既存の弱めない回帰は `mise run test synvelis-player --test vcs_w06_rt -- -- --nocapture` と `mise run test-rt` である。
+
+この slice は production session/app integration、OS audio、EXT-L3、GUI を実装しない。`VCSW-FAULT-06-PROD-HEADLESS` と `VCSW-FAULT-06-OS-AUDIO` は Required / NotRun のままとし、player split の headless Pass をそれらへ転用しない。macOS/Linux OS-L1 と GUI-L2 はこの Windows ローカル検証では NotRun であり、merge 後の対象 SHA の CI 証拠で確認する。実行記録は [player RT ownership split 台帳](../../evidence/vcs-write/player-rt-ownership-split/ledger.md) に残す。
