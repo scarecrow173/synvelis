@@ -1,0 +1,5 @@
+
+running 1 test
+test rt_alloc_oracle_detects_caller_thread_allocation ... memory allocation of 256 bytes failed
+memory allocation of 30 bytes failed
+skipping backtrace printing to avoid potential recursion

@@ -1,0 +1,8 @@
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+s_boundary_rt.rs (target/debug/deps/tim03_process_boundary_rt-766d15c800debc23)

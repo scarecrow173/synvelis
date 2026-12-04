@@ -1,0 +1,14 @@
+== targeted-final ==
+[test] $ cargo test --locked -p synvelis-player --test tim03_process_boundary_rt
+   Compiling synvelis-player v0.1.0 (G:\orca\workspaces\synvelis\sv127-rt-allocation-boundary\crates\synvelis-player)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.38s
+     Running tests\tim03_process_boundary_rt.rs (target\debug\deps\tim03_process_boundary_rt-ad0e377e5f5435eb.exe)
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
+
+mbx[cache]: 0 hits, 0 misses, 1 incremental; 0 B downloaded, 0 B uploaded, 0 B stored locally
+mbx[savings]: 404277 compilations retrieved with a straight face.

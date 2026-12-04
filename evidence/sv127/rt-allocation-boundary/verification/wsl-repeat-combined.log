@@ -1,0 +1,800 @@
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+run=1 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+run=2 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+run=3 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+run=4 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+run=5 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+run=6 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+run=7 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+run=8 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+run=9 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+run=10 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+run=11 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+run=12 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+run=13 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+run=14 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+run=15 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+run=16 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+run=17 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+run=18 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+run=19 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+run=20 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+run=21 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+run=22 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+run=23 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+run=24 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+run=25 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+run=26 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+run=27 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+run=28 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+run=29 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+run=30 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+run=31 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+run=32 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+run=33 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+run=34 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+run=35 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+run=36 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+run=37 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+run=38 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+run=39 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+run=40 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+run=41 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+run=42 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+run=43 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+run=44 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+run=45 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+run=46 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+run=47 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+run=48 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+run=49 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+run=50 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+run=51 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+run=52 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+run=53 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+run=54 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+run=55 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+run=56 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+run=57 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+run=58 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+run=59 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+run=60 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+run=61 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+run=62 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+run=63 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+run=64 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+run=65 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+run=66 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+run=67 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+run=68 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+run=69 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+run=70 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+run=71 exit=0
+
+running 2 tests
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+test rt_process_boundary_hot_path_alloc_free ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+run=72 exit=0
+
+running 2 tests
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+test rt_process_boundary_hot_path_alloc_free ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+run=73 exit=0
+
+running 2 tests
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+test rt_process_boundary_hot_path_alloc_free ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.21s
+
+run=74 exit=0
+
+running 2 tests
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+test rt_process_boundary_hot_path_alloc_free ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+run=75 exit=0
+
+running 2 tests
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+test rt_process_boundary_hot_path_alloc_free ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+
+run=76 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+run=77 exit=0
+
+running 2 tests
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+test rt_process_boundary_hot_path_alloc_free ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+run=78 exit=0
+
+running 2 tests
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+test rt_process_boundary_hot_path_alloc_free ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+
+run=79 exit=0
+
+running 2 tests
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+test rt_process_boundary_hot_path_alloc_free ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+run=80 exit=0
+
+running 2 tests
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+test rt_process_boundary_hot_path_alloc_free ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.22s
+
+run=81 exit=0
+
+running 2 tests
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+test rt_process_boundary_hot_path_alloc_free ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+
+run=82 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+run=83 exit=0
+
+running 2 tests
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+test rt_process_boundary_hot_path_alloc_free ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+run=84 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+run=85 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+run=86 exit=0
+
+running 2 tests
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+test rt_process_boundary_hot_path_alloc_free ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+
+run=87 exit=0
+
+running 2 tests
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+test rt_process_boundary_hot_path_alloc_free ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
+
+run=88 exit=0
+
+running 2 tests
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+test rt_process_boundary_hot_path_alloc_free ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+
+run=89 exit=0
+
+running 2 tests
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+test rt_process_boundary_hot_path_alloc_free ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+
+run=90 exit=0
+
+running 2 tests
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+test rt_process_boundary_hot_path_alloc_free ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+run=91 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+run=92 exit=0
+
+running 2 tests
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+test rt_process_boundary_hot_path_alloc_free ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+run=93 exit=0
+
+running 2 tests
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+test rt_process_boundary_hot_path_alloc_free ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+run=94 exit=0
+
+running 2 tests
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+test rt_process_boundary_hot_path_alloc_free ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+run=95 exit=0
+
+running 2 tests
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+test rt_process_boundary_hot_path_alloc_free ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+run=96 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+run=97 exit=0
+
+running 2 tests
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+test rt_process_boundary_hot_path_alloc_free ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+run=98 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+
+run=99 exit=0
+
+running 2 tests
+test rt_process_boundary_hot_path_alloc_free ... ok
+test rt_alloc_oracle_detects_caller_thread_allocation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+run=100 exit=0
