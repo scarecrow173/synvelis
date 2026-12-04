@@ -10,6 +10,13 @@ Windows x86_64 / Rust 1.99.1。対象は origin/main `dc932999f0a6c55d7b5a60a92b
 - RT: `mise run test-rt` は exit 0。outcome/receipt adoptionによる RT NoAlloc/NoBlock 後退は観測されなかった。
 - 非 Claim: production scan/registry、same-window multi-event automation、same-instant duplicate、same-plugin simultaneous ordering、arbitrary interior transport command、GUI-L2/EXT-L3、macOS/Linux runtime、3OS CI、AudioLens cross-consumer、degradation/restart/recovery/UI policy。
 
+
+## pstack Verification
+
+- Runtime Verification: Pass（required runtime scope）。pstack GUI runtime drive は NotApplicable（本 slice は GUI/Native Dock ではなく headless production control/plugin ABI 境界）。canonical runtime evidence は、実 VST3/CLAP fixture binary・実 runner child process・production composition/control drain を使う `test-tim03-fault-isolation`、`test-tim03-stateful-boundary`、`test-tim03-capability-matrix`、`test-tim03-l1`、`test-tim03-transport`、`test-pc-c4-l1`、および RT contract の `test-rt` が exit 0 だったことである。
+- Formal Verification: NotRun。formal verification 対象の journal wire codec、authorization boundary、concurrency/model proof target を変更していないため。`check`/`lint`/`test` と typed boundary oracle は canonical 検証だが formal proof とは主張しない。
+- pstack session subagent review: NotRun。ユーザー指定どおり quota escalation avoidance のため pstack session subagents / swarm / poteto-agent を使わず、親セッションで直接調査・実装・検証した。
+
 ## Canonical verification
 
 | command | exit | verdict |
