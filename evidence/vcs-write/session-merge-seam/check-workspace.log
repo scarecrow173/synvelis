@@ -1,0 +1,3 @@
+[check] $ cargo check --locked --all-targets -p synvelis-workspace
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.78s
+mbx[savings]: the running total stands at 6d 17h across 12553 builds. nobody is counting except the box.
