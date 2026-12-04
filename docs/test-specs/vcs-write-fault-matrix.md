@@ -44,3 +44,9 @@ library の通常検証と deadline Case は `pwsh -NoProfile -File evidence/vcs
 ## RT process と Apply process kill の追加 Case
 
 Pending 永続化後の実 child kill（保存済み pre/postimage）と、本番 RtRuntime::process を headless で駆動する PCM/no-alloc Case を追加した。独立 Oracle・再実行方法・未保証範囲は [追加台帳](../../evidence/vcs-write/rt-process/ledger.md) を参照する。既存統合台帳は当時の証拠として保持する。
+
+## 製品 RT/session 接続の調査 slice
+
+2026-12-04 の調査では、既存 RT process evidence が別所有者の headless 構成に留まる理由を、製品 composition の所有関係まで追った。結論と次の実装単位は [production RT/session 台帳](../../evidence/vcs-write/production-rt-session/ledger.md) に記録する。
+
+この slice は製品コードを変更しない。`VCSW-FAULT-06-PROD-HEADLESS` と `VCSW-FAULT-06-OS-AUDIO` は Required / NotRun のままとし、既存の `vcs_w06_rt`、write/merge、read-only evidence の結果をこれらの Caseへ転用しない。OS audio device を接続する EXT-L3 は、この slice では実行しない。

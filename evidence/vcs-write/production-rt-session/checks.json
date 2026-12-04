@@ -1,0 +1,82 @@
+[
+  {
+    "command": "mise run fmt-check",
+    "sha": "ec4cb76c0ef1232fe307c7e46d4db82e45c27964",
+    "os": "Microsoft Windows NT 10.0.26300.0",
+    "arch": "X64",
+    "started_utc": "2026-12-04T06:07:59.3964270+00:00",
+    "ended_utc": "2026-12-04T06:08:01.0438687+00:00",
+    "exit_code": 1,
+    "log": "fmt.log"
+  },
+  {
+    "command": "mise exec -- cargo fmt -p synvelis-library -p synvelis-project -p synvelis-player -p synvelis-workspace -- --check",
+    "sha": "ec4cb76c0ef1232fe307c7e46d4db82e45c27964",
+    "os": "Microsoft Windows NT 10.0.26300.0",
+    "arch": "X64",
+    "started_utc": "2026-12-04T06:08:01.0848150+00:00",
+    "ended_utc": "2026-12-04T06:08:08.2923599+00:00",
+    "exit_code": 0,
+    "log": "fmt-package.log"
+  },
+  {
+    "command": "mise run test-vcs-write",
+    "sha": "ec4cb76c0ef1232fe307c7e46d4db82e45c27964",
+    "os": "Microsoft Windows NT 10.0.26300.0",
+    "arch": "X64",
+    "started_utc": "2026-12-04T06:08:08.2956263+00:00",
+    "ended_utc": "2026-12-04T06:09:42.5439797+00:00",
+    "exit_code": 0,
+    "log": "test-vcs-write.log"
+  },
+  {
+    "command": "mise run test-vcs-write-timeout",
+    "sha": "ec4cb76c0ef1232fe307c7e46d4db82e45c27964",
+    "os": "Microsoft Windows NT 10.0.26300.0",
+    "arch": "X64",
+    "started_utc": "2026-12-04T06:09:42.5452151+00:00",
+    "ended_utc": "2026-12-04T06:10:50.3960720+00:00",
+    "exit_code": 0,
+    "log": "test-vcs-write-timeout.log"
+  },
+  {
+    "command": "mise run test synvelis-project --test vcs_w06_process_recovery -- -- --nocapture",
+    "sha": "ec4cb76c0ef1232fe307c7e46d4db82e45c27964",
+    "os": "Microsoft Windows NT 10.0.26300.0",
+    "arch": "X64",
+    "started_utc": "2026-12-04T06:10:50.3975269+00:00",
+    "ended_utc": "2026-12-04T06:10:57.3769661+00:00",
+    "exit_code": 0,
+    "log": "process-recovery.log"
+  },
+  {
+    "command": "mise run test synvelis-player --test vcs_w06_rt -- -- --nocapture",
+    "sha": "ec4cb76c0ef1232fe307c7e46d4db82e45c27964",
+    "os": "Microsoft Windows NT 10.0.26300.0",
+    "arch": "X64",
+    "started_utc": "2026-12-04T06:10:57.3780129+00:00",
+    "ended_utc": "2026-12-04T06:11:30.9977554+00:00",
+    "exit_code": 0,
+    "log": "rt-process.log"
+  },
+  {
+    "command": "mise run test-rt",
+    "sha": "ec4cb76c0ef1232fe307c7e46d4db82e45c27964",
+    "os": "Microsoft Windows NT 10.0.26300.0",
+    "arch": "X64",
+    "started_utc": "2026-12-04T06:11:30.9988185+00:00",
+    "ended_utc": "2026-12-04T06:24:22.2708881+00:00",
+    "exit_code": 0,
+    "log": "test-rt.log"
+  },
+  {
+    "command": "mise exec -- prek run --all-files",
+    "sha": "ec4cb76c0ef1232fe307c7e46d4db82e45c27964",
+    "os": "Microsoft Windows NT 10.0.26300.0",
+    "arch": "X64",
+    "started_utc": "2026-12-04T06:24:22.2721937+00:00",
+    "ended_utc": "2026-12-04T06:24:26.8490476+00:00",
+    "exit_code": 1,
+    "log": "prek.log"
+  }
+]
