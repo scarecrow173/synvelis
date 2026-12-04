@@ -596,3 +596,9 @@ slice 19 の outcome 分割を、固定長 parent へ再利用できる共有 he
 `T = 16..=19` の固定長 parent を、先頭フレームの CRC 不一致、seq 不一致、受理と、受理後の第2ヘッダー terminal の bad magic、bad version、bad reserved、declared length、truncated payload-or-crc に分解する。代表 parent は `trailing::p00::t16` と `trailing::p04::t19` で、子は正規入口で `KANI_PACKAGE=synvelis-gateway KANI_HARNESS=outcomes::p00_t16 KANI_JOBS=1 mise run test-formal-kani` または `outcomes::p04_t19` を指定して選択する。
 
 `T <= 19` では payload 長0の第2フレームでも CRC field まで収まらない。したがって terminal には第2 CRC/seq がなく、cap 超過は `BadLength`、cap 内の宣言長は `TornTail` である。各子は本番 `replay` を呼び、停止理由、prefix、受理数、payload、0起点 seq、CleanEnd の同値、verified prefix の再 replay を検査する。分類条件は検査順に沿った排他的な決定木で、wire 検査順、production seam、oracle、unwinding assertion を変更しない。coverage accounting、実走 verdict、cost、mutation/revert は [slice21 evidence](../../evidence/sv659/slice21-report.md) に記録し、全域 Sync Commit は更新しない。
+
+## synvelis#659 slice 22 K-GJ-01 header-only terminal の parent 一般化
+
+slice 21 の terminal 分割を `trailing::p01::t17` と `trailing::p02::t18` へ coverage-preserving に適用する。共通の compile-time 形状は `16 <= T <= 19` かつ `P + T <= 24` であり、後者は `n = 20 + P + T <= 44` と同値である。子は正規入口で `KANI_PACKAGE=synvelis-gateway KANI_HARNESS=outcomes::p01_t17 KANI_JOBS=1 mise run test-formal-kani` または `outcomes::p02_t18` を指定して選択する。
+
+各 parent は、先頭フレームの CRC 不一致、seq 不一致、受理と、受理後の bad magic、bad version、bad reserved、cap 超過 declared length、cap 内 truncated payload-or-crc の7件へ分解する。`T <= 19` では第2 CRC/seq に到達しない。oracle、production seam、wire 検査順、payload の任意性、unwinding assertion は変更しない。coverage accounting、実走 verdict、cost、mutation/revert、未完走時の原因分類は [slice22 evidence](../../evidence/sv659/slice22-report.md) に記録し、全域 Sync Commit は更新しない。

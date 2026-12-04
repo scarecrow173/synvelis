@@ -520,3 +520,13 @@ coverage は slice 19 と同じ三分解に依存する。独立 CRC を `C`、�
 分割は完全フレームの三結果と header-only terminal の五種別を組み合わせた7件である。先頭フレームは `S != C`、`S = C ∧ s != e`、`S = C ∧ s = e` に分ける。先頭拒否では後続 byte を読まないので第2ヘッダーは任意のままとする。先頭受理時だけ、第2ヘッダーを bad magic、bad version、bad reserved、cap 超過の declared length、cap 内の長さによる truncated payload-or-crc に分ける。この5分類は wire 検査順の決定木であり、bad magic では後続 field を任意に残し、bad version では magic のみ正常、bad reserved では magic/version のみ正常とする。宣言長は `> MAX_PAYLOAD` と `<= MAX_PAYLOAD` に排他的に分かれ、`T <= 19` では後者が常に `TornTail` である。
 
 分類条件は oracle を弱めない。bad version 以降で前段 field に正常値を書き込むのは、その terminal class の必要条件を明示するだけであり、seq、宣言長、後続 byte、payload、先頭 CRC 構成は任意に残す。`T = 16..=19` では第2 CRC/seq へ到達しないため、これらを分解対象に含めないことが全域性の欠落ではない。matrix は親2行を外した407行へ子14行を加えた421行で accounting し、実走結果は [slice21 evidence](../../evidence/sv659/slice21-report.md) に記録する。production seam、wire 検査順、CRC、seq、payload copy、prefix 再 replay、unwinding assertion は変更しない。
+
+## slice 22 K-GJ-01 header-only terminal 分割の parent 一般化
+
+slice 21 の header-only terminal 分割は代表 parent へ適用したものであり、個別 parent の形状検査は macro 内に残っていた。slice 22 では、この条件を `valid_header_without_crc_shape` へ集約し、`16 <= T <= 19` と `P + T <= 24` を compile-time 制約として明示する。後者は先頭20 byteを含む入力が `n = 20 + P + T <= 44` の固定長領域に収まることと同値である。`T = 16..=19` では第2フレームの CRC field が収まらず、terminal は第2ヘッダーの検査順と宣言長だけで決まる。payload copy、宣言長、cap 判定、wire 検査順を production 側へ移したり、terminal を固定値へ限定したりはしない。
+
+対象は、slice 21 後も coverage 上 Required / NotRun のままだった `trailing::p01::t17`（n=38）と `trailing::p02::t18`（n=40）である。両方とも既存 helper が同じ7分類を落とさず生成でき、child filter の重複はない。完走可能性を評価するため、n=44 へ達する最大形状ではなく、非零 payload と中間の残量を持つ2件を選ぶ。payload 長や cap 条件を別途固定しなければ terminal を一意に決められない parent には、この helper を適用しない。
+
+各 parent の分割は slice 21 と同じく、先頭フレームの CRC 不一致、seq 不一致、受理と、受理後の bad magic、bad version、bad reserved、cap 超過 declared length、cap 内 truncated payload-or-crc である。先頭拒否の2件では第2ヘッダーを読まないため後続 byte は任意のままとし、先頭受理時だけ terminal 条件を課す。bad version 以降で前段 field に正常値を書き込むのは class の必要条件を明示するだけで、seq、宣言長、後続 byte、payload、先頭 CRC 構成は任意に残す。
+
+coverage accounting は、slice 21 の421行から親2行を外した419行へ子14行を加えた433行である。親行と diagnostic run は二重計上しない。実走 verdict、cost、mutation/revert、未完走時の原因分類は [slice22 evidence](../../evidence/sv659/slice22-report.md) に記録する。production seam、wire 検査順、CRC、seq、payload copy、prefix 再 replay、unwinding assertion は変更しない。全域 Sync Commit は更新しない。
