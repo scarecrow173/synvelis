@@ -11,6 +11,22 @@ enum FrameOutcome {
     Accepted,
 }
 
+#[derive(Clone, Copy)]
+enum HeaderTerminal {
+    BadMagic,
+    BadVersion,
+    BadReserved,
+    DeclaredLength,
+    TruncatedPayloadOrCrc,
+}
+
+#[derive(Clone, Copy)]
+enum HeaderWithoutCrcOutcome {
+    FirstBadChecksum,
+    FirstSequenceGap,
+    AcceptedTerminal(HeaderTerminal),
+}
+
 fn constrain_complete_frame(frame: &mut [u8], expected_seq: u64, outcome: FrameOutcome) {
     match outcome {
         FrameOutcome::BadChecksum => {}
@@ -41,6 +57,62 @@ fn check_short_tail<const N: usize, const FIRST_END: usize>(first: FrameOutcome)
         FrameOutcome::BadChecksum => (StopReason::BadChecksum, 0, 0),
         FrameOutcome::SequenceGap => (StopReason::SequenceGap, 0, 0),
         FrameOutcome::Accepted => (short_tail_stop(N - FIRST_END), FIRST_END, 1),
+    };
+    assert_expected::<FIRST_END, FIRST_END>(&bytes, stop, prefix, count);
+}
+
+fn constrain_terminal_header(header: &mut [u8], terminal: HeaderTerminal) {
+    match terminal {
+        HeaderTerminal::BadMagic => {
+            kani::assume(header[0] != VALID_HEADER[0] || header[1] != VALID_HEADER[1]);
+        }
+        HeaderTerminal::BadVersion => {
+            header[..2].copy_from_slice(&VALID_HEADER[..2]);
+            kani::assume(header[2] != VALID_HEADER[2]);
+        }
+        HeaderTerminal::BadReserved => {
+            header[..3].copy_from_slice(&VALID_HEADER[..3]);
+            kani::assume(header[3] != VALID_HEADER[3]);
+        }
+        HeaderTerminal::DeclaredLength | HeaderTerminal::TruncatedPayloadOrCrc => {
+            header[..4].copy_from_slice(&VALID_HEADER);
+            let declared = u32::from_le_bytes(header[12..16].try_into().unwrap());
+            if matches!(terminal, HeaderTerminal::DeclaredLength) {
+                kani::assume(declared > 1 << 24);
+            } else {
+                kani::assume(declared <= 1 << 24);
+            }
+        }
+    }
+}
+
+fn terminal_stop(terminal: HeaderTerminal) -> StopReason {
+    match terminal {
+        HeaderTerminal::BadMagic => StopReason::BadMagic,
+        HeaderTerminal::BadVersion => StopReason::BadVersion,
+        HeaderTerminal::BadReserved => StopReason::BadReserved,
+        HeaderTerminal::DeclaredLength => StopReason::BadLength,
+        HeaderTerminal::TruncatedPayloadOrCrc => StopReason::TornTail,
+    }
+}
+
+fn check_header_without_crc<const N: usize, const FIRST_END: usize>(
+    outcome: HeaderWithoutCrcOutcome,
+) {
+    let mut bytes = complete_first_frame::<N, FIRST_END>();
+    let first = match outcome {
+        HeaderWithoutCrcOutcome::FirstBadChecksum => FrameOutcome::BadChecksum,
+        HeaderWithoutCrcOutcome::FirstSequenceGap => FrameOutcome::SequenceGap,
+        HeaderWithoutCrcOutcome::AcceptedTerminal(_) => FrameOutcome::Accepted,
+    };
+    constrain_complete_frame(&mut bytes[..FIRST_END], 0, first);
+    let (stop, prefix, count) = match outcome {
+        HeaderWithoutCrcOutcome::FirstBadChecksum => (StopReason::BadChecksum, 0, 0),
+        HeaderWithoutCrcOutcome::FirstSequenceGap => (StopReason::SequenceGap, 0, 0),
+        HeaderWithoutCrcOutcome::AcceptedTerminal(terminal) => {
+            constrain_terminal_header(&mut bytes[FIRST_END..], terminal);
+            (terminal_stop(terminal), FIRST_END, 1)
+        }
     };
     assert_expected::<FIRST_END, FIRST_END>(&bytes, stop, prefix, count);
 }
@@ -180,7 +252,86 @@ macro_rules! second_complete_outcomes {
     };
 }
 
+macro_rules! header_without_crc_outcomes {
+    ($module:ident, $first:literal, $tail:literal $(,)?) => {
+        mod $module {
+            use super::*;
+
+            const _: () = {
+                assert!(
+                    $tail >= 16 && $tail <= 19,
+                    "header-without-crc outcome partition requires 16 <= T <= 19"
+                );
+                assert!(
+                    20 + $first + $tail <= 44,
+                    "header-without-crc parent must fit in the bounded input"
+                );
+            };
+
+            #[kani::proof]
+            #[kani::unwind(48)]
+            fn first_bad_checksum() {
+                check_header_without_crc::<{ 20 + $first + $tail }, { 20 + $first }>(
+                    HeaderWithoutCrcOutcome::FirstBadChecksum,
+                );
+            }
+
+            #[kani::proof]
+            #[kani::unwind(48)]
+            fn first_sequence_gap() {
+                check_header_without_crc::<{ 20 + $first + $tail }, { 20 + $first }>(
+                    HeaderWithoutCrcOutcome::FirstSequenceGap,
+                );
+            }
+
+            #[kani::proof]
+            #[kani::unwind(48)]
+            fn accepted_bad_magic() {
+                check_header_without_crc::<{ 20 + $first + $tail }, { 20 + $first }>(
+                    HeaderWithoutCrcOutcome::AcceptedTerminal(HeaderTerminal::BadMagic),
+                );
+            }
+
+            #[kani::proof]
+            #[kani::unwind(48)]
+            fn accepted_bad_version() {
+                check_header_without_crc::<{ 20 + $first + $tail }, { 20 + $first }>(
+                    HeaderWithoutCrcOutcome::AcceptedTerminal(HeaderTerminal::BadVersion),
+                );
+            }
+
+            #[kani::proof]
+            #[kani::unwind(48)]
+            fn accepted_bad_reserved() {
+                check_header_without_crc::<{ 20 + $first + $tail }, { 20 + $first }>(
+                    HeaderWithoutCrcOutcome::AcceptedTerminal(HeaderTerminal::BadReserved),
+                );
+            }
+
+            #[kani::proof]
+            #[kani::unwind(48)]
+            fn accepted_declared_length() {
+                check_header_without_crc::<{ 20 + $first + $tail }, { 20 + $first }>(
+                    HeaderWithoutCrcOutcome::AcceptedTerminal(HeaderTerminal::DeclaredLength),
+                );
+            }
+
+            #[kani::proof]
+            #[kani::unwind(48)]
+            fn accepted_truncated_payload_or_crc() {
+                check_header_without_crc::<{ 20 + $first + $tail }, { 20 + $first }>(
+                    HeaderWithoutCrcOutcome::AcceptedTerminal(
+                        HeaderTerminal::TruncatedPayloadOrCrc,
+                    ),
+                );
+            }
+        }
+    };
+}
+
 short_tail_outcomes!(p24_t00, 24, 0);
 second_complete_outcomes!(p01_t23_q03, 1, 23, 3);
 short_tail_outcomes!(p20_t04, 20, 4);
 second_complete_outcomes!(p00_t21_q00, 0, 21, 0);
+header_without_crc_outcomes!(p00_t16, 0, 16);
+header_without_crc_outcomes!(p04_t19, 4, 19);

@@ -445,6 +445,42 @@ fn minimum_frames_leave_a_terminal_classification_attempt() {
     }
 }
 
+#[test]
+fn header_without_crc_terminal_classification_branches() {
+    let mut declared_length_header = vec![0x4a, 0x4a, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    declared_length_header.extend_from_slice(&(MAX_PAYLOAD + 1).to_le_bytes());
+    let mut truncated_header = vec![0x4a, 0x4a, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    truncated_header.extend_from_slice(&0u32.to_le_bytes());
+    let cases: [(Vec<u8>, StopReason); 5] = [
+        (
+            vec![0x4b, 0x4a, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+            StopReason::BadMagic,
+        ),
+        (
+            vec![0x4a, 0x4a, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+            StopReason::BadVersion,
+        ),
+        (
+            vec![0x4a, 0x4a, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+            StopReason::BadReserved,
+        ),
+        (declared_length_header, StopReason::BadLength),
+        (truncated_header, StopReason::TornTail),
+    ];
+    for extra in [0, 3] {
+        for (header, expected) in &cases {
+            let mut bytes = empty_payload_frame(0);
+            bytes.extend_from_slice(header);
+            bytes.resize(bytes.len() + extra, 0xaa);
+            let out = replay(&bytes);
+            assert_eq!(out.stop, *expected);
+            assert_eq!(out.prefix_len, 20);
+            assert_eq!(out.records.len(), 1);
+            assert!(out.records[0].payload.is_empty());
+        }
+    }
+}
+
 /// Bounded proofs of the same contracts, verified exhaustively over
 /// symbolic input by Kani (`cargo kani --tests`; run via
 /// `mise run test-formal-kani`). Bounds and assumptions:
