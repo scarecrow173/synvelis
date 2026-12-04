@@ -1,0 +1,108 @@
+[test-vcs-write] $ cargo test --locked -p synvelis-library --test vcs_w06_git -- --nocapture
+   Compiling find-msvc-tools v0.1.15
+   Compiling shlex v2.0.1
+   Compiling proc-macro2 v1.0.107
+   Compiling version_check v0.9.5
+   Compiling unicode-ident v1.0.27
+   Compiling quote v1.0.47
+   Compiling cfg-if v1.0.5
+   Compiling zeroize v1.9.1
+   Compiling serde_core v1.0.229
+   Compiling windows-link v0.2.1
+   Compiling ruviform-media-core v0.1.0 (https://github.com/scarecrow173/ruviform.git#29ee7958)
+   Compiling typenum v1.20.1
+   Compiling untrusted v0.9.0
+   Compiling zmij v1.0.23
+   Compiling autocfg v1.5.1
+   Compiling serde v1.0.229
+   Compiling generic-array v0.14.7
+   Compiling serde_json v1.0.154
+   Compiling getrandom v0.2.17
+   Compiling deranged v0.5.9
+   Compiling rustls-pki-types v1.15.1
+   Compiling windows-sys v0.61.2
+   Compiling num-traits v0.2.19
+   Compiling itoa v1.0.18
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-media-core\src\lib.rs
+   Compiling cc v1.11.1
+   Compiling num-conv v0.2.2
+   Compiling powerfmt v0.2.1
+   Compiling memchr v2.8.3
+   Compiling time-core v0.1.9
+   Compiling rustls v0.23.46
+   Compiling schannel v0.1.30
+   Compiling ruviform-io-file v0.1.0 (https://github.com/scarecrow173/ruviform.git#29ee7958)
+   Compiling ring v0.17.14
+   Compiling base64 v0.23.1
+   Compiling cpufeatures v0.2.17
+   Compiling once_cell v1.21.4
+   Compiling time v0.3.55
+   Compiling ruviform-audio-core v0.1.0 (https://github.com/scarecrow173/ruviform.git#29ee7958)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-io-file\src\lib.rs
+   Compiling ruviform-video-core v0.1.0 (https://github.com/scarecrow173/ruviform.git#29ee7958)
+   Compiling subtle v2.6.1
+   Compiling pem v4.0.0
+   Compiling yasna v0.6.0
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-media-core\src\lib.rs
+   Compiling rustls-native-certs v0.8.5
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-io-file\src\lib.rs
+   Compiling assert_no_alloc v1.1.2
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-audio-core\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-audio-core\src\lib.rs
+   Compiling ruviform-graph v0.1.0 (https://github.com/scarecrow173/ruviform.git#29ee7958)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-video-core\src\lib.rs
+   Compiling ruviform-plugin-core v0.1.0 (https://github.com/scarecrow173/ruviform.git#29ee7958)
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-video-core\src\lib.rs
+mbx[warning]: build-script result was not stored: build-script stdout is not UTF-8: invalid utf-8 sequence of 1 bytes from index 5487
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-graph\src\lib.rs
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-plugin-core\src\lib.rs
+   Compiling crypto-common v0.1.7
+   Compiling block-buffer v0.10.4
+mbx[progress]: 15s elapsed; 50 hits, 0 misses, 0 bypassed, 1 not looked up; ~38.07s compiler work saved
+mbx[warning]: rustc cache bypassed: failed to read Cargo's build-script declarations: stream did not contain valid UTF-8
+   Compiling digest v0.10.7
+   Compiling syn v3.0.9
+   Compiling sha2 v0.10.9
+   Compiling serde_derive v1.0.229
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-graph\src\lib.rs
+   Compiling synvelis-project v0.1.0 (G:\orca\workspaces\synvelis\sv760-production-rt-session\crates\synvelis-project)
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-plugin-core\src\lib.rs
+   Compiling rustls-webpki v0.103.16
+   Compiling rcgen v0.14.10
+   Compiling synvelis-library v0.1.0 (G:\orca\workspaces\synvelis\sv760-production-rt-session\crates\synvelis-library)
+mbx[progress]: 30s elapsed; 64 hits, 3 misses, 1 bypassed, 1 not looked up; ~1m 12s compiler work saved
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 36.99s
+     Running tests\vcs_w06_git.rs (target\debug\deps\vcs_w06_git-914be3dccd4a5000.exe)
+
+running 14 tests
+mbx[progress]: 45s elapsed; 64 hits, 5 misses, 1 bypassed, 1 not looked up; ~1m 12s compiler work saved
+test vcsw_fault_02_deadline_rechecks_without_double_push ... ignored, 譛ｬ逡ｪ縺ｮ 60 遘・deadline 繧貞ｾ・▽縺溘ａ縲》est-vcs-write-timeout 縺ｧ螳溯｡後☆繧・test vcsw_fault_04_foreign_index_lock_is_not_recovered ... ok
+test vcsw_fault_07_diagnostics_exclude_canaries ... ok
+test vcsw_fault_01_rejected_commit_hook_is_atomic ... ok
+test vcsw_e2e_01_stage_commit_history ... ok
+VCSW-FAULT-03-post sha256=false outcome=UnknownOutcome parent=bacaa6d9a660f29aafe664336e64073ee6a1b23a commit=c298006933f60173e01420928825d2bb8c11750f publications=1
+VCSW-FAULT-04 live_child=true parent=a95e5c6ea467dda1762340186665cd572d90e8db commit=1e479640954276744ed8881e094550300da4e3b7 tree=de1680bb5e798503e7180c3e3da69d72dfc81ce0 index=sha256:2d480901c9b53630fc529d71bd7ed71e60c999bd422bcb17eeef3ee64a1d04cc objects=8->9 scratch=1->0
+test vcsw_fault_04_commit_process_interruption ... ok
+VCSW-FAULT-03-pre sha256=false hook=pre-commit outcome=Cancelled parent=a95e5c6ea467dda1762340186665cd572d90e8db retry=5f83d994b509c0fb5534e051635639cb200b370e publications=1
+test vcsw_e2e_02_stage_commit_push ... ok
+mbx[progress]: 1m elapsed; 64 hits, 5 misses, 1 bypassed, 1 not looked up; ~1m 12s compiler work saved
+test vcsw_fault_02_cancel_before_publication_reconciles_expected ... ok
+test vcsw_fault_03_pre_dispatch_cancel_preserves_git ... ok
+test vcsw_fault_02_ack_gap_rechecks_without_double_push ... ok
+test vcsw_e2e_05_stale_remote_preview ... ok
+VCSW-FAULT-03-post sha256=true outcome=UnknownOutcome parent=ac8d8daa0062754652269d51dd7ef903b4fdaaf25013a5c64a48a9e409ae6a81 commit=f67cd43dd4d058a7129f77e0373ec572e19b73a907e728e5ad715b0b9c3d6ad4 publications=1
+test vcsw_fault_03_cancel_after_commit_publication ... ok
+VCSW-FAULT-03-pre sha256=false hook=prepare-commit-msg outcome=Cancelled parent=4f91dcff36cb486e62c2d603e353f59310c291a8 retry=2b890eb6bc7395d7d4bb4cb8562f7867fa99c735 publications=1
+test vcsw_e2e_03_linked_worktrees ... ok
+VCSW-FAULT-03-pre sha256=false hook=commit-msg outcome=Cancelled parent=fbafaf7ce82868a57ccaf42edb52782b0ddff62f retry=8b5ff0c7fd007a547d47c2d0dba1fe74c7e8d34c publications=1
+mbx[progress]: 1m 15s elapsed; 64 hits, 5 misses, 1 bypassed, 1 not looked up; ~1m 12s compiler work saved
+VCSW-FAULT-03-pre sha256=true hook=pre-commit outcome=Cancelled parent=5bed28e81641c9309b50a15c3fd3a0b6fe2a1b0c030100cd5a99293e072110ce retry=47441b8a4e58b13938cc1b725f05a75ca3c04620b174ef730d3d8ae8ba8c4fe8 publications=1
+VCSW-FAULT-03-pre sha256=true hook=prepare-commit-msg outcome=Cancelled parent=8cd86bc338f470cbc796c04072a0b7bb83269d49e18b38300dc006da8c0d40e3 retry=b67deea10c783a2fd844c05bf0ba239539600d99dcacc3a84adaec6bf6a5b6d8 publications=1
+mbx[progress]: 1m 30s elapsed; 64 hits, 5 misses, 1 bypassed, 1 not looked up; ~1m 12s compiler work saved
+VCSW-FAULT-03-pre sha256=true hook=commit-msg outcome=Cancelled parent=ab256dfe132dfad84e17ca550fbe55eecf21baa4c484326ba988c5c06557ebb0 retry=bd91fe103448e7cfb37f696425795aec375b6deea148fdeeeffcd9767e40ea79 publications=1
+test vcsw_fault_03_cancel_during_prepublication_hooks ... ok
+
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 54.81s
+
+mbx[cache]: 64 hits, 5 misses, 1 not looked up, 1 bypassed; 0 B downloaded, 0 B uploaded, 244.3 MiB stored locally
+mbx[savings]: 401550 compilations served. ask rustc how many it remembers doing.

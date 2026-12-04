@@ -1,0 +1,23 @@
+[test] $ cargo test --locked -p synvelis-project --test vcs_w06_process_recovery -- --nocapture
+   Compiling stats_alloc v0.1.10
+   Compiling windows-sys v0.61.2
+   Compiling ruviform-io-file v0.1.0 (https://github.com/scarecrow173/ruviform.git#29ee7958)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-io-file\src\lib.rs
+   Compiling synvelis-project v0.1.0 (G:\orca\workspaces\synvelis\sv760-production-rt-session\crates\synvelis-project)
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-io-file\src\lib.rs
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 4.27s
+     Running tests\vcs_w06_process_recovery.rs (target\debug\deps\vcs_w06_process_recovery-942877c164049756.exe)
+
+running 1 test
+
+running 1 test
+VCSW-FAULT-04-process before_apply=true killed=true pending=sha256:e4797e6435dc6e2d195c3a0d3c4bc59bc117bf7d7ba93627b3f5d34aaf515dab terminal=sha256:11f773002bcf89777f5681e5ec20613c5dc9c42ccb9e1ff810354cfbc7916e6c revision=0 replay=2 undo=0
+
+running 1 test
+VCSW-FAULT-04-process before_apply=false killed=true pending=sha256:e4797e6435dc6e2d195c3a0d3c4bc59bc117bf7d7ba93627b3f5d34aaf515dab terminal=sha256:243a497b40b9bde3877a476c34f41583154056b3037cf10663e79e2564eae689 revision=1 replay=2 undo=0
+test vcsw_fault_04_apply_process_kill_recovers_saved_pre_and_postimage ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
+
+mbx[cache]: 3 hits, 1 misses; 0 B downloaded, 0 B uploaded, 140.0 MiB stored locally
+mbx[savings]: cleaned up 17.9 TiB logical after checkouts that left without saying goodbye.
