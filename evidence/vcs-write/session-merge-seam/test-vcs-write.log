@@ -1,0 +1,32 @@
+[test-vcs-write] $ cargo test --locked -p synvelis-library --test vcs_w06_git -- --nocapture
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.44s
+     Running tests\vcs_w06_git.rs (target\debug\deps\vcs_w06_git-914be3dccd4a5000.exe)
+
+running 14 tests
+test vcsw_fault_02_deadline_rechecks_without_double_push ... ignored, 譛ｬ逡ｪ縺ｮ 60 遘・deadline 繧貞ｾ・▽縺溘ａ縲》est-vcs-write-timeout 縺ｧ螳溯｡後☆繧・test vcsw_fault_04_foreign_index_lock_is_not_recovered ... ok
+test vcsw_fault_07_diagnostics_exclude_canaries ... ok
+test vcsw_fault_01_rejected_commit_hook_is_atomic ... ok
+test vcsw_e2e_01_stage_commit_history ... ok
+mbx[progress]: 15s elapsed; 0 hits, 0 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
+VCSW-FAULT-03-post sha256=false outcome=UnknownOutcome parent=ce574db8a6e837b13f534554371e92a4d16f345a commit=90d4a1e4f60f110ed171b0ece5b9ed8bb5244dc7 publications=1
+VCSW-FAULT-04 live_child=true parent=ce574db8a6e837b13f534554371e92a4d16f345a commit=c2047426f0ce079c75f4e48d634062bf373396f2 tree=de1680bb5e798503e7180c3e3da69d72dfc81ce0 index=sha256:be133fabfe6a6b55f14659404490c53ae836edc5178c92d6ecd13dfc46cd8264 objects=8->9 scratch=1->0
+test vcsw_fault_04_commit_process_interruption ... ok
+VCSW-FAULT-03-pre sha256=false hook=pre-commit outcome=Cancelled parent=ce574db8a6e837b13f534554371e92a4d16f345a retry=8c2b3cbd57a9e5910e3ac7074de6f7cd02393540 publications=1
+test vcsw_e2e_02_stage_commit_push ... ok
+test vcsw_fault_03_pre_dispatch_cancel_preserves_git ... ok
+test vcsw_fault_02_cancel_before_publication_reconciles_expected ... ok
+test vcsw_fault_02_ack_gap_rechecks_without_double_push ... ok
+test vcsw_e2e_05_stale_remote_preview ... ok
+VCSW-FAULT-03-post sha256=true outcome=UnknownOutcome parent=4de5a3c18e81f9dc17dd52e7abdc58065b17ff7ad6bdce1eb60e0caa5e45a6f1 commit=e133483ff10a25fc6613269923b400575c5a1c12435365fe33e6179a452c0444 publications=1
+test vcsw_fault_03_cancel_after_commit_publication ... ok
+VCSW-FAULT-03-pre sha256=false hook=prepare-commit-msg outcome=Cancelled parent=8cc3082198ca0aabb8989a551405bf19992512bd retry=e38d4d75a5976064bc55c529ef730ff671b94bc9 publications=1
+test vcsw_e2e_03_linked_worktrees ... ok
+mbx[progress]: 30s elapsed; 0 hits, 0 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
+VCSW-FAULT-03-pre sha256=false hook=commit-msg outcome=Cancelled parent=0514182bb22322d7dc9eaa51fad6fefc2bfaa0d2 retry=02c7cd2553acff8a4170b430aef4514b4ff7a470 publications=1
+VCSW-FAULT-03-pre sha256=true hook=pre-commit outcome=Cancelled parent=23c7bcf2b846e17810e17d73a0f876155d9518de2cdf7c2973f3a4213d885f4d retry=5d03dbcd3cf06b6dd5f364ca2f01168595c82901fe34710c31dbca311a667b21 publications=1
+VCSW-FAULT-03-pre sha256=true hook=prepare-commit-msg outcome=Cancelled parent=608caf7518f54ea0787b283a8538e4bddc655f78a6843d8a34e2b3bb1dc52a0e retry=71136d5649d8918d323e18496ac6dd382d10e4440332e1ee0977ff02735527f9 publications=1
+mbx[progress]: 45s elapsed; 0 hits, 0 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
+VCSW-FAULT-03-pre sha256=true hook=commit-msg outcome=Cancelled parent=62cff0881c9de13a573240058d51664adff20688785ff28ea21ab2f311a18b9a retry=40008d5f496d86a365eeb6976636b17f56c7bcf443e84b03ff3621398fee784d publications=1
+test vcsw_fault_03_cancel_during_prepublication_hooks ... ok
+
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 44.80s

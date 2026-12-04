@@ -50,3 +50,13 @@ OS-L1 の対象は以下のとおり。個別再現には `mise run test <packag
 | `VCSW-FAULT-06-OS-AUDIO` | Required / NotRun | Windows の本番 OS audio device または仮想 Endpoint から実 callback を駆動し、上記と同じ write/merge・PCM/frame/allocator/worker 観測を EXT-L3 で行う。headless の `RtRuntime::process` 成功をこの Case の Pass に転用しない。 |
 
 現行の実装上の blocker は [production RT/session 台帳](../../evidence/vcs-write/production-rt-session/ledger.md) に crate・型・所有権の単位で記録する。blocker が解消されるまで、既存の `vcs_w06_rt` の Pass は別所有者の headless 補助 evidence に留め、上記二つの Required Case を Pass にしない。
+
+## session merge seam の補助 Case（2026-12-04 S2）
+
+S2 は B4 の session merge seam を実装する slice である。`ProjectSession::apply_merge_resolution` は session の単一 writer 上で `synvelis-project::merge::apply_resolution` を呼び、project apply が commit されて live revision が実際に進んだ場合だけ `notify_committed_change` する。replayed receipt、`NoChange`、事前 cancellation、Pending 後 cancellation、rollback、`JournalIndeterminate` では通知しない。`CommittedPending` は project apply 自体が commit 済みで terminal journal write だけが失敗した状態なので、進んだ revision を session の truth として一度だけ通知し、後続の journal recovery replay では通知しない。
+
+| Case | Target | 独立 Oracle と合格条件 |
+| --- | --- | --- |
+| `VCSW-S2-SESSION-MERGE-SEAM` | W | `synvelis-workspace` の `vcs_w06_session_merge` が success、pre-cancel、post-pending cancel、rollback、`JournalIndeterminate`、`NoChange`/replay、`CommittedPending`/recovery を独立に観測する。Live project、revision、Undo 可否、journal state/effects、`EnginePort::graph_builds` / `last_built_revision` が期待と一致し、成功 replay で二重通知しない。`vcs_w06_composition` の diverged merge 適用が test-only controller 直通ではなく session seam を通る。RT/PCM 証拠ではない。 |
+
+この Case は OS-L1 headless の session contract を検証する。`VCSW-FAULT-06-PROD-HEADLESS` と `VCSW-FAULT-06-OS-AUDIO` は Required / NotRun のままであり、この seam の Pass をそれらの Pass に転用しない。S1 player RT ownership split、S3 app adapter 分割、S4 production headless integration、S5 OS audio/EXT-L3 は残る。
