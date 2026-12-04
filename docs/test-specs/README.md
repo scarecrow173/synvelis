@@ -582,3 +582,4 @@ Directory: `docs/test-specs`
 | TEST-VCSW04SemanticMerge758 | VCS-W04 3-way Semantic Merge テスト仕様 | active | [vcs-w04-merge.md](./vcs-w04-merge.md) |
 | TEST-VCSW05Resolve759 | VCS-W05 競合解決のテスト仕様 | active | [vcs-w05-resolve.md](./vcs-w05-resolve.md) |
 | TEST-VCSW06Integration760 | VCS-W06 統合・故障マトリクス | active | [vcs-w06-integration.md](./vcs-w06-integration.md) |
+| — | TIM-03 observability adoption テスト仕様 | — | [tim-03-observability-adoption.md](./tim-03-observability-adoption.md) |
