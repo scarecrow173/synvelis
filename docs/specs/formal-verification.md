@@ -584,3 +584,9 @@ K-GJ-01 全域の状態、実走結果、対象 SHA と未完走の分類は [sl
 slice 18 の `P24/T00` と `P01/T23/Q03` を、それぞれ3件と5件に置き換える。完全な先頭フレームを CRC 不一致、CRC 一致かつ seq 不一致、CRC と seq の一致に分ける。第2フレームが収まる親では、先頭が受理される領域だけを第2フレームの同じ三条件で分ける。先頭拒否時の第2フレームは、親の固定ヘッダーと宣言長の下で残りの byte が任意である。
 
 各子は本番 `replay` を呼び、期待停止理由、prefix、受理数および payload の全 byte を検査する。prefix 上限、CleanEnd と全 byte 検証の同値、0起点 seq 連番、verified prefix の再 replay も検査する。入力生成にはテスト側の独立 CRC を用いる。分割の根拠と実走状態は [slice19 evidence](../../evidence/sv659/slice19-report.md) に記録する。全域の判定は Required / NotRun であり、全域 Sync Commit は未更新である。
+
+## synvelis#659 slice 20 K-GJ-01 outcome 分割の一般化
+
+slice 19 の outcome 分割を、固定長 parent へ再利用できる共有 helper と harness 生成 macro に移す。`T = 0..=15` の parent は先頭フレームの三結果に、`T = 20..=24` かつ第2フレームが収まる parent は先頭の二つの拒否と、先頭受理後の第2フレームの三結果に分ける。新しい代表は `trailing::p20::t04` と `trailing::p00::t21::q00` で、既存の `P24/T00` と `P01/T23/Q03` も同じ実装を使う。
+
+各子は本番 `replay` を呼び、停止理由、prefix、受理数、payload の全 byte、0起点 seq、CleanEnd の同値、verified prefix の再 replay を検査する。CRC 不一致は独立 CRC との非零 xor 差分で構成し、seq 不一致と受理の領域は排他的である。`T = 16..=19`、第2ヘッダー拒否、第2フレーム不足は終端分類の条件が異なるため、この macro の対象外に残す。実走結果と coverage accounting は [slice20 evidence](../../evidence/sv659/slice20-report.md) に記録し、全域 Sync Commit は更新しない。

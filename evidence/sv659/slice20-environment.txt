@@ -1,0 +1,13 @@
+host=Microsoft Windows [Version 10.0.26300.9974] AMD64
+base=e7575bd2b1bb493a37fd144b1b53dd11543c37d2
+code_target=99d44de264d1ad8dbf57acb39c558ae86a4852f1
+mise=2026.11.2 windows-x64 (2026-11-05)
+cargo=cargo 1.99.1 (5f94df478 2026-08-27)
+Linux DESKTOP-NH00KUI 6.6.87.2-microsoft-standard-WSL2 #1 SMP PREEMPT_DYNAMIC Thu Jun  5 18:30:46 UTC 2025 x86_64 x86_64 x86_64 GNU/Linux
+PRETTY_NAME="Ubuntu 24.04.4 LTS"
+Kani Rust Verifier 0.68.0 (cargo plugin)
+CBMC 6.11.0
+KANI_PACKAGE=synvelis-gateway
+KANI_JOBS=1
+CBMC process budget=300s per sampled process
+Initial Kani compilation and regression lanes may overlap.
