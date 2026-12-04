@@ -462,3 +462,15 @@ Pass は実走した対象 SHA・入力領域の成功だけに対応する。�
 | SV659-S21-M1 | declared length を torn tail へ誤分類する mutation を native と新規 child shard で検出し、byte-for-byte revert、post-revert の再検証を記録する |
 
 Pass は実走した対象 SHA・入力領域の成功だけに対応する。親行と diagnostic run は coverage に二重計上せず、未完走は Required / NotRun のまま原因分類と次分解を持つ。全域が完走するまで全域 Sync Commit は更新しない。
+
+## slice 22 K-GJ-01 header-only terminal の parent 一般化
+
+| ID | 検証 |
+| --- | --- |
+| SV659-S22-D1 | 対象 parent が slice 21 後の coverage 上 Required / NotRun で、同じ helper が先頭3結果と受理後5 terminal を落とさず適用できることを [target audit](../../evidence/sv659/slice22-target-audit.json) で確認する。compile-time 制約が `16 <= T <= 19` と `P + T <= 24` へ共用化され、production seam、wire 検査順、oracle、unwinding assertion が変わらないことを diff で確認する |
+| SV659-S22-K1 | [置換 matrix](../../evidence/sv659/slice22-matrix.tsv) の親2件が Required / NotRun であること、先頭3結果と受理後5 terminal が親内で排他的かつ網羅的であること、合計433件になることを [coverage audit](../../evidence/sv659/slice22-coverage-audit.json) で確認する |
+| SV659-S22-K2 | 正規 Kani 入口で `outcomes::p01_t17` と `outcomes::p02_t18` 配下を選ぶ。各子の failed checks、成功文字列、300秒以内の Verification Time、timeout、unwinding failure、OOM、内部停滞の区別を記録する |
+| SV659-S22-R1 | len00〜19、先頭拒否2件、既存 class、K-GJ-02/03、slice 20/21 の代表、Windows の package/native lane・prek を記録する |
+| SV659-S22-M1 | declared length を torn tail へ誤分類する mutation を native と今回追加した child shard で検出し、byte-for-byte revert、post-revert の再検証を記録する |
+
+Pass は実走した対象 SHA・入力領域の成功だけに対応する。親行と diagnostic run は coverage に二重計上せず、未完走は Required / NotRun のまま原因分類と次分解を持つ。全域が完走するまで全域 Sync Commit は更新しない。

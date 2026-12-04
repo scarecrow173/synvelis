@@ -1,0 +1,15 @@
+parent_filter	filter	n	P	T	Q	first	second	expected_stop	prefix	records	requirement	verdict	receipt	verification_seconds	cause	next
+trailing::p01::t17	trailing::outcomes::p01_t17::first_bad_checksum	38	1	17	-	BadChecksum	Any	BadChecksum	0	0	Required	Pass	p01-t17	54.48521	-	-
+trailing::p01::t17	trailing::outcomes::p01_t17::first_sequence_gap	38	1	17	-	SequenceGap	Any	SequenceGap	0	0	Required	Pass	p01-t17	56.448647	-	-
+trailing::p01::t17	trailing::outcomes::p01_t17::accepted_bad_magic	38	1	17	-	Accepted	BadMagic	BadMagic	21	1	Required	Pass	p01-t17	99.53292	-	-
+trailing::p01::t17	trailing::outcomes::p01_t17::accepted_bad_version	38	1	17	-	Accepted	BadVersion	BadVersion	21	1	Required	Pass	p01-t17	93.69559	-	-
+trailing::p01::t17	trailing::outcomes::p01_t17::accepted_bad_reserved	38	1	17	-	Accepted	BadReserved	BadReserved	21	1	Required	Pass	p01-t17	85.31711	-	-
+trailing::p01::t17	trailing::outcomes::p01_t17::accepted_declared_length	38	1	17	-	Accepted	DeclaredLength	BadLength	21	1	Required	Pass	p01-t17	81.00143	-	-
+trailing::p01::t17	trailing::outcomes::p01_t17::accepted_truncated_payload_or_crc	38	1	17	-	Accepted	TruncatedPayloadOrCrc	TornTail	21	1	Required	Pass	p01-t17	82.32809	-	-
+trailing::p02::t18	trailing::outcomes::p02_t18::first_bad_checksum	40	2	18	-	BadChecksum	Any	BadChecksum	0	0	Required	Pass	p02-t18	91.515305	-	-
+trailing::p02::t18	trailing::outcomes::p02_t18::first_sequence_gap	40	2	18	-	SequenceGap	Any	SequenceGap	0	0	Required	Pass	p02-t18	87.114815	-	-
+trailing::p02::t18	trailing::outcomes::p02_t18::accepted_bad_magic	40	2	18	-	Accepted	BadMagic	BadMagic	22	1	Required	Pass	p02-t18	134.11285	-	-
+trailing::p02::t18	trailing::outcomes::p02_t18::accepted_bad_version	40	2	18	-	Accepted	BadVersion	BadVersion	22	1	Required	Pass	p02-t18	145.64577	-	-
+trailing::p02::t18	trailing::outcomes::p02_t18::accepted_bad_reserved	40	2	18	-	Accepted	BadReserved	BadReserved	22	1	Required	Pass	p02-t18	144.21898	-	-
+trailing::p02::t18	trailing::outcomes::p02_t18::accepted_declared_length	40	2	18	-	Accepted	DeclaredLength	BadLength	22	1	Required	Pass	p02-t18	126.99296	-	-
+trailing::p02::t18	trailing::outcomes::p02_t18::accepted_truncated_payload_or_crc	40	2	18	-	Accepted	TruncatedPayloadOrCrc	TornTail	22	1	Required	Pass	p02-t18	125.397125	-	-

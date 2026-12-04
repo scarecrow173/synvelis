@@ -1,0 +1,13 @@
+diff --git a/crates/synvelis-gateway/src/journal.rs b/crates/synvelis-gateway/src/journal.rs
+index 18274c0a..820073c2 100644
+--- a/crates/synvelis-gateway/src/journal.rs
++++ b/crates/synvelis-gateway/src/journal.rs
+@@ -159,7 +159,7 @@ pub fn replay(bytes: &[u8]) -> ReplayOutcome {
+             let seq = u64::from_le_bytes(header[4..12].try_into().unwrap_or_default());
+             let payload_len = u32::from_le_bytes(header[12..16].try_into().unwrap_or_default());
+             if payload_len > MAX_PAYLOAD {
+-                break 'scan StopReason::BadLength;
++                break 'scan StopReason::TornTail;
+             }
+             let plen = usize::try_from(payload_len).unwrap_or(usize::MAX);
+             let Some(record_end) = pos
