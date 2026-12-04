@@ -50,3 +50,11 @@ Pending 永続化後の実 child kill（保存済み pre/postimage）と、本�
 2026-12-04 の調査では、既存 RT process evidence が別所有者の headless 構成に留まる理由を、製品 composition の所有関係まで追った。結論と次の実装単位は [production RT/session 台帳](../../evidence/vcs-write/production-rt-session/ledger.md) に記録する。
 
 この slice は製品コードを変更しない。`VCSW-FAULT-06-PROD-HEADLESS` と `VCSW-FAULT-06-OS-AUDIO` は Required / NotRun のままとし、既存の `vcs_w06_rt`、write/merge、read-only evidence の結果をこれらの Caseへ転用しない。OS audio device を接続する EXT-L3 は、この slice では実行しない。
+
+## session merge seam slice
+
+2026-12-04 の S2 では、merge resolution を session の単一 writer 経由で適用する seam を追加し、headless composition の merge 適用をその seam へ移す。最終 Case 一覧は [W06 一覧](vcs-w06-integration.md) の `VCSW-S2-SESSION-MERGE-SEAM` を参照する。独立 Oracle は outcome 分類だけでなく、Live project、revision、Undo、journal state/effects、`EnginePort` の notification counter/last revision を別々に観測する。
+
+`mise run test synvelis-workspace --test vcs_w06_session_merge -- -- --nocapture` と `mise run test synvelis-workspace --test vcs_w06_composition -- -- --nocapture` がこの slice の直接回帰である。既存 W01〜W05 の低水準 Git/merge/journal 契約は変えず、`vcs_w06_merge_faults`・`vcs_w06_process_recovery`・`test-vcs-write`・`test-vcs-write-timeout` を再実行する。
+
+この slice は RT ownership split、app adapter 分割、production headless integration、OS audio/EXT-L3 を実装しない。`VCSW-FAULT-06-PROD-HEADLESS` と `VCSW-FAULT-06-OS-AUDIO` は Required / NotRun のままとし、session seam の headless Pass をそれらへ転用しない。macOS/Linux OS-L1、GUI-L2、EXT-L3 はこの Windows ローカル検証では NotRun であり、merge 後の対象 SHA の CI 証拠で確認する。

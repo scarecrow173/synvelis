@@ -9,9 +9,12 @@
 //! routing engine when the composition root injects one. Dock/
 //! layout/focus operations never touch either.
 
+use synvelis_project::merge::{
+    ResolveIntent, ResolveOutcome, ResolveReceipt, ResolveServices, apply_resolution,
+};
 use synvelis_project::{
-    Command, Error, Operation, ParameterTargetId, Project, ProjectController, ProjectOp,
-    ProjectRevision,
+    ApplyJournal, Command, Error, Operation, ParameterTargetId, Project, ProjectController,
+    ProjectOp, ProjectRevision, SnapshotCancel,
 };
 
 use crate::control::{
@@ -319,6 +322,43 @@ impl ProjectSession {
         let revision = self.apply_internal(op, expected_revision)?;
         self.control.note_project_changed(self.controller.live());
         Ok(revision)
+    }
+
+    /// Applies an approved merge resolution through this session's single
+    /// writer and notifies the engine/control boundary only when the live
+    /// revision actually advances through a committed project apply.
+    ///
+    /// `apply_resolution` owns the digest verification, revision CAS,
+    /// rollback, journal, Undo, and idempotent replay contract. This seam
+    /// adds the session notification contract without weakening it: a
+    /// replayed receipt, `NoChange`, cancellation, rollback,
+    /// `JournalIndeterminate`, or any other result that does not move the
+    /// live revision in this call does not notify. `CommittedPending`
+    /// means that the project apply did commit before the terminal journal
+    /// write failed, so the committed revision is published once here;
+    /// its later journal recovery replays without moving the revision and
+    /// therefore does not notify again.
+    ///
+    /// This operation is non-RT. No project, session, journal, or merge
+    /// state is exposed to an RT thread by this seam.
+    pub fn apply_merge_resolution(
+        &mut self,
+        intent: &ResolveIntent,
+        services: &ResolveServices<'_>,
+        journal: &mut dyn ApplyJournal,
+        cancel: &SnapshotCancel,
+    ) -> ResolveReceipt {
+        let revision_before = self.revision();
+        let receipt = apply_resolution(&mut self.controller, intent, services, journal, cancel);
+        if self.revision() != revision_before
+            && matches!(
+                receipt.outcome,
+                ResolveOutcome::Applied | ResolveOutcome::CommittedPending
+            )
+        {
+            self.notify_committed_change();
+        }
+        receipt
     }
 
     /// The controller apply + engine notification without the
