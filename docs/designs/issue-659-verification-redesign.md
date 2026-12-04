@@ -572,3 +572,11 @@ slice 20 の short-tail helper は `T < 16` の parent を先頭フレームの�
 `T < 16` では先頭フレーム受理後の残り byte はヘッダー未満なので、第2ヘッダーの解釈へ進まない。受理枝の停止理由は `T=0` なら `CleanEnd`、`1 <= T <= 15` なら `TornTail` であり、先頭拒否では残り byte を読まない。したがって完全な先頭フレームの `S != C`、`S = C ∧ s != 0`、`S = C ∧ s = 0` は親内で排他的かつ網羅的である。ここで `C` は独立 CRC、`S` は格納 checksum、`s` は wire seq である。CRC 不一致は非零差分 `d` による `S = C xor d` で構成し、payload と残り byte は任意に残す。
 
 coverage accounting は、slice 25 の451行から親3行を外した448行へ子9行を加えた457行である。親行と diagnostic run は二重計上しない。実走 verdict、cost、mutation/revert、未完走時の原因分類は [slice27 evidence](../../evidence/sv659/slice27-report.md) に記録する。production seam、wire 検査順、CRC、seq、payload copy、prefix 再 replay、unwinding assertion は変更しない。全域 Sync Commit は更新しない。
+
+## slice 28 K-GJ-01 short-tail 分割の追加 parent 一般化
+
+slice 20 の short-tail helper は `T < 16` の parent を先頭フレームの三結果へ分解できる。slice 28 では、この helper を変更せず、slice 27 後も coverage 上 Required / NotRun のままだった `trailing::p04::t00`（n=24）、`trailing::p09::t08`（n=37）、`trailing::p06::t15`（n=41）へ適用する。`P04/T00` は既に分解した `T=0` の下端に続く最短形状、`P09/T08` は非零 payload と short tail が中程度に混在する中間形状、`P06/T15` は header-only 領域 `T=16` の直前にある short-tail 上限境界を代表する。3件とも既存 child filter と重複しない。
+
+`T < 16` では先頭フレーム受理後の残り byte はヘッダー未満なので、第2ヘッダーの解釈へ進まない。受理枝の停止理由は `T=0` なら `CleanEnd`、`1 <= T <= 15` なら `TornTail` であり、先頭拒否では残り byte を読まない。したがって完全な先頭フレームの `S != C`、`S = C ∧ s != 0`、`S = C ∧ s = 0` は親内で排他的かつ網羅的である。ここで `C` は独立 CRC、`S` は格納 checksum、`s` は wire seq である。CRC 不一致は非零差分 `d` による `S = C xor d` で構成し、payload と残り byte は任意に残す。
+
+coverage accounting は、slice 27 の457行から親3行を外した454行へ子9行を加えた463行である。親行と diagnostic run は二重計上しない。実走 verdict、cost、mutation/revert、未完走時の原因分類は [slice28 evidence](../../evidence/sv659/slice28-report.md) に記録する。production seam、wire 検査順、CRC、seq、payload copy、prefix 再 replay、unwinding assertion は変更しない。全域 Sync Commit は更新しない。
