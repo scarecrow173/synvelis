@@ -590,3 +590,9 @@ slice 18 の `P24/T00` と `P01/T23/Q03` を、それぞれ3件と5件に置き�
 slice 19 の outcome 分割を、固定長 parent へ再利用できる共有 helper と harness 生成 macro に移す。`T = 0..=15` の parent は先頭フレームの三結果に、`T = 20..=24` かつ第2フレームが収まる parent は先頭の二つの拒否と、先頭受理後の第2フレームの三結果に分ける。新しい代表は `trailing::p20::t04` と `trailing::p00::t21::q00` で、既存の `P24/T00` と `P01/T23/Q03` も同じ実装を使う。
 
 各子は本番 `replay` を呼び、停止理由、prefix、受理数、payload の全 byte、0起点 seq、CleanEnd の同値、verified prefix の再 replay を検査する。CRC 不一致は独立 CRC との非零 xor 差分で構成し、seq 不一致と受理の領域は排他的である。`T = 16..=19`、第2ヘッダー拒否、第2フレーム不足は終端分類の条件が異なるため、この macro の対象外に残す。実走結果と coverage accounting は [slice20 evidence](../../evidence/sv659/slice20-report.md) に記録し、全域 Sync Commit は更新しない。
+
+## synvelis#659 slice 21 K-GJ-01 header-only terminal 分割
+
+`T = 16..=19` の固定長 parent を、先頭フレームの CRC 不一致、seq 不一致、受理と、受理後の第2ヘッダー terminal の bad magic、bad version、bad reserved、declared length、truncated payload-or-crc に分解する。代表 parent は `trailing::p00::t16` と `trailing::p04::t19` で、子は正規入口で `KANI_PACKAGE=synvelis-gateway KANI_HARNESS=outcomes::p00_t16 KANI_JOBS=1 mise run test-formal-kani` または `outcomes::p04_t19` を指定して選択する。
+
+`T <= 19` では payload 長0の第2フレームでも CRC field まで収まらない。したがって terminal には第2 CRC/seq がなく、cap 超過は `BadLength`、cap 内の宣言長は `TornTail` である。各子は本番 `replay` を呼び、停止理由、prefix、受理数、payload、0起点 seq、CleanEnd の同値、verified prefix の再 replay を検査する。分類条件は検査順に沿った排他的な決定木で、wire 検査順、production seam、oracle、unwinding assertion を変更しない。coverage accounting、実走 verdict、cost、mutation/revert は [slice21 evidence](../../evidence/sv659/slice21-report.md) に記録し、全域 Sync Commit は更新しない。

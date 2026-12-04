@@ -512,3 +512,11 @@ slice 19 の2組の outcome proof は、同じ入力構成と判定を個別 mod
 coverage は slice 19 と同じ三分解に依存する。独立 CRC を `C`、格納値を `S`、wire seq を `s`、期待 seq を `e` とすると、`S != C`、`S = C ∧ s != e`、`S = C ∧ s = e` は排他的かつ全域を覆う。CRC 不一致は非零32 bit値 `d` による `S = C xor d` で構成し、`d = C xor S` の一意な逆算がある。seq 不一致は `s != e` を仮定し、受理は `e` を書き込む。第2フレームの三分解は先頭受理領域だけに適用するため、先頭拒否の入力を失わない。
 
 この一般化がそのまま使えるのは、固定 `(P,T,Q)` から受理後の終端分類が一意に定まる parent である。`T = 0..=15` の parent では残りはヘッダー未満、`T = 20..=24` かつ `Q <= T-20` の parent では第2フレーム後の残りは0〜4 byteなので、受理枝の停止理由と prefix を固定長から導ける。`T = 16..=19` の header-only parent、第2ヘッダー拒否、第2フレーム不足では、 terminal classification が第2ヘッダーや宣言長の追加条件に依存する。これらに短い末尾用の helper を適用すると条件を落とすため、別の outcome helper として分ける。matrix と実走結果は [slice20 evidence](../../evidence/sv659/slice20-report.md) に記録する。
+
+## slice 21 K-GJ-01 header-only terminal 分割
+
+`T = 16..=19` の parent では、先頭フレーム受理後に第2ヘッダー全体を読めるが、payload 長0でも CRC field までの20 byteが残量に収まらない。したがって第2フレームの CRC と seq には到達せず、terminal classification は magic、version、reserved、宣言長、残量不足だけで決まる。slice 21 では代表として最小形状の `trailing::p00::t16` と、非空 payload・最大側の残量を持つ `trailing::p04::t19` を対象にする。
+
+分割は完全フレームの三結果と header-only terminal の五種別を組み合わせた7件である。先頭フレームは `S != C`、`S = C ∧ s != e`、`S = C ∧ s = e` に分ける。先頭拒否では後続 byte を読まないので第2ヘッダーは任意のままとする。先頭受理時だけ、第2ヘッダーを bad magic、bad version、bad reserved、cap 超過の declared length、cap 内の長さによる truncated payload-or-crc に分ける。この5分類は wire 検査順の決定木であり、bad magic では後続 field を任意に残し、bad version では magic のみ正常、bad reserved では magic/version のみ正常とする。宣言長は `> MAX_PAYLOAD` と `<= MAX_PAYLOAD` に排他的に分かれ、`T <= 19` では後者が常に `TornTail` である。
+
+分類条件は oracle を弱めない。bad version 以降で前段 field に正常値を書き込むのは、その terminal class の必要条件を明示するだけであり、seq、宣言長、後続 byte、payload、先頭 CRC 構成は任意に残す。`T = 16..=19` では第2 CRC/seq へ到達しないため、これらを分解対象に含めないことが全域性の欠落ではない。matrix は親2行を外した407行へ子14行を加えた421行で accounting し、実走結果は [slice21 evidence](../../evidence/sv659/slice21-report.md) に記録する。production seam、wire 検査順、CRC、seq、payload copy、prefix 再 replay、unwinding assertion は変更しない。
