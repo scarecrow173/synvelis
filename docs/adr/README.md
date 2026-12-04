@@ -77,3 +77,5 @@ Directory: `docs/adr`
 | ID | Title | Status | File |
 | --- | --- | --- | --- |
 | ADR-2kAD08Yeuxmx8U4t2mD2wr | SV-GUI-01 app crate boundary・webview feature gate・vendored ui/* TS pipeline | superseded | [sv-gui-01-app-crate-webview-feature-vendored-ui-pipeline.md](./sv-gui-01-app-crate-webview-feature-vendored-ui-pipeline.md) |
+| ADR-7nQ03cwrW5TiwGczRwWyQx | CTL-02 canonical persistence — legacy は一度だけ正規化し current は reject | accepted | [ctl-02-canonical-persistence.md](./ctl-02-canonical-persistence.md) |
+| ADR-sv115VirtualEndpointProvisioningOwnership | Issue #115 virtual endpoint provisioning ownership — Ruviform step-level primitive と Synvelis consumer orchestration | accepted | [issue-115-virtual-endpoint-provisioning-ownership.md](./issue-115-virtual-endpoint-provisioning-ownership.md) |

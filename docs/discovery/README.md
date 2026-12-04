@@ -72,3 +72,7 @@ Directory: `docs/discovery`
 | DISC-sv122ctltrace0001 | sv122 CTL-02 SourceMap/ControlTrace 統合 discovery | approved | [sv122-control-trace-sourcemap.md](./sv122-control-trace-sourcemap.md) |
 | DISC-pcC4L1ControlWire01 | PC-C4 L1 syn.control wire discovery | resolved | [pc-c4-l1-control-wire.md](./pc-c4-l1-control-wire.md) |
 | DISC-T8YfyYF8cvFQRnYdctcjhV | CTL-02 readonly real fixture discovery | resolved | [ctl-02-readonly-real-fixture.md](./ctl-02-readonly-real-fixture.md) |
+| DISC-ctl02-dynamic-param-mutation | CTL-02 接続を維持したパラメータ変更の調査 | resolved | [ctl-02-dynamic-param-mutation.md](./ctl-02-dynamic-param-mutation.md) |
+| DISC-RenderPolicyVcsDiffGap | render_policy VCS semantic diff gap — schema v15 persisted opaque JSON invisible to compare_snapshots | resolved | [render-policy-vcs-diff-gap.md](./render-policy-vcs-diff-gap.md) |
+| DISC-SV114SVOSREALINPUT000001 | SV-OS-01 real input/pixel vertical slice 調査記録 (synvelis#114) | completed | [sv114-svos-real-input-pixel.md](./sv114-svos-real-input-pixel.md) |
+| DISC-SPGkFWFHL5JLuLqSq6A7Vt4R6 | SV#28 Ruviform pin 更新 discovery（c6d87d19 → 29ee7958） | resolved | [sv28-ruviform-pin-29ee7958.md](./sv28-ruviform-pin-29ee7958.md) |

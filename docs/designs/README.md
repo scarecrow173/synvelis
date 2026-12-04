@@ -355,3 +355,15 @@ Directory: `docs/designs`
 | DESIGN-vcs-git-large-history | VCS-GIT large-history batched metadata design | approved | [vcs-git-large-history.md](./vcs-git-large-history.md) |
 | — | sv659 closeout reassessment — 照合設計 | draft | [sv659-closeout-reassessment.md](./sv659-closeout-reassessment.md) |
 | DESIGN-VCSWriteFaultMatrix760 | VCS push 中断の独立 Oracle | active | [vcs-write-fault-matrix.md](./vcs-write-fault-matrix.md) |
+| DESIGN-ctl02-dynamic-param-mutation | CTL-02 停止中の状態復元と token 無効化 | draft | [ctl-02-dynamic-param-mutation.md](./ctl-02-dynamic-param-mutation.md) |
+| DESIGN-sv115VirtualEndpointProvisioning | Issue #115 RCD-01 Virtual Endpoint Provisioning Consumer Orchestration 設計 | approved | [issue-115-virtual-endpoint-provisioning.md](./issue-115-virtual-endpoint-provisioning.md) |
+| DESIGN-034W9EFZ0BX0Ww5mQEPT0vvF | RCD-05 RT monitor node design | approved | [rcd-05-realtime-monitor-node-design.md](./rcd-05-realtime-monitor-node-design.md) |
+| DESIGN-SV114SVOSREALINPUT0001 | SV-OS-01 real input/pixel vertical slice 設計 (synvelis#114) | approved | [sv114-svos-real-input-pixel.md](./sv114-svos-real-input-pixel.md) |
+| DESIGN-Tim02PpqnSmfAppCross02 | TIM-02 PPQN × SMF app cross-chain の検証境界 | draft | [tim-02-ppqn-smf-app-cross.md](./tim-02-ppqn-smf-app-cross.md) |
+| DESIGN-tim03Capability127 | TIM-03 Capability Matrix | approved | [tim-03-capability-matrix.md](./tim-03-capability-matrix.md) |
+| DESIGN-VCSCrashRecovery778 | Commit の所有権と Apply の状態照合 | active | [vcs-crash-recovery.md](./vcs-crash-recovery.md) |
+| DES-VCSW02LocalCommit756 | VCS-W02 固定 index と ref 公開境界 | active | [vcs-w02-commit.md](./vcs-w02-commit.md) |
+| DES-VCSW03RemoteSync757 | VCS-W03 比較・承認と条件付き ref 更新 | active | [vcs-w03-sync.md](./vcs-w03-sync.md) |
+| DESIGN-VCSW04SemanticMerge758 | VCS-W04 3-way Semantic Merge 設計 | active | [vcs-w04-merge.md](./vcs-w04-merge.md) |
+| DESIGN-VCSW05Resolve759 | VCS-W05 競合解決と制御付き適用の設計 | active | [vcs-w05-resolve.md](./vcs-w05-resolve.md) |
+| DESIGN-VCSW06Integration760 | VCS-W06 独立 Oracle の設計 | active | [vcs-w06-integration.md](./vcs-w06-integration.md) |
