@@ -78,13 +78,17 @@ pub use composition::{
     ProductOutOfProcessPlugin, ProductPlugin, compose_product_routing,
     compose_product_routing_with_plugins, compose_routing_engine,
     compose_routing_engine_with_live_inputs, compose_routing_engine_with_out_of_process,
+    compose_split_routing_engine,
 };
 pub use credentials::{
     AssetCredentialResolver, CREDENTIAL_ENVELOPE_PREFIX, CREDENTIAL_STORE_SERVICE,
     CredentialEntryState, CredentialStore, CredentialStoreFailure, credential_store_user,
     encode_credential_envelope,
 };
-pub use engine::{SessionEngineConfig, SessionEngineError, SessionRoutingEngine};
+pub use engine::{
+    SessionEngineConfig, SessionEngineError, SessionRoutingCallback, SessionRoutingControl,
+    SessionRoutingEngine, SessionRoutingSplit,
+};
 pub use error::{AppError, AssetError, AssetErrorKind};
 pub use host::{HeadlessWindowHost, ShellWindowHost};
 pub use logging::{
