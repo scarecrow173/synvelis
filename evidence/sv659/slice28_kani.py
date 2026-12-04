@@ -1,4 +1,4 @@
-"""Run one canonical selective Kani invocation and preserve slice 27 evidence."""
+"""Run one canonical selective Kani invocation and preserve slice 28 evidence."""
 
 import argparse
 from datetime import datetime, timezone
