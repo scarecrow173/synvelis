@@ -820,3 +820,9 @@ K-GJ-01 は **Required / NotRun**。最終コードでは既存 len00〜19 の20
 先頭フレームが収まる入力を固定の入力長、先頭 payload 長、末尾長で分けた。末尾20 byte以上では第2ヘッダー拒否、フレーム不足、収まる第2 payload 各長を個別に検証できる。短い入力と先頭拒否の既存 shard を含めた397件で、0〜44 byte の入力領域を覆う。[入力分割 matrix](slice18-matrix.tsv)。
 
 K-GJ-01 は **Required / NotRun**。部分 proof、固定 P23 の比較、回帰、mutation と復元、コスト、実行対象の SHA は [実行報告](slice18-report.md) を参照する。全域の Sync Commit は未更新である。
+
+## Slice 20 gateway replay の outcome 分割一般化
+
+[実行報告](slice20-report.md)、[置換 matrix](slice20-matrix.tsv)、[coverage audit](slice20-coverage-audit.json)、[proof ledger](formal-proof-runs.jsonl) を参照する。slice 19 の outcome proof を共有 helper と harness 生成 macro へ一般化し、`P20/T04` を3件、`P00/T21/Q00` を5件に coverage-preserving に分割した。親2行は Required / NotRun のまま残し、全域は401+8=409行である。
+
+K-GJ-01 は **Required / NotRun**。最終 code target `99d44de264d1ad8dbf57acb39c558ae86a4852f1` で新規8件はすべて300秒以内に Pass し、VT 最大は110.977秒だった。len00〜19、先頭拒否2件、既存 class、K-GJ-02/03、slice 19 の代表2件も Pass。CRC優先順位を逆転する mutation は native と新規 child shard の両方で検出し、byte-for-byte revert 後の再実行は Pass だった。全域 Sync Commit は未更新である。

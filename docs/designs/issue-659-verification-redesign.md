@@ -507,7 +507,7 @@ class oracle は別の責務を持つ。malformed header、cap超過 length、to
 
 slice 19 の2組の outcome proof は、同じ入力構成と判定を個別 module へ複製していた。slice 20 では、完全フレームの CRC・seq・受理の三条件を作る `constrain_complete_frame`、固定末尾を持つ単一フレーム parent 用の `check_short_tail`、完全第2フレームを持つ parent 用の `check_second_complete_*` を共有する。macro は harness 名の生成と `(P,T,Q)` の compile-time 形状検査だけを担い、判定ロジックを複製しない。
 
-適用対象は、短い残りを持つ `trailing::p20::t04` と、完全第2フレームの後に1 byte 残る `trailing::p00::t21::q00` である。既存の `P24/T00` と `P01/T23/Q03` も同じ helper へ移し、slice 19 の oracle と harness 名を変えない。production seam、wire 検査順、CRC、seq、payload copy、prefix 再 replay、unwinding assertion の扱いは変更しない。
+適用対象は、短い残りを持つ `trailing::p20::t04` と、完全第2フレームの後に1 byte 残る `trailing::p00::t21::q00` である。第2フレームの記号化は `SECOND_END` までの厳密な範囲に限定し、後続の byte を frame の CRC 領域へ混ぜない。既存の `P24/T00` と `P01/T23/Q03` も同じ helper へ移し、slice 19 の oracle と harness 名を変えない。production seam、wire 検査順、CRC、seq、payload copy、prefix 再 replay、unwinding assertion の扱いは変更しない。
 
 coverage は slice 19 と同じ三分解に依存する。独立 CRC を `C`、格納値を `S`、wire seq を `s`、期待 seq を `e` とすると、`S != C`、`S = C ∧ s != e`、`S = C ∧ s = e` は排他的かつ全域を覆う。CRC 不一致は非零32 bit値 `d` による `S = C xor d` で構成し、`d = C xor S` の一意な逆算がある。seq 不一致は `s != e` を仮定し、受理は `e` を書き込む。第2フレームの三分解は先頭受理領域だけに適用するため、先頭拒否の入力を失わない。
 
