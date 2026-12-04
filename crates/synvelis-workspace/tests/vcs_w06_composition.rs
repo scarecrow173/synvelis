@@ -260,8 +260,7 @@ fn integrate(check_views: bool) -> Integrated {
     let saved_before = store.head().unwrap();
     let before_index = fs::read(repo.join(".git/index")).unwrap();
     let before_file = fs::read(repo.join(FILE)).unwrap();
-    let receipt = apply_resolution(
-        ws.session_mut().controller_mut(),
+    let receipt = ws.session_mut().apply_merge_resolution(
         &intent,
         &ResolveServices {
             plans: &plan,
@@ -277,6 +276,11 @@ fn integrate(check_views: bool) -> Integrated {
     assert_eq!(store.head().unwrap(), saved_before);
     assert_eq!(ws.session().revision(), ProjectRevision(1));
     assert_eq!(ws.session().project(), &theirs);
+    assert_eq!(ws.session().engine().graph_builds(), 1);
+    assert_eq!(
+        ws.session().engine().last_built_revision(),
+        ProjectRevision(1)
+    );
     ws.session_mut().controller_mut().save(&mut store).unwrap();
     let mut reloaded = writer(&ours);
     reloaded.load(&store).unwrap();
@@ -303,9 +307,9 @@ fn integrate(check_views: bool) -> Integrated {
     if check_views {
         assert_views(&mut ws, &backend, &head);
     }
-    assert!(ws.session_mut().controller_mut().undo().unwrap());
+    assert!(ws.session_mut().undo().unwrap());
     assert_eq!(ws.session().project(), &ours);
-    assert!(!ws.session_mut().controller_mut().undo().unwrap());
+    assert!(!ws.session_mut().undo().unwrap());
     assert_eq!(text(&repo, &["rev-parse", "HEAD"]), head);
     let snapshot = backend
         .resolve_committed(&fixed(&head), &SnapshotCancel::new())
