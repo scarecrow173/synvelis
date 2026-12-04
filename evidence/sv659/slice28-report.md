@@ -12,7 +12,7 @@ K-GJ-01 全域は **Required / NotRun** のままである。この slice は `t
 
 正規入口は Windows x64 から WSL2 Ubuntu x86_64 の `KANI_PACKAGE=synvelis-gateway KANI_JOBS=1 KANI_HARNESS=<filter> mise run test-formal-kani`。Kani 0.68.0、CBMC 6.11.0、各 CBMC process の外側予算は300秒である。Pass は failed checks 0、`VERIFICATION:- SUCCESSFUL`、Kani Verification Time が300秒以内のものだけである。wall は compile/loading を含む。RSS は約1秒間隔の process tree sample であり正確な peak ではない。
 
-3 parent lane と回帰 lane は並列実行した。wall や VT の小さな差から性能因果を主張しない。parent proof の target SHA は `59e01d01a5953280bbb31578510972cc2afc7cf2`、回帰の target SHA は `0a698b08c8d3b9a431295eccb1fe5b6016d1cfa0` である。これらの target 間で `journal.rs`、formal harness、outcome harness、trailing harness の SHA256 は同一であり、差分は evidence script と証跡だけである。`origin/main` は最終確認時も base `25ed9adc67bb67065de40d6aef3d249c13896d2a` のままで、merge commit は不要だった。
+3 parent lane と回帰 lane は並列実行した。wall や VT の小さな差から性能因果を主張しない。parent proof の target SHA は `59e01d01a5953280bbb31578510972cc2afc7cf2`、回帰の target SHA は `0a698b08c8d3b9a431295eccb1fe5b6016d1cfa0` である。これらの target 間で `journal.rs`、formal harness、outcome harness、trailing harness の SHA256 は同一であり、差分は evidence script と証跡だけである。最終確認前に `origin/main` `b1ef2069c3ab73ff061fe52ca022fa779d0700b6` を merge commit `f7d7d37b1cd78bf6723230151096e1673fa4efac` で取り込んだ。取込み差分は app/player とその証跡であり、gateway の source/harness hash は変わらなかった。
 
 ## 新規 child shard の実測
 
@@ -65,7 +65,7 @@ K-GJ-01 全域は **Required / NotRun** のままである。この slice は `t
 | `mise run test-formal` | 0 | Pass。gateway 63件、recording 16件 |
 | `mise exec -- prek run --all-files` | 0 | Pass |
 
-[Windows 実走ログ](slice28-native.log.gz)、[prek 実走ログ](slice28-prek.txt) を参照する。GUI-L2 と EXT-L3 は NotApplicable。ローカル検証は変更範囲の証拠であり、統合検証は merge 後の対象 SHA の CI 証拠で判定する。
+[Windows 実走ログ](slice28-native.log.gz)、main 取込み後の[最終確認](slice28-postmerge-final.log.gz)、[prek 実走ログ](slice28-prek.txt) を参照する。GUI-L2 と EXT-L3 は NotApplicable。ローカル検証は変更範囲の証拠であり、統合検証は merge 後の対象 SHA の CI 証拠で判定する。
 
 ## Mutation と復元
 
@@ -76,7 +76,7 @@ CRC より seq を先に検査する first-outcome 優先順位変異を使っ�
 | Windows `mise run test-formal` | Fail / exit 101。`payload00_classification_and_nonempty_prefix` が SequenceGap を返し、期待 BadChecksum と不一致 | Pass / exit 0。gateway 63件、recording 16件 |
 | WSL2 `trailing::outcomes::p04_t00::first_bad_checksum` | Fail / exit 1、VT 27.287秒、wall 80.821秒 | Pass / exit 0、VT 28.414秒、wall 74.072秒 |
 
-baseline/復元後の `journal.rs` SHA256 は `199FED50FEC4AD41B92D9246F4C04ECF95F35AD3F66FDE260C54F0A34D1EF0AC`、変異時は `CD0149C9F0BAB72A36790F1A88C42F547889AE2B7CE16EE63C69A1E8A49CBEDA` だった。復元後 `git diff --quiet` は exit 0 で、source hash は byte-for-byte に一致した。[native 実走](slice28-mutation-native.log.gz)、[Kani 変異時](slice28-mutant-p04-first-crc.log.gz)、[Kani 復元後](slice28-postrevert-p04-first-crc.log.gz) を参照する。mutation ledger の verdict は `killed` である。
+baseline/復元後の `journal.rs` SHA256 は `199FED50FEC4AD41B92D9246F4C04ECF95F35AD3F66FDE260C54F0A34D1EF0AC`、変異時は `CD0149C9F0BAB72A36790F1A88C42F547889AE2B7CE16EE63C69A1E8A49CBEDA` だった。復元後 `git diff --quiet` は exit 0 で、source hash は byte-for-byte に一致した。[native 実走](slice28-mutation-native.log.gz)、[Kani 変異時](slice28-mutant-p04-first-crc.log.gz)、[Kani 復元後](slice28-postrevert-p04-first-crc.log.gz) を参照する。mutation ledger の verdict は `killed` である。mutation は merge 前の evidence-only commit `da26f9262e8f53692f736029b0051bd1fdd5007a` で実行したが、その後の merge でも対象 source hash は同一である。
 
 ## 残件
 
