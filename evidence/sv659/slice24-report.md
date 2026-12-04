@@ -63,7 +63,7 @@ parent3件と回帰 lane は並行して実行した。wall と RSS は lane ご
 | `mise run test-formal` | 0 | Pass。gateway 63件、recording 16件 |
 | `mise exec -- prek run --all-files` | 0 | Pass |
 
-[Windows 実走ログ](slice24-native.log.gz) と [prek 実走ログ](slice24-prek.txt)。GUI-L2 と EXT-L3 は NotApplicable。ローカル検証は変更範囲の証拠であり、統合検証は merge 後の対象 SHA の CI 証拠で判定する。
+[Windows 実走ログ](slice24-native.log.gz) と [prek 実走ログ](slice24-prek.txt)。Windows lane は最新 main 取込み後の `0fb839791abc9ffb4baaa1cfcb495a511c2426eb` で再実行した。GUI-L2 と EXT-L3 は NotApplicable。ローカル検証は変更範囲の証拠であり、統合検証は merge 後の対象 SHA の CI 証拠で判定する。
 
 ## Mutation と復元
 
