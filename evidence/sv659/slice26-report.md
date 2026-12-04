@@ -68,7 +68,7 @@ RSS sample の最大は baseline parent で tree 3,428,352 KiB / CBMC 2,203,956 
 | `mise run test-formal` | 0 | Pass。gateway 63件、recording 16件 |
 | `mise exec -- prek run --all-files` | 0 | Pass |
 
-[Windows 実走ログ](slice26-native.log.gz)、[prek 実走ログ](slice26-prek.txt)。GUI-L2 と EXT-L3 は NotApplicable。ローカル検証は変更範囲の証拠であり、統合検証は merge 後の対象 SHA の CI 証拠で判定する。
+[Windows 実走ログ](slice26-native.log.gz)、[prek 実走ログ](slice26-prek.txt)、main 取込み後の[最終確認](slice26-postmerge-final.log.gz)。main 取込みは synvelis-player/Cargo.lock と sv127 evidence のみで、gateway/formal harness へ差分はなかった。GUI-L2 と EXT-L3 は NotApplicable。ローカル検証は変更範囲の証拠であり、統合検証は merge 後の対象 SHA の CI 証拠で判定する。
 
 ## Mutation と復元
 
