@@ -45,29 +45,33 @@ use ruviform_media_core::{
 };
 use ruviform_media_reader::PrefetchConfig;
 
-use synvelis_player::ProcessorControl;
 use synvelis_player::driver::{PlayReport, PumpPolicy};
 use synvelis_player::host::ProcessorHost;
 use synvelis_player::lowering::{EngineConfig, plan_midi_clips, plan_playbacks};
 use synvelis_player::plugin_state::PluginStateEndpoint;
-use synvelis_player::probe_trace::ProbeTraceBridge;
+use synvelis_player::probe_trace::{ProbeTraceBridge, ProbeTraceControlBridge};
 use synvelis_player::process_boundary::{BoundaryPoint, ProcessBoundaryPlan};
 use synvelis_player::resolver::{self, PreparedClip};
-use synvelis_player::routing_control::{BoundaryStageError, RoutingControlDispatch};
-use synvelis_player::routing_engine::{ObservedBlock, RoutingDeps, RoutingEngine, RoutingPrepare};
+use synvelis_player::routing_control::{
+    BoundaryStageError, RoutingControlDispatch, RoutingControlPlane,
+};
+use synvelis_player::routing_engine::{
+    ObservedBlock, PreparedRouting, RoutingDeps, RoutingEngine, RoutingPrepare, RoutingRt,
+};
 use synvelis_player::{
     DispatchCycle, FastControlOutcome, FastControlWrite, ParamCatalog, PluginReportDrain,
     ProbeRequestError, ReportDrainReport, SurfaceReport, TickReport, compile_midi_events,
     instrument_node_for_clip,
 };
+use synvelis_player::{PortId, ProcessorControl};
 use synvelis_project::trace::ProbeObservation;
 use synvelis_project::{
     BeatPoint, BuildBudget, BuildMode, ClipId, ControlTrace, MidiCompSelection, MidiControllerLane,
     MidiControllerLanes, ParameterTargetId, ProbeCaptureSegment, ProbeMode, ProbeObservationUpdate,
     ProbePortError, ProbeSubscriptionKey, ProbeTracePort, ProcessorId, Project, ProjectRevision,
-    RoutingActivationReceipt, RoutingBuildRequestId, RoutingCompileRequest, RoutingReconcileReport,
-    RoutingSourceMap, RuntimeClockEpochRef, RuntimeInstanceId, SemanticProbeBinding, SourceId,
-    TickTimeMapping, compile_midi_comp,
+    RoutingActivationReceipt, RoutingBuildRequestId, RoutingCompileRequest, RoutingFault,
+    RoutingReconcileReport, RoutingSourceMap, RuntimeClockEpochRef, RuntimeInstanceId,
+    SemanticProbeBinding, SourceId, TickTimeMapping, compile_midi_comp,
 };
 use synvelis_workspace::EnginePort;
 
@@ -322,14 +326,14 @@ struct TransportApplicationConversion {
 
 /// Shared engine state behind the cloneable [`SessionRoutingEngine`]
 /// handle.
-struct Inner {
+struct Inner<B> {
     /// The [`ProbeTraceBridge`] owns the [`RoutingEngine`] plus the
     /// node-keyed trace adapters — the probe/trace port the session
     /// layer drains through (SF-04 slice 4). Engine lifecycle calls
     /// go through `bridge.engine()`/`engine_mut()`; probe lifecycle
     /// and drain go through the port impl so session correlation and
     /// drain ownership stay single-sourced.
-    bridge: ProbeTraceBridge,
+    bridge: B,
     config: SessionEngineConfig,
     /// Monotonic request id — one per revision notification that
     /// reaches `prepare`.
@@ -379,6 +383,243 @@ struct Inner {
     last_observed_window: Option<ObservedBlock>,
 }
 
+/// Control-plane operations the session adapter needs from either
+/// the legacy unified routing engine bridge or the split control
+/// bridge. The trait is visible for the generic session type bound;
+/// production callers use the concrete session wrapper methods, never
+/// a type-erased engine.
+pub trait SessionRoutingBackend {
+    /// Latest activation receipt.
+    fn receipt(&self) -> Option<RoutingActivationReceipt>;
+    /// Point-in-time RT status snapshot.
+    fn rt_status(&self) -> SharedStatusSnapshot;
+    /// Latest published source map.
+    fn source_map(&self) -> Option<RoutingSourceMap>;
+    /// Published device-input boundary port.
+    fn device_input(&self) -> Option<PortId>;
+    /// Vends one generation-scoped processor control.
+    fn take_processor_control(
+        &mut self,
+        generation: u64,
+        processor: ProcessorId,
+    ) -> Option<ProcessorControl>;
+    /// Vends plugin-state endpoints for one generation.
+    fn plugin_state_handles(&self, generation: u64) -> Vec<PluginStateEndpoint>;
+    /// Declares a probe cursor-series discontinuity.
+    ///
+    /// # Errors
+    /// Returns the probe broker error.
+    fn declare_probe_discontinuity(&mut self) -> Result<(), ProbeRequestError>;
+    /// Pumps non-RT prefetch producers.
+    fn pump_prefetch(&mut self) -> usize;
+    /// Polls callback-observed activation evidence.
+    fn poll_activation(&mut self) -> Option<RoutingActivationReceipt>;
+    /// Drains non-RT retirement collectors.
+    fn collect(&mut self) -> usize;
+    /// Prepares one compile request.
+    ///
+    /// # Errors
+    /// Returns the routing activation fault.
+    fn prepare(
+        &mut self,
+        request: &RoutingCompileRequest,
+        project: &Project,
+        revision: ProjectRevision,
+        deps: RoutingDeps<'_>,
+    ) -> Result<RoutingPrepare, RoutingFault>;
+    /// Publishes one prepared routing plan.
+    ///
+    /// # Errors
+    /// Returns the routing activation fault.
+    fn publish(
+        &mut self,
+        prepared: PreparedRouting,
+        project: &Project,
+        revision: ProjectRevision,
+    ) -> Result<RoutingActivationReceipt, RoutingFault>;
+    /// Reconciles publication evidence against a project snapshot.
+    fn reconcile(
+        &mut self,
+        project: &Project,
+        revision: ProjectRevision,
+        engine_config_generation: u64,
+        source_format_generation: u64,
+    ) -> RoutingReconcileReport;
+    /// Replaces the processor host used by future builds.
+    fn set_processor_host(&mut self, host: Box<dyn ProcessorHost>);
+    /// Returns the narrow control-plane adapter used by routing control dispatch.
+    fn control_plane(&mut self) -> &mut dyn RoutingControlPlane;
+}
+
+impl SessionRoutingBackend for ProbeTraceBridge {
+    fn receipt(&self) -> Option<RoutingActivationReceipt> {
+        self.engine().receipt().cloned()
+    }
+    fn rt_status(&self) -> SharedStatusSnapshot {
+        self.engine().rt_status()
+    }
+    fn source_map(&self) -> Option<RoutingSourceMap> {
+        self.engine().source_map().cloned()
+    }
+    fn device_input(&self) -> Option<PortId> {
+        self.engine().device_input()
+    }
+    fn take_processor_control(
+        &mut self,
+        generation: u64,
+        processor: ProcessorId,
+    ) -> Option<ProcessorControl> {
+        self.engine_mut()
+            .take_processor_control(generation, processor)
+    }
+    fn plugin_state_handles(&self, generation: u64) -> Vec<PluginStateEndpoint> {
+        self.engine().plugin_state_handles(generation)
+    }
+    fn declare_probe_discontinuity(&mut self) -> Result<(), ProbeRequestError> {
+        self.engine_mut().declare_probe_discontinuity()
+    }
+    fn pump_prefetch(&mut self) -> usize {
+        self.engine_mut().pump_prefetch()
+    }
+    fn poll_activation(&mut self) -> Option<RoutingActivationReceipt> {
+        self.engine_mut().poll_activation().cloned()
+    }
+    fn collect(&mut self) -> usize {
+        self.engine_mut().collect()
+    }
+    fn prepare(
+        &mut self,
+        request: &RoutingCompileRequest,
+        project: &Project,
+        revision: ProjectRevision,
+        deps: RoutingDeps<'_>,
+    ) -> Result<RoutingPrepare, RoutingFault> {
+        self.engine_mut().prepare(request, project, revision, deps)
+    }
+    fn publish(
+        &mut self,
+        prepared: PreparedRouting,
+        project: &Project,
+        revision: ProjectRevision,
+    ) -> Result<RoutingActivationReceipt, RoutingFault> {
+        self.engine_mut().publish(prepared, project, revision)
+    }
+    fn reconcile(
+        &mut self,
+        project: &Project,
+        revision: ProjectRevision,
+        engine_config_generation: u64,
+        source_format_generation: u64,
+    ) -> RoutingReconcileReport {
+        self.engine_mut().reconcile(
+            project,
+            revision,
+            engine_config_generation,
+            source_format_generation,
+        )
+    }
+    fn set_processor_host(&mut self, host: Box<dyn ProcessorHost>) {
+        self.engine_mut().set_processor_host(host);
+    }
+    fn control_plane(&mut self) -> &mut dyn RoutingControlPlane {
+        self.engine_mut()
+    }
+}
+
+impl SessionRoutingBackend for ProbeTraceControlBridge {
+    fn receipt(&self) -> Option<RoutingActivationReceipt> {
+        self.control().receipt().cloned()
+    }
+    fn rt_status(&self) -> SharedStatusSnapshot {
+        self.control().rt_status()
+    }
+    fn source_map(&self) -> Option<RoutingSourceMap> {
+        self.control().source_map().cloned()
+    }
+    fn device_input(&self) -> Option<PortId> {
+        self.control().device_input()
+    }
+    fn take_processor_control(
+        &mut self,
+        generation: u64,
+        processor: ProcessorId,
+    ) -> Option<ProcessorControl> {
+        self.control_mut()
+            .take_processor_control(generation, processor)
+    }
+    fn plugin_state_handles(&self, generation: u64) -> Vec<PluginStateEndpoint> {
+        self.control().plugin_state_handles(generation)
+    }
+    fn declare_probe_discontinuity(&mut self) -> Result<(), ProbeRequestError> {
+        self.control_mut().declare_probe_discontinuity()
+    }
+    fn pump_prefetch(&mut self) -> usize {
+        self.control_mut().pump_prefetch()
+    }
+    fn poll_activation(&mut self) -> Option<RoutingActivationReceipt> {
+        self.control_mut().poll_activation().cloned()
+    }
+    fn collect(&mut self) -> usize {
+        self.control_mut().collect()
+    }
+    fn prepare(
+        &mut self,
+        request: &RoutingCompileRequest,
+        project: &Project,
+        revision: ProjectRevision,
+        deps: RoutingDeps<'_>,
+    ) -> Result<RoutingPrepare, RoutingFault> {
+        self.control_mut().prepare(request, project, revision, deps)
+    }
+    fn publish(
+        &mut self,
+        prepared: PreparedRouting,
+        project: &Project,
+        revision: ProjectRevision,
+    ) -> Result<RoutingActivationReceipt, RoutingFault> {
+        self.control_mut().publish(prepared, project, revision)
+    }
+    fn reconcile(
+        &mut self,
+        project: &Project,
+        revision: ProjectRevision,
+        engine_config_generation: u64,
+        source_format_generation: u64,
+    ) -> RoutingReconcileReport {
+        self.control_mut().reconcile(
+            project,
+            revision,
+            engine_config_generation,
+            source_format_generation,
+        )
+    }
+    fn set_processor_host(&mut self, host: Box<dyn ProcessorHost>) {
+        self.control_mut().set_processor_host(host);
+    }
+    fn control_plane(&mut self) -> &mut dyn RoutingControlPlane {
+        self.control_mut()
+    }
+}
+
+fn new_inner<B>(bridge: B, config: SessionEngineConfig) -> Inner<B> {
+    Inner {
+        bridge,
+        config,
+        next_request_id: 1,
+        graph_builds: 0,
+        last_built_revision: ProjectRevision::default(),
+        source_formats: BTreeMap::new(),
+        source_format_generation: 0,
+        last_prepare_error: None,
+        dispatch: None,
+        last_control_error: None,
+        param_catalog: None,
+        pending_observe_cycles: Vec::new(),
+        midi_evidence: Vec::new(),
+        last_observed_window: None,
+    }
+}
+
 /// Composite probe/trace port over the two disjoint owners inside
 /// [`Inner`]: the bridge owns probe lifecycle/drain evidence, while the
 /// control surface owns the `DispatchTraceAdapter`s that can honestly
@@ -386,7 +627,7 @@ struct Inner {
 /// point — no adapter ownership is duplicated and no probe observation
 /// is recorded through a second parameter path.
 struct SessionProbeTracePort<'a> {
-    bridge: &'a mut ProbeTraceBridge,
+    bridge: &'a mut dyn ProbeTracePort,
     dispatch: Option<&'a mut RoutingControlDispatch>,
 }
 
@@ -458,12 +699,90 @@ impl ProbeTracePort for SessionProbeTracePort<'_> {
 /// [`RoutingEngine`] through the `ProcessorHost` boundary on every
 /// committed project revision. Clone the handle freely — all clones
 /// share one engine.
-#[derive(Clone)]
-pub struct SessionRoutingEngine {
-    inner: Rc<RefCell<Inner>>,
+pub struct SessionRoutingEngine<B = ProbeTraceBridge> {
+    inner: Rc<RefCell<Inner<B>>>,
 }
 
-impl SessionRoutingEngine {
+impl<B> Clone for SessionRoutingEngine<B> {
+    fn clone(&self) -> Self {
+        Self {
+            inner: Rc::clone(&self.inner),
+        }
+    }
+}
+
+/// Non-RT session routing control half after the RT ownership split.
+///
+/// This is the same session control surface as the legacy engine —
+/// revision notification, compile/publish/prefetch/reconcile,
+/// activation evidence, probe lifecycle and control-surface ownership —
+/// but it has no caller-driven `run` method and owns no RT runtime.
+pub type SessionRoutingControl = SessionRoutingEngine<ProbeTraceControlBridge>;
+
+/// Callback-owned session RT half.
+///
+/// The only owned state is the S1 [`RoutingRt`]. Project, session,
+/// merge/journal state, mutexes and blocking I/O are intentionally not
+/// representable here. Move this value to the single audio callback
+/// thread or owner that pumps it.
+pub struct SessionRoutingCallback {
+    rt: RoutingRt,
+}
+
+impl SessionRoutingCallback {
+    /// Processes one callback block through the owned RT half.
+    ///
+    /// # Errors
+    /// [`ProcessError`] from the runtime.
+    pub fn process(&mut self, frames: usize) -> Result<(), ProcessError> {
+        self.rt.process(frames)
+    }
+
+    /// Mutable access to the narrowly scoped S1 RT half for boundary
+    /// input/output wiring. This exposes no control-plane or project
+    /// ownership — only the upstream `input_writer`/`process`/
+    /// `output_reader` surface is reachable through it.
+    pub fn rt(&mut self) -> &mut RoutingRt {
+        &mut self.rt
+    }
+}
+
+/// The two ownership halves returned by the split session adapter.
+pub struct SessionRoutingSplit {
+    /// Non-RT control owner. Cloning this handle shares the same
+    /// control state with the attached session, as with the legacy
+    /// adapter.
+    pub control: SessionRoutingControl,
+    /// Single-owner callback pump. Move it to the callback thread;
+    /// do not clone or share it across threads.
+    pub callback: SessionRoutingCallback,
+}
+
+impl SessionRoutingEngine<ProbeTraceControlBridge> {
+    /// Creates a split session routing adapter. Construction first
+    /// builds the same probe/trace bridge as the legacy adapter, then
+    /// consumes it through the S1 ownership split so adapters, routes
+    /// and coverage evidence remain on the control half unchanged.
+    #[must_use]
+    pub fn new_split(config: SessionEngineConfig) -> SessionRoutingSplit {
+        let engine = RoutingEngine::new(
+            config.engine,
+            config.runtime_instance,
+            config.device_clock_epoch,
+        );
+        let bridge = ProbeTraceBridge::new(engine, BTreeMap::new());
+        let (control_bridge, rt) = bridge.split_rt_ownership();
+        let control = Self {
+            inner: Rc::new(RefCell::new(new_inner(control_bridge, config))),
+        };
+        SessionRoutingSplit {
+            control,
+            callback: SessionRoutingCallback { rt },
+        }
+    }
+}
+
+impl SessionRoutingEngine<ProbeTraceBridge> {
     /// Creates an engine bound to `config`'s media root, geometry,
     /// instance and epoch. The processor host defaults to
     /// `StaticProcessorHost`; swap it with
@@ -494,28 +813,6 @@ impl SessionRoutingEngine {
                 last_observed_window: None,
             })),
         }
-    }
-
-    /// Replaces the processor host used by *future* builds — same
-    /// semantics as [`RoutingEngine::set_processor_host`].
-    pub fn set_processor_host(&self, host: Box<dyn ProcessorHost>) {
-        self.inner
-            .borrow_mut()
-            .bridge
-            .engine_mut()
-            .set_processor_host(host);
-    }
-
-    /// Installs the shared catalog cell the control surface reads at
-    /// every attach/sync (PC-C4-04). Pass the cell a
-    /// [`synvelis_player::PluginHostProcessors`] vends through
-    /// [`synvelis_player::PluginHostProcessors::param_catalog_cell`]
-    /// *before* boxing the host into
-    /// [`SessionRoutingEngine::set_processor_host`] — the `Rc` keeps
-    /// the live accumulated catalog reachable across generations.
-    /// `None` (the default) means an honestly empty catalog.
-    pub fn set_param_catalog(&self, cell: Rc<RefCell<ParamCatalog>>) {
-        self.inner.borrow_mut().param_catalog = Some(cell);
     }
 
     /// Runs `blocks` blocks of engine geometry — RT pumping plus
@@ -632,6 +929,41 @@ impl SessionRoutingEngine {
         Ok(PlayReport { pcm, crc, frames })
     }
 
+    /// Scoped mutable access to the probe/trace port — the
+    /// [`ProbeTraceBridge`] that owns this engine (SF-04 slice 4).
+    /// `f` runs with `&mut` access; the port's contract reads return
+    /// references into shared state, so they cannot escape the scope
+    /// — gather owned data inside `f`. This is the composition
+    /// root's supply path for [`ControlSession`](synvelis_workspace::ControlSession)'s
+    /// per-call `&mut dyn ProbeTracePort` parameters and for
+    /// adapter/route registration ([`ProbeTraceBridge::insert_adapter`],
+    /// [`ProbeTraceBridge::route_target`]). Do not call engine
+    /// lifecycle methods (`run`, `on_project_revision`, …) inside
+    /// `f` — they re-borrow the same `RefCell` and would panic.
+    pub fn with_probe_bridge<R>(&self, f: impl FnOnce(&mut ProbeTraceBridge) -> R) -> R {
+        f(&mut self.inner.borrow_mut().bridge)
+    }
+}
+
+impl<B: SessionRoutingBackend + ProbeTracePort> SessionRoutingEngine<B> {
+    /// Replaces the processor host used by *future* builds — same
+    /// semantics as [`RoutingEngine::set_processor_host`].
+    pub fn set_processor_host(&self, host: Box<dyn ProcessorHost>) {
+        self.inner.borrow_mut().bridge.set_processor_host(host);
+    }
+
+    /// Installs the shared catalog cell the control surface reads at
+    /// every attach/sync (PC-C4-04). Pass the cell a
+    /// [`synvelis_player::PluginHostProcessors`] vends through
+    /// [`synvelis_player::PluginHostProcessors::param_catalog_cell`]
+    /// *before* boxing the host into
+    /// [`SessionRoutingEngine::set_processor_host`] — the `Rc` keeps
+    /// the live accumulated catalog reachable across generations.
+    /// `None` (the default) means an honestly empty catalog.
+    pub fn set_param_catalog(&self, cell: Rc<RefCell<ParamCatalog>>) {
+        self.inner.borrow_mut().param_catalog = Some(cell);
+    }
+
     /// Drains the [`DispatchCycle`]s the per-block `observe_block`
     /// drive buffered during [`Self::run`] — one merged cycle per
     /// processed block, in processing order. The app feeds each
@@ -654,26 +986,29 @@ impl SessionRoutingEngine {
     /// # Errors
     /// [`ProbeRequestError::Broker`] on `CommandChannelFull`.
     pub fn declare_probe_discontinuity(&self) -> Result<(), ProbeRequestError> {
-        self.inner
-            .borrow_mut()
-            .bridge
-            .engine_mut()
-            .declare_probe_discontinuity()
+        self.inner.borrow_mut().bridge.declare_probe_discontinuity()
     }
 
-    /// Scoped mutable access to the probe/trace port — the
-    /// [`ProbeTraceBridge`] that owns this engine (SF-04 slice 4).
-    /// `f` runs with `&mut` access; the port's contract reads return
-    /// references into shared state, so they cannot escape the scope
-    /// — gather owned data inside `f`. This is the composition
-    /// root's supply path for [`ControlSession`](synvelis_workspace::ControlSession)'s
-    /// per-call `&mut dyn ProbeTracePort` parameters and for
-    /// adapter/route registration ([`ProbeTraceBridge::insert_adapter`],
-    /// [`ProbeTraceBridge::route_target`]). Do not call engine
-    /// lifecycle methods (`run`, `on_project_revision`, …) inside
-    /// `f` — they re-borrow the same `RefCell` and would panic.
-    pub fn with_probe_bridge<R>(&self, f: impl FnOnce(&mut ProbeTraceBridge) -> R) -> R {
-        f(&mut self.inner.borrow_mut().bridge)
+    /// Pumps non-RT prefetch producers once. In the split adapter this
+    /// is explicitly control-plane work; the callback owner never calls
+    /// it. Returns the number of producer pump operations performed.
+    #[must_use]
+    pub fn pump_prefetch(&self) -> usize {
+        self.inner.borrow_mut().bridge.pump_prefetch()
+    }
+
+    /// Polls RT-observed activation evidence on the non-RT control
+    /// owner. Returns the updated receipt when one exists.
+    #[must_use]
+    pub fn poll_activation(&self) -> Option<RoutingActivationReceipt> {
+        self.inner.borrow_mut().bridge.poll_activation()
+    }
+
+    /// Drains deferred retirement work on the non-RT control owner.
+    /// Returns the number of retired objects collected.
+    #[must_use]
+    pub fn collect(&self) -> usize {
+        self.inner.borrow_mut().bridge.collect()
     }
 
     /// Scoped access to the composite probe/trace port. Use this for
@@ -697,20 +1032,28 @@ impl SessionRoutingEngine {
     /// `prepare`. Cloned out of the shared state.
     #[must_use]
     pub fn receipt(&self) -> Option<RoutingActivationReceipt> {
-        self.inner.borrow().bridge.engine().receipt().cloned()
+        self.inner.borrow().bridge.receipt()
     }
 
     /// Point-in-time RT status snapshot.
     #[must_use]
     pub fn rt_status(&self) -> SharedStatusSnapshot {
-        self.inner.borrow().bridge.engine().rt_status()
+        self.inner.borrow().bridge.rt_status()
     }
 
     /// The latest published plan's source map — `None` before the
     /// first successful publish.
     #[must_use]
     pub fn source_map(&self) -> Option<RoutingSourceMap> {
-        self.inner.borrow().bridge.engine().source_map().cloned()
+        self.inner.borrow().bridge.source_map()
+    }
+
+    /// The published device-input boundary port, when the active plan
+    /// exposes one. This is boundary metadata only; the port remains
+    /// owned by the callback-side runtime.
+    #[must_use]
+    pub fn device_input(&self) -> Option<PortId> {
+        self.inner.borrow().bridge.device_input()
     }
 
     /// Reconciles the published plan's build key against the live
@@ -724,7 +1067,7 @@ impl SessionRoutingEngine {
         let mut inner = self.inner.borrow_mut();
         let engine_config_generation = inner.config.engine_config_generation;
         let source_format_generation = inner.source_format_generation;
-        inner.bridge.engine_mut().reconcile(
+        inner.bridge.reconcile(
             project,
             revision,
             engine_config_generation,
@@ -740,7 +1083,6 @@ impl SessionRoutingEngine {
         self.inner
             .borrow()
             .bridge
-            .engine()
             .probe_bindings()
             .values()
             .cloned()
@@ -758,7 +1100,6 @@ impl SessionRoutingEngine {
         self.inner
             .borrow_mut()
             .bridge
-            .engine_mut()
             .take_processor_control(generation, processor)
     }
 
@@ -769,11 +1110,7 @@ impl SessionRoutingEngine {
     /// closed inside the host.
     #[must_use]
     pub fn plugin_state_handles(&self, generation: u64) -> Vec<PluginStateEndpoint> {
-        self.inner
-            .borrow()
-            .bridge
-            .engine()
-            .plugin_state_handles(generation)
+        self.inner.borrow().bridge.plugin_state_handles(generation)
     }
 
     /// The most recent adapter-side clip resolution failure —
@@ -957,7 +1294,7 @@ impl SessionRoutingEngine {
         let loop_wraps = dispatch
             .boundary_loop_wraps_frames(processor, project, next_head, window_frames)
             .map_err(TransportApplicationError::LoopWraps)?;
-        let active = observed_active_generation(&inner.bridge.engine().rt_status());
+        let active = observed_active_generation(&inner.bridge.rt_status());
         let staged_commands: Vec<(TransportCommand, u64)> = conversion
             .commands
             .iter()
@@ -1009,7 +1346,7 @@ impl SessionRoutingEngine {
         position: MediaTime,
     ) -> Option<TickReport> {
         let mut inner = self.inner.borrow_mut();
-        let active = observed_active_generation(&inner.bridge.engine().rt_status());
+        let active = observed_active_generation(&inner.bridge.rt_status());
         let dispatch = inner.dispatch.as_mut()?;
         Some(dispatch.tick(project, pos, position, active))
     }
@@ -1025,7 +1362,7 @@ impl SessionRoutingEngine {
         write: FastControlWrite,
     ) -> Option<FastControlOutcome> {
         let mut inner = self.inner.borrow_mut();
-        let active = observed_active_generation(&inner.bridge.engine().rt_status());
+        let active = observed_active_generation(&inner.bridge.rt_status());
         let dispatch = inner.dispatch.as_mut()?;
         Some(dispatch.fast_control(project, write, active))
     }
@@ -1156,7 +1493,7 @@ fn observed_active_generation(status: &SharedStatusSnapshot) -> Option<u64> {
     (status.active_generation != 0).then_some(status.active_generation)
 }
 
-impl EnginePort for SessionRoutingEngine {
+impl<B: SessionRoutingBackend + ProbeTracePort> EnginePort for SessionRoutingEngine<B> {
     fn on_project_revision(&mut self, project: &Project, revision: ProjectRevision) {
         rebuild(&mut self.inner.borrow_mut(), project, revision);
     }
@@ -1173,7 +1510,11 @@ impl EnginePort for SessionRoutingEngine {
 /// One revision notification: plan → prepare clips → engine
 /// prepare → publish. Every failure path is evidence, never a panic
 /// and never a session error — the project commit already succeeded.
-fn rebuild(inner: &mut Inner, project: &Project, revision: ProjectRevision) {
+fn rebuild<B: SessionRoutingBackend + ProbeTracePort>(
+    inner: &mut Inner<B>,
+    project: &Project,
+    revision: ProjectRevision,
+) {
     inner.graph_builds += 1;
     inner.last_built_revision = revision;
     inner.last_prepare_error = None;
@@ -1247,18 +1588,11 @@ fn rebuild(inner: &mut Inner, project: &Project, revision: ProjectRevision) {
         source_format_generation: inner.source_format_generation,
     };
 
-    match inner
-        .bridge
-        .engine_mut()
-        .prepare(&request, project, revision, deps)
-    {
+    match inner.bridge.prepare(&request, project, revision, deps) {
         Ok(RoutingPrepare::Built(prepared)) => {
             // Publish failures are already recorded on the engine's
             // activation receipt — last-good stays live either way.
-            let _ = inner
-                .bridge
-                .engine_mut()
-                .publish(*prepared, project, revision);
+            let _ = inner.bridge.publish(*prepared, project, revision);
             sync_control_dispatch(inner, project);
             // A publish mints a new control-surface generation:
             // observation cycles buffered under the previous surface
@@ -1363,7 +1697,7 @@ fn compile_midi_clip_evidence(project: &Project, engine: &EngineConfig) -> Vec<M
 /// per-clip outcome lands back on the evidence. Clips the routing
 /// model cannot resolve stay `Unresolved`; clips the surface cannot
 /// stage land `Failed` — never a silent skip.
-fn stage_midi_delivery(inner: &mut Inner, project: &Project) {
+fn stage_midi_delivery<B>(inner: &mut Inner<B>, project: &Project) {
     let mut per_node: BTreeMap<ProcessorId, Vec<(i64, MidiEvent)>> = BTreeMap::new();
     let mut resolved: Vec<Option<ProcessorId>> = Vec::with_capacity(inner.midi_evidence.len());
     for evidence in &inner.midi_evidence {
@@ -1429,10 +1763,9 @@ fn stage_midi_delivery(inner: &mut Inner, project: &Project) {
 /// (`last_control_error`), never panics — the live plan is untouched
 /// either way, and a stale surface fails closed at the generation
 /// gates.
-fn sync_control_dispatch(inner: &mut Inner, project: &Project) {
+fn sync_control_dispatch<B: SessionRoutingBackend>(inner: &mut Inner<B>, project: &Project) {
     let Some(generation) = inner
         .bridge
-        .engine()
         .source_map()
         .map(|source_map| source_map.generation)
     else {
@@ -1443,7 +1776,7 @@ fn sync_control_dispatch(inner: &mut Inner, project: &Project) {
         .as_ref()
         .map(|cell| cell.borrow().clone())
         .unwrap_or_default();
-    let engine = inner.bridge.engine_mut();
+    let engine = inner.bridge.control_plane();
     let result = match inner.dispatch.as_mut() {
         Some(dispatch) => dispatch
             .sync(engine, generation, project, &catalogs)
