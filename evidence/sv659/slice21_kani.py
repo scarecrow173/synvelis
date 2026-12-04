@@ -176,6 +176,7 @@ def main():
             repo_wsl,
             f"{evidence_wsl}/{prefix}.process.jsonl",
             f"{evidence_wsl}/{prefix}.exit",
+            args.harness,
         ],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,

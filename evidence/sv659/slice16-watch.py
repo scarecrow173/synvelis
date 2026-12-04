@@ -11,6 +11,7 @@ import sys
 import time
 
 repo, output, done = map(Path, sys.argv[1:4])
+harness = sys.argv[4] if len(sys.argv) > 4 else None
 started = time.monotonic()
 seen = False
 peak = 0
@@ -36,7 +37,9 @@ with output.open("w") as log:
                     "start_ticks": int(stat[21]),
                 }
                 if rows[pid]["name"] == "cargo-kani" and (entry / "cwd").resolve() == repo.resolve():
-                    roots.append(pid)
+                    args = (entry / "cmdline").read_bytes().split(b"\0")
+                    if harness is None or harness.encode() in args:
+                        roots.append(pid)
             except (OSError, ValueError, KeyError):
                 continue
         owned = set(roots)
