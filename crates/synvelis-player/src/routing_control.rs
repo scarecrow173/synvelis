@@ -76,7 +76,7 @@ use ruviform_plugin_host::{HostError, PluginHandle, ReportDrain};
 use synvelis_project::trace::ProbeObservation;
 use synvelis_project::{
     BeatPoint, ClipId, ControlGraph, ControlOwner, ControlTrace, EvalPlan, EvalScratch,
-    ParameterTargetId, ProcessorId, Project, ProjectRevision, lower_event,
+    ParameterTargetId, ProcessorId, Project, ProjectRevision, RoutingSourceMap, lower_event,
     port_capability_generation,
 };
 
@@ -85,18 +85,67 @@ use crate::binding::{
 };
 use crate::dispatch::{DispatchCycle, DispatchError, ParamDispatch};
 use crate::driver::TransportMirror;
-use crate::host::PluginParameterSnapshotEndpoint;
+use crate::host::{PluginParameterSnapshotEndpoint, ProcessorControl};
 use crate::musical_transport::{MusicalTransportError, compile_project_musical_transport};
 use crate::plugin_state::PluginStateEndpoint;
 use crate::process_boundary::{
     BoundaryKind, BoundaryPoint, BoundarySessionError, PrecisionProvenance, ProcessBoundaryPlan,
     ProcessBoundarySession, WrapSim,
 };
-use crate::routing_engine::RoutingEngine;
+use crate::routing_engine::{RoutingControl, RoutingEngine};
 use crate::trace::{DispatchTraceAdapter, TraceAdapterConfig, TraceContext};
 
 /// Legacy static discovery evidence for processors without a host snapshot endpoint.
 pub type ParamCatalog = BTreeMap<ProcessorId, Vec<ParamInfo>>;
+
+/// Narrow non-RT routing control surface needed to attach or sync a
+/// [`RoutingControlDispatch`].
+///
+/// Both the legacy unified [`RoutingEngine`] and the split
+/// [`RoutingControl`] implement this seam. It exposes publication
+/// metadata and one-shot processor-control vending only; it never
+/// exposes RT processing, so a control surface cannot use it to reach
+/// the callback-owned runtime.
+pub trait RoutingControlPlane {
+    /// Latest generation-scoped source map, when a plan is published.
+    fn control_source_map(&self) -> Option<&RoutingSourceMap>;
+
+    /// Vends the one-shot non-RT control half for one processor in
+    /// `generation`.
+    fn take_control_processor(
+        &mut self,
+        generation: u64,
+        processor: ProcessorId,
+    ) -> Option<ProcessorControl>;
+}
+
+impl RoutingControlPlane for RoutingEngine {
+    fn control_source_map(&self) -> Option<&RoutingSourceMap> {
+        RoutingEngine::source_map(self)
+    }
+
+    fn take_control_processor(
+        &mut self,
+        generation: u64,
+        processor: ProcessorId,
+    ) -> Option<ProcessorControl> {
+        RoutingEngine::take_processor_control(self, generation, processor)
+    }
+}
+
+impl RoutingControlPlane for RoutingControl {
+    fn control_source_map(&self) -> Option<&RoutingSourceMap> {
+        RoutingControl::source_map(self)
+    }
+
+    fn take_control_processor(
+        &mut self,
+        generation: u64,
+        processor: ProcessorId,
+    ) -> Option<ProcessorControl> {
+        RoutingControl::take_processor_control(self, generation, processor)
+    }
+}
 
 /// A point-in-time fast-control write in the normalized host domain —
 /// the same value domain [`PluginBindingSession::eval_event`] emits.
@@ -753,7 +802,7 @@ impl RoutingControlDispatch {
     /// not compile; [`ControlDispatchError::Dispatch`] on a frame-base
     /// mismatch (unreachable via [`RoutingEngine`]).
     pub fn attach(
-        engine: &mut RoutingEngine,
+        engine: &mut (impl RoutingControlPlane + ?Sized),
         generation: u64,
         project: &Project,
         catalogs: &ParamCatalog,
@@ -1044,11 +1093,11 @@ impl RoutingControlDispatch {
     /// only honest source of project revision and graph generation
     /// for [`DispatchTraceAdapter`] keys.
     fn trace_context(
-        engine: &RoutingEngine,
+        engine: &(impl RoutingControlPlane + ?Sized),
         generation: u64,
     ) -> Result<TraceContext, ControlDispatchError> {
         let map = engine
-            .source_map()
+            .control_source_map()
             .filter(|map| map.generation == generation)
             .ok_or(ControlDispatchError::SourceMap { generation })?;
         Ok(TraceContext {
@@ -1068,7 +1117,7 @@ impl RoutingControlDispatch {
     /// Same as [`Self::attach`].
     pub fn sync(
         &mut self,
-        engine: &mut RoutingEngine,
+        engine: &mut (impl RoutingControlPlane + ?Sized),
         generation: u64,
         project: &Project,
         catalogs: &ParamCatalog,
@@ -2270,9 +2319,13 @@ impl RoutingControlDispatch {
     /// generations, already-taken handles) land in
     /// `report.without_control`; bind failures land in
     /// `report.unbound` — both typed, never silent.
-    fn vend_nodes(engine: &mut RoutingEngine, surface: &mut GenerationSurface, project: &Project) {
+    fn vend_nodes(
+        engine: &mut (impl RoutingControlPlane + ?Sized),
+        surface: &mut GenerationSurface,
+        project: &Project,
+    ) {
         for processor in project.routing.processors.keys() {
-            let Some(control) = engine.take_processor_control(surface.generation, *processor)
+            let Some(control) = engine.take_control_processor(surface.generation, *processor)
             else {
                 surface.report.without_control.push(*processor);
                 continue;

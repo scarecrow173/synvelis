@@ -49,7 +49,7 @@ use synvelis_workspace::{
     ViewType, WorkspaceManager, signal_flow_graph, vcs_history_view,
 };
 
-use crate::engine::SessionRoutingEngine;
+use crate::engine::{SessionRoutingControl, SessionRoutingEngine};
 use crate::error::AppError;
 use crate::host::ShellWindowHost;
 use crate::logging::InstallState;
@@ -933,6 +933,22 @@ impl SynvelisApp {
         self.control_report_drain = None;
         self.ui.last_control_drain = synvelis_player::ReportDrainReport::default();
         self.workspace.session_mut().set_engine(Box::new(engine));
+    }
+
+    /// Attaches the non-RT control half of a split routing adapter to
+    /// the current session.
+    ///
+    /// The legacy caller-driven engine handle is cleared: app conveniences
+    /// that still require it remain unavailable until the production
+    /// callback owner integration slice wires them to the split control
+    /// surface. Session revision notifications and the returned control
+    /// handle share the same state.
+    pub fn attach_split_routing_control(&mut self, control: SessionRoutingControl) {
+        self.routing_engine = None;
+        self.live_midi_inputs.clear();
+        self.control_report_drain = None;
+        self.ui.last_control_drain = synvelis_player::ReportDrainReport::default();
+        self.workspace.session_mut().set_engine(Box::new(control));
     }
 
     /// engine/host compositionと対になった live-input ownerを install

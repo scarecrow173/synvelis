@@ -53,7 +53,7 @@ use synvelis_project::{
 
 use crate::probe::{ProbeRequestError, clock_ref};
 use crate::probe_compare::{ProbeCoverage, probe_compare};
-use crate::routing_engine::RoutingEngine;
+use crate::routing_engine::{RoutingControl, RoutingEngine, RoutingRt};
 use crate::trace::DispatchTraceAdapter;
 
 /// `ProbeRequestError` → [`ProbePortError`] — the contract layer
@@ -80,9 +80,8 @@ type ProbeIndex = BTreeMap<u64, (ProbeSubscriptionKey, u64)>;
 /// Builds the drain-time probe index from the binding ledger.
 /// Bindings without a runtime probe (unresolved/unavailable/stopped)
 /// index nothing — their events cannot be honestly attributed.
-fn probe_index(engine: &RoutingEngine) -> ProbeIndex {
-    engine
-        .probe_bindings()
+fn probe_index(bindings: &BTreeMap<ProbeSubscriptionKey, SemanticProbeBinding>) -> ProbeIndex {
+    bindings
         .iter()
         .filter_map(|(key, binding)| {
             binding
@@ -284,6 +283,29 @@ impl ProbeTraceBridge {
         )
     }
 
+    /// Consumes the unified bridge and returns a control-only bridge
+    /// plus the callback-owned RT half. Adapters, routes, and retained
+    /// coverage evidence stay on the non-RT control bridge unchanged.
+    #[must_use]
+    pub fn split_rt_ownership(self) -> (ProbeTraceControlBridge, RoutingRt) {
+        let Self {
+            engine,
+            adapters,
+            routes,
+            coverage,
+        } = self;
+        let (control, rt) = engine.split_rt_ownership();
+        (
+            ProbeTraceControlBridge {
+                engine: control,
+                adapters,
+                routes,
+                coverage,
+            },
+            rt,
+        )
+    }
+
     /// Registers `adapter` as the trace owner for runtime `node`,
     /// replacing any previous adapter for that node. Returns the
     /// evicted adapter so the caller can observe the replacement —
@@ -300,124 +322,227 @@ impl ProbeTraceBridge {
     }
 }
 
-impl ProbeTracePort for ProbeTraceBridge {
-    fn probe_request(
+/// Control-only probe/trace bridge produced by splitting
+/// [`ProbeTraceBridge`].
+///
+/// This type owns [`RoutingControl`], trace adapters, explicit probe
+/// routes, and retained coverage evidence. It never owns the callback
+/// runtime; RT processing is available only through the separately
+/// returned [`RoutingRt`].
+pub struct ProbeTraceControlBridge {
+    engine: RoutingControl,
+    /// Runtime node → the adapter owning that node's `ParamDispatch`
+    /// and target traces.
+    adapters: BTreeMap<NodeId, DispatchTraceAdapter>,
+    /// `ParameterTargetId` → owning adapter node.
+    routes: BTreeMap<ParameterTargetId, NodeId>,
+    /// Retained coverage evidence per runtime probe.
+    coverage: ProbeCoverage,
+}
+
+impl ProbeTraceControlBridge {
+    /// Shared control-half access for generation/read projections.
+    #[must_use]
+    pub fn control(&self) -> &RoutingControl {
+        &self.engine
+    }
+
+    /// Mutable control-half access — the composition root drives
+    /// `prepare`/`publish`/`reconcile` and lifecycle collection here.
+    #[must_use]
+    pub fn control_mut(&mut self) -> &mut RoutingControl {
+        &mut self.engine
+    }
+
+    /// Routes `target`'s probe observations to the adapter owned by
+    /// `node`. Replaces any previous route for `target`.
+    pub fn route_target(&mut self, target: ParameterTargetId, node: NodeId) {
+        self.routes.insert(target, node);
+    }
+
+    /// Drops `target`'s trace route — later `record_probe` calls for
+    /// it return `false` (visible unrouted drop).
+    pub fn unroute_target(&mut self, target: ParameterTargetId) -> bool {
+        self.routes.remove(&target).is_some()
+    }
+
+    /// The adapter registered for `node`, if any.
+    #[must_use]
+    pub fn adapter(&self, node: NodeId) -> Option<&DispatchTraceAdapter> {
+        self.adapters.get(&node)
+    }
+
+    /// Mutable adapter access for `observe_cycle`/dispatch driving —
+    /// the composition root's non-probe trace path.
+    #[must_use]
+    pub fn adapter_mut(&mut self, node: NodeId) -> Option<&mut DispatchTraceAdapter> {
+        self.adapters.get_mut(&node)
+    }
+
+    /// Retained per-probe coverage evidence.
+    #[must_use]
+    pub fn probe_coverage(&self) -> &ProbeCoverage {
+        &self.coverage
+    }
+
+    /// Runs the SF-PROBE-07 multi-probe alignment comparison over this
+    /// bridge's control read models and retained coverage evidence.
+    #[must_use]
+    pub fn compare_probes(&self, request: &ProbeComparisonRequest) -> AcousticObservation {
+        probe_compare(
+            request,
+            self.engine.probe_bindings(),
+            self.engine.probe_segments(),
+            self.engine.probe_time_context(),
+            &self.coverage,
+            self.engine.probe_counts(),
+        )
+    }
+
+    /// Registers `adapter` as the trace owner for runtime `node`,
+    /// replacing any previous adapter for that node. Returns the
+    /// evicted adapter so the caller can observe the replacement.
+    pub fn insert_adapter(
         &mut self,
-        project: &Project,
-        key: ProbeSubscriptionKey,
-        mode: ProbeMode,
-    ) -> Result<(), ProbePortError> {
-        self.engine
-            .probe_request(project, key, mode)
-            .map_err(port_error)
-    }
-
-    fn probe_set_mode(
-        &mut self,
-        key: ProbeSubscriptionKey,
-        mode: ProbeMode,
-    ) -> Result<(), ProbePortError> {
-        self.engine.probe_set_mode(key, mode).map_err(port_error)
-    }
-
-    fn probe_capture(
-        &mut self,
-        key: ProbeSubscriptionKey,
-        max_frames: u64,
-    ) -> Result<(), ProbePortError> {
-        self.engine
-            .probe_capture(key, max_frames)
-            .map_err(port_error)
-    }
-
-    fn probe_stop_capture(&mut self, key: ProbeSubscriptionKey) -> Result<(), ProbePortError> {
-        self.engine.probe_stop_capture(key).map_err(port_error)
-    }
-
-    fn probe_remove(&mut self, key: ProbeSubscriptionKey) -> Result<(), ProbePortError> {
-        self.engine.probe_remove(key).map_err(port_error)
-    }
-
-    fn probe_drain(&mut self) -> Vec<ProbeObservationUpdate> {
-        // Snapshot before draining: the ledger is updated *inside*
-        // `probe_drain` per event, but `active_plan_generation` only
-        // moves on publish — stable across this call.
-        let index = probe_index(&self.engine);
-        let counts = self.engine.probe_counts();
-        let mut updates = Vec::new();
-        // `counts` was sampled before this drain batch — it is the
-        // `lost_records` floor stamped onto every event recorded
-        // below, so a later positive delta localizes loss into the
-        // retained window (fail-closed `Unknown` coverage).
-        self.engine.probe_drain(|event| {
-            match event {
-                ProbeEvent::Metric(record) => {
-                    self.coverage
-                        .record(CoverageEvent::Data(record.meta), counts.lost_records);
-                    if let Some(update) = metric_update(&record, &index) {
-                        updates.push(update);
-                    }
-                }
-                ProbeEvent::Status(record) => {
-                    self.coverage
-                        .record(CoverageEvent::Status(record), counts.lost_records);
-                    if let Some(update) = status_update(&record, &index, &counts) {
-                        updates.push(update);
-                    }
-                }
-                ProbeEvent::Captured(chunk) => {
-                    // Captured PCM meta is coverage evidence too —
-                    // the chunk payload itself stays out of scope.
-                    if let Some(meta) = chunk.meta {
-                        self.coverage
-                            .record(CoverageEvent::Data(meta), counts.lost_records);
-                    }
-                }
-                // Unknown future variants carry no coverage evidence.
-                _ => {}
-            }
-        });
-        // Prune series whose probe is no longer bound — removed or
-        // rebound-away probes must not accumulate stale evidence.
-        let live: BTreeSet<u64> = self
-            .engine
-            .probe_bindings()
-            .values()
-            .filter_map(|binding| binding.runtime_probe_id.map(|id| id.0))
-            .collect();
-        self.coverage.retain(|probe| live.contains(&probe));
-        updates
-    }
-
-    fn probe_bindings(&self) -> &BTreeMap<ProbeSubscriptionKey, SemanticProbeBinding> {
-        self.engine.probe_bindings()
-    }
-
-    fn probe_segments(&self) -> &[ProbeCaptureSegment] {
-        self.engine.probe_segments()
-    }
-
-    fn record_probe(&mut self, target: ParameterTargetId, observation: ProbeObservation) -> bool {
-        let Some(node) = self.routes.get(&target) else {
-            return false;
-        };
-        let Some(adapter) = self.adapters.get_mut(node) else {
-            return false;
-        };
-        adapter.record_probe(target, observation);
-        true
-    }
-
-    fn trace(&self, target: ParameterTargetId) -> Option<&ControlTrace> {
-        let node = self.routes.get(&target)?;
-        self.adapters.get(node)?.trace(target)
-    }
-
-    fn traces(&self) -> Vec<(ParameterTargetId, ControlTrace)> {
-        let mut out = Vec::new();
-        for adapter in self.adapters.values() {
-            out.extend(adapter.traces());
-        }
-        out
+        node: NodeId,
+        adapter: DispatchTraceAdapter,
+    ) -> Option<DispatchTraceAdapter> {
+        self.adapters.insert(node, adapter)
     }
 }
+
+macro_rules! impl_probe_trace_port {
+    ($ty:ty) => {
+        impl ProbeTracePort for $ty {
+            fn probe_request(
+                &mut self,
+                project: &Project,
+                key: ProbeSubscriptionKey,
+                mode: ProbeMode,
+            ) -> Result<(), ProbePortError> {
+                self.engine
+                    .probe_request(project, key, mode)
+                    .map_err(port_error)
+            }
+
+            fn probe_set_mode(
+                &mut self,
+                key: ProbeSubscriptionKey,
+                mode: ProbeMode,
+            ) -> Result<(), ProbePortError> {
+                self.engine.probe_set_mode(key, mode).map_err(port_error)
+            }
+
+            fn probe_capture(
+                &mut self,
+                key: ProbeSubscriptionKey,
+                max_frames: u64,
+            ) -> Result<(), ProbePortError> {
+                self.engine
+                    .probe_capture(key, max_frames)
+                    .map_err(port_error)
+            }
+
+            fn probe_stop_capture(
+                &mut self,
+                key: ProbeSubscriptionKey,
+            ) -> Result<(), ProbePortError> {
+                self.engine.probe_stop_capture(key).map_err(port_error)
+            }
+
+            fn probe_remove(&mut self, key: ProbeSubscriptionKey) -> Result<(), ProbePortError> {
+                self.engine.probe_remove(key).map_err(port_error)
+            }
+
+            fn probe_drain(&mut self) -> Vec<ProbeObservationUpdate> {
+                // Snapshot before draining: the ledger is updated *inside*
+                // `probe_drain` per event, but `active_plan_generation` only
+                // moves on publish — stable across this call.
+                let index = probe_index(self.engine.probe_bindings());
+                let counts = self.engine.probe_counts();
+                let mut updates = Vec::new();
+                // `counts` was sampled before this drain batch — it is the
+                // `lost_records` floor stamped onto every event recorded
+                // below, so a later positive delta localizes loss into the
+                // retained window (fail-closed `Unknown` coverage).
+                self.engine.probe_drain(|event| {
+                    match event {
+                        ProbeEvent::Metric(record) => {
+                            self.coverage
+                                .record(CoverageEvent::Data(record.meta), counts.lost_records);
+                            if let Some(update) = metric_update(&record, &index) {
+                                updates.push(update);
+                            }
+                        }
+                        ProbeEvent::Status(record) => {
+                            self.coverage
+                                .record(CoverageEvent::Status(record), counts.lost_records);
+                            if let Some(update) = status_update(&record, &index, &counts) {
+                                updates.push(update);
+                            }
+                        }
+                        ProbeEvent::Captured(chunk) => {
+                            // Captured PCM meta is coverage evidence too —
+                            // the chunk payload itself stays out of scope.
+                            if let Some(meta) = chunk.meta {
+                                self.coverage
+                                    .record(CoverageEvent::Data(meta), counts.lost_records);
+                            }
+                        }
+                        // Unknown future variants carry no coverage evidence.
+                        _ => {}
+                    }
+                });
+                // Prune series whose probe is no longer bound — removed or
+                // rebound-away probes must not accumulate stale evidence.
+                let live: BTreeSet<u64> = self
+                    .engine
+                    .probe_bindings()
+                    .values()
+                    .filter_map(|binding| binding.runtime_probe_id.map(|id| id.0))
+                    .collect();
+                self.coverage.retain(|probe| live.contains(&probe));
+                updates
+            }
+
+            fn probe_bindings(&self) -> &BTreeMap<ProbeSubscriptionKey, SemanticProbeBinding> {
+                self.engine.probe_bindings()
+            }
+
+            fn probe_segments(&self) -> &[ProbeCaptureSegment] {
+                self.engine.probe_segments()
+            }
+
+            fn record_probe(
+                &mut self,
+                target: ParameterTargetId,
+                observation: ProbeObservation,
+            ) -> bool {
+                let Some(node) = self.routes.get(&target) else {
+                    return false;
+                };
+                let Some(adapter) = self.adapters.get_mut(node) else {
+                    return false;
+                };
+                adapter.record_probe(target, observation);
+                true
+            }
+
+            fn trace(&self, target: ParameterTargetId) -> Option<&ControlTrace> {
+                let node = self.routes.get(&target)?;
+                self.adapters.get(node)?.trace(target)
+            }
+
+            fn traces(&self) -> Vec<(ParameterTargetId, ControlTrace)> {
+                let mut out = Vec::new();
+                for adapter in self.adapters.values() {
+                    out.extend(adapter.traces());
+                }
+                out
+            }
+        }
+    };
+}
+
+impl_probe_trace_port!(ProbeTraceBridge);
+impl_probe_trace_port!(ProbeTraceControlBridge);

@@ -70,3 +70,13 @@ S1 は B1 の player RT ownership split を実装する slice である。公開
 | `VCSW-S1-PLAYER-RT-SPLIT` | `synvelis-player` / `vcs_w06_rt_split` | control half が prepare/publish/prefetch/collect/poll を行い、callback half が独立 thread で 72 block / 18432 frame を進める。8 block の warm-up 後に activation receipt が同じ generation の `Active` となり、残り 64 block は callback thread-local の `assert_no_alloc` 窓で allocation/deallocation 0 を強制する。PCM は engine 内部値ではなく fixture sample law と全 channel/sample で bit exact に一致し、playback stats は written=18432 / underrun=0 / faulted=0、callback worker は join で完了する。 |
 
 この Case は player の ownership seam と headless callback 進行を検証する。production の同一 `ProjectSession` write/merge 接続ではない。`VCSW-FAULT-06-PROD-HEADLESS` と `VCSW-FAULT-06-OS-AUDIO` は Required / NotRun のままであり、この Pass をそれらへ転用しない。S3 app adapter 分割、S4 production headless integration、S5 OS audio/EXT-L3 は残る。実行記録は [player RT ownership split 台帳](../../evidence/vcs-write/player-rt-ownership-split/ledger.md) に残す。
+
+## app adapter RT split の補助 Case（2026-12-04 S3）
+
+S3 は `synvelis-app::SessionRoutingEngine` の責務を非 RT control half と callback owner half へ分解する slice である。`compose_split_routing_engine` は `SessionRoutingSplit { control, callback }` を返し、control half を現在の `ProjectSession` の `EnginePort` として attach する。control halfは session revision notification、compile/publish/prefetch/collect、activation receipt、probe/control surface を担当し、caller-driven `run` を持たない。callback half `SessionRoutingCallback` は S1 `RoutingRt` だけを所有し、Project、session、merge、journal、mutex、blocking I/O を受け取らない。既存の `compose_routing_engine` と caller-driven `run` は既存 headless oracle の互換経路として残す。
+
+| Case | Package / test target | 独立 Oracle と合格条件 |
+| --- | --- | --- |
+| `VCSW-S3-APP-ADAPTER-RT-SPLIT` | `synvelis-app` / `vcs_w06_app_rt_split` | 同一 `ProjectSession` の setup mutation と revision notification が非 RT control halfで prepare/publish され、callback half が独立 scoped thread で 6 block / 1536 frame を処理する。PCM は engine 内部値ではなく fixture sample law と全 channel/sample で一致し、activation receipt は publish generation の `Active`、worker は join で完了する。control halfの prefetch/collect が callback 進行中も非 RT 側で実行できることを観測する。 |
+
+この Case は app adapter の ownership seam と headless callback 進行を検証する。production write/merge integration ではない。`VCSW-FAULT-06-PROD-HEADLESS` と `VCSW-FAULT-06-OS-AUDIO` は Required / NotRun のままであり、この Pass をそれらへ転用しない。input boundary を持つ production graph はまだ構成できないため `input_writer` の挙動 oracle は NotRun。per-block control observation / transport window の production-faithful な再配線、S4 production headless integration、S5 OS audio/EXT-L3 は残る。実行記録は [app adapter RT split 台帳](../../evidence/vcs-write/app-adapter-rt-split/ledger.md) に残す。

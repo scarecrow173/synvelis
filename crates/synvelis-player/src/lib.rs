@@ -92,7 +92,7 @@ pub use musical_transport::{
 pub use plugin_state::{PluginStateEndpoint, PluginStateHost};
 pub use probe::{ProbeRequestError, ProbeSession};
 pub use probe_compare::{PROBE_COVERAGE_MAX_EVENTS, ProbeCoverage, probe_compare};
-pub use probe_trace::ProbeTraceBridge;
+pub use probe_trace::{ProbeTraceBridge, ProbeTraceControlBridge};
 pub use process_boundary::{
     AttachDelivery, BoundaryDegradation, BoundaryKind, BoundaryPoint, BoundarySessionError,
     CapabilityAbi, CapabilityCell, CapabilityCoverage, CapabilityMatrix, CapabilityMeasurement,
@@ -111,8 +111,9 @@ pub use routing_control::{
     ControlDispatchError, FastControlBlock, FastControlBlockKind, FastControlOutcome,
     FastControlWrite, MidiStageError, MidiStageReport, MusicalTransportEvidence,
     MusicalTransportSyncReport, ParamCatalog, ReportDrainReport, RoutingControlDispatch,
-    SurfaceReport, SyncOutcome, TickReport, instrument_node_for_clip,
+    RoutingControlPlane, SurfaceReport, SyncOutcome, TickReport, instrument_node_for_clip,
 };
+pub use ruviform_graph::PortId;
 pub use trace::{
     DispatchTraceAdapter, TraceAdapterConfig, TraceContext, TraceEvent, TraceEventKind,
     TraceMetrics,

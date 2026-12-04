@@ -45,12 +45,15 @@ use synvelis_player::{
     ProcessorHost,
 };
 use synvelis_project::{
-    BuildBudget, BuildMode, ProcessorBinding, ProcessorId, Project, RoutingActivationState,
-    RuntimeClockEpochRef, RuntimeInstanceId,
+    BuildBudget, BuildMode, ProbeTracePort, ProcessorBinding, ProcessorId, Project,
+    RoutingActivationState, RuntimeClockEpochRef, RuntimeInstanceId,
 };
 
 use crate::SynvelisApp;
-use crate::engine::{SessionEngineConfig, SessionRoutingEngine};
+use crate::engine::{
+    SessionEngineConfig, SessionRoutingBackend, SessionRoutingControl, SessionRoutingEngine,
+    SessionRoutingSplit,
+};
 use crate::midi_input::{LiveMidiInputOwner, LiveMidiInputSubscriptions};
 use crate::plugin_dock::{PluginEditorHost, PluginEditorResolution};
 use synvelis_player::StablePluginInstanceId;
@@ -157,6 +160,28 @@ pub struct ProductOutOfProcessPlugin {
     /// Legacy pre-attach metadata retained for source compatibility.
     /// Production binding ignores it and reads the instance's host snapshot.
     pub params: Vec<ParamInfo>,
+}
+
+/// Composes the split production routing adapter with in-process
+/// plugin factories.
+///
+/// The returned control half is attached to `app`'s current session as
+/// its [`EnginePort`](synvelis_workspace::EnginePort); the returned
+/// callback half is not pumped by this composition root. Moving the
+/// callback half into an OS/audio or headless driver is the caller's
+/// ownership decision. This seam deliberately remains separate from
+/// [`compose_routing_engine`], whose caller-driven `run` compatibility
+/// contract existing headless oracles depend on.
+///
+/// # Errors
+/// Returns a registration error if plugin processor registration fails.
+pub fn compose_split_routing_engine(
+    app: &mut SynvelisApp,
+    config: SessionEngineConfig,
+    plugins: Vec<ProductPlugin>,
+) -> Result<SessionRoutingSplit, HostError> {
+    let processors = processors_for_routes(plugins, Vec::new(), Vec::new())?;
+    Ok(finish_split_composition(app, config, processors))
 }
 
 /// Composes and attaches the production routing engine: fresh
@@ -301,13 +326,13 @@ impl PluginHostFailureObserver {
 /// This is the single authoritative bridge between project-side stable
 /// plugin instance identities and the live plugin host owned by routing
 /// composition. It never mints a parallel host or fabricates a handle.
-pub struct SameInstancePluginEditorHost {
+pub struct SameInstancePluginEditorHost<B> {
     host: Rc<RefCell<PluginHost>>,
-    engine: SessionRoutingEngine,
+    engine: SessionRoutingEngine<B>,
 }
 
-impl SameInstancePluginEditorHost {
-    fn new(host: Rc<RefCell<PluginHost>>, engine: SessionRoutingEngine) -> Self {
+impl<B> SameInstancePluginEditorHost<B> {
+    fn new(host: Rc<RefCell<PluginHost>>, engine: SessionRoutingEngine<B>) -> Self {
         Self { host, engine }
     }
 }
@@ -351,7 +376,9 @@ fn resolve_same_instance(
     PluginEditorResolution::Live(endpoint.handle)
 }
 
-impl PluginEditorHost for SameInstancePluginEditorHost {
+impl<B: SessionRoutingBackend + ProbeTracePort> PluginEditorHost
+    for SameInstancePluginEditorHost<B>
+{
     fn resolve(&mut self, _instance: StablePluginInstanceId) -> Option<PluginHandle> {
         // A context-free lookup cannot prove authored identity or the
         // published generation, so production resolution must not vend one.
@@ -873,6 +900,29 @@ fn finish_composition_with_live_inputs(
         engine.clone(),
     )));
     engine
+}
+
+fn finish_split_composition(
+    app: &mut SynvelisApp,
+    config: SessionEngineConfig,
+    processors: PluginHostProcessors,
+) -> SessionRoutingSplit {
+    let host = processors.host();
+    let drain = processors.report_drain();
+    let split = SessionRoutingControl::new_split(config);
+    split.control.set_processor_host(Box::new(processors));
+    app.clear_control_delivery_evidence();
+    app.attach_split_routing_control(split.control.clone());
+    app.install_live_midi_inputs(LiveMidiInputOwner::new(
+        LiveMidiInputRegistry::default(),
+        BTreeMap::new(),
+    ));
+    app.set_control_report_drain(drain);
+    app.set_plugin_editor_host(Box::new(SameInstancePluginEditorHost::new(
+        host,
+        split.control.clone(),
+    )));
+    split
 }
 
 /// Product routing composition for the desktop bins (PC-C4 webview
