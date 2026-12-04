@@ -326,6 +326,7 @@ Directory: `docs/designs`
 | DESIGN-tm03De127DynMatrix | TIM-03 dynamic tempo edit matrix | approved | [tim-03-dynamic-tempo-matrix.md](./tim-03-dynamic-tempo-matrix.md) |
 | DESIGN-Tim04RestoreAdmission01 | TIM-04 restore admission design | approved | [tim-04-restore-admission.md](./tim-04-restore-admission.md) |
 | DESIGN-Tim04HistoryManifestCorrelation01 | TIM-04 history manifest correlation design | approved | [tim-04-history-manifest-correlation.md](./tim-04-history-manifest-correlation.md) |
+| DESIGN-Tim04VcsHistoryManifestCorrelation01 | TIM-04 VCS history manifest correlation design | approved | [tim-04-vcs-history-manifest-correlation.md](./tim-04-vcs-history-manifest-correlation.md) |
 | DESIGN-QcHZlfhcfHpFtd9s | TIM-03 fault isolation consumer oracle | approved | [tim-03-fault-isolation.md](./tim-03-fault-isolation.md) |
 | DESIGN-SUG9rPAOFoDfmakB0eUSzg | SV#28 Ruviform pin ef848f5c 適応設計 | approved | [sv28-ruviform-pin-ef848f5c.md](./sv28-ruviform-pin-ef848f5c.md) |
 | DESIGN-GpXR8LH2YZH205mEd5xb0o | SV#28 Ruviform pin 36867def 適応設計 | approved | [sv28-ruviform-pin-36867def.md](./sv28-ruviform-pin-36867def.md) |
