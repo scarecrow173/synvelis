@@ -37,6 +37,12 @@
 
 `mise run fmt-check` の失敗地点は rustfmt の rule evaluation ではなく workspace-wide cargo fmt process の起動である。package-scoped check は補助証拠であり、canonical failure を Pass と置き換えない。
 
+## branch CI
+
+| check | verdict | observed |
+| --- | --- | --- |
+| branch CI for `fix/128-tim04-vcs-state-correlation` | NotRun | PR #850 作成後に `gh run list --branch fix/128-tim04-vcs-state-correlation --limit 10` は `[]`、`gh pr checks 850` は `no checks reported` を返した。empty checks を Pass と読み替えない。main の統合検証は Daily CI が担う。 |
+
 ## artifact-dependent lane
 
 | command / gate | verdict | reason |
