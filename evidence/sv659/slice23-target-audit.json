@@ -1,0 +1,69 @@
+{
+  "schema": "syn.sv659.slice23-target-selection/v1",
+  "selection_rule": "T < 16 の未分解 parent から、同一 short-tail helper が first outcome を落とさず適用でき、短いもの・中間・T=16 境界に近いものを1件ずつ選ぶ",
+  "excluded_existing_short_tail_parents": [
+    "trailing::p24::t00",
+    "trailing::p20::t04"
+  ],
+  "excluded_already_passed_or_diagnosed_parents": [
+    "trailing::p00::t01",
+    "trailing::p23::t00",
+    "trailing::p23::t01"
+  ],
+  "selected": [
+    {
+      "parent": "trailing::p00::t00",
+      "n": 20,
+      "P": 0,
+      "T": 0,
+      "selection_band": "short",
+      "selection_rationale": "T=0 かつ n=20 の下端。最小 valid frame ちょうど1件で trailing byte がなく、short-tail 分割の最小形状を代表する",
+      "source_requirement": "Required",
+      "source_verdict": "NotRun",
+      "same_short_tail_shape": true,
+      "outcome_partition": [
+        "first_bad_checksum",
+        "first_sequence_gap",
+        "first_accepted"
+      ],
+      "partition_coverage_basis": "完全な先頭フレームに対し、stored checksum != computed checksum、checksum 一致かつ seq != 0、checksum 一致かつ seq == 0 の3領域は排他的かつ網羅的。T < 16 では第2ヘッダーへ到達しないため受理後 stop は trailing byte 数だけで決まる",
+      "duplicate_existing_child_filters": []
+    },
+    {
+      "parent": "trailing::p05::t07",
+      "n": 32,
+      "P": 5,
+      "T": 7,
+      "selection_band": "intermediate",
+      "selection_rationale": "T=7 と n=32 の中間。非零 payload と 16 byte 未満の trailing byte を持ち、上下端だけでは見えない合成 cost を代表する",
+      "source_requirement": "Required",
+      "source_verdict": "NotRun",
+      "same_short_tail_shape": true,
+      "outcome_partition": [
+        "first_bad_checksum",
+        "first_sequence_gap",
+        "first_accepted"
+      ],
+      "partition_coverage_basis": "完全な先頭フレームに対し、stored checksum != computed checksum、checksum 一致かつ seq != 0、checksum 一致かつ seq == 0 の3領域は排他的かつ網羅的。T < 16 では第2ヘッダーへ到達しないため受理後 stop は trailing byte 数だけで決まる",
+      "duplicate_existing_child_filters": []
+    },
+    {
+      "parent": "trailing::p09::t15",
+      "n": 44,
+      "P": 9,
+      "T": 15,
+      "selection_band": "near_boundary",
+      "selection_rationale": "T=15 は header-only 領域 T=16 の直前で、n=44 は全体の上限。short-tail 境界と最大入力長の両方を代表する",
+      "source_requirement": "Required",
+      "source_verdict": "NotRun",
+      "same_short_tail_shape": true,
+      "outcome_partition": [
+        "first_bad_checksum",
+        "first_sequence_gap",
+        "first_accepted"
+      ],
+      "partition_coverage_basis": "完全な先頭フレームに対し、stored checksum != computed checksum、checksum 一致かつ seq != 0、checksum 一致かつ seq == 0 の3領域は排他的かつ網羅的。T < 16 では第2ヘッダーへ到達しないため受理後 stop は trailing byte 数だけで決まる",
+      "duplicate_existing_child_filters": []
+    }
+  ]
+}
