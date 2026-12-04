@@ -1,0 +1,9 @@
+[test] $ cargo test --locked -p synvelis-app --test vcs_w06_app_rt_split -- --nocapture
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.57s
+     Running tests\vcs_w06_app_rt_split.rs (target\debug\deps\vcs_w06_app_rt_split-9d619ebff730f6ba.exe)
+
+running 1 test
+VCSW-FAULT-06-S3-APP-SPLIT revision=session-notification control=prepare/publish/prefetch/collect callback_blocks=6 frames=1536 pcm=fixture-sample-oracle activation=Active worker=joined prefetch_pushed=7 pump_during_callback=0 collect=3
+test session_control_revision_and_independent_callback_thread_split ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s

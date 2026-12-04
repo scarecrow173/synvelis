@@ -1,0 +1,80 @@
+[test] $ cargo test --locked -p synvelis-player --test vcs_w06_rt_split -- --nocapture
+   Compiling log v0.4.35
+   Compiling windows-sys v0.61.2
+   Compiling serde_core v1.0.229
+   Compiling syn v3.0.9
+   Compiling serde_json v1.0.154
+   Compiling ruviform-observability v0.1.0 (https://github.com/scarecrow173/ruviform.git#29ee7958)
+   Compiling once_cell v1.21.4
+   Compiling assert_no_alloc v1.1.2
+   Compiling symphonia-core v0.6.1
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-observability\src\lib.rs
+   Compiling fearless_simd_macros v0.1.0
+   Compiling serde_derive v1.0.229
+   Compiling rustls v0.23.46
+   Compiling ruviform-io-file v0.1.0 (https://github.com/scarecrow173/ruviform.git#29ee7958)
+   Compiling schannel v0.1.30
+   Compiling ruviform-plugin-export v0.1.0 (https://github.com/scarecrow173/ruviform.git#29ee7958)
+   Compiling audio_thread_priority v0.38.0
+   Compiling ruviform-plugin-test-clap v0.1.0 (https://github.com/scarecrow173/ruviform.git#29ee7958)
+   Compiling ruviform-plugin-test-vst3 v0.1.0 (https://github.com/scarecrow173/ruviform.git#29ee7958)
+   Compiling symphonia-metadata v0.6.1
+   Compiling symphonia-codec-pcm v0.6.1
+   Compiling symphonia-codec-adpcm v0.6.1
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-plugin-export\src\lib.rs
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-io-file\src\lib.rs
+   Compiling rustls-native-certs v0.8.5
+   Compiling symphonia-common v0.6.1
+   Compiling symphonia-format-riff v0.6.1
+   Compiling symphonia-codec-vorbis v0.6.1
+   Compiling symphonia-format-ogg v0.6.1
+   Compiling symphonia-bundle-flac v0.6.1
+   Compiling symphonia-format-mkv v0.6.1
+   Compiling ruviform-math v0.1.0 (https://github.com/scarecrow173/ruviform.git#29ee7958)
+   Compiling ruviform-exec v0.1.0 (https://github.com/scarecrow173/ruviform.git#29ee7958)
+   Compiling ruviform-plugin-host v0.1.0 (https://github.com/scarecrow173/ruviform.git#29ee7958)
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-io-file\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-plugin-export\src\lib.rs
+   Compiling ruviform-plugin-clap v0.1.0 (https://github.com/scarecrow173/ruviform.git#29ee7958)
+   Compiling ruviform-plugin-vst3 v0.1.0 (https://github.com/scarecrow173/ruviform.git#29ee7958)
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-observability\src\lib.rs
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-math\src\lib.rs
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-exec\src\lib.rs
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-plugin-host\src\lib.rs
+   Compiling symphonia v0.6.1
+   Compiling serde v1.0.229
+   Compiling ruviform-io-symphonia v0.1.0 (https://github.com/scarecrow173/ruviform.git#29ee7958)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-io-symphonia\src\lib.rs
+   Compiling synvelis-project v0.1.0 (G:\orca\workspaces\synvelis\sv760-prod-headless-rt\crates\synvelis-project)
+   Compiling ruviform-dsp v0.1.0 (https://github.com/scarecrow173/ruviform.git#29ee7958)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-dsp\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-exec\src\lib.rs
+   Compiling ruviform-audio-analysis v0.1.0 (https://github.com/scarecrow173/ruviform.git#29ee7958)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-audio-analysis\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-dsp\src\lib.rs
+   Compiling ruviform-audio v0.1.0 (https://github.com/scarecrow173/ruviform.git#29ee7958)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-audio\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-audio-analysis\src\lib.rs
+   Compiling synvelis-recording v0.1.0 (G:\orca\workspaces\synvelis\sv760-prod-headless-rt\crates\synvelis-recording)
+   Compiling synvelis-library v0.1.0 (G:\orca\workspaces\synvelis\sv760-prod-headless-rt\crates\synvelis-library)
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-io-symphonia\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-math\src\lib.rs
+   Compiling ruviform-audio-plugin-bridge v0.1.0 (https://github.com/scarecrow173/ruviform.git#29ee7958)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-audio-plugin-bridge\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-audio\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-plugin-host\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\29ee795\crates\ruviform-audio-plugin-bridge\src\lib.rs
+   Compiling synvelis-player v0.1.0 (G:\orca\workspaces\synvelis\sv760-prod-headless-rt\crates\synvelis-player)
+mbx[progress]: 15s elapsed; 28 hits, 2 misses, 5 bypassed, 0 not looked up; ~1m 27s compiler work saved
+mbx[progress]: 30s elapsed; 28 hits, 4 misses, 5 bypassed, 0 not looked up; ~1m 27s compiler work saved
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 39.69s
+     Running tests\vcs_w06_rt_split.rs (target\debug\deps\vcs_w06_rt_split-3264e2fb96132e01.exe)
+
+running 1 test
+VCSW-FAULT-06-S1-SPLIT control=prepare/publish/prefetch/collect callback_blocks=72 frames=18432 pcm=fixture-sample-oracle alloc=thread-local-zero activation=Active worker=joined prefetch_pushed=73 collect=5 pump_during_callback=0
+test rt_split_control_and_callback_halves_have_independent_oracles ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.29s
+
+mbx[cache]: 28 hits, 6 misses, 5 bypassed; 0 B downloaded, 0 B uploaded, 532.8 MiB stored locally
+mbx[savings]: 407817 compilations served. ask rustc how many it remembers doing.

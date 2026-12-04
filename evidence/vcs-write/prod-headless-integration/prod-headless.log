@@ -1,0 +1,9 @@
+[test] $ cargo test --locked -p synvelis-app --test vcs_w06_prod_headless_rt -- --nocapture
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.73s
+     Running tests\vcs_w06_prod_headless_rt.rs (target\debug\deps\vcs_w06_prod_headless_rt-767b4e14202349c9.exe)
+
+running 1 test
+VCSW-FAULT-06-PROD-HEADLESS composition=compose_split_routing_engine session=same-project-session rt_owner=SessionRoutingCallback write_worker=joined callback_worker=joined journal_pending=1 journal=Applied callback_blocks=72 measured_pending_blocks=64 frames=18432 alloc_delta={allocations:0,reallocations:0,deallocations:0,bytes_allocated:0,bytes_deallocated:0,bytes_reallocated:0} pcm=fixture-sample-oracle activation=Active revision=5->6 undo_revision=7 live=theirs undo=ours prefetch_pushed=73
+test production_headless_write_merge_and_callback_split_integration ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s

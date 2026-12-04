@@ -42,14 +42,14 @@ OS-L1 の対象は以下のとおり。個別再現には `mise run test <packag
 
 ## 製品 RT/session 接続の補助 Case（2026-12-04 調査）
 
-`VCSW-FAULT-06` の親 Case は、製品の audio callback が処理を続ける間に、同じ `ProjectSession` が所有するプロジェクトへ write/merge を適用しても RT 処理が止まらないことを要求する。2026-12-04 時点では、この接続を production-faithful に実走できる製品境界がない。したがって次の二つを分けて判定する。
+`VCSW-FAULT-06` の親 Case は、製品の audio callback が処理を続ける間に、同じ `ProjectSession` が所有するプロジェクトへ write/merge を適用しても RT 処理が止まらないことを要求する。2026-12-04 の S4 で、production composition が作る session→engine 接続と同じ非 RT/RT 分割による headless 実走が追加された。OS audio device 由来の実 callback は別 Case のまま、次の二つを分けて判定する。
 
 | Case | 要求 / verdict | 独立 Oracle と合格条件 |
 | --- | --- | --- |
-| `VCSW-FAULT-06-PROD-HEADLESS` | Required / NotRun | 製品 composition が作る session→engine 接続と同じ非 RT/RT 分割を使い、write/merge が journal `Pending` または in-progress の間に callback 側 `RtRuntime::process` が 64 block 以上連続することを確認する。PCM は入力 fixture または独立再生 oracle と sample 単位で照合し、処理 block/frame 数、callback 測定窓の allocator 差分、write worker の完了と journal outcome、merge 後の Live/revision/Undo を独立に記録する。RT thread は write/merge・journal・ProjectSession に触れない。 |
+| `VCSW-FAULT-06-PROD-HEADLESS` | Required / Pass | 製品 composition が作る session→engine 接続と同じ非 RT/RT 分割を使い、write/merge が journal `Pending` または in-progress の間に callback 側 `RtRuntime::process` が 64 block 以上連続することを確認する。PCM は入力 fixture または独立再生 oracle と sample 単位で照合し、処理 block/frame 数、callback 測定窓の allocator 差分、write worker の完了と journal outcome、merge 後の Live/revision/Undo を独立に記録する。RT thread は write/merge・journal・ProjectSession に触れない。 |
 | `VCSW-FAULT-06-OS-AUDIO` | Required / NotRun | Windows の本番 OS audio device または仮想 Endpoint から実 callback を駆動し、上記と同じ write/merge・PCM/frame/allocator/worker 観測を EXT-L3 で行う。headless の `RtRuntime::process` 成功をこの Case の Pass に転用しない。 |
 
-現行の実装上の blocker は [production RT/session 台帳](../../evidence/vcs-write/production-rt-session/ledger.md) に crate・型・所有権の単位で記録する。blocker が解消されるまで、既存の `vcs_w06_rt` の Pass は別所有者の headless 補助 evidence に留め、上記二つの Required Case を Pass にしない。
+S4 以前の実装上の blocker は [production RT/session 台帳](../../evidence/vcs-write/production-rt-session/ledger.md) に crate・型・所有権の単位で記録されている。S4 の実走記録は [production headless integration 台帳](../../evidence/vcs-write/prod-headless-integration/ledger.md) に残す。`VCSW-FAULT-06-PROD-HEADLESS` の Pass は Windows OS-L1 headless に限定し、OS audio device / EXT-L3 の `VCSW-FAULT-06-OS-AUDIO` へ転用しない。
 
 ## session merge seam の補助 Case（2026-12-04 S2）
 
@@ -80,3 +80,15 @@ S3 は `synvelis-app::SessionRoutingEngine` の責務を非 RT control half と 
 | `VCSW-S3-APP-ADAPTER-RT-SPLIT` | `synvelis-app` / `vcs_w06_app_rt_split` | 同一 `ProjectSession` の setup mutation と revision notification が非 RT control halfで prepare/publish され、callback half が独立 scoped thread で 6 block / 1536 frame を処理する。PCM は engine 内部値ではなく fixture sample law と全 channel/sample で一致し、activation receipt は publish generation の `Active`、worker は join で完了する。control halfの prefetch/collect が callback 進行中も非 RT 側で実行できることを観測する。 |
 
 この Case は app adapter の ownership seam と headless callback 進行を検証する。production write/merge integration ではない。`VCSW-FAULT-06-PROD-HEADLESS` と `VCSW-FAULT-06-OS-AUDIO` は Required / NotRun のままであり、この Pass をそれらへ転用しない。input boundary を持つ production graph はまだ構成できないため `input_writer` の挙動 oracle は NotRun。per-block control observation / transport window の production-faithful な再配線、S4 production headless integration、S5 OS audio/EXT-L3 は残る。実行記録は [app adapter RT split 台帳](../../evidence/vcs-write/app-adapter-rt-split/ledger.md) に残す。
+
+## production headless integration Case（2026-12-04 S4）
+
+S4 は S2 の session merge seam と S3 の split ownership seamを、同一の production `ProjectSession` へ接続する統合 slice である。製品コードの変更は不要であり、`compose_split_routing_engine` が返す `SessionRoutingControl` を session の `EnginePort` として使い、`SessionRoutingCallback` だけを独立 callback thread へ move する。write/merge は `ProjectSession::apply_merge_resolution` を通り、journal `Pending` を記録した write worker は callback 側の測定窓が終わるまで terminal journal write へ進まない。RT thread は `SessionRoutingCallback`、published boundary metadata、block/frame 同期用 atomic flag だけを受け取り、Project/session/merge/journal/mutex/blocking I/O を受け取らない。
+
+| Case | Package / test target | 独立 Oracle と合格条件 |
+| --- | --- | --- |
+| `VCSW-FAULT-06-PROD-HEADLESS` | `synvelis-app` / `vcs_w06_prod_headless_rt` | write/merge worker が production-faithful な session seamで merge resolution を適用し、journal `Pending` 保持中に callback half が 64 block 連続で `RtRuntime::process` を進める。warm-up を含む 72 block / 18432 frame の PCM は fixture sample law と全 channel/sample で一致し、callback 測定窓の allocations/reallocations/deallocations と byte 差分は 0、write/callback worker は join で完了し、journal は `Applied`、merge 後 Live は `theirs`、revision は 5→6、一度の Undo は `ours` へ戻り revision 7 へ進む。 |
+
+直接回帰は `mise run test synvelis-app --test vcs_w06_prod_headless_rt -- -- --nocapture` である。既存の弱めない回帰は `mise run test synvelis-app --test vcs_w06_app_rt_split -- -- --nocapture`、`mise run test synvelis-app --test sf03_session_engine -- -- --nocapture`、`mise run test synvelis-player --test vcs_w06_rt_split -- -- --nocapture`、`mise run test synvelis-player --test vcs_w06_rt -- -- --nocapture`、`mise run test synvelis-workspace --test vcs_w06_session_merge -- -- --nocapture`、`mise run test synvelis-workspace --test vcs_w06_composition -- -- --nocapture`、`mise run test-rt` である。
+
+この Pass は Windows OS-L1 headless に限定する。外部入力 feed を持つ production graph はこの composition で構成できないため input boundary / `input_writer` oracle は NotRun のままである。`VCSW-FAULT-06-OS-AUDIO`、GUI-L2、EXT-L3、macOS/Linux OS-L1 はこの slice で Pass にしない。実行記録は [production headless integration 台帳](../../evidence/vcs-write/prod-headless-integration/ledger.md) に残す。
