@@ -4,7 +4,7 @@ type: "test-spec"
 status: "active"
 title: "VCS-W06 統合・故障マトリクス"
 created: "2026-12-02"
-updated: "2026-12-02"
+updated: "2026-12-04"
 owners: ["scarecrow173"]
 relations:
   verifies: ["docs/specs/vcs-w06-integration.md"]
@@ -60,3 +60,13 @@ S2 は B4 の session merge seam を実装する slice である。`ProjectSessi
 | `VCSW-S2-SESSION-MERGE-SEAM` | W | `synvelis-workspace` の `vcs_w06_session_merge` が success、pre-cancel、post-pending cancel、rollback、`JournalIndeterminate`、`NoChange`/replay、`CommittedPending`/recovery を独立に観測する。Live project、revision、Undo 可否、journal state/effects、`EnginePort::graph_builds` / `last_built_revision` が期待と一致し、成功 replay で二重通知しない。`vcs_w06_composition` の diverged merge 適用が test-only controller 直通ではなく session seam を通る。RT/PCM 証拠ではない。 |
 
 この Case は OS-L1 headless の session contract を検証する。`VCSW-FAULT-06-PROD-HEADLESS` と `VCSW-FAULT-06-OS-AUDIO` は Required / NotRun のままであり、この seam の Pass をそれらの Pass に転用しない。S1 player RT ownership split、S3 app adapter 分割、S4 production headless integration、S5 OS audio/EXT-L3 は残る。
+
+## player RT ownership split の補助 Case（2026-12-04 S1）
+
+S1 は B1 の player RT ownership split を実装する slice である。公開 seam は `RoutingEngine::split_rt_ownership` が headless engine を consume し、非 RT の `RoutingControl` と callback 用の `RoutingRt` を一度だけ返す。`RoutingControl` は prepare/publish/reconcile/prefetch/collect/probe/processor-control を担い、`process` を持たない。`RoutingRt` の公開操作は `input_writer`・`process`・`output_reader` に限定され、Project、merge、journal、session、mutex、blocking I/O を受け取らない。activation receipt の frame 観測だけが atomic counter を介して control halfへ戻る。
+
+| Case | Package / test target | 独立 Oracle と合格条件 |
+| --- | --- | --- |
+| `VCSW-S1-PLAYER-RT-SPLIT` | `synvelis-player` / `vcs_w06_rt_split` | control half が prepare/publish/prefetch/collect/poll を行い、callback half が独立 thread で 72 block / 18432 frame を進める。8 block の warm-up 後に activation receipt が同じ generation の `Active` となり、残り 64 block は callback thread-local の `assert_no_alloc` 窓で allocation/deallocation 0 を強制する。PCM は engine 内部値ではなく fixture sample law と全 channel/sample で bit exact に一致し、playback stats は written=18432 / underrun=0 / faulted=0、callback worker は join で完了する。 |
+
+この Case は player の ownership seam と headless callback 進行を検証する。production の同一 `ProjectSession` write/merge 接続ではない。`VCSW-FAULT-06-PROD-HEADLESS` と `VCSW-FAULT-06-OS-AUDIO` は Required / NotRun のままであり、この Pass をそれらへ転用しない。S3 app adapter 分割、S4 production headless integration、S5 OS audio/EXT-L3 は残る。実行記録は [player RT ownership split 台帳](../../evidence/vcs-write/player-rt-ownership-split/ledger.md) に残す。
