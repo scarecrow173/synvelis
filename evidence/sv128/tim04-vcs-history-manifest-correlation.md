@@ -37,6 +37,12 @@
 
 `mise run fmt-check` の失敗地点は rustfmt の rule evaluation ではなく workspace-wide cargo fmt process の起動である。package-scoped check は補助証拠であり、canonical failure を Pass と置き換えない。
 
+## pstack Verification
+
+- Runtime Verification: Pass（required headless executable scope）。pstack GUI runtime drive は NotApplicable（本 slice は GUI/product host ではなく headless `synvelis-project` resolver/copy restore 境界）。実行済み runtime evidence は `vcs01_snapshot`、`vcs06_restore_matrix`、`vcs06_plugin_instance_matrix`、`plugin_state`、`tim04_vcs_history_manifest_correlation`、package 全 test、real-FS lane、workspace rt-filtered lane の exit 0 である。`check-headless-deps` は dependency boundary check、`check`/`lint` は static verification であり runtime proof へ昇格しない。`mise run fmt-check` は Windows `os error 206` の InfrastructureFailure であり Pass に計上しない。
+- Formal Verification: NotRun。本 slice は Kani/TLA+/model checking/proof artifact、journal wire codec、authorization boundary、concurrency/model proof target を追加・変更していない。schema ordering migration も実装していない。canonical tests は executable oracle であり formal proof とは主張しない。
+- pstack session subagent review: NotRun。original implementation dispatch は単独作業を指定し、independent reviewer lane を割り当てなかった。実装と検証は親セッションで直接行い、helper worker / pstack session subagent は起動していない。この follow-up は verification documentation の同期であり、未実行の review を後付けで実行済みとは記録しない。
+
 ## branch CI
 
 | check | verdict | observed |
