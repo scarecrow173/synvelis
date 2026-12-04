@@ -530,3 +530,11 @@ slice 21 の header-only terminal 分割は代表 parent へ適用したもの�
 各 parent の分割は slice 21 と同じく、先頭フレームの CRC 不一致、seq 不一致、受理と、受理後の bad magic、bad version、bad reserved、cap 超過 declared length、cap 内 truncated payload-or-crc である。先頭拒否の2件では第2ヘッダーを読まないため後続 byte は任意のままとし、先頭受理時だけ terminal 条件を課す。bad version 以降で前段 field に正常値を書き込むのは class の必要条件を明示するだけで、seq、宣言長、後続 byte、payload、先頭 CRC 構成は任意に残す。
 
 coverage accounting は、slice 21 の421行から親2行を外した419行へ子14行を加えた433行である。親行と diagnostic run は二重計上しない。実走 verdict、cost、mutation/revert、未完走時の原因分類は [slice22 evidence](../../evidence/sv659/slice22-report.md) に記録する。production seam、wire 検査順、CRC、seq、payload copy、prefix 再 replay、unwinding assertion は変更しない。全域 Sync Commit は更新しない。
+
+## slice 23 K-GJ-01 short-tail 分割の parent 一般化
+
+slice 20 の short-tail helper は `T < 16` の parent を先頭フレームの三結果へ分解できる。slice 23 では、この helper を変更せず、同じ形状を持つ未分解 parent へ適用する。対象は `trailing::p00::t00`（n=20）、`trailing::p05::t07`（n=32）、`trailing::p09::t15`（n=44）である。`T=0` の最小入力、中間の `T=7`、`T=16` の直前かつ最大入力長の `T=15` を選び、末尾長と入力長の両方で下端・中間・境界を代表する。3件とも slice 18 matrix では Required / NotRun であり、既存 child filter と重複しない。
+
+`T < 16` では先頭フレーム受理後の残り byte はヘッダー未満なので、第2ヘッダーの解釈へ進まない。受理枝の停止理由は `T=0` なら `CleanEnd`、`1 <= T <= 15` なら `TornTail` であり、先頭拒否では残り byte を読まない。したがって完全な先頭フレームの `S != C`、`S = C ∧ s != 0`、`S = C ∧ s = 0` は親内で排他的かつ網羅的である。ここで `C` は独立 CRC、`S` は格納 checksum、`s` は wire seq である。CRC 不一致は非零差分 `d` による `S = C xor d` で構成し、payload と残り byte は任意に残す。
+
+coverage accounting は、slice 22 の433行から親3行を外した430行へ子9行を加えた439行である。親行と diagnostic run は二重計上しない。実走 verdict、cost、mutation/revert、未完走時の原因分類は [slice23 evidence](../../evidence/sv659/slice23-report.md) に記録する。production seam、wire 検査順、CRC、seq、payload copy、prefix 再 replay、unwinding assertion は変更しない。全域 Sync Commit は更新しない。

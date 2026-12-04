@@ -602,3 +602,9 @@ slice 19 の outcome 分割を、固定長 parent へ再利用できる共有 he
 slice 21 の terminal 分割を `trailing::p01::t17` と `trailing::p02::t18` へ coverage-preserving に適用する。共通の compile-time 形状は `16 <= T <= 19` かつ `P + T <= 24` であり、後者は `n = 20 + P + T <= 44` と同値である。子は正規入口で `KANI_PACKAGE=synvelis-gateway KANI_HARNESS=outcomes::p01_t17 KANI_JOBS=1 mise run test-formal-kani` または `outcomes::p02_t18` を指定して選択する。
 
 各 parent は、先頭フレームの CRC 不一致、seq 不一致、受理と、受理後の bad magic、bad version、bad reserved、cap 超過 declared length、cap 内 truncated payload-or-crc の7件へ分解する。`T <= 19` では第2 CRC/seq に到達しない。oracle、production seam、wire 検査順、payload の任意性、unwinding assertion は変更しない。coverage accounting、実走 verdict、cost、mutation/revert、未完走時の原因分類は [slice22 evidence](../../evidence/sv659/slice22-report.md) に記録し、全域 Sync Commit は更新しない。
+
+## synvelis#659 slice 23 K-GJ-01 short-tail の parent 一般化
+
+slice 20 の short-tail outcome 分割を `trailing::p00::t00`、`trailing::p05::t07`、`trailing::p09::t15` へ coverage-preserving に適用する。共通の形状は `T < 16` であり、`n = 20 + P + T` がそれぞれ20、32、44である。子は正規入口で `KANI_PACKAGE=synvelis-gateway KANI_HARNESS=outcomes::p00_t00 KANI_JOBS=1 mise run test-formal-kani`、`outcomes::p05_t07`、`outcomes::p09_t15` を指定して選択する。
+
+各 parent は、先頭フレームの CRC 不一致、seq 不一致、受理の3件へ分解する。`T < 16` では第2ヘッダーへ到達せず、受理後は `T=0` なら `CleanEnd`、`T>0` なら `TornTail` である。oracle、production seam、wire 検査順、payload と残り byte の任意性、unwinding assertion は変更しない。coverage accounting、実走 verdict、cost、mutation/revert、未完走時の原因分類は [slice23 evidence](../../evidence/sv659/slice23-report.md) に記録し、全域 Sync Commit は更新しない。

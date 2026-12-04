@@ -1,0 +1,13 @@
+diff --git a/crates/synvelis-gateway/src/journal.rs b/crates/synvelis-gateway/src/journal.rs
+index 18274c0a..de10fc42 100644
+--- a/crates/synvelis-gateway/src/journal.rs
++++ b/crates/synvelis-gateway/src/journal.rs
+@@ -144,7 +144,7 @@ pub fn replay(bytes: &[u8]) -> ReplayOutcome {
+                 break 'scan if pos == bytes.len() {
+                     StopReason::CleanEnd
+                 } else {
+-                    StopReason::TornTail
++                    StopReason::BadMagic
+                 };
+             };
+             if u16::from_le_bytes([header[0], header[1]]) != MAGIC {
