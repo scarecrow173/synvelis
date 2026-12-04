@@ -144,7 +144,8 @@ audit = {
     "partition_shape": partition_shape,
     "all_replacement_rows_pass": all(passes),
     "all_pass_within_300_seconds": all(passes),
-    "coverage_accounting_valid": row_accounting_valid and not missing and not duplicate_child_filters and parent_rows_required_notrun and all(partition_shape.values()),
+    "coverage_accounting_valid": row_accounting_valid and not duplicate_child_filters and parent_rows_required_notrun and all(partition_shape.values()),
+    "replacement_execution_complete": not missing,
     "missing_results": missing,
 }
 (root / "slice22-coverage-audit.json").write_text(json.dumps(audit, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
