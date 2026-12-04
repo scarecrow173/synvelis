@@ -1,15 +1,7 @@
 //! Reusable outcome partitions for selected fixed-length parents in slice 18.
 
-use super::{
-    StopReason, VALID_HEADER, assert_expected, complete_first_frame, reference_crc, short_tail_stop,
-};
-
-#[derive(Clone, Copy)]
-enum FrameOutcome {
-    BadChecksum,
-    SequenceGap,
-    Accepted,
-}
+use super::{StopReason, VALID_HEADER, assert_expected, complete_first_frame, short_tail_stop};
+use crate::frame_outcome::{FrameOutcome, constrain_complete_frame};
 
 #[derive(Clone, Copy)]
 enum HeaderTerminal {
@@ -25,29 +17,6 @@ enum HeaderWithoutCrcOutcome {
     FirstBadChecksum,
     FirstSequenceGap,
     AcceptedTerminal(HeaderTerminal),
-}
-
-fn constrain_complete_frame(frame: &mut [u8], expected_seq: u64, outcome: FrameOutcome) {
-    match outcome {
-        FrameOutcome::BadChecksum => {}
-        FrameOutcome::SequenceGap => {
-            let seq = u64::from_le_bytes(frame[4..12].try_into().unwrap());
-            kani::assume(seq != expected_seq);
-        }
-        FrameOutcome::Accepted => frame[4..12].copy_from_slice(&expected_seq.to_le_bytes()),
-    }
-
-    let crc_start = frame.len() - 4;
-    let crc = reference_crc(&frame[2..crc_start]);
-    let stored = match outcome {
-        FrameOutcome::BadChecksum => {
-            let difference: u32 = kani::any();
-            kani::assume(difference != 0);
-            crc ^ difference
-        }
-        FrameOutcome::SequenceGap | FrameOutcome::Accepted => crc,
-    };
-    frame[crc_start..].copy_from_slice(&stored.to_le_bytes());
 }
 
 fn check_short_tail<const N: usize, const FIRST_END: usize>(first: FrameOutcome) {

@@ -1,0 +1,101 @@
+{
+  "schema": "syn.sv659.slice26-cost-analysis/v1",
+  "measurements": [
+    {
+      "run": "slice26-class-payload00-baseline",
+      "exit_code": 0,
+      "shell_seconds": 193.973255,
+      "tree_peak_kib": 3428352,
+      "cbmc_peak_kib": 2203956,
+      "verification_total_seconds": 94.82488,
+      "verification_max_seconds": 94.82488,
+      "harnesses": [
+        {
+          "harness": "proofs::replay_class_payload00_bounded",
+          "verification_seconds": 94.82488
+        }
+      ]
+    },
+    {
+      "run": "slice26-class-payload00-outcomes",
+      "exit_code": 0,
+      "shell_seconds": 138.32438,
+      "tree_peak_kib": 2149824,
+      "cbmc_peak_kib": 1055604,
+      "verification_total_seconds": 79.742061,
+      "verification_max_seconds": 28.183632,
+      "harnesses": [
+        {
+          "harness": "proofs::replay_class_payload00_outcomes::accepted",
+          "verification_seconds": 23.622873
+        },
+        {
+          "harness": "proofs::replay_class_payload00_outcomes::sequence_gap",
+          "verification_seconds": 28.183632
+        },
+        {
+          "harness": "proofs::replay_class_payload00_outcomes::bad_checksum",
+          "verification_seconds": 27.935556
+        }
+      ]
+    },
+    {
+      "run": "slice26-class-two-minimum-outcomes",
+      "exit_code": 0,
+      "shell_seconds": 304.908814,
+      "tree_peak_kib": 4605128,
+      "cbmc_peak_kib": 2402308,
+      "verification_total_seconds": 227.291466,
+      "verification_max_seconds": 99.2885,
+      "harnesses": [
+        {
+          "harness": "proofs::replay_class_two_minimum_frames_outcomes::accepted_short_tail",
+          "verification_seconds": 85.56
+        },
+        {
+          "harness": "proofs::replay_class_two_minimum_frames_outcomes::second_bad_checksum",
+          "verification_seconds": 99.2885
+        },
+        {
+          "harness": "proofs::replay_class_two_minimum_frames_outcomes::first_bad_checksum",
+          "verification_seconds": 42.442966
+        }
+      ]
+    },
+    {
+      "run": "slice26-class-payload24-outcomes",
+      "exit_code": 0,
+      "shell_seconds": 408.554318,
+      "tree_peak_kib": 6718612,
+      "cbmc_peak_kib": 3692612,
+      "verification_total_seconds": 322.432058,
+      "verification_max_seconds": 218.01555,
+      "harnesses": [
+        {
+          "harness": "proofs::replay_class_payload24_outcomes::accepted",
+          "verification_seconds": 218.01555
+        },
+        {
+          "harness": "proofs::replay_class_payload24_outcomes::sequence_gap",
+          "verification_seconds": 51.48328
+        },
+        {
+          "harness": "proofs::replay_class_payload24_outcomes::bad_checksum",
+          "verification_seconds": 52.933228
+        }
+      ]
+    }
+  ],
+  "caveats": [
+    "payload24_outcomes と two_minimum_frames_outcomes は並列実行したため wall/VT は資源競合の影響を受け得る。個別 shard の Pass 判定には使えるが、小さい差の性能因果には使わない",
+    "Kani/CBMC の terse output から Symex と Solver の内部境界は一意に分離できない",
+    "unwind は全対象で64固定であり、controlled variation ではないため固定条件として分類する"
+  ],
+  "decomposition": {
+    "input_width_crc": "payload00 の bad/sequence は約28秒、payload24 の bad/sequence は約51〜53秒。空 payload 比較を持たない拒否枝での増分約24秒を、CRC入力幅と固定長44入力の cost 増加として観測",
+    "vec_prefix_model": "payload24 accepted は218秒で同幅拒否枝より約165秒大きい。payload00 accepted は約24秒で拒否枝より大きくないため、受理そのものではなく大きな payload copy/Vec equality/prefix replay が支配的",
+    "sequence_branch": "payload00/payload24 で sequence_gap と bad_checksum はほぼ同 cost。sequence 条件単独の増分は観測されない",
+    "crc_branch_nesting": "two_minimum_frames では first_bad が42秒、second_bad が99秒。second は第1受理と第2 CRC の経路を含むため、CRC 分岐の入れ子と1 record prefix が複合して増える",
+    "unwind": "unwind64 は変えていない。unwinding failure はなく、全 shard で unwinding assertion が成立した"
+  }
+}

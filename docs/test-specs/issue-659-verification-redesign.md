@@ -510,3 +510,15 @@ Pass は実走した対象 SHA・入力領域の成功だけに対応する。�
 | SV659-S25-M1 | short-tail 分類を変える mutation を native と今回追加した child shard で検出し、byte-for-byte revert、post-revert の再検証を記録する |
 
 Pass は実走した対象 SHA・入力領域の成功だけに対応する。親行と diagnostic run は coverage に二重計上せず、未完走は Required / NotRun のまま原因分類と次分解を持つ。全域が完走するまで全域 Sync Commit は更新しない。
+
+## slice 26 K-GJ-01 class oracle timeout decomposition
+
+| ID | 検証 |
+| --- | --- |
+| SV659-S26-D1 | payload00/payload24/two minimum frames の monolithic parent が削除され、子行と二重計上しないことを [coverage audit](../../evidence/sv659/slice26-coverage-audit.json) で確認する。単一 frame の CRC 不一致・seq 不一致・受理、two minimum frames の第1 CRC 不一致・第2 CRC 不一致・両方受理が、親内で排他的かつ網羅的であることを確認する。production seam、wire 検査順、oracle、unwinding assertion が変わらないことを diff で確認する |
+| SV659-S26-K1 | 正規 Kani 入口で `replay_class_payload00_outcomes`、`replay_class_payload24_outcomes`、`replay_class_two_minimum_frames_outcomes` を選ぶ。各子の failed checks、成功文字列、300秒以内の Verification Time、timeout、unwinding failure、OOM、内部停滞の区別を記録する |
+| SV659-S26-C1 | 入力幅、CRC、sequence 分岐、Vec/prefix model、unwind 単位の cost driver を、baseline parent、子 shard、既存 slice18〜25 の測定と区別して記録する。単発計測を性能因果と読み替えない |
+| SV659-S26-R1 | len00〜19、先頭拒否2件、K-GJ-02/03、slice 20〜25 の代表、Windows の package/native lane・prek を記録する |
+| SV659-S26-M1 | class 分類または first outcome 優先順位に効く mutation を native と今回の child shard で検出し、byte-for-byte revert、post-revert の再検証を記録する |
+
+Pass は実走した対象 SHA・入力領域の成功だけに対応する。親行と diagnostic run は coverage に二重計上せず、未完走は Required / NotRun のまま原因分類と次分解を持つ。全域が完走するまで全域 Sync Commit は更新しない。

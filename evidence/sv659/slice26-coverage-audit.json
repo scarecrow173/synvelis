@@ -1,0 +1,36 @@
+{
+  "schema": "syn.sv659.slice26-class-coverage-audit/v1",
+  "generated_at": "2026-12-04T08:34:26.160983Z",
+  "replacement_child_rows": 9,
+  "parents_replaced_not_double_counted": true,
+  "parents_absent": {
+    "replay_class_payload00_bounded": true,
+    "replay_class_payload24_bounded": true,
+    "replay_class_two_minimum_frames_bounded": true
+  },
+  "child_modules_present": {
+    "replay_class_payload00_outcomes": true,
+    "replay_class_payload24_outcomes": true,
+    "replay_class_two_minimum_frames_outcomes": true
+  },
+  "required_snippets": {
+    "shared_difference_reparameterization": true,
+    "correct_crc_for_non_mismatch": true,
+    "single_frame_helper_uses_shared_constraint": true,
+    "single_frame_generic_oracle": true,
+    "single_frame_prefix_replay": true,
+    "two_frame_first_bad_shard": true,
+    "two_frame_second_bad_shard": true,
+    "two_frame_accepted_shard": true
+  },
+  "coverage_rule": {
+    "single_frame": "stored checksum S と独立 CRC C、wire seq s について S != C、S = C ∧ s != 0、S = C ∧ s = 0 の3領域。非零差分 d による S = C xor d は不一致領域への全射",
+    "two_minimum_frames": "第1 CRC 不一致、第1 CRC 一致かつ第2 CRC 不一致、両方一致の3領域。seq は親と同じく 0,1 に固定し、末尾4 byte は任意"
+  },
+  "oracle_preserved": true,
+  "all_replacement_rows_pass": true,
+  "all_pass_within_300_seconds": true,
+  "replacement_execution_complete": true,
+  "missing_results": [],
+  "coverage_accounting_valid": true
+}
