@@ -83,7 +83,7 @@ entry = {
   "commands": {
     "native_mutant": "mise run test-formal",
     "native_postrevert": "mise run test-formal",
-    "kani": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=outcomes::p04_t00::first_bad_checksum KANI_JOBS=1 mise run test-formal-kani",
+    "kani": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=trailing::outcomes::p04_t00::first_bad_checksum KANI_JOBS=1 mise run test-formal-kani",
   },
   "target_file": "crates/synvelis-gateway/src/journal.rs",
   "mutation_summary": "The first-frame wire inspection order is reversed so a sequence gap is reported before a checksum mismatch.",
