@@ -1,0 +1,94 @@
+{
+  "schema": "syn.sv659.slice24-target-selection/v1",
+  "selection_rule": "T < 16 の未分解 parent から、同一 short-tail helper が first outcome を落とさず適用でき、入力長の下端・中間・P+T=24 の最大入力境界を1件ずつ選ぶ",
+  "excluded_existing_short_tail_parents": [
+    "trailing::p24::t00",
+    "trailing::p20::t04",
+    "trailing::p00::t00",
+    "trailing::p05::t07",
+    "trailing::p09::t15"
+  ],
+  "excluded_already_passed_or_diagnosed_parents": [
+    "trailing::p00::t01",
+    "trailing::p23::t00",
+    "trailing::p23::t01"
+  ],
+  "selected": [
+    {
+      "parent": "trailing::p01::t00",
+      "n": 21,
+      "P": 1,
+      "T": 0,
+      "selection_band": "lower_end",
+      "selection_rationale": "P00/T00 は既に分解済みなので、T=0 の下端で残る最短 parent。n=21 は最小入力20の次であり、1 byte payload を持つ下端形状を代表する",
+      "source_requirement": "Required",
+      "source_verdict": "NotRun",
+      "same_short_tail_shape": true,
+      "outcome_partition": [
+        "first_bad_checksum",
+        "first_sequence_gap",
+        "first_accepted"
+      ],
+      "partition_coverage_basis": "完全な先頭フレームに対し、stored checksum != computed checksum、checksum 一致かつ seq != 0、checksum 一致かつ seq == 0 の3領域は排他的かつ網羅的。T < 16 では第2ヘッダーへ到達しないため受理後 stop は trailing byte 数だけで決まる",
+      "duplicate_existing_child_filters": []
+    },
+    {
+      "parent": "trailing::p06::t08",
+      "n": 34,
+      "P": 6,
+      "T": 8,
+      "selection_band": "intermediate",
+      "selection_rationale": "非零 payload と 16 byte 未満の trailing byte が中程度に混在する n=34 の中間形状。P05/T07 と異なり、payload と trailing の両方が大きい合成 cost を代表する",
+      "source_requirement": "Required",
+      "source_verdict": "NotRun",
+      "same_short_tail_shape": true,
+      "outcome_partition": [
+        "first_bad_checksum",
+        "first_sequence_gap",
+        "first_accepted"
+      ],
+      "partition_coverage_basis": "完全な先頭フレームに対し、stored checksum != computed checksum、checksum 一致かつ seq != 0、checksum 一致かつ seq == 0 の3領域は排他的かつ網羅的。T < 16 では第2ヘッダーへ到達しないため受理後 stop は trailing byte 数だけで決まる",
+      "duplicate_existing_child_filters": []
+    },
+    {
+      "parent": "trailing::p10::t14",
+      "n": 44,
+      "P": 10,
+      "T": 14,
+      "selection_band": "p_plus_t_24_boundary",
+      "selection_rationale": "P+T=24 かつ n=44 の最大入力境界。T=14 は T=15 の short-tail 上限直前で、header-only 領域との境界に近い最大形状を代表する",
+      "source_requirement": "Required",
+      "source_verdict": "NotRun",
+      "same_short_tail_shape": true,
+      "outcome_partition": [
+        "first_bad_checksum",
+        "first_sequence_gap",
+        "first_accepted"
+      ],
+      "partition_coverage_basis": "完全な先頭フレームに対し、stored checksum != computed checksum、checksum 一致かつ seq != 0、checksum 一致かつ seq == 0 の3領域は排他的かつ網羅的。T < 16 では第2ヘッダーへ到達しないため受理後 stop は trailing byte 数だけで決まる",
+      "duplicate_existing_child_filters": []
+    }
+  ],
+  "coverage_validation": {
+    "parents_absent_from_slice19_to_slice23_replacements": true,
+    "replacement_matrices_checked": [
+      "slice19-matrix.tsv",
+      "slice20-matrix.tsv",
+      "slice21-matrix.tsv",
+      "slice22-matrix.tsv",
+      "slice23-matrix.tsv"
+    ],
+    "new_child_filters": [
+      "trailing::outcomes::p01_t00::first_bad_checksum",
+      "trailing::outcomes::p01_t00::first_sequence_gap",
+      "trailing::outcomes::p01_t00::first_accepted",
+      "trailing::outcomes::p06_t08::first_bad_checksum",
+      "trailing::outcomes::p06_t08::first_sequence_gap",
+      "trailing::outcomes::p06_t08::first_accepted",
+      "trailing::outcomes::p10_t14::first_bad_checksum",
+      "trailing::outcomes::p10_t14::first_sequence_gap",
+      "trailing::outcomes::p10_t14::first_accepted"
+    ],
+    "new_child_filters_absent_from_slice18_to_slice23": true
+  }
+}
