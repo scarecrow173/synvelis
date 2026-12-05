@@ -1,0 +1,15 @@
+command: mise run check-ui
+os: Windows x86_64 (MINGW64, AMD64)
+execution_root: G:/orca/workspaces/synvelis/sv28-pin-543dced7
+integrated_head: 63f9cbaf078882c7d705339a3e479de6ddb96657
+started_utc: 2026-12-05T16:01:24Z
+[install-ui] sources up-to-date, skipping
+[check-ui] $ node tools/sync-ruviform-ui.mjs --check
+[check-ui] $ npm --prefix ui run typecheck
+
+> @synvelis/ui@0.1.0 typecheck
+> tsc --noEmit -p tsconfig.json
+
+Finished in 5.27s
+exit_code: 0
+finished_utc: 2026-12-05T16:01:30Z

@@ -1,0 +1,29 @@
+command: mise run check-app-gpui
+os: Windows x86_64 (MINGW64, AMD64)
+execution_root: G:/orca/workspaces/synvelis/sv28-pin-543dced7
+integrated_head: 63f9cbaf078882c7d705339a3e479de6ddb96657
+started_utc: 2026-12-05T16:05:53Z
+[check-app-gpui] $ cargo check -p synvelis-app --features gpui-test --all-targets
+    Checking git2 v0.20.4
+    Checking gpui_collections v0.2.2
+   Compiling gpui v0.2.2 (https://github.com/scarecrow173/gpui?tag=v0.2.2-rf2#b3144f28)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\gpui-c4f59ca55eb5adbc\b3144f2\build.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\gpui-c4f59ca55eb5adbc\b3144f2\build.rs
+    Checking gpui_util v0.2.2
+    Checking gpui_http_client v0.2.2
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\gpui-c4f59ca55eb5adbc\b3144f2\src\gpui.rs
+mbx[progress]: 15s elapsed; 0 hits, 4 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\gpui-c4f59ca55eb5adbc\b3144f2\src\gpui.rs
+    Checking ruviform-ui-gpui v0.1.0 (https://github.com/scarecrow173/ruviform.git#543dced7)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\543dced\crates\ruviform-ui-gpui\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\543dced\crates\ruviform-ui-gpui\src\lib.rs
+    Checking synvelis-app v0.1.0 (G:\orca\workspaces\synvelis\sv28-pin-543dced7\crates\synvelis-app)
+mbx[progress]: 30s elapsed; 0 hits, 4 misses, 0 bypassed, 38 not looked up; ~0s compiler work saved
+mbx[progress]: 45s elapsed; 0 hits, 4 misses, 0 bypassed, 86 not looked up; ~0s compiler work saved
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 44.89s
+warning: the following packages contain code that will be rejected by a future version of Rust: proc-macro-error2 v2.0.1
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+mbx[cache]: 0 hits, 4 misses, 86 not looked up, 86 incremental; 0 B downloaded, 0 B uploaded, 4.9 MiB stored locally
+mbx[savings]: has saved 7d 3h across 13371 builds. this line is the only thanks it needs.
+exit_code: 0
+finished_utc: 2026-12-05T16:06:40Z

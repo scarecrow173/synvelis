@@ -1,0 +1,24 @@
+command: mise run test-ui
+os: Windows x86_64 (MINGW64, AMD64)
+execution_root: G:/orca/workspaces/synvelis/sv28-pin-543dced7
+integrated_head: 63f9cbaf078882c7d705339a3e479de6ddb96657
+started_utc: 2026-12-05T16:01:30Z
+[install-ui] sources up-to-date, skipping
+[test-ui] $ node tools/sync-ruviform-ui.mjs --check
+[test-ui] $ npm --prefix ui test
+
+> @synvelis/ui@0.1.0 test
+> vitest run
+
+
+ RUN  v5.0.5 G:/orca/workspaces/synvelis/sv28-pin-543dced7/ui
+
+
+ Test Files  8 passed (8)
+      Tests  73 passed (73)
+   Start at  01:01:32
+   Duration  2.04s (environment 82%, transform 7%, import 6%, tests 5%, worker 1%)
+
+Finished in 3.73s
+exit_code: 0
+finished_utc: 2026-12-05T16:01:34Z

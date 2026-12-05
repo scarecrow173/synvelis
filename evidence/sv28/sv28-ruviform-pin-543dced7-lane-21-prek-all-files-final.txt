@@ -1,0 +1,17 @@
+command: mise exec -- prek run --all-files
+os: Windows x86_64 (MINGW64, AMD64)
+execution_root: G:/orca/workspaces/synvelis/sv28-pin-543dced7
+integrated_head: 63f9cbaf078882c7d705339a3e479de6ddb96657
+staged_final_tree: true (lane21 log itself is written after the run)
+started_utc: 2026-12-05T16:26:52Z
+trim trailing whitespace.................................................Passed
+fix end of files.........................................................Passed
+check yaml...............................................................Passed
+check toml...............................................................Passed
+mixed line ending........................................................Passed
+fix utf-8 byte order marker..............................................Passed
+detect private key.......................................................Passed
+check illegal windows names..........................(no files to check)Skipped
+actionlint (changed workflows)...........................................Passed
+exit_code: 0
+finished_utc: 2026-12-05T16:26:53Z

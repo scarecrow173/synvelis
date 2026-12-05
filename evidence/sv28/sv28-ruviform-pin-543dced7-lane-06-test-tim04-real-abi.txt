@@ -1,0 +1,46 @@
+command: SYNVELIS_TIM04_REAL_ABI_EVIDENCE_DIR=G:/orca/workspaces/synvelis/sv28-pin-543dced7/evidence/sv28/sv28-ruviform-pin-543dced7-tim04-real-abi mise run test-tim04-real-abi
+os: Windows x86_64 (MINGW64, AMD64)
+execution_root: G:/orca/workspaces/synvelis/sv28-pin-543dced7
+integrated_head: 63f9cbaf078882c7d705339a3e479de6ddb96657
+started_utc: 2026-12-05T15:55:32Z
+[test-tim04-real-abi] $ cargo build --locked -p ruviform-plugin-test-vst3 -p ruviform-plugin-test-clap && cargo test --locked -p synvelis-player --test tim04_real_abi_state -- --ignored --test-threads=1 --nocapture
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.73s
+mbx[savings]: 20.9 TiB logical of target/ was waiting for checkouts that are never coming back. it has stopped waiting.
+   Compiling serde_core v1.0.229
+mbx[progress]: 15s elapsed; 0 hits, 0 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
+   Compiling serde v1.0.229
+   Compiling serde_json v1.0.154
+   Compiling synvelis-project v0.1.0 (G:\orca\workspaces\synvelis\sv28-pin-543dced7\crates\synvelis-project)
+mbx[progress]: 30s elapsed; 0 hits, 3 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
+mbx[progress]: 45s elapsed; 0 hits, 3 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
+mbx[progress]: 1m elapsed; 0 hits, 3 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
+mbx[progress]: 1m 15s elapsed; 0 hits, 3 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
+mbx[progress]: 1m 30s elapsed; 0 hits, 3 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
+mbx[progress]: 1m 45s elapsed; 0 hits, 3 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
+   Compiling synvelis-recording v0.1.0 (G:\orca\workspaces\synvelis\sv28-pin-543dced7\crates\synvelis-recording)
+   Compiling synvelis-library v0.1.0 (G:\orca\workspaces\synvelis\sv28-pin-543dced7\crates\synvelis-library)
+   Compiling synvelis-player v0.1.0 (G:\orca\workspaces\synvelis\sv28-pin-543dced7\crates\synvelis-player)
+mbx[progress]: 2m elapsed; 0 hits, 4 misses, 0 bypassed, 3 not looked up; ~0s compiler work saved
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2m 11s
+     Running tests\tim04_real_abi_state.rs (target\debug\deps\tim04_real_abi_state-d6de2dc67dc318ab.exe)
+
+running 8 tests
+test artifact_resolution_and_scan_surface_fail_closed ... ok
+test capability_matrix_is_measured_for_real_test_plugins ... ok
+test clap_fault_permission_state_contract ... [CLAP_PLUGIN_ERROR] processor returned an unmapped status
+[CLAP_PLUGIN_ERROR] malformed state blob
+[CLAP_PLUGIN_ERROR] state save denied by fixture policy
+[CLAP_PLUGIN_ERROR] state restore denied by fixture policy
+ok
+test clap_stateful_roundtrip_oracle ... ok
+test corrupt_and_missing_blobs_restore_as_typed_failures ... ok
+test vst3_distributed_stateful_roundtrip_oracle ... ok
+test vst3_fault_permission_state_contract ... ok
+test vst3_single_stateful_roundtrip_oracle ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.94s
+
+mbx[cache]: 0 hits, 4 misses, 5 not looked up, 6 incremental; 0 B downloaded, 0 B uploaded, 18.4 MiB stored locally
+mbx[savings]: 983.6 GiB of outputs materialized without a copy. the copy machine stays off.
+exit_code: 0
+finished_utc: 2026-12-05T15:57:55Z

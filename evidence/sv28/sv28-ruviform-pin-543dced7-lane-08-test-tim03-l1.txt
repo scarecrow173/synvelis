@@ -1,0 +1,78 @@
+command: mise run test-tim03-l1
+os: Windows x86_64 (MINGW64, AMD64)
+execution_root: G:/orca/workspaces/synvelis/sv28-pin-543dced7
+integrated_head: 63f9cbaf078882c7d705339a3e479de6ddb96657
+started_utc: 2026-12-05T15:58:45Z
+[test-tim03-l1] $ cargo build --locked -p synvelis-plugin-test-l1-runner && cargo test --locked -p synvelis-app --test tim03_l1_process_oracle -- --ignored --test-threads=1 --nocapture
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.60s
+   Compiling serde_core v1.0.229
+   Compiling thiserror v2.0.21
+   Compiling serde v1.0.229
+   Compiling serde_json v1.0.154
+   Compiling semver v1.0.28
+   Compiling camino v1.2.6
+   Compiling tracing-serde v0.2.0
+   Compiling cargo-platform v0.1.9
+   Compiling synvelis-project v0.1.0 (G:\orca\workspaces\synvelis\sv28-pin-543dced7\crates\synvelis-project)
+   Compiling ruviform-ui v0.1.0 (https://github.com/scarecrow173/ruviform.git#543dced7)
+   Compiling ruviform-script v0.1.0 (https://github.com/scarecrow173/ruviform.git#543dced7)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\543dced\crates\ruviform-ui\src\lib.rs
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\543dced\crates\ruviform-script\src\lib.rs
+   Compiling tracing-subscriber v0.3.23
+   Compiling cargo_metadata v0.19.2
+   Compiling ruviform-script-luau v0.1.0 (https://github.com/scarecrow173/ruviform.git#543dced7)
+mbx[warning]: rustc cache bypassed: failed to read Cargo's build-script declarations: stream did not contain valid UTF-8
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\543dced\crates\ruviform-script\src\lib.rs
+   Compiling tracing-appender v0.2.5
+   Compiling ruviform-observability v0.1.0 (https://github.com/scarecrow173/ruviform.git#543dced7)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\543dced\crates\ruviform-observability\src\lib.rs
+   Compiling ruviform-ui-test v0.1.0 (https://github.com/scarecrow173/ruviform.git#543dced7)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\543dced\crates\ruviform-ui-test\src\lib.rs
+   Compiling ruviform-audio v0.1.0 (https://github.com/scarecrow173/ruviform.git#543dced7)
+   Compiling ruviform-plugin-host v0.1.0 (https://github.com/scarecrow173/ruviform.git#543dced7)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\543dced\crates\ruviform-plugin-host\src\lib.rs
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\543dced\crates\ruviform-audio\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\543dced\crates\ruviform-ui\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\543dced\crates\ruviform-observability\src\lib.rs
+   Compiling ruviform-audio-plugin-bridge v0.1.0 (https://github.com/scarecrow173/ruviform.git#543dced7)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\543dced\crates\ruviform-audio-plugin-bridge\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\543dced\crates\ruviform-audio\src\lib.rs
+   Compiling ruviform-audio-test v0.1.0 (https://github.com/scarecrow173/ruviform.git#543dced7)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\543dced\crates\ruviform-audio-test\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\543dced\crates\ruviform-plugin-host\src\lib.rs
+mbx[progress]: 15s elapsed; 0 hits, 11 misses, 1 bypassed, 0 not looked up; ~0s compiler work saved
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\543dced\crates\ruviform-audio-plugin-bridge\src\lib.rs
+   Compiling ruviform-plugin-dock-test v0.1.0 (https://github.com/scarecrow173/ruviform.git#543dced7)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\543dced\crates\ruviform-plugin-dock-test\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\543dced\crates\ruviform-audio-test\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\543dced\crates\ruviform-ui-test\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\543dced\crates\ruviform-plugin-dock-test\src\lib.rs
+   Compiling synvelis-gateway v0.1.0 (G:\orca\workspaces\synvelis\sv28-pin-543dced7\crates\synvelis-gateway)
+   Compiling synvelis-library v0.1.0 (G:\orca\workspaces\synvelis\sv28-pin-543dced7\crates\synvelis-library)
+   Compiling synvelis-recording v0.1.0 (G:\orca\workspaces\synvelis\sv28-pin-543dced7\crates\synvelis-recording)
+mbx[progress]: 30s elapsed; 0 hits, 12 misses, 1 bypassed, 0 not looked up; ~0s compiler work saved
+   Compiling synvelis-player v0.1.0 (G:\orca\workspaces\synvelis\sv28-pin-543dced7\crates\synvelis-player)
+   Compiling synvelis-script v0.1.0 (G:\orca\workspaces\synvelis\sv28-pin-543dced7\crates\synvelis-script)
+   Compiling synvelis-script-luau v0.1.0 (G:\orca\workspaces\synvelis\sv28-pin-543dced7\crates\synvelis-script-luau)
+   Compiling synvelis-automation v0.1.0 (G:\orca\workspaces\synvelis\sv28-pin-543dced7\crates\synvelis-automation)
+   Compiling synvelis-render v0.1.0 (G:\orca\workspaces\synvelis\sv28-pin-543dced7\crates\synvelis-render)
+   Compiling synvelis-workspace v0.1.0 (G:\orca\workspaces\synvelis\sv28-pin-543dced7\crates\synvelis-workspace)
+mbx[progress]: 45s elapsed; 0 hits, 16 misses, 1 bypassed, 0 not looked up; ~0s compiler work saved
+   Compiling synvelis-app v0.1.0 (G:\orca\workspaces\synvelis\sv28-pin-543dced7\crates\synvelis-app)
+mbx[progress]: 1m elapsed; 0 hits, 20 misses, 1 bypassed, 0 not looked up; ~0s compiler work saved
+mbx[progress]: 1m 15s elapsed; 0 hits, 22 misses, 1 bypassed, 0 not looked up; ~0s compiler work saved
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 23s
+     Running tests\tim03_l1_process_oracle.rs (target\debug\deps\tim03_l1_process_oracle-9654b1ebafc8894a.exe)
+
+running 2 tests
+test tim03_l1_clap_production_wiring_and_limited_process_oracle ... tim03-l1-process-oracle {"artifact":"G:\\orca\\workspaces\\synvelis\\sv28-pin-543dced7\\target\\debug\\ruviform_plugin_test_clap.dll","crash_hang_fault_isolation":"NotRun — outside this slice","descriptor_count":7,"endpoint_oracle":{"bus_report":"Unavailable/unverified","defined_output_membership":"pass","delivered_matched_blocks":16,"dropped_submit_deltas":0,"endpoint_attach":"pass","endpoint_detach":"pass","latency_frames":1024,"lifecycle_to_processing":"pass","lookahead_blocks":2,"matched_examples":[0.10500000417232513,0.10999999940395355,0.11500000208616257,0.12000000476837158],"precision_claim":"not exact — lookahead/substitution-capable L1 pipeline","scan":"pass","substituted_blocks":6},"format":"clap","host_route":"L1 OutOfProcessSpec","process_oracle_status":"initial re-evaluation complete, limited","production":{"activation":"Active","composition_seam":"compose_routing_engine_with_out_of_process","endpoint_detach":"limited — production endpoint detach is ownership Drop during generation/application teardown; no upstream detach receipt or same-instance re-attach oracle exists after teardown","generation":1,"generation_retirement":"pass — RemoveProcessor rebuild activated a replacement generation and retired-generation plugin_state_handles is empty","lifecycle_attach":"pass — Scan/Instantiate/Initialize/Activate/StartProcessing/attach reached through PluginHostProcessors","processor":"ProcessorId(10)","replacement_generation":2,"state_handle_present":true},"runner":"G:\\orca\\workspaces\\synvelis\\sv28-pin-543dced7\\target\\debug\\synvelis-plugin-test-clap-l1-runner.exe","runner_resolution":"SYNVELIS_TIM03_L1_CLAP_RUNNER","sha256":"cc4c890306c76b4499ea2f0efb109df7e54bd40349655124cfd2095f9270d46f","tempo_loop_automation_sample_accuracy":"NotRun — later TIM-03 slices","test_gain_descriptor_id":"org.ruviform-test.clap-test-gain"}
+ok
+test tim03_l1_vst3_production_wiring_and_limited_process_oracle ... tim03-l1-process-oracle {"artifact":"G:\\orca\\workspaces\\synvelis\\sv28-pin-543dced7\\target\\debug\\ruviform_plugin_test_vst3.dll","crash_hang_fault_isolation":"NotRun — outside this slice","descriptor_count":8,"endpoint_oracle":{"bus_report":"Unavailable/unverified","defined_output_membership":"pass","delivered_matched_blocks":14,"dropped_submit_deltas":0,"endpoint_attach":"pass","endpoint_detach":"pass","latency_frames":1024,"lifecycle_to_processing":"pass","lookahead_blocks":2,"matched_examples":[0.10500000417232513,0.11500000208616257,0.12000000476837158,0.12999999523162842],"precision_claim":"not exact — lookahead/substitution-capable L1 pipeline","scan":"pass","substituted_blocks":8},"format":"vst3","host_route":"L1 OutOfProcessSpec","process_oracle_status":"initial re-evaluation complete, limited","production":{"activation":"Active","composition_seam":"compose_routing_engine_with_out_of_process","endpoint_detach":"limited — production endpoint detach is ownership Drop during generation/application teardown; no upstream detach receipt or same-instance re-attach oracle exists after teardown","generation":1,"generation_retirement":"pass — RemoveProcessor rebuild activated a replacement generation and retired-generation plugin_state_handles is empty","lifecycle_attach":"pass — Scan/Instantiate/Initialize/Activate/StartProcessing/attach reached through PluginHostProcessors","processor":"ProcessorId(10)","replacement_generation":2,"state_handle_present":true},"runner":"G:\\orca\\workspaces\\synvelis\\sv28-pin-543dced7\\target\\debug\\synvelis-plugin-test-vst3-l1-runner.exe","runner_resolution":"SYNVELIS_TIM03_L1_VST3_RUNNER","sha256":"05f5b350bc482e823e19fead67c39b9eee7b0d3d5f63bf5600c0a4b4a934403e","tempo_loop_automation_sample_accuracy":"NotRun — later TIM-03 slices","test_gain_descriptor_id":"218a4f6d7c3b059ef1a24c68b9d37e51"}
+ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.46s
+
+mbx[cache]: 0 hits, 23 misses, 1 bypassed; 0 B downloaded, 0 B uploaded, 1.9 GiB stored locally
+mbx[savings]: 36.6 TiB logical tidied away. you may continue not thinking about it.
+exit_code: 0
+finished_utc: 2026-12-05T16:00:15Z
