@@ -46,7 +46,7 @@ artifact-dependent real ABI lane (`-- --ignored`) は本 slice で case を追�
 
 ## pstack Verification
 
-- Runtime Verification: **Pass**。`crates/synvelis-app/tests/tim04_save_path_wiring.rs` の 7 case が production save path (`compose_routing_engine` + `SynvelisApp::project_save`) の実行証拠。positive oracle (capture/correlation/readback) と negative oracle (CAS conflict で false manifest なし、not_captured honest receipt) を含む。
+- Runtime Verification: **Pass**。`crates/synvelis-app/tests/tim04_save_path_wiring.rs` の 9 case が production save path (`compose_routing_engine` + `SynvelisApp::project_save`) の実行証拠。positive oracle (capture/correlation/readback) と negative oracle (CAS conflict で false manifest なし、not_captured honest receipt) を含む。
 - Formal Verification: **NotApplicable**。Kani/TLA+/model checking は追加していない。ordering/publish atomicity の authoritative 検証は `PluginStateSession`・store publish・HEAD CAS の既存型付き契約と既存 test (`test-project-real-fs`、`plugin_state`) が担い、本 slice はそれらの意味論を変更していないため。
 - pstack session subagent review: **NotRun**。single-worker dispatch で sub-dispatch 禁止、かつ session 圧縮が進行したため review subagent を起動しなかった。代わりに negative oracle を production test に組み込んだ。
 
