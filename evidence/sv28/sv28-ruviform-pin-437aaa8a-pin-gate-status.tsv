@@ -1,0 +1,5 @@
+lane	command	exit_code	log
+01	mise run sync-ui-deps	0	sv28-ruviform-pin-437aaa8a-lane-01-sync-ui-deps.txt
+12	mise run build-ui	0	sv28-ruviform-pin-437aaa8a-lane-12-build-ui.txt
+02	mise run check-ruviform-rev	0	sv28-ruviform-pin-437aaa8a-lane-02-check-ruviform-rev.txt
+20	mise exec -- node tools/check-ruviform-rev.mjs --require-vendor	0	sv28-ruviform-pin-437aaa8a-lane-20-supplemental-require-vendor.txt

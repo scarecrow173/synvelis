@@ -1,0 +1,89 @@
+integration_start_utc=2026-12-05T20:35:57Z
+dispatch_head_before=76656f134f83e358da5c645fb9c4bac856392c62
+origin_main=6dd97f39bf36e8229d048383cd259389568aa763
+dispatch_lock_hash_before=ae6585a3350d71195717c0ceb30460128bde551d
+--- dispatch merge --ff-only origin/main ---
+Updating 76656f13..6dd97f39
+Fast-forward
+ crates/synvelis-app/src/app.rs                     | 380 +++++++++++-
+ crates/synvelis-app/src/composition.rs             | 145 +++++
+ .../synvelis-app/tests/tim04_save_path_wiring.rs   | 649 +++++++++++++++++++++
+ crates/synvelis-project/src/store.rs               |  17 +
+ docs/designs/README.md                             |   1 +
+ docs/designs/tim04-save-path-wiring.md             |  95 +++
+ docs/specs/README.md                               |   1 +
+ docs/specs/tim04-save-path-wiring.md               |  85 +++
+ docs/test-specs/README.md                          |   1 +
+ docs/test-specs/tim04-save-path-wiring.md          |  89 +++
+ evidence/sv128/tim04-save-path-wiring.md           |  61 ++
+ evidence/sv128/tim04_save_path_wiring.jsonl        |  13 +
+ 12 files changed, 1511 insertions(+), 26 deletions(-)
+ create mode 100644 crates/synvelis-app/tests/tim04_save_path_wiring.rs
+ create mode 100644 docs/designs/tim04-save-path-wiring.md
+ create mode 100644 docs/specs/tim04-save-path-wiring.md
+ create mode 100644 docs/test-specs/tim04-save-path-wiring.md
+ create mode 100644 evidence/sv128/tim04-save-path-wiring.md
+ create mode 100644 evidence/sv128/tim04_save_path_wiring.jsonl
+dispatch_head_after=6dd97f39bf36e8229d048383cd259389568aa763
+dispatch_lock_hash_after=ae6585a3350d71195717c0ceb30460128bde551d
+dispatch_diff_hash_after=5a69b69b1553bf3f22dabb83120221b0a471fb0e
+--- dispatch status --
+ M Cargo.lock
+?? docs/designs/sv28-ruviform-pin-437aaa8a.md
+?? docs/discovery/sv28-ruviform-pin-437aaa8a.md
+?? docs/specs/sv28-ruviform-pin-437aaa8a.md
+?? docs/test-specs/sv28-ruviform-pin-437aaa8a.md
+?? evidence/sv28/sv28-ruviform-pin-437aaa8a-consumer-impact.md
+?? evidence/sv28/sv28-ruviform-pin-437aaa8a-diff-review.md
+?? evidence/sv28/sv28-ruviform-pin-437aaa8a-freeze-range-raw.txt
+?? evidence/sv28/sv28-ruviform-pin-437aaa8a-integration-raw.txt
+?? evidence/sv28/sv28-ruviform-pin-437aaa8a-lane-01-sync-ui-deps.txt
+?? evidence/sv28/sv28-ruviform-pin-437aaa8a-lane-02-check-ruviform-rev.txt
+?? evidence/sv28/sv28-ruviform-pin-437aaa8a-lane-03-verify-full.txt
+?? evidence/sv28/sv28-ruviform-pin-437aaa8a-lane-05-check-headless-deps.txt
+?? evidence/sv28/sv28-ruviform-pin-437aaa8a-lane-10-check-ui.txt
+?? evidence/sv28/sv28-ruviform-pin-437aaa8a-lane-11-test-ui.txt
+?? evidence/sv28/sv28-ruviform-pin-437aaa8a-lane-12-build-ui.txt
+?? evidence/sv28/sv28-ruviform-pin-437aaa8a-lane-13-check-app-native.txt
+?? evidence/sv28/sv28-ruviform-pin-437aaa8a-lane-14-lint-app-native.txt
+?? evidence/sv28/sv28-ruviform-pin-437aaa8a-lane-15-build-app-native.txt
+?? evidence/sv28/sv28-ruviform-pin-437aaa8a-lane-20-supplemental-require-vendor.txt
+?? evidence/sv28/sv28-ruviform-pin-437aaa8a-pin-gate-status.tsv
+?? evidence/sv28/sv28-ruviform-pin-437aaa8a-pin-lock.md
+?? evidence/sv28/sv28-ruviform-pin-437aaa8a-range-raw.txt
+?? evidence/sv28/sv28-ruviform-pin-437aaa8a-rollback.md
+?? evidence/sv28/sv28-ruviform-pin-437aaa8a-short-path.md
+?? evidence/sv28/sv28-ruviform-pin-437aaa8a-verify-full-orca-path-initial.txt
+--- mirror merge --ff-only origin/main ---
+mirror_head_before=76656f134f83e358da5c645fb9c4bac856392c62
+Updating 76656f13..6dd97f39
+Fast-forward
+ crates/synvelis-app/src/app.rs                     | 380 +++++++++++-
+ crates/synvelis-app/src/composition.rs             | 145 +++++
+ .../synvelis-app/tests/tim04_save_path_wiring.rs   | 649 +++++++++++++++++++++
+ crates/synvelis-project/src/store.rs               |  17 +
+ docs/designs/README.md                             |   1 +
+ docs/designs/tim04-save-path-wiring.md             |  95 +++
+ docs/specs/README.md                               |   1 +
+ docs/specs/tim04-save-path-wiring.md               |  85 +++
+ docs/test-specs/README.md                          |   1 +
+ docs/test-specs/tim04-save-path-wiring.md          |  89 +++
+ evidence/sv128/tim04-save-path-wiring.md           |  61 ++
+ evidence/sv128/tim04_save_path_wiring.jsonl        |  13 +
+ 12 files changed, 1511 insertions(+), 26 deletions(-)
+ create mode 100644 crates/synvelis-app/tests/tim04_save_path_wiring.rs
+ create mode 100644 docs/designs/tim04-save-path-wiring.md
+ create mode 100644 docs/specs/tim04-save-path-wiring.md
+ create mode 100644 docs/test-specs/tim04-save-path-wiring.md
+ create mode 100644 evidence/sv128/tim04-save-path-wiring.md
+ create mode 100644 evidence/sv128/tim04_save_path_wiring.jsonl
+mirror_head_after=6dd97f39bf36e8229d048383cd259389568aa763
+mirror_lock_hash_after=ae6585a3350d71195717c0ceb30460128bde551d
+mirror_diff_hash_after=5a69b69b1553bf3f22dabb83120221b0a471fb0e
+--- mirror status --
+ M Cargo.lock
+integration_end_utc=2026-12-05T20:36:00Z
+--- mirror removal ---
+mirror_head_before_remove=6dd97f39bf36e8229d048383cd259389568aa763
+mirror_status_before_remove= M Cargo.lock;
+mirror_path_exists_after_remove=no

@@ -1,0 +1,30 @@
+command: mise run lint-app-gpui
+start_utc: 2026-12-05T21:14:51Z
+workdir: G:\orca\workspaces\synvelis\sv28-pin-437aaa8a
+final_integrated_head: 6dd97f39bf36e8229d048383cd259389568aa763
+
+[lint-app-gpui] $ cargo clippy -p synvelis-app --all-targets --features gpui-test -- -D warnings
+    Checking synvelis-project v0.1.0 (G:\orca\workspaces\synvelis\sv28-pin-437aaa8a\crates\synvelis-project)
+   Compiling synvelis-app v0.1.0 (G:\orca\workspaces\synvelis\sv28-pin-437aaa8a\crates\synvelis-app)
+    Checking synvelis-theme v0.1.0 (G:\orca\workspaces\synvelis\sv28-pin-437aaa8a\crates\synvelis-theme)
+    Checking synvelis-gateway v0.1.0 (G:\orca\workspaces\synvelis\sv28-pin-437aaa8a\crates\synvelis-gateway)
+    Checking synvelis-library v0.1.0 (G:\orca\workspaces\synvelis\sv28-pin-437aaa8a\crates\synvelis-library)
+    Checking synvelis-recording v0.1.0 (G:\orca\workspaces\synvelis\sv28-pin-437aaa8a\crates\synvelis-recording)
+mbx[progress]: 15s elapsed; 1 hits, 3 misses, 0 bypassed, 1 not looked up; ~404.5ms compiler work saved
+    Checking synvelis-player v0.1.0 (G:\orca\workspaces\synvelis\sv28-pin-437aaa8a\crates\synvelis-player)
+    Checking synvelis-script v0.1.0 (G:\orca\workspaces\synvelis\sv28-pin-437aaa8a\crates\synvelis-script)
+    Checking synvelis-render v0.1.0 (G:\orca\workspaces\synvelis\sv28-pin-437aaa8a\crates\synvelis-render)
+    Checking synvelis-automation v0.1.0 (G:\orca\workspaces\synvelis\sv28-pin-437aaa8a\crates\synvelis-automation)
+    Checking synvelis-script-luau v0.1.0 (G:\orca\workspaces\synvelis\sv28-pin-437aaa8a\crates\synvelis-script-luau)
+    Checking synvelis-workspace v0.1.0 (G:\orca\workspaces\synvelis\sv28-pin-437aaa8a\crates\synvelis-workspace)
+mbx[progress]: 30s elapsed; 1 hits, 10 misses, 0 bypassed, 1 not looked up; ~404.5ms compiler work saved
+mbx[progress]: 45s elapsed; 1 hits, 19 misses, 0 bypassed, 1 not looked up; ~404.5ms compiler work saved
+mbx[progress]: 1m elapsed; 1 hits, 67 misses, 0 bypassed, 2 not looked up; ~404.5ms compiler work saved
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1m 05s
+warning: the following packages contain code that will be rejected by a future version of Rust: proc-macro-error2 v2.0.1
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+mbx[cache]: 1 hits, 97 misses, 2 not looked up; 0 B downloaded, 0 B uploaded, 41.4 MiB stored locally
+mbx[savings]: 433803 compilations, and the box has forgotten none of them.
+
+end_utc: 2026-12-05T21:15:58Z
+exit_code: 0
