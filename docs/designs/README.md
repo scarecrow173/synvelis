@@ -371,3 +371,4 @@ Directory: `docs/designs`
 | — | TIM-03 observability adoption 設計 | — | [tim-03-observability-adoption.md](./tim-03-observability-adoption.md) |
 | DESIGN-SV28ObsNoninterference01 | SV28 OBS non-interference oracle 設計 | approved | [sv28-obs-noninterference-oracle.md](./sv28-obs-noninterference-oracle.md) |
 | DESIGN-sv122ac1matrix0001 | sv122 AC1 Pan/Mute/Solo binding matrix 設計 | approved | [sv122-pan-mute-solo-binding-matrix.md](./sv122-pan-mute-solo-binding-matrix.md) |
+| DESIGN-Sv128Tim04Rcp01RecipeEligibility01 | sv128 TIM-04 RCP-01 plugin-state Recipe/Eligibility typed seam design | approved | [sv128-tim04-rcp01-recipe-eligibility.md](./sv128-tim04-rcp01-recipe-eligibility.md) |
