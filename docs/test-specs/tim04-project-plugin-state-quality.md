@@ -49,3 +49,7 @@ mise run check-headless-deps
 `vcs06_restore_matrix` と `tim04_vcs_history_manifest_correlation` は lease 外 implementation の copy restore correlation 非退行 laneである。これらの Pass を production Undo/History UI や composition-root wiring の Pass とみなさない。直接 cargo/rustfmt を使った場合は補助証拠（canonical = mise）と明記する。
 
 `*-full`、Feature Matrix、MSRV、3OS、GUI/EXT-L3、real ABI artifact lane は本 slice の日常必須検証に含めない。Windows で `fmt-check` がコマンド長制限 `os error 206` になる場合は InfrastructureFailure とし、package-scoped rustfmt を補助証拠として区別する。
+
+## 2026-12-05 実走結果
+
+最新の対象 head と個別 exit code は `evidence/sv128/tim04-project-plugin-state-quality.md` を正本とする。canonical lane は `fmt-check` だけが Windows command line 長 `os error 206` の InfrastructureFailureで、package-scoped rustfmt（補助証拠、canonical = mise）は Pass。check/lint/plugin_state/store_publish/head_cas/copy correlation/recipe/package/real-fs/RT/headless-deps laneは Pass。
