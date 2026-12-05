@@ -325,3 +325,6 @@ short_tail_outcomes!(p05_t15, 5, 15);
 short_tail_outcomes!(p06_t00, 6, 0);
 short_tail_outcomes!(p11_t08, 11, 8);
 short_tail_outcomes!(p04_t15, 4, 15);
+short_tail_outcomes!(p07_t00, 7, 0);
+short_tail_outcomes!(p12_t08, 12, 8);
+short_tail_outcomes!(p03_t15, 3, 15);

@@ -1,0 +1,12 @@
+2026-11-29T18:05:12.080085+09:00 DESKTOP-NH00KUI systemd-resolved[170]: Clock change detected. Flushing caches.
+2026-11-29T18:05:42.155208+09:00 DESKTOP-NH00KUI systemd-resolved[170]: Clock change detected. Flushing caches.
+2026-12-01T18:05:09.133547+09:00 DESKTOP-NH00KUI systemd-resolved[170]: Clock change detected. Flushing caches.
+2026-12-01T18:05:39.225936+09:00 DESKTOP-NH00KUI systemd-resolved[170]: Clock change detected. Flushing caches.
+2026-12-05T18:05:08.456406+09:00 DESKTOP-NH00KUI kernel: systemd-journald[45]: Collecting audit messages is disabled.
+2026-12-05T18:05:08.456408+09:00 DESKTOP-NH00KUI kernel: systemd-journald[45]: Received client request to flush runtime journal.
+2026-12-05T18:05:08.456409+09:00 DESKTOP-NH00KUI kernel: systemd-journald[45]: File /var/log/journal/c17a6d7e7e15466e80b39859cd85a67d/system.journal corrupted or uncleanly shut down, renaming and replacing.
+2026-12-05T18:05:10.091818+09:00 DESKTOP-NH00KUI systemd-resolved[171]: Clock change detected. Flushing caches.
+2026-12-05T18:05:09.670425+09:00 DESKTOP-NH00KUI systemd-resolved[171]: Clock change detected. Flushing caches.
+2026-12-05T18:05:09.673069+09:00 DESKTOP-NH00KUI kernel: systemd-journald[45]: Time jumped backwards, rotating.
+2026-12-05T18:05:09.681053+09:00 DESKTOP-NH00KUI kernel: systemd-journald[45]: Failed to read journal file /var/log/journal/c17a6d7e7e15466e80b39859cd85a67d/user-1000.journal for rotation, trying to move it out of the way: Device or resource busy
+2026-12-05T18:05:09.734971+09:00 DESKTOP-NH00KUI systemd[1]: Startup finished in 1.616s.
