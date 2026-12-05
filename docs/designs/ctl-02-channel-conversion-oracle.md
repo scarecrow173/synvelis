@@ -89,7 +89,7 @@ generic `ruviform-graph` projection とは責務を分ける。ruviform の layo
 
 ### Full-width channel contract
 
-製品契約として新しい channel count/index 上限は設けない。central oracle、direct op、routing transaction、save/load は同じ full `u32` shape rule を使う。allocation 上不可能な巨大 destination count を実際に確保できるかは個別の resource 問題であり、shape validity の定義とは分ける。zero channelは変換元/変換先として conversion map を構成できない。0ch 同士の map なし接続だけを shape 上 valid とし、runtime の zero-channel signal 処理は別契約に残す。
+製品契約として新しい channel count/index 上限は設けない。central oracle、direct op、routing transaction、save/load は同じ full `u32` shape rule を使う。allocation 上不可能な巨大 destination count を実際に確保できるかは個別の resource 問題であり、shape validity の定義とは分ける。zero channel は変換元/変換先として conversion map を構成できない。0ch 同士の map なし接続だけを shape 上 valid とし、runtime の zero-channel signal 処理は別契約に残す。
 
 ### Direct ops（`ops.rs`）
 

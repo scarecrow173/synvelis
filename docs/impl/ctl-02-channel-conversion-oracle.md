@@ -57,8 +57,8 @@ relations:
 - same-layout explicit swap `[1, 0]` と mono→stereo fold `[0, 0]` は valid shape として残す。identity/bijection/uniqueness 要件は追加していない。
 - schema version、serde shape、migration ladder、ruviform-graph validator、playback/source/sink conversion は変更していない。migration は identity/fold/swap map を発明せず、malformed snapshot を silent repair しない。
 - 公開 typed error API は追加せず、`ChannelMapShapeError` は `pub(crate)` に留めた。外部 contract を変えず crate 内の rule 共有に限定するためである。
-- 全範囲 support を採用し、channel count/index の新しい製品上限は設けなかった。 persisted model が既に `u32` を許し、前 round の spec が 33ch→34ch fold を valid としていたため、上限新設は製品契約の後退になると判断した。ruviform 側契約拡張は行わず、表現不能な generic projection に validity を委ねない境界で一致させた。
-- zero channelについて、0ch 同士の map なし接続は現行 shape algebra では valid、0ch を含む conversion は invalid と明示した。これは runtime lowering の zero-channel signal 対応を意味しない。
+- 全範囲 support を採用し、channel count/index の新しい製品上限は設けなかった。persisted model が既に `u32` を許し、前 round の spec が 33ch→34ch fold を valid としていたため、上限新設は製品契約の後退になると判断した。ruviform 側契約拡張は行わず、表現不能な generic projection に validity を委ねない境界で一致させた。
+- zero channel について、0ch 同士の map なし接続は現行 shape algebra では valid、0ch を含む conversion は invalid と明示した。これは runtime lowering の zero-channel signal 対応を意味しない。
 
 ## 実測サマリ
 
