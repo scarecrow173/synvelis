@@ -1,0 +1,18 @@
+[test] $ cargo test --locked -p synvelis-player --test sf_xr_01
+   Compiling synvelis-project v0.1.0 (G:\orca\workspaces\synvelis\sv122-ctl02-oracle\crates\synvelis-project)
+   Compiling synvelis-library v0.1.0 (G:\orca\workspaces\synvelis\sv122-ctl02-oracle\crates\synvelis-library)
+   Compiling synvelis-recording v0.1.0 (G:\orca\workspaces\synvelis\sv122-ctl02-oracle\crates\synvelis-recording)
+mbx[progress]: 15s elapsed; 0 hits, 0 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
+   Compiling synvelis-player v0.1.0 (G:\orca\workspaces\synvelis\sv122-ctl02-oracle\crates\synvelis-player)
+mbx[progress]: 30s elapsed; 0 hits, 4 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 33.50s
+     Running tests\sf_xr_01.rs (target\debug\deps\sf_xr_01-d2c6bf67dd9305dc.exe)
+
+running 2 tests
+test sfxr01_02_create_send_channel_map_consent_and_atomic_rejection ... ok
+test sfxr01_01_strip_send_authority_survives_serialization_undo_and_lowering ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+mbx[cache]: 0 hits, 6 misses; 0 B downloaded, 0 B uploaded, 833.8 MiB stored locally
+mbx[savings]: rustc believes it compiled everything. it is down 7d 2h across 13314 builds. let it believe.

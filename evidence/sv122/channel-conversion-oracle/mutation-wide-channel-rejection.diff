@@ -1,0 +1,22 @@
+diff --git a/crates/synvelis-project/src/routing_tx.rs b/crates/synvelis-project/src/routing_tx.rs
+index 3a2f31be..679307b1 100644
+--- a/crates/synvelis-project/src/routing_tx.rs
++++ b/crates/synvelis-project/src/routing_tx.rs
+@@ -1265,6 +1265,17 @@ fn check_channel_policy(
+ fn validate_generic(project: &Project) -> Result<(), RoutingEditError> {
+     use ruviform_graph::{ValidationError, Validator};
+
++    if project
++        .routing
++        .ports
++        .values()
++        .any(|port| port.channels > 32)
++    {
++        return Err(RoutingEditError::UnsupportedChannelMap {
++            detail: "mutation: reject wide channel ports in generic validation".into(),
++        });
++    }
++
+     let spec = project_graph_spec(project)?;
+     match Validator::validate(&spec) {
+         Ok(_) => Ok(()),

@@ -32,8 +32,8 @@ use crate::{
     ops::ProjectOp,
     project::Project,
     routing::{
-        BusKind, ConnectionKind, ExplicitChannelMap, PortBinding, PortDirection, PortRole,
-        ProcessorBinding, SendTap,
+        BusKind, ChannelMapShapeError, ConnectionKind, ExplicitChannelMap, PortBinding,
+        PortDirection, PortRole, ProcessorBinding, SendTap, validate_connection_channel_shape,
     },
 };
 
@@ -792,8 +792,9 @@ pub fn preflight(
         apply_edit(&mut staging, edit, intent.approved_conversion, ids)?;
     }
     // Whole-candidate sweeps: the generic typed-graph validator owns
-    // direction/domain/layout/multiplicity/cycle; the project oracle
-    // owns persisted DAW invariants (ownership, send 1:1, references).
+    // direction/domain/multiplicity/cycle over the structural projection;
+    // the project oracle owns persisted DAW invariants (ownership, send
+    // 1:1, references, full-width channel conversion shape).
     validate_generic(&staging.project)?;
     staging
         .project
@@ -1206,62 +1207,42 @@ fn check_channel_policy(
     channel_map: Option<&ExplicitChannelMap>,
     approved: ExplicitConversionPolicy,
 ) -> Result<(), RoutingEditError> {
+    if channel_map.is_some() && approved != ExplicitConversionPolicy::Approved {
+        return Err(RoutingEditError::RequiresUserDecision {
+            detail: "an explicit channel map requires the intent's approved conversion policy"
+                .into(),
+        });
+    }
     let src_port = &staging.project.routing.ports[&src];
     let dst_port = &staging.project.routing.ports[&dst];
-    match channel_map {
-        Some(map) => {
-            if approved != ExplicitConversionPolicy::Approved {
-                return Err(RoutingEditError::RequiresUserDecision {
-                    detail: "an explicit channel map requires the intent's \
-                             approved conversion policy"
-                        .into(),
-                });
-            }
-            if map.entries.is_empty() {
-                return Err(RoutingEditError::UnsupportedChannelMap {
-                    detail: "channel map is empty".into(),
-                });
-            }
-            if map.entries.len() != usize::try_from(dst_port.channels).unwrap_or(usize::MAX) {
-                return Err(RoutingEditError::UnsupportedChannelMap {
-                    detail: format!(
-                        "channel map covers {} destination channels; destination has {}",
-                        map.entries.len(),
-                        dst_port.channels
-                    ),
-                });
-            }
-            for (d, s) in map.entries.iter().enumerate() {
-                if *s >= src_port.channels {
-                    return Err(RoutingEditError::UnsupportedChannelMap {
-                        detail: format!(
-                            "channel map entry {d} reads source channel {s}; \
-                             source has {}",
-                            src_port.channels
-                        ),
-                    });
+    validate_connection_channel_shape(src_port.channels, dst_port.channels, channel_map).map_err(
+        |shape| {
+            let detail = shape.to_string();
+            match shape {
+                ChannelMapShapeError::MissingForMismatch { .. } => {
+                    RoutingEditError::RequiresUserDecision { detail }
+                }
+                ChannelMapShapeError::Empty { .. }
+                | ChannelMapShapeError::LengthMismatch { .. }
+                | ChannelMapShapeError::SourceIndexOutOfRange { .. } => {
+                    RoutingEditError::UnsupportedChannelMap { detail }
                 }
             }
-            Ok(())
-        }
-        None if src_port.channels != dst_port.channels => {
-            Err(RoutingEditError::RequiresUserDecision {
-                detail: format!(
-                    "channel layout mismatch ({} → {}) needs an explicit \
-                     channel map",
-                    src_port.channels, dst_port.channels
-                ),
-            })
-        }
-        None => Ok(()),
-    }
+        },
+    )
 }
 
 /// Projects the candidate's enabled routing edges into
 /// `ruviform-graph`'s typed graph and runs its `Validator` —
-/// direction, domain, format/layout, channel-map legality,
-/// multiplicity, and cycle detection are all generic responsibilities
-/// owned there, not re-implemented here.
+/// direction, domain, multiplicity, and cycle detection are generic
+/// responsibilities owned there, not re-implemented here.
+///
+/// Channel conversion validity is deliberately outside this projection.
+/// `ruviform-graph` represents layouts as a 32-bit speaker mask and
+/// channel-map indices as `u16`, while the persisted Synvelis model
+/// accepts `u32` channel counts and map entries. The shared persisted
+/// shape oracle in `routing.rs` is the sole authority for that full-width
+/// rule; this function must not clamp, truncate, or reinterpret it.
 ///
 /// Projection choices (DAW semantics the generic model has no opinion
 /// on):
@@ -1270,12 +1251,13 @@ fn check_channel_policy(
 ///   Optional` — fan-out/fan-in and required-wiring policy live in the
 ///   Synvelis oracle (`enabled_strip_edges`, duplicate-endpoint, send
 ///   1:1), not in generic bounds;
-/// - `SemanticPort::channels` maps to a canonical `ChannelLayout`
-///   (1→Mono, 2→Stereo, 4→Quad, 6→5.1, 8→7.1, else a custom mask of
-///   `n` low bits) so equal counts never false-mismatch;
-/// - a nominal 48 kHz/F32 `AudioFormat` on every port — the persisted
-///   model carries no per-port rate, so format checks stay inert until
-///   a real rate contract lands;
+/// - every port uses the same nominal 48 kHz/F32 mono `AudioFormat` as a
+///   structural placeholder. It is not a projection of
+///   `SemanticPort::channels`, so a zero-channel or wide-channel port is
+///   never silently reclassified as mono/stereo for a conversion verdict;
+/// - explicit channel maps are not projected. The central oracle has
+///   already validated the full `u32` map, and the generic `(u16, u16)`
+///   representation cannot faithfully carry its meaning;
 /// - only `enabled` connections become edges (a disabled edge carries
 ///   no signal and cannot close a cycle — the same rule the acyclicity
 ///   oracle uses); all edges are `EdgeDelay::Zero`, so every cycle —
@@ -1334,39 +1316,19 @@ fn validate_generic(project: &Project) -> Result<(), RoutingEditError> {
     }
 }
 
-/// `SemanticPort::channels` → canonical `ChannelLayout` (equal counts
-/// always produce equal layouts so the generic layout check only fires
-/// on real mismatches; counts > 32 clamp to a 32-bit mask — the layout
-/// still differs and the mismatch surfaces correctly).
-fn layout_for(channels: u32) -> ruviform_audio_core::ChannelLayout {
-    use ruviform_audio_core::{ChannelLayout, SpeakerMask};
-    match channels {
-        1 => ChannelLayout::Mono,
-        2 => ChannelLayout::Stereo,
-        4 => ChannelLayout::Quad,
-        6 => ChannelLayout::FivePointOne,
-        8 => ChannelLayout::SevenPointOne,
-        n => {
-            let bits = if n >= 32 { u32::MAX } else { (1u32 << n) - 1 };
-            ChannelLayout::custom(SpeakerMask::from_bits(bits)).unwrap_or(ChannelLayout::Stereo)
-        }
-    }
-}
-
 /// Builds the `ruviform-graph` projection of a candidate project —
 /// see [`validate_generic`] for the projection contract.
 fn project_graph_spec(project: &Project) -> Result<ruviform_graph::GraphSpec, RoutingEditError> {
-    use ruviform_audio_core::{AudioFormat, SampleFormat, SampleRate};
+    use ruviform_audio_core::{AudioFormat, ChannelLayout, SampleFormat, SampleRate};
     use ruviform_graph::{
-        Activation, Availability, ChannelMap as GraphChannelMap, ConnDef, Direction, EdgeDelay,
-        GraphBuilder, Multiplicity, NodeDef, NodeKind, PortDef, PortFormat,
-        PortRef as GraphPortRef, PortRole as GraphPortRole,
+        Activation, Availability, ConnDef, Direction, EdgeDelay, GraphBuilder, Multiplicity,
+        NodeDef, NodeKind, PortDef, PortFormat, PortRef as GraphPortRef, PortRole as GraphPortRole,
     };
 
-    let format = |channels: u32| {
+    let structural_format = || {
         PortFormat::Audio(AudioFormat {
             sample_rate: SampleRate::new(48_000).unwrap_or_else(|_| unreachable!("nonzero rate")),
-            layout: layout_for(channels),
+            layout: ChannelLayout::Mono,
             sample_format: SampleFormat::F32,
         })
     };
@@ -1385,7 +1347,7 @@ fn project_graph_spec(project: &Project) -> Result<ruviform_graph::GraphSpec, Ro
                     PortRole::Main => GraphPortRole::Main,
                     PortRole::Sidechain => GraphPortRole::Sidechain,
                 },
-                format: format(port.channels),
+                format: structural_format(),
                 multiplicity: Multiplicity::unbounded(0),
                 capabilities: Vec::new(),
                 availability: Availability::Optional,
@@ -1428,24 +1390,11 @@ fn project_graph_spec(project: &Project) -> Result<ruviform_graph::GraphSpec, Ro
                 detail: format!("connection {} references an undeclared port", conn.id),
             });
         };
-        let channel_map = conn.channel_map.as_ref().map(|map| GraphChannelMap {
-            entries: map
-                .entries
-                .iter()
-                .enumerate()
-                .map(|(d, s)| {
-                    (
-                        u16::try_from(*s).unwrap_or(u16::MAX),
-                        u16::try_from(d).unwrap_or(u16::MAX),
-                    )
-                })
-                .collect(),
-        });
         builder.connect(&ConnDef {
             from,
             to,
             delay: EdgeDelay::Zero,
-            channel_map,
+            channel_map: None,
         });
     }
     Ok(builder.build())

@@ -472,13 +472,12 @@ impl RoutingModel {
                     conn.source, conn.destination
                 )));
             }
-            if let Some(map) = &conn.channel_map
-                && map.entries.is_empty()
-            {
-                return Err(Error::Validation(format!(
-                    "connection {} has an empty channel map",
-                    conn.id
-                )));
+            if let Err(shape) = validate_connection_channel_shape(
+                src.channels,
+                dst.channels,
+                conn.channel_map.as_ref(),
+            ) {
+                return Err(Error::Validation(format!("connection {} {shape}", conn.id)));
             }
             match conn.kind {
                 ConnectionKind::Main => {
@@ -911,9 +910,11 @@ pub struct SemanticPort {
     pub domain: SignalDomain,
     /// Resolution/binding state.
     pub binding: PortBinding,
-    /// Channel count — the persisted layout authority a connection's
-    /// two ends must match unless an [`ExplicitChannelMap`] plus an
-    /// approved conversion policy records the user's consent (SF-02).
+    /// Channel count — connection 両端の persisted layout authority。
+    /// count が一致しない connection は shape 上 valid な
+    /// [`ExplicitChannelMap`] を必要とし、persisted map は承認済み
+    /// conversion の record として扱う。承認判断自体は routing
+    /// transaction 境界の責務である（SF-02）。
     /// `#[serde(default)]`: absent in pre-SF-02 snapshots, derived as
     /// [`DEFAULT_PORT_CHANNELS`].
     #[serde(default = "default_port_channels")]
@@ -1017,13 +1018,140 @@ pub enum ConnectionKind {
 }
 
 /// An explicit channel map: destination channel `i` reads source
-/// channel `entries[i]`. Layout identity is validated by the generic
-/// engine, not persisted — this records only the approved mapping.
+/// channel `entries[i]`. Shape/互換性は central persisted oracle が検査し、
+/// 承認判断は routing transaction が担う。persisted model は承認済み
+/// conversion の record だけを保持する。
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExplicitChannelMap {
     /// Destination→source channel indices (non-empty).
     pub entries: Vec<u32>,
+}
+
+/// persisted connection の channel conversion record に対する
+/// shape/compatibility 違反。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ChannelMapShapeError {
+    /// 両端の layout が異なり、explicit conversion record が存在しない。
+    MissingForMismatch {
+        /// source 側 channel 数。
+        source_channels: u32,
+        /// destination 側 channel 数。
+        destination_channels: u32,
+    },
+    /// conversion record に entries がない。
+    Empty {
+        /// source 側 channel 数。
+        source_channels: u32,
+        /// destination 側 channel 数。
+        destination_channels: u32,
+    },
+    /// conversion record が destination channels を過不足なく覆わない。
+    LengthMismatch {
+        /// map に存在する entry 数。
+        entries: usize,
+        /// source 側 channel 数。
+        source_channels: u32,
+        /// destination 側 channel 数。
+        destination_channels: u32,
+    },
+    /// destination channel が存在しない source channel を参照する。
+    SourceIndexOutOfRange {
+        /// destination channel index。
+        destination_index: usize,
+        /// entry が指す source channel index。
+        source_index: u32,
+        /// source 側 channel 数。
+        source_channels: u32,
+        /// destination 側 channel 数。
+        destination_channels: u32,
+    },
+}
+
+impl std::fmt::Display for ChannelMapShapeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::MissingForMismatch {
+                source_channels,
+                destination_channels,
+            } => write!(
+                f,
+                "channel layout mismatch (source channels: {source_channels}, destination channels: {destination_channels}) has no explicit channel map"
+            ),
+            Self::Empty {
+                source_channels,
+                destination_channels,
+            } => write!(
+                f,
+                "channel map is empty (source channels: {source_channels}, destination channels: {destination_channels})"
+            ),
+            Self::LengthMismatch {
+                entries,
+                source_channels,
+                destination_channels,
+            } => write!(
+                f,
+                "channel map covers {entries} entries; source channels: {source_channels}, destination channels: {destination_channels}"
+            ),
+            Self::SourceIndexOutOfRange {
+                destination_index,
+                source_index,
+                source_channels,
+                destination_channels,
+            } => write!(
+                f,
+                "channel map entry {destination_index} reads source channel {source_index}; source channels: {source_channels}, destination channels: {destination_channels}"
+            ),
+        }
+    }
+}
+
+/// connection の channel conversion record の persisted shape を検査する。
+/// central oracle、routing transaction、direct op が共有する crate 内の
+/// 単一権威であり、transaction 境界が所有するユーザー承認の判定は行わない。
+/// duplicate entries は合法であり、`[0, 0]` のような fold map は valid な
+/// explicit conversion である。
+pub(crate) fn validate_connection_channel_shape(
+    source_channels: u32,
+    destination_channels: u32,
+    channel_map: Option<&ExplicitChannelMap>,
+) -> Result<(), ChannelMapShapeError> {
+    match channel_map {
+        Some(map) => {
+            if map.entries.is_empty() {
+                return Err(ChannelMapShapeError::Empty {
+                    source_channels,
+                    destination_channels,
+                });
+            }
+            let expected = usize::try_from(destination_channels).unwrap_or(usize::MAX);
+            if map.entries.len() != expected {
+                return Err(ChannelMapShapeError::LengthMismatch {
+                    entries: map.entries.len(),
+                    source_channels,
+                    destination_channels,
+                });
+            }
+            for (destination_index, source_index) in map.entries.iter().enumerate() {
+                if *source_index >= source_channels {
+                    return Err(ChannelMapShapeError::SourceIndexOutOfRange {
+                        destination_index,
+                        source_index: *source_index,
+                        source_channels,
+                        destination_channels,
+                    });
+                }
+            }
+            Ok(())
+        }
+        None if source_channels != destination_channels => {
+            Err(ChannelMapShapeError::MissingForMismatch {
+                source_channels,
+                destination_channels,
+            })
+        }
+        None => Ok(()),
+    }
 }
 
 /// A send's level/tap settings. Exactly 1:1 with its `kind = Send`

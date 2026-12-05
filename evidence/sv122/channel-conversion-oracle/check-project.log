@@ -1,0 +1,6 @@
+[check] $ cargo check --locked --all-targets -p synvelis-project
+    Checking synvelis-project v0.1.0 (G:\orca\workspaces\synvelis\sv122-ctl02-oracle\crates\synvelis-project)
+mbx[progress]: 15s elapsed; 0 hits, 0 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 26.17s
+mbx[cache]: 0 hits, 71 misses, 2 incremental; 0 B downloaded, 0 B uploaded, 9.4 MiB stored locally
+mbx[savings]: the sweep found 35.9 TiB logical nobody would miss. nobody has.

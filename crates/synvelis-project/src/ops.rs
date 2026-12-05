@@ -33,6 +33,7 @@ use crate::{
         Bus, BusKind, ChannelStrip, ConnectionKind, ExplicitChannelMap, PortBinding, PortDirection,
         PortOwner, PortRole, Processor, ProcessorBinding, ProcessorChain, RoutingConnection,
         SemanticPort, SendConfig, SignalDomain, StripOwner, is_issuable_raw,
+        validate_connection_channel_shape,
     },
     smf::SmfDocument,
     tempo::SignatureDto,
@@ -1323,20 +1324,31 @@ impl Operation for ProjectOp {
                 source,
                 destination,
                 kind,
-                ..
+                channel_map,
             } => {
                 if matches!(kind, ConnectionKind::Send(_)) {
                     return Err(Error::Validation(
                         "send connections are created by AddSend".into(),
                     ));
                 }
-                if !project.routing.ports.contains_key(source) {
-                    return Err(Error::NotFound(format!("port {source}")));
-                }
-                if !project.routing.ports.contains_key(destination) {
-                    return Err(Error::NotFound(format!("port {destination}")));
-                }
-                Ok(())
+                let source_port = project
+                    .routing
+                    .ports
+                    .get(source)
+                    .ok_or_else(|| Error::NotFound(format!("port {source}")))?;
+                let destination_port = project
+                    .routing
+                    .ports
+                    .get(destination)
+                    .ok_or_else(|| Error::NotFound(format!("port {destination}")))?;
+                validate_connection_channel_shape(
+                    source_port.channels,
+                    destination_port.channels,
+                    channel_map.as_ref(),
+                )
+                .map_err(|shape| {
+                    Error::Validation(format!("new connection {source} -> {destination} {shape}"))
+                })
             }
             Self::RemoveConnection { connection_id } => project
                 .routing
@@ -1481,12 +1493,32 @@ impl Operation for ProjectOp {
                 }
                 Ok(())
             }
-            Self::SetConnectionChannelMap { connection_id, .. } => project
-                .routing
-                .connections
-                .contains_key(connection_id)
-                .then_some(())
-                .ok_or_else(|| Error::NotFound(format!("connection {connection_id}"))),
+            Self::SetConnectionChannelMap {
+                connection_id,
+                channel_map,
+            } => {
+                let connection = project
+                    .routing
+                    .connections
+                    .get(connection_id)
+                    .ok_or_else(|| Error::NotFound(format!("connection {connection_id}")))?;
+                let source_port = project
+                    .routing
+                    .ports
+                    .get(&connection.source)
+                    .ok_or_else(|| Error::NotFound(format!("port {}", connection.source)))?;
+                let destination_port = project
+                    .routing
+                    .ports
+                    .get(&connection.destination)
+                    .ok_or_else(|| Error::NotFound(format!("port {}", connection.destination)))?;
+                validate_connection_channel_shape(
+                    source_port.channels,
+                    destination_port.channels,
+                    channel_map.as_ref(),
+                )
+                .map_err(|shape| Error::Validation(format!("connection {connection_id} {shape}")))
+            }
             Self::SetSendGainTarget {
                 send_id,
                 gain_target,

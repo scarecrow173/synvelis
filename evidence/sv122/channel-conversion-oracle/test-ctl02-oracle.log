@@ -1,0 +1,21 @@
+[test] $ cargo test --locked -p synvelis-project --test ctl02_channel_conversion_oracle
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.50s
+     Running tests\ctl02_channel_conversion_oracle.rs (target\debug\deps\ctl02_channel_conversion_oracle-4dba975bec7ae503.exe)
+
+running 14 tests
+test migration_does_not_invent_channel_conversion_maps ... ok
+test central_oracle_applies_conversion_shape_to_disabled_connections ... ok
+test central_oracle_accepts_fold_and_same_layout_swap_shapes ... ok
+test routing_transaction_accepts_upper_valid_wide_channel_maps ... ok
+test approved_valid_map_round_trips_save_load_without_loss_or_reordering ... ok
+test failed_channel_map_edit_does_not_push_an_undo_step ... ok
+test zero_channel_contract_is_explicit_at_the_project_shape_boundary ... ok
+test routing_transaction_preserves_consent_classification_and_reject_atomicity ... ok
+test direct_add_connection_rejects_malformed_conversion_atomically ... ok
+test wide_valid_conversion_verdict_is_consistent_across_write_paths ... ok
+test direct_set_connection_channel_map_rejects_malformed_conversion_atomically ... ok
+test central_oracle_rejects_every_malformed_persisted_conversion_shape ... ok
+test load_rejects_malformed_current_snapshots_without_repair_or_live_state_loss ... ok
+test wide_invalid_conversion_verdicts_remain_typed_atomic_and_load_rejected ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s

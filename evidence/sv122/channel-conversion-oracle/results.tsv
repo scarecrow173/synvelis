@@ -1,0 +1,11 @@
+fmt-check	1
+fmt-project-aux	0
+check-project	0
+lint-project	0
+test-ctl02-oracle	0
+test-sf02	0
+test-ctl02	0
+test-project	0
+test-sfxr01	0
+test-rt	0
+check-headless-deps	0
