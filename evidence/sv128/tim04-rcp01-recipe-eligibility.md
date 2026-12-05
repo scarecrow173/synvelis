@@ -49,6 +49,12 @@
 - `synvelis-render` persisted projection は変更していない。projection test は補助証拠として記録する。
 - RT callback/state-save path に filesystem IO は追加していない。seam は pure data transformation である。
 
+## pstack Verification
+
+- Runtime Verification: Pass（required headless executable scope）。pstack GUI runtime drive は NotApplicable（本 slice は GUI/Native Dock ではなく headless `synvelis-project` typed seam）。実行済み runtime evidence は `recipe_eligibility` focused test、`synvelis-project` package 全 test、real-FS lane、workspace rt-filtered lane の exit 0 である。`check`/`lint`/`check-headless-deps` は static/boundary verification であり runtime proof へ昇格しない。`mise run fmt-check` は Windows `os error 206` の InfrastructureFailure であり Pass に計上しない。
+- Formal Verification: NotRun。本 slice は Kani/TLA+/model checking/proof artifact、journal wire codec、authorization boundary、concurrency/model proof target を追加・変更していない。canonical tests は executable oracle であり formal proof とは主張しない。
+- pstack session subagent review: NotRun。Dispatch は helper worker/sub-dispatch を認めず、単一 worker で実装・検証したため。independent reviewer lane は実行していない。
+
 ## Branch CI observation
 
 PR #855 作成直後の head `58dfd5a0302a4e75461c7ccaa1bb452a79cfe192` に対して `gh pr checks 855 --repo scarecrow173/synvelis` を実行したが、`no checks reported` であった。これは empty checks を Pass と読み替えない NotRun である。`.github/workflows/ci.yml` は workflow_dispatch 専用で、Daily CI が main 検証を担うため、branch push による必須 CI はこの slice の完了ゲートにしない。
