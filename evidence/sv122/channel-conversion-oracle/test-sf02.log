@@ -1,27 +1,27 @@
 [test] $ cargo test --locked -p synvelis-project --test sf_02
    Compiling synvelis-project v0.1.0 (G:\orca\workspaces\synvelis\sv122-ctl02-oracle\crates\synvelis-project)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.58s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.68s
      Running tests\sf_02.rs (target\debug\deps\sf_02-9ad5498e922b4bf1.exe)
 
 running 16 tests
-test a_stale_port_capability_generation_rejects ... ok
 test a_stale_expected_revision_rejects_before_any_staging ... ok
+test a_stale_port_capability_generation_rejects ... ok
 test duplicate_temporary_ids_reject ... ok
-test unknown_dangling_and_unresolved_ports_reject_typed ... ok
 test reconfiguring_capabilities_invalidates_an_authored_intent ... ok
-test a_feedback_cycle_rejects_as_a_typed_cycle ... ok
+test unknown_dangling_and_unresolved_ports_reject_typed ... ok
 test a_rejected_intent_leaves_project_revision_and_ids_untouched ... ok
+test a_feedback_cycle_rejects_as_a_typed_cycle ... ok
 test channel_layout_mismatch_needs_an_explicit_approved_map ... ok
-test a_sidechain_connection_joins_strip_output_to_processor_key ... ok
 test an_adopted_gain_target_is_sealed_to_the_send ... ok
-test mixed_edits_compose_inside_one_intent ... ok
+test a_sidechain_connection_joins_strip_output_to_processor_key ... ok
 test the_bootstrap_fader_cannot_be_adopted_as_a_send_gain ... ok
 test pre_and_post_sends_reach_a_return_bus_in_one_intent ... ok
+test mixed_edits_compose_inside_one_intent ... ok
 test a_multi_edit_intent_commits_as_one_revision_and_one_undo ... ok
-test preview_routing_mutates_nothing_and_receipts_are_deterministic ... ok
 test solo_unions_suppliers_and_paths_to_master_but_never_muted ... ok
+test preview_routing_mutates_nothing_and_receipts_are_deterministic ... ok
 
 test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
 
 mbx[cache]: 0 hits, 0 misses, 1 not looked up, 1 incremental; 0 B downloaded, 0 B uploaded, 0 B stored locally
-mbx[savings]: lent the same 974.4 GiB to every checkout at once. none of them has checked.
+mbx[savings]: the sweep found 35.9 TiB logical nobody would miss. nobody has.

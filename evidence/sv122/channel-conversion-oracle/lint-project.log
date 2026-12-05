@@ -1,6 +1,7 @@
 [lint] $ if [ "$#" -lt 1 ]; then
     Checking synvelis-project v0.1.0 (G:\orca\workspaces\synvelis\sv122-ctl02-oracle\crates\synvelis-project)
-mbx[progress]: 15s elapsed; 0 hits, 2 misses, 0 bypassed, 28 not looked up; ~0s compiler work saved
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 17.57s
-mbx[cache]: 0 hits, 2 misses, 69 not looked up, 71 incremental; 0 B downloaded, 0 B uploaded, 0 B stored locally
-mbx[savings]: every checkout believes it owns 974.4 GiB of outputs. the disk keeps one copy and says nothing.
+mbx[progress]: 15s elapsed; 0 hits, 0 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
+mbx[progress]: 30s elapsed; 0 hits, 61 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 30.60s
+mbx[cache]: 0 hits, 71 misses, 2 incremental; 0 B downloaded, 0 B uploaded, 9.4 MiB stored locally
+mbx[savings]: linked 981.4 GiB into place. copying is for people with disk to spare.
