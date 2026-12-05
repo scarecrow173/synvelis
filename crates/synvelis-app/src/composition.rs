@@ -98,12 +98,13 @@ type ScriptEditorAnalyze =
 
 /// Composes the production Script Editor analyzer authority.
 ///
-/// The model is captured from the same live discovery registry assembly
-/// the CLI uses (`synvelis-cli::host::capture_discovery_script_stack`);
-/// no fixture surface or hand-written snapshot is admitted here. The
-/// analyzer path goes through `AnalyzerRegistry`, keeping language,
-/// capability, and contract-version resolution in the automation crate
-/// instead of duplicating those fail-closed rules in app composition.
+/// The model is captured through `synvelis-automation`'s production
+/// discovery truth API (`capture_discovery_script_model`); no fixture
+/// surface, hand-written snapshot, or CLI adapter dependency is
+/// admitted here. The analyzer path goes through `AnalyzerRegistry`,
+/// keeping language, capability, and contract-version resolution in
+/// the automation crate instead of duplicating those fail-closed rules
+/// in app composition.
 ///
 /// `LuauAnalyzer::connect(true)` advertises completion because editor
 /// documents may pass a cursor. A connect failure is captured in the
@@ -117,7 +118,7 @@ type ScriptEditorAnalyze =
 /// authority's typed analyzer outcome.
 pub fn compose_script_editor_authority()
 -> Result<ScriptEditorAuthority, ScriptEditorCompositionError> {
-    let stack = synvelis_cli::host::capture_discovery_script_stack()
+    let model = synvelis_automation::capture_discovery_script_model()
         .map_err(|e| ScriptEditorCompositionError::Discovery(e.to_string()))?;
 
     let analyze: ScriptEditorAnalyze = match synvelis_script_luau::LuauAnalyzer::connect(true) {
@@ -131,7 +132,7 @@ pub fn compose_script_editor_authority()
         Err(error) => Box::new(move |_request| Err(error.clone())),
     };
 
-    ScriptEditorAuthority::new(&stack.model, analyze)
+    ScriptEditorAuthority::new(&model, analyze)
         .map_err(|e| ScriptEditorCompositionError::ApiModel(e.to_string()))
 }
 

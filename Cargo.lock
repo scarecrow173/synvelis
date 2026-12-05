@@ -7731,7 +7731,6 @@ dependencies = [
  "sha2 0.10.9",
  "stats_alloc",
  "synvelis-automation",
- "synvelis-cli",
  "synvelis-library",
  "synvelis-player",
  "synvelis-project",
@@ -7750,6 +7749,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "synvelis-gateway",
+ "synvelis-project",
  "synvelis-script",
  "synvelis-script-luau",
 ]
