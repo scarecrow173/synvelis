@@ -50,7 +50,7 @@ toolchain。canonical 検証は `mise run` レーン（PR 本文に記録）。
 | SV274-NR-03 | `synvelis-cli` への Script Analyzer verb 配線（headless CLI 入口の製品配線） | **Pass（Windows headless）** | 本 slice（`issue-274-cli-script-analyze`）で `script analyze --file` を実配線 | `issue-274-cli-script-analyze-ledger.md` — 実バイナリ E2E 9 tests pass |
 | SV274-NR-04 | `SynvelisApp` / `NativeShell` の Script Editor dock・mount 配線 | **Pass（Windows headless fixture）**、実 GUI は **NotRun** | Required（配線）、実 GUI 受入は NR-01 | [Composition の検証台帳](script-editor-wiring-ledger.md) |
 | SV274-NR-05 | `assets/themes/synvelis-{dark,light}.dtcg.json` の `color.status-*` token 値 | **Pass（token 契約）**、実 GUI は **NotRun** | Required（token 契約） | [PR 470](https://github.com/scarecrow173/synvelis/pull/470) の [theme parity 台帳](../sv266/theme-parity.md) |
-| SV274-NR-06 | `gpui-test` feature の GPUI Semantic scenario への Script Editor surface 追加 | **NotRun** | Deferred（spec builder/mount は headless test で検証済み） | `mise run check-app-gpui`/`lint-app-gpui`/`test-app-gpui` が必要になる後続 slice |
+| SV274-NR-06 | `gpui-test` feature の GPUI Semantic scenario への Script Editor surface 追加 | **Pass（GpuiSimulated semantic）**。実 OS/pixel/IME/Focus/Undo/DPI は **NotRun** | Deferred だった NR-06 を 2026-12-05 slice で実施。semantic pass は real OS/pixel pass に昇格しない | [GPUI semantic scenario ledger](script-editor-gpui-scenario-ledger.md)。canonical `mise run check-app-gpui`/`lint-app-gpui`/`test-app-gpui` の結果は同 ledger |
 | SV274-NR-07 | Rhai analyzer（および Yaml workflow 言語）の実装 | **NotRun** | Deferred（本スライスは Luau port-level adapter のみ。未登録言語は typed `Unavailable` で fail-closed） | 言語別 analyzer slice。`AnalyzerRegistry` は登録のみで解決ロジックは言語非依存 |
 
 ## 4. 補足

@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::time::Duration;
 
+use ruviform_ui::behavior::CommandPhase;
 use ruviform_ui::ipc::{ErrorBody, Event, Intent, codes};
 use ruviform_ui::view::{ComponentKey, ComponentSpec, ViewEvent, ViewHost, ViewSpec};
 use ruviform_ui::{
@@ -84,11 +85,15 @@ impl Fixture {
             .pump(&mut |event, driver| self.shell.handle(event, driver));
     }
 
-    fn dispatch(&mut self, window: WindowId, intent: Intent) -> Result<Value, ErrorBody> {
+    fn dispatch_with_events(
+        &mut self,
+        window: WindowId,
+        intent: Intent,
+    ) -> (Result<Value, ErrorBody>, Vec<Event>) {
         let id = intent.id.clone();
         self.event(window, WindowLifecycle::Action(intent));
         let results = self.driver.events_for(window);
-        let mut matching = results.into_iter().filter_map(|event| match event {
+        let mut matching = results.iter().filter_map(|event| match event {
             Event::Result {
                 id: result_id,
                 ok,
@@ -106,7 +111,11 @@ impl Fixture {
             .next()
             .unwrap_or_else(|| panic!("missing result for {id}"));
         assert!(matching.next().is_none(), "duplicate result for {id}");
-        result
+        (result, results.into_iter().cloned().collect())
+    }
+
+    fn dispatch(&mut self, window: WindowId, intent: Intent) -> Result<Value, ErrorBody> {
+        self.dispatch_with_events(window, intent).0
     }
 
     fn op(&mut self, op: &str, params: Value) -> Result<Value, ErrorBody> {
@@ -168,11 +177,11 @@ impl Fixture {
         label.text
     }
 
-    fn command(
+    fn command_with_events(
         &mut self,
         window: WindowId,
         input: impl FnOnce(&mut ViewHost),
-    ) -> Result<Value, ErrorBody> {
+    ) -> (Result<Value, ErrorBody>, Vec<Event>) {
         let intent = {
             let mut hosts = self.host.0.borrow_mut();
             let host = hosts.get_mut(&window).unwrap();
@@ -189,7 +198,15 @@ impl Fixture {
             assert!(events.next().is_none());
             intent
         };
-        self.dispatch(window, intent)
+        self.dispatch_with_events(window, intent)
+    }
+
+    fn command(
+        &mut self,
+        window: WindowId,
+        input: impl FnOnce(&mut ViewHost),
+    ) -> Result<Value, ErrorBody> {
+        self.command_with_events(window, input).0
     }
 
     fn press(&mut self, window: WindowId, key: &str) -> Result<Value, ErrorBody> {
@@ -295,7 +312,8 @@ fn open_mount_select_toggle_analyze_and_close_share_the_service_path() {
     assert!(fixture.component(window, "svscript.api.table").is_some());
 
     let result = fixture.press(window, "svscript.editor.analyze").unwrap();
-    assert_eq!(result["status"], "ready");
+    assert_eq!(result["status"], "applied");
+    assert_eq!(result["analyzer_status"], "ready");
     assert!(
         fixture
             .label(window, "svscript.editor.analyzer")
@@ -346,6 +364,43 @@ fn open_mount_select_toggle_analyze_and_close_share_the_service_path() {
 }
 
 #[test]
+fn successful_action_result_is_an_applied_receipt_and_keeps_selection() {
+    let authority = authority(|request| Ok(analyzed(request.source.revision)));
+    let mut fixture = Fixture::new(Some(authority));
+    let (_, window) = fixture.open();
+    let key = ComponentKey("svscript.api.table".to_owned());
+    let (result, events) = fixture.command_with_events(window, |host| {
+        host.select_row(host.generation(), &key, 0).unwrap();
+    });
+    let result = result.unwrap();
+    assert_eq!(result["status"], "applied");
+    assert_eq!(result["analyzer_status"], "idle");
+    let results: Vec<&Event> = events
+        .iter()
+        .filter(|event| {
+            matches!(
+                event,
+                Event::Result {
+                    ok: true,
+                    data: Some(data),
+                    ..
+                } if data.get("state").is_some()
+            )
+        })
+        .collect();
+    assert_eq!(results.len(), 1, "exactly one action result event");
+    let mut hosts = fixture.host.0.borrow_mut();
+    let host = hosts.get_mut(&window).unwrap();
+    assert!(
+        host.deliver_event(results[0]),
+        "the routed result must decode as a live command receipt"
+    );
+    let snapshot = host.observe(&key).expect("selected table snapshot");
+    assert_eq!(snapshot.selected, Some(0));
+    assert_eq!(snapshot.phase, CommandPhase::Applied);
+}
+
+#[test]
 fn absent_authority_is_visible_and_analyze_does_not_succeed() {
     let mut fixture = Fixture::new(None);
     let (_, window) = fixture.open();
@@ -389,7 +444,7 @@ fn stale_and_unsupported_outcomes_refresh_the_mounted_spec() {
         .unwrap_err();
     assert_eq!(
         error.details.unwrap(),
-        json!({"status": "unsupported", "detail": "completion"})
+        json!({"status": "unsupported", "analyzer_status": "unsupported", "detail": "completion"})
     );
     assert!(
         fixture
