@@ -375,3 +375,4 @@ Directory: `docs/designs`
 | DESIGN-Sv128Tim04Rcp01RecipeEligibility01 | sv128 TIM-04 RCP-01 plugin-state Recipe/Eligibility typed seam design | approved | [sv128-tim04-rcp01-recipe-eligibility.md](./sv128-tim04-rcp01-recipe-eligibility.md) |
 | DESIGN-sv127NoteoffReleaseCapability | TIM-03 note-off/release capability evidence | approved | [sv127-noteoff-release-capability.md](./sv127-noteoff-release-capability.md) |
 | DESIGN-Sv274ScriptEditorGpui01 | sv274-script-editor-gpui-scenario — GPUI semantic lane の設計 | approved | [sv274-script-editor-gpui-scenario.md](./sv274-script-editor-gpui-scenario.md) |
+| DESIGN-sv28pin8ed7cd7d001 | SV#28 Ruviform pin 8ed7cd7d 適応設計 | approved | [sv28-ruviform-pin-8ed7cd7d.md](./sv28-ruviform-pin-8ed7cd7d.md) |

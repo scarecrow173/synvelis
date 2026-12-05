@@ -332,3 +332,4 @@ Directory: `docs/specs`
 | SPEC-Sv128Tim04Rcp01RecipeEligibility01 | sv128 TIM-04 RCP-01 plugin-state Recipe/Eligibility typed seam | approved | [sv128-tim04-rcp01-recipe-eligibility.md](./sv128-tim04-rcp01-recipe-eligibility.md) |
 | SPEC-sv127NoteoffReleaseCapability | TIM-03 note-off/release capability evidence | approved | [sv127-noteoff-release-capability.md](./sv127-noteoff-release-capability.md) |
 | SPEC-Sv274ScriptEditorGpui01 | sv274-script-editor-gpui-scenario — Script Editor GPUI semantic scenario | approved | [sv274-script-editor-gpui-scenario.md](./sv274-script-editor-gpui-scenario.md) |
+| SPEC-sv28pin8ed7cd7d0001 | SV#28 Ruviform pin 8ed7cd7d 追従仕様 | approved | [sv28-ruviform-pin-8ed7cd7d.md](./sv28-ruviform-pin-8ed7cd7d.md) |

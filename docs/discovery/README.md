@@ -77,3 +77,4 @@ Directory: `docs/discovery`
 | DISC-SV114SVOSREALINPUT000001 | SV-OS-01 real input/pixel vertical slice 調査記録 (synvelis#114) | completed | [sv114-svos-real-input-pixel.md](./sv114-svos-real-input-pixel.md) |
 | DISC-SPGkFWFHL5JLuLqSq6A7Vt4R6 | SV#28 Ruviform pin 更新 discovery（c6d87d19 → 29ee7958） | resolved | [sv28-ruviform-pin-29ee7958.md](./sv28-ruviform-pin-29ee7958.md) |
 | DISC-SV28ObsNoninterference01 | SV28 OBS non-interference oracle discovery | resolved | [sv28-obs-noninterference-oracle.md](./sv28-obs-noninterference-oracle.md) |
+| DISC-sv28pin8ed7cd7d0001 | SV#28 Ruviform pin 8ed7cd7d 差分調査 | resolved | [sv28-ruviform-pin-8ed7cd7d.md](./sv28-ruviform-pin-8ed7cd7d.md) |
