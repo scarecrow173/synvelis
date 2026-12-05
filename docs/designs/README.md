@@ -370,3 +370,4 @@ Directory: `docs/designs`
 | DESIGN-VCSW06Integration760 | VCS-W06 独立 Oracle の設計 | active | [vcs-w06-integration.md](./vcs-w06-integration.md) |
 | — | TIM-03 observability adoption 設計 | — | [tim-03-observability-adoption.md](./tim-03-observability-adoption.md) |
 | DESIGN-SV28ObsNoninterference01 | SV28 OBS non-interference oracle 設計 | approved | [sv28-obs-noninterference-oracle.md](./sv28-obs-noninterference-oracle.md) |
+| DESIGN-sv122ac1matrix0001 | sv122 AC1 Pan/Mute/Solo binding matrix 設計 | approved | [sv122-pan-mute-solo-binding-matrix.md](./sv122-pan-mute-solo-binding-matrix.md) |
