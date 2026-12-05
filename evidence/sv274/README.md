@@ -51,14 +51,18 @@ toolchain。canonical 検証は `mise run` レーン（PR 本文に記録）。
 | SV274-NR-04 | `SynvelisApp` / `NativeShell` の Script Editor dock・mount 配線 | **Pass（Windows headless fixture）**、実 GUI は **NotRun** | Required（配線）、実 GUI 受入は NR-01 | [Composition の検証台帳](script-editor-wiring-ledger.md) |
 | SV274-NR-05 | `assets/themes/synvelis-{dark,light}.dtcg.json` の `color.status-*` token 値 | **Pass（token 契約）**、実 GUI は **NotRun** | Required（token 契約） | [PR 470](https://github.com/scarecrow173/synvelis/pull/470) の [theme parity 台帳](../sv266/theme-parity.md) |
 | SV274-NR-06 | `gpui-test` feature の GPUI Semantic scenario への Script Editor surface 追加 | **Pass（GpuiSimulated semantic）**。実 OS/pixel/IME/Focus/Undo/DPI は **NotRun** | Deferred だった NR-06 を 2026-12-05 slice で実施。semantic pass は real OS/pixel pass に昇格しない | [GPUI semantic scenario ledger](script-editor-gpui-scenario-ledger.md)。canonical `mise run check-app-gpui`/`lint-app-gpui`/`test-app-gpui` の結果は同 ledger |
-| SV274-NR-07 | Rhai analyzer（および Yaml workflow 言語）の実装 | **NotRun** | Deferred（本スライスは Luau port-level adapter のみ。未登録言語は typed `Unavailable` で fail-closed） | 言語別 analyzer slice。`AnalyzerRegistry` は登録のみで解決ロジックは言語非依存 |
+| SV274-NR-07 | Rhai analyzer（および Yaml workflow 言語）の実装 | **NotRun** | Deferred（本スライスは Luau analyzer のみ。未登録言語は typed `Unavailable` で fail-closed） | 言語別 analyzer slice。`AnalyzerRegistry` は登録のみで解決ロジックは言語非依存 |
+| SV274-NR-08 | production `synvelis-native` composition への real native Luau analyzer injection | **Pass（Windows headless composition regression）**。実 Editor widget/実 OS/pixel/IME は **NotRun** | 本 slice（`feat/274-native-analyzer-composition`）で production composition path を接続。GUI 受入には昇格しない | [native analyzer composition ledger](native-analyzer-composition-ledger.md)。runtime registry/model update path は残件 |
 
 ## 4. 補足
 
 - `synvelis-app` は `synvelis-gateway`/`synvelis-script` に
-  直接依存しない。NR-04 の app fixture では `synvelis-workspace` の
-  authority seam に分析器の fixture を設定し、投影を検証する。注入された
-  定義の扱いと stale reject の詳細は workspace の文書モデルで検証する。
+  直接依存しない。NR-04 の既存 app fixture では `synvelis-workspace` の
+  authority seam に分析器の fixture を設定し、投影を検証する。NR-08 の
+  production composition では fixture ではなく、`synvelis-cli` の live
+  registry capture seam、`synvelis-automation::AnalyzerRegistry`、実
+  `synvelis-script-luau::LuauAnalyzer` を束ねる。注入された定義の扱いと
+  stale reject の詳細は workspace の文書モデルで検証する。
 - analyzer 成功は実行権限を生まない: `ScriptApiModel` の
   `is_invocable` verdict と stub 内容は analysis 結果と独立に
   保たれ、Hidden/Retired/Disabled/Planned/Unknown/非対応

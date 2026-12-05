@@ -48,6 +48,9 @@ use synvelis_project::{
     BuildBudget, BuildMode, ProbeTracePort, ProcessorBinding, ProcessorId, Project,
     RoutingActivationState, RuntimeClockEpochRef, RuntimeInstanceId,
 };
+use synvelis_workspace::script_editor::{
+    AnalyzeRequest, AnalyzeResult, AnalyzerDescriptor, AnalyzerError, ScriptEditorAuthority,
+};
 
 use crate::SynvelisApp;
 use crate::engine::{
@@ -58,6 +61,79 @@ use crate::midi_input::{LiveMidiInputOwner, LiveMidiInputSubscriptions};
 use crate::plugin_dock::{PluginEditorHost, PluginEditorResolution};
 use synvelis_player::StablePluginInstanceId;
 use synvelis_player::{lowering::EngineConfig, plugin_state::PluginStateEndpoint};
+
+/// Script editor analyzer composition failures that make the product
+/// truth itself invalid. Analyzer connection failures are deliberately
+/// not represented here: they stay in the analyzer port's typed error
+/// vocabulary so the app can boot while the analyzer reports
+/// unavailable/unsupported/rejected honestly.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ScriptEditorCompositionError {
+    /// The live capability registry -> canonical surface -> script API
+    /// model capture failed.
+    Discovery(String),
+    /// The fixed analyzer registry rejected its single Luau registration.
+    AnalyzerRegistration(String),
+    /// The script API model could not generate the Luau definitions the
+    /// editor authority injects.
+    ApiModel(String),
+}
+
+impl std::fmt::Display for ScriptEditorCompositionError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Discovery(message) => write!(f, "script discovery composition failed: {message}"),
+            Self::AnalyzerRegistration(message) => {
+                write!(f, "script analyzer registration failed: {message}")
+            }
+            Self::ApiModel(message) => write!(f, "script API model composition failed: {message}"),
+        }
+    }
+}
+
+impl std::error::Error for ScriptEditorCompositionError {}
+
+type ScriptEditorAnalyze =
+    Box<dyn Fn(&AnalyzeRequest) -> Result<(AnalyzeResult, AnalyzerDescriptor), AnalyzerError>>;
+
+/// Composes the production Script Editor analyzer authority.
+///
+/// The model is captured from the same live discovery registry assembly
+/// the CLI uses (`synvelis-cli::host::capture_discovery_script_stack`);
+/// no fixture surface or hand-written snapshot is admitted here. The
+/// analyzer path goes through `AnalyzerRegistry`, keeping language,
+/// capability, and contract-version resolution in the automation crate
+/// instead of duplicating those fail-closed rules in app composition.
+///
+/// `LuauAnalyzer::connect(true)` advertises completion because editor
+/// documents may pass a cursor. A connect failure is captured in the
+/// authority closure as the original typed analyzer error: the runtime
+/// can still boot, while analysis reports the honest analyzer state.
+///
+/// # Errors
+/// [`ScriptEditorCompositionError`] when live registry capture, fixed
+/// analyzer registration, or model/definition generation fails. Native
+/// analyzer connection errors are instead preserved in the returned
+/// authority's typed analyzer outcome.
+pub fn compose_script_editor_authority()
+-> Result<ScriptEditorAuthority, ScriptEditorCompositionError> {
+    let stack = synvelis_cli::host::capture_discovery_script_stack()
+        .map_err(|e| ScriptEditorCompositionError::Discovery(e.to_string()))?;
+
+    let analyze: ScriptEditorAnalyze = match synvelis_script_luau::LuauAnalyzer::connect(true) {
+        Ok(analyzer) => {
+            let mut registry = synvelis_automation::AnalyzerRegistry::new();
+            registry
+                .register(Box::new(analyzer))
+                .map_err(|e| ScriptEditorCompositionError::AnalyzerRegistration(e.to_string()))?;
+            Box::new(move |request| registry.analyze_described(request))
+        }
+        Err(error) => Box::new(move |_request| Err(error.clone())),
+    };
+
+    ScriptEditorAuthority::new(&stack.model, analyze)
+        .map_err(|e| ScriptEditorCompositionError::ApiModel(e.to_string()))
+}
 
 /// live input subscription を持つ場合だけ使う processor host adapter。
 ///

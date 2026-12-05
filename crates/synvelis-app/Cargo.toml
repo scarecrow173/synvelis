@@ -12,10 +12,17 @@ workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+synvelis-automation = { path = "../synvelis-automation" }
+# synvelis#274: `host::capture_discovery_script_stack` is the existing
+# production owner of live registry snapshot -> canonical surface -> model
+# composition. The native app consumes that library seam rather than
+# copying the CLI's engine assembly.
+synvelis-cli = { path = "../synvelis-cli" }
 synvelis-library = { path = "../synvelis-library" }
 synvelis-project = { path = "../synvelis-project" }
 synvelis-player = { path = "../synvelis-player" }
 synvelis-recording = { path = "../synvelis-recording" }
+synvelis-script-luau = { path = "../synvelis-script-luau" }
 synvelis-workspace = { path = "../synvelis-workspace" }
 ruviform-audio.workspace = true
 ruviform-audio-core.workspace = true

@@ -387,14 +387,13 @@ fn open_session_store(explicit: Option<&Path>) -> Result<FileCliSessionStore, Cl
 
 // ── boots ────────────────────────────────────────────────────────
 
-/// Boot for discovery commands (`action list`/`action describe`):
-/// the full engine stack over empty in-memory seams — no project, no
-/// durable files, no session state.
+/// Composes the fixed discovery gateway over empty in-memory seams.
 ///
-/// # Errors
-/// [`CliError::Internal`] on registration conflicts (cannot happen with
-/// the fixed engine set — surfaces as a bug, not user error).
-pub fn boot_discovery(session_store: Option<&Path>) -> Result<Booted, CliError> {
+/// This is the single production assembly of the discovery-time live
+/// capability registry used by both the CLI discovery boot and products
+/// that need the composition-time script API model. It deliberately does
+/// not open a session store or any durable file.
+fn compose_discovery_gateway() -> Result<(Gateway, Arc<dyn PolicyClock>), CliError> {
     let clock: Arc<dyn PolicyClock> = Arc::new(SystemClock);
     let store: Arc<dyn PolicyStore> = Arc::new(InMemoryPolicyStore::new());
     let source = Arc::new(MemorySnapshotSource::new());
@@ -408,6 +407,35 @@ pub fn boot_discovery(session_store: Option<&Path>) -> Result<Booted, CliError> 
         Arc::new(ProjectOracle::of(Project::new(ProjectId::new(0), "")));
     let (gateway, _variant) = build_gateway(store, &clock, source, &proposals, &oracle, None)
         .map_err(|e| CliError::Internal(format!("gateway composition failed: {}", e.message)))?;
+    Ok((gateway, clock))
+}
+
+/// Captures the script API truth (`snapshot -> canonical surface ->
+/// model -> bindings`) from a freshly composed live discovery registry.
+///
+/// Unlike [`boot_discovery`], this helper opens no CLI session store and
+/// returns no gateway/session handles; it is the production composition
+/// seam for hosts that need script-language type truth without adopting
+/// the CLI's command session lifecycle.
+///
+/// # Errors
+/// [`CliError::Internal`] when the fixed engine composition or the
+/// canonical capture pipeline fails — both are composition defects.
+pub fn capture_discovery_script_stack() -> Result<ScriptStack, CliError> {
+    let (gateway, _clock) = compose_discovery_gateway()?;
+    let (_registry, script) = capture_run_artifacts(&gateway)?;
+    Ok(script)
+}
+
+/// Boot for discovery commands (`action list`/`action describe`):
+/// the full engine stack over empty in-memory seams — no project, no
+/// durable files, no session state.
+///
+/// # Errors
+/// [`CliError::Internal`] on registration conflicts (cannot happen with
+/// the fixed engine set — surfaces as a bug, not user error).
+pub fn boot_discovery(session_store: Option<&Path>) -> Result<Booted, CliError> {
+    let (gateway, clock) = compose_discovery_gateway()?;
     let descriptors = snapshot_descriptors(&gateway);
     let (registry, script) = capture_run_artifacts(&gateway)?;
     let committer: Arc<dyn CommitPort> = Arc::new(NoCommitPort);
