@@ -1744,10 +1744,9 @@ impl SynvelisApp {
             .clone()
             .ok_or_else(|| AppError::store("no project store — use syn.project.new/open first"))?;
         let saved_state = {
-            let store = self
-                .store
-                .as_mut()
-                .ok_or_else(|| AppError::store("no project store — use syn.project.new/open first"))?;
+            let store = self.store.as_mut().ok_or_else(|| {
+                AppError::store("no project store — use syn.project.new/open first")
+            })?;
             let saved_state = self
                 .workspace
                 .session_mut()

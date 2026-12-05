@@ -28,8 +28,8 @@ use ruviform_ui::BackendReport;
 use synvelis_app::{ProductPlugin, SessionEngineConfig, SynvelisApp, compose_routing_engine};
 use synvelis_player::driver::PumpPolicy;
 use synvelis_project::{
-    BuildBudget, BuildMode, PluginRef, ProcessorBinding, ProcessorId, ProjectController,
-    ProjectOp, ProjectRevision, RoutingActivationState,
+    BuildBudget, BuildMode, PluginRef, ProcessorBinding, ProcessorId, ProjectController, ProjectOp,
+    ProjectRevision, RoutingActivationState,
 };
 
 static TEST_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -187,10 +187,7 @@ fn apply(c: &mut ProjectController, op: ProjectOp) -> ProjectRevision {
     .unwrap()
 }
 
-fn insert_processor(
-    app: &mut SynvelisApp,
-    descriptor: &PluginDescriptor,
-) -> ProcessorId {
+fn insert_processor(app: &mut SynvelisApp, descriptor: &PluginDescriptor) -> ProcessorId {
     let c = app.workspace_mut().session_mut().controller_mut();
     apply(c, ProjectOp::AddTrack { name: "t".into() });
     let track = *c.live().tracks.keys().next_back().unwrap();
@@ -231,7 +228,12 @@ fn compose_and_activate(
     let rev = app.workspace().session().revision();
     app.workspace_mut()
         .session_mut()
-        .apply(ProjectOp::SetProjectName { name: "tim04".into() }, rev)
+        .apply(
+            ProjectOp::SetProjectName {
+                name: "tim04".into(),
+            },
+            rev,
+        )
         .unwrap();
     engine.run(2, PumpPolicy::Every(1)).unwrap();
     let receipt = engine.receipt().expect("receipt after run");
@@ -252,10 +254,17 @@ fn save_with_live_capture_composition_publishes_correlated_manifest() {
     let root = scratch("capture");
     let bundle = root.join("proj");
     let mut app = SynvelisApp::new(BackendReport::available("gpui", "test-0.1".to_string()));
-    app.project_new(bundle.to_str().unwrap(), Some("tim04")).unwrap();
+    app.project_new(bundle.to_str().unwrap(), Some("tim04"))
+        .unwrap();
     insert_processor(&mut app, &STATEFUL_DESCRIPTOR);
-    let generation =
-        compose_and_activate(&mut app, &root, TestFactory { descriptor: &STATEFUL_DESCRIPTOR, stateful: true });
+    let generation = compose_and_activate(
+        &mut app,
+        &root,
+        TestFactory {
+            descriptor: &STATEFUL_DESCRIPTOR,
+            stateful: true,
+        },
+    );
 
     let info = app.project_save().unwrap();
     let ps = &info["plugin_state"];
@@ -268,7 +277,10 @@ fn save_with_live_capture_composition_publishes_correlated_manifest() {
         "manifest correlation must use the landed revision"
     );
     let manifest_name = ps["manifest_name"].as_str().unwrap();
-    assert!(manifest_name.starts_with("ps-"), "manifest name: {manifest_name}");
+    assert!(
+        manifest_name.starts_with("ps-"),
+        "manifest name: {manifest_name}"
+    );
     let project_head = ps["project_head"].as_str().unwrap();
     assert!(!project_head.is_empty());
 
@@ -285,7 +297,10 @@ fn save_with_live_capture_composition_publishes_correlated_manifest() {
     );
     assert_eq!(manifest["project_head"].as_str().unwrap(), project_head);
     let expected_name = synvelis_project::plugin_state::plugin_state_manifest_name(&manifest_bytes);
-    assert_eq!(expected_name, manifest_name, "manifest name is content-derived");
+    assert_eq!(
+        expected_name, manifest_name,
+        "manifest name is content-derived"
+    );
 
     // Exactly one captured record; blob bytes read back verbatim and
     // digest-match the record. Quality is recorded, never inflated.
@@ -302,7 +317,10 @@ fn save_with_live_capture_composition_publishes_correlated_manifest() {
     let blob = fs::read(state_dir.join("blobs").join(hex)).unwrap();
     assert_eq!(blob, STATE_BYTES);
     if quality == "best_effort" {
-        assert_eq!(ps["summary"]["exact"], 0, "BestEffort never counts as exact");
+        assert_eq!(
+            ps["summary"]["exact"], 0,
+            "BestEffort never counts as exact"
+        );
     }
 
     // `saved` stays the project fact; the receipt is additive and the
@@ -319,9 +337,17 @@ fn save_with_stateless_plugin_records_unsupported_not_exact() {
     let root = scratch("stateless");
     let bundle = root.join("proj");
     let mut app = SynvelisApp::new(BackendReport::available("gpui", "test-0.1".to_string()));
-    app.project_new(bundle.to_str().unwrap(), Some("tim04")).unwrap();
+    app.project_new(bundle.to_str().unwrap(), Some("tim04"))
+        .unwrap();
     insert_processor(&mut app, &STATELESS_DESCRIPTOR);
-    compose_and_activate(&mut app, &root, TestFactory { descriptor: &STATELESS_DESCRIPTOR, stateful: false });
+    compose_and_activate(
+        &mut app,
+        &root,
+        TestFactory {
+            descriptor: &STATELESS_DESCRIPTOR,
+            stateful: false,
+        },
+    );
 
     let info = app.project_save().unwrap();
     let ps = &info["plugin_state"];
@@ -342,7 +368,8 @@ fn save_without_capture_composition_is_honest_not_captured() {
     let root = scratch("nocomposition");
     let bundle = root.join("proj");
     let mut app = SynvelisApp::new(BackendReport::available("gpui", "test-0.1".to_string()));
-    app.project_new(bundle.to_str().unwrap(), Some("tim04")).unwrap();
+    app.project_new(bundle.to_str().unwrap(), Some("tim04"))
+        .unwrap();
     insert_processor(&mut app, &STATEFUL_DESCRIPTOR);
 
     let info = app.project_save().unwrap();
@@ -361,7 +388,8 @@ fn save_without_plugin_processors_reports_no_plugin_processors() {
     let root = scratch("noplugins");
     let bundle = root.join("proj");
     let mut app = SynvelisApp::new(BackendReport::available("gpui", "test-0.1".to_string()));
-    app.project_new(bundle.to_str().unwrap(), Some("tim04")).unwrap();
+    app.project_new(bundle.to_str().unwrap(), Some("tim04"))
+        .unwrap();
 
     let info = app.project_save().unwrap();
     let ps = &info["plugin_state"];
@@ -378,8 +406,13 @@ fn project_info_has_no_plugin_state_before_first_save() {
     let root = scratch("nosaveyet");
     let bundle = root.join("proj");
     let mut app = SynvelisApp::new(BackendReport::available("gpui", "test-0.1".to_string()));
-    let info = app.project_new(bundle.to_str().unwrap(), Some("tim04")).unwrap();
-    assert!(info.get("plugin_state").is_none(), "new project must not carry a receipt");
+    let info = app
+        .project_new(bundle.to_str().unwrap(), Some("tim04"))
+        .unwrap();
+    assert!(
+        info.get("plugin_state").is_none(),
+        "new project must not carry a receipt"
+    );
     assert!(app.project_info().get("plugin_state").is_none());
 }
 
@@ -391,13 +424,24 @@ fn project_save_conflict_publishes_no_false_manifest() {
     let root = scratch("conflict");
     let bundle = root.join("proj");
     let mut app = SynvelisApp::new(BackendReport::available("gpui", "test-0.1".to_string()));
-    app.project_new(bundle.to_str().unwrap(), Some("tim04")).unwrap();
+    app.project_new(bundle.to_str().unwrap(), Some("tim04"))
+        .unwrap();
     insert_processor(&mut app, &STATEFUL_DESCRIPTOR);
-    compose_and_activate(&mut app, &root, TestFactory { descriptor: &STATEFUL_DESCRIPTOR, stateful: true });
+    compose_and_activate(
+        &mut app,
+        &root,
+        TestFactory {
+            descriptor: &STATEFUL_DESCRIPTOR,
+            stateful: true,
+        },
+    );
 
     let first = app.project_save().unwrap();
     assert_eq!(first["plugin_state"]["status"], "published");
-    let first_manifest = first["plugin_state"]["manifest_name"].as_str().unwrap().to_string();
+    let first_manifest = first["plugin_state"]["manifest_name"]
+        .as_str()
+        .unwrap()
+        .to_string();
     let state_dir = plugin_state_dir(&bundle);
     let head_before = fs::read_to_string(state_dir.join("HEAD")).unwrap();
     let manifests_before = fs::read_dir(state_dir.join("manifests")).unwrap().count();
@@ -424,26 +468,45 @@ fn repeated_save_correlates_the_new_landed_head() {
     let root = scratch("repeat");
     let bundle = root.join("proj");
     let mut app = SynvelisApp::new(BackendReport::available("gpui", "test-0.1".to_string()));
-    app.project_new(bundle.to_str().unwrap(), Some("tim04")).unwrap();
+    app.project_new(bundle.to_str().unwrap(), Some("tim04"))
+        .unwrap();
     insert_processor(&mut app, &STATEFUL_DESCRIPTOR);
-    compose_and_activate(&mut app, &root, TestFactory { descriptor: &STATEFUL_DESCRIPTOR, stateful: true });
+    compose_and_activate(
+        &mut app,
+        &root,
+        TestFactory {
+            descriptor: &STATEFUL_DESCRIPTOR,
+            stateful: true,
+        },
+    );
 
     let first = app.project_save().unwrap();
     let rev = app.workspace().session().revision();
     app.workspace_mut()
         .session_mut()
-        .apply(ProjectOp::SetProjectName { name: "tim04-b".into() }, rev)
+        .apply(
+            ProjectOp::SetProjectName {
+                name: "tim04-b".into(),
+            },
+            rev,
+        )
         .unwrap();
     let second = app.project_save().unwrap();
 
     let first_rev = first["plugin_state"]["project_revision"].as_u64().unwrap();
     let second_rev = second["plugin_state"]["project_revision"].as_u64().unwrap();
-    assert!(second_rev > first_rev, "revisions must advance: {first_rev} -> {second_rev}");
+    assert!(
+        second_rev > first_rev,
+        "revisions must advance: {first_rev} -> {second_rev}"
+    );
     assert_ne!(
         first["plugin_state"]["project_head"], second["plugin_state"]["project_head"],
         "each save lands a distinct head"
     );
     let state_dir = plugin_state_dir(&bundle);
     let head = fs::read_to_string(state_dir.join("HEAD")).unwrap();
-    assert_eq!(head.trim(), second["plugin_state"]["manifest_name"].as_str().unwrap());
+    assert_eq!(
+        head.trim(),
+        second["plugin_state"]["manifest_name"].as_str().unwrap()
+    );
 }
