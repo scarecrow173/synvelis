@@ -59,9 +59,11 @@ view command の内部 surface op であり、無関係な op の status 語彙�
 
 ## 5. canonical 検証記録
 
-OS: Windows 11 x86_64。対象: `031cbc46cecb26fe9927901fd656f7ddf4eccbcb` 上の
-worker working tree（最終 commit SHA は PR 本文に記録）。cargo 直接実行は補助証拠、
-canonical は `mise run` lane。
+OS: Windows 11 x86_64。対象 SHA: `464173265c3df91dee28215a466c2e80fa0afd3f`
+（`031cbc46cecb26fe9927901fd656f7ddf4eccbcb` 上で検証した working tree を
+commit 化した SHA）。この ledger の SHA 記入行だけを追加する docs-only
+follow-up が最終 PR head に乗る場合でも、Rust code と test 内容は同じである。
+cargo 直接実行は補助証拠、canonical は `mise run` lane。
 
 | コマンド | Exit | Result | 備考 |
 | --- | ---: | --- | --- |
