@@ -647,6 +647,11 @@ fn device_error_callbacks_map_to_faults() {
         (DeviceError::DeviceNotFound, FAULT_INPUT_DISCONTINUITY),
         (DeviceError::Xrun, FAULT_INPUT_DISCONTINUITY),
         (DeviceError::ClockDiscontinuity, FAULT_EPOCH_DISCONTINUITY),
+        (DeviceError::Backend("cancelled"), FAULT_INPUT_DISCONTINUITY),
+        (
+            DeviceError::Backend("queue_full"),
+            FAULT_INPUT_DISCONTINUITY,
+        ),
     ] {
         let (p, lanes, epoch) = project_with_lanes(1);
         let plan = plan_for(&p, &lanes, &[1], epoch, 200);
