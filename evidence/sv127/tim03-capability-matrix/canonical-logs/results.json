@@ -1,0 +1,21 @@
+[
+  {"name":"fmt-check","command":"mise run fmt-check","exit_code":1,"verdict":"InfrastructureFailure","log":"fmt-check.log","note":"Windows path length OS error 206 before workspace rustfmt enumeration"},
+  {"name":"check-synvelis-player","command":"mise run check synvelis-player","exit_code":0,"verdict":"Pass","log":"check-synvelis-player.log"},
+  {"name":"lint-synvelis-player","command":"mise run lint synvelis-player","exit_code":0,"verdict":"Pass","log":"lint-synvelis-player.log"},
+  {"name":"test-synvelis-player","command":"mise run test synvelis-player","exit_code":0,"verdict":"Pass","log":"test-synvelis-player.log"},
+  {"name":"check-synvelis-app","command":"mise run check synvelis-app","exit_code":0,"verdict":"Pass","log":"check-synvelis-app.log"},
+  {"name":"lint-synvelis-app","command":"mise run lint synvelis-app","exit_code":0,"verdict":"Pass","log":"lint-synvelis-app.log"},
+  {"name":"test-synvelis-app","command":"mise run test synvelis-app","exit_code":0,"verdict":"Pass","log":"test-synvelis-app.log"},
+  {"name":"test-tim03-capability-matrix","command":"mise run test-tim03-capability-matrix","exit_code":0,"verdict":"Pass","log":"test-tim03-capability-matrix.log","note":"2 passed; extractor exit 0"},
+  {"name":"test-tim03-instrument-transport","command":"mise run test-tim03-instrument-transport","exit_code":0,"verdict":"Pass","log":"test-tim03-instrument-transport.log","note":"2 passed"},
+  {"name":"test-tim03-l1","command":"mise run test-tim03-l1","exit_code":0,"verdict":"Pass","log":"test-tim03-l1.log","note":"2 passed"},
+  {"name":"test-tim03-transport","command":"mise run test-tim03-transport","exit_code":0,"verdict":"Pass","log":"test-tim03-transport.log","note":"4 passed"},
+  {"name":"test-tim03-stateful-boundary","command":"mise run test-tim03-stateful-boundary","exit_code":0,"verdict":"Pass","log":"test-tim03-stateful-boundary.log","note":"2 passed"},
+  {"name":"test-tim03-fault-isolation","command":"mise run test-tim03-fault-isolation","exit_code":0,"verdict":"Pass on retry","log":"test-tim03-fault-isolation.retry-exit0.log","first_attempt":{"exit_code":101,"verdict":"InfrastructureFailure","log":"test-tim03-fault-isolation.first-exit101.log","note":"vst3_abort saw one independent-gain L1 submit dropped with slot_busy; retry passed 18/18 with zero drops"},"note":"18 passed on retry"},
+  {"name":"test-tim03-frame-boundary-matrix","command":"mise run test-tim03-frame-boundary-matrix","exit_code":0,"verdict":"Pass","log":"test-tim03-frame-boundary-matrix.log","note":"player matrix 46 passed plus app real-ABI 2 passed"},
+  {"name":"test-rt","command":"mise run test-rt","exit_code":0,"verdict":"Pass","log":"test-rt.log","note":"workspace filtered run: 191 passed, 0 failed across result lines"},
+  {"name":"check-headless-deps","command":"mise run check-headless-deps","exit_code":0,"verdict":"Pass","log":"check-headless-deps.log"},
+  {"name":"check-ruviform-rev","command":"mise run check-ruviform-rev","exit_code":1,"verdict":"InfrastructureFailure","log":"check-ruviform-rev.log","note":"ignored ui/vendor/ruviform REV 20a24a66 is stale versus lock 29ee7958; vendor is outside this lease"},
+  {"name":"prek-all-files","command":"mise exec -- prek run --all-files","exit_code":0,"verdict":"Pass","log":"prek-all-files.log"},
+  {"name":"aux-scoped-cargo-fmt-check","command":"mise exec -- cargo fmt -p synvelis-player -p synvelis-app -- --check","exit_code":0,"verdict":"Auxiliary evidence (canonical = mise)","log":"aux-scoped-cargo-fmt-check.log"}
+]

@@ -1,0 +1,9 @@
+[lint] $ if [ "$#" -lt 1 ]; then
+    Checking synvelis-project v0.1.0 (G:\orca\workspaces\synvelis\sv127-noteoff-release\crates\synvelis-project)
+    Checking synvelis-library v0.1.0 (G:\orca\workspaces\synvelis\sv127-noteoff-release\crates\synvelis-library)
+    Checking synvelis-recording v0.1.0 (G:\orca\workspaces\synvelis\sv127-noteoff-release\crates\synvelis-recording)
+mbx[progress]: 15s elapsed; 0 hits, 1 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
+    Checking synvelis-player v0.1.0 (G:\orca\workspaces\synvelis\sv127-noteoff-release\crates\synvelis-player)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 25.05s
+mbx[cache]: 0 hits, 67 misses; 0 B downloaded, 0 B uploaded, 15.5 MiB stored locally
+mbx[savings]: 938.1 GiB of outputs materialized without a copy. the copy machine stays off.

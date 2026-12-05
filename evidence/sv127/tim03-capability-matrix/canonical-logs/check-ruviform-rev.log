@@ -1,0 +1,3 @@
+[check-ruviform-rev] $ node tools/check-ruviform-rev.mjs
+check-ruviform-rev: ui vendor REV 20a24a66ee90f4d462224391e78c10c93f4f31ba != lockfile resolved 29ee79587b4c80327e7a6532722a7a519a976c52 — re-sync the vendor tree (`mise run sync-ui-deps`)
+[check-ruviform-rev] ERROR task failed
