@@ -1,0 +1,63 @@
+{
+  "schema": "sv115-virtual-endpoint-consumer-manifest/v1",
+  "recorded_utc": "2026-12-05T18:40:50Z",
+  "repository": "scarecrow173/synvelis",
+  "github_sha": "54e69eb73f263caf412e4e5b37c08f2482693d78",
+  "target_sha": "54e69eb73f263caf412e4e5b37c08f2482693d78",
+  "expected_sha_input": "54e69eb73f263caf412e4e5b37c08f2482693d78",
+  "ruviform_lock_rev": "543dced72218c93df510896a618024fe4eb80748",
+  "ruviform_checkout_rev": "543dced72218c93df510896a618024fe4eb80748",
+  "dep_access_mode": "anonymous",
+  "workflow": {
+    "name": "virtual-endpoint-consumer-acceptance",
+    "run_id": "47554629382",
+    "run_attempt": "1",
+    "run_number": "4",
+    "job": "consumer-acceptance",
+    "ref": "refs/heads/main",
+    "workflow_ref": "scarecrow173/synvelis/.github/workflows/virtual-endpoint-consumer-acceptance.yml@refs/heads/main",
+    "run_url": "https://github.com/scarecrow173/synvelis/actions/runs/47554629382"
+  },
+  "runner": {
+    "os": "Windows",
+    "arch": "X64",
+    "name": "GitHub Actions 1000010466",
+    "image_os": "win25-vs2026",
+    "image_version": "20261129.326.1"
+  },
+  "tool_versions": {
+    "mise": "2026.12.3 windows-x64 (2026-12-04)",
+    "rustc": "rustc 1.99.0 (b940084d7 2026-09-28)",
+    "cargo": "cargo 1.99.0 (5f94df478 2026-08-27)",
+    "git": "git version 2.56.1.windows.1",
+    "pwsh": "7.6.10"
+  },
+  "step_outcomes": {
+    "provision": "success",
+    "harness": "success"
+  },
+  "readiness": {
+    "ready": "true",
+    "reason": "OK",
+    "gate_path": "D:\\a\\_temp\\sv115-consumer-evidence\\readiness-gate.json"
+  },
+  "provision": {
+    "state_path": "D:\\a\\_temp\\sv115-consumer-evidence\\provision-state.json",
+    "state_present": true,
+    "exit_code": "0",
+    "artifact_manifest": "D:\\a\\_temp\\sv115-consumer-evidence\\provisioning\\artifact-manifest.json",
+    "artifact_manifest_present": true
+  },
+  "harness": {
+    "exit_code": "0",
+    "stdout_log": "D:\\a\\_temp\\sv115-consumer-evidence\\harness-stdout.log",
+    "stderr_log": "D:\\a\\_temp\\sv115-consumer-evidence\\harness-stderr.log",
+    "metadata_files": [
+      {
+        "name": "run-metadata-sv115-rcd01-virtual-endpoint-render-capture-recorder.json",
+        "path": "D:\\a\\_temp\\sv115-consumer-evidence\\run-metadata\\run-metadata-sv115-rcd01-virtual-endpoint-render-capture-recorder.json",
+        "sha256": "829e073bca5c123acfea849929b13359693a17e353c3345fb144871480777f8e"
+      }
+    ]
+  }
+}

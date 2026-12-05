@@ -1,0 +1,87 @@
+[
+  {
+    "path": "D:\\a\\_temp\\sv115-consumer-evidence\\provisioning\\provision.log",
+    "kind": "log",
+    "sha256": "215294c2b0affb2522fed596342740ce17693aa019762fb0c580cbc85e1be239"
+  },
+  {
+    "path": "D:\\a\\_temp\\sv115-consumer-evidence\\provisioning\\stage-catalog.log",
+    "kind": "log",
+    "sha256": "4c2b9f155b000e003cbec32181cb0591f7bc1ad02f6cf308985b2a68c94dd2d0"
+  },
+  {
+    "path": "D:\\a\\_temp\\sv115-consumer-evidence\\provisioning\\stage-cert-create.log",
+    "kind": "log",
+    "sha256": "372521fbd05c3ccce327b137643ab7bd8e2bd20cccce4d9f6d2f982928904df1"
+  },
+  {
+    "path": "D:\\a\\_temp\\sv115-consumer-evidence\\provisioning\\stage-cert-install.log",
+    "kind": "log",
+    "sha256": "d67217ae6dba0d574cc636d2e9c59db70718087aafd378774a5029a82cae9b3f"
+  },
+  {
+    "path": "D:\\a\\_temp\\sv115-consumer-evidence\\provisioning\\stage-devnode.log",
+    "kind": "log",
+    "sha256": "7a9c0cc514d06b234b602179fb5c4c7983d4341cf97c8853baae74598841ac68"
+  },
+  {
+    "path": "D:\\a\\_temp\\sv115-consumer-evidence\\provisioning\\stage-driver-build.log",
+    "kind": "log",
+    "sha256": "900cc6c2becfb9f466c32344ff7bd0534553f44991748efadfdf0719799f5872"
+  },
+  {
+    "path": "D:\\a\\_temp\\sv115-consumer-evidence\\provisioning\\stage-driver-store.log",
+    "kind": "log",
+    "sha256": "dc9fc0a47e62ed593d4f3d94c1b67437b0883d48061917206fc169a4968df7a8"
+  },
+  {
+    "path": "D:\\a\\_temp\\sv115-consumer-evidence\\provisioning\\stage-endpoint-probe.log",
+    "kind": "log",
+    "sha256": "34aef71a8b3c4a522c4d94a79191873866d1bbc9c9efe115aa75c163ec677c6f"
+  },
+  {
+    "path": "D:\\a\\_temp\\sv115-consumer-evidence\\provisioning\\stage-enum-verify-pre-devnode.log",
+    "kind": "log",
+    "sha256": "a31aa648ef72862b7e22020ec460666cb9039b91dd22ba225e1b08993a8351c3"
+  },
+  {
+    "path": "D:\\a\\_temp\\sv115-consumer-evidence\\provisioning\\stage-environment.log",
+    "kind": "log",
+    "sha256": "39a7f3c363ab29a786f9da7685883b64c6ef692e0ebe7e873eb6a986fbf3ad9b"
+  },
+  {
+    "path": "D:\\a\\_temp\\sv115-consumer-evidence\\provisioning\\stage-mic-consent.log",
+    "kind": "log",
+    "sha256": "d7949725d263aa015af83589b27b0c946a2d222046061ec8342a9d40e0f2faf4"
+  },
+  {
+    "path": "D:\\a\\_temp\\sv115-consumer-evidence\\provisioning\\stage-readiness.log",
+    "kind": "log",
+    "sha256": "dd458c66359e93a3f85422271c18b88d35396b2f331ddebca4e396a8514a2a55"
+  },
+  {
+    "path": "D:\\a\\_temp\\sv115-consumer-evidence\\provisioning\\stage-sign-verify.log",
+    "kind": "log",
+    "sha256": "14e930e36a6f218f08eaabf7c59e76f1a78397c2c70fba6f9d6344da429b7fd4"
+  },
+  {
+    "path": "D:\\a\\_temp\\sv115-consumer-evidence\\provisioning\\stage-sign.log",
+    "kind": "log",
+    "sha256": "0ca334d39c7b60d38d81900cfa74cc6033500b99991d0a9c9c3f0457a47b1a5e"
+  },
+  {
+    "path": "D:\\a\\_temp\\sv115-consumer-evidence\\provisioning\\stage-source.log",
+    "kind": "log",
+    "sha256": "6657031f7536570e5cd8e0d7924a750b63c9e7fe943d589b8eca403faf64657a"
+  },
+  {
+    "path": "D:\\a\\_temp\\sv115-consumer-evidence\\provisioning\\stage-wdk.log",
+    "kind": "log",
+    "sha256": "85edc82e21494db4247100e93b7299bc3de00786cc197d535761a2e2c0cafff4"
+  },
+  {
+    "path": "D:\\a\\_temp\\sv115-consumer-evidence\\provisioning\\vaudio-cert.cer",
+    "kind": "cer",
+    "sha256": "31cb0bdf3477168ae08efcce87a039d4e7c91fbf18f44f1a2d1cd1d732193702"
+  }
+]
