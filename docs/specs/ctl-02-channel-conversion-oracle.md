@@ -54,6 +54,14 @@ Issue `#122`（CTL-02）の channel conversion slice として、connection 両�
 
 この invariant は enabled/disabled を問わず persisted connection に適用する。disabled edge を不正な conversion state の退避場所にしない。
 
+## Channel Count and Index Contract
+
+`SemanticPort.channels` と `ExplicitChannelMap.entries` は persisted model 上の `u32` 値であり、この slice は新しい製品上限を導入しない。shape helper の rule を満たす map は、channel count が 32 を超える場合や source index が `u16::MAX` を超える場合でも valid である。31/32/33 channel 周辺の upper-valid index (`source_channels - 1`) と、33ch source → 34ch destination の fold map `vec![32; 34]` は valid shape の代表例である。
+
+zero channel は変換を表現できない。0ch source から nonzero destination への map は source index を持たず、nonzero source から 0ch destination への map は empty/length invariant に違反するため invalid である。0ch 同士で map を持たない connection は layout が一致する persisted shape として valid であるが、この判定は runtime lowering が zero-channel signal を処理できることを意味しない。
+
+ruviform-graph の `ChannelLayout` は 32bit speaker mask、`ChannelMap` index は `u16` に制限される。したがって generic graph projection は full-width conversion validity の authority にしない。projection が表現できない入力を 32channel や `u16::MAX` へ黙って丸めてはならない。
+
 ## Approval Boundary
 
 persisted `Some(channel_map)` は central oracle から見て「承認済み conversion の record」である。central oracle は shape/compatibility だけを判定し、approval が実際にどう得られたかを推測しない。ユーザー承認の要否と `ExplicitConversionPolicy` の解釈は routing transaction 境界に残す。
@@ -70,7 +78,7 @@ persisted `Some(channel_map)` は central oracle から見て「承認済み con
 - direct `ProjectOp::SetConnectionChannelMap`
 - save/load 時の `Project::validate_references`
 
-post-apply/load の central oracle が最終権威であり、op preflight と transaction preflight は commit 前の早期拒否である。shape 判定ロジックは一箇所に置き、経路ごとへ複製しない。
+post-apply/load の central oracle が最終権威であり、op preflight と transaction preflight は commit 前の早期拒否である。shape 判定ロジックは一箇所に置き、経路ごとへ複製しない。routing transaction が使う generic graph validator の責務は direction/domain/multiplicity/cycle など構造検査に限定し、channel conversion validity は中央 shape oracle が full `u32` 範囲で判定する。
 
 reject は atomic でなければならない。失敗した edit/op/transaction は project bytes、revision、undo/redo の観測可能な状態を変えない。load reject では以前の live state が保持される。
 

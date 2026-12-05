@@ -85,6 +85,12 @@ central oracle は `Some(channel_map)` を approval record として扱うが、
 
 shape 判定自体は transaction に複製しない。これにより sf_02 の consent matrix を維持しながら、central oracle と同じ shape rule を使う。
 
+generic `ruviform-graph` projection とは責務を分ける。ruviform の layout は 32bit speaker mask、graph channel map index は `u16` なので、persisted model の full `u32` 契約を lossless に表現できない。以前の projection は count > 32 を 32bit mask へ潰し、map index を `u16::MAX` へ丸めていたため、central oracle が valid と判定した wide conversion を generic validator が誤拒否した。現行設計では `layout_for` を廃止し、全 port に同一の nominal mono format を structural placeholder として与え、channel map は projection へ送らない。この placeholder は `SemanticPort.channels` の意味を表さず、conversion verdict には使わない。generic validator には direction/domain/multiplicity/cycle など channel conversion と独立した構造検査だけを担わせる。
+
+### Full-width channel contract
+
+製品契約として新しい channel count/index 上限は設けない。central oracle、direct op、routing transaction、save/load は同じ full `u32` shape rule を使う。allocation 上不可能な巨大 destination count を実際に確保できるかは個別の resource 問題であり、shape validity の定義とは分ける。zero channelは変換元/変換先として conversion map を構成できない。0ch 同士の map なし接続だけを shape 上 valid とし、runtime の zero-channel signal 処理は別契約に残す。
+
 ### Direct ops（`ops.rs`）
 
 `ProjectOp::AddConnection::validate` は endpoint 解決後に shared helper を呼ぶ。`ProjectOp::SetConnectionChannelMap::validate` は target connection の現在 endpoints を resolve し、proposed map に同じ helper を適用する。どちらも `Error::Validation` へ写像し、`RequiresUserDecision` や `ExplicitConversionPolicy` を direct op surface に持ち込まない。

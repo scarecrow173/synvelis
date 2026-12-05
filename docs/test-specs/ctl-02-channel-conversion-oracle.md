@@ -59,6 +59,10 @@ relations:
 - Rule(CTL02C-R2-r3): malformed map は `RoutingEditError::UnsupportedChannelMap`。
 - Rule(CTL02C-R2-r4): approved valid map は commit/persist される。
 - Rule(CTL02C-R2-r5): rejection 前後で project exact bytes、revision、undo/redo history shape が変わらない。
+- Rule(CTL02C-R2-r6): 31/32/33 channel 周辺で upper-valid index (`source_channels - 1`) を持つ approved map は transaction で accept される。33ch → 34ch の `vec![32; 34]` を含む。
+- Rule(CTL02C-R2-r7): source index が `u16::MAX` を超える shape-valid map は、destination length を小さく保てる fixture で transaction/direct/save/load に同じ accept verdict を持つ。
+- Rule(CTL02C-R2-r8): wide mismatch + no map は `RequiresUserDecision`、wide malformed map は `UnsupportedChannelMap` のままで、direct/central/save-load と reject verdict が一致する。
+- Rule(CTL02C-R2-r9): 0ch 同士の map なし接続は shape 上 accept、0ch を含む conversion は reject である。generic projection の placeholder format がこの verdict を決めないことを pin する。
 
 ## Feature: direct AddConnection
 
@@ -113,4 +117,4 @@ mise run check-headless-deps
 
 ## pstack Verification
 
-Runtime Verification は上記 executable oracle lanes。Formal Verificationは本 slice で新規 proof artifact/formal model を追加しないため NotRunまたはNotApplicable とし、canonical tests を formal proof と呼ばない。Able to Fail の確認として、shape helper の代表的 mutantが targeted oracle testで検出されることを記録する。
+Runtime Verification は上記 executable oracle lanes。Formal Verificationは本 slice で新規 proof artifact/formal model を追加しないため NotRunまたはNotApplicable とし、canonical tests を formal proof と呼ばない。Able to Fail の確認として、shape helper または wide-channel acceptance を壊す代表的 mutant が targeted oracle test で検出されることを記録する。
