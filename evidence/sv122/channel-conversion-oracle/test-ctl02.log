@@ -1,0 +1,38 @@
+[test] $ cargo test --locked -p synvelis-project --test ctl_02
+   Compiling synvelis-project v0.1.0 (G:\orca\workspaces\synvelis\sv122-ctl02-oracle\crates\synvelis-project)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.75s
+     Running tests\ctl_02.rs (target\debug\deps\ctl_02-77bba386b233652d.exe)
+
+running 27 tests
+test channel_params_are_the_single_base_authority ... ok
+test low_level_add_send_keeps_unconfigured_option ... ok
+test pan_registers_on_first_use_with_canonical_spec ... ok
+test adoption_and_removal_guards_protect_registered_targets ... ok
+test canonical_send_gain_targets_adopt_and_seal ... ok
+test plugin_parameter_instance_binding_resolves_persisted_instance ... ok
+test semantic_plugin_binding_resolves_stage_one ... ok
+test send_level_targets_require_the_canonical_spec ... ok
+test send_gain_unconfigure_then_rebind_leaves_no_orphan_seal ... ok
+test set_strip_pan_is_the_atomic_first_use_registration ... ok
+test strip_channel_targets_require_the_canonical_spec ... ok
+test canonical_send_gain_targets_adopt_via_routing_intent ... ok
+test send_gain_rebind_via_routing_intent_releases_the_seal ... ok
+test failed_send_create_leaves_project_and_undo_untouched ... ok
+test failed_multi_edit_send_create_leaves_no_orphan_target ... ok
+test strip_creation_seeds_bit_exact_channel_params ... ok
+test fresh_and_v9_migrated_projects_pass_the_canonical_internal_spec_oracle ... ok
+test send_create_commits_gain_target_in_one_undo ... ok
+test send_gain_rebind_releases_the_previous_seal ... ok
+test current_schema_rejects_send_gain_target_with_non_send_level_role ... ok
+test v9_snapshot_seeds_channel_params_deterministically ... ok
+test strip_and_send_automation_lanes_keep_one_target_identity ... ok
+test v16_snapshot_rejects_each_noncanonical_internal_spec_field ... ok
+test fader_and_send_level_preserve_independent_values_through_history_and_reload ... ok
+test five_role_matrix_keeps_one_target_identity_through_write_history_reload_and_automation ... ok
+test v15_snapshot_normalizes_legacy_internal_specs_without_rewriting_authored_state ... ok
+test adopted_send_gain_targets_reject_non_canonical_specs ... ok
+
+test result: ok. 27 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+mbx[cache]: 0 hits, 0 misses, 1 not looked up, 1 incremental; 0 B downloaded, 0 B uploaded, 0 B stored locally
+mbx[savings]: 974.4 GiB of outputs exist once and appear everywhere. do not tell the checkouts.

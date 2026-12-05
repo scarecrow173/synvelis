@@ -1,0 +1,11 @@
+--- a/crates/synvelis-project/src/routing.rs
++++ b/crates/synvelis-project/src/routing.rs
+@@ -1144,7 +1144,7 @@
+             }
+             Ok(())
+         }
+-        None if source_channels != destination_channels => {
++        None if false => {
+             Err(ChannelMapShapeError::MissingForMismatch {
+                 source_channels,
+                 destination_channels,

@@ -1,0 +1,19 @@
+[test] $ cargo test --locked -p synvelis-player --test sf_xr_01
+   Compiling synvelis-project v0.1.0 (G:\orca\workspaces\synvelis\sv122-ctl02-oracle\crates\synvelis-project)
+mbx[progress]: 15s elapsed; 0 hits, 0 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
+   Compiling synvelis-recording v0.1.0 (G:\orca\workspaces\synvelis\sv122-ctl02-oracle\crates\synvelis-recording)
+   Compiling synvelis-library v0.1.0 (G:\orca\workspaces\synvelis\sv122-ctl02-oracle\crates\synvelis-library)
+mbx[progress]: 30s elapsed; 0 hits, 1 misses, 0 bypassed, 2 not looked up; ~0s compiler work saved
+   Compiling synvelis-player v0.1.0 (G:\orca\workspaces\synvelis\sv122-ctl02-oracle\crates\synvelis-player)
+mbx[progress]: 45s elapsed; 0 hits, 1 misses, 0 bypassed, 5 not looked up; ~0s compiler work saved
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 49.53s
+     Running tests\sf_xr_01.rs (target\debug\deps\sf_xr_01-d2c6bf67dd9305dc.exe)
+
+running 2 tests
+test sfxr01_02_create_send_channel_map_consent_and_atomic_rejection ... ok
+test sfxr01_01_strip_send_authority_survives_serialization_undo_and_lowering ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+mbx[cache]: 0 hits, 1 misses, 5 not looked up, 6 incremental; 0 B downloaded, 0 B uploaded, 0 B stored locally
+mbx[savings]: 7d 1h refunded over 13228 builds. no receipt necessary.
