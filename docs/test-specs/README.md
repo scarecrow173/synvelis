@@ -159,6 +159,7 @@ Directory: `docs/test-specs`
 | TSPEC-Rcp02ArtifactManifestX | RCP-02 Immutable Artifact Manifest / Verified Publish / CAS GC / shared verification fixture tests | approved | [rcp-02-artifact-manifest.md](./rcp-02-artifact-manifest.md) |
 | TSPEC-Rcp03RenderPolicyTestX | RCP-03 Render Policy / Save・Commit・Share Trigger / Async Job orchestration / Completeness verdict fixture tests | approved | [rcp-03-render-policy.md](./rcp-03-render-policy.md) |
 | TSPEC-034Xf6cGmdSv6ezz0A7JNC | RCP-04 Missing Plugin Resolver・Execution Intent・Safe Plan Reconciliation 検証仕様 (synvelis#293) | approved | [rcp-04-missing-plugin-resolver.md](./rcp-04-missing-plugin-resolver.md) |
+| TSPEC-036Rt05CsXyDq9aMr4uZfNo | RCP-05 BranchRenderView fixture matrix | approved | [rcp-05-branch-render-view.md](./rcp-05-branch-render-view.md) |
 | TSPEC-Rcp06RenderGuiTestX | RCP-06 Missing Plugin/Render GUI — presentation model・ViewSpec・action 契約 fixture tests | approved | [rcp-06-render-gui.md](./rcp-06-render-gui.md) |
 | TSPEC-034XNqMsVEAK46YlF4nP3X | RCP-07 cross-gate — case ledger・headless fixture tests | approved | [rcp-07-cross-gate.md](./rcp-07-cross-gate.md) |
 | TSPEC-a6ZCHY6LRL2KeFER0sLwl7 | Recording / Take / Comping — Fixture 契約・受入検証仕様（synvelis#12） | approved | [recording-take-comping.md](./recording-take-comping.md) |

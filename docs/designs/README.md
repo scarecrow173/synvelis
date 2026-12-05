@@ -141,6 +141,7 @@ Directory: `docs/designs`
 | DESIGN-034XTaBm7KJKf8COVxX4IFGk | RCD-06 Monitor production integration design | proposed | [rcd-06-monitor-production-integration.md](./rcd-06-monitor-production-integration.md) |
 | DESIGN-sv659VerificationRedesign01 | Issue #659 Journal・Authorization 形式的検証再設計 — slice1 ledger/matrix | draft | [issue-659-verification-redesign.md](./issue-659-verification-redesign.md) |
 | DESIGN-034XJyqSj5ERrc0PHD2tDm | RCD-F02 Advanced Monitoring / Overdub / Pre-Punch Handles design | approved | [rcd-f02-monitoring-overdub-design.md](./rcd-f02-monitoring-overdub-design.md) |
+| DESIGN-036Rt05BrWxCp8zLq3tYeMn | RCP-05 BranchRenderView 設計 — artifact lookup 境界の read-only projection | approved | [rcp-05-branch-render-view.md](./rcp-05-branch-render-view.md) |
 | DESIGN-HBZzINKHriX9qpGtNZ1ZFY | Render Checkpoint — Render Recipe・依存閉包・有効性・Branch/Execution/Policy 統合設計 (synvelis#289 RCP-00) | approved | [rcp-render-recipe-design.md](./rcp-render-recipe-design.md) |
 | DESIGN-jrb8PxsJgSO7YaSuwiQUcL | Recording / Take / Comping — Session・Take・Comp・Raw Writer・Monitor・Recovery・Source Native Frame の基本設計（synvelis#12） | approved | [recording-take-comping-design.md](./recording-take-comping-design.md) |
 | DESIGN-036RnE4sKxTm8vBq2wZyHd | render_policy VCS semantic diff 設計 — presence-aware opaque exact leaf | approved | [render-policy-vcs-diff.md](./render-policy-vcs-diff.md) |
