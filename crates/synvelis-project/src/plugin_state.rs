@@ -287,7 +287,10 @@ impl PluginStateQualitySummary {
         self.exact_eligible() && self.processors == expected_processors
     }
 
-    fn of(records: &[PluginStateRecord]) -> Self {
+    /// Aggregates per-record outcomes into the authoritative quality
+    /// counts used by save/restore admission and recipe eligibility.
+    #[must_use]
+    pub fn of(records: &[PluginStateRecord]) -> Self {
         let mut summary = Self {
             processors: records.len() as u64,
             ..Self::default()

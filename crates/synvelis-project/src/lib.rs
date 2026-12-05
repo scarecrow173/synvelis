@@ -32,6 +32,7 @@ pub mod probe;
 pub mod probe_trace;
 pub mod project;
 pub mod range;
+pub mod recipe_eligibility;
 pub mod recording_data;
 pub mod relation;
 pub mod render_input;
@@ -128,6 +129,15 @@ pub use project::{
     ProjectRange, RecordingRegistry, Source, SourceState, Track,
 };
 pub use range::{MediaSpan, MidiRange, MusicalRange, Range, SessionRange, SourceRange};
+pub use recipe_eligibility::{
+    ExternalAssetEligibilityEntry, ExternalAssetExactEvidence, ExternalAssetRecipeEligibility,
+    ExternalAssetRecipeUnknown, ExternalAssetRecipeUnsupported, PluginExternalAssetKind,
+    PluginExternalAssetPin, PluginExternalAssetPinInput, PluginExternalAssetRef,
+    PluginStateExactEvidence, PluginStateRecipeEligibility, PluginStateRecipeUnknown,
+    PluginStateRecipeUnsupported, RecipeEligibilityAssessment, RecipeEligibilityBlocker,
+    RecipeEligibilityInput, RecipeEligibilityInputError, RecipeExactEvidence,
+    assess_recipe_eligibility,
+};
 pub use recording_data::{
     CaptureSegment, CaptureStream, ClockEpoch, RecordingPass, RecordingSession, SessionState, Take,
     TakeState,
