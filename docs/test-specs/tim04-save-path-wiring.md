@@ -78,3 +78,7 @@ mise run test synvelis-app --test tim04_save_path_wiring -- --ignored --test-thr
 ```
 
 ローカル検証は変更範囲の検証であり、merge後の main SHAに対する統合検証とは区別する。headless Passを、実 plugin ABI、Windows virtual-first製品受入、3OS final acceptance、GUI/EXT-L3の Passと読み替えない。
+
+## 実施結果（実装後同期）
+
+`crates/synvelis-app/tests/tim04_save_path_wiring.rs` 7 case すべて Pass。R1/R2/R4/R5/R9 は production test が直接観測、R6 の Strict fail-closed は `synvelis-project` 既存 test を authoritative evidence として非退行を確認、R7/R8 は `mise run test synvelis-app`（full）と `test-rt` の Pass で確認。artifact-dependent case は未追加のため NotRun。endpoint/project mismatch の coverage issue caseは実装に typed evidence として存在するが、production path から孤立 endpoint を構成する test は未整備であり残件とする。

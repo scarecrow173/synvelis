@@ -89,3 +89,7 @@ copy restoreの manifest selectionは project id/revision/headの correlationに
 - Strict opt-inの `syn.project.save` wire公開。
 - Undo/History/Copy Restore production implementationと evidence。
 - real ABI artifactを使う artifact-dependent lane、real-machine/3OS/GUI/EXT-L3受入。
+
+## 検証結果（実装後同期）
+
+実装は本設計どおり: composition root が同一 `PluginHost` cell の capture composition を install し、`project_save_inner` は project/sidecar/project file 着陸後にのみ `PluginStateSession` を駆動する。receipt は `PluginStateSaveReport` として typed に保持され JSON 変換は `project_info` 一箇所。検証正本は `evidence/sv128/tim04-save-path-wiring.md`。

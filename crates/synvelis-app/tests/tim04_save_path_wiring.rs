@@ -282,7 +282,7 @@ fn save_with_live_capture_composition_publishes_correlated_manifest() {
         "manifest name: {manifest_name}"
     );
     let project_head = ps["project_head"].as_str().unwrap();
-    assert!(!project_head.is_empty());
+    assert_ne!(project_head, "");
 
     // Bundle readback: HEAD names the receipt's manifest; the manifest
     // bytes digest-match the receipt and correlate the same head.
