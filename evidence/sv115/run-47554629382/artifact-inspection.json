@@ -1,0 +1,433 @@
+{
+  "schema": "sv115-artifact-inspection/v1",
+  "generated_utc": "2026-12-05T18:47:12Z",
+  "run_id": "47554629382",
+  "run_attempt": "1",
+  "run_url": "https://github.com/scarecrow173/synvelis/actions/runs/47554629382",
+  "target_sha": "54e69eb73f263caf412e4e5b37c08f2482693d78",
+  "ruviform_lock_rev": "543dced72218c93df510896a618024fe4eb80748",
+  "raw_run_log_sha256": "2a01147961ebf468a499e3fdc6c71f58851f95ea6a86f63a02979c3f808e1a63",
+  "raw_run_log_bytes": 394279,
+  "archives": [
+    {
+      "name": "sv115-virtual-endpoint-consumer-47554629382-1",
+      "artifact_id": 15947029080,
+      "archive_bytes": 27348,
+      "archive_sha256": "abe6b3b4cc9f990f5d8b6db9a1133b9a5310b03bf3b8a1d462152b0a9a169959",
+      "zip_entries": [
+        "harness-exit-code.txt",
+        "harness-stderr.log",
+        "harness-stdout.log",
+        "provision-exit-code.txt",
+        "provision-state.json",
+        "provisioning/artifact-manifest.json",
+        "provisioning/provision.log",
+        "provisioning/stage-catalog.log",
+        "provisioning/stage-cert-create.log",
+        "provisioning/stage-cert-install.log",
+        "provisioning/stage-devnode.log",
+        "provisioning/stage-driver-build.log",
+        "provisioning/stage-driver-store.log",
+        "provisioning/stage-endpoint-probe.log",
+        "provisioning/stage-enum-verify-pre-devnode.log",
+        "provisioning/stage-environment.log",
+        "provisioning/stage-mic-consent.log",
+        "provisioning/stage-readiness.log",
+        "provisioning/stage-sign-verify.log",
+        "provisioning/stage-sign.log",
+        "provisioning/stage-source.log",
+        "provisioning/stage-wdk.log",
+        "provisioning/vaudio-cert.cer",
+        "readiness-gate.json",
+        "run-manifest.json",
+        "run-metadata/run-metadata-sv115-rcd01-virtual-endpoint-render-capture-recorder.json",
+        "ruviform-checkout-revision.txt",
+        "ruviform-lock-revision.txt"
+      ],
+      "api_present": true,
+      "api_id": 15947029080,
+      "api_size_in_bytes": 27348,
+      "api_created_at": "2026-12-05T18:40:51Z",
+      "api_expires_at": "2027-03-05T18:35:34Z",
+      "api_expired": false,
+      "api_digest": "sha256:abe6b3b4cc9f990f5d8b6db9a1133b9a5310b03bf3b8a1d462152b0a9a169959",
+      "archive_size_matches_api": true,
+      "archive_sha256_matches_api_digest": true,
+      "artifact_id_matches_api": true,
+      "entry_count": 28
+    },
+    {
+      "name": "sv115-virtual-endpoint-cleanup-47554629382-1",
+      "artifact_id": 15947491985,
+      "archive_bytes": 9748,
+      "archive_sha256": "5152edf414e722628c28cdf1e522e3c3915c6f01e6d9ec3338fe104a4386fdce",
+      "zip_entries": [
+        "artifact-manifest.json",
+        "cleanup-exit-code.txt",
+        "cleanup-pending.txt",
+        "stage-cert-cleanup.log",
+        "stage-consent-cleanup.log",
+        "stage-devnode-cleanup.log",
+        "stage-driver-store-cleanup.log",
+        "stage-environment.log",
+        "stage-residue-check.log",
+        "stage-service-cleanup.log",
+        "stage-state.log",
+        "unprovision-state.json",
+        "unprovision.log"
+      ],
+      "api_present": true,
+      "api_id": 15947491985,
+      "api_size_in_bytes": 9748,
+      "api_created_at": "2026-12-05T18:41:01Z",
+      "api_expires_at": "2027-03-05T18:35:34Z",
+      "api_expired": false,
+      "api_digest": "sha256:5152edf414e722628c28cdf1e522e3c3915c6f01e6d9ec3338fe104a4386fdce",
+      "archive_size_matches_api": true,
+      "archive_sha256_matches_api_digest": true,
+      "artifact_id_matches_api": true,
+      "entry_count": 13
+    }
+  ],
+  "consumer_inventory": [
+    {
+      "path": "harness-exit-code.txt",
+      "bytes": 2,
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    {
+      "path": "harness-stderr.log",
+      "bytes": 7786,
+      "sha256": "46f5d0e68484e85f3ea9ad4d34c7336c3738cd32d9dd9120365f7230eee8a788"
+    },
+    {
+      "path": "harness-stdout.log",
+      "bytes": 191,
+      "sha256": "cab7141f71b787743b00eaa2d7865d7fc8028711f5355084ea18fd00f31625e6"
+    },
+    {
+      "path": "provision-exit-code.txt",
+      "bytes": 2,
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    {
+      "path": "provision-state.json",
+      "bytes": 14069,
+      "sha256": "e6a4a1f121755a0aefc950a0998ff5ce5fc780ee22038a7b0393756d44860fbf"
+    },
+    {
+      "path": "provisioning/artifact-manifest.json",
+      "bytes": 3445,
+      "sha256": "498fc2bfe15e8e1a4ec15c91b1df6f3d981d5b147aec902544075d4fc805885a"
+    },
+    {
+      "path": "provisioning/provision.log",
+      "bytes": 32950,
+      "sha256": "215294c2b0affb2522fed596342740ce17693aa019762fb0c580cbc85e1be239"
+    },
+    {
+      "path": "provisioning/stage-catalog.log",
+      "bytes": 3259,
+      "sha256": "4c2b9f155b000e003cbec32181cb0591f7bc1ad02f6cf308985b2a68c94dd2d0"
+    },
+    {
+      "path": "provisioning/stage-cert-create.log",
+      "bytes": 261,
+      "sha256": "372521fbd05c3ccce327b137643ab7bd8e2bd20cccce4d9f6d2f982928904df1"
+    },
+    {
+      "path": "provisioning/stage-cert-install.log",
+      "bytes": 181,
+      "sha256": "d67217ae6dba0d574cc636d2e9c59db70718087aafd378774a5029a82cae9b3f"
+    },
+    {
+      "path": "provisioning/stage-devnode.log",
+      "bytes": 744,
+      "sha256": "7a9c0cc514d06b234b602179fb5c4c7983d4341cf97c8853baae74598841ac68"
+    },
+    {
+      "path": "provisioning/stage-driver-build.log",
+      "bytes": 1488,
+      "sha256": "900cc6c2becfb9f466c32344ff7bd0534553f44991748efadfdf0719799f5872"
+    },
+    {
+      "path": "provisioning/stage-driver-store.log",
+      "bytes": 5818,
+      "sha256": "dc9fc0a47e62ed593d4f3d94c1b67437b0883d48061917206fc169a4968df7a8"
+    },
+    {
+      "path": "provisioning/stage-endpoint-probe.log",
+      "bytes": 639,
+      "sha256": "34aef71a8b3c4a522c4d94a79191873866d1bbc9c9efe115aa75c163ec677c6f"
+    },
+    {
+      "path": "provisioning/stage-enum-verify-pre-devnode.log",
+      "bytes": 6578,
+      "sha256": "a31aa648ef72862b7e22020ec460666cb9039b91dd22ba225e1b08993a8351c3"
+    },
+    {
+      "path": "provisioning/stage-environment.log",
+      "bytes": 3486,
+      "sha256": "39a7f3c363ab29a786f9da7685883b64c6ef692e0ebe7e873eb6a986fbf3ad9b"
+    },
+    {
+      "path": "provisioning/stage-mic-consent.log",
+      "bytes": 876,
+      "sha256": "d7949725d263aa015af83589b27b0c946a2d222046061ec8342a9d40e0f2faf4"
+    },
+    {
+      "path": "provisioning/stage-readiness.log",
+      "bytes": 78,
+      "sha256": "dd458c66359e93a3f85422271c18b88d35396b2f331ddebca4e396a8514a2a55"
+    },
+    {
+      "path": "provisioning/stage-sign-verify.log",
+      "bytes": 1544,
+      "sha256": "14e930e36a6f218f08eaabf7c59e76f1a78397c2c70fba6f9d6344da429b7fd4"
+    },
+    {
+      "path": "provisioning/stage-sign.log",
+      "bytes": 1550,
+      "sha256": "0ca334d39c7b60d38d81900cfa74cc6033500b99991d0a9c9c3f0457a47b1a5e"
+    },
+    {
+      "path": "provisioning/stage-source.log",
+      "bytes": 522,
+      "sha256": "6657031f7536570e5cd8e0d7924a750b63c9e7fe943d589b8eca403faf64657a"
+    },
+    {
+      "path": "provisioning/stage-wdk.log",
+      "bytes": 5872,
+      "sha256": "85edc82e21494db4247100e93b7299bc3de00786cc197d535761a2e2c0cafff4"
+    },
+    {
+      "path": "provisioning/vaudio-cert.cer",
+      "bytes": 804,
+      "sha256": "31cb0bdf3477168ae08efcce87a039d4e7c91fbf18f44f1a2d1cd1d732193702"
+    },
+    {
+      "path": "readiness-gate.json",
+      "bytes": 560,
+      "sha256": "74fc3caffe8771a0ca1a69bba83c176e64fb332561e7a8e14860e66718dea753"
+    },
+    {
+      "path": "run-manifest.json",
+      "bytes": 2474,
+      "sha256": "82ac82fd74fa0b673cedb6e133dd0f84f515f0c4a64c048686f1582fced0d667"
+    },
+    {
+      "path": "run-metadata/run-metadata-sv115-rcd01-virtual-endpoint-render-capture-recorder.json",
+      "bytes": 1538,
+      "sha256": "829e073bca5c123acfea849929b13359693a17e353c3345fb144871480777f8e"
+    },
+    {
+      "path": "ruviform-checkout-revision.txt",
+      "bytes": 143,
+      "sha256": "4dc1424eca953847aabefb52d96ce05cade7d3f6f7296362ed19a9a3d0aa7cd5"
+    },
+    {
+      "path": "ruviform-lock-revision.txt",
+      "bytes": 41,
+      "sha256": "eb21a7fb2907277f85b85512e2d166260953f932f5112e1599d4d69a7f520056"
+    }
+  ],
+  "cleanup_inventory": [
+    {
+      "path": "artifact-manifest.json",
+      "bytes": 1903,
+      "sha256": "cd4c46553d3b9403d1fcb0eade02ce9940e428793e3d987d6712d17274e69fa2"
+    },
+    {
+      "path": "cleanup-exit-code.txt",
+      "bytes": 2,
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    {
+      "path": "cleanup-pending.txt",
+      "bytes": 20,
+      "sha256": "8bbff635a1efc84873b2e1f630c545ecdffb9279d645e9a04985ed9e41ba8488"
+    },
+    {
+      "path": "stage-cert-cleanup.log",
+      "bytes": 511,
+      "sha256": "21c1894f01b8fcbce55c4b02e5bca5b43bf05ff9e7f3a5cfc5007da5f511a3a0"
+    },
+    {
+      "path": "stage-consent-cleanup.log",
+      "bytes": 643,
+      "sha256": "f6d8c1eb90ff578385d1a61705808d66ef11c251a9163b5f31cbd735d1297f82"
+    },
+    {
+      "path": "stage-devnode-cleanup.log",
+      "bytes": 139,
+      "sha256": "1096c5b83fce0f88d1a280b68fae96b1596b6bd58d5519399390191b510ae2c8"
+    },
+    {
+      "path": "stage-driver-store-cleanup.log",
+      "bytes": 6601,
+      "sha256": "4c49caecae3839c7f2381f1249e2deed556b9483f355cc579a05250f96aa9d06"
+    },
+    {
+      "path": "stage-environment.log",
+      "bytes": 3392,
+      "sha256": "d88f2df05197dfc353303c1d1591276e70cd10144718326cf20e7b71beecc9e6"
+    },
+    {
+      "path": "stage-residue-check.log",
+      "bytes": 58,
+      "sha256": "f26c2b0fe5242601365cfc459c9fb6a6bf53d9fc256c63d74eb3d4bd38d1d025"
+    },
+    {
+      "path": "stage-service-cleanup.log",
+      "bytes": 165,
+      "sha256": "24b429abbeb151cae7c0a7af22a8a03f92e58d23f4c5026f8270d2a8b7857f6b"
+    },
+    {
+      "path": "stage-state.log",
+      "bytes": 90,
+      "sha256": "d2a7e40d62af937619a66dc594a82118634b416b1154e9883b1df51cb77d4b37"
+    },
+    {
+      "path": "unprovision-state.json",
+      "bytes": 11420,
+      "sha256": "40f01d74f36308dd922f836f4b59da2db51f76ff9e350b4f08d678f067f01f0d"
+    },
+    {
+      "path": "unprovision.log",
+      "bytes": 11653,
+      "sha256": "b5144189d211ddcdb657e33ae58858d06fdde114f09c6fd9bae30990e16f520a"
+    }
+  ],
+  "terminal_metadata": {
+    "file": "run-metadata/run-metadata-sv115-rcd01-virtual-endpoint-render-capture-recorder.json",
+    "sha256": "829e073bca5c123acfea849929b13359693a17e353c3345fb144871480777f8e",
+    "result": "pass",
+    "case_id": "sv115.rcd01.virtual-endpoint.render-capture-recorder",
+    "observed": "pair[0] EXT-L3 observed through real OS streams (in=48000 Hz out=48000 Hz session_frames=150000 pumps=1569 out_cb=395 out_frames=189216); s0 markers=32 interval=100.00ms first=592 latency=12.3ms rms=0.01168 ratio=1.01; s1 markers=32 interval=100.00ms first=592 latency=12.3ms rms=0.01168 ratio=1.01; input_latency=Some(Ok(Some(StreamLatency { frames: 0, coverage: Unknown, provenance: Carried }))) output_latency=Ok(None); commit sources=2 takes=2 clips=2 reload_sources=2 recommit=AlreadyApplied"
+  },
+  "verdict_record": {
+    "schema": "sv115-virtual-endpoint-consumer-verdict/v1",
+    "verdict": "ext-l3-pass-candidate",
+    "reason": "terminal RunMetadata result=pass with matching repo/SHA/level/environment/oracle/run/revision evidence",
+    "terminal_metadata_result": "pass",
+    "terminal_metadata_path": "D:\\a\\_temp\\sv115-consumer-evidence\\run-metadata\\run-metadata-sv115-rcd01-virtual-endpoint-render-capture-recorder.json",
+    "terminal_metadata_count": 1,
+    "metadata_error": "",
+    "readiness_ready": "true",
+    "readiness_reason": "OK",
+    "harness_step_outcome": "success",
+    "consumer_upload_outcome": "success",
+    "cleanup_step_outcome": "success",
+    "cleanup_upload_outcome": "success",
+    "note": "GitHub Actions has no neutral conclusion; job conclusion is operational completion, not the acceptance verdict."
+  },
+  "readiness": {
+    "ready": true,
+    "reason": "OK",
+    "endpoint_pair_count": 1
+  },
+  "provision": {
+    "status": "ok",
+    "detail": "OK",
+    "exit_code": 0,
+    "endpoint_candidate": true,
+    "endpoint_pair_count": 1,
+    "package": {
+      "inf_path": "D:\\a\\_temp\\sv115-provision-workspace\\vaudio-pkg\\RvfVirtualAudio.inf",
+      "cat_path": "D:\\a\\_temp\\sv115-provision-workspace\\vaudio-pkg\\rvfvirtualaudio.cat",
+      "sys_path": "D:\\a\\_temp\\ruviform-source\\drivers\\rvf-virtual-audio\\x64\\Release\\RvfVirtualAudio.sys",
+      "package_dir": "D:\\a\\_temp\\sv115-provision-workspace\\vaudio-pkg",
+      "inf_sha256": "5da93e51d9c7d772286df3287efe2f8e79b0385cbe558382597a1699f85c31b3",
+      "cat_sha256": "35b1ad72e4cb931fc55dbb1bab559334135c396be5f4ac4deea98c4f705925d6",
+      "sys_sha256": "9ac27113782eea86850c1bf51cdaa86071ee8b3f9af8fbdf4d71cb95c77c3b8c",
+      "publisher": "RvfVirtualAudio Probe (rf977)",
+      "cert_thumbprint": "0D3B4C6DE8510F3CB9688820936F0F12D00621FB",
+      "cert_not_after": "2026-12-07T18:39:41Z",
+      "signed": true
+    }
+  },
+  "cleanup": {
+    "status": "ok",
+    "detail": "OK",
+    "exit_code": 0,
+    "residue_check": {
+      "stage": "residue-check",
+      "status": "ok",
+      "detail": "leftovers=0",
+      "exit_code": null,
+      "recorded_utc": "2026-12-05T18:41:01Z"
+    }
+  },
+  "provenance_checks": {
+    "metadata_file_count_is_one": true,
+    "metadata_parse_ok": true,
+    "result_present": true,
+    "repo_matches": true,
+    "sha_matches_target": true,
+    "level_is_ext_l3": true,
+    "environment_kind_is_virtual_os_endpoint": true,
+    "oracle_matches": true,
+    "github_run_evidence_matches": true,
+    "ruviform_lock_evidence_matches": true,
+    "ruviform_checkout_evidence_matches": true,
+    "lock_revision_file_matches": true,
+    "checkout_revision_file_mentions_lock_and_actual": true,
+    "manifest_github_sha_matches": true,
+    "manifest_target_sha_matches": true,
+    "manifest_expected_sha_input_matches": true,
+    "manifest_lock_rev_matches": true,
+    "manifest_checkout_rev_matches": true,
+    "manifest_run_id_matches": true,
+    "manifest_run_attempt_matches": true,
+    "readiness_lock_rev_matches": true,
+    "readiness_checkout_rev_matches": true,
+    "provision_state_source_matches": true,
+    "unprovision_state_source_matches": true,
+    "metadata_sha256_matches_run_manifest": true,
+    "run_view_head_sha_matches": true,
+    "run_view_attempt_matches": true
+  },
+  "operational_checks": {
+    "readiness_ready_true_reason_ok": true,
+    "provision_state_terminal_ok": true,
+    "provision_exit_code_zero": true,
+    "harness_exit_code_zero": true,
+    "endpoint_candidate_present": true,
+    "cleanup_exit_code_zero": true,
+    "unprovision_terminal_ok": true,
+    "residue_leftovers_zero": true
+  },
+  "required_file_check": {
+    "consumer_missing": [],
+    "cleanup_missing": []
+  },
+  "rf1118_regression_scan": {
+    "scanned_files": [
+      "harness-stdout.log",
+      "harness-stderr.log",
+      "run-metadata-sv115-rcd01-virtual-endpoint-render-capture-recorder.json",
+      "run.log",
+      "consumer-verdict.json"
+    ],
+    "patterns": [
+      "output timestamp regressions",
+      "backward-then-catch-up",
+      "backward then catch up",
+      "mid-stream backward"
+    ],
+    "matches": [],
+    "signature_count": 0
+  },
+  "rf1191_operational_scan": {
+    "scope_note": "consumer acceptance lane provisions endpoints and runs the recorder round-trip; it does not execute Ruviform fault-cases/TestDevice eject or overflow-injection cases",
+    "hits": {
+      "capability_bits": [],
+      "eject_precheck": [],
+      "remove_recreate_fallback": [],
+      "stimulus_separation": [],
+      "positive_overflow_injection": []
+    }
+  },
+  "defects": [],
+  "evidence_status": "artifact-inspection-complete"
+}

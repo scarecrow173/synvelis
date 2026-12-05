@@ -1,0 +1,3 @@
+lock_rev=543dced72218c93df510896a618024fe4eb80748
+checkout_rev=543dced72218c93df510896a618024fe4eb80748
+source_root=/d/a/_temp/ruviform-source
