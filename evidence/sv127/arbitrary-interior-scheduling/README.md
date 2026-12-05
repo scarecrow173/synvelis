@@ -29,7 +29,7 @@
 
 `mise exec -- prek run --all-files`: exit code 0, `Pass`。whitespace/end-of-file/YAML/TOML/private key/UTF-8 BOM/mixed line ending/actionlint hooksが通過した。illegal Windows names hookは対象ファイルなしで skipped。
 
-機械可読な verdict は `verification.jsonl` に記録する。
+機械可読な verdict は `verification.jsonl` に記録する。branch CI observation: `gh pr checks 871 --repo scarecrow173/synvelis` は head SHA `7f888a5c2de4dd7b31bf19ca9a26117218586623` に対して `no checks reported` を返し、manual dispatch は worker gate にしないため `NotRun` として記録した。
 
 ## lease scope
 
