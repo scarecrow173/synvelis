@@ -379,3 +379,4 @@ Directory: `docs/designs`
 | DESIGN-Sv274ScriptEditorGpui01 | sv274-script-editor-gpui-scenario — GPUI semantic lane の設計 | approved | [sv274-script-editor-gpui-scenario.md](./sv274-script-editor-gpui-scenario.md) |
 | DESIGN-sv28pin8ed7cd7d001 | SV#28 Ruviform pin 8ed7cd7d 適応設計 | approved | [sv28-ruviform-pin-8ed7cd7d.md](./sv28-ruviform-pin-8ed7cd7d.md) |
 | DESIGN-TIM04ProjectPluginStateQuality128 | TIM-04 project plugin-state quality matrix design | active | [tim04-project-plugin-state-quality.md](./tim04-project-plugin-state-quality.md) |
+| DESIGN-Sv274NativeAnalyzerComposition01 | sv274-native-analyzer-composition — design | approved | [sv274-native-analyzer-composition.md](./sv274-native-analyzer-composition.md) |

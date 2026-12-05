@@ -68,6 +68,7 @@ use ruviform_ui_gpui::{GpuiDriver, ViewMount};
 use serde_json::json;
 use synvelis_theme::{ResolvedTheme, ThemeCatalog, ThemeSelection};
 
+use synvelis_app::composition::compose_script_editor_authority;
 use synvelis_app::logging::{self, EnvOverrides};
 use synvelis_app::plugin_dock::NativeSlotProjectionState;
 use synvelis_app::screens::mount_library_view;
@@ -903,6 +904,12 @@ fn compose_app(
     app.set_credential_resolver(Arc::new(AssetCredentialResolver::system()));
     compose_library_backend(&mut app);
     compose_library_import(&mut app);
+    let script_editor_authority = compose_script_editor_authority().map_err(|e| {
+        eprintln!("synvelis-native: failed to compose script editor analyzer: {e}");
+        tracing::error!(error = %e, "script editor analyzer composition failed");
+        ExitCode::from(3)
+    })?;
+    app = app.with_script_editor_authority(script_editor_authority);
 
     let screen_state = app.main_screen_cell();
     let vcs_screens = app.vcs_screen_cell();

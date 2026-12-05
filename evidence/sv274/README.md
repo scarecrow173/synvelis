@@ -8,10 +8,13 @@
 
 語彙は POLICIES.md §2/§3 に従う。**headless/fake driver の Pass は
 実機 Pass ではない**。実機未検証項目は Case ID 付きで
-NotRun/Deferred として記録する。本スライスは
+NotRun/Deferred として記録する。当初の headless slice では
 `crates/synvelis-script`・`crates/synvelis-gateway`・
-`crates/synvelis-cli`・`assets/` を変更しない（read-only
-consumer / 別リース / 範囲外）。
+`crates/synvelis-cli`・`assets/` を変更しなかった。後続 NR-03/NR-08 では
+CLI analyzer verb と discovery truth consumer relocation のために
+`crates/synvelis-cli` / `crates/synvelis-automation` を変更するが、
+`crates/synvelis-script` / `crates/synvelis-gateway` / `assets/` は
+NR-08 の変更範囲外である。
 
 検証環境: Windows 11 (x86_64)、rustc は `mise` 管理
 toolchain。canonical 検証は `mise run` レーン（PR 本文に記録）。
@@ -51,14 +54,19 @@ toolchain。canonical 検証は `mise run` レーン（PR 本文に記録）。
 | SV274-NR-04 | `SynvelisApp` / `NativeShell` の Script Editor dock・mount 配線 | **Pass（Windows headless fixture）**、実 GUI は **NotRun** | Required（配線）、実 GUI 受入は NR-01 | [Composition の検証台帳](script-editor-wiring-ledger.md) |
 | SV274-NR-05 | `assets/themes/synvelis-{dark,light}.dtcg.json` の `color.status-*` token 値 | **Pass（token 契約）**、実 GUI は **NotRun** | Required（token 契約） | [PR 470](https://github.com/scarecrow173/synvelis/pull/470) の [theme parity 台帳](../sv266/theme-parity.md) |
 | SV274-NR-06 | `gpui-test` feature の GPUI Semantic scenario への Script Editor surface 追加 | **Pass（GpuiSimulated semantic）**。実 OS/pixel/IME/Focus/Undo/DPI は **NotRun** | Deferred だった NR-06 を 2026-12-05 slice で実施。semantic pass は real OS/pixel pass に昇格しない | [GPUI semantic scenario ledger](script-editor-gpui-scenario-ledger.md)。canonical `mise run check-app-gpui`/`lint-app-gpui`/`test-app-gpui` の結果は同 ledger |
-| SV274-NR-07 | Rhai analyzer（および Yaml workflow 言語）の実装 | **NotRun** | Deferred（本スライスは Luau port-level adapter のみ。未登録言語は typed `Unavailable` で fail-closed） | 言語別 analyzer slice。`AnalyzerRegistry` は登録のみで解決ロジックは言語非依存 |
+| SV274-NR-07 | Rhai analyzer（および Yaml workflow 言語）の実装 | **NotRun** | Deferred（本スライスは Luau analyzer のみ。未登録言語は typed `Unavailable` で fail-closed） | 言語別 analyzer slice。`AnalyzerRegistry` は登録のみで解決ロジックは言語非依存 |
+| SV274-NR-08 | production `synvelis-native` composition への real native Luau analyzer injection | **Pass（Windows headless composition regression）**。実 Editor widget/実 OS/pixel/IME は **NotRun** | 本 slice（`feat/274-native-analyzer-composition`）で production composition path を接続し、needs-fix round で truth assembly owner を `synvelis-automation` へ移設。GUI 受入には昇格しない | [native analyzer composition ledger](native-analyzer-composition-ledger.md)。runtime registry/model update path は残件 |
 
 ## 4. 補足
 
 - `synvelis-app` は `synvelis-gateway`/`synvelis-script` に
-  直接依存しない。NR-04 の app fixture では `synvelis-workspace` の
-  authority seam に分析器の fixture を設定し、投影を検証する。注入された
-  定義の扱いと stale reject の詳細は workspace の文書モデルで検証する。
+  直接依存しない。NR-04 の既存 app fixture では `synvelis-workspace` の
+  authority seam に分析器の fixture を設定し、投影を検証する。NR-08 の
+  production composition では fixture ではなく、`synvelis-automation` の
+  live discovery capture API（app 向けには narrow model truth）、
+  `AnalyzerRegistry`、実 `synvelis-script-luau::LuauAnalyzer` を束ねる。
+  `synvelis-cli` への production dependency はない。注入された定義の扱いと
+  stale reject の詳細は workspace の文書モデルで検証する。
 - analyzer 成功は実行権限を生まない: `ScriptApiModel` の
   `is_invocable` verdict と stub 内容は analysis 結果と独立に
   保たれ、Hidden/Retired/Disabled/Planned/Unknown/非対応

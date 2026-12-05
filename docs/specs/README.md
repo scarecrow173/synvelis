@@ -336,3 +336,4 @@ Directory: `docs/specs`
 | SPEC-Sv274ScriptEditorGpui01 | sv274-script-editor-gpui-scenario — Script Editor GPUI semantic scenario | approved | [sv274-script-editor-gpui-scenario.md](./sv274-script-editor-gpui-scenario.md) |
 | SPEC-sv28pin8ed7cd7d0001 | SV#28 Ruviform pin 8ed7cd7d 追従仕様 | approved | [sv28-ruviform-pin-8ed7cd7d.md](./sv28-ruviform-pin-8ed7cd7d.md) |
 | SPEC-TIM04ProjectPluginStateQuality128 | TIM-04 project-side plugin-state quality matrix | active | [tim04-project-plugin-state-quality.md](./tim04-project-plugin-state-quality.md) |
+| SPEC-Sv274NativeAnalyzerComposition01 | sv274-native-analyzer-composition — production native Luau analyzer injection | approved | [sv274-native-analyzer-composition.md](./sv274-native-analyzer-composition.md) |
