@@ -1,0 +1,20 @@
+diff --git a/crates/synvelis-gateway/src/journal.rs b/crates/synvelis-gateway/src/journal.rs
+index 18274c0a..e83b7f4e 100644
+--- a/crates/synvelis-gateway/src/journal.rs
++++ b/crates/synvelis-gateway/src/journal.rs
+@@ -174,12 +174,12 @@ pub fn replay(bytes: &[u8]) -> ReplayOutcome {
+             }
+             let crc_field = &bytes[pos + HEADER_LEN + plen..record_end];
+             let crc_stored = u32::from_le_bytes(crc_field.try_into().unwrap_or_default());
+-            if crc32(&bytes[pos + 2..pos + HEADER_LEN + plen]) != crc_stored {
+-                break 'scan StopReason::BadChecksum;
+-            }
+             if seq != next_seq {
+                 break 'scan StopReason::SequenceGap;
+             }
++            if crc32(&bytes[pos + 2..pos + HEADER_LEN + plen]) != crc_stored {
++                break 'scan StopReason::BadChecksum;
++            }
+             records.push(JournalRecord {
+                 seq,
+                 payload: bytes[pos + HEADER_LEN..pos + HEADER_LEN + plen].to_vec(),
