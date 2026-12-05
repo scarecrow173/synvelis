@@ -327,3 +327,4 @@ Directory: `docs/specs`
 | SPEC-VCSW06Integration760 | VCS-W06 書き込み・マージ統合受入 | active | [vcs-w06-integration.md](./vcs-w06-integration.md) |
 | — | TIM-03 observability contract adoption 仕様 | — | [tim-03-observability-adoption.md](./tim-03-observability-adoption.md) |
 | SPEC-SV28ObsNoninterference01 | SV28 OBS PCM/RT/Project non-interference canonical headless oracle | approved | [sv28-obs-noninterference-oracle.md](./sv28-obs-noninterference-oracle.md) |
+| SPEC-sv122ac1matrix0001 | sv122 AC1 Pan/Mute/Solo binding matrix 仕様 | approved | [sv122-pan-mute-solo-binding-matrix.md](./sv122-pan-mute-solo-binding-matrix.md) |

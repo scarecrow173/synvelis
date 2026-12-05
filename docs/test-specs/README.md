@@ -584,3 +584,4 @@ Directory: `docs/test-specs`
 | TEST-VCSW06Integration760 | VCS-W06 統合・故障マトリクス | active | [vcs-w06-integration.md](./vcs-w06-integration.md) |
 | — | TIM-03 observability adoption テスト仕様 | — | [tim-03-observability-adoption.md](./tim-03-observability-adoption.md) |
 | TSPEC-SV28ObsNoninterference01 | SV28 OBS non-interference oracle test spec | approved | [sv28-obs-noninterference-oracle.md](./sv28-obs-noninterference-oracle.md) |
+| TSPEC-sv122ac1matrix0001 | sv122 AC1 Pan/Mute/Solo binding matrix test spec | approved | [sv122-pan-mute-solo-binding-matrix.md](./sv122-pan-mute-solo-binding-matrix.md) |
