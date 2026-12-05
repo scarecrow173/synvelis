@@ -19,6 +19,7 @@ use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use ruviform_media_core::Rounding;
 use ruviform_observability::logging::{HealthSnapshot, LoggingHealth, SinkDegraded};
@@ -35,20 +36,26 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use synvelis_library::{CredentialResolver, GitVcsConfig, GitVcsProvider};
+use synvelis_project::plugin_state::{
+    PluginStateError, PluginStateStoreError, PluginStateStoreOperation,
+};
 use synvelis_project::vcs::{
     ProjectPath, VcsError, VcsHistoryAdapter, VcsHistoryBackend, VcsReadProvider,
 };
 use synvelis_project::{
-    ControlEntityRef, CounterIdGenerator, DirectoryBundleStore, ParameterTargetId,
-    PpqnChangePreview, PpqnConversionPolicy, PpqnPreviewSite, Project, ProjectController,
-    ProjectId, ProjectOp, ProjectRevision, ProjectStore, RelationDirection, SmfError,
-    SmfExportOptions, SmfFormat, SourceId, export_smf, parse_smf, preview_ppqn,
+    CaptureMode, ContentDigest, ControlEntityRef, CounterIdGenerator, DirectoryBundleStore,
+    ParameterTargetId, PluginStateQualitySummary, PluginStateReceipt, PluginStateRecord,
+    PluginStateSaveRequest, PluginStateSession, PpqnChangePreview, PpqnConversionPolicy,
+    PpqnPreviewSite, Project, ProjectController, ProjectId, ProjectOp, ProjectRevision,
+    ProjectStore, RelationDirection, SavedState, SmfError, SmfExportOptions, SmfFormat, SourceId,
+    StateQualityPolicy, export_smf, parse_smf, preview_ppqn,
 };
 use synvelis_workspace::{
     ProjectSession, SignalFlowRuntimeEvidence, SignalFlowView, SignalFlowViewOptions, VcsSession,
     ViewType, WorkspaceManager, signal_flow_graph, vcs_history_view,
 };
 
+use crate::composition::{PluginStateCaptureComposition, PluginStateCoverageIssue};
 use crate::engine::{SessionRoutingControl, SessionRoutingEngine};
 use crate::error::AppError;
 use crate::host::ShellWindowHost;
@@ -108,6 +115,199 @@ struct PluginDocksSidecar {
     format: String,
     project_id: String,
     panels: Vec<PluginDockSidecarEntry>,
+}
+
+// ── TIM-04 plugin-state save receipt (synvelis#128 slice A) ──────────
+//
+// The app keeps one typed receipt for the most recent `syn.project.save`
+// plugin-state attempt and serializes it verbatim into the
+// `plugin_state` field of `project_info`. `saved = true` remains the
+// project-snapshot fact only; nothing here upgrades BestEffort,
+// Unsupported or failure outcomes into exactness.
+
+/// Top-level status of one plugin-state save attempt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum PluginStateSaveStatus {
+    /// A manifest was published (possibly with degraded/unsupported/
+    /// failed records under `Standard` — read the summary).
+    Published,
+    /// No capture was possible; nothing was published.
+    NotCaptured,
+    /// Capture or publish failed; the project save itself already
+    /// succeeded and is not undone.
+    Failed,
+    /// The `Strict` quality gate rejected the save before any publish.
+    QualityRejected,
+}
+
+/// Typed reason a save attempt never reached capture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum PluginStateNotCapturedReason {
+    /// No live capture-capable composition is installed.
+    CompositionUnavailable,
+    /// A composition is installed but no active routing generation exists.
+    GenerationInactive,
+    /// The project has no routing processors to capture.
+    ProcessorsEmpty,
+}
+
+/// Failure class of a plugin-state save attempt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum PluginStateSaveFailureKind {
+    /// Store publish failure (including unreconciled indeterminate
+    /// publishes whose readback succeeded in proving non-publish).
+    Store,
+    /// A publish effect was indeterminate and the reconciling readback
+    /// itself failed — neither success nor proven non-publish.
+    Readback,
+    /// Manifest serialization/integrity failure.
+    Manifest,
+}
+
+/// Typed failure evidence of one save attempt.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+struct PluginStateSaveFailure {
+    kind: PluginStateSaveFailureKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    operation: Option<PluginStateStoreOperation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    readback_operation: Option<PluginStateStoreOperation>,
+    detail: String,
+}
+
+/// The app-owned receipt for the most recent plugin-state save attempt.
+/// Serialized verbatim into `project_info.plugin_state`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+struct PluginStateSaveReport {
+    status: PluginStateSaveStatus,
+    policy: StateQualityPolicy,
+    project_revision: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    project_head: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    capture_generation: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    manifest_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    manifest_digest: Option<ContentDigest>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    summary: Option<PluginStateQualitySummary>,
+    records: Vec<PluginStateRecord>,
+    reconciled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    not_captured_reason: Option<PluginStateNotCapturedReason>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    failure: Option<PluginStateSaveFailure>,
+    coverage_issues: Vec<PluginStateCoverageIssue>,
+}
+
+impl PluginStateSaveReport {
+    fn base(saved: &SavedState, status: PluginStateSaveStatus) -> Self {
+        Self {
+            status,
+            policy: StateQualityPolicy::Standard,
+            project_revision: saved.revision.0,
+            project_head: Some(saved.head.clone()),
+            capture_generation: None,
+            manifest_name: None,
+            manifest_digest: None,
+            summary: None,
+            records: Vec::new(),
+            reconciled: false,
+            not_captured_reason: None,
+            failure: None,
+            coverage_issues: Vec::new(),
+        }
+    }
+
+    fn not_captured(saved: &SavedState, reason: PluginStateNotCapturedReason) -> Self {
+        let mut report = Self::base(saved, PluginStateSaveStatus::NotCaptured);
+        report.not_captured_reason = Some(reason);
+        report
+    }
+
+    fn published(
+        receipt: PluginStateReceipt,
+        generation: u64,
+        coverage_issues: Vec<PluginStateCoverageIssue>,
+        saved: &SavedState,
+    ) -> Self {
+        let mut report = Self::base(saved, PluginStateSaveStatus::Published);
+        report.capture_generation = Some(generation);
+        report.manifest_name = receipt.manifest_name;
+        report.manifest_digest = receipt.manifest_digest;
+        report.summary = Some(receipt.summary);
+        report.records = receipt.records;
+        report.reconciled = receipt.reconciled;
+        report.coverage_issues = coverage_issues;
+        report
+    }
+
+    fn failed(
+        saved: &SavedState,
+        generation: Option<u64>,
+        coverage_issues: Vec<PluginStateCoverageIssue>,
+        error: &PluginStateError,
+    ) -> Self {
+        if let PluginStateError::QualityRejected { summary } = error {
+            let mut report = Self::base(saved, PluginStateSaveStatus::QualityRejected);
+            report.capture_generation = generation;
+            report.summary = Some(summary.clone());
+            report.coverage_issues = coverage_issues;
+            return report;
+        }
+        let mut report = Self::base(saved, PluginStateSaveStatus::Failed);
+        report.capture_generation = generation;
+        report.failure = Some(plugin_state_save_failure(error));
+        report.coverage_issues = coverage_issues;
+        report
+    }
+}
+
+fn plugin_state_store_operation(
+    error: &PluginStateStoreError,
+) -> Option<PluginStateStoreOperation> {
+    match error {
+        PluginStateStoreError::NotPublished { operation }
+        | PluginStateStoreError::Indeterminate { operation }
+        | PluginStateStoreError::PermissionDenied { operation, .. } => Some(*operation),
+        PluginStateStoreError::NotFound | PluginStateStoreError::Failed(_) => None,
+    }
+}
+
+fn plugin_state_save_failure(error: &PluginStateError) -> PluginStateSaveFailure {
+    match error {
+        PluginStateError::Store(store_error) => PluginStateSaveFailure {
+            kind: PluginStateSaveFailureKind::Store,
+            operation: plugin_state_store_operation(store_error),
+            readback_operation: None,
+            detail: store_error.to_string(),
+        },
+        PluginStateError::ReadbackFailed {
+            publish_error,
+            readback_error,
+        } => PluginStateSaveFailure {
+            kind: PluginStateSaveFailureKind::Readback,
+            operation: plugin_state_store_operation(publish_error),
+            readback_operation: plugin_state_store_operation(readback_error),
+            detail: error.to_string(),
+        },
+        PluginStateError::Manifest(detail) => PluginStateSaveFailure {
+            kind: PluginStateSaveFailureKind::Manifest,
+            operation: None,
+            readback_operation: None,
+            detail: detail.clone(),
+        },
+        other => PluginStateSaveFailure {
+            kind: PluginStateSaveFailureKind::Store,
+            operation: None,
+            readback_operation: None,
+            detail: other.to_string(),
+        },
+    }
 }
 
 /// Audio-runtime owner slot.
@@ -324,6 +524,16 @@ pub struct SynvelisApp {
     /// `routing_engine` on project recreate so a stale host cell is
     /// never drained. `pub(crate)` so `ui_ops` can reach it.
     pub(crate) control_report_drain: Option<synvelis_player::PluginReportDrain>,
+    /// Composition-installed capture composition over the same
+    /// `PluginHost` cell the attached engine uses (TIM-04 save-path
+    /// wiring, synvelis#128). Cleared with `routing_engine` on project
+    /// recreate or engine swap — a stale composition is never bound
+    /// against a new generation.
+    pub(crate) plugin_state_capture: Option<PluginStateCaptureComposition>,
+    /// Typed receipt of the most recent `syn.project.save` plugin-state
+    /// attempt in this process. Surfaced verbatim in `project_info`;
+    /// `None` until the first save of this session.
+    last_plugin_state_save: Option<PluginStateSaveReport>,
     /// Last published main-screen display state — shared with the
     /// composition root, refreshed after every service op (project
     /// length + arrangement rows here) and every UI pump
@@ -443,6 +653,8 @@ impl SynvelisApp {
             routing_engine: None,
             live_midi_inputs: LiveMidiInputOwner::default(),
             control_report_drain: None,
+            plugin_state_capture: None,
+            last_plugin_state_save: None,
             main_screen: Rc::new(RefCell::new(MainScreenState::default())),
             vcs_backend: None,
             vcs_screens: Rc::new(RefCell::new(BTreeMap::new())),
@@ -931,6 +1143,7 @@ impl SynvelisApp {
         self.routing_engine = Some(engine.clone());
         self.live_midi_inputs.clear();
         self.control_report_drain = None;
+        self.plugin_state_capture = None;
         self.ui.last_control_drain = synvelis_player::ReportDrainReport::default();
         self.workspace.session_mut().set_engine(Box::new(engine));
     }
@@ -947,6 +1160,7 @@ impl SynvelisApp {
         self.routing_engine = None;
         self.live_midi_inputs.clear();
         self.control_report_drain = None;
+        self.plugin_state_capture = None;
         self.ui.last_control_drain = synvelis_player::ReportDrainReport::default();
         self.workspace.session_mut().set_engine(Box::new(control));
     }
@@ -1017,6 +1231,14 @@ impl SynvelisApp {
     /// `routing_engine`.
     pub fn set_control_report_drain(&mut self, drain: synvelis_player::PluginReportDrain) {
         self.control_report_drain = Some(drain);
+    }
+
+    /// Installs the composition-owned plugin-state capture composition
+    /// (TIM-04 save-path wiring, synvelis#128). Must be called after the
+    /// engine attach it pairs with — the attach clears any previous
+    /// composition so a stale host cell is never bound.
+    pub(crate) fn set_plugin_state_capture(&mut self, capture: PluginStateCaptureComposition) {
+        self.plugin_state_capture = Some(capture);
     }
 
     /// Installs the [`PluginEditorHost`] seam the `syn.plugin_dock.*`
@@ -1390,6 +1612,8 @@ impl SynvelisApp {
         self.routing_engine = None;
         self.live_midi_inputs.clear();
         self.control_report_drain = None;
+        self.plugin_state_capture = None;
+        self.last_plugin_state_save = None;
         // Drain evidence is session-scoped — a report recorded
         // against the destroyed engine's surface must never surface
         // beside `engine: false` on `syn.control.status`.
@@ -1453,6 +1677,8 @@ impl SynvelisApp {
         self.routing_engine = None;
         self.live_midi_inputs.clear();
         self.control_report_drain = None;
+        self.plugin_state_capture = None;
+        self.last_plugin_state_save = None;
         // Same session-scoped evidence rule as `project_new_inner`.
         self.ui.last_control_drain = synvelis_player::ReportDrainReport::default();
         // Same stale-gesture rule as `project_new_inner`.
@@ -1513,31 +1739,125 @@ impl SynvelisApp {
 
     fn project_save_inner(&mut self) -> Result<Value, AppError> {
         let dock_rows = self.plugin_dock_sidecar_entries();
-        let store = self
-            .store
-            .as_mut()
-            .ok_or_else(|| AppError::store("no project store — use syn.project.new/open first"))?;
-        self.workspace
-            .session_mut()
-            .controller_mut()
-            .save(store)
-            .map_err(|e| AppError::store(e.to_string()))?;
-        // The ledger sidecar rides the same save: HEAD and
-        // `library-jobs.json` describe one point in time, and an
-        // in-flight job is persisted as in-flight (recovery assigns
-        // the typed terminal at open).
-        Self::persist_library_jobs(&self.workspace, store)?;
-        Self::persist_plugin_docks(
-            self.workspace.session().project().project_id.to_tagged(),
-            dock_rows,
-            store,
-        )?;
         let bundle_path = self
             .bundle_path
             .clone()
             .ok_or_else(|| AppError::store("no project store — use syn.project.new/open first"))?;
-        Self::refresh_project_file(store, &bundle_path)?;
+        let saved_state = {
+            let store = self
+                .store
+                .as_mut()
+                .ok_or_else(|| AppError::store("no project store — use syn.project.new/open first"))?;
+            let saved_state = self
+                .workspace
+                .session_mut()
+                .controller_mut()
+                .save(store)
+                .map_err(|e| AppError::store(e.to_string()))?;
+            // The ledger sidecar rides the same save: HEAD and
+            // `library-jobs.json` describe one point in time, and an
+            // in-flight job is persisted as in-flight (recovery assigns
+            // the typed terminal at open).
+            Self::persist_library_jobs(&self.workspace, store)?;
+            Self::persist_plugin_docks(
+                self.workspace.session().project().project_id.to_tagged(),
+                dock_rows,
+                store,
+            )?;
+            Self::refresh_project_file(store, &bundle_path)?;
+            saved_state
+        };
+        // TIM-04 (synvelis#128 slice A): plugin-state capture runs only
+        // after the project snapshot, both sidecars and the VCS-facing
+        // project file all landed, so a manifest can never claim a head
+        // the project save did not publish. A capture/publish failure
+        // here does not undo the project save — the typed receipt keeps
+        // the two outcomes separate.
+        let report = self.capture_plugin_state_for_save(&saved_state);
+        self.last_plugin_state_save = Some(report);
         Ok(self.project_info())
+    }
+
+    /// Runs the plugin-state save for the just-landed project head.
+    ///
+    /// Control-plane only — never called from an RT callback. Uses the
+    /// composition-owned capture composition when one is installed;
+    /// capture/publish meaning stays in `synvelis-project`'s
+    /// [`PluginStateSession`], this method only supplies the production
+    /// wiring (live project, active generation endpoints, bundle store)
+    /// and the honest typed receipt.
+    fn capture_plugin_state_for_save(&self, saved: &SavedState) -> PluginStateSaveReport {
+        let project = self.workspace.session().project();
+        if project.routing.processors.is_empty() {
+            return PluginStateSaveReport::not_captured(
+                saved,
+                PluginStateNotCapturedReason::ProcessorsEmpty,
+            );
+        }
+        let Some(capture) = self.plugin_state_capture.as_ref() else {
+            return PluginStateSaveReport::not_captured(
+                saved,
+                PluginStateNotCapturedReason::CompositionUnavailable,
+            );
+        };
+        let Some(binding) = capture.bind_for_project(project) else {
+            return PluginStateSaveReport::not_captured(
+                saved,
+                PluginStateNotCapturedReason::GenerationInactive,
+            );
+        };
+        let generation = binding.generation;
+        let coverage_issues = binding.coverage_issues;
+        let Some(bundle_store) = self.store.as_ref() else {
+            let mut report = PluginStateSaveReport::base(saved, PluginStateSaveStatus::Failed);
+            report.capture_generation = Some(generation);
+            report.failure = Some(PluginStateSaveFailure {
+                kind: PluginStateSaveFailureKind::Store,
+                operation: None,
+                readback_operation: None,
+                detail: "no project store for plugin-state persistence".to_string(),
+            });
+            report.coverage_issues = coverage_issues;
+            return report;
+        };
+        let store = match bundle_store.plugin_state_store() {
+            Ok(store) => store,
+            Err(error) => {
+                let mut report = PluginStateSaveReport::base(saved, PluginStateSaveStatus::Failed);
+                report.capture_generation = Some(generation);
+                report.failure = Some(PluginStateSaveFailure {
+                    kind: PluginStateSaveFailureKind::Store,
+                    operation: None,
+                    readback_operation: None,
+                    detail: error.to_string(),
+                });
+                report.coverage_issues = coverage_issues;
+                return report;
+            }
+        };
+        let stored_at = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or_else(|_| "0".to_string(), |d| d.as_secs().to_string());
+        let mut session = PluginStateSession::new(binding.port, store);
+        let request = PluginStateSaveRequest {
+            project,
+            project_revision: saved.revision.0,
+            project_head: Some(saved.head.clone()),
+            // `BestEffort` is the permissive request floor: the port still
+            // records the stronger observed quality verbatim, so nothing
+            // is under- or over-reported.
+            mode: CaptureMode::BestEffort,
+            policy: StateQualityPolicy::Standard,
+            stored_at,
+        };
+        match session.save(&request) {
+            Ok(receipt) => {
+                PluginStateSaveReport::published(receipt, generation, coverage_issues, saved)
+            }
+            Err(error) => {
+                PluginStateSaveReport::failed(saved, Some(generation), coverage_issues, &error)
+            }
+        }
     }
 
     /// Current project summary for `syn.project.info` / save-open
@@ -1545,14 +1865,23 @@ impl SynvelisApp {
     #[must_use]
     pub fn project_info(&self) -> Value {
         let project = self.workspace.session().controller().live();
-        json!({
+        let mut info = json!({
             "name": project.name,
             "project_id": project.project_id.to_tagged(),
             "revision": self.workspace.session().controller().live_revision().0,
             "ppqn": project.ppqn.0,
             "saved": self.workspace.session().controller().saved().is_some(),
             "store": self.store.is_some(),
-        })
+        });
+        // TIM-04 (synvelis#128 slice A): additive receipt surface. The
+        // field is absent before the first save of this session — an
+        // absent field never implies exact state.
+        if let Some(report) = &self.last_plugin_state_save
+            && let Ok(value) = serde_json::to_value(report)
+        {
+            info["plugin_state"] = value;
+        }
+        info
     }
 
     /// `syn.project.set_ppqn` — changes the project PPQN through

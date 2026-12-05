@@ -239,6 +239,143 @@ pub struct ProductOutOfProcessPlugin {
     pub params: Vec<ParamInfo>,
 }
 
+trait PublishedPluginStateEndpoints {
+    fn active_plugin_state_endpoints(&self) -> Option<(u64, Vec<PluginStateEndpoint>)>;
+}
+
+impl<B: SessionRoutingBackend + ProbeTracePort> PublishedPluginStateEndpoints
+    for SessionRoutingEngine<B>
+{
+    fn active_plugin_state_endpoints(&self) -> Option<(u64, Vec<PluginStateEndpoint>)> {
+        let receipt = self.receipt()?;
+        let RoutingActivationState::Active { generation, .. } = receipt.state else {
+            return None;
+        };
+        Some((generation, self.plugin_state_handles(generation)))
+    }
+}
+
+/// Coverage mismatch observed while binding one active generation for
+/// plugin-state capture. These are wiring facts, not capture successes.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub(crate) enum PluginStateCoverageIssue {
+    /// A live project processor has no endpoint in the active generation.
+    ProjectProcessorWithoutEndpoint {
+        /// Semantic processor missing from the endpoint set.
+        processor_id: ProcessorId,
+    },
+    /// The active generation vended an endpoint with no matching project processor.
+    EndpointWithoutProjectProcessor {
+        /// Semantic processor named by the endpoint.
+        processor_id: ProcessorId,
+        /// Host handle slot.
+        handle_slot: u32,
+        /// Host handle generation.
+        handle_generation: u16,
+    },
+    /// The project processor binding is unresolved.
+    ProjectBindingUnresolved {
+        /// Semantic processor whose binding is unresolved.
+        processor_id: ProcessorId,
+    },
+    /// The processor has no stable plugin instance identity.
+    MissingStableIdentity {
+        /// Semantic processor without identity evidence.
+        processor_id: ProcessorId,
+    },
+    /// Stable instance identity and routing binding disagree.
+    BindingIdentityMismatch {
+        /// Semantic processor whose identities disagree.
+        processor_id: ProcessorId,
+    },
+}
+
+/// A generation-scoped adapter plus the binding coverage evidence used to build it.
+pub(crate) struct PluginStateCaptureBinding {
+    /// Freshly bound non-RT state port over the composition-owned host.
+    pub(crate) port: synvelis_player::plugin_state::PluginStateHost,
+    /// Active routing generation the bindings belong to.
+    pub(crate) generation: u64,
+    /// Coverage mismatches observed while binding.
+    pub(crate) coverage_issues: Vec<PluginStateCoverageIssue>,
+}
+
+/// Production capture composition over the same host and routing control
+/// generation that the app attached. Never a parallel host.
+pub(crate) struct PluginStateCaptureComposition {
+    host: Rc<RefCell<PluginHost>>,
+    endpoints: Rc<dyn PublishedPluginStateEndpoints>,
+}
+
+impl PluginStateCaptureComposition {
+    fn new<B: SessionRoutingBackend + ProbeTracePort + 'static>(
+        host: Rc<RefCell<PluginHost>>,
+        engine: SessionRoutingEngine<B>,
+    ) -> Self {
+        Self {
+            host,
+            endpoints: Rc::new(engine),
+        }
+    }
+
+    /// Builds a fresh generation-scoped port for `project`, or `None` when
+    /// no active routing generation exists.
+    pub(crate) fn bind_for_project(&self, project: &Project) -> Option<PluginStateCaptureBinding> {
+        let (generation, endpoints) = self.endpoints.active_plugin_state_endpoints()?;
+        let mut port = synvelis_player::plugin_state::PluginStateHost::new(Rc::clone(&self.host));
+        let mut coverage_issues = Vec::new();
+        let mut endpoint_processors = std::collections::BTreeSet::new();
+
+        for endpoint in endpoints.iter().copied() {
+            endpoint_processors.insert(endpoint.processor);
+            let Some(processor) = project.routing.processors.get(&endpoint.processor) else {
+                coverage_issues.push(PluginStateCoverageIssue::EndpointWithoutProjectProcessor {
+                    processor_id: endpoint.processor,
+                    handle_slot: endpoint.handle.slot(),
+                    handle_generation: endpoint.handle.generation(),
+                });
+                continue;
+            };
+            let ProcessorBinding::Resolved(plugin) = &processor.binding else {
+                coverage_issues.push(PluginStateCoverageIssue::ProjectBindingUnresolved {
+                    processor_id: endpoint.processor,
+                });
+                continue;
+            };
+            match project.plugin_instances.instances.get(&endpoint.processor) {
+                Some(identity) if identity.plugin == *plugin => {
+                    port.bind(endpoint.processor, endpoint.handle, plugin, generation);
+                }
+                Some(_) => {
+                    coverage_issues.push(PluginStateCoverageIssue::BindingIdentityMismatch {
+                        processor_id: endpoint.processor,
+                    });
+                }
+                None => {
+                    coverage_issues.push(PluginStateCoverageIssue::MissingStableIdentity {
+                        processor_id: endpoint.processor,
+                    });
+                }
+            }
+        }
+
+        for processor_id in project.routing.processors.keys() {
+            if !endpoint_processors.contains(processor_id) {
+                coverage_issues.push(PluginStateCoverageIssue::ProjectProcessorWithoutEndpoint {
+                    processor_id: *processor_id,
+                });
+            }
+        }
+
+        Some(PluginStateCaptureBinding {
+            port,
+            generation,
+            coverage_issues,
+        })
+    }
+}
+
 /// Composes the split production routing adapter with in-process
 /// plugin factories.
 ///
@@ -996,6 +1133,10 @@ fn finish_composition_with_live_inputs(
     app.attach_routing_engine(engine.clone());
     app.install_live_midi_inputs(owner);
     app.set_control_report_drain(drain);
+    app.set_plugin_state_capture(PluginStateCaptureComposition::new(
+        host.clone(),
+        engine.clone(),
+    ));
     app.set_plugin_editor_host(Box::new(SameInstancePluginEditorHost::new(
         host,
         engine.clone(),
@@ -1019,6 +1160,10 @@ fn finish_split_composition(
         BTreeMap::new(),
     ));
     app.set_control_report_drain(drain);
+    app.set_plugin_state_capture(PluginStateCaptureComposition::new(
+        host.clone(),
+        split.control.clone(),
+    ));
     app.set_plugin_editor_host(Box::new(SameInstancePluginEditorHost::new(
         host,
         split.control.clone(),
