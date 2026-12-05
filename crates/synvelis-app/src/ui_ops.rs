@@ -3785,6 +3785,10 @@ impl SynvelisApp {
                         json!({
                             "plain": e.host_plain,
                             "normalized": e.host_normalized,
+                            "base": e.base,
+                            "automation": e.automation,
+                            "reference": e.reference,
+                            "reference_source": format!("{:?}", e.reference_source),
                             "read_only": p.read_only,
                             "mode": format!("{:?}", p.breakdown.mode),
                             "arm": format!("{:?}", p.breakdown.arm),
