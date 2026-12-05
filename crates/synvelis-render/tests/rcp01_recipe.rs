@@ -1428,6 +1428,35 @@ fn rec05_shared_edit_invalidates_all_branches_internal_edit_isolated() {
 }
 
 #[test]
+fn rec05_conservative_branch_pin_digests_are_not_key_input() {
+    let (c, fx) = base();
+    let mut fixture = BranchFixture::new(c);
+    let receipt = fixture.fork(VariantScope::AudioClip { clip: fx.clip });
+    let resolution = fixture.resolve_branch(receipt.variant_set, receipt.candidate);
+    let RecipeResolution::Resolved { recipe, key, .. } = resolution else {
+        panic!("expected Resolved");
+    };
+    let mut mutated = recipe.clone();
+    let pin = mutated.target.branch.as_mut().unwrap();
+    pin.scope_digest = ContentDigest::sha256(b"different conservative scope");
+    pin.shared_context_digest = ContentDigest::sha256(b"different conservative shared");
+    assert_ne!(mutated, recipe);
+    assert_eq!(
+        mutated.key().unwrap(),
+        key,
+        "conservative branch pin digests must not override closure precision"
+    );
+
+    let mut live_projection = recipe.clone();
+    live_projection.target.branch = None;
+    assert_ne!(
+        live_projection.key().unwrap(),
+        key,
+        "branch pin presence must keep the branch cache namespace distinct from live"
+    );
+}
+
+#[test]
 fn rec05_revision_only_change_does_not_invalidate() {
     let (c, fx) = base();
     let mut fixture = BranchFixture::new(c);
@@ -1526,6 +1555,23 @@ fn rec06_record_verify_and_collision_fail_closed() {
     ));
     assert_eq!(
         evaluate_validity(&old, &resolve_live(c.live())),
+        Validity::Unknown
+    );
+
+    let mut old_canon = record.clone();
+    old_canon.canonicalization_version = synvelis_render::CANONICALIZATION_VERSION - 1;
+    let mut input = synvelis_render::RECIPE_HASH_DOMAIN.to_vec();
+    input.extend_from_slice(&old_canon.canonical_bytes);
+    old_canon.key = RecipeKey(ContentDigest::sha256(&input));
+    assert!(matches!(
+        old_canon.verify(),
+        Err(synvelis_render::RecipeRecordError::VersionMismatch {
+            field: "canonicalization_version",
+            ..
+        })
+    ));
+    assert_eq!(
+        evaluate_validity(&old_canon, &resolve_live(c.live())),
         Validity::Unknown
     );
 

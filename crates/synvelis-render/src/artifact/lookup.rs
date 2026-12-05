@@ -16,12 +16,14 @@
 //! best eligibility rank, then reproducibility quality, then lowest
 //! artifact ID — never "latest wins", never storage order.
 
+use std::collections::BTreeSet;
 use synvelis_player::rcp::model::{AccessState, ArtifactEligibility, ReproducibilityClass};
+
 use synvelis_project::render_input::{
-    RenderBranchTarget, RenderInputError, resolve_render_project,
+    RenderBranchTarget, RenderInputError, canonical_fingerprint, resolve_render_project,
 };
 use synvelis_project::snapshot::ContentDigest;
-use synvelis_project::variant::BranchRevision;
+use synvelis_project::variant::{BranchRevision, scope_objects};
 use synvelis_project::{BranchId, Project, ProjectId, ProjectRevision, VariantSetId};
 
 use crate::artifact::manifest::{
@@ -518,14 +520,17 @@ pub struct BranchRenderAuthority {
     pub payload_digest: Option<ContentDigest>,
 }
 
-/// Acoustic context identity of a branch render input. Unlike the
-/// authority pin, these two digests are the branch data hashed into
-/// the canonical recipe through [`RecipeBranchPin`].
+/// Boundary-dependent acoustic context identity of a branch render
+/// input. Unlike authority pins and the conservative project-side
+/// digests, these digests are the closure-owned/shared partitions
+/// derived at the projection boundary. They exist only
+/// for a `Resolved` recipe; an `Unknown` or `Unsupported` resolution
+/// has no precision identity that could be reused safely.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct BranchRenderContextIdentity {
-    /// Canonical, display-name-free scope-content fingerprint.
+    /// Digest of closure nodes owned by the branch scope.
     pub scope_digest: ContentDigest,
-    /// Canonical, display-name-free shared-context fingerprint.
+    /// Digest of closure nodes in the shared (non-scope) context.
     pub shared_context_digest: ContentDigest,
 }
 
@@ -642,8 +647,10 @@ pub enum BranchArtifactProjection {
 pub struct BranchRenderView {
     /// Branch/project authority provenance (never recipe identity).
     pub authority: BranchRenderAuthority,
-    /// Acoustic context identity hashed through the recipe branch pin.
-    pub context: BranchRenderContextIdentity,
+    /// Boundary-dependent acoustic context identity. `None` when the
+    /// recipe is `Unknown`/`Unsupported`; absence is fail-closed evidence,
+    /// never a reusable valid identity.
+    pub context: Option<BranchRenderContextIdentity>,
     /// Boundary this projection resolved.
     pub boundary: RenderBoundary,
     /// Fresh recipe resolution, including `Unknown`/`Unsupported` as
@@ -686,6 +693,33 @@ impl From<StoreError> for BranchRenderProjectionError {
     fn from(e: StoreError) -> Self {
         Self::Store(e)
     }
+}
+
+fn closure_context_identity(
+    project: &Project,
+    recipe: &crate::recipe::RenderRecipeV1,
+    variant_set: VariantSetId,
+) -> Result<BranchRenderContextIdentity, RenderInputError> {
+    let set = project
+        .variant_sets
+        .get(&variant_set)
+        .ok_or_else(|| RenderInputError::Corrupt {
+            detail: format!("variant set {variant_set} missing after branch resolution"),
+        })?;
+    let scope_objects = scope_objects(project, &set.scope)?;
+    let mut scoped = BTreeSet::new();
+    let mut shared = BTreeSet::new();
+    for node in &recipe.closure.nodes {
+        if scope_objects.contains(&node.object) {
+            scoped.insert(node.object.clone());
+        } else {
+            shared.insert(node.object.clone());
+        }
+    }
+    Ok(BranchRenderContextIdentity {
+        scope_digest: canonical_fingerprint(project, &scoped)?,
+        shared_context_digest: canonical_fingerprint(project, &shared)?,
+    })
 }
 
 fn coverage_of_lookup(result: &CacheLookupResult) -> BranchRenderCoverage {
@@ -747,13 +781,9 @@ pub fn resolve_branch_render_view(
         branch_revision: pin.branch_revision,
         payload_digest: pin.payload_digest,
     };
-    let context = BranchRenderContextIdentity {
+    let recipe_branch = RecipeBranchPin {
         scope_digest: pin.scope_digest,
         shared_context_digest: pin.shared_context_digest,
-    };
-    let recipe_branch = RecipeBranchPin {
-        scope_digest: context.scope_digest,
-        shared_context_digest: context.shared_context_digest,
     };
     let provenance = ResolutionProvenance {
         live_revision: Some(request.live_revision.0),
@@ -807,6 +837,16 @@ pub fn resolve_branch_render_view(
         RecipeResolution::Unsupported { reason } => BranchArtifactProjection::RecipeUnsupported {
             reason: reason.clone(),
         },
+    };
+
+    let context = match &recipe {
+        RecipeResolution::Resolved { recipe, .. } => recipe
+            .target
+            .branch
+            .as_ref()
+            .map(|_| closure_context_identity(&resolved.project, recipe, pin.variant_set))
+            .transpose()?,
+        RecipeResolution::Unknown { .. } | RecipeResolution::Unsupported { .. } => None,
     };
 
     Ok(BranchRenderView {

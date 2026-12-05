@@ -71,6 +71,27 @@ fn sha(byte: u8) -> String {
     format!("sha256:{}", format!("{byte:02x}").repeat(32))
 }
 
+fn register_unreferenced_source(c: &mut ProjectController, seed: u8) -> SourceId {
+    apply(c, ProjectOp::RegisterAsset { digest: sha(seed) });
+    let asset = *c.live().assets.keys().next_back().unwrap();
+    apply(
+        c,
+        ProjectOp::RegisterSource {
+            asset_id: asset,
+            content_digest: sha(seed),
+        },
+    );
+    let source = *c.live().sources.keys().next_back().unwrap();
+    apply(
+        c,
+        ProjectOp::SetSourceState {
+            source_id: source,
+            state: SourceState::Verified,
+        },
+    );
+    source
+}
+
 struct Fixture {
     controller: ProjectController,
     store: InMemoryBranchContentStore,
@@ -244,6 +265,27 @@ fn rcp05_project_scoped_edit_moves_target_scope_only() {
         f.controller.live().sources,
         live_before.sources,
         "candidate edit leaked into sources"
+    );
+}
+
+#[test]
+fn rcp05_project_conservative_shared_digest_observes_unrelated_object() {
+    let mut f = base();
+    let unrelated = register_unreferenced_source(&mut f.controller, 0xC3);
+    let receipt = fork(&mut f);
+    let before = pin(&f, receipt.variant_set, receipt.adopted);
+    apply(
+        &mut f.controller,
+        ProjectOp::SetSourceState {
+            source_id: unrelated,
+            state: SourceState::Committed,
+        },
+    );
+    let after = pin(&f, receipt.variant_set, receipt.adopted);
+    assert_eq!(after.scope_digest, before.scope_digest);
+    assert_ne!(
+        after.shared_context_digest, before.shared_context_digest,
+        "conservative shared-context provenance must include unrelated objects"
     );
 }
 

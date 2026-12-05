@@ -262,8 +262,11 @@ pub struct RecipeRequest<'a> {
     pub output: OutputContract,
     /// External evidence ports.
     pub environment: &'a RecipeEnvironment<'a>,
-    /// Branch pin recorded inside the recipe target (non-hashed
-    /// provenance fields stay on [`ResolutionProvenance`]).
+    /// Project-side branch pin recorded inside the recipe target. Its
+    /// conservative digest fields are provenance retained for the
+    /// render-input contract and projected out of canonical key input;
+    /// pin presence still separates branch input from live input.
+    /// Non-hashed authority fields stay on [`ResolutionProvenance`].
     pub branch: Option<RecipeBranchPin>,
     /// Provenance recorded on the resolution (non-hashed).
     pub provenance: ResolutionProvenance,
