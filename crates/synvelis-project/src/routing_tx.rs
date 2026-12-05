@@ -32,8 +32,8 @@ use crate::{
     ops::ProjectOp,
     project::Project,
     routing::{
-        BusKind, ConnectionKind, ExplicitChannelMap, PortBinding, PortDirection, PortRole,
-        ProcessorBinding, SendTap,
+        BusKind, ChannelMapShapeError, ConnectionKind, ExplicitChannelMap, PortBinding,
+        PortDirection, PortRole, ProcessorBinding, SendTap, validate_connection_channel_shape,
     },
 };
 
@@ -1206,55 +1206,29 @@ fn check_channel_policy(
     channel_map: Option<&ExplicitChannelMap>,
     approved: ExplicitConversionPolicy,
 ) -> Result<(), RoutingEditError> {
+    if channel_map.is_some() && approved != ExplicitConversionPolicy::Approved {
+        return Err(RoutingEditError::RequiresUserDecision {
+            detail: "an explicit channel map requires the intent's approved conversion policy"
+                .into(),
+        });
+    }
     let src_port = &staging.project.routing.ports[&src];
     let dst_port = &staging.project.routing.ports[&dst];
-    match channel_map {
-        Some(map) => {
-            if approved != ExplicitConversionPolicy::Approved {
-                return Err(RoutingEditError::RequiresUserDecision {
-                    detail: "an explicit channel map requires the intent's \
-                             approved conversion policy"
-                        .into(),
-                });
-            }
-            if map.entries.is_empty() {
-                return Err(RoutingEditError::UnsupportedChannelMap {
-                    detail: "channel map is empty".into(),
-                });
-            }
-            if map.entries.len() != usize::try_from(dst_port.channels).unwrap_or(usize::MAX) {
-                return Err(RoutingEditError::UnsupportedChannelMap {
-                    detail: format!(
-                        "channel map covers {} destination channels; destination has {}",
-                        map.entries.len(),
-                        dst_port.channels
-                    ),
-                });
-            }
-            for (d, s) in map.entries.iter().enumerate() {
-                if *s >= src_port.channels {
-                    return Err(RoutingEditError::UnsupportedChannelMap {
-                        detail: format!(
-                            "channel map entry {d} reads source channel {s}; \
-                             source has {}",
-                            src_port.channels
-                        ),
-                    });
+    validate_connection_channel_shape(src_port.channels, dst_port.channels, channel_map).map_err(
+        |shape| {
+            let detail = shape.to_string();
+            match shape {
+                ChannelMapShapeError::MissingForMismatch { .. } => {
+                    RoutingEditError::RequiresUserDecision { detail }
+                }
+                ChannelMapShapeError::Empty { .. }
+                | ChannelMapShapeError::LengthMismatch { .. }
+                | ChannelMapShapeError::SourceIndexOutOfRange { .. } => {
+                    RoutingEditError::UnsupportedChannelMap { detail }
                 }
             }
-            Ok(())
-        }
-        None if src_port.channels != dst_port.channels => {
-            Err(RoutingEditError::RequiresUserDecision {
-                detail: format!(
-                    "channel layout mismatch ({} → {}) needs an explicit \
-                     channel map",
-                    src_port.channels, dst_port.channels
-                ),
-            })
-        }
-        None => Ok(()),
-    }
+        },
+    )
 }
 
 /// Projects the candidate's enabled routing edges into
