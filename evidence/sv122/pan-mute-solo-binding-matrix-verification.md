@@ -46,6 +46,12 @@
 
 branch CI: push 直後の `gh pr checks 854` は `no checks reported`。manual dispatch は完了ゲートにせず、main 検証は Daily CI に委譲する。
 
+## pstack Verification
+
+- Runtime Verification: Pass（実行した headless canonical scope）。endpoint matrix、send atomicity、package-wide app/project/player tests、`test-rt`、native static lanes、headless dependency boundary が exit 0。`fmt-check` は Windows `os error 206` の InfrastructureFailure であり Pass に計上しない。
+- Formal Verification: NotRun。本 slice は Kani/TLA+/model checking/proof artifact や新規 formal proof target を追加していない。canonical tests は executable oracle であり formal proof とは主張しない。
+- pstack session subagent review: NotRun。Dispatch が helper worker/sub-dispatch を認めず、単一 worker で実装・検証したため。未実行を実行済みにはしない。
+
 ## 非対象 gate
 
 実 GUI-L2、EXT-L3、実 plugin ABI/OS、AudioLens、2Window、Realtime/Offline、DSP 音声出力の最終受入は NotRun/Deferred。headless Pass をそれらの Pass に転用しない。docs index は Coordinator が統合時に整備する。
