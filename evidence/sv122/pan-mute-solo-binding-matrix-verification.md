@@ -24,23 +24,23 @@
 
 ## canonical verification
 
-`mise run` を canonical lane とする。実行結果の正本は本ファイルの最終更新時点の表である。
+`mise run` を canonical lane とする。
 
 | command | exit | verdict |
 | --- | ---: | --- |
-| `mise run fmt-check` | 1 | InfrastructureFailure (`cargo fmt` 起動時に os error 206。scoped rustfmt は Pass) |
+| `mise run fmt-check` | 1 | InfrastructureFailure (`cargo fmt` 起動時 os error 206。scoped rustfmt は Pass) |
 | `mise run check synvelis-app` | 0 | Pass |
-| `mise run lint synvelis-app` | 0 | Pass（初回 101 は本 slice の指摘で、修正後 rerun）|
+| `mise run lint synvelis-app` | 101→0 | Pass（初回は本 slice 指摘、修正後 rerun exit 0） |
 | `mise run test synvelis-app --test pc_c4_04_app_composition --test pc_c4_06_control_op_surface --test pc_c4_observe_engine_wiring --test pc_c4_l1_typed_rejects --test view_mount` | 0 | Pass |
 | `mise run test synvelis-app` | 0 | Pass |
 | `mise run check synvelis-project` | 0 | Pass |
 | `mise run test synvelis-project --test ctl_02` | 0 | Pass |
 | `mise run check synvelis-player` | 0 | Pass |
 | `mise run test synvelis-player --test ctl_02` | 0 | Pass |
-| `mise run test-rt` | pending | 実行中 |
-| `mise run check-app-native` | pending | 未完了 |
-| `mise run lint-app-native` | pending | 未完了 |
-| `mise run check-headless-deps` | pending | 未完了 |
+| `mise run test-rt` | 0 | Pass |
+| `mise run check-app-native` | 0 | Pass |
+| `mise run lint-app-native` | 0 | Pass |
+| `mise run check-headless-deps` | 0 | Pass |
 
 補助証拠（canonical = mise）: scoped `rustfmt --edition 2024 --check` exit 0、`cargo test -p synvelis-app --test pc_c4_06_control_op_surface five_role_endpoint_matrix_survives_history_and_reload` exit 0、`send_create_failure_and_success_undo_stay_atomic_through_app_endpoint` exit 0。
 
