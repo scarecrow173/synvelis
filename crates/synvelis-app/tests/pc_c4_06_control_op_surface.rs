@@ -43,14 +43,14 @@ use synvelis_player::fixture::write_fixture;
 use synvelis_player::host::PluginHostProcessors;
 use synvelis_player::import::{ImportRequest, import_local};
 use synvelis_project::{
-    AutomationPoint, AutomationRegion, AutomationTimeScope, BeatPoint, BeatRange, BuildBudget,
-    BuildMode, BusKind, ClipExtent, ClipId, ClipPlacement, ClipPlayback, Command, ConflictPolicy,
-    ControlOwner, ExplicitConversionPolicy, Interpolation, LaneId, MeasuredValue, MediaDuration,
-    MediaTimeValue, ParamMapping, ParameterRole, ParameterTargetId, PlaybackMapping, PluginRef,
-    PortDirection, PortRef, ProbeObservation, ProcessorBinding, ProcessorId, ProjectController,
-    ProjectOp, ProjectRevision, RoutingActivationState, RoutingEdit, RoutingEditIntent,
-    SendGainSpec, SendId, SendTap, SourceFrame, SourceId, SourceRange, StripId, StripRef,
-    TargetCapability, TempConnectionId, TempSendId, TimeAnchor, TrackId, ValueKind,
+    AutomationLaneId, AutomationPoint, AutomationRegion, AutomationTimeScope, BeatPoint, BeatRange,
+    BuildBudget, BuildMode, BusKind, ClipExtent, ClipId, ClipPlacement, ClipPlayback, Command,
+    ConflictPolicy, ControlOwner, ExplicitConversionPolicy, Interpolation, LaneId, MeasuredValue,
+    MediaDuration, MediaTimeValue, ParamMapping, ParameterRole, ParameterTargetId, PlaybackMapping,
+    PluginRef, PortDirection, PortRef, ProbeObservation, ProcessorBinding, ProcessorId,
+    ProjectController, ProjectOp, ProjectRevision, RoutingActivationState, RoutingEdit,
+    RoutingEditIntent, SendGainSpec, SendId, SendTap, SourceFrame, SourceId, SourceRange, StripId,
+    StripRef, TargetCapability, TempConnectionId, TempSendId, TimeAnchor, TrackId, ValueKind,
     port_capability_generation, send_level_target_id, strip_channel_target_id,
 };
 use synvelis_workspace::AutomationMode;
@@ -670,6 +670,53 @@ fn latest_projection(fx: &ControlFixture, target: ParameterTargetId) -> Value {
         .clone()
 }
 
+type RoleMatrixRow = (&'static str, ParameterTargetId, f64, f64, f64);
+
+/// automation lane topology を production `ProjectOp` で構築する。
+/// 観測は後続の `syn.control.subscribe` projection と Save/Reload で行い、
+/// lane 自体へ値の第二正本を期待しない。
+fn write_role_automation(
+    fx: &ControlFixture,
+    roles: &[RoleMatrixRow; 5],
+) -> Vec<(AutomationLaneId, ParameterTargetId, f64)> {
+    let mut svc = fx.svc.borrow_mut();
+    let session = svc.app_mut().workspace_mut().session_mut();
+    let c = session.controller_mut();
+    let mut lanes = Vec::new();
+    for &(_, target, _, _, automated) in roles {
+        apply(c, ProjectOp::AddAutomationLane { target });
+        let lane = *c
+            .live()
+            .control
+            .lanes
+            .values()
+            .find(|lane| lane.target == target)
+            .map(|lane| &lane.id)
+            .unwrap();
+        apply(
+            c,
+            ProjectOp::WriteAutomationRegion {
+                lane,
+                region: AutomationRegion {
+                    range: BeatRange::try_new(
+                        BeatPoint::new(0, 1).unwrap(),
+                        BeatPoint::new(4, 1).unwrap(),
+                    )
+                    .unwrap(),
+                    interpolation: Interpolation::Step,
+                    points: vec![AutomationPoint {
+                        pos: BeatPoint::new(0, 1).unwrap(),
+                        value: automated,
+                    }],
+                },
+                policy: ConflictPolicy::Reject,
+            },
+        );
+        lanes.push((lane, target, automated));
+    }
+    lanes
+}
+
 /// CTL-02 endpoint 統合: Fader と `SendLevel` を
 /// `syn.control.subscribe` + `syn.control.dispatch` gesture だけで
 /// 書き込み、同一 target id/value が projection/receipt、project
@@ -769,6 +816,34 @@ fn strip_and_send_endpoint_authority_survives_history_and_reload() {
     }
 }
 
+fn assert_automation_rows(
+    rows: &[Value],
+    view: &str,
+    roles: &[RoleMatrixRow; 5],
+    fx: &ControlFixture,
+) {
+    for (name, target, written, _, automated) in roles {
+        let row = rows
+            .iter()
+            .rfind(|row| row["view_id"] == view && row["target"] == target.to_tagged())
+            .unwrap_or_else(|| panic!("missing {view} row for {name}: {rows:?}"));
+        assert_eq!(target_base(fx, *target), *written, "{name} base under lane");
+        assert_eq!(row["row"]["observed"]["value"]["base"], json!(written));
+        assert_eq!(
+            row["row"]["observed"]["value"]["automation"],
+            json!(automated)
+        );
+        assert_eq!(
+            row["row"]["observed"]["value"]["reference_source"],
+            json!("Automation")
+        );
+        assert_eq!(
+            row["row"]["observed"]["value"]["normalized"],
+            json!(automated)
+        );
+    }
+}
+
 /// 5 role endpoint matrix: Fader/Pan/Mute/Solo/SendLevel を同じ
 /// `syn.control.subscribe`/`syn.control.dispatch` gesture で書き、
 /// projection/readback・Undo/Redo・Save/Reload を通して canonical
@@ -778,19 +853,19 @@ fn five_role_endpoint_matrix_survives_history_and_reload() {
     let root = scratch("endpoint-five-role-matrix");
     let mut fx = control_fixture(&root);
     ctl_attach(&mut fx.rt, "mixer", "win-1");
-    let roles = [
-        ("fader", fx.fader, 0.625, 1.0),
-        ("pan", fx.pan, 0.25, 0.5),
-        ("mute", fx.mute, 1.0, 0.0),
-        ("solo", fx.solo, 1.0, 0.0),
-        ("send-level", fx.send_level, 0.375, 1.0),
+    let roles: [RoleMatrixRow; 5] = [
+        ("fader", fx.fader, 0.625, 1.0, 0.75),
+        ("pan", fx.pan, 0.25, 0.5, 0.375),
+        ("mute", fx.mute, 1.0, 0.0, 1.0),
+        ("solo", fx.solo, 1.0, 0.0, 1.0),
+        ("send-level", fx.send_level, 0.375, 1.0, 0.5),
     ];
     for (_, target, ..) in roles {
         ctl_subscribe(&mut fx.rt, "mixer", target);
     }
     ctl_drain(&fx.outbox);
 
-    for (name, target, written, _) in roles {
+    for (name, target, written, ..) in roles {
         commit_param(
             &mut fx.rt,
             &fx.outbox,
@@ -809,7 +884,7 @@ fn five_role_endpoint_matrix_survives_history_and_reload() {
         ctl_subscribe(&mut fx.rt, "mixer-readback", target);
     }
     let rows = ctl_notifies(&fx.outbox, "syn.control.projection");
-    for (name, target, written, _) in roles {
+    for (name, target, written, ..) in roles {
         let row = rows
             .iter()
             .rfind(|row| row["target"] == target.to_tagged())
@@ -821,14 +896,14 @@ fn five_role_endpoint_matrix_survives_history_and_reload() {
         );
     }
 
-    for (name, target, _, default) in roles.iter().rev() {
+    for (name, target, _, default, ..) in roles.iter().rev() {
         assert_eq!(
             ok(&mut fx.rt, "syn.project.undo", json!({}))["undone"],
             true
         );
         assert_eq!(target_base(&fx, *target), *default, "{name} undo");
     }
-    for (name, target, written, _) in roles {
+    for (name, target, written, ..) in roles {
         assert_eq!(
             ok(&mut fx.rt, "syn.project.redo", json!({}))["redone"],
             true
@@ -836,10 +911,21 @@ fn five_role_endpoint_matrix_survives_history_and_reload() {
         assert_eq!(target_base(&fx, target), written, "{name} redo");
     }
 
+    // Automation lanes reference the same canonical targets. The written
+    // base remains persisted truth while projection evaluation exposes
+    // the lane value as a separate `automation`/`reference_source` fact.
+    let lanes = write_role_automation(&fx, &roles);
+    ctl_attach(&mut fx.rt, "mixer-automation", "win-1");
+    for (_, target, ..) in roles {
+        ctl_subscribe(&mut fx.rt, "mixer-automation", target);
+    }
+    let rows = ctl_notifies(&fx.outbox, "syn.control.projection");
+    assert_automation_rows(&rows, "mixer-automation", &roles, &fx);
+
     ok(&mut fx.rt, "syn.project.save", json!({}));
     ok(&mut fx.rt, "syn.view.close", json!({ "view_id": "mixer" }));
     ok(&mut fx.rt, "syn.project.reload", json!({}));
-    for (name, target, written, _) in roles {
+    for (name, target, written, ..) in roles {
         assert_eq!(target_base(&fx, target), written, "{name} reload base");
     }
     {
@@ -849,6 +935,9 @@ fn five_role_endpoint_matrix_survives_history_and_reload() {
             project.routing.sends[&fx.send].gain_target,
             Some(fx.send_level)
         );
+        for (lane, target, _) in &lanes {
+            assert_eq!(project.control.lanes[lane].target, *target);
+        }
         for (_, target, ..) in roles {
             assert_eq!(project.control.targets[&target].capability, None);
         }
@@ -859,17 +948,7 @@ fn five_role_endpoint_matrix_survives_history_and_reload() {
         ctl_subscribe(&mut fx.rt, "mixer-reload", target);
     }
     let rows = ctl_notifies(&fx.outbox, "syn.control.projection");
-    for (name, target, written, _) in roles {
-        let row = rows
-            .iter()
-            .rfind(|row| row["target"] == target.to_tagged())
-            .unwrap_or_else(|| panic!("missing reload row for {name}: {rows:?}"));
-        assert_eq!(
-            row["row"]["observed"]["value"]["normalized"],
-            json!(written),
-            "{name} reload projection"
-        );
-    }
+    assert_automation_rows(&rows, "mixer-reload", &roles, &fx);
     let listed = ok(&mut fx.rt, "syn.control.targets", json!({}));
     for (_, target, ..) in roles {
         assert!(
@@ -882,6 +961,100 @@ fn five_role_endpoint_matrix_survives_history_and_reload() {
             target.to_tagged()
         );
     }
+}
+
+/// Send create failure/atomicity の app surface 非回帰。失敗した
+/// multi-edit は project/history を不変に保ち、成功した 1 `RoutingTransaction`
+/// は `syn.project.undo` 1 回で target/connection/config ごと巻き戻る。
+#[test]
+fn send_create_failure_and_success_undo_stay_atomic_through_app_endpoint() {
+    let root = scratch("endpoint-send-create-atomicity");
+    let mut fx = control_fixture(&root);
+
+    let (_bus, return_strip) = {
+        let mut svc = fx.svc.borrow_mut();
+        let session = svc.app_mut().workspace_mut().session_mut();
+        let c = session.controller_mut();
+        apply(
+            c,
+            ProjectOp::AddBus {
+                kind: BusKind::Return,
+                name: "verb-2".into(),
+            },
+        );
+        let bus = *c.live().routing.buses.keys().next_back().unwrap();
+        (bus, c.live().routing.buses[&bus].strip)
+    };
+
+    let before_json = {
+        let mut svc = fx.svc.borrow_mut();
+        let c = svc.app_mut().workspace_mut().session_mut().controller_mut();
+        let before_json = serde_json::to_value(c.live()).unwrap();
+        let before_revision = c.live_revision();
+        let before_targets = c.live().control.targets.len();
+        let before_history = c.history_states().count();
+        let edits = vec![
+            RoutingEdit::CreateSend {
+                temp_id: TempSendId(90),
+                temp_connection: TempConnectionId(90),
+                source: strip_main(fx.strip, PortDirection::Output),
+                destination: strip_main(return_strip, PortDirection::Input),
+                tap: SendTap::PostFader,
+                level: SendGainSpec::Create {
+                    name: "send level 2".into(),
+                    initial: 1.0,
+                },
+                channel_map: None,
+            },
+            RoutingEdit::RemoveSend {
+                send: synvelis_project::SendRef::Existing(SendId::new(999)),
+            },
+        ];
+        let intent = routing_intent(c, edits);
+        let result = c.apply(synvelis_project::Command {
+            expected_revision: c.live_revision(),
+            op: ProjectOp::Routing { intent },
+        });
+        assert!(
+            result.is_err(),
+            "unknown trailing send must fail validation"
+        );
+        assert_eq!(serde_json::to_value(c.live()).unwrap(), before_json);
+        assert_eq!(c.live_revision(), before_revision);
+        assert_eq!(c.live().control.targets.len(), before_targets);
+        assert_eq!(c.history_states().count(), before_history);
+        before_json
+    };
+
+    let send = {
+        let mut svc = fx.svc.borrow_mut();
+        let c = svc.app_mut().workspace_mut().session_mut().controller_mut();
+        let before_revision = c.live_revision();
+        let send = create_send(c, fx.strip, return_strip);
+        assert_eq!(c.live_revision().0, before_revision.0 + 1);
+        let gain_target = c.live().routing.sends[&send].gain_target.unwrap();
+        assert_eq!(
+            c.live().control.targets[&gain_target].owner,
+            ControlOwner::Send(send)
+        );
+        send
+    };
+    assert_eq!(
+        ok(&mut fx.rt, "syn.project.undo", json!({}))["undone"],
+        true
+    );
+
+    let svc = fx.svc.borrow();
+    let c = svc.app().workspace().session().controller();
+    assert_eq!(serde_json::to_value(c.live()).unwrap(), before_json);
+    assert!(!c.live().routing.sends.contains_key(&send));
+    assert!(
+        !c.live()
+            .control
+            .targets
+            .values()
+            .any(|target| target.owner == ControlOwner::Send(send))
+    );
 }
 
 /// CTL-02 endpoint authority 観測: 残りの strip role である
