@@ -1,0 +1,18 @@
+check_project	0	mise run check synvelis-project
+lint_project	0	mise run lint synvelis-project
+test_project_rcp05	0	mise run test synvelis-project --test rcp05_branch_render
+test_project	0	mise run test synvelis-project
+check_render	0	mise run check synvelis-render
+lint_render	0	mise run lint synvelis-render
+test_render_rcp05	0	mise run test synvelis-render --test rcp05_branch_render
+test_render_rcp01	0	mise run test synvelis-render --test rcp01_recipe
+test_render_rcp02	0	mise run test synvelis-render --test rcp02_artifact
+test_render_rcp07	0	mise run test synvelis-render --test rcp07_gate
+test_render	0	mise run test synvelis-render
+check_workspace	0	mise run check synvelis-workspace
+lint_workspace	0	mise run lint synvelis-workspace
+test_workspace	0	mise run test synvelis-workspace
+test_project_real_fs	0	mise run test-project-real-fs
+test_rt	0	mise run test-rt
+check_headless_deps	0	mise run check-headless-deps
+prek_all	0	mise exec -- prek run --all-files

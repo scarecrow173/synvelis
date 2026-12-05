@@ -1,0 +1,1036 @@
+//! RCP-05 branch render view headless projection tests (synvelis#294;
+//! `docs/test-specs/rcp-05-branch-render-view.md`).
+//!
+//! These tests use public APIs only. They pin the read-only projection
+//! contract: authority pins stay separate from acoustic recipe identity,
+//! `Unknown`/`Unsupported` are not promoted to valid, artifact references
+//! remain GC roots rather than validity proofs, and projection calls do
+//! not mutate project, branch-content, artifact or blob state.
+
+use synvelis_project::apply::ApplyApproval;
+use synvelis_project::controller::{Command, ProjectController, ProjectRevision};
+use synvelis_project::id::{CounterIdGenerator, ProjectId};
+use synvelis_project::ops::ProjectOp;
+use synvelis_project::placement::{
+    ClipExtent, ClipPlacement, ClipPlayback, PlaybackMapping, TimeAnchor,
+};
+use synvelis_project::project::Project;
+use synvelis_project::range::SourceRange;
+use synvelis_project::snapshot::{ContentDigest, SnapshotCancel, SnapshotResolver};
+use synvelis_project::store::{InMemoryStore, SCHEMA_VERSION};
+use synvelis_project::time::{MediaDuration, MediaTimeValue, SourceFrame};
+use synvelis_project::variant::{
+    AdoptIntent, AdoptSources, BranchEditIntent, FakeDomainAdapter, InMemoryBranchContentStore,
+    RuntimePublish, RuntimePublishEvidence, RuntimePublishRequest, RuntimePublishState,
+    VariantScope, adopt_branch, edit_branch, fork_variant_set, scope_digest,
+};
+use synvelis_project::{
+    BranchId, ClipId, RENDER_INPUT_SCHEMA_VERSION, SourceId, SourceState, VariantSetId,
+    render_input::{RenderBranchTarget, resolve_render_project},
+};
+use synvelis_render::artifact::gc::{GcPolicy, sweep};
+use synvelis_render::artifact::lookup::{
+    BranchArtifactProjection, BranchRenderCoverage, BranchRenderProjectionRequest,
+    BranchRenderView, FitRejection, IntendedUse, LookupOutcome, TrustScope,
+    resolve_branch_render_view,
+};
+use synvelis_render::artifact::manifest::{
+    ArtifactManifest, ArtifactPortSpec, ArtifactProvenance, ArtifactReproducibility, CodecClass,
+    CodecDescriptor, RenderArtifactId, verify_manifest,
+};
+use synvelis_render::artifact::publish::{
+    ArtifactDraft, PublishExpectation, PublishOutcome, publish_artifact,
+};
+use synvelis_render::artifact::store::{
+    ArtifactReference, ArtifactStore, InMemoryArtifactStore, ReferenceRecord,
+};
+use synvelis_render::recipe::{
+    ClockDependency, DenormalMode, FrameInterval, OutputContract, OutputPortContract, PcmFormat,
+    RecipeKey, RecipeResolution, RenderBoundary, RenderPrecision, RenderRecipeV1, RendererProfile,
+    TemporalDomain,
+};
+use synvelis_render::{NoExternalAssets, NoPluginStates, RecipeEnvironment};
+
+const RATE: u32 = 48_000;
+const CLIP_FRAMES: u64 = 48_000;
+const PROJECT_ID: u128 = 0x294;
+
+fn controller() -> ProjectController {
+    ProjectController::new(
+        Project::new(ProjectId::new(PROJECT_ID), "rcp05"),
+        Box::new(CounterIdGenerator::new(1)),
+    )
+}
+
+fn apply(c: &mut ProjectController, op: ProjectOp) -> ProjectRevision {
+    let rev = c.live_revision();
+    c.apply(Command {
+        expected_revision: rev,
+        op,
+    })
+    .expect("project op")
+}
+
+fn media_clip_placement(start_frame: u64, end_frame: u64) -> ClipPlacement {
+    ClipPlacement {
+        anchor: TimeAnchor::Absolute(
+            MediaTimeValue::new(i64::try_from(start_frame).unwrap(), 1, RATE).unwrap(),
+        ),
+        extent: ClipExtent::Absolute(
+            MediaDuration::new(i64::try_from(end_frame - start_frame).unwrap(), 1, RATE).unwrap(),
+        ),
+    }
+}
+
+fn natural_playback(offset: i64, frames: i64) -> ClipPlayback {
+    ClipPlayback {
+        source_region: SourceRange::try_new(
+            SourceFrame::new(offset).unwrap(),
+            SourceFrame::new(offset + frames).unwrap(),
+        )
+        .unwrap(),
+        mapping: PlaybackMapping::Natural,
+    }
+}
+
+fn sha(byte: u8) -> String {
+    format!("sha256:{}", format!("{byte:02x}").repeat(32))
+}
+
+struct TrackFixture {
+    source: SourceId,
+    clip: ClipId,
+}
+
+fn base() -> (ProjectController, TrackFixture, ClipId) {
+    let mut c = controller();
+    apply(&mut c, ProjectOp::AddTrack { name: "t".into() });
+    let track = *c.live().tracks.keys().next_back().unwrap();
+    apply(&mut c, ProjectOp::AddTrackStrip { track_id: track });
+    apply(&mut c, ProjectOp::AddLane { track_id: track });
+    let lane = *c.live().tracks[&track].lane_ids.last().unwrap();
+    apply(&mut c, ProjectOp::RegisterAsset { digest: sha(0xA1) });
+    let asset = *c.live().assets.keys().next_back().unwrap();
+    apply(
+        &mut c,
+        ProjectOp::RegisterSource {
+            asset_id: asset,
+            content_digest: sha(0xA1),
+        },
+    );
+    let source = *c.live().sources.keys().next_back().unwrap();
+    apply(
+        &mut c,
+        ProjectOp::SetSourceState {
+            source_id: source,
+            state: SourceState::Verified,
+        },
+    );
+    apply(
+        &mut c,
+        ProjectOp::AddClip {
+            lane_id: lane,
+            source_id: source,
+            placement: media_clip_placement(0, CLIP_FRAMES),
+            playback: natural_playback(0, i64::try_from(CLIP_FRAMES).unwrap()),
+        },
+    );
+    let clip = *c.live().clips.keys().next_back().unwrap();
+    apply(&mut c, ProjectOp::RegisterAsset { digest: sha(0xB2) });
+    let asset_b = *c.live().assets.keys().next_back().unwrap();
+    apply(
+        &mut c,
+        ProjectOp::RegisterSource {
+            asset_id: asset_b,
+            content_digest: sha(0xB2),
+        },
+    );
+    let source_b = *c.live().sources.keys().next_back().unwrap();
+    apply(
+        &mut c,
+        ProjectOp::SetSourceState {
+            source_id: source_b,
+            state: SourceState::Verified,
+        },
+    );
+    apply(
+        &mut c,
+        ProjectOp::AddClip {
+            lane_id: lane,
+            source_id: source_b,
+            placement: media_clip_placement(0, CLIP_FRAMES),
+            playback: natural_playback(0, i64::try_from(CLIP_FRAMES).unwrap()),
+        },
+    );
+    let shared_clip = *c.live().clips.keys().next_back().unwrap();
+    (c, TrackFixture { source, clip }, shared_clip)
+}
+
+fn temporal() -> TemporalDomain {
+    TemporalDomain {
+        sample_rate_hz: RATE,
+        channels: 2,
+        format: PcmFormat::F32,
+        interval: FrameInterval::new(0, CLIP_FRAMES).unwrap(),
+        preroll_frames: 0,
+        warmup_frames: 0,
+        tail_frames: 480,
+        lookahead_frames: 64,
+        pdc_frames: 32,
+        clock: ClockDependency::None,
+        loop_region: None,
+        seek_boundaries: Vec::new(),
+    }
+}
+
+fn renderer() -> RendererProfile {
+    RendererProfile {
+        renderer_id: "test-render".into(),
+        renderer_version: "0".into(),
+        compatibility_profile: ContentDigest::sha256(b"compat-v1"),
+        precision: RenderPrecision::F32,
+        backend: "offline".into(),
+        seed: 0,
+        denormal_mode: DenormalMode::Preserve,
+    }
+}
+
+fn output(boundary: &RenderBoundary) -> OutputContract {
+    OutputContract {
+        ports: boundary
+            .ports
+            .iter()
+            .map(|p| OutputPortContract {
+                port: *p,
+                channels: 2,
+                format: PcmFormat::F32,
+            })
+            .collect(),
+    }
+}
+
+struct BranchFixture {
+    controller: ProjectController,
+    store: InMemoryBranchContentStore,
+    adapter: FakeDomainAdapter,
+    resolver: SnapshotResolver,
+}
+
+impl BranchFixture {
+    fn new(c: ProjectController) -> Self {
+        Self {
+            controller: c,
+            store: InMemoryBranchContentStore::default(),
+            adapter: FakeDomainAdapter::new(),
+            resolver: SnapshotResolver::new(),
+        }
+    }
+
+    fn fork(&mut self, scope: VariantScope) -> synvelis_project::variant::ForkReceipt {
+        fork_variant_set(
+            &mut self.controller,
+            &self.adapter,
+            &mut self.store,
+            &self.resolver,
+            scope,
+            &SnapshotCancel::new(),
+        )
+        .unwrap()
+    }
+
+    fn edit(&mut self, set: VariantSetId, branch: BranchId, op: ProjectOp) {
+        let expected = self.controller.live().variant_sets[&set].branches[&branch]
+            .content
+            .revision();
+        edit_branch(
+            &mut self.controller,
+            &self.adapter,
+            &mut self.store,
+            &BranchEditIntent {
+                variant_set: set,
+                branch,
+                expected_branch_revision: expected,
+                op,
+            },
+        )
+        .unwrap();
+    }
+
+    fn target(&self, set: VariantSetId, branch: BranchId) -> RenderBranchTarget<'_> {
+        RenderBranchTarget {
+            variant_set: set,
+            branch,
+            store: &self.store,
+        }
+    }
+}
+
+static PLUGINS: NoPluginStates = NoPluginStates;
+static ASSETS: NoExternalAssets = NoExternalAssets;
+
+struct RenderFixture {
+    boundary: RenderBoundary,
+    output: OutputContract,
+    env: RecipeEnvironment<'static>,
+}
+
+fn render_fixture(project: &Project) -> RenderFixture {
+    let resolved = resolve_render_project(project, None).unwrap();
+    let boundary = RenderBoundary::master(&resolved.project).unwrap();
+    RenderFixture {
+        output: output(&boundary),
+        boundary,
+        env: RecipeEnvironment {
+            plugin_states: &PLUGINS,
+            external_assets: &ASSETS,
+        },
+    }
+}
+
+fn request(
+    rf: &RenderFixture,
+    live_revision: ProjectRevision,
+    span: FrameInterval,
+) -> BranchRenderProjectionRequest<'_> {
+    BranchRenderProjectionRequest {
+        boundary: rf.boundary.clone(),
+        temporal: temporal(),
+        renderer: renderer(),
+        output: rf.output.clone(),
+        environment: &rf.env,
+        live_revision,
+        intended_use: IntendedUse::Exact,
+        requested_span: span,
+        required_ports: rf.output.ports.clone(),
+        trust_scope: TrustScope::Local,
+        project_schema_version: SCHEMA_VERSION,
+        render_input_schema_version: RENDER_INPUT_SCHEMA_VERSION,
+    }
+}
+
+fn view(
+    fixture: &BranchFixture,
+    artifacts: &dyn ArtifactStore,
+    set: VariantSetId,
+    branch: BranchId,
+    req: &BranchRenderProjectionRequest<'_>,
+) -> BranchRenderView {
+    resolve_branch_render_view(
+        fixture.controller.live(),
+        fixture.target(set, branch),
+        artifacts,
+        req,
+    )
+    .expect("branch render view")
+}
+
+fn resolved_parts(view: &BranchRenderView) -> (&RenderRecipeV1, RecipeKey) {
+    let RecipeResolution::Resolved { recipe, key, .. } = &view.recipe else {
+        panic!("expected resolved recipe, got {:?}", view.recipe);
+    };
+    (recipe, *key)
+}
+
+fn evaluated(
+    view: &BranchRenderView,
+) -> (
+    &synvelis_render::artifact::CacheLookupResult,
+    &BranchRenderCoverage,
+    &[synvelis_render::artifact::BranchArtifactReferenceState],
+) {
+    let BranchArtifactProjection::Evaluated {
+        lookup,
+        references,
+        coverage,
+    } = &view.artifact
+    else {
+        panic!("expected evaluated artifact projection");
+    };
+    (lookup, coverage, references)
+}
+
+fn sample(f: usize, c: usize) -> i16 {
+    (((i32::try_from(f).unwrap() + i32::try_from(c).unwrap() * 7) % 97) as i16) * 100
+}
+
+fn wav_i16(frames: usize) -> Vec<u8> {
+    let data_len = frames * 2 * 2;
+    let mut out = Vec::with_capacity(44 + data_len);
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&(u32::try_from(36 + data_len).unwrap()).to_le_bytes());
+    out.extend_from_slice(b"WAVEfmt ");
+    out.extend_from_slice(&16u32.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&2u16.to_le_bytes());
+    out.extend_from_slice(&RATE.to_le_bytes());
+    out.extend_from_slice(&(RATE * 4).to_le_bytes());
+    out.extend_from_slice(&4u16.to_le_bytes());
+    out.extend_from_slice(&16u16.to_le_bytes());
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&(u32::try_from(data_len).unwrap()).to_le_bytes());
+    for f in 0..frames {
+        for c in 0..2usize {
+            out.extend_from_slice(&sample(f, c).to_le_bytes());
+        }
+    }
+    out
+}
+
+fn draft_for(key: RecipeKey, recipe: &RenderRecipeV1, frames: u64) -> ArtifactDraft {
+    ArtifactDraft {
+        recipe_key: key,
+        target: recipe.target.clone(),
+        snapshot: None,
+        temporal: TemporalDomain {
+            interval: FrameInterval::new(0, frames).unwrap(),
+            ..temporal()
+        },
+        cut_frames: 0,
+        latency_frames: 0,
+        ports: recipe
+            .output_contract
+            .ports
+            .iter()
+            .map(|p| ArtifactPortSpec {
+                port: p.port,
+                channels: p.channels,
+                channel_offset: 0,
+                format: p.format,
+            })
+            .collect(),
+        codec: CodecDescriptor {
+            container: "wav".to_owned(),
+            codec: "pcm".to_owned(),
+            class: CodecClass::Lossless,
+        },
+        renderer: renderer(),
+        reproducibility: ArtifactReproducibility::BitExactCertified,
+        provenance: ArtifactProvenance {
+            produced_by: "test/rcp05-branch-render".to_owned(),
+            job_id: None,
+        },
+        trust: None,
+    }
+}
+
+fn publish_for(
+    store: &mut InMemoryArtifactStore,
+    key: RecipeKey,
+    recipe: &RenderRecipeV1,
+    reference: Option<ArtifactReference>,
+) -> (RenderArtifactId, ArtifactManifest) {
+    let frames = CLIP_FRAMES;
+    let draft = draft_for(key, recipe, frames);
+    let bytes = wav_i16(usize::try_from(frames).unwrap());
+    let expectation = PublishExpectation {
+        frame_count: frames,
+        sample_rate_hz: RATE,
+        channels: 2,
+        codec: "pcm".to_owned(),
+        container: "wav".to_owned(),
+    };
+    match publish_artifact(store, &draft, &bytes, &expectation, None, None, reference) {
+        PublishOutcome::Published { artifact, manifest } => (artifact, *manifest),
+        other => panic!("expected Published, got {other:?}"),
+    }
+}
+
+type ArtifactState = Vec<(
+    RenderArtifactId,
+    Vec<u8>,
+    bool,
+    u64,
+    bool,
+    Vec<ReferenceRecord>,
+    Option<Vec<u8>>,
+)>;
+
+fn artifact_state(store: &InMemoryArtifactStore) -> ArtifactState {
+    store
+        .artifacts()
+        .unwrap()
+        .into_iter()
+        .map(|record| {
+            let manifest = verify_manifest(&record.id, &record.manifest_bytes).unwrap();
+            let blob = store.read_blob(&manifest.content_digest).unwrap();
+            let refs = store.references(&record.id).unwrap();
+            (
+                record.id,
+                record.manifest_bytes,
+                record.blob_present,
+                record.published_tick,
+                record.quarantined,
+                refs,
+                blob,
+            )
+        })
+        .collect()
+}
+
+fn assert_read_only<T>(
+    fixture: &BranchFixture,
+    artifacts: &InMemoryArtifactStore,
+    f: impl FnOnce() -> T,
+) -> T {
+    let project_before = fixture.controller.live().clone();
+    let branch_before = (fixture.store.len(), format!("{:?}", fixture.store));
+    let artifact_before = artifact_state(artifacts);
+    let out = f();
+    assert_eq!(
+        *fixture.controller.live(),
+        project_before,
+        "projection mutated project"
+    );
+    assert_eq!(
+        (fixture.store.len(), format!("{:?}", fixture.store)),
+        branch_before,
+        "projection mutated branch content store"
+    );
+    assert_eq!(
+        artifact_state(artifacts),
+        artifact_before,
+        "projection mutated artifact store/blob/reference state"
+    );
+    out
+}
+
+fn branch_ref(set: VariantSetId, branch: BranchId) -> ArtifactReference {
+    ArtifactReference::LiveBranch {
+        project_id: ProjectId::new(PROJECT_ID),
+        variant_set: set,
+        branch,
+    }
+}
+
+fn audio_scope(clip: ClipId) -> VariantScope {
+    VariantScope::AudioClip { clip }
+}
+
+#[test]
+fn rcp05_fork_shares_recipe_artifact_and_keeps_reference_states_typed() {
+    let (c, fx, _) = base();
+    let mut fixture = BranchFixture::new(c);
+    let receipt = fixture.fork(audio_scope(fx.clip));
+    let set = receipt.variant_set;
+    let candidate = receipt.candidate;
+    let adopted = receipt.adopted;
+    let rf = render_fixture(fixture.controller.live());
+    let req = request(
+        &rf,
+        fixture.controller.live_revision(),
+        FrameInterval::new(0, CLIP_FRAMES).unwrap(),
+    );
+    let mut artifacts = InMemoryArtifactStore::new();
+
+    let first = assert_read_only(&fixture, &artifacts, || {
+        view(&fixture, &artifacts, set, adopted, &req)
+    });
+    let second = assert_read_only(&fixture, &artifacts, || {
+        view(&fixture, &artifacts, set, candidate, &req)
+    });
+    let (recipe, key) = resolved_parts(&first);
+    let (_, candidate_key) = resolved_parts(&second);
+    assert_eq!(
+        key, candidate_key,
+        "fork did not share acoustic recipe identity"
+    );
+    assert_ne!(first.authority.branch, second.authority.branch);
+    assert_ne!(
+        first.authority.payload_digest,
+        second.authority.payload_digest
+    );
+    assert_eq!(first.context, second.context);
+
+    let (artifact, _) = publish_for(&mut artifacts, key, recipe, Some(branch_ref(set, adopted)));
+    artifacts
+        .attach_reference(&artifact, branch_ref(set, candidate))
+        .unwrap();
+    let first = assert_read_only(&fixture, &artifacts, || {
+        view(&fixture, &artifacts, set, adopted, &req)
+    });
+    let second = assert_read_only(&fixture, &artifacts, || {
+        view(&fixture, &artifacts, set, candidate, &req)
+    });
+    for projection in [&first, &second] {
+        let (lookup_result, coverage, references) = evaluated(projection);
+        assert!(
+            matches!(lookup_result.outcome, LookupOutcome::EligibleExact { artifact: id } if id == artifact)
+        );
+        assert!(
+            matches!(coverage, BranchRenderCoverage::Exact { artifact: id } if *id == artifact)
+        );
+        assert_eq!(references.len(), 1);
+        assert_eq!(references[0].artifact, artifact);
+        assert_eq!(references[0].references.len(), 2);
+        assert!(references[0].references.iter().all(|record| matches!(
+            record.state,
+            synvelis_render::artifact::store::RefState::Active
+        )));
+        let branches = references[0]
+            .references
+            .iter()
+            .map(|record| match &record.reference {
+                ArtifactReference::LiveBranch { branch, .. } => *branch,
+                other => panic!("unexpected reference {other:?}"),
+            })
+            .collect::<Vec<_>>();
+        assert!(branches.contains(&adopted));
+        assert!(branches.contains(&candidate));
+    }
+}
+
+#[test]
+fn rcp05_scoped_edit_moves_only_target_and_old_artifact_is_not_exact() {
+    let (c, fx, _) = base();
+    let mut fixture = BranchFixture::new(c);
+    let receipt = fixture.fork(audio_scope(fx.clip));
+    let set = receipt.variant_set;
+    let candidate = receipt.candidate;
+    let adopted = receipt.adopted;
+    let rf = render_fixture(fixture.controller.live());
+    let req = request(
+        &rf,
+        fixture.controller.live_revision(),
+        FrameInterval::new(0, CLIP_FRAMES).unwrap(),
+    );
+    let mut artifacts = InMemoryArtifactStore::new();
+    let before = view(&fixture, &artifacts, set, adopted, &req);
+    let (recipe, before_key) = resolved_parts(&before);
+    let (artifact, _) = publish_for(
+        &mut artifacts,
+        before_key,
+        recipe,
+        Some(branch_ref(set, adopted)),
+    );
+    let live_before = fixture.controller.live().clone();
+    let adopted_before = before.clone();
+
+    fixture.edit(
+        set,
+        candidate,
+        ProjectOp::SetClipMuted {
+            clip_id: fx.clip,
+            muted: true,
+        },
+    );
+
+    let edited = assert_read_only(&fixture, &artifacts, || {
+        view(&fixture, &artifacts, set, candidate, &req)
+    });
+    let sibling = assert_read_only(&fixture, &artifacts, || {
+        view(&fixture, &artifacts, set, adopted, &req)
+    });
+    let (_, edited_key) = resolved_parts(&edited);
+    let (_, sibling_key) = resolved_parts(&sibling);
+    assert_ne!(
+        edited_key, before_key,
+        "scoped edit did not move target key"
+    );
+    assert_eq!(sibling_key, before_key, "scoped edit invalidated sibling");
+    assert_ne!(edited.context.scope_digest, before.context.scope_digest);
+    assert_eq!(sibling.context, adopted_before.context);
+    assert_eq!(
+        fixture.controller.live().clips,
+        live_before.clips,
+        "branch edit leaked into live clips"
+    );
+    assert_eq!(
+        fixture.controller.live().sources,
+        live_before.sources,
+        "branch edit leaked into live sources"
+    );
+
+    let (edited_lookup, edited_coverage, _) = evaluated(&edited);
+    assert!(
+        matches!(edited_lookup.outcome, LookupOutcome::Missing),
+        "old artifact must not be current Exact: {:?}",
+        edited_lookup.outcome
+    );
+    assert!(matches!(
+        edited_coverage,
+        BranchRenderCoverage::NotCovered { .. }
+    ));
+    let (sibling_lookup, sibling_coverage, _) = evaluated(&sibling);
+    assert!(
+        matches!(sibling_lookup.outcome, LookupOutcome::EligibleExact { artifact: id } if id == artifact)
+    );
+    assert!(
+        matches!(sibling_coverage, BranchRenderCoverage::Exact { artifact: id } if *id == artifact)
+    );
+}
+
+#[test]
+fn rcp05_shared_upstream_edit_moves_both_dependent_branches() {
+    let (c, fx, shared_clip) = base();
+    let mut fixture = BranchFixture::new(c);
+    let receipt = fixture.fork(audio_scope(fx.clip));
+    let set = receipt.variant_set;
+    let candidate = receipt.candidate;
+    let adopted = receipt.adopted;
+    let rf = render_fixture(fixture.controller.live());
+    let req = request(
+        &rf,
+        fixture.controller.live_revision(),
+        FrameInterval::new(0, CLIP_FRAMES).unwrap(),
+    );
+    let artifacts = InMemoryArtifactStore::new();
+    let before_adopted = view(&fixture, &artifacts, set, adopted, &req);
+    let before_candidate = view(&fixture, &artifacts, set, candidate, &req);
+
+    apply(
+        &mut fixture.controller,
+        ProjectOp::SetClipMuted {
+            clip_id: shared_clip,
+            muted: true,
+        },
+    );
+    let req_after = request(
+        &rf,
+        fixture.controller.live_revision(),
+        FrameInterval::new(0, CLIP_FRAMES).unwrap(),
+    );
+    let after_adopted = view(&fixture, &artifacts, set, adopted, &req_after);
+    let after_candidate = view(&fixture, &artifacts, set, candidate, &req_after);
+    let (_, before_key) = resolved_parts(&before_adopted);
+    for (before, after) in [
+        (&before_adopted, &after_adopted),
+        (&before_candidate, &after_candidate),
+    ] {
+        let (_, after_key) = resolved_parts(after);
+        assert_ne!(
+            after_key, before_key,
+            "shared upstream edit did not invalidate dependent branch"
+        );
+        assert_eq!(
+            after.context.scope_digest, before.context.scope_digest,
+            "shared edit must not rewrite scope identity"
+        );
+        assert_ne!(
+            after.context.shared_context_digest,
+            before.context.shared_context_digest
+        );
+    }
+    assert_eq!(
+        resolved_parts(&after_adopted).1,
+        resolved_parts(&after_candidate).1
+    );
+}
+
+struct NoopRuntime;
+
+impl RuntimePublish for NoopRuntime {
+    fn publish(&self, _request: &RuntimePublishRequest) -> RuntimePublishEvidence {
+        RuntimePublishEvidence {
+            state: RuntimePublishState::NotRequested,
+            detail: None,
+        }
+    }
+}
+
+#[test]
+fn rcp05_undo_redo_save_reload_re_resolve_same_authority_state() {
+    let (c, fx, _) = base();
+    let mut fixture = BranchFixture::new(c);
+    let receipt = fixture.fork(audio_scope(fx.clip));
+    let set = receipt.variant_set;
+    let candidate = receipt.candidate;
+    let rf = render_fixture(fixture.controller.live());
+    let mut artifacts = InMemoryArtifactStore::new();
+
+    fixture.edit(
+        set,
+        candidate,
+        ProjectOp::SetClipMuted {
+            clip_id: fx.clip,
+            muted: true,
+        },
+    );
+    let req = request(
+        &rf,
+        fixture.controller.live_revision(),
+        FrameInterval::new(0, CLIP_FRAMES).unwrap(),
+    );
+    let edited = view(&fixture, &artifacts, set, candidate, &req);
+    let (edited_recipe, edited_key) = resolved_parts(&edited);
+    let (artifact, _) = publish_for(
+        &mut artifacts,
+        edited_key,
+        edited_recipe,
+        Some(branch_ref(set, candidate)),
+    );
+    let edited = view(&fixture, &artifacts, set, candidate, &req);
+    assert!(
+        matches!(evaluated(&edited).0.outcome, LookupOutcome::EligibleExact { artifact: id } if id == artifact)
+    );
+
+    assert!(
+        fixture.controller.undo().unwrap(),
+        "branch edit undo missing"
+    );
+    let req_undo = request(
+        &rf,
+        fixture.controller.live_revision(),
+        FrameInterval::new(0, CLIP_FRAMES).unwrap(),
+    );
+    let undone = view(&fixture, &artifacts, set, candidate, &req_undo);
+    let (_, undone_key) = resolved_parts(&undone);
+    assert_ne!(undone_key, edited_key);
+    assert!(
+        matches!(evaluated(&undone).0.outcome, LookupOutcome::Missing),
+        "old artifact promoted after undo"
+    );
+
+    assert!(
+        fixture.controller.redo().unwrap(),
+        "branch edit redo missing"
+    );
+    let req_redo = request(
+        &rf,
+        fixture.controller.live_revision(),
+        FrameInterval::new(0, CLIP_FRAMES).unwrap(),
+    );
+    let redone = view(&fixture, &artifacts, set, candidate, &req_redo);
+    let (_, redone_key) = resolved_parts(&redone);
+    assert_eq!(redone_key, edited_key);
+    assert!(
+        matches!(evaluated(&redone).0.outcome, LookupOutcome::EligibleExact { artifact: id } if id == artifact)
+    );
+
+    let mut project_store = InMemoryStore::new();
+    fixture.controller.save(&mut project_store).unwrap();
+    let mut reloaded = ProjectController::new(
+        Project::new(ProjectId::new(PROJECT_ID), "placeholder"),
+        Box::new(CounterIdGenerator::new(1)),
+    );
+    reloaded.load(&project_store).unwrap();
+    let reloaded_fixture = BranchFixture {
+        controller: reloaded,
+        store: fixture.store.clone(),
+        adapter: FakeDomainAdapter::new(),
+        resolver: SnapshotResolver::new(),
+    };
+    let req_reload = request(
+        &rf,
+        reloaded_fixture.controller.live_revision(),
+        FrameInterval::new(0, CLIP_FRAMES).unwrap(),
+    );
+    let reloaded_view = assert_read_only(&reloaded_fixture, &artifacts, || {
+        view(&reloaded_fixture, &artifacts, set, candidate, &req_reload)
+    });
+    let (_, reloaded_key) = resolved_parts(&reloaded_view);
+    assert_eq!(
+        reloaded_key, edited_key,
+        "save/reload did not re-resolve same acoustic identity"
+    );
+    assert_eq!(
+        reloaded_view.authority.payload_digest,
+        redone.authority.payload_digest
+    );
+    assert!(
+        matches!(evaluated(&reloaded_view).0.outcome, LookupOutcome::EligibleExact { artifact: id } if id == artifact)
+    );
+}
+
+#[test]
+fn rcp05_active_and_pending_roots_keep_gc_and_release_collects_by_contract() {
+    let (c, fx, _) = base();
+    let mut fixture = BranchFixture::new(c);
+    let receipt = fixture.fork(audio_scope(fx.clip));
+    let set = receipt.variant_set;
+    let candidate = receipt.candidate;
+    let adopted = receipt.adopted;
+    let rf = render_fixture(fixture.controller.live());
+    let req = request(
+        &rf,
+        fixture.controller.live_revision(),
+        FrameInterval::new(0, CLIP_FRAMES).unwrap(),
+    );
+    let mut artifacts = InMemoryArtifactStore::new();
+    let initial = view(&fixture, &artifacts, set, adopted, &req);
+    let (recipe, key) = resolved_parts(&initial);
+    let (artifact, manifest) =
+        publish_for(&mut artifacts, key, recipe, Some(branch_ref(set, adopted)));
+    artifacts
+        .attach_reference(&artifact, branch_ref(set, candidate))
+        .unwrap();
+    let source_digest_before = fixture.controller.live().sources[&fx.source]
+        .content_digest
+        .clone();
+    let blob_digest = manifest.content_digest;
+
+    artifacts.advance_clock(100_000);
+    let report = sweep(&mut artifacts, &GcPolicy { grace_ticks: 0 }).unwrap();
+    assert!(report.kept_reachable.contains(&artifact));
+
+    artifacts
+        .release_reference(&artifact, &branch_ref(set, adopted))
+        .unwrap();
+    let report = sweep(&mut artifacts, &GcPolicy { grace_ticks: 0 }).unwrap();
+    assert!(
+        report.kept_reachable.contains(&artifact),
+        "candidate Active root did not retain artifact"
+    );
+
+    artifacts
+        .pend_reference(&artifact, &branch_ref(set, candidate))
+        .unwrap();
+    let projected = assert_read_only(&fixture, &artifacts, || {
+        view(&fixture, &artifacts, set, candidate, &req)
+    });
+    let (_, coverage, references) = evaluated(&projected);
+    assert!(matches!(coverage, BranchRenderCoverage::Exact { artifact: id } if *id == artifact));
+    assert!(references[0].references.iter().any(|record| matches!(
+        record.state,
+        synvelis_render::artifact::store::RefState::Pending
+    )));
+    let report = sweep(&mut artifacts, &GcPolicy { grace_ticks: 0 }).unwrap();
+    assert!(
+        report.kept_reachable.contains(&artifact),
+        "Pending root must conservatively retain artifact"
+    );
+
+    artifacts
+        .release_reference(&artifact, &branch_ref(set, candidate))
+        .unwrap();
+    let report = sweep(&mut artifacts, &GcPolicy { grace_ticks: 0 }).unwrap();
+    assert!(report.collected.contains(&artifact));
+    assert!(artifacts.read_blob(&blob_digest).unwrap().is_none());
+    assert_eq!(
+        fixture.controller.live().sources[&fx.source].content_digest,
+        source_digest_before,
+        "artifact GC touched raw project source state"
+    );
+    let after = view(&fixture, &artifacts, set, candidate, &req);
+    assert!(matches!(
+        evaluated(&after).0.outcome,
+        LookupOutcome::Missing
+    ));
+}
+
+#[test]
+fn rcp05_negative_oracles_never_promote_to_exact() {
+    let (c, fx, _) = base();
+    let mut fixture = BranchFixture::new(c);
+    let receipt = fixture.fork(audio_scope(fx.clip));
+    let set = receipt.variant_set;
+    let candidate = receipt.candidate;
+    let rf = render_fixture(fixture.controller.live());
+    let req = request(
+        &rf,
+        fixture.controller.live_revision(),
+        FrameInterval::new(0, CLIP_FRAMES).unwrap(),
+    );
+    let mut artifacts = InMemoryArtifactStore::new();
+    let initial = view(&fixture, &artifacts, set, candidate, &req);
+    let (recipe, key) = resolved_parts(&initial);
+    let (artifact, _) = publish_for(
+        &mut artifacts,
+        key,
+        recipe,
+        Some(branch_ref(set, candidate)),
+    );
+
+    let short = FrameInterval::new(0, CLIP_FRAMES + 1).unwrap();
+    let wide_req = request(&rf, fixture.controller.live_revision(), short);
+    let wide = view(&fixture, &artifacts, set, candidate, &wide_req);
+    let (_, wide_coverage, _) = evaluated(&wide);
+    assert!(
+        matches!(
+            wide_coverage,
+            BranchRenderCoverage::NotCovered {
+                rejection: Some(FitRejection::InsufficientSpan),
+                ..
+            }
+        ),
+        "insufficient span was not typed: {wide_coverage:?}"
+    );
+
+    artifacts.quarantine(&artifact, "test corruption");
+    let corrupt = assert_read_only(&fixture, &artifacts, || {
+        view(&fixture, &artifacts, set, candidate, &req)
+    });
+    assert!(matches!(
+        evaluated(&corrupt).0.outcome,
+        LookupOutcome::Corrupt
+    ));
+    assert!(matches!(
+        evaluated(&corrupt).1,
+        BranchRenderCoverage::NotCovered { .. }
+    ));
+}
+
+#[test]
+fn rcp05_adopt_is_single_cas_and_branch_pinned_reference_remains_resolvable() {
+    let (c, fx, _) = base();
+    let mut fixture = BranchFixture::new(c);
+    let receipt = fixture.fork(audio_scope(fx.clip));
+    let set = receipt.variant_set;
+    let candidate = receipt.candidate;
+    fixture.edit(
+        set,
+        candidate,
+        ProjectOp::SetClipMuted {
+            clip_id: fx.clip,
+            muted: true,
+        },
+    );
+    let rf = render_fixture(fixture.controller.live());
+    let req = request(
+        &rf,
+        fixture.controller.live_revision(),
+        FrameInterval::new(0, CLIP_FRAMES).unwrap(),
+    );
+    let mut artifacts = InMemoryArtifactStore::new();
+    let before = view(&fixture, &artifacts, set, candidate, &req);
+    let (recipe, key) = resolved_parts(&before);
+    let (artifact, _) = publish_for(
+        &mut artifacts,
+        key,
+        recipe,
+        Some(branch_ref(set, candidate)),
+    );
+    let before_revision = fixture.controller.live_revision();
+    let intent = AdoptIntent {
+        variant_set: set,
+        branch: candidate,
+        expected_project_revision: before_revision,
+        expected_branch_revision: fixture.controller.live().variant_sets[&set].branches[&candidate]
+            .content
+            .revision(),
+        expected_scope_digest: scope_digest(fixture.controller.live(), &audio_scope(fx.clip))
+            .unwrap(),
+        approval: ApplyApproval {
+            ticket: "approve".into(),
+        },
+    };
+    let noop = NoopRuntime;
+    let adopt = adopt_branch(
+        &mut fixture.controller,
+        &mut fixture.store,
+        &AdoptSources {
+            assets: None,
+            plugins: None,
+            runtime: &noop,
+        },
+        &intent,
+    )
+    .unwrap();
+    assert!(adopt.project.committed);
+    assert_eq!(
+        adopt.after_revision.0,
+        adopt.before_revision.0 + 1,
+        "adopt was not exactly one project CAS"
+    );
+
+    let req_after = request(
+        &rf,
+        fixture.controller.live_revision(),
+        FrameInterval::new(0, CLIP_FRAMES).unwrap(),
+    );
+    let after = assert_read_only(&fixture, &artifacts, || {
+        view(&fixture, &artifacts, set, candidate, &req_after)
+    });
+    assert!(
+        matches!(evaluated(&after).0.outcome, LookupOutcome::EligibleExact { artifact: id } if id == artifact)
+    );
+}
