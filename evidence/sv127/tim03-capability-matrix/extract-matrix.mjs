@@ -53,11 +53,25 @@ for (const format of ["clap", "vst3"]) {
     instrument.measurement_provenance.rf628.run_metadata.expected,
     instrument.measurement_provenance.rf628.run_metadata.observed,
   );
+  assert.equal(instrument.measurement_provenance.oracle_id, "synvelis.tim03.note-off-release/v1");
+  assert.equal(instrument.oracle.peer_laws.note_on_onset, "synvelis.tim03.note-on-onset/v1");
+  assert.equal(instrument.oracle.peer_laws.note_off_release, "synvelis.tim03.note-off-release/v1");
+  assert.equal(instrument.block_geometry.run_blocks, 106);
   assert.equal(instrument.oracle.observation.onset_output_frame, 612);
   assert.equal(instrument.oracle.observation.measured_first_nonzero_frame, 612);
   assert.equal(instrument.oracle.observation.onset_sample, -1.0);
+  assert.equal(instrument.oracle.observation.note_off_output_frame, 24612);
+  assert.equal(instrument.oracle.observation.release_complete_output_frame, 27012);
+  assert.equal(instrument.oracle.observation.post_release_exact_silence_frames, 124);
+  assert.equal(
+    instrument.oracle.observation.expected_pcm_sha256,
+    instrument.oracle.observation.observed_pcm_sha256,
+  );
+  assert.equal(instrument.oracle.observation.output_loss_boundary.fresh_tail_delivery_claimed, false);
   assert.equal(instrument.production_wiring.caller_supplied_transport_info, false);
   assert.equal(instrument.production_wiring.direct_endpoint_injection, false);
+  assert.deepEqual(instrument.production_wiring.compiled_note_off_frame, [33700]);
+  assert.equal(instrument.production_wiring.staged_note_event_count, 2);
   instrument.measurement_provenance.canonical_exit_code = Number(exitCode);
 }
 assert.equal(rows.length, 24);
