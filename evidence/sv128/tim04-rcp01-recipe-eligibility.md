@@ -49,6 +49,10 @@
 - `synvelis-render` persisted projection は変更していない。projection test は補助証拠として記録する。
 - RT callback/state-save path に filesystem IO は追加していない。seam は pure data transformation である。
 
+## Branch CI observation
+
+PR #855 作成直後の head `58dfd5a0302a4e75461c7ccaa1bb452a79cfe192` に対して `gh pr checks 855 --repo scarecrow173/synvelis` を実行したが、`no checks reported` であった。これは empty checks を Pass と読み替えない NotRun である。`.github/workflows/ci.yml` は workflow_dispatch 専用で、Daily CI が main 検証を担うため、branch push による必須 CI はこの slice の完了ゲートにしない。
+
 ## Non-claims / 残件
 
 - Issue #128 全体、Windows Virtual-first 製品受入、実 VST3/CLAP/AU、市販 plugin、物理機材、AudioLens cross-gate、3OS final acceptance は `NotRun`。
