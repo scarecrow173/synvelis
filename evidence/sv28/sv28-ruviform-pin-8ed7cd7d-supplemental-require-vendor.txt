@@ -1,0 +1,9 @@
+command: mise exec -- node tools/check-ruviform-rev.mjs --require-vendor
+os: Windows x64
+validation_root: G:/sv28pin8e
+started_utc: 2026-12-05T03:31:11Z
+
+check-ruviform-rev: resolved 8ed7cd7dd8e5e42eb43fe9bc280ed77f1eabd677 (36 lockfile sources, lockfile-primary, REV match)
+
+exit_code: 0
+finished_utc: 2026-12-05T03:31:12Z

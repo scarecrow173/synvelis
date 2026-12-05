@@ -1,0 +1,10 @@
+command: mise run check-headless-deps
+os: Windows x64
+validation_root: G:/sv28pin8e
+started_utc: 2026-12-05T03:50:40Z
+
+[check-headless-deps] $ node tools/check-headless-deps.mjs
+check-headless-deps: no GUI framework deps in 12 headless crates
+
+exit_code: 0
+finished_utc: 2026-12-05T03:50:50Z

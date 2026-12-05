@@ -1,0 +1,32 @@
+command: SYNVELIS_TIM04_L1_EVIDENCE_DIR=G:/orca/workspaces/synvelis/sv28-pin-8ed7cd7d/evidence/sv28/sv28-ruviform-pin-8ed7cd7d-tim04-l1 mise run test-tim04-l1
+os: Windows x64
+validation_root: G:/sv28pin8e
+started_utc: 2026-12-05T03:51:33Z
+
+[test-tim04-l1] $ cargo build --locked -p ruviform-plugin-test-vst3 -p ruviform-plugin-test-clap && cargo build --locked -p synvelis-player --bin tim04-l1-plugin-runner && cargo test --locked -p synvelis-player --test tim04_l1_abi_state -- --ignored --test-threads=1 --nocapture
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.55s
+   Compiling clack-extensions v0.2.0
+   Compiling ruviform-plugin-clap v0.1.0 (https://github.com/scarecrow173/ruviform.git#8ed7cd7d)
+   Compiling synvelis-player v0.1.0 (G:\sv28pin8e\crates\synvelis-player)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 9.46s
+mbx[cache]: 1 hits, 2 misses, 1 bypassed; 0 B downloaded, 0 B uploaded, 141.4 MiB stored locally
+mbx[savings]: escorted 19.2 TiB logical of ownerless outputs off the premises.
+   Compiling synvelis-player v0.1.0 (G:\sv28pin8e\crates\synvelis-player)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 6.24s
+     Running tests\tim04_l1_abi_state.rs (target\debug\deps\tim04_l1_abi_state-70d61df151ba0364.exe)
+
+running 5 tests
+test l1_fault_projection_and_old_blob_protection ... ok
+test l1_permission_fault_matrix_real_rfst ... mbx[progress]: 15s elapsed; 1 hits, 1 misses, 0 bypassed, 0 not looked up; ~822.7ms compiler work saved
+ok
+test l1_scan_lifecycle_and_capture_quality_matrix ... ok
+test l1_stateful_offline_attestation ... ok
+test l1_stateful_save_mutate_restore_save_roundtrip ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 22.84s
+
+mbx[cache]: 1 hits, 1 misses; 0 B downloaded, 0 B uploaded, 210.4 MiB stored locally
+mbx[savings]: 6d 22h saved across 12995 builds. put it toward something with a progress bar.
+
+exit_code: 0
+finished_utc: 2026-12-05T03:52:16Z
