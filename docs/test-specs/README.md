@@ -585,3 +585,4 @@ Directory: `docs/test-specs`
 | — | TIM-03 observability adoption テスト仕様 | — | [tim-03-observability-adoption.md](./tim-03-observability-adoption.md) |
 | TSPEC-SV28ObsNoninterference01 | SV28 OBS non-interference oracle test spec | approved | [sv28-obs-noninterference-oracle.md](./sv28-obs-noninterference-oracle.md) |
 | TSPEC-sv122ac1matrix0001 | sv122 AC1 Pan/Mute/Solo binding matrix test spec | approved | [sv122-pan-mute-solo-binding-matrix.md](./sv122-pan-mute-solo-binding-matrix.md) |
+| TSPEC-Sv128Tim04Rcp01RecipeEligibility01 | sv128 TIM-04 RCP-01 plugin-state Recipe/Eligibility typed seam test spec | approved | [sv128-tim04-rcp01-recipe-eligibility.md](./sv128-tim04-rcp01-recipe-eligibility.md) |
