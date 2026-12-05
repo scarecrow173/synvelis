@@ -7157,6 +7157,7 @@ impl SynvelisApp {
                         let mut body = ErrorBody::new(code, error.to_string());
                         body.details = Some(json!({
                             "status": document.status().label(),
+                            "analyzer_status": document.status().label(),
                             "detail": document.status().detail(),
                         }));
                         body
@@ -7165,7 +7166,12 @@ impl SynvelisApp {
                 state.selected_completion = None;
             }
         }
-        Ok(json!({ "view_id": view, "status": document.status().label(), "state": state }))
+        Ok(json!({
+            "view_id": view,
+            "status": "applied",
+            "analyzer_status": document.status().label(),
+            "state": state,
+        }))
     }
 
     // -- syn.autx.* ---------------------------------------------------------

@@ -15,7 +15,10 @@
 
 mod common;
 
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
+use std::rc::Rc;
+use std::time::Duration;
 
 use common::scenario::{
     ActionOutcome, CASE_ARRANGEMENT_SELECT, CASE_FADER_PARITY, CASE_READ_ONLY_INSPECTOR,
@@ -30,20 +33,27 @@ use common::scenario::{
     screen_state, secondary_seek_parity_scenario, seek_parity_scenario, select_row_scenario,
     tab_cycle_scenario,
 };
-use ruviform_ui::behavior::CommandIntent;
+use ruviform_ui::behavior::{CommandIntent, CommandPhase};
 use ruviform_ui::dock::ViewInstanceId;
+use ruviform_ui::ipc::Intent;
 use ruviform_ui::view::{AttachEpochAllocator, ComponentKey, ViewHost, ViewSpec};
-use ruviform_ui::{WindowId, WindowSpec};
-use ruviform_ui_gpui::{GpuiGuiTest, ViewMount};
+use ruviform_ui::{BackendReport, UiError, WindowDriver, WindowId, WindowSpec};
+use ruviform_ui_gpui::{DrawnPlan, GpuiDriver, GpuiGuiTest, ViewMount};
 use ruviform_ui_test::{
     FakeGuiTest, ScenarioCapability, ScenarioDriver, ScenarioError, ScenarioTarget,
     ScenarioVerdict, SemanticGuiTest, TargetQuery,
 };
 use serde_json::json;
 
+use synvelis_app::script_editor::ScriptEditorHost;
 use synvelis_app::{
-    MainScreenState, main_screen_spec, main_view_instance, secondary_screen_spec,
-    secondary_view_instance,
+    MainScreenState, NativeShell, SynvelisApp, main_screen_spec, main_view_instance,
+    secondary_screen_spec, secondary_view_instance,
+};
+use synvelis_workspace::script_editor::{
+    AnalyzeRequest, AnalyzeResult, AnalyzerCapabilities, AnalyzerDescriptor, AnalyzerError,
+    DiagnosticLevel, ScriptApiModel, ScriptBackendVersion, ScriptEditorAuthority, ScriptLanguageId,
+    SourceRevision,
 };
 
 /// `spec` を `view` の `ViewHost` に mount し、GPUI test window として
@@ -471,4 +481,472 @@ fn gpui_unrunnable_items_report_unsupported_not_run_not_pass() {
             .capabilities
             .contains(&ScenarioCapability::RealOsPointerOrKeyboard)
     );
+}
+
+// ---------------------------------------------------------------------
+// SV274-NR-06 — Script Editor production-path semantic scenario
+// ---------------------------------------------------------------------
+
+const SCRIPT_EDITOR_SOURCE: &str = "play()";
+const SCRIPT_EDITOR_VISUAL_OP: &str = "syn.script-editor.visual";
+const SCENARIO_SCRIPT_EDITOR: &str = "synvelis.script-editor";
+const CASE_SCRIPT_EDITOR_PRODUCTION_SEMANTIC: &str = "script-editor-production-semantic";
+const CASE_SCRIPT_EDITOR_TYPED_FAILURES: &str = "script-editor-typed-failures";
+const KEY_SCRIPT_STATUS: &str = "svscript.editor.status";
+const KEY_SCRIPT_SOURCE: &str = "svscript.editor.source";
+const KEY_SCRIPT_ANALYZER: &str = "svscript.editor.analyzer";
+const KEY_SCRIPT_API_DETAIL: &str = "svscript.editor.api-detail";
+const KEY_SCRIPT_API_TABLE: &str = "svscript.api.table";
+const KEY_SCRIPT_API_TOGGLE: &str = "svscript.editor.api-toggle";
+const KEY_SCRIPT_ANALYZE: &str = "svscript.editor.analyze";
+
+/// 製品 composition と同じ cloned `GpuiDriver` を使う test-local
+/// [`ScriptEditorHost`]。この host は test 内に閉じ、production に
+/// test 用 auto-open や環境 gate を追加しない。
+#[derive(Clone)]
+struct GpuiScriptEditorTestHost {
+    driver: GpuiDriver,
+}
+
+impl ScriptEditorHost for GpuiScriptEditorTestHost {
+    fn mount(
+        &mut self,
+        _driver: &mut dyn WindowDriver,
+        spec: &WindowSpec,
+        host: ViewHost,
+    ) -> Result<WindowId, UiError> {
+        self.driver
+            .create_view_window(spec, ViewMount { host, theme: None })
+    }
+
+    fn update(&mut self, window: WindowId, spec: ViewSpec) -> Result<(), UiError> {
+        self.driver.update_view(window, spec)
+    }
+}
+
+/// `SynvelisApp` + `NativeShell` + `GpuiDriver` fixture。既定の
+/// `GpuiGuiTest::settle` は no-op handler で driver event を製品 shell へ
+/// 配送しないため、ここでは production と同じ `NativeShell::handle`
+/// 配送を行う `settle_shell` を使う。
+struct ScriptEditorGpuiFixture {
+    gui: GpuiGuiTest,
+    shell: Rc<RefCell<NativeShell>>,
+    main: WindowId,
+    seq: u64,
+}
+
+impl ScriptEditorGpuiFixture {
+    fn new(authority: Option<ScriptEditorAuthority>) -> Self {
+        let mut app = SynvelisApp::new(BackendReport::available(
+            "gpui-test",
+            "sv274-nr06".to_owned(),
+        ));
+        if let Some(authority) = authority {
+            app = app.with_script_editor_authority(authority);
+        }
+        let mut shell = NativeShell::new(app, Duration::from_millis(16)).expect("compose shell");
+        let mut gui = GpuiGuiTest::new();
+        shell.install_script_editor_host(GpuiScriptEditorTestHost {
+            driver: gui.observer().driver().clone(),
+        });
+        let main = shell
+            .open_main(gui.observer_mut().driver_mut())
+            .expect("open main window");
+        let shell = Rc::new(RefCell::new(shell));
+        let mut fixture = Self {
+            gui,
+            shell,
+            main,
+            seq: 0,
+        };
+        fixture.settle_shell();
+        fixture.settle_shell();
+        assert!(
+            fixture.shell.borrow().is_ready(main),
+            "main window must reach Ready through the GPUI driver"
+        );
+        fixture
+    }
+
+    fn settle_shell(&mut self) {
+        let shell = Rc::clone(&self.shell);
+        self.gui.observer_mut().settle(move |event, driver| {
+            shell.borrow_mut().handle(event, driver);
+        });
+    }
+
+    /// 製品 op を driver の typed intent ingress（mounted view と同じ
+    /// `WindowLifecycle::Action` channel）から送る。`SynvelisApp` 内部関数の
+    /// 直接呼び出しは使わない。
+    fn send_op(&mut self, op: &str, params: serde_json::Value) -> String {
+        self.seq += 1;
+        let id = format!("sv274-gpui-op-{}", self.seq);
+        self.gui
+            .observer()
+            .driver()
+            .intent_sink(self.main)
+            .send(Intent::new(id.clone(), op, params));
+        // 1 turn 目は op 配送と editor window 予約、2 turn 目は open と
+        // Created/Ready 配送、3 turn 目は attach result と spec/event の
+        // 後続処理を適用する。
+        for _ in 0..3 {
+            self.settle_shell();
+        }
+        id
+    }
+
+    fn open_script_editor(&mut self) -> (String, WindowId, ViewInstanceId) {
+        let before: BTreeSet<WindowId> = self.gui.windows().into_iter().collect();
+        self.send_op(
+            SCRIPT_EDITOR_VISUAL_OP,
+            json!({
+                "action": "open",
+                "name": "fixture",
+                "language": "luau",
+                "text": SCRIPT_EDITOR_SOURCE,
+                "cursor": 4,
+            }),
+        );
+        let mut created = self
+            .gui
+            .windows()
+            .into_iter()
+            .filter(|window| !before.contains(window));
+        let window = created
+            .next()
+            .expect("script editor open must reserve a GPUI window");
+        assert!(created.next().is_none(), "exactly one editor window");
+        let observation = self
+            .gui
+            .observer()
+            .observe(window)
+            .expect("script editor window hosts a view");
+        let view = observation.view;
+        let view_id = format!("view-{}", view.get());
+        assert_eq!(
+            self.shell.borrow().view_window(&view_id),
+            Some(window),
+            "production attach bookkeeping must bind the adopted ScriptEditor view"
+        );
+        assert!(self.shell.borrow().is_ready(window));
+        (view_id, window, view)
+    }
+
+    fn settle_action(&mut self) {
+        // 1 turn 目は view が mint した command intent を shell へ配送し、
+        // 2 turn 目は op result と refresh 済み `ViewSpec` を mounted GPUI
+        // view へ適用する。
+        self.settle_shell();
+        self.settle_shell();
+    }
+
+    fn invoke_script(
+        &mut self,
+        window: WindowId,
+        view: ViewInstanceId,
+        component: &str,
+    ) -> ActionOutcome {
+        let (target, key) =
+            common::scenario::resolve_component(&mut self.gui, window, view, component)
+                .expect("resolve script component");
+        self.gui.invoke(&target, &key).expect("invoke");
+        self.settle_action();
+        let intents = self.gui.drain_intents();
+        let snapshot = self.gui.observe(&target, &key).expect("observe invoked");
+        ActionOutcome {
+            target,
+            intents,
+            snapshot,
+        }
+    }
+
+    fn select_script_row(
+        &mut self,
+        window: WindowId,
+        view: ViewInstanceId,
+        component: &str,
+        row: usize,
+    ) -> ActionOutcome {
+        let (target, key) =
+            common::scenario::resolve_component(&mut self.gui, window, view, component)
+                .expect("resolve script table");
+        self.gui.select_row(&target, &key, row).expect("select row");
+        self.settle_action();
+        let intents = self.gui.drain_intents();
+        let snapshot = self.gui.observe(&target, &key).expect("observe selected");
+        ActionOutcome {
+            target,
+            intents,
+            snapshot,
+        }
+    }
+}
+
+fn script_authority(
+    analyze: impl Fn(&AnalyzeRequest) -> Result<(AnalyzeResult, AnalyzerDescriptor), AnalyzerError>
+    + 'static,
+) -> ScriptEditorAuthority {
+    let snapshot = serde_json::from_str(include_str!(
+        "../../synvelis-script/tests/fixtures/registry_snapshot.json"
+    ))
+    .expect("registry fixture");
+    let surface = serde_json::from_value(json!({
+        "schema_version": 1,
+        "entries": [{
+            "name": "play",
+            "capability": { "id": "synvelis.transport.play", "version": { "major": 1, "minor": 0 } },
+            "visibility": "public",
+        }],
+    }))
+    .expect("surface fixture");
+    ScriptEditorAuthority::new(
+        &ScriptApiModel::build(&snapshot, &surface).expect("api model"),
+        analyze,
+    )
+    .expect("script editor authority")
+}
+
+fn analyzed(revision: SourceRevision) -> (AnalyzeResult, AnalyzerDescriptor) {
+    let language = ScriptLanguageId::luau();
+    (
+        AnalyzeResult {
+            source_revision: revision,
+            diagnostics: vec![],
+            completions: Some(vec![]),
+        },
+        AnalyzerDescriptor {
+            analyzer_id: "fixture".to_owned(),
+            language: language.clone(),
+            version: ScriptBackendVersion {
+                impl_version: "1".to_owned(),
+                contract_version: 1,
+            },
+            capabilities: AnalyzerCapabilities {
+                diagnostics: DiagnosticLevel::SyntaxAndType,
+                completion: true,
+                max_source_bytes: 0,
+                supported_languages: vec![language],
+            },
+        },
+    )
+}
+
+fn successful_authority() -> ScriptEditorAuthority {
+    script_authority(|request| Ok(analyzed(request.source.revision)))
+}
+
+fn drawn_plan(gui: &GpuiGuiTest, window: WindowId, key_name: &str) -> DrawnPlan {
+    let key = ComponentKey(key_name.to_owned());
+    gui.observer()
+        .drawn(window)
+        .expect("mounted script editor drawing plan")
+        .components
+        .into_iter()
+        .find(|component| component.key == key)
+        .unwrap_or_else(|| panic!("missing drawn component {key_name}"))
+        .plan
+}
+
+fn drawn_label(gui: &GpuiGuiTest, window: WindowId, key_name: &str) -> String {
+    match drawn_plan(gui, window, key_name) {
+        DrawnPlan::Label { text } => text,
+        other => panic!("{key_name} must be a label plan: {other:?}"),
+    }
+}
+
+fn drawn_table_rows(
+    gui: &GpuiGuiTest,
+    window: WindowId,
+    key_name: &str,
+) -> Vec<Vec<Option<String>>> {
+    match drawn_plan(gui, window, key_name) {
+        DrawnPlan::Table { rows, .. } => rows,
+        other => panic!("{key_name} must be a table plan: {other:?}"),
+    }
+}
+
+fn has_drawn_component(gui: &GpuiGuiTest, window: WindowId, key_name: &str) -> bool {
+    let key = ComponentKey(key_name.to_owned());
+    gui.observer()
+        .drawn(window)
+        .expect("mounted script editor drawing plan")
+        .components
+        .iter()
+        .any(|component| component.key == key)
+}
+
+fn assert_single_action(
+    outcome: &ActionOutcome,
+    target: &str,
+    action: &str,
+    params: Option<serde_json::Value>,
+) {
+    assert_eq!(
+        command_actions(&outcome.intents),
+        vec![(target.to_owned(), action.to_owned(), params)],
+        "exactly one semantic action intent"
+    );
+    assert!(outcome.snapshot.mounted);
+    assert_eq!(outcome.snapshot.phase, CommandPhase::Applied);
+}
+
+/// NR-06 core: 製品 open op → adopted `ViewType::ScriptEditor` mount
+/// → GPUI semantic row select/API toggle/Analyze → spec refresh。この証拠は
+/// `GpuiSimulated` semantic evidence に留め、real OS、pixel、IME、focus、
+/// 編集 widget 受入へ昇格しない。
+#[test]
+fn gpui_script_editor_production_path_semantic_scenario() {
+    let mut fixture = ScriptEditorGpuiFixture::new(Some(successful_authority()));
+    let (_view_id, window, view) = fixture.open_script_editor();
+
+    assert!(
+        drawn_label(&fixture.gui, window, KEY_SCRIPT_STATUS).contains("analyzer idle"),
+        "initial status projection must come from the mounted spec"
+    );
+    assert_eq!(
+        drawn_label(&fixture.gui, window, KEY_SCRIPT_SOURCE),
+        SCRIPT_EDITOR_SOURCE
+    );
+    let api_rows = drawn_table_rows(&fixture.gui, window, KEY_SCRIPT_API_TABLE);
+    assert_eq!(api_rows.len(), 1);
+    assert_eq!(api_rows[0][0].as_deref(), Some("play"));
+    assert_eq!(api_rows[0][1].as_deref(), Some("invocable"));
+
+    let selected = fixture.select_script_row(window, view, KEY_SCRIPT_API_TABLE, 0);
+    assert_single_action(
+        &selected,
+        "svscript.api",
+        "select",
+        Some(json!({ "row": 0 })),
+    );
+    assert_eq!(selected.snapshot.selected, Some(0));
+    assert!(
+        drawn_label(&fixture.gui, window, KEY_SCRIPT_API_DETAIL).starts_with("play — invocable"),
+        "selection projection must refresh the detail label"
+    );
+
+    let hidden = fixture.invoke_script(window, view, KEY_SCRIPT_API_TOGGLE);
+    assert_single_action(&hidden, "svscript.editor", "toggle-api", None);
+    assert!(
+        !has_drawn_component(&fixture.gui, window, KEY_SCRIPT_API_TABLE),
+        "toggle-api must refresh the mounted spec and hide the API table"
+    );
+
+    let shown = fixture.invoke_script(window, view, KEY_SCRIPT_API_TOGGLE);
+    assert_single_action(&shown, "svscript.editor", "toggle-api", None);
+    assert!(has_drawn_component(
+        &fixture.gui,
+        window,
+        KEY_SCRIPT_API_TABLE
+    ));
+
+    let analyzed_outcome = fixture.invoke_script(window, view, KEY_SCRIPT_ANALYZE);
+    assert_single_action(&analyzed_outcome, "svscript.editor", "analyze", None);
+    let analyzer = drawn_label(&fixture.gui, window, KEY_SCRIPT_ANALYZER);
+    assert!(
+        analyzer.contains("ready") && analyzer.contains("fixture 1"),
+        "Analyze must refresh analyzer status through the product op path: {analyzer}"
+    );
+
+    let mut report = screen_scenario_report(
+        &fixture.gui,
+        "run-sv274-nr06-gpui-production",
+        SCENARIO_SCRIPT_EDITOR,
+        CASE_SCRIPT_EDITOR_PRODUCTION_SEMANTIC,
+    );
+    report.targets = vec![
+        selected.target.clone(),
+        hidden.target.clone(),
+        analyzed_outcome.target.clone(),
+    ];
+    report.observed = Some(json!({
+        "open": "syn.script-editor.visual/open through GpuiDriver::intent_sink",
+        "mount": "adopted ViewType::ScriptEditor on create_view_window",
+        "actions": [
+            command_actions(&selected.intents),
+            command_actions(&hidden.intents),
+            command_actions(&analyzed_outcome.intents),
+        ],
+        "status": drawn_label(&fixture.gui, window, KEY_SCRIPT_STATUS),
+        "source": drawn_label(&fixture.gui, window, KEY_SCRIPT_SOURCE),
+        "api_first_row": api_rows[0],
+        "selected_api_row": selected.snapshot.selected,
+        "select_receipt_phase": format!("{:?}", selected.snapshot.phase),
+    }));
+    report.verdict = ScenarioVerdict::Pass;
+    assert_eq!(report.driver, ScenarioDriver::GpuiSimulated);
+    assert_eq!(report.verdict.lane_status(), "pass");
+    assert_honest_capabilities(&report);
+}
+
+/// 同じ GPUI semantic lane で typed failure vocabulary を検証する。
+/// `unavailable` は analyzer 不在（runtime 起動失敗ではない）、revision
+/// drift は `stale`、analyzer capability 不足は `unsupported` を意味する。
+#[test]
+fn gpui_script_editor_typed_failure_projection() {
+    let mut unavailable = ScriptEditorGpuiFixture::new(None);
+    let (_view, window, view_id) = unavailable.open_script_editor();
+    assert!(
+        drawn_label(&unavailable.gui, window, KEY_SCRIPT_ANALYZER).contains("unavailable"),
+        "absent authority must be typed unavailable before Analyze"
+    );
+    let outcome = unavailable.invoke_script(window, view_id, KEY_SCRIPT_ANALYZE);
+    assert_eq!(
+        command_actions(&outcome.intents),
+        vec![("svscript.editor".to_owned(), "analyze".to_owned(), None,)]
+    );
+    assert!(
+        drawn_label(&unavailable.gui, window, KEY_SCRIPT_ANALYZER).contains("unavailable"),
+        "absent authority must stay distinct from runtime startup"
+    );
+
+    let stale_returned = Cell::new(false);
+    let authority = script_authority(move |request| {
+        if stale_returned.replace(true) {
+            Err(AnalyzerError::Unsupported {
+                capability: "completion".to_owned(),
+            })
+        } else {
+            Ok(analyzed(SourceRevision(request.source.revision.0 + 1)))
+        }
+    });
+    let mut fixture = ScriptEditorGpuiFixture::new(Some(authority));
+    let (_view, window, view) = fixture.open_script_editor();
+
+    let stale = fixture.invoke_script(window, view, KEY_SCRIPT_ANALYZE);
+    assert_eq!(
+        command_actions(&stale.intents),
+        vec![("svscript.editor".to_owned(), "analyze".to_owned(), None,)]
+    );
+    assert!(
+        drawn_label(&fixture.gui, window, KEY_SCRIPT_ANALYZER).contains("stale"),
+        "revision drift must project as stale"
+    );
+
+    let unsupported = fixture.invoke_script(window, view, KEY_SCRIPT_ANALYZE);
+    assert_eq!(
+        command_actions(&unsupported.intents),
+        vec![("svscript.editor".to_owned(), "analyze".to_owned(), None,)]
+    );
+    let analyzer = drawn_label(&fixture.gui, window, KEY_SCRIPT_ANALYZER);
+    assert!(
+        analyzer.contains("unsupported") && analyzer.contains("completion"),
+        "capability failure must project as unsupported/completion: {analyzer}"
+    );
+
+    let mut report = screen_scenario_report(
+        &fixture.gui,
+        "run-sv274-nr06-gpui-typed-failures",
+        SCENARIO_SCRIPT_EDITOR,
+        CASE_SCRIPT_EDITOR_TYPED_FAILURES,
+    );
+    report.targets = vec![stale.target, unsupported.target];
+    report.observed = Some(json!({
+        "unavailable": "analyzer authority absent — runtime startup is not implicated",
+        "stale": "analyzer result revision drift",
+        "unsupported": "completion capability not advertised",
+    }));
+    report.verdict = ScenarioVerdict::Pass;
+    assert_eq!(report.driver, ScenarioDriver::GpuiSimulated);
+    assert_honest_capabilities(&report);
 }
