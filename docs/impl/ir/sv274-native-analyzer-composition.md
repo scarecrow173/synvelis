@@ -17,14 +17,20 @@ relations:
 
 ## 実装
 
-- `crates/synvelis-cli/src/host.rs` に、discovery gateway の engine assemblyを
-  `compose_discovery_gateway` へ集約し、durable session store を開かない public
-  capture seam `capture_discovery_script_stack` を追加した。`boot_discovery` は
-  同じ helper を使うため、CLI boot と capture-only host で engine assembly を
-  複製していない。
+- `crates/synvelis-automation/src/discovery.rs` に、discovery gateway の fixed
+  engine assembly、shared headless helper、live registry -> canonical surface ->
+  model -> bindings capture を MOVE した。`compose_discovery_gateway` /
+  `capture_run_artifacts` は CLI boot が consume し、app 向けには gateway/session
+  types を返さない `capture_discovery_script_model` を公開する。capture API は
+  durable session store を開かない。
+- `crates/synvelis-cli/src/host.rs` の `boot_discovery` は automation の
+  `compose_discovery_gateway` / `capture_run_artifacts` を consume する。session
+  store 開始と session lifecycle は CLI に残し、capture seam と混ぜない。CLI 側に
+  truth assembly の第二 owner/第二実装は残さない。
 - `crates/synvelis-app/src/composition.rs` に
-  `compose_script_editor_authority` を追加した。live registry capture 済み model
-  から `LuauStub`/`DefinitionInjection` と API rows を `ScriptEditorAuthority::new`
+  `compose_script_editor_authority` を追加した。`synvelis-automation` の
+  `capture_discovery_script_model` が返す live registry capture 済み model から
+  `LuauStub`/`DefinitionInjection` と API rows を `ScriptEditorAuthority::new`
   に一元生成させ、`LuauAnalyzer::connect(true)` を `AnalyzerRegistry` へ登録して
   `analyze_described` dispatch に接続する。
 - analyzer connect failure は closure 内で typed `AnalyzerError` を返す。
@@ -33,14 +39,17 @@ relations:
 - `crates/synvelis-app/src/bin/synvelis-native.rs` の `compose_app` は app を
   `NativeShell::new` へ封じる前に authority を注入する。通常 entry path と
   `rvf.uitest.v1` path が同じ `compose_app` を使うため、両方に同じ wiring が入る。
-- `crates/synvelis-app/Cargo.toml` に `synvelis-automation`、`synvelis-cli`、
-  `synvelis-script-luau` の内部 dependency edge を追加した。`Cargo.lock` 差分は
-  synvelis-app dependency list の 3 edge のみで、外部依存追加・更新や ruviform pin
-  更新はない。
+- 最終 dependency edge では、`synvelis-app` は `synvelis-automation` と
+  `synvelis-script-luau` に依存し、`synvelis-cli` production dependency は持たない。
+  fixed discovery composition が concrete empty project oracle を組み立てるため
+  `synvelis-automation -> synvelis-project` の内部 edge を追加した。`Cargo.lock`
+  差分はこれらの内部 edge 解決のみで、外部依存追加・更新や ruviform pin 更新はない。
 
 ## regression test
 
-`crates/synvelis-app/tests/sv274_native_analyzer_composition.rs` を新設した。
+`crates/synvelis-app/tests/sv274_native_analyzer_composition.rs` に加えて、
+relocation の owner boundary を pin する
+`crates/synvelis-automation/tests/discovery.rs` を新設した。
 
 - production helper を直接呼び、test-local wiring を再実装しない。
 - `luau-analysis` + `synvelis-adapter/...` provenance、live public invocable API
@@ -49,6 +58,9 @@ relations:
 - completion kind は native analyzer では generated definitions も Luau binding
   として返るため、test は `generated-function` 固定ではなく `synvelis*` label
   集合を API rows と比較する。
+- automation test は public API 経由で fixed gateway composition の live captureが
+  canonical surface/model/bindings を決定的に生成し、app 向け narrow model captureが
+  同じ model truth を返すことを pin する。test は gateway wiring を再実装しない。
 
 ## 既存 test との分離
 

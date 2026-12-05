@@ -26,43 +26,51 @@ relations:
 - `synvelis-script-luau::LuauAnalyzer` は Ruviform/native Luau.Analysis の
   anti-corruption adapter で、ABI/schema version check、diagnostic/completion
   mapping、typed error mapping、provenance を担う。
-- `synvelis-cli::host` は従来から live discovery gateway の engine assembly と
-  snapshot -> canonical surface -> model -> bindings capture を所有していた。
-  本 slice では durable session store を開かない
-  `capture_discovery_script_stack` を narrow seam として公開し、CLI boot と
-  native app が同じ truth assembly を共有する。
+- `synvelis-automation::discovery` は live discovery gateway の fixed engine
+  assembly と snapshot -> canonical surface -> model -> bindings capture を所有する。
+  `compose_discovery_gateway` / `capture_run_artifacts` は CLI boot が consume
+  し、app が必要とする script/API model truth だけを返す
+  `capture_discovery_script_model` は durable session store を開かず、gateway/session
+  composition handle を返さない。CLI `host` には session store 開始と session lifecycle だけが残り、
+  truth assembly の第二 owner は置かない。
 - `synvelis-app::composition` は上記の truth model、registry、native adapterを
   production `ScriptEditorAuthority` に束ねる所有者とする。`script_editor.rs` の
   projection/read model には analyzer construction を入れない。
 
 ## 選択した境界と却下した境界
 
-選択: app は `synvelis-automation`、`synvelis-script-luau`、および
-`synvelis-cli` の capture seam に依存する。analyzer dispatch は direct adapter
-ではなく `AnalyzerRegistry::analyze_described` を通す。
+選択: app は `synvelis-automation` の narrow discovery truth API と
+`synvelis-script-luau` に依存する。`synvelis-cli` への production dependency
+は持たない。analyzer dispatch は direct adapter ではなく
+`AnalyzerRegistry::analyze_described` を通す。
 
 理由:
 
 - direct adapter 接続だと language/capability/contract-version resolution を app
   側へ再実装するか、resolution を bypass する。registry 経由が責務上自然である。
-- CLI boot の engine assembly を app や automation へコピーすると、同じ production
-  truth の第二実装になる。これを避けるため、既存所有者である `synvelis-cli::host`
-  に session lifecycle を含まない capture seam を分離した。
+- CLI boot の engine assembly を app へコピーすると、同じ production truth の
+  第二実装になる。かといって GUI app から CLI adapter crate へ依存するのは layer
+  violation なので、fixed engine assembly と capture pipeline を MOVE で
+  `synvelis-automation` へ集約した。CLI は同じ API を consume する consumer に留める。
+- fixed discovery composition は空 project oracle の concrete aggregate type を必要と
+  するため、`synvelis-automation -> synvelis-project` の内部 edge を追加した。
+  これは type composition のための最小 edge であり、project write/store ownership は
+  automation へ移さない。
 - fixture snapshot、hand-written surface、空 model は production truth ではない
   ため採用しない。
 
 却下: `LuauPortAnalyzer`、test fixture closure、external luau-lsp、外部 process
 fallback。いずれも実 native analyzer provenance を満たさない。
 
-## Coordinator 判断不能時の決定
+## Coordinator 判断の経緯と最終配置
 
-truth source の owner について Coordinator に質問したが、Coordinator は回答なく
-停止した。このため本 slice では「重複実装を作らない」ことを最優先の保守的判断とし、
-既存の production owner である `synvelis-cli::host` に narrow capture seam を追加する
-範囲外変更を選択した。`synvelis-app -> synvelis-cli` は GUI app から CLI crate への
-依存に見える layering 上の残件であり、恒久的な最終配置としては shared composition
-crate/gateway 側への移動を Coordinator 統合時に再評価する。ただし本 slice で fixture
-や copy を導入するより、単一 truth implementation を保つことを優先した。
+初回 round では truth source owner について Coordinator へ質問したが、回答 mail は
+delivery failure で届かず、Coordinator 停止の status mail に従って「重複実装を
+作らない」保守的判断として `synvelis-cli::host` の capture seam を使った。その
+結果の `synvelis-app -> synvelis-cli` production dependency は PR #869 Completion
+Gate で明示的に拒否された。needs-fix round では Coordinator の option A に従い、
+truth assembly ownership を `synvelis-automation` production API へ MOVE した。
+最終配置に app -> CLI dependency と layering 残件は存在しない。
 
 ## runtime 失敗と composition defect
 

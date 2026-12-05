@@ -13,6 +13,10 @@ headless regression evidence であり、実 Editor widget・実 OS GUI・pixel�
 - 検証中に `origin/main` は `a6b73aa427d01c880cc5bdeecf3d580bbe8bdc4b` へ進み、
   final validation 前に fast-forward で取り込んだ。incoming diff は sv115 の
   docs/evidence のみで、本 slice の code/docs/evidence と重ならなかった。
+- needs-fix round では `origin/main` `c906f3c35b96d7382c2b79175bb18f6399ed8c64`
+  （PR #868）を merge commit `4e9a2b9e82394749282ee9bbe1ec80f55b06905a` で
+  取り込んだ。incoming diff は sv659 gateway formal test/docs/evidence で、
+  本 slice の relocation code/docs/evidence と意味的に重ならなかった。
 - PR #861 merge 済み。NR-06 は GpuiSimulated semantic Pass だが、real OS/pixel
   evidence ではない。
 - `crates/synvelis-app/tests/scenario_gpui.rs` と
@@ -25,7 +29,7 @@ headless regression evidence であり、実 Editor widget・実 OS GUI・pixel�
 
 ## 責務境界と依存 edge の判断
 
-選択した境界:
+最終配置:
 
 - analyzer dispatch は direct adapter ではなく
   `synvelis-automation::AnalyzerRegistry::analyze_described` を通す。language /
@@ -36,26 +40,45 @@ headless regression evidence であり、実 Editor widget・実 OS GUI・pixel�
 - production model は live discovery registry -> canonical surface -> model ->
   bindings の capture に由来する。fixture snapshot、hand-written surface、空 model
   は使わない。
-- truth assembly の第二実装を避けるため、既存 production ownerである
-  `synvelis-cli::host` に durable session store を開かない
-  `capture_discovery_script_stack` を分離し、CLI boot と native composition が同じ
-  `compose_discovery_gateway` を共有する。
+- fixed discovery gateway engine assembly と capture pipeline の production owner は
+  `synvelis-automation::discovery`。CLI `boot_discovery` は
+  `compose_discovery_gateway` / `capture_run_artifacts` を consume し、session
+  store 開始と session lifecycle だけを CLI に保持する。CLI に truth assembly の
+  第二 owner/第二実装は残さない。
+- app は `capture_discovery_script_model` だけを truth source に使う。この API は
+  durable session store を開かず、app が必要とする script/API model truth だけを返し、
+  gateway/session composition handles を返さない。
 
-Coordinator への truth source owner 質問は回答が得られず、Coordinator 停止の
-status mail により自分で決定することが指示された。`synvelis-app -> synvelis-cli`
-は GUI app から CLI crate への依存に見える layering 残件だが、fixture/copied
-engine assembly を production に入れない保守的判断として採用した。恒久的な shared
-composition crate/gateway 側への再配置は Coordinator 統合時の判断残件とする。
-追加した内部 edge は `synvelis-app -> synvelis-automation`、`synvelis-app ->
-synvelis-cli`、`synvelis-app -> synvelis-script-luau`。`Cargo.lock` 差分は
-synvelis-app dependency list のこの 3 edge のみで、外部依存追加・外部依存更新・
-ruviform pin 更新はない。
+初回 round では Coordinator 回答 mail が delivery failure で届かず、重複実装を
+避ける保守的判断として `synvelis-cli::host` の capture seam を使った。その結果の
+`synvelis-app -> synvelis-cli` production dependency は PR #869 Completion Gate で
+layer violation として拒否された。needs-fix round で option A に従い、上記の
+automation-owned configuration へ修正した。最終配置に app -> CLI dependency と
+layering 残件は存在しない。
+
+dependency edge の静的証跡（Windows 11、最終 working tree）:
+
+- `cargo metadata --no-deps --format-version 1` を検査すると、`synvelis-app` の
+  normal dependency には `synvelis-automation` と `synvelis-script-luau` が含まれ、
+  `synvelis-cli` は含まれない。一方 `synvelis-cli` package は normal dependency
+  として `synvelis-automation` を持つ。
+- `rg 'synvelis_cli|synvelis-cli' crates/synvelis-app` は no hit。
+  `rg 'synvelis_gateway::|use synvelis_gateway' crates/synvelis-app/src
+  crates/synvelis-app/Cargo.toml` も no hit。
+- `Cargo.lock` の `origin/main` 比差分は `synvelis-app` への
+  `synvelis-automation`/`synvelis-script-luau` 追加と、`synvelis-automation` への
+  `synvelis-project` 追加だけ。app -> CLI edge は存在せず、外部依存追加・外部依存更新・
+  ruviform pin 更新はない。
+- `synvelis-automation -> synvelis-project` は fixed discovery composition が空
+  project oracle の concrete aggregate type を組み立てるために必要な最小内部 edge
+  である。project write/store ownership は automation へ移していない。
 
 ## 実装 verdict
 
 | 項目 | 結果 | 証跡 |
 | --- | --- | --- |
 | production composition injection | Pass（headless composition） | `compose_app` が `NativeShell::new` 前に `compose_script_editor_authority` を注入。通常 path と `rvf.uitest.v1` path は同じ `compose_app` を共有。 |
+| truth assembly relocation | Pass（構造 + runtime regression） | fixed discovery engine assembly/capture は `synvelis-automation::discovery` が owner。app は narrow model API だけを使い、CLI boot は session lifecycle を保持したまま automation API を consume。 |
 | real native analyzer provenance | Pass | regression test で `analyzer_id == "luau-analysis"`、`impl_version` が `synvelis-adapter/` prefix。`fixture`/`synvelis-luau-port` ではない。 |
 | live public API completion | Pass | `local f = synvelis` の `synvelis*` completion labels が document API rows の invocable public entries から導いた generated function 集合と一致。Hidden/non-invocable は出ない。 |
 | native type diagnostic / revision echo | Pass | `local x: number = "text"` に type diagnostic。completion/diagnostic row は current revision を echo。 |
@@ -71,7 +94,12 @@ definition completion を `generated-function` ではなく Luau `binding` kind 
 修正した。最終結果は実 native analyzer provenance と live public API completion を
 確認する。
 
-## canonical validation
+`mise run test synvelis-automation --test discovery`（Windows, exit 0）でも、
+automation public API 経由の live fixed gateway capture、bindings と public invocable
+entries の一致、app 向け narrow model capture の deterministic model digest 一致を
+2 passed / 0 failed で確認した。この test は gateway wiring を再実装しない。
+
+## 初回 round canonical validation（relocation 前）
 
 対象は `origin/main` `a6b73aa427d01c880cc5bdeecf3d580bbe8bdc4b` を fast-forward
 で取り込んだ working tree + 本 slice diff。最終 commit SHA は PR 本文に記録する。
@@ -97,15 +125,39 @@ native build は fast-forward 後にも再実行した。
 | `mise run check-ruviform-rev` | 0 | Pass。初回は worktree コピーされた ignored vendor が stale で fail したため `mise run sync-ui-deps` を実行し、同一 lock rev `8ed7cd7dd8e5e42eb43fe9bc280ed77f1eabd677` で REV match。ruviform pin 更新ではない。 |
 | `mise exec -- prek run --all-files` / changed-files explicit run | 0 / 0 | Pass。new docs/evidence は BOM なし LF へ正規化済み。 |
 
+## needs-fix round 1 canonical validation（relocation 後）
+
+対象は `origin/main` `c906f3c35b96d7382c2b79175bb18f6399ed8c64` を merge commit
+`4e9a2b9e82394749282ee9bbe1ec80f55b06905a` で取り込んだ Rust tree。実行は Windows 11
+x86_64、canonical `mise run` lane。merge 後の Rust code は final docs/evidence commit と
+同一であり、後続差分は docs/evidence のみである。cargo fmt 直接実行は補助証拠と明記し、
+workspace `fmt-check` を Pass に読み替えない。
+
+| lane / command | exit | verdict |
+| --- | ---: | --- |
+| `mise run fmt-check` | 1 | InfrastructureFailure: Windows 引数長 `os error 206` で rustfmt 起動前に失敗。workspace Pass としない。format 差分検出ではない。 |
+| `mise exec -- cargo fmt --check --package synvelis-app --package synvelis-cli --package synvelis-script-luau --package synvelis-automation` | 0 | Pass（補助証拠。canonical = mise であり、workspace `fmt-check` の代替とは呼ばない） |
+| `mise run test synvelis-app --test sv274_native_analyzer_composition` | 0 | Pass。2 passed / 0 failed / 0 ignored。 |
+| `mise run check synvelis-app` / `mise run lint synvelis-app` / `mise run test synvelis-app` | 0 / 0 / 0 | Pass。full app test は 559 passed / 0 failed / 47 ignored。ignored は Pass に数えない。 |
+| `mise run check-app-native` / `mise run lint-app-native` / `mise run build-app-native` | 0 / 0 / 0 | Pass。cold build incident はこの round では再発せず。 |
+| `mise run check-app-gpui` / `mise run lint-app-gpui` / `mise run test-app-gpui` | 0 / 0 / 0 | Pass。GPUI-simulated lane 582 passed / 0 failed / 47 ignored。real OS/pixel pass ではない。 |
+| `mise run check-app-uitest` / `mise run lint-app-uitest` / `mise run test-app-uitest` | 0 / 0 / 0 | Pass。uitest lane 567 passed / 0 failed / 47 ignored。real GUI 受入ではない。 |
+| `mise run check synvelis-script-luau` / `mise run lint synvelis-script-luau` / `mise run test synvelis-script-luau` | 0 / 0 / 0 | Pass。36 passed / 0 failed / 0 ignored。 |
+| `mise run check synvelis-automation` / `mise run lint synvelis-automation` / `mise run test synvelis-automation` | 0 / 0 / 0 | Pass。192 passed / 0 failed / 0 ignored。新規 discovery test を含む。 |
+| `mise run check-cli` / `mise run lint-cli` / `mise run test-cli` / `mise run build-cli` | 0 / 0 / 0 / 0 | Pass。46 passed / 0 failed / 0 ignored。`cli_analyze` live registry/native analyzer coverage を含む。 |
+| `mise run check-headless-deps` | 0 | Pass。12 headless crates に GUI framework dependency なし。 |
+| `mise exec -- prek run --all-files` | 0 | Pass。 |
+
 ## pstack Verification 分類
 
 - Runtime Verification: 上表の canonical executable lane と focused regression test。
   実施したものだけを Pass とする。
 - Formal Verification: NotRun/NotApplicable。形式的証明は実施していない。canonical
   test を formal proof と呼ばない。
-- pstack GUI runtime drive / independent review: NotRun。本 slice は production
-  composition の headless regression evidence であり、real GUI/pixel/IME evidence
-  ではない。
+- pstack GUI runtime drive: NotRun。本 slice は production composition の
+  headless regression evidence であり、real GUI/pixel/IME evidence ではない。
+- independent review: NotRun。Worker self-validation では独立レビューを代替せず、
+  最終 head の Completion Gate / review は Coordinator 側の受入で実施する。
 
 ## NotRun / Deferred / 残件
 

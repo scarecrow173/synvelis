@@ -51,9 +51,10 @@ project truth は範囲外であり、Issue #274 は OPEN 継続である。
 
 - production composition が使う `compose_script_editor_authority` を
   `synvelis-app::composition` に置く。
-- `synvelis-cli::host::capture_discovery_script_stack` を、durable session store
-  を開かない read-only capture seam として公開し、CLI boot と native app が同じ
-  live registry -> canonical surface -> model 組立を共有する。
+- `synvelis-automation` の production discovery API に、durable session store
+  を開かない live registry -> canonical surface -> model capture を集約し、
+  CLI boot と native app が同じ truth assembly を共有する。app consumer は
+  `capture_discovery_script_model` だけを使い、gateway/session composition handle を受け取らない。
 - completion capability を有効化した実 native Luau analyzer を
   `AnalyzerRegistry` へ登録し、`analyze_described` で dispatch する。
 - registry capture/model 生成/fixed registry 登録の失敗は composition defect とし、

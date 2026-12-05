@@ -53,6 +53,23 @@ relations:
   `Err(AnalyzerError::Unavailable)`、document status は `Unavailable`。
   authority 自体の composition が成功していることと分けて判定する。
 
+### Rule: truth assembly owner は automation production API
+
+- **Example**: `synvelis-automation` の public discovery test は
+  `compose_discovery_gateway` / `capture_run_artifacts` が live fixed gateway
+  registry から canonical surface/model/bindings を生成し、bindings が public
+  invocable entries と一致することを確認する。
+- **Example**: `capture_discovery_script_model` は同じ deterministic model digest を
+  返し、少なくとも 1 件の public invocable API を含む。test は gateway wiring や
+  capture pipeline を再実装しない。
+
+### Rule: app dependency boundary を pin する
+
+- **Example**: `crates/synvelis-app/Cargo.toml` に `synvelis-cli` production
+  dependency はなく、app source に `synvelis_cli::` も `synvelis_gateway` direct
+  use もない。CLI boot は automation API を consume し、session lifecycle だけを
+  CLI に保持する。
+
 ## 非目的
 
 - fake authority wiring、GpuiSimulated semantic、real OS/pixel/IME を本 test の

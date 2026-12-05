@@ -24,7 +24,10 @@ relations:
   UI plumbing ではなく production injection と truth source だった。
 - `boot_discovery` は discovery registry を組み立てる一方、CLI session store を
   開く。native composition がこれをそのまま呼ぶと durable user state の read failure
-  に analyzer compositionが依存するため、capture-only seam の分離が必要だった。
+  に analyzer composition が依存するため、capture-only seam の分離が必要だった。
+  初回は seam を CLI に残したが、needs-fix review で app -> CLI production dependency
+  が layer violation と確定したため、engine assembly/capture pipeline を automation
+  production API へ MOVE した。
 - 初回 regression test は native completion を `generated-function` kind と仮定して
   失敗した。実 native analyzer は generated definitions を Luau binding completion
   として返すため、kind ではなく `synvelis*` label 集合を public invocable rows と
@@ -38,6 +41,10 @@ relations:
 - completion oracle の初回 failure では、native analyzer が `synvelisClipMove` など
   live registry 由来の候補を返していることを確認できた。失敗は analyzer 未接続では
   なく kind 仮定の誤りだった。
+- relocation 実装で `synvelis-automation` が空 discovery oracle の concrete
+  `Project` type を直接構成する必要があることを確認し、gateway/session/project write
+  ownership を移さない最小の内部 edge として `synvelis-project` のみ追加した。
+  外部依存は追加していない。
 
 ## pstack Verification 分類
 
@@ -46,5 +53,7 @@ relations:
   sv274_native_analyzer_composition` で反復した。
 - Formal Verification: NotRun/NotApplicable。本 slice は type/contract invariant を
   executable regression test で検証するものであり、形式的証明を実施していない。
-- pstack GUI runtime drive / independent review: NotRun。本 slice の受入は production
-  composition の headless regression evidence であり、real GUI/pixel/IME を偽装しない。
+- pstack GUI runtime drive: NotRun。本 slice の受入は production composition の
+  headless regression evidence であり、real GUI/pixel/IME を偽装しない。
+- independent review: NotRun。Worker self-validation では独立レビューを代替せず、
+  最終 head の Completion Gate / review は Coordinator 側の受入で実施する。
