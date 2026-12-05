@@ -374,3 +374,4 @@ Directory: `docs/designs`
 | DESIGN-sv122ac1matrix0001 | sv122 AC1 Pan/Mute/Solo binding matrix 設計 | approved | [sv122-pan-mute-solo-binding-matrix.md](./sv122-pan-mute-solo-binding-matrix.md) |
 | DESIGN-Sv128Tim04Rcp01RecipeEligibility01 | sv128 TIM-04 RCP-01 plugin-state Recipe/Eligibility typed seam design | approved | [sv128-tim04-rcp01-recipe-eligibility.md](./sv128-tim04-rcp01-recipe-eligibility.md) |
 | DESIGN-sv127NoteoffReleaseCapability | TIM-03 note-off/release capability evidence | approved | [sv127-noteoff-release-capability.md](./sv127-noteoff-release-capability.md) |
+| DESIGN-Sv274ScriptEditorGpui01 | sv274-script-editor-gpui-scenario — GPUI semantic lane の設計 | approved | [sv274-script-editor-gpui-scenario.md](./sv274-script-editor-gpui-scenario.md) |
