@@ -79,3 +79,4 @@ Directory: `docs/discovery`
 | DISC-SV28ObsNoninterference01 | SV28 OBS non-interference oracle discovery | resolved | [sv28-obs-noninterference-oracle.md](./sv28-obs-noninterference-oracle.md) |
 | DISC-sv28pin8ed7cd7d0001 | SV#28 Ruviform pin 8ed7cd7d 差分調査 | resolved | [sv28-ruviform-pin-8ed7cd7d.md](./sv28-ruviform-pin-8ed7cd7d.md) |
 | DISC-sv28pin543dced70001 | SV#28 Ruviform pin 543dced7 差分調査 | resolved | [sv28-ruviform-pin-543dced7.md](./sv28-ruviform-pin-543dced7.md) |
+| DISC-sv28pin437aaa8a001 | SV#28 Ruviform pin 437aaa8a 差分調査 | resolved | [sv28-ruviform-pin-437aaa8a.md](./sv28-ruviform-pin-437aaa8a.md) |
