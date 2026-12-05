@@ -1,0 +1,28 @@
+command: mise run lint-app-native
+os: Windows x86_64 (MINGW64, AMD64)
+execution_root: G:/orca/workspaces/synvelis/sv28-pin-543dced7
+integrated_head: 63f9cbaf078882c7d705339a3e479de6ddb96657
+started_utc: 2026-12-05T16:02:45Z
+[lint-app-native] $ cargo clippy -p synvelis-app --all-targets --features native -- -D warnings
+    Checking synvelis-project v0.1.0 (G:\orca\workspaces\synvelis\sv28-pin-543dced7\crates\synvelis-project)
+    Checking synvelis-theme v0.1.0 (G:\orca\workspaces\synvelis\sv28-pin-543dced7\crates\synvelis-theme)
+    Checking synvelis-gateway v0.1.0 (G:\orca\workspaces\synvelis\sv28-pin-543dced7\crates\synvelis-gateway)
+    Checking synvelis-library v0.1.0 (G:\orca\workspaces\synvelis\sv28-pin-543dced7\crates\synvelis-library)
+    Checking synvelis-recording v0.1.0 (G:\orca\workspaces\synvelis\sv28-pin-543dced7\crates\synvelis-recording)
+mbx[progress]: 15s elapsed; 0 hits, 2 misses, 0 bypassed, 3 not looked up; ~0s compiler work saved
+    Checking synvelis-player v0.1.0 (G:\orca\workspaces\synvelis\sv28-pin-543dced7\crates\synvelis-player)
+    Checking synvelis-script v0.1.0 (G:\orca\workspaces\synvelis\sv28-pin-543dced7\crates\synvelis-script)
+    Checking synvelis-render v0.1.0 (G:\orca\workspaces\synvelis\sv28-pin-543dced7\crates\synvelis-render)
+    Checking synvelis-automation v0.1.0 (G:\orca\workspaces\synvelis\sv28-pin-543dced7\crates\synvelis-automation)
+    Checking synvelis-script-luau v0.1.0 (G:\orca\workspaces\synvelis\sv28-pin-543dced7\crates\synvelis-script-luau)
+    Checking synvelis-workspace v0.1.0 (G:\orca\workspaces\synvelis\sv28-pin-543dced7\crates\synvelis-workspace)
+    Checking synvelis-app v0.1.0 (G:\orca\workspaces\synvelis\sv28-pin-543dced7\crates\synvelis-app)
+mbx[progress]: 30s elapsed; 0 hits, 2 misses, 0 bypassed, 11 not looked up; ~0s compiler work saved
+mbx[progress]: 45s elapsed; 0 hits, 2 misses, 0 bypassed, 67 not looked up; ~0s compiler work saved
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 52.79s
+warning: the following packages contain code that will be rejected by a future version of Rust: proc-macro-error2 v2.0.1
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+mbx[cache]: 0 hits, 2 misses, 95 not looked up, 96 incremental; 0 B downloaded, 0 B uploaded, 152.5 KiB stored locally
+mbx[savings]: 36.6 TiB logical of build debris has left the building.
+exit_code: 0
+finished_utc: 2026-12-05T16:03:40Z

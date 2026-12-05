@@ -1,0 +1,15 @@
+command: mise run lint-app-gpui
+os: Windows x86_64 (MINGW64, AMD64)
+execution_root: G:/orca/workspaces/synvelis/sv28-pin-543dced7
+integrated_head: 63f9cbaf078882c7d705339a3e479de6ddb96657
+started_utc: 2026-12-05T16:06:41Z
+[lint-app-gpui] $ cargo clippy -p synvelis-app --all-targets --features gpui-test -- -D warnings
+    Checking synvelis-app v0.1.0 (G:\orca\workspaces\synvelis\sv28-pin-543dced7\crates\synvelis-app)
+mbx[progress]: 15s elapsed; 0 hits, 0 misses, 0 bypassed, 52 not looked up; ~0s compiler work saved
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 24.26s
+warning: the following packages contain code that will be rejected by a future version of Rust: proc-macro-error2 v2.0.1
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+mbx[cache]: 0 hits, 0 misses, 86 not looked up, 86 incremental; 0 B downloaded, 0 B uploaded, 0 B stored locally
+mbx[savings]: has quietly disposed of 36.6 TiB logical of build leftovers. nobody saw anything.
+exit_code: 0
+finished_utc: 2026-12-05T16:07:06Z

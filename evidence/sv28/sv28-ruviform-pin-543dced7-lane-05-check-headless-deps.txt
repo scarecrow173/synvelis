@@ -1,0 +1,9 @@
+command: mise run check-headless-deps
+os: Windows x86_64 (MINGW64, AMD64)
+execution_root: G:/orca/workspaces/synvelis/sv28-pin-543dced7
+integrated_head: 63f9cbaf078882c7d705339a3e479de6ddb96657
+started_utc: 2026-12-05T15:54:46Z
+[check-headless-deps] $ node tools/check-headless-deps.mjs
+check-headless-deps: no GUI framework deps in 12 headless crates
+exit_code: 0
+finished_utc: 2026-12-05T15:55:30Z

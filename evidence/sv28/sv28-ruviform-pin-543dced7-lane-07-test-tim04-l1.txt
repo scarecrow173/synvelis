@@ -1,0 +1,30 @@
+command: SYNVELIS_TIM04_L1_EVIDENCE_DIR=G:/orca/workspaces/synvelis/sv28-pin-543dced7/evidence/sv28/sv28-ruviform-pin-543dced7-tim04-l1 mise run test-tim04-l1
+os: Windows x86_64 (MINGW64, AMD64)
+execution_root: G:/orca/workspaces/synvelis/sv28-pin-543dced7
+integrated_head: 63f9cbaf078882c7d705339a3e479de6ddb96657
+started_utc: 2026-12-05T16:19:29Z
+note: artifact-clean rerun; previous pre-final JSONL rows were removed before this final evidence capture
+[test-tim04-l1] $ cargo build --locked -p ruviform-plugin-test-vst3 -p ruviform-plugin-test-clap && cargo build --locked -p synvelis-player --bin tim04-l1-plugin-runner && cargo test --locked -p synvelis-player --test tim04_l1_abi_state -- --ignored --test-threads=1 --nocapture
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.64s
+   Compiling synvelis-player v0.1.0 (G:\orca\workspaces\synvelis\sv28-pin-543dced7\crates\synvelis-player)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 3.15s
+mbx[cache]: 0 hits, 0 misses, 1 not looked up, 1 incremental; 0 B downloaded, 0 B uploaded, 0 B stored locally
+mbx[savings]: 36.6 TiB logical of old build output has been shown the door.
+   Compiling synvelis-player v0.1.0 (G:\orca\workspaces\synvelis\sv28-pin-543dced7\crates\synvelis-player)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.13s
+     Running tests\tim04_l1_abi_state.rs (target\debug\deps\tim04_l1_abi_state-70d61df151ba0364.exe)
+
+running 5 tests
+test l1_fault_projection_and_old_blob_protection ... ok
+test l1_permission_fault_matrix_real_rfst ... mbx[progress]: 15s elapsed; 0 hits, 0 misses, 0 bypassed, 1 not looked up; ~0s compiler work saved
+ok
+test l1_scan_lifecycle_and_capture_quality_matrix ... ok
+test l1_stateful_offline_attestation ... ok
+test l1_stateful_save_mutate_restore_save_roundtrip ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 22.90s
+
+mbx[cache]: 0 hits, 0 misses, 1 not looked up, 1 incremental; 0 B downloaded, 0 B uploaded, 0 B stored locally
+mbx[savings]: 20.9 TiB logical of target/ had outlived its checkouts. it has been dealt with.
+exit_code: 0
+finished_utc: 2026-12-05T16:20:01Z

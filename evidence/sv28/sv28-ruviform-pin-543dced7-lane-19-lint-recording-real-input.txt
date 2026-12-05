@@ -1,0 +1,14 @@
+command: mise run lint-recording-real-input
+os: Windows x86_64 (MINGW64, AMD64)
+execution_root: G:/orca/workspaces/synvelis/sv28-pin-543dced7
+integrated_head: 63f9cbaf078882c7d705339a3e479de6ddb96657
+started_utc: 2026-12-05T16:16:33Z
+[lint-recording-real-input] $ cargo clippy -p synvelis-recording --all-targets --locked --features real-device -- -D warnings
+    Checking synvelis-project v0.1.0 (G:\orca\workspaces\synvelis\sv28-pin-543dced7\crates\synvelis-project)
+    Checking synvelis-recording v0.1.0 (G:\orca\workspaces\synvelis\sv28-pin-543dced7\crates\synvelis-recording)
+mbx[progress]: 15s elapsed; 0 hits, 1 misses, 0 bypassed, 13 not looked up; ~0s compiler work saved
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 16.12s
+mbx[cache]: 0 hits, 1 misses, 24 not looked up, 25 incremental; 0 B downloaded, 0 B uploaded, 0 B stored locally
+mbx[savings]: 983.7 GiB of outputs exist once and appear everywhere. do not tell the checkouts.
+exit_code: 0
+finished_utc: 2026-12-05T16:16:50Z

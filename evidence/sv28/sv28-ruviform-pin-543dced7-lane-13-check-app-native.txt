@@ -1,0 +1,154 @@
+command: mise run check-app-native
+os: Windows x86_64 (MINGW64, AMD64)
+execution_root: G:/orca/workspaces/synvelis/sv28-pin-543dced7
+integrated_head: 63f9cbaf078882c7d705339a3e479de6ddb96657
+started_utc: 2026-12-05T16:01:39Z
+[check-app-native] $ cargo check -p synvelis-app --features native --all-targets
+    Checking serde_core v1.0.229
+    Checking ref-cast v1.0.27
+    Checking pulp v0.22.3
+    Checking erased-serde v0.4.11
+    Checking serde_fmt v1.1.0
+    Checking indexmap v2.14.2
+    Checking serde v1.0.229
+    Checking uuid v1.29.1
+    Checking semver v1.0.28
+    Checking camino v1.2.6
+   Compiling serde_spanned v1.1.3
+   Compiling toml_datetime v1.1.3+spec-1.1.0
+    Checking value-bag-serde1 v1.14.1
+   Compiling toml v1.2.1+spec-1.1.0
+    Checking tracing-serde v0.2.0
+    Checking serde_urlencoded v0.7.1
+    Checking gpui_semantic_version v0.2.2
+    Checking cargo-platform v0.1.9
+    Checking serde_json v1.0.154
+    Checking h2 v0.4.20
+    Checking gpui_collections v0.2.2
+    Checking serde_json_lenient v0.2.4
+    Checking value-bag v1.14.1
+    Checking log v0.4.35
+   Compiling embed-resource v3.0.12
+    Checking synvelis-project v0.1.0 (G:\orca\workspaces\synvelis\sv28-pin-543dced7\crates\synvelis-project)
+    Checking schemars v1.2.3
+    Checking ruviform-ui-theme v0.1.0 (https://github.com/scarecrow173/ruviform.git#543dced7)
+    Checking ruviform-script v0.1.0 (https://github.com/scarecrow173/ruviform.git#543dced7)
+    Checking cargo_metadata v0.19.2
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\543dced\crates\ruviform-script\src\lib.rs
+    Checking symphonia-core v0.6.1
+    Checking audio_thread_priority v0.38.0
+    Checking tracing-log v0.2.0
+    Checking globset v0.4.21
+    Checking av-scenechange v0.14.1
+    Checking kv-log-macro v1.0.7
+    Checking av1-grain v0.2.5
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\543dced\crates\ruviform-ui-theme\src\lib.rs
+    Checking rustybuzz v0.20.1
+    Checking tracing-subscriber v0.3.23
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\543dced\crates\ruviform-ui-theme\src\lib.rs
+    Checking fontdb v0.23.0
+    Checking async-std v1.13.2
+    Checking ruviform-exec v0.1.0 (https://github.com/scarecrow173/ruviform.git#543dced7)
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\543dced\crates\ruviform-script\src\lib.rs
+    Checking simplecss v0.2.2
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\543dced\crates\ruviform-exec\src\lib.rs
+    Checking naga v25.0.1
+    Checking exr v1.74.2
+   Compiling gpui_perf v0.2.2
+   Compiling gpui v0.2.2 (https://github.com/scarecrow173/gpui?tag=v0.2.2-rf2#b3144f28)
+    Checking tiny-skia v0.11.4
+    Checking rust-embed-utils v8.13.0
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\543dced\crates\ruviform-exec\src\lib.rs
+    Checking ruviform-ui v0.1.0 (https://github.com/scarecrow173/ruviform.git#543dced7)
+    Checking postage v0.5.0
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\543dced\crates\ruviform-ui\src\lib.rs
+    Checking gpui_sum_tree v0.2.2
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\gpui-c4f59ca55eb5adbc\b3144f2\build.rs
+    Checking rust-embed v8.13.0
+   Compiling gpui_util_macros v0.2.2
+    Checking rav1e v0.8.1
+    Checking keyring-core v1.0.1
+    Checking tracing-appender v0.2.5
+    Checking gpui_util v0.2.2
+    Checking ruviform-viz v0.1.0 (https://github.com/scarecrow173/ruviform.git#543dced7)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\543dced\crates\ruviform-viz\src\lib.rs
+    Checking symphonia-metadata v0.6.1
+    Checking symphonia-codec-adpcm v0.6.1
+    Checking symphonia-codec-pcm v0.6.1
+    Checking usvg v0.45.1
+    Checking ruviform-observability v0.1.0 (https://github.com/scarecrow173/ruviform.git#543dced7)
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\543dced\crates\ruviform-viz\src\lib.rs
+    Checking windows-native-keyring-store v1.1.0
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\543dced\crates\ruviform-observability\src\lib.rs
+mbx[progress]: 15s elapsed; 0 hits, 50 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\gpui-c4f59ca55eb5adbc\b3144f2\build.rs
+    Checking ruviform-script-luau v0.1.0 (https://github.com/scarecrow173/ruviform.git#543dced7)
+    Checking symphonia-common v0.6.1
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\543dced\crates\ruviform-ui\src\lib.rs
+    Checking symphonia-format-riff v0.6.1
+    Checking synvelis-theme v0.1.0 (G:\orca\workspaces\synvelis\sv28-pin-543dced7\crates\synvelis-theme)
+mbx[warning]: rustc cache bypassed: failed to read Cargo's build-script declarations: stream did not contain valid UTF-8
+    Checking ruviform-ui-test v0.1.0 (https://github.com/scarecrow173/ruviform.git#543dced7)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\543dced\crates\ruviform-ui-test\src\lib.rs
+    Checking keyring v4.2.0
+    Checking hyper v1.12.0
+    Checking symphonia-codec-vorbis v0.6.1
+    Checking symphonia-format-ogg v0.6.1
+    Checking symphonia-format-mkv v0.6.1
+    Checking symphonia-bundle-flac v0.6.1
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\543dced\crates\ruviform-observability\src\lib.rs
+    Checking symphonia v0.6.1
+    Checking ruviform-plugin-host v0.1.0 (https://github.com/scarecrow173/ruviform.git#543dced7)
+    Checking ruviform-audio v0.1.0 (https://github.com/scarecrow173/ruviform.git#543dced7)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\543dced\crates\ruviform-audio\src\lib.rs
+    Checking zed-async-tar v0.5.0-zed
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\543dced\crates\ruviform-plugin-host\src\lib.rs
+    Checking ruviform-io-symphonia v0.1.0 (https://github.com/scarecrow173/ruviform.git#543dced7)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\543dced\crates\ruviform-io-symphonia\src\lib.rs
+    Checking resvg v0.45.1
+    Checking hyper-util v0.1.21
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\543dced\crates\ruviform-io-symphonia\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\543dced\crates\ruviform-audio\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\543dced\crates\ruviform-plugin-host\src\lib.rs
+    Checking ruviform-audio-plugin-bridge v0.1.0 (https://github.com/scarecrow173/ruviform.git#543dced7)
+    Checking blade-graphics v0.7.1
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\543dced\crates\ruviform-audio-plugin-bridge\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\543dced\crates\ruviform-ui-test\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\543dced\crates\ruviform-audio-plugin-bridge\src\lib.rs
+    Checking ruviform-audio-test v0.1.0 (https://github.com/scarecrow173/ruviform.git#543dced7)
+    Checking hyper-rustls v0.27.10
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\543dced\crates\ruviform-audio-test\src\lib.rs
+    Checking zed-reqwest v0.12.15-zed
+    Checking blade-util v0.3.0
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\543dced\crates\ruviform-audio-test\src\lib.rs
+    Checking ruviform-plugin-dock-test v0.1.0 (https://github.com/scarecrow173/ruviform.git#543dced7)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\543dced\crates\ruviform-plugin-dock-test\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\543dced\crates\ruviform-plugin-dock-test\src\lib.rs
+    Checking ravif v0.13.0
+    Checking gpui_http_client v0.2.2
+    Checking image v0.25.10
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\gpui-c4f59ca55eb5adbc\b3144f2\src\gpui.rs
+    Checking synvelis-gateway v0.1.0 (G:\orca\workspaces\synvelis\sv28-pin-543dced7\crates\synvelis-gateway)
+    Checking synvelis-library v0.1.0 (G:\orca\workspaces\synvelis\sv28-pin-543dced7\crates\synvelis-library)
+    Checking synvelis-recording v0.1.0 (G:\orca\workspaces\synvelis\sv28-pin-543dced7\crates\synvelis-recording)
+mbx[progress]: 30s elapsed; 0 hits, 83 misses, 1 bypassed, 3 not looked up; ~0s compiler work saved
+    Checking synvelis-player v0.1.0 (G:\orca\workspaces\synvelis\sv28-pin-543dced7\crates\synvelis-player)
+    Checking synvelis-script v0.1.0 (G:\orca\workspaces\synvelis\sv28-pin-543dced7\crates\synvelis-script)
+    Checking synvelis-render v0.1.0 (G:\orca\workspaces\synvelis\sv28-pin-543dced7\crates\synvelis-render)
+    Checking synvelis-automation v0.1.0 (G:\orca\workspaces\synvelis\sv28-pin-543dced7\crates\synvelis-automation)
+    Checking synvelis-script-luau v0.1.0 (G:\orca\workspaces\synvelis\sv28-pin-543dced7\crates\synvelis-script-luau)
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\gpui-c4f59ca55eb5adbc\b3144f2\src\gpui.rs
+    Checking ruviform-ui-gpui v0.1.0 (https://github.com/scarecrow173/ruviform.git#543dced7)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\543dced\crates\ruviform-ui-gpui\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\543dced\crates\ruviform-ui-gpui\src\lib.rs
+    Checking synvelis-workspace v0.1.0 (G:\orca\workspaces\synvelis\sv28-pin-543dced7\crates\synvelis-workspace)
+    Checking synvelis-app v0.1.0 (G:\orca\workspaces\synvelis\sv28-pin-543dced7\crates\synvelis-app)
+mbx[progress]: 45s elapsed; 0 hits, 83 misses, 1 bypassed, 11 not looked up; ~0s compiler work saved
+mbx[progress]: 1m elapsed; 0 hits, 83 misses, 1 bypassed, 78 not looked up; ~0s compiler work saved
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1m 04s
+warning: the following packages contain code that will be rejected by a future version of Rust: proc-macro-error2 v2.0.1
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+mbx[cache]: 0 hits, 83 misses, 95 not looked up, 96 incremental, 1 bypassed; 0 B downloaded, 0 B uploaded, 83.1 MiB stored locally
+mbx[savings]: 428225 compilations served. the monocle stays on.
+exit_code: 0
+finished_utc: 2026-12-05T16:02:45Z

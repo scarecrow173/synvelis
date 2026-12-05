@@ -1,0 +1,199 @@
+# sv28 pin 543dced7 freeze/range raw command evidence
+recorded_utc: 2026-12-05T14:32:33Z
+
+$ git ls-remote https://github.com/scarecrow173/ruviform.git refs/heads/main
+543dced72218c93df510896a618024fe4eb80748	refs/heads/main
+
+$ git ls-remote origin refs/heads/main refs/heads/chore/28-ruviform-pin-543dced7
+3c41380399a3da45545922b1289a42bc4c9c6722	refs/heads/main
+
+$ git rev-parse HEAD origin/main
+3c41380399a3da45545922b1289a42bc4c9c6722
+3c41380399a3da45545922b1289a42bc4c9c6722
+
+$ gh pr list --repo scarecrow173/synvelis --state open --search "28 in:title,body" --limit 20 --json number,title,headRefName,url
+[]
+
+$ git -C /g/repositry/audio-products/ruviform log --reverse --format=%H%x09%h%x09%s OLD..NEW
+46d2d1a646c73548bc8d131032f49d00cabd91b7	46d2d1a6	ci(consumer-verify): Synvelis OBS非干渉oracleをcanonical wiringへ接続 (#1195)
+4ae20a365dbc5050397e9a96c2de1d2598f2658b	4ae20a36	docs(rf1171): 非有限PCM policy seamの配置ADRを追加 (#1198)
+ba59dbee8addace5b2a44188f1cb52f768774928	ba59dbee	docs(rf1171): ADR index に非有限PCM policy seamを追加 (#1199)
+16844674fa2b740c1525cbb0529e73d7f223f785	16844674	chore(ui): legacy browser/showcase 基盤の原子的物理撤去と CI/mise 契約更新 (#1197)
+543dced72218c93df510896a618024fe4eb80748	543dced7	test(driver): evaluate device-loss eject invalidation path (rf#1191) (#1196)
+
+$ git -C /g/repositry/audio-products/ruviform rev-list --count OLD..NEW
+5
+$ git -C /g/repositry/audio-products/ruviform rev-list --merges --count OLD..NEW
+0
+
+$ git -C /g/repositry/audio-products/ruviform diff --shortstat OLD..NEW
+ 82 files changed, 1086 insertions(+), 7841 deletions(-)
+
+$ git -C /g/repositry/audio-products/ruviform diff --name-status OLD..NEW
+M	.github/workflows/ci.yml
+M	.github/workflows/consumer-verify.yml
+M	.github/workflows/virtual-audio-driver-probe.yml
+M	ci/consumer-verify/tests/consumer-verify-yml-contract.test.mjs
+M	ci/daily/tests/ci-yml-contract.test.mjs
+M	docs/adr/README.md
+A	docs/adr/issue-1171-nonfinite-pcm-policy-seam.md
+M	docs/adr/issue-465-legacy-webview-retirement-status.md
+M	docs/designs/issue-1171-pcm-transfer-precision-oracle.md
+M	docs/designs/issue-281-obs-consumer-oracle-lanes.md
+M	docs/designs/issue-465-legacy-webview-p0p1.md
+M	docs/discovery/issue-465-legacy-webview-inventory.md
+M	docs/specs/issue-281-obs-consumer-oracle-lanes.md
+M	docs/specs/issue-465-legacy-webview-p0p1.md
+M	docs/test-specs/issue-281-obs-consumer-oracle-lanes.md
+M	drivers/rvf-virtual-audio/common.cpp
+A	evidence/rf1171/nonfinite-pcm-policy-seam-adr/README.md
+A	evidence/rf1191/device-loss-invalidation.md
+A	evidence/rf281/obs-consumer-oracle-wiring.md
+M	evidence/rf465/README.md
+A	evidence/rf465/d1d2-removal-2026-12-05.json
+M	evidence/rf465/decision-log.tsv
+M	evidence/rf465/inventory.json
+M	mise.toml
+M	tools/testsigned-driver/README.md
+M	tools/testsigned-driver/TestDevice.ps1
+M	tools/virtual-audio-driver/Invoke-FaultCases.ps1
+D	ui/browser-test/README.md
+D	ui/browser-test/package-lock.json
+D	ui/browser-test/package.json
+D	ui/browser-test/page/analysis.ts
+D	ui/browser-test/page/daw.ts
+D	ui/browser-test/page/lifecycle.ts
+D	ui/browser-test/page/rvf-page.ts
+D	ui/browser-test/page/showcase.ts
+D	ui/browser-test/pages/analysis.html
+D	ui/browser-test/pages/daw.html
+D	ui/browser-test/pages/lifecycle.html
+D	ui/browser-test/pages/showcase.html
+D	ui/browser-test/playwright.config.ts
+D	ui/browser-test/src/a11y.ts
+D	ui/browser-test/src/canvas.ts
+D	ui/browser-test/src/control.ts
+D	ui/browser-test/src/events.ts
+D	ui/browser-test/src/evidence.ts
+D	ui/browser-test/src/fixtures.ts
+D	ui/browser-test/src/harness.ts
+D	ui/browser-test/src/index.ts
+D	ui/browser-test/src/poll.ts
+D	ui/browser-test/src/protocol.ts
+D	ui/browser-test/src/receipts.ts
+D	ui/browser-test/src/serve.ts
+D	ui/browser-test/src/states.ts
+D	ui/browser-test/src/theme.ts
+D	ui/browser-test/test/analysis.spec.ts
+D	ui/browser-test/test/daw.spec.ts
+D	ui/browser-test/test/lifecycle.spec.ts
+D	ui/browser-test/test/showcase-gesture.spec.ts
+D	ui/browser-test/test/showcase-states.spec.ts
+D	ui/browser-test/test/showcase-theme.spec.ts
+D	ui/browser-test/test/viz-canvas.spec.ts
+D	ui/browser-test/tsconfig.build.json
+D	ui/browser-test/tsconfig.json
+D	ui/showcase/README.md
+D	ui/showcase/examples/showcase.html
+D	ui/showcase/package-lock.json
+D	ui/showcase/package.json
+D	ui/showcase/src/consumers.ts
+D	ui/showcase/src/demo-data.ts
+D	ui/showcase/src/demo-gateway.ts
+D	ui/showcase/src/index.ts
+D	ui/showcase/src/mount.ts
+D	ui/showcase/src/themes.ts
+D	ui/showcase/test/a11y.test.ts
+D	ui/showcase/test/consumers.test.ts
+D	ui/showcase/test/deps.test.ts
+D	ui/showcase/test/env.ts
+D	ui/showcase/test/helpers.ts
+D	ui/showcase/test/showcase.test.ts
+D	ui/showcase/test/theme-matrix.test.ts
+D	ui/showcase/tsconfig.build.json
+D	ui/showcase/tsconfig.json
+
+$ git -C /g/repositry/audio-products/ruviform diff --name-only OLD..NEW -- crates | wc -l
+0
+$ git -C /g/repositry/audio-products/ruviform diff --name-only OLD..NEW -- Cargo.lock | wc -l
+0
+
+vendor target ui package diff counts:
+ui/core	0
+ui/components	0
+ui/binding	0
+ui/viz	0
+ui/guitest	0
+
+$ git diff --numstat -- Cargo.lock (consumer lock after scoped update)
+36	36	Cargo.lock
+$ git diff --unified=0 -- Cargo.lock changed non-ruviform source count
+0
+$ git diff --unified=0 -- Cargo.lock changed name/version/checksum count
+0
+
+$ awk ruviform package count and distinct source histogram
+36
+     36 source = "git+https://github.com/scarecrow173/ruviform.git#543dced72218c93df510896a618024fe4eb80748"
+
+## post-target drift check 2026-12-05T15:45Z
+
+$ git ls-remote https://github.com/scarecrow173/ruviform.git refs/heads/main
+6b73dd3f8585efeee8c1828f8d5c503ea14b563a	refs/heads/main
+
+$ git log --reverse --format=%h %s 543dced72218c93df510896a618024fe4eb80748..6b73dd3f8585efeee8c1828f8d5c503ea14b563a  [cwd=G:/repositry/audio-products/ruviform]
+6b73dd3f docs(rf251): closeout evidence を最新 classification へ更新する (Refs #251) (#1201)
+
+$ git diff --shortstat 543dced72218c93df510896a618024fe4eb80748..6b73dd3f8585efeee8c1828f8d5c503ea14b563a  [cwd=G:/repositry/audio-products/ruviform]
+ 2 files changed, 190 insertions(+), 151 deletions(-)
+
+$ git diff --name-status 543dced72218c93df510896a618024fe4eb80748..6b73dd3f8585efeee8c1828f8d5c503ea14b563a  [cwd=G:/repositry/audio-products/ruviform]
+M	docs/evidence/audio-device-midi-evidence.md
+M	evidence/rf251-audio-input/report.md
+## post-target drift recheck 2026-12-05T16:17Z
+
+$ git ls-remote https://github.com/scarecrow173/ruviform.git refs/heads/main
+3fcdc3ed2f6cc7a88cb4614ac769dac3044d4c3d	refs/heads/main
+
+$ git log --reverse --format=%H%x09%h%x09%s 543dced72218c93df510896a618024fe4eb80748..origin/main  [cwd=G:/repositry/audio-products/ruviform]
+6b73dd3f8585efeee8c1828f8d5c503ea14b563a	6b73dd3f	docs(rf251): closeout evidence を最新 classification へ更新する (Refs #251) (#1201)
+b4086fa1277732e774f6404c80c74a74c9f06651	b4086fa1	docs(rf1118): closeout再評価3の最終監査証跡を追加 (#1202)
+3fcdc3ed2f6cc7a88cb4614ac769dac3044d4c3d	3fcdc3ed	docs(rf1118): closeout再評価3のdocs indexを更新 (#1203)
+
+$ git rev-list --count 543dced72218c93df510896a618024fe4eb80748..origin/main
+3
+
+$ git diff --shortstat 543dced72218c93df510896a618024fe4eb80748..origin/main
+ 12 files changed, 2892 insertions(+), 151 deletions(-)
+
+$ git diff --name-status 543dced72218c93df510896a618024fe4eb80748..origin/main
+M	docs/designs/README.md
+A	docs/designs/rf1118-closeout-reassessment-3.md
+M	docs/evidence/audio-device-midi-evidence.md
+A	docs/impl/exp/rf1118-closeout-reassessment-3.md
+A	docs/impl/ir/rf1118-closeout-reassessment-3.md
+M	docs/specs/README.md
+A	docs/specs/rf1118-closeout-reassessment-3.md
+M	docs/test-specs/README.md
+A	docs/test-specs/rf1118-closeout-reassessment-3.md
+A	evidence/rf1118/closeout-reassessment-3-artifact-audit.json
+A	evidence/rf1118/closeout-reassessment-3.md
+M	evidence/rf251-audio-input/report.md
+
+$ git diff --name-only 543dced72218c93df510896a618024fe4eb80748..origin/main -- crates | wc -l
+0
+$ git diff --name-only 543dced72218c93df510896a618024fe4eb80748..origin/main -- Cargo.lock | wc -l
+0
+## final integration/drift check 2026-12-05T16:23:34Z
+
+$ git fetch origin main
+(exit 0)
+
+$ git rev-parse origin/main
+63f9cbaf078882c7d705339a3e479de6ddb96657
+
+$ git ls-remote origin refs/heads/main
+63f9cbaf078882c7d705339a3e479de6ddb96657	refs/heads/main
+
+$ git ls-remote https://github.com/scarecrow173/ruviform.git refs/heads/main
+3fcdc3ed2f6cc7a88cb4614ac769dac3044d4c3d	refs/heads/main

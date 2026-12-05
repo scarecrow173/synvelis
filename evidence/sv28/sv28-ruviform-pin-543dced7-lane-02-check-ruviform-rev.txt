@@ -1,0 +1,9 @@
+command: mise run check-ruviform-rev
+os: Windows x86_64 (MINGW64, AMD64)
+execution_root: G:/orca/workspaces/synvelis/sv28-pin-543dced7
+integrated_head: 63f9cbaf078882c7d705339a3e479de6ddb96657
+started_utc: 2026-12-05T15:30:14Z
+[check-ruviform-rev] $ node tools/check-ruviform-rev.mjs
+check-ruviform-rev: resolved 543dced72218c93df510896a618024fe4eb80748 (36 lockfile sources, lockfile-primary, REV match)
+exit_code: 0
+finished_utc: 2026-12-05T15:30:15Z
