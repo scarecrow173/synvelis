@@ -382,3 +382,4 @@ Directory: `docs/designs`
 | DESIGN-Sv274NativeAnalyzerComposition01 | sv274-native-analyzer-composition — design | approved | [sv274-native-analyzer-composition.md](./sv274-native-analyzer-composition.md) |
 | DESIGN-35XOPwqzA0qjMI9NkQNEzx | CTL-02 channel conversion oracle 設計 | approved | [ctl-02-channel-conversion-oracle.md](./ctl-02-channel-conversion-oracle.md) |
 | DESIGN-sv28pin543dced7001 | SV#28 Ruviform pin 543dced7 適応設計 | approved | [sv28-ruviform-pin-543dced7.md](./sv28-ruviform-pin-543dced7.md) |
+| DESIGN-SV115HFC3N8QW7Z2X6LPA | sv#115 headless fault closeout design | approved | [sv115-headless-fault-closeout.md](./sv115-headless-fault-closeout.md) |
