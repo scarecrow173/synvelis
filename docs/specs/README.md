@@ -338,3 +338,4 @@ Directory: `docs/specs`
 | SPEC-TIM04ProjectPluginStateQuality128 | TIM-04 project-side plugin-state quality matrix | active | [tim04-project-plugin-state-quality.md](./tim04-project-plugin-state-quality.md) |
 | SPEC-Sv274NativeAnalyzerComposition01 | sv274-native-analyzer-composition — production native Luau analyzer injection | approved | [sv274-native-analyzer-composition.md](./sv274-native-analyzer-composition.md) |
 | SPEC-wHCABXYXCNBiuGOx6qn7aR | CTL-02 channel conversion oracle — persisted routing invariant | approved | [ctl-02-channel-conversion-oracle.md](./ctl-02-channel-conversion-oracle.md) |
+| SPEC-sv28pin543dced70001 | SV#28 Ruviform pin 543dced7 追従仕様 | approved | [sv28-ruviform-pin-543dced7.md](./sv28-ruviform-pin-543dced7.md) |

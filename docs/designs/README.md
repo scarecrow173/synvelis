@@ -381,3 +381,4 @@ Directory: `docs/designs`
 | DESIGN-TIM04ProjectPluginStateQuality128 | TIM-04 project plugin-state quality matrix design | active | [tim04-project-plugin-state-quality.md](./tim04-project-plugin-state-quality.md) |
 | DESIGN-Sv274NativeAnalyzerComposition01 | sv274-native-analyzer-composition — design | approved | [sv274-native-analyzer-composition.md](./sv274-native-analyzer-composition.md) |
 | DESIGN-35XOPwqzA0qjMI9NkQNEzx | CTL-02 channel conversion oracle 設計 | approved | [ctl-02-channel-conversion-oracle.md](./ctl-02-channel-conversion-oracle.md) |
+| DESIGN-sv28pin543dced7001 | SV#28 Ruviform pin 543dced7 適応設計 | approved | [sv28-ruviform-pin-543dced7.md](./sv28-ruviform-pin-543dced7.md) |
