@@ -13,6 +13,10 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 synvelis-gateway = { path = "../synvelis-gateway" }
+# Fixed discovery composition constructs the empty project oracle whose
+# concrete aggregate type lives in synvelis-project (also gateway's
+# project-state contract). No project write/store ownership moves here.
+synvelis-project = { path = "../synvelis-project" }
 synvelis-script = { path = "../synvelis-script" }
 
 [dev-dependencies]

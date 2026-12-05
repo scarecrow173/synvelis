@@ -2,11 +2,11 @@
 //!
 //! Everything here wires *existing* seams; nothing is reimplemented:
 //!
-//! - `Gateway` + `ContextProjectionEngine` + `PrepareEngine` +
-//!   `ProposalEngine` provide the capability surface (no `JobEngine` —
-//!   there is no production `MediaPort`/`JobPort` provider in this
-//!   build, so `synvelis.job.*`/`synvelis.media.*` capabilities are
-//!   honestly absent rather than backed by test stubs).
+//! - `synvelis-automation`'s fixed headless gateway assembly provides
+//!   the capability surface (no `JobEngine` — there is no production
+//!   `MediaPort`/`JobPort` provider in this build, so
+//!   `synvelis.job.*`/`synvelis.media.*` capabilities are honestly
+//!   absent rather than backed by test stubs).
 //! - `HeadlessSessionHost` + `LocalCliAdapter` (AUTX-02) resolve every
 //!   [`CliSessionClaim`] — unattended claims always become delegated
 //!   `Agent` callers on `OriginKind::LocalCli`; `Interactive` claims
@@ -34,8 +34,6 @@ use synvelis_gateway::cli::{
 };
 use synvelis_gateway::clock::SystemClock;
 use synvelis_gateway::commit::{CommitGate, GateDeps, MutexFence, PolicyAdmin};
-use synvelis_gateway::context::{ContextBudget, NoSelectionSource};
-use synvelis_gateway::context_engine::ContextProjectionEngine;
 use synvelis_gateway::durable_policy::FilePolicyStore;
 use synvelis_gateway::gateway::Gateway;
 use synvelis_gateway::grant::ResourceOracle;
@@ -44,16 +42,11 @@ use synvelis_gateway::id::AdapterId;
 use synvelis_gateway::mcp_server::{AdminPort, CommitPort, NoAdminPort, NoCommitPort};
 use synvelis_gateway::outcome::ErrorEnvelope;
 use synvelis_gateway::policy::GrantPolicy;
-use synvelis_gateway::prepare::PrepareAuthorizer;
-use synvelis_gateway::prepare_engine::{PrepareBudget, PrepareEngine};
-use synvelis_gateway::prepare_policy::PreparePolicy;
 use synvelis_gateway::proposal::ProposalStore;
-use synvelis_gateway::proposal_engine::{APPLY_ID, ProposalEngine};
-use synvelis_gateway::proposal_policy::ProposalGate;
+use synvelis_gateway::proposal_engine::APPLY_ID;
 use synvelis_gateway::request::CallerIdentity;
 use synvelis_gateway::snapshot::{MemorySnapshotSource, ProjectOracle};
 use synvelis_gateway::store::{InMemoryPolicyStore, PolicyStore};
-use synvelis_gateway::variant::{VariantPorts, VariantQueryEngine};
 use synvelis_gateway::{GatewayOutcome, PolicyClock};
 use synvelis_project::{
     CounterIdGenerator, DirectoryBundleStore, Project, ProjectController, ProjectId,
@@ -63,12 +56,6 @@ use synvelis_project::{
 use crate::args::Args;
 use crate::error::CliError;
 use crate::session;
-
-/// TTLs mirroring the gateway test-rig composition (proposal 60s,
-/// approval 30s). Proposals/approvals are in-memory this slice — see
-/// `evidence/sv262/` for the durable-store residual.
-const PROPOSAL_TTL_MS: u64 = 60_000;
-const APPROVAL_TTL_MS: u64 = 30_000;
 
 /// Filenames of the durable seams inside the project root.
 const POLICY_LOG_NAME: &str = "synvelis-cli.policy.log";
@@ -102,23 +89,7 @@ pub struct Booted {
     pub registry: synvelis_automation::RegistrySnapshot,
     /// The script-side stack: snapshot → canonical surface → model →
     /// bindings, all derived from the same live registries.
-    pub script: ScriptStack,
-}
-
-/// The script evaluation stack captured at boot: the script-side
-/// registry snapshot, the canonical surface spec derived from it, the
-/// built API model, and its generated binding set. Every `.luau`
-/// lane consumes this exact stack — never a hand-written surface or
-/// a second registry.
-pub struct ScriptStack {
-    /// `RegistrySnapshot::capture` over the live registries.
-    pub snapshot: synvelis_script::RegistrySnapshot,
-    /// The canonical surface (`synvelis_automation::surface_for_snapshot`).
-    pub surface: synvelis_script::ScriptSurfaceSpec,
-    /// `ScriptApiModel::build(snapshot, surface)`.
-    pub model: synvelis_script::ScriptApiModel,
-    /// `BindingSet::generate(model)`.
-    pub bindings: synvelis_script::BindingSet,
+    pub script: synvelis_automation::ScriptStack,
 }
 
 /// Project identity + live revision at boot.
@@ -210,99 +181,6 @@ pub fn caller_for(
     booted.host.cli().attest(&claim_for(args))
 }
 
-// ── engine stack ────────────────────────────────────────────────
-
-/// Installs the GW-03/04/05 engines into `gateway` over the supplied
-/// seams. Job/media capabilities are deliberately absent (no real
-/// provider/media ports exist in this build).
-#[allow(clippy::result_large_err)] // typed envelopes are the contract
-fn install_engines(
-    gateway: &mut Gateway,
-    policy: Arc<dyn PolicyStore>,
-    clock: &Arc<dyn PolicyClock>,
-    source: Arc<MemorySnapshotSource>,
-    proposals: &Arc<ProposalStore>,
-    oracle: &Arc<dyn ResourceOracle>,
-    variant_root: Option<&std::path::Path>,
-) -> Result<Arc<VariantPorts>, ErrorEnvelope> {
-    let ctx = Arc::new(ContextProjectionEngine::new(
-        source.clone(),
-        Arc::new(NoSelectionSource),
-        Arc::new(GrantPolicy::new(
-            policy.clone(),
-            Arc::clone(clock),
-            Arc::clone(oracle),
-        )),
-        Arc::clone(clock),
-        ContextBudget::default(),
-    ));
-    // CB-10: one shared ports value — prepare simulates branch
-    // mutations through it, the query engine decodes candidate
-    // payloads through its store, and a durable boot hands the same
-    // `Arc` to the commit gate's fenced variant dispatch. A project
-    // boot passes its bundle root so candidate payloads and the
-    // runtime-publish journal persist across restarts (synvelis#517);
-    // project-less discovery passes `None`.
-    let variant = Arc::new(VariantPorts::standard(variant_root));
-    let prepare_policy: Arc<dyn PrepareAuthorizer> =
-        Arc::new(PreparePolicy::new(policy.clone(), Arc::clone(clock)));
-    let prepare = Arc::new(
-        PrepareEngine::new(
-            ctx.clone(),
-            prepare_policy.clone(),
-            PrepareBudget::default(),
-            Arc::clone(proposals),
-        )
-        .with_variant_ports(Some(variant.clone())),
-    );
-    let queries = Arc::new(VariantQueryEngine::new(
-        ctx.clone(),
-        Some(variant.store.clone()),
-    ));
-    let proposal_engine = Arc::new(ProposalEngine::new(
-        Arc::clone(proposals),
-        source,
-        policy,
-        prepare_policy,
-    ));
-    ctx.install(gateway)?;
-    prepare.install(gateway)?;
-    proposal_engine.install(gateway)?;
-    queries.install(gateway)?;
-    Ok(variant)
-}
-
-/// Builds the gateway with the `ProposalGate` evaluator wrapping the
-/// base `GrantPolicy` (same composition as the GW test rig).
-#[allow(clippy::result_large_err)] // typed envelopes are the contract
-fn build_gateway(
-    policy: Arc<dyn PolicyStore>,
-    clock: &Arc<dyn PolicyClock>,
-    source: Arc<MemorySnapshotSource>,
-    proposals: &Arc<ProposalStore>,
-    oracle: &Arc<dyn ResourceOracle>,
-    variant_root: Option<&std::path::Path>,
-) -> Result<(Gateway, Arc<VariantPorts>), ErrorEnvelope> {
-    let mut gateway = Gateway::with_evaluator(Box::new(ProposalGate::new(
-        Arc::clone(proposals),
-        Box::new(GrantPolicy::new(
-            policy.clone(),
-            Arc::clone(clock),
-            Arc::clone(oracle),
-        )),
-    )));
-    let variant = install_engines(
-        &mut gateway,
-        policy,
-        clock,
-        source,
-        proposals,
-        oracle,
-        variant_root,
-    )?;
-    Ok((gateway, variant))
-}
-
 /// Snapshots every registered descriptor (post-install, pre-host).
 fn snapshot_descriptors(gateway: &Gateway) -> Vec<CapabilityDescriptor> {
     gateway
@@ -313,35 +191,21 @@ fn snapshot_descriptors(gateway: &Gateway) -> Vec<CapabilityDescriptor> {
         .collect()
 }
 
-/// Captures the automation registry snapshot + the full script stack
-/// (snapshot → canonical surface → model → bindings) from the live
-/// gateway — composition-time, before the gateway moves into the
-/// host's shared mutex. Failures are composition invariants: the
-/// fixed engine set either captures cleanly or the boot is a bug.
+/// Maps the automation-owned live capture pipeline onto the CLI error
+/// boundary. The capture rules themselves remain in
+/// `synvelis-automation`; this adapter only preserves the CLI's typed
+/// internal-error channel.
 fn capture_run_artifacts(
     gateway: &Gateway,
-) -> Result<(synvelis_automation::RegistrySnapshot, ScriptStack), CliError> {
-    let internal = |e: String| CliError::Internal(format!("registry/script capture failed: {e}"));
-    let registry = synvelis_automation::capture_registry_snapshot(gateway)
-        .map_err(|e| internal(e.to_string()))?;
-    let snapshot =
-        synvelis_script::RegistrySnapshot::capture(gateway.registry(), gateway.schemas())
-            .map_err(|e| internal(e.to_string()))?;
-    let surface = synvelis_automation::surface_for_snapshot(&snapshot)
-        .map_err(|e| internal(e.to_string()))?;
-    let model = synvelis_script::ScriptApiModel::build(&snapshot, &surface)
-        .map_err(|e| internal(e.to_string()))?;
-    let bindings =
-        synvelis_script::BindingSet::generate(&model).map_err(|e| internal(e.to_string()))?;
-    Ok((
-        registry,
-        ScriptStack {
-            snapshot,
-            surface,
-            model,
-            bindings,
-        },
-    ))
+) -> Result<
+    (
+        synvelis_automation::RegistrySnapshot,
+        synvelis_automation::ScriptStack,
+    ),
+    CliError,
+> {
+    synvelis_automation::capture_run_artifacts(gateway)
+        .map_err(|e| CliError::Internal(format!("registry/script capture failed: {e}")))
 }
 
 /// Wraps the composed gateway + adapter into the shared handles the
@@ -395,19 +259,8 @@ fn open_session_store(explicit: Option<&Path>) -> Result<FileCliSessionStore, Cl
 /// [`CliError::Internal`] on registration conflicts (cannot happen with
 /// the fixed engine set — surfaces as a bug, not user error).
 pub fn boot_discovery(session_store: Option<&Path>) -> Result<Booted, CliError> {
-    let clock: Arc<dyn PolicyClock> = Arc::new(SystemClock);
-    let store: Arc<dyn PolicyStore> = Arc::new(InMemoryPolicyStore::new());
-    let source = Arc::new(MemorySnapshotSource::new());
-    let proposals = Arc::new(ProposalStore::new(
-        clock.clone(),
-        PROPOSAL_TTL_MS,
-        APPROVAL_TTL_MS,
-        PrepareBudget::default().max_proposals,
-    ));
-    let oracle: Arc<dyn ResourceOracle> =
-        Arc::new(ProjectOracle::of(Project::new(ProjectId::new(0), "")));
-    let (gateway, _variant) = build_gateway(store, &clock, source, &proposals, &oracle, None)
-        .map_err(|e| CliError::Internal(format!("gateway composition failed: {}", e.message)))?;
+    let (gateway, clock) = synvelis_automation::compose_discovery_gateway()
+        .map_err(|e| CliError::Internal(format!("gateway composition failed: {e}")))?;
     let descriptors = snapshot_descriptors(&gateway);
     let (registry, script) = capture_run_artifacts(&gateway)?;
     let committer: Arc<dyn CommitPort> = Arc::new(NoCommitPort);
@@ -515,12 +368,7 @@ pub fn boot_project(
     let source = Arc::new(MemorySnapshotSource::new());
     source.commit(project_id, revision, project.clone());
     let oracle: Arc<dyn ResourceOracle> = Arc::new(ProjectOracle::of(project.clone()));
-    let proposals = Arc::new(ProposalStore::new(
-        clock.clone(),
-        PROPOSAL_TTL_MS,
-        APPROVAL_TTL_MS,
-        PrepareBudget::default().max_proposals,
-    ));
+    let proposals = synvelis_automation::headless_proposal_store(&clock);
 
     let session_store = open_session_store(session_store)?;
     let ctx = BootContext {
@@ -546,7 +394,7 @@ pub fn boot_project(
 fn boot_readonly(ctx: BootContext, session_store: FileCliSessionStore) -> Result<Booted, CliError> {
     let binding = ctx.binding();
     let policy: Arc<dyn PolicyStore> = Arc::new(InMemoryPolicyStore::new());
-    let (gateway, _variant) = build_gateway(
+    let (gateway, _variant) = synvelis_automation::build_headless_gateway(
         policy,
         &ctx.clock,
         ctx.source,
@@ -589,7 +437,7 @@ fn boot_durable(
     // The gateway composes first so GateDeps can name the registered
     // `synvelis.proposal.apply` descriptor — the gate never redefines
     // a capability.
-    let (gateway, variant) = build_gateway(
+    let (gateway, variant) = synvelis_automation::build_headless_gateway(
         policy.clone(),
         &ctx.clock,
         ctx.source,

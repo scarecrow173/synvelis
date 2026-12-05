@@ -17,11 +17,14 @@
 //!   drives a plan occurrence-by-occurrence over the [`StepLane`] /
 //!   [`JobLane`] authority seams — progress state only, never a second
 //!   source of truth for Job/Project/Grant/Approval domains.
+//! - *Live truth capture*: [`discovery`] owns the fixed headless
+//!   gateway engine assembly and the live registry → canonical script
+//!   surface/model capture that CLI and application composition roots
+//!   consume.
 //!
-//! Out of scope (owned elsewhere): live Gateway descriptor reads and
-//! real job/provider binding (integration slice), script
-//! builders/importers (#273), arbitrary script/shell/eval — none of
-//! which can be expressed here.
+//! Out of scope (owned elsewhere): real job/provider binding
+//! (integration slice), script builders/importers (#273), arbitrary
+//! script/shell/eval — none of which can be expressed here.
 
 pub mod action_recipe;
 pub mod analyzer;
@@ -29,6 +32,7 @@ pub mod canon;
 pub mod compiler;
 pub mod coordinator;
 pub mod definition;
+pub mod discovery;
 pub mod error;
 pub mod eval;
 pub mod expr;
@@ -51,6 +55,10 @@ pub use analyzer::{
 };
 pub use compiler::{ExecutablePlan, PlanCompiler, PlanOutput, PlanWarning};
 pub use definition::{DEFINITION_SCHEMA_VERSION, Step, WorkflowDefinition, WorkflowLimits};
+pub use discovery::{
+    DiscoveryError, ScriptStack, build_headless_gateway, capture_discovery_script_model,
+    capture_run_artifacts, compose_discovery_gateway, headless_proposal_store,
+};
 pub use error::{AutomationError, CompileError, ImportError, ScriptBackendError};
 pub use expr::{Condition, Expr, StepOutputRef};
 pub use frontend::{
