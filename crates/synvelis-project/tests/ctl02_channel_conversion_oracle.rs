@@ -87,30 +87,37 @@ struct RoutingFixture {
     destination: SemanticPortId,
 }
 
-/// 1ch source → 2ch destination の新規 connection だけが mismatch に
-/// なる fixture を作る。既存の strip→master edge は両端を 1ch に揃え、
-/// fixture 自体は現行 oracle を通る状態にする。
-fn mono_to_stereo_fixture() -> RoutingFixture {
+/// source/destination の channel count を持つ fixture を作る。既存の
+/// strip→master edge は source と同じ count に揃え、fixture 自体は現行
+/// oracle を通る状態にする。destination bus input にはまだ既存 edge が
+/// ないため、新規 connection だけが対象の layout 関係を持つ。
+fn channel_mismatch_fixture(source_channels: u32, destination_channels: u32) -> RoutingFixture {
     let mut seed = controller();
-    let track = add_track(&mut seed, "mono source");
+    let track = add_track(&mut seed, "channel source");
     let source_strip = add_track_strip(&mut seed, track);
-    let bus = add_bus(&mut seed, BusKind::Group, "stereo destination");
+    let bus = add_bus(&mut seed, BusKind::Group, "channel destination");
     let destination_strip = seed.live().routing.buses[&bus].strip;
 
     let mut project = seed.live().clone();
     let source = strip_port(&project, source_strip, PortDirection::Output);
     let master_input = strip_port(&project, master_strip(&project), PortDirection::Input);
-    project.routing.ports.get_mut(&source).unwrap().channels = 1;
+    let destination = strip_port(&project, destination_strip, PortDirection::Input);
+    project.routing.ports.get_mut(&source).unwrap().channels = source_channels;
     project
         .routing
         .ports
         .get_mut(&master_input)
         .unwrap()
-        .channels = 1;
+        .channels = source_channels;
+    project
+        .routing
+        .ports
+        .get_mut(&destination)
+        .unwrap()
+        .channels = destination_channels;
     project.validate_references().unwrap();
 
     let controller = controller_from_project(project);
-    let destination = strip_port(controller.live(), destination_strip, PortDirection::Input);
     RoutingFixture {
         controller,
         source_strip,
@@ -118,6 +125,12 @@ fn mono_to_stereo_fixture() -> RoutingFixture {
         source,
         destination,
     }
+}
+
+/// 1ch source → 2ch destination の新規 connection だけが mismatch に
+/// なる fixture を作る。
+fn mono_to_stereo_fixture() -> RoutingFixture {
+    channel_mismatch_fixture(1, 2)
 }
 
 fn stereo_fixture() -> RoutingFixture {
@@ -213,6 +226,24 @@ fn malformed_cases() -> Vec<(&'static str, Option<ExplicitChannelMap>, &'static 
             }),
             "entry 1 reads source channel 1; source channels: 1",
         ),
+    ]
+}
+
+fn destination_len(channels: u32) -> usize {
+    usize::try_from(channels).unwrap()
+}
+
+fn upper_valid_map(source_channels: u32, destination_channels: u32) -> ExplicitChannelMap {
+    ExplicitChannelMap {
+        entries: vec![source_channels - 1; destination_len(destination_channels)],
+    }
+}
+
+fn wide_valid_cases() -> Vec<(&'static str, u32, u32)> {
+    vec![
+        ("31 to 32 upper-valid", 31, 32),
+        ("32 to 33 upper-valid", 32, 33),
+        ("33 to 34 fold", 33, 34),
     ]
 }
 
@@ -404,6 +435,271 @@ fn routing_transaction_preserves_consent_classification_and_reject_atomicity() {
         let mut fixture = mono_to_stereo_fixture();
         let before = observe(&fixture.controller);
         let intent = conversion_intent(&fixture, map, approved);
+        let command = cmd(&fixture.controller, ProjectOp::Routing { intent });
+        let err = fixture.controller.apply(command).unwrap_err();
+        assert!(
+            err.to_string().contains(expected_code),
+            "{case}: missing `{expected_code}` in `{err}`"
+        );
+        assert_unchanged(&fixture.controller, &before);
+    }
+}
+
+#[test]
+fn routing_transaction_accepts_upper_valid_wide_channel_maps() {
+    for (case, source_channels, destination_channels) in wide_valid_cases() {
+        let mut fixture = channel_mismatch_fixture(source_channels, destination_channels);
+        let map = upper_valid_map(source_channels, destination_channels);
+        let intent = conversion_intent(
+            &fixture,
+            Some(map.clone()),
+            ExplicitConversionPolicy::Approved,
+        );
+        let command = cmd(&fixture.controller, ProjectOp::Routing { intent });
+        fixture
+            .controller
+            .apply(command)
+            .unwrap_or_else(|err| panic!("{case}: central-valid wide map was rejected: {err}"));
+
+        let connection = connection_between(
+            fixture.controller.live(),
+            fixture.source,
+            fixture.destination,
+        );
+        assert_eq!(
+            fixture.controller.live().routing.connections[&connection]
+                .channel_map
+                .as_ref()
+                .unwrap(),
+            &map,
+            "{case}: persisted map changed"
+        );
+        fixture.controller.live().validate_references().unwrap();
+    }
+}
+
+#[test]
+fn wide_valid_conversion_verdict_is_consistent_across_write_paths() {
+    let high_source_channels = u32::from(u16::MAX) + 2;
+    let high_upper_index = u32::from(u16::MAX) + 1;
+    let cases = vec![
+        ("33 to 34 fold", 33, 34, vec![32; 34]),
+        (
+            "source index beyond u16",
+            high_source_channels,
+            1,
+            vec![high_upper_index],
+        ),
+    ];
+
+    for (case, source_channels, destination_channels, entries) in cases {
+        let map = ExplicitChannelMap {
+            entries: entries.clone(),
+        };
+
+        let mut transaction_fixture =
+            channel_mismatch_fixture(source_channels, destination_channels);
+        let intent = conversion_intent(
+            &transaction_fixture,
+            Some(map.clone()),
+            ExplicitConversionPolicy::Approved,
+        );
+        let command = cmd(
+            &transaction_fixture.controller,
+            ProjectOp::Routing { intent },
+        );
+        transaction_fixture
+            .controller
+            .apply(command)
+            .unwrap_or_else(|err| {
+                panic!("{case}: transaction rejected a central-valid map: {err}")
+            });
+        transaction_fixture
+            .controller
+            .live()
+            .validate_references()
+            .unwrap();
+
+        let mut direct_fixture = channel_mismatch_fixture(source_channels, destination_channels);
+        let command = cmd(
+            &direct_fixture.controller,
+            ProjectOp::AddConnection {
+                source: direct_fixture.source,
+                destination: direct_fixture.destination,
+                kind: ConnectionKind::Main,
+                channel_map: Some(map.clone()),
+            },
+        );
+        direct_fixture
+            .controller
+            .apply(command)
+            .unwrap_or_else(|err| panic!("{case}: direct op rejected a central-valid map: {err}"));
+        direct_fixture
+            .controller
+            .live()
+            .validate_references()
+            .unwrap();
+        let connection = connection_between(
+            direct_fixture.controller.live(),
+            direct_fixture.source,
+            direct_fixture.destination,
+        );
+
+        let before_bytes = serde_json::to_vec(direct_fixture.controller.live()).unwrap();
+        let mut store = InMemoryStore::new();
+        direct_fixture.controller.save(&mut store).unwrap();
+        let mut loaded = controller();
+        loaded
+            .load(&store)
+            .unwrap_or_else(|err| panic!("{case}: save/load rejected a central-valid map: {err}"));
+        assert_eq!(serde_json::to_vec(loaded.live()).unwrap(), before_bytes);
+        assert_eq!(
+            loaded.live().routing.connections[&connection]
+                .channel_map
+                .as_ref()
+                .unwrap()
+                .entries,
+            entries,
+            "{case}: save/load changed the conversion map"
+        );
+    }
+}
+
+#[test]
+fn wide_invalid_conversion_verdicts_remain_typed_atomic_and_load_rejected() {
+    let cases: Vec<(&str, Option<ExplicitChannelMap>, &str)> = vec![
+        ("mismatch without a map", None, "routing-requires-decision"),
+        (
+            "empty map",
+            Some(ExplicitChannelMap { entries: vec![] }),
+            "routing-unsupported-map",
+        ),
+        (
+            "destination length mismatch",
+            Some(ExplicitChannelMap {
+                entries: vec![32; 33],
+            }),
+            "routing-unsupported-map",
+        ),
+        (
+            "source index out of range",
+            Some(ExplicitChannelMap {
+                entries: vec![33; 34],
+            }),
+            "routing-unsupported-map",
+        ),
+    ];
+
+    for (case, malformed_map, expected_code) in cases {
+        let mut transaction_fixture = channel_mismatch_fixture(33, 34);
+        let before = observe(&transaction_fixture.controller);
+        let intent = conversion_intent(
+            &transaction_fixture,
+            malformed_map.clone(),
+            ExplicitConversionPolicy::Approved,
+        );
+        let command = cmd(
+            &transaction_fixture.controller,
+            ProjectOp::Routing { intent },
+        );
+        let err = transaction_fixture.controller.apply(command).unwrap_err();
+        assert!(
+            err.to_string().contains(expected_code),
+            "{case}: missing `{expected_code}` in `{err}`"
+        );
+        assert_unchanged(&transaction_fixture.controller, &before);
+
+        let mut direct_fixture = channel_mismatch_fixture(33, 34);
+        let before = observe(&direct_fixture.controller);
+        let command = cmd(
+            &direct_fixture.controller,
+            ProjectOp::AddConnection {
+                source: direct_fixture.source,
+                destination: direct_fixture.destination,
+                kind: ConnectionKind::Main,
+                channel_map: malformed_map.clone(),
+            },
+        );
+        let err = direct_fixture.controller.apply(command).unwrap_err();
+        assert!(
+            matches!(err, Error::Validation(_)),
+            "{case}: direct op returned non-validation error: {err:?}"
+        );
+        assert_unchanged(&direct_fixture.controller, &before);
+
+        let mut valid_fixture = channel_mismatch_fixture(33, 34);
+        let valid_map = upper_valid_map(33, 34);
+        let intent = conversion_intent(
+            &valid_fixture,
+            Some(valid_map),
+            ExplicitConversionPolicy::Approved,
+        );
+        let command = cmd(&valid_fixture.controller, ProjectOp::Routing { intent });
+        valid_fixture.controller.apply(command).unwrap();
+        let connection = connection_between(
+            valid_fixture.controller.live(),
+            valid_fixture.source,
+            valid_fixture.destination,
+        );
+        let mut project = valid_fixture.controller.live().clone();
+        project
+            .routing
+            .connections
+            .get_mut(&connection)
+            .unwrap()
+            .channel_map = malformed_map.clone();
+        let err = project.validate_references().unwrap_err();
+        assert!(
+            matches!(err, Error::Validation(_)),
+            "{case}: central oracle returned non-validation error: {err:?}"
+        );
+
+        let store = save_envelope_at_schema(&project, ProjectRevision(42), SCHEMA_VERSION);
+        let mut live = channel_mismatch_fixture(33, 34).controller;
+        let before = observe(&live);
+        let err = live.load(&store).unwrap_err();
+        assert!(
+            matches!(err, Error::Validation(_)),
+            "{case}: load returned non-validation error: {err:?}"
+        );
+        assert_unchanged(&live, &before);
+    }
+}
+
+#[test]
+fn zero_channel_contract_is_explicit_at_the_project_shape_boundary() {
+    let mut zero_fixture = channel_mismatch_fixture(0, 0);
+    let intent = conversion_intent(&zero_fixture, None, ExplicitConversionPolicy::Approved);
+    let command = cmd(&zero_fixture.controller, ProjectOp::Routing { intent });
+    zero_fixture
+        .controller
+        .apply(command)
+        .unwrap_or_else(|err| panic!("zero-to-zero equal-layout connection rejected: {err}"));
+    zero_fixture
+        .controller
+        .live()
+        .validate_references()
+        .unwrap();
+
+    for (case, source_channels, destination_channels, map, expected_code) in [
+        (
+            "zero source mismatch without a map",
+            0,
+            1,
+            None,
+            "routing-requires-decision",
+        ),
+        (
+            "zero source map references no channel",
+            0,
+            1,
+            Some(ExplicitChannelMap { entries: vec![0] }),
+            "routing-unsupported-map",
+        ),
+    ] {
+        let mut fixture = channel_mismatch_fixture(source_channels, destination_channels);
+        let before = observe(&fixture.controller);
+        let intent = conversion_intent(&fixture, map, ExplicitConversionPolicy::Approved);
         let command = cmd(&fixture.controller, ProjectOp::Routing { intent });
         let err = fixture.controller.apply(command).unwrap_err();
         assert!(
