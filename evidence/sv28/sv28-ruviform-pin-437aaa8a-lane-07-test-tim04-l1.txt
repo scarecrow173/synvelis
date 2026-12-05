@@ -1,0 +1,32 @@
+command: SYNVELIS_TIM04_L1_EVIDENCE_DIR=G:\orca\workspaces\synvelis\sv28-pin-437aaa8a\evidence\sv28\sv28-ruviform-pin-437aaa8a-tim04-l1 mise run test-tim04-l1
+start_utc: 2026-12-05T21:05:11Z
+workdir: G:\orca\workspaces\synvelis\sv28-pin-437aaa8a
+final_integrated_head: 6dd97f39bf36e8229d048383cd259389568aa763
+
+[test-tim04-l1] $ cargo build --locked -p ruviform-plugin-test-vst3 -p ruviform-plugin-test-clap && cargo build --locked -p synvelis-player --bin tim04-l1-plugin-runner && cargo test --locked -p synvelis-player --test tim04_l1_abi_state -- --ignored --test-threads=1 --nocapture
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.48s
+   Compiling clack-extensions v0.2.0
+   Compiling ruviform-plugin-clap v0.1.0 (https://github.com/scarecrow173/ruviform.git#437aaa8a)
+   Compiling synvelis-player v0.1.0 (G:\orca\workspaces\synvelis\sv28-pin-437aaa8a\crates\synvelis-player)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 10.03s
+mbx[cache]: 0 hits, 3 misses, 1 bypassed; 0 B downloaded, 0 B uploaded, 146.6 MiB stored locally
+mbx[savings]: 432455 compilations on file. the box remembers.
+   Compiling synvelis-player v0.1.0 (G:\orca\workspaces\synvelis\sv28-pin-437aaa8a\crates\synvelis-player)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 5.16s
+     Running tests\tim04_l1_abi_state.rs (target\debug\deps\tim04_l1_abi_state-70d61df151ba0364.exe)
+
+running 5 tests
+test l1_fault_projection_and_old_blob_protection ... ok
+test l1_permission_fault_matrix_real_rfst ... mbx[progress]: 15s elapsed; 1 hits, 1 misses, 0 bypassed, 0 not looked up; ~635.0ms compiler work saved
+ok
+test l1_scan_lifecycle_and_capture_quality_matrix ... ok
+test l1_stateful_offline_attestation ... ok
+test l1_stateful_save_mutate_restore_save_roundtrip ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 22.26s
+
+mbx[cache]: 1 hits, 1 misses; 0 B downloaded, 0 B uploaded, 211.2 MiB stored locally
+mbx[savings]: 996.9 GiB of outputs, one copy, several very confident checkouts.
+
+end_utc: 2026-12-05T21:05:52Z
+exit_code: 0

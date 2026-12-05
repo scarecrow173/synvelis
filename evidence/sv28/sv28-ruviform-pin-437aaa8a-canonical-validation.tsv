@@ -1,0 +1,21 @@
+lane	command	exit_code	log
+01	mise run sync-ui-deps	0	sv28-ruviform-pin-437aaa8a-lane-01-sync-ui-deps.txt
+12	mise run build-ui	0	sv28-ruviform-pin-437aaa8a-lane-12-build-ui.txt
+02	mise run check-ruviform-rev	0	sv28-ruviform-pin-437aaa8a-lane-02-check-ruviform-rev.txt
+03	mise run verify-full	0	sv28-ruviform-pin-437aaa8a-lane-03-verify-full.txt
+04	mise run test-rt	0	sv28-ruviform-pin-437aaa8a-lane-04-test-rt.txt
+05	mise run check-headless-deps	0	sv28-ruviform-pin-437aaa8a-lane-05-check-headless-deps.txt
+06	SYNVELIS_TIM04_REAL_ABI_EVIDENCE_DIR=G:\orca\workspaces\synvelis\sv28-pin-437aaa8a\evidence\sv28\sv28-ruviform-pin-437aaa8a-tim04-real-abi mise run test-tim04-real-abi	0	sv28-ruviform-pin-437aaa8a-lane-06-test-tim04-real-abi.txt
+07	SYNVELIS_TIM04_L1_EVIDENCE_DIR=G:\orca\workspaces\synvelis\sv28-pin-437aaa8a\evidence\sv28\sv28-ruviform-pin-437aaa8a-tim04-l1 mise run test-tim04-l1	0	sv28-ruviform-pin-437aaa8a-lane-07-test-tim04-l1.txt
+08	mise run test-tim03-l1	0	sv28-ruviform-pin-437aaa8a-lane-08-test-tim03-l1.txt
+09	mise run test-pc-c4-l1	0	sv28-ruviform-pin-437aaa8a-lane-09-test-pc-c4-l1.txt
+10	mise run check-ui	0	sv28-ruviform-pin-437aaa8a-lane-10-check-ui.txt
+11	mise run test-ui	0	sv28-ruviform-pin-437aaa8a-lane-11-test-ui.txt
+13	mise run check-app-native	0	sv28-ruviform-pin-437aaa8a-lane-13-check-app-native.txt
+14	mise run lint-app-native	0	sv28-ruviform-pin-437aaa8a-lane-14-lint-app-native.txt
+15	mise run build-app-native	0	sv28-ruviform-pin-437aaa8a-lane-15-build-app-native.txt
+16	mise run check-app-gpui	0	sv28-ruviform-pin-437aaa8a-lane-16-check-app-gpui.txt
+17	mise run lint-app-gpui	0	sv28-ruviform-pin-437aaa8a-lane-17-lint-app-gpui.txt
+18	mise run test-app-gpui	0	sv28-ruviform-pin-437aaa8a-lane-18-test-app-gpui.txt
+19	mise run lint-recording-real-input	0	sv28-ruviform-pin-437aaa8a-lane-19-lint-recording-real-input.txt
+20	mise exec -- node tools/check-ruviform-rev.mjs --require-vendor	0	sv28-ruviform-pin-437aaa8a-lane-20-supplemental-require-vendor.txt

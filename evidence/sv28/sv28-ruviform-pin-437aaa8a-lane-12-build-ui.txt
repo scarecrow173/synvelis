@@ -1,0 +1,27 @@
+command: mise run build-ui
+start_utc: 2026-12-05T20:36:23Z
+workdir: G:\orca\workspaces\synvelis\sv28-pin-437aaa8a
+final_integrated_head: 6dd97f39bf36e8229d048383cd259389568aa763
+
+[install-ui] sources up-to-date, skipping
+[build-ui] $ node tools/sync-ruviform-ui.mjs --check
+[build-ui] $ npm --prefix ui run build
+
+> @synvelis/ui@0.1.0 build
+> vite build && node scripts/write-manifest.mjs
+
+[36mvite v8.3.5 [32mbuilding client environment for production...[36m[39m
+transforming...
+✓ 69 modules transformed.
+rendering chunks...
+computing gzip size...
+../crates/synvelis-app/frontend/dist/index.html                   0.61 kB │ gzip:  0.36 kB
+../crates/synvelis-app/frontend/dist/assets/index-hcdH2BsZ.css    2.49 kB │ gzip:  0.96 kB
+../crates/synvelis-app/frontend/dist/assets/index-DvUzReHu.js   175.84 kB │ gzip: 48.45 kB
+
+[32m✓ built in 501ms[39m
+wrote synvelis-assets.json (3 files)
+Finished in 4.59s
+
+end_utc: 2026-12-05T20:36:28Z
+exit_code: 0

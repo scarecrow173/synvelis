@@ -1,0 +1,296 @@
+captured_at_utc=2026-12-05T20:11:12.494677+00:00
+range=543dced72218c93df510896a618024fe4eb80748..437aaa8ab81a23c92915573dcd56c50fbb817899
+ruviform_repo=G:/repositry/audio-products/ruviform
+note=first capture attempt used a bash-only /g path through Python subprocess and was regenerated immediately; this file is the corrected raw evidence.
+
+## commit list
+$ git -C G:/repositry/audio-products/ruviform log --reverse --format=%h %H %s 543dced72218c93df510896a618024fe4eb80748..437aaa8ab81a23c92915573dcd56c50fbb817899
+
+exit=0
+stdout:
+6b73dd3f 6b73dd3f8585efeee8c1828f8d5c503ea14b563a docs(rf251): closeout evidence を最新 classification へ更新する (Refs #251) (#1201)
+b4086fa1 b4086fa1277732e774f6404c80c74a74c9f06651 docs(rf1118): closeout再評価3の最終監査証跡を追加 (#1202)
+3fcdc3ed 3fcdc3ed2f6cc7a88cb4614ac769dac3044d4c3d docs(rf1118): closeout再評価3のdocs indexを更新 (#1203)
+5d894eaf 5d894eaf8d42f059deb4c5604a25608629770a1c feat: rf#1200 scheduled control contract implementation (#1204)
+437aaa8a 437aaa8ab81a23c92915573dcd56c50fbb817899 docs(rf1200): add scheduled control indexes (#1205)
+
+stderr:
+
+
+
+## merge commit count
+$ git -C G:/repositry/audio-products/ruviform rev-list --count --merges 543dced72218c93df510896a618024fe4eb80748..437aaa8ab81a23c92915573dcd56c50fbb817899
+
+exit=0
+stdout:
+0
+
+stderr:
+
+
+
+## all diff stat
+$ git -C G:/repositry/audio-products/ruviform diff --stat 543dced72218c93df510896a618024fe4eb80748..437aaa8ab81a23c92915573dcd56c50fbb817899
+
+exit=0
+stdout:
+ crates/ruviform-audio-plugin-bridge/src/control.rs |  456 ++++-
+ .../ruviform-audio-plugin-bridge/src/dispatch.rs   |    2 +
+ crates/ruviform-audio-plugin-bridge/src/lib.rs     |    2 +
+ crates/ruviform-audio-plugin-bridge/src/node.rs    |  215 +-
+ .../tests/scheduled_control.rs                     | 1209 +++++++++++
+ crates/ruviform-media-core/src/lib.rs              |    9 +-
+ .../ruviform-media-core/src/transport_schedule.rs  |  816 +++++++-
+ docs/designs/README.md                             |    3 +
+ docs/designs/rf1118-closeout-reassessment-3.md     |   95 +
+ docs/designs/rf1200-scheduled-control-contract.md  |  176 ++
+ docs/evidence/audio-device-midi-evidence.md        |   18 +-
+ docs/impl/exp/rf1118-closeout-reassessment-3.md    |   86 +
+ docs/impl/exp/rf1200-scheduled-control-contract.md |   55 +
+ docs/impl/ir/rf1118-closeout-reassessment-3.md     |   82 +
+ docs/impl/ir/rf1200-scheduled-control-contract.md  |   89 +
+ docs/specs/README.md                               |    3 +
+ docs/specs/rf1118-closeout-reassessment-3.md       |   88 +
+ docs/specs/rf1200-scheduled-control-contract.md    |   95 +
+ docs/test-specs/README.md                          |    3 +
+ docs/test-specs/rf1118-closeout-reassessment-3.md  |   72 +
+ .../rf1200-scheduled-control-contract.md           |   99 +
+ .../closeout-reassessment-3-artifact-audit.json    | 2095 ++++++++++++++++++++
+ evidence/rf1118/closeout-reassessment-3.md         |  181 ++
+ evidence/rf1200/lane-summary.txt                   |   10 +
+ evidence/rf1200/prek-files.txt                     |   15 +
+ evidence/rf1200/verification-report.md             |  119 ++
+ evidence/rf251-audio-input/report.md               |  323 +--
+ 27 files changed, 6226 insertions(+), 190 deletions(-)
+
+stderr:
+
+
+
+## all diff name-status
+$ git -C G:/repositry/audio-products/ruviform diff --name-status 543dced72218c93df510896a618024fe4eb80748..437aaa8ab81a23c92915573dcd56c50fbb817899
+
+exit=0
+stdout:
+M	crates/ruviform-audio-plugin-bridge/src/control.rs
+M	crates/ruviform-audio-plugin-bridge/src/dispatch.rs
+M	crates/ruviform-audio-plugin-bridge/src/lib.rs
+M	crates/ruviform-audio-plugin-bridge/src/node.rs
+A	crates/ruviform-audio-plugin-bridge/tests/scheduled_control.rs
+M	crates/ruviform-media-core/src/lib.rs
+M	crates/ruviform-media-core/src/transport_schedule.rs
+M	docs/designs/README.md
+A	docs/designs/rf1118-closeout-reassessment-3.md
+A	docs/designs/rf1200-scheduled-control-contract.md
+M	docs/evidence/audio-device-midi-evidence.md
+A	docs/impl/exp/rf1118-closeout-reassessment-3.md
+A	docs/impl/exp/rf1200-scheduled-control-contract.md
+A	docs/impl/ir/rf1118-closeout-reassessment-3.md
+A	docs/impl/ir/rf1200-scheduled-control-contract.md
+M	docs/specs/README.md
+A	docs/specs/rf1118-closeout-reassessment-3.md
+A	docs/specs/rf1200-scheduled-control-contract.md
+M	docs/test-specs/README.md
+A	docs/test-specs/rf1118-closeout-reassessment-3.md
+A	docs/test-specs/rf1200-scheduled-control-contract.md
+A	evidence/rf1118/closeout-reassessment-3-artifact-audit.json
+A	evidence/rf1118/closeout-reassessment-3.md
+A	evidence/rf1200/lane-summary.txt
+A	evidence/rf1200/prek-files.txt
+A	evidence/rf1200/verification-report.md
+M	evidence/rf251-audio-input/report.md
+
+stderr:
+
+
+
+## crates diff stat
+$ git -C G:/repositry/audio-products/ruviform diff --stat 543dced72218c93df510896a618024fe4eb80748..437aaa8ab81a23c92915573dcd56c50fbb817899 -- crates
+
+exit=0
+stdout:
+ crates/ruviform-audio-plugin-bridge/src/control.rs |  456 +++++++-
+ .../ruviform-audio-plugin-bridge/src/dispatch.rs   |    2 +
+ crates/ruviform-audio-plugin-bridge/src/lib.rs     |    2 +
+ crates/ruviform-audio-plugin-bridge/src/node.rs    |  215 +++-
+ .../tests/scheduled_control.rs                     | 1209 ++++++++++++++++++++
+ crates/ruviform-media-core/src/lib.rs              |    9 +-
+ .../ruviform-media-core/src/transport_schedule.rs  |  816 ++++++++++++-
+ 7 files changed, 2670 insertions(+), 39 deletions(-)
+
+stderr:
+
+
+
+## crates diff name-status
+$ git -C G:/repositry/audio-products/ruviform diff --name-status 543dced72218c93df510896a618024fe4eb80748..437aaa8ab81a23c92915573dcd56c50fbb817899 -- crates
+
+exit=0
+stdout:
+M	crates/ruviform-audio-plugin-bridge/src/control.rs
+M	crates/ruviform-audio-plugin-bridge/src/dispatch.rs
+M	crates/ruviform-audio-plugin-bridge/src/lib.rs
+M	crates/ruviform-audio-plugin-bridge/src/node.rs
+A	crates/ruviform-audio-plugin-bridge/tests/scheduled_control.rs
+M	crates/ruviform-media-core/src/lib.rs
+M	crates/ruviform-media-core/src/transport_schedule.rs
+
+stderr:
+
+
+
+## upstream Cargo.lock diff
+$ git -C G:/repositry/audio-products/ruviform diff --name-status 543dced72218c93df510896a618024fe4eb80748..437aaa8ab81a23c92915573dcd56c50fbb817899 -- Cargo.lock
+
+exit=0
+stdout:
+
+stderr:
+
+
+
+## manifest diff
+$ git -C G:/repositry/audio-products/ruviform diff --name-status 543dced72218c93df510896a618024fe4eb80748..437aaa8ab81a23c92915573dcd56c50fbb817899 -- Cargo.toml **/Cargo.toml
+
+exit=0
+stdout:
+
+stderr:
+
+
+
+## implementation-to-target diff stat
+$ git -C G:/repositry/audio-products/ruviform diff --stat 5d894eaf8d42f059deb4c5604a25608629770a1c..437aaa8ab81a23c92915573dcd56c50fbb817899
+
+exit=0
+stdout:
+ docs/designs/README.md    | 2 ++
+ docs/specs/README.md      | 2 ++
+ docs/test-specs/README.md | 2 ++
+ 3 files changed, 6 insertions(+)
+
+stderr:
+
+
+
+## implementation-to-target name-status
+$ git -C G:/repositry/audio-products/ruviform diff --name-status 5d894eaf8d42f059deb4c5604a25608629770a1c..437aaa8ab81a23c92915573dcd56c50fbb817899
+
+exit=0
+stdout:
+M	docs/designs/README.md
+M	docs/specs/README.md
+M	docs/test-specs/README.md
+
+stderr:
+
+
+
+## vendor diff files ui/core
+$ git -C G:/repositry/audio-products/ruviform diff --name-only 543dced72218c93df510896a618024fe4eb80748..437aaa8ab81a23c92915573dcd56c50fbb817899 -- ui/core
+
+exit=0
+stdout:
+
+stderr:
+
+
+
+## vendor diff files ui/components
+$ git -C G:/repositry/audio-products/ruviform diff --name-only 543dced72218c93df510896a618024fe4eb80748..437aaa8ab81a23c92915573dcd56c50fbb817899 -- ui/components
+
+exit=0
+stdout:
+
+stderr:
+
+
+
+## vendor diff files ui/binding
+$ git -C G:/repositry/audio-products/ruviform diff --name-only 543dced72218c93df510896a618024fe4eb80748..437aaa8ab81a23c92915573dcd56c50fbb817899 -- ui/binding
+
+exit=0
+stdout:
+
+stderr:
+
+
+
+## vendor diff files ui/viz
+$ git -C G:/repositry/audio-products/ruviform diff --name-only 543dced72218c93df510896a618024fe4eb80748..437aaa8ab81a23c92915573dcd56c50fbb817899 -- ui/viz
+
+exit=0
+stdout:
+
+stderr:
+
+
+
+## vendor diff files ui/guitest
+$ git -C G:/repositry/audio-products/ruviform diff --name-only 543dced72218c93df510896a618024fe4eb80748..437aaa8ab81a23c92915573dcd56c50fbb817899 -- ui/guitest
+
+exit=0
+stdout:
+
+stderr:
+
+
+
+## pub-ish added/removed lines
+$ bash -lc git -C /g/repositry/audio-products/ruviform diff --unified=0 543dced72218c93df510896a618024fe4eb80748..437aaa8ab81a23c92915573dcd56c50fbb817899 -- crates | rg "^[+-]\s*(pub|#\[non_exhaustive\]|pub use|pub enum|pub struct|pub fn)" | sed -n "1,240p"
+
+exit=0
+stdout:
+
+stderr:
+/bin/bash: line 1: rg: command not found
+
+
+
+## negative lines in crate implementation diff
+$ bash -lc for f in crates/ruviform-media-core/src/transport_schedule.rs crates/ruviform-audio-plugin-bridge/src/control.rs crates/ruviform-audio-plugin-bridge/src/node.rs crates/ruviform-audio-plugin-bridge/src/dispatch.rs crates/ruviform-media-core/src/lib.rs crates/ruviform-audio-plugin-bridge/src/lib.rs; do echo "--- $f"; git -C /g/repositry/audio-products/ruviform diff --unified=2 543dced72218c93df510896a618024fe4eb80748..437aaa8ab81a23c92915573dcd56c50fbb817899 -- "$f" | rg "^-[^-]" || true; done
+
+exit=0
+stdout:
+---
+---
+---
+---
+---
+---
+
+stderr:
+fatal: empty string is not a valid pathspec. please use . instead if you meant to match all paths
+/bin/bash: line 1: rg: command not found
+fatal: empty string is not a valid pathspec. please use . instead if you meant to match all paths
+/bin/bash: line 1: rg: command not found
+fatal: empty string is not a valid pathspec. please use . instead if you meant to match all paths
+/bin/bash: line 1: rg: command not found
+fatal: empty string is not a valid pathspec. please use . instead if you meant to match all paths
+/bin/bash: line 1: rg: command not found
+fatal: empty string is not a valid pathspec. please use . instead if you meant to match all paths
+/bin/bash: line 1: rg: command not found
+fatal: empty string is not a valid pathspec. please use . instead if you meant to match all paths
+/bin/bash: line 1: rg: command not found
+
+
+
+## synvelis upstream receipt/fault construction grep
+$ bash -lc rg -n "ScheduleFault\s*\{|ruviform_media_core::ScheduleFault\s*\{|ruviform_media_core::AppliedReceipt\s*\{" crates || true
+
+exit=0
+stdout:
+
+stderr:
+/bin/bash: line 1: rg: command not found
+
+
+
+## synvelis scheduled API usage grep
+$ bash -lc rg -n "ScheduledControl|schedule_control_group|ScheduleCorrelationToken|install_plan_scheduled|request_scheduled" crates || true
+
+exit=0
+stdout:
+
+stderr:
+/bin/bash: line 1: rg: command not found

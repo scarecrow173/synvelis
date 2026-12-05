@@ -1,0 +1,100 @@
+## utc now
+$ python -c import datetime; print(datetime.datetime.now(datetime.timezone.utc).isoformat())
+
+exit=0
+stdout:
+2026-12-05T20:07:44.173032+00:00
+
+stderr:
+
+
+## ruviform upstream main
+$ git ls-remote https://github.com/scarecrow173/ruviform.git refs/heads/main
+
+exit=0
+stdout:
+437aaa8ab81a23c92915573dcd56c50fbb817899	refs/heads/main
+
+stderr:
+
+
+## synvelis origin main
+$ git ls-remote https://github.com/scarecrow173/synvelis.git refs/heads/main
+
+exit=0
+stdout:
+76656f134f83e358da5c645fb9c4bac856392c62	refs/heads/main
+
+stderr:
+
+
+## target branch remote collision
+$ git ls-remote https://github.com/scarecrow173/synvelis.git refs/heads/chore/28-ruviform-pin-437aaa8a
+
+exit=0
+stdout:
+
+stderr:
+
+
+## local HEAD
+$ git rev-parse HEAD
+
+exit=0
+stdout:
+76656f134f83e358da5c645fb9c4bac856392c62
+
+stderr:
+
+
+## local branch status
+$ git status --short --branch
+
+exit=0
+stdout:
+## chore/28-ruviform-pin-437aaa8a...origin/main
+
+stderr:
+
+
+## open synvelis PRs
+$ gh pr list --repo scarecrow173/synvelis --state open --limit 100 --json number,title,headRefName,url
+
+exit=0
+stdout:
+[{"headRefName":"feat/128-tim04-save-path-wiring","number":883,"title":"feat(app): TIM-04 production save-path wiring (Refs #128)","url":"https://github.com/scarecrow173/synvelis/pull/883"}]
+
+stderr:
+
+
+## lock ruviform source measurement
+$ python -c import re,collections; s=open("Cargo.lock",encoding="utf-8").read(); refs=re.findall(r"source = \"git\+https://github\.com/scarecrow173/ruviform\.git#([0-9a-f]{40})\"",s); print("count",len(refs)); print(collections.Counter(refs))
+
+exit=0
+stdout:
+count 36
+Counter({'543dced72218c93df510896a618024fe4eb80748': 36})
+
+stderr:
+
+
+## orca worker-list same-workspace/dispatch measurement
+$ C:\Users\akiyoshi\AppData\Local\Programs\orca\resources\bin\orca.exe orchestration worker-list --environment local --json
+
+exit=0
+same workspace/dispatch entries:
+[
+  {
+    "dispatchId": "ctx_c2e6f9081030",
+    "taskId": "task_5a58ff18320f",
+    "state": "ready",
+    "outcome": "in_progress",
+    "liveness": "live",
+    "agent": "devin/swe-2-1-medium",
+    "terminal": "structworker_55a59549-19e7-469f-9481-ed364b3e1e47",
+    "terminalState": "active",
+    "workspace": "eab73d37-5cc8-4a34-8df9-750d6908e325::G:/orca/workspaces/synvelis/sv28-pin-437aaa8a",
+    "host": "local"
+  }
+]
+active/live entries count: 1
