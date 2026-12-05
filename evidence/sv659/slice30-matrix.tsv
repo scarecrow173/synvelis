@@ -1,0 +1,10 @@
+parent_filter	filter	n	P	T	Q	first	second	expected_stop	prefix	records	requirement	verdict	receipt	verification_seconds	cause	next
+trailing::p06::t00	trailing::outcomes::p06_t00::first_bad_checksum	26	6	0	-	BadChecksum	-	BadChecksum	0	0	Required	Pass	p06-t00-retry	30.541386	-	-
+trailing::p06::t00	trailing::outcomes::p06_t00::first_sequence_gap	26	6	0	-	SequenceGap	-	SequenceGap	0	0	Required	Pass	p06-t00-retry	30.058994	-	-
+trailing::p06::t00	trailing::outcomes::p06_t00::first_accepted	26	6	0	-	Accepted	-	CleanEnd	26	1	Required	Pass	p06-t00-retry	78.41005	-	-
+trailing::p11::t08	trailing::outcomes::p11_t08::first_bad_checksum	39	11	8	-	BadChecksum	-	BadChecksum	0	0	Required	Pass	p11-t08-retry	47.72121	-	-
+trailing::p11::t08	trailing::outcomes::p11_t08::first_sequence_gap	39	11	8	-	SequenceGap	-	SequenceGap	0	0	Required	Pass	p11-t08-retry	64.14198	-	-
+trailing::p11::t08	trailing::outcomes::p11_t08::first_accepted	39	11	8	-	Accepted	-	TornTail	31	1	Required	Pass	p11-t08-retry	119.75646	-	-
+trailing::p04::t15	trailing::outcomes::p04_t15::first_bad_checksum	39	4	15	-	BadChecksum	-	BadChecksum	0	0	Required	Pass	p04-t15	112.190216	-	-
+trailing::p04::t15	trailing::outcomes::p04_t15::first_sequence_gap	39	4	15	-	SequenceGap	-	SequenceGap	0	0	Required	Pass	p04-t15	172.92485	-	-
+trailing::p04::t15	trailing::outcomes::p04_t15::first_accepted	39	4	15	-	Accepted	-	TornTail	24	1	Required	Pass	p04-t15	270.4413	-	-
