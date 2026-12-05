@@ -249,6 +249,7 @@ Directory: `docs/test-specs`
 | TESTSPEC-126tim02playerMidiRt01 | TIM-02 player MIDI RT/Offline 結合 fixtures | approved | [tim-02-player-midi-rt-fixtures.md](./tim-02-player-midi-rt-fixtures.md) |
 | TSPEC-TiM02PpqnSmfXg05 | TIM-02 × TIM-01 PPQN×SMF cross-golden fixture — test spec | approved | [tim-02-ppqn-smf-cross-golden.md](./tim-02-ppqn-smf-cross-golden.md) |
 | TSPEC-034UwYugwIyQVbAeVxql8O | TIM-02 SMF Format0/1 fixture matrix | proposed | [tim-02-smf-format01-fixtures.md](./tim-02-smf-format01-fixtures.md) |
+| TESTSPEC-aiT127rW9Ln5KrTzVmXw | TIM-03 arbitrary interior scheduling | approved | [tim-03-arbitrary-interior-scheduling.md](./tim-03-arbitrary-interior-scheduling.md) |
 | TSPEC-034XI9qZiCV70sHFCsj1s7 | tim-03-driver-loop-boundary | approved | [tim-03-driver-loop-boundary.md](./tim-03-driver-loop-boundary.md) |
 | TSPEC-034XzNZjVRkpX8SwoPnSjs | TIM-03 Loop/Tempo boundary 自動導出 — テスト仕様 | approved | [tim-03-loop-boundary.md](./tim-03-loop-boundary.md) |
 | TSPEC-G0yUY6l6HxgOBguhDUFTI | tim-03-real-abi-process-oracle | approved | [tim-03-real-abi-process-oracle.md](./tim-03-real-abi-process-oracle.md) |

@@ -193,6 +193,7 @@ Directory: `docs/specs`
 | SPEC-TiM01uIxYzAbCdEfGh | TIM-01 PPQN 選択 UI read model + Snap/Grid ポリシー — synvelis#125 UI slice（headless） | approved | [tim-01-ppqn-ui.md](./tim-01-ppqn-ui.md) |
 | SPEC-TiM02PpqnSmfXg01 | TIM-02 × TIM-01 PPQN×SMF cross-golden fixture — synvelis#126 受入行の Project Change 補完（headless） | approved | [tim-02-ppqn-smf-cross-golden.md](./tim-02-ppqn-smf-cross-golden.md) |
 | SPEC-034UwMIulZ7DXWykQFy704 | TIM-02 SMF Format0/1 Import/Export — project+recording headless slice (synvelis#126) | proposed | [tim-02-smf-format01-import-export.md](./tim-02-smf-format01-import-export.md) |
+| SPEC-aiS127qW8Ln4KrTzVmXy | TIM-03 arbitrary interior scheduling | approved | [tim-03-arbitrary-interior-scheduling.md](./tim-03-arbitrary-interior-scheduling.md) |
 | SPEC-034XI73iNvfO3GRXXim8Ph | TIM-03 driver-side loop-wrap boundary derivation | approved | [tim-03-driver-loop-boundary.md](./tim-03-driver-loop-boundary.md) |
 | SPEC-034XzM1qSQBS0dtcltnMBI | TIM-03 Loop/Tempo boundary 自動導出 — TransportMirror scheduled commands からの LoopWrap BoundaryPoint 導出（headless slice） | approved | [tim-03-loop-boundary.md](./tim-03-loop-boundary.md) |
 | SPEC-dY1xgGhccy2D0xj8JhQC3 | TIM-03 real ABI process oracle boundary slice | approved | [tim-03-real-abi-process-oracle.md](./tim-03-real-abi-process-oracle.md) |
