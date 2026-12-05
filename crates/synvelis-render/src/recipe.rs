@@ -44,7 +44,9 @@ use crate::dependency::DependencyClosure;
 pub const RECIPE_SCHEMA_VERSION: u32 = 1;
 
 /// Canonicalization rule version — bump when byte layout or ordering
-/// rules change even if the schema version stays.
+/// rules change even if the schema version stays. Dependency-precision
+/// projection changes recipe derivation semantics, not the byte
+/// encoding/layout guarded by this format version.
 pub const CANONICALIZATION_VERSION: u32 = 1;
 
 /// Audio-semantics contract version the recipe was resolved under.
@@ -289,18 +291,24 @@ pub struct OutputContract {
     pub ports: Vec<OutputPortContract>,
 }
 
-/// Acoustic identity of a resolved variant branch — the *only*
-/// branch data inside the hashed recipe. RCP-REC-01 requires
-/// different branches carrying identical acoustic graphs to produce
-/// identical keys, so set/branch IDs, content revisions and payload
-/// digests are authority pins recorded on [`ResolutionProvenance`],
-/// never hashed here.
+/// Project-side ownership pin of a resolved variant branch. Both digests
+/// are conservative boundary-independent provenance: they are carried for
+/// the project/render-input contract, but canonical key input projects
+/// them out and relies on the typed closure for authoritative
+/// render-relevant acoustic identity. The presence of the branch pin still
+/// distinguishes branch input from live input. Set/branch IDs, revisions,
+/// payload digests and live revisions remain authority provenance outside
+/// recipe identity.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RecipeBranchPin {
-    /// Scope-content fingerprint (CB-MODEL-RCP-01 reuse identity).
+    /// Conservative canonical fingerprint of objects owned by the branch
+    /// scope. This field is not authoritative precision identity and is
+    /// projected out of canonical recipe key input.
     pub scope_digest: ContentDigest,
-    /// Digest of the resolved shared (non-scope) live context.
+    /// Conservative canonical fingerprint of the non-scope project
+    /// context. This field is not authoritative precision identity and
+    /// is projected out of canonical recipe key input.
     pub shared_context_digest: ContentDigest,
 }
 
@@ -361,17 +369,27 @@ pub struct RenderRecipeV1 {
 }
 
 impl RenderRecipeV1 {
-    /// Deterministic canonical bytes: `serde_json` of the recipe with
-    /// every collection already in canonical order. Serialization of
-    /// [`serde_json::Value`] is `BTreeMap`-ordered; all `Vec`s are
-    /// sorted at construction; no `f64` fields exist in the recipe
-    /// (entity floats were finite-checked at extraction).
+    /// Deterministic canonical key-input bytes: `serde_json` of the
+    /// recipe value that constitutes processing-condition identity.
+    /// Every collection is already in canonical order, [`serde_json::Value`]
+    /// is `BTreeMap`-ordered, all `Vec`s are sorted at construction, and no
+    /// `f64` fields exist in the recipe (entity floats were finite-checked
+    /// at extraction). `target.branch` is included so branch input stays
+    /// distinct from live input, but both conservative pin digests are
+    /// projected to empty-set fingerprints: authoritative render-relevant
+    /// acoustic identity is already carried by the typed closure and
+    /// `inputs_digest`, while unrelated objects must not invalidate reuse.
     ///
     /// # Errors
     /// `Err` on serialization failure (unreachable for this type —
     /// surfaced anyway so callers never unwrap a digest input).
     pub fn canonical_bytes(&self) -> Result<Vec<u8>, serde_json::Error> {
-        serde_json::to_vec(self)
+        let mut canonical = self.clone();
+        if let Some(branch) = canonical.target.branch.as_mut() {
+            branch.scope_digest = ContentDigest::sha256(b"");
+            branch.shared_context_digest = ContentDigest::sha256(b"");
+        }
+        serde_json::to_vec(&canonical)
     }
 
     /// `RecipeKey = SHA-256(domain_tag || versioned_canonical_bytes)`.
@@ -559,8 +577,8 @@ pub struct ResolutionProvenance {
     /// Branch content revision observed (pin only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch_revision: Option<u64>,
-    /// Captured payload digest (pin only — acoustic identity is
-    /// `scope_digest` + `shared_context_digest` inside the recipe).
+    /// Captured payload digest (authority provenance only — acoustic
+    /// identity is the typed dependency closure).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub payload_digest: Option<ContentDigest>,
 }

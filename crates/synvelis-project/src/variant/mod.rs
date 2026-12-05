@@ -57,7 +57,7 @@ pub use processing_range::{
     ProcessingBoundaryDependency, ProcessingRangeAdapter, ProcessingRangeCapabilities,
 };
 pub use runtime::JournaledRuntimePublish;
-pub use scope::scope_digest;
+pub use scope::{scope_digest, scope_objects};
 pub use store::{
     BranchContentStore, DirectoryBranchContentStore, InMemoryBranchContentStore, decode_candidate,
 };

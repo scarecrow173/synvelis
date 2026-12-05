@@ -117,7 +117,7 @@ fn control_closure(
 /// [`Error::NotFound`]/[`Error::Validation`] when the scope's root
 /// references do not resolve or a [`VariantScope::MidiClip`] source is
 /// shared with another clip (ambiguous ownership — rejected).
-pub(crate) fn scope_objects(
+pub fn scope_objects(
     project: &Project,
     scope: &VariantScope,
 ) -> Result<BTreeSet<SemanticObjectRef>, Error> {
