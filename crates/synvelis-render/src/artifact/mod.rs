@@ -21,8 +21,11 @@ pub mod store;
 
 pub use gc::{GcPolicy, GcReport, sweep};
 pub use lookup::{
-    CacheLookup, CacheLookupResult, CandidateReport, FitRejection, IntendedUse, LookupOutcome,
-    TrustScope, lookup,
+    BranchArtifactProjection, BranchArtifactReferenceState, BranchRenderAuthority,
+    BranchRenderContextIdentity, BranchRenderCoverage, BranchRenderProjectionError,
+    BranchRenderProjectionRequest, BranchRenderView, CacheLookup, CacheLookupResult,
+    CandidateReport, FitRejection, IntendedUse, LookupOutcome, TrustScope, lookup,
+    resolve_branch_render_view,
 };
 pub use manifest::{
     ARTIFACT_HASH_ALGORITHM, ARTIFACT_ID_DOMAIN, ARTIFACT_MANIFEST_VERSION, AccessClass,

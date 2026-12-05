@@ -17,14 +17,24 @@
 //! artifact ID — never "latest wins", never storage order.
 
 use synvelis_player::rcp::model::{AccessState, ArtifactEligibility, ReproducibilityClass};
+use synvelis_project::render_input::{
+    RenderBranchTarget, RenderInputError, resolve_render_project,
+};
 use synvelis_project::snapshot::ContentDigest;
+use synvelis_project::variant::BranchRevision;
+use synvelis_project::{BranchId, Project, ProjectId, ProjectRevision, VariantSetId};
 
 use crate::artifact::manifest::{
     AccessClass, ArtifactManifest, ArtifactReproducibility, CodecClass, ManifestError,
     RenderArtifactId, codec_class_consistent, ports_tile_channels, verify_manifest,
 };
-use crate::artifact::store::{ArtifactStore, StoreError};
-use crate::recipe::{FrameInterval, OutputPortContract, RecipeKey, RecipeResolution};
+use crate::artifact::store::{ArtifactStore, ReferenceRecord, StoreError};
+use crate::dependency::{RecipeEnvironment, RecipeRequest, resolve_recipe};
+use crate::recipe::{
+    FrameInterval, OutputContract, OutputPortContract, RecipeBranchPin, RecipeKey,
+    RecipeResolution, RenderBoundary, RendererProfile, ResolutionProvenance, TemporalDomain,
+    UnknownDependency, UnsupportedReason,
+};
 
 /// What the caller intends to do with the artifact.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -483,4 +493,327 @@ fn outcome_of(best: &CandidateReport) -> LookupOutcome {
             }
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// branch render view — read-only projection (synvelis#294, RCP-05)
+// ---------------------------------------------------------------------------
+
+/// Authority provenance for one branch render projection. These
+/// identities locate the branch revision the view was resolved from;
+/// they are deliberately outside the hashed recipe identity.
+#[derive(Clone, Debug)]
+pub struct BranchRenderAuthority {
+    /// Owning project identity.
+    pub project_id: ProjectId,
+    /// Live project revision observed by the caller (authority pin).
+    pub live_revision: ProjectRevision,
+    /// Variant set containing the branch.
+    pub variant_set: VariantSetId,
+    /// Branch whose effective project was resolved.
+    pub branch: BranchId,
+    /// Branch content revision observed during resolution.
+    pub branch_revision: BranchRevision,
+    /// Captured payload digest; `None` for a live-mirroring branch.
+    pub payload_digest: Option<ContentDigest>,
+}
+
+/// Acoustic context identity of a branch render input. Unlike the
+/// authority pin, these two digests are the branch data hashed into
+/// the canonical recipe through [`RecipeBranchPin`].
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct BranchRenderContextIdentity {
+    /// Canonical, display-name-free scope-content fingerprint.
+    pub scope_digest: ContentDigest,
+    /// Canonical, display-name-free shared-context fingerprint.
+    pub shared_context_digest: ContentDigest,
+}
+
+/// Inputs for one branch render projection. The boundary, temporal
+/// domain, renderer profile, output contract, coverage span/ports and
+/// evidence ports are all caller supplied; the projection never infers
+/// or fabricates a boundary or compatibility profile.
+pub struct BranchRenderProjectionRequest<'a> {
+    /// Render boundary the recipe is resolved for.
+    pub boundary: RenderBoundary,
+    /// Temporal domain of the render recipe.
+    pub temporal: TemporalDomain,
+    /// Renderer profile; its compatibility profile is also the
+    /// artifact-fitness requirement.
+    pub renderer: RendererProfile,
+    /// Output contract of the render recipe.
+    pub output: OutputContract,
+    /// External plugin-state/media evidence ports.
+    pub environment: &'a RecipeEnvironment<'a>,
+    /// Live project revision observed by the caller. This is recorded
+    /// as provenance only and never affects recipe identity.
+    pub live_revision: ProjectRevision,
+    /// Intended artifact use for coverage evaluation.
+    pub intended_use: IntendedUse,
+    /// Half-open frame span the artifact must cover.
+    pub requested_span: FrameInterval,
+    /// Output ports the artifact must cover.
+    pub required_ports: Vec<OutputPortContract>,
+    /// Trust scope for artifact access evaluation.
+    pub trust_scope: TrustScope,
+    /// Project schema version of the resolved view.
+    pub project_schema_version: u32,
+    /// Render-input adapter schema version.
+    pub render_input_schema_version: u32,
+}
+
+/// Reference state visible on one recipe-index candidate. References
+/// are GC roots only: their presence is retained as evidence and never
+/// treated as artifact validity.
+#[derive(Clone, Debug)]
+pub struct BranchArtifactReferenceState {
+    /// Artifact the references are attached to.
+    pub artifact: RenderArtifactId,
+    /// Every stored reference and its `Active`/`Pending`/`Released`
+    /// state, in the store's deterministic order.
+    pub references: Vec<ReferenceRecord>,
+}
+
+/// Coverage outcome derived from the authoritative lookup result.
+/// Validity stays in [`CacheLookupResult`]; this enum isolates whether
+/// the requested span/ports/profile/use are actually covered.
+#[derive(Clone, Debug)]
+pub enum BranchRenderCoverage {
+    /// The selected artifact satisfies Exact coverage.
+    Exact {
+        /// Selected artifact.
+        artifact: RenderArtifactId,
+    },
+    /// The selected artifact satisfies Preview coverage.
+    Preview {
+        /// Selected artifact.
+        artifact: RenderArtifactId,
+        /// Exact gate that failed, when the candidate was evaluated for
+        /// Exact fitness. `None` can also mean the caller requested
+        /// Preview use, so this is evidence rather than a preview-only
+        /// proof by itself.
+        exact_rejection: Option<FitRejection>,
+    },
+    /// No candidate currently covers the request. `rejection` carries
+    /// the typed fitness evidence (`InsufficientSpan`, `PortContract`,
+    /// `IncompatibleProfile`, …) when evaluation reached fitness;
+    /// `None` means coverage could not be assessed because currency,
+    /// integrity, verification, access or reachability failed first.
+    NotCovered {
+        /// Best deterministic candidate, when any index candidate
+        /// exists.
+        artifact: Option<RenderArtifactId>,
+        /// Typed fitness rejection evidence, when available.
+        rejection: Option<FitRejection>,
+    },
+}
+
+/// Artifact side of a branch render projection.
+#[derive(Clone, Debug)]
+pub enum BranchArtifactProjection {
+    /// The recipe is `Unknown`; no recipe key exists that could be
+    /// looked up without fabricating identity.
+    RecipeUnknown {
+        /// Typed unknown dependencies from recipe resolution.
+        dependencies: Vec<UnknownDependency>,
+    },
+    /// The recipe is `Unsupported`; no recipe key exists that could be
+    /// looked up without fabricating identity.
+    RecipeUnsupported {
+        /// Typed unsupported reason from recipe resolution.
+        reason: UnsupportedReason,
+    },
+    /// A fresh recipe key was resolved and artifact lookup/reference
+    /// state was evaluated against it.
+    Evaluated {
+        /// Authoritative cache lookup outcome plus candidate evidence.
+        lookup: CacheLookupResult,
+        /// Reference state for every evaluated index candidate.
+        references: Vec<BranchArtifactReferenceState>,
+        /// Coverage of the requested span/ports/compatibility profile.
+        coverage: BranchRenderCoverage,
+    },
+}
+
+/// Read-only branch render projection. Project/branch authority and
+/// acoustic context identity are separate fields; recipe, validity,
+/// references and coverage are all derived fresh from the inputs.
+#[derive(Clone, Debug)]
+pub struct BranchRenderView {
+    /// Branch/project authority provenance (never recipe identity).
+    pub authority: BranchRenderAuthority,
+    /// Acoustic context identity hashed through the recipe branch pin.
+    pub context: BranchRenderContextIdentity,
+    /// Boundary this projection resolved.
+    pub boundary: RenderBoundary,
+    /// Fresh recipe resolution, including `Unknown`/`Unsupported` as
+    /// first-class states.
+    pub recipe: RecipeResolution,
+    /// Artifact lookup, reference and coverage projection.
+    pub artifact: BranchArtifactProjection,
+}
+
+/// Failure of the read-only projection itself. Recipe-level
+/// `Unknown`/`Unsupported` are data in [`BranchRenderView`]; these
+/// errors mean the input or store could not even be read fail-closed.
+#[derive(Clone, Debug)]
+pub enum BranchRenderProjectionError {
+    /// Branch input resolution failed (missing branch, corrupt pin,
+    /// unsupported composition or invalid composed project).
+    Input(RenderInputError),
+    /// Artifact store read failed.
+    Store(StoreError),
+}
+
+impl std::fmt::Display for BranchRenderProjectionError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Input(e) => write!(f, "branch render input: {e}"),
+            Self::Store(e) => write!(f, "branch render artifact store: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for BranchRenderProjectionError {}
+
+impl From<RenderInputError> for BranchRenderProjectionError {
+    fn from(e: RenderInputError) -> Self {
+        Self::Input(e)
+    }
+}
+
+impl From<StoreError> for BranchRenderProjectionError {
+    fn from(e: StoreError) -> Self {
+        Self::Store(e)
+    }
+}
+
+fn coverage_of_lookup(result: &CacheLookupResult) -> BranchRenderCoverage {
+    match result.outcome {
+        LookupOutcome::EligibleExact { artifact } => BranchRenderCoverage::Exact { artifact },
+        LookupOutcome::EligiblePreview { artifact } => {
+            let exact_rejection = result
+                .candidates
+                .iter()
+                .find(|candidate| candidate.artifact == artifact)
+                .and_then(|candidate| candidate.rejection);
+            BranchRenderCoverage::Preview {
+                artifact,
+                exact_rejection,
+            }
+        }
+        _ => {
+            let best = result.candidates.first();
+            BranchRenderCoverage::NotCovered {
+                artifact: best.map(|candidate| candidate.artifact),
+                rejection: best.and_then(|candidate| candidate.rejection),
+            }
+        }
+    }
+}
+
+/// Resolves a branch render view without mutating any input.
+///
+/// The function composes the authoritative read path end to end:
+/// branch payload verification/composition, canonical recipe
+/// resolution, artifact lookup, candidate reference inspection and
+/// coverage derivation. It never attaches, releases or pends artifact
+/// references, never writes project or branch-content state, and never
+/// treats a GC root as evidence of validity.
+///
+/// # Errors
+/// [`BranchRenderProjectionError::Input`] when the branch input cannot
+/// be resolved fail-closed, or [`BranchRenderProjectionError::Store`]
+/// when artifact lookup/reference reads fail.
+pub fn resolve_branch_render_view(
+    live: &Project,
+    target: RenderBranchTarget<'_>,
+    artifact_store: &dyn ArtifactStore,
+    request: &BranchRenderProjectionRequest<'_>,
+) -> Result<BranchRenderView, BranchRenderProjectionError> {
+    let resolved = resolve_render_project(live, Some(target))?;
+    let Some(pin) = resolved.branch.as_ref() else {
+        return Err(RenderInputError::Corrupt {
+            detail: "branch resolution returned no branch pin".to_owned(),
+        }
+        .into());
+    };
+
+    let authority = BranchRenderAuthority {
+        project_id: live.project_id,
+        live_revision: request.live_revision,
+        variant_set: pin.variant_set,
+        branch: pin.branch,
+        branch_revision: pin.branch_revision,
+        payload_digest: pin.payload_digest,
+    };
+    let context = BranchRenderContextIdentity {
+        scope_digest: pin.scope_digest,
+        shared_context_digest: pin.shared_context_digest,
+    };
+    let recipe_branch = RecipeBranchPin {
+        scope_digest: context.scope_digest,
+        shared_context_digest: context.shared_context_digest,
+    };
+    let provenance = ResolutionProvenance {
+        live_revision: Some(request.live_revision.0),
+        variant_set: Some(pin.variant_set),
+        branch: Some(pin.branch),
+        branch_revision: Some(pin.branch_revision.raw()),
+        payload_digest: pin.payload_digest,
+        ..ResolutionProvenance::default()
+    };
+    let recipe = resolve_recipe(&RecipeRequest {
+        project: &resolved.project,
+        boundary: request.boundary.clone(),
+        temporal: request.temporal.clone(),
+        renderer: request.renderer.clone(),
+        output: request.output.clone(),
+        environment: request.environment,
+        branch: Some(recipe_branch),
+        provenance,
+        project_schema_version: request.project_schema_version,
+        render_input_schema_version: request.render_input_schema_version,
+    });
+
+    let artifact = match &recipe {
+        RecipeResolution::Resolved { key, .. } => {
+            let query = CacheLookup {
+                recipe_key: *key,
+                intended_use: request.intended_use,
+                requested_span: request.requested_span,
+                required_ports: request.required_ports.clone(),
+                trust_scope: request.trust_scope,
+                compatibility_profile: request.renderer.compatibility_profile,
+            };
+            let lookup_result = lookup(artifact_store, &query, &recipe)?;
+            let mut references = Vec::with_capacity(lookup_result.candidates.len());
+            for candidate in &lookup_result.candidates {
+                references.push(BranchArtifactReferenceState {
+                    artifact: candidate.artifact,
+                    references: artifact_store.references(&candidate.artifact)?,
+                });
+            }
+            let coverage = coverage_of_lookup(&lookup_result);
+            BranchArtifactProjection::Evaluated {
+                lookup: lookup_result,
+                references,
+                coverage,
+            }
+        }
+        RecipeResolution::Unknown { dependencies } => BranchArtifactProjection::RecipeUnknown {
+            dependencies: dependencies.clone(),
+        },
+        RecipeResolution::Unsupported { reason } => BranchArtifactProjection::RecipeUnsupported {
+            reason: reason.clone(),
+        },
+    };
+
+    Ok(BranchRenderView {
+        authority,
+        context,
+        boundary: request.boundary.clone(),
+        recipe,
+        artifact,
+    })
 }
