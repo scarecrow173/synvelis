@@ -597,3 +597,4 @@ Directory: `docs/test-specs`
 | TSPEC-Uk1pkiQgJfGGWNIGHtvq6q | CTL-02 channel conversion oracle 検証仕様 | approved | [ctl-02-channel-conversion-oracle.md](./ctl-02-channel-conversion-oracle.md) |
 | TSPEC-sv28pin543dced7001 | SV#28 Ruviform pin 543dced7 検証仕様 | approved | [sv28-ruviform-pin-543dced7.md](./sv28-ruviform-pin-543dced7.md) |
 | TSPEC-SV115HFC6R4TDN9B2XQW7 | sv#115 headless fault closeout test-spec | approved | [sv115-headless-fault-closeout.md](./sv115-headless-fault-closeout.md) |
+| TSPEC-SV115PRF543DCED7N8QW | sv#115 post-rf1191 provisioned consumer rerun test-spec | approved | [sv115-post-rf1191-provisioned-rerun.md](./sv115-post-rf1191-provisioned-rerun.md) |
