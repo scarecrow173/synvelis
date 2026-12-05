@@ -1,0 +1,29 @@
+command: mise run lint-app-gpui
+os: Windows x64
+validation_root: G:/sv28pin8e
+started_utc: 2026-12-05T04:09:21Z
+
+[lint-app-gpui] $ cargo clippy -p synvelis-app --all-targets --features gpui-test -- -D warnings
+mbx[progress]: 15s elapsed; 0 hits, 0 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
+mbx[progress]: 30s elapsed; 0 hits, 0 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
+mbx[progress]: 45s elapsed; 0 hits, 0 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
+mbx[progress]: 1m elapsed; 0 hits, 0 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
+mbx[progress]: 1m 15s elapsed; 0 hits, 0 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
+mbx[progress]: 1m 30s elapsed; 0 hits, 0 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
+mbx[progress]: 1m 45s elapsed; 0 hits, 0 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
+mbx[progress]: 2m elapsed; 0 hits, 0 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
+    Checking synvelis-library v0.1.0 (G:\sv28pin8e\crates\synvelis-library)
+   Compiling synvelis-app v0.1.0 (G:\sv28pin8e\crates\synvelis-app)
+    Checking synvelis-player v0.1.0 (G:\sv28pin8e\crates\synvelis-player)
+    Checking synvelis-render v0.1.0 (G:\sv28pin8e\crates\synvelis-render)
+mbx[progress]: 3m elapsed; 0 hits, 3 misses, 0 bypassed, 1 not looked up; ~0s compiler work saved
+    Checking synvelis-workspace v0.1.0 (G:\sv28pin8e\crates\synvelis-workspace)
+mbx[progress]: 4m elapsed; 0 hits, 42 misses, 0 bypassed, 4 not looked up; ~0s compiler work saved
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 4m 06s
+warning: the following packages contain code that will be rejected by a future version of Rust: proc-macro-error2 v2.0.1
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+mbx[cache]: 0 hits, 87 misses, 4 not looked up; 0 B downloaded, 0 B uploaded, 21.0 MiB stored locally
+mbx[savings]: 6d 22h of compiling skipped across 13023 builds. rustc suspects nothing.
+
+exit_code: 0
+finished_utc: 2026-12-05T04:13:37Z

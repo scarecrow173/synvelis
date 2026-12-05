@@ -1,0 +1,62 @@
+command: mise run check-app-gpui
+os: Windows x64
+validation_root: G:/sv28pin8e
+started_utc: 2026-12-05T04:03:39Z
+
+[check-app-gpui] $ cargo check -p synvelis-app --features gpui-test --all-targets
+mbx[progress]: 15s elapsed; 0 hits, 0 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
+    Checking ring v0.17.14
+   Compiling vcpkg v0.2.15
+   Compiling vswhom-sys v0.1.3
+   Compiling libgit2-sys v0.18.8+1.9.7
+   Compiling psm v0.1.32
+   Compiling stacker v0.1.25
+    Checking gpui_collections v0.2.2
+    Checking rustc-demangle v0.1.28
+   Compiling synvelis-app v0.1.0 (G:\sv28pin8e\crates\synvelis-app)
+mbx[warning]: rustc cache bypassed: failed to read Cargo's build-script declarations: stream did not contain valid UTF-8
+   Compiling libz-sys v1.1.33
+    Checking backtrace v0.3.77
+mbx[progress]: 30s elapsed; 4 hits, 1 misses, 1 bypassed, 0 not looked up; ~2.08s compiler work saved
+    Checking rustls-webpki v0.103.16
+mbx[warning]: build-script result was not stored: build-script stdout is not UTF-8: invalid utf-8 sequence of 1 bytes from index 8547
+mbx[progress]: 45s elapsed; 4 hits, 9 misses, 2 bypassed, 2 not looked up; ~2.08s compiler work saved
+   Compiling vswhom v0.1.0
+    Checking rustls v0.23.46
+mbx[progress]: 1m elapsed; 4 hits, 12 misses, 2 bypassed, 2 not looked up; ~2.08s compiler work saved
+   Compiling embed-resource v3.0.12
+    Checking stacksafe v0.1.4
+mbx[progress]: 1m 15s elapsed; 4 hits, 14 misses, 2 bypassed, 2 not looked up; ~2.08s compiler work saved
+    Checking tokio-rustls v0.26.6
+    Checking synvelis-library v0.1.0 (G:\sv28pin8e\crates\synvelis-library)
+   Compiling gpui v0.2.2 (https://github.com/scarecrow173/gpui?tag=v0.2.2-rf2#b3144f28)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\gpui-c4f59ca55eb5adbc\b3144f2\build.rs
+    Checking hyper-rustls v0.27.10
+    Checking zed-reqwest v0.12.15-zed
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\gpui-c4f59ca55eb5adbc\b3144f2\build.rs
+mbx[progress]: 1m 30s elapsed; 4 hits, 20 misses, 2 bypassed, 2 not looked up; ~2.08s compiler work saved
+    Checking synvelis-player v0.1.0 (G:\sv28pin8e\crates\synvelis-player)
+    Checking synvelis-render v0.1.0 (G:\sv28pin8e\crates\synvelis-render)
+mbx[progress]: 1m 45s elapsed; 4 hits, 23 misses, 2 bypassed, 2 not looked up; ~2.08s compiler work saved
+    Checking git2 v0.20.4
+mbx[progress]: 2m elapsed; 4 hits, 24 misses, 2 bypassed, 2 not looked up; ~2.08s compiler work saved
+    Checking synvelis-workspace v0.1.0 (G:\sv28pin8e\crates\synvelis-workspace)
+    Checking gpui_util v0.2.2
+    Checking gpui_http_client v0.2.2
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\gpui-c4f59ca55eb5adbc\b3144f2\src\gpui.rs
+mbx[progress]: 3m elapsed; 4 hits, 29 misses, 2 bypassed, 2 not looked up; ~2.08s compiler work saved
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\gpui-c4f59ca55eb5adbc\b3144f2\src\gpui.rs
+    Checking ruviform-ui-gpui v0.1.0 (https://github.com/scarecrow173/ruviform.git#8ed7cd7d)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\8ed7cd7\crates\ruviform-ui-gpui\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\8ed7cd7\crates\ruviform-ui-gpui\src\lib.rs
+mbx[progress]: 4m elapsed; 4 hits, 29 misses, 2 bypassed, 2 not looked up; ~2.08s compiler work saved
+mbx[progress]: 5m elapsed; 4 hits, 77 misses, 2 bypassed, 3 not looked up; ~2.08s compiler work saved
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 5m 30s
+    Blocking waiting for file lock on package cache
+warning: the following packages contain code that will be rejected by a future version of Rust: proc-macro-error2 v2.0.1
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+mbx[cache]: 4 hits, 111 misses, 5 not looked up, 2 bypassed; 0 B downloaded, 0 B uploaded, 85.7 MiB stored locally
+mbx[savings]: 949.2 GiB of target/ is an elaborate illusion. the disk is in on it.
+
+exit_code: 0
+finished_utc: 2026-12-05T04:09:20Z

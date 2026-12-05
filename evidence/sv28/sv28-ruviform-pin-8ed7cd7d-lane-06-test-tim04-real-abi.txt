@@ -1,0 +1,107 @@
+command: SYNVELIS_TIM04_REAL_ABI_EVIDENCE_DIR=G:/orca/workspaces/synvelis/sv28-pin-8ed7cd7d/evidence/sv28/sv28-ruviform-pin-8ed7cd7d-tim04-real-abi mise run test-tim04-real-abi
+os: Windows x64
+validation_root: G:/sv28pin8e
+started_utc: 2026-12-05T03:50:50Z
+
+[test-tim04-real-abi] $ cargo build --locked -p ruviform-plugin-test-vst3 -p ruviform-plugin-test-clap && cargo test --locked -p synvelis-player --test tim04_real_abi_state -- --ignored --test-threads=1 --nocapture
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.57s
+mbx[savings]: 417591 cache hits and counting. rustc thinks it has been busy.
+   Compiling log v0.4.35
+   Compiling unicode-ident v1.0.27
+   Compiling windows-sys v0.61.2
+   Compiling cc v1.11.1
+   Compiling serde_core v1.0.229
+   Compiling serde_json v1.0.154
+   Compiling ruviform-observability v0.1.0 (https://github.com/scarecrow173/ruviform.git#8ed7cd7d)
+   Compiling once_cell v1.21.4
+   Compiling symphonia-core v0.6.1
+   Compiling proc-macro2 v1.0.107
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\8ed7cd7\crates\ruviform-observability\src\lib.rs
+   Compiling ring v0.17.14
+   Compiling ruviform-io-file v0.1.0 (https://github.com/scarecrow173/ruviform.git#8ed7cd7d)
+   Compiling ruviform-plugin-export v0.1.0 (https://github.com/scarecrow173/ruviform.git#8ed7cd7d)
+   Compiling schannel v0.1.30
+   Compiling audio_thread_priority v0.38.0
+   Compiling ruviform-plugin-test-vst3 v0.1.0 (https://github.com/scarecrow173/ruviform.git#8ed7cd7d)
+   Compiling ruviform-plugin-test-clap v0.1.0 (https://github.com/scarecrow173/ruviform.git#8ed7cd7d)
+   Compiling quote v1.0.47
+   Compiling symphonia-metadata v0.6.1
+   Compiling symphonia-codec-adpcm v0.6.1
+   Compiling symphonia-codec-pcm v0.6.1
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\8ed7cd7\crates\ruviform-io-file\src\lib.rs
+   Compiling rustls-native-certs v0.8.5
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\8ed7cd7\crates\ruviform-plugin-export\src\lib.rs
+   Compiling syn v3.0.9
+   Compiling ruviform-plugin-host v0.1.0 (https://github.com/scarecrow173/ruviform.git#8ed7cd7d)
+   Compiling symphonia-common v0.6.1
+   Compiling symphonia-format-riff v0.6.1
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\8ed7cd7\crates\ruviform-io-file\src\lib.rs
+   Compiling ruviform-exec v0.1.0 (https://github.com/scarecrow173/ruviform.git#8ed7cd7d)
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\8ed7cd7\crates\ruviform-plugin-export\src\lib.rs
+   Compiling ruviform-plugin-vst3 v0.1.0 (https://github.com/scarecrow173/ruviform.git#8ed7cd7d)
+   Compiling ruviform-plugin-clap v0.1.0 (https://github.com/scarecrow173/ruviform.git#8ed7cd7d)
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\8ed7cd7\crates\ruviform-observability\src\lib.rs
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\8ed7cd7\crates\ruviform-plugin-host\src\lib.rs
+   Compiling symphonia-format-mkv v0.6.1
+   Compiling symphonia-codec-vorbis v0.6.1
+   Compiling symphonia-bundle-flac v0.6.1
+   Compiling symphonia-format-ogg v0.6.1
+   Compiling fearless_simd_macros v0.1.0
+   Compiling serde_derive v1.0.229
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\8ed7cd7\crates\ruviform-exec\src\lib.rs
+   Compiling symphonia v0.6.1
+   Compiling ruviform-math v0.1.0 (https://github.com/scarecrow173/ruviform.git#8ed7cd7d)
+   Compiling ruviform-io-symphonia v0.1.0 (https://github.com/scarecrow173/ruviform.git#8ed7cd7d)
+   Compiling serde v1.0.229
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\8ed7cd7\crates\ruviform-exec\src\lib.rs
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\8ed7cd7\crates\ruviform-math\src\lib.rs
+   Compiling synvelis-project v0.1.0 (G:\sv28pin8e\crates\synvelis-project)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\8ed7cd7\crates\ruviform-io-symphonia\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\8ed7cd7\crates\ruviform-plugin-host\src\lib.rs
+   Compiling ruviform-dsp v0.1.0 (https://github.com/scarecrow173/ruviform.git#8ed7cd7d)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\8ed7cd7\crates\ruviform-dsp\src\lib.rs
+   Compiling ruviform-audio-analysis v0.1.0 (https://github.com/scarecrow173/ruviform.git#8ed7cd7d)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\8ed7cd7\crates\ruviform-audio-analysis\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\8ed7cd7\crates\ruviform-dsp\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\8ed7cd7\crates\ruviform-io-symphonia\src\lib.rs
+   Compiling ruviform-audio v0.1.0 (https://github.com/scarecrow173/ruviform.git#8ed7cd7d)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\8ed7cd7\crates\ruviform-audio\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\8ed7cd7\crates\ruviform-audio-analysis\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\8ed7cd7\crates\ruviform-math\src\lib.rs
+   Compiling ruviform-audio-plugin-bridge v0.1.0 (https://github.com/scarecrow173/ruviform.git#8ed7cd7d)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\8ed7cd7\crates\ruviform-audio-plugin-bridge\src\lib.rs
+mbx[warning]: build-script result was not stored: build-script stdout is not UTF-8: invalid utf-8 sequence of 1 bytes from index 5396
+   Compiling rustls v0.23.46
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\8ed7cd7\crates\ruviform-audio\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\8ed7cd7\crates\ruviform-audio-plugin-bridge\src\lib.rs
+mbx[warning]: rustc cache bypassed: failed to read Cargo's build-script declarations: stream did not contain valid UTF-8
+   Compiling rustls-webpki v0.103.16
+mbx[progress]: 15s elapsed; 32 hits, 1 misses, 6 bypassed, 1 not looked up; ~50.01s compiler work saved
+   Compiling synvelis-library v0.1.0 (G:\sv28pin8e\crates\synvelis-library)
+   Compiling synvelis-recording v0.1.0 (G:\sv28pin8e\crates\synvelis-recording)
+   Compiling synvelis-player v0.1.0 (G:\sv28pin8e\crates\synvelis-player)
+mbx[progress]: 30s elapsed; 32 hits, 4 misses, 6 bypassed, 1 not looked up; ~50.01s compiler work saved
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 38.40s
+     Running tests\tim04_real_abi_state.rs (target\debug\deps\tim04_real_abi_state-d6de2dc67dc318ab.exe)
+
+running 8 tests
+test artifact_resolution_and_scan_surface_fail_closed ... ok
+test capability_matrix_is_measured_for_real_test_plugins ... ok
+test clap_fault_permission_state_contract ... [CLAP_PLUGIN_ERROR] processor returned an unmapped status
+[CLAP_PLUGIN_ERROR] malformed state blob
+[CLAP_PLUGIN_ERROR] state save denied by fixture policy
+[CLAP_PLUGIN_ERROR] state restore denied by fixture policy
+ok
+test clap_stateful_roundtrip_oracle ... ok
+test corrupt_and_missing_blobs_restore_as_typed_failures ... ok
+test vst3_distributed_stateful_roundtrip_oracle ... ok
+test vst3_fault_permission_state_contract ... ok
+test vst3_single_stateful_roundtrip_oracle ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.83s
+
+mbx[cache]: 32 hits, 8 misses, 1 not looked up, 6 bypassed; 0 B downloaded, 0 B uploaded, 842.2 MiB stored locally
+mbx[savings]: 33.4 TiB logical tidied away. you may continue not thinking about it.
+
+exit_code: 0
+finished_utc: 2026-12-05T03:51:33Z

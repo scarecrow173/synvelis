@@ -1,0 +1,32 @@
+command: mise run lint-app-native
+os: Windows x64
+validation_root: G:/sv28pin8e
+started_utc: 2026-12-05T03:57:02Z
+
+[lint-app-native] $ cargo clippy -p synvelis-app --all-targets --features native -- -D warnings
+    Checking synvelis-project v0.1.0 (G:\sv28pin8e\crates\synvelis-project)
+   Compiling synvelis-app v0.1.0 (G:\sv28pin8e\crates\synvelis-app)
+    Checking synvelis-theme v0.1.0 (G:\sv28pin8e\crates\synvelis-theme)
+    Checking synvelis-recording v0.1.0 (G:\sv28pin8e\crates\synvelis-recording)
+    Checking synvelis-library v0.1.0 (G:\sv28pin8e\crates\synvelis-library)
+    Checking synvelis-gateway v0.1.0 (G:\sv28pin8e\crates\synvelis-gateway)
+mbx[progress]: 15s elapsed; 0 hits, 3 misses, 0 bypassed, 1 not looked up; ~0s compiler work saved
+    Checking synvelis-player v0.1.0 (G:\sv28pin8e\crates\synvelis-player)
+    Checking synvelis-script v0.1.0 (G:\sv28pin8e\crates\synvelis-script)
+    Checking synvelis-render v0.1.0 (G:\sv28pin8e\crates\synvelis-render)
+    Checking synvelis-workspace v0.1.0 (G:\sv28pin8e\crates\synvelis-workspace)
+mbx[progress]: 30s elapsed; 0 hits, 9 misses, 0 bypassed, 1 not looked up; ~0s compiler work saved
+mbx[progress]: 45s elapsed; 0 hits, 9 misses, 0 bypassed, 1 not looked up; ~0s compiler work saved
+mbx[progress]: 1m elapsed; 0 hits, 9 misses, 0 bypassed, 1 not looked up; ~0s compiler work saved
+mbx[progress]: 1m 15s elapsed; 0 hits, 10 misses, 0 bypassed, 1 not looked up; ~0s compiler work saved
+mbx[progress]: 1m 30s elapsed; 0 hits, 10 misses, 0 bypassed, 1 not looked up; ~0s compiler work saved
+mbx[progress]: 1m 45s elapsed; 0 hits, 12 misses, 0 bypassed, 1 not looked up; ~0s compiler work saved
+mbx[progress]: 2m elapsed; 0 hits, 32 misses, 0 bypassed, 1 not looked up; ~0s compiler work saved
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2m 11s
+warning: the following packages contain code that will be rejected by a future version of Rust: proc-macro-error2 v2.0.1
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+mbx[cache]: 0 hits, 95 misses, 1 not looked up; 0 B downloaded, 0 B uploaded, 31.8 MiB stored locally
+mbx[savings]: rustc believes it compiled everything. it is down 6d 22h across 13015 builds. let it believe.
+
+exit_code: 0
+finished_utc: 2026-12-05T03:59:16Z
