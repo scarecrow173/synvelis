@@ -594,3 +594,4 @@ Directory: `docs/test-specs`
 | TSPEC-sv28pin8ed7cd7d001 | SV#28 Ruviform pin 8ed7cd7d 検証仕様 | approved | [sv28-ruviform-pin-8ed7cd7d.md](./sv28-ruviform-pin-8ed7cd7d.md) |
 | TEST-TIM04ProjectPluginStateQuality128 | TIM-04 project plugin-state quality matrix verification | active | [tim04-project-plugin-state-quality.md](./tim04-project-plugin-state-quality.md) |
 | TSPEC-Sv274NativeAnalyzerComposition01 | sv274-native-analyzer-composition — test spec | approved | [sv274-native-analyzer-composition.md](./sv274-native-analyzer-composition.md) |
+| TSPEC-Uk1pkiQgJfGGWNIGHtvq6q | CTL-02 channel conversion oracle 検証仕様 | approved | [ctl-02-channel-conversion-oracle.md](./ctl-02-channel-conversion-oracle.md) |
