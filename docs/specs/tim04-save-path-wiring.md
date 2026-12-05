@@ -82,4 +82,4 @@ VCS backendは bundle内の project file `main.json` を対象にし、`plugin-s
 
 ## 検証結果（実装後同期）
 
-実装は `crates/synvelis-app/src/composition.rs`・`app.rs` と `crates/synvelis-project/src/store.rs` に着地し、本 spec の ordering・receipt・layout owner・undo 判断どおりとなった。検証は `evidence/sv128/tim04-save-path-wiring.md` を正本とし、production path test 7/7 Pass、canonical mise lane はすべて Pass（fmt-check は os error 206 のため pre-approved mirror 実行）。real ABI lane・Restore/Offline/Undo production evidence は引き続き残件。
+実装は `crates/synvelis-app/src/composition.rs`・`app.rs` と `crates/synvelis-project/src/store.rs` に着地し、本 spec の ordering・receipt・layout owner・undo 判断どおりとなった。検証は `evidence/sv128/tim04-save-path-wiring.md` を正本とし、production path test 9/9 Pass、canonical mise lane はすべて Pass（fmt-check は os error 206 のため pre-approved mirror 実行）。real ABI lane・Restore/Offline/Undo production evidence は引き続き残件。

@@ -341,3 +341,4 @@ Directory: `docs/specs`
 | SPEC-sv28pin543dced70001 | SV#28 Ruviform pin 543dced7 追従仕様 | approved | [sv28-ruviform-pin-543dced7.md](./sv28-ruviform-pin-543dced7.md) |
 | SPEC-SV115HFC7KQ2M9X4T8RBN | sv#115 headless fault closeout — Cancellation / Backend error oracle | approved | [sv115-headless-fault-closeout.md](./sv115-headless-fault-closeout.md) |
 | SPEC-SV115PRF543DCED7RQ9X | sv#115 post-rf1191 provisioned consumer rerun evidence gate | approved | [sv115-post-rf1191-provisioned-rerun.md](./sv115-post-rf1191-provisioned-rerun.md) |
+| SPEC-Sv128Tim04SavePathWiring01 | sv128 TIM-04 plugin-state save-path wiring | approved | [tim04-save-path-wiring.md](./tim04-save-path-wiring.md) |

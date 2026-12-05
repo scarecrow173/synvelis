@@ -384,3 +384,4 @@ Directory: `docs/designs`
 | DESIGN-sv28pin543dced7001 | SV#28 Ruviform pin 543dced7 適応設計 | approved | [sv28-ruviform-pin-543dced7.md](./sv28-ruviform-pin-543dced7.md) |
 | DESIGN-SV115HFC3N8QW7Z2X6LPA | sv#115 headless fault closeout design | approved | [sv115-headless-fault-closeout.md](./sv115-headless-fault-closeout.md) |
 | DESIGN-SV115PRF543DCED7KQ2M | sv#115 post-rf1191 provisioned consumer rerun evidence gate design | approved | [sv115-post-rf1191-provisioned-rerun.md](./sv115-post-rf1191-provisioned-rerun.md) |
+| DESIGN-Sv128Tim04SavePathWiring01 | sv128 TIM-04 plugin-state save-path wiring design | approved | [tim04-save-path-wiring.md](./tim04-save-path-wiring.md) |
