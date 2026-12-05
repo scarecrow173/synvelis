@@ -415,6 +415,23 @@ impl DirectoryBundleStore {
         Ok(Self { root })
     }
 
+    /// Opens the bundle-owned plugin-state store at
+    /// `<bundle>/plugin-state`, creating its immutable object directories
+    /// when needed. Keeping this factory here makes the bundle store the
+    /// single owner of the bundle layout; callers never assemble the
+    /// subtree path themselves.
+    ///
+    /// # Errors
+    /// [`crate::plugin_state::PluginStateStoreError`] on filesystem errors.
+    pub fn plugin_state_store(
+        &self,
+    ) -> Result<
+        crate::plugin_state::DirectoryPluginStateStore,
+        crate::plugin_state::PluginStateStoreError,
+    > {
+        crate::plugin_state::DirectoryPluginStateStore::create(self.root.join("plugin-state"))
+    }
+
     /// Stages `bytes` and publishes at `path` with the requested
     /// `mode`/`durability` — atomic visibility required
     /// (`VisibilityRequirement::RequireAtomic`).
