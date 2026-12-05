@@ -4,7 +4,7 @@ type: "test-spec"
 status: "approved"
 title: "Issue #115 RCD-01 Virtual Endpoint Provisioning 検証仕様"
 created: "2026-11-25"
-updated: "2026-11-26"
+updated: "2026-12-05"
 owners: ["scarecrow173"]
 relations:
   source:
@@ -67,9 +67,14 @@ attempt `1` は consumer Fail だった。詳細は
 stereo preserve 修正後 rerun `45834341661` attempt `1` でも、stereo format は
 観測できたが `output timestamp regressions: 9` により consumer Fail だった。
 詳細は `evidence/sv115/issue-115-virtual-endpoint-stereo-consumer-rerun.md` に
-記録する。この文書に書く provisioned case がすべて Pass したとは読まない。
+記録する。2026-12-05 の pinned `8ed7cd7dd8e5e42eb43fe9bc280ed77f1eabd677`
+rerun `47497094564` attempt `1` では terminal RunMetadata `result=pass` と
+artifact/provenance 検収が一致し、Windows virtual endpoint EXT-L3 Recorder
+case の Pass evidence が得られた。詳細は
+`evidence/sv115/issue-115-virtual-endpoint-provisioned-consumer-rerun-8ed7cd7d.md`
+に記録する。この文書に書く provisioned case がすべて Pass したとは読まない。
 static/local validation、初回 provisioned run、stereo preserve 修正後 rerun、
-後続の canonical Pass run を分けて記録する。
+pinned `8ed7cd7dd8e5e42eb43fe9bc280ed77f1eabd677` の Pass run を分けて記録する。
 
 ## Rules
 
@@ -174,4 +179,6 @@ workflow YAML の static confirmation と local harness の NotRun は
 `evidence/sv115/issue-115-virtual-endpoint-provisioned-consumer-run.md` に記録し、
 stereo preserve 修正後 rerun は
 `evidence/sv115/issue-115-virtual-endpoint-stereo-consumer-rerun.md` に記録する。
-いずれの consumer Fail も Pass に読み替えない。
+pinned `8ed7cd7dd8e5e42eb43fe9bc280ed77f1eabd677` rerun は
+`evidence/sv115/issue-115-virtual-endpoint-provisioned-consumer-rerun-8ed7cd7d.md`
+に記録する。過去の consumer Fail を Pass に読み替えず、今回の Pass を過去 run へ遡及させない。

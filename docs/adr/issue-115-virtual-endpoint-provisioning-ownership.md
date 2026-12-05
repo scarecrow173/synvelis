@@ -4,7 +4,7 @@ type: "adr"
 status: "accepted"
 title: "Issue #115 virtual endpoint provisioning ownership — Ruviform step-level primitive と Synvelis consumer orchestration"
 created: "2026-11-25"
-updated: "2026-11-26"
+updated: "2026-12-05"
 owners: ["scarecrow173"]
 relations:
   source:
@@ -66,9 +66,11 @@ metadata:
 
 Accepted — 2026-11-26 の Slice B implementation で Option A の consumer
 workflow が実装され、manual-only workflow は merge された。初回 provisioned
-manual run `45797309944` attempt `1` は consumer Fail だった。この ADR は
-ownership と orchestration 境界を確定するものであり、Fail の観測は EXT-L3
-acceptance 未達を示すが、境界設計そのものの否定ではない。
+manual run `45797309944` attempt `1` は consumer Fail だった。2026-12-05 の
+pinned `8ed7cd7dd8e5e42eb43fe9bc280ed77f1eabd677` rerun `47497094564`
+attempt `1` では terminal RunMetadata `result=pass` が観測された。この ADR は
+ownership と orchestration 境界を確定するものであり、過去の Fail 観測や今回の
+Pass 観測は境界設計そのものを変更しない。
 
 ## Context and Problem Statement
 
@@ -193,6 +195,11 @@ terminal RunMetadata による verdict 評価が実装された。初回 provisi
 consumer EXT-L3 verdict は Fail だった。Ruviform virtual capture endpoint の channel
 capability と consumer harness の stereo 要件を整合させた後の rerun `45834341661`
 attempt `1` では stereo format が観測できた一方、`output timestamp regressions: 9`
-により terminal RunMetadata `result=fail` だった。canonical Pass evidence は未取得であり、
-timestamp regression の責務切り分けと後続 rerun が必要である。rerun の詳細は
+により terminal RunMetadata `result=fail` だった。rerun の詳細は
 `evidence/sv115/issue-115-virtual-endpoint-stereo-consumer-rerun.md` に記録する。
+2026-12-05 の pinned `8ed7cd7dd8e5e42eb43fe9bc280ed77f1eabd677` rerun
+`47497094564` attempt `1` では terminal RunMetadata `result=pass` と
+artifact/provenance 検収が一致し、canonical EXT-L3 Pass evidence は
+`evidence/sv115/issue-115-virtual-endpoint-provisioned-consumer-rerun-8ed7cd7d.md`
+へ転記された。timestamp regression の責務切り分けと post-rf1191 系の後続観測は
+別途必要であり、過去の Fail を今回の Pass で遡って上書きしない。
