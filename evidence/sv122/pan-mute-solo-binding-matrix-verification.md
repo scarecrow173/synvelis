@@ -44,6 +44,8 @@
 
 補助証拠（canonical = mise）: scoped `rustfmt --edition 2024 --check` exit 0、`cargo test -p synvelis-app --test pc_c4_06_control_op_surface five_role_endpoint_matrix_survives_history_and_reload` exit 0、`send_create_failure_and_success_undo_stay_atomic_through_app_endpoint` exit 0。
 
+branch CI: push 直後の `gh pr checks 854` は `no checks reported`。manual dispatch は完了ゲートにせず、main 検証は Daily CI に委譲する。
+
 ## 非対象 gate
 
 実 GUI-L2、EXT-L3、実 plugin ABI/OS、AudioLens、2Window、Realtime/Offline、DSP 音声出力の最終受入は NotRun/Deferred。headless Pass をそれらの Pass に転用しない。docs index は Coordinator が統合時に整備する。
