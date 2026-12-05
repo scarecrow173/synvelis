@@ -4,7 +4,7 @@ type: "spec"
 status: "approved"
 title: "Issue #115 RCD-01 Virtual Endpoint Provisioning Consumer Contract"
 created: "2026-11-25"
-updated: "2026-11-26"
+updated: "2026-12-05"
 owners: ["scarecrow173"]
 relations:
   source:
@@ -82,6 +82,12 @@ Slice B implementation で manual-only consumer workflow が実装された。
 rerun `45834341661` attempt `1` では stereo format が観測された一方、
 `output timestamp regressions: 9` により consumer Fail だった。詳細は
 `evidence/sv115/issue-115-virtual-endpoint-stereo-consumer-rerun.md` を参照する。
+2026-12-05 の pinned `8ed7cd7dd8e5e42eb43fe9bc280ed77f1eabd677` rerun
+`47497094564` attempt `1` では、terminal RunMetadata `result=pass` と
+artifact/provenance 検収が一致し、Windows virtual endpoint EXT-L3 Recorder
+case の Pass evidence が得られた。詳細は
+`evidence/sv115/issue-115-virtual-endpoint-provisioned-consumer-rerun-8ed7cd7d.md`
+を参照する。この観測は sv#115 全体の受入完了を意味しない。
 既存 approved spec
 `docs/specs/issue-115-virtual-endpoint.md` は consumer harness の要件正本で
 あり、その Non-goals は merged 済み harness slice の履歴として維持する。

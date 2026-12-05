@@ -1,0 +1,3 @@
+lock_rev=8ed7cd7dd8e5e42eb43fe9bc280ed77f1eabd677
+checkout_rev=8ed7cd7dd8e5e42eb43fe9bc280ed77f1eabd677
+source_root=/d/a/_temp/ruviform-source

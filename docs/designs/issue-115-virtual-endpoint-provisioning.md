@@ -4,7 +4,7 @@ type: "design"
 status: "approved"
 title: "Issue #115 RCD-01 Virtual Endpoint Provisioning Consumer Orchestration 設計"
 created: "2026-11-25"
-updated: "2026-11-26"
+updated: "2026-12-05"
 owners: ["scarecrow173"]
 relations:
   source:
@@ -61,7 +61,10 @@ relations:
 > attempt `1` は consumer Fail だった。本文中の「merge 後 follow-up gate」という
 > 記述は implementation 時点の計画として読み、run 観測と acceptance 転記は
 > `evidence/sv115/issue-115-virtual-endpoint-provisioned-consumer-run.md` を参照する。
-> 設計上の ownership、oracle、provisioning 責務分界は run 結果で変更しない。
+> 2026-12-05 の pinned `8ed7cd7dd8e5e42eb43fe9bc280ed77f1eabd677` rerun
+> `47497094564` attempt `1` では terminal RunMetadata `result=pass` が観測され、
+> 転記先は `evidence/sv115/issue-115-virtual-endpoint-provisioned-consumer-rerun-8ed7cd7d.md`
+> である。設計上の ownership、oracle、provisioning 責務分界は run 結果で変更しない。
 
 > Cross-repo link note: Ruviform 側文書への `blob/main` URL は、対応 PR merge 後の
 > canonical location を示す。proposal 時点の main にはまだ存在しておらず、両 PR の統合後に
@@ -276,8 +279,12 @@ summary Markdown から参照する。
 stereo preserve 修正後 rerun `45834341661` attempt `1` でも stereo format は
 観測できたが、terminal RunMetadata は `output timestamp regressions: 9` を
 伴う `result=fail` だった。この rerun の転記は
-`evidence/sv115/issue-115-virtual-endpoint-stereo-consumer-rerun.md` に記録し、
-canonical Pass evidence はまだ得られていない。
+`evidence/sv115/issue-115-virtual-endpoint-stereo-consumer-rerun.md` に記録する。
+2026-12-05 の pinned `8ed7cd7dd8e5e42eb43fe9bc280ed77f1eabd677` rerun
+`47497094564` attempt `1` では terminal RunMetadata `result=pass` と
+artifact/provenance 検収が一致し、canonical EXT-L3 Pass evidence は
+`evidence/sv115/issue-115-virtual-endpoint-provisioned-consumer-rerun-8ed7cd7d.md`
+へ転記された。過去の Fail は独立した観測として残し、この Pass で遡って上書きしない。
 
 初回 provisioned run は Fail になる可能性がある。Fail を隠して再実行だけを
 記録せず、失敗 run の artifact と metadata も残す。NotRun は endpoint 未
