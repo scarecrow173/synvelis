@@ -38,9 +38,9 @@ production の `syn.project.save` pathが、composition-owned live hostから pl
 | --- | --- |
 | live composition save with state-capable plugin | `status=published`、manifest name/digest、summary counts、blob bytes、project revision/head、bundle `plugin-state/HEAD` readbackが一致する |
 | repeated save after project mutation | 新しい landed revision/headに manifestが相関し、古い manifestを revision/headで誤認しない |
-| save without capture composition | project saveは成功し、`plugin_state.status=not_captured` / `reason=no_capture_composition`。新規 plugin-state HEADを作らない |
-| save before active generation | capture compositionがあっても active generationがなければ `reason=no_active_generation` |
-| save with no plugin processors | `reason=no_plugin_processors`。empty manifestを exact evidenceとして publishしない |
+| save without capture composition | project saveは成功し、`plugin_state.status=not_captured` / `reason=composition_unavailable`。新規 plugin-state HEADを作らない |
+| save before active generation | capture compositionがあっても active generationがなければ `reason=generation_inactive` |
+| save with no plugin processors | `reason=processors_empty`。empty manifestを exact evidenceとして publishしない |
 | unresolved binding | project saveは成功し、recordは blob-less `failed/unavailable`。`summary.exact=0` |
 | stateless plugin | recordは `unsupported`。exactに昇格しない |
 | endpoint/project mismatch | coverage issueが typed enumで現れ、孤立 endpointを captureしない |
@@ -81,4 +81,9 @@ mise run test synvelis-app --test tim04_save_path_wiring -- --ignored --test-thr
 
 ## 実施結果（実装後同期）
 
-`crates/synvelis-app/tests/tim04_save_path_wiring.rs` 7 case すべて Pass。R1/R2/R4/R5/R9 は production test が直接観測、R6 の Strict fail-closed は `synvelis-project` 既存 test を authoritative evidence として非退行を確認、R7/R8 は `mise run test synvelis-app`（full）と `test-rt` の Pass で確認。artifact-dependent case は未追加のため NotRun。endpoint/project mismatch の coverage issue caseは実装に typed evidence として存在するが、production path から孤立 endpoint を構成する test は未整備であり残件とする。
+`crates/synvelis-app/tests/tim04_save_path_wiring.rs` 9 case すべて Pass。
+
+- 直接観測 (production path): R1 (capture/correlation/readback — receipt `manifest_digest` と readback bytes digest の一致、blob bytes digest 一致を含む)、R2 のうち no capture composition / no active generation / no plugin processors、R3 のうち stateless plugin の unsupported と unresolved binding が exact/captured にならないこと、R4 (CAS conflict で false manifest/HEAD を publishしない)、readback correlation、repeated save correlation。
+- 未観測 (残件): R3 の endpoint/project mismatch coverage issue は typed evidence として実装済みだが、production path から孤立 endpoint を構成する test は未整備。R5 の plugin-state publish/readback failure は fault-injected store を production path に注入する手段が lease 内にないため production test では未観測 — indeterminate/readback reconcile の authoritative semantics は `synvelis-project` の既存 `plugin_state` test (fault-injected store) が担保し、本 slice はその意味論を変更していない。
+- 参照 evidence: R6 の Strict fail-closed は `synvelis-project` 既存 test を authoritative evidence として非退行を確認、R7/R8 は `mise run test synvelis-app`（full）と `test-rt` の Pass で確認。
+- R9: artifact-dependent real ABI case は未追加のため NotRun。直接観測には含めない。

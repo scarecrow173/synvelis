@@ -301,6 +301,15 @@ fn save_with_live_capture_composition_publishes_correlated_manifest() {
         expected_name, manifest_name,
         "manifest name is content-derived"
     );
+    // Digest-level readback: the receipt's `manifest_digest` is the
+    // digest of the bytes actually read back from the bundle — never
+    // just a self-consistent file name.
+    let readback_digest = synvelis_project::ContentDigest::sha256(&manifest_bytes).to_string();
+    assert_eq!(
+        readback_digest,
+        ps["manifest_digest"].as_str().unwrap(),
+        "receipt manifest_digest must match the readback bytes digest"
+    );
 
     // Exactly one captured record; blob bytes read back verbatim and
     // digest-match the record. Quality is recorded, never inflated.
@@ -316,6 +325,11 @@ fn save_with_live_capture_composition_publishes_correlated_manifest() {
     let hex = digest.strip_prefix("sha256:").unwrap();
     let blob = fs::read(state_dir.join("blobs").join(hex)).unwrap();
     assert_eq!(blob, STATE_BYTES);
+    assert_eq!(
+        synvelis_project::ContentDigest::sha256(&blob).to_string(),
+        digest,
+        "blob readback bytes must digest-match the manifest record"
+    );
     if quality == "best_effort" {
         assert_eq!(
             ps["summary"]["exact"], 0,
@@ -509,4 +523,127 @@ fn repeated_save_correlates_the_new_landed_head() {
         head.trim(),
         second["plugin_state"]["manifest_name"].as_str().unwrap()
     );
+}
+
+/// Capture composition is installed but routing never reached the
+/// RT-observed Active state: typed `generation_inactive`, no manifest.
+#[test]
+fn save_without_active_generation_reports_generation_inactive() {
+    let root = scratch("inactive");
+    let bundle = root.join("proj");
+    let mut app = SynvelisApp::new(BackendReport::available("gpui", "test-0.1".to_string()));
+    app.project_new(bundle.to_str().unwrap(), Some("tim04"))
+        .unwrap();
+    insert_processor(&mut app, &STATEFUL_DESCRIPTOR);
+    let engine = compose_routing_engine(
+        &mut app,
+        session_config(root.join("media")),
+        vec![ProductPlugin {
+            factory: Box::new(TestFactory {
+                descriptor: &STATEFUL_DESCRIPTOR,
+                stateful: true,
+            }),
+            params: Vec::new(),
+        }],
+    );
+    let rev = app.workspace().session().revision();
+    app.workspace_mut()
+        .session_mut()
+        .apply(
+            ProjectOp::SetProjectName {
+                name: "tim04".into(),
+            },
+            rev,
+        )
+        .unwrap();
+    // Never `run` the engine: the activation receipt never reaches the
+    // RT-observed Active state, so capture must refuse honestly.
+    let active = engine.receipt().and_then(|receipt| match receipt.state {
+        RoutingActivationState::Active { generation, .. } => Some(generation),
+        _ => None,
+    });
+    assert_eq!(active, None, "precondition: no active generation");
+
+    let info = app.project_save().unwrap();
+    assert_eq!(info["saved"], true);
+    let ps = &info["plugin_state"];
+    assert_eq!(ps["status"], "not_captured", "receipt: {ps}");
+    assert_eq!(ps["not_captured_reason"], "generation_inactive");
+    assert!(ps.get("manifest_name").is_none());
+    assert!(!plugin_state_dir(&bundle).join("HEAD").exists());
+}
+
+/// An unresolved binding never produces captured or exact evidence —
+/// the save either degrades to a typed `not_captured` or publishes a
+/// blob-less failed record, but never a fake exact state.
+#[test]
+fn save_with_unresolved_binding_never_records_exact_state() {
+    let root = scratch("unresolved");
+    let bundle = root.join("proj");
+    let mut app = SynvelisApp::new(BackendReport::available("gpui", "test-0.1".to_string()));
+    app.project_new(bundle.to_str().unwrap(), Some("tim04"))
+        .unwrap();
+    let c = app.workspace_mut().session_mut().controller_mut();
+    apply(c, ProjectOp::AddTrack { name: "t".into() });
+    let track = *c.live().tracks.keys().next_back().unwrap();
+    apply(c, ProjectOp::AddTrackStrip { track_id: track });
+    let strip = c.live().routing.strip_of_track(track).unwrap().id;
+    apply(
+        c,
+        ProjectOp::InsertProcessor {
+            strip_id: strip,
+            index: 0,
+            name: "fx".into(),
+            binding: ProcessorBinding::Unresolved {
+                descriptor: STATEFUL_DESCRIPTOR.id.into(),
+            },
+            sidechain_input: false,
+        },
+    );
+    let engine = compose_routing_engine(
+        &mut app,
+        session_config(root.join("media")),
+        vec![ProductPlugin {
+            factory: Box::new(TestFactory {
+                descriptor: &STATEFUL_DESCRIPTOR,
+                stateful: true,
+            }),
+            params: Vec::new(),
+        }],
+    );
+    let rev = app.workspace().session().revision();
+    app.workspace_mut()
+        .session_mut()
+        .apply(
+            ProjectOp::SetProjectName {
+                name: "tim04".into(),
+            },
+            rev,
+        )
+        .unwrap();
+    // Drive the engine best-effort; whether activation succeeds or the
+    // unresolved processor fails the publish closed, the oracle below
+    // is the same: no captured/exact evidence may appear.
+    let _ = engine.run(2, PumpPolicy::Every(1));
+
+    let info = app.project_save().unwrap();
+    assert_eq!(info["saved"], true);
+    let ps = &info["plugin_state"];
+    if ps["status"] == "published" {
+        assert_eq!(
+            ps["summary"]["exact"], 0,
+            "unresolved binding must never count as exact: {ps}"
+        );
+        for record in ps["records"].as_array().unwrap() {
+            assert_ne!(
+                record["outcome"]["outcome"], "captured",
+                "unresolved binding must never capture: {record}"
+            );
+        }
+    } else {
+        assert_eq!(
+            ps["status"], "not_captured",
+            "unresolved must degrade honestly, got: {ps}"
+        );
+    }
 }

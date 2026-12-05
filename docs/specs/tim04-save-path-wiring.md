@@ -47,7 +47,7 @@ production bundle の plugin-state layout は `<bundle>/plugin-state/manifests/`
 - `summary`: processors/exact/degraded/unsupported/failed の counts。
 - `records`: manifestへ書いた per-processor outcome。成功した save では manifestと一致する。
 - `reconciled`: indeterminate publish を readbackで reconcileした事実。未 reconcile 時に true にしない。
-- `not_captured_reason`: `no_capture_composition` / `no_active_generation` / `no_plugin_processors` の typed reason。
+- `not_captured_reason`: `composition_unavailable` / `generation_inactive` / `processors_empty` の typed reason。
 - `failure`: store/readback/manifest failure の typed kind、store operation、診断 detail。
 - `coverage_issues`: project processorと endpoint の不一致、endpointの孤立、identity mismatch。
 
