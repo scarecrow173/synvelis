@@ -24,14 +24,21 @@
 mod common;
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicU32, Ordering},
+};
 
 use common::{
     RealDeviceRig, StreamCapture, all_journal_spans, assert_prefix_contiguous,
     assert_session_coverage, assert_source_contiguous, capture_of, layout_for, plan_for,
     span_frame_total, tap, tmp_dir,
 };
-use ruviform_audio_core::device::{SupportedBufferSize, SupportedInputFormat};
+use ruviform_audio_core::device::{
+    Device, DeviceError, DeviceId, DeviceResult, InputDataCallback, InputErrorCallback,
+    InputStream, InputStreamConfig, OutputDataCallback, OutputErrorCallback, OutputStream,
+    OutputStreamConfig, SupportedBufferSize, SupportedInputFormat, SupportedOutputFormat,
+};
 use ruviform_audio_core::{AudioFormat, SampleFormat, SampleRate};
 use ruviform_audio_test::backend::{
     DeviceSpec, InputSpec, PumpReport, ScriptedBackend, ScriptedDeviceHandle, StreamFault,
@@ -49,10 +56,11 @@ use synvelis_project::{
     Project, ProjectController, ProjectId, ProjectOp, RecordingSessionId, SessionState, SourceId,
 };
 use synvelis_recording::{
-    ArmState, ChannelMap, CommitOutcome, CommitReport, FAULT_EPOCH_DISCONTINUITY,
-    FAULT_INPUT_DISCONTINUITY, FinalizedOutcome, FinalizedSourceRef, FinishReport, InputBindError,
-    InputSession, InputStreamSpec, MonitorState, RecordingCommitManifest, RecordingOp, StagingArea,
-    StreamEntry, SynvelisOp, commit_session, crc32, load_finalized, read_commit_manifest,
+    ArmState, ChannelMap, CommitOutcome, CommitReport, FAULT_CONTRACT, FAULT_EPOCH_DISCONTINUITY,
+    FAULT_INPUT_DISCONTINUITY, FAULT_QUEUE_FULL, FinalizedOutcome, FinalizedSourceRef,
+    FinishReport, InputBindError, InputSession, InputStreamSpec, MonitorState,
+    RecordingCommitManifest, RecordingOp, StagingArea, StreamEntry, SynvelisOp, commit_session,
+    crc32, load_finalized, read_commit_manifest,
 };
 
 // ---------- deterministic fixture helpers ----------
@@ -147,6 +155,88 @@ fn compare_mode(pattern: &PcmPattern) -> PcmCompare {
     match pattern {
         PcmPattern::Sine { .. } | PcmPattern::Sweep { .. } => PcmCompare::AbsEpsilon(SINE_EPS),
         _ => PcmCompare::Exact,
+    }
+}
+
+// ---------- backend error probe ----------
+
+const PROBE_BACKEND_CANCELLED: u32 = 1 << 0;
+const PROBE_BACKEND_QUEUE_FULL: u32 = 1 << 1;
+const PROBE_STREAM_INVALIDATED: u32 = 1 << 2;
+const PROBE_OTHER_ERROR: u32 = 1 << 3;
+
+fn probe_error_bit(err: DeviceError) -> u32 {
+    match err {
+        DeviceError::Backend("cancelled") => PROBE_BACKEND_CANCELLED,
+        DeviceError::Backend("queue_full") => PROBE_BACKEND_QUEUE_FULL,
+        DeviceError::StreamInvalidated => PROBE_STREAM_INVALIDATED,
+        _ => PROBE_OTHER_ERROR,
+    }
+}
+
+/// production の error callback を観測しつつ scripted device へ委譲する
+/// test-only wrapper。backend は error 値を記録しないため、exactな
+/// `DeviceError` はこの wrapper の atomic bit で観測する。
+struct ErrorProbeDevice {
+    inner: ScriptedDeviceHandle,
+    observed: Option<Arc<AtomicU32>>,
+}
+
+impl ErrorProbeDevice {
+    fn new(inner: ScriptedDeviceHandle, observed: Option<Arc<AtomicU32>>) -> Self {
+        Self { inner, observed }
+    }
+}
+
+impl Device for ErrorProbeDevice {
+    fn name(&self) -> DeviceResult<String> {
+        self.inner.name()
+    }
+
+    fn id(&self) -> DeviceResult<Option<DeviceId>> {
+        self.inner.id()
+    }
+
+    fn default_output_format(&self) -> DeviceResult<AudioFormat> {
+        self.inner.default_output_format()
+    }
+
+    fn supported_output_formats(&self) -> DeviceResult<Vec<SupportedOutputFormat>> {
+        self.inner.supported_output_formats()
+    }
+
+    fn open_output_stream(
+        &self,
+        config: &OutputStreamConfig,
+        data_callback: OutputDataCallback,
+        error_callback: OutputErrorCallback,
+    ) -> DeviceResult<Box<dyn OutputStream>> {
+        self.inner
+            .open_output_stream(config, data_callback, error_callback)
+    }
+
+    fn default_input_format(&self) -> DeviceResult<AudioFormat> {
+        self.inner.default_input_format()
+    }
+
+    fn supported_input_formats(&self) -> DeviceResult<Vec<SupportedInputFormat>> {
+        self.inner.supported_input_formats()
+    }
+
+    fn open_input_stream(
+        &self,
+        config: &InputStreamConfig,
+        data_callback: InputDataCallback,
+        mut error_callback: InputErrorCallback,
+    ) -> DeviceResult<Box<dyn InputStream>> {
+        if let Some(observed) = self.observed.clone() {
+            error_callback = Box::new(move |err| {
+                observed.fetch_or(probe_error_bit(err), Ordering::Release);
+                error_callback(err);
+            });
+        }
+        self.inner
+            .open_input_stream(config, data_callback, error_callback)
     }
 }
 
@@ -288,6 +378,23 @@ fn rf628_record_with_pre_open(
     ) -> Vec<Vec<PumpReport>>,
     pre_open: impl FnOnce(&[ScriptedDeviceHandle], &[InputStreamSpec]),
 ) -> Rf628Run {
+    rf628_record_with_pre_open_and_probe(name, clock, inputs, drive, pre_open, None)
+}
+
+/// `rf628_record_with_pre_open` に backend error probe を加えた版。
+fn rf628_record_with_pre_open_and_probe(
+    name: &str,
+    clock: &Arc<VirtualClock>,
+    inputs: &[Rf628Input],
+    drive: impl FnOnce(
+        &mut RealDeviceRig,
+        &[ScriptedDeviceHandle],
+        Option<&mut VirtualClockDriver>,
+        i64,
+    ) -> Vec<Vec<PumpReport>>,
+    pre_open: impl FnOnce(&[ScriptedDeviceHandle], &[InputStreamSpec]),
+    error_probe: Option<&Arc<AtomicU32>>,
+) -> Rf628Run {
     let n_streams = inputs.iter().map(|s| s.taps.len()).sum::<usize>();
     assert!(n_streams > 0, "at least one armed tap required");
     let mut seen = vec![false; n_streams];
@@ -341,11 +448,17 @@ fn rf628_record_with_pre_open(
         );
     }
     pre_open(&devices, &specs);
-    let dyn_inputs: Vec<(&dyn ruviform_audio_core::device::Device, &InputStreamSpec)> = devices
+    let probe_devices: Vec<ErrorProbeDevice> = devices
         .iter()
-        .zip(specs.iter())
-        .map(|(d, s)| (d as &dyn ruviform_audio_core::device::Device, s))
+        .cloned()
+        .map(|d| ErrorProbeDevice::new(d, error_probe.cloned()))
         .collect();
+    let dyn_inputs: Vec<(&dyn ruviform_audio_core::device::Device, &InputStreamSpec)> =
+        probe_devices
+            .iter()
+            .zip(specs.iter())
+            .map(|(d, s)| (d as &dyn ruviform_audio_core::device::Device, s))
+            .collect();
     let mut rig = RealDeviceRig::open(
         &root,
         session_id,
@@ -1209,6 +1322,183 @@ fn rf628_device_vanish_fails_stop() {
         &run,
         &mut c2,
         i64::try_from(vanish_at * u64::from(BLOCK)).expect("prefix"),
+    );
+}
+
+/// HFC-1: backend cancellation（`StreamFault::Cancellation`）で data
+/// callback が skip され、`Backend("cancelled")` が error callback に届き、
+/// stream が terminate することを検証する。consumer は fail-stop し、
+/// verified prefix は cancel 直前までに exactly 一致しなければならない。
+#[test]
+fn rf628_backend_cancellation_failstop_verified_prefix() {
+    let clock = test_clock(7);
+    let cancel_at = 5_u64;
+    let observed = Arc::new(AtomicU32::new(0));
+    let input = Rf628Input {
+        channels: 1,
+        scenario: contiguous_scenario(
+            1,
+            PcmPattern::Noise {
+                seed: 41,
+                amplitude: 0.9,
+            },
+        ),
+        taps: vec![(0, ChannelMap::mono(0))],
+        faults: vec![StreamFault::Cancellation {
+            at_callback: cancel_at,
+        }],
+        clock: None,
+    };
+    let mut run = rf628_record_with_pre_open_and_probe(
+        "sv6-cancellation",
+        &clock,
+        &[input],
+        move |rig, handles, mut driver, _total| {
+            let mut reports = vec![Vec::new()];
+            for _ in 0..cancel_at {
+                let report = handles[0].pump_input_next().expect("pre-cancel pump");
+                if let Some(d) = driver.as_mut() {
+                    d.advance_frames(u64::from(report.frames));
+                }
+                rig.pump_all();
+                reports[0].push(report);
+            }
+            let report = handles[0].pump_input_next().expect("cancelled pump");
+            reports[0].push(report);
+            rig.pump_all();
+            let err = handles[0]
+                .pump_input_next()
+                .expect_err("cancelled stream must stay invalidated");
+            assert_eq!(err, DeviceError::StreamInvalidated);
+            rig.pump_all();
+            reports
+        },
+        |_, _| {},
+        Some(&observed),
+    );
+
+    let reports = &run.reports[0];
+    assert_eq!(reports.len(), usize::try_from(cancel_at + 1).expect("len"));
+    for (i, r) in reports[..usize::try_from(cancel_at).expect("idx")]
+        .iter()
+        .enumerate()
+    {
+        assert_eq!(r.callback_index, i as u64);
+        assert_eq!(r.frames, BLOCK);
+        assert_eq!(r.reported_frame_position, Some(i as u64 * u64::from(BLOCK)));
+        assert!(!r.invalidated);
+    }
+    let cancelled = &reports[usize::try_from(cancel_at).expect("idx")];
+    assert_eq!(cancelled.callback_index, cancel_at);
+    assert_eq!(
+        cancelled.frames, 0,
+        "cancelled callback must skip data delivery"
+    );
+    assert_eq!(cancelled.position, cancel_at * u64::from(BLOCK));
+    assert_eq!(cancelled.reported_frame_position, None);
+    assert_eq!(cancelled.capture_nanos, None);
+    assert!(cancelled.errors_fired >= 1, "cancelled error must fire");
+    assert!(cancelled.invalidated);
+    assert_ne!(
+        observed.load(Ordering::Acquire) & PROBE_BACKEND_CANCELLED,
+        0,
+        "Backend(\"cancelled\") must reach the input error callback"
+    );
+    assert_ne!(
+        run.fault_bits & FAULT_INPUT_DISCONTINUITY,
+        0,
+        "cancellation must be classified as input discontinuity, bits {:#06x}",
+        run.fault_bits
+    );
+    assert_eq!(
+        run.fault_bits & (FAULT_CONTRACT | FAULT_QUEUE_FULL),
+        0,
+        "cancellation must not be conflated with contract/internal queue faults, bits {:#06x}",
+        run.fault_bits
+    );
+
+    let (report, mut c2) = rf628_commit_reload(&mut run);
+    assert!(matches!(report.outcome, CommitOutcome::NothingCommitted));
+    assert_eq!(report.sources_committed, 0);
+    assert_eq!(report.recoverable.len(), 1);
+    assert!(report.recoverable[0].reason.starts_with("capture-fault"));
+    assert_faulted_prefix(
+        &run,
+        &mut c2,
+        i64::try_from(cancel_at * u64::from(BLOCK)).expect("prefix"),
+    );
+}
+
+/// HFC-2: backend/RT-style `DeviceError::Backend("queue_full")` を
+/// `StreamFault::Error` で注入する。これは Synvelis 内部の SPSC work/
+/// filled queue full（`FAULT_QUEUE_FULL`）とは別系統であり、backend の
+/// 入力供給破綻として `FAULT_INPUT_DISCONTINUITY` に分類されなければ
+/// ならない。
+#[test]
+fn rf628_backend_queue_full_error_failstop_verified_prefix() {
+    let clock = test_clock(7);
+    let fault_at = 4_u64;
+    let observed = Arc::new(AtomicU32::new(0));
+    let input = Rf628Input {
+        channels: 1,
+        scenario: contiguous_scenario(
+            1,
+            PcmPattern::Noise {
+                seed: 43,
+                amplitude: 0.9,
+            },
+        ),
+        taps: vec![(0, ChannelMap::mono(0))],
+        faults: vec![StreamFault::Error {
+            at_callback: fault_at,
+            error: DeviceError::Backend("queue_full"),
+        }],
+        clock: None,
+    };
+    let mut run = rf628_record_with_pre_open_and_probe(
+        "sv6-backend-queue-full",
+        &clock,
+        &[input],
+        drive_session,
+        |_, _| {},
+        Some(&observed),
+    );
+
+    let reports = &run.reports[0];
+    let faulted = &reports[usize::try_from(fault_at).expect("idx")];
+    assert_eq!(faulted.frames, BLOCK);
+    assert!(faulted.errors_fired >= 1, "backend queue_full must fire");
+    assert!(
+        !faulted.invalidated,
+        "Error fault alone does not invalidate"
+    );
+    assert_ne!(
+        observed.load(Ordering::Acquire) & PROBE_BACKEND_QUEUE_FULL,
+        0,
+        "Backend(\"queue_full\") must reach the input error callback"
+    );
+    assert_ne!(
+        run.fault_bits & FAULT_INPUT_DISCONTINUITY,
+        0,
+        "backend queue_full must be input discontinuity, bits {:#06x}",
+        run.fault_bits
+    );
+    assert_eq!(
+        run.fault_bits & (FAULT_CONTRACT | FAULT_QUEUE_FULL),
+        0,
+        "backend queue_full must not be conflated with contract/internal SPSC queue full, bits {:#06x}",
+        run.fault_bits
+    );
+
+    let (report, mut c2) = rf628_commit_reload(&mut run);
+    assert!(matches!(report.outcome, CommitOutcome::NothingCommitted));
+    assert_eq!(report.sources_committed, 0);
+    assert_eq!(report.recoverable.len(), 1);
+    assert!(report.recoverable[0].reason.starts_with("capture-fault"));
+    assert_faulted_prefix(
+        &run,
+        &mut c2,
+        i64::try_from(fault_at * u64::from(BLOCK)).expect("prefix"),
     );
 }
 

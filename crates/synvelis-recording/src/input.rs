@@ -770,9 +770,10 @@ fn input_error_callback(fault: FaultLatch) -> InputErrorCallback {
     Box::new(move |err: DeviceError| {
         let bit = match err {
             DeviceError::ClockDiscontinuity => FAULT_EPOCH_DISCONTINUITY,
-            DeviceError::StreamInvalidated | DeviceError::DeviceNotFound | DeviceError::Xrun => {
-                FAULT_INPUT_DISCONTINUITY
-            }
+            DeviceError::StreamInvalidated
+            | DeviceError::DeviceNotFound
+            | DeviceError::Xrun
+            | DeviceError::Backend("cancelled" | "queue_full") => FAULT_INPUT_DISCONTINUITY,
             _ => FAULT_CONTRACT,
         };
         fault.set(bit);

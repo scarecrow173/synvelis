@@ -166,3 +166,36 @@ sample/byte 照合（emission-log + staging media + journaled prefix +
 `verified_sha256` `sha2` 再計算）であり、canonical publish 脚・
 rf#628/rf#629・物理 lane は各々の状態を case matrix で明示する。
 synthetic-L1 の Pass を real-device/GUI/OS lane の Pass に転用しない。
+
+
+## 2026-11-25 headless fault closeout update
+
+Fixture: pinned ruviform `543dced72218c93df510896a618024fe4eb80748`
+（latest main 取り込み後の `Cargo.lock`）の
+`ruviform-audio-test` `ScriptedBackend`/`StreamFault`、
+`tests/rf628_oracle.rs` の `ErrorProbeDevice` wrapper、production
+`InputSession`/`InputAdapter` → `StreamWriter` → staging media/journal →
+commit → save → reload。`ErrorProbeDevice` は error callback の観測だけを
+行い、PCM 生成・stream 制御へ介入しない。
+
+| Case | Expected | Observed | Status |
+| --- | --- | --- | --- |
+| stream cancellation fixture | cancel index の data callback が skip され、`frames=0`、capture timestamp/frame position なし、error callback に `Backend("cancelled")`、その後の pump は `StreamInvalidated` | `rf628_backend_cancellation_failstop_verified_prefix` で一致 | Pass |
+| cancellation consumer prefix/commit | consumer fail-stop、`FAULT_INPUT_DISCONTINUITY` を含み `FAULT_CONTRACT`/`FAULT_QUEUE_FULL` を含まない、verified prefix `cancel_at * BLOCK`、commit/reload で `NothingCommitted` + recoverable 分類 | 一致 | Pass |
+| backend/RT-style queue full fixture | `StreamFault::Error` で `Backend("queue_full")` が error callback に届く | `rf628_backend_queue_full_error_failstop_verified_prefix` で一致 | Pass |
+| backend queue full consumer prefix/commit | backend queue full は internal SPSC queue full と別系統として `FAULT_INPUT_DISCONTINUITY` に分類され、`FAULT_QUEUE_FULL` は立たない。verified prefix `fault_at * BLOCK`、commit/reload で `NothingCommitted` + recoverable 分類 | 一致 | Pass |
+| input error mapping | `Backend("cancelled")`/`Backend("queue_full")` が `FAULT_INPUT_DISCONTINUITY`、未知 `Backend(_)` は fail-closed `FAULT_CONTRACT` | `device_error_callbacks_map_to_faults` にケース追加 | Pass |
+| existing input fault coverage | input drop/rate change/device loss/internal SPSC queue full の coverage を blanket NotRun のままにしない | `device_recording.rs` の `fake_input_drop_fails_stop_and_preserves_verified_prefix`/`fake_clock_epoch_change_fails_stop`/`fake_sample_rate_change_fails_stop`/`fake_device_disconnect_fails_stop`/`fake_rt_queue_full_fails_stop`/`fake_filled_queue_full_fails_stop`、および `input_adapter.rs` の queue/error mapping tests を matrix へ転記 | Pass（既存 evidence 転記 + 本 slice canonical test で再実行） |
+| existing Punch/Loop/Arm/Monitor coverage | block 途中 frame 境界、Arm/Monitor、Raw vs Software Monitor 非混入の headless coverage を参照する | `device_recording.rs` の `fake_punch_boundaries_are_sample_exact`/`fake_punch_in_loop_pass_boundaries_are_sample_exact`/`fake_loop_gate_records_each_pass`/`fake_arm_off_monitor_on_creates_no_writer_and_no_media`/`fake_monitor_on_does_not_alter_raw_pcm`、`monitor_gate.rs` の `monitor_probe_*`/`raw_capture_*`、`monitor_punch_session.rs` の `session_monitor_*`/`session_punch_*` を matrix へ転記 | Pass（既存 evidence 転記 + 本 slice canonical test で再実行） |
+
+### 残った正直な分類
+
+- product-level user cancel は stream cancellation と語義が異なる可能性が
+  あるため、本 slice では NotRun/needs issue clarification。stream
+  cancellation の Pass を product-level cancel の Pass に転用しない。
+- backend queue full の coverage は `DeviceError::Backend("queue_full")`
+  の語彙に限定する。任意の backend RT error 全般を Pass としない。
+- re-open/new-session recovery の product-level semantics は本 slice では
+  Pass を主張しない。open-fault recovery は既存 SV-7 coverage を参照する。
+- Windows virtual endpoint EXT-L3、macOS/Linux L1 target-SHA CI、GUI、
+  physical device、device-removal/eject は本 slice の証拠に混ぜない。
