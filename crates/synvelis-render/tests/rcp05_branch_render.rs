@@ -8,7 +8,9 @@
 //! not mutate project, branch-content, artifact or blob state.
 
 use synvelis_project::apply::ApplyApproval;
+use synvelis_project::control::{ControlOwner, ParameterRole};
 use synvelis_project::controller::{Command, ProjectController, ProjectRevision};
+use synvelis_project::diff::{ObjectKind, SemanticObjectRef};
 use synvelis_project::id::{CounterIdGenerator, ProjectId};
 use synvelis_project::ops::ProjectOp;
 use synvelis_project::placement::{
@@ -25,7 +27,7 @@ use synvelis_project::variant::{
     VariantScope, adopt_branch, edit_branch, fork_variant_set, scope_digest,
 };
 use synvelis_project::{
-    BranchId, ClipId, RENDER_INPUT_SCHEMA_VERSION, SourceId, SourceState, VariantSetId,
+    BranchId, ClipId, RENDER_INPUT_SCHEMA_VERSION, SourceId, SourceState, StripId, VariantSetId,
     render_input::{RenderBranchTarget, resolve_render_project},
 };
 use synvelis_render::artifact::gc::{GcPolicy, sweep};
@@ -44,6 +46,7 @@ use synvelis_render::artifact::publish::{
 use synvelis_render::artifact::store::{
     ArtifactReference, ArtifactStore, InMemoryArtifactStore, ReferenceRecord,
 };
+use synvelis_render::invalidation::{ChangedObject, classify_invalidation};
 use synvelis_render::recipe::{
     ClockDependency, DenormalMode, FrameInterval, OutputContract, OutputPortContract, PcmFormat,
     RecipeKey, RecipeResolution, RenderBoundary, RenderPrecision, RenderRecipeV1, RendererProfile,
@@ -98,6 +101,7 @@ fn sha(byte: u8) -> String {
 }
 
 struct TrackFixture {
+    strip: StripId,
     source: SourceId,
     clip: ClipId,
 }
@@ -107,6 +111,7 @@ fn base() -> (ProjectController, TrackFixture, ClipId) {
     apply(&mut c, ProjectOp::AddTrack { name: "t".into() });
     let track = *c.live().tracks.keys().next_back().unwrap();
     apply(&mut c, ProjectOp::AddTrackStrip { track_id: track });
+    let strip = *c.live().routing.strips.keys().next_back().unwrap();
     apply(&mut c, ProjectOp::AddLane { track_id: track });
     let lane = *c.live().tracks[&track].lane_ids.last().unwrap();
     apply(&mut c, ProjectOp::RegisterAsset { digest: sha(0xA1) });
@@ -163,7 +168,15 @@ fn base() -> (ProjectController, TrackFixture, ClipId) {
         },
     );
     let shared_clip = *c.live().clips.keys().next_back().unwrap();
-    (c, TrackFixture { source, clip }, shared_clip)
+    (
+        c,
+        TrackFixture {
+            strip,
+            source,
+            clip,
+        },
+        shared_clip,
+    )
 }
 
 fn temporal() -> TemporalDomain {
@@ -506,6 +519,50 @@ fn audio_scope(clip: ClipId) -> VariantScope {
     VariantScope::AudioClip { clip }
 }
 
+fn object_ref(project: &Project, kind: ObjectKind, tagged_id: String) -> SemanticObjectRef {
+    SemanticObjectRef {
+        project_id: project.project_id,
+        kind,
+        stable_id: tagged_id,
+        lineage: None,
+    }
+}
+
+fn register_unreferenced_source(c: &mut ProjectController, seed: u8) -> SourceId {
+    apply(c, ProjectOp::RegisterAsset { digest: sha(seed) });
+    let asset = *c.live().assets.keys().next_back().unwrap();
+    apply(
+        c,
+        ProjectOp::RegisterSource {
+            asset_id: asset,
+            content_digest: sha(seed),
+        },
+    );
+    let source = *c.live().sources.keys().next_back().unwrap();
+    apply(
+        c,
+        ProjectOp::SetSourceState {
+            source_id: source,
+            state: SourceState::Verified,
+        },
+    );
+    source
+}
+
+fn strip_fader(fixture: &BranchFixture, strip: StripId) -> synvelis_project::ParameterTargetId {
+    fixture
+        .controller
+        .live()
+        .control
+        .targets
+        .values()
+        .find(|target| {
+            target.owner == ControlOwner::Strip(strip) && target.role == ParameterRole::Fader
+        })
+        .map(|target| target.id)
+        .expect("strip fader target")
+}
+
 #[test]
 fn rcp05_fork_shares_recipe_artifact_and_keeps_reference_states_typed() {
     let (c, fx, _) = base();
@@ -627,7 +684,7 @@ fn rcp05_scoped_edit_moves_only_target_and_old_artifact_is_not_exact() {
         "scoped edit did not move target key"
     );
     assert_eq!(sibling_key, before_key, "scoped edit invalidated sibling");
-    assert_ne!(edited.context.scope_digest, before.context.scope_digest);
+    assert_ne!(edited.context, before.context);
     assert_eq!(sibling.context, adopted_before.context);
     assert_eq!(
         fixture.controller.live().clips,
@@ -696,24 +753,219 @@ fn rcp05_shared_upstream_edit_moves_both_dependent_branches() {
         (&before_adopted, &after_adopted),
         (&before_candidate, &after_candidate),
     ] {
-        let (_, after_key) = resolved_parts(after);
+        let (before_recipe, _) = resolved_parts(before);
+        let (after_recipe, after_key) = resolved_parts(after);
         assert_ne!(
             after_key, before_key,
             "shared upstream edit did not invalidate dependent branch"
         );
+        let before_pin = before_recipe.target.branch.as_ref().unwrap();
+        let after_pin = after_recipe.target.branch.as_ref().unwrap();
         assert_eq!(
-            after.context.scope_digest, before.context.scope_digest,
-            "shared edit must not rewrite scope identity"
+            after_pin.scope_digest, before_pin.scope_digest,
+            "shared edit must not rewrite scoped ownership provenance"
         );
         assert_ne!(
-            after.context.shared_context_digest,
-            before.context.shared_context_digest
+            after_pin.shared_context_digest, before_pin.shared_context_digest,
+            "conservative shared provenance must observe the edit"
         );
+        assert_ne!(after.context, before.context);
     }
     assert_eq!(
         resolved_parts(&after_adopted).1,
         resolved_parts(&after_candidate).1
     );
+}
+
+#[test]
+fn rcp05_closure_out_unrelated_shared_edit_preserves_key_lookup_and_invalidation() {
+    let (mut c, fx, _) = base();
+    let unrelated = register_unreferenced_source(&mut c, 0xC3);
+    let mut fixture = BranchFixture::new(c);
+    let receipt = fixture.fork(audio_scope(fx.clip));
+    let set = receipt.variant_set;
+    let adopted = receipt.adopted;
+    let rf = render_fixture(fixture.controller.live());
+    let req = request(
+        &rf,
+        fixture.controller.live_revision(),
+        FrameInterval::new(0, CLIP_FRAMES).unwrap(),
+    );
+    let mut artifacts = InMemoryArtifactStore::new();
+    let before = view(&fixture, &artifacts, set, adopted, &req);
+    let (recipe, before_key) = resolved_parts(&before);
+    let unrelated_ref = object_ref(
+        fixture.controller.live(),
+        ObjectKind::MediaSource,
+        unrelated.to_tagged(),
+    );
+    assert!(
+        recipe
+            .closure
+            .nodes
+            .iter()
+            .all(|node| node.object != unrelated_ref),
+        "unrelated fixture object entered the typed closure"
+    );
+    let (artifact, _) = publish_for(
+        &mut artifacts,
+        before_key,
+        recipe,
+        Some(branch_ref(set, adopted)),
+    );
+
+    apply(
+        &mut fixture.controller,
+        ProjectOp::SetSourceState {
+            source_id: unrelated,
+            state: SourceState::Committed,
+        },
+    );
+    let rf_after = render_fixture(fixture.controller.live());
+    let req_after = request(
+        &rf_after,
+        fixture.controller.live_revision(),
+        FrameInterval::new(0, CLIP_FRAMES).unwrap(),
+    );
+    let after = assert_read_only(&fixture, &artifacts, || {
+        view(&fixture, &artifacts, set, adopted, &req_after)
+    });
+    let (after_recipe, after_key) = resolved_parts(&after);
+    assert!(
+        after_recipe
+            .closure
+            .nodes
+            .iter()
+            .all(|node| node.object != unrelated_ref),
+        "unrelated object entered the typed closure after edit"
+    );
+    assert_eq!(
+        fixture.controller.live().sources[&unrelated].state,
+        SourceState::Committed,
+        "unrelated fixture edit was not applied"
+    );
+    assert_ne!(
+        after.authority.live_revision, before.authority.live_revision,
+        "live authority revision must observe the edit without becoming recipe identity"
+    );
+    let before_pin = recipe.target.branch.as_ref().unwrap();
+    let after_pin = after_recipe.target.branch.as_ref().unwrap();
+    assert_ne!(
+        after_pin.shared_context_digest, before_pin.shared_context_digest,
+        "fixture did not exercise the conservative broad shared digest"
+    );
+    assert_eq!(
+        after_key, before_key,
+        "closure-out unrelated shared edit moved RecipeKey"
+    );
+    assert_eq!(after_recipe.inputs_digest, recipe.inputs_digest);
+    assert_eq!(after.context, before.context);
+
+    let (lookup_result, coverage, _) = evaluated(&after);
+    assert!(
+        matches!(lookup_result.outcome, LookupOutcome::EligibleExact { artifact: id } if id == artifact),
+        "unrelated edit prevented exact artifact reuse: {:?}",
+        lookup_result.outcome
+    );
+    assert!(matches!(coverage, BranchRenderCoverage::Exact { artifact: id } if *id == artifact));
+
+    let plan = classify_invalidation(
+        after_recipe,
+        &[ChangedObject {
+            object: unrelated_ref,
+            interval: None,
+            temporal: false,
+        }],
+    );
+    assert!(plan.affected_objects.is_empty());
+    assert_eq!(plan.dirty_intervals, Vec::new());
+    assert!(!plan.full);
+}
+
+#[test]
+fn rcp05_closure_control_edit_invalidates_key_exact_reuse_and_temporal_plan() {
+    let (c, fx, _) = base();
+    let mut fixture = BranchFixture::new(c);
+    let receipt = fixture.fork(audio_scope(fx.clip));
+    let set = receipt.variant_set;
+    let adopted = receipt.adopted;
+    let rf = render_fixture(fixture.controller.live());
+    let req = request(
+        &rf,
+        fixture.controller.live_revision(),
+        FrameInterval::new(0, CLIP_FRAMES).unwrap(),
+    );
+    let mut artifacts = InMemoryArtifactStore::new();
+    let before = view(&fixture, &artifacts, set, adopted, &req);
+    let (recipe, before_key) = resolved_parts(&before);
+    let fader = strip_fader(&fixture, fx.strip);
+    let fader_ref = object_ref(
+        fixture.controller.live(),
+        ObjectKind::ParameterTarget,
+        fader.to_tagged(),
+    );
+    assert!(
+        recipe
+            .closure
+            .nodes
+            .iter()
+            .any(|node| node.object == fader_ref),
+        "render-affecting control target missing from typed closure"
+    );
+    let (_artifact, _) = publish_for(
+        &mut artifacts,
+        before_key,
+        recipe,
+        Some(branch_ref(set, adopted)),
+    );
+
+    apply(
+        &mut fixture.controller,
+        ProjectOp::SetParameterBase {
+            target: fader,
+            value: 0.25,
+        },
+    );
+    let rf_after = render_fixture(fixture.controller.live());
+    let req_after = request(
+        &rf_after,
+        fixture.controller.live_revision(),
+        FrameInterval::new(0, CLIP_FRAMES).unwrap(),
+    );
+    let after = assert_read_only(&fixture, &artifacts, || {
+        view(&fixture, &artifacts, set, adopted, &req_after)
+    });
+    let (after_recipe, after_key) = resolved_parts(&after);
+    assert_ne!(
+        after_key, before_key,
+        "closure-in control edit did not move RecipeKey"
+    );
+    assert_ne!(after_recipe.inputs_digest, recipe.inputs_digest);
+    assert_ne!(after.context, before.context);
+
+    let (lookup_result, coverage, _) = evaluated(&after);
+    assert!(
+        matches!(lookup_result.outcome, LookupOutcome::Missing),
+        "old artifact must not remain current Exact: {:?}",
+        lookup_result.outcome
+    );
+    assert!(matches!(coverage, BranchRenderCoverage::NotCovered { .. }));
+
+    let plan = classify_invalidation(
+        after_recipe,
+        &[ChangedObject {
+            object: fader_ref,
+            interval: None,
+            temporal: false,
+        }],
+    );
+    assert!(plan.full);
+    assert!(plan.affected_objects.contains(&object_ref(
+        fixture.controller.live(),
+        ObjectKind::ParameterTarget,
+        fader.to_tagged(),
+    )));
+    assert_eq!(plan.dirty_intervals, vec![after_recipe.temporal.interval]);
 }
 
 struct NoopRuntime;

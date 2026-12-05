@@ -160,6 +160,7 @@ Directory: `docs/test-specs`
 | TSPEC-Rcp03RenderPolicyTestX | RCP-03 Render Policy / Save・Commit・Share Trigger / Async Job orchestration / Completeness verdict fixture tests | approved | [rcp-03-render-policy.md](./rcp-03-render-policy.md) |
 | TSPEC-034Xf6cGmdSv6ezz0A7JNC | RCP-04 Missing Plugin Resolver・Execution Intent・Safe Plan Reconciliation 検証仕様 (synvelis#293) | approved | [rcp-04-missing-plugin-resolver.md](./rcp-04-missing-plugin-resolver.md) |
 | TSPEC-036Rt05CsXyDq9aMr4uZfNo | RCP-05 BranchRenderView fixture matrix | approved | [rcp-05-branch-render-view.md](./rcp-05-branch-render-view.md) |
+| TSPEC-Rcp05DependencyPrecision01 | RCP-05 dependency precision fixture matrix | approved | [rcp-05-dependency-precision.md](./rcp-05-dependency-precision.md) |
 | TSPEC-Rcp06RenderGuiTestX | RCP-06 Missing Plugin/Render GUI — presentation model・ViewSpec・action 契約 fixture tests | approved | [rcp-06-render-gui.md](./rcp-06-render-gui.md) |
 | TSPEC-034XNqMsVEAK46YlF4nP3X | RCP-07 cross-gate — case ledger・headless fixture tests | approved | [rcp-07-cross-gate.md](./rcp-07-cross-gate.md) |
 | TSPEC-a6ZCHY6LRL2KeFER0sLwl7 | Recording / Take / Comping — Fixture 契約・受入検証仕様（synvelis#12） | approved | [recording-take-comping.md](./recording-take-comping.md) |
@@ -248,6 +249,7 @@ Directory: `docs/test-specs`
 | TESTSPEC-126tim02playerMidiRt01 | TIM-02 player MIDI RT/Offline 結合 fixtures | approved | [tim-02-player-midi-rt-fixtures.md](./tim-02-player-midi-rt-fixtures.md) |
 | TSPEC-TiM02PpqnSmfXg05 | TIM-02 × TIM-01 PPQN×SMF cross-golden fixture — test spec | approved | [tim-02-ppqn-smf-cross-golden.md](./tim-02-ppqn-smf-cross-golden.md) |
 | TSPEC-034UwYugwIyQVbAeVxql8O | TIM-02 SMF Format0/1 fixture matrix | proposed | [tim-02-smf-format01-fixtures.md](./tim-02-smf-format01-fixtures.md) |
+| TESTSPEC-aiT127rW9Ln5KrTzVmXw | TIM-03 arbitrary interior scheduling | approved | [tim-03-arbitrary-interior-scheduling.md](./tim-03-arbitrary-interior-scheduling.md) |
 | TSPEC-034XI9qZiCV70sHFCsj1s7 | tim-03-driver-loop-boundary | approved | [tim-03-driver-loop-boundary.md](./tim-03-driver-loop-boundary.md) |
 | TSPEC-034XzNZjVRkpX8SwoPnSjs | TIM-03 Loop/Tempo boundary 自動導出 — テスト仕様 | approved | [tim-03-loop-boundary.md](./tim-03-loop-boundary.md) |
 | TSPEC-G0yUY6l6HxgOBguhDUFTI | tim-03-real-abi-process-oracle | approved | [tim-03-real-abi-process-oracle.md](./tim-03-real-abi-process-oracle.md) |
@@ -590,3 +592,4 @@ Directory: `docs/test-specs`
 | TESTSPEC-sv127NoteoffReleaseCapability | TIM-03 note-off/release capability evidence | approved | [sv127-noteoff-release-capability.md](./sv127-noteoff-release-capability.md) |
 | TSPEC-Sv274ScriptEditorGpui01 | sv274-script-editor-gpui-scenario — test spec | approved | [sv274-script-editor-gpui-scenario.md](./sv274-script-editor-gpui-scenario.md) |
 | TSPEC-sv28pin8ed7cd7d001 | SV#28 Ruviform pin 8ed7cd7d 検証仕様 | approved | [sv28-ruviform-pin-8ed7cd7d.md](./sv28-ruviform-pin-8ed7cd7d.md) |
+| TEST-TIM04ProjectPluginStateQuality128 | TIM-04 project plugin-state quality matrix verification | active | [tim04-project-plugin-state-quality.md](./tim04-project-plugin-state-quality.md) |

@@ -142,6 +142,7 @@ Directory: `docs/designs`
 | DESIGN-sv659VerificationRedesign01 | Issue #659 Journal・Authorization 形式的検証再設計 — slice1 ledger/matrix | draft | [issue-659-verification-redesign.md](./issue-659-verification-redesign.md) |
 | DESIGN-034XJyqSj5ERrc0PHD2tDm | RCD-F02 Advanced Monitoring / Overdub / Pre-Punch Handles design | approved | [rcd-f02-monitoring-overdub-design.md](./rcd-f02-monitoring-overdub-design.md) |
 | DESIGN-036Rt05BrWxCp8zLq3tYeMn | RCP-05 BranchRenderView 設計 — artifact lookup 境界の read-only projection | approved | [rcp-05-branch-render-view.md](./rcp-05-branch-render-view.md) |
+| DESIGN-Rcp05DependencyPrecision01 | RCP-05 dependency precision 設計 — closure authority と canonical projection | approved | [rcp-05-dependency-precision.md](./rcp-05-dependency-precision.md) |
 | DESIGN-HBZzINKHriX9qpGtNZ1ZFY | Render Checkpoint — Render Recipe・依存閉包・有効性・Branch/Execution/Policy 統合設計 (synvelis#289 RCP-00) | approved | [rcp-render-recipe-design.md](./rcp-render-recipe-design.md) |
 | DESIGN-jrb8PxsJgSO7YaSuwiQUcL | Recording / Take / Comping — Session・Take・Comp・Raw Writer・Monitor・Recovery・Source Native Frame の基本設計（synvelis#12） | approved | [recording-take-comping-design.md](./recording-take-comping-design.md) |
 | DESIGN-036RnE4sKxTm8vBq2wZyHd | render_policy VCS semantic diff 設計 — presence-aware opaque exact leaf | approved | [render-policy-vcs-diff.md](./render-policy-vcs-diff.md) |
@@ -223,6 +224,7 @@ Directory: `docs/designs`
 | DESIGN-126tim02playerMidiRt01 | TIM-02 player MIDI RT/Offline 結合 — crate 内完結設計 | approved | [tim-02-player-midi-rt-offline.md](./tim-02-player-midi-rt-offline.md) |
 | DESIGN-TiM02PpqnSmfXg02 | TIM-02 × TIM-01 PPQN×SMF cross-golden fixture — 設計 | approved | [tim-02-ppqn-smf-cross-golden-design.md](./tim-02-ppqn-smf-cross-golden-design.md) |
 | DESIGN-034UwVoRGI8Bp9zuzRFQhj | TIM-02 SMF Format0/1 core — crate 内完結設計 | approved | [tim-02-smf-format01-core.md](./tim-02-smf-format01-core.md) |
+| DESIGN-aiD127pW6Ln3KrTzVmXz | TIM-03 arbitrary interior scheduling | approved | [tim-03-arbitrary-interior-scheduling.md](./tim-03-arbitrary-interior-scheduling.md) |
 | DESIGN-034XI7yLnh4SLMxH8BU2lg | TIM-03 driver-side loop-wrap boundary derivation | approved | [tim-03-driver-loop-boundary.md](./tim-03-driver-loop-boundary.md) |
 | DESIGN-034XzNPr4B2cwT30gBhGCN | TIM-03 Loop/Tempo boundary 自動導出 — 設計 | approved | [tim-03-loop-boundary.md](./tim-03-loop-boundary.md) |
 | DESIGN-NhzhoY6wYQRrrjxtkUsnO | TIM-03 real ABI process oracle boundary slice | approved | [tim-03-real-abi-process-oracle.md](./tim-03-real-abi-process-oracle.md) |
@@ -376,3 +378,4 @@ Directory: `docs/designs`
 | DESIGN-sv127NoteoffReleaseCapability | TIM-03 note-off/release capability evidence | approved | [sv127-noteoff-release-capability.md](./sv127-noteoff-release-capability.md) |
 | DESIGN-Sv274ScriptEditorGpui01 | sv274-script-editor-gpui-scenario — GPUI semantic lane の設計 | approved | [sv274-script-editor-gpui-scenario.md](./sv274-script-editor-gpui-scenario.md) |
 | DESIGN-sv28pin8ed7cd7d001 | SV#28 Ruviform pin 8ed7cd7d 適応設計 | approved | [sv28-ruviform-pin-8ed7cd7d.md](./sv28-ruviform-pin-8ed7cd7d.md) |
+| DESIGN-TIM04ProjectPluginStateQuality128 | TIM-04 project plugin-state quality matrix design | active | [tim04-project-plugin-state-quality.md](./tim04-project-plugin-state-quality.md) |

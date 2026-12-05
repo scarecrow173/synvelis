@@ -431,6 +431,17 @@ pub enum PluginStateRestoreAdmissionFailure {
         /// Processor whose record failed.
         processor_id: ProcessorId,
     },
+    /// A captured record references bytes whose digest does not match
+    /// the recorded content digest.
+    BlobCorrupt {
+        /// Processor whose blob failed integrity verification.
+        processor_id: ProcessorId,
+    },
+    /// A captured record references a blob absent from the store.
+    BlobMissing {
+        /// Processor whose blob is absent.
+        processor_id: ProcessorId,
+    },
     /// A live project processor has no manifest record.
     MissingLiveCoverage {
         /// Live processor missing from the manifest.
@@ -489,8 +500,8 @@ pub enum PluginStateError {
     },
     /// `Strict` policy rejected restore admission — no plugin restore
     /// hook was called, so admission rejection itself causes no partial
-    /// plugin mutation. Blob corruption or a port failure after a
-    /// manifest has been admitted remains a per-record outcome.
+    /// plugin mutation. Blob integrity failures are part of admission;
+    /// a port failure after admission remains a per-record outcome.
     RestoreAdmissionRejected {
         /// The manifest summary evaluated by the gate.
         summary: PluginStateQualitySummary,
@@ -1267,6 +1278,11 @@ pub struct PluginStateRestoreRequest<'a> {
     pub project: &'a Project,
 }
 
+type StrictBlobPreflight = (
+    BTreeMap<ContentDigest, Vec<u8>>,
+    Vec<PluginStateRestoreAdmissionFailure>,
+);
+
 /// Save/restore orchestration over a [`PluginStatePort`] +
 /// [`PluginStateStore`]. All methods are non-RT.
 pub struct PluginStateSession<P, S> {
@@ -1386,11 +1402,11 @@ impl<P: PluginStatePort, S: PluginStateStore> PluginStateSession<P, S> {
     /// Restores a manifest under `policy`. `Standard` keeps the
     /// conditional per-record semantics of [`Self::restore`].
     /// `Strict` first evaluates quality, live coverage, duplicate
-    /// records, count consistency and stable binding identity across
-    /// the whole manifest; any admission failure is a typed session
-    /// error before any `PluginStatePort::restore` call, so admission
-    /// rejection itself causes no partial plugin mutation. Blob
-    /// corruption or a port failure after admission remains per-record.
+    /// records, count consistency, stable binding identity and blob
+    /// integrity across the whole manifest; any admission failure is a
+    /// typed session error before any `PluginStatePort::restore` call,
+    /// so admission rejection itself causes no partial plugin mutation.
+    /// A port failure after admission remains per-record.
     ///
     /// # Errors
     /// [`PluginStateError::RestoreAdmissionRejected`] under `Strict`
@@ -1423,8 +1439,14 @@ impl<P: PluginStatePort, S: PluginStateStore> PluginStateSession<P, S> {
             )));
         }
 
+        let mut verified_blobs = None;
         if policy == StateQualityPolicy::Strict {
-            let (summary, failures) = self.strict_restore_admission(&manifest, request.project);
+            let (summary, mut failures) = self.strict_restore_admission(&manifest, request.project);
+            let (blobs, blob_failures) = self.strict_blob_integrity_preflight(&manifest)?;
+            failures.extend(blob_failures);
+            if failures.is_empty() {
+                verified_blobs = Some(blobs);
+            }
             if !failures.is_empty() {
                 return Err(PluginStateError::RestoreAdmissionRejected { summary, failures });
             }
@@ -1432,9 +1454,15 @@ impl<P: PluginStatePort, S: PluginStateStore> PluginStateSession<P, S> {
 
         let mut records = Vec::with_capacity(manifest.entries.len());
         for entry in &manifest.entries {
+            let outcome = match (&verified_blobs, &entry.outcome) {
+                (Some(blobs), PluginStateOutcome::Captured { blob_digest, .. }) => {
+                    self.restore_verified_record(request.project, entry, blobs, blob_digest)
+                }
+                _ => self.restore_record(request.project, entry),
+            };
             records.push(PluginStateRestoreRecord {
                 processor_id: entry.processor_id,
-                outcome: self.restore_record(request.project, entry),
+                outcome,
             });
         }
         let manifest_processors: std::collections::BTreeSet<ProcessorId> = manifest
@@ -1656,6 +1684,39 @@ impl<P: PluginStatePort, S: PluginStateStore> PluginStateSession<P, S> {
         (summary, failures)
     }
 
+    /// Reads and verifies every captured blob needed by an admitted
+    /// `Strict` restore before the first plugin mutation. Missing or
+    /// corrupt content is aggregated as admission failure; other store
+    /// read failures stay typed store errors. The returned bytes are
+    /// the only bytes the subsequent restore may pass to the port.
+    fn strict_blob_integrity_preflight(
+        &self,
+        manifest: &PluginStateManifest,
+    ) -> Result<StrictBlobPreflight, PluginStateError> {
+        let mut blobs = BTreeMap::new();
+        let mut failures = Vec::new();
+        for entry in &manifest.entries {
+            let PluginStateOutcome::Captured { blob_digest, .. } = &entry.outcome else {
+                continue;
+            };
+            match self.store.read_blob(blob_digest) {
+                Ok(blob) if ContentDigest::sha256(&blob) == *blob_digest => {
+                    blobs.insert(*blob_digest, blob);
+                }
+                Ok(_) => failures.push(PluginStateRestoreAdmissionFailure::BlobCorrupt {
+                    processor_id: entry.processor_id,
+                }),
+                Err(PluginStateStoreError::NotFound) => {
+                    failures.push(PluginStateRestoreAdmissionFailure::BlobMissing {
+                        processor_id: entry.processor_id,
+                    });
+                }
+                Err(error) => return Err(PluginStateError::Store(error)),
+            }
+        }
+        Ok((blobs, failures))
+    }
+
     /// Stable authored identity admission for one captured record.
     /// `descriptor`/`version`/`capability_revision` must match both
     /// the current project binding and the live port binding. Runtime
@@ -1743,7 +1804,39 @@ impl<P: PluginStatePort, S: PluginStateStore> PluginStateSession<P, S> {
                 kind: PluginStateFailureKind::Corrupt,
             };
         }
-        match self.port.restore(entry.processor_id, &blob) {
+        self.restore_verified_blob(entry.processor_id, &blob)
+    }
+
+    /// Restores one record from bytes already verified during `Strict`
+    /// admission. Identity admission is evaluated again at the use
+    /// boundary; a missing cache entry is fail-closed `Missing` rather
+    /// than a second store read or an empty byte slice.
+    fn restore_verified_record(
+        &mut self,
+        project: &Project,
+        entry: &PluginStateRecord,
+        blobs: &BTreeMap<ContentDigest, Vec<u8>>,
+        blob_digest: &ContentDigest,
+    ) -> PluginStateRestoreOutcome {
+        if let Err(reason) = self.restore_identity_admission(project, entry) {
+            return PluginStateRestoreOutcome::NeedsRebind { reason };
+        }
+        let Some(blob) = blobs.get(blob_digest) else {
+            return PluginStateRestoreOutcome::Failed {
+                kind: PluginStateFailureKind::Missing,
+            };
+        };
+        self.restore_verified_blob(entry.processor_id, blob)
+    }
+
+    /// Applies verified blob bytes and maps the port outcome without
+    /// relabeling plugin-port failure as a store failure.
+    fn restore_verified_blob(
+        &mut self,
+        processor_id: ProcessorId,
+        blob: &[u8],
+    ) -> PluginStateRestoreOutcome {
+        match self.port.restore(processor_id, blob) {
             Ok(()) => PluginStateRestoreOutcome::Restored,
             Err(PluginStateCaptureError::Unsupported) => PluginStateRestoreOutcome::Unsupported,
             Err(PluginStateCaptureError::Failed(kind)) => {

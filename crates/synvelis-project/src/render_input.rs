@@ -152,19 +152,20 @@ pub struct BranchRenderPin {
     pub branch_revision: BranchRevision,
     /// Captured payload digest; `None` for [`BranchContentRef::Live`].
     pub payload_digest: Option<ContentDigest>,
-    /// Canonical (display-name-free) scope-content fingerprint — the
-    /// render-reuse identity RCP-01 hashes into the recipe. Recomputed
-    /// against the composed view for captured branches, against live
-    /// for `Live` branches; deliberately *not* the CB-01
-    /// `BranchContentRef::Captured.scope_digest` claim, which includes
-    /// display names and remains an apply-side integrity check only.
+    /// Conservative canonical (display-name-free) scope-content
+    /// fingerprint. Recomputed against the composed view for captured
+    /// branches, against live for `Live` branches; deliberately *not*
+    /// the CB-01 `BranchContentRef::Captured.scope_digest` claim,
+    /// which includes display names and remains an apply-side integrity
+    /// check only. This boundary-independent fingerprint is branch
+    /// provenance, not render precision identity.
     pub scope_digest: ContentDigest,
-    /// Digest of the resolved *shared context*: every live semantic
-    /// object outside the set's scope, canonicalized name-free. An
-    /// upstream (non-scoped) edit moves this digest for every branch
-    /// in the set; a scoped edit never does. Conservative by design —
-    /// it covers all non-scope objects, not only render-reachable
-    /// ones (over-invalidation is safe; under-invalidation is not).
+    /// Conservative digest of the resolved *shared context*: every live
+    /// semantic object outside the set's scope, canonicalized name-free.
+    /// It covers all non-scope objects, including objects outside every
+    /// render dependency closure. Keep it as boundary-independent
+    /// provenance only; authoritative artifact reuse/invalidation must
+    /// use the boundary-specific typed dependency closure instead.
     pub shared_context_digest: ContentDigest,
 }
 
