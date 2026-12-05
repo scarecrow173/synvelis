@@ -1,0 +1,5 @@
+[check] $ cargo check --locked --all-targets -p synvelis-app
+    Checking synvelis-app v0.1.0 (G:\orca\workspaces\synvelis\sv127-noteoff-release\crates\synvelis-app)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 12.63s
+mbx[cache]: 0 hits, 0 misses, 1 incremental; 0 B downloaded, 0 B uploaded, 0 B stored locally
+mbx[savings]: 32.6 TiB logical of build debris binned so far. cargo clean remains unemployed.
