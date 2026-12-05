@@ -11,6 +11,7 @@ use synvelis_project::plugin_state::{
     PLUGIN_STATE_SCHEMA_VERSION, PluginStateRebindReason, PluginStateRestoreAdmissionFailure,
     PluginStateStoreOperation, PluginStateStorePublishEffect, plugin_state_manifest_name,
 };
+use synvelis_project::store::InMemoryStore;
 use synvelis_project::*;
 
 // ── Fixtures ─────────────────────────────────────────────────────
@@ -193,13 +194,18 @@ fn save_memory_fixture(
     (c, processor, session, receipt.manifest_name.unwrap())
 }
 
+fn strict_admission_failures(error: &PluginStateError) -> &[PluginStateRestoreAdmissionFailure] {
+    let PluginStateError::RestoreAdmissionRejected { failures, .. } = error else {
+        panic!("expected RestoreAdmissionRejected, got {error:?}");
+    };
+    failures
+}
+
 fn assert_strict_admission_failure(
     error: &PluginStateError,
     expected: impl Fn(&PluginStateRestoreAdmissionFailure) -> bool,
 ) {
-    let PluginStateError::RestoreAdmissionRejected { failures, .. } = error else {
-        panic!("expected RestoreAdmissionRejected, got {error:?}");
-    };
+    let failures = strict_admission_failures(error);
     assert!(
         failures.iter().any(expected),
         "expected admission failure kind missing from {failures:?}"
@@ -350,6 +356,18 @@ impl MatrixStore {
 
     fn blob_set(&self) -> BTreeMap<String, Vec<u8>> {
         self.blobs.clone()
+    }
+
+    fn immutable_copy(&self) -> Self {
+        Self {
+            manifests: self.manifests.clone(),
+            blobs: self.blobs.clone(),
+            head_name: self.head_name.clone(),
+            denied: BTreeSet::new(),
+            calls: Rc::new(RefCell::new(Vec::new())),
+            blob_indeterminate: None,
+            head_indeterminate: None,
+        }
     }
 }
 
@@ -1830,4 +1848,1061 @@ fn manifest_name_is_content_derived_and_validated() {
     assert!(!is_manifest_name("ps-short.json"));
     // Identical bytes → identical name (idempotent re-save).
     assert_eq!(name, plugin_state_manifest_name(bytes));
+}
+
+// ── TIM-04 project-side quality/failure matrix ───────────────────
+
+#[derive(Clone, Copy)]
+enum SaveMatrixInput {
+    Captured(StateCaptureQuality),
+    Unsupported,
+    Failed(PluginStateFailureKind),
+}
+
+impl SaveMatrixInput {
+    fn case(self) -> &'static str {
+        match self {
+            Self::Captured(StateCaptureQuality::Coordinated) => "capture.coordinated",
+            Self::Captured(StateCaptureQuality::Quiescent) => "capture.quiescent",
+            Self::Captured(StateCaptureQuality::BestEffort) => "capture.best_effort",
+            Self::Captured(StateCaptureQuality::Unsupported) => "capture.unsupported_quality",
+            Self::Unsupported => "capture.unsupported",
+            Self::Failed(PluginStateFailureKind::CaptureFailed) => "capture.failed.capture_failed",
+            Self::Failed(PluginStateFailureKind::Timeout) => "capture.failed.timeout",
+            Self::Failed(PluginStateFailureKind::PermissionDenied) => {
+                "capture.failed.permission_denied"
+            }
+            Self::Failed(PluginStateFailureKind::Crashed) => "capture.failed.crashed",
+            Self::Failed(PluginStateFailureKind::Corrupt) => "capture.failed.corrupt",
+            Self::Failed(PluginStateFailureKind::Unavailable) => "capture.failed.unavailable",
+            Self::Failed(PluginStateFailureKind::Missing) => "capture.failed.missing",
+        }
+    }
+
+    fn blob(self) -> Vec<u8> {
+        format!("{}-state", self.case()).into_bytes()
+    }
+
+    fn install(self, port: &mut MockPort, processor: ProcessorId) {
+        let result = match self {
+            Self::Captured(quality) => Ok(PluginStateCapture {
+                blob: self.blob(),
+                achieved: quality,
+                observation: CaptureObservation {
+                    processing: quality == StateCaptureQuality::BestEffort,
+                    stable_boundary: quality != StateCaptureQuality::BestEffort,
+                },
+                detail: None,
+            }),
+            Self::Unsupported => Err(PluginStateCaptureError::Unsupported),
+            Self::Failed(kind) => Err(PluginStateCaptureError::Failed(kind)),
+        };
+        port.captures.insert(processor, result);
+    }
+
+    const fn exact_eligible(self) -> bool {
+        match self {
+            Self::Captured(StateCaptureQuality::Coordinated | StateCaptureQuality::Quiescent) => {
+                true
+            }
+            Self::Captured(StateCaptureQuality::BestEffort | StateCaptureQuality::Unsupported)
+            | Self::Unsupported
+            | Self::Failed(_) => false,
+        }
+    }
+
+    fn expected_summary(self) -> PluginStateQualitySummary {
+        let mut summary = PluginStateQualitySummary {
+            processors: 1,
+            ..PluginStateQualitySummary::default()
+        };
+        match self {
+            Self::Captured(quality) if quality.exact_eligible() => summary.exact = 1,
+            Self::Captured(_) => summary.degraded = 1,
+            Self::Unsupported => summary.unsupported = 1,
+            Self::Failed(_) => summary.failed = 1,
+        }
+        summary
+    }
+}
+
+fn policy_case(policy: StateQualityPolicy) -> &'static str {
+    match policy {
+        StateQualityPolicy::Standard => "standard",
+        StateQualityPolicy::Strict => "strict",
+    }
+}
+
+fn outcome_matches_save_input(input: SaveMatrixInput, outcome: &PluginStateOutcome) -> bool {
+    match (input, outcome) {
+        (
+            SaveMatrixInput::Captured(expected),
+            PluginStateOutcome::Captured {
+                quality,
+                blob_digest,
+                blob_len,
+            },
+        ) => {
+            let bytes = input.blob();
+            *quality == expected
+                && *blob_digest == ContentDigest::sha256(&bytes)
+                && *blob_len == bytes.len() as u64
+        }
+        (SaveMatrixInput::Unsupported, PluginStateOutcome::Unsupported) => true,
+        (SaveMatrixInput::Failed(expected), PluginStateOutcome::Failed { kind }) => {
+            *kind == expected
+        }
+        _ => false,
+    }
+}
+
+fn assert_save_matrix_row(
+    case: &str,
+    input: SaveMatrixInput,
+    policy: StateQualityPolicy,
+    result: Result<PluginStateReceipt, PluginStateError>,
+    session: &PluginStateSession<MockPort, MatrixStore>,
+    processor: ProcessorId,
+) {
+    let strict_rejected = policy == StateQualityPolicy::Strict && !input.exact_eligible();
+    if strict_rejected {
+        let error = result.unwrap_err();
+        assert!(
+            matches!(error, PluginStateError::QualityRejected { .. }),
+            "{case}: expected QualityRejected, got {error:?}"
+        );
+        assert!(
+            session.store().calls.borrow().is_empty(),
+            "{case}: Strict quality rejection touched the store"
+        );
+        assert_eq!(session.store().head().unwrap(), None, "{case}: HEAD moved");
+        assert!(
+            session.store().manifest_set().is_empty(),
+            "{case}: manifest published"
+        );
+        assert!(
+            session.store().blob_set().is_empty(),
+            "{case}: blob published"
+        );
+        return;
+    }
+
+    let receipt = result.unwrap();
+    assert_eq!(
+        receipt.summary,
+        input.expected_summary(),
+        "{case}: summary mismatch"
+    );
+    assert_eq!(receipt.records.len(), 1, "{case}: record count");
+    assert!(
+        outcome_matches_save_input(input, &receipt.records[0].outcome),
+        "{case}: typed outcome mismatch: {:?}",
+        receipt.records[0].outcome
+    );
+    assert_eq!(
+        receipt.records[0].project_revision, receipt.project_revision,
+        "{case}: record revision diverged from receipt"
+    );
+
+    let name = receipt.manifest_name.clone().unwrap();
+    assert_eq!(
+        session.store().head().unwrap(),
+        Some(name.clone()),
+        "{case}: HEAD does not name the receipt manifest"
+    );
+    let manifest_bytes = PluginStateStore::read_manifest(session.store(), &name).unwrap();
+    assert_eq!(
+        receipt.manifest_digest,
+        Some(ContentDigest::sha256(&manifest_bytes)),
+        "{case}: manifest digest mismatch"
+    );
+    let manifest: PluginStateManifest = serde_json::from_slice(&manifest_bytes).unwrap();
+    assert_eq!(
+        manifest.entries, receipt.records,
+        "{case}: persisted records differ from receipt"
+    );
+
+    let blobs = session.store().blob_set();
+    if matches!(input, SaveMatrixInput::Captured(_)) {
+        let bytes = input.blob();
+        let digest = digest_hex(&ContentDigest::sha256(&bytes));
+        assert_eq!(
+            blobs.get(&digest),
+            Some(&bytes),
+            "{case}: captured blob bytes missing or altered"
+        );
+    } else {
+        assert!(
+            blobs.is_empty(),
+            "{case}: blob-less outcome produced a blob: {blobs:?}"
+        );
+    }
+    let empty_digest = digest_hex(&ContentDigest::sha256(b""));
+    assert!(
+        !blobs.contains_key(&empty_digest),
+        "{case}: empty/fake digest was published"
+    );
+    assert_eq!(
+        session.port().calls.borrow().as_slice(),
+        [format!("capture:{processor}")],
+        "{case}: unexpected port call log"
+    );
+}
+
+#[test]
+fn save_quality_failure_matrix_is_typed_and_fail_closed() {
+    let inputs = [
+        SaveMatrixInput::Captured(StateCaptureQuality::Coordinated),
+        SaveMatrixInput::Captured(StateCaptureQuality::Quiescent),
+        SaveMatrixInput::Captured(StateCaptureQuality::BestEffort),
+        SaveMatrixInput::Unsupported,
+        SaveMatrixInput::Failed(PluginStateFailureKind::CaptureFailed),
+        SaveMatrixInput::Failed(PluginStateFailureKind::Timeout),
+        SaveMatrixInput::Failed(PluginStateFailureKind::PermissionDenied),
+        SaveMatrixInput::Failed(PluginStateFailureKind::Crashed),
+    ];
+    for input in inputs {
+        for policy in [StateQualityPolicy::Standard, StateQualityPolicy::Strict] {
+            let case = format!("save.{}.{}", input.case(), policy_case(policy));
+            let mut c = controller();
+            let processor = add_processor(&mut c, "matrix", resolved("matrix"));
+            let mut port = MockPort::default();
+            port.bind_all(c.live(), &[processor]);
+            input.install(&mut port, processor);
+            let mut session = PluginStateSession::new(port, MatrixStore::new());
+            let result = session.save(&save_request(&c, policy));
+            assert_save_matrix_row(&case, input, policy, result, &session, processor);
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum RestoreMatrixFault {
+    None,
+    Port(PluginStateFailureKind),
+    CorruptBlob,
+    MissingBlob,
+    BlobReadDenied,
+    ManifestReadDenied,
+    HeadReadDenied,
+}
+
+impl RestoreMatrixFault {
+    fn case(self) -> &'static str {
+        match self {
+            Self::None => "restore.control.valid_blob",
+            Self::Port(PluginStateFailureKind::CaptureFailed) => "restore.port.capture_failed",
+            Self::Port(PluginStateFailureKind::Timeout) => "restore.port.timeout",
+            Self::Port(PluginStateFailureKind::PermissionDenied) => {
+                "restore.port.permission_denied"
+            }
+            Self::Port(PluginStateFailureKind::Crashed) => "restore.port.crashed",
+            Self::Port(_) => "restore.port.other",
+            Self::CorruptBlob => "restore.blob.corrupt",
+            Self::MissingBlob => "restore.blob.missing",
+            Self::BlobReadDenied => "restore.store.blob_read_permission_denied",
+            Self::ManifestReadDenied => "restore.store.manifest_read_permission_denied",
+            Self::HeadReadDenied => "restore.store.head_read_permission_denied",
+        }
+    }
+}
+
+fn captured_digest_for(manifest: &PluginStateManifest, processor: ProcessorId) -> ContentDigest {
+    let record = manifest
+        .entries
+        .iter()
+        .find(|entry| entry.processor_id == processor)
+        .unwrap();
+    match record.outcome {
+        PluginStateOutcome::Captured { blob_digest, .. } => blob_digest,
+        ref other => panic!("expected captured record, got {other:?}"),
+    }
+}
+
+fn assert_restore_matrix_store_denial(
+    fault: RestoreMatrixFault,
+    result: Result<PluginStateRestoreReceipt, PluginStateError>,
+    session: &PluginStateSession<MockPort, MatrixStore>,
+) {
+    let case = fault.case();
+    let operation = match fault {
+        RestoreMatrixFault::ManifestReadDenied => PluginStateStoreOperation::ManifestRead,
+        RestoreMatrixFault::HeadReadDenied => PluginStateStoreOperation::HeadRead,
+        _ => unreachable!(),
+    };
+    let error = match result {
+        Err(error) => error,
+        Ok(receipt) => panic!("{case}: expected typed denial, got receipt {receipt:?}"),
+    };
+    assert!(
+        matches!(
+            error,
+            PluginStateError::Store(PluginStateStoreError::PermissionDenied {
+                operation: actual,
+                effect: PluginStateStorePublishEffect::NotApplicable,
+                ..
+            }) if actual == operation
+        ),
+        "{case}: expected typed {operation:?} denial, got {error:?}"
+    );
+    if matches!(fault, RestoreMatrixFault::ManifestReadDenied) {
+        assert!(
+            !session
+                .store()
+                .calls
+                .borrow()
+                .contains(&PluginStateStoreOperation::HeadRead),
+            "{case}: explicit-manifest restore called HeadRead"
+        );
+    }
+    assert!(
+        !session
+            .port()
+            .calls
+            .borrow()
+            .iter()
+            .any(|call| call.starts_with("restore:")),
+        "{case}: denied read reached the plugin port"
+    );
+}
+
+fn assert_restore_matrix_outcome(fault: RestoreMatrixFault, receipt: &PluginStateRestoreReceipt) {
+    let case = fault.case();
+    assert_eq!(receipt.records.len(), 1, "{case}: record count");
+    let outcome = &receipt.records[0].outcome;
+    match fault {
+        RestoreMatrixFault::None => assert!(
+            matches!(outcome, PluginStateRestoreOutcome::Restored),
+            "{case}: expected Restored, got {outcome:?}"
+        ),
+        RestoreMatrixFault::Port(kind) => assert!(
+            matches!(
+                outcome,
+                PluginStateRestoreOutcome::Failed { kind: actual } if *actual == kind
+            ),
+            "{case}: expected plugin-port failure {kind:?}, got {outcome:?}"
+        ),
+        RestoreMatrixFault::CorruptBlob => assert!(
+            matches!(
+                outcome,
+                PluginStateRestoreOutcome::Failed {
+                    kind: PluginStateFailureKind::Corrupt,
+                }
+            ),
+            "{case}: expected Corrupt, got {outcome:?}"
+        ),
+        RestoreMatrixFault::MissingBlob => assert!(
+            matches!(
+                outcome,
+                PluginStateRestoreOutcome::Failed {
+                    kind: PluginStateFailureKind::Missing,
+                }
+            ),
+            "{case}: expected Missing, got {outcome:?}"
+        ),
+        RestoreMatrixFault::BlobReadDenied => assert!(
+            matches!(
+                outcome,
+                PluginStateRestoreOutcome::StoreFailed {
+                    operation: PluginStateStoreOperation::BlobRead,
+                    kind: PluginStateFailureKind::PermissionDenied,
+                }
+            ),
+            "{case}: expected typed BlobRead denial, got {outcome:?}"
+        ),
+        RestoreMatrixFault::ManifestReadDenied | RestoreMatrixFault::HeadReadDenied => {
+            unreachable!()
+        }
+    }
+}
+
+fn assert_restore_matrix_port_calls(
+    fault: RestoreMatrixFault,
+    session: &PluginStateSession<MockPort, MatrixStore>,
+) {
+    let case = fault.case();
+    let restore_calls = session
+        .port()
+        .calls
+        .borrow()
+        .iter()
+        .filter(|call| call.starts_with("restore:"))
+        .count();
+    match fault {
+        RestoreMatrixFault::None | RestoreMatrixFault::Port(_) => {
+            assert_eq!(restore_calls, 1, "{case}: verified blob did not reach port");
+        }
+        RestoreMatrixFault::CorruptBlob
+        | RestoreMatrixFault::MissingBlob
+        | RestoreMatrixFault::BlobReadDenied => {
+            assert_eq!(
+                restore_calls, 0,
+                "{case}: corrupt/missing/unreadable blob reached port"
+            );
+        }
+        RestoreMatrixFault::ManifestReadDenied | RestoreMatrixFault::HeadReadDenied => {
+            unreachable!()
+        }
+    }
+}
+
+fn assert_restore_matrix_result(
+    fault: RestoreMatrixFault,
+    result: Result<PluginStateRestoreReceipt, PluginStateError>,
+    session: &PluginStateSession<MockPort, MatrixStore>,
+) {
+    let case = fault.case();
+    if matches!(
+        fault,
+        RestoreMatrixFault::ManifestReadDenied | RestoreMatrixFault::HeadReadDenied
+    ) {
+        assert_restore_matrix_store_denial(fault, result, session);
+        return;
+    }
+
+    let receipt = result.unwrap_or_else(|error| panic!("{case}: unexpected error {error:?}"));
+    assert_restore_matrix_outcome(fault, &receipt);
+    assert_restore_matrix_port_calls(fault, session);
+}
+
+#[test]
+fn restore_failure_matrix_distinguishes_port_blob_and_store_faults() {
+    let faults = [
+        RestoreMatrixFault::None,
+        RestoreMatrixFault::Port(PluginStateFailureKind::CaptureFailed),
+        RestoreMatrixFault::Port(PluginStateFailureKind::Timeout),
+        RestoreMatrixFault::Port(PluginStateFailureKind::PermissionDenied),
+        RestoreMatrixFault::Port(PluginStateFailureKind::Crashed),
+        RestoreMatrixFault::CorruptBlob,
+        RestoreMatrixFault::MissingBlob,
+        RestoreMatrixFault::BlobReadDenied,
+        RestoreMatrixFault::ManifestReadDenied,
+        RestoreMatrixFault::HeadReadDenied,
+    ];
+    for fault in faults {
+        let (c, processor, session) = save_matrix_fixture(b"restore-matrix-state");
+        let (mut port, mut store) = session.into_parts();
+        let manifest_name = store.head().unwrap().unwrap();
+        store.calls.borrow_mut().clear();
+        match fault {
+            RestoreMatrixFault::Port(kind) => {
+                port.restore_error
+                    .insert(processor, PluginStateCaptureError::Failed(kind));
+            }
+            RestoreMatrixFault::CorruptBlob => {
+                let manifest = read_published_manifest(&store, &manifest_name);
+                let digest = captured_digest_for(&manifest, processor);
+                store
+                    .blobs
+                    .insert(digest_hex(&digest), b"tampered".to_vec());
+            }
+            RestoreMatrixFault::MissingBlob => {
+                let manifest = read_published_manifest(&store, &manifest_name);
+                let digest = captured_digest_for(&manifest, processor);
+                store.blobs.remove(&digest_hex(&digest));
+            }
+            RestoreMatrixFault::BlobReadDenied => store.deny(PluginStateStoreOperation::BlobRead),
+            RestoreMatrixFault::ManifestReadDenied => {
+                store.deny(PluginStateStoreOperation::ManifestRead);
+            }
+            RestoreMatrixFault::HeadReadDenied => {
+                store.deny(PluginStateStoreOperation::HeadRead);
+            }
+            RestoreMatrixFault::None => {}
+        }
+        let manifest = if matches!(fault, RestoreMatrixFault::ManifestReadDenied) {
+            Some(manifest_name)
+        } else {
+            None
+        };
+        let mut session = PluginStateSession::new(port, store);
+        let result = session.restore(&restore_request(&c, manifest));
+        assert_restore_matrix_result(fault, result, &session);
+    }
+}
+
+fn two_processor_matrix_fixture() -> (
+    ProjectController,
+    ProcessorId,
+    ProcessorId,
+    PluginStateSession<MockPort, MatrixStore>,
+    String,
+) {
+    let mut c = controller();
+    let first = add_processor(&mut c, "first", resolved("first"));
+    let second = add_processor(&mut c, "second", resolved("second"));
+    let mut port = MockPort::default();
+    port.bind_all(c.live(), &[first, second]);
+    port.captures.insert(
+        first,
+        Ok(MockPort::capture_ok(
+            b"first-exact",
+            StateCaptureQuality::Coordinated,
+        )),
+    );
+    port.captures.insert(
+        second,
+        Ok(MockPort::capture_ok(
+            b"second-exact",
+            StateCaptureQuality::Coordinated,
+        )),
+    );
+    let mut session = PluginStateSession::new(port, MatrixStore::new());
+    let receipt = session
+        .save(&save_request(&c, StateQualityPolicy::Standard))
+        .unwrap();
+    (c, first, second, session, receipt.manifest_name.unwrap())
+}
+
+#[derive(Clone, Copy)]
+enum StrictBlobMatrixFault {
+    CorruptSecond,
+    MissingSecond,
+    BlobReadDenied,
+}
+
+impl StrictBlobMatrixFault {
+    const fn case(self) -> &'static str {
+        match self {
+            Self::CorruptSecond => "strict_restore.blob.corrupt_second",
+            Self::MissingSecond => "strict_restore.blob.missing_second",
+            Self::BlobReadDenied => "strict_restore.store.blob_read_permission_denied",
+        }
+    }
+}
+
+fn inject_second_blob_fault(
+    store: &mut MatrixStore,
+    manifest_name: &str,
+    second: ProcessorId,
+    fault: StrictBlobMatrixFault,
+) {
+    let manifest = read_published_manifest(store, manifest_name);
+    let digest = captured_digest_for(&manifest, second);
+    match fault {
+        StrictBlobMatrixFault::CorruptSecond => {
+            store
+                .blobs
+                .insert(digest_hex(&digest), b"corrupt-second".to_vec());
+        }
+        StrictBlobMatrixFault::MissingSecond => {
+            store.blobs.remove(&digest_hex(&digest));
+        }
+        StrictBlobMatrixFault::BlobReadDenied => {
+            store.deny(PluginStateStoreOperation::BlobRead);
+        }
+    }
+}
+
+#[test]
+fn strict_restore_blob_integrity_matrix_is_fail_closed_before_mutation() {
+    for fault in [
+        StrictBlobMatrixFault::CorruptSecond,
+        StrictBlobMatrixFault::MissingSecond,
+        StrictBlobMatrixFault::BlobReadDenied,
+    ] {
+        let case = fault.case();
+        let (c, _first, second, session, manifest_name) = two_processor_matrix_fixture();
+        let (port, mut store) = session.into_parts();
+        let restored = Rc::clone(&port.restored);
+        inject_second_blob_fault(&mut store, &manifest_name, second, fault);
+        let mut session = PluginStateSession::new(port, store);
+        let error = session
+            .restore_with_policy(&restore_request(&c, None), StateQualityPolicy::Strict)
+            .unwrap_err();
+        match fault {
+            StrictBlobMatrixFault::CorruptSecond => {
+                assert_strict_admission_failure(&error, |failure| {
+                    matches!(
+                        failure,
+                        PluginStateRestoreAdmissionFailure::BlobCorrupt { processor_id }
+                            if *processor_id == second
+                    )
+                });
+            }
+            StrictBlobMatrixFault::MissingSecond => {
+                assert_strict_admission_failure(&error, |failure| {
+                    matches!(
+                        failure,
+                        PluginStateRestoreAdmissionFailure::BlobMissing { processor_id }
+                            if *processor_id == second
+                    )
+                });
+            }
+            StrictBlobMatrixFault::BlobReadDenied => {
+                assert!(
+                    matches!(
+                        error,
+                        PluginStateError::Store(PluginStateStoreError::PermissionDenied {
+                            operation: PluginStateStoreOperation::BlobRead,
+                            ..
+                        })
+                    ),
+                    "{case}: expected typed BlobRead denial, got {error:?}"
+                );
+            }
+        }
+        assert!(
+            restored.borrow().is_empty(),
+            "{case}: Strict restore partially mutated plugins"
+        );
+    }
+}
+
+#[test]
+fn strict_restore_reports_blob_faults_alongside_quality_admission_failures() {
+    let (c, first, second, session, manifest_name) = two_processor_matrix_fixture();
+    let (port, mut store) = session.into_parts();
+    let restored = Rc::clone(&port.restored);
+    let mut manifest = read_published_manifest(&store, &manifest_name);
+    let PluginStateOutcome::Captured { quality, .. } = &mut manifest.entries[0].outcome else {
+        panic!("first fixture record must be captured");
+    };
+    *quality = StateCaptureQuality::BestEffort;
+    let degraded_manifest = serde_json::to_vec(&manifest).unwrap();
+    let degraded_name = store.save_manifest(&degraded_manifest).unwrap();
+    let second_digest = captured_digest_for(&manifest, second);
+    store
+        .blobs
+        .insert(digest_hex(&second_digest), b"corrupt-second-mixed".to_vec());
+    let mut session = PluginStateSession::new(port, store);
+    let error = session
+        .restore_with_policy(
+            &restore_request(&c, Some(degraded_name)),
+            StateQualityPolicy::Strict,
+        )
+        .unwrap_err();
+    let failures = strict_admission_failures(&error);
+    assert_eq!(
+        failures.len(),
+        2,
+        "mixed admission failures were not aggregated: {failures:?}"
+    );
+    assert!(
+        failures.iter().any(|failure| matches!(
+            failure,
+            PluginStateRestoreAdmissionFailure::Degraded { processor_id }
+                if *processor_id == first
+        )),
+        "degraded admission failure missing: {failures:?}"
+    );
+    assert!(
+        failures.iter().any(|failure| matches!(
+            failure,
+            PluginStateRestoreAdmissionFailure::BlobCorrupt { processor_id }
+                if *processor_id == second
+        )),
+        "blob corruption admission failure missing: {failures:?}"
+    );
+    assert!(
+        restored.borrow().is_empty(),
+        "mixed admission rejection partially mutated plugins"
+    );
+}
+
+#[test]
+fn strict_restore_aggregates_multiple_blob_integrity_failures() {
+    let (c, first, second, session, manifest_name) = two_processor_matrix_fixture();
+    let (port, mut store) = session.into_parts();
+    let restored = Rc::clone(&port.restored);
+    let manifest = read_published_manifest(&store, &manifest_name);
+    let first_digest = captured_digest_for(&manifest, first);
+    let second_digest = captured_digest_for(&manifest, second);
+    store
+        .blobs
+        .insert(digest_hex(&first_digest), b"corrupt-first".to_vec());
+    store.blobs.remove(&digest_hex(&second_digest));
+    let mut session = PluginStateSession::new(port, store);
+    let error = session
+        .restore_with_policy(&restore_request(&c, None), StateQualityPolicy::Strict)
+        .unwrap_err();
+    let failures = strict_admission_failures(&error);
+    assert_eq!(
+        failures.len(),
+        2,
+        "blob admission failures were not aggregated: {failures:?}"
+    );
+    assert!(
+        failures.iter().any(|failure| matches!(
+            failure,
+            PluginStateRestoreAdmissionFailure::BlobCorrupt { processor_id }
+                if *processor_id == first
+        )),
+        "first corrupt blob missing: {failures:?}"
+    );
+    assert!(
+        failures.iter().any(|failure| matches!(
+            failure,
+            PluginStateRestoreAdmissionFailure::BlobMissing { processor_id }
+                if *processor_id == second
+        )),
+        "second missing blob missing: {failures:?}"
+    );
+    assert!(
+        restored.borrow().is_empty(),
+        "multi-blob admission rejection partially mutated plugins"
+    );
+}
+
+#[test]
+fn standard_restore_blob_faults_remain_conditional_per_record() {
+    for fault in [
+        StrictBlobMatrixFault::CorruptSecond,
+        StrictBlobMatrixFault::MissingSecond,
+        StrictBlobMatrixFault::BlobReadDenied,
+    ] {
+        let case = fault.case().replace("strict_restore", "standard_restore");
+        let (c, first, second, session, manifest_name) = two_processor_matrix_fixture();
+        let (port, mut store) = session.into_parts();
+        let restored = Rc::clone(&port.restored);
+        inject_second_blob_fault(&mut store, &manifest_name, second, fault);
+        let mut session = PluginStateSession::new(port, store);
+        let receipt = session.restore(&restore_request(&c, None)).unwrap();
+        let first_outcome = &receipt.records[0].outcome;
+        let second_outcome = &receipt.records[1].outcome;
+        assert_eq!(receipt.records[0].processor_id, first, "{case}: order");
+        assert_eq!(receipt.records[1].processor_id, second, "{case}: order");
+        match fault {
+            StrictBlobMatrixFault::CorruptSecond | StrictBlobMatrixFault::MissingSecond => {
+                assert!(
+                    matches!(first_outcome, PluginStateRestoreOutcome::Restored),
+                    "{case}: valid first record did not restore: {first_outcome:?}"
+                );
+                let expected_kind = match fault {
+                    StrictBlobMatrixFault::CorruptSecond => PluginStateFailureKind::Corrupt,
+                    StrictBlobMatrixFault::MissingSecond => PluginStateFailureKind::Missing,
+                    StrictBlobMatrixFault::BlobReadDenied => unreachable!(),
+                };
+                assert!(
+                    matches!(
+                        second_outcome,
+                        PluginStateRestoreOutcome::Failed { kind } if *kind == expected_kind
+                    ),
+                    "{case}: expected {expected_kind:?}, got {second_outcome:?}"
+                );
+                assert_eq!(
+                    restored.borrow().as_slice(),
+                    [(first, b"first-exact".to_vec())],
+                    "{case}: conditional restore applied wrong bytes"
+                );
+            }
+            StrictBlobMatrixFault::BlobReadDenied => {
+                for outcome in [first_outcome, second_outcome] {
+                    assert!(
+                        matches!(
+                            outcome,
+                            PluginStateRestoreOutcome::StoreFailed {
+                                operation: PluginStateStoreOperation::BlobRead,
+                                kind: PluginStateFailureKind::PermissionDenied,
+                            }
+                        ),
+                        "{case}: expected typed BlobRead denial, got {outcome:?}"
+                    );
+                }
+                assert!(
+                    restored.borrow().is_empty(),
+                    "{case}: denied blob bytes reached the port"
+                );
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum CopyBlobFault {
+    None,
+    Corrupt,
+    Missing,
+}
+
+impl CopyBlobFault {
+    const fn case(self) -> &'static str {
+        match self {
+            Self::None => "copy_restore.valid_blob",
+            Self::Corrupt => "copy_restore.blob.corrupt",
+            Self::Missing => "copy_restore.blob.missing",
+        }
+    }
+}
+
+fn inject_copy_blob_fault(copied: &mut MatrixStore, digest_key: &str, fault: CopyBlobFault) {
+    match fault {
+        CopyBlobFault::None => {}
+        CopyBlobFault::Corrupt => {
+            copied
+                .blobs
+                .insert(digest_key.to_owned(), b"copy-corrupt".to_vec());
+        }
+        CopyBlobFault::Missing => {
+            copied.blobs.remove(digest_key);
+        }
+    }
+}
+
+#[test]
+fn copy_restore_quality_matrix_preserves_typed_evidence() {
+    for fault in [
+        CopyBlobFault::None,
+        CopyBlobFault::Corrupt,
+        CopyBlobFault::Missing,
+    ] {
+        let case = fault.case();
+        let (c, processor, session) = save_matrix_fixture(b"copy-exact-state");
+        let (port, store) = session.into_parts();
+        let manifest_name = store.head().unwrap().unwrap();
+        let manifest_bytes = PluginStateStore::read_manifest(&store, &manifest_name).unwrap();
+        let manifest = read_published_manifest(&store, &manifest_name);
+        let digest = captured_digest_for(&manifest, processor);
+        let digest_key = digest_hex(&digest);
+        let original_blob = store.blob_set().get(&digest_key).unwrap().clone();
+        let original_blob_set = store.blob_set();
+        let mut copied = store.immutable_copy();
+        inject_copy_blob_fault(&mut copied, &digest_key, fault);
+        let mut copied_session = PluginStateSession::new(port, copied);
+        let request = restore_request(&c, Some(manifest_name.clone()));
+        let standard = copied_session.restore(&request).unwrap();
+        assert_eq!(
+            standard.manifest_digest,
+            ContentDigest::sha256(&manifest_bytes),
+            "{case}: copied manifest digest changed"
+        );
+        match fault {
+            CopyBlobFault::None => {
+                assert!(
+                    matches!(
+                        standard.records[0].outcome,
+                        PluginStateRestoreOutcome::Restored
+                    ),
+                    "{case}: valid copy did not restore"
+                );
+                assert_eq!(
+                    copied_session.store().blob_set(),
+                    original_blob_set,
+                    "{case}: immutable blob bytes changed"
+                );
+                assert_eq!(
+                    copied_session.port().restored.borrow()[0].1,
+                    original_blob,
+                    "{case}: copied bytes differ at the port"
+                );
+                let strict = copied_session
+                    .restore_with_policy(&request, StateQualityPolicy::Strict)
+                    .unwrap();
+                assert!(
+                    matches!(
+                        strict.records[0].outcome,
+                        PluginStateRestoreOutcome::Restored
+                    ),
+                    "{case}: valid copy was not Strict-restored"
+                );
+                assert_eq!(
+                    copied_session.port().restored.borrow()[1].1,
+                    original_blob,
+                    "{case}: Strict restore did not use the copied verified bytes"
+                );
+            }
+            CopyBlobFault::Corrupt | CopyBlobFault::Missing => {
+                let expected_kind = match fault {
+                    CopyBlobFault::Corrupt => PluginStateFailureKind::Corrupt,
+                    CopyBlobFault::Missing => PluginStateFailureKind::Missing,
+                    CopyBlobFault::None => unreachable!(),
+                };
+                let outcome = &standard.records[0].outcome;
+                assert!(
+                    matches!(
+                        outcome,
+                        PluginStateRestoreOutcome::Failed { kind } if *kind == expected_kind
+                    ),
+                    "{case}: copied fault was promoted or relabeled: {outcome:?}"
+                );
+                assert!(
+                    copied_session.port().restored.borrow().is_empty(),
+                    "{case}: corrupt/missing copied bytes reached the port"
+                );
+                let error = copied_session
+                    .restore_with_policy(&request, StateQualityPolicy::Strict)
+                    .unwrap_err();
+                assert_strict_admission_failure(&error, |failure| match (fault, failure) {
+                    (
+                        CopyBlobFault::Corrupt,
+                        PluginStateRestoreAdmissionFailure::BlobCorrupt { processor_id },
+                    )
+                    | (
+                        CopyBlobFault::Missing,
+                        PluginStateRestoreAdmissionFailure::BlobMissing { processor_id },
+                    ) => *processor_id == processor,
+                    _ => false,
+                });
+            }
+        }
+    }
+}
+
+fn assert_undo_capture_evidence(manifest: &PluginStateManifest) {
+    assert!(
+        matches!(
+            manifest.entries[0].outcome,
+            PluginStateOutcome::Captured {
+                quality: StateCaptureQuality::Coordinated,
+                ..
+            }
+        ),
+        "exact capture quality missing from immutable evidence"
+    );
+    assert!(
+        matches!(
+            manifest.entries[1].outcome,
+            PluginStateOutcome::Captured {
+                quality: StateCaptureQuality::BestEffort,
+                ..
+            }
+        ),
+        "degraded capture quality was promoted in immutable evidence"
+    );
+    assert!(
+        matches!(
+            manifest.entries[2].outcome,
+            PluginStateOutcome::Failed {
+                kind: PluginStateFailureKind::Timeout,
+            }
+        ),
+        "failed capture kind missing from immutable evidence"
+    );
+}
+
+#[test]
+fn undo_redo_history_snapshots_do_not_mutate_plugin_state_evidence() {
+    let mut c = controller();
+    let exact = add_processor(&mut c, "exact", resolved("exact"));
+    let degraded = add_processor(&mut c, "degraded", resolved("degraded"));
+    let failed = add_processor(&mut c, "failed", resolved("failed"));
+    let mut project_store = InMemoryStore::new();
+    c.save(&mut project_store).unwrap();
+    let project_head = c.saved().unwrap().head.clone();
+    let capture_revision = c.live_revision().0;
+
+    let mut port = MockPort::default();
+    port.bind_all(c.live(), &[exact, degraded, failed]);
+    port.captures.insert(
+        exact,
+        Ok(MockPort::capture_ok(
+            b"undo-exact",
+            StateCaptureQuality::Coordinated,
+        )),
+    );
+    port.captures.insert(
+        degraded,
+        Ok(MockPort::capture_ok(
+            b"undo-degraded",
+            StateCaptureQuality::BestEffort,
+        )),
+    );
+    port.captures.insert(
+        failed,
+        Err(PluginStateCaptureError::Failed(
+            PluginStateFailureKind::Timeout,
+        )),
+    );
+    let mut session = PluginStateSession::new(port, MatrixStore::new());
+    let receipt = session
+        .save(&save_request(&c, StateQualityPolicy::Standard))
+        .unwrap();
+    let manifest_name = receipt.manifest_name.unwrap();
+    let before_head = session.store().head().unwrap();
+    let before_manifests = session.store().manifest_set();
+    let before_blobs = session.store().blob_set();
+    let before_manifest_bytes =
+        PluginStateStore::read_manifest(session.store(), &manifest_name).unwrap();
+    let before_manifest: PluginStateManifest =
+        serde_json::from_slice(&before_manifest_bytes).unwrap();
+    assert_eq!(before_manifest.project_revision, capture_revision);
+    assert_eq!(before_manifest.project_head, Some(project_head));
+    assert_undo_capture_evidence(&before_manifest);
+
+    let calls_before = session.port().calls.borrow().clone();
+    let history_before = c.history_states().count();
+
+    c.apply(cmd(
+        &c,
+        ProjectOp::SetProjectName {
+            name: "undo-probe".into(),
+        },
+    ))
+    .unwrap();
+    assert!(c.undo().unwrap(), "undo fixture operation");
+    assert!(c.redo().unwrap(), "redo fixture operation");
+    assert!(
+        c.history_states().count() > history_before,
+        "fixture operation did not create a history snapshot"
+    );
+
+    assert_eq!(session.store().head().unwrap(), before_head);
+    assert_eq!(session.store().manifest_set(), before_manifests);
+    assert_eq!(session.store().blob_set(), before_blobs);
+    let after_manifest_bytes =
+        PluginStateStore::read_manifest(session.store(), &manifest_name).unwrap();
+    assert_eq!(after_manifest_bytes, before_manifest_bytes);
+    let after_manifest: PluginStateManifest =
+        serde_json::from_slice(&after_manifest_bytes).unwrap();
+    assert_eq!(after_manifest.entries, before_manifest.entries);
+    assert_eq!(
+        session.port().calls.borrow().as_slice(),
+        calls_before.as_slice(),
+        "undo/redo/history caused an implicit plugin-state capture or restore"
+    );
+}
+
+#[test]
+fn copy_history_matrix_head_advance_preserves_old_immutable_manifest() {
+    let (c, processor, session) = save_matrix_fixture(b"history-v1");
+    let (mut port, store) = session.into_parts();
+    let first_name = store.head().unwrap().unwrap();
+    let first_manifest_bytes = PluginStateStore::read_manifest(&store, &first_name).unwrap();
+    let first_digest = ContentDigest::sha256(&first_manifest_bytes);
+    port.captures.insert(
+        processor,
+        Ok(MockPort::capture_ok(
+            b"history-v2",
+            StateCaptureQuality::Coordinated,
+        )),
+    );
+    let mut session = PluginStateSession::new(port, store);
+    let second = session
+        .save(&save_request(&c, StateQualityPolicy::Standard))
+        .unwrap();
+    let second_name = second.manifest_name.unwrap();
+    assert_ne!(first_name, second_name);
+    assert_eq!(session.store().head().unwrap(), Some(second_name));
+    assert!(
+        session.store().manifest_set().contains_key(&first_name),
+        "HEAD advance dropped the immutable historical manifest"
+    );
+    assert_eq!(
+        PluginStateStore::read_manifest(session.store(), &first_name).unwrap(),
+        first_manifest_bytes,
+        "historical manifest bytes changed after HEAD advance"
+    );
+
+    let (port, store) = session.into_parts();
+    let copied = store.immutable_copy();
+    let mut copied_session = PluginStateSession::new(port, copied);
+    let receipt = copied_session
+        .restore_with_policy(
+            &restore_request(&c, Some(first_name.clone())),
+            StateQualityPolicy::Strict,
+        )
+        .unwrap();
+    assert_eq!(receipt.manifest_digest, first_digest);
+    assert!(
+        matches!(
+            receipt.records[0].outcome,
+            PluginStateRestoreOutcome::Restored
+        ),
+        "historical immutable manifest stopped being restorable"
+    );
+    assert_ne!(
+        copied_session.store().head().unwrap(),
+        Some(first_name),
+        "mutable HEAD was mistaken for the historical evidence"
+    );
 }
