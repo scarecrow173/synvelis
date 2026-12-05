@@ -3,13 +3,17 @@
 ## 対象
 
 - base: `9bdaa089` (dispatch 時点の最新 origin/main 取込み後)
-- head: 本 branch の最終 SHA (PR 本文参照)
+- head (検証対象 code/test/docs tree): `6833f47f370b4a5138d271d1742a476b3cae971f` — 本 evidence の更新 commit は evidence/docs-only の差分であり、検証対象 tree を変えない。最終 branch head SHA は PR 本文に明示する
 - OS/Arch: Windows x86_64
 - Rust: `rustc 1.99.1 (58cf8f9c3 2026-10-13)`
 - ruviform resolved rev: `543dced7` (`Cargo.lock` 正本、pin 変更なし)
 - worktree: `G:/orca/workspaces/synvelis/sv128-save-wiring` (fmt-check のみ verification-only mirror `C:/sv128m`)
 
-machine-readable 行は `tim04_save_path_wiring.jsonl` を参照。
+machine-readable 行は `tim04_save_path_wiring.jsonl` を参照 (各行の environment にも head_sha を記録)。
+
+## Branch CI
+
+`gh api repos/scarecrow173/synvelis/commits/<head>/check-runs` は total_count=0、`gh pr checks` も "no checks reported" — **branch CI run/check は対象 head に存在しない。Pass とは読み替えない**。CI は Daily 集約であり、merge 後の main SHA に対する統合検証は Daily CI が担う (worker の完了ゲートではない契約)。
 
 ## スコープ宣言
 
@@ -27,13 +31,18 @@ machine-readable 行は `tim04_save_path_wiring.jsonl` を参照。
 | `mise run test-project-real-fs` | Pass | exit 0。project filesystem/publish atomicity 非退行 |
 | `mise run check synvelis-app` | Pass | exit 0 |
 | `mise run lint synvelis-app` | Pass | 初回 exit 101 (clippy assert-is-empty 1件、実装欠陥ではなく test 表記) を修正し再実行で exit 0 |
-| `mise run test synvelis-app --test tim04_save_path_wiring` | Pass | 7/7 pass |
+| `mise run test synvelis-app --test tim04_save_path_wiring` | Pass | 9/9 pass (needs-fix 対応で digest-level oracle 強化 + generation_inactive/unresolved case 追加後の再実行) |
 | `mise run test synvelis-app` | Pass | exit 0。既存 JSON 契約・plugin dock/library jobs sidecar 非退行 |
 | `mise run test-rt` | Pass | exit 0。RT callback への filesystem IO/capture 非侵入 |
 | `mise run check-headless-deps` | Pass | exit 0。headless dependency 境界非退行 (gpui/OS 依存なし) |
 | `mise run check-ruviform-rev` | Pass | exit 0。lock/vendor/rev drift なし。pin 変更なし |
 
 artifact-dependent real ABI lane (`-- --ignored`) は本 slice で case を追加しなかったため NotRun。`cargo` 直接実行は行っていない (全て canonical = mise)。
+
+### 直接観測と未観測の区別 (needs-fix 対応で明示)
+
+- 直接観測: capture/correlation/digest-level readback (receipt `manifest_digest` == sha256(readback manifest bytes)、blob readback digest == record digest)、not_captured の3 typed reason (`composition_unavailable`/`generation_inactive`/`processors_empty`)、stateless unsupported、unresolved binding が exact/captured にならないこと、CAS conflict negative oracle、repeated save correlation、receipt surface。
+- 未観測 (残件): plugin-state publish/readback failure を production path で直接観測する fault-injection 手段は lease 内にない。indeterminate/readback reconcile の authoritative semantics は `synvelis-project` 既存 `plugin_state` test (fault-injected store) が担保し、本 slice はその意味論を変更していない。endpoint/project mismatch coverage issue は typed evidence として実装済みだが production-path 構成 test は残件。
 
 ## pstack Verification
 
