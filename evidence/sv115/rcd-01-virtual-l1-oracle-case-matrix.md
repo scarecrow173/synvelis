@@ -38,6 +38,17 @@ physical・GUI（Option B）の gate が残るため **open 継続**。
 > `issue-115-virtual-endpoint-verification.md`。したがって matrix 内の
 > rf#629/仮想 endpoint EXT-L3 verdict は NotRun のままであり、
 > upstream base round-trip の Pass と consumer harness 実走を混同しない。
+
+> **2026-11-25 更新（headless fault closeout slice）**: pinned ruviform
+> `543dced7` の `StreamFault::Cancellation` / `StreamFault::Error` を使い、
+> `rf628_backend_cancellation_failstop_verified_prefix` と
+> `rf628_backend_queue_full_error_failstop_verified_prefix` を deterministic-
+> backend headless lane で実測 Pass とした。backend 由来
+> `DeviceError::Backend("cancelled")` / `Backend("queue_full")` は input
+> error-mapping boundary で `FAULT_INPUT_DISCONTINUITY` に分類される。
+> これらは product-level user cancel、physical device、GUI、virtual endpoint
+> EXT-L3 の verdict を変更しない。詳細は
+> `headless-fault-closeout/verification.md` を参照。
 >
 > **2026-11-16 更新（GUI Option B headless wire slice）**:
 > `synvelis#114` の `sv114-gui-option-b-recorder-wire` slice で
@@ -80,9 +91,11 @@ physical・GUI（Option B）の gate が残るため **open 継続**。
 | Multi-track (i): 1 stereo → 2 mono tap 別 stream・別 staging media 分離 | **Pass**（`oracle_stereo_device_two_mono_taps`） | **Pass**（`rf628_multichannel_two_mono_taps_commit_reload`（4ch→mono(1)/mono(3)）+ `rf628_stereo_device_two_mono_taps_commit_reload`（literal stereo→mono(0)/mono(1)、2026-11-16 追加）— 両構成を網羅） | NotRun | NotRequired | NotRun |
 | Multi-track (ii): same-clock 2 device が別 stream に別 seed PCM | **Pass**（`oracle_two_devices_same_clock`） | **Pass**（`rf628_two_devices_same_clock_commit_reload` + 別 domain rejection） | NotRun | NotRequired | NotRun |
 | `verified_sha256` 独立再計算照合（`sha2`、journaled verified prefix） | **Pass**（全 fidelity/fault case で pin） | **Pass**（全 commit/reload case で `sha2` 再計算照合） | NotRun | NotRequired | NotRun |
-| Fault: input discontinuity → fail-stop → verified prefix oracle bit 一致 + commit 層 recoverable 分類（`Source` 非昇格） | **Pass**（`oracle_input_discontinuity`/`oracle_missing_finalized_mixed_session`） | **Pass**（scenario gap/`FramePosition`/`ClockDiscontinuity`/vanish の 4 系統で verified prefix + recoverable 分類） | NotRun | NotRequired | NotRun |
+| Fault: input drop/rate change/device loss/internal queue full → fail-stop → verified prefix + recoverable 分類 | **Pass**（`fake_input_drop_fails_stop_and_preserves_verified_prefix`/`fake_clock_epoch_change_fails_stop`/`fake_sample_rate_change_fails_stop`/`fake_device_disconnect_fails_stop`/`fake_rt_queue_full_fails_stop`/`fake_filled_queue_full_fails_stop`。internal SPSC queue full は backend queue full と別系統） | **Pass**（scenario gap/`FramePosition`/`ClockDiscontinuity`/vanish + 本 slice の cancellation/backend queue_full で verified prefix + recoverable 分類） | NotRun | NotRequired | NotRun |
+| Fault: stream cancellation（data callback skip、`Backend("cancelled")`、invalidation、cancel 直前 verified prefix） | NotRun（synthetic-L1 では未注入） | **Pass**（`rf628_backend_cancellation_failstop_verified_prefix`、2026-11-25 追加） | NotRun | NotRequired | NotRun |
+| Fault: backend/RT-style `Backend("queue_full")`（internal SPSC queue full とは別系統） | NotRun（synthetic-L1 では未注入） | **Pass**（`rf628_backend_queue_full_error_failstop_verified_prefix`、2026-11-25 追加） | NotRun | NotRequired | NotRun |
 | Open fault → defined rejection → clear → re-open → record/commit/reload（Recovery/安全停止） | NotRun（本 slice 対象外 — 別 slice/Issue） | **Pass**（`rf628_open_fault_rejected_then_recovers`（rejection→re-open）+ `rf628_open_fault_recovery_commit_reload`（re-open 後 record→commit→save→reload E2E、2026-11-16 追加）） | NotRun | NotRequired | NotRun |
-| Punch/Loop/Arm/Monitor・block 途中 frame 境界の一意性、Raw vs Software Monitor 非混入 | NotRun（本 slice 対象外 — 別 slice/Issue） | NotRun | NotRun | NotRequired | NotRun |
+| Punch/Loop/Arm/Monitor・block 途中 frame 境界の一意性、Raw vs Software Monitor 非混入 | **Pass**（headless 既存 coverage: `fake_punch_boundaries_are_sample_exact`/`fake_punch_in_loop_pass_boundaries_are_sample_exact`/`fake_loop_gate_records_each_pass`/`fake_arm_off_monitor_on_creates_no_writer_and_no_media`/`fake_monitor_on_does_not_alter_raw_pcm`、`monitor_probe_*`、`raw_capture_bytes_are_identical_across_monitor_states`、`session_monitor_routes_track_gate_and_raw_stays_gated`。RCD-03 記録 `docs/evidence/recording.md` を参照） | NotRun（rf#628 fixture 経路では未結合） | NotRun | NotRequired | NotRun |
 | Windows/macOS/Linux 既存 CI Native Build/Link・Recording/RT/Project/WAV・必要 real-device Feature compile/headless | NotRun（CI lane — merge 後対象 SHA の CI 証拠で確認） | NotRun | NotRun | NotRequired | NotRun |
 | Windows GUI-L2/EXT-L3（仮想 WASAPI endpoint → 本番 Callback → Synvelis 独立 oracle 照合） | NotRun | NotRun | **NotRun(NOT_PROVISIONED)** | NotRequired | NotRun |
 | macOS/Linux L1（Native Build/Link・Headless/RT/必要 Feature を既存 CI 同 SHA で検証） | NotRun（CI lane） | NotRun | NotRun | NotRequired | NotRun |
