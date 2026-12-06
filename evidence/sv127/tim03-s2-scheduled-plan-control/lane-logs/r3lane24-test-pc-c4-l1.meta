@@ -1,0 +1,8 @@
+lane_id=r3lane24-test-pc-c4-l1
+start_head=a1046154b2e552be8dd92d9d488b50fec078580a
+end_head=a1046154b2e552be8dd92d9d488b50fec078580a
+os=MINGW64_NT-10.0-26300
+arch=x86_64
+started_utc=2026-12-06T17:19:52Z
+finished_utc=2026-12-06T17:20:11Z
+exit_code=0

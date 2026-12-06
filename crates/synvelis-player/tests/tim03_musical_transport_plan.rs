@@ -13,8 +13,9 @@ use ruviform_audio_core::{AudioFormat, ChannelLayout, SampleFormat, SampleRate};
 use ruviform_audio_plugin_bridge::{AttachConfig, PluginNode, attach};
 use ruviform_graph::{GraphBuilder, NodeDef, NodeKind};
 use ruviform_media_core::{
-    DeliveryPolicy, MediaTime, MidiChannel, MidiEvent, MidiGroup, MidiKind, MidiValue, NoteKey,
-    ScheduleBudget, TimeBase, TransportGeneration,
+    ClockEpochId, DeliveryPolicy, EngineFrame, MediaTime, MidiChannel, MidiEvent, MidiGroup,
+    MidiKind, MidiValue, NoteKey, ScheduleBudget, ScheduleCorrelationToken, TimeBase,
+    TransportGeneration,
 };
 use ruviform_plugin_core::{
     BusDescriptor, BusDirection, BusRole, ErasedPlugin, EventKind, ParamEvent, ParamFlags, ParamId,
@@ -981,5 +982,185 @@ fn routing_control_undo_redo_refresh_preserves_mixed_plan_and_exact_source() {
             "staged_midi_preserved": true,
             "verdict": "pass",
         })
+    );
+}
+
+fn scheduled_correlation(raw: u64) -> ScheduleCorrelationToken {
+    ScheduleCorrelationToken::new(raw)
+}
+
+fn requested_frame(frame: u64) -> EngineFrame {
+    EngineFrame::new(ClockEpochId::new(0), frame)
+}
+
+fn plan_has_param(plan: &ruviform_media_core::TransportPlan<EventKind>, value: f64) -> bool {
+    plan.events.iter().any(|event| {
+        matches!(
+            &event.payload,
+            EventKind::ParamValue(param) if param.param_id == ParamId(7) && (param.value.get() - value).abs() < f64::EPSILON
+        )
+    })
+}
+
+#[test]
+fn scheduled_musical_mint_does_not_preapply_live_source_and_rolls_back_atomically() {
+    let (mut dispatch, first) = dispatch_with_source();
+    let initial = dispatch.dispatch(&[param_write(64, 0.25)]).unwrap();
+    assert_complete_musical(&initial, &first);
+
+    let mut project = project_480_150bpm();
+    project.tempo_map.revision = 10;
+    project.tempo_map.tempo_events[0].bpm_milli = 144_000;
+    let second = compile_project_musical_transport(&project).unwrap();
+    let musical = dispatch
+        .mint_musical_refresh_plan_with_source(second.clone())
+        .unwrap();
+    assert_complete_musical(&musical.plan, &second);
+    assert_complete_musical(dispatch.last_plan().unwrap(), &first);
+
+    let token = scheduled_correlation(91);
+    dispatch.prepare_scheduled_install(
+        token,
+        synvelis_player::dispatch::ScheduledPlanKind::MusicalRefresh,
+        musical,
+        requested_frame(128),
+    );
+    assert_complete_musical(dispatch.last_plan().unwrap(), &first);
+
+    let (target, automation_event) = param_write(96, 0.5);
+    let chained = dispatch
+        .mint_param_plan_with_transport_generations(&[(target, automation_event, None)])
+        .unwrap();
+    assert_complete_musical(&chained.plan, &second);
+
+    dispatch.rollback_prepared_installs(&[token]);
+    let (target, automation_event) = param_write(96, 0.5);
+    let after_rollback = dispatch
+        .mint_param_plan_with_transport_generations(&[(target, automation_event, None)])
+        .unwrap();
+    assert_complete_musical(&after_rollback.plan, &first);
+    assert_complete_musical(dispatch.last_plan().unwrap(), &first);
+}
+
+#[test]
+fn prepared_install_chain_preserves_same_batch_automation_in_midi_replacement() {
+    let (mut dispatch, _source) = dispatch_with_source();
+    let initial = dispatch.dispatch_midi(&[(32, note_on(60))]).unwrap();
+    let initial_generation = initial.generation;
+
+    let (target, automation_event) = param_write(64, 0.5);
+    let automation = dispatch
+        .mint_param_plan_with_transport_generations(&[(target, automation_event, None)])
+        .unwrap();
+    assert!(
+        dispatch.last_plan().is_some_and(|plan| {
+            plan.generation == initial_generation && !plan_has_param(plan, 0.5)
+        }),
+        "minting must not mutate installed composition before scheduled preparation"
+    );
+    dispatch.prepare_scheduled_install(
+        scheduled_correlation(41),
+        synvelis_player::dispatch::ScheduledPlanKind::AutomationParams,
+        automation,
+        requested_frame(128),
+    );
+    assert!(
+        dispatch.last_plan().is_some_and(|plan| {
+            plan.generation == initial_generation && !plan_has_param(plan, 0.5)
+        }),
+        "scheduled preparation must not mutate the live composition before the apply receipt"
+    );
+
+    let staged_midi = dispatch.staged_midi().to_vec();
+    let midi = dispatch.mint_midi_plan(&staged_midi).unwrap();
+    assert!(
+        plan_has_param(&midi.plan, 0.5),
+        "a same-batch MIDI replacement must preserve the preceding prepared automation"
+    );
+    assert!(
+        midi.plan.events.iter().any(|event| matches!(
+            &event.payload,
+            EventKind::Midi(midi) if matches!(midi.kind, MidiKind::NoteOn { .. })
+        )),
+        "the MIDI replacement must retain currently staged clip MIDI"
+    );
+    dispatch.prepare_scheduled_install(
+        scheduled_correlation(42),
+        synvelis_player::dispatch::ScheduledPlanKind::MidiClip,
+        midi,
+        requested_frame(128),
+    );
+
+    let records = dispatch.scheduled_install_records();
+    assert_eq!(records.len(), 2);
+    assert_eq!(records[0].correlation, scheduled_correlation(41));
+    assert_eq!(records[1].correlation, scheduled_correlation(42));
+    assert!(
+        records.iter().all(|record| {
+            record.lifecycle == synvelis_player::dispatch::PlanInstallLifecycle::Prepared
+        }),
+        "install records must stay Prepared until the atomic group is enqueued"
+    );
+    assert_eq!(
+        records[0].previous_plan_generation,
+        Some(initial_generation)
+    );
+    assert_eq!(
+        records[1].previous_plan_generation,
+        Some(records[0].plan_generation)
+    );
+
+    dispatch
+        .mark_scheduled_group_queued(vec![scheduled_correlation(41), scheduled_correlation(42)]);
+    let records = dispatch.scheduled_install_records();
+    assert!(
+        records.iter().all(|record| {
+            record.lifecycle == synvelis_player::dispatch::PlanInstallLifecycle::Queued
+        }),
+        "atomic enqueue acceptance must mark the ordered install records Queued"
+    );
+    assert!(
+        dispatch.last_plan().is_some_and(|plan| {
+            plan.generation == initial_generation && !plan_has_param(plan, 0.5)
+        }),
+        "Queued is upstream staging state, not live composition or delivery evidence"
+    );
+}
+
+#[test]
+fn prepared_install_rollback_restores_pre_batch_composition() {
+    let (mut dispatch, _source) = dispatch_with_source();
+    let initial = dispatch.dispatch_midi(&[(32, note_on(60))]).unwrap();
+
+    let (target, automation_event) = param_write(64, 0.5);
+    let automation = dispatch
+        .mint_param_plan_with_transport_generations(&[(target, automation_event, None)])
+        .unwrap();
+    let token = scheduled_correlation(77);
+    dispatch.prepare_scheduled_install(
+        token,
+        synvelis_player::dispatch::ScheduledPlanKind::AutomationParams,
+        automation,
+        requested_frame(128),
+    );
+    assert_eq!(dispatch.scheduled_install_records().len(), 1);
+    assert_eq!(
+        dispatch.last_plan().map(|plan| plan.generation),
+        Some(initial.generation),
+        "preparation itself must not advance live composition"
+    );
+
+    dispatch.rollback_prepared_installs(&[token]);
+    assert_eq!(dispatch.scheduled_install_records().len(), 0);
+    assert_eq!(
+        dispatch.last_plan().map(|plan| plan.generation),
+        Some(initial.generation),
+        "rollback must restore the pre-batch composition, not leave a successful install"
+    );
+    let staged_midi = dispatch.staged_midi().to_vec();
+    let midi = dispatch.mint_midi_plan(&staged_midi).unwrap();
+    assert!(
+        !plan_has_param(&midi.plan, 0.5),
+        "rolled-back automation must not leak into a later MIDI replacement"
     );
 }

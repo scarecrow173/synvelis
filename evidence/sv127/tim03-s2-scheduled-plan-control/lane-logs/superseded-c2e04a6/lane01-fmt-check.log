@@ -1,0 +1,50 @@
+lane_id: lane01-fmt-check
+execution_command: mise run fmt-check
+pwd: /g/orca/workspaces/synvelis/sv127-tim03-s2
+os: MINGW64_NT-10.0-26300
+arch: x86_64
+started_utc: 2026-12-06T13:31:40Z
+start_head: c2e04a6f5010f83f918e087e9de5ee5d5334093e
+start_status_begin
+## feat/127-tim03-s2-plan-params-midi...origin/feat/127-tim03-s2-plan-params-midi
+?? evidence/sv127/tim03-s2-scheduled-plan-control/run-lane.sh
+start_status_end
+--- command output begin ---
+[fmt-check] $ cargo fmt --all -- --check
+ファイル名または拡張子が長すぎます。 (os error 206)
+This utility formats all bin and lib files of the current crate using rustfmt.
+
+Usage: cargo fmt [OPTIONS] [-- <rustfmt_options>...]
+
+Arguments:
+  [rustfmt_options]...  Options passed to rustfmt
+
+Options:
+  -q, --quiet
+          No output printed to stdout
+  -v, --verbose
+          Use verbose output
+      --version
+          Print rustfmt version and exit
+  -p, --package <package>...
+          Specify package to format
+      --manifest-path <manifest-path>
+          Specify path to Cargo.toml
+      --message-format <message-format>
+          Specify message-format: short|human
+      --all
+          Format all packages, and also their local path-based dependencies
+      --check
+          Run rustfmt in check mode
+  -h, --help
+          Print help
+
+[fmt-check] ERROR task failed
+--- command output end ---
+exit_code: 1
+finished_utc: 2026-12-06T13:31:41Z
+end_head: c2e04a6f5010f83f918e087e9de5ee5d5334093e
+end_status_begin
+## feat/127-tim03-s2-plan-params-midi...origin/feat/127-tim03-s2-plan-params-midi
+?? evidence/sv127/tim03-s2-scheduled-plan-control/run-lane.sh
+end_status_end

@@ -1,0 +1,80 @@
+lane_id: r3lane12-build-runner
+execution_command: mise run build synvelis-plugin-test-l1-runner
+pwd: /g/orca/workspaces/synvelis/sv127-tim03-s2
+os: MINGW64_NT-10.0-26300
+arch: x86_64
+started_utc: 2026-12-06T17:16:40Z
+start_head: a1046154b2e552be8dd92d9d488b50fec078580a
+start_status_begin
+## feat/127-tim03-s2-plan-params-midi...origin/feat/127-tim03-s2-plan-params-midi [ahead 3]
+ M evidence/sv127/tim03-s2-scheduled-plan-control/validate-artifact-jsonl.mjs
+?? evidence/sv127/tim03-s2-scheduled-plan-control/build-pr-body-round3.py
+?? evidence/sv127/tim03-s2-scheduled-plan-control/build-round3-ledger.py
+?? evidence/sv127/tim03-s2-scheduled-plan-control/check-pr-body-round3.py
+?? evidence/sv127/tim03-s2-scheduled-plan-control/finalize-round3.py
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-ledger-round3.md
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-ledger-round3.tsv
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3aux-check-app-native.exit
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3aux-check-app-native.meta
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3aux-check-app-webview.exit
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3aux-check-app-webview.meta
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3aux-lint-app-native.exit
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3aux-lint-app-native.meta
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3aux-lint-app-webview.exit
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3aux-lint-app-webview.meta
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3lane02-check-synvelis-player.exit
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3lane02-check-synvelis-player.meta
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3lane03-check-synvelis-app.exit
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3lane03-check-synvelis-app.meta
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3lane04-lint-synvelis-player.exit
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3lane04-lint-synvelis-player.meta
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3lane05-lint-synvelis-app.exit
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3lane05-lint-synvelis-app.meta
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3lane07-test-synvelis-app.exit
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3lane07-test-synvelis-app.meta
+?? evidence/sv127/tim03-s2-scheduled-plan-control/round3-lane-selection.md
+?? evidence/sv127/tim03-s2-scheduled-plan-control/run-round3-extra-lanes.sh
+?? evidence/sv127/tim03-s2-scheduled-plan-control/run-round3-lanes.sh
+?? evidence/sv127/tim03-s2-scheduled-plan-control/run-round3-remainder-lanes.sh
+?? evidence/sv127/tim03-s2-scheduled-plan-control/update-round3-docs.py
+start_status_end
+--- command output begin ---
+[build] $ cargo build --locked -p synvelis-plugin-test-l1-runner
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.43s
+--- command output end ---
+exit_code: 0
+finished_utc: 2026-12-06T17:16:41Z
+end_head: a1046154b2e552be8dd92d9d488b50fec078580a
+end_status_begin
+## feat/127-tim03-s2-plan-params-midi...origin/feat/127-tim03-s2-plan-params-midi [ahead 3]
+ M evidence/sv127/tim03-s2-scheduled-plan-control/validate-artifact-jsonl.mjs
+?? evidence/sv127/tim03-s2-scheduled-plan-control/build-pr-body-round3.py
+?? evidence/sv127/tim03-s2-scheduled-plan-control/build-round3-ledger.py
+?? evidence/sv127/tim03-s2-scheduled-plan-control/check-pr-body-round3.py
+?? evidence/sv127/tim03-s2-scheduled-plan-control/finalize-round3.py
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-ledger-round3.md
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-ledger-round3.tsv
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3aux-check-app-native.exit
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3aux-check-app-native.meta
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3aux-check-app-webview.exit
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3aux-check-app-webview.meta
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3aux-lint-app-native.exit
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3aux-lint-app-native.meta
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3aux-lint-app-webview.exit
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3aux-lint-app-webview.meta
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3lane02-check-synvelis-player.exit
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3lane02-check-synvelis-player.meta
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3lane03-check-synvelis-app.exit
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3lane03-check-synvelis-app.meta
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3lane04-lint-synvelis-player.exit
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3lane04-lint-synvelis-player.meta
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3lane05-lint-synvelis-app.exit
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3lane05-lint-synvelis-app.meta
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3lane07-test-synvelis-app.exit
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3lane07-test-synvelis-app.meta
+?? evidence/sv127/tim03-s2-scheduled-plan-control/round3-lane-selection.md
+?? evidence/sv127/tim03-s2-scheduled-plan-control/run-round3-extra-lanes.sh
+?? evidence/sv127/tim03-s2-scheduled-plan-control/run-round3-lanes.sh
+?? evidence/sv127/tim03-s2-scheduled-plan-control/run-round3-remainder-lanes.sh
+?? evidence/sv127/tim03-s2-scheduled-plan-control/update-round3-docs.py
+end_status_end

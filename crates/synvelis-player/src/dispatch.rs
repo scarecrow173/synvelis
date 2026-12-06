@@ -15,7 +15,7 @@
 //! binding↔event `param_id` mismatch is refused as `param_mismatch`.
 //! No rejection is ever converted to a success.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 use std::sync::Arc;
 
@@ -181,6 +181,155 @@ pub struct DispatchCycle {
     pub scheduled_control: Vec<ScheduledControlObservation>,
 }
 
+/// Semantic kind of one scheduled plan install. The kind explains
+/// provenance; it never changes the upstream atomicity contract.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub enum ScheduledPlanKind {
+    /// Rebuild of the current musical transport source.
+    MusicalRefresh,
+    /// Automation/parameter event replacement batch.
+    AutomationParams,
+    /// Staged clip MIDI replacement/reinstall.
+    MidiClip,
+}
+
+/// A validated plan minted for scheduled installation. The plan is
+/// composition truth, not delivery evidence: nothing here has been
+/// enqueued, committed, or applied yet.
+#[derive(Clone, Debug)]
+pub struct MintedPlan {
+    /// The newly minted plan.
+    pub plan: Arc<TransportPlan<EventKind>>,
+    /// Capability generation returned by upstream plan validation when
+    /// the plan contains capability-gated parameter events.
+    pub capability_generation: Option<CapabilityGeneration>,
+    /// Write tokens used for capability validation.
+    pub tokens: Vec<ParamWriteToken>,
+    /// Replacement staged-MIDI content when this install changes it.
+    pub staged_midi: Option<Vec<(i64, MidiEvent)>>,
+    /// New parameter writes introduced by this batch. Preserved events
+    /// are intentionally absent; trace rewrite re-attributes them.
+    pub writes: Vec<(ParameterTargetId, TimedParamEvent)>,
+    /// Complete musical source this composition carries into later mints.
+    pub musical_transport: Option<PlanMusicalTransport>,
+}
+
+/// Consumer-owned lifecycle of one scheduled plan install. This is
+/// install evidence, not event delivery evidence.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum PlanInstallLifecycle {
+    /// Validation and minting succeeded in memory.
+    Prepared,
+    /// The atomic control group reached the node control queue.
+    Queued,
+    /// Upstream validated and committed the group to its scheduler.
+    Scheduled,
+    /// A correlation-echo scheduler receipt confirmed application.
+    Applied,
+    /// A correlation-echo typed rejection terminated the install.
+    Rejected,
+    /// The bounded correlation window expired before attribution.
+    Expired,
+}
+
+/// Public snapshot of one scheduled install record.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlanInstallRecord {
+    /// Consumer-minted correlation token.
+    pub correlation: ScheduleCorrelationToken,
+    /// Install semantic kind.
+    pub kind: ScheduledPlanKind,
+    /// Minted plan generation.
+    pub plan_generation: PlanGeneration,
+    /// Composition generation this install replaced, when one existed.
+    pub previous_plan_generation: Option<PlanGeneration>,
+    /// Capability stamp when present.
+    pub capability_generation: Option<CapabilityGeneration>,
+    /// Current install lifecycle state.
+    pub lifecycle: PlanInstallLifecycle,
+    /// Requested absolute apply frame.
+    pub requested_frame: EngineFrame,
+    /// Applied frame echoed by the scheduler receipt, when applied.
+    pub applied_frame: Option<EngineFrame>,
+}
+
+#[derive(Clone)]
+struct CompositionSnapshot {
+    plan: Option<Arc<TransportPlan<EventKind>>>,
+    tokens: Vec<ParamWriteToken>,
+    staged_midi: Vec<(i64, MidiEvent)>,
+    musical_transport: Option<PlanMusicalTransport>,
+}
+
+struct ScheduledInstallEntry {
+    record: PlanInstallRecord,
+    minted: MintedPlan,
+    previous: CompositionSnapshot,
+}
+
+/// Bounded consumer-owned ledger for scheduled installs. Upstream's
+/// parameter ledger remains event-projection material only; it does
+/// not own this lifecycle.
+struct PlanInstallLedger {
+    entries: VecDeque<ScheduledInstallEntry>,
+    queued_groups: VecDeque<Vec<ScheduleCorrelationToken>>,
+    capacity: usize,
+    expired: u64,
+}
+
+impl PlanInstallLedger {
+    fn new() -> Self {
+        Self {
+            entries: VecDeque::new(),
+            queued_groups: VecDeque::new(),
+            capacity: 64,
+            expired: 0,
+        }
+    }
+
+    fn push(
+        &mut self,
+        correlation: ScheduleCorrelationToken,
+        kind: ScheduledPlanKind,
+        minted: MintedPlan,
+        previous: CompositionSnapshot,
+        requested_frame: EngineFrame,
+        lifecycle: PlanInstallLifecycle,
+    ) {
+        if self.entries.len() >= self.capacity
+            && let Some(mut evicted) = self.entries.pop_front()
+            && !matches!(
+                evicted.record.lifecycle,
+                PlanInstallLifecycle::Applied | PlanInstallLifecycle::Rejected
+            )
+        {
+            evicted.record.lifecycle = PlanInstallLifecycle::Expired;
+            self.expired = self.expired.saturating_add(1);
+        }
+        self.entries.push_back(ScheduledInstallEntry {
+            record: PlanInstallRecord {
+                correlation,
+                kind,
+                plan_generation: minted.plan.generation,
+                previous_plan_generation: previous.plan.as_ref().map(|plan| plan.generation),
+                capability_generation: minted.capability_generation,
+                lifecycle,
+                requested_frame,
+                applied_frame: None,
+            },
+            minted,
+            previous,
+        });
+    }
+
+    fn records(&self) -> Vec<PlanInstallRecord> {
+        self.entries
+            .iter()
+            .map(|entry| entry.record.clone())
+            .collect()
+    }
+}
+
 /// The non-RT dispatch orchestrator for one attached plugin node.
 ///
 /// Owns the `TargetId → (node, param)` binding table and the dispatch
@@ -229,6 +378,12 @@ pub struct ParamDispatch {
     /// dispatcher mints. `None` is the honest unavailable state — never
     /// a partial tempo-map/PPQN pair or a fixed fallback.
     musical_transport: Option<PlanMusicalTransport>,
+    /// Consumer-owned scheduled plan-install lifecycle ledger.
+    install_ledger: PlanInstallLedger,
+    /// Newest scheduled composition used only as mint input. Physical
+    /// observation keeps projecting through `last_plan` until the
+    /// correlated scheduler receipt proves application.
+    scheduled_composition: Option<CompositionSnapshot>,
 }
 
 impl ParamDispatch {
@@ -270,6 +425,8 @@ impl ParamDispatch {
             param_owners: BTreeMap::new(),
             staged_midi: Vec::new(),
             musical_transport: None,
+            install_ledger: PlanInstallLedger::new(),
+            scheduled_composition: None,
         })
     }
 
@@ -404,10 +561,18 @@ impl ParamDispatch {
     }
 
     fn next_plan_builder(&mut self) -> TransportPlanBuilder<EventKind> {
+        let source = self.musical_transport.clone();
+        self.next_plan_builder_with_source(source)
+    }
+
+    fn next_plan_builder_with_source(
+        &mut self,
+        source: Option<PlanMusicalTransport>,
+    ) -> TransportPlanBuilder<EventKind> {
         let generation = PlanGeneration::new(self.next_generation);
         self.next_generation = self.next_generation.wrapping_add(1);
         let builder = self.control.plan_builder(generation);
-        match &self.musical_transport {
+        match source {
             Some(source) => source.apply(builder),
             None => builder,
         }
@@ -666,6 +831,461 @@ impl ParamDispatch {
                 rejection: format!("param_resolution_{other:?}"),
             }),
         }
+    }
+
+    fn validate_minted_capability(
+        &self,
+        plan: &TransportPlan<EventKind>,
+        tokens: &[ParamWriteToken],
+    ) -> Result<Option<CapabilityGeneration>, DispatchError> {
+        let stamped = self.table.parameter_status(self.node).is_some()
+            && plan
+                .events
+                .iter()
+                .any(|event| matches!(event.payload, EventKind::ParamValue(_)));
+        if !stamped {
+            return Ok(None);
+        }
+        for token in tokens {
+            self.check_capability_not_revoked(token.capability_generation())?;
+        }
+        self.table
+            .validate_plan(self.node, plan, tokens)
+            .map(Some)
+            .map_err(plan_rejected)
+    }
+
+    /// Mints and validates one parameter replacement plan without
+    /// enqueueing or committing it. This is the scheduled-install
+    /// linearization point: oracle/enqueue failure leaves the live
+    /// composition, ledger, and trace untouched.
+    ///
+    /// # Errors
+    /// Same validation and position errors as
+    /// [`Self::dispatch_with_transport_generations`].
+    pub fn mint_param_plan_with_transport_generations(
+        &mut self,
+        writes: &[(
+            ParameterTargetId,
+            TimedParamEvent,
+            Option<TransportGeneration>,
+        )],
+    ) -> Result<MintedPlan, DispatchError> {
+        if writes.is_empty() {
+            return Err(DispatchError::Empty);
+        }
+        let mut tokens = Vec::new();
+        for (target, event, _) in writes {
+            let binding = self.resolve_write(*target)?;
+            if binding.param != event.event.param_id {
+                return Err(DispatchError::WriteRejected {
+                    means: "dispatch".into(),
+                    rejection: "param_mismatch".into(),
+                });
+            }
+            if let Some(token) = self.table.resolve_token(to_target_id(*target))
+                && !tokens.contains(&token)
+            {
+                tokens.push(token);
+            }
+        }
+        let composition = self.composition_snapshot();
+        let mut builder = self.next_plan_builder_with_source(composition.musical_transport.clone());
+        let mut seq = 0_u64;
+        for (_, event, transport_generation) in writes {
+            let result = if let Some(generation) = transport_generation {
+                builder.bound_event(
+                    event.position,
+                    seq,
+                    *generation,
+                    EventKind::ParamValue(event.event),
+                )
+            } else {
+                builder.event(event.position, seq, EventKind::ParamValue(event.event))
+            };
+            result.map_err(|_| DispatchError::PositionUnrepresentable)?;
+            seq += 1;
+        }
+        for (frame, midi) in &composition.staged_midi {
+            builder
+                .event(
+                    MediaTime::new(*frame, self.frame_base),
+                    seq,
+                    EventKind::Midi(*midi),
+                )
+                .map_err(|_| DispatchError::PositionUnrepresentable)?;
+            seq += 1;
+        }
+        let plan = Arc::new(builder.build());
+        let capability_generation = self.validate_minted_capability(&plan, &tokens)?;
+        Ok(MintedPlan {
+            plan,
+            capability_generation,
+            tokens,
+            staged_midi: None,
+            writes: writes
+                .iter()
+                .map(|(target, event, _)| (*target, *event))
+                .collect(),
+            musical_transport: composition.musical_transport,
+        })
+    }
+
+    /// Mints a replacement plan carrying `events` as staged clip MIDI
+    /// while preserving every non-MIDI event of the latest composed
+    /// plan. Nothing is enqueued or committed here.
+    ///
+    /// # Errors
+    /// Same as [`Self::dispatch_midi`].
+    pub fn mint_midi_plan(
+        &mut self,
+        events: &[(i64, MidiEvent)],
+    ) -> Result<MintedPlan, DispatchError> {
+        if events.is_empty() {
+            return Err(DispatchError::Empty);
+        }
+        let composition = self.composition_snapshot();
+        let preserved: Vec<_> = composition
+            .plan
+            .iter()
+            .flat_map(|plan| plan.events.iter().copied())
+            .filter(|event| !matches!(event.payload, EventKind::Midi(_)))
+            .collect();
+        let mut builder = self.next_plan_builder_with_source(composition.musical_transport.clone());
+        for event in &preserved {
+            let result = if let Some(generation) = event.transport_generation {
+                builder.bound_event(
+                    event.position,
+                    event.source_sequence,
+                    generation,
+                    event.payload,
+                )
+            } else {
+                builder.event(event.position, event.source_sequence, event.payload)
+            };
+            result.map_err(|_| DispatchError::PositionUnrepresentable)?;
+        }
+        let mut seq = preserved
+            .iter()
+            .map(|event| event.source_sequence)
+            .max()
+            .map_or(0, |seq| seq.saturating_add(1));
+        for (frame, midi) in events {
+            builder
+                .event(
+                    MediaTime::new(*frame, self.frame_base),
+                    seq,
+                    EventKind::Midi(*midi),
+                )
+                .map_err(|_| DispatchError::PositionUnrepresentable)?;
+            seq = seq.saturating_add(1);
+        }
+        let plan = Arc::new(builder.build());
+        let tokens = composition.tokens.clone();
+        let capability_generation = self.validate_minted_capability(&plan, &tokens)?;
+        Ok(MintedPlan {
+            plan,
+            capability_generation,
+            tokens,
+            staged_midi: Some(events.to_vec()),
+            writes: Vec::new(),
+            musical_transport: composition.musical_transport,
+        })
+    }
+
+    /// Mints the current musical-source refresh without installing it.
+    /// All event positions, sequences, payloads, and transport-generation
+    /// bindings are preserved from the latest composed plan; with no
+    /// prior plan this mints the initial empty musical plan.
+    ///
+    /// # Errors
+    /// [`DispatchError::PositionUnrepresentable`] if a preserved event
+    /// cannot be represented in the verified frame base.
+    pub fn mint_musical_refresh_plan(&mut self) -> Result<MintedPlan, DispatchError> {
+        let composition = self.composition_snapshot();
+        self.mint_musical_refresh_plan_from_composition(composition)
+    }
+
+    /// Mints a musical refresh for an explicitly supplied project-owned
+    /// source without installing it or mutating the live musical source.
+    /// This is the scheduled-install entry point: the source becomes
+    /// composition truth only when the minted install is prepared, and
+    /// live truth only when its correlated apply receipt arrives.
+    ///
+    /// # Errors
+    /// Same as [`Self::mint_musical_refresh_plan`].
+    pub fn mint_musical_refresh_plan_with_source(
+        &mut self,
+        source: PlanMusicalTransport,
+    ) -> Result<MintedPlan, DispatchError> {
+        let mut composition = self.composition_snapshot();
+        composition.musical_transport = Some(source);
+        self.mint_musical_refresh_plan_from_composition(composition)
+    }
+
+    fn mint_musical_refresh_plan_from_composition(
+        &mut self,
+        composition: CompositionSnapshot,
+    ) -> Result<MintedPlan, DispatchError> {
+        let preserved: Vec<_> = composition
+            .plan
+            .iter()
+            .flat_map(|plan| plan.events.iter().copied())
+            .collect();
+        let mut builder = self.next_plan_builder_with_source(composition.musical_transport.clone());
+        for event in &preserved {
+            let result = if let Some(generation) = event.transport_generation {
+                builder.bound_event(
+                    event.position,
+                    event.source_sequence,
+                    generation,
+                    event.payload,
+                )
+            } else {
+                builder.event(event.position, event.source_sequence, event.payload)
+            };
+            result.map_err(|_| DispatchError::PositionUnrepresentable)?;
+        }
+        let plan = Arc::new(builder.build());
+        let tokens = composition.tokens.clone();
+        let capability_generation = self.validate_minted_capability(&plan, &tokens)?;
+        Ok(MintedPlan {
+            plan,
+            capability_generation,
+            tokens,
+            staged_midi: None,
+            writes: Vec::new(),
+            musical_transport: composition.musical_transport,
+        })
+    }
+
+    /// Commits a minted plan as the newest composed plan after its
+    /// install has reached the lifecycle stage the caller considers
+    /// authoritative. This mutates composition truth only; it is not
+    /// application evidence by itself.
+    pub fn commit_minted_plan(&mut self, minted: MintedPlan) -> Arc<TransportPlan<EventKind>> {
+        self.apply_minted_ledger(&minted);
+        minted.plan
+    }
+
+    /// Advances composition truth to a scheduled plan after the atomic
+    /// group was accepted upstream. Event delivery evidence does not
+    /// move here: ledger replacement/recording waits for the correlated
+    /// apply receipt.
+    pub fn commit_minted_composition(&mut self, minted: &MintedPlan) {
+        if let Some(staged) = &minted.staged_midi {
+            self.staged_midi.clone_from(staged);
+        }
+        self.last_plan_tokens.clone_from(&minted.tokens);
+        self.last_plan = Some(Arc::clone(&minted.plan));
+        self.musical_transport.clone_from(&minted.musical_transport);
+    }
+
+    /// Records the replacement/event projection material for a minted
+    /// plan whose correlated scheduler receipt reports application.
+    pub fn apply_minted_ledger(&mut self, minted: &MintedPlan) {
+        self.commit_minted_composition(minted);
+        self.ledger.mark_plan_replaced();
+        self.ledger
+            .record_plan(&minted.plan, &self.table, self.node);
+    }
+
+    fn live_composition_snapshot(&self) -> CompositionSnapshot {
+        CompositionSnapshot {
+            plan: self.last_plan.clone(),
+            tokens: self.last_plan_tokens.clone(),
+            staged_midi: self.staged_midi.clone(),
+            musical_transport: self.musical_transport.clone(),
+        }
+    }
+
+    fn composition_snapshot(&self) -> CompositionSnapshot {
+        self.scheduled_composition
+            .clone()
+            .unwrap_or_else(|| self.live_composition_snapshot())
+    }
+
+    fn composition_after(
+        minted: &MintedPlan,
+        previous: &CompositionSnapshot,
+    ) -> CompositionSnapshot {
+        CompositionSnapshot {
+            plan: Some(Arc::clone(&minted.plan)),
+            tokens: minted.tokens.clone(),
+            staged_midi: minted
+                .staged_midi
+                .clone()
+                .unwrap_or_else(|| previous.staged_midi.clone()),
+            musical_transport: minted.musical_transport.clone(),
+        }
+    }
+
+    fn refresh_scheduled_composition(&mut self) {
+        self.scheduled_composition = self
+            .install_ledger
+            .entries
+            .iter()
+            .rev()
+            .find(|entry| {
+                matches!(
+                    entry.record.lifecycle,
+                    PlanInstallLifecycle::Prepared
+                        | PlanInstallLifecycle::Queued
+                        | PlanInstallLifecycle::Scheduled
+                )
+            })
+            .map(|entry| Self::composition_after(&entry.minted, &entry.previous));
+    }
+
+    /// Prepares one minted install inside the caller-ordered batch. The
+    /// scheduled mint-input composition advances so a later mint in the
+    /// same batch can replace it, while the live composition, upstream
+    /// queue, ledger, and physical observation remain unchanged. The
+    /// lifecycle stays `Prepared` until atomic group enqueue succeeds. Non-RT.
+    pub fn prepare_scheduled_install(
+        &mut self,
+        correlation: ScheduleCorrelationToken,
+        kind: ScheduledPlanKind,
+        minted: MintedPlan,
+        requested_frame: EngineFrame,
+    ) {
+        let previous = self.composition_snapshot();
+        self.scheduled_composition = Some(Self::composition_after(&minted, &previous));
+        self.install_ledger.push(
+            correlation,
+            kind,
+            minted,
+            previous,
+            requested_frame,
+            PlanInstallLifecycle::Prepared,
+        );
+    }
+
+    /// Marks one successfully enqueued atomic group. Correlations are
+    /// the install items in caller order; transport-only entries simply
+    /// do not appear in the install ledger. Non-RT.
+    pub fn mark_scheduled_group_queued(&mut self, correlations: Vec<ScheduleCorrelationToken>) {
+        for correlation in &correlations {
+            if let Some(entry) = self
+                .install_ledger
+                .entries
+                .iter_mut()
+                .find(|entry| entry.record.correlation == *correlation)
+                && entry.record.lifecycle == PlanInstallLifecycle::Prepared
+            {
+                entry.record.lifecycle = PlanInstallLifecycle::Queued;
+            }
+        }
+        self.install_ledger.queued_groups.push_back(correlations);
+    }
+
+    /// Rolls back prepared installs in reverse caller order after batch
+    /// validation, oracle approval, or atomic enqueue failed. Only
+    /// `Prepared` entries are removed; queued/scheduled installs are
+    /// upstream-visible lifecycle evidence and are never rewritten here.
+    /// Non-RT.
+    pub fn rollback_prepared_installs(&mut self, correlations: &[ScheduleCorrelationToken]) {
+        for correlation in correlations.iter().rev() {
+            let Some(index) = self
+                .install_ledger
+                .entries
+                .iter()
+                .position(|entry| entry.record.correlation == *correlation)
+            else {
+                continue;
+            };
+            if self.install_ledger.entries[index].record.lifecycle != PlanInstallLifecycle::Prepared
+            {
+                continue;
+            }
+            self.install_ledger.entries.remove(index);
+        }
+        self.refresh_scheduled_composition();
+    }
+
+    /// Consumer-owned install lifecycle records currently inside the
+    /// bounded correlation window. Non-RT diagnostic evidence.
+    #[must_use]
+    pub fn scheduled_install_records(&self) -> Vec<PlanInstallRecord> {
+        self.install_ledger.records()
+    }
+
+    fn note_scheduled_group_accepted(&mut self) {
+        let Some(correlations) = self.install_ledger.queued_groups.pop_front() else {
+            return;
+        };
+        for correlation in correlations {
+            if let Some(entry) = self
+                .install_ledger
+                .entries
+                .iter_mut()
+                .find(|entry| entry.record.correlation == correlation)
+                && entry.record.lifecycle == PlanInstallLifecycle::Queued
+            {
+                entry.record.lifecycle = PlanInstallLifecycle::Scheduled;
+            }
+        }
+    }
+
+    fn note_scheduled_group_rejected(&mut self, fallback: ScheduleCorrelationToken) {
+        let correlations = self
+            .install_ledger
+            .queued_groups
+            .pop_front()
+            .unwrap_or_else(|| vec![fallback]);
+        for correlation in correlations {
+            if let Some(entry) = self
+                .install_ledger
+                .entries
+                .iter_mut()
+                .find(|entry| entry.record.correlation == correlation)
+                && !matches!(entry.record.lifecycle, PlanInstallLifecycle::Applied)
+            {
+                entry.record.lifecycle = PlanInstallLifecycle::Rejected;
+            }
+        }
+        self.refresh_scheduled_composition();
+    }
+
+    fn note_install_receipt(&mut self, receipt: &ruviform_media_core::AppliedReceipt) {
+        let Some(correlation) = receipt.correlation else {
+            return;
+        };
+        let mut apply = None;
+        if let Some(entry) = self
+            .install_ledger
+            .entries
+            .iter_mut()
+            .find(|entry| entry.record.correlation == correlation)
+        {
+            match receipt.status {
+                ruviform_media_core::ApplyStatus::Pending => {
+                    if matches!(
+                        entry.record.lifecycle,
+                        PlanInstallLifecycle::Queued | PlanInstallLifecycle::Prepared
+                    ) {
+                        entry.record.lifecycle = PlanInstallLifecycle::Scheduled;
+                    }
+                }
+                ruviform_media_core::ApplyStatus::Applied => {
+                    if entry.record.lifecycle != PlanInstallLifecycle::Applied {
+                        entry.record.lifecycle = PlanInstallLifecycle::Applied;
+                        entry.record.applied_frame = receipt.applied_frame;
+                        apply = Some(entry.minted.clone());
+                    }
+                }
+                ruviform_media_core::ApplyStatus::Rejected
+                    if entry.record.lifecycle != PlanInstallLifecycle::Applied =>
+                {
+                    entry.record.lifecycle = PlanInstallLifecycle::Rejected;
+                }
+                _ => {}
+            }
+        }
+        if let Some(minted) = apply {
+            self.apply_minted_ledger(&minted);
+        }
+        self.refresh_scheduled_composition();
     }
 
     /// Lowers `writes` into one generation-tagged plan and stages it
@@ -1021,9 +1641,13 @@ impl ParamDispatch {
         let mut scheduled_control = Vec::new();
         for report in &reports {
             match report {
-                NodeReport::Receipt(receipt) => receipts.push(*receipt),
+                NodeReport::Receipt(receipt) => {
+                    receipts.push(*receipt);
+                    self.note_install_receipt(receipt);
+                }
                 NodeReport::ScheduledControlAccepted { group } => {
                     scheduled_control.push(ScheduledControlObservation::Accepted { group: *group });
+                    self.note_scheduled_group_accepted();
                     self.ledger.apply_report(report);
                 }
                 NodeReport::ScheduledControlRejected {
@@ -1040,6 +1664,7 @@ impl ParamDispatch {
                         correlation: *correlation,
                         apply_at: *apply_at,
                     });
+                    self.note_scheduled_group_rejected(*correlation);
                     self.ledger.apply_report(report);
                 }
                 NodeReport::UndeliverableSpan { .. }
@@ -1050,15 +1675,23 @@ impl ParamDispatch {
                 }
             }
         }
-        // Receipts carry the scheduler's live plan generation — the
-        // last one in the drain is the newest truth. An install
-        // rejected at apply time leaves it on the previous plan, so a
+        // Applied/Rejected receipts carry the scheduler's live plan
+        // generation. Requested/Pending receipts are pre-apply staging
+        // evidence and can still carry the prior generation, so they
+        // must never become projection truth. An install rejected at
+        // apply time leaves the scheduler on the previous plan, so a
         // mismatch here proves `last_plan` never ran and projecting
         // through it would mint `Dispatched` for undelivered events.
         // Before the first receipt there is no mismatch evidence yet;
         // standalone/fabricated-span consumers retain the pre-existing
         // projection contract, while any drained scheduler truth gates it.
-        if let Some(receipt) = receipts.last() {
+        if let Some(receipt) = receipts.iter().rev().find(|receipt| {
+            matches!(
+                receipt.status,
+                ruviform_media_core::ApplyStatus::Applied
+                    | ruviform_media_core::ApplyStatus::Rejected
+            )
+        }) {
             self.scheduler_gen = Some(receipt.plan_generation);
         }
         if let Some(plan) = self.last_plan.clone()
@@ -1066,8 +1699,20 @@ impl ParamDispatch {
                 .scheduler_gen
                 .is_none_or(|live| live == plan.generation)
         {
+            let mut projection_span = *span;
+            if projection_span.ctx.plan_generation != plan.generation {
+                // A same-callback scheduled install is proven by the
+                // receipt drained above, but the caller-derived span was
+                // necessarily snapshotted before that drain. Receipts are
+                // the authoritative scheduler truth, so correct the plan
+                // identity here instead of letting the first playing span
+                // pass with the pre-install generation and strand every
+                // newly installed event as permanently Scheduled.
+                projection_span.ctx.plan_generation = plan.generation;
+                projection_span.ctx.tempo_revision = plan.tempo_revision;
+            }
             self.ledger
-                .project_call(&plan, span, call_start, call_frames);
+                .project_call(&plan, &projection_span, call_start, call_frames);
         }
         for report in &reports {
             if matches!(

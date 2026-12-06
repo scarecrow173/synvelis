@@ -1,0 +1,56 @@
+lane_id: r3lane05-lint-synvelis-app
+execution_command: mise run lint synvelis-app
+pwd: /g/orca/workspaces/synvelis/sv127-tim03-s2
+os: MINGW64_NT-10.0-26300
+arch: x86_64
+started_utc: 2026-12-06T16:53:02Z
+start_head: a1046154b2e552be8dd92d9d488b50fec078580a
+start_status_begin
+## feat/127-tim03-s2-plan-params-midi...origin/feat/127-tim03-s2-plan-params-midi [ahead 3]
+?? evidence/sv127/tim03-s2-scheduled-plan-control/__pycache__/
+?? evidence/sv127/tim03-s2-scheduled-plan-control/build-round3-ledger.py
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3lane02-check-synvelis-player.exit
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3lane02-check-synvelis-player.meta
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3lane03-check-synvelis-app.exit
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3lane03-check-synvelis-app.meta
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3lane04-lint-synvelis-player.exit
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3lane04-lint-synvelis-player.meta
+?? evidence/sv127/tim03-s2-scheduled-plan-control/round3-lane-selection.md
+?? evidence/sv127/tim03-s2-scheduled-plan-control/run-round3-lanes.sh
+start_status_end
+--- command output begin ---
+[lint] $ if [ "$#" -lt 1 ]; then
+    Checking synvelis-project v0.1.0 (G:\orca\workspaces\synvelis\sv127-tim03-s2\crates\synvelis-project)
+   Compiling synvelis-app v0.1.0 (G:\orca\workspaces\synvelis\sv127-tim03-s2\crates\synvelis-app)
+    Checking synvelis-gateway v0.1.0 (G:\orca\workspaces\synvelis\sv127-tim03-s2\crates\synvelis-gateway)
+    Checking synvelis-library v0.1.0 (G:\orca\workspaces\synvelis\sv127-tim03-s2\crates\synvelis-library)
+    Checking synvelis-recording v0.1.0 (G:\orca\workspaces\synvelis\sv127-tim03-s2\crates\synvelis-recording)
+    Checking synvelis-player v0.1.0 (G:\orca\workspaces\synvelis\sv127-tim03-s2\crates\synvelis-player)
+    Checking synvelis-script v0.1.0 (G:\orca\workspaces\synvelis\sv127-tim03-s2\crates\synvelis-script)
+mbx[progress]: 15s elapsed; 0 hits, 5 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
+    Checking synvelis-render v0.1.0 (G:\orca\workspaces\synvelis\sv127-tim03-s2\crates\synvelis-render)
+    Checking synvelis-script-luau v0.1.0 (G:\orca\workspaces\synvelis\sv127-tim03-s2\crates\synvelis-script-luau)
+    Checking synvelis-automation v0.1.0 (G:\orca\workspaces\synvelis\sv127-tim03-s2\crates\synvelis-automation)
+    Checking synvelis-workspace v0.1.0 (G:\orca\workspaces\synvelis\sv127-tim03-s2\crates\synvelis-workspace)
+mbx[progress]: 30s elapsed; 0 hits, 13 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
+mbx[progress]: 45s elapsed; 0 hits, 81 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 46.35s
+mbx[cache]: 0 hits, 99 misses; 0 B downloaded, 0 B uploaded, 37.1 MiB stored locally
+mbx[savings]: the running total stands at 7d 9h across 14083 builds. nobody is counting except the box.
+--- command output end ---
+exit_code: 0
+finished_utc: 2026-12-06T16:53:52Z
+end_head: a1046154b2e552be8dd92d9d488b50fec078580a
+end_status_begin
+## feat/127-tim03-s2-plan-params-midi...origin/feat/127-tim03-s2-plan-params-midi [ahead 3]
+?? evidence/sv127/tim03-s2-scheduled-plan-control/__pycache__/
+?? evidence/sv127/tim03-s2-scheduled-plan-control/build-round3-ledger.py
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3lane02-check-synvelis-player.exit
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3lane02-check-synvelis-player.meta
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3lane03-check-synvelis-app.exit
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3lane03-check-synvelis-app.meta
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3lane04-lint-synvelis-player.exit
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3lane04-lint-synvelis-player.meta
+?? evidence/sv127/tim03-s2-scheduled-plan-control/round3-lane-selection.md
+?? evidence/sv127/tim03-s2-scheduled-plan-control/run-round3-lanes.sh
+end_status_end

@@ -1,0 +1,50 @@
+lane_id: lane10-check-headless-deps
+execution_command: mise run check-headless-deps
+pwd: /g/orca/workspaces/synvelis/sv127-tim03-s2
+os: MINGW64_NT-10.0-26300
+arch: x86_64
+started_utc: 2026-12-06T15:51:43Z
+start_head: df38545fbd1755dbb6cc64810aa492a338d78a7f
+start_status_begin
+## feat/127-tim03-s2-plan-params-midi...origin/feat/127-tim03-s2-plan-params-midi [ahead 13]
+?? evidence/sv127/tim03-s2-scheduled-plan-control/__pycache__/
+?? evidence/sv127/tim03-s2-scheduled-plan-control/artifact-jsonl-validation.md
+?? evidence/sv127/tim03-s2-scheduled-plan-control/build-lane-ledger.mjs
+?? evidence/sv127/tim03-s2-scheduled-plan-control/build-pr-body.mjs
+?? evidence/sv127/tim03-s2-scheduled-plan-control/evidence-sha-chain.md
+?? evidence/sv127/tim03-s2-scheduled-plan-control/finalize-round2.py
+?? evidence/sv127/tim03-s2-scheduled-plan-control/fmt-check-mirror.md
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/
+?? evidence/sv127/tim03-s2-scheduled-plan-control/out-of-lease-artifact-disposition.md
+?? evidence/sv127/tim03-s2-scheduled-plan-control/round2-verification-plan.md
+?? evidence/sv127/tim03-s2-scheduled-plan-control/run-lane.sh
+?? evidence/sv127/tim03-s2-scheduled-plan-control/run-round2-lanes.sh
+?? evidence/sv127/tim03-s2-scheduled-plan-control/separator-disposition.md
+?? evidence/sv127/tim03-s2-scheduled-plan-control/stale-s1-artifact-disposition.md
+?? evidence/sv127/tim03-s2-scheduled-plan-control/validate-artifact-jsonl.mjs
+start_status_end
+--- command output begin ---
+[check-headless-deps] $ node tools/check-headless-deps.mjs
+check-headless-deps: no GUI framework deps in 12 headless crates
+--- command output end ---
+exit_code: 0
+finished_utc: 2026-12-06T15:51:55Z
+end_head: df38545fbd1755dbb6cc64810aa492a338d78a7f
+end_status_begin
+## feat/127-tim03-s2-plan-params-midi...origin/feat/127-tim03-s2-plan-params-midi [ahead 13]
+?? evidence/sv127/tim03-s2-scheduled-plan-control/__pycache__/
+?? evidence/sv127/tim03-s2-scheduled-plan-control/artifact-jsonl-validation.md
+?? evidence/sv127/tim03-s2-scheduled-plan-control/build-lane-ledger.mjs
+?? evidence/sv127/tim03-s2-scheduled-plan-control/build-pr-body.mjs
+?? evidence/sv127/tim03-s2-scheduled-plan-control/evidence-sha-chain.md
+?? evidence/sv127/tim03-s2-scheduled-plan-control/finalize-round2.py
+?? evidence/sv127/tim03-s2-scheduled-plan-control/fmt-check-mirror.md
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/
+?? evidence/sv127/tim03-s2-scheduled-plan-control/out-of-lease-artifact-disposition.md
+?? evidence/sv127/tim03-s2-scheduled-plan-control/round2-verification-plan.md
+?? evidence/sv127/tim03-s2-scheduled-plan-control/run-lane.sh
+?? evidence/sv127/tim03-s2-scheduled-plan-control/run-round2-lanes.sh
+?? evidence/sv127/tim03-s2-scheduled-plan-control/separator-disposition.md
+?? evidence/sv127/tim03-s2-scheduled-plan-control/stale-s1-artifact-disposition.md
+?? evidence/sv127/tim03-s2-scheduled-plan-control/validate-artifact-jsonl.mjs
+end_status_end

@@ -1,0 +1,8 @@
+lane_id=lane26-doubled-separator-s2-scheduled-plan-install
+start_head=c2e04a6f5010f83f918e087e9de5ee5d5334093e
+end_head=c2e04a6f5010f83f918e087e9de5ee5d5334093e
+os=MINGW64_NT-10.0-26300
+arch=x86_64
+started_utc=2026-12-06T14:32:53Z
+finished_utc=2026-12-06T14:34:10Z
+exit_code=0

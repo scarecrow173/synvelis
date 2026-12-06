@@ -85,14 +85,14 @@ use synvelis_project::{
 use crate::binding::{
     BindingError, PluginBindingSession, PluginParameterBinding, StablePluginInstanceId,
 };
-use crate::dispatch::{DispatchCycle, DispatchError, ParamDispatch};
+use crate::dispatch::{DispatchCycle, DispatchError, ParamDispatch, ScheduledPlanKind};
 use crate::driver::TransportMirror;
 use crate::host::{PluginParameterSnapshotEndpoint, ProcessorControl};
 use crate::musical_transport::{MusicalTransportError, compile_project_musical_transport};
 use crate::plugin_state::PluginStateEndpoint;
 use crate::process_boundary::{
     BoundaryKind, BoundaryPoint, BoundarySessionError, PrecisionProvenance, ProcessBoundaryPlan,
-    ProcessBoundarySession, ScheduledBoundaryCommand, WrapSim,
+    ProcessBoundarySession, ScheduledBoundaryCommand, ScheduledBoundaryItem, WrapSim,
 };
 use crate::routing_engine::{RoutingControl, RoutingEngine};
 use crate::trace::{DispatchTraceAdapter, TraceAdapterConfig, TraceContext};
@@ -292,6 +292,14 @@ pub enum BoundaryStageError {
     /// The node/restart monotonic correlation counter was exhausted.
     /// This is fail-closed because token reuse could corrupt evidence.
     CorrelationExhausted,
+    /// The project musical transport source could not compile for a
+    /// scheduled musical refresh; no silent default/fallback is used.
+    MusicalTransportUnavailable(String),
+    /// Automation evaluation or batch pin validation refused. Nothing
+    /// was minted or staged.
+    Binding(BindingError),
+    /// Scheduled replacement-plan minting or validation refused.
+    Dispatch(DispatchError),
     /// The [`ProcessBoundarySession`] refused — stale provenance,
     /// oracle refusal, or node-side `QueueFull`; the typed
     /// [`BoundarySessionError`] is preserved verbatim.
@@ -331,6 +339,11 @@ impl fmt::Display for BoundaryStageError {
             Self::CorrelationExhausted => {
                 write!(f, "scheduled correlation token counter exhausted")
             }
+            Self::MusicalTransportUnavailable(error) => {
+                write!(f, "musical transport source unavailable: {error}")
+            }
+            Self::Binding(e) => write!(f, "scheduled binding validation refused: {e}"),
+            Self::Dispatch(e) => write!(f, "scheduled plan mint refused: {e}"),
             Self::Session(e) => write!(f, "boundary session refused: {e}"),
             Self::ClockEpochDiverged => write!(f, "surface clock epochs diverged"),
         }
@@ -880,11 +893,57 @@ pub struct ScheduledTransportControl {
     pub offset_frames: u32,
 }
 
-/// Atomic commands-only scheduled-control batch for one processor and
-/// one predicted physical window. `window_start_frame` is node-cursor
-/// evidence owned by the control surface; callers never supply an
-/// absolute `EngineFrame` or clock epoch.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// One scheduled automation evaluation intent. `pos` and `position`
+/// are the same instant in beat/media coordinates; the app conversion
+/// owner performs the beat→media conversion exactly once.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct ScheduledAutomationControl {
+    /// Beat-domain evaluation instant.
+    pub pos: BeatPoint,
+    /// Media-domain evaluation instant used as the event position.
+    pub position: MediaTime,
+    /// Half-open-window-relative plan-install offset in frames.
+    pub offset_frames: u32,
+}
+
+/// One scheduled plan-install intent whose content is owned by the
+/// surface (musical refresh or currently staged clip MIDI).
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct ScheduledPlanInstallControl {
+    /// Half-open-window-relative plan-install offset in frames.
+    pub offset_frames: u32,
+}
+
+/// One atomic scheduled-control item in semantic caller order.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ScheduledControlBatchItem {
+    /// Transport command.
+    Transport(ScheduledTransportControl),
+    /// Automation parameter batch evaluated at one instant.
+    Automation(ScheduledAutomationControl),
+    /// Current musical-source refresh install.
+    MusicalPlanInstall(ScheduledPlanInstallControl),
+    /// Current staged clip MIDI plan install.
+    MidiPlanInstall(ScheduledPlanInstallControl),
+}
+
+impl ScheduledControlBatchItem {
+    /// Window-relative apply/install offset.
+    #[must_use]
+    pub const fn offset_frames(&self) -> u32 {
+        match *self {
+            Self::Transport(item) => item.offset_frames,
+            Self::Automation(item) => item.offset_frames,
+            Self::MusicalPlanInstall(item) | Self::MidiPlanInstall(item) => item.offset_frames,
+        }
+    }
+}
+
+/// Atomic scheduled-control batch for one processor and one predicted
+/// physical window. `window_start_frame` is node-cursor evidence owned
+/// by the control surface; callers never supply an absolute
+/// `EngineFrame` or clock epoch.
+#[derive(Clone, Debug, PartialEq)]
 pub struct ScheduledControlBatch {
     /// Processor whose node receives the atomic group.
     pub processor: ProcessorId,
@@ -892,8 +951,8 @@ pub struct ScheduledControlBatch {
     pub window_start_frame: u64,
     /// Upcoming window length in frames.
     pub window_frames: u32,
-    /// Commands in caller batch order. Order is semantic and preserved.
-    pub commands: Vec<ScheduledTransportControl>,
+    /// Commands and plan installs in caller batch order. Order is semantic.
+    pub items: Vec<ScheduledControlBatchItem>,
 }
 
 /// Correlation-bearing evidence for one command accepted into the
@@ -901,6 +960,8 @@ pub struct ScheduledControlBatch {
 /// or rejection evidence arrives through upstream receipts.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct ScheduledControlItemEvidence {
+    /// Zero-based item position in the caller's unified batch order.
+    pub order: usize,
     /// Window-relative public coordinate.
     pub offset_frames: u32,
     /// Absolute epoch-scoped frame materialized by the control surface.
@@ -911,14 +972,36 @@ pub struct ScheduledControlItemEvidence {
     pub correlation: ScheduleCorrelationToken,
 }
 
+/// Correlation-bearing evidence for one scheduled plan install accepted
+/// into the atomic staging path. Acceptance is not application.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ScheduledPlanInstallEvidence {
+    /// Zero-based item position in the caller's unified batch order.
+    pub order: usize,
+    /// Install semantic kind.
+    pub kind: crate::dispatch::ScheduledPlanKind,
+    /// Window-relative public coordinate.
+    pub offset_frames: u32,
+    /// Absolute epoch-scoped frame materialized by the control surface.
+    pub absolute_apply: EngineFrame,
+    /// Minted plan generation.
+    pub plan_generation: PlanGeneration,
+    /// Capability stamp when this is a stamped install.
+    pub capability_generation: Option<ruviform_plugin_core::CapabilityGeneration>,
+    /// Consumer-minted non-zero correlation token echoed by upstream.
+    pub correlation: ScheduleCorrelationToken,
+}
+
 /// Result of successful scheduled-control validation, oracle approval,
 /// and atomic enqueue. This proves staging, not application.
 #[derive(Clone, Debug)]
 pub struct ScheduledControlStageReport {
     /// Boundary oracle plan that authorized the interior discontinuities.
     pub plan: ProcessBoundaryPlan,
-    /// Command evidence in caller batch order.
+    /// Transport-command evidence in caller batch order.
     pub commands: Vec<ScheduledControlItemEvidence>,
+    /// Plan-install evidence in caller batch order.
+    pub installs: Vec<ScheduledPlanInstallEvidence>,
 }
 
 /// Why [`RoutingControlDispatch::lower_for_node`] refused a write —
@@ -2225,8 +2308,9 @@ impl RoutingControlDispatch {
         Ok(plan)
     }
 
-    /// Generation/provenance-gated atomic staging for a commands-only
-    /// scheduled control batch. The surface is the authoritative gate:
+    /// Generation/provenance-gated atomic staging for one ordered
+    /// scheduled control batch of transport commands and replacement-plan
+    /// installs. The surface is the authoritative gate:
     /// it checks the current surface, clock-epoch uniformity, and the
     /// RT-observed active generation exactly once, materializes each
     /// caller's window-relative coordinate into an absolute
@@ -2245,6 +2329,15 @@ impl RoutingControlDispatch {
     /// [`BoundaryStageError::ScheduleOutOfWindow`],
     /// [`BoundaryStageError::ScheduleWindowUnavailable`], and
     /// [`BoundaryStageError::CorrelationExhausted`].
+    ///
+    /// # Panics
+    /// Panics only if the boundary-session presence check is invalidated
+    /// internally before the session is reborrowed; this cannot be caused
+    /// by caller input because the surface node is exclusively borrowed.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "caller-order minting, rollback, and atomic enqueue form one cohesive transaction"
+    )]
     pub fn boundary_stage_window_scheduled(
         &mut self,
         project: &Project,
@@ -2265,14 +2358,15 @@ impl RoutingControlDispatch {
                 active: active_generation,
             });
         }
-        if batch.commands.is_empty() {
+        if batch.items.is_empty() {
             return Err(BoundaryStageError::EmptyBatch);
         }
-        for (item, command) in batch.commands.iter().enumerate() {
-            if command.offset_frames >= batch.window_frames {
+        for (item, command) in batch.items.iter().enumerate() {
+            let offset_frames = command.offset_frames();
+            if offset_frames >= batch.window_frames {
                 return Err(BoundaryStageError::ScheduleOutOfWindow {
                     item,
-                    offset_frames: command.offset_frames,
+                    offset_frames,
                     window_frames: batch.window_frames,
                 });
             }
@@ -2283,40 +2377,194 @@ impl RoutingControlDispatch {
             .nodes
             .get_mut(&batch.processor)
             .ok_or(BoundaryStageError::NoSession(batch.processor))?;
-        let Some(session) = node.boundary.as_ref() else {
+        if node.boundary.is_none() {
             return Err(BoundaryStageError::NoSession(batch.processor));
-        };
-        let pin = session.provenance();
+        }
+        let pin = node
+            .boundary
+            .as_ref()
+            .expect("boundary presence checked before scheduled staging")
+            .provenance();
         let current = PrecisionProvenance::new(pin.instance(), pin.node(), capability, generation);
         let epoch = node.transport.clock_epoch();
-        let mut boundary_commands = Vec::with_capacity(batch.commands.len());
-        let mut evidence = Vec::with_capacity(batch.commands.len());
-        for scheduled in &batch.commands {
-            let offset = u64::from(scheduled.offset_frames);
-            let frame = batch
-                .window_start_frame
-                .checked_add(offset)
-                .ok_or(BoundaryStageError::ScheduleWindowUnavailable)?;
-            let absolute_apply = EngineFrame::new(epoch, frame);
-            let raw = node.next_schedule_correlation;
-            let correlation = ScheduleCorrelationToken::try_new(raw)
-                .ok_or(BoundaryStageError::CorrelationExhausted)?;
-            node.next_schedule_correlation = raw
-                .checked_add(1)
-                .ok_or(BoundaryStageError::CorrelationExhausted)?;
-            boundary_commands.push(ScheduledBoundaryCommand {
-                command: scheduled.command,
-                window_offset: offset,
-                apply_at: absolute_apply,
-                correlation,
-            });
-            evidence.push(ScheduledControlItemEvidence {
-                offset_frames: scheduled.offset_frames,
-                absolute_apply,
-                command: scheduled.command,
-                correlation,
-            });
+        let mut boundary_commands = Vec::with_capacity(batch.items.len());
+        let mut command_evidence = Vec::new();
+        let mut install_evidence = Vec::new();
+        let minting_result = (|| -> Result<(), BoundaryStageError> {
+            for (order, item) in batch.items.iter().enumerate() {
+                let offset = u64::from(item.offset_frames());
+                let frame = batch
+                    .window_start_frame
+                    .checked_add(offset)
+                    .ok_or(BoundaryStageError::ScheduleWindowUnavailable)?;
+                let absolute_apply = EngineFrame::new(epoch, frame);
+                let raw = node.next_schedule_correlation;
+                let correlation = ScheduleCorrelationToken::try_new(raw)
+                    .ok_or(BoundaryStageError::CorrelationExhausted)?;
+                node.next_schedule_correlation = raw
+                    .checked_add(1)
+                    .ok_or(BoundaryStageError::CorrelationExhausted)?;
+                match item {
+                    ScheduledControlBatchItem::Transport(scheduled) => {
+                        boundary_commands.push(ScheduledBoundaryItem::Transport(
+                            ScheduledBoundaryCommand {
+                                command: scheduled.command,
+                                window_offset: offset,
+                                apply_at: absolute_apply,
+                                correlation,
+                            },
+                        ));
+                        command_evidence.push(ScheduledControlItemEvidence {
+                            order,
+                            offset_frames: scheduled.offset_frames,
+                            absolute_apply,
+                            command: scheduled.command,
+                            correlation,
+                        });
+                    }
+                    ScheduledControlBatchItem::Automation(scheduled) => {
+                        let targets: Vec<ParameterTargetId> = node
+                            .session
+                            .bindings()
+                            .map(|binding| binding.synvelis_target)
+                            .filter(|target| {
+                                project.control.targets.get(target).is_some_and(|target| {
+                                    target.owner == ControlOwner::Processor(batch.processor)
+                                })
+                            })
+                            .collect();
+                        if targets.is_empty() {
+                            Err(BoundaryStageError::Dispatch(DispatchError::Empty))?;
+                        }
+                        let mut writes = Vec::with_capacity(targets.len());
+                        for target in targets {
+                            let event = node
+                                .session
+                                .eval_event(
+                                    project,
+                                    &surface.plan,
+                                    &mut surface.scratch,
+                                    target,
+                                    scheduled.pos,
+                                    None,
+                                    scheduled.position,
+                                    ParamWriteMeans::TimedEvent,
+                                )
+                                .map_err(BoundaryStageError::Binding)?;
+                            let binding = node
+                                .session
+                                .binding(target)
+                                .cloned()
+                                .ok_or(BindingError::TargetNotBound)
+                                .map_err(BoundaryStageError::Binding)?;
+                            writes.push((binding, event, None));
+                        }
+                        let validated = Self::validate_batch(node, &writes)
+                            .map_err(BoundaryStageError::Binding)?;
+                        let minted = node
+                            .dispatch
+                            .mint_param_plan_with_transport_generations(&validated)
+                            .map_err(BoundaryStageError::Dispatch)?;
+                        boundary_commands.push(ScheduledBoundaryItem::InstallPlan {
+                            plan: Arc::clone(&minted.plan),
+                            window_offset: offset,
+                            apply_at: absolute_apply,
+                            correlation,
+                            capability_generation: minted.capability_generation,
+                        });
+                        install_evidence.push(ScheduledPlanInstallEvidence {
+                            order,
+                            kind: ScheduledPlanKind::AutomationParams,
+                            offset_frames: scheduled.offset_frames,
+                            absolute_apply,
+                            plan_generation: minted.plan.generation,
+                            capability_generation: minted.capability_generation,
+                            correlation,
+                        });
+                        node.dispatch.prepare_scheduled_install(
+                            correlation,
+                            ScheduledPlanKind::AutomationParams,
+                            minted,
+                            absolute_apply,
+                        );
+                    }
+                    ScheduledControlBatchItem::MusicalPlanInstall(scheduled) => {
+                        let source =
+                            compile_project_musical_transport(project).map_err(|error| {
+                                BoundaryStageError::MusicalTransportUnavailable(error.to_string())
+                            })?;
+                        let minted = node
+                            .dispatch
+                            .mint_musical_refresh_plan_with_source(source)
+                            .map_err(BoundaryStageError::Dispatch)?;
+                        boundary_commands.push(ScheduledBoundaryItem::InstallPlan {
+                            plan: Arc::clone(&minted.plan),
+                            window_offset: offset,
+                            apply_at: absolute_apply,
+                            correlation,
+                            capability_generation: minted.capability_generation,
+                        });
+                        install_evidence.push(ScheduledPlanInstallEvidence {
+                            order,
+                            kind: ScheduledPlanKind::MusicalRefresh,
+                            offset_frames: scheduled.offset_frames,
+                            absolute_apply,
+                            plan_generation: minted.plan.generation,
+                            capability_generation: minted.capability_generation,
+                            correlation,
+                        });
+                        node.dispatch.prepare_scheduled_install(
+                            correlation,
+                            ScheduledPlanKind::MusicalRefresh,
+                            minted,
+                            absolute_apply,
+                        );
+                    }
+                    ScheduledControlBatchItem::MidiPlanInstall(scheduled) => {
+                        let minted = node
+                            .dispatch
+                            .mint_current_midi_plan()
+                            .map_err(BoundaryStageError::Dispatch)?;
+                        boundary_commands.push(ScheduledBoundaryItem::InstallPlan {
+                            plan: Arc::clone(&minted.plan),
+                            window_offset: offset,
+                            apply_at: absolute_apply,
+                            correlation,
+                            capability_generation: minted.capability_generation,
+                        });
+                        install_evidence.push(ScheduledPlanInstallEvidence {
+                            order,
+                            kind: ScheduledPlanKind::MidiClip,
+                            offset_frames: scheduled.offset_frames,
+                            absolute_apply,
+                            plan_generation: minted.plan.generation,
+                            capability_generation: minted.capability_generation,
+                            correlation,
+                        });
+                        node.dispatch.prepare_scheduled_install(
+                            correlation,
+                            ScheduledPlanKind::MidiClip,
+                            minted,
+                            absolute_apply,
+                        );
+                    }
+                }
+            }
+            Ok(())
+        })();
+        if let Err(error) = minting_result {
+            node.dispatch.rollback_prepared_installs(
+                &install_evidence
+                    .iter()
+                    .map(|evidence| evidence.correlation)
+                    .collect::<Vec<_>>(),
+            );
+            return Err(error);
         }
+        let session = node
+            .boundary
+            .as_ref()
+            .expect("boundary presence checked before scheduled staging");
         let plan = session
             .stage_window_scheduled_group(
                 node.dispatch.control(),
@@ -2325,16 +2573,32 @@ impl RoutingControlDispatch {
                 boundaries,
                 &boundary_commands,
             )
-            .map_err(BoundaryStageError::Session)?;
-        node.staged_transport.extend(
-            batch
-                .commands
+            .map_err(BoundaryStageError::Session)
+            .inspect_err(|_| {
+                node.dispatch.rollback_prepared_installs(
+                    &install_evidence
+                        .iter()
+                        .map(|evidence| evidence.correlation)
+                        .collect::<Vec<_>>(),
+                );
+            })?;
+        node.dispatch.mark_scheduled_group_queued(
+            install_evidence
                 .iter()
-                .map(|command| (command.command, u64::from(command.offset_frames))),
+                .map(|evidence| evidence.correlation)
+                .collect(),
         );
+        node.staged_transport
+            .extend(batch.items.iter().filter_map(|item| match item {
+                ScheduledControlBatchItem::Transport(command) => {
+                    Some((command.command, u64::from(command.offset_frames)))
+                }
+                _ => None,
+            }));
         Ok(ScheduledControlStageReport {
             plan,
-            commands: evidence,
+            commands: command_evidence,
+            installs: install_evidence,
         })
     }
 
@@ -3075,27 +3339,24 @@ impl RoutingControlDispatch {
         }
     }
 
-    /// Dispatches one validated batch, preserving the existing
-    /// [`PluginBindingSession::dispatch`] path byte-for-byte when every
-    /// write is unbound. A generation-bound write needs the richer
-    /// dispatcher input, so its batch is validated against the same
-    /// session pins here before minting the plan; validation remains
-    /// atomic and nothing is staged on the first mismatch.
-    fn dispatch_batch(
-        node: &mut NodeSurface,
+    /// Validates a batch against the node/session pins and lowers it to
+    /// dispatcher input. Validation is atomic; no plan is minted or
+    /// staged on the first mismatch.
+    fn validate_batch(
+        node: &NodeSurface,
         writes: &[(
             PluginParameterBinding,
             TimedParamEvent,
             Option<TransportGeneration>,
         )],
-    ) -> Result<Arc<TransportPlan<EventKind>>, BindingError> {
-        if writes.iter().all(|(_, _, generation)| generation.is_none()) {
-            let unbound: Vec<(PluginParameterBinding, TimedParamEvent)> = writes
-                .iter()
-                .map(|(binding, event, _)| (binding.clone(), *event))
-                .collect();
-            return node.dispatch.dispatch_with_session(&node.session, &unbound);
-        }
+    ) -> Result<
+        Vec<(
+            ParameterTargetId,
+            TimedParamEvent,
+            Option<TransportGeneration>,
+        )>,
+        BindingError,
+    > {
         if writes.is_empty() {
             return Err(DispatchError::Empty.into());
         }
@@ -3150,14 +3411,34 @@ impl RoutingControlDispatch {
                 .into());
             }
         }
-        let batch: Vec<(
-            ParameterTargetId,
-            TimedParamEvent,
-            Option<TransportGeneration>,
-        )> = writes
+        Ok(writes
             .iter()
             .map(|(binding, event, generation)| (binding.synvelis_target, *event, *generation))
-            .collect();
+            .collect())
+    }
+
+    /// Dispatches one validated batch, preserving the existing
+    /// [`PluginBindingSession::dispatch`] path byte-for-byte when every
+    /// write is unbound. A generation-bound write needs the richer
+    /// dispatcher input, so its batch is validated against the same
+    /// session pins here before minting the plan; validation remains
+    /// atomic and nothing is staged on the first mismatch.
+    fn dispatch_batch(
+        node: &mut NodeSurface,
+        writes: &[(
+            PluginParameterBinding,
+            TimedParamEvent,
+            Option<TransportGeneration>,
+        )],
+    ) -> Result<Arc<TransportPlan<EventKind>>, BindingError> {
+        if writes.iter().all(|(_, _, generation)| generation.is_none()) {
+            let unbound: Vec<(PluginParameterBinding, TimedParamEvent)> = writes
+                .iter()
+                .map(|(binding, event, _)| (binding.clone(), *event))
+                .collect();
+            return node.dispatch.dispatch_with_session(&node.session, &unbound);
+        }
+        let batch = Self::validate_batch(node, writes)?;
         node.dispatch
             .dispatch_with_transport_generations(&batch)
             .map_err(BindingError::Dispatch)

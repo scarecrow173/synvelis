@@ -1,0 +1,61 @@
+lane_id: lane13-test-tim03-l1
+execution_command: mise run test-tim03-l1
+pwd: /g/orca/workspaces/synvelis/sv127-tim03-s2
+os: MINGW64_NT-10.0-26300
+arch: x86_64
+started_utc: 2026-12-06T15:51:59Z
+start_head: df38545fbd1755dbb6cc64810aa492a338d78a7f
+start_status_begin
+## feat/127-tim03-s2-plan-params-midi...origin/feat/127-tim03-s2-plan-params-midi [ahead 13]
+?? evidence/sv127/tim03-s2-scheduled-plan-control/__pycache__/
+?? evidence/sv127/tim03-s2-scheduled-plan-control/artifact-jsonl-validation.md
+?? evidence/sv127/tim03-s2-scheduled-plan-control/build-lane-ledger.mjs
+?? evidence/sv127/tim03-s2-scheduled-plan-control/build-pr-body.mjs
+?? evidence/sv127/tim03-s2-scheduled-plan-control/evidence-sha-chain.md
+?? evidence/sv127/tim03-s2-scheduled-plan-control/finalize-round2.py
+?? evidence/sv127/tim03-s2-scheduled-plan-control/fmt-check-mirror.md
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/
+?? evidence/sv127/tim03-s2-scheduled-plan-control/out-of-lease-artifact-disposition.md
+?? evidence/sv127/tim03-s2-scheduled-plan-control/round2-verification-plan.md
+?? evidence/sv127/tim03-s2-scheduled-plan-control/run-lane.sh
+?? evidence/sv127/tim03-s2-scheduled-plan-control/run-round2-lanes.sh
+?? evidence/sv127/tim03-s2-scheduled-plan-control/separator-disposition.md
+?? evidence/sv127/tim03-s2-scheduled-plan-control/stale-s1-artifact-disposition.md
+?? evidence/sv127/tim03-s2-scheduled-plan-control/validate-artifact-jsonl.mjs
+start_status_end
+--- command output begin ---
+[test-tim03-l1] $ cargo build --locked -p synvelis-plugin-test-l1-runner && cargo test --locked -p synvelis-app --test tim03_l1_process_oracle -- --ignored --test-threads=1 --nocapture
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.40s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.75s
+     Running tests\tim03_l1_process_oracle.rs (target\debug\deps\tim03_l1_process_oracle-9654b1ebafc8894a.exe)
+
+running 2 tests
+test tim03_l1_clap_production_wiring_and_limited_process_oracle ... tim03-l1-process-oracle {"artifact":"G:\\orca\\workspaces\\synvelis\\sv127-tim03-s2\\target\\debug\\ruviform_plugin_test_clap.dll","crash_hang_fault_isolation":"NotRun — outside this slice","descriptor_count":7,"endpoint_oracle":{"bus_report":"Unavailable/unverified","defined_output_membership":"pass","delivered_matched_blocks":14,"dropped_submit_deltas":0,"endpoint_attach":"pass","endpoint_detach":"pass","latency_frames":1024,"lifecycle_to_processing":"pass","lookahead_blocks":2,"matched_examples":[0.10999999940395355,0.11500000208616257,0.125,0.12999999523162842],"precision_claim":"not exact — lookahead/substitution-capable L1 pipeline","scan":"pass","substituted_blocks":8},"format":"clap","host_route":"L1 OutOfProcessSpec","process_oracle_status":"initial re-evaluation complete, limited","production":{"activation":"Active","composition_seam":"compose_routing_engine_with_out_of_process","endpoint_detach":"limited — production endpoint detach is ownership Drop during generation/application teardown; no upstream detach receipt or same-instance re-attach oracle exists after teardown","generation":1,"generation_retirement":"pass — RemoveProcessor rebuild activated a replacement generation and retired-generation plugin_state_handles is empty","lifecycle_attach":"pass — Scan/Instantiate/Initialize/Activate/StartProcessing/attach reached through PluginHostProcessors","processor":"ProcessorId(10)","replacement_generation":2,"state_handle_present":true},"runner":"G:\\orca\\workspaces\\synvelis\\sv127-tim03-s2\\target\\debug\\synvelis-plugin-test-clap-l1-runner.exe","runner_resolution":"SYNVELIS_TIM03_L1_CLAP_RUNNER","sha256":"1773864f5a649f7af22f4e873d441d64866316bbc489fd019481dca7253e355f","tempo_loop_automation_sample_accuracy":"NotRun — later TIM-03 slices","test_gain_descriptor_id":"org.ruviform-test.clap-test-gain"}
+ok
+test tim03_l1_vst3_production_wiring_and_limited_process_oracle ... tim03-l1-process-oracle {"artifact":"G:\\orca\\workspaces\\synvelis\\sv127-tim03-s2\\target\\debug\\ruviform_plugin_test_vst3.dll","crash_hang_fault_isolation":"NotRun — outside this slice","descriptor_count":8,"endpoint_oracle":{"bus_report":"Unavailable/unverified","defined_output_membership":"pass","delivered_matched_blocks":14,"dropped_submit_deltas":0,"endpoint_attach":"pass","endpoint_detach":"pass","latency_frames":1024,"lifecycle_to_processing":"pass","lookahead_blocks":2,"matched_examples":[0.10999999940395355,0.11500000208616257,0.125,0.12999999523162842],"precision_claim":"not exact — lookahead/substitution-capable L1 pipeline","scan":"pass","substituted_blocks":8},"format":"vst3","host_route":"L1 OutOfProcessSpec","process_oracle_status":"initial re-evaluation complete, limited","production":{"activation":"Active","composition_seam":"compose_routing_engine_with_out_of_process","endpoint_detach":"limited — production endpoint detach is ownership Drop during generation/application teardown; no upstream detach receipt or same-instance re-attach oracle exists after teardown","generation":1,"generation_retirement":"pass — RemoveProcessor rebuild activated a replacement generation and retired-generation plugin_state_handles is empty","lifecycle_attach":"pass — Scan/Instantiate/Initialize/Activate/StartProcessing/attach reached through PluginHostProcessors","processor":"ProcessorId(10)","replacement_generation":2,"state_handle_present":true},"runner":"G:\\orca\\workspaces\\synvelis\\sv127-tim03-s2\\target\\debug\\synvelis-plugin-test-vst3-l1-runner.exe","runner_resolution":"SYNVELIS_TIM03_L1_VST3_RUNNER","sha256":"a4e2937540e6fe59762fd1ddff18b2cfb2b8d3c6afe8bef8dcceffc62f9d542d","tempo_loop_automation_sample_accuracy":"NotRun — later TIM-03 slices","test_gain_descriptor_id":"218a4f6d7c3b059ef1a24c68b9d37e51"}
+ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.25s
+
+--- command output end ---
+exit_code: 0
+finished_utc: 2026-12-06T15:52:03Z
+end_head: df38545fbd1755dbb6cc64810aa492a338d78a7f
+end_status_begin
+## feat/127-tim03-s2-plan-params-midi...origin/feat/127-tim03-s2-plan-params-midi [ahead 13]
+?? evidence/sv127/tim03-s2-scheduled-plan-control/__pycache__/
+?? evidence/sv127/tim03-s2-scheduled-plan-control/artifact-jsonl-validation.md
+?? evidence/sv127/tim03-s2-scheduled-plan-control/build-lane-ledger.mjs
+?? evidence/sv127/tim03-s2-scheduled-plan-control/build-pr-body.mjs
+?? evidence/sv127/tim03-s2-scheduled-plan-control/evidence-sha-chain.md
+?? evidence/sv127/tim03-s2-scheduled-plan-control/finalize-round2.py
+?? evidence/sv127/tim03-s2-scheduled-plan-control/fmt-check-mirror.md
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/
+?? evidence/sv127/tim03-s2-scheduled-plan-control/out-of-lease-artifact-disposition.md
+?? evidence/sv127/tim03-s2-scheduled-plan-control/round2-verification-plan.md
+?? evidence/sv127/tim03-s2-scheduled-plan-control/run-lane.sh
+?? evidence/sv127/tim03-s2-scheduled-plan-control/run-round2-lanes.sh
+?? evidence/sv127/tim03-s2-scheduled-plan-control/separator-disposition.md
+?? evidence/sv127/tim03-s2-scheduled-plan-control/stale-s1-artifact-disposition.md
+?? evidence/sv127/tim03-s2-scheduled-plan-control/validate-artifact-jsonl.mjs
+end_status_end

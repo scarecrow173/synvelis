@@ -25,7 +25,7 @@ use synvelis_app::engine::{
 use synvelis_app::{ProductOutOfProcessPlugin, SynvelisApp};
 use synvelis_player::process_boundary::BoundarySessionError;
 use synvelis_player::routing_control::{
-    BoundaryStageError, ScheduledControlBatch, ScheduledTransportControl,
+    BoundaryStageError, ScheduledControlBatch, ScheduledControlBatchItem, ScheduledTransportControl,
 };
 use synvelis_player::{BoundaryDeclaration, TimingPrecision};
 use synvelis_project::{BeatPoint, PpqnConversionPolicy, ProcessorId, ProjectOp};
@@ -215,6 +215,7 @@ fn click_law_json(
 fn scheduled_request(position_ticks: i64, boundary: u32) -> ScheduledTransportApplicationRequest {
     let schedule = WindowSchedule::new(boundary);
     ScheduledTransportApplicationRequest {
+        items: Vec::new(),
         commands: vec![
             ScheduledTransportApplicationCommand {
                 command: TransportApplicationCommand::Stop,
@@ -231,6 +232,7 @@ fn scheduled_request(position_ticks: i64, boundary: u32) -> ScheduledTransportAp
         ],
         automation: None,
         musical_plan_install: None,
+        midi_plan_install: None,
     }
 }
 
@@ -627,43 +629,70 @@ fn negative_validation_rows(
         rows.push(row);
     }
 
-    for (name, mutate) in [
-        ("unsupported-automation", 0_u8),
-        ("unsupported-musical-plan-install", 1_u8),
-    ] {
-        let mut request = scheduled_request(8 * i64::from(PROJECT_PPQN) - 8, 0);
-        if mutate == 0 {
-            request.automation = Some(synvelis_app::engine::ScheduledAutomationApplication {
-                position: beat_ticks(0),
+    // S2 makes automation, musical plan install, and MIDI plan install
+    // in-scope; the old artifact rows that reported them as unsupported
+    // would now be false negatives. Keep the negative lane on typed
+    // rejection cases that remain invalid at the public seam. Positive
+    // install delivery belongs to the S2 scheduled-plan-install matrix.
+    let mut conflict = scheduled_request(8 * i64::from(PROJECT_PPQN) - 8, 0);
+    conflict.items.push(
+        synvelis_app::engine::ScheduledTransportApplicationItem::Transport(
+            ScheduledTransportApplicationCommand {
+                command: TransportApplicationCommand::Play,
                 schedule: WindowSchedule::new(0),
-            });
-        } else {
-            request.musical_plan_install = Some(WindowSchedule::new(0));
-        }
-        let error = setup
-            .engine
-            .control_apply_transport_scheduled(
-                setup.app.workspace().session().project(),
-                setup.processor,
-                &request,
-            )
-            .expect_err("unsupported S1 field must be rejected");
-        assert!(matches!(
-            error,
-            TransportApplicationError::UnsupportedScheduledField { .. }
-        ));
-        let key = format!("{name}-W{block_frames}");
-        let mut row = base_row(probe, &key, name, block_frames, 0);
-        row["typed_rejection"] = json!(format!("{error:?}"));
-        row["silent_ignore"] = json!(false);
-        row["production_output_hash"] = json!("no-production-run-after-typed-rejection");
-        row["oracle_source"] = json!("public typed rejection contract");
-        row["duplicate_delivery_observed"] = json!(false);
-        row["missing_delivery_observed"] = json!(false);
-        row["stale_delivery_observed"] = json!(false);
-        row["verdict"] = json!("pass");
-        rows.push(row);
-    }
+            },
+        ),
+    );
+    let error = setup
+        .engine
+        .control_apply_transport_scheduled(
+            setup.app.workspace().session().project(),
+            setup.processor,
+            &conflict,
+        )
+        .expect_err("mixed canonical/legacy representations must be rejected");
+    assert!(matches!(
+        error,
+        TransportApplicationError::ConflictingScheduledFields
+    ));
+    let key = format!("conflicting-representations-W{block_frames}");
+    let mut row = base_row(probe, &key, "conflicting-representations", block_frames, 0);
+    row["typed_rejection"] = json!(format!("{error:?}"));
+    row["silent_ignore"] = json!(false);
+    row["s2_out_of_scope_fields"] = json!([]);
+    row["s2_scope_note"] = json!(
+        "automation, musical plan install, and MIDI plan install are in-scope positive-matrix rows; no public request field remains silently ignorable"
+    );
+    row["production_output_hash"] = json!("no-production-run-after-typed-rejection");
+    row["oracle_source"] = json!("public typed rejection contract");
+    row["duplicate_delivery_observed"] = json!(false);
+    row["missing_delivery_observed"] = json!(false);
+    row["stale_delivery_observed"] = json!(false);
+    row["verdict"] = json!("pass");
+    rows.push(row);
+
+    let mut empty = scheduled_request(8 * i64::from(PROJECT_PPQN) - 8, 0);
+    empty.commands.clear();
+    let error = setup
+        .engine
+        .control_apply_transport_scheduled(
+            setup.app.workspace().session().project(),
+            setup.processor,
+            &empty,
+        )
+        .expect_err("empty scheduled batch must be rejected");
+    assert!(matches!(error, TransportApplicationError::EmptyBatch));
+    let key = format!("empty-batch-W{block_frames}");
+    let mut row = base_row(probe, &key, "empty-batch", block_frames, 0);
+    row["typed_rejection"] = json!(format!("{error:?}"));
+    row["silent_ignore"] = json!(false);
+    row["production_output_hash"] = json!("no-production-run-after-typed-rejection");
+    row["oracle_source"] = json!("public typed rejection contract");
+    row["duplicate_delivery_observed"] = json!(false);
+    row["missing_delivery_observed"] = json!(false);
+    row["stale_delivery_observed"] = json!(false);
+    row["verdict"] = json!("pass");
+    rows.push(row);
     rows
 }
 
@@ -674,6 +703,7 @@ fn group_too_large_row(
 ) -> Value {
     let schedule = WindowSchedule::new(0);
     let request = ScheduledTransportApplicationRequest {
+        items: Vec::new(),
         commands: (0..65)
             .map(|_| ScheduledTransportApplicationCommand {
                 command: TransportApplicationCommand::Play,
@@ -682,6 +712,7 @@ fn group_too_large_row(
             .collect(),
         automation: None,
         musical_plan_install: None,
+        midi_plan_install: None,
     };
     let error = setup
         .engine
@@ -722,10 +753,12 @@ fn inactive_generation_row(
         processor: setup.processor,
         window_start_frame: 0,
         window_frames: u32::try_from(block_frames).unwrap(),
-        commands: vec![ScheduledTransportControl {
-            command: ruviform_media_core::TransportCommand::Play,
-            offset_frames: 0,
-        }],
+        items: vec![ScheduledControlBatchItem::Transport(
+            ScheduledTransportControl {
+                command: ruviform_media_core::TransportCommand::Play,
+                offset_frames: 0,
+            },
+        )],
     };
     let error = setup
         .engine
