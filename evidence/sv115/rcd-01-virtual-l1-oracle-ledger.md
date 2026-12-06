@@ -103,9 +103,10 @@ precedent: `fake_input_drop_fails_stop_and_preserves_verified_prefix`・
 | --- | --- | --- |
 | synthetic-L1（本 slice・fake port oracle） | Pass | 全 case・全 stream/track で Expected/Observed 記録済み |
 | rf#628-fixture variant | Pass（2026-11-15 consumer oracle slice + 2026-11-16 residual gap closure） | `scarecrow173/ruviform#628` の deterministic runtime が pinned ruviform `abb9f372` の `ruviform-audio-test` として収録され、`tests/rf628_oracle.rs`/`rf628_oracle_rt_alloc.rs` で SV-1〜SV-8 を実測（SV-7 open-fault recovery E2E・SV-8 literal stereo→2mono は 2026-11-16 slice で追加）。case 行の詳細は `issue-115-rf628-consumer-oracle-verification.md` と `issue-115-rf628-record-after-recovery-verification.md` を参照（deterministic-backend headless lane のみ） |
-| consumer virtual endpoint EXT-L3 | NotRun | harness 実装済みだが本 host に Ruviform endpoint pair 未 provisioning（`NOT_PROVISIONED`、2026-11-25 実測 exit 0）。upstream ruviform#1001 の base round-trip Pass とは分離して記録 |
+| consumer virtual endpoint EXT-L3 | Pass（baseline scope） | PR #884 / run `47554629382` が pin `543dced72218c93df510896a618024fe4eb80748` / Synvelis SHA `54e69eb73f263caf412e4e5b37c08f2482693d78` で terminal RunMetadata `result=pass`。scope は stereo→2 mono tracks、marker/RMS/latency、journal verified prefix、commit→save→reload digest chain に限定される。current pin `437aaa8a` exact Pass、fault injection、GUI、macOS/Linux、physical へ転用しない |
 | physical HW | NotRequired | 追加物理検証は通常必須外（POLICIES.md §2.1）。iD4 の real-input opt-in lane は上記のとおり構造検証として実測 Pass（oracle-grade PCM fidelity ではない） |
 | `mise run test-recording-real-input` | Pass | opt-in HW lane を実行。WASAPI 上の Audient iD4（Loop-back 1/2・Analogue 1/2）を実測し 10/10 pass（構造・continuity 検証。real PCM の内容は deterministic oracle で検証不能のため structural verification が Pass 権威 — `real_deterministic_pcm_source_records_not_run` が正直に NotRun を記録）。診断的 `--nocapture` 再実行で `real_long_capture_monitors_frame_continuity` が device/driver continuity fault（bits 0x0020、verified prefix は journal/media intact と自己分類）を 1 度観測する flaky 挙動あり、直後の再実行は 10/10 pass — real-HW 特性であり本 slice の変更とは無関係 |
+| `mise run test-recording-real-device-headless` | Pass（local Windows） | 2026-12-06 slice で追加した canonical OS-L1 lane。`real-device` compile、headless selection guard（5 件）、headless test（5 passed / 10 ignored）を実測。hardware lane は実行していない。branch CI/Daily CI の target-SHA 証拠とは分離する |
 | canonical blob publish 脚 | Deferred | `synvelis-player` 管轄。既存証拠 `crates/synvelis-player/tests/rcd02_blob_digest.rs`・`evidence/sv116/rcd-02-blob-sha256-ledger.md` を参照。本 slice で Pass 転用しない |
 
 
@@ -133,11 +134,15 @@ provisioning されていない。`mise run test-recording-virtual-endpoint` は
   `issue-115-rf628-consumer-oracle-verification.md` と
   `issue-115-rf628-record-after-recovery-verification.md` を参照。
   real OS audio・GUI・physical lane の verdict は変更しない。
-- **consumer virtual endpoint EXT-L3**: harness は実装済みだが、本 host
-  に Ruviform Cable Input/Output pair が provisioning されていないため
-  NotRun(NOT_PROVISIONED)。upstream ruviform#1001 / PR #1008 の base
-  round-trip Pass は upstream の証拠であり、Synvelis consumer EXT-L3 の
-  Pass へ転用しない — Issue #115 open 継続の根拠。
+- **consumer virtual endpoint EXT-L3**: PR #884 / run `47554629382`
+  は baseline pin `543dced72218c93df510896a618024fe4eb80748` / Synvelis
+  SHA `54e69eb73f263caf412e4e5b37c08f2482693d78` の Windows virtual
+  endpoint EXT-L3 Recorder round-trip Pass である。対象は stereo→2 mono
+  tracks、marker/RMS/latency、journal verified prefix、commit→save→reload
+  digest chain に限られる。current pin exact Pass、fault injection、
+  Punch/Loop/Arm/Monitor 全 case、GUI Option B、macOS/Linux、physical
+  device へ転用しない。2026-11-25 の `NOT_PROVISIONED` は当時の host
+  観測として残し、現在の verdict とは区別する。
 - **physical HW**: 追加物理検証は通常必須外（NotRequired）。iD4 10/10
   は既存履歴のまま。
 - **GUI（Option B）**: `synvelis-app` 層の Recorder command/UI wire の
@@ -199,3 +204,31 @@ commit → save → reload。`ErrorProbeDevice` は error callback の観測だ�
   Pass を主張しない。open-fault recovery は既存 SV-7 coverage を参照する。
 - Windows virtual endpoint EXT-L3、macOS/Linux L1 target-SHA CI、GUI、
   physical device、device-removal/eject は本 slice の証拠に混ぜない。
+
+## 2026-12-06 real-device OS-L1 CI wiring / evidence reconcile update
+
+本 update は、PR #881 fault closeout、PR #884 provisioned rerun、
+rf#1191/rf#1186 settled facts、physical lane、real-device OS-L1
+compile/headless CI wiring の境界を現在の evidence vocabulary で
+reconcile したものである。新たに virtual device-loss/fault harness を
+実行したわけではない。
+
+| Lane / evidence | Status | 境界 |
+| --- | --- | --- |
+| PR #881 headless fault closeout | Pass（deterministic backend headless lane） | Windows virtual endpoint EXT-L3 Pass、real-device OS-L1 CI Pass、physical device Pass へ転用しない |
+| PR #884 / run `47554629382` | Pass（baseline Windows virtual endpoint EXT-L3 Recorder round-trip） | pin `543dced72218c93df510896a618024fe4eb80748` / Synvelis SHA `54e69eb73f263caf412e4e5b37c08f2482693d78`。scope は stereo→2 mono tracks、marker/RMS/latency、journal verified prefix、commit→save→reload digest chain。queue full/device loss/rate change/cancel/RT error、Punch/Loop/Arm/Monitor 全 case、GUI Option B、macOS/Linux、physical device へ転用しない |
+| open-stream typed invalidation | Unsupported | 現行 virtual endpoint architecture の正式 Unsupported。device recreation + re-enumeration + manual clean reopen の Pass を typed invalidation Pass に読み替えない。Fail に格下げしない |
+| positive overflow injection | Unsupported | rf#1186 の正式 Unsupported。Pass/Fail を再判定しない |
+| consumer lane fault capability artifact | NotRun（lane 境界） | consumer lane は Ruviform fault-case harness の eject、`Invoke-FaultCases.ps1`、positive overflow injection を実行しない。capability/eject 系 artifact が出ないのは failure ではない。cleanup log の devnode remove は通常 unprovision であり、rf#1191 remove/recreate fallback の証拠ではない |
+| physical Audient iD4 10/10 | Pass（既存履歴の構造・continuity 検証） | deterministic PCM fidelity、virtual EXT-L3 Pass、real-device OS-L1 Pass へ転用しない。physical lane を Required に変更しない |
+| `mise run test-recording-real-device-headless` | Pass（local Windows、2026-12-06） | 本 slice が配線した canonical OS-L1 lane。`real-device` compile、headless selection guard、非 ignored headless test を束ねる。`real_lane::` ignored hardware lane は実行しない |
+| 3OS branch CI | NotRun（本 evidence 作成時点） | branch CI は branch target SHA で証拠を取る。run ID、SHA、ubuntu/windows/macOS outcome は PR 本文 `## Verification` に記録する |
+| merge 後 main target-SHA CI | NotRun（integration gate） | 最終証拠は既存 ci/daily-ci を使って Coordinator が収集する。local Pass や branch CI Pass を main/Daily CI Pass に転用しない |
+
+OS-L1 lane の local observation は Windows 11 x86_64、rustc 1.99.1、
+merged origin/main `64793031a1618494324113cff0cc26e203cdf94d`、
+local validation merge tree `5005330fbc82752fc9e36e5cd736596342c3100d`、
+ruviform pin `437aaa8a` で行った。guard は `--list --skip 'real_lane::'` 後の
+`: test$` 行を 5 件数えた。test 実行は `--ignored` / `--include-ignored`
+を付けず、5 passed / 10 ignored だった。詳細は
+`evidence/sv115/real-device-osl1-ci/verification.md` に記録する。
