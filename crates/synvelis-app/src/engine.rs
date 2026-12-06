@@ -309,7 +309,10 @@ pub struct ScheduledTransportApplicationRequest {
     pub midi_plan_install: Option<WindowSchedule>,
 }
 
-/// Which optional scheduled request field S1 does not implement.
+/// Which optional scheduled request field is not implemented by the
+/// active scheduled-control slice. S2 implements automation, musical
+/// plan install, and MIDI plan install; this enum remains so future
+/// genuinely out-of-scope fields fail closed rather than being ignored.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum ScheduledUnsupportedField {
     /// Scheduled automation evaluation.
@@ -469,7 +472,7 @@ impl std::fmt::Display for TransportApplicationError {
             Self::UnsupportedScheduledField { field } => {
                 write!(
                     f,
-                    "scheduled transport field {field:?} is not implemented in S1"
+                    "scheduled transport field {field:?} is not implemented by this control slice"
                 )
             }
             Self::ScheduleOutOfWindow {
@@ -1518,17 +1521,18 @@ impl<B: SessionRoutingBackend + ProbeTracePort> SessionRoutingEngine<B> {
     /// epoch-scoped `EngineFrame`; callers can inspect it in evidence
     /// but cannot feed absolute frames back into this API.
     ///
-    /// `automation` and `musical_plan_install` are part of the approved
-    /// request shape but are outside S1. `Some` is a typed
-    /// [`TransportApplicationError::UnsupportedScheduledField`], never
-    /// a silent ignore. Staging uses one upstream atomic scheduled
-    /// control group; enqueue/oracle failure leaves mirror, ledger, and
-    /// trace state untouched.
+    /// Automation, musical plan install, and MIDI plan install are
+    /// implemented by the S2 scheduled-control slice. Any genuinely
+    /// unsupported future request field must remain a typed
+    /// [`TransportApplicationError::UnsupportedScheduledField`], never a
+    /// silent ignore. Staging uses one upstream atomic scheduled control
+    /// group; enqueue/oracle failure leaves mirror, ledger, and trace
+    /// state untouched.
     ///
     /// # Errors
     /// [`TransportApplicationError`] for the legacy conversion/window
-    /// failures plus empty batches, unsupported S1 fields, and typed
-    /// out-of-window schedule coordinates.
+    /// failures plus empty batches, unsupported scheduled fields, and
+    /// typed out-of-window schedule coordinates.
     #[expect(
         clippy::too_many_lines,
         reason = "legacy normalization, beat conversion, caller-order batch construction, and atomic staging form one transaction"
