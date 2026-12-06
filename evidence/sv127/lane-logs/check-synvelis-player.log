@@ -1,0 +1,5 @@
+[check] $ cargo check --locked --all-targets -p synvelis-player
+    Checking synvelis-player v0.1.0 (G:\orca\workspaces\synvelis\sv127-tim03-s1\crates\synvelis-player)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 5.47s
+mbx[cache]: 0 hits, 2 misses, 62 not looked up, 64 incremental; 0 B downloaded, 0 B uploaded, 0 B stored locally
+mbx[savings]: lent the same 1002.3 GiB to every checkout at once. none of them has checked.

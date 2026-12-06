@@ -1,0 +1,15 @@
+fmt-check	1
+check-synvelis-player	0
+check-synvelis-app	0
+lint-synvelis-player	0
+lint-synvelis-app	0
+test-synvelis-player	0
+test-synvelis-app	0
+test-tim03-l1	0
+test-tim03-transport	0
+test-tim03-frame-boundary-matrix	0
+test-rt	0
+check-headless-deps	0
+check-ruviform-rev	0
+lint-actions	0
+test-msrv	0

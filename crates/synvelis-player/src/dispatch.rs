@@ -23,12 +23,12 @@ use ruviform_audio_plugin_bridge::{
     DispatchStage, FrameBaseMismatch, InstallPlanError, InstallValidatedPlanError, NodeReport,
     ParamBinding, ParamDispatchLedger, ParamPlanValidationError, ParamTargetTable,
     ParamValueObservation, ParamWriteToken, ParamWriteValidationError, ParameterObservationError,
-    PluginNodeControl, TargetId, TargetResolution,
+    PluginNodeControl, ScheduledControlRejectionKind, TargetId, TargetResolution,
 };
 use ruviform_graph::NodeId;
 use ruviform_media_core::{
-    EngineFrame, MediaTime, MidiEvent, PlanGeneration, TimeBase, TransportCommand,
-    TransportGeneration, TransportPlan, TransportPlanBuilder, TransportSpan,
+    EngineFrame, MediaTime, MidiEvent, PlanGeneration, ScheduleCorrelationToken, TimeBase,
+    TransportCommand, TransportGeneration, TransportPlan, TransportPlanBuilder, TransportSpan,
 };
 use ruviform_plugin_core::{
     CapabilityGeneration, EventKind, ParamId, ParamInfo, ParamWriteMeans, ParamWriteRejection,
@@ -135,6 +135,35 @@ pub(crate) fn in_range(target: ParameterTargetId) -> bool {
     target.raw() <= u128::from(u64::MAX)
 }
 
+/// One atomic scheduled-control group resolution drained from a node.
+///
+/// `Accepted` is group validation/commit evidence only, not per-item
+/// application. Terminal item outcomes are the rejection variants plus
+/// ordinary scheduler receipts whose correlation echo identifies the
+/// applied item.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum ScheduledControlObservation {
+    /// The upstream node validated and committed the whole group.
+    Accepted {
+        /// Node-local group sequence.
+        group: u64,
+    },
+    /// The upstream node atomically rejected the whole group. Every
+    /// item receives one terminal report in enqueue order.
+    Rejected {
+        /// Node-local group sequence.
+        group: u64,
+        /// Zero-based item index within the group.
+        item: usize,
+        /// Typed root cause or `GroupAborted` for sibling items.
+        kind: ScheduledControlRejectionKind,
+        /// Consumer-minted correlation token echoed verbatim.
+        correlation: ScheduleCorrelationToken,
+        /// Absolute epoch-scoped apply coordinate echoed verbatim.
+        apply_at: EngineFrame,
+    },
+}
+
 /// The drained result of one [`ParamDispatch::observe_cycle`]:
 /// latest per-target ledger observations plus every scheduler
 /// receipt drained this cycle. Receipts are `Copy` projections —
@@ -147,6 +176,9 @@ pub struct DispatchCycle {
     /// Every [`ruviform_media_core::AppliedReceipt`] drained this
     /// cycle, in drain order.
     pub receipts: Vec<ruviform_media_core::AppliedReceipt>,
+    /// Every atomic scheduled-control group resolution drained this
+    /// cycle, in report drain order.
+    pub scheduled_control: Vec<ScheduledControlObservation>,
 }
 
 /// The non-RT dispatch orchestrator for one attached plugin node.
@@ -986,9 +1018,30 @@ impl ParamDispatch {
     ) -> DispatchCycle {
         let reports = self.control.drain_reports();
         let mut receipts = Vec::new();
+        let mut scheduled_control = Vec::new();
         for report in &reports {
             match report {
                 NodeReport::Receipt(receipt) => receipts.push(*receipt),
+                NodeReport::ScheduledControlAccepted { group } => {
+                    scheduled_control.push(ScheduledControlObservation::Accepted { group: *group });
+                    self.ledger.apply_report(report);
+                }
+                NodeReport::ScheduledControlRejected {
+                    group,
+                    item,
+                    kind,
+                    correlation,
+                    apply_at,
+                } => {
+                    scheduled_control.push(ScheduledControlObservation::Rejected {
+                        group: *group,
+                        item: *item,
+                        kind: *kind,
+                        correlation: *correlation,
+                        apply_at: *apply_at,
+                    });
+                    self.ledger.apply_report(report);
+                }
                 NodeReport::UndeliverableSpan { .. }
                 | NodeReport::EventScratchOverflow
                 | NodeReport::EndpointError { .. } => {}
@@ -1034,6 +1087,7 @@ impl ParamDispatch {
                 .map(|(tid, obs)| (ParameterTargetId::new(u128::from(tid.0)), obs))
                 .collect(),
             receipts,
+            scheduled_control,
         }
     }
 
