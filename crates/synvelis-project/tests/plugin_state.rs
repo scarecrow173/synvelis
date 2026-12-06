@@ -1228,7 +1228,9 @@ fn old_schema_v1_reader_rejects_ordered_bytes_without_data_loss() {
     let legacy_bytes = serde_json::to_vec(&legacy).unwrap();
     let decoded = serde_json::from_slice::<OldReaderManifest>(&legacy_bytes).unwrap();
     assert_eq!(decoded.schema_version, PLUGIN_STATE_SCHEMA_VERSION);
+    assert_eq!(decoded.project_id, c.live().project_id);
     assert_eq!(decoded.project_revision, c.live_revision().0);
+    assert_eq!(decoded.project_head, None);
     assert_eq!(decoded.entries.len(), 1);
 }
 
