@@ -1,0 +1,110 @@
+recorded_at_utc=2026-12-06T09:56:00Z
+
+## git identity
+HEAD=04162dc291e07648432edf869f9e0f04e4eabb97
+origin/main=04162dc291e07648432edf869f9e0f04e4eabb97
+branch=proof/659-kgj01-replay-slice34
+
+## wsl free -h
+               total        used        free      shared  buff/cache   available
+Mem:            31Gi       986Mi        30Gi        29Mi       346Mi        30Gi
+Swap:          8.0Gi        55Mi       7.9Gi
+
+## wsl top rss processes
+your 131072x1 screen size is bogus. expect trouble
+    PID   RSS COMMAND         COMMAND
+    851 13824 systemd-journal /usr/lib/systemd/systemd-journald
+    195  9472 unattended-upgr /usr/bin/python3 /usr/share/unattended-upgrades/unattended-upgrade-shutdown --wait-for-signal
+      1  7916 systemd         /sbin/init
+    667  7680 docker-desktop- /run/docker-desktop/docker-desktop-user-distro proxy --distro-name Ubuntu --docker-desktop-root /mnt/wsl/docker-desktop C:\Program Files\Docker\Docker\resources
+    150  4352 systemd-resolve /usr/lib/systemd/systemd-resolved
+    341  4160 systemd         /usr/lib/systemd/systemd --user
+    449  4148 systemd         /usr/lib/systemd/systemd --user
+  30332  3840 ps              ps -eo pid,rss,comm,args --sort=-rss
+     92  3584 systemd-udevd   /usr/lib/systemd/systemd-udevd
+  30325  3564 (udev-worker)   (udev-worker)
+  30326  3564 (udev-worker)   (udev-worker)
+  30327  3564 (udev-worker)   (udev-worker)
+  30328  3564 (udev-worker)   (udev-worker)
+    151  3072 systemd-timesyn /usr/lib/systemd/systemd-timesyncd
+    165  3072 systemd-logind  /usr/lib/systemd/systemd-logind
+    178  2432 rsyslogd        /usr/sbin/rsyslogd -n -iNONE
+    482  1920 bash            -bash
+    367  1664 bash            -bash
+    342  1472 (sd-pam)        (sd-pam)
+    450  1460 (sd-pam)        (sd-pam)
+    157  1408 cron            /usr/sbin/cron -f -P
+      2  1152 init-systemd(Ub /init
+
+## windows cbmc/kani processes
+情報: 指定された条件に一致するタスクは実行されていません。
+情報: 指定された条件に一致するタスクは実行されていません。
+
+--- new-proof precheck UTC2026-12-06T10:00:33Z
+               total        used        free      shared  buff/cache   available
+Mem:            31Gi       984Mi        30Gi        29Mi       346Mi        30Gi
+Swap:          8.0Gi        55Mi       7.9Gi
+your 131072x1 screen size is bogus. expect trouble
+    PID     ELAPSED   RSS COMMAND         COMMAND
+    851    09:27:28 13824 systemd-journal /usr/lib/systemd/systemd-journald
+    195    09:36:58  9472 unattended-upgr /usr/bin/python3 /usr/share/unattended-upgrades/unattended-upgrade-shutdown --wait-for-signal
+      1    09:36:59  7916 systemd         /sbin/init
+    667    09:36:54  7680 docker-desktop- /run/docker-desktop/docker-desktop-user-distro proxy --distro-name Ubuntu --docker-desktop-root /mnt/wsl/docker-desktop C:\Program Files\Docker\Docker\resources
+    150    09:36:58  4352 systemd-resolve /usr/lib/systemd/systemd-resolved
+    341    09:36:57  4160 systemd         /usr/lib/systemd/systemd --user
+    449    09:36:56  4148 systemd         /usr/lib/systemd/systemd --user
+  30347       00:00  3840 ps              ps -eo pid,etime,rss,comm,args --sort=-rss
+     92    09:36:59  3584 systemd-udevd   /usr/lib/systemd/systemd-udevd
+  30340       00:00  3564 (udev-worker)   (udev-worker)
+  30341       00:00  3564 (udev-worker)   (udev-worker)
+  30342       00:00  3564 (udev-worker)   (udev-worker)
+  30344       00:00  3564 (udev-worker)   (udev-worker)
+    151    09:36:58  3072 systemd-timesyn /usr/lib/systemd/systemd-timesyncd
+    165    09:36:58  3072 systemd-logind  /usr/lib/systemd/systemd-logind
+    178    09:36:58  2432 rsyslogd        /usr/sbin/rsyslogd -n -iNONE
+
+--- regression precheck UTC2026-12-06T10:11:20Z
+               total        used        free      shared  buff/cache   available
+Mem:            31Gi       990Mi        29Gi        29Mi       1.4Gi        30Gi
+Swap:          8.0Gi        55Mi       7.9Gi
+your 131072x1 screen size is bogus. expect trouble
+    PID     ELAPSED   RSS COMMAND         COMMAND
+    851    09:37:26 13824 systemd-journal /usr/lib/systemd/systemd-journald
+    195    09:46:55  9472 unattended-upgr /usr/bin/python3 /usr/share/unattended-upgrades/unattended-upgrade-shutdown --wait-for-signal
+      1    09:46:56  7916 systemd         /sbin/init
+    667    09:46:51  7680 docker-desktop- /run/docker-desktop/docker-desktop-user-distro proxy --distro-name Ubuntu --docker-desktop-root /mnt/wsl/docker-desktop C:\Program Files\Docker\Docker\resources
+    341    09:46:54  4928 systemd         /usr/lib/systemd/systemd --user
+    449    09:46:54  4916 systemd         /usr/lib/systemd/systemd --user
+    150    09:46:56  4352 systemd-resolve /usr/lib/systemd/systemd-resolved
+  31624       00:00  3840 ps              ps -eo pid,etime,rss,comm,args --sort=-rss
+     92    09:46:56  3584 systemd-udevd   /usr/lib/systemd/systemd-udevd
+  31617       00:00  3564 (udev-worker)   (udev-worker)
+  31618       00:00  3564 (udev-worker)   (udev-worker)
+  31619       00:00  3564 (udev-worker)   (udev-worker)
+  31620       00:00  3564 (udev-worker)   (udev-worker)
+    151    09:46:56  3072 systemd-timesyn /usr/lib/systemd/systemd-timesyncd
+    165    09:46:55  3072 systemd-logind  /usr/lib/systemd/systemd-logind
+    178    09:46:55  2432 rsyslogd        /usr/sbin/rsyslogd -n -iNONE
+
+--- mutation precheck UTC2026-12-06T10:44:20Z
+               total        used        free      shared  buff/cache   available
+Mem:            31Gi       999Mi        29Gi        29Mi       1.6Gi        30Gi
+Swap:          8.0Gi        55Mi       7.9Gi
+your 131072x1 screen size is bogus. expect trouble
+    PID     ELAPSED   RSS COMMAND         COMMAND
+    851    10:09:54 13952 systemd-journal /usr/lib/systemd/systemd-journald
+    195    10:19:24  9472 unattended-upgr /usr/bin/python3 /usr/share/unattended-upgrades/unattended-upgrade-shutdown --wait-for-signal
+      1    10:19:25  7916 systemd         /sbin/init
+    667    10:19:19  7680 docker-desktop- /run/docker-desktop/docker-desktop-user-distro proxy --distro-name Ubuntu --docker-desktop-root /mnt/wsl/docker-desktop C:\Program Files\Docker\Docker\resources
+    341    10:19:22  4928 systemd         /usr/lib/systemd/systemd --user
+    449    10:19:22  4916 systemd         /usr/lib/systemd/systemd --user
+    150    10:19:24  4352 systemd-resolve /usr/lib/systemd/systemd-resolved
+  39285       00:00  3840 ps              ps -eo pid,etime,rss,comm,args --sort=-rss
+     92    10:19:24  3584 systemd-udevd   /usr/lib/systemd/systemd-udevd
+  39277       00:00  3564 (udev-worker)   (udev-worker)
+  39279       00:00  3564 (udev-worker)   (udev-worker)
+  39280       00:00  3564 (udev-worker)   (udev-worker)
+  39282       00:00  3564 (udev-worker)   (udev-worker)
+    151    10:19:24  3072 systemd-timesyn /usr/lib/systemd/systemd-timesyncd
+    165    10:19:24  3072 systemd-logind  /usr/lib/systemd/systemd-logind
+    178    10:19:24  2432 rsyslogd        /usr/sbin/rsyslogd -n -iNONE

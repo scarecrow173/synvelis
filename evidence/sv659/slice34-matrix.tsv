@@ -1,0 +1,10 @@
+parent_filter	filter	n	P	T	Q	first	second	expected_stop	prefix	records	requirement	verdict	receipt	verification_seconds	cause	next	series_note
+trailing::p10::t00	trailing::outcomes::p10_t00::first_bad_checksum	30	10	0	-	BadChecksum	-	BadChecksum	0	0	Required	Pass	p10-t00	29.327847	-	-	-
+trailing::p10::t00	trailing::outcomes::p10_t00::first_sequence_gap	30	10	0	-	SequenceGap	-	SequenceGap	0	0	Required	Pass	p10-t00	32.35187	-	-	-
+trailing::p10::t00	trailing::outcomes::p10_t00::first_accepted	30	10	0	-	Accepted	-	CleanEnd	30	1	Required	Pass	p10-t00	74.82702	-	-	-
+trailing::p15::t08	trailing::outcomes::p15_t08::first_bad_checksum	43	15	8	-	BadChecksum	-	BadChecksum	0	0	Required	Pass	p15-t08	37.32118	-	-	-
+trailing::p15::t08	trailing::outcomes::p15_t08::first_sequence_gap	43	15	8	-	SequenceGap	-	SequenceGap	0	0	Required	Pass	p15-t08	38.744217	-	-	-
+trailing::p15::t08	trailing::outcomes::p15_t08::first_accepted	43	15	8	-	Accepted	-	TornTail	35	1	Required	Pass	p15-t08	91.30959	-	-	-
+trailing::p00::t15	trailing::outcomes::p00_t15::first_bad_checksum	35	0	15	-	BadChecksum	-	BadChecksum	0	0	Required	Pass	p00-t15	20.924295	-	-	T=15 系列（P00〜P09）完了
+trailing::p00::t15	trailing::outcomes::p00_t15::first_sequence_gap	35	0	15	-	SequenceGap	-	SequenceGap	0	0	Required	Pass	p00-t15	21.40344	-	-	T=15 系列（P00〜P09）完了
+trailing::p00::t15	trailing::outcomes::p00_t15::first_accepted	35	0	15	-	Accepted	-	TornTail	20	1	Required	Pass	p00-t15	22.067131	-	-	T=15 系列（P00〜P09）完了
