@@ -1439,7 +1439,6 @@ impl<B: SessionRoutingBackend + ProbeTracePort> SessionRoutingEngine<B> {
         // Transport conversion consumes the project's current tempo map;
         // retry any pending musical refresh first so newly converted
         // commands never combine with a silently stale live plan.
-        dispatch.sync_musical_transport(project);
         let frame_base = dispatch
             .frame_base()
             .ok_or(TransportApplicationError::NoFrameBase)?;

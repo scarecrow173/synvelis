@@ -200,6 +200,13 @@ pub struct DispatchTraceAdapter {
     live_clock_epoch: Option<ClockEpochId>,
     live_occurrence: LoopOccurrence,
     live_position: MediaTime,
+    /// Minted scheduled plans whose trace evidence is withheld until
+    /// atomic control-group enqueue succeeds.
+    pending_scheduled_plans: Vec<(
+        ScheduleCorrelationToken,
+        Arc<TransportPlan<EventKind>>,
+        Vec<(ParameterTargetId, TimedParamEvent)>,
+    )>,
 }
 
 impl DispatchTraceAdapter {
@@ -229,6 +236,7 @@ impl DispatchTraceAdapter {
             live_clock_epoch: None,
             live_occurrence: LoopOccurrence::new(0),
             live_position: MediaTime::new(0, frame_base),
+            pending_scheduled_plans: Vec::new(),
         }
     }
 
@@ -334,6 +342,18 @@ impl DispatchTraceAdapter {
         self.dispatch.mint_musical_refresh_plan()
     }
 
+    /// Mints a refresh for one explicit project-owned musical source
+    /// without mutating live musical truth. Non-RT.
+    ///
+    /// # Errors
+    /// Same as [`ParamDispatch::mint_musical_refresh_plan_with_source`].
+    pub fn mint_musical_refresh_plan_with_source(
+        &mut self,
+        source: PlanMusicalTransport,
+    ) -> Result<MintedPlan, DispatchError> {
+        self.dispatch.mint_musical_refresh_plan_with_source(source)
+    }
+
     /// Prepares one minted install inside the caller-ordered batch. The
     /// composition advance lets later mints in the same batch replace it;
     /// install delivery evidence still waits for the correlated apply
@@ -349,11 +369,8 @@ impl DispatchTraceAdapter {
         let writes = minted.writes.clone();
         self.dispatch
             .prepare_scheduled_install(correlation, kind, minted, requested_frame);
-        if writes.is_empty() {
-            self.note_plan_revision(plan.generation);
-        } else {
-            self.record_param_plan(&plan, &writes);
-        }
+        self.pending_scheduled_plans
+            .push((correlation, plan, writes));
     }
 
     /// Marks one successfully enqueued atomic control group. Non-RT.
@@ -361,12 +378,24 @@ impl DispatchTraceAdapter {
         &mut self,
         correlations: Vec<ScheduleCorrelationToken>,
     ) {
+        for correlation in &correlations {
+            if let Some(index) = self
+                .pending_scheduled_plans
+                .iter()
+                .position(|(pending, _, _)| pending == correlation)
+            {
+                let (_, plan, writes) = self.pending_scheduled_plans.remove(index);
+                self.record_scheduled_param_prepared(&plan, &writes);
+            }
+        }
         self.dispatch.mark_scheduled_group_queued(correlations);
     }
 
     /// Rolls back prepared installs after validation/oracle/enqueue
     /// failure. Non-RT.
     pub(crate) fn rollback_prepared_installs(&mut self, correlations: &[ScheduleCorrelationToken]) {
+        self.pending_scheduled_plans
+            .retain(|(pending, _, _)| !correlations.contains(pending));
         self.dispatch.rollback_prepared_installs(correlations);
     }
 
@@ -462,6 +491,13 @@ impl DispatchTraceAdapter {
                         && record.plan_generation == receipt.plan_generation
                 })
             {
+                if !self
+                    .plan_gens
+                    .iter()
+                    .any(|(_, generation)| *generation == record.plan_generation)
+                {
+                    self.note_plan_revision(record.plan_generation);
+                }
                 self.rewrite_preserved_prepared(
                     record.plan_generation,
                     record.previous_plan_generation,
@@ -842,8 +878,20 @@ impl DispatchTraceAdapter {
         plan: &Arc<TransportPlan<EventKind>>,
         writes: &[(ParameterTargetId, TimedParamEvent)],
     ) {
+        self.note_plan_revision(plan.generation);
+        self.record_scheduled_param_prepared(plan, writes);
+    }
+
+    /// Records configured/prepared evidence for an accepted scheduled
+    /// plan without claiming a ledger revision. The revision mapping is
+    /// added only when the correlated apply receipt records the plan in
+    /// the upstream dispatch ledger.
+    fn record_scheduled_param_prepared(
+        &mut self,
+        plan: &Arc<TransportPlan<EventKind>>,
+        writes: &[(ParameterTargetId, TimedParamEvent)],
+    ) {
         let generation = plan.generation;
-        self.note_plan_revision(generation);
         let ctx = self.ctx;
         for (target, event) in writes {
             let seq = self.next_seq();

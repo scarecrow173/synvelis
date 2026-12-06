@@ -1024,6 +1024,12 @@ fn prepared_install_chain_preserves_same_batch_automation_in_midi_replacement() 
         automation,
         requested_frame(128),
     );
+    assert!(
+        dispatch.last_plan().is_some_and(|plan| {
+            plan.generation == initial_generation && !plan_has_param(plan, 0.5)
+        }),
+        "scheduled preparation must not mutate the live composition before the apply receipt"
+    );
 
     let staged_midi = dispatch.staged_midi().to_vec();
     let midi = dispatch.mint_midi_plan(&staged_midi).unwrap();
@@ -1073,6 +1079,12 @@ fn prepared_install_chain_preserves_same_batch_automation_in_midi_replacement() 
         }),
         "atomic enqueue acceptance must mark the ordered install records Queued"
     );
+    assert!(
+        dispatch.last_plan().is_some_and(|plan| {
+            plan.generation == initial_generation && !plan_has_param(plan, 0.5)
+        }),
+        "Queued is upstream staging state, not live composition or delivery evidence"
+    );
 }
 
 #[test]
@@ -1092,6 +1104,11 @@ fn prepared_install_rollback_restores_pre_batch_composition() {
         requested_frame(128),
     );
     assert_eq!(dispatch.scheduled_install_records().len(), 1);
+    assert_eq!(
+        dispatch.last_plan().map(|plan| plan.generation),
+        Some(initial.generation),
+        "preparation itself must not advance live composition"
+    );
 
     dispatch.rollback_prepared_installs(&[token]);
     assert_eq!(dispatch.scheduled_install_records().len(), 0);

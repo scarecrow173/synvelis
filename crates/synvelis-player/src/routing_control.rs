@@ -2493,10 +2493,9 @@ impl RoutingControlDispatch {
                             compile_project_musical_transport(project).map_err(|error| {
                                 BoundaryStageError::MusicalTransportUnavailable(error.to_string())
                             })?;
-                        node.dispatch.set_musical_transport(Some(source));
                         let minted = node
                             .dispatch
-                            .mint_musical_refresh_plan()
+                            .mint_musical_refresh_plan_with_source(source)
                             .map_err(BoundaryStageError::Dispatch)?;
                         boundary_commands.push(ScheduledBoundaryItem::InstallPlan {
                             plan: Arc::clone(&minted.plan),
