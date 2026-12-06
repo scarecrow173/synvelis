@@ -1,0 +1,10 @@
+parent_filter	filter	n	P	T	Q	first	second	expected_stop	prefix	records	requirement	verdict	receipt	verification_seconds	cause	next	series_note
+trailing::p12::t00	trailing::outcomes::p12_t00::first_bad_checksum	32	12	0	-	BadChecksum	-	BadChecksum	0	0	Required	Pass	p12-t00-postmerge-first-bad-checksum	137.83394	-	-	T=15 系列は slice34 で完了済み; T=0/T=8/T=14 は未完
+trailing::p12::t00	trailing::outcomes::p12_t00::first_sequence_gap	32	12	0	-	SequenceGap	-	SequenceGap	0	0	Required	Pass	p12-t00-first-sequence-gap	48.99834	-	-	T=15 系列は slice34 で完了済み; T=0/T=8/T=14 は未完
+trailing::p12::t00	trailing::outcomes::p12_t00::first_accepted	32	12	0	-	Accepted	-	CleanEnd	32	1	Required	NotRun	p12-t00	-	Resource Limit / external CBMC timeout	外側300秒で停止した場合は CRC 差分・seq 差分・受理 payload byte をさらに分割する	T=15 系列は slice34 で完了済み; T=0/T=8/T=14 は未完
+trailing::p05::t08	trailing::outcomes::p05_t08::first_bad_checksum	33	5	8	-	BadChecksum	-	BadChecksum	0	0	Required	Pass	p05-t08	33.826584	-	-	T=15 系列は slice34 で完了済み; T=0/T=8/T=14 は未完
+trailing::p05::t08	trailing::outcomes::p05_t08::first_sequence_gap	33	5	8	-	SequenceGap	-	SequenceGap	0	0	Required	Pass	p05-t08	33.714348	-	-	T=15 系列は slice34 で完了済み; T=0/T=8/T=14 は未完
+trailing::p05::t08	trailing::outcomes::p05_t08::first_accepted	33	5	8	-	Accepted	-	TornTail	25	1	Required	Pass	p05-t08	75.92482	-	-	T=15 系列は slice34 で完了済み; T=0/T=8/T=14 は未完
+trailing::p08::t14	trailing::outcomes::p08_t14::first_bad_checksum	42	8	14	-	BadChecksum	-	BadChecksum	0	0	Required	Pass	p08-t14	32.319168	-	-	T=15 系列は slice34 で完了済み; T=0/T=8/T=14 は未完
+trailing::p08::t14	trailing::outcomes::p08_t14::first_sequence_gap	42	8	14	-	SequenceGap	-	SequenceGap	0	0	Required	Pass	p08-t14	67.32529	-	-	T=15 系列は slice34 で完了済み; T=0/T=8/T=14 は未完
+trailing::p08::t14	trailing::outcomes::p08_t14::first_accepted	42	8	14	-	Accepted	-	TornTail	28	1	Required	Pass	p08-t14	95.358574	-	-	T=15 系列は slice34 で完了済み; T=0/T=8/T=14 は未完
