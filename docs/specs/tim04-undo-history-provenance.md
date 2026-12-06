@@ -40,7 +40,7 @@ manifest correlation statusは次の五値だけを使う。
 | `unsaved` | この controller lineageで新しく作られ、まだ save evidenceを持たない contentである。 |
 | `not_captured` | saved contentだが、complete scanで一致 manifestがなく、save outcomeが capture未実行、quality reject、capture/publish failureのいずれかであることが evidenceとして分かる。 |
 | `selected` | project id、saved revision、saved headに一致する schema v1 manifestが一意であり、manifest name/digestを typed evidenceとして持つ。 |
-| `ambiguous` | project id、saved revision、saved headに一致する valid manifestが複数あり、schema v1では orderingを証明できない。 |
+| `ambiguous` | project id、saved revision、saved headに一致する valid manifestが複数あり、この provenance surfaceが要求する一意な content correlationを証明できない。 |
 | `unknown` | scan/read/parse failure、correlation metadata不足、malformed/unsupported/corrupt candidate、publish receiptとscanの矛盾、またはそもそも correlation evidence不在で一意性を証明できない。 |
 
 `selected` は manifest correlation の事実だけを表す。project equality、save success、plugin-state exactness、runtime restoration、parameter authority、RT activeを意味しない。`not_captured` は capture qualityや restore可否の評価ではなく、使える published manifestがないという evidenceである。
