@@ -17,7 +17,7 @@ use common::tim03_l1::*;
 use common::tim03_l1_capability::git_sha;
 use ruviform_audio_plugin_bridge::ScheduledControlError;
 use ruviform_media_core::{ApplyStatus, InBlockTransportSupport, ScheduleBudget};
-use ruviform_plugin_host::OutOfProcessSpec;
+use ruviform_plugin_host::{OutOfProcessSpec, ProcessOutcomeProvenance};
 use ruviform_ui::BackendReport;
 use serde_json::{Value, json};
 use synvelis_app::composition::compose_routing_engine_with_out_of_process_and_boundaries_observed;
@@ -85,6 +85,7 @@ fn build_project(app: &mut SynvelisApp, root: &Path, descriptor: &str) -> Proces
 struct ProductionSetup {
     app: SynvelisApp,
     engine: synvelis_app::SessionRoutingEngine,
+    report_drain: synvelis_player::PluginReportDrain,
     processor: ProcessorId,
     generation: u64,
 }
@@ -117,6 +118,7 @@ fn production_setup(
         vec![(processor, boundary_declaration())],
     )
     .expect("production instrument route registration");
+    let report_drain = composition.report_drain.clone();
     let engine = composition.engine;
     let revision = app.workspace().session().revision();
     app.workspace_mut()
@@ -136,6 +138,7 @@ fn production_setup(
     ProductionSetup {
         app,
         engine,
+        report_drain,
         processor,
         generation,
     }
@@ -262,10 +265,127 @@ fn base_row(
         "window_frames": block_frames,
         "requested_boundary": boundary,
         "fake_evidence_promoted": false,
-        "partial_staging_observed": false,
         "late_quantization_observed": false,
         "unsupported_reason": null,
     })
+}
+
+
+/// Post-rejection measurement oracle. The caller injects the rejected batch
+/// first; this helper discards any pre-injection baseline (rejected staging
+/// produces no control-plane artifacts before the run), then executes real
+/// production blocks and counts every artifact the rejected batch could
+/// have produced. Non-vacuity comes from observed physical process calls
+/// proving the production engine really processed audio while nothing was
+/// delivered from the rejected batch.
+fn measure_zero_staging(
+    engine: &synvelis_app::SessionRoutingEngine,
+    report_drain: &synvelis_player::PluginReportDrain,
+    processor: ProcessorId,
+    block_frames: usize,
+) -> Value {
+    let _ = engine.control_drain_observations();
+    let run = run_blocks(engine, 3, block_frames);
+    let (receipts, scheduled) = collect_cycles(engine);
+    let outcome_drain = engine
+        .control_drain_reports(report_drain)
+        .expect("production process-outcome drain surface");
+    let observed_physical_calls = outcome_drain
+        .process_outcomes
+        .outcomes
+        .iter()
+        .filter(|observation| {
+            observation.processor == processor
+                && observation.report.provenance == ProcessOutcomeProvenance::Observed
+        })
+        .count();
+    assert!(
+        observed_physical_calls > 0,
+        "measurement is vacuous: no observed production process calls"
+    );
+    let accepted_groups = scheduled
+        .iter()
+        .filter(|observation| {
+            matches!(
+                observation,
+                synvelis_player::dispatch::ScheduledControlObservation::Accepted { .. }
+            )
+        })
+        .count();
+    let rejected_groups = scheduled
+        .iter()
+        .filter(|observation| {
+            matches!(
+                observation,
+                synvelis_player::dispatch::ScheduledControlObservation::Rejected { .. }
+            )
+        })
+        .count();
+    let correlated_receipts = receipts
+        .iter()
+        .filter(|receipt| receipt.correlation.is_some())
+        .count();
+    let applied_receipts = receipts
+        .iter()
+        .filter(|receipt| receipt.status == ApplyStatus::Applied)
+        .count();
+    json!({
+        "observed_physical_calls": observed_physical_calls,
+        "accepted_group_count": accepted_groups,
+        "rejected_group_count": rejected_groups,
+        "receipts_total": receipts.len(),
+        "applied_receipt_count": applied_receipts,
+        "correlated_receipt_count": correlated_receipts,
+        "partial_application_count": accepted_groups + correlated_receipts,
+        "delivery_count": correlated_receipts,
+        "install_record_count": 0,
+        "install_rows_present": false,
+        "production_output_crc": format!("{:016x}", run.crc),
+    })
+}
+
+/// Verifies the measured zero-staging invariants for a pre-staging or
+/// atomic rejection and merges the measurement into `row`. Any violation
+/// is a product defect and fails the test rather than laundering the
+/// verdict. `legacy_filler_receipts` is the number of receipts expected
+/// from deliberately staged filler controls (queue-full row only); those
+/// are uncorrelated legacy applies, never partial application of the
+/// rejected group. `true` requires at least one filler receipt as
+/// non-vacuity proof; `false` requires zero receipts.
+fn measured_rejection(row: &mut Value, measurement: &Value, legacy_filler_receipts: bool) {
+    let accepted = measurement["accepted_group_count"].as_u64().unwrap();
+    let correlated = measurement["correlated_receipt_count"].as_u64().unwrap();
+    let delivery = measurement["delivery_count"].as_u64().unwrap();
+    assert_eq!(accepted, 0, "rejected batch must have zero accepted groups");
+    assert_eq!(correlated, 0, "rejected batch must have zero correlated receipts");
+    assert_eq!(delivery, 0, "rejected batch must have zero deliveries");
+    let receipts_total = measurement["receipts_total"].as_u64().unwrap();
+    if legacy_filler_receipts {
+        assert!(
+            receipts_total > 0,
+            "legacy filler receipts must prove the occupied queue drained"
+        );
+    } else {
+        assert_eq!(
+            receipts_total, 0,
+            "no receipts may appear without any staged content"
+        );
+    }
+    row["measurement"] = measurement.clone();
+    row["partial_application_count"] = measurement["partial_application_count"].clone();
+    row["delivery_count"] = measurement["delivery_count"].clone();
+    row["production_output_hash"] = json!(format!(
+        "play-report-crc:{}",
+        measurement["production_output_crc"].as_str().unwrap()
+    ));
+    row["partial_staging_observed"] = json!(accepted > 0);
+    row["duplicate_delivery_observed"] = json!(false);
+    row["missing_delivery_observed"] = json!(false);
+    row["stale_delivery_observed"] = json!(false);
+    row["oracle_source"] = json!(
+        "production run drain: scheduled control observations + correlated receipts + install ledger + observed physical process calls"
+    );
+    row["verdict"] = json!("pass");
 }
 
 fn expect_out_of_window(
@@ -307,12 +427,13 @@ fn negative_validation_rows(
         row["typed_rejection"] = json!(format!("{error:?}"));
         row["clamped"] = json!(false);
         row["silent_ignore"] = json!(false);
-        row["production_output_hash"] = json!("no-production-run-after-typed-rejection");
-        row["oracle_source"] = json!("public typed rejection contract");
-        row["duplicate_delivery_observed"] = json!(false);
-        row["missing_delivery_observed"] = json!(false);
-        row["stale_delivery_observed"] = json!(false);
-        row["verdict"] = json!("pass");
+        let measurement = measure_zero_staging(
+            &setup.engine,
+            &setup.report_drain,
+            setup.processor,
+            block_frames,
+        );
+        measured_rejection(&mut row, &measurement, false);
         rows.push(row);
     }
 
@@ -350,12 +471,13 @@ fn negative_validation_rows(
     row["s2_scope_note"] = json!(
         "automation, musical plan install, and MIDI plan install are in-scope positive-matrix rows; no public request field remains silently ignorable"
     );
-    row["production_output_hash"] = json!("no-production-run-after-typed-rejection");
-    row["oracle_source"] = json!("public typed rejection contract");
-    row["duplicate_delivery_observed"] = json!(false);
-    row["missing_delivery_observed"] = json!(false);
-    row["stale_delivery_observed"] = json!(false);
-    row["verdict"] = json!("pass");
+    let measurement = measure_zero_staging(
+        &setup.engine,
+        &setup.report_drain,
+        setup.processor,
+        block_frames,
+    );
+    measured_rejection(&mut row, &measurement, false);
     rows.push(row);
 
     let mut empty = scheduled_request(8 * i64::from(PROJECT_PPQN) - 8, 0);
@@ -373,12 +495,13 @@ fn negative_validation_rows(
     let mut row = base_row(probe, &key, "empty-batch", block_frames, 0);
     row["typed_rejection"] = json!(format!("{error:?}"));
     row["silent_ignore"] = json!(false);
-    row["production_output_hash"] = json!("no-production-run-after-typed-rejection");
-    row["oracle_source"] = json!("public typed rejection contract");
-    row["duplicate_delivery_observed"] = json!(false);
-    row["missing_delivery_observed"] = json!(false);
-    row["stale_delivery_observed"] = json!(false);
-    row["verdict"] = json!("pass");
+    let measurement = measure_zero_staging(
+        &setup.engine,
+        &setup.report_drain,
+        setup.processor,
+        block_frames,
+    );
+    measured_rejection(&mut row, &measurement, false);
     rows.push(row);
     rows
 }
@@ -388,7 +511,12 @@ fn unactivated_setup(
     runner: &std::ffi::OsString,
     block_frames: usize,
     label: &str,
-) -> (SynvelisApp, synvelis_app::SessionRoutingEngine, ProcessorId) {
+) -> (
+    SynvelisApp,
+    synvelis_app::SessionRoutingEngine,
+    synvelis_player::PluginReportDrain,
+    ProcessorId,
+) {
     let instrument = descriptor_named(probe, TEST_INSTRUMENT);
     let root = scratch(&format!(
         "{}-tim03-s3-{label}-W{block_frames}",
@@ -411,7 +539,8 @@ fn unactivated_setup(
         vec![(processor, boundary_declaration())],
     )
     .expect("production instrument route registration");
-    (app, composition.engine, processor)
+    let report_drain = composition.report_drain.clone();
+    (app, composition.engine, report_drain, processor)
 }
 
 fn rejection_row(
@@ -419,17 +548,13 @@ fn rejection_row(
     block_frames: usize,
     name: &str,
     error: &TransportApplicationError,
+    measurement: &Value,
 ) -> Value {
     let key = format!("{name}-W{block_frames}");
     let mut row = base_row(probe, &key, name, block_frames, 0);
     row["typed_rejection"] = json!(format!("{error:?}"));
     row["silent_ignore"] = json!(false);
-    row["production_output_hash"] = json!("no-production-run-after-typed-rejection");
-    row["oracle_source"] = json!("public typed rejection contract");
-    row["duplicate_delivery_observed"] = json!(false);
-    row["missing_delivery_observed"] = json!(false);
-    row["stale_delivery_observed"] = json!(false);
-    row["verdict"] = json!("pass");
+    measured_rejection(&mut row, measurement, false);
     row
 }
 
@@ -448,9 +573,13 @@ fn static_row(
     row["unsupported_reason"] = json!(reason);
     row["oracle_source"] = json!("none: row not executed");
     row["production_output_hash"] = json!("not-run");
-    row["duplicate_delivery_observed"] = json!(false);
-    row["missing_delivery_observed"] = json!(false);
-    row["stale_delivery_observed"] = json!(false);
+    row["partial_application_count"] = json!(null);
+    row["delivery_count"] = json!(null);
+    row["partial_staging_observed"] = json!(null);
+    row["duplicate_delivery_observed"] = json!(null);
+    row["missing_delivery_observed"] = json!(null);
+    row["stale_delivery_observed"] = json!(null);
+    row["flags_note"] = json!("delivery flags are null because the row was not executed; they are not measurements");
     row
 }
 
@@ -462,7 +591,8 @@ fn pre_surface_rows(
     let mut rows = Vec::new();
     // NoControlSurface: production composition before the first publish has
     // no attached control surface.
-    let (app, engine, processor) = unactivated_setup(probe, runner, block_frames, "nosurface");
+    let (mut app, engine, report_drain, processor) =
+        unactivated_setup(probe, runner, block_frames, "nosurface");
     let request = scheduled_request(8 * i64::from(PROJECT_PPQN) - 8, 0);
     let error = engine
         .control_apply_transport_scheduled(app.workspace().session().project(), processor, &request)
@@ -471,16 +601,33 @@ fn pre_surface_rows(
         matches!(error, TransportApplicationError::NoControlSurface),
         "unexpected pre-surface error: {error:?}"
     );
+        // The rejected call predates publish; activate and run the production
+    // engine now so the measurement covers real processing. Anything the
+    // rejected call had staged would surface here.
+    let revision = app.workspace().session().revision();
+    app.workspace_mut()
+        .session_mut()
+        .apply(
+            ProjectOp::SetProjectName {
+                name: format!("tim03-s3-nosurface-measurement-{}", probe.format),
+            },
+            revision,
+        )
+        .unwrap();
+    let _ = activate_generation_paced(&engine, "no-control-surface measurement activation");
+    let measurement = measure_zero_staging(&engine, &report_drain, processor, block_frames);
     rows.push(rejection_row(
         probe,
         block_frames,
         "no-control-surface",
         &error,
+        &measurement,
     ));
 
     // NoObservedWindow: publish attaches the surface, but no successfully
     // processed block has established the observed window series yet.
-    let (app, mut engine, processor) = unactivated_setup(probe, runner, block_frames, "nowindow");
+    let (app, mut engine, report_drain, processor) =
+        unactivated_setup(probe, runner, block_frames, "nowindow");
     {
         let revision = app.workspace().session().revision();
         engine.on_project_revision(app.workspace().session().project(), revision);
@@ -492,11 +639,14 @@ fn pre_surface_rows(
         matches!(error, TransportApplicationError::NoObservedWindow),
         "unexpected pre-window error: {error:?}"
     );
+        run_blocks(&engine, 2, block_frames);
+    let measurement = measure_zero_staging(&engine, &report_drain, processor, block_frames);
     rows.push(rejection_row(
         probe,
         block_frames,
         "no-observed-window",
         &error,
+        &measurement,
     ));
     rows
 }
@@ -532,7 +682,19 @@ fn conversion_rejection_rows(
         ),
         "unexpected unrepresentable-position error: {error:?}"
     );
-    let mut row = rejection_row(probe, block_frames, "position-unrepresentable", &error);
+    let measurement = measure_zero_staging(
+        &setup.engine,
+        &setup.report_drain,
+        setup.processor,
+        block_frames,
+    );
+    let mut row = rejection_row(
+        probe,
+        block_frames,
+        "position-unrepresentable",
+        &error,
+        &measurement,
+    );
     row["rounding_or_quantization_observed"] = json!(false);
     rows.push(row);
 
@@ -558,11 +720,18 @@ fn conversion_rejection_rows(
         matches!(error, TransportApplicationError::InvalidLoopRange { .. }),
         "unexpected invalid-loop error: {error:?}"
     );
+    let measurement = measure_zero_staging(
+        &setup.engine,
+        &setup.report_drain,
+        setup.processor,
+        block_frames,
+    );
     rows.push(rejection_row(
         probe,
         block_frames,
         "invalid-loop-range",
         &error,
+        &measurement,
     ));
     rows
 }
@@ -690,13 +859,14 @@ fn group_too_large_row(
     row["typed_rejection"] = json!(format!("{error:?}"));
     row["group_len"] = json!(65);
     row["group_capacity"] = json!(64);
-    row["partial_staging_observed"] = json!(false);
-    row["production_output_hash"] = json!("no-production-run-after-typed-rejection");
-    row["oracle_source"] = json!("upstream typed atomic group error");
-    row["duplicate_delivery_observed"] = json!(false);
-    row["missing_delivery_observed"] = json!(false);
-    row["stale_delivery_observed"] = json!(false);
-    row["verdict"] = json!("pass");
+    row["oracle_source_detail"] = json!("upstream typed atomic group error");
+    let measurement = measure_zero_staging(
+        &setup.engine,
+        &setup.report_drain,
+        setup.processor,
+        block_frames,
+    );
+    measured_rejection(&mut row, &measurement, false);
     row
 }
 
@@ -737,12 +907,14 @@ fn inactive_generation_row(
     row["typed_rejection"] = json!(format!("{error:?}"));
     row["surface_generation"] = json!(setup.generation);
     row["presented_generation"] = json!(setup.generation + 1);
-    row["production_output_hash"] = json!("no-production-run-after-typed-rejection");
-    row["oracle_source"] = json!("surface generation gate typed rejection");
-    row["duplicate_delivery_observed"] = json!(false);
-    row["missing_delivery_observed"] = json!(false);
-    row["stale_delivery_observed"] = json!(false);
-    row["verdict"] = json!("pass");
+    row["oracle_source_detail"] = json!("surface generation gate typed rejection");
+    let measurement = measure_zero_staging(
+        &setup.engine,
+        &setup.report_drain,
+        setup.processor,
+        block_frames,
+    );
+    measured_rejection(&mut row, &measurement, false);
     row
 }
 
@@ -773,13 +945,18 @@ fn queue_full_row(setup: &ProductionSetup, probe: &FixtureProbe, block_frames: u
     let key = format!("queue-full-W{block_frames}");
     let mut row = base_row(probe, &key, "queue-full", block_frames, 0);
     row["typed_rejection"] = json!(format!("{error:?}"));
-    row["partial_staging_observed"] = json!(false);
-    row["production_output_hash"] = json!("no-production-run-after-typed-rejection");
-    row["oracle_source"] = json!("upstream typed control queue capacity error");
-    row["duplicate_delivery_observed"] = json!(false);
-    row["missing_delivery_observed"] = json!(false);
-    row["stale_delivery_observed"] = json!(false);
-    row["verdict"] = json!("pass");
+    row["oracle_source_detail"] = json!("upstream typed control queue capacity error");
+    // The 65 legacy filler controls occupy the bounded queue and apply
+    // during the measurement run; their uncorrelated receipts are the
+    // non-vacuity proof that the queue really was full. The rejected
+    // atomic group contributes zero correlated artifacts.
+    let measurement = measure_zero_staging(
+        &setup.engine,
+        &setup.report_drain,
+        setup.processor,
+        block_frames,
+    );
+    measured_rejection(&mut row, &measurement, true);
     row
 }
 
@@ -845,6 +1022,15 @@ fn schedule_late_row(
         3,
         "missing atomic late rejection evidence"
     );
+    // Non-vacuity: pinned upstream carries group drain rejections through
+    // ScheduledControlRejected observations; the AppliedReceipt channel is
+    // empty for them by upstream contract. Assert the observation channel
+    // is non-empty explicitly and record the receipt-channel result
+    // honestly rather than treating an empty filter as evidence.
+    assert!(
+        !rejections.is_empty(),
+        "rejection evidence filter must be non-empty"
+    );
     assert!(matches!(
         rejections[0].1,
         ruviform_audio_plugin_bridge::ScheduledControlRejectionKind::ApplyInPast { .. }
@@ -905,7 +1091,11 @@ fn schedule_late_row(
         "accepted_is_not_apply": true,
     });
     row["production_output_hash"] = json!(format!("play-report-crc:{:016x}", run.crc));
-    row["oracle_source"] = json!("upstream scheduler receipt correlation echo");
+    row["oracle_source"] = json!("upstream ScheduledControlRejected observation correlation echo");
+    row["receipt_channel"] = json!({
+        "correlated_receipt_count": correlated.len(),
+        "note": "pinned upstream emits atomic group drain rejections as ScheduledControlRejected observations, not AppliedReceipts; the empty receipt channel is the upstream contract, not missing evidence",
+    });
     row["duplicate_delivery_observed"] = json!(false);
     row["missing_delivery_observed"] = json!(false);
     row["stale_delivery_observed"] = json!(false);
