@@ -9,11 +9,12 @@
 //! decision for the evidence handed across that boundary.
 //!
 //! The seam is conservative: exact evidence requires a captured blob at
-//! `Quiescent`/`Coordinated` quality, a verified reload of that same
-//! manifest record, and pinned external assets. `BestEffort`,
-//! `Unsupported`, typed failures, missing reload evidence, and unknown,
-//! unpinned, live, or unresolvable external assets remain typed
-//! non-exact outcomes. Blob-less outcomes never acquire a digest.
+//! `Quiescent`/`Coordinated` quality, exact external dependency evidence
+//! persisted on the same manifest record, a verified reload of that same
+//! manifest record, and pinned external assets from that inventory.
+//! `BestEffort`, `Unsupported`, typed failures, missing reload evidence,
+//! and unknown, unpinned, live, or unresolvable external assets remain
+//! typed non-exact outcomes. Blob-less outcomes never acquire a digest.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -22,66 +23,17 @@ use serde::{Deserialize, Serialize};
 
 use crate::id::ProcessorId;
 use crate::plugin_state::{
+    PluginStateExternalDependencyEvidence, PluginStateExternalDependencyNonExact,
     PluginStateFailureKind, PluginStateOutcome, PluginStateQualitySummary, PluginStateRebindReason,
-    PluginStateReceipt, PluginStateRestoreOutcome, PluginStateRestoreReceipt,
+    PluginStateReceipt, PluginStateRecord, PluginStateRestoreOutcome, PluginStateRestoreReceipt,
     PluginStateStoreOperation, StateCaptureQuality,
 };
 use crate::snapshot::ContentDigest;
 
-/// The plugin-owned external asset families the TIM-04/RCP-01 seam can
-/// carry without reducing them to strings or booleans.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PluginExternalAssetKind {
-    /// A plugin preset or program file/reference.
-    Preset,
-    /// An impulse-response asset used by convolution or similar processing.
-    ImpulseResponse,
-    /// A sample asset referenced by plugin state.
-    Sample,
-}
-
-/// Stable typed identity of one external asset referenced by plugin
-/// state. `locator` is opaque plugin-side identity evidence, not a pin
-/// status and not proof of content identity.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PluginExternalAssetRef {
-    /// Processor whose plugin state references the asset.
-    pub processor: ProcessorId,
-    /// External asset family.
-    pub kind: PluginExternalAssetKind,
-    /// Stable opaque locator supplied by the host/plugin boundary.
-    pub locator: String,
-}
-
-/// Pin status supplied for one plugin external asset.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "pin", rename_all = "snake_case", deny_unknown_fields)]
-pub enum PluginExternalAssetPin {
-    /// Bytes were verified against this content digest.
-    Pinned {
-        /// Verified content digest.
-        digest: ContentDigest,
-    },
-    /// The asset is known but is not pinned to verified bytes.
-    Unpinned,
-    /// The asset is a live input or stream and cannot be pinned.
-    Live,
-    /// The reference was resolution attempted but could not be resolved.
-    Unresolvable,
-    /// No trustworthy pin evidence is available.
-    Unknown,
-}
-
-/// One external asset pin supplied to the seam.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PluginExternalAssetPinInput {
-    /// Typed asset identity.
-    pub reference: PluginExternalAssetRef,
-    /// Pin evidence for that identity.
-    pub pin: PluginExternalAssetPin,
-}
+pub use crate::plugin_state::{
+    PluginExternalAssetKind, PluginExternalAssetPin, PluginExternalAssetPinEvidence,
+    PluginExternalAssetPinInput, PluginExternalAssetRef,
+};
 
 /// Exact plugin-state evidence that may enter an exact recipe input.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -130,6 +82,12 @@ pub enum PluginStateRecipeUnknown {
         operation: PluginStateStoreOperation,
         /// Store failure kind.
         kind: PluginStateFailureKind,
+    },
+    /// External dependency evidence persisted with the capture is not
+    /// exact-restorable.
+    ExternalDependencyNotExact {
+        /// Typed non-exact dependency reason.
+        reason: PluginStateExternalDependencyNonExact,
     },
 }
 
@@ -333,6 +291,7 @@ impl RecipeEligibilityAssessment {
 }
 
 /// Inputs assessed by the project-side Recipe/Eligibility seam.
+#[derive(Clone, Copy, Debug)]
 pub struct RecipeEligibilityInput<'a> {
     /// Save receipt whose records provide capture outcomes.
     pub save: &'a PluginStateReceipt,
@@ -341,8 +300,6 @@ pub struct RecipeEligibilityInput<'a> {
     pub reload: Option<&'a PluginStateRestoreReceipt>,
     /// Number of live processors the save evidence must cover.
     pub expected_processors: u64,
-    /// External asset references and their pin evidence.
-    pub external_assets: Vec<PluginExternalAssetPinInput>,
 }
 
 /// Structural input failure. The seam returns these errors instead of
@@ -392,6 +349,14 @@ pub enum RecipeEligibilityInputError {
         /// Duplicated asset reference.
         reference: PluginExternalAssetRef,
     },
+    /// An asset inside one processor's dependency inventory names a
+    /// different processor.
+    ExternalAssetProcessorMismatch {
+        /// Owning manifest record.
+        processor_id: ProcessorId,
+        /// Mismatched asset reference.
+        reference: PluginExternalAssetRef,
+    },
 }
 
 impl fmt::Display for RecipeEligibilityInputError {
@@ -433,6 +398,13 @@ impl fmt::Display for RecipeEligibilityInputError {
             Self::DuplicateExternalAsset { reference } => {
                 write!(f, "duplicate external asset reference {reference:?}")
             }
+            Self::ExternalAssetProcessorMismatch {
+                processor_id,
+                reference,
+            } => write!(
+                f,
+                "external asset reference {reference:?} does not belong to processor {processor_id}"
+            ),
         }
     }
 }
@@ -440,15 +412,20 @@ impl fmt::Display for RecipeEligibilityInputError {
 impl std::error::Error for RecipeEligibilityInputError {}
 
 fn plugin_eligibility(
-    outcome: &PluginStateOutcome,
+    record: &PluginStateRecord,
     reload: Option<&PluginStateRestoreOutcome>,
 ) -> PluginStateRecipeEligibility {
-    match outcome {
+    match &record.outcome {
         PluginStateOutcome::Captured {
             quality,
             blob_digest,
             ..
         } if quality.exact_eligible() => {
+            if let Some(reason) = record.external_dependencies.non_exact_reason() {
+                return PluginStateRecipeEligibility::Unknown {
+                    cause: PluginStateRecipeUnknown::ExternalDependencyNotExact { reason },
+                };
+            }
             let evidence = PluginStateExactEvidence {
                 blob_digest: *blob_digest,
                 quality: *quality,
@@ -529,8 +506,8 @@ fn external_asset_eligibility(pin: PluginExternalAssetPin) -> ExternalAssetRecip
     }
 }
 
-/// Assesses save/reload receipts and external asset pins as one typed
-/// Recipe/Eligibility handoff.
+/// Assesses save/reload receipts and the external dependency inventory
+/// persisted on their records as one typed Recipe/Eligibility handoff.
 ///
 /// # Errors
 /// [`RecipeEligibilityInputError`] when the input is structurally
@@ -601,25 +578,37 @@ pub fn assess_recipe_eligibility(
         .iter()
         .map(|record| {
             let reload = restore_records.get(&record.processor_id).copied();
-            (
-                record.processor_id,
-                plugin_eligibility(&record.outcome, reload),
-            )
+            (record.processor_id, plugin_eligibility(record, reload))
         })
         .collect();
 
     let mut seen_assets = BTreeSet::new();
-    let mut external_assets = Vec::with_capacity(input.external_assets.len());
-    for asset in input.external_assets {
-        if !seen_assets.insert(asset.reference.clone()) {
-            return Err(RecipeEligibilityInputError::DuplicateExternalAsset {
-                reference: asset.reference,
+    let mut external_assets = Vec::new();
+    for record in &save.records {
+        let PluginStateExternalDependencyEvidence::Referenced { assets } =
+            &record.external_dependencies
+        else {
+            continue;
+        };
+        for asset in assets {
+            if asset.reference.processor != record.processor_id {
+                return Err(
+                    RecipeEligibilityInputError::ExternalAssetProcessorMismatch {
+                        processor_id: record.processor_id,
+                        reference: asset.reference.clone(),
+                    },
+                );
+            }
+            if !seen_assets.insert(asset.reference.clone()) {
+                return Err(RecipeEligibilityInputError::DuplicateExternalAsset {
+                    reference: asset.reference.clone(),
+                });
+            }
+            external_assets.push(ExternalAssetEligibilityEntry {
+                eligibility: external_asset_eligibility(asset.pin),
+                reference: asset.reference.clone(),
             });
         }
-        external_assets.push(ExternalAssetEligibilityEntry {
-            eligibility: external_asset_eligibility(asset.pin),
-            reference: asset.reference,
-        });
     }
     external_assets.sort_by(|left, right| left.reference.cmp(&right.reference));
 

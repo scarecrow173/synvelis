@@ -299,6 +299,7 @@ impl PersistedPluginStateProjection {
         let mut outcomes = BTreeMap::new();
         let mut seen = BTreeSet::new();
         for entry in manifest.entries {
+            let external_dependencies = entry.external_dependencies.clone();
             if !seen.insert(entry.processor_id) {
                 return Err(PluginStateProjectionError::DuplicateProcessor {
                     processor_id: entry.processor_id,
@@ -316,12 +317,19 @@ impl PersistedPluginStateProjection {
                             processor_id: entry.processor_id,
                         });
                     };
-                    PluginStateProbeOutcome::Captured {
-                        evidence: PluginStateEvidence {
-                            digest: blob_digest,
-                            quality,
-                        },
-                        binding: Some(binding),
+                    let evidence = PluginStateEvidence {
+                        digest: blob_digest,
+                        quality,
+                    };
+                    let binding = Some(binding);
+                    if let Some(reason) = external_dependencies.non_exact_reason() {
+                        PluginStateProbeOutcome::CapturedWithNonExactDependencies {
+                            evidence,
+                            binding,
+                            reason,
+                        }
+                    } else {
+                        PluginStateProbeOutcome::Captured { evidence, binding }
                     }
                 }
                 PluginStateOutcome::Unsupported => PluginStateProbeOutcome::Unsupported,

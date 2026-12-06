@@ -324,6 +324,7 @@ fn write_plugin_state_generation(
                 blob_len: blob.len() as u64,
             },
             detail: None,
+            external_dependencies: PluginStateExternalDependencyEvidence::SelfContained,
         }],
     };
     let manifest_bytes = serde_json::to_vec(&manifest).unwrap();

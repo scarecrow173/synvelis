@@ -27,8 +27,8 @@ use synvelis_project::host_param::{plugin_parameter_instance_binding, semantic_p
 use synvelis_project::id::{CounterIdGenerator, ProjectId};
 use synvelis_project::plugin_state::{
     CaptureMode, CaptureObservation, PluginStateBinding, PluginStateCapture,
-    PluginStateCaptureError, PluginStateFailureKind, PluginStateOutcome, PluginStatePort,
-    StateCaptureQuality,
+    PluginStateCaptureError, PluginStateExternalDependencyEvidence, PluginStateFailureKind,
+    PluginStateOutcome, PluginStatePort, StateCaptureQuality,
 };
 use synvelis_project::project::Project;
 use synvelis_project::range::SourceRange;
@@ -1208,6 +1208,7 @@ impl MockPort {
                     stable_boundary: quality != StateCaptureQuality::BestEffort,
                 },
                 detail: None,
+                external_dependencies: PluginStateExternalDependencyEvidence::SelfContained,
             }),
         );
     }

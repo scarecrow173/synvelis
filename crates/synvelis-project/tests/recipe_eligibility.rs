@@ -3,7 +3,10 @@
 //! The negative oracle is exactness-focused: degraded, unknown,
 //! unsupported, or failed evidence never becomes Exact evidence.
 
-use synvelis_project::plugin_state::{PluginStateRebindReason, PluginStateStoreOperation};
+use synvelis_project::plugin_state::{
+    PluginStateExternalDependencyEvidence, PluginStateExternalDependencyNonExact,
+    PluginStateRebindReason, PluginStateStoreOperation,
+};
 use synvelis_project::recipe_eligibility::{
     ExternalAssetRecipeEligibility, ExternalAssetRecipeUnknown, ExternalAssetRecipeUnsupported,
     PluginExternalAssetKind, PluginExternalAssetPin, PluginExternalAssetPinInput,
@@ -38,6 +41,7 @@ fn captured_record(
             blob_len: blob.len() as u64,
         },
         detail: None,
+        external_dependencies: PluginStateExternalDependencyEvidence::SelfContained,
     }
 }
 
@@ -49,6 +53,7 @@ fn outcome_record(processor: ProcessorId, outcome: PluginStateOutcome) -> Plugin
         stored_at: "2026-12-05T00:00:00Z".into(),
         outcome,
         detail: None,
+        external_dependencies: PluginStateExternalDependencyEvidence::SelfContained,
     }
 }
 
@@ -81,19 +86,40 @@ fn restored_record(processor: ProcessorId) -> PluginStateRestoreRecord {
     PluginStateRestoreRecord {
         processor_id: processor,
         outcome: PluginStateRestoreOutcome::Restored,
+        external_dependencies: PluginStateExternalDependencyEvidence::SelfContained,
     }
 }
 
 fn input<'a>(
     save: &'a PluginStateReceipt,
     reload: Option<&'a PluginStateRestoreReceipt>,
-    external_assets: Vec<PluginExternalAssetPinInput>,
 ) -> RecipeEligibilityInput<'a> {
     RecipeEligibilityInput {
         save,
         reload,
         expected_processors: save.records.len() as u64,
-        external_assets,
+    }
+}
+
+fn attach_assets(save: &mut PluginStateReceipt, assets: Vec<PluginExternalAssetPinInput>) {
+    for asset in assets {
+        let processor = asset.reference.processor;
+        let record = save
+            .records
+            .iter_mut()
+            .find(|record| record.processor_id == processor)
+            .expect("asset fixture references a saved processor");
+        match &mut record.external_dependencies {
+            PluginStateExternalDependencyEvidence::Referenced { assets: existing } => {
+                existing.push(asset);
+            }
+            evidence @ (PluginStateExternalDependencyEvidence::Unknown
+            | PluginStateExternalDependencyEvidence::SelfContained) => {
+                *evidence = PluginStateExternalDependencyEvidence::Referenced {
+                    assets: vec![asset],
+                };
+            }
+        }
     }
 }
 
@@ -117,7 +143,7 @@ fn asset_input(
 fn exact_capture_and_restore_with_pinned_assets_is_exact_eligible() {
     let coordinated = ProcessorId::new(1);
     let quiescent = ProcessorId::new(2);
-    let save = save_receipt(vec![
+    let mut save = save_receipt(vec![
         captured_record(
             coordinated,
             StateCaptureQuality::Coordinated,
@@ -159,8 +185,9 @@ fn exact_capture_and_restore_with_pinned_assets_is_exact_eligible() {
             },
         ),
     ];
+    attach_assets(&mut save, external_assets);
 
-    let assessment = assess_recipe_eligibility(input(&save, Some(&restore), external_assets))
+    let assessment = assess_recipe_eligibility(input(&save, Some(&restore)))
         .expect("consistent exact input assesses");
     let exact = assessment
         .exact_evidence()
@@ -205,7 +232,7 @@ fn best_effort_capture_with_correct_digest_is_not_exact_eligible() {
     )]);
     let restore = restore_receipt(vec![restored_record(processor)], "ps-manifest.json");
 
-    let assessment = assess_recipe_eligibility(input(&save, Some(&restore), Vec::new()))
+    let assessment = assess_recipe_eligibility(input(&save, Some(&restore)))
         .expect("BestEffort input is valid evidence");
     let blockers = assessment
         .exact_evidence()
@@ -254,7 +281,7 @@ fn blobless_save_outcomes_never_produce_exact_evidence_or_fake_digest() {
             PluginStateOutcome::Captured { .. } => unreachable!(),
         };
         let save = save_receipt(vec![outcome_record(processor, outcome)]);
-        let assessment = assess_recipe_eligibility(input(&save, None, Vec::new()))
+        let assessment = assess_recipe_eligibility(input(&save, None))
             .expect("blob-less outcomes are valid receipt evidence");
         let blockers = assessment
             .exact_evidence()
@@ -304,7 +331,7 @@ fn missing_or_failed_reload_blocks_exact_even_when_capture_quality_is_exact() {
     };
 
     let save = make_save();
-    let assessment = assess_recipe_eligibility(input(&save, None, Vec::new()))
+    let assessment = assess_recipe_eligibility(input(&save, None))
         .expect("missing reload evidence is typed input");
     assert!(matches!(
         assessment.plugin_states[&processor],
@@ -355,10 +382,11 @@ fn missing_or_failed_reload_blocks_exact_even_when_capture_quality_is_exact() {
             vec![PluginStateRestoreRecord {
                 processor_id: processor,
                 outcome,
+                external_dependencies: PluginStateExternalDependencyEvidence::SelfContained,
             }],
             "ps-manifest.json",
         );
-        let assessment = assess_recipe_eligibility(input(&save, Some(&restore), Vec::new()))
+        let assessment = assess_recipe_eligibility(input(&save, Some(&restore)))
             .expect("restore outcome is valid typed evidence");
         assert!(matches!(
             assessment.plugin_states[&processor],
@@ -374,10 +402,11 @@ fn missing_or_failed_reload_blocks_exact_even_when_capture_quality_is_exact() {
         vec![PluginStateRestoreRecord {
             processor_id: processor,
             outcome: PluginStateRestoreOutcome::Unsupported,
+            external_dependencies: PluginStateExternalDependencyEvidence::SelfContained,
         }],
         "ps-manifest.json",
     );
-    let assessment = assess_recipe_eligibility(input(&save, Some(&restore), Vec::new()))
+    let assessment = assess_recipe_eligibility(input(&save, Some(&restore)))
         .expect("reload unsupported is typed evidence");
     assert!(matches!(
         assessment.plugin_states[&processor],
@@ -408,7 +437,7 @@ fn external_asset_unknown_unpinned_live_and_unresolvable_are_not_exact() {
     ];
 
     for pin in pins {
-        let save = make_save();
+        let mut save = make_save();
         let restore = restore_receipt(vec![restored_record(processor)], "ps-manifest.json");
         let external_assets = vec![asset_input(
             processor,
@@ -416,12 +445,32 @@ fn external_asset_unknown_unpinned_live_and_unresolvable_are_not_exact() {
             "factory/preset-a",
             pin,
         )];
-        let assessment = assess_recipe_eligibility(input(&save, Some(&restore), external_assets))
+        attach_assets(&mut save, external_assets);
+        let assessment = assess_recipe_eligibility(input(&save, Some(&restore)))
             .expect("external pin status is valid typed evidence");
         let blockers = assessment
             .exact_evidence()
             .expect_err("non-pinned external asset must not become exact evidence");
-        assert_eq!(blockers.len(), 1);
+        assert_eq!(blockers.len(), 2);
+        let expected_dependency_reason = match pin {
+            PluginExternalAssetPin::Unknown => {
+                PluginStateExternalDependencyNonExact::AssetPinUnknown
+            }
+            PluginExternalAssetPin::Unpinned => {
+                PluginStateExternalDependencyNonExact::AssetUnpinned
+            }
+            PluginExternalAssetPin::Live => PluginStateExternalDependencyNonExact::AssetLive,
+            PluginExternalAssetPin::Unresolvable => {
+                PluginStateExternalDependencyNonExact::AssetUnresolvable
+            }
+            PluginExternalAssetPin::Pinned { .. } => unreachable!(),
+        };
+        assert!(matches!(
+            assessment.plugin_states[&processor],
+            PluginStateRecipeEligibility::Unknown {
+                cause: PluginStateRecipeUnknown::ExternalDependencyNotExact { reason },
+            } if reason == expected_dependency_reason
+        ));
 
         let entry = &assessment.external_assets[0];
         match pin {
@@ -457,13 +506,13 @@ fn external_asset_unknown_unpinned_live_and_unresolvable_are_not_exact() {
 #[test]
 fn structurally_inconsistent_receipt_input_fails_closed() {
     let processor = ProcessorId::new(40);
-    let save = save_receipt(vec![captured_record(
+    let mut save = save_receipt(vec![captured_record(
         processor,
         StateCaptureQuality::Coordinated,
         b"exact-state",
     )]);
 
-    let mut wrong_coverage = input(&save, None, Vec::new());
+    let mut wrong_coverage = input(&save, None);
     wrong_coverage.expected_processors = 2;
     assert!(matches!(
         assess_recipe_eligibility(wrong_coverage),
@@ -480,7 +529,7 @@ fn structurally_inconsistent_receipt_input_fails_closed() {
     )]);
     inconsistent.summary.exact = 0;
     assert!(matches!(
-        assess_recipe_eligibility(input(&inconsistent, None, Vec::new())),
+        assess_recipe_eligibility(input(&inconsistent, None)),
         Err(RecipeEligibilityInputError::InconsistentQualitySummary)
     ));
 
@@ -491,13 +540,13 @@ fn structurally_inconsistent_receipt_input_fails_closed() {
     )]);
     missing_identity.manifest_name = None;
     assert!(matches!(
-        assess_recipe_eligibility(input(&missing_identity, None, Vec::new())),
+        assess_recipe_eligibility(input(&missing_identity, None)),
         Err(RecipeEligibilityInputError::MissingSaveManifestIdentity)
     ));
 
     let restore = restore_receipt(vec![restored_record(processor)], "other-manifest.json");
     assert!(matches!(
-        assess_recipe_eligibility(input(&save, Some(&restore), Vec::new())),
+        assess_recipe_eligibility(input(&save, Some(&restore))),
         Err(RecipeEligibilityInputError::SaveRestoreManifestMismatch { .. })
     ));
 
@@ -506,7 +555,7 @@ fn structurally_inconsistent_receipt_input_fails_closed() {
         captured_record(processor, StateCaptureQuality::Quiescent, b"two"),
     ]);
     assert!(matches!(
-        assess_recipe_eligibility(input(&duplicate_save, None, Vec::new())),
+        assess_recipe_eligibility(input(&duplicate_save, None)),
         Err(RecipeEligibilityInputError::DuplicateSaveProcessor { processor_id }) if processor_id == processor
     ));
 
@@ -515,7 +564,7 @@ fn structurally_inconsistent_receipt_input_fails_closed() {
         "ps-manifest.json",
     );
     assert!(matches!(
-        assess_recipe_eligibility(input(&save, Some(&duplicate_restore), Vec::new())),
+        assess_recipe_eligibility(input(&save, Some(&duplicate_restore))),
         Err(RecipeEligibilityInputError::DuplicateRestoreProcessor { processor_id }) if processor_id == processor
     ));
 
@@ -527,7 +576,7 @@ fn structurally_inconsistent_receipt_input_fails_closed() {
         "ps-manifest.json",
     );
     assert!(matches!(
-        assess_recipe_eligibility(input(&save, Some(&extra_restore), Vec::new())),
+        assess_recipe_eligibility(input(&save, Some(&extra_restore))),
         Err(RecipeEligibilityInputError::RestoreRecordWithoutSave { processor_id }) if processor_id == ProcessorId::new(41)
     ));
 
@@ -545,8 +594,9 @@ fn structurally_inconsistent_receipt_input_fails_closed() {
             PluginExternalAssetPin::Unpinned,
         ),
     ];
+    attach_assets(&mut save, duplicate_assets);
     assert!(matches!(
-        assess_recipe_eligibility(input(&save, None, duplicate_assets)),
+        assess_recipe_eligibility(input(&save, None)),
         Err(RecipeEligibilityInputError::DuplicateExternalAsset { .. })
     ));
 }
