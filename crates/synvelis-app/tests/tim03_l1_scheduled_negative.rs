@@ -309,6 +309,9 @@ fn measure_zero_staging(
     block_frames: usize,
 ) -> Value {
     let _ = engine.control_drain_observations();
+    // Clear any pre-injection physical outcomes (warmup, activation) so
+    // the post-run count covers only the measurement series itself.
+    let _ = engine.control_drain_reports(report_drain);
     let run = run_blocks(engine, 3, block_frames);
     let (receipts, scheduled) = collect_cycles(engine);
     let outcome_drain = engine
@@ -327,6 +330,9 @@ fn measure_zero_staging(
         observed_physical_calls > 0,
         "measurement is vacuous: no observed production process calls"
     );
+    let install_records = engine
+        .control_scheduled_install_records(processor)
+        .unwrap_or_default();
     let accepted_groups = scheduled
         .iter()
         .filter(|observation| {
@@ -353,6 +359,49 @@ fn measure_zero_staging(
         .iter()
         .filter(|receipt| receipt.status == ApplyStatus::Applied)
         .count();
+    let correlated: Vec<_> = receipts
+        .iter()
+        .filter(|receipt| receipt.correlation.is_some())
+        .collect();
+    let correlated_applied_frames: Vec<u64> = correlated
+        .iter()
+        .filter(|receipt| receipt.status == ApplyStatus::Applied)
+        .filter_map(|receipt| {
+            receipt
+                .applied_frame
+                .map(ruviform_media_core::EngineFrame::frame)
+        })
+        .collect();
+    // Delivery flags are computed over the measured correlated receipt
+    // stream — the stream itself is asserted empty by the caller for
+    // pre-staging rejections, so the derived `false` is a consequence
+    // of measured emptiness, never an assumption. `duplicate` flags a
+    // correlation token echoed by more than one receipt; `missing`
+    // flags an accepted correlated group item without any receipt echo;
+    // `stale` flags a correlated receipt carrying no applied frame at
+    // all (an applied echo without its frame cannot be attributed to
+    // the correct window and is stale evidence by construction).
+    let mut seen_tokens = std::collections::HashSet::new();
+    let duplicate_delivery = correlated.iter().any(|receipt| {
+        !seen_tokens.insert(
+            receipt
+                .correlation
+                .map(ruviform_media_core::ScheduleCorrelationToken::get),
+        )
+    });
+    let accepted_correlated = scheduled
+        .iter()
+        .filter(|observation| {
+            matches!(
+                observation,
+                synvelis_player::dispatch::ScheduledControlObservation::Accepted { .. }
+            )
+        })
+        .count();
+    let missing_delivery = accepted_correlated > correlated.len();
+    let stale_delivery = correlated
+        .iter()
+        .any(|receipt| receipt.status == ApplyStatus::Applied && receipt.applied_frame.is_none());
     json!({
         "observed_physical_calls": observed_physical_calls,
         "accepted_group_count": accepted_groups,
@@ -360,10 +409,14 @@ fn measure_zero_staging(
         "receipts_total": receipts.len(),
         "applied_receipt_count": applied_receipts,
         "correlated_receipt_count": correlated_receipts,
+        "correlated_applied_frames": correlated_applied_frames,
+        "duplicate_delivery_observed": duplicate_delivery,
+        "missing_delivery_observed": missing_delivery,
+        "stale_delivery_observed": stale_delivery,
         "partial_application_count": accepted_groups + correlated_receipts,
         "delivery_count": correlated_receipts,
-        "install_record_count": 0,
-        "install_rows_present": false,
+        "install_record_count": install_records.len(),
+        "install_rows_present": !install_records.is_empty(),
         "production_output_crc": format!("{:016x}", run.crc),
     })
 }
@@ -405,11 +458,31 @@ fn measured_rejection(row: &mut Value, measurement: &Value, legacy_filler_receip
         "play-report-crc:{}",
         measurement["production_output_crc"].as_str().unwrap()
     ));
-    row["receipt_applied_frames"] = json!(Vec::<u64>::new());
+    row["receipt_applied_frames"] = measurement["correlated_applied_frames"].clone();
+    assert_eq!(
+        measurement["install_record_count"].as_u64().unwrap(),
+        0,
+        "rejected batch must leave zero install ledger records"
+    );
     row["partial_staging_observed"] = json!(accepted > 0);
-    row["duplicate_delivery_observed"] = json!(false);
-    row["missing_delivery_observed"] = json!(false);
-    row["stale_delivery_observed"] = json!(false);
+    row["duplicate_delivery_observed"] = measurement["duplicate_delivery_observed"].clone();
+    row["missing_delivery_observed"] = measurement["missing_delivery_observed"].clone();
+    row["stale_delivery_observed"] = measurement["stale_delivery_observed"].clone();
+    assert_eq!(
+        row["duplicate_delivery_observed"],
+        json!(false),
+        "no duplicate delivery may be measured for a rejected batch"
+    );
+    assert_eq!(
+        row["missing_delivery_observed"],
+        json!(false),
+        "no missing delivery may be measured for a rejected batch"
+    );
+    assert_eq!(
+        row["stale_delivery_observed"],
+        json!(false),
+        "no stale delivery may be measured for a rejected batch"
+    );
     row["oracle_source"] = json!(
         "production run drain: scheduled control observations + correlated receipts + install ledger + observed physical process calls"
     );
@@ -1127,6 +1200,15 @@ fn schedule_late_row(
                     .is_some_and(|token| tokens.contains(&token.get()))
         })
         .collect();
+    let correlated_applied = receipts
+        .iter()
+        .filter(|receipt| {
+            receipt.status == ApplyStatus::Applied
+                && receipt
+                    .correlation
+                    .is_some_and(|token| tokens.contains(&token.get()))
+        })
+        .count();
     let rejections: Vec<_> = scheduled_observations
         .iter()
         .filter_map(|observation| match observation {
@@ -1213,21 +1295,48 @@ fn schedule_late_row(
         "mechanism": "first callback drains filler only; second callback drains group after requested interior frame",
         "accepted_is_not_apply": true,
     });
+    // Non-vacuity and ledger oracle, same standard as measure_zero_staging:
+    // real observed physical process calls in the measurement series prove
+    // the production engine processed audio, and the install ledger is read
+    // rather than assumed empty.
+    let outcome_drain = setup
+        .engine
+        .control_drain_reports(&setup.report_drain)
+        .expect("production process-outcome drain surface");
+    let observed_physical_calls = outcome_drain
+        .process_outcomes
+        .outcomes
+        .iter()
+        .filter(|observation| {
+            observation.processor == setup.processor
+                && observation.report.provenance == ProcessOutcomeProvenance::Observed
+        })
+        .count();
+    assert!(
+        observed_physical_calls > 0,
+        "schedule-late measurement is vacuous: no observed production process calls"
+    );
+    let install_records = setup
+        .engine
+        .control_scheduled_install_records(setup.processor)
+        .unwrap_or_default();
+    assert!(
+        install_records.is_empty(),
+        "rejected transport batch must leave zero install ledger records"
+    );
+    row["measurement"] = json!({
+        "observed_physical_calls": observed_physical_calls,
+        "install_record_count": install_records.len(),
+        "install_rows_present": !install_records.is_empty(),
+        "rejection_observation_count": rejections.len(),
+        "correlated_applied_count": correlated_applied,
+    });
     row["production_output_hash"] = json!(format!("play-report-crc:{:016x}", run.crc));
     row["oracle_source"] = json!("upstream ScheduledControlRejected observation correlation echo");
     row["receipt_channel"] = json!({
         "correlated_receipt_count": correlated.len(),
         "note": "pinned upstream emits atomic group drain rejections as ScheduledControlRejected observations, not AppliedReceipts; the empty receipt channel is the upstream contract, not missing evidence",
     });
-    let correlated_applied = receipts
-        .iter()
-        .filter(|receipt| {
-            receipt.status == ApplyStatus::Applied
-                && receipt
-                    .correlation
-                    .is_some_and(|token| tokens.contains(&token.get()))
-        })
-        .count();
     row["typed_rejection"] = json!(
         "ScheduledControlRejectionKind::ApplyInPast + GroupAborted x2 (atomic group drain rejection)"
     );
