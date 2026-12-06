@@ -469,3 +469,4 @@ Directory: `docs/designs`
 | DESIGN-sv28pin437aaa8a001 | SV#28 Ruviform pin 437aaa8a 適応設計 | approved | [sv28-ruviform-pin-437aaa8a.md](./sv28-ruviform-pin-437aaa8a.md) |
 | DESIGN-aiD127s1Tm03SchedCmd | TIM-03 S1 scheduled transport command | approved | [tim03-s1-scheduled-transport-command.md](./tim03-s1-scheduled-transport-command.md) |
 | DESIGN-Sv128Tim04ProjectSwitchReattach01 | sv128 TIM-04 project-switch engine re-attach design | approved | [tim04-project-switch-reattach.md](./tim04-project-switch-reattach.md) |
+| DESIGN-Tim04PluginStateOrderingMigration01 | TIM-04 plugin state ordering migration design | approved | [tim04-plugin-state-ordering-migration.md](./tim04-plugin-state-ordering-migration.md) |

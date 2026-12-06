@@ -602,3 +602,4 @@ Directory: `docs/test-specs`
 | TSPEC-sv28pin437aaa8a001 | SV#28 Ruviform pin 437aaa8a 検証仕様 | approved | [sv28-ruviform-pin-437aaa8a.md](./sv28-ruviform-pin-437aaa8a.md) |
 | TESTSPEC-aiT127s1Tm03Sched | TIM-03 S1 scheduled transport command | approved | [tim03-s1-scheduled-transport-command.md](./tim03-s1-scheduled-transport-command.md) |
 | TSPEC-Sv128Tim04ProjectSwitchReattach01 | sv128 TIM-04 project-switch engine re-attach test spec | approved | [tim04-project-switch-reattach.md](./tim04-project-switch-reattach.md) |
+| TESTSPEC-Tim04PluginStateOrderingMigration01 | TIM-04 plugin state ordering migration test spec | approved | [tim04-plugin-state-ordering-migration.md](./tim04-plugin-state-ordering-migration.md) |
