@@ -16,7 +16,7 @@ proof code 変更前に `slice36-target-audit.json` へ exact shard ID を freez
 
 いずれも source matrix で Required / NotRun の trailing parent であり、slice19〜35 の replacement matrix と既存 outcome macro invocation に存在しなかった。T < 16 では受理後に第2ヘッダーへ到達しない。完全な先頭フレームについて、格納 checksum S、独立 CRC C、wire seq s に対し、S ≠ C、S = C かつ s ≠ 0、S = C かつ s = 0 の3領域は排他的かつ網羅的である。受理時は T=0 なら `CleanEnd`、T>0 なら `TornTail` で停止する。
 
-dispatch 時の `origin/main` は `48266559c79dc9d3c70eb74dcbff338d4b256a16` だった。最終 fetch では `a83479559b05b3596395ddcbbee404799eee709a` へ進み、TIM-04 の project/player/render・関連 docs/evidence を取り込んだが、formal journal、`journal.rs`、slice36 docs/evidence への変更はなかった。したがって target freeze の無効化はない。proof lane は drift 前 base で実行したため、fast-forward 後の working tree でも `trailing::outcomes::p12_t00::first_bad_checksum` の selective Kani smoke と Windows native/prek を再実行し、post-drift compile/verification を確認した。proof 対象ファイルの hash は ledger metadata、最終 fetch 記録は `slice36-main-followup.txt` にある。
+dispatch 時の `origin/main` は `48266559c79dc9d3c70eb74dcbff338d4b256a16` だった。最終 fetch では `a26dff2fc0f9ee94ec39bfe344ff702e374ca57f` へ進み、TIM-04 の project/player/render/app・関連 docs/evidence を取り込んだが、formal journal、`journal.rs`、slice36 docs/evidence への変更はなかった。したがって target freeze の無効化はない。proof lane は drift 前 base で実行したため、`a83479559b05b3596395ddcbbee404799eee709a` への fast-followup 後に `trailing::outcomes::p12_t00::first_bad_checksum` の selective Kani smoke と Windows native/prek を再実行し、post-drift compile/verification を確認した。その後の `a26dff2fc0f9ee94ec39bfe344ff702e374ca57f` は app 側変更であり、gateway の依存方向へ入らない。proof 対象ファイルの hash は ledger metadata、最終 fetch 記録は `slice36-main-followup.txt` にある。
 
 ## 実行環境と Pass 判定
 
