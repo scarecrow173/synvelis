@@ -1051,6 +1051,7 @@ impl HeadlessDriver {
             let crate::dispatch::DispatchCycle {
                 observations,
                 receipts,
+                ..
             } = attached
                 .dispatch
                 .observe_cycle(&span, call_start, call_frames);

@@ -1,0 +1,76 @@
+== fmt-check ==
+exit=1
+[fmt-check] $ cargo fmt --all -- --check
+ファイル名または拡張子が長すぎます。 (os error 206)
+This utility formats all bin and lib files of the current crate using rustfmt.
+
+Usage: cargo fmt [OPTIONS] [-- <rustfmt_options>...]
+
+Arguments:
+  [rustfmt_options]...  Options passed to rustfmt
+
+Options:
+  -q, --quiet
+          No output printed to stdout
+  -v, --verbose
+          Use verbose output
+      --version
+          Print rustfmt version and exit
+  -p, --package <package>...
+          Specify package to format
+      --manifest-path <manifest-path>
+          Specify path to Cargo.toml
+      --message-format <message-format>
+          Specify message-format: short|human
+      --all
+          Format all packages, and also their local path-based dependencies
+      --check
+          Run rustfmt in check mode
+  -h, --help
+          Print help
+
+[fmt-check] ERROR task failed
+== check-synvelis-player ==
+exit=0
+== check-synvelis-app ==
+exit=0
+== lint-synvelis-player ==
+exit=0
+== lint-synvelis-app ==
+exit=0
+== test-synvelis-player ==
+exit=0
+== test-synvelis-app ==
+exit=0
+== test-tim03-l1 ==
+exit=0
+== test-tim03-transport ==
+exit=0
+== test-tim03-frame-boundary-matrix ==
+exit=0
+== test-rt ==
+exit=0
+== check-headless-deps ==
+exit=0
+== check-ruviform-rev ==
+exit=0
+== lint-actions ==
+exit=0
+== test-msrv ==
+exit=0
+DONE
+fmt-check	1
+check-synvelis-player	0
+check-synvelis-app	0
+lint-synvelis-player	0
+lint-synvelis-app	0
+test-synvelis-player	0
+test-synvelis-app	0
+test-tim03-l1	0
+test-tim03-transport	0
+test-tim03-frame-boundary-matrix	0
+test-rt	0
+check-headless-deps	0
+check-ruviform-rev	0
+lint-actions	0
+test-msrv	0
