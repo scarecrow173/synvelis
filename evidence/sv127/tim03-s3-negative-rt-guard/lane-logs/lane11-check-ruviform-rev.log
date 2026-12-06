@@ -1,7 +1,5 @@
 == lane11-check-ruviform-rev: mise run check-ruviform-rev ==
-start: 2026-12-06T21:43:04Z HEAD=2f00d9625df9559c372073305b8b525a7f66e421
-start: 2026-12-06T21:43:04Z HEAD=2f00d9625df9559c372073305b8b525a7f66e421
+start: 2026-12-06T23:34:08Z HEAD=24ba5a012ddb26ab37fef38d42a59414e4837ea6
 [check-ruviform-rev] $ node tools/check-ruviform-rev.mjs
 check-ruviform-rev: resolved 437aaa8ab81a23c92915573dcd56c50fbb817899 (36 lockfile sources, lockfile-primary, REV match)
-end: 2026-12-06T21:43:09Z exit=0
-end: 2026-12-06T21:43:10Z exit=0
+end: 2026-12-06T23:34:09Z exit=0

@@ -1,6 +1,16 @@
 == lane02-check-player: mise run check synvelis-player ==
-start: 2026-12-06T21:10:14Z HEAD=2f00d9625df9559c372073305b8b525a7f66e421
+start: 2026-12-06T22:49:14Z HEAD=24ba5a012ddb26ab37fef38d42a59414e4837ea6
 [check] $ cargo check --locked --all-targets -p synvelis-player
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.59s
-mbx[savings]: 1.1 TiB of outputs materialized without a copy. the copy machine stays off.
-end: 2026-12-06T21:10:19Z exit=0
+    Checking synvelis-player v0.1.0 (G:\orca\workspaces\synvelis\sv127-tim03-s3\crates\synvelis-player)
+mbx[progress]: 15s elapsed; 0 hits, 0 misses, 0 bypassed, 2 not looked up; ~0s compiler work saved
+mbx[progress]: 30s elapsed; 0 hits, 0 misses, 0 bypassed, 2 not looked up; ~0s compiler work saved
+mbx[progress]: 45s elapsed; 0 hits, 0 misses, 0 bypassed, 2 not looked up; ~0s compiler work saved
+mbx[progress]: 1m elapsed; 0 hits, 0 misses, 0 bypassed, 18 not looked up; ~0s compiler work saved
+mbx[progress]: 1m 15s elapsed; 0 hits, 0 misses, 0 bypassed, 34 not looked up; ~0s compiler work saved
+mbx[progress]: 1m 30s elapsed; 0 hits, 0 misses, 0 bypassed, 34 not looked up; ~0s compiler work saved
+mbx[progress]: 1m 45s elapsed; 0 hits, 0 misses, 0 bypassed, 50 not looked up; ~0s compiler work saved
+mbx[progress]: 2m elapsed; 0 hits, 0 misses, 0 bypassed, 64 not looked up; ~0s compiler work saved
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2m 19s
+mbx[cache]: 0 hits, 0 misses, 64 not looked up, 64 incremental; 0 B downloaded, 0 B uploaded, 0 B stored locally
+mbx[savings]: has saved 7d 11h across 14481 builds. this line is the only thanks it needs.
+end: 2026-12-06T22:51:36Z exit=0

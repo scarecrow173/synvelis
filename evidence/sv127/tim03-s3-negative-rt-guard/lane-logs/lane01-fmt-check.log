@@ -1,5 +1,5 @@
 == lane01-fmt-check: mise run fmt-check ==
-start: 2026-12-06T21:10:07Z HEAD=2f00d9625df9559c372073305b8b525a7f66e421
+start: 2026-12-06T22:49:10Z HEAD=24ba5a012ddb26ab37fef38d42a59414e4837ea6
 [fmt-check] $ cargo fmt --all -- --check
 ファイル名または拡張子が長すぎます。 (os error 206)
 This utility formats all bin and lib files of the current crate using rustfmt.
@@ -30,4 +30,4 @@ Options:
           Print help
 
 [fmt-check] ERROR task failed
-end: 2026-12-06T21:10:13Z exit=1
+end: 2026-12-06T22:49:14Z exit=1

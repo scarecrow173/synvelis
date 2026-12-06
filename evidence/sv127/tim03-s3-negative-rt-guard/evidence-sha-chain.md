@@ -1,21 +1,21 @@
-# TIM-03 S3 evidence SHA chain (round-2)
+# TIM-03 S3 evidence SHA chain (round-3)
 
 ## commit 系列
 
 | 役割 | SHA |
 | --- | --- |
 | round-2 base merge 対象 origin/main | `8159ab29602ca68287242b3f7b2a9c79a946f289` |
-| measurement HEAD = artifact generation HEAD(最終 implementation commit) | `2f00d9625df9559c372073305b8b525a7f66e421` |
+| measurement HEAD = artifact generation HEAD(最終 implementation commit) | `24ba5a012ddb26ab37fef38d42a59414e4837ea6` |
 | evidence/docs commit(本ファイル群) | 本ファイルの commit 時点では後続。measurement surface diff ゼロであることを下記コマンドで検証可能 |
 | final head | push 後に PR #914 で確認可能 |
 
-round-1 の SHA 系列(`c251db23`/`eb22b37a`)は round-2 の gate 修正と main 取り込みにより置き換えられた。本ファイルは round-2 系列だけを正本とする。
+round-1(`c251db23`/`eb22b37a`)・round-2(`2f00d962`)の系列は re-gate 指摘(B1-r2 oracle 残存・B3-r2 系列混在)により置き換えられた。本ファイルは round-3 系列だけを正本とする。round-3 では lane を単一系列で再実行し、二重実行による log 混在を排除した。
 
 ## measurement HEAD の選別根拠
 
-全 lane(lane 2〜28、matrix semantic、test-rt)は implementation commit `2f00d9625df9559c372073305b8b525a7f66e421` の working tree 内容で実行した。evidence rows 内の `synvelis_sha` は `2f00d9625df9` で一致する。evidence/docs commit は `crates/**`・`Cargo.*`・`mise.toml`・workflow を変更しない docs/evidence-only commit であり measurement surface diff はゼロである。fixed-point 問題(evidence commit が evidence 自身を含むため final head と rows 内 sha は一致しない)はこの構造の正直な帰結であり、一致を偽造していない。
+全 lane(lane 2〜28、matrix semantic、test-rt)は implementation commit `24ba5a012ddb26ab37fef38d42a59414e4837ea6` の working tree 内容で実行した。evidence rows 内の `synvelis_sha` は `24ba5a012ddb` で一致する。evidence/docs commit は `crates/**`・`Cargo.*`・`mise.toml`・workflow を変更しない docs/evidence-only commit であり measurement surface diff はゼロである。fixed-point 問題(evidence commit が evidence 自身を含むため final head と rows 内 sha は一致しない)はこの構造の正直な帰結であり、一致を偽造していない。
 
-検証用 exact command: `git diff 2f00d9625df9559c372073305b8b525a7f66e421 <final-head> -- crates/ Cargo.toml Cargo.lock mise.toml mise.ci.toml .github/` が空であること。
+検証用 exact command: `git diff 24ba5a012ddb26ab37fef38d42a59414e4837ea6 <final-head> -- crates/ Cargo.toml Cargo.lock mise.toml mise.ci.toml .github/` が空であること。
 
 ## main 取り込み(M1 対応)
 
@@ -24,9 +24,9 @@ round-2 では lane 実行前に origin/main `8159ab29602ca68287242b3f7b2a9c79a9
 ## fmt mirror 同一性記録(B2 対応)
 
 - canonical lane 1 は dispatch worktree の長 path により `os error 206` で InfrastructureFailure(raw log `lane-logs/lane01-fmt-check.log`)。
-- round-2 の mirror worktree `G:/sv127s3fmt` は **implementation commit `2f00d9625df9559c372073305b8b525a7f66e421` そのものを checkout** した worktree である。ファイルコピーではなく git worktree の機構で最終 tree を materialize しているため、tree 同一性は git オブジェクト同一性によって構造的に保証される。`git rev-parse HEAD` in mirror = `2f00d9625df9559c372073305b8b525a7f66e421`。
+- round-2 の mirror worktree `G:/sv127s3fmt` は **implementation commit `24ba5a012ddb26ab37fef38d42a59414e4837ea6` そのものを checkout** した worktree である。ファイルコピーではなく git worktree の機構で最終 tree を materialize しているため、tree 同一性は git オブジェクト同一性によって構造的に保証される。`git rev-parse HEAD` in mirror = `24ba5a012ddb26ab37fef38d42a59414e4837ea6`。
 - 参考 blob hash(mirror = dispatch、git により同一):
-  - `crates/synvelis-app/tests/tim03_l1_scheduled_negative.rs`: `12303e0a69a08f6f271989b89fc9ecbcfae65d10`
+  - `crates/synvelis-app/tests/tim03_l1_scheduled_negative.rs`: `da1145d616216be0c02ff0d46b4d21cbd00301e2`
   - `crates/synvelis-player/tests/tim03_process_boundary_rt.rs`: `2c658bf72e5e54f7afce5f903e109c390eeb9416`(round-1 gate が独立計測した最終値と一致)
 - mirror で `mise run fmt-check` exit 0。raw 出力は `lane-logs/lane01-fmt-check-mirror.log` に保存。mirror では実装・commit・push・evidence 生成を行っていない。完了後 `git worktree remove` で除去する。
 - round-1 の指摘(mirror が c251db23 ベースで最終 tree と不一致)は、copy-based ではなく exact-commit worktree 方式へ変更することで解消した。

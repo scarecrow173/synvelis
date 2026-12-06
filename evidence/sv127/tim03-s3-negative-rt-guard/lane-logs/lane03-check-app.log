@@ -1,9 +1,17 @@
 == lane03-check-app: mise run check synvelis-app ==
-start: 2026-12-06T21:10:19Z HEAD=2f00d9625df9559c372073305b8b525a7f66e421
+start: 2026-12-06T22:51:36Z HEAD=24ba5a012ddb26ab37fef38d42a59414e4837ea6
 [check] $ cargo check --locked --all-targets -p synvelis-app
-    Checking synvelis-app v0.1.0 (G:\orca\workspaces\synvelis\sv127-tim03-s3\crates\synvelis-app)
+    Checking synvelis-player v0.1.0 (G:\orca\workspaces\synvelis\sv127-tim03-s3\crates\synvelis-player)
 mbx[progress]: 15s elapsed; 0 hits, 0 misses, 0 bypassed, 1 not looked up; ~0s compiler work saved
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 17.97s
-mbx[cache]: 0 hits, 0 misses, 1 not looked up, 1 incremental; 0 B downloaded, 0 B uploaded, 0 B stored locally
-mbx[savings]: 451001 cache hits and counting. rustc thinks it has been busy.
-end: 2026-12-06T21:10:44Z exit=0
+    Checking synvelis-render v0.1.0 (G:\orca\workspaces\synvelis\sv127-tim03-s3\crates\synvelis-render)
+mbx[progress]: 30s elapsed; 0 hits, 0 misses, 0 bypassed, 2 not looked up; ~0s compiler work saved
+mbx[progress]: 45s elapsed; 0 hits, 0 misses, 0 bypassed, 2 not looked up; ~0s compiler work saved
+    Checking synvelis-workspace v0.1.0 (G:\orca\workspaces\synvelis\sv127-tim03-s3\crates\synvelis-workspace)
+mbx[progress]: 1m elapsed; 0 hits, 0 misses, 0 bypassed, 3 not looked up; ~0s compiler work saved
+    Checking synvelis-app v0.1.0 (G:\orca\workspaces\synvelis\sv127-tim03-s3\crates\synvelis-app)
+mbx[progress]: 1m 15s elapsed; 0 hits, 0 misses, 0 bypassed, 5 not looked up; ~0s compiler work saved
+mbx[progress]: 1m 30s elapsed; 0 hits, 0 misses, 0 bypassed, 43 not looked up; ~0s compiler work saved
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1m 39s
+mbx[cache]: 0 hits, 0 misses, 93 not looked up, 93 incremental; 0 B downloaded, 0 B uploaded, 0 B stored locally
+mbx[savings]: 7d 11h of compilation avoided across 14482 builds. imagine the fan noise. now stop.
+end: 2026-12-06T22:53:18Z exit=0
