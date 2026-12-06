@@ -1003,6 +1003,46 @@ fn plan_has_param(plan: &ruviform_media_core::TransportPlan<EventKind>, value: f
 }
 
 #[test]
+fn scheduled_musical_mint_does_not_preapply_live_source_and_rolls_back_atomically() {
+    let (mut dispatch, first) = dispatch_with_source();
+    let initial = dispatch.dispatch(&[param_write(64, 0.25)]).unwrap();
+    assert_complete_musical(&initial, &first);
+
+    let mut project = project_480_150bpm();
+    project.tempo_map.revision = 10;
+    project.tempo_map.tempo_events[0].bpm_milli = 144_000;
+    let second = compile_project_musical_transport(&project).unwrap();
+    let musical = dispatch
+        .mint_musical_refresh_plan_with_source(second.clone())
+        .unwrap();
+    assert_complete_musical(&musical.plan, &second);
+    assert_complete_musical(dispatch.last_plan().unwrap(), &first);
+
+    let token = scheduled_correlation(91);
+    dispatch.prepare_scheduled_install(
+        token,
+        synvelis_player::dispatch::ScheduledPlanKind::MusicalRefresh,
+        musical,
+        requested_frame(128),
+    );
+    assert_complete_musical(dispatch.last_plan().unwrap(), &first);
+
+    let (target, automation_event) = param_write(96, 0.5);
+    let chained = dispatch
+        .mint_param_plan_with_transport_generations(&[(target, automation_event, None)])
+        .unwrap();
+    assert_complete_musical(&chained.plan, &second);
+
+    dispatch.rollback_prepared_installs(&[token]);
+    let (target, automation_event) = param_write(96, 0.5);
+    let after_rollback = dispatch
+        .mint_param_plan_with_transport_generations(&[(target, automation_event, None)])
+        .unwrap();
+    assert_complete_musical(&after_rollback.plan, &first);
+    assert_complete_musical(dispatch.last_plan().unwrap(), &first);
+}
+
+#[test]
 fn prepared_install_chain_preserves_same_batch_automation_in_midi_replacement() {
     let (mut dispatch, _source) = dispatch_with_source();
     let initial = dispatch.dispatch_midi(&[(32, note_on(60))]).unwrap();
