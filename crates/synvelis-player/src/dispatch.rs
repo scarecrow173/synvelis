@@ -291,17 +291,17 @@ impl PlanInstallLedger {
         minted: MintedPlan,
         previous: CompositionSnapshot,
         requested_frame: EngineFrame,
+        lifecycle: PlanInstallLifecycle,
     ) {
-        if self.entries.len() >= self.capacity {
-            if let Some(mut evicted) = self.entries.pop_front()
-                && !matches!(
-                    evicted.record.lifecycle,
-                    PlanInstallLifecycle::Applied | PlanInstallLifecycle::Rejected
-                )
-            {
-                evicted.record.lifecycle = PlanInstallLifecycle::Expired;
-                self.expired = self.expired.saturating_add(1);
-            }
+        if self.entries.len() >= self.capacity
+            && let Some(mut evicted) = self.entries.pop_front()
+            && !matches!(
+                evicted.record.lifecycle,
+                PlanInstallLifecycle::Applied | PlanInstallLifecycle::Rejected
+            )
+        {
+            evicted.record.lifecycle = PlanInstallLifecycle::Expired;
+            self.expired = self.expired.saturating_add(1);
         }
         self.entries.push_back(ScheduledInstallEntry {
             record: PlanInstallRecord {
@@ -310,7 +310,7 @@ impl PlanInstallLedger {
                 plan_generation: minted.plan.generation,
                 previous_plan_generation: previous.plan.as_ref().map(|plan| plan.generation),
                 capability_generation: minted.capability_generation,
-                lifecycle: PlanInstallLifecycle::Queued,
+                lifecycle,
                 requested_frame,
                 applied_frame: None,
             },
@@ -1029,9 +1029,9 @@ impl ParamDispatch {
     /// apply receipt.
     pub fn commit_minted_composition(&mut self, minted: &MintedPlan) {
         if let Some(staged) = &minted.staged_midi {
-            self.staged_midi = staged.clone();
+            self.staged_midi.clone_from(staged);
         }
-        self.last_plan_tokens = minted.tokens.clone();
+        self.last_plan_tokens.clone_from(&minted.tokens);
         self.last_plan = Some(Arc::clone(&minted.plan));
     }
 
@@ -1048,6 +1048,73 @@ impl ParamDispatch {
             plan: self.last_plan.clone(),
             tokens: self.last_plan_tokens.clone(),
             staged_midi: self.staged_midi.clone(),
+        }
+    }
+
+    /// Prepares one minted install inside the caller-ordered batch. The
+    /// newest composition advances immediately so a later mint in the
+    /// same batch can replace it, but the lifecycle remains `Prepared`
+    /// until the atomic group is enqueued. Non-RT.
+    pub fn prepare_scheduled_install(
+        &mut self,
+        correlation: ScheduleCorrelationToken,
+        kind: ScheduledPlanKind,
+        minted: MintedPlan,
+        requested_frame: EngineFrame,
+    ) {
+        let previous = self.composition_snapshot();
+        self.commit_minted_composition(&minted);
+        self.install_ledger.push(
+            correlation,
+            kind,
+            minted,
+            previous,
+            requested_frame,
+            PlanInstallLifecycle::Prepared,
+        );
+    }
+
+    /// Marks one successfully enqueued atomic group. Correlations are
+    /// the install items in caller order; transport-only entries simply
+    /// do not appear in the install ledger. Non-RT.
+    pub fn mark_scheduled_group_queued(&mut self, correlations: Vec<ScheduleCorrelationToken>) {
+        for correlation in &correlations {
+            if let Some(entry) = self
+                .install_ledger
+                .entries
+                .iter_mut()
+                .find(|entry| entry.record.correlation == *correlation)
+                && entry.record.lifecycle == PlanInstallLifecycle::Prepared
+            {
+                entry.record.lifecycle = PlanInstallLifecycle::Queued;
+            }
+        }
+        self.install_ledger.queued_groups.push_back(correlations);
+    }
+
+    /// Rolls back prepared installs in reverse caller order after batch
+    /// validation, oracle approval, or atomic enqueue failed. Only
+    /// `Prepared` entries are removed; queued/scheduled installs are
+    /// upstream-visible lifecycle evidence and are never rewritten here.
+    /// Non-RT.
+    pub fn rollback_prepared_installs(&mut self, correlations: &[ScheduleCorrelationToken]) {
+        for correlation in correlations.iter().rev() {
+            let Some(index) = self
+                .install_ledger
+                .entries
+                .iter()
+                .position(|entry| entry.record.correlation == *correlation)
+            else {
+                continue;
+            };
+            if self.install_ledger.entries[index].record.lifecycle != PlanInstallLifecycle::Prepared
+            {
+                continue;
+            }
+            let Some(entry) = self.install_ledger.entries.remove(index) else {
+                continue;
+            };
+            self.restore_composition_if_latest(entry.minted.plan.generation, &entry.previous);
         }
     }
 
@@ -1071,8 +1138,14 @@ impl ParamDispatch {
         for (correlation, kind, minted, requested_frame) in installs {
             let previous = self.composition_snapshot();
             self.commit_minted_composition(&minted);
-            self.install_ledger
-                .push(correlation, kind, minted, previous, requested_frame);
+            self.install_ledger.push(
+                correlation,
+                kind,
+                minted,
+                previous,
+                requested_frame,
+                PlanInstallLifecycle::Queued,
+            );
         }
         self.install_ledger.queued_groups.push_back(correlations);
     }
@@ -1111,9 +1184,9 @@ impl ParamDispatch {
             .as_ref()
             .is_some_and(|plan| plan.generation == generation)
         {
-            self.last_plan = previous.plan.clone();
-            self.last_plan_tokens = previous.tokens.clone();
-            self.staged_midi = previous.staged_midi.clone();
+            self.last_plan.clone_from(&previous.plan);
+            self.last_plan_tokens.clone_from(&previous.tokens);
+            self.staged_midi.clone_from(&previous.staged_midi);
         }
     }
 
@@ -1168,10 +1241,10 @@ impl ParamDispatch {
                         apply = Some(entry.minted.clone());
                     }
                 }
-                ruviform_media_core::ApplyStatus::Rejected => {
-                    if entry.record.lifecycle != PlanInstallLifecycle::Applied {
-                        entry.record.lifecycle = PlanInstallLifecycle::Rejected;
-                    }
+                ruviform_media_core::ApplyStatus::Rejected
+                    if entry.record.lifecycle != PlanInstallLifecycle::Applied =>
+                {
+                    entry.record.lifecycle = PlanInstallLifecycle::Rejected;
                 }
                 _ => {}
             }

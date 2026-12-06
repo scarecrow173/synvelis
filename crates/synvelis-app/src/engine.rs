@@ -494,7 +494,7 @@ impl std::error::Error for TransportApplicationError {}
 struct TransportApplicationConversion {
     commands: Vec<TransportCommand>,
     evidence: Vec<TransportConversionEvidence>,
-    automation: Option<MediaTime>,
+    automation: Vec<MediaTime>,
 }
 
 /// Shared engine state behind the cloneable [`SessionRoutingEngine`]
@@ -1336,7 +1336,7 @@ impl<B: SessionRoutingBackend + ProbeTracePort> SessionRoutingEngine<B> {
         project: &Project,
         frame_base: TimeBase,
         commands: &[TransportApplicationCommand],
-        automation_position: Option<BeatPoint>,
+        automation_positions: &[BeatPoint],
     ) -> Result<TransportApplicationConversion, TransportApplicationError> {
         let tempo = project
             .tempo_map
@@ -1386,9 +1386,10 @@ impl<B: SessionRoutingBackend + ProbeTracePort> SessionRoutingEngine<B> {
             };
             staged.push(converted);
         }
-        let automation_media = automation_position
-            .map(|beat| convert(beat, TransportConversionRole::Automation))
-            .transpose()?;
+        let mut automation_media = Vec::with_capacity(automation_positions.len());
+        for beat in automation_positions {
+            automation_media.push(convert(*beat, TransportConversionRole::Automation)?);
+        }
         Ok(TransportApplicationConversion {
             commands: staged,
             evidence: conversions,
@@ -1454,7 +1455,7 @@ impl<B: SessionRoutingBackend + ProbeTracePort> SessionRoutingEngine<B> {
             project,
             frame_base,
             commands,
-            automation_position,
+            automation_position.as_slice(),
         )?;
 
         // `TransportApplicationReport` retains the legacy EngineFrame
@@ -1489,7 +1490,7 @@ impl<B: SessionRoutingBackend + ProbeTracePort> SessionRoutingEngine<B> {
             )
             .map_err(TransportApplicationError::Boundary)?;
         let automation = automation_position
-            .zip(conversion.automation)
+            .zip(conversion.automation.first().copied())
             .map(|(beat, media)| dispatch.tick(project, beat, media, active));
         Ok(TransportApplicationReport {
             processor,
@@ -1529,6 +1530,10 @@ impl<B: SessionRoutingBackend + ProbeTracePort> SessionRoutingEngine<B> {
     /// [`TransportApplicationError`] for the legacy conversion/window
     /// failures plus empty batches, unsupported S1 fields, and typed
     /// out-of-window schedule coordinates.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "legacy normalization, beat conversion, caller-order batch construction, and atomic staging form one transaction"
+    )]
     pub fn control_apply_transport_scheduled(
         &self,
         project: &Project,
@@ -1603,11 +1608,6 @@ impl<B: SessionRoutingBackend + ProbeTracePort> SessionRoutingEngine<B> {
                 _ => None,
             })
             .collect();
-        if automation_positions.len() > 1 {
-            return Err(TransportApplicationError::UnsupportedScheduledField {
-                field: ScheduledUnsupportedField::Automation,
-            });
-        }
         let next_head = observed
             .call_start_frame
             .checked_add(u64::from(observed.call_frames))
@@ -1623,7 +1623,7 @@ impl<B: SessionRoutingBackend + ProbeTracePort> SessionRoutingEngine<B> {
             project,
             frame_base,
             &inputs,
-            automation_positions.first().copied(),
+            &automation_positions,
         )?;
         let report_epoch = dispatch
             .clock_epoch(processor)
@@ -1637,6 +1637,7 @@ impl<B: SessionRoutingBackend + ProbeTracePort> SessionRoutingEngine<B> {
             .generation()
             .ok_or(TransportApplicationError::NoControlSurface)?;
         let mut converted_commands = conversion.commands.iter().copied();
+        let mut converted_automation = conversion.automation.iter().copied();
         let mut items = Vec::with_capacity(normalized.len());
         for item in &normalized {
             match *item {
@@ -1652,7 +1653,7 @@ impl<B: SessionRoutingBackend + ProbeTracePort> SessionRoutingEngine<B> {
                     ));
                 }
                 ScheduledTransportApplicationItem::Automation(scheduled) => {
-                    let position = conversion.automation.ok_or(
+                    let position = converted_automation.next().ok_or(
                         TransportApplicationError::UnsupportedScheduledField {
                             field: ScheduledUnsupportedField::Automation,
                         },

@@ -334,30 +334,40 @@ impl DispatchTraceAdapter {
         self.dispatch.mint_musical_refresh_plan()
     }
 
-    /// Advances composition truth after the atomic group carrying these
-    /// minted installs was enqueued upstream. Delivery evidence still
-    /// waits for the correlated apply receipts. Non-RT.
-    pub(crate) fn commit_scheduled_group(
+    /// Prepares one minted install inside the caller-ordered batch. The
+    /// composition advance lets later mints in the same batch replace it;
+    /// install delivery evidence still waits for the correlated apply
+    /// receipt. Non-RT.
+    pub(crate) fn prepare_scheduled_install(
         &mut self,
-        installs: Vec<(
-            ScheduleCorrelationToken,
-            ScheduledPlanKind,
-            MintedPlan,
-            EngineFrame,
-        )>,
+        correlation: ScheduleCorrelationToken,
+        kind: ScheduledPlanKind,
+        minted: MintedPlan,
+        requested_frame: EngineFrame,
     ) {
-        let prepared: Vec<_> = installs
-            .iter()
-            .map(|(_, _, minted, _)| (minted.plan.clone(), minted.writes.clone()))
-            .collect();
-        self.dispatch.commit_scheduled_group(installs);
-        for (plan, writes) in prepared {
-            if writes.is_empty() {
-                self.note_plan_revision(plan.generation);
-            } else {
-                self.record_param_plan(&plan, &writes);
-            }
+        let plan = minted.plan.clone();
+        let writes = minted.writes.clone();
+        self.dispatch
+            .prepare_scheduled_install(correlation, kind, minted, requested_frame);
+        if writes.is_empty() {
+            self.note_plan_revision(plan.generation);
+        } else {
+            self.record_param_plan(&plan, &writes);
         }
+    }
+
+    /// Marks one successfully enqueued atomic control group. Non-RT.
+    pub(crate) fn mark_scheduled_group_queued(
+        &mut self,
+        correlations: Vec<ScheduleCorrelationToken>,
+    ) {
+        self.dispatch.mark_scheduled_group_queued(correlations);
+    }
+
+    /// Rolls back prepared installs after validation/oracle/enqueue
+    /// failure. Non-RT.
+    pub(crate) fn rollback_prepared_installs(&mut self, correlations: &[ScheduleCorrelationToken]) {
+        self.dispatch.rollback_prepared_installs(correlations);
     }
 
     /// Validates and stages one ordinary parameter batch through

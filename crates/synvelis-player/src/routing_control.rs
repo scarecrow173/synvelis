@@ -85,7 +85,7 @@ use synvelis_project::{
 use crate::binding::{
     BindingError, PluginBindingSession, PluginParameterBinding, StablePluginInstanceId,
 };
-use crate::dispatch::{DispatchCycle, DispatchError, MintedPlan, ParamDispatch, ScheduledPlanKind};
+use crate::dispatch::{DispatchCycle, DispatchError, ParamDispatch, ScheduledPlanKind};
 use crate::driver::TransportMirror;
 use crate::host::{PluginParameterSnapshotEndpoint, ProcessorControl};
 use crate::musical_transport::{MusicalTransportError, compile_project_musical_transport};
@@ -2308,8 +2308,9 @@ impl RoutingControlDispatch {
         Ok(plan)
     }
 
-    /// Generation/provenance-gated atomic staging for a commands-only
-    /// scheduled control batch. The surface is the authoritative gate:
+    /// Generation/provenance-gated atomic staging for one ordered
+    /// scheduled control batch of transport commands and replacement-plan
+    /// installs. The surface is the authoritative gate:
     /// it checks the current surface, clock-epoch uniformity, and the
     /// RT-observed active generation exactly once, materializes each
     /// caller's window-relative coordinate into an absolute
@@ -2328,6 +2329,15 @@ impl RoutingControlDispatch {
     /// [`BoundaryStageError::ScheduleOutOfWindow`],
     /// [`BoundaryStageError::ScheduleWindowUnavailable`], and
     /// [`BoundaryStageError::CorrelationExhausted`].
+    ///
+    /// # Panics
+    /// Panics only if the boundary-session presence check is invalidated
+    /// internally before the session is reborrowed; this cannot be caused
+    /// by caller input because the surface node is exclusively borrowed.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "caller-order minting, rollback, and atomic enqueue form one cohesive transaction"
+    )]
     pub fn boundary_stage_window_scheduled(
         &mut self,
         project: &Project,
@@ -2367,160 +2377,195 @@ impl RoutingControlDispatch {
             .nodes
             .get_mut(&batch.processor)
             .ok_or(BoundaryStageError::NoSession(batch.processor))?;
-        let Some(session) = node.boundary.as_ref() else {
+        if node.boundary.is_none() {
             return Err(BoundaryStageError::NoSession(batch.processor));
-        };
-        let pin = session.provenance();
+        }
+        let pin = node
+            .boundary
+            .as_ref()
+            .expect("boundary presence checked before scheduled staging")
+            .provenance();
         let current = PrecisionProvenance::new(pin.instance(), pin.node(), capability, generation);
         let epoch = node.transport.clock_epoch();
         let mut boundary_commands = Vec::with_capacity(batch.items.len());
         let mut command_evidence = Vec::new();
         let mut install_evidence = Vec::new();
-        let mut minted_installs: Vec<MintedPlan> = Vec::new();
-        for (order, item) in batch.items.iter().enumerate() {
-            let offset = u64::from(item.offset_frames());
-            let frame = batch
-                .window_start_frame
-                .checked_add(offset)
-                .ok_or(BoundaryStageError::ScheduleWindowUnavailable)?;
-            let absolute_apply = EngineFrame::new(epoch, frame);
-            let raw = node.next_schedule_correlation;
-            let correlation = ScheduleCorrelationToken::try_new(raw)
-                .ok_or(BoundaryStageError::CorrelationExhausted)?;
-            node.next_schedule_correlation = raw
-                .checked_add(1)
-                .ok_or(BoundaryStageError::CorrelationExhausted)?;
-            match item {
-                ScheduledControlBatchItem::Transport(scheduled) => {
-                    boundary_commands.push(ScheduledBoundaryItem::Transport(
-                        ScheduledBoundaryCommand {
+        let minting_result = (|| -> Result<(), BoundaryStageError> {
+            for (order, item) in batch.items.iter().enumerate() {
+                let offset = u64::from(item.offset_frames());
+                let frame = batch
+                    .window_start_frame
+                    .checked_add(offset)
+                    .ok_or(BoundaryStageError::ScheduleWindowUnavailable)?;
+                let absolute_apply = EngineFrame::new(epoch, frame);
+                let raw = node.next_schedule_correlation;
+                let correlation = ScheduleCorrelationToken::try_new(raw)
+                    .ok_or(BoundaryStageError::CorrelationExhausted)?;
+                node.next_schedule_correlation = raw
+                    .checked_add(1)
+                    .ok_or(BoundaryStageError::CorrelationExhausted)?;
+                match item {
+                    ScheduledControlBatchItem::Transport(scheduled) => {
+                        boundary_commands.push(ScheduledBoundaryItem::Transport(
+                            ScheduledBoundaryCommand {
+                                command: scheduled.command,
+                                window_offset: offset,
+                                apply_at: absolute_apply,
+                                correlation,
+                            },
+                        ));
+                        command_evidence.push(ScheduledControlItemEvidence {
+                            order,
+                            offset_frames: scheduled.offset_frames,
+                            absolute_apply,
                             command: scheduled.command,
+                            correlation,
+                        });
+                    }
+                    ScheduledControlBatchItem::Automation(scheduled) => {
+                        let targets: Vec<ParameterTargetId> = node
+                            .session
+                            .bindings()
+                            .map(|binding| binding.synvelis_target)
+                            .filter(|target| {
+                                project.control.targets.get(target).is_some_and(|target| {
+                                    target.owner == ControlOwner::Processor(batch.processor)
+                                })
+                            })
+                            .collect();
+                        if targets.is_empty() {
+                            Err(BoundaryStageError::Dispatch(DispatchError::Empty))?;
+                        }
+                        let mut writes = Vec::with_capacity(targets.len());
+                        for target in targets {
+                            let event = node
+                                .session
+                                .eval_event(
+                                    project,
+                                    &surface.plan,
+                                    &mut surface.scratch,
+                                    target,
+                                    scheduled.pos,
+                                    None,
+                                    scheduled.position,
+                                    ParamWriteMeans::TimedEvent,
+                                )
+                                .map_err(BoundaryStageError::Binding)?;
+                            let binding = node
+                                .session
+                                .binding(target)
+                                .cloned()
+                                .ok_or(BindingError::TargetNotBound)
+                                .map_err(BoundaryStageError::Binding)?;
+                            writes.push((binding, event, None));
+                        }
+                        let validated = Self::validate_batch(node, &writes)
+                            .map_err(BoundaryStageError::Binding)?;
+                        let minted = node
+                            .dispatch
+                            .mint_param_plan_with_transport_generations(&validated)
+                            .map_err(BoundaryStageError::Dispatch)?;
+                        boundary_commands.push(ScheduledBoundaryItem::InstallPlan {
+                            plan: Arc::clone(&minted.plan),
                             window_offset: offset,
                             apply_at: absolute_apply,
                             correlation,
-                        },
-                    ));
-                    command_evidence.push(ScheduledControlItemEvidence {
-                        order,
-                        offset_frames: scheduled.offset_frames,
-                        absolute_apply,
-                        command: scheduled.command,
-                        correlation,
-                    });
-                }
-                ScheduledControlBatchItem::Automation(scheduled) => {
-                    let targets: Vec<ParameterTargetId> = node
-                        .session
-                        .bindings()
-                        .map(|binding| binding.synvelis_target)
-                        .filter(|target| {
-                            project.control.targets.get(target).is_some_and(|target| {
-                                target.owner == ControlOwner::Processor(batch.processor)
-                            })
-                        })
-                        .collect();
-                    if targets.is_empty() {
-                        return Err(BoundaryStageError::Dispatch(DispatchError::Empty));
+                            capability_generation: minted.capability_generation,
+                        });
+                        install_evidence.push(ScheduledPlanInstallEvidence {
+                            order,
+                            kind: ScheduledPlanKind::AutomationParams,
+                            offset_frames: scheduled.offset_frames,
+                            absolute_apply,
+                            plan_generation: minted.plan.generation,
+                            capability_generation: minted.capability_generation,
+                            correlation,
+                        });
+                        node.dispatch.prepare_scheduled_install(
+                            correlation,
+                            ScheduledPlanKind::AutomationParams,
+                            minted,
+                            absolute_apply,
+                        );
                     }
-                    let mut writes = Vec::with_capacity(targets.len());
-                    for target in targets {
-                        let event = node
-                            .session
-                            .eval_event(
-                                project,
-                                &surface.plan,
-                                &mut surface.scratch,
-                                target,
-                                scheduled.pos,
-                                None,
-                                scheduled.position,
-                                ParamWriteMeans::TimedEvent,
-                            )
-                            .map_err(BoundaryStageError::Binding)?;
-                        let binding = node
-                            .session
-                            .binding(target)
-                            .cloned()
-                            .ok_or(BindingError::TargetNotBound)
-                            .map_err(BoundaryStageError::Binding)?;
-                        writes.push((binding, event, None));
+                    ScheduledControlBatchItem::MusicalPlanInstall(scheduled) => {
+                        let source =
+                            compile_project_musical_transport(project).map_err(|error| {
+                                BoundaryStageError::MusicalTransportUnavailable(error.to_string())
+                            })?;
+                        node.dispatch.set_musical_transport(Some(source));
+                        let minted = node
+                            .dispatch
+                            .mint_musical_refresh_plan()
+                            .map_err(BoundaryStageError::Dispatch)?;
+                        boundary_commands.push(ScheduledBoundaryItem::InstallPlan {
+                            plan: Arc::clone(&minted.plan),
+                            window_offset: offset,
+                            apply_at: absolute_apply,
+                            correlation,
+                            capability_generation: minted.capability_generation,
+                        });
+                        install_evidence.push(ScheduledPlanInstallEvidence {
+                            order,
+                            kind: ScheduledPlanKind::MusicalRefresh,
+                            offset_frames: scheduled.offset_frames,
+                            absolute_apply,
+                            plan_generation: minted.plan.generation,
+                            capability_generation: minted.capability_generation,
+                            correlation,
+                        });
+                        node.dispatch.prepare_scheduled_install(
+                            correlation,
+                            ScheduledPlanKind::MusicalRefresh,
+                            minted,
+                            absolute_apply,
+                        );
                     }
-                    let validated =
-                        Self::validate_batch(node, &writes).map_err(BoundaryStageError::Binding)?;
-                    let minted = node
-                        .dispatch
-                        .mint_param_plan_with_transport_generations(&validated)
-                        .map_err(BoundaryStageError::Dispatch)?;
-                    boundary_commands.push(ScheduledBoundaryItem::InstallPlan {
-                        plan: Arc::clone(&minted.plan),
-                        window_offset: offset,
-                        apply_at: absolute_apply,
-                        correlation,
-                        capability_generation: minted.capability_generation,
-                    });
-                    install_evidence.push(ScheduledPlanInstallEvidence {
-                        order,
-                        kind: ScheduledPlanKind::AutomationParams,
-                        offset_frames: scheduled.offset_frames,
-                        absolute_apply,
-                        plan_generation: minted.plan.generation,
-                        capability_generation: minted.capability_generation,
-                        correlation,
-                    });
-                    minted_installs.push(minted);
-                }
-                ScheduledControlBatchItem::MusicalPlanInstall(scheduled) => {
-                    let source = compile_project_musical_transport(project).map_err(|error| {
-                        BoundaryStageError::MusicalTransportUnavailable(error.to_string())
-                    })?;
-                    node.dispatch.set_musical_transport(Some(source));
-                    let minted = node
-                        .dispatch
-                        .mint_musical_refresh_plan()
-                        .map_err(BoundaryStageError::Dispatch)?;
-                    boundary_commands.push(ScheduledBoundaryItem::InstallPlan {
-                        plan: Arc::clone(&minted.plan),
-                        window_offset: offset,
-                        apply_at: absolute_apply,
-                        correlation,
-                        capability_generation: minted.capability_generation,
-                    });
-                    install_evidence.push(ScheduledPlanInstallEvidence {
-                        order,
-                        kind: ScheduledPlanKind::MusicalRefresh,
-                        offset_frames: scheduled.offset_frames,
-                        absolute_apply,
-                        plan_generation: minted.plan.generation,
-                        capability_generation: minted.capability_generation,
-                        correlation,
-                    });
-                    minted_installs.push(minted);
-                }
-                ScheduledControlBatchItem::MidiPlanInstall(scheduled) => {
-                    let minted = node
-                        .dispatch
-                        .mint_current_midi_plan()
-                        .map_err(BoundaryStageError::Dispatch)?;
-                    boundary_commands.push(ScheduledBoundaryItem::InstallPlan {
-                        plan: Arc::clone(&minted.plan),
-                        window_offset: offset,
-                        apply_at: absolute_apply,
-                        correlation,
-                        capability_generation: minted.capability_generation,
-                    });
-                    install_evidence.push(ScheduledPlanInstallEvidence {
-                        order,
-                        kind: ScheduledPlanKind::MidiClip,
-                        offset_frames: scheduled.offset_frames,
-                        absolute_apply,
-                        plan_generation: minted.plan.generation,
-                        capability_generation: minted.capability_generation,
-                        correlation,
-                    });
-                    minted_installs.push(minted);
+                    ScheduledControlBatchItem::MidiPlanInstall(scheduled) => {
+                        let minted = node
+                            .dispatch
+                            .mint_current_midi_plan()
+                            .map_err(BoundaryStageError::Dispatch)?;
+                        boundary_commands.push(ScheduledBoundaryItem::InstallPlan {
+                            plan: Arc::clone(&minted.plan),
+                            window_offset: offset,
+                            apply_at: absolute_apply,
+                            correlation,
+                            capability_generation: minted.capability_generation,
+                        });
+                        install_evidence.push(ScheduledPlanInstallEvidence {
+                            order,
+                            kind: ScheduledPlanKind::MidiClip,
+                            offset_frames: scheduled.offset_frames,
+                            absolute_apply,
+                            plan_generation: minted.plan.generation,
+                            capability_generation: minted.capability_generation,
+                            correlation,
+                        });
+                        node.dispatch.prepare_scheduled_install(
+                            correlation,
+                            ScheduledPlanKind::MidiClip,
+                            minted,
+                            absolute_apply,
+                        );
+                    }
                 }
             }
+            Ok(())
+        })();
+        if let Err(error) = minting_result {
+            node.dispatch.rollback_prepared_installs(
+                &install_evidence
+                    .iter()
+                    .map(|evidence| evidence.correlation)
+                    .collect::<Vec<_>>(),
+            );
+            return Err(error);
         }
+        let session = node
+            .boundary
+            .as_ref()
+            .expect("boundary presence checked before scheduled staging");
         let plan = session
             .stage_window_scheduled_group(
                 node.dispatch.control(),
@@ -2529,20 +2574,21 @@ impl RoutingControlDispatch {
                 boundaries,
                 &boundary_commands,
             )
-            .map_err(BoundaryStageError::Session)?;
-        let scheduled_installs = install_evidence
-            .iter()
-            .zip(minted_installs)
-            .map(|(evidence, minted)| {
-                (
-                    evidence.correlation,
-                    evidence.kind,
-                    minted,
-                    evidence.absolute_apply,
-                )
-            })
-            .collect();
-        node.dispatch.commit_scheduled_group(scheduled_installs);
+            .map_err(BoundaryStageError::Session)
+            .inspect_err(|_| {
+                node.dispatch.rollback_prepared_installs(
+                    &install_evidence
+                        .iter()
+                        .map(|evidence| evidence.correlation)
+                        .collect::<Vec<_>>(),
+                );
+            })?;
+        node.dispatch.mark_scheduled_group_queued(
+            install_evidence
+                .iter()
+                .map(|evidence| evidence.correlation)
+                .collect(),
+        );
         node.staged_transport
             .extend(batch.items.iter().filter_map(|item| match item {
                 ScheduledControlBatchItem::Transport(command) => {
