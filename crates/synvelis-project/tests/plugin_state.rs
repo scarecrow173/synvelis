@@ -353,6 +353,7 @@ struct MatrixStore {
     blobs: BTreeMap<String, Vec<u8>>,
     head_name: Option<String>,
     denied: BTreeSet<PluginStateStoreOperation>,
+    denied_after_successes: BTreeMap<PluginStateStoreOperation, u64>,
     calls: Rc<RefCell<Vec<PluginStateStoreOperation>>>,
     blob_indeterminate: Option<bool>,
     head_indeterminate: Option<bool>,
@@ -365,6 +366,7 @@ impl MatrixStore {
             blobs: BTreeMap::new(),
             head_name: None,
             denied: BTreeSet::new(),
+            denied_after_successes: BTreeMap::new(),
             calls: Rc::new(RefCell::new(Vec::new())),
             blob_indeterminate: None,
             head_indeterminate: None,
@@ -375,9 +377,28 @@ impl MatrixStore {
         self.denied.insert(operation);
     }
 
+    fn deny_after_successes(&mut self, operation: PluginStateStoreOperation, successes: u64) {
+        self.denied_after_successes.insert(operation, successes);
+    }
+
+    fn denied_now(&self, operation: PluginStateStoreOperation) -> bool {
+        let prior_calls = self
+            .calls
+            .borrow()
+            .iter()
+            .filter(|called| **called == operation)
+            .count() as u64;
+        self.denied.contains(&operation)
+            || self
+                .denied_after_successes
+                .get(&operation)
+                .is_some_and(|successes| prior_calls >= *successes)
+    }
+
     fn check(&mut self, operation: PluginStateStoreOperation) -> Result<(), PluginStateStoreError> {
+        let denied = self.denied_now(operation);
         self.calls.borrow_mut().push(operation);
-        if self.denied.contains(&operation) {
+        if denied {
             return Err(injected_permission_denied(operation));
         }
         Ok(())
@@ -397,6 +418,7 @@ impl MatrixStore {
             blobs: self.blobs.clone(),
             head_name: self.head_name.clone(),
             denied: BTreeSet::new(),
+            denied_after_successes: BTreeMap::new(),
             calls: Rc::new(RefCell::new(Vec::new())),
             blob_indeterminate: None,
             head_indeterminate: None,
@@ -470,10 +492,11 @@ impl PluginStateStore for MatrixStore {
     }
 
     fn head(&self) -> Result<Option<String>, PluginStateStoreError> {
+        let denied = self.denied_now(PluginStateStoreOperation::HeadRead);
         self.calls
             .borrow_mut()
             .push(PluginStateStoreOperation::HeadRead);
-        if self.denied.contains(&PluginStateStoreOperation::HeadRead) {
+        if denied {
             return Err(injected_permission_denied(
                 PluginStateStoreOperation::HeadRead,
             ));
@@ -482,13 +505,11 @@ impl PluginStateStore for MatrixStore {
     }
 
     fn read_manifest(&self, name: &str) -> Result<Vec<u8>, PluginStateStoreError> {
+        let denied = self.denied_now(PluginStateStoreOperation::ManifestRead);
         self.calls
             .borrow_mut()
             .push(PluginStateStoreOperation::ManifestRead);
-        if self
-            .denied
-            .contains(&PluginStateStoreOperation::ManifestRead)
-        {
+        if denied {
             return Err(injected_permission_denied(
                 PluginStateStoreOperation::ManifestRead,
             ));
@@ -523,10 +544,11 @@ impl PluginStateStore for MatrixStore {
     }
 
     fn read_blob(&self, digest: &ContentDigest) -> Result<Vec<u8>, PluginStateStoreError> {
+        let denied = self.denied_now(PluginStateStoreOperation::BlobRead);
         self.calls
             .borrow_mut()
             .push(PluginStateStoreOperation::BlobRead);
-        if self.denied.contains(&PluginStateStoreOperation::BlobRead) {
+        if denied {
             return Err(injected_permission_denied(
                 PluginStateStoreOperation::BlobRead,
             ));
@@ -1032,6 +1054,218 @@ fn copy_restore_preserves_records_quality_and_digests() {
             .all(|r| matches!(r.outcome, PluginStateRestoreOutcome::Restored))
     );
     assert_eq!(restored.borrow().len(), 2);
+}
+
+#[test]
+fn ordered_save_manifest_roundtrip_assigns_monotonic_scoped_keys() {
+    let (c, _processor, port) =
+        captured_matrix_fixture(b"same-state", StateCaptureQuality::Coordinated);
+    let mut session = PluginStateSession::new(port, InMemoryPluginStateStore::new());
+    let first = session
+        .save(&save_request(&c, StateQualityPolicy::Standard))
+        .unwrap();
+    let second = session
+        .save(&save_request(&c, StateQualityPolicy::Standard))
+        .unwrap();
+    let first_name = first.manifest_name.unwrap();
+    let second_name = second.manifest_name.unwrap();
+    assert_ne!(first_name, second_name);
+
+    for (name, expected) in [(&first_name, 1_u64), (&second_name, 2_u64)] {
+        let bytes = PluginStateStore::read_manifest(session.store(), name).unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(json["ordering_key"], serde_json::json!(expected));
+        let manifest = parse_plugin_state_manifest(&bytes).unwrap();
+        assert_eq!(
+            manifest.ordering_key.map(|key| key.sequence().get()),
+            Some(expected)
+        );
+        assert_eq!(manifest.schema_version, PLUGIN_STATE_SCHEMA_VERSION);
+    }
+}
+
+#[test]
+fn legacy_unordered_and_ordered_schema_v1_both_restore() {
+    let (c, processor, port) =
+        captured_matrix_fixture(b"legacy-compatible", StateCaptureQuality::Coordinated);
+    let mut setup = PluginStateSession::new(port, InMemoryPluginStateStore::new());
+    let receipt = setup
+        .save(&save_request(&c, StateQualityPolicy::Standard))
+        .unwrap();
+    let ordered_name = receipt.manifest_name.unwrap();
+    let ordered_bytes = PluginStateStore::read_manifest(setup.store(), &ordered_name).unwrap();
+    let (_port, base_store) = setup.into_parts();
+
+    let mut legacy_json: serde_json::Value = serde_json::from_slice(&ordered_bytes).unwrap();
+    let object = legacy_json.as_object_mut().unwrap();
+    object.remove("ordering_key");
+    for entry in legacy_json["entries"].as_array_mut().unwrap() {
+        entry
+            .as_object_mut()
+            .unwrap()
+            .remove("external_dependencies");
+    }
+    let legacy_bytes = serde_json::to_vec(&legacy_json).unwrap();
+    let mut store = base_store.clone();
+    let legacy_name = store.save_manifest(&legacy_bytes).unwrap();
+
+    let mut port = MockPort::default();
+    port.bind_all(c.live(), &[processor]);
+    let mut session = PluginStateSession::new(port, store);
+    for (name, expected_key, expected_evidence) in [
+        (
+            ordered_name,
+            true,
+            PluginStateExternalDependencyEvidence::SelfContained,
+        ),
+        (
+            legacy_name,
+            false,
+            PluginStateExternalDependencyEvidence::Unknown,
+        ),
+    ] {
+        let receipt = session
+            .restore(&restore_request(&c, Some(name.clone())))
+            .unwrap();
+        assert_eq!(receipt.records.len(), 1);
+        assert_eq!(receipt.records[0].external_dependencies, expected_evidence);
+        let bytes = PluginStateStore::read_manifest(session.store(), &name).unwrap();
+        let manifest = parse_plugin_state_manifest(&bytes).unwrap();
+        assert_eq!(manifest.ordering_key.is_some(), expected_key);
+    }
+}
+
+#[test]
+fn ordering_allocation_scopes_by_project_revision_and_rejects_visible_poison() {
+    let (c, _processor, port) =
+        captured_matrix_fixture(b"scoped-state", StateCaptureQuality::Coordinated);
+    let mut session = PluginStateSession::new(port, InMemoryPluginStateStore::new());
+    let first = session
+        .save(&save_request(&c, StateQualityPolicy::Standard))
+        .unwrap()
+        .manifest_name
+        .unwrap();
+    let first_bytes = PluginStateStore::read_manifest(session.store(), &first).unwrap();
+
+    let (_port, mut store) = session.into_parts();
+    let mut other_revision: serde_json::Value = serde_json::from_slice(&first_bytes).unwrap();
+    other_revision["project_revision"] = serde_json::json!(c.live_revision().0 + 1);
+    other_revision["ordering_key"] = serde_json::json!(9);
+    store
+        .save_manifest(&serde_json::to_vec(&other_revision).unwrap())
+        .unwrap();
+    let mut port = MockPort::default();
+    let processor = *c.live().routing.processors.keys().next().unwrap();
+    port.bind_all(c.live(), &[processor]);
+    port.captures.insert(
+        processor,
+        Ok(MockPort::capture_ok(
+            b"scoped-state",
+            StateCaptureQuality::Coordinated,
+        )),
+    );
+    let mut session = PluginStateSession::new(port, store);
+    let second = session
+        .save(&save_request(&c, StateQualityPolicy::Standard))
+        .unwrap()
+        .manifest_name
+        .unwrap();
+    let second_bytes = PluginStateStore::read_manifest(session.store(), &second).unwrap();
+    let second_json: serde_json::Value = serde_json::from_slice(&second_bytes).unwrap();
+    assert_eq!(second_json["ordering_key"], serde_json::json!(2));
+
+    let (_port, mut poisoned_store) = session.into_parts();
+    poisoned_store.save_manifest(b"not json").unwrap();
+    let mut port = MockPort::default();
+    port.bind_all(c.live(), &[processor]);
+    port.captures.insert(
+        processor,
+        Ok(MockPort::capture_ok(
+            b"scoped-state",
+            StateCaptureQuality::Coordinated,
+        )),
+    );
+    let mut session = PluginStateSession::new(port, poisoned_store);
+    let error = session
+        .save(&save_request(&c, StateQualityPolicy::Standard))
+        .unwrap_err();
+    assert!(
+        matches!(error, PluginStateError::Manifest(ref detail) if detail.contains("parse")),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn old_schema_v1_reader_rejects_ordered_bytes_without_data_loss() {
+    #[derive(Debug, serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct OldReaderManifest {
+        schema_version: u32,
+        project_id: ProjectId,
+        project_revision: u64,
+        #[serde(default)]
+        project_head: Option<String>,
+        entries: Vec<PluginStateRecord>,
+    }
+
+    let (c, _processor, port) =
+        captured_matrix_fixture(b"old-reader", StateCaptureQuality::Coordinated);
+    let mut session = PluginStateSession::new(port, InMemoryPluginStateStore::new());
+    let name = session
+        .save(&save_request(&c, StateQualityPolicy::Standard))
+        .unwrap()
+        .manifest_name
+        .unwrap();
+    let ordered_bytes = PluginStateStore::read_manifest(session.store(), &name).unwrap();
+    let error = serde_json::from_slice::<OldReaderManifest>(&ordered_bytes).unwrap_err();
+    assert!(
+        error.to_string().contains("unknown field `ordering_key`"),
+        "{error}"
+    );
+
+    let mut legacy: serde_json::Value = serde_json::from_slice(&ordered_bytes).unwrap();
+    legacy.as_object_mut().unwrap().remove("ordering_key");
+    let legacy_bytes = serde_json::to_vec(&legacy).unwrap();
+    let decoded = serde_json::from_slice::<OldReaderManifest>(&legacy_bytes).unwrap();
+    assert_eq!(decoded.schema_version, PLUGIN_STATE_SCHEMA_VERSION);
+    assert_eq!(decoded.project_revision, c.live_revision().0);
+    assert_eq!(decoded.entries.len(), 1);
+}
+
+#[test]
+fn malformed_ordering_metadata_is_rejected_before_restore() {
+    let (c, processor, port) =
+        captured_matrix_fixture(b"ordered-state", StateCaptureQuality::Coordinated);
+    let mut setup = PluginStateSession::new(port, InMemoryPluginStateStore::new());
+    let receipt = setup
+        .save(&save_request(&c, StateQualityPolicy::Standard))
+        .unwrap();
+    let ordered_name = receipt.manifest_name.unwrap();
+    let ordered_bytes = PluginStateStore::read_manifest(setup.store(), &ordered_name).unwrap();
+    let (_port, base_store) = setup.into_parts();
+    let ordered_text = String::from_utf8(ordered_bytes).unwrap();
+    assert!(ordered_text.contains("\"ordering_key\":1"));
+
+    for replacement in ["0", "\"text\"", "null"] {
+        let altered_text = ordered_text.replace(
+            "\"ordering_key\":1",
+            &format!("\"ordering_key\":{replacement}"),
+        );
+        let mut store = base_store.clone();
+        let altered_name = store.save_manifest(altered_text.as_bytes()).unwrap();
+        let mut port = MockPort::default();
+        port.bind_all(c.live(), &[processor]);
+        let restored = Rc::clone(&port.restored);
+        let mut session = PluginStateSession::new(port, store);
+        let error = session
+            .restore(&restore_request(&c, Some(altered_name)))
+            .unwrap_err();
+        assert!(
+            matches!(error, PluginStateError::Manifest(ref detail) if detail.contains("parse")),
+            "{error:?} for replacement {replacement}"
+        );
+        assert!(restored.borrow().is_empty());
+    }
 }
 
 // ── Restore admission ────────────────────────────────────────────
@@ -2006,7 +2240,14 @@ fn indeterminate_head_update_with_denied_readback_never_becomes_success() {
             )),
         );
         store.head_indeterminate = Some(true);
-        store.deny(readback_operation);
+        let allow_allocation_read = store
+            .calls
+            .borrow()
+            .iter()
+            .filter(|operation| **operation == readback_operation)
+            .count() as u64
+            + 1;
+        store.deny_after_successes(readback_operation, allow_allocation_read);
         let mut session = PluginStateSession::new(port, store);
 
         let error = session

@@ -13,7 +13,8 @@ use std::fmt;
 
 use synvelis_project::plugin_state::{
     PLUGIN_STATE_SCHEMA_VERSION, PluginStateManifest, PluginStateOutcome, PluginStateStore,
-    PluginStateStoreError, is_manifest_name, plugin_state_manifest_name,
+    PluginStateStoreError, is_manifest_name, parse_plugin_state_manifest,
+    plugin_state_manifest_name,
 };
 use synvelis_project::snapshot::ContentDigest;
 use synvelis_project::{ProcessorId, ProjectId};
@@ -281,12 +282,13 @@ impl PersistedPluginStateProjection {
             }
         }
         let name_owned = name.map(str::to_owned);
-        let manifest: PluginStateManifest = serde_json::from_slice(bytes).map_err(|error| {
-            PluginStateProjectionError::MalformedManifest {
-                name: name_owned.clone(),
-                detail: error.to_string(),
-            }
-        })?;
+        let manifest: PluginStateManifest =
+            parse_plugin_state_manifest(bytes).map_err(|error| {
+                PluginStateProjectionError::MalformedManifest {
+                    name: name_owned.clone(),
+                    detail: error,
+                }
+            })?;
         if manifest.schema_version != PLUGIN_STATE_SCHEMA_VERSION {
             return Err(PluginStateProjectionError::UnsupportedSchema {
                 name: name_owned,

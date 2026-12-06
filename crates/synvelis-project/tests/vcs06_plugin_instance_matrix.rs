@@ -195,6 +195,7 @@ fn plugin_state_source(
         project_id: c.live().project_id,
         project_revision: c.live_revision().0,
         project_head: None,
+        ordering_key: None,
         entries,
     };
     let manifest_bytes = serde_json::to_vec(&manifest).unwrap();

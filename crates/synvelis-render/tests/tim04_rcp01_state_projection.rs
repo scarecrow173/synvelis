@@ -207,6 +207,7 @@ fn manifest_bytes(project: &Project, entries: Vec<PluginStateRecord>) -> Vec<u8>
         project_id: project.project_id,
         project_revision: 1,
         project_head: None,
+        ordering_key: None,
         entries,
     })
     .unwrap()
@@ -1602,4 +1603,41 @@ fn verify_offline_artifact(row: &Value) -> Value {
         "best_effort_resolution": resolution_label(&degraded), "best_effort_lookup": "Unknown",
         "non_claims": observed["non_claims"],
     })
+}
+
+#[test]
+fn ordered_v1_projection_is_accepted_and_malformed_key_is_rejected() {
+    let (c, _, processor) = base_fx();
+    let blob = b"ordered-render-state".to_vec();
+    let (mut store, _legacy_name) =
+        captured_store(c.live(), processor, StateCaptureQuality::Coordinated, &blob);
+    let legacy_head = store.head().unwrap().unwrap();
+    let legacy_bytes = store.read_manifest(&legacy_head).unwrap();
+    let mut ordered: Value = serde_json::from_slice(&legacy_bytes).unwrap();
+    ordered["ordering_key"] = json!(1);
+    let ordered_bytes = serde_json::to_vec(&ordered).unwrap();
+    let ordered_name = store.publish_manifest(&ordered_bytes).unwrap();
+    store.update_head(&ordered_name).unwrap();
+
+    let projection = PersistedPluginStateProjection::from_store_head(&store).unwrap();
+    assert_eq!(projection.manifest_name(), Some(ordered_name.as_str()));
+    assert_eq!(projection.record_count(), 1);
+    let resolution = resolve_with_probe(c.live(), &projection);
+    assert!(
+        matches!(resolution, RecipeResolution::Resolved { .. }),
+        "ordered schema v1 must remain a valid projection input"
+    );
+
+    for replacement in [json!(0), json!("1"), Value::Null] {
+        let mut malformed = ordered.clone();
+        malformed["ordering_key"] = replacement;
+        let malformed_bytes = serde_json::to_vec(&malformed).unwrap();
+        let malformed_name = store.publish_manifest(&malformed_bytes).unwrap();
+        store.update_head(&malformed_name).unwrap();
+        assert!(
+            PersistedPluginStateProjection::from_store_head(&store).is_err(),
+            "malformed ordering metadata must fail closed"
+        );
+        store.update_head(&ordered_name).unwrap();
+    }
 }
