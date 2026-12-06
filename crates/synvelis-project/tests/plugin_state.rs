@@ -90,6 +90,18 @@ struct MockPort {
 
 impl MockPort {
     fn capture_ok(blob: &[u8], quality: StateCaptureQuality) -> PluginStateCapture {
+        Self::capture_ok_with_dependencies(
+            blob,
+            quality,
+            PluginStateExternalDependencyEvidence::SelfContained,
+        )
+    }
+
+    fn capture_ok_with_dependencies(
+        blob: &[u8],
+        quality: StateCaptureQuality,
+        external_dependencies: PluginStateExternalDependencyEvidence,
+    ) -> PluginStateCapture {
         PluginStateCapture {
             blob: blob.to_vec(),
             achieved: quality,
@@ -98,6 +110,7 @@ impl MockPort {
                 stable_boundary: quality != StateCaptureQuality::BestEffort,
             },
             detail: None,
+            external_dependencies,
         }
     }
 
@@ -176,6 +189,26 @@ fn republish_manifest<S: PluginStateStore>(
 ) -> String {
     let bytes = serde_json::to_vec(manifest).unwrap();
     store.save_manifest(&bytes).unwrap()
+}
+
+fn dependency_reference(processor: ProcessorId) -> PluginExternalAssetRef {
+    PluginExternalAssetRef {
+        processor,
+        kind: PluginExternalAssetKind::Preset,
+        locator: "factory/preset-a".into(),
+    }
+}
+
+fn referenced_dependency(
+    processor: ProcessorId,
+    pin: PluginExternalAssetPin,
+) -> PluginStateExternalDependencyEvidence {
+    PluginStateExternalDependencyEvidence::Referenced {
+        assets: vec![PluginExternalAssetPinEvidence {
+            reference: dependency_reference(processor),
+            pin,
+        }],
+    }
 }
 
 fn save_memory_fixture(
@@ -1147,6 +1180,235 @@ fn strict_restore_rejects_coverage_count_and_duplicate_inconsistency_before_muta
 }
 
 #[test]
+fn external_dependency_evidence_schema_v1_roundtrip_and_absence_is_unknown() {
+    let processor = ProcessorId::new(71);
+    let pinned = referenced_dependency(
+        processor,
+        PluginExternalAssetPin::Pinned {
+            digest: ContentDigest::sha256(b"preset-a"),
+        },
+    );
+    for evidence in [
+        PluginStateExternalDependencyEvidence::Unknown,
+        PluginStateExternalDependencyEvidence::SelfContained,
+        pinned,
+        referenced_dependency(processor, PluginExternalAssetPin::Unpinned),
+    ] {
+        let record = PluginStateRecord {
+            processor_id: processor,
+            binding: None,
+            project_revision: 1,
+            stored_at: "fixture".into(),
+            outcome: PluginStateOutcome::Captured {
+                quality: StateCaptureQuality::Coordinated,
+                blob_digest: ContentDigest::sha256(b"state"),
+                blob_len: 5,
+            },
+            external_dependencies: evidence.clone(),
+            detail: None,
+        };
+        let json = serde_json::to_value(&record).unwrap();
+        if evidence.is_unknown() {
+            assert!(json.get("external_dependencies").is_none());
+        } else {
+            assert!(json["external_dependencies"].is_object());
+        }
+        let decoded: PluginStateRecord = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(decoded.external_dependencies, evidence);
+
+        let mut legacy = json;
+        legacy
+            .as_object_mut()
+            .unwrap()
+            .remove("external_dependencies");
+        let decoded_legacy: PluginStateRecord = serde_json::from_value(legacy).unwrap();
+        assert_eq!(
+            decoded_legacy.external_dependencies,
+            PluginStateExternalDependencyEvidence::Unknown
+        );
+    }
+}
+
+#[test]
+fn strict_restore_rejects_non_exact_external_dependency_before_any_restore() {
+    fn assert_rejected(
+        make_evidence: impl Fn(ProcessorId) -> PluginStateExternalDependencyEvidence,
+        expected_reason: PluginStateExternalDependencyNonExact,
+    ) {
+        let mut c = controller();
+        let uncertain = add_processor(&mut c, "uncertain", resolved("uncertain"));
+        let exact = add_processor(&mut c, "exact", resolved("exact"));
+        let mut port = MockPort::default();
+        port.bind_all(c.live(), &[uncertain, exact]);
+        let evidence = make_evidence(uncertain);
+        port.captures.insert(
+            uncertain,
+            Ok(MockPort::capture_ok_with_dependencies(
+                b"uncertain-state",
+                StateCaptureQuality::Coordinated,
+                evidence,
+            )),
+        );
+        let restored = Rc::clone(&port.restored);
+        let mut session = PluginStateSession::new(port, InMemoryPluginStateStore::new());
+        session
+            .save(&save_request(&c, StateQualityPolicy::Standard))
+            .unwrap();
+
+        let error = session
+            .restore_with_policy(&restore_request(&c, None), StateQualityPolicy::Strict)
+            .unwrap_err();
+        assert_strict_admission_failure(&error, |failure| {
+            matches!(
+                failure,
+                PluginStateRestoreAdmissionFailure::ExternalDependency {
+                    processor_id,
+                    reason,
+                } if *processor_id == uncertain && *reason == expected_reason
+            )
+        });
+        assert!(restored.borrow().is_empty());
+    }
+
+    assert_rejected(
+        |_| PluginStateExternalDependencyEvidence::Unknown,
+        PluginStateExternalDependencyNonExact::EvidenceUnknown,
+    );
+    assert_rejected(
+        |_| PluginStateExternalDependencyEvidence::Referenced { assets: vec![] },
+        PluginStateExternalDependencyNonExact::EmptyInventory,
+    );
+    for (pin, reason) in [
+        (
+            PluginExternalAssetPin::Unknown,
+            PluginStateExternalDependencyNonExact::AssetPinUnknown,
+        ),
+        (
+            PluginExternalAssetPin::Unpinned,
+            PluginStateExternalDependencyNonExact::AssetUnpinned,
+        ),
+        (
+            PluginExternalAssetPin::Live,
+            PluginStateExternalDependencyNonExact::AssetLive,
+        ),
+        (
+            PluginExternalAssetPin::Unresolvable,
+            PluginStateExternalDependencyNonExact::AssetUnresolvable,
+        ),
+    ] {
+        assert_rejected(|processor| referenced_dependency(processor, pin), reason);
+    }
+}
+
+#[test]
+fn strict_restore_accepts_pinned_inventory_and_restores_verified_bytes() {
+    let mut c = controller();
+    let processor = add_processor(&mut c, "pinned", resolved("pinned"));
+    let mut port = MockPort::default();
+    port.bind_all(c.live(), &[processor]);
+    port.captures.insert(
+        processor,
+        Ok(MockPort::capture_ok_with_dependencies(
+            b"pinned-state",
+            StateCaptureQuality::Coordinated,
+            referenced_dependency(
+                processor,
+                PluginExternalAssetPin::Pinned {
+                    digest: ContentDigest::sha256(b"preset-a"),
+                },
+            ),
+        )),
+    );
+    let mut session = PluginStateSession::new(port, InMemoryPluginStateStore::new());
+    session
+        .save(&save_request(&c, StateQualityPolicy::Standard))
+        .unwrap();
+
+    let receipt = session
+        .restore_with_policy(&restore_request(&c, None), StateQualityPolicy::Strict)
+        .unwrap();
+    assert!(matches!(
+        receipt.records[0].outcome,
+        PluginStateRestoreOutcome::Restored
+    ));
+    assert_eq!(session.port().restored.borrow()[0].1, b"pinned-state");
+}
+
+#[test]
+fn standard_restore_continues_non_exact_dependency_with_typed_receipt() {
+    let mut c = controller();
+    let processor = add_processor(&mut c, "unpinned", resolved("unpinned"));
+    let evidence = referenced_dependency(processor, PluginExternalAssetPin::Unpinned);
+    let mut port = MockPort::default();
+    port.bind_all(c.live(), &[processor]);
+    port.captures.insert(
+        processor,
+        Ok(MockPort::capture_ok_with_dependencies(
+            b"unpinned-state",
+            StateCaptureQuality::Coordinated,
+            evidence.clone(),
+        )),
+    );
+    let mut session = PluginStateSession::new(port, InMemoryPluginStateStore::new());
+    session
+        .save(&save_request(&c, StateQualityPolicy::Standard))
+        .unwrap();
+
+    let receipt = session.restore(&restore_request(&c, None)).unwrap();
+    assert!(matches!(
+        receipt.records[0].outcome,
+        PluginStateRestoreOutcome::Restored
+    ));
+    assert_eq!(receipt.records[0].external_dependencies, evidence);
+    assert!(!receipt.records[0].external_dependencies.exact_eligible());
+    assert_eq!(session.port().restored.borrow()[0].1, b"unpinned-state");
+}
+
+#[test]
+fn legacy_manifest_without_dependency_evidence_is_unknown_in_strict_and_standard() {
+    let (c, processor, session, original_name) = save_memory_fixture(b"legacy-state");
+    let restored = Rc::clone(&session.port().restored);
+    let (port, mut store) = session.into_parts();
+    let original_bytes = PluginStateStore::read_manifest(&store, &original_name).unwrap();
+    let mut legacy_json: serde_json::Value = serde_json::from_slice(&original_bytes).unwrap();
+    for entry in legacy_json["entries"].as_array_mut().unwrap() {
+        entry
+            .as_object_mut()
+            .unwrap()
+            .remove("external_dependencies");
+    }
+    let legacy_bytes = serde_json::to_vec(&legacy_json).unwrap();
+    let legacy_name = store.save_manifest(&legacy_bytes).unwrap();
+    let mut session = PluginStateSession::new(port, store);
+    let request = restore_request(&c, Some(legacy_name));
+
+    let error = session
+        .restore_with_policy(&request, StateQualityPolicy::Strict)
+        .unwrap_err();
+    assert_strict_admission_failure(&error, |failure| {
+        matches!(
+            failure,
+            PluginStateRestoreAdmissionFailure::ExternalDependency {
+                processor_id: id,
+                reason: PluginStateExternalDependencyNonExact::EvidenceUnknown,
+            } if *id == processor
+        )
+    });
+    assert!(restored.borrow().is_empty());
+
+    let receipt = session.restore(&request).unwrap();
+    assert!(matches!(
+        receipt.records[0].outcome,
+        PluginStateRestoreOutcome::Restored
+    ));
+    assert_eq!(
+        receipt.records[0].external_dependencies,
+        PluginStateExternalDependencyEvidence::Unknown
+    );
+    assert_eq!(restored.borrow()[0].1, b"legacy-state");
+}
+
+#[test]
 fn strict_restore_accepts_exact_identity_and_ignores_volatile_runtime_identity() {
     let (c, processor, mut session, _) = save_memory_fixture(b"exact-state");
     {
@@ -1893,6 +2155,7 @@ impl SaveMatrixInput {
                     stable_boundary: quality != StateCaptureQuality::BestEffort,
                 },
                 detail: None,
+                external_dependencies: PluginStateExternalDependencyEvidence::SelfContained,
             }),
             Self::Unsupported => Err(PluginStateCaptureError::Unsupported),
             Self::Failed(kind) => Err(PluginStateCaptureError::Failed(kind)),

@@ -29,8 +29,8 @@ use synvelis_project::monitoring_data::{
 };
 use synvelis_project::plugin_state::{
     CaptureMode, CaptureObservation, PluginStateBinding, PluginStateCapture,
-    PluginStateCaptureError, PluginStateFailureKind, PluginStateOutcome, PluginStatePort,
-    StateCaptureQuality,
+    PluginStateCaptureError, PluginStateExternalDependencyEvidence, PluginStateFailureKind,
+    PluginStateOutcome, PluginStatePort, StateCaptureQuality,
 };
 use synvelis_project::project::Project;
 use synvelis_project::recording_data::{CaptureStream, ClockEpoch, RecordingSession, SessionState};
@@ -2356,6 +2356,7 @@ impl MockPort {
                     stable_boundary: quality != StateCaptureQuality::BestEffort,
                 },
                 detail: None,
+                external_dependencies: PluginStateExternalDependencyEvidence::SelfContained,
             }),
         );
     }

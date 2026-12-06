@@ -30,9 +30,9 @@ use synvelis_project::id::{CounterIdGenerator, ProcessorId, ProjectId, StripId, 
 use synvelis_project::ops::ProjectOp;
 use synvelis_project::plugin_instance::{PluginInstanceId, PluginInstanceIdentity};
 use synvelis_project::plugin_state::{
-    DirectoryPluginStateStore, PLUGIN_STATE_SCHEMA_VERSION, PluginStateManifest,
-    PluginStateOutcome, PluginStateRecord, PluginStateStore, StateCaptureQuality,
-    plugin_state_manifest_name,
+    DirectoryPluginStateStore, PLUGIN_STATE_SCHEMA_VERSION, PluginStateExternalDependencyEvidence,
+    PluginStateManifest, PluginStateOutcome, PluginStateRecord, PluginStateStore,
+    StateCaptureQuality, plugin_state_manifest_name,
 };
 use synvelis_project::project::Project;
 use synvelis_project::restore::{
@@ -187,6 +187,7 @@ fn plugin_state_source(
                 blob_len: blob.len() as u64,
             },
             detail: None,
+            external_dependencies: PluginStateExternalDependencyEvidence::SelfContained,
         });
     }
     let manifest = PluginStateManifest {

@@ -28,7 +28,8 @@ use synvelis_project::id::{
     ParameterTargetId, ProcessorId, SemanticPortId, SendId, SourceId, StripId, TakeId, TrackId,
 };
 use synvelis_project::plugin_state::{
-    PluginStateBinding, PluginStateFailureKind, StateCaptureQuality,
+    PluginStateBinding, PluginStateExternalDependencyNonExact, PluginStateFailureKind,
+    StateCaptureQuality,
 };
 use synvelis_project::project::AssetDigest;
 use synvelis_project::render_input::canonical_entity_digest;
@@ -144,6 +145,17 @@ pub enum PluginStateProbeOutcome {
         evidence: PluginStateEvidence,
         /// Capture-time plugin binding provenance.
         binding: Option<PluginStateBinding>,
+    },
+    /// Bytes were captured and verified, but their external dependency
+    /// evidence is not exact-restorable. The resolver must treat this as
+    /// unknown rather than exact evidence.
+    CapturedWithNonExactDependencies {
+        /// Digest and observed quality of the captured bytes.
+        evidence: PluginStateEvidence,
+        /// Capture-time plugin binding provenance.
+        binding: Option<PluginStateBinding>,
+        /// Typed external dependency exactness failure.
+        reason: PluginStateExternalDependencyNonExact,
     },
     /// The plugin does not support state capture.
     Unsupported,
@@ -574,6 +586,33 @@ impl<'a> Resolver<'a> {
                         proc_id.to_tagged(),
                         plugin.descriptor
                     ),
+                );
+            }
+            Some(PluginStateProbeOutcome::CapturedWithNonExactDependencies {
+                binding,
+                reason,
+                ..
+            }) => {
+                let detail = binding.as_ref().map_or_else(
+                    || {
+                        format!(
+                            "processor {} external dependency {reason:?}",
+                            proc_id.to_tagged()
+                        )
+                    },
+                    |binding| {
+                        format!(
+                            "processor {} plugin {} external dependency {reason:?}",
+                            proc_id.to_tagged(),
+                            binding.descriptor
+                        )
+                    },
+                );
+                self.unknown(
+                    UnknownCause::PluginStateUnknown {
+                        locator: proc_id.to_tagged(),
+                    },
+                    detail,
                 );
             }
             Some(PluginStateProbeOutcome::Captured { evidence, binding }) => {

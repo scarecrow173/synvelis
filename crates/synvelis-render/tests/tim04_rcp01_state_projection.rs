@@ -17,10 +17,13 @@ use synvelis_project::id::{CounterIdGenerator, ProjectId};
 use synvelis_project::ops::ProjectOp;
 use synvelis_project::plugin_state::{
     CaptureMode, CaptureObservation, DirectoryPluginStateStore, InMemoryPluginStateStore,
-    PLUGIN_STATE_SCHEMA_VERSION, PluginStateBinding, PluginStateCapture, PluginStateCaptureError,
-    PluginStateFailureKind, PluginStateManifest, PluginStateOutcome, PluginStatePort,
-    PluginStateQualitySummary, PluginStateRecord, PluginStateSaveRequest, PluginStateSession,
-    PluginStateStore, PluginStateStoreError, StateQualityPolicy,
+    PLUGIN_STATE_SCHEMA_VERSION, PluginExternalAssetKind, PluginExternalAssetPin,
+    PluginExternalAssetPinEvidence, PluginExternalAssetRef, PluginStateBinding, PluginStateCapture,
+    PluginStateCaptureError, PluginStateExternalDependencyEvidence,
+    PluginStateExternalDependencyNonExact, PluginStateFailureKind, PluginStateManifest,
+    PluginStateOutcome, PluginStatePort, PluginStateQualitySummary, PluginStateRecord,
+    PluginStateSaveRequest, PluginStateSession, PluginStateStore, PluginStateStoreError,
+    StateQualityPolicy,
 };
 use synvelis_project::routing::{PluginRef, ProcessorBinding, StripOwner};
 use synvelis_project::snapshot::ContentDigest;
@@ -194,6 +197,7 @@ fn record(processor: ProcessorId, outcome: PluginStateOutcome) -> PluginStateRec
         stored_at: "test".into(),
         outcome,
         detail: None,
+        external_dependencies: PluginStateExternalDependencyEvidence::SelfContained,
     }
 }
 
@@ -839,6 +843,7 @@ impl PluginStatePort for ReopenCaptureFixture {
                 stable_boundary,
             },
             detail: None,
+            external_dependencies: PluginStateExternalDependencyEvidence::SelfContained,
         })
     }
 
@@ -924,6 +929,42 @@ fn publish_and_reopen(
         "{quality:?} reopen"
     );
     projection
+}
+
+#[test]
+fn non_exact_external_dependency_projection_is_unknown_not_exact() {
+    let (c, _, processor) = base_fx();
+    let (outcome, digest, blob) = captured(StateCaptureQuality::Coordinated, b"dependent-state");
+    let mut entry = record(processor, outcome);
+    entry.external_dependencies = PluginStateExternalDependencyEvidence::Referenced {
+        assets: vec![PluginExternalAssetPinEvidence {
+            reference: PluginExternalAssetRef {
+                processor,
+                kind: PluginExternalAssetKind::Preset,
+                locator: "factory/preset-a".into(),
+            },
+            pin: PluginExternalAssetPin::Unpinned,
+        }],
+    };
+    let (store, _, _) = publish_manifest(vec![entry], &[(digest, blob)], c.live());
+
+    let projection = PersistedPluginStateProjection::from_store_head(&store).unwrap();
+    assert!(matches!(
+        projection.outcome(processor),
+        Some(PluginStateProbeOutcome::CapturedWithNonExactDependencies {
+            reason: PluginStateExternalDependencyNonExact::AssetUnpinned,
+            ..
+        })
+    ));
+    let resolution = resolve_with_probe(c.live(), &projection);
+    let causes = unknown_causes(&resolution);
+    assert!(
+        causes.iter().any(|cause| matches!(
+            cause,
+            UnknownCause::PluginStateUnknown { locator } if *locator == processor.to_tagged()
+        )),
+        "non-exact external dependency must stay unknown: {causes:?}"
+    );
 }
 
 #[test]
