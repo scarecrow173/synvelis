@@ -53,8 +53,9 @@ use synvelis_player::probe_trace::{ProbeTraceBridge, ProbeTraceControlBridge};
 use synvelis_player::process_boundary::{BoundaryPoint, ProcessBoundaryPlan};
 use synvelis_player::resolver::{self, PreparedClip};
 use synvelis_player::routing_control::{
-    BoundaryStageError, RoutingControlDispatch, RoutingControlPlane, ScheduledControlBatch,
-    ScheduledTransportControl,
+    BoundaryStageError, RoutingControlDispatch, RoutingControlPlane, ScheduledAutomationControl,
+    ScheduledControlBatch, ScheduledControlBatchItem, ScheduledPlanInstallControl,
+    ScheduledPlanInstallEvidence, ScheduledTransportControl,
 };
 use synvelis_player::routing_engine::{
     ObservedBlock, PreparedRouting, RoutingDeps, RoutingEngine, RoutingPrepare, RoutingRt,
@@ -277,17 +278,35 @@ pub struct ScheduledAutomationApplication {
     pub schedule: WindowSchedule,
 }
 
-/// Commands-only scheduled transport application request. The optional
-/// fields preserve the approved TIM-03 surface shape; S1 returns a typed
-/// unsupported rejection when either is `Some`.
+/// One scheduled application item in semantic caller batch order.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub enum ScheduledTransportApplicationItem {
+    /// Transport command.
+    Transport(ScheduledTransportApplicationCommand),
+    /// Automation evaluation and parameter-plan install.
+    Automation(ScheduledAutomationApplication),
+    /// Musical-source refresh install.
+    MusicalPlanInstall(WindowSchedule),
+    /// Replacement plan install carrying the currently staged clip MIDI.
+    MidiPlanInstall(WindowSchedule),
+}
+
+/// Scheduled transport application request. `items` is the canonical
+/// caller-ordered form; the separate legacy fields remain as the S1
+/// compatibility form and must not be combined with `items`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ScheduledTransportApplicationRequest {
+    /// Commands and plan installs in semantic caller batch order.
+    pub items: Vec<ScheduledTransportApplicationItem>,
     /// Commands in semantic caller batch order.
     pub commands: Vec<ScheduledTransportApplicationCommand>,
     /// Future scheduled automation evaluation input.
     pub automation: Option<ScheduledAutomationApplication>,
     /// Future window-relative musical-plan install coordinate.
     pub musical_plan_install: Option<WindowSchedule>,
+    /// Window-relative install coordinate for a replacement plan carrying
+    /// the currently staged clip MIDI.
+    pub midi_plan_install: Option<WindowSchedule>,
 }
 
 /// Which optional scheduled request field S1 does not implement.
@@ -336,6 +355,8 @@ pub struct ScheduledTransportApplicationReport {
     pub loop_wraps: Vec<BoundaryPoint>,
     /// Atomic staged command evidence in caller batch order.
     pub commands: Vec<ScheduledCommandEvidence>,
+    /// Atomic staged plan-install evidence in caller batch order.
+    pub installs: Vec<ScheduledPlanInstallEvidence>,
     /// The boundary oracle plan that authorized staging.
     pub plan: ProcessBoundaryPlan,
 }
@@ -394,8 +415,11 @@ pub enum TransportApplicationError {
         /// Converted loop end in frame ticks.
         end: i64,
     },
-    /// The scheduled request contained no commands.
+    /// The scheduled request contained no commands or installs.
     EmptyBatch,
+    /// Canonical caller-ordered `items` were combined with legacy
+    /// compatibility fields, so no single semantic order exists.
+    ConflictingScheduledFields,
     /// A request field outside the S1 commands-only implementation was
     /// present. It is rejected explicitly rather than silently ignored.
     UnsupportedScheduledField {
@@ -438,6 +462,10 @@ impl std::fmt::Display for TransportApplicationError {
                 write!(f, "loop end {end} is not after start {start}")
             }
             Self::EmptyBatch => write!(f, "scheduled transport batch is empty"),
+            Self::ConflictingScheduledFields => write!(
+                f,
+                "scheduled items cannot be combined with legacy request fields"
+            ),
             Self::UnsupportedScheduledField { field } => {
                 write!(
                     f,
@@ -1520,42 +1548,83 @@ impl<B: SessionRoutingBackend + ProbeTracePort> SessionRoutingEngine<B> {
             .last_observed_window
             .ok_or(TransportApplicationError::NoObservedWindow)?;
         let window_frames = u32::try_from(inner.config.engine.block_frames).unwrap_or(u32::MAX);
-        if request.commands.is_empty() {
+        let legacy_used = !request.commands.is_empty()
+            || request.automation.is_some()
+            || request.musical_plan_install.is_some()
+            || request.midi_plan_install.is_some();
+        if !request.items.is_empty() && legacy_used {
+            return Err(TransportApplicationError::ConflictingScheduledFields);
+        }
+        let mut normalized = request.items.clone();
+        if normalized.is_empty() {
+            normalized.extend(
+                request
+                    .commands
+                    .iter()
+                    .copied()
+                    .map(ScheduledTransportApplicationItem::Transport),
+            );
+            if let Some(automation) = request.automation {
+                normalized.push(ScheduledTransportApplicationItem::Automation(automation));
+            }
+            if let Some(schedule) = request.musical_plan_install {
+                normalized.push(ScheduledTransportApplicationItem::MusicalPlanInstall(
+                    schedule,
+                ));
+            }
+            if let Some(schedule) = request.midi_plan_install {
+                normalized.push(ScheduledTransportApplicationItem::MidiPlanInstall(schedule));
+            }
+        }
+        if normalized.is_empty() {
             return Err(TransportApplicationError::EmptyBatch);
         }
-        if let Some(field) = request
-            .automation
-            .as_ref()
-            .map(|_| ScheduledUnsupportedField::Automation)
-            .or_else(|| {
-                request
-                    .musical_plan_install
-                    .as_ref()
-                    .map(|_| ScheduledUnsupportedField::MusicalPlanInstall)
-            })
-        {
-            return Err(TransportApplicationError::UnsupportedScheduledField { field });
-        }
-        for (item, scheduled) in request.commands.iter().enumerate() {
-            if scheduled.schedule.offset_frames >= window_frames {
+        for (item, scheduled_item) in normalized.iter().enumerate() {
+            let schedule = match *scheduled_item {
+                ScheduledTransportApplicationItem::Transport(scheduled) => scheduled.schedule,
+                ScheduledTransportApplicationItem::Automation(scheduled) => scheduled.schedule,
+                ScheduledTransportApplicationItem::MusicalPlanInstall(schedule)
+                | ScheduledTransportApplicationItem::MidiPlanInstall(schedule) => schedule,
+            };
+            if schedule.offset_frames >= window_frames {
                 return Err(TransportApplicationError::ScheduleOutOfWindow {
                     item,
-                    offset_frames: scheduled.schedule.offset_frames,
+                    offset_frames: schedule.offset_frames,
                     window_frames,
                 });
             }
+        }
+        let automation_positions: Vec<_> = normalized
+            .iter()
+            .filter_map(|item| match item {
+                ScheduledTransportApplicationItem::Automation(automation) => {
+                    Some(automation.position)
+                }
+                _ => None,
+            })
+            .collect();
+        if automation_positions.len() > 1 {
+            return Err(TransportApplicationError::UnsupportedScheduledField {
+                field: ScheduledUnsupportedField::Automation,
+            });
         }
         let next_head = observed
             .call_start_frame
             .checked_add(u64::from(observed.call_frames))
             .ok_or(TransportApplicationError::ScheduleWindowUnavailable)?;
-        let inputs: Vec<TransportApplicationCommand> = request
-            .commands
+        let inputs: Vec<TransportApplicationCommand> = normalized
             .iter()
-            .map(|scheduled| scheduled.command)
+            .filter_map(|item| match item {
+                ScheduledTransportApplicationItem::Transport(scheduled) => Some(scheduled.command),
+                _ => None,
+            })
             .collect();
-        let conversion =
-            Self::convert_transport_application_inputs(project, frame_base, &inputs, None)?;
+        let conversion = Self::convert_transport_application_inputs(
+            project,
+            frame_base,
+            &inputs,
+            automation_positions.first().copied(),
+        )?;
         let report_epoch = dispatch
             .clock_epoch(processor)
             .ok_or(TransportApplicationError::ScheduleWindowUnavailable)?;
@@ -1567,20 +1636,56 @@ impl<B: SessionRoutingBackend + ProbeTracePort> SessionRoutingEngine<B> {
         let generation = dispatch
             .generation()
             .ok_or(TransportApplicationError::NoControlSurface)?;
+        let mut converted_commands = conversion.commands.iter().copied();
+        let mut items = Vec::with_capacity(normalized.len());
+        for item in &normalized {
+            match *item {
+                ScheduledTransportApplicationItem::Transport(scheduled) => {
+                    let command = converted_commands
+                        .next()
+                        .ok_or(TransportApplicationError::ScheduleWindowUnavailable)?;
+                    items.push(ScheduledControlBatchItem::Transport(
+                        ScheduledTransportControl {
+                            command,
+                            offset_frames: scheduled.schedule.offset_frames,
+                        },
+                    ));
+                }
+                ScheduledTransportApplicationItem::Automation(scheduled) => {
+                    let position = conversion.automation.ok_or(
+                        TransportApplicationError::UnsupportedScheduledField {
+                            field: ScheduledUnsupportedField::Automation,
+                        },
+                    )?;
+                    items.push(ScheduledControlBatchItem::Automation(
+                        ScheduledAutomationControl {
+                            pos: scheduled.position,
+                            position,
+                            offset_frames: scheduled.schedule.offset_frames,
+                        },
+                    ));
+                }
+                ScheduledTransportApplicationItem::MusicalPlanInstall(schedule) => {
+                    items.push(ScheduledControlBatchItem::MusicalPlanInstall(
+                        ScheduledPlanInstallControl {
+                            offset_frames: schedule.offset_frames,
+                        },
+                    ));
+                }
+                ScheduledTransportApplicationItem::MidiPlanInstall(schedule) => {
+                    items.push(ScheduledControlBatchItem::MidiPlanInstall(
+                        ScheduledPlanInstallControl {
+                            offset_frames: schedule.offset_frames,
+                        },
+                    ));
+                }
+            }
+        }
         let batch = ScheduledControlBatch {
             processor,
             window_start_frame: next_head,
             window_frames,
-            commands: conversion
-                .commands
-                .iter()
-                .copied()
-                .zip(request.commands.iter())
-                .map(|(command, scheduled)| ScheduledTransportControl {
-                    command,
-                    offset_frames: scheduled.schedule.offset_frames,
-                })
-                .collect(),
+            items,
         };
         let staged = dispatch
             .boundary_stage_window_scheduled(project, &batch, loop_wraps.clone(), active)
@@ -1605,6 +1710,7 @@ impl<B: SessionRoutingBackend + ProbeTracePort> SessionRoutingEngine<B> {
             conversions: conversion.evidence,
             loop_wraps,
             commands,
+            installs: staged.installs,
             plan: staged.plan,
         })
     }

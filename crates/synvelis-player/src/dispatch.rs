@@ -15,7 +15,7 @@
 //! binding↔event `param_id` mismatch is refused as `param_mismatch`.
 //! No rejection is ever converted to a success.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 use std::sync::Arc;
 
@@ -181,7 +181,6 @@ pub struct DispatchCycle {
     pub scheduled_control: Vec<ScheduledControlObservation>,
 }
 
-
 /// Semantic kind of one scheduled plan install. The kind explains
 /// provenance; it never changes the upstream atomicity contract.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
@@ -211,6 +210,121 @@ pub struct MintedPlan {
     /// New parameter writes introduced by this batch. Preserved events
     /// are intentionally absent; trace rewrite re-attributes them.
     pub writes: Vec<(ParameterTargetId, TimedParamEvent)>,
+}
+
+/// Consumer-owned lifecycle of one scheduled plan install. This is
+/// install evidence, not event delivery evidence.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum PlanInstallLifecycle {
+    /// Validation and minting succeeded in memory.
+    Prepared,
+    /// The atomic control group reached the node control queue.
+    Queued,
+    /// Upstream validated and committed the group to its scheduler.
+    Scheduled,
+    /// A correlation-echo scheduler receipt confirmed application.
+    Applied,
+    /// A correlation-echo typed rejection terminated the install.
+    Rejected,
+    /// The bounded correlation window expired before attribution.
+    Expired,
+}
+
+/// Public snapshot of one scheduled install record.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlanInstallRecord {
+    /// Consumer-minted correlation token.
+    pub correlation: ScheduleCorrelationToken,
+    /// Install semantic kind.
+    pub kind: ScheduledPlanKind,
+    /// Minted plan generation.
+    pub plan_generation: PlanGeneration,
+    /// Composition generation this install replaced, when one existed.
+    pub previous_plan_generation: Option<PlanGeneration>,
+    /// Capability stamp when present.
+    pub capability_generation: Option<CapabilityGeneration>,
+    /// Current install lifecycle state.
+    pub lifecycle: PlanInstallLifecycle,
+    /// Requested absolute apply frame.
+    pub requested_frame: EngineFrame,
+    /// Applied frame echoed by the scheduler receipt, when applied.
+    pub applied_frame: Option<EngineFrame>,
+}
+
+#[derive(Clone)]
+struct CompositionSnapshot {
+    plan: Option<Arc<TransportPlan<EventKind>>>,
+    tokens: Vec<ParamWriteToken>,
+    staged_midi: Vec<(i64, MidiEvent)>,
+}
+
+struct ScheduledInstallEntry {
+    record: PlanInstallRecord,
+    minted: MintedPlan,
+    previous: CompositionSnapshot,
+}
+
+/// Bounded consumer-owned ledger for scheduled installs. Upstream's
+/// parameter ledger remains event-projection material only; it does
+/// not own this lifecycle.
+struct PlanInstallLedger {
+    entries: VecDeque<ScheduledInstallEntry>,
+    queued_groups: VecDeque<Vec<ScheduleCorrelationToken>>,
+    capacity: usize,
+    expired: u64,
+}
+
+impl PlanInstallLedger {
+    fn new() -> Self {
+        Self {
+            entries: VecDeque::new(),
+            queued_groups: VecDeque::new(),
+            capacity: 64,
+            expired: 0,
+        }
+    }
+
+    fn push(
+        &mut self,
+        correlation: ScheduleCorrelationToken,
+        kind: ScheduledPlanKind,
+        minted: MintedPlan,
+        previous: CompositionSnapshot,
+        requested_frame: EngineFrame,
+    ) {
+        if self.entries.len() >= self.capacity {
+            if let Some(mut evicted) = self.entries.pop_front()
+                && !matches!(
+                    evicted.record.lifecycle,
+                    PlanInstallLifecycle::Applied | PlanInstallLifecycle::Rejected
+                )
+            {
+                evicted.record.lifecycle = PlanInstallLifecycle::Expired;
+                self.expired = self.expired.saturating_add(1);
+            }
+        }
+        self.entries.push_back(ScheduledInstallEntry {
+            record: PlanInstallRecord {
+                correlation,
+                kind,
+                plan_generation: minted.plan.generation,
+                previous_plan_generation: previous.plan.as_ref().map(|plan| plan.generation),
+                capability_generation: minted.capability_generation,
+                lifecycle: PlanInstallLifecycle::Queued,
+                requested_frame,
+                applied_frame: None,
+            },
+            minted,
+            previous,
+        });
+    }
+
+    fn records(&self) -> Vec<PlanInstallRecord> {
+        self.entries
+            .iter()
+            .map(|entry| entry.record.clone())
+            .collect()
+    }
 }
 
 /// The non-RT dispatch orchestrator for one attached plugin node.
@@ -261,6 +375,8 @@ pub struct ParamDispatch {
     /// dispatcher mints. `None` is the honest unavailable state — never
     /// a partial tempo-map/PPQN pair or a fixed fallback.
     musical_transport: Option<PlanMusicalTransport>,
+    /// Consumer-owned scheduled plan-install lifecycle ledger.
+    install_ledger: PlanInstallLedger,
 }
 
 impl ParamDispatch {
@@ -302,6 +418,7 @@ impl ParamDispatch {
             param_owners: BTreeMap::new(),
             staged_midi: Vec::new(),
             musical_transport: None,
+            install_ledger: PlanInstallLedger::new(),
         })
     }
 
@@ -700,7 +817,6 @@ impl ParamDispatch {
         }
     }
 
-
     fn validate_minted_capability(
         &self,
         plan: &TransportPlan<EventKind>,
@@ -803,7 +919,10 @@ impl ParamDispatch {
     ///
     /// # Errors
     /// Same as [`Self::dispatch_midi`].
-    pub fn mint_midi_plan(&mut self, events: &[(i64, MidiEvent)]) -> Result<MintedPlan, DispatchError> {
+    pub fn mint_midi_plan(
+        &mut self,
+        events: &[(i64, MidiEvent)],
+    ) -> Result<MintedPlan, DispatchError> {
         if events.is_empty() {
             return Err(DispatchError::Empty);
         }
@@ -922,6 +1041,144 @@ impl ParamDispatch {
         self.ledger.mark_plan_replaced();
         self.ledger
             .record_plan(&minted.plan, &self.table, self.node);
+    }
+
+    fn composition_snapshot(&self) -> CompositionSnapshot {
+        CompositionSnapshot {
+            plan: self.last_plan.clone(),
+            tokens: self.last_plan_tokens.clone(),
+            staged_midi: self.staged_midi.clone(),
+        }
+    }
+
+    /// Commits every minted install of one successfully enqueued atomic
+    /// group as composition truth and records their consumer-owned
+    /// install lifecycle. Event delivery evidence still waits for the
+    /// correlated scheduler receipts. Non-RT.
+    pub fn commit_scheduled_group(
+        &mut self,
+        installs: Vec<(
+            ScheduleCorrelationToken,
+            ScheduledPlanKind,
+            MintedPlan,
+            EngineFrame,
+        )>,
+    ) {
+        let correlations: Vec<_> = installs
+            .iter()
+            .map(|(correlation, ..)| *correlation)
+            .collect();
+        for (correlation, kind, minted, requested_frame) in installs {
+            let previous = self.composition_snapshot();
+            self.commit_minted_composition(&minted);
+            self.install_ledger
+                .push(correlation, kind, minted, previous, requested_frame);
+        }
+        self.install_ledger.queued_groups.push_back(correlations);
+    }
+
+    /// Consumer-owned install lifecycle records currently inside the
+    /// bounded correlation window. Non-RT diagnostic evidence.
+    #[must_use]
+    pub fn scheduled_install_records(&self) -> Vec<PlanInstallRecord> {
+        self.install_ledger.records()
+    }
+
+    fn note_scheduled_group_accepted(&mut self) {
+        let Some(correlations) = self.install_ledger.queued_groups.pop_front() else {
+            return;
+        };
+        for correlation in correlations {
+            if let Some(entry) = self
+                .install_ledger
+                .entries
+                .iter_mut()
+                .find(|entry| entry.record.correlation == correlation)
+                && entry.record.lifecycle == PlanInstallLifecycle::Queued
+            {
+                entry.record.lifecycle = PlanInstallLifecycle::Scheduled;
+            }
+        }
+    }
+
+    fn restore_composition_if_latest(
+        &mut self,
+        generation: PlanGeneration,
+        previous: &CompositionSnapshot,
+    ) {
+        if self
+            .last_plan
+            .as_ref()
+            .is_some_and(|plan| plan.generation == generation)
+        {
+            self.last_plan = previous.plan.clone();
+            self.last_plan_tokens = previous.tokens.clone();
+            self.staged_midi = previous.staged_midi.clone();
+        }
+    }
+
+    fn note_scheduled_group_rejected(&mut self, fallback: ScheduleCorrelationToken) {
+        let correlations = self
+            .install_ledger
+            .queued_groups
+            .pop_front()
+            .unwrap_or_else(|| vec![fallback]);
+        let mut rejected = Vec::new();
+        for correlation in correlations {
+            if let Some(entry) = self
+                .install_ledger
+                .entries
+                .iter_mut()
+                .find(|entry| entry.record.correlation == correlation)
+                && !matches!(entry.record.lifecycle, PlanInstallLifecycle::Applied)
+            {
+                entry.record.lifecycle = PlanInstallLifecycle::Rejected;
+                rejected.push((entry.minted.plan.generation, entry.previous.clone()));
+            }
+        }
+        for (generation, previous) in rejected.iter().rev() {
+            self.restore_composition_if_latest(*generation, previous);
+        }
+    }
+
+    fn note_install_receipt(&mut self, receipt: &ruviform_media_core::AppliedReceipt) {
+        let Some(correlation) = receipt.correlation else {
+            return;
+        };
+        let mut apply = None;
+        if let Some(entry) = self
+            .install_ledger
+            .entries
+            .iter_mut()
+            .find(|entry| entry.record.correlation == correlation)
+        {
+            match receipt.status {
+                ruviform_media_core::ApplyStatus::Pending => {
+                    if matches!(
+                        entry.record.lifecycle,
+                        PlanInstallLifecycle::Queued | PlanInstallLifecycle::Prepared
+                    ) {
+                        entry.record.lifecycle = PlanInstallLifecycle::Scheduled;
+                    }
+                }
+                ruviform_media_core::ApplyStatus::Applied => {
+                    if entry.record.lifecycle != PlanInstallLifecycle::Applied {
+                        entry.record.lifecycle = PlanInstallLifecycle::Applied;
+                        entry.record.applied_frame = receipt.applied_frame;
+                        apply = Some(entry.minted.clone());
+                    }
+                }
+                ruviform_media_core::ApplyStatus::Rejected => {
+                    if entry.record.lifecycle != PlanInstallLifecycle::Applied {
+                        entry.record.lifecycle = PlanInstallLifecycle::Rejected;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let Some(minted) = apply {
+            self.apply_minted_ledger(&minted);
+        }
     }
 
     /// Lowers `writes` into one generation-tagged plan and stages it
@@ -1277,9 +1534,13 @@ impl ParamDispatch {
         let mut scheduled_control = Vec::new();
         for report in &reports {
             match report {
-                NodeReport::Receipt(receipt) => receipts.push(*receipt),
+                NodeReport::Receipt(receipt) => {
+                    receipts.push(*receipt);
+                    self.note_install_receipt(receipt);
+                }
                 NodeReport::ScheduledControlAccepted { group } => {
                     scheduled_control.push(ScheduledControlObservation::Accepted { group: *group });
+                    self.note_scheduled_group_accepted();
                     self.ledger.apply_report(report);
                 }
                 NodeReport::ScheduledControlRejected {
@@ -1296,6 +1557,7 @@ impl ParamDispatch {
                         correlation: *correlation,
                         apply_at: *apply_at,
                     });
+                    self.note_scheduled_group_rejected(*correlation);
                     self.ledger.apply_report(report);
                 }
                 NodeReport::UndeliverableSpan { .. }

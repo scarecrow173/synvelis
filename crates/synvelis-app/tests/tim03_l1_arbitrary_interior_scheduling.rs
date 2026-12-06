@@ -25,7 +25,7 @@ use synvelis_app::engine::{
 use synvelis_app::{ProductOutOfProcessPlugin, SynvelisApp};
 use synvelis_player::process_boundary::BoundarySessionError;
 use synvelis_player::routing_control::{
-    BoundaryStageError, ScheduledControlBatch, ScheduledTransportControl,
+    BoundaryStageError, ScheduledControlBatch, ScheduledControlBatchItem, ScheduledTransportControl,
 };
 use synvelis_player::{BoundaryDeclaration, TimingPrecision};
 use synvelis_project::{BeatPoint, PpqnConversionPolicy, ProcessorId, ProjectOp};
@@ -215,6 +215,7 @@ fn click_law_json(
 fn scheduled_request(position_ticks: i64, boundary: u32) -> ScheduledTransportApplicationRequest {
     let schedule = WindowSchedule::new(boundary);
     ScheduledTransportApplicationRequest {
+        items: Vec::new(),
         commands: vec![
             ScheduledTransportApplicationCommand {
                 command: TransportApplicationCommand::Stop,
@@ -231,6 +232,7 @@ fn scheduled_request(position_ticks: i64, boundary: u32) -> ScheduledTransportAp
         ],
         automation: None,
         musical_plan_install: None,
+        midi_plan_install: None,
     }
 }
 
@@ -674,6 +676,7 @@ fn group_too_large_row(
 ) -> Value {
     let schedule = WindowSchedule::new(0);
     let request = ScheduledTransportApplicationRequest {
+        items: Vec::new(),
         commands: (0..65)
             .map(|_| ScheduledTransportApplicationCommand {
                 command: TransportApplicationCommand::Play,
@@ -682,6 +685,7 @@ fn group_too_large_row(
             .collect(),
         automation: None,
         musical_plan_install: None,
+        midi_plan_install: None,
     };
     let error = setup
         .engine
@@ -722,10 +726,12 @@ fn inactive_generation_row(
         processor: setup.processor,
         window_start_frame: 0,
         window_frames: u32::try_from(block_frames).unwrap(),
-        commands: vec![ScheduledTransportControl {
-            command: ruviform_media_core::TransportCommand::Play,
-            offset_frames: 0,
-        }],
+        items: vec![ScheduledControlBatchItem::Transport(
+            ScheduledTransportControl {
+                command: ruviform_media_core::TransportCommand::Play,
+                offset_frames: 0,
+            },
+        )],
     };
     let error = setup
         .engine

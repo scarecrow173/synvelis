@@ -85,7 +85,7 @@ use synvelis_project::{
 use crate::binding::{
     BindingError, PluginBindingSession, PluginParameterBinding, StablePluginInstanceId,
 };
-use crate::dispatch::{DispatchCycle, DispatchError, ParamDispatch};
+use crate::dispatch::{DispatchCycle, DispatchError, MintedPlan, ParamDispatch, ScheduledPlanKind};
 use crate::driver::TransportMirror;
 use crate::host::{PluginParameterSnapshotEndpoint, ProcessorControl};
 use crate::musical_transport::{MusicalTransportError, compile_project_musical_transport};
@@ -295,6 +295,11 @@ pub enum BoundaryStageError {
     /// The project musical transport source could not compile for a
     /// scheduled musical refresh; no silent default/fallback is used.
     MusicalTransportUnavailable(String),
+    /// Automation evaluation or batch pin validation refused. Nothing
+    /// was minted or staged.
+    Binding(BindingError),
+    /// Scheduled replacement-plan minting or validation refused.
+    Dispatch(DispatchError),
     /// The [`ProcessBoundarySession`] refused — stale provenance,
     /// oracle refusal, or node-side `QueueFull`; the typed
     /// [`BoundarySessionError`] is preserved verbatim.
@@ -337,6 +342,8 @@ impl fmt::Display for BoundaryStageError {
             Self::MusicalTransportUnavailable(error) => {
                 write!(f, "musical transport source unavailable: {error}")
             }
+            Self::Binding(e) => write!(f, "scheduled binding validation refused: {e}"),
+            Self::Dispatch(e) => write!(f, "scheduled plan mint refused: {e}"),
             Self::Session(e) => write!(f, "boundary session refused: {e}"),
             Self::ClockEpochDiverged => write!(f, "surface clock epochs diverged"),
         }
@@ -2367,12 +2374,11 @@ impl RoutingControlDispatch {
         let current = PrecisionProvenance::new(pin.instance(), pin.node(), capability, generation);
         let epoch = node.transport.clock_epoch();
         let mut boundary_commands = Vec::with_capacity(batch.items.len());
-        let mut evidence = Vec::with_capacity(batch.items.len());
+        let mut command_evidence = Vec::new();
+        let mut install_evidence = Vec::new();
+        let mut minted_installs: Vec<MintedPlan> = Vec::new();
         for (order, item) in batch.items.iter().enumerate() {
-            let ScheduledControlBatchItem::Transport(scheduled) = item else {
-                return Err(BoundaryStageError::EmptyBatch);
-            };
-            let offset = u64::from(scheduled.offset_frames);
+            let offset = u64::from(item.offset_frames());
             let frame = batch
                 .window_start_frame
                 .checked_add(offset)
@@ -2384,19 +2390,136 @@ impl RoutingControlDispatch {
             node.next_schedule_correlation = raw
                 .checked_add(1)
                 .ok_or(BoundaryStageError::CorrelationExhausted)?;
-            boundary_commands.push(ScheduledBoundaryItem::Transport(ScheduledBoundaryCommand {
-                command: scheduled.command,
-                window_offset: offset,
-                apply_at: absolute_apply,
-                correlation,
-            }));
-            evidence.push(ScheduledControlItemEvidence {
-                order,
-                offset_frames: scheduled.offset_frames,
-                absolute_apply,
-                command: scheduled.command,
-                correlation,
-            });
+            match item {
+                ScheduledControlBatchItem::Transport(scheduled) => {
+                    boundary_commands.push(ScheduledBoundaryItem::Transport(
+                        ScheduledBoundaryCommand {
+                            command: scheduled.command,
+                            window_offset: offset,
+                            apply_at: absolute_apply,
+                            correlation,
+                        },
+                    ));
+                    command_evidence.push(ScheduledControlItemEvidence {
+                        order,
+                        offset_frames: scheduled.offset_frames,
+                        absolute_apply,
+                        command: scheduled.command,
+                        correlation,
+                    });
+                }
+                ScheduledControlBatchItem::Automation(scheduled) => {
+                    let targets: Vec<ParameterTargetId> = node
+                        .session
+                        .bindings()
+                        .map(|binding| binding.synvelis_target)
+                        .filter(|target| {
+                            project.control.targets.get(target).is_some_and(|target| {
+                                target.owner == ControlOwner::Processor(batch.processor)
+                            })
+                        })
+                        .collect();
+                    if targets.is_empty() {
+                        return Err(BoundaryStageError::Dispatch(DispatchError::Empty));
+                    }
+                    let mut writes = Vec::with_capacity(targets.len());
+                    for target in targets {
+                        let event = node
+                            .session
+                            .eval_event(
+                                project,
+                                &surface.plan,
+                                &mut surface.scratch,
+                                target,
+                                scheduled.pos,
+                                None,
+                                scheduled.position,
+                                ParamWriteMeans::TimedEvent,
+                            )
+                            .map_err(BoundaryStageError::Binding)?;
+                        let binding = node
+                            .session
+                            .binding(target)
+                            .cloned()
+                            .ok_or(BindingError::TargetNotBound)
+                            .map_err(BoundaryStageError::Binding)?;
+                        writes.push((binding, event, None));
+                    }
+                    let validated =
+                        Self::validate_batch(node, &writes).map_err(BoundaryStageError::Binding)?;
+                    let minted = node
+                        .dispatch
+                        .mint_param_plan_with_transport_generations(&validated)
+                        .map_err(BoundaryStageError::Dispatch)?;
+                    boundary_commands.push(ScheduledBoundaryItem::InstallPlan {
+                        plan: Arc::clone(&minted.plan),
+                        window_offset: offset,
+                        apply_at: absolute_apply,
+                        correlation,
+                        capability_generation: minted.capability_generation,
+                    });
+                    install_evidence.push(ScheduledPlanInstallEvidence {
+                        order,
+                        kind: ScheduledPlanKind::AutomationParams,
+                        offset_frames: scheduled.offset_frames,
+                        absolute_apply,
+                        plan_generation: minted.plan.generation,
+                        capability_generation: minted.capability_generation,
+                        correlation,
+                    });
+                    minted_installs.push(minted);
+                }
+                ScheduledControlBatchItem::MusicalPlanInstall(scheduled) => {
+                    let source = compile_project_musical_transport(project).map_err(|error| {
+                        BoundaryStageError::MusicalTransportUnavailable(error.to_string())
+                    })?;
+                    node.dispatch.set_musical_transport(Some(source));
+                    let minted = node
+                        .dispatch
+                        .mint_musical_refresh_plan()
+                        .map_err(BoundaryStageError::Dispatch)?;
+                    boundary_commands.push(ScheduledBoundaryItem::InstallPlan {
+                        plan: Arc::clone(&minted.plan),
+                        window_offset: offset,
+                        apply_at: absolute_apply,
+                        correlation,
+                        capability_generation: minted.capability_generation,
+                    });
+                    install_evidence.push(ScheduledPlanInstallEvidence {
+                        order,
+                        kind: ScheduledPlanKind::MusicalRefresh,
+                        offset_frames: scheduled.offset_frames,
+                        absolute_apply,
+                        plan_generation: minted.plan.generation,
+                        capability_generation: minted.capability_generation,
+                        correlation,
+                    });
+                    minted_installs.push(minted);
+                }
+                ScheduledControlBatchItem::MidiPlanInstall(scheduled) => {
+                    let minted = node
+                        .dispatch
+                        .mint_current_midi_plan()
+                        .map_err(BoundaryStageError::Dispatch)?;
+                    boundary_commands.push(ScheduledBoundaryItem::InstallPlan {
+                        plan: Arc::clone(&minted.plan),
+                        window_offset: offset,
+                        apply_at: absolute_apply,
+                        correlation,
+                        capability_generation: minted.capability_generation,
+                    });
+                    install_evidence.push(ScheduledPlanInstallEvidence {
+                        order,
+                        kind: ScheduledPlanKind::MidiClip,
+                        offset_frames: scheduled.offset_frames,
+                        absolute_apply,
+                        plan_generation: minted.plan.generation,
+                        capability_generation: minted.capability_generation,
+                        correlation,
+                    });
+                    minted_installs.push(minted);
+                }
+            }
         }
         let plan = session
             .stage_window_scheduled_group(
@@ -2407,16 +2530,30 @@ impl RoutingControlDispatch {
                 &boundary_commands,
             )
             .map_err(BoundaryStageError::Session)?;
-        node.staged_transport.extend(batch.items.iter().filter_map(|item| match item {
-            ScheduledControlBatchItem::Transport(command) => {
-                Some((command.command, u64::from(command.offset_frames)))
-            }
-            _ => None,
-        }));
+        let scheduled_installs = install_evidence
+            .iter()
+            .zip(minted_installs)
+            .map(|(evidence, minted)| {
+                (
+                    evidence.correlation,
+                    evidence.kind,
+                    minted,
+                    evidence.absolute_apply,
+                )
+            })
+            .collect();
+        node.dispatch.commit_scheduled_group(scheduled_installs);
+        node.staged_transport
+            .extend(batch.items.iter().filter_map(|item| match item {
+                ScheduledControlBatchItem::Transport(command) => {
+                    Some((command.command, u64::from(command.offset_frames)))
+                }
+                _ => None,
+            }));
         Ok(ScheduledControlStageReport {
             plan,
-            commands: evidence,
-            installs: Vec::new(),
+            commands: command_evidence,
+            installs: install_evidence,
         })
     }
 
@@ -3157,27 +3294,24 @@ impl RoutingControlDispatch {
         }
     }
 
-    /// Dispatches one validated batch, preserving the existing
-    /// [`PluginBindingSession::dispatch`] path byte-for-byte when every
-    /// write is unbound. A generation-bound write needs the richer
-    /// dispatcher input, so its batch is validated against the same
-    /// session pins here before minting the plan; validation remains
-    /// atomic and nothing is staged on the first mismatch.
-    fn dispatch_batch(
-        node: &mut NodeSurface,
+    /// Validates a batch against the node/session pins and lowers it to
+    /// dispatcher input. Validation is atomic; no plan is minted or
+    /// staged on the first mismatch.
+    fn validate_batch(
+        node: &NodeSurface,
         writes: &[(
             PluginParameterBinding,
             TimedParamEvent,
             Option<TransportGeneration>,
         )],
-    ) -> Result<Arc<TransportPlan<EventKind>>, BindingError> {
-        if writes.iter().all(|(_, _, generation)| generation.is_none()) {
-            let unbound: Vec<(PluginParameterBinding, TimedParamEvent)> = writes
-                .iter()
-                .map(|(binding, event, _)| (binding.clone(), *event))
-                .collect();
-            return node.dispatch.dispatch_with_session(&node.session, &unbound);
-        }
+    ) -> Result<
+        Vec<(
+            ParameterTargetId,
+            TimedParamEvent,
+            Option<TransportGeneration>,
+        )>,
+        BindingError,
+    > {
         if writes.is_empty() {
             return Err(DispatchError::Empty.into());
         }
@@ -3232,14 +3366,34 @@ impl RoutingControlDispatch {
                 .into());
             }
         }
-        let batch: Vec<(
-            ParameterTargetId,
-            TimedParamEvent,
-            Option<TransportGeneration>,
-        )> = writes
+        Ok(writes
             .iter()
             .map(|(binding, event, generation)| (binding.synvelis_target, *event, *generation))
-            .collect();
+            .collect())
+    }
+
+    /// Dispatches one validated batch, preserving the existing
+    /// [`PluginBindingSession::dispatch`] path byte-for-byte when every
+    /// write is unbound. A generation-bound write needs the richer
+    /// dispatcher input, so its batch is validated against the same
+    /// session pins here before minting the plan; validation remains
+    /// atomic and nothing is staged on the first mismatch.
+    fn dispatch_batch(
+        node: &mut NodeSurface,
+        writes: &[(
+            PluginParameterBinding,
+            TimedParamEvent,
+            Option<TransportGeneration>,
+        )],
+    ) -> Result<Arc<TransportPlan<EventKind>>, BindingError> {
+        if writes.iter().all(|(_, _, generation)| generation.is_none()) {
+            let unbound: Vec<(PluginParameterBinding, TimedParamEvent)> = writes
+                .iter()
+                .map(|(binding, event, _)| (binding.clone(), *event))
+                .collect();
+            return node.dispatch.dispatch_with_session(&node.session, &unbound);
+        }
+        let batch = Self::validate_batch(node, writes)?;
         node.dispatch
             .dispatch_with_transport_generations(&batch)
             .map_err(BindingError::Dispatch)

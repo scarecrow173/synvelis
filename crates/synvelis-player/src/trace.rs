@@ -37,8 +37,8 @@ use ruviform_audio_plugin_bridge::{
 };
 use ruviform_media_core::{
     AppliedReceipt, ApplyStatus, ClockEpochId, EngineFrame, LoopOccurrence, MediaDuration,
-    MediaTime, MediaTimestamp, MidiEvent, PlanGeneration, TimeBase, TimestampProvenance,
-    TransportGeneration, TransportPlan, TransportSpan,
+    MediaTime, MediaTimestamp, MidiEvent, PlanGeneration, ScheduleCorrelationToken, TimeBase,
+    TimestampProvenance, TransportGeneration, TransportPlan, TransportSpan,
 };
 use ruviform_plugin_core::{EventKind, ParamId, ParamInfo, ParamValue, TimedParamEvent};
 use synvelis_project::trace::{
@@ -49,7 +49,10 @@ use synvelis_project::trace::{
 use synvelis_project::{ParameterTargetId, Project, ProjectId, ProjectRevision};
 
 use crate::binding::{BindingError, PluginBindingSession, PluginParameterBinding};
-use crate::dispatch::{DispatchCycle, DispatchError, ParamDispatch, in_range};
+use crate::dispatch::{
+    DispatchCycle, DispatchError, MintedPlan, ParamDispatch, PlanInstallRecord, ScheduledPlanKind,
+    in_range,
+};
 use crate::musical_transport::PlanMusicalTransport;
 
 /// Bounded-history and correlation-window configuration. Every cap
@@ -295,6 +298,68 @@ impl DispatchTraceAdapter {
         Ok(plan)
     }
 
+    /// Mints one scheduled parameter replacement plan without
+    /// enqueueing it or mutating composition truth. Non-RT.
+    ///
+    /// # Errors
+    /// Same as [`ParamDispatch::mint_param_plan_with_transport_generations`].
+    pub fn mint_param_plan_with_transport_generations(
+        &mut self,
+        writes: &[(
+            ParameterTargetId,
+            TimedParamEvent,
+            Option<TransportGeneration>,
+        )],
+    ) -> Result<MintedPlan, DispatchError> {
+        self.dispatch
+            .mint_param_plan_with_transport_generations(writes)
+    }
+
+    /// Mints a scheduled replacement plan carrying the currently staged
+    /// clip MIDI without enqueueing it. Non-RT.
+    ///
+    /// # Errors
+    /// Same as [`ParamDispatch::mint_midi_plan`].
+    pub fn mint_current_midi_plan(&mut self) -> Result<MintedPlan, DispatchError> {
+        let events = self.dispatch.staged_midi().to_vec();
+        self.dispatch.mint_midi_plan(&events)
+    }
+
+    /// Mints the current musical-source refresh without enqueueing it.
+    /// Non-RT.
+    ///
+    /// # Errors
+    /// Same as [`ParamDispatch::mint_musical_refresh_plan`].
+    pub fn mint_musical_refresh_plan(&mut self) -> Result<MintedPlan, DispatchError> {
+        self.dispatch.mint_musical_refresh_plan()
+    }
+
+    /// Advances composition truth after the atomic group carrying these
+    /// minted installs was enqueued upstream. Delivery evidence still
+    /// waits for the correlated apply receipts. Non-RT.
+    pub(crate) fn commit_scheduled_group(
+        &mut self,
+        installs: Vec<(
+            ScheduleCorrelationToken,
+            ScheduledPlanKind,
+            MintedPlan,
+            EngineFrame,
+        )>,
+    ) {
+        let prepared: Vec<_> = installs
+            .iter()
+            .map(|(_, _, minted, _)| (minted.plan.clone(), minted.writes.clone()))
+            .collect();
+        self.dispatch.commit_scheduled_group(installs);
+        for (plan, writes) in prepared {
+            if writes.is_empty() {
+                self.note_plan_revision(plan.generation);
+            } else {
+                self.record_param_plan(&plan, &writes);
+            }
+        }
+    }
+
     /// Validates and stages one ordinary parameter batch through
     /// `session`, keeping the session's atomic pin validation as the
     /// authority while this adapter remains the only owner of the
@@ -379,7 +444,19 @@ impl DispatchTraceAdapter {
         // generations, which become the trace-key transport/clock
         // context for attributed targets.
         let mut attributed = BTreeSet::new();
+        let install_records = self.dispatch.scheduled_install_records();
         for receipt in &cycle.receipts {
+            if receipt.status == ApplyStatus::Applied
+                && let Some(record) = install_records.iter().find(|record| {
+                    Some(record.correlation) == receipt.correlation
+                        && record.plan_generation == receipt.plan_generation
+                })
+            {
+                self.rewrite_preserved_prepared(
+                    record.plan_generation,
+                    record.previous_plan_generation,
+                );
+            }
             self.apply_receipt(receipt, &mut attributed);
         }
         for (target, obs) in &cycle.observations {
@@ -419,6 +496,12 @@ impl DispatchTraceAdapter {
     #[must_use]
     pub(crate) const fn scheduler_plan_generation(&self) -> Option<PlanGeneration> {
         self.dispatch.scheduler_plan_generation()
+    }
+
+    /// Consumer-owned scheduled install lifecycle records.
+    #[must_use]
+    pub fn scheduled_install_records(&self) -> Vec<PlanInstallRecord> {
+        self.dispatch.scheduled_install_records()
     }
 
     /// The node's staged clip MIDI content.
