@@ -38,7 +38,7 @@ manifest correlation statusは次の五値だけを使う。
 | status | 意味 |
 | --- | --- |
 | `unsaved` | この controller lineageで新しく作られ、まだ save evidenceを持たない contentである。 |
-| `not_captured` | saved contentだが、captureが走らなかった、Strict gateがpublish前に止めた、または complete scanで一致 manifestがないことが evidenceとして分かる。 |
+| `not_captured` | saved contentだが、complete scanで一致 manifestがなく、save outcomeが capture未実行、quality reject、capture/publish failureのいずれかであることが evidenceとして分かる。 |
 | `selected` | project id、saved revision、saved headに一致する schema v1 manifestが一意であり、manifest name/digestを typed evidenceとして持つ。 |
 | `ambiguous` | project id、saved revision、saved headに一致する valid manifestが複数あり、schema v1では orderingを証明できない。 |
 | `unknown` | scan/read/parse failure、correlation metadata不足、malformed/unsupported/corrupt candidate、publish receiptとscanの矛盾、またはそもそも correlation evidence不在で一意性を証明できない。 |
@@ -53,7 +53,7 @@ canonical content digestは同じ project contentから deterministicに再計�
 
 ## Manifest correlation requirement
 
-schema v1では、project id、saved revision、saved headがすべて一致し、content-derived manifest nameと bytes digestが一致し、parse可能で supported schemaの candidateがちょうど一つの場合だけ `selected` とする。複数一致では timestamp、content digest、manifest file name、store enumeration order、ordering key有無で推測せず `ambiguous` とする。
+schema v1では、project id、saved revision、saved headがすべて一致し、object名が bytesの content-derived manifest nameと一致し、parse可能で supported schemaの candidateがちょうど一つであり、save outcome receiptとも矛盾しない場合だけ `selected` とする。複数一致では timestamp、content digest、manifest file name、store enumeration order、ordering key有無で推測せず `ambiguous` とする。
 
 foreign project、wrong revision、wrong headの valid manifestは candidateではない。malformed bytes、unsupported schema、content-derived name mismatchは、その bytesが candidateでないと証明できないため `unknown` へ倒す。project/revisionが一致しても `project_head` metadataがない candidateも `unknown` とする。scan/read failureや publish receiptと readbackの矛盾を silent successにしない。
 
