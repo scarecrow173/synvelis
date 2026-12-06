@@ -1,0 +1,9 @@
+== lane05-lint-app: mise run lint synvelis-app ==
+start: 2026-12-06T21:10:48Z HEAD=2f00d9625df9559c372073305b8b525a7f66e421
+[lint] $ if [ "$#" -lt 1 ]; then
+    Checking synvelis-app v0.1.0 (G:\orca\workspaces\synvelis\sv127-tim03-s3\crates\synvelis-app)
+mbx[progress]: 15s elapsed; 0 hits, 0 misses, 0 bypassed, 1 not looked up; ~0s compiler work saved
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 17.16s
+mbx[cache]: 0 hits, 0 misses, 1 not looked up, 1 incremental; 0 B downloaded, 0 B uploaded, 0 B stored locally
+mbx[savings]: 23.8 TiB logical of outputs had survived their checkouts. an unnatural state, now corrected.
+end: 2026-12-06T21:11:09Z exit=0

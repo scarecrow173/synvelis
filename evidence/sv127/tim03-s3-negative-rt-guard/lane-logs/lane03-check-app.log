@@ -1,0 +1,9 @@
+== lane03-check-app: mise run check synvelis-app ==
+start: 2026-12-06T21:10:19Z HEAD=2f00d9625df9559c372073305b8b525a7f66e421
+[check] $ cargo check --locked --all-targets -p synvelis-app
+    Checking synvelis-app v0.1.0 (G:\orca\workspaces\synvelis\sv127-tim03-s3\crates\synvelis-app)
+mbx[progress]: 15s elapsed; 0 hits, 0 misses, 0 bypassed, 1 not looked up; ~0s compiler work saved
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 17.97s
+mbx[cache]: 0 hits, 0 misses, 1 not looked up, 1 incremental; 0 B downloaded, 0 B uploaded, 0 B stored locally
+mbx[savings]: 451001 cache hits and counting. rustc thinks it has been busy.
+end: 2026-12-06T21:10:44Z exit=0

@@ -1,0 +1,15 @@
+== lane28-prek: mise exec -- prek run --all-files ==
+start: 2026-12-06T22:10:59Z HEAD=2f00d9625df9559c372073305b8b525a7f66e421
+trim trailing whitespace.................................................Ptrim trailing whitespace.................................................Passed
+fix end of files.........................................................Passed
+check yaml...............................................................Passed
+check toml...............................................................Passed
+mixed line ending........................................................Passed
+fix utf-8 byte order marker..............................................Passed
+detect private key.......................................................Passed
+check illegal windows names..........................(no files to check)Skipped
+actionlint (changed workflows)...........................................Failed
+- hook id: actionlint
+- files were modified by this hook
+end: 2026-12-06T22:11:04Z exit=0
+end: 2026-12-06T22:11:04Z exit=1

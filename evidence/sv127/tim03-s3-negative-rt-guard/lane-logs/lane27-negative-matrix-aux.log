@@ -1,0 +1,22 @@
+== lane27-negative-matrix-aux: mise run test synvelis-app --test tim03_l1_scheduled_negative -- -- --ignored --test-threads=1 --nocapture ==
+start: 2026-12-06T22:10:38Z HEAD=2f00d9625df9559c372073305b8b525a7f66e421
+[test] $ cargo test --locked -p synvelis-app --test tim03_l1_scheduled_negative -- --ignored --test-threads=1 --nocapture
+    Blocking waiting for file lock on build directory
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 14.27s
+     Running tests\tim03_l1_scheduled_negative.rs (target\debug\deps\tim03_l1_scheduled_negative-956dffa491cfbbff.exe)
+
+running 2 tests
+test clap_scheduled_negative ... mbx[progress]: 15s elapsed; 0 hits, 0 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
+tim03-l1-scheduled-negative {"descriptor":{"id":"org.ruviform-test.clap-test-instrument","name":"test_instrument"},"evidence_path":"G:\\orca\\workspaces\\synvelis\\sv127-tim03-s3\\crates\\synvelis-app\\../..\\evidence/sv127/tim03-s3-scheduled-negative\\clap.jsonl","fake_evidence_promoted":false,"format":"clap","pass_rows":12,"rows":22,"schema":"tim03-arbitrary-interior-scheduling/v1"}
+ok
+test vst3_scheduled_negative ... tim03-l1-scheduled-negative {"descriptor":{"id":"931c7e4a5f8d462be9a37c815f2d8b64","name":"test_instrument"},"evidence_path":"G:\\orca\\workspaces\\synvelis\\sv127-tim03-s3\\crates\\synvelis-app\\../..\\evidence/sv127/tim03-s3-scheduled-negative\\vst3.jsonl","fake_evidence_promoted":false,"format":"vst3","pass_rows":12,"rows":22,"schema":"tim03-arbitrary-interior-scheduling/v1"}
+ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.03s
+
+easured; 0 filtered out; finished in 5.07s
+
+mbx[cache]: 0 hits, 0 misses, 1 not looked up, 1 incremental; 0 B downloaded, 0 B uploaded, 0 B stored locally
+mbx[savings]: 451306 compilations on file. the box remembers.
+end: 2026-12-06T22:10:58Z exit=0
+end: 2026-12-06T22:10:58Z exit=0

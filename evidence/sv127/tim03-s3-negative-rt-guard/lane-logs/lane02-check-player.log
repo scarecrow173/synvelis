@@ -1,0 +1,6 @@
+== lane02-check-player: mise run check synvelis-player ==
+start: 2026-12-06T21:10:14Z HEAD=2f00d9625df9559c372073305b8b525a7f66e421
+[check] $ cargo check --locked --all-targets -p synvelis-player
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.59s
+mbx[savings]: 1.1 TiB of outputs materialized without a copy. the copy machine stays off.
+end: 2026-12-06T21:10:19Z exit=0

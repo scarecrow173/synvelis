@@ -1,0 +1,27 @@
+== lane10-check-headless-deps: mise run check-headless-deps ==
+start: 2026-12-06T21:42:32Z HEAD=2f00d9625df9559c372073305b8b525a7f66e421
+[check-headless-deps] $ node tools/check-headless-deps.mjs
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+check-headless-deps: no GUI framework deps in 12 headless crates
+waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+check-headless-deps: no GUI framework deps in 12 headless crates
+end: 2026-12-06T21:43:03Z exit=0
+end: 2026-12-06T21:43:03Z exit=0
