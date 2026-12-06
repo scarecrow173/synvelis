@@ -511,6 +511,12 @@ pub struct SynvelisApp {
     /// `pub(crate)` so `ui_ops` can reach the probe bridge for the
     /// `syn.probe.*` ops and the `ui_pump` drain hook (SF-04 slice 4).
     pub(crate) routing_engine: Option<SessionRoutingEngine>,
+    /// Rebuildable production routing policy injected by the process
+    /// boundary. `None` means the app was composed through a one-shot
+    /// test/legacy path; project switches then expose no fabricated
+    /// re-attach receipt.
+    pub(crate) product_routing_reattach_policy:
+        Option<crate::composition::ProductRoutingReattachPolicy>,
     /// Explicit live MIDI input subscriptions paired with the current
     /// engine/host generation (TIM-02). Cleared whenever the engine or
     /// project session is replaced so a stale backend is never pumped
@@ -530,6 +536,11 @@ pub struct SynvelisApp {
     /// recreate or engine swap — a stale composition is never bound
     /// against a new generation.
     pub(crate) plugin_state_capture: Option<PluginStateCaptureComposition>,
+    /// Whether the currently installed [`PluginEditorHost`] is the
+    /// composition-owned same-instance adapter paired with the current
+    /// engine/host. Independently injected test or driver adapters are
+    /// not treated as routing-generation pairings.
+    pub(crate) composition_plugin_editor_host: bool,
     /// Typed receipt of the most recent `syn.project.save` plugin-state
     /// attempt in this process. Surfaced verbatim in `project_info`;
     /// `None` until the first save of this session.
@@ -651,9 +662,11 @@ impl SynvelisApp {
             attach_epochs: Rc::new(RefCell::new(AttachEpochAllocator::new())),
             bundle_path: None,
             routing_engine: None,
+            product_routing_reattach_policy: None,
             live_midi_inputs: LiveMidiInputOwner::default(),
             control_report_drain: None,
             plugin_state_capture: None,
+            composition_plugin_editor_host: false,
             last_plugin_state_save: None,
             main_screen: Rc::new(RefCell::new(MainScreenState::default())),
             vcs_backend: None,
@@ -1127,6 +1140,23 @@ impl SynvelisApp {
         &mut self.workspace
     }
 
+    /// Installs the rebuildable production routing policy supplied by
+    /// the process boundary. Composition owns when this is called; app
+    /// code only stores the policy for the authoritative re-attach root.
+    pub(crate) fn set_product_routing_reattach_policy(
+        &mut self,
+        policy: crate::composition::ProductRoutingReattachPolicy,
+    ) {
+        self.product_routing_reattach_policy = Some(policy);
+    }
+
+    /// Cloneable handle to the installed re-attach policy.
+    pub(crate) fn product_routing_reattach_policy(
+        &self,
+    ) -> Option<crate::composition::ProductRoutingReattachPolicy> {
+        self.product_routing_reattach_policy.clone()
+    }
+
     /// Attaches a [`SessionRoutingEngine`] to the current project
     /// session's [`EnginePort`](synvelis_workspace::EnginePort) —
     /// the headless session→routing connection (SF-03 slice 5).
@@ -1144,6 +1174,7 @@ impl SynvelisApp {
         self.live_midi_inputs.clear();
         self.control_report_drain = None;
         self.plugin_state_capture = None;
+        self.clear_composition_plugin_editor_host();
         self.ui.last_control_drain = synvelis_player::ReportDrainReport::default();
         self.workspace.session_mut().set_engine(Box::new(engine));
     }
@@ -1161,6 +1192,7 @@ impl SynvelisApp {
         self.live_midi_inputs.clear();
         self.control_report_drain = None;
         self.plugin_state_capture = None;
+        self.clear_composition_plugin_editor_host();
         self.ui.last_control_drain = synvelis_player::ReportDrainReport::default();
         self.workspace.session_mut().set_engine(Box::new(control));
     }
@@ -1250,7 +1282,22 @@ impl SynvelisApp {
     /// `unavailable` honestly — no adapter means no editor, never a
     /// faked one.
     pub fn set_plugin_editor_host(&mut self, host: Box<dyn PluginEditorHost>) {
+        self.composition_plugin_editor_host = false;
         self.ui.plugin_editor_host = Some(host);
+    }
+
+    /// Installs the composition-owned same-instance editor adapter and
+    /// marks it as paired with the current engine/host generation.
+    pub(crate) fn set_composition_plugin_editor_host(&mut self, host: Box<dyn PluginEditorHost>) {
+        self.composition_plugin_editor_host = true;
+        self.ui.plugin_editor_host = Some(host);
+    }
+
+    /// Whether the installed editor host is the composition-owned
+    /// generation pairing rather than an independently injected adapter.
+    #[must_use]
+    pub(crate) const fn composition_plugin_editor_host_installed(&self) -> bool {
+        self.composition_plugin_editor_host && self.ui.plugin_editor_host.is_some()
     }
 
     /// Removes the installed plugin editor host. Composition roots use
@@ -1258,7 +1305,14 @@ impl SynvelisApp {
     /// boundary convergence then records host loss honestly instead of
     /// borrowing a stale adapter.
     pub fn clear_plugin_editor_host(&mut self) {
+        self.composition_plugin_editor_host = false;
         self.ui.plugin_editor_host = None;
+    }
+
+    fn clear_composition_plugin_editor_host(&mut self) {
+        if self.composition_plugin_editor_host {
+            self.clear_plugin_editor_host();
+        }
     }
 
     /// Installs the shared [`NativeSlotAuthority`](crate::plugin_dock::NativeSlotAuthority)
@@ -1501,15 +1555,15 @@ impl SynvelisApp {
     /// session/slot/lease/window identities are never re-injected: a
     /// restored panel is a closed logical panel until an explicit
     /// open/restore command mints fresh runtime identities.
-    fn restore_plugin_docks(&mut self) -> Result<Value, AppError> {
+    fn read_plugin_docks_sidecar(&self) -> Result<Option<PluginDocksSidecar>, AppError> {
         let Some(store) = self.store.as_ref() else {
-            return Ok(json!({ "restored": 0, "rejected": [] }));
+            return Ok(None);
         };
         let Some(bytes) = store
             .read_sidecar(PLUGIN_DOCKS_SIDECAR)
             .map_err(|e| AppError::store(e.to_string()))?
         else {
-            return Ok(json!({ "restored": 0, "rejected": [] }));
+            return Ok(None);
         };
         let sidecar: PluginDocksSidecar = serde_json::from_slice(&bytes)
             .map_err(|e| AppError::store(format!("{PLUGIN_DOCKS_SIDECAR}: {e}")))?;
@@ -1519,9 +1573,13 @@ impl SynvelisApp {
                 sidecar.format
             )));
         }
+        Ok(Some(sidecar))
+    }
+
+    fn restore_plugin_docks(&mut self, sidecar: PluginDocksSidecar) -> Value {
         if sidecar.project_id != self.workspace.session().project().project_id.to_tagged() {
             tracing::warn!("plugin dock sidecar names a different project — not restored");
-            return Ok(json!({ "restored": 0, "rejected": [] }));
+            return json!({ "restored": 0, "rejected": [] });
         }
         let mut restored = 0usize;
         let mut rejected = Vec::new();
@@ -1555,7 +1613,7 @@ impl SynvelisApp {
             );
             restored += 1;
         }
-        Ok(json!({ "restored": restored, "rejected": rejected }))
+        json!({ "restored": restored, "rejected": rejected })
     }
 
     fn project_new_inner(
@@ -1613,6 +1671,7 @@ impl SynvelisApp {
         self.live_midi_inputs.clear();
         self.control_report_drain = None;
         self.plugin_state_capture = None;
+        self.clear_composition_plugin_editor_host();
         self.last_plugin_state_save = None;
         // Drain evidence is session-scoped — a report recorded
         // against the destroyed engine's surface must never surface
@@ -1638,7 +1697,17 @@ impl SynvelisApp {
         self.ui.reset_variant_diff();
         self.bind_vcs_backend(path);
         self.bind_library_backend();
-        Ok(self.project_info())
+        let reattach = crate::composition::reattach_product_routing_after_project_switch(
+            self,
+            crate::composition::ProjectEngineReattachOperation::New,
+        );
+        let mut info = self.project_info();
+        if let Some(reattach) = reattach
+            && let Ok(value) = serde_json::to_value(reattach)
+        {
+            info["engine_reattach"] = value;
+        }
+        Ok(info)
     }
 
     /// Opens the project bundle at `path` — loads `HEAD` and rebuilds
@@ -1659,6 +1728,17 @@ impl SynvelisApp {
     }
 
     fn project_open_inner(&mut self, path: &str) -> Result<Value, AppError> {
+        self.project_open_inner_with_operation(
+            path,
+            crate::composition::ProjectEngineReattachOperation::Open,
+        )
+    }
+
+    fn project_open_inner_with_operation(
+        &mut self,
+        path: &str,
+        reattach_operation: crate::composition::ProjectEngineReattachOperation,
+    ) -> Result<Value, AppError> {
         let store =
             DirectoryBundleStore::create(path).map_err(|e| AppError::store(e.to_string()))?;
         let session = Self::fresh_session("loading");
@@ -1678,6 +1758,7 @@ impl SynvelisApp {
         self.live_midi_inputs.clear();
         self.control_report_drain = None;
         self.plugin_state_capture = None;
+        self.clear_composition_plugin_editor_host();
         self.last_plugin_state_save = None;
         // Same session-scoped evidence rule as `project_new_inner`.
         self.ui.last_control_drain = synvelis_player::ReportDrainReport::default();
@@ -1701,9 +1782,22 @@ impl SynvelisApp {
         // honest about failure (corrupt/unknown-format errors open
         // instead of silently dropping the receipts).
         self.restore_library_jobs()?;
-        let plugin_docks = self.restore_plugin_docks()?;
+        let dock_sidecar = self.read_plugin_docks_sidecar()?;
+        let reattach = crate::composition::reattach_product_routing_after_project_switch(
+            self,
+            reattach_operation,
+        );
+        let plugin_docks = dock_sidecar.map_or_else(
+            || json!({ "restored": 0, "rejected": [] }),
+            |sidecar| self.restore_plugin_docks(sidecar),
+        );
         let mut info = self.project_info();
         info["plugin_docks"] = plugin_docks;
+        if let Some(reattach) = reattach
+            && let Ok(value) = serde_json::to_value(reattach)
+        {
+            info["engine_reattach"] = value;
+        }
         Ok(info)
     }
 
@@ -1718,7 +1812,10 @@ impl SynvelisApp {
             .bundle_path
             .clone()
             .ok_or_else(|| AppError::store("no project store — use syn.project.new/open first"))?;
-        self.project_open(&path)
+        self.project_open_inner_with_operation(
+            &path,
+            crate::composition::ProjectEngineReattachOperation::Reload,
+        )
     }
 
     /// Saves the live project to the currently open bundle.

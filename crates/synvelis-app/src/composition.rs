@@ -20,8 +20,9 @@
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use ruviform_audio_core::SampleRate;
 use ruviform_plugin_core::{
@@ -48,6 +49,7 @@ use synvelis_project::{
     BuildBudget, BuildMode, ProbeTracePort, ProcessorBinding, ProcessorId, Project,
     RoutingActivationState, RuntimeClockEpochRef, RuntimeInstanceId,
 };
+use synvelis_workspace::EnginePort;
 use synvelis_workspace::script_editor::{
     AnalyzeRequest, AnalyzeResult, AnalyzerDescriptor, AnalyzerError, ScriptEditorAuthority,
 };
@@ -237,6 +239,290 @@ pub struct ProductOutOfProcessPlugin {
     /// Legacy pre-attach metadata retained for source compatibility.
     /// Production binding ignores it and reads the instance's host snapshot.
     pub params: Vec<ParamInfo>,
+}
+
+/// One rebuildable plugin composition input set. The process boundary
+/// owns construction; library composition consumes it without reading
+/// environment variables or scanning implicit locations.
+pub struct ProductPluginComposition {
+    /// In-process factories registered on the composition-owned host.
+    pub plugins: Vec<ProductPlugin>,
+    /// Typed out-of-process route registrations.
+    pub out_of_process: Vec<ProductOutOfProcessPlugin>,
+    /// TIM-03 boundary declarations keyed by semantic processor.
+    pub boundaries: Vec<(ProcessorId, BoundaryDeclaration)>,
+}
+
+impl ProductPluginComposition {
+    /// An empty registry: plugin-bound processors remain typed
+    /// unavailable/unbound rather than fabricated.
+    #[must_use]
+    pub fn empty() -> Self {
+        Self {
+            plugins: Vec::new(),
+            out_of_process: Vec::new(),
+            boundaries: Vec::new(),
+        }
+    }
+
+    /// In-process factories only.
+    #[must_use]
+    pub fn in_process(plugins: Vec<ProductPlugin>) -> Self {
+        Self {
+            plugins,
+            out_of_process: Vec::new(),
+            boundaries: Vec::new(),
+        }
+    }
+
+    fn registration_count(&self) -> usize {
+        self.plugins.len() + self.out_of_process.len()
+    }
+}
+
+/// Registry rebuild failure reported across the composition boundary.
+/// Receipts expose only the typed failure kind and never copy artifact
+/// paths into wire fields.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProductPluginRegistryRebuildError {
+    detail: String,
+}
+
+impl ProductPluginRegistryRebuildError {
+    /// Creates a rebuild error with diagnostic detail.
+    #[must_use]
+    pub fn new(detail: impl Into<String>) -> Self {
+        Self {
+            detail: detail.into(),
+        }
+    }
+}
+
+impl std::fmt::Display for ProductPluginRegistryRebuildError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.detail)
+    }
+}
+
+impl std::error::Error for ProductPluginRegistryRebuildError {}
+
+/// Rebuildable production routing policy injected by the process
+/// boundary. The closure must be callable once per composition and must
+/// return fresh factories/routes every time: `ProductPlugin` owns
+/// non-cloneable trait objects, so reuse across a project switch is not
+/// valid.
+#[derive(Clone)]
+pub struct ProductRoutingReattachPolicy {
+    rebuild: Rc<dyn Fn() -> Result<ProductPluginComposition, ProductPluginRegistryRebuildError>>,
+}
+
+impl ProductRoutingReattachPolicy {
+    /// Creates a policy from a rebuild closure.
+    pub fn new(
+        rebuild: impl Fn() -> Result<ProductPluginComposition, ProductPluginRegistryRebuildError>
+        + 'static,
+    ) -> Self {
+        Self {
+            rebuild: Rc::new(rebuild),
+        }
+    }
+
+    /// Compatibility policy for the webview/headless empty registry.
+    #[must_use]
+    pub fn empty() -> Self {
+        Self::new(|| Ok(ProductPluginComposition::empty()))
+    }
+
+    fn rebuild_plugins(
+        &self,
+    ) -> Result<ProductPluginComposition, ProductPluginRegistryRebuildError> {
+        (self.rebuild)()
+    }
+}
+
+/// Boot-time product routing composition failure.
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum ProductRoutingCompositionError {
+    /// The rebuildable registry policy failed.
+    RegistryRebuild(ProductPluginRegistryRebuildError),
+    /// Host route registration failed before any engine attach.
+    Composition(ruviform_plugin_host::HostError),
+}
+
+impl std::fmt::Display for ProductRoutingCompositionError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::RegistryRebuild(error) => write!(f, "plugin registry rebuild failed: {error}"),
+            Self::Composition(error) => write!(f, "routing composition failed: {error}"),
+        }
+    }
+}
+
+impl std::error::Error for ProductRoutingCompositionError {}
+
+/// Project operation a re-attach receipt describes.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectEngineReattachOperation {
+    /// `syn.project.new`.
+    New,
+    /// `syn.project.open`.
+    Open,
+    /// `syn.project.reload` through the open path.
+    Reload,
+}
+
+/// Runtime re-attach outcome. Project operation success is represented
+/// outside this receipt and must not be collapsed into this value.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectEngineReattachOutcome {
+    /// Engine and pairings installed, and catch-up publish succeeded.
+    Attached,
+    /// Engine and pairings installed, but catch-up publish did not
+    /// reach publication.
+    Degraded,
+    /// No new engine or pairing was installed.
+    NotAttached,
+}
+
+/// Registry rebuild outcome for one re-attach attempt.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectEngineRegistryRebuildOutcome {
+    /// Rebuild was not reached.
+    NotAttempted,
+    /// Rebuild succeeded with zero registered plugin routes.
+    Empty,
+    /// Rebuild succeeded with at least one registered plugin route.
+    Rebuilt,
+    /// Rebuild failed before composition.
+    Failed,
+}
+
+/// Media-root availability evaluated for one re-attach attempt.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectEngineMediaRootState {
+    /// Media-root evaluation was not reached.
+    NotEvaluated,
+    /// The media root is absent or is an existing directory.
+    Available,
+    /// The media-root path exists as a non-directory or cannot be inspected.
+    Unavailable,
+}
+
+/// Catch-up publish state for the project revision current at re-attach.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectEngineRevisionPublishState {
+    /// Publish was not reached because re-attach failed earlier.
+    NotAttempted,
+    /// The receipt records non-RT publication or later RT activation.
+    Published,
+    /// The project was presented to the fresh engine but no publish receipt
+    /// resulted. A no-op cannot be assumed for a fresh engine.
+    NotPublished,
+    /// Prepare/publish failed with typed engine evidence.
+    Failed,
+}
+
+/// Endpoint evidence for the generation current at receipt creation.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectEngineEndpointState {
+    /// No engine is attached.
+    Unavailable,
+    /// No generation has published yet.
+    NotPublished,
+    /// A generation is published but RT activation has not been observed.
+    PublishedInactive,
+    /// The generation has been observed active by the RT side.
+    Active,
+}
+
+/// Typed reason a re-attach is not fully attached.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectEngineReattachFailureReason {
+    /// The rebuildable registry policy failed.
+    RegistryRebuildFailed,
+    /// The new project media root is unavailable.
+    MediaRootUnavailable,
+    /// Host/engine composition failed before attach.
+    CompositionFailed,
+    /// The engine attached but the current project revision did not publish.
+    InitialRevisionPublishFailed,
+}
+
+/// Installation state of one composition pairing.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectEnginePairingState {
+    /// The pairing is installed on the newly attached engine/host.
+    Installed,
+    /// The pairing is not installed.
+    NotInstalled,
+}
+
+/// Additive project-switch re-attach receipt. It records wiring facts
+/// only: capture composition readiness never means state capture,
+/// restore, save quality, `Exact`, or `BitExact` success.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct ProjectEngineReattachReceipt {
+    /// Operation that triggered the re-attach.
+    pub operation: ProjectEngineReattachOperation,
+    /// Runtime re-attach outcome.
+    pub outcome: ProjectEngineReattachOutcome,
+    /// Registry rebuild outcome.
+    pub registry_rebuild: ProjectEngineRegistryRebuildOutcome,
+    /// Media-root availability. Paths are deliberately absent.
+    pub media_root: ProjectEngineMediaRootState,
+    /// Whether the new routing engine is attached to the new session.
+    pub engine_attached: bool,
+    /// Catch-up publish state for the current project revision.
+    pub revision_publish: ProjectEngineRevisionPublishState,
+    /// Published/active generation when one exists.
+    pub generation: Option<u64>,
+    /// Endpoint state for the current generation.
+    pub endpoint_state: ProjectEngineEndpointState,
+    /// Number of plugin-state endpoints vended for that generation.
+    pub endpoint_count: usize,
+    /// Whether the composition-owned report drain pairing is installed.
+    pub report_drain: ProjectEnginePairingState,
+    /// Whether capture composition over the same host is installed.
+    pub capture_composition: ProjectEnginePairingState,
+    /// Whether the same-instance editor host pairing is installed.
+    pub plugin_editor_host: ProjectEnginePairingState,
+    /// Typed failure reason when not fully attached.
+    pub failure_reason: Option<ProjectEngineReattachFailureReason>,
+}
+
+impl ProjectEngineReattachReceipt {
+    fn failed(
+        app: &SynvelisApp,
+        operation: ProjectEngineReattachOperation,
+        registry_rebuild: ProjectEngineRegistryRebuildOutcome,
+        media_root: ProjectEngineMediaRootState,
+        failure_reason: ProjectEngineReattachFailureReason,
+    ) -> Self {
+        Self {
+            operation,
+            outcome: ProjectEngineReattachOutcome::NotAttached,
+            registry_rebuild,
+            media_root,
+            engine_attached: false,
+            revision_publish: ProjectEngineRevisionPublishState::NotAttempted,
+            generation: None,
+            endpoint_state: ProjectEngineEndpointState::Unavailable,
+            endpoint_count: 0,
+            report_drain: pairing_state(app.control_report_drain.is_some()),
+            capture_composition: pairing_state(app.plugin_state_capture.is_some()),
+            plugin_editor_host: pairing_state(app.composition_plugin_editor_host_installed()),
+            failure_reason: Some(failure_reason),
+        }
+    }
 }
 
 trait PublishedPluginStateEndpoints {
@@ -1137,7 +1423,7 @@ fn finish_composition_with_live_inputs(
         host.clone(),
         engine.clone(),
     ));
-    app.set_plugin_editor_host(Box::new(SameInstancePluginEditorHost::new(
+    app.set_composition_plugin_editor_host(Box::new(SameInstancePluginEditorHost::new(
         host,
         engine.clone(),
     )));
@@ -1164,7 +1450,7 @@ fn finish_split_composition(
         host.clone(),
         split.control.clone(),
     ));
-    app.set_plugin_editor_host(Box::new(SameInstancePluginEditorHost::new(
+    app.set_composition_plugin_editor_host(Box::new(SameInstancePluginEditorHost::new(
         host,
         split.control.clone(),
     )));
@@ -1188,13 +1474,22 @@ fn finish_split_composition(
 /// re-attach for the new session's media root is the deferred
 /// project-switch engine wiring slice, not this root's job.
 pub fn compose_product_routing(app: &mut SynvelisApp, project_dir: Option<PathBuf>) {
-    compose_product_routing_with_plugins(app, project_dir, Vec::new());
+    let result = compose_product_routing_with_policy(
+        app,
+        project_dir,
+        ProductRoutingReattachPolicy::empty(),
+    );
+    debug_assert!(
+        result.is_ok(),
+        "the empty product routing registry cannot fail boot composition"
+    );
 }
 
 /// [`compose_product_routing`] with an explicit caller-supplied plugin
-/// registry. The factories are registered on the same composition-owned
-/// host that `finish_composition` also lends to `SameInstancePluginEditorHost`;
-/// no parallel host or resolver is created.
+/// registry. This is the one-shot compatibility composition path: it
+/// does not install a re-attach policy because owned factories cannot
+/// be cloned for a later project switch. New production callers should
+/// use [`compose_product_routing_with_policy`].
 pub fn compose_product_routing_with_plugins(
     app: &mut SynvelisApp,
     project_dir: Option<PathBuf>,
@@ -1206,8 +1501,190 @@ pub fn compose_product_routing_with_plugins(
     compose_routing_engine(app, product_engine_config(dir.join("media")), plugins);
 }
 
+/// Production composition with a rebuildable process-boundary policy.
+/// The policy is installed before the boot composition attempt so a
+/// later project switch can rebuild the registry even when the boot
+/// project directory is absent. Calling the rebuild closure once here
+/// also preserves the native binary's fail-closed artifact validation:
+/// malformed or unloadable explicit registry input is not deferred
+/// until the first project switch.
+///
+/// # Errors
+/// [`ProductRoutingCompositionError`] when registry rebuilding or host
+/// route registration fails. No partial engine pairing is installed on
+/// failure.
+pub fn compose_product_routing_with_policy(
+    app: &mut SynvelisApp,
+    project_dir: Option<PathBuf>,
+    policy: ProductRoutingReattachPolicy,
+) -> Result<(), ProductRoutingCompositionError> {
+    let composition = policy
+        .rebuild_plugins()
+        .map_err(ProductRoutingCompositionError::RegistryRebuild)?;
+    app.set_product_routing_reattach_policy(policy);
+    let Some(dir) = project_dir else {
+        return Ok(());
+    };
+    compose_product_engine(app, dir.join("media"), composition).map(|_| ())
+}
+
+fn compose_product_engine(
+    app: &mut SynvelisApp,
+    media_root: PathBuf,
+    composition: ProductPluginComposition,
+) -> Result<SessionRoutingEngine, ProductRoutingCompositionError> {
+    let ProductPluginComposition {
+        plugins,
+        out_of_process,
+        boundaries,
+    } = composition;
+    compose_routing_engine_with_out_of_process_and_boundaries(
+        app,
+        product_engine_config(media_root),
+        plugins,
+        out_of_process,
+        boundaries,
+    )
+    .map_err(ProductRoutingCompositionError::Composition)
+}
+
+fn product_media_root_available(media_root: &Path) -> bool {
+    match std::fs::metadata(media_root) {
+        Ok(metadata) => metadata.is_dir(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
+        Err(_) => false,
+    }
+}
+
+fn pairing_state(installed: bool) -> ProjectEnginePairingState {
+    if installed {
+        ProjectEnginePairingState::Installed
+    } else {
+        ProjectEnginePairingState::NotInstalled
+    }
+}
+
+/// Re-attaches production routing after `project.new`/`project.open`
+/// when the process boundary installed a rebuildable policy. This is
+/// the single orchestration point for project-switch recomposition; the
+/// app operation owns project/store replacement and this composition
+/// root owns runtime pairing. A missing policy means the caller used a
+/// one-shot/test composition and receives no fabricated receipt.
+#[must_use]
+pub fn reattach_product_routing_after_project_switch(
+    app: &mut SynvelisApp,
+    operation: ProjectEngineReattachOperation,
+) -> Option<ProjectEngineReattachReceipt> {
+    let policy = app.product_routing_reattach_policy()?;
+    let Ok(composition) = policy.rebuild_plugins() else {
+        return Some(ProjectEngineReattachReceipt::failed(
+            app,
+            operation,
+            ProjectEngineRegistryRebuildOutcome::Failed,
+            ProjectEngineMediaRootState::NotEvaluated,
+            ProjectEngineReattachFailureReason::RegistryRebuildFailed,
+        ));
+    };
+    let registry_rebuild = if composition.registration_count() == 0 {
+        ProjectEngineRegistryRebuildOutcome::Empty
+    } else {
+        ProjectEngineRegistryRebuildOutcome::Rebuilt
+    };
+    let Some(bundle_path) = app.bundle_path.clone() else {
+        return Some(ProjectEngineReattachReceipt::failed(
+            app,
+            operation,
+            registry_rebuild,
+            ProjectEngineMediaRootState::Unavailable,
+            ProjectEngineReattachFailureReason::MediaRootUnavailable,
+        ));
+    };
+    let media_root = PathBuf::from(bundle_path).join("media");
+    if !product_media_root_available(&media_root) {
+        return Some(ProjectEngineReattachReceipt::failed(
+            app,
+            operation,
+            registry_rebuild,
+            ProjectEngineMediaRootState::Unavailable,
+            ProjectEngineReattachFailureReason::MediaRootUnavailable,
+        ));
+    }
+    let Ok(mut engine) = compose_product_engine(app, media_root, composition) else {
+        return Some(ProjectEngineReattachReceipt::failed(
+            app,
+            operation,
+            registry_rebuild,
+            ProjectEngineMediaRootState::Available,
+            ProjectEngineReattachFailureReason::CompositionFailed,
+        ));
+    };
+
+    // Catch-up publication is required because a freshly constructed
+    // engine has no publish history: revision equality cannot become a
+    // semantic no-op here. Publish remains non-RT evidence; endpoint
+    // state below never upgrades it to Active without RT observation.
+    {
+        let session = app.workspace().session();
+        engine.on_project_revision(session.project(), session.revision());
+    }
+
+    let activation = engine.receipt();
+    let (generation, endpoint_state) = activation.as_ref().map_or(
+        (None, ProjectEngineEndpointState::NotPublished),
+        |receipt| match &receipt.state {
+            RoutingActivationState::Published { generation, .. } => (
+                Some(*generation),
+                ProjectEngineEndpointState::PublishedInactive,
+            ),
+            RoutingActivationState::Active { generation, .. } => {
+                (Some(*generation), ProjectEngineEndpointState::Active)
+            }
+            _ => (None, ProjectEngineEndpointState::NotPublished),
+        },
+    );
+    let endpoint_count = generation.map_or(0, |generation| {
+        engine.plugin_state_handles(generation).len()
+    });
+    let revision_publish = match activation.as_ref().map(|receipt| &receipt.state) {
+        Some(RoutingActivationState::Published { .. } | RoutingActivationState::Active { .. }) => {
+            ProjectEngineRevisionPublishState::Published
+        }
+        Some(RoutingActivationState::Failed { .. } | RoutingActivationState::Blocked { .. }) => {
+            ProjectEngineRevisionPublishState::Failed
+        }
+        _ if engine.last_prepare_error().is_some() => ProjectEngineRevisionPublishState::Failed,
+        _ => ProjectEngineRevisionPublishState::NotPublished,
+    };
+    let publish_failed = matches!(
+        revision_publish,
+        ProjectEngineRevisionPublishState::Failed | ProjectEngineRevisionPublishState::NotPublished
+    );
+    Some(ProjectEngineReattachReceipt {
+        operation,
+        outcome: if publish_failed {
+            ProjectEngineReattachOutcome::Degraded
+        } else {
+            ProjectEngineReattachOutcome::Attached
+        },
+        registry_rebuild,
+        media_root: ProjectEngineMediaRootState::Available,
+        engine_attached: true,
+        revision_publish,
+        generation,
+        endpoint_state,
+        endpoint_count,
+        report_drain: pairing_state(app.control_report_drain.is_some()),
+        capture_composition: pairing_state(app.plugin_state_capture.is_some()),
+        plugin_editor_host: pairing_state(app.composition_plugin_editor_host_installed()),
+        failure_reason: publish_failed
+            .then_some(ProjectEngineReattachFailureReason::InitialRevisionPublishFailed),
+    })
+}
+
+static NEXT_PRODUCT_RUNTIME_INSTANCE: AtomicU64 = AtomicU64::new(1);
+
 /// Product engine geometry — 48 kHz/stereo/256-frame Realtime build,
-/// single runtime instance/epoch, generation 1. Matches the native
+/// fresh process-local runtime instance, fixed epoch/config generation. Matches the native
 /// bin's composition and the headless fixture geometry so composed
 /// evidence is comparable.
 fn product_engine_config(media_root: PathBuf) -> SessionEngineConfig {
@@ -1230,7 +1707,9 @@ fn product_engine_config(media_root: PathBuf) -> SessionEngineConfig {
             max_frames: 512,
         },
         mode: BuildMode::Realtime,
-        runtime_instance: RuntimeInstanceId(1),
+        runtime_instance: RuntimeInstanceId(
+            NEXT_PRODUCT_RUNTIME_INSTANCE.fetch_add(1, Ordering::Relaxed),
+        ),
         device_clock_epoch: RuntimeClockEpochRef(1),
         engine_config_generation: 1,
     }

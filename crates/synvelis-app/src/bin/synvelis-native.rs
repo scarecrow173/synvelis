@@ -68,7 +68,10 @@ use ruviform_ui_gpui::{GpuiDriver, ViewMount};
 use serde_json::json;
 use synvelis_theme::{ResolvedTheme, ThemeCatalog, ThemeSelection};
 
-use synvelis_app::composition::compose_script_editor_authority;
+use synvelis_app::composition::{
+    ProductPluginComposition, ProductPluginRegistryRebuildError, ProductRoutingReattachPolicy,
+    compose_product_routing_with_policy, compose_script_editor_authority,
+};
 use synvelis_app::logging::{self, EnvOverrides};
 use synvelis_app::plugin_dock::NativeSlotProjectionState;
 use synvelis_app::screens::mount_library_view;
@@ -76,9 +79,9 @@ use synvelis_app::script_editor::ScriptEditorHost;
 use synvelis_app::{
     AssetCredentialResolver, AutomationScreenPublish, ExplicitPluginRegistry,
     LibraryImportServices, LogSettings, MainScreenState, MountSpec, NativeShell, PendingMount,
-    SynvelisApp, VcsScreenState, compose_product_routing_with_plugins, log_screen_state_update,
-    main_view_id, main_view_targets, mount_automation_view, mount_main_view, mount_secondary_view,
-    mount_vcs_history_view, parse_artifact_specs, secondary_view_id, secondary_view_targets,
+    SynvelisApp, VcsScreenState, log_screen_state_update, main_view_id, main_view_targets,
+    mount_automation_view, mount_main_view, mount_secondary_view, mount_vcs_history_view,
+    parse_artifact_specs, secondary_view_id, secondary_view_targets,
 };
 
 /// UI tick cadence — job drain, outbox flush, and clock advance rate.
@@ -117,26 +120,48 @@ fn open_boot_project(app: &mut SynvelisApp) {
 /// serve, and project recreate detaches anyway — per-project
 /// re-attach is the deferred engine-wiring slice).
 fn compose_product_routing(app: &mut SynvelisApp) -> Result<(), ExitCode> {
-    let plugins = match explicit_product_plugins() {
-        Ok(plugins) => plugins,
+    let artifacts = match explicit_product_artifacts() {
+        Ok(artifacts) => artifacts,
         Err(error) => {
             eprintln!("synvelis-native: plugin registry rejected: {error}");
             tracing::error!(error = %error, "explicit plugin registry rejected");
             return Err(ExitCode::from(3));
         }
     };
-    let Some(dir) = std::env::var_os("SYNVELIS_PROJECT_DIR") else {
-        return Ok(());
-    };
-    compose_product_routing_with_plugins(app, Some(PathBuf::from(dir)), plugins);
-    Ok(())
+    let policy = ProductRoutingReattachPolicy::new(move || {
+        if artifacts.is_empty() {
+            return Ok(ProductPluginComposition::empty());
+        }
+        let registry = ExplicitPluginRegistry::load(artifacts.clone())
+            .map_err(|error| ProductPluginRegistryRebuildError::new(error.to_string()))?;
+        for entry in registry.entries() {
+            tracing::info!(
+                format = entry.format.as_str(),
+                artifact = %entry.artifact_path.display(),
+                plugin_id = entry.descriptor.id,
+                plugin_name = entry.descriptor.name,
+                version = entry.descriptor.version,
+                artifact_sha256 = entry.artifact_identity.as_ref().map(ruviform_plugin_core::PluginArtifactIdentity::value),
+                "explicit plugin artifact registered"
+            );
+        }
+        Ok(ProductPluginComposition::in_process(
+            registry.into_product_plugins(),
+        ))
+    });
+    let project_dir = std::env::var_os("SYNVELIS_PROJECT_DIR").map(PathBuf::from);
+    compose_product_routing_with_policy(app, project_dir, policy).map_err(|error| {
+        eprintln!("synvelis-native: plugin registry rejected: {error}");
+        tracing::error!(error = %error, "explicit plugin registry rejected");
+        ExitCode::from(3)
+    })
 }
 
 /// `SYNVELIS_PLUGIN_ARTIFACTS` を process boundary で解釈する。
 /// 形式は `vst3=PATH|clap=PATH`。未設定は従来どおり空 registry、
 /// 設定済みで不正なら製品は fail-closed に起動を拒否する。
-fn explicit_product_plugins()
--> Result<Vec<synvelis_app::ProductPlugin>, synvelis_app::PluginRegistryError> {
+fn explicit_product_artifacts()
+-> Result<Vec<synvelis_app::ExplicitPluginArtifact>, synvelis_app::PluginRegistryError> {
     let raw = match std::env::var("SYNVELIS_PLUGIN_ARTIFACTS") {
         Ok(raw) => raw,
         Err(std::env::VarError::NotPresent) => return Ok(Vec::new()),
@@ -144,23 +169,7 @@ fn explicit_product_plugins()
             return Err(synvelis_app::PluginRegistryError::InvalidSpecEncoding);
         }
     };
-    let artifacts = parse_artifact_specs(&raw)?;
-    if artifacts.is_empty() {
-        return Ok(Vec::new());
-    }
-    let registry = ExplicitPluginRegistry::load(artifacts)?;
-    for entry in registry.entries() {
-        tracing::info!(
-            format = entry.format.as_str(),
-            artifact = %entry.artifact_path.display(),
-            plugin_id = entry.descriptor.id,
-            plugin_name = entry.descriptor.name,
-            version = entry.descriptor.version,
-            artifact_sha256 = entry.artifact_identity.as_ref().map(ruviform_plugin_core::PluginArtifactIdentity::value),
-            "explicit plugin artifact registered"
-        );
-    }
-    Ok(registry.into_product_plugins())
+    parse_artifact_specs(&raw)
 }
 
 /// Reads `SYNVELIS_LOG*` at the process boundary — the library never

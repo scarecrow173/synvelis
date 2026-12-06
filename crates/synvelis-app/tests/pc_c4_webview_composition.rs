@@ -5,9 +5,9 @@
 //! as `Option<PathBuf>`), attaches the session routing engine with an
 //! empty plugin registry, and the `syn.control.*` op surface answers
 //! real evidence instead of the engine-stub `engine:false`/null
-//! payload. Project recreate detaches the engine with the session —
-//! re-attach for the new media root stays the deferred
-//! project-switch wiring slice.
+//! payload. Project recreate re-attaches a fresh engine for the new
+//! media root through the installed rebuildable empty-registry policy
+//! and returns the additive typed re-attach receipt.
 //!
 //! Fixture mirrors `pc_c4_drain_composition.rs`'s service harness
 //! (`AppService` behind a shared handle, `UiRuntime::dispatch_op`)
@@ -193,13 +193,12 @@ fn project_dir_attaches_engine_and_control_surface() {
 }
 
 /// Session recreate is the composition boundary: `project.new`
-/// destroys the session, so the attached engine, its control surface,
-/// and the registered drain all reset with it — `syn.control.status`
-/// can never pair a dead session's evidence with the new project.
-/// Re-attach for the new media root is the deferred engine-wiring
-/// slice, not this composition's job.
+/// destroys the old session/engine pairing, then the production
+/// re-attach policy installs a fresh engine/host/drain/editor pairing
+/// for the new bundle media root. The receipt is additive runtime
+/// evidence; it does not claim plugin-state continuity.
 #[test]
-fn project_recreate_detaches_engine() {
+fn project_recreate_reattaches_engine() {
     let root = scratch("recreate");
     let mut fx = fixture();
     compose_product_routing(fx.svc.borrow_mut().app_mut(), Some(root));
@@ -209,17 +208,35 @@ fn project_recreate_detaches_engine() {
     assert_eq!(status["generation"], 1);
 
     let bundle = scratch("next").to_string_lossy().into_owned();
-    fx.svc
+    let info = fx
+        .svc
         .borrow_mut()
         .app_mut()
         .project_new(&bundle, Some("next"))
         .expect("project.new");
+    let receipt = &info["engine_reattach"];
+    assert_eq!(receipt["operation"], "new");
+    assert_eq!(receipt["outcome"], "attached");
+    assert_eq!(receipt["registry_rebuild"], "empty");
+    assert_eq!(receipt["media_root"], "available");
+    assert_eq!(receipt["engine_attached"], true);
+    assert_eq!(receipt["report_drain"], "installed");
+    assert_eq!(receipt["capture_composition"], "installed");
+    assert_eq!(receipt["plugin_editor_host"], "installed");
+    assert_eq!(receipt["endpoint_state"], "published_inactive");
 
     let status = ok(&mut fx.rt, "syn.control.status", json!({}));
-    assert_eq!(status["engine"], false, "recreate detached the engine");
-    assert!(status["generation"].is_null());
-    assert!(status["surface"].is_null());
-    assert_eq!(status["drain"]["attached"], false);
+    assert_eq!(status["engine"], true, "recreate re-attached the engine");
+    assert_eq!(
+        status["generation"], 1,
+        "fresh engine republished the current revision"
+    );
+    assert!(status["surface"].is_object());
+    assert_eq!(status["active_generation"], Value::Null);
+    assert_eq!(
+        status["drain"]["attached"], false,
+        "drain evidence is reset until the next pump"
+    );
     let drain = fx.svc.borrow().app().last_control_drain();
     assert!(!drain.attached);
     assert_eq!(drain.drained, 0);
