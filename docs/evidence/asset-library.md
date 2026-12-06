@@ -14,7 +14,7 @@ LFS remote は `tests/lfs.rs` で in-process `MockServer`（`tests/common/webdav
 
 Browser/Import UX は `tests/common/library.rs` の scripted `FakeProvider` + temp-dir `ImportStore`/`LocalBlobDir`/`StagedBlobPublisher` fixture で `syn.library.*` op surface を `tests/library_browser.rs`（16 test）で検証し、`library_ui.rs` に `#[cfg(test)]` 14 unit test（`search_mode_survives_refresh_and_more`/`preview_cancel_does_not_poison_later_plan` regression 含む）を持つ（synvelis#89）。
 
-WebDAV は `tests/webdav.rs` + in-process fixture（`TcpListener` で request を capture し scripted response）で URL/authority 受理拒否、root confinement、browse 完全性/pagination/partial coverage/truncation/foreign href/file scope 拒否、strong/weak/missing ETag pin、If-Match proof・conditional read、応答 ETag 不一致/412/404 分類、range 206/ignored-range 200/416、max_bytes、cancel、credential 解決・secret 非漏洩、same-origin redirect・cross-origin 拒否、非 WebDAV server 拒否、foreign proof 拒否、https typed unsupported、import 接続を検証した（synvelis#90）。
+WebDAV は `tests/webdav.rs` + in-process fixture（`TcpListener` で request を capture し scripted response）で URL/authority 受理拒否、root confinement、browse 完全性/pagination/partial coverage/truncation/foreign href/file scope 拒否、strong/weak/missing ETag pin、If-Match proof・conditional read、応答 ETag 不一致/412/404 分類、range 206/ignored-range 200/416、max_bytes、cancel、credential 解決・secret 非漏洩、same-origin redirect・cross-origin 拒否、非 WebDAV server 拒否、foreign proof 拒否、https/TLS transport、certificate verification failure、provider info capability、import 接続を検証した（synvelis#90）。
 
 ALIB-07 は Case ID 別 matrix（LIB-* 42 class）で Expected/Observed/Status を記録し、git 3 件・webdav 9 件・import 2 件（slice1）+ import 4 件（slice2: verify/publish/commit 相 cancel + subprocess crash 2 point）を追加した（synvelis#91）。
 
@@ -68,7 +68,7 @@ LFS remote の request trace 検証として、`POST /repo.git/info/lfs/objects/
 
 ## ALIB-06 WebDAV Provider（synvelis#90）
 
-`cargo test -p synvelis-library --test webdav` 34/34 pass（in-process local fixture）。`mise run` fmt-check/check/lint/test/test-rt/build/test-msrv/check-app-native/lint-app-native 全 pass（workspace 全 target、locked dependency graph、MSRV rust 1.89.0）。後続の docker lane では Apache `mod_dav` + TLS + Basic に production `AssetCredentialResolver::system()` を通し、Windows Credential Manager 上の throwaway active/missing/revoked credential と secret non-leakage・cleanup を Pass した。macOS/Linux credential backend は typed Unsupported/NotRun のままで、実 network・他 WebDAV server・GUI・実 server 障害は NotRun/Unsupported（synvelis#90）。
+初期 slice では `cargo test -p synvelis-library --test webdav` 34/34 pass（in-process local fixture）、`mise run` fmt-check/check/lint/test/test-rt/build/test-msrv/check-app-native/lint-app-native 全 pass（workspace 全 target、locked dependency graph、MSRV rust 1.89.0）だった。TLS/stall/credential 拡充を経て test 数は 60 に増え、provider info closeout では `WebDavProviderInfo` と `webdav_provider_info_reports_scheme_and_auth` を追加して 61/61 pass を確認した。後続の docker lane では Apache `mod_dav` + TLS + Basic に production `AssetCredentialResolver::system()` を通し、Windows Credential Manager 上の throwaway active/missing/revoked credential と secret non-leakage・cleanup を Pass した。macOS/Linux credential backend は typed Unsupported/NotRun のままで、実 network fault・他 WebDAV server・GUI・実 server 障害は NotRun/Unsupported（synvelis#90）。
 
 ## ALIB-07 Fault Matrix（synvelis#91）
 
@@ -90,15 +90,11 @@ Windows 環境の注意として、canonical path は `\\?\` prefix を持ち、
 
 ## 文書間の齟齬・注意点
 
-status drift が複数ある。ALIB-03・ALIB-04・ALIB-06 の plan/task 文書と asset-library task 文書は in-progress のままだが、対応する IR（alib-04-git、alib-06、asset-library）は completed で実測結果を持つ。ALIB-05 の IR も status in-progress だが Validation 節は全 lane Pass を記録している（synvelis#87、#88、#89、#90、#9）。
+旧 plan/task/IR corpus を前提にした status drift の説明は、現行 tree に該当ファイルがないためそのまま適用できない。現行 tree では ALIB-06 の spec は `implemented`、design/test-spec は `approved` であり、これらは headless slice の文書状態を示す。製品受入は synvelis#91/#114 系の外部 gate に残るため、spec status や headless Pass を全受入完了と読み替えない（synvelis#90、#91、#9）。
 
-ALIB-03 については IR が存在せず、plan/task も in-progress のまま — 実装完了の実績は確認できない。cache の設計要素は計画段階の記述に留まる（synvelis#87）。
+ALIB-02〜05 の legacy plan/task/IR status から現行の実装完了度を推測せず、現行 spec/test-spec/evidence と外部 gate の記録を参照する。`test-msrv` の旧記録は本文書内の実測履歴として読み、新しい方が最新実測である（synvelis#85、#86）。
 
-ALIB-02 の import IR は merge 後 backfill であり、検証結果は PR #220 本文の転記（再測定ではない）と自ら明記している（synvelis#86）。v5 snapshot compat slice と verified-import-wiring slice の IR は `audit_impl_record` で missing-section error が HEAD 時点の既存 baseline と記録されている（residual-closeout の doc 監査節）（synvelis#86）。
-
-alib-01 の `test-msrv` 記録は文書内に新旧 2 表が併記: task5 時点は fail（`cargo-platform@0.3.3` が rustc 1.91 要求、main 由来）、task6（merge 後）は pass。新しい方が最新実測（synvelis#85）。
-
-test 数の drift は実測追従で修正された例があり、ALIB-02 の test-spec は `import.rs` を 15 tests と記述していたが PR #236/#256 の追加で実測 21、fault-injection followup で 25 に更新。webdav tests は ALIB-06 時点 34 → fault matrix で 42（`cargo test --test webdav` 41 passed + identity encoding 個別 1 passed）に増加した（synvelis#86、#90、#91）。
+test 数の drift は実測追従で修正する。ALIB-02 の `import.rs` は PR #236/#256 の追加で実測 25 tests である。`webdav.rs` は ALIB-06 初期の 34 tests から fault matrix 42 tests、TLS/stall/credential 拡充を経た 60 tests を経て、provider info closeout で 61 tests になった（synvelis#86、#90、#91）。
 
 doc graph の pre-existing findings として、repo 全体に legacy invalid-id 系・broken relation・reciprocal warning の baseline があり、複数 slice で「新規 finding を増やさない」ことを判定基準とし既存不具合の修復はスコープ外とする扱いが繰り返される（synvelis#86、#91）。編集境界外の残存簿記は後続の bookkeeping PR または Coordinator の merge 時判断に委ねる運用である（synvelis#86）。
 
