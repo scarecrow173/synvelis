@@ -28,7 +28,7 @@ undo/redo history content provenanceが、content revision、saved head、canoni
 - R4: unique valid schema v1 manifestが publish receiptの name/digestと一致する場合だけ `selected`、foreign/wrong revision/wrong headは対象外、複数 valid matchは `ambiguous`、malformed/unsupported/corrupt/metadata missing/scan missing/scan failureは `unknown`。
 - R5: unsaved editを savedと表示しない。`NotCaptured` は scan完了かつ一致 candidateなしの evidenceに限定し、scan不能や receipt/scan矛盾と区別する。
 - R6: app production save orderingを保ち、save outcomeと scanを provenanceへ反映する。capture/publish failureや ambiguityを project save failureや `selected` へ読み替えない。
-- R7: `ProjectSession::undo/redo` の bool、engine/control notification、recording transaction sealing semanticsを変えない。provenance APIは additive read surfaceで runtime restorationを示さない。
+- R7: `ProjectSession::undo/redo` の boolと engine/control notificationを変えない。recording transaction sealing semanticsは full workspace regressionで非回帰を確認する。provenance APIは additive read surfaceで runtime restorationを示さない。
 - R8: load/new_at_revisionでは provenanceを resetし、旧 project/sessionの save provenanceを漏らさない。`history_states()` の item typeと順序を変えない。
 
 ## Cases
@@ -43,9 +43,9 @@ undo/redo history content provenanceが、content revision、saved head、canoni
 | TIM04-UH-PROJ-06 | 同上 | malformed bytes、unsupported schema、name mismatch、missing head、scan failureが `Unknown` で panic/silent successしない。 |
 | TIM04-UH-PROJ-07 | 同上 | digestが watermark差で不変、content差で変化し、load/new_at_revision baselineが設計どおり resetされる。 |
 | TIM04-UH-PROJ-08 | `controller_store` 回帰 | `history_states()` の item type、undo oldest-first→redo順、atomicity/save/reload/schema oracleが非回帰。 |
-| TIM04-UH-WS-01 | `synvelis-workspace/tests/tim04_undo_history_provenance.rs` | undo/redo bool、engine notification回数、control notificationが非回帰で、additive provenanceが同じ modelを返す。 |
-| TIM04-UH-APP-01 | `synvelis-app/tests/tim04_undo_history_provenance.rs` | production saveで project/sidecar/VCS file後にcaptureされ、unique publishが live provenanceへ `Selected` として反映される。 |
-| TIM04-UH-APP-02 | 同上 | no composition/no captureが project save成功のまま `NotCaptured` provenanceになり、saved/provenanceを捏造しない。 |
+| TIM04-UH-WS-01 | `synvelis-workspace/tests/tim04_undo_history_provenance.rs` | undo/redo boolと engine notification回数が非回帰で、additive provenanceが同じ modelを返す。control notificationと recording sealingは `mise run test synvelis-workspace` regressionで確認する。 |
+| TIM04-UH-APP-01 | `synvelis-app/tests/tim04_undo_history_provenance.rs` | production saveで unique publishが live provenanceへ `Selected` として反映される。project/sidecar/VCS file後のcapture orderingは TIM04-UH-APP-04 と併せて確認する。 |
+| TIM04-UH-APP-02 | 同上 | capture未実行（`processors_empty`）が project save成功のまま `NotCaptured` provenanceになり、saved/provenanceを捏造しない。 |
 | TIM04-UH-APP-03 | 同上 | 同一 revision/headの複数 valid manifestは save receiptを失敗へ変えず、provenanceは `Ambiguous` になる。 |
 | TIM04-UH-APP-04 | `tim04_save_path_wiring` 回帰 | 既存 save ordering、receipt JSON、CAS conflict、capture非回帰。capture/publish failureを project save failureや provenance selectedへ読み替えない。 |
 | TIM04-UH-APP-05 | `synvelis-app/tests/tim04_undo_history_provenance.rs` | plugin-state store failureでも project save成功のまま、scan failureが `Unknown` evidenceとなり `Selected` へ昇格しない。 |
