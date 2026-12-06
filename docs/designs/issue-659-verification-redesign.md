@@ -604,3 +604,11 @@ slice 20 の short-tail helper は `T < 16` の parent を先頭フレームの�
 `T < 16` では先頭フレーム受理後の残り byte はヘッダー未満なので、第2ヘッダーの解釈へ進まない。受理枝の停止理由は `T=0` なら `CleanEnd`、`1 <= T <= 15` なら `TornTail` であり、先頭拒否では残り byte を読まない。したがって完全な先頭フレームの `S != C`、`S = C ∧ s != 0`、`S = C ∧ s = 0` は親内で排他的かつ網羅的である。ここで `C` は独立 CRC、`S` は格納 checksum、`s` は wire seq である。CRC 不一致は非零差分 `d` による `S = C xor d` で構成し、payload と残り byte は任意に残す。
 
 coverage accounting は、slice 30 の475行から親3行を外した472行へ子9行を加えた481行である。親行と diagnostic run は二重計上しない。実走 verdict、cost、mutation/revert、未完走時の原因分類は [slice31 evidence](../../evidence/sv659/slice31-report.md) に記録する。production seam、wire 検査順、CRC、seq、payload copy、prefix 再 replay、unwinding assertion は変更しない。全域 Sync Commit は更新しない。
+
+## slice 32 K-GJ-01 short-tail 分割の追加 parent 一般化
+
+slice 20 の short-tail helper は `T < 16` の parent を先頭フレームの三結果へ分解できる。slice 32 では、この helper を変更せず、slice 31 後も coverage 上 Required / NotRun のままだった `trailing::p08::t00`（n=28）、`trailing::p13::t08`（n=41）、`trailing::p02::t15`（n=37）へ適用する。`P08/T00` は `T=0` 下端で既分解の `P07/T00` に続く最短形状、`P13/T08` は `T=8` 中間帯で既分解の `P12/T08` に続く中間形状、`P02/T15` は header-only 領域 `T=16` の直前にある short-tail 上限境界を代表する。3件とも trailing parent は存在するが、変更前の outcomes macro 一覧にはなく、既存 child filter と重複しないことを target audit に記録する。
+
+`T < 16` では先頭フレーム受理後の残り byte はヘッダー未満なので、第2ヘッダーの解釈へ進まない。受理枝の停止理由は `T=0` なら `CleanEnd`、`1 <= T <= 15` なら `TornTail` であり、先頭拒否では残り byte を読まない。したがって完全な先頭フレームの `S != C`、`S = C ∧ s != 0`、`S = C ∧ s = 0` は親内で排他的かつ網羅的である。ここで `C` は独立 CRC、`S` は格納 checksum、`s` は wire seq である。CRC 不一致は非零差分 `d` による `S = C xor d` で構成し、payload と残り byte は任意に残す。
+
+coverage accounting は、slice 31 の481行から親3行を外した478行へ子9行を加えた487行である。親行と diagnostic run は二重計上しない。実走 verdict、cost、mutation/revert、未完走時の原因分類は [slice32 evidence](../../evidence/sv659/slice32-report.md) に記録する。production seam、wire 検査順、CRC、seq、payload copy、prefix 再 replay、unwinding assertion は変更しない。全域 Sync Commit は更新しない。
