@@ -215,6 +215,7 @@ Directory: `docs/designs`
 | DESIGN-SV114SVOSREALINPUT0001 | SV-OS-01 real input/pixel vertical slice 設計 (synvelis#114) | approved | [sv114-svos-real-input-pixel.md](./sv114-svos-real-input-pixel.md) |
 | DESIGN-SV115HFC3N8QW7Z2X6LPA | sv#115 headless fault closeout design | approved | [sv115-headless-fault-closeout.md](./sv115-headless-fault-closeout.md) |
 | DESIGN-SV115PRF543DCED7KQ2M | sv#115 post-rf1191 provisioned consumer rerun evidence gate design | approved | [sv115-post-rf1191-provisioned-rerun.md](./sv115-post-rf1191-provisioned-rerun.md) |
+| DESIGN-SV115OSL1CIM7RQ2Z | sv#115 real-device OS-L1 compile/headless CI wiring design | approved | [sv115-real-device-osl1-ci.md](./sv115-real-device-osl1-ci.md) |
 | DESIGN-sv122ctltrace0001 | sv122 CTL-02 SourceMap/ControlTrace 統合設計 | approved | [sv122-control-trace-sourcemap.md](./sv122-control-trace-sourcemap.md) |
 | DESIGN-sv122ac1matrix0001 | sv122 AC1 Pan/Mute/Solo binding matrix 設計 | approved | [sv122-pan-mute-solo-binding-matrix.md](./sv122-pan-mute-solo-binding-matrix.md) |
 | DESIGN-sv127NoteoffReleaseCapability | TIM-03 note-off/release capability evidence | approved | [sv127-noteoff-release-capability.md](./sv127-noteoff-release-capability.md) |
