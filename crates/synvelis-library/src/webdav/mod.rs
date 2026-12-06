@@ -69,7 +69,8 @@ use crate::registry::ProviderKind;
 /// Connection configuration for [`WebDavProvider`].
 #[derive(Clone, Debug)]
 pub struct WebDavConfig {
-    /// The validated origin (`http://host[:port]`).
+    /// The validated origin (`http://host[:port]` or
+    /// `https://host[:port]`).
     pub url: WebDavUrl,
     /// Server path prefix every locator must stay inside
     /// (`"/music"`, `"/"` for the whole namespace). Normalized at
@@ -92,6 +93,34 @@ impl WebDavConfig {
             credential_key: None,
         }
     }
+}
+
+/// Static capability facts about a [`WebDavProvider`] connection.
+///
+/// This is configuration evidence only: constructing it performs no
+/// network I/O, credential resolution, or TLS handshake. In
+/// particular, `tls_available` means that an `https` configuration
+/// uses the provider's verified TLS transport when a later provider
+/// call connects; it does not promise that the server is reachable or
+/// that its certificate will verify.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WebDavProviderInfo {
+    /// The provider connection id.
+    pub provider: ProviderId,
+    /// The configured URL scheme.
+    pub scheme: WebDavScheme,
+    /// The credential-free authority (`host:port`, bracketed for
+    /// IPv6). The port is always explicit.
+    pub authority: String,
+    /// The normalized server path confining every locator.
+    pub root_path: String,
+    /// Whether the configured scheme uses the provider's verified TLS
+    /// transport on later network calls. This is not a handshake or
+    /// reachability guarantee.
+    pub tls_available: bool,
+    /// Whether a credential-store key is configured. The key and the
+    /// resolved secret are never exposed here.
+    pub credential_configured: bool,
 }
 
 /// A read-only `WebDAV` [`AssetProvider`].
@@ -130,6 +159,28 @@ impl WebDavProvider {
     #[must_use]
     pub fn root_path(&self) -> &str {
         &self.root
+    }
+
+    /// Static capability facts about this connection.
+    ///
+    /// The returned authority is credential-free because [`WebDavUrl`]
+    /// rejects userinfo. This method performs no network I/O,
+    /// credential resolution, or TLS handshake.
+    #[must_use]
+    pub fn provider_info(&self) -> WebDavProviderInfo {
+        let host = if self.url.is_ipv6() {
+            format!("[{}]", self.url.host())
+        } else {
+            self.url.host().to_owned()
+        };
+        WebDavProviderInfo {
+            provider: self.id,
+            scheme: self.url.scheme(),
+            authority: format!("{host}:{}", self.url.port()),
+            root_path: self.root.clone(),
+            tls_available: self.url.scheme() == WebDavScheme::Https,
+            credential_configured: self.credential_key.is_some(),
+        }
     }
 
     fn check_owner(&self, asset: &RemoteAssetRef) -> Result<(), ProviderError> {

@@ -113,4 +113,4 @@ pub use refs::{
 };
 pub use registry::{ProviderDescriptor, ProviderKind, ProviderRegistry};
 pub use tls::TlsTrust;
-pub use webdav::{WebDavConfig, WebDavProvider, WebDavScheme, WebDavUrl};
+pub use webdav::{WebDavConfig, WebDavProvider, WebDavProviderInfo, WebDavScheme, WebDavUrl};

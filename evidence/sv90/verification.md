@@ -251,3 +251,38 @@ OS credential store、GUI、実録音/再生の非阻害、fault matrix の判�
 検証中に公開された `origin/main` の `3dcf3d5d` も取り込んだ。この更新は
 別 Issue の形式検証文書・証拠だけを変更しており、本レーンのコード・依存・
 設定には差分がない。
+
+## 2026-12-06 — WebDavProviderInfo contract closeout
+
+検証 base: `64793031a1618494324113cff0cc26e203cdf94d`（検証前に取り込んだ最新 `origin/main`）。OS は Windows x64、正規入口は `mise run`。この slice は docker/probe を変更しないため `bash docker/verify.sh` は再実行していない。
+
+### 変更内容
+
+- `WebDavProviderInfo` と `WebDavProvider::provider_info` を additive public API として追加し、`synvelis-library` の crate root から re-export した。返却値は provider id、scheme、credential を含まない authority（port explicit）、root path、credential configured、TLS transport capability を持つ。
+- `provider_info` は network connect・credential resolution・TLS handshake を行わない。`tls_available` は `https` connection の後続 call が verified TLS transport を使う静的 capability であり、server 到達性や handshake 成功の保証ではない。
+- `webdav_provider_info_reports_scheme_and_auth` が HTTP/HTTPS scheme、authority、root_path、credential configured、no connect/no handshake、credential key 非露出を固定する。`webdav.rs` は 61 tests になった。
+- spec/design/test-spec/knowledge/evidence を現行実装へ同期した。旧設計の `base`・公開 timeout 項目・`max_redirects=5` の記述は、現行実装の `url` フィールドと内部 const（connect 10s、stall 30s、poll 250ms、redirect 4）へ修正した。
+
+### Verification lanes
+
+| lane | コマンド | exit code | 結果 |
+| --- | --- | --- | --- |
+| fmt-check（canonical） | `mise run fmt-check` | 1 | InfrastructureFailure：`cargo fmt --all -- --check` が rustfmt 起動前に Windows `os error 206`（ファイル名または拡張子が長すぎます）で失敗。formatting 差分を示す出力ではない。 |
+| fmt-check（検証専用 mirror） | `cd G:/sv90fmt && mise run fmt-check` | 0 | Pass。source/mirror HEAD はともに `64793031a1618494324113cff0cc26e203cdf94d`、working diff SHA-256 はともに `c930fd77b7eda743c19a308c74483a799632a9083980dc97fad11cf65640e2e5`、diff file count は 8 で一致。この記録後の `evidence/sv90` 追記は Markdown-only であり rustfmt 入力を変えない。 |
+| check | `mise run check synvelis-library` | 0 | Pass。 |
+| lint | `mise run lint synvelis-library` | 0 | Pass。 |
+| WebDAV focused test | `mise run test synvelis-library --test webdav` | 0 | Pass：61 passed / 0 failed。`webdav_provider_info_reports_scheme_and_auth` を含む。 |
+| library test | `mise run test synvelis-library` | 0 | Pass：22 suites、366 passed / 0 failed / 1 ignored。 |
+| test-rt | `mise run test-rt` | 0 | Pass：395 test binaries を集計し、`rt_` に一致した 193 passed / 0 failed / 14 ignored。 |
+| prek | `mise exec -- prek run --all-files` | 0 | Pass：9 hooks が Passed/Skipped。 |
+
+CI run `47470561790`（workflow `ci`、head SHA `031cbc46cecb26fe9927901fd656f7ddf4eccbcb`）は全 job success を read-only で確認済みである。この SHA は現行 base の祖先だが、merge 後 main の統合検証を置き換えない。ローカル検証は変更範囲の検証であり、統合検証は merge 後の対象 SHA に対する必須 CI 結果である。
+
+### 外部 gate（Pass 偽装しない）
+
+| 項目 | 状態 | 後続 |
+| --- | --- | --- |
+| fault matrix verdict・実 network fault・実 SSRF・Cross OS 実機 | NotRun/Unsupported | synvelis#91 系 gate |
+| 実 GUI・Project Playback E2E・Browser/Import UX・実録音/再生 non-interference | NotRun | synvelis#89/#114 系 gate |
+| production provider registration・credential prompt・CLI asset-library 経路・macOS/Linux credential-store backend・非 Apache WebDAV server matrix | NotRun/Unsupported | 各専任 gate |
+| 実 WebDAV server lane | NotRun（この slice では docker/probe 不変のため再実行しない） | 既存 docker evidence は維持。変更後の実 server 再確認が必要になった時点で実施 |

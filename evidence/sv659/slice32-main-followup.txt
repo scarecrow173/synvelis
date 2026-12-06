@@ -1,0 +1,11 @@
+slice32 main follow-up record
+initial_origin_main=ea77cae428fbef814feb59c189b6fe0c11566337
+merged_origin_main=bb310aa57fd8080be4cb3581ba7f939ca6632ff9
+merge_time_utc=2026-12-06T03:43:30Z
+diff c906f3c35b96d7382c2b79175bb18f6399ed8c64..bb310aa57fd8080be4cb3581ba7f939ca6632ff9 restricted to formal_journal/journal/docs/evidence-sv659:
+end-of-diff
+ea77..bb310 changed files:
+docs/designs/README.md
+docs/designs/tim04-undo-history-plugin-state.md
+evidence/sv128/tim04-undo-history-plugin-state.md
+evidence/sv128/tim04_undo_history_plugin_state.jsonl
