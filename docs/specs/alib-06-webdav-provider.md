@@ -4,7 +4,7 @@ type: "spec"
 status: "implemented"
 title: "ALIB-06 — WebDAV File-Server Provider（strong ETag/If-Match pin・conditional read・auth・cancel）（synvelis-library slice）"
 created: "2026-11-09"
-updated: "2026-12-03"
+updated: "2026-12-06"
 owners: ["scarecrow173"]
 relations:
   source:
@@ -176,8 +176,12 @@ strong validator による conditional pin が唯一の強い固定手段
 - search: provider-side index 非保有のため default
   `UnsupportedCapability{RequiresIndex}`（偽の空結果を
   返さない）。
-- `WebDavProviderInfo`: scheme・authority・root_path・
-  TLS 可否・credential 設定有無の capability 証拠。
+- `WebDavProviderInfo`: scheme・credential を含まない authority・
+  root_path・TLS transport 利用可否・credential 設定有無の静的な
+  capability 証拠。`provider_info` は network connect・TLS
+  handshake・credential resolution を行わない。`tls_available` は
+  `https` connection の後続 call が verified TLS transport を使う
+  ことだけを示し、server 到達性や handshake 成功を意味しない。
 - WebDAV/HTTP fixture（`tests/common/webdav_fixture.rs`）:
   `TcpListener` の in-process server が in-memory tree で
   PROPFIND/GET/HEAD/redirect/auth/chunked/stall/disconnect/

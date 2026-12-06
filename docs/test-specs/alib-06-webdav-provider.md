@@ -4,7 +4,7 @@ type: "test-spec"
 status: "approved"
 title: "ALIB-06 WebDAV File-Server Provider — テスト仕様"
 created: "2026-11-09"
-updated: "2026-12-03"
+updated: "2026-12-06"
 owners: ["scarecrow173"]
 relations:
   verifies:
@@ -137,6 +137,21 @@ Credential Manager と production resolver を通す実 server 結合を別途
   `https_deadline_fails_during_tls_handshake`、
   `https_dead_port_fails_typed_not_unsupported`。
 
+## Feature: Provider info
+
+- Rule: `WebDavProvider::provider_info` は network connect・
+  credential resolution・TLS handshake を行わず、scheme・
+  credential を含まない authority・root_path・
+  `credential_configured`・`tls_available` を返す。
+  `tls_available` は `https` connection の後続 call が verified
+  TLS transport を使うという静的 capability であり、server との
+  handshake 成功を意味しない。credential key や secret を
+  authority・返却値の描写に出さない。
+- Example: `webdav_provider_info_reports_scheme_and_auth`
+  （HTTP/HTTPS の scheme、explicit port を持つ authority、
+  root_path、credential configured、no connect/no handshake、
+  credential key 非露出を固定）。
+
 ## Feature: Import 接続・capability
 
 - Rule: strong pin→`import_verified`→SHA-256 blob→
@@ -144,8 +159,7 @@ Credential Manager と production resolver を通す実 server 結合を別途
   （search=Unsupported、checksum_hint=Unsupported、
   pin=ConditionalStrong、access=ReadOnly）。
 - Example: `import_verified_consumes_webdav_pin`、
-  `capabilities_declared`、`webdav_provider_info_reports_
-  scheme_and_auth`、`search_is_typed_unsupported`。
+  `capabilities_declared`、`search_is_typed_unsupported`。
 
 ## Feature: 実 WebDAV からのオフライン再生
 
