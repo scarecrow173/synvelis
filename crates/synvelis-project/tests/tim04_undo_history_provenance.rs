@@ -1,0 +1,445 @@
+//! TIM-04 undo/history provenance: typed content revision, saved head,
+//! canonical digest, and fail-closed manifest correlation oracles.
+
+use synvelis_project::controller::history_provenance::{
+    CanonicalContentDigestEvidence, ManifestAmbiguityEvidence, ManifestCandidate,
+    ManifestCorrelation, ManifestScanEvidence, ManifestUnknownEvidence, NotCapturedEvidence,
+    PluginStateProvenanceAnnotation, PluginStateSaveEvidence, ProvenanceAnnotationOutcome,
+    SavedContentState, canonical_project_content_digest, correlate_manifest,
+};
+use synvelis_project::plugin_state::{
+    PLUGIN_STATE_SCHEMA_VERSION, PluginStateManifest, plugin_state_manifest_name,
+};
+use synvelis_project::*;
+
+fn controller() -> ProjectController {
+    ProjectController::new(
+        Project::new(ProjectId::new(0), "p"),
+        Box::new(CounterIdGenerator::new(1)),
+    )
+}
+
+fn cmd(c: &ProjectController, op: ProjectOp) -> Command<ProjectOp> {
+    Command {
+        expected_revision: c.live_revision(),
+        op,
+    }
+}
+
+fn manifest_bytes(
+    project_id: ProjectId,
+    revision: u64,
+    head: Option<&str>,
+    schema_version: u32,
+) -> Vec<u8> {
+    serde_json::to_vec(&PluginStateManifest {
+        schema_version,
+        project_id,
+        project_revision: revision,
+        project_head: head.map(str::to_owned),
+        entries: Vec::new(),
+    })
+    .unwrap()
+}
+
+fn candidate(
+    project_id: ProjectId,
+    revision: u64,
+    head: Option<&str>,
+    schema_version: u32,
+) -> ManifestCandidate {
+    let bytes = manifest_bytes(project_id, revision, head, schema_version);
+    ManifestCandidate {
+        name: plugin_state_manifest_name(&bytes),
+        bytes,
+    }
+}
+
+fn saved(revision: u64, head: &str) -> SavedContentState {
+    SavedContentState {
+        revision: ProjectRevision(revision),
+        head: head.into(),
+    }
+}
+
+fn scan(candidates: Vec<ManifestCandidate>) -> ManifestScanEvidence {
+    ManifestScanEvidence::Complete { candidates }
+}
+
+#[test]
+fn history_entries_carry_revision_digest_and_survive_undo_redo() {
+    let mut c = controller();
+    assert!(matches!(
+        c.live_content_provenance().manifest_correlation(),
+        ManifestCorrelation::Unsaved
+    ));
+    assert_eq!(
+        c.live_content_provenance().content_revision(),
+        ProjectRevision(0)
+    );
+
+    c.apply(cmd(&c, ProjectOp::AddTrack { name: "a".into() }))
+        .unwrap();
+    c.apply(cmd(&c, ProjectOp::AddTrack { name: "b".into() }))
+        .unwrap();
+    assert_eq!(
+        c.live_content_provenance().content_revision(),
+        ProjectRevision(2)
+    );
+    assert!(matches!(
+        c.live_content_provenance().manifest_correlation(),
+        ManifestCorrelation::Unsaved
+    ));
+    let history: Vec<_> = c.history_content_provenance().collect();
+    assert_eq!(history.len(), 2);
+    assert_eq!(history[0].content_revision(), ProjectRevision(0));
+    assert_eq!(history[1].content_revision(), ProjectRevision(1));
+    assert!(matches!(
+        history[0].canonical_digest(),
+        CanonicalContentDigestEvidence::Digest(_)
+    ));
+    let track_counts: Vec<_> = c
+        .history_states()
+        .map(|project| project.tracks.len())
+        .collect();
+    assert_eq!(
+        track_counts,
+        vec![0, 1],
+        "history_states remains Project items in undo oldest-first order"
+    );
+
+    assert!(c.undo().unwrap());
+    assert_eq!(c.live_revision(), ProjectRevision(3));
+    assert_eq!(
+        c.live_content_provenance().content_revision(),
+        ProjectRevision(1),
+        "undo must not rewrite content revision to the undo event revision"
+    );
+    assert_eq!(c.live().tracks.len(), 1);
+    let track_counts: Vec<_> = c
+        .history_states()
+        .map(|project| project.tracks.len())
+        .collect();
+    assert_eq!(
+        track_counts,
+        vec![0, 2],
+        "redo states follow undo states in the existing iterator contract"
+    );
+    assert!(c.redo().unwrap());
+    assert_eq!(c.live_revision(), ProjectRevision(4));
+    assert_eq!(
+        c.live_content_provenance().content_revision(),
+        ProjectRevision(2)
+    );
+
+    assert!(c.undo().unwrap());
+    c.apply(cmd(
+        &c,
+        ProjectOp::SetProjectName {
+            name: "renamed".into(),
+        },
+    ))
+    .unwrap();
+    assert!(!c.redo().unwrap(), "apply must clear redo");
+    while c.undo().unwrap() {}
+    assert!(!c.undo().unwrap(), "empty undo remains Ok(false)");
+    assert!(matches!(
+        c.live_content_provenance().manifest_correlation(),
+        ManifestCorrelation::Unsaved
+    ));
+}
+
+#[test]
+fn save_annotation_selects_unique_manifest_and_undo_carries_it() {
+    let mut c = controller();
+    c.apply(cmd(&c, ProjectOp::AddTrack { name: "a".into() }))
+        .unwrap();
+    let mut store = InMemoryStore::new();
+    let saved_state = c.save(&mut store).unwrap();
+    assert!(matches!(
+        c.live_content_provenance().manifest_correlation(),
+        ManifestCorrelation::Unknown {
+            evidence: ManifestUnknownEvidence::CorrelationEvidenceMissing
+        }
+    ));
+
+    let candidate = candidate(
+        c.live().project_id,
+        saved_state.revision.0,
+        Some(&saved_state.head),
+        PLUGIN_STATE_SCHEMA_VERSION,
+    );
+    let digest = ContentDigest::sha256(&candidate.bytes);
+    let annotation = PluginStateProvenanceAnnotation {
+        project_revision: saved_state.revision,
+        project_head: saved_state.head.clone(),
+        outcome: PluginStateSaveEvidence::Published {
+            manifest_name: Some(candidate.name.clone()),
+            manifest_digest: Some(digest),
+        },
+        scan: scan(vec![candidate.clone()]),
+    };
+    assert_eq!(
+        c.annotate_plugin_state_provenance(&annotation),
+        ProvenanceAnnotationOutcome::Applied
+    );
+    assert!(matches!(
+        c.live_content_provenance().manifest_correlation(),
+        ManifestCorrelation::Selected {
+            manifest_name,
+            manifest_digest
+        } if manifest_name == &candidate.name && *manifest_digest == digest
+    ));
+
+    c.apply(cmd(&c, ProjectOp::AddTrack { name: "b".into() }))
+        .unwrap();
+    assert!(c.undo().unwrap());
+    assert_eq!(c.live_revision(), ProjectRevision(3));
+    assert_eq!(
+        c.live_content_provenance().content_revision(),
+        ProjectRevision(1)
+    );
+    assert_eq!(
+        c.live_content_provenance().saved_state().unwrap().head,
+        saved_state.head
+    );
+    assert!(matches!(
+        c.live_content_provenance().manifest_correlation(),
+        ManifestCorrelation::Selected { .. }
+    ));
+
+    let stale = PluginStateProvenanceAnnotation {
+        project_revision: ProjectRevision(99),
+        project_head: "snapshot-other.psnap".into(),
+        outcome: PluginStateSaveEvidence::NotCaptured,
+        scan: ManifestScanEvidence::NotRequired,
+    };
+    assert_eq!(
+        c.annotate_plugin_state_provenance(&stale),
+        ProvenanceAnnotationOutcome::StaleTarget
+    );
+}
+
+#[test]
+fn correlation_is_unique_only_and_fail_closed() {
+    let project = ProjectId::new(0);
+    let saved_state = saved(7, "snapshot-r7.psnap");
+    let valid = candidate(
+        project,
+        7,
+        Some("snapshot-r7.psnap"),
+        PLUGIN_STATE_SCHEMA_VERSION,
+    );
+    let result = correlate_manifest(
+        project,
+        &saved_state,
+        &PluginStateSaveEvidence::Published {
+            manifest_name: None,
+            manifest_digest: None,
+        },
+        &scan(vec![valid.clone()]),
+    );
+    assert!(matches!(result, ManifestCorrelation::Selected { .. }));
+
+    let foreign = candidate(
+        ProjectId::new(9),
+        7,
+        Some("snapshot-r7.psnap"),
+        PLUGIN_STATE_SCHEMA_VERSION,
+    );
+    let wrong_revision = candidate(
+        project,
+        8,
+        Some("snapshot-r7.psnap"),
+        PLUGIN_STATE_SCHEMA_VERSION,
+    );
+    let wrong_head = candidate(
+        project,
+        7,
+        Some("snapshot-r8.psnap"),
+        PLUGIN_STATE_SCHEMA_VERSION,
+    );
+    let result = correlate_manifest(
+        project,
+        &saved_state,
+        &PluginStateSaveEvidence::Published {
+            manifest_name: None,
+            manifest_digest: None,
+        },
+        &scan(vec![foreign, wrong_revision, wrong_head, valid]),
+    );
+    assert!(
+        matches!(result, ManifestCorrelation::Selected { .. }),
+        "foreign/wrong revision/wrong head candidates are irrelevant"
+    );
+
+    let mut second_bytes = manifest_bytes(
+        project,
+        7,
+        Some("snapshot-r7.psnap"),
+        PLUGIN_STATE_SCHEMA_VERSION,
+    );
+    second_bytes.pop();
+    second_bytes.extend_from_slice(b" ");
+    second_bytes.push(b'}');
+    let second = ManifestCandidate {
+        name: plugin_state_manifest_name(&second_bytes),
+        bytes: second_bytes,
+    };
+    let result = correlate_manifest(
+        project,
+        &saved_state,
+        &PluginStateSaveEvidence::CaptureOrPublishFailed,
+        &scan(vec![
+            candidate(
+                project,
+                7,
+                Some("snapshot-r7.psnap"),
+                PLUGIN_STATE_SCHEMA_VERSION,
+            ),
+            second,
+        ]),
+    );
+    assert!(matches!(
+        result,
+        ManifestCorrelation::Ambiguous {
+            evidence: ManifestAmbiguityEvidence::MultipleMatchingManifests { .. }
+        }
+    ));
+}
+
+#[test]
+fn malformed_unsupported_missing_metadata_and_scan_failures_are_unknown() {
+    let project = ProjectId::new(0);
+    let saved_state = saved(7, "snapshot-r7.psnap");
+    let outcome = PluginStateSaveEvidence::Published {
+        manifest_name: None,
+        manifest_digest: None,
+    };
+
+    for bad in [
+        ManifestCandidate {
+            name: "ps-0000000000000000000000000000000000000000000000000000000000000000.json".into(),
+            bytes: manifest_bytes(project, 7, Some("snapshot-r7.psnap"), 1),
+        },
+        {
+            let bytes = b"not json".to_vec();
+            ManifestCandidate {
+                name: plugin_state_manifest_name(&bytes),
+                bytes,
+            }
+        },
+        candidate(project, 7, Some("snapshot-r7.psnap"), 2),
+        candidate(project, 7, None, PLUGIN_STATE_SCHEMA_VERSION),
+    ] {
+        let result = correlate_manifest(project, &saved_state, &outcome, &scan(vec![bad]));
+        assert!(
+            matches!(result, ManifestCorrelation::Unknown { .. }),
+            "suspect candidate must fail closed: {result:?}"
+        );
+    }
+
+    let result = correlate_manifest(
+        project,
+        &saved_state,
+        &outcome,
+        &ManifestScanEvidence::Failed {
+            detail: "read failed".into(),
+        },
+    );
+    assert!(matches!(
+        result,
+        ManifestCorrelation::Unknown {
+            evidence: ManifestUnknownEvidence::ScanFailed { .. }
+        }
+    ));
+    let result = correlate_manifest(
+        project,
+        &saved_state,
+        &outcome,
+        &ManifestScanEvidence::Missing,
+    );
+    assert!(matches!(
+        result,
+        ManifestCorrelation::Unknown {
+            evidence: ManifestUnknownEvidence::ScanMissing
+        }
+    ));
+}
+
+#[test]
+fn not_captured_and_failed_outcomes_are_distinct_negative_evidence() {
+    let project = ProjectId::new(0);
+    let saved_state = saved(7, "snapshot-r7.psnap");
+    for (outcome, evidence) in [
+        (
+            PluginStateSaveEvidence::NotCaptured,
+            NotCapturedEvidence::CaptureNotAttempted,
+        ),
+        (
+            PluginStateSaveEvidence::QualityRejected,
+            NotCapturedEvidence::QualityRejected,
+        ),
+        (
+            PluginStateSaveEvidence::CaptureOrPublishFailed,
+            NotCapturedEvidence::CaptureOrPublishFailed,
+        ),
+    ] {
+        let scan_evidence = if matches!(outcome, PluginStateSaveEvidence::CaptureOrPublishFailed) {
+            scan(vec![])
+        } else {
+            ManifestScanEvidence::NotRequired
+        };
+        let result = correlate_manifest(project, &saved_state, &outcome, &scan_evidence);
+        assert!(matches!(
+            result,
+            ManifestCorrelation::NotCaptured { evidence: actual } if actual == evidence
+        ));
+    }
+}
+
+#[test]
+fn digest_is_deterministic_and_baselines_do_not_leak_save_provenance() {
+    let mut c = controller();
+    c.apply(cmd(&c, ProjectOp::AddTrack { name: "a".into() }))
+        .unwrap();
+    let original = canonical_project_content_digest(c.live());
+    assert_eq!(original, canonical_project_content_digest(c.live()));
+
+    let mut watermark_only = c.live().clone();
+    watermark_only.id_watermark += 100;
+    assert_eq!(original, canonical_project_content_digest(&watermark_only));
+
+    let mut renamed = c.live().clone();
+    renamed.name = "different".into();
+    assert_ne!(original, canonical_project_content_digest(&renamed));
+
+    let mut store = InMemoryStore::new();
+    let saved_state = c.save(&mut store).unwrap();
+    let mut loaded = controller();
+    loaded.load(&store).unwrap();
+    assert_eq!(
+        loaded.live_content_provenance().saved_state().unwrap().head,
+        saved_state.head
+    );
+    assert!(matches!(
+        loaded.live_content_provenance().manifest_correlation(),
+        ManifestCorrelation::Unknown {
+            evidence: ManifestUnknownEvidence::CorrelationEvidenceMissing
+        }
+    ));
+    assert_eq!(loaded.history_content_provenance().count(), 0);
+
+    let dry = ProjectController::new_at_revision(
+        loaded.live().clone(),
+        loaded.live_revision(),
+        Box::new(CounterIdGenerator::new(loaded.live().id_watermark)),
+    );
+    assert!(dry.live_content_provenance().saved_state().is_none());
+    assert!(matches!(
+        dry.live_content_provenance().manifest_correlation(),
+        ManifestCorrelation::Unknown {
+            evidence: ManifestUnknownEvidence::CorrelationEvidenceMissing
+        }
+    ));
+}

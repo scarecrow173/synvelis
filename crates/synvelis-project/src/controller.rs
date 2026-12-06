@@ -15,6 +15,14 @@ use crate::{
     store::{HeadCasError, ProjectStore, SCHEMA_VERSION, SnapshotEnvelope},
 };
 
+/// Undo/history provenance types and authoritative manifest correlation.
+pub mod history_provenance;
+
+use history_provenance::{
+    HistoryContentProvenance, PluginStateProvenanceAnnotation, ProvenanceAnnotationOutcome,
+    SavedContentState, correlate_manifest,
+};
+
 /// Monotonic live revision (never rewound by undo/redo).
 #[derive(
     Copy, Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
@@ -65,19 +73,27 @@ pub trait Operation {
 /// of [`ProjectController::apply`], not of the controller.
 pub struct ProjectController {
     live: Project,
+    live_provenance: HistoryContentProvenance,
     live_revision: u64,
     generator: Box<dyn IdGenerator>,
-    undo: Vec<Project>,
-    redo: Vec<Project>,
+    undo: Vec<HistoryEntry>,
+    redo: Vec<HistoryEntry>,
     saved: Option<SavedState>,
+}
+
+struct HistoryEntry {
+    project: Project,
+    provenance: HistoryContentProvenance,
 }
 
 impl ProjectController {
     /// Creates a controller over `project` at revision 0.
     #[must_use]
     pub fn new(project: Project, generator: Box<dyn IdGenerator>) -> Self {
+        let live_provenance = HistoryContentProvenance::unsaved(&project, ProjectRevision(0));
         Self {
             live: project,
+            live_provenance,
             live_revision: 0,
             generator,
             undo: Vec::new(),
@@ -100,8 +116,10 @@ impl ProjectController {
         revision: ProjectRevision,
         generator: Box<dyn IdGenerator>,
     ) -> Self {
+        let live_provenance = HistoryContentProvenance::unknown_baseline(&project, revision);
         Self {
             live: project,
+            live_provenance,
             live_revision: revision.0,
             generator,
             undo: Vec::new(),
@@ -128,13 +146,34 @@ impl ProjectController {
         self.saved.as_ref()
     }
 
+    /// Provenance metadata for the current live content.
+    ///
+    /// This is in-memory audit evidence only. It does not claim runtime
+    /// plugin-state restoration or exactness.
+    #[must_use]
+    pub const fn live_content_provenance(&self) -> &HistoryContentProvenance {
+        &self.live_provenance
+    }
+
+    /// Read-only provenance for undo/redo history states in the same order
+    /// as [`Self::history_states`].
+    pub fn history_content_provenance(&self) -> impl Iterator<Item = &HistoryContentProvenance> {
+        self.undo
+            .iter()
+            .map(|entry| &entry.provenance)
+            .chain(self.redo.iter().map(|entry| &entry.provenance))
+    }
+
     /// Read-only view of the undo/redo stacks' project snapshots —
     /// states a caller can still return to via [`Self::undo`] /
     /// [`Self::redo`]. Recovery reference checks use this so media
     /// referenced only by an unsaved history state is not discarded.
     /// Iteration order is undo stack (oldest first) then redo stack.
     pub fn history_states(&self) -> impl Iterator<Item = &Project> {
-        self.undo.iter().chain(self.redo.iter())
+        self.undo
+            .iter()
+            .map(|entry| &entry.project)
+            .chain(self.redo.iter().map(|entry| &entry.project))
     }
 
     /// The ID-generator watermark a save *would* stamp right now.
@@ -193,10 +232,17 @@ impl ProjectController {
         // source handles). A failure discards `next` untouched.
         next.validate_references()?;
         next.id_watermark = self.generator.peek();
+        let next_revision = self.live_revision + 1;
+        let next_provenance =
+            HistoryContentProvenance::unsaved(&next, ProjectRevision(next_revision));
         let previous = std::mem::replace(&mut self.live, next);
-        self.undo.push(previous);
+        let previous_provenance = std::mem::replace(&mut self.live_provenance, next_provenance);
+        self.undo.push(HistoryEntry {
+            project: previous,
+            provenance: previous_provenance,
+        });
         self.redo.clear();
-        self.live_revision += 1;
+        self.live_revision = next_revision;
         Ok(ProjectRevision(self.live_revision))
     }
 
@@ -229,8 +275,12 @@ impl ProjectController {
         let Some(restored) = self.undo.pop() else {
             return Ok(false);
         };
-        let current = std::mem::replace(&mut self.live, restored);
-        self.redo.push(current);
+        let current = std::mem::replace(&mut self.live, restored.project);
+        let current_provenance = std::mem::replace(&mut self.live_provenance, restored.provenance);
+        self.redo.push(HistoryEntry {
+            project: current,
+            provenance: current_provenance,
+        });
         self.live_revision += 1;
         self.generator.reseed(self.live.id_watermark);
         Ok(true)
@@ -244,8 +294,12 @@ impl ProjectController {
         let Some(restored) = self.redo.pop() else {
             return Ok(false);
         };
-        let current = std::mem::replace(&mut self.live, restored);
-        self.undo.push(current);
+        let current = std::mem::replace(&mut self.live, restored.project);
+        let current_provenance = std::mem::replace(&mut self.live_provenance, restored.provenance);
+        self.undo.push(HistoryEntry {
+            project: current,
+            provenance: current_provenance,
+        });
         self.live_revision += 1;
         self.generator.reseed(self.live.id_watermark);
         Ok(true)
@@ -296,7 +350,39 @@ impl ProjectController {
             head,
         };
         self.saved = Some(state.clone());
+        self.live_provenance.mark_saved(SavedContentState {
+            revision: state.revision,
+            head: state.head.clone(),
+        });
         Ok(state)
+    }
+
+    /// Applies plugin-state save/scan evidence to the live content
+    /// provenance when it targets the exact saved revision/head.
+    ///
+    /// A stale target is reported rather than silently accepted. This
+    /// method only annotates manifest correlation; it never represents
+    /// runtime restoration.
+    #[must_use]
+    pub fn annotate_plugin_state_provenance(
+        &mut self,
+        annotation: &PluginStateProvenanceAnnotation,
+    ) -> ProvenanceAnnotationOutcome {
+        let target = SavedContentState {
+            revision: annotation.project_revision,
+            head: annotation.project_head.clone(),
+        };
+        if self.live_provenance.saved_state() != Some(&target) {
+            return ProvenanceAnnotationOutcome::StaleTarget;
+        }
+        let correlation = correlate_manifest(
+            self.live.project_id,
+            &target,
+            &annotation.outcome,
+            &annotation.scan,
+        );
+        self.live_provenance.set_manifest_correlation(correlation);
+        ProvenanceAnnotationOutcome::Applied
     }
 
     /// Loads the snapshot at the store's HEAD. On success the controller
@@ -331,6 +417,21 @@ impl ProjectController {
         project.check_id_watermark()?;
         self.live = project;
         self.live_revision = envelope.revision.0 + u64::from(migrated);
+        self.live_provenance = if migrated {
+            HistoryContentProvenance::unknown_baseline(
+                &self.live,
+                ProjectRevision(self.live_revision),
+            )
+        } else {
+            HistoryContentProvenance::saved_baseline(
+                &self.live,
+                ProjectRevision(self.live_revision),
+                SavedContentState {
+                    revision: envelope.revision,
+                    head: head.clone(),
+                },
+            )
+        };
         self.saved = Some(SavedState {
             revision: envelope.revision,
             head,

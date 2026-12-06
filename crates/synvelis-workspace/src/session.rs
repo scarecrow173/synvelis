@@ -9,6 +9,7 @@
 //! routing engine when the composition root injects one. Dock/
 //! layout/focus operations never touch either.
 
+use synvelis_project::controller::history_provenance::HistoryContentProvenance;
 use synvelis_project::merge::{
     ResolveIntent, ResolveOutcome, ResolveReceipt, ResolveServices, apply_resolution,
 };
@@ -298,6 +299,22 @@ impl ProjectSession {
     #[must_use]
     pub fn revision(&self) -> ProjectRevision {
         self.controller.live_revision()
+    }
+
+    /// Additive read surface for live undo/history provenance.
+    ///
+    /// This metadata is manifest/save correlation evidence only. It is
+    /// not a runtime restoration receipt and does not change undo/redo's
+    /// existing boolean result contract.
+    #[must_use]
+    pub const fn live_content_provenance(&self) -> &HistoryContentProvenance {
+        self.controller.live_content_provenance()
+    }
+
+    /// Provenance for undo/redo history states in the same order as the
+    /// controller's existing history-state iterator.
+    pub fn history_content_provenance(&self) -> impl Iterator<Item = &HistoryContentProvenance> {
+        self.controller.history_content_provenance()
     }
 
     /// Applies `op` through the controller (validation + revision

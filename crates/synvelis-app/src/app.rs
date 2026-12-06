@@ -36,6 +36,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use synvelis_library::{CredentialResolver, GitVcsConfig, GitVcsProvider};
+use synvelis_project::controller::history_provenance::{
+    ManifestCandidate, ManifestScanEvidence, PluginStateProvenanceAnnotation,
+    PluginStateSaveEvidence, ProvenanceAnnotationOutcome,
+};
 use synvelis_project::plugin_state::{
     PluginStateError, PluginStateStoreError, PluginStateStoreOperation,
 };
@@ -1870,8 +1874,132 @@ impl SynvelisApp {
         // here does not undo the project save — the typed receipt keeps
         // the two outcomes separate.
         let report = self.capture_plugin_state_for_save(&saved_state);
+        self.annotate_undo_history_provenance(&report);
         self.last_plugin_state_save = Some(report);
         Ok(self.project_info())
+    }
+
+    /// Collects plugin-state manifest objects read-only for provenance
+    /// correlation. The app performs no selection here; malformed or
+    /// ambiguous candidates are interpreted by the project controller's
+    /// authoritative fail-closed correlation boundary.
+    fn scan_plugin_state_manifests(&self) -> ManifestScanEvidence {
+        if self.store.is_none() {
+            return ManifestScanEvidence::Failed {
+                detail: "no project store for plugin-state scan".to_string(),
+            };
+        }
+        let Some(bundle_path) = self.bundle_path.as_ref() else {
+            return ManifestScanEvidence::Failed {
+                detail: "no bundle path for plugin-state scan".to_string(),
+            };
+        };
+        let manifests_dir = Path::new(bundle_path)
+            .join("plugin-state")
+            .join("manifests");
+        let entries = match fs::read_dir(&manifests_dir) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return ManifestScanEvidence::Complete {
+                    candidates: Vec::new(),
+                };
+            }
+            Err(error) => {
+                return ManifestScanEvidence::Failed {
+                    detail: format!("list manifests: {error}"),
+                };
+            }
+        };
+        let mut names = Vec::new();
+        for entry in entries {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) => {
+                    return ManifestScanEvidence::Failed {
+                        detail: format!("list manifests entry: {error}"),
+                    };
+                }
+            };
+            let file_type = match entry.file_type() {
+                Ok(file_type) => file_type,
+                Err(error) => {
+                    return ManifestScanEvidence::Failed {
+                        detail: format!("stat manifest entry: {error}"),
+                    };
+                }
+            };
+            if !file_type.is_file() {
+                continue;
+            }
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else {
+                continue;
+            };
+            if synvelis_project::plugin_state::is_manifest_name(name) {
+                names.push(name.to_owned());
+            }
+        }
+        names.sort_unstable();
+        let mut candidates = Vec::with_capacity(names.len());
+        for name in names {
+            match fs::read(manifests_dir.join(&name)) {
+                Ok(bytes) => candidates.push(ManifestCandidate { name, bytes }),
+                Err(error) => {
+                    return ManifestScanEvidence::Failed {
+                        detail: format!("read manifest {name}: {error}"),
+                    };
+                }
+            }
+        }
+        ManifestScanEvidence::Complete { candidates }
+    }
+
+    /// Feeds one production save's plugin-state outcome into controller
+    /// provenance. This never changes the project-save receipt and never
+    /// upgrades correlation into capture exactness or runtime restoration.
+    fn annotate_undo_history_provenance(&mut self, report: &PluginStateSaveReport) {
+        let (outcome, scan_required) = match report.status {
+            PluginStateSaveStatus::Published => (
+                PluginStateSaveEvidence::Published {
+                    manifest_name: report.manifest_name.clone(),
+                    manifest_digest: report.manifest_digest,
+                },
+                true,
+            ),
+            PluginStateSaveStatus::NotCaptured => (PluginStateSaveEvidence::NotCaptured, false),
+            PluginStateSaveStatus::Failed => {
+                (PluginStateSaveEvidence::CaptureOrPublishFailed, true)
+            }
+            PluginStateSaveStatus::QualityRejected => {
+                (PluginStateSaveEvidence::QualityRejected, false)
+            }
+        };
+        let scan = if scan_required {
+            self.scan_plugin_state_manifests()
+        } else {
+            ManifestScanEvidence::NotRequired
+        };
+        let Some(project_head) = report.project_head.clone() else {
+            tracing::warn!("plugin-state provenance annotation missing project head");
+            return;
+        };
+        let annotation = PluginStateProvenanceAnnotation {
+            project_revision: ProjectRevision(report.project_revision),
+            project_head,
+            outcome,
+            scan,
+        };
+        let result = self
+            .workspace
+            .session_mut()
+            .controller_mut()
+            .annotate_plugin_state_provenance(&annotation);
+        if result == ProvenanceAnnotationOutcome::StaleTarget {
+            tracing::warn!(
+                project_revision = report.project_revision,
+                "plugin-state provenance annotation targeted stale saved state"
+            );
+        }
     }
 
     /// Runs the plugin-state save for the just-landed project head.
