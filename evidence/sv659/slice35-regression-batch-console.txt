@@ -1,0 +1,290 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.06s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.18s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.13s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.89s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.09s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.07s
+{"lane":"test-formal-kani","verdict":"pass","reason":"WSL2 (Ubuntu) cargo kani verification succeeded","package":"synvelis-gateway","packages":["synvelis-gateway"],"harness":"replay_exact_len0","jobs":1,"environment":{"kind":"wsl2","distro":"Ubuntu"},"elapsed_seconds":67.556,"exit_code":0,"harnesses_matched":10,"harnesses":["proofs::replay_exact_len09_bounded","proofs::replay_exact_len08_bounded","proofs::replay_exact_len07_bounded","proofs::replay_exact_len06_bounded","proofs::replay_exact_len05_bounded","proofs::replay_exact_len04_bounded","proofs::replay_exact_len03_bounded","proofs::replay_exact_len02_bounded","proofs::replay_exact_len01_bounded","proofs::replay_exact_len00_bounded"]}
+{"name": "slice35-exact-len00-09", "exit": 0, "proof_verdict": "Pass", "harnesses": 10, "shell_seconds": 68.767}
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.06s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.12s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.09s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.92s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.06s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.08s
+{"lane":"test-formal-kani","verdict":"pass","reason":"WSL2 (Ubuntu) cargo kani verification succeeded","package":"synvelis-gateway","packages":["synvelis-gateway"],"harness":"replay_exact_len1","jobs":1,"environment":{"kind":"wsl2","distro":"Ubuntu"},"elapsed_seconds":158.648,"exit_code":0,"harnesses_matched":10,"harnesses":["proofs::replay_exact_len19_bounded","proofs::replay_exact_len18_bounded","proofs::replay_exact_len17_bounded","proofs::replay_exact_len16_bounded","proofs::replay_exact_len15_bounded","proofs::replay_exact_len14_bounded","proofs::replay_exact_len13_bounded","proofs::replay_exact_len12_bounded","proofs::replay_exact_len11_bounded","proofs::replay_exact_len10_bounded"]}
+{"name": "slice35-exact-len10-19", "exit": 0, "proof_verdict": "Pass", "harnesses": 10, "shell_seconds": 160.168}
+slice35 regression lane exact-lengths fail=0
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.05s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.13s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.10s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.93s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.08s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.08s
+{"lane":"test-formal-kani","verdict":"pass","reason":"WSL2 (Ubuntu) cargo kani verification succeeded","package":"synvelis-gateway","packages":["synvelis-gateway"],"harness":"replay_partition_bad_header_bounded","jobs":1,"environment":{"kind":"wsl2","distro":"Ubuntu"},"elapsed_seconds":55.574,"exit_code":0,"harnesses_matched":1,"harnesses":["proofs::replay_partition_bad_header_bounded"]}
+{"name": "slice35-bad-header", "exit": 0, "proof_verdict": "Pass", "harnesses": 1, "shell_seconds": 56.619}
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.06s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.16s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.14s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.88s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.03s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.08s
+{"lane":"test-formal-kani","verdict":"pass","reason":"WSL2 (Ubuntu) cargo kani verification succeeded","package":"synvelis-gateway","packages":["synvelis-gateway"],"harness":"replay_partition_incomplete_first_frame_bounded","jobs":1,"environment":{"kind":"wsl2","distro":"Ubuntu"},"elapsed_seconds":55.677,"exit_code":0,"harnesses_matched":1,"harnesses":["proofs::replay_partition_incomplete_first_frame_bounded"]}
+{"name": "slice35-incomplete-first", "exit": 0, "proof_verdict": "Pass", "harnesses": 1, "shell_seconds": 56.709}
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.07s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.17s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.04s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.92s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.08s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.10s
+{"lane":"test-formal-kani","verdict":"pass","reason":"WSL2 (Ubuntu) cargo kani verification succeeded","package":"synvelis-gateway","packages":["synvelis-gateway"],"harness":"encode_replay_roundtrip_bounded","jobs":1,"environment":{"kind":"wsl2","distro":"Ubuntu"},"elapsed_seconds":81.553,"exit_code":0,"harnesses_matched":1,"harnesses":["proofs::encode_replay_roundtrip_bounded"]}
+{"name": "slice35-kgj02", "exit": 0, "proof_verdict": "Pass", "harnesses": 1, "shell_seconds": 82.605}
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.06s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.12s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.08s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.91s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.08s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.05s
+{"lane":"test-formal-kani","verdict":"pass","reason":"WSL2 (Ubuntu) cargo kani verification succeeded","package":"synvelis-gateway","packages":["synvelis-gateway"],"harness":"nonzero_seq_is_gap_bounded","jobs":1,"environment":{"kind":"wsl2","distro":"Ubuntu"},"elapsed_seconds":69.702,"exit_code":0,"harnesses_matched":1,"harnesses":["proofs::nonzero_seq_is_gap_bounded"]}
+{"name": "slice35-kgj03", "exit": 0, "proof_verdict": "Pass", "harnesses": 1, "shell_seconds": 71.556}
+slice35 regression lane boundary-kgj fail=0
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.05s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.13s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.10s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.95s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.09s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.08s
+{"lane":"test-formal-kani","verdict":"pass","reason":"WSL2 (Ubuntu) cargo kani verification succeeded","package":"synvelis-gateway","packages":["synvelis-gateway"],"harness":"proofs::replay_class_payload00_outcomes::bad_checksum","jobs":1,"environment":{"kind":"wsl2","distro":"Ubuntu"},"elapsed_seconds":70.386,"exit_code":0,"harnesses_matched":1,"harnesses":["proofs::replay_class_payload00_outcomes::bad_checksum"]}
+{"name": "slice35-class-p00-bad-checksum", "exit": 0, "proof_verdict": "Pass", "harnesses": 1, "shell_seconds": 71.896}
+slice35 regression lane class-outcome fail=0
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.06s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.15s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.13s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.99s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.22s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.16s
+{"lane":"test-formal-kani","verdict":"pass","reason":"WSL2 (Ubuntu) cargo kani verification succeeded","package":"synvelis-gateway","packages":["synvelis-gateway"],"harness":"trailing::outcomes::p20_t04::first_bad_checksum","jobs":1,"environment":{"kind":"wsl2","distro":"Ubuntu"},"elapsed_seconds":94.864,"exit_code":0,"harnesses_matched":1,"harnesses":["trailing::outcomes::p20_t04::first_bad_checksum"]}
+{"name": "slice35-slice20-representative", "exit": 0, "proof_verdict": "Pass", "harnesses": 1, "shell_seconds": 96.182}
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.09s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.20s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.23s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.01s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.11s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.13s
+{"lane":"test-formal-kani","verdict":"pass","reason":"WSL2 (Ubuntu) cargo kani verification succeeded","package":"synvelis-gateway","packages":["synvelis-gateway"],"harness":"trailing::outcomes::p00_t16::accepted_declared_length","jobs":1,"environment":{"kind":"wsl2","distro":"Ubuntu"},"elapsed_seconds":101.338,"exit_code":0,"harnesses_matched":1,"harnesses":["trailing::outcomes::p00_t16::accepted_declared_length"]}
+{"name": "slice35-slice21-representative", "exit": 0, "proof_verdict": "Pass", "harnesses": 1, "shell_seconds": 102.697}
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.07s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.18s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.09s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.93s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.03s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.07s
+{"lane":"test-formal-kani","verdict":"pass","reason":"WSL2 (Ubuntu) cargo kani verification succeeded","package":"synvelis-gateway","packages":["synvelis-gateway"],"harness":"trailing::outcomes::p01_t17::accepted_bad_version","jobs":1,"environment":{"kind":"wsl2","distro":"Ubuntu"},"elapsed_seconds":129.47,"exit_code":0,"harnesses_matched":1,"harnesses":["trailing::outcomes::p01_t17::accepted_bad_version"]}
+{"name": "slice35-slice22-representative", "exit": 0, "proof_verdict": "Pass", "harnesses": 1, "shell_seconds": 131.444}
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.06s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.14s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.13s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.93s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.07s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.06s
+{"lane":"test-formal-kani","verdict":"pass","reason":"WSL2 (Ubuntu) cargo kani verification succeeded","package":"synvelis-gateway","packages":["synvelis-gateway"],"harness":"trailing::outcomes::p05_t07::first_sequence_gap","jobs":1,"environment":{"kind":"wsl2","distro":"Ubuntu"},"elapsed_seconds":73.654,"exit_code":0,"harnesses_matched":1,"harnesses":["trailing::outcomes::p05_t07::first_sequence_gap"]}
+{"name": "slice35-slice23-representative", "exit": 0, "proof_verdict": "Pass", "harnesses": 1, "shell_seconds": 75.41}
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.08s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.14s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.08s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.90s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.07s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.06s
+{"lane":"test-formal-kani","verdict":"pass","reason":"WSL2 (Ubuntu) cargo kani verification succeeded","package":"synvelis-gateway","packages":["synvelis-gateway"],"harness":"trailing::outcomes::p01_t00::first_bad_checksum","jobs":1,"environment":{"kind":"wsl2","distro":"Ubuntu"},"elapsed_seconds":70.065,"exit_code":0,"harnesses_matched":1,"harnesses":["trailing::outcomes::p01_t00::first_bad_checksum"]}
+{"name": "slice35-slice24-representative", "exit": 0, "proof_verdict": "Pass", "harnesses": 1, "shell_seconds": 71.24}
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.07s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.14s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.11s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.92s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.09s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.07s
+{"lane":"test-formal-kani","verdict":"pass","reason":"WSL2 (Ubuntu) cargo kani verification succeeded","package":"synvelis-gateway","packages":["synvelis-gateway"],"harness":"trailing::outcomes::p02_t00::first_accepted","jobs":1,"environment":{"kind":"wsl2","distro":"Ubuntu"},"elapsed_seconds":100.912,"exit_code":0,"harnesses_matched":1,"harnesses":["trailing::outcomes::p02_t00::first_accepted"]}
+{"name": "slice35-slice25-representative", "exit": 0, "proof_verdict": "Pass", "harnesses": 1, "shell_seconds": 102.047}
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.05s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.15s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.08s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.92s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.08s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.05s
+{"lane":"test-formal-kani","verdict":"pass","reason":"WSL2 (Ubuntu) cargo kani verification succeeded","package":"synvelis-gateway","packages":["synvelis-gateway"],"harness":"proofs::replay_class_payload24_outcomes::accepted","jobs":1,"environment":{"kind":"wsl2","distro":"Ubuntu"},"elapsed_seconds":182.815,"exit_code":0,"harnesses_matched":1,"harnesses":["proofs::replay_class_payload24_outcomes::accepted"]}
+{"name": "slice35-slice26-representative", "exit": 0, "proof_verdict": "Pass", "harnesses": 1, "shell_seconds": 184.638}
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.09s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.11s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.06s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.92s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.08s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.08s
+{"lane":"test-formal-kani","verdict":"pass","reason":"WSL2 (Ubuntu) cargo kani verification succeeded","package":"synvelis-gateway","packages":["synvelis-gateway"],"harness":"trailing::outcomes::p03_t00::first_accepted","jobs":1,"environment":{"kind":"wsl2","distro":"Ubuntu"},"elapsed_seconds":120.836,"exit_code":0,"harnesses_matched":1,"harnesses":["trailing::outcomes::p03_t00::first_accepted"]}
+{"name": "slice35-slice27-representative", "exit": 0, "proof_verdict": "Pass", "harnesses": 1, "shell_seconds": 122.341}
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.08s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.10s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.11s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.89s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.07s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.06s
+{"lane":"test-formal-kani","verdict":"pass","reason":"WSL2 (Ubuntu) cargo kani verification succeeded","package":"synvelis-gateway","packages":["synvelis-gateway"],"harness":"trailing::outcomes::p04_t00::first_bad_checksum","jobs":1,"environment":{"kind":"wsl2","distro":"Ubuntu"},"elapsed_seconds":71.742,"exit_code":0,"harnesses_matched":1,"harnesses":["trailing::outcomes::p04_t00::first_bad_checksum"]}
+{"name": "slice35-slice28-representative", "exit": 0, "proof_verdict": "Pass", "harnesses": 1, "shell_seconds": 73.663}
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.06s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.13s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.11s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.93s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.10s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.03s
+{"lane":"test-formal-kani","verdict":"pass","reason":"WSL2 (Ubuntu) cargo kani verification succeeded","package":"synvelis-gateway","packages":["synvelis-gateway"],"harness":"trailing::outcomes::p05_t00::first_bad_checksum","jobs":1,"environment":{"kind":"wsl2","distro":"Ubuntu"},"elapsed_seconds":75.521,"exit_code":0,"harnesses_matched":1,"harnesses":["trailing::outcomes::p05_t00::first_bad_checksum"]}
+{"name": "slice35-slice29-representative", "exit": 0, "proof_verdict": "Pass", "harnesses": 1, "shell_seconds": 76.603}
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.14s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.48s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.32s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.53s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.82s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.05s
+{"lane":"test-formal-kani","verdict":"pass","reason":"WSL2 (Ubuntu) cargo kani verification succeeded","package":"synvelis-gateway","packages":["synvelis-gateway"],"harness":"trailing::outcomes::p06_t00::first_bad_checksum","jobs":1,"environment":{"kind":"wsl2","distro":"Ubuntu"},"elapsed_seconds":83.817,"exit_code":0,"harnesses_matched":1,"harnesses":["trailing::outcomes::p06_t00::first_bad_checksum"]}
+{"name": "slice35-slice30-representative", "exit": 0, "proof_verdict": "Pass", "harnesses": 1, "shell_seconds": 85.928}
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.07s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.16s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.08s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.90s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.07s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.05s
+{"lane":"test-formal-kani","verdict":"pass","reason":"WSL2 (Ubuntu) cargo kani verification succeeded","package":"synvelis-gateway","packages":["synvelis-gateway"],"harness":"trailing::outcomes::p07_t00::first_bad_checksum","jobs":1,"environment":{"kind":"wsl2","distro":"Ubuntu"},"elapsed_seconds":79.708,"exit_code":0,"harnesses_matched":1,"harnesses":["trailing::outcomes::p07_t00::first_bad_checksum"]}
+{"name": "slice35-slice31-representative", "exit": 0, "proof_verdict": "Pass", "harnesses": 1, "shell_seconds": 80.937}
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.08s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.26s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.09s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.93s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.85s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.84s
+{"lane":"test-formal-kani","verdict":"pass","reason":"WSL2 (Ubuntu) cargo kani verification succeeded","package":"synvelis-gateway","packages":["synvelis-gateway"],"harness":"trailing::outcomes::p08_t00::first_bad_checksum","jobs":1,"environment":{"kind":"wsl2","distro":"Ubuntu"},"elapsed_seconds":80.395,"exit_code":0,"harnesses_matched":1,"harnesses":["trailing::outcomes::p08_t00::first_bad_checksum"]}
+{"name": "slice35-slice32-representative", "exit": 0, "proof_verdict": "Pass", "harnesses": 1, "shell_seconds": 81.442}
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.05s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.13s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.08s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.92s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.09s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.06s
+{"lane":"test-formal-kani","verdict":"pass","reason":"WSL2 (Ubuntu) cargo kani verification succeeded","package":"synvelis-gateway","packages":["synvelis-gateway"],"harness":"trailing::outcomes::p09_t00::first_bad_checksum","jobs":1,"environment":{"kind":"wsl2","distro":"Ubuntu"},"elapsed_seconds":77.13,"exit_code":0,"harnesses_matched":1,"harnesses":["trailing::outcomes::p09_t00::first_bad_checksum"]}
+{"name": "slice35-slice33-representative", "exit": 0, "proof_verdict": "Pass", "harnesses": 1, "shell_seconds": 78.305}
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.07s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.14s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.09s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.92s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.06s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-kgj01-slice35/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.06s
+{"lane":"test-formal-kani","verdict":"pass","reason":"WSL2 (Ubuntu) cargo kani verification succeeded","package":"synvelis-gateway","packages":["synvelis-gateway"],"harness":"trailing::outcomes::p10_t00::first_bad_checksum","jobs":1,"environment":{"kind":"wsl2","distro":"Ubuntu"},"elapsed_seconds":77.714,"exit_code":0,"harnesses_matched":1,"harnesses":["trailing::outcomes::p10_t00::first_bad_checksum"]}
+{"name": "slice35-slice34-representative", "exit": 0, "proof_verdict": "Pass", "harnesses": 1, "shell_seconds": 78.887}
+slice35 regression lane outcome-representatives fail=0

@@ -1,0 +1,28 @@
+slice18 source rows
+trailing::p11::t00 n=31 P=11 T=0 requirement=Required verdict=NotRun
+trailing::p16::t08 n=44 P=16 T=8 requirement=Required verdict=NotRun
+trailing::p09::t14 n=43 P=9 T=14 requirement=Required verdict=NotRun
+replacement matrix occurrences
+slice19 {'trailing::p11::t00': 0, 'trailing::p16::t08': 0, 'trailing::p09::t14': 0} child_occurrences=0
+slice20 {'trailing::p11::t00': 0, 'trailing::p16::t08': 0, 'trailing::p09::t14': 0} child_occurrences=0
+slice21 {'trailing::p11::t00': 0, 'trailing::p16::t08': 0, 'trailing::p09::t14': 0} child_occurrences=0
+slice22 {'trailing::p11::t00': 0, 'trailing::p16::t08': 0, 'trailing::p09::t14': 0} child_occurrences=0
+slice23 {'trailing::p11::t00': 0, 'trailing::p16::t08': 0, 'trailing::p09::t14': 0} child_occurrences=0
+slice24 {'trailing::p11::t00': 0, 'trailing::p16::t08': 0, 'trailing::p09::t14': 0} child_occurrences=0
+slice25 {'trailing::p11::t00': 0, 'trailing::p16::t08': 0, 'trailing::p09::t14': 0} child_occurrences=0
+slice26 {'trailing::p11::t00': 0, 'trailing::p16::t08': 0, 'trailing::p09::t14': 0} child_occurrences=0
+slice27 {'trailing::p11::t00': 0, 'trailing::p16::t08': 0, 'trailing::p09::t14': 0} child_occurrences=0
+slice28 {'trailing::p11::t00': 0, 'trailing::p16::t08': 0, 'trailing::p09::t14': 0} child_occurrences=0
+slice29 {'trailing::p11::t00': 0, 'trailing::p16::t08': 0, 'trailing::p09::t14': 0} child_occurrences=0
+slice30 {'trailing::p11::t00': 0, 'trailing::p16::t08': 0, 'trailing::p09::t14': 0} child_occurrences=0
+slice31 {'trailing::p11::t00': 0, 'trailing::p16::t08': 0, 'trailing::p09::t14': 0} child_occurrences=0
+slice32 {'trailing::p11::t00': 0, 'trailing::p16::t08': 0, 'trailing::p09::t14': 0} child_occurrences=0
+slice33 {'trailing::p11::t00': 0, 'trailing::p16::t08': 0, 'trailing::p09::t14': 0} child_occurrences=0
+slice34 {'trailing::p11::t00': 0, 'trailing::p16::t08': 0, 'trailing::p09::t14': 0} child_occurrences=0
+outcome macro invocations after implementation
+p11_t00 1
+p16_t08 1
+p09_t14 1
+source hashes
+crates/synvelis-gateway/src/journal.rs 199FED50FEC4AD41B92D9246F4C04ECF95F35AD3F66FDE260C54F0A34D1EF0AC
+crates/synvelis-gateway/tests/formal_journal/trailing/outcomes.rs BB6832DEB64D09E219294E53EA31CA41521A49AC6A3AEAE3198A32137CAEE43B
