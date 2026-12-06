@@ -1,10 +1,12 @@
 # sv895 ubuntu test-app-gpui link budget の検証記録
 
-対象 Issue: `scarecrow173/synvelis#895`  
-対象ブランチ: `bugfix/895-ubuntu-gpui-link-budget`  
-記録開始: 2026-12-06 UTC  
-OS/Arch: Windows 11 x86_64（MINGW64_NT-10.0-26300）  
-Base SHA: `f305ab2fe81a5268ed701e17ef2c9f31974a7bea`（branch 作成直前の `origin/main`）
+- 対象 Issue: `scarecrow173/synvelis#895`
+- 対象ブランチ: `bugfix/895-ubuntu-gpui-link-budget`
+- 記録開始: 2026-12-06 UTC
+- OS/Arch: Windows 11 x86_64（MINGW64_NT-10.0-26300）
+- 初期 Base SHA: `f305ab2fe81a5268ed701e17ef2c9f31974a7bea`（branch 作成直前の `origin/main`）
+- 最終取込 Base SHA: `8e3479e8f19470af16c658b0b739d9678ca9ac28`（final CI 前に merge した `origin/main`）
+- 最終取込 merge SHA: `f52489bff3850dee9c9c6a562a2471e99660593b`
 
 ローカル検証は変更範囲の検証であり、統合検証は merge 後の対象 SHA に対する必須 CI 結果が証拠である。docs index（`docs/**/README.md`）は編集していない。Coordinator が統合時に整備する。
 
@@ -94,13 +96,15 @@ test target の feature/class 分割は構造的な削減方向になり得る�
 
 | command | OS/Arch | branch SHA | exit code | result | evidence |
 | --- | --- | --- | ---: | --- | --- |
-| `mise run lint-actions` | Windows 11 x86_64（MINGW64） | worktree diff on `f305ab2f` | 0 | Pass | actionlint pass |
-| `mise run test-ci-summary` | Windows 11 x86_64（MINGW64） | worktree diff on `f305ab2f` | 0 | Pass | 41 tests pass / 0 fail。telemetry、cleanup、guard regression を含む |
-| `MISE_ENV=ci mise run --dry-run check-app-native` | Windows 11 x86_64（MINGW64） | worktree diff on `f305ab2f` | 0 | Pass | 展開 command は `cargo check -p synvelis-app --features native --all-targets --profile ci` |
-| `MISE_ENV=ci mise run --dry-run test-app-gpui` | Windows 11 x86_64（MINGW64） | worktree diff on `f305ab2f` | 0 | Pass | 展開 command は `cargo test -p synvelis-app --features gpui-test --profile ci` |
-| `mise run --dry-run check-app-native` | Windows 11 x86_64（MINGW64） | worktree diff on `f305ab2f` | 0 | Pass | local non-CI では `--profile ci` が出ない |
-| `mise run --dry-run test-app-gpui` | Windows 11 x86_64（MINGW64） | worktree diff on `f305ab2f` | 0 | Pass | local non-CI では `--profile ci` が出ない |
-| `mise exec -- prek run --all-files` | Windows 11 x86_64（MINGW64） | worktree diff on `f305ab2f` | 0 | Pass | trim/end-of-file/YAML/TOML/private key/actionlint pass。Windows `os error 206` は出なかった |
+| `mise run lint-actions` | Windows 11 x86_64（MINGW64） | `f52489bff3850dee9c9c6a562a2471e99660593b` | 0 | Pass | actionlint pass |
+| `mise run test-ci-summary` | Windows 11 x86_64（MINGW64） | `f52489bff3850dee9c9c6a562a2471e99660593b` | 0 | Pass | 41 tests pass / 0 fail。telemetry、cleanup、guard regression を含む |
+| `MISE_ENV=ci mise run --dry-run check-app-native` | Windows 11 x86_64（MINGW64） | `f52489bff3850dee9c9c6a562a2471e99660593b` | 0 | Pass | 展開 command は `cargo check -p synvelis-app --features native --all-targets --profile ci` |
+| `MISE_ENV=ci mise run --dry-run test-app-gpui` | Windows 11 x86_64（MINGW64） | `f52489bff3850dee9c9c6a562a2471e99660593b` | 0 | Pass | 展開 command は `cargo test -p synvelis-app --features gpui-test --profile ci` |
+| `mise run --dry-run check-app-native` | Windows 11 x86_64（MINGW64） | `f52489bff3850dee9c9c6a562a2471e99660593b` | 0 | Pass | local non-CI では `--profile ci` が出ない |
+| `mise run --dry-run test-app-gpui` | Windows 11 x86_64（MINGW64） | `f52489bff3850dee9c9c6a562a2471e99660593b` | 0 | Pass | local non-CI では `--profile ci` が出ない |
+| `mise exec -- prek run --all-files` | Windows 11 x86_64（MINGW64） | `f52489bff3850dee9c9c6a562a2471e99660593b` | 0 | Pass | trim/end-of-file/YAML/TOML/private key/actionlint pass。Windows `os error 206` は出なかった |
+
+最終検証前に `origin/main` が `f305ab2f` から `8e3479e8` へ進んだため、merge commit `f52489bff3850dee9c9c6a562a2471e99660593b` で canonical command を再実行した。`ci.yml`、`mise.toml`、`tools/ci-summary.test.mjs` には upstream 側の変更がなく、contract drift はなかった。表の exit code と evidence はこの再実行結果である。
 
 補助証拠として、`lint-app-native`、`build-app-native`、`check-app-gpui`、`lint-app-gpui` でも同じ dry-run 差分を確認した。`MISE_ENV=ci` では `--profile ci` が挿入され、local non-CI では挿入されない。cargo 単独実行は canonical verification に数えていない。
 
