@@ -545,7 +545,7 @@ fn install_json(staged: &synvelis_app::engine::ScheduledTransportApplicationRepo
                 "offset_frames": install.offset_frames,
                 "absolute_apply": {"epoch": install.absolute_apply.epoch().get(), "frame": install.absolute_apply.frame()},
                 "plan_generation": install.plan_generation.get(),
-                "capability_generation": install.capability_generation.map(|generation| generation.get()),
+                "capability_generation": install.capability_generation.map(ruviform_plugin_core::CapabilityGeneration::get),
                 "correlation": install.correlation.get(),
                 "lifecycle": {"enqueue": "Queued", "terminal": "receipt-correlated"},
             })
@@ -568,6 +568,10 @@ fn command_json(staged: &synvelis_app::engine::ScheduledTransportApplicationRepo
         .collect()
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one row-finishing evidence context"
+)]
 fn finish_row_common(
     mut row: Value,
     probe: &FixtureProbe,
@@ -653,7 +657,6 @@ fn mutate_tempo_for_scheduled_install(setup: &mut ProductionSetup) {
         .unwrap();
 }
 
-#[expect(clippy::too_many_lines, reason = "linear real-ABI evidence scenario")]
 fn tempo_plan_install_row(
     probe: &FixtureProbe,
     runner: &std::ffi::OsString,

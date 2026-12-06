@@ -173,6 +173,13 @@ struct TargetTrace {
     last_seq: u64,
 }
 
+type ScheduledTargetWrites = Vec<(ParameterTargetId, TimedParamEvent)>;
+type PendingScheduledPlan = (
+    ScheduleCorrelationToken,
+    Arc<TransportPlan<EventKind>>,
+    ScheduledTargetWrites,
+);
+
 /// The PC-C3-05 RT trace adapter — owns [`ParamDispatch`] and is the
 /// single drain owner of the node report channel.
 pub struct DispatchTraceAdapter {
@@ -202,11 +209,7 @@ pub struct DispatchTraceAdapter {
     live_position: MediaTime,
     /// Minted scheduled plans whose trace evidence is withheld until
     /// atomic control-group enqueue succeeds.
-    pending_scheduled_plans: Vec<(
-        ScheduleCorrelationToken,
-        Arc<TransportPlan<EventKind>>,
-        Vec<(ParameterTargetId, TimedParamEvent)>,
-    )>,
+    pending_scheduled_plans: Vec<PendingScheduledPlan>,
 }
 
 impl DispatchTraceAdapter {
