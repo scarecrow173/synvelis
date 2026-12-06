@@ -4,7 +4,7 @@ type: "design"
 status: "approved"
 title: "ALIB-06 — WebDAV File-Server Provider 設計（synvelis-library）"
 created: "2026-11-09"
-updated: "2026-11-09"
+updated: "2026-12-06"
 owners: ["scarecrow173"]
 relations:
   source:
@@ -109,21 +109,22 @@ HTTP/File/FS/Secret の重複実装はしない（汎用化が必要なら
 
 ```rust
 pub struct WebDavConfig {
-    pub base: WebDavUrl,               // 検証済み origin（scheme+authority）
+    pub url: WebDavUrl,                // 検証済み origin（scheme+authority）
     pub root_path: String,             // browse 既定 root・locator confinement
     pub credential_key: Option<CredentialKey>,
-    pub connect_timeout: Duration,     // default 10s
-    pub io_timeout: Duration,          // socket stall 上限 default 30s
-    pub max_redirects: u32,            // default 5
 }
 
-pub struct WebDavProviderInfo {        // capability 証拠
+pub struct WebDavProviderInfo {        // 静的な capability 証拠
     pub provider: ProviderId,
     pub scheme: WebDavScheme,          // Http | Https
-    pub authority: String,             // host:port（credential-free）
+    pub authority: String,             // host:port（credential-free、port explicit）
     pub root_path: String,
-    pub tls_available: bool,           // scheme==Https で handshake 可能（trust root は ProviderContext::tls 由来）
+    pub tls_available: bool,           // scheme==Https の後続 call が verified TLS transport を使う
     pub credential_configured: bool,
+}
+
+impl WebDavProvider {
+    pub fn provider_info(&self) -> WebDavProviderInfo;
 }
 ```
 
@@ -136,6 +137,14 @@ query・fragment・非 ASCII host・空 host を拒否する。
 platform native store）から TLS session を組み立て、
 `HttpEndpoint::new_tls` 経由で送る。証明書検証失敗は
 `TlsVerification` であり、http への silent downgrade は
+しない。
+
+`provider_info` は設定済み connection の静的な capability 証拠を
+返し、network connect・TLS handshake・credential resolution を
+行わない。`authority` は userinfo を持たず、port を常に explicit
+にする。`tls_available` は `scheme == Https` の connection が
+後続の provider call で verified TLS transport を使うことだけを
+示し、server 到達性や certificate verification の成功を保証
 しない。
 
 ## 4. Locator 文法と confinement（locator.rs）
@@ -174,14 +183,14 @@ store、未設定時は platform native store）から `TlsSession`
 handshake/IO 失敗は `TransientIo`/`Offline`。handshake 中も
 後述の stall poll の deadline/cancel が効く。
 
-- `connect`: `ToSocketAddrs` 解決後 `connect_timeout` で
-  `TcpStream::connect_timeout`。`set_read_timeout`/
-  `set_write_timeout`/`set_nodelay(true)`。
+- `connect`: `ToSocketAddrs` 解決後 `CONNECT_TIMEOUT`
+  （10s、内部 const）で `TcpStream::connect_timeout`。
+  `set_read_timeout`/`set_write_timeout`/`set_nodelay(true)`。
 - stall poll: blocking socket + 短い read timeout slice
-  （既定 50ms）で `read` を retry し、各 retry で
-  `cx.cancel`/`deadline`/累積 `io_timeout` を確認する。
-  socket stall 中でも cancel/deadline が ~50ms で機能する
-  （Cancelled Fetch の中核）。timeout 超過 →
+  （`IO_POLL`=250ms、内部 const）で `read` を retry し、各 retry で
+  `cx.cancel`/`deadline`/累積 `STALL_TIMEOUT`（30s、内部 const）
+  を確認する。socket stall 中でも cancel/deadline が poll 周期で
+  機能する（Cancelled Fetch の中核）。timeout 超過 →
   `TransientIo`、cancel → `Cancelled`、deadline →
   `BudgetExceeded`。
 - request: `METHOD <encoded-path> HTTP/1.1` + `Host` +
@@ -207,8 +216,8 @@ handshake/IO 失敗は `TransientIo`/`Offline`。handshake 中も
   （scheme・host・port が全て一致）に限る — https→http
   の downgrade も http→https の scheme 変更も別 port の
   https も全て cross-origin として `InvalidRequest` で
-  拒否し、`max_redirects` 上限とループ検出（同一 URL の
-  繰返し）を持つ。**cross-origin（scheme/host/port
+  拒否し、`MAX_REDIRECTS`（4、内部 const）上限とループ検出
+  （同一 URL の繰返し）を持つ。**cross-origin（scheme/host/port
   いずれか相違）では `Authorization` を付けない** —
   same-origin のみ転送。PROPFIND/GET とも redirect
   follow（303 は GET 化 — 本 provider は GET/HEAD/
@@ -353,8 +362,8 @@ in-memory tree（`BTreeMap<path, Node>`）へ dispatch する。
   redirect（同一/別 origin fixture server への 302、
   `Location` 絶対/相対）、auth（`Authorization` 必須化・
   revoke flag・401+WWW-Authenticate）、chunked 応答、
-  stall（response を遅延/停止 — client `io_timeout` で
-  `TransientIo`）、mid-transfer disconnect（headers 後に
+  stall（response を遅延/停止 — client の `STALL_TIMEOUT` または
+  deadline で typed error）、mid-transfer disconnect（headers 後に
   socket close / 部分 body 後 close）、no-etag resource、
   weak-etag resource、Last-Modified のみ resource、大
   collection（`max_entries` 超の flat dir — 真の paging

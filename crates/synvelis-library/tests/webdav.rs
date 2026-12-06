@@ -828,6 +828,51 @@ fn capabilities_declare_contract() {
     assert_eq!(caps.access, AccessMode::ReadOnly);
 }
 
+#[test]
+fn webdav_provider_info_reports_scheme_and_auth() {
+    let hits = Arc::new(Mutex::new(0_u32));
+    let hits_in_server = hits.clone();
+    let server = MockServer::start(Arc::new(move |_| {
+        *hits_in_server.lock().unwrap() += 1;
+        404.into()
+    }));
+    let url = WebDavUrl::parse(&server.url()).expect("fixture url");
+    let mut config = WebDavConfig::new(url.clone());
+    config.root_path = "/music".to_owned();
+    config.credential_key = Some(CredentialKey::new("test-key").expect("key"));
+    let p = WebDavProvider::new(provider_id(), config).expect("provider");
+
+    let info = p.provider_info();
+    assert_eq!(info.provider, provider_id());
+    assert_eq!(info.scheme, WebDavScheme::Http);
+    assert_eq!(info.authority, format!("{}:{}", url.host(), url.port()));
+    assert_eq!(info.root_path, "/music");
+    assert!(!info.tls_available);
+    assert!(info.credential_configured);
+    assert_eq!(*hits.lock().unwrap(), 0, "provider_info must not connect");
+    let rendered = format!("{info:?}");
+    assert!(!rendered.contains("test-key"));
+    assert!(!info.authority.contains("test-key"));
+
+    // `tls_available` is a static transport capability, not a server
+    // handshake result: the same plaintext fixture authority can be
+    // reported as HTTPS-capable without any connection attempt.
+    let tls_url = WebDavUrl::parse(&server.url().replacen("http://", "https://", 1))
+        .expect("tls fixture url");
+    let tls_provider = WebDavProvider::new(provider_id(), WebDavConfig::new(tls_url.clone()))
+        .expect("tls provider");
+    let tls_info = tls_provider.provider_info();
+    assert_eq!(tls_info.scheme, WebDavScheme::Https);
+    assert_eq!(
+        tls_info.authority,
+        format!("{}:{}", tls_url.host(), tls_url.port())
+    );
+    assert_eq!(tls_info.root_path, "/");
+    assert!(tls_info.tls_available);
+    assert!(!tls_info.credential_configured);
+    assert_eq!(*hits.lock().unwrap(), 0, "provider_info must not handshake");
+}
+
 // ------------------------------------------------------------------
 // ALIB-07 fault matrix: offline / revoke / malformed wire / redirect
 // ------------------------------------------------------------------
