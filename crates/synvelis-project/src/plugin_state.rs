@@ -20,6 +20,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::fs;
 use std::io::Write;
+use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
 
 use ruviform_io_file::{
@@ -383,6 +384,57 @@ pub struct PluginStateRecord {
     pub detail: Option<String>,
 }
 
+/// Ordering key assigned to one ordered plugin-state manifest.
+///
+/// The sequence is scoped to one `(project_id, project_revision)`
+/// correlation class. It orders ordered saves within that class only;
+/// it is not evidence of capture quality, exactness, external
+/// dependency closure, save completion, or RT activation. Zero and
+/// non-integer JSON values are malformed and cannot deserialize into
+/// this type.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct PluginStateOrderingKey(NonZeroU64);
+
+impl PluginStateOrderingKey {
+    /// A key wrapping a non-zero sequence number.
+    #[must_use]
+    pub const fn new(sequence: NonZeroU64) -> Self {
+        Self(sequence)
+    }
+
+    /// The non-zero sequence number.
+    #[must_use]
+    pub const fn sequence(self) -> NonZeroU64 {
+        self.0
+    }
+}
+
+/// Parses persisted manifest bytes while preserving the schema v1
+/// optional-field boundary.
+///
+/// A missing `ordering_key` means legacy unordered bytes. A present
+/// `null` is not treated as missing: canonical ordered bytes omit the
+/// field when unordered and encode the key as a positive integer when
+/// ordered, so explicit null is malformed. Wrong types, zero,
+/// negative values, overflow, duplicate fields, and unknown top-level
+/// fields remain ordinary serde failures.
+///
+/// # Errors
+/// A human-readable parse/validation detail. Schema-version support
+/// remains the caller's responsibility so each consumer can keep its
+/// existing fail-closed error surface.
+pub fn parse_plugin_state_manifest(bytes: &[u8]) -> Result<PluginStateManifest, String> {
+    let manifest: PluginStateManifest =
+        serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
+    if let Ok(serde_json::Value::Object(fields)) = serde_json::from_slice(bytes)
+        && fields.get("ordering_key") == Some(&serde_json::Value::Null)
+    {
+        return Err("ordering_key must be a positive integer or absent".into());
+    }
+    Ok(manifest)
+}
+
 /// Versioned manifest: project identity + per-processor records.
 /// Blobs are content-addressed and referenced by digest only.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -399,6 +451,11 @@ pub struct PluginStateManifest {
     /// name).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_head: Option<String>,
+    /// Ordering metadata for ordered schema v1 bytes. Absence means a
+    /// legacy unordered manifest; it never means the earliest or latest
+    /// save. Ordered writers always publish `Some` key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ordering_key: Option<PluginStateOrderingKey>,
     /// Per-processor records, sorted by [`ProcessorId`].
     pub entries: Vec<PluginStateRecord>,
 }
@@ -906,9 +963,9 @@ impl std::error::Error for PluginStateStoreError {}
 
 /// Content-addressed plugin-state persistence: immutable blobs +
 /// immutable manifests + a mutable HEAD pointer. Manifest names are
-/// derived from content (`ps-<digest16>.json`), so re-saving
-/// identical state is idempotent and distinct states never collide
-/// on a name.
+/// derived from content (`ps-<digest16>.json`), so publishing the same
+/// immutable bytes is idempotent and distinct bytes never collide on a
+/// name.
 pub trait PluginStateStore {
     /// Publishes `bytes` as an immutable manifest, returning its
     /// content-derived name. This operation never repoints HEAD.
@@ -1526,17 +1583,20 @@ impl<P: PluginStatePort, S: PluginStateStore> PluginStateSession<P, S> {
         for processor in request.project.routing.processors.values() {
             records.push(self.capture_record(processor, request, &mut blobs));
         }
+        let summary = PluginStateQualitySummary::of(&records);
+        if request.policy == StateQualityPolicy::Strict && !summary.exact_eligible() {
+            return Err(PluginStateError::QualityRejected { summary });
+        }
+        let ordering_key =
+            self.allocate_ordering_key(request.project.project_id, request.project_revision)?;
         let manifest = PluginStateManifest {
             schema_version: PLUGIN_STATE_SCHEMA_VERSION,
             project_id: request.project.project_id,
             project_revision: request.project_revision,
             project_head: request.project_head.clone(),
+            ordering_key: Some(ordering_key),
             entries: records.clone(),
         };
-        let summary = PluginStateQualitySummary::of(&records);
-        if request.policy == StateQualityPolicy::Strict && !summary.exact_eligible() {
-            return Err(PluginStateError::QualityRejected { summary });
-        }
         let manifest_bytes = serde_json::to_vec(&manifest)
             .map_err(|e| PluginStateError::Manifest(format!("serialize: {e}")))?;
         let manifest_digest = ContentDigest::sha256(&manifest_bytes);
@@ -1613,7 +1673,7 @@ impl<P: PluginStatePort, S: PluginStateStore> PluginStateSession<P, S> {
             .read_manifest(&name)
             .map_err(PluginStateError::Store)?;
         let manifest_digest = ContentDigest::sha256(&bytes);
-        let manifest: PluginStateManifest = serde_json::from_slice(&bytes)
+        let manifest: PluginStateManifest = parse_plugin_state_manifest(&bytes)
             .map_err(|e| PluginStateError::Manifest(format!("parse {name}: {e}")))?;
         if manifest.schema_version != PLUGIN_STATE_SCHEMA_VERSION {
             return Err(PluginStateError::Manifest(format!(
@@ -1669,6 +1729,73 @@ impl<P: PluginStatePort, S: PluginStateStore> PluginStateSession<P, S> {
             records,
             missing_states,
         })
+    }
+
+    /// Allocates the next ordering key visible to this store for one
+    /// `(project_id, project_revision)` correlation class.
+    ///
+    /// The scan is deliberately fail-closed: an unreadable, wrongly
+    /// named, unparsable, or unsupported visible manifest means the
+    /// session cannot prove that its next sequence is monotonic, so it
+    /// does not publish an ordered manifest by guessing. Legacy
+    /// unordered manifests do not contribute a sequence. Stores written
+    /// before historical enumeration existed expose only HEAD through
+    /// the trait's compatibility default; persistent stores that retain
+    /// immutable history override `manifest_names` and are scanned in
+    /// full. Gaps are valid. Independent concurrent writers can still
+    /// allocate the same sequence because this trait has no atomic
+    /// ordering allocator; copy restore treats that collision as
+    /// ambiguous instead of choosing by arrival, name, digest, or time.
+    fn allocate_ordering_key(
+        &self,
+        project_id: ProjectId,
+        project_revision: u64,
+    ) -> Result<PluginStateOrderingKey, PluginStateError> {
+        let mut highest = 0_u64;
+        for name in self
+            .store
+            .manifest_names()
+            .map_err(PluginStateError::Store)?
+        {
+            let bytes = self
+                .store
+                .read_manifest(&name)
+                .map_err(PluginStateError::Store)?;
+            let expected = plugin_state_manifest_name(&bytes);
+            if expected != name {
+                return Err(PluginStateError::Manifest(format!(
+                    "ordering allocation candidate {name:?} does not match its content-derived name {expected:?}"
+                )));
+            }
+            let manifest = parse_plugin_state_manifest(&bytes).map_err(|error| {
+                PluginStateError::Manifest(format!(
+                    "ordering allocation candidate {name:?} parse: {error}"
+                ))
+            })?;
+            if manifest.schema_version != PLUGIN_STATE_SCHEMA_VERSION {
+                return Err(PluginStateError::Manifest(format!(
+                    "ordering allocation candidate {name:?} has unsupported schema_version {}",
+                    manifest.schema_version
+                )));
+            }
+            if manifest.project_id == project_id
+                && manifest.project_revision == project_revision
+                && let Some(key) = manifest.ordering_key
+            {
+                highest = highest.max(key.sequence().get());
+            }
+        }
+        let sequence = highest.checked_add(1).ok_or_else(|| {
+            PluginStateError::Manifest(format!(
+                "ordering key sequence exhausted for project {project_id} revision {project_revision}"
+            ))
+        })?;
+        let Some(sequence) = NonZeroU64::new(sequence) else {
+            return Err(PluginStateError::Manifest(
+                "ordering key sequence zero is invalid".into(),
+            ));
+        };
+        Ok(PluginStateOrderingKey::new(sequence))
     }
 
     /// One save record: an `Unresolved` binding or absent live

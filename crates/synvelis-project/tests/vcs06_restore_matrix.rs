@@ -512,6 +512,7 @@ fn write_plugin_state_generation(
         project_id: c.live().project_id,
         project_revision,
         project_head,
+        ordering_key: None,
         entries: vec![PluginStateRecord {
             processor_id,
             binding: None,
@@ -548,6 +549,7 @@ fn plugin_state_manifest_and_blobs_are_copied() {
         project_id: c.live().project_id,
         project_revision: c.live_revision().0,
         project_head: None,
+        ordering_key: None,
         entries: vec![PluginStateRecord {
             processor_id: pid,
             binding: None,

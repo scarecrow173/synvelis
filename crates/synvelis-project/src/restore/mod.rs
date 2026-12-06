@@ -38,8 +38,8 @@ use crate::{
     ProjectId, ProjectRevision,
     plugin_state::{
         DirectoryPluginStateStore, InMemoryPluginStateStore, PLUGIN_STATE_SCHEMA_VERSION,
-        PluginStateManifest, PluginStateOutcome, PluginStateStore, digest_hex, is_manifest_name,
-        plugin_state_manifest_name,
+        PluginStateManifest, PluginStateOrderingKey, PluginStateOutcome, PluginStateStore,
+        digest_hex, is_manifest_name, parse_plugin_state_manifest, plugin_state_manifest_name,
     },
     project::Project,
     snapshot::{
@@ -974,7 +974,7 @@ fn parse_plugin_state_candidate(
         });
     }
     let manifest: PluginStateManifest =
-        serde_json::from_slice(bytes).map_err(|e| RestoreError::PluginStateSelection {
+        parse_plugin_state_manifest(bytes).map_err(|e| RestoreError::PluginStateSelection {
             detail: format!("plugin manifest candidate {name:?} parse: {e}"),
         })?;
     if manifest.schema_version != PLUGIN_STATE_SCHEMA_VERSION {
@@ -1041,12 +1041,57 @@ fn select_plugin_state_manifest(
                 .map(|(name, _, _)| name.as_str())
                 .collect::<Vec<_>>()
                 .join(", ");
-            Err(RestoreError::PluginStateSelection {
-                detail: format!(
-                    "{count} immutable plugin manifests correlate with project revision {}: {names}",
-                    correlation.revision.0
-                ),
-            })
+            let mut unordered = 0_usize;
+            let mut seen_keys = BTreeSet::new();
+            let mut duplicate_key: Option<PluginStateOrderingKey> = None;
+            let mut highest: Option<(PluginStateOrderingKey, usize)> = None;
+            for (index, (_, _, manifest)) in matches.iter().enumerate() {
+                match manifest.ordering_key {
+                    Some(key) => {
+                        if !seen_keys.insert(key) && duplicate_key.is_none() {
+                            duplicate_key = Some(key);
+                        }
+                        if highest.is_none_or(|(best, _)| key > best) {
+                            highest = Some((key, index));
+                        }
+                    }
+                    None => unordered += 1,
+                }
+            }
+
+            if unordered > 0 {
+                let class = if unordered == matches.len() {
+                    "legacy unordered candidate sets are ambiguous"
+                } else {
+                    "legacy/ordered mixed candidate sets are ambiguous"
+                };
+                return Err(RestoreError::PluginStateSelection {
+                    detail: format!(
+                        "{count} immutable plugin manifests correlate with project revision {} but {} candidate(s) lack ordering metadata; {class}: {}",
+                        correlation.revision.0, unordered, names
+                    ),
+                });
+            }
+            if let Some(key) = duplicate_key {
+                return Err(RestoreError::PluginStateSelection {
+                    detail: format!(
+                        "{count} immutable plugin manifests correlate with project revision {} but duplicate ordering key {}: {}",
+                        correlation.revision.0,
+                        key.sequence(),
+                        names
+                    ),
+                });
+            }
+            let Some((_key, index)) = highest else {
+                return Err(RestoreError::PluginStateSelection {
+                    detail: format!(
+                        "{count} immutable plugin manifests correlate with project revision {} but no total ordering key exists: {}",
+                        correlation.revision.0, names
+                    ),
+                });
+            };
+            let (_name, bytes, manifest) = matches.swap_remove(index);
+            Ok(SelectedPluginStateManifest { bytes, manifest })
         }
     }
 }
@@ -1845,7 +1890,7 @@ fn read_plugin_report(staging: &Path, req: &RestoreRequest) -> Option<RestorePlu
     let store = DirectoryPluginStateStore::create(staging.join("plugin-state")).ok()?;
     let head = store.head().ok()??;
     let bytes = PluginStateStore::read_manifest(&store, &head).ok()?;
-    let manifest: PluginStateManifest = serde_json::from_slice(&bytes).ok()?;
+    let manifest: PluginStateManifest = parse_plugin_state_manifest(&bytes).ok()?;
     let blobs = manifest
         .entries
         .iter()

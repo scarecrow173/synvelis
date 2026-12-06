@@ -306,6 +306,26 @@ fn write_plugin_state_generation(
     project_head: Option<String>,
     blob: &[u8],
 ) -> (String, Vec<u8>, ContentDigest) {
+    write_plugin_state_generation_with_ordering(
+        store,
+        c,
+        processor_id,
+        project_revision,
+        project_head,
+        None,
+        blob,
+    )
+}
+
+fn write_plugin_state_generation_with_ordering(
+    store: &mut DirectoryPluginStateStore,
+    c: &ProjectController,
+    processor_id: ProcessorId,
+    project_revision: u64,
+    project_head: Option<String>,
+    ordering_key: Option<PluginStateOrderingKey>,
+    blob: &[u8],
+) -> (String, Vec<u8>, ContentDigest) {
     let blob_digest = ContentDigest::sha256(blob);
     store.put_blob(&blob_digest, blob).unwrap();
     let manifest = PluginStateManifest {
@@ -313,6 +333,7 @@ fn write_plugin_state_generation(
         project_id: c.live().project_id,
         project_revision,
         project_head,
+        ordering_key,
         entries: vec![PluginStateRecord {
             processor_id,
             binding: None,
@@ -330,6 +351,10 @@ fn write_plugin_state_generation(
     let manifest_bytes = serde_json::to_vec(&manifest).unwrap();
     let manifest_name = store.save_manifest(&manifest_bytes).unwrap();
     (manifest_name, manifest_bytes, blob_digest)
+}
+
+fn ordering_key(sequence: u64) -> PluginStateOrderingKey {
+    PluginStateOrderingKey::new(std::num::NonZeroU64::new(sequence).unwrap())
 }
 
 fn restore_with_source(
@@ -793,6 +818,130 @@ fn saved_project_head_mismatch_remains_fail_closed() {
     let err = copy_error(snapshot, &source, "neg-head-mismatch");
     assert!(
         matches!(err, RestoreError::PluginStateSelection { .. }),
+        "{err:?}"
+    );
+    let _ = std::fs::remove_dir_all(&store_dir);
+}
+
+#[test]
+fn ordered_vcs_candidates_select_highest_key_independent_of_enumeration() {
+    let (c, processor) = plugin_project();
+    let revision = c.live_revision();
+    let snapshot = committed_snapshot(&c, envelope_bytes(&c), "ordered-commit");
+    let store_dir = tmp_dir("ordered-store");
+    let mut store = DirectoryPluginStateStore::create(&store_dir).unwrap();
+    let (old_name, old_bytes, old_digest) = write_plugin_state_generation_with_ordering(
+        &mut store,
+        &c,
+        processor,
+        revision.0,
+        None,
+        Some(ordering_key(1)),
+        b"ordered-old",
+    );
+    let (new_name, new_bytes, new_digest) = write_plugin_state_generation_with_ordering(
+        &mut store,
+        &c,
+        processor,
+        revision.0,
+        None,
+        Some(ordering_key(2)),
+        b"ordered-new",
+    );
+    let mut blobs = BTreeMap::new();
+    blobs.insert(old_digest.to_string(), b"ordered-old".to_vec());
+    blobs.insert(new_digest.to_string(), b"ordered-new".to_vec());
+    let forward = vec![(old_name, old_bytes), (new_name.clone(), new_bytes.clone())];
+    let mut reverse = forward.clone();
+    reverse.reverse();
+
+    for (tag, candidates) in [("forward", forward), ("reverse", reverse)] {
+        let source = ScriptPluginState {
+            head: (new_name.clone(), new_bytes.clone()),
+            candidates,
+            blobs: blobs.clone(),
+        };
+        let (result, parent, dest) = restore_with_source(snapshot.clone(), &source, tag);
+        result.expect("distinct ordered candidates select the highest key");
+        let copied_store = DirectoryPluginStateStore::create(dest.join("plugin-state")).unwrap();
+        let copied_head = copied_store.head().unwrap().unwrap();
+        assert_eq!(
+            PluginStateStore::read_manifest(&copied_store, &copied_head).unwrap(),
+            new_bytes,
+            "{tag}: enumeration order must not change the selected bytes"
+        );
+        let _ = std::fs::remove_dir_all(&parent);
+    }
+    let _ = std::fs::remove_dir_all(&store_dir);
+}
+
+#[test]
+fn duplicate_mixed_and_malformed_ordering_candidates_fail_closed() {
+    let (c, processor) = plugin_project();
+    let revision = c.live_revision();
+    let snapshot = committed_snapshot(&c, envelope_bytes(&c), "ordered-negative-commit");
+    let store_dir = tmp_dir("ordered-negative-store");
+    let mut store = DirectoryPluginStateStore::create(&store_dir).unwrap();
+    let (_legacy_name, legacy_bytes, legacy_digest) =
+        write_plugin_state_generation(&mut store, &c, processor, revision.0, None, b"legacy-state");
+    let (_ordered_name, ordered_bytes, ordered_digest) =
+        write_plugin_state_generation_with_ordering(
+            &mut store,
+            &c,
+            processor,
+            revision.0,
+            None,
+            Some(ordering_key(2)),
+            b"ordered-state",
+        );
+    let mut blobs = BTreeMap::new();
+    blobs.insert(legacy_digest.to_string(), b"legacy-state".to_vec());
+    blobs.insert(ordered_digest.to_string(), b"ordered-state".to_vec());
+    let source = |candidates: Vec<(String, Vec<u8>)>| ScriptPluginState {
+        head: (
+            plugin_state_manifest_name(&ordered_bytes),
+            ordered_bytes.clone(),
+        ),
+        candidates,
+        blobs: blobs.clone(),
+    };
+    let named = |bytes: &Vec<u8>| (plugin_state_manifest_name(bytes), bytes.clone());
+
+    let mut duplicate_manifest: PluginStateManifest =
+        serde_json::from_slice(&ordered_bytes).unwrap();
+    duplicate_manifest.entries[0].stored_at = "duplicate-key".into();
+    let duplicate_bytes = serde_json::to_vec(&duplicate_manifest).unwrap();
+    let err = copy_error(
+        snapshot.clone(),
+        &source(vec![named(&ordered_bytes), named(&duplicate_bytes)]),
+        "dup-ordering-key",
+    );
+    assert!(
+        matches!(err, RestoreError::PluginStateSelection { ref detail } if detail.contains("duplicate ordering key")),
+        "{err:?}"
+    );
+
+    let err = copy_error(
+        snapshot.clone(),
+        &source(vec![named(&legacy_bytes), named(&ordered_bytes)]),
+        "mixed-ordering-key",
+    );
+    assert!(
+        matches!(err, RestoreError::PluginStateSelection { ref detail } if detail.contains("lack ordering metadata")),
+        "{err:?}"
+    );
+
+    let malformed_text = String::from_utf8(ordered_bytes.clone())
+        .unwrap()
+        .replace("\"ordering_key\":2", "\"ordering_key\":0");
+    let malformed_bytes = malformed_text.into_bytes();
+    let err = copy_error(
+        snapshot,
+        &source(vec![named(&malformed_bytes)]),
+        "malformed-ordering-key",
+    );
+    assert!(
+        matches!(err, RestoreError::PluginStateSelection { ref detail } if detail.contains("parse")),
         "{err:?}"
     );
     let _ = std::fs::remove_dir_all(&store_dir);
