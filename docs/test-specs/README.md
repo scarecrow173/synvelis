@@ -603,3 +603,4 @@ Directory: `docs/test-specs`
 | TESTSPEC-aiT127s1Tm03Sched | TIM-03 S1 scheduled transport command | approved | [tim03-s1-scheduled-transport-command.md](./tim03-s1-scheduled-transport-command.md) |
 | TSPEC-Sv128Tim04ProjectSwitchReattach01 | sv128 TIM-04 project-switch engine re-attach test spec | approved | [tim04-project-switch-reattach.md](./tim04-project-switch-reattach.md) |
 | TESTSPEC-Tim04PluginStateOrderingMigration01 | TIM-04 plugin state ordering migration test spec | approved | [tim04-plugin-state-ordering-migration.md](./tim04-plugin-state-ordering-migration.md) |
+| TESTSPEC-aiT127s2Tm03Plan | TIM-03 S2 scheduled plan control | approved | [tim03-s2-scheduled-plan-control.md](./tim03-s2-scheduled-plan-control.md) |

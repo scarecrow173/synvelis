@@ -470,3 +470,4 @@ Directory: `docs/designs`
 | DESIGN-aiD127s1Tm03SchedCmd | TIM-03 S1 scheduled transport command | approved | [tim03-s1-scheduled-transport-command.md](./tim03-s1-scheduled-transport-command.md) |
 | DESIGN-Sv128Tim04ProjectSwitchReattach01 | sv128 TIM-04 project-switch engine re-attach design | approved | [tim04-project-switch-reattach.md](./tim04-project-switch-reattach.md) |
 | DESIGN-Tim04PluginStateOrderingMigration01 | TIM-04 plugin state ordering migration design | approved | [tim04-plugin-state-ordering-migration.md](./tim04-plugin-state-ordering-migration.md) |
+| DESIGN-aiD127s2Tm03PlanCtl | TIM-03 S2 scheduled plan control | approved | [tim03-s2-scheduled-plan-control.md](./tim03-s2-scheduled-plan-control.md) |

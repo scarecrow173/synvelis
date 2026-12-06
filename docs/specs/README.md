@@ -314,6 +314,7 @@ Directory: `docs/specs`
 | SPEC-wVS4pCX5veOtjhEh013pJ0 | X — Recorded Source→Generic Playback/Export integration with Frame/ID/Content integrity | approved | [x-recorded-verified-source-playback-export.md](./x-recorded-verified-source-playback-export.md) |
 | SPEC-Sv128Tim04ProjectSwitchReattach01 | sv128 TIM-04 project-switch engine re-attach | approved | [tim04-project-switch-reattach.md](./tim04-project-switch-reattach.md) |
 | SPEC-Tim04PluginStateOrderingMigration01 | TIM-04 plugin state ordering migration spec | approved | [tim04-plugin-state-ordering-migration.md](./tim04-plugin-state-ordering-migration.md) |
+| SPEC-aiS127s2Tm03PlanCtl | TIM-03 S2 scheduled plan control | approved | [tim03-s2-scheduled-plan-control.md](./tim03-s2-scheduled-plan-control.md) |
 
 ## Settled <!-- doc-suite:settled-index -->
 
