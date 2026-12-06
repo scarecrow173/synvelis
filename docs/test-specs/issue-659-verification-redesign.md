@@ -594,3 +594,15 @@ Pass は実走した対象 SHA・入力領域の成功だけに対応する。�
 | SV659-S32-M1 | first outcome 優先順位に効く mutation を native と今回追加した child shard で検出し、byte-for-byte revert、post-revert の再検証を記録する |
 
 Pass は実走した対象 SHA・入力領域の成功だけに対応する。親行と diagnostic run は coverage に二重計上せず、未完走は Required / NotRun のまま原因分類と次分解を持つ。全域が完走するまで全域 Sync Commit は更新しない。
+
+## slice 33 K-GJ-01 short-tail の追加 parent 一般化
+
+| ID | 検証 |
+| --- | --- |
+| SV659-S33-D1 | 対象 parent が slice 32 後の coverage 上 Required / NotRun で、同じ short-tail helper が先頭3結果を落とさず適用できることを [target audit](../../evidence/sv659/slice33-target-audit.json) で確認する。選定が `T=0` 下端の次、`T=8` 中間、`T=15` 上限境界を含み、`(P,T)` と `n` の根拠を持つこと、3件とも trailing parent に存在し outcomes macro 一覧になかったこと、production seam、wire 検査順、oracle、unwinding assertion が変わらないことを確認する |
+| SV659-S33-K1 | [置換 matrix](../../evidence/sv659/slice33-matrix.tsv) の親3件が Required / NotRun であること、先頭の CRC 不一致・seq 不一致・受理が親内で排他的かつ網羅的であること、合計493件になることを [coverage audit](../../evidence/sv659/slice33-coverage-audit.json) で確認する |
+| SV659-S33-K2 | 正規 Kani 入口で `trailing::outcomes::p09_t00`、`trailing::outcomes::p14_t08`、`trailing::outcomes::p01_t15` 配下を選ぶ。各子の failed checks、成功文字列、300秒以内の Verification Time、timeout、unwinding failure、OOM、内部停滞の区別を記録する |
+| SV659-S33-R1 | len00〜19、先頭拒否2件、class outcome 代表、K-GJ-02/03、slice 20〜32 の代表、Windows の package/native lane・prek を記録する |
+| SV659-S33-M1 | first outcome 優先順位に効く mutation を native と今回追加した child shard で検出し、byte-for-byte revert、post-revert の再検証を記録する |
+
+Pass は実走した対象 SHA・入力領域の成功だけに対応する。親行と diagnostic run は coverage に二重計上せず、未完走は Required / NotRun のまま原因分類と次分解を持つ。全域が完走するまで全域 Sync Commit は更新しない。

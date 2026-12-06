@@ -1,0 +1,201 @@
+{
+  "schema": "syn.sv659.slice33-target-selection/v1",
+  "base_origin_main": "f305ab2fe81a5268ed701e17ef2c9f31974a7bea",
+  "slice32_merged_head": "f305ab2fe81a5268ed701e17ef2c9f31974a7bea",
+  "post_slice32_relevant_drift": "none。dispatch 時点で HEAD と origin/main がともに f305ab2fe81a5268ed701e17ef2c9f31974a7bea であり、探索時点の正本と一致する。formal_journal、対象 docs、evidence/sv659、journal.rs に未解決の drift は確認していない",
+  "worker_start_live_kani_check": "evidence/sv659/slice33-wsl-precheck.txt。WSL available memory は約30 GiB で、31 GiB 級 RSS の CBMC/Kani process と Windows cbmc.exe/kani.exe は観測されなかった。audio-lens#274 や手動 CBMC を含む live workload はないものとして扱う",
+  "open_pr_overlap_check": "open PR #896 / synvelis#127 の files は app/player/TIM-03 docs/evidence に限定され、この slice の lease と重ならないことを gh pr view で確認した",
+  "selection_rule": "T < 16 の未分解 parent から、同一 short-tail helper が first outcome を落とさず適用でき、T=0 下端の次候補、T=8 中間の次候補、T=15 上限境界に連続する次候補を1件ずつ選ぶ。対象は task spec で trailing::p09::t00、trailing::p14::t08、trailing::p01::t15 に固定済みであり、Worker は別 parent へ選び直さない",
+  "dispatch_time_coverage_recalculation": {
+    "short_tail_parent_rows_in_slice18": 280,
+    "decomposed_short_tail_parents_before_slice33": 29,
+    "not_decomposed_short_tail_parents_before_slice33": 251,
+    "already_passed_or_diagnosed_monolithic_parents": 3,
+    "undecomposed_required_notrun_parents_before_slice33": 248,
+    "count_basis": "slice18 matrix の T < 16 parent 280件を正本に、dispatch時点の outcomes macro に存在する29件を分解済みと数える。未分解251件のうち3件は monolithic parent として Pass/診断済み、248件が Required / NotRun の分解候補である。親行と子行は coverage で二重計上しない"
+  },
+  "slice32_accounting_reconfirmation": {
+    "merged_rows": 487,
+    "merged_pass_rows": 156,
+    "merged_required_notrun_rows": 331,
+    "merged_fail_rows": 0,
+    "source": "evidence/sv659/slice32-coverage-audit.json。docs/test-specs、docs/designs、docs/specs の slice32 記述と一致することを確認した"
+  },
+  "excluded_existing_short_tail_parents": [
+    "trailing::p24::t00",
+    "trailing::p20::t04",
+    "trailing::p00::t00",
+    "trailing::p05::t07",
+    "trailing::p09::t15",
+    "trailing::p01::t00",
+    "trailing::p06::t08",
+    "trailing::p10::t14",
+    "trailing::p02::t00",
+    "trailing::p07::t08",
+    "trailing::p08::t15",
+    "trailing::p03::t00",
+    "trailing::p08::t08",
+    "trailing::p07::t15",
+    "trailing::p04::t00",
+    "trailing::p09::t08",
+    "trailing::p06::t15",
+    "trailing::p05::t00",
+    "trailing::p10::t08",
+    "trailing::p05::t15",
+    "trailing::p06::t00",
+    "trailing::p11::t08",
+    "trailing::p04::t15",
+    "trailing::p07::t00",
+    "trailing::p12::t08",
+    "trailing::p03::t15",
+    "trailing::p08::t00",
+    "trailing::p13::t08",
+    "trailing::p02::t15"
+  ],
+  "excluded_already_passed_or_diagnosed_parents": [
+    "trailing::p00::t01",
+    "trailing::p23::t00",
+    "trailing::p23::t01"
+  ],
+  "selected": [
+    {
+      "parent": "trailing::p09::t00",
+      "n": 29,
+      "P": 9,
+      "T": 0,
+      "slice18_matrix_line": 263,
+      "trailing_rs_lines": "297-306",
+      "selection_band": "lower_end_after_t00",
+      "selection_rationale": "T=0 の下端では P00/T00からP08/T00まで分解済みなので、次の最短 parent。n=29 は trailing byte を持たない非零 payload の下端形状を代表する",
+      "source_requirement": "Required",
+      "source_verdict": "NotRun",
+      "parent_present_in_trailing_macro": true,
+      "present_in_outcome_macro_before_change": false,
+      "same_short_tail_shape": true,
+      "outcome_partition": [
+        "first_bad_checksum",
+        "first_sequence_gap",
+        "first_accepted"
+      ],
+      "partition_coverage_basis": "完全な先頭フレームに対し、stored checksum != computed checksum、checksum 一致かつ seq != 0、checksum 一致かつ seq == 0 の3領域は排他的かつ網羅的。CRC 不一致は独立 CRC との非零 xor 差分で構成し、payload と残り byte の任意性、prefix、受理数、payload equality、0起点 seq、verified prefix 再 replay を落とさない。T < 16 では第2ヘッダーへ到達しないため受理後 stop は trailing byte 数だけで決まり、T=0 なら CleanEnd、T>0 なら TornTail である",
+      "exact_child_filters": [
+        "trailing::outcomes::p09_t00::first_bad_checksum",
+        "trailing::outcomes::p09_t00::first_sequence_gap",
+        "trailing::outcomes::p09_t00::first_accepted"
+      ],
+      "duplicate_existing_child_filters": []
+    },
+    {
+      "parent": "trailing::p14::t08",
+      "n": 42,
+      "P": 14,
+      "T": 8,
+      "slice18_matrix_line": 341,
+      "trailing_rs_lines": "343-351",
+      "selection_band": "intermediate",
+      "selection_rationale": "T=8 の中間帯では P06/T08からP13/T08まで分解済みなので、payload 14 byte の次形状。n=42 は非零 payload と 16 byte 未満の trailing byte が中程度に混在する",
+      "source_requirement": "Required",
+      "source_verdict": "NotRun",
+      "parent_present_in_trailing_macro": true,
+      "present_in_outcome_macro_before_change": false,
+      "same_short_tail_shape": true,
+      "outcome_partition": [
+        "first_bad_checksum",
+        "first_sequence_gap",
+        "first_accepted"
+      ],
+      "partition_coverage_basis": "完全な先頭フレームに対し、stored checksum != computed checksum、checksum 一致かつ seq != 0、checksum 一致かつ seq == 0 の3領域は排他的かつ網羅的。CRC 不一致は独立 CRC との非零 xor 差分で構成し、payload と残り byte の任意性、prefix、受理数、payload equality、0起点 seq、verified prefix 再 replay を落とさない。T < 16 では第2ヘッダーへ到達しないため受理後 stop は trailing byte 数だけで決まり、T=0 なら CleanEnd、T>0 なら TornTail である",
+      "exact_child_filters": [
+        "trailing::outcomes::p14_t08::first_bad_checksum",
+        "trailing::outcomes::p14_t08::first_sequence_gap",
+        "trailing::outcomes::p14_t08::first_accepted"
+      ],
+      "duplicate_existing_child_filters": []
+    },
+    {
+      "parent": "trailing::p01::t15",
+      "n": 36,
+      "P": 1,
+      "T": 15,
+      "slice18_matrix_line": 84,
+      "trailing_rs_lines": "207-220",
+      "selection_band": "t15_boundary",
+      "selection_rationale": "T=15 は header-only 領域 T=16 の直前にある short-tail 上限境界。既分解は P09/T15 から P02/T15 まで降順に進んでいるため、n=36 の payload 1 byte はその次候補である",
+      "source_requirement": "Required",
+      "source_verdict": "NotRun",
+      "parent_present_in_trailing_macro": true,
+      "present_in_outcome_macro_before_change": false,
+      "same_short_tail_shape": true,
+      "outcome_partition": [
+        "first_bad_checksum",
+        "first_sequence_gap",
+        "first_accepted"
+      ],
+      "partition_coverage_basis": "完全な先頭フレームに対し、stored checksum != computed checksum、checksum 一致かつ seq != 0、checksum 一致かつ seq == 0 の3領域は排他的かつ網羅的。CRC 不一致は独立 CRC との非零 xor 差分で構成し、payload と残り byte の任意性、prefix、受理数、payload equality、0起点 seq、verified prefix 再 replay を落とさない。T < 16 では第2ヘッダーへ到達しないため受理後 stop は trailing byte 数だけで決まり、T=0 なら CleanEnd、T>0 なら TornTail である",
+      "exact_child_filters": [
+        "trailing::outcomes::p01_t15::first_bad_checksum",
+        "trailing::outcomes::p01_t15::first_sequence_gap",
+        "trailing::outcomes::p01_t15::first_accepted"
+      ],
+      "duplicate_existing_child_filters": []
+    }
+  ],
+  "frozen_exact_child_shard_ids": [
+    "trailing::outcomes::p09_t00::first_bad_checksum",
+    "trailing::outcomes::p09_t00::first_sequence_gap",
+    "trailing::outcomes::p09_t00::first_accepted",
+    "trailing::outcomes::p14_t08::first_bad_checksum",
+    "trailing::outcomes::p14_t08::first_sequence_gap",
+    "trailing::outcomes::p14_t08::first_accepted",
+    "trailing::outcomes::p01_t15::first_bad_checksum",
+    "trailing::outcomes::p01_t15::first_sequence_gap",
+    "trailing::outcomes::p01_t15::first_accepted"
+  ],
+  "invariants_not_to_change": [
+    "production seam",
+    "wire format",
+    "wire 検査順",
+    "oracle",
+    "unwinding assertion",
+    "Authorization/Recording/Recovery 契約",
+    "Sync Commit"
+  ],
+  "proof_shape": "fixed-length const-generic partition、symbolic bytes、explicit StopReason oracle、replay-prefix checks、fixed unwinding=48。既存 short_tail_outcomes! macro invocation の追加だけを行い、monolithic parent harness は削除しない",
+  "coverage_validation": {
+    "parents_absent_from_slice19_to_slice32_replacements": true,
+    "replacement_matrices_checked": [
+      "slice19-matrix.tsv",
+      "slice20-matrix.tsv",
+      "slice21-matrix.tsv",
+      "slice22-matrix.tsv",
+      "slice23-matrix.tsv",
+      "slice24-matrix.tsv",
+      "slice25-matrix.tsv",
+      "slice26-matrix.tsv",
+      "slice27-matrix.tsv",
+      "slice28-matrix.tsv",
+      "slice29-matrix.tsv",
+      "slice30-matrix.tsv",
+      "slice31-matrix.tsv",
+      "slice32-matrix.tsv"
+    ],
+    "all_parents_present_in_trailing_macro": true,
+    "all_parents_absent_from_outcome_macro_before_change": true,
+    "all_source_rows_required_notrun": true,
+    "new_child_filters": [
+      "trailing::outcomes::p09_t00::first_bad_checksum",
+      "trailing::outcomes::p09_t00::first_sequence_gap",
+      "trailing::outcomes::p09_t00::first_accepted",
+      "trailing::outcomes::p14_t08::first_bad_checksum",
+      "trailing::outcomes::p14_t08::first_sequence_gap",
+      "trailing::outcomes::p14_t08::first_accepted",
+      "trailing::outcomes::p01_t15::first_bad_checksum",
+      "trailing::outcomes::p01_t15::first_sequence_gap",
+      "trailing::outcomes::p01_t15::first_accepted"
+    ],
+    "new_child_filters_absent_from_slice18_to_slice32": true,
+    "duplicate_child_filters_within_selection": []
+  },
+  "generated_at": "2026-12-06T05:22:02Z",
+  "frozen_before_proof_code_change": true
+}
