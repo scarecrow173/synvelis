@@ -1,0 +1,17 @@
+== test-tim03-stateful-boundary ==
+exit=0
+== test-tim03-fault-isolation ==
+exit=0
+== test-tim03-automation-frame-matrix ==
+exit=0
+== test-tim03-capability-matrix ==
+exit=0
+== test-tim03-loop-automation-coexistence ==
+exit=0
+== test-tim03-instrument-transport ==
+exit=0
+== test-tim03-production-transport ==
+exit=0
+== test-pc-c4-l1 ==
+exit=0
+DONE

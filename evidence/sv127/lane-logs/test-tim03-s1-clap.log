@@ -1,0 +1,9 @@
+[test] $ cargo test --locked -p synvelis-app --test tim03_l1_arbitrary_interior_scheduling -- --ignored --test-threads=1 --nocapture clap_arbitrary_interior_scheduling
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.56s
+     Running tests\tim03_l1_arbitrary_interior_scheduling.rs (target\debug\deps\tim03_l1_arbitrary_interior_scheduling-45af83c9af78e63b.exe)
+
+running 1 test
+test clap_arbitrary_interior_scheduling ... tim03-l1-arbitrary-interior-scheduling {"descriptor":{"id":"org.ruviform-test.clap-test-instrument","name":"test_instrument"},"evidence_path":"G:\\orca\\workspaces\\synvelis\\sv127-tim03-s1\\crates\\synvelis-app\\../..\\evidence/sv127/tim03-s1-arbitrary-interior-scheduling\\clap.jsonl","fake_evidence_promoted":false,"format":"clap","pass_rows":29,"rows":35,"schema":"tim03-arbitrary-interior-scheduling/v1"}
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 7.39s

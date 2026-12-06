@@ -40,8 +40,8 @@ use std::rc::Rc;
 use ruviform_audio::typed::{ProcessError, SharedStatusSnapshot};
 use ruviform_audio_core::AudioFormat;
 use ruviform_media_core::{
-    EngineFrame, MediaDuration, MediaRange, MediaTime, MidiEvent, TimeBase, TransportCommand,
-    TransportSpan,
+    EngineFrame, MediaDuration, MediaRange, MediaTime, MidiEvent, ScheduleCorrelationToken,
+    TimeBase, TransportCommand, TransportSpan,
 };
 use ruviform_media_reader::PrefetchConfig;
 
@@ -53,7 +53,8 @@ use synvelis_player::probe_trace::{ProbeTraceBridge, ProbeTraceControlBridge};
 use synvelis_player::process_boundary::{BoundaryPoint, ProcessBoundaryPlan};
 use synvelis_player::resolver::{self, PreparedClip};
 use synvelis_player::routing_control::{
-    BoundaryStageError, RoutingControlDispatch, RoutingControlPlane,
+    BoundaryStageError, RoutingControlDispatch, RoutingControlPlane, ScheduledControlBatch,
+    ScheduledTransportControl,
 };
 use synvelis_player::routing_engine::{
     ObservedBlock, PreparedRouting, RoutingDeps, RoutingEngine, RoutingPrepare, RoutingRt,
@@ -234,6 +235,111 @@ pub struct TransportConversionEvidence {
     pub media: MediaTime,
 }
 
+/// The public window-relative apply coordinate for scheduled transport
+/// commands. The half-open upcoming window is `[0, window_frames)`;
+/// absolute engine frames and clock epochs remain evidence outputs,
+/// never reusable caller inputs.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct WindowSchedule {
+    /// Offset in frames from the next observed window head.
+    pub offset_frames: u32,
+}
+
+impl WindowSchedule {
+    /// Constructs a window-relative schedule coordinate.
+    #[must_use]
+    pub const fn new(offset_frames: u32) -> Self {
+        Self { offset_frames }
+    }
+}
+
+/// The canonical window-head coordinate. Existing
+/// [`SessionRoutingEngine::control_apply_transport`] remains the legacy
+/// head-only path rather than becoming a wrapper in this slice.
+pub const WINDOW_HEAD: WindowSchedule = WindowSchedule::new(0);
+
+/// One transport command plus its window-relative apply coordinate.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct ScheduledTransportApplicationCommand {
+    /// Beat-domain public transport intent.
+    pub command: TransportApplicationCommand,
+    /// Apply coordinate relative to the next observed window head.
+    pub schedule: WindowSchedule,
+}
+
+/// Future automation evaluation input reserved by the TIM-03 design.
+/// S1 recognizes but rejects it explicitly; it is never silently ignored.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct ScheduledAutomationApplication {
+    /// Beat-domain evaluation instant.
+    pub position: BeatPoint,
+    /// Apply coordinate relative to the next observed window head.
+    pub schedule: WindowSchedule,
+}
+
+/// Commands-only scheduled transport application request. The optional
+/// fields preserve the approved TIM-03 surface shape; S1 returns a typed
+/// unsupported rejection when either is `Some`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ScheduledTransportApplicationRequest {
+    /// Commands in semantic caller batch order.
+    pub commands: Vec<ScheduledTransportApplicationCommand>,
+    /// Future scheduled automation evaluation input.
+    pub automation: Option<ScheduledAutomationApplication>,
+    /// Future window-relative musical-plan install coordinate.
+    pub musical_plan_install: Option<WindowSchedule>,
+}
+
+/// Which optional scheduled request field S1 does not implement.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum ScheduledUnsupportedField {
+    /// Scheduled automation evaluation.
+    Automation,
+    /// Scheduled musical plan install.
+    MusicalPlanInstall,
+}
+
+/// Correlation-bearing staging evidence for one scheduled command.
+/// This is enqueue/staging evidence, not proof of application; terminal
+/// upstream receipts or typed rejections decide the outcome.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct ScheduledCommandEvidence {
+    /// Public window-relative coordinate supplied by the caller.
+    pub schedule: WindowSchedule,
+    /// Absolute epoch-scoped frame materialized by the control surface.
+    /// It is diagnostic evidence and must not be fed back as input.
+    pub absolute_apply: EngineFrame,
+    /// Converted transport command staged upstream.
+    pub command: TransportCommand,
+    /// Consumer-minted non-zero correlation token echoed by upstream.
+    pub correlation: ScheduleCorrelationToken,
+}
+
+/// Typed evidence from one commands-only scheduled transport call.
+#[derive(Clone, Debug)]
+pub struct ScheduledTransportApplicationReport {
+    /// Processor whose boundary session accepted the atomic group.
+    pub processor: ProcessorId,
+    /// Control-surface routing generation.
+    pub generation: u64,
+    /// Predicted node-cursor start of the upcoming window.
+    pub call_start: EngineFrame,
+    /// Upcoming window length in frames.
+    pub window_frames: u32,
+    /// Verified attach-time frame base used for every conversion.
+    pub frame_base: TimeBase,
+    /// Tempo-map snapshot revision used for conversion.
+    pub tempo_revision: u64,
+    /// Unique beat→media conversions performed by this call.
+    pub conversions: Vec<TransportConversionEvidence>,
+    /// Loop-wrap points derived for this exact window before staging.
+    pub loop_wraps: Vec<BoundaryPoint>,
+    /// Atomic staged command evidence in caller batch order.
+    pub commands: Vec<ScheduledCommandEvidence>,
+    /// The boundary oracle plan that authorized staging.
+    pub plan: ProcessBoundaryPlan,
+}
+
 /// Typed evidence from one transport application call.
 #[derive(Clone, Debug)]
 pub struct TransportApplicationReport {
@@ -288,6 +394,27 @@ pub enum TransportApplicationError {
         /// Converted loop end in frame ticks.
         end: i64,
     },
+    /// The scheduled request contained no commands.
+    EmptyBatch,
+    /// A request field outside the S1 commands-only implementation was
+    /// present. It is rejected explicitly rather than silently ignored.
+    UnsupportedScheduledField {
+        /// The unimplemented field.
+        field: ScheduledUnsupportedField,
+    },
+    /// A window-relative apply offset lies outside the half-open
+    /// window; the seam rejects rather than clamping it.
+    ScheduleOutOfWindow {
+        /// Zero-based command index in caller order.
+        item: usize,
+        /// Requested offset.
+        offset_frames: u32,
+        /// Upcoming window length.
+        window_frames: u32,
+    },
+    /// Restart-aware clock/window evidence required for absolute-frame
+    /// materialization was unavailable.
+    ScheduleWindowUnavailable,
     /// Loop-wrap derivation was refused before staging.
     LoopWraps(BoundaryStageError),
     /// Boundary-oracle staging was refused.
@@ -309,6 +436,24 @@ impl std::fmt::Display for TransportApplicationError {
             }
             Self::InvalidLoopRange { start, end } => {
                 write!(f, "loop end {end} is not after start {start}")
+            }
+            Self::EmptyBatch => write!(f, "scheduled transport batch is empty"),
+            Self::UnsupportedScheduledField { field } => {
+                write!(
+                    f,
+                    "scheduled transport field {field:?} is not implemented in S1"
+                )
+            }
+            Self::ScheduleOutOfWindow {
+                item,
+                offset_frames,
+                window_frames,
+            } => write!(
+                f,
+                "scheduled command {item} offset {offset_frames} is outside window of {window_frames} frames"
+            ),
+            Self::ScheduleWindowUnavailable => {
+                write!(f, "restart-aware scheduled window evidence unavailable")
             }
             Self::LoopWraps(error) => write!(f, "loop-wrap derivation refused: {error}"),
             Self::Boundary(error) => write!(f, "boundary staging refused: {error}"),
@@ -1272,7 +1417,8 @@ impl<B: SessionRoutingBackend + ProbeTracePort> SessionRoutingEngine<B> {
         let observed = inner
             .last_observed_window
             .ok_or(TransportApplicationError::NoObservedWindow)?;
-        let window_frames = u32::try_from(inner.config.engine.block_frames).unwrap_or(u32::MAX);
+        let window_frames = u32::try_from(inner.config.engine.block_frames)
+            .map_err(|_| TransportApplicationError::ScheduleWindowUnavailable)?;
         let next_head = observed
             .call_start_frame
             .saturating_add(u64::from(observed.call_frames));
@@ -1329,6 +1475,137 @@ impl<B: SessionRoutingBackend + ProbeTracePort> SessionRoutingEngine<B> {
             commands: conversion.commands,
             plan,
             automation,
+        })
+    }
+
+    /// Applies commands-only transport intent at caller-selected
+    /// offsets inside the next observed node-cursor window.
+    ///
+    /// This is the additive TIM-03 S1 seam. Beat-domain positions are
+    /// converted once through the same project tempo-map/frame-base
+    /// owner as the legacy head path, the next physical window is
+    /// derived from the engine-reported [`ObservedBlock`] series, and
+    /// every command must satisfy `offset_frames < window_frames`.
+    /// The control surface materializes the only absolute
+    /// epoch-scoped `EngineFrame`; callers can inspect it in evidence
+    /// but cannot feed absolute frames back into this API.
+    ///
+    /// `automation` and `musical_plan_install` are part of the approved
+    /// request shape but are outside S1. `Some` is a typed
+    /// [`TransportApplicationError::UnsupportedScheduledField`], never
+    /// a silent ignore. Staging uses one upstream atomic scheduled
+    /// control group; enqueue/oracle failure leaves mirror, ledger, and
+    /// trace state untouched.
+    ///
+    /// # Errors
+    /// [`TransportApplicationError`] for the legacy conversion/window
+    /// failures plus empty batches, unsupported S1 fields, and typed
+    /// out-of-window schedule coordinates.
+    pub fn control_apply_transport_scheduled(
+        &self,
+        project: &Project,
+        processor: ProcessorId,
+        request: &ScheduledTransportApplicationRequest,
+    ) -> Result<ScheduledTransportApplicationReport, TransportApplicationError> {
+        let mut inner = self.inner.borrow_mut();
+        let inner = &mut *inner;
+        let Some(dispatch) = inner.dispatch.as_mut() else {
+            return Err(TransportApplicationError::NoControlSurface);
+        };
+        dispatch.sync_musical_transport(project);
+        let frame_base = dispatch
+            .frame_base()
+            .ok_or(TransportApplicationError::NoFrameBase)?;
+        let observed = inner
+            .last_observed_window
+            .ok_or(TransportApplicationError::NoObservedWindow)?;
+        let window_frames = u32::try_from(inner.config.engine.block_frames).unwrap_or(u32::MAX);
+        if request.commands.is_empty() {
+            return Err(TransportApplicationError::EmptyBatch);
+        }
+        if let Some(field) = request
+            .automation
+            .as_ref()
+            .map(|_| ScheduledUnsupportedField::Automation)
+            .or_else(|| {
+                request
+                    .musical_plan_install
+                    .as_ref()
+                    .map(|_| ScheduledUnsupportedField::MusicalPlanInstall)
+            })
+        {
+            return Err(TransportApplicationError::UnsupportedScheduledField { field });
+        }
+        for (item, scheduled) in request.commands.iter().enumerate() {
+            if scheduled.schedule.offset_frames >= window_frames {
+                return Err(TransportApplicationError::ScheduleOutOfWindow {
+                    item,
+                    offset_frames: scheduled.schedule.offset_frames,
+                    window_frames,
+                });
+            }
+        }
+        let next_head = observed
+            .call_start_frame
+            .checked_add(u64::from(observed.call_frames))
+            .ok_or(TransportApplicationError::ScheduleWindowUnavailable)?;
+        let inputs: Vec<TransportApplicationCommand> = request
+            .commands
+            .iter()
+            .map(|scheduled| scheduled.command)
+            .collect();
+        let conversion =
+            Self::convert_transport_application_inputs(project, frame_base, &inputs, None)?;
+        let report_epoch = dispatch
+            .clock_epoch(processor)
+            .ok_or(TransportApplicationError::ScheduleWindowUnavailable)?;
+        let call_start = EngineFrame::new(report_epoch, next_head);
+        let loop_wraps = dispatch
+            .boundary_loop_wraps_frames(processor, project, next_head, window_frames)
+            .map_err(TransportApplicationError::LoopWraps)?;
+        let active = observed_active_generation(&inner.bridge.rt_status());
+        let generation = dispatch
+            .generation()
+            .ok_or(TransportApplicationError::NoControlSurface)?;
+        let batch = ScheduledControlBatch {
+            processor,
+            window_start_frame: next_head,
+            window_frames,
+            commands: conversion
+                .commands
+                .iter()
+                .copied()
+                .zip(request.commands.iter())
+                .map(|(command, scheduled)| ScheduledTransportControl {
+                    command,
+                    offset_frames: scheduled.schedule.offset_frames,
+                })
+                .collect(),
+        };
+        let staged = dispatch
+            .boundary_stage_window_scheduled(project, &batch, loop_wraps.clone(), active)
+            .map_err(TransportApplicationError::Boundary)?;
+        let commands = staged
+            .commands
+            .iter()
+            .map(|item| ScheduledCommandEvidence {
+                schedule: WindowSchedule::new(item.offset_frames),
+                absolute_apply: item.absolute_apply,
+                command: item.command,
+                correlation: item.correlation,
+            })
+            .collect();
+        Ok(ScheduledTransportApplicationReport {
+            processor,
+            generation,
+            call_start,
+            window_frames,
+            frame_base,
+            tempo_revision: project.tempo_map.revision,
+            conversions: conversion.evidence,
+            loop_wraps,
+            commands,
+            plan: staged.plan,
         })
     }
 
@@ -1493,10 +1770,12 @@ fn merge_observed_cycles(nodes: BTreeMap<ProcessorId, DispatchCycle>) -> Dispatc
     let mut merged = DispatchCycle {
         observations: Vec::new(),
         receipts: Vec::new(),
+        scheduled_control: Vec::new(),
     };
     for (_, cycle) in nodes {
         merged.observations.extend(cycle.observations);
         merged.receipts.extend(cycle.receipts);
+        merged.scheduled_control.extend(cycle.scheduled_control);
     }
     merged
 }

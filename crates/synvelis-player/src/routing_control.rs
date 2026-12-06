@@ -67,8 +67,9 @@ use std::sync::Arc;
 
 use ruviform_audio_plugin_bridge::ProcessOutcomeReport;
 use ruviform_media_core::{
-    ClockEpochId, EngineFrame, MediaTime, MidiEvent, PlanGeneration, TimeBase, TransportCommand,
-    TransportGeneration, TransportPlan, TransportSpan, media_time_ticks,
+    ClockEpochId, EngineFrame, MediaTime, MidiEvent, PlanGeneration, ScheduleCorrelationToken,
+    TimeBase, TransportCommand, TransportGeneration, TransportPlan, TransportSpan,
+    media_time_ticks,
 };
 use ruviform_plugin_core::{
     Event, EventKind, ParamInfo, ParamWriteMeans, ParameterEnumerationStatus, TimedParamEvent,
@@ -91,7 +92,7 @@ use crate::musical_transport::{MusicalTransportError, compile_project_musical_tr
 use crate::plugin_state::PluginStateEndpoint;
 use crate::process_boundary::{
     BoundaryKind, BoundaryPoint, BoundarySessionError, PrecisionProvenance, ProcessBoundaryPlan,
-    ProcessBoundarySession, WrapSim,
+    ProcessBoundarySession, ScheduledBoundaryCommand, WrapSim,
 };
 use crate::routing_engine::{RoutingControl, RoutingEngine};
 use crate::trace::{DispatchTraceAdapter, TraceAdapterConfig, TraceContext};
@@ -272,6 +273,25 @@ pub enum BoundaryStageError {
     /// undeclared attach, no vended control, or a boundary-open
     /// refusal already recorded in `SurfaceReport::without_control`.
     NoSession(ProcessorId),
+    /// The scheduled batch contained no commands. Accepting it would
+    /// fabricate an outcome for a control that never existed.
+    EmptyBatch,
+    /// A window-relative apply offset lies outside the half-open
+    /// window. The surface rejects it instead of clamping to head/end.
+    ScheduleOutOfWindow {
+        /// Zero-based command index in caller order.
+        item: usize,
+        /// Requested offset.
+        offset_frames: u32,
+        /// Upcoming window length.
+        window_frames: u32,
+    },
+    /// Window prediction or checked absolute-frame materialization was
+    /// unavailable. The surface never rounds or fabricates a frame.
+    ScheduleWindowUnavailable,
+    /// The node/restart monotonic correlation counter was exhausted.
+    /// This is fail-closed because token reuse could corrupt evidence.
+    CorrelationExhausted,
     /// The [`ProcessBoundarySession`] refused — stale provenance,
     /// oracle refusal, or node-side `QueueFull`; the typed
     /// [`BoundarySessionError`] is preserved verbatim.
@@ -295,6 +315,21 @@ impl fmt::Display for BoundaryStageError {
             }
             Self::NoSession(processor) => {
                 write!(f, "processor {processor} has no boundary session")
+            }
+            Self::EmptyBatch => write!(f, "scheduled control batch is empty"),
+            Self::ScheduleOutOfWindow {
+                item,
+                offset_frames,
+                window_frames,
+            } => write!(
+                f,
+                "scheduled control item {item} offset {offset_frames} is outside window of {window_frames} frames"
+            ),
+            Self::ScheduleWindowUnavailable => {
+                write!(f, "scheduled window frame materialization unavailable")
+            }
+            Self::CorrelationExhausted => {
+                write!(f, "scheduled correlation token counter exhausted")
             }
             Self::Session(e) => write!(f, "boundary session refused: {e}"),
             Self::ClockEpochDiverged => write!(f, "surface clock epochs diverged"),
@@ -806,6 +841,11 @@ struct NodeSurface {
     /// mirror), this state reproduces `pos_at` across loop-region
     /// changes; see [`WrapSim`].
     wrap_sim: WrapSim,
+    /// Monotonic non-zero correlation counter for scheduled control
+    /// items minted by this consumer. It is never reset while the node
+    /// surface lives, including across clock restarts, so in-flight
+    /// tokens cannot collide; upstream treats tokens as opaque.
+    next_schedule_correlation: u64,
     /// The first span `observe_block` projected for this node —
     /// diagnostic evidence mirroring the driver's `last_span`.
     last_span: Option<TransportSpan>,
@@ -826,6 +866,59 @@ struct BatchEntry {
     event: TimedParamEvent,
     transport_generation: Option<TransportGeneration>,
     requeue: Option<FastControlWrite>,
+}
+
+/// One transport command plus its public window-relative apply
+/// coordinate. This is the player-side canonical representation the app
+/// seam validates and converts exactly once; upstream never receives
+/// the relative value.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct ScheduledTransportControl {
+    /// Converted upstream transport command.
+    pub command: TransportCommand,
+    /// Half-open-window-relative apply offset in frames.
+    pub offset_frames: u32,
+}
+
+/// Atomic commands-only scheduled-control batch for one processor and
+/// one predicted physical window. `window_start_frame` is node-cursor
+/// evidence owned by the control surface; callers never supply an
+/// absolute `EngineFrame` or clock epoch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScheduledControlBatch {
+    /// Processor whose node receives the atomic group.
+    pub processor: ProcessorId,
+    /// Predicted node-cursor start of the upcoming window.
+    pub window_start_frame: u64,
+    /// Upcoming window length in frames.
+    pub window_frames: u32,
+    /// Commands in caller batch order. Order is semantic and preserved.
+    pub commands: Vec<ScheduledTransportControl>,
+}
+
+/// Correlation-bearing evidence for one command accepted into the
+/// atomic staging path. Acceptance is not application: terminal apply
+/// or rejection evidence arrives through upstream receipts.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct ScheduledControlItemEvidence {
+    /// Window-relative public coordinate.
+    pub offset_frames: u32,
+    /// Absolute epoch-scoped frame materialized by the control surface.
+    pub absolute_apply: EngineFrame,
+    /// Converted command staged upstream.
+    pub command: TransportCommand,
+    /// Consumer-minted non-zero correlation token echoed by upstream.
+    pub correlation: ScheduleCorrelationToken,
+}
+
+/// Result of successful scheduled-control validation, oracle approval,
+/// and atomic enqueue. This proves staging, not application.
+#[derive(Clone, Debug)]
+pub struct ScheduledControlStageReport {
+    /// Boundary oracle plan that authorized the interior discontinuities.
+    pub plan: ProcessBoundaryPlan,
+    /// Command evidence in caller batch order.
+    pub commands: Vec<ScheduledControlItemEvidence>,
 }
 
 /// Why [`RoutingControlDispatch::lower_for_node`] refused a write —
@@ -1803,6 +1896,7 @@ impl RoutingControlDispatch {
         let mut merged = DispatchCycle {
             observations: Vec::new(),
             receipts: Vec::new(),
+            scheduled_control: Vec::new(),
         };
         let mut loop_apply = false;
         let mut first_span = None;
@@ -1854,6 +1948,7 @@ impl RoutingControlDispatch {
                 }
             }
             merged.receipts.extend(cycle.receipts);
+            merged.scheduled_control.extend(cycle.scheduled_control);
             if first_span.is_none() {
                 first_span = Some(span);
             }
@@ -2128,6 +2223,119 @@ impl RoutingControlDispatch {
         // approximation until receipts correct the generation axes.
         node.staged_transport.extend_from_slice(commands);
         Ok(plan)
+    }
+
+    /// Generation/provenance-gated atomic staging for a commands-only
+    /// scheduled control batch. The surface is the authoritative gate:
+    /// it checks the current surface, clock-epoch uniformity, and the
+    /// RT-observed active generation exactly once, materializes each
+    /// caller's window-relative coordinate into an absolute
+    /// epoch-scoped [`EngineFrame`], mints correlation tokens, and only
+    /// then asks the boundary session to oracle and enqueue one
+    /// upstream [`ruviform_audio_plugin_bridge::ScheduledControlGroup`].
+    ///
+    /// Caller batch order is preserved. No per-command legacy
+    /// `control.request` fallback exists, so enqueue/group validation
+    /// failure cannot produce partial staging. Mirror staging evidence
+    /// advances only after the atomic enqueue succeeds.
+    ///
+    /// # Errors
+    /// As [`Self::boundary_stage_window`], plus
+    /// [`BoundaryStageError::EmptyBatch`],
+    /// [`BoundaryStageError::ScheduleOutOfWindow`],
+    /// [`BoundaryStageError::ScheduleWindowUnavailable`], and
+    /// [`BoundaryStageError::CorrelationExhausted`].
+    pub fn boundary_stage_window_scheduled(
+        &mut self,
+        project: &Project,
+        batch: &ScheduledControlBatch,
+        boundaries: Vec<BoundaryPoint>,
+        active_generation: Option<u64>,
+    ) -> Result<ScheduledControlStageReport, BoundaryStageError> {
+        let surface = self.surface.as_mut().ok_or(BoundaryStageError::NoSurface)?;
+        if !Self::surface_is_current(surface, project) {
+            return Err(BoundaryStageError::StaleSurface);
+        }
+        if surface.clock_epoch_diverged {
+            return Err(BoundaryStageError::ClockEpochDiverged);
+        }
+        if active_generation != Some(surface.generation) {
+            return Err(BoundaryStageError::InactiveGeneration {
+                surface: surface.generation,
+                active: active_generation,
+            });
+        }
+        if batch.commands.is_empty() {
+            return Err(BoundaryStageError::EmptyBatch);
+        }
+        for (item, command) in batch.commands.iter().enumerate() {
+            if command.offset_frames >= batch.window_frames {
+                return Err(BoundaryStageError::ScheduleOutOfWindow {
+                    item,
+                    offset_frames: command.offset_frames,
+                    window_frames: batch.window_frames,
+                });
+            }
+        }
+        let generation = surface.generation;
+        let capability = port_capability_generation(project);
+        let node = surface
+            .nodes
+            .get_mut(&batch.processor)
+            .ok_or(BoundaryStageError::NoSession(batch.processor))?;
+        let Some(session) = node.boundary.as_ref() else {
+            return Err(BoundaryStageError::NoSession(batch.processor));
+        };
+        let pin = session.provenance();
+        let current = PrecisionProvenance::new(pin.instance(), pin.node(), capability, generation);
+        let epoch = node.transport.clock_epoch();
+        let mut boundary_commands = Vec::with_capacity(batch.commands.len());
+        let mut evidence = Vec::with_capacity(batch.commands.len());
+        for scheduled in &batch.commands {
+            let offset = u64::from(scheduled.offset_frames);
+            let frame = batch
+                .window_start_frame
+                .checked_add(offset)
+                .ok_or(BoundaryStageError::ScheduleWindowUnavailable)?;
+            let absolute_apply = EngineFrame::new(epoch, frame);
+            let raw = node.next_schedule_correlation;
+            let correlation = ScheduleCorrelationToken::try_new(raw)
+                .ok_or(BoundaryStageError::CorrelationExhausted)?;
+            node.next_schedule_correlation = raw
+                .checked_add(1)
+                .ok_or(BoundaryStageError::CorrelationExhausted)?;
+            boundary_commands.push(ScheduledBoundaryCommand {
+                command: scheduled.command,
+                window_offset: offset,
+                apply_at: absolute_apply,
+                correlation,
+            });
+            evidence.push(ScheduledControlItemEvidence {
+                offset_frames: scheduled.offset_frames,
+                absolute_apply,
+                command: scheduled.command,
+                correlation,
+            });
+        }
+        let plan = session
+            .stage_window_scheduled_group(
+                node.dispatch.control(),
+                &current,
+                batch.window_frames,
+                boundaries,
+                &boundary_commands,
+            )
+            .map_err(BoundaryStageError::Session)?;
+        node.staged_transport.extend(
+            batch
+                .commands
+                .iter()
+                .map(|command| (command.command, u64::from(command.offset_frames))),
+        );
+        Ok(ScheduledControlStageReport {
+            plan,
+            commands: evidence,
+        })
     }
 
     /// Backwards-compatible adapter for hand-constructed windows. The
@@ -2573,6 +2781,7 @@ impl RoutingControlDispatch {
                 parameter_snapshot: control.parameter_snapshot,
                 write_rejections: BTreeMap::new(),
                 wrap_sim: WrapSim::new(control.frame_base),
+                next_schedule_correlation: 1,
                 dispatch,
                 boundary,
                 transport: TransportMirror::new(),
