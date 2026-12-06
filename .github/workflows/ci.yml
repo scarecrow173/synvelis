@@ -188,40 +188,6 @@ jobs:
         id: test
         run: mise run test-full
 
-      - name: Clean up target/ci before native feature lanes
-        if: matrix.os == 'ubuntu-latest'
-        shell: bash
-        run: |
-          set -euo pipefail
-          echo "disk before target/ci cleanup:"
-          df -h .
-          if [ -d target ]; then
-            echo "target usage before cleanup:"
-            du -sh target
-          else
-            echo "target usage before cleanup: target absent"
-          fi
-          if [ -d target/ci ]; then
-            echo "target/ci usage before cleanup:"
-            du -sh target/ci
-            rm -rf -- target/ci
-          else
-            echo "target/ci usage before cleanup: target/ci absent"
-          fi
-          if [ -e target/ci ] || [ -L target/ci ]; then
-            echo "::error::target/ci still exists after cleanup"
-            exit 1
-          fi
-          echo "disk after target/ci cleanup:"
-          df -h .
-          if [ -d target ]; then
-            echo "target usage after cleanup:"
-            du -sh target
-          else
-            echo "target usage after cleanup: target absent"
-          fi
-          echo "target/ci usage after cleanup: target/ci absent"
-
       # Issue #377 (SV-CI-L1-01): synvelis-app 非既定 Feature の OS-L1
       # lane を既存 verify leg へ追加する。`native` feature の
       # check(3 OS)/Clippy(Linux) と `synvelis-native` bin の Build/Link、
@@ -275,14 +241,148 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test_list="$(mise exec -- cargo test -p synvelis-app --locked --features gpui-test --test scenario_gpui -- --list)"
+          cargo_profile_args=()
+          if [ "${MISE_ENV:-}" = "ci" ]; then
+            cargo_profile_args+=(--profile ci)
+          fi
+          test_list="$(mise exec -- cargo test -p synvelis-app --locked --features gpui-test "${cargo_profile_args[@]}" --test scenario_gpui -- --list)"
           strict_count="$(printf '%s\n' "$test_list" | grep -Ec ': test$' || true)"
           echo "gpui-test scenario tests: $strict_count"
           test "$strict_count" -gt 0
 
+      - name: Capture pre-test-app-gpui resource snapshot (sv895)
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        run: |
+          set +e
+          echo "::group::sv895 pre-test-app-gpui resource snapshot"
+          echo "phase: pre"
+          echo "utc: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          echo "sha: $(git rev-parse HEAD 2>/dev/null)"
+          echo "rustc version verbose:"
+          mise exec -- rustc --version --verbose 2>&1
+          host="$(mise exec -- rustc -vV 2>/dev/null | sed -n 's/^host: //p' | head -n 1)"
+          sysroot="$(mise exec -- rustc --print sysroot 2>/dev/null)"
+          echo "rustc sysroot: ${sysroot:-unresolved}"
+          echo "rustc host: ${host:-unresolved}"
+          rustbin="${sysroot}/lib/rustlib/${host}/bin"
+          echo "rust linker candidates under ${rustbin}:"
+          if [ -d "$rustbin" ]; then
+            find "$rustbin" -maxdepth 2 \( -name 'gcc-ld' -o -name 'rust-lld' -o -name 'ld' -o -name 'ld.lld' \) -print 2>/dev/null | while IFS= read -r candidate; do
+              ls -ld "$candidate" 2>&1
+              file "$candidate" 2>&1
+              if [ -f "$candidate" ] && [ -x "$candidate" ]; then
+                echo "$candidate --version:"
+                "$candidate" --version 2>&1 | sed -n '1,5p'
+              fi
+            done
+          else
+            echo "rust linker candidate directory absent"
+          fi
+          echo "cc -fuse-ld=lld -Wl,--version:"
+          cc -fuse-ld=lld -Wl,--version 2>&1 | sed -n '1,12p'
+          echo "system linker versions:"
+          command -v ld.lld 2>&1
+          ld.lld --version 2>&1 | sed -n '1,4p'
+          command -v ld 2>&1
+          ld --version 2>&1 | sed -n '1,4p'
+          echo "df -h .:"
+          df -h . 2>&1
+          echo "target directory usage:"
+          for dir in target target/ci target/debug; do
+            if [ -d "$dir" ]; then
+              du -sh "$dir" 2>&1
+            else
+              echo "$dir: absent"
+            fi
+          done
+          echo "memory:"
+          free -h 2>&1
+          awk '/^(MemTotal|MemFree|MemAvailable|SwapTotal|SwapFree):/ {print}' /proc/meminfo 2>/dev/null
+          echo "nproc: $(nproc 2>/dev/null)"
+          echo "executable artifact totals:"
+          for dir in target/ci/deps target/debug/deps; do
+            if [ -d "$dir" ]; then
+              echo "$dir:"
+              sizes="$(find "$dir" -maxdepth 1 -type f -perm -u+x -printf '%s %p\n' 2>/dev/null)"
+              printf '%s\n' "$sizes" | awk 'NF {bytes += $1; count += 1} END {printf "executable count: %d\ntotal bytes: %d\n", count + 0, bytes + 0}'
+              echo "largest executables:"
+              printf '%s\n' "$sizes" | sort -nr | sed -n '1,10p'
+            else
+              echo "$dir: absent"
+            fi
+          done
+          echo "::endgroup::"
+          exit 0
+
       - name: Test synvelis-app gpui-test feature (mise run test-app-gpui)
         id: test-gpui
         run: mise run test-app-gpui
+
+      - name: Capture post-test-app-gpui resource snapshot (sv895)
+        if: always() && matrix.os == 'ubuntu-latest'
+        shell: bash
+        run: |
+          set +e
+          echo "::group::sv895 post-test-app-gpui resource snapshot"
+          echo "phase: post"
+          echo "utc: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          echo "sha: $(git rev-parse HEAD 2>/dev/null)"
+          echo "rustc version verbose:"
+          mise exec -- rustc --version --verbose 2>&1
+          host="$(mise exec -- rustc -vV 2>/dev/null | sed -n 's/^host: //p' | head -n 1)"
+          sysroot="$(mise exec -- rustc --print sysroot 2>/dev/null)"
+          echo "rustc sysroot: ${sysroot:-unresolved}"
+          echo "rustc host: ${host:-unresolved}"
+          rustbin="${sysroot}/lib/rustlib/${host}/bin"
+          echo "rust linker candidates under ${rustbin}:"
+          if [ -d "$rustbin" ]; then
+            find "$rustbin" -maxdepth 2 \( -name 'gcc-ld' -o -name 'rust-lld' -o -name 'ld' -o -name 'ld.lld' \) -print 2>/dev/null | while IFS= read -r candidate; do
+              ls -ld "$candidate" 2>&1
+              file "$candidate" 2>&1
+              if [ -f "$candidate" ] && [ -x "$candidate" ]; then
+                echo "$candidate --version:"
+                "$candidate" --version 2>&1 | sed -n '1,5p'
+              fi
+            done
+          else
+            echo "rust linker candidate directory absent"
+          fi
+          echo "cc -fuse-ld=lld -Wl,--version:"
+          cc -fuse-ld=lld -Wl,--version 2>&1 | sed -n '1,12p'
+          echo "system linker versions:"
+          command -v ld.lld 2>&1
+          ld.lld --version 2>&1 | sed -n '1,4p'
+          command -v ld 2>&1
+          ld --version 2>&1 | sed -n '1,4p'
+          echo "df -h .:"
+          df -h . 2>&1
+          echo "target directory usage:"
+          for dir in target target/ci target/debug; do
+            if [ -d "$dir" ]; then
+              du -sh "$dir" 2>&1
+            else
+              echo "$dir: absent"
+            fi
+          done
+          echo "memory:"
+          free -h 2>&1
+          awk '/^(MemTotal|MemFree|MemAvailable|SwapTotal|SwapFree):/ {print}' /proc/meminfo 2>/dev/null
+          echo "nproc: $(nproc 2>/dev/null)"
+          echo "executable artifact totals:"
+          for dir in target/ci/deps target/debug/deps; do
+            if [ -d "$dir" ]; then
+              echo "$dir:"
+              sizes="$(find "$dir" -maxdepth 1 -type f -perm -u+x -printf '%s %p\n' 2>/dev/null)"
+              printf '%s\n' "$sizes" | awk 'NF {bytes += $1; count += 1} END {printf "executable count: %d\ntotal bytes: %d\n", count + 0, bytes + 0}'
+              echo "largest executables:"
+              printf '%s\n' "$sizes" | sort -nr | sed -n '1,10p'
+            else
+              echo "$dir: absent"
+            fi
+          done
+          echo "::endgroup::"
+          exit 0
 
       # RCD-01 (#115): real-device feature の compile/headless OS-L1
       # lane。canonical task が compile・ignored hardware lane を数えない
@@ -461,7 +561,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test_list="$(mise exec -- cargo test -p synvelis-app --locked --features gpui-test --test scenario_gpui -- --list)"
+          cargo_profile_args=()
+          if [ "${MISE_ENV:-}" = "ci" ]; then
+            cargo_profile_args+=(--profile ci)
+          fi
+          test_list="$(mise exec -- cargo test -p synvelis-app --locked --features gpui-test "${cargo_profile_args[@]}" --test scenario_gpui -- --list)"
           strict_count="$(printf '%s\n' "$test_list" | grep -Ec ': test$' || true)"
           echo "gpui-test scenario tests: $strict_count"
           test "$strict_count" -gt 0

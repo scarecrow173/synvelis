@@ -323,23 +323,77 @@ describe("CI workflow: Linux-only shared lint with native OS-L1 coverage", () =>
     }
   });
 
-  it("pins the Ubuntu-only target/ci cleanup between test-full and native feature checks", () => {
+  it("pins Ubuntu-only sv895 telemetry around test-app-gpui and before the real-device lane", () => {
+    const v = job("verify");
+    const pre = v.indexOf("      - name: Capture pre-test-app-gpui resource snapshot (sv895)\n");
+    const testStep = v.indexOf("      - name: Test synvelis-app gpui-test feature (mise run test-app-gpui)\n");
+    const post = v.indexOf("      - name: Capture post-test-app-gpui resource snapshot (sv895)\n");
+    const realDevice = v.indexOf("      - name: Test synvelis-recording real-device headless (mise run test-recording-real-device-headless)\n");
+    for (const [name, at] of [["pre snapshot", pre], ["test-app-gpui", testStep], ["post snapshot", post], ["real-device headless", realDevice]]) {
+      assert.ok(at >= 0, "missing " + name + " step");
+    }
+    assert.ok(pre < testStep, "pre snapshot must be before test-app-gpui");
+    assert.ok(testStep < post, "post snapshot must follow test-app-gpui");
+    assert.ok(post < realDevice, "real-device headless lane must remain after the gpui lane");
+
+    const nextStepAt = (at) => {
+      const next = v.indexOf("\n      - name:", at + 1);
+      return next < 0 ? -1 : next + 1;
+    };
+    assert.equal(nextStepAt(pre), testStep, "pre snapshot must be the step immediately before test-app-gpui");
+    assert.equal(nextStepAt(testStep), post, "post snapshot must be the step immediately after test-app-gpui");
+
+    const stepAt = (at) => {
+      const next = nextStepAt(at);
+      return v.slice(at, next < 0 ? v.length : next);
+    };
+    const preStep = stepAt(pre);
+    const postStep = stepAt(post);
+    assert.ok(preStep.includes("if: matrix.os == 'ubuntu-latest'"), "pre snapshot is not Ubuntu-only");
+    assert.ok(postStep.includes("if: always() && matrix.os == 'ubuntu-latest'"), "post snapshot must be Ubuntu-only and survive test failure");
+    for (const [label, step] of [["pre", preStep], ["post", postStep]]) {
+      for (const needle of [
+        "set +e",
+        "exit 0",
+        "mise exec -- rustc --version --verbose",
+        "rustc sysroot",
+        "gcc-ld",
+        "rust-lld",
+        "cc -fuse-ld=lld -Wl,--version",
+        "df -h .",
+        "du -sh",
+        "free -h",
+        "nproc",
+        "executable count",
+        "total bytes",
+      ]) {
+        assert.ok(step.includes(needle), label + " snapshot missing " + needle);
+      }
+    }
+  });
+
+  it("keeps target/ci as the reusable CI-profile cache before native feature lanes", () => {
     const v = job("verify");
     const testStep = v.indexOf("      - name: Test workspace (mise run test-full)\n");
-    const cleanupStep = v.indexOf("      - name: Clean up target/ci before native feature lanes\n");
     const nativeStep = v.indexOf("      - name: Check synvelis-app native feature (mise run check-app-native)\n");
     assert.ok(testStep >= 0, "missing test-full step");
-    assert.ok(cleanupStep >= 0, "missing target/ci cleanup step");
     assert.ok(nativeStep >= 0, "missing check-app-native step");
-    assert.ok(testStep < cleanupStep, "cleanup must run after test-full");
-    assert.ok(cleanupStep < nativeStep, "cleanup must run before check-app-native");
+    assert.ok(testStep < nativeStep, "test-full must remain before check-app-native");
+    assert.ok(!v.includes("Clean up target/ci before native feature lanes"), "obsolete target/ci cleanup step remains");
+    assert.ok(!v.includes("rm -rf -- target/ci"), "verify must not delete the reusable CI-profile cache");
+    assert.ok(!v.includes("target/ci still exists after cleanup"), "obsolete cleanup failure contract remains");
+  });
 
-    const next = v.indexOf("\n      - name:", cleanupStep + 1);
-    const step = v.slice(cleanupStep, next < 0 ? v.length : next);
-    assert.ok(step.includes("if: matrix.os == 'ubuntu-latest'"), "cleanup is not Ubuntu-only");
-    assert.ok(step.includes("rm -rf -- target/ci"), "cleanup must remove target/ci");
-    assert.ok(step.includes("df -h ."), "cleanup must record df output");
-    assert.ok(step.includes("du -sh target/ci"), "cleanup must record target/ci du output");
-    assert.ok(!step.includes("target/debug"), "cleanup must not touch target/debug");
+  it("keeps gpui-test guard selection unchanged while aligning the cargo profile", () => {
+    for (const j of ["verify", "verify-macos"]) {
+      const block = job(j);
+      const at = block.indexOf("      - name: Require non-empty gpui-test scenario selection\n");
+      assert.ok(at >= 0, j + " missing gpui-test guard");
+      const next = block.indexOf("\n      - name:", at + 1);
+      const step = block.slice(at, next < 0 ? block.length : next);
+      assert.ok(step.includes("cargo_profile_args+=(--profile ci)"), j + " guard does not use the CI profile");
+      assert.ok(step.includes("--test scenario_gpui -- --list"), j + " guard test selection changed");
+      assert.ok(!step.includes("--skip"), j + " guard must not gain a skip filter");
+    }
   });
 });

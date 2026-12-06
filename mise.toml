@@ -408,15 +408,18 @@ run = "cargo test -p synvelis-app --features webview"
 
 [tasks.check-app-native]
 description = "synvelis-app native feature 型チェック(GPUI driver 組立 bin 含む)"
-run = "cargo check -p synvelis-app --features native --all-targets"
+run = 'cargo check -p synvelis-app --features native --all-targets{% if env.MISE_ENV is defined and env.MISE_ENV == "ci" %} --profile ci{% endif %}'
+env = { CARGO_INCREMENTAL = '{% if env.MISE_ENV is defined and env.MISE_ENV == "ci" %}0{% else %}{{ env.CARGO_INCREMENTAL | default(value="1") }}{% endif %}' }
 
 [tasks.lint-app-native]
 description = "synvelis-app native feature lint"
-run = "cargo clippy -p synvelis-app --all-targets --features native -- -D warnings"
+run = 'cargo clippy -p synvelis-app --all-targets --features native{% if env.MISE_ENV is defined and env.MISE_ENV == "ci" %} --profile ci{% endif %} -- -D warnings'
+env = { CARGO_INCREMENTAL = '{% if env.MISE_ENV is defined and env.MISE_ENV == "ci" %}0{% else %}{{ env.CARGO_INCREMENTAL | default(value="1") }}{% endif %}' }
 
 [tasks.build-app-native]
 description = "synvelis-app native feature bin ビルド(GPUI driver 実窓)"
-run = "cargo build -p synvelis-app --features native --bin synvelis-native --locked"
+run = 'cargo build -p synvelis-app --features native --bin synvelis-native --locked{% if env.MISE_ENV is defined and env.MISE_ENV == "ci" %} --profile ci{% endif %}'
+env = { CARGO_INCREMENTAL = '{% if env.MISE_ENV is defined and env.MISE_ENV == "ci" %}0{% else %}{{ env.CARGO_INCREMENTAL | default(value="1") }}{% endif %}' }
 
 [tasks.run-app-native]
 description = "synvelis-native 実窓起動(GPUI;mount/close の手動・実機検証入口)"
@@ -431,15 +434,18 @@ run = "cargo run -p synvelis-app --features native --bin synvelis-native --locke
 
 [tasks.check-app-gpui]
 description = "synvelis-app gpui-test feature 型チェック(GPUI scenario lane 含む)"
-run = "cargo check -p synvelis-app --features gpui-test --all-targets"
+run = 'cargo check -p synvelis-app --features gpui-test --all-targets{% if env.MISE_ENV is defined and env.MISE_ENV == "ci" %} --profile ci{% endif %}'
+env = { CARGO_INCREMENTAL = '{% if env.MISE_ENV is defined and env.MISE_ENV == "ci" %}0{% else %}{{ env.CARGO_INCREMENTAL | default(value="1") }}{% endif %}' }
 
 [tasks.lint-app-gpui]
 description = "synvelis-app gpui-test feature lint"
-run = "cargo clippy -p synvelis-app --all-targets --features gpui-test -- -D warnings"
+run = 'cargo clippy -p synvelis-app --all-targets --features gpui-test{% if env.MISE_ENV is defined and env.MISE_ENV == "ci" %} --profile ci{% endif %} -- -D warnings'
+env = { CARGO_INCREMENTAL = '{% if env.MISE_ENV is defined and env.MISE_ENV == "ci" %}0{% else %}{{ env.CARGO_INCREMENTAL | default(value="1") }}{% endif %}' }
 
 [tasks.test-app-gpui]
 description = "synvelis-app gpui-test feature テスト(GPUI-simulated scenario lane)"
-run = "cargo test -p synvelis-app --features gpui-test"
+run = 'cargo test -p synvelis-app --features gpui-test{% if env.MISE_ENV is defined and env.MISE_ENV == "ci" %} --profile ci{% endif %}'
+env = { CARGO_INCREMENTAL = '{% if env.MISE_ENV is defined and env.MISE_ENV == "ci" %}0{% else %}{{ env.CARGO_INCREMENTAL | default(value="1") }}{% endif %}' }
 
 # synvelis-app `uitest` feature lane (Issue #600 stage 1 slice 1,
 # ruviform#313/#314 RF-GT-03/04)。`rvf.uitest.v1` 外部制御 seam —
