@@ -62,11 +62,15 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
 
-use ruviform_audio_plugin_bridge::{FrameBaseMismatch, InstallPlanError, PluginNodeControl};
+use ruviform_audio_plugin_bridge::{
+    FrameBaseMismatch, InstallPlanError, PluginNodeControl, ScheduledControlError,
+    ScheduledControlGroup,
+};
 use ruviform_graph::NodeId;
 use ruviform_media_core::{
-    BlockContract, CallPartition, DeliveryPolicy, InBlockTransportSupport, MidiEvent,
-    ScheduleBudget, TimeBase, TransportCommand, TransportPlan, TransportStatus, media_time_ticks,
+    BlockContract, CallPartition, DeliveryPolicy, EngineFrame, InBlockTransportSupport, MidiEvent,
+    ScheduleBudget, ScheduleCorrelationToken, TimeBase, TransportCommand, TransportPlan,
+    TransportStatus, media_time_ticks,
 };
 use ruviform_plugin_core::{
     EventKind, ProcessConfig, TimedParamEvent, contract_from_process_config,
@@ -1049,6 +1053,24 @@ impl PrecisionProvenance {
     }
 }
 
+/// One validated scheduled transport command presented to the atomic
+/// upstream control-group staging path. `window_offset` is the
+/// window-relative coordinate used only for boundary-oracle
+/// partitioning; `apply_at` is the absolute epoch-scoped coordinate
+/// upstream receives. Keeping both fields explicit prevents the oracle
+/// from re-interpreting an absolute frame as a callback-relative due.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ScheduledBoundaryCommand {
+    /// Converted transport command.
+    pub command: TransportCommand,
+    /// Offset inside the upcoming window used for oracle partitioning.
+    pub window_offset: u64,
+    /// Absolute epoch-scoped frame passed to upstream.
+    pub apply_at: EngineFrame,
+    /// Consumer-minted correlation token echoed by upstream receipts.
+    pub correlation: ScheduleCorrelationToken,
+}
+
 /// Typed failures of [`ProcessBoundarySession`]. Every refusal is
 /// named and leaves nothing staged — a rejected request never reaches
 /// the node's control queue.
@@ -1105,6 +1127,10 @@ pub enum BoundarySessionError {
     /// they were all covered by the evaluated plan; retry policy is
     /// the caller's.
     QueueFull,
+    /// Atomic scheduled-control group construction or enqueue failed.
+    /// Upstream's fail-closed error is preserved verbatim; nothing was
+    /// enqueued and no node state changed.
+    ScheduledControl(ScheduledControlError),
     /// `install_plan` was rejected by the node control — upstream
     /// [`InstallPlanError`] preserved (`FrameBaseMismatch` /
     /// `QueueFull`).
@@ -1140,6 +1166,7 @@ impl fmt::Display for BoundarySessionError {
             }
             Self::FrameBaseMismatch(e) => write!(f, "{e}"),
             Self::QueueFull => write!(f, "plugin-node control queue full"),
+            Self::ScheduledControl(e) => write!(f, "scheduled control group rejected: {e}"),
             Self::InstallPlan(e) => write!(f, "plan install rejected: {e}"),
             Self::Dispatch(e) => write!(f, "{e}"),
         }
@@ -1338,6 +1365,47 @@ impl ProcessBoundarySession {
                 .request(*cmd, *due)
                 .map_err(|_| BoundarySessionError::QueueFull)?;
         }
+        Ok(plan)
+    }
+
+    /// [`Self::plan_window`] plus all-or-nothing staging of scheduled
+    /// transport commands through upstream [`ScheduledControlGroup`].
+    ///
+    /// The oracle receives each command's window-relative offset, while
+    /// upstream receives only the absolute epoch-scoped `apply_at` and
+    /// the consumer-minted correlation token. The plan is computed
+    /// before the group is enqueued. Oracle refusal, group construction
+    /// failure, and enqueue failure all leave the node untouched; this
+    /// path never falls back to per-item legacy `request` pushes.
+    ///
+    /// # Errors
+    /// As [`Self::plan_window`], plus
+    /// [`BoundarySessionError::ScheduledControl`] for upstream typed
+    /// group construction/enqueue failure.
+    pub(crate) fn stage_window_scheduled_group(
+        &self,
+        control: &mut PluginNodeControl,
+        current: &PrecisionProvenance,
+        window_frames: u32,
+        boundaries: Vec<BoundaryPoint>,
+        commands: &[ScheduledBoundaryCommand],
+    ) -> Result<ProcessBoundaryPlan, BoundarySessionError> {
+        let mut points = boundaries;
+        for item in commands {
+            if let Some(point) = command_boundary(item.command, item.window_offset, window_frames) {
+                points.push(point);
+            }
+        }
+        let plan = self.plan_window(current, window_frames, points)?;
+        let mut group = ScheduledControlGroup::new();
+        for item in commands {
+            group
+                .push_transport(item.command, item.apply_at, item.correlation)
+                .map_err(BoundarySessionError::ScheduledControl)?;
+        }
+        control
+            .schedule_control_group(group)
+            .map_err(BoundarySessionError::ScheduledControl)?;
         Ok(plan)
     }
 
