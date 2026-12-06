@@ -1,0 +1,525 @@
+//! TIM-04 restore-at-attach acceptance (synvelis#128): production
+//! open/reload wiring selects a saved manifest and applies verified bytes
+//! through the composition-owned lifecycle path.
+
+use std::fs;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+use ruviform_audio_core::ChannelLayout;
+use ruviform_plugin_core::{
+    BufferView, BufferViewMut, BusDescriptor, BusDirection, BusRole, ErasedPlugin, EventList,
+    ParamFlags, ParamId, ParamInfo, ParamInfoOwned, Plugin, PluginDescriptor, PluginFactory,
+    PluginProcessor, PrepareError, ProcessConfig, ProcessContext, ProcessResult, TransportInfo,
+    erase,
+};
+use ruviform_plugin_host::HostError;
+use ruviform_ui::BackendReport;
+
+use synvelis_app::composition::{
+    ProductPluginComposition, ProductRoutingReattachPolicy, compose_product_routing_with_policy,
+};
+use synvelis_app::{ProductPlugin, SessionEngineConfig, SynvelisApp, compose_routing_engine};
+use synvelis_player::driver::PumpPolicy;
+use synvelis_project::{
+    BuildBudget, BuildMode, PluginRef, ProcessorBinding, ProcessorId, ProjectController, ProjectOp,
+    ProjectRevision, RoutingActivationState,
+};
+
+static TEST_SEQ: AtomicU64 = AtomicU64::new(0);
+
+fn scratch(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "synvelis-tim04raa-{}-{}-{}",
+        name,
+        std::process::id(),
+        TEST_SEQ.fetch_add(1, Ordering::Relaxed)
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn session_config(media_root: PathBuf) -> SessionEngineConfig {
+    SessionEngineConfig {
+        media_root,
+        engine: synvelis_player::lowering::EngineConfig {
+            sample_rate: 48_000,
+            channels: 2,
+            block_frames: 256,
+        },
+        prefetch: ruviform_media_reader::PrefetchConfig {
+            block_frames: 256,
+            block_count: 8,
+            channels: 2,
+            sample_rate: 48_000,
+        },
+        budget: BuildBudget {
+            max_nodes: 4_096,
+            max_connections: 16_384,
+            max_frames: 512,
+        },
+        mode: BuildMode::Realtime,
+        runtime_instance: synvelis_project::RuntimeInstanceId(1),
+        device_clock_epoch: synvelis_project::RuntimeClockEpochRef(1),
+        engine_config_generation: 1,
+    }
+}
+
+const DESCRIPTOR: PluginDescriptor = PluginDescriptor {
+    id: "org.synvelis.test.tim04-restore-at-attach",
+    name: "TIM-04 Restore At Attach",
+    vendor: "Synvelis",
+    version: "0.1.0",
+    features: &[],
+};
+
+const STATE_BYTES: &[u8] = b"tim04-restore-at-attach-state-v1";
+const INITIAL_BYTES: &[u8] = b"tim04-fresh-instance-initial-state";
+
+const TEST_PARAMS: [ParamInfo; 1] = [ParamInfo {
+    id: ParamId(7),
+    name: "Gain",
+    unit: "",
+    min_value: 0.0,
+    max_value: 1.0,
+    default_value: 0.0,
+    flags: ParamFlags::AUTOMATABLE,
+}];
+
+const STEREO_BUSES: [BusDescriptor; 2] = [
+    BusDescriptor {
+        direction: BusDirection::Input,
+        layout: ChannelLayout::Stereo,
+        name: "Main In",
+        role: BusRole::Main,
+        enabled: true,
+    },
+    BusDescriptor {
+        direction: BusDirection::Output,
+        layout: ChannelLayout::Stereo,
+        name: "Main Out",
+        role: BusRole::Main,
+        enabled: true,
+    },
+];
+
+type RestoreLog = Arc<Mutex<Vec<Vec<u8>>>>;
+
+struct TestPlugin {
+    state: Vec<u8>,
+    restored: RestoreLog,
+    fail_restore: bool,
+}
+
+impl PluginProcessor for TestPlugin {
+    fn prepare(
+        &mut self,
+        _config: &ProcessConfig,
+        _context: &mut ProcessContext,
+    ) -> Result<(), PrepareError> {
+        Ok(())
+    }
+
+    fn process<I, O>(
+        &mut self,
+        _inputs: &[I],
+        _outputs: &mut [O],
+        _events: EventList<'_>,
+        _transport: Option<TransportInfo>,
+        _context: &mut ProcessContext,
+    ) -> ProcessResult
+    where
+        I: BufferView,
+        O: BufferViewMut,
+    {
+        ProcessResult::CONTINUE
+    }
+}
+
+impl Plugin for TestPlugin {
+    fn descriptor(&self) -> PluginDescriptor {
+        DESCRIPTOR
+    }
+    fn params(&self) -> &[ParamInfo] {
+        &TEST_PARAMS
+    }
+    fn enumerate_parameters(&mut self) -> Result<Vec<ParamInfoOwned>, HostError> {
+        Ok(TEST_PARAMS.iter().map(ParamInfoOwned::from).collect())
+    }
+    fn buses(&self) -> Option<&[BusDescriptor]> {
+        Some(&STEREO_BUSES)
+    }
+    fn save_state(&mut self) -> Result<Vec<u8>, HostError> {
+        Ok(self.state.clone())
+    }
+    fn restore_state(&mut self, state: &[u8]) -> Result<(), HostError> {
+        if self.fail_restore {
+            return Err(HostError::PluginFailed);
+        }
+        self.state = state.to_vec();
+        self.restored.lock().unwrap().push(state.to_vec());
+        Ok(())
+    }
+}
+
+struct TestFactory {
+    create_count: Arc<AtomicUsize>,
+    restored: RestoreLog,
+    fail_restore: bool,
+}
+
+impl PluginFactory for TestFactory {
+    fn descriptor(&self) -> PluginDescriptor {
+        DESCRIPTOR
+    }
+    fn create(&self) -> Box<dyn ErasedPlugin> {
+        let count = self.create_count.fetch_add(1, Ordering::Relaxed);
+        // The first instance is the capture-time instance. Later fresh
+        // instances start from different bytes so only a real restore can
+        // make the independent restore log contain STATE_BYTES.
+        let state = if count == 0 {
+            STATE_BYTES.to_vec()
+        } else {
+            INITIAL_BYTES.to_vec()
+        };
+        erase(TestPlugin {
+            state,
+            restored: Arc::clone(&self.restored),
+            fail_restore: self.fail_restore,
+        })
+    }
+    fn create_sendable(&self) -> Option<Box<dyn ErasedPlugin + Send>> {
+        let count = self.create_count.fetch_add(1, Ordering::Relaxed);
+        let state = if count == 0 {
+            STATE_BYTES.to_vec()
+        } else {
+            INITIAL_BYTES.to_vec()
+        };
+        Some(ruviform_plugin_core::erase_sendable(TestPlugin {
+            state,
+            restored: Arc::clone(&self.restored),
+            fail_restore: self.fail_restore,
+        }))
+    }
+}
+
+fn apply(c: &mut ProjectController, op: ProjectOp) -> ProjectRevision {
+    c.apply(synvelis_project::Command {
+        expected_revision: c.live_revision(),
+        op,
+    })
+    .unwrap()
+}
+
+fn insert_processor(app: &mut SynvelisApp) -> ProcessorId {
+    let c = app.workspace_mut().session_mut().controller_mut();
+    apply(c, ProjectOp::AddTrack { name: "t".into() });
+    let track = *c.live().tracks.keys().next_back().unwrap();
+    apply(c, ProjectOp::AddTrackStrip { track_id: track });
+    let strip = c.live().routing.strip_of_track(track).unwrap().id;
+    apply(
+        c,
+        ProjectOp::InsertProcessor {
+            strip_id: strip,
+            index: 0,
+            name: "fx".into(),
+            binding: ProcessorBinding::Resolved(PluginRef {
+                descriptor: DESCRIPTOR.id.into(),
+                version: "0.1.0".into(),
+                capability_revision: 0,
+            }),
+            sidechain_input: false,
+        },
+    );
+    *c.live().routing.processors.keys().next_back().unwrap()
+}
+
+fn compose_and_activate(app: &mut SynvelisApp, root: &std::path::Path, factory: TestFactory) {
+    let engine = compose_routing_engine(
+        app,
+        session_config(root.join("media")),
+        vec![ProductPlugin {
+            factory: Box::new(factory),
+            params: TEST_PARAMS.to_vec(),
+        }],
+    );
+    let rev = app.workspace().session().revision();
+    app.workspace_mut()
+        .session_mut()
+        .apply(
+            ProjectOp::SetProjectName {
+                name: "tim04-restore".into(),
+            },
+            rev,
+        )
+        .unwrap();
+    engine.run(2, PumpPolicy::Every(1)).unwrap();
+    let receipt = engine.receipt().expect("receipt after run");
+    assert!(
+        matches!(receipt.state, RoutingActivationState::Active { .. }),
+        "expected Active receipt, got {:?}",
+        receipt.state
+    );
+}
+
+fn stateful_policy(
+    restored: RestoreLog,
+    create_count: Arc<AtomicUsize>,
+) -> ProductRoutingReattachPolicy {
+    stateful_policy_with_failure(restored, create_count, false)
+}
+
+fn stateful_policy_with_failure(
+    restored: RestoreLog,
+    create_count: Arc<AtomicUsize>,
+    fail_restore: bool,
+) -> ProductRoutingReattachPolicy {
+    ProductRoutingReattachPolicy::new(move || {
+        Ok(ProductPluginComposition::in_process(vec![ProductPlugin {
+            factory: Box::new(TestFactory {
+                create_count: Arc::clone(&create_count),
+                restored: Arc::clone(&restored),
+                fail_restore,
+            }),
+            params: TEST_PARAMS.to_vec(),
+        }]))
+    })
+}
+
+fn empty_policy() -> ProductRoutingReattachPolicy {
+    ProductRoutingReattachPolicy::new(|| Ok(ProductPluginComposition::empty()))
+}
+
+fn saved_project_fixture(
+    name: &str,
+) -> (PathBuf, PathBuf, SynvelisApp, RestoreLog, Arc<AtomicUsize>) {
+    let root = scratch(name);
+    let bundle = root.join("proj");
+    let mut app = SynvelisApp::new(BackendReport::available("gpui", "test-0.1".to_string()));
+    app.project_new(bundle.to_str().unwrap(), Some("tim04"))
+        .unwrap();
+    insert_processor(&mut app);
+    let restored: RestoreLog = Arc::new(Mutex::new(Vec::new()));
+    let create_count = Arc::new(AtomicUsize::new(0));
+    compose_and_activate(
+        &mut app,
+        &root,
+        TestFactory {
+            create_count: Arc::clone(&create_count),
+            restored: Arc::clone(&restored),
+            fail_restore: false,
+        },
+    );
+    let info = app.project_save().unwrap();
+    assert_eq!(
+        info["plugin_state"]["status"], "published",
+        "save receipt: {}",
+        info["plugin_state"]
+    );
+    (root, bundle, app, restored, create_count)
+}
+
+#[test]
+fn project_reload_restores_saved_state_through_lifecycle_receipt() {
+    let (_root, _bundle, mut app, restored, create_count) = saved_project_fixture("reload");
+    compose_product_routing_with_policy(
+        &mut app,
+        None,
+        stateful_policy(Arc::clone(&restored), Arc::clone(&create_count)),
+    )
+    .unwrap();
+
+    let info = app.project_reload().unwrap();
+    let receipt = &info["engine_reattach"]["state_restore"];
+    assert_eq!(receipt["operation"], "reload");
+    assert_eq!(receipt["selection"], "selected", "receipt: {receipt}");
+    assert_eq!(
+        receipt["admission"], "standard_planned",
+        "receipt: {receipt}"
+    );
+    assert_eq!(receipt["execution"], "applied", "receipt: {receipt}");
+    assert_eq!(receipt["verdict"], "restored", "receipt: {receipt}");
+    assert_eq!(receipt["records"][0]["outcome"], "applied");
+    assert_eq!(receipt["records"][0]["lifecycle_stage"], "completed");
+    assert_eq!(
+        receipt["records"][0]["parameter_enumeration"], "current",
+        "receipt: {receipt}"
+    );
+    assert_eq!(
+        receipt["atomicity"], "non_atomic_rollback_unavailable",
+        "rollback reality must remain explicit"
+    );
+    assert!(
+        restored
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|bytes| bytes == STATE_BYTES),
+        "independent restore log did not observe saved bytes: {:?}",
+        restored.lock().unwrap()
+    );
+    assert!(
+        restored
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|bytes| bytes != INITIAL_BYTES)
+    );
+
+    let info = app.project_info();
+    assert_eq!(info["plugin_state_restore"]["verdict"], "restored");
+}
+
+#[test]
+fn restore_hook_failure_is_failed_lifecycle_not_partial_success() {
+    let (_root, _bundle, mut app, restored, create_count) = saved_project_fixture("fail-restore");
+    compose_product_routing_with_policy(
+        &mut app,
+        None,
+        stateful_policy_with_failure(Arc::clone(&restored), Arc::clone(&create_count), true),
+    )
+    .unwrap();
+
+    let info = app.project_reload().unwrap();
+    let receipt = &info["engine_reattach"]["state_restore"];
+    assert_eq!(receipt["selection"], "selected", "receipt: {receipt}");
+    assert_eq!(receipt["execution"], "failed", "receipt: {receipt}");
+    assert_eq!(receipt["verdict"], "failed", "receipt: {receipt}");
+    assert_eq!(receipt["failure_reason"], "lifecycle_failed");
+    assert_eq!(receipt["records"][0]["outcome"], "failed");
+    assert_eq!(receipt["records"][0]["lifecycle_stage"], "restore_state");
+    assert_eq!(receipt["records"][0]["rollback"], "unavailable");
+    assert_eq!(receipt["atomicity"], "non_atomic_rollback_unavailable");
+    assert!(restored.lock().unwrap().is_empty());
+}
+
+#[test]
+fn project_new_is_typed_noop_and_missing_saved_state_is_typed_skip() {
+    let root = scratch("noop");
+    let bundle = root.join("proj");
+    let mut app = SynvelisApp::new(BackendReport::available("gpui", "test-0.1".to_string()));
+    compose_product_routing_with_policy(&mut app, None, empty_policy()).unwrap();
+    let info = app
+        .project_new(bundle.to_str().unwrap(), Some("tim04"))
+        .unwrap();
+    let receipt = &info["engine_reattach"]["state_restore"];
+    assert_eq!(receipt["verdict"], "no_op", "receipt: {receipt}");
+    assert_eq!(receipt["failure_reason"], "new_project_no_saved_state");
+
+    insert_processor(&mut app);
+    app.project_save().unwrap();
+    let info = app.project_reload().unwrap();
+    let receipt = &info["engine_reattach"]["state_restore"];
+    assert_eq!(receipt["verdict"], "skipped", "receipt: {receipt}");
+    assert_eq!(receipt["selection"], "no_candidates", "receipt: {receipt}");
+    assert_eq!(receipt["failure_reason"], "no_candidates");
+}
+
+#[test]
+fn empty_registry_after_saved_state_is_artifact_unavailable_not_success() {
+    let (_root, _bundle, mut app, _restored, _create_count) =
+        saved_project_fixture("empty-registry");
+    compose_product_routing_with_policy(&mut app, None, empty_policy()).unwrap();
+    let info = app.project_reload().unwrap();
+    let receipt = &info["engine_reattach"]["state_restore"];
+    assert_eq!(receipt["selection"], "selected", "receipt: {receipt}");
+    assert_eq!(receipt["verdict"], "unavailable", "receipt: {receipt}");
+    assert_eq!(receipt["failure_reason"], "artifact_unavailable");
+    assert!(restored_never_called(&info));
+}
+
+fn restored_never_called(info: &serde_json::Value) -> bool {
+    info["engine_reattach"]["state_restore"]["records"]
+        .as_array()
+        .is_none_or(Vec::is_empty)
+}
+
+#[test]
+fn corrupt_blob_is_failed_pre_execution_restore_not_restored() {
+    let (_root, bundle, mut app, restored, create_count) = saved_project_fixture("corrupt");
+    let blobs = bundle.join("plugin-state").join("blobs");
+    let blob_path = fs::read_dir(&blobs)
+        .unwrap()
+        .next()
+        .expect("one blob")
+        .unwrap()
+        .path();
+    fs::write(blob_path, b"corrupt-bytes").unwrap();
+    compose_product_routing_with_policy(
+        &mut app,
+        None,
+        stateful_policy(Arc::clone(&restored), Arc::clone(&create_count)),
+    )
+    .unwrap();
+
+    let info = app.project_reload().unwrap();
+    let receipt = &info["engine_reattach"]["state_restore"];
+    assert_eq!(receipt["selection"], "selected", "receipt: {receipt}");
+    assert_eq!(
+        receipt["admission"], "standard_planned",
+        "receipt: {receipt}"
+    );
+    assert_ne!(receipt["verdict"], "restored", "receipt: {receipt}");
+    assert_eq!(receipt["verdict"], "failed", "receipt: {receipt}");
+    assert_eq!(receipt["records"][0]["outcome"], "pre_execution_skipped");
+    assert!(
+        restored.lock().unwrap().is_empty(),
+        "corrupt bytes reached the plugin restore hook"
+    );
+}
+
+#[test]
+fn project_open_uses_same_restore_receipt_vocabulary() {
+    let (_root, bundle, mut app, restored, create_count) = saved_project_fixture("open");
+    compose_product_routing_with_policy(
+        &mut app,
+        None,
+        stateful_policy(Arc::clone(&restored), Arc::clone(&create_count)),
+    )
+    .unwrap();
+
+    let info = app.project_open(bundle.to_str().unwrap()).unwrap();
+    let receipt = &info["engine_reattach"]["state_restore"];
+    assert_eq!(receipt["operation"], "open");
+    assert_eq!(receipt["selection"], "selected", "receipt: {receipt}");
+    assert_eq!(receipt["execution"], "applied", "receipt: {receipt}");
+    assert_eq!(receipt["verdict"], "restored", "receipt: {receipt}");
+    assert!(
+        restored
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|bytes| bytes == STATE_BYTES),
+        "open did not apply saved bytes"
+    );
+}
+
+#[test]
+fn boot_composition_after_project_open_restores_saved_state() {
+    let (_root, bundle, app, restored, create_count) = saved_project_fixture("boot");
+    drop(app);
+    let mut booted = SynvelisApp::new(BackendReport::available("gpui", "test-0.1".to_string()));
+    booted.project_open(bundle.to_str().unwrap()).unwrap();
+    compose_product_routing_with_policy(
+        &mut booted,
+        Some(bundle.clone()),
+        stateful_policy(Arc::clone(&restored), Arc::clone(&create_count)),
+    )
+    .unwrap();
+
+    let receipt = booted.project_info()["plugin_state_restore"].clone();
+    assert_eq!(receipt["operation"], "boot");
+    assert_eq!(receipt["selection"], "selected", "receipt: {receipt}");
+    assert_eq!(receipt["execution"], "applied", "receipt: {receipt}");
+    assert_eq!(receipt["verdict"], "restored", "receipt: {receipt}");
+    assert!(
+        restored
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|bytes| bytes == STATE_BYTES),
+        "boot did not apply saved bytes"
+    );
+}

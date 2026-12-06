@@ -59,7 +59,9 @@ use synvelis_workspace::{
     ViewType, WorkspaceManager, signal_flow_graph, vcs_history_view,
 };
 
-use crate::composition::{PluginStateCaptureComposition, PluginStateCoverageIssue};
+use crate::composition::{
+    PluginStateCaptureComposition, PluginStateCoverageIssue, ProjectEngineStateRestoreReceipt,
+};
 use crate::engine::{SessionRoutingControl, SessionRoutingEngine};
 use crate::error::AppError;
 use crate::host::ShellWindowHost;
@@ -549,6 +551,10 @@ pub struct SynvelisApp {
     /// attempt in this process. Surfaced verbatim in `project_info`;
     /// `None` until the first save of this session.
     last_plugin_state_save: Option<PluginStateSaveReport>,
+    /// Typed receipt of the most recent attach-time plugin-state restore
+    /// in this process. Surfaced verbatim in `project_info`; `None`
+    /// means no fresh attach restore receipt exists.
+    last_plugin_state_restore: Option<ProjectEngineStateRestoreReceipt>,
     /// Last published main-screen display state — shared with the
     /// composition root, refreshed after every service op (project
     /// length + arrangement rows here) and every UI pump
@@ -672,6 +678,7 @@ impl SynvelisApp {
             plugin_state_capture: None,
             composition_plugin_editor_host: false,
             last_plugin_state_save: None,
+            last_plugin_state_restore: None,
             main_screen: Rc::new(RefCell::new(MainScreenState::default())),
             vcs_backend: None,
             vcs_screens: Rc::new(RefCell::new(BTreeMap::new())),
@@ -1277,6 +1284,16 @@ impl SynvelisApp {
         self.plugin_state_capture = Some(capture);
     }
 
+    /// Records the most recent attach-time restore receipt. This is
+    /// additive evidence only and never upgrades project operation or
+    /// re-attach success into state exactness.
+    pub(crate) fn set_last_plugin_state_restore(
+        &mut self,
+        receipt: ProjectEngineStateRestoreReceipt,
+    ) {
+        self.last_plugin_state_restore = Some(receipt);
+    }
+
     /// Installs the [`PluginEditorHost`] seam the `syn.plugin_dock.*`
     /// ops borrow per command (SV-GPUI-02 headless slice,
     /// synvelis#176): the adapter resolves stable instance identities
@@ -1677,6 +1694,7 @@ impl SynvelisApp {
         self.plugin_state_capture = None;
         self.clear_composition_plugin_editor_host();
         self.last_plugin_state_save = None;
+        self.last_plugin_state_restore = None;
         // Drain evidence is session-scoped — a report recorded
         // against the destroyed engine's surface must never surface
         // beside `engine: false` on `syn.control.status`.
@@ -1764,6 +1782,7 @@ impl SynvelisApp {
         self.plugin_state_capture = None;
         self.clear_composition_plugin_editor_host();
         self.last_plugin_state_save = None;
+        self.last_plugin_state_restore = None;
         // Same session-scoped evidence rule as `project_new_inner`.
         self.ui.last_control_drain = synvelis_player::ReportDrainReport::default();
         // Same stale-gesture rule as `project_new_inner`.
@@ -2116,6 +2135,11 @@ impl SynvelisApp {
             && let Ok(value) = serde_json::to_value(report)
         {
             info["plugin_state"] = value;
+        }
+        if let Some(receipt) = &self.last_plugin_state_restore
+            && let Ok(value) = serde_json::to_value(receipt)
+        {
+            info["plugin_state_restore"] = value;
         }
         info
     }
