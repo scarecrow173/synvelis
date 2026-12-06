@@ -1675,15 +1675,23 @@ impl ParamDispatch {
                 }
             }
         }
-        // Receipts carry the scheduler's live plan generation — the
-        // last one in the drain is the newest truth. An install
-        // rejected at apply time leaves it on the previous plan, so a
+        // Applied/Rejected receipts carry the scheduler's live plan
+        // generation. Requested/Pending receipts are pre-apply staging
+        // evidence and can still carry the prior generation, so they
+        // must never become projection truth. An install rejected at
+        // apply time leaves the scheduler on the previous plan, so a
         // mismatch here proves `last_plan` never ran and projecting
         // through it would mint `Dispatched` for undelivered events.
         // Before the first receipt there is no mismatch evidence yet;
         // standalone/fabricated-span consumers retain the pre-existing
         // projection contract, while any drained scheduler truth gates it.
-        if let Some(receipt) = receipts.last() {
+        if let Some(receipt) = receipts.iter().rev().find(|receipt| {
+            matches!(
+                receipt.status,
+                ruviform_media_core::ApplyStatus::Applied
+                    | ruviform_media_core::ApplyStatus::Rejected
+            )
+        }) {
             self.scheduler_gen = Some(receipt.plan_generation);
         }
         if let Some(plan) = self.last_plan.clone()
@@ -1691,8 +1699,20 @@ impl ParamDispatch {
                 .scheduler_gen
                 .is_none_or(|live| live == plan.generation)
         {
+            let mut projection_span = *span;
+            if projection_span.ctx.plan_generation != plan.generation {
+                // A same-callback scheduled install is proven by the
+                // receipt drained above, but the caller-derived span was
+                // necessarily snapshotted before that drain. Receipts are
+                // the authoritative scheduler truth, so correct the plan
+                // identity here instead of letting the first playing span
+                // pass with the pre-install generation and strand every
+                // newly installed event as permanently Scheduled.
+                projection_span.ctx.plan_generation = plan.generation;
+                projection_span.ctx.tempo_revision = plan.tempo_revision;
+            }
             self.ledger
-                .project_call(&plan, span, call_start, call_frames);
+                .project_call(&plan, &projection_span, call_start, call_frames);
         }
         for report in &reports {
             if matches!(
