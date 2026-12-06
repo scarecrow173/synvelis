@@ -1,0 +1,18 @@
+timestamp=2026-12-06T20:44:31+09:00
+$ free -h
+               total        used        free      shared  buff/cache   available
+Mem:            31Gi       988Mi        29Gi        29Mi       1.3Gi        30Gi
+Swap:          8.0Gi        55Mi       7.9Gi
+$ ps -eo pid,rss,comm,args --sort=-rss | head -12
+    PID   RSS COMMAND         COMMAND
+    851 13952 systemd-journal /usr/lib/systemd/systemd-journald
+    195  9472 unattended-upgr /usr/bin/python3 /usr/share/unattended-upgrades/unattended-upgrade-shutdown --wait-for-signal
+      1  7916 systemd         /sbin/init
+    667  7680 docker-desktop- /run/docker-desktop/docker-desktop-user-distro proxy --distro-name Ubuntu --docker-desktop-root /mnt/wsl/docker-desktop C:\Program Files\Docker\Docker\resources
+    341  4928 systemd         /usr/lib/systemd/systemd --user
+    449  4916 systemd         /usr/lib/systemd/systemd --user
+    150  4352 systemd-resolve /usr/lib/systemd/systemd-resolved
+  41510  3840 ps              ps -eo pid,rss,comm,args --sort=-rss
+     92  3584 systemd-udevd   /usr/lib/systemd/systemd-udevd
+  41497  3564 (udev-worker)   (udev-worker)
+  41498  3564 (udev-worker)   (udev-worker)

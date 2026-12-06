@@ -1,0 +1,76 @@
+recorded_at_utc=2026-12-06T05:20:44Z
+
+## git identity
+HEAD=f305ab2fe81a5268ed701e17ef2c9f31974a7bea
+origin/main=f305ab2fe81a5268ed701e17ef2c9f31974a7bea
+
+## wsl free -h
+               total        used        free      shared  buff/cache   available
+Mem:            31Gi       974Mi        30Gi        29Mi       310Mi        30Gi
+Swap:          8.0Gi        55Mi       7.9Gi
+
+## wsl top rss processes
+your 131072x1 screen size is bogus. expect trouble
+    PID   RSS COMMAND         COMMAND
+    851 13568 systemd-journal /usr/lib/systemd/systemd-journald
+    195  9472 unattended-upgr /usr/bin/python3 /usr/share/unattended-upgrades/unattended-upgrade-shutdown --wait-for-signal
+      1  7788 systemd         /sbin/init
+    667  7680 docker-desktop- /run/docker-desktop/docker-desktop-user-distro proxy --distro-name Ubuntu --docker-desktop-root /mnt/wsl/docker-desktop C:\Program Files\Docker\Docker\resources
+    150  4224 systemd-resolve /usr/lib/systemd/systemd-resolved
+    341  4160 systemd         /usr/lib/systemd/systemd --user
+    449  4148 systemd         /usr/lib/systemd/systemd --user
+  20493  3840 ps              ps -eo pid,rss,comm,args --sort=-rss
+     92  3584 systemd-udevd   /usr/lib/systemd/systemd-udevd
+  20486  3564 (udev-worker)   (udev-worker)
+  20487  3564 (udev-worker)   (udev-worker)
+  20488  3564 (udev-worker)   (udev-worker)
+  20489  3564 (udev-worker)   (udev-worker)
+    151  3072 systemd-timesyn /usr/lib/systemd/systemd-timesyncd
+    165  3072 systemd-logind  /usr/lib/systemd/systemd-logind
+    178  2432 rsyslogd        /usr/sbin/rsyslogd -n -iNONE
+    482  1920 bash            -bash
+    367  1664 bash            -bash
+    342  1472 (sd-pam)        (sd-pam)
+    450  1460 (sd-pam)        (sd-pam)
+    157  1408 cron            /usr/sbin/cron -f -P
+      2  1152 init-systemd(Ub /init
+    158  1024 dbus-daemon     @dbus-daemon --system --address=systemd: --nofork --nopidfile --systemd-activation --syslog-only
+    406   768 login           /bin/login -f
+
+## windows cbmc/kani processes
+情報: 指定された条件に一致するタスクは実行されていません。
+情報: 指定された条件に一致するタスクは実行されていません。
+--- regression precheck UTC2026-12-06T05:50:50Z
+your 131072x1 screen size is bogus. expect trouble
+hared  buff/cache   available
+Mem:            31Gi       987Mi        29Gi        29Mi       1.3Gi        30Gi
+Swap:          8.0Gi        55Mi       7.9Gi
+    PID     ELAPSED   RSS COMMAND         COMMAND
+    851    05:42:43 13568 systemd-journal /usr/lib/systemd/systemd-journald
+  21165       08:14 12928 wsl-pro-service /usr/libexec/wsl-pro-service
+    195    05:52:13  9472 unattended-upgr /usr/bin/python3 /usr/share/unattended-upgrades/unattended-upgrade-shutdown --wait-for-signal
+      1    05:52:14  7788 systemd         /sbin/init
+    667    05:52:08  7680 docker-desktop- /run/docker-desktop/docker-desktop-user-distro proxy --distro-name Ubuntu --docker-desktop-root /mnt/wsl/docker-desktop C:\Program Files\Docker\Docker\resources
+    150    05:52:13  4224 systemd-resolve /usr/lib/systemd/systemd-resolved
+    341    05:52:11  4160 systemd         /usr/lib/systemd/systemd --user
+    449    05:52:11  4148 systemd         /usr/lib/systemd/systemd --user
+  21956       00:00  3840 ps              ps -eo pid,etime,rss,comm,args --sort=-rss
+     92    05:52:13  3584 systemd-udevd   /usr/lib/systemd/systemd-udevd
+  21944       00:00  3564 (udev-worker)   (udev-worker)
+--- mutation precheck UTC2026-12-06T06:37:03Z
+your 131072x1 screen size is bogus. expect trouble
+hared  buff/cache   available
+Mem:            31Gi       979Mi        29Gi        29Mi       1.6Gi        30Gi
+Swap:          8.0Gi        55Mi       7.9Gi
+    PID     ELAPSED   RSS COMMAND         COMMAND
+    851    06:24:19 13696 systemd-journal /usr/lib/systemd/systemd-journald
+    195    06:33:49  9472 unattended-upgr /usr/bin/python3 /usr/share/unattended-upgrades/unattended-upgrade-shutdown --wait-for-signal
+      1    06:33:50  7788 systemd         /sbin/init
+    667    06:33:44  7680 docker-desktop- /run/docker-desktop/docker-desktop-user-distro proxy --distro-name Ubuntu --docker-desktop-root /mnt/wsl/docker-desktop C:\Program Files\Docker\Docker\resources
+    150    06:33:49  4224 systemd-resolve /usr/lib/systemd/systemd-resolved
+    341    06:33:48  4160 systemd         /usr/lib/systemd/systemd --user
+    449    06:33:47  4148 systemd         /usr/lib/systemd/systemd --user
+  29299       00:00  3840 ps              ps -eo pid,etime,rss,comm,args --sort=-rss
+     92    06:33:49  3584 systemd-udevd   /usr/lib/systemd/systemd-udevd
+  29287       00:00  3564 (udev-worker)   (udev-worker)
+  29288       00:00  3564 (udev-worker)   (udev-worker)

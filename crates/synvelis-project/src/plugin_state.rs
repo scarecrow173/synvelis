@@ -35,6 +35,161 @@ use crate::snapshot::ContentDigest;
 /// Manifest schema version for [`PluginStateManifest`].
 pub const PLUGIN_STATE_SCHEMA_VERSION: u32 = 1;
 
+// ── External dependency evidence ─────────────────────────────────
+
+/// The plugin-owned external asset families the TIM-04 restoration
+/// contract can carry without reducing them to strings or booleans.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PluginExternalAssetKind {
+    /// A plugin preset or program file/reference.
+    Preset,
+    /// An impulse-response asset used by convolution or similar processing.
+    ImpulseResponse,
+    /// A sample asset referenced by plugin state.
+    Sample,
+}
+
+/// Stable typed identity of one external asset referenced by plugin
+/// state. `locator` is opaque plugin-side identity evidence, not a pin
+/// status and not proof of content identity.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PluginExternalAssetRef {
+    /// Processor whose plugin state references the asset.
+    pub processor: ProcessorId,
+    /// External asset family.
+    pub kind: PluginExternalAssetKind,
+    /// Stable opaque locator supplied by the host/plugin boundary.
+    pub locator: String,
+}
+
+/// Pin status for one plugin external asset. `Pinned` means the
+/// evidence supplier verified the asset bytes against the digest; an
+/// absent or unsupported discovery API is never represented as pinned.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "pin", rename_all = "snake_case", deny_unknown_fields)]
+pub enum PluginExternalAssetPin {
+    /// Bytes were verified against this content digest.
+    Pinned {
+        /// Verified content digest.
+        digest: ContentDigest,
+    },
+    /// The asset is known but is not pinned to verified bytes.
+    Unpinned,
+    /// The asset is a live input or stream and cannot be pinned.
+    Live,
+    /// The reference was resolution attempted but could not be resolved.
+    Unresolvable,
+    /// No trustworthy pin evidence is available.
+    Unknown,
+}
+
+/// One external asset and its pin evidence.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PluginExternalAssetPinEvidence {
+    /// Typed asset identity.
+    pub reference: PluginExternalAssetRef,
+    /// Pin evidence for that identity.
+    pub pin: PluginExternalAssetPin,
+}
+
+/// Compatibility name for evidence supplied through the recipe seam.
+pub type PluginExternalAssetPinInput = PluginExternalAssetPinEvidence;
+
+/// External dependency evidence for one plugin-state capture.
+///
+/// `SelfContained` is a positive host/plugin claim that the state bytes
+/// need no external mutable asset. `Referenced` is a positive complete
+/// inventory claim; an empty inventory is not accepted as exact because
+/// `SelfContained` is the canonical representation of that fact.
+/// `Unknown` is the only honest representation of missing evidence.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "evidence", rename_all = "snake_case", deny_unknown_fields)]
+pub enum PluginStateExternalDependencyEvidence {
+    /// The host/plugin supplied no trustworthy dependency evidence.
+    #[default]
+    Unknown,
+    /// The state bytes are positively self-contained.
+    SelfContained,
+    /// A complete external dependency inventory with per-asset pins.
+    Referenced {
+        /// Complete inventory of external dependencies.
+        assets: Vec<PluginExternalAssetPinEvidence>,
+    },
+}
+
+/// Why external dependency evidence is not exact-restorable.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PluginStateExternalDependencyNonExact {
+    /// No trustworthy evidence exists.
+    EvidenceUnknown,
+    /// A referenced inventory was empty instead of using `SelfContained`.
+    EmptyInventory,
+    /// An asset has no trustworthy pin evidence.
+    AssetPinUnknown,
+    /// An asset is known but not pinned to verified bytes.
+    AssetUnpinned,
+    /// An asset is live and cannot be pinned.
+    AssetLive,
+    /// An asset reference could not be resolved.
+    AssetUnresolvable,
+}
+
+impl PluginStateExternalDependencyEvidence {
+    /// `true` when the evidence is positive self-contained evidence or
+    /// a non-empty complete inventory whose every asset is pinned.
+    #[must_use]
+    pub fn exact_eligible(&self) -> bool {
+        match self {
+            Self::SelfContained => true,
+            Self::Referenced { assets } => {
+                !assets.is_empty()
+                    && assets
+                        .iter()
+                        .all(|asset| matches!(asset.pin, PluginExternalAssetPin::Pinned { .. }))
+            }
+            Self::Unknown => false,
+        }
+    }
+
+    /// `true` when no evidence was supplied.
+    #[must_use]
+    pub const fn is_unknown(&self) -> bool {
+        matches!(self, Self::Unknown)
+    }
+
+    /// The typed reason this evidence is not exact-restorable, or
+    /// `None` when [`Self::exact_eligible`] is true.
+    #[must_use]
+    pub fn non_exact_reason(&self) -> Option<PluginStateExternalDependencyNonExact> {
+        match self {
+            Self::Unknown => Some(PluginStateExternalDependencyNonExact::EvidenceUnknown),
+            Self::SelfContained => None,
+            Self::Referenced { assets } if assets.is_empty() => {
+                Some(PluginStateExternalDependencyNonExact::EmptyInventory)
+            }
+            Self::Referenced { assets } => assets.iter().find_map(|asset| match asset.pin {
+                PluginExternalAssetPin::Pinned { .. } => None,
+                PluginExternalAssetPin::Unknown => {
+                    Some(PluginStateExternalDependencyNonExact::AssetPinUnknown)
+                }
+                PluginExternalAssetPin::Unpinned => {
+                    Some(PluginStateExternalDependencyNonExact::AssetUnpinned)
+                }
+                PluginExternalAssetPin::Live => {
+                    Some(PluginStateExternalDependencyNonExact::AssetLive)
+                }
+                PluginExternalAssetPin::Unresolvable => {
+                    Some(PluginStateExternalDependencyNonExact::AssetUnresolvable)
+                }
+            }),
+        }
+    }
+}
+
 // ── Quality model ────────────────────────────────────────────────
 
 /// Observed quality of one plugin-state capture — the Issue #128
@@ -156,6 +311,10 @@ pub struct PluginStateCapture {
     pub achieved: StateCaptureQuality,
     /// Observation facts behind `achieved`.
     pub observation: CaptureObservation,
+    /// External asset/preset/sample dependency evidence observed with
+    /// these bytes. Ports without trustworthy host/plugin evidence must
+    /// return [`PluginStateExternalDependencyEvidence::Unknown`].
+    pub external_dependencies: PluginStateExternalDependencyEvidence,
     /// Optional diagnostic detail.
     pub detail: Option<String>,
 }
@@ -210,6 +369,15 @@ pub struct PluginStateRecord {
     pub stored_at: String,
     /// Capture outcome.
     pub outcome: PluginStateOutcome,
+    /// External dependency evidence captured with the outcome. Schema
+    /// v1 bytes without this field deserialize as `Unknown`; `Unknown`
+    /// is omitted from new JSON so evidence-free v1 bytes keep the same
+    /// representation.
+    #[serde(
+        default,
+        skip_serializing_if = "PluginStateExternalDependencyEvidence::is_unknown"
+    )]
+    pub external_dependencies: PluginStateExternalDependencyEvidence,
     /// Optional diagnostic detail.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
@@ -410,6 +578,14 @@ pub struct PluginStateRestoreRecord {
     pub processor_id: ProcessorId,
     /// Restore outcome.
     pub outcome: PluginStateRestoreOutcome,
+    /// External dependency evidence carried by the manifest record.
+    /// `Restored` means only that verified bytes reached the plugin;
+    /// non-exact evidence here is the typed conditional/downgrade fact.
+    #[serde(
+        default,
+        skip_serializing_if = "PluginStateExternalDependencyEvidence::is_unknown"
+    )]
+    pub external_dependencies: PluginStateExternalDependencyEvidence,
 }
 
 /// One typed reason a `Strict` restore admission rejected the
@@ -469,6 +645,13 @@ pub enum PluginStateRestoreAdmissionFailure {
         processor_id: ProcessorId,
         /// Identity admission failure.
         reason: PluginStateRebindReason,
+    },
+    /// External dependency evidence is not exact-restorable.
+    ExternalDependency {
+        /// Processor whose dependency evidence does not admit restore.
+        processor_id: ProcessorId,
+        /// Typed non-exact dependency reason.
+        reason: PluginStateExternalDependencyNonExact,
     },
 }
 
@@ -1463,6 +1646,7 @@ impl<P: PluginStatePort, S: PluginStateStore> PluginStateSession<P, S> {
             records.push(PluginStateRestoreRecord {
                 processor_id: entry.processor_id,
                 outcome,
+                external_dependencies: entry.external_dependencies.clone(),
             });
         }
         let manifest_processors: std::collections::BTreeSet<ProcessorId> = manifest
@@ -1503,6 +1687,7 @@ impl<P: PluginStatePort, S: PluginStateStore> PluginStateSession<P, S> {
             processor.binding,
             crate::routing::ProcessorBinding::Unresolved { .. }
         );
+        let mut external_dependencies = PluginStateExternalDependencyEvidence::Unknown;
         let outcome = if unresolved || binding.is_none() {
             PluginStateOutcome::Failed {
                 kind: PluginStateFailureKind::Unavailable,
@@ -1512,6 +1697,7 @@ impl<P: PluginStatePort, S: PluginStateStore> PluginStateSession<P, S> {
                 Err(PluginStateCaptureError::Unsupported) => PluginStateOutcome::Unsupported,
                 Err(PluginStateCaptureError::Failed(kind)) => PluginStateOutcome::Failed { kind },
                 Ok(capture) => {
+                    external_dependencies = capture.external_dependencies.clone();
                     let digest = ContentDigest::sha256(&capture.blob);
                     blobs.push((digest, capture.blob.clone()));
                     PluginStateOutcome::Captured {
@@ -1528,6 +1714,7 @@ impl<P: PluginStatePort, S: PluginStateStore> PluginStateSession<P, S> {
             project_revision: request.project_revision,
             stored_at: request.stored_at.clone(),
             outcome,
+            external_dependencies,
             detail: None,
         }
     }
@@ -1650,13 +1837,19 @@ impl<P: PluginStatePort, S: PluginStateStore> PluginStateSession<P, S> {
                     PluginStateOutcome::Captured { .. } => {}
                 }
             }
-            if matches!(entry.outcome, PluginStateOutcome::Captured { .. })
-                && let Err(reason) = self.restore_identity_admission(project, entry)
-            {
-                failures.push(PluginStateRestoreAdmissionFailure::NeedsRebind {
-                    processor_id: entry.processor_id,
-                    reason,
-                });
+            if matches!(entry.outcome, PluginStateOutcome::Captured { .. }) {
+                if let Some(reason) = entry.external_dependencies.non_exact_reason() {
+                    failures.push(PluginStateRestoreAdmissionFailure::ExternalDependency {
+                        processor_id: entry.processor_id,
+                        reason,
+                    });
+                }
+                if let Err(reason) = self.restore_identity_admission(project, entry) {
+                    failures.push(PluginStateRestoreAdmissionFailure::NeedsRebind {
+                        processor_id: entry.processor_id,
+                        reason,
+                    });
+                }
             }
         }
 

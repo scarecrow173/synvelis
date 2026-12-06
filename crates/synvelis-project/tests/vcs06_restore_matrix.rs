@@ -14,8 +14,9 @@ use synvelis_project::controller::{Command, ProjectController};
 use synvelis_project::id::{CounterIdGenerator, ProcessorId, ProjectId};
 use synvelis_project::ops::ProjectOp;
 use synvelis_project::plugin_state::{
-    DirectoryPluginStateStore, PluginStateManifest, PluginStateOutcome, PluginStateRecord,
-    PluginStateStore, StateCaptureQuality, plugin_state_manifest_name,
+    DirectoryPluginStateStore, PluginStateExternalDependencyEvidence, PluginStateManifest,
+    PluginStateOutcome, PluginStateRecord, PluginStateStore, StateCaptureQuality,
+    plugin_state_manifest_name,
 };
 use synvelis_project::project::Project;
 use synvelis_project::restore::{
@@ -522,6 +523,7 @@ fn write_plugin_state_generation(
                 blob_len: blob.len() as u64,
             },
             detail: None,
+            external_dependencies: PluginStateExternalDependencyEvidence::SelfContained,
         }],
     };
     let manifest_bytes = serde_json::to_vec(&manifest).unwrap();
@@ -557,6 +559,7 @@ fn plugin_state_manifest_and_blobs_are_copied() {
                 blob_len: blob.len() as u64,
             },
             detail: None,
+            external_dependencies: PluginStateExternalDependencyEvidence::SelfContained,
         }],
     };
     let manifest_bytes = serde_json::to_vec(&manifest).unwrap();

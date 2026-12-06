@@ -1,0 +1,50 @@
+{
+  "schema": "syn.sv659.slice34-coverage-audit/v1",
+  "generated_at": "2026-12-06T10:48:11.508236Z",
+  "slice33_merged_rows": 493,
+  "replacement_parent_rows": 3,
+  "retained_slice33_rows": 490,
+  "replacement_child_rows": 9,
+  "merged_rows": 499,
+  "merged_pass_rows": 174,
+  "merged_required_notrun_rows": 325,
+  "merged_fail_rows": 0,
+  "merged_count_basis": "slice33 report の165 Pass / 328 Required・NotRun / 493行に対し、NotRun親3行を除いた490行へ子9行を加える。実際に Pass した子行数だけ Pass へ移す。全9件 Pass なら499行・174 Pass / 325 Required・NotRun / 0 Fail。親行と diagnostic run は二重計上しない",
+  "parents": [
+    "trailing::p00::t15",
+    "trailing::p10::t00",
+    "trailing::p15::t08"
+  ],
+  "parent_rows_required_notrun": true,
+  "duplicate_child_filters": [],
+  "partition_shape": {
+    "trailing::p00::t15": true,
+    "trailing::p10::t00": true,
+    "trailing::p15::t08": true
+  },
+  "all_replacement_rows_pass": true,
+  "all_pass_within_300_seconds": true,
+  "t15_series_complete": true,
+  "remaining_short_tail_required_notrun_if_all_pass": 242,
+  "remaining_short_tail_required_notrun_by_tail_if_all_pass": {
+    "T00": 12,
+    "T01": 22,
+    "T02": 23,
+    "T03": 22,
+    "T04": 20,
+    "T05": 20,
+    "T06": 19,
+    "T07": 17,
+    "T08": 7,
+    "T09": 16,
+    "T10": 15,
+    "T11": 14,
+    "T12": 13,
+    "T13": 12,
+    "T14": 10,
+    "T15": 0
+  },
+  "coverage_accounting_valid": true,
+  "replacement_execution_complete": true,
+  "missing_results": []
+}

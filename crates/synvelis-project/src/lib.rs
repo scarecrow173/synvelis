@@ -104,11 +104,12 @@ pub use plugin_instance::{PluginInstanceId, PluginInstanceIdentities, PluginInst
 pub use plugin_state::{
     CaptureMode, CaptureObservation, DirectoryPluginStateStore, InMemoryPluginStateStore,
     PLUGIN_STATE_SCHEMA_VERSION, PluginStateBinding, PluginStateCapture, PluginStateCaptureError,
-    PluginStateError, PluginStateFailureKind, PluginStateManifest, PluginStateOutcome,
-    PluginStatePort, PluginStateQualitySummary, PluginStateReceipt, PluginStateRecord,
-    PluginStateRestoreOutcome, PluginStateRestoreReceipt, PluginStateRestoreRecord,
-    PluginStateRestoreRequest, PluginStateSaveRequest, PluginStateSession, PluginStateStore,
-    PluginStateStoreError, StateCaptureQuality, StateQualityPolicy, digest_hex, is_manifest_name,
+    PluginStateError, PluginStateExternalDependencyEvidence, PluginStateExternalDependencyNonExact,
+    PluginStateFailureKind, PluginStateManifest, PluginStateOutcome, PluginStatePort,
+    PluginStateQualitySummary, PluginStateReceipt, PluginStateRecord, PluginStateRestoreOutcome,
+    PluginStateRestoreReceipt, PluginStateRestoreRecord, PluginStateRestoreRequest,
+    PluginStateSaveRequest, PluginStateSession, PluginStateStore, PluginStateStoreError,
+    StateCaptureQuality, StateQualityPolicy, digest_hex, is_manifest_name,
     plugin_state_manifest_name,
 };
 pub use ppqn::{
@@ -132,11 +133,11 @@ pub use range::{MediaSpan, MidiRange, MusicalRange, Range, SessionRange, SourceR
 pub use recipe_eligibility::{
     ExternalAssetEligibilityEntry, ExternalAssetExactEvidence, ExternalAssetRecipeEligibility,
     ExternalAssetRecipeUnknown, ExternalAssetRecipeUnsupported, PluginExternalAssetKind,
-    PluginExternalAssetPin, PluginExternalAssetPinInput, PluginExternalAssetRef,
-    PluginStateExactEvidence, PluginStateRecipeEligibility, PluginStateRecipeUnknown,
-    PluginStateRecipeUnsupported, RecipeEligibilityAssessment, RecipeEligibilityBlocker,
-    RecipeEligibilityInput, RecipeEligibilityInputError, RecipeExactEvidence,
-    assess_recipe_eligibility,
+    PluginExternalAssetPin, PluginExternalAssetPinEvidence, PluginExternalAssetPinInput,
+    PluginExternalAssetRef, PluginStateExactEvidence, PluginStateRecipeEligibility,
+    PluginStateRecipeUnknown, PluginStateRecipeUnsupported, RecipeEligibilityAssessment,
+    RecipeEligibilityBlocker, RecipeEligibilityInput, RecipeEligibilityInputError,
+    RecipeExactEvidence, assess_recipe_eligibility,
 };
 pub use recording_data::{
     CaptureSegment, CaptureStream, ClockEpoch, RecordingPass, RecordingSession, SessionState, Take,

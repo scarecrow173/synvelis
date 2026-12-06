@@ -1,0 +1,37 @@
+--- UTC pre-Kani batch check ---
+2026-12-06T11:32:23Z
+--- WSL free/processes ---
+2026-12-06T11:32:23Z
+               total        used        free      shared  buff/cache   available
+Mem:            31Gi       980Mi        30Gi        29Mi       266Mi        30Gi
+Swap:          8.0Gi        55Mi       7.9Gi
+your 131072x1 screen size is bogus. expect trouble
+    PID   RSS COMMAND         COMMAND
+    851 13952 systemd-journal /usr/lib/systemd/systemd-journald
+    195  9472 unattended-upgr /usr/bin/python3 /usr/share/unattended-upgrades/unattended-upgrade-shutdown --wait-for-signal
+      1  7916 systemd         /sbin/init
+    667  7680 docker-desktop- /run/docker-desktop/docker-desktop-user-distro proxy --distro-name Ubuntu --docker-desktop-root /mnt/wsl/docker-desktop C:\Program Files\Docker\Docker\resources
+    341  4928 systemd         /usr/lib/systemd/systemd --user
+    449  4916 systemd         /usr/lib/systemd/systemd --user
+    150  4352 systemd-resolve /usr/lib/systemd/systemd-resolved
+  40128  3840 ps              ps -eo pid,rss,comm,args --sort=-rss
+     92  3584 systemd-udevd   /usr/lib/systemd/systemd-udevd
+  40116  3564 (udev-worker)   (udev-worker)
+  40117  3564 (udev-worker)   (udev-worker)
+  40118  3564 (udev-worker)   (udev-worker)
+    151  3072 systemd-timesyn /usr/lib/systemd/systemd-timesyncd
+    165  3072 systemd-logind  /usr/lib/systemd/systemd-logind
+    178  2432 rsyslogd        /usr/sbin/rsyslogd -n -iNONE
+    482  1920 bash            -bash
+  40119  1920 sh              sh -lc date -u +%Y-%m-%dT%H:%M:%SZ; free -h; ps -eo pid,rss,comm,args --sort=-rss | head -25; printf "\ncbmc/kani processes:\n"; ps -eo pid,rss,comm,args | grep -E "(cbmc|kani)" | grep -v grep || true
+    367  1664 bash            -bash
+  40129  1664 head            head -25
+    342  1472 (sd-pam)        (sd-pam)
+    450  1460 (sd-pam)        (sd-pam)
+    157  1408 cron            /usr/sbin/cron -f -P
+      2  1280 init-systemd(Ub /init
+    158  1024 dbus-daemon     @dbus-daemon --system --address=systemd: --nofork --nopidfile --systemd-activation --syslog-only
+
+cbmc/kani processes:
+your 131072x1 screen size is bogus. expect trouble
+--- Windows cbmc/kani processes ---

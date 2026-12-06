@@ -23,9 +23,10 @@ use synvelis_player::plugin_state::PluginStateHost;
 use synvelis_player::routing_engine::RoutingEngine;
 use synvelis_project::{
     CaptureMode, Command, CounterIdGenerator, InMemoryPluginStateStore, PluginRef,
-    PluginStateCaptureError, PluginStateFailureKind, PluginStatePort, PluginStateRestoreRequest,
-    PluginStateSaveRequest, PluginStateSession, ProcessorId, Project, ProjectController, ProjectId,
-    ProjectOp, RuntimeClockEpochRef, RuntimeInstanceId, StateCaptureQuality, StateQualityPolicy,
+    PluginStateCaptureError, PluginStateExternalDependencyEvidence, PluginStateFailureKind,
+    PluginStatePort, PluginStateRestoreRequest, PluginStateSaveRequest, PluginStateSession,
+    ProcessorId, Project, ProjectController, ProjectId, ProjectOp, RuntimeClockEpochRef,
+    RuntimeInstanceId, StateCaptureQuality, StateQualityPolicy,
 };
 
 // ── Mock plugins ─────────────────────────────────────────────────
@@ -381,6 +382,10 @@ fn capture_while_processing_is_best_effort() {
     assert!(capture.observation.processing);
     assert!(!capture.observation.stable_boundary);
     assert_eq!(capture.blob.len(), 4);
+    assert_eq!(
+        capture.external_dependencies,
+        PluginStateExternalDependencyEvidence::Unknown
+    );
 }
 
 #[test]

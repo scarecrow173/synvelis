@@ -1,0 +1,6 @@
+slice33 main follow-up record
+initial_origin_main=f305ab2fe81a5268ed701e17ef2c9f31974a7bea
+final_fetched_origin_main=f305ab2fe81a5268ed701e17ef2c9f31974a7bea
+final_fetch_time_utc=2026-12-06T06:41:48Z
+drift_detected=false
+restricted_diff=empty because origin/main remained f305ab2fe81a5268ed701e17ef2c9f31974a7bea throughout proof execution

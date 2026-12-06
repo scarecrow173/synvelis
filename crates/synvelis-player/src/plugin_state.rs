@@ -33,8 +33,8 @@ use ruviform_plugin_host::{
 
 use synvelis_project::{
     CaptureMode, CaptureObservation, PluginRef, PluginStateBinding, PluginStateCapture,
-    PluginStateCaptureError, PluginStateFailureKind, PluginStatePort, ProcessorId,
-    StateCaptureQuality,
+    PluginStateCaptureError, PluginStateExternalDependencyEvidence, PluginStateFailureKind,
+    PluginStatePort, ProcessorId, StateCaptureQuality,
 };
 
 /// One live plugin instance vended for plugin-state operations —
@@ -316,6 +316,7 @@ impl PluginStatePort for PluginStateHost {
                     achieved,
                     observation,
                     detail: Some(format!("agreement={agreement}; provenance={provenance}")),
+                    external_dependencies: PluginStateExternalDependencyEvidence::Unknown,
                 })
             }
             Ok(_) => Err(PluginStateCaptureError::Failed(
