@@ -1,0 +1,62 @@
+lane_id: lane25-canonical-s1-arbitrary
+execution_command: mise run test synvelis-app --test tim03_l1_arbitrary_interior_scheduling -- --ignored --test-threads=1 --nocapture
+pwd: /g/orca/workspaces/synvelis/sv127-tim03-s2
+os: MINGW64_NT-10.0-26300
+arch: x86_64
+started_utc: 2026-12-06T15:54:45Z
+start_head: df38545fbd1755dbb6cc64810aa492a338d78a7f
+start_status_begin
+## feat/127-tim03-s2-plan-params-midi...origin/feat/127-tim03-s2-plan-params-midi [ahead 13]
+ M evidence/sv101/pc-c4-l1-rt-contract-clap.json
+ M evidence/sv101/pc-c4-l1-rt-contract-vst3.json
+?? evidence/sv127/tim03-s2-scheduled-plan-control/__pycache__/
+?? evidence/sv127/tim03-s2-scheduled-plan-control/artifact-jsonl-validation.md
+?? evidence/sv127/tim03-s2-scheduled-plan-control/build-lane-ledger.mjs
+?? evidence/sv127/tim03-s2-scheduled-plan-control/build-pr-body.mjs
+?? evidence/sv127/tim03-s2-scheduled-plan-control/evidence-sha-chain.md
+?? evidence/sv127/tim03-s2-scheduled-plan-control/finalize-round2.py
+?? evidence/sv127/tim03-s2-scheduled-plan-control/fmt-check-mirror.md
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/
+?? evidence/sv127/tim03-s2-scheduled-plan-control/out-of-lease-artifact-disposition.md
+?? evidence/sv127/tim03-s2-scheduled-plan-control/round2-verification-plan.md
+?? evidence/sv127/tim03-s2-scheduled-plan-control/run-lane.sh
+?? evidence/sv127/tim03-s2-scheduled-plan-control/run-round2-lanes.sh
+?? evidence/sv127/tim03-s2-scheduled-plan-control/separator-disposition.md
+?? evidence/sv127/tim03-s2-scheduled-plan-control/stale-s1-artifact-disposition.md
+?? evidence/sv127/tim03-s2-scheduled-plan-control/validate-artifact-jsonl.mjs
+start_status_end
+--- command output begin ---
+[test] $ cargo test --locked -p synvelis-app --test tim03_l1_arbitrary_interior_scheduling --ignored --test-threads=1 --nocapture
+error: unexpected argument '--ignored' found
+
+  tip: a similar argument exists: '--ignore-rust-version'
+  tip: to pass '--ignored' as a value, use '-- --ignored'
+
+Usage: cargo.exe test --locked --package [<SPEC>] --test [<NAME>] --ignore-rust-version [TESTNAME] [-- [ARGS]...]
+
+For more information, try '--help'.
+[test] ERROR task failed
+--- command output end ---
+exit_code: 1
+finished_utc: 2026-12-06T15:54:46Z
+end_head: df38545fbd1755dbb6cc64810aa492a338d78a7f
+end_status_begin
+## feat/127-tim03-s2-plan-params-midi...origin/feat/127-tim03-s2-plan-params-midi [ahead 13]
+ M evidence/sv101/pc-c4-l1-rt-contract-clap.json
+ M evidence/sv101/pc-c4-l1-rt-contract-vst3.json
+?? evidence/sv127/tim03-s2-scheduled-plan-control/__pycache__/
+?? evidence/sv127/tim03-s2-scheduled-plan-control/artifact-jsonl-validation.md
+?? evidence/sv127/tim03-s2-scheduled-plan-control/build-lane-ledger.mjs
+?? evidence/sv127/tim03-s2-scheduled-plan-control/build-pr-body.mjs
+?? evidence/sv127/tim03-s2-scheduled-plan-control/evidence-sha-chain.md
+?? evidence/sv127/tim03-s2-scheduled-plan-control/finalize-round2.py
+?? evidence/sv127/tim03-s2-scheduled-plan-control/fmt-check-mirror.md
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/
+?? evidence/sv127/tim03-s2-scheduled-plan-control/out-of-lease-artifact-disposition.md
+?? evidence/sv127/tim03-s2-scheduled-plan-control/round2-verification-plan.md
+?? evidence/sv127/tim03-s2-scheduled-plan-control/run-lane.sh
+?? evidence/sv127/tim03-s2-scheduled-plan-control/run-round2-lanes.sh
+?? evidence/sv127/tim03-s2-scheduled-plan-control/separator-disposition.md
+?? evidence/sv127/tim03-s2-scheduled-plan-control/stale-s1-artifact-disposition.md
+?? evidence/sv127/tim03-s2-scheduled-plan-control/validate-artifact-jsonl.mjs
+end_status_end

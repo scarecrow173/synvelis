@@ -1,0 +1,30 @@
+captured_utc: 2026-12-06T14:59:11Z
+dispatch_path: G:/orca/workspaces/synvelis/sv127-tim03-s2
+mirror_path: G:/sv127s2fmt
+dispatch_HEAD: df38545fbd1755dbb6cc64810aa492a338d78a7f
+mirror_HEAD: df38545fbd1755dbb6cc64810aa492a338d78a7f
+dispatch_status:
+## feat/127-tim03-s2-plan-params-midi...origin/feat/127-tim03-s2-plan-params-midi [ahead 13]
+?? evidence/sv127/tim03-s2-scheduled-plan-control/build-lane-ledger.mjs
+?? evidence/sv127/tim03-s2-scheduled-plan-control/fmt-check-mirror.md
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/
+?? evidence/sv127/tim03-s2-scheduled-plan-control/round2-verification-plan.md
+?? evidence/sv127/tim03-s2-scheduled-plan-control/run-lane.sh
+?? evidence/sv127/tim03-s2-scheduled-plan-control/run-round2-lanes.sh
+?? evidence/sv127/tim03-s2-scheduled-plan-control/stale-s1-artifact-disposition.md
+mirror_status:
+## HEAD (no branch)
+dispatch_tracked_diff_hash: e69de29bb2d1d6434b8b29ae775ad8c2e48c5391
+mirror_tracked_diff_hash: e69de29bb2d1d6434b8b29ae775ad8c2e48c5391
+dispatch_staged_diff_hash: e69de29bb2d1d6434b8b29ae775ad8c2e48c5391
+mirror_staged_diff_hash: e69de29bb2d1d6434b8b29ae775ad8c2e48c5391
+lease_source_hash_objects:
+crates/synvelis-app/src/engine.rs dispatch=7f94d1d7e7ff6d4f5237ea72f5c7860e003a5ae7 mirror=7f94d1d7e7ff6d4f5237ea72f5c7860e003a5ae7
+crates/synvelis-player/src/binding.rs dispatch=b053b8911f6d7d9f431008a0266b8086e547b994 mirror=b053b8911f6d7d9f431008a0266b8086e547b994
+crates/synvelis-player/src/dispatch.rs dispatch=b827c8d7a4d85d9d51c72dede05e30b8fe2f0861 mirror=b827c8d7a4d85d9d51c72dede05e30b8fe2f0861
+crates/synvelis-player/src/driver.rs dispatch=2ca0025667310071f162725d8a8bfb232b9c8ca1 mirror=2ca0025667310071f162725d8a8bfb232b9c8ca1
+crates/synvelis-player/src/process_boundary.rs dispatch=6fce4df415d417274fdc3047ce68f0d7b0735ac5 mirror=6fce4df415d417274fdc3047ce68f0d7b0735ac5
+crates/synvelis-player/src/routing_control.rs dispatch=5117a9a57a0e759175cd4fd39e2b7e6b32fb23d1 mirror=5117a9a57a0e759175cd4fd39e2b7e6b32fb23d1
+crates/synvelis-player/src/trace.rs dispatch=4644c4582431ec482cf491bca23fa3a504937cc7 mirror=4644c4582431ec482cf491bca23fa3a504937cc7
+crates/synvelis-app/tests/tim03_l1_arbitrary_interior_scheduling.rs dispatch=337c0f641d90fb7baee6ccae6f148f2042ef2dfd mirror=337c0f641d90fb7baee6ccae6f148f2042ef2dfd
+crates/synvelis-app/tests/tim03_l1_scheduled_plan_install.rs dispatch=95d0ce4b5657350fc003658af62993c02c612bc4 mirror=95d0ce4b5657350fc003658af62993c02c612bc4

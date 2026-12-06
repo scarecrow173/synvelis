@@ -1,10 +1,27 @@
 # TIM-03 S2 implementation notes
 
-- Branch: `feat/127-tim03-s2-plan-params-midi`.
-- Implemented ordered canonical scheduled batches containing transport commands, automation replacement plans, musical-transport refreshes, and MIDI replacement plans. Legacy S1 request fields remain supported only when the canonical `items` array is absent; mixing both representations is a typed conflict.
-- `boundary_stage_window_scheduled` now materializes caller-order absolute epoch-scoped apply frames, mints nonzero monotonic correlation tokens, mints install plans without enqueueing them, prepares install composition in caller order so later same-batch replacements preserve earlier automation/MIDI/musical events, stages exactly one upstream `ScheduledControlGroup`, and rolls back prepared install composition if validation/oracle/atomic enqueue fails.
-- `ParamDispatch` owns the consumer-side scheduled-install ledger. Records transition `Prepared` → `Queued` only after upstream atomic acceptance; rollback removes prepared records and restores pre-batch composition. Applied receipts correlate by token and plan generation, preserve prepared-write evidence through generation rewrite, and populate `applied_frame`.
-- App conversion supports multiple automation items in one canonical batch, converting each beat position through the project tempo map in caller order.
-- Player evidence test additions in `tim03_musical_transport_plan.rs` cover same-batch automation preservation in a MIDI replacement, prepared-to-queued ledger transition, previous-generation chaining, and rollback restoring the pre-batch composition.
-- Validation run locally: `mise run check synvelis-player`, `mise run check synvelis-app`, `mise run lint synvelis-player`, `mise run lint synvelis-app`, targeted `cargo test --locked -p synvelis-player --test tim03_musical_transport_plan` (7 passed), and full `mise run test synvelis-player` (see final PR evidence). The real-ABI L1 lane remains artifact-dependent and was not executed in this worker.
-- Formatting note: the repository `mise run fmt` task currently fails on Windows with `os error 206` before formatting; the touched Rust files were formatted directly with `mise exec -- rustfmt --edition 2024`.
+## 実装責務
+
+- Branch: `feat/127-tim03-s2-plan-params-midi`。
+- ordered canonical scheduled batches は transport commands、automation replacement plans、musical-transport refreshes、MIDI replacement plans を caller order で保持する。legacy S1 request fields は canonical `items` array がない場合だけ受け付け、両者の混在は typed conflict とする。
+- `boundary_stage_window_scheduled` は caller-order の absolute epoch-scoped apply frame を materialize し、nonzero monotonic correlation token を採番し、install plan を enqueue 前に mint する。install composition は caller order で prepare し、同一 batch 内の後段 replacement が先段 automation/MIDI/musical events を保持するようにする。upstream `ScheduledControlGroup` は exactly one に限定し、validation/oracle/atomic enqueue 失敗時は prepared install composition を rollback する。
+- `ParamDispatch` は consumer-side scheduled-install ledger を所有する。record は upstream atomic acceptance 後だけ `Prepared` → `Queued` へ遷移し、rollback は prepared record removal と pre-batch composition restore を行う。applied receipt は token と plan generation で correlation し、generation rewrite 後も prepared-write evidence を保持して `applied_frame` を埋める。
+- app conversion は同一 canonical batch 内の複数 automation item を caller order で project tempo map 経由の frame position へ変換する。
+- player evidence test `tim03_musical_transport_plan.rs` は MIDI replacement 内の same-batch automation preservation、prepared-to-queued ledger transition、previous-generation chaining、rollback restore を cover する。
+
+## round-2 verification 状態
+
+- round-2 は設計実装の再変更ではなく、`origin/main` 取り込み後の current-head evidence 再測定である。measurement HEAD は `df38545fbd1755dbb6cc64810aa492a338d78a7f`。
+- lane 1 fmt-check は canonical direct execution が Windows `os error 206` の InfrastructureFailure、HEAD/tracked diff 同一性確認済み mirror が exit 0。詳細は `fmt-check-mirror.md`。
+- lane 2-26 は post-merge HEADで再実行した。canonical lane 2-24 は exit 0 を確認し、lane 25/26 は documented-shape separator failure を記録した上で corrected mise separator invocation が exit 0。詳細は `lane-ledger.md` と `separator-disposition.md`。
+- artifact JSONL 再生成結果:
+  - `tim03-s1-arbitrary-interior-scheduling/clap.jsonl`: rows=35, verdicts={'pass': 29, 'unsupported': 6}, synvelis_sha=['df38545fbd1755dbb6cc64810aa492a338d78a7f']
+  - `tim03-s1-arbitrary-interior-scheduling/vst3.jsonl`: rows=35, verdicts={'pass': 29, 'unsupported': 6}, synvelis_sha=['df38545fbd1755dbb6cc64810aa492a338d78a7f']
+  - `tim03-s2-scheduled-plan-install/clap.jsonl`: rows=77, verdicts={'pass': 54, 'unsupported': 23}, synvelis_sha=['df38545fbd1755dbb6cc64810aa492a338d78a7f']
+  - `tim03-s2-scheduled-plan-install/vst3.jsonl`: rows=77, verdicts={'pass': 54, 'unsupported': 23}, synvelis_sha=['df38545fbd1755dbb6cc64810aa492a338d78a7f']
+
+- artifact schema/false flag validation は `artifact-jsonl-validation.md` に記録し、fake/partial/late flags および duplicate/missing/stale delivery が false であることを確認した。
+- lane 27 prek all-files は最終的に exit 0。初回/2回目は `.exit` metadata 末尾 newline の end-of-file-fixer 正規化による files-modified failure であり、raw log を `lane27-prek-disposition.md` と ledger に残す。
+- lane 24 が lease 外 `evidence/sv101/pc-c4-l1-rt-contract-*.json` を再生成した場合は current evidence に混入させず restore する。詳細は `out-of-lease-artifact-disposition.md`。
+- stale SHA chain は `evidence-sha-chain.md`、旧 S1 lane log を再利用しない理由は `stale-s1-artifact-disposition.md` に記録する。
+- docs index (`docs/**/README.md`) は coordinator 管轄のためこの worker では編集しない。

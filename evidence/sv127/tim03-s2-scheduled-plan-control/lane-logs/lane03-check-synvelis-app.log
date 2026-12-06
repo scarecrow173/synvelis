@@ -1,0 +1,95 @@
+lane_id: lane03-check-synvelis-app
+execution_command: mise run check synvelis-app
+pwd: /g/orca/workspaces/synvelis/sv127-tim03-s2
+os: MINGW64_NT-10.0-26300
+arch: x86_64
+started_utc: 2026-12-06T14:57:55Z
+start_head: df38545fbd1755dbb6cc64810aa492a338d78a7f
+start_status_begin
+## feat/127-tim03-s2-plan-params-midi...origin/feat/127-tim03-s2-plan-params-midi [ahead 13]
+?? evidence/sv127/tim03-s2-scheduled-plan-control/build-lane-ledger.mjs
+?? evidence/sv127/tim03-s2-scheduled-plan-control/fmt-check-mirror.md
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/
+?? evidence/sv127/tim03-s2-scheduled-plan-control/round2-verification-plan.md
+?? evidence/sv127/tim03-s2-scheduled-plan-control/run-lane.sh
+?? evidence/sv127/tim03-s2-scheduled-plan-control/run-round2-lanes.sh
+?? evidence/sv127/tim03-s2-scheduled-plan-control/stale-s1-artifact-disposition.md
+start_status_end
+--- command output begin ---
+[check] $ cargo check --locked --all-targets -p synvelis-app
+    Checking serde_core v1.0.229
+    Checking ruviform-exec v0.1.0 (https://github.com/scarecrow173/ruviform.git#437aaa8a)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\437aaa8\crates\ruviform-exec\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\437aaa8\crates\ruviform-exec\src\lib.rs
+    Checking ruviform-viz v0.1.0 (https://github.com/scarecrow173/ruviform.git#437aaa8a)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\437aaa8\crates\ruviform-viz\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\437aaa8\crates\ruviform-viz\src\lib.rs
+    Checking serde_json v1.0.154
+    Checking serde v1.0.229
+    Checking camino v1.2.6
+    Checking semver v1.0.28
+    Checking tracing-serde v0.2.0
+    Checking cargo-platform v0.1.9
+    Checking tracing-subscriber v0.3.23
+    Checking synvelis-project v0.1.0 (G:\orca\workspaces\synvelis\sv127-tim03-s2\crates\synvelis-project)
+    Checking ruviform-ui v0.1.0 (https://github.com/scarecrow173/ruviform.git#437aaa8a)
+    Checking ruviform-script v0.1.0 (https://github.com/scarecrow173/ruviform.git#437aaa8a)
+    Checking cargo_metadata v0.19.2
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\437aaa8\crates\ruviform-ui\src\lib.rs
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\437aaa8\crates\ruviform-script\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\437aaa8\crates\ruviform-script\src\lib.rs
+    Checking ruviform-script-luau v0.1.0 (https://github.com/scarecrow173/ruviform.git#437aaa8a)
+mbx[warning]: rustc cache bypassed: failed to read Cargo's build-script declarations: stream did not contain valid UTF-8
+    Checking tracing-appender v0.2.5
+    Checking ruviform-observability v0.1.0 (https://github.com/scarecrow173/ruviform.git#437aaa8a)
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\437aaa8\crates\ruviform-ui\src\lib.rs
+    Checking ruviform-ui-test v0.1.0 (https://github.com/scarecrow173/ruviform.git#437aaa8a)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\437aaa8\crates\ruviform-observability\src\lib.rs
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\437aaa8\crates\ruviform-ui-test\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\437aaa8\crates\ruviform-observability\src\lib.rs
+    Checking ruviform-audio v0.1.0 (https://github.com/scarecrow173/ruviform.git#437aaa8a)
+    Checking ruviform-plugin-host v0.1.0 (https://github.com/scarecrow173/ruviform.git#437aaa8a)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\437aaa8\crates\ruviform-plugin-host\src\lib.rs
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\437aaa8\crates\ruviform-audio\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\437aaa8\crates\ruviform-audio\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\437aaa8\crates\ruviform-plugin-host\src\lib.rs
+    Checking ruviform-audio-plugin-bridge v0.1.0 (https://github.com/scarecrow173/ruviform.git#437aaa8a)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\437aaa8\crates\ruviform-audio-plugin-bridge\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\437aaa8\crates\ruviform-ui-test\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\437aaa8\crates\ruviform-audio-plugin-bridge\src\lib.rs
+    Checking ruviform-audio-test v0.1.0 (https://github.com/scarecrow173/ruviform.git#437aaa8a)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\437aaa8\crates\ruviform-audio-test\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\437aaa8\crates\ruviform-audio-test\src\lib.rs
+    Checking ruviform-plugin-dock-test v0.1.0 (https://github.com/scarecrow173/ruviform.git#437aaa8a)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\437aaa8\crates\ruviform-plugin-dock-test\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\437aaa8\crates\ruviform-plugin-dock-test\src\lib.rs
+mbx[progress]: 15s elapsed; 0 hits, 10 misses, 1 bypassed, 0 not looked up; ~0s compiler work saved
+    Checking synvelis-gateway v0.1.0 (G:\orca\workspaces\synvelis\sv127-tim03-s2\crates\synvelis-gateway)
+    Checking synvelis-library v0.1.0 (G:\orca\workspaces\synvelis\sv127-tim03-s2\crates\synvelis-library)
+    Checking synvelis-recording v0.1.0 (G:\orca\workspaces\synvelis\sv127-tim03-s2\crates\synvelis-recording)
+    Checking synvelis-player v0.1.0 (G:\orca\workspaces\synvelis\sv127-tim03-s2\crates\synvelis-player)
+    Checking synvelis-script v0.1.0 (G:\orca\workspaces\synvelis\sv127-tim03-s2\crates\synvelis-script)
+    Checking synvelis-render v0.1.0 (G:\orca\workspaces\synvelis\sv127-tim03-s2\crates\synvelis-render)
+    Checking synvelis-script-luau v0.1.0 (G:\orca\workspaces\synvelis\sv127-tim03-s2\crates\synvelis-script-luau)
+    Checking synvelis-automation v0.1.0 (G:\orca\workspaces\synvelis\sv127-tim03-s2\crates\synvelis-automation)
+    Checking synvelis-workspace v0.1.0 (G:\orca\workspaces\synvelis\sv127-tim03-s2\crates\synvelis-workspace)
+    Checking synvelis-app v0.1.0 (G:\orca\workspaces\synvelis\sv127-tim03-s2\crates\synvelis-app)
+mbx[progress]: 30s elapsed; 0 hits, 11 misses, 1 bypassed, 11 not looked up; ~0s compiler work saved
+mbx[progress]: 45s elapsed; 0 hits, 11 misses, 1 bypassed, 69 not looked up; ~0s compiler work saved
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 54.77s
+mbx[cache]: 0 hits, 11 misses, 96 not looked up, 97 incremental, 1 bypassed; 0 B downloaded, 0 B uploaded, 6.9 MiB stored locally
+mbx[savings]: 39.7 TiB logical tidied away. you may continue not thinking about it.
+--- command output end ---
+exit_code: 0
+finished_utc: 2026-12-06T14:58:51Z
+end_head: df38545fbd1755dbb6cc64810aa492a338d78a7f
+end_status_begin
+## feat/127-tim03-s2-plan-params-midi...origin/feat/127-tim03-s2-plan-params-midi [ahead 13]
+?? evidence/sv127/tim03-s2-scheduled-plan-control/build-lane-ledger.mjs
+?? evidence/sv127/tim03-s2-scheduled-plan-control/fmt-check-mirror.md
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/
+?? evidence/sv127/tim03-s2-scheduled-plan-control/round2-verification-plan.md
+?? evidence/sv127/tim03-s2-scheduled-plan-control/run-lane.sh
+?? evidence/sv127/tim03-s2-scheduled-plan-control/run-round2-lanes.sh
+?? evidence/sv127/tim03-s2-scheduled-plan-control/stale-s1-artifact-disposition.md
+end_status_end

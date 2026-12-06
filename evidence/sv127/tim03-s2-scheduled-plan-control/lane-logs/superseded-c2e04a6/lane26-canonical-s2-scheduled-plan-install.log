@@ -1,0 +1,50 @@
+lane_id: lane26-canonical-s2-scheduled-plan-install
+execution_command: mise run test synvelis-app --test tim03_l1_scheduled_plan_install -- --ignored --test-threads=1 --nocapture
+pwd: /g/orca/workspaces/synvelis/sv127-tim03-s2
+os: MINGW64_NT-10.0-26300
+arch: x86_64
+started_utc: 2026-12-06T14:32:51Z
+start_head: c2e04a6f5010f83f918e087e9de5ee5d5334093e
+start_status_begin
+## feat/127-tim03-s2-plan-params-midi...origin/feat/127-tim03-s2-plan-params-midi
+ M evidence/sv101/pc-c4-l1-rt-contract-clap.json
+ M evidence/sv101/pc-c4-l1-rt-contract-vst3.json
+ M evidence/sv127/tim03-s1-arbitrary-interior-scheduling/clap.jsonl
+ M evidence/sv127/tim03-s1-arbitrary-interior-scheduling/vst3.jsonl
+?? evidence/sv127/tim03-s2-scheduled-plan-control/build-lane-ledger.mjs
+?? evidence/sv127/tim03-s2-scheduled-plan-control/fmt-check-mirror.md
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/
+?? evidence/sv127/tim03-s2-scheduled-plan-control/round2-verification-plan.md
+?? evidence/sv127/tim03-s2-scheduled-plan-control/run-lane.sh
+?? evidence/sv127/tim03-s2-scheduled-plan-control/run-round2-lanes.sh
+?? evidence/sv127/tim03-s2-scheduled-plan-control/stale-s1-artifact-disposition.md
+start_status_end
+--- command output begin ---
+[test] $ cargo test --locked -p synvelis-app --test tim03_l1_scheduled_plan_install --ignored --test-threads=1 --nocapture
+error: unexpected argument '--ignored' found
+
+  tip: a similar argument exists: '--ignore-rust-version'
+  tip: to pass '--ignored' as a value, use '-- --ignored'
+
+Usage: cargo.exe test --locked --package [<SPEC>] --test [<NAME>] --ignore-rust-version [TESTNAME] [-- [ARGS]...]
+
+For more information, try '--help'.
+[test] ERROR task failed
+--- command output end ---
+exit_code: 1
+finished_utc: 2026-12-06T14:32:53Z
+end_head: c2e04a6f5010f83f918e087e9de5ee5d5334093e
+end_status_begin
+## feat/127-tim03-s2-plan-params-midi...origin/feat/127-tim03-s2-plan-params-midi
+ M evidence/sv101/pc-c4-l1-rt-contract-clap.json
+ M evidence/sv101/pc-c4-l1-rt-contract-vst3.json
+ M evidence/sv127/tim03-s1-arbitrary-interior-scheduling/clap.jsonl
+ M evidence/sv127/tim03-s1-arbitrary-interior-scheduling/vst3.jsonl
+?? evidence/sv127/tim03-s2-scheduled-plan-control/build-lane-ledger.mjs
+?? evidence/sv127/tim03-s2-scheduled-plan-control/fmt-check-mirror.md
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/
+?? evidence/sv127/tim03-s2-scheduled-plan-control/round2-verification-plan.md
+?? evidence/sv127/tim03-s2-scheduled-plan-control/run-lane.sh
+?? evidence/sv127/tim03-s2-scheduled-plan-control/run-round2-lanes.sh
+?? evidence/sv127/tim03-s2-scheduled-plan-control/stale-s1-artifact-disposition.md
+end_status_end

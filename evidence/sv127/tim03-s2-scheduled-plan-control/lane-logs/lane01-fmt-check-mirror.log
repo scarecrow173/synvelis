@@ -1,0 +1,19 @@
+lane_id: lane01-fmt-check-mirror
+execution_command: mise run fmt-check
+pwd: /g/sv127s2fmt
+os: MINGW64_NT-10.0-26300
+arch: x86_64
+started_utc: 2026-12-06T14:58:35Z
+start_head: df38545fbd1755dbb6cc64810aa492a338d78a7f
+start_status_begin
+## HEAD (no branch)
+start_status_end
+--- command output begin ---
+[fmt-check] $ cargo fmt --all -- --check
+--- command output end ---
+exit_code: 0
+finished_utc: 2026-12-06T14:58:52Z
+end_head: df38545fbd1755dbb6cc64810aa492a338d78a7f
+end_status_begin
+## HEAD (no branch)
+end_status_end
