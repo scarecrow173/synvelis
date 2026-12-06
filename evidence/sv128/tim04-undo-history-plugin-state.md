@@ -28,18 +28,22 @@ machine-readable 行は `tim04_undo_history_plugin_state.jsonl` を参照する�
 | `crates/synvelis-workspace/src/session.rs` | undo/redo 成功時に committed revision を engine へ通知する | project content restoration と runtime recreation の保証を分けた |
 | `crates/synvelis-app/src/composition.rs` | `restore_plugin_state_quiesced` seam は存在するが production undo path へ未接続 | quiescence/atomicity を必要証拠とし、production 接続は後続 slice に分離した |
 | `crates/synvelis-project/src/plugin_state.rs` | Strict restore admission は quality/coverage/duplicate/count/stable identity/blob integrity を preflight で検査する | Strict/Standard の fail-closed/conditional continuation 境界に利用した |
-| `docs/designs/tim-04-vcs-history-manifest-correlation.md` | VCS bytes から saved HEAD 名を導けず、head-insensitive matching。schema v1 に同一 revision 内 ordering key がなく複数一致は fail-closed | undo/history で ordering ambiguity を隠さず、schema migration の要否を未決裁の後続判断に残した |
+| `docs/designs/tim-04-vcs-history-manifest-correlation.md` | VCS bytes から saved HEAD 名を導けず、head-insensitive matching。schema v1 に同一 revision 内 ordering key がなく複数一致は fail-closed | undo/history で ordering ambiguity を隠さず、schema migration を compatibility-implementation follow-up として分離した |
 
 ## 設計判断
 
 | 論点 | 設計上の判断 | 状態 |
 | --- | --- | --- |
-| 基本方式 | 選択肢 A（常に re-apply しない）、B（admission 付き conditional re-apply）、C（undo 全体 rollback）、D（schema migration 先行）を比較し、B を推奨案とした | 推奨案はユーザー決裁前。決定済みとして扱わない |
-| undo atomicity | project content undo は成功し、runtime state loss は typed receipt で分離する案を推奨 | ユーザー決裁前 |
+| 基本方式 | 選択肢 A（常に re-apply しない）、B（admission 付き conditional re-apply）、C（undo 全体 rollback）、D（schema migration 先行）を比較し、B を採用案とした | ユーザー決裁済み。design status は approved |
+| undo atomicity | project content undo は成功し、runtime state loss は typed receipt で分離する案を採用 | ユーザー決裁済み |
 | undo/history correlation | 現行 undo stack は revision/head provenance を持たないため、現行 data model のままでは re-apply 不許可。session/history metadata による一意な correlation を後続実装条件にした | 設計判断 |
 | VCS/copy correlation | 既存 head-insensitive matching と verbatim copy を維持し、copy 成功を runtime state restored と混同しない | 既存契約と一致 |
-| schema v1 ordering | ordering key 不在による複数一致は fail-closed ambiguity。migration の要否は本 slice で確定しない | 未決裁の残件 |
-| external dependency | Strict では pinned/self-contained evidence を要求し、Standard では conditional continuation を許可するが exact を主張しない | ユーザー決裁前 |
+| schema v1 ordering | ordering key 不在による複数一致は fail-closed ambiguity。migration は compatibility-implementation follow-up として別 slice で扱う | 採用方向は決定済み。migration 本体は未実装 |
+| external dependency | Strict では pinned/self-contained evidence を要求し、Standard では conditional continuation を許可するが exact を主張しない。contract evolution は restoration-contract follow-up が所有する | 採用方向は決定済み。contract design/evolution 本体は未実装 |
+
+## ユーザー決裁反映
+
+初回 evidence 作成後に受け取ったユーザー決裁を design document へ反映し、本 evidence の判断表を同期した。Option B（admission-based conditional re-apply）は採用済み、design status は approved、external dependency evidence requirement は restoration-contract follow-up concern、schema v1 ordering migration は compatibility-implementation follow-up concern として分離する。今回の更新は docs-only であり、コード/baseline test 対象 tree を変えないため、canonical lane は初回結果を同一 base の記録として保持し、docs-level hygiene のみ再実行した。
 
 ## Canonical lanes (mise)
 

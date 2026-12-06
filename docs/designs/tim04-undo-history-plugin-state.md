@@ -1,7 +1,7 @@
 ---
 id: "DESIGN-Sv128Tim04UndoHistoryPluginState01"
 type: "design"
-status: "draft"
+status: "approved"
 title: "sv128 TIM-04 undo/history plugin-state semantics 設計"
 created: "2026-12-06"
 updated: "2026-12-06"
@@ -20,7 +20,7 @@ relations:
 
 本書は、undo、redo、history navigation、VCS/merge/copy 系の project content restoration で、project content 上は同じ stable identity を持つ plugin instance が削除後に再生成される場合の plugin-state semantics を定める。対象は設計だけであり、実装、wire/API shape、UX、schema migration、real ABI evidence は含めない。
 
-本書の推奨案はユーザー決裁済みの決定ではない。status は `draft` とし、採用案、Strict/Standard policy の最終境界、schema v1 ordering migration の要否はユーザー決裁を待つ。
+本書はユーザー決裁を反映した approved design である。採用決定は Option B（admission-based conditional re-apply）であり、project content undo の成功と runtime plugin-state restoration は別々の正直な保証として扱う。re-apply は証拠モデルの必要証拠と policy 固有証拠がそろった場合にだけ行い、そろわない場合は typed loss receipt を返す。external dependency evidence requirement は restoration-contract follow-up concern、schema v1 ordering migration は compatibility-implementation follow-up concern として、それぞれ独立 slice で扱う。
 
 ## 適用範囲と事件の区別
 
@@ -67,9 +67,9 @@ receipt と UX は次の事実を混同しない。
 | C. state を戻せなければ undo 全体を rollback する | runtime re-apply が失敗したら project content undo も失敗へ巻き戻す | ユーザーには atomic undo に見える | plugin restore は副作用を持ち、一部成功した plugin mutation を確実に巻き戻せない。rollback 自体が失敗すると content/runtime の不一致を増やす。controller の content-only undo を runtime atomicity へ拡張する必要がある | 現行 controller/session の責務分離と衝突する。atomic に見せて実際には partial runtime mutation を隠す危険がある |
 | D. schema migration 完了まで re-apply しない | ordering key、stable instance id、external dependency closure を manifest schema へ入れてから実装する | 長期的な証拠力は高い。manifest 単体で identity/dependency を検査しやすい | schema v1 と project schema の migration、互換性、copy restore 更新が必要で、undo semantics の確定が遅れる。本 slice の non-goal に反する | 既存 schema v1 の fail-closed 制限を先に解消する案であり、本 slice では採用しない |
 
-推奨案は **B** である。理由は、project content undo の atomicity と plugin runtime state の再現性を別保証として正直に表せるためである。C は atomicity の外観を優先するが、plugin の副作用を取り消せないため、失敗時に弱い保証を強く見せる。D は恒久設計として検討価値があるが、schema migration を undo semantics の前提にすると、現行 schema v1 で安全に実装できる範囲まで止めてしまう。
+採用案は **B** である。理由は、project content undo の atomicity と plugin runtime state の再現性を別保証として正直に表せるためである。C は atomicity の外観を優先するが、plugin の副作用を取り消せないため、失敗時に弱い保証を強く見せる。D は schema migration を undo semantics の前提にするため採用しない。ただし schema v1 ordering migration 自体は compatibility-implementation follow-up concern として別 slice で扱う方向が採用された。
 
-最終決裁はユーザーに委ねる。特に、Strict で external dependency evidence を必須にするか、schema v1 ordering migration を別 slice で起こすかは未決定である。
+external dependency evidence requirement は Strict policy で要求する方向が採用された。この条件は undo/history 固有の問題ではなく、restore admission contract design/evolution が所有する restoration-contract follow-up concern である。undo/history continuity はその contract を消費するだけであり、本書は contract schema や保存形式を変更しない。
 
 ## re-apply admission の証拠モデル
 
@@ -108,7 +108,7 @@ undo/redo は live revision を前進させるため、restoration 後の新し�
 - capture/publish済み plugin-state manifest との一意な相関、または未保存・未 capture の事実。
 - canonical content digest（補助証拠）。
 
-この metadata がない、複数 candidate がある、同一 revision 内の save ordering を区別できない場合は fail-closed とする。schema v1 に ordering key がない制限は、undo/history でも隠さない。ordering migration は推奨案 B の前提にしない。複数一致を失敗として扱える限り migration なしで実装でき、migration の要否は別 slice で判断する。
+この metadata がない、複数 candidate がある、同一 revision 内の save ordering を区別できない場合は fail-closed とする。schema v1 に ordering key がない制限は、undo/history でも隠さない。ordering migration は採用案 B の前提にしない。複数一致を失敗として扱える限り schema v1 のまま実装でき、ordering migration は compatibility-implementation follow-up concern として独立に扱う。
 
 parameter-only undo では runtime recreation が発生しなければ manifest selection を行わない。recreation が発生した場合だけ、上記の history provenance を使って再生成後 state continuity を判定する。
 
@@ -149,7 +149,7 @@ runtime re-apply が失敗した場合の選択肢は次の二つである。
 | undo 全体を rollback する | content restoration を取り消し、undo failure にする | plugin restore の副作用を確実に取り消せない。rollback が成功したように見せると、content/runtime の不整合を隠す |
 | content は成功とし、state loss receipt を返す | project content restored、instance recreated、state re-apply failed/not attempted を別 fact として返す | 保証の境界が正直である。ユーザーは content undo の効果を失わず、state loss を recovery action へ進められる |
 
-推奨案 B は後者である。Strict は re-apply admission を fail-closed にするが、content undo 自体を runtime state 失敗で巻き戻す意味にはしない。Strict の fail-closed は「degraded state を黙って適用しない」ことであり、「project content undo を runtime atomicity へ偽装する」ことではない。
+採用案 B は後者である。Strict は re-apply admission を fail-closed にするが、content undo 自体を runtime state 失敗で巻き戻す意味にはしない。Strict の fail-closed は「degraded state を黙って適用しない」ことであり、「project content undo を runtime atomicity へ偽装する」ことではない。
 
 ## receipt semantics
 
@@ -189,6 +189,15 @@ Standard は conditional continuation を許可する。`BestEffort` capture、e
 
 production wire が現在 parameterless で `Standard` 固定である点は save path と同じである。undo/history restore policy を user-facing に公開するかは後続 slice の決裁事項であり、本書は確定しない。
 
+## 採用済み follow-up concern
+
+次の二件は採用方向が決まったが、undo/history semantics 本体とは責務を分ける。本 slice では実装しない。
+
+| concern | 採用方向 | 責務境界 | follow-up slice candidate |
+| --- | --- | --- | --- |
+| external dependency evidence requirement in Strict policy | Strict では external asset/preset/sample dependency が pinned、または plugin state が self-contained である証拠を要求する。unknown/unpinned は Strict fail-closed とする | restoration-contract concern。restore admission contract design/evolution が evidence 表現、provenance、Standard conditional receipt の意味を所有する。undo/history は consumer に留まる | Strict/Standard restore admission contract evolution。`TIM04-RC-E01`: unknown/unpinned dependency の Strict reject。`TIM04-RC-E02`: Standard conditional continuation が downgrade receipt を残す |
+| schema v1 ordering migration | manifest schema evolution/migration を別 slice で扱う。undo semantics は schema v1 の複数一致を引き続き fail-closed ambiguity とし、migration を前提にしない | compatibility-implementation concern。manifest schema compatibility、migration、reader/writer 両側の互換性が所有する。undo/history semantics から独立 | ordering key schema migration。`TIM04-CM-O01`: schema v1 複数一致の fail-closed 非回帰。`TIM04-CM-O02`: migrated ordering key による一意選択 |
+
 ## 後続 implementation slices と oracle 案
 
 | slice | 前提 | oracle/case ID 案 |
@@ -210,6 +219,7 @@ production wire が現在 parameterless で `Standard` 固定である点は sav
 - Issue #128 全体の close、Windows Virtual-first 製品受入、仮想優先の置換 DoD の最終完了。
 - 実装コード、spec/test-spec、wire/API、UI、plugin host、restore engine、composition root、production undo/history implementation、VCS/copy restore execution、real ABI/offline render lane。
 - `PluginStateManifest` schema version、Project schema、canonical render recipe shape、RT callback/state-save filesystem IO の変更。
-- schema v1 ordering migration の最終判断と migration 本体。
+- external dependency evidence requirement の restoration-contract design/evolution 本体。Strict policy で要求する方向は採用済みだが、本 slice では contract schema/implementation を変更しない。
+- schema v1 ordering migration の migration design/implementation 本体。採用方向は compatibility-implementation follow-up として記録するが、本 slice では実装しない。
 - docs index の更新。docs index は Coordinator が統合時に整備する。
 - synvelis#46/#122/#231/#288/#296 など関連 Issue 本体の実装。
