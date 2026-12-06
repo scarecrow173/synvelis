@@ -1,0 +1,33 @@
+slice36 pre-regression WSL/memory check
+2026-12-06T13:35:06.225859Z
+--- wsl free -h ---
+               total        used        free      shared  buff/cache   available
+Mem:            31Gi       1.0Gi        29Gi        29Mi       1.3Gi        30Gi
+Swap:          8.0Gi        55Mi       7.9Gi
+--- wsl top rss processes ---
+    PID   RSS COMMAND         COMMAND
+    851 13952 systemd-journal /usr/lib/systemd/systemd-journald
+  50742 12672 wsl-pro-service /usr/libexec/wsl-pro-service
+    195  9472 unattended-upgr /usr/bin/python3 /usr/share/unattended-upgrades/unattended-upgrade-shutdown --wait-for-signal
+      1  7916 systemd         /sbin/init
+    667  7680 docker-desktop- /run/docker-desktop/docker-desktop-user-distro proxy --distro-name Ubuntu --docker-desktop-root /mnt/wsl/docker-desktop C:\Program Files\Docker\Docker\resources
+    341  4928 systemd         /usr/lib/systemd/systemd --user
+    449  4916 systemd         /usr/lib/systemd/systemd --user
+    150  4352 systemd-resolve /usr/lib/systemd/systemd-resolved
+  52161  3840 ps              ps -eo pid,rss,comm,args --sort=-rss
+     92  3584 systemd-udevd   /usr/lib/systemd/systemd-udevd
+  52143  3564 (udev-worker)   (udev-worker)
+  52144  3564 (udev-worker)   (udev-worker)
+  52145  3564 (udev-worker)   (udev-worker)
+  52152  3564 (udev-worker)   (udev-worker)
+  52155  3456 bash            bash -lc ps -eo pid,rss,comm,args --sort=-rss | head -25
+    151  3072 systemd-timesyn /usr/lib/systemd/systemd-timesyncd
+    165  3072 systemd-logind  /usr/lib/systemd/systemd-logind
+    178  2432 rsyslogd        /usr/sbin/rsyslogd -n -iNONE
+    482  1920 bash            -bash
+    367  1664 bash            -bash
+  52162  1664 head            head -25
+    342  1472 (sd-pam)        (sd-pam)
+    450  1460 (sd-pam)        (sd-pam)
+    157  1408 cron            /usr/sbin/cron -f -P
+your 131072x1 screen size is bogus. expect trouble
