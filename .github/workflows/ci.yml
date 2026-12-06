@@ -230,17 +230,19 @@ jobs:
       # link 検証は native feature のみで行う。job/leg は増やさず
       # leg 単位の fail-closed 集約(evidence/ci-summary)をそのまま
       # 維持する。
-      - name: Install Linux GPUI native dependencies
+      - name: Install Linux audio/GPUI native dependencies
         if: runner.os == 'Linux'
         shell: bash
         run: |
           set -euo pipefail
           # gpui(Linux)の link 依存は libxkbcommon / libxkbcommon-x11
           # のみ — x11rb/wayland/fontconfig/vulkan は pure Rust か
-          # dlopen で -dev package を要求しない。runner image の
-          # 同梱状況に依存しないよう明示 install する。
+          # dlopen で -dev package を要求しない。real-device feature
+          # が引く cpal/ALSA compile には libasound2-dev が必要なため、
+          # runner image の同梱状況に依存しないよう必要最小限を明示
+          # install する。
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libxkbcommon-dev libxkbcommon-x11-dev
+          sudo apt-get install -y --no-install-recommends libxkbcommon-dev libxkbcommon-x11-dev libasound2-dev
 
       - name: Check synvelis-app native feature (mise run check-app-native)
         id: check-native
@@ -282,6 +284,14 @@ jobs:
         id: test-gpui
         run: mise run test-app-gpui
 
+      # RCD-01 (#115): real-device feature の compile/headless OS-L1
+      # lane。canonical task が compile・ignored hardware lane を数えない
+      # 非空 guard・非 ignored test を束ね、hardware 不在や物理特性を
+      # 判定対象にしない。
+      - name: Test synvelis-recording real-device headless (mise run test-recording-real-device-headless)
+        id: test-recording-real-device-headless
+        run: mise run test-recording-real-device-headless
+
       # check/lint は --locked 無しの task のため、実行後の lockfile
       # 差分があれば fail にして汚染を検出する。
       - name: Assert Cargo.lock unchanged
@@ -318,6 +328,7 @@ jobs:
             echo "| lint-gpui | ${{ steps.lint-gpui.outcome || 'not run' }} |"
             echo "| gpui-test guard | ${{ steps.gpui-guard.outcome || 'not run' }} |"
             echo "| test-gpui | ${{ steps.test-gpui.outcome || 'not run' }} |"
+            echo "| real-device headless | ${{ steps.test-recording-real-device-headless.outcome || 'not run' }} |"
             echo "| lockfile-diff | ${{ steps.lockdiff.outcome || 'not run' }} |"
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -459,6 +470,12 @@ jobs:
         id: test-gpui
         run: mise run test-app-gpui
 
+      # RCD-01 (#115): verify leg と同一の real-device compile/headless
+      # OS-L1 lane。macOS でも hardware を要求しない。
+      - name: Test synvelis-recording real-device headless (mise run test-recording-real-device-headless)
+        id: test-recording-real-device-headless
+        run: mise run test-recording-real-device-headless
+
       - name: Assert Cargo.lock unchanged
         id: lockdiff
         run: git diff --exit-code -- Cargo.lock
@@ -493,6 +510,7 @@ jobs:
             echo "| lint-gpui | Linux-only: verify (ubuntu-latest) gate |"
             echo "| gpui-test guard | ${{ steps.gpui-guard.outcome || 'not run' }} |"
             echo "| test-gpui | ${{ steps.test-gpui.outcome || 'not run' }} |"
+            echo "| real-device headless | ${{ steps.test-recording-real-device-headless.outcome || 'not run' }} |"
             echo "| lockfile-diff | ${{ steps.lockdiff.outcome || 'not run' }} |"
           } >> "$GITHUB_STEP_SUMMARY"
 

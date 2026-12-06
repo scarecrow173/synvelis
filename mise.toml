@@ -192,6 +192,24 @@ run = "cargo build --locked -p ruviform-plugin-test-vst3 -p ruviform-plugin-test
 description = "Run the opt-in real audio device lane for synvelis-recording (requires hardware; not in CI)"
 run = "cargo test -p synvelis-recording --locked --features real-device --test real_input -- --ignored --test-threads=1"
 
+# RCD-01 real-device OS-L1 lane（CI 対象）。compile、headless test
+# selection の非空 guard、headless test を一つの入口に束ねる。
+# `real_lane::` 配下の ignored hardware test は list から除外して
+# 数えない。実行側にも `--ignored` / `--include-ignored` を渡さず、
+# hardware の有無・権限・物理特性を判定対象にしない。
+[tasks.test-recording-real-device-headless]
+description = "Compile synvelis-recording with real-device and run its non-empty headless real_input selection"
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+cargo check -p synvelis-recording --all-targets --locked --features real-device
+test_list="$(cargo test -p synvelis-recording --locked --features real-device --test real_input -- --list --skip 'real_lane::')"
+strict_count="$(printf '%s\n' "$test_list" | grep -Ec ': test$' || true)"
+echo "real-device headless real_input tests: $strict_count"
+test "$strict_count" -gt 0
+cargo test -p synvelis-recording --locked --features real-device --test real_input
+'''
+
 # real-device feature 有効時の compile/lint を headless で検証する
 # 補助 lane（cpal/OS audio 依存の build を要求するため opt-in）。
 [tasks.lint-recording-real-input]
