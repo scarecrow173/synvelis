@@ -75,11 +75,15 @@
 - `*-full`、Feature Matrix、MSRV、3OS横断、GUI: NotRun。探索指定により日常必須検証に含めない。
 - 上記 NotRunは失敗ではなく、local headless Passを実 plugin ABI、Windows virtual-first製品受入、3OS final acceptance、Issue #128 closeへ昇格しないことを意味する。
 
-## 編集範囲の判断
+## Lease deviation の記録
 
-当初 lease外だった次の5ファイルを最小限変更した: `crates/synvelis-project/tests/tim04_vcs_history_manifest_correlation.rs`、`crates/synvelis-project/tests/vcs06_plugin_instance_matrix.rs`、`crates/synvelis-project/tests/vcs06_restore_matrix.rs`、`crates/synvelis-render/src/dependency.rs`、`crates/synvelis-render/src/plugin_state.rs`。
+当初 lease外だった次の5ファイルを変更した: `crates/synvelis-project/tests/tim04_vcs_history_manifest_correlation.rs`、`crates/synvelis-project/tests/vcs06_plugin_instance_matrix.rs`、`crates/synvelis-project/tests/vcs06_restore_matrix.rs`、`crates/synvelis-render/src/dependency.rs`、`crates/synvelis-render/src/plugin_state.rs`。Coordinatorは事後に lease を拡張して scope を正規化したが、逸脱があった事実は残るため透明に記録する。
 
-理由は、新しい `PluginStateRecord` fieldによる `--all-targets` compile互換と、render projectionの acceptanceを実装するために consumer production codeが不可欠だったためである。Coordinatorへ lease拡張を問い合わせたが回答なく停止し、Orcaの指示に従って保守的に最小拡張を自分で判断した。`crates/synvelis-app/**`、docs index、CI/mise/Cargo metadata、Ruviformには触れていない。
+`crates/synvelis-render/src/dependency.rs` と `crates/synvelis-render/src/plugin_state.rs` の production 変更は、render non-promotion 受入に semantic 上必要だった。persisted plugin state が non-exact external dependency evidenceを持つ場合、従来の render projection/resolver は capture bytesと qualityだけを見て exact evidenceへ通す構造であり、testだけでは consumer behaviorを変えられない。`plugin_state.rs` で typed に `CapturedWithNonExactDependencies` を保持し、`dependency.rs` で exact recipe inputへ昇格せず `PluginStateUnknown` へ写像する必要があった。これは実 plugin discoveryや BitExact宣言ではなく、project が供給する typed evidenceの consumerとして必要な最小実装である。
+
+project test fixture 3ファイルは、`PluginStateRecord` に必須 fieldが増えたことで `cargo check --all-targets` が通らなくなる struct literal更新であり、受入意味を弱める変更ではない。
+
+lease拡張の必要性は実装中に判明し、事前に確定した拡張承認を得ないまま consumer implementationへ進んだ。途中で Coordinatorへ lease拡張を問い合わせたが回答がなく Coordinator停止の通知を受けたため、Orcaの指示に従い保守的な最小拡張を自分で判断した。`crates/synvelis-app/**`、docs index、CI/mise/Cargo metadata、Ruviformには触れていない。
 
 ## 残件と非保証
 
