@@ -511,6 +511,12 @@ pub struct SynvelisApp {
     /// `pub(crate)` so `ui_ops` can reach the probe bridge for the
     /// `syn.probe.*` ops and the `ui_pump` drain hook (SF-04 slice 4).
     pub(crate) routing_engine: Option<SessionRoutingEngine>,
+    /// Rebuildable production routing policy injected by the process
+    /// boundary. `None` means the app was composed through a one-shot
+    /// test/legacy path; project switches then expose no fabricated
+    /// re-attach receipt.
+    pub(crate) product_routing_reattach_policy:
+        Option<crate::composition::ProductRoutingReattachPolicy>,
     /// Explicit live MIDI input subscriptions paired with the current
     /// engine/host generation (TIM-02). Cleared whenever the engine or
     /// project session is replaced so a stale backend is never pumped
@@ -651,6 +657,7 @@ impl SynvelisApp {
             attach_epochs: Rc::new(RefCell::new(AttachEpochAllocator::new())),
             bundle_path: None,
             routing_engine: None,
+            product_routing_reattach_policy: None,
             live_midi_inputs: LiveMidiInputOwner::default(),
             control_report_drain: None,
             plugin_state_capture: None,
@@ -1125,6 +1132,23 @@ impl SynvelisApp {
     #[must_use]
     pub const fn workspace_mut(&mut self) -> &mut WorkspaceManager<ShellWindowHost> {
         &mut self.workspace
+    }
+
+    /// Installs the rebuildable production routing policy supplied by
+    /// the process boundary. Composition owns when this is called; app
+    /// code only stores the policy for the authoritative re-attach root.
+    pub(crate) fn set_product_routing_reattach_policy(
+        &mut self,
+        policy: crate::composition::ProductRoutingReattachPolicy,
+    ) {
+        self.product_routing_reattach_policy = Some(policy);
+    }
+
+    /// Cloneable handle to the installed re-attach policy.
+    pub(crate) fn product_routing_reattach_policy(
+        &self,
+    ) -> Option<crate::composition::ProductRoutingReattachPolicy> {
+        self.product_routing_reattach_policy.clone()
     }
 
     /// Attaches a [`SessionRoutingEngine`] to the current project
@@ -1638,7 +1662,17 @@ impl SynvelisApp {
         self.ui.reset_variant_diff();
         self.bind_vcs_backend(path);
         self.bind_library_backend();
-        Ok(self.project_info())
+        let reattach = crate::composition::reattach_product_routing_after_project_switch(
+            self,
+            crate::composition::ProjectEngineReattachOperation::New,
+        );
+        let mut info = self.project_info();
+        if let Some(reattach) = reattach
+            && let Ok(value) = serde_json::to_value(reattach)
+        {
+            info["engine_reattach"] = value;
+        }
+        Ok(info)
     }
 
     /// Opens the project bundle at `path` — loads `HEAD` and rebuilds
@@ -1659,6 +1693,17 @@ impl SynvelisApp {
     }
 
     fn project_open_inner(&mut self, path: &str) -> Result<Value, AppError> {
+        self.project_open_inner_with_operation(
+            path,
+            crate::composition::ProjectEngineReattachOperation::Open,
+        )
+    }
+
+    fn project_open_inner_with_operation(
+        &mut self,
+        path: &str,
+        reattach_operation: crate::composition::ProjectEngineReattachOperation,
+    ) -> Result<Value, AppError> {
         let store =
             DirectoryBundleStore::create(path).map_err(|e| AppError::store(e.to_string()))?;
         let session = Self::fresh_session("loading");
@@ -1702,8 +1747,17 @@ impl SynvelisApp {
         // instead of silently dropping the receipts).
         self.restore_library_jobs()?;
         let plugin_docks = self.restore_plugin_docks()?;
+        let reattach = crate::composition::reattach_product_routing_after_project_switch(
+            self,
+            reattach_operation,
+        );
         let mut info = self.project_info();
         info["plugin_docks"] = plugin_docks;
+        if let Some(reattach) = reattach
+            && let Ok(value) = serde_json::to_value(reattach)
+        {
+            info["engine_reattach"] = value;
+        }
         Ok(info)
     }
 
@@ -1718,7 +1772,10 @@ impl SynvelisApp {
             .bundle_path
             .clone()
             .ok_or_else(|| AppError::store("no project store — use syn.project.new/open first"))?;
-        self.project_open(&path)
+        self.project_open_inner_with_operation(
+            &path,
+            crate::composition::ProjectEngineReattachOperation::Reload,
+        )
     }
 
     /// Saves the live project to the currently open bundle.
