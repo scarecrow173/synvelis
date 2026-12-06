@@ -78,7 +78,8 @@ Upstream enhancement candidate: ruviform 側で sub-`max_frames` split positive 
 
 | command | final exit | classification / notes |
 | --- | ---: | --- |
-| `mise run fmt-check` | 1 | Infrastructure failure: Windows Orca worktree path length dependency `os error 206` (`ファイル名または拡張子が長すぎます。`). Pass へ転記しない。 |
+| `mise run fmt-check`（Dispatch worktree） | 1 | Infrastructure failure: Windows Orca worktree path length dependency `os error 206`。file-level formatting verdict へ進まなかった。 |
+| mirror `mise run fmt-check`（`G:\sv127fmt`） | 0 | Pass。pre-approved verification-only short-path mirror。HEAD/diff identity は `lane-logs/fmt-check-mirror-identity.txt`。 |
 | `mise exec -- cargo fmt -p synvelis-player -p synvelis-app -- --check` | 0 | 補助証拠。canonical `fmt-check` の代替合格ではない。 |
 | `mise exec -- rustfmt --edition 2024 --config skip_children=true --check ...` | 0 | changed Rust files scoped補助証拠。 |
 | `mise run check synvelis-player` | 0 | Pass |
@@ -97,13 +98,41 @@ Upstream enhancement candidate: ruviform 側で sub-`max_frames` split positive 
 | `mise run check-ruviform-rev` | 0 | lockfile-primary REV match |
 | `mise run lint-actions` | 0 | Pass |
 | `mise run test-msrv` | 0 | Rust 1.89 MSRV workspace tests Pass |
+| `mise run test-tim03-stateful-boundary` | 0 | Pass（2 tests） |
+| `mise run test-tim03-fault-isolation` | 0 | Pass（18 tests） |
+| `mise run test-tim03-automation-frame-matrix` | 0 | Pass（2 tests） |
+| `mise run test-tim03-capability-matrix` | 0 | Pass（2 tests） |
+| `mise run test-tim03-loop-automation-coexistence` | 0 | Pass（2 tests） |
+| `mise run test-tim03-instrument-transport` | 0 | Pass（2 tests） |
+| `mise run test-tim03-production-transport` | 0 | Pass（4 tests） |
+| `mise run test-pc-c4-l1` | 0 | Pass（real ABI binding / typed rejects / RT contract） |
 | `mise exec -- prek run --all-files` | 0 | Pass。final raw output は `lane-logs/prek-all-files-final.log`。 |
+
+## Completion-gate follow-up ledger
+
+### Mandatory lane coverage
+
+Completion gate で未記録だった 8 lanes はすべて Windows x86_64 の Dispatch worktree で実行し、exit 0 を `lane-logs/gate-summary.tsv` と各 `lane-logs/<lane>.log` / `.exit` に記録した。NotRun へ落とした lane はない。`test-pc-c4-l1` は historical sv101 artifact JSON を更新する副作用を持つため、実行後にそれら tracked file は HEAD の内容へ戻し、本 slice の evidence は lane log/exit code に限定した。
+
+### driver.rs lease deviation
+
+`crates/synvelis-player/src/driver.rs` の変更は `DispatchCycle` destructuring に `..` を足す 1 line だけである。`DispatchCycle` に `scheduled_control` fieldを追加したため、exhaustive destructuring が compile error になるのを防ぐ機械的な更新である。lease 外 file を触る前に Coordinator へ ask する必要があったが、事前 ask をしなかった process deviation として記録する。revert はせず、必要性と deviation を PR body に明記する。
+
+### Local / integration verification boundary
+
+本 evidence は local Windows x86_64 verification であり、merge 後 main SHA に対する必須 CI/integration verification の成功ではない。PR branch CI や merge後 main の結果を local Pass へ読み替えない。逆に local Pass は integration verification の代替としても扱わない。
+
+### pstack Verification
+
+- Runtime Verification: Pass for executable scope actually run。production VST3/CLAP S1 matrix、既存 TIM-03 lanes、今回追加した 8 mandatory lanes、player/app/RT/MSRV/headless lanesを実行した。tiny-edge 6 cells/format は Unsupported であり Pass へ転記しない。
+- Formal Verification: NotRun / NotApplicable。Kani/Lean/model checking/proof artifact は追加していない。
+- GUI-L2/EXT-L3/physical/macOS/Linux/3OS CI: NotRun。local headless/real-ABI evidence を転用しない。
 
 ## Runtime Verification / Formal Verification verdicts
 
 | verification class | verdict | basis |
 | --- | --- | --- |
-| Runtime Verification | Pass for executable scope actually run, with declared Unsupported cells | production VST3/CLAP real ABI 70 rows、headless/unit/integration canonical lanes、RT/MSRV/headless dependency lanes。tiny-edge 6 cells/format は Unsupported であり Pass へ転記しない。`fmt-check` は infrastructure failure。 |
+| Runtime Verification | Pass for executable scope actually run, with declared Unsupported cells | production VST3/CLAP real ABI 70 rows、headless/unit/integration canonical lanes、RT/MSRV/headless dependency lanes。tiny-edge 6 cells/format は Unsupported であり Pass へ転記しない。`fmt-check` は Dispatch path では infrastructure failure、pre-approved mirror では exit 0。 |
 | Formal Verification | NotApplicable / NotRun | 本 slice は executable runtime evidence の sliceであり、Kani/Lean/model checking/proof artifact を追加しない。formal passへ計上しない。 |
 
 ## Pass/Fail/NotRun/Unsupported/Blocked separation
@@ -112,7 +141,7 @@ Upstream enhancement candidate: ruviform 側で sub-`max_frames` split positive 
 - Fail: 最終状態で未解決の product verification failure はない。
 - NotRun: GUI/EXT-L3、macOS/Linux runtime、3OS CI、広い automation/musical-plan scheduling、crash/state/fault isolation、cross-kind ordering。
 - Unsupported: 上記 tiny-edge positive PCM cells（rf1071 lineage documented limitation）および S1 typed-reject optional fields。
-- Blocked: なし。`fmt-check` は blocked ではなく InfrastructureFailure として分類する。
+- Blocked: なし。Dispatch worktree の `fmt-check` は blocked ではなく InfrastructureFailure として分類し、file-level verdict は short-path mirror exit 0 で検証した。
 
 ## Raw evidence inventory
 
@@ -122,6 +151,8 @@ Upstream enhancement candidate: ruviform 側で sub-`max_frames` split positive 
 - `lane-logs/test-tim03-s1-vst3.log` / `.exit` — VST3 dedicated canonical run
 - `lane-logs/test-tim03-s1-clap.log` / `.exit` — CLAP dedicated canonical run
 - `lane-logs/summary.tsv` / `runner.log` — final canonical lane batch
-- `lane-logs/*.log` / `*.exit` — check/lint/test/RT/MSRV/headless/actions/ruviform-rev raw evidence
+- `lane-logs/gate-summary.tsv` / `gate-runner.log` — completion-gate mandatory lane batch
+- `lane-logs/fmt-check-mirror.log` / `.exit` / `fmt-check-mirror-identity.txt` — short-path mirror fmt evidence
+- `lane-logs/*.log` / `*.exit` — check/lint/test/RT/MSRV/headless/actions/ruviform-rev and mandatory-lane raw evidence
 - `lane-logs/fmt-package-check.*` / `fmt-scoped-check.*` — fmt infrastructure failureに対する補助 rustfmt evidence
 - `worker-continuation-notes.md` — worker final note（途中診断メモではない）

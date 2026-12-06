@@ -1,0 +1,8 @@
+dispatch_head=c286bb976f123c112d7c27979bc0f8d6693c5a45
+mirror_head=c286bb976f123c112d7c27979bc0f8d6693c5a45
+dispatch_diff_hash=e69de29bb2d1d6434b8b29ae775ad8c2e48c5391
+mirror_diff_hash=e69de29bb2d1d6434b8b29ae775ad8c2e48c5391
+mirror_status_lines=0
+mirror_fmt_exit=0
+mirror_removed
+note=Mirror verified implementation/evidence HEAD c286bb97 before later evidence-only gate-documentation commit; no Rust source changed afterward.
