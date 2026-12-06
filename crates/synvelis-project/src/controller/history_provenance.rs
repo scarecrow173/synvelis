@@ -471,6 +471,60 @@ fn classify_candidate(
     }
 }
 
+fn evaluate_matches(
+    outcome: &PluginStateSaveEvidence,
+    mut matches: Vec<(String, ContentDigest)>,
+) -> ManifestCorrelation {
+    match matches.len() {
+        0 => match outcome {
+            PluginStateSaveEvidence::NotCaptured => ManifestCorrelation::NotCaptured {
+                evidence: NotCapturedEvidence::CaptureNotAttempted,
+            },
+            PluginStateSaveEvidence::QualityRejected => ManifestCorrelation::NotCaptured {
+                evidence: NotCapturedEvidence::QualityRejected,
+            },
+            PluginStateSaveEvidence::CaptureOrPublishFailed => ManifestCorrelation::NotCaptured {
+                evidence: NotCapturedEvidence::CaptureOrPublishFailed,
+            },
+            PluginStateSaveEvidence::Published { .. } => ManifestCorrelation::Unknown {
+                evidence: ManifestUnknownEvidence::PublishEvidenceInconsistent {
+                    detail: "published receipt has no matching manifest in scan".into(),
+                },
+            },
+        },
+        1 => {
+            let (manifest_name, manifest_digest) = matches.remove(0);
+            let inconsistent = match outcome {
+                PluginStateSaveEvidence::CaptureOrPublishFailed => Some(
+                    "capture/publish failure receipt conflicts with matching manifest".to_string(),
+                ),
+                PluginStateSaveEvidence::Published { .. }
+                    if !receipt_matches(outcome, &manifest_name, &manifest_digest) =>
+                {
+                    Some("scan-selected manifest does not match publish receipt".to_string())
+                }
+                _ => None,
+            };
+            if let Some(detail) = inconsistent {
+                ManifestCorrelation::Unknown {
+                    evidence: ManifestUnknownEvidence::PublishEvidenceInconsistent { detail },
+                }
+            } else {
+                ManifestCorrelation::Selected {
+                    manifest_name,
+                    manifest_digest,
+                }
+            }
+        }
+        _ => {
+            let candidate_names = matches.into_iter().map(|(name, _)| name).collect();
+            ManifestCorrelation::Ambiguous {
+                evidence: ManifestAmbiguityEvidence::MultipleMatchingManifests { candidate_names },
+            }
+        }
+    }
+}
+
 /// Evaluates schema-v1 manifest correlation for one saved content state.
 ///
 /// This pure function is the authoritative selection policy. Callers supply
@@ -482,21 +536,6 @@ pub fn correlate_manifest(
     outcome: &PluginStateSaveEvidence,
     scan: &ManifestScanEvidence,
 ) -> ManifestCorrelation {
-    match outcome {
-        PluginStateSaveEvidence::NotCaptured => {
-            return ManifestCorrelation::NotCaptured {
-                evidence: NotCapturedEvidence::CaptureNotAttempted,
-            };
-        }
-        PluginStateSaveEvidence::QualityRejected => {
-            return ManifestCorrelation::NotCaptured {
-                evidence: NotCapturedEvidence::QualityRejected,
-            };
-        }
-        PluginStateSaveEvidence::CaptureOrPublishFailed
-        | PluginStateSaveEvidence::Published { .. } => {}
-    }
-
     let candidates = match scan {
         ManifestScanEvidence::Complete { candidates } => candidates,
         ManifestScanEvidence::Failed { detail } => {
@@ -529,40 +568,5 @@ pub fn correlate_manifest(
         return ManifestCorrelation::Unknown { evidence };
     }
 
-    match matches.len() {
-        0 => match outcome {
-            PluginStateSaveEvidence::CaptureOrPublishFailed => ManifestCorrelation::NotCaptured {
-                evidence: NotCapturedEvidence::CaptureOrPublishFailed,
-            },
-            PluginStateSaveEvidence::Published { .. } => ManifestCorrelation::Unknown {
-                evidence: ManifestUnknownEvidence::PublishEvidenceInconsistent {
-                    detail: "published receipt has no matching manifest in scan".into(),
-                },
-            },
-            PluginStateSaveEvidence::NotCaptured | PluginStateSaveEvidence::QualityRejected => {
-                unreachable!("direct evidence returned before scan")
-            }
-        },
-        1 => {
-            let (manifest_name, manifest_digest) = matches.remove(0);
-            if receipt_matches(outcome, &manifest_name, &manifest_digest) {
-                ManifestCorrelation::Selected {
-                    manifest_name,
-                    manifest_digest,
-                }
-            } else {
-                ManifestCorrelation::Unknown {
-                    evidence: ManifestUnknownEvidence::PublishEvidenceInconsistent {
-                        detail: "scan-selected manifest does not match publish receipt".into(),
-                    },
-                }
-            }
-        }
-        _ => {
-            let candidate_names = matches.into_iter().map(|(name, _)| name).collect();
-            ManifestCorrelation::Ambiguous {
-                evidence: ManifestAmbiguityEvidence::MultipleMatchingManifests { candidate_names },
-            }
-        }
-    }
+    evaluate_matches(outcome, matches)
 }

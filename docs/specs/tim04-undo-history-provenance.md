@@ -68,7 +68,7 @@ history provenance modelと correlation判定の authoritative implementationは
 1. `new` の baselineは `unsaved`、applyで作られた新 revisionは `unsaved`。
 2. `new_at_revision` と `load` の baselineは save/correlation evidenceが限られるため、該当する saved evidenceがあっても manifest correlationは `unknown` から始める。
 3. `save` 成功は live provenanceの saved revision/headを更新し、manifest correlationを evidence待ちの `unknown` にする。plugin-state capture/publish成功とは読み替えない。
-4. appの save pathは project snapshot、ledger/plugin dock sidecar、VCS-facing fileのあとに plugin-state capture/publishを行う既存 orderingを保ち、その outcomeと scan evidenceを live provenanceへ annotationする。対象 revision/headが変わっている annotationは適用しない。
+4. appの save pathは project snapshot、ledger/plugin dock sidecar、VCS-facing fileのあとに plugin-state capture/publishを行う既存 orderingを保ち、その outcomeと read-only scan evidenceを live provenanceへ annotationする。capture未実行や quality rejectでも、同一 revision/headの既存 manifest有無を scanで確認する。対象 revision/headが変わっている annotationは適用しない。
 5. undo/redoは contentと provenanceを一体に swapする。空 undo/redoは従来どおり `Ok(false)` であり、provenance不在を errorや runtime failureにしない。
 6. applyは redo stackを clearし、現在 live contentと provenanceを undo entryへ移す。`history_states()` の item typeと undo oldest-first→redo順は変えない。
 7. loadは undo/redo provenanceを resetし、旧 controller/sessionの save provenanceを別 projectへ漏らさない。

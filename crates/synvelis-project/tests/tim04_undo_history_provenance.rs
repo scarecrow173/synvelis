@@ -385,17 +385,44 @@ fn not_captured_and_failed_outcomes_are_distinct_negative_evidence() {
             NotCapturedEvidence::CaptureOrPublishFailed,
         ),
     ] {
-        let scan_evidence = if matches!(outcome, PluginStateSaveEvidence::CaptureOrPublishFailed) {
-            scan(vec![])
-        } else {
-            ManifestScanEvidence::NotRequired
-        };
-        let result = correlate_manifest(project, &saved_state, &outcome, &scan_evidence);
+        let result = correlate_manifest(project, &saved_state, &outcome, &scan(vec![]));
         assert!(matches!(
             result,
             ManifestCorrelation::NotCaptured { evidence: actual } if actual == evidence
         ));
     }
+
+    let existing = candidate(
+        project,
+        7,
+        Some("snapshot-r7.psnap"),
+        PLUGIN_STATE_SCHEMA_VERSION,
+    );
+    let result = correlate_manifest(
+        project,
+        &saved_state,
+        &PluginStateSaveEvidence::NotCaptured,
+        &scan(vec![existing.clone()]),
+    );
+    assert!(
+        matches!(result, ManifestCorrelation::Selected { .. }),
+        "a pre-existing unique manifest is correlation evidence even when this save did not capture"
+    );
+    let result = correlate_manifest(
+        project,
+        &saved_state,
+        &PluginStateSaveEvidence::CaptureOrPublishFailed,
+        &scan(vec![existing]),
+    );
+    assert!(
+        matches!(
+            result,
+            ManifestCorrelation::Unknown {
+                evidence: ManifestUnknownEvidence::PublishEvidenceInconsistent { .. }
+            }
+        ),
+        "a failure receipt must not be upgraded to selected when it conflicts with readback"
+    );
 }
 
 #[test]
@@ -416,24 +443,30 @@ fn digest_is_deterministic_and_baselines_do_not_leak_save_provenance() {
 
     let mut store = InMemoryStore::new();
     let saved_state = c.save(&mut store).unwrap();
-    let mut loaded = controller();
-    loaded.load(&store).unwrap();
+    c.apply(cmd(&c, ProjectOp::AddTrack { name: "b".into() }))
+        .unwrap();
+    assert!(c.history_content_provenance().count() > 0);
+    c.load(&store).unwrap();
     assert_eq!(
-        loaded.live_content_provenance().saved_state().unwrap().head,
+        c.live_content_provenance().saved_state().unwrap().head,
         saved_state.head
     );
     assert!(matches!(
-        loaded.live_content_provenance().manifest_correlation(),
+        c.live_content_provenance().manifest_correlation(),
         ManifestCorrelation::Unknown {
             evidence: ManifestUnknownEvidence::CorrelationEvidenceMissing
         }
     ));
-    assert_eq!(loaded.history_content_provenance().count(), 0);
+    assert_eq!(
+        c.history_content_provenance().count(),
+        0,
+        "load must not leak pre-load undo provenance"
+    );
 
     let dry = ProjectController::new_at_revision(
-        loaded.live().clone(),
-        loaded.live_revision(),
-        Box::new(CounterIdGenerator::new(loaded.live().id_watermark)),
+        c.live().clone(),
+        c.live_revision(),
+        Box::new(CounterIdGenerator::new(c.live().id_watermark)),
     );
     assert!(dry.live_content_provenance().saved_state().is_none());
     assert!(matches!(

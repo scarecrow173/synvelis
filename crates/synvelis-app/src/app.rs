@@ -1894,16 +1894,28 @@ impl SynvelisApp {
                 detail: "no bundle path for plugin-state scan".to_string(),
             };
         };
-        let manifests_dir = Path::new(bundle_path)
-            .join("plugin-state")
-            .join("manifests");
-        let entries = match fs::read_dir(&manifests_dir) {
-            Ok(entries) => entries,
+        let state_root = Path::new(bundle_path).join("plugin-state");
+        match fs::metadata(&state_root) {
+            Ok(metadata) if metadata.is_dir() => {}
+            Ok(_) => {
+                return ManifestScanEvidence::Failed {
+                    detail: "plugin-state path exists but is not a directory".to_string(),
+                };
+            }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 return ManifestScanEvidence::Complete {
                     candidates: Vec::new(),
                 };
             }
+            Err(error) => {
+                return ManifestScanEvidence::Failed {
+                    detail: format!("stat plugin-state root: {error}"),
+                };
+            }
+        }
+        let manifests_dir = state_root.join("manifests");
+        let entries = match fs::read_dir(&manifests_dir) {
+            Ok(entries) => entries,
             Err(error) => {
                 return ManifestScanEvidence::Failed {
                     detail: format!("list manifests: {error}"),
@@ -1966,12 +1978,12 @@ impl SynvelisApp {
                 },
                 true,
             ),
-            PluginStateSaveStatus::NotCaptured => (PluginStateSaveEvidence::NotCaptured, false),
+            PluginStateSaveStatus::NotCaptured => (PluginStateSaveEvidence::NotCaptured, true),
             PluginStateSaveStatus::Failed => {
                 (PluginStateSaveEvidence::CaptureOrPublishFailed, true)
             }
             PluginStateSaveStatus::QualityRejected => {
-                (PluginStateSaveEvidence::QualityRejected, false)
+                (PluginStateSaveEvidence::QualityRejected, true)
             }
         };
         let scan = if scan_required {
