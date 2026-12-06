@@ -72,6 +72,6 @@ machine-readable 行は `tim04_undo_history_plugin_state.jsonl` を参照する�
 - Undo/History/Copy Restore production implementation が存在すること。
 - recreated runtime instance へ state が実際に re-apply できること。
 - Strict/Standard policy の wire/API/UX surface が実装済みであること。
-- schema v1 ordering migration の要否が決まったこと。
+- schema v1 ordering migration の migration design/implementation 本体。採用方向の記録は主張するが、migration 本体は主張しない。
 - real ABI VST3/CLAP、offline render、AudioLens cross-gate、Windows Virtual-first 製品受入、最終 3OS acceptance。
 - docs index の同期。docs index は Coordinator が統合時に整備する。
