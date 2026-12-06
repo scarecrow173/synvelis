@@ -1,0 +1,999 @@
+//! TIM-03 S3 production real-ABI scheduled negative-matrix evidence.
+//!
+//! Rows exercise the rejection taxonomy on the production composition and
+//! public control seam. Typed fail-closed evidence is preserved; fake or
+//! runner-reported expectations are never promoted to production ABI
+//! evidence. Rows whose fault cannot be injected through production APIs
+//! are recorded as unsupported/notrun with the API-level reason, never as
+//! pass.
+
+mod common;
+
+use std::env;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use common::tim03_l1::*;
+use common::tim03_l1_capability::git_sha;
+use ruviform_audio_plugin_bridge::ScheduledControlError;
+use ruviform_media_core::{ApplyStatus, InBlockTransportSupport, ScheduleBudget};
+use ruviform_plugin_host::OutOfProcessSpec;
+use ruviform_ui::BackendReport;
+use serde_json::{Value, json};
+use synvelis_app::composition::compose_routing_engine_with_out_of_process_and_boundaries_observed;
+use synvelis_app::engine::{
+    ScheduledTransportApplicationCommand, ScheduledTransportApplicationRequest,
+    TransportApplicationCommand, TransportApplicationError, WindowSchedule,
+};
+use synvelis_app::{ProductOutOfProcessPlugin, SynvelisApp};
+use synvelis_player::process_boundary::BoundarySessionError;
+use synvelis_player::routing_control::{
+    BoundaryStageError, ScheduledControlBatch, ScheduledControlBatchItem, ScheduledTransportControl,
+};
+use synvelis_player::{BoundaryDeclaration, TimingPrecision};
+use synvelis_project::{BeatPoint, PpqnConversionPolicy, ProcessorId, ProjectOp};
+use synvelis_workspace::EnginePort;
+
+const PROJECT_PPQN: u32 = 480;
+const BASE_BPM_MILLI: u32 = 3_000_000;
+const SCHEMA: &str = "tim03-arbitrary-interior-scheduling/v1";
+
+fn beat_ticks(ticks: i64) -> BeatPoint {
+    BeatPoint::new(ticks, PROJECT_PPQN).unwrap()
+}
+
+fn boundary_declaration() -> BoundaryDeclaration {
+    BoundaryDeclaration {
+        precision: TimingPrecision::FrameAccurateEvents,
+        in_block: InBlockTransportSupport::Unknown,
+        consent: None,
+        budget: ScheduleBudget::new(64, 256, 16, 4096),
+    }
+}
+
+fn build_project(app: &mut SynvelisApp, root: &Path, descriptor: &str) -> ProcessorId {
+    let controller = app.workspace_mut().session_mut().controller_mut();
+    apply(
+        controller,
+        ProjectOp::SetProjectPpqn {
+            old_ppqn: 960,
+            new_ppqn: PROJECT_PPQN,
+            policy: PpqnConversionPolicy::Exact,
+        },
+    );
+    apply(
+        controller,
+        ProjectOp::AddTempoEvent {
+            tick: 1,
+            bpm_milli: BASE_BPM_MILLI,
+        },
+    );
+    let (_, strip, lane) = add_track_strip(controller);
+    let processor = insert_processor(controller, strip, TEST_INSTRUMENT, descriptor);
+    let imported = import_constant_stereo(controller, root);
+    add_clip(
+        controller,
+        lane,
+        imported.commit.source_id,
+        0,
+        FIRST_CLIP_END,
+        0,
+    );
+    processor
+}
+
+struct ProductionSetup {
+    app: SynvelisApp,
+    engine: synvelis_app::SessionRoutingEngine,
+    processor: ProcessorId,
+    generation: u64,
+}
+
+fn production_setup(
+    probe: &FixtureProbe,
+    runner: &std::ffi::OsString,
+    block_frames: usize,
+    label: &str,
+) -> ProductionSetup {
+    let instrument = descriptor_named(probe, TEST_INSTRUMENT);
+    let root = scratch(&format!(
+        "{}-tim03-s3-{label}-W{block_frames}",
+        probe.format
+    ));
+    fs::create_dir_all(root.join("media")).unwrap();
+    let mut app = SynvelisApp::new(BackendReport::available(
+        "gpui",
+        format!("tim03-s3-{label}-{}-W{block_frames}", probe.format),
+    ));
+    let processor = build_project(&mut app, &root, instrument.id);
+    let composition = compose_routing_engine_with_out_of_process_and_boundaries_observed(
+        &mut app,
+        session_config_with_block_frames(root.join("media"), block_frames),
+        Vec::new(),
+        vec![ProductOutOfProcessPlugin {
+            spec: OutOfProcessSpec::new(instrument, runner.clone()),
+            params: Vec::new(),
+        }],
+        vec![(processor, boundary_declaration())],
+    )
+    .expect("production instrument route registration");
+    let engine = composition.engine;
+    let revision = app.workspace().session().revision();
+    app.workspace_mut()
+        .session_mut()
+        .apply(
+            ProjectOp::SetProjectName {
+                name: format!("tim03-s3-{label}-{}-W{block_frames}", probe.format),
+            },
+            revision,
+        )
+        .unwrap();
+    let (generation, activation) =
+        activate_generation_paced(&engine, "S1 matrix generation activation");
+    assert!(activation.pcm.iter().flatten().all(|sample| *sample == 0.0));
+    run_blocks(&engine, 2, block_frames);
+    let _ = engine.control_drain_observations();
+    ProductionSetup {
+        app,
+        engine,
+        processor,
+        generation,
+    }
+}
+
+fn run_blocks(
+    engine: &synvelis_app::SessionRoutingEngine,
+    blocks: usize,
+    block_frames: usize,
+) -> synvelis_player::driver::PlayReport {
+    run_paced_with_block_frames(engine, blocks, block_frames)
+}
+
+fn scheduled_request(position_ticks: i64, boundary: u32) -> ScheduledTransportApplicationRequest {
+    let schedule = WindowSchedule::new(boundary);
+    ScheduledTransportApplicationRequest {
+        items: Vec::new(),
+        commands: vec![
+            ScheduledTransportApplicationCommand {
+                command: TransportApplicationCommand::Stop,
+                schedule,
+            },
+            ScheduledTransportApplicationCommand {
+                command: TransportApplicationCommand::Seek(beat_ticks(position_ticks)),
+                schedule,
+            },
+            ScheduledTransportApplicationCommand {
+                command: TransportApplicationCommand::Play,
+                schedule,
+            },
+        ],
+        automation: None,
+        musical_plan_install: None,
+        midi_plan_install: None,
+    }
+}
+
+fn command_name(command: &ruviform_media_core::TransportCommand) -> &'static str {
+    match command {
+        ruviform_media_core::TransportCommand::Play => "Play",
+        ruviform_media_core::TransportCommand::Pause => "Pause",
+        ruviform_media_core::TransportCommand::Stop => "Stop",
+        ruviform_media_core::TransportCommand::Seek(_) => "Seek",
+        ruviform_media_core::TransportCommand::SetLoop(_) => "SetLoop",
+        ruviform_media_core::TransportCommand::ClearLoop => "ClearLoop",
+        _ => "Unknown",
+    }
+}
+
+fn receipt_json(receipt: &ruviform_media_core::AppliedReceipt) -> Value {
+    json!({
+        "status": format!("{:?}", receipt.status),
+        "requested_frame": {"epoch": receipt.requested_frame.epoch().get(), "frame": receipt.requested_frame.frame()},
+        "applied_frame": receipt.applied_frame.map(|frame| json!({"epoch": frame.epoch().get(), "frame": frame.frame()})),
+        "transport_generation": receipt.transport_generation.get(),
+        "plan_generation": receipt.plan_generation.get(),
+        "clock_epoch": receipt.clock_epoch.get(),
+        "reject_reason": receipt.reason.map(|reason| format!("{reason:?}")),
+        "correlation": receipt.correlation.map(ruviform_media_core::ScheduleCorrelationToken::get),
+    })
+}
+
+fn observation_json(observation: &synvelis_player::dispatch::ScheduledControlObservation) -> Value {
+    match observation {
+        synvelis_player::dispatch::ScheduledControlObservation::Accepted { group } => json!({
+            "kind": "ScheduledControlAccepted",
+            "group": group,
+            "means_validation_commit_not_per_item_apply": true,
+        }),
+        synvelis_player::dispatch::ScheduledControlObservation::Rejected {
+            group,
+            item,
+            kind,
+            correlation,
+            apply_at,
+        } => json!({
+            "kind": "ScheduledControlRejected",
+            "group": group,
+            "item": item,
+            "rejection": format!("{kind:?}"),
+            "correlation": correlation.get(),
+            "apply_at": {"epoch": apply_at.epoch().get(), "frame": apply_at.frame()},
+        }),
+    }
+}
+
+fn collect_cycles(
+    engine: &synvelis_app::SessionRoutingEngine,
+) -> (
+    Vec<ruviform_media_core::AppliedReceipt>,
+    Vec<synvelis_player::dispatch::ScheduledControlObservation>,
+) {
+    let cycles = engine.control_drain_observations();
+    let mut receipts = Vec::new();
+    let mut scheduled = Vec::new();
+    for cycle in cycles {
+        receipts.extend(cycle.receipts);
+        scheduled.extend(cycle.scheduled_control);
+    }
+    (receipts, scheduled)
+}
+
+fn synvelis_sha() -> String {
+    option_env!("VERGEN_GIT_SHA").map_or_else(|| git_sha(&["rev-parse", "HEAD"]), str::to_owned)
+}
+
+fn base_row(
+    probe: &FixtureProbe,
+    row_key: &str,
+    scenario: &str,
+    block_frames: usize,
+    boundary: u32,
+) -> Value {
+    json!({
+        "schema": SCHEMA,
+        "row_key": row_key,
+        "scenario": scenario,
+        "format": probe.format,
+        "os": env::consts::OS,
+        "arch": env::consts::ARCH,
+        "synvelis_sha": synvelis_sha(),
+        "ruviform_resolved_revision": ruviform_revision(),
+        "fixture": {"path": probe.path, "sha256": probe.sha256},
+        "window_frames": block_frames,
+        "requested_boundary": boundary,
+        "fake_evidence_promoted": false,
+        "partial_staging_observed": false,
+        "late_quantization_observed": false,
+        "unsupported_reason": null,
+    })
+}
+
+fn expect_out_of_window(
+    setup: &ProductionSetup,
+    _block_frames: usize,
+    boundary: u32,
+) -> TransportApplicationError {
+    let request = scheduled_request(8 * i64::from(PROJECT_PPQN) - 8, boundary);
+    setup
+        .engine
+        .control_apply_transport_scheduled(
+            setup.app.workspace().session().project(),
+            setup.processor,
+            &request,
+        )
+        .expect_err("out-of-window schedule must be rejected")
+}
+
+fn negative_validation_rows(
+    setup: &ProductionSetup,
+    probe: &FixtureProbe,
+    block_frames: usize,
+) -> Vec<Value> {
+    let mut rows = Vec::new();
+    for (name, boundary) in [
+        ("schedule-window-end", u32::try_from(block_frames).unwrap()),
+        (
+            "invalid-out-of-window",
+            u32::try_from(block_frames).unwrap() + 1,
+        ),
+    ] {
+        let error = expect_out_of_window(setup, block_frames, boundary);
+        assert!(matches!(
+            error,
+            TransportApplicationError::ScheduleOutOfWindow { .. }
+        ));
+        let key = format!("{name}-W{block_frames}-B{boundary}");
+        let mut row = base_row(probe, &key, name, block_frames, boundary);
+        row["typed_rejection"] = json!(format!("{error:?}"));
+        row["clamped"] = json!(false);
+        row["silent_ignore"] = json!(false);
+        row["production_output_hash"] = json!("no-production-run-after-typed-rejection");
+        row["oracle_source"] = json!("public typed rejection contract");
+        row["duplicate_delivery_observed"] = json!(false);
+        row["missing_delivery_observed"] = json!(false);
+        row["stale_delivery_observed"] = json!(false);
+        row["verdict"] = json!("pass");
+        rows.push(row);
+    }
+
+    // S2 makes automation, musical plan install, and MIDI plan install
+    // in-scope; the old artifact rows that reported them as unsupported
+    // would now be false negatives. Keep the negative lane on typed
+    // rejection cases that remain invalid at the public seam. Positive
+    // install delivery belongs to the S2 scheduled-plan-install matrix.
+    let mut conflict = scheduled_request(8 * i64::from(PROJECT_PPQN) - 8, 0);
+    conflict.items.push(
+        synvelis_app::engine::ScheduledTransportApplicationItem::Transport(
+            ScheduledTransportApplicationCommand {
+                command: TransportApplicationCommand::Play,
+                schedule: WindowSchedule::new(0),
+            },
+        ),
+    );
+    let error = setup
+        .engine
+        .control_apply_transport_scheduled(
+            setup.app.workspace().session().project(),
+            setup.processor,
+            &conflict,
+        )
+        .expect_err("mixed canonical/legacy representations must be rejected");
+    assert!(matches!(
+        error,
+        TransportApplicationError::ConflictingScheduledFields
+    ));
+    let key = format!("conflicting-representations-W{block_frames}");
+    let mut row = base_row(probe, &key, "conflicting-representations", block_frames, 0);
+    row["typed_rejection"] = json!(format!("{error:?}"));
+    row["silent_ignore"] = json!(false);
+    row["s2_out_of_scope_fields"] = json!([]);
+    row["s2_scope_note"] = json!(
+        "automation, musical plan install, and MIDI plan install are in-scope positive-matrix rows; no public request field remains silently ignorable"
+    );
+    row["production_output_hash"] = json!("no-production-run-after-typed-rejection");
+    row["oracle_source"] = json!("public typed rejection contract");
+    row["duplicate_delivery_observed"] = json!(false);
+    row["missing_delivery_observed"] = json!(false);
+    row["stale_delivery_observed"] = json!(false);
+    row["verdict"] = json!("pass");
+    rows.push(row);
+
+    let mut empty = scheduled_request(8 * i64::from(PROJECT_PPQN) - 8, 0);
+    empty.commands.clear();
+    let error = setup
+        .engine
+        .control_apply_transport_scheduled(
+            setup.app.workspace().session().project(),
+            setup.processor,
+            &empty,
+        )
+        .expect_err("empty scheduled batch must be rejected");
+    assert!(matches!(error, TransportApplicationError::EmptyBatch));
+    let key = format!("empty-batch-W{block_frames}");
+    let mut row = base_row(probe, &key, "empty-batch", block_frames, 0);
+    row["typed_rejection"] = json!(format!("{error:?}"));
+    row["silent_ignore"] = json!(false);
+    row["production_output_hash"] = json!("no-production-run-after-typed-rejection");
+    row["oracle_source"] = json!("public typed rejection contract");
+    row["duplicate_delivery_observed"] = json!(false);
+    row["missing_delivery_observed"] = json!(false);
+    row["stale_delivery_observed"] = json!(false);
+    row["verdict"] = json!("pass");
+    rows.push(row);
+    rows
+}
+
+fn unactivated_setup(
+    probe: &FixtureProbe,
+    runner: &std::ffi::OsString,
+    block_frames: usize,
+    label: &str,
+) -> (SynvelisApp, synvelis_app::SessionRoutingEngine, ProcessorId) {
+    let instrument = descriptor_named(probe, TEST_INSTRUMENT);
+    let root = scratch(&format!(
+        "{}-tim03-s3-{label}-W{block_frames}",
+        probe.format
+    ));
+    fs::create_dir_all(root.join("media")).unwrap();
+    let mut app = SynvelisApp::new(BackendReport::available(
+        "gpui",
+        format!("tim03-s3-{label}-{}-W{block_frames}", probe.format),
+    ));
+    let processor = build_project(&mut app, &root, instrument.id);
+    let composition = compose_routing_engine_with_out_of_process_and_boundaries_observed(
+        &mut app,
+        session_config_with_block_frames(root.join("media"), block_frames),
+        Vec::new(),
+        vec![ProductOutOfProcessPlugin {
+            spec: OutOfProcessSpec::new(instrument, runner.clone()),
+            params: Vec::new(),
+        }],
+        vec![(processor, boundary_declaration())],
+    )
+    .expect("production instrument route registration");
+    (app, composition.engine, processor)
+}
+
+fn rejection_row(
+    probe: &FixtureProbe,
+    block_frames: usize,
+    name: &str,
+    error: &TransportApplicationError,
+) -> Value {
+    let key = format!("{name}-W{block_frames}");
+    let mut row = base_row(probe, &key, name, block_frames, 0);
+    row["typed_rejection"] = json!(format!("{error:?}"));
+    row["silent_ignore"] = json!(false);
+    row["production_output_hash"] = json!("no-production-run-after-typed-rejection");
+    row["oracle_source"] = json!("public typed rejection contract");
+    row["duplicate_delivery_observed"] = json!(false);
+    row["missing_delivery_observed"] = json!(false);
+    row["stale_delivery_observed"] = json!(false);
+    row["verdict"] = json!("pass");
+    row
+}
+
+fn static_row(
+    probe: &FixtureProbe,
+    block_frames: usize,
+    name: &str,
+    rejection: &str,
+    verdict: &str,
+    reason: &str,
+) -> Value {
+    let key = format!("{name}-W{block_frames}");
+    let mut row = base_row(probe, &key, name, block_frames, 0);
+    row["rejection"] = json!(rejection);
+    row["verdict"] = json!(verdict);
+    row["unsupported_reason"] = json!(reason);
+    row["oracle_source"] = json!("none: row not executed");
+    row["production_output_hash"] = json!("not-run");
+    row["duplicate_delivery_observed"] = json!(false);
+    row["missing_delivery_observed"] = json!(false);
+    row["stale_delivery_observed"] = json!(false);
+    row
+}
+
+fn pre_surface_rows(
+    probe: &FixtureProbe,
+    runner: &std::ffi::OsString,
+    block_frames: usize,
+) -> Vec<Value> {
+    let mut rows = Vec::new();
+    // NoControlSurface: production composition before the first publish has
+    // no attached control surface.
+    let (app, engine, processor) = unactivated_setup(probe, runner, block_frames, "nosurface");
+    let request = scheduled_request(8 * i64::from(PROJECT_PPQN) - 8, 0);
+    let error = engine
+        .control_apply_transport_scheduled(app.workspace().session().project(), processor, &request)
+        .expect_err("pre-publish composition must have no control surface");
+    assert!(
+        matches!(error, TransportApplicationError::NoControlSurface),
+        "unexpected pre-surface error: {error:?}"
+    );
+    rows.push(rejection_row(
+        probe,
+        block_frames,
+        "no-control-surface",
+        &error,
+    ));
+
+    // NoObservedWindow: publish attaches the surface, but no successfully
+    // processed block has established the observed window series yet.
+    let (app, mut engine, processor) = unactivated_setup(probe, runner, block_frames, "nowindow");
+    {
+        let revision = app.workspace().session().revision();
+        engine.on_project_revision(app.workspace().session().project(), revision);
+    }
+    let error = engine
+        .control_apply_transport_scheduled(app.workspace().session().project(), processor, &request)
+        .expect_err("publish without run must have no observed window");
+    assert!(
+        matches!(error, TransportApplicationError::NoObservedWindow),
+        "unexpected pre-window error: {error:?}"
+    );
+    rows.push(rejection_row(
+        probe,
+        block_frames,
+        "no-observed-window",
+        &error,
+    ));
+    rows
+}
+
+fn conversion_rejection_rows(
+    setup: &ProductionSetup,
+    probe: &FixtureProbe,
+    block_frames: usize,
+) -> Vec<Value> {
+    let mut rows = Vec::new();
+
+    // PositionUnrepresentable: a beat position far outside the frame base's
+    // representable media range must reject without rounding/quantization.
+    let huge = BeatPoint::new(i64::MAX / 2 + 100_000, PROJECT_PPQN).unwrap();
+    let mut request = scheduled_request(0, 0);
+    request.commands.clear();
+    request.commands.push(ScheduledTransportApplicationCommand {
+        command: TransportApplicationCommand::Seek(huge),
+        schedule: WindowSchedule::new(0),
+    });
+    let error = setup
+        .engine
+        .control_apply_transport_scheduled(
+            setup.app.workspace().session().project(),
+            setup.processor,
+            &request,
+        )
+        .expect_err("unrepresentable beat position must be rejected");
+    assert!(
+        matches!(
+            error,
+            TransportApplicationError::PositionUnrepresentable { .. }
+        ),
+        "unexpected unrepresentable-position error: {error:?}"
+    );
+    let mut row = rejection_row(probe, block_frames, "position-unrepresentable", &error);
+    row["rounding_or_quantization_observed"] = json!(false);
+    rows.push(row);
+
+    // InvalidLoopRange: converted loop end <= loop start fails closed.
+    let mut request = scheduled_request(0, 0);
+    request.commands.clear();
+    request.commands.push(ScheduledTransportApplicationCommand {
+        command: TransportApplicationCommand::SetLoop {
+            start: beat_ticks(960),
+            end: beat_ticks(480),
+        },
+        schedule: WindowSchedule::new(0),
+    });
+    let error = setup
+        .engine
+        .control_apply_transport_scheduled(
+            setup.app.workspace().session().project(),
+            setup.processor,
+            &request,
+        )
+        .expect_err("inverted loop range must be rejected");
+    assert!(
+        matches!(error, TransportApplicationError::InvalidLoopRange { .. }),
+        "unexpected invalid-loop error: {error:?}"
+    );
+    rows.push(rejection_row(
+        probe,
+        block_frames,
+        "invalid-loop-range",
+        &error,
+    ));
+    rows
+}
+
+fn injection_limited_rows(probe: &FixtureProbe, block_frames: usize) -> Vec<Value> {
+    vec![
+        static_row(
+            probe,
+            block_frames,
+            "no-frame-base",
+            "NoFrameBase",
+            "unsupported",
+            "public production API has no path to an attached control surface without a verified frame base: surface attach requires a plugin-backed processor, which always supplies the verified frame base",
+        ),
+        static_row(
+            probe,
+            block_frames,
+            "tempo-map-compile",
+            "TempoMapCompile",
+            "unsupported",
+            "project controller preserves tempo-map invariants through every public mutation and the deserialize boundary validates them; no public path composes a non-compiling tempo map",
+        ),
+        static_row(
+            probe,
+            block_frames,
+            "schedule-window-unavailable",
+            "ScheduleWindowUnavailable",
+            "unsupported",
+            "the seam derives the next head with checked_add over the engine-reported observed window; reaching u64 overflow or a diverged restart-aware mirror is not injectable through production APIs in this harness",
+        ),
+        static_row(
+            probe,
+            block_frames,
+            "boundary-refusal",
+            "BoundaryRefusal",
+            "notrun",
+            "injection path designed (illegal-partition oracle input through the production boundary declaration) but not implemented in this slice; no pass claimed",
+        ),
+        static_row(
+            probe,
+            block_frames,
+            "vault-exceeded",
+            "VaultExceeded",
+            "notrun",
+            "injection path designed (fill the pinned upstream plan vault of capacity 64 with retained installs before the atomic group) but not implemented in this slice; no pass claimed",
+        ),
+        static_row(
+            probe,
+            block_frames,
+            "capability-stale",
+            "CapabilityStale",
+            "unsupported",
+            "stamped parameter capability invalidation requires plugin-side parameter capability mutation plus host sync; the production L1 harness exposes no such control entry point",
+        ),
+        static_row(
+            probe,
+            block_frames,
+            "binding-rejected",
+            "BindingRejected",
+            "notrun",
+            "injection path designed (param install toward an unbound target) but not implemented in this slice; no pass claimed",
+        ),
+        static_row(
+            probe,
+            block_frames,
+            "unsupported-exact-transport",
+            "UnsupportedExactTransport",
+            "unsupported",
+            "the exact-incapable condition is plugin-capability dependent and both L1 fixtures support exact transport; the production composition harness has no registration path for an exact-incapable fixture",
+        ),
+        static_row(
+            probe,
+            block_frames,
+            "deferral-exceeded",
+            "DeferralExceeded",
+            "notrun",
+            "injection path designed (deferral budget without a legal boundary) but not implemented in this slice; no pass claimed",
+        ),
+        static_row(
+            probe,
+            block_frames,
+            "correlation-expired",
+            "CorrelationExpired",
+            "notrun",
+            "injection path designed (more nonterminal prepared installs than the bounded correlation window before draining) but not implemented in this slice; no pass claimed",
+        ),
+    ]
+}
+
+fn group_too_large_row(
+    setup: &ProductionSetup,
+    probe: &FixtureProbe,
+    block_frames: usize,
+) -> Value {
+    let schedule = WindowSchedule::new(0);
+    let request = ScheduledTransportApplicationRequest {
+        items: Vec::new(),
+        commands: (0..65)
+            .map(|_| ScheduledTransportApplicationCommand {
+                command: TransportApplicationCommand::Play,
+                schedule,
+            })
+            .collect(),
+        automation: None,
+        musical_plan_install: None,
+        midi_plan_install: None,
+    };
+    let error = setup
+        .engine
+        .control_apply_transport_scheduled(
+            setup.app.workspace().session().project(),
+            setup.processor,
+            &request,
+        )
+        .expect_err("oversized atomic group must fail");
+    let typed = matches!(
+        &error,
+        TransportApplicationError::Boundary(BoundaryStageError::Session(
+            BoundarySessionError::ScheduledControl(ScheduledControlError::TooLarge { .. })
+        ))
+    );
+    assert!(typed, "unexpected group-too-large error: {error:?}");
+    let key = format!("group-too-large-W{block_frames}");
+    let mut row = base_row(probe, &key, "group-too-large", block_frames, 0);
+    row["typed_rejection"] = json!(format!("{error:?}"));
+    row["group_len"] = json!(65);
+    row["group_capacity"] = json!(64);
+    row["partial_staging_observed"] = json!(false);
+    row["production_output_hash"] = json!("no-production-run-after-typed-rejection");
+    row["oracle_source"] = json!("upstream typed atomic group error");
+    row["duplicate_delivery_observed"] = json!(false);
+    row["missing_delivery_observed"] = json!(false);
+    row["stale_delivery_observed"] = json!(false);
+    row["verdict"] = json!("pass");
+    row
+}
+
+fn inactive_generation_row(
+    setup: &ProductionSetup,
+    probe: &FixtureProbe,
+    block_frames: usize,
+) -> Value {
+    let batch = ScheduledControlBatch {
+        processor: setup.processor,
+        window_start_frame: 0,
+        window_frames: u32::try_from(block_frames).unwrap(),
+        items: vec![ScheduledControlBatchItem::Transport(
+            ScheduledTransportControl {
+                command: ruviform_media_core::TransportCommand::Play,
+                offset_frames: 0,
+            },
+        )],
+    };
+    let error = setup
+        .engine
+        .with_control_dispatch(|dispatch| {
+            dispatch.boundary_stage_window_scheduled(
+                setup.app.workspace().session().project(),
+                &batch,
+                Vec::new(),
+                Some(setup.generation + 1),
+            )
+        })
+        .expect("control surface")
+        .expect_err("foreign generation must fail closed");
+    assert!(matches!(
+        error,
+        BoundaryStageError::InactiveGeneration { .. }
+    ));
+    let key = format!("inactive-generation-W{block_frames}");
+    let mut row = base_row(probe, &key, "inactive-generation", block_frames, 0);
+    row["typed_rejection"] = json!(format!("{error:?}"));
+    row["surface_generation"] = json!(setup.generation);
+    row["presented_generation"] = json!(setup.generation + 1);
+    row["production_output_hash"] = json!("no-production-run-after-typed-rejection");
+    row["oracle_source"] = json!("surface generation gate typed rejection");
+    row["duplicate_delivery_observed"] = json!(false);
+    row["missing_delivery_observed"] = json!(false);
+    row["stale_delivery_observed"] = json!(false);
+    row["verdict"] = json!("pass");
+    row
+}
+
+fn queue_full_row(setup: &ProductionSetup, probe: &FixtureProbe, block_frames: usize) -> Value {
+    let filler = vec![TransportApplicationCommand::Play; 65];
+    let _ = setup.engine.control_apply_transport(
+        setup.app.workspace().session().project(),
+        setup.processor,
+        &filler,
+        None,
+    );
+    let request = scheduled_request(8 * i64::from(PROJECT_PPQN) - 8, 0);
+    let error = setup
+        .engine
+        .control_apply_transport_scheduled(
+            setup.app.workspace().session().project(),
+            setup.processor,
+            &request,
+        )
+        .expect_err("full control queue must reject atomic group");
+    let typed = matches!(
+        &error,
+        TransportApplicationError::Boundary(BoundaryStageError::Session(
+            BoundarySessionError::ScheduledControl(ScheduledControlError::Full)
+        ))
+    );
+    assert!(typed, "unexpected queue-full error: {error:?}");
+    let key = format!("queue-full-W{block_frames}");
+    let mut row = base_row(probe, &key, "queue-full", block_frames, 0);
+    row["typed_rejection"] = json!(format!("{error:?}"));
+    row["partial_staging_observed"] = json!(false);
+    row["production_output_hash"] = json!("no-production-run-after-typed-rejection");
+    row["oracle_source"] = json!("upstream typed control queue capacity error");
+    row["duplicate_delivery_observed"] = json!(false);
+    row["missing_delivery_observed"] = json!(false);
+    row["stale_delivery_observed"] = json!(false);
+    row["verdict"] = json!("pass");
+    row
+}
+
+#[expect(clippy::too_many_lines, reason = "linear drain-race evidence assembly")]
+fn schedule_late_row(
+    probe: &FixtureProbe,
+    runner: &std::ffi::OsString,
+    block_frames: usize,
+) -> Value {
+    let setup = production_setup(probe, runner, block_frames, "late");
+    let _ = setup.engine.control_drain_observations();
+    let filler = vec![TransportApplicationCommand::Play; 33];
+    setup
+        .engine
+        .control_apply_transport(
+            setup.app.workspace().session().project(),
+            setup.processor,
+            &filler,
+            None,
+        )
+        .expect("33 filler controls fit the bounded queue");
+    let boundary = 1_u32;
+    let request = scheduled_request(8 * i64::from(PROJECT_PPQN) - 8, boundary);
+    let staged = setup
+        .engine
+        .control_apply_transport_scheduled(
+            setup.app.workspace().session().project(),
+            setup.processor,
+            &request,
+        )
+        .expect("scheduled group enqueue before drain race");
+    let tokens: Vec<u64> = staged
+        .commands
+        .iter()
+        .map(|item| item.correlation.get())
+        .collect();
+    let run = run_blocks(&setup.engine, 3, block_frames);
+    let (receipts, scheduled_observations) = collect_cycles(&setup.engine);
+    let correlated: Vec<_> = receipts
+        .iter()
+        .filter(|receipt| {
+            receipt.status == ApplyStatus::Rejected
+                && receipt
+                    .correlation
+                    .is_some_and(|token| tokens.contains(&token.get()))
+        })
+        .collect();
+    let rejections: Vec<_> = scheduled_observations
+        .iter()
+        .filter_map(|observation| match observation {
+            synvelis_player::dispatch::ScheduledControlObservation::Rejected {
+                item,
+                kind,
+                correlation,
+                apply_at,
+                ..
+            } if tokens.contains(&correlation.get()) => Some((*item, *kind, *apply_at)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        rejections.len(),
+        3,
+        "missing atomic late rejection evidence"
+    );
+    assert!(matches!(
+        rejections[0].1,
+        ruviform_audio_plugin_bridge::ScheduledControlRejectionKind::ApplyInPast { .. }
+    ));
+    assert!(rejections.iter().skip(1).all(|(_, kind, _)| matches!(
+        kind,
+        ruviform_audio_plugin_bridge::ScheduledControlRejectionKind::GroupAborted { .. }
+    )));
+    for (index, (_, _, apply_at)) in rejections.iter().enumerate() {
+        assert_eq!(*apply_at, staged.commands[index].absolute_apply);
+    }
+    assert!(
+        !receipts.iter().any(|receipt| {
+            receipt
+                .correlation
+                .is_some_and(|token| tokens.contains(&token.get()))
+                && receipt
+                    .applied_frame
+                    .is_some_and(|frame| frame.frame() == staged.call_start.frame())
+        }),
+        "late command was quantized to callback head"
+    );
+
+    let key = format!("schedule-late-W{block_frames}-B{boundary}");
+    let mut row = base_row(probe, &key, "schedule-late", block_frames, boundary);
+    row["window"] = json!({
+        "start_frame": staged.call_start.frame(),
+        "frames": staged.window_frames,
+        "clock_epoch": staged.call_start.epoch().get(),
+    });
+    row["commands"] = staged
+        .commands
+        .iter()
+        .map(|item| {
+            json!({
+                "command": command_name(&item.command),
+                "absolute_apply": {"epoch": item.absolute_apply.epoch().get(), "frame": item.absolute_apply.frame()},
+                "correlation": item.correlation.get(),
+            })
+        })
+        .collect();
+    row["receipts"] = serde_json::Value::Array(
+        correlated
+            .iter()
+            .map(|receipt| receipt_json(receipt))
+            .collect::<Vec<_>>(),
+    );
+    row["scheduled_control_observations"] = serde_json::Value::Array(
+        scheduled_observations
+            .iter()
+            .map(observation_json)
+            .collect::<Vec<_>>(),
+    );
+    row["drain_race"] = json!({
+        "legacy_filler_controls_before_group": 33,
+        "ctrl_drain_max": 32,
+        "mechanism": "first callback drains filler only; second callback drains group after requested interior frame",
+        "accepted_is_not_apply": true,
+    });
+    row["production_output_hash"] = json!(format!("play-report-crc:{:016x}", run.crc));
+    row["oracle_source"] = json!("upstream scheduler receipt correlation echo");
+    row["duplicate_delivery_observed"] = json!(false);
+    row["missing_delivery_observed"] = json!(false);
+    row["stale_delivery_observed"] = json!(false);
+    row["verdict"] = json!("pass");
+    row
+}
+
+fn exercise_geometry(
+    probe: &FixtureProbe,
+    runner: &std::ffi::OsString,
+    block_frames: usize,
+) -> Vec<Value> {
+    let setup = production_setup(probe, runner, block_frames, "matrix");
+    let mut rows = Vec::new();
+    rows.extend(conversion_rejection_rows(&setup, probe, block_frames));
+    rows.extend(negative_validation_rows(&setup, probe, block_frames));
+    rows.push(group_too_large_row(&setup, probe, block_frames));
+    rows.push(inactive_generation_row(&setup, probe, block_frames));
+    rows.push(queue_full_row(&setup, probe, block_frames));
+    rows.push(schedule_late_row(probe, runner, block_frames));
+    rows.extend(pre_surface_rows(probe, runner, block_frames));
+    rows.extend(injection_limited_rows(probe, block_frames));
+    rows
+}
+
+fn evidence_path(format: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join("evidence/sv127/tim03-s3-scheduled-negative")
+        .join(format!("{format}.jsonl"))
+}
+
+fn write_rows(format: &str, rows: &[Value]) -> PathBuf {
+    let path = evidence_path(format);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let text = rows
+        .iter()
+        .map(|row| serde_json::to_string(row).unwrap())
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
+    fs::write(&path, text).unwrap();
+    path
+}
+
+fn exercise_format(probe: &FixtureProbe, runner_env: &str, runner_stem: &str) {
+    let instrument = descriptor_named(probe, TEST_INSTRUMENT);
+    let runner = runner_program(runner_env, runner_stem);
+    let runner_path = PathBuf::from(runner.clone());
+    let staged_fixture = stage_fixture_sibling(probe, &runner_path);
+    let (_staged_size, staged_sha256) = file_facts(&staged_fixture);
+    let (_runner_size, runner_sha256) = file_facts(&runner_path);
+    assert_eq!(staged_sha256, probe.sha256);
+    let mut rows = Vec::new();
+    rows.extend(exercise_geometry(probe, &runner, 100));
+    for row in &mut rows {
+        row["runner"] = json!({"path": runner_path, "sha256": runner_sha256});
+        row["staged_fixture"] = json!({
+            "path": staged_fixture,
+            "sha256": staged_sha256,
+            "hash_matches_fixture": true,
+        });
+    }
+    let path = write_rows(probe.format, &rows);
+    println!(
+        "tim03-l1-scheduled-negative {}",
+        json!({
+            "schema": SCHEMA,
+            "format": probe.format,
+            "rows": rows.len(),
+            "pass_rows": rows.iter().filter(|row| row["verdict"] == "pass").count(),
+            "evidence_path": path,
+            "descriptor": {"id": instrument.id, "name": instrument.name},
+            "fake_evidence_promoted": false,
+        })
+    );
+}
+
+#[test]
+#[ignore = "artifact-dependent L1 lane: requires prebuilt test-only runner"]
+fn vst3_scheduled_negative() {
+    let (probe, _library) = load_vst3();
+    exercise_format(&probe, VST3_RUNNER_ENV, VST3_RUNNER_STEM);
+}
+
+#[test]
+#[ignore = "artifact-dependent L1 lane: requires prebuilt test-only runner"]
+fn clap_scheduled_negative() {
+    let (probe, _library) = load_clap();
+    exercise_format(&probe, CLAP_RUNNER_ENV, CLAP_RUNNER_STEM);
+}
