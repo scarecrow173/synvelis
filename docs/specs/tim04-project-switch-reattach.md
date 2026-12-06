@@ -29,7 +29,7 @@ plugin factory/registry は process boundary から注入される rebuildable p
 
 re-attach は workspace/store/bundle path の差替が有効になったあとに行う。media root は production composition の既定どおり bundle 直下の `media` とする。media path が存在しない場合は media import が lazy に作る運用に合わせて available とみなす。存在するが directory でない、または検査できない場合は unavailable とする。
 
-再構成は fresh `PluginHost` / fresh factory / fresh engine / fresh endpoint を使い、旧 generation、旧 host cell、旧 drain、旧 editor pairing を残さない。re-attach後は現在の committed project revision を新しい engineへ catch-up publishする。publish は non-RT evidenceであり、RT observation があるまで endpointを activeと主張しない。
+再構成は fresh `PluginHost` / fresh factory / fresh engine / fresh endpoint を使い、旧 generation、旧 host cell、旧 drain、旧 editor pairing を残さない。composition-owned editor host pairingは project/session boundaryと engine attachで退役させ、新しい generationの pairingだけを installする。re-attach後は現在の committed project revision を新しい engineへ catch-up publishする。publish は non-RT evidenceであり、RT observation があるまで endpointを activeと主張しない。
 
 ## Receipt requirement
 
@@ -45,11 +45,15 @@ re-attach は workspace/store/bundle path の差替が有効になったあと�
 
 project operation の成功と runtime re-attach の成功を一つの boolean に潰さない。`capture_composition=true` は capture compositionの配線準備だけを意味し、state capture quality、save success、restore success、`Exact`、`BitExact` を意味しない。
 
+## Plugin dock restore ordering requirement
+
+`project.open` / `project.reload` の plugin dock logical restoreは、re-attach後の fresh same-instance editor host pairingに対して検証する。前 generationの hostが accept/rejectを決めることを禁止する。re-attach failureで fresh pairingがない場合は stale hostへ照合せず、通常どおり unknown/unavailableとして rejectする。runtime session/slot/lease identityを復元しない既存 PD-07契約は変更しない。
+
 ## Failure atomicity requirement
 
 本 slice は project operation atomicity として「project operation は content/store の結果で判定し、runtime re-attach failure は project operation を失敗に変えず typed receiptで返す」を採用する。registry rebuild failure、media root unavailable、composition failureでは新しい engine/pairingを installせず、project boundaryで cleared 済みの状態を維持する。partial pairingや stale pairingを残さない。
 
-catch-up publish failureだけが起きた場合は engine/pairing自体は存在するため `degraded` とし、成功扱いにしない。open sidecar restoreなど project operation自体が失敗した場合は従来どおり error応答であり、receiptで成功を装わない。
+catch-up publish failureだけが起きた場合は engine/pairing自体は存在するため `degraded` とし、成功扱いにしない。engine activation receiptの `failed` / `blocked` は未publishと区別し、receiptの revision publish状態も `failed` とする。open sidecar restoreなど project operation自体が失敗した場合は従来どおり error応答であり、receiptで成功を装わない。
 
 ## Non-goals
 

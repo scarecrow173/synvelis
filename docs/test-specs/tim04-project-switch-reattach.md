@@ -26,10 +26,12 @@ TIM04-UH-B00 の前半として、project switch後に production composition �
 - R2: re-attach後の receiptは engine attach、catch-up publish、endpoint state/count、drain/capture/editor pairingを分けて報告する。
 - R3: publishは non-RT evidenceであり、RT observation前に endpoint/generationを activeと主張しない。
 - R4: rebuildable registry policyは project switchごとに再度呼ばれ、fresh composition inputを供給する。
-- R5: registry rebuild failureと media root unavailableは typed `not_attached` receiptになり、stale/partial pairingを残さない。
+- R5: registry rebuild failureと media root unavailableは typed `not_attached` receiptになり、stale/partial pairingを残さない。composition failureも同じであり、editor host pairingの receipt値は実状態に一致する。
 - R6: 空 registryは plugin endpointを捏造せず、plugin registryがある場合だけ endpoint countが増える。
 - R7: project operation成功と runtime re-attach成功を boolean successへ潰さない。
 - R8: 既存 session engineの publish/active分離、webview boot composition、drain evidence resetを退行させない。
+- R9: plugin dock logical restoreは fresh re-attach generationの editor hostに対して検証し、前 generation hostでacceptしない。
+- R10: activation `failed` / `blocked` / typed prepare errorは `revision_publish=failed` と `outcome=degraded` に分類し、単なる `not_published` と混同しない。
 
 ## Cases
 
@@ -42,6 +44,8 @@ TIM04-UH-B00 の前半として、project switch後に production composition �
 | TIM04-UH-B00-REGISTRY-FAIL | 2回目以降の rebuild failureが `registry_rebuild_failed` となり、engine/status/drainが残らない |
 | TIM04-UH-B00-MEDIA-FAIL | bundle直下 `media` が fileの場合 `media_root_unavailable` となり、stale pairingが残らない |
 | TIM04-UH-B00-ENDPOINT | plugin processorを保存した projectを openすると fresh generationで endpoint count=1、stateは `published_inactive` |
+| TIM04-UH-B00-DOCK-FRESH-HOST | 旧generationではresolveできるが新generationではresolveできない状況で、dock restoreが `unknown_instance` rejectとなる |
+| TIM04-UH-B00-DEGRADED-PUBLISH | publish/build failureが `outcome=degraded`、`revision_publish=failed`、engine attached/pairing installedを返す |
 | PC-C4-WEBVIEW-REATTACH | `compose_product_routing` の empty policyでも project recreate後に engine/control surfaceが再装着される |
 | SF03-NONREGRESSION | `sf03_session_engine` の既存 generation publication/session接続 semanticsが変わらない |
 

@@ -501,6 +501,7 @@ pub struct ProjectEngineReattachReceipt {
 
 impl ProjectEngineReattachReceipt {
     fn failed(
+        app: &SynvelisApp,
         operation: ProjectEngineReattachOperation,
         registry_rebuild: ProjectEngineRegistryRebuildOutcome,
         media_root: ProjectEngineMediaRootState,
@@ -516,9 +517,9 @@ impl ProjectEngineReattachReceipt {
             generation: None,
             endpoint_state: ProjectEngineEndpointState::Unavailable,
             endpoint_count: 0,
-            report_drain: ProjectEnginePairingState::NotInstalled,
-            capture_composition: ProjectEnginePairingState::NotInstalled,
-            plugin_editor_host: ProjectEnginePairingState::NotInstalled,
+            report_drain: pairing_state(app.control_report_drain.is_some()),
+            capture_composition: pairing_state(app.plugin_state_capture.is_some()),
+            plugin_editor_host: pairing_state(app.composition_plugin_editor_host_installed()),
             failure_reason: Some(failure_reason),
         }
     }
@@ -1422,7 +1423,7 @@ fn finish_composition_with_live_inputs(
         host.clone(),
         engine.clone(),
     ));
-    app.set_plugin_editor_host(Box::new(SameInstancePluginEditorHost::new(
+    app.set_composition_plugin_editor_host(Box::new(SameInstancePluginEditorHost::new(
         host,
         engine.clone(),
     )));
@@ -1449,7 +1450,7 @@ fn finish_split_composition(
         host.clone(),
         split.control.clone(),
     ));
-    app.set_plugin_editor_host(Box::new(SameInstancePluginEditorHost::new(
+    app.set_composition_plugin_editor_host(Box::new(SameInstancePluginEditorHost::new(
         host,
         split.control.clone(),
     )));
@@ -1577,6 +1578,7 @@ pub fn reattach_product_routing_after_project_switch(
     let policy = app.product_routing_reattach_policy()?;
     let Ok(composition) = policy.rebuild_plugins() else {
         return Some(ProjectEngineReattachReceipt::failed(
+            app,
             operation,
             ProjectEngineRegistryRebuildOutcome::Failed,
             ProjectEngineMediaRootState::NotEvaluated,
@@ -1590,6 +1592,7 @@ pub fn reattach_product_routing_after_project_switch(
     };
     let Some(bundle_path) = app.bundle_path.clone() else {
         return Some(ProjectEngineReattachReceipt::failed(
+            app,
             operation,
             registry_rebuild,
             ProjectEngineMediaRootState::Unavailable,
@@ -1599,6 +1602,7 @@ pub fn reattach_product_routing_after_project_switch(
     let media_root = PathBuf::from(bundle_path).join("media");
     if !product_media_root_available(&media_root) {
         return Some(ProjectEngineReattachReceipt::failed(
+            app,
             operation,
             registry_rebuild,
             ProjectEngineMediaRootState::Unavailable,
@@ -1607,6 +1611,7 @@ pub fn reattach_product_routing_after_project_switch(
     }
     let Ok(mut engine) = compose_product_engine(app, media_root, composition) else {
         return Some(ProjectEngineReattachReceipt::failed(
+            app,
             operation,
             registry_rebuild,
             ProjectEngineMediaRootState::Available,
@@ -1626,13 +1631,13 @@ pub fn reattach_product_routing_after_project_switch(
     let activation = engine.receipt();
     let (generation, endpoint_state) = activation.as_ref().map_or(
         (None, ProjectEngineEndpointState::NotPublished),
-        |receipt| match receipt.state {
+        |receipt| match &receipt.state {
             RoutingActivationState::Published { generation, .. } => (
-                Some(generation),
+                Some(*generation),
                 ProjectEngineEndpointState::PublishedInactive,
             ),
             RoutingActivationState::Active { generation, .. } => {
-                (Some(generation), ProjectEngineEndpointState::Active)
+                (Some(*generation), ProjectEngineEndpointState::Active)
             }
             _ => (None, ProjectEngineEndpointState::NotPublished),
         },
@@ -1640,17 +1645,15 @@ pub fn reattach_product_routing_after_project_switch(
     let endpoint_count = generation.map_or(0, |generation| {
         engine.plugin_state_handles(generation).len()
     });
-    let revision_publish = if engine.last_prepare_error().is_some() {
-        ProjectEngineRevisionPublishState::Failed
-    } else {
-        match endpoint_state {
-            ProjectEngineEndpointState::PublishedInactive | ProjectEngineEndpointState::Active => {
-                ProjectEngineRevisionPublishState::Published
-            }
-            ProjectEngineEndpointState::Unavailable | ProjectEngineEndpointState::NotPublished => {
-                ProjectEngineRevisionPublishState::NotPublished
-            }
+    let revision_publish = match activation.as_ref().map(|receipt| &receipt.state) {
+        Some(RoutingActivationState::Published { .. } | RoutingActivationState::Active { .. }) => {
+            ProjectEngineRevisionPublishState::Published
         }
+        Some(RoutingActivationState::Failed { .. } | RoutingActivationState::Blocked { .. }) => {
+            ProjectEngineRevisionPublishState::Failed
+        }
+        _ if engine.last_prepare_error().is_some() => ProjectEngineRevisionPublishState::Failed,
+        _ => ProjectEngineRevisionPublishState::NotPublished,
     };
     let publish_failed = matches!(
         revision_publish,
@@ -1672,7 +1675,7 @@ pub fn reattach_product_routing_after_project_switch(
         endpoint_count,
         report_drain: pairing_state(app.control_report_drain.is_some()),
         capture_composition: pairing_state(app.plugin_state_capture.is_some()),
-        plugin_editor_host: pairing_state(app.ui.plugin_editor_host.is_some()),
+        plugin_editor_host: pairing_state(app.composition_plugin_editor_host_installed()),
         failure_reason: publish_failed
             .then_some(ProjectEngineReattachFailureReason::InitialRevisionPublishFailed),
     })

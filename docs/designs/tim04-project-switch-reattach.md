@@ -31,7 +31,11 @@ factory trait objectは cloneできないため、bootで consumeした `Vec<Pro
 
 re-attachは `compose_product_engine` を通し、既存の `finish_composition` と同じ pairingを使う。すなわち、composition-owned `PluginHost`、control report drain、`PluginStateCaptureComposition`、`SameInstancePluginEditorHost` を同じ host/engine generationへ installする。parallel hostや別 capture sourceは作らない。
 
-engine attach自体が旧 drain/capture/live input pairingを clearする既存契約を利用する。registry rebuild failure、media root unavailable、host composition failureでは attachへ進まないため、appが project boundaryで clearした状態のままになる。これにより stale/partial pairingを残さない。
+engine attach自体が旧 drain/capture/live input pairingを clearする既存契約に、composition-owned editor host pairingの退役を同じ責務として加える。appは production compositionがinstallした same-instance adapterかどうかを pairing ownershipとして保持し、project/session boundaryまたは engine attachでそのadapterだけを clearする。registry rebuild failure、media root unavailable、host composition failureでは attachへ進まないため、appが project boundaryで clearした状態のままになる。これにより stale/partial pairingを残さない。独立に注入されたtest/driver adapterを composition pairingと偽って receiptへ報告しない。
+
+## Plugin dock restore ordering
+
+PD-07 sidecarのparse自体は bundle readなので従来どおり open pathで行うが、panel restoreの instance validationは re-attach完了後に延期する。`restore_plugin_docks` は `SameInstancePluginEditorHost` 経由で現在 generationの endpointだけを照合するため、順序をこの形に固定しないと前 generationの `PluginHost` cellへ到達できる。re-attach failure時は composition pairingがないため、panel logical stateを stale hostへ誤って acceptせず reject evidenceへ落とす。
 
 ## Catch-up publish and runtime identity
 
@@ -43,7 +47,7 @@ fresh engineには過去 revisionの publish historyがない。revision番号�
 
 採用案は project operation成功と runtime re-attach成功の分離である。content/store loadが成功し、re-attachだけが失敗した場合でも project operation自体は成功し、応答の `engine_reattach` が `not_attached` と typed reasonを返す。これにより project openを runtime failureで rollbackしたように見せかけない。一方、re-attach failureを黙って successにしない。
 
-`degraded` は engine/pairing install後に catch-up publishだけが成立しなかった場合である。この場合 engine attachedの事実と publish failureを分ける。`not_attached` は registry/media/compositionのいずれかで attach前に停止した場合である。
+`degraded` は engine/pairing install後に catch-up publishだけが成立しなかった場合である。この場合 engine attachedの事実と publish failureを分ける。activation state `failed` / `blocked` または typed prepare errorは `revision_publish=failed` に写像し、単なる未到達 `not_published` と混同しない。`not_attached` は registry/media/compositionのいずれかで attach前に停止した場合である。
 
 ## Receipt representation
 

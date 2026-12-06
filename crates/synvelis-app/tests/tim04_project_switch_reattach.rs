@@ -227,6 +227,7 @@ fn registry_rebuild_failure_is_typed_and_leaves_no_stale_pairing() {
     assert_eq!(receipt["media_root"], "not_evaluated");
     assert_eq!(receipt["failure_reason"], "registry_rebuild_failed");
     assert_eq!(receipt["engine_attached"], false);
+    assert_eq!(receipt["plugin_editor_host"], "not_installed");
 
     let status = control_status(&mut fx);
     assert_eq!(status["engine"], false);
@@ -262,6 +263,7 @@ fn unavailable_media_root_is_typed_and_leaves_no_stale_pairing() {
     assert_eq!(receipt["media_root"], "unavailable");
     assert_eq!(receipt["failure_reason"], "media_root_unavailable");
     assert_eq!(receipt["engine_attached"], false);
+    assert_eq!(receipt["plugin_editor_host"], "not_installed");
 
     let status = control_status(&mut fx);
     assert_eq!(status["engine"], false);
@@ -472,9 +474,158 @@ fn composition_failure_is_typed_and_leaves_no_stale_pairing() {
     assert_eq!(receipt["media_root"], "available");
     assert_eq!(receipt["failure_reason"], "composition_failed");
     assert_eq!(receipt["engine_attached"], false);
+    assert_eq!(receipt["plugin_editor_host"], "not_installed");
 
     let status = control_status(&mut fx);
     assert_eq!(status["engine"], false);
     assert!(status["generation"].is_null());
     assert_eq!(status["drain"]["attached"], false);
+}
+
+fn insert_unresolved_processor(app: &mut SynvelisApp) -> ProcessorId {
+    let c = app.workspace_mut().session_mut().controller_mut();
+    let apply = |c: &mut synvelis_project::ProjectController, op: ProjectOp| {
+        c.apply(synvelis_project::Command {
+            expected_revision: c.live_revision(),
+            op,
+        })
+        .unwrap()
+    };
+    apply(c, ProjectOp::AddTrack { name: "t".into() });
+    let track = *c.live().tracks.keys().next_back().unwrap();
+    apply(c, ProjectOp::AddTrackStrip { track_id: track });
+    let strip = c.live().routing.strip_of_track(track).unwrap().id;
+    apply(
+        c,
+        ProjectOp::InsertProcessor {
+            strip_id: strip,
+            index: 0,
+            name: "missing".into(),
+            binding: ProcessorBinding::Unresolved {
+                descriptor: "org.synvelis.test.missing".into(),
+            },
+            sidechain_input: false,
+        },
+    );
+    *c.live().routing.processors.keys().next_back().unwrap()
+}
+
+#[test]
+fn catch_up_publish_failure_is_degraded_typed_evidence() {
+    let mut fx = fixture();
+    compose_product_routing(fx.svc.borrow_mut().app_mut(), None);
+    let bundle = scratch("publish-failure");
+    fx.svc
+        .borrow_mut()
+        .app_mut()
+        .project_new(bundle.to_str().unwrap(), Some("publish"))
+        .expect("project.new");
+    insert_unresolved_processor(fx.svc.borrow_mut().app_mut());
+    fx.svc
+        .borrow_mut()
+        .app_mut()
+        .project_save()
+        .expect("save unresolved processor revision");
+
+    let info = fx
+        .svc
+        .borrow_mut()
+        .app_mut()
+        .project_open(bundle.to_str().unwrap())
+        .expect("project.open");
+    let receipt = &info["engine_reattach"];
+    assert_eq!(receipt["outcome"], "degraded");
+    assert_eq!(receipt["revision_publish"], "failed");
+    assert_eq!(receipt["failure_reason"], "initial_revision_publish_failed");
+    assert_eq!(receipt["engine_attached"], true);
+    assert_eq!(receipt["generation"], Value::Null);
+    assert_eq!(receipt["endpoint_state"], "not_published");
+    assert_eq!(receipt["endpoint_count"], 0);
+    assert_eq!(receipt["report_drain"], "installed");
+    assert_eq!(receipt["capture_composition"], "installed");
+    assert_eq!(receipt["plugin_editor_host"], "installed");
+
+    let status = control_status(&mut fx);
+    assert_eq!(status["engine"], true);
+    assert!(status["generation"].is_null());
+    assert!(status["surface"].is_null());
+}
+
+#[test]
+fn plugin_dock_restore_uses_fresh_reattached_host() {
+    let fx = fixture();
+    let counter = Rc::new(Cell::new(0));
+    let policy_counter = Rc::clone(&counter);
+    let policy = ProductRoutingReattachPolicy::new(move || {
+        policy_counter.set(policy_counter.get() + 1);
+        if policy_counter.get() <= 2 {
+            Ok(ProductPluginComposition::in_process(vec![ProductPlugin {
+                factory: Box::new(TestFactory),
+                params: Vec::new(),
+            }]))
+        } else {
+            Ok(ProductPluginComposition::empty())
+        }
+    });
+    compose_product_routing_with_policy(fx.svc.borrow_mut().app_mut(), None, policy)
+        .expect("boot policy");
+    let bundle = scratch("dock-fresh-host");
+    fx.svc
+        .borrow_mut()
+        .app_mut()
+        .project_new(bundle.to_str().unwrap(), Some("dock"))
+        .expect("project.new");
+    let processor = insert_processor(fx.svc.borrow_mut().app_mut());
+    fx.svc
+        .borrow_mut()
+        .app_mut()
+        .project_save()
+        .expect("save processor revision");
+
+    let (project_id, instance) = {
+        let app = fx.svc.borrow();
+        let app = app.app();
+        let project = app.workspace().session().project();
+        let instance = project.plugin_instances.instances[&processor].id.get();
+        (
+            app.project_info()["project_id"]
+                .as_str()
+                .expect("tagged project id")
+                .to_owned(),
+            instance,
+        )
+    };
+    let sidecar = json!({
+        "format": "synvelis-plugin-docks/1",
+        "project_id": project_id,
+        "panels": [{
+            "view_id": "view-9",
+            "snapshot": {
+                "instance": instance,
+                "placement": "docked",
+                "size": [800.0, 600.0],
+                "origin": [0.0, 0.0],
+                "scale_factor": 1.0,
+                "visible": true,
+            },
+        }],
+    });
+    fs::write(
+        bundle.join("plugin-docks.json"),
+        serde_json::to_vec_pretty(&sidecar).unwrap(),
+    )
+    .unwrap();
+
+    let info = fx
+        .svc
+        .borrow_mut()
+        .app_mut()
+        .project_open(bundle.to_str().unwrap())
+        .expect("project.open");
+    assert_eq!(info["engine_reattach"]["engine_attached"], true);
+    assert_eq!(info["plugin_docks"]["restored"], 0);
+    assert_eq!(
+        info["plugin_docks"]["rejected"][0]["reason"], "unknown_instance",
+        "restore must not accept the instance through the retired host pairing: {info}"
+    );
 }
