@@ -181,6 +181,38 @@ pub struct DispatchCycle {
     pub scheduled_control: Vec<ScheduledControlObservation>,
 }
 
+
+/// Semantic kind of one scheduled plan install. The kind explains
+/// provenance; it never changes the upstream atomicity contract.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub enum ScheduledPlanKind {
+    /// Rebuild of the current musical transport source.
+    MusicalRefresh,
+    /// Automation/parameter event replacement batch.
+    AutomationParams,
+    /// Staged clip MIDI replacement/reinstall.
+    MidiClip,
+}
+
+/// A validated plan minted for scheduled installation. The plan is
+/// composition truth, not delivery evidence: nothing here has been
+/// enqueued, committed, or applied yet.
+#[derive(Clone, Debug)]
+pub struct MintedPlan {
+    /// The newly minted plan.
+    pub plan: Arc<TransportPlan<EventKind>>,
+    /// Capability generation returned by upstream plan validation when
+    /// the plan contains capability-gated parameter events.
+    pub capability_generation: Option<CapabilityGeneration>,
+    /// Write tokens used for capability validation.
+    pub tokens: Vec<ParamWriteToken>,
+    /// Replacement staged-MIDI content when this install changes it.
+    pub staged_midi: Option<Vec<(i64, MidiEvent)>>,
+    /// New parameter writes introduced by this batch. Preserved events
+    /// are intentionally absent; trace rewrite re-attributes them.
+    pub writes: Vec<(ParameterTargetId, TimedParamEvent)>,
+}
+
 /// The non-RT dispatch orchestrator for one attached plugin node.
 ///
 /// Owns the `TargetId → (node, param)` binding table and the dispatch
@@ -666,6 +698,230 @@ impl ParamDispatch {
                 rejection: format!("param_resolution_{other:?}"),
             }),
         }
+    }
+
+
+    fn validate_minted_capability(
+        &self,
+        plan: &TransportPlan<EventKind>,
+        tokens: &[ParamWriteToken],
+    ) -> Result<Option<CapabilityGeneration>, DispatchError> {
+        let stamped = self.table.parameter_status(self.node).is_some()
+            && plan
+                .events
+                .iter()
+                .any(|event| matches!(event.payload, EventKind::ParamValue(_)));
+        if !stamped {
+            return Ok(None);
+        }
+        for token in tokens {
+            self.check_capability_not_revoked(token.capability_generation())?;
+        }
+        self.table
+            .validate_plan(self.node, plan, tokens)
+            .map(Some)
+            .map_err(plan_rejected)
+    }
+
+    /// Mints and validates one parameter replacement plan without
+    /// enqueueing or committing it. This is the scheduled-install
+    /// linearization point: oracle/enqueue failure leaves the live
+    /// composition, ledger, and trace untouched.
+    ///
+    /// # Errors
+    /// Same validation and position errors as
+    /// [`Self::dispatch_with_transport_generations`].
+    pub fn mint_param_plan_with_transport_generations(
+        &mut self,
+        writes: &[(
+            ParameterTargetId,
+            TimedParamEvent,
+            Option<TransportGeneration>,
+        )],
+    ) -> Result<MintedPlan, DispatchError> {
+        if writes.is_empty() {
+            return Err(DispatchError::Empty);
+        }
+        let mut tokens = Vec::new();
+        for (target, event, _) in writes {
+            let binding = self.resolve_write(*target)?;
+            if binding.param != event.event.param_id {
+                return Err(DispatchError::WriteRejected {
+                    means: "dispatch".into(),
+                    rejection: "param_mismatch".into(),
+                });
+            }
+            if let Some(token) = self.table.resolve_token(to_target_id(*target))
+                && !tokens.contains(&token)
+            {
+                tokens.push(token);
+            }
+        }
+        let mut builder = self.next_plan_builder();
+        let mut seq = 0_u64;
+        for (_, event, transport_generation) in writes {
+            let result = if let Some(generation) = transport_generation {
+                builder.bound_event(
+                    event.position,
+                    seq,
+                    *generation,
+                    EventKind::ParamValue(event.event),
+                )
+            } else {
+                builder.event(event.position, seq, EventKind::ParamValue(event.event))
+            };
+            result.map_err(|_| DispatchError::PositionUnrepresentable)?;
+            seq += 1;
+        }
+        for (frame, midi) in &self.staged_midi {
+            builder
+                .event(
+                    MediaTime::new(*frame, self.frame_base),
+                    seq,
+                    EventKind::Midi(*midi),
+                )
+                .map_err(|_| DispatchError::PositionUnrepresentable)?;
+            seq += 1;
+        }
+        let plan = Arc::new(builder.build());
+        let capability_generation = self.validate_minted_capability(&plan, &tokens)?;
+        Ok(MintedPlan {
+            plan,
+            capability_generation,
+            tokens,
+            staged_midi: None,
+            writes: writes
+                .iter()
+                .map(|(target, event, _)| (*target, *event))
+                .collect(),
+        })
+    }
+
+    /// Mints a replacement plan carrying `events` as staged clip MIDI
+    /// while preserving every non-MIDI event of the latest composed
+    /// plan. Nothing is enqueued or committed here.
+    ///
+    /// # Errors
+    /// Same as [`Self::dispatch_midi`].
+    pub fn mint_midi_plan(&mut self, events: &[(i64, MidiEvent)]) -> Result<MintedPlan, DispatchError> {
+        if events.is_empty() {
+            return Err(DispatchError::Empty);
+        }
+        let preserved: Vec<_> = self
+            .last_plan
+            .iter()
+            .flat_map(|plan| plan.events.iter().copied())
+            .filter(|event| !matches!(event.payload, EventKind::Midi(_)))
+            .collect();
+        let mut builder = self.next_plan_builder();
+        for event in &preserved {
+            let result = if let Some(generation) = event.transport_generation {
+                builder.bound_event(
+                    event.position,
+                    event.source_sequence,
+                    generation,
+                    event.payload,
+                )
+            } else {
+                builder.event(event.position, event.source_sequence, event.payload)
+            };
+            result.map_err(|_| DispatchError::PositionUnrepresentable)?;
+        }
+        let mut seq = preserved
+            .iter()
+            .map(|event| event.source_sequence)
+            .max()
+            .map_or(0, |seq| seq.saturating_add(1));
+        for (frame, midi) in events {
+            builder
+                .event(
+                    MediaTime::new(*frame, self.frame_base),
+                    seq,
+                    EventKind::Midi(*midi),
+                )
+                .map_err(|_| DispatchError::PositionUnrepresentable)?;
+            seq = seq.saturating_add(1);
+        }
+        let plan = Arc::new(builder.build());
+        let tokens = self.last_plan_tokens.clone();
+        let capability_generation = self.validate_minted_capability(&plan, &tokens)?;
+        Ok(MintedPlan {
+            plan,
+            capability_generation,
+            tokens,
+            staged_midi: Some(events.to_vec()),
+            writes: Vec::new(),
+        })
+    }
+
+    /// Mints the current musical-source refresh without installing it.
+    /// All event positions, sequences, payloads, and transport-generation
+    /// bindings are preserved from the latest composed plan; with no
+    /// prior plan this mints the initial empty musical plan.
+    ///
+    /// # Errors
+    /// [`DispatchError::PositionUnrepresentable`] if a preserved event
+    /// cannot be represented in the verified frame base.
+    pub fn mint_musical_refresh_plan(&mut self) -> Result<MintedPlan, DispatchError> {
+        let preserved: Vec<_> = self
+            .last_plan
+            .iter()
+            .flat_map(|plan| plan.events.iter().copied())
+            .collect();
+        let mut builder = self.next_plan_builder();
+        for event in &preserved {
+            let result = if let Some(generation) = event.transport_generation {
+                builder.bound_event(
+                    event.position,
+                    event.source_sequence,
+                    generation,
+                    event.payload,
+                )
+            } else {
+                builder.event(event.position, event.source_sequence, event.payload)
+            };
+            result.map_err(|_| DispatchError::PositionUnrepresentable)?;
+        }
+        let plan = Arc::new(builder.build());
+        let tokens = self.last_plan_tokens.clone();
+        let capability_generation = self.validate_minted_capability(&plan, &tokens)?;
+        Ok(MintedPlan {
+            plan,
+            capability_generation,
+            tokens,
+            staged_midi: None,
+            writes: Vec::new(),
+        })
+    }
+
+    /// Commits a minted plan as the newest composed plan after its
+    /// install has reached the lifecycle stage the caller considers
+    /// authoritative. This mutates composition truth only; it is not
+    /// application evidence by itself.
+    pub fn commit_minted_plan(&mut self, minted: MintedPlan) -> Arc<TransportPlan<EventKind>> {
+        self.commit_minted_composition(&minted);
+        self.apply_minted_ledger(&minted);
+        minted.plan
+    }
+
+    /// Advances composition truth to a scheduled plan after the atomic
+    /// group was accepted upstream. Event delivery evidence does not
+    /// move here: ledger replacement/recording waits for the correlated
+    /// apply receipt.
+    pub fn commit_minted_composition(&mut self, minted: &MintedPlan) {
+        if let Some(staged) = &minted.staged_midi {
+            self.staged_midi = staged.clone();
+        }
+        self.last_plan_tokens = minted.tokens.clone();
+        self.last_plan = Some(Arc::clone(&minted.plan));
+    }
+
+    /// Records the replacement/event projection material for a minted
+    /// plan whose correlated scheduler receipt reports application.
+    pub fn apply_minted_ledger(&mut self, minted: &MintedPlan) {
+        self.ledger.mark_plan_replaced();
+        self.ledger
+            .record_plan(&minted.plan, &self.table, self.node);
     }
 
     /// Lowers `writes` into one generation-tagged plan and stages it

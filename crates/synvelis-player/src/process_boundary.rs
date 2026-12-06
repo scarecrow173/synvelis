@@ -73,7 +73,7 @@ use ruviform_media_core::{
     TransportStatus, media_time_ticks,
 };
 use ruviform_plugin_core::{
-    EventKind, ProcessConfig, TimedParamEvent, contract_from_process_config,
+    CapabilityGeneration, EventKind, ProcessConfig, TimedParamEvent, contract_from_process_config,
 };
 use synvelis_project::ParameterTargetId;
 
@@ -1071,6 +1071,29 @@ pub(crate) struct ScheduledBoundaryCommand {
     pub correlation: ScheduleCorrelationToken,
 }
 
+/// One scheduled atomic-group item after conversion and provenance
+/// validation. The enum is crate-private so the public batch can carry
+/// intent while this representation carries the minted plan upstream
+/// requires.
+#[derive(Clone, Debug)]
+pub(crate) enum ScheduledBoundaryItem {
+    /// Scheduled transport command.
+    Transport(ScheduledBoundaryCommand),
+    /// Scheduled plan install, optionally capability-stamped.
+    InstallPlan {
+        /// Minted replacement plan.
+        plan: Arc<TransportPlan<EventKind>>,
+        /// Offset inside the upcoming window used for oracle partitioning.
+        window_offset: u64,
+        /// Absolute epoch-scoped frame passed to upstream.
+        apply_at: EngineFrame,
+        /// Consumer-minted correlation token echoed by upstream receipts.
+        correlation: ScheduleCorrelationToken,
+        /// Validated capability generation for stamped parameter-carrying plans.
+        capability_generation: Option<CapabilityGeneration>,
+    },
+}
+
 /// Typed failures of [`ProcessBoundarySession`]. Every refusal is
 /// named and leaves nothing staged — a rejected request never reaches
 /// the node's control queue.
@@ -1388,20 +1411,58 @@ impl ProcessBoundarySession {
         current: &PrecisionProvenance,
         window_frames: u32,
         boundaries: Vec<BoundaryPoint>,
-        commands: &[ScheduledBoundaryCommand],
+        items: &[ScheduledBoundaryItem],
     ) -> Result<ProcessBoundaryPlan, BoundarySessionError> {
         let mut points = boundaries;
-        for item in commands {
-            if let Some(point) = command_boundary(item.command, item.window_offset, window_frames) {
-                points.push(point);
+        for item in items {
+            match item {
+                ScheduledBoundaryItem::Transport(command) => {
+                    if let Some(point) =
+                        command_boundary(command.command, command.window_offset, window_frames)
+                    {
+                        points.push(point);
+                    }
+                }
+                ScheduledBoundaryItem::InstallPlan { window_offset, .. } => {
+                    if let Some(offset) = window_offset_boundary(*window_offset, window_frames) {
+                        points.push(BoundaryPoint {
+                            offset,
+                            kind: BoundaryKind::PlanInstall,
+                        });
+                    }
+                }
             }
         }
         let plan = self.plan_window(current, window_frames, points)?;
         let mut group = ScheduledControlGroup::new();
-        for item in commands {
-            group
-                .push_transport(item.command, item.apply_at, item.correlation)
-                .map_err(BoundarySessionError::ScheduledControl)?;
+        for item in items {
+            match item {
+                ScheduledBoundaryItem::Transport(command) => group
+                    .push_transport(command.command, command.apply_at, command.correlation)
+                    .map_err(BoundarySessionError::ScheduledControl)?,
+                ScheduledBoundaryItem::InstallPlan {
+                    plan,
+                    apply_at,
+                    correlation,
+                    capability_generation,
+                    ..
+                } => {
+                    if let Some(stamp) = capability_generation {
+                        group
+                            .push_install_plan_stamped(
+                                Arc::clone(plan),
+                                *apply_at,
+                                *stamp,
+                                *correlation,
+                            )
+                            .map_err(BoundarySessionError::ScheduledControl)?;
+                    } else {
+                        group
+                            .push_install_plan(Arc::clone(plan), *apply_at, *correlation)
+                            .map_err(BoundarySessionError::ScheduledControl)?;
+                    }
+                }
+            }
         }
         control
             .schedule_control_group(group)
@@ -1570,6 +1631,10 @@ fn command_boundary(cmd: TransportCommand, due: u64, window: u32) -> Option<Boun
 /// `[0, window)`; `None` at or past the window end.
 fn window_offset(due: u64, window: u32) -> Option<u32> {
     u32::try_from(due).ok().filter(|d| *d < window)
+}
+
+fn window_offset_boundary(offset: u64, window: u32) -> Option<u32> {
+    u32::try_from(offset).ok().filter(|d| *d < window)
 }
 
 // ---------------------------------------------------------------------

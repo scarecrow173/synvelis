@@ -92,7 +92,7 @@ use crate::musical_transport::{MusicalTransportError, compile_project_musical_tr
 use crate::plugin_state::PluginStateEndpoint;
 use crate::process_boundary::{
     BoundaryKind, BoundaryPoint, BoundarySessionError, PrecisionProvenance, ProcessBoundaryPlan,
-    ProcessBoundarySession, ScheduledBoundaryCommand, WrapSim,
+    ProcessBoundarySession, ScheduledBoundaryCommand, ScheduledBoundaryItem, WrapSim,
 };
 use crate::routing_engine::{RoutingControl, RoutingEngine};
 use crate::trace::{DispatchTraceAdapter, TraceAdapterConfig, TraceContext};
@@ -292,6 +292,9 @@ pub enum BoundaryStageError {
     /// The node/restart monotonic correlation counter was exhausted.
     /// This is fail-closed because token reuse could corrupt evidence.
     CorrelationExhausted,
+    /// The project musical transport source could not compile for a
+    /// scheduled musical refresh; no silent default/fallback is used.
+    MusicalTransportUnavailable(String),
     /// The [`ProcessBoundarySession`] refused — stale provenance,
     /// oracle refusal, or node-side `QueueFull`; the typed
     /// [`BoundarySessionError`] is preserved verbatim.
@@ -330,6 +333,9 @@ impl fmt::Display for BoundaryStageError {
             }
             Self::CorrelationExhausted => {
                 write!(f, "scheduled correlation token counter exhausted")
+            }
+            Self::MusicalTransportUnavailable(error) => {
+                write!(f, "musical transport source unavailable: {error}")
             }
             Self::Session(e) => write!(f, "boundary session refused: {e}"),
             Self::ClockEpochDiverged => write!(f, "surface clock epochs diverged"),
@@ -880,11 +886,57 @@ pub struct ScheduledTransportControl {
     pub offset_frames: u32,
 }
 
-/// Atomic commands-only scheduled-control batch for one processor and
-/// one predicted physical window. `window_start_frame` is node-cursor
-/// evidence owned by the control surface; callers never supply an
-/// absolute `EngineFrame` or clock epoch.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// One scheduled automation evaluation intent. `pos` and `position`
+/// are the same instant in beat/media coordinates; the app conversion
+/// owner performs the beat→media conversion exactly once.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct ScheduledAutomationControl {
+    /// Beat-domain evaluation instant.
+    pub pos: BeatPoint,
+    /// Media-domain evaluation instant used as the event position.
+    pub position: MediaTime,
+    /// Half-open-window-relative plan-install offset in frames.
+    pub offset_frames: u32,
+}
+
+/// One scheduled plan-install intent whose content is owned by the
+/// surface (musical refresh or currently staged clip MIDI).
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct ScheduledPlanInstallControl {
+    /// Half-open-window-relative plan-install offset in frames.
+    pub offset_frames: u32,
+}
+
+/// One atomic scheduled-control item in semantic caller order.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ScheduledControlBatchItem {
+    /// Transport command.
+    Transport(ScheduledTransportControl),
+    /// Automation parameter batch evaluated at one instant.
+    Automation(ScheduledAutomationControl),
+    /// Current musical-source refresh install.
+    MusicalPlanInstall(ScheduledPlanInstallControl),
+    /// Current staged clip MIDI plan install.
+    MidiPlanInstall(ScheduledPlanInstallControl),
+}
+
+impl ScheduledControlBatchItem {
+    /// Window-relative apply/install offset.
+    #[must_use]
+    pub const fn offset_frames(&self) -> u32 {
+        match *self {
+            Self::Transport(item) => item.offset_frames,
+            Self::Automation(item) => item.offset_frames,
+            Self::MusicalPlanInstall(item) | Self::MidiPlanInstall(item) => item.offset_frames,
+        }
+    }
+}
+
+/// Atomic scheduled-control batch for one processor and one predicted
+/// physical window. `window_start_frame` is node-cursor evidence owned
+/// by the control surface; callers never supply an absolute
+/// `EngineFrame` or clock epoch.
+#[derive(Clone, Debug, PartialEq)]
 pub struct ScheduledControlBatch {
     /// Processor whose node receives the atomic group.
     pub processor: ProcessorId,
@@ -892,8 +944,8 @@ pub struct ScheduledControlBatch {
     pub window_start_frame: u64,
     /// Upcoming window length in frames.
     pub window_frames: u32,
-    /// Commands in caller batch order. Order is semantic and preserved.
-    pub commands: Vec<ScheduledTransportControl>,
+    /// Commands and plan installs in caller batch order. Order is semantic.
+    pub items: Vec<ScheduledControlBatchItem>,
 }
 
 /// Correlation-bearing evidence for one command accepted into the
@@ -901,6 +953,8 @@ pub struct ScheduledControlBatch {
 /// or rejection evidence arrives through upstream receipts.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct ScheduledControlItemEvidence {
+    /// Zero-based item position in the caller's unified batch order.
+    pub order: usize,
     /// Window-relative public coordinate.
     pub offset_frames: u32,
     /// Absolute epoch-scoped frame materialized by the control surface.
@@ -911,14 +965,36 @@ pub struct ScheduledControlItemEvidence {
     pub correlation: ScheduleCorrelationToken,
 }
 
+/// Correlation-bearing evidence for one scheduled plan install accepted
+/// into the atomic staging path. Acceptance is not application.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ScheduledPlanInstallEvidence {
+    /// Zero-based item position in the caller's unified batch order.
+    pub order: usize,
+    /// Install semantic kind.
+    pub kind: crate::dispatch::ScheduledPlanKind,
+    /// Window-relative public coordinate.
+    pub offset_frames: u32,
+    /// Absolute epoch-scoped frame materialized by the control surface.
+    pub absolute_apply: EngineFrame,
+    /// Minted plan generation.
+    pub plan_generation: PlanGeneration,
+    /// Capability stamp when this is a stamped install.
+    pub capability_generation: Option<ruviform_plugin_core::CapabilityGeneration>,
+    /// Consumer-minted non-zero correlation token echoed by upstream.
+    pub correlation: ScheduleCorrelationToken,
+}
+
 /// Result of successful scheduled-control validation, oracle approval,
 /// and atomic enqueue. This proves staging, not application.
 #[derive(Clone, Debug)]
 pub struct ScheduledControlStageReport {
     /// Boundary oracle plan that authorized the interior discontinuities.
     pub plan: ProcessBoundaryPlan,
-    /// Command evidence in caller batch order.
+    /// Transport-command evidence in caller batch order.
     pub commands: Vec<ScheduledControlItemEvidence>,
+    /// Plan-install evidence in caller batch order.
+    pub installs: Vec<ScheduledPlanInstallEvidence>,
 }
 
 /// Why [`RoutingControlDispatch::lower_for_node`] refused a write —
@@ -2265,14 +2341,15 @@ impl RoutingControlDispatch {
                 active: active_generation,
             });
         }
-        if batch.commands.is_empty() {
+        if batch.items.is_empty() {
             return Err(BoundaryStageError::EmptyBatch);
         }
-        for (item, command) in batch.commands.iter().enumerate() {
-            if command.offset_frames >= batch.window_frames {
+        for (item, command) in batch.items.iter().enumerate() {
+            let offset_frames = command.offset_frames();
+            if offset_frames >= batch.window_frames {
                 return Err(BoundaryStageError::ScheduleOutOfWindow {
                     item,
-                    offset_frames: command.offset_frames,
+                    offset_frames,
                     window_frames: batch.window_frames,
                 });
             }
@@ -2289,9 +2366,12 @@ impl RoutingControlDispatch {
         let pin = session.provenance();
         let current = PrecisionProvenance::new(pin.instance(), pin.node(), capability, generation);
         let epoch = node.transport.clock_epoch();
-        let mut boundary_commands = Vec::with_capacity(batch.commands.len());
-        let mut evidence = Vec::with_capacity(batch.commands.len());
-        for scheduled in &batch.commands {
+        let mut boundary_commands = Vec::with_capacity(batch.items.len());
+        let mut evidence = Vec::with_capacity(batch.items.len());
+        for (order, item) in batch.items.iter().enumerate() {
+            let ScheduledControlBatchItem::Transport(scheduled) = item else {
+                return Err(BoundaryStageError::EmptyBatch);
+            };
             let offset = u64::from(scheduled.offset_frames);
             let frame = batch
                 .window_start_frame
@@ -2304,13 +2384,14 @@ impl RoutingControlDispatch {
             node.next_schedule_correlation = raw
                 .checked_add(1)
                 .ok_or(BoundaryStageError::CorrelationExhausted)?;
-            boundary_commands.push(ScheduledBoundaryCommand {
+            boundary_commands.push(ScheduledBoundaryItem::Transport(ScheduledBoundaryCommand {
                 command: scheduled.command,
                 window_offset: offset,
                 apply_at: absolute_apply,
                 correlation,
-            });
+            }));
             evidence.push(ScheduledControlItemEvidence {
+                order,
                 offset_frames: scheduled.offset_frames,
                 absolute_apply,
                 command: scheduled.command,
@@ -2326,15 +2407,16 @@ impl RoutingControlDispatch {
                 &boundary_commands,
             )
             .map_err(BoundaryStageError::Session)?;
-        node.staged_transport.extend(
-            batch
-                .commands
-                .iter()
-                .map(|command| (command.command, u64::from(command.offset_frames))),
-        );
+        node.staged_transport.extend(batch.items.iter().filter_map(|item| match item {
+            ScheduledControlBatchItem::Transport(command) => {
+                Some((command.command, u64::from(command.offset_frames)))
+            }
+            _ => None,
+        }));
         Ok(ScheduledControlStageReport {
             plan,
             commands: evidence,
+            installs: Vec::new(),
         })
     }
 

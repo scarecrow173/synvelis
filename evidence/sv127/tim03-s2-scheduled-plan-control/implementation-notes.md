@@ -1,0 +1,8 @@
+# TIM-03 S2 implementation notes (working state)
+
+- Branch: feat/127-tim03-s2-plan-params-midi. No commit yet.
+- `dispatch.rs`: added `ScheduledPlanKind`, `MintedPlan`, mint methods for param/MIDI/musical plans, and split `commit_minted_composition` / `apply_minted_ledger`. These compile.
+- `process_boundary.rs`: added `ScheduledBoundaryItem::{Transport,InstallPlan}` and extended atomic group staging to push install plans stamped/unstamped. Compiles when routing passes only transport items.
+- `routing_control.rs`: added batch item types (`Transport`, `Automation`, `MusicalPlanInstall`, `MidiPlanInstall`), changed `ScheduledControlBatch` from `commands` to `items`, added plan-install evidence fields/types and `MusicalTransportUnavailable`. As a compile checkpoint, `boundary_stage_window_scheduled` currently handles transport items and typed-refuses non-transport items by incorrectly reusing `EmptyBatch`; this placeholder MUST be replaced before any commit/PR. `cargo check -p synvelis-player` passed at this checkpoint with only the expected dead-code warning for unconstructed `InstallPlan`.
+- Planned rewrite: validate unified item offsets, materialize absolute apply+correlation per item, mint automation writes through `eval_event` + `mint_param_plan_with_transport_generations`, musical through compile + `mint_musical_refresh_plan`, MIDI through current staged MIDI + `mint_midi_plan`, create `ScheduledBoundaryItem`s in caller order, stage one atomic group, return command+install evidence.
+- Still missing: adapter-owned PlanInstallLedger integration, trace rewrite, app public API normalization, S2 docs/tests/evidence/lanes/PR.
