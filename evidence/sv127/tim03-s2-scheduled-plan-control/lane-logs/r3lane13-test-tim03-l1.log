@@ -1,0 +1,95 @@
+lane_id: r3lane13-test-tim03-l1
+execution_command: mise run test-tim03-l1
+pwd: /g/orca/workspaces/synvelis/sv127-tim03-s2
+os: MINGW64_NT-10.0-26300
+arch: x86_64
+started_utc: 2026-12-06T17:16:42Z
+start_head: a1046154b2e552be8dd92d9d488b50fec078580a
+start_status_begin
+## feat/127-tim03-s2-plan-params-midi...origin/feat/127-tim03-s2-plan-params-midi [ahead 3]
+ M evidence/sv127/tim03-s2-scheduled-plan-control/validate-artifact-jsonl.mjs
+?? evidence/sv127/tim03-s2-scheduled-plan-control/build-pr-body-round3.py
+?? evidence/sv127/tim03-s2-scheduled-plan-control/build-round3-ledger.py
+?? evidence/sv127/tim03-s2-scheduled-plan-control/check-pr-body-round3.py
+?? evidence/sv127/tim03-s2-scheduled-plan-control/finalize-round3.py
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-ledger-round3.md
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-ledger-round3.tsv
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3aux-check-app-native.exit
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3aux-check-app-native.meta
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3aux-check-app-webview.exit
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3aux-check-app-webview.meta
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3aux-lint-app-native.exit
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3aux-lint-app-native.meta
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3aux-lint-app-webview.exit
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3aux-lint-app-webview.meta
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3lane02-check-synvelis-player.exit
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3lane02-check-synvelis-player.meta
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3lane03-check-synvelis-app.exit
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3lane03-check-synvelis-app.meta
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3lane04-lint-synvelis-player.exit
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3lane04-lint-synvelis-player.meta
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3lane05-lint-synvelis-app.exit
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3lane05-lint-synvelis-app.meta
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3lane07-test-synvelis-app.exit
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3lane07-test-synvelis-app.meta
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3lane12-build-runner.exit
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3lane12-build-runner.meta
+?? evidence/sv127/tim03-s2-scheduled-plan-control/round3-lane-selection.md
+?? evidence/sv127/tim03-s2-scheduled-plan-control/run-round3-extra-lanes.sh
+?? evidence/sv127/tim03-s2-scheduled-plan-control/run-round3-lanes.sh
+?? evidence/sv127/tim03-s2-scheduled-plan-control/run-round3-remainder-lanes.sh
+?? evidence/sv127/tim03-s2-scheduled-plan-control/update-round3-docs.py
+start_status_end
+--- command output begin ---
+[test-tim03-l1] $ cargo build --locked -p synvelis-plugin-test-l1-runner && cargo test --locked -p synvelis-app --test tim03_l1_process_oracle -- --ignored --test-threads=1 --nocapture
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.38s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.84s
+     Running tests\tim03_l1_process_oracle.rs (target\debug\deps\tim03_l1_process_oracle-9654b1ebafc8894a.exe)
+
+running 2 tests
+test tim03_l1_clap_production_wiring_and_limited_process_oracle ... tim03-l1-process-oracle {"artifact":"G:\\orca\\workspaces\\synvelis\\sv127-tim03-s2\\target\\debug\\ruviform_plugin_test_clap.dll","crash_hang_fault_isolation":"NotRun — outside this slice","descriptor_count":7,"endpoint_oracle":{"bus_report":"Unavailable/unverified","defined_output_membership":"pass","delivered_matched_blocks":15,"dropped_submit_deltas":0,"endpoint_attach":"pass","endpoint_detach":"pass","latency_frames":1024,"lifecycle_to_processing":"pass","lookahead_blocks":2,"matched_examples":[0.10500000417232513,0.10999999940395355,0.12000000476837158,0.125],"precision_claim":"not exact — lookahead/substitution-capable L1 pipeline","scan":"pass","substituted_blocks":7},"format":"clap","host_route":"L1 OutOfProcessSpec","process_oracle_status":"initial re-evaluation complete, limited","production":{"activation":"Active","composition_seam":"compose_routing_engine_with_out_of_process","endpoint_detach":"limited — production endpoint detach is ownership Drop during generation/application teardown; no upstream detach receipt or same-instance re-attach oracle exists after teardown","generation":1,"generation_retirement":"pass — RemoveProcessor rebuild activated a replacement generation and retired-generation plugin_state_handles is empty","lifecycle_attach":"pass — Scan/Instantiate/Initialize/Activate/StartProcessing/attach reached through PluginHostProcessors","processor":"ProcessorId(10)","replacement_generation":2,"state_handle_present":true},"runner":"G:\\orca\\workspaces\\synvelis\\sv127-tim03-s2\\target\\debug\\synvelis-plugin-test-clap-l1-runner.exe","runner_resolution":"SYNVELIS_TIM03_L1_CLAP_RUNNER","sha256":"6b16bd60c805187c8e3a5b375e5b0fa60ef4ce718f03e93c8ff545d051e6f1db","tempo_loop_automation_sample_accuracy":"NotRun — later TIM-03 slices","test_gain_descriptor_id":"org.ruviform-test.clap-test-gain"}
+ok
+test tim03_l1_vst3_production_wiring_and_limited_process_oracle ... tim03-l1-process-oracle {"artifact":"G:\\orca\\workspaces\\synvelis\\sv127-tim03-s2\\target\\debug\\ruviform_plugin_test_vst3.dll","crash_hang_fault_isolation":"NotRun — outside this slice","descriptor_count":8,"endpoint_oracle":{"bus_report":"Unavailable/unverified","defined_output_membership":"pass","delivered_matched_blocks":14,"dropped_submit_deltas":0,"endpoint_attach":"pass","endpoint_detach":"pass","latency_frames":1024,"lifecycle_to_processing":"pass","lookahead_blocks":2,"matched_examples":[0.10999999940395355,0.11500000208616257,0.125,0.12999999523162842],"precision_claim":"not exact — lookahead/substitution-capable L1 pipeline","scan":"pass","substituted_blocks":8},"format":"vst3","host_route":"L1 OutOfProcessSpec","process_oracle_status":"initial re-evaluation complete, limited","production":{"activation":"Active","composition_seam":"compose_routing_engine_with_out_of_process","endpoint_detach":"limited — production endpoint detach is ownership Drop during generation/application teardown; no upstream detach receipt or same-instance re-attach oracle exists after teardown","generation":1,"generation_retirement":"pass — RemoveProcessor rebuild activated a replacement generation and retired-generation plugin_state_handles is empty","lifecycle_attach":"pass — Scan/Instantiate/Initialize/Activate/StartProcessing/attach reached through PluginHostProcessors","processor":"ProcessorId(10)","replacement_generation":2,"state_handle_present":true},"runner":"G:\\orca\\workspaces\\synvelis\\sv127-tim03-s2\\target\\debug\\synvelis-plugin-test-vst3-l1-runner.exe","runner_resolution":"SYNVELIS_TIM03_L1_VST3_RUNNER","sha256":"d9814f3aae0fb70d971b3f6929f9cbecef19f1f2a2ef0587bb826c5787b6ec6e","tempo_loop_automation_sample_accuracy":"NotRun — later TIM-03 slices","test_gain_descriptor_id":"218a4f6d7c3b059ef1a24c68b9d37e51"}
+ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.74s
+
+--- command output end ---
+exit_code: 0
+finished_utc: 2026-12-06T17:16:46Z
+end_head: a1046154b2e552be8dd92d9d488b50fec078580a
+end_status_begin
+## feat/127-tim03-s2-plan-params-midi...origin/feat/127-tim03-s2-plan-params-midi [ahead 3]
+ M evidence/sv127/tim03-s2-scheduled-plan-control/validate-artifact-jsonl.mjs
+?? evidence/sv127/tim03-s2-scheduled-plan-control/build-pr-body-round3.py
+?? evidence/sv127/tim03-s2-scheduled-plan-control/build-round3-ledger.py
+?? evidence/sv127/tim03-s2-scheduled-plan-control/check-pr-body-round3.py
+?? evidence/sv127/tim03-s2-scheduled-plan-control/finalize-round3.py
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-ledger-round3.md
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-ledger-round3.tsv
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3aux-check-app-native.exit
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3aux-check-app-native.meta
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3aux-check-app-webview.exit
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3aux-check-app-webview.meta
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3aux-lint-app-native.exit
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3aux-lint-app-native.meta
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3aux-lint-app-webview.exit
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3aux-lint-app-webview.meta
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3lane02-check-synvelis-player.exit
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3lane02-check-synvelis-player.meta
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3lane03-check-synvelis-app.exit
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3lane03-check-synvelis-app.meta
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3lane04-lint-synvelis-player.exit
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3lane04-lint-synvelis-player.meta
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3lane05-lint-synvelis-app.exit
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3lane05-lint-synvelis-app.meta
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3lane07-test-synvelis-app.exit
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3lane07-test-synvelis-app.meta
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3lane12-build-runner.exit
+?? evidence/sv127/tim03-s2-scheduled-plan-control/lane-logs/r3lane12-build-runner.meta
+?? evidence/sv127/tim03-s2-scheduled-plan-control/round3-lane-selection.md
+?? evidence/sv127/tim03-s2-scheduled-plan-control/run-round3-extra-lanes.sh
+?? evidence/sv127/tim03-s2-scheduled-plan-control/run-round3-lanes.sh
+?? evidence/sv127/tim03-s2-scheduled-plan-control/run-round3-remainder-lanes.sh
+?? evidence/sv127/tim03-s2-scheduled-plan-control/update-round3-docs.py
+end_status_end

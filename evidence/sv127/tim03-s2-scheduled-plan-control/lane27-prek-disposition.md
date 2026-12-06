@@ -13,3 +13,7 @@
 - 初回 log は `lane-logs/lane27-first-eof-fixer.log`、初回 lane27 `.exit` 自身の newline 正規化に伴う 2 回目の files-modified failure log は `lane-logs/lane27-second-eof-fixer.log` として保全する。最終 verdict は再実行 raw log `lane-logs/lane27-prek-all-files.log` で判定する。
 
 初回 failure を削除せず、final Pass に上書きしない。
+
+## round-3 prek
+
+round-3 では `run-lane.sh` が `.exit` / `.meta` を newline 終端で書くため、end-of-file-fixer による files-modified failure は再現しなかった。`r3lane27-prek-all-files` は staged evidence tree に対して exit 0。ledger 更新後の final tree でも同じ lane を再実行し、最終 raw log を採用する。

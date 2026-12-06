@@ -31,3 +31,7 @@ mise run test synvelis-app --test tim03_l1_scheduled_plan_install -- -- --ignore
 ## 恒久対応
 
 mise task 側に artifact lane 専用 task を追加するか、`mise run test` の separator forwarding 契約を明文化するのが望ましい。ただしこれは verification tooling/spec の改善であり、TIM-03 S2 の製品実装変更ではないため、この PR では設計実装ファイルを変更せず disposition の記録に留める。
+
+## round-3 confirmation
+
+round-3 measurement HEAD `a1046154b2e552be8dd92d9d488b50fec078580a` でも同じ形状差異を再確認した。documented-shape lane 25/26 は両方とも test 実行前に `error: unexpected argument '--ignored' found` で exit 1。corrected doubled-separator mise shape は lane 25/26 とも exit 0 で、S1/S2 JSONL を再生成した。raw log は `lane-logs/r3lane25-canonical-s1-arbitrary.log`、`lane-logs/r3lane25-doubled-separator-s1-arbitrary.log`、`lane-logs/r3lane26-canonical-s2-scheduled-plan-install.log`、`lane-logs/r3lane26-doubled-separator-s2-scheduled-plan-install.log`。canonical lane verdict と artifact semantic verdict の分離は round-2 と同じである。

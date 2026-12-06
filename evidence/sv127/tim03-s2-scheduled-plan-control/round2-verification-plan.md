@@ -25,3 +25,7 @@ lane 25/26 では canonical command を最初に実行する。canonical mise sh
 ## 判定原則
 
 `Pass` は実コマンドが exit 0 で、artifact-dependent test が skip/ignored/artifact absent なしに実走した場合だけ使う。`timeout`、調査不能、skip は Pass にしない。`mise.toml` の separator 問題や Windows path 長のように product 以外の実行基盤が原因で canonical shape が成立しない場合は `InfrastructureFailure` とし、product verdict と分ける。
+
+## round-3 follow-up main catch-up
+
+re-gate round-2 B2 により、round-2 時点で最新だった `a8347955` 前提は superseded とする。round-3 では `origin/main` `a6c6ceeb` まで merge し、measurement HEAD `a1046154b2e552be8dd92d9d488b50fec078580a` で app/composition/reattach cone と workspace check/lint を再実行する。直交 laneは `df38545fbd1755dbb6cc64810aa492a338d78a7f` の実測を維持する mixed-SHA evidence とし、選別根拠は `round3-lane-selection.md`、lane 結果は `lane-ledger-round3.md` に記録する。

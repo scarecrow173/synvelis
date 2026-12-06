@@ -1,0 +1,9 @@
+{
+  "restored_at_utc": "2026-12-06T17:22:04.859728+00:00",
+  "pre_restore_status": [
+    " M evidence/sv101/pc-c4-l1-rt-contract-clap.json",
+    " M evidence/sv101/pc-c4-l1-rt-contract-vst3.json"
+  ],
+  "pre_restore_diff_sha256": "3711d3b9cf9aa0036814474e196eb7e18ed4fb36c6087c95b5cdd400e935c48e",
+  "post_restore_status": ""
+}

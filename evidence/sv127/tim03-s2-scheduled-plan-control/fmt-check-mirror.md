@@ -36,3 +36,7 @@ mirror では実装、commit、push、docs/evidence 生成を行わなかった�
 ## 補助証拠との区別
 
 round-2 の fmt-check verdict は direct `rustfmt` や `mise run fmt` の成功に依存しない。canonical command のみを使い、direct attempt の InfrastructureFailure と、同一性を確認した mirror での Pass を分けて記録した。
+
+## round-3 maintenance
+
+round-3 では Coordinator の比例選別に従い、fmt-check lane は再実行せず round-2 の canonical InfrastructureFailure/mirror Pass evidence を維持する。round-3 measurement HEAD は `a1046154b2e552be8dd92d9d488b50fec078580a`、lane 1 evidence SHA は `df38545fbd1755dbb6cc64810aa492a338d78a7f` であり、mixed SHA として `lane-ledger-round3.md` に明示する。

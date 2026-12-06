@@ -25,3 +25,17 @@
 - lane 24 が lease 外 `evidence/sv101/pc-c4-l1-rt-contract-*.json` を再生成した場合は current evidence に混入させず restore する。詳細は `out-of-lease-artifact-disposition.md`。
 - stale SHA chain は `evidence-sha-chain.md`、旧 S1 lane log を再利用しない理由は `stale-s1-artifact-disposition.md` に記録する。
 - docs index (`docs/**/README.md`) は coordinator 管轄のためこの worker では編集しない。
+
+## round-3 proportional verification
+
+- re-gate B2 に対応し、`origin/main` `a6c6ceeb27ef51e9e5201e662aa94008523ab930` を merge した。textual conflict はなく、round-3 measurement HEAD は `a1046154b2e552be8dd92d9d488b50fec078580a`。設計実装ファイルは変更していない。
+- 選別根拠は `round3-lane-selection.md`。再実行 lane: 2, 3, 4, 5, 7, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27。round-2 の `df38545fbd1755dbb6cc64810aa492a338d78a7f` 実測を維持した直交 lane: 1, 6, 8, 9, 10, 11。補助 feature cone: aux-webview-check=0, aux-webview-lint=0, aux-native-check=0, aux-native-lint=0。
+- round-3 lane result failure/non-pass: なし。詳細は `lane-ledger-round3.md` / `.tsv`。
+- artifact JSONL 再生成結果:
+  - `tim03-s1-arbitrary-interior-scheduling/clap.jsonl`: rows=35, verdicts={'pass': 29, 'unsupported': 6}, synvelis_sha=['a1046154b2e552be8dd92d9d488b50fec078580a']
+  - `tim03-s1-arbitrary-interior-scheduling/vst3.jsonl`: rows=35, verdicts={'pass': 29, 'unsupported': 6}, synvelis_sha=['a1046154b2e552be8dd92d9d488b50fec078580a']
+  - `tim03-s2-scheduled-plan-install/clap.jsonl`: rows=77, verdicts={'pass': 54, 'unsupported': 23}, synvelis_sha=['a1046154b2e552be8dd92d9d488b50fec078580a']
+  - `tim03-s2-scheduled-plan-install/vst3.jsonl`: rows=77, verdicts={'pass': 54, 'unsupported': 23}, synvelis_sha=['a1046154b2e552be8dd92d9d488b50fec078580a']
+- artifact schema/false flag validation は `artifact-jsonl-validation.md` に再生成した。lease 外 PC-C4 JSON side effect は restore 済みで、詳細は `out-of-lease-artifact-disposition.md`。
+- lane 27 prek は round-3 最終 tree で再実行し、result は lane ledger round-3 を参照する。
+- 最終更新(UTC): `2026-12-06T17:23:37.373688+00:00`。

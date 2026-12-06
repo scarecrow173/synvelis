@@ -51,6 +51,6 @@ for (const [group, file] of groups) {
   sections.push(`## ${group} ${file}\n\n- rows: ${rows.length}\n- verdicts: ${Object.entries(tally).sort().map(([k, v]) => `${k}=${v}`).join(', ')}\n- synvelis_sha: ${[...shas].join(', ')}\n- schema tim03-arbitrary-interior-scheduling/v1: ${schemaOk}\n- fake/partial/late flags all false: ${flagsOk}\n- duplicate/missing/stale delivery all false: ${deliveryOk}\n- required fields present: ${missingFields.length === 0}\n- unsupported categories: ${Object.entries(unsupported).sort().map(([k, v]) => `${k}=${v}`).join(', ') || '-'}\n- validation verdict: ${ok ? 'Pass' : 'Fail'}\n`);
 }
 
-const text = `# artifact JSONL validation\n\nround-2 worker が lane 25/26 の post-merge 再実行後に確認した artifact JSONL の構造検査である。Pass は schema、必須 field、false flags、delivery flags、fail row なしを意味し、canonical mise lane verdict とは分ける。\n\n${sections.join('\n')}\n全体 validation verdict: ${allOk ? 'Pass' : 'Fail'}\n`;
+const text = `# artifact JSONL validation\n\nround-3 worker が lane 25/26 の current-main merge 後再実行で確認した artifact JSONL の構造検査である。Pass は schema、必須 field、false flags、delivery flags、fail row なしを意味し、canonical mise lane verdict とは分ける。\n\n${sections.join('\n')}\n全体 validation verdict: ${allOk ? 'Pass' : 'Fail'}\n`;
 fs.writeFileSync(outPath, text);
 console.log(`${allOk ? 'pass' : 'fail'} ${outPath}`);
