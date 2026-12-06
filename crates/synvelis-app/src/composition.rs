@@ -1681,7 +1681,7 @@ pub fn reattach_product_routing_after_project_switch(
 static NEXT_PRODUCT_RUNTIME_INSTANCE: AtomicU64 = AtomicU64::new(1);
 
 /// Product engine geometry — 48 kHz/stereo/256-frame Realtime build,
-/// single runtime instance/epoch, generation 1. Matches the native
+/// fresh process-local runtime instance, fixed epoch/config generation. Matches the native
 /// bin's composition and the headless fixture geometry so composed
 /// evidence is comparable.
 fn product_engine_config(media_root: PathBuf) -> SessionEngineConfig {
