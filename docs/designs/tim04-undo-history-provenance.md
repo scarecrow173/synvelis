@@ -95,7 +95,7 @@ schema v1の判定順は次のとおりである。
 5. JSON parse failureは `Unknown(CandidateUnreadable)`、supported schema以外は `Unknown(CandidateUnsupportedSchema)`。
 6. project idまたはrevisionが違う valid candidateは対象外。project/revisionが一致しても `project_head` がない場合は `Unknown(CandidateMetadataUnknown)`、headが違う場合は対象外。
 7. いずれかの suspect candidateが unknownなら、selected/ambiguousへ進まず `unknown` にする。corruptなもう一件が実は一致 candidateである可能性を排除できないからである。
-8. valid matching candidateが1件で、negative outcomeと矛盾しないなら `Selected` とし、manifest name/digestを保持する。capture未実行や quality rejectは既存 manifestの存在と矛盾しない。published receiptの name/digestと違う場合、または capture/publish failure receiptと矛盾する場合は `Unknown(PublishEvidenceInconsistent)`。
+8. valid matching candidateが1件で、negative outcomeと矛盾しないなら `Selected` とし、manifest name/digestを保持する。capture未実行や quality rejectは既存 manifestの存在と矛盾しない。published receiptの name/digestが欠けているか scan結果と違う場合、または capture/publish failure receiptと矛盾する場合は `Unknown(PublishEvidenceInconsistent)`。
 9. valid matching candidateが2件以上なら `Ambiguous(MultipleMatchingManifests)`。schema v1には同一 revision/head内 ordering keyがなく、timestamp、file name、digest、enumeration orderで選択しない。
 
 slice1 ordering migration未mergeではこの fail-closed semanticsで完了する。slice1が先にmergeされた場合は rebaseし、canonical parserと ordering key contractを消費する。ordering keyはあくまで同一 revision/head内の順序 evidenceであり、capture qualityや runtime restorationへ昇格しない。

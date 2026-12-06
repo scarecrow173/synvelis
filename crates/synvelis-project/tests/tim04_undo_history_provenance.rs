@@ -66,6 +66,13 @@ fn scan(candidates: Vec<ManifestCandidate>) -> ManifestScanEvidence {
     ManifestScanEvidence::Complete { candidates }
 }
 
+fn published_receipt(candidate: &ManifestCandidate) -> PluginStateSaveEvidence {
+    PluginStateSaveEvidence::Published {
+        manifest_name: Some(candidate.name.clone()),
+        manifest_digest: Some(ContentDigest::sha256(&candidate.bytes)),
+    }
+}
+
 #[test]
 fn history_entries_carry_revision_digest_and_survive_undo_redo() {
     let mut c = controller();
@@ -233,10 +240,7 @@ fn correlation_is_unique_only_and_fail_closed() {
     let result = correlate_manifest(
         project,
         &saved_state,
-        &PluginStateSaveEvidence::Published {
-            manifest_name: None,
-            manifest_digest: None,
-        },
+        &published_receipt(&valid),
         &scan(vec![valid.clone()]),
     );
     assert!(matches!(result, ManifestCorrelation::Selected { .. }));
@@ -262,10 +266,7 @@ fn correlation_is_unique_only_and_fail_closed() {
     let result = correlate_manifest(
         project,
         &saved_state,
-        &PluginStateSaveEvidence::Published {
-            manifest_name: None,
-            manifest_digest: None,
-        },
+        &published_receipt(&valid),
         &scan(vec![foreign, wrong_revision, wrong_head, valid]),
     );
     assert!(
@@ -306,6 +307,48 @@ fn correlation_is_unique_only_and_fail_closed() {
             evidence: ManifestAmbiguityEvidence::MultipleMatchingManifests { .. }
         }
     ));
+}
+
+#[test]
+fn publish_receipt_must_match_unique_scan_readback() {
+    let project = ProjectId::new(0);
+    let saved_state = saved(7, "snapshot-r7.psnap");
+    let receipt_candidate = candidate(
+        project,
+        7,
+        Some("snapshot-r7.psnap"),
+        PLUGIN_STATE_SCHEMA_VERSION,
+    );
+    for receipt in [
+        PluginStateSaveEvidence::Published {
+            manifest_name: None,
+            manifest_digest: None,
+        },
+        PluginStateSaveEvidence::Published {
+            manifest_name: Some("ps-not-the-scanned-manifest.json".into()),
+            manifest_digest: Some(ContentDigest::sha256(&receipt_candidate.bytes)),
+        },
+        PluginStateSaveEvidence::Published {
+            manifest_name: Some(receipt_candidate.name.clone()),
+            manifest_digest: Some(ContentDigest::sha256(b"different bytes")),
+        },
+    ] {
+        let inconsistent = correlate_manifest(
+            project,
+            &saved_state,
+            &receipt,
+            &scan(vec![receipt_candidate.clone()]),
+        );
+        assert!(
+            matches!(
+                inconsistent,
+                ManifestCorrelation::Unknown {
+                    evidence: ManifestUnknownEvidence::PublishEvidenceInconsistent { .. }
+                }
+            ),
+            "a missing or mismatched publish receipt cannot prove selection: {receipt:?}"
+        );
+    }
 }
 
 #[test]

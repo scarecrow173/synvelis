@@ -414,10 +414,8 @@ fn receipt_matches(outcome: &PluginStateSaveEvidence, name: &str, digest: &Conte
             manifest_name,
             manifest_digest,
         } => {
-            manifest_name
-                .as_deref()
-                .is_none_or(|expected| expected == name)
-                && manifest_digest.is_none_or(|expected| expected == *digest)
+            manifest_name.as_deref() == Some(name)
+                && manifest_digest.is_some_and(|expected| expected == *digest)
         }
         _ => true,
     }
