@@ -471,3 +471,4 @@ Directory: `docs/designs`
 | DESIGN-Sv128Tim04ProjectSwitchReattach01 | sv128 TIM-04 project-switch engine re-attach design | approved | [tim04-project-switch-reattach.md](./tim04-project-switch-reattach.md) |
 | DESIGN-Tim04PluginStateOrderingMigration01 | TIM-04 plugin state ordering migration design | approved | [tim04-plugin-state-ordering-migration.md](./tim04-plugin-state-ordering-migration.md) |
 | DESIGN-aiD127s2Tm03PlanCtl | TIM-03 S2 scheduled plan control | approved | [tim03-s2-scheduled-plan-control.md](./tim03-s2-scheduled-plan-control.md) |
+| DESIGN-Sv128Tim04UndoHistoryProvenance01 | sv128 TIM-04 undo/history provenance metadata foundation 設計 | approved | [tim04-undo-history-provenance.md](./tim04-undo-history-provenance.md) |
