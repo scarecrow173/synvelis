@@ -11,7 +11,7 @@ use serde_json::Value;
 use crate::controller::ProjectRevision;
 use crate::id::ProjectId;
 use crate::plugin_state::{
-    PLUGIN_STATE_SCHEMA_VERSION, PluginStateManifest, plugin_state_manifest_name,
+    PLUGIN_STATE_SCHEMA_VERSION, parse_plugin_state_manifest, plugin_state_manifest_name,
 };
 use crate::project::Project;
 use crate::snapshot::ContentDigest;
@@ -143,7 +143,8 @@ pub enum ManifestCorrelation {
         /// Digest of the manifest bytes read back during correlation.
         manifest_digest: ContentDigest,
     },
-    /// Multiple valid candidates match and schema v1 cannot order them.
+    /// Multiple valid candidates match. Ordering metadata is not promoted
+    /// into unique undo/history content correlation.
     Ambiguous {
         /// Typed ambiguity evidence.
         evidence: ManifestAmbiguityEvidence,
@@ -438,12 +439,12 @@ fn classify_candidate(
             detail: "manifest name is not the content-derived name of its bytes".into(),
         });
     }
-    let manifest: PluginStateManifest = match serde_json::from_slice(&candidate.bytes) {
+    let manifest = match parse_plugin_state_manifest(&candidate.bytes) {
         Ok(manifest) => manifest,
         Err(error) => {
             return CandidateClass::Unknown(ManifestUnknownEvidence::CandidateUnreadable {
                 manifest_name: candidate.name.clone(),
-                detail: error.to_string(),
+                detail: error,
             });
         }
     };

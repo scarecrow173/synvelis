@@ -1,14 +1,17 @@
 //! TIM-04 undo/history provenance: typed content revision, saved head,
 //! canonical digest, and fail-closed manifest correlation oracles.
 
+use std::num::NonZeroU64;
 use synvelis_project::controller::history_provenance::{
     CanonicalContentDigestEvidence, ManifestAmbiguityEvidence, ManifestCandidate,
     ManifestCorrelation, ManifestScanEvidence, ManifestUnknownEvidence, NotCapturedEvidence,
     PluginStateProvenanceAnnotation, PluginStateSaveEvidence, ProvenanceAnnotationOutcome,
     SavedContentState, canonical_project_content_digest, correlate_manifest,
 };
+
 use synvelis_project::plugin_state::{
-    PLUGIN_STATE_SCHEMA_VERSION, PluginStateManifest, plugin_state_manifest_name,
+    PLUGIN_STATE_SCHEMA_VERSION, PluginStateManifest, PluginStateOrderingKey,
+    plugin_state_manifest_name,
 };
 use synvelis_project::*;
 
@@ -26,20 +29,46 @@ fn cmd(c: &ProjectController, op: ProjectOp) -> Command<ProjectOp> {
     }
 }
 
-fn manifest_bytes(
+fn manifest_bytes_with_ordering(
     project_id: ProjectId,
     revision: u64,
     head: Option<&str>,
     schema_version: u32,
+    ordering_key: Option<PluginStateOrderingKey>,
 ) -> Vec<u8> {
     serde_json::to_vec(&PluginStateManifest {
         schema_version,
         project_id,
         project_revision: revision,
         project_head: head.map(str::to_owned),
+        ordering_key,
         entries: Vec::new(),
     })
     .unwrap()
+}
+
+fn manifest_bytes(
+    project_id: ProjectId,
+    revision: u64,
+    head: Option<&str>,
+    schema_version: u32,
+) -> Vec<u8> {
+    manifest_bytes_with_ordering(project_id, revision, head, schema_version, None)
+}
+
+fn candidate_with_ordering(
+    project_id: ProjectId,
+    revision: u64,
+    head: Option<&str>,
+    schema_version: u32,
+    ordering_key: Option<PluginStateOrderingKey>,
+) -> ManifestCandidate {
+    let bytes =
+        manifest_bytes_with_ordering(project_id, revision, head, schema_version, ordering_key);
+    ManifestCandidate {
+        name: plugin_state_manifest_name(&bytes),
+        bytes,
+    }
 }
 
 fn candidate(
@@ -48,11 +77,24 @@ fn candidate(
     head: Option<&str>,
     schema_version: u32,
 ) -> ManifestCandidate {
-    let bytes = manifest_bytes(project_id, revision, head, schema_version);
-    ManifestCandidate {
-        name: plugin_state_manifest_name(&bytes),
-        bytes,
-    }
+    candidate_with_ordering(project_id, revision, head, schema_version, None)
+}
+
+fn ordered_candidate(
+    project_id: ProjectId,
+    revision: u64,
+    head: Option<&str>,
+    sequence: u64,
+) -> ManifestCandidate {
+    candidate_with_ordering(
+        project_id,
+        revision,
+        head,
+        PLUGIN_STATE_SCHEMA_VERSION,
+        Some(PluginStateOrderingKey::new(
+            NonZeroU64::new(sequence).unwrap(),
+        )),
+    )
 }
 
 fn saved(revision: u64, head: &str) -> SavedContentState {
@@ -347,6 +389,75 @@ fn publish_receipt_must_match_unique_scan_readback() {
                 }
             ),
             "a missing or mismatched publish receipt cannot prove selection: {receipt:?}"
+        );
+    }
+}
+
+#[test]
+fn ordering_metadata_uses_canonical_parser_without_provenance_promotion() {
+    let project = ProjectId::new(0);
+    let saved_state = saved(7, "snapshot-r7.psnap");
+    let ordered = ordered_candidate(project, 7, Some("snapshot-r7.psnap"), 1);
+    let result = correlate_manifest(
+        project,
+        &saved_state,
+        &published_receipt(&ordered),
+        &scan(vec![ordered.clone()]),
+    );
+    assert!(
+        matches!(result, ManifestCorrelation::Selected { .. }),
+        "one valid ordered manifest remains selectable"
+    );
+
+    let newer = ordered_candidate(project, 7, Some("snapshot-r7.psnap"), 2);
+    let result = correlate_manifest(
+        project,
+        &saved_state,
+        &published_receipt(&newer),
+        &scan(vec![ordered, newer]),
+    );
+    assert!(
+        matches!(
+            result,
+            ManifestCorrelation::Ambiguous {
+                evidence: ManifestAmbiguityEvidence::MultipleMatchingManifests { .. }
+            }
+        ),
+        "undo/history provenance does not promote ordering keys into unique content correlation"
+    );
+
+    for ordering_key in [
+        serde_json::Value::Null,
+        serde_json::json!(0),
+        serde_json::json!("1"),
+    ] {
+        let bytes = serde_json::to_vec(&serde_json::json!({
+            "schema_version": PLUGIN_STATE_SCHEMA_VERSION,
+            "project_id": project.to_tagged(),
+            "project_revision": 7,
+            "project_head": "snapshot-r7.psnap",
+            "ordering_key": ordering_key,
+            "entries": [],
+        }))
+        .unwrap();
+        let malformed = ManifestCandidate {
+            name: plugin_state_manifest_name(&bytes),
+            bytes,
+        };
+        let result = correlate_manifest(
+            project,
+            &saved_state,
+            &PluginStateSaveEvidence::NotCaptured,
+            &scan(vec![malformed]),
+        );
+        assert!(
+            matches!(
+                result,
+                ManifestCorrelation::Unknown {
+                    evidence: ManifestUnknownEvidence::CandidateUnreadable { .. }
+                }
+            ),
+            "malformed ordering metadata must use the canonical fail-closed parser: {result:?}"
         );
     }
 }

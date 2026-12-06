@@ -55,9 +55,9 @@ canonical content digestは同じ project contentから deterministicに再計�
 
 schema v1では、project id、saved revision、saved headがすべて一致し、object名が bytesの content-derived manifest nameと一致し、parse可能で supported schemaの candidateがちょうど一つであり、save outcome receiptとも矛盾しない場合だけ `selected` とする。複数一致では timestamp、content digest、manifest file name、store enumeration order、ordering key有無で推測せず `ambiguous` とする。
 
-foreign project、wrong revision、wrong headの valid manifestは candidateではない。malformed bytes、unsupported schema、content-derived name mismatchは、その bytesが candidateでないと証明できないため `unknown` へ倒す。project/revisionが一致しても `project_head` metadataがない candidateも `unknown` とする。scan/read failureや publish receiptと readbackの矛盾を silent successにしない。
+foreign project、wrong revision、wrong headの valid manifestは candidateではない。malformed bytes、unsupported schema、content-derived name mismatch、malformed ordering metadataは、その bytesが candidateでないと証明できないため `unknown` へ倒す。project/revisionが一致しても `project_head` metadataがない candidateも `unknown` とする。scan/read failureや publish receiptと readbackの矛盾を silent successにしない。
 
-slice1 ordering migrationが先に mergeされた場合は、その canonical parser/ordering key contractを上書きしない。ordering keyが利用できる場合でも、capture quality、exactness、runtime restoration、save completionの証拠へ格上げしない。
+slice1 ordering migrationは先にmergeされたため、canonical parser `parse_plugin_state_manifest` と ordering key contractを消費する。ordering keyが利用できる場合でも、capture quality、exactness、runtime restoration、save completion、unique undo/history content correlationの証拠へ格上げしない。複数一致は copy restoreの latest-selectionへ従わず、この provenance surfaceでは `ambiguous` に fail-closedとする。
 
 ## Ownership and update timing
 

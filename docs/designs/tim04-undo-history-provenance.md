@@ -63,7 +63,7 @@ authoritative modelは `synvelis_project::controller::history_provenance` に置
 - `CanonicalContentDigestEvidence`: `Digest(ContentDigest)` または typedな `Unavailable`。
 - `ManifestCorrelation`: `Unsaved` / `NotCaptured` / `Selected` / `Ambiguous` / `Unknown`。
 - `PluginStateSaveEvidence`: app receiptを controllerへ渡すための最小 outcome。`Published`、capture未実行、quality rejected、capture/publish failureを区別する。
-- `ManifestScanEvidence`: complete scan、candidate read/scan failure、scan不在を区別する。
+- `ManifestScanEvidence`: complete scan、candidate read/scan failure、scan不在を区別する。manifest bytesの parseには slice1の canonical parserを使う。
 - `PluginStateProvenanceAnnotation`: save revision/head、save outcome、scan evidenceを束ねる。
 
 app receiptの `Published` は correlation入力であって、全 history entryを selectedにする根拠ではない。annotationは live provenanceが同じ revision/headを持つ場合だけ適用する。stale targetは errorではなく typedな未適用結果とする。production save pathは synchronousなので通常は一致し、不一致は黙って成功へ昇格しない。
@@ -96,9 +96,9 @@ schema v1の判定順は次のとおりである。
 6. project idまたはrevisionが違う valid candidateは対象外。project/revisionが一致しても `project_head` がない場合は `Unknown(CandidateMetadataUnknown)`、headが違う場合は対象外。
 7. いずれかの suspect candidateが unknownなら、selected/ambiguousへ進まず `unknown` にする。corruptなもう一件が実は一致 candidateである可能性を排除できないからである。
 8. valid matching candidateが1件で、negative outcomeと矛盾しないなら `Selected` とし、manifest name/digestを保持する。capture未実行や quality rejectは既存 manifestの存在と矛盾しない。published receiptの name/digestが欠けているか scan結果と違う場合は `Unknown(PublishEvidenceInconsistent)`。capture/publish failure receiptは publish完了を証明できないため、matching objectが readbackできてもその事実だけでは `Selected` へ昇格せず `Unknown(PublishEvidenceInconsistent)` とする。
-9. valid matching candidateが2件以上なら `Ambiguous(MultipleMatchingManifests)`。schema v1には同一 revision/head内 ordering keyがなく、timestamp、file name、digest、enumeration orderで選択しない。
+9. valid matching candidateが2件以上なら `Ambiguous(MultipleMatchingManifests)`。timestamp、file name、digest、enumeration orderで選択しない。slice1 ordering migration merge後の ordered candidateにも ordering key自体はあるが、undo/history provenanceは copy restoreの latest-selection surfaceではなく、同一 content revision/headへ相関する manifestが一意な場合だけを `Selected` とする。したがって複数一致を ordering keyで `Selected` へ昇格しない。
 
-slice1 ordering migration未mergeではこの fail-closed semanticsで完了する。slice1が先にmergeされた場合は rebaseし、canonical parserと ordering key contractを消費する。ordering keyはあくまで同一 revision/head内の順序 evidenceであり、capture qualityや runtime restorationへ昇格しない。
+slice1 ordering migrationは `22699b62` として先にmergeされた。本 sliceは canonical parser `parse_plugin_state_manifest` を使い、missing fieldを legacy unordered、explicit null/zero/非 integerを malformedとして fail-closedに扱う ordering key contractを消費する。ordering keyはあくまで同一 revision/head内の順序 evidenceであり、capture quality、exactness、runtime restoration、unique content correlationへ昇格しない。copy restoreの authoritative selection semanticsは変更しない。
 
 ## 更新規則
 

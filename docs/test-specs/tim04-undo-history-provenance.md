@@ -25,7 +25,7 @@ undo/redo history content provenanceが、content revision、saved head、canoni
 - R1: apply/undo/redoで `Project` snapshotと provenanceが一体に移動し、live revisionが前進し、空 stackが `Ok(false)` のままである。
 - R2: `content_revision` は undo後の live revisionへ偽装せず、saved revision/headは exact saved relationだけを表す。
 - R3: canonical digestは deterministicで、`id_watermark`差では変わらず、content差では変わる。digestは補助 evidenceであって equality/save/exactness証拠へ昇格しない。
-- R4: unique valid schema v1 manifestが publish receiptの name/digestと一致する場合だけ `selected`、foreign/wrong revision/wrong headは対象外、複数 valid matchは `ambiguous`、malformed/unsupported/corrupt/metadata missing/scan missing/scan failureは `unknown`。
+- R4: unique valid schema v1 manifestが publish receiptの name/digestと一致する場合だけ `selected`、foreign/wrong revision/wrong headは対象外、複数 valid matchは `ambiguous`、malformed/unsupported/corrupt/metadata missing/malformed ordering metadata/scan missing/scan failureは `unknown`。
 - R5: unsaved editを savedと表示しない。`NotCaptured` は scan完了かつ一致 candidateなしの evidenceに限定し、scan不能や receipt/scan矛盾と区別する。
 - R6: app production save orderingを保ち、save outcomeと scanを provenanceへ反映する。capture/publish failureや ambiguityを project save failureや `selected` へ読み替えない。
 - R7: `ProjectSession::undo/redo` の boolと engine/control notificationを変えない。recording transaction sealing semanticsは full workspace regressionで非回帰を確認する。provenance APIは additive read surfaceで runtime restorationを示さない。
@@ -39,8 +39,8 @@ undo/redo history content provenanceが、content revision、saved head、canoni
 | TIM04-UH-PROJ-02 | 同上 | saved revisionの contentへundoで戻ると saved head/digest/selected manifestが読め、live revisionは前進する。 |
 | TIM04-UH-PROJ-03 | 同上 | unsaved editは `Unsaved`、positive no-captureと scan absentは `NotCaptured`/`Unknown` に分かれる。 |
 | TIM04-UH-PROJ-04 | 同上 | unique valid manifestが publish receiptの name/digestと一致する場合だけ `Selected`。receipt欠損/不一致、foreign/wrong revision/wrong headは selectedにしない。 |
-| TIM04-UH-PROJ-05 | 同上 | 複数 valid matchは ordering metadata不在で `Ambiguous`。timestamp/file name/digest/enumeration orderで選ばない。 |
-| TIM04-UH-PROJ-06 | 同上 | malformed bytes、unsupported schema、name mismatch、missing head、scan failureが `Unknown` で panic/silent successしない。 |
+| TIM04-UH-PROJ-05 | 同上 | 複数 valid matchは ordered candidateでも `Ambiguous`。timestamp/file name/digest/enumeration order/ordering keyで provenance selectedへ昇格しない。 |
+| TIM04-UH-PROJ-06 | 同上 | malformed bytes、unsupported schema、name mismatch、missing head、malformed ordering metadata、scan failureが `Unknown` で panic/silent successしない。 |
 | TIM04-UH-PROJ-07 | 同上 | digestが watermark差で不変、content差で変化し、load/new_at_revision baselineが設計どおり resetされる。 |
 | TIM04-UH-PROJ-08 | `controller_store` 回帰 | `history_states()` の item type、undo oldest-first→redo順、atomicity/save/reload/schema oracleが非回帰。 |
 | TIM04-UH-WS-01 | `synvelis-workspace/tests/tim04_undo_history_provenance.rs` | undo/redo boolと engine notification回数が非回帰で、additive provenanceが同じ modelを返す。control notificationと recording sealingは `mise run test synvelis-workspace` regressionで確認する。 |
