@@ -315,6 +315,7 @@ Directory: `docs/specs`
 | SPEC-Sv128Tim04ProjectSwitchReattach01 | sv128 TIM-04 project-switch engine re-attach | approved | [tim04-project-switch-reattach.md](./tim04-project-switch-reattach.md) |
 | SPEC-Tim04PluginStateOrderingMigration01 | TIM-04 plugin state ordering migration spec | approved | [tim04-plugin-state-ordering-migration.md](./tim04-plugin-state-ordering-migration.md) |
 | SPEC-aiS127s2Tm03PlanCtl | TIM-03 S2 scheduled plan control | approved | [tim03-s2-scheduled-plan-control.md](./tim03-s2-scheduled-plan-control.md) |
+| SPEC-Sv128Tim04UndoHistoryProvenance01 | sv128 TIM-04 undo/history provenance metadata foundation | approved | [tim04-undo-history-provenance.md](./tim04-undo-history-provenance.md) |
 
 ## Settled <!-- doc-suite:settled-index -->
 
