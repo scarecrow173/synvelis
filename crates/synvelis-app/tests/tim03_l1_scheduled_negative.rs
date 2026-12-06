@@ -270,7 +270,6 @@ fn base_row(
     })
 }
 
-
 /// Annotates a row with the taxonomy identity fields the evidence schema
 /// requires. `linearization_point` names the authoritative owner from the
 /// design-doc boundary table; `fault_injection_path` records exactly how
@@ -382,7 +381,10 @@ fn measured_rejection(row: &mut Value, measurement: &Value, legacy_filler_receip
     let correlated = measurement["correlated_receipt_count"].as_u64().unwrap();
     let delivery = measurement["delivery_count"].as_u64().unwrap();
     assert_eq!(accepted, 0, "rejected batch must have zero accepted groups");
-    assert_eq!(correlated, 0, "rejected batch must have zero correlated receipts");
+    assert_eq!(
+        correlated, 0,
+        "rejected batch must have zero correlated receipts"
+    );
     assert_eq!(delivery, 0, "rejected batch must have zero deliveries");
     let receipts_total = measurement["receipts_total"].as_u64().unwrap();
     if legacy_filler_receipts {
@@ -653,7 +655,9 @@ fn static_row(
     row["duplicate_delivery_observed"] = json!(null);
     row["missing_delivery_observed"] = json!(null);
     row["stale_delivery_observed"] = json!(null);
-    row["flags_note"] = json!("delivery flags are null because the row was not executed; they are not measurements");
+    row["flags_note"] = json!(
+        "delivery flags are null because the row was not executed; they are not measurements"
+    );
     row
 }
 
@@ -675,7 +679,7 @@ fn pre_surface_rows(
         matches!(error, TransportApplicationError::NoControlSurface),
         "unexpected pre-surface error: {error:?}"
     );
-        // The rejected call predates publish; activate and run the production
+    // The rejected call predates publish; activate and run the production
     // engine now so the measurement covers real processing. Anything the
     // rejected call had staged would surface here.
     let revision = app.workspace().session().revision();
@@ -719,7 +723,7 @@ fn pre_surface_rows(
         matches!(error, TransportApplicationError::NoObservedWindow),
         "unexpected pre-window error: {error:?}"
     );
-        run_blocks(&engine, 2, block_frames);
+    run_blocks(&engine, 2, block_frames);
     let measurement = measure_zero_staging(&engine, &report_drain, processor, block_frames);
     rows.push(rejection_row(
         probe,
@@ -1234,11 +1238,13 @@ fn schedule_late_row(
     );
     row["atomic_group_identity"] = json!(tokens);
     row["correlation"] = json!(tokens);
-    row["receipt_requested_frames"] = json!(staged
-        .commands
-        .iter()
-        .map(|item| item.absolute_apply.frame())
-        .collect::<Vec<_>>());
+    row["receipt_requested_frames"] = json!(
+        staged
+            .commands
+            .iter()
+            .map(|item| item.absolute_apply.frame())
+            .collect::<Vec<_>>()
+    );
     row["receipt_applied_frames"] = json!(Vec::<u64>::new());
     row["partial_application_count"] = json!(correlated_applied);
     row["delivery_count"] = json!(correlated_applied);
