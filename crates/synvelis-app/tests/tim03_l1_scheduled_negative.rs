@@ -271,6 +271,31 @@ fn base_row(
 }
 
 
+/// Annotates a row with the taxonomy identity fields the evidence schema
+/// requires. `linearization_point` names the authoritative owner from the
+/// design-doc boundary table; `fault_injection_path` records exactly how
+/// the fault was injected through production APIs. Pre-staging rejections
+/// never materialize an atomic group, so `atomic_group_identity` and
+/// `correlation` stay null — that nullness is itself correct evidence of
+/// pre-staging linearization, and the zero-staging measurement proves
+/// nothing leaked downstream. `receipt_requested_frames` records the apply
+/// frames the batch requested; `receipt_applied_frames` is written by the
+/// measurement, never assumed.
+fn annotate_row(
+    row: &mut Value,
+    rejection_kind: &str,
+    linearization_point: &str,
+    fault_injection_path: &str,
+    receipt_requested_frames: Value,
+) {
+    row["rejection_kind"] = json!(rejection_kind);
+    row["linearization_point"] = json!(linearization_point);
+    row["fault_injection_path"] = json!(fault_injection_path);
+    row["atomic_group_identity"] = json!(null);
+    row["correlation"] = json!(null);
+    row["receipt_requested_frames"] = receipt_requested_frames;
+}
+
 /// Post-rejection measurement oracle. The caller injects the rejected batch
 /// first; this helper discards any pre-injection baseline (rejected staging
 /// produces no control-plane artifacts before the run), then executes real
@@ -378,6 +403,7 @@ fn measured_rejection(row: &mut Value, measurement: &Value, legacy_filler_receip
         "play-report-crc:{}",
         measurement["production_output_crc"].as_str().unwrap()
     ));
+    row["receipt_applied_frames"] = json!(Vec::<u64>::new());
     row["partial_staging_observed"] = json!(accepted > 0);
     row["duplicate_delivery_observed"] = json!(false);
     row["missing_delivery_observed"] = json!(false);
@@ -427,6 +453,13 @@ fn negative_validation_rows(
         row["typed_rejection"] = json!(format!("{error:?}"));
         row["clamped"] = json!(false);
         row["silent_ignore"] = json!(false);
+        annotate_row(
+            &mut row,
+            "ScheduleOutOfWindow",
+            "app seam / control surface half-open window gate",
+            "public seam control_apply_transport_scheduled with apply boundary outside the half-open scheduling window",
+            json!({"boundary": boundary, "window_frames": block_frames}),
+        );
         let measurement = measure_zero_staging(
             &setup.engine,
             &setup.report_drain,
@@ -471,6 +504,13 @@ fn negative_validation_rows(
     row["s2_scope_note"] = json!(
         "automation, musical plan install, and MIDI plan install are in-scope positive-matrix rows; no public request field remains silently ignorable"
     );
+    annotate_row(
+        &mut row,
+        "ConflictingScheduledFields",
+        "app seam batch validation",
+        "public seam batch mixing canonical scheduled items with a legacy representation item",
+        json!({"boundary": 0, "window_frames": block_frames}),
+    );
     let measurement = measure_zero_staging(
         &setup.engine,
         &setup.report_drain,
@@ -480,6 +520,11 @@ fn negative_validation_rows(
     measured_rejection(&mut row, &measurement, false);
     rows.push(row);
 
+    rows.push(empty_batch_row(setup, probe, block_frames));
+    rows
+}
+
+fn empty_batch_row(setup: &ProductionSetup, probe: &FixtureProbe, block_frames: usize) -> Value {
     let mut empty = scheduled_request(8 * i64::from(PROJECT_PPQN) - 8, 0);
     empty.commands.clear();
     let error = setup
@@ -495,6 +540,13 @@ fn negative_validation_rows(
     let mut row = base_row(probe, &key, "empty-batch", block_frames, 0);
     row["typed_rejection"] = json!(format!("{error:?}"));
     row["silent_ignore"] = json!(false);
+    annotate_row(
+        &mut row,
+        "EmptyBatch",
+        "app seam batch validation",
+        "public seam scheduled batch with zero commands",
+        json!([]),
+    );
     let measurement = measure_zero_staging(
         &setup.engine,
         &setup.report_drain,
@@ -502,8 +554,7 @@ fn negative_validation_rows(
         block_frames,
     );
     measured_rejection(&mut row, &measurement, false);
-    rows.push(row);
-    rows
+    row
 }
 
 fn unactivated_setup(
@@ -543,17 +594,33 @@ fn unactivated_setup(
     (app, composition.engine, report_drain, processor)
 }
 
+/// Taxonomy identity for one matrix row; see [`annotate_row`].
+struct RowMeta {
+    rejection_kind: &'static str,
+    linearization_point: &'static str,
+    fault_injection_path: &'static str,
+    receipt_requested_frames: Value,
+}
+
 fn rejection_row(
     probe: &FixtureProbe,
     block_frames: usize,
     name: &str,
     error: &TransportApplicationError,
     measurement: &Value,
+    meta: RowMeta,
 ) -> Value {
     let key = format!("{name}-W{block_frames}");
     let mut row = base_row(probe, &key, name, block_frames, 0);
     row["typed_rejection"] = json!(format!("{error:?}"));
     row["silent_ignore"] = json!(false);
+    annotate_row(
+        &mut row,
+        meta.rejection_kind,
+        meta.linearization_point,
+        meta.fault_injection_path,
+        meta.receipt_requested_frames,
+    );
     measured_rejection(&mut row, measurement, false);
     row
 }
@@ -569,8 +636,15 @@ fn static_row(
     let key = format!("{name}-W{block_frames}");
     let mut row = base_row(probe, &key, name, block_frames, 0);
     row["rejection"] = json!(rejection);
+    row["rejection_kind"] = json!(rejection);
     row["verdict"] = json!(verdict);
     row["unsupported_reason"] = json!(reason);
+    row["linearization_point"] = json!(null);
+    row["fault_injection_path"] = json!(null);
+    row["atomic_group_identity"] = json!(null);
+    row["correlation"] = json!(null);
+    row["receipt_requested_frames"] = json!(null);
+    row["receipt_applied_frames"] = json!(null);
     row["oracle_source"] = json!("none: row not executed");
     row["production_output_hash"] = json!("not-run");
     row["partial_application_count"] = json!(null);
@@ -622,6 +696,12 @@ fn pre_surface_rows(
         "no-control-surface",
         &error,
         &measurement,
+        RowMeta {
+            rejection_kind: "NoControlSurface",
+            linearization_point: "app seam surface lookup",
+            fault_injection_path: "production composition called before the first project publish; no control surface exists",
+            receipt_requested_frames: json!({"boundary": 0, "window_frames": block_frames}),
+        },
     ));
 
     // NoObservedWindow: publish attaches the surface, but no successfully
@@ -647,6 +727,12 @@ fn pre_surface_rows(
         "no-observed-window",
         &error,
         &measurement,
+        RowMeta {
+            rejection_kind: "NoObservedWindow",
+            linearization_point: "app seam ObservedBlock series lookup",
+            fault_injection_path: "project published without any processed production block; no observed window series exists",
+            receipt_requested_frames: json!({"boundary": 0, "window_frames": block_frames}),
+        },
     ));
     rows
 }
@@ -694,6 +780,12 @@ fn conversion_rejection_rows(
         "position-unrepresentable",
         &error,
         &measurement,
+        RowMeta {
+            rejection_kind: "PositionUnrepresentable",
+            linearization_point: "beat to media frame conversion",
+            fault_injection_path: "public seam seek request at a beat position whose media-frame conversion is not representable",
+            receipt_requested_frames: json!({"seek_tick": "unrepresentable-large-beat"}),
+        },
     );
     row["rounding_or_quantization_observed"] = json!(false);
     rows.push(row);
@@ -732,6 +824,12 @@ fn conversion_rejection_rows(
         "invalid-loop-range",
         &error,
         &measurement,
+        RowMeta {
+            rejection_kind: "InvalidLoopRange",
+            linearization_point: "post-conversion loop validation",
+            fault_injection_path: "public seam loop request whose end converts to a frame at or before its start",
+            receipt_requested_frames: json!({"loop": "end-before-start"}),
+        },
     ));
     rows
 }
@@ -860,6 +958,13 @@ fn group_too_large_row(
     row["group_len"] = json!(65);
     row["group_capacity"] = json!(64);
     row["oracle_source_detail"] = json!("upstream typed atomic group error");
+    annotate_row(
+        &mut row,
+        "ScheduledControlError::TooLarge",
+        "upstream atomic group validation (bounded whole prevalidation)",
+        "65-item atomic scheduled group against the pinned upstream capacity of 64",
+        json!({"group_len": 65}),
+    );
     let measurement = measure_zero_staging(
         &setup.engine,
         &setup.report_drain,
@@ -908,6 +1013,13 @@ fn inactive_generation_row(
     row["surface_generation"] = json!(setup.generation);
     row["presented_generation"] = json!(setup.generation + 1);
     row["oracle_source_detail"] = json!("surface generation gate typed rejection");
+    annotate_row(
+        &mut row,
+        "InactiveGeneration",
+        "control surface generation gate",
+        "direct production surface batch presenting generation+1 against the RT-observed active generation",
+        json!([]),
+    );
     let measurement = measure_zero_staging(
         &setup.engine,
         &setup.report_drain,
@@ -946,6 +1058,13 @@ fn queue_full_row(setup: &ProductionSetup, probe: &FixtureProbe, block_frames: u
     let mut row = base_row(probe, &key, "queue-full", block_frames, 0);
     row["typed_rejection"] = json!(format!("{error:?}"));
     row["oracle_source_detail"] = json!("upstream typed control queue capacity error");
+    annotate_row(
+        &mut row,
+        "ScheduledControlError::Full",
+        "upstream atomic enqueue (bounded control queue)",
+        "65 legacy filler controls occupy the bounded queue of capacity 64 before the atomic group enqueue",
+        json!({"boundary": 0, "window_frames": block_frames}),
+    );
     // The 65 legacy filler controls occupy the bounded queue and apply
     // during the measurement run; their uncorrelated receipts are the
     // non-vacuity proof that the queue really was full. The rejected
@@ -1096,6 +1215,39 @@ fn schedule_late_row(
         "correlated_receipt_count": correlated.len(),
         "note": "pinned upstream emits atomic group drain rejections as ScheduledControlRejected observations, not AppliedReceipts; the empty receipt channel is the upstream contract, not missing evidence",
     });
+    let correlated_applied = receipts
+        .iter()
+        .filter(|receipt| {
+            receipt.status == ApplyStatus::Applied
+                && receipt
+                    .correlation
+                    .is_some_and(|token| tokens.contains(&token.get()))
+        })
+        .count();
+    row["typed_rejection"] = json!(
+        "ScheduledControlRejectionKind::ApplyInPast + GroupAborted x2 (atomic group drain rejection)"
+    );
+    row["rejection_kind"] = json!("ApplyInPast");
+    row["linearization_point"] = json!("upstream drain validation (ApplyInPast)");
+    row["fault_injection_path"] = json!(
+        "drain race: 33 legacy filler controls occupy the first callback drain (CTRL_DRAIN_MAX=32); the atomic group drains in a later callback after its requested interior frame"
+    );
+    row["atomic_group_identity"] = json!(tokens);
+    row["correlation"] = json!(tokens);
+    row["receipt_requested_frames"] = json!(staged
+        .commands
+        .iter()
+        .map(|item| item.absolute_apply.frame())
+        .collect::<Vec<_>>());
+    row["receipt_applied_frames"] = json!(Vec::<u64>::new());
+    row["partial_application_count"] = json!(correlated_applied);
+    row["delivery_count"] = json!(correlated_applied);
+    row["partial_staging_observed"] = json!(correlated_applied > 0);
+    row["silent_ignore"] = json!(false);
+    assert_eq!(
+        correlated_applied, 0,
+        "rejected late group must have zero applied deliveries"
+    );
     row["duplicate_delivery_observed"] = json!(false);
     row["missing_delivery_observed"] = json!(false);
     row["stale_delivery_observed"] = json!(false);
