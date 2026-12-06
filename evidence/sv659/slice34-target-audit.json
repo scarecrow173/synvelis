@@ -1,0 +1,232 @@
+{
+  "schema": "syn.sv659.slice34-target-selection/v1",
+  "base_origin_main": "04162dc291e07648432edf869f9e0f04e4eabb97",
+  "slice33_merged_head": "04162dc291e07648432edf869f9e0f04e4eabb97",
+  "post_slice33_relevant_drift": "none。dispatch 時点で HEAD と origin/main がともに 04162dc291e07648432edf869f9e0f04e4eabb97 であり、探索時点の正本と一致する。formal_journal、対象 docs、evidence/sv659、journal.rs に未解決の drift は確認していない",
+  "worker_start_live_kani_check": "evidence/sv659/slice34-wsl-precheck.txt。WSL available memory は約30 GiB で、31 GiB 級 RSS の CBMC/Kani process と Windows cbmc.exe/kani.exe は観測されなかった。audio-lens#274 や手動 CBMC を含む live workload はないものとして扱う",
+  "open_pr_overlap_check": "open PR #896 / synvelis#127、#899/#900 / synvelis#128 の files は app/player/project/render/TIM-03/TIM-04 docs/evidence に限定され、この slice の lease と重ならないことを gh pr view で確認した",
+  "selection_rule": "T < 16 の未分解 parent から、同一 short-tail helper が first outcome を落とさず適用でき、T=0 下端の次候補、T=8 中間の次候補、T=15 上限境界に連続する次候補を1件ずつ選ぶ。対象は task spec で trailing::p10::t00、trailing::p15::t08、trailing::p00::t15 に固定済みであり、Worker は別 parent へ選び直さない。trailing::p00::t15 は T=15 系列（P00〜P09）最後の未分解 parent である",
+  "dispatch_time_coverage_recalculation": {
+    "short_tail_parent_rows_in_slice18": 280,
+    "decomposed_short_tail_parents_before_slice34": 32,
+    "not_decomposed_short_tail_parents_before_slice34": 248,
+    "already_passed_or_diagnosed_monolithic_parents": 3,
+    "undecomposed_required_notrun_parents_before_slice34": 245,
+    "count_basis": "slice18 matrix の T < 16 parent 280件を正本に、dispatch時点の outcomes macro に存在する32件を分解済みと数える。未分解248件のうち3件は monolithic parent として Pass/診断済み、245件が Required / NotRun の分解候補である。親行と子行は coverage で二重計上しない"
+  },
+  "slice33_accounting_reconfirmation": {
+    "merged_rows": 493,
+    "merged_pass_rows": 165,
+    "merged_required_notrun_rows": 328,
+    "merged_fail_rows": 0,
+    "source": "evidence/sv659/slice33-coverage-audit.json。docs/test-specs、docs/designs、docs/specs の slice33 記述と一致することを確認した"
+  },
+  "excluded_existing_short_tail_parents": [
+    "trailing::p24::t00",
+    "trailing::p20::t04",
+    "trailing::p00::t00",
+    "trailing::p05::t07",
+    "trailing::p09::t15",
+    "trailing::p01::t00",
+    "trailing::p06::t08",
+    "trailing::p10::t14",
+    "trailing::p02::t00",
+    "trailing::p07::t08",
+    "trailing::p08::t15",
+    "trailing::p03::t00",
+    "trailing::p08::t08",
+    "trailing::p07::t15",
+    "trailing::p04::t00",
+    "trailing::p09::t08",
+    "trailing::p06::t15",
+    "trailing::p05::t00",
+    "trailing::p10::t08",
+    "trailing::p05::t15",
+    "trailing::p06::t00",
+    "trailing::p11::t08",
+    "trailing::p04::t15",
+    "trailing::p07::t00",
+    "trailing::p12::t08",
+    "trailing::p03::t15",
+    "trailing::p08::t00",
+    "trailing::p13::t08",
+    "trailing::p02::t15",
+    "trailing::p09::t00",
+    "trailing::p14::t08",
+    "trailing::p01::t15"
+  ],
+  "excluded_already_passed_or_diagnosed_parents": [
+    "trailing::p00::t01",
+    "trailing::p23::t00",
+    "trailing::p23::t01"
+  ],
+  "selected": [
+    {
+      "parent": "trailing::p10::t00",
+      "n": 30,
+      "P": 10,
+      "T": 0,
+      "slice18_matrix_line": 279,
+      "trailing_rs_lines": "307-315",
+      "selection_band": "lower_end_after_t00",
+      "selection_rationale": "T=0 の下端では P00/T00 から P09/T00 まで分解済みなので、次の最短 parent。n=30 は trailing byte を持たない非零 payload の下端形状を代表する",
+      "source_requirement": "Required",
+      "source_verdict": "NotRun",
+      "parent_present_in_trailing_macro": true,
+      "present_in_outcome_macro_before_change": false,
+      "same_short_tail_shape": true,
+      "outcome_partition": [
+        "first_bad_checksum",
+        "first_sequence_gap",
+        "first_accepted"
+      ],
+      "partition_coverage_basis": "完全な先頭フレームに対し、stored checksum != computed checksum、checksum 一致かつ seq != 0、checksum 一致かつ seq == 0 の3領域は排他的かつ網羅的。CRC 不一致は独立 CRC との非零 xor 差分で構成し、payload と残り byte の任意性、prefix、受理数、payload equality、0起点 seq、verified prefix 再 replay を落とさない。T < 16 では第2ヘッダーへ到達しないため受理後 stop は trailing byte 数だけで決まり、T=0 なら CleanEnd、T>0 なら TornTail である",
+      "exact_child_filters": [
+        "trailing::outcomes::p10_t00::first_bad_checksum",
+        "trailing::outcomes::p10_t00::first_sequence_gap",
+        "trailing::outcomes::p10_t00::first_accepted"
+      ],
+      "duplicate_existing_child_filters": []
+    },
+    {
+      "parent": "trailing::p15::t08",
+      "n": 43,
+      "P": 15,
+      "T": 8,
+      "slice18_matrix_line": 352,
+      "trailing_rs_lines": "352-359",
+      "selection_band": "intermediate",
+      "selection_rationale": "T=8 の中間帯では P06/T08 から P14/T08 まで分解済みなので、payload 15 byte の次形状。n=43 は非零 payload と 16 byte 未満の trailing byte が中程度に混在する",
+      "source_requirement": "Required",
+      "source_verdict": "NotRun",
+      "parent_present_in_trailing_macro": true,
+      "present_in_outcome_macro_before_change": false,
+      "same_short_tail_shape": true,
+      "outcome_partition": [
+        "first_bad_checksum",
+        "first_sequence_gap",
+        "first_accepted"
+      ],
+      "partition_coverage_basis": "完全な先頭フレームに対し、stored checksum != computed checksum、checksum 一致かつ seq != 0、checksum 一致かつ seq == 0 の3領域は排他的かつ網羅的。CRC 不一致は独立 CRC との非零 xor 差分で構成し、payload と残り byte の任意性、prefix、受理数、payload equality、0起点 seq、verified prefix 再 replay を落とさない。T < 16 では第2ヘッダーへ到達しないため受理後 stop は trailing byte 数だけで決まり、T=0 なら CleanEnd、T>0 なら TornTail である",
+      "exact_child_filters": [
+        "trailing::outcomes::p15_t08::first_bad_checksum",
+        "trailing::outcomes::p15_t08::first_sequence_gap",
+        "trailing::outcomes::p15_t08::first_accepted"
+      ],
+      "duplicate_existing_child_filters": []
+    },
+    {
+      "parent": "trailing::p00::t15",
+      "n": 35,
+      "P": 0,
+      "T": 15,
+      "slice18_matrix_line": 39,
+      "trailing_rs_lines": "192-206",
+      "selection_band": "t15_boundary_final",
+      "selection_rationale": "T=15 は header-only 領域 T=16 の直前にある short-tail 上限境界。既分解は P09/T15 から P01/T15 まで降順に進んでおり、n=35 の payload 0 byte は T=15 系列最後の未分解 parent である",
+      "source_requirement": "Required",
+      "source_verdict": "NotRun",
+      "parent_present_in_trailing_macro": true,
+      "present_in_outcome_macro_before_change": false,
+      "same_short_tail_shape": true,
+      "outcome_partition": [
+        "first_bad_checksum",
+        "first_sequence_gap",
+        "first_accepted"
+      ],
+      "partition_coverage_basis": "完全な先頭フレームに対し、stored checksum != computed checksum、checksum 一致かつ seq != 0、checksum 一致かつ seq == 0 の3領域は排他的かつ網羅的。CRC 不一致は独立 CRC との非零 xor 差分で構成し、payload と残り byte の任意性、prefix、受理数、payload equality、0起点 seq、verified prefix 再 replay を落とさない。T < 16 では第2ヘッダーへ到達しないため受理後 stop は trailing byte 数だけで決まり、T=0 なら CleanEnd、T>0 なら TornTail である",
+      "exact_child_filters": [
+        "trailing::outcomes::p00_t15::first_bad_checksum",
+        "trailing::outcomes::p00_t15::first_sequence_gap",
+        "trailing::outcomes::p00_t15::first_accepted"
+      ],
+      "duplicate_existing_child_filters": []
+    }
+  ],
+  "frozen_exact_child_shard_ids": [
+    "trailing::outcomes::p10_t00::first_bad_checksum",
+    "trailing::outcomes::p10_t00::first_sequence_gap",
+    "trailing::outcomes::p10_t00::first_accepted",
+    "trailing::outcomes::p15_t08::first_bad_checksum",
+    "trailing::outcomes::p15_t08::first_sequence_gap",
+    "trailing::outcomes::p15_t08::first_accepted",
+    "trailing::outcomes::p00_t15::first_bad_checksum",
+    "trailing::outcomes::p00_t15::first_sequence_gap",
+    "trailing::outcomes::p00_t15::first_accepted"
+  ],
+  "invariants_not_to_change": [
+    "production seam",
+    "wire format",
+    "wire 検査順",
+    "oracle",
+    "unwinding assertion",
+    "Authorization/Recording/Recovery 契約",
+    "Sync Commit"
+  ],
+  "proof_shape": "fixed-length const-generic partition、symbolic bytes、explicit StopReason oracle、replay-prefix checks、fixed unwinding=48。既存 short_tail_outcomes! macro invocation の追加だけを行い、monolithic parent harness は削除しない",
+  "coverage_validation": {
+    "parents_absent_from_slice19_to_slice33_replacements": true,
+    "replacement_matrices_checked": [
+      "slice19-matrix.tsv",
+      "slice20-matrix.tsv",
+      "slice21-matrix.tsv",
+      "slice22-matrix.tsv",
+      "slice23-matrix.tsv",
+      "slice24-matrix.tsv",
+      "slice25-matrix.tsv",
+      "slice26-matrix.tsv",
+      "slice27-matrix.tsv",
+      "slice28-matrix.tsv",
+      "slice29-matrix.tsv",
+      "slice30-matrix.tsv",
+      "slice31-matrix.tsv",
+      "slice32-matrix.tsv",
+      "slice33-matrix.tsv"
+    ],
+    "all_parents_present_in_trailing_macro": true,
+    "all_parents_absent_from_outcome_macro_before_change": true,
+    "all_source_rows_required_notrun": true,
+    "new_child_filters": [
+      "trailing::outcomes::p10_t00::first_bad_checksum",
+      "trailing::outcomes::p10_t00::first_sequence_gap",
+      "trailing::outcomes::p10_t00::first_accepted",
+      "trailing::outcomes::p15_t08::first_bad_checksum",
+      "trailing::outcomes::p15_t08::first_sequence_gap",
+      "trailing::outcomes::p15_t08::first_accepted",
+      "trailing::outcomes::p00_t15::first_bad_checksum",
+      "trailing::outcomes::p00_t15::first_sequence_gap",
+      "trailing::outcomes::p00_t15::first_accepted"
+    ],
+    "new_child_filters_absent_from_slice18_to_slice33": true,
+    "duplicate_child_filters_within_selection": []
+  },
+  "expected_if_all_children_pass": {
+    "merged_rows": 499,
+    "merged_pass_rows": 174,
+    "merged_required_notrun_rows": 325,
+    "merged_fail_rows": 0,
+    "remaining_short_tail_required_notrun": 242,
+    "remaining_short_tail_required_notrun_by_tail": {
+      "T00": 12,
+      "T01": 22,
+      "T02": 23,
+      "T03": 22,
+      "T04": 20,
+      "T05": 20,
+      "T06": 19,
+      "T07": 17,
+      "T08": 7,
+      "T09": 16,
+      "T10": 15,
+      "T11": 14,
+      "T12": 13,
+      "T13": 12,
+      "T14": 10,
+      "T15": 0
+    },
+    "t15_series_complete": "trailing::p00::t15 の3 child がすべて Pass となった場合に限り宣言する。途中結果や未完走がある場合は宣言しない"
+  },
+  "next_slice_selection_rule_extension_candidate": "T=15 系列完了後の拡張案は、T=0 を P11→P22 へ継続し、T=8 を P16 まで進めた後に P05→P00 の下側残余を降順で閉じ、解放された第3枠は T=14 上限境界系列へ移して既分解の trailing::p10::t14 から trailing::p09::t14（n=43、slice18-matrix.tsv line 277）へ降順継続する案である。slice34 では実行せず選定根拠として記録するにとどめる",
+  "generated_at": "2026-12-06T09:56:48.401759Z",
+  "frozen_before_proof_code_change": true
+}
