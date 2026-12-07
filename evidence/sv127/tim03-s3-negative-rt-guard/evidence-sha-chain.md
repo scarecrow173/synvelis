@@ -17,7 +17,7 @@ round-5 では lint/compile の確認を実行しないまま pass と記載す�
 
 | 検証 | 実行方法 | 結果 |
 | --- | --- | --- |
-| `mise run lint synvelis-app` | dispatch worktree(HEAD = `443b10cd` と同一 tree)で直接実行 | exit 0(2026-12-07 round-6) |
+| `mise run lint synvelis-app` | dispatch worktree(HEAD = `443b10cd` と同一 tree)で直接実行 | exit 0(2026-12-07 round-6)。machine-checkable な raw log/.exit は round-8 で final HEAD にて再実行した `lane-logs/lane05-lint-app-final.log`(exit 0)が証拠 |
 | lane25 S1 matrix canonical | `mise run test ... -- --ignored`(単一 separator) | exit 1 — mise が separator を剥がし cargo が `--ignored` を自引数として拒否する既知 InfrastructureFailure。raw log `lane-logs/lane25-s1-matrix-canonical.log` |
 | lane25 S1 matrix aux | 二重 separator shape | exit 0。raw log `lane-logs/lane25-s1-matrix-aux.log` |
 | lane26 S2 matrix canonical | 同上 | exit 1 InfrastructureFailure。raw log `lane-logs/lane26-s2-matrix-canonical.log` |

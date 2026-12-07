@@ -3,8 +3,8 @@
 ## 実行 shape
 
 - canonical command: `mise run test synvelis-app --test tim03_l1_scheduled_negative -- --ignored --test-threads=1 --nocapture` → InfrastructureFailure(mise separator 剥がれ、test binary 未起動)。詳細は `separator-disposition.md`。
-- artifact semantic evidence(補助証拠 canonical=mise): doubled-separator shape `mise run test synvelis-app --test tim03_l1_scheduled_negative -- -- --ignored --test-threads=1 --nocapture`、exit 0。raw log: `lane-logs/lane27-negative-matrix-aux.log`(round-2)。
-- artifact generation HEAD: `88a4717a948ada1f1505bd2a0ae20ae665100c7f`(rows 内 `synvelis_sha` と一致。round-4 B1-r3 修正後の最終 implementation commit)。
+- artifact semantic evidence(補助証拠): direct cargo shape `cargo test --locked -p synvelis-app --test tim03_l1_scheduled_negative -- --ignored --test-threads=1 --nocapture`、exit 0。raw log: `lane-logs/lane27-negative-matrix-aux.log`(round-6 measurement HEAD `443b10cd` で実行)。mise canonical shape が separator 剥がれで起動不能なため cargo を直接起用した補助証拠であり、lane25/26 aux の doubled-separator mise shape とは形状が異なる — いずれも canonical でない auxiliary 証拠として区別して記録する。
+- artifact generation HEAD: `443b10cdc228f0669b602feaf4add01e78bbb1a7`(round-6 measurement HEAD。現行 clap/vst3 rows 内 `synvelis_sha` は全てこの値と一致する — round-6 で matrix aux を再実行し JSONL を再生成した)。
 - runner: 事前に `mise run build synvelis-plugin-test-l1-runner` exit 0。skip/ignored/artifact absent なし(test result: 2 passed, ignored 0)。
 
 ## row 集計(format ごと 22 rows)
