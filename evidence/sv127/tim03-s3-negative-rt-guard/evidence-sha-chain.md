@@ -59,3 +59,11 @@ round-2 では lane 実行前に origin/main `8159ab29602ca68287242b3f7b2a9c79a9
 ## ruviform pin
 
 `Cargo.lock` の ruviform resolved rev は `437aaa8ab81a23c92915573dcd56c50fbb817899`(#437aaa8a)であり、S3 は pin を変更していない。lane 11 `check-ruviform-rev` exit 0。
+
+## lease 外 evidence 混入の記録と再発防止(round-7)
+
+**発生**: S1/S2 matrix test(`tim03_l1_arbitrary_interior_scheduling` / `tim03_l1_scheduled_plan_install`)は artifact 生成設計上、lease 外 evidence パス `evidence/sv127/tim03-s1-arbitrary-interior-scheduling/*.jsonl` と `evidence/sv127/tim03-s2-scheduled-plan-install/*.jsonl` へ in-place で JSONL を再生成する。round-6 で lane25/26 aux を再実行した後、`git add -f evidence/` の広すぎる staging がこれら lease 外 4 ファイルの再生成版を commit `192ca2c1` に混入させた。再生成版は `synvelis_sha` が S2 統合時の `a1046154` から `443b10cd` へ、fixture provenance が sv127-tim03-s2 worktree から S3 worktree 由来へ変化しており、S2 統合済み証拠の provenance を壊すものだった。これは round-2 で一度発生・revert 済みの同種失敗の再発であり、再発防止が commit 手順に組み込まれていなかったことが原因。
+
+**解消**: gate 検出後、merge-base `8159ab29` の内容へ `git checkout 8159ab29602ca68287242b3f7b2a9c79a946f289 -- <4 paths>` で revert し、revert 後 tree と merge-base の diff がゼロであることを機械確認した。S1/S2 非回帰の runtime 証拠は lane raw log(`lane25-s1-matrix-aux.log`/`lane26-s2-matrix-aux.log`、両方 exit 0・rows pass 記録)に残る。
+
+**再発防止**: evidence commit の手順を次のように固定する。(1) staging は `git add -f evidence/sv127/tim03-s3-negative-rt-guard/ evidence/sv127/tim03-s3-scheduled-negative/` に path 限定し `evidence/` 全体を対象にしない。(2) lane25/26 実行後は commit 前に `git checkout <merge-base or HEAD> -- evidence/sv127/tim03-s1-arbitrary-interior-scheduling/ evidence/sv127/tim03-s2-scheduled-plan-install/` で lease 外 evidence を必ず restore する。(3) commit 前に `git diff --cached --stat -- evidence/sv127/tim03-s1-arbitrary-interior-scheduling/ evidence/sv127/tim03-s2-scheduled-plan-install/` が空であることを確認する。
