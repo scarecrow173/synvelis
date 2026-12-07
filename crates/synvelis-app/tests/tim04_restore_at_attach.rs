@@ -3,7 +3,8 @@
 //! through the composition-owned lifecycle path.
 
 use std::fs;
-use std::path::PathBuf;
+use std::num::NonZeroU64;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -23,8 +24,10 @@ use synvelis_app::composition::{
 use synvelis_app::{ProductPlugin, SessionEngineConfig, SynvelisApp, compose_routing_engine};
 use synvelis_player::driver::PumpPolicy;
 use synvelis_project::{
-    BuildBudget, BuildMode, PluginRef, ProcessorBinding, ProcessorId, ProjectController, ProjectOp,
-    ProjectRevision, RoutingActivationState,
+    BuildBudget, BuildMode, DirectoryBundleStore, PluginRef, PluginStateManifest,
+    PluginStateOrderingKey, PluginStateOutcome, PluginStateStore, ProcessorBinding, ProcessorId,
+    ProjectController, ProjectOp, ProjectRevision, RoutingActivationState, StateCaptureQuality,
+    parse_plugin_state_manifest,
 };
 
 static TEST_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -292,15 +295,68 @@ fn empty_policy() -> ProductRoutingReattachPolicy {
     ProductRoutingReattachPolicy::new(|| Ok(ProductPluginComposition::empty()))
 }
 
+fn republish_manifest_with(bundle: &Path, mutate: impl FnOnce(&mut PluginStateManifest)) -> String {
+    let bundle_store = DirectoryBundleStore::create(bundle).unwrap();
+    let mut store = bundle_store.plugin_state_store().unwrap();
+    let source = store
+        .manifest_names()
+        .unwrap()
+        .into_iter()
+        .map(|name| (name.clone(), store.read_manifest(&name).unwrap()))
+        .max_by_key(|(_, bytes)| {
+            parse_plugin_state_manifest(bytes)
+                .unwrap()
+                .ordering_key
+                .unwrap()
+                .sequence()
+        })
+        .map(|(_, bytes)| bytes)
+        .unwrap();
+    let mut manifest = parse_plugin_state_manifest(&source).unwrap();
+    mutate(&mut manifest);
+    let next = manifest
+        .ordering_key
+        .unwrap()
+        .sequence()
+        .get()
+        .checked_add(1)
+        .unwrap();
+    manifest.ordering_key = Some(PluginStateOrderingKey::new(NonZeroU64::new(next).unwrap()));
+    let bytes = serde_json::to_vec(&manifest).unwrap();
+    store.publish_manifest(&bytes).unwrap()
+}
+
+fn republish_manifest_quality(bundle: &Path, quality: StateCaptureQuality) {
+    republish_manifest_with(bundle, move |manifest| {
+        for entry in &mut manifest.entries {
+            if let PluginStateOutcome::Captured {
+                quality: captured, ..
+            } = &mut entry.outcome
+            {
+                *captured = quality;
+            }
+        }
+    });
+}
+
 fn saved_project_fixture(
     name: &str,
+) -> (PathBuf, PathBuf, SynvelisApp, RestoreLog, Arc<AtomicUsize>) {
+    saved_project_fixture_with_processors(name, 1)
+}
+
+fn saved_project_fixture_with_processors(
+    name: &str,
+    processor_count: usize,
 ) -> (PathBuf, PathBuf, SynvelisApp, RestoreLog, Arc<AtomicUsize>) {
     let root = scratch(name);
     let bundle = root.join("proj");
     let mut app = SynvelisApp::new(BackendReport::available("gpui", "test-0.1".to_string()));
     app.project_new(bundle.to_str().unwrap(), Some("tim04"))
         .unwrap();
-    insert_processor(&mut app);
+    for _ in 0..processor_count {
+        insert_processor(&mut app);
+    }
     let restored: RestoreLog = Arc::new(Mutex::new(Vec::new()));
     let create_count = Arc::new(AtomicUsize::new(0));
     compose_and_activate(
@@ -318,6 +374,10 @@ fn saved_project_fixture(
         "save receipt: {}",
         info["plugin_state"]
     );
+    // Exact-positive restore cases use an exact-eligible captured manifest.
+    // The original processing-time capture remains BestEffort evidence and is
+    // exercised explicitly by the degraded-quality oracle below.
+    republish_manifest_quality(&bundle, StateCaptureQuality::Coordinated);
     (root, bundle, app, restored, create_count)
 }
 
@@ -393,6 +453,89 @@ fn restore_hook_failure_is_failed_lifecycle_not_partial_success() {
     assert_eq!(receipt["records"][0]["rollback"], "unavailable");
     assert_eq!(receipt["atomicity"], "non_atomic_rollback_unavailable");
     assert!(restored.lock().unwrap().is_empty());
+}
+
+#[test]
+fn best_effort_capture_quality_is_degraded_not_restored() {
+    let (_root, bundle, mut app, restored, create_count) =
+        saved_project_fixture("best-effort-quality");
+    republish_manifest_quality(&bundle, StateCaptureQuality::BestEffort);
+    compose_product_routing_with_policy(
+        &mut app,
+        None,
+        stateful_policy(Arc::clone(&restored), Arc::clone(&create_count)),
+    )
+    .unwrap();
+
+    let info = app.project_reload().unwrap();
+    let receipt = &info["engine_reattach"]["state_restore"];
+    assert_eq!(receipt["records"][0]["outcome"], "applied");
+    assert_eq!(receipt["records"][0]["capture_quality"], "best_effort");
+    assert_eq!(receipt["execution"], "degraded", "receipt: {receipt}");
+    assert_eq!(receipt["verdict"], "degraded", "receipt: {receipt}");
+    assert_eq!(receipt["failure_reason"], "capture_quality_degraded");
+    assert!(
+        restored
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|bytes| bytes == STATE_BYTES),
+        "degraded oracle is vacuous: saved bytes never reached the restore hook"
+    );
+}
+
+#[test]
+fn mixed_unsupported_processor_is_partial_not_restored() {
+    let (_root, bundle, mut app, restored, create_count) =
+        saved_project_fixture_with_processors("mixed-unsupported", 2);
+    republish_manifest_with(&bundle, |manifest| {
+        for (index, entry) in manifest.entries.iter_mut().enumerate() {
+            let PluginStateOutcome::Captured {
+                blob_digest,
+                blob_len,
+                ..
+            } = entry.outcome.clone()
+            else {
+                panic!("fixture entries must start captured");
+            };
+            entry.outcome = if index == 0 {
+                PluginStateOutcome::Unsupported
+            } else {
+                PluginStateOutcome::Captured {
+                    quality: StateCaptureQuality::Coordinated,
+                    blob_digest,
+                    blob_len,
+                }
+            };
+        }
+    });
+    compose_product_routing_with_policy(
+        &mut app,
+        None,
+        stateful_policy(Arc::clone(&restored), Arc::clone(&create_count)),
+    )
+    .unwrap();
+
+    let info = app.project_reload().unwrap();
+    let receipt = &info["engine_reattach"]["state_restore"];
+    assert_eq!(receipt["records"].as_array().unwrap().len(), 2);
+    assert_eq!(receipt["records"][0]["outcome"], "pre_execution_skipped");
+    assert_eq!(
+        receipt["records"][0]["pre_execution"]["outcome"],
+        "unsupported"
+    );
+    assert_eq!(receipt["records"][1]["outcome"], "applied");
+    assert_eq!(receipt["execution"], "partial", "receipt: {receipt}");
+    assert_eq!(receipt["verdict"], "degraded", "receipt: {receipt}");
+    assert_eq!(receipt["failure_reason"], "partial_restore");
+    assert_ne!(receipt["verdict"], "restored");
+    let applied_states = restored.lock().unwrap();
+    assert_eq!(
+        applied_states.len(),
+        1,
+        "partial oracle must apply exactly one record"
+    );
+    assert_eq!(applied_states[0], INITIAL_BYTES);
 }
 
 #[test]

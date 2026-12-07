@@ -580,6 +580,8 @@ pub enum ProjectEngineStateRestoreFailureReason {
     PartialRestore,
     /// Parameter enumeration was not current after restore.
     ParameterEnumerationDegraded,
+    /// At least one applied record was captured below exact-eligible quality.
+    CaptureQualityDegraded,
     /// Re-attach composition failed before restore could be considered.
     CompositionUnavailable,
 }
@@ -675,6 +677,9 @@ pub struct ProjectEngineStateRestoreRecordReceipt {
     pub parameter_enumeration: ProjectEngineStateRestoreParameterEnumeration,
     /// Pre-execution typed outcome when planning skipped the record.
     pub pre_execution: Option<synvelis_project::PluginStateRestoreOutcome>,
+    /// Achieved capture quality persisted with the record. `None` means
+    /// no captured-byte quality exists; it never means exact quality.
+    pub capture_quality: Option<synvelis_project::StateCaptureQuality>,
     /// Whether rollback evidence exists.
     pub rollback: ProjectEngineStateRestoreRollback,
     /// Number of parameter notices drained after byte restore.
@@ -1119,6 +1124,7 @@ impl PluginStateCaptureComposition {
             lifecycle_stage: ProjectEngineStateRestoreLifecycleStage::NotAttempted,
             parameter_enumeration: ProjectEngineStateRestoreParameterEnumeration::NotAttempted,
             pre_execution,
+            capture_quality: record.capture_quality,
             rollback: ProjectEngineStateRestoreRollback::NotNeeded,
             parameter_notice_count: 0,
         };
@@ -1176,6 +1182,7 @@ impl PluginStateCaptureComposition {
                     lifecycle_stage: ProjectEngineStateRestoreLifecycleStage::Completed,
                     parameter_enumeration,
                     pre_execution: None,
+                    capture_quality: record.capture_quality,
                     rollback: ProjectEngineStateRestoreRollback::Unavailable,
                     parameter_notice_count,
                 }
@@ -1195,6 +1202,7 @@ impl PluginStateCaptureComposition {
                     ProjectEngineStateRestoreParameterEnumeration::NotAttempted
                 },
                 pre_execution: None,
+                capture_quality: record.capture_quality,
                 rollback: if matches!(
                     failure_stage,
                     ProjectEngineStateRestoreLifecycleStage::StopProcessing
@@ -2469,6 +2477,15 @@ pub(crate) fn restore_plugin_state_at_attach(
             Some(PluginStateRestoreOutcome::NotCaptured)
         )
     });
+    let pre_execution_skipped = records.iter().any(|record| {
+        record.outcome == ProjectEngineStateRestoreRecordOutcome::PreExecutionSkipped
+    });
+    let capture_quality_degraded = records.iter().any(|record| {
+        record.outcome == ProjectEngineStateRestoreRecordOutcome::Applied
+            && record
+                .capture_quality
+                .is_some_and(|quality| !quality.exact_eligible())
+    });
     let parameter_degraded = records.iter().any(|record| {
         record.outcome == ProjectEngineStateRestoreRecordOutcome::Applied
             && record.parameter_enumeration
@@ -2476,8 +2493,7 @@ pub(crate) fn restore_plugin_state_at_attach(
     });
     let incomplete = lifecycle_failed > 0
         || endpoint_unavailable > 0
-        || pre_execution_failed
-        || pre_execution_not_captured
+        || pre_execution_skipped
         || !receipt.missing_states.is_empty();
     receipt.records = records;
 
@@ -2501,17 +2517,19 @@ pub(crate) fn restore_plugin_state_at_attach(
         };
         receipt.execution = ProjectEngineStateRestoreExecution::NotApplicable;
         receipt.failure_reason = Some(ProjectEngineStateRestoreFailureReason::NoRestorableRecords);
-    } else if incomplete || parameter_degraded {
+    } else if incomplete || parameter_degraded || capture_quality_degraded {
         receipt.verdict = ProjectEngineStateRestoreVerdict::Degraded;
-        receipt.execution = if parameter_degraded && !incomplete {
-            ProjectEngineStateRestoreExecution::Degraded
-        } else {
+        receipt.execution = if incomplete {
             ProjectEngineStateRestoreExecution::Partial
-        };
-        receipt.failure_reason = Some(if parameter_degraded && !incomplete {
-            ProjectEngineStateRestoreFailureReason::ParameterEnumerationDegraded
         } else {
+            ProjectEngineStateRestoreExecution::Degraded
+        };
+        receipt.failure_reason = Some(if incomplete {
             ProjectEngineStateRestoreFailureReason::PartialRestore
+        } else if capture_quality_degraded {
+            ProjectEngineStateRestoreFailureReason::CaptureQualityDegraded
+        } else {
+            ProjectEngineStateRestoreFailureReason::ParameterEnumerationDegraded
         });
     } else {
         receipt.verdict = ProjectEngineStateRestoreVerdict::Restored;

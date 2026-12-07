@@ -47,7 +47,7 @@ Standardでは `prepare_restore_with_policy` が lifecycle-neutral planを返す
 
 `restore_with_policy` は compatibility direct-port surfaceとして残るが、内部実装も同じ plan preparationを通る。production attach pathはこの direct surfaceを呼ばず、composition側 lifecycle executorを使う。これにより admission policyを2箇所へ複製しない。
 
-BestEffort/degraded は `restored` に昇格しない。`restored` は全 executable captured recordについて lifecycle byte applicationが完了し、parameter enumerationが currentだったという窄い意味だけを持つ。Exact/BitExactではない。
+BestEffort/degraded は `restored` に昇格しない。restore planは captured recordの `StateCaptureQuality` を execution receiptへそのまま運び、exact-eligibleでない quality（例: BestEffort）が applyされた場合は overall `degraded` / `capture_quality_degraded` とする。`restored` は全 executable captured recordについて exact-eligible capture qualityの verified bytesが lifecycle byte applicationを完了し、parameter enumerationが currentだったという窄い意味だけを持つ。Exact/BitExactではない。
 
 ## 3. Quiescence/atomicity receipt
 
@@ -71,7 +71,7 @@ lifecycle executorは `PluginStateCaptureComposition` に置く。processorご�
 - parameter drain/re-enumerate失敗: byte restore後の failureであり、exact扱いしない。
 - `Activate`/`StartProcessing`失敗: plugin stoppedのまま残る可能性を stageで表す。
 - parameter enumerationが `Current`でない: apply済みでも executionを `degraded` に下げる。
-- 複数processorで一部だけ apply: execution `partial`、overall `degraded` または integrity failureを伴う場合 `failed`。
+- 複数processorで一部だけ apply: execution `partial`、overall `degraded` または integrity failureを伴う場合 `failed`。mixed Unsupported を含む pre-execution skipも partial continuityであり、1件でも apply済みなら overall `restored` へ昇格しない。
 
 rollback不能を atomic successと呼ばない。
 

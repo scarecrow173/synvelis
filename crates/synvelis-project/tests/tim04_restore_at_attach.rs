@@ -241,6 +241,10 @@ fn prepare_restore_returns_verified_bytes_without_calling_restore_hook() {
     assert_eq!(plan.manifest_name, name);
     assert_eq!(plan.records.len(), 1);
     assert_eq!(plan.records[0].processor_id, processor);
+    assert_eq!(
+        plan.records[0].capture_quality,
+        Some(StateCaptureQuality::Coordinated)
+    );
     let PluginStateRestorePlanAction::Apply { bytes } = &plan.records[0].action else {
         panic!("expected verified apply plan: {:?}", plan.records[0]);
     };

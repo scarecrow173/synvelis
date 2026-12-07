@@ -991,6 +991,9 @@ pub struct PluginStateRestorePlanRecord {
     pub action: PluginStateRestorePlanAction,
     /// External dependency evidence captured with the record.
     pub external_dependencies: PluginStateExternalDependencyEvidence,
+    /// Achieved capture quality for a captured record. `None` means the
+    /// manifest outcome carried no captured bytes; it never means exact.
+    pub capture_quality: Option<StateCaptureQuality>,
 }
 
 /// Lifecycle-neutral restore plan: selection/parsing, policy admission,
@@ -2030,10 +2033,15 @@ impl<P: PluginStatePort, S: PluginStateStore> PluginStateSession<P, S> {
                 }
                 _ => self.plan_record(request.project, entry),
             };
+            let capture_quality = match &entry.outcome {
+                PluginStateOutcome::Captured { quality, .. } => Some(*quality),
+                PluginStateOutcome::Unsupported | PluginStateOutcome::Failed { .. } => None,
+            };
             records.push(PluginStateRestorePlanRecord {
                 processor_id: entry.processor_id,
                 action,
                 external_dependencies: entry.external_dependencies.clone(),
+                capture_quality,
             });
         }
         let manifest_processors: std::collections::BTreeSet<ProcessorId> = manifest

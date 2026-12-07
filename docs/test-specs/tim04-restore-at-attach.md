@@ -51,6 +51,8 @@ driverは `crates/synvelis-project/tests/tim04_restore_at_attach.rs` と `crates
 | TIM04-RAA-A03 | `project_new` が typed no-op `new_project_no_saved_state` を返す |
 | TIM04-RAA-A04 | manifest不在 projectの open/reloadが `no_candidates` または `no_correlated_manifest` の typed skipになる |
 | TIM04-RAA-A05 | corrupt blobが failed/degraded receiptになり `restored` にならない |
+| TIM04-RAA-A05b | BestEffort capture qualityが applyされても overall `restored` に昇格せず `degraded/capture_quality_degraded` になる。bytes適用自体は独立oracleで観測する |
+| TIM04-RAA-A05c | mixed Unsupported partial continuityが overall `restored` に昇格せず `degraded/partial_restore` になり、apply/skip両方をrecord単位で観測する |
 | TIM04-RAA-A06 | stateless/unsupported pluginが empty successや exactに昇格しない |
 | TIM04-RAA-A07 | artifact/endpointなしで `artifact_unavailable` または `endpoint_unavailable` になる |
 | TIM04-RAA-A08 | receiptの `state_restore` が additiveに存在し、revision publishと区別される |

@@ -73,10 +73,11 @@ state restore receiptは internal/headless additive evidenceであり、恒久 w
 - selection: not attempted/not applicable/selected/no candidates/no correlated manifest/invalid or ambiguous/failed。
 - admission: not attempted/not applicable/Standard planned/manifest invalid/store failed。
 - execution: not attempted/not applicable/applied/partial/failed/degraded。
+- record capture quality: manifestに保存された achieved qualityをそのまま運び、BestEffort等を exact/restoredへ昇格しない。
 - overall verdict: no-op/skipped/restored/degraded/failed/unavailable/not attempted。
 - manifest name、manifest digest、ordering key、generation、per-record outcome、missing processors、typed failure reason。
 
-`restored` は lifecycle byte applicationと current parameter enumerationが観測されたことだけを意味する。capture quality、project save success、endpoint active、RT active、render reproducibility、Exact、BitExactを意味しない。
+`restored` は exact-eligible capture qualityを持つ全 executable recordについて lifecycle byte applicationと current parameter enumerationが観測されたことだけを意味する。BestEffort等の non-exact capture qualityや mixed Unsupported partial continuityは `degraded`/`partial` に留める。project save success、endpoint active、RT active、render reproducibility、Exact、BitExactを意味しない。
 
 ## Operation-specific requirement
 
