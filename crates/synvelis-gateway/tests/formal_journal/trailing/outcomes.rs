@@ -350,3 +350,6 @@ short_tail_outcomes!(p09_t14, 9, 14);
 short_tail_outcomes!(p12_t00, 12, 0, kissat);
 short_tail_outcomes!(p05_t08, 5, 8);
 short_tail_outcomes!(p08_t14, 8, 14);
+short_tail_outcomes!(p13_t00, 13, 0);
+short_tail_outcomes!(p04_t08, 4, 8);
+short_tail_outcomes!(p07_t14, 7, 14);
