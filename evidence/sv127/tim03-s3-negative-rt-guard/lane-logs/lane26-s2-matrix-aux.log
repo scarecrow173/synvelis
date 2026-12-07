@@ -1,18 +1,21 @@
-== lane26-s2-matrix-aux: mise run test synvelis-app --test tim03_l1_scheduled_plan_install -- -- --ignored --test-threads=1 --nocapture ==
-start: 2026-12-06T23:37:20Z HEAD=24ba5a012ddb26ab37fef38d42a59414e4837ea6
+start: 2026-12-07T01:42:41Z HEAD=443b10cdc228f0669b602feaf4add01e78bbb1a7
 [test] $ cargo test --locked -p synvelis-app --test tim03_l1_scheduled_plan_install -- --ignored --test-threads=1 --nocapture
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.56s
+   Compiling synvelis-app v0.1.0 (G:\orca\workspaces\synvelis\sv127-tim03-s3\crates\synvelis-app)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 14.64s
      Running tests\tim03_l1_scheduled_plan_install.rs (target\debug\deps\tim03_l1_scheduled_plan_install-7f070a29be69d05b.exe)
 
 running 2 tests
-test clap_scheduled_plan_install ... mbx[progress]: 15s elapsed; 0 hits, 0 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
-mbx[progress]: 30s elapsed; 0 hits, 0 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
+test clap_scheduled_plan_install ... mbx[progress]: 15s elapsed; 0 hits, 1 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
+mbx[progress]: 30s elapsed; 0 hits, 1 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
 tim03-l1-scheduled-plan-install {"descriptor":{"id":"org.ruviform-test.clap-test-instrument","name":"test_instrument"},"evidence_path":"G:\\orca\\workspaces\\synvelis\\sv127-tim03-s3\\crates\\synvelis-app\\../..\\evidence/sv127/tim03-s2-scheduled-plan-install\\clap.jsonl","fake_evidence_promoted":false,"format":"clap","pass_rows":54,"rows":77,"schema":"tim03-arbitrary-interior-scheduling/v1","unsupported_rows":23}
 ok
-test vst3_scheduled_plan_install ... mbx[progress]: 45s elapsed; 0 hits, 0 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
+test vst3_scheduled_plan_install ... mbx[progress]: 45s elapsed; 0 hits, 1 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
+mbx[progress]: 1m elapsed; 0 hits, 1 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
 tim03-l1-scheduled-plan-install {"descriptor":{"id":"931c7e4a5f8d462be9a37c815f2d8b64","name":"test_instrument"},"evidence_path":"G:\\orca\\workspaces\\synvelis\\sv127-tim03-s3\\crates\\synvelis-app\\../..\\evidence/sv127/tim03-s2-scheduled-plan-install\\vst3.jsonl","fake_evidence_promoted":false,"format":"vst3","pass_rows":54,"rows":77,"schema":"tim03-arbitrary-interior-scheduling/v1","unsupported_rows":23}
 ok
 
-test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 57.85s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 52.96s
 
-end: 2026-12-06T23:38:19Z exit=0
+mbx[cache]: 0 hits, 1 misses; 0 B downloaded, 0 B uploaded, 497.4 MiB stored locally
+mbx[savings]: across 14657 builds, rustc has been excused from 7d 12h of its duties.
+end: 2026-12-07T01:43:50Z exit=0

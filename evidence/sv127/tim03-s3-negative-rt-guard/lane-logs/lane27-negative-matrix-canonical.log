@@ -1,12 +1,8 @@
-start: 2026-12-07T01:11:28Z HEAD=e65c8193b125d271445b6ae0fc3ffc0a18466a06
-[test] $ cargo test --locked -p synvelis-app --test tim03_l1_scheduled_negative --ignored --test-threads=1 --nocapture
-error: unexpected argument '--ignored' found
-
-  tip: a similar argument exists: '--ignore-rust-version'
-  tip: to pass '--ignored' as a value, use '-- --ignored'
-
-Usage: cargo.exe test --locked --package [<SPEC>] --test [<NAME>] --ignore-rust-version [TESTNAME] [-- [ARGS]...]
-
+start: 2026-12-07T01:40:48Z HEAD=443b10cdc228f0669b602feaf4add01e78bbb1a7
+[test] $ cargo test --locked -p --locked -p synvelis-app --test tim03_l1_scheduled_negative --ignored --test-threads=1 --nocapture
+mbx[error]: could not verify Cargo build storage: metadata probing failed; run cargo metadata --no-deps --format-version 1 with the same manifest and configuration options to diagnose it: cargo metadata failed with exit code: 1:
+error: the argument '--locked' cannot be used multiple times
+Usage: cargo.exe metadata [OPTIONS]
 For more information, try '--help'.
 [test] ERROR task failed
-end: 2026-12-07T01:11:29Z exit=1
+end: 2026-12-07T01:40:50Z exit=1

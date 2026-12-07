@@ -1,5 +1,4 @@
-== lane25-s1-matrix-canonical: mise run test synvelis-app --test tim03_l1_arbitrary_interior_scheduling -- --ignored --test-threads=1 --nocapture ==
-start: 2026-12-06T23:37:00Z HEAD=24ba5a012ddb26ab37fef38d42a59414e4837ea6
+start: 2026-12-07T01:42:09Z HEAD=443b10cdc228f0669b602feaf4add01e78bbb1a7
 [test] $ cargo test --locked -p synvelis-app --test tim03_l1_arbitrary_interior_scheduling --ignored --test-threads=1 --nocapture
 error: unexpected argument '--ignored' found
 
@@ -10,4 +9,4 @@ Usage: cargo.exe test --locked --package [<SPEC>] --test [<NAME>] --ignore-rust-
 
 For more information, try '--help'.
 [test] ERROR task failed
-end: 2026-12-06T23:37:01Z exit=1
+end: 2026-12-07T01:42:10Z exit=1
