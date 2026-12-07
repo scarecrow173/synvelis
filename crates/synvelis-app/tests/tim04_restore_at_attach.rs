@@ -112,13 +112,32 @@ const STEREO_BUSES: [BusDescriptor; 2] = [
 type RestoreLog = Arc<Mutex<Vec<Vec<u8>>>>;
 type LifecycleLog = Arc<Mutex<Vec<&'static str>>>;
 
+#[derive(Copy, Clone, Default)]
+struct RestoreFaults(u8);
+
+impl RestoreFaults {
+    const FAIL_RESTORE: Self = Self(1);
+    const FAIL_ACTIVATE_AFTER_RESTORE: Self = Self(1 << 1);
+    const FAIL_START_AFTER_RESTORE: Self = Self(1 << 2);
+
+    fn empty() -> Self {
+        Self::default()
+    }
+
+    fn insert(&mut self, fault: Self) {
+        self.0 |= fault.0;
+    }
+
+    fn contains(self, fault: Self) -> bool {
+        self.0 & fault.0 != 0
+    }
+}
+
 struct TestPlugin {
     state: Vec<u8>,
     restored: RestoreLog,
     lifecycle: LifecycleLog,
-    fail_restore: bool,
-    fail_activate_after_restore: bool,
-    fail_start_after_restore: bool,
+    faults: RestoreFaults,
     restore_state_seen: bool,
 }
 
@@ -129,7 +148,11 @@ impl PluginProcessor for TestPlugin {
         _context: &mut ProcessContext,
     ) -> Result<(), PrepareError> {
         self.lifecycle.lock().unwrap().push("activate");
-        if self.fail_activate_after_restore && self.restore_state_seen {
+        if self
+            .faults
+            .contains(RestoreFaults::FAIL_ACTIVATE_AFTER_RESTORE)
+            && self.restore_state_seen
+        {
             return Err(PrepareError::ActivationFailed);
         }
         Ok(())
@@ -164,7 +187,11 @@ impl Plugin for TestPlugin {
     }
     fn start_processing(&mut self) -> Result<(), HostError> {
         self.lifecycle.lock().unwrap().push("start_processing");
-        if self.fail_start_after_restore && self.restore_state_seen {
+        if self
+            .faults
+            .contains(RestoreFaults::FAIL_START_AFTER_RESTORE)
+            && self.restore_state_seen
+        {
             return Err(HostError::PluginFailed);
         }
         Ok(())
@@ -186,7 +213,7 @@ impl Plugin for TestPlugin {
     fn restore_state(&mut self, state: &[u8]) -> Result<(), HostError> {
         self.lifecycle.lock().unwrap().push("restore_state");
         self.restore_state_seen = true;
-        if self.fail_restore {
+        if self.faults.contains(RestoreFaults::FAIL_RESTORE) {
             return Err(HostError::PluginFailed);
         }
         self.state = state.to_vec();
@@ -199,9 +226,7 @@ struct TestFactory {
     create_count: Arc<AtomicUsize>,
     restored: RestoreLog,
     lifecycle: LifecycleLog,
-    fail_restore: bool,
-    fail_activate_after_restore: bool,
-    fail_start_after_restore: bool,
+    faults: RestoreFaults,
 }
 
 impl PluginFactory for TestFactory {
@@ -222,9 +247,7 @@ impl PluginFactory for TestFactory {
             state,
             restored: Arc::clone(&self.restored),
             lifecycle: Arc::clone(&self.lifecycle),
-            fail_restore: self.fail_restore,
-            fail_activate_after_restore: self.fail_activate_after_restore,
-            fail_start_after_restore: self.fail_start_after_restore,
+            faults: self.faults,
             restore_state_seen: false,
         })
     }
@@ -239,9 +262,7 @@ impl PluginFactory for TestFactory {
             state,
             restored: Arc::clone(&self.restored),
             lifecycle: Arc::clone(&self.lifecycle),
-            fail_restore: self.fail_restore,
-            fail_activate_after_restore: self.fail_activate_after_restore,
-            fail_start_after_restore: self.fail_start_after_restore,
+            faults: self.faults,
             restore_state_seen: false,
         }))
     }
@@ -342,15 +363,23 @@ fn stateful_policy_with_faults(
     fail_activate_after_restore: bool,
     fail_start_after_restore: bool,
 ) -> ProductRoutingReattachPolicy {
+    let mut faults = RestoreFaults::empty();
+    if fail_restore {
+        faults.insert(RestoreFaults::FAIL_RESTORE);
+    }
+    if fail_activate_after_restore {
+        faults.insert(RestoreFaults::FAIL_ACTIVATE_AFTER_RESTORE);
+    }
+    if fail_start_after_restore {
+        faults.insert(RestoreFaults::FAIL_START_AFTER_RESTORE);
+    }
     ProductRoutingReattachPolicy::new(move || {
         Ok(ProductPluginComposition::in_process(vec![ProductPlugin {
             factory: Box::new(TestFactory {
                 create_count: Arc::clone(&create_count),
                 restored: Arc::clone(&restored),
                 lifecycle: Arc::clone(&lifecycle),
-                fail_restore,
-                fail_activate_after_restore,
-                fail_start_after_restore,
+                faults,
             }),
             params: TEST_PARAMS.to_vec(),
         }]))
@@ -432,9 +461,7 @@ fn saved_project_fixture_with_processors(
             create_count: Arc::clone(&create_count),
             restored: Arc::clone(&restored),
             lifecycle: Arc::new(Mutex::new(Vec::new())),
-            fail_restore: false,
-            fail_activate_after_restore: false,
-            fail_start_after_restore: false,
+            faults: RestoreFaults::empty(),
         },
     );
     let info = app.project_save().unwrap();

@@ -3576,14 +3576,16 @@ mod tests {
         (current, invalidated, unknown)
     }
 
-    fn execute_mock_enumeration_case(
-        enumeration: Option<Result<ParameterEnumerationStatus, HostError>>,
-    ) -> (
+    type MockEnumerationExecution = (
         ProjectEngineStateRestoreRecordReceipt,
         Rc<RefCell<Vec<Vec<u8>>>>,
         Rc<RefCell<PluginHost>>,
         PluginHandle,
-    ) {
+    );
+
+    fn execute_mock_enumeration_case(
+        enumeration: Option<Result<ParameterEnumerationStatus, HostError>>,
+    ) -> MockEnumerationExecution {
         let processor = ProcessorId::new(7);
         let project = project_with_instance(processor, 42, plugin(0));
         let (host, handle, restored) = host_with_processing_state_instance();
