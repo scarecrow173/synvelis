@@ -2899,8 +2899,12 @@ mod tests {
         }
     }
 
-    fn project_with_instance(processor: ProcessorId, stable_id: u64, plugin: PluginRef) -> Project {
-        let mut project = Project::new(ProjectId::new(1), "same-instance-test");
+    fn insert_project_instance(
+        project: &mut Project,
+        processor: ProcessorId,
+        stable_id: u64,
+        plugin: PluginRef,
+    ) {
         project.routing.processors.insert(
             processor,
             Processor {
@@ -2910,7 +2914,7 @@ mod tests {
                 port_ids: Vec::new(),
             },
         );
-        project.plugin_instances.watermark = stable_id + 1;
+        project.plugin_instances.watermark = project.plugin_instances.watermark.max(stable_id + 1);
         project.plugin_instances.instances.insert(
             processor,
             PluginInstanceIdentity {
@@ -2918,6 +2922,11 @@ mod tests {
                 plugin,
             },
         );
+    }
+
+    fn project_with_instance(processor: ProcessorId, stable_id: u64, plugin: PluginRef) -> Project {
+        let mut project = Project::new(ProjectId::new(1), "same-instance-test");
+        insert_project_instance(&mut project, processor, stable_id, plugin);
         project
     }
 
@@ -3220,18 +3229,31 @@ mod tests {
         }
     }
 
+    fn restore_plan(
+        records: Vec<synvelis_project::plugin_state::PluginStateRestorePlanRecord>,
+    ) -> synvelis_project::plugin_state::PluginStateRestorePlan {
+        synvelis_project::plugin_state::PluginStateRestorePlan {
+            manifest_name: "composition-unit-restore-plan".into(),
+            manifest_digest: ContentDigest::sha256(b"composition-unit-restore-plan"),
+            records,
+            missing_states: Vec::new(),
+        }
+    }
+
     #[test]
     fn restore_endpoint_absence_is_typed_unavailable_before_lifecycle() {
         let processor = ProcessorId::new(7);
         let project = project_with_instance(processor, 42, plugin(0));
-        let capture = capture_with_mock_endpoints(9, 9, Vec::new());
-        let record = capture.execute_restore_record(
-            &project,
-            9,
-            &[],
-            &restore_plan_record(processor, b"state".to_vec()),
-        );
+        let (host, handle, restored) = host_with_processing_state_instance();
+        let endpoints = vec![PluginStateEndpoint { processor, handle }];
+        let plan = restore_plan(vec![restore_plan_record(processor, b"state".to_vec())]);
+        let mut absent = capture_with_mock_endpoints(9, 9, Vec::new());
+        absent.host = Rc::clone(&host);
 
+        let records = absent.execute_restore_plan(&project, 9, &[], &plan);
+
+        assert_eq!(records.len(), 1);
+        let record = &records[0];
         assert_eq!(
             record.outcome,
             ProjectEngineStateRestoreRecordOutcome::EndpointUnavailable
@@ -3247,6 +3269,104 @@ mod tests {
         assert_eq!(
             record.endpoint_rejection,
             Some(ProjectEngineStateRestoreEndpointRejection::EndpointAbsent)
+        );
+        assert!(
+            restored.borrow().is_empty(),
+            "endpoint-absent bytes reached the independent restore hook log: {:?}",
+            restored.borrow()
+        );
+
+        let mut available = capture_with_mock_endpoints(9, 9, endpoints.clone());
+        available.host = host;
+        let control = available.execute_restore_plan(&project, 9, &endpoints, &plan);
+        assert_eq!(
+            control[0].lifecycle_stage,
+            ProjectEngineStateRestoreLifecycleStage::Completed
+        );
+        assert_eq!(
+            restored.borrow().as_slice(),
+            &[b"state".to_vec()],
+            "positive control must prove the independent byte log is live"
+        );
+    }
+
+    #[test]
+    fn multi_record_endpoint_partial_applies_only_available_bytes() {
+        let applied_processor = ProcessorId::new(7);
+        let unavailable_processor = ProcessorId::new(8);
+        let mut project = project_with_instance(applied_processor, 42, plugin(0));
+        insert_project_instance(&mut project, unavailable_processor, 43, plugin(0));
+        let (host, handle, restored) = host_with_processing_state_instance();
+        let endpoints = vec![PluginStateEndpoint {
+            processor: applied_processor,
+            handle,
+        }];
+        let plan = restore_plan(vec![
+            restore_plan_record(applied_processor, b"applied-state".to_vec()),
+            restore_plan_record(unavailable_processor, b"unavailable-state".to_vec()),
+        ]);
+        let mut capture = capture_with_mock_endpoints(9, 9, endpoints.clone());
+        capture.host = host;
+
+        let records = capture.execute_restore_plan(&project, 9, &endpoints, &plan);
+
+        assert_eq!(records.len(), 2);
+        assert_eq!(
+            records[0].outcome,
+            ProjectEngineStateRestoreRecordOutcome::Applied
+        );
+        assert_eq!(
+            records[0].lifecycle_stage,
+            ProjectEngineStateRestoreLifecycleStage::Completed
+        );
+        assert_eq!(
+            records[1].outcome,
+            ProjectEngineStateRestoreRecordOutcome::EndpointUnavailable
+        );
+        assert_eq!(
+            records[1].lifecycle_stage,
+            ProjectEngineStateRestoreLifecycleStage::NotAttempted
+        );
+        assert_eq!(
+            records[1].endpoint_rejection,
+            Some(ProjectEngineStateRestoreEndpointRejection::EndpointAbsent)
+        );
+        assert_eq!(
+            restored.borrow().as_slice(),
+            &[b"applied-state".to_vec()],
+            "independent byte log must contain only the endpoint-available record: {:?}",
+            restored.borrow()
+        );
+        assert!(
+            !restored.borrow().contains(&b"unavailable-state".to_vec()),
+            "endpoint-unavailable bytes reached a restore hook: {:?}",
+            restored.borrow()
+        );
+
+        let receipt = finalize_state_restore_execution(
+            ProjectEngineStateRestoreReceipt::not_attempted(ProjectEngineReattachOperation::Reload),
+            records,
+        );
+        assert_eq!(receipt.verdict, ProjectEngineStateRestoreVerdict::Degraded);
+        assert_eq!(
+            receipt.execution,
+            ProjectEngineStateRestoreExecution::Partial
+        );
+        assert_eq!(
+            receipt.failure_reason,
+            Some(ProjectEngineStateRestoreFailureReason::PartialRestore)
+        );
+        assert_ne!(receipt.verdict, ProjectEngineStateRestoreVerdict::Restored);
+        assert!(
+            receipt.failure_causes.iter().any(|cause| matches!(
+                cause,
+                ProjectEngineStateRestoreFailureCause::EndpointRejected {
+                    processor_id,
+                    rejection: ProjectEngineStateRestoreEndpointRejection::EndpointAbsent,
+                } if *processor_id == unavailable_processor
+            )),
+            "endpoint-unavailable exact cause missing: {:?}",
+            receipt.failure_causes
         );
     }
 
