@@ -1,0 +1,54 @@
+[test] $ cargo test --locked -p synvelis-project --test plugin_state -- --test-threads=1 --nocapture
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.54s
+     Running tests\plugin_state.rs (target\debug\deps\plugin_state-3c64a60c644f22d5.exe)
+
+running 47 tests
+test copy_history_matrix_head_advance_preserves_old_immutable_manifest ... ok
+test copy_restore_preserves_records_quality_and_digests ... ok
+test copy_restore_quality_matrix_preserves_typed_evidence ... ok
+test directory_store_blob_path_directory_fault_is_store_failed_not_missing ... ok
+test directory_store_roundtrip_and_head_file ... ok
+test external_dependency_evidence_schema_v1_roundtrip_and_absence_is_unknown ... ok
+test indeterminate_blob_publish_with_denied_readback_is_unreconciled_and_fail_closed ... ok
+test indeterminate_blob_put_reconciles_and_unreconciled_aborts_before_manifest ... ok
+test indeterminate_head_update_with_denied_readback_never_becomes_success ... ok
+test indeterminate_manifest_publish_reconciles_via_head_readback ... ok
+test indeterminate_manifest_publish_without_effect_stays_error ... ok
+test legacy_manifest_without_dependency_evidence_is_unknown_in_strict_and_standard ... ok
+test legacy_unordered_and_ordered_schema_v1_both_restore ... ok
+test malformed_ordering_metadata_is_rejected_before_restore ... ok
+test manifest_name_is_content_derived_and_validated ... ok
+test old_schema_v1_reader_rejects_ordered_bytes_without_data_loss ... ok
+test ordered_save_manifest_roundtrip_assigns_monotonic_scoped_keys ... ok
+test ordering_allocation_scopes_by_project_revision_and_rejects_visible_poison ... ok
+test permission_denied_restore_matrix_is_typed_and_fail_closed ... ok
+test permission_denied_save_matrix_protects_previous_state ... ok
+test quality_summary_requires_consistent_counts_and_expected_coverage ... ok
+test rebind_blocks_bytes_until_original_identity_matches_again ... ok
+test restore_detects_blob_corruption_and_missing_blob ... ok
+test restore_failure_matrix_distinguishes_port_blob_and_store_faults ... ok
+test restore_reports_missing_states_for_processors_absent_from_manifest ... ok
+test restore_roundtrip_restores_captured_and_reports_rest ... ok
+test save_quality_failure_matrix_is_typed_and_fail_closed ... ok
+test standard_restore_blob_faults_remain_conditional_per_record ... ok
+test standard_restore_continues_non_exact_dependency_with_typed_receipt ... ok
+test standard_restore_detects_each_stable_identity_mismatch_before_blob_bytes ... ok
+test standard_restore_identity_admission_is_fail_closed_per_record ... ok
+test standard_save_records_all_quality_classes_and_publishes ... ok
+test stores_enumerate_immutable_manifests_after_head_advances ... ok
+test strict_quality_gate_precedes_store_denial_while_standard_reaches_store ... ok
+test strict_restore_accepts_exact_identity_and_ignores_volatile_runtime_identity ... ok
+test strict_restore_accepts_pinned_inventory_and_restores_verified_bytes ... ok
+test strict_restore_aggregates_multiple_blob_integrity_failures ... ok
+test strict_restore_blob_integrity_matrix_is_fail_closed_before_mutation ... ok
+test strict_restore_rejects_coverage_count_and_duplicate_inconsistency_before_mutation ... ok
+test strict_restore_rejects_non_exact_external_dependency_before_any_restore ... ok
+test strict_restore_rejects_non_exact_quality_before_any_restore ... ok
+test strict_restore_reports_blob_faults_alongside_quality_admission_failures ... ok
+test strict_save_accepts_exact_quality ... ok
+test strict_save_rejects_degraded_and_publishes_nothing ... ok
+test typed_failures_record_without_blobs ... ok
+test undo_redo_history_snapshots_do_not_mutate_plugin_state_evidence ... ok
+test unresolved_binding_and_missing_instance_fail_unavailable_without_port_call ... ok
+
+test result: ok. 47 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.91s

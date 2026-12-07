@@ -1,0 +1,3 @@
+[lint] $ if [ "$#" -lt 1 ]; then
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.72s
+mbx[savings]: 7d 15h of compiling skipped across 14804 builds. rustc suspects nothing.

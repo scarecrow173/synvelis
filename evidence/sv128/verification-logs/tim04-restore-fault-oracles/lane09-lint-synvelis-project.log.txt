@@ -1,0 +1,3 @@
+[lint] $ if [ "$#" -lt 1 ]; then
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.36s
+mbx[savings]: 7d 15h of rustc's calendar cleared across 14810 builds.

@@ -1,0 +1,5 @@
+[check] $ cargo check --locked --all-targets -p synvelis-project
+    Checking synvelis-project v0.1.0 (G:\orca\workspaces\synvelis\sv128-tim04-fault-oracles\crates\synvelis-project)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 3.66s
+mbx[cache]: 0 hits, 1 misses, 1 incremental; 0 B downloaded, 0 B uploaded, 0 B stored locally
+mbx[savings]: 458721 compilations. rustc did each once; mbx did the rest of the showing up.

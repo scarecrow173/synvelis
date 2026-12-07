@@ -3412,3 +3412,102 @@ fn copy_history_matrix_head_advance_preserves_old_immutable_manifest() {
         "mutable HEAD was mistaken for the historical evidence"
     );
 }
+
+#[test]
+fn directory_store_blob_path_directory_fault_is_store_failed_not_missing() {
+    let root = std::env::temp_dir().join(format!(
+        "synvelis-tim04-ps-{}-blob-dir-fault",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+
+    let mut c = controller();
+    let processor = add_processor(&mut c, "a", resolved("a"));
+    let mut port = MockPort::default();
+    port.bind_all(c.live(), &[processor]);
+    port.captures.insert(
+        processor,
+        Ok(MockPort::capture_ok(
+            b"directory-fault-state",
+            StateCaptureQuality::Coordinated,
+        )),
+    );
+    let restored = Rc::clone(&port.restored);
+
+    let store = DirectoryPluginStateStore::create(&root).unwrap();
+    let mut session = PluginStateSession::new(port, store);
+    let receipt = session
+        .save(&save_request(&c, StateQualityPolicy::Standard))
+        .unwrap();
+    let manifest_name = receipt.manifest_name.clone().unwrap();
+    let manifest: PluginStateManifest = serde_json::from_slice(
+        &std::fs::read(root.join("manifests").join(&manifest_name)).unwrap(),
+    )
+    .unwrap();
+    let digest = match &manifest.entries[0].outcome {
+        PluginStateOutcome::Captured { blob_digest, .. } => *blob_digest,
+        other => panic!("expected captured blob outcome, got {other:?}"),
+    };
+    let blob_path = root.join("blobs").join(digest_hex(&digest));
+    assert_eq!(
+        std::fs::read(&blob_path).unwrap(),
+        b"directory-fault-state",
+        "positive control readback"
+    );
+
+    let positive_plan = session
+        .prepare_restore_with_policy(
+            &PluginStateRestoreRequest {
+                manifest: Some(manifest_name.clone()),
+                project: c.live(),
+            },
+            StateQualityPolicy::Standard,
+        )
+        .unwrap();
+    assert!(matches!(
+        positive_plan.records[0].action,
+        synvelis_project::plugin_state::PluginStateRestorePlanAction::Apply { .. }
+    ));
+
+    std::fs::remove_file(&blob_path).unwrap();
+    std::fs::create_dir(&blob_path).unwrap();
+    assert!(
+        std::fs::read(&blob_path).is_err(),
+        "directory replacement must make blob bytes unreadable"
+    );
+
+    let fault_plan = session
+        .prepare_restore_with_policy(
+            &PluginStateRestoreRequest {
+                manifest: Some(manifest_name),
+                project: c.live(),
+            },
+            StateQualityPolicy::Standard,
+        )
+        .unwrap();
+    match &fault_plan.records[0].action {
+        synvelis_project::plugin_state::PluginStateRestorePlanAction::Skip {
+            outcome:
+                PluginStateRestoreOutcome::StoreFailed {
+                    operation: PluginStateStoreOperation::BlobRead,
+                    ..
+                },
+        } => {}
+        other => panic!("expected typed StoreFailed/blob_read, got {other:?}"),
+    }
+    assert!(!matches!(
+        fault_plan.records[0].action,
+        synvelis_project::plugin_state::PluginStateRestorePlanAction::Skip {
+            outcome: PluginStateRestoreOutcome::Failed {
+                kind: PluginStateFailureKind::Missing,
+            },
+        }
+    ));
+    assert!(
+        restored.borrow().is_empty(),
+        "planning must not reach the restore hook"
+    );
+
+    let _ = std::fs::remove_dir(&blob_path);
+    let _ = std::fs::remove_dir_all(&root);
+}

@@ -1,0 +1,25 @@
+[test] $ cargo test --locked -p synvelis-app --lib composition
+   Compiling synvelis-app v0.1.0 (G:\orca\workspaces\synvelis\sv128-tim04-fault-oracles\crates\synvelis-app)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 8.02s
+     Running unittests src\lib.rs (target\debug\deps\synvelis_app-89ca70cff422ffab.exe)
+
+running 14 tests
+test composition::tests::pre_execution_exact_causes_map_to_distinct_top_level_reasons ... ok
+test composition::tests::same_instance_resolution_retired_handle_is_fail_closed ... ok
+test composition::tests::same_instance_resolution_identity_drift_is_fail_closed ... ok
+test composition::tests::same_instance_resolution_unknown_id_is_unknown_instance ... ok
+test composition::tests::same_instance_resolution_vends_only_the_matching_live_endpoint ... ok
+test composition::tests::same_instance_resolution_missing_or_foreign_endpoint_is_unavailable ... ok
+test composition::tests::current_post_restore_enumeration_positive_control_is_not_degraded ... ok
+test composition::tests::reenumerate_error_is_failed_enumeration_and_blocks_reactivation ... ok
+test composition::tests::stale_control_generation_blocks_bytes_before_lifecycle ... ok
+test composition::tests::unknown_post_restore_enumeration_applies_bytes_but_is_degraded ... ok
+test composition::tests::invalidated_post_restore_enumeration_applies_bytes_but_is_degraded ... ok
+test composition::tests::restore_endpoint_absence_is_typed_unavailable_before_lifecycle ... ok
+test composition::tests::multi_record_endpoint_partial_applies_only_available_bytes ... ok
+test composition::tests::non_current_post_restore_enumeration_applies_bytes_but_is_degraded ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.00s
+
+mbx[cache]: 0 hits, 0 misses, 1 incremental; 0 B downloaded, 0 B uploaded, 0 B stored locally
+mbx[savings]: 7d 15h of compiling skipped across 14805 builds. rustc suspects nothing.
