@@ -17,13 +17,13 @@ round-5 では lint/compile の確認を実行しないまま pass と記載す�
 
 | 検証 | 実行方法 | 結果 |
 | --- | --- | --- |
-| `mise run lint synvelis-app` | dispatch worktree(HEAD = `443b10cd` と同一 tree)で直接実行 | exit 0(2026-12-07 round-6)。machine-checkable な raw log/.exit は round-8 で final HEAD にて再実行した `lane-logs/lane05-lint-app-final.log`(exit 0)が証拠 |
+| `mise run lint synvelis-app` | round-6: dispatch worktree(HEAD = `443b10cd` と同一 tree)で直接実行、exit 0。round-8: round-7 head `0c34d7d4` と同一の clean tree で再実行、exit 0 | machine-checkable な raw log/.exit は round-8 実行の `lane-logs/lane05-lint-app-final.log`(exit 0、start header HEAD=`0c34d7d4`)。round-8 commit `b48a9e5e` 自体は evidence/docs-only commit であり measurement surface diff ゼロ — lane は final head 自身ではなく `0c34d7d4` の tree で実行された |
 | lane25 S1 matrix canonical | `mise run test ... -- --ignored`(単一 separator) | exit 1 — mise が separator を剥がし cargo が `--ignored` を自引数として拒否する既知 InfrastructureFailure。raw log `lane-logs/lane25-s1-matrix-canonical.log` |
 | lane25 S1 matrix aux | 二重 separator shape | exit 0。raw log `lane-logs/lane25-s1-matrix-aux.log` |
 | lane26 S2 matrix canonical | 同上 | exit 1 InfrastructureFailure。raw log `lane-logs/lane26-s2-matrix-canonical.log` |
 | lane26 S2 matrix aux | 同上 | exit 0。raw log `lane-logs/lane26-s2-matrix-aux.log` |
-| lane27 negative matrix canonical | 同上 | exit 1 InfrastructureFailure。raw log `lane-logs/lane27-negative-matrix-canonical.log` |
-| lane27 negative matrix aux | 同上 | exit 0 — negative matrix 証拠を再生成。rows 内 `synvelis_sha` = `443b10cd...` で一致を確認済み |
+| lane27 negative matrix canonical | round-6: `mise run test --locked -p synvelis-app ... -- --ignored`(HEAD `443b10cd`)、round-8: documented shape `mise run test synvelis-app --test tim03_l1_scheduled_negative -- --ignored` を round-7 head `0c34d7d4` の tree で再実行(lane25/26 canonical と同一 shape) | いずれも exit 1 InfrastructureFailure。現行 raw log `lane-logs/lane27-negative-matrix-canonical.log` は round-8 実行(start header HEAD=`0c34d7d4`) |
+| lane27 negative matrix aux | **direct cargo shape** `cargo test --locked -p synvelis-app --test tim03_l1_scheduled_negative -- --ignored --test-threads=1 --nocapture`(doubled-separator mise ではない)を round-6 measurement HEAD `443b10cd` で実行 | exit 0 — negative matrix 証拠を再生成。rows 内 `synvelis_sha` = `443b10cd...` で一致を確認済み。doubled-separator mise shape は round-5 で試行済み(当時の HEAD `e65c8193` で exit 0)であり両 shape とも補助証拠として機能するが、現行証拠の実行 shape は direct cargo である |
 | fmt mirror | exact-commit worktree(後述) | exit 0 |
 
 lane 2-24・28(round-3 系列・HEAD `24ba5a01` 保持)は round-6 では再実行していない。再実行していない lane を最終 HEAD 検証済みとは記載しない。
@@ -33,7 +33,8 @@ lane 2-24・28(round-3 系列・HEAD `24ba5a01` 保持)は round-6 では再実�
 系列は混在しており、lane ごとの実行 HEAD は次のとおりである(lane-logs の start header が個別証拠)。
 
 - lane 1(canonical)・2〜24・28: round-3 単一系列、HEAD `24ba5a012ddb26ab37fef38d42a59414e4837ea6`(2026-12-06 22:49-23:38Z)
-- lane 25-27 matrix canonical/aux・fmt mirror・lint: round-6 measurement HEAD `443b10cdc228f0669b602feaf4add01e78bbb1a7` で実行
+- lane 25/26 matrix canonical/aux・lane27 matrix aux・fmt mirror・lint(round-6): round-6 measurement HEAD `443b10cdc228f0669b602feaf4add01e78bbb1a7` で実行
+- lane27 matrix canonical(現行 raw log)と lane05-lint-app-final: round-8 に round-7 head `0c34d7d4f30681915054e35ae363bec86924e9da` と同一の clean tree で実行(round-8 commit `b48a9e5e` は evidence/docs-only commit で measurement surface diff ゼロ。これらの lane は final head 自身ではなく `0c34d7d4` の tree で実行された)
 - evidence rows 内の `synvelis_sha` は matrix 実行時の runtime HEAD であり measurement HEAD と一致する
 
 「matrix test 修正が lane 2-24 に影響しない」という説明の正確な scope: 影響しないのは **lane 2-24 が実行する test binary の runtime 意味論** である。根拠は (a) 当該 test は `--ignored` artifact-dependent lane で lane 2-24 では起動されない、(b) 修正は test コードのみで product code(`src/`)に触れない。compile 対象には含まれるため、compile/lint の通過は意味論不変の根拠にはならないが、round-6 で実際に lint exit 0 を確認した上で、それでもなお round-3 系列の lane 2-24 証拠は `24ba5a01` 時点のものとして区別して記録する。この主張は runtime 意味論に限定されたものであり、それ以上の一般化はしない。

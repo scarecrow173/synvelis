@@ -11,7 +11,7 @@ canonical command `mise run test synvelis-app --test tim03_l1_scheduled_negative
 
 ## artifact semantic evidence の実行 shape
 
-doubled-separator shape `mise run test synvelis-app --test tim03_l1_scheduled_negative -- -- --ignored --test-threads=1 --nocapture` を使い、mise が 1 つの `--` を剥がしても cargo へ separator が残ることを期待する。この shape で artifact matrix の semantic evidence を取得した場合、それは canonical lane verdict ではなく artifact semantic verdict にだけ使い、「補助証拠(canonical = mise)」と明記する。doubled-separator も失敗した場合は direct cargo fallback を同じ区別で記録する。
+lane27 negative matrix の現行 semantic evidence は **direct cargo shape** `cargo test --locked -p synvelis-app --test tim03_l1_scheduled_negative -- --ignored --test-threads=1 --nocapture` で取得した(round-6 measurement HEAD `443b10cd`、exit 0)。doubled-separator mise shape `mise run test synvelis-app --test tim03_l1_scheduled_negative -- -- --ignored ...` も round-5 で試行しており、当時の HEAD `e65c8193` で exit 0 を確認している — つまり両 shape とも補助証拠として機能するが、現行 rows を生成した実行 shape は direct cargo である。lane25/26(S1/S2 matrix)の aux は doubled-separator mise shape で実行しており、lane ごとに補助 shape が異なるため ledger の各行に実コマンドを記録する。いずれの shape も canonical lane verdict ではなく artifact semantic verdict にだけ使い、canonical は InfrastructureFailure のまま正直に記録する。
 
 ## mise.toml 非変更の理由
 
