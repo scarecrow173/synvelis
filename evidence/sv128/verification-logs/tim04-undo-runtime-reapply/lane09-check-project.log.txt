@@ -1,0 +1,15 @@
+[check] $ cargo check --locked --all-targets -p synvelis-project
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling num-traits v0.2.19
+    Checking windows-sys v0.61.2
+    Checking ruviform-io-file v0.1.0 (https://github.com/scarecrow173/ruviform.git#437aaa8a)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\437aaa8\crates\ruviform-io-file\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\437aaa8\crates\ruviform-io-file\src\lib.rs
+   Compiling syn v3.0.9
+   Compiling serde_derive v1.0.229
+    Checking serde v1.0.229
+    Checking synvelis-project v0.1.0 (G:\orca\workspaces\synvelis\sv128-tim04-undo-redo\crates\synvelis-project)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 5.01s
+mbx[cache]: 84 hits, 1 misses; 0 B downloaded, 0 B uploaded, 3.8 KiB stored locally
+mbx[savings]: 43.2 TiB logical tidied away. you may continue not thinking about it.
