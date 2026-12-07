@@ -1,0 +1,27 @@
+[test] $ cargo test --locked -p synvelis-app --test tim04_restore_at_attach -- --test-threads=1 --nocapture
+   Compiling synvelis-app v0.1.0 (G:\orca\workspaces\synvelis\sv128-tim04-fault-oracles\crates\synvelis-app)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 13.46s
+     Running tests\tim04_restore_at_attach.rs (target\debug\deps\tim04_restore_at_attach-488cdb304480961b.exe)
+
+running 15 tests
+test activate_failure_during_restore_stops_before_start_processing ... ok
+test best_effort_capture_quality_is_degraded_not_restored ... ok
+test boot_composition_after_project_open_restores_saved_state ... ok
+test bundle_blob_filesystem_read_fault_is_typed_store_failure ... ok
+test corrupt_blob_is_failed_pre_execution_restore_not_restored ... ok
+test coverage_gap_only_is_degraded_without_blocking_byte_application ... ok
+test empty_registry_after_saved_state_is_artifact_unavailable_not_success ... ok
+test missing_blob_is_distinct_pre_execution_restore_failure ... ok
+test mixed_unsupported_processor_is_partial_not_restored ... ok
+test project_new_is_typed_noop_and_missing_saved_state_is_typed_skip ... ok
+test project_open_uses_same_restore_receipt_vocabulary ... mbx[progress]: 15s elapsed; 0 hits, 0 misses, 0 bypassed, 1 not looked up; ~0s compiler work saved
+ok
+test project_reload_restores_saved_state_through_lifecycle_receipt ... ok
+test restore_hook_failure_is_failed_lifecycle_not_partial_success ... ok
+test stable_identity_mismatch_is_binding_unavailable_not_store_failure ... ok
+test start_failure_during_restore_stops_after_activate ... ok
+
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.95s
+
+mbx[cache]: 0 hits, 0 misses, 1 not looked up, 2 incremental; 0 B downloaded, 0 B uploaded, 0 B stored locally
+mbx[savings]: 7d 15h of rustc's calendar cleared across 14806 builds.

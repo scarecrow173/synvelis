@@ -1,0 +1,6 @@
+[check] $ cargo check --locked --all-targets -p synvelis-app
+    Checking synvelis-app v0.1.0 (G:\orca\workspaces\synvelis\sv128-tim04-fault-oracles\crates\synvelis-app)
+mbx[progress]: 15s elapsed; 0 hits, 0 misses, 0 bypassed, 89 not looked up; ~0s compiler work saved
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 15.44s
+mbx[cache]: 0 hits, 0 misses, 89 not looked up, 91 incremental; 0 B downloaded, 0 B uploaded, 0 B stored locally
+mbx[savings]: 42.7 TiB logical tidied away. you may continue not thinking about it.

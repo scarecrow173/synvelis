@@ -318,6 +318,7 @@ Directory: `docs/specs`
 | SPEC-Sv128Tim04UndoHistoryProvenance01 | sv128 TIM-04 undo/history provenance metadata foundation | approved | [tim04-undo-history-provenance.md](./tim04-undo-history-provenance.md) |
 | SPEC-Sv128Tim04RestoreAtAttach01 | sv128 TIM-04 restore-at-attach | approved | [tim04-restore-at-attach.md](./tim04-restore-at-attach.md) |
 | SPEC-s3n127a4t8m2r6g0d1 | TIM-03 S3 negative rows and RT allocation guard | approved | [tim03-s3-negative-rt-guard.md](./tim03-s3-negative-rt-guard.md) |
+| SPEC-Sv128Tim04RestoreFaultOracles01 | sv128 TIM-04 restore fault oracles | approved | [tim04-restore-fault-oracles.md](./tim04-restore-fault-oracles.md) |
 
 ## Settled <!-- doc-suite:settled-index -->
 
