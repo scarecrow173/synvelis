@@ -1,0 +1,12 @@
+start: 2026-12-07T01:42:40Z HEAD=443b10cdc228f0669b602feaf4add01e78bbb1a7
+[test] $ cargo test --locked -p synvelis-app --test tim03_l1_scheduled_plan_install --ignored --test-threads=1 --nocapture
+error: unexpected argument '--ignored' found
+
+  tip: a similar argument exists: '--ignore-rust-version'
+  tip: to pass '--ignored' as a value, use '-- --ignored'
+
+Usage: cargo.exe test --locked --package [<SPEC>] --test [<NAME>] --ignore-rust-version [TESTNAME] [-- [ARGS]...]
+
+For more information, try '--help'.
+[test] ERROR task failed
+end: 2026-12-07T01:42:41Z exit=1

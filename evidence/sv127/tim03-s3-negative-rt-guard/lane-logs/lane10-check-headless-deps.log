@@ -1,0 +1,5 @@
+== lane10-check-headless-deps: mise run check-headless-deps ==
+start: 2026-12-06T23:33:59Z HEAD=24ba5a012ddb26ab37fef38d42a59414e4837ea6
+[check-headless-deps] $ node tools/check-headless-deps.mjs
+check-headless-deps: no GUI framework deps in 12 headless crates
+end: 2026-12-06T23:34:08Z exit=0

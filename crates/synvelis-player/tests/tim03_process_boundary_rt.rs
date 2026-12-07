@@ -458,3 +458,59 @@ fn rt_alloc_oracle_detects_caller_thread_allocation() {
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+/// TIM-03 S3 RT allocation guard for the scheduled-install path: control
+/// messages enqueued before the measured window are drained, vault-committed
+/// and scheduler-applied inside `RtRuntime::process` during the measured
+/// callbacks. Control-thread staging (plan building, `install_plan`
+/// enqueue) stays outside the window; only the RT callback work is measured.
+#[test]
+fn rt_scheduled_install_drain_apply_alloc_free() {
+    let (mut control, mut drive, log) = fixture();
+    control.request(TransportCommand::Play, 0).unwrap();
+    // Looping [0,128) makes the plan event at position 32 recur every
+    // wrap, so the scheduled install exercised inside the measured
+    // window leaves observable delivery evidence.
+    control
+        .request(TransportCommand::SetLoop(loop_range(0, 128)), 0)
+        .unwrap();
+
+    // Warm-up without any plan install: activation, slot configuration
+    // and first-touch paths stay outside the measured window.
+    for _ in 0..8 {
+        drive.process(256);
+    }
+
+    // Control-thread staging (non-RT, allocation permitted): eight plans
+    // due as soon as drained. Their drain, vault commit and scheduler
+    // apply all happen inside the measured callbacks below.
+    for generation in 1..=8_u64 {
+        let mut pb = control.plan_builder(PlanGeneration::new(generation));
+        pb.event(
+            t(32),
+            1,
+            EventKind::ParamValue(ParamEvent {
+                param_id: ParamId(7),
+                value: ParamValue::new(0.5).unwrap(),
+            }),
+        )
+        .unwrap();
+        control.install_plan(Arc::new(pb.build()), 0).unwrap();
+    }
+
+    assert_no_alloc::permit_alloc(|| {});
+    assert_no_alloc::assert_no_alloc(|| {});
+    assert_no_alloc::assert_no_alloc(|| {
+        for _ in 0..64 {
+            drive.process(256);
+        }
+    });
+
+    // Behavioural evidence: the scheduled param events reached the plugin,
+    // so the measured window really contained the scheduled-install path.
+    let log = log.lock().unwrap();
+    assert!(
+        (0..log.len).any(|i| log.calls[i].n_params > 0),
+        "scheduled install events must deliver inside the measured window"
+    );
+}

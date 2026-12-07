@@ -1853,6 +1853,21 @@ impl RoutingControlDispatch {
         )
     }
 
+    /// Reads the consumer-owned scheduled plan install ledger for one
+    /// surface node — attribution evidence for scheduled install
+    /// outcomes, not event delivery evidence. Returns `None` when no
+    /// surface is attached or `processor` is not a plugin-backed node
+    /// on it, fail-closed like [`Self::observe_cycle`]. Non-RT only.
+    #[must_use]
+    pub fn scheduled_install_records(
+        &self,
+        processor: ProcessorId,
+    ) -> Option<Vec<crate::dispatch::PlanInstallRecord>> {
+        let surface = self.surface.as_ref()?;
+        let node = surface.nodes.get(&processor)?;
+        Some(node.dispatch.scheduled_install_records())
+    }
+
     /// Advances every surface node's dispatch ledger through one
     /// physical call window — the per-block observation the RT run
     /// loop needs — deriving each node's [`TransportSpan`] from its

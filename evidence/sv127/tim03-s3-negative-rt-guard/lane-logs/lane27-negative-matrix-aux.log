@@ -1,0 +1,17 @@
+start: 2026-12-07T01:40:50Z HEAD=443b10cdc228f0669b602feaf4add01e78bbb1a7
+   Compiling synvelis-app v0.1.0 (G:\orca\workspaces\synvelis\sv127-tim03-s3\crates\synvelis-app)
+mbx[progress]: 15s elapsed; 0 hits, 0 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 19.26s
+     Running tests\tim03_l1_scheduled_negative.rs (target\debug\deps\tim03_l1_scheduled_negative-956dffa491cfbbff.exe)
+
+running 2 tests
+test clap_scheduled_negative ... tim03-l1-scheduled-negative {"descriptor":{"id":"org.ruviform-test.clap-test-instrument","name":"test_instrument"},"evidence_path":"G:\\orca\\workspaces\\synvelis\\sv127-tim03-s3\\crates\\synvelis-app\\../..\\evidence/sv127/tim03-s3-scheduled-negative\\clap.jsonl","fake_evidence_promoted":false,"format":"clap","pass_rows":12,"rows":22,"schema":"tim03-arbitrary-interior-scheduling/v1"}
+ok
+test vst3_scheduled_negative ... tim03-l1-scheduled-negative {"descriptor":{"id":"931c7e4a5f8d462be9a37c815f2d8b64","name":"test_instrument"},"evidence_path":"G:\\orca\\workspaces\\synvelis\\sv127-tim03-s3\\crates\\synvelis-app\\../..\\evidence/sv127/tim03-s3-scheduled-negative\\vst3.jsonl","fake_evidence_promoted":false,"format":"vst3","pass_rows":12,"rows":22,"schema":"tim03-arbitrary-interior-scheduling/v1"}
+ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.60s
+
+mbx[cache]: 0 hits, 0 misses, 1 incremental; 0 B downloaded, 0 B uploaded, 0 B stored locally
+mbx[savings]: 1.1 TiB of outputs materialized without a copy. the copy machine stays off.
+end: 2026-12-07T01:41:17Z exit=0
