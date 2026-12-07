@@ -1176,6 +1176,12 @@ impl PluginStateCaptureComposition {
             .map(|_| ())
     }
 
+    fn restore_process_config(&self) -> Option<ProcessConfig> {
+        let sample_rate = SampleRate::new(self.geometry.sample_rate).ok()?;
+        let max_frames = u32::try_from(self.geometry.block_frames).ok()?;
+        ProcessConfig::new(sample_rate, 1, max_frames).ok()
+    }
+
     fn execute_restore_record(
         &self,
         project: &Project,
@@ -1225,13 +1231,7 @@ impl PluginStateCaptureComposition {
                 Some(ProjectEngineStateRestoreEndpointRejection::ControlGenerationMismatch),
             );
         }
-        let Ok(sample_rate) = SampleRate::new(self.geometry.sample_rate) else {
-            return not_attempted(ProjectEngineStateRestoreRecordOutcome::Failed, None, None);
-        };
-        let Ok(max_frames) = u32::try_from(self.geometry.block_frames) else {
-            return not_attempted(ProjectEngineStateRestoreRecordOutcome::Failed, None, None);
-        };
-        let Ok(config) = ProcessConfig::new(sample_rate, 1, max_frames) else {
+        let Some(config) = self.restore_process_config() else {
             return not_attempted(ProjectEngineStateRestoreRecordOutcome::Failed, None, None);
         };
 
@@ -3173,11 +3173,13 @@ mod tests {
         }
     }
 
-    fn host_with_processing_state_instance() -> (
+    type ProcessingStateInstance = (
         Rc<RefCell<PluginHost>>,
         PluginHandle,
         Rc<RefCell<Vec<Vec<u8>>>>,
-    ) {
+    );
+
+    fn host_with_processing_state_instance() -> ProcessingStateInstance {
         let restored = Rc::new(RefCell::new(Vec::new()));
         let mut host = PluginHost::new();
         host.register_factory(Box::new(UnitStateFactory {
