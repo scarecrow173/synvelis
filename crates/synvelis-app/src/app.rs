@@ -61,6 +61,7 @@ use synvelis_workspace::{
 
 use crate::composition::{
     PluginStateCaptureComposition, PluginStateCoverageIssue, ProjectEngineStateRestoreReceipt,
+    ProjectUndoRedoStateRestoreReceipt,
 };
 use crate::engine::{SessionRoutingControl, SessionRoutingEngine};
 use crate::error::AppError;
@@ -555,6 +556,9 @@ pub struct SynvelisApp {
     /// in this process. Surfaced verbatim in `project_info`; `None`
     /// means no fresh attach restore receipt exists.
     last_plugin_state_restore: Option<ProjectEngineStateRestoreReceipt>,
+    /// Additive undo/redo runtime continuity evidence. Internal/headless
+    /// evidence only; not a stable wire contract.
+    last_plugin_state_undo_restore: Option<ProjectUndoRedoStateRestoreReceipt>,
     /// Last published main-screen display state — shared with the
     /// composition root, refreshed after every service op (project
     /// length + arrangement rows here) and every UI pump
@@ -679,6 +683,7 @@ impl SynvelisApp {
             composition_plugin_editor_host: false,
             last_plugin_state_save: None,
             last_plugin_state_restore: None,
+            last_plugin_state_undo_restore: None,
             main_screen: Rc::new(RefCell::new(MainScreenState::default())),
             vcs_backend: None,
             vcs_screens: Rc::new(RefCell::new(BTreeMap::new())),
@@ -1294,6 +1299,15 @@ impl SynvelisApp {
         self.last_plugin_state_restore = Some(receipt);
     }
 
+    /// Records the most recent undo/redo runtime continuity receipt.
+    pub(crate) fn set_last_plugin_state_undo_restore(
+        &mut self,
+        receipt: ProjectUndoRedoStateRestoreReceipt,
+    ) {
+        self.last_plugin_state_restore = Some(receipt.state_restore.clone());
+        self.last_plugin_state_undo_restore = Some(receipt);
+    }
+
     /// Installs the [`PluginEditorHost`] seam the `syn.plugin_dock.*`
     /// ops borrow per command (SV-GPUI-02 headless slice,
     /// synvelis#176): the adapter resolves stable instance identities
@@ -1695,6 +1709,7 @@ impl SynvelisApp {
         self.clear_composition_plugin_editor_host();
         self.last_plugin_state_save = None;
         self.last_plugin_state_restore = None;
+        self.last_plugin_state_undo_restore = None;
         // Drain evidence is session-scoped — a report recorded
         // against the destroyed engine's surface must never surface
         // beside `engine: false` on `syn.control.status`.
@@ -1783,6 +1798,7 @@ impl SynvelisApp {
         self.clear_composition_plugin_editor_host();
         self.last_plugin_state_save = None;
         self.last_plugin_state_restore = None;
+        self.last_plugin_state_undo_restore = None;
         // Same session-scoped evidence rule as `project_new_inner`.
         self.ui.last_control_drain = synvelis_player::ReportDrainReport::default();
         // Same stale-gesture rule as `project_new_inner`.
@@ -2140,6 +2156,11 @@ impl SynvelisApp {
             && let Ok(value) = serde_json::to_value(receipt)
         {
             info["plugin_state_restore"] = value;
+        }
+        if let Some(receipt) = &self.last_plugin_state_undo_restore
+            && let Ok(value) = serde_json::to_value(receipt)
+        {
+            info["plugin_state_undo_restore"] = value;
         }
         info
     }
