@@ -30,14 +30,17 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use ruviform_audio_core::{AudioFormat, ChannelLayout, SampleFormat, SampleRate};
+use ruviform_audio_plugin_bridge::{AttachConfig, AttachError, AttachOptions, attach_with_options};
 use ruviform_graph::{GraphBuilder, NodeDef, NodeId, NodeKind};
-use ruviform_media_core::{BlockContract, DeliveryPolicy, InBlockTransportSupport, ScheduleBudget};
+use ruviform_media_core::{
+    BlockContract, DeliveryPolicy, InBlockTransportSupport, ScheduleBudget, TimeBase,
+};
 use ruviform_plugin_core::{
     BufferView, BufferViewMut, BusDescriptor, BusDirection, BusRole, ErasedPlugin, EventList,
     ParamInfo, Plugin, PluginDescriptor, PluginFactory, PluginProcessor, PrepareError,
     ProcessConfig, ProcessContext, ProcessResult, TransportInfo, erase, erase_sendable,
 };
-use ruviform_plugin_host::PluginHost;
+use ruviform_plugin_host::{EndpointBounds, HostCommand, HostError, HostReply, PluginHost};
 use synvelis_player::{
     BoundaryDeclaration, DegradedConsent, ExecutionMode, PluginHostProcessors,
     ProcessBoundaryError, ProcessCapability, ProcessorConnectError, ProcessorConnectRequest,
@@ -462,4 +465,62 @@ fn tim03_aw_connect_declaration_scoped_per_processor() {
     adapter
         .connect(connect_request(plain, BuildMode::Realtime))
         .unwrap();
+}
+
+/// The frame-indexed contract is not a compatibility fallback: when it is
+/// requested on an in-process L0 endpoint, upstream rejects the attach before
+/// endpoint mutation instead of silently downgrading to legacy PCM delivery.
+/// This pins the consumer's fail-closed boundary; production L1 opt-in routing
+/// is covered by the host-adapter unit tests and the real-ABI S1 matrix.
+#[test]
+fn tim03_aw_frame_indexed_l0_rejected_fail_closed() {
+    let mut host = PluginHost::new();
+    host.register_factory(Box::new(GainFactory {
+        tally: Tally::default(),
+    }));
+    let handle = match host
+        .execute(HostCommand::Instantiate {
+            plugin_id: DESCRIPTOR.id.to_owned(),
+        })
+        .unwrap()
+    {
+        HostReply::Instantiated { handle } => handle,
+        other => panic!("unexpected instantiate reply: {other:?}"),
+    };
+    for command in [
+        HostCommand::Initialize { handle },
+        HostCommand::Activate {
+            handle,
+            config: ProcessConfig::new(SampleRate::new(48_000).unwrap(), 1, 256).unwrap(),
+        },
+        HostCommand::StartProcessing { handle },
+    ] {
+        assert!(matches!(host.execute(command), Ok(HostReply::Ok)));
+    }
+    let process_config = ProcessConfig::new(SampleRate::new(48_000).unwrap(), 1, 256).unwrap();
+    let config = AttachConfig {
+        buses: BUSES.to_vec(),
+        port_format: fmt(),
+        bounds: EndpointBounds {
+            max_frames: 256,
+            channels: 2,
+        },
+        process_config,
+        frame_base: TimeBase::sample_rate(48_000).unwrap(),
+        policy: DeliveryPolicy::Exact,
+        budget: ScheduleBudget::default(),
+        input: None,
+    };
+
+    let result = attach_with_options(
+        &mut host,
+        handle,
+        &config,
+        AttachOptions::frame_indexed_pcm_v1(),
+    );
+
+    assert!(
+        matches!(result, Err(AttachError::Host(HostError::Unsupported))),
+        "L0 frame-indexed attach must be a defined pre-mutation rejection"
+    );
 }

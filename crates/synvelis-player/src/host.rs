@@ -24,7 +24,7 @@
 //! threads is out of this slice's contract.
 
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use ruviform_audio::typed::GraphProcessor;
@@ -32,8 +32,8 @@ use ruviform_audio_core::AudioFormat;
 use ruviform_audio_core::device::DeviceError;
 use ruviform_audio_core::midi_input::MidiInput;
 use ruviform_audio_plugin_bridge::{
-    AttachConfig, AttachError, InputConfig, InputTx, OfflineRenderAttestation, PluginNodeControl,
-    PumpStats, attach, attach_with_offline_attestation,
+    AttachConfig, AttachError, AttachOptions, InputConfig, InputTx, OfflineRenderAttestation,
+    PluginNodeControl, PumpStats, attach_with_offline_attestation_and_options, attach_with_options,
 };
 use ruviform_graph::NodeId;
 use ruviform_media_core::{DeliveryPolicy, InBlockTransportSupport, ScheduleBudget, TimeBase};
@@ -707,6 +707,11 @@ pub struct PluginHostProcessors {
     /// live MIDI input を opt-in した processor の attach config。
     /// registration drift は `registration_epoch` で publish gate に見える。
     inputs: BTreeMap<ProcessorId, InputConfig>,
+    /// production composition が登録した L1 out-of-process route の
+    /// descriptor id。`connect` はこの集合に属する route だけへ
+    /// `l1.frame_indexed_pcm.v1` を明示要求し、manual registration や
+    /// in-process route へ暗黙適用しない。
+    frame_indexed_pcm_routes: BTreeSet<String>,
     /// attach 済み input の generation lifetime registry。lease teardown
     /// と同じ境界で退役する。
     live_inputs: LiveMidiInputRegistry,
@@ -740,6 +745,7 @@ impl PluginHostProcessors {
             offline_attestation: None,
             boundaries: BTreeMap::new(),
             inputs: BTreeMap::new(),
+            frame_indexed_pcm_routes: BTreeSet::new(),
             live_inputs: LiveMidiInputRegistry::new(),
             catalogs: BTreeMap::new(),
             vendored: Rc::new(RefCell::new(BTreeMap::new())),
@@ -931,10 +937,14 @@ impl PluginHostProcessors {
         for factory in factories {
             host.register_factory(factory);
         }
+        let mut frame_indexed_pcm_routes = BTreeSet::new();
         for spec in out_of_process {
+            frame_indexed_pcm_routes.insert(spec.descriptor.id.to_owned());
             host.register_out_of_process(spec)?;
         }
-        Ok(Self::new(host))
+        let mut processors = Self::new(host);
+        processors.frame_indexed_pcm_routes = frame_indexed_pcm_routes;
+        Ok(processors)
     }
 
     /// The periodic plugin→host report drain over the same shared
@@ -1063,6 +1073,9 @@ impl PluginHostProcessors {
         {
             return Err(ProcessorConnectError::Invalid);
         }
+        let frame_indexed_pcm = self
+            .frame_indexed_pcm_routes
+            .contains(plugin.descriptor.as_str());
         let mut host = self.host.borrow_mut();
         let handle = instantiate(&mut host, plugin)?;
         // From here on the instance exists — every failure path must
@@ -1074,6 +1087,7 @@ impl PluginHostProcessors {
             process_config,
             delivery,
             input,
+            frame_indexed_pcm,
             self.offline_attestation.as_deref_mut(),
         );
         match result {
@@ -1244,6 +1258,7 @@ fn connect_attached(
     process_config: ProcessConfig,
     delivery: Option<AttachDelivery>,
     input: Option<InputConfig>,
+    frame_indexed_pcm: bool,
     offline_attestation: Option<&mut OfflineAttestationSource>,
 ) -> Result<ruviform_audio_plugin_bridge::Attached, ProcessorConnectError> {
     exec(host, HostCommand::Initialize { handle }).map_err(lifecycle)?;
@@ -1288,9 +1303,20 @@ fn connect_attached(
     } else {
         None
     };
+    let options = if frame_indexed_pcm {
+        AttachOptions::frame_indexed_pcm_v1()
+    } else {
+        AttachOptions::legacy()
+    };
     let attached = match attestation {
-        Some(attestation) => attach_with_offline_attestation(host, handle, &config, &attestation),
-        None => attach(host, handle, &config),
+        Some(attestation) => attach_with_offline_attestation_and_options(
+            host,
+            handle,
+            &config,
+            &attestation,
+            options,
+        ),
+        None => attach_with_options(host, handle, &config, options),
     }
     .map_err(|error| attach_error(&error))?;
     // upstream attach currently always honors this pair. Validate at the
@@ -1415,5 +1441,53 @@ fn teardown(host: &mut PluginHost, handle: PluginHandle) {
         HostCommand::Destroy { handle },
     ] {
         let _ = host.execute(command);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ruviform_plugin_core::PluginDescriptor;
+
+    const L1_DESCRIPTOR: PluginDescriptor = PluginDescriptor {
+        id: "org.synvelis.test.frame-indexed-l1",
+        name: "Frame Indexed L1",
+        vendor: "Synvelis",
+        version: "0.1.0",
+        features: &[],
+    };
+
+    fn l1_spec() -> OutOfProcessSpec {
+        OutOfProcessSpec::new(L1_DESCRIPTOR, std::ffi::OsString::from("unused-runner"))
+    }
+
+    #[test]
+    fn product_l1_route_is_the_frame_indexed_opt_in_route() {
+        let processors = PluginHostProcessors::product_with_out_of_process(
+            Vec::<Box<dyn PluginFactory>>::new(),
+            vec![l1_spec()],
+        )
+        .unwrap();
+
+        assert!(
+            processors
+                .frame_indexed_pcm_routes
+                .contains(L1_DESCRIPTOR.id)
+        );
+        assert!(
+            !processors
+                .frame_indexed_pcm_routes
+                .contains("org.synvelis.test.in-process")
+        );
+    }
+
+    #[test]
+    fn manual_l1_registration_is_not_implicitly_upgraded() {
+        let mut host = PluginHost::new();
+        host.register_out_of_process(l1_spec()).unwrap();
+
+        let processors = PluginHostProcessors::new(host);
+
+        assert!(processors.frame_indexed_pcm_routes.is_empty());
     }
 }
