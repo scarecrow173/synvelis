@@ -46,8 +46,8 @@ use synvelis_player::{
     ProcessorHost,
 };
 use synvelis_project::{
-    BuildBudget, BuildMode, ProbeTracePort, ProcessorBinding, ProcessorId, Project,
-    RoutingActivationState, RuntimeClockEpochRef, RuntimeInstanceId,
+    BuildBudget, BuildMode, ContentDigest, PluginStateStore, ProbeTracePort, ProcessorBinding,
+    ProcessorId, Project, RoutingActivationState, RuntimeClockEpochRef, RuntimeInstanceId,
 };
 use synvelis_workspace::EnginePort;
 use synvelis_workspace::script_editor::{
@@ -365,6 +365,8 @@ impl std::error::Error for ProductRoutingCompositionError {}
 #[derive(Copy, Clone, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProjectEngineReattachOperation {
+    /// Initial application boot composition.
+    Boot,
     /// `syn.project.new`.
     New,
     /// `syn.project.open`.
@@ -466,6 +468,283 @@ pub enum ProjectEnginePairingState {
     NotInstalled,
 }
 
+/// Selection verdict for saved plugin-state bytes at a fresh attach.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectEngineStateRestoreSelection {
+    /// Selection was not reached.
+    NotAttempted,
+    /// Selection does not apply to this operation/project shape.
+    NotApplicable,
+    /// One immutable manifest was selected.
+    Selected,
+    /// No immutable candidates were visible.
+    NoCandidates,
+    /// No visible manifest correlated with the opened revision/head.
+    NoCorrelatedManifest,
+    /// The visible candidate set was invalid, ambiguous, or unordered.
+    InvalidOrAmbiguous,
+    /// Store scanning or selection failed before a verdict could be proven.
+    Failed,
+}
+
+/// Admission verdict before lifecycle execution.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectEngineStateRestoreAdmission {
+    /// Admission was not reached.
+    NotAttempted,
+    /// Admission does not apply because selection produced no manifest.
+    NotApplicable,
+    /// Restore plans were prepared under the production Standard policy.
+    StandardPlanned,
+    /// Manifest parsing/schema validation failed.
+    ManifestInvalid,
+    /// Store access failed while loading or planning the manifest.
+    StoreFailed,
+}
+
+/// Lifecycle execution verdict for selected records.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectEngineStateRestoreExecution {
+    /// Execution was not reached.
+    NotAttempted,
+    /// No record required lifecycle execution.
+    NotApplicable,
+    /// Every executable record completed the lifecycle sequence with
+    /// current parameter enumeration.
+    Applied,
+    /// At least one record applied, while another was skipped, degraded,
+    /// unavailable, or failed.
+    Partial,
+    /// At least one record reached execution but none applied.
+    Failed,
+    /// Records executed but parameter enumeration evidence is degraded.
+    Degraded,
+}
+
+/// Overall attach-time plugin-state restore verdict.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectEngineStateRestoreVerdict {
+    /// No saved state applied because the operation/project legitimately
+    /// has no applicable saved manifest.
+    NoOp,
+    /// Saved state was selected but legitimately not applicable.
+    Skipped,
+    /// All executable captured records were applied with current parameter
+    /// enumeration. This is not `Exact` or `BitExact` evidence.
+    Restored,
+    /// Some records applied or parameter enumeration degraded.
+    Degraded,
+    /// Saved state continuity failed; nothing may be represented as exact.
+    Failed,
+    /// Artifact, endpoint, or composition prerequisites are unavailable.
+    Unavailable,
+    /// No restore attempt was reached.
+    NotAttempted,
+}
+
+/// Typed reason for a non-restored state-restore receipt.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectEngineStateRestoreFailureReason {
+    /// A new unsaved project has no saved-state target.
+    NewProjectNoSavedState,
+    /// The project has no processors.
+    NoProjectProcessors,
+    /// The project has no saved-state directory target.
+    NoSavedStateTarget,
+    /// No immutable manifest candidates exist.
+    NoCandidates,
+    /// No manifest correlates with the opened revision/head.
+    NoCorrelatedManifest,
+    /// The selected manifest has no captured records that may be applied.
+    NoRestorableRecords,
+    /// Candidate validation, ambiguity, duplicate ordering, or missing total ordering.
+    SelectionInvalid,
+    /// Manifest parsing/schema validation failed.
+    ManifestInvalid,
+    /// Store scan/read/planning failed.
+    StoreFailed,
+    /// The registry has no plugin artifact route.
+    ArtifactUnavailable,
+    /// No active endpoint binding exists for the project.
+    EndpointUnavailable,
+    /// Endpoint generation or stable identity does not admit restore.
+    BindingUnavailable,
+    /// Lifecycle execution failed or left a plugin stopped.
+    LifecycleFailed,
+    /// At least one executable record applied while another did not.
+    PartialRestore,
+    /// Parameter enumeration was not current after restore.
+    ParameterEnumerationDegraded,
+    /// At least one applied record was captured below exact-eligible quality.
+    CaptureQualityDegraded,
+    /// Re-attach composition failed before restore could be considered.
+    CompositionUnavailable,
+}
+
+/// Rollback evidence for lifecycle execution.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectEngineStateRestoreRollback {
+    /// No rollback was needed because no plugin mutation was attempted.
+    NotNeeded,
+    /// The product does not retain pre-restore plugin bytes and cannot
+    /// roll back a partial mutation. Never read this as atomic success.
+    Unavailable,
+}
+
+/// Atomicity evidence for lifecycle execution.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectEngineStateRestoreAtomicity {
+    /// No lifecycle mutation was attempted.
+    NotApplicable,
+    /// Multi-processor restore is not atomic and rollback is unavailable.
+    NonAtomicRollbackUnavailable,
+}
+
+/// Parameter enumeration evidence after restore.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectEngineStateRestoreParameterEnumeration {
+    /// Enumeration was not reached.
+    NotAttempted,
+    /// The post-restore scan was current.
+    Current,
+    /// The scan was invalidated by the control surface.
+    Invalidated,
+    /// The plugin/control surface does not support enumeration evidence.
+    Unsupported,
+    /// Enumeration state is unknown.
+    Unknown,
+    /// Re-enumeration failed before typed status was available.
+    Failed,
+}
+
+/// Lifecycle stage at which restore execution stopped.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectEngineStateRestoreLifecycleStage {
+    /// Lifecycle execution was not attempted.
+    NotAttempted,
+    /// `stop_processing` failed.
+    StopProcessing,
+    /// `deactivate` failed.
+    Deactivate,
+    /// State byte restore failed.
+    RestoreState,
+    /// Parameter draining failed.
+    DrainParameters,
+    /// Parameter re-enumeration failed.
+    ReenumerateParameters,
+    /// `activate` failed.
+    Activate,
+    /// `start_processing` failed.
+    StartProcessing,
+    /// The ordered sequence completed.
+    Completed,
+}
+
+/// Outcome for one planned manifest record.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectEngineStateRestoreRecordOutcome {
+    /// Verified bytes completed restore lifecycle execution.
+    Applied,
+    /// Admission/planning supplied a typed pre-execution outcome.
+    PreExecutionSkipped,
+    /// No active endpoint existed for the processor.
+    EndpointUnavailable,
+    /// Lifecycle execution failed.
+    Failed,
+}
+
+/// Honest per-record execution receipt. `Applied` means byte application
+/// lifecycle completed, not exactness, RT activation, or `BitExact`.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct ProjectEngineStateRestoreRecordReceipt {
+    /// Semantic processor.
+    pub processor_id: ProcessorId,
+    /// Record-level outcome.
+    pub outcome: ProjectEngineStateRestoreRecordOutcome,
+    /// Lifecycle stop/completion stage.
+    pub lifecycle_stage: ProjectEngineStateRestoreLifecycleStage,
+    /// Post-restore parameter enumeration evidence.
+    pub parameter_enumeration: ProjectEngineStateRestoreParameterEnumeration,
+    /// Pre-execution typed outcome when planning skipped the record.
+    pub pre_execution: Option<synvelis_project::PluginStateRestoreOutcome>,
+    /// Achieved capture quality persisted with the record. `None` means
+    /// no captured-byte quality exists; it never means exact quality.
+    pub capture_quality: Option<synvelis_project::StateCaptureQuality>,
+    /// Whether rollback evidence exists.
+    pub rollback: ProjectEngineStateRestoreRollback,
+    /// Number of parameter notices drained after byte restore.
+    pub parameter_notice_count: usize,
+}
+
+/// Additive attach-time plugin-state restore receipt. This receipt is
+/// internal/headless evidence only: it is not a stable wire/API shape,
+/// and it never means capture quality, exactness, RT activation, render
+/// reproducibility, or `BitExact`.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct ProjectEngineStateRestoreReceipt {
+    /// Operation that triggered the fresh attach.
+    pub operation: ProjectEngineReattachOperation,
+    /// Overall verdict.
+    pub verdict: ProjectEngineStateRestoreVerdict,
+    /// Manifest selection verdict.
+    pub selection: ProjectEngineStateRestoreSelection,
+    /// Admission/planning verdict.
+    pub admission: ProjectEngineStateRestoreAdmission,
+    /// Lifecycle execution verdict.
+    pub execution: ProjectEngineStateRestoreExecution,
+    /// Atomicity/rollback reality.
+    pub atomicity: ProjectEngineStateRestoreAtomicity,
+    /// Selected immutable manifest object name.
+    pub manifest_name: Option<String>,
+    /// Selected manifest content digest.
+    pub manifest_digest: Option<ContentDigest>,
+    /// Selected ordering key when present.
+    pub ordering_key: Option<u64>,
+    /// Active generation used for execution.
+    pub generation: Option<u64>,
+    /// Per-record execution receipts.
+    pub records: Vec<ProjectEngineStateRestoreRecordReceipt>,
+    /// Live project processors absent from the selected manifest.
+    pub missing_states: Vec<ProcessorId>,
+    /// Coverage mismatches observed while binding endpoints.
+    pub coverage_issue_count: usize,
+    /// Typed non-restored reason.
+    pub failure_reason: Option<ProjectEngineStateRestoreFailureReason>,
+}
+
+impl ProjectEngineStateRestoreReceipt {
+    /// Receipt for a restore that composition never reached.
+    #[must_use]
+    pub fn not_attempted(operation: ProjectEngineReattachOperation) -> Self {
+        Self {
+            operation,
+            verdict: ProjectEngineStateRestoreVerdict::NotAttempted,
+            selection: ProjectEngineStateRestoreSelection::NotAttempted,
+            admission: ProjectEngineStateRestoreAdmission::NotAttempted,
+            execution: ProjectEngineStateRestoreExecution::NotAttempted,
+            atomicity: ProjectEngineStateRestoreAtomicity::NotApplicable,
+            manifest_name: None,
+            manifest_digest: None,
+            ordering_key: None,
+            generation: None,
+            records: Vec::new(),
+            missing_states: Vec::new(),
+            coverage_issue_count: 0,
+            failure_reason: Some(ProjectEngineStateRestoreFailureReason::CompositionUnavailable),
+        }
+    }
+}
+
 /// Additive project-switch re-attach receipt. It records wiring facts
 /// only: capture composition readiness never means state capture,
 /// restore, save quality, `Exact`, or `BitExact` success.
@@ -497,6 +776,9 @@ pub struct ProjectEngineReattachReceipt {
     pub plugin_editor_host: ProjectEnginePairingState,
     /// Typed failure reason when not fully attached.
     pub failure_reason: Option<ProjectEngineReattachFailureReason>,
+    /// Attach-time plugin-state restore evidence. This is additive and
+    /// independent from endpoint rebind/catch-up publish success.
+    pub state_restore: ProjectEngineStateRestoreReceipt,
 }
 
 impl ProjectEngineReattachReceipt {
@@ -521,12 +803,20 @@ impl ProjectEngineReattachReceipt {
             capture_composition: pairing_state(app.plugin_state_capture.is_some()),
             plugin_editor_host: pairing_state(app.composition_plugin_editor_host_installed()),
             failure_reason: Some(failure_reason),
+            state_restore: ProjectEngineStateRestoreReceipt::not_attempted(operation),
         }
     }
 }
 
 trait PublishedPluginStateEndpoints {
     fn active_plugin_state_endpoints(&self) -> Option<(u64, Vec<PluginStateEndpoint>)>;
+    fn attach_plugin_state_endpoints(&self) -> Option<(u64, Vec<PluginStateEndpoint>)>;
+    fn control_generation(&self) -> Option<u64>;
+    fn reenumerate_parameters(
+        &self,
+        project: &Project,
+        processor: ProcessorId,
+    ) -> Option<Result<ParameterEnumerationStatus, HostError>>;
 }
 
 impl<B: SessionRoutingBackend + ProbeTracePort> PublishedPluginStateEndpoints
@@ -538,6 +828,28 @@ impl<B: SessionRoutingBackend + ProbeTracePort> PublishedPluginStateEndpoints
             return None;
         };
         Some((generation, self.plugin_state_handles(generation)))
+    }
+
+    fn attach_plugin_state_endpoints(&self) -> Option<(u64, Vec<PluginStateEndpoint>)> {
+        let receipt = self.receipt()?;
+        let (RoutingActivationState::Published { generation, .. }
+        | RoutingActivationState::Active { generation, .. }) = receipt.state
+        else {
+            return None;
+        };
+        Some((generation, self.plugin_state_handles(generation)))
+    }
+
+    fn control_generation(&self) -> Option<u64> {
+        SessionRoutingEngine::control_generation(self)
+    }
+
+    fn reenumerate_parameters(
+        &self,
+        project: &Project,
+        processor: ProcessorId,
+    ) -> Option<Result<ParameterEnumerationStatus, HostError>> {
+        self.with_control_dispatch(|dispatch| dispatch.reenumerate_parameters(project, processor))
     }
 }
 
@@ -585,6 +897,8 @@ pub(crate) struct PluginStateCaptureBinding {
     pub(crate) generation: u64,
     /// Coverage mismatches observed while binding.
     pub(crate) coverage_issues: Vec<PluginStateCoverageIssue>,
+    /// Endpoints vended for `generation`.
+    pub(crate) endpoints: Vec<PluginStateEndpoint>,
 }
 
 /// Production capture composition over the same host and routing control
@@ -592,16 +906,21 @@ pub(crate) struct PluginStateCaptureBinding {
 pub(crate) struct PluginStateCaptureComposition {
     host: Rc<RefCell<PluginHost>>,
     endpoints: Rc<dyn PublishedPluginStateEndpoints>,
+    geometry: EngineConfig,
 }
+
+type RestoreLifecycleResult<T> = Result<T, (ProjectEngineStateRestoreLifecycleStage, HostError)>;
 
 impl PluginStateCaptureComposition {
     fn new<B: SessionRoutingBackend + ProbeTracePort + 'static>(
         host: Rc<RefCell<PluginHost>>,
         engine: SessionRoutingEngine<B>,
+        geometry: EngineConfig,
     ) -> Self {
         Self {
             host,
             endpoints: Rc::new(engine),
+            geometry,
         }
     }
 
@@ -609,6 +928,24 @@ impl PluginStateCaptureComposition {
     /// no active routing generation exists.
     pub(crate) fn bind_for_project(&self, project: &Project) -> Option<PluginStateCaptureBinding> {
         let (generation, endpoints) = self.endpoints.active_plugin_state_endpoints()?;
+        Some(self.bind_with_endpoints(project, generation, endpoints))
+    }
+
+    /// Builds a fresh generation-scoped port for attach-time restore.
+    /// Unlike save capture, this accepts a published-but-not-yet-RT-active
+    /// generation: endpoint existence is routing evidence, while RT
+    /// activation remains separately reported by the re-attach receipt.
+    pub(crate) fn bind_for_restore(&self, project: &Project) -> Option<PluginStateCaptureBinding> {
+        let (generation, endpoints) = self.endpoints.attach_plugin_state_endpoints()?;
+        Some(self.bind_with_endpoints(project, generation, endpoints))
+    }
+
+    fn bind_with_endpoints(
+        &self,
+        project: &Project,
+        generation: u64,
+        endpoints: Vec<PluginStateEndpoint>,
+    ) -> PluginStateCaptureBinding {
         let mut port = synvelis_player::plugin_state::PluginStateHost::new(Rc::clone(&self.host));
         let mut coverage_issues = Vec::new();
         let mut endpoint_processors = std::collections::BTreeSet::new();
@@ -654,11 +991,229 @@ impl PluginStateCaptureComposition {
             }
         }
 
-        Some(PluginStateCaptureBinding {
+        PluginStateCaptureBinding {
             port,
             generation,
             coverage_issues,
+            endpoints,
+        }
+    }
+
+    /// Executes one lifecycle-neutral restore plan against the active
+    /// endpoints. This method owns the non-RT lifecycle sequence:
+    /// stop, deactivate, byte restore, parameter notice drain,
+    /// control-surface re-enumeration, activate, and start. It never
+    /// calls the compatibility direct-port restore seam and never claims
+    /// atomicity: once a plugin has been stopped, a later failure leaves
+    /// typed stopped/partial evidence rather than fabricating rollback.
+    pub(crate) fn execute_restore_plan(
+        &self,
+        project: &Project,
+        generation: u64,
+        endpoints: &[PluginStateEndpoint],
+        plan: &synvelis_project::plugin_state::PluginStateRestorePlan,
+    ) -> Vec<ProjectEngineStateRestoreRecordReceipt> {
+        plan.records
+            .iter()
+            .map(|record| self.execute_restore_record(project, generation, endpoints, record))
+            .collect()
+    }
+
+    fn stop_apply_and_drain(
+        &self,
+        handle: PluginHandle,
+        state_bytes: Vec<u8>,
+    ) -> RestoreLifecycleResult<usize> {
+        let mut host = self.host.borrow_mut();
+        host.execute(HostCommand::StopProcessing { handle })
+            .map_err(|error| {
+                (
+                    ProjectEngineStateRestoreLifecycleStage::StopProcessing,
+                    error,
+                )
+            })?;
+        host.execute(HostCommand::Deactivate { handle })
+            .map_err(|error| (ProjectEngineStateRestoreLifecycleStage::Deactivate, error))?;
+        host.execute(HostCommand::RestoreState {
+            handle,
+            bytes: state_bytes,
         })
+        .map_err(|error| (ProjectEngineStateRestoreLifecycleStage::RestoreState, error))?;
+        let mut notices = Vec::new();
+        match host.drain_param_notices(handle, &mut notices) {
+            Ok(ReportDrain::Drained) => Ok(notices.len()),
+            Ok(_) => Err((
+                ProjectEngineStateRestoreLifecycleStage::DrainParameters,
+                HostError::Unsupported,
+            )),
+            Err(error) => Err((
+                ProjectEngineStateRestoreLifecycleStage::DrainParameters,
+                error,
+            )),
+        }
+    }
+
+    fn reenumerate_after_restore(
+        &self,
+        project: &Project,
+        processor: ProcessorId,
+    ) -> RestoreLifecycleResult<ProjectEngineStateRestoreParameterEnumeration> {
+        let status = match self.endpoints.reenumerate_parameters(project, processor) {
+            Some(Ok(status)) => status,
+            Some(Err(HostError::Unsupported)) => ParameterEnumerationStatus::Unsupported,
+            Some(Err(error)) => {
+                return Err((
+                    ProjectEngineStateRestoreLifecycleStage::ReenumerateParameters,
+                    error,
+                ));
+            }
+            None => {
+                return Err((
+                    ProjectEngineStateRestoreLifecycleStage::ReenumerateParameters,
+                    HostError::InvalidHandle,
+                ));
+            }
+        };
+        Ok(match status {
+            ParameterEnumerationStatus::Current(_) => {
+                ProjectEngineStateRestoreParameterEnumeration::Current
+            }
+            ParameterEnumerationStatus::Invalidated { .. } => {
+                ProjectEngineStateRestoreParameterEnumeration::Invalidated
+            }
+            ParameterEnumerationStatus::Unsupported => {
+                ProjectEngineStateRestoreParameterEnumeration::Unsupported
+            }
+            ParameterEnumerationStatus::Unknown => {
+                ProjectEngineStateRestoreParameterEnumeration::Unknown
+            }
+            _ => ProjectEngineStateRestoreParameterEnumeration::Unknown,
+        })
+    }
+
+    fn reactivate_after_restore(
+        &self,
+        handle: PluginHandle,
+        config: ProcessConfig,
+    ) -> RestoreLifecycleResult<()> {
+        let mut host = self.host.borrow_mut();
+        host.execute(HostCommand::Activate { handle, config })
+            .map_err(|error| (ProjectEngineStateRestoreLifecycleStage::Activate, error))?;
+        host.execute(HostCommand::StartProcessing { handle })
+            .map_err(|error| {
+                (
+                    ProjectEngineStateRestoreLifecycleStage::StartProcessing,
+                    error,
+                )
+            })
+            .map(|_| ())
+    }
+
+    fn execute_restore_record(
+        &self,
+        project: &Project,
+        generation: u64,
+        endpoints: &[PluginStateEndpoint],
+        record: &synvelis_project::plugin_state::PluginStateRestorePlanRecord,
+    ) -> ProjectEngineStateRestoreRecordReceipt {
+        use synvelis_project::plugin_state::PluginStateRestorePlanAction;
+
+        let not_attempted = |outcome, pre_execution| ProjectEngineStateRestoreRecordReceipt {
+            processor_id: record.processor_id,
+            outcome,
+            lifecycle_stage: ProjectEngineStateRestoreLifecycleStage::NotAttempted,
+            parameter_enumeration: ProjectEngineStateRestoreParameterEnumeration::NotAttempted,
+            pre_execution,
+            capture_quality: record.capture_quality,
+            rollback: ProjectEngineStateRestoreRollback::NotNeeded,
+            parameter_notice_count: 0,
+        };
+        let state_bytes = match &record.action {
+            PluginStateRestorePlanAction::Skip { outcome } => {
+                return not_attempted(
+                    ProjectEngineStateRestoreRecordOutcome::PreExecutionSkipped,
+                    Some(outcome.clone()),
+                );
+            }
+            PluginStateRestorePlanAction::Apply { bytes } => bytes.clone(),
+        };
+        let Some(endpoint) = endpoints
+            .iter()
+            .copied()
+            .find(|endpoint| endpoint.processor == record.processor_id)
+        else {
+            return not_attempted(
+                ProjectEngineStateRestoreRecordOutcome::EndpointUnavailable,
+                None,
+            );
+        };
+        if self.endpoints.control_generation() != Some(generation) {
+            return not_attempted(
+                ProjectEngineStateRestoreRecordOutcome::EndpointUnavailable,
+                None,
+            );
+        }
+        let Ok(sample_rate) = SampleRate::new(self.geometry.sample_rate) else {
+            return not_attempted(ProjectEngineStateRestoreRecordOutcome::Failed, None);
+        };
+        let Ok(max_frames) = u32::try_from(self.geometry.block_frames) else {
+            return not_attempted(ProjectEngineStateRestoreRecordOutcome::Failed, None);
+        };
+        let Ok(config) = ProcessConfig::new(sample_rate, 1, max_frames) else {
+            return not_attempted(ProjectEngineStateRestoreRecordOutcome::Failed, None);
+        };
+
+        let handle = endpoint.handle;
+        let execution =
+            self.stop_apply_and_drain(handle, state_bytes)
+                .and_then(|parameter_notice_count| {
+                    self.reenumerate_after_restore(project, endpoint.processor)
+                        .and_then(|parameter_enumeration| {
+                            self.reactivate_after_restore(handle, config)
+                                .map(|()| (parameter_notice_count, parameter_enumeration))
+                        })
+                });
+
+        match execution {
+            Ok((parameter_notice_count, parameter_enumeration)) => {
+                ProjectEngineStateRestoreRecordReceipt {
+                    processor_id: record.processor_id,
+                    outcome: ProjectEngineStateRestoreRecordOutcome::Applied,
+                    lifecycle_stage: ProjectEngineStateRestoreLifecycleStage::Completed,
+                    parameter_enumeration,
+                    pre_execution: None,
+                    capture_quality: record.capture_quality,
+                    rollback: ProjectEngineStateRestoreRollback::Unavailable,
+                    parameter_notice_count,
+                }
+            }
+            Err((failure_stage, _error)) => ProjectEngineStateRestoreRecordReceipt {
+                processor_id: record.processor_id,
+                outcome: ProjectEngineStateRestoreRecordOutcome::Failed,
+                lifecycle_stage: failure_stage,
+                parameter_enumeration: if matches!(
+                    failure_stage,
+                    ProjectEngineStateRestoreLifecycleStage::ReenumerateParameters
+                        | ProjectEngineStateRestoreLifecycleStage::Activate
+                        | ProjectEngineStateRestoreLifecycleStage::StartProcessing
+                ) {
+                    ProjectEngineStateRestoreParameterEnumeration::Failed
+                } else {
+                    ProjectEngineStateRestoreParameterEnumeration::NotAttempted
+                },
+                pre_execution: None,
+                capture_quality: record.capture_quality,
+                rollback: if matches!(
+                    failure_stage,
+                    ProjectEngineStateRestoreLifecycleStage::StopProcessing
+                ) {
+                    ProjectEngineStateRestoreRollback::NotNeeded
+                } else {
+                    ProjectEngineStateRestoreRollback::Unavailable
+                },
+                parameter_notice_count: 0,
+            },
+        }
     }
 }
 
@@ -1407,6 +1962,7 @@ fn finish_composition_with_live_inputs(
         .map(|(&processor, input)| (processor, input.anchor()))
         .collect::<BTreeMap<_, _>>();
     let owner = LiveMidiInputOwner::new(registry, live_inputs);
+    let geometry = config.engine;
     let host = processors.host();
     let drain = processors.report_drain();
     let engine = SessionRoutingEngine::new(config);
@@ -1422,6 +1978,7 @@ fn finish_composition_with_live_inputs(
     app.set_plugin_state_capture(PluginStateCaptureComposition::new(
         host.clone(),
         engine.clone(),
+        geometry,
     ));
     app.set_composition_plugin_editor_host(Box::new(SameInstancePluginEditorHost::new(
         host,
@@ -1435,6 +1992,7 @@ fn finish_split_composition(
     config: SessionEngineConfig,
     processors: PluginHostProcessors,
 ) -> SessionRoutingSplit {
+    let geometry = config.engine;
     let host = processors.host();
     let drain = processors.report_drain();
     let split = SessionRoutingControl::new_split(config);
@@ -1449,6 +2007,7 @@ fn finish_split_composition(
     app.set_plugin_state_capture(PluginStateCaptureComposition::new(
         host.clone(),
         split.control.clone(),
+        geometry,
     ));
     app.set_composition_plugin_editor_host(Box::new(SameInstancePluginEditorHost::new(
         host,
@@ -1525,7 +2084,32 @@ pub fn compose_product_routing_with_policy(
     let Some(dir) = project_dir else {
         return Ok(());
     };
-    compose_product_engine(app, dir.join("media"), composition).map(|_| ())
+    let registry_rebuild = if composition.registration_count() == 0 {
+        ProjectEngineRegistryRebuildOutcome::Empty
+    } else {
+        ProjectEngineRegistryRebuildOutcome::Rebuilt
+    };
+    let mut engine = compose_product_engine(app, dir.join("media"), composition)?;
+    // Boot projects are opened before composition in the native bin, so
+    // no later project operation remains to trigger restore. Publish
+    // only when the already-loaded project actually contains processors;
+    // the empty boot-session contract remains unpublished until the
+    // first session revision.
+    if !app
+        .workspace()
+        .session()
+        .project()
+        .routing
+        .processors
+        .is_empty()
+    {
+        let session = app.workspace().session();
+        engine.on_project_revision(session.project(), session.revision());
+    }
+    let state_restore =
+        restore_plugin_state_at_attach(app, ProjectEngineReattachOperation::Boot, registry_rebuild);
+    app.set_last_plugin_state_restore(state_restore);
+    Ok(())
 }
 
 fn compose_product_engine(
@@ -1564,6 +2148,397 @@ fn pairing_state(installed: bool) -> ProjectEnginePairingState {
     }
 }
 
+fn state_restore_base(
+    operation: ProjectEngineReattachOperation,
+) -> ProjectEngineStateRestoreReceipt {
+    ProjectEngineStateRestoreReceipt {
+        operation,
+        verdict: ProjectEngineStateRestoreVerdict::NotAttempted,
+        selection: ProjectEngineStateRestoreSelection::NotAttempted,
+        admission: ProjectEngineStateRestoreAdmission::NotAttempted,
+        execution: ProjectEngineStateRestoreExecution::NotAttempted,
+        atomicity: ProjectEngineStateRestoreAtomicity::NotApplicable,
+        manifest_name: None,
+        manifest_digest: None,
+        ordering_key: None,
+        generation: None,
+        records: Vec::new(),
+        missing_states: Vec::new(),
+        coverage_issue_count: 0,
+        failure_reason: None,
+    }
+}
+
+fn finish_state_restore(
+    mut receipt: ProjectEngineStateRestoreReceipt,
+    verdict: ProjectEngineStateRestoreVerdict,
+    selection: ProjectEngineStateRestoreSelection,
+    admission: ProjectEngineStateRestoreAdmission,
+    execution: ProjectEngineStateRestoreExecution,
+    reason: ProjectEngineStateRestoreFailureReason,
+) -> ProjectEngineStateRestoreReceipt {
+    receipt.verdict = verdict;
+    receipt.selection = selection;
+    receipt.admission = admission;
+    receipt.execution = execution;
+    receipt.failure_reason = Some(reason);
+    receipt
+}
+
+/// Runs attach-time plugin-state restore for the current freshly
+/// attached generation. This is composition/app-boundary orchestration
+/// only: manifest correlation and admission remain in
+/// `synvelis-project`, while lifecycle execution remains in the
+/// composition-owned capture/endpoint pairing. The production policy is
+/// `Standard`, matching the existing production save surface; no
+/// user-facing Strict/Standard surface is added here.
+#[allow(clippy::too_many_lines)] // attach orchestration の verdict 集計を一責務境界へ線形化する
+pub(crate) fn restore_plugin_state_at_attach(
+    app: &mut SynvelisApp,
+    operation: ProjectEngineReattachOperation,
+    registry_rebuild: ProjectEngineRegistryRebuildOutcome,
+) -> ProjectEngineStateRestoreReceipt {
+    use synvelis_project::plugin_state::{
+        PluginStateRestoreOutcome, PluginStateSession, StateQualityPolicy,
+        select_correlated_plugin_state_manifest,
+    };
+
+    let base = state_restore_base(operation);
+    if operation == ProjectEngineReattachOperation::New {
+        return finish_state_restore(
+            base,
+            ProjectEngineStateRestoreVerdict::NoOp,
+            ProjectEngineStateRestoreSelection::NotApplicable,
+            ProjectEngineStateRestoreAdmission::NotApplicable,
+            ProjectEngineStateRestoreExecution::NotApplicable,
+            ProjectEngineStateRestoreFailureReason::NewProjectNoSavedState,
+        );
+    }
+
+    let session = app.workspace.session();
+    let project = session.project();
+    if project.routing.processors.is_empty() {
+        return finish_state_restore(
+            base,
+            ProjectEngineStateRestoreVerdict::NoOp,
+            ProjectEngineStateRestoreSelection::NotApplicable,
+            ProjectEngineStateRestoreAdmission::NotApplicable,
+            ProjectEngineStateRestoreExecution::NotApplicable,
+            ProjectEngineStateRestoreFailureReason::NoProjectProcessors,
+        );
+    }
+    let Some(saved) = session.controller().saved().cloned() else {
+        return finish_state_restore(
+            base,
+            ProjectEngineStateRestoreVerdict::Skipped,
+            ProjectEngineStateRestoreSelection::NotApplicable,
+            ProjectEngineStateRestoreAdmission::NotApplicable,
+            ProjectEngineStateRestoreExecution::NotApplicable,
+            ProjectEngineStateRestoreFailureReason::NoSavedStateTarget,
+        );
+    };
+
+    let Some(bundle_store) = app.store.as_ref() else {
+        return finish_state_restore(
+            base,
+            ProjectEngineStateRestoreVerdict::Failed,
+            ProjectEngineStateRestoreSelection::Failed,
+            ProjectEngineStateRestoreAdmission::NotAttempted,
+            ProjectEngineStateRestoreExecution::NotAttempted,
+            ProjectEngineStateRestoreFailureReason::StoreFailed,
+        );
+    };
+    let state_root = app
+        .bundle_path
+        .as_ref()
+        .map(|path| Path::new(path).join("plugin-state"));
+    if !state_root.as_ref().is_some_and(|path| path.is_dir()) {
+        return finish_state_restore(
+            base,
+            ProjectEngineStateRestoreVerdict::Skipped,
+            ProjectEngineStateRestoreSelection::NoCandidates,
+            ProjectEngineStateRestoreAdmission::NotApplicable,
+            ProjectEngineStateRestoreExecution::NotApplicable,
+            ProjectEngineStateRestoreFailureReason::NoCandidates,
+        );
+    }
+    let plugin_store = match bundle_store.plugin_state_store() {
+        Ok(store) => store,
+        Err(_error) => {
+            return finish_state_restore(
+                base,
+                ProjectEngineStateRestoreVerdict::Failed,
+                ProjectEngineStateRestoreSelection::Failed,
+                ProjectEngineStateRestoreAdmission::NotAttempted,
+                ProjectEngineStateRestoreExecution::NotAttempted,
+                ProjectEngineStateRestoreFailureReason::StoreFailed,
+            );
+        }
+    };
+    let names = match plugin_store.manifest_names() {
+        Ok(names) => names,
+        Err(_error) => {
+            return finish_state_restore(
+                base,
+                ProjectEngineStateRestoreVerdict::Failed,
+                ProjectEngineStateRestoreSelection::Failed,
+                ProjectEngineStateRestoreAdmission::NotAttempted,
+                ProjectEngineStateRestoreExecution::NotAttempted,
+                ProjectEngineStateRestoreFailureReason::StoreFailed,
+            );
+        }
+    };
+    let mut candidates = Vec::with_capacity(names.len());
+    for name in names {
+        match plugin_store.read_manifest(&name) {
+            Ok(bytes) => candidates.push((name, bytes)),
+            Err(_error) => {
+                return finish_state_restore(
+                    base,
+                    ProjectEngineStateRestoreVerdict::Failed,
+                    ProjectEngineStateRestoreSelection::Failed,
+                    ProjectEngineStateRestoreAdmission::NotAttempted,
+                    ProjectEngineStateRestoreExecution::NotAttempted,
+                    ProjectEngineStateRestoreFailureReason::StoreFailed,
+                );
+            }
+        }
+    }
+    if candidates.is_empty() {
+        return finish_state_restore(
+            base,
+            ProjectEngineStateRestoreVerdict::Skipped,
+            ProjectEngineStateRestoreSelection::NoCandidates,
+            ProjectEngineStateRestoreAdmission::NotApplicable,
+            ProjectEngineStateRestoreExecution::NotApplicable,
+            ProjectEngineStateRestoreFailureReason::NoCandidates,
+        );
+    }
+
+    let selection = match select_correlated_plugin_state_manifest(
+        &candidates,
+        project.project_id,
+        saved.revision.0,
+        Some(saved.head.as_str()),
+    ) {
+        Ok(selection) => selection,
+        Err(error) => {
+            let no_correlated = matches!(
+                error.kind,
+                synvelis_project::plugin_state::PluginStateManifestSelectionFailureKind::NoCandidates
+                    | synvelis_project::plugin_state::PluginStateManifestSelectionFailureKind::NoCorrelatedManifest
+            );
+            return finish_state_restore(
+                base,
+                if no_correlated {
+                    ProjectEngineStateRestoreVerdict::Skipped
+                } else {
+                    ProjectEngineStateRestoreVerdict::Failed
+                },
+                if no_correlated {
+                    ProjectEngineStateRestoreSelection::NoCorrelatedManifest
+                } else {
+                    ProjectEngineStateRestoreSelection::InvalidOrAmbiguous
+                },
+                ProjectEngineStateRestoreAdmission::NotApplicable,
+                ProjectEngineStateRestoreExecution::NotAttempted,
+                if no_correlated {
+                    ProjectEngineStateRestoreFailureReason::NoCorrelatedManifest
+                } else {
+                    ProjectEngineStateRestoreFailureReason::SelectionInvalid
+                },
+            );
+        }
+    };
+
+    let mut receipt = base;
+    receipt.selection = ProjectEngineStateRestoreSelection::Selected;
+    receipt.manifest_name = Some(selection.name.clone());
+    receipt.manifest_digest = Some(synvelis_project::ContentDigest::sha256(&selection.bytes));
+    receipt.ordering_key = selection
+        .manifest
+        .ordering_key
+        .map(|key| key.sequence().get());
+
+    if registry_rebuild == ProjectEngineRegistryRebuildOutcome::Empty {
+        return finish_state_restore(
+            receipt,
+            ProjectEngineStateRestoreVerdict::Unavailable,
+            ProjectEngineStateRestoreSelection::Selected,
+            ProjectEngineStateRestoreAdmission::NotAttempted,
+            ProjectEngineStateRestoreExecution::NotAttempted,
+            ProjectEngineStateRestoreFailureReason::ArtifactUnavailable,
+        );
+    }
+    let Some(capture) = app.plugin_state_capture.as_ref() else {
+        return finish_state_restore(
+            receipt,
+            ProjectEngineStateRestoreVerdict::Unavailable,
+            ProjectEngineStateRestoreSelection::Selected,
+            ProjectEngineStateRestoreAdmission::NotAttempted,
+            ProjectEngineStateRestoreExecution::NotAttempted,
+            ProjectEngineStateRestoreFailureReason::EndpointUnavailable,
+        );
+    };
+    let Some(binding) = capture.bind_for_restore(project) else {
+        return finish_state_restore(
+            receipt,
+            ProjectEngineStateRestoreVerdict::Unavailable,
+            ProjectEngineStateRestoreSelection::Selected,
+            ProjectEngineStateRestoreAdmission::NotAttempted,
+            ProjectEngineStateRestoreExecution::NotAttempted,
+            ProjectEngineStateRestoreFailureReason::EndpointUnavailable,
+        );
+    };
+    receipt.generation = Some(binding.generation);
+    receipt.coverage_issue_count = binding.coverage_issues.len();
+    if binding.endpoints.is_empty() {
+        return finish_state_restore(
+            receipt,
+            ProjectEngineStateRestoreVerdict::Unavailable,
+            ProjectEngineStateRestoreSelection::Selected,
+            ProjectEngineStateRestoreAdmission::NotAttempted,
+            ProjectEngineStateRestoreExecution::NotAttempted,
+            ProjectEngineStateRestoreFailureReason::EndpointUnavailable,
+        );
+    }
+
+    let generation = binding.generation;
+    let endpoints = binding.endpoints.clone();
+    let request = synvelis_project::PluginStateRestoreRequest {
+        manifest: Some(selection.name.clone()),
+        project,
+    };
+    let mut state_session = PluginStateSession::new(binding.port, plugin_store);
+    let plan =
+        match state_session.prepare_restore_with_policy(&request, StateQualityPolicy::Standard) {
+            Ok(plan) => plan,
+            Err(synvelis_project::PluginStateError::Manifest(_)) => {
+                return finish_state_restore(
+                    receipt,
+                    ProjectEngineStateRestoreVerdict::Failed,
+                    ProjectEngineStateRestoreSelection::Selected,
+                    ProjectEngineStateRestoreAdmission::ManifestInvalid,
+                    ProjectEngineStateRestoreExecution::NotAttempted,
+                    ProjectEngineStateRestoreFailureReason::ManifestInvalid,
+                );
+            }
+            Err(_error) => {
+                return finish_state_restore(
+                    receipt,
+                    ProjectEngineStateRestoreVerdict::Failed,
+                    ProjectEngineStateRestoreSelection::Selected,
+                    ProjectEngineStateRestoreAdmission::StoreFailed,
+                    ProjectEngineStateRestoreExecution::NotAttempted,
+                    ProjectEngineStateRestoreFailureReason::StoreFailed,
+                );
+            }
+        };
+    receipt.admission = ProjectEngineStateRestoreAdmission::StandardPlanned;
+    receipt.missing_states.clone_from(&plan.missing_states);
+    let records = capture.execute_restore_plan(project, generation, &endpoints, &plan);
+    receipt.atomicity = if records.iter().any(|record| {
+        record.lifecycle_stage != ProjectEngineStateRestoreLifecycleStage::NotAttempted
+    }) {
+        ProjectEngineStateRestoreAtomicity::NonAtomicRollbackUnavailable
+    } else {
+        ProjectEngineStateRestoreAtomicity::NotApplicable
+    };
+
+    let applied = records
+        .iter()
+        .filter(|record| record.outcome == ProjectEngineStateRestoreRecordOutcome::Applied)
+        .count();
+    let lifecycle_failed = records
+        .iter()
+        .filter(|record| record.outcome == ProjectEngineStateRestoreRecordOutcome::Failed)
+        .count();
+    let endpoint_unavailable = records
+        .iter()
+        .filter(|record| {
+            record.outcome == ProjectEngineStateRestoreRecordOutcome::EndpointUnavailable
+        })
+        .count();
+    let pre_execution_failed = records.iter().any(|record| {
+        matches!(
+            record.pre_execution,
+            Some(PluginStateRestoreOutcome::Failed { .. })
+        ) || matches!(
+            record.pre_execution,
+            Some(PluginStateRestoreOutcome::StoreFailed { .. })
+        ) || matches!(
+            record.pre_execution,
+            Some(PluginStateRestoreOutcome::NeedsRebind { .. })
+        )
+    });
+    let pre_execution_not_captured = records.iter().any(|record| {
+        matches!(
+            record.pre_execution,
+            Some(PluginStateRestoreOutcome::NotCaptured)
+        )
+    });
+    let pre_execution_skipped = records.iter().any(|record| {
+        record.outcome == ProjectEngineStateRestoreRecordOutcome::PreExecutionSkipped
+    });
+    let capture_quality_degraded = records.iter().any(|record| {
+        record.outcome == ProjectEngineStateRestoreRecordOutcome::Applied
+            && record
+                .capture_quality
+                .is_some_and(|quality| !quality.exact_eligible())
+    });
+    let parameter_degraded = records.iter().any(|record| {
+        record.outcome == ProjectEngineStateRestoreRecordOutcome::Applied
+            && record.parameter_enumeration
+                != ProjectEngineStateRestoreParameterEnumeration::Current
+    });
+    let incomplete = lifecycle_failed > 0
+        || endpoint_unavailable > 0
+        || pre_execution_skipped
+        || !receipt.missing_states.is_empty();
+    receipt.records = records;
+
+    if pre_execution_failed && applied == 0 {
+        receipt.verdict = ProjectEngineStateRestoreVerdict::Failed;
+        receipt.execution = ProjectEngineStateRestoreExecution::NotApplicable;
+        receipt.failure_reason = Some(ProjectEngineStateRestoreFailureReason::StoreFailed);
+    } else if lifecycle_failed > 0 && applied == 0 {
+        receipt.verdict = ProjectEngineStateRestoreVerdict::Failed;
+        receipt.execution = ProjectEngineStateRestoreExecution::Failed;
+        receipt.failure_reason = Some(ProjectEngineStateRestoreFailureReason::LifecycleFailed);
+    } else if endpoint_unavailable > 0 && applied == 0 {
+        receipt.verdict = ProjectEngineStateRestoreVerdict::Unavailable;
+        receipt.execution = ProjectEngineStateRestoreExecution::Failed;
+        receipt.failure_reason = Some(ProjectEngineStateRestoreFailureReason::EndpointUnavailable);
+    } else if applied == 0 {
+        receipt.verdict = if pre_execution_not_captured {
+            ProjectEngineStateRestoreVerdict::Failed
+        } else {
+            ProjectEngineStateRestoreVerdict::Skipped
+        };
+        receipt.execution = ProjectEngineStateRestoreExecution::NotApplicable;
+        receipt.failure_reason = Some(ProjectEngineStateRestoreFailureReason::NoRestorableRecords);
+    } else if incomplete || parameter_degraded || capture_quality_degraded {
+        receipt.verdict = ProjectEngineStateRestoreVerdict::Degraded;
+        receipt.execution = if incomplete {
+            ProjectEngineStateRestoreExecution::Partial
+        } else {
+            ProjectEngineStateRestoreExecution::Degraded
+        };
+        receipt.failure_reason = Some(if incomplete {
+            ProjectEngineStateRestoreFailureReason::PartialRestore
+        } else if capture_quality_degraded {
+            ProjectEngineStateRestoreFailureReason::CaptureQualityDegraded
+        } else {
+            ProjectEngineStateRestoreFailureReason::ParameterEnumerationDegraded
+        });
+    } else {
+        receipt.verdict = ProjectEngineStateRestoreVerdict::Restored;
+        receipt.execution = ProjectEngineStateRestoreExecution::Applied;
+        receipt.failure_reason = None;
+    }
+    receipt
+}
+
 /// Re-attaches production routing after `project.new`/`project.open`
 /// when the process boundary installed a rebuildable policy. This is
 /// the single orchestration point for project-switch recomposition; the
@@ -1571,6 +2546,7 @@ fn pairing_state(installed: bool) -> ProjectEnginePairingState {
 /// root owns runtime pairing. A missing policy means the caller used a
 /// one-shot/test composition and receives no fabricated receipt.
 #[must_use]
+#[allow(clippy::too_many_lines)] // rebuild/attach/state-restore receipt integration を一責務境界へ線形化する
 pub fn reattach_product_routing_after_project_switch(
     app: &mut SynvelisApp,
     operation: ProjectEngineReattachOperation,
@@ -1627,6 +2603,8 @@ pub fn reattach_product_routing_after_project_switch(
         let session = app.workspace().session();
         engine.on_project_revision(session.project(), session.revision());
     }
+    let state_restore = restore_plugin_state_at_attach(app, operation, registry_rebuild);
+    app.set_last_plugin_state_restore(state_restore.clone());
 
     let activation = engine.receipt();
     let (generation, endpoint_state) = activation.as_ref().map_or(
@@ -1678,6 +2656,7 @@ pub fn reattach_product_routing_after_project_switch(
         plugin_editor_host: pairing_state(app.composition_plugin_editor_host_installed()),
         failure_reason: publish_failed
             .then_some(ProjectEngineReattachFailureReason::InitialRevisionPublishFailed),
+        state_restore,
     })
 }
 

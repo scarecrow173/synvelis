@@ -16,7 +16,7 @@
 //! and RT activation ([`crate::RoutingActivationReceipt`]). A
 //! completed file save is never reported as plugin-state-exact.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs;
 use std::io::Write;
@@ -460,6 +460,241 @@ pub struct PluginStateManifest {
     pub entries: Vec<PluginStateRecord>,
 }
 
+/// One immutable manifest selected for a project correlation class.
+///
+/// The bytes are the exact immutable object bytes whose content-derived
+/// name was validated; `manifest` is their parsed representation. This
+/// selection is correlation evidence only — it is not restore success,
+/// capture quality, RT activation, or exactness evidence.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SelectedCorrelatedPluginStateManifest {
+    /// Content-derived immutable manifest object name.
+    pub name: String,
+    /// Exact immutable manifest bytes read from the store.
+    pub bytes: Vec<u8>,
+    /// Parsed manifest representation of `bytes`.
+    pub manifest: PluginStateManifest,
+}
+
+/// Typed class of correlated manifest selection failure.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PluginStateManifestSelectionFailureKind {
+    /// The store exposed no immutable candidates at all.
+    NoCandidates,
+    /// Candidates existed, but none correlated with the requested project class.
+    NoCorrelatedManifest,
+    /// At least one visible candidate was malformed, misnamed, or unsupported.
+    InvalidCandidate,
+    /// Multiple matches existed and at least one lacked ordering metadata.
+    AmbiguousUnordered,
+    /// Multiple ordered matches reused one ordering key.
+    DuplicateOrderingKey,
+    /// Multiple matches had no usable total ordering.
+    MissingTotalOrdering,
+}
+
+/// Correlated manifest selection failure with machine-readable class
+/// and stable human-readable detail.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PluginStateManifestSelectionError {
+    /// Typed failure class.
+    pub kind: PluginStateManifestSelectionFailureKind,
+    /// Diagnostic detail suitable for typed receipts and copy-restore errors.
+    pub detail: String,
+}
+
+impl PluginStateManifestSelectionError {
+    fn new(kind: PluginStateManifestSelectionFailureKind, detail: String) -> Self {
+        Self { kind, detail }
+    }
+}
+
+impl fmt::Display for PluginStateManifestSelectionError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.detail)
+    }
+}
+
+impl std::error::Error for PluginStateManifestSelectionError {}
+
+fn validate_plugin_state_manifest_candidate(
+    name: &str,
+    bytes: &[u8],
+) -> Result<PluginStateManifest, PluginStateManifestSelectionError> {
+    if !is_manifest_name(name) {
+        return Err(PluginStateManifestSelectionError::new(
+            PluginStateManifestSelectionFailureKind::InvalidCandidate,
+            format!("invalid plugin manifest candidate name {name:?}"),
+        ));
+    }
+    let expected = plugin_state_manifest_name(bytes);
+    if expected != name {
+        return Err(PluginStateManifestSelectionError::new(
+            PluginStateManifestSelectionFailureKind::InvalidCandidate,
+            format!(
+                "plugin manifest candidate {name:?} does not match its content-derived name {expected:?}"
+            ),
+        ));
+    }
+    let manifest: PluginStateManifest = parse_plugin_state_manifest(bytes).map_err(|e| {
+        PluginStateManifestSelectionError::new(
+            PluginStateManifestSelectionFailureKind::InvalidCandidate,
+            format!("plugin manifest candidate {name:?} parse: {e}"),
+        )
+    })?;
+    if manifest.schema_version != PLUGIN_STATE_SCHEMA_VERSION {
+        return Err(PluginStateManifestSelectionError::new(
+            PluginStateManifestSelectionFailureKind::InvalidCandidate,
+            format!(
+                "plugin manifest candidate {name:?} has unsupported schema_version {}",
+                manifest.schema_version
+            ),
+        ));
+    }
+    Ok(manifest)
+}
+
+/// Selects the canonical immutable manifest for one project correlation
+/// class from already enumerated candidates.
+///
+/// This is the single authoritative manifest-selection rule shared by
+/// copy materialization and attach-time runtime restore. Validation is
+/// fail-closed before correlation: even a foreign candidate cannot be
+/// malformed or misnamed without poisoning the visible candidate set.
+/// `project_head == None` means head-insensitive correlation for
+/// snapshot classes that carry no saved-head name; callers with saved
+/// head evidence must pass `Some` and never use `None` as a wildcard
+/// convenience. One correlated manifest is selected regardless of
+/// ordering metadata for legacy compatibility. Multiple correlated
+/// manifests require a complete duplicate-free ordering-key total order
+/// and select the highest key; legacy unordered or mixed sets remain
+/// ambiguous rather than silently restoring stale bytes.
+///
+/// # Errors
+/// [`PluginStateManifestSelectionError`] when the candidate set is empty,
+/// invalid, uncorrelated, ambiguous, or not totally ordered.
+pub fn select_correlated_plugin_state_manifest(
+    candidates: &[(String, Vec<u8>)],
+    project_id: ProjectId,
+    project_revision: u64,
+    project_head: Option<&str>,
+) -> Result<SelectedCorrelatedPluginStateManifest, PluginStateManifestSelectionError> {
+    if candidates.is_empty() {
+        return Err(PluginStateManifestSelectionError::new(
+            PluginStateManifestSelectionFailureKind::NoCandidates,
+            "plugin-state store has no immutable manifest candidates".into(),
+        ));
+    }
+
+    let mut matches = Vec::new();
+    let mut foreign = 0_u64;
+    for (name, bytes) in candidates {
+        let manifest = validate_plugin_state_manifest_candidate(name, bytes)?;
+        if manifest.project_id != project_id {
+            foreign += 1;
+            continue;
+        }
+        if manifest.project_revision != project_revision {
+            continue;
+        }
+        if let Some(expected_head) = project_head
+            && manifest.project_head.as_deref() != Some(expected_head)
+        {
+            continue;
+        }
+        matches.push((name.clone(), bytes.clone(), manifest));
+    }
+
+    match matches.len() {
+        0 => Err(PluginStateManifestSelectionError::new(
+            PluginStateManifestSelectionFailureKind::NoCorrelatedManifest,
+            format!(
+                "no immutable plugin manifest correlates with project revision {project_revision} (foreign candidates: {foreign})"
+            ),
+        )),
+        1 => {
+            let Some((name, bytes, manifest)) = matches.pop() else {
+                return Err(PluginStateManifestSelectionError::new(
+                    PluginStateManifestSelectionFailureKind::NoCorrelatedManifest,
+                    "correlated manifest selection was empty after arity validation".to_string(),
+                ));
+            };
+            Ok(SelectedCorrelatedPluginStateManifest {
+                name,
+                bytes,
+                manifest,
+            })
+        }
+        count => resolve_correlated_manifest_matches(matches, project_revision, count),
+    }
+}
+
+fn resolve_correlated_manifest_matches(
+    mut matches: Vec<(String, Vec<u8>, PluginStateManifest)>,
+    project_revision: u64,
+    count: usize,
+) -> Result<SelectedCorrelatedPluginStateManifest, PluginStateManifestSelectionError> {
+    let names = matches
+        .iter()
+        .map(|(name, _, _)| name.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut unordered = 0_usize;
+    let mut seen_keys = BTreeSet::new();
+    let mut duplicate_key = None;
+    let mut highest = None;
+    for (index, (_, _, manifest)) in matches.iter().enumerate() {
+        match manifest.ordering_key {
+            Some(key) => {
+                if !seen_keys.insert(key) && duplicate_key.is_none() {
+                    duplicate_key = Some(key);
+                }
+                if highest.is_none_or(|(best, _)| key > best) {
+                    highest = Some((key, index));
+                }
+            }
+            None => unordered += 1,
+        }
+    }
+
+    if unordered > 0 {
+        let class = if unordered == matches.len() {
+            "legacy unordered candidate sets are ambiguous"
+        } else {
+            "legacy/ordered mixed candidate sets are ambiguous"
+        };
+        return Err(PluginStateManifestSelectionError::new(
+            PluginStateManifestSelectionFailureKind::AmbiguousUnordered,
+            format!(
+                "{count} immutable plugin manifests correlate with project revision {project_revision} but {unordered} candidate(s) lack ordering metadata; {class}: {names}"
+            ),
+        ));
+    }
+    if let Some(key) = duplicate_key {
+        return Err(PluginStateManifestSelectionError::new(
+            PluginStateManifestSelectionFailureKind::DuplicateOrderingKey,
+            format!(
+                "{count} immutable plugin manifests correlate with project revision {project_revision} but duplicate ordering key {}: {names}",
+                key.sequence(),
+            ),
+        ));
+    }
+    let Some((_key, index)) = highest else {
+        return Err(PluginStateManifestSelectionError::new(
+            PluginStateManifestSelectionFailureKind::MissingTotalOrdering,
+            format!(
+                "{count} immutable plugin manifests correlate with project revision {project_revision} but no total ordering key exists: {names}"
+            ),
+        ));
+    };
+    let (name, bytes, manifest) = matches.swap_remove(index);
+    Ok(SelectedCorrelatedPluginStateManifest {
+        name,
+        bytes,
+        manifest,
+    })
+}
+
 /// Aggregate quality evidence — also the offline recipe's evidence
 /// payload. Counts only; per-record detail stays in the manifest.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -724,6 +959,55 @@ pub struct PluginStateRestoreReceipt {
     pub records: Vec<PluginStateRestoreRecord>,
     /// Live project processors absent from the manifest — reported,
     /// never silently skipped.
+    pub missing_states: Vec<ProcessorId>,
+}
+
+/// Planned action for one manifest record before any production
+/// lifecycle orchestration runs. `Apply` bytes have already passed the
+/// manifest's stable-identity and blob-integrity admission checks;
+/// `Skip` carries the typed reason no bytes may reach the plugin.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PluginStateRestorePlanAction {
+    /// Verified blob bytes that the caller may apply through its
+    /// lifecycle-aware restore execution boundary.
+    Apply {
+        /// Verified state bytes.
+        bytes: Vec<u8>,
+    },
+    /// No bytes may be applied; the existing restore outcome vocabulary
+    /// describes why.
+    Skip {
+        /// Typed pre-execution outcome.
+        outcome: PluginStateRestoreOutcome,
+    },
+}
+
+/// One manifest record in a restore execution plan.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PluginStateRestorePlanRecord {
+    /// Semantic processor the record belongs to.
+    pub processor_id: ProcessorId,
+    /// Planned action for this record.
+    pub action: PluginStateRestorePlanAction,
+    /// External dependency evidence captured with the record.
+    pub external_dependencies: PluginStateExternalDependencyEvidence,
+    /// Achieved capture quality for a captured record. `None` means the
+    /// manifest outcome carried no captured bytes; it never means exact.
+    pub capture_quality: Option<StateCaptureQuality>,
+}
+
+/// Lifecycle-neutral restore plan: selection/parsing, policy admission,
+/// stable identity checks, blob reads and digest verification complete,
+/// but no plugin restore hook has run.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PluginStateRestorePlan {
+    /// Manifest name the plan read.
+    pub manifest_name: String,
+    /// Content digest of the manifest bytes read.
+    pub manifest_digest: ContentDigest,
+    /// Per-record planned actions, in manifest order.
+    pub records: Vec<PluginStateRestorePlanRecord>,
+    /// Live project processors absent from the manifest.
     pub missing_states: Vec<ProcessorId>,
 }
 
@@ -1642,14 +1926,10 @@ impl<P: PluginStatePort, S: PluginStateStore> PluginStateSession<P, S> {
         self.restore_with_policy(request, StateQualityPolicy::Standard)
     }
 
-    /// Restores a manifest under `policy`. `Standard` keeps the
-    /// conditional per-record semantics of [`Self::restore`].
-    /// `Strict` first evaluates quality, live coverage, duplicate
-    /// records, count consistency, stable binding identity and blob
-    /// integrity across the whole manifest; any admission failure is a
-    /// typed session error before any `PluginStatePort::restore` call,
-    /// so admission rejection itself causes no partial plugin mutation.
-    /// A port failure after admission remains per-record.
+    /// Restores a manifest under `policy` through the port. This is the
+    /// direct-port compatibility surface; production attach-time restore
+    /// uses [`Self::prepare_restore_with_policy`] and then performs its
+    /// lifecycle orchestration itself.
     ///
     /// # Errors
     /// [`PluginStateError::RestoreAdmissionRejected`] under `Strict`
@@ -1660,6 +1940,34 @@ impl<P: PluginStatePort, S: PluginStateStore> PluginStateSession<P, S> {
         request: &PluginStateRestoreRequest<'_>,
         policy: StateQualityPolicy,
     ) -> Result<PluginStateRestoreReceipt, PluginStateError> {
+        let plan = self.prepare_restore_with_policy(request, policy)?;
+        let mut records = Vec::with_capacity(plan.records.len());
+        for planned in plan.records {
+            let outcome = match planned.action {
+                PluginStateRestorePlanAction::Apply { bytes } => {
+                    self.restore_verified_blob(planned.processor_id, &bytes)
+                }
+                PluginStateRestorePlanAction::Skip { outcome } => outcome,
+            };
+            records.push(PluginStateRestoreRecord {
+                processor_id: planned.processor_id,
+                outcome,
+                external_dependencies: planned.external_dependencies,
+            });
+        }
+        Ok(PluginStateRestoreReceipt {
+            manifest_name: plan.manifest_name,
+            manifest_digest: plan.manifest_digest,
+            records,
+            missing_states: plan.missing_states,
+        })
+    }
+
+    /// Loads and validates the requested manifest object.
+    fn load_restore_manifest(
+        &mut self,
+        request: &PluginStateRestoreRequest<'_>,
+    ) -> Result<(String, ContentDigest, PluginStateManifest), PluginStateError> {
         let name = match &request.manifest {
             Some(name) => name.clone(),
             None => self
@@ -1681,6 +1989,28 @@ impl<P: PluginStatePort, S: PluginStateStore> PluginStateSession<P, S> {
                 manifest.schema_version
             )));
         }
+        Ok((name, manifest_digest, manifest))
+    }
+
+    /// Prepares a lifecycle-neutral restore plan under `policy` without
+    /// calling any plugin restore hook.
+    ///
+    /// `Standard` keeps the conditional per-record semantics of
+    /// [`Self::restore`]: blob-less save outcomes, stable-identity
+    /// rejection, missing/corrupt blobs and store failures become typed
+    /// per-record skips. `Strict` first evaluates the same whole-manifest
+    /// admission as [`Self::restore_with_policy`]; any admission failure
+    /// is a typed session error before execution planning completes.
+    ///
+    /// # Errors
+    /// Same session-level errors as [`Self::restore_with_policy`]. The
+    /// difference is execution: this method never mutates plugin state.
+    pub fn prepare_restore_with_policy(
+        &mut self,
+        request: &PluginStateRestoreRequest<'_>,
+        policy: StateQualityPolicy,
+    ) -> Result<PluginStateRestorePlan, PluginStateError> {
+        let (name, manifest_digest, manifest) = self.load_restore_manifest(request)?;
 
         let mut verified_blobs = None;
         if policy == StateQualityPolicy::Strict {
@@ -1697,16 +2027,21 @@ impl<P: PluginStatePort, S: PluginStateStore> PluginStateSession<P, S> {
 
         let mut records = Vec::with_capacity(manifest.entries.len());
         for entry in &manifest.entries {
-            let outcome = match (&verified_blobs, &entry.outcome) {
+            let action = match (&verified_blobs, &entry.outcome) {
                 (Some(blobs), PluginStateOutcome::Captured { blob_digest, .. }) => {
-                    self.restore_verified_record(request.project, entry, blobs, blob_digest)
+                    self.plan_verified_record(request.project, entry, blobs, blob_digest)
                 }
-                _ => self.restore_record(request.project, entry),
+                _ => self.plan_record(request.project, entry),
             };
-            records.push(PluginStateRestoreRecord {
+            let capture_quality = match &entry.outcome {
+                PluginStateOutcome::Captured { quality, .. } => Some(*quality),
+                PluginStateOutcome::Unsupported | PluginStateOutcome::Failed { .. } => None,
+            };
+            records.push(PluginStateRestorePlanRecord {
                 processor_id: entry.processor_id,
-                outcome,
+                action,
                 external_dependencies: entry.external_dependencies.clone(),
+                capture_quality,
             });
         }
         let manifest_processors: std::collections::BTreeSet<ProcessorId> = manifest
@@ -1723,7 +2058,7 @@ impl<P: PluginStatePort, S: PluginStateStore> PluginStateSession<P, S> {
             .copied()
             .collect();
 
-        Ok(PluginStateRestoreReceipt {
+        Ok(PluginStateRestorePlan {
             manifest_name: name,
             manifest_digest,
             records,
@@ -2079,31 +2414,36 @@ impl<P: PluginStatePort, S: PluginStateStore> PluginStateSession<P, S> {
         Ok(())
     }
 
-    /// One restore record: blob-less save outcomes restore as
-    /// `NotCaptured`/`Unsupported`; captured records pass stable
-    /// identity admission and verify the blob digest (`Corrupt` on
-    /// mismatch, `Missing` on absent blob) before the port sees any
-    /// bytes.
-    fn restore_record(
-        &mut self,
+    /// Plans one restore record without calling the port's restore hook:
+    /// blob-less save outcomes become `NotCaptured`/`Unsupported`;
+    /// captured records pass stable identity admission and verify the
+    /// blob digest before bytes enter the returned plan.
+    fn plan_record(
+        &self,
         project: &Project,
         entry: &PluginStateRecord,
-    ) -> PluginStateRestoreOutcome {
+    ) -> PluginStateRestorePlanAction {
         let PluginStateOutcome::Captured { blob_digest, .. } = &entry.outcome else {
-            return match &entry.outcome {
-                PluginStateOutcome::Unsupported => PluginStateRestoreOutcome::Unsupported,
-                PluginStateOutcome::Failed { .. } => PluginStateRestoreOutcome::NotCaptured,
-                PluginStateOutcome::Captured { .. } => unreachable!(),
+            return PluginStateRestorePlanAction::Skip {
+                outcome: match &entry.outcome {
+                    PluginStateOutcome::Unsupported => PluginStateRestoreOutcome::Unsupported,
+                    PluginStateOutcome::Failed { .. } => PluginStateRestoreOutcome::NotCaptured,
+                    PluginStateOutcome::Captured { .. } => unreachable!(),
+                },
             };
         };
         if let Err(reason) = self.restore_identity_admission(project, entry) {
-            return PluginStateRestoreOutcome::NeedsRebind { reason };
+            return PluginStateRestorePlanAction::Skip {
+                outcome: PluginStateRestoreOutcome::NeedsRebind { reason },
+            };
         }
         let blob = match self.store.read_blob(blob_digest) {
             Ok(blob) => blob,
             Err(PluginStateStoreError::NotFound) => {
-                return PluginStateRestoreOutcome::Failed {
-                    kind: PluginStateFailureKind::Missing,
+                return PluginStateRestorePlanAction::Skip {
+                    outcome: PluginStateRestoreOutcome::Failed {
+                        kind: PluginStateFailureKind::Missing,
+                    },
                 };
             }
             Err(error) => {
@@ -2113,40 +2453,50 @@ impl<P: PluginStatePort, S: PluginStateStore> PluginStateSession<P, S> {
                     }
                     _ => PluginStateFailureKind::CaptureFailed,
                 };
-                return PluginStateRestoreOutcome::StoreFailed {
-                    operation: PluginStateStoreOperation::BlobRead,
-                    kind,
+                return PluginStateRestorePlanAction::Skip {
+                    outcome: PluginStateRestoreOutcome::StoreFailed {
+                        operation: PluginStateStoreOperation::BlobRead,
+                        kind,
+                    },
                 };
             }
         };
         if ContentDigest::sha256(&blob) != *blob_digest {
-            return PluginStateRestoreOutcome::Failed {
-                kind: PluginStateFailureKind::Corrupt,
+            return PluginStateRestorePlanAction::Skip {
+                outcome: PluginStateRestoreOutcome::Failed {
+                    kind: PluginStateFailureKind::Corrupt,
+                },
             };
         }
-        self.restore_verified_blob(entry.processor_id, &blob)
+        PluginStateRestorePlanAction::Apply { bytes: blob }
     }
 
-    /// Restores one record from bytes already verified during `Strict`
+    /// Plans one record from bytes already verified during `Strict`
     /// admission. Identity admission is evaluated again at the use
     /// boundary; a missing cache entry is fail-closed `Missing` rather
     /// than a second store read or an empty byte slice.
-    fn restore_verified_record(
-        &mut self,
+    fn plan_verified_record(
+        &self,
         project: &Project,
         entry: &PluginStateRecord,
         blobs: &BTreeMap<ContentDigest, Vec<u8>>,
         blob_digest: &ContentDigest,
-    ) -> PluginStateRestoreOutcome {
+    ) -> PluginStateRestorePlanAction {
         if let Err(reason) = self.restore_identity_admission(project, entry) {
-            return PluginStateRestoreOutcome::NeedsRebind { reason };
+            return PluginStateRestorePlanAction::Skip {
+                outcome: PluginStateRestoreOutcome::NeedsRebind { reason },
+            };
         }
         let Some(blob) = blobs.get(blob_digest) else {
-            return PluginStateRestoreOutcome::Failed {
-                kind: PluginStateFailureKind::Missing,
+            return PluginStateRestorePlanAction::Skip {
+                outcome: PluginStateRestoreOutcome::Failed {
+                    kind: PluginStateFailureKind::Missing,
+                },
             };
         };
-        self.restore_verified_blob(entry.processor_id, blob)
+        PluginStateRestorePlanAction::Apply {
+            bytes: blob.clone(),
+        }
     }
 
     /// Applies verified blob bytes and maps the port outcome without
