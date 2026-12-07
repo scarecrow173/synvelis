@@ -1,0 +1,38 @@
+{
+  "schema": "syn.sv659.slice37-solver-attribute-metadata/v1",
+  "note": "Extracted from Kani metadata in the WSL cache; confirms the harness-level solver attribute reached Kani metadata. Auxiliary provenance evidence, not a verdict.",
+  "rows": [
+    {
+      "metadata_path": "/home/akiyoshi/.cache/synvelis-kani/target/kani/x86_64-unknown-linux-gnu/debug/build/synvelis-gateway/c651d8c6d21363f3/out/formal_journal-c651d8c6d21363f3.kani-metadata.json",
+      "mtime": 1796556814.9047267,
+      "pretty_name": "trailing::outcomes::p11_t00::first_accepted",
+      "solver": null,
+      "unwind_value": 48,
+      "original_start_line": 146
+    },
+    {
+      "metadata_path": "/home/akiyoshi/.cache/synvelis-kani/target/kani/x86_64-unknown-linux-gnu/debug/build/synvelis-gateway/dd83b55d87cd179d/out/formal_journal-dd83b55d87cd179d.kani-metadata.json",
+      "mtime": 1796562930.256976,
+      "pretty_name": "trailing::outcomes::p12_t00::first_accepted",
+      "solver": null,
+      "unwind_value": 48,
+      "original_start_line": 146
+    },
+    {
+      "metadata_path": "/home/akiyoshi/.cache/synvelis-kani/target/kani/x86_64-unknown-linux-gnu/debug/build/synvelis-gateway/5913cf281b17f00f/out/formal_journal-5913cf281b17f00f.kani-metadata.json",
+      "mtime": 1796608087.2528722,
+      "pretty_name": "trailing::outcomes::p11_t00::first_accepted",
+      "solver": null,
+      "unwind_value": 48,
+      "original_start_line": 153
+    },
+    {
+      "metadata_path": "/home/akiyoshi/.cache/synvelis-kani/target/kani/x86_64-unknown-linux-gnu/debug/build/synvelis-gateway/b4c748fcd6e2e9c3/out/formal_journal-b4c748fcd6e2e9c3.kani-metadata.json",
+      "mtime": 1796605999.551619,
+      "pretty_name": "trailing::outcomes::p12_t00::first_accepted",
+      "solver": "Kissat",
+      "unwind_value": 48,
+      "original_start_line": 153
+    }
+  ]
+}

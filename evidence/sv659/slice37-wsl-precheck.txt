@@ -1,0 +1,69 @@
+utc=2026-12-07T00:38:34Z
+--- wsl free -h ---
+               total        used        free      shared  buff/cache   available
+Mem:            31Gi       1.0Gi        28Gi        29Mi       1.9Gi        30Gi
+Swap:          8.0Gi        55Mi       7.9Gi
+--- wsl top rss processes ---
+    PID   RSS COMMAND         COMMAND
+    851 15232 systemd-journal /usr/lib/systemd/systemd-journald
+  62736 12928 wsl-pro-service /usr/libexec/wsl-pro-service
+    195  9472 unattended-upgr /usr/bin/python3 /usr/share/unattended-upgrades/unattended-upgrade-shutdown --wait-for-signal
+      1  8172 systemd         /sbin/init
+    667  7680 docker-desktop- /run/docker-desktop/docker-desktop-user-distro proxy --distro-name Ubuntu --docker-desktop-root /mnt/wsl/docker-desktop C:\Program Files\Docker\Docker\resources
+  62358  7680 polkitd         /usr/lib/polkit-1/polkitd --no-debug
+    341  4928 systemd         /usr/lib/systemd/systemd --user
+    449  4916 systemd         /usr/lib/systemd/systemd --user
+    150  4352 systemd-resolve /usr/lib/systemd/systemd-resolved
+  62766  3840 ps              ps -eo pid,rss,comm,args --sort=-rss
+     92  3584 systemd-udevd   /usr/lib/systemd/systemd-udevd
+  62759  3564 (udev-worker)   (udev-worker)
+  62760  3564 (udev-worker)   (udev-worker)
+  62761  3564 (udev-worker)   (udev-worker)
+  62763  3564 (udev-worker)   (udev-worker)
+    151  3072 systemd-timesyn /usr/lib/systemd/systemd-timesyncd
+    165  3072 systemd-logind  /usr/lib/systemd/systemd-logind
+    178  2432 rsyslogd        /usr/sbin/rsyslogd -n -iNONE
+    158  2176 dbus-daemon     @dbus-daemon --system --address=systemd: --nofork --nopidfile --systemd-activation --syslog-only
+    482  1920 bash            -bash
+    367  1664 bash            -bash
+    342  1472 (sd-pam)        (sd-pam)
+    450  1460 (sd-pam)        (sd-pam)
+    157  1408 cron            /usr/sbin/cron -f -P
+      2  1280 init-systemd(Ub /init
+    406   768 login           /bin/login -f
+    832   768 Relay           /init
+  62765   768 Relay(62766)    /init
+  62764   640 SessionLeader   /init
+    296   512 login           /bin/login -f
+    169   384 agetty          /sbin/agetty -o -p -- \u --noclear --keep-baud - 115200,38400,9600 vt220
+    289   384 Relay(290)      /init
+    666   264 Relay(667)      /init
+      9   256 init            plan9 --control-socket 7 --log-level 4 --server-fd 8 --pipe-fd 10 --log-truncate
+    177   256 agetty          /sbin/agetty -o -p -- \u --noclear - linux
+    290   256 sh              sh
+    665   128 SessionLeader   /init
+    288     0 SessionLeader   /init
+--- windows kani/cbmc processes ---
+
+
+ProcessId   : 69136
+Name        : cargo.exe
+CommandLine : C:\Users\akiyoshi\AppData\Local\mise\command-wrappers\bin\cargo.exe clippy --locked --all-targets -p synv
+              elis-app -- -D warnings
+
+ProcessId   : 71704
+Name        : cargo.exe
+CommandLine : "C:\Users\akiyoshi\.rustup\toolchains\1.99.1-x86_64-pc-windows-msvc\bin\cargo.exe" clippy --target-dir G:
+              \orca\workspaces\synvelis\sv128-tim04-restore-attach\target/check --locked --all-targets -p synvelis-app
+              -- -D warnings
+
+ProcessId   : 55868
+Name        : cargo-clippy.exe
+CommandLine : "C:\Users\akiyoshi\.rustup\toolchains\1.99.1-x86_64-pc-windows-msvc\bin\cargo-clippy.exe" clippy --target
+              -dir G:\orca\workspaces\synvelis\sv128-tim04-restore-attach\target/check --locked --all-targets -p synvel
+              is-app -- -D warnings
+
+ProcessId   : 62152
+Name        : cargo.exe
+CommandLine : "C:\Users\akiyoshi\.rustup\toolchains\1.99.1-x86_64-pc-windows-msvc\bin\cargo.exe" check --target-dir G:\
+              orca\workspaces\synvelis\sv128-tim04-restore-attach\target/check --locked --all-targets -p synvelis-app

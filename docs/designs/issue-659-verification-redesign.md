@@ -656,3 +656,13 @@ coverage accounting は、slice 35 の505行から親3行を外した502行へ�
 T=15 系列（P00〜P09）は slice34 で完結済みであり、slice36 で新たに完了させる系列ではない。slice35 までの分解で T=0 は `P00〜P11`、T=8 は `P06〜P16`、T=14 は `P09〜P10` が Pass 側へ移っている。`trailing::p12::t00` が Pass 側へ移っても T=0 には `P13〜P22` が残り、`trailing::p05::t08` が Pass 側へ移っても T=8 には `P00〜P04` が残り、`trailing::p08::t14` が Pass 側へ移っても T=14 には `P00〜P07` が残るため、slice36 ではどの系列も完了宣言しない。全件 Pass 時点の short-tail Required/NotRun は236件で、T別内訳は T00=10、T01=22、T02=23、T03=22、T04=20、T05=20、T06=19、T07=17、T08=5、T09=16、T10=15、T11=14、T12=13、T13=12、T14=8、T15=0 である。
 
 次の選定規則拡張案は、T=0 lane を `P12→P22` へ昇順継続し、T=8 lane は `P16` までの上端 residual を閉じた後に既分解 block `P06〜P16` へ接続する向きで `P05→P00` の下側 residual を降順で閉じ、T=14 lane は `P10/P09` に続き `P08→P00` へ降順継続する形である。T=14 完了後に同じ boundary-descending rule を T=13 以降へ拡張するか、cost 上の blocker が出た時点で即時利用可能な header_without_crc / second_complete parent へ振り替えるかは、slice36 の実測を見て Coordinator が freeze する。slice36 では header_without_crc、second_complete、second_bad_header、second_incomplete の parent を対象にしない。
+
+## slice 37 K-GJ-01 accepted-outcome solver-cost boundary
+
+slice37 は `trailing::outcomes::p12_t00::first_accepted` だけを独立対象にする。slice36 の timeout が production seam や proof oracle の恒久変更を必要とするかを切り分け、coverage を落とさず Pass へ移すことが目的であり、新しい parent 分解へは進まない。CRC/seq constraint、production record allocation/copy、direct payload equality、prefix re-replay、record-by-record comparison のうち一つを支配因と断定できた場合だけ、公開契約を保存する範囲で proof boundary または `journal.rs` seam/boundary を整理する。
+
+実走では default CaDiCaL の solo rerun が Verification Time 141.20044 秒で Pass し、slice36 timeout は再現しなかった。Pass control `p11_t00` は 251.43196 秒で、GOTO pretty-name map は p11/p12 とも 7,208 entries で、`crc32`、`reference_crc`、`Vec`、`alloc`、`copy` 等の出現数に差がなかった。差分は固定長 array monomorphization の `Kj20`/`Kj1f` に対応するため、成分別支配因は未確定のまま記録する。oracle を落とす staged variant は、solo rerun が高cost/NotRun でなかった conditional branch に従って採用しない。
+
+direct `--solver kissat` probe は auxiliary として2回 Pass し、79.10472/86.829025 秒だった。proof weakening ではないため対象 child 限定の `#[kani::solver(kissat)]` を採用したが、最初の canonical selective Kani の Verification Time は 255.68484 秒だったが、最終 regression では 73.90389 秒で再 Pass した。したがって solver attribute は Pass を得た運用上の cost boundary 対策であって、支配因の確定や安定した高速化の証明ではない。入力領域、assume、oracle、production seam、wire 検査順、unwind は変更しない。
+
+coverage accounting は既存 child 1件の Pass であり、511行・192 Pass / 319 Required・NotRun / 0 Fail を期待する。actual verdict、mutation/revert、回帰、cost 詳細、未確定の支配因は [slice37 evidence](../../evidence/sv659/slice37-report.md) に記録する。T=0・T=8・T=14 の系列完了宣言はせず、K-GJ-01 全域の Sync Commit も更新しない。
