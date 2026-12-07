@@ -69,6 +69,10 @@ corrected baseline は 511 rows・192 Pass / 319 Required-or-NotRun / 0 Fail で
 
 pass 判定は exit 0、runner verdict pass、harnesses_matched=1、failed checks 0、raw log の `VERIFICATION:- SUCCESSFUL`、Verification Time 300秒以内をすべて満たす場合だけである。shell wall には compile/loading を含むため、Verification Time と区別する。zero-match、multi-match、external stop、timeout、OOM、inconclusive、solver crash、infrastructure failure、unwinding assertion failure は Pass にしない。
 
+## measurement surface / dirty-worktree provenance
+
+Kani lane と mutation lane は first commit 前の dirty worktree で実行した。ledger の `target_sha` と mutation ledger の `head` は base commit `7db17c45be0edf8015aaf8fb0a45b99dbc296deb` であり、proof 対象の `outcomes.rs` 追加は当時 uncommitted diff だった。測定時の harness 内容は43件すべての ledger row で `outcomes_harness_sha256=EB6AE7CAA14B9BF70FADB4D85C8113B1D87C264343C8CAC8FA5BBAD4A4E104C8` に固定され、最終 worktree の `outcomes.rs` SHA256 と一致する。post-merge native lane は merge commit `05d435b2d1b5d5eee2a6ccb47269c25151030f1d` で実行し、後続 evidence/docs-only commit に measurement surface diff はない。詳細は [slice38-measurement-surface.md](slice38-measurement-surface.md) を正本とする。
+
 ## cost policy
 
 cost spike 候補または external timeout がある: `slice38-p13-t00-first-accepted`。切り分け結果は report と必要な cost-isolation メモを参照する。

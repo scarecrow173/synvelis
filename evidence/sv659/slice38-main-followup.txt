@@ -2,6 +2,7 @@ slice38 final main followup
 freeze_base=7db17c45be0edf8015aaf8fb0a45b99dbc296deb
 final_origin_main=02cb2f4008805346d4eaf75fe4d798dcdbc86c7d
 merge_head=05d435b2d1b5d5eee2a6ccb47269c25151030f1d
+lane_execution_head=05d435b2d1b5d5eee2a6ccb47269c25151030f1d。78389108e59cc2819045abf49f490313fdb62cee はこの log を追加する evidence/docs-only commit であり、measurement surface diff は empty。final head 自身は log に埋め込めないため lane 実行 HEAD として記録しない。
 drift_files=
 crates/synvelis-app/src/engine.rs
 crates/synvelis-app/tests/tim03_l1_scheduled_negative.rs
