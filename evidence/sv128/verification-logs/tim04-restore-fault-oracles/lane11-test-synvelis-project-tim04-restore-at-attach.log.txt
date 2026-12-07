@@ -1,0 +1,16 @@
+[test] $ cargo test --locked -p synvelis-project --test tim04_restore_at_attach
+   Compiling synvelis-project v0.1.0 (G:\orca\workspaces\synvelis\sv128-tim04-fault-oracles\crates\synvelis-project)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.69s
+     Running tests\tim04_restore_at_attach.rs (target\debug\deps\tim04_restore_at_attach-104ac8bc4c4a3747.exe)
+
+running 5 tests
+test invalid_visible_candidate_is_fail_closed_before_correlation ... ok
+test identity_mismatch_is_needs_rebind_before_bytes_are_planned ... ok
+test selection_uses_highest_ordering_key_and_rejects_ambiguous_sets ... ok
+test prepare_restore_returns_verified_bytes_without_calling_restore_hook ... ok
+test missing_and_corrupt_blobs_are_typed_pre_execution_skips ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+mbx[cache]: 0 hits, 1 misses; 0 B downloaded, 0 B uploaded, 112.1 MiB stored locally
+mbx[savings]: 42.7 TiB logical of old files removed while you were busy compiling other things.
