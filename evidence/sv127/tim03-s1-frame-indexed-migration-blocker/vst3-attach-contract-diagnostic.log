@@ -1,0 +1,34 @@
+[test] $ cargo test --locked -p synvelis-app --test tim03_l1_arbitrary_interior_scheduling -- --ignored --test-threads=1 --nocapture vst3_arbitrary_interior_scheduling
+   Compiling synvelis-player v0.1.0 (G:\orca\workspaces\synvelis\sv127-consumer-migration\crates\synvelis-player)
+   Compiling synvelis-render v0.1.0 (G:\orca\workspaces\synvelis\sv127-consumer-migration\crates\synvelis-render)
+   Compiling synvelis-workspace v0.1.0 (G:\orca\workspaces\synvelis\sv127-consumer-migration\crates\synvelis-workspace)
+mbx[progress]: 15s elapsed; 0 hits, 1 misses, 0 bypassed, 2 not looked up; ~0s compiler work saved
+   Compiling synvelis-app v0.1.0 (G:\orca\workspaces\synvelis\sv127-consumer-migration\crates\synvelis-app)
+mbx[progress]: 30s elapsed; 0 hits, 1 misses, 0 bypassed, 3 not looked up; ~0s compiler work saved
+mbx[progress]: 45s elapsed; 0 hits, 1 misses, 0 bypassed, 4 not looked up; ~0s compiler work saved
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 53.82s
+     Running tests\tim03_l1_arbitrary_interior_scheduling.rs (target\debug\deps\tim03_l1_arbitrary_interior_scheduling-45af83c9af78e63b.exe)
+
+running 1 test
+test vst3_arbitrary_interior_scheduling ... tim03-debug attach frame_indexed=true contract=FrameIndexedPcmV1
+tim03-debug attach frame_indexed=true contract=FrameIndexedPcmV1
+tim03-debug attach frame_indexed=true contract=FrameIndexedPcmV1
+
+thread 'vst3_arbitrary_interior_scheduling' (69288) panicked at crates\synvelis-app\tests\tim03_l1_arbitrary_interior_scheduling.rs:423:5:
+assertion `left == right` failed: vst3/W100/B1: scheduled click frame mismatch; physical=[ProcessOutcomeReport { start: 0, frames: 100, result: ProcessResult { status: Continue, tail_frames: 0 }, provenance: Substituted(LatencyWarmup) }, ProcessOutcomeReport { start: 100, frames: 100, result: ProcessResult { status: Continue, tail_frames: 0 }, provenance: Substituted(LatencyWarmup) }, ProcessOutcomeReport { start: 200, frames: 100, result: ProcessResult { status: Continue, tail_frames: 0 }, provenance: Observed }, ProcessOutcomeReport { start: 300, frames: 1, result: ProcessResult { status: Continue, tail_frames: 0 }, provenance: Observed }, ProcessOutcomeReport { start: 301, frames: 99, result: ProcessResult { status: Continue, tail_frames: 0 }, provenance: Observed }, ProcessOutcomeReport { start: 400, frames: 100, result: ProcessResult { status: Continue, tail_frames: 0 }, provenance: Observed }, ProcessOutcomeReport { start: 500, frames: 100, result: ProcessResult { status: Continue, tail_frames: 0 }, provenance: Observed }, ProcessOutcomeReport { start: 600, frames: 100, result: ProcessResult { status: Continue, tail_frames: 0 }, provenance: Observed }, ProcessOutcomeReport { start: 700, frames: 100, result: ProcessResult { status: Continue, tail_frames: 0 }, provenance: Observed }, ProcessOutcomeReport { start: 800, frames: 100, result: ProcessResult { status: Continue, tail_frames: 0 }, provenance: Observed }, ProcessOutcomeReport { start: 900, frames: 100, result: ProcessResult { status: Continue, tail_frames: 0 }, provenance: Observed }, ProcessOutcomeReport { start: 1000, frames: 100, result: ProcessResult { status: Continue, tail_frames: 0 }, provenance: Observed }, ProcessOutcomeReport { start: 1100, frames: 100, result: ProcessResult { status: Continue, tail_frames: 0 }, provenance: Observed }, ProcessOutcomeReport { start: 1200, frames: 100, result: ProcessResult { status: Continue, tail_frames: 0 }, provenance: Observed }]
+  left: [776]
+ right: [777]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+
+failures:
+
+failures:
+    vst3_arbitrary_interior_scheduling
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 1.56s
+
+error: test failed, to rerun pass `-p synvelis-app --test tim03_l1_arbitrary_interior_scheduling`
+mbx[cache]: 0 hits, 1 misses, 4 not looked up, 5 incremental; 0 B downloaded, 0 B uploaded, 0 B stored locally
+mbx[savings]: rustc believes it compiled everything. it is down 7d 14h across 14777 builds. let it believe.
+[test] ERROR task failed
