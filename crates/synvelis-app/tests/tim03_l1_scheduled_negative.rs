@@ -1189,6 +1189,10 @@ fn schedule_late_row(
         .iter()
         .map(|item| item.correlation.get())
         .collect();
+    // Clear pre-injection physical outcomes (production_setup warmup and
+    // activation) so the post-run observed-call count covers only the
+    // measurement series itself, same standard as measure_zero_staging.
+    let _ = setup.engine.control_drain_reports(&setup.report_drain);
     let run = run_blocks(&setup.engine, 3, block_frames);
     let (receipts, scheduled_observations) = collect_cycles(&setup.engine);
     let correlated: Vec<_> = receipts
@@ -1354,7 +1358,51 @@ fn schedule_late_row(
             .map(|item| item.absolute_apply.frame())
             .collect::<Vec<_>>()
     );
-    row["receipt_applied_frames"] = json!(Vec::<u64>::new());
+    // Delivery evidence fields are computed over the measured correlated
+    // receipt stream, never assigned. Upstream emits atomic group drain
+    // rejections through the ScheduledControlRejected observation channel,
+    // so the receipt stream is empty for this row by upstream contract —
+    // the derived empty/false values are consequences of that measured
+    // stream, matching the measure_zero_staging derivation standard.
+    let token_receipts: Vec<_> = receipts
+        .iter()
+        .filter(|receipt| {
+            receipt
+                .correlation
+                .is_some_and(|token| tokens.contains(&token.get()))
+        })
+        .collect();
+    let correlated_applied_frames: Vec<u64> = token_receipts
+        .iter()
+        .filter(|receipt| receipt.status == ApplyStatus::Applied)
+        .filter_map(|receipt| {
+            receipt
+                .applied_frame
+                .map(ruviform_media_core::EngineFrame::frame)
+        })
+        .collect();
+    let mut seen_tokens = std::collections::HashSet::new();
+    let duplicate_delivery = token_receipts.iter().any(|receipt| {
+        !seen_tokens.insert(
+            receipt
+                .correlation
+                .map(ruviform_media_core::ScheduleCorrelationToken::get),
+        )
+    });
+    let accepted_correlated = scheduled_observations
+        .iter()
+        .filter(|observation| {
+            matches!(
+                observation,
+                synvelis_player::dispatch::ScheduledControlObservation::Accepted { .. }
+            )
+        })
+        .count();
+    let missing_delivery = accepted_correlated > token_receipts.len();
+    let stale_delivery = token_receipts
+        .iter()
+        .any(|receipt| receipt.status == ApplyStatus::Applied && receipt.applied_frame.is_none());
+    row["receipt_applied_frames"] = json!(correlated_applied_frames);
     row["partial_application_count"] = json!(correlated_applied);
     row["delivery_count"] = json!(correlated_applied);
     row["partial_staging_observed"] = json!(correlated_applied > 0);
@@ -1363,9 +1411,13 @@ fn schedule_late_row(
         correlated_applied, 0,
         "rejected late group must have zero applied deliveries"
     );
-    row["duplicate_delivery_observed"] = json!(false);
-    row["missing_delivery_observed"] = json!(false);
-    row["stale_delivery_observed"] = json!(false);
+    row["duplicate_delivery_observed"] = json!(duplicate_delivery);
+    row["missing_delivery_observed"] = json!(missing_delivery);
+    row["stale_delivery_observed"] = json!(stale_delivery);
+    assert!(
+        !duplicate_delivery && !missing_delivery && !stale_delivery,
+        "rejected late group must have no duplicate/missing/stale delivery"
+    );
     row["verdict"] = json!("pass");
     row
 }
