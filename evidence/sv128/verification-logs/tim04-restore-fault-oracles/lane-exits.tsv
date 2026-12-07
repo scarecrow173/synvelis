@@ -1,0 +1,14 @@
+lane01-fmt-check	0
+lane02-check-synvelis-app	0
+lane03-lint-synvelis-app	0
+lane04-test-synvelis-app-lib-composition	0
+lane05-test-synvelis-app-tim04-restore-at-attach	0
+lane06-test-synvelis-app-tim04-project-switch-reattach	0
+lane07-test-synvelis-app	0
+lane08-check-synvelis-project	0
+lane09-lint-synvelis-project	0
+lane10-test-synvelis-project-plugin-state	0
+lane11-test-synvelis-project-tim04-restore-at-attach	0
+lane12-test-synvelis-project	0
+lane13-test-rt	0
+lane14-check-headless-deps	0
