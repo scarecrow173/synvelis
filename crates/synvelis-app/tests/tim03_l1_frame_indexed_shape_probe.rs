@@ -9,6 +9,7 @@ mod common;
 use std::collections::BTreeMap;
 use std::env;
 use std::fs;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::Duration;
@@ -271,9 +272,7 @@ fn nearest_even_adapter_tick(project_seek_ticks: i64, playing_offset_frames: i64
     // quantized by upstream `TempoMap::time_info` nearest-even projection.
     let half_units = 2 * project_seek_ticks + playing_offset_frames;
     let lower = half_units.div_euclid(2);
-    let rounded_project = if half_units.rem_euclid(2) == 0 {
-        lower
-    } else if lower % 2 == 0 {
+    let rounded_project = if half_units.rem_euclid(2) == 0 || lower % 2 == 0 {
         lower
     } else {
         lower + 1
@@ -301,9 +300,7 @@ fn scan_clicks(pcm: &[Vec<f32>]) -> (Vec<usize>, usize, usize) {
     let mut positions = Vec::new();
     let mut stereo_divergences = 0;
     let mut non_click_nonzero = 0;
-    for index in 0..pcm[0].len().min(pcm[1].len()) {
-        let left = pcm[0][index];
-        let right = pcm[1][index];
+    for (index, (&left, &right)) in pcm[0].iter().zip(&pcm[1]).enumerate() {
         if left.to_bits() != right.to_bits() {
             stereo_divergences += 1;
         }
@@ -344,6 +341,10 @@ fn receipt_json(receipt: &ruviform_media_core::AppliedReceipt) -> Value {
     })
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one row intentionally assembles a complete evidence-first record"
+)]
 fn run_case(
     probe: &FixtureProbe,
     runner: &std::ffi::OsString,
@@ -824,7 +825,6 @@ fn exercise_format(probe: &FixtureProbe, runner_env: &str, runner_stem: &str) {
         row["identity"]["runner_sha256"] = json!(runner_sha256);
         row["identity"]["staged_fixture"] =
             json!({"path": staged_fixture, "sha256": staged_sha256, "hash_matches_fixture": true});
-        use std::io::Write as _;
         let mut file = fs::OpenOptions::new()
             .append(true)
             .open(&rows_path)
