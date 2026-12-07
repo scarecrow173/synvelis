@@ -1,0 +1,4 @@
+parent_filter	filter	n	P	T	Q	first	second	expected_stop	prefix	records	requirement	verdict	receipt	verification_seconds	cause	next	series_note
+trailing::p12::t00	trailing::outcomes::p12_t00::first_bad_checksum	32	12	0	-	BadChecksum	-	BadChecksum	0	0	Required	Pass	regression-p12-t00-first-bad-checksum	34.90958	-	-	T=15 系列は slice34 で完了済み; T=0/T=8/T=14 は未完
+trailing::p12::t00	trailing::outcomes::p12_t00::first_sequence_gap	32	12	0	-	SequenceGap	-	SequenceGap	0	0	Required	Pass	regression-p12-t00-first-sequence-gap	35.023426	-	-	T=15 系列は slice34 で完了済み; T=0/T=8/T=14 は未完
+trailing::p12::t00	trailing::outcomes::p12_t00::first_accepted	32	12	0	-	Accepted	-	CleanEnd	32	1	Required	Pass	adopted2-p12-t00-first-accepted	255.68484	-	-	T=15 系列は slice34 で完了済み; T=0/T=8/T=14 は未完

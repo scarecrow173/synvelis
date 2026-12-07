@@ -120,6 +120,12 @@ fn check_second_complete_second<const N: usize, const FIRST_END: usize, const SE
 
 macro_rules! short_tail_outcomes {
     ($module:ident, $first:literal, $tail:literal $(,)?) => {
+        short_tail_outcomes!(@build $module, $first, $tail);
+    };
+    ($module:ident, $first:literal, $tail:literal, kissat $(,)?) => {
+        short_tail_outcomes!(@build $module, $first, $tail #[kani::solver(kissat)]);
+    };
+    (@build $module:ident, $first:literal, $tail:literal $(#[$attr:meta])*) => {
         mod $module {
             use super::*;
 
@@ -143,6 +149,7 @@ macro_rules! short_tail_outcomes {
 
             #[kani::proof]
             #[kani::unwind(48)]
+            $(#[$attr])*
             fn first_accepted() {
                 check_short_tail::<{ 20 + $first + $tail }, { 20 + $first }>(
                     FrameOutcome::Accepted,
@@ -340,6 +347,6 @@ short_tail_outcomes!(p00_t15, 0, 15);
 short_tail_outcomes!(p11_t00, 11, 0);
 short_tail_outcomes!(p16_t08, 16, 8);
 short_tail_outcomes!(p09_t14, 9, 14);
-short_tail_outcomes!(p12_t00, 12, 0);
+short_tail_outcomes!(p12_t00, 12, 0, kissat);
 short_tail_outcomes!(p05_t08, 5, 8);
 short_tail_outcomes!(p08_t14, 8, 14);

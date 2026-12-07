@@ -1,0 +1,118 @@
+{
+  "schema": "syn.sv659.slice37-target-audit/v1",
+  "generated_at": "2026-12-07T00:40:37.937070Z",
+  "base_origin_main": "0e3e286879dcea2ab2affd37e4abe59bc1adb115",
+  "expected_base_origin_main": "0e3e286879dcea2ab2affd37e4abe59bc1adb115",
+  "current_head_at_freeze": "0e3e286879dcea2ab2affd37e4abe59bc1adb115",
+  "branch_at_freeze": "proof/659-kgj01-cost-slice37",
+  "post_slice36_relevant_drift": "none。freeze 時点で HEAD と origin/main がともに 0e3e286879dcea2ab2affd37e4abe59bc1adb115 であり、探索時点の正本と一致する。formal_journal、journal.rs、対象 docs、evidence/sv659 に関係する差分はない",
+  "lease_state_at_freeze": ".devin/state/coordinator.json はこの worktree に存在しない。Dispatch メモでは active lease は synvelis#127（player/app engine/TIM-03 docs/evidence と mise.toml）および synvelis#128（project/app/TIM-04 docs/evidence）で、この slice の gateway/formal_journal/issue-659 docs/evidence/sv659 と重ならない。Worker は編集可能範囲6件だけを変更対象とする",
+  "worker_start_live_kani_check": "evidence/sv659/slice37-wsl-precheck.txt。WSL available memory は約30 GiB、WSL top RSS 一覧に 31 GiB 級または CBMC/Kani の memory-heavy process はなかった。Windows 側では別 worktree sv128 の cargo/clippy は稼働しているが、WSL CBMC/Kani workload ではなく、Kani solver memory と競合しないものとして記録する。audio-lens#274、他 Kani slice、手動 CBMC と同時実行しない",
+  "slice36_accounting_reconfirmation": {
+    "merged_rows": 511,
+    "merged_pass_rows": 191,
+    "merged_required_notrun_rows": 320,
+    "merged_fail_rows": 0,
+    "basis": "slice36-coverage-audit.json / slice36-matrix.tsv / slice36-report.md。trailing::outcomes::p12_t00::first_accepted だけが Required / NotRun で、p12_t00 sibling 2件を含む残り8 child は Pass"
+  },
+  "target": {
+    "filter": "trailing::outcomes::p12_t00::first_accepted",
+    "parent": "trailing::p12::t00",
+    "n": 32,
+    "P": 12,
+    "T": 0,
+    "source_requirement": "Required",
+    "source_verdict": "NotRun",
+    "source_cause": "Resource Limit / external CBMC timeout（cbmc_process_budget=300秒）",
+    "present_in_outcomes_macro": true,
+    "target_validity": "slice36 matrix と outcomes.rs に存在し、Pass 済み・削除済み・意味変更済みではない。代替対象は選ばない",
+    "accepted_oracle": "record count=1、prefix=32、StopReason=CleanEnd、payload equality、verified prefix replay、record bounds、seq0 を保持する。落とさない"
+  },
+  "control_filters": {
+    "primary": "trailing::outcomes::p11_t00::first_accepted",
+    "secondary_optional": "trailing::outcomes::p05_t08::first_accepted",
+    "sibling_negative": [
+      "trailing::outcomes::p12_t00::first_bad_checksum",
+      "trailing::outcomes::p12_t00::first_sequence_gap"
+    ]
+  },
+  "regression_filters": {
+    "len00_len01_or_len00_09_exact_from_slice36": "replay_exact_len0",
+    "len10_19_exact_from_slice36": "replay_exact_len1",
+    "leading_header_rejection": "replay_partition_bad_header_bounded",
+    "leading_incomplete_first_frame": "replay_partition_incomplete_first_frame_bounded",
+    "kgj02": "encode_replay_roundtrip_bounded",
+    "kgj03": "nonzero_seq_is_gap_bounded",
+    "class_outcome_representative": "proofs::replay_class_payload00_outcomes::bad_checksum",
+    "accepted_representatives": [
+      "trailing::outcomes::p11_t00::first_accepted",
+      "trailing::outcomes::p05_t08::first_accepted",
+      "trailing::outcomes::p08_t14::first_accepted"
+    ],
+    "p12_negative_siblings": [
+      "trailing::outcomes::p12_t00::first_bad_checksum",
+      "trailing::outcomes::p12_t00::first_sequence_gap"
+    ],
+    "target": "trailing::outcomes::p12_t00::first_accepted"
+  },
+  "cost_budget": {
+    "canonical_selective_kani_verification_seconds_max": 300,
+    "runner_external_cbmc_process_budget_seconds": 300,
+    "jobs": 1,
+    "serial": true,
+    "cost_basis": "slice36 Pass済み first_accepted 40件 mean 97.65s / median 90.22s / max 270.44s。p12_t00 timeout は n=1 のため instance-specific spike の可能性を残し、T 系列一般傾向と断定しない"
+  },
+  "canonical_auxiliary_boundary": {
+    "canonical": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=<exact filter> KANI_JOBS=1 mise run test-formal-kani",
+    "auxiliary": "direct cargo/kani、--solver kissat probe、verbose log、GOTO symbol map、staged proof-only variant。coverage や canonical verdict にしない",
+    "pass_rule": "exit 0、runner verdict pass、harnesses_matched=1、failed checks 0、raw log に VERIFICATION:- SUCCESSFUL、Kani Verification Time 300秒以内をすべて満たす場合だけ Pass"
+  },
+  "solver_probe_plan": "runner は変更しない。Kani 0.68.0 default CaDiCaL を canonical とし、直列・独立 cache/lock 状態の direct cargo/kani --solver kissat を auxiliary probe として評価する。cvc5/z3/bitwuzla の導入や runner 拡張は lease 外なので必要に見えた時点で ask する",
+  "hypotheses_to_isolate": [
+    "CRC/seq constraint",
+    "production record allocation/copy",
+    "direct payload equality",
+    "prefix re-replay",
+    "record-by-record comparison"
+  ],
+  "hashes_at_freeze": {
+    "journal_rs_sha256": "199FED50FEC4AD41B92D9246F4C04ECF95F35AD3F66FDE260C54F0A34D1EF0AC",
+    "main_rs_sha256": "475AB03705672D99801786E80E42870ABB2AB21F35DE2D4D0A56B65CF4EFF43A",
+    "trailing_rs_sha256": "A357A56DF4D0B6F500161382CF71A5C4D88CB376173AD97B03D7EF881EC47911",
+    "outcomes_rs_sha256": "F323CEF7D1C7FFD9D17F8E399D328F519BEB42CD0E2E2804C3474055D47294AE",
+    "frame_outcome_rs_sha256": "E552A5A33A60FCDE668EBFE6F855A72E800BFDEABB295DB13079CC36717B2D5A"
+  },
+  "frozen_before_proof_code_change": true,
+  "coverage_expectation_if_existing_first_accepted_passes": {
+    "merged_rows": 511,
+    "merged_pass_rows": 192,
+    "merged_required_notrun_rows": 319,
+    "merged_fail_rows": 0
+  },
+  "coverage_expectation_if_finer_split": "1 child を k shard に置換する場合、exact shard ID を freeze し、排他性・網羅性を audit に示す。全 shard Pass かつ 0 Fail なら rows=511-1+k、Pass=191+k、Required-or-NotRun=319。actual verdict と異なる場合は期待値を達成済みとみなさない",
+  "adopted_countermeasure": {
+    "recorded_at": "2026-12-07T01:25:20.428077Z",
+    "kind": "harness-local solver attribute",
+    "detail": "trailing::outcomes::p12_t00::first_accepted only: #[kani::solver(kissat)]",
+    "coverage_effect": "none; input domain, oracle, unwind, production seam, and exact harness id are unchanged",
+    "canonical_target_receipt": "slice37-adopted2-p12-t00-first-accepted",
+    "canonical_verification_seconds": 255.68484,
+    "boundary_margin_seconds": 44.31516,
+    "auxiliary_probe_receipts": [
+      "slice37-kissat-p12-t00-first-accepted",
+      "slice37-kissat-repeat-p12-t00-first-accepted"
+    ],
+    "auxiliary_probe_verification_seconds": [
+      79.10472,
+      86.829025
+    ],
+    "caveat": "the first canonical run was near the boundary, but the final regression rerun reproduced the probe-scale cost; run-to-run variance and solver-specific dependency remain",
+    "canonical_regression_receipt": "slice37-regression-p12-t00-first-accepted",
+    "canonical_regression_verification_seconds": 73.90389
+  },
+  "supplemental_regression_filters": {
+    "reason": "slice36 grouped filters replay_exact_len0/replay_exact_len1 intentionally resolve to 10 harnesses each; slice37 records them as multi-match execution evidence and adds two single-harness exact lanes for strict single-match Pass evidence",
+    "len00_single": "proofs::replay_exact_len00_bounded",
+    "len01_single": "proofs::replay_exact_len01_bounded"
+  }
+}
