@@ -700,24 +700,25 @@ fn rejection_row(
     row
 }
 
-fn static_row(
-    probe: &FixtureProbe,
-    block_frames: usize,
-    name: &str,
-    rejection: &str,
-    verdict: &str,
-    reason: &str,
-    attempted_entry: &str,
-    remaining_risk: &str,
-) -> Value {
-    let key = format!("{name}-W{block_frames}");
-    let mut row = base_row(probe, &key, name, block_frames, 0);
-    row["rejection"] = json!(rejection);
-    row["rejection_kind"] = json!(rejection);
-    row["verdict"] = json!(verdict);
-    row["unsupported_reason"] = json!(reason);
-    row["attempted_entry"] = json!(attempted_entry);
-    row["remaining_risk"] = json!(remaining_risk);
+#[derive(Clone, Copy)]
+struct StaticRowSpec<'a> {
+    name: &'a str,
+    rejection: &'a str,
+    verdict: &'a str,
+    reason: &'a str,
+    attempted_entry: &'a str,
+    remaining_risk: &'a str,
+}
+
+fn static_row(probe: &FixtureProbe, block_frames: usize, spec: StaticRowSpec<'_>) -> Value {
+    let key = format!("{}-W{block_frames}", spec.name);
+    let mut row = base_row(probe, &key, spec.name, block_frames, 0);
+    row["rejection"] = json!(spec.rejection);
+    row["rejection_kind"] = json!(spec.rejection);
+    row["verdict"] = json!(spec.verdict);
+    row["unsupported_reason"] = json!(spec.reason);
+    row["attempted_entry"] = json!(spec.attempted_entry);
+    row["remaining_risk"] = json!(spec.remaining_risk);
     row["linearization_point"] = json!(null);
     row["fault_injection_path"] = json!(null);
     row["atomic_group_identity"] = json!(null);
@@ -915,109 +916,140 @@ fn conversion_rejection_rows(
     rows
 }
 
-fn injection_limited_rows(probe: &FixtureProbe, block_frames: usize) -> Vec<Value> {
+fn unsupported_static_rows(probe: &FixtureProbe, block_frames: usize) -> Vec<Value> {
     vec![
         static_row(
             probe,
             block_frames,
-            "no-frame-base",
-            "NoFrameBase",
-            "unsupported",
-            "public production API has no path to an attached control surface without a verified frame base: surface attach requires a plugin-backed processor, which always supplies the verified frame base",
-            "public entry examined: compose_routing_engine_with_out_of_process_and_boundaries_observed with and without plugin-backed processors, and every project mutation available on the workspace session controller. Surface attach only materializes for a plugin-backed processor, which always carries the verified frame base; no public operation detaches the frame base while preserving the surface",
-            "residual risk: an internal engine state contradiction (surface attached, frame base missing) is not exercisable from production APIs; if a future public operation allows detaching the frame base, this row must be promoted to a runtime negative row",
+            StaticRowSpec {
+                name: "no-frame-base",
+                rejection: "NoFrameBase",
+                verdict: "unsupported",
+                reason: "public production API has no path to an attached control surface without a verified frame base: surface attach requires a plugin-backed processor, which always supplies the verified frame base",
+                attempted_entry: "public entry examined: compose_routing_engine_with_out_of_process_and_boundaries_observed with and without plugin-backed processors, and every project mutation available on the workspace session controller. Surface attach only materializes for a plugin-backed processor, which always carries the verified frame base; no public operation detaches the frame base while preserving the surface",
+                remaining_risk: "residual risk: an internal engine state contradiction (surface attached, frame base missing) is not exercisable from production APIs; if a future public operation allows detaching the frame base, this row must be promoted to a runtime negative row",
+            },
         ),
         static_row(
             probe,
             block_frames,
-            "tempo-map-compile",
-            "TempoMapCompile",
-            "unsupported",
-            "project controller preserves tempo-map invariants through every public mutation and the deserialize boundary validates them; no public path composes a non-compiling tempo map",
-            "public entry examined: workspace session controller mutations (SetProjectPpqn with invalid ppqn, AddTempoEvent with malformed values, remove/replace tempo events) and snapshot deserialize boundary. Every mutation path validates the tempo-map invariant before commit and the deserialize boundary re-validates it, so no non-compiling tempo map can be composed",
-            "residual risk: a hand-crafted corrupt snapshot bypassing the deserialize validation is not a production API path; if snapshot validation weakens, this row must be re-evaluated as injectable",
+            StaticRowSpec {
+                name: "tempo-map-compile",
+                rejection: "TempoMapCompile",
+                verdict: "unsupported",
+                reason: "project controller preserves tempo-map invariants through every public mutation and the deserialize boundary validates them; no public path composes a non-compiling tempo map",
+                attempted_entry: "public entry examined: workspace session controller mutations (SetProjectPpqn with invalid ppqn, AddTempoEvent with malformed values, remove/replace tempo events) and snapshot deserialize boundary. Every mutation path validates the tempo-map invariant before commit and the deserialize boundary re-validates it, so no non-compiling tempo map can be composed",
+                remaining_risk: "residual risk: a hand-crafted corrupt snapshot bypassing the deserialize validation is not a production API path; if snapshot validation weakens, this row must be re-evaluated as injectable",
+            },
         ),
         static_row(
             probe,
             block_frames,
-            "schedule-window-unavailable",
-            "ScheduleWindowUnavailable",
-            "unsupported",
-            "the seam derives the next head with checked_add over the engine-reported observed window; reaching u64 overflow or a diverged restart-aware mirror is not injectable through production APIs in this harness",
-            "public entry examined: driving the engine through paced production runs to push the observed window close to u64 overflow, and restart-aware mirror divergence through project re-publish. The frame scale makes overflow unreachable in test time and the mirror re-syncs on every publish, so neither state is reachable",
-            "residual risk: extremely long-running sessions near u64 frame overflow are unverified; the checked_add fail-closed path is upstream-covered but not production-harness-covered",
+            StaticRowSpec {
+                name: "schedule-window-unavailable",
+                rejection: "ScheduleWindowUnavailable",
+                verdict: "unsupported",
+                reason: "the seam derives the next head with checked_add over the engine-reported observed window; reaching u64 overflow or a diverged restart-aware mirror is not injectable through production APIs in this harness",
+                attempted_entry: "public entry examined: driving the engine through paced production runs to push the observed window close to u64 overflow, and restart-aware mirror divergence through project re-publish. The frame scale makes overflow unreachable in test time and the mirror re-syncs on every publish, so neither state is reachable",
+                remaining_risk: "residual risk: extremely long-running sessions near u64 frame overflow are unverified; the checked_add fail-closed path is upstream-covered but not production-harness-covered",
+            },
         ),
         static_row(
             probe,
             block_frames,
-            "boundary-refusal",
-            "BoundaryRefusal",
-            "notrun",
-            "injection path designed (illegal-partition oracle input through the production boundary declaration) but not implemented in this slice; no pass claimed",
-            "none: row not executed in this slice. Designed injection path (not attempted at runtime): a boundary declaration whose legal partition cannot satisfy the ProcessBoundarySession oracle, staged through the production composition boundary list",
-            "residual risk: the boundary refusal linearization point is verified only by upstream oracle unit tests, not by the production harness; illegal-partition detection gaps would not be caught here",
+            StaticRowSpec {
+                name: "capability-stale",
+                rejection: "CapabilityStale",
+                verdict: "unsupported",
+                reason: "stamped parameter capability invalidation requires plugin-side parameter capability mutation plus host sync; the production L1 harness exposes no such control entry point",
+                attempted_entry: "public entry examined: the L1 runner process control channel and the production composition plugin registration for a parameter capability mutation entry point. The test_instrument/test_gain fixtures expose no runtime capability mutation API and the host sync path has no public trigger, so no injection entry exists",
+                remaining_risk: "residual risk: stamped capability invalidation during live processing is entirely unverified at production level; a plugin that genuinely mutates capabilities would exercise untested host paths",
+            },
         ),
         static_row(
             probe,
             block_frames,
-            "vault-exceeded",
-            "VaultExceeded",
-            "notrun",
-            "injection path designed (fill the pinned upstream plan vault of capacity 64 with retained installs before the atomic group) but not implemented in this slice; no pass claimed",
-            "none: row not executed in this slice. Designed injection path (not attempted at runtime): fill the pinned upstream plan vault (capacity 64) with retained nonterminal installs before the atomic group enqueue",
-            "residual risk: vault atomic rejection is upstream-contract-verified only; a regression in whole-group atomicity under vault pressure would not be caught by this harness",
-        ),
-        static_row(
-            probe,
-            block_frames,
-            "capability-stale",
-            "CapabilityStale",
-            "unsupported",
-            "stamped parameter capability invalidation requires plugin-side parameter capability mutation plus host sync; the production L1 harness exposes no such control entry point",
-            "public entry examined: the L1 runner process control channel and the production composition plugin registration for a parameter capability mutation entry point. The test_instrument/test_gain fixtures expose no runtime capability mutation API and the host sync path has no public trigger, so no injection entry exists",
-            "residual risk: stamped capability invalidation during live processing is entirely unverified at production level; a plugin that genuinely mutates capabilities would exercise untested host paths",
-        ),
-        static_row(
-            probe,
-            block_frames,
-            "binding-rejected",
-            "BindingRejected",
-            "notrun",
-            "injection path designed (param install toward an unbound target) but not implemented in this slice; no pass claimed",
-            "none: row not executed in this slice. Designed injection path (not attempted at runtime): a param install item targeting a processor/parameter pair with no binding on the attached surface",
-            "residual risk: binding validation rejection is verified at the seam type level only; misattributed binding errors in production delivery would not be caught here",
-        ),
-        static_row(
-            probe,
-            block_frames,
-            "unsupported-exact-transport",
-            "UnsupportedExactTransport",
-            "unsupported",
-            "the exact-incapable condition is plugin-capability dependent and both L1 fixtures support exact transport; the production composition harness has no registration path for an exact-incapable fixture",
-            "public entry examined: fixture capability descriptors of test_instrument and test_gain, and the production composition plugin registration path. Both fixtures declare exact in-block transport support and the composition has no registration path for an exact-incapable fixture, so the precondition cannot be composed",
-            "residual risk: real-world exact-incapable plugins (common in musical instruments) exercise the degraded policy path, which remains production-unverified until an exact-incapable test fixture exists",
-        ),
-        static_row(
-            probe,
-            block_frames,
-            "deferral-exceeded",
-            "DeferralExceeded",
-            "notrun",
-            "injection path designed (deferral budget without a legal boundary) but not implemented in this slice; no pass claimed",
-            "none: row not executed in this slice. Designed injection path (not attempted at runtime): a boundary declaration with a deferral budget inside which no legal boundary exists for the requested schedule",
-            "residual risk: deferral budget exhaustion behavior is upstream-oracle-verified only; production-level degraded scheduling under budget pressure is unverified",
-        ),
-        static_row(
-            probe,
-            block_frames,
-            "correlation-expired",
-            "CorrelationExpired",
-            "notrun",
-            "injection path designed (more nonterminal prepared installs than the bounded correlation window before draining) but not implemented in this slice; no pass claimed",
-            "none: row not executed in this slice. Designed injection path (not attempted at runtime): prepare more nonterminal installs than the bounded correlation window before draining, expiring the oldest entry",
-            "residual risk: correlation expiry attribution is ledger-design-verified only; expiry misattributed as success/failure in production would not be caught here",
+            StaticRowSpec {
+                name: "unsupported-exact-transport",
+                rejection: "UnsupportedExactTransport",
+                verdict: "unsupported",
+                reason: "the exact-incapable condition is plugin-capability dependent and both L1 fixtures support exact transport; the production composition harness has no registration path for an exact-incapable fixture",
+                attempted_entry: "public entry examined: fixture capability descriptors of test_instrument and test_gain, and the production composition plugin registration path. Both fixtures declare exact in-block transport support and the composition has no registration path for an exact-incapable fixture, so the precondition cannot be composed",
+                remaining_risk: "residual risk: real-world exact-incapable plugins (common in musical instruments) exercise the degraded policy path, which remains production-unverified until an exact-incapable test fixture exists",
+            },
         ),
     ]
+}
+
+fn notrun_static_rows(probe: &FixtureProbe, block_frames: usize) -> Vec<Value> {
+    vec![
+        static_row(
+            probe,
+            block_frames,
+            StaticRowSpec {
+                name: "boundary-refusal",
+                rejection: "BoundaryRefusal",
+                verdict: "notrun",
+                reason: "injection path designed (illegal-partition oracle input through the production boundary declaration) but not implemented in this slice; no pass claimed",
+                attempted_entry: "none: row not executed in this slice. Designed injection path (not attempted at runtime): a boundary declaration whose legal partition cannot satisfy the ProcessBoundarySession oracle, staged through the production composition boundary list",
+                remaining_risk: "residual risk: the boundary refusal linearization point is verified only by upstream oracle unit tests, not by the production harness; illegal-partition detection gaps would not be caught here",
+            },
+        ),
+        static_row(
+            probe,
+            block_frames,
+            StaticRowSpec {
+                name: "vault-exceeded",
+                rejection: "VaultExceeded",
+                verdict: "notrun",
+                reason: "injection path designed (fill the pinned upstream plan vault of capacity 64 with retained installs before the atomic group) but not implemented in this slice; no pass claimed",
+                attempted_entry: "none: row not executed in this slice. Designed injection path (not attempted at runtime): fill the pinned upstream plan vault (capacity 64) with retained nonterminal installs before the atomic group enqueue",
+                remaining_risk: "residual risk: vault atomic rejection is upstream-contract-verified only; a regression in whole-group atomicity under vault pressure would not be caught by this harness",
+            },
+        ),
+        static_row(
+            probe,
+            block_frames,
+            StaticRowSpec {
+                name: "binding-rejected",
+                rejection: "BindingRejected",
+                verdict: "notrun",
+                reason: "injection path designed (param install toward an unbound target) but not implemented in this slice; no pass claimed",
+                attempted_entry: "none: row not executed in this slice. Designed injection path (not attempted at runtime): a param install item targeting a processor/parameter pair with no binding on the attached surface",
+                remaining_risk: "residual risk: binding validation rejection is verified at the seam type level only; misattributed binding errors in production delivery would not be caught here",
+            },
+        ),
+        static_row(
+            probe,
+            block_frames,
+            StaticRowSpec {
+                name: "deferral-exceeded",
+                rejection: "DeferralExceeded",
+                verdict: "notrun",
+                reason: "injection path designed (deferral budget without a legal boundary) but not implemented in this slice; no pass claimed",
+                attempted_entry: "none: row not executed in this slice. Designed injection path (not attempted at runtime): a boundary declaration with a deferral budget inside which no legal boundary exists for the requested schedule",
+                remaining_risk: "residual risk: deferral budget exhaustion behavior is upstream-oracle-verified only; production-level degraded scheduling under budget pressure is unverified",
+            },
+        ),
+        static_row(
+            probe,
+            block_frames,
+            StaticRowSpec {
+                name: "correlation-expired",
+                rejection: "CorrelationExpired",
+                verdict: "notrun",
+                reason: "injection path designed (more nonterminal prepared installs than the bounded correlation window before draining) but not implemented in this slice; no pass claimed",
+                attempted_entry: "none: row not executed in this slice. Designed injection path (not attempted at runtime): prepare more nonterminal installs than the bounded correlation window before draining, expiring the oldest entry",
+                remaining_risk: "residual risk: correlation expiry attribution is ledger-design-verified only; expiry misattributed as success/failure in production would not be caught here",
+            },
+        ),
+    ]
+}
+
+fn injection_limited_rows(probe: &FixtureProbe, block_frames: usize) -> Vec<Value> {
+    let mut rows = unsupported_static_rows(probe, block_frames);
+    rows.extend(notrun_static_rows(probe, block_frames));
+    rows
 }
 
 fn group_too_large_row(
