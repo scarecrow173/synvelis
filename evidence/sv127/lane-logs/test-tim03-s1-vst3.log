@@ -1,18 +1,11 @@
-lane=test-tim03-s1-vst3
-command=mise run test synvelis-app --test tim03_l1_arbitrary_interior_scheduling -- -- --ignored --test-threads=1 --nocapture vst3_arbitrary_interior_scheduling
-canonical_command_status=InfrastructureFailure: single-separator form strips test args; double-separator equivalent used
-start_head=a8eebb61c73b899896d2e22eb889beff9e5d316f
-os=windows
-arch=x86_64
-status_start_entries=5
-[test] $ cargo test --locked -p synvelis-app --test tim03_l1_arbitrary_interior_scheduling -- --ignored --test-threads=1 --nocapture vst3_arbitrary_interior_scheduling
-   Compiling synvelis-app v0.1.0 (G:\orca\workspaces\synvelis\sv127-consumer-migration\crates\synvelis-app)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 11.70s
+[test-tim03-s1-vst3] $ cargo build --locked -p synvelis-plugin-test-l1-runner && cargo test --locked -p synvelis-app --test tim03_l1_arbitrary_interior_scheduling -- --ignored --test-threads=1 --nocapture vst3_arbitrary_interior_scheduling
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.38s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.53s
      Running tests\tim03_l1_arbitrary_interior_scheduling.rs (target\debug\deps\tim03_l1_arbitrary_interior_scheduling-45af83c9af78e63b.exe)
 
 running 1 test
 test vst3_arbitrary_interior_scheduling ...
-thread 'vst3_arbitrary_interior_scheduling' (62632) panicked at crates\synvelis-app\tests\tim03_l1_arbitrary_interior_scheduling.rs:423:5:
+thread 'vst3_arbitrary_interior_scheduling' (49940) panicked at crates\synvelis-app\tests\tim03_l1_arbitrary_interior_scheduling.rs:423:5:
 assertion `left == right` failed: vst3/W100/B1: scheduled click frame mismatch
   left: [776]
  right: [777]
@@ -24,12 +17,7 @@ failures:
 failures:
     vst3_arbitrary_interior_scheduling
 
-test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 1.30s
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 1.48s
 
 error: test failed, to rerun pass `-p synvelis-app --test tim03_l1_arbitrary_interior_scheduling`
-mbx[cache]: 0 hits, 1 misses; 0 B downloaded, 0 B uploaded, 500.2 MiB stored locally
-mbx[savings]: found 24.9 TiB logical of target/ whose checkouts left long ago. the estate has been settled.
-[test] ERROR task failed
-end_head=a8eebb61c73b899896d2e22eb889beff9e5d316f
-status_end_entries=5
-exit_code=101
+[test-tim03-s1-vst3] ERROR task failed
