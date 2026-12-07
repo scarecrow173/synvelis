@@ -199,7 +199,7 @@ fn assert_restore_lifecycle(fixture: &UndoFixture) {
     );
 }
 
-fn emit_oracle_evidence(case: &str, fixture: &UndoFixture, receipt: &Value, oracle: Value) {
+fn emit_oracle_evidence(case: &str, fixture: &UndoFixture, receipt: &Value, oracle: &Value) {
     let restored = fixture.restored.lock().unwrap();
     let lifecycle = fixture.lifecycle.lock().unwrap();
     let exact_hits = restored
@@ -280,7 +280,7 @@ fn d01_no_recreation_undo_does_not_reapply() {
         "D01",
         &fixture,
         &receipt,
-        serde_json::json!({"positive_control": "endpoint identity and create count unchanged"}),
+        &serde_json::json!({"positive_control": "endpoint identity and create count unchanged"}),
     );
 }
 
@@ -308,7 +308,7 @@ fn d02_undo_recreation_reapplies_exact_bytes() {
         "D02-undo",
         &fixture,
         &receipt,
-        serde_json::json!({"byte_control": "independent restore log exact hit"}),
+        &serde_json::json!({"byte_control": "independent restore log exact hit"}),
     );
 }
 
@@ -364,7 +364,7 @@ fn d02_redo_recreation_reapplies_exact_bytes() {
         "D02-redo",
         &fixture,
         &receipt,
-        serde_json::json!({"byte_control": "independent restore log exact hit"}),
+        &serde_json::json!({"byte_control": "independent restore log exact hit"}),
     );
 }
 
@@ -398,7 +398,7 @@ fn d04_ambiguous_manifest_is_fail_closed_without_bytes() {
         "D04",
         &fixture,
         &receipt,
-        serde_json::json!({"fault": "two valid correlated manifests", "ordering_guessed": false}),
+        &serde_json::json!({"fault": "two valid correlated manifests", "ordering_guessed": false}),
     );
 }
 
@@ -461,7 +461,7 @@ fn d05_missing_blob_is_fail_closed_without_bytes() {
         "D05-missing",
         &fixture,
         &receipt,
-        serde_json::json!({"pre_fault_read_exact": pre_fault_read_exact, "fault": "blob file removed"}),
+        &serde_json::json!({"pre_fault_read_exact": pre_fault_read_exact, "fault": "blob file removed"}),
     );
 }
 
@@ -484,7 +484,7 @@ fn d05_corrupt_blob_is_fail_closed_without_bytes() {
         "D05-corrupt",
         &fixture,
         &receipt,
-        serde_json::json!({"pre_fault_read_exact": pre_fault_read_exact, "fault": "blob bytes overwritten"}),
+        &serde_json::json!({"pre_fault_read_exact": pre_fault_read_exact, "fault": "blob bytes overwritten"}),
     );
 }
 
@@ -539,6 +539,6 @@ fn d08_reenumerate_failure_stops_after_byte_application() {
         "D08",
         &fixture,
         &receipt,
-        serde_json::json!({"fault": "enumerate_parameters error after restore_state", "activate_after_restore": false}),
+        &serde_json::json!({"fault": "enumerate_parameters error after restore_state", "activate_after_restore": false}),
     );
 }
