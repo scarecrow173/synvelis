@@ -656,3 +656,15 @@ Pass は実走した対象 SHA・入力領域の成功だけに対応する。�
 | SV659-S37-M1 | accepted payload copy に効く mutation を native `mise run test-formal` と target selective Kani の両方が検出し、byte-for-byte revert、post-revert の両 lane 再 Pass を `mutation-runs.jsonl` と diff/hash evidence で確認する |
 
 Pass は実走した対象 SHA・入力領域の成功だけに対応する。timeout、external stop、OOM、inconclusive、solver crash、infrastructure failure、zero-match、unwinding assertion failure は Pass にしない。coverage accounting は actual verdict に従い、全域が完走するまで全域 Sync Commit は更新しない。
+
+## slice 38 K-GJ-01 short-tail の追加 parent 一般化
+
+| ID | 検証 |
+| --- | --- |
+| SV659-S38-D1 | 対象 parent が slice 37 後の coverage 上 Required / NotRun で、同じ short-tail helper が先頭3結果を落とさず適用できることを [target audit](../../evidence/sv659/slice38-target-audit.json) で確認する。選定が `T=0` 昇順の次、`T=8` 下側 residual の降順次、`T=14` 上限境界からの降順次を含み、3件とも trailing parent に存在し outcomes macro 一覧になかったこと、production seam、wire 検査順、oracle、unwinding assertion が変わらないことを確認する |
+| SV659-S38-K1 | [置換 matrix](../../evidence/sv659/slice38-matrix.tsv) の親3件が Required / NotRun であること、先頭の CRC 不一致・seq 不一致・受理が親内で排他的かつ網羅的であること、corrected baseline 511件・192 Pass / 319 Required or NotRun / 0 Fail から actual verdict に従って517件・201 Pass / 316 Required or NotRun / 0 Fail になることを [coverage audit](../../evidence/sv659/slice38-coverage-audit.json) で確認する。slice37 audit の short-tail 235・T00=9 を historical artifact として引き継がず、baseline short-tail 236・T00=10 の訂正が target audit、coverage audit、report に記録されていることを確認する |
+| SV659-S38-K2 | 正規 Kani 入口で `trailing::outcomes::p13_t00`、`trailing::outcomes::p04_t08`、`trailing::outcomes::p07_t14` 配下の9 child を exact harness filter・`KANI_JOBS=1`・直列で選ぶ。各子の failed checks、成功文字列、300秒以内の Verification Time、timeout、unwinding failure、OOM、内部停滞の区別を記録する |
+| SV659-S38-R1 | len00/len01 single-harness、先頭拒否、先頭 incomplete、K-GJ-02/03、class outcome 代表、accepted 代表（p11_t00/p05_t08/p08_t14）、p12_t00 solver-boundary regression、slice 20〜37 の代表、Windows の package/native lane・prek を記録する。filter が0件または複数件へ解決した場合は Pass にせず cause を記録する |
+| SV659-S38-M1 | accepted payload copy に効く mutation を native `mise run test-formal` と少なくとも1 child の selective Kani の両方が検出し、byte-for-byte revert、post-revert の両 lane 再 Pass を `mutation-runs.jsonl` と diff/hash evidence で確認する |
+
+Pass は実走した対象 SHA・入力領域の成功だけに対応する。timeout、external stop、OOM、inconclusive、solver crash、infrastructure failure、zero-match、unwinding assertion failure は Pass にしない。coverage accounting は actual verdict に従い、親行と diagnostic run、solo rerun、control、solver probe、mutation run を二重計上しない。全域が完走するまで全域 Sync Commit は更新しない。
