@@ -1,7 +1,6 @@
-== lane27-negative-matrix-aux: mise run test synvelis-app --test tim03_l1_scheduled_negative -- -- --ignored --test-threads=1 --nocapture ==
-start: 2026-12-06T23:38:19Z HEAD=24ba5a012ddb26ab37fef38d42a59414e4837ea6
+start: 2026-12-07T00:11:32Z HEAD=88a4717a948ada1f1505bd2a0ae20ae665100c7f
 [test] $ cargo test --locked -p synvelis-app --test tim03_l1_scheduled_negative -- --ignored --test-threads=1 --nocapture
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.58s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.56s
      Running tests\tim03_l1_scheduled_negative.rs (target\debug\deps\tim03_l1_scheduled_negative-956dffa491cfbbff.exe)
 
 running 2 tests
@@ -10,6 +9,6 @@ ok
 test vst3_scheduled_negative ... tim03-l1-scheduled-negative {"descriptor":{"id":"931c7e4a5f8d462be9a37c815f2d8b64","name":"test_instrument"},"evidence_path":"G:\\orca\\workspaces\\synvelis\\sv127-tim03-s3\\crates\\synvelis-app\\../..\\evidence/sv127/tim03-s3-scheduled-negative\\vst3.jsonl","fake_evidence_promoted":false,"format":"vst3","pass_rows":12,"rows":22,"schema":"tim03-arbitrary-interior-scheduling/v1"}
 ok
 
-test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.28s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.77s
 
-end: 2026-12-06T23:38:27Z exit=0
+end: 2026-12-07T00:11:39Z exit=0
