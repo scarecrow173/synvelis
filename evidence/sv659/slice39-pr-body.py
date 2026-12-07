@@ -96,7 +96,7 @@ K-GJ-01 の trailing fixed-length short-tail 分解を進め、slice38 後に残
 ### pstack Verification
 
 - Runtime Verification: native `check`/`lint`/`test`/`test-formal` の実走結果を lane table に記録する。
-- Formal Verification: 新規9 child と32 regression exact filter を default CaDiCaL の canonical selective Kani で実走した結果を lane table に記録する。timeout/inconclusive は Pass にしない。
+- Formal Verification: 新規9 child は default CaDiCaL、32 regression exact filter は canonical selective Kani で実走した結果を lane table に記録する。既存の p12_t00 first_accepted regression 2 lane は slice37 由来の kissat attribute を使う。slice39 で solver 変更はなく、timeout/inconclusive は Pass にしない。
 - session-subagent/独立 review: NotRun。worker 指示で sub-dispatch/helper worker が禁止され、この slice は単一 worker で実施した。独立 review はない。
 
 ### Lane disclosure
@@ -124,11 +124,11 @@ $ {diff_command}
 
 ### Mutation
 
-`M-SV659-GATEWAY-PAYLOAD-COPY-SLICE39` verdict: `{mutation_verdict}`。native `mise run test-formal` と `trailing::outcomes::p03_t08::first_accepted` selective Kani の両方で検出し、byte-exact revert 後の再 Pass条件を `mutation-runs.jsonl` で確認する。実行できない条件があった場合は verdict を killed にしない。
+`M-SV659-GATEWAY-PAYLOAD-COPY-SLICE39` verdict: `{mutation_verdict}`。native `mise run test-formal` と `trailing::outcomes::p03_t08::first_accepted` selective Kani の両方で検出し、byte-exact revert 後の再 Pass 条件を `mutation-runs.jsonl` で確認した。実行できない条件があった場合は verdict を killed にしない。
 
 ### InfrastructureFailure / NotRun
 
-`mise run fmt-check` が Windows os error 206 で失敗した場合は InfrastructureFailure であり、proof/product failure に混同しない。`mise exec -- cargo fmt -p synvelis-gateway -- --check` は補助証拠（canonical = mise）である。mirror worktree は使用していない。未実行 lane は省略せず lane table で NotRun/Missing として扱う。
+今回 `mise run fmt-check` は Windows os error 206 で失敗したため InfrastructureFailure であり、proof/product failure に混同しない。`mise exec -- cargo fmt -p synvelis-gateway -- --check` は補助証拠（canonical = mise）である。mirror worktree は使用していない。未実行 lane は省略せず lane table で NotRun/Missing として扱う。
 
 ### 残件
 
