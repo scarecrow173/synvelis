@@ -1,0 +1,19 @@
+{
+  "schema": "syn.sv659.slice39-final-verify/v1",
+  "verdict": "Fail",
+  "failures": [
+    "docs index modified"
+  ],
+  "coverage": {
+    "merged_rows": 523,
+    "merged_pass_rows": 210,
+    "merged_required_notrun_rows": 313,
+    "merged_fail_rows": 0,
+    "child_pass_count": 9,
+    "child_fail_count": 0,
+    "child_notrun_count": 0
+  },
+  "lane_mismatch_count": 0,
+  "mutation_verdict": "killed",
+  "head": "a1f506ed29d9ba7d0f256360a2ab46af1f3e8577"
+}

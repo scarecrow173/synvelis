@@ -5,10 +5,15 @@ log=evidence/sv659/slice39-mutation-native.log
 : > "$log"
 sha() { sha256sum "$file" | awk '{print toupper($1)}'; }
 run_native() {
-  printf '\n$ mise run test-formal # %s\n' "$1" | tee -a "$log"
-  mise run test-formal 2>&1 | tee -a "$log"
+  lane_log="evidence/sv659/slice39-mutation-native-$1.log"
+  lane_exit="evidence/sv659/slice39-mutation-native-$1.exit"
+  : > "$lane_log"
+  printf '\n$ mise run test-formal # %s\n' "$1" | tee -a "$log" "$lane_log"
+  mise run test-formal 2>&1 | tee -a "$log" "$lane_log"
   code=${PIPESTATUS[0]}
-  printf '%s exit=%s\n' "$1" "$code" | tee -a "$log"
+  printf '%s\n' "$code" > "$lane_exit"
+  printf '%s exit=%s\n' "$1" "$code" | tee -a "$log" "$lane_log"
+  gzip -f "$lane_log"
   return "$code"
 }
 replace_code() {
@@ -36,6 +41,8 @@ PY
 }
 baseline="$(sha)"
 printf 'baseline_sha=%s\n' "$baseline" | tee -a "$log"
+baseline_native=0
+run_native baseline || baseline_native=$?
 replace_code mutant
 mutant_sha="$(sha)"
 printf 'mutant_sha=%s\n' "$mutant_sha" | tee -a "$log"
@@ -53,11 +60,11 @@ run_native postrevert || post_native=$?
 python evidence/sv659/slice39_kani.py postrevert-p03-t08-first-accepted trailing::outcomes::p03_t08::first_accepted --record
 post_kani=$?
 revert_sha="$(sha)"
-python - "$baseline" "$mutant_sha" "$revert_sha" "$mutant_native" "$mutant_kani" "$post_native" "$post_kani" <<'PY'
+python - "$baseline" "$mutant_sha" "$revert_sha" "$baseline_native" "$mutant_native" "$mutant_kani" "$post_native" "$post_kani" <<'PY'
 import json, subprocess, sys
 from datetime import datetime, timezone
 baseline, mutant_sha, revert_sha = sys.argv[1:4]
-mutant_native, mutant_kani, post_native, post_kani = map(int, sys.argv[4:8])
+baseline_native, mutant_native, mutant_kani, post_native, post_kani = map(int, sys.argv[4:9])
 byte_equal = baseline == revert_sha
 
 def kani_status(path, exit_code):
@@ -76,7 +83,7 @@ def kani_status(path, exit_code):
 
 mutant_kani_status = kani_status("evidence/sv659/slice39-mutant-p03-t08-first-accepted.log.gz", mutant_kani)
 post_kani_status = kani_status("evidence/sv659/slice39-postrevert-p03-t08-first-accepted.log.gz", post_kani)
-killed = mutant_native != 0 and mutant_kani_status == "failed" and byte_equal and post_native == 0 and post_kani_status == "passed"
+killed = baseline_native == 0 and mutant_native != 0 and mutant_kani_status == "failed" and byte_equal and post_native == 0 and post_kani_status == "passed"
 entry = {
   "schema": "syn.sv659.mutation-run/v1",
   "type": "mutation_run",
@@ -88,6 +95,7 @@ entry = {
   "environment": {"kani": "WSL2 Ubuntu x86_64 / Kani 0.68.0 / CBMC 6.11.0", "native": "Windows x64"},
   "target_tests": ["encode_frame_at_cap_roundtrips", "trailing::outcomes::p03_t08::first_accepted"],
   "commands": {
+    "native_baseline": "mise run test-formal",
     "native_mutant": "mise run test-formal",
     "native_postrevert": "mise run test-formal",
     "kani": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=trailing::outcomes::p03_t08::first_accepted KANI_JOBS=1 mise run test-formal-kani",
@@ -96,9 +104,16 @@ entry = {
   "solver": "cadical",
   "mutation_summary": "The accepted-record payload copy is replaced by an empty slice so the payload equality oracle must detect the defect.",
   "mutation_diff_artifact": "evidence/sv659/slice39-payload-copy-mutation.diff",
+  "baseline": {
+    "native_artifact": "evidence/sv659/slice39-mutation-native-baseline.log.gz",
+    "native_exit_artifact": "evidence/sv659/slice39-mutation-native-baseline.exit",
+    "native_exit": baseline_native,
+    "sha256": baseline,
+  },
   "mutant": {
     "kani_artifact": "evidence/sv659/slice39-mutant-p03-t08-first-accepted.log.gz",
-    "native_artifact": "evidence/sv659/slice39-mutation-native.log.gz",
+    "native_artifact": "evidence/sv659/slice39-mutation-native-mutant.log.gz",
+    "native_exit_artifact": "evidence/sv659/slice39-mutation-native-mutant.exit",
     "native_detected": mutant_native != 0,
     "native_exit": mutant_native,
     "kani_detected": mutant_kani_status == "failed",
@@ -107,7 +122,8 @@ entry = {
     "sha256": mutant_sha,
   },
   "revert": {
-    "native_artifact": "evidence/sv659/slice39-mutation-native.log.gz",
+    "native_artifact": "evidence/sv659/slice39-mutation-native-postrevert.log.gz",
+    "native_exit_artifact": "evidence/sv659/slice39-mutation-native-postrevert.exit",
     "sha256": revert_sha,
     "byte_equal": byte_equal,
     "native_exit": post_native,
