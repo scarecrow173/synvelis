@@ -3254,8 +3254,10 @@ mod tests {
     fn stale_control_generation_blocks_bytes_before_lifecycle() {
         let processor = ProcessorId::new(7);
         let project = project_with_instance(processor, 42, plugin(0));
-        let endpoints = vec![endpoint(processor, 3, 9)];
-        let stale = capture_with_mock_endpoints(9, 10, endpoints.clone());
+        let (host, handle, restored) = host_with_processing_state_instance();
+        let endpoints = vec![PluginStateEndpoint { processor, handle }];
+        let mut stale = capture_with_mock_endpoints(9, 10, endpoints.clone());
+        stale.host = Rc::clone(&host);
         let record = stale.execute_restore_record(
             &project,
             9,
@@ -3275,8 +3277,10 @@ mod tests {
             record.endpoint_rejection,
             Some(ProjectEngineStateRestoreEndpointRejection::ControlGenerationMismatch)
         );
+        assert!(restored.borrow().is_empty());
 
-        let matching = capture_with_mock_endpoints(9, 9, endpoints.clone());
+        let mut matching = capture_with_mock_endpoints(9, 9, endpoints.clone());
+        matching.host = host;
         let control = matching.execute_restore_record(
             &project,
             9,
@@ -3285,8 +3289,9 @@ mod tests {
         );
         assert_eq!(
             control.lifecycle_stage,
-            ProjectEngineStateRestoreLifecycleStage::StopProcessing
+            ProjectEngineStateRestoreLifecycleStage::Completed
         );
+        assert_eq!(restored.borrow().as_slice(), &[b"state".to_vec()]);
     }
 
     #[test]
