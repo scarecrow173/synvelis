@@ -473,3 +473,4 @@ Directory: `docs/designs`
 | DESIGN-aiD127s2Tm03PlanCtl | TIM-03 S2 scheduled plan control | approved | [tim03-s2-scheduled-plan-control.md](./tim03-s2-scheduled-plan-control.md) |
 | DESIGN-Sv128Tim04UndoHistoryProvenance01 | sv128 TIM-04 undo/history provenance metadata foundation 設計 | approved | [tim04-undo-history-provenance.md](./tim04-undo-history-provenance.md) |
 | DESIGN-Sv128Tim04RestoreAtAttach01 | sv128 TIM-04 restore-at-attach design | approved | [tim04-restore-at-attach.md](./tim04-restore-at-attach.md) |
+| DESIGN-s3n127b5u9n3s7h1e2 | TIM-03 S3 negative rows and RT allocation guard | approved | [tim03-s3-negative-rt-guard.md](./tim03-s3-negative-rt-guard.md) |
