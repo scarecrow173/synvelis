@@ -78,6 +78,26 @@ run = "cargo test --locked -p synvelis-library --test vcs_w06_git vcsw_fault_02_
 description = "Build the test-only TIM-03 L1 runners and run the synvelis-app L1 process oracle"
 run = "cargo build --locked -p synvelis-plugin-test-l1-runner && cargo test --locked -p synvelis-app --test tim03_l1_process_oracle -- --ignored --test-threads=1 --nocapture"
 
+# TIM-03 S1 (#127): arbitrary interior scheduling matrix を ABI ごとに独立実行する。
+# artifact-dependent test は runner/fixture build 後にのみ実走し、skip/ignored/artifact absent を Pass にしない。
+[tasks.test-tim03-s1-vst3]
+description = "Build the test-only TIM-03 L1 runners and run the S1 VST3 arbitrary-interior matrix"
+run = "cargo build --locked -p synvelis-plugin-test-l1-runner && cargo test --locked -p synvelis-app --test tim03_l1_arbitrary_interior_scheduling -- --ignored --test-threads=1 --nocapture vst3_arbitrary_interior_scheduling"
+
+[tasks.test-tim03-s1-clap]
+description = "Build the test-only TIM-03 L1 runners and run the S1 CLAP arbitrary-interior matrix"
+run = "cargo build --locked -p synvelis-plugin-test-l1-runner && cargo test --locked -p synvelis-app --test tim03_l1_arbitrary_interior_scheduling -- --ignored --test-threads=1 --nocapture clap_arbitrary_interior_scheduling"
+
+# TIM-03 S1 frame-indexed shape isolation probe。exit 0 は click exactness ではなく、
+# production real-ABI matrix・rows/schema/control comparison の完走だけを示す観測 lane。
+[tasks.test-tim03-frame-indexed-shape-probe-vst3]
+description = "Build the test-only TIM-03 L1 runners and run the VST3 frame-indexed shape probe"
+run = "cargo build --locked -p synvelis-plugin-test-l1-runner && cargo test --locked -p synvelis-app --test tim03_l1_frame_indexed_shape_probe -- --ignored --test-threads=1 --nocapture vst3_frame_indexed_shape_probe"
+
+[tasks.test-tim03-frame-indexed-shape-probe-clap]
+description = "Build the test-only TIM-03 L1 runners and run the CLAP frame-indexed shape probe"
+run = "cargo build --locked -p synvelis-plugin-test-l1-runner && cargo test --locked -p synvelis-app --test tim03_l1_frame_indexed_shape_probe -- --ignored --test-threads=1 --nocapture clap_frame_indexed_shape_probe"
+
 [tasks.test-tim03-stateful-boundary]
 description = "Verify the TIM-03 real-ABI stateful process boundary and State/Unload lifecycle"
 run = '''
