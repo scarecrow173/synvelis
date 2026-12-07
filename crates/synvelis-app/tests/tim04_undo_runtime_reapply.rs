@@ -199,6 +199,39 @@ fn assert_restore_lifecycle(fixture: &UndoFixture) {
     );
 }
 
+fn emit_oracle_evidence(case: &str, fixture: &UndoFixture, receipt: &Value, oracle: Value) {
+    let restored = fixture.restored.lock().unwrap();
+    let lifecycle = fixture.lifecycle.lock().unwrap();
+    let exact_hits = restored
+        .iter()
+        .filter(|bytes| bytes.as_slice() == STATE_BYTES)
+        .count();
+    let restored_payloads = restored
+        .iter()
+        .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
+        .collect::<Vec<_>>();
+    let evidence = serde_json::json!({
+        "event": "tim04_undo_oracle",
+        "case": case,
+        "observed": {
+            "operation": receipt["operation"],
+            "before_revision": receipt["before_revision"],
+            "after_revision": receipt["after_revision"],
+            "before_generation": receipt["before_generation"],
+            "after_generation": receipt["after_generation"],
+            "recreation": receipt["recreation"],
+            "restore_call_count": restored.len(),
+            "exact_state_byte_hits": exact_hits,
+            "restored_payloads": restored_payloads,
+            "lifecycle_events": *lifecycle,
+            "create_count": fixture.create_count.load(std::sync::atomic::Ordering::Relaxed),
+        },
+        "oracle": oracle,
+        "receipt": receipt,
+    });
+    println!("TIM04_UNDO_EVIDENCE {evidence}");
+}
+
 #[test]
 fn d01_no_recreation_undo_does_not_reapply() {
     let mut fixture = new_fixture("d01", RestoreFaults::empty());
@@ -243,6 +276,12 @@ fn d01_no_recreation_undo_does_not_reapply() {
         before_creates,
         "parameter/content-only undo instantiated a plugin"
     );
+    emit_oracle_evidence(
+        "D01",
+        &fixture,
+        &receipt,
+        serde_json::json!({"positive_control": "endpoint identity and create count unchanged"}),
+    );
 }
 
 #[test]
@@ -265,6 +304,12 @@ fn d02_undo_recreation_reapplies_exact_bytes() {
     );
     assert_restored_exact_bytes(&fixture);
     assert_restore_lifecycle(&fixture);
+    emit_oracle_evidence(
+        "D02-undo",
+        &fixture,
+        &receipt,
+        serde_json::json!({"byte_control": "independent restore log exact hit"}),
+    );
 }
 
 #[test]
@@ -315,6 +360,12 @@ fn d02_redo_recreation_reapplies_exact_bytes() {
     assert!(receipt["endpoint_transitions"][0]["after"].is_object());
     assert_restored_exact_bytes(&fixture);
     assert_restore_lifecycle(&fixture);
+    emit_oracle_evidence(
+        "D02-redo",
+        &fixture,
+        &receipt,
+        serde_json::json!({"byte_control": "independent restore log exact hit"}),
+    );
 }
 
 #[test]
@@ -343,6 +394,12 @@ fn d04_ambiguous_manifest_is_fail_closed_without_bytes() {
         "receipt: {receipt}"
     );
     assert!(fixture.restored.lock().unwrap().is_empty());
+    emit_oracle_evidence(
+        "D04",
+        &fixture,
+        &receipt,
+        serde_json::json!({"fault": "two valid correlated manifests", "ordering_guessed": false}),
+    );
 }
 
 fn blob_path(fixture: &UndoFixture) -> PathBuf {
@@ -390,7 +447,8 @@ fn d05_missing_blob_is_fail_closed_without_bytes() {
     let mut fixture = new_fixture("d05-missing", RestoreFaults::empty());
     republish_exact_and_reannotate(&mut fixture, RestoreFaults::empty());
     let path = blob_path(&fixture);
-    assert_eq!(fs::read(&path).unwrap(), STATE_BYTES);
+    let pre_fault_read_exact = fs::read(&path).unwrap() == STATE_BYTES;
+    assert!(pre_fault_read_exact);
     fs::remove_file(path).unwrap();
     fixture.restored.lock().unwrap().clear();
     remove_processor(&mut fixture);
@@ -399,6 +457,12 @@ fn d05_missing_blob_is_fail_closed_without_bytes() {
     assert_eq!(result["undone"], true);
     let receipt = undo_receipt(&fixture.app);
     assert_blob_pre_execution_failure(&fixture, &receipt, "blob_missing", "missing");
+    emit_oracle_evidence(
+        "D05-missing",
+        &fixture,
+        &receipt,
+        serde_json::json!({"pre_fault_read_exact": pre_fault_read_exact, "fault": "blob file removed"}),
+    );
 }
 
 #[test]
@@ -406,7 +470,8 @@ fn d05_corrupt_blob_is_fail_closed_without_bytes() {
     let mut fixture = new_fixture("d05-corrupt", RestoreFaults::empty());
     republish_exact_and_reannotate(&mut fixture, RestoreFaults::empty());
     let path = blob_path(&fixture);
-    assert_eq!(fs::read(&path).unwrap(), STATE_BYTES);
+    let pre_fault_read_exact = fs::read(&path).unwrap() == STATE_BYTES;
+    assert!(pre_fault_read_exact);
     fs::write(path, b"corrupt-bytes").unwrap();
     fixture.restored.lock().unwrap().clear();
     remove_processor(&mut fixture);
@@ -415,6 +480,12 @@ fn d05_corrupt_blob_is_fail_closed_without_bytes() {
     assert_eq!(result["undone"], true);
     let receipt = undo_receipt(&fixture.app);
     assert_blob_pre_execution_failure(&fixture, &receipt, "blob_corrupt", "corrupt");
+    emit_oracle_evidence(
+        "D05-corrupt",
+        &fixture,
+        &receipt,
+        serde_json::json!({"pre_fault_read_exact": pre_fault_read_exact, "fault": "blob bytes overwritten"}),
+    );
 }
 
 #[test]
@@ -463,5 +534,11 @@ fn d08_reenumerate_failure_stops_after_byte_application() {
         events.iter().filter(|event| **event == "activate").count(),
         1,
         "only the fresh instance's initial activation may appear: {events:?}"
+    );
+    emit_oracle_evidence(
+        "D08",
+        &fixture,
+        &receipt,
+        serde_json::json!({"fault": "enumerate_parameters error after restore_state", "activate_after_restore": false}),
     );
 }
