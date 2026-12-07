@@ -1,0 +1,37 @@
+slice36 pre-new-kani WSL/memory check
+2026-12-06T13:13:00Z
+--- wsl free -h ---
+               total        used        free      shared  buff/cache   available
+Mem:            31Gi       985Mi        30Gi        29Mi       272Mi        30Gi
+Swap:          8.0Gi        55Mi       7.9Gi
+--- wsl top rss processes ---
+your 131072x1 screen size is bogus. expect trouble
+    PID   RSS COMMAND         COMMAND
+    851 13952 systemd-journal /usr/lib/systemd/systemd-journald
+    195  9472 unattended-upgr /usr/bin/python3 /usr/share/unattended-upgrades/unattended-upgrade-shutdown --wait-for-signal
+      1  7916 systemd         /sbin/init
+    667  7680 docker-desktop- /run/docker-desktop/docker-desktop-user-distro proxy --distro-name Ubuntu --docker-desktop-root /mnt/wsl/docker-desktop C:\Program Files\Docker\Docker\resources
+    341  4928 systemd         /usr/lib/systemd/systemd --user
+    449  4916 systemd         /usr/lib/systemd/systemd --user
+    150  4352 systemd-resolve /usr/lib/systemd/systemd-resolved
+  50256  3840 ps              ps -eo pid,rss,comm,args --sort=-rss
+     92  3584 systemd-udevd   /usr/lib/systemd/systemd-udevd
+  50249  3564 (udev-worker)   (udev-worker)
+  50250  3564 (udev-worker)   (udev-worker)
+  50251  3564 (udev-worker)   (udev-worker)
+  50253  3564 (udev-worker)   (udev-worker)
+    151  3072 systemd-timesyn /usr/lib/systemd/systemd-timesyncd
+    165  3072 systemd-logind  /usr/lib/systemd/systemd-logind
+    178  2432 rsyslogd        /usr/sbin/rsyslogd -n -iNONE
+    482  1920 bash            -bash
+    367  1664 bash            -bash
+    342  1472 (sd-pam)        (sd-pam)
+    450  1460 (sd-pam)        (sd-pam)
+    157  1408 cron            /usr/sbin/cron -f -P
+      2  1280 init-systemd(Ub /init
+    158  1024 dbus-daemon     @dbus-daemon --system --address=systemd: --nofork --nopidfile --systemd-activation --syslog-only
+    406   768 login           /bin/login -f
+    832   768 Relay           /init
+  50255   768 Relay(50256)    /init
+  50254   640 SessionLeader   /init
+    296   512 login           /bin/login -f
