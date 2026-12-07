@@ -15,7 +15,7 @@ relations:
 
 ## What Should Be Built
 
-boot、project-open、project-reload の fresh attach 時に、保存済み plugin-state manifest を runtime plugin instance へ適用する production wiring を提供する。本仕様は Issue #128 全体の完了ではなく、restore-at-attach partial slice を固定する。
+boot、project-open、project-reload の fresh attach 時に、保存済み plugin-state manifest を runtime plugin instance へ適用する production wiring を提供する。本仕様は Issue #128 全体の完了ではなく、restore-at-attach partial slice と、その receipt hardening sliceを固定する。
 
 対象は次の 4 段階である。
 
@@ -63,7 +63,7 @@ plugin state restoreは multi-processor atomicではない。pre-restore bytes�
 - rollbackが不要だったのか、rollback不能だったのか。
 - 1件も applyされなかったのか、一部だけ applyされたのか、全 executable recordが applyされたのか。
 
-## Receipt requirement
+## Receipt taxonomy requirement
 
 project operation success、engine re-attach success、state restore successは1つの booleanへ潰さない。project-switch reattach receiptへ additive に `state_restore` objectを統合する。endpoint rebind/catch-up publishと plugin state bytes re-applyを区別する。
 
@@ -76,8 +76,19 @@ state restore receiptは internal/headless additive evidenceであり、恒久 w
 - record capture quality: manifestに保存された achieved qualityをそのまま運び、BestEffort等を exact/restoredへ昇格しない。
 - overall verdict: no-op/skipped/restored/degraded/failed/unavailable/not attempted。
 - manifest name、manifest digest、ordering key、generation、per-record outcome、missing processors、typed failure reason。
+- additive `failure_causes`: pre-execution typed outcome、endpoint/binding rejection、lifecycle stage、parameter enumeration、capture quality、missing live coverageを processor単位で保持する。
+
+top-level `failure_reason` は per-record exact causeを潰さない。`NeedsRebind` と stable identity/binding coverage problemは `binding_unavailable` 系、missing blobは `blob_missing`、corrupt blobは `blob_corrupt`、store read failureは `store_failed` とする。単一 causeなら exact causeを写し、混合 causeなら deterministic priorityまたは additive cause summaryで exact causeを消さない。`partial_restore` は partial continuityの事実を示す語であり、exact causeの代替にしない。
 
 `restored` は exact-eligible capture qualityを持つ全 executable recordについて lifecycle byte applicationと current parameter enumerationが観測されたことだけを意味する。BestEffort等の non-exact capture qualityや mixed Unsupported partial continuityは `degraded`/`partial` に留める。project save success、endpoint active、RT active、render reproducibility、Exact、BitExactを意味しない。
+
+## Endpoint/generation/parameter requirement
+
+endpoint listに対象 processorがない、coverage gapがある、endpoint setが空、または選択 generationと control surface generationが一致しない recordは、empty successや restoredへ昇格せず typed unavailable/degraded/partialに落ちる。bytesが restore hookへ届かないことを独立 oracleで確認する。stable identity missing、mismatch、project binding unresolvedは endpoint/store failure語彙へ混ぜず、binding unavailable系に分類する。
+
+post-restore re-enumerationが `Invalidated`/`Unsupported`/`Unknown` の場合、byte applicationを取り消せないため activationは継続してよいが overallを degradedにする。scan errorまたは `Failed` の場合は activate/startへ進まず、停止した stageと rollback不能を記録する。
+
+host-level lifecycle orderingは receipt self-reportだけで判断しない。test pluginが `stop_processing`、`deactivate`、`restore_state`、`enumerate_parameters`、`activate`、`start_processing` の hook entryを independent logへ記録し、成功順序と失敗時 prefixを検証する。初期 attach時の setup scan/activationと restore時の re-enumerationは、restore byte applicationを境界に区別する。
 
 ## Operation-specific requirement
 
@@ -96,4 +107,4 @@ boot compositionが saved projectを開いたあとに初期 engineを構成す�
 
 ## Acceptance mapping
 
-本 sliceの acceptanceは、canonical selection/admission、production boot/open/reload wiring、lifecycle execution、honest receipt、focused project/app oracle、canonical lane、evidence記録である。Issue #128 の製品受入や Save/Reload/Offline/Crash matrix完了を主張しない。
+本 sliceの acceptanceは、canonical selection/admission、production boot/open/reload wiring、lifecycle execution、exact receipt taxonomy、endpoint/generation/parameter/lifecycle independent oracle、focused project/app oracle、canonical lane、evidence記録である。Issue #128 の製品受入や Save/Reload/Offline/Crash matrix完了を主張しない。

@@ -17,102 +17,119 @@ relations:
 
 ## 責務境界
 
-manifest selection と restore admission の authoritative ruleは `crates/synvelis-project/src/plugin_state.rs` に置く。copy materialize は `crates/synvelis-project/src/restore/mod.rs` から同じ selection helperを呼ぶが、copy semanticsや destination runtime continuityは変更しない。app/composition側は candidate collection、production policy選択、endpoint lifecycle execution、receipt統合だけを行い、correlation policyを複製しない。
+manifest selection と restore admission の authoritative ruleは `crates/synvelis-project/src/plugin_state.rs` に置く。app/composition側は candidate collection、production policy選択、coverage/endpoint/generationの実行可否判定、endpoint lifecycle execution、receipt統合だけを行い、correlation policyを複製しない。restore orchestrationは `crates/synvelis-app/src/composition.rs` の `restore_plugin_state_at_attach` 1箇所に置き、record集計の authoritative ruleは同じファイル内の execution finalizer 1箇所に置く。testやdocsへ同じ変換表を複製しない。
 
-restore orchestrationは `crates/synvelis-app/src/composition.rs` の `restore_plugin_state_at_attach` 1箇所に置く。project-open/project-reloadは `reattach_product_routing_after_project_switch` から同じ helperを呼ぶ。`project.reload` は open pathを通るため同じ契約になる。native bootは `open_boot_project` のあと初期 engineを compositionするため、boot compositionでも同じ helperを呼ぶ。
+`PluginStateRestoreOutcome` は project crateの public typed outcomeであり、missing blob、corrupt blob、store read failure、stable identity admission rejectionを区別する入力である。compositionはこの入力を top-level receiptへ写すときに一律 `StoreFailed` や `PartialRestore` へ潰さない。project crateの admission/store semanticsは変更しない。
 
-## 1. Manifest selection exact semantics
+## 1. failure taxonomyとmapping
 
-`select_correlated_plugin_state_manifest` が authoritativeである。入力は candidate `(name, bytes)`、project_id、project_revision、optional project_headである。`project_head=None` は snapshot classが head evidenceを持たない場合の head-insensitive correlationであり、保存済み project openで wildcardとして使わない。attach-time production pathは saved revision/headを必ず渡す。
+top-level `failure_reason` の写像は次のとおりである。ここでいう exact causeは、少なくとも1件の recordを実行不能または degradedにした原因のうち、per-record receiptが保持する typed causeを指す。
 
-validationは correlation前に fail-closedで行う。visible candidateが malformed、content-derived name不一致、unsupported schemaなら、foreign candidateであっても候補集合全体を invalidとする。これは、壊れた候補を無視して古い manifestを選ぶことを防ぐためである。
+| 入力 / 実行状態 | top-level reason | verdict / execution |
+| --- | --- | --- |
+| 新規 unsaved project | `new_project_no_saved_state` | `no_op` / `not_applicable` |
+| project processorなし | `no_project_processors` | `no_op` / `not_applicable` |
+| saved-state targetなし | `no_saved_state_target` | `skipped` / `not_applicable` |
+| manifest candidateなし | `no_candidates` | `skipped` / `not_applicable` |
+| correlated manifestなし | `no_correlated_manifest` | `skipped` / `not_attempted` |
+| candidate validation、ambiguity、duplicate ordering、total ordering不在 | `selection_invalid` | `failed` / `not_attempted` |
+| manifest parse/schema failure | `manifest_invalid` | `failed` / `not_attempted` |
+| manifest/store scan、manifest read、planningのstore failure | `store_failed` | `failed` / `not_attempted` |
+| registryにplugin artifact routeなし | `artifact_unavailable` | `unavailable` / `not_attempted` |
+| capture composition、active endpoint binding、endpoint setなし | `endpoint_unavailable` | `unavailable` / `not_attempted` |
+| `NeedsRebind`、missing stable identity、binding identity mismatch、project binding unresolved | `binding_unavailable` | 全件なら `failed` または `unavailable`、一部適用なら `degraded` |
+| blob missing (`PluginStateRestoreOutcome::Failed{kind:missing}`) | `blob_missing` | 全件なら `failed`、一部適用なら `degraded` |
+| blob corrupt (`Failed{kind:corrupt}`) | `blob_corrupt` | 全件なら `failed`、一部適用なら `degraded` |
+| blob/store read failure (`StoreFailed{operation,kind}`) | `store_failed` | 全件なら `failed`、一部適用なら `degraded` |
+| endpoint absent、coverage gap、control generation mismatch | `endpoint_unavailable` | 全件なら `unavailable`、一部適用なら `degraded` |
+| lifecycle stop/deactivate/restore/drain/re-enumerate/activate/start failure | `lifecycle_failed` | 全件なら `failed`、一部適用なら `degraded` |
+| parameter enumerationが current以外 | `parameter_enumeration_degraded` | `degraded` |
+| capture qualityが exact-eligible未満 | `capture_quality_degraded` | `degraded` |
+| 一部だけ apply、または複数の異種 causeが混在 | `partial_restore` | `degraded` / `partial` |
 
-correlation後の分類は次のとおりである。
+`blob_missing` と `blob_corrupt` は additive taxonomyである。`store_failed` は store操作失敗だけに使い、blob不存在や内容破損をここへ混ぜない。`binding_unavailable` は endpoint/store failure語彙へ潰さない。
 
-- candidate 0件: `NoCandidates`。
-- correlated 0件: `NoCorrelatedManifest`。capture/publish失敗や project HEADだけ進んだ場合はここに落ち、stale bytesを success restoreしない。
-- correlated 1件: legacy compatibilityのため ordering keyなしでも選択する。
-- correlated複数かつ unordered/mixed: `AmbiguousUnordered`。
-- duplicate ordering key: `DuplicateOrderingKey`。
-- total orderingなし: `MissingTotalOrdering`。
-- 完全な duplicate-free ordering key total orderがある: 最高 keyを選択する。
+## 2. mixed cause rule
 
-attach receiptでは `NoCandidates`/`NoCorrelatedManifest` を typed skip、`AmbiguousUnordered`/`DuplicateOrderingKey`/`MissingTotalOrdering`/invalid candidateを failureとする。copy restoreでは従来どおり typed copy errorであり、runtime continuityを主張しない。
+receiptには additiveな `failure_causes` を持たせる。各行は processor単位の実測 causeであり、少なくとも次を区別する。
 
-## 2. 既定 restore policy
+- `pre_execution`: project側の `PluginStateRestoreOutcome` をそのまま保持する。`NeedsRebind` の reason、`StoreFailed` の operation/kind、blob missing/corruptを失わない。
+- `endpoint_rejected`: endpoint absentとcontrol generation mismatchを区別する。coverage由来の stable identity/binding不整合は project-side `NeedsRebind` outcomeまたはcoverage countで表し、endpoint rejection語彙へ混ぜない。
+- `lifecycle_failed`: 停止した lifecycle stageを保持する。
+- `parameter_enumeration_degraded`: invalidated/unsupported/unknown/failedを保持する。
+- `capture_quality_degraded`: manifestに記録された achieved qualityを保持する。
+- `missing_live_state`: live project processorが manifestへない coverage gapを保持する。
 
-production restore policyは Standard固定とする。理由は、production saveが Standard固定であり、本 sliceが user-facing policy surfaceを作らないためである。Strict/Standard admissionの意味は変えない。
+単一 kindの pre-execution causeだけがある場合は、top-level `failure_reason` をその exact causeへ写す。複数 kindが混在する場合の top-levelは deterministic priority `store_failed` → `binding_unavailable` → `blob_corrupt` → `blob_missing` → `endpoint_unavailable` とする。ただし一部 recordが apply済みで overallが partial continuityなら、従来どおり top-levelは `partial_restore` とし、exact causeは `failure_causes` で開示する。per-record receiptを消さないので、top-levelが priorityまたは partialを示しても exact causeは失われない。
 
-Standardでは `prepare_restore_with_policy` が lifecycle-neutral planを返す。この planは manifest parse/schema validation、recordごとの stable identity admission、blob read/digest verificationを完了しているが、plugin restore hookをまだ呼んでいない。`Apply` planに入った bytesだけが lifecycle executionへ渡る。`Skip` planは既存 `PluginStateRestoreOutcome` を保持し、unsupported、capture failure、missing/corrupt blob、needs rebind、store failureを empty successにしない。
+`Unsupported`/`NotCaptured` だけで apply対象がない場合は integrity failureではなく `no_restorable_records` とする。mixed Unsupported + appliedは既存契約どおり `degraded/partial_restore` に留める。
 
-`restore_with_policy` は compatibility direct-port surfaceとして残るが、内部実装も同じ plan preparationを通る。production attach pathはこの direct surfaceを呼ばず、composition側 lifecycle executorを使う。これにより admission policyを2箇所へ複製しない。
+## 3. endpoint unavailable rule
 
-BestEffort/degraded は `restored` に昇格しない。restore planは captured recordの `StateCaptureQuality` を execution receiptへそのまま運び、exact-eligibleでない quality（例: BestEffort）が applyされた場合は overall `degraded` / `capture_quality_degraded` とする。`restored` は全 executable captured recordについて exact-eligible capture qualityの verified bytesが lifecycle byte applicationを完了し、parameter enumerationが currentだったという窄い意味だけを持つ。Exact/BitExactではない。
+endpoint適用不能は次の順で fail-closedに判定する。
 
-## 3. Quiescence/atomicity receipt
+1. `artifact_unavailable`: registry rebuildが空で、project processorへ供給する artifact routeがない。
+2. composition/pairingなし、active endpoint bindingなし、endpoint set empty: overall `endpoint_unavailable`。
+3. project processorが endpoint listへない、または `ProjectProcessorWithoutEndpoint` coverage gapがある: record-level `endpoint_unavailable`。
+4. stable identityがない、project bindingが unresolved、stable identityと routing bindingが不一致: record-level `binding_unavailable` 系。endpoint/store failure語彙へ写さない。
+5. 選択 generationと control surface generationが不一致: record-level `endpoint_unavailable`。
 
-lifecycle executorは `PluginStateCaptureComposition` に置く。processorごとの linearization pointは `HostCommand::RestoreState` である。順序は次のとおりである。
+endpoint unavailableだけなら overall `unavailable` とする。1件でも別recordが apply済みなら overall `degraded` / `partial` に留め、`restored` へ昇格しない。coverage gapは manifest coverage (`missing_states`) とは別に記録する。
 
-1. generation/control generation一致を確認する。
-2. `StopProcessing`。
-3. `Deactivate`。
-4. `RestoreState`。
-5. parameter notices drain。
-6. control dispatchの `reenumerate_parameters`。
-7. `Activate`。
-8. `StartProcessing`。
+## 4. stale generation rule
 
-失敗時 rollbackはできない。pre-restore bytesを保持しないため、partial mutationを元へ戻す atomic restoreではない。receiptの `atomicity` は lifecycle mutationがあれば `non_atomic_rollback_unavailable`、なければ `not_applicable` とする。record receiptの rollbackは、skipや stop前失敗では `not_needed`、それ以外では `unavailable` とする。
+fresh attachで選択した generationと control surface generationが一致しない場合、bytesを restore hookへ渡さない。判定は lifecycle mutation前の `execute_restore_record` で行い、record-level outcomeを `endpoint_unavailable`、停止 stageを `not_attempted`、rollbackを `not_needed` とする。generation一致の control caseでは lifecycleが実行されるため、oracleは両方を比較して vacuousでないことを示す。stale generationは RT active状態の診断ではなく、publish/control generation不一致への fail-closed防御である。
 
-失敗分類は次のとおりである。
+## 5. parameter enumeration rule
 
-- `StopProcessing`失敗: plugin mutationへ進んでいないため `not_needed`。
-- `Deactivate`以降の失敗: plugin stopped/partial mutationの可能性があり、`rollback=unavailable`。
-- parameter drain/re-enumerate失敗: byte restore後の failureであり、exact扱いしない。
-- `Activate`/`StartProcessing`失敗: plugin stoppedのまま残る可能性を stageで表す。
-- parameter enumerationが `Current`でない: apply済みでも executionを `degraded` に下げる。
-- 複数processorで一部だけ apply: execution `partial`、overall `degraded` または integrity failureを伴う場合 `failed`。mixed Unsupported を含む pre-execution skipも partial continuityであり、1件でも apply済みなら overall `restored` へ昇格しない。
+post-restore re-enumerationは control dispatch authoritative pathを通る。status mappingは次のとおりである。
 
-rollback不能を atomic successと呼ばない。
+| status / error | activation継続 | receipt |
+| --- | --- | --- |
+| `Current` | 継続する | 単独では degradedにしない |
+| `Invalidated` | 継続する | byte application後でも `parameter_enumeration_degraded` |
+| `Unsupported` | 継続する | byte application後でも `parameter_enumeration_degraded` |
+| `Unknown` | 継続する | byte application後でも `parameter_enumeration_degraded` |
+| scan error / dispatchなし / `Failed` | 継続しない | lifecycle stage `reenumerate_parameters`、activate/startへ進まない |
 
-## 4. Composition ownership
+`Invalidated`/`Unsupported`/`Unknown` は byte applicationが完了した事実を消さないが、current/restoredへ昇格しない。scan errorは byte restore後の partial mutationなので rollback不能を明示し、activate/startを行わない。
 
-`compose_product_routing_with_policy` は従来どおり engine/controlを返し、`StatefulRoutingComposition` を長期保有しない。したがって本 sliceは `SessionRoutingEngine` の既存 public API（publish receipt、plugin state handles、control generation、control dispatch連携）を使い、composition-owned `PluginStateCaptureComposition` を restore executorへ拡張する。`crates/synvelis-app/src/engine.rs` は変更しない。
+## 6. host-level lifecycle ordering oracle
 
-`PluginStateCaptureComposition` は同じ `PluginHost` cell、engine endpoint provider、engine geometryを保持する。save用 `bind_for_project` は従来どおり RT active generationを要求する。restore用 `bind_for_restore` は fresh attach直後の `Published` generationも受け取る。これは endpoint existenceと RT activationを混同しないためである。endpoint state自体は既存 reattach receiptで `published_inactive` のまま報告し、state restore receiptが RT activeを意味しない。
+integration test plugin自身が hook entryを時系列で independent logへ記録する。`prepare` は host observableな activation hookとして `activate` と記録する。成功順序は setup prefixを除いた restore windowで `stop_processing` → `deactivate` → `restore_state` → `enumerate_parameters` → `activate` → `start_processing` とする。初期 attach時の scan/activationは restore window外の setup noiseなので、oracleは independent log内の `restore_state` を境界として前後を切り出す。parameter notice drainは plugin hookとして観測できないため、順序証拠には含めず、receiptの `parameter_notice_count` と drain実装で扱う。
 
-bootは `open_boot_project` が先に projectを開き、その後 `compose_product_routing_with_policy` が初期 engineを構成する。したがって boot compositionで catch-up publishしたあと同じ restore helperを呼ぶ。project-open/reloadでは reattach helperが publish後に同じ restore helperを呼ぶ。policyは複製しない。
+失敗注入時は、失敗した stageまでの prefixで logが止まることを確認する。restore hook failureでは `stop_processing` → `deactivate` → `restore_state` までを許し、post-restore enumerationと activate/startがないことを確認する。stopped/partial/rollback unavailableは receiptへ正直に出す。receiptが生成した `lifecycle_stage` を読み返すだけの順序証拠は独立 oracleとみなさない。
 
-## 5. Artifact availability
+## 7. composition unit seam/mock endpointの扱い
 
-artifact spec/envは process boundaryだけが読む既存規約を維持する。webview binの empty registryは validな product inputであり、endpointを捏造しない。plugin processorを持つ projectで registryが emptyの場合、restore receiptは `artifact_unavailable` とする。artifact unavailable、unsupported plugin、no endpointを empty successにしない。
+generation mismatch、endpoint coverage、enumeration statusは integration fixtureだけでは defensive branchを再現しにくい。そこで `composition.rs` 内の非公開 `PublishedPluginStateEndpoints` mockを使い、generation、endpoint list、enumeration statusを直接注入する。mockは `#[cfg(test)]` 内に閉じ、public APIへしない。mockが示すのは composition executor/aggregatorの behaviorであり、production successの代用証拠へ昇格しない。integration fixtureでは production boot/open/reload wiring、restore hook bytes、host-level lifecycle orderingを観測する。
 
-headless test fixtureは in-process plugin factoryを rebuildable policy経由で供給する。real ABI fixture、外部プロセス、GUIには依存しない。`SYNVELIS_PLUGIN_ARTIFACTS` の解釈や scan規約は変更しない。
+## 8. Evidence JSONL schema
 
-## 6. Receipt additive shape
-
-`ProjectEngineReattachReceipt` に `state_restore: ProjectEngineStateRestoreReceipt` を additiveに追加する。既存の operation、reattach outcome、revision publish、endpoint state/count、pairing stateの意味は変えない。failure receiptでは state restoreを `not_attempted/composition_unavailable` とする。
-
-state restore receiptの分離は次のとおりである。
-
-- `selection`: manifest selection result。
-- `admission`: Standard plan preparation result。
-- `execution`: lifecycle execution result。
-- `verdict`: overall continuity verdict。
-- `records`: per-processor lifecycle/parameter evidence。
-- `missing_states`: live processorが manifestにない coverage gap。
-- `atomicity`/`rollback`: atomicityと rollback不能の事実。
-
-この shapeは internal/headless receiptであり、恒久 wire/API shapeとはしない。project infoへも additiveに `plugin_state_restore` を出すが、project operation成功や reattach成功と mergeしない。
-
-## 7. Evidence JSONL schema
-
-`evidence/sv128/tim04_restore_at_attach.jsonl` は 1 row 1 objectとする。必須 keyは `event`、`case`、`verdict`、`lane`、`os`、`arch`、`synvelis_sha` とし、caseに応じて `selection`、`admission`、`execution`、`receipt`、`detail`、`command`、`exit_code` を additiveに持つ。schemaは additiveであり、未知 keyを古い readerが無視しても意味を変えない。
+`evidence/sv128/tim04_restore_at_attach.jsonl` は 1 row 1 objectとする。必須 keyは `event`、`case`、`driver`、`verdict`、`lane`、`os`、`arch`、`synvelis_sha`、`observed` とし、caseに応じて `selection`、`admission`、`execution`、`receipt`、`canonical_command`、`exit_code`、`output_sha256` を additiveに持つ。taxonomy追加に伴い `failure_reason`、`failure_causes`、`stream` も additive keyとする。schemaは additiveであり、古いreaderが未知 keyを無視しても意味を変えない。
 
 `verdict` は Pass/Fail/NotRun/Unsupported/InfrastructureFailureを使い、timeout/inconclusive/skip/artifact absentを Passにしない。lane行は canonical command、開始/終了HEAD、exit code、output digestを持つ。evidence/docs-only commitによる final headと measurement HEADの差は fixed-point問題として明示し、measurement surface diff zeroの根拠を記録する。
 
-## 失敗時の判断
+## 9. 非vacuity基準
 
-artifactなし、endpointなし、manifestなし、capture失敗、HEADのみ進行、missing/corrupt blob、ambiguous candidateをすべて silent successにしない。新規 projectの saved manifest不在だけは正常 typed no-opとし、open/reloadの異常と区別する。
+各 negative oracleは、少なくとも1回の fault injection、endpoint gap、generation mismatch、non-current enumerationが実際に発生したことを実測 streamで示す。対象は次のとおりである。
 
-copy materializeは runtime continuityではない。selection helper共有によっても `tim04_vcs_history_manifest_correlation` の semanticsを変えない。
+- restore hookへ届いた bytes列。bytesが届かない否定 oracleでは invocation countが増えないことも確認する。
+- test pluginが記録した lifecycle event sequence。
+- mock endpointへ注入した generation、endpoint coverage、enumeration status。
+- record receipt streamと top-level receipt。
+- fault injection前後の store object状態。
+
+fixed値を expected receiptへ代入して成功とみなす testは Passにしない。faultが一度も発生しなかったことが判明した testは vacuousとして不合格である。
+
+## 10. 既存契約の境界
+
+receiptは additive internal/headless evidenceであり、恒久 wire/API shapeや user-facing surfaceを作らない。既存 project operation、reattach、revision publish、capture quality、RT active、render reproducibility、BitExactの意味を変えない。undo/redo runtime re-apply、copy destination runtime continuity、real ABI/EXT-L3製品受入は本 sliceの非目標である。
+
+## 11. Manifest selection / lifecycle / compositionの既存確定事項
+
+`select_correlated_plugin_state_manifest` が authoritativeである。candidate validationは correlation前に fail-closedで行い、candidate 0件、correlated 0件、legacy unordered/mixed、duplicate key、total ordering不在を区別する。production restore policyは Standard固定であり、Strict/Standard admissionの意味は変えない。
+
+lifecycle executorは `PluginStateCaptureComposition` に置く。順序は generation/control generation一致確認、`StopProcessing`、`Deactivate`、`RestoreState`、parameter notices drain、control dispatchの `reenumerate_parameters`、`Activate`、`StartProcessing`である。pre-restore bytesを保持しないため rollbackはできず、lifecycle mutationがあれば `non_atomic_rollback_unavailable` とする。
+
+bootは `open_boot_project` のあと初期 engineを構成し、project-open/reloadは reattach helperが publish後に同じ restore helperを呼ぶ。policyを複製しない。save用 `bind_for_project` は RT active generationを要求し、restore用 `bind_for_restore` は fresh attach直後の published generationを受け取る。endpoint existenceと RT activationを混同しない。
