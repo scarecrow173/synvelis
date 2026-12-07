@@ -280,6 +280,22 @@ impl ProductPluginComposition {
     }
 }
 
+thread_local! {
+    static RESTORE_COVERAGE_EXTRA_PROCESSORS: RefCell<Vec<ProcessorId>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Arms a thread-scoped coverage-only restore fault for headless oracle
+/// tests. The next product composition on this thread consumes the arm;
+/// production code never infers it from the environment.
+#[doc(hidden)]
+pub fn arm_restore_coverage_extra_processor_for_fault_test(processor: ProcessorId) {
+    RESTORE_COVERAGE_EXTRA_PROCESSORS.with(|processors| processors.borrow_mut().push(processor));
+}
+
+fn take_restore_coverage_extra_processors_for_fault_test() -> Vec<ProcessorId> {
+    RESTORE_COVERAGE_EXTRA_PROCESSORS.with(|processors| processors.borrow_mut().drain(..).collect())
+}
+
 /// Registry rebuild failure reported across the composition boundary.
 /// Receipts expose only the typed failure kind and never copy artifact
 /// paths into wire fields.
@@ -584,6 +600,8 @@ pub enum ProjectEngineStateRestoreFailureReason {
     PartialRestore,
     /// Parameter enumeration was not current after restore.
     ParameterEnumerationDegraded,
+    /// Endpoint/project coverage mismatch was observed while binding.
+    CoverageMismatch,
     /// At least one applied record was captured below exact-eligible quality.
     CaptureQualityDegraded,
     /// Re-attach composition failed before restore could be considered.
@@ -718,6 +736,11 @@ pub enum ProjectEngineStateRestoreFailureCause {
         /// Achieved capture quality persisted with the record.
         quality: synvelis_project::StateCaptureQuality,
     },
+    /// Endpoint/project coverage mismatch observed while binding.
+    CoverageMismatch {
+        /// Exact measured coverage issue.
+        issue: PluginStateCoverageIssue,
+    },
     /// A live project processor has no manifest state coverage.
     MissingLiveState {
         /// Semantic processor missing from the selected manifest.
@@ -782,6 +805,8 @@ pub struct ProjectEngineStateRestoreReceipt {
     pub missing_states: Vec<ProcessorId>,
     /// Coverage mismatches observed while binding endpoints.
     pub coverage_issue_count: usize,
+    /// Measured coverage mismatch stream.
+    pub coverage_issues: Vec<PluginStateCoverageIssue>,
     /// Typed non-restored reason.
     pub failure_reason: Option<ProjectEngineStateRestoreFailureReason>,
     /// Additive exact cause summary derived from measured records.
@@ -806,6 +831,7 @@ impl ProjectEngineStateRestoreReceipt {
             records: Vec::new(),
             missing_states: Vec::new(),
             coverage_issue_count: 0,
+            coverage_issues: Vec::new(),
             failure_reason: Some(ProjectEngineStateRestoreFailureReason::CompositionUnavailable),
             failure_causes: Vec::new(),
         }
@@ -924,7 +950,7 @@ impl<B: SessionRoutingBackend + ProbeTracePort> PublishedPluginStateEndpoints
 /// plugin-state capture. These are wiring facts, not capture successes.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
-pub(crate) enum PluginStateCoverageIssue {
+pub enum PluginStateCoverageIssue {
     /// A live project processor has no endpoint in the active generation.
     ProjectProcessorWithoutEndpoint {
         /// Semantic processor missing from the endpoint set.
@@ -974,6 +1000,7 @@ pub(crate) struct PluginStateCaptureComposition {
     host: Rc<RefCell<PluginHost>>,
     endpoints: Rc<dyn PublishedPluginStateEndpoints>,
     geometry: EngineConfig,
+    restore_coverage_extra_processors: Vec<ProcessorId>,
 }
 
 type RestoreLifecycleResult<T> = Result<T, (ProjectEngineStateRestoreLifecycleStage, HostError)>;
@@ -988,7 +1015,12 @@ impl PluginStateCaptureComposition {
             host,
             endpoints: Rc::new(engine),
             geometry,
+            restore_coverage_extra_processors: Vec::new(),
         }
+    }
+
+    fn arm_restore_coverage_extra_processors(&mut self, processors: Vec<ProcessorId>) {
+        self.restore_coverage_extra_processors = processors;
     }
 
     /// Builds a fresh generation-scoped port for `project`, or `None` when
@@ -1013,6 +1045,22 @@ impl PluginStateCaptureComposition {
         generation: u64,
         endpoints: Vec<PluginStateEndpoint>,
     ) -> PluginStateCaptureBinding {
+        let mut endpoints = endpoints;
+        if !self.restore_coverage_extra_processors.is_empty()
+            && let Some(template) = endpoints.first().copied()
+        {
+            for processor in &self.restore_coverage_extra_processors {
+                if !endpoints
+                    .iter()
+                    .any(|endpoint| endpoint.processor == *processor)
+                {
+                    endpoints.push(PluginStateEndpoint {
+                        processor: *processor,
+                        handle: template.handle,
+                    });
+                }
+            }
+        }
         let mut port = synvelis_player::plugin_state::PluginStateHost::new(Rc::clone(&self.host));
         let mut coverage_issues = Vec::new();
         let mut endpoint_processors = std::collections::BTreeSet::new();
@@ -2196,14 +2244,21 @@ fn compose_product_engine(
         out_of_process,
         boundaries,
     } = composition;
-    compose_routing_engine_with_out_of_process_and_boundaries(
+    let engine = compose_routing_engine_with_out_of_process_and_boundaries(
         app,
         product_engine_config(media_root),
         plugins,
         out_of_process,
         boundaries,
     )
-    .map_err(ProductRoutingCompositionError::Composition)
+    .map_err(ProductRoutingCompositionError::Composition)?;
+    let restore_coverage_extra_processors = take_restore_coverage_extra_processors_for_fault_test();
+    if !restore_coverage_extra_processors.is_empty()
+        && let Some(capture) = app.plugin_state_capture.as_mut()
+    {
+        capture.arm_restore_coverage_extra_processors(restore_coverage_extra_processors);
+    }
+    Ok(engine)
 }
 
 fn product_media_root_available(media_root: &Path) -> bool {
@@ -2239,6 +2294,7 @@ fn state_restore_base(
         records: Vec::new(),
         missing_states: Vec::new(),
         coverage_issue_count: 0,
+        coverage_issues: Vec::new(),
         failure_reason: None,
         failure_causes: Vec::new(),
     }
@@ -2304,6 +2360,7 @@ fn exact_pre_execution_failure_reason(
 fn failure_causes_for_records(
     records: &[ProjectEngineStateRestoreRecordReceipt],
     missing_states: &[ProcessorId],
+    coverage_issues: &[PluginStateCoverageIssue],
 ) -> Vec<ProjectEngineStateRestoreFailureCause> {
     let mut causes = Vec::new();
     for record in records {
@@ -2349,6 +2406,12 @@ fn failure_causes_for_records(
             }
         }
     }
+    causes.extend(
+        coverage_issues
+            .iter()
+            .cloned()
+            .map(|issue| ProjectEngineStateRestoreFailureCause::CoverageMismatch { issue }),
+    );
     causes.extend(missing_states.iter().copied().map(|processor_id| {
         ProjectEngineStateRestoreFailureCause::MissingLiveState { processor_id }
     }));
@@ -2411,11 +2474,13 @@ fn finalize_state_restore_execution(
             && record.parameter_enumeration
                 != ProjectEngineStateRestoreParameterEnumeration::Current
     });
+    let coverage_degraded = !receipt.coverage_issues.is_empty();
     let incomplete = lifecycle_failed > 0
         || endpoint_unavailable > 0
         || pre_execution_skipped
         || !receipt.missing_states.is_empty();
-    receipt.failure_causes = failure_causes_for_records(&records, &receipt.missing_states);
+    receipt.failure_causes =
+        failure_causes_for_records(&records, &receipt.missing_states, &receipt.coverage_issues);
     receipt.records = records;
 
     if pre_execution_failed && applied == 0 {
@@ -2439,7 +2504,7 @@ fn finalize_state_restore_execution(
         };
         receipt.execution = ProjectEngineStateRestoreExecution::NotApplicable;
         receipt.failure_reason = Some(ProjectEngineStateRestoreFailureReason::NoRestorableRecords);
-    } else if incomplete || parameter_degraded || capture_quality_degraded {
+    } else if incomplete || coverage_degraded || parameter_degraded || capture_quality_degraded {
         receipt.verdict = ProjectEngineStateRestoreVerdict::Degraded;
         receipt.execution = if incomplete {
             ProjectEngineStateRestoreExecution::Partial
@@ -2448,6 +2513,8 @@ fn finalize_state_restore_execution(
         };
         receipt.failure_reason = Some(if incomplete {
             ProjectEngineStateRestoreFailureReason::PartialRestore
+        } else if coverage_degraded {
+            ProjectEngineStateRestoreFailureReason::CoverageMismatch
         } else if capture_quality_degraded {
             ProjectEngineStateRestoreFailureReason::CaptureQualityDegraded
         } else {
@@ -2667,6 +2734,7 @@ pub(crate) fn restore_plugin_state_at_attach(
     };
     receipt.generation = Some(binding.generation);
     receipt.coverage_issue_count = binding.coverage_issues.len();
+    receipt.coverage_issues.clone_from(&binding.coverage_issues);
     if binding.endpoints.is_empty() {
         return finish_state_restore(
             receipt,
@@ -3025,7 +3093,7 @@ mod tests {
         generation: u64,
         control_generation: u64,
         endpoints: Vec<PluginStateEndpoint>,
-        enumeration_status: ParameterEnumerationStatus,
+        enumeration: Option<Result<ParameterEnumerationStatus, HostError>>,
     }
 
     impl PublishedPluginStateEndpoints for MockPublishedPluginStateEndpoints {
@@ -3046,7 +3114,7 @@ mod tests {
             _project: &Project,
             _processor: ProcessorId,
         ) -> Option<Result<ParameterEnumerationStatus, HostError>> {
-            Some(Ok(self.enumeration_status.clone()))
+            self.enumeration.clone()
         }
     }
 
@@ -3069,19 +3137,34 @@ mod tests {
         endpoints: Vec<PluginStateEndpoint>,
         enumeration_status: ParameterEnumerationStatus,
     ) -> PluginStateCaptureComposition {
+        capture_with_mock_endpoints_result(
+            generation,
+            control_generation,
+            endpoints,
+            Some(Ok(enumeration_status)),
+        )
+    }
+
+    fn capture_with_mock_endpoints_result(
+        generation: u64,
+        control_generation: u64,
+        endpoints: Vec<PluginStateEndpoint>,
+        enumeration: Option<Result<ParameterEnumerationStatus, HostError>>,
+    ) -> PluginStateCaptureComposition {
         PluginStateCaptureComposition {
             host: Rc::new(RefCell::new(PluginHost::new())),
             endpoints: Rc::new(MockPublishedPluginStateEndpoints {
                 generation,
                 control_generation,
                 endpoints,
-                enumeration_status,
+                enumeration,
             }),
             geometry: synvelis_player::lowering::EngineConfig {
                 sample_rate: 48_000,
                 channels: 2,
                 block_frames: 256,
             },
+            restore_coverage_extra_processors: Vec::new(),
         }
     }
 
@@ -3472,6 +3555,153 @@ mod tests {
             )),
             "parameter degradation cause missing: {:?}",
             receipt.failure_causes
+        );
+    }
+
+    fn published_enumeration_statuses() -> (
+        ParameterEnumerationStatus,
+        ParameterEnumerationStatus,
+        ParameterEnumerationStatus,
+    ) {
+        use ruviform_plugin_core::{ParameterGenerationTracker, ParameterInvalidationReason};
+
+        let mut tracker = ParameterGenerationTracker::new();
+        tracker
+            .publish(Vec::new())
+            .expect("empty valid publication");
+        let current = tracker.status().clone();
+        tracker.invalidate_structural(ParameterInvalidationReason::StructuralChange);
+        let invalidated = tracker.status().clone();
+        let unknown = ParameterGenerationTracker::new().status().clone();
+        (current, invalidated, unknown)
+    }
+
+    fn execute_mock_enumeration_case(
+        enumeration: Option<Result<ParameterEnumerationStatus, HostError>>,
+    ) -> (
+        ProjectEngineStateRestoreRecordReceipt,
+        Rc<RefCell<Vec<Vec<u8>>>>,
+        Rc<RefCell<PluginHost>>,
+        PluginHandle,
+    ) {
+        let processor = ProcessorId::new(7);
+        let project = project_with_instance(processor, 42, plugin(0));
+        let (host, handle, restored) = host_with_processing_state_instance();
+        let endpoints = vec![PluginStateEndpoint { processor, handle }];
+        let mut capture = capture_with_mock_endpoints_result(9, 9, endpoints.clone(), enumeration);
+        capture.host = Rc::clone(&host);
+        let record = capture.execute_restore_record(
+            &project,
+            9,
+            &endpoints,
+            &restore_plan_record(processor, b"state".to_vec()),
+        );
+        (record, restored, host, handle)
+    }
+
+    #[test]
+    fn invalidated_post_restore_enumeration_applies_bytes_but_is_degraded() {
+        let (_current, invalidated, _unknown) = published_enumeration_statuses();
+        let (record, restored, _host, _handle) =
+            execute_mock_enumeration_case(Some(Ok(invalidated)));
+
+        assert_eq!(
+            record.outcome,
+            ProjectEngineStateRestoreRecordOutcome::Applied
+        );
+        assert_eq!(
+            record.parameter_enumeration,
+            ProjectEngineStateRestoreParameterEnumeration::Invalidated
+        );
+        assert_eq!(restored.borrow().as_slice(), &[b"state".to_vec()]);
+        let receipt = finalize_state_restore_execution(
+            ProjectEngineStateRestoreReceipt::not_attempted(ProjectEngineReattachOperation::Reload),
+            vec![record],
+        );
+        assert_eq!(receipt.verdict, ProjectEngineStateRestoreVerdict::Degraded);
+        assert_eq!(
+            receipt.failure_reason,
+            Some(ProjectEngineStateRestoreFailureReason::ParameterEnumerationDegraded)
+        );
+    }
+
+    #[test]
+    fn unknown_post_restore_enumeration_applies_bytes_but_is_degraded() {
+        let (_current, _invalidated, unknown) = published_enumeration_statuses();
+        let (record, restored, _host, _handle) = execute_mock_enumeration_case(Some(Ok(unknown)));
+
+        assert_eq!(
+            record.outcome,
+            ProjectEngineStateRestoreRecordOutcome::Applied
+        );
+        assert_eq!(
+            record.parameter_enumeration,
+            ProjectEngineStateRestoreParameterEnumeration::Unknown
+        );
+        assert_eq!(restored.borrow().as_slice(), &[b"state".to_vec()]);
+        let receipt = finalize_state_restore_execution(
+            ProjectEngineStateRestoreReceipt::not_attempted(ProjectEngineReattachOperation::Reload),
+            vec![record],
+        );
+        assert_eq!(receipt.verdict, ProjectEngineStateRestoreVerdict::Degraded);
+        assert_eq!(
+            receipt.failure_reason,
+            Some(ProjectEngineStateRestoreFailureReason::ParameterEnumerationDegraded)
+        );
+    }
+
+    #[test]
+    fn current_post_restore_enumeration_positive_control_is_not_degraded() {
+        let (current, _invalidated, _unknown) = published_enumeration_statuses();
+        let (record, restored, _host, _handle) = execute_mock_enumeration_case(Some(Ok(current)));
+
+        assert_eq!(
+            record.outcome,
+            ProjectEngineStateRestoreRecordOutcome::Applied
+        );
+        assert_eq!(
+            record.parameter_enumeration,
+            ProjectEngineStateRestoreParameterEnumeration::Current
+        );
+        assert_eq!(restored.borrow().as_slice(), &[b"state".to_vec()]);
+        let receipt = finalize_state_restore_execution(
+            ProjectEngineStateRestoreReceipt::not_attempted(ProjectEngineReattachOperation::Reload),
+            vec![record],
+        );
+        assert_eq!(receipt.verdict, ProjectEngineStateRestoreVerdict::Restored);
+        assert_eq!(
+            receipt.execution,
+            ProjectEngineStateRestoreExecution::Applied
+        );
+        assert_eq!(receipt.failure_reason, None);
+    }
+
+    #[test]
+    fn reenumerate_error_is_failed_enumeration_and_blocks_reactivation() {
+        let (record, restored, host, handle) =
+            execute_mock_enumeration_case(Some(Err(HostError::PluginFailed)));
+
+        assert_eq!(
+            record.outcome,
+            ProjectEngineStateRestoreRecordOutcome::Failed
+        );
+        assert_eq!(
+            record.lifecycle_stage,
+            ProjectEngineStateRestoreLifecycleStage::ReenumerateParameters
+        );
+        assert_eq!(
+            record.parameter_enumeration,
+            ProjectEngineStateRestoreParameterEnumeration::Failed
+        );
+        assert_eq!(
+            record.rollback,
+            ProjectEngineStateRestoreRollback::Unavailable
+        );
+        assert_eq!(restored.borrow().as_slice(), &[b"state".to_vec()]);
+        assert_eq!(
+            host.borrow().lifecycle_state(handle),
+            Some(LifecycleState::Initialized),
+            "re-enumerate failure must stop before activate/start"
         );
     }
 

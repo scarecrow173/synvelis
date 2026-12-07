@@ -19,7 +19,8 @@ use ruviform_plugin_host::HostError;
 use ruviform_ui::BackendReport;
 
 use synvelis_app::composition::{
-    ProductPluginComposition, ProductRoutingReattachPolicy, compose_product_routing_with_policy,
+    ProductPluginComposition, ProductRoutingReattachPolicy,
+    arm_restore_coverage_extra_processor_for_fault_test, compose_product_routing_with_policy,
 };
 use synvelis_app::{ProductPlugin, SessionEngineConfig, SynvelisApp, compose_routing_engine};
 use synvelis_player::driver::PumpPolicy;
@@ -116,6 +117,9 @@ struct TestPlugin {
     restored: RestoreLog,
     lifecycle: LifecycleLog,
     fail_restore: bool,
+    fail_activate_after_restore: bool,
+    fail_start_after_restore: bool,
+    restore_state_seen: bool,
 }
 
 impl PluginProcessor for TestPlugin {
@@ -125,6 +129,9 @@ impl PluginProcessor for TestPlugin {
         _context: &mut ProcessContext,
     ) -> Result<(), PrepareError> {
         self.lifecycle.lock().unwrap().push("activate");
+        if self.fail_activate_after_restore && self.restore_state_seen {
+            return Err(PrepareError::ActivationFailed);
+        }
         Ok(())
     }
 
@@ -157,6 +164,9 @@ impl Plugin for TestPlugin {
     }
     fn start_processing(&mut self) -> Result<(), HostError> {
         self.lifecycle.lock().unwrap().push("start_processing");
+        if self.fail_start_after_restore && self.restore_state_seen {
+            return Err(HostError::PluginFailed);
+        }
         Ok(())
     }
     fn stop_processing(&mut self) -> Result<(), HostError> {
@@ -175,6 +185,7 @@ impl Plugin for TestPlugin {
     }
     fn restore_state(&mut self, state: &[u8]) -> Result<(), HostError> {
         self.lifecycle.lock().unwrap().push("restore_state");
+        self.restore_state_seen = true;
         if self.fail_restore {
             return Err(HostError::PluginFailed);
         }
@@ -189,6 +200,8 @@ struct TestFactory {
     restored: RestoreLog,
     lifecycle: LifecycleLog,
     fail_restore: bool,
+    fail_activate_after_restore: bool,
+    fail_start_after_restore: bool,
 }
 
 impl PluginFactory for TestFactory {
@@ -210,6 +223,9 @@ impl PluginFactory for TestFactory {
             restored: Arc::clone(&self.restored),
             lifecycle: Arc::clone(&self.lifecycle),
             fail_restore: self.fail_restore,
+            fail_activate_after_restore: self.fail_activate_after_restore,
+            fail_start_after_restore: self.fail_start_after_restore,
+            restore_state_seen: false,
         })
     }
     fn create_sendable(&self) -> Option<Box<dyn ErasedPlugin + Send>> {
@@ -224,6 +240,9 @@ impl PluginFactory for TestFactory {
             restored: Arc::clone(&self.restored),
             lifecycle: Arc::clone(&self.lifecycle),
             fail_restore: self.fail_restore,
+            fail_activate_after_restore: self.fail_activate_after_restore,
+            fail_start_after_restore: self.fail_start_after_restore,
+            restore_state_seen: false,
         }))
     }
 }
@@ -305,6 +324,24 @@ fn stateful_policy_with_lifecycle(
     lifecycle: LifecycleLog,
     fail_restore: bool,
 ) -> ProductRoutingReattachPolicy {
+    stateful_policy_with_faults(
+        restored,
+        create_count,
+        lifecycle,
+        fail_restore,
+        false,
+        false,
+    )
+}
+
+fn stateful_policy_with_faults(
+    restored: RestoreLog,
+    create_count: Arc<AtomicUsize>,
+    lifecycle: LifecycleLog,
+    fail_restore: bool,
+    fail_activate_after_restore: bool,
+    fail_start_after_restore: bool,
+) -> ProductRoutingReattachPolicy {
     ProductRoutingReattachPolicy::new(move || {
         Ok(ProductPluginComposition::in_process(vec![ProductPlugin {
             factory: Box::new(TestFactory {
@@ -312,6 +349,8 @@ fn stateful_policy_with_lifecycle(
                 restored: Arc::clone(&restored),
                 lifecycle: Arc::clone(&lifecycle),
                 fail_restore,
+                fail_activate_after_restore,
+                fail_start_after_restore,
             }),
             params: TEST_PARAMS.to_vec(),
         }]))
@@ -394,6 +433,8 @@ fn saved_project_fixture_with_processors(
             restored: Arc::clone(&restored),
             lifecycle: Arc::new(Mutex::new(Vec::new())),
             fail_restore: false,
+            fail_activate_after_restore: false,
+            fail_start_after_restore: false,
         },
     );
     let info = app.project_save().unwrap();
@@ -839,4 +880,221 @@ fn boot_composition_after_project_open_restores_saved_state() {
             .any(|bytes| bytes == STATE_BYTES),
         "boot did not apply saved bytes"
     );
+}
+
+#[test]
+fn coverage_gap_only_is_degraded_without_blocking_byte_application() {
+    let (_root, _bundle, mut app, restored, create_count) = saved_project_fixture("coverage-only");
+    arm_restore_coverage_extra_processor_for_fault_test(ProcessorId::new(u128::MAX - 4_242));
+    compose_product_routing_with_policy(
+        &mut app,
+        None,
+        stateful_policy(Arc::clone(&restored), Arc::clone(&create_count)),
+    )
+    .unwrap();
+
+    let info = app.project_reload().unwrap();
+    let receipt = &info["engine_reattach"]["state_restore"];
+    assert_eq!(receipt["coverage_issue_count"], 1, "receipt: {receipt}");
+    assert_eq!(
+        receipt["coverage_issues"][0]["kind"], "endpoint_without_project_processor",
+        "coverage stream must be measured: {receipt}"
+    );
+    assert_eq!(
+        receipt["records"][0]["outcome"], "applied",
+        "receipt: {receipt}"
+    );
+    assert_eq!(receipt["records"][0]["parameter_enumeration"], "current");
+    assert_eq!(receipt["execution"], "degraded", "receipt: {receipt}");
+    assert_eq!(receipt["verdict"], "degraded", "receipt: {receipt}");
+    assert_eq!(receipt["failure_reason"], "coverage_mismatch");
+    assert!(
+        receipt["failure_causes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|cause| cause["kind"] == "coverage_mismatch"),
+        "coverage cause missing: {receipt}"
+    );
+    assert!(
+        restored
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|bytes| bytes == STATE_BYTES),
+        "coverage oracle is vacuous: saved bytes never reached the restore hook"
+    );
+}
+
+#[test]
+fn activate_failure_during_restore_stops_before_start_processing() {
+    let (_root, _bundle, mut app, restored, create_count) = saved_project_fixture("fail-activate");
+    let lifecycle: LifecycleLog = Arc::new(Mutex::new(Vec::new()));
+    compose_product_routing_with_policy(
+        &mut app,
+        None,
+        stateful_policy_with_faults(
+            Arc::clone(&restored),
+            Arc::clone(&create_count),
+            Arc::clone(&lifecycle),
+            false,
+            true,
+            false,
+        ),
+    )
+    .unwrap();
+
+    let info = app.project_reload().unwrap();
+    let receipt = &info["engine_reattach"]["state_restore"];
+    assert_eq!(receipt["execution"], "failed", "receipt: {receipt}");
+    assert_eq!(receipt["verdict"], "failed", "receipt: {receipt}");
+    assert_eq!(receipt["failure_reason"], "lifecycle_failed");
+    assert_eq!(receipt["records"][0]["lifecycle_stage"], "activate");
+    assert_eq!(receipt["records"][0]["rollback"], "unavailable");
+    assert_eq!(receipt["atomicity"], "non_atomic_rollback_unavailable");
+    assert!(
+        restored
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|bytes| bytes == STATE_BYTES),
+        "activate fault never passed through restore_state"
+    );
+    let events = lifecycle.lock().unwrap();
+    let restore_index = events
+        .iter()
+        .rposition(|event| *event == "restore_state")
+        .expect("restore hook must be observed before activate failure");
+    assert_eq!(
+        &events[restore_index - 2..],
+        &[
+            "stop_processing",
+            "deactivate",
+            "restore_state",
+            "enumerate_parameters",
+            "activate"
+        ],
+        "activate failure must stop before start_processing: {events:?}"
+    );
+}
+
+#[test]
+fn start_failure_during_restore_stops_after_activate() {
+    let (_root, _bundle, mut app, restored, create_count) = saved_project_fixture("fail-start");
+    let lifecycle: LifecycleLog = Arc::new(Mutex::new(Vec::new()));
+    compose_product_routing_with_policy(
+        &mut app,
+        None,
+        stateful_policy_with_faults(
+            Arc::clone(&restored),
+            Arc::clone(&create_count),
+            Arc::clone(&lifecycle),
+            false,
+            false,
+            true,
+        ),
+    )
+    .unwrap();
+
+    let info = app.project_reload().unwrap();
+    let receipt = &info["engine_reattach"]["state_restore"];
+    assert_eq!(receipt["execution"], "failed", "receipt: {receipt}");
+    assert_eq!(receipt["verdict"], "failed", "receipt: {receipt}");
+    assert_eq!(receipt["failure_reason"], "lifecycle_failed");
+    assert_eq!(receipt["records"][0]["lifecycle_stage"], "start_processing");
+    assert_eq!(receipt["records"][0]["rollback"], "unavailable");
+    assert!(
+        restored
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|bytes| bytes == STATE_BYTES),
+        "start fault never passed through restore_state"
+    );
+    let events = lifecycle.lock().unwrap();
+    let restore_index = events
+        .iter()
+        .rposition(|event| *event == "restore_state")
+        .expect("restore hook must be observed before start failure");
+    assert_eq!(
+        &events[restore_index - 2..],
+        &[
+            "stop_processing",
+            "deactivate",
+            "restore_state",
+            "enumerate_parameters",
+            "activate",
+            "start_processing"
+        ],
+        "start failure must stop at start_processing: {events:?}"
+    );
+}
+
+#[test]
+fn bundle_blob_filesystem_read_fault_is_typed_store_failure() {
+    let (_root, bundle, mut app, restored, create_count) = saved_project_fixture("blob-fs-fault");
+    compose_product_routing_with_policy(
+        &mut app,
+        None,
+        stateful_policy(Arc::clone(&restored), Arc::clone(&create_count)),
+    )
+    .unwrap();
+
+    let positive = app.project_reload().unwrap();
+    let positive_receipt = &positive["engine_reattach"]["state_restore"];
+    assert_eq!(
+        positive_receipt["verdict"], "restored",
+        "positive control: {positive_receipt}"
+    );
+    let positive_restore_count = restored.lock().unwrap().len();
+    assert!(
+        positive_restore_count > 0,
+        "positive control never restored bytes"
+    );
+
+    let blob_dir = bundle.join("plugin-state").join("blobs");
+    let blob_path = fs::read_dir(&blob_dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.is_file())
+        .expect("published blob file");
+    let digest = synvelis_project::ContentDigest::sha256(STATE_BYTES);
+    assert_eq!(
+        blob_path.file_name().unwrap().to_str().unwrap(),
+        synvelis_project::digest_hex(&digest)
+    );
+    assert_eq!(
+        fs::read(&blob_path).unwrap(),
+        STATE_BYTES,
+        "positive readback"
+    );
+    fs::remove_file(&blob_path).unwrap();
+    fs::create_dir(&blob_path).unwrap();
+    assert!(
+        fs::read(&blob_path).is_err(),
+        "filesystem fault did not make blob unreadable"
+    );
+
+    let info = app.project_reload().unwrap();
+    let receipt = &info["engine_reattach"]["state_restore"];
+    assert_eq!(receipt["verdict"], "failed", "receipt: {receipt}");
+    assert_eq!(
+        receipt["failure_reason"], "store_failed",
+        "receipt: {receipt}"
+    );
+    assert_eq!(receipt["records"][0]["outcome"], "pre_execution_skipped");
+    assert_eq!(
+        receipt["records"][0]["pre_execution"]["outcome"], "store_failed",
+        "exact cause: {receipt}"
+    );
+    assert_eq!(
+        receipt["records"][0]["pre_execution"]["operation"], "blob_read",
+        "exact operation: {receipt}"
+    );
+    assert_eq!(
+        restored.lock().unwrap().len(),
+        positive_restore_count,
+        "restore hook must not be reached after blob read fault"
+    );
+    let _ = fs::remove_dir(&blob_path);
 }
