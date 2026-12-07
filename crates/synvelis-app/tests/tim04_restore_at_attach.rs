@@ -109,10 +109,12 @@ const STEREO_BUSES: [BusDescriptor; 2] = [
 ];
 
 type RestoreLog = Arc<Mutex<Vec<Vec<u8>>>>;
+type LifecycleLog = Arc<Mutex<Vec<&'static str>>>;
 
 struct TestPlugin {
     state: Vec<u8>,
     restored: RestoreLog,
+    lifecycle: LifecycleLog,
     fail_restore: bool,
 }
 
@@ -122,6 +124,7 @@ impl PluginProcessor for TestPlugin {
         _config: &ProcessConfig,
         _context: &mut ProcessContext,
     ) -> Result<(), PrepareError> {
+        self.lifecycle.lock().unwrap().push("activate");
         Ok(())
     }
 
@@ -149,7 +152,20 @@ impl Plugin for TestPlugin {
         &TEST_PARAMS
     }
     fn enumerate_parameters(&mut self) -> Result<Vec<ParamInfoOwned>, HostError> {
+        self.lifecycle.lock().unwrap().push("enumerate_parameters");
         Ok(TEST_PARAMS.iter().map(ParamInfoOwned::from).collect())
+    }
+    fn start_processing(&mut self) -> Result<(), HostError> {
+        self.lifecycle.lock().unwrap().push("start_processing");
+        Ok(())
+    }
+    fn stop_processing(&mut self) -> Result<(), HostError> {
+        self.lifecycle.lock().unwrap().push("stop_processing");
+        Ok(())
+    }
+    fn deactivate(&mut self) -> Result<(), HostError> {
+        self.lifecycle.lock().unwrap().push("deactivate");
+        Ok(())
     }
     fn buses(&self) -> Option<&[BusDescriptor]> {
         Some(&STEREO_BUSES)
@@ -158,6 +174,7 @@ impl Plugin for TestPlugin {
         Ok(self.state.clone())
     }
     fn restore_state(&mut self, state: &[u8]) -> Result<(), HostError> {
+        self.lifecycle.lock().unwrap().push("restore_state");
         if self.fail_restore {
             return Err(HostError::PluginFailed);
         }
@@ -170,6 +187,7 @@ impl Plugin for TestPlugin {
 struct TestFactory {
     create_count: Arc<AtomicUsize>,
     restored: RestoreLog,
+    lifecycle: LifecycleLog,
     fail_restore: bool,
 }
 
@@ -190,6 +208,7 @@ impl PluginFactory for TestFactory {
         erase(TestPlugin {
             state,
             restored: Arc::clone(&self.restored),
+            lifecycle: Arc::clone(&self.lifecycle),
             fail_restore: self.fail_restore,
         })
     }
@@ -203,6 +222,7 @@ impl PluginFactory for TestFactory {
         Some(ruviform_plugin_core::erase_sendable(TestPlugin {
             state,
             restored: Arc::clone(&self.restored),
+            lifecycle: Arc::clone(&self.lifecycle),
             fail_restore: self.fail_restore,
         }))
     }
@@ -271,12 +291,18 @@ fn stateful_policy(
     restored: RestoreLog,
     create_count: Arc<AtomicUsize>,
 ) -> ProductRoutingReattachPolicy {
-    stateful_policy_with_failure(restored, create_count, false)
+    stateful_policy_with_lifecycle(
+        restored,
+        create_count,
+        Arc::new(Mutex::new(Vec::new())),
+        false,
+    )
 }
 
-fn stateful_policy_with_failure(
+fn stateful_policy_with_lifecycle(
     restored: RestoreLog,
     create_count: Arc<AtomicUsize>,
+    lifecycle: LifecycleLog,
     fail_restore: bool,
 ) -> ProductRoutingReattachPolicy {
     ProductRoutingReattachPolicy::new(move || {
@@ -284,6 +310,7 @@ fn stateful_policy_with_failure(
             factory: Box::new(TestFactory {
                 create_count: Arc::clone(&create_count),
                 restored: Arc::clone(&restored),
+                lifecycle: Arc::clone(&lifecycle),
                 fail_restore,
             }),
             params: TEST_PARAMS.to_vec(),
@@ -365,6 +392,7 @@ fn saved_project_fixture_with_processors(
         TestFactory {
             create_count: Arc::clone(&create_count),
             restored: Arc::clone(&restored),
+            lifecycle: Arc::new(Mutex::new(Vec::new())),
             fail_restore: false,
         },
     );
@@ -384,10 +412,16 @@ fn saved_project_fixture_with_processors(
 #[test]
 fn project_reload_restores_saved_state_through_lifecycle_receipt() {
     let (_root, _bundle, mut app, restored, create_count) = saved_project_fixture("reload");
+    let lifecycle: LifecycleLog = Arc::new(Mutex::new(Vec::new()));
     compose_product_routing_with_policy(
         &mut app,
         None,
-        stateful_policy(Arc::clone(&restored), Arc::clone(&create_count)),
+        stateful_policy_with_lifecycle(
+            Arc::clone(&restored),
+            Arc::clone(&create_count),
+            Arc::clone(&lifecycle),
+            false,
+        ),
     )
     .unwrap();
 
@@ -427,6 +461,28 @@ fn project_reload_restores_saved_state_through_lifecycle_receipt() {
             .iter()
             .all(|bytes| bytes != INITIAL_BYTES)
     );
+    let events = lifecycle.lock().unwrap();
+    let restore_index = events
+        .iter()
+        .position(|event| *event == "restore_state")
+        .expect("independent lifecycle log must observe restore_state");
+    assert!(
+        restore_index >= 2,
+        "restore hook has no stop/deactivate prefix: {events:?}"
+    );
+    assert_eq!(
+        events[restore_index - 2..],
+        [
+            "stop_processing",
+            "deactivate",
+            "restore_state",
+            "enumerate_parameters",
+            "activate",
+            "start_processing"
+        ],
+        "independent lifecycle order: {events:?}"
+    );
+    drop(events);
 
     let info = app.project_info();
     assert_eq!(info["plugin_state_restore"]["verdict"], "restored");
@@ -435,10 +491,16 @@ fn project_reload_restores_saved_state_through_lifecycle_receipt() {
 #[test]
 fn restore_hook_failure_is_failed_lifecycle_not_partial_success() {
     let (_root, _bundle, mut app, restored, create_count) = saved_project_fixture("fail-restore");
+    let lifecycle: LifecycleLog = Arc::new(Mutex::new(Vec::new()));
     compose_product_routing_with_policy(
         &mut app,
         None,
-        stateful_policy_with_failure(Arc::clone(&restored), Arc::clone(&create_count), true),
+        stateful_policy_with_lifecycle(
+            Arc::clone(&restored),
+            Arc::clone(&create_count),
+            Arc::clone(&lifecycle),
+            true,
+        ),
     )
     .unwrap();
 
@@ -453,6 +515,20 @@ fn restore_hook_failure_is_failed_lifecycle_not_partial_success() {
     assert_eq!(receipt["records"][0]["rollback"], "unavailable");
     assert_eq!(receipt["atomicity"], "non_atomic_rollback_unavailable");
     assert!(restored.lock().unwrap().is_empty());
+    let events = lifecycle.lock().unwrap();
+    let restore_index = events
+        .iter()
+        .position(|event| *event == "restore_state")
+        .expect("failure injection must reach restore_state");
+    assert!(
+        restore_index >= 2,
+        "restore failure has no stop/deactivate prefix: {events:?}"
+    );
+    assert_eq!(
+        &events[restore_index - 2..],
+        &["stop_processing", "deactivate", "restore_state"],
+        "failure path must stop at restore_state: {events:?}"
+    );
 }
 
 #[test]
@@ -606,10 +682,108 @@ fn corrupt_blob_is_failed_pre_execution_restore_not_restored() {
     );
     assert_ne!(receipt["verdict"], "restored", "receipt: {receipt}");
     assert_eq!(receipt["verdict"], "failed", "receipt: {receipt}");
+    assert_eq!(
+        receipt["failure_reason"], "blob_corrupt",
+        "receipt: {receipt}"
+    );
     assert_eq!(receipt["records"][0]["outcome"], "pre_execution_skipped");
+    assert!(
+        receipt["failure_causes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|cause| cause["kind"] == "pre_execution"
+                && cause["outcome"]["outcome"] == "failed"
+                && cause["outcome"]["kind"] == "corrupt"),
+        "exact corrupt cause missing: {receipt}"
+    );
     assert!(
         restored.lock().unwrap().is_empty(),
         "corrupt bytes reached the plugin restore hook"
+    );
+}
+
+#[test]
+fn missing_blob_is_distinct_pre_execution_restore_failure() {
+    let (_root, bundle, mut app, restored, create_count) = saved_project_fixture("missing-blob");
+    let blobs = bundle.join("plugin-state").join("blobs");
+    let blob_path = fs::read_dir(&blobs)
+        .unwrap()
+        .next()
+        .expect("one blob")
+        .unwrap()
+        .path();
+    fs::remove_file(blob_path).unwrap();
+    compose_product_routing_with_policy(
+        &mut app,
+        None,
+        stateful_policy(Arc::clone(&restored), Arc::clone(&create_count)),
+    )
+    .unwrap();
+
+    let info = app.project_reload().unwrap();
+    let receipt = &info["engine_reattach"]["state_restore"];
+    assert_eq!(receipt["selection"], "selected", "receipt: {receipt}");
+    assert_eq!(receipt["verdict"], "failed", "receipt: {receipt}");
+    assert_eq!(
+        receipt["failure_reason"], "blob_missing",
+        "receipt: {receipt}"
+    );
+    assert_eq!(receipt["records"][0]["outcome"], "pre_execution_skipped");
+    assert!(
+        receipt["failure_causes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|cause| cause["kind"] == "pre_execution"
+                && cause["outcome"]["outcome"] == "failed"
+                && cause["outcome"]["kind"] == "missing"),
+        "exact missing cause missing: {receipt}"
+    );
+    assert!(
+        restored.lock().unwrap().is_empty(),
+        "missing blob reached the plugin restore hook"
+    );
+}
+
+#[test]
+fn stable_identity_mismatch_is_binding_unavailable_not_store_failure() {
+    let (_root, bundle, mut app, restored, create_count) = saved_project_fixture("rebind");
+    republish_manifest_with(&bundle, |manifest| {
+        for entry in &mut manifest.entries {
+            if let Some(binding) = &mut entry.binding {
+                binding.version = "0.2.0".into();
+            }
+        }
+    });
+    compose_product_routing_with_policy(
+        &mut app,
+        None,
+        stateful_policy(Arc::clone(&restored), Arc::clone(&create_count)),
+    )
+    .unwrap();
+
+    let info = app.project_reload().unwrap();
+    let receipt = &info["engine_reattach"]["state_restore"];
+    assert_eq!(receipt["selection"], "selected", "receipt: {receipt}");
+    assert_eq!(receipt["verdict"], "failed", "receipt: {receipt}");
+    assert_eq!(
+        receipt["failure_reason"], "binding_unavailable",
+        "receipt: {receipt}"
+    );
+    assert_eq!(receipt["records"][0]["outcome"], "pre_execution_skipped");
+    assert!(
+        receipt["failure_causes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|cause| cause["kind"] == "pre_execution"
+                && cause["outcome"]["outcome"] == "needs_rebind"),
+        "exact needs-rebind cause missing: {receipt}"
+    );
+    assert!(
+        restored.lock().unwrap().is_empty(),
+        "identity-mismatched bytes reached the plugin restore hook"
     );
 }
 
