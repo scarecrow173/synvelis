@@ -324,6 +324,11 @@ fn base_row(
         "fixture": {"path": probe.path, "sha256": probe.sha256},
         "window_frames": block_frames,
         "requested_boundary": boundary,
+        "consumer_wiring": {
+            "route": "production composition OutOfProcessSpec L1",
+            "pcm_delivery_contract": "l1.frame_indexed_pcm.v1",
+            "opt_in": "explicit product route",
+        },
         "fake_evidence_promoted": false,
         "partial_staging_observed": false,
         "late_quantization_observed": false,
@@ -415,30 +420,12 @@ fn positive_seek_row(
                 .collect::<Vec<_>>()
         );
     }
-    let tiny_edge = boundary == 1 || boundary + 1 == u32::try_from(block_frames).unwrap();
-    let l1_quantized_edge = tiny_edge.then(|| {
-        let edge = if boundary == 1 {
-            0
-        } else {
-            u32::try_from(block_frames).unwrap()
-        };
-        independent_click_frame(delta_ticks, BASE_BPM_MILLI, block_frames, edge)
-    });
-    if let Some(quantized) = l1_quantized_edge {
-        assert_eq!(
-            observed,
-            vec![quantized],
-            "{}/W{block_frames}/B{boundary}: documented L1 tiny-edge PCM limitation reproduction changed",
-            probe.format
-        );
-    } else {
-        assert_eq!(
-            observed,
-            vec![expected],
-            "{}/W{block_frames}/B{boundary}: scheduled click frame mismatch",
-            probe.format
-        );
-    }
+    assert_eq!(
+        observed,
+        vec![expected],
+        "{}/W{block_frames}/B{boundary}: scheduled click frame mismatch",
+        probe.format
+    );
     let correlated: Vec<_> = receipts
         .iter()
         .filter(|receipt| {
@@ -560,24 +547,7 @@ fn positive_seek_row(
     row["duplicate_delivery_observed"] = json!(false);
     row["missing_delivery_observed"] = json!(false);
     row["stale_delivery_observed"] = json!(false);
-    if let Some(quantized) = l1_quantized_edge {
-        row["l1_pcm_delivery_limitation"] = json!({
-            "classification": "Unsupported",
-            "ideal_exact_click_frame": expected,
-            "measured_quantized_click_frame": quantized,
-            "measured_quantization": if boundary == 1 { "B1 observed at the B0/head position" } else { "B=W-1 observed at the next window-head position" },
-            "reproducibility": "VST3/CLAP common; fresh production setup; stable across repeated post-seek clicks",
-            "upstream_lineage": "ruviform 437aaa8a docs/impl/ir/rf1071-offline-render-support.md documents sub-max_frames split positive support as unresolved",
-            "scope_boundary": "TIM-03 scheduler/interior Exactness is evidenced by receipts and exact physical process lengths; this limitation is the out-of-process L1 PCM delivery/copy model, not a clamped or late scheduler apply",
-            "upstream_enhancement_candidate": "ruviform sub-max_frames split positive support in the L1 latency/copy model",
-        });
-        row["unsupported_reason"] = json!(
-            "out-of-process L1 PCM delivery/copy model cannot represent tiny-edge positive sub-max_frames splits as independent click positions"
-        );
-        row["verdict"] = json!("unsupported");
-    } else {
-        row["verdict"] = json!("pass");
-    }
+    row["verdict"] = json!("pass");
     row
 }
 
