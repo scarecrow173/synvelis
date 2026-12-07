@@ -97,7 +97,7 @@ K-GJ-01 の trailing fixed-length short-tail 分解を進め、slice38 後に残
 
 - Runtime Verification: native `check`/`lint`/`test`/`test-formal` の実走結果を lane table に記録する。
 - Formal Verification: 新規9 child は default CaDiCaL、32 regression exact filter は canonical selective Kani で実走した結果を lane table に記録する。既存の p12_t00 first_accepted regression 2 lane は slice37 由来の kissat attribute を使う。slice39 で solver 変更はなく、timeout/inconclusive は Pass にしない。
-- session-subagent/独立 review: NotRun。worker 指示で sub-dispatch/helper worker が禁止され、この slice は単一 worker で実施した。独立 review はない。
+- session-subagent/独立 review: Pass。Orca sub-dispatch 禁止とは別に、pstack session subagent は契約上許可されるため `pstack-swe-2-1-high-ro` の read-only review を実施した。verdict は Passで、限界（raw gzip 伸長と PR 本文全文の独立確認は NotVerified、Kani/native 再実行なし）を `evidence/sv659/slice39-independent-review.md` に記録する。
 
 ### Lane disclosure
 
