@@ -1,0 +1,8 @@
+== lane04-lint-player: mise run lint synvelis-player ==
+start: 2026-12-06T22:53:18Z HEAD=24ba5a012ddb26ab37fef38d42a59414e4837ea6
+[lint] $ if [ "$#" -lt 1 ]; then
+    Checking synvelis-player v0.1.0 (G:\orca\workspaces\synvelis\sv127-tim03-s3\crates\synvelis-player)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 10.07s
+mbx[cache]: 0 hits, 0 misses, 64 not looked up, 64 incremental; 0 B downloaded, 0 B uploaded, 0 B stored locally
+mbx[savings]: 7d 11h saved across 14483 builds. put it toward something with a progress bar.
+end: 2026-12-06T22:53:30Z exit=0

@@ -1778,6 +1778,20 @@ impl<B: SessionRoutingBackend + ProbeTracePort> SessionRoutingEngine<B> {
             .observe_cycle(processor, generation, span, call_start, call_frames)
     }
 
+    /// Reads the consumer-owned scheduled plan install ledger for
+    /// `processor` — attribution evidence for scheduled install
+    /// outcomes (`Prepared`/`Queued`/`Scheduled`/`Applied`/`Rejected`
+    /// lifecycle), not event delivery evidence. `None` when no control
+    /// surface is attached or the processor is not on it. Non-RT only.
+    #[must_use]
+    pub fn control_scheduled_install_records(
+        &self,
+        processor: ProcessorId,
+    ) -> Option<Vec<synvelis_player::dispatch::PlanInstallRecord>> {
+        self.with_control_dispatch(|dispatch| dispatch.scheduled_install_records(processor))
+            .flatten()
+    }
+
     /// The endpoint detach token for `processor` on the currently
     /// attached control surface, when the plugin backend exposes L1
     /// detach observability. The token is identity evidence only; its
