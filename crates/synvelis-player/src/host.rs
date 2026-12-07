@@ -28,12 +28,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use ruviform_audio::typed::GraphProcessor;
-use ruviform_audio_core::AudioFormat;
 use ruviform_audio_core::device::DeviceError;
 use ruviform_audio_core::midi_input::MidiInput;
+use ruviform_audio_core::AudioFormat;
 use ruviform_audio_plugin_bridge::{
-    AttachConfig, AttachError, AttachOptions, InputConfig, InputTx, OfflineRenderAttestation,
-    PluginNodeControl, PumpStats, attach_with_offline_attestation_and_options, attach_with_options,
+    attach_with_offline_attestation_and_options, attach_with_options, AttachConfig, AttachError,
+    AttachOptions, InputConfig, InputTx, OfflineRenderAttestation, PluginNodeControl, PumpStats,
 };
 use ruviform_graph::NodeId;
 use ruviform_media_core::{DeliveryPolicy, InBlockTransportSupport, ScheduleBudget, TimeBase};
@@ -766,12 +766,12 @@ impl PluginHostProcessors {
     pub fn with_offline_attestation_source(
         mut self,
         source: impl FnMut(
-            &mut PluginHost,
-            PluginHandle,
-            &ProcessorConnectRequest,
-            &AttachConfig,
-        ) -> Option<OfflineRenderAttestation>
-        + 'static,
+                &mut PluginHost,
+                PluginHandle,
+                &ProcessorConnectRequest,
+                &AttachConfig,
+            ) -> Option<OfflineRenderAttestation>
+            + 'static,
     ) -> Self {
         self.offline_attestation = Some(Box::new(source));
         self.registration_epoch = self.registration_epoch.saturating_add(1);
@@ -1085,10 +1085,12 @@ impl PluginHostProcessors {
             handle,
             request,
             process_config,
-            delivery,
-            input,
-            frame_indexed_pcm,
-            self.offline_attestation.as_deref_mut(),
+            ConnectAttachmentInput {
+                delivery,
+                input,
+                frame_indexed_pcm,
+                offline_attestation: self.offline_attestation.as_deref_mut(),
+            },
         );
         match result {
             Ok(attached) => {
@@ -1251,16 +1253,26 @@ fn fnv_fold(mut hash: u64, bytes: &[u8]) -> u64 {
 /// `Instantiate` + the three lifecycle commands up to
 /// `StartProcessing`. Any failure before `attach` maps through
 /// [`host_error`]; the caller owns teardown of `handle`.
+struct ConnectAttachmentInput<'a> {
+    delivery: Option<AttachDelivery>,
+    input: Option<InputConfig>,
+    frame_indexed_pcm: bool,
+    offline_attestation: Option<&'a mut OfflineAttestationSource>,
+}
+
 fn connect_attached(
     host: &mut PluginHost,
     handle: PluginHandle,
     request: &ProcessorConnectRequest,
     process_config: ProcessConfig,
-    delivery: Option<AttachDelivery>,
-    input: Option<InputConfig>,
-    frame_indexed_pcm: bool,
-    offline_attestation: Option<&mut OfflineAttestationSource>,
+    attachment: ConnectAttachmentInput<'_>,
 ) -> Result<ruviform_audio_plugin_bridge::Attached, ProcessorConnectError> {
+    let ConnectAttachmentInput {
+        delivery,
+        input,
+        frame_indexed_pcm,
+        offline_attestation,
+    } = attachment;
     exec(host, HostCommand::Initialize { handle }).map_err(lifecycle)?;
     exec(
         host,
@@ -1469,16 +1481,12 @@ mod tests {
         )
         .unwrap();
 
-        assert!(
-            processors
-                .frame_indexed_pcm_routes
-                .contains(L1_DESCRIPTOR.id)
-        );
-        assert!(
-            !processors
-                .frame_indexed_pcm_routes
-                .contains("org.synvelis.test.in-process")
-        );
+        assert!(processors
+            .frame_indexed_pcm_routes
+            .contains(L1_DESCRIPTOR.id));
+        assert!(!processors
+            .frame_indexed_pcm_routes
+            .contains("org.synvelis.test.in-process"));
     }
 
     #[test]
