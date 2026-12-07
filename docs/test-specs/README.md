@@ -605,3 +605,4 @@ Directory: `docs/test-specs`
 | TESTSPEC-Tim04PluginStateOrderingMigration01 | TIM-04 plugin state ordering migration test spec | approved | [tim04-plugin-state-ordering-migration.md](./tim04-plugin-state-ordering-migration.md) |
 | TESTSPEC-aiT127s2Tm03Plan | TIM-03 S2 scheduled plan control | approved | [tim03-s2-scheduled-plan-control.md](./tim03-s2-scheduled-plan-control.md) |
 | TSPEC-Sv128Tim04UndoHistoryProvenance01 | sv128 TIM-04 undo/history provenance metadata foundation test spec | approved | [tim04-undo-history-provenance.md](./tim04-undo-history-provenance.md) |
+| TSPEC-Sv128Tim04RestoreAtAttach01 | sv128 TIM-04 restore-at-attach test spec | approved | [tim04-restore-at-attach.md](./tim04-restore-at-attach.md) |

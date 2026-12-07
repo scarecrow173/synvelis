@@ -316,6 +316,7 @@ Directory: `docs/specs`
 | SPEC-Tim04PluginStateOrderingMigration01 | TIM-04 plugin state ordering migration spec | approved | [tim04-plugin-state-ordering-migration.md](./tim04-plugin-state-ordering-migration.md) |
 | SPEC-aiS127s2Tm03PlanCtl | TIM-03 S2 scheduled plan control | approved | [tim03-s2-scheduled-plan-control.md](./tim03-s2-scheduled-plan-control.md) |
 | SPEC-Sv128Tim04UndoHistoryProvenance01 | sv128 TIM-04 undo/history provenance metadata foundation | approved | [tim04-undo-history-provenance.md](./tim04-undo-history-provenance.md) |
+| SPEC-Sv128Tim04RestoreAtAttach01 | sv128 TIM-04 restore-at-attach | approved | [tim04-restore-at-attach.md](./tim04-restore-at-attach.md) |
 
 ## Settled <!-- doc-suite:settled-index -->
 
