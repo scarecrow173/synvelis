@@ -351,3 +351,4 @@ Directory: `docs/specs`
 | SPEC-036Sv97CloseoutEval01 | sv#97 closeout evaluation — VCS-06 case evidence 照合と close 判定材料 | implemented | [sv97-closeout-evaluation.md](./sv97-closeout-evaluation.md) |
 | SPEC-126tim02playerMidiRt01 | TIM-02 player MIDI RT/Offline 結合 slice (synvelis#126) | implemented | [tim-02-player-midi-rt-offline.md](./tim-02-player-midi-rt-offline.md) |
 | SPEC-Tim02PpqnSmfAppCross01 | TIM-02 PPQN × SMF app cross-chain | implemented | [tim-02-ppqn-smf-app-cross.md](./tim-02-ppqn-smf-app-cross.md) |
+| SPEC-Sv128Tim04UndoRuntimeReapply01 | sv128 TIM-04 undo/redo runtime re-apply | approved | [tim04-undo-runtime-reapply.md](./tim04-undo-runtime-reapply.md) |
