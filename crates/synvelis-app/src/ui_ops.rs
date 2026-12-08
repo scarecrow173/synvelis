@@ -5557,6 +5557,8 @@ impl SynvelisApp {
                 "project undo is unavailable while a recorder session is active",
             ));
         }
+        let before_revision = self.workspace.session().revision();
+        let before_runtime = crate::composition::observe_undo_redo_runtime(self);
         let session = self.workspace.session_mut();
         let undone = self
             .ui
@@ -5564,6 +5566,13 @@ impl SynvelisApp {
             .undo(session)
             .map_err(|e| internal(format!("undo: {e}")))?;
         if undone {
+            let receipt = crate::composition::restore_plugin_state_after_undo_redo(
+                self,
+                crate::composition::ProjectEngineReattachOperation::Undo,
+                before_revision,
+                &before_runtime,
+            );
+            self.set_last_plugin_state_undo_restore(receipt);
             // The undo may have reverted a PPQN change — re-sync the
             // view-owned gesture so a stale pending selection cannot
             // arm confirm (the publish tail re-syncs too; this keeps
@@ -5588,6 +5597,8 @@ impl SynvelisApp {
                 "project redo is unavailable while a recorder session is active",
             ));
         }
+        let before_revision = self.workspace.session().revision();
+        let before_runtime = crate::composition::observe_undo_redo_runtime(self);
         let session = self.workspace.session_mut();
         let redone = self
             .ui
@@ -5595,6 +5606,13 @@ impl SynvelisApp {
             .redo(session)
             .map_err(|e| internal(format!("redo: {e}")))?;
         if redone {
+            let receipt = crate::composition::restore_plugin_state_after_undo_redo(
+                self,
+                crate::composition::ProjectEngineReattachOperation::Redo,
+                before_revision,
+                &before_runtime,
+            );
+            self.set_last_plugin_state_undo_restore(receipt);
             let ppqn = self.workspace.session().project().ppqn.0;
             self.ui.ppqn_ui.borrow_mut().observe_current(ppqn);
         }

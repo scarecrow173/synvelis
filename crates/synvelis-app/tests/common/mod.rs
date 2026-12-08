@@ -9,4 +9,5 @@ pub mod mounted;
 pub mod scenario;
 pub mod tim03_l1;
 pub mod tim03_l1_capability;
+pub mod tim04_plugin_state;
 pub mod vcs;

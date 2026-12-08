@@ -1,0 +1,917 @@
+[test] $ cargo test --locked -p synvelis-workspace
+   Compiling log v0.4.35
+   Compiling windows-sys v0.61.2
+   Compiling proc-macro2 v1.0.107
+   Compiling cc v1.11.1
+   Compiling ruviform-observability v0.1.0 (https://github.com/scarecrow173/ruviform.git#437aaa8a)
+   Compiling once_cell v1.21.4
+   Compiling clack-extensions v0.2.0
+   Compiling symphonia-core v0.6.1
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\437aaa8\crates\ruviform-observability\src\lib.rs
+   Compiling quote v1.0.47
+   Compiling ring v0.17.14
+   Compiling syn v3.0.9
+   Compiling ruviform-io-file v0.1.0 (https://github.com/scarecrow173/ruviform.git#437aaa8a)
+   Compiling ruviform-plugin-export v0.1.0 (https://github.com/scarecrow173/ruviform.git#437aaa8a)
+   Compiling schannel v0.1.30
+   Compiling audio_thread_priority v0.38.0
+   Compiling serde_derive v1.0.229
+   Compiling fearless_simd_macros v0.1.0
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\437aaa8\crates\ruviform-io-file\src\lib.rs
+   Compiling rustls-native-certs v0.8.5
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\437aaa8\crates\ruviform-plugin-export\src\lib.rs
+   Compiling symphonia-metadata v0.6.1
+   Compiling symphonia-codec-pcm v0.6.1
+   Compiling symphonia-codec-adpcm v0.6.1
+   Compiling symphonia-common v0.6.1
+   Compiling symphonia-format-riff v0.6.1
+   Compiling symphonia-format-ogg v0.6.1
+   Compiling symphonia-format-mkv v0.6.1
+   Compiling symphonia-codec-vorbis v0.6.1
+   Compiling symphonia-bundle-flac v0.6.1
+   Compiling symphonia v0.6.1
+   Compiling ruviform-math v0.1.0 (https://github.com/scarecrow173/ruviform.git#437aaa8a)
+   Compiling serde v1.0.229
+   Compiling ruviform-exec v0.1.0 (https://github.com/scarecrow173/ruviform.git#437aaa8a)
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\437aaa8\crates\ruviform-io-file\src\lib.rs
+   Compiling ruviform-plugin-host v0.1.0 (https://github.com/scarecrow173/ruviform.git#437aaa8a)
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\437aaa8\crates\ruviform-plugin-export\src\lib.rs
+   Compiling ruviform-plugin-vst3 v0.1.0 (https://github.com/scarecrow173/ruviform.git#437aaa8a)
+   Compiling ruviform-plugin-clap v0.1.0 (https://github.com/scarecrow173/ruviform.git#437aaa8a)
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\437aaa8\crates\ruviform-observability\src\lib.rs
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\437aaa8\crates\ruviform-math\src\lib.rs
+   Compiling ruviform-io-symphonia v0.1.0 (https://github.com/scarecrow173/ruviform.git#437aaa8a)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\437aaa8\crates\ruviform-exec\src\lib.rs
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\437aaa8\crates\ruviform-plugin-host\src\lib.rs
+   Compiling synvelis-project v0.1.0 (G:\orca\workspaces\synvelis\sv128-tim04-undo-redo\crates\synvelis-project)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\437aaa8\crates\ruviform-io-symphonia\src\lib.rs
+   Compiling ruviform-ui v0.1.0 (https://github.com/scarecrow173/ruviform.git#437aaa8a)
+   Compiling ruviform-viz v0.1.0 (https://github.com/scarecrow173/ruviform.git#437aaa8a)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\437aaa8\crates\ruviform-viz\src\lib.rs
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\437aaa8\crates\ruviform-ui\src\lib.rs
+   Compiling ruviform-dsp v0.1.0 (https://github.com/scarecrow173/ruviform.git#437aaa8a)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\437aaa8\crates\ruviform-dsp\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\437aaa8\crates\ruviform-exec\src\lib.rs
+   Compiling ruviform-audio-analysis v0.1.0 (https://github.com/scarecrow173/ruviform.git#437aaa8a)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\437aaa8\crates\ruviform-audio-analysis\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\437aaa8\crates\ruviform-dsp\src\lib.rs
+   Compiling ruviform-audio v0.1.0 (https://github.com/scarecrow173/ruviform.git#437aaa8a)
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\437aaa8\crates\ruviform-io-symphonia\src\lib.rs
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\437aaa8\crates\ruviform-audio\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\437aaa8\crates\ruviform-audio-analysis\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\437aaa8\crates\ruviform-viz\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\437aaa8\crates\ruviform-math\src\lib.rs
+   Compiling ruviform-audio-plugin-bridge v0.1.0 (https://github.com/scarecrow173/ruviform.git#437aaa8a)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\437aaa8\crates\ruviform-audio-plugin-bridge\src\lib.rs
+mbx[warning]: build-script result was not stored: build-script stdout is not UTF-8: invalid utf-8 sequence of 1 bytes from index 5470
+   Compiling rustls v0.23.46
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\437aaa8\crates\ruviform-plugin-host\src\lib.rs
+mbx[warning]: rustc cache bypassed: failed to read Cargo's build-script declarations: stream did not contain valid UTF-8
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\437aaa8\crates\ruviform-audio\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\437aaa8\crates\ruviform-audio-plugin-bridge\src\lib.rs
+   Compiling rustls-webpki v0.103.16
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\437aaa8\crates\ruviform-ui\src\lib.rs
+mbx[progress]: 15s elapsed; 26 hits, 2 misses, 4 bypassed, 1 not looked up; ~49.24s compiler work saved
+   Compiling synvelis-recording v0.1.0 (G:\orca\workspaces\synvelis\sv128-tim04-undo-redo\crates\synvelis-recording)
+   Compiling synvelis-library v0.1.0 (G:\orca\workspaces\synvelis\sv128-tim04-undo-redo\crates\synvelis-library)
+   Compiling synvelis-gateway v0.1.0 (G:\orca\workspaces\synvelis\sv128-tim04-undo-redo\crates\synvelis-gateway)
+   Compiling synvelis-player v0.1.0 (G:\orca\workspaces\synvelis\sv128-tim04-undo-redo\crates\synvelis-player)
+   Compiling synvelis-script v0.1.0 (G:\orca\workspaces\synvelis\sv128-tim04-undo-redo\crates\synvelis-script)
+   Compiling synvelis-automation v0.1.0 (G:\orca\workspaces\synvelis\sv128-tim04-undo-redo\crates\synvelis-automation)
+   Compiling synvelis-render v0.1.0 (G:\orca\workspaces\synvelis\sv128-tim04-undo-redo\crates\synvelis-render)
+mbx[progress]: 30s elapsed; 26 hits, 6 misses, 4 bypassed, 1 not looked up; ~49.24s compiler work saved
+   Compiling synvelis-workspace v0.1.0 (G:\orca\workspaces\synvelis\sv128-tim04-undo-redo\crates\synvelis-workspace)
+mbx[progress]: 45s elapsed; 26 hits, 10 misses, 4 bypassed, 1 not looked up; ~49.24s compiler work saved
+mbx[progress]: 1m elapsed; 26 hits, 14 misses, 4 bypassed, 1 not looked up; ~49.24s compiler work saved
+mbx[progress]: 1m 15s elapsed; 26 hits, 26 misses, 4 bypassed, 1 not looked up; ~49.24s compiler work saved
+mbx[progress]: 1m 30s elapsed; 26 hits, 34 misses, 4 bypassed, 1 not looked up; ~49.24s compiler work saved
+mbx[progress]: 1m 45s elapsed; 26 hits, 44 misses, 4 bypassed, 1 not looked up; ~49.24s compiler work saved
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 58s
+     Running unittests src\lib.rs (target\debug\deps\synvelis_workspace-091ff7a64668bdd0.exe)
+
+running 29 tests
+test library_ui::tests::pin_unsupported_and_supported ... ok
+test library_ui::tests::drag_ghost_never_mutates ... ok
+test library_ui::tests::preview_cancel_is_typed ... ok
+test library_ui::tests::browse_pages_and_cursor_invalid ... ok
+test library_ui::tests::malformed_and_implicit_actions_are_typed ... ok
+test library_ui::tests::entry_wire_preserves_observation_and_availability_tags ... ok
+test library_ui::tests::preview_cancel_does_not_poison_later_plan ... ok
+test library_ui::tests::restore_pending_commit_projects_commit_owed_state ... ok
+test library_ui::tests::restore_pending_commit_cancel_reaches_the_entry ... ok
+test library_ui::tests::search_mode_survives_refresh_and_more ... ok
+test library_ui::tests::browse_complete_empty_is_not_failure ... ok
+test library_ui::tests::preview_plan_consent_and_fetch_ready ... ok
+test library_ui::tests::stat_preserves_availability_distinctions ... ok
+test library_ui::tests::unsupported_search_is_typed_not_empty ... ok
+test library_ui::tests::providers_and_select_roundtrip ... ok
+test library_ui::tests::reconcile_reinserted_without_ports_lands_unavailable ... ok
+test probe_trace::tests::sf04_s5_release_subscriber_is_window_close_scoped_to_that_view ... ok
+test probe_trace::tests::sf04_s5_capture_owner_gates_view_abort ... ok
+test probe_trace::tests::sf04_s5_legacy_request_lease_survives_view_release ... ok
+test probe_trace::tests::sf04_s5_later_subscriber_mode_does_not_change_shared_binding ... ok
+test probe_trace::tests::sf04_s5_owner_lease_loss_retreats_capture_to_session ... ok
+test probe_trace::tests::sf04_s5_release_all_stops_every_held_subscription ... ok
+test probe_trace::tests::sf04_s5_resubscribe_after_remove_is_a_fresh_port_request ... ok
+test probe_trace::tests::sf04_s5_capture_for_requires_lease_and_failed_capture_keeps_owner_empty ... ok
+test probe_trace::tests::sf04_s5_port_failures_leave_local_state_untouched ... ok
+test probe_trace::tests::sf04_s5_two_views_share_one_port_request_and_fan_out ... ok
+test probe_trace::tests::sf04_s5_partial_release_keeps_hold_and_last_release_removes ... ok
+test library_ui::tests::import_committed_live_with_receipt ... ok
+test library_ui::tests::reconcile_replays_a_reinserted_pending_commit ... ok
+
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running tests\adopt.rs (target\debug\deps\adopt-7c7e6c68f9fedc87.exe)
+
+running 8 tests
+test adopt_view_without_target_lands_in_pool ... ok
+test adopt_view_attaches_to_window_target ... ok
+test adopt_view_rejects_duplicates ... ok
+test adopt_window_registers_without_host_creation ... ok
+test adopt_view_rejects_unadopted_window_target ... ok
+test adopt_view_advances_next_view_past_adopted_ids ... ok
+test adopted_window_destroyed_detaches_views_to_pool ... ok
+test adopt_window_rejects_duplicate ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\arrangement_rows.rs (target\debug\deps\arrangement_rows-41d795f8cd44bf97.exe)
+
+running 3 tests
+test empty_project_has_no_rows ... ok
+test muted_flag_is_carried ... ok
+test rows_walk_tracks_lanes_clips_in_persisted_order ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests\aut_01.rs (target\debug\deps\aut_01-3a8be1fa95728952.exe)
+
+running 15 tests
+test aut_01_fixation_captures_begin_context ... ok
+test aut_01_target_deleted_closes_state ... ok
+test aut_01_latch_holds_until_boundary ... ok
+test aut_01_pause_resume_vs_new_play_boundary ... ok
+test aut_01_return_zero_duration_completes_instantly ... ok
+test aut_01_retouch_during_return_seeds_blended_reference ... ok
+test aut_01_read_override_lives_only_during_gesture ... ok
+test aut_01_touch_return_is_nondestructive ... ok
+test aut_01_return_custom_duration_and_clock_contract ... ok
+test aut_01_touch_writes_gesture_then_returns_smoothstep ... ok
+test aut_01_return_follows_curve_per_position ... ok
+test aut_01_mode_change_keeps_return_but_closes_holds ... ok
+test aut_01_plugin_crash_closes_only_its_targets ... ok
+test aut_01_write_seeds_held_reference_and_stops ... ok
+test aut_01_boundaries_close_runtime_state ... ok
+
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests\aut_03.rs (target\debug\deps\aut_03-56d7a53d70c1a2b6.exe)
+mbx[progress]: 2m elapsed; 26 hits, 56 misses, 4 bypassed, 1 not looked up; ~49.24s compiler work saved
+
+running 19 tests
+test aut_03_loop_change_seals ... ok
+test aut_03_pass_lifecycle ... ok
+test aut_03_prepared_commit_pins_fixed_context ... ok
+test aut_03_loop_end_positions_never_attributed ... ok
+test aut_03_empty_pass_seals_and_commits_nothing ... ok
+test aut_03_first_seal_wins ... ok
+test aut_03_rearm_same_frame_as_wrap_fixes_new_pass ... ok
+test aut_03_coverage_end_extends_replace_range_to_loop_end ... ok
+test aut_03_later_passes_write_nothing_until_explicit_rearm ... ok
+test aut_03_conflict_retains_points_until_explicit_rebase ... ok
+test aut_03_replace_collision_preserves_outside_curve ... ok
+test aut_03_rebound_write_lane_cannot_retarget_points ... ok
+test aut_03_wrap_flushes_in_flight_gesture ... ok
+test aut_03_fixation_survives_mode_and_arm_drift ... ok
+test aut_03_epoch_change_and_graph_stale_seal ... ok
+test aut_03_raw_values_saved_separately_survive_reload ... ok
+test aut_03_multi_lane_pass_is_one_undo ... ok
+test aut_03_wrap_seals_at_exact_loop_end_transport_continues ... ok
+test aut_03_stop_seek_and_project_change_seal ... ok
+
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests\aut_04.rs (target\debug\deps\aut_04-7f40ac3955d5dc5f.exe)
+
+running 19 tests
+test automation_view_rejects_invalid_window ... ok
+test automation_view_empty_series_all_uncovered_exact ... ok
+test drain_is_bounded_and_reports_partial ... ok
+test drain_rejects_stale_events_as_wrong_txn ... ok
+test notification_log_is_bounded ... ok
+test drain_accepts_queued_events_and_records_deliveries ... ok
+test record_budgets_is_configurable ... ok
+test drain_rejects_queued_events_after_gates_close ... ok
+test drain_reports_point_budget_overflow_and_gap ... ok
+test automation_view_is_read_only_and_never_mutates_source ... ok
+test automation_view_truncated_quality_when_features_dropped ... ok
+test automation_view_extremum_strict_direction_reversal ... ok
+test automation_view_step_edge_and_extremum_features ... ok
+test automation_view_reduced_quality_keeps_features ... ok
+test automation_view_exact_envelope_and_uncovered_nan ... ok
+test record_event_rt_rejects_when_gates_closed ... ok
+test recorded_points_keep_exact_rational_positions_and_values ... ok
+test session_automation_view_overlays_pending_and_health ... ok
+test queue_full_is_typed_and_folds_into_gap ... ok
+
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.19s
+
+     Running tests\aut_04_rt.rs (target\debug\deps\aut_04_rt-b6edc3a695e088d2.exe)
+
+running 1 test
+test record_event_rt_alloc_free_bounded_and_typed ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests\autx01_action_catalog.rs (target\debug\deps\autx01_action_catalog-485e16808d501c60.exe)
+
+running 18 tests
+test presentation_carries_only_display_metadata ... ok
+test project_without_registry_keeps_executor_unknown ... ok
+test schema_consistency_is_typed_consistent_mismatch_unknown ... ok
+test catalog_joins_presentations_with_current_descriptors ... ok
+test executor_state_distinguishes_installed_absent_unknown ... ok
+test availability_states_project_verbatim_and_distinct ... ok
+test describe_distinguishes_unknown_id_and_unsupported_version ... ok
+test list_filters_query_category_and_visibility ... ok
+test orphan_presentations_surface_as_unknown_or_unsupported ... ok
+test duplicate_inputs_fail_closed ... ok
+test project_gateway_reports_executor_verdicts ... ok
+test catalog_feeds_autx07_view_projection_unchanged ... ok
+test enumeration_grants_no_authority_invoke_still_policy_gated ... ok
+test catalog_is_registry_truth_not_a_second_registry ... ok
+test unpresented_capabilities_stay_enumerable_but_flagged ... ok
+test display_name_change_preserves_capability_identity ... ok
+test unregistered_ids_stay_unknown_and_unexecutable ... ok
+test fixture_invocations_cover_all_domains_with_explicit_targets ... ok
+
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\autx07_automation_ui.rs (target\debug\deps\autx07_automation_ui-e538d4e42dacdc42.exe)
+
+running 29 tests
+test cancel_requested_confirmed_unconfirmed_stay_distinct ... ok
+test completed_requires_provider_confirmation ... ok
+test capture_target_rejects_missing_wrong_kind_and_wrong_shape ... ok
+test capture_target_accepts_matching_resource_contract ... ok
+test job_cancel_fails_closed_without_registered_cancel_capability ... ok
+test capture_target_create_contract_requires_matching_kinds ... ok
+test capture_target_none_contract_rejects_any_explicit_target ... ok
+test capture_target_rejects_empty_payload_ids ... ok
+test macro_apply_lowers_ordered_steps_with_suffixed_idempotency ... ok
+test job_cancel_lowers_to_cancel_capability_request ... ok
+test catalog_projects_every_fixture_row_with_display_fields ... ok
+test automation_view_state_roundtrips_through_serde ... ok
+test blocked_rows_stay_visible_in_catalog ... ok
+test macro_apply_rejects_inconsistent_preset_flags ... ok
+test catalog_query_filters_by_id_and_domain_case_insensitively ... ok
+test job_cancel_rejects_malformed_disabled_and_ambiguous ... ok
+test fail_closed_matrix_never_renders_blocked_rows_executable ... ok
+test macro_apply_rejects_unknown_preset_and_non_executable_step ... ok
+test macro_preset_projection_carries_version_inputs_effects_undo ... ok
+test new_view_types_are_registered ... ok
+test pending_is_never_projected_as_completed ... ok
+test pending_phase_still_honors_the_cancel_axis ... ok
+test preview_and_submit_lower_to_single_wire_request ... ok
+test run_monitor_rows_preserve_authority_fields_and_cancel_axis ... ok
+test stale_epoch_helpers_reject_older_catalogs_and_monitors ... ok
+test submit_rejects_unknown_capability_missing_target_and_unavailable ... ok
+test view_local_actions_mint_no_requests ... ok
+test workflow_plan_projection_preserves_validation_and_approval_display ... ok
+test view_state_tolerates_malformed_automation_payload ... ok
+
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\autx07_catalog_seam.rs (target\debug\deps\autx07_catalog_seam-d7cbda5b9ff4fd91.exe)
+
+running 10 tests
+test lower_rejects_unknown_capability_and_target_mismatch ... ok
+test lower_submit_produces_wire_request_document ... ok
+test pushed_executable_flag_is_re_derived_from_authority_fields ... ok
+test missing_grant_is_unknown_and_never_executable ... ok
+test lower_macro_apply_rejects_unexecutable_preset ... ok
+test capture_freezes_validated_target ... ok
+test lower_macro_apply_preserves_per_step_ids_and_idempotency ... ok
+test action_catalog_honors_query_and_grant_verdicts ... ok
+test preset_at_resolves_display_row_to_stable_id ... ok
+test from_json_parses_doc_and_rejects_malformed ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\autx08_e2e.rs (target\debug\deps\autx08_e2e-6799e6ca56bbf2ee.exe)
+
+running 8 tests
+test autx08_live_adapter_duplicate_reconciles_original ... ok
+test autx08_idempotent_replay_names_same_operation ... ok
+test autx08_live_adapter_without_authority_fails_closed ... ok
+test autx08_agent_without_authority_fails_closed_gui_human_permits ... ok
+test autx08_unavailable_revision_fails_identically_across_surfaces ... ok
+test autx08_same_wire_lands_same_outcome_across_surfaces ... ok
+test autx08_live_adapter_unavailable_revision_fails_identically ... ok
+test autx08_live_adapter_lands_same_outcome ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+
+     Running tests\cb09_diff_explorer.rs (target\debug\deps\cb09_diff_explorer-dcb10b0902330e5c.exe)
+
+running 40 tests
+test cb09_audition_decode_requires_object_and_branch_key ... ok
+test cb09_branch_labels_are_independent_axes ... ok
+test cb09_adopt_gated_by_editability_and_already_adopted ... ok
+test cb09_apply_revalidates_context_against_apply_time_authority ... ok
+test cb09_apply_domain_comes_from_authority_scope ... ok
+test cb09_arrangement_domain_projects_supplied_evidence ... ok
+test cb09_apply_rejects_noncurrent_context ... ok
+test cb09_aux_available_without_origin_is_unknown ... ok
+test cb09_blocked_actions_never_become_buttons ... ok
+test cb09_capability_reasons_display_is_capped ... ok
+test cb09_domain_labels_cover_every_scope ... ok
+test cb09_compare_and_adopt_require_explicit_pins ... ok
+test cb09_arrangement_domain_mints_authority_intents ... ok
+test cb09_missing_plugin_splits_editability_from_audition ... ok
+test cb09_implicit_malformed_and_stale_targets_fail_closed ... ok
+test cb09_every_button_params_roundtrips_decode ... ok
+test cb09_mock_evidence_is_labelled_not_measured ... ok
+test cb09_same_branch_context_dedupes_adopt_candidates ... ok
+test cb09_scope_mismatch_reports_unknown_scope ... ok
+test cb09_stale_and_rejected_contexts_are_honest ... ok
+test cb09_supported_domain_projects_empty_diff_as_equal ... ok
+test cb09_summary_label_reports_every_change_kind ... ok
+test cb09_spec_keys_unique_with_two_non_adopted_sides ... ok
+test cb09_spec_keys_unique_with_many_issues_and_reasons ... ok
+test cb09_selected_row_projects_field_detail ... ok
+test cb09_unavailable_and_unknown_layers_are_not_zero_diff ... ok
+test cb09_view_local_actions_never_touch_authority ... ok
+test cb09_view_type_registers_as_variant_diff ... ok
+test cb09_viewstate_roundtrip_and_tolerant_decode ... ok
+test cb09_rows_issues_and_aux_rows_are_capped_honestly ... ok
+test cb09_real_changeset_projects_domain_rows ... ok
+test cb09_pinned_context_identity_is_visible_in_spec ... ok
+test cb09_viewspec_is_deterministic_with_stable_keys ... ok
+test cb09_engine_adopt_rejects_typed ... ok
+test cb09_engine_authority_and_context_reflect_live_state ... ok
+test cb09_engine_compare_rejects_stale_and_unknown_pins ... ok
+test cb09_engine_compare_resolves_arrangement_adapter ... ok
+test cb09_engine_adopt_preview_and_commit_keep_cas ... ok
+test cb09_engine_compare_projects_cb08_layers ... ok
+test cb09_engine_compare_maps_signal_provider_provenance ... ok
+
+test result: ok. 40 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+     Running tests\ed_a.rs (target\debug\deps\ed_a-9d08d28d8640f270.exe)
+
+running 6 tests
+test ed_a_05_linked_context_separation ... ok
+test ed_a_01_selection_model_separation ... ok
+test ed_a_02_tool_resolution_and_fixation ... ok
+test ed_a_03_snap_grid_time_domain ... ok
+test ed_a_04_preview_atomic_undo ... ok
+test ed_a_01b_time_selection_and_range_delete ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests\ed_b.rs (target\debug\deps\ed_b-569d0db8aa2a2b1f.exe)
+
+running 20 tests
+test ed_b_02_media_trim_to_zero_rejects ... ok
+test ed_b_02_start_trim_past_end_rejects ... ok
+test ed_b_04_abs_musical_slip_rejects ... ok
+test ed_b_03_slip_negative_underflow_rejects ... ok
+test ed_b_05_domains_do_not_cross ... ok
+test ed_b_03_slip_loop_moves_window_1to1 ... ok
+test ed_b_04_mixed_clip_move_ok_trim_rejects ... ok
+test ed_b_02_end_trim_snaps_the_end_edge ... ok
+test ed_b_02_start_trim_single_floor_across_bases ... ok
+test ed_b_03_slip_stretch_scales_by_ratio ... ok
+test ed_b_01_media_move_commits_absolute_anchor ... ok
+test ed_b_03_slip_natural_moves_source_region ... ok
+test ed_b_04_abs_musical_move_ok_trim_rejects ... ok
+test ed_b_04_mixed_slip_uses_tempo_map ... ok
+test ed_b_02_media_trim_moves_edges ... ok
+test ed_b_01_media_multi_move_is_one_undo ... ok
+test ed_b_07_failed_media_commit_is_atomic ... ok
+test ed_b_05_media_marquee_exact_overlap_across_bases ... ok
+test ed_b_06_domain_mismatch_rejects_at_start ... ok
+test ed_b_05_media_marquee_selects_media_clips ... ok
+
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests\fixture_bundle.rs (target\debug\deps\fixture_bundle-9eb3322d1a3e598b.exe)
+
+running 1 test
+test write_clip_bundle ... ignored, manual evidence fixture — set SV175_FIXTURE_BUNDLE to a bundle dir
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\gw09_ui.rs (target\debug\deps\gw09_ui-0f7ed8c1cc0d7f7e.exe)
+
+running 21 tests
+test ux02_capture_scope_is_a_pinned_snapshot ... ok
+test ux01_switches_default_off_and_independent ... ok
+test ux02_expiry_epoch_budget_explained ... ok
+test mis_approval_revoked_grant_denies_apply_with_valid_receipt ... ok
+test ux03_approval_surface_presents_everything ... ok
+test mode_suggest_denies_agent_apply ... ok
+test ux02_exact_scope_explanation ... ok
+test ux02_dynamic_scope_explanation ... ok
+test decline_records_terminal_decision ... ok
+test sys03_wrong_digest_cannot_open_surface ... ok
+test ux03_linked_source_and_note_diffs ... ok
+test sys02_sys05_revoke_is_intent_then_confirmation ... ok
+test sys06_conflicted_apply_is_not_a_success ... ok
+test sys04_expired_proposal_refuses_approve ... ok
+test sys03_selection_window_proposal_swap_cannot_retarget ... ok
+test mode_delegated_apply_needs_no_receipt ... ok
+test mode_approve_to_apply_full_flow ... ok
+test ux04_explicit_id_connection_task_grant_rows ... ok
+test ux06_sys01_ai_off_normal_daw_unaffected ... ok
+test ux04_sys05_grant_revoke_requests_job_cancel_not_cancellation ... ok
+test ux05_sys06_commit_engine_saved_axes_stay_distinct ... ok
+
+test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+     Running tests\md_b.rs (target\debug\deps\md_b-1033b98808003279.exe)
+
+running 2 tests
+test comp_and_project_ops_share_one_revision_chain ... ok
+test comp_ops_apply_through_session_dispatch ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests\pc_a.rs (target\debug\deps\pc_a-08a106465ce2054c.exe)
+
+running 13 tests
+test pc_a_05_stamp_anchor_install_syncs_epoch ... ok
+test pc_a_05_record_start_rejects_unbound_write_lane ... ok
+test pc_a_05_empty_off_gesture_commits_nothing ... ok
+test pc_a_05_record_write_rejects_removed_write_lane ... ok
+test pc_a_08_time_consistency ... ok
+test pc_a_05_mode_select_never_mutates_and_off_read_behave ... ok
+test pc_a_03_conflict_reject_and_replace ... ok
+test pc_a_04_breakdown_and_observation_states ... ok
+test pc_a_01_single_source_three_projections ... ok
+test pc_a_07_capability_honesty ... ok
+test pc_a_05_recording_gates_undo_seal_fixation ... ok
+test pc_a_02_scope_separation_clip_follows_move ... ok
+test pc_a_06_cycle_rejected_and_order_deterministic ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests\pc_b.rs (target\debug\deps\pc_b-04c28ab9dc8f3ca8.exe)
+
+running 7 tests
+test pc_b_02_add_note_validates_domain ... ok
+test pc_b_02_split_clip_rejects_straddling_note ... ok
+test pc_b_02_note_scope_evaluates_note_relative ... ok
+test pc_b_02_note_scope_records_note_relative ... ok
+test pc_b_02_split_clip_reparents_notes ... ok
+test pc_b_02_note_domain_follows_clip_anchor ... ok
+test pc_b_02_clip_removal_cascades_notes ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests\pc_c1.rs (target\debug\deps\pc_c1-2fbfe94cf3f1a3c7.exe)
+
+running 12 tests
+test rec_c1_01_empty_session_applies_nothing ... ok
+test rec_c1_02_undo_during_recording_conflicts ... ok
+test rec_c1_04_duplicate_ack_is_exactly_once ... ok
+test rec_c1_01_commit_success_one_undo_raw_manual_save_separate ... ok
+test rec_c1_05_latch_pause_resume_no_seal ... ok
+test rec_c1_04_stale_prepared_cannot_hijack_open_transaction ... ok
+test rec_c1_02_stale_revision_conflicts_then_explicit_rebase_commits ... ok
+test rec_c1_03_deleted_lane_rejects_with_columns_retained ... ok
+test rec_c1_03_deleted_target_rejects ... ok
+test rec_c1_05_lifecycle_gates ... ok
+test rec_c1_06_scope_epoch_and_tempo_contexts ... ok
+test rec_c1_06_point_budget_rejects_whole_batch ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+     Running tests\pc_c6_oracle_rec.rs (target\debug\deps\pc_c6_oracle_rec-4c5f755477f4fa59.exe)
+
+running 8 tests
+test pc_c6_r01_record_start_fixes_context ... ok
+test pc_c6_r02_foreign_change_conflict_retains_points ... ok
+test pc_c6_r03_structural_rejection_retains_columns ... ok
+test pc_c6_r06_loop_wrap_seals_and_pass_advances ... ok
+test pc_c6_r04_commit_one_undo_exactly_once ... ok
+test pc_c6_r05_explicit_rebase_repreview_then_commit ... ok
+test pc_c6_r07_mode_gating_oracle ... ok
+test pc_c6_r08_fixed_scope_survives_project_drift ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests\pc_c6_oracle_ui.rs (target\debug\deps\pc_c6_oracle_ui-11226a4c8ddffff5.exe)
+
+running 7 tests
+test pc_c6_ui07_headless_window_host_boundary_marker ... ok
+test pc_c6_ui04_two_window_epoch_and_cancel ... ok
+test pc_c6_ui06_probe_ownership_boundary_marker ... ok
+test pc_c6_ui02_nav_roundtrip_both_directions ... ok
+test pc_c6_ui01_relation_view_matches_declared_project_truth ... ok
+test pc_c6_ui05_gesture_lifecycle_one_undo ... ok
+test pc_c6_ui03_stale_revision_never_current ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests\preset.rs (target\debug\deps\preset-09b970e6ef30f3f0.exe)
+
+running 14 tests
+test schema_mismatch_is_rejected ... ok
+test empty_windows_and_zero_link_group_are_rejected ... ok
+test focus_must_be_docked_in_the_focused_window ... ok
+test shipped_presets_parse_and_validate ... ok
+test duplicate_docked_slot_is_rejected_before_mutating ... ok
+test invalid_preset_references_fail_before_mutating ... ok
+test structurally_invalid_presets_fail_before_mutating ... ok
+test missing_monitor_falls_back_to_available_geometry ... ok
+test apply_to_populated_workspace_adopts_and_parks_residuals ... ok
+test apply_to_empty_workspace_spawns_and_docks ... ok
+test preset_state_applies_to_spawned_only_adopted_keeps_state ... ok
+test two_window_preset_builds_split_layout ... ok
+test capture_to_preset_roundtrip ... ok
+test legacy_snapshot_shape_migrates_to_preset ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests\project_length.rs (target\debug\deps\project_length-342732dd4cea65f6.exe)
+
+running 2 tests
+test empty_project_has_zero_length ... ok
+test length_is_the_latest_clip_end_in_seconds ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests\rcp06_render_ui.rs (target\debug\deps\rcp06_render_ui-55d4d53284128883.exe)
+
+running 17 tests
+test automation_identity_incomplete_blocks_editing_too ... ok
+test last_good_mismatch_is_distinct_from_current_state ... ok
+test missing_plugin_keeps_edit_possible_but_blocks_execution ... ok
+test live_plugin_with_exact_artifact_is_fully_available ... ok
+test blocked_selection_reports_blocked_verdict_and_reasons ... ok
+test lookup_outcomes_map_to_distinct_validity_labels ... ok
+test job_control_command_is_idempotent_on_the_key ... ok
+test preview_class_substitution_is_never_exact ... ok
+test draft_trigger_edit_lowers_to_policy_patch_only ... ok
+test selection_projection_carries_pins_and_never_calls_preview_exact ... ok
+test render_view_state_round_trips_and_tolerates_unknown_fields ... ok
+test request_preview_gates_request_until_all_demands_resolve ... ok
+test render_request_report_is_the_single_lowering_and_fails_closed ... ok
+test branch_diff_shows_pins_boundaries_missing_plugins_and_semantics ... ok
+test policy_projection_shows_commit_unsupported_with_shared_reason ... ok
+test job_projection_carries_receipts_key_summary_and_entry ... ok
+test job_candidates_gate_cancel_retry_attach_by_state ... ok
+
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\rcp_selection_integration.rs (target\debug\deps\rcp_selection_integration-da670c088fcbd55d.exe)
+
+running 11 tests
+test rcp_producer_fails_closed_on_bad_evidence ... ok
+test rcp_ex03_export_rejects_preview_only_artifact ... ok
+test rcp_ex01_missing_plugin_blocks_main_playback ... ok
+test rcp_ex01_stateless_plugin_evidence_is_live ... ok
+test rcp_ex01_offline_render_enforces_min_reproducibility ... ok
+test rcp_ex01_missing_plugin_exact_substitution_publishes ... ok
+test rcp_ex04_rename_norebuild_controlonly ... ok
+test rcp_ex01_main_playback_all_live_publishes ... ok
+test rcp_ex05_stale_selection_never_publishes ... ok
+test rcp_ex04_structural_edit_rebuilds_and_republishes ... ok
+test rcp_ex02_topology_edge_kinds_preserved ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running tests\rel_c5.rs (target\debug\deps\rel_c5-a0af1ce703971550.exe)
+
+running 11 tests
+test cycle_edges_surface_unresolved_without_nuking_enabled_ones ... ok
+test assignment_and_depth_hops_reach_affected_parameter ... ok
+test parameter_rows_surface_direct_relations_verbatim ... ok
+test edge_budget_surfaces_truncated_coverage ... ok
+test parameter_reaches_lane_source_and_assignment_by_hops ... ok
+test deeper_hops_mark_non_anchor_edges_as_non_navigable ... ok
+test projection_is_read_only_and_deterministic ... ok
+test unknown_anchor_surfaces_unavailable_coverage ... ok
+test include_disabled_gates_disabled_edges ... ok
+test nav_stack_roundtrips_back_to_origin_anchor ... ok
+test stale_expected_revision_surfaces_stale_coverage ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests\script_editor.rs (target\debug\deps\script_editor-50f83d0d7dede65a.exe)
+
+running 9 tests
+test unsolicited_result_is_rejected ... ok
+test delayed_result_is_rejected_as_stale ... ok
+test apply_error_maps_typed_vocabulary ... ok
+test view_state_selections_and_tolerant_decode ... ok
+test api_projection_shows_verdicts_and_never_leaks_hidden ... ok
+test edit_bumps_revision_and_marks_dirty ... ok
+test accepted_result_projects_rows_and_ready_status ... ok
+test editor_authority_dispatches_through_registry_without_runtime ... ok
+test definition_digest_drift_rejects_in_flight_result ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests\sf03_revision.rs (target\debug\deps\sf03_revision-3245d98380ce5186.exe)
+
+running 3 tests
+test session_engine_projection_and_evidence_share_one_revision ... ok
+test save_is_persistence_evidence_on_the_same_revision_axis ... ok
+test revision_transitions_stale_prior_generation_evidence ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests\sf04_s2_probe_trace.rs (target\debug\deps\sf04_s2_probe_trace-6b18317b91e14ca7.exe)
+
+running 9 tests
+test sf04_s2_estimated_stamp_never_reaches_current ... ok
+test sf04_s2_port_errors_surface_as_probe_trace_error ... ok
+test sf04_s2_observation_drains_into_observed_slot_and_classifies_current ... ok
+test sf04_s2_uncorrelated_update_is_counted_never_recorded ... ok
+test sf04_s2_unrouted_record_is_counted_and_freshness_stays_unavailable ... ok
+test sf04_s2_unknown_target_and_failed_request_register_no_correlation ... ok
+test sf04_s2_binding_and_segment_reads_pass_through ... ok
+test sf04_s2_lifecycle_delegates_and_remove_records_missing ... ok
+test sf04_s2_fanout_one_subscription_feeds_multiple_targets ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests\sf_05.rs (target\debug\deps\sf_05-fb861eafe90453d6.exe)
+
+running 13 tests
+test visual_state_is_a_pure_value_with_monotone_revision ... ok
+test local_processor_root_expands_only_that_processor ... ok
+test role_filter_narrows_edges_without_dropping_nodes ... ok
+test overview_projects_every_strip_and_every_connection_exactly_once ... ok
+test local_scope_projects_the_root_and_its_direct_neighborhood ... ok
+test local_unknown_root_is_unavailable ... ok
+test expanded_exposes_processor_nodes_and_ordered_chain_edges ... ok
+test collapse_folds_processor_expansion_without_losing_the_strip ... ok
+test expected_revision_mismatch_is_stale_with_empty_graph ... ok
+test node_and_edge_bounds_truncate_deterministically ... ok
+test history_scope_and_empty_layers_are_unsupported ... ok
+test absent_engine_evidence_reports_unobserved_not_success ... ok
+test graph_queries_and_visual_ops_leave_the_session_untouched ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+     Running tests\sf_05_s2.rs (target\debug\deps\sf_05_s2-6769c76309a37d45.exe)
+
+running 25 tests
+test inspection_focus_type_roundtrips_through_snapshot ... ok
+test signal_flow_inspect_is_independent_of_selection_and_arrangement_focus ... ok
+test routing_gesture_drop_on_empty_canvas_cancels ... ok
+test routing_gesture_mutual_exclusion_with_other_gesture_families ... ok
+test signal_flow_explore_history_and_unmappable_targets ... ok
+test routing_gesture_preview_and_cancel_never_touch_the_project ... ok
+test closing_view_mid_gesture_discards_preview_without_touching_project ... ok
+test routing_gesture_window_transfer_drops_stale ... ok
+test routing_gesture_rejects_direction_mismatch_as_prohibited ... ok
+test input_context_loss_drops_gesture_without_misdelivering_focus ... ok
+test capture_restore_roundtrips_signal_flow_state_per_view ... ok
+test routing_gesture_stale_revision_drops_without_retarget ... ok
+test routing_gesture_commit_is_one_atomic_undo ... ok
+test routing_gesture_terminal_state_rejects_late_input ... ok
+test routing_gesture_channel_mismatch_requires_explicit_consent ... ok
+test signal_flow_state_stays_view_local_across_views ... ok
+test signal_flow_state_survives_dock_moves_and_pool_roundtrip ... ok
+test signal_flow_link_delivery_retargets_only_follow_mode ... ok
+test signal_flow_link_follow_source_filter_and_dedup ... ok
+test routing_gesture_concurrent_window_revision_second_commit_is_stale ... ok
+test routing_gesture_capability_generation_drift_drops_stale ... ok
+test snapshot_malformed_signal_flow_degrades_to_none ... ok
+test snapshot_rejects_unreadable_schemas ... ok
+test snapshot_v2_without_signal_flow_migrates ... ok
+test visual_layout_is_excluded_from_project_semantic_diff ... ok
+
+test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running tests\sv112_keymap.rs (target\debug\deps\sv112_keymap-178d916ee25f9628.exe)
+
+running 11 tests
+test ts_ex_01_default_bindings_are_unique_and_registered ... ok
+test ts_ex_09_remap_conflict_rejection ... ok
+test ts_ex_02_section_7_2_operations_have_contract_commands ... ok
+test ts_ex_03_mod_normalizes_per_os ... ok
+test ts_ex_10_catalog_has_menu_coverage_and_accelerators ... ok
+test ts_ex_04_input_context_firing_matrix ... ok
+test ts_ex_11_outcomes_stay_distinguishable ... ok
+test ts_ex_08_auto_repeat_policy ... ok
+test ts_ex_07_tool_activate_scoped_to_origin_view ... ok
+test ts_ex_06_gesture_preview_suppresses_edit_and_esc_cancels ... ok
+test ts_ex_05_undo_redo_lane_routing ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests\sv185_mixer_gain.rs (target\debug\deps\sv185_mixer_gain-9824f8445f21736e.exe)
+
+running 3 tests
+test fader_commit_without_gesture_and_stale_generation_write_nothing ... ok
+test bootstrap_fader_projects_authoritative_unity ... ok
+test fader_gesture_commits_base_edit_and_cancel_restores ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\sv266_parity.rs (target\debug\deps\sv266_parity-9ac9b17c02734c98.exe)
+
+running 6 tests
+test executable_is_fail_closed_for_every_availability_grant_pair ... ok
+test verdict_labels_match_descriptor_availability ... ok
+test schema_bindings_and_display_labels_match_descriptor_refs ... ok
+test requested_refs_resolve_against_the_same_descriptor_source ... ok
+test version_drift_and_unregistered_ids_fail_closed_on_both_sides ... ok
+test analyzer_status_transitions_never_change_verdicts_or_executability ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests\sv47_controls.rs (target\debug\deps\sv47_controls-b03e8dad0cd365c4.exe)
+
+running 25 tests
+test actions_on_position_target_are_unsupported ... ok
+test detached_views_cannot_dispatch_or_resurrect ... ok
+test observation_feeds_update_the_projection ... ok
+test display_only_ops_never_mutate_the_project ... ok
+test cancel_discards_preview_and_rewrites_nothing ... ok
+test duplicate_command_id_is_exactly_once ... ok
+test readonly_target_rejects_begin ... ok
+test close_view_drops_everything ... ok
+test out_of_domain_commit_is_rejected_and_gesture_survives ... ok
+test pause_mutes_held_writes_but_clock_survives ... ok
+test detach_cancels_write_gesture_without_committing ... ok
+test gesture_id_collision_is_rejected_and_owner_survives ... ok
+test latch_mode_commit_reports_latched ... ok
+test dock_move_cancels_gesture_and_stale_generation_cannot_land ... ok
+test drag_commits_base_edit_and_all_windows_observe ... ok
+test scrub_is_exclusive_across_windows ... ok
+test seek_preview_never_moves_the_playhead ... ok
+test transport_actions_report_applied_vs_noop ... ok
+test second_window_begin_is_rejected_and_previews_never_misroute ... ok
+test detach_clears_inflight_state_so_reminted_ids_are_fresh ... ok
+test unknown_targets_and_unsupported_kinds_are_explicit ... ok
+test receipt_ordering_timeout_and_stale_guards ... ok
+test record_commit_lands_recording_off_and_clock_keeps_ticking ... ok
+test receipts_route_to_their_own_binding ... ok
+test touch_gesture_writes_to_transaction_and_commits_as_one_undo_step ... ok
+
+test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests\sv48_viz.rs (target\debug\deps\sv48_viz-ad68efc141bf11ba.exe)
+
+running 36 tests
+test partial_meter_frame_is_a_source_error ... ok
+test meter_seq_gaps_dropped_and_stale_semantics ... ok
+test meter_awaiting_data_and_source_error_coexist ... ok
+test overlays_reject_non_finite_geometry ... ok
+test meter_scale_validates_all_fields ... ok
+test bind_and_ops_validate_view_and_surface ... ok
+test meter_swap_and_late_register_rederive_status ... ok
+test pan_zoom_reject_non_finite_spans ... ok
+test clip_window_waveform_reads_only_the_source_region ... ok
+test reattach_preserves_landed_frame_status ... ok
+test sequence_and_dropped_extremes_saturate ... ok
+test bind_before_register_serves_data_after_notify ... ok
+test nan_gap_payloads_roundtrip_as_null ... ok
+test over_budget_reply_clears_in_flight_bookkeeping ... ok
+test plot_px_and_buckets_are_capped ... ok
+test spectrum_frames_land_with_nan_bins_intact ... ok
+test spectrum_swap_clears_stale_status ... ok
+test event_queue_is_bounded ... ok
+test unregister_meter_stays_no_source ... ok
+test dock_move_resyncs_and_generation_invalidates ... ok
+test viz_status_error_variants_roundtrip ... ok
+test source_swap_never_serves_cached_truth ... ok
+test unregister_source_degrades_bound_surfaces ... ok
+test wrong_kind_port_is_a_source_error ... ok
+test wire_names_are_camel_case ... ok
+test wire_contract_roundtrips ... ok
+test waveform_stale_revision_responses_are_rejected ... ok
+test timeline_absolute_extent_composes_anchor ... ok
+test waveform_source_change_triggers_resubscribe ... ok
+test timeline_sync_select_playhead_and_project_revision_guard ... ok
+test waveform_gaps_and_partial_coverage_stay_gaps ... ok
+test three_views_share_gateway_and_project_stays_untouched ... ok
+test display_only_ops_never_requery_and_never_touch_project ... ok
+test waveform_reply_over_budget_is_an_outcome_not_a_throw ... ok
+test two_windows_hold_independent_view_state ... ok
+test waveform_bounded_query_and_lru_cache ... ok
+
+test result: ok. 36 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.47s
+
+     Running tests\tim04_undo_history_provenance.rs (target\debug\deps\tim04_undo_history_provenance-884149272618b35f.exe)
+
+running 2 tests
+test undo_redo_keep_bool_and_notifications_while_provenance_is_additive ... ok
+test session_provenance_matches_controller_model_without_runtime_claims ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\uic5.rs (target\debug\deps\uic5-c84ee3c570395478.exe)
+
+running 14 tests
+test uic5_02_preview_and_cancel_leave_project_untouched ... ok
+test uic5_02_edge_begin_validates_endpoints_and_exclusivity ... ok
+test uic5_02_commit_drops_on_window_epoch_change ... ok
+test uic5_02_commit_drops_on_stale_revision ... ok
+test uic5_02_edge_begin_preview_commit_undo ... ok
+test uic5_02_inspect_is_not_edit ... ok
+test uic5_03_follow_source_scoping_and_modes ... ok
+test uic5_03_pinned_target_stays_unresolved_after_delete ... ok
+test uic5_03_two_window_dock_focus_no_retarget ... ok
+test uic5_03_explore_history_back_forward ... ok
+test uic5_02_edge_and_routing_gestures_are_distinct ... ok
+test uic5_02_focus_selection_change_never_retargets ... ok
+test uic5_control_relation_inspect_explore_back_and_modes ... ok
+test uic5_control_relation_snapshot_roundtrip_and_degrade ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests\uic5_04.rs (target\debug\deps\uic5_04-4ddea4b99271adb1.exe)
+
+running 10 tests
+test uic5_04_idle_session_is_unknown ... ok
+test uic5_04_empty_commit_is_applied_without_receipt ... ok
+test uic5_04_open_transaction_is_pending ... ok
+test uic5_04_abort_is_unknown_with_aborted_provenance ... ok
+test uic5_04_notices_health_and_notice_tail ... ok
+test uic5_04_foreign_change_conflicts_then_explicit_rebase_pending ... ok
+test uic5_04_prepared_verdicts_are_typed ... ok
+test uic5_04_commit_success_is_applied_with_receipt ... ok
+test uic5_04_rejected_transaction_stays_pending ... ok
+test uic5_04_live_prepared_is_prepare_then_finish_applies ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests\vcs04_history.rs (target\debug\deps\vcs04_history-cc2e47c5e7d76748.exe)
+
+running 13 tests
+test no_backend_reports_status_but_live_still_pins ... ok
+test cancelled_ops_surface_cancelled_not_success ... ok
+test remove_view_and_release_views_clean_vcs_state ... ok
+test history_pages_and_node_selection ... ok
+test committed_endpoint_selector_resolves_once_and_rejects_foreign ... ok
+test staged_endpoint_pins_and_detects_index_drift ... ok
+test merge_after_endpoint_records_parent_choice ... ok
+test history_bound_refuses_oversized_page ... ok
+test view_mode_and_clear_selection_are_display_only ... ok
+test dock_moves_and_two_window_detach_preserve_vcs_state ... ok
+test live_endpoint_goes_stale_when_revision_advances ... ok
+test vcs_ops_never_touch_project_engine_or_transport ... ok
+test ab_pin_committed_nodes_produces_shared_changeset ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests\vcs_w06_composition.rs (target\debug\deps\vcs_w06_composition-dfdc71dc065b0fba.exe)
+
+running 3 tests
+test rt_case::rt_vcsw_fault_06_active_record_ingress ... ok
+test vcsw_e2e_04_and_06_diverged_apply_save_commit_and_query ... ok
+test vcsw_rcp_01_commit_render_contract_composition ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.98s
+
+     Running tests\vcs_w06_session_merge.rs (target\debug\deps\vcs_w06_session_merge-ec0206aa0646d8fa.exe)
+
+running 7 tests
+test vcsw_session_merge_pre_cancel_never_writes_or_notifies ... ok
+test vcsw_session_merge_no_change_never_notifies_or_creates_undo ... ok
+test vcsw_session_merge_apply_failure_rolls_back_without_notification ... ok
+test vcsw_session_merge_cancel_after_pending_records_failure_without_notification ... ok
+test vcsw_session_merge_committed_pending_publishes_once_and_recovery_replays ... ok
+test vcsw_session_merge_indeterminate_does_not_notify_or_apply_again ... ok
+test vcsw_session_merge_success_notifies_once_and_preserves_single_undo ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests\workspace_model.rs (target\debug\deps\workspace_model-b90ba5dd2c67dba4.exe)
+
+running 1 test
+test playback_dock_window_churn_preserves_transport_revision_and_history ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests\ws_a.rs (target\debug\deps\ws_a-e97dfb3190348d2f.exe)
+
+running 8 tests
+test ws_a_04_detach_reattach_move_rollback ... ok
+test ws_a_02b_link_dedup_no_reemit ... ok
+test ws_a_04b_window_close_veto_and_detach ... ok
+test ws_a_02_link_group_semantics ... ok
+test ws_a_01_shared_project_independent_view_state ... ok
+test ws_a_05_layout_ops_leave_project_and_engine_alone ... ok
+test ws_a_04c_layout_save_restore ... ok
+test ws_a_03_command_routing ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+   Doc-tests synvelis_workspace
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+mbx[cache]: 26 hits, 56 misses, 1 not looked up, 5 bypassed; 0 B downloaded, 0 B uploaded, 13.6 GiB stored locally
+mbx[savings]: 43.2 TiB logical of build debris has left the building.

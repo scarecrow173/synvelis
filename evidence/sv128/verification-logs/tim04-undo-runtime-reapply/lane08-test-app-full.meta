@@ -1,0 +1,11 @@
+lane_id=lane08
+canonical_command=mise run test synvelis-app
+os=windows
+arch=x86_64
+start_head=a6e1c6fba723de262fb93148a62668146cd7f3eb
+start_status_lines=1
+started_utc=2026-12-07T21:29:03Z
+end_head=a6e1c6fba723de262fb93148a62668146cd7f3eb
+end_status_lines=1
+ended_utc=2026-12-07T21:34:22Z
+exit_code=0

@@ -1,0 +1,11 @@
+lane_id=lane06
+canonical_command=mise run test synvelis-app --test tim04_restore_at_attach -- -- --test-threads=1 --nocapture
+os=windows
+arch=x86_64
+start_head=33f9c670fde10480cdfa8713c0d5cf3882144ea2
+start_status_lines=1
+started_utc=2026-12-07T21:03:10Z
+end_head=33f9c670fde10480cdfa8713c0d5cf3882144ea2
+end_status_lines=1
+ended_utc=2026-12-07T21:03:25Z
+exit_code=0

@@ -1,0 +1,14 @@
+[lint] $ if [ "$#" -lt 1 ]; then
+    Checking synvelis-project v0.1.0 (G:\orca\workspaces\synvelis\sv128-tim04-undo-redo\crates\synvelis-project)
+    Checking synvelis-gateway v0.1.0 (G:\orca\workspaces\synvelis\sv128-tim04-undo-redo\crates\synvelis-gateway)
+    Checking synvelis-library v0.1.0 (G:\orca\workspaces\synvelis\sv128-tim04-undo-redo\crates\synvelis-library)
+    Checking synvelis-recording v0.1.0 (G:\orca\workspaces\synvelis\sv128-tim04-undo-redo\crates\synvelis-recording)
+    Checking synvelis-player v0.1.0 (G:\orca\workspaces\synvelis\sv128-tim04-undo-redo\crates\synvelis-player)
+    Checking synvelis-script v0.1.0 (G:\orca\workspaces\synvelis\sv128-tim04-undo-redo\crates\synvelis-script)
+mbx[progress]: 15s elapsed; 0 hits, 4 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
+    Checking synvelis-render v0.1.0 (G:\orca\workspaces\synvelis\sv128-tim04-undo-redo\crates\synvelis-render)
+    Checking synvelis-automation v0.1.0 (G:\orca\workspaces\synvelis\sv128-tim04-undo-redo\crates\synvelis-automation)
+    Checking synvelis-workspace v0.1.0 (G:\orca\workspaces\synvelis\sv128-tim04-undo-redo\crates\synvelis-workspace)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 26.04s
+mbx[cache]: 0 hits, 54 misses; 0 B downloaded, 0 B uploaded, 30.6 MiB stored locally
+mbx[savings]: found 25.2 TiB logical of target/ whose checkouts left long ago. the estate has been settled.

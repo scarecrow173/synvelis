@@ -1,0 +1,19 @@
+[test] $ cargo test --locked -p synvelis-app --test tim04_project_switch_reattach
+   Compiling synvelis-app v0.1.0 (G:\orca\workspaces\synvelis\sv128-tim04-undo-redo\crates\synvelis-app)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 11.04s
+     Running tests\tim04_project_switch_reattach.rs (target\debug\deps\tim04_project_switch_reattach-38128b279ddd234c.exe)
+
+running 8 tests
+test composition_failure_is_typed_and_leaves_no_stale_pairing ... ok
+test registry_rebuild_failure_is_typed_and_leaves_no_stale_pairing ... ok
+test unavailable_media_root_is_typed_and_leaves_no_stale_pairing ... ok
+test plugin_dock_restore_uses_fresh_reattached_host ... ok
+test open_rebinds_plugin_endpoints_on_the_new_generation ... ok
+test catch_up_publish_failure_is_degraded_typed_evidence ... ok
+test rebuildable_policy_is_rebuilt_for_every_project_switch ... ok
+test project_new_open_and_reload_emit_typed_reattach_receipts ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.48s
+
+mbx[cache]: 0 hits, 0 misses, 1 not looked up, 1 incremental; 0 B downloaded, 0 B uploaded, 0 B stored locally
+mbx[savings]: 43.2 TiB logical of old files removed while you were busy compiling other things.
