@@ -475,3 +475,4 @@ Directory: `docs/designs`
 | DESIGN-Sv128Tim04RestoreAtAttach01 | sv128 TIM-04 restore-at-attach design | approved | [tim04-restore-at-attach.md](./tim04-restore-at-attach.md) |
 | DESIGN-s3n127b5u9n3s7h1e2 | TIM-03 S3 negative rows and RT allocation guard | approved | [tim03-s3-negative-rt-guard.md](./tim03-s3-negative-rt-guard.md) |
 | DESIGN-Sv128Tim04RestoreFaultOracles01 | sv128 TIM-04 restore fault oracles design | approved | [tim04-restore-fault-oracles.md](./tim04-restore-fault-oracles.md) |
+| DESIGN-Sv128Tim04UndoRuntimeReapply01 | sv128 TIM-04 undo/redo runtime re-apply design | approved | [tim04-undo-runtime-reapply.md](./tim04-undo-runtime-reapply.md) |
