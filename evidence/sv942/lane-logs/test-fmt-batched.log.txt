@@ -1,0 +1,37 @@
+$ mise run test-fmt-batched
+
+[test-fmt-batched] $ node --test tools/cargo-fmt-batched.test.mjs
+▶ Windows Rust PathBuf ordering
+  ✔ orders parsed UNC server and share boundaries instead of raw prefix strings (2.0121ms)
+  ✔ uses the Rust prefix variant order across mixed disk, UNC, and verbatim prefixes (8.3104ms)
+  ✔ matches Rust case, Unicode scalar byte order, length, and component normalization (0.7925ms)
+  ✔ matches generated Rust OsString/PathBuf ordering for the Windows fixture matrix (1061.0877ms)
+✔ Windows Rust PathBuf ordering (1074.4705ms)
+▶ POSIX Rust PathBuf ordering
+  ✔ matches the checked-in Rust ordering fixture for POSIX edge inputs (3.6067ms)
+  ﹣ matches generated Rust std::path::PathBuf ordering for the POSIX fixture matrix (0.1711ms) # SKIP
+✔ POSIX Rust PathBuf ordering (4.2182ms)
+▶ target collection
+  ✔ collects recursive path dependency targets once in cargo-fmt canonical path order (17.4939ms)
+  ✔ collects recursive mock metadata across drive and UNC boundaries in Rust canonical order (1.836ms)
+  ✔ orders paths component-wise instead of using raw string ordering (1.7845ms)
+✔ target collection (21.6663ms)
+▶ rustfmt batch planning
+  ✔ splits file arguments at the configured boundary without dropping or reordering targets (1.012ms)
+  ✔ stable-partitions a mixed-edition fixture while preserving canonical order inside editions (12.1229ms)
+✔ rustfmt batch planning (13.4674ms)
+▶ target identity evidence
+  ✔ parses cargo-fmt verbose target lines with Rust debug path escaping (2.6828ms)
+  ✔ reports sequence, edition parity, and within-edition order separately (4.4852ms)
+✔ target identity evidence (7.6019ms)
+▶ CLI behavior
+  ✔ passes a clean fixture, detects a violation, and rewrite mode makes it clean (10853.8018ms)
+✔ CLI behavior (10854.2973ms)
+ℹ tests 14
+ℹ suites 6
+ℹ pass 13
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 1
+ℹ todo 0
+ℹ duration_ms 12388.9875
