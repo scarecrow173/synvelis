@@ -1334,27 +1334,43 @@ fn exercise_registry_same_instance(format: &str, plugin_name: &str) {
         "expected typed Unsupported after same-instance resolution, got: {message}"
     );
 
+    let mut evidence = serde_json::json!({
+        "artifact": input.artifact,
+        "artifact_sha256": input.entry.artifact_identity.as_ref().map(ruviform_plugin_core::PluginArtifactIdentity::value),
+        "adapter_revision": input.entry.adapter_revision,
+        "descriptor": {
+            "id": input.entry.descriptor.id,
+            "name": input.entry.descriptor.name,
+            "vendor": input.entry.descriptor.vendor,
+            "version": input.entry.descriptor.version,
+        },
+        "runner": input.runner,
+        "staged_fixture": input.staged,
+        "stable_instance": instance,
+        "open_error": message,
+        "runner_kind": "synvelis test-only fixture L1 runner (not a production generic artifact runner)",
+        "native_dock_pass": false,
+    });
+    if plugin_name == "test_editor" {
+        evidence["pd_case"] = serde_json::json!(if format == "vst3" { "PD-01" } else { "PD-02" });
+        evidence["pd_axes"] = serde_json::json!({
+            "production_load": "pass",
+            "same_instance_routing": "pass",
+            "mixer_operation": "notrun",
+            "docked_open": "unsupported",
+            "child_hwnd": "notrun",
+            "pixels": "notrun",
+            "focus_input": "notrun",
+            "project_rt_noninterference": "notrun"
+        });
+    }
+
     record_leg(
         &input.case,
         "synvelis-app+production-l1",
         "unsupported",
         "explicit registry descriptor reached the same composition host endpoint; docked open stopped at upstream Unsupported",
-        &serde_json::json!({
-            "artifact": input.artifact,
-            "artifact_sha256": input.entry.artifact_identity.as_ref().map(ruviform_plugin_core::PluginArtifactIdentity::value),
-            "adapter_revision": input.entry.adapter_revision,
-            "descriptor": {
-                "id": input.entry.descriptor.id,
-                "name": input.entry.descriptor.name,
-                "vendor": input.entry.descriptor.vendor,
-                "version": input.entry.descriptor.version,
-            },
-            "runner": input.runner,
-            "staged_fixture": input.staged,
-            "stable_instance": instance,
-            "open_error": message,
-            "native_dock_pass": false,
-        }),
+        &evidence,
     );
 }
 

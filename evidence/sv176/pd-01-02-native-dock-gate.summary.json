@@ -1,0 +1,43 @@
+{
+  "type": "summary",
+  "schema": "sv176-pd-native-dock-gate/v1",
+  "run_id": "sv176-pd-native-dock-gate",
+  "lane": "test-pd-native-dock-gate",
+  "execution": "pass",
+  "meaning_of_execution_pass": "the blocker oracle executed and recorded typed evidence; PD-01/PD-02 native dock remains unsupported",
+  "pd_native_dock": {
+    "PD-01": "unsupported",
+    "PD-02": "unsupported"
+  },
+  "case_verdicts": {
+    "PD-01": {
+      "production_l0_endpoint": "unsupported",
+      "production_l1_docked_open_test_editor": "unsupported"
+    },
+    "PD-02": {
+      "production_l0_endpoint": "unsupported",
+      "production_l1_docked_open_test_editor": "unsupported"
+    }
+  },
+  "first_failures": {
+    "production_l0": {
+      "vst3": "production in-process real-ABI routing cannot expose a Send endpoint; activation fails closed before any native dock surface can be bound",
+      "clap": "production in-process real-ABI routing cannot expose a Send endpoint; activation fails closed before any native dock surface can be bound"
+    },
+    "production_l1_docked_open": {
+      "vst3": "explicit registry descriptor reached the same composition host endpoint; docked open stopped at upstream Unsupported",
+      "clap": "explicit registry descriptor reached the same composition host endpoint; docked open stopped at upstream Unsupported"
+    }
+  },
+  "axes": {
+    "child_hwnd": "notrun",
+    "pixels": "notrun",
+    "focus_input": "notrun",
+    "project_rt_noninterference": "notrun",
+    "native_dock_pass": false
+  },
+  "output": {
+    "jsonl": "evidence\\sv176\\pd-01-02-native-dock-gate.jsonl",
+    "summary": "evidence\\sv176\\pd-01-02-native-dock-gate.summary.json"
+  }
+}
