@@ -66,8 +66,8 @@ playback position、hardware timing の意味が別の故障と混線する。
 
 **Realtime terminal output boundary に terminal non-finite policy node を
 常設し、製品既定 policy は `Replace`、replacement は positive zero
-(`+0.0`) とする。** node の位置は offline output inserts の後、device sink
-の前の 1 箇所だけであり、offline export graph には追加しない。
+(`+0.0`) とする。** node の位置は realtime graph の master output chain の後、
+device sink の前の 1 箇所だけであり、offline export graph には追加しない。
 
 policy、replacement、notification capacity は engine 構築時に検証し、
 RT callback 開始前に固定する。RT callback 内では policy を変更せず、
