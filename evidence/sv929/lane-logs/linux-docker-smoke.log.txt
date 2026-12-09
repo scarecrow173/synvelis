@@ -1,0 +1,5 @@
+debconf: delaying package configuration, since apt-utils is not installed
+node=v18.20.4
+cargo=cargo 1.99.1 (5f94df478 2026-08-27)
+rustfmt=rustfmt 1.10.0-stable (58cf8f9c35 2026-10-13)
+cargo-fmt-batched: 410 target roots, 1 editions, 1 rustfmt batches

@@ -1,0 +1,12 @@
+diff --git a/crates/synvelis-cli/src/main.rs b/crates/synvelis-cli/src/main.rs
+index 54ecf832..eedc4ecd 100644
+--- a/crates/synvelis-cli/src/main.rs
++++ b/crates/synvelis-cli/src/main.rs
+@@ -172,6 +172,4 @@ fn emit_failure(format: Format, err: &CliError) -> ExitCode {
+     exit_code(result.exit_code)
+ }
+
+-fn exit_code(code: u8) -> ExitCode {
+-    ExitCode::from(code)
+-}
++fn exit_code(code:u8)->ExitCode{ExitCode::from(code)}
