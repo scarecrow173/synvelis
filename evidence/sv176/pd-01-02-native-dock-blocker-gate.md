@@ -66,7 +66,7 @@ runner-missing control は `SYNVELIS_PD_GATE_OUT` を指定せずに実行する
 
 ## artifact identity と verdict
 
-VST3 artifact は `ruviform_plugin_test_vst3.dll`、SHA-256 `9d938f7d4ae1a79138855d06e355e06d534829536866c69155bc897a0b138f0e`、vendor `Ruviform Test`、version `0.0.0`。CLAP artifact は `ruviform_plugin_test_clap.dll`、SHA-256 `c0c6a0d280b97fb6b87e9858f844d977d286f95b0a3fcc096e976228f4d61275`、vendor `Ruviform Test`、version `0.0.0`。path はこの worktree の `target/debug/` 以下の使い捨て build artifact であり、証跡は machine-readable JSONL の `path` を正とする。
+この evidence run の VST3 artifact は `ruviform_plugin_test_vst3.dll`、SHA-256 `369f73dbc87811147c2bb54803b7441a65516a4d8b4ba506078d48cce268dae6`、vendor `Ruviform Test`、version `0.0.0`。CLAP artifact は `ruviform_plugin_test_clap.dll`、SHA-256 `f8a66f8042ca5481f4be0fe144abcd3954bc6f4824e11e761c28ac5f4150209c`、vendor `Ruviform Test`、version `0.0.0`。path と SHA-256 はこの evidence run の使い捨て build artifact に属する値であり、証跡は machine-readable JSONL を正とする。
 
 | Case leg | plugin descriptor | 到達地点 | verdict |
 | --- | --- | --- | --- |
