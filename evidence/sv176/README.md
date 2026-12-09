@@ -35,6 +35,11 @@
 | composition unit `same_instance_resolution_*` 5件 | Pass: unknown id、identity drift、missing/foreign endpoint、generation retire、matching live endpoint の fail-closed matrix |
 | 既存 `PluginDock` lease/session/window-loss/projection suite | Pass: 既存 lease redemption、session state machine、NativeSlotProjection を維持 |
 
+## PD-01/PD-02 blocker gate
+
+- `pd-01-02-native-dock-blocker-gate.md` と `pd-01-02-native-dock-gate.{jsonl,summary.json}` は `sv176-pd-native-dock-gate/v2` の blocker oracle 証跡である。`execution: pass` は current unsupported blocker shape の検証成功を意味し、Native Dock pass ではない。
+- negative control の入口は `mise run test-pd-native-dock-gate-negative`。runner missing の実 lane control は `pd-01-02-native-dock-gate.negative-runner-missing.summary.json` に記録する。
+
 ## 未実施・除外
 
 - real OS window、real child HWND/native container、pixel/input/IME/popup、PD-01〜07 verdict、computer-use 実GUI受入、市販 plugin、AU 実GUI: NotRun/Deferred。本 evidence を製品 Native Dock Pass に昇格しない。

@@ -1,13 +1,102 @@
 {
   "type": "summary",
-  "schema": "sv176-pd-native-dock-gate/v1",
+  "schema": "sv176-pd-native-dock-gate/v2",
   "run_id": "sv176-pd-native-dock-gate",
   "lane": "test-pd-native-dock-gate",
+  "created_utc": "2026-12-09T17:04:03.894Z",
+  "repo": {
+    "synvelis_sha": "f8ce42fe6a82a7ce713ca05da925b96028e00f5e",
+    "ruviform_resolved_sha": "4370bd7cebfb53b21e2e196a2e53580b5c3f9524"
+  },
+  "row_provenance_contract": {
+    "l0_direct": {
+      "source": "l0",
+      "run_id": "sv176-pd-native-dock-gate",
+      "scenario": "sv176.pd-native-dock-gate",
+      "driver": "synvelis-app+production-l0",
+      "meaning": "case rows minted directly by the gate-owned production L0 endpoint oracle"
+    },
+    "l1_nested_probe": {
+      "source": "l1",
+      "run_id": "rf631-plugin-dock",
+      "scenario": "sv176-plugin-dock-probe",
+      "driver": "synvelis-app+production-l1",
+      "meaning": "case rows minted by the nested plugin-dock probe; the nested probe identity is evidence provenance, not the gate run identity"
+    }
+  },
   "execution": "pass",
-  "meaning_of_execution_pass": "the blocker oracle executed and recorded typed evidence; PD-01/PD-02 native dock remains unsupported",
+  "meaning_of_execution_pass": "the blocker oracle executed and verified the current unsupported blocker shape from fresh rows; PD-01/PD-02 Native Dock is not a pass",
   "pd_native_dock": {
-    "PD-01": "unsupported",
-    "PD-02": "unsupported"
+    "PD-01": {
+      "verdict": "unsupported",
+      "native_dock_pass": false,
+      "axes": {
+        "production_load": "pass",
+        "same_instance_routing": "unsupported",
+        "docked_open": "unsupported",
+        "mixer_operation": "notrun",
+        "child_hwnd": "notrun",
+        "pixels": "notrun",
+        "focus_input": "notrun",
+        "project_rt_noninterference": "notrun"
+      },
+      "axis_evidence": {
+        "production_l0_endpoint": {
+          "child_hwnd": "notrun",
+          "focus_input": "notrun",
+          "mixer_operation": "notrun",
+          "pixels": "notrun",
+          "production_load": "pass",
+          "project_rt_noninterference": "notrun",
+          "same_instance_routing": "unsupported"
+        },
+        "production_l1_docked_open_test_editor": {
+          "child_hwnd": "notrun",
+          "docked_open": "unsupported",
+          "focus_input": "notrun",
+          "mixer_operation": "notrun",
+          "pixels": "notrun",
+          "production_load": "pass",
+          "project_rt_noninterference": "notrun",
+          "same_instance_routing": "pass"
+        }
+      }
+    },
+    "PD-02": {
+      "verdict": "unsupported",
+      "native_dock_pass": false,
+      "axes": {
+        "production_load": "pass",
+        "same_instance_routing": "unsupported",
+        "docked_open": "unsupported",
+        "mixer_operation": "notrun",
+        "child_hwnd": "notrun",
+        "pixels": "notrun",
+        "focus_input": "notrun",
+        "project_rt_noninterference": "notrun"
+      },
+      "axis_evidence": {
+        "production_l0_endpoint": {
+          "child_hwnd": "notrun",
+          "focus_input": "notrun",
+          "mixer_operation": "notrun",
+          "pixels": "notrun",
+          "production_load": "pass",
+          "project_rt_noninterference": "notrun",
+          "same_instance_routing": "unsupported"
+        },
+        "production_l1_docked_open_test_editor": {
+          "child_hwnd": "notrun",
+          "docked_open": "unsupported",
+          "focus_input": "notrun",
+          "mixer_operation": "notrun",
+          "pixels": "notrun",
+          "production_load": "pass",
+          "project_rt_noninterference": "notrun",
+          "same_instance_routing": "pass"
+        }
+      }
+    }
   },
   "case_verdicts": {
     "PD-01": {
@@ -28,13 +117,6 @@
       "vst3": "explicit registry descriptor reached the same composition host endpoint; docked open stopped at upstream Unsupported",
       "clap": "explicit registry descriptor reached the same composition host endpoint; docked open stopped at upstream Unsupported"
     }
-  },
-  "axes": {
-    "child_hwnd": "notrun",
-    "pixels": "notrun",
-    "focus_input": "notrun",
-    "project_rt_noninterference": "notrun",
-    "native_dock_pass": false
   },
   "output": {
     "jsonl": "evidence\\sv176\\pd-01-02-native-dock-gate.jsonl",
