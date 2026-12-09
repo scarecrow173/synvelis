@@ -167,6 +167,11 @@ pub struct SemanticLowered {
     /// processor per binding (the offline render path's master-bus
     /// DSP slots).
     pub inserts: Vec<InsertBinding>,
+    /// Terminal device-output non-finite policy binding for realtime
+    /// playback lowering. This node also carries no semantic meaning:
+    /// the routing engine binds its product policy processor to it,
+    /// while offline render lowering leaves it `None`.
+    pub nonfinite_output: Option<InsertBinding>,
 }
 
 /// The explicit output stage an offline-render lowering adds on top
@@ -349,6 +354,8 @@ struct Lower<'a> {
     output_channel_map: Option<GraphChannelMap>,
     /// Output insert nodes in signal order (empty for realtime).
     output_inserts: Vec<InsertBinding>,
+    /// Terminal device-output non-finite policy node (realtime only).
+    nonfinite_output: Option<InsertBinding>,
     audible: BTreeSet<StripId>,
     strip_wiring: BTreeMap<StripId, StripWiring>,
     processor_wiring: BTreeMap<ProcessorId, ProcessorWiring>,
@@ -390,6 +397,7 @@ impl<'a> Lower<'a> {
             sink_format,
             output_channel_map,
             output_inserts: Vec::with_capacity(output.insert_count),
+            nonfinite_output: None,
             audible: project.routing.audible_strips(&project.control),
             strip_wiring: BTreeMap::new(),
             processor_wiring: BTreeMap::new(),
@@ -417,6 +425,35 @@ impl<'a> Lower<'a> {
             )],
         });
         self.device = Some((node, ports[0]));
+    }
+
+    /// Terminal device-output non-finite policy node — engine-format,
+    /// one input + one output, exactly one edge per port. Like output
+    /// inserts it carries no semantic meaning; the routing engine owns
+    /// the concrete policy processor bound to this slot.
+    fn emit_device_nonfinite_output(&mut self) {
+        let (node, ports) = self.builder.add_node(&NodeDef {
+            kind: NodeKind::Processor,
+            ports: vec![
+                audio_port(
+                    Direction::Input,
+                    GraphPortRole::Main,
+                    self.engine_format,
+                    Multiplicity::exactly(1),
+                ),
+                audio_port(
+                    Direction::Output,
+                    GraphPortRole::Main,
+                    self.engine_format,
+                    Multiplicity::exactly(1),
+                ),
+            ],
+        });
+        self.nonfinite_output = Some(InsertBinding {
+            node_id: node,
+            in_port: ports[0],
+            out_port: ports[1],
+        });
     }
 
     /// Output insert slots between the master output and the sink —
@@ -739,6 +776,20 @@ impl<'a> Lower<'a> {
                 port: insert.out_port,
             };
         }
+        if let Some(boundary) = self.nonfinite_output {
+            self.connect(
+                prev,
+                GraphPortRef {
+                    node: boundary.node_id,
+                    port: boundary.in_port,
+                },
+                None,
+            );
+            prev = GraphPortRef {
+                node: boundary.node_id,
+                port: boundary.out_port,
+            };
+        }
         self.connect(prev, sink, self.output_channel_map.clone());
         Ok(())
     }
@@ -800,6 +851,7 @@ impl<'a> Lower<'a> {
             device_in,
             skipped,
             inserts: self.output_inserts,
+            nonfinite_output: self.nonfinite_output,
         })
     }
 
@@ -1211,6 +1263,7 @@ pub fn lower_semantic(
         generation,
         budget,
         SemanticOutput::default(),
+        true,
     )
 }
 
@@ -1238,9 +1291,11 @@ pub fn lower_semantic_offline(
         generation,
         budget,
         output,
+        false,
     )
 }
 
+#[expect(clippy::too_many_arguments)]
 fn lower_semantic_inner(
     project: &Project,
     canonical_of: &dyn Fn(SourceId) -> Option<AudioFormat>,
@@ -1249,6 +1304,7 @@ fn lower_semantic_inner(
     generation: u64,
     budget: &BuildBudget,
     output: SemanticOutput,
+    device_nonfinite_output: bool,
 ) -> Result<SemanticLowered, SemanticLowerError> {
     if let Some(format) = output.format {
         let engine_format = engine_format(engine);
@@ -1268,6 +1324,9 @@ fn lower_semantic_inner(
     lower.lower_connections()?;
     lower.mark_orphan_processors();
     lower.emit_output_inserts(output.insert_count);
+    if device_nonfinite_output {
+        lower.emit_device_nonfinite_output();
+    }
     lower.connect_master_sink()?;
     let (playbacks, skipped) = lower.emit_playbacks(canonical_of, engine)?;
     lower.finish(key, generation, budget, playbacks, skipped)

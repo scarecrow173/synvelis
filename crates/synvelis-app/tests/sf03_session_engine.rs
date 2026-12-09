@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use synvelis_app::{SessionEngineConfig, SessionRoutingEngine};
+use synvelis_player::TerminalNonFiniteStats;
 use synvelis_player::driver::PumpPolicy;
 use synvelis_player::fixture::write_fixture;
 use synvelis_player::import::{ImportRequest, import_local};
@@ -231,6 +232,11 @@ fn session_apply_publishes_and_activates() {
     ));
     assert_eq!(receipt.last_good_generation, Some(published));
     assert_eq!(receipt.observed_active_generation, Some(published));
+
+    // Product diagnostics are exposed through the session adapter even
+    // when the finite fixture produces no non-finite evidence.
+    assert_eq!(engine.non_finite_stats(), TerminalNonFiniteStats::default());
+    assert_eq!(engine.drain_non_finite_events(), Vec::new());
 }
 
 /// A failing build (unresolvable processor binding) commits the
