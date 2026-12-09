@@ -19,6 +19,7 @@ use ruviform_plugin_core::{
     PluginFactory, ProcessConfig,
 };
 use ruviform_plugin_dock_test::artifact::resolve_artifact_named;
+use ruviform_plugin_dock_test::jsonl::repo_sha;
 use ruviform_plugin_dock_test::sha256_hex;
 use ruviform_plugin_host::{
     BusReport, EndpointBounds, HostCommand, HostError, HostReply, PluginHost,
@@ -43,6 +44,8 @@ const VST3_STEM: &str = "ruviform_plugin_test_vst3";
 const CLAP_STEM: &str = "ruviform_plugin_test_clap";
 const VST3_ENV: &str = "SYNVELIS_TIM03_REAL_ABI_VST3";
 const CLAP_ENV: &str = "SYNVELIS_TIM03_REAL_ABI_CLAP";
+const L0_JSONL_DIR_ENV: &str = "SYNVELIS_TIM03_REAL_ABI_JSONL_DIR";
+const PD_GATE_RUN_ID: &str = "sv176-pd-native-dock-gate";
 const TEST_GAIN: &str = "test_gain";
 const EXPECTED_VST3_DESCRIPTORS: usize = 8;
 const EXPECTED_CLAP_DESCRIPTORS: usize = 7;
@@ -448,6 +451,80 @@ fn production_failure(factory: Box<dyn PluginFactory>, descriptor: &str) -> Rout
     engine.receipt().expect("routing activation receipt").state
 }
 
+fn record_production_l0_boundary(
+    probe: &ArtifactProbe,
+    bus_report: &BusReport,
+    endpoint_error: &HostError,
+    create_sendable_available: bool,
+    adapter_error: ProcessorConnectError,
+    production_fault: RoutingFault,
+) {
+    let pd_case = if probe.format == "vst3" {
+        "PD-01"
+    } else {
+        "PD-02"
+    };
+    let line = json!({
+        "type": "case",
+        "run_id": PD_GATE_RUN_ID,
+        "scenario": "sv176.pd-native-dock-gate",
+        "case": format!("production-l0-endpoint-{}", probe.format),
+        "pd_case": pd_case,
+        "driver": "synvelis-app+production-l0",
+        "verdict": "unsupported",
+        "detail": "production in-process real-ABI routing cannot expose a Send endpoint; activation fails closed before any native dock surface can be bound",
+        "expected": {
+            "pd_native_dock": "same live instance activates in production routing and its docked editor reaches the native slot"
+        },
+        "observed": {
+            "plugin_artifact": {
+                "path": probe.path,
+                "sha256": probe.sha256,
+                "plugin_id": probe.gain.id,
+                "name": probe.gain.name,
+                "vendor": probe.gain.vendor,
+                "version": probe.gain.version,
+            },
+            "scan": "pass",
+            "lifecycle_to_processing": "pass",
+            "reported_buses": format!("{bus_report:?}"),
+            "create_sendable_available": create_sendable_available,
+            "endpoint_prepare": format!("{endpoint_error:?}"),
+            "adapter_connect": format!("{adapter_error:?}"),
+            "production_activation_fault": format!("{production_fault:?}"),
+            "pd_axes": {
+                "production_load": "pass",
+                "same_instance_routing": "unsupported",
+                "mixer_operation": "notrun",
+                "child_hwnd": "notrun",
+                "pixels": "notrun",
+                "focus_input": "notrun",
+                "project_rt_noninterference": "notrun"
+            },
+            "native_dock_pass": false
+        },
+        "environment": {
+            "os": env::consts::OS,
+            "arch": env::consts::ARCH,
+            "environment_kind": "production-composition-headless",
+            "repo_sha": repo_sha(),
+        },
+    });
+    eprintln!("{line}");
+    if let Some(dir) = env::var_os(L0_JSONL_DIR_ENV).map(PathBuf::from) {
+        fs::create_dir_all(&dir)
+            .and_then(|()| {
+                fs::write(
+                    dir.join(format!("production-l0-endpoint-{}.jsonl", probe.format)),
+                    format!("{line}\n"),
+                )
+            })
+            .unwrap_or_else(|e| {
+                panic!("record production L0 boundary under {}: {e}", dir.display())
+            });
+    }
+}
+
 fn exercise_real_abi_format(
     probe: &ArtifactProbe,
     endpoint_factory: Box<dyn PluginFactory>,
@@ -514,6 +591,14 @@ fn exercise_real_abi_format(
     // evidence; it must not be rewritten into a format/time-map claim the
     // current production path did not make.
     assert_eq!(production_fault, RoutingFault::PluginUnavailable);
+    record_production_l0_boundary(
+        probe,
+        &bus_report,
+        &endpoint_error,
+        create_sendable_available,
+        adapter_error,
+        production_fault,
+    );
 
     println!(
         "tim03-real-abi-oracle {}",
