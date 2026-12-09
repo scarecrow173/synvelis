@@ -1,0 +1,9 @@
+command: cargo fmt --all -v -- --check
+exit: 1
+error: ファイル名または拡張子が長すぎます。 (os error 206)
+measured rustfmt command line chars: 41431
+measured target root args: 410
+cargo-fmt target lines: 410
+windows CreateProcess command-line limit: 32767 UTF-16 chars
+worktree path: G:/orca/workspaces/synvelis/sv929-fmt-oserror206
+worktree path chars: 48
