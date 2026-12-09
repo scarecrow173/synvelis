@@ -17,6 +17,7 @@ import {
   collectTargetInventory,
   collectTargets,
   compareTargetPaths,
+  compareWindowsTargetPaths,
   planRustfmtBatches,
 } from "./cargo-fmt-batched.mjs";
 import {
@@ -48,6 +49,156 @@ function target(root, relativePath, edition = "2024", kind = ["lib"]) {
 function canonical(filePath) {
   return cargoCanonicalPath(realpathSync.native(filePath));
 }
+
+function assertWindowsOrdering(left, right, expected) {
+  assert.equal(
+    Math.sign(compareWindowsTargetPaths(left, right)),
+    expected,
+    `${JSON.stringify(left)} vs ${JSON.stringify(right)}`,
+  );
+}
+
+const WINDOWS_ORACLE_PATHS = [
+  "C:\\alpha\\lib.rs",
+  "c:\\alpha\\lib.rs",
+  "C:/alpha/lib.rs",
+  "\\\\?\\C:\\alpha\\lib.rs",
+  "\\\\?\\c:\\alpha\\lib.rs",
+  "\\\\server\\share\\lib.rs",
+  "\\\\server\\share",
+  "\\\\server\\share\\",
+  "\\\\?\\UNC\\server\\share\\lib.rs",
+  "\\\\?\\UNC\\server\\share",
+  "\\\\?\\UNC\\server\\share\\",
+  "\\\\?\\UNC\\a\\share\\lib.rs",
+  "\\\\?\\UNC\\a0\\share\\lib.rs",
+  "\\\\?\\UNC\\server\\a\\lib.rs",
+  "\\\\?\\UNC\\server\\a0\\lib.rs",
+  "\\\\.\\device\\lib.rs",
+  "\\\\?\\verbatim\\lib.rs",
+  "C:\\alpha\\A.rs",
+  "C:\\alpha\\a.rs",
+  "C:\\alpha\\é.rs",
+  "C:\\alpha\\z.rs",
+  "C:\\alpha\\�.rs",
+  "C:\\alpha\\💡.rs",
+  "C:\\alpha\\foo.rs",
+  "C:\\alpha\\foo0.rs",
+  "C:\\foo\\.\\bar.rs",
+  "C:\\foo\\bar.rs",
+  "\\\\?\\C:\\foo\\.\\bar.rs",
+  "\\\\?\\C:\\foo\\bar.rs",
+  "C:\\foo\\..\\bar.rs",
+  "\\\\?\\C:\\alpha/lib.rs",
+  "//server/share/lib.rs",
+  "\\\\?\\UNC\\é\\share\\lib.rs",
+  "\\\\?\\UNC\\z\\share\\lib.rs",
+  "\\\\?\\UNC\\server\\é\\lib.rs",
+  "\\\\?\\UNC\\server\\z\\lib.rs",
+  "\\\\?\\UNC\\A\\share\\lib.rs",
+  "\\\\?\\UNC\\a\\share\\lib.rs",
+  "\\\\?\\UNC\\server",
+  "\\\\?\\UNC\\server\\",
+  "\\\\?\\UNC\\\\share",
+  "\\\\?\\C:",
+  "\\\\?\\C:\\",
+  "C:",
+  "C:\\",
+  "\\\\.\\device",
+  "\\\\?\\verbatim",
+  "\\\\?\\verbatim\\",
+  "C:.\\foo.rs",
+  "C:foo\\bar.rs",
+];
+
+function rustOrderingOracleSource(paths) {
+  const pathExpressions = paths.map((filePath) => `PathBuf::from(${JSON.stringify(filePath)})`);
+  return `use std::path::PathBuf;
+fn main() {
+    let paths = vec![
+        ${pathExpressions.join(",\n        ")}
+    ];
+    for left in 0..paths.len() {
+        for right in 0..paths.len() {
+            let ordering = paths[left].cmp(&paths[right]);
+            let sign = match ordering {
+                std::cmp::Ordering::Less => -1,
+                std::cmp::Ordering::Equal => 0,
+                std::cmp::Ordering::Greater => 1,
+            };
+            println!("{}:{}:{}", left, right, sign);
+        }
+    }
+}
+`;
+}
+
+describe("Windows Rust PathBuf ordering", () => {
+  it("orders parsed UNC server and share boundaries instead of raw prefix strings", () => {
+    assertWindowsOrdering("\\\\a\\share\\lib.rs", "\\\\a0\\share\\lib.rs", -1);
+    assertWindowsOrdering("\\\\server\\a\\lib.rs", "\\\\server\\a0\\lib.rs", -1);
+  });
+
+  it("uses the Rust prefix variant order across mixed disk, UNC, and verbatim prefixes", () => {
+    assertWindowsOrdering("\\\\?\\verbatim\\lib.rs", "\\\\?\\UNC\\server\\share\\lib.rs", -1);
+    assertWindowsOrdering("\\\\?\\UNC\\server\\share\\lib.rs", "\\\\?\\C:\\lib.rs", -1);
+    assertWindowsOrdering("\\\\?\\C:\\lib.rs", "\\\\.\\device\\lib.rs", -1);
+    assertWindowsOrdering("\\\\.\\device\\lib.rs", "\\\\server\\share\\lib.rs", -1);
+    assertWindowsOrdering("\\\\server\\share\\lib.rs", "C:\\lib.rs", -1);
+    assertWindowsOrdering("\\\\?\\C:\\lib.rs", "C:\\lib.rs", -1);
+    assertWindowsOrdering("\\\\?\\UNC\\server\\share\\lib.rs", "\\\\server\\share\\lib.rs", -1);
+  });
+
+  it("matches Rust case, Unicode scalar byte order, length, and component normalization", () => {
+    assertWindowsOrdering("C:\\alpha\\lib.rs", "c:\\alpha\\lib.rs", 0);
+    assertWindowsOrdering("\\\\?\\C:\\alpha\\lib.rs", "\\\\?\\c:\\alpha\\lib.rs", 0);
+    assertWindowsOrdering("C:/alpha/lib.rs", "C:\\alpha\\lib.rs", 0);
+    assertWindowsOrdering("C:\\alpha\\A.rs", "C:\\alpha\\a.rs", -1);
+    assertWindowsOrdering("C:\\alpha\\�.rs", "C:\\alpha\\💡.rs", -1);
+    assertWindowsOrdering("C:\\alpha\\foo.rs", "C:\\alpha\\foo0.rs", -1);
+    assertWindowsOrdering("C:\\foo\\.\\bar.rs", "C:\\foo\\bar.rs", 0);
+  });
+
+  it("matches generated Rust std::path::PathBuf ordering for the Windows fixture matrix", {
+    skip: process.platform !== "win32",
+  }, () => {
+    const root = tempDir();
+    try {
+      const sourcePath = path.join(root, "path_order_oracle.rs");
+      const binaryPath = path.join(root, "path-order-oracle.exe");
+      writeFileSync(sourcePath, rustOrderingOracleSource(WINDOWS_ORACLE_PATHS));
+      const compile = spawnSync(process.env.RUSTC || "rustc", [sourcePath, "-o", binaryPath], {
+        encoding: "utf8",
+      });
+      assert.equal(compile.status, 0, compile.stderr);
+      const oracle = spawnSync(binaryPath, { encoding: "utf8" });
+      assert.equal(oracle.status, 0, oracle.stderr);
+
+      const rustOrderings = new Map(
+        oracle.stdout
+          .trim()
+          .split(/\r?\n/)
+          .map((line) => {
+            const [left, right, sign] = line.split(":");
+            return [`${left}:${right}`, Number(sign)];
+          }),
+      );
+      for (const [leftIndex, leftPath] of WINDOWS_ORACLE_PATHS.entries()) {
+        for (const [rightIndex, rightPath] of WINDOWS_ORACLE_PATHS.entries()) {
+          const rustSign = rustOrderings.get(`${leftIndex}:${rightIndex}`);
+          assert.notEqual(rustSign, undefined);
+          assert.equal(
+            Math.sign(compareWindowsTargetPaths(leftPath, rightPath)),
+            rustSign,
+            `${JSON.stringify(leftPath)} vs ${JSON.stringify(rightPath)}`,
+          );
+        }
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
 
 describe("target collection", () => {
   it("collects recursive path dependency targets once in cargo-fmt canonical path order", () => {
@@ -114,6 +265,64 @@ describe("target collection", () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+
+  it("collects recursive mock metadata across drive and UNC boundaries in Rust canonical order", () => {
+    const windowsCanonical = (filePath) =>
+      cargoCanonicalPath(path.win32.resolve(filePath), "win32");
+    const manifestFor = (packagePath) => path.win32.join(packagePath, "Cargo.toml");
+    const metadataTarget = (srcPath) => ({ src_path: srcPath, edition: "2024", kind: ["lib"] });
+    const packageFor = (name, packagePath, dependencies = []) => ({
+      name,
+      manifest_path: manifestFor(packagePath),
+      targets: [metadataTarget(path.win32.join(packagePath, "src", "lib.rs"))],
+      dependencies,
+    });
+
+    const workspaceMetadata = {
+      packages: [
+        packageFor("workspace", "C:\\workspace", [
+          { name: "z-drive", path: "Z:\\drive-dep" },
+          { name: "unc-a0", path: "\\\\a0\\share" },
+          { name: "unc-a", path: "\\\\a\\share" },
+        ]),
+      ],
+    };
+    const dependencyMetadata = new Map(
+      [
+        packageFor("z-drive", "Z:\\drive-dep"),
+        packageFor("unc-a0", "\\\\a0\\share"),
+        packageFor("unc-a", "\\\\a\\share"),
+      ].map((pkg) => [pkg.manifest_path, { packages: [pkg] }]),
+    );
+    const requestedManifests = [];
+    const readMetadata = (manifestPath) => {
+      requestedManifests.push(manifestPath);
+      return manifestPath === null ? workspaceMetadata : dependencyMetadata.get(manifestPath);
+    };
+
+    const inventory = collectTargetInventory(readMetadata, {
+      platform: "win32",
+      canonicalizePath: windowsCanonical,
+      pathExists: () => true,
+    });
+
+    assert.deepEqual(requestedManifests, [
+      null,
+      manifestFor("Z:\\drive-dep"),
+      manifestFor("\\\\a0\\share"),
+      manifestFor("\\\\a\\share"),
+    ]);
+    assert.deepEqual(
+      inventory.targets.map((entry) => entry.path),
+      [
+        "\\\\?\\UNC\\a\\share\\src\\lib.rs",
+        "\\\\?\\UNC\\a0\\share\\src\\lib.rs",
+        "\\\\?\\C:\\workspace\\src\\lib.rs",
+        "\\\\?\\Z:\\drive-dep\\src\\lib.rs",
+      ],
+    );
+    assert.equal(inventory.duplicateTargets.length, 0);
   });
 
   it("orders paths component-wise instead of using raw string ordering", () => {
