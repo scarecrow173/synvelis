@@ -1,0 +1,208 @@
+Get:1 http://deb.debian.org/debian bookworm InRelease [151 kB]
+Get:2 http://deb.debian.org/debian bookworm-updates InRelease [55.4 kB]
+Get:3 http://deb.debian.org/debian-security bookworm-security InRelease [34.8 kB]
+Get:4 http://deb.debian.org/debian bookworm/main amd64 Packages [8790 kB]
+Get:5 http://deb.debian.org/debian bookworm-updates/main amd64 Packages [6924 B]
+Get:6 http://deb.debian.org/debian-security bookworm-security/main amd64 Packages [391 kB]
+Fetched 9429 kB in 6s (1600 kB/s)
+Reading package lists...
+Reading package lists...
+Building dependency tree...
+Reading state information...
+The following additional packages will be installed:
+  libc-ares2 libnode108 libuv1 node-acorn node-busboy node-cjs-module-lexer
+  node-undici node-xtend nodejs-doc
+Suggested packages:
+  npm
+The following NEW packages will be installed:
+  libc-ares2 libnode108 libuv1 node-acorn node-busboy node-cjs-module-lexer
+  node-undici node-xtend nodejs nodejs-doc
+0 upgraded, 10 newly installed, 0 to remove and 49 not upgraded.
+Need to get 15.2 MB of archives.
+After this operation, 70.3 MB of additional disk space will be used.
+Get:1 http://deb.debian.org/debian bookworm/main amd64 libc-ares2 amd64 1.18.1-3 [102 kB]
+Get:2 http://deb.debian.org/debian bookworm/main amd64 libuv1 amd64 1.44.2-1+deb12u1 [136 kB]
+Get:3 http://deb.debian.org/debian bookworm/main amd64 node-xtend all 4.0.2-3 [3932 B]
+Get:4 http://deb.debian.org/debian-security bookworm-security/main amd64 nodejs amd64 18.20.4+dfsg-1~deb12u3 [322 kB]
+Get:5 http://deb.debian.org/debian bookworm/main amd64 node-acorn all 8.8.1+ds+~cs25.17.7-2 [128 kB]
+Get:6 http://deb.debian.org/debian bookworm/main amd64 node-cjs-module-lexer all 1.2.2+dfsg-5 [30.1 kB]
+Get:7 http://deb.debian.org/debian bookworm/main amd64 node-busboy all 1.6.0+~cs2.6.0-2 [16.9 kB]
+Get:8 http://deb.debian.org/debian bookworm/main amd64 node-undici all 5.15.0+dfsg1+~cs20.10.9.3-1+deb12u4 [285 kB]
+Get:9 http://deb.debian.org/debian-security bookworm-security/main amd64 libnode108 amd64 18.20.4+dfsg-1~deb12u3 [10.6 MB]
+Get:10 http://deb.debian.org/debian-security bookworm-security/main amd64 nodejs-doc all 18.20.4+dfsg-1~deb12u3 [3582 kB]
+debconf: delaying package configuration, since apt-utils is not installed
+Fetched 15.2 MB in 2s (6955 kB/s)
+Selecting previously unselected package libc-ares2:amd64.
+(Reading database ...
+(Reading database ... 5%
+(Reading database ... 10%
+(Reading database ... 15%
+(Reading database ... 20%
+(Reading database ... 25%
+(Reading database ... 30%
+(Reading database ... 35%
+(Reading database ... 40%
+(Reading database ... 45%
+(Reading database ... 50%
+(Reading database ... 55%
+(Reading database ... 60%
+(Reading database ... 65%
+(Reading database ... 70%
+(Reading database ... 75%
+(Reading database ... 80%
+(Reading database ... 85%
+(Reading database ... 90%
+(Reading database ... 95%
+(Reading database ... 100%
+(Reading database ... 23259 files and directories currently installed.)
+Preparing to unpack .../0-libc-ares2_1.18.1-3_amd64.deb ...
+Unpacking libc-ares2:amd64 (1.18.1-3) ...
+Selecting previously unselected package libuv1:amd64.
+Preparing to unpack .../1-libuv1_1.44.2-1+deb12u1_amd64.deb ...
+Unpacking libuv1:amd64 (1.44.2-1+deb12u1) ...
+Selecting previously unselected package node-xtend.
+Preparing to unpack .../2-node-xtend_4.0.2-3_all.deb ...
+Unpacking node-xtend (4.0.2-3) ...
+Selecting previously unselected package nodejs.
+Preparing to unpack .../3-nodejs_18.20.4+dfsg-1~deb12u3_amd64.deb ...
+Unpacking nodejs (18.20.4+dfsg-1~deb12u3) ...
+Selecting previously unselected package node-acorn.
+Preparing to unpack .../4-node-acorn_8.8.1+ds+~cs25.17.7-2_all.deb ...
+Unpacking node-acorn (8.8.1+ds+~cs25.17.7-2) ...
+Selecting previously unselected package node-cjs-module-lexer.
+Preparing to unpack .../5-node-cjs-module-lexer_1.2.2+dfsg-5_all.deb ...
+Unpacking node-cjs-module-lexer (1.2.2+dfsg-5) ...
+Selecting previously unselected package node-busboy.
+Preparing to unpack .../6-node-busboy_1.6.0+~cs2.6.0-2_all.deb ...
+Unpacking node-busboy (1.6.0+~cs2.6.0-2) ...
+Selecting previously unselected package node-undici.
+Preparing to unpack .../7-node-undici_5.15.0+dfsg1+~cs20.10.9.3-1+deb12u4_all.deb ...
+Unpacking node-undici (5.15.0+dfsg1+~cs20.10.9.3-1+deb12u4) ...
+Selecting previously unselected package libnode108:amd64.
+Preparing to unpack .../8-libnode108_18.20.4+dfsg-1~deb12u3_amd64.deb ...
+Unpacking libnode108:amd64 (18.20.4+dfsg-1~deb12u3) ...
+Selecting previously unselected package nodejs-doc.
+Preparing to unpack .../9-nodejs-doc_18.20.4+dfsg-1~deb12u3_all.deb ...
+Unpacking nodejs-doc (18.20.4+dfsg-1~deb12u3) ...
+Setting up node-cjs-module-lexer (1.2.2+dfsg-5) ...
+Setting up libc-ares2:amd64 (1.18.1-3) ...
+Setting up libuv1:amd64 (1.44.2-1+deb12u1) ...
+Setting up nodejs-doc (18.20.4+dfsg-1~deb12u3) ...
+Setting up node-xtend (4.0.2-3) ...
+Setting up node-busboy (1.6.0+~cs2.6.0-2) ...
+Setting up node-undici (5.15.0+dfsg1+~cs20.10.9.3-1+deb12u4) ...
+Setting up node-acorn (8.8.1+ds+~cs25.17.7-2) ...
+Setting up libnode108:amd64 (18.20.4+dfsg-1~deb12u3) ...
+Setting up nodejs (18.20.4+dfsg-1~deb12u3) ...
+update-alternatives: using /usr/bin/nodejs to provide /usr/bin/js (js) in auto mode
+Processing triggers for libc-bin (2.36-9+deb12u14) ...
+info: downloading component rustfmt
+node=v18.20.4
+cargo=cargo 1.99.1 (5f94df478 2026-08-27)
+rustfmt=rustfmt 1.10.0-stable (58cf8f9c35 2026-10-13)
+TAP version 13
+# Subtest: Windows Rust PathBuf ordering
+    # Subtest: orders parsed UNC server and share boundaries instead of raw prefix strings
+    ok 1 - orders parsed UNC server and share boundaries instead of raw prefix strings
+      ---
+      duration_ms: 4.862366
+      ...
+    # Subtest: uses the Rust prefix variant order across mixed disk, UNC, and verbatim prefixes
+    ok 2 - uses the Rust prefix variant order across mixed disk, UNC, and verbatim prefixes
+      ---
+      duration_ms: 0.937475
+      ...
+    # Subtest: matches Rust case, Unicode scalar byte order, length, and component normalization
+    ok 3 - matches Rust case, Unicode scalar byte order, length, and component normalization
+      ---
+      duration_ms: 0.845808
+      ...
+    # Subtest: matches generated Rust std::path::PathBuf ordering for the Windows fixture matrix
+    ok 4 - matches generated Rust std::path::PathBuf ordering for the Windows fixture matrix # SKIP
+      ---
+      duration_ms: 0.1529
+      ...
+    1..4
+ok 1 - Windows Rust PathBuf ordering
+  ---
+  duration_ms: 11.61325
+  type: 'suite'
+  ...
+# Subtest: target collection
+    # Subtest: collects recursive path dependency targets once in cargo-fmt canonical path order
+    ok 1 - collects recursive path dependency targets once in cargo-fmt canonical path order
+      ---
+      duration_ms: 30.972884
+      ...
+    # Subtest: collects recursive mock metadata across drive and UNC boundaries in Rust canonical order
+    ok 2 - collects recursive mock metadata across drive and UNC boundaries in Rust canonical order
+      ---
+      duration_ms: 2.688217
+      ...
+    # Subtest: orders paths component-wise instead of using raw string ordering
+    ok 3 - orders paths component-wise instead of using raw string ordering
+      ---
+      duration_ms: 2.042609
+      ...
+    1..3
+ok 2 - target collection
+  ---
+  duration_ms: 36.565191
+  type: 'suite'
+  ...
+# Subtest: rustfmt batch planning
+    # Subtest: splits file arguments at the configured boundary without dropping or reordering targets
+    ok 1 - splits file arguments at the configured boundary without dropping or reordering targets
+      ---
+      duration_ms: 0.871475
+      ...
+    # Subtest: stable-partitions a mixed-edition fixture while preserving canonical order inside editions
+    ok 2 - stable-partitions a mixed-edition fixture while preserving canonical order inside editions
+      ---
+      duration_ms: 4.0953
+      ...
+    1..2
+ok 3 - rustfmt batch planning
+  ---
+  duration_ms: 11.756984
+  type: 'suite'
+  ...
+# Subtest: target identity evidence
+    # Subtest: parses cargo-fmt verbose target lines with Rust debug path escaping
+    ok 1 - parses cargo-fmt verbose target lines with Rust debug path escaping
+      ---
+      duration_ms: 1.199458
+      ...
+    # Subtest: reports sequence, edition parity, and within-edition order separately
+    ok 2 - reports sequence, edition parity, and within-edition order separately
+      ---
+      duration_ms: 3.17515
+      ...
+    1..2
+ok 4 - target identity evidence
+  ---
+  duration_ms: 5.09465
+  type: 'suite'
+  ...
+# Subtest: CLI behavior
+    # Subtest: passes a clean fixture, detects a violation, and rewrite mode makes it clean
+    ok 1 - passes a clean fixture, detects a violation, and rewrite mode makes it clean
+      ---
+      duration_ms: 1018.653167
+      ...
+    1..1
+ok 5 - CLI behavior
+  ---
+  duration_ms: 1018.990317
+  type: 'suite'
+  ...
+1..5
+# tests 12
+# suites 5
+# pass 11
+# fail 0
+# cancelled 0
+# skipped 1
+# todo 0
+# duration_ms 1410.824158
+cargo-fmt-batched: 410 target roots, 1 editions, 1 rustfmt batches
