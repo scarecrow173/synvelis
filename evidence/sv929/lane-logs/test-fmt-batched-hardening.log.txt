@@ -1,0 +1,24 @@
+[test-fmt-batched] $ node --test tools/cargo-fmt-batched.test.mjs
+▶ target collection
+  ✔ collects recursive path dependency targets once in cargo-fmt canonical path order (18643.731ms)
+  ✔ orders paths component-wise instead of using raw string ordering (44.6745ms)
+✔ target collection (18690.0422ms)
+▶ rustfmt batch planning
+  ✔ splits file arguments at the configured boundary without dropping or reordering targets (0.6534ms)
+  ✔ stable-partitions a mixed-edition fixture while preserving canonical order inside editions (22.6862ms)
+✔ rustfmt batch planning (23.7734ms)
+▶ target identity evidence
+  ✔ parses cargo-fmt verbose target lines with Rust debug path escaping (10.3414ms)
+  ✔ reports sequence, edition parity, and within-edition order separately (4.9648ms)
+✔ target identity evidence (23.1046ms)
+▶ CLI behavior
+  ✔ passes a clean fixture, detects a violation, and rewrite mode makes it clean (6018.2617ms)
+✔ CLI behavior (6018.6014ms)
+ℹ tests 7
+ℹ suites 4
+ℹ pass 7
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 24843.4084
