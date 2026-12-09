@@ -28,11 +28,11 @@ run = [
 
 [tasks.fmt]
 description = "Format all Rust sources"
-run = "cargo fmt --all"
+run = "node tools/cargo-fmt-batch.mjs"
 
 [tasks.fmt-check]
 description = "Check formatting without rewriting"
-run = "cargo fmt --all -- --check"
+run = "node tools/cargo-fmt-batch.mjs --check"
 
 [tasks.check]
 description = "Verify one Cargo package: mise run check <package> [cargo flags] (required package)"
