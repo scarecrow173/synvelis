@@ -1,0 +1,18 @@
+[test-fmt-batched] $ node --test tools/cargo-fmt-batched.test.mjs
+▶ target collection
+  ✔ collects workspace target roots and recursive local path dependency targets once (33.6286ms)
+✔ target collection (35.5209ms)
+▶ rustfmt batch planning
+  ✔ splits file arguments at the configured boundary without dropping or reordering targets (0.9178ms)
+✔ rustfmt batch planning (1.2403ms)
+▶ CLI behavior
+  ✔ passes a clean fixture, detects a violation, and rewrite mode makes it clean (12726.7344ms)
+✔ CLI behavior (12727.0726ms)
+ℹ tests 3
+ℹ suites 3
+ℹ pass 3
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 13128.1244

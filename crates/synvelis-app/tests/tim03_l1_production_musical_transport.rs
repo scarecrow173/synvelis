@@ -20,7 +20,10 @@ use ruviform_plugin_host::OutOfProcessSpec;
 use ruviform_ui::BackendReport;
 use serde_json::{Value, json};
 use synvelis_app::composition::compose_routing_engine_with_out_of_process_and_boundaries;
-use synvelis_app::engine::{TransportApplicationCommand, TransportApplicationReport};
+use synvelis_app::engine::{
+    ScheduledTransportApplicationCommand, ScheduledTransportApplicationRequest,
+    TransportApplicationCommand, TransportApplicationReport, WindowSchedule,
+};
 use synvelis_app::{ProductOutOfProcessPlugin, SessionRoutingEngine, SynvelisApp};
 use synvelis_player::{BoundaryDeclaration, TimingPrecision, compile_project_musical_transport};
 use synvelis_project::tempo::TempoEventDto;
@@ -46,7 +49,12 @@ fn boundary_declaration() -> BoundaryDeclaration {
     }
 }
 
-fn build_project(app: &mut SynvelisApp, root: &std::path::Path, descriptor: &str) -> ProcessorId {
+fn build_project_with_tempo(
+    app: &mut SynvelisApp,
+    root: &std::path::Path,
+    descriptor: &str,
+    bpm_milli: u32,
+) -> ProcessorId {
     let controller = app.workspace_mut().session_mut().controller_mut();
     apply(
         controller,
@@ -56,13 +64,7 @@ fn build_project(app: &mut SynvelisApp, root: &std::path::Path, descriptor: &str
             policy: PpqnConversionPolicy::Exact,
         },
     );
-    apply(
-        controller,
-        ProjectOp::AddTempoEvent {
-            tick: 1,
-            bpm_milli: TEMPO_BPM_MILLI,
-        },
-    );
+    apply(controller, ProjectOp::AddTempoEvent { tick: 1, bpm_milli });
     let (_, strip, lane) = add_track_strip(controller);
     let processor = insert_processor(controller, strip, TEST_INSTRUMENT, descriptor);
     let imported = import_constant_stereo(controller, root);
@@ -520,6 +522,24 @@ fn instrument_run(
     runner_stem: &str,
     case: &str,
 ) -> InstrumentRun {
+    instrument_run_with_geometry(
+        probe,
+        runner_env,
+        runner_stem,
+        case,
+        BLOCK_FRAMES,
+        TEMPO_BPM_MILLI,
+    )
+}
+
+fn instrument_run_with_geometry(
+    probe: &FixtureProbe,
+    runner_env: &str,
+    runner_stem: &str,
+    case: &str,
+    block_frames: usize,
+    bpm_milli: u32,
+) -> InstrumentRun {
     let instrument = descriptor_named(probe, TEST_INSTRUMENT);
     let runner = runner_program(runner_env, runner_stem);
     let runner_path = PathBuf::from(&runner);
@@ -534,10 +554,10 @@ fn instrument_run(
         "gpui",
         "tim03-l1-production-musical-transport".to_owned(),
     ));
-    let processor = build_project(&mut app, &root, instrument.id);
+    let processor = build_project_with_tempo(&mut app, &root, instrument.id, bpm_milli);
     let engine = compose_routing_engine_with_out_of_process_and_boundaries(
         &mut app,
-        session_config(root.join("media")),
+        session_config_with_block_frames(root.join("media"), block_frames),
         Vec::new(),
         vec![ProductOutOfProcessPlugin {
             spec: OutOfProcessSpec::new(instrument, runner),
@@ -572,6 +592,178 @@ fn instrument_run(
     }
 }
 
+const RF1220_BPM_MILLI: u32 = 3_000_000;
+const RF1220_QUARTER: i64 = 8;
+const RF1220_DELTA_TICKS: i64 = 288;
+
+fn rf1220_request(position_ticks: i64, boundary: u32) -> ScheduledTransportApplicationRequest {
+    let schedule = WindowSchedule::new(boundary);
+    ScheduledTransportApplicationRequest {
+        items: Vec::new(),
+        commands: vec![
+            ScheduledTransportApplicationCommand {
+                command: TransportApplicationCommand::Stop,
+                schedule,
+            },
+            ScheduledTransportApplicationCommand {
+                command: TransportApplicationCommand::Seek(beat_ticks(position_ticks)),
+                schedule,
+            },
+            ScheduledTransportApplicationCommand {
+                command: TransportApplicationCommand::Play,
+                schedule,
+            },
+        ],
+        automation: None,
+        musical_plan_install: None,
+        midi_plan_install: None,
+    }
+}
+
+fn rf1220_expected_click_frame(block_frames: usize, boundary: u32) -> usize {
+    // Reproject the host PPQN480 delta into the fixture-visible PPQN960
+    // domain and apply the same ceil law as the direct transport oracle.
+    let projected_delta_ticks = RF1220_DELTA_TICKS * 2;
+    let numerator = projected_delta_ticks * 48_000 * 60_000;
+    let denominator = i64::from(RF1220_BPM_MILLI) * i64::from(ADAPTER_PPQN);
+    let frame = (numerator + denominator - 1) / denominator
+        + i64::try_from(LOOKAHEAD_BLOCKS * block_frames).unwrap()
+        + i64::from(boundary);
+    usize::try_from(frame).unwrap()
+}
+
+#[expect(clippy::too_many_lines, reason = "linear evidence row assembly")]
+fn rf1220_row(
+    probe: &FixtureProbe,
+    runner_env: &str,
+    runner_stem: &str,
+    block_frames: usize,
+    boundary: u32,
+    positive_control: bool,
+) -> Value {
+    let row_key = format!("W{block_frames}/B{boundary}");
+    let run = instrument_run_with_geometry(
+        probe,
+        runner_env,
+        runner_stem,
+        &format!("rf1220-{row_key}"),
+        block_frames,
+        RF1220_BPM_MILLI,
+    );
+    let (generation, activation) =
+        activate_generation_paced(&run.engine, "rf1220 generation activation");
+    assert!(activation.pcm.iter().flatten().all(|sample| *sample == 0.0));
+    // Flush activation/lookahead output before staging the measured transport.
+    run_paced_with_block_frames(&run.engine, LOOKAHEAD_BLOCKS, block_frames);
+    let _ = run.engine.control_drain_observations();
+
+    let position_ticks = RF1220_QUARTER * i64::from(PROJECT_PPQN) - RF1220_DELTA_TICKS;
+    let request = rf1220_request(position_ticks, boundary);
+    let staged = run
+        .engine
+        .control_apply_transport_scheduled(
+            run.app.workspace().session().project(),
+            run.processor,
+            &request,
+        )
+        .expect("rf1220 scheduled production transport application");
+    assert_eq!(staged.commands.len(), 3);
+    let tokens: Vec<u64> = staged
+        .commands
+        .iter()
+        .map(|item| item.correlation.get())
+        .collect();
+
+    let expected = rf1220_expected_click_frame(block_frames, boundary);
+    let measured =
+        run_paced_with_block_frames(&run.engine, expected / block_frames + 3, block_frames);
+    let observed = click_positions(&measured);
+    assert_eq!(
+        observed,
+        vec![expected],
+        "{}/{row_key}: rf1220 PPQN480->PPQN960 click mismatch",
+        probe.format
+    );
+    let exact_only = observed == vec![expected];
+    let correct_match = observed.contains(&expected);
+    let minus_one_match = observed.contains(&(expected - 1));
+    let plus_one_match = observed.contains(&(expected + 1));
+    assert!(exact_only && correct_match && !minus_one_match && !plus_one_match);
+
+    let mut receipts = Vec::new();
+    for cycle in run.engine.control_drain_observations() {
+        receipts.extend(cycle.receipts);
+    }
+    let correlated: Vec<&AppliedReceipt> = receipts
+        .iter()
+        .filter(|receipt| {
+            receipt.status == ApplyStatus::Applied
+                && receipt
+                    .correlation
+                    .is_some_and(|token| tokens.contains(&token.get()))
+        })
+        .collect();
+    assert_eq!(correlated.len(), 3, "missing rf1220 scheduled receipts");
+    for receipt in &correlated {
+        assert_eq!(receipt.status, ApplyStatus::Applied);
+        assert_eq!(receipt.reason, None);
+    }
+
+    json!({
+        "row_key": row_key,
+        "format": probe.format,
+        "positive_control": positive_control,
+        "project_ppqn": PROJECT_PPQN,
+        "adapter_projection_ppqn": ADAPTER_PPQN,
+        "bpm_milli": RF1220_BPM_MILLI,
+        "window_frames": block_frames,
+        "boundary_frames": boundary,
+        "host_position_ticks": position_ticks,
+        "host_delta_ticks_before_quarter": RF1220_DELTA_TICKS,
+        "expected_click_frames": [expected],
+        "observed_click_frames": observed,
+        "frame_exact": exact_only,
+        "exact_frame_matched": correct_match,
+        "sensitivity": {
+            "minus_one_frame_matched": minus_one_match,
+            "plus_one_frame_matched": plus_one_match,
+            "verdict": if minus_one_match || plus_one_match { "fail" } else { "pass" },
+            "meaning": "the exact frame is present while both adjacent frames are absent",
+        },
+        "control": {
+            "generation": generation,
+            "call_start_frame": staged.call_start.frame(),
+            "scheduled_commands": staged.commands.iter().map(|item| json!({
+                "schedule_offset_frames": item.schedule.offset_frames,
+                "absolute_apply_frame": item.absolute_apply.frame(),
+                "correlation": item.correlation.get(),
+            })).collect::<Vec<_>>(),
+            "conversion_evidence": staged.conversions.iter().map(|conversion| json!({
+                "role": format!("{:?}", conversion.role),
+                "beat": conversion.beat.to_string(),
+                "media": conversion.media.value(),
+            })).collect::<Vec<_>>(),
+            "receipts": correlated.iter().map(|receipt| receipt_json(receipt)).collect::<Vec<_>>(),
+        },
+        "legacy_regression_expectation": if positive_control {
+            "control remains exact because the first continuation length is an integer number of project ticks"
+        } else if boundary == 1 {
+            "legacy nearest-even projection rewound the exact click one frame early"
+        } else {
+            "legacy nearest-even projection delayed or duplicated the exact click"
+        },
+        "verdict": "pass",
+    })
+}
+
+fn rf1220_rows(probe: &FixtureProbe, runner_env: &str, runner_stem: &str) -> Vec<Value> {
+    vec![
+        rf1220_row(probe, runner_env, runner_stem, 128, 100, true),
+        rf1220_row(probe, runner_env, runner_stem, 100, 1, false),
+        rf1220_row(probe, runner_env, runner_stem, 100, 99, false),
+    ]
+}
+
 fn exercise_format(probe: &FixtureProbe, runner_env: &str, runner_stem: &str) {
     let InstrumentRun {
         mut app,
@@ -580,6 +772,7 @@ fn exercise_format(probe: &FixtureProbe, runner_env: &str, runner_stem: &str) {
         provenance,
     } = instrument_run(probe, runner_env, runner_stem, "production-musical");
     let run = execute_musical_run(&mut app, &engine, processor);
+    let rf1220_rows = rf1220_rows(probe, runner_env, runner_stem);
 
     println!(
         "tim03-l1-production-musical-transport {}",
@@ -616,6 +809,11 @@ fn exercise_format(probe: &FixtureProbe, runner_env: &str, runner_stem: &str) {
                 "frames_per_block": BLOCK_FRAMES,
             },
             "positive_cases": run.positives,
+            "rf1220_ppqn480_to_ppqn960_regression": {
+                "positive_control": "W128/B100",
+                "regression_rows": ["W100/B1", "W100/B99"],
+                "rows": rf1220_rows,
+            },
             "dynamic_cases": {
                 "valid_tempo_edit_before_measured_transport": run.dynamic_before_measured,
                 "valid_tempo_edit_while_playing": run.dynamic_while_playing,
