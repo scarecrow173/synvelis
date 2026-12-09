@@ -396,4 +396,15 @@ describe("CI workflow: Linux-only shared lint with native OS-L1 coverage", () =>
       assert.ok(!step.includes("--skip"), j + " guard must not gain a skip filter");
     }
   });
+
+  it("keeps the MSRV workspace test on the CI profile only under MISE_ENV=ci", () => {
+    const mise = readFileSync(new URL("../mise.toml", import.meta.url), "utf8");
+    const at = mise.indexOf("[tasks.test-msrv]\n");
+    assert.ok(at >= 0, "missing tasks.test-msrv");
+    const next = mise.indexOf("\n[tasks.", at + 1);
+    const task = mise.slice(at, next < 0 ? mise.length : next);
+    assert.ok(task.includes("mise exec rust@1.89.0 -- cargo test --workspace --locked"), "MSRV toolchain or workspace test selection changed");
+    assert.ok(task.includes('{% if env.MISE_ENV is defined and env.MISE_ENV == "ci" %} --profile ci{% endif %}'), "test-msrv must select the CI profile only in CI");
+    assert.ok(task.includes("CARGO_INCREMENTAL"), "test-msrv must pin CI incremental compilation off");
+  });
 });
