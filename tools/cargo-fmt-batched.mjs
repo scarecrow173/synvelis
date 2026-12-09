@@ -5,24 +5,89 @@ import { fileURLToPath } from "node:url";
 
 export const FILE_ARGS_LEN_MAX = 24_000;
 
-function pathKey(filePath) {
-  const resolved = path.resolve(filePath);
-  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
-}
-
-function canonicalize(filePath) {
-  try {
-    return realpathSync.native(filePath);
-  } catch {
-    return path.resolve(filePath);
+export function cargoCanonicalPath(filePath) {
+  const normalized = path.normalize(filePath);
+  if (process.platform !== "win32") {
+    return normalized;
   }
+
+  const windowsPath = normalized.replaceAll("/", "\\");
+  if (windowsPath.startsWith("\\\\?\\")) {
+    return windowsPath;
+  }
+  if (/^[A-Za-z]:\\/.test(windowsPath)) {
+    return `\\\\?\\${windowsPath}`;
+  }
+  if (windowsPath.startsWith("\\\\")) {
+    return `\\\\?\\UNC\\${windowsPath.slice(2)}`;
+  }
+  return windowsPath;
 }
 
-function comparePaths(left, right) {
+function pathComponents(filePath) {
+  const canonicalPath = cargoCanonicalPath(filePath);
+  if (process.platform !== "win32") {
+    const root = canonicalPath.startsWith("/") ? ["/"] : [];
+    const rest = canonicalPath.replace(/^\/+/, "");
+    return [...root, ...rest.split("/").filter(Boolean)];
+  }
+
+  let prefix = "";
+  let rest = canonicalPath;
+  if (canonicalPath.startsWith("\\\\?\\UNC\\")) {
+    const uncParts = canonicalPath.slice("\\\\?\\UNC\\".length).split("\\");
+    prefix = `\\\\?\\UNC\\${uncParts[0]}\\${uncParts[1] ?? ""}`;
+    rest = uncParts.slice(2).join("\\");
+  } else if (canonicalPath.startsWith("\\\\?\\")) {
+    prefix = canonicalPath.slice(0, "\\\\?\\C:".length);
+    rest = canonicalPath.slice(prefix.length);
+  } else if (/^[A-Za-z]:/.test(canonicalPath)) {
+    prefix = canonicalPath.slice(0, 2);
+    rest = canonicalPath.slice(2);
+  }
+
+  rest = rest.replace(/^\\+/, "");
+  return [prefix, "\\", ...rest.split("\\").filter(Boolean)];
+}
+
+function compareValues(left, right) {
   if (left === right) {
     return 0;
   }
   return left < right ? -1 : 1;
+}
+
+export function compareTargetPaths(left, right) {
+  const leftComponents = pathComponents(left);
+  const rightComponents = pathComponents(right);
+  const sharedLength = Math.min(leftComponents.length, rightComponents.length);
+  for (let index = 0; index < sharedLength; index += 1) {
+    const result = compareValues(leftComponents[index], rightComponents[index]);
+    if (result !== 0) {
+      return result;
+    }
+  }
+  return compareValues(leftComponents.length, rightComponents.length);
+}
+
+function pathIdentityKey(filePath) {
+  return pathComponents(filePath).join("\0");
+}
+
+function canonicalize(filePath) {
+  try {
+    return cargoCanonicalPath(realpathSync.native(filePath));
+  } catch {
+    return cargoCanonicalPath(path.resolve(filePath));
+  }
+}
+
+function targetFromMetadata(target) {
+  return {
+    path: canonicalize(target.src_path),
+    edition: String(target.edition),
+    kind: String(target.kind?.[0] ?? ""),
+  };
 }
 
 export function addTargetsFromMetadata(
@@ -30,20 +95,25 @@ export function addTargetsFromMetadata(
   targets,
   visitedDependencyNames,
   readMetadata,
+  duplicateTargets = [],
 ) {
   const metadataManifestKeys = new Set(
-    (metadata.packages ?? []).map((pkg) => pathKey(pkg.manifest_path)),
+    (metadata.packages ?? []).map((pkg) => pathIdentityKey(pkg.manifest_path)),
   );
 
   for (const pkg of metadata.packages ?? []) {
-    for (const target of pkg.targets ?? []) {
-      const canonicalPath = canonicalize(target.src_path);
-      const key = pathKey(canonicalPath);
-      if (!targets.has(key)) {
-        targets.set(key, {
-          path: canonicalPath,
-          edition: String(target.edition),
+    for (const metadataTarget of pkg.targets ?? []) {
+      const target = targetFromMetadata(metadataTarget);
+      const key = pathIdentityKey(target.path);
+      const kept = targets.get(key);
+      if (kept) {
+        duplicateTargets.push({
+          path: target.path,
+          kept: { edition: kept.edition, kind: kept.kind },
+          skipped: { edition: target.edition, kind: target.kind },
         });
+      } else {
+        targets.set(key, target);
       }
     }
 
@@ -52,7 +122,7 @@ export function addTargetsFromMetadata(
         continue;
       }
       const manifestPath = path.join(dependency.path, "Cargo.toml");
-      if (!existsSync(manifestPath) || metadataManifestKeys.has(pathKey(manifestPath))) {
+      if (!existsSync(manifestPath) || metadataManifestKeys.has(pathIdentityKey(manifestPath))) {
         continue;
       }
       visitedDependencyNames.add(dependency.name);
@@ -61,6 +131,7 @@ export function addTargetsFromMetadata(
         targets,
         visitedDependencyNames,
         readMetadata,
+        duplicateTargets,
       );
     }
   }
@@ -68,10 +139,26 @@ export function addTargetsFromMetadata(
   return targets;
 }
 
+export function collectTargetInventory(readMetadata) {
+  const insertionOrderTargets = new Map();
+  const duplicateTargets = [];
+  addTargetsFromMetadata(
+    readMetadata(null),
+    insertionOrderTargets,
+    new Set(),
+    readMetadata,
+    duplicateTargets,
+  );
+  return {
+    targets: [...insertionOrderTargets.values()].sort((left, right) =>
+      compareTargetPaths(left.path, right.path),
+    ),
+    duplicateTargets,
+  };
+}
+
 export function collectTargets(readMetadata) {
-  const targets = new Map();
-  addTargetsFromMetadata(readMetadata(null), targets, new Set(), readMetadata);
-  return [...targets.values()].sort((left, right) => comparePaths(left.path, right.path));
+  return collectTargetInventory(readMetadata).targets;
 }
 
 export function planRustfmtBatches(targets, maxFileArgsChars = FILE_ARGS_LEN_MAX) {
@@ -166,7 +253,7 @@ export function runRustfmtBatches(
     }
     const result = spawnSync(
       rustfmtBin,
-      ["--edition", batch.edition, ...rustfmtArgs, ...batch.files],
+      [...batch.files, "--edition", batch.edition, ...rustfmtArgs],
       { stdio: "inherit" },
     );
     if (result.error) {
