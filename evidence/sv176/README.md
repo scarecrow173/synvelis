@@ -38,7 +38,7 @@
 ## PD-01/PD-02 blocker gate
 
 - `pd-01-02-native-dock-blocker-gate.md` と `pd-01-02-native-dock-gate.{jsonl,summary.json}` は `sv176-pd-native-dock-gate/v2` の blocker oracle 証跡である。`execution: pass` は current unsupported blocker shape の検証成功を意味し、Native Dock pass ではない。
-- negative control の入口は `mise run test-pd-native-dock-gate-negative`。runner missing の実 lane control は `pd-01-02-native-dock-gate.negative-runner-missing.summary.json` に記録する。
+- negative control の入口は `mise run test-pd-native-dock-gate-negative`。wrong-source ingestion と missing artifact identity を含む deterministic controls に加え、runner missing の実 lane control は `pd-01-02-native-dock-gate.negative-runner-missing.summary.json` に記録する。
 
 ## 未実施・除外
 

@@ -2,7 +2,7 @@
 
 Date: 2026-12-10. Lane: `test-pd-native-dock-gate`. Status: **executed blocker gate — PD-01/PD-02 Native Dock は Unsupported。`execution: pass` は Native Dock pass ではない。**
 
-この evidence は、ruviform resolved SHA `4370bd7cebfb53b21e2e196a2e53580b5c3f9524`・synvelis SHA `f8ce42fe6a82a7ce713ca05da925b96028e00f5e` で、PD-01/PD-02 が現在どこで fail-closed になるかを production composition に沿って再実行可能な形で固定する。schema は `sv176-pd-native-dock-gate/v2`。`execution: pass` は blocker oracle が fresh な typed evidence を検証したことだけを意味し、Native Dock capability の Pass ではない。
+この evidence は、ruviform resolved SHA `4370bd7cebfb53b21e2e196a2e53580b5c3f9524`・synvelis SHA `32ed89398824d9e23e98e82d6b765b748ab544de` で、PD-01/PD-02 が現在どこで fail-closed になるかを production composition に沿って再実行可能な形で固定する。schema は `sv176-pd-native-dock-gate/v2`。`execution: pass` は blocker oracle が fresh な typed evidence を検証したことだけを意味し、Native Dock capability の Pass ではない。
 
 ## 結論
 
@@ -31,13 +31,13 @@ machine-readable 証跡:
 - `evidence/sv176/pd-01-02-native-dock-gate.summary.json`
 - `evidence/sv176/pd-01-02-native-dock-gate.negative-runner-missing.summary.json`
 
-run header は OS `win32`、arch `x64`、ruviform resolved SHA `4370bd7cebfb53b21e2e196a2e53580b5c3f9524`、synvelis SHA `f8ce42fe6a82a7ce713ca05da925b96028e00f5e` を記録する。この SHA は hardened gate implementation commit であり、後続の docs/evidence commit は runner や tested Rust code を変更しない。したがって machine-readable artifact の code-under-test identity はこの SHA で固定できる。本 evidence は blocker の内容と再現入口を固定するもので、PR HEAD 全体の acceptance ledger ではない。
+run header は OS `win32`、arch `x64`、ruviform resolved SHA `4370bd7cebfb53b21e2e196a2e53580b5c3f9524`、synvelis SHA `32ed89398824d9e23e98e82d6b765b748ab544de` を記録する。この SHA は hardened gate implementation commit であり、後続の docs/evidence commit は runner や tested Rust code を変更しない。したがって machine-readable artifact の code-under-test identity はこの SHA で固定できる。本 evidence は blocker の内容と再現入口を固定するもので、PR HEAD 全体の acceptance ledger ではない。
 
 ## v2 schema と fail-closed 契約
 
 v2 では、lane は実行前に `target/pd-native-dock-gate/work/{l0,l1,logs}` を削除して再作成する。前回実行の `*.jsonl` は ingest されない。
 
-required case は次の 4 件である。各 case について current row exactly-one を要求し、missing、duplicate、malformed、stale/foreign provenance、`notrun`、`pass`、`fail`、`native_dock_pass` や axis の shape drift があれば `execution: fail` summary を書いて nonzero exit になる。
+required case は次の 4 件である。各 case について `(case name, source)` pair の exact match で current row exactly-one を要求し、wrong-source ingestion、missing、duplicate、malformed、stale/foreign provenance、`notrun`、`pass`、`fail`、artifact identity の欠落・不一致、`native_dock_pass` や axis の shape drift があれば `execution: fail` summary を書いて nonzero exit になる。同じ case name が別 source にあっても required leg を満たさない。
 
 1. `production-l0-endpoint-vst3`
 2. `production-l0-endpoint-clap`
@@ -46,11 +46,13 @@ required case は次の 4 件である。各 case について current row exact
 
 row provenance は正規化せず、schema で明示する。L0 row は gate 直接証跡として `run_id = sv176-pd-native-dock-gate`、`scenario = sv176.pd-native-dock-gate` を持つ。L1 row は nested probe 証跡として `run_id = rf631-plugin-dock`、`scenario = sv176-plugin-dock-probe` を持つ。統合 JSONL は元 row を保持したまま `pd_gate` object を付加し、gate run identity、evidence level、row provenance、evidence file/line を分離する。したがって L1 row の `rf631-plugin-dock` は upstream probe vocabulary の provenance であり、gate run id ではない。
 
+artifact identity も schema の `artifact_identity_contract` で明示する。L0 row では `observed.plugin_artifact.{path,sha256,plugin_id,name,vendor,version}`、L1 row では `observed.artifact`、`observed.artifact_sha256`、`observed.descriptor.{id,name,vendor,version}` を必須とする。`path` は nonempty string、`sha256` は lowercase 64 hex、descriptor/plugin id・name・vendor・version は required case が使う fixture plugin の stable identity と一致しなければならない。build ごとに変わり得る path と sha256 は存在と形式を検証し、stable metadata は期待値と照合する。これらが欠けた row は blocker evidence に昇格しない。
+
 summary の `pd_native_dock` と axes は row evidence から導出する。ただし lane が受け入れるのは現行の unsupported blocker shape だけであり、shape を満たさない row は derive 前に oracle fail にする。`execution: pass` は「現行 blocker の再現と分類が成功した」という lane execution の結果であり、PD-01/PD-02 の Native Dock pass ではない。summary では `pd_native_dock.*.verdict = unsupported`、`native_dock_pass = false`、window/pixel/focus/RT axes = `notrun` である。
 
 ## negative control
 
-決定的な oracle control は `mise run test-pd-native-dock-gate-negative` に固定した。node:test suite は positive control に加えて、stale/foreign provenance row、artifact/runner missing が作る `notrun` row、required/non-required row の unexpected `pass`、malformed JSONL、duplicate row、missing row、`native_dock_pass`/axis drift を再現し、いずれも lane が nonzero exit の `execution: fail` になることを確認する。stale artifact の delete/recreate 自体も同じ suite で確認する。
+決定的な oracle control は `mise run test-pd-native-dock-gate-negative` に固定した。node:test suite は positive control に加えて、stale/foreign provenance row、wrong-source ingestion、missing artifact identity、artifact/runner missing が作る `notrun` row、required/non-required row の unexpected `pass`、malformed JSONL、duplicate row、missing row、`native_dock_pass`/axis drift を再現し、いずれも lane が nonzero exit の `execution: fail` になることを確認する。stale artifact の delete/recreate 自体も同じ suite で確認する。
 
 実 lane の runner-missing control として次を実行し、exit 1 を確認した。
 
@@ -59,6 +61,8 @@ SYNVELIS_TIM03_L1_VST3_RUNNER=/definitely/missing/synvelis-plugin-test-vst3-l1-r
 ```
 
 この control では cargo test 側が `notrun` row を書いて exit 0 でも、oracle が `production-same-instance-vst3-test_editor` を current unsupported blocker shape として受け取らず、`evidence/sv176/pd-01-02-native-dock-gate.negative-runner-missing.summary.json` のとおり `execution: fail` で閉じる。この fail は製品の新規不具合ではなく、gate が missing runner evidence を blocker evidence に昇格しなかったことを示す。
+
+runner-missing control は `SYNVELIS_PD_GATE_OUT` を指定せずに実行する。したがって oracle が書く一次出力は `target/pd-native-dock-gate/pd-01-02-native-dock-gate.summary.json` であり、その summary の `output.summary` もこの target path を指す。`evidence/sv176/pd-01-02-native-dock-gate.negative-runner-missing.summary.json` は、その target summary を内容変更なしに byte-for-byte copy した監査用記録である。copy 後に target 側が後続 lane で上書きされても、evidence 側の記録は今回の negative control の fail summary を保持する。
 
 ## artifact identity と verdict
 
