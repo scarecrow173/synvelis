@@ -421,10 +421,12 @@ fn sf03_01_lower_semantic_topology_deterministic() {
     assert_eq!(format!("{:?}", a.spec), format!("{:?}", b.spec));
     assert_eq!(a.source_map, b.source_map);
 
-    // Topology: device sink + master fader + track fader + playback = 4 nodes.
-    assert_eq!(a.spec.nodes().len(), 4);
-    // Edges: clip→track-in, track-out→master-in, master-out→sink.
-    assert_eq!(a.spec.connections().len(), 3);
+    // Topology: device sink + terminal non-finite boundary + master fader +
+    // track fader + playback = 5 nodes.
+    assert_eq!(a.spec.nodes().len(), 5);
+    // Edges: clip→track-in, track-out→master-in, master-out→terminal-in,
+    // terminal-out→sink.
+    assert_eq!(a.spec.connections().len(), 4);
 
     // SourceMap resolutions.
     let track_strip = strip_of_track(project, track);
@@ -703,8 +705,8 @@ fn sf03_03b_disabled_connection_not_lowered() {
         lowered.source_map.connections[&conn_id],
         MappingResolution::NotLowered(synvelis_project::NotLoweredReason::DisabledConnection)
     ));
-    // Only master→sink edge remains.
-    assert_eq!(lowered.spec.connections().len(), 2);
+    // Only clip→track-in, master→terminal, and terminal→sink edges remain.
+    assert_eq!(lowered.spec.connections().len(), 3);
 }
 
 // ---------------------------------------------------------------- SF-ACT-04

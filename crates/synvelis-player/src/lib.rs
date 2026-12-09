@@ -32,6 +32,7 @@ pub mod monitor;
 pub mod monitor_engine;
 pub mod monitor_rt;
 pub mod musical_transport;
+pub mod nonfinite_output;
 pub mod plugin_state;
 pub mod probe;
 pub mod probe_compare;
@@ -88,6 +89,10 @@ pub use monitor_rt::{
 };
 pub use musical_transport::{
     MusicalTransportError, PlanMusicalTransport, compile_project_musical_transport,
+};
+pub use nonfinite_output::{
+    DEFAULT_NONFINITE_NOTIFICATION_CAPACITY, NonFiniteOutputConfig, NonFiniteOutputConfigError,
+    NonFiniteOutputStats,
 };
 pub use plugin_state::{PluginStateEndpoint, PluginStateHost};
 pub use probe::{ProbeRequestError, ProbeSession};

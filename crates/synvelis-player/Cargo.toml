@@ -24,6 +24,7 @@ ruviform-io-wav.workspace = true
 ruviform-graph.workspace = true
 ruviform-audio.workspace = true
 ruviform-audio-core.workspace = true
+ruviform-dsp.workspace = true
 ruviform-rt.workspace = true
 ruviform-plugin-core.workspace = true
 ruviform-plugin-host.workspace = true

@@ -46,12 +46,13 @@ use ruviform_audio::typed::{
     SharedStatusSnapshot, Slot,
 };
 use ruviform_audio_core::AudioFormat;
+use ruviform_audio_core::NonFiniteBlockReport;
 use ruviform_graph::{
     GraphProject, GraphSpec, NodeId, NodeSpec, PortId, PrepareError, ValidationError,
 };
 use ruviform_media_core::TimeBase;
 use ruviform_media_reader::{PrefetchHandle, PrefetchProducer, PumpOutcome, SourceFrame};
-use ruviform_rt::RtContext;
+use ruviform_rt::{Consumer, RtContext, channel};
 
 use synvelis_project::BuildMode;
 use synvelis_project::{
@@ -70,6 +71,10 @@ use crate::host::{
 };
 use crate::lowering::{
     CompSkipReason, EngineConfig, NodeContent, PlaybackBinding, SkippedPlayback,
+};
+use crate::nonfinite_output::{
+    NonFiniteOutputConfig, NonFiniteOutputConfigError, NonFiniteOutputProcessor,
+    NonFiniteOutputStats, SharedNonFiniteTelemetry,
 };
 use crate::probe::{ProbeRequestError, ProbeSession};
 use crate::process_boundary::BoundarySessionSpec;
@@ -177,6 +182,8 @@ pub struct PreparedRouting {
     /// `publish` rejects the bundle when the live host generation
     /// has moved (`PluginCapabilityChanged`).
     host_capability_generation: u64,
+    /// Non-RT consumer for this generation's terminal-output event ring.
+    nonfinite_events: Option<Consumer<NonFiniteBlockReport>>,
 }
 
 /// The outcome of [`RoutingEngine::prepare`]: either a freshly
@@ -242,6 +249,8 @@ struct StagedBuild {
     seek_nonces: Vec<Arc<AtomicU64>>,
     drain_nonces: Vec<Arc<AtomicU64>>,
     stats: Vec<(NodeContent, Arc<PlaybackStats>)>,
+    /// Non-RT consumer for this generation's terminal-output event ring.
+    nonfinite_events: Option<Consumer<NonFiniteBlockReport>>,
 }
 
 /// The clip half of a [`StagedBuild`] — [`RoutingEngine::stage_playbacks`]
@@ -379,6 +388,14 @@ pub struct RoutingEngine {
     /// at the next publish, and all non-active generations release
     /// once a newer generation is RT-observed.
     connections: BTreeMap<u64, Vec<RetainedConnection>>,
+    /// Preparation-time terminal device-output non-finite policy.
+    nonfinite_config: NonFiniteOutputConfig,
+    /// Cumulative terminal-output counters shared by every generation.
+    nonfinite_telemetry: Arc<SharedNonFiniteTelemetry>,
+    /// Continuous output-stream frame position shared by every generation.
+    nonfinite_output_frames: Arc<AtomicU64>,
+    /// Generation-scoped non-RT consumers for terminal-output event rings.
+    nonfinite_events: BTreeMap<u64, Consumer<NonFiniteBlockReport>>,
     /// Node-cursor domain tracking for [`Self::run_observed`]: the
     /// generation the last processed block ran under and the node
     /// frame the next block's callback head starts at. Plugin nodes
@@ -458,6 +475,31 @@ impl RoutingEngine {
         instance: RuntimeInstanceId,
         epoch: RuntimeClockEpochRef,
     ) -> Self {
+        Self::new_inner(engine, instance, epoch, NonFiniteOutputConfig::default())
+    }
+
+    /// Creates an engine with a caller-selected terminal device-output
+    /// non-finite policy fixed before any RT callback starts.
+    ///
+    /// # Errors
+    /// [`NonFiniteOutputConfigError`] when the replacement, notification
+    /// capacity, or policy is invalid.
+    pub fn new_with_non_finite_output(
+        engine: EngineConfig,
+        instance: RuntimeInstanceId,
+        epoch: RuntimeClockEpochRef,
+        nonfinite: NonFiniteOutputConfig,
+    ) -> Result<Self, NonFiniteOutputConfigError> {
+        nonfinite.validate()?;
+        Ok(Self::new_inner(engine, instance, epoch, nonfinite))
+    }
+
+    fn new_inner(
+        engine: EngineConfig,
+        instance: RuntimeInstanceId,
+        epoch: RuntimeClockEpochRef,
+        nonfinite: NonFiniteOutputConfig,
+    ) -> Self {
         let config = CompilerConfig {
             max_frames: engine.block_frames,
             ..CompilerConfig::default()
@@ -504,6 +546,10 @@ impl RoutingEngine {
             ledger: Ledger::default(),
             host: Box::new(StaticProcessorHost::new()),
             connections: BTreeMap::new(),
+            nonfinite_config: nonfinite,
+            nonfinite_telemetry: Arc::new(SharedNonFiniteTelemetry::default()),
+            nonfinite_output_frames: Arc::new(AtomicU64::new(0)),
+            nonfinite_events: BTreeMap::new(),
             observe_gen: 0,
             observe_head: 0,
         }
@@ -605,6 +651,7 @@ impl RoutingEngine {
             seek_nonces,
             drain_nonces,
             stats,
+            nonfinite_events,
         } = staged;
 
         self.project_rt
@@ -642,6 +689,7 @@ impl RoutingEngine {
             spec,
             node_roles: _,
             inserts: _,
+            nonfinite_output: _,
         } = lowered;
         self.ledger.planned_generation = Some(generation);
         self.record_state(
@@ -668,6 +716,7 @@ impl RoutingEngine {
             stats,
             connections,
             host_capability_generation,
+            nonfinite_events,
         })))
     }
 
@@ -831,6 +880,23 @@ impl RoutingEngine {
                 }
             }
         }
+        let mut nonfinite_events = None;
+        if let Some(binding) = lowered.nonfinite_output {
+            let (producer, consumer) = channel(self.nonfinite_config.notification_capacity);
+            let channels = usize::try_from(port_format.layout.channels())
+                .map_err(|_| self.fail(request, key, RoutingFault::InvalidRouting))?;
+            let processor = NonFiniteOutputProcessor::prepare(
+                self.nonfinite_config,
+                channels,
+                self.engine.block_frames,
+                producer,
+                Arc::clone(&self.nonfinite_telemetry),
+                Arc::clone(&self.nonfinite_output_frames),
+            )
+            .map_err(|_| self.fail(request, key, RoutingFault::InvalidRouting))?;
+            pending.insert(binding.node_id, Box::new(processor));
+            nonfinite_events = Some(consumer);
+        }
         Ok(StagedBuild {
             pending,
             connections,
@@ -839,6 +905,7 @@ impl RoutingEngine {
             seek_nonces: staged.seek_nonces,
             drain_nonces: staged.drain_nonces,
             stats: staged.stats,
+            nonfinite_events,
         })
     }
 
@@ -1005,6 +1072,7 @@ impl RoutingEngine {
             return Err(self.blocked(request_id, &key, RoutingFault::Superseded));
         }
 
+        let nonfinite_events = prepared.nonfinite_events;
         match self.graph.publish(prepared.compiled) {
             Ok(()) => {
                 self.bindings = prepared.playbacks;
@@ -1041,6 +1109,10 @@ impl RoutingEngine {
                 let active = self.graph.status().snapshot().active_generation;
                 self.connections
                     .retain(|g, _| *g == generation || *g == active);
+                self.retire_nonfinite_events_except(active, generation);
+                if let Some(consumer) = nonfinite_events {
+                    self.nonfinite_events.insert(generation, consumer);
+                }
                 self.ledger.published_generation = Some(generation);
                 self.ledger.published_request_id = Some(request_id);
                 // The publish gate already proved this equals the
@@ -1669,6 +1741,36 @@ impl RoutingEngine {
         self.cursor
     }
 
+    /// Drains pending fixed-size terminal-output non-finite reports.
+    ///
+    /// Reports are ordered by continuous output-stream frame. A full
+    /// generation ring drops newer RT records; records still pending when
+    /// their generation retires are also counted as dropped. Observe both
+    /// loss classes through [`NonFiniteOutputStats::dropped_notifications`].
+    ///
+    /// **RT contract:** non-RT only — allocates the returned vector and
+    /// may update activation evidence.
+    #[allow(clippy::must_use_candidate)]
+    pub fn drain_non_finite_events(&mut self) -> Vec<NonFiniteBlockReport> {
+        self.observe_activation();
+        let mut reports = Vec::new();
+        for consumer in self.nonfinite_events.values_mut() {
+            while let Ok(report) = consumer.try_pop() {
+                reports.push(report);
+            }
+        }
+        reports.sort_by_key(|report| report.first_frame);
+        reports
+    }
+
+    /// Reads the cumulative terminal-output non-finite counters.
+    ///
+    /// **RT contract:** non-RT only — monitoring accessor.
+    #[must_use]
+    pub fn non_finite_stats(&self) -> NonFiniteOutputStats {
+        self.nonfinite_telemetry.snapshot()
+    }
+
     /// Per-content playback stats of the active plan.
     #[must_use]
     pub fn stats(&self) -> &[(NodeContent, Arc<PlaybackStats>)] {
@@ -1707,6 +1809,26 @@ impl RoutingEngine {
         })
     }
 
+    /// Retires generation-scoped event consumers that can no longer
+    /// produce useful activation-era reports. Undrained records in a
+    /// retired generation are counted as dropped notification evidence;
+    /// the counter is shared, non-RT-adjusted telemetry, so the loss is
+    /// never silent.
+    fn retire_nonfinite_events_except(&mut self, keep_a: u64, keep_b: u64) {
+        let consumers = std::mem::take(&mut self.nonfinite_events);
+        let mut dropped = 0_u64;
+        for (generation, mut consumer) in consumers {
+            if generation == keep_a || generation == keep_b {
+                self.nonfinite_events.insert(generation, consumer);
+            } else {
+                while consumer.try_pop().is_ok() {
+                    dropped += 1;
+                }
+            }
+        }
+        self.nonfinite_telemetry.record_dropped(dropped);
+    }
+
     /// Compares the RT-observed active generation against the pending
     /// publish and, on agreement after real frames, transitions the
     /// receipt to `Active` and records last-good.
@@ -1735,6 +1857,7 @@ impl RoutingEngine {
         // so every other generation's plan is retired and its host
         // instances tear down.
         self.connections.retain(|g, _| *g == generation);
+        self.retire_nonfinite_events_except(generation, generation);
         self.record_state(
             Some(request_id),
             Some(key),
@@ -1987,6 +2110,18 @@ impl RoutingControl {
     #[must_use]
     pub const fn device_input(&self) -> Option<PortId> {
         self.engine.device_input()
+    }
+
+    /// Drains pending terminal-output non-finite reports on the non-RT owner.
+    #[allow(clippy::must_use_candidate)]
+    pub fn drain_non_finite_events(&mut self) -> Vec<NonFiniteBlockReport> {
+        self.engine.drain_non_finite_events()
+    }
+
+    /// Reads cumulative terminal-output non-finite counters.
+    #[must_use]
+    pub fn non_finite_stats(&self) -> NonFiniteOutputStats {
+        self.engine.non_finite_stats()
     }
 
     /// Per-content playback statistics.
