@@ -15,3 +15,5 @@ synvelis#232 棚卸し slice（AC1 台帳 + AC2 機能対応表 + AC5 分類規�
 | `grep-tools.txt` | `tools/` の webview/wry/tao ヒット |
 | `ls-files-ui.txt` | `git ls-files ui/`（追跡対象 34 ファイル） |
 | `ls-files-mockups-assets.txt` | `git ls-files 'docs/mockups/**' 'assets/**'`（12 ファイル） |
+| `removal-gate-assessment.md` | 物理撤去 gate の evidence 査読・撤去不可判定・不足 evidence と owner（2026-12-09） |
+| `sv-os-real-lane-probe.jsonl` | 2026-12-09 Windows real-os lane probe。SV-OS-01 input/pixel augmentation は `NotRun`、SV-OS-02〜05 は non-claiming semantic Pass |

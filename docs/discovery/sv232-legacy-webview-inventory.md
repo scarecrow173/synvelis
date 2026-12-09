@@ -265,3 +265,7 @@ rollback・例外ルールの初版。最終台帳は撤去実行時に確定す
   記録済みの後続 slice）。
 - `docs/discovery/README.md`（生成 index）の同期は本 slice の範囲外 —
   Coordinator が統合時に整備する。
+
+## 2026-12-09 物理撤去 gate 判定 addendum
+
+現行 evidence の査読結果、物理撤去は正当化されない。詳細な判定、機能ごとの根拠、不足 evidence と owner は `evidence/sv232/removal-gate-assessment.md` を正本とする。本台帳の分類と歴史記録は変更せず、bin/feature/frontend/mise/CI/tool/dependency の撤去も行わない。
