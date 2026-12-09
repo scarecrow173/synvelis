@@ -1,0 +1,5 @@
+[lint] $ if [ "$#" -lt 1 ]; then
+    Checking synvelis-project v0.1.0 (G:\orca\workspaces\synvelis\sv760-vcs-fault-matrix\crates\synvelis-project)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 13.38s
+mbx[cache]: 0 hits, 73 misses; 0 B downloaded, 0 B uploaded, 9.6 MiB stored locally
+mbx[savings]: 26.7 TiB logical of outputs had survived their checkouts. an unnatural state, now corrected.
