@@ -82,6 +82,10 @@ run = "cargo test --locked -p synvelis-library --test vcs_w06_git vcsw_fault_02_
 description = "Build the test-only TIM-03 L1 runners and run the synvelis-app L1 process oracle"
 run = "cargo build --locked -p synvelis-plugin-test-l1-runner && cargo test --locked -p synvelis-app --test tim03_l1_process_oracle -- --ignored --test-threads=1 --nocapture"
 
+[tasks.test-pd-native-dock-gate]
+description = "Run the PD-01/PD-02 native-dock blocker gate and write machine-readable evidence"
+run = "node tools/run-pd-native-dock-gate.mjs"
+
 [tasks.test-tim03-stateful-boundary]
 description = "Verify the TIM-03 real-ABI stateful process boundary and State/Unload lifecycle"
 run = '''
