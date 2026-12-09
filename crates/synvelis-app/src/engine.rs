@@ -38,7 +38,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use ruviform_audio::typed::{ProcessError, SharedStatusSnapshot};
-use ruviform_audio_core::AudioFormat;
+use ruviform_audio_core::{AudioFormat, NonFiniteBlockReport};
 use ruviform_media_core::{
     EngineFrame, MediaDuration, MediaRange, MediaTime, MidiEvent, ScheduleCorrelationToken,
     TimeBase, TransportCommand, TransportSpan,
@@ -62,8 +62,8 @@ use synvelis_player::routing_engine::{
 };
 use synvelis_player::{
     DispatchCycle, FastControlOutcome, FastControlWrite, ParamCatalog, PluginReportDrain,
-    ProbeRequestError, ReportDrainReport, SurfaceReport, TickReport, compile_midi_events,
-    instrument_node_for_clip,
+    ProbeRequestError, ReportDrainReport, SurfaceReport, TerminalNonFiniteStats, TickReport,
+    compile_midi_events, instrument_node_for_clip,
 };
 use synvelis_player::{PortId, ProcessorControl};
 use synvelis_project::trace::ProbeObservation;
@@ -573,6 +573,12 @@ pub trait SessionRoutingBackend {
     fn source_map(&self) -> Option<RoutingSourceMap>;
     /// Published device-input boundary port.
     fn device_input(&self) -> Option<PortId>;
+    /// Drains terminal-output non-finite event records.
+    fn drain_non_finite_events(&mut self) -> Vec<NonFiniteBlockReport>;
+    /// Reads cumulative terminal-output non-finite counters.
+    fn non_finite_stats(&self) -> TerminalNonFiniteStats;
+    /// Reads the terminal boundary output-frame cursor.
+    fn non_finite_output_frames(&self) -> u64;
     /// Vends one generation-scoped processor control.
     fn take_processor_control(
         &mut self,
@@ -639,6 +645,15 @@ impl SessionRoutingBackend for ProbeTraceBridge {
     }
     fn device_input(&self) -> Option<PortId> {
         self.engine().device_input()
+    }
+    fn drain_non_finite_events(&mut self) -> Vec<NonFiniteBlockReport> {
+        self.engine_mut().drain_non_finite_events()
+    }
+    fn non_finite_stats(&self) -> TerminalNonFiniteStats {
+        self.engine().non_finite_stats()
+    }
+    fn non_finite_output_frames(&self) -> u64 {
+        self.engine().non_finite_output_frames()
     }
     fn take_processor_control(
         &mut self,
@@ -714,6 +729,15 @@ impl SessionRoutingBackend for ProbeTraceControlBridge {
     }
     fn device_input(&self) -> Option<PortId> {
         self.control().device_input()
+    }
+    fn drain_non_finite_events(&mut self) -> Vec<NonFiniteBlockReport> {
+        self.control_mut().drain_non_finite_events()
+    }
+    fn non_finite_stats(&self) -> TerminalNonFiniteStats {
+        self.control().non_finite_stats()
+    }
+    fn non_finite_output_frames(&self) -> u64 {
+        self.control().non_finite_output_frames()
     }
     fn take_processor_control(
         &mut self,
@@ -1230,6 +1254,28 @@ impl<B: SessionRoutingBackend + ProbeTracePort> SessionRoutingEngine<B> {
     #[must_use]
     pub fn device_input(&self) -> Option<PortId> {
         self.inner.borrow().bridge.device_input()
+    }
+
+    /// Drains pending terminal-output non-finite event records from the
+    /// routing engine's bounded RT → non-RT rings. See
+    /// [`synvelis_player::routing_engine::RoutingEngine::drain_non_finite_events`]
+    /// for ordering and drop semantics.
+    #[allow(clippy::must_use_candidate)]
+    pub fn drain_non_finite_events(&self) -> Vec<NonFiniteBlockReport> {
+        self.inner.borrow_mut().bridge.drain_non_finite_events()
+    }
+
+    /// Reads cumulative terminal-output non-finite counters.
+    #[must_use]
+    pub fn non_finite_stats(&self) -> TerminalNonFiniteStats {
+        self.inner.borrow().bridge.non_finite_stats()
+    }
+
+    /// Reads the terminal boundary output-frame cursor. See
+    /// [`synvelis_player::routing_engine::RoutingEngine::non_finite_output_frames`].
+    #[must_use]
+    pub fn non_finite_output_frames(&self) -> u64 {
+        self.inner.borrow().bridge.non_finite_output_frames()
     }
 
     /// Reconciles the published plan's build key against the live
