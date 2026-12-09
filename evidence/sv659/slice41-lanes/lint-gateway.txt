@@ -1,0 +1,52 @@
+[lint] $ if [ "$#" -lt 1 ]; then
+    Checking synvelis-project v0.1.0 (G:\orca\workspaces\synvelis\sv659-auth-formal\crates\synvelis-project)
+    Checking synvelis-gateway v0.1.0 (G:\orca\workspaces\synvelis\sv659-auth-formal\crates\synvelis-gateway)
+    Checking synvelis-script v0.1.0 (G:\orca\workspaces\synvelis\sv659-auth-formal\crates\synvelis-script)
+    Checking synvelis-automation v0.1.0 (G:\orca\workspaces\synvelis\sv659-auth-formal\crates\synvelis-automation)
+mbx[progress]: 15s elapsed; 1 hits, 20 misses, 0 bypassed, 0 not looked up; ~10.10s compiler work saved
+error: this function has too many lines (150/100)
+   --> crates\synvelis-gateway\tests\formal_journal\policy.rs:971:1
+    |
+971 | fn scoped_effects_public_explicit_state_oracle() {
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.99.0/index.html#too_many_lines
+    = note: `-D clippy::too-many-lines` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::too_many_lines)]`
+
+error: this `if` has identical blocks
+    --> crates\synvelis-gateway\tests\formal_journal\policy.rs:1075:83
+     |
+1075 |   ...                   } else if disclose && !disclosure_allowed {
+     |  _________________________________________________________________^
+1076 | | ...                       Some(DATA_ACCESS_OUTSIDE)
+1077 | | ...                   } else if transfer && !transfer_allowed {
+     | |_______________________^
+     |
+note: same as this
+    --> crates\synvelis-gateway\tests\formal_journal\policy.rs:1077:81
+     |
+1077 |   ...                   } else if transfer && !transfer_allowed {
+     |  _______________________________________________________________^
+1078 | | ...                       Some(DATA_ACCESS_OUTSIDE)
+1079 | | ...                   } else {
+     | |_______________________^
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.99.0/index.html#if_same_then_else
+     = note: `-D clippy::if-same-then-else` implied by `-D warnings`
+     = help: to override `-D warnings` add `#[allow(clippy::if_same_then_else)]`
+
+error: consider adding a `;` to the last statement for consistent formatting
+    --> crates\synvelis-gateway\tests\formal_journal\policy.rs:1093:49
+     |
+1093 | ...                   permits += 1
+     |                       ^^^^^^^^^^^^ help: add a `;` here: `permits += 1;`
+     |
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.99.0/index.html#semicolon_if_nothing_returned
+     = note: `-D clippy::semicolon-if-nothing-returned` implied by `-D warnings`
+     = help: to override `-D warnings` add `#[allow(clippy::semicolon_if_nothing_returned)]`
+
+error: could not compile `synvelis-gateway` (test "formal_journal") due to 3 previous errors
+warning: build failed, waiting for other jobs to finish...
+mbx[cache]: 1 hits, 37 misses; 0 B downloaded, 0 B uploaded, 6.6 MiB stored locally
+mbx[savings]: 8d 3h saved across 16123 builds. put it toward something with a progress bar.
+[lint] ERROR task failed

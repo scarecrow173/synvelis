@@ -879,3 +879,26 @@ CRC より seq を先に検査する mutation は、native oracle exit 101 と `
 独立 oracle 回帰は `mise run test-formal` exit 0。Windows の `mise run fmt-check`、`mise run check/lint/test synvelis-recording`、`mise run check/lint/test synvelis-gateway` も exit 0。選択 Kani regression は `KANI_PACKAGE=synvelis-recording KANI_HARNESS=session_transitions_exhaustive KANI_JOBS=1` で exit 0 / runner verdict pass、0/269 failed（4 unreachable）、Verification Time 5.1481223 秒、runner elapsed 58.579 秒、shell wall-clock 61 秒だった。外側 `timeout 360` は発火していない。`mise exec -- prek run --all-files` も exit 0。
 
 この Pass を製品全体、実 filesystem 全域、byte codec、複数 stream、並行 writer、gateway commit journal、Authorization budget/revoke 並行性、liveness、K-GJ-01 残余 proof へ転用しない。commit 成功は live mutation と durable marker を意味し、project save を意味しない。AC7 の根拠は増えたが、AC3/AC6/AC12/AC13 が残るため Issue #659 は close せず、全域 Sync Commit も更新しない。
+
+## slice 41 Authorization public explicit-state oracle
+
+[boundary](slice41-authorization-explicit-state-boundary.md)、[lane logs](slice41-lanes/)、[final lane table](slice41-lane-results-final.tsv)、[mutation ledger](mutation-runs.jsonl)、[proof ledger](formal-proof-runs.jsonl) を参照する。slice 41 は GP-P08/GP-P10 の公開合成を deterministic finite explicit-state oracle `policy::scoped_effects_public_explicit_state_oracle` で接続し、残り Deferred property（GP-P11/GW-P02/GW-P03/GW-P08）の atomic action・有限境界・除外領域を boundary matrix へ固定した。対象外は Authorization budget/revoke 並行性、liveness、Dynamic/Snapshot、related graph closure、複数 resource cardinality/dedup、create/placement、effect 導出、real prepared effects、serde/Value internals、製品全体保証である。
+
+atomic action は immutable な store/oracle/clock snapshot に対する 1 回の完全な `GrantPolicy::evaluate_effects` とした。oracle は Exact scope mask 2 resource、read/write/delete 各 position 5 値（absent/member A/member B/known outside/unresolved）、unsupported、ExternalDisclosure presence × allowance、ProviderTransfer presence × allowance の 16,000 row を、production helper を呼ばない handwritten truth table と照合する。`test-formal` では gateway 64件・recording 16件が Passし、この oracle も Passした。正例・unsupported・scope denial・data-access denial の各 row へ到達し、RequestApply evaluation は `try_consume_apply` を呼ばなかった。
+
+mutation `M-SV41-PUBLIC-EFFECTS-WRITE-CHAIN-SKIP` は write effects を coverage chain から外す変異で、同 oracle は exit 101・`scope=00 write=1` row で expected `target outside grant scope` に対し `PermitForStage` を観測して検出した（[mutant](slice41-mutation-write-chain-mutant.txt)、143秒、peak memory `unmeasured`）。revert 後の `crates/synvelis-gateway/src/policy.rs` sha256 は pre-mutation と同じ `c47dec19bd1ebbdc5997cb65162beb53111b56afa61abad711bc714dd472b41d` で、同 oracle は exit 0 だった（[post-revert](slice41-mutation-write-chain-postrevert.txt)、106秒、peak memory `unmeasured`）。
+
+最終 canonical lane は次のとおり。peak memory は全件 `unmeasured`。
+
+| lane | exit / verdict | wall-clock seconds | artifact |
+| --- | --- | ---: | --- |
+| `mise run fmt-check` | 0 / Pass | 8 | [log](slice41-lanes/fmt-check-final.txt) |
+| `mise run check synvelis-gateway` | 0 / Pass | 2 | [log](slice41-lanes/check-gateway-final.txt) |
+| `mise run lint synvelis-gateway` | 0 / Pass | 2 | [log](slice41-lanes/lint-gateway-final.txt) |
+| `mise run test synvelis-gateway` | 0 / Pass | 10 | [log](slice41-lanes/test-gateway-final.txt) |
+| `mise run test-formal` | 0 / Pass | 68 | [log](slice41-lanes/test-formal-final.txt) |
+| `KANI_PACKAGE=synvelis-gateway KANI_HARNESS=policy::proofs::scoped_effects_denial_bounded KANI_JOBS=1 mise run test-formal-kani` | 0 / Pass | 280 | [log](slice41-lanes/kani-scoped-effects.txt) |
+
+selective Kani は WSL2 Ubuntu・Kani 0.68.0・CBMC 6.11.0・`KANI_JOBS=1` で、0/986 failed（1 unreachable）、4/4 cover、Verification Time 155.77654 秒、runner elapsed 279.456 秒だった。これは既存局所 ordering proof の regression であり、public explicit-state oracle そのものの solver proof ではない。timeout/external stop/OOM は発生しなかった。
+
+検証開始時の worktree HEAD は `533b2225bb95efcaff9c85f9682bcb6081554113`（origin/main と同一）だった。証跡ファイル自身を含む commit の full head SHA はその commit 内容から自己参照できないため、本ファイルには base SHA を記録し、実際の PR head SHA は PR body と worker report に full length で記録する。全域 Sync Commit は更新しない。AC6 の Authorization 境界定義と AC9/AC12 の一部は前進したが、AC3/AC6/AC12/AC13 が残るため Issue #659 は close しない。

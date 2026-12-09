@@ -696,3 +696,17 @@ slice 40 は design §8 の Recovery/ordering necessity に対し、TLA+ の代�
 | SV659-S40-S1 | `docs/specs/formal-verification.md`、`.agents/skills/verify-synvelis/SKILL.md`、[slice40 report](../../evidence/sv659/slice40-report.md)、`evidence/sv659/verification.md` の再実行方法・ verdict・境界・残留リスクが一致することを確認する。本 slice の model pass を全域 Sync Commit へ転用しない |
 
 Pass は finite model の安全性 invariant が探索済み状態空間で成立したことだけを示す。TLA+/TLC そのものの実行ではなく、byte-level codec、実ファイルシステムの全挙動、製品全体、Authorization 全体、K-GJ-01/K-RJ-01 の残余 proof を保証しない。timeout や環境不足が生じた場合は NotRun とし、negative control が検出できない checker は oracle 不十分として Fail とする。
+
+## slice 41 Authorization explicit-state/property oracle
+
+slice 41 は GP-P08/GP-P10 の公開合成を deterministic finite explicit-state oracle で検証し、Authorization Required/Deferred の残り property について atomic action・有限境界・除外領域を固定する。K-GJ-01 の残余 parent、Recovery ordering、budget/revoke 並行性、liveness は対象外である。
+
+| ID | 検証 |
+| --- | --- |
+| SV659-S41-D1 | [slice 41 boundary](../../evidence/sv659/slice41-authorization-explicit-state-boundary.md) が GP-P08/GP-P10/GP-P11/GW-P02/GW-P03/GW-P08 の必要保証、atomic action、有限境界、除外領域を示し、Authorization budget/revoke 並行性と製品全体保証を除外していることを確認する |
+| SV659-S41-O1 | `mise run test synvelis-gateway scoped_effects_public_explicit_state_oracle` が exit 0 で、16,000 row、正例・unsupported・scope denial・data-access denial の到達、RequestApply 非消費を確認する。直接 cargo 実行は補助証拠にとどめる |
+| SV659-S41-M1 | write effects を coverage chain から外す mutation を同 oracle が検出し、production file を byte exact revert した後に同 oracle が再 Pass することを diff/hash/exit evidence で確認する。Kani mutant rerun は必須としないが、非変異 head の selective Kani regression を記録する |
+| SV659-S41-R1 | `mise run fmt-check`、`mise run check/lint/test synvelis-gateway`、`mise run test-formal`、および `policy::proofs::scoped_effects_denial_bounded` の正規選択 Kani を実走し、exit code・時間・peak memory または `unmeasured`・NotRun cause を記録する |
+| SV659-S41-S1 | design/test-spec/formal spec/boundary matrix/evidence の再実行方法、verdict、境界、残留リスクが一致し、slice 41 Pass を GP-P08/GP-P10 全域や製品全体保証へ転用しないことを確認する |
+
+Pass は 16,000 row の finite explicit-state oracle と mutation negative control が実 head で成立したことだけを示す。Dynamic/Snapshot、複数 resource cardinality/dedup、create/placement、effect 導出、real prepared effects、serde/Value internals、並行 revoke/budget、liveness を保証しない。

@@ -953,6 +953,180 @@ fn issue_unbound(store: &InMemoryPolicyStore, spine: &Spine, defect: UnboundDefe
     }
 }
 
+/// Deterministic finite explicit-state oracle for the public
+/// `GrantPolicy::evaluate_effects` composition. One atomic action is one
+/// complete evaluation over an immutable store/oracle/clock snapshot; no
+/// budget, revocation, or store mutation interleaves inside that action.
+///
+/// The finite state is the Exact-scope mask over two resources (4 rows),
+/// one optional resource in each read/write/delete position (5^3 rows:
+/// absent, either in-scope candidate, known outside, unresolved), the
+/// unsupported flag, external-disclosure presence × grant allowance, and
+/// provider-transfer presence × grant allowance. The 16,000 rows are
+/// checked against a handwritten expectation that does not call the
+/// production scoped-effects helper. Multi-resource cardinality, Dynamic
+/// scope, related traversal, creates/placement, effect derivation, and
+/// concurrent budget/revoke ordering remain outside this oracle.
+#[allow(clippy::too_many_lines)] // exhaustive finite matrix stays in one oracle for auditability
+#[test]
+fn scoped_effects_public_explicit_state_oracle() {
+    let spine = fixed_budget_spine();
+    let member_a = ResourceRef::Source(SourceId::new(9));
+    let member_b = ResourceRef::Source(SourceId::new(10));
+    let known_outside = ResourceRef::Source(SourceId::new(11));
+    let unresolved = ResourceRef::Source(SourceId::new(12));
+    let resource_for = |choice: u8| match choice {
+        0 => None,
+        1 => Some(member_a),
+        2 => Some(member_b),
+        3 => Some(known_outside),
+        4 => Some(unresolved),
+        _ => unreachable!("five resource rows"),
+    };
+    let covered = |choice: u8, scope_mask: u8| match choice {
+        0 => true,
+        1 => scope_mask & 1 != 0,
+        2 => scope_mask & 2 != 0,
+        3 | 4 => false,
+        _ => unreachable!("five resource rows"),
+    };
+
+    let mut cases = 0_usize;
+    let mut permits = 0_usize;
+    let mut unverifiable = 0_usize;
+    let mut outside_scope = 0_usize;
+    let mut data_access = 0_usize;
+
+    for scope_mask in 0_u8..4 {
+        for disclosure_allowed in [false, true] {
+            for transfer_allowed in [false, true] {
+                let mut rig = rig(spine.now, |oracle| {
+                    oracle.known(spine.project, member_a, source_attrs());
+                    oracle.known(spine.project, member_b, source_attrs());
+                    oracle.known(spine.project, known_outside, source_attrs());
+                });
+                let mut scope_resources = BTreeSet::new();
+                if scope_mask & 1 != 0 {
+                    scope_resources.insert(member_a);
+                }
+                if scope_mask & 2 != 0 {
+                    scope_resources.insert(member_b);
+                }
+                let capability = cap_ref("synvelis.transport.set-position", 0);
+                let mut grant = wide_grant(
+                    &spine,
+                    capability,
+                    ResourceScope::Exact {
+                        resources: scope_resources,
+                    },
+                    ApprovalPolicy::DelegatedApply,
+                    Some(1),
+                );
+                let mut classes = vec![
+                    DataAccessClass::MetadataRead,
+                    DataAccessClass::MediaBytesRead,
+                    DataAccessClass::StructuredContentRead,
+                    DataAccessClass::DerivedDataRead,
+                    DataAccessClass::WorkspaceSelectionRead,
+                ];
+                if disclosure_allowed {
+                    classes.push(DataAccessClass::ExternalDisclosure);
+                }
+                if transfer_allowed {
+                    classes.push(DataAccessClass::ProviderTransfer);
+                }
+                grant.data_access = DataAccessSet::of(classes);
+                issue_task(&rig.store, &spine);
+                rig.store.issue_grant(grant);
+                let req = bind_ok(
+                    &mut rig,
+                    &transport_wire(&spine, true, true),
+                    agent_caller(&spine),
+                );
+                let desc = descriptor_of(&rig, "synvelis.transport.set-position", 0);
+
+                for read in 0_u8..5 {
+                    for write in 0_u8..5 {
+                        for delete in 0_u8..5 {
+                            for unsupported in [false, true] {
+                                for disclose in [false, true] {
+                                    for transfer in [false, true] {
+                                        let effects = ScopedEffects {
+                                            unsupported: unsupported
+                                                .then(|| "opaque".to_owned())
+                                                .into_iter()
+                                                .collect(),
+                                            reads: resource_for(read).into_iter().collect(),
+                                            writes: resource_for(write).into_iter().collect(),
+                                            deletes: resource_for(delete).into_iter().collect(),
+                                            creates: vec![],
+                                            disclosures: disclose
+                                                .then_some(DataAccessClass::ExternalDisclosure)
+                                                .into_iter()
+                                                .collect(),
+                                            external_transfers: u32::from(transfer),
+                                        };
+                                        let expected = if unsupported {
+                                            Some(UNVERIFIABLE)
+                                        } else if ![read, write, delete]
+                                            .into_iter()
+                                            .all(|choice| covered(choice, scope_mask))
+                                        {
+                                            Some(OUTSIDE_SCOPE)
+                                        } else if (disclose && !disclosure_allowed)
+                                            || (transfer && !transfer_allowed)
+                                        {
+                                            Some(DATA_ACCESS_OUTSIDE)
+                                        } else {
+                                            None
+                                        };
+
+                                        let decision = rig.policy.evaluate_effects(
+                                            &req,
+                                            AuthorizationStage::RequestApply,
+                                            &desc,
+                                            &effects,
+                                        );
+                                        assert_closed(&decision);
+                                        cases += 1;
+                                        match (expected, &decision) {
+                                            (None, AuthorizationDecision::PermitForStage) => {
+                                                permits += 1;
+                                            }
+                                            (
+                                                Some(reason),
+                                                AuthorizationDecision::Deny { reason: actual },
+                                            ) if actual == reason => {
+                                                if reason == UNVERIFIABLE {
+                                                    unverifiable += 1;
+                                                } else if reason == OUTSIDE_SCOPE {
+                                                    outside_scope += 1;
+                                                } else {
+                                                    data_access += 1;
+                                                }
+                                            }
+                                            _ => panic!(
+                                                "explicit-state row mismatch: scope={scope_mask:02b} read={read} write={write} delete={delete} unsupported={unsupported} disclose={disclose}/{disclosure_allowed} transfer={transfer}/{transfer_allowed}; expected {expected:?}, got {decision:?}"
+                                            ),
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                assert_eq!(rig.observed.spend_calls.load(Ordering::Relaxed), 0);
+            }
+        }
+    }
+
+    assert_eq!(cases, 16_000);
+    assert!(permits > 0, "positive rows must be reachable");
+    assert!(unverifiable > 0, "unsupported rows must be reachable");
+    assert!(outside_scope > 0, "scope-denial rows must be reachable");
+    assert!(data_access > 0, "data-access rows must be reachable");
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
 

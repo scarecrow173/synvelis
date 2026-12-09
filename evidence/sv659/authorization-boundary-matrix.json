@@ -129,7 +129,8 @@
     "scoped_effects_selective_kani": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=policy::proofs::scoped_effects_denial_bounded KANI_JOBS=1 mise run test-formal-kani",
     "future_conformance": "後続でケースを formal lane または mise run test synvelis-gateway に登録。対象実装、対象ケースと決定的な入力/trace を記録して再実行。",
     "future_ordering_model": "必要性を判定してから model、設定、正規再実行入口を別 slice で登録。局所 proof の Pass では代用しない。",
-    "authorization_conformance_lane": "mise run test-formal（formal_journal::conformance を含む）。個別観測は mise run test synvelis-gateway --test formal_journal conformance::<test>。selective regression は slice 12 の 3 harness を個別に mise run test-formal-kani で実行する。"
+    "authorization_conformance_lane": "mise run test-formal（formal_journal::conformance を含む）。個別観測は mise run test synvelis-gateway --test formal_journal conformance::<test>。selective regression は slice 12 の 3 harness を個別に mise run test-formal-kani で実行する。",
+    "public_scoped_effects_explicit_state": "mise run test synvelis-gateway scoped_effects_public_explicit_state_oracle; full lane では mise run test-formal。16,000 row の public explicit-state oracle。"
   },
   "connection_profiles": {
     "bind_operation": {
@@ -406,15 +407,28 @@
         {
           "path": "docs/specs/formal-verification.md",
           "heading": "synvelis#659 slice 8 の同期点（2026-12-01）"
+        },
+        {
+          "path": "docs/designs/issue-659-verification-redesign.md",
+          "heading": "7.10 slice 41 Authorization explicit-state/property oracle"
         }
       ],
       "test_spec_refs": [
         {
           "path": "docs/test-specs/issue-659-verification-redesign.md",
           "heading": "slice 8 Authorization boundary oracle"
+        },
+        {
+          "path": "docs/test-specs/issue-659-verification-redesign.md",
+          "heading": "slice 41 Authorization explicit-state/property oracle"
         }
       ],
-      "proof_verdict": "NotRun"
+      "proof_verdict": "NotRun",
+      "slice_41_residual_boundary": {
+        "atomic_action": "immutable serde_json::Value 1 個に対する 1 回の完全な parse。",
+        "finite_boundary": "contract key + unknown key の有限表、depth/fanout cap。",
+        "excluded_regions": "raw JSON bytes、duplicate keys、巨大/深い JSON、serde/Value internals、allocation failure。"
+      }
     },
     {
       "property_id": "GW-P03",
@@ -465,15 +479,28 @@
         {
           "path": "docs/specs/formal-verification.md",
           "heading": "synvelis#659 slice 8 の同期点（2026-12-01）"
+        },
+        {
+          "path": "docs/designs/issue-659-verification-redesign.md",
+          "heading": "7.10 slice 41 Authorization explicit-state/property oracle"
         }
       ],
       "test_spec_refs": [
         {
           "path": "docs/test-specs/issue-659-verification-redesign.md",
           "heading": "slice 8 Authorization boundary oracle"
+        },
+        {
+          "path": "docs/test-specs/issue-659-verification-redesign.md",
+          "heading": "slice 41 Authorization explicit-state/property oracle"
         }
       ],
-      "proof_verdict": "NotRun"
+      "proof_verdict": "NotRun",
+      "slice_41_residual_boundary": {
+        "atomic_action": "1 回の完全な parse と accepted value に対する 1 回の独立 acceptance model 照合。",
+        "finite_boundary": "authority keys 13 + implicit literals 5 の 2^18 scan、arbitrary keys は別射影。",
+        "excluded_regions": "serde conversion、nested allow-list、args semantics、duplicate keys/depth。"
+      }
     },
     {
       "property_id": "GW-P04",
@@ -764,15 +791,28 @@
         {
           "path": "docs/specs/formal-verification.md",
           "heading": "synvelis#659 slice 8 の同期点（2026-12-01）"
+        },
+        {
+          "path": "docs/designs/issue-659-verification-redesign.md",
+          "heading": "7.10 slice 41 Authorization explicit-state/property oracle"
         }
       ],
       "test_spec_refs": [
         {
           "path": "docs/test-specs/issue-659-verification-redesign.md",
           "heading": "slice 8 Authorization boundary oracle"
+        },
+        {
+          "path": "docs/test-specs/issue-659-verification-redesign.md",
+          "heading": "slice 41 Authorization explicit-state/property oracle"
         }
       ],
-      "proof_verdict": "NotRun"
+      "proof_verdict": "NotRun",
+      "slice_41_residual_boundary": {
+        "atomic_action": "immutable serde_json::Value 1 個に対する 1 回の完全な parse。",
+        "finite_boundary": "tagged nesting depth と unknown-key 位置を cap した有限射影。",
+        "excluded_regions": "serde internals、duplicate keys、深さ・サイズ全域、allocation failure。"
+      }
     },
     {
       "property_id": "GW-P09",
@@ -1308,7 +1348,7 @@
       "bounds": "8 stage × Known/Unresolved × 所属有無、単一 resource、関連なし",
       "abstractions": "型付き ResourceRef の有限代表、所属は同じ production 比較",
       "required_assurance_kind": "Bounded Proof + Property Tested",
-      "classification": "Required候補・bounded representative Pass",
+      "classification": "Required候補・bounded representative/public finite oracle Pass",
       "classification_reason": "Exact の局所性から代表 BE を評価できる。まず oracle/集合射影の接続を確認",
       "residual_risks": "ResourceSet、関連 resource の推移閉包、他 scope",
       "independent_oracle": "scope と visibility を test-local fixture で別々に設定し、契約上の同一 reason を期待。",
@@ -1320,7 +1360,8 @@
       "execution_trigger": "scope membership、target、oracle visibility の変更",
       "rerun_method": [
         "formal_property_lane",
-        "exact_scope_selective_kani"
+        "exact_scope_selective_kani",
+        "public_scoped_effects_explicit_state"
       ],
       "pure_extraction": {
         "target": "decision_core",
@@ -1342,20 +1383,38 @@
         {
           "path": "docs/specs/formal-verification.md",
           "heading": "synvelis#659 slice 13 Exact scope/effects selective proof"
+        },
+        {
+          "path": "docs/designs/issue-659-verification-redesign.md",
+          "heading": "7.10 slice 41 Authorization explicit-state/property oracle"
+        },
+        {
+          "path": "docs/specs/formal-verification.md",
+          "heading": "synvelis#659 slice 41 Authorization public explicit-state oracle"
         }
       ],
       "test_spec_refs": [
         {
           "path": "docs/test-specs/issue-659-verification-redesign.md",
           "heading": "slice 13 Exact scope/effects proof"
+        },
+        {
+          "path": "docs/test-specs/issue-659-verification-redesign.md",
+          "heading": "slice 41 Authorization explicit-state/property oracle"
         }
       ],
-      "proof_verdict": "Pass（typed finite projection; BTreeSet internals/iterator completeness は対象外）",
+      "proof_verdict": "Pass（typed finite projection + 16,000-row public explicit-state oracle; ResourceSet/related closure/Dynamic/Snapshot/BTreeSet internals は対象外）",
       "slice_13_tests": [
         "exact_resource_membership_bounded",
         "exact_resource_coverage_bounded",
         "exact_resource_btree_shell_matches_bounded_truth_table"
-      ]
+      ],
+      "slice_41_tests": [
+        "scoped_effects_public_explicit_state_oracle"
+      ],
+      "slice_41_atomic_action": "immutable な store/oracle/clock snapshot に対する 1 回の完全な GrantPolicy::evaluate_effects。action 内へ budget/revoke/store mutation を interleave しない。",
+      "slice_41_finite_boundary": "Exact scope mask 2 resource、read/write/delete position 5^3、unsupported、disclosure/transfer presence × allowance の 16,000 row。",
+      "slice_41_exclusions": "Dynamic/Snapshot、複数 resource cardinality/dedup、create/placement、effect 導出、real prepared effects、serde/Value internals、budget/revoke 並行性、liveness、製品全体保証。"
     },
     {
       "property_id": "GP-P09",
@@ -1443,7 +1502,7 @@
       "bounds": "初期 BE 候補は四欠陥＋正例、resource 最大2、transfer 0/1、RequestApply/Commit",
       "abstractions": "小さい resource と class の集合。membership の意味を保持",
       "required_assurance_kind": "Bounded Proof + Property Tested",
-      "classification": "Required候補・bounded representative Pass（provider transfer real effects は Unsupported）",
+      "classification": "Required候補・bounded representative/public finite oracle Pass（provider transfer real effects は Unsupported）",
       "classification_reason": "代表の fail-closed 判定を BE で確認する価値があり、導出接続後に昇格を評価",
       "residual_risks": "実 effects の取りこぼし、共有カウンタ、複数欠陥時の優先順位",
       "independent_oracle": "独立した四欠陥 fixture と reason 期待値。対象別に判定除去の負例を用意。",
@@ -1455,7 +1514,8 @@
       "execution_trigger": "effects 導出、membership、data access と判定順の変更",
       "rerun_method": [
         "formal_property_lane",
-        "scoped_effects_selective_kani"
+        "scoped_effects_selective_kani",
+        "public_scoped_effects_explicit_state"
       ],
       "pure_extraction": {
         "target": "decision_core",
@@ -1477,20 +1537,38 @@
         {
           "path": "docs/specs/formal-verification.md",
           "heading": "synvelis#659 slice 13 Exact scope/effects selective proof"
+        },
+        {
+          "path": "docs/designs/issue-659-verification-redesign.md",
+          "heading": "7.10 slice 41 Authorization explicit-state/property oracle"
+        },
+        {
+          "path": "docs/specs/formal-verification.md",
+          "heading": "synvelis#659 slice 41 Authorization public explicit-state oracle"
         }
       ],
       "test_spec_refs": [
         {
           "path": "docs/test-specs/issue-659-verification-redesign.md",
           "heading": "slice 13 Exact scope/effects proof"
+        },
+        {
+          "path": "docs/test-specs/issue-659-verification-redesign.md",
+          "heading": "slice 41 Authorization explicit-state/property oracle"
         }
       ],
-      "proof_verdict": "Pass（scoped representative truth table; real prepared effects では unsupported/disclosure/transfer の到達範囲を限定記録）",
+      "proof_verdict": "Pass（scoped representative truth table + 16,000-row public explicit-state oracle; real prepared effects では unsupported/disclosure/transfer の到達範囲を限定記録）",
       "slice_13_tests": [
         "scoped_effects_denial_bounded",
         "effects_uncovered_write_denies_exact_scope",
         "prepared_effects_metadata_feeds_public_authorization_path"
-      ]
+      ],
+      "slice_41_tests": [
+        "scoped_effects_public_explicit_state_oracle"
+      ],
+      "slice_41_atomic_action": "immutable な store/oracle/clock snapshot に対する 1 回の完全な GrantPolicy::evaluate_effects。action 内へ budget/revoke/store mutation を interleave しない。",
+      "slice_41_finite_boundary": "Exact scope mask 2 resource、read/write/delete position 5^3、unsupported、disclosure/transfer presence × allowance の 16,000 row。",
+      "slice_41_exclusions": "Dynamic/Snapshot、複数 resource cardinality/dedup、create/placement、effect 導出、real prepared effects、serde/Value internals、budget/revoke 並行性、liveness、製品全体保証。"
     },
     {
       "property_id": "GP-P11",
@@ -1545,15 +1623,28 @@
         {
           "path": "docs/specs/formal-verification.md",
           "heading": "synvelis#659 slice 8 の同期点（2026-12-01）"
+        },
+        {
+          "path": "docs/designs/issue-659-verification-redesign.md",
+          "heading": "7.10 slice 41 Authorization explicit-state/property oracle"
         }
       ],
       "test_spec_refs": [
         {
           "path": "docs/test-specs/issue-659-verification-redesign.md",
           "heading": "slice 8 Authorization boundary oracle"
+        },
+        {
+          "path": "docs/test-specs/issue-659-verification-redesign.md",
+          "heading": "slice 41 Authorization explicit-state/property oracle"
         }
       ],
-      "proof_verdict": "NotRun"
+      "proof_verdict": "NotRun",
+      "slice_41_residual_boundary": {
+        "atomic_action": "1 回の完全な evaluation。repeat は action 同士の順列で、action 内へ mutation を挟まない。",
+        "finite_boundary": "Exact duplicate/overlap と Dynamic max_members の 1/2 resource 射影を分離する。",
+        "excluded_regions": "BTreeSet internals、関連グラフ全域、並行 store mutation、budget/revoke 並行性。"
+      }
     },
     {
       "property_id": "GP-P12",
@@ -1694,5 +1785,14 @@
     "verdict": "local_pass_pending_merge_ci",
     "final_base_sha": "fac3472f86c5b731878933a7643e16f4a6ef4452",
     "postmerge_note": "origin/main fac3472 を merge 後に runtime lanes と新規 harness を再実行。merge は crates/synvelis-gateway を変更しなかった。"
+  },
+  "slice_41": {
+    "branch": "scarecrow173/sv659-auth-formal",
+    "boundary": "evidence/sv659/slice41-authorization-explicit-state-boundary.md",
+    "atomic_action": "immutable な store/oracle/clock snapshot に対する 1 回の完全な GrantPolicy::evaluate_effects。action 内へ budget/revoke/store mutation を interleave しない。",
+    "implemented_oracle": "scoped_effects_public_explicit_state_oracle",
+    "finite_rows": 16000,
+    "scope": "GP-P08/GP-P10 の Exact-scope public composition。残り Deferred property は boundary table で atomic action と有限射影を固定。",
+    "exclusions": "Dynamic/Snapshot、複数 resource cardinality/dedup、create/placement、effect 導出、real prepared effects、serde/Value internals、budget/revoke 並行性、liveness、製品全体保証。"
   }
 }

@@ -1,0 +1,159 @@
+[test-formal] $ cargo test --locked -p synvelis-gateway -p synvelis-recording --test formal_journal
+   Compiling windows-sys v0.61.2
+   Compiling rtrb v0.4.1
+   Compiling fearless_simd v1.2.0
+   Compiling log v0.4.35
+   Compiling syn v3.0.9
+   Compiling arc-swap v1.9.3
+   Compiling ruviform-media-io v0.1.0 (https://github.com/scarecrow173/ruviform.git#0dc3314e)
+   Compiling windows_x86_64_msvc v0.34.0
+   Compiling stats_alloc v0.1.10
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\0dc3314\crates\ruviform-media-io\src\lib.rs
+   Compiling windows v0.34.0
+   Compiling ruviform-io-file v0.1.0 (https://github.com/scarecrow173/ruviform.git#0dc3314e)
+   Compiling tempfile v3.27.0
+   Compiling audio_thread_priority v0.38.0
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\0dc3314\crates\ruviform-io-file\src\lib.rs
+   Compiling serde_derive v1.0.229
+   Compiling fearless_simd_macros v0.1.0
+   Compiling rusty-fork v0.3.1
+   Compiling win-sys v0.3.1
+   Compiling proptest v1.12.0
+   Compiling shared_memory v0.12.4
+   Compiling ruviform-rt v0.1.0 (https://github.com/scarecrow173/ruviform.git#0dc3314e)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\0dc3314\crates\ruviform-rt\src\lib.rs
+   Compiling ruviform-math v0.1.0 (https://github.com/scarecrow173/ruviform.git#0dc3314e)
+   Compiling serde v1.0.229
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\0dc3314\crates\ruviform-math\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\0dc3314\crates\ruviform-media-io\src\lib.rs
+   Compiling ruviform-observability v0.1.0 (https://github.com/scarecrow173/ruviform.git#0dc3314e)
+   Compiling ruviform-exec v0.1.0 (https://github.com/scarecrow173/ruviform.git#0dc3314e)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\0dc3314\crates\ruviform-exec\src\lib.rs
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\0dc3314\crates\ruviform-observability\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\0dc3314\crates\ruviform-rt\src\lib.rs
+   Compiling synvelis-project v0.1.0 (G:\orca\workspaces\synvelis\sv659-auth-formal\crates\synvelis-project)
+   Compiling ruviform-dsp v0.1.0 (https://github.com/scarecrow173/ruviform.git#0dc3314e)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\0dc3314\crates\ruviform-dsp\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\0dc3314\crates\ruviform-exec\src\lib.rs
+   Compiling ruviform-audio-analysis v0.1.0 (https://github.com/scarecrow173/ruviform.git#0dc3314e)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\0dc3314\crates\ruviform-audio-analysis\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\0dc3314\crates\ruviform-io-file\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\0dc3314\crates\ruviform-dsp\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\0dc3314\crates\ruviform-audio-analysis\src\lib.rs
+   Compiling ruviform-plugin-host v0.1.0 (https://github.com/scarecrow173/ruviform.git#0dc3314e)
+   Compiling ruviform-audio v0.1.0 (https://github.com/scarecrow173/ruviform.git#0dc3314e)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\0dc3314\crates\ruviform-plugin-host\src\lib.rs
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\0dc3314\crates\ruviform-audio\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\0dc3314\crates\ruviform-math\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\0dc3314\crates\ruviform-observability\src\lib.rs
+   Compiling ruviform-audio-plugin-bridge v0.1.0 (https://github.com/scarecrow173/ruviform.git#0dc3314e)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\0dc3314\crates\ruviform-audio-plugin-bridge\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\0dc3314\crates\ruviform-audio\src\lib.rs
+   Compiling ruviform-audio-test v0.1.0 (https://github.com/scarecrow173/ruviform.git#0dc3314e)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\0dc3314\crates\ruviform-audio-test\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\0dc3314\crates\ruviform-plugin-host\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\0dc3314\crates\ruviform-audio-plugin-bridge\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\0dc3314\crates\ruviform-audio-test\src\lib.rs
+   Compiling synvelis-gateway v0.1.0 (G:\orca\workspaces\synvelis\sv659-auth-formal\crates\synvelis-gateway)
+   Compiling synvelis-recording v0.1.0 (G:\orca\workspaces\synvelis\sv659-auth-formal\crates\synvelis-recording)
+mbx[progress]: 15s elapsed; 16 hits, 1 misses, 1 bypassed, 0 not looked up; ~56.37s compiler work saved
+   Compiling synvelis-script v0.1.0 (G:\orca\workspaces\synvelis\sv659-auth-formal\crates\synvelis-script)
+   Compiling synvelis-automation v0.1.0 (G:\orca\workspaces\synvelis\sv659-auth-formal\crates\synvelis-automation)
+mbx[progress]: 30s elapsed; 16 hits, 2 misses, 1 bypassed, 0 not looked up; ~56.37s compiler work saved
+mbx[progress]: 45s elapsed; 16 hits, 5 misses, 1 bypassed, 0 not looked up; ~56.37s compiler work saved
+mbx[progress]: 1m elapsed; 16 hits, 8 misses, 1 bypassed, 0 not looked up; ~56.37s compiler work saved
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 01s
+     Running tests\formal_journal\main.rs (target\debug\deps\formal_journal-489bed550f4139b1.exe)
+
+running 64 tests
+test conformance::manual_clock_replays_scripted_instants_exactly ... ok
+test conformance::evaluation_dependency_trace_preflight_never_spends ... ok
+test conformance::evaluation_dependency_trace_failed_spend_fresh_reread ... ok
+test conformance::evaluation_dependency_trace_proactive_permit_chain ... ok
+test conformance::bind_positive_contract_table ... ok
+test conformance::evaluation_dependency_trace_positive_commit ... ok
+test conformance::evaluation_dependency_trace_dead_permit_short_circuits_before_grant ... ok
+test conformance::create_effect_public_path_matches_target_axis_contract ... ok
+test conformance::system_clock_smoke_type_integration_only ... ok
+test conformance::create_target_positive_consumes_commit_budget ... ok
+test conformance::create_target_missing_required_placement_denies_without_budget ... ok
+test conformance::evaluation_dependency_trace_short_circuits_before_unreached_dependencies ... ok
+test conformance::evaluation_dependency_trace_dimension_short_circuit ... ok
+test conformance::create_target_public_matrix_fail_closed_without_budget ... ok
+test conformance::project_oracle_matches_independent_handwritten_expectations ... ok
+test header_without_crc_terminal_classification_branches ... ok
+test conformance::bind_negative_contract_table ... ok
+test policy::commit_spend_failure_uses_fresh_read_reason_order ... ok
+test payload00_classification_and_nonempty_prefix ... ok
+test minimum_frames_leave_a_terminal_classification_attempt ... ok
+test conformance::prepared_effects_metadata_feeds_public_authorization_path ... ok
+test policy::create_axis_denial_matches_independent_truth_table ... ok
+test conformance::memory_and_file_stores_are_observably_equivalent_across_reopen ... ok
+test policy::effects_uncovered_write_denies_exact_scope ... ok
+test encode_nonzero_seq_is_gap ... ok
+test encode_seq0_replays_clean ... ok
+test policy::commit_entry_points_agree ... ok
+test policy::grant_capability_btree_shell_matches_bounded_truth_table ... ok
+test policy::exact_resource_btree_shell_matches_bounded_truth_table ... ok
+test policy::create_target_defects_deny ... ok
+test encode_frame_layout ... ok
+test policy::decisions_stay_in_closed_set ... ok
+test policy::coverage_stable_under_repeat_and_dedup ... ok
+test policy::effects_recheck_actual_resources_and_classes ... ok
+test encode_frame_over_cap_refused ... ok
+test policy::resource_kind_btree_shell_matches_bounded_truth_table ... ok
+test policy::human_permitted_at_every_stage ... ok
+test policy::delegated_apply_commit_spend_is_monotone ... ok
+test policy::descriptor_mismatch_denies_first ... ok
+test journal_payload_rejects_unknown_fields ... ok
+test policy::unresolved_or_uncovered_target_denies ... ok
+test saved_record_rejects_unknown_field ... ok
+test encode_stream_roundtrip ... ok
+test replay_arbitrary_bytes_contract ... ok
+test policy::preflight_and_deny_never_spend ... ok
+test wire::documented_forbidden_lists_stay_in_product ... ok
+test u128_tagged_id_serde_contract ... ok
+test single_byte_corruption_never_verifies_past_it ... ok
+test journal_payload_serde_roundtrip ... ok
+test policy::unbound_agent_gets_uniform_no_auth ... ok
+test trailing_garbage_stops_at_boundary ... ok
+test policy::scoped_effects_public_explicit_state_oracle ... ok
+test policy::grant_dimension_denies_stay_in_contract ... ok
+test truncation_is_torn_tail_or_boundary_clean ... ok
+test wire::accepted_values_satisfy_allowlist_model ... ok
+test wire::parse_never_panics_and_errors_are_closed ... ok
+test wire::valid_request_with_forbidden_keys_in_args_is_accepted ... ok
+test wire::missing_required_keys_are_malformed ... ok
+test wire::unknown_nested_keys_are_malformed ... ok
+test wire::authority_fields_rejected ... ok
+test wire::implicit_target_fields_rejected ... ok
+test wire::forbidden_keys_nested_under_args_not_rejected ... ok
+test wire::authority_precedes_implicit_target ... ok
+test encode_frame_at_cap_roundtrips ... ok
+
+test result: ok. 64 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.76s
+
+     Running tests\formal_journal.rs (target\debug\deps\formal_journal-9512fa03e1d72637.exe)
+
+running 16 tests
+test short_complete_frame_classification_branches ... ok
+test digest_fold_chain_is_deterministic ... ok
+test session_acceptance_gates_are_total ... ok
+test session_transition_agrees_with_require ... ok
+test encode_record_layout ... ok
+test crc32_incremental_matches_oneshot ... ok
+test resumed_appender_frames_gap_as_fresh_stream ... ok
+test encode_record_nonzero_seq_is_gap ... ok
+test single_byte_corruption_never_verifies_past_it ... ok
+test chunk_record_over_cap_refused ... ok
+test appender_stream_roundtrip_and_seq_discipline ... ok
+test encode_record_seq0_replays ... ok
+test replay_journal_arbitrary_bytes_contract ... ok
+test trailing_garbage_stops_at_boundary ... ok
+test truncation_is_torn_tail_or_boundary_clean ... ok
+test chunk_record_at_cap_boundary ... ok
+
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+mbx[cache]: 16 hits, 9 misses, 1 bypassed; 0 B downloaded, 0 B uploaded, 1.1 GiB stored locally
+mbx[savings]: 16 compilations you did not wait for. the 56s is yours now. spend it wisely.
