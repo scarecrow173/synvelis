@@ -1,4 +1,3 @@
-=== mise run fmt-check ===
 [fmt-check] $ cargo fmt --all -- --check
 ファイル名または拡張子が長すぎます。 (os error 206)
 This utility formats all bin and lib files of the current crate using rustfmt.
