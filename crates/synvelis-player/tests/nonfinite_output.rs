@@ -97,9 +97,9 @@ fn injected_kind(frame: usize, channel: usize) -> Option<NonFiniteSampleKind> {
 
 fn injected_value(frame: usize, channel: usize) -> f32 {
     match injected_kind(frame, channel) {
-        Some(NonFiniteSampleKind::Nan) => f32::NAN,
-        Some(NonFiniteSampleKind::PositiveInfinity) => f32::INFINITY,
-        Some(NonFiniteSampleKind::NegativeInfinity) => f32::NEG_INFINITY,
+        Some(NonFiniteSampleKind::Nan) => f32::from_bits(0x7fc0_0000),
+        Some(NonFiniteSampleKind::PositiveInfinity) => f32::from_bits(0x7f80_0000),
+        Some(NonFiniteSampleKind::NegativeInfinity) => f32::from_bits(0xff80_0000),
         _ => finite_oracle(frame, channel),
     }
 }
@@ -145,7 +145,7 @@ impl GraphProcessor for NonFiniteGenerator {
             for (frame, sample) in dst.iter_mut().enumerate() {
                 *sample = if inject && (self.every_block || frame < BLOCK_FRAMES) {
                     if self.every_block && frame == 0 && channel == 0 {
-                        f32::NAN
+                        f32::from_bits(0x7fc0_0000)
                     } else if self.every_block {
                         finite_oracle(frame, channel)
                     } else {

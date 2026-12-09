@@ -36,17 +36,25 @@ Oracle は `crates/synvelis-player/tests/nonfinite_output.rs` が独立に
 有限 sample の期待値を計算し、stateful generator の process 回数で
 upstream DSP state advance を観測する。session adapter 配線は
 `crates/synvelis-app/tests/sf03_session_engine.rs` で確認する。
+入力 bit pattern は NaN=`0x7fc00000`、+Inf=`0x7f800000`、
+-Inf=`0xff800000`、substitute positive zero=`0x00000000` であり、
+finite 比較は `to_bits` の bit-exact 照合である。
 
-| Case | 内容 | 要求状態 | 実行結果 | 環境/保証 |
-| --- | --- | --- | --- | --- |
-| NF-01 | 既定 Replace。NaN/+Inf/-Inf が `+0.0`、finite 隣接 sample bit-exact、frame 数 8、cursor 8、 affected/substituted 3、first event NaN、upstream process 1 回 | Required | Pass | deterministic headless / Example Tested |
-| NF-02 | 非既定 Reject。block 全体が predetermined positive-zero silence、frame 数/cursor 維持、rejected block 1、upstream process 1 回 | Required | Pass | deterministic headless / Example Tested |
-| NF-03 | 非既定 Propagate。NaN/+Inf/-Inf と finite 隣接 sample がそのまま出力され、比較用 policy の意味を固定 | Required | Pass | deterministic headless / Example Tested |
-| NF-04 | capacity 1 ring で 3 affected block。1 record drain、2 record drop counter、PCM/frame/cursor は loss に影響されない | Required | Pass | deterministic headless / Example Tested |
-| NF-05 | non-finite replacement と capacity 0 を engine construction時に reject。RT callback 開始前に設定を固定 | Required | Pass | deterministic headless / Example Tested |
-| NF-06 | offline render lowering には terminal device policy node がない | Required | Pass | deterministic headless / Example Tested |
-| NF-RT-01 | callback 相当の `rt.process` と boundary output readback を `assert_no_alloc` 内で実行し、出力 finite・counter進行を確認。RT 経路は atomic と non-blocking `try_push` のみで lock/I/O/文字列整形を持たない | Required | Pass | deterministic RT contract / Example Tested |
-| APP-01 | session adapter 経由で `non_finite_stats` / `drain_non_finite_events` に到達できる | Required | Pass | deterministic headless / Example Tested |
+| Case | テスト名 | 期待結果 | 観測結果 | 要求状態 | verdict |
+| --- | --- | --- | --- | --- | --- |
+| NF-01 | `default_replace_zero_substitutes_nan_and_infinities_at_device_boundary` | 既定 Replace。NaN/+Inf/-Inf の 3 sample が `0x00000000`、finite 隣接 sample bit-exact、8 frames/channel、cursor 8、affected/substituted 3、first event NaN、upstream process 1 回 | 期待どおり。rejected/drop 0、activation Active | Required | Pass |
+| NF-02 | `configured_reject_substitutes_whole_block_but_preserves_frames_and_position` | 非既定 Reject。block 全体 16 sample が predetermined positive-zero silence、8 frames/channel、cursor 8、rejected block 1、substituted 0、upstream process 1 回 | 期待どおり。event outcome Rejected | Required | Pass |
+| NF-03 | `configured_propagate_preserves_nonfinite_output_for_comparison` | 非既定 Propagate。入力 NaN/+Inf/-Inf bit pattern と finite 隣接 sample が出力へ残り、substituted/rejected 0 | 期待どおり。event outcome Propagated | Required | Pass |
+| NF-04 | `bounded_notification_ring_drops_new_records_and_counts_loss` | capacity 1 ring で 3 affected block。1 record drain、2 record drop counter、全出力 finite、24 frames、cursor 24、PCM/frame/cursor は loss に影響されない | 期待どおり。dropped notifications 2 | Required | Pass |
+| NF-05 | `invalid_nonfinite_configuration_is_rejected_before_rt_starts` | non-finite replacement と capacity 0 を engine construction時に reject。RT callback 開始前に設定を固定 | 期待どおり。両方の construction が error | Required | Pass |
+| NF-06 | `offline_render_lowering_does_not_include_the_terminal_device_policy` | offline render lowering には terminal device policy node がない | `lowered.nonfinite_output.is_none()` | Required | Pass |
+| NF-RT-01 | `rt_nonfinite_boundary_process_does_not_allocate` | 測定窓は warm-up 後の 2 回目 `rt.process(8)` と boundary output readback を囲む `assert_no_alloc` closure。16 sample/block の bounded copy+scan/apply で allocation なく出力 finite、counter 進行 | allocation violation 0、output finite、affected blocks 2、substituted samples 2。RT 経路は atomic と non-blocking `try_push` のみで lock/I/O/文字列整形を持たない | Required | Pass |
+| APP-01 | `session_apply_publishes_and_activates` | session adapter 経由で `non_finite_stats` / `drain_non_finite_events` に到達できる | finite fixture で stats default、drain empty。配線到達を確認 | Required | Pass |
+
+policy 適用量は 1 block あたり `frames × channels` の固定上限を持ち、
+NF-RT-01 の測定窓では 8 frames × 2 channels = 16 sample。scratch は
+prepare 時確保、notification ring は generation ごとの固定 capacity であり、
+RT 内で拡張しない。
 
 ## 検証結果
 
