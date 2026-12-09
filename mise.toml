@@ -86,6 +86,10 @@ run = "cargo build --locked -p synvelis-plugin-test-l1-runner && cargo test --lo
 description = "Run the PD-01/PD-02 native-dock blocker gate and write machine-readable evidence"
 run = "node tools/run-pd-native-dock-gate.mjs"
 
+[tasks.test-pd-native-dock-gate-negative]
+description = "Run deterministic negative controls for the PD-01/PD-02 native-dock blocker gate oracle"
+run = "node --test tools/run-pd-native-dock-gate.test.mjs"
+
 [tasks.test-tim03-stateful-boundary]
 description = "Verify the TIM-03 real-ABI stateful process boundary and State/Unload lifecycle"
 run = '''
