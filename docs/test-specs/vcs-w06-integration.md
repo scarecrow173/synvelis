@@ -4,7 +4,7 @@ type: "test-spec"
 status: "active"
 title: "VCS-W06 統合・故障マトリクス"
 created: "2026-12-02"
-updated: "2026-12-04"
+updated: "2026-12-10"
 owners: ["scarecrow173"]
 relations:
   verifies: ["docs/specs/vcs-w06-integration.md"]
@@ -38,16 +38,16 @@ OS-L1 の対象は以下のとおり。個別再現には `mise run test <packag
 | P | `synvelis-project` | `vcs_w06_merge_faults` |
 | W | `synvelis-workspace` | `vcs_w06_composition` |
 
-実走と非対象の区別は [証拠台帳](../../evidence/sv760/ledger.md) に記録する。既存 read-only gate はこの表の結果に含めない。
+現行 Windows lane の実走と非対象の区別は [final matrix 台帳](../../evidence/vcs-write/final-matrix/ledger.md) に記録する。旧 [W06 台帳](../../evidence/sv760/ledger.md) は初期 slice の記録であり、既存 read-only gate はこの表の結果に含めない。以下の日付付き slice 節は Case ID と oracle の履歴である。「残る」「NotRun のまま」等の状態は各 slice 時点の記録であり、現行 verdict は final matrix 台帳だけで判定する。
 
 ## 製品 RT/session 接続の補助 Case（2026-12-04 調査）
 
 `VCSW-FAULT-06` の親 Case は、製品の audio callback が処理を続ける間に、同じ `ProjectSession` が所有するプロジェクトへ write/merge を適用しても RT 処理が止まらないことを要求する。2026-12-04 の S4 で、production composition が作る session→engine 接続と同じ非 RT/RT 分割による headless 実走が追加された。OS audio device 由来の実 callback は別 Case のまま、次の二つを分けて判定する。
 
-| Case | 要求 / verdict | 独立 Oracle と合格条件 |
+| Case | 要求状態 | 独立 Oracle と合格条件 |
 | --- | --- | --- |
-| `VCSW-FAULT-06-PROD-HEADLESS` | Required / Pass | 製品 composition が作る session→engine 接続と同じ非 RT/RT 分割を使い、write/merge が journal `Pending` または in-progress の間に callback 側 `RtRuntime::process` が 64 block 以上連続することを確認する。PCM は入力 fixture または独立再生 oracle と sample 単位で照合し、処理 block/frame 数、callback 測定窓の allocator 差分、write worker の完了と journal outcome、merge 後の Live/revision/Undo を独立に記録する。RT thread は write/merge・journal・ProjectSession に触れない。 |
-| `VCSW-FAULT-06-OS-AUDIO` | Required / NotRun | Windows の本番 OS audio device または仮想 Endpoint から実 callback を駆動し、上記と同じ write/merge・PCM/frame/allocator/worker 観測を EXT-L3 で行う。headless の `RtRuntime::process` 成功をこの Case の Pass に転用しない。 |
+| `VCSW-FAULT-06-PROD-HEADLESS` | Required | 製品 composition が作る session→engine 接続と同じ非 RT/RT 分割を使い、write/merge が journal `Pending` または in-progress の間に callback 側 `RtRuntime::process` が 64 block 以上連続することを確認する。PCM は入力 fixture または独立再生 oracle と sample 単位で照合し、処理 block/frame 数、callback 測定窓の allocator 差分、write worker の完了と journal outcome、merge 後の Live/revision/Undo を独立に記録する。RT thread は write/merge・journal・ProjectSession に触れない。 |
+| `VCSW-FAULT-06-OS-AUDIO` | Required | Windows の本番 OS audio device または仮想 Endpoint から実 callback を駆動し、上記と同じ write/merge・PCM/frame/allocator/worker 観測を EXT-L3 で行う。headless の `RtRuntime::process` 成功をこの Case の Pass に転用しない。 |
 
 S4 以前の実装上の blocker は [production RT/session 台帳](../../evidence/vcs-write/production-rt-session/ledger.md) に crate・型・所有権の単位で記録されている。S4 の実走記録は [production headless integration 台帳](../../evidence/vcs-write/prod-headless-integration/ledger.md) に残す。`VCSW-FAULT-06-PROD-HEADLESS` の Pass は Windows OS-L1 headless に限定し、OS audio device / EXT-L3 の `VCSW-FAULT-06-OS-AUDIO` へ転用しない。
 
