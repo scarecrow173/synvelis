@@ -505,7 +505,8 @@ run = [
 
 [tasks.test-msrv]
 description = "Compile and test under the declared MSRV toolchain"
-run = "mise exec rust@1.89.0 -- cargo test --workspace --locked"
+run = 'mise exec rust@1.89.0 -- cargo test --workspace --locked{% if env.MISE_ENV is defined and env.MISE_ENV == "ci" %} --profile ci{% endif %}'
+env = { CARGO_INCREMENTAL = '{% if env.MISE_ENV is defined and env.MISE_ENV == "ci" %}0{% else %}{{ env.CARGO_INCREMENTAL | default(value="1") }}{% endif %}' }
 
 # Issue #601 D-layer formal verification slice 1: journal wire codec
 # proptest suites（synvelis-gateway + synvelis-recording の
