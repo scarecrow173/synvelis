@@ -9,7 +9,11 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { runPdNativeDockGate, SCHEMA } from "./run-pd-native-dock-gate.mjs";
+import {
+  ARTIFACT_IDENTITY_CONTRACT,
+  runPdNativeDockGate,
+  SCHEMA,
+} from "./run-pd-native-dock-gate.mjs";
 
 const SYNVELIS_SHA = "0".repeat(40);
 const RUVIFORM_SHA = "1".repeat(40);
@@ -39,6 +43,30 @@ const L1_AXES = {
   project_rt_noninterference: "notrun",
 };
 
+const PLUGIN_IDS = {
+  "vst3-test_gain": "218a4f6d7c3b059ef1a24c68b9d37e51",
+  "clap-test_gain": "org.ruviform-test.clap-test-gain",
+  "vst3-test_editor": "624c8a3f1e9d057ba6f348d9c2e75b81",
+  "clap-test_editor": "org.ruviform-test.clap-test-editor",
+};
+
+function artifactPath(format) {
+  return `G:\\fixture\\ruviform_plugin_test_${format}.dll`;
+}
+
+function artifactSha256(format) {
+  return (format === "vst3" ? "a" : "b").repeat(64);
+}
+
+function pluginIdentity(format, pluginName) {
+  return {
+    id: PLUGIN_IDS[`${format}-${pluginName}`],
+    name: pluginName,
+    vendor: "Ruviform Test",
+    version: "0.0.0",
+  };
+}
+
 function environment() {
   return {
     os: "windows",
@@ -49,6 +77,7 @@ function environment() {
 }
 
 function l0Row(format, pdCase) {
+  const identity = pluginIdentity(format, "test_gain");
   return {
     type: "case",
     run_id: "sv176-pd-native-dock-gate",
@@ -61,15 +90,32 @@ function l0Row(format, pdCase) {
     observed: {
       pd_axes: { ...L0_AXES },
       native_dock_pass: false,
+      plugin_artifact: {
+        path: artifactPath(format),
+        sha256: artifactSha256(format),
+        plugin_id: identity.id,
+        name: identity.name,
+        vendor: identity.vendor,
+        version: identity.version,
+      },
     },
     environment: environment(),
   };
 }
 
 function l1Row(format, pluginName, pdCase = null) {
+  const identity = pluginIdentity(format, pluginName);
   const observed = {
     pd_axes: { ...L1_AXES },
     native_dock_pass: false,
+    artifact: artifactPath(format),
+    artifact_sha256: artifactSha256(format),
+    descriptor: {
+      id: identity.id,
+      name: identity.name,
+      vendor: identity.vendor,
+      version: identity.version,
+    },
   };
   if (pdCase !== null) {
     observed.pd_case = pdCase;
@@ -184,6 +230,10 @@ describe("PD native-dock blocker gate hardening", () => {
         .map((line) => JSON.parse(line));
       assert.equal(lines[0].row_provenance_contract.l0_direct.run_id, "sv176-pd-native-dock-gate");
       assert.equal(lines[0].row_provenance_contract.l1_nested_probe.run_id, "rf631-plugin-dock");
+      assert.equal(
+        lines[0].artifact_identity_contract.l1_nested_probe.plugin_id,
+        ARTIFACT_IDENTITY_CONTRACT.l1_nested_probe.plugin_id,
+      );
       const l1Line = lines.find((line) => line.case === "production-same-instance-vst3-test_editor");
       assert.equal(l1Line.pd_gate.gate_run_id, "sv176-pd-native-dock-gate");
       assert.equal(l1Line.pd_gate.row_run_id, "rf631-plugin-dock");
@@ -215,6 +265,54 @@ describe("PD native-dock blocker gate hardening", () => {
       assert.equal(result.exitCode, 1);
       assert.equal(result.summary.execution, "fail");
       assert.ok(result.summary.problems.some((problem) => problem.includes("stale or foreign")));
+    });
+  });
+
+  it("negative control rejects a required row ingested from the wrong source", () => {
+    const rows = currentRows();
+    const wrongSourceRow = {
+      ...rows.l0[0],
+      run_id: "rf631-plugin-dock",
+      scenario: "sv176-plugin-dock-probe",
+      driver: "synvelis-app+production-l1",
+    };
+    rows.l0 = rows.l0.filter((row) => row.case !== wrongSourceRow.case);
+    rows.l1.push(wrongSourceRow);
+    withGate(rows, ({ result }) => {
+      assert.equal(result.exitCode, 1);
+      assert.ok(
+        result.summary.problems.some(
+          (problem) => problem.includes("wrong-source row") && problem.includes(wrongSourceRow.case),
+        ),
+      );
+      assert.ok(
+        result.summary.problems.some(
+          (problem) => problem.includes(wrongSourceRow.case) && problem.includes("found 0"),
+        ),
+      );
+    });
+  });
+
+  it("negative control rejects missing artifact identity in both row shapes", () => {
+    const rows = currentRows();
+    delete rows.l0[0].observed.plugin_artifact.sha256;
+    delete rows.l1[0].observed.descriptor.id;
+    withGate(rows, ({ result }) => {
+      assert.equal(result.exitCode, 1);
+      assert.ok(
+        result.summary.problems.some(
+          (problem) =>
+            problem.includes("artifact identity observed.plugin_artifact.sha256") &&
+            problem.includes("missing or empty"),
+        ),
+      );
+      assert.ok(
+        result.summary.problems.some(
+          (problem) =>
+            problem.includes("artifact identity observed.descriptor.id") &&
+            problem.includes("missing or empty"),
+        ),
+      );
     });
   });
 

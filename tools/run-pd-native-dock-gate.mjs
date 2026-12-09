@@ -34,6 +34,53 @@ export const ROW_PROVENANCE_CONTRACT = Object.freeze({
   }),
 });
 
+export const ARTIFACT_IDENTITY_CONTRACT = Object.freeze({
+  l0_direct: Object.freeze({
+    path: "observed.plugin_artifact.path",
+    sha256: "observed.plugin_artifact.sha256",
+    plugin_id: "observed.plugin_artifact.plugin_id",
+    name: "observed.plugin_artifact.name",
+    vendor: "observed.plugin_artifact.vendor",
+    version: "observed.plugin_artifact.version",
+  }),
+  l1_nested_probe: Object.freeze({
+    path: "observed.artifact",
+    sha256: "observed.artifact_sha256",
+    plugin_id: "observed.descriptor.id",
+    name: "observed.descriptor.name",
+    vendor: "observed.descriptor.vendor",
+    version: "observed.descriptor.version",
+  }),
+});
+
+const VST3_TEST_GAIN_IDENTITY = Object.freeze({
+  plugin_id: "218a4f6d7c3b059ef1a24c68b9d37e51",
+  name: "test_gain",
+  vendor: "Ruviform Test",
+  version: "0.0.0",
+});
+
+const CLAP_TEST_GAIN_IDENTITY = Object.freeze({
+  plugin_id: "org.ruviform-test.clap-test-gain",
+  name: "test_gain",
+  vendor: "Ruviform Test",
+  version: "0.0.0",
+});
+
+const VST3_TEST_EDITOR_IDENTITY = Object.freeze({
+  plugin_id: "624c8a3f1e9d057ba6f348d9c2e75b81",
+  name: "test_editor",
+  vendor: "Ruviform Test",
+  version: "0.0.0",
+});
+
+const CLAP_TEST_EDITOR_IDENTITY = Object.freeze({
+  plugin_id: "org.ruviform-test.clap-test-editor",
+  name: "test_editor",
+  vendor: "Ruviform Test",
+  version: "0.0.0",
+});
+
 const L0_BLOCKER_AXES = Object.freeze({
   production_load: "pass",
   same_instance_routing: "unsupported",
@@ -62,6 +109,7 @@ export const REQUIRED_CASES = Object.freeze([
     source: "l0",
     verdict: "unsupported",
     axes: L0_BLOCKER_AXES,
+    artifactIdentity: VST3_TEST_GAIN_IDENTITY,
   }),
   Object.freeze({
     name: "production-l0-endpoint-clap",
@@ -69,6 +117,7 @@ export const REQUIRED_CASES = Object.freeze([
     source: "l0",
     verdict: "unsupported",
     axes: L0_BLOCKER_AXES,
+    artifactIdentity: CLAP_TEST_GAIN_IDENTITY,
   }),
   Object.freeze({
     name: "production-same-instance-vst3-test_editor",
@@ -76,6 +125,7 @@ export const REQUIRED_CASES = Object.freeze([
     source: "l1",
     verdict: "unsupported",
     axes: L1_BLOCKER_AXES,
+    artifactIdentity: VST3_TEST_EDITOR_IDENTITY,
   }),
   Object.freeze({
     name: "production-same-instance-clap-test_editor",
@@ -83,6 +133,7 @@ export const REQUIRED_CASES = Object.freeze([
     source: "l1",
     verdict: "unsupported",
     axes: L1_BLOCKER_AXES,
+    artifactIdentity: CLAP_TEST_EDITOR_IDENTITY,
   }),
 ]);
 
@@ -191,6 +242,117 @@ function expectedProvenance(source) {
     : ROW_PROVENANCE_CONTRACT.l1_nested_probe;
 }
 
+function validateIdentityString(value, location, label, specName, problems) {
+  if (typeof value !== "string" || value.length === 0) {
+    problems.push(
+      `${label}: required case ${specName} artifact identity ${location} is missing or empty`,
+    );
+    return false;
+  }
+  return true;
+}
+
+function validateIdentitySha256(value, location, label, specName, problems) {
+  if (!validateIdentityString(value, location, label, specName, problems)) {
+    return;
+  }
+  if (!/^[0-9a-f]{64}$/.test(value)) {
+    problems.push(
+      `${label}: required case ${specName} artifact identity ${location} is not a lowercase sha256 hex digest`,
+    );
+  }
+}
+
+function validateExpectedIdentity(actual, expected, location, label, specName, problems) {
+  if (!validateIdentityString(actual, location, label, specName, problems)) {
+    return;
+  }
+  if (actual !== expected) {
+    problems.push(
+      `${label}: required case ${specName} artifact identity ${location} is ${JSON.stringify(actual)}, expected ${JSON.stringify(expected)}`,
+    );
+  }
+}
+
+function validateArtifactIdentity(entry, spec, problems) {
+  const row = entry.row;
+  const label = entryLabel(entry);
+  if (entry.source === "l0") {
+    const artifact = row.observed.plugin_artifact;
+    if (!isObject(artifact)) {
+      problems.push(
+        `${label}: required case ${spec.name} artifact identity observed.plugin_artifact is missing or not an object`,
+      );
+      return;
+    }
+    validateIdentityString(
+      artifact.path,
+      ARTIFACT_IDENTITY_CONTRACT.l0_direct.path,
+      label,
+      spec.name,
+      problems,
+    );
+    validateIdentitySha256(
+      artifact.sha256,
+      ARTIFACT_IDENTITY_CONTRACT.l0_direct.sha256,
+      label,
+      spec.name,
+      problems,
+    );
+    for (const field of ["plugin_id", "name", "vendor", "version"]) {
+      validateExpectedIdentity(
+        artifact[field],
+        spec.artifactIdentity[field],
+        ARTIFACT_IDENTITY_CONTRACT.l0_direct[field],
+        label,
+        spec.name,
+        problems,
+      );
+    }
+    return;
+  }
+
+  validateIdentityString(
+    row.observed.artifact,
+    ARTIFACT_IDENTITY_CONTRACT.l1_nested_probe.path,
+    label,
+    spec.name,
+    problems,
+  );
+  validateIdentitySha256(
+    row.observed.artifact_sha256,
+    ARTIFACT_IDENTITY_CONTRACT.l1_nested_probe.sha256,
+    label,
+    spec.name,
+    problems,
+  );
+  const descriptor = row.observed.descriptor;
+  if (!isObject(descriptor)) {
+    problems.push(
+      `${label}: required case ${spec.name} artifact identity observed.descriptor is missing or not an object`,
+    );
+    return;
+  }
+  validateExpectedIdentity(
+    descriptor.id,
+    spec.artifactIdentity.plugin_id,
+    ARTIFACT_IDENTITY_CONTRACT.l1_nested_probe.plugin_id,
+    label,
+    spec.name,
+    problems,
+  );
+  for (const field of ["name", "vendor", "version"]) {
+    validateExpectedIdentity(
+      descriptor[field],
+      spec.artifactIdentity[field],
+      ARTIFACT_IDENTITY_CONTRACT.l1_nested_probe[field],
+      label,
+      spec.name,
+      problems,
+    );
+  }
+}
+
 function validateRequiredShape(entry, spec, problems) {
   const row = entry.row;
   const label = entryLabel(entry);
@@ -212,6 +374,7 @@ function validateRequiredShape(entry, spec, problems) {
     problems.push(`${label}: required case ${spec.name} has no observed object`);
     return;
   }
+  validateArtifactIdentity(entry, spec, problems);
   const rowPdCase = entry.source === "l0" ? row.pd_case : row.observed.pd_case;
   if (rowPdCase !== spec.pdCase) {
     problems.push(
@@ -242,6 +405,10 @@ function validateRequiredShape(entry, spec, problems) {
       );
     }
   }
+}
+
+function requiredRowKey(source, caseName) {
+  return `${source}:${caseName}`;
 }
 
 export function validateRowEntries(entries, { expectedRepoSha } = {}) {
@@ -282,21 +449,28 @@ export function validateRowEntries(entries, { expectedRepoSha } = {}) {
     }
     if (!CASE_ORDER.includes(row.case)) {
       problems.push(`${label}: unexpected case row ${row.case} is outside schema v2`);
-    } else if (
-      !REQUIRED_CASES.some((spec) => spec.name === row.case) &&
-      row.verdict !== "unsupported"
-    ) {
-      problems.push(
-        `${label}: non-required blocker row ${row.case} has verdict ${JSON.stringify(row.verdict)}; pass/fail/notrun rows never promote the gate`,
-      );
+    } else {
+      const requiredSpecs = REQUIRED_CASES.filter((spec) => spec.name === row.case);
+      const exactSourceSpec = requiredSpecs.find((spec) => spec.source === entry.source);
+      if (requiredSpecs.length > 0 && exactSourceSpec === undefined) {
+        const expectedSources = requiredSpecs.map((spec) => spec.source).join(" or ");
+        problems.push(
+          `${label}: wrong-source row for required case ${row.case}: source ${entry.source}, expected ${expectedSources}; wrong-source rows cannot satisfy a required leg`,
+        );
+      } else if (requiredSpecs.length === 0 && row.verdict !== "unsupported") {
+        problems.push(
+          `${label}: non-required blocker row ${row.case} has verdict ${JSON.stringify(row.verdict)}; pass/fail/notrun rows never promote the gate`,
+        );
+      }
     }
-    const rows = rowsByCase.get(row.case) ?? [];
+    const key = requiredRowKey(entry.source, row.case);
+    const rows = rowsByCase.get(key) ?? [];
     rows.push(entry);
-    rowsByCase.set(row.case, rows);
+    rowsByCase.set(key, rows);
   }
 
   for (const spec of REQUIRED_CASES) {
-    const matches = rowsByCase.get(spec.name) ?? [];
+    const matches = rowsByCase.get(requiredRowKey(spec.source, spec.name)) ?? [];
     if (matches.length !== 1) {
       problems.push(
         `required case ${spec.name} must have exactly one current row; found ${matches.length}`,
@@ -366,8 +540,8 @@ function derivePdCaseSummary(l0Row, l1Row) {
   };
 }
 
-function requiredRow(rowsByCase, caseName) {
-  return rowsByCase.get(caseName)[0].row;
+function requiredRow(rowsByCase, source, caseName) {
+  return rowsByCase.get(requiredRowKey(source, caseName))[0].row;
 }
 
 function annotateRow(entry) {
@@ -407,6 +581,7 @@ function failureResult(root, outDir, reason, commands, problems = [], identity =
     created_utc: new Date().toISOString(),
     repo: identity,
     row_provenance_contract: ROW_PROVENANCE_CONTRACT,
+    artifact_identity_contract: ARTIFACT_IDENTITY_CONTRACT,
     execution: "fail",
     meaning_of_execution_fail:
       "the blocker oracle did not establish the current unsupported blocker shape; this is not evidence about Native Dock capability",
@@ -577,6 +752,7 @@ export function runPdNativeDockGate(options = {}) {
     repo: identity,
     purpose: "PD-01/PD-02 native-dock blocker gate; not a native-dock acceptance pass",
     row_provenance_contract: ROW_PROVENANCE_CONTRACT,
+    artifact_identity_contract: ARTIFACT_IDENTITY_CONTRACT,
     commands: commands.map(({ name, command, args, status, signal, spawn_error, elapsed_ms }) => ({
       name,
       command,
@@ -596,10 +772,10 @@ export function runPdNativeDockGate(options = {}) {
   writeFileSync(jsonlFile, `${jsonl}\n`);
 
   const rowsByCase = validation.rowsByCase;
-  const pd01L0 = requiredRow(rowsByCase, "production-l0-endpoint-vst3");
-  const pd02L0 = requiredRow(rowsByCase, "production-l0-endpoint-clap");
-  const pd01L1 = requiredRow(rowsByCase, "production-same-instance-vst3-test_editor");
-  const pd02L1 = requiredRow(rowsByCase, "production-same-instance-clap-test_editor");
+  const pd01L0 = requiredRow(rowsByCase, "l0", "production-l0-endpoint-vst3");
+  const pd02L0 = requiredRow(rowsByCase, "l0", "production-l0-endpoint-clap");
+  const pd01L1 = requiredRow(rowsByCase, "l1", "production-same-instance-vst3-test_editor");
+  const pd02L1 = requiredRow(rowsByCase, "l1", "production-same-instance-clap-test_editor");
   const pd01 = derivePdCaseSummary(pd01L0, pd01L1);
   const pd02 = derivePdCaseSummary(pd02L0, pd02L1);
   const summary = {
@@ -610,6 +786,7 @@ export function runPdNativeDockGate(options = {}) {
     created_utc: new Date().toISOString(),
     repo: identity,
     row_provenance_contract: ROW_PROVENANCE_CONTRACT,
+    artifact_identity_contract: ARTIFACT_IDENTITY_CONTRACT,
     execution: "pass",
     meaning_of_execution_pass:
       "the blocker oracle executed and verified the current unsupported blocker shape from fresh rows; PD-01/PD-02 Native Dock is not a pass",
