@@ -35,6 +35,9 @@ use synvelis_recording::{
     finish_all, preflight, stream_config,
 };
 
+#[path = "common/obs_cases.rs"]
+mod obs_cases;
+
 #[global_allocator]
 static ALLOC: &StatsAlloc<System> = &INSTRUMENTED_SYSTEM;
 
@@ -570,6 +573,7 @@ fn emit_case(case: &str, expected: &serde_json::Value, observed: &serde_json::Va
     })
     .to_string();
     serde_json::from_str::<serde_json::Value>(&line).expect("summary line is valid JSON");
+    obs_cases::emit_case(case, expected, observed, pass);
     println!("{line}");
 }
 
