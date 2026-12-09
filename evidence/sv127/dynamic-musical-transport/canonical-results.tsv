@@ -1,7 +1,8 @@
 key	command	os	exit	result
 sync-ui-deps	mise run sync-ui-deps	Windows x86_64	0	Pass
 check-ruviform-rev	mise run check-ruviform-rev	Windows x86_64	0	Pass
-fmt-check	mise run fmt-check	Windows x86_64	1	InfrastructureFailure
+fmt-check	mise run fmt-check	Windows x86_64	0	Pass
+test-fmt-batched	mise run test-fmt-batched	Windows x86_64	0	Pass
 rustfmt-package-aux	mise exec -- cargo fmt --package synvelis-player --package synvelis-app -- --check	Windows x86_64	0	Pass
 check-synvelis-player	mise run check synvelis-player	Windows x86_64	0	Pass
 lint-synvelis-player	mise run lint synvelis-player	Windows x86_64	0	Pass

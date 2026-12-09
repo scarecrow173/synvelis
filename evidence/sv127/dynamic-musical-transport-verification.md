@@ -9,9 +9,10 @@ raw logs / command summary: `evidence/sv127/dynamic-musical-transport/`
 ## Anchor — 対象 SHA・baseline・環境
 
 - branch: `scarecrow173/sv127-rf1220-revalidation`
-- tested target SHA: `47aa651e287e12e8aac83ba479c5a626f03f125b`（implementation + test + arbitrary-interior evidence。evidence-only commit はこの検証後に追加する）
+- implementation/runtime target SHA: `47aa651e287e12e8aac83ba479c5a626f03f125b`（implementation + test + arbitrary-interior evidence。evidence-only commit はこの検証後に追加した）
+- fmt revalidation target SHA: `2b186e924481415d27fc585f821177db2afff13e`（origin/main `1ace6465` merge後。merge差分は sv929 fmt batching fixとその evidence）
 - dependency commit: `fc29b2a7`（ruviform lockfile更新）
-- branch merge-base: `fca1d60c2793c99255b8db7966029e840461d8e8`
+- original branch merge-base: `fca1d60c2793c99255b8db7966029e840461d8e8`
 - OS/Arch: Windows x86_64（Orca worktree `G:\orca\workspaces\synvelis\sv127-rf1220-revalidation`）
 - ruviform pin before: `511e1a7944c35797942ba065c092b9263067c48a`（既存 dynamic evidence）/ merge-base lockfile `437aaa8ab81a23c92915573dcd56c50fbb817899`
 - ruviform pin after: `4370bd7cebfb53b21e2e196a2e53580b5c3f9524`
@@ -63,7 +64,8 @@ arbitrary-interior S1 laneの tiny-edge comparisonでも、同じ理想 frameに
 | --- | --- | --- | ---: | --- | --- |
 | `mise run sync-ui-deps` | canonical | Windows x86_64 | 0 | Pass | `dynamic-musical-transport/sync-ui-deps.log` |
 | `mise run check-ruviform-rev` | canonical | Windows x86_64 | 0 | Pass | `dynamic-musical-transport/check-ruviform-rev.log` |
-| `mise run fmt-check` | canonical | Windows x86_64 | 1 | InfrastructureFailure | `dynamic-musical-transport/fmt-check.log` |
+| `mise run fmt-check` | canonical | Windows x86_64 | 0 | Pass | `dynamic-musical-transport/fmt-check.log` |
+| `mise run test-fmt-batched` | canonical | Windows x86_64 | 0 | Pass | `dynamic-musical-transport/test-fmt-batched.log` |
 | `mise exec -- cargo fmt --package synvelis-player --package synvelis-app -- --check` | auxiliary | Windows x86_64 | 0 | Pass | `dynamic-musical-transport/rustfmt-package-aux.log` |
 | `mise run check synvelis-player` | canonical | Windows x86_64 | 0 | Pass | `dynamic-musical-transport/check-synvelis-player.log` |
 | `mise run lint synvelis-player` | canonical | Windows x86_64 | 0 | Pass | `dynamic-musical-transport/lint-synvelis-player.log` |
@@ -76,7 +78,7 @@ arbitrary-interior S1 laneの tiny-edge comparisonでも、同じ理想 frameに
 
 machine-readable command summary: `dynamic-musical-transport/canonical-results.tsv`
 
-`mise run fmt-check` は rustfmt差分ではなく、workspace path列挙段階で `ファイル名または拡張子が長すぎます。 (os error 206)` を返した。成功条件は弱めていない。workspace-wide `fmt-check` は infrastructure failureとして記録し、変更package scopedの rustfmt check exit 0を補助証拠として併記する。sv929側の fmt command line対策は別途 origin/mainへ入っているが、この branchでは fmt/mise/tools 領域との重複を避けて取り込んでいない。
+origin/main の sv929 fmt batching fixを mergeした後、`mise run fmt-check` は exit 0で Passした（410 target roots / 1 edition / 2 rustfmt batches）。`mise run test-fmt-batched` も exit 0で pass 3 / fail 0だった。変更package scopedの rustfmt checkの補助証拠も残すが、workspace-wide canonical `fmt-check` の失敗を補うための代替ではない。runtime/check evidenceは merge前の implementation targetで取得し、merge差分が fmt/mise/toolsと sv929 evidenceだけであることを確認した。
 
 ## pstack Verification
 
@@ -86,4 +88,4 @@ machine-readable command summary: `dynamic-musical-transport/canonical-results.t
 
 ## Honest non-scope / remaining work
 
-full dynamic tempo edit matrix、automation parameter matrix expansion、full frame/boundary matrix、fault/state/crash isolation、GUI/Native Dock/EXT-L3、macOS/Linux runtime、3OS CI、AudioLens cross-consumerは NotRun/follow-up。S2 scheduled plan install matrixの historical tiny-edge Unsupported分類はこの sliceの canonical対象外であり、ここでは dynamic musical transportと S1 arbitrary-interior rowsだけを再検証した。workspace-wide `fmt-check` の os error 206は branch内では未解消の infrastructure failureとして残る。
+full dynamic tempo edit matrix、automation parameter matrix expansion、full frame/boundary matrix、fault/state/crash isolation、GUI/Native Dock/EXT-L3、macOS/Linux runtime、3OS CI、AudioLens cross-consumerは NotRun/follow-up。S2 scheduled plan install matrixの historical tiny-edge Unsupported分類はこの sliceの canonical対象外であり、ここでは dynamic musical transportと S1 arbitrary-interior rowsだけを再検証した。
