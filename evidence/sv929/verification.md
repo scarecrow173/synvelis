@@ -40,6 +40,35 @@ negative control では、`fn exit_code` の空白だけを崩した一時差分
 
 Linux smoke は Docker image `rust:1.99-bookworm` に Node.js 18.20.4 と rustfmt component を入れた一時 container で実行した。Linux では `/src` 配下の短い path になり、410 target root が 1 batch だった。macOS 環境は利用できないため NotRun とする。GUI-L2 と EXT-L3 は fmt 検証 wrapper の変更に関係しないため NotApplicable とする。
 
+
+## merged follow-up hardening: target ordering と identity evidence
+
+- 対象ブランチ: `scarecrow173/sv929-fmt-order-hardening`
+- 実装 SHA: `040bf57a4b112118659c24cef657d8624b10449a`
+- ローカル OS/Arch: Windows 11 x86_64（10.0.26300.10248、MINGW64_NT-10.0-26300）
+- toolchain: rustc 1.99.1、cargo 1.99.1、rustfmt 1.10.0-stable、node v26.12.1
+
+follow-up では、installed cargo-fmt の verbose output と upstream `src/cargo-fmt/main.rs` の semantics を oracle にした。cargo-fmt は local path dependency を再帰的に辿りながら target を canonical path 順の `BTreeSet` へ入れる。同じ canonical path が複数回現れても `BTreeSet` は最初に挿入された target を保持し、後続 target の edition や kind で置き換えない。その後 `BTreeMap` で edition ごとに分けるため、edition 自体は順序付きで、各 edition 内の file 順は canonical target sequence を stable に filtering した順になる。
+
+wrapper はこの semantics に合わせ、target `{ path, edition, kind }` を保持し、Windows の verbatim canonical path を含む component-aware ordering で並べる。重複 target の kept/skipped edition/kind を inventory へ記録し、rustfmt への引数順も cargo-fmt と同じく files、`--edition`、rustfmt args とした。batching 上限 24,000 file-arg chars は変更していない。
+
+`tools/cargo-fmt-target-identity.mjs` は `cargo fmt --all -v -- --check` の target lines を parse し、wrapper inventory と照合する。Windows では direct cargo-fmt が os error 206 で exit 1 になるが、target lines は spawn 前に emit されるため oracle として使える。`cargoFmtExitCode: 1` はこの infrastructure failure を示し、target identity 検査の失敗ではない。hardening 後の `target-identity.json` は count/multiset だけでなく、missing 0、extra 0、path sequence match、target sequence match、edition sequence match、per-target edition parity、kind parity、within-edition order match を記録する。現在の workspace では metadata duplicate target collapse は 0 だった。重複時の first-insert tie-break は mixed-edition unit fixture で固定した。
+
+### follow-up hardening ledger
+
+| command | result | evidence |
+| --- | --- | --- |
+| `node tools/cargo-fmt-target-identity.mjs evidence/sv929/target-identity.json` | Pass、exit 0、cargo 410、wrapper 410、missing 0、extra 0、target sequence / edition parity / within-edition order すべて match | `target-identity.json`、`lane-logs/target-identity-hardening.log.txt` |
+| `mise run fmt-check` | Pass、exit 0、410 target roots、2 batches | `lane-logs/fmt-check-hardening-clean.log.txt` |
+| 意図的 violation 後の `mise run fmt-check` | Pass、exit 1、`crates/synvelis-cli/src/main.rs:173` の rustfmt diff を検出 | `lane-logs/fmt-check-hardening-violation.log.txt`、`lane-logs/intentional-violation-hardening.diff` |
+| violation 復元後の `git diff --exit-code -- crates/synvelis-cli/src/main.rs` | Pass、exit 0 | `runs.jsonl` |
+| `mise run fmt` | Pass、exit 0、実行後の `crates/` diff なし | `lane-logs/fmt-write-hardening.log.txt` |
+| `mise run test-fmt-batched` | Pass、7 passed / 0 failed。mixed-edition fixture で canonical ordering、edition stable partition、batching、duplicate tie-breakを固定 | `lane-logs/test-fmt-batched-hardening.log.txt` |
+| `node --check` × 3、`prek run --files ...`、`prek run check-toml --files mise.toml`、mise dry-run × 3 | Pass | `lane-logs/syntax-and-task-expansion-hardening.log.txt` |
+| Linux Docker smoke | Pass、exit 0、Node.js 18.20.4、unit tests 7 passed / 0 failed、410 target roots、1 batch | `lane-logs/linux-docker-smoke-hardening.log.txt` |
+
+最初の Linux smoke 試行は Git Bash の path conversion で Docker working directory `/src` が `C:/Program Files/Git/src` に変換され、exit 125 の環境エラーだった。`MSYS_NO_PATHCONV=1` で再実行した lane を採用し、失敗試行を product defect として扱っていない。macOS は利用できないため NotRun、GUI-L2 / EXT-L3 はこの変更でも NotApplicable とする。
+
 ## 残る制限
 
 direct な `cargo fmt --all -- --check` は、installed cargo-fmt が upstream fix を持たない間は引き続き失敗しうる。canonical lane は `mise run fmt-check` であり、この Issue の修正は direct command を直すものではない。過去の evidence に記録された InfrastructureFailure と mirror workaround の verdict は書き換えていない。

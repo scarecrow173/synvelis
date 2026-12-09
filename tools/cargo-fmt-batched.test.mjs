@@ -13,9 +13,16 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  cargoCanonicalPath,
+  collectTargetInventory,
   collectTargets,
+  compareTargetPaths,
   planRustfmtBatches,
 } from "./cargo-fmt-batched.mjs";
+import {
+  compareTargetIdentity,
+  parseCargoFmtVerboseTargets,
+} from "./cargo-fmt-target-identity.mjs";
 
 const scriptPath = fileURLToPath(new URL("./cargo-fmt-batched.mjs", import.meta.url));
 
@@ -38,12 +45,16 @@ function target(root, relativePath, edition = "2024", kind = ["lib"]) {
   };
 }
 
+function canonical(filePath) {
+  return cargoCanonicalPath(realpathSync.native(filePath));
+}
+
 describe("target collection", () => {
-  it("collects workspace target roots and recursive local path dependency targets once", () => {
+  it("collects recursive path dependency targets once in cargo-fmt canonical path order", () => {
     const root = tempDir();
     try {
       const workspaceCrate = path.join(root, "crates", "app");
-      const externalCrate = path.join(root, "external", "helper");
+      const externalCrate = path.join(root, "aaa-helper");
       const lib = writeRustFile(workspaceCrate, path.join("src", "lib.rs"));
       const integration = writeRustFile(workspaceCrate, path.join("tests", "integration.rs"));
       const externalLib = writeRustFile(externalCrate, path.join("src", "lib.rs"));
@@ -60,7 +71,7 @@ describe("target collection", () => {
             targets: [
               target(workspaceCrate, path.join("src", "lib.rs")),
               target(workspaceCrate, path.join("tests", "integration.rs"), "2024", ["test"]),
-              target(workspaceCrate, path.join("src", "lib.rs"), "2024", ["test"]),
+              target(workspaceCrate, path.join("src", "lib.rs"), "2021", ["test"]),
             ],
             dependencies: [{ name: "helper", path: externalCrate }],
           },
@@ -82,13 +93,35 @@ describe("target collection", () => {
         return manifestPath === null ? workspaceMetadata : externalMetadata;
       };
 
-      const targets = collectTargets(readMetadata);
+      const inventory = collectTargetInventory(readMetadata);
       assert.deepEqual(requestedManifests, [null, externalManifest]);
       assert.deepEqual(
-        targets.map((entry) => entry.path),
-        [lib, integration, externalLib].map((file) => realpathSync.native(file)).sort(),
+        inventory.targets.map((entry) => entry.path),
+        [externalLib, lib, integration].map((file) => canonical(file)),
       );
-      assert.equal(targets.length, 3);
+      assert.equal(inventory.targets.length, 3);
+      assert.deepEqual(
+        inventory.targets.find((entry) => entry.path === canonical(lib)),
+        { path: canonical(lib), edition: "2024", kind: "lib" },
+      );
+      assert.deepEqual(inventory.duplicateTargets, [
+        {
+          path: canonical(lib),
+          kept: { edition: "2024", kind: "lib" },
+          skipped: { edition: "2021", kind: "test" },
+        },
+      ]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("orders paths component-wise instead of using raw string ordering", () => {
+    const root = tempDir();
+    try {
+      const child = path.join(root, "foo", "bar.rs");
+      const dottedSibling = path.join(root, "foo.txt");
+      assert.ok(compareTargetPaths(child, dottedSibling) < 0);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -113,6 +146,104 @@ describe("rustfmt batch planning", () => {
     );
     for (const batch of batches) {
       assert.ok(batch.fileArgsChars <= 40, JSON.stringify(batch));
+    }
+  });
+
+  it("stable-partitions a mixed-edition fixture while preserving canonical order inside editions", () => {
+    const root = tempDir();
+    try {
+      const aa = writeRustFile(root, "aa.rs");
+      const bb = writeRustFile(root, "bb.rs");
+      const cc = writeRustFile(root, "cc.rs");
+      const dd = writeRustFile(root, "dd.rs");
+      const metadata = {
+        packages: [
+          {
+            name: "mixed",
+            manifest_path: path.join(root, "Cargo.toml"),
+            targets: [
+              target(root, "cc.rs", "2024"),
+              target(root, "aa.rs", "2024"),
+              target(root, "dd.rs", "2021"),
+              target(root, "bb.rs", "2021"),
+            ],
+            dependencies: [],
+          },
+        ],
+      };
+
+      const targets = collectTargets(() => metadata);
+      assert.deepEqual(
+        targets.map((entry) => entry.path),
+        [aa, bb, cc, dd].map((file) => canonical(file)),
+      );
+
+      const batches = planRustfmtBatches(targets);
+      assert.deepEqual(
+        batches.map((batch) => [batch.edition, batch.files]),
+        [
+          ["2021", [bb, dd].map((file) => canonical(file))],
+          ["2024", [aa, cc].map((file) => canonical(file))],
+        ],
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("target identity evidence", () => {
+  it("parses cargo-fmt verbose target lines with Rust debug path escaping", () => {
+    const verbose = String.raw`[bin (2024)] "\\\\?\\G:\\fixture\\src.rs"
+`;
+    assert.deepEqual(parseCargoFmtVerboseTargets(verbose), [
+      {
+        kind: "bin",
+        edition: "2024",
+        path: "\\\\?\\G:\\fixture\\src.rs",
+      },
+    ]);
+  });
+
+  it("reports sequence, edition parity, and within-edition order separately", () => {
+    const root = tempDir();
+    try {
+      const aa = cargoCanonicalPath(path.join(root, "aa.rs"));
+      const bb = cargoCanonicalPath(path.join(root, "bb.rs"));
+      const cc = cargoCanonicalPath(path.join(root, "cc.rs"));
+      const cargoTargets = [
+        { kind: "lib", edition: "2024", path: aa },
+        { kind: "test", edition: "2021", path: bb },
+        { kind: "test", edition: "2024", path: cc },
+      ];
+
+      const matching = compareTargetIdentity(cargoTargets, cargoTargets);
+      assert.equal(matching.missingInWrapper, 0);
+      assert.equal(matching.extraInWrapper, 0);
+      assert.equal(matching.targetSequenceMatches, true);
+      assert.equal(matching.editionParityMatches, true);
+      assert.equal(matching.withinEditionOrderMatches, true);
+
+      const reordered = compareTargetIdentity(cargoTargets, [
+        cargoTargets[2],
+        cargoTargets[0],
+        cargoTargets[1],
+      ]);
+      assert.equal(reordered.missingInWrapper, 0);
+      assert.equal(reordered.extraInWrapper, 0);
+      assert.equal(reordered.targetSequenceMatches, false);
+      assert.equal(reordered.editionParityMatches, true);
+      assert.equal(reordered.withinEditionOrderMatches, false);
+
+      const wrongEdition = compareTargetIdentity(cargoTargets, [
+        { ...cargoTargets[0], edition: "2021" },
+        cargoTargets[1],
+        cargoTargets[2],
+      ]);
+      assert.equal(wrongEdition.editionParityMatches, false);
+      assert.equal(wrongEdition.editionMismatches.length, 1);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
     }
   });
 });
