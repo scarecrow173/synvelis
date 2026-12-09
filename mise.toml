@@ -527,6 +527,14 @@ env = { CARGO_INCREMENTAL = '{% if env.MISE_ENV is defined and env.MISE_ENV == "
 description = "Issue #601 D-layer journal wire codec property suites (proptest): cargo test --test formal_journal for synvelis-gateway + synvelis-recording"
 run = "cargo test --locked -p synvelis-gateway -p synvelis-recording --test formal_journal"
 
+# Issue #659 Recovery/ordering model lane: TLA+ ではなく、有限境界の
+# explicit-state checker で crash/interleaving を全探索する。codec byte
+# 契約の代替ではなく、checkpoint/recovery/commit publication の順序だけを
+# 検査する。negative control も既定で実行し、検出できなければ lane fail。
+[tasks.test-formal-recovery-model]
+description = "Issue #659 Recovery/ordering explicit-state model lane: bounded crash/interleaving exploration for recording checkpoint recovery + commit idempotency, with fail-closed negative controls"
+run = "node tools/check-recovery-ordering-model.mjs"
+
 # test-formal-kani は同 harness に同梱した #[cfg(kani)] bounded proof
 # を検証する手動/opt-in lane（CI-required gate ではない）。
 # tools/run-formal-kani.mjs が native cargo kani → WSL2 distro の順で

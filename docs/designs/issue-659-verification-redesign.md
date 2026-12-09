@@ -364,6 +364,20 @@ Recovery の ordering を判定するには、少なくとも次の状態を区�
 
 TLA+ または同等の state/ordering model は **必要** と判定する。理由は、上記 property が単一 pure function の入出力ではなく、媒体・journal・manifest・session の複数状態と crash point の interleaving に関係し、Kani/proptest の局所 proof では crash 前後の順序を表現できないためである。ただし slice 1/2 では model を導入しない。後続 slice はまず CP1〜CP7 を最小限の atomic action へ写像し、どの副作用を atomic と仮定するか、fdatasync/fsync/dir sync をどこまで抽象するかをレビューしてから TLC/Apalache等の実用予算を決める。仮定を固定できない場合は model 化を行わず、不足情報として記録する。
 
+### 8.5 slice 40 explicit-state model の atomic action と仮定
+
+slice 40 では TLA+ の代わりに `tools/check-recovery-ordering-model.mjs` の explicit-state checker を採用する。対象は media 2 chunk・commit 2 attempt・run あたり高々 1 crash に制限した有限モデルであり、action interleaving と crash 時の喪失分岐を重複排除付き全探索で検査する。この規模では外部署 tool を導入せず、安全性 invariant を明示的な状態空間で列挙できるため、TLA+/TLC と同等の ordering model として扱う。liveness、timer、fairness は検査しない。media 2 chunk は frontier 単調性と tail 除外を同時に観測できる最小規模、commit 2 attempt は retry/idempotency を観測できる最小規模、1 crash は CP1〜CP7 の部分永続化を recovery 前後へ分ける最小規模である。複数 crash/recovery cycle、3件以上の反復、並行 writer はこの bounded assurance の外に残し、小さい model の Pass から無制限の帰納的保証を主張しない。
+
+atomic action の写像は次のとおりである。`media write` と chunk record append は分離し、CP1 の「media write 後・media sync 前」を保持する。`media sync`、checkpoint record append、`journal sync` は独立 action で、CP2/CP3 をまたぐ crash を探索する。`journal sync` は同期済み prefix が crash 後も残ることを意味し、未同期 suffix は残る場合と失われる場合の両方へ分岐する。checkpoint の directory sync は製品実装でも frontier 確定の条件ではなく evidence であるため、モデルでは stream ファイルの directory entry が安定していることを仮定し、CP4 は namespace 喪失モデルへ拡大しない。commit 側は manifest 公開、project 適用、marker 公開、directory sync、project save を分離し、CP5/CP6 の中途観測を探索する。project 適用は entity 登録と `applied_commits` 更新を同じ atomic mutation として扱い、project save は live state の耐久性だけを決める。未 save の mutation と registry entry は crash で一体として消えるため、再起動後の再適用は同じ lineage に対する二重適用ではない。`publish_atomic` は atomic rename までを 1 action とし、directory sync 前の公開物は crash 後に残る場合と消える場合の両方を列挙する。session close/finalize は `Created → Open → Closed → Finalized` の遷移検査へ写像し、CP7 の違法遷移を invariant で拒否する。
+
+検査する invariant は §8.3 の 1〜6 に対応する。ROP-1 は checkpoint が依存 media sync 後にのみ journal へ入ること、ROP-2 は durable frontier が後退しないこと、ROP-3 は finalized ref が replay の verified checkpoint を越えないこと、ROP-4 は commit retry が registry 済み identity を再適用せず、成功応答と registry/marker が矛盾しないこと、ROP-5 は session 遷移の合法性、ROP-6 は resume 後 seq の非衝突である。負の control として、media sync 前 checkpoint、resume seq 衝突、recovery scan が durable prefix を落とす操作、違法 session finalize、registry 無視 retry、registry entry を伴わない commit 適用をそれぞれ注入し、checker が対応する invariant で停止することを lane の合格条件に含める。
+
+製品実装対応は次の関数境界で固定する。chunk 取り込みは `StreamWriter` が media append を先に、journal Chunk record append を後に行う。`StreamWriter::checkpoint` は media `sync_data`、Checkpoint record append、journal `sync_data`、capability 時の parent dir sync の順で、journal sync 成功後に `DurableFrontier` を更新する。`StreamWriter::finalize` と `recovery::recover_stream_finalize` は durable frontier に対する `verify_stream` の検証後にだけ finalized ref を `publish_atomic` で公開し、Finalize record は診断用の後続 record として扱う。commit 側では `prepare_manifest` が `commit-manifest.json` を原子公開し capability 時に dir sync してから、`commit_session` が `CommitRecording` を単一 project mutation として適用し、最後に `commit.json` marker を公開する。`apply_commit` は entity 登録、session Finalized 化、`applied_commits` 挿入を同じ mutation 内で行うため、モデルが registry entry を project mutation の一部として扱うことに対応する。`JournalAppender::resumed` は recovery scan の `last_seq + 1` から採番し、空でない既存 journal への直接 `StreamWriter::create` は拒否される。
+
+このモデルの保証境界は狭い。byte 列の CRC、torn record、payload cap、sequence gap の decode は codec Property Test/Kani proof に委ね、record・chunk を原子単位として扱う。複数 stream、RT 入力、並行 writer、OS ごとの fsync 意味論差、directory entry 未確定の新規作成、manifest content hash の衝突、gateway commit journal、Authorization budget/revoke 並行性は対象外である。commit model で成功が意味するのは live project mutation と directory-sync 済み marker の publication であり、project の save 完了ではない。project 全体の通常の dirty state と同じく、未 save mutation は crash で失われる。ただし registry entry も同じ mutation に含まれるため、副作用だけが残って再実行防止だけが消える状態はモデル上も製品契約上も成立しない。negative control `M-ROM-COMMIT-APPLY-WITHOUT-REGISTRY` は、その原子性が壊れた場合に ROP-4 で検出できることを示す。
+
+正規再実行は `mise run test-formal-recovery-model`、machine-readable evidence 付きは `mise run test-formal-recovery-model -- --out evidence/sv659/slice40-recovery-ordering-model.json` とする。lane は canonical model 2 件の Pass と全 negative control の検出を要求し、いずれかが欠ければ exit 1 で失敗する。
+
 ## 9. 失敗分類・選択実行・再実行設計
 
 ### 9.1 分類軸
@@ -418,9 +432,9 @@ Ruviform へ還元すべきものは、製品固有 Property ではなく、複�
 
 - `K-GJ-01` の coverage-preserving な次分解（slice7 は NotRun/cause class solver）、harnessごとの peak memory 計測と full cause classifier。`K-RJ-01` は slice 15 で Pass した。
 - Wire scan は slice 9 の局所 helper と公開 `parse` の接続を §7.4 に記録する。次の Authorization slice は、存在秘匿・descriptor・budget・grant 次元・scope/effects の局所判定と公開 API の接続を個別に検証する。
-- Recovery ordering model の atomic action/仮定を確定し、TLA+ 等の tool-fit と最小modelを作る。
+- Recovery ordering model は slice 40 で bounded explicit-state model として実走済みである。複数 crash/recovery cycle、media 3 chunk 以上、commit 3 attempt 以上、並行 writer、liveness は残件であり、bounded Pass から無制限の保証へ拡大しない。
 - mutation は slice3 で CRC除去、seq検査除去、wire forbidden token削除、deny先攻順序、budget消費条件の 5 件を実施し、いずれも killed として記録した。検出能力の詳細は mutation ledger と cost matrix を正本とする。
-- slice 2 は selective interface、`K-RJ-03` の bounded pass、`K-RJ-04` の solver NotRun までを確定した。slice 3 は低コスト proof 3 件の再実行と 5 件の mutation matrix を確定した。slice 4 は K-RJ-04 の boundary 再設計と bounded pass を確定した。slice 5 は K-RJ-01 の baseline を solver 未完了として分類し、oracle を弱めず製品内部構造を再設計したが、最終 selective proof も solver 未完了だった。K-GJ-01 の分解、Recovery ordering、full cause classifier、peak memory 計測、全件 cost comparison、Sync Commit 整備は未完了であり、slice 9 の結果で代替しない。K-RJ-01 は slice 15 で解決した。
+- slice 2 は selective interface、`K-RJ-03` の bounded pass、`K-RJ-04` の solver NotRun までを確定した。slice 3 は低コスト proof 3 件の再実行と 5 件の mutation matrix を確定した。slice 4 は K-RJ-04 の boundary 再設計と bounded pass を確定した。slice 5 は K-RJ-01 の baseline を solver 未完了として分類し、oracle を弱めず製品内部構造を再設計したが、最終 selective proof も solver 未完了だった。K-GJ-01 の分解、full cause classifier、peak memory 計測、全件 cost comparison、Sync Commit 整備は未完了であり、slice 9 の結果で代替しない。Recovery ordering は slice 40 で bounded explicit-state model を実走したが、その保証は同条の境界内に限る。K-RJ-01 は slice 15 で解決した。
 
 ## slice 15 K-RJ-01 recording replay decomposition
 

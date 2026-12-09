@@ -681,3 +681,18 @@ Pass は実走した対象 SHA・入力領域の成功だけに対応する。ti
 | SV659-S39-L1 | [lane ledger](../../evidence/sv659/slice39-lane-ledger.md) と [lane audit](../../evidence/sv659/slice39-lane-audit.json) で、全 lane 個別の verdict・exit・raw artifact digest・開始/終了 HEAD・dirty-worktree measurement の有無を照合し、mismatch 0であることを確認する |
 
 Pass は実走した対象 SHA・入力領域の成功だけに対応する。timeout、external stop、OOM、inconclusive、solver crash、infrastructure failure、zero-match、unwinding assertion failure は Pass にしない。coverage accounting は actual verdict に従い、親行と diagnostic run、solo rerun、control、solver probe、mutation run を二重計上しない。全域が完走するまで全域 Sync Commit は更新しない。
+
+## slice 40 Recovery/ordering explicit-state model
+
+slice 40 は design §8 の Recovery/ordering necessity に対し、TLA+ の代わりとなる有限 explicit-state model を導入する。K-GJ-01 の残余 parent、Authorization の Deferred BE、runner full cause classifier、peak memory 計測基盤、全件 cost comparison は対象外である。
+
+| ID | 検証 |
+| --- | --- |
+| SV659-S40-D1 | `docs/designs/issue-659-verification-redesign.md` §8.5 が CP1〜CP7 の atomic action 写像、media/journal sync の喪失分岐、atomic publication、session 遷移、commit の live mutation/durable save 区別と `applied_commits` 原子性、除外領域を明示していることを確認する。CP4 が namespace loss model へ拡大されていない理由が、製品実装で directory sync が frontier 条件ではなく evidence であることと矛盾なく書かれていることを確認する |
+| SV659-S40-M1 | `mise run test-formal-recovery-model` が exit 0 で、recording checkpoint/recovery model と recording commit idempotency model の両方が `pass`、状態数・遷移数・elapsed・sampled RSS を JSON verdict へ出力することを確認する。正規入口以外の直接 node 実行は補助証拠にとどめる |
+| SV659-S40-M2 | 同一 lane の negative control 6件がすべて `killed` であることを確認する。対応は media sync 前 checkpoint→ROP-1、resume seq 衝突→ROP-6、scan が durable prefix を落とす操作→ROP-2、違法 session finalize→ROP-5、registry 無視 retry→ROP-4、registry entry を伴わない commit 適用→ROP-4 とする。1件でも `survived` なら lane Fail とする |
+| SV659-S40-B1 | [model evidence](../../evidence/sv659/slice40-recovery-ordering-model.json) が media 2 chunk・commit 2 attempt・run あたり高々 1 crash・crash loss の有限境界、sampled RSS が OS-level peak でないこと、byte codec・複数 stream・並行 writer・gateway commit journal・Authorization budget/revoke を保証外とすることを記録していることを確認する |
+| SV659-S40-R1 | 独立 oracle 回帰として `mise run test-formal`、影響 package の `mise run check synvelis-recording`、`mise run lint synvelis-recording`、`mise run test synvelis-recording`、および gateway 側の境界変更がないことの確認として必要な package lane を記録する。未実行・環境失敗は Pass にしない |
+| SV659-S40-S1 | `docs/specs/formal-verification.md`、`.agents/skills/verify-synvelis/SKILL.md`、[slice40 report](../../evidence/sv659/slice40-report.md)、`evidence/sv659/verification.md` の再実行方法・ verdict・境界・残留リスクが一致することを確認する。本 slice の model pass を全域 Sync Commit へ転用しない |
+
+Pass は finite model の安全性 invariant が探索済み状態空間で成立したことだけを示す。TLA+/TLC そのものの実行ではなく、byte-level codec、実ファイルシステムの全挙動、製品全体、Authorization 全体、K-GJ-01/K-RJ-01 の残余 proof を保証しない。timeout や環境不足が生じた場合は NotRun とし、negative control が検出できない checker は oracle 不十分として Fail とする。

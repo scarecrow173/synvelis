@@ -1,0 +1,1 @@
+slice40 audit ok: canonical verdicts, negative controls, lane exits/artifacts, boundary terms, final metrics, and docs sync are consistent
