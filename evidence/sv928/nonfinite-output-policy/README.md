@@ -57,7 +57,7 @@ finite 比較は `to_bits` の bit-exact 照合である。
 | NF-06 | `offline_render_lowering_does_not_include_the_terminal_device_policy` | offline render lowering には terminal device policy node がない | `lowered.nonfinite_output.is_none()` | Required | Pass |
 | NF-07 | `output_frame_cursor_and_event_order_continue_across_nonrt_republish` | generation 1→2→3 の非 RT republish 後も output-frame cursor が連続し、retired branch を含む event が `first_frame` 順に欠けず drain できる | 期待どおり。2回目 drain は空 | Required | Pass |
 | NF-RT-01 | `rt_nonfinite_boundary_process_does_not_allocate` | 測定窓は warm-up 後の 2 回目 `rt.process(8)` と boundary output readback を囲む `assert_no_alloc` closure。16 sample/block の bounded copy+scan/apply で allocation なく出力 finite、counter/output cursor 進行 | allocation violation 0、output finite、affected blocks 2、affected samples 2、output frames 16。RT 経路は atomic と non-blocking `try_push` のみで lock/I/O/文字列整形を持たない | Required | Pass |
-| APP-01 | `session_apply_publishes_and_activates` | session adapter 経由で `non_finite_stats` / `drain_non_finite_events` / `non_finite_output_frames` に到達できる | finite fixture で stats default、drain empty。配線到達を確認 | Required | Pass |
+| APP-01 | `session_apply_publishes_and_activates` | session adapter 経由で `non_finite_stats` / `drain_non_finite_events` に到達できる | finite fixture で stats default、drain empty。配線到達を確認 | Required | Pass |
 
 policy 適用量は 1 block あたり `frames × channels` の固定上限を持ち、
 NF-RT-01 の測定窓では 8 frames × 2 channels = 16 sample。scratch は
