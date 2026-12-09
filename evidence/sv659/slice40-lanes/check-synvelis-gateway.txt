@@ -1,0 +1,12 @@
+[check] $ cargo check --locked --all-targets -p synvelis-gateway
+    Checking ruviform-io-file v0.1.0 (https://github.com/scarecrow173/ruviform.git#a453843f)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\a453843\crates\ruviform-io-file\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\a453843\crates\ruviform-io-file\src\lib.rs
+    Checking synvelis-project v0.1.0 (G:\orca\workspaces\synvelis\sv659-journal-auth\crates\synvelis-project)
+    Checking synvelis-gateway v0.1.0 (G:\orca\workspaces\synvelis\sv659-journal-auth\crates\synvelis-gateway)
+    Checking synvelis-script v0.1.0 (G:\orca\workspaces\synvelis\sv659-journal-auth\crates\synvelis-script)
+    Checking synvelis-automation v0.1.0 (G:\orca\workspaces\synvelis\sv659-journal-auth\crates\synvelis-automation)
+mbx[progress]: 15s elapsed; 1 hits, 3 misses, 0 bypassed, 0 not looked up; ~10.58s compiler work saved
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 25.38s
+mbx[cache]: 1 hits, 37 misses; 0 B downloaded, 0 B uploaded, 6.6 MiB stored locally
+mbx[savings]: lent the same 1.2 TiB to every checkout at once. none of them has checked.

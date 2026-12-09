@@ -867,3 +867,15 @@ K-GJ-01 は **Required / NotRun**。parent proof と回帰の target `3382e78b9d
 K-GJ-01 は **Required / NotRun**。parent proof の target `015a64ff5ae86430c4471dab7b1566747b53b40a` で子9件はすべて300秒以内に Pass し、VT 最大は94.364秒だった。len00〜19、先頭拒否2件、class outcome 代表、K-GJ-02/03、slice 20〜25 の代表も Pass。回帰 target は evidence script 追加前後の `d2dcdbdfda972d695cec1c040d566db27d55e27f` と `765b7be20c78a930fbf3666501d6423ed18b8ac4` に分かれるが、source/harness hash は同一である。
 
 CRC より seq を先に検査する mutation は、native oracle exit 101 と `outcomes::p03_t00::first_bad_checksum` exit 1 で検出した。byte-for-byte revert 後の native と Kani は merge `6f72c5eb2050bc2c80487b6c6582e9a6c8e89de0` の target で Pass だった。origin/main `69513284` の取込み後、fmt package、check、lint、test、test-formal は Pass、`mise run fmt-check` は Windows OS error 206 の NotRun である。全域 Sync Commit は未更新である。
+
+## slice 40 Recovery/ordering explicit-state model
+
+[実行報告](slice40-report.md)、[model evidence](slice40-recovery-ordering-model.json)、[lane logs](slice40-lanes/)、[consistency audit](slice40-audit.txt) を参照する。slice 40 は Recovery/操作順序について、TLA+/TLC の代わりとなる有限 explicit-state checker `tools/check-recovery-ordering-model.mjs` を追加し、`mise run test-formal-recovery-model` を正規入口にした。対象は recording checkpoint/recovery ordering と recording commit idempotency ordering、media 2 chunk・commit 2 attempt・run あたり高々 1 crash（recording terminal finalized state 前の atomic action boundary）の安全性 invariant である。
+
+最終 canonical 実行は exit 0 / Pass。`recording-checkpoint-recovery` は 1393 states / 1540 transitions、`recording-commit-idempotency` は 326 states / 461 transitions で、wall-clock 0.057764 秒、最大 sampled RSS 57,507,840 byte だった。negative control 6件は media sync 前 checkpoint→ROP-1、resume seq 衝突→ROP-6、scan が durable prefix を落とす操作→ROP-2、違法 session finalize→ROP-5、registry 無視 retry→ROP-4、registry entry を伴わない commit 適用→ROP-4 に対応し、すべて killed だった。sampled RSS は OS-level peak ではなく、exact peak memory は未計測である。
+
+最終実行前に `origin/main` `bd25f04f30086cfae774fc2e066b70d7d3c8e306`（ruviform pin 更新による `Cargo.lock` 差分のみ）を fast-forward で取り込み、merge 後 HEAD で以下を実行した。
+
+独立 oracle 回帰は `mise run test-formal` exit 0。Windows の `mise run fmt-check`、`mise run check/lint/test synvelis-recording`、`mise run check/lint/test synvelis-gateway` も exit 0。選択 Kani regression は `KANI_PACKAGE=synvelis-recording KANI_HARNESS=session_transitions_exhaustive KANI_JOBS=1` で exit 0 / runner verdict pass、0/269 failed（4 unreachable）、Verification Time 5.1481223 秒、runner elapsed 58.579 秒、shell wall-clock 61 秒だった。外側 `timeout 360` は発火していない。`mise exec -- prek run --all-files` も exit 0。
+
+この Pass を製品全体、実 filesystem 全域、byte codec、複数 stream、並行 writer、gateway commit journal、Authorization budget/revoke 並行性、liveness、K-GJ-01 残余 proof へ転用しない。commit 成功は live mutation と durable marker を意味し、project save を意味しない。AC7 の根拠は増えたが、AC3/AC6/AC12/AC13 が残るため Issue #659 は close せず、全域 Sync Commit も更新しない。

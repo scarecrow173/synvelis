@@ -1,0 +1,280 @@
+{
+  "lane": "test-formal-recovery-model",
+  "schema_version": 1,
+  "verdict": "pass",
+  "reason": "canonical bounded models passed and all negative controls were detected",
+  "ran_at": "2026-12-09T20:49:06.434Z",
+  "environment": {
+    "node": "v26.12.1",
+    "platform": "win32",
+    "arch": "x64"
+  },
+  "bounds": {
+    "recording_chunks": 2,
+    "commit_attempts": 2,
+    "crash_points": "at most one crash per bounded run, at atomic action boundaries before the terminal recording-finalized state; crash loss is any suffix of unsynced media/journal records, plus kept/lost branches for unsynced atomic namespace publications"
+  },
+  "memory": {
+    "method": "sampled process RSS during the checker process; not an OS-level peak",
+    "max_sampled_rss_bytes": 57507840,
+    "peak_memory_bytes": "unmeasured"
+  },
+  "cost": {
+    "wall_clock_seconds": 0.05776400000000001
+  },
+  "models": [
+    {
+      "model": "recording-checkpoint-recovery",
+      "verdict": "pass",
+      "states_explored": 1393,
+      "transitions_explored": 1540,
+      "elapsed_seconds": 0.034300399999999995,
+      "max_sampled_rss_bytes": 55541760
+    },
+    {
+      "model": "recording-commit-idempotency",
+      "verdict": "pass",
+      "states_explored": 326,
+      "transitions_explored": 461,
+      "elapsed_seconds": 0.004650400000000005,
+      "max_sampled_rss_bytes": 54231040
+    }
+  ],
+  "negative_controls": [
+    {
+      "id": "M-ROM-CP-NO-MEDIA-SYNC",
+      "model": "recording-checkpoint-recovery",
+      "mutation": "checkpoint-without-media-sync",
+      "expected": "model-check violation",
+      "verdict": "killed",
+      "detected_property": "ROP-1",
+      "detection_message": "checkpoint entered the journal before its dependent media was synced",
+      "states_explored": 43,
+      "transitions_explored": 43,
+      "elapsed_seconds": 0.0005568000000000097,
+      "counterexample_trace": [
+        {
+          "depth": 1,
+          "action": "session/open"
+        },
+        {
+          "depth": 2,
+          "action": "media/write-chunk"
+        },
+        {
+          "depth": 3,
+          "action": "journal/append-chunk"
+        },
+        {
+          "depth": 4,
+          "action": "journal/append-checkpoint"
+        }
+      ]
+    },
+    {
+      "id": "M-ROM-RESUME-SEQ-COLLISION",
+      "model": "recording-checkpoint-recovery",
+      "mutation": "resume-reset-seq",
+      "expected": "model-check violation",
+      "verdict": "killed",
+      "detected_property": "ROP-6",
+      "detection_message": "resumed journal sequence 0 collides with the existing prefix",
+      "states_explored": 213,
+      "transitions_explored": 238,
+      "elapsed_seconds": 0.0029162000000000033,
+      "counterexample_trace": [
+        {
+          "depth": 1,
+          "action": "session/open"
+        },
+        {
+          "depth": 2,
+          "action": "media/write-chunk"
+        },
+        {
+          "depth": 3,
+          "action": "journal/append-chunk"
+        },
+        {
+          "depth": 4,
+          "action": "crash/lose-media-to-0-journal-to-1"
+        },
+        {
+          "depth": 5,
+          "action": "recovery/scan"
+        },
+        {
+          "depth": 6,
+          "action": "recovery/resume-append"
+        }
+      ]
+    },
+    {
+      "id": "M-ROM-SCAN-DROPS-DURABLE-FRONTIER",
+      "model": "recording-checkpoint-recovery",
+      "mutation": "scan-drops-guaranteed-prefix",
+      "expected": "model-check violation",
+      "verdict": "killed",
+      "detected_property": "ROP-2",
+      "detection_message": "recovery regressed a checkpoint that journal sync had made durable",
+      "states_explored": 500,
+      "transitions_explored": 571,
+      "elapsed_seconds": 0.006721599999999995,
+      "counterexample_trace": [
+        {
+          "depth": 1,
+          "action": "session/open"
+        },
+        {
+          "depth": 2,
+          "action": "media/write-chunk"
+        },
+        {
+          "depth": 3,
+          "action": "journal/append-chunk"
+        },
+        {
+          "depth": 4,
+          "action": "media/sync"
+        },
+        {
+          "depth": 5,
+          "action": "journal/append-checkpoint"
+        },
+        {
+          "depth": 6,
+          "action": "journal/sync"
+        },
+        {
+          "depth": 7,
+          "action": "crash/lose-media-to-1-journal-to-2"
+        },
+        {
+          "depth": 8,
+          "action": "recovery/scan"
+        }
+      ]
+    },
+    {
+      "id": "M-ROM-FINALIZE-ILLEGAL-SESSION",
+      "model": "recording-checkpoint-recovery",
+      "mutation": "finalize-illegal-session",
+      "expected": "model-check violation",
+      "verdict": "killed",
+      "detected_property": "ROP-5",
+      "detection_message": "illegal session transition Open -> Finalized",
+      "states_explored": 335,
+      "transitions_explored": 377,
+      "elapsed_seconds": 0.005680200000000014,
+      "counterexample_trace": [
+        {
+          "depth": 1,
+          "action": "session/open"
+        },
+        {
+          "depth": 2,
+          "action": "media/write-chunk"
+        },
+        {
+          "depth": 3,
+          "action": "journal/append-chunk"
+        },
+        {
+          "depth": 4,
+          "action": "media/sync"
+        },
+        {
+          "depth": 5,
+          "action": "journal/append-checkpoint"
+        },
+        {
+          "depth": 6,
+          "action": "journal/sync"
+        },
+        {
+          "depth": 7,
+          "action": "finalize/publish-ref"
+        }
+      ]
+    },
+    {
+      "id": "M-ROM-COMMIT-RETRY-IGNORES-REGISTRY",
+      "model": "recording-commit-idempotency",
+      "mutation": "retry-ignores-registry",
+      "expected": "model-check violation",
+      "verdict": "killed",
+      "detected_property": "ROP-4",
+      "detection_message": "retry applied the same commit identity even though the registry already contained it",
+      "states_explored": 185,
+      "transitions_explored": 226,
+      "elapsed_seconds": 0.0019198999999999985,
+      "counterexample_trace": [
+        {
+          "depth": 1,
+          "action": "commit/begin"
+        },
+        {
+          "depth": 2,
+          "action": "commit/publish-manifest"
+        },
+        {
+          "depth": 3,
+          "action": "commit/apply-project"
+        },
+        {
+          "depth": 4,
+          "action": "project/save"
+        },
+        {
+          "depth": 5,
+          "action": "crash/manifest-kept-marker-kept"
+        },
+        {
+          "depth": 6,
+          "action": "restart/read-receipt"
+        },
+        {
+          "depth": 7,
+          "action": "commit/retry-begin"
+        },
+        {
+          "depth": 8,
+          "action": "commit/apply-project"
+        }
+      ]
+    },
+    {
+      "id": "M-ROM-COMMIT-APPLY-WITHOUT-REGISTRY",
+      "model": "recording-commit-idempotency",
+      "mutation": "apply-without-registry",
+      "expected": "model-check violation",
+      "verdict": "killed",
+      "detected_property": "ROP-4",
+      "detection_message": "commit side effects exist without the applied_commits rerun-prevention entry",
+      "states_explored": 14,
+      "transitions_explored": 22,
+      "elapsed_seconds": 0.00019559999999999887,
+      "counterexample_trace": [
+        {
+          "depth": 1,
+          "action": "commit/begin"
+        },
+        {
+          "depth": 2,
+          "action": "commit/publish-manifest"
+        },
+        {
+          "depth": 3,
+          "action": "commit/apply-project"
+        }
+      ]
+    }
+  ],
+  "boundary": [
+    "journal records and media chunks are atomic units; byte-level CRC, torn-record classification, payload caps, and sequence-gap decoding are owned by the codec Property Tests/Kani proofs",
+    "media/journal file creation is assumed to have a stable directory entry; directory sync is evidence in the implementation, not a frontier condition in this model",
+    "publish_atomic is modeled as an atomic namespace publication; an unsynced publication may either survive or vanish across a crash",
+    "commit success means the live project mutation plus a durable marker under a directory-sync-capable filesystem; it does not mean the project itself was saved. An unsaved mutation and its registry entry vanish together on crash, so reapplication after that reset is recovery in a new lineage rather than a duplicate durable apply",
+    "the model checks safety ordering only; liveness, real-time behavior, multi-stream parallelism, concurrent writers, gateway commit journal ordering, and gateway authorization budget/revoke concurrency are outside this lane"
+  ]
+}

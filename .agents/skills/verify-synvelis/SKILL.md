@@ -191,6 +191,9 @@ journal) — headless, no AUT:
 
 ```sh
 mise run test-formal        # proptest property suites (always-on)
+mise run test-formal-recovery-model
+                            # Issue #659 bounded Recovery/ordering
+                            # explicit-state model + negative controls
 mise run test-formal-kani   # Kani bounded proofs (native, else WSL2)
 KANI_JOBS=2 mise run test-formal-kani   # cap CBMC solver parallelism
                             # on shared/small-RAM hosts (default -j4)
@@ -261,6 +264,16 @@ Kani Verification Time の予算は 300 秒。シェルの監視上限・停止�
   owns that redesign. The honest `not_run` behavior is retained —
   environment absence is never a fake pass.
 - K-RJ-01 selective rerun (`replay_journal_contract_bounded`), both K-RJ-02 shards (`encode_replay_roundtrip_checkpoint_bounded` and `encode_replay_roundtrip_finalize_bounded`), and K-RJ-04 selective rerun (`session_transitions_exhaustive`) use the commands above. The practical budget is 300 seconds of Kani Verification Time per proof; because the runner has no built-in timeout, enforce the budget from the invoking shell or supervisor and record the exact invocation, stop method, exit code, and raw output when it fires. Do not treat timeout, external stop, exit 15, or a bare exit 0 as proof success. Pass requires `VERIFICATION:- SUCCESSFUL`, the failed-check count, runner verdict `pass`, exit 0, and a matched harness count consistent with the selected harness. Record Kani Verification Time, runner elapsed, and shell wall-clock separately. If the proof does not run or does not finish, record NotRun plus the best-supported cause class (`compile`, `symex`, `solver`, `memory`, `infrastructure`, or `product_oracle_failure`) without claiming the unimplemented full classifier or unmeasured peak memory. As of slice 4, K-RJ-04 passes after the boundary redesign: proptest-only test code is excluded from Kani codegen via `cfg(not(kani))`, and illegal-transition error text is built from a finite static lookup instead of `format!`; the 4x4/acceptance-gate oracle and product implementation calls are unchanged. K-RJ-01's slice 5 verdict and cost are recorded in `evidence/sv659/formal-proof-runs.jsonl`; even a future Pass covers only streams of at most 44 bytes and does not extend to valid-record round trips, cap paths, Chunk allocation, longer streams, or filesystem recovery. As of slice 6, K-RJ-02 passes as two kind-partitioned shards; run both shards. That Pass covers only Checkpoint/Finalize fixed-size kinds at seq0 for a single record and does not extend to Chunk, variable length, multiple records, arbitrary corrupted streams, cap paths, or filesystem recovery. As of slice 7, K-GJ-01 has a selective baseline/final record but remains NotRun with cause class `solver` after external timeout; do not report it as a Required proof completion. Its diagnostics did not justify committing a boundary or product redesign, so the production journal implementation and original harness boundary remain unchanged.
+- `test-formal-recovery-model` runs the Issue #659 bounded Recovery/ordering
+  explicit-state checker. It passes only when both canonical models pass and
+  every built-in negative control is detected. Its boundary is checkpoint /
+  recovery / commit publication ordering for media ≤2 chunks, commit ≤2
+  attempts, and at most one crash per bounded run; byte codecs,
+  multi-stream parallelism, concurrent writers, gateway commit ordering,
+  Authorization budget/revoke concurrency, liveness, and production-wide
+  correctness stay outside. Evidence reruns may add
+  `-- --out evidence/sv659/slice40-recovery-ordering-model.json`; the JSON
+  records sampled RSS, not an OS-level peak.
 - sv659 mutation recording procedure: apply exactly one temporary
   production mutation, capture its diff, run canonical
   `mise run test-formal`, restore the file completely, prove the
