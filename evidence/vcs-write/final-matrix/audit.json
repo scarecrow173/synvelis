@@ -1,0 +1,12 @@
+{
+  "sha": "8fd8b229ecfeb481a94e3d3a2a603bc7e37dc778",
+  "checked_utc": "2026-12-09T22:27:05.6551791+00:00",
+  "command_count": 28,
+  "command_results": "Pass",
+  "source_unchanged": "Pass",
+  "case_observations": "Pass",
+  "evidence_canary_scan": "Pass",
+  "local_links": "Pass",
+  "diff_check": "Pass",
+  "scope": "最終 matrix のローカル監査。三 OS・GUI-L2・EXT-L3・製品自動 OnCommit の Pass を意味しない"
+}

@@ -1,0 +1,510 @@
+[test] $ cargo test --locked -p synvelis-library
+   Compiling synvelis-library v0.1.0 (G:\orca\workspaces\synvelis\sv760-vcs-fault-matrix\crates\synvelis-library)
+mbx[progress]: 15s elapsed; 0 hits, 10 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 18.66s
+     Running unittests src\lib.rs (target\debug\deps\synvelis_library-7ac6323d2acbdc94.exe)
+
+running 29 tests
+test git::locator::tests::colon_is_legal_inside_path ... ok
+test git::locator::tests::rejects_traversal_and_bad_rev ... ok
+test git::locator::tests::child_builds_nested_locator ... ok
+test git::url::tests::rejects_userinfo_and_bad_scheme ... ok
+test git::objects::tests::parses_lfs_pointer_strictly ... ok
+test git::objects::tests::classifies_common_failures ... ok
+test git::locator::tests::parses_rev_and_path ... ok
+test git::objects::tests::parses_ls_tree_records ... ok
+test git::objects::tests::does_not_classify_non_status_429_as_rate_limit ... ok
+test webdav::dav::tests::entry_cap_truncates ... ok
+test webdav::dav::tests::parses_entries_and_skips ... ok
+test webdav::dav::tests::wrong_root_fails ... ok
+test git::sync::tests::vcsw_sync_05_injected_transport_failures_are_typed_without_raw_detail ... ok
+test git::url::tests::file_url_roundtrip ... ok
+test webdav::dav::tests::empty_multistatus_is_valid ... ok
+test webdav::locator::tests::dot_segments_and_merge ... ok
+test webdav::locator::tests::encode_path_keeps_unreserved_and_slash ... ok
+test webdav::locator::tests::href_resolution_variants ... ok
+test webdav::locator::tests::normalize_rejects_grammar_violations ... ok
+test webdav::locator::tests::percent_decode_is_strict_and_single ... ok
+test webdav::locator::tests::within_root_boundary ... ok
+test webdav::url::tests::authority_matches_ipv6 ... ok
+test webdav::url::tests::origin_key_canonicalizes_default_port ... ok
+test webdav::xml::tests::cdata_delivered_as_text ... ok
+test webdav::xml::tests::comments_pi_and_doctype_skipped ... ok
+test webdav::xml::tests::entities_decode ... ok
+test webdav::xml::tests::malformed_fails_closed ... ok
+test webdav::xml::tests::namespace_prefix_stripped ... ok
+test git::url::tests::windows_drive_paths_are_local_not_scp ... ok
+
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\cache.rs (target\debug\deps\cache-f2638039551c31f2.exe)
+
+running 23 tests
+test catalog_cursor_rejects_foreign_and_stale ... ok
+test preview_cancel_and_typed_errors ... ok
+test catalog_permission_denied_retires_principal ... ok
+test catalog_waiter_honours_cancellation ... ok
+test catalog_miss_build_hit_and_cache_pages ... ok
+test catalog_offline_and_transient_degrade_honestly ... ok
+test rt_queue_is_bounded_and_accounts_drops ... ok
+test suppressing_sink_drops_stale_generations ... ok
+test catalog_search_cached_and_unsupported_propagates ... ok
+test events_carry_generation_and_invalidations_bump ... ok
+test cache_open_scan_drops_corrupt_and_half_published ... ok
+test catalog_credential_change_invalidates ... ok
+test preview_truncated_source_fails ... ok
+test catalog_principal_isolation_and_disk_layout ... ok
+test catalog_partial_and_page_budget_completeness ... ok
+test cache_clear_and_eviction_preserve_source_of_truth ... ok
+test preview_full_download_requires_consent ... ok
+test preview_unknown_size_requires_consent ... ok
+test preview_ranged_over_budget_refused ... ok
+test catalog_generation_change_sweeps_old_index ... ok
+test preview_range_fetch_cached_and_principal_isolated ... ok
+test cache_budget_evicts_but_leases_pin ... ok
+test catalog_single_flight_dedupes_concurrent_builds ... ok
+
+test result: ok. 23 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.18s
+
+     Running tests\containment_swap.rs (target\debug\deps\containment_swap-70925a3dac4810aa.exe)
+
+running 11 tests
+test blob_open_leaf_swap_serves_outside_bytes ... ok
+test blob_stat_leaf_swap_reports_outside_facts ... ok
+test local_pin_component_swap_digests_outside_file ... ok
+test local_scope_acquisition_swap_cannot_escape_root ... ok
+test local_preview_component_swap_serves_outside_bytes ... ok
+test local_scope_root_replacement_cannot_rebind_capability ... ok
+test local_open_pinned_component_swap_leaks_before_eof ... ok
+test local_browse_descend_component_swap_lists_outside_entries ... ok
+test local_scope_post_acquisition_swap_keeps_held_entries ... ok
+test local_stat_component_swap_reports_outside_facts ... ok
+test pre_traverse_hook_fires_at_tagged_points ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests\contract.rs (target\debug\deps\contract-4c5c87c0e9293346.exe)
+
+running 2 tests
+test local_folder_satisfies_the_catalog_contract ... ok
+test project_assets_satisfies_the_catalog_contract ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests\credential_errors.rs (target\debug\deps\credential_errors-35d0055f27566d95.exe)
+
+running 6 tests
+test credential_kinds_are_distinct_failure_classes ... ok
+test credential_missing_converts_to_io_permission_denied_with_typed_source ... ok
+test credential_missing_defaults_to_reauth_advice ... ok
+test store_unavailable_retry_override_to_never_stays_possible ... ok
+test credential_store_unavailable_converts_to_io_unsupported_with_typed_source ... ok
+test credential_store_unavailable_defaults_to_retryable ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\git.rs (target\debug\deps\git-84891f48f6b21b06.exe)
+
+running 28 tests
+test credential_failures_are_typed_and_secrets_never_leak ... ok
+test cancellation_is_typed_before_and_during_fetch ... ok
+test blob_pin_open_roundtrip_is_identity_bound ... ok
+test browse_subtree_scopes_and_odd_names ... ok
+test lfs_pointer_pin_fetches_and_verifies_real_object ... ok
+test byte_budget_is_enforced_at_pin_and_preview ... ok
+test lfs_missing_object_is_not_found_not_pointer ... ok
+test cursor_rejected_on_principal_query_or_garbage_change ... ok
+test browse_root_lists_fixed_commit_tree ... ok
+test import_verified_consumes_git_blob_and_lfs_pins ... ok
+test force_push_keeps_pinned_objects_fetchable ... ok
+test offline_remote_typed_failures_mirror_stays_honest ... ok
+test browse_cursor_survives_remote_update_within_session ... ok
+test hostile_locator_and_url_inputs_fail_closed ... ok
+test paging_walks_the_whole_tree_deterministically ... ok
+test pin_rejects_containers_gitlinks_and_root ... ok
+test search_is_typed_unsupported_not_fake_empty ... ok
+test deleted_paths_and_branches_fail_typed_after_refresh ... ok
+test partial_clone_fetches_only_selected_objects ... ok
+test lfs_size_mismatch_and_corruption_fail_verification ... ok
+test plain_local_path_remote_works ... ok
+mbx[progress]: 30s elapsed; 0 hits, 19 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
+test preview_returns_unverified_bounded_bytes ... ok
+test stat_reports_typed_facts_for_each_entry_kind ... ok
+test unfiltered_remote_rejects_or_mirrors_per_policy ... ok
+test pinned_commit_survives_later_remote_updates ... ok
+test remote_rename_keeps_pin_and_fixed_commit_identity ... ok
+test provider_never_mutates_worktree_index_head_or_remote ... ok
+test refresh_makes_remote_updates_visible ... ok
+
+test result: ok. 28 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 11.20s
+
+     Running tests\import.rs (target\debug\deps\import-011639d75e6e3c46.exe)
+
+running 25 tests
+test digest_mismatch_is_integrity_error ... ok
+test cancel_during_verify_is_typed_and_same_import_resumes ... ok
+test directory_sync_failure_is_recorded_not_hidden ... ok
+test indeterminate_publish_is_reconciled_not_misreported ... ok
+test missing_lane_target_is_rejected_without_clip ... ok
+test cancel_during_publish_is_typed_and_same_import_resumes ... ok
+test cancel_at_commit_boundary_parks_at_published_and_resumes ... ok
+test existing_blob_mismatch_is_integrity_error ... ok
+test directory_sync_unsupported_is_recorded_not_hidden ... ok
+test cancel_mid_stream_is_typed_and_same_import_resumes ... ok
+test orphan_gc_protects_reachable_and_deletes_only_orphans ... ok
+test incomplete_job_and_blob_are_protected_from_gc ... ok
+test replay_same_import_is_idempotent ... ok
+test publish_failure_resumes_from_manifest ... ok
+test sha256_namespace_cannot_collide_with_legacy_flat ... ok
+test same_import_id_different_content_is_conflict ... ok
+test size_mismatch_is_integrity_error ... ok
+test wrong_track_lane_target_is_rejected ... ok
+test same_bytes_across_providers_share_one_verified_blob ... ok
+test staged_drift_is_corrupt ... ok
+test byte_budget_is_enforced_during_staging ... ok
+test stale_revision_rejected_then_explicit_rebase_converges ... ok
+test subprocess_crash_during_publish_or_commit_resumes_across_processes ... ok
+test import_streams_verifies_publishes_and_commits ... ok
+test bounded_memory_streaming_with_tiny_chunks ... ok
+
+test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.02s
+
+     Running tests\import_recovery.rs (target\debug\deps\import_recovery-11d5e6c0b743f363.exe)
+
+running 6 tests
+test multi_track_placement_lands_on_intended_lane_only ... ok
+test receipt_survives_save_load_and_replays ... ok
+test undo_after_commit_reimport_converges ... ok
+test legacy_crc_blob_coexists_with_sha256_namespace ... ok
+test save_failure_preserves_commit_and_recovers ... ok
+test stale_then_target_gone_rejects_and_orphan_protected ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running tests\lfs.rs (target\debug\deps\lfs-5fe4edc6bc61448b.exe)
+
+running 24 tests
+test remote_lfs_batch_404_is_not_found ... ok
+test remote_lfs_batch_401_is_auth_expired ... ok
+test remote_lfs_https_credentials_stay_on_remote_origin ... ok
+test remote_lfs_batch_download_fetches_and_verifies ... ok
+test remote_lfs_https_native_roots_reject_self_signed ... ok
+test remote_lfs_download_size_mismatch_is_integrity ... ok
+test remote_lfs_https_batch_401_is_auth_expired ... ok
+test remote_lfs_credentials_stay_on_remote_origin ... ok
+test remote_lfs_https_batch_download_fetches_and_verifies ... ok
+test remote_lfs_download_403_is_permission_denied ... ok
+test remote_lfs_corrupt_bytes_fail_sha256_at_eof ... ok
+test remote_lfs_https_download_403_is_permission_denied ... ok
+test remote_lfs_https_protocol_relative_href_stays_tls ... ok
+test remote_lfs_https_deadline_fails_during_tls_handshake ... ok
+test file_remote_lfs_still_reads_local_objects ... ok
+test remote_lfs_credentials_never_echo_in_typed_errors ... ok
+test remote_lfs_https_protocol_relative_redirect_stays_tls ... ok
+test remote_lfs_https_redirect_is_followed_over_tls ... ok
+test remote_lfs_signed_url_tokens_never_echo_in_errors ... ok
+test remote_lfs_https_untrusted_ca_is_tls_verification ... ok
+test remote_lfs_redirect_strips_sensitive_action_headers_cross_origin ... ok
+test remote_lfs_object_error_404_is_not_found ... ok
+test remote_lfs_malformed_batch_is_typed_not_panic ... ok
+test remote_lfs_https_remote_uses_tls_transport ... ok
+
+test result: ok. 24 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.26s
+
+     Running tests\local.rs (target\debug\deps\local-c90934e6180c075f.exe)
+
+running 34 tests
+test browse_empty_scope_is_complete_not_error ... ok
+test browse_scope_must_be_a_container ... ok
+test cancel_during_directory_enumeration_fails_the_page ... ok
+test cancelled_context_fails_operations ... ok
+test elapsed_deadline_is_budget_exceeded ... ok
+test declared_capabilities_match_behavior ... ok
+test byte_budget_bounds_pin_and_open ... ok
+test browse_sub_scope_lists_only_that_subtree ... ok
+test dangling_symlink_is_missing_not_fatal ... ok
+test browse_page_limit_zero_is_rejected ... ok
+test depth_budget_marks_truncation ... ok
+test entry_budget_truncates_honestly ... ok
+test cursor_from_another_provider_is_rejected ... ok
+test cursor_is_rejected_after_query_scope_or_principal_changes ... ok
+test ancestor_symlink_cannot_leak_out_of_locator_scope ... ok
+test browse_lists_files_and_dirs_with_observed_facts ... ok
+test changed_content_breaks_the_pin_not_silently_serves ... ok
+test foreign_proof_is_not_confused_with_local_pin ... ok
+test pin_failure_blocks_formal_import_path ... ok
+test pin_then_open_streams_and_verifies ... ok
+test preview_reads_a_range_unverified ... ok
+test filters_by_name_kind_and_extension ... ok
+test stat_reports_observed_facts ... ok
+test stat_missing_and_directory_and_foreign ... ok
+test renamed_or_deleted_file_cannot_open_pinned ... ok
+test traversal_locators_are_rejected_before_any_io ... ok
+test search_matches_name_substring ... ok
+test undecodable_cursor_is_rejected ... ok
+test stat_reports_link_kind_not_target_kind ... ok
+test paging_walks_all_entries_once_without_dupes ... ok
+test zero_length_reads_do_not_brick_the_stream ... ok
+test symlink_loop_does_not_recurse_forever ... ok
+test symlink_into_root_is_browsable_and_marked ... ok
+test symlink_escaping_root_is_listed_but_never_opened ... ok
+
+test result: ok. 34 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+     Running tests\project.rs (target\debug\deps\project-0f0cf9e02a9aab3f.exe)
+
+running 21 tests
+test imported_via_provenance_is_projected ... ok
+test device_and_nonregular_blob_names_are_rejected ... ok
+test hostile_blob_identity_cannot_traverse ... ok
+test capabilities_declare_search_gap_and_immutable_pin ... ok
+test cancelled_context_fails ... ok
+test browse_projects_every_asset_with_blob_facts ... ok
+test completion_stays_finished_after_take ... ok
+test cursor_dies_when_project_identity_changes ... ok
+test cursors_are_bound_to_project_revision ... ok
+test snapshot_catalog_supports_paging ... ok
+test foreign_provider_ref_is_rejected ... ok
+test open_pinned_rejects_foreign_or_mismatched_identity ... ok
+test browse_scope_must_be_root ... ok
+test principal_change_invalidates_cursor ... ok
+test descending_size_sort_keeps_unknown_last ... ok
+test missing_blob_is_typed_missing_not_error ... ok
+test pin_yields_immutable_object_and_verified_stream ... ok
+test symlinked_blob_cannot_escape_the_store ... ok
+test search_is_typed_unsupported_not_empty ... ok
+test stat_reports_provenance_and_blob_facts ... ok
+test tampered_blob_fails_integrity_not_serves ... ok
+
+test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests\rt_cache.rs (target\debug\deps\rt_cache-ed44c078720a0fe4.exe)
+
+running 2 tests
+test rt_event_enqueue_is_alloc_and_dealloc_free ... ok
+test rt_alloc_measurement_excludes_other_threads ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\types.rs (target\debug\deps\types-bf2107ccfe1f3949.exe)
+
+running 15 tests
+test media_facts_default_is_never_fabricated ... ok
+test observations_separate_observed_inferred_unknown_stale ... ok
+test pin_capability_orders_strengths ... ok
+test error_kind_maps_to_io_kind_and_stays_typed ... ok
+test opaque_credential_debug_redacts_context ... ok
+test capability_unsupported_carries_typed_reason ... ok
+test retry_advice_is_independent_from_kind ... ok
+test provider_identity_is_distinct_from_project_ids ... ok
+test provider_id_tagged_roundtrip_and_kind_check ... ok
+test opaque_locator_validation ... ok
+test content_digest_tagged_form ... ok
+test opaque_text_types_validate_on_deserialize ... ok
+test weak_evidence_has_no_pin_proof_variant ... ok
+test pinned_ref_serde_roundtrip ... ok
+test registry_resolves_descriptor_and_provider ... ok
+
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\vcs03_git_provider.rs (target\debug\deps\vcs03_git_provider-dd23df7197f380c0.exe)
+
+running 20 tests
+test cancelled_token_aborts_every_operation ... ok
+test sha256_object_format_is_distinct_from_content_digest ... ok
+mbx[progress]: 45s elapsed; 0 hits, 19 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
+test detect_workspace_reports_identity_and_format ... ok
+test gitlink_entries_are_reported_not_fetched ... ok
+test index_generation_tracks_staging_changes ... ok
+test merge_conflict_marks_staged_snapshot_incomplete ... ok
+test missing_lfs_object_is_degraded_never_pointer_bytes ... ok
+test committed_snapshot_is_stable_across_branch_moves ... ok
+test branch_and_tag_moves_do_not_change_fixed_reads ... ok
+test provider_does_not_touch_project_session_or_undo ... ok
+test linear_history_and_fixed_revision_survive_branch_move ... ok
+test merge_commit_preserves_all_parents ... ok
+test rename_and_delete_are_visible_across_fixed_revisions ... ok
+test history_pagination_is_bounded_and_cursor_bound ... ok
+test staged_snapshot_and_working_status_report_index_state ... ok
+test repository_identity_separates_repos_and_project_paths ... ok
+test staged_snapshot_reads_index_and_detects_partial_stage ... ok
+test untracked_asset_is_missing_never_silent_equal ... ok
+test unborn_head_reports_typed_absence_not_unavailable ... ok
+test provider_is_read_only_across_the_whole_surface ... ok
+
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.43s
+
+     Running tests\vcs06_git_matrix.rs (target\debug\deps\vcs06_git_matrix-32e396405a4ca1db.exe)
+
+running 9 tests
+test symlink_index_entry_keeps_link_target_bytes ... ok
+test history_limit_is_clamped_and_zero_rejected ... ok
+test remote_credentials_never_surface_in_provider_output ... ok
+test pruned_commit_is_revision_gone_not_silent ... ok
+test linked_worktree_index_scope_is_isolated ... ok
+test large_history_cancellation_leaves_no_partial_state ... ok
+test gc_pack_refs_and_repack_keep_fixed_revision_reads ... ok
+test file_remote_force_push_fetch_preserves_pinned_revision ... ok
+test large_history_pages_stay_bounded_and_leave_repo_unmodified ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.43s
+
+     Running tests\vcs_w01_stage_apply.rs (target\debug\deps\vcs_w01_stage_apply-67735208ed466dda.exe)
+
+running 11 tests
+test vcsw_stage_03_refuses_unmerged_index ... ok
+test vcsw_stage_02_failed_path_discards_prepared_index ... ok
+test vcsw_stage_03_blocks_readonly_index_and_gitlink ... ok
+test vcsw_stage_04_full_index_comparison_detects_unscoped_flags ... ok
+test vcsw_stage_06_retry_replays_after_lost_ack_without_restaging ... ok
+test vcsw_stage_01_modify_delete_and_literal_untracked ... ok
+test vcsw_stage_04_preserves_an_external_index_and_lock ... ok
+test vcsw_stage_05_cancel_after_index_lock_is_created ... ok
+test vcsw_stage_04_detects_worktree_edit_during_preparation ... ok
+test vcsw_stage_04_classifies_interrupted_backend_as_external_change ... ok
+mbx[progress]: 1m elapsed; 0 hits, 19 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
+test vcsw_stage_03_preflight_refuses_unsafe_or_unapproved_intents ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.73s
+
+     Running tests\vcs_w01_stage_plan.rs (target\debug\deps\vcs_w01_stage_plan-3db03daeab112a58.exe)
+
+running 6 tests
+test absent_head_is_not_treated_as_a_verified_unborn_head ... ok
+test approval_and_cancellation_stop_at_the_plan_boundary ... ok
+test missing_and_untracked_paths_are_rejected_without_exposing_inputs ... ok
+test tracked_modification_can_be_planned_and_replayed_without_mutation ... ok
+test stale_expectations_and_unselected_changes_are_not_planned ... ok
+test unmerged_index_is_rejected_and_gitlink_mode_is_unsupported ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.65s
+
+     Running tests\vcs_w02_commit.rs (target\debug\deps\vcs_w02_commit-23c38a43a4587a21.exe)
+
+running 11 tests
+test vcsw_commit_01_unborn_sha256_creates_root_commit ... ok
+test vcsw_commit_06_clean_index_and_pre_cancel_are_non_mutating ... ok
+test stale_whole_index_and_blank_approval_are_non_mutating ... ok
+test vcsw_commit_02_never_redirects_a_commit_to_a_different_branch_at_the_same_oid ... ok
+test vcsw_commit_02_late_cas_preserves_concurrent_commit ... ok
+test vcsw_commit_03_post_commit_failure_reports_published_ref_and_is_replayed ... ok
+test vcsw_commit_04_replay_after_ack_gap_does_not_rerun_hooks ... ok
+test hooks_cannot_replace_approved_message_or_staged_contents ... ok
+test vcsw_commit_01_publishes_exactly_one_single_parent_commit ... ok
+test vcsw_commit_05_cancel_at_publication_and_reconcile_after_restart ... ok
+test vcsw_commit_03_rejected_hooks_do_not_publish_or_leak ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.35s
+
+     Running tests\vcs_w03_sync.rs (target\debug\deps\vcs_w03_sync-22b0afc823176881.exe)
+
+running 9 tests
+test vcsw_sync_06_cancelled_before_dispatch_leaves_objects_and_ref_unchanged ... ok
+test blank_approval_neither_transfers_objects_nor_updates_refs ... ok
+test vcsw_sync_01_up_to_date_does_not_call_receive_pack ... ok
+test changed_remote_binding_and_different_pushurl_do_not_write ... ok
+test vcsw_sync_05_file_remote_rejection_and_unsupported_credentials_never_leak ... ok
+test receiver_cas_rejects_even_a_still_fast_forward_race ... ok
+test vcsw_sync_03_behind_and_diverged_fail_closed_even_with_forged_relation ... ok
+test vcsw_sync_04_reconciles_lost_ack_with_a_new_provider_and_never_pushes_again ... ok
+test vcsw_sync_02_publishes_only_the_approved_commit_and_preserves_local_state ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.96s
+
+     Running tests\vcs_w06_git.rs (target\debug\deps\vcs_w06_git-914be3dccd4a5000.exe)
+
+running 14 tests
+mbx[progress]: 1m 15s elapsed; 0 hits, 19 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
+test vcsw_fault_02_deadline_rechecks_without_double_push ... ignored, 譛ｬ逡ｪ縺ｮ 60 遘・deadline 繧貞ｾ・▽縺溘ａ縲》est-vcs-write-timeout 縺ｧ螳溯｡後☆繧・test vcsw_fault_04_foreign_index_lock_is_not_recovered ... ok
+test vcsw_fault_01_rejected_commit_hook_is_atomic ... ok
+test vcsw_e2e_01_stage_commit_history ... ok
+test vcsw_fault_07_diagnostics_exclude_canaries ... ok
+test vcsw_fault_04_commit_process_interruption ... ok
+test vcsw_e2e_02_stage_commit_push ... ok
+test vcsw_fault_03_pre_dispatch_cancel_preserves_git ... ok
+test vcsw_fault_02_cancel_before_publication_reconciles_expected ... ok
+test vcsw_fault_02_ack_gap_rechecks_without_double_push ... ok
+test vcsw_e2e_05_stale_remote_preview ... ok
+test vcsw_fault_03_cancel_after_commit_publication ... ok
+test vcsw_e2e_03_linked_worktrees ... ok
+mbx[progress]: 1m 30s elapsed; 0 hits, 19 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
+test vcsw_fault_03_cancel_during_prepublication_hooks ... ok
+
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 28.23s
+
+     Running tests\webdav.rs (target\debug\deps\webdav-78e6a40b7c26caea.exe)
+
+running 61 tests
+test cancelled_token_fails_before_io ... ok
+test capabilities_declare_contract ... ok
+test credentials_sent_only_as_authorization_header ... ok
+test browse_rejects_file_scope ... ok
+test browse_lists_children_complete ... ok
+test browse_partial_when_entry_cap_truncates ... ok
+test browse_partial_on_foreign_and_unaddressable_hrefs ... ok
+test cross_origin_redirect_never_reaches_other_origin ... ok
+test collection_slash_redirect_is_followed ... ok
+test browse_cursor_pages_listing ... ok
+test auth_revoked_between_pin_and_conditional_get ... ok
+test collection_slash_redirect_judges_decoded_spelling ... ok
+test collection_slash_redirect_merges_relative_location ... ok
+test https_credentials_never_echo_in_typed_errors ... ok
+test https_cross_origin_redirect_never_reaches_other_origin ... ok
+test https_downgrade_redirect_never_reaches_plaintext ... ok
+test https_untrusted_ca_is_tls_verification ... ok
+test https_browse_and_stat_follow_plaintext_contract ... ok
+test https_pin_and_open_pinned_keep_if_match_contract ... ok
+test malformed_chunked_body_fails_typed ... ok
+test https_same_origin_redirect_is_followed_over_tls ... ok
+test non_dav_server_is_unsupported ... ok
+test max_bytes_enforced_on_pinned_read ... ok
+test open_pinned_412_is_precondition_failed ... ok
+test cancel_observed_inside_stalled_body ... ok
+test open_pinned_response_etag_mismatch_is_source_changed ... ok
+test pin_rejects_collection ... ok
+test open_pinned_sends_if_match_and_verifies ... ok
+test pin_strong_etag_produces_if_match_proof ... ok
+test pin_rejects_weak_and_missing_etags ... ok
+test preview_416_yields_empty_read ... ok
+test provider_rejects_bad_root ... ok
+test malformed_response_head_is_typed_transient ... ok
+test preview_range_honored_206 ... ok
+test preview_range_ignored_falls_back_to_client_skip ... ok
+test requests_declare_identity_encoding ... ok
+test same_origin_redirect_is_followed ... ok
+test same_origin_redirect_keeps_credentials_in_origin ... ok
+test stat_not_found ... ok
+test stat_reports_facts ... ok
+test stat_wrong_owner_rejected ... ok
+test status_401_maps_auth_expired ... ok
+test url_authority_matches_default_ports ... ok
+test url_parse_accepts_origins ... ok
+test url_parse_rejects_unsafe_forms ... ok
+test webdav_provider_info_reports_scheme_and_auth ... ok
+test status_mapping_table ... ok
+test fixture_serves_request_written_after_accept ... ok
+test https_deadline_fails_during_tls_handshake ... ok
+test mid_body_stall_fails_budget_typed ... ok
+test silent_response_head_fails_budget_typed ... ok
+test https_silent_response_fails_budget_typed ... ok
+test locator_outside_root_rejected ... ok
+test cross_origin_redirect_refused ... ok
+test open_pinned_rejects_foreign_proof ... ok
+test https_dead_port_fails_typed_not_unsupported ... ok
+test missing_resolver_is_auth_expired ... ok
+test https_native_roots_reject_self_signed ... ok
+test truncated_body_fails_mid_stream_not_silent ... ok
+test import_verified_consumes_webdav_pin ... ok
+mbx[progress]: 1m 45s elapsed; 0 hits, 19 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
+test offline_server_fails_typed_on_every_op ... ok
+
+test result: ok. 61 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.16s
+
+   Doc-tests synvelis_library
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+mbx[cache]: 0 hits, 19 misses, 1 bypassed; 0 B downloaded, 0 B uploaded, 2.2 GiB stored locally
+mbx[savings]: 45.8 TiB logical of old files removed to date. the broom sends its regards.

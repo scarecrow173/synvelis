@@ -1,0 +1,15 @@
+[check] $ cargo check --locked --all-targets -p synvelis-player
+    Checking clack-extensions v0.2.0
+    Checking ruviform-plugin-test-vst3 v0.1.0 (https://github.com/scarecrow173/ruviform.git#2cd871a5)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\2cd871a\crates\ruviform-plugin-test-vst3\src\lib.rs
+    Checking ruviform-plugin-clap v0.1.0 (https://github.com/scarecrow173/ruviform.git#2cd871a5)
+    Checking ruviform-plugin-test-clap v0.1.0 (https://github.com/scarecrow173/ruviform.git#2cd871a5)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\2cd871a\crates\ruviform-plugin-clap\src\lib.rs
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\2cd871a\crates\ruviform-plugin-test-clap\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\2cd871a\crates\ruviform-plugin-clap\src\lib.rs
+    Checking synvelis-player v0.1.0 (G:\orca\workspaces\synvelis\sv760-vcs-fault-matrix\crates\synvelis-player)
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\2cd871a\crates\ruviform-plugin-test-vst3\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\2cd871a\crates\ruviform-plugin-test-clap\src\lib.rs
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 6.47s
+mbx[cache]: 1 hits, 65 misses; 0 B downloaded, 0 B uploaded, 3.2 MiB stored locally
+mbx[savings]: the checkouts are gone. their 26.7 TiB logical has gone to join them.

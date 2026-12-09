@@ -4,7 +4,7 @@ type: "test-spec"
 status: "active"
 title: "VCS write fault matrix の再実行"
 created: "2026-12-04"
-updated: "2026-12-04"
+updated: "2026-12-10"
 owners: ["scarecrow173"]
 relations:
   verifies: ["docs/specs/vcs-write-fault-matrix.md"]
@@ -78,3 +78,7 @@ Pending 永続化後の実 child kill（保存済み pre/postimage）と、本�
 独立 Oracle は fixture sample law との PCM 一致、72 block / 18432 frame、journal `Pending` 保持中の 64 measured block、callback 測定窓の allocator 差分 0、write/callback worker join、journal `Applied`、merge 後 Live=`theirs` / revision 5→6 / Undo=`ours`→revision 7 である。RT thread へ渡す所有物は `SessionRoutingCallback` のみであり、Project/session/merge/journal/mutex/blocking I/O は渡さない。
 
 この slice は OS audio device、EXT-L3、GUI、3OS、external input feed を実装しない。`VCSW-FAULT-06-OS-AUDIO` は Required / NotRun のままとし、headless Pass を転用しない。input boundary / `input_writer` oracle は external input feed を持つ production graph を構成できないため NotRun のままである。macOS/Linux OS-L1 と GUI-L2 はこの Windows ローカル検証では NotRun であり、merge 後の対象 SHA の CI 証拠で確認する。実行記録は [production headless integration 台帳](../../evidence/vcs-write/prod-headless-integration/ledger.md) に残す。
+
+## 最終統合 matrix
+
+現行 HEAD の Windows lane を一つの SHA に揃えた再実行は [final matrix 台帳](../../evidence/vcs-write/final-matrix/ledger.md) に記録する。`pwsh -NoProfile -File evidence/vcs-write/final-matrix/run.ps1` は本書に列挙した write/merge、fault、RT、RCP の実行可能 lane と、影響 package の `check` / `lint` / `test` を再実行する。`audit.ps1` は観測行、credential canary、ローカルリンク、検証対象コード不変を確認する。過去の slice 台帳は履歴として保持し、final matrix の verdict に転記しない。

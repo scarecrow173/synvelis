@@ -1,0 +1,20 @@
+[test] $ cargo test --locked -p synvelis-workspace --test vcs_w06_session_merge -- --nocapture
+   Compiling synvelis-workspace v0.1.0 (G:\orca\workspaces\synvelis\sv760-vcs-fault-matrix\crates\synvelis-workspace)
+mbx[progress]: 15s elapsed; 0 hits, 0 misses, 0 bypassed, 1 not looked up; ~0s compiler work saved
+mbx[progress]: 30s elapsed; 0 hits, 0 misses, 0 bypassed, 1 not looked up; ~0s compiler work saved
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 42.69s
+     Running tests\vcs_w06_session_merge.rs (target\debug\deps\vcs_w06_session_merge-e72703ba4c6e4382.exe)
+
+running 7 tests
+test vcsw_session_merge_apply_failure_rolls_back_without_notification ... ok
+test vcsw_session_merge_indeterminate_does_not_notify_or_apply_again ... ok
+test vcsw_session_merge_cancel_after_pending_records_failure_without_notification ... ok
+test vcsw_session_merge_committed_pending_publishes_once_and_recovery_replays ... ok
+test vcsw_session_merge_no_change_never_notifies_or_creates_undo ... ok
+test vcsw_session_merge_pre_cancel_never_writes_or_notifies ... ok
+test vcsw_session_merge_success_notifies_once_and_preserves_single_undo ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+mbx[cache]: 0 hits, 0 misses, 1 not looked up; 0 B downloaded, 0 B uploaded, 310.7 MiB stored locally
+mbx[savings]: 1.2 TiB on loan to every checkout simultaneously. the paperwork is an inode.
