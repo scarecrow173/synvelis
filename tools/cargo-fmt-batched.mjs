@@ -237,7 +237,11 @@ function posixPathComponents(filePath) {
     index = 1;
     hasRoot = true;
   }
-  if (!hasRoot && includeCurDir(filePath, index, false)) {
+  if (
+    !hasRoot &&
+    filePath[index] === "." &&
+    (index + 1 === filePath.length || filePath[index + 1] === "/")
+  ) {
     components.push({ type: "cur" });
     index += 1;
   }

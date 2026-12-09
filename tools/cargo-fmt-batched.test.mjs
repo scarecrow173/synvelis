@@ -16,6 +16,7 @@ import {
   cargoCanonicalPath,
   collectTargetInventory,
   collectTargets,
+  comparePosixTargetPaths,
   compareTargetPaths,
   compareWindowsTargetPaths,
   planRustfmtBatches,
@@ -82,6 +83,11 @@ const WINDOWS_ORACLE_PATHS = [
   "C:\\alpha\\z.rs",
   "C:\\alpha\\�.rs",
   "C:\\alpha\\💡.rs",
+  "C:\\alpha\\" + "\ud800" + ".rs",
+  "C:\\alpha\\" + "\udfff" + ".rs",
+  "C:\\alpha\\" + "\ud800" + "z.rs",
+  "C:\\alpha\\" + "\udfff" + "z.rs",
+  "C:\\alpha\\" + "\uE000" + ".rs",
   "C:\\alpha\\foo.rs",
   "C:\\alpha\\foo0.rs",
   "C:\\foo\\.\\bar.rs",
@@ -111,6 +117,80 @@ const WINDOWS_ORACLE_PATHS = [
   "C:foo\\bar.rs",
 ];
 
+const POSIX_ORACLE_PATHS = [
+  "",
+  ".",
+  "..",
+  "./",
+  "./x",
+  ".\\x",
+  ".\\",
+  ".x",
+  "x",
+  "x/",
+  "x//y",
+  "x/y",
+  "/x/y",
+  "//x//y/",
+  "/",
+  "../",
+  "../x",
+  "..x",
+  "a//./b",
+  "a/./b",
+  "a/b",
+  "a/b/",
+  "a//b",
+  "/a/b",
+  "/a//b",
+  "\\x",
+  "\\",
+  "//",
+  "///x",
+  "x///",
+  "././x",
+  "./../x",
+  "/./x",
+  "/../x",
+];
+
+const POSIX_ORACLE_ROWS = [
+  "0---------------------------------",
+  "+0-0--------+++--------++--++---++",
+  "++0++-------+++0-------++--++-++++",
+  "+0-0--------+++--------++--++---++",
+  "++-+0-------+++--------++--++-0+++",
+  "+++++0+-----++++++-----++--++-++++",
+  "+++++-0-----++++++-----++--++-++++",
+  "+++++++0----++++++-----++--++-++++",
+  "++++++++00--+++++++++++++++++0++++",
+  "++++++++00--+++++++++++++++++0++++",
+  "++++++++++00++++++++++++++++++++++",
+  "++++++++++00++++++++++++++++++++++",
+  "+-----------00+--------++--++---++",
+  "+-----------00+--------++--++---++",
+  "+-------------0------------0------",
+  "++0++-------+++0-------++--++-++++",
+  "+++++-------++++0------++--++-++++",
+  "+++++-------+++++0-----++--++-++++",
+  "++++++++----++++++00000++++++-++++",
+  "++++++++----++++++00000++++++-++++",
+  "++++++++----++++++00000++++++-++++",
+  "++++++++----++++++00000++++++-++++",
+  "++++++++----++++++00000++++++-++++",
+  "+-------------+--------00--+-----+",
+  "+-------------+--------00--+-----+",
+  "++++++++----++++++-----++0+++-++++",
+  "++++++++----++++++-----++-0++-++++",
+  "+-------------0------------0------",
+  "+-------------+--------++--+0---0+",
+  "++++++++00--+++++++++++++++++0++++",
+  "++-+0-------+++--------++--++-0+++",
+  "++-+--------+++--------++--++--0++",
+  "+-------------+--------++--+0---0+",
+  "+-------------+------------+-----0",
+];
+
 function rustOrderingOracleSource(paths) {
   const pathExpressions = paths.map((filePath) => `PathBuf::from(${JSON.stringify(filePath)})`);
   return `use std::path::PathBuf;
@@ -131,6 +211,70 @@ fn main() {
     }
 }
 `;
+}
+
+function rustWindowsWideOrderingOracleSource(paths) {
+  const pathExpressions = paths.map((filePath) => {
+    const units = Array.from(
+      { length: filePath.length },
+      (_, index) => `${filePath.charCodeAt(index)}u16`,
+    );
+    return `wide_path(&[${units.join(", ")}])`;
+  });
+  return `use std::ffi::OsString;
+use std::os::windows::ffi::OsStringExt;
+use std::path::PathBuf;
+
+fn wide_path(units: &[u16]) -> PathBuf {
+    PathBuf::from(OsString::from_wide(units))
+}
+
+fn main() {
+    let paths = vec![
+        ${pathExpressions.join(",\n        ")}
+    ];
+    for left in 0..paths.len() {
+        for right in 0..paths.len() {
+            let ordering = paths[left].cmp(&paths[right]);
+            let sign = match ordering {
+                std::cmp::Ordering::Less => -1,
+                std::cmp::Ordering::Equal => 0,
+                std::cmp::Ordering::Greater => 1,
+            };
+            println!("{}:{}:{}", left, right, sign);
+        }
+    }
+}
+`;
+}
+
+function runRustOrderingOracle(source) {
+  const root = tempDir();
+  try {
+    const sourcePath = path.join(root, "path_order_oracle.rs");
+    const binaryPath = path.join(
+      root,
+      process.platform === "win32" ? "path-order-oracle.exe" : "path-order-oracle",
+    );
+    writeFileSync(sourcePath, source);
+    const compile = spawnSync(process.env.RUSTC || "rustc", [sourcePath, "-o", binaryPath], {
+      encoding: "utf8",
+    });
+    assert.equal(compile.status, 0, compile.stderr);
+    const oracle = spawnSync(binaryPath, { encoding: "utf8" });
+    assert.equal(oracle.status, 0, oracle.stderr);
+    return new Map(
+      oracle.stdout
+        .trim()
+        .split(/\r?\n/)
+        .map((line) => {
+          const [left, right, sign] = line.split(":");
+          return [`${left}:${right}`, Number(sign)];
+        }),
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 }
 
 describe("Windows Rust PathBuf ordering", () => {
@@ -159,43 +303,59 @@ describe("Windows Rust PathBuf ordering", () => {
     assertWindowsOrdering("C:\\foo\\.\\bar.rs", "C:\\foo\\bar.rs", 0);
   });
 
-  it("matches generated Rust std::path::PathBuf ordering for the Windows fixture matrix", {
+  it("matches generated Rust OsString/PathBuf ordering for the Windows fixture matrix", {
     skip: process.platform !== "win32",
   }, () => {
-    const root = tempDir();
-    try {
-      const sourcePath = path.join(root, "path_order_oracle.rs");
-      const binaryPath = path.join(root, "path-order-oracle.exe");
-      writeFileSync(sourcePath, rustOrderingOracleSource(WINDOWS_ORACLE_PATHS));
-      const compile = spawnSync(process.env.RUSTC || "rustc", [sourcePath, "-o", binaryPath], {
-        encoding: "utf8",
-      });
-      assert.equal(compile.status, 0, compile.stderr);
-      const oracle = spawnSync(binaryPath, { encoding: "utf8" });
-      assert.equal(oracle.status, 0, oracle.stderr);
-
-      const rustOrderings = new Map(
-        oracle.stdout
-          .trim()
-          .split(/\r?\n/)
-          .map((line) => {
-            const [left, right, sign] = line.split(":");
-            return [`${left}:${right}`, Number(sign)];
-          }),
-      );
-      for (const [leftIndex, leftPath] of WINDOWS_ORACLE_PATHS.entries()) {
-        for (const [rightIndex, rightPath] of WINDOWS_ORACLE_PATHS.entries()) {
-          const rustSign = rustOrderings.get(`${leftIndex}:${rightIndex}`);
-          assert.notEqual(rustSign, undefined);
-          assert.equal(
-            Math.sign(compareWindowsTargetPaths(leftPath, rightPath)),
-            rustSign,
-            `${JSON.stringify(leftPath)} vs ${JSON.stringify(rightPath)}`,
-          );
-        }
+    const rustOrderings = runRustOrderingOracle(
+      rustWindowsWideOrderingOracleSource(WINDOWS_ORACLE_PATHS),
+    );
+    for (const [leftIndex, leftPath] of WINDOWS_ORACLE_PATHS.entries()) {
+      for (const [rightIndex, rightPath] of WINDOWS_ORACLE_PATHS.entries()) {
+        const rustSign = rustOrderings.get(`${leftIndex}:${rightIndex}`);
+        assert.notEqual(rustSign, undefined);
+        assert.equal(
+          Math.sign(compareWindowsTargetPaths(leftPath, rightPath)),
+          rustSign,
+          `${JSON.stringify(leftPath)} vs ${JSON.stringify(rightPath)}`,
+        );
       }
-    } finally {
-      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("POSIX Rust PathBuf ordering", () => {
+  it("matches the checked-in Rust ordering fixture for POSIX edge inputs", () => {
+    assert.equal(POSIX_ORACLE_ROWS.length, POSIX_ORACLE_PATHS.length);
+    for (const [leftIndex, row] of POSIX_ORACLE_ROWS.entries()) {
+      assert.equal(row.length, POSIX_ORACLE_PATHS.length);
+      assert.match(row, /^[-0+]+$/);
+      for (const [rightIndex, sign] of [...row].entries()) {
+        const expected = sign === "-" ? -1 : sign === "+" ? 1 : 0;
+        const leftPath = POSIX_ORACLE_PATHS[leftIndex];
+        const rightPath = POSIX_ORACLE_PATHS[rightIndex];
+        assert.equal(
+          Math.sign(comparePosixTargetPaths(leftPath, rightPath)),
+          expected,
+          `${JSON.stringify(leftPath)} vs ${JSON.stringify(rightPath)}`,
+        );
+      }
+    }
+  });
+
+  it("matches generated Rust std::path::PathBuf ordering for the POSIX fixture matrix", {
+    skip: process.platform === "win32",
+  }, () => {
+    const rustOrderings = runRustOrderingOracle(rustOrderingOracleSource(POSIX_ORACLE_PATHS));
+    for (const [leftIndex, leftPath] of POSIX_ORACLE_PATHS.entries()) {
+      for (const [rightIndex, rightPath] of POSIX_ORACLE_PATHS.entries()) {
+        const rustSign = rustOrderings.get(`${leftIndex}:${rightIndex}`);
+        assert.notEqual(rustSign, undefined);
+        assert.equal(
+          Math.sign(comparePosixTargetPaths(leftPath, rightPath)),
+          rustSign,
+          `${JSON.stringify(leftPath)} vs ${JSON.stringify(rightPath)}`,
+        );
+      }
     }
   });
 });

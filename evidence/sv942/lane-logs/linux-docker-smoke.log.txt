@@ -1,0 +1,127 @@
+$ MSYS_NO_PATHCONV=1 docker run --rm -v <worktree>:/src:ro -w /src rust:1.99-bookworm bash -c apt+nodejs+rustfmt node-test+fmt-check
+
+debconf: delaying package configuration, since apt-utils is not installed
+info: downloading component rustfmt
+TAP version 13
+# Subtest: Windows Rust PathBuf ordering
+    # Subtest: orders parsed UNC server and share boundaries instead of raw prefix strings
+    ok 1 - orders parsed UNC server and share boundaries instead of raw prefix strings
+      ---
+      duration_ms: 4.526042
+      ...
+    # Subtest: uses the Rust prefix variant order across mixed disk, UNC, and verbatim prefixes
+    ok 2 - uses the Rust prefix variant order across mixed disk, UNC, and verbatim prefixes
+      ---
+      duration_ms: 1.405984
+      ...
+    # Subtest: matches Rust case, Unicode scalar byte order, length, and component normalization
+    ok 3 - matches Rust case, Unicode scalar byte order, length, and component normalization
+      ---
+      duration_ms: 1.092575
+      ...
+    # Subtest: matches generated Rust OsString/PathBuf ordering for the Windows fixture matrix
+    ok 4 - matches generated Rust OsString/PathBuf ordering for the Windows fixture matrix # SKIP
+      ---
+      duration_ms: 0.140067
+      ...
+    1..4
+ok 1 - Windows Rust PathBuf ordering
+  ---
+  duration_ms: 14.871908
+  type: 'suite'
+  ...
+# Subtest: POSIX Rust PathBuf ordering
+    # Subtest: matches the checked-in Rust ordering fixture for POSIX edge inputs
+    ok 1 - matches the checked-in Rust ordering fixture for POSIX edge inputs
+      ---
+      duration_ms: 12.3464
+      ...
+    # Subtest: matches generated Rust std::path::PathBuf ordering for the POSIX fixture matrix
+    ok 2 - matches generated Rust std::path::PathBuf ordering for the POSIX fixture matrix
+      ---
+      duration_ms: 2510.718375
+      ...
+    1..2
+ok 2 - POSIX Rust PathBuf ordering
+  ---
+  duration_ms: 2523.862
+  type: 'suite'
+  ...
+# Subtest: target collection
+    # Subtest: collects recursive path dependency targets once in cargo-fmt canonical path order
+    ok 1 - collects recursive path dependency targets once in cargo-fmt canonical path order
+      ---
+      duration_ms: 12.863767
+      ...
+    # Subtest: collects recursive mock metadata across drive and UNC boundaries in Rust canonical order
+    ok 2 - collects recursive mock metadata across drive and UNC boundaries in Rust canonical order
+      ---
+      duration_ms: 2.543383
+      ...
+    # Subtest: orders paths component-wise instead of using raw string ordering
+    ok 3 - orders paths component-wise instead of using raw string ordering
+      ---
+      duration_ms: 3.655941
+      ...
+    1..3
+ok 3 - target collection
+  ---
+  duration_ms: 20.204341
+  type: 'suite'
+  ...
+# Subtest: rustfmt batch planning
+    # Subtest: splits file arguments at the configured boundary without dropping or reordering targets
+    ok 1 - splits file arguments at the configured boundary without dropping or reordering targets
+      ---
+      duration_ms: 1.052884
+      ...
+    # Subtest: stable-partitions a mixed-edition fixture while preserving canonical order inside editions
+    ok 2 - stable-partitions a mixed-edition fixture while preserving canonical order inside editions
+      ---
+      duration_ms: 4.008859
+      ...
+    1..2
+ok 4 - rustfmt batch planning
+  ---
+  duration_ms: 5.636766
+  type: 'suite'
+  ...
+# Subtest: target identity evidence
+    # Subtest: parses cargo-fmt verbose target lines with Rust debug path escaping
+    ok 1 - parses cargo-fmt verbose target lines with Rust debug path escaping
+      ---
+      duration_ms: 1.065075
+      ...
+    # Subtest: reports sequence, edition parity, and within-edition order separately
+    ok 2 - reports sequence, edition parity, and within-edition order separately
+      ---
+      duration_ms: 3.034259
+      ...
+    1..2
+ok 5 - target identity evidence
+  ---
+  duration_ms: 4.705983
+  type: 'suite'
+  ...
+# Subtest: CLI behavior
+    # Subtest: passes a clean fixture, detects a violation, and rewrite mode makes it clean
+    ok 1 - passes a clean fixture, detects a violation, and rewrite mode makes it clean
+      ---
+      duration_ms: 4426.475533
+      ...
+    1..1
+ok 6 - CLI behavior
+  ---
+  duration_ms: 4426.824691
+  type: 'suite'
+  ...
+1..6
+# tests 14
+# suites 6
+# pass 13
+# fail 0
+# cancelled 0
+# skipped 1
+# todo 0
+# duration_ms 7960.607875
+cargo-fmt-batched: 410 target roots, 1 editions, 1 rustfmt batches
