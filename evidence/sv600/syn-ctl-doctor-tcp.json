@@ -3,9 +3,9 @@
   "lane": "syn-ctl-doctor",
   "verdict": "pass",
   "transport": "tcp",
-  "app": "G:\\orca\\workspaces\\synvelis\\sv600-features-map\\target\\debug\\synvelis-native.exe",
+  "app": "G:\\orca\\workspaces\\synvelis\\sv114-windows-gui-l2\\target\\debug\\synvelis-native.exe",
   "repo": {
-    "sha": "535327e2746b3fd56a8f8e752285b2232ae87102"
+    "sha": "c8078dbe7d7b8bb8616799dd49931d9e161dae98"
   },
   "environment": {
     "os": "windows",
@@ -14,12 +14,12 @@
   },
   "welcome": {
     "v": 1,
-    "session_id": "s-e5d7dc69205da502",
-    "run_id": "run-e4bce8055e4d29f7",
+    "session_id": "s-6944ff0674923b7c",
+    "run_id": "run-dd6012912766d1d6",
     "app": {
       "name": "synvelis",
       "version": "0.1.0",
-      "revision": "84a68f25d5afd1b1f201018d76894d25b122f150"
+      "revision": "4370bd7cebfb53b21e2e196a2e53580b5c3f9524"
     },
     "ruviform_revision": "0.1.0",
     "backend": {
@@ -74,7 +74,7 @@
     "screenshot": true,
     "input_injection": false,
     "dom_access": false,
-    "session_id": "s-e5d7dc69205da502",
+    "session_id": "s-6944ff0674923b7c",
     "windows": [
       {
         "id": 1,
@@ -116,7 +116,7 @@
     {
       "id": "identity",
       "verdict": "pass",
-      "detail": "synvelis 0.1.0 @ 84a68f25d5afd1b1f201018d76894d25b122f150"
+      "detail": "synvelis 0.1.0 @ 4370bd7cebfb53b21e2e196a2e53580b5c3f9524"
     },
     {
       "id": "shutdown",
