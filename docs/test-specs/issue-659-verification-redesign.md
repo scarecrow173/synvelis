@@ -738,3 +738,17 @@ slice 43 は GW-P02（`parse_never_panics_and_errors_are_closed`）、GW-P03（`
 | SV659-S43-S1 | design/test-spec/formal spec/boundary matrix/evidence の再実行方法、verdict、境界、残留リスクが一致し、slice 43 Pass を serde internals 全域・args semantics・受理 model の逆向き・製品全体保証へ転用しないことを確認する |
 
 Pass は 524,397 row の finite explicit-state oracle と 3 mutation negative control が実 head で成立したことだけを示す。raw JSON bytes、duplicate keys、深い/巨大 JSON、serde/Value internals、allocation failure、args semantics（presence 以外）、serde 変換の双方向等価、受理 model の逆向き含意、budget/revoke 並行性、liveness、製品全体の parse/authorization 保証を対象としない。
+
+## slice 44 GW-P07 forbidden-key position explicit-state oracle
+
+slice 44 は GW-P07（`forbidden_keys_nested_under_args_not_rejected`）の残存領域「任意深さ」と top-level 限定分類契約の補完境界を deterministic finite explicit-state oracle で検証する。K-GJ-01 の残余 parent、Recovery ordering、budget/revoke 並行性、liveness、args schema 意味論、serde internals、製品全体保証は対象外である。
+
+| ID | 検証 |
+| --- | --- |
+| SV659-S44-D1 | [slice 44 boundary](../../evidence/sv659/slice44-forbidden-position-explicit-state-boundary.md) が GW-P07 の必要保証、atomic action、有限境界（518 row の内訳）、除外領域を示し、args schema 意味論・任意深さ・製品全体保証を除外していることを確認する |
+| SV659-S44-O1 | `mise run test synvelis-gateway wire_forbidden_position_explicit_state_oracle` が exit 0 で、args subtree 90・owned nested 216・文字列値 leaf 198・優先順位/合成 14 の合計 518 row が handwritten expectation と一致し、nested 216 row が `Authority`/`ImplicitTarget` variant を返さないこと・受理行の `model_allows` 適合・34 position site 完全一致を確認する。直接 cargo 実行は補助証拠にとどめる |
+| SV659-S44-M1 | 3 つの一時 mutant（nested authority 分類漏洩・args 再帰 scan・nested scan bypass）を同 oracle がそれぞれ検出し、production file を byte exact revert した後に同 oracle が再 Pass することを diff/hash/exit evidence で確認する。Kani mutant rerun は必須としないが、非変異 head の選択 Kani regression（`wire::proofs::top_level_authorization_scan_bounded`）を記録する |
+| SV659-S44-R1 | `mise run fmt-check`、`mise run check/lint/test synvelis-gateway`、`mise run test-formal`、および上記 harness の正規選択 Kani を実走し、exit code・時間・peak memory または `unmeasured`・NotRun cause を記録する |
+| SV659-S44-S1 | design/test-spec/formal spec/boundary matrix/evidence の再実行方法、verdict、境界、残留リスクが一致し、slice 44 Pass を args schema 意味論・任意深さ・製品全体保証へ転用しないことを確認する |
+
+Pass は 518 row の finite explicit-state oracle と 3 mutation negative control が実 head で成立したことだけを示す。任意深さ・任意形状の args、`Gateway::bind` の args schema 解釈、raw JSON bytes、duplicate keys、深い/巨大 JSON、serde/Value internals、allocation failure、受理 model の逆向き含意、budget/revoke 並行性、liveness、製品全体の parse/authorization 保証を対象としない。

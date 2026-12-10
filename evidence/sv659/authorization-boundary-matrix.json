@@ -766,15 +766,33 @@
         {
           "path": "docs/specs/formal-verification.md",
           "heading": "synvelis#659 slice 8 の同期点（2026-12-01）"
+        },
+        {
+          "path": "docs/designs/issue-659-verification-redesign.md",
+          "heading": "7.13 slice 44 GW-P07 forbidden-key position explicit-state oracle"
+        },
+        {
+          "path": "docs/specs/formal-verification.md",
+          "heading": "synvelis#659 slice 44 GW-P07 forbidden-key position public explicit-state oracle"
         }
       ],
       "test_spec_refs": [
         {
           "path": "docs/test-specs/issue-659-verification-redesign.md",
           "heading": "slice 8 Authorization boundary oracle"
+        },
+        {
+          "path": "docs/test-specs/issue-659-verification-redesign.md",
+          "heading": "slice 44 GW-P07 forbidden-key position explicit-state oracle"
         }
       ],
-      "proof_verdict": "NotRun"
+      "proof_verdict": "Pass（wire_forbidden_position_explicit_state_oracle; 518 rows; 18契約keyの位置完全分割: args subtree 90受理 + owned nested 12 site×18 Malformed + 文字列値 leaf 11位置×18 受理 + 優先順位/合成14。任意深さ・args schema 意味論は対象外）",
+      "slice_44_tests": [
+        "wire_forbidden_position_explicit_state_oracle"
+      ],
+      "slice_44_atomic_action": "immutable な serde_json::Value 1 個に対する 1 回の完全な WireRequest::parse。GW-P03 は受理行に独立 model_allows を 1 回照合。",
+      "slice_44_finite_boundary": "18契約key(authority13+implicit5 test-local literal)×位置分割: args subtree 5代表位置(90行・全受理・payload6種回転)、製品管理owned nested object 12 site(216行・全MalformedRequest・Err variantがAuthority/ImplicitTargetなら即失敗)、文字列値leaf 11代表位置(198行・受理)、優先順位/合成14行。position_sites BTreeSetで34 site完全一致を要求。",
+      "slice_44_exclusions": "任意深さ・任意形状のargs、Gateway::bindのargs schema解釈、raw JSON bytes、duplicate keys、深い/巨大JSON、serde/Value internals、allocation failure、受理modelの逆向き、budget/revoke並行性、liveness、製品全体保証。"
     },
     {
       "property_id": "GW-P08",

@@ -134,7 +134,7 @@ matrix で使う領域 ID を先に定義する。
 | GW-P04 `authority_fields_rejected` | top-level authority keyはSelfDeclaredAuthorityでfield echo | PT 256cases・Pass。token削除mutationは期待Fail；slice3 M-WIRE-TOKEN killed（mutant exit 101・10.408s、revert exit 0） | Required候補・致命・PT（mutation検証済） | top-level scan | 13key×任意JSON値。nested位置とwire外transportは未証明 | pure key scan抽出後、有限key×代表値BEを次slice評価 |
 | GW-P05 `implicit_target_fields_rejected` | top-level implicit-target keyはImplicitTargetRejectedでfield echo | PT 256cases・Pass | Required候補・高・PT | top-level scan | 5key×任意JSON値。nested位置は未証明 | GW-P04と同じpure scan proofへ統合 |
 | GW-P06 `authority_precedes_implicit_target` | 両方存在時はauthority拒否が優先 | PT 256cases・Pass | Required候補・高・PT | scan順序 | authority13×implicit5。serdeエラーとの全優先順位は未証明 | scan順序をpure coreで有限BE候補化 |
-| GW-P07 `forbidden_keys_nested_under_args_not_rejected` | args配下の同名keyはtop-level拒否にしない | PT 256cases・Pass | PT十分・中・PT | top-level限定契約 | D-WIRE-NEAR+nested注入。args schema意味論は未証明 | PT維持。top-level scan BEの境界外条件として記録 |
+| GW-P07 `forbidden_keys_nested_under_args_not_rejected` | args配下の同名keyはtop-level拒否にしない | PT 256cases・Pass。slice 44 で public explicit-state oracle Pass（518 row: 18契約key × args subtree 5位置 + owned nested 12 site + 文字列値 leaf 11位置 + 優先順位/合成） | PT十分・中・PT | top-level限定契約 | D-WIRE-NEAR+nested注入。slice 44 で位置の完全分割を有限射影。args schema意味論・任意深さは未証明 | PT維持。top-level scan BEの境界外条件として記録 |
 | GW-P08 `unknown_nested_keys_are_malformed` | capability/schema等の未知nested keyはMalformed | PT 256cases・Pass。slice 43 で public explicit-state oracle Pass（524,397 row・nested unknown-key 13 site 網羅） | Deferred BE・高・PT必須 | nested allow-list scan+serde | slice 43 で target×3 shape・consistency×5 kind を含む 13 site を網羅。args・未知タグの serde 判定・深さ/サイズ全域は未証明 | nested allow-listをpure structural checkerへ分離後にBE再評価 |
 | GW-P09 `missing_required_keys_are_malformed` | required key欠落はMalformed | PT 256cases・Pass | PT十分・高・PT | serde shape validation | required keys有限集合。全欠落組合せは未証明 | PT維持。pure parse分離後に有限集合BEを再評価 |
 
@@ -354,6 +354,16 @@ slice 43 は GW-P02/GW-P03/GW-P08 の serde parse residual を、公開 seam `Wi
 oracle は `model_allows` の `target` null 取り扱いの潜在的精度不足を初回実行で検出し、serde の `Option` absent 意味論に合わせて test-local model のみを修正した（production 変更なし）。`capability`/`schema`/両 version は serde `deny_unknown_fields` が通常 struct に効くため scan なしでも Malformed になるが、`target`/`consistency` は internally tagged enum で serde#2123 により明示 scan が唯一の強制点であり、wrong-position key 行がその穴を直接検査する。mutation negative control は top-level scan bypass・nested scan bypass・`deny_unknown_fields` 除去の 3 mutant で、いずれも oracle が検出し byte exact revert 後に再 Pass する。
 
 この Pass を raw JSON bytes、duplicate keys、深い/巨大 JSON、serde/Value internals、allocation failure、args semantics（presence 以外）、serde 変換の双方向等価、受理 model の逆向き含意、budget/revoke 並行性、liveness、製品全体の parse/authorization 保証へ転用しない。詳細は [slice 43 boundary](../../evidence/sv659/slice43-wire-parse-explicit-state-boundary.md) を参照する。
+
+### 7.13 slice 44 GW-P07 forbidden-key position explicit-state oracle
+
+slice 44 は GW-P07（`forbidden_keys_nested_under_args_not_rejected`）と top-level 限定分類契約の補完境界を、公開 seam `WireRequest::parse(&serde_json::Value)` の deterministic finite explicit-state oracle で接続する。atomic action は slice 43 と同じく immutable な `serde_json::Value` 1 個に対する 1 回の完全な parse であり、GW-P03 は受理行に test-local 独立 `model_allows` を 1 回照合する。action 内に parse 以外の状態遷移・I/O はない。
+
+有限状態は契約キー全 18 件（authority 13 + implicit target 5 の test-local literal）の位置分割である。`args` subtree 5 代表位置（`args.child`/`args.grandchild`/`args.great-grandchild`/`args.array-element`/`args.array-root`）× 18 = 90 row は全て受理を期待し、payload を 6 種の JSON 形状で回転させて値非依存を示す。製品管理の owned nested object 12 site（`capability`/`capability.version`/`schema`/`schema.version`/`target` 既知 shape/`consistency` 既知 kind）× 18 = 216 row は全て `MalformedRequest` を期待し、`Err` variant が `Authority`/`ImplicitTarget` なら行 mismatch で即失敗するため nested 分類漏洩を直接検査する。文字列値 leaf 11 代表位置 × 18 = 198 row は契約がキー位置のみを対象とすることを示して受理を期待する。優先順位・合成 14 row は top-level singleton 分類、top-level 分類が args/nested に優先する順序、nested deny が args 不透明性と独立に発火すること、未知 tag 位置、args 不透明性が malformed request を救済しないこと、非文字列 leaf、複数深さ同時 args を確認する。合計 518 row であり、`position_sites` BTreeSet で 34 site の完全一致到達を要求する。
+
+matrix が名指す再帰 scan を mutation 候補として採用し、nested authority 分類漏洩・args 再帰 scan・nested scan bypass の 3 mutant を実行していずれも oracle が検出し、byte exact revert 後に再 Pass する。
+
+この Pass を任意深さ・任意形状の args、`Gateway::bind` の args schema 解釈、raw JSON bytes、duplicate keys、深い/巨大 JSON、serde/Value internals、allocation failure、受理 model の逆向き含意、budget/revoke 並行性、liveness、製品全体の parse/authorization 保証へ転用しない。詳細は [slice 44 boundary](../../evidence/sv659/slice44-forbidden-position-explicit-state-boundary.md) を参照する。
 
 ## 8. Recovery・操作順序の inventory と必要性判定
 

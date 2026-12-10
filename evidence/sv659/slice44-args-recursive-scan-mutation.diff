@@ -1,0 +1,48 @@
+diff --git a/crates/synvelis-gateway/src/wire.rs b/crates/synvelis-gateway/src/wire.rs
+index c723ae7b..f81a771f 100644
+--- a/crates/synvelis-gateway/src/wire.rs
++++ b/crates/synvelis-gateway/src/wire.rs
+@@ -224,6 +224,20 @@ impl WireRequest {
+     ///   key is present.
+     /// - [`GatewayError::MalformedRequest`] — anything else invalid.
+     pub fn parse(value: &Value) -> Result<Self, GatewayError> {
++        fn scan_nested(value: &Value) -> Option<TopLevelScanRejection> {
++            match value {
++                Value::Object(map) => {
++                    if let Some(rejection) =
++                        scan_top_level_keys(|field| map.contains_key(field))
++                    {
++                        return Some(rejection);
++                    }
++                    map.values().find_map(scan_nested)
++                }
++                Value::Array(items) => items.iter().find_map(scan_nested),
++                _ => None,
++            }
++        }
+         if let Some(obj) = value.as_object() {
+             if let Some(rejection) = scan_top_level_keys(|field| obj.contains_key(field)) {
+                 return Err(match rejection {
+@@ -239,6 +253,22 @@ impl WireRequest {
+                     }
+                 });
+             }
++            if let Some(args) = obj.get("args")
++                && let Some(rejection) = scan_nested(args)
++            {
++                return Err(match rejection {
++                    TopLevelScanRejection::Authority(field) => {
++                        GatewayError::SelfDeclaredAuthority {
++                            field: field.to_owned(),
++                        }
++                    }
++                    TopLevelScanRejection::ImplicitTarget(field) => {
++                        GatewayError::ImplicitTargetRejected {
++                            field: field.to_owned(),
++                        }
++                    }
++                });
++            }
+             if let Some(capability) = obj.get("capability") {
+                 deny_extra_keys(capability, "capability", &["id", "version"])?;
+                 if let Some(version) = capability.get("version") {
