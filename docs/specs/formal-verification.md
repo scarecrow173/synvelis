@@ -761,3 +761,17 @@ $env:KANI_PACKAGE='synvelis-gateway'; $env:KANI_HARNESS='wire::proofs::top_level
 oracle は `model_allows` の `target` null 取り扱いの潜在的精度不足を初回実行で検出し、serde の `Option` absent 意味論に合わせて test-local model のみを修正した（production 変更なし）。これは Able-to-Fail が mutation 以外でも機能した実例である。`capability`/`schema`/両 version は serde `deny_unknown_fields` が通常 struct に効くため scan なしでも Malformed になるが、`target`/`consistency` は internally tagged enum で serde#2123 により明示 scan が唯一の強制点であり、wrong-position key 行がその穴を直接検査する。
 
 この Pass を raw JSON bytes、duplicate keys、深い/巨大 JSON、serde/Value internals、allocation failure、args semantics（presence 以外）、serde 変換の双方向等価、受理 model の逆向き含意、budget/revoke 並行性、liveness、製品全体の parse/authorization 保証へ転用しない。詳細な atomic action と除外領域は [slice 43 boundary](../../evidence/sv659/slice43-wire-parse-explicit-state-boundary.md) を参照する。
+
+## synvelis#659 slice 44 GW-P07 forbidden-key position public explicit-state oracle
+
+slice 44 は GW-P07（`forbidden_keys_nested_under_args_not_rejected`）の残存領域「任意深さ」と top-level 限定分類契約の補完境界を deterministic finite explicit-state oracle で接続する。正規実行は次である。
+
+```powershell
+mise run test synvelis-gateway wire_forbidden_position_explicit_state_oracle
+mise run test-formal
+$env:KANI_PACKAGE='synvelis-gateway'; $env:KANI_HARNESS='wire::proofs::top_level_authorization_scan_bounded'; $env:KANI_JOBS='1'; mise run test-formal-kani
+```
+
+`wire_forbidden_position_explicit_state_oracle` は slice 43 と同じく immutable な `serde_json::Value` 1 個に対する 1 回の完全な `WireRequest::parse` を atomic action とし、GW-P03 は受理行に test-local 独立 `model_allows` を 1 回照合する。有限状態は契約キー全 18 件（authority 13 + implicit target 5 の test-local literal）の位置分割で、`args` subtree 5 代表位置 × 18 = 90 row（全て受理・payload 6 種回転）、製品管理 owned nested object 12 site × 18 = 216 row（全て `MalformedRequest`・authority/implicit 分類漏洩を variant mismatch で即検出）、文字列値 leaf 11 代表位置 × 18 = 198 row（契約はキー位置のみを対象として受理）、優先順位・合成 14 row（top-level 分類の優先・nested deny の独立発火・未知 tag・args 不透明性・非文字列 leaf・複数深さ同時 args）の合計 518 row である。`position_sites` BTreeSet で 34 site の完全一致到達を要求する。
+
+この Pass を任意深さ・任意形状の args、`Gateway::bind` の args schema 解釈、raw JSON bytes、duplicate keys、深い/巨大 JSON、serde/Value internals、allocation failure、受理 model の逆向き含意、budget/revoke 並行性、liveness、製品全体の parse/authorization 保証へ転用しない。詳細な atomic action と除外領域は [slice 44 boundary](../../evidence/sv659/slice44-forbidden-position-explicit-state-boundary.md) を参照する。

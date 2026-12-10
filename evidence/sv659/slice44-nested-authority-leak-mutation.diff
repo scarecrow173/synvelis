@@ -1,0 +1,25 @@
+diff --git a/crates/synvelis-gateway/src/wire.rs b/crates/synvelis-gateway/src/wire.rs
+index c723ae7b..dea33ca2 100644
+--- a/crates/synvelis-gateway/src/wire.rs
++++ b/crates/synvelis-gateway/src/wire.rs
+@@ -196,6 +196,20 @@ pub(crate) fn deny_extra_keys(
+     allowed: &[&str],
+ ) -> Result<(), GatewayError> {
+     if let Some(obj) = value.as_object() {
++        if let Some(rejection) = scan_top_level_keys(|field| obj.contains_key(field)) {
++            return Err(match rejection {
++                TopLevelScanRejection::Authority(field) => {
++                    GatewayError::SelfDeclaredAuthority {
++                        field: field.to_owned(),
++                    }
++                }
++                TopLevelScanRejection::ImplicitTarget(field) => {
++                    GatewayError::ImplicitTargetRejected {
++                        field: field.to_owned(),
++                    }
++                }
++            });
++        }
+         for key in obj.keys() {
+             if !allowed.contains(&key.as_str()) {
+                 return Err(GatewayError::MalformedRequest {

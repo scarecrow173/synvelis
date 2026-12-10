@@ -1,0 +1,108 @@
+[test] $ cargo test --locked -p synvelis-gateway wire_forbidden_position_explicit_state_oracle
+   Compiling synvelis-gateway v0.1.0 (G:\orca\workspaces\synvelis\sv659-next-slice\crates\synvelis-gateway)
+   Compiling synvelis-script v0.1.0 (G:\orca\workspaces\synvelis\sv659-next-slice\crates\synvelis-script)
+   Compiling synvelis-automation v0.1.0 (G:\orca\workspaces\synvelis\sv659-next-slice\crates\synvelis-automation)
+mbx[progress]: 15s elapsed; 0 hits, 0 misses, 0 bypassed, 27 not looked up; ~0s compiler work saved
+mbx[progress]: 30s elapsed; 0 hits, 0 misses, 0 bypassed, 36 not looked up; ~0s compiler work saved
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 30.35s
+     Running unittests src\lib.rs (target\debug\deps\synvelis_gateway-736f4fef269f9874.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 13 filtered out; finished in 0.00s
+
+     Running unittests src\bin\gw10_report.rs (target\debug\deps\gw10_report-d2b4af65add70bb5.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\authorization.rs (target\debug\deps\authorization-71e1fc175b2f772a.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 74 filtered out; finished in 0.00s
+
+     Running tests\autx06_live_adapters.rs (target\debug\deps\autx06_live_adapters-b4bc765ddbac7153.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s
+
+     Running tests\cb06_strip_gateway.rs (target\debug\deps\cb06_strip_gateway-a1f8b2d2ad3817f3.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.00s
+
+     Running tests\cb10_variant_actions.rs (target\debug\deps\cb10_variant_actions-a91362b4ac6fab2b.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 14 filtered out; finished in 0.00s
+
+     Running tests\cb11_ai_vcs_off.rs (target\debug\deps\cb11_ai_vcs_off-740776617bcd1af1.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+
+     Running tests\cli_adapter.rs (target\debug\deps\cli_adapter-b1414d25cfbffe44.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 30 filtered out; finished in 0.00s
+
+     Running tests\commit_gate.rs (target\debug\deps\commit_gate-3941943c7ef8b75b.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 22 filtered out; finished in 0.00s
+
+     Running tests\context.rs (target\debug\deps\context-ff62de03ef3a1a8b.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 43 filtered out; finished in 0.00s
+
+     Running tests\contract.rs (target\debug\deps\contract-0fc591be609203a8.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 42 filtered out; finished in 0.00s
+
+     Running tests\ctl_01.rs (target\debug\deps\ctl_01-ac232113f1ff32fb.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
+
+     Running tests\fixtures.rs (target\debug\deps\fixtures-420c97ccb4449146.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.00s
+
+     Running tests\formal_journal\main.rs (target\debug\deps\formal_journal-22cc25e60a696eff.exe)
+
+running 1 test
+test wire::wire_forbidden_position_explicit_state_oracle ... FAILED
+
+failures:
+
+---- wire::wire_forbidden_position_explicit_state_oracle stdout ----
+
+thread 'wire::wire_forbidden_position_explicit_state_oracle' (49228) panicked at crates\synvelis-gateway\tests\formal_journal\wire.rs:600:9:
+explicit-state oracle mismatch at args/principal: expected Ok, got Authority("principal") for input {"args":{"principal":null},"capability":{"id":"synvelis.transport.set-position","version":{"major":1,"minor":0}},"consistency":{"kind":"latest"},"grant":"grant-oracle","idempotency_key":"idem-oracle","project":"project-00000000000000000000000000000001","request_id":"req-oracle-1","schema":{"name":"synvelis.transport.set-position.input","version":{"major":1,"minor":0}},"target":{"id":"source-0000000000000000000000000000000a","kind":"source","shape":"resource"},"task":"task-oracle"}
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    wire::wire_forbidden_position_explicit_state_oracle
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 66 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p synvelis-gateway --test formal_journal`
+mbx[cache]: 0 hits, 0 misses, 36 not looked up, 37 incremental; 0 B downloaded, 0 B uploaded, 0 B stored locally
+mbx[savings]: 504036 compilations. rustc did each once; mbx did the rest of the showing up.
+[test] ERROR task failed
