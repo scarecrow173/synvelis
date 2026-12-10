@@ -716,3 +716,17 @@ slice 40 は design §8 の Recovery/ordering necessity に対し、TLA+/TLC の
 モデルは media 2 chunk・commit 2 attempt・run あたり高々 1 crash の有限状態空間を探索する。recording model では terminal finalized state 到達後の crash を探索しない。finalized ref は atomic publication であり、crash はその ref を残すか失うかだけで、verified frontier を越える内容へ変更しないため、この bounded safety model では反例を増やさないと仮定する。media/journal record と chunk は原子単位であり、byte-level CRC、torn record、payload cap、sequence gap の decode は既存 codec Property Test/Kani proof に委ねる。`publish_atomic` は atomic rename までを 1 action とし、directory sync 前の公開物は crash 後に残る場合と消える場合の両方を探索する。stream file の directory entry は安定していると仮定し、checkpoint の dir sync は製品実装どおり frontier 条件ではなく evidence として扱う。commit 成功は live project mutation と directory-sync 済み marker publication を意味し、project save 完了を意味しない。未 save mutation と `applied_commits` entry は同じ project mutation に含まれるため crash で一体として消え、再適用は同じ lineage での二重適用ではない。
 
 この Pass を製品全体・実ファイルシステム全域・複数 stream・並行 writer・gateway commit journal・Authorization budget/revoke 並行性・liveness へ転用しない。sampled RSS は checker process の観測値であり OS-level peak ではない。全域 Sync Commit は更新しない。
+
+## synvelis#659 slice 41 Authorization public explicit-state oracle
+
+slice 41 は GP-P08/GP-P10 の公開合成を deterministic finite explicit-state oracle で接続する。正規実行は次である。
+
+```powershell
+mise run test synvelis-gateway scoped_effects_public_explicit_state_oracle
+mise run test-formal
+$env:KANI_PACKAGE='synvelis-gateway'; $env:KANI_HARNESS='policy::proofs::scoped_effects_denial_bounded'; $env:KANI_JOBS='1'; mise run test-formal-kani
+```
+
+`scoped_effects_public_explicit_state_oracle` は immutable snapshot 上の 1 回の完全な `GrantPolicy::evaluate_effects` を atomic action とし、Exact scope mask 2 resource、target resource 4 値、read/write/delete 各 position 5 値、unsupported、disclosure/transfer presence × allowance の 64,000 row を handwritten truth table と照合する。`scoped_effects_denial` を oracle から呼ばず、RequestApply の非消費も確認する。selective Kani は既存の局所 ordering proof regression であり、public oracle そのものの solver proof ではない。
+
+この Pass を Dynamic/Snapshot、複数 resource cardinality/dedup、create/placement、effect 導出、real prepared effects、serde internals、budget/revoke 並行性、liveness、製品全体の authorization 保証へ転用しない。詳細な atomic action と残り Deferred property の有限境界は [slice 41 boundary](../../evidence/sv659/slice41-authorization-explicit-state-boundary.md) を参照する。

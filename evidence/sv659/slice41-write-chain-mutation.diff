@@ -1,0 +1,13 @@
+diff --git a/crates/synvelis-gateway/src/policy.rs b/crates/synvelis-gateway/src/policy.rs
+index d6f2538c..9aebd332 100644
+--- a/crates/synvelis-gateway/src/policy.rs
++++ b/crates/synvelis-gateway/src/policy.rs
+@@ -409,7 +409,7 @@ pub fn scoped_effects_denial(
+     if input.unsupported {
+         return Some(ScopedEffectsDenial::Unverifiable);
+     }
+-    for resource in input.reads.iter().chain(input.writes).chain(input.deletes) {
++    for resource in input.reads.iter().chain(input.deletes) {
+         if !covers(resource) {
+             return Some(ScopedEffectsDenial::OutsideScope);
+         }

@@ -326,6 +326,15 @@ Kani proof は no-placement 射影の有限 truth table、欠陥 precedence、la
 
 実 `BTreeSet` 構築を直接 solver に入れる設計は採用しない。Kani 0.68.0 では `BTreeSet::from_sorted_iter` または enum 直接 codegen が infrastructure ICE になることを確認したため、typed finite projection proof と deterministic container shell connection に分離する。`BTreeSet` internals/iterator completeness を証明済みとは記録しない。prepared effects の接続は recording `PrepareAuthorizer` が production `PrepareEngine` の渡す実 `PreparedEffects` と facts oracle を記録し、実 `PreparePolicy` へ委譲する公開経路 conformance で行う。
 
+
+### 7.10 slice 41 Authorization explicit-state/property oracle
+
+slice 41 は GP-P08/GP-P10 の公開合成を、局所 pure core の Kani proof とは別の deterministic finite explicit-state oracle で接続する。atomic action は immutable な store/oracle/clock snapshot に対する 1 回の完全な `GrantPolicy::evaluate_effects` とし、action 内に budget/revoke/store mutation は interleave しない。観測は最終 decision/reason、closed decision set、RequestApply の非消費である。
+
+有限状態は Exact scope mask 2 resource、target resource の member A/member B/known outside/unresolved 4 値、read/write/delete 各 position の absent/member A/member B/known outside/unresolved、unsupported flag、ExternalDisclosure presence × grant allowance、ProviderTransfer presence × grant allowance とする。合計 64,000 row を handwritten truth table と照合する。oracle は `scoped_effects_denial` や `exact_resource_coverage` を呼ばず、production の target → effects → stage gate 順序に従い target preflight 優先、effects 内の unsupported 支配、scope fail-closed、data-access 許可不足、正例到達を独立に計算する。
+
+残り Deferred property の atomic action も固定する。GP-P11 は 1 回の完全な evaluation と repeat action の順列、GW-P02/GW-P03/GW-P08 は immutable `serde_json::Value` 1 個に対する 1 回の完全な parse である。これらの有限射影は [slice 41 boundary](../../evidence/sv659/slice41-authorization-explicit-state-boundary.md) に記録し、serde internals、raw JSON duplicate keys、deep/huge JSON、Dynamic/Snapshot、related graph、effect 導出、budget/revoke 並行性、liveness、製品全体保証は除外する。
+
 ## 8. Recovery・操作順序の inventory と必要性判定
 
 ### 8.1 状態 inventory
