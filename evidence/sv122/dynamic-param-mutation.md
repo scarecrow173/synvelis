@@ -41,3 +41,16 @@ VST3 標準の動的追加・削除は `Unsupported`、CLAP の upstream capabil
 `unstamped_install_plan_delivers_unvalidated_param_ids`（`crates/synvelis-player/tests/ctl_02.rs`）で、NotRun だった consumer 側の直接注入を実施した。`RoutingEngine::take_processor_control` が vend する `PluginNodeControl` に対し、`ParamTargetTable`/`ParameterTargetId` を経由しない unstamped `install_plan` で、列挙済み `ParamId(7)` と未列挙 `ParamId(99)` の `ParamValue` を同一 plan に載せて注入した。
 
 観測: `Play` を先に stage した上で plan install は `Applied`（receipt: frame 256、`plan_generation` 1）。`Playing` span 上で token・ capability・ target のいずれの検査もなく、**両 raw ID が plugin に配信された**。これは upstream が文書化した legacy semantic であり、synvelis の production 経路はこの seam を param write に使わない（mint はすべて `ParamDispatch` 経由で `resolve_write` 済み target のみ `ParamValue` を生成し、capability stamp ありの plan は `validate_plan`/`install_validated_plan` を通る）。唯一残る gate は transport state であり、`ParamDispatch::dispatch` が install 前に `Play` を stage するのはこのためである。stamped 経路の `NoTokenForParam` は `ParamDispatch` の公開 API から token なし `ParamValue` plan を構成できないため、synvelis 側では到達不能である。実 ABI（CLAP/VST3）lane での同注入は `NotRun` のまま。
+
+### 追補の検証記録（実施 head に束縛）
+
+上記の「実行記録」表は本追補より前の slice（base `c1d7e978`、Ruviform `c6d87d19`）当時の記録であり、当時の `fmt-check` exit 1・`ctl_02` 4 件はその head の結果である。本追補の検証は以下の head で 2026-12-10 に実施した。実施 head `286f0f5391369b74ca683026cfea67075617b661`（`test(ctl-02): pin consumer raw-plan injection boundary`）は code 内容が final head と同一であり、本 evidence 更新 commit は docs/log artifact の追加のみで code を変更しない。
+
+| コマンド | Exit | 結果 | raw log (SHA-256) |
+|---|---:|---|---|
+| `mise run fmt-check` | 0 | Pass | `raw-plan-injection/fmt-check.log` `c551ddb360faae452a34451231cf996b3a7208f4c559189062aeebbb08b3a6bf` |
+| `mise run check synvelis-player` | 0 | Pass | `raw-plan-injection/check.log` `d637e31e7af47bc5e7f624c4fa4bb60019322c19e82ccecc7af88453488abd43` |
+| `mise run lint synvelis-player` | 0 | Pass | `raw-plan-injection/lint.log` `8d56b7104141c9871550ad1f0c55f00acdf35635456651445aa06ad913be9a22` |
+| `mise run test synvelis-player` | 0 | Pass（`ctl_02` 5/5 を含む全 suite） | `raw-plan-injection/test.log` `d333ed149c1ed409b426a06f8425c09ef32000ee1604dc7450b010ea5133a557` |
+
+raw log は `evidence/sv122/raw-plan-injection/` に保存し、SHA-256 は上表の値である。`test-rt` は RT/routing src 未変更のため未実施（`mise run test-rt` で再現可能）。実 ABI（CLAP/VST3）での同注入、GUI-L2、EXT-L3、OS-L1、AudioLens は `NotRun` のまま維持する。
