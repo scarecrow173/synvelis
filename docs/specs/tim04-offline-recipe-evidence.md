@@ -19,7 +19,7 @@ Issue #128 の TIM-04 slice として、plugin-state save/restore が生む per-
 
 `synvelis-project` は `PluginStateEvidence` を追加する。永続化される `PluginStateRecord` から diagnostic を除いた recipe-facing projection であり、`processor_id`、capture-time `binding`、`project_revision`、`stored_at`、`outcome`、`external_dependencies` を持つ。`exact_eligible()` は `Captured` + `Quiescent`/`Coordinated` + exact-restorable dependency evidence のみを exact とし、`BestEffort`/`Unsupported`/`Failed`/non-exact dependency を決して exact に昇格しない。`PluginStateManifest::evidences` と `PluginStateReceipt::evidences` が全 record を同じ規則で投影し、`PluginStateQualitySummary::of_evidence` が evidence 列から既存 summary と同じ集計を導出する。
 
-`synvelis-render` の `PluginStateRecipe` は `{ policy, records: Vec<PluginStateEvidence>, manifest_digest }` を持つ。`from_save_receipt` と `from_manifest` が構築経路であり、`summary()` が records から集計を導出する。`ExportReceipt.plugin_state` は request の recipe を verbatim に記録する。
+`synvelis-render` の `PluginStateRecipe` は `{ policy, evidence: PluginStateQualitySummary, records: Vec<PluginStateEvidence>, manifest_digest }` を持つ。`records` が authoritative であり、`summary()` がそこから集計を導出する。`evidence` は records 導出集計の互換ミラーで、公開 API の additive 維持（既存 consumer の field 読み取りを壊さない）のために残す。`from_save_receipt` と `from_manifest` が構築経路であり、両者とも `evidence` を `of_evidence` で充填する。`ExportReceipt.plugin_state` は request の recipe を verbatim に記録する。
 
 ## Requirements
 

@@ -30,7 +30,7 @@ relations:
 - R6: `Strict` は coverage を processor identity で検査し、欠落・重複・project 外 processor を名指す record・同数異 ID を拒否する。0 processor project の空 records は vacuous に通過する。
 - R7: gate 拒否は `ExportStage::Preflight` の `Failed` であり、destination file を生成しない。
 - R8: `Standard` は degraded/unsupported/failed・binding なし・project 外 processor を含む evidence を gate せず、`Completed` receipt に verbatim で記録し、`summary().exact_eligible()` が false のままである。
-- R9: `PluginStateRecipe::from_save_receipt` は receipt の `evidences()` と `manifest_digest` を保持し、`summary()` が exact evidence 集合で `exact_eligible()` を返す。
+- R9: `PluginStateRecipe::from_save_receipt` は receipt の `evidences()` と `manifest_digest` を保持し、`summary()` が exact evidence 集合で `exact_eligible()` を返す。constructor 構築の recipe では互換 field `evidence` が `summary()` と一致する。
 
 ## Verification lanes
 

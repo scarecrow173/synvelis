@@ -41,10 +41,18 @@ use synvelis_project::{
 pub struct PluginStateRecipe {
     /// Save quality policy the evidence was produced under.
     pub policy: StateQualityPolicy,
+    /// Aggregate capture-quality evidence — the compatibility mirror
+    /// of [`Self::records`] retained for the pre-evidence API shape.
+    /// The constructors populate it via
+    /// [`PluginStateQualitySummary::of_evidence`]; [`Self::summary`]
+    /// derives the same aggregate from `records`, which is the
+    /// authoritative per-processor source — prefer `records`/
+    /// `summary()` for new code.
+    pub evidence: PluginStateQualitySummary,
     /// Per-processor structured evidence, one record per captured
-    /// processor. The aggregate [`PluginStateQualitySummary`] is
-    /// derived via [`Self::summary`] — records are the single source
-    /// of truth, so the two can never disagree.
+    /// processor — the authoritative payload the Strict preflight
+    /// gate checks. The aggregate [`PluginStateQualitySummary`] is
+    /// derived via [`Self::summary`].
     pub records: Vec<PluginStateEvidence>,
     /// Content digest of the plugin-state manifest the evidence
     /// came from (`None` when evidence was produced without a
@@ -64,9 +72,12 @@ impl PluginStateRecipe {
     /// manifest digest is carried verbatim.
     #[must_use]
     pub fn from_save_receipt(receipt: &PluginStateReceipt, policy: StateQualityPolicy) -> Self {
+        let records = receipt.evidences();
+        let evidence = PluginStateQualitySummary::of_evidence(&records);
         Self {
             policy,
-            records: receipt.evidences(),
+            evidence,
+            records,
             manifest_digest: receipt.manifest_digest,
         }
     }
@@ -78,9 +89,12 @@ impl PluginStateRecipe {
         manifest_digest: ContentDigest,
         policy: StateQualityPolicy,
     ) -> Self {
+        let records = manifest.evidences();
+        let evidence = PluginStateQualitySummary::of_evidence(&records);
         Self {
             policy,
-            records: manifest.evidences(),
+            evidence,
+            records,
             manifest_digest: Some(manifest_digest),
         }
     }

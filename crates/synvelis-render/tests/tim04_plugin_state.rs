@@ -280,8 +280,10 @@ fn exact_records(c: &ProjectController) -> Vec<PluginStateEvidence> {
 }
 
 fn recipe(policy: StateQualityPolicy, records: Vec<PluginStateEvidence>) -> PluginStateRecipe {
+    let evidence = PluginStateQualitySummary::of_evidence(&records);
     PluginStateRecipe {
         policy,
+        evidence,
         records,
         manifest_digest: None,
     }
@@ -765,4 +767,6 @@ fn recipe_from_save_receipt_carries_structured_evidence() {
     assert!(evidence.exact_eligible());
     // Diagnostics stay on the record — evidence never carries them.
     assert!(recipe.summary().exact_eligible());
+    // The compatibility aggregate mirrors the records-derived summary.
+    assert_eq!(recipe.evidence, recipe.summary());
 }
