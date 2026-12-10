@@ -731,15 +731,15 @@
         "symbol": "forbidden_keys_nested_under_args_not_rejected"
       },
       "input_state_domain": "妥当な外形と args 内に置いた契約キー",
-      "included_dependencies": "公開 parse と args の不透明通過、Gateway::bind の args schema 検証（slice 45 有限射影）",
+      "included_dependencies": "公開 parse と args の不透明通過、Gateway::bind の args schema 検証（slice 45 有限射影）、args 深さの深い有限射影（slice 46: wire 深さ ≤8 edge・schema 7 segment）",
       "excluded_dependencies": "他の nested 位置",
-      "assumptions": "トップレベルは独立の有効 fixture、args schema は slice 45 oracle の有限射影で評価済み",
+      "assumptions": "トップレベルは独立の有効 fixture、args schema は slice 45 oracle の有限射影で評価済み、args 深さは slice 46 oracle の深い有限射影で評価済み",
       "bounds": "現行 256 cases。有限 proof なし",
       "abstractions": "位置を保持し、値の業務意味は評価しない",
       "required_assurance_kind": "Property Tested",
       "classification": "PT十分",
       "classification_reason": "公開 parser の結合挙動は位置対照の PT・mutation・レビューで確認できる",
-      "residual_risks": "任意深さ・任意形状の args 全域と args 値の業務意味は有限射影のみで未証明",
+      "residual_risks": "無制限の深さ・任意形状の args 全域（深さ ≤8 edge/7 segment の有限射影のみ）と args 値の業務意味は未証明",
       "independent_oracle": "test-local キーを args と top-level に置く位置対照。再帰 scan の mutation 候補。",
       "production_connection_conditions": "公開 parse で args 内の同名キーを authority/implicit 分類にしない",
       "execution_budget": [
@@ -782,6 +782,14 @@
         {
           "path": "docs/specs/formal-verification.md",
           "heading": "synvelis#659 slice 45 args schema semantics public explicit-state oracle"
+        },
+        {
+          "path": "docs/designs/issue-659-verification-redesign.md",
+          "heading": "7.15 slice 46 args depth bounded projection explicit-state oracle"
+        },
+        {
+          "path": "docs/specs/formal-verification.md",
+          "heading": "synvelis#659 slice 46 args depth bounded projection public explicit-state oracle"
         }
       ],
       "test_spec_refs": [
@@ -796,9 +804,13 @@
         {
           "path": "docs/test-specs/issue-659-verification-redesign.md",
           "heading": "slice 45 args schema semantics explicit-state oracle"
+        },
+        {
+          "path": "docs/test-specs/issue-659-verification-redesign.md",
+          "heading": "slice 46 args depth bounded projection explicit-state oracle"
         }
       ],
-      "proof_verdict": "Pass（wire_forbidden_position_explicit_state_oracle 518 rows + bind_args 2 oracle 351 rows: args schema 意味論の有限射影を bind seam で接続。任意深さの args は対象外）",
+      "proof_verdict": "Pass（wire_forbidden_position_explicit_state_oracle 518 rows + bind_args 2 oracle 351 rows + slice46 depth oracle 204 rows: args schema 意味論と深い有限射影を両 seam で接続。無制限の深さの args は対象外）",
       "slice_44_tests": [
         "wire_forbidden_position_explicit_state_oracle"
       ],
@@ -811,7 +823,14 @@
       ],
       "slice_45_atomic_action": "oracle1: immutable な ValueSchema + serde_json::Value 1 個に対する 1 回の ValueSchema::validate。oracle2: immutable な wire Value 1 個に対する 1 回の Gateway::parse_wire + Gateway::bind。action 内に I/O・時刻・乱数はない。",
       "slice_45_finite_boundary": "oracle1 221 row: 全 10 ValueSchema variant の代表 bounds + bounded composition（object/array/optional/time-range 合成と first-error ordering）、Err は SchemaViolation{path,reason} 文字列まで完全一致の閉じた集合。oracle2 130 row: schema selection 12 + fixture Ok 5 + pipeline ordering 21 + args presence/shape 11 + fixture semantics 37 + test-local variant matrix 40 + disabled 1 + dedicated Ok fields 3。row 数は assert_eq! で pin。",
-      "slice_45_exclusions": "任意深さ・任意形状の args、args の業務意味、invoke/authorization/executor、budget/revoke 並行性、liveness、serde internals、製品全体保証。"
+      "slice_45_exclusions": "任意深さ・任意形状の args、args の業務意味、invoke/authorization/executor、budget/revoke 並行性、liveness、serde internals、製品全体保証。",
+      "slice_46_tests": [
+        "wire_args_depth_explicit_state_oracle",
+        "args_depth_explicit_state_oracle"
+      ],
+      "slice_46_atomic_action": "wire oracle: immutable な serde_json::Value 1 個に対する 1 回の完全な WireRequest::parse（受理行は model_allows を 1 回照合）。bind_args oracle section A: immutable な ValueSchema + serde_json::Value 1 個に対する 1 回の ValueSchema::validate。section B: immutable な wire Value 1 個に対する 1 回の Gateway::parse_wire + Gateway::bind。action 内に I/O・時刻・乱数はない。",
+      "slice_46_finite_boundary": "wire oracle 148 row: 18契約key × args 以下深部 7 site（object chain 4/6/8 edge・object↔array 混在 2 種・array root 4 段・wide 8 sibling+deep chain）= 126行全受理 + 契約key文字列の深い値位置 18行受理 + 優先順位/合成 4行。position_sites BTreeSetで11 site完全一致を要求。bind_args oracle 56 row: validate 45（受理 8・deep schema 違反 26・first-error ordering 6・pure chain 違反 5、最深 path args.env.items[i].opt.deep[j].{flag,leaf} = args 以下 7 segment、SchemaViolation{path,reason} 完全一致）+ bind 11（受理 3 verbatim echo・args 段違反 8）。row 数は assert_eq! で pin。",
+      "slice_46_exclusions": "無制限の深さ・形状の args（wire 深さ ≤8 edge・schema 7 segment/6 edge の有限射影のみ）、args の業務意味、schema 未登録 capability の args 解釈、invoke/authorization/executor、budget/revoke 並行性、liveness、serde internals、raw JSON bytes、duplicate keys、深い/巨大 JSON、allocation failure、受理 model の逆向き、製品全体保証。"
     },
     {
       "property_id": "GW-P08",

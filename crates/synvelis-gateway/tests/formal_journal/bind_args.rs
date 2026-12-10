@@ -2991,6 +2991,604 @@ fn bind_args_schema_explicit_state_oracle() {
     assert!(oracle.errors > 0, "error rows must be reachable");
 }
 
+// ── slice 46: args depth bounded projection ──
+//
+// slice 45 pinned `ValueSchema::validate` semantics at bounded
+// composition (~3 levels); slice 46 pushes the composition bound
+// deeper — the finite projection of the "arbitrary-depth args"
+// residual named by slices 44/45. Two sections share one deep schema:
+//
+// A. `ValueSchema::validate` rows — one atomic action is one
+//    `schema.validate("args", &value)` over the deep schema (or the
+//    pure-object chain schema). Expectations are exact
+//    `Result<(), GatewayError>` values including contractual
+//    `path`/`reason` strings at depth.
+// B. `Gateway::bind` rows — one atomic action is `parse_wire` +
+//    `bind` over a wire `Value` carrying deep args against a
+//    test-local `synvelis.test.args-deep` capability registered with
+//    the same deep schema.
+//
+// Boundary: `evidence/sv659/slice46-args-depth-explicit-state-boundary.md`.
+
+/// The slice-46 deep composition schema —
+/// `args.env.items[i].opt.deep[j].{flag,leaf}`: closed Object →
+/// required Array(max 3) → closed element Object → optional
+/// Optional-wrapped OPEN Object → required Array(max 2) → closed
+/// leaf Object. Deepest violation path is 7 segments below `args`.
+/// Field names are chosen so sorted-order first-error is observable
+/// at every level (`items` < `mode`, `n` < `opt`, `flag` < `leaf`).
+fn deep_schema() -> ValueSchema {
+    ValueSchema::Object {
+        fields: BTreeMap::from([(
+            "env".to_owned(),
+            FieldSchema::required(ValueSchema::Object {
+                fields: BTreeMap::from([
+                    (
+                        "items".to_owned(),
+                        FieldSchema::required(ValueSchema::Array {
+                            item: Box::new(ValueSchema::Object {
+                                fields: BTreeMap::from([
+                                    (
+                                        "n".to_owned(),
+                                        FieldSchema::required(ValueSchema::Integer {
+                                            min: Some(1),
+                                            max: Some(9),
+                                        }),
+                                    ),
+                                    (
+                                        "opt".to_owned(),
+                                        FieldSchema::optional(ValueSchema::Optional(Box::new(
+                                            ValueSchema::Object {
+                                                fields: BTreeMap::from([(
+                                                    "deep".to_owned(),
+                                                    FieldSchema::required(ValueSchema::Array {
+                                                        item: Box::new(ValueSchema::Object {
+                                                            fields: BTreeMap::from([
+                                                                (
+                                                                    "flag".to_owned(),
+                                                                    FieldSchema::required(
+                                                                        ValueSchema::Bool,
+                                                                    ),
+                                                                ),
+                                                                (
+                                                                    "leaf".to_owned(),
+                                                                    FieldSchema::required(
+                                                                        ValueSchema::String {
+                                                                            max_len: Some(2),
+                                                                        },
+                                                                    ),
+                                                                ),
+                                                            ]),
+                                                            deny_unknown: true,
+                                                        }),
+                                                        max_len: Some(2),
+                                                    }),
+                                                )]),
+                                                deny_unknown: false,
+                                            },
+                                        ))),
+                                    ),
+                                ]),
+                                deny_unknown: true,
+                            }),
+                            max_len: Some(3),
+                        }),
+                    ),
+                    (
+                        "mode".to_owned(),
+                        FieldSchema::required(ValueSchema::Enum {
+                            values: vec!["a".to_owned(), "b".to_owned()],
+                        }),
+                    ),
+                ]),
+                deny_unknown: true,
+            }),
+        )]),
+        deny_unknown: true,
+    }
+}
+
+/// A pure six-edge object chain —
+/// `args.a.b.c.d.e.f` — isolating path composition from arrays and
+/// optionals.
+fn deep_chain_schema() -> ValueSchema {
+    ValueSchema::Object {
+        fields: BTreeMap::from([(
+            "a".to_owned(),
+            FieldSchema::required(ValueSchema::Object {
+                fields: BTreeMap::from([(
+                    "b".to_owned(),
+                    FieldSchema::required(ValueSchema::Object {
+                        fields: BTreeMap::from([(
+                            "c".to_owned(),
+                            FieldSchema::required(ValueSchema::Object {
+                                fields: BTreeMap::from([(
+                                    "d".to_owned(),
+                                    FieldSchema::required(ValueSchema::Object {
+                                        fields: BTreeMap::from([(
+                                            "e".to_owned(),
+                                            FieldSchema::required(ValueSchema::Object {
+                                                fields: BTreeMap::from([(
+                                                    "f".to_owned(),
+                                                    FieldSchema::required(ValueSchema::Integer {
+                                                        min: Some(0),
+                                                        max: None,
+                                                    }),
+                                                )]),
+                                                deny_unknown: true,
+                                            }),
+                                        )]),
+                                        deny_unknown: true,
+                                    }),
+                                )]),
+                                deny_unknown: true,
+                            }),
+                        )]),
+                        deny_unknown: true,
+                    }),
+                )]),
+                deny_unknown: true,
+            }),
+        )]),
+        deny_unknown: true,
+    }
+}
+
+/// The canonical deep-valid args — three elements covering opt
+/// present / absent / explicit-null, an open-object `extra` member
+/// carrying a five-level value the schema never declares, and a
+/// two-element `deep` array at the maximum bound.
+fn deep_valid_args() -> Value {
+    json!({
+        "env": {
+            "items": [
+                {"n": 5, "opt": {"deep": [{"flag": true, "leaf": "ok"}, {"flag": false, "leaf": "xy"}], "extra": {"a": {"b": {"c": [1, {"d": null}]}}}}},
+                {"n": 1},
+                {"n": 9, "opt": null},
+            ],
+            "mode": "a",
+        }
+    })
+}
+
+fn deep_wire(args: Value) -> Value {
+    wire_json(
+        "synvelis.test.args-deep",
+        0,
+        "synvelis.test.args-deep.input",
+        1,
+        0,
+        None,
+        args,
+        unconditional(),
+    )
+}
+
+#[allow(clippy::result_large_err)] // mirrors the gateway signature
+fn register_deep_capability(gw: &mut Gateway) -> Result<(), ErrorEnvelope> {
+    gw.schemas_mut().register(
+        "synvelis.test.args-deep.input",
+        SchemaVersion::new(1, 0),
+        deep_schema(),
+    )?;
+    gw.schemas_mut().register(
+        "synvelis.test.args-deep.output",
+        SchemaVersion::new(1, 0),
+        ValueSchema::Object {
+            fields: BTreeMap::new(),
+            deny_unknown: false,
+        },
+    )?;
+    gw.register_capability(
+        test_descriptor(
+            "synvelis.test.args-deep",
+            SchemaRef::new("synvelis.test.args-deep.input", 1, 0),
+            Availability::Available,
+        ),
+        None,
+    )?;
+    Ok(())
+}
+
+/// Deterministic finite explicit-state oracle for the args-depth
+/// residual — the deep-composition half of the slice-46 boundary.
+///
+/// Section A (`validate` rows) pins `ValueSchema::validate` on the
+/// 7-segment deep schema and the 6-edge pure chain: accepts at every
+/// bound, violations with exact deep `path`/`reason` strings, sorted
+/// first-error ordering at each level, `Optional` null short-circuit
+/// at depth, `deny_unknown` boundary rejection without descending
+/// into undeclared values, and open-object extras of arbitrary
+/// content shape passing uninspected. Section B (`bind` rows) pins
+/// the same deep args through `Gateway::parse_wire` + `bind`:
+/// verbatim echo on accept and the identical violation paths through
+/// the public pipeline.
+///
+/// Excluded: unbounded args depth/shape (this oracle pins depth ≤ 8
+/// on the wire side and 7 schema segments here), args business
+/// meaning, `invoke`/authorization/executor, serde internals,
+/// raw JSON bytes, duplicate keys, allocation failure, and any
+/// whole-product guarantee.
+#[allow(clippy::too_many_lines)] // exhaustive finite table stays in one oracle for auditability
+#[test]
+fn args_depth_explicit_state_oracle() {
+    let mut validate_oracle = ValidateOracle::default();
+    let deep = deep_schema();
+    let chain = deep_chain_schema();
+
+    // ── A. validate: accepts ──
+    for (value, ctx) in [
+        (deep_valid_args(), "deep-valid-full"),
+        (
+            json!({"env": {"items": [], "mode": "b"}}),
+            "deep-valid-minimal",
+        ),
+        (
+            json!({"env": {"items": [{"n": 1, "opt": null}], "mode": "a"}}),
+            "opt-null-at-depth",
+        ),
+        (
+            json!({"env": {"items": [{"n": 1}], "mode": "a"}}),
+            "opt-absent-at-depth",
+        ),
+        (
+            json!({"env": {"items": [{"n": 1}, {"n": 2}, {"n": 3}], "mode": "b"}}),
+            "items-at-max",
+        ),
+        (
+            json!({"env": {"items": [{"n": 1, "opt": {"deep": [{"flag": true, "leaf": "ok"}], "extra": {"a": {"b": {"c": {"d": {"e": {"f": {"g": null}}}}}}}}}], "mode": "a"}}),
+            "open-extra-seven-deep",
+        ),
+        (
+            json!({"env": {"items": [{"n": 1, "opt": {"deep": [{"flag": true, "leaf": "あい"}]}}], "mode": "a"}}),
+            "leaf-multibyte-at-max",
+        ),
+    ] {
+        validate_oracle.check(&deep, &value, Ok(()), ctx, "compose");
+    }
+    // The chain schema's own accept row.
+    validate_oracle.check(
+        &chain,
+        &json!({"a": {"b": {"c": {"d": {"e": {"f": 0}}}}}}),
+        Ok(()),
+        "chain-valid",
+        "compose",
+    );
+
+    // ── A. validate: violations with exact deep paths ──
+    for (value, expected, ctx) in [
+        (
+            json!(42),
+            Err(viol("args", "expected an object")),
+            "args-non-object",
+        ),
+        (
+            json!({}),
+            Err(viol("args.env", "missing required field")),
+            "args-env-missing",
+        ),
+        (
+            json!({"env": null}),
+            Err(viol("args.env", "expected an object")),
+            "env-present-null",
+        ),
+        (
+            json!({"env": {"items": "x", "mode": "a"}}),
+            Err(viol("args.env.items", "expected an array")),
+            "items-non-array",
+        ),
+        (
+            json!({"env": {"items": [{"n": 1}, {"n": 2}, {"n": 3}, {"n": 4}], "mode": "a"}}),
+            Err(viol("args.env.items", "more than 3 elements")),
+            "items-over-max",
+        ),
+        (
+            json!({"env": {"items": [{"n": 1}], "mode": "a", "zz": 1}}),
+            Err(viol("args.env.zz", "unknown field")),
+            "env-unknown-at-depth1",
+        ),
+        (
+            json!({"env": {"items": [{"n": 1}], "mode": "c"}}),
+            Err(viol("args.env.mode", "expected one of a, b")),
+            "mode-invalid",
+        ),
+        (
+            json!({"env": {"items": [{"n": 1}], "mode": 5}}),
+            Err(viol("args.env.mode", "expected an enum string")),
+            "mode-non-string",
+        ),
+        (
+            json!({"env": {"items": [{"n": 1}], "mode": "a"}, "extra": {"a": {"b": {"c": [1]}}}}),
+            Err(viol("args.extra", "unknown field")),
+            "args-unknown-deep-extra",
+        ),
+        (
+            json!({"env": {"items": [5], "mode": "a"}}),
+            Err(viol("args.env.items[0]", "expected an object")),
+            "element-non-object",
+        ),
+        (
+            json!({"env": {"items": [{}], "mode": "a"}}),
+            Err(viol("args.env.items[0].n", "missing required field")),
+            "element-n-missing",
+        ),
+        (
+            json!({"env": {"items": [{"n": 0}], "mode": "a"}}),
+            Err(viol("args.env.items[0].n", "below minimum 1")),
+            "element-n-below",
+        ),
+        (
+            json!({"env": {"items": [{"n": 10}], "mode": "a"}}),
+            Err(viol("args.env.items[0].n", "above maximum 9")),
+            "element-n-above",
+        ),
+        (
+            json!({"env": {"items": [{"n": "x"}], "mode": "a"}}),
+            Err(viol("args.env.items[0].n", "expected an integer")),
+            "element-n-type",
+        ),
+        (
+            json!({"env": {"items": [{"n": 1, "zz": 9}], "mode": "a"}}),
+            Err(viol("args.env.items[0].zz", "unknown field")),
+            "element-unknown-at-depth3",
+        ),
+        (
+            json!({"env": {"items": [{"n": 1, "opt": 5}], "mode": "a"}}),
+            Err(viol("args.env.items[0].opt", "expected an object")),
+            "opt-non-object",
+        ),
+        (
+            json!({"env": {"items": [{"n": 1, "opt": {}}], "mode": "a"}}),
+            Err(viol("args.env.items[0].opt.deep", "missing required field")),
+            "opt-deep-missing",
+        ),
+        (
+            json!({"env": {"items": [{"n": 1, "opt": {"deep": "x"}}], "mode": "a"}}),
+            Err(viol("args.env.items[0].opt.deep", "expected an array")),
+            "deep-non-array",
+        ),
+        (
+            json!({"env": {"items": [{"n": 1, "opt": {"deep": [{"flag": true, "leaf": "ok"}, {"flag": true, "leaf": "ok"}, {"flag": true, "leaf": "ok"}]}}], "mode": "a"}}),
+            Err(viol("args.env.items[0].opt.deep", "more than 2 elements")),
+            "deep-over-max",
+        ),
+        (
+            json!({"env": {"items": [{"n": 1, "opt": {"deep": [5]}}], "mode": "a"}}),
+            Err(viol("args.env.items[0].opt.deep[0]", "expected an object")),
+            "deep-item-non-object",
+        ),
+        (
+            json!({"env": {"items": [{"n": 1, "opt": {"deep": [{}]}}], "mode": "a"}}),
+            Err(viol(
+                "args.env.items[0].opt.deep[0].flag",
+                "missing required field",
+            )),
+            "deep-flag-missing",
+        ),
+        (
+            json!({"env": {"items": [{"n": 1, "opt": {"deep": [{"flag": "x", "leaf": "ok"}]}}], "mode": "a"}}),
+            Err(viol(
+                "args.env.items[0].opt.deep[0].flag",
+                "expected a boolean",
+            )),
+            "deep-flag-type",
+        ),
+        (
+            json!({"env": {"items": [{"n": 1, "opt": {"deep": [{"flag": true, "leaf": "abc"}]}}], "mode": "a"}}),
+            Err(viol(
+                "args.env.items[0].opt.deep[0].leaf",
+                "longer than 2 chars",
+            )),
+            "deep-leaf-over-max",
+        ),
+        (
+            json!({"env": {"items": [{"n": 1, "opt": {"deep": [{"flag": true, "leaf": 5}]}}], "mode": "a"}}),
+            Err(viol(
+                "args.env.items[0].opt.deep[0].leaf",
+                "expected a string",
+            )),
+            "deep-leaf-type",
+        ),
+        (
+            json!({"env": {"items": [{"n": 1, "opt": {"deep": [{"flag": true, "leaf": "ok", "zz": 1}]}}], "mode": "a"}}),
+            Err(viol("args.env.items[0].opt.deep[0].zz", "unknown field")),
+            "deep-unknown-at-depth7",
+        ),
+        // Schema-blind depth: a leaf-typed position rejects a deep
+        // object at the boundary — validate never descends into it.
+        (
+            json!({"env": {"items": [{"n": 1, "opt": {"deep": [{"flag": true, "leaf": {"a": {"b": {"c": [1, {"d": null}]}}}}]}}], "mode": "a"}}),
+            Err(viol(
+                "args.env.items[0].opt.deep[0].leaf",
+                "expected a string",
+            )),
+            "deep-leaf-deep-input",
+        ),
+        // ── first-error ordering at depth ──
+        // flag < leaf inside the deep item: the flag violation wins.
+        (
+            json!({"env": {"items": [{"n": 1, "opt": {"deep": [{"flag": "x", "leaf": "abc"}]}}], "mode": "a"}}),
+            Err(viol(
+                "args.env.items[0].opt.deep[0].flag",
+                "expected a boolean",
+            )),
+            "order-flag-before-leaf",
+        ),
+        // items < mode at env level: the array bound wins over the
+        // enum violation.
+        (
+            json!({"env": {"items": [{"n": 1}, {"n": 2}, {"n": 3}, {"n": 4}], "mode": "c"}}),
+            Err(viol("args.env.items", "more than 3 elements")),
+            "order-items-before-mode",
+        ),
+        // n < opt inside an element: the n violation wins over a
+        // deep opt violation.
+        (
+            json!({"env": {"items": [{"n": 0, "opt": {"deep": [{"flag": "x", "leaf": "abc"}]}}], "mode": "a"}}),
+            Err(viol("args.env.items[0].n", "below minimum 1")),
+            "order-n-before-opt",
+        ),
+        // Array elements check in index order: element 0 wins.
+        (
+            json!({"env": {"items": [{"n": 0}, {"n": 0}], "mode": "a"}}),
+            Err(viol("args.env.items[0].n", "below minimum 1")),
+            "order-element-index",
+        ),
+        // Declared fields are checked before unknown keys at every
+        // level: the mode violation wins over env.zz.
+        (
+            json!({"env": {"items": [{"n": 1}], "mode": "c", "zz": 1}}),
+            Err(viol("args.env.mode", "expected one of a, b")),
+            "order-fields-before-unknown",
+        ),
+        // A missing required field is reported during the field loop,
+        // before the unknown-key scan.
+        (
+            json!({"env": {"mode": "a", "zz": 1}}),
+            Err(viol("args.env.items", "missing required field")),
+            "order-missing-before-unknown",
+        ),
+    ] {
+        validate_oracle.check(&deep, &value, expected, ctx, "compose");
+    }
+    // The chain rows validate against `chain`, not `deep`.
+    for (value, expected, ctx) in [
+        (
+            json!({"a": {"b": {"c": {"d": {"e": {"f": -1}}}}}}),
+            Err(viol("args.a.b.c.d.e.f", "below minimum 0")),
+            "chain-leaf-violation",
+        ),
+        (
+            json!({"a": {"b": {"c": {"d": {"e": {}}}}}}),
+            Err(viol("args.a.b.c.d.e.f", "missing required field")),
+            "chain-missing-leaf",
+        ),
+        (
+            json!({"a": {"b": {"c": {"d": {"e": {"f": 1, "zz": 2}}}}}}),
+            Err(viol("args.a.b.c.d.e.zz", "unknown field")),
+            "chain-unknown-at-depth6",
+        ),
+        (
+            json!({"a": {"b": {"c": {"d": {"e": 5}}}}}),
+            Err(viol("args.a.b.c.d.e", "expected an object")),
+            "chain-non-object-at-depth5",
+        ),
+        (
+            json!({"a": 5}),
+            Err(viol("args.a", "expected an object")),
+            "chain-non-object-at-depth1",
+        ),
+    ] {
+        validate_oracle.check(&chain, &value, expected, ctx, "compose");
+    }
+
+    // ── B. bind: deep args through the public pipeline ──
+    let mut bind_oracle = BindOracle::default();
+    let mut gw = fixture_gateway();
+    register_deep_capability(&mut gw).expect("deep capability registration");
+    let caller = agent_caller();
+
+    for (args, expected, ctx) in [
+        (deep_valid_args(), BindExpected::Ok, "bind-deep-valid"),
+        (
+            json!({"env": {"items": [], "mode": "b"}}),
+            BindExpected::Ok,
+            "bind-deep-minimal",
+        ),
+        (
+            json!({"env": {"items": [{"n": 1, "opt": null}], "mode": "a"}}),
+            BindExpected::Ok,
+            "bind-opt-null",
+        ),
+        (
+            json!({"env": {"items": [{"n": 1, "opt": {"deep": [{"flag": true, "leaf": {"a": {"b": {"c": [1]}}}}], "extra": {"x": {"y": {"z": [true, null]}}}}}], "mode": "a"}}),
+            BindExpected::Err(viol(
+                "args.env.items[0].opt.deep[0].leaf",
+                "expected a string",
+            )),
+            "bind-deep-leaf-deep-input",
+        ),
+        (
+            json!({"env": {"items": [{"n": 1, "opt": {"deep": [{"flag": true, "leaf": "abc"}]}}], "mode": "a"}}),
+            BindExpected::Err(viol(
+                "args.env.items[0].opt.deep[0].leaf",
+                "longer than 2 chars",
+            )),
+            "bind-deep-leaf-over-max",
+        ),
+        (
+            json!({"env": {"items": [{"n": 1}], "mode": "c"}}),
+            BindExpected::Err(viol("args.env.mode", "expected one of a, b")),
+            "bind-mode-invalid",
+        ),
+        (
+            json!({"env": {"items": [{"n": 1, "opt": {"deep": [{"flag": true, "leaf": "ok", "zz": 1}]}}], "mode": "a"}}),
+            BindExpected::Err(viol("args.env.items[0].opt.deep[0].zz", "unknown field")),
+            "bind-deep-unknown",
+        ),
+        (
+            json!({"env": {"items": [{"n": 1}], "mode": "a"}, "extra": {"a": {"b": {"c": [1, {"d": null}]}}}}),
+            BindExpected::Err(viol("args.extra", "unknown field")),
+            "bind-args-unknown-deep-extra",
+        ),
+        (
+            json!({"items": [{"n": 1}], "mode": "a"}),
+            BindExpected::Err(viol("args.env", "missing required field")),
+            "bind-env-missing",
+        ),
+        (
+            json!(42),
+            BindExpected::Err(viol("args", "expected an object")),
+            "bind-args-non-object",
+        ),
+        (
+            Value::Null,
+            BindExpected::Err(viol("args", "expected an object")),
+            "bind-args-null",
+        ),
+    ] {
+        let stage = match expected {
+            BindExpected::Ok => "accept",
+            BindExpected::Err(_) => "args",
+        };
+        bind_oracle.check(
+            &mut gw,
+            &caller,
+            &deep_wire(args),
+            expected,
+            ctx,
+            stage,
+            Some("args-deep-1.0"),
+        );
+    }
+
+    // Reachability: row counts are pinned, every validate row ran the
+    // closed error set (any other variant panics inside `check`), and
+    // the bind section produced both accepts and errors.
+    assert_eq!(
+        validate_oracle.rows, 45,
+        "deep validate oracle row count drifted"
+    );
+    assert_eq!(
+        validate_oracle.composition_rows, 45,
+        "deep rows are all composition"
+    );
+    assert!(
+        validate_oracle.accepts > 0,
+        "deep accepts must be reachable"
+    );
+    assert!(
+        validate_oracle.violations > 0,
+        "deep violations must be reachable"
+    );
+    assert_eq!(bind_oracle.rows, 11, "deep bind oracle row count drifted");
+    assert!(
+        bind_oracle.accepts > 0,
+        "deep bind accepts must be reachable"
+    );
+    assert!(bind_oracle.errors > 0, "deep bind errors must be reachable");
+}
+
 #[cfg(kani)]
 mod proofs {
     use synvelis_gateway::request::{Consistency, ConsistencyKind};

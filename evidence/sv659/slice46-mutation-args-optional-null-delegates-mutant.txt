@@ -1,0 +1,32 @@
+   Compiling synvelis-gateway v0.1.0 (G:\orca\workspaces\synvelis\sv659-slice46\crates\synvelis-gateway)
+   Compiling synvelis-script v0.1.0 (G:\orca\workspaces\synvelis\sv659-slice46\crates\synvelis-script)
+   Compiling synvelis-automation v0.1.0 (G:\orca\workspaces\synvelis\sv659-slice46\crates\synvelis-automation)
+warning: failed to garbage collect finalized incremental compilation session directory `\\?\G:\cache\mbx\incremental\caa86cf50b34e613\blake3\a1e6a9d3a\synvelis_automation-1wt0retlaiixo\s-hoyhtayvo4-0fdantq-7ixf0pwv3aywkyprha5205rp8`: ディレクトリが空ではありません。 (os error 145)
+
+warning: `synvelis-automation` (lib) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 11.35s
+     Running tests\formal_journal\main.rs (target\debug\deps\formal_journal-22cc25e60a696eff.exe)
+
+running 2 tests
+test bind_args::args_depth_explicit_state_oracle ... FAILED
+test wire::wire_args_depth_explicit_state_oracle ... ok
+
+failures:
+
+---- bind_args::args_depth_explicit_state_oracle stdout ----
+
+thread 'bind_args::args_depth_explicit_state_oracle' (23840) panicked at crates\synvelis-gateway\tests\formal_journal\bind_args.rs:203:9:
+assertion `left == right` failed: validate oracle mismatch at deep-valid-full: input {"env":{"items":[{"n":5,"opt":{"deep":[{"flag":true,"leaf":"ok"},{"flag":false,"leaf":"xy"}],"extra":{"a":{"b":{"c":[1,{"d":null}]}}}}},{"n":1},{"n":9,"opt":null}],"mode":"a"}}
+  left: Err(SchemaViolation { path: "args.env.items[2].opt", reason: "expected an object" })
+ right: Ok(())
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    bind_args::args_depth_explicit_state_oracle
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 69 filtered out; finished in 0.01s
+
+error: test failed, to rerun pass `-p synvelis-gateway --test formal_journal`
+mbx[cache]: 0 hits, 0 misses, 4 not looked up, 5 incremental; 0 B downloaded, 0 B uploaded, 0 B stored locally
+mbx[savings]: lent the same 1.3 TiB to every checkout at once. none of them has checked.

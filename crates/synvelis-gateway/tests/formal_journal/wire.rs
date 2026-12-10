@@ -1860,6 +1860,209 @@ fn wire_forbidden_position_explicit_state_oracle() {
     );
 }
 
+// ── slice 46 GW-P07 args depth bounded projection ──
+//
+// slice 44 pinned contract-key positions under `args` at ≤ 2 object
+// edges plus array positions; slice 46 pushes the same position
+// partition deeper — the finite projection of the "arbitrary-depth
+// args" residual named by slices 44/45. `args` remains an opaque
+// `serde_json::Value`: every row must be accepted (GW-P07), and
+// `model_allows` re-checks the accept side (GW-P03). The boundary doc
+// is `evidence/sv659/slice46-args-depth-explicit-state-boundary.md`.
+
+/// Deterministic finite explicit-state oracle for the GW-P07
+/// (`forbidden_keys_nested_under_args_not_rejected`) depth residual.
+///
+/// The finite state is the deep-position partition of the same 18
+/// contract keys (13 authority + 5 implicit-target test-local
+/// literals):
+///
+/// 1. `args` subtree at depth — every contract key as an object KEY
+///    inside `args` at seven deeper positions: pure object chains of
+///    4/6/8 edges, two mixed object↔array nestings, a four-level
+///    array root, and a wide object (8 siblings) carrying a deep
+///    chain (126 rows, all `Ok`).
+/// 2. Contract key STRINGS as values at a deep `args` position — the
+///    contract is about top-level KEYS, not strings (18 rows).
+/// 3. Precedence/composition — top-level classification still wins
+///    over arbitrarily deep args content, nested owned-object deny
+///    still fires independently of args depth, and serde validity is
+///    still enforced (4 rows).
+///
+/// Excluded (the slice-43/44/45 boundary stands): unbounded args
+/// depth and shape — this oracle pins depth ≤ 8 — args schema
+/// semantics at `Gateway::bind` (the slice-45/46 `bind_args` oracles
+/// own that seam), raw JSON bytes, duplicate keys, deep/huge JSON,
+/// serde/Value internals, allocation failure, and any whole-product
+/// guarantee.
+#[allow(clippy::too_many_lines)] // exhaustive finite table stays in one oracle for auditability
+#[test]
+fn wire_args_depth_explicit_state_oracle() {
+    let mut oracle = WireOracle::default();
+    let valid = oracle_valid_base();
+    let contract_keys: Vec<&'static str> = AUTHORITY_FIELDS
+        .iter()
+        .chain(IMPLICIT_TARGET_FIELDS.iter())
+        .copied()
+        .collect();
+
+    // (1) `args` subtree at depth — every contract key as an object
+    // KEY whose parent object sits at a deeper `args` position. The
+    // payload rotates through the same six JSON shapes as slice 44 so
+    // acceptance cannot depend on the carried value.
+    let args_payloads = [
+        Value::Null,
+        json!("payload"),
+        json!(7),
+        json!(true),
+        json!({"nested": []}),
+        json!([1, "two", null]),
+    ];
+    for (key_index, key) in contract_keys.iter().copied().enumerate() {
+        let mut leaf = Map::new();
+        leaf.insert(
+            key.to_owned(),
+            args_payloads[key_index % args_payloads.len()].clone(),
+        );
+        let leaf = Value::Object(leaf);
+        // Pure object chains built programmatically: `names` wraps
+        // `leaf` so the contract key's parent object sits `names.len()`
+        // edges below `args` (distinct letters keep paths readable).
+        let chain = |names: &[&str]| {
+            let mut v = leaf.clone();
+            for name in names.iter().rev() {
+                let mut m = Map::new();
+                m.insert((*name).to_owned(), v);
+                v = Value::Object(m);
+            }
+            v
+        };
+        let positions: [(&'static str, Value); 7] = [
+            // Pure object chains — the contract key's parent object
+            // sits 4, 6, and 8 edges below `args`.
+            ("args.chain-4", chain(&["a", "b", "c", "d"])),
+            ("args.chain-6", chain(&["a", "b", "c", "d", "e", "f"])),
+            (
+                "args.chain-8",
+                chain(&["a", "b", "c", "d", "e", "f", "g", "h"]),
+            ),
+            // Mixed object↔array nestings.
+            (
+                "args.mixed-arrays",
+                json!({"a": [{"b": [{"c": leaf.clone()}]}]}),
+            ),
+            (
+                "args.mixed-alt",
+                json!({"a": [{"b": {"c": [{"d": leaf.clone()}]}}]}),
+            ),
+            // Array-only descent from the `args` root.
+            ("args.array-root-deep", json!([[[[leaf.clone()]]]])),
+            // Breadth must not matter: eight ordinary siblings plus a
+            // deep chain inside the same `args` object.
+            (
+                "args.wide-deep",
+                json!({
+                    "w0": 0, "w1": 1, "w2": 2, "w3": 3,
+                    "w4": 4, "w5": 5, "w6": 6, "w7": 7,
+                    "chain": {"a": {"b": {"c": leaf}}},
+                }),
+            ),
+        ];
+        for (site, args) in positions {
+            let req = oracle_set_at(&valid, &["args"], args);
+            oracle.check_position(&req, Expected::Ok, &format!("args/{key}"), site);
+        }
+    }
+
+    // (2) contract key STRINGS as values at a deep `args` position —
+    // the forbidden contract is about top-level KEYS, not strings.
+    for key in &contract_keys {
+        let req = oracle_set_at(&valid, &["args"], json!({"a": {"b": {"c": {"d": key}}}}));
+        oracle.check_position(
+            &req,
+            Expected::Ok,
+            &format!("deep-value/{key}"),
+            "args.deep-value",
+        );
+    }
+
+    // (3) precedence and composition — top-level classification wins
+    // over arbitrarily deep args content; nested owned-object deny
+    // fires independently of args depth; serde validity is still
+    // enforced.
+    // Contract keys six edges below `args`, built programmatically.
+    let mut deep_args = json!({"principal": null, "selection": [1]});
+    for name in ["a", "b", "c", "d", "e", "f"].iter().rev() {
+        let mut m = Map::new();
+        m.insert((*name).to_owned(), deep_args);
+        deep_args = Value::Object(m);
+    }
+    let deep_base = oracle_set_at(&valid, &["args"], deep_args.clone());
+    oracle.check_position(
+        &oracle_insert_at(&deep_base, &[], "token", Value::Null),
+        Expected::Authority("token"),
+        "top-authority-over-deep-args",
+        "top-level",
+    );
+    oracle.check_position(
+        &oracle_insert_at(&deep_base, &[], "focus", Value::Null),
+        Expected::ImplicitTarget("focus"),
+        "top-implicit-over-deep-args",
+        "top-level",
+    );
+    let capability_with_deep_args = oracle_set_at(
+        &oracle_insert_at(&valid, &["capability"], "zz-unknown", Value::Null),
+        &["args"],
+        deep_args,
+    );
+    oracle.check_position(
+        &capability_with_deep_args,
+        Expected::Malformed,
+        "deep-args-plus-nested-deny",
+        "capability",
+    );
+    oracle.check_position(
+        &oracle_remove_at(&deep_base, &["project"]),
+        Expected::Malformed,
+        "deep-args-missing-project",
+        "args.deep-precedence",
+    );
+
+    // Reachability: every outcome class and every declared position
+    // site must have been exercised, and the row total must match the
+    // finite boundary exactly (18 keys × (7 deep positions + 1 deep
+    // value) + 4 precedence rows = 148).
+    assert_eq!(oracle.rows, 148, "depth oracle row count drifted");
+    assert!(oracle.accepts > 0, "accept rows must be reachable");
+    assert!(oracle.malformed > 0, "malformed rows must be reachable");
+    assert!(
+        oracle.authority_rejects > 0,
+        "authority rows must be reachable"
+    );
+    assert!(
+        oracle.implicit_rejects > 0,
+        "implicit-target rows must be reachable"
+    );
+    assert!(oracle.model_checked > 0, "GW-P03 model checks must run");
+    assert_eq!(
+        oracle.position_sites,
+        BTreeSet::from([
+            "args.array-root-deep",
+            "args.chain-4",
+            "args.chain-6",
+            "args.chain-8",
+            "args.deep-precedence",
+            "args.deep-value",
+            "args.mixed-alt",
+            "args.mixed-arrays",
+            "args.wide-deep",
+            "capability",
+            "top-level",
+        ]),
+        "every declared deep position must be exercised"
+    );
+}
+
 #[cfg(kani)]
 mod proofs {
     use super::{AUTHORITY_FIELDS, IMPLICIT_TARGET_FIELDS};
