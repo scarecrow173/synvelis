@@ -385,7 +385,7 @@ fn positive_seek_row(
     let observed = click_positions(&run);
     let (receipts, scheduled_observations) = collect_cycles(engine);
     let outcome_drain = engine
-        .control_drain_reports(
+        .control_drain_reports_with_project(
             &setup.report_drain,
             setup.app.workspace().session().project(),
         )

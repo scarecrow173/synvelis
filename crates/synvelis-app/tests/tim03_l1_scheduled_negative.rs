@@ -312,11 +312,11 @@ fn measure_zero_staging(
     let _ = engine.control_drain_observations();
     // Clear any pre-injection physical outcomes (warmup, activation) so
     // the post-run count covers only the measurement series itself.
-    let _ = engine.control_drain_reports(report_drain, project);
+    let _ = engine.control_drain_reports_with_project(report_drain, project);
     let run = run_blocks(engine, 3, block_frames);
     let (receipts, scheduled) = collect_cycles(engine);
     let outcome_drain = engine
-        .control_drain_reports(report_drain, project)
+        .control_drain_reports_with_project(report_drain, project)
         .expect("production process-outcome drain surface");
     let observed_physical_calls = outcome_drain
         .process_outcomes
@@ -1269,7 +1269,7 @@ fn schedule_late_row(
     // Clear pre-injection physical outcomes (production_setup warmup and
     // activation) so the post-run observed-call count covers only the
     // measurement series itself, same standard as measure_zero_staging.
-    let _ = setup.engine.control_drain_reports(
+    let _ = setup.engine.control_drain_reports_with_project(
         &setup.report_drain,
         setup.app.workspace().session().project(),
     );
@@ -1385,7 +1385,7 @@ fn schedule_late_row(
     // rather than assumed empty.
     let outcome_drain = setup
         .engine
-        .control_drain_reports(
+        .control_drain_reports_with_project(
             &setup.report_drain,
             setup.app.workspace().session().project(),
         )

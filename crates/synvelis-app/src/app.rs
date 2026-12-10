@@ -1192,6 +1192,7 @@ impl SynvelisApp {
         self.plugin_state_capture = None;
         self.clear_composition_plugin_editor_host();
         self.ui.last_control_drain = synvelis_player::ReportDrainReport::default();
+        self.ui.last_control_notice_drain = None;
         self.workspace.session_mut().set_engine(Box::new(engine));
     }
 
@@ -1210,6 +1211,7 @@ impl SynvelisApp {
         self.plugin_state_capture = None;
         self.clear_composition_plugin_editor_host();
         self.ui.last_control_drain = synvelis_player::ReportDrainReport::default();
+        self.ui.last_control_notice_drain = None;
         self.workspace.session_mut().set_engine(Box::new(control));
     }
 
@@ -1714,6 +1716,7 @@ impl SynvelisApp {
         // against the destroyed engine's surface must never surface
         // beside `engine: false` on `syn.control.status`.
         self.ui.last_control_drain = synvelis_player::ReportDrainReport::default();
+        self.ui.last_control_notice_drain = None;
         // A PPQN preview ran against the previous project — never
         // carry it into the new session. `committed` clears any
         // pending selection even when the new project's PPQN equals
@@ -1801,6 +1804,7 @@ impl SynvelisApp {
         self.last_plugin_state_undo_restore = None;
         // Same session-scoped evidence rule as `project_new_inner`.
         self.ui.last_control_drain = synvelis_player::ReportDrainReport::default();
+        self.ui.last_control_notice_drain = None;
         // Same stale-gesture rule as `project_new_inner`.
         let fresh_ppqn = self.workspace.session().project().ppqn.0;
         self.ui.ppqn_ui.borrow_mut().committed(fresh_ppqn);

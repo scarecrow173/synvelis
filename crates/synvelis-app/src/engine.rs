@@ -61,9 +61,9 @@ use synvelis_player::routing_engine::{
     ObservedBlock, PreparedRouting, RoutingDeps, RoutingEngine, RoutingPrepare, RoutingRt,
 };
 use synvelis_player::{
-    DispatchCycle, FastControlOutcome, FastControlWrite, ParamCatalog, PluginReportDrain,
-    ProbeRequestError, ReportDrainReport, SurfaceReport, TerminalNonFiniteStats, TickReport,
-    compile_midi_events, instrument_node_for_clip,
+    DispatchCycle, FastControlOutcome, FastControlWrite, ParamCatalog, ParamNoticeDrainReport,
+    PluginReportDrain, ProbeRequestError, ReportDrainReport, SurfaceReport, TerminalNonFiniteStats,
+    TickReport, compile_midi_events, instrument_node_for_clip,
 };
 use synvelis_player::{PortId, ProcessorControl};
 use synvelis_project::trace::ProbeObservation;
@@ -1857,24 +1857,79 @@ impl<B: SessionRoutingBackend + ProbeTracePort> SessionRoutingEngine<B> {
     /// attached surface's own generation names the endpoints and the
     /// routing-generation gate — the app never fabricates a
     /// generation — and the RT-observed active generation comes from
-    /// `rt_status`. The pass covers output reports, process outcomes
-    /// and parameter notices; `project` feeds the notice leg's
-    /// authority-change handling. The typed [`ReportDrainReport`]
-    /// (including `generation_gated`/`inactive_gated` evidence) is
-    /// returned verbatim for `note_control_drain`. Returns `None` when
-    /// no control surface is attached. Non-RT only — the host drain
-    /// may allocate.
+    /// `rt_status`. The pass covers output reports and process
+    /// outcomes; the parameter-notice leg needs the caller's
+    /// `project` and runs only through
+    /// [`Self::control_drain_reports_with_project`], so this
+    /// compatibility signature leaves plugin-side notices queued
+    /// exactly like the pre-CTL-02 drain. The typed
+    /// [`ReportDrainReport`] (including `generation_gated`/
+    /// `inactive_gated` evidence) is returned verbatim for
+    /// `note_control_drain`. Returns `None` when no control surface
+    /// is attached. Non-RT only — the host drain may allocate.
     #[must_use]
-    pub fn control_drain_reports(
+    pub fn control_drain_reports(&self, drain: &PluginReportDrain) -> Option<ReportDrainReport> {
+        self.control_drain_reports_inner(drain, None)
+    }
+
+    /// [`Self::control_drain_reports`] plus the parameter-notice leg
+    /// (CTL-02 notice auto-sync): `project` feeds the notice leg's
+    /// authority-change handling — the same caller-supplied project
+    /// convention [`Self::control_tick`] and
+    /// [`Self::control_fast_control`] use. The combined pass serves
+    /// callers that want every drain leg in one call; production
+    /// `ui_pump` splits the legs instead —
+    /// [`Self::control_drain_param_notices`] ahead of the tick and
+    /// [`Self::control_drain_reports`] behind it (synvelis#122).
+    #[must_use]
+    pub fn control_drain_reports_with_project(
         &self,
         drain: &PluginReportDrain,
         project: &Project,
     ) -> Option<ReportDrainReport> {
+        self.control_drain_reports_inner(drain, Some(project))
+    }
+
+    fn control_drain_reports_inner(
+        &self,
+        drain: &PluginReportDrain,
+        project: Option<&Project>,
+    ) -> Option<ReportDrainReport> {
+        let generation = self.control_generation()?;
+        let endpoints = self.plugin_state_handles(generation);
+        let active = observed_active_generation(&self.rt_status());
+        self.with_control_dispatch(|dispatch| match project {
+            Some(project) => {
+                drain.drain_with_project(dispatch, &endpoints, generation, active, project)
+            }
+            None => drain.drain(dispatch, &endpoints, generation, active),
+        })
+    }
+
+    /// The parameter-notice leg alone
+    /// ([`PluginReportDrain::drain_param_notices`]) against the
+    /// attached surface's generation-scoped endpoints — the same
+    /// generation/active-generation gating
+    /// [`Self::control_drain_reports`] applies. Production `ui_pump`
+    /// runs this *before* [`Self::control_tick`] so a drained
+    /// `RescanRequested` invalidates parameter authority ahead of the
+    /// tick's write dispatch (synvelis#122); the output-report and
+    /// process-outcome legs keep their post-tick position through
+    /// [`Self::drain_control_reports`]. `project` feeds the leg's
+    /// authority-change handling — the same caller-supplied project
+    /// convention [`Self::control_tick`] uses. Returns `None` when no
+    /// control surface is attached. Non-RT only.
+    #[must_use]
+    pub fn control_drain_param_notices(
+        &self,
+        drain: &PluginReportDrain,
+        project: &Project,
+    ) -> Option<ParamNoticeDrainReport> {
         let generation = self.control_generation()?;
         let endpoints = self.plugin_state_handles(generation);
         let active = observed_active_generation(&self.rt_status());
         self.with_control_dispatch(|dispatch| {
-            drain.drain(dispatch, &endpoints, generation, active, project)
+            drain.drain_param_notices(dispatch, &endpoints, generation, active, project)
         })
     }
 

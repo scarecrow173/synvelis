@@ -32,12 +32,12 @@ use synvelis_player::{
 };
 use synvelis_project::host_param::strip_channel_target_id;
 use synvelis_project::{
-    ClipExtent, ClipId, ClipPlacement, ClipPlayback, Command, ControlOwner, CounterIdGenerator,
-    LaneId, MediaDuration, MediaTimeValue, ParamMapping, ParameterRole, ParameterTargetId,
-    PlaybackMapping, ProcessorBinding, ProcessorId, Project, ProjectController, ProjectId,
-    ProjectOp, ProjectRevision, RoutingBuildRequestId, RoutingCompileRequest, RuntimeClockEpochRef,
-    RuntimeInstanceId, SourceFrame, SourceId, SourceRange, StripId, TargetCapability, TimeAnchor,
-    TrackId, ValueKind,
+    BeatPoint, ClipExtent, ClipId, ClipPlacement, ClipPlayback, Command, ControlOwner,
+    CounterIdGenerator, LaneId, MediaDuration, MediaTimeValue, ParamMapping, ParameterRole,
+    ParameterTargetId, PlaybackMapping, ProcessorBinding, ProcessorId, Project, ProjectController,
+    ProjectId, ProjectOp, ProjectRevision, RoutingBuildRequestId, RoutingCompileRequest,
+    RuntimeClockEpochRef, RuntimeInstanceId, SourceFrame, SourceId, SourceRange, StripId,
+    TargetCapability, TimeAnchor, TrackId, ValueKind,
 };
 
 use ruviform_audio_core::{AudioFormat, ChannelLayout, SampleFormat, SampleRate};
@@ -546,7 +546,13 @@ fn failed_rescan_revokes_old_authority_and_discards_queued_writes() {
 /// notice drained on the control cadence invalidates the published
 /// parameter authority with no explicit re-enumeration — the surface
 /// observes `Invalidated`, old capability tokens die, queued writes
-/// are discarded and bindings drop before any later scan runs.
+/// are discarded and bindings drop before any later scan runs. The
+/// pass runs in the production `ui_pump` order — the notice leg
+/// ahead of the control tick's write dispatch, the report/outcome
+/// legs behind it — through the same `PluginReportDrain` seam
+/// `SessionRoutingEngine::control_drain_param_notices` drives, so a
+/// write queued ahead of the notice can never reach the stale
+/// binding/`ParamId`.
 #[test]
 fn param_notice_drain_invalidates_authority_without_rescan() {
     let root = scratch("notice-autosync");
@@ -556,7 +562,7 @@ fn param_notice_drain_invalidates_authority_without_rescan() {
     let project = controller.live();
     let fail_scan = Arc::new(AtomicBool::new(false));
     let (adapter, instances) = rec_host_with_scan(Some(Arc::clone(&fail_scan)));
-    let host = adapter.host();
+    let report_drain = adapter.report_drain();
     let mut engine = new_engine();
     engine.set_processor_host(Box::new(adapter));
     let prepared = engine
@@ -581,20 +587,18 @@ fn param_notice_drain_invalidates_authority_without_rescan() {
 
     // The drain itself is the only consumer act — no
     // `reenumerate_parameters` call stands between the notice and the
-    // invalidation.
+    // invalidation, and it runs before the tick half of the pump.
     let endpoints = engine.plugin_state_handles(1);
     let active = active_generation(&engine);
-    let report = dispatch.drain_param_notices(&endpoints, 1, active, project, |handle, out| {
-        host.borrow_mut().drain_param_notices(handle, out)
-    });
-    assert!(report.attached);
-    assert!(!report.generation_gated);
-    assert!(!report.inactive_gated);
-    assert_eq!(report.drained, 1);
-    assert_eq!(report.notices, 1);
-    assert_eq!(report.rescans, 1);
-    assert_eq!(report.authority_changed, [processor]);
-    assert_eq!(report.errors, [] as [(ProcessorId, HostError); 0]);
+    let notices = report_drain.drain_param_notices(&mut dispatch, &endpoints, 1, active, project);
+    assert!(notices.attached);
+    assert!(!notices.generation_gated);
+    assert!(!notices.inactive_gated);
+    assert_eq!(notices.drained, 1);
+    assert_eq!(notices.notices, 1);
+    assert_eq!(notices.rescans, 1);
+    assert_eq!(notices.authority_changed, [processor]);
+    assert_eq!(notices.errors, [] as [(ProcessorId, HostError); 0]);
 
     assert!(matches!(
         dispatch.parameter_status(processor),
@@ -602,6 +606,19 @@ fn param_notice_drain_invalidates_authority_without_rescan() {
     ));
     assert_eq!(dispatch.queue_depth(), 0);
     assert!(dispatch.binding(target).is_none());
+
+    // The pump's write-dispatch half runs only after the drain: the
+    // discarded queue stays empty and the tick stages nothing, so no
+    // stale `ParamId` write slips through ahead of invalidation.
+    let tick = dispatch.tick(
+        project,
+        BeatPoint::ZERO,
+        MediaTime::new(300, frame_base()),
+        active,
+    );
+    assert_eq!(tick.queue_delivered, 0);
+    assert_eq!(tick.events, 0);
+    assert_eq!(tick.nodes_dispatched, 0);
     assert_eq!(
         dispatch.fast_control(project, fast_write(target, 300, 0.8, revision), active),
         FastControlOutcome::Blocked(FastControlBlockKind::Lowering)
@@ -611,13 +628,11 @@ fn param_notice_drain_invalidates_authority_without_rescan() {
     // notice again but the publication is already `Invalidated`, so
     // no new authority change is reported and nothing is re-discarded
     // — the fail-closed state holds until an explicit scan.
-    let report = dispatch.drain_param_notices(&endpoints, 1, active, project, |handle, out| {
-        host.borrow_mut().drain_param_notices(handle, out)
-    });
-    assert_eq!(report.drained, 1);
-    assert_eq!(report.notices, 1);
-    assert_eq!(report.rescans, 1);
-    assert_eq!(report.authority_changed, [] as [ProcessorId; 0]);
+    let notices = report_drain.drain_param_notices(&mut dispatch, &endpoints, 1, active, project);
+    assert_eq!(notices.drained, 1);
+    assert_eq!(notices.notices, 1);
+    assert_eq!(notices.rescans, 1);
+    assert_eq!(notices.authority_changed, [] as [ProcessorId; 0]);
     assert!(matches!(
         dispatch.parameter_status(processor),
         Some(ParameterEnumerationStatus::Invalidated { .. })

@@ -39,7 +39,8 @@ use serde_json::{Value, json};
 use synvelis_player::{
     DispatchCycle, FastControlBlockKind, FastControlOutcome, FastControlWrite, HostParamDelivery,
     LatencyBasis, LatencyComponent, LatencyQuality, LatencyReport, LowLatencyReadiness,
-    ReportDrainReport, StablePluginInstanceId, SurfaceReport, TickReport, binding_evidence,
+    ParamNoticeDrainReport, ReportDrainReport, StablePluginInstanceId, SurfaceReport, TickReport,
+    binding_evidence,
 };
 use synvelis_project::probe::{
     AcousticObservation, ClockContextRef, ProbeAlignCondition, ProbeComparisonBasis,
@@ -280,6 +281,14 @@ pub struct UiOpsState {
     /// `attached: false` until the first recorded drain — never
     /// fabricated; reset on engine attach and project recreate.
     pub(crate) last_control_drain: ReportDrainReport,
+    /// Latest `RoutingControlDispatch::drain_param_notices` report
+    /// recorded through [`SynvelisApp::drain_control_param_notices`] —
+    /// the notice leg's own pass evidence, recorded ahead of the
+    /// control tick so a `RescanRequested` invalidates parameter
+    /// authority before write dispatch (synvelis#122). `None` until
+    /// the first pass runs; reset on engine attach and project
+    /// recreate.
+    pub(crate) last_control_notice_drain: Option<ParamNoticeDrainReport>,
     /// View-owned PPQN selection gesture (TIM-01 UI slice,
     /// synvelis#125) — the select → preview → confirm/cancel state
     /// machine ([`PpqnUi`]) the `ppqn_*` helpers and the
@@ -415,6 +424,7 @@ impl UiOpsState {
             control_delivery_writes: BTreeMap::new(),
             last_control_tick: None,
             last_control_drain: ReportDrainReport::default(),
+            last_control_notice_drain: None,
             ppqn_ui: RefCell::new(PpqnUi::new(ProjectPpqn::default().0)),
             variant_diff: VariantDiffUi::new(),
             plugin_sessions: PluginEditorSessions::new(),
@@ -1106,35 +1116,43 @@ fn tick_report_json(report: &TickReport) -> Value {
 
 /// `ReportDrainReport` → wire shape — drain counters verbatim plus
 /// each typed `(processor, HostError)` pair (the error renders as
-/// debug text — `HostError` has no contract serde).
-fn report_drain_json(report: &ReportDrainReport) -> Value {
-    let notices = &report.param_notices;
-    let param_notices = json!({
-        "attached": notices.attached,
-        "generation": notices.generation,
-        "generation_gated": notices.generation_gated,
-        "inactive_gated": notices.inactive_gated,
-        "drained": notices.drained,
-        "unavailable": notices.unavailable,
-        "failed": notices.failed,
-        "notices": notices.notices,
-        "rescans": notices.rescans,
-        "authority_changed": notices
-            .authority_changed
-            .iter()
-            .map(|processor| processor.to_tagged())
-            .collect::<Vec<_>>(),
-        "unrouted": notices.unrouted,
-        "errors": notices
-            .errors
-            .iter()
-            .map(|(processor, error)| {
-                json!({
-                    "processor": processor.to_tagged(),
-                    "error": format!("{error:?}"),
+/// debug text — `HostError` has no contract serde). `param_notices`
+/// carries the notice leg's own pass evidence
+/// ([`UiOpsState::last_control_notice_drain`]) — the leg runs ahead
+/// of the control tick on a separate cadence point, so its report is
+/// not a field of the output-report drain.
+fn report_drain_json(
+    report: &ReportDrainReport,
+    param_notices: Option<&ParamNoticeDrainReport>,
+) -> Value {
+    let param_notices = param_notices.map(|notices| {
+        json!({
+            "attached": notices.attached,
+            "generation": notices.generation,
+            "generation_gated": notices.generation_gated,
+            "inactive_gated": notices.inactive_gated,
+            "drained": notices.drained,
+            "unavailable": notices.unavailable,
+            "failed": notices.failed,
+            "notices": notices.notices,
+            "rescans": notices.rescans,
+            "authority_changed": notices
+                .authority_changed
+                .iter()
+                .map(|processor| processor.to_tagged())
+                .collect::<Vec<_>>(),
+            "unrouted": notices.unrouted,
+            "errors": notices
+                .errors
+                .iter()
+                .map(|(processor, error)| {
+                    json!({
+                        "processor": processor.to_tagged(),
+                        "error": format!("{error:?}"),
+                    })
                 })
-            })
-            .collect::<Vec<_>>(),
+                .collect::<Vec<_>>(),
+        })
     });
     json!({
         "attached": report.attached,
@@ -3016,12 +3034,23 @@ impl SynvelisApp {
         self.push_subscription_rows();
         self.push_surface_frames();
         self.capture_screen_state();
+        // The parameter-notice leg runs before the control pump: a
+        // drained `RescanRequested` must invalidate parameter
+        // authority before the tick dispatches queued fast-control or
+        // automation writes, or a write queued ahead of the notice
+        // would still reach the stale binding/ParamId (synvelis#122).
+        // The output-report/process-outcome legs keep their post-tick
+        // position — draining them ahead of the tick would let
+        // `record_reported` mark entries the tick has not staged yet,
+        // and every tick's fresh automation entries would shadow the
+        // `Reported` stage the observation feed projects (PC-C4).
+        self.drain_control_param_notices();
         self.pump_control();
+        self.drain_control_reports();
         // TIM-02: live MIDI input の pump は non-RT cadenceでのみ行う。
         // owner は現在の control generation から handle を毎回引き直し、
         // RT callback / engine run loop からは呼ばない。
         self.pump_live_midi_inputs();
-        self.drain_control_reports();
         let _ = self.drain_control_observations();
         self.drain_probe();
         self.pump_plugin_dock_sessions();
@@ -3054,22 +3083,56 @@ impl SynvelisApp {
         self.ui.last_control_tick = engine.control_tick(project, pos, position);
     }
 
-    /// PC-C4 drain slice — one
-    /// [`synvelis_player::RoutingControlDispatch::drain_output_reports`]
-    /// pass per call through the composition-registered
-    /// [`synvelis_player::PluginReportDrain`]: the engine vends the
-    /// attached surface's generation-scoped endpoints and the
-    /// RT-observed active generation, the drain maps host reports
-    /// into the dispatch ledger, and the typed
-    /// [`ReportDrainReport`] lands in `last_control_drain` for
-    /// `syn.control.status`. Runs at the `ui_pump` tail on the same
-    /// cadence as [`Self::pump_control`] — non-RT only, the host
-    /// drain may allocate. No engine, no attached surface, or no
-    /// registered drain → nothing runs and `last_control_drain`
-    /// keeps its last honest value; no report is fabricated.
-    /// `pub` so deterministic drivers/fixtures can run one pass
-    /// outside the pump.
+    /// PC-C4 drain slice — one output-report and process-outcome pass
+    /// per call through the composition-registered
+    /// [`synvelis_player::PluginReportDrain`]
+    /// ([`synvelis_player::RoutingControlDispatch::drain_output_reports`]
+    /// plus outcomes): the engine vends the attached surface's
+    /// generation-scoped endpoints and the RT-observed active
+    /// generation, the drain maps host reports into the dispatch
+    /// ledger, and the typed [`ReportDrainReport`] lands in
+    /// `last_control_drain` for `syn.control.status`. Runs once per
+    /// `ui_pump` *after* [`Self::pump_control`] — reports drained
+    /// ahead of the tick would misattribute plugin echoes to entries
+    /// the tick has not staged yet — while the parameter-notice leg
+    /// runs on its own earlier cadence point through
+    /// [`Self::drain_control_param_notices`].
+    /// Non-RT only, the host drain may allocate. No engine, no
+    /// attached surface, or no registered drain → nothing runs and
+    /// `last_control_drain` keeps its last honest value; no report is
+    /// fabricated. `pub` so deterministic drivers/fixtures can run
+    /// one pass outside the pump.
     pub fn drain_control_reports(&mut self) {
+        let (Some(engine), Some(drain)) = (
+            self.routing_engine.clone(),
+            self.control_report_drain.clone(),
+        ) else {
+            return;
+        };
+        let report = engine.control_drain_reports(&drain);
+        if let Some(report) = report {
+            self.note_control_drain(report);
+        }
+    }
+
+    /// CTL-02 notice auto-sync — one
+    /// [`synvelis_player::RoutingControlDispatch::drain_param_notices`]
+    /// pass per call through the same composition-registered
+    /// [`synvelis_player::PluginReportDrain`]: a drained
+    /// `RescanRequested` re-queries the node's publication so
+    /// structural invalidation fails writes closed before any later
+    /// enumeration (synvelis#122). Runs once per `ui_pump` *before*
+    /// [`Self::pump_control`] — the notice must invalidate parameter
+    /// authority ahead of the tick's queued/automation write
+    /// dispatch — and explicit calls share the same cadence. The
+    /// typed [`ParamNoticeDrainReport`] lands in
+    /// `last_control_notice_drain` for `syn.control.status` exposure.
+    /// Non-RT only, the host drain may allocate. No engine, no
+    /// attached surface, or no registered drain → nothing runs and
+    /// `last_control_notice_drain` keeps its last honest value; no
+    /// report is fabricated. `pub` so deterministic
+    /// drivers/fixtures can run one pass outside the pump.
+    pub fn drain_control_param_notices(&mut self) {
         let (Some(engine), Some(drain)) = (
             self.routing_engine.clone(),
             self.control_report_drain.clone(),
@@ -3078,10 +3141,10 @@ impl SynvelisApp {
         };
         let report = {
             let project = self.workspace.session().project();
-            engine.control_drain_reports(&drain, project)
+            engine.control_drain_param_notices(&drain, project)
         };
         if let Some(report) = report {
-            self.note_control_drain(report);
+            self.ui.last_control_notice_drain = Some(report);
         }
     }
 
@@ -8277,7 +8340,10 @@ impl SynvelisApp {
                 .last_control_tick
                 .as_ref()
                 .map_or(Value::Null, tick_report_json),
-            "drain": report_drain_json(&self.ui.last_control_drain),
+            "drain": report_drain_json(
+                &self.ui.last_control_drain,
+                self.ui.last_control_notice_drain.as_ref(),
+            ),
             "observe": observe_status_json(engine),
         })
     }

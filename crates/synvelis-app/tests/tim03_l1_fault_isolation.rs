@@ -799,7 +799,10 @@ fn observe_early_failure(live: &LiveCase, case: FaultCase) -> FailureObservation
         let drain_started = Instant::now();
         let drain = live
             .engine
-            .control_drain_reports(&live.report_drain, live.app.workspace().session().project())
+            .control_drain_reports_with_project(
+                &live.report_drain,
+                live.app.workspace().session().project(),
+            )
             .expect("production report drain surface");
         let drain_elapsed_ms = drain_started.elapsed().as_millis();
         assert!(
@@ -960,7 +963,10 @@ fn process_outcome_json(observation: &synvelis_player::ProcessOutcomeObservation
 
 fn process_outcome_drain(live: &LiveCase) -> synvelis_player::ReportDrainReport {
     live.engine
-        .control_drain_reports(&live.report_drain, live.app.workspace().session().project())
+        .control_drain_reports_with_project(
+            &live.report_drain,
+            live.app.workspace().session().project(),
+        )
         .expect("production report drain surface")
 }
 

@@ -688,7 +688,22 @@ pub struct ReportDrainReport {
     /// control-plane pass — the invalidation half of the plugin→host
     /// notice channel. A structural `RescanRequested` reaches this
     /// surface as `Invalidated` before any later enumeration runs.
-    pub param_notices: ParamNoticeDrainReport,
+    /// `None` when the pass did not run the notice leg — the
+    /// project-less [`crate::PluginReportDrain::drain`]
+    /// compatibility path; read through
+    /// [`Self::param_notices`].
+    pub(crate) param_notices: Option<ParamNoticeDrainReport>,
+}
+
+impl ReportDrainReport {
+    /// The parameter-notice leg's typed report — `None` when the drain
+    /// pass did not run it (the project-less
+    /// [`crate::PluginReportDrain::drain`] compatibility path leaves
+    /// plugin-side notices queued, exactly like the pre-CTL-02 drain).
+    #[must_use]
+    pub fn param_notices(&self) -> Option<&ParamNoticeDrainReport> {
+        self.param_notices.as_ref()
+    }
 }
 
 /// Counters from one control-plane parameter-notice drain pass —
