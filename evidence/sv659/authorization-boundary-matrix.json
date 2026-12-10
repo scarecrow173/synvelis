@@ -378,7 +378,7 @@
       "bounds": "既存 arb_json_value の prop_recursive(4, 48, 8) と各 collection 0..8（256 cases）。bounded proof なし",
       "abstractions": "理由本文でなくエラー分類を照合",
       "required_assurance_kind": "Property Tested",
-      "classification": "Deferred BE",
+      "classification": "Deferred BE・public finite oracle Pass",
       "classification_reason": "serde 全結合を局所化できない。段階的な scan 抽出後に局所 BE を再評価",
       "residual_risks": "深い/巨大な JSON、重複キー、serde 実装、allocation",
       "independent_oracle": "独立の三分類照合（SelfDeclaredAuthority / ImplicitTargetRejected / MalformedRequest）と panic 不発",
@@ -411,6 +411,14 @@
         {
           "path": "docs/designs/issue-659-verification-redesign.md",
           "heading": "7.10 slice 41 Authorization explicit-state/property oracle"
+        },
+        {
+          "path": "docs/designs/issue-659-verification-redesign.md",
+          "heading": "7.12 slice 43 GW-P02/GW-P03/GW-P08 serde parse explicit-state oracle"
+        },
+        {
+          "path": "docs/specs/formal-verification.md",
+          "heading": "synvelis#659 slice 43 GW-P02/GW-P03/GW-P08 serde parse public explicit-state oracle"
         }
       ],
       "test_spec_refs": [
@@ -421,14 +429,24 @@
         {
           "path": "docs/test-specs/issue-659-verification-redesign.md",
           "heading": "slice 41 Authorization explicit-state/property oracle"
+        },
+        {
+          "path": "docs/test-specs/issue-659-verification-redesign.md",
+          "heading": "slice 43 GW-P02/GW-P03/GW-P08 serde parse explicit-state oracle"
         }
       ],
-      "proof_verdict": "NotRun",
+      "proof_verdict": "Pass（wire_parse_public_explicit_state_oracle; 524,397 rows; 閉じた 3 分類と forbidden-key scan の serde 先行性を全 2^18 subset で照合。raw JSON/duplicate keys/深い巨大 JSON/serde internals/allocation failure は対象外）",
       "slice_41_residual_boundary": {
         "atomic_action": "immutable serde_json::Value 1 個に対する 1 回の完全な parse。",
         "finite_boundary": "contract key + unknown key の有限表、depth/fanout cap。",
         "excluded_regions": "raw JSON bytes、duplicate keys、巨大/深い JSON、serde/Value internals、allocation failure。"
-      }
+      },
+      "slice_43_tests": [
+        "wire_parse_public_explicit_state_oracle"
+      ],
+      "slice_43_atomic_action": "immutable な serde_json::Value 1 個に対する 1 回の完全な WireRequest::parse。GW-P03 は受理行に独立 model_allows を 1 回照合。",
+      "slice_43_finite_boundary": "forbidden-key 2^18 subset × 2 base（適合 + project 欠落）+ 非 object top 12 + 構造射影の required/leaf/variant 行。Err は閉じた 3 variant に限定し field echo を表順で照合。",
+      "slice_43_exclusions": "raw JSON bytes、duplicate keys、深い/巨大 JSON、serde/Value internals、allocation failure、args semantics（presence 以外）、serde 変換の双方向等価、budget/revoke 並行性、liveness、製品全体保証。"
     },
     {
       "property_id": "GW-P03",
@@ -450,7 +468,7 @@
       "bounds": "既存 arb_wire_request（256 cases）。bounded proof なし",
       "abstractions": "型・タグ・位置を持つ test-local 構造 model",
       "required_assurance_kind": "Required Property Tested + independent model（BE は Deferred）",
-      "classification": "Deferred BE",
+      "classification": "Deferred BE・public finite oracle Pass",
       "classification_reason": "受理 model/PT 自体は Required。構造 scan と serde 結合を切り分けた後に前者を BE 再評価",
       "residual_risks": "含意の逆、未生成 JSON、内部タグ変換",
       "independent_oracle": "model_allows の test-local 許可表。production parser・許可配列から期待値を生成しない。",
@@ -483,6 +501,14 @@
         {
           "path": "docs/designs/issue-659-verification-redesign.md",
           "heading": "7.10 slice 41 Authorization explicit-state/property oracle"
+        },
+        {
+          "path": "docs/designs/issue-659-verification-redesign.md",
+          "heading": "7.12 slice 43 GW-P02/GW-P03/GW-P08 serde parse explicit-state oracle"
+        },
+        {
+          "path": "docs/specs/formal-verification.md",
+          "heading": "synvelis#659 slice 43 GW-P02/GW-P03/GW-P08 serde parse public explicit-state oracle"
         }
       ],
       "test_spec_refs": [
@@ -493,14 +519,24 @@
         {
           "path": "docs/test-specs/issue-659-verification-redesign.md",
           "heading": "slice 41 Authorization explicit-state/property oracle"
+        },
+        {
+          "path": "docs/test-specs/issue-659-verification-redesign.md",
+          "heading": "slice 43 GW-P02/GW-P03/GW-P08 serde parse explicit-state oracle"
         }
       ],
-      "proof_verdict": "NotRun",
+      "proof_verdict": "Pass（wire_parse_public_explicit_state_oracle; 524,397 rows; 受理 23 row を独立 model_allows と照合し正例も通過。逆向き含意・args semantics・serde 変換等価は対象外）",
       "slice_41_residual_boundary": {
         "atomic_action": "1 回の完全な parse と accepted value に対する 1 回の独立 acceptance model 照合。",
         "finite_boundary": "authority keys 13 + implicit literals 5 の 2^18 scan、arbitrary keys は別射影。",
         "excluded_regions": "serde conversion、nested allow-list、args semantics、duplicate keys/depth。"
-      }
+      },
+      "slice_43_tests": [
+        "wire_parse_public_explicit_state_oracle"
+      ],
+      "slice_43_atomic_action": "immutable な serde_json::Value 1 個に対する 1 回の完全な WireRequest::parse。GW-P03 は受理行に独立 model_allows を 1 回照合。",
+      "slice_43_finite_boundary": "authority 13 + implicit 5 の 2^18 scan と構造射影の受理 23 row（optional absent/null/異型・consistency/target 全既知 variant 正例を含む）に対する独立 model_allows 照合。",
+      "slice_43_exclusions": "raw JSON bytes、duplicate keys、深い/巨大 JSON、serde/Value internals、allocation failure、args semantics（presence 以外）、serde 変換の双方向等価、budget/revoke 並行性、liveness、製品全体保証。"
     },
     {
       "property_id": "GW-P04",
@@ -762,7 +798,7 @@
       "bounds": "既存 4 箇所重点・256 cases。target/consistency 全形状の BE なし",
       "abstractions": "分類と field path、型変換は分離",
       "required_assurance_kind": "Property Tested",
-      "classification": "Deferred BE",
+      "classification": "Deferred BE・public finite oracle Pass",
       "classification_reason": "現行 PT 必須。全既知形状を同じ production scan に接続後に再評価",
       "residual_risks": "未生成 variant、複数未知キー時の選択、serde 依存",
       "independent_oracle": "test-local allow-list と未知キー注入。internally tagged enum の scan 無効化が負例候補。",
@@ -795,6 +831,14 @@
         {
           "path": "docs/designs/issue-659-verification-redesign.md",
           "heading": "7.10 slice 41 Authorization explicit-state/property oracle"
+        },
+        {
+          "path": "docs/designs/issue-659-verification-redesign.md",
+          "heading": "7.12 slice 43 GW-P02/GW-P03/GW-P08 serde parse explicit-state oracle"
+        },
+        {
+          "path": "docs/specs/formal-verification.md",
+          "heading": "synvelis#659 slice 43 GW-P02/GW-P03/GW-P08 serde parse public explicit-state oracle"
         }
       ],
       "test_spec_refs": [
@@ -805,14 +849,24 @@
         {
           "path": "docs/test-specs/issue-659-verification-redesign.md",
           "heading": "slice 41 Authorization explicit-state/property oracle"
+        },
+        {
+          "path": "docs/test-specs/issue-659-verification-redesign.md",
+          "heading": "slice 43 GW-P02/GW-P03/GW-P08 serde parse explicit-state oracle"
         }
       ],
-      "proof_verdict": "NotRun",
+      "proof_verdict": "Pass（wire_parse_public_explicit_state_oracle; 524,397 rows; 管理対象 13 nested site と wrong-position key がすべて MalformedRequest。args/未知タグの serde 判定・深さサイズ全域は対象外）",
       "slice_41_residual_boundary": {
         "atomic_action": "immutable serde_json::Value 1 個に対する 1 回の完全な parse。",
         "finite_boundary": "tagged nesting depth と unknown-key 位置を cap した有限射影。",
         "excluded_regions": "serde internals、duplicate keys、深さ・サイズ全域、allocation failure。"
-      }
+      },
+      "slice_43_tests": [
+        "wire_parse_public_explicit_state_oracle"
+      ],
+      "slice_43_atomic_action": "immutable な serde_json::Value 1 個に対する 1 回の完全な WireRequest::parse。GW-P03 は受理行に独立 model_allows を 1 回照合。",
+      "slice_43_finite_boundary": "tagged nesting の既知 13 site（top-level/capability/capability.version/schema/schema.version/target×3 shape/consistency×5 kind）への未知キー注入 + 既知 tag + 他 variant 専用 key の wrong-position 行。",
+      "slice_43_exclusions": "raw JSON bytes、duplicate keys、深い/巨大 JSON、serde/Value internals、allocation failure、args semantics（presence 以外）、serde 変換の双方向等価、budget/revoke 並行性、liveness、製品全体保証。"
     },
     {
       "property_id": "GW-P09",
@@ -1824,5 +1878,15 @@
     "scope": "GP-P11 の repeat/dedup 公開合成（ResourceSet target dedup + effects read/write/delete dedup + Exact/Dynamic max_members scope）。残り Deferred property は slice 41 boundary のまま。",
     "exclusions": "Dynamic max_members 以外の次元、Snapshot、related graph traversal、creates/placement、effect 導出、real prepared effects、serde/Value internals、budget/revoke 並行性、liveness、製品全体保証。",
     "finite_dimensions": "scope 11 行（Exact mask 8 + Dynamic max_members {None,1,2}）× target 17 行（ResourceSet id 列 16 + None-target runtime control 1）× effect 96 行（read 6 × write 4 × delete 4）= 17,952 row。各 row で dedup 済み・重複1回目・重複2回目の 3 evaluation × 8 stage = 430,848 evaluations。Dynamic counter は 1 evaluation 内で target と effects に共有される。"
+  },
+  "slice_43": {
+    "branch": "scarecrow173/sv659-serde-residual",
+    "boundary": "evidence/sv659/slice43-wire-parse-explicit-state-boundary.md",
+    "atomic_action": "immutable な serde_json::Value 1 個に対する 1 回の完全な WireRequest::parse。GW-P03 は受理行に独立 model_allows を 1 回照合。action 内に parse 以外の状態遷移・I/O はない。",
+    "implemented_oracle": "wire_parse_public_explicit_state_oracle",
+    "finite_rows": 524397,
+    "scope": "GW-P02/GW-P03/GW-P08 の serde parse residual（forbidden-key 2^18 subset × 2 base、非 object top 12、構造射影 97、nested unknown-key 13 site）。",
+    "exclusions": "raw JSON bytes、duplicate keys、深い/巨大 JSON、serde/Value internals、allocation failure、args semantics（presence 以外）、serde 変換の双方向等価、budget/revoke 並行性、liveness、製品全体保証。",
+    "finite_dimensions": "非 object top 12 row + forbidden-key 2^18 subset × 2 base（適合 request と required project 欠落 base）= 524,288 row + 構造射影 97 row（required 除去・leaf 型・optional presence・consistency 5 kind・target 3 shape・wrong-position key・未知キー 13 site・最小 forbidden object 6）= 524,397 row。"
   }
 }

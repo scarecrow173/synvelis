@@ -724,3 +724,17 @@ slice 42 は GP-P11（`coverage_stable_under_repeat_and_dedup`）の公開合成
 | SV659-S42-S1 | design/test-spec/formal spec/boundary matrix/evidence の再実行方法、verdict、境界、残留リスクが一致し、slice 42 Pass を GP-P11 全域（Dynamic 他次元・Snapshot・related traversal）や製品全体保証へ転用しないことを確認する |
 
 Pass は 17,952 row の finite explicit-state oracle と mutation negative control が実 head で成立したことだけを示す。Dynamic `max_members` 以外の次元、Snapshot、related graph traversal、複数 resource cardinality の全域、creates/placement、effect 導出、real prepared effects、serde/Value internals、並行 revoke/budget、liveness、製品全体の authorization 保証を対象としない。
+
+## slice 43 GW-P02/GW-P03/GW-P08 serde parse explicit-state oracle
+
+slice 43 は GW-P02（`parse_never_panics_and_errors_are_closed`）、GW-P03（`accepted_values_satisfy_allowlist_model`）、GW-P08（`unknown_nested_keys_are_malformed`）の serde parse residual を deterministic finite explicit-state oracle で検証する。K-GJ-01 の残余 parent、Recovery ordering、budget/revoke 並行性、liveness、args semantics、serde internals、製品全体保証は対象外である。
+
+| ID | 検証 |
+| --- | --- |
+| SV659-S43-D1 | [slice 43 boundary](../../evidence/sv659/slice43-wire-parse-explicit-state-boundary.md) が GW-P02/GW-P03/GW-P08 の必要保証、atomic action、有限境界（524,397 row の内訳）、除外領域を示し、serde internals・args semantics・製品全体保証を除外していることを確認する |
+| SV659-S43-O1 | `mise run test synvelis-gateway wire_parse_public_explicit_state_oracle` が exit 0 で、非 object top 12・forbidden-key 2^18 subset × 2 base = 524,288・構造射影 97 の合計 524,397 row が handwritten expectation と一致し、閉じた 3 variant 以外の `Err` 不発・受理 23 row の `model_allows` 適合・13 nested site 全到達を確認する。直接 cargo 実行は補助証拠にとどめる |
+| SV659-S43-M1 | 3 つの一時 mutant（top-level scan bypass・nested scan bypass・`deny_unknown_fields` 除去）を同 oracle がそれぞれ検出し（GW-P02 分類不一致・GW-P03 model 違反・GW-P03 top-level allow-list 違反）、production file を byte exact revert した後に同 oracle が再 Pass することを diff/hash/exit evidence で確認する。Kani mutant rerun は必須としないが、非変異 head の選択 Kani regression（`wire::proofs::top_level_authorization_scan_bounded`）を記録する |
+| SV659-S43-R1 | `mise run fmt-check`、`mise run check/lint/test synvelis-gateway`、`mise run test-formal`、および上記 harness の正規選択 Kani を実走し、exit code・時間・peak memory または `unmeasured`・NotRun cause を記録する |
+| SV659-S43-S1 | design/test-spec/formal spec/boundary matrix/evidence の再実行方法、verdict、境界、残留リスクが一致し、slice 43 Pass を serde internals 全域・args semantics・受理 model の逆向き・製品全体保証へ転用しないことを確認する |
+
+Pass は 524,397 row の finite explicit-state oracle と 3 mutation negative control が実 head で成立したことだけを示す。raw JSON bytes、duplicate keys、深い/巨大 JSON、serde/Value internals、allocation failure、args semantics（presence 以外）、serde 変換の双方向等価、受理 model の逆向き含意、budget/revoke 並行性、liveness、製品全体の parse/authorization 保証を対象としない。

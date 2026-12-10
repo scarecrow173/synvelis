@@ -1,0 +1,12 @@
+diff --git a/crates/synvelis-gateway/src/wire.rs b/crates/synvelis-gateway/src/wire.rs
+index c723ae7b..00aa4803 100644
+--- a/crates/synvelis-gateway/src/wire.rs
++++ b/crates/synvelis-gateway/src/wire.rs
+@@ -82,7 +82,6 @@ pub fn scan_top_level_keys(
+
+ /// The wire form of an operation request.
+ #[derive(Clone, Debug, Deserialize)]
+-#[serde(deny_unknown_fields)]
+ pub struct WireRequest {
+     /// Caller-assigned correlation id.
+     pub request_id: RequestId,

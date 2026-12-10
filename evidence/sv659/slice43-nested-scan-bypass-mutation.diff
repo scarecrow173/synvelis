@@ -1,0 +1,35 @@
+diff --git a/crates/synvelis-gateway/src/wire.rs b/crates/synvelis-gateway/src/wire.rs
+index c723ae7b..65537c02 100644
+--- a/crates/synvelis-gateway/src/wire.rs
++++ b/crates/synvelis-gateway/src/wire.rs
+@@ -239,30 +239,6 @@ impl WireRequest {
+                     }
+                 });
+             }
+-            if let Some(capability) = obj.get("capability") {
+-                deny_extra_keys(capability, "capability", &["id", "version"])?;
+-                if let Some(version) = capability.get("version") {
+-                    deny_extra_keys(version, "capability.version", &["major", "minor"])?;
+-                }
+-            }
+-            if let Some(schema) = obj.get("schema") {
+-                deny_extra_keys(schema, "schema", &["name", "version"])?;
+-                if let Some(version) = schema.get("version") {
+-                    deny_extra_keys(version, "schema.version", &["major", "minor"])?;
+-                }
+-            }
+-            if let Some(target) = obj.get("target")
+-                && let Some(shape) = target.get("shape").and_then(Value::as_str)
+-                && let Some(allowed) = allowed_target_keys(shape)
+-            {
+-                deny_extra_keys(target, "target", allowed)?;
+-            }
+-            if let Some(consistency) = obj.get("consistency")
+-                && let Some(kind) = consistency.get("kind").and_then(Value::as_str)
+-                && let Some(allowed) = allowed_consistency_keys(kind)
+-            {
+-                deny_extra_keys(consistency, "consistency", allowed)?;
+-            }
+         }
+         serde_json::from_value(value.clone()).map_err(|e| GatewayError::MalformedRequest {
+             reason: e.to_string(),
