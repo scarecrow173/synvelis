@@ -19,13 +19,13 @@ relations:
 
 `synvelis-project` は plugin state の capture、save、manifest、receipt、restore 契約を所有する。`PluginStateEvidence` はその保存済み per-processor outcome を recipe 面へ投影する型であり、capture identity・binding provenance・quality class・blob digest・external dependency evidence を持つが、store/port の diagnostic detail は持たない。diagnostic は persisted `PluginStateRecord` 側に残る。
 
-`synvelis-render` は offline export recipe とその preflight gate を所有する。`PluginStateRecipe` は policy・per-processor evidence records・manifest digest を持ち、集約 `PluginStateQualitySummary` は `records` から `PluginStateQualitySummary::of_evidence` で導出する。`records` が authoritative であり、`summary()` は常に records から再集計する。公開 field `evidence` は records 導出集計の互換ミラーとして残す — records 導入前の API shape `{ policy, evidence, manifest_digest }` を読む既存 consumer を壊さないためであり、両 constructor が `of_evidence` で充填する。手組みの recipe では `evidence` と `records` が乖離しうるが、gate と `summary()` は records のみを読むため fail-closed 性は損なわれない。
+`synvelis-render` は offline export recipe とその preflight gate を所有する。`ExportRequest.plugin_state` / `ExportReceipt.plugin_state` は `PluginStateEvidenceRecipe` を運び、policy・per-processor evidence records・manifest digest を持つ。`records` が唯一の authoritative payload であり、集約 `PluginStateQualitySummary` は `summary()` が `records` から `PluginStateQualitySummary::of_evidence` で都度導出する — 集計を別途保持する mirror field は存在せず、公開 field の独立 mutation で evidence と集計が乖離することは構造的にありえない。records 導入前の公開 shape `PluginStateRecipe { policy, evidence, manifest_digest }` は additive API 維持のため変更せず残す — 既存 consumer の struct literal 構築と field 読み取りを壊さない。aggregate-only の `PluginStateRecipe` は per-processor coverage を証明できないため `plugin_state` field の対象外であり、Strict gate は `PluginStateEvidenceRecipe` のみを検査する。
 
 ## Data shape
 
 `PluginStateEvidence` は `PluginStateRecord` の recipe-facing projection である。`PluginStateEvidence::of_record` / `From<&PluginStateRecord>` が唯一の投影経路で、`PluginStateManifest::evidences` と `PluginStateReceipt::evidences` が manifest/receipt 全件を同じ規則で写す。`Unsupported`/`Failed` outcome は blob digest を型として持たないため、evidence が capture されなかった blob を捏造できない。
 
-`PluginStateRecipe` の構築経路は二つである。`from_save_receipt` は save receipt の `evidences()` と `manifest_digest` をそのまま運び、policy だけを呼び出し側が指定する。`from_manifest` は parse 済み manifest と content digest から同じ投影を行う。どちらも records を複製せず投影し、policy は recipe 消費側（offline export の要求 quality）の属性として保持する。両 constructor は `evidence` を `PluginStateQualitySummary::of_evidence(&records)` で充填し、互換 field と records が構築時点で一致する。
+`PluginStateEvidenceRecipe` の構築経路は二つである。`from_save_receipt` は save receipt の `evidences()` と `manifest_digest` をそのまま運び、policy だけを呼び出し側が指定する。`from_manifest` は parse 済み manifest と content digest から同じ投影を行う。どちらも records を複製せず投影し、policy は recipe 消費側（offline export の要求 quality）の属性として保持する。集計 summary は constructor で充填せず `summary()` が records から都度導出するため、構築時点だけでなく生存期間全体で evidence と集計の乖離がありえない。
 
 ## Preflight gate
 
