@@ -23,3 +23,13 @@
 {"case":"production_post_attach_mutation_pcm","abi":["vst3","clap"],"result":"Pass","scope":"N1-N5 stable-target consumer path on Ruviform c6d87d19; N5 raw-plan NoTokenForParam remains NotRun; no VST3 standard dynamic capability or CLAP Verified claim","evidence":"dynamic-param-mutation.jsonl"}
 {"case":"final_product_acceptance","result":"NotRun","scope":"GUI, 2Window, Realtime/Offline parity, AudioLens, cross-oracle, 3OS, output Reported"}
 {"case":"new_main_after_local_verification_started","main":"fa3ce2fc802e6d4b206e39c5e8c76c06649c32e8","result":"NotRun","cause":"main advanced to a non-overlapping PPQN UI change after verification started; integrated CI is separate"}
+{"case":"param_notice_autosync_consumer_half","slice":"param-notice-autosync","result":"Pass","scope":"RoutingControlDispatch::drain_param_notices + PluginReportDrain::drain third leg + control_drain_reports project param; RescanRequested re-queries publication so structural invalidation fails writes closed before explicit re-enumeration","evidence":"param-notice-autosync.md"}
+{"command":"mise run fmt-check","exit":0,"result":"Pass","log":"param-notice-autosync/fmt-check.log"}
+{"command":"mise run check synvelis-player","exit":0,"result":"Pass","log":"param-notice-autosync/check-player.log"}
+{"command":"mise run lint synvelis-player","exit":0,"result":"Pass","log":"param-notice-autosync/lint-player.log"}
+{"command":"mise run check synvelis-app","exit":0,"result":"Pass","log":"param-notice-autosync/check-app.log"}
+{"command":"mise run lint synvelis-app","exit":0,"result":"Pass","log":"param-notice-autosync/lint-app.log"}
+{"command":"mise run test synvelis-player","exit":0,"result":"Pass","tests":64,"log":"param-notice-autosync/test-player.log"}
+{"command":"mise run test synvelis-app","exit":0,"result":"Pass","tests":92,"log":"param-notice-autosync/test-app.log"}
+{"command":"mise run test-rt","exit":0,"result":"Pass","log":"param-notice-autosync/test-rt.log"}
+{"case":"final_product_acceptance","result":"NotRun","scope":"real-ABI spontaneous rescan e2e, GUI-L2, EXT-L3, 2Window, Realtime/Offline parity, AudioLens, PC-C6/SF-06, output Reported, 3OS"}

@@ -1,0 +1,47 @@
+[check] $ cargo check --locked --all-targets -p synvelis-app
+    Checking thiserror v2.0.21
+    Checking ruviform-exec v0.1.0 (https://github.com/scarecrow173/ruviform.git#202b560c)
+    Checking synvelis-recording v0.1.0 (G:\orca\workspaces\synvelis\sv122-next-slice\crates\synvelis-recording)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\202b560\crates\ruviform-exec\src\lib.rs
+mbx[warning]: result was not restored: cached action is missing blob af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262
+    Checking tracing-appender v0.2.5
+    Checking cargo_metadata v0.19.2
+    Checking ruviform-observability v0.1.0 (https://github.com/scarecrow173/ruviform.git#202b560c)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\202b560\crates\ruviform-observability\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\202b560\crates\ruviform-exec\src\lib.rs
+    Checking ruviform-ui v0.1.0 (https://github.com/scarecrow173/ruviform.git#202b560c)
+    Checking ruviform-viz v0.1.0 (https://github.com/scarecrow173/ruviform.git#202b560c)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\202b560\crates\ruviform-ui\src\lib.rs
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\202b560\crates\ruviform-viz\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\202b560\crates\ruviform-viz\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\202b560\crates\ruviform-observability\src\lib.rs
+    Checking ruviform-plugin-host v0.1.0 (https://github.com/scarecrow173/ruviform.git#202b560c)
+    Checking ruviform-audio v0.1.0 (https://github.com/scarecrow173/ruviform.git#202b560c)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\202b560\crates\ruviform-plugin-host\src\lib.rs
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\202b560\crates\ruviform-audio\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\202b560\crates\ruviform-audio\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\202b560\crates\ruviform-plugin-host\src\lib.rs
+    Checking ruviform-audio-plugin-bridge v0.1.0 (https://github.com/scarecrow173/ruviform.git#202b560c)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\202b560\crates\ruviform-audio-plugin-bridge\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\202b560\crates\ruviform-ui\src\lib.rs
+    Checking ruviform-ui-test v0.1.0 (https://github.com/scarecrow173/ruviform.git#202b560c)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\202b560\crates\ruviform-ui-test\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\202b560\crates\ruviform-audio-plugin-bridge\src\lib.rs
+    Checking synvelis-player v0.1.0 (G:\orca\workspaces\synvelis\sv122-next-slice\crates\synvelis-player)
+    Checking ruviform-audio-test v0.1.0 (https://github.com/scarecrow173/ruviform.git#202b560c)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\202b560\crates\ruviform-audio-test\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\202b560\crates\ruviform-audio-test\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\202b560\crates\ruviform-ui-test\src\lib.rs
+    Checking ruviform-plugin-dock-test v0.1.0 (https://github.com/scarecrow173/ruviform.git#202b560c)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\202b560\crates\ruviform-plugin-dock-test\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\202b560\crates\ruviform-plugin-dock-test\src\lib.rs
+    Checking synvelis-render v0.1.0 (G:\orca\workspaces\synvelis\sv122-next-slice\crates\synvelis-render)
+    Checking synvelis-workspace v0.1.0 (G:\orca\workspaces\synvelis\sv122-next-slice\crates\synvelis-workspace)
+    Checking synvelis-app v0.1.0 (G:\orca\workspaces\synvelis\sv122-next-slice\crates\synvelis-app)
+mbx[progress]: 15s elapsed; 2 hits, 5 misses, 0 bypassed, 0 not looked up; ~3.44s compiler work saved
+mbx[progress]: 30s elapsed; 2 hits, 7 misses, 0 bypassed, 90 not looked up; ~3.44s compiler work saved
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 31.52s
+mbx[cache]: 2 hits, 7 misses, 90 not looked up, 92 incremental; 0 B downloaded, 0 B uploaded, 12.5 MiB stored locally
+mbx[gc]: removed 4 target directories (29.1 GiB logical, 0 abandoned and 4 live, 1 kept for running commands or builds that started meanwhile); 118.5 GiB logical remain
+mbx[gc]: evicted 9490 objects and 3994 action results (223.5 GiB logical); 135.2 GiB logical remain
+mbx[savings]: escorted 27.9 TiB logical of ownerless outputs off the premises.

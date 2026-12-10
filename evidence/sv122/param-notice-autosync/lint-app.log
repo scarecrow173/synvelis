@@ -1,0 +1,10 @@
+[lint] $ if [ "$#" -lt 1 ]; then
+    Checking synvelis-recording v0.1.0 (G:\orca\workspaces\synvelis\sv122-next-slice\crates\synvelis-recording)
+    Checking synvelis-player v0.1.0 (G:\orca\workspaces\synvelis\sv122-next-slice\crates\synvelis-player)
+    Checking synvelis-render v0.1.0 (G:\orca\workspaces\synvelis\sv122-next-slice\crates\synvelis-render)
+    Checking synvelis-workspace v0.1.0 (G:\orca\workspaces\synvelis\sv122-next-slice\crates\synvelis-workspace)
+    Checking synvelis-app v0.1.0 (G:\orca\workspaces\synvelis\sv122-next-slice\crates\synvelis-app)
+mbx[progress]: 15s elapsed; 4 hits, 35 misses, 0 bypassed, 0 not looked up; ~13.71s compiler work saved
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 22.87s
+mbx[cache]: 4 hits, 92 misses; 0 B downloaded, 0 B uploaded, 133.5 KiB stored locally
+mbx[savings]: 505819 compilations old. not one compiled twice.
