@@ -206,3 +206,44 @@ physical・GUI（Option B）の gate が残るため **open 継続**。
 - 残る未カバー: rate change / device loss / cancel / RT error の
   virtual EXT-L3 case、GUI Option B、macOS/Linux、physical device。
   これらは引き続き本 slice の対象外。
+
+## 2026-12-11 post-merge 再検証（merge head `b945c3f9`）
+
+PR #970 freshness merge: `origin/main` `d7f22e01`（ruviform pin
+`b2526842`、#963 input boundary、#971 slice45 等を含む）を branch
+`scarecrow173/sv115-rcd01-audit` へ merge（conflict なし、merge commit
+`b945c3f99a5aa7d31555614ea0ee40c1885221b8`）。`mise run sync-ui-deps`
+で vendor を `b2526842` へ同期し、`mise run check-ruviform-rev` Pass
+（REV match）。コード変更なしの freshness rebase のみ。
+
+merge 後 head での canonical lane 実測（Windows / x86_64）:
+
+| Lane | Result | Note |
+| --- | --- | --- |
+| `mise run fmt-check` | Pass | `cargo-fmt-batched` exit 0 |
+| `mise run check synvelis-recording` | Pass | `--locked --all-targets` |
+| `mise run lint synvelis-recording` | Pass | `--locked --all-targets -D warnings` |
+| `mise run test synvelis-recording` | Pass | 既定 feature 全 tests（virtual_endpoint pure tests 6 件含む） |
+| `mise run test-rt` | Pass | workspace `rt_` filter、exit 0。artifact-dependent L1 lane は設計どおり ignored |
+| `mise run lint-recording-real-input` | Pass | `--features real-device --all-targets` clippy |
+| `mise run test-recording-real-device-headless` | Pass | real-device `cargo check --all-targets` + headless real_input 5 passed / 10 ignored（hardware-gated） |
+| `mise run test-recording-virtual-endpoint` | lane exit 0 / EXT-L3 **NotRun** | 下記 run_metadata 参照 |
+
+`test-recording-virtual-endpoint` の terminal RunMetadata（verbatim、
+oracle id は本 PR の `recorder-baseline-gate-failstop-v2`）:
+
+```json
+{"case_id":"sv115.rcd01.virtual-endpoint.render-capture-recorder","requirement":"required","result":"not-run","level":"ext-l3","environment_kind":"virtual-os-endpoint","oracle":"recorder-baseline-gate-failstop-v2","parameters":{"seed":277,"fixture_version":1,"clock_config":{"sample_rate":48000,"epoch":0,"offset_ticks":0,"drift_ppm":0,"jitter":{"seed":0,"period_frames":0,"amplitude_ticks":0}}},"repo":"scarecrow173/synvelis","sha":"b945c3f99a5aa7d31555614ea0ee40c1885221b8","os":"windows","arch":"x86_64","expected":"","observed":"ENUMERATION_EMPTY no input devices on this host","evidence":[]}
+```
+
+判定: merge 後 head でも consumer virtual endpoint EXT-L3 suite
+（baseline + gate VE-E2 + failstop VE-E3、oracle
+`recorder-baseline-gate-failstop-v2`）は fail-closed に **NotRun** を
+記録し lane exit 0。本実行環境では capture device 列挙自体が空
+（`ENUMERATION_EMPTY`）であり、2026-11-25 記録の `NOT_PROVISIONED`
+（pair 候補 0 件）とは観測理由が異なるが、いずれも endpoint 未
+provisioning に起因する NotRun であり Pass ではない。gate/failstop
+scenario の EXT-L3 実走 Pass 証拠は依然として存在せず、旧 pin
+`543dced7` baseline Pass（`marker-rms-journal-commit-reload-v1`）を
+新 oracle へ転用しない。matrix 内の EXT-L3 / GUI / physical /
+macOS-Linux cell の NotRun 記述は本追記で変更しない。
