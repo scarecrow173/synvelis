@@ -1,0 +1,12 @@
+diff --git a/crates/synvelis-gateway/src/gateway.rs b/crates/synvelis-gateway/src/gateway.rs
+index a18ebbb8..add5c790 100644
+--- a/crates/synvelis-gateway/src/gateway.rs
++++ b/crates/synvelis-gateway/src/gateway.rs
+@@ -298,7 +298,7 @@ impl Gateway {
+
+         let target = Self::bind_target(descriptor, wire.target.as_ref())?;
+         let consistency = Self::bind_consistency(descriptor, &wire.consistency)?;
+-        schema.validate("args", &wire.args)?;
++        let _ = schema;
+
+         let operation_id = OperationId::new(self.ids.next());
