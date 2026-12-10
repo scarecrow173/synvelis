@@ -1,0 +1,3 @@
+[check] $ cargo check --locked --all-targets -p synvelis-render
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.68s
+mbx[savings]: 502330 compilations retrieved with a straight face.
