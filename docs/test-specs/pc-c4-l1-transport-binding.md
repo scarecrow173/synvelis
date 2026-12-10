@@ -90,9 +90,14 @@ Pass 条件:
 5. fast write が stamped position で `Dispatched`、automation write が
    `Dispatched`、両 target observation が bound target のみ（wrong-target
    observation 0 件）。
-6. PCM oracle で `input*1.0` → `input*0.75`（automation）→ `input*0.5`
-   （fast write）の gain progression を観測し、normalized 値を plain gain と
-   誤認した `input*0.25` / `input*0.375` block が 0 件。
+6. PCM oracle で baseline default gain の `input*1.0` block が存在し、
+   `input*0.75`（automation plain gain）と `input*0.5`（fast write plain
+   gain）の block がそれぞれ存在し、かつ block index 順で全ての
+   `input*1.0` block が全ての `input*0.75` block に、全ての `input*0.75`
+   block が全ての `input*0.5` block に先行する（gain progression
+   `1.0 → 0.75 → 0.5` の stage 順序を独立 oracle で assert）こと、さらに
+   normalized 値を plain gain と誤認した `input*0.25` / `input*0.375`
+   block が 0 件であること。
 
 Fail 条件: 上記不一致、binding record の drift、control/transport generation の
 逆行、wrong-target observation、missing artifact/process start failure、

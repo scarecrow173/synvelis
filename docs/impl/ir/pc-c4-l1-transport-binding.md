@@ -42,9 +42,10 @@ relations:
   clear loop）の全てで binding record は publish 時 baseline と `PartialEq`
   全 field 一致、`control_generation` は 1 で不変、observed
   `transport_generation` は 0→3→4→5→7 と単調増加した。
-- PCM oracle は `input*1.0` → `input*0.75` → `input*0.5` の progression を
-  block classification で確認し、normalized 値の plain gain 誤認
-  （`input*0.25`/`input*0.375`）は 0 block。
+- PCM oracle は baseline `input*1.0` block の存在と、`input*0.75`
+  （automation）→ `input*0.5`（fast write）の gain stage が block index
+  順に単調に並ぶことを sample 値の gain 比照合で assert し、normalized
+  値の plain gain 誤認（`input*0.25`/`input*0.375`）は 0 block。
 
 ## 残件
 

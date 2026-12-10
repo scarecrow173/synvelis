@@ -670,6 +670,7 @@ fn phase_clear_loop(state: &mut RunState<'_>) {
 
 struct PhaseOutcome {
     pcm_classes: Vec<Value>,
+    unity_gain_blocks: Vec<usize>,
     automation_gain_blocks: Vec<usize>,
     fast_gain_blocks: Vec<usize>,
 }
@@ -678,7 +679,8 @@ struct PhaseOutcome {
 /// bit-identical to the publish-time record, the surface generation
 /// never moved, transport generations never went backwards, no
 /// observation ever escaped the bound target, and the PCM oracle shows
-/// both dispatched gains with zero normalized-as-plain leakage.
+/// the baseline → automation → fast-write gain progression in block
+/// order with zero normalized-as-plain leakage.
 fn finish_phases(state: &RunState<'_>, initial_transport_generation: u64) -> PhaseOutcome {
     let final_binding = bound_record(state.engine, state.target)
         .expect("verified binding record missing after transport mutations");
@@ -708,9 +710,17 @@ fn finish_phases(state: &RunState<'_>, initial_transport_generation: u64) -> Pha
 
     let mut pcm_classes = Vec::new();
     classify_blocks(0, &state.pcm.pcm[0], &state.pcm.pcm[1], &mut pcm_classes);
+    let unity_gain_blocks = pcm_gain_blocks(&state.pcm.pcm[0], &state.pcm.pcm[1], 1.0);
     let automation_gain_blocks =
         pcm_gain_blocks(&state.pcm.pcm[0], &state.pcm.pcm[1], AUTOMATION_PLAIN_GAIN);
     let fast_gain_blocks = pcm_gain_blocks(&state.pcm.pcm[0], &state.pcm.pcm[1], FAST_PLAIN_GAIN);
+    let normalized_fast_gain_blocks = pcm_gain_blocks(&state.pcm.pcm[0], &state.pcm.pcm[1], 0.25);
+    let normalized_automation_gain_blocks =
+        pcm_gain_blocks(&state.pcm.pcm[0], &state.pcm.pcm[1], 0.375);
+    assert!(
+        !unity_gain_blocks.is_empty(),
+        "PCM oracle missed baseline-gain (input*1.0) blocks: {pcm_classes:?}"
+    );
     assert!(
         !automation_gain_blocks.is_empty(),
         "PCM oracle missed automation-gain blocks: {pcm_classes:?}"
@@ -720,15 +730,24 @@ fn finish_phases(state: &RunState<'_>, initial_transport_generation: u64) -> Pha
         "PCM oracle missed fast-write-gain blocks: {pcm_classes:?}"
     );
     assert!(
-        pcm_gain_blocks(&state.pcm.pcm[0], &state.pcm.pcm[1], 0.25).is_empty(),
+        normalized_fast_gain_blocks.is_empty(),
         "normalized fast value leaked as a plain 0.25 gain"
     );
     assert!(
-        pcm_gain_blocks(&state.pcm.pcm[0], &state.pcm.pcm[1], 0.375).is_empty(),
+        normalized_automation_gain_blocks.is_empty(),
         "normalized automation value leaked as a plain 0.375 gain"
+    );
+    assert!(
+        *unity_gain_blocks.last().unwrap() < *automation_gain_blocks.first().unwrap(),
+        "baseline gain=1.0 blocks must all precede automation gain=0.75 blocks: {pcm_classes:?}"
+    );
+    assert!(
+        *automation_gain_blocks.last().unwrap() < *fast_gain_blocks.first().unwrap(),
+        "automation gain=0.75 blocks must all precede fast-write gain=0.5 blocks: {pcm_classes:?}"
     );
     PhaseOutcome {
         pcm_classes,
+        unity_gain_blocks,
         automation_gain_blocks,
         fast_gain_blocks,
     }
@@ -753,12 +772,26 @@ struct EvidenceInput<'a> {
     initial_transport_generation: u64,
 }
 
+/// HEAD commit recorded into the emitted evidence so each lane record
+/// is bound to the exact verified tree. Missing git metadata degrades
+/// to `null` rather than failing the oracle.
+fn git_head() -> Option<String> {
+    std::process::Command::new("git")
+        .args(["rev-parse", "HEAD"])
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .and_then(|output| String::from_utf8(output.stdout).ok())
+        .map(|stdout| stdout.trim().to_owned())
+}
+
 fn print_evidence(input: &EvidenceInput<'_>) {
     let state = input.state;
     println!(
         "pc-c4-l1-transport-binding {}",
         json!({
             "schema": "pc-c4-l1-transport-binding/v1",
+            "head": git_head(),
             "format": input.probe.format,
             "production_wiring": {
                 "seam": "compose_routing_engine_with_out_of_process_and_boundaries",
@@ -802,6 +835,7 @@ fn print_evidence(input: &EvidenceInput<'_>) {
                 "automation_plain_gain": AUTOMATION_PLAIN_GAIN,
                 "fast_normalized": FAST_VALUE,
                 "fast_plain_gain": FAST_PLAIN_GAIN,
+                "baseline_gain_blocks": input.outcome.unity_gain_blocks,
                 "automation_gain_blocks": input.outcome.automation_gain_blocks,
                 "fast_gain_blocks": input.outcome.fast_gain_blocks,
                 "normalized_as_plain_gain_0_25_blocks": 0,
