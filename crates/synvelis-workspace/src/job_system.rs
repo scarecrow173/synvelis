@@ -18,9 +18,10 @@ use std::sync::Arc;
 
 use synvelis_gateway::variant::RenderDispatch;
 use synvelis_render::policy::model::LocalGrants;
-use synvelis_render::render_job::{JobScheduler, SchedulerPorts};
+use synvelis_render::render_job::{DEFAULT_QUEUE_CAPACITY, JobScheduler, SchedulerPorts};
 
 use crate::render_dispatch::WorkspaceRenderDispatch;
+use crate::vcs_commit::{ProjectSlot, commit_scheduler_ports};
 
 /// Owns the render [`JobScheduler`] and vends its gateway adapter.
 /// Clone shares the same scheduler worker.
@@ -47,6 +48,19 @@ impl JobSystem {
         Self {
             scheduler: JobScheduler::spawn(ports, grants, queue_capacity),
         }
+    }
+
+    /// Production ports for the VCS commit surface (synvelis#953):
+    /// project-declared policy, scope demands, and the built-in
+    /// default settings profile over a fail-closed executor — see
+    /// [`crate::vcs_commit`]. CPU-only grants, default queue bound.
+    #[must_use]
+    pub fn for_commit_surface(slot: &ProjectSlot) -> Self {
+        Self::with_ports(
+            commit_scheduler_ports(slot),
+            LocalGrants::cpu_only(),
+            DEFAULT_QUEUE_CAPACITY,
+        )
     }
 
     /// Wraps an already-spawned scheduler (tests, embedded hosts).

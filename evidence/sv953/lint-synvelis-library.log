@@ -1,0 +1,6 @@
+[lint] $ if [ "$#" -lt 1 ]; then
+    Checking synvelis-project v0.1.0 (G:\orca\workspaces\synvelis\sv953-commit-render\crates\synvelis-project)
+    Checking synvelis-library v0.1.0 (G:\orca\workspaces\synvelis\sv953-commit-render\crates\synvelis-library)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 5.26s
+mbx[cache]: 1 hits, 22 misses; 0 B downloaded, 0 B uploaded, 203.4 KiB stored locally
+mbx[savings]: the sweep found 46.6 TiB logical nobody would miss. nobody has.
