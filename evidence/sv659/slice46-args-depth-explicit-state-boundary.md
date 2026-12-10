@@ -40,9 +40,9 @@ slice 46 は slice 44/45 が名指した残存「任意深さの args」（arbit
 
 3 つの一時的 mutant を production source（`crates/synvelis-gateway/src/schema.rs`）に入れ、同 oracle が各々を検出することを要求し、検出後は byte exact に revert する。Kani mutant rerun は必須としない。選択 Kani regression は非変異 head で実行する。wire 側 oracle の mutation 補完は slice 44 の `M-SV44-GW-ARGS-RECURSIVE-SCAN`（args 再帰 scan の検出）が同一 code path を既に証明しており、args 不透明性は深さに依らない構造的契約のため本 slice では schema 側 3 mutant に限定する。
 
-- `M-SV46-GW-ARGS-ELEM-INDEX-DROPPED`: `ValueSchema::validate` の `Array` 分岐で要素 path を `format!("{path}[{i}]")` から `format!("{path}")` へ変異（index を落とす）。deep oracle の `args.env.items[0].opt.deep[0].*` 系 exact-path 行で検出。
-- `M-SV46-GW-ARGS-OPTIONAL-NULL-DELEGATES`: `Optional` 分岐の `if !value.is_null()` 判定を除去し、null でも inner へ委譲する変異。deep oracle の `opt-null-at-depth`/`bind-opt-null` 行で `Ok` 期待に対し違反を観測して検出。
-- `M-SV46-GW-ARGS-FIELD-ORDER-REVERSED`: `Object` 分岐の field 反復を `fields.iter().rev()` へ変異（sorted 順 first-error を逆転）。deep oracle の `order-flag-before-leaf`/`order-items-before-mode`/`order-n-before-opt` 行（同一 object 内の 2 違反で先勝ち側が逆転）で検出。slice 45 の `compose-order` 行でも同様に検出される。
+- `M-SV46-GW-ARGS-ELEM-INDEX-DROPPED`: `ValueSchema::validate` の `Array` 分岐で要素 path を `format!("{path}[{i}]")` から `format!("{path}")` へ変異（index を落とす）。deep oracle の `element-non-object` 行（input `{"env":{"items":[5],"mode":"a"}}`）で、expected `args.env.items[0]` の `expected an object` に対し index を欠いた `args.env.items` を観測して検出（exit 101）。
+- `M-SV46-GW-ARGS-OPTIONAL-NULL-DELEGATES`: `Optional` 分岐の `if !value.is_null()` 判定を除去し、null でも inner へ委譲する変異。deep oracle の `deep-valid-full` 行（`args.env.items[2].opt` が null）で、expected `Ok(())` に対し `args.env.items[2].opt` の `expected an object` を観測して検出（exit 101）。
+- `M-SV46-GW-ARGS-FIELD-ORDER-REVERSED`: `Object` 分岐の field 反復を `fields.iter().rev()` へ変異（sorted 順 first-error を逆転）。deep oracle の `deep-flag-missing` 行（`opt.deep[0]` が `{}` で flag/leaf 双方 missing）で、expected `args.env.items[0].opt.deep[0].flag` の missing-required に対し `args.env.items[0].opt.deep[0].leaf` を観測して検出（exit 101）。
 
 ## 環境制約
 
