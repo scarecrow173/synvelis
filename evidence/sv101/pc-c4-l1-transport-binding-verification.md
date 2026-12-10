@@ -2,7 +2,9 @@
 
 - 実行日時: 2026-12-11 (Windows)
 - base main: `d2ec45da`（worktree `G:\orca\workspaces\synvelis\sv101-pc-c4-audit`）
-- ブランチ: `audit/101-pc-c4`（Issue #101 監査の実装 slice）
+- ブランチ: `scarecrow173/sv101-pc-c4-audit`（PR #969 head branch、Issue #101 監査の実装 slice）
+- 検証対象 commit: `f81bdeb299f1973aa4492a9f05f77529e1b14017`（code/test/docs を含む最終検証 head。全 lane はこの commit の clean tree で実行）
+- 補助証拠の head SHA 解釈: 本ファイルと `.jsonl` は evidence 専用の後続 commit に入る。`.jsonl` 各行の `"head"` field が lane 実行時の `git rev-parse HEAD`（= `f81bdeb2…`）を記録し、evidence 追加 commit のみが PR head を進める。`git diff f81bdeb2..<PR head>` が evidence 2 ファイルのみであることで、lane 結果が PR head 内容へそのまま有効であることを確認できる。
 - machine-readable evidence: `evidence/sv101/pc-c4-l1-transport-binding.jsonl`（canonical run から抽出）
 - 正本ドキュメント: `docs/test-specs/pc-c4-l1-transport-binding.md`、`docs/impl/ir/pc-c4-l1-transport-binding.md`
 
@@ -25,24 +27,29 @@ PLUG-C4-01/02/03/05 は達成済みと判断し、残った PLUG-C4-04 のうち
 record の generation-pin 一貫性を、production L1 route（real VST3/CLAP
 `test_gain` fixture、out-of-process）で新規に検証する test を追加した。
 production semantic の変更はない（test・mise task・docs/evidence のみ）。
+Judge review 指摘を受け、PCM oracle を baseline `input*1.0` block の存在と
+gain stage 順序（block index で `1.0 → 0.75 → 0.5` が単調）の assert へ強化し、
+evidence JSON に lane HEAD commit（`"head"`）と baseline gain block 一覧を追加した。
 
 ## 実測 artifact と verdict
 
 | format | fixture SHA-256 | runner SHA-256 | production activation | verdict |
 | --- | --- | --- | --- | --- |
-| CLAP | `a53544d26c6e2bf5789f65eba0aeb8952087f8e9cf353899457dbf52c2a7fd2e` | `2b45bc1ed9ef521c33ecb4c67cf0b349aec0439b34f1d86be7b396f5d58d4fad` | `Active` generation 1 | Pass |
-| VST3 | `841bf93b2b82ab006f0499ca4025df0f3dd26c4608e9da6268868b7748defea5` | `ba8a24f98d744cae2759611c1da25d9c2b01fed749d061e1a51bd1f2fe5a972f` | `Active` generation 1 | Pass |
+| CLAP | `b964127eb6371ebb1ebc42e9e5d4b5f09c3e0baff9edd5c838ae41e86609cbdb` | `2b45bc1ed9ef521c33ecb4c67cf0b349aec0439b34f1d86be7b396f5d58d4fad` | `Active` generation 1 | Pass |
+| VST3 | `79b515765e883bf2218cd52511e01ff7a62731282a52585eb50bbe7ad1c70c5f` | `ba8a24f98d744cae2759611c1da25d9c2b01fed749d061e1a51bd1f2fe5a972f` | `Active` generation 1 | Pass |
 
 runner は `mise run test-pc-c4-l1-transport` が build する Synvelis 所有
 test-only artifact。fixture/runner 解決と sibling staging は既存 TIM-03 L1
 contract（`tests/common/tim03_l1.rs`）を再利用した。ruviform resolved revision
-`b252684211675b7bcc1f5cfd0a0611f7858d9165`（pin 更新なし）。
+`b252684211675b7bcc1f5cfd0a0611f7858d9165`（pin 更新なし）。fixture cdylib の
+SHA-256 は build 生成物のため前回記録値から変わり得る（runner SHA-256 は不変）が、
+run ごとに `staged == resolved` の sha256 照合を test が fail-closed で行う。
 
 ## binding record / generation oracle（両 format 同一結果）
 
 publish 時 baseline: stable instance id 1 = persisted instance 1、
 `plugin_param=0`、graph generation 1、capability generation は format 依存の
-実値（CLAP `14474184318287448000`、VST3 `8348901896611839000`）、frame base
+実値（CLAP `14474184318287447997`、VST3 `8348901896611839298`）、frame base
 `48000/1`、node は generation-pin された source-map entry と一致。
 
 5 phase の全てで `binding(target)` が baseline と `PartialEq` 全 field 一致
@@ -69,10 +76,17 @@ node plan 再構築が binding を再発行しないことを確認した。
 ## PCM oracle
 
 両 format で block classification が一致: silence blocks 0..1、
-`input*1.0` block 2、transition `other` block 3、`input*0.75` blocks 4..10
-（automation plain gain）、`other` block 11、`input*0.5` blocks 12..30
-（fast write plain gain）。normalized 値を plain gain と誤認した場合の
-`input*0.25` / `input*0.375` block は 0 件。`test_gain` は plugin 側 transport
+`input*1.0` block 2（baseline default gain）、transition `other` block 3、
+`input*0.75` blocks 4..10（automation plain gain）、`other` block 11、
+`input*0.5` blocks 12..30（fast write plain gain）。
+
+強化後の assert 範囲（sample 値を `INPUT * gain` 比で照合する独立 oracle
+`pcm_gain_blocks`）: baseline gain=1.0 の block が少なくとも 1 件存在し、
+`input*0.75`・`input*0.5` の block がそれぞれ存在し、かつ block index 順で
+全ての gain=1.0 block が全ての gain=0.75 block に、全ての gain=0.75 block が
+全ての gain=0.5 block に先行する（初期 gain 誤りや 0.5→0.75 の逆順適用を
+検出する）。normalized 値を plain gain と誤認した `input*0.25` /
+`input*0.375` block は 0 件。`test_gain` は plugin 側 transport
 を消費しないため、PCM は host-side application と value law の oracle であり、
 plugin-side transport consumption oracle ではない。
 
@@ -86,7 +100,8 @@ plugin-side transport consumption oracle ではない。
 | observed span honesty（status/loop/folded position/occurrence） | Pass | phase 表のとおり両 format 一致 |
 | wrong-target observation | Pass | 累計 0 件 |
 | automation + fast write dispatch on bound target | Pass | 全 observation `Dispatched`、bound target のみ |
-| PCM gain progression oracle | Pass | `input*1.0`→`0.75`→`0.5`、normalized-as-plain 0 件 |
+| PCM gain progression oracle | Pass | baseline `input*1.0` block 存在 + `0.75`→`0.5` stage 順序 assert、normalized-as-plain 0 件 |
+| lane HEAD binding | Pass | `.jsonl` 各行 `"head"` = `f81bdeb2…`、検証対象 commit と一致 |
 | plugin-side transport consumption | NotRun | `test_gain` は `TransportInfo` を消費しない。TIM-03 instrument lane が所有 |
 | plugin restart/re-attach binding re-mint | NotRun | upstream detach/reattach 契約がこの seam に不在 |
 | GraphPlan swap generation replacement | NotRun（既存 evidence あり） | `pc_c4_l1_real_abi_binding` の generation evidence が所有 |
