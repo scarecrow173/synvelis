@@ -2551,6 +2551,20 @@ fn l1_permission_fault_matrix_real_rfst() {
                     }) if actual == readback_operation
                 ));
             }
+            let (fault_point, observed) = if reconciled {
+                (
+                    format!("head_update+{}", operation_key(readback_operation)),
+                    json!({"publish_operation":"HeadUpdate","readback_operation":format!("{readback_operation:?}"),"verdict_basis":"ReadbackFailed","head":control.state.borrow().head_name}),
+                )
+            } else {
+                (
+                    format!(
+                        "ordering_key_allocation+{}",
+                        operation_key(readback_operation)
+                    ),
+                    json!({"denied_operation":format!("{readback_operation:?}"),"denied_phase":"ordering_key_allocation","publish_attempted":false,"verdict_basis":"Store","head":control.state.borrow().head_name}),
+                )
+            };
             write_evidence(
                 &format!(
                     "{}_permission_indeterminate_head_{}_denied",
@@ -2566,11 +2580,11 @@ fn l1_permission_fault_matrix_real_rfst() {
                 &matrix_environment(
                     format,
                     sd,
-                    &format!("head_update+{}", operation_key(readback_operation)),
+                    &fault_point,
                     StateQualityPolicy::Standard,
                     input_quality,
                 ),
-                &json!({"publish_operation":"HeadUpdate","readback_operation":format!("{readback_operation:?}"),"verdict_basis":if reconciled{"ReadbackFailed"}else{"Store"},"head":control.state.borrow().head_name}),
+                &observed,
             );
         }
 
