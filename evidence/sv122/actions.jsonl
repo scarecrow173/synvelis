@@ -42,3 +42,12 @@
 {"command":"mise run test synvelis-player","exit":0,"result":"Pass","tests":64,"log":"param-notice-autosync/test-player.log","head":"c3d8098a76ce6d8d6b9a683c29bb9920d3d280b5"}
 {"command":"mise run test synvelis-app","exit":0,"result":"Pass","tests":92,"log":"param-notice-autosync/test-app.log","head":"c3d8098a76ce6d8d6b9a683c29bb9920d3d280b5"}
 {"command":"mise run test-rt","exit":0,"result":"Pass","log":"param-notice-autosync/test-rt.log","head":"c3d8098a76ce6d8d6b9a683c29bb9920d3d280b5"}
+{"case":"param_notice_autosync_rework2","slice":"param-notice-autosync","result":"Pass","head":"13e0724add2722aa0c12cedfb862cff7aa7c52de","scope":"Judge REJECT(2): ReportDrainReport restored to all-public fields (no param_notices embed); notice evidence returned separately via new DrainPassReport wrapper from drain_with_project/control_drain_reports_with_project; ctl_02 adds external struct-literal construction check + combined-pass assertion","evidence":"param-notice-autosync.md"}
+{"command":"mise run fmt-check","exit":0,"result":"Pass","log":"param-notice-autosync/fmt-check.log","head":"13e0724add2722aa0c12cedfb862cff7aa7c52de"}
+{"command":"mise run check synvelis-player","exit":0,"result":"Pass","log":"param-notice-autosync/check-player.log","head":"13e0724add2722aa0c12cedfb862cff7aa7c52de"}
+{"command":"mise run lint synvelis-player","exit":0,"result":"Pass","log":"param-notice-autosync/lint-player.log","head":"13e0724add2722aa0c12cedfb862cff7aa7c52de"}
+{"command":"mise run check synvelis-app","exit":0,"result":"Pass","log":"param-notice-autosync/check-app.log","head":"13e0724add2722aa0c12cedfb862cff7aa7c52de"}
+{"command":"mise run lint synvelis-app","exit":0,"result":"Pass","log":"param-notice-autosync/lint-app.log","head":"13e0724add2722aa0c12cedfb862cff7aa7c52de"}
+{"command":"mise run test synvelis-player","exit":0,"result":"Pass","tests":64,"log":"param-notice-autosync/test-player.log","head":"13e0724add2722aa0c12cedfb862cff7aa7c52de"}
+{"command":"mise run test synvelis-app","exit":0,"result":"Pass","tests":92,"log":"param-notice-autosync/test-app.log","head":"13e0724add2722aa0c12cedfb862cff7aa7c52de"}
+{"command":"mise run test-rt","exit":0,"result":"Pass","log":"param-notice-autosync/test-rt.log","head":"13e0724add2722aa0c12cedfb862cff7aa7c52de"}

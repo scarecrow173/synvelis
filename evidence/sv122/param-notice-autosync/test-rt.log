@@ -1,5 +1,19 @@
 [test-rt] $ cargo test --workspace --locked rt_
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.25s
+   Compiling synvelis-player v0.1.0 (G:\orca\workspaces\synvelis\sv122-next-slice\crates\synvelis-player)
+   Compiling synvelis-render v0.1.0 (G:\orca\workspaces\synvelis\sv122-next-slice\crates\synvelis-render)
+   Compiling synvelis-workspace v0.1.0 (G:\orca\workspaces\synvelis\sv122-next-slice\crates\synvelis-workspace)
+   Compiling mcp-poc v0.1.0 (G:\orca\workspaces\synvelis\sv122-next-slice\crates\mcp-poc)
+mbx[progress]: 15s elapsed; 0 hits, 0 misses, 0 bypassed, 24 not looked up; ~0s compiler work saved
+mbx[progress]: 30s elapsed; 0 hits, 0 misses, 0 bypassed, 31 not looked up; ~0s compiler work saved
+mbx[progress]: 45s elapsed; 0 hits, 0 misses, 0 bypassed, 39 not looked up; ~0s compiler work saved
+   Compiling synvelis-cli v0.1.0 (G:\orca\workspaces\synvelis\sv122-next-slice\crates\synvelis-cli)
+mbx[progress]: 1m elapsed; 0 hits, 0 misses, 0 bypassed, 47 not looked up; ~0s compiler work saved
+mbx[progress]: 1m 15s elapsed; 0 hits, 0 misses, 0 bypassed, 54 not looked up; ~0s compiler work saved
+mbx[progress]: 1m 30s elapsed; 0 hits, 0 misses, 0 bypassed, 61 not looked up; ~0s compiler work saved
+mbx[progress]: 1m 45s elapsed; 0 hits, 0 misses, 0 bypassed, 68 not looked up; ~0s compiler work saved
+mbx[progress]: 2m elapsed; 0 hits, 0 misses, 0 bypassed, 77 not looked up; ~0s compiler work saved
+mbx[progress]: 3m elapsed; 0 hits, 0 misses, 0 bypassed, 104 not looked up; ~0s compiler work saved
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3m 04s
      Running unittests src\main.rs (target\debug\deps\mcp_poc-9bad885027a449b3.exe)
 
 running 0 tests
@@ -11,7 +25,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 running 1 test
 test gw10f_delegated_apply_commits_and_survives_restart_real ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.80s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.62s
 
      Running tests\stdio_e2e.rs (target\debug\deps\stdio_e2e-cf39ef4258b754ce.exe)
 
@@ -94,38 +108,38 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; fini
      Running tests\dock_ops.rs (target\debug\deps\dock_ops-d80be3dfbee62ae4.exe)
 
 running 2 tests
-test dock_transfer_preserves_project_and_transport_state ... ok
 test dock_abort_preserves_source_ownership ... ok
+test dock_transfer_preserves_project_and_transport_state ... ok
 
-test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.01s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.13s
 
      Running tests\library_browser.rs (target\debug\deps\library_browser-e2f8c2c045e39d52.exe)
 
 running 8 tests
 test import_without_backend_or_fetch_is_typed ... ok
+test import_cancel_is_cross_view ... ok
 test import_submit_dedups_in_flight ... ok
 test import_publish_failure_is_recoverable_and_resumes ... ok
-test import_cancel_is_cross_view ... ok
-test provider_switch_scopes_import_surface ... ok
 test import_commits_live_and_replays_idempotently ... ok
 test import_cancel_mid_flight_then_retry_recovers ... ok
+test provider_switch_scopes_import_surface ... ok
 test import_stale_revision_rebase_retry_recovers ... ok
 
-test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 16 filtered out; finished in 0.16s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 16 filtered out; finished in 0.23s
 
      Running tests\library_native_mount.rs (target\debug\deps\library_native_mount-483cea44b1333aea.exe)
 
 running 1 test
 test import_submits_through_real_import_ports ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.06s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.28s
 
      Running tests\logging.rs (target\debug\deps\logging-a2c27c32a54e0f96.exe)
 
 running 1 test
 test build_logging_reports_degraded_best_effort_sink ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.05s
 
      Running tests\monitor_arm.rs (target\debug\deps\monitor_arm-c8120d38d5fa397f.exe)
 
@@ -133,7 +147,7 @@ running 2 tests
 test e5_view_window_and_project_transport_do_not_change_monitor_state ... ok
 test e1_route_matrix_off_auto_on_x_transport_x_punch_x_mute_solo ... ok
 
-test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 18 filtered out; finished in 0.05s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 18 filtered out; finished in 0.25s
 
      Running tests\obs_noninterference.rs (target\debug\deps\obs_noninterference-b0c17852418dbcab.exe)
 
@@ -242,11 +256,11 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; fin
      Running tests\recorder_wire.rs (target\debug\deps\recorder_wire-dd8e6daa5bd9e6a0.exe)
 
 running 3 tests
+test recorder_wire_start_without_device_is_typed_error ... ok
 test recorder_wire_start_rejects_oversized_target_channels ... ok
 test recorder_wire_start_rejects_loop_before_transport ... ok
-test recorder_wire_start_without_device_is_typed_error ... ok
 
-test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.10s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.17s
 
      Running tests\recording_projection.rs (target\debug\deps\recording_projection-9b7668ba9b699e78.exe)
 
@@ -273,7 +287,7 @@ test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; fini
 running 1 test
 test transport_set_toggles_session_state ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 12 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 12 filtered out; finished in 0.09s
 
      Running tests\sf03_revision.rs (target\debug\deps\sf03_revision-20894b8351097799.exe)
 
@@ -310,7 +324,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; fini
 running 1 test
 test published_without_rt_observation_is_not_displayed_as_active ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.14s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.20s
 
      Running tests\shell.rs (target\debug\deps\shell-c816abc1ace7df5c.exe)
 
@@ -351,7 +365,7 @@ test restart_restores_inflight_import_as_recoverable ... ok
 test restart_restores_cancel_requested_as_cancelled ... ok
 test restart_replays_pending_commit_to_committed_live ... ok
 
-test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.24s
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.28s
 
      Running tests\sv646_pending_commit_replay.rs (target\debug\deps\sv646_pending_commit_replay-f73bd6d1c3c5fcda.exe)
 
@@ -376,7 +390,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; fini
 running 1 test
 test svt05_transport_receipt_projection_phase_progression ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.01s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.14s
 
      Running tests\svt_product_e2e_gpui.rs (target\debug\deps\svt_product_e2e_gpui-43575beb57b7716c.exe)
 
@@ -395,7 +409,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 running 1 test
 test set_ppqn_rejects_while_transport_playing ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.09s
 
      Running tests\tim01_ppqn_preview.rs (target\debug\deps\tim01_ppqn_preview-999f09dc62753f0a.exe)
 
@@ -408,7 +422,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; fini
 running 1 test
 test preview_and_spec_report_snap_grid_policy ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.09s
 
      Running tests\tim01_ppqn_widget.rs (target\debug\deps\tim01_ppqn_widget-0321eba31e905acb.exe)
 
@@ -433,7 +447,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; fini
 running 1 test
 test staging_does_not_start_transport_until_app_applies_play ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.02s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.10s
 
      Running tests\tim02_ppqn_smf_app.rs (target\debug\deps\tim02_ppqn_smf_app-843e63652962ca02.exe)
 
@@ -446,16 +460,16 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; fini
 running 10 tests
 test import_smf_rejects_stale_expected_revision ... ok
 test import_smf_typed_errors ... ok
+test import_smf_mints_source_and_reports_summary ... ok
 test import_smf_rejects_while_transport_playing ... ok
 test export_smf_typed_errors ... ok
-test import_smf_mints_source_and_reports_summary ... ok
 test export_smf_is_read_only ... ok
 test export_smf_writes_file_and_reports_conversion ... ok
-test import_smf_undo_redo_round_trip ... ok
 test import_export_reimport_round_trip ... ok
+test import_smf_undo_redo_round_trip ... ok
 test import_smf_survives_save_reload ... ok
 
-test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.12s
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.22s
 
      Running tests\tim03_l1_arbitrary_interior_scheduling.rs (target\debug\deps\tim03_l1_arbitrary_interior_scheduling-2369f842ec5ef704.exe)
 
@@ -561,10 +575,10 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; fini
 
 running 3 tests
 test activate_failure_during_restore_stops_before_start_processing ... ok
-test best_effort_capture_quality_is_degraded_not_restored ... ok
 test start_failure_during_restore_stops_after_activate ... ok
+test best_effort_capture_quality_is_degraded_not_restored ... ok
 
-test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 12 filtered out; finished in 0.17s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 12 filtered out; finished in 0.25s
 
      Running tests\tim04_save_path_wiring.rs (target\debug\deps\tim04_save_path_wiring-99ca4ec77a31f108.exe)
 
@@ -590,7 +604,7 @@ running 2 tests
 test secondary_spec_is_a_transport_deck ... ok
 test both_views_display_the_same_transport_truth ... ok
 
-test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.01s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.14s
 
      Running tests\ui_ops.rs (target\debug\deps\ui_ops-8e1675659afe0be3.exe)
 
@@ -598,7 +612,7 @@ running 2 tests
 test project_undo_redo_ops_dispatch_and_report_empty_history ... ok
 test transport_action_receipt_and_projection_flow ... ok
 
-test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.00s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.10s
 
      Running tests\uic5_app.rs (target\debug\deps\uic5_app-7076b8a4caf9e03a.exe)
 
@@ -611,7 +625,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; fini
 running 1 test
 test staged_and_saved_endpoints_report_honestly ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.01s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.08s
 
      Running tests\vcs04_mount_gpui.rs (target\debug\deps\vcs04_mount_gpui-25af6cd9db244302.exe)
 
@@ -630,7 +644,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; fini
 running 1 test
 test cross_project_committed_endpoints_report_unknown_not_equal ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.01s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.08s
 
      Running tests\vcs_backend_wiring.rs (target\debug\deps\vcs_backend_wiring-d5d5f2d1ccf42589.exe)
 
@@ -656,7 +670,7 @@ running 2 tests
 test main_spec_carries_transport_buttons_status_and_inspector_table ... ok
 test transport_buttons_play_and_stop_through_the_command_path ... ok
 
-test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 26 filtered out; finished in 0.01s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 26 filtered out; finished in 0.12s
 
      Running unittests src\lib.rs (target\debug\deps\synvelis_automation-c0460a6d312c1ea1.exe)
 
@@ -815,12 +829,11 @@ test wire_payloads_cannot_assert_authority_or_identity ... ok
 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 29 filtered out; finished in 0.00s
 
      Running tests\commit_gate.rs (target\debug\deps\commit_gate-d09366192320870a.exe)
-mbx[progress]: 15s elapsed; 0 hits, 0 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
 
 running 1 test
 test restart_recovers_committed_state_and_verdict ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 21 filtered out; finished in 0.06s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 21 filtered out; finished in 0.05s
 
      Running tests\context.rs (target\debug\deps\context-6407e6e495f3aa16.exe)
 
@@ -850,8 +863,8 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; fini
      Running tests\formal_journal\main.rs (target\debug\deps\formal_journal-a2db0e486928fe5f.exe)
 
 running 3 tests
-test conformance::evaluation_dependency_trace_dead_permit_short_circuits_before_grant ... ok
 test conformance::evaluation_dependency_trace_dimension_short_circuit ... ok
+test conformance::evaluation_dependency_trace_dead_permit_short_circuits_before_grant ... ok
 test conformance::evaluation_dependency_trace_short_circuits_before_unreached_dependencies ... ok
 
 test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 63 filtered out; finished in 0.01s
@@ -915,14 +928,14 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; fini
 running 1 test
 test sys07_rt_boundary_is_recorded_not_claimed ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.04s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.03s
 
      Running tests\job.rs (target\debug\deps\job-cd550eee55d95596.exe)
 
 running 1 test
 test progress_polls_report_provider_truth ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 22 filtered out; finished in 0.01s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 22 filtered out; finished in 0.00s
 
      Running tests\mcp_adapter.rs (target\debug\deps\mcp_adapter-18d49b704acdb8d3.exe)
 
@@ -970,12 +983,11 @@ running 0 tests
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.00s
 
      Running tests\sv517_render_actions.rs (target\debug\deps\sv517_render_actions-939fdcd37834939e.exe)
-mbx[progress]: 30s elapsed; 0 hits, 0 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
 
 running 1 test
 test render_without_dispatch_port_fails_closed ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.03s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.02s
 
      Running unittests src\lib.rs (target\debug\deps\synvelis_library-cfbd132dd34ece6e.exe)
 
@@ -1014,19 +1026,19 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; fini
 running 1 test
 test import_verified_consumes_git_blob_and_lfs_pins ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 27 filtered out; finished in 2.40s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 27 filtered out; finished in 2.38s
 
      Running tests\import.rs (target\debug\deps\import-6fef311c20471b13.exe)
 
 running 6 tests
-test cancel_mid_stream_is_typed_and_same_import_resumes ... ok
 test cancel_during_publish_is_typed_and_same_import_resumes ... ok
 test cancel_during_verify_is_typed_and_same_import_resumes ... ok
+test cancel_mid_stream_is_typed_and_same_import_resumes ... ok
 test same_import_id_different_content_is_conflict ... ok
 test replay_same_import_is_idempotent ... ok
 test import_streams_verifies_publishes_and_commits ... ok
 
-test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 19 filtered out; finished in 0.22s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 19 filtered out; finished in 0.19s
 
      Running tests\import_recovery.rs (target\debug\deps\import_recovery-39dc589181c38920.exe)
 
@@ -1118,7 +1130,7 @@ running 2 tests
 test import_verified_consumes_webdav_pin ... ok
 test https_dead_port_fails_typed_not_unsupported ... ok
 
-test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 59 filtered out; finished in 2.06s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 59 filtered out; finished in 2.05s
 
      Running unittests src\lib.rs (target\debug\deps\synvelis_player-ad4c43ee8ef29778.exe)
 
@@ -1137,13 +1149,14 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 running 1 test
 test rt_clip_player_prefetched_input_process_alloc_free ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
 
      Running tests\ctl_02.rs (target\debug\deps\ctl_02-b7a778ec3cfeb964.exe)
 
-running 0 tests
+running 1 test
+test report_drain_report_literal_stays_externally_constructible ... ok
 
-test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.00s
 
      Running tests\l1_e2e.rs (target\debug\deps\l1_e2e-95ab62ca4d36f626.exe)
 
@@ -1151,7 +1164,7 @@ running 2 tests
 test l1_01_import_verifies_and_materializes ... ok
 test l1_04_import_idempotency_and_orphan ... ok
 
-test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.10s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.06s
 
      Running tests\md_b.rs (target\debug\deps\md_b-4ef5ec8fb1d4a12e.exe)
 
@@ -1176,16 +1189,16 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; fin
 
 running 9 tests
 test monitor_rt_node_constructor_rejects_invalid_config ... ok
-test monitor_rt_node_compiled_monitor_input_is_a_direct_edge ... ok
 test monitor_rt_node_frames_above_configured_max_write_zero_output ... ok
 test monitor_rt_node_unused_missing_monitor_input_is_not_input_missing ... ok
-test monitor_rt_node_control_overflow_mutes_next_observed_block ... ok
+test monitor_rt_node_compiled_monitor_input_is_a_direct_edge ... ok
 test monitor_rt_node_mid_block_boundaries_match_independent_oracle ... ok
+test monitor_rt_node_control_overflow_mutes_next_observed_block ... ok
 test monitor_rt_node_distinguishes_supplied_silence_from_missing_input ... ok
 test monitor_rt_node_playback_passthrough_preserves_bits_and_nonmonitor_path ... ok
 test monitor_rt_node_schedule_contract_violations_fail_closed ... ok
 
-test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
      Running tests\monitor_rt_rt.rs (target\debug\deps\monitor_rt_rt-e341f4004c98e52a.exe)
 
@@ -1201,10 +1214,9 @@ test invalid_nonfinite_configuration_is_rejected_before_rt_starts ... ok
 test rt_nonfinite_boundary_process_does_not_allocate ... ok
 test output_frame_cursor_and_event_order_continue_across_nonrt_republish ... ok
 
-test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.28s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.33s
 
      Running tests\pc_b.rs (target\debug\deps\pc_b-cfe3b3e765d205d9.exe)
-mbx[progress]: 45s elapsed; 0 hits, 0 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
 
 running 0 tests
 
@@ -1263,6 +1275,7 @@ test rt_pl05_param_delivery_alloc_free ... ok
 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
      Running tests\pc_c6_oracle_tr_dispatch.rs (target\debug\deps\pc_c6_oracle_tr_dispatch-bdb8159e7b080cef.exe)
+mbx[progress]: 4m elapsed; 0 hits, 0 misses, 0 bypassed, 104 not looked up; ~0s compiler work saved
 
 running 0 tests
 
@@ -1273,7 +1286,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; fini
 running 1 test
 test report_carries_provenance_fields ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.03s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.02s
 
      Running tests\rcd_04_midi_phrase_boundary.rs (target\debug\deps\rcd_04_midi_phrase_boundary-013aa1896e9b09a4.exe)
 
@@ -1318,7 +1331,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; fin
 running 1 test
 test sf03_l6_02_gate_holds_until_rt_observes_activation ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.10s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.05s
 
      Running tests\sf03_l9.rs (target\debug\deps\sf03_l9-e39ccf4f0d7c6ec2.exe)
 
@@ -1404,7 +1417,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; fini
 running 1 test
 test tim02_rt_offline_parity ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.03s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.02s
 
      Running tests\tim02_midi_rt.rs (target\debug\deps\tim02_midi_rt-1325c9752284fde0.exe)
 
@@ -1432,12 +1445,11 @@ running 0 tests
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.00s
 
      Running tests\tim03_dynamic_tempo_matrix.rs (target\debug\deps\tim03_dynamic_tempo_matrix-cf5df6c67140fff1.exe)
-mbx[progress]: 1m elapsed; 0 hits, 0 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
 
 running 1 test
 test dynamic_tempo_edit_transport_state_matrix ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.10s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.07s
 
      Running tests\tim03_loop_boundary.rs (target\debug\deps\tim03_loop_boundary-73ebc42abe69fd3c.exe)
 
@@ -1465,7 +1477,7 @@ test rt_scheduled_install_drain_apply_alloc_free ... ok
 test rt_process_boundary_hot_path_alloc_free ... ok
 test rt_alloc_oracle_detects_caller_thread_allocation ... ok
 
-test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.14s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
 
      Running tests\tim03_request_plan.rs (target\debug\deps\tim03_request_plan-8cee7a73339a5958.exe)
 
@@ -1480,15 +1492,15 @@ test tim03_rcr_03_restart_wrapsim_preserves_loop_without_stale_anchor ... ok
 test tim03_rcr_01_pending_restart_rejects_stale_without_misdelivery ... ok
 test tim03_rcr_04_partial_restart_fail_closed_until_uniform_recovery ... ok
 
-test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.11s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.05s
 
      Running tests\tim03_session_wiring.rs (target\debug\deps\tim03_session_wiring-1452c1af40a18313.exe)
 
 running 2 tests
-test tim03_sw_11_driver_clock_restart_rejects_stale_pending_plan ... ok
 test tim03_sw_12_driver_clock_restart_requires_explicit_replan_resume ... ok
+test tim03_sw_11_driver_clock_restart_rejects_stale_pending_plan ... ok
 
-test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.04s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.00s
 
      Running tests\tim04_l1_abi_state.rs (target\debug\deps\tim04_l1_abi_state-e4800f6fe4160788.exe)
 
@@ -1526,14 +1538,14 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 running 1 test
 test rt_vcsw_fault_06_process_continues_during_pending_apply ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
 
      Running tests\vcs_w06_rt_split.rs (target\debug\deps\vcs_w06_rt_split-5ae24f18cca731ae.exe)
 
 running 1 test
 test rt_split_control_and_callback_halves_have_independent_oracles ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.42s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.27s
 
      Running tests\verified_import.rs (target\debug\deps\verified_import-43e20dd7f153c1ab.exe)
 
@@ -1541,7 +1553,7 @@ running 2 tests
 test sha256_import_resolves_and_plays ... ok
 test undo_then_reimport_converges_reserved_ids ... ok
 
-test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.11s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.10s
 
      Running unittests src\lib.rs (target\debug\deps\synvelis_plugin_test_l1_runner-32543d0cb95468df.exe)
 
@@ -1572,7 +1584,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 13 filtered out; fin
 running 1 test
 test applied_import_receipt_must_name_live_entities ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.05s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.01s
 
      Running tests\alib02_v5_real.rs (target\debug\deps\alib02_v5_real-33e2f0273d432cd5.exe)
 
@@ -1598,7 +1610,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 17 filtered out; fin
 running 1 test
 test cb_clip_02_capability_report_matches_edit_enforcement ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.03s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.02s
 
      Running tests\cb03_midi_clip.rs (target\debug\deps\cb03_midi_clip-4957c179426972ab.exe)
 
@@ -1883,15 +1895,15 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; fini
      Running tests\tim_02_smf.rs (target\debug\deps\tim_02_smf-b1624a1833dc87ef.exe)
 
 running 10 tests
-test smf_export_overflow_is_typed ... ok
 test smf_export_ppqn_down_reports_rounding_and_max_error ... ok
-test smf_export_same_tick_noteoff_precedes_noteon ... ok
-test smf_import_creates_source_with_native_division_and_projection ... ok
-test smf_export_rejects_invalid_targets ... ok
-test smf_export_same_format_division_is_golden ... ok
+test smf_export_overflow_is_typed ... ok
+test smf_export_format0_merges_tracks_deterministically ... ok
 test smf_export_ppqn_up_conversion_is_exact ... ok
 test smf_export_format1_preserves_track_structure ... ok
-test smf_export_format0_merges_tracks_deterministically ... ok
+test smf_import_creates_source_with_native_division_and_projection ... ok
+test smf_export_same_tick_noteoff_precedes_noteon ... ok
+test smf_export_rejects_invalid_targets ... ok
+test smf_export_same_format_division_is_golden ... ok
 test smf_export_synthesizes_notes_only_source ... ok
 
 test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 18 filtered out; finished in 0.01s
@@ -2092,7 +2104,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; fini
 running 1 test
 test rcd04_comp_pcm_rt_vs_offline_fixture ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.36s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.35s
 
      Running tests\real_input.rs (target\debug\deps\real_input-e184f067c8897fe3.exe)
 
@@ -2138,7 +2150,7 @@ running 2 tests
 test smf_import_feeds_phrase_plan_with_zero_hanging_notes ... ok
 test smf_import_then_export_reimport_roundtrips_through_project ... ok
 
-test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
 
      Running tests\virtual_endpoint.rs (target\debug\deps\virtual_endpoint-7dbd268967269c0b.exe)
 
@@ -2190,7 +2202,7 @@ test l2_04_unknown_tail_and_support_rejected ... ok
 test l2_01_master_export_reopen_pcm_match ... ok
 test md_b_comp_export_pcm_exact ... ok
 
-test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 14 filtered out; finished in 0.14s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 14 filtered out; finished in 0.15s
 
      Running tests\rcd_04_rt_comp_pcm.rs (target\debug\deps\rcd_04_rt_comp_pcm-50a683dee4dcb724.exe)
 
@@ -2198,7 +2210,7 @@ running 2 tests
 test rcd_04_rt_engine_unsupported_mapping_fails_closed ... ok
 test rcd_04_rt_engine_comp_pcm_matches_offline_export ... ok
 
-test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.35s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.31s
 
      Running tests\rcp01_recipe.rs (target\debug\deps\rcp01_recipe-342fbeff35e11bbe.exe)
 
@@ -2213,6 +2225,7 @@ running 0 tests
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 20 filtered out; finished in 0.00s
 
      Running tests\rcp03_render_policy.rs (target\debug\deps\rcp03_render_policy-2835ddea26a09e6b.exe)
+mbx[progress]: 5m elapsed; 0 hits, 0 misses, 0 bypassed, 104 not looked up; ~0s compiler work saved
 
 running 1 test
 test pol05_besteffort_share_discloses_partial_never_complete ... ok
@@ -2260,7 +2273,7 @@ test strict_export_fails_at_preflight_before_destination ... ok
 test standard_export_completes_and_records_evidence_verbatim ... ok
 test strict_export_with_exact_evidence_completes ... ok
 
-test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.05s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.04s
 
      Running tests\tim04_rcp01_state_projection.rs (target\debug\deps\tim04_rcp01_state_projection-81baebc55e88055a.exe)
 
@@ -2273,7 +2286,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 12 filtered out; fin
 running 1 test
 test x_01_recorded_playback_export_bit_exact ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.57s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.54s
 
      Running unittests src\lib.rs (target\debug\deps\synvelis_script-dcc060d1ba5ca0de.exe)
 
@@ -2348,7 +2361,6 @@ running 0 tests
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 30 filtered out; finished in 0.00s
 
      Running unittests src\lib.rs (target\debug\deps\synvelis_theme-29606b09c93fe1cf.exe)
-mbx[progress]: 1m 15s elapsed; 0 hits, 0 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
 
 running 0 tests
 
@@ -2363,12 +2375,12 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 18 filtered out; fin
      Running unittests src\lib.rs (target\debug\deps\synvelis_workspace-e4409dd49de4d475.exe)
 
 running 4 tests
-test library_ui::tests::import_committed_live_with_receipt ... ok
 test probe_trace::tests::sf04_s5_port_failures_leave_local_state_untouched ... ok
 test probe_trace::tests::sf04_s5_resubscribe_after_remove_is_a_fresh_port_request ... ok
 test probe_trace::tests::sf04_s5_two_views_share_one_port_request_and_fan_out ... ok
+test library_ui::tests::import_committed_live_with_receipt ... ok
 
-test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 25 filtered out; finished in 0.05s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 25 filtered out; finished in 0.01s
 
      Running tests\adopt.rs (target\debug\deps\adopt-77e6771a48fd8625.exe)
 
@@ -2628,14 +2640,14 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 13 filtered out; fin
 running 1 test
 test commit_without_oncommit_is_inert_no_job ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 1.82s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 1.69s
 
      Running tests\vcs_w06_composition.rs (target\debug\deps\vcs_w06_composition-a6b85d073e26ec1f.exe)
 
 running 1 test
 test rt_case::rt_vcsw_fault_06_active_record_ingress ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 3.17s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 2.10s
 
      Running tests\vcs_w06_session_merge.rs (target\debug\deps\vcs_w06_session_merge-78ed3aeb5f1bd5c1.exe)
 
@@ -2655,3 +2667,6 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 running 0 tests
 
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.00s
+
+mbx[cache]: 0 hits, 0 misses, 104 not looked up, 104 incremental; 0 B downloaded, 0 B uploaded, 0 B stored locally
+mbx[savings]: 51.2 TiB logical of build debris has left the building.

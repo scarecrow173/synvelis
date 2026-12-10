@@ -1,7 +1,5 @@
 [check] $ cargo check --locked --all-targets -p synvelis-app
     Checking synvelis-app v0.1.0 (G:\orca\workspaces\synvelis\sv122-next-slice\crates\synvelis-app)
-mbx[progress]: 15s elapsed; 0 hits, 2 misses, 0 bypassed, 28 not looked up; ~0s compiler work saved
-mbx[progress]: 30s elapsed; 0 hits, 2 misses, 0 bypassed, 81 not looked up; ~0s compiler work saved
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 33.76s
-mbx[cache]: 0 hits, 2 misses, 90 not looked up, 92 incremental; 0 B downloaded, 0 B uploaded, 0 B stored locally
-mbx[savings]: every checkout believes it owns 1.3 TiB of outputs. the disk keeps one copy and says nothing.
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 3.03s
+mbx[cache]: 0 hits, 0 misses, 1 not looked up, 1 incremental; 0 B downloaded, 0 B uploaded, 0 B stored locally
+mbx[savings]: 51.2 TiB logical of old files removed while you were busy compiling other things.
