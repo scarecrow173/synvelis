@@ -6,7 +6,7 @@ slice 45 は slice 44 GW-P07 row が名指した残存「`Gateway::bind` での 
 
 ## 必要保証と atomic action
 
-- oracle 1（`args_schema_validate_explicit_state_oracle`）の必要保証: `ValueSchema::validate` が 11 variant 全てで、受理/拒否の `Result<(), GatewayError>` を path・reason 文字列まで含めて完全一致させる。拒否は閉じた error 集合（`SchemaViolation{path,reason}`・`WrongResourceKind`・`WrongTimeDomain`・`InvalidId`・`UnknownResourceKind`）に限定し、それ以外の variant は行 mismatch で即失敗する。各 variant は受理側・拒否側の両方へ到達することを BTreeSet で要求する。
+- oracle 1（`args_schema_validate_explicit_state_oracle`）の必要保証: `ValueSchema::validate` が全 10 variant で、受理/拒否の `Result<(), GatewayError>` を path・reason 文字列まで含めて完全一致させる。拒否は閉じた error 集合（`SchemaViolation{path,reason}`・`WrongResourceKind`・`WrongTimeDomain`・`InvalidId`・`UnknownResourceKind`）に限定し、それ以外の variant は行 mismatch で即失敗する。各 variant は受理側・拒否側の両方へ到達することを BTreeSet で要求する。
 - oracle 2（`bind_args_schema_explicit_state_oracle`）の必要保証: `Gateway::parse_wire` + `Gateway::bind` の 1 回の完全な実行で、(a) schema 選択（capability 解決・availability・schema resolve・名前/major/minor 互換・未知/非対応/非互換の各失敗）が args validate に先行し、(b) pipeline 順序（project → target → consistency → args validate → task/grant/idempotency 参照構築）で各前段が args 段の失敗より先に勝ち、args 段が参照構築より先に勝つこと、(c) args の presence/shape（null・非 object・object・key 欠落）が wire 境界でどう `args` 段へ届くか、(d) fixture schema 4 件と test-local variant matrix の semantics が公開 seam 経由で同じく成立すること、を確認する。`Err` code は bind 到達可能な閉じた集合に限定し `"unlisted"` を禁止する。
 - atomic action: oracle 1 は immutable な `ValueSchema` + `serde_json::Value` 1 個に対する 1 回の `validate`。oracle 2 は immutable な wire `Value` 1 個に対する `parse_wire` + `bind` 1 回（`caller` は test-local trusted adapter 由来）。action 内に I/O・時刻・乱数はない。
 - 有限境界: oracle 1 は 221 row、oracle 2 は 130 row、合計 351 row。row 数は test 内の `assert_eq!` で pin し、増減は drift として失敗する。
@@ -25,7 +25,7 @@ slice 45 は slice 44 GW-P07 row が名指した残存「`Gateway::bind` での 
 ## 保証するもの
 
 - 221 row の各行で `ValueSchema::validate` が panic せず、結果が handwritten `Result<(), GatewayError>` と完全一致すること（variant・path・reason・typed error の閉じた集合）。
-- 全 11 `ValueSchema` variant が受理側・拒否側の両方へ到達し、composition（object/array/optional/time-range の合成と first-error ordering）でも同じ契約が成立すること。
+- 全 10 `ValueSchema` variant が受理側・拒否側の両方へ到達し、composition（object/array/optional/time-range の合成と first-error ordering）でも同じ契約が成立すること。
 - 130 row の各行で `bind` が panic せず、schema 選択・pipeline 順序・args presence/shape・fixture/test-local semantics が handwritten expectation と一致すること。
 - requested schema ref（1.0 vs 1.1）で validate 対象が切り替わること — v1.1-only field が 1.0 では `unknown field`、1.1 では受理されることで証明。
 - args 段が task/grant/idempotency 参照構築より先に勝ち、target/consistency/project/refs の各前段が args 段より先に勝つこと（`stages` BTreeSet の完全一致が ordering の証明）。

@@ -36,7 +36,7 @@
 //!    one — selects the `ValueSchema` that validates args, and the
 //!    *requested* `SchemaRef` is what `input_schema()` reports.
 //!
-//! Boundary (see `evidence/sv659/slice45-args-schema-bind-boundary.md`):
+//! Boundary (see `evidence/sv659/slice45-args-schema-explicit-state-boundary.md`):
 //! finite schema shapes only — every `ValueSchema` variant with
 //! representative bounds — composition to bounded depth, the fixture
 //! capabilities plus test-local registrations covering variants the
@@ -119,11 +119,11 @@ fn invalid_id(text: &str) -> GatewayError {
 // path and reason strings are contractual disclosure text, and the
 // typed variants are compared field-for-field.
 
-/// Schema-variant tags that must each reach both accept and reject.
+/// `ValueSchema` variant tags that must each reach both accept and
+/// reject — the enum declares exactly these 10 variants.
 const VALIDATE_VARIANTS: &[&str] = &[
     "array",
     "bool",
-    "compose",
     "enum",
     "id",
     "integer",
@@ -134,6 +134,13 @@ const VALIDATE_VARIANTS: &[&str] = &[
     "time-range",
 ];
 
+/// Row tag for bounded-composition schemas (object-in-object,
+/// array-of-object, deep nesting, optional-wrapped object,
+/// multi-violation ordering). Composition is a coverage category,
+/// not a `ValueSchema` variant, so it is counted separately from
+/// [`VALIDATE_VARIANTS`].
+const COMPOSE_TAG: &str = "compose";
+
 #[derive(Default)]
 struct ValidateOracle {
     rows: usize,
@@ -143,6 +150,7 @@ struct ValidateOracle {
     variants: BTreeSet<&'static str>,
     variant_accepts: BTreeMap<&'static str, usize>,
     variant_rejects: BTreeMap<&'static str, usize>,
+    composition_rows: usize,
 }
 
 impl ValidateOracle {
@@ -156,16 +164,29 @@ impl ValidateOracle {
         variant: &'static str,
     ) {
         self.rows += 1;
-        self.variants.insert(variant);
+        // Composition rows span several variants; they are a coverage
+        // category, not a `ValueSchema` variant, so they feed
+        // `composition_rows` instead of the variant reachability sets.
+        let variant_key = if variant == COMPOSE_TAG {
+            self.composition_rows += 1;
+            None
+        } else {
+            self.variants.insert(variant);
+            Some(variant)
+        };
         let actual = schema.validate("args", value);
         match &actual {
             Ok(()) => {
                 self.accepts += 1;
-                *self.variant_accepts.entry(variant).or_default() += 1;
+                if let Some(key) = variant_key {
+                    *self.variant_accepts.entry(key).or_default() += 1;
+                }
             }
             Err(GatewayError::SchemaViolation { .. }) => {
                 self.violations += 1;
-                *self.variant_rejects.entry(variant).or_default() += 1;
+                if let Some(key) = variant_key {
+                    *self.variant_rejects.entry(key).or_default() += 1;
+                }
             }
             Err(
                 GatewayError::WrongTimeDomain { .. }
@@ -173,7 +194,9 @@ impl ValidateOracle {
                 | GatewayError::InvalidId { .. },
             ) => {
                 self.typed_errors += 1;
-                *self.variant_rejects.entry(variant).or_default() += 1;
+                if let Some(key) = variant_key {
+                    *self.variant_rejects.entry(key).or_default() += 1;
+                }
             }
             Err(other) => panic!("validate closed-set violation at {ctx}: {other:?}"),
         }
@@ -1112,6 +1135,7 @@ fn args_schema_validate_explicit_state_oracle() {
         oracle.variants,
         VALIDATE_VARIANTS.iter().copied().collect::<BTreeSet<_>>()
     );
+    assert_eq!(oracle.composition_rows, 30, "composition row count drifted");
     for variant in VALIDATE_VARIANTS {
         assert!(
             oracle.variant_accepts.get(variant).copied().unwrap_or(0) > 0,

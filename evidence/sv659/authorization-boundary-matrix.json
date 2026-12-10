@@ -731,15 +731,15 @@
         "symbol": "forbidden_keys_nested_under_args_not_rejected"
       },
       "input_state_domain": "妥当な外形と args 内に置いた契約キー",
-      "included_dependencies": "公開 parse と args の不透明通過",
-      "excluded_dependencies": "Gateway::bind の args schema、他の nested 位置",
-      "assumptions": "トップレベルは独立の有効 fixture、args schema は未評価",
+      "included_dependencies": "公開 parse と args の不透明通過、Gateway::bind の args schema 検証（slice 45 有限射影）",
+      "excluded_dependencies": "他の nested 位置",
+      "assumptions": "トップレベルは独立の有効 fixture、args schema は slice 45 oracle の有限射影で評価済み",
       "bounds": "現行 256 cases。有限 proof なし",
       "abstractions": "位置を保持し、値の業務意味は評価しない",
       "required_assurance_kind": "Property Tested",
       "classification": "PT十分",
       "classification_reason": "公開 parser の結合挙動は位置対照の PT・mutation・レビューで確認できる",
-      "residual_risks": "任意深さ・任意形状の args 全域は有限射影のみで未証明",
+      "residual_risks": "任意深さ・任意形状の args 全域と args 値の業務意味は有限射影のみで未証明",
       "independent_oracle": "test-local キーを args と top-level に置く位置対照。再帰 scan の mutation 候補。",
       "production_connection_conditions": "公開 parse で args 内の同名キーを authority/implicit 分類にしない",
       "execution_budget": [
@@ -810,7 +810,7 @@
         "bind_args_schema_explicit_state_oracle"
       ],
       "slice_45_atomic_action": "oracle1: immutable な ValueSchema + serde_json::Value 1 個に対する 1 回の ValueSchema::validate。oracle2: immutable な wire Value 1 個に対する 1 回の Gateway::parse_wire + Gateway::bind。action 内に I/O・時刻・乱数はない。",
-      "slice_45_finite_boundary": "oracle1 221 row: 全 11 ValueSchema variant の代表 bounds + bounded composition（object/array/optional/time-range 合成と first-error ordering）、Err は SchemaViolation{path,reason} 文字列まで完全一致の閉じた集合。oracle2 130 row: schema selection 12 + fixture Ok 5 + pipeline ordering 21 + args presence/shape 11 + fixture semantics 37 + test-local variant matrix 40 + disabled 1 + dedicated Ok fields 3。row 数は assert_eq! で pin。",
+      "slice_45_finite_boundary": "oracle1 221 row: 全 10 ValueSchema variant の代表 bounds + bounded composition（object/array/optional/time-range 合成と first-error ordering）、Err は SchemaViolation{path,reason} 文字列まで完全一致の閉じた集合。oracle2 130 row: schema selection 12 + fixture Ok 5 + pipeline ordering 21 + args presence/shape 11 + fixture semantics 37 + test-local variant matrix 40 + disabled 1 + dedicated Ok fields 3。row 数は assert_eq! で pin。",
       "slice_45_exclusions": "任意深さ・任意形状の args、args の業務意味、invoke/authorization/executor、budget/revoke 並行性、liveness、serde internals、製品全体保証。"
     },
     {
