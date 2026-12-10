@@ -1629,6 +1629,36 @@ pub fn compose_routing_engine_with_out_of_process_and_boundaries(
     Ok(finish_composition(app, config, processors))
 }
 
+/// Production composition for a mixed L0/L1 registry plus explicit
+/// live MIDI input subscriptions (TIM-02, synvelis#126) — the form the
+/// virtual-first OS-endpoint acceptance case requires: a real ABI
+/// instrument hosted out-of-process (L1) with a caller-supplied live
+/// input subscription wired onto its semantic processor. Subscription
+/// `InputConfig`s are projected onto [`PluginHostProcessors`] before
+/// the first attach and the app-side owner receives the
+/// generation-scoped registry clone and backend ownership, exactly as
+/// [`compose_routing_engine_with_live_inputs`] does for the in-process
+/// form. The composition root neither enumerates nor opens OS ports.
+///
+/// # Errors
+///
+/// [`HostError`] from `PluginHost::register_out_of_process`.
+pub fn compose_routing_engine_with_out_of_process_and_live_inputs(
+    app: &mut SynvelisApp,
+    config: SessionEngineConfig,
+    plugins: Vec<ProductPlugin>,
+    out_of_process: Vec<ProductOutOfProcessPlugin>,
+    live_inputs: LiveMidiInputSubscriptions,
+) -> Result<SessionRoutingEngine, HostError> {
+    let processors = processors_for_routes(plugins, out_of_process, Vec::new())?;
+    Ok(finish_composition_with_live_inputs(
+        app,
+        config,
+        processors,
+        live_inputs,
+    ))
+}
+
 /// Read-only failure/liveness observation over the plugin host owned by
 /// a composed routing engine. The composition root uses this seam only
 /// to expose upstream typed evidence (`HostNotification`, lifecycle and

@@ -235,6 +235,16 @@ run = "cargo clippy -p synvelis-recording --all-targets --locked --features real
 description = "Run the opt-in Ruviform virtual endpoint EXT-L3 lane for synvelis-recording (requires provisioned endpoints for Pass; not in CI)"
 run = "cargo test -p synvelis-recording --locked --features real-device --test virtual_endpoint -- --ignored --test-threads=1 --nocapture"
 
+# TIM-02 (synvelis#126) OS-endpoint live-input lane: real OS MIDI backend
+# の名前一致 loopback candidate pair 経由で script 済みイベント列を送信し、
+# production composition（live-input seam + out-of-process L1）を通って
+# real ABI `test_instrument` に到達することを PCM oracle で検証する。
+# endpoint pair が無い環境では verdict: NotRun を出力して終了する
+# （fail-closed。Pass には provisioned endpoint が必要。CI 対象外）。
+[tasks.test-tim02-os-endpoint]
+description = "Build the test-only L1 runners and run the opt-in TIM-02 OS-endpoint live-input lane (requires provisioned endpoints for Pass; not in CI)"
+run = "cargo build --locked -p synvelis-plugin-test-l1-runner && cargo test --locked -p synvelis-app --test tim02_os_endpoint_midi_input -- --ignored --test-threads=1 --nocapture"
+
 # RCD-02 opt-in real-FS lane（CI 対象外・実 FS 実測）。
 # recording-poc tests/real_fs_probe.rs の #[ignore] test のみを実行し、
 # 実 FS 上の rename 原子性・dir sync capability・unsynced tail の
