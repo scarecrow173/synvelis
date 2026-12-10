@@ -775,3 +775,20 @@ $env:KANI_PACKAGE='synvelis-gateway'; $env:KANI_HARNESS='wire::proofs::top_level
 `wire_forbidden_position_explicit_state_oracle` は slice 43 と同じく immutable な `serde_json::Value` 1 個に対する 1 回の完全な `WireRequest::parse` を atomic action とし、GW-P03 は受理行に test-local 独立 `model_allows` を 1 回照合する。有限状態は契約キー全 18 件（authority 13 + implicit target 5 の test-local literal）の位置分割で、`args` subtree 5 代表位置 × 18 = 90 row（全て受理・payload 6 種回転）、製品管理 owned nested object 12 site × 18 = 216 row（全て `MalformedRequest`・authority/implicit 分類漏洩を variant mismatch で即検出）、文字列値 leaf 11 代表位置 × 18 = 198 row（契約はキー位置のみを対象として受理）、優先順位・合成 14 row（top-level 分類の優先・nested deny の独立発火・未知 tag・args 不透明性・非文字列 leaf・複数深さ同時 args）の合計 518 row である。`position_sites` BTreeSet で 34 site の完全一致到達を要求する。
 
 この Pass を任意深さ・任意形状の args、`Gateway::bind` の args schema 解釈、raw JSON bytes、duplicate keys、深い/巨大 JSON、serde/Value internals、allocation failure、受理 model の逆向き含意、budget/revoke 並行性、liveness、製品全体の parse/authorization 保証へ転用しない。詳細な atomic action と除外領域は [slice 44 boundary](../../evidence/sv659/slice44-forbidden-position-explicit-state-boundary.md) を参照する。
+
+## synvelis#659 slice 45 args schema semantics public explicit-state oracle
+
+slice 45 は slice 44 GW-P07 row が名指した残存「`Gateway::bind` での args schema semantics」を、`ValueSchema::validate` と `Gateway::parse_wire` + `Gateway::bind` の 2 つの public seam の deterministic finite explicit-state oracle で接続する。正規実行は次である。
+
+```powershell
+mise run test synvelis-gateway bind_args
+mise run test-formal
+$env:KANI_PACKAGE='synvelis-gateway'; $env:KANI_HARNESS='bind_args::proofs::schema_ref_compatibility_bounded'; $env:KANI_JOBS='1'; mise run test-formal-kani
+$env:KANI_PACKAGE='synvelis-gateway'; $env:KANI_HARNESS='bind_args::proofs::consistency_domain_legality_bounded'; $env:KANI_JOBS='1'; mise run test-formal-kani
+```
+
+`args_schema_validate_explicit_state_oracle` は immutable な `ValueSchema` と `serde_json::Value` 1 個に対する 1 回の `ValueSchema::validate` を atomic action とし、全 10 variant の代表 bounds と bounded composition（object/array/optional/time-range 合成と first-error ordering）で 221 row を構成する。各行は `Result<(), GatewayError>` を `SchemaViolation` の `path`/`reason` 文字列と typed error の閉じた集合まで完全一致で照合し、全 variant の受理側・拒否側到達を BTreeSet で要求する。`bind_args_schema_explicit_state_oracle` は immutable な wire `Value` 1 個に対する 1 回の `Gateway::parse_wire` + `Gateway::bind` を atomic action とし、schema selection 12・fixture Ok 5・pipeline ordering 21・args presence/shape 11・fixture semantics 37・test-local variant matrix 40・disabled 1・dedicated Ok fields 3 の合計 130 row で構成する。row 数は両 oracle とも `assert_eq!` で pin する。
+
+matrix の `Array::max_len` 除去・`Object` の `deny_unknown` 無効化・`Gateway::bind` の args validate skip の 3 mutant を実行していずれも oracle が検出し、byte exact revert 後に再 Pass する。選択 Kani として bind pipeline の局所 pure decision 2 件（`SchemaRef::is_compatible_with` の bounded symbolic domain、`Consistency::allowed_in` の 5×5 全行列）を `bind_args::proofs` に追加する。
+
+この Pass を任意深さ・任意形状の args、args の業務意味、`invoke`/authorization/executor、budget/revoke 並行性、liveness、serde internals、製品全体の parse/bind/authorization 保証へ転用しない。詳細な atomic action と除外領域は [slice 45 boundary](../../evidence/sv659/slice45-args-schema-explicit-state-boundary.md) を参照する。

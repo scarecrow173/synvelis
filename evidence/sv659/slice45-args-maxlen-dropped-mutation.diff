@@ -1,0 +1,21 @@
+diff --git a/crates/synvelis-gateway/src/schema.rs b/crates/synvelis-gateway/src/schema.rs
+index 20fd358a..af116249 100644
+--- a/crates/synvelis-gateway/src/schema.rs
++++ b/crates/synvelis-gateway/src/schema.rs
+@@ -313,15 +313,10 @@ impl ValueSchema {
+                     ));
+                 }
+             }
+-            Self::Array { item, max_len } => {
++            Self::Array { item, max_len: _ } => {
+                 let arr = value
+                     .as_array()
+                     .ok_or_else(|| violation(path, "expected an array"))?;
+-                if let Some(max) = max_len
+-                    && arr.len() > *max
+-                {
+-                    return Err(violation(path, format!("more than {max} elements")));
+-                }
+                 for (i, v) in arr.iter().enumerate() {
+                     item.validate(&format!("{path}[{i}]"), v)?;
+                 }

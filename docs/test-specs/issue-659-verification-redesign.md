@@ -752,3 +752,17 @@ slice 44 は GW-P07（`forbidden_keys_nested_under_args_not_rejected`）の残�
 | SV659-S44-S1 | design/test-spec/formal spec/boundary matrix/evidence の再実行方法、verdict、境界、残留リスクが一致し、slice 44 Pass を args schema 意味論・任意深さ・製品全体保証へ転用しないことを確認する |
 
 Pass は 518 row の finite explicit-state oracle と 3 mutation negative control が実 head で成立したことだけを示す。任意深さ・任意形状の args、`Gateway::bind` の args schema 解釈、raw JSON bytes、duplicate keys、深い/巨大 JSON、serde/Value internals、allocation failure、受理 model の逆向き含意、budget/revoke 並行性、liveness、製品全体の parse/authorization 保証を対象としない。
+
+## slice 45 args schema semantics explicit-state oracle
+
+slice 45 は slice 44 GW-P07 row が名指した残存「`Gateway::bind` での args schema semantics」を deterministic finite explicit-state oracle で検証する。K-GJ-01 の残余 parent、Recovery ordering、budget/revoke 並行性、liveness、args の業務意味、invoke/authorization、serde internals、製品全体保証は対象外である。
+
+| ID | 検証 |
+| --- | --- |
+| SV659-S45-D1 | [slice 45 boundary](../../evidence/sv659/slice45-args-schema-explicit-state-boundary.md) が args schema semantics の必要保証、2 つの atomic action、有限境界（221 + 130 = 351 row の内訳）、除外領域を示し、任意深さの args・invoke/authorization・製品全体保証を除外していることを確認する |
+| SV659-S45-O1 | `mise run test synvelis-gateway bind_args` が exit 0 で、oracle 1 が 221 row（全 10 `ValueSchema` variant + bounded composition）を `Result<(), GatewayError>` 完全一致（`SchemaViolation` の `path`/`reason` 文字列・typed error の閉じた集合）で、oracle 2 が 130 row（schema selection 12・fixture Ok 5・pipeline ordering 21・args presence/shape 11・fixture semantics 37・test-local variant matrix 40・disabled 1・dedicated Ok fields 3）を `Err` code 閉じた集合で照合し、variant/stage/case/code の BTreeSet 完全一致と row 数 pin を確認する。直接 cargo 実行は補助証拠にとどめる |
+| SV659-S45-M1 | 3 つの一時 mutant（`Array` の `max_len` 事前検査除去・`Object` の `deny_unknown` 無効化・`Gateway::bind` の args validate skip）を同 oracle がそれぞれ検出し（validate oracle の `array-bounded`/`array-of-object` 行・bind oracle の `off_velocity`/args 段行で `Ok` 観測）、production file を byte exact revert した後に同 oracle が再 Pass することを diff/hash/exit evidence で確認する。Kani mutant rerun は必須としないが、非変異 head の選択 Kani regression（`bind_args::proofs` の 2 harness）を記録する |
+| SV659-S45-R1 | `mise run fmt-check`、`mise run check/lint/test synvelis-gateway`、`mise run test-formal`、および上記 harness の正規選択 Kani を実走し、exit code・時間・peak memory または `unmeasured`・NotRun cause を記録する |
+| SV659-S45-S1 | design/test-spec/formal spec/boundary matrix/evidence の再実行方法、verdict、境界、残留リスクが一致し、slice 45 Pass を任意深さの args・args の業務意味・invoke/authorization・製品全体保証へ転用しないことを確認する |
+
+Pass は 351 row の finite explicit-state oracle と 3 mutation negative control が実 head で成立したことだけを示す。任意深さ・任意形状の args、args の業務意味、`invoke`/authorization/executor、budget/revoke 並行性、liveness、serde internals、製品全体の parse/bind/authorization 保証を対象としない。
