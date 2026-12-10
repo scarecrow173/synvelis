@@ -129,13 +129,13 @@ matrix で使う領域 ID を先に定義する。
 | Property ID / test | 旧契約 | 現行検証・verdict・cost | 必要保証・risk・assurance | subject/境界 | 領域・除外・未証明 | 新検証案 |
 | --- | --- | --- | --- | --- | --- | --- |
 | GW-P01 `documented_forbidden_lists_stay_in_product` | documented forbidden keyは製品constから削られない | Just(())実質1case・Pass。token削除mutationはexit101で期待Fail；slice3 M-WIRE-TOKEN killed（mutant exit 101・10.408s、revert exit 0） | Required・致命・PT（mutation検証済） | wire scan表。serde内部は境界外 | D-WIRE-FORBIDDEN。製品側追加は許容。未記載keyの意味論は未証明 | test-local契約を維持。pure key scan分離後に有限key集合BE化 |
-| GW-P02 `parse_never_panics_and_errors_are_closed` | 任意JSONでpanicせずErrは3分類に閉じる | PT 256cases・Pass | Deferred BE・致命・PT必須 | `serde_json::Value`→`WireRequest`解釈 | D-WIRE-JSON。深い/巨大JSON、duplicate key、serde内部は未証明 | key scan・形状検査・serde結合を分離し、pure部分だけBE化 |
-| GW-P03 `accepted_values_satisfy_allowlist_model` | 受理入力は独立allow-list modelを満たす | PT 256cases・Pass | Required・高・PT+independent model | near-valid requestとtest-local model | D-WIRE-NEAR。逆方向の全JSON一致は未証明 | 独立modelを維持し、pure structural checkerへ分解してBE候補化 |
+| GW-P02 `parse_never_panics_and_errors_are_closed` | 任意JSONでpanicせずErrは3分類に閉じる | PT 256cases・Pass。slice 43 で public explicit-state oracle Pass（524,397 row: forbidden 2^18 subset×2 base + 非object 12 + 構造射影 97） | Deferred BE・致命・PT必須 | `serde_json::Value`→`WireRequest`解釈 | D-WIRE-JSON。深い/巨大JSON、duplicate key、serde内部は未証明 | key scan・形状検査・serde結合を分離し、pure部分だけBE化 |
+| GW-P03 `accepted_values_satisfy_allowlist_model` | 受理入力は独立allow-list modelを満たす | PT 256cases・Pass。slice 43 で public explicit-state oracle Pass（524,397 row・受理 23 row を独立 model 照合） | Required・高・PT+independent model | near-valid requestとtest-local model | D-WIRE-NEAR。逆方向の全JSON一致は未証明 | 独立modelを維持し、pure structural checkerへ分解してBE候補化 |
 | GW-P04 `authority_fields_rejected` | top-level authority keyはSelfDeclaredAuthorityでfield echo | PT 256cases・Pass。token削除mutationは期待Fail；slice3 M-WIRE-TOKEN killed（mutant exit 101・10.408s、revert exit 0） | Required候補・致命・PT（mutation検証済） | top-level scan | 13key×任意JSON値。nested位置とwire外transportは未証明 | pure key scan抽出後、有限key×代表値BEを次slice評価 |
 | GW-P05 `implicit_target_fields_rejected` | top-level implicit-target keyはImplicitTargetRejectedでfield echo | PT 256cases・Pass | Required候補・高・PT | top-level scan | 5key×任意JSON値。nested位置は未証明 | GW-P04と同じpure scan proofへ統合 |
 | GW-P06 `authority_precedes_implicit_target` | 両方存在時はauthority拒否が優先 | PT 256cases・Pass | Required候補・高・PT | scan順序 | authority13×implicit5。serdeエラーとの全優先順位は未証明 | scan順序をpure coreで有限BE候補化 |
 | GW-P07 `forbidden_keys_nested_under_args_not_rejected` | args配下の同名keyはtop-level拒否にしない | PT 256cases・Pass | PT十分・中・PT | top-level限定契約 | D-WIRE-NEAR+nested注入。args schema意味論は未証明 | PT維持。top-level scan BEの境界外条件として記録 |
-| GW-P08 `unknown_nested_keys_are_malformed` | capability/schema等の未知nested keyはMalformed | PT 256cases・Pass | Deferred BE・高・PT必須 | nested allow-list scan+serde | 4箇所重点。target/consistency全経路は未証明 | nested allow-listをpure structural checkerへ分離後にBE再評価 |
+| GW-P08 `unknown_nested_keys_are_malformed` | capability/schema等の未知nested keyはMalformed | PT 256cases・Pass。slice 43 で public explicit-state oracle Pass（524,397 row・nested unknown-key 13 site 網羅） | Deferred BE・高・PT必須 | nested allow-list scan+serde | slice 43 で target×3 shape・consistency×5 kind を含む 13 site を網羅。args・未知タグの serde 判定・深さ/サイズ全域は未証明 | nested allow-listをpure structural checkerへ分離後にBE再評価 |
 | GW-P09 `missing_required_keys_are_malformed` | required key欠落はMalformed | PT 256cases・Pass | PT十分・高・PT | serde shape validation | required keys有限集合。全欠落組合せは未証明 | PT維持。pure parse分離後に有限集合BEを再評価 |
 
 ### 5.3 gateway GrantPolicy — Property Test 12 件
@@ -344,6 +344,16 @@ slice 42 は GP-P11（`coverage_stable_under_repeat_and_dedup`）を、slice 41 
 row ごとに repeat stability（重複入力の 2 回評価の一致）、dedup invariance（重複入力と dedup 済み入力の target 側・effects 側の一致）、handwritten expectation との decision 一致を確認し、Commit stage の permit は evaluation あたり正確に 1 budget unit、他 stage は 0 消費を `ObservedStore::spend_calls` で観測する。mutation negative control は `ScopeCounters::counted` の dedup guard を外す変異で、`max_members: Some(1)` の重複 member row が偽の `Deny` を返すことを oracle が検出することを要求し、検出後は byte exact revert する。
 
 この Pass を Dynamic `max_members` 以外の次元（owners/range/include_future/move_args）、Snapshot、related graph traversal、複数 resource cardinality の全域、creates/placement、effect 導出、real prepared effects、serde/Value internals、budget/revoke 並行性、liveness、製品全体保証へ転用しない。`check_resources` 内の `visited` set は性能上の詳細であり、decision に効く dedup は `ScopeCounters::counted` である。詳細は [slice 42 boundary](../../evidence/sv659/slice42-coverage-dedup-explicit-state-boundary.md) を参照する。
+
+### 7.12 slice 43 GW-P02/GW-P03/GW-P08 serde parse explicit-state oracle
+
+slice 43 は GW-P02/GW-P03/GW-P08 の serde parse residual を、公開 seam `WireRequest::parse(&serde_json::Value)` の deterministic finite explicit-state oracle で接続する。atomic action は immutable な `serde_json::Value` 1 個に対する 1 回の完全な parse であり、GW-P03 は受理行に test-local 独立 `model_allows` を 1 回照合する。action 内に parse 以外の状態遷移・I/O はない。
+
+有限状態は非 object トップレベル 12 row、forbidden-key 2^18 subset × 2 base（適合 request と required `project` 欠落の serde 不通過 base）= 524,288 row、構造射影 97 row（required 除去・leaf 型・optional presence・consistency 5 kind・target 3 shape・serde#2123 wrong-position key・未知キー注入 13 site・最小 forbidden object 6）の合計 524,397 row である。handwritten expectation は `Ok`/`Malformed`/`Authority(field)`/`ImplicitTarget(field)` の閉じた 4 分類で、`Err` が契約 3 variant 以外なら即座に失敗する。未知キー注入は `top-level`/`capability`/`capability.version`/`schema`/`schema.version`/`target`×3 shape/`consistency`×5 kind の 13 site を全て `MalformedRequest` と確認する。
+
+oracle は `model_allows` の `target` null 取り扱いの潜在的精度不足を初回実行で検出し、serde の `Option` absent 意味論に合わせて test-local model のみを修正した（production 変更なし）。`capability`/`schema`/両 version は serde `deny_unknown_fields` が通常 struct に効くため scan なしでも Malformed になるが、`target`/`consistency` は internally tagged enum で serde#2123 により明示 scan が唯一の強制点であり、wrong-position key 行がその穴を直接検査する。mutation negative control は top-level scan bypass・nested scan bypass・`deny_unknown_fields` 除去の 3 mutant で、いずれも oracle が検出し byte exact revert 後に再 Pass する。
+
+この Pass を raw JSON bytes、duplicate keys、深い/巨大 JSON、serde/Value internals、allocation failure、args semantics（presence 以外）、serde 変換の双方向等価、受理 model の逆向き含意、budget/revoke 並行性、liveness、製品全体の parse/authorization 保証へ転用しない。詳細は [slice 43 boundary](../../evidence/sv659/slice43-wire-parse-explicit-state-boundary.md) を参照する。
 
 ## 8. Recovery・操作順序の inventory と必要性判定
 

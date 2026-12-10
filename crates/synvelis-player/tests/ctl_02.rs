@@ -41,13 +41,14 @@ use synvelis_project::{
 };
 
 use ruviform_audio_core::{AudioFormat, ChannelLayout, SampleFormat, SampleRate};
-use ruviform_media_core::{MediaTime, TimeBase};
+use ruviform_media_core::{MediaTime, PlanGeneration, TimeBase, TransportCommand};
 use ruviform_media_reader::PrefetchConfig;
 use ruviform_plugin_core::{
-    BusDescriptor, BusDirection, BusRole, ErasedPlugin, EventKind, EventList, ParamFlags, ParamId,
-    ParamInfo, ParamInfoOwned, ParamNotice, ParameterEnumerationStatus, Plugin, PluginDescriptor,
-    PluginFactory, PluginProcessor, PrepareError, ProcessConfig, ProcessContext, ProcessResult,
-    RescanAspects, TransportInfo, erase, erase_sendable,
+    BusDescriptor, BusDirection, BusRole, ErasedPlugin, EventKind, EventList, ParamEvent,
+    ParamFlags, ParamId, ParamInfo, ParamInfoOwned, ParamNotice, ParamValue,
+    ParameterEnumerationStatus, Plugin, PluginDescriptor, PluginFactory, PluginProcessor,
+    PrepareError, ProcessConfig, ProcessContext, ProcessResult, RescanAspects, TransportInfo,
+    erase, erase_sendable,
 };
 use ruviform_plugin_host::{HostError, PluginHost, ReportDrain};
 
@@ -842,4 +843,87 @@ fn unbound_and_foreign_targets_never_deliver() {
     assert_eq!(log.len(), 1, "only the bound target delivered: {log:?}");
     assert_eq!(log[0].param_id, 7);
     assert!((log[0].value - 0.8).abs() < 1e-9, "{log:?}");
+}
+
+/// CTL-02-ACC-03 boundary pin: the node's *unstamped*
+/// `PluginNodeControl::install_plan` is the documented legacy seam —
+/// a plan carrying bare `ParamValue` events that never passed through
+/// `ParamTargetTable`/`ParameterTargetId` is adopted unchecked, and
+/// every raw `ParamId` reaches the plugin, including ids the plugin
+/// never enumerated. This is upstream's deliberate legacy semantic
+/// ("legacy/unstamped planは従来semanticどおり無検査で通す"), not a
+/// supported delivery path: every synvelis mint site goes through
+/// [`crate::ParamDispatch`], which only emits `ParamValue` for
+/// `resolve_write`-bound targets and routes capability-stamped plans
+/// through `validate_plan`/`install_validated_plan`. The test exists
+/// so a future caller cannot mistake the escape hatch for a param-write
+/// API — if param writes ever flow through it, nothing downstream
+/// will stop them. The only gate the seam still applies is transport
+/// state: plan events fire on `Playing` spans only, which is why the
+/// production path stages `Play` before the install.
+#[test]
+fn unstamped_install_plan_delivers_unvalidated_param_ids() {
+    let root = scratch("raw-plan");
+    let (mut c, media, processor_id, _strip) = plugin_project(&root);
+    let _bound = add_plugin_param(&mut c, processor_id, "gain", 7);
+    let rev = c.live_revision();
+    let (adapter, instances) = rec_host();
+    let mut eng = new_engine();
+    eng.set_processor_host(Box::new(adapter));
+
+    let p1 = eng
+        .prepare(
+            &request(1, rev),
+            c.live(),
+            rev,
+            deps_default(c.live(), &media),
+        )
+        .unwrap()
+        .expect_built();
+    eng.publish(p1, c.live(), rev).unwrap();
+    eng.run(1, PumpPolicy::Every(1)).unwrap();
+    assert_eq!(active_generation(&eng), Some(1));
+
+    // Consumer-side direct injection — the only seam that bypasses
+    // ParamDispatch entirely. `Play` is staged first for the same
+    // reason `ParamDispatch::dispatch` stages it: plan events only
+    // fire on `Playing` spans. Param 7 is enumerated; param 99 is a
+    // bare raw id the plugin never declared.
+    let mut control = eng
+        .take_processor_control(1, processor_id)
+        .expect("generation-1 processor control");
+    control.control.request(TransportCommand::Play, 0).unwrap();
+    let mut builder = control.control.plan_builder(PlanGeneration::new(1));
+    for (param_id, value, seq) in [(7_u32, 0.9_f64, 0_u64), (99, 0.5, 1)] {
+        builder
+            .event(
+                MediaTime::new(300, frame_base()),
+                seq,
+                EventKind::ParamValue(ParamEvent {
+                    param_id: ParamId(param_id),
+                    value: ParamValue::new(value).unwrap(),
+                }),
+            )
+            .unwrap();
+    }
+    control
+        .control
+        .install_plan(Arc::new(builder.build()), 0)
+        .unwrap();
+
+    eng.run(2, PumpPolicy::Every(1)).unwrap();
+    eng.collect();
+    let log = instances.lock().unwrap()[0].lock().unwrap().clone();
+    // Both bare ids landed — the unstamped seam performs no
+    // target/capability/token check at all.
+    assert!(
+        log.iter()
+            .any(|d| d.param_id == 7 && (d.value - 0.9).abs() < 1e-9),
+        "enumerated raw id must deliver through the escape hatch: {log:?}"
+    );
+    assert!(
+        log.iter()
+            .any(|d| d.param_id == 99 && (d.value - 0.5).abs() < 1e-9),
+        "unenumerated raw id must deliver through the escape hatch: {log:?}"
+    );
 }

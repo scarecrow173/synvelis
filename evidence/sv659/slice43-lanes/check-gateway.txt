@@ -1,0 +1,11 @@
+[check] $ cargo check --locked --all-targets -p synvelis-gateway
+    Checking synvelis-project v0.1.0 (G:\orca\workspaces\synvelis\sv659-serde-residual\crates\synvelis-project)
+    Checking synvelis-gateway v0.1.0 (G:\orca\workspaces\synvelis\sv659-serde-residual\crates\synvelis-gateway)
+mbx[progress]: 15s elapsed; 1 hits, 0 misses, 0 bypassed, 0 not looked up; ~12.95s compiler work saved
+    Checking synvelis-script v0.1.0 (G:\orca\workspaces\synvelis\sv659-serde-residual\crates\synvelis-script)
+mbx[progress]: 30s elapsed; 1 hits, 2 misses, 0 bypassed, 0 not looked up; ~12.95s compiler work saved
+    Checking synvelis-automation v0.1.0 (G:\orca\workspaces\synvelis\sv659-serde-residual\crates\synvelis-automation)
+mbx[progress]: 45s elapsed; 1 hits, 4 misses, 0 bypassed, 0 not looked up; ~12.95s compiler work saved
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 54.58s
+mbx[cache]: 1 hits, 37 misses; 0 B downloaded, 0 B uploaded, 6.6 MiB stored locally
+mbx[savings]: 498791 cache hits and counting. rustc thinks it has been busy.
