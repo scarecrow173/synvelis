@@ -1,0 +1,15 @@
+diff --git a/crates/synvelis-gateway/src/schema.rs b/crates/synvelis-gateway/src/schema.rs
+index 20fd358a..05057a0d 100644
+--- a/crates/synvelis-gateway/src/schema.rs
++++ b/crates/synvelis-gateway/src/schema.rs
+@@ -322,8 +322,8 @@ impl ValueSchema {
+                 {
+                     return Err(violation(path, format!("more than {max} elements")));
+                 }
+-                for (i, v) in arr.iter().enumerate() {
+-                    item.validate(&format!("{path}[{i}]"), v)?;
++                for v in arr.iter() {
++                    item.validate(path, v)?;
+                 }
+             }
+             Self::Object {

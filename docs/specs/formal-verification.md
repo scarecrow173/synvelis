@@ -792,3 +792,20 @@ $env:KANI_PACKAGE='synvelis-gateway'; $env:KANI_HARNESS='bind_args::proofs::cons
 matrix の `Array::max_len` 除去・`Object` の `deny_unknown` 無効化・`Gateway::bind` の args validate skip の 3 mutant を実行していずれも oracle が検出し、byte exact revert 後に再 Pass する。選択 Kani として bind pipeline の局所 pure decision 2 件（`SchemaRef::is_compatible_with` の bounded symbolic domain、`Consistency::allowed_in` の 5×5 全行列）を `bind_args::proofs` に追加する。
 
 この Pass を任意深さ・任意形状の args、args の業務意味、`invoke`/authorization/executor、budget/revoke 並行性、liveness、serde internals、製品全体の parse/bind/authorization 保証へ転用しない。詳細な atomic action と除外領域は [slice 45 boundary](../../evidence/sv659/slice45-args-schema-explicit-state-boundary.md) を参照する。
+
+## synvelis#659 slice 46 args depth bounded projection public explicit-state oracle
+
+slice 46 は slice 44/45 が名指した残存「任意深さの args」を、`WireRequest::parse`・`ValueSchema::validate`・`Gateway::parse_wire` + `Gateway::bind` の公開 seam にわたる深い有限射影の deterministic explicit-state oracle で接続する。正規実行は次である。
+
+```powershell
+mise run test synvelis-gateway args_depth
+mise run test-formal
+$env:KANI_PACKAGE='synvelis-gateway'; $env:KANI_HARNESS='bind_args::proofs'; $env:KANI_JOBS='1'; mise run test-formal-kani
+$env:KANI_PACKAGE='synvelis-gateway'; $env:KANI_HARNESS='wire::proofs'; $env:KANI_JOBS='1'; mise run test-formal-kani
+```
+
+`wire_args_depth_explicit_state_oracle` は immutable な `serde_json::Value` 1 個に対する 1 回の完全な `WireRequest::parse` を atomic action とし、18 契約 key を `args` 以下の深部 7 site（object chain 4/6/8 edge・object↔array 混在・array root・wide+deep）に置いた 126 row（全受理・payload 6 種回転）・契約 key 文字列の深い値位置 18 row・優先順位/合成 4 row の合計 148 row で構成する。`args_depth_explicit_state_oracle` は section A が immutable な `ValueSchema` + `serde_json::Value` 1 個に対する 1 回の `ValueSchema::validate`（深い合成 schema `args.env.items[i].opt.deep[j].{flag,leaf}` と純粋 object 6 edge chain で受理 8・deep schema 違反 26・first-error ordering 6・pure chain 違反 5 の 45 row）、section B が immutable な wire `Value` 1 個に対する 1 回の `Gateway::parse_wire` + `Gateway::bind`（受理 3・args 段違反 8 の 11 row）を atomic action とし、各行は `Result<(), GatewayError>`/`ErrorEnvelope.code` を handwritten expectation と完全一致で照合する。row 数は全 oracle で `assert_eq!` pin、wire 側は `position_sites` BTreeSet で 11 site の完全一致到達を要求する。
+
+matrix の `Array` 要素 path index 除去・`Optional` の null 委譲・`Object` field 反復逆転の 3 mutant を `schema.rs` に実行していずれも depth oracle が検出し、byte exact revert 後に再 Pass する。wire 側の mutation 補完は slice 44 `M-SV44-GW-ARGS-RECURSIVE-SCAN` が同一 code path を深さ非依存で既に証明するため本 slice では schema 側に限定する。選択 Kani regression として `bind_args::proofs`（2 harness）と `wire::proofs`（1 harness）を非変異 head で実行する。
+
+この Pass を無制限の深さ・形状の args（wire 側は深さ ≤8 edge・schema 側は 7 segment/6 edge の有限射影のみ）、args の業務意味、`invoke`/authorization/executor、budget/revoke 並行性、liveness、serde internals、製品全体の parse/bind/authorization 保証へ転用しない。詳細な atomic action と除外領域は [slice 46 boundary](../../evidence/sv659/slice46-args-depth-explicit-state-boundary.md) を参照する。

@@ -1,0 +1,13 @@
+diff --git a/crates/synvelis-gateway/src/schema.rs b/crates/synvelis-gateway/src/schema.rs
+index 20fd358a..64a42ae1 100644
+--- a/crates/synvelis-gateway/src/schema.rs
++++ b/crates/synvelis-gateway/src/schema.rs
+@@ -333,7 +333,7 @@ impl ValueSchema {
+                 let obj = value
+                     .as_object()
+                     .ok_or_else(|| violation(path, "expected an object"))?;
+-                for (name, field) in fields {
++                for (name, field) in fields.iter().rev() {
+                     let child = format!("{path}.{name}");
+                     match obj.get(name) {
+                         Some(v) => field.schema.validate(&child, v)?,

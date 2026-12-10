@@ -1,0 +1,7 @@
+fmt-check-final	0	8
+check-gateway-final	0	3
+lint-gateway-final	0	2
+test-gateway-final	0	63
+test-formal-final	0	8
+kani-bind-args-proof	0	82
+kani-wire-proof	0	97
