@@ -1086,9 +1086,10 @@ impl PluginReportDrain {
     /// before any later enumeration. `project` feeds the dispatch's
     /// authority-change handling on that leg — the same
     /// caller-supplied project convention `control_tick` and
-    /// `control_fast_control` use. The typed
-    /// [`crate::ReportDrainReport`] carries the leg's
-    /// [`crate::ParamNoticeDrainReport`] verbatim.
+    /// `control_fast_control` use. The legs' typed reports come back
+    /// separately in [`crate::DrainPassReport`] — the notice evidence
+    /// is never embedded in [`crate::ReportDrainReport`], whose
+    /// all-public field set external struct literals rely on.
     #[must_use]
     pub fn drain_with_project(
         &self,
@@ -1097,16 +1098,17 @@ impl PluginReportDrain {
         generation: u64,
         active_generation: Option<u64>,
         project: &Project,
-    ) -> crate::ReportDrainReport {
-        let mut report = self.drain(dispatch, endpoints, generation, active_generation);
-        report.param_notices = Some(self.drain_param_notices(
-            dispatch,
-            endpoints,
-            generation,
-            active_generation,
-            project,
-        ));
-        report
+    ) -> crate::DrainPassReport {
+        crate::DrainPassReport {
+            report: self.drain(dispatch, endpoints, generation, active_generation),
+            param_notices: self.drain_param_notices(
+                dispatch,
+                endpoints,
+                generation,
+                active_generation,
+                project,
+            ),
+        }
     }
 }
 

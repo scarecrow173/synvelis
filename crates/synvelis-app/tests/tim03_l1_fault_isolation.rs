@@ -803,7 +803,8 @@ fn observe_early_failure(live: &LiveCase, case: FaultCase) -> FailureObservation
                 &live.report_drain,
                 live.app.workspace().session().project(),
             )
-            .expect("production report drain surface");
+            .expect("production report drain surface")
+            .report;
         let drain_elapsed_ms = drain_started.elapsed().as_millis();
         assert!(
             drain_elapsed_ms <= HANG_DRAIN_BUDGET_MS,
@@ -968,6 +969,7 @@ fn process_outcome_drain(live: &LiveCase) -> synvelis_player::ReportDrainReport 
             live.app.workspace().session().project(),
         )
         .expect("production report drain surface")
+        .report
 }
 
 fn fault_outcome_evidence(

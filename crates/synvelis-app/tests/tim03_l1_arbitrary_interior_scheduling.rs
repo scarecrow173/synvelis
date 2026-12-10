@@ -389,7 +389,8 @@ fn positive_seek_row(
             &setup.report_drain,
             setup.app.workspace().session().project(),
         )
-        .expect("production process-outcome drain surface");
+        .expect("production process-outcome drain surface")
+        .report;
     let mut physical_calls: Vec<_> = outcome_drain
         .process_outcomes
         .outcomes

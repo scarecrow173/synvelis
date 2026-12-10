@@ -26,6 +26,7 @@ use synvelis_app::engine::{
     TransportApplicationCommand, TransportApplicationError, WindowSchedule,
 };
 use synvelis_app::{ProductOutOfProcessPlugin, SynvelisApp};
+use synvelis_player::dispatch::ScheduledControlObservation;
 use synvelis_player::process_boundary::BoundarySessionError;
 use synvelis_player::routing_control::{
     BoundaryStageError, ScheduledControlBatch, ScheduledControlBatchItem, ScheduledTransportControl,
@@ -317,7 +318,8 @@ fn measure_zero_staging(
     let (receipts, scheduled) = collect_cycles(engine);
     let outcome_drain = engine
         .control_drain_reports_with_project(report_drain, project)
-        .expect("production process-outcome drain surface");
+        .expect("production process-outcome drain surface")
+        .report;
     let observed_physical_calls = outcome_drain
         .process_outcomes
         .outcomes
@@ -336,21 +338,11 @@ fn measure_zero_staging(
         .unwrap_or_default();
     let accepted_groups = scheduled
         .iter()
-        .filter(|observation| {
-            matches!(
-                observation,
-                synvelis_player::dispatch::ScheduledControlObservation::Accepted { .. }
-            )
-        })
+        .filter(|observation| matches!(observation, ScheduledControlObservation::Accepted { .. }))
         .count();
     let rejected_groups = scheduled
         .iter()
-        .filter(|observation| {
-            matches!(
-                observation,
-                synvelis_player::dispatch::ScheduledControlObservation::Rejected { .. }
-            )
-        })
+        .filter(|observation| matches!(observation, ScheduledControlObservation::Rejected { .. }))
         .count();
     let correlated_receipts = receipts
         .iter()
@@ -392,12 +384,7 @@ fn measure_zero_staging(
     });
     let accepted_correlated = scheduled
         .iter()
-        .filter(|observation| {
-            matches!(
-                observation,
-                synvelis_player::dispatch::ScheduledControlObservation::Accepted { .. }
-            )
-        })
+        .filter(|observation| matches!(observation, ScheduledControlObservation::Accepted { .. }))
         .count();
     let missing_delivery = accepted_correlated > correlated.len();
     let stale_delivery = correlated
@@ -1389,7 +1376,8 @@ fn schedule_late_row(
             &setup.report_drain,
             setup.app.workspace().session().project(),
         )
-        .expect("production process-outcome drain surface");
+        .expect("production process-outcome drain surface")
+        .report;
     let observed_physical_calls = outcome_drain
         .process_outcomes
         .outcomes

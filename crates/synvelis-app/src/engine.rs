@@ -61,9 +61,9 @@ use synvelis_player::routing_engine::{
     ObservedBlock, PreparedRouting, RoutingDeps, RoutingEngine, RoutingPrepare, RoutingRt,
 };
 use synvelis_player::{
-    DispatchCycle, FastControlOutcome, FastControlWrite, ParamCatalog, ParamNoticeDrainReport,
-    PluginReportDrain, ProbeRequestError, ReportDrainReport, SurfaceReport, TerminalNonFiniteStats,
-    TickReport, compile_midi_events, instrument_node_for_clip,
+    DispatchCycle, DrainPassReport, FastControlOutcome, FastControlWrite, ParamCatalog,
+    ParamNoticeDrainReport, PluginReportDrain, ProbeRequestError, ReportDrainReport, SurfaceReport,
+    TerminalNonFiniteStats, TickReport, compile_midi_events, instrument_node_for_clip,
 };
 use synvelis_player::{PortId, ProcessorControl};
 use synvelis_project::trace::ProbeObservation;
@@ -1869,7 +1869,8 @@ impl<B: SessionRoutingBackend + ProbeTracePort> SessionRoutingEngine<B> {
     /// is attached. Non-RT only — the host drain may allocate.
     #[must_use]
     pub fn control_drain_reports(&self, drain: &PluginReportDrain) -> Option<ReportDrainReport> {
-        self.control_drain_reports_inner(drain, None)
+        let (generation, endpoints, active) = self.control_drain_scope()?;
+        self.with_control_dispatch(|dispatch| drain.drain(dispatch, &endpoints, generation, active))
     }
 
     /// [`Self::control_drain_reports`] plus the parameter-notice leg
@@ -1880,30 +1881,32 @@ impl<B: SessionRoutingBackend + ProbeTracePort> SessionRoutingEngine<B> {
     /// callers that want every drain leg in one call; production
     /// `ui_pump` splits the legs instead —
     /// [`Self::control_drain_param_notices`] ahead of the tick and
-    /// [`Self::control_drain_reports`] behind it (synvelis#122).
+    /// [`Self::control_drain_reports`] behind it (synvelis#122). The
+    /// legs' typed reports come back separately in
+    /// [`DrainPassReport`]. Returns `None` when no control surface is
+    /// attached. Non-RT only — the host drain may allocate.
     #[must_use]
     pub fn control_drain_reports_with_project(
         &self,
         drain: &PluginReportDrain,
         project: &Project,
-    ) -> Option<ReportDrainReport> {
-        self.control_drain_reports_inner(drain, Some(project))
+    ) -> Option<DrainPassReport> {
+        let (generation, endpoints, active) = self.control_drain_scope()?;
+        self.with_control_dispatch(|dispatch| {
+            drain.drain_with_project(dispatch, &endpoints, generation, active, project)
+        })
     }
 
-    fn control_drain_reports_inner(
-        &self,
-        drain: &PluginReportDrain,
-        project: Option<&Project>,
-    ) -> Option<ReportDrainReport> {
+    /// The scope every control drain leg shares: the attached
+    /// surface's own generation names the endpoints and the
+    /// routing-generation gate — the app never fabricates a
+    /// generation — and the RT-observed active generation comes from
+    /// `rt_status`. `None` when no control surface is attached.
+    fn control_drain_scope(&self) -> Option<(u64, Vec<PluginStateEndpoint>, Option<u64>)> {
         let generation = self.control_generation()?;
         let endpoints = self.plugin_state_handles(generation);
         let active = observed_active_generation(&self.rt_status());
-        self.with_control_dispatch(|dispatch| match project {
-            Some(project) => {
-                drain.drain_with_project(dispatch, &endpoints, generation, active, project)
-            }
-            None => drain.drain(dispatch, &endpoints, generation, active),
-        })
+        Some((generation, endpoints, active))
     }
 
     /// The parameter-notice leg alone
@@ -1925,9 +1928,7 @@ impl<B: SessionRoutingBackend + ProbeTracePort> SessionRoutingEngine<B> {
         drain: &PluginReportDrain,
         project: &Project,
     ) -> Option<ParamNoticeDrainReport> {
-        let generation = self.control_generation()?;
-        let endpoints = self.plugin_state_handles(generation);
-        let active = observed_active_generation(&self.rt_status());
+        let (generation, endpoints, active) = self.control_drain_scope()?;
         self.with_control_dispatch(|dispatch| {
             drain.drain_param_notices(dispatch, &endpoints, generation, active, project)
         })

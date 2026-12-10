@@ -684,26 +684,6 @@ pub struct ReportDrainReport {
     /// control-plane pass. This is observability only: no degradation,
     /// recovery, restart or UI policy is derived from it here.
     pub process_outcomes: ProcessOutcomeDrainReport,
-    /// Parameter-notice drain evidence collected on the same
-    /// control-plane pass — the invalidation half of the plugin→host
-    /// notice channel. A structural `RescanRequested` reaches this
-    /// surface as `Invalidated` before any later enumeration runs.
-    /// `None` when the pass did not run the notice leg — the
-    /// project-less [`crate::PluginReportDrain::drain`]
-    /// compatibility path; read through
-    /// [`Self::param_notices`].
-    pub(crate) param_notices: Option<ParamNoticeDrainReport>,
-}
-
-impl ReportDrainReport {
-    /// The parameter-notice leg's typed report — `None` when the drain
-    /// pass did not run it (the project-less
-    /// [`crate::PluginReportDrain::drain`] compatibility path leaves
-    /// plugin-side notices queued, exactly like the pre-CTL-02 drain).
-    #[must_use]
-    pub fn param_notices(&self) -> Option<&ParamNoticeDrainReport> {
-        self.param_notices.as_ref()
-    }
 }
 
 /// Counters from one control-plane parameter-notice drain pass —
@@ -752,6 +732,24 @@ pub struct ParamNoticeDrainReport {
     /// Every `Err(HostError)` drain answer as `(processor, error)`;
     /// `unavailable`/`failed` record how each was classified.
     pub errors: Vec<(ProcessorId, HostError)>,
+}
+
+/// Evidence from one combined drain pass — the output-report +
+/// process-outcome [`ReportDrainReport`] and the parameter-notice
+/// [`ParamNoticeDrainReport`] legs run together by
+/// `PluginReportDrain::drain_with_project` /
+/// `SessionRoutingEngine::control_drain_reports_with_project`. The
+/// legs stay separate typed reports: [`ReportDrainReport`] keeps its
+/// all-public field set so external struct-literal construction —
+/// including the `..Default::default()` spread — is unaffected, and
+/// the notice leg's evidence is never hidden inside it.
+#[derive(Clone, Debug, Default)]
+pub struct DrainPassReport {
+    /// Output-report + process-outcome drain evidence.
+    pub report: ReportDrainReport,
+    /// Parameter-notice leg evidence — the combined pass always runs
+    /// the leg, so this is never absent.
+    pub param_notices: ParamNoticeDrainReport,
 }
 
 /// Result of [`RoutingControlDispatch::sync`].

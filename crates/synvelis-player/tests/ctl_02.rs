@@ -28,7 +28,8 @@ use synvelis_player::resolver::{PreparedClip, prepare};
 use synvelis_player::routing_control::{FastControlOutcome, ParamCatalog};
 use synvelis_player::routing_engine::{RoutingDeps, RoutingEngine};
 use synvelis_player::{
-    FastControlBlockKind, FastControlWrite, HostParamDelivery, RoutingControlDispatch,
+    FastControlBlockKind, FastControlWrite, HostParamDelivery, ProcessOutcomeDrainReport,
+    ReportDrainReport, RoutingControlDispatch,
 };
 use synvelis_project::host_param::strip_channel_target_id;
 use synvelis_project::{
@@ -642,6 +643,50 @@ fn param_notice_drain_invalidates_authority_without_rescan() {
 
     engine.run(4, PumpPolicy::Every(1)).unwrap();
     assert!(instances.lock().unwrap()[0].lock().unwrap().is_empty());
+
+    // The combined pass returns both legs as separate typed reports —
+    // `ReportDrainReport` itself carries no notice field.
+    let pass = report_drain.drain_with_project(&mut dispatch, &endpoints, 1, active, project);
+    assert!(pass.report.attached);
+    assert!(pass.param_notices.attached);
+    assert_eq!(pass.param_notices.drained, 1);
+    assert_eq!(pass.param_notices.notices, 1);
+}
+
+/// `ReportDrainReport` keeps its pre-slice all-public field set:
+/// external crates — this integration test is one — must still build
+/// it with a struct literal, spread form included. The notice leg's
+/// evidence moved to `DrainPassReport` instead of a private field
+/// (synvelis#122 Judge rework).
+#[test]
+fn report_drain_report_literal_stays_externally_constructible() {
+    let full = ReportDrainReport {
+        attached: true,
+        generation: 7,
+        generation_gated: false,
+        inactive_gated: true,
+        drained: 2,
+        unavailable: 1,
+        failed: 0,
+        events: 3,
+        param_reports: 2,
+        reported: 1,
+        unbound_param: 1,
+        no_pending: 0,
+        unrouted: 4,
+        errors: vec![],
+        process_outcomes: ProcessOutcomeDrainReport::default(),
+    };
+    assert!(full.attached);
+    assert!(full.inactive_gated);
+    assert_eq!(full.unrouted, 4);
+
+    let spread = ReportDrainReport {
+        generation: 9,
+        ..Default::default()
+    };
+    assert_eq!(spread.generation, 9);
+    assert!(!spread.attached);
 }
 
 // ---------------------------------------------------------------- tests
