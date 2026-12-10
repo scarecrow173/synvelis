@@ -1,11 +1,13 @@
 [test] $ cargo test --locked -p synvelis-gateway scoped_effects_public_explicit_state_oracle
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
    Compiling synvelis-gateway v0.1.0 (G:\orca\workspaces\synvelis\sv659-auth-formal\crates\synvelis-gateway)
    Compiling synvelis-script v0.1.0 (G:\orca\workspaces\synvelis\sv659-auth-formal\crates\synvelis-script)
    Compiling synvelis-automation v0.1.0 (G:\orca\workspaces\synvelis\sv659-auth-formal\crates\synvelis-automation)
-mbx[progress]: 15s elapsed; 0 hits, 0 misses, 0 bypassed, 19 not looked up; ~0s compiler work saved
-mbx[progress]: 30s elapsed; 0 hits, 0 misses, 0 bypassed, 25 not looked up; ~0s compiler work saved
-mbx[progress]: 45s elapsed; 0 hits, 0 misses, 0 bypassed, 25 not looked up; ~0s compiler work saved
-mbx[progress]: 1m elapsed; 0 hits, 0 misses, 0 bypassed, 33 not looked up; ~0s compiler work saved
+mbx[progress]: 15s elapsed; 0 hits, 0 misses, 0 bypassed, 3 not looked up; ~0s compiler work saved
+mbx[progress]: 30s elapsed; 0 hits, 0 misses, 0 bypassed, 20 not looked up; ~0s compiler work saved
+mbx[progress]: 45s elapsed; 0 hits, 0 misses, 0 bypassed, 26 not looked up; ~0s compiler work saved
+mbx[progress]: 1m elapsed; 0 hits, 0 misses, 0 bypassed, 34 not looked up; ~0s compiler work saved
 mbx[progress]: 1m 15s elapsed; 0 hits, 0 misses, 0 bypassed, 36 not looked up; ~0s compiler work saved
     Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 24s
      Running unittests src\lib.rs (target\debug\deps\synvelis_gateway-736f4fef269f9874.exe)
@@ -33,6 +35,7 @@ running 0 tests
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s
 
      Running tests\cb06_strip_gateway.rs (target\debug\deps\cb06_strip_gateway-a1f8b2d2ad3817f3.exe)
+mbx[progress]: 1m 30s elapsed; 0 hits, 0 misses, 0 bypassed, 36 not looked up; ~0s compiler work saved
 
 running 0 tests
 
@@ -75,7 +78,6 @@ running 0 tests
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 42 filtered out; finished in 0.00s
 
      Running tests\ctl_01.rs (target\debug\deps\ctl_01-ac232113f1ff32fb.exe)
-mbx[progress]: 1m 30s elapsed; 0 hits, 0 misses, 0 bypassed, 36 not looked up; ~0s compiler work saved
 
 running 0 tests
 
@@ -90,9 +92,10 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; fini
      Running tests\formal_journal\main.rs (target\debug\deps\formal_journal-22cc25e60a696eff.exe)
 
 running 1 test
+mbx[progress]: 1m 45s elapsed; 0 hits, 0 misses, 0 bypassed, 36 not looked up; ~0s compiler work saved
 test policy::scoped_effects_public_explicit_state_oracle ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 63 filtered out; finished in 0.11s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 63 filtered out; finished in 1.18s
 
      Running tests\gw04_bindings.rs (target\debug\deps\gw04_bindings-a3406b20706322c3.exe)
 
@@ -203,10 +206,11 @@ running 0 tests
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.00s
 
      Running tests\sv517_render_actions.rs (target\debug\deps\sv517_render_actions-10e1bad5b895cc19.exe)
+mbx[progress]: 2m elapsed; 0 hits, 0 misses, 0 bypassed, 36 not looked up; ~0s compiler work saved
 
 running 0 tests
 
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.00s
 
 mbx[cache]: 0 hits, 0 misses, 36 not looked up, 37 incremental; 0 B downloaded, 0 B uploaded, 0 B stored locally
-mbx[savings]: 1.2 TiB shared among checkouts that each believe they are an only child.
+mbx[savings]: 489175 compilations on file. the box remembers.

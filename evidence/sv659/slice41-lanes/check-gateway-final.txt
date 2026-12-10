@@ -1,5 +1,7 @@
 [check] $ cargo check --locked --all-targets -p synvelis-gateway
     Checking synvelis-gateway v0.1.0 (G:\orca\workspaces\synvelis\sv659-auth-formal\crates\synvelis-gateway)
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.49s
-mbx[cache]: 0 hits, 1 misses, 1 incremental; 0 B downloaded, 0 B uploaded, 0 B stored locally
-mbx[savings]: 488731 compilations. rustc did each once; mbx did the rest of the showing up.
+    Checking synvelis-script v0.1.0 (G:\orca\workspaces\synvelis\sv659-auth-formal\crates\synvelis-script)
+    Checking synvelis-automation v0.1.0 (G:\orca\workspaces\synvelis\sv659-auth-formal\crates\synvelis-automation)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.22s
+mbx[cache]: 36 hits, 0 misses, 1 incremental; 0 B downloaded, 0 B uploaded, 0 B stored locally
+mbx[savings]: 489211 compilations on file. the box remembers.

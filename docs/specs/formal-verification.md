@@ -727,6 +727,6 @@ mise run test-formal
 $env:KANI_PACKAGE='synvelis-gateway'; $env:KANI_HARNESS='policy::proofs::scoped_effects_denial_bounded'; $env:KANI_JOBS='1'; mise run test-formal-kani
 ```
 
-`scoped_effects_public_explicit_state_oracle` は immutable snapshot 上の 1 回の完全な `GrantPolicy::evaluate_effects` を atomic action とし、Exact scope mask 2 resource、read/write/delete 各 position 5 値、unsupported、disclosure/transfer presence × allowance の 16,000 row を handwritten truth table と照合する。`scoped_effects_denial` を oracle から呼ばず、RequestApply の非消費も確認する。selective Kani は既存の局所 ordering proof regression であり、public oracle そのものの solver proof ではない。
+`scoped_effects_public_explicit_state_oracle` は immutable snapshot 上の 1 回の完全な `GrantPolicy::evaluate_effects` を atomic action とし、Exact scope mask 2 resource、target resource 4 値、read/write/delete 各 position 5 値、unsupported、disclosure/transfer presence × allowance の 64,000 row を handwritten truth table と照合する。`scoped_effects_denial` を oracle から呼ばず、RequestApply の非消費も確認する。selective Kani は既存の局所 ordering proof regression であり、public oracle そのものの solver proof ではない。
 
 この Pass を Dynamic/Snapshot、複数 resource cardinality/dedup、create/placement、effect 導出、real prepared effects、serde internals、budget/revoke 並行性、liveness、製品全体の authorization 保証へ転用しない。詳細な atomic action と残り Deferred property の有限境界は [slice 41 boundary](../../evidence/sv659/slice41-authorization-explicit-state-boundary.md) を参照する。

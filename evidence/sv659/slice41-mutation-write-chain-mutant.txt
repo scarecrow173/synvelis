@@ -1,16 +1,16 @@
 [test] $ cargo test --locked -p synvelis-gateway scoped_effects_public_explicit_state_oracle
    Compiling synvelis-gateway v0.1.0 (G:\orca\workspaces\synvelis\sv659-auth-formal\crates\synvelis-gateway)
 mbx[progress]: 15s elapsed; 0 hits, 0 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
+mbx[progress]: 30s elapsed; 0 hits, 0 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
+mbx[progress]: 45s elapsed; 0 hits, 0 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
    Compiling synvelis-script v0.1.0 (G:\orca\workspaces\synvelis\sv659-auth-formal\crates\synvelis-script)
-mbx[progress]: 30s elapsed; 0 hits, 1 misses, 0 bypassed, 2 not looked up; ~0s compiler work saved
    Compiling synvelis-automation v0.1.0 (G:\orca\workspaces\synvelis\sv659-auth-formal\crates\synvelis-automation)
-mbx[progress]: 45s elapsed; 0 hits, 1 misses, 0 bypassed, 19 not looked up; ~0s compiler work saved
-mbx[progress]: 1m elapsed; 0 hits, 1 misses, 0 bypassed, 23 not looked up; ~0s compiler work saved
-mbx[progress]: 1m 15s elapsed; 0 hits, 1 misses, 0 bypassed, 29 not looked up; ~0s compiler work saved
-mbx[progress]: 1m 30s elapsed; 0 hits, 1 misses, 0 bypassed, 31 not looked up; ~0s compiler work saved
-mbx[progress]: 1m 45s elapsed; 0 hits, 1 misses, 0 bypassed, 36 not looked up; ~0s compiler work saved
-mbx[progress]: 2m elapsed; 0 hits, 1 misses, 0 bypassed, 36 not looked up; ~0s compiler work saved
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 2m 12s
+mbx[progress]: 1m elapsed; 0 hits, 1 misses, 0 bypassed, 3 not looked up; ~0s compiler work saved
+mbx[progress]: 1m 15s elapsed; 0 hits, 1 misses, 0 bypassed, 19 not looked up; ~0s compiler work saved
+mbx[progress]: 1m 30s elapsed; 0 hits, 1 misses, 0 bypassed, 25 not looked up; ~0s compiler work saved
+mbx[progress]: 1m 45s elapsed; 0 hits, 1 misses, 0 bypassed, 30 not looked up; ~0s compiler work saved
+mbx[progress]: 2m elapsed; 0 hits, 1 misses, 0 bypassed, 34 not looked up; ~0s compiler work saved
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2m 47s
      Running unittests src\lib.rs (target\debug\deps\synvelis_gateway-736f4fef269f9874.exe)
 
 running 0 tests
@@ -54,6 +54,7 @@ running 0 tests
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
 
      Running tests\cli_adapter.rs (target\debug\deps\cli_adapter-b1414d25cfbffe44.exe)
+mbx[progress]: 3m elapsed; 0 hits, 1 misses, 0 bypassed, 36 not looked up; ~0s compiler work saved
 
 running 0 tests
 
@@ -98,17 +99,17 @@ failures:
 
 ---- policy::scoped_effects_public_explicit_state_oracle stdout ----
 
-thread 'policy::scoped_effects_public_explicit_state_oracle' (44860) panicked at crates\synvelis-gateway\tests\formal_journal\policy.rs:1110:50:
-explicit-state row mismatch: scope=00 read=0 write=1 delete=0 unsupported=false disclose=false/false transfer=false/false; expected Some("target outside grant scope"), got PermitForStage
+thread 'policy::scoped_effects_public_explicit_state_oracle' (50616) panicked at crates\synvelis-gateway\tests\formal_journal\policy.rs:1118:54:
+explicit-state row mismatch: scope=01 target=1 read=0 write=2 delete=0 unsupported=false disclose=false/false transfer=false/false; expected Some("target outside grant scope"), got PermitForStage
 note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 
 
 failures:
     policy::scoped_effects_public_explicit_state_oracle
 
-test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 63 filtered out; finished in 0.00s
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 63 filtered out; finished in 0.16s
 
 error: test failed, to rerun pass `-p synvelis-gateway --test formal_journal`
 mbx[cache]: 0 hits, 1 misses, 36 not looked up, 37 incremental; 0 B downloaded, 0 B uploaded, 0 B stored locally
-mbx[savings]: 488560 compilations retrieved with a straight face.
+mbx[savings]: every checkout believes it owns 1.2 TiB of outputs. the disk keeps one copy and says nothing.
 [test] ERROR task failed

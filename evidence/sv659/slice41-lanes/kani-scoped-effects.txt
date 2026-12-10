@@ -218,54 +218,6 @@ warning: use of an unstable feature
   |
   = note: requested on the command line with `--force-warn unstable-features`
 
-warning: use of an unstable feature
- --> <crate attribute>:1:12
-  |
-1 | ...re(register_tool)]
-  |       ^^^^^^^^^^^^^
-  |
-  = note: requested on the command line with `--force-warn unstable-features`
-
-warning: use of an unstable feature
- --> <crate attribute>:1:12
-  |
-1 | ...re(register_tool)]
-  |       ^^^^^^^^^^^^^
-  |
-  = note: requested on the command line with `--force-warn unstable-features`
-
-warning: use of an unstable feature
- --> <crate attribute>:1:12
-  |
-1 | ...re(register_tool)]
-  |       ^^^^^^^^^^^^^
-  |
-  = note: requested on the command line with `--force-warn unstable-features`
-
-warning: use of an unstable feature
- --> <crate attribute>:1:12
-  |
-1 | ...re(register_tool)]
-  |       ^^^^^^^^^^^^^
-  |
-  = note: requested on the command line with `--force-warn unstable-features`
-
-warning: use of an unstable feature
- --> <crate attribute>:1:12
-  |
-1 | ...re(register_tool)]
-  |       ^^^^^^^^^^^^^
-  |
-  = note: requested on the command line with `--force-warn unstable-features`
-
-warning: use of an unstable feature
- --> <crate attribute>:1:12
-  |
-1 | ...re(register_tool)]
-  |       ^^^^^^^^^^^^^
-  |
-  = note: requested on the command line with `--force-warn unstable-features`
-
 warning: trailing semicolon in macro used in expression position
     --> crates/synvelis-gateway/tests/cb06_strip_gateway.rs:1692:22
      |
@@ -710,9 +662,9 @@ warning: use of an unstable feature
   = note: requested on the command line with `--force-warn unstable-features`
 
 warning: unused import: `exact_resource_coverage`
-    --> crates/synvelis-gateway/tests/formal_journal/policy.rs:1740:30
+    --> crates/synvelis-gateway/tests/formal_journal/policy.rs:1751:30
      |
-1740 | ...e, exact...erage, e...
+1751 | ...e, exact...erage, e...
      |       ^^^^^...^^^^^
      |
      = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
@@ -1717,85 +1669,78 @@ VERIFICATION RESULT:
 
 
 VERIFICATION:- SUCCESSFUL
-Verification Time: 155.77654s
+Verification Time: 151.21004s
 
 Manual Harness Summary:
 Complete - 1 successfully verified harnesses, 0 failures, 1 total.
-   Compiling ruviform-media-core v0.1.0 (https://github.com/scarecrow173/ruviform.git#0dc3314e)
-   Compiling ruviform-io-file v0.1.0 (https://github.com/scarecrow173/ruviform.git#0dc3314e)
-   Compiling ruviform-audio-core v0.1.0 (https://github.com/scarecrow173/ruviform.git#0dc3314e)
-   Compiling ruviform-video-core v0.1.0 (https://github.com/scarecrow173/ruviform.git#0dc3314e)
-   Compiling ruviform-plugin-core v0.1.0 (https://github.com/scarecrow173/ruviform.git#0dc3314e)
-   Compiling ruviform-graph v0.1.0 (https://github.com/scarecrow173/ruviform.git#0dc3314e)
-   Compiling synvelis-project v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-auth-formal/crates/synvelis-project)
    Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-auth-formal/crates/synvelis-gateway)
    Compiling synvelis-script v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-auth-formal/crates/synvelis-script)
    Compiling synvelis-automation v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-auth-formal/crates/synvelis-automation)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 32.85s
-   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-auth-formal/crates/synvelis-gateway)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.86s
-   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-auth-formal/crates/synvelis-gateway)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.08s
-   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-auth-formal/crates/synvelis-gateway)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.00s
-   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-auth-formal/crates/synvelis-gateway)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.08s
-warning: the following packages contain code that will be rejected by a future version of Rust: synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-auth-formal/crates/synvelis-gateway)
-note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 10`
-   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-auth-formal/crates/synvelis-gateway)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.10s
-   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-auth-formal/crates/synvelis-gateway)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.00s
-   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-auth-formal/crates/synvelis-gateway)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.94s
-   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-auth-formal/crates/synvelis-gateway)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.07s
-   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-auth-formal/crates/synvelis-gateway)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.04s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 6.74s
    Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-auth-formal/crates/synvelis-gateway)
     Finished `test` profile [unoptimized + debuginfo] target(s) in 0.91s
    Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-auth-formal/crates/synvelis-gateway)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 24.68s
-   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-auth-formal/crates/synvelis-gateway)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 6.45s
-   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-auth-formal/crates/synvelis-gateway)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.02s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.90s
    Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-auth-formal/crates/synvelis-gateway)
     Finished `test` profile [unoptimized + debuginfo] target(s) in 1.03s
-   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-auth-formal/crates/synvelis-gateway)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.02s
-   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-auth-formal/crates/synvelis-gateway)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.03s
-   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-auth-formal/crates/synvelis-gateway)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.98s
-   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-auth-formal/crates/synvelis-gateway)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.09s
-   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-auth-formal/crates/synvelis-gateway)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.19s
-   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-auth-formal/crates/synvelis-gateway)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.11s
    Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-auth-formal/crates/synvelis-gateway)
     Finished `test` profile [unoptimized + debuginfo] target(s) in 0.99s
+warning: the following packages contain code that will be rejected by a future version of Rust: synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-auth-formal/crates/synvelis-gateway)
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 10`
    Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-auth-formal/crates/synvelis-gateway)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.95s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.96s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-auth-formal/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.36s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-auth-formal/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.90s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-auth-formal/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.94s
    Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-auth-formal/crates/synvelis-gateway)
     Finished `test` profile [unoptimized + debuginfo] target(s) in 0.97s
    Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-auth-formal/crates/synvelis-gateway)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.06s
-   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-auth-formal/crates/synvelis-gateway)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.21s
-   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-auth-formal/crates/synvelis-gateway)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.19s
-   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-auth-formal/crates/synvelis-gateway)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.98s
-   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-auth-formal/crates/synvelis-gateway)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.04s
-   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-auth-formal/crates/synvelis-gateway)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.99s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.95s
    Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-auth-formal/crates/synvelis-gateway)
     Finished `test` profile [unoptimized + debuginfo] target(s) in 0.85s
    Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-auth-formal/crates/synvelis-gateway)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.00s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.85s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-auth-formal/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.30s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-auth-formal/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.95s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-auth-formal/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.01s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-auth-formal/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.98s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-auth-formal/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.98s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-auth-formal/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.91s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-auth-formal/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.93s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-auth-formal/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.94s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-auth-formal/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.90s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-auth-formal/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.98s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-auth-formal/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.95s
    Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-auth-formal/crates/synvelis-gateway)
     Finished `test` profile [unoptimized + debuginfo] target(s) in 1.00s
-{"lane":"test-formal-kani","verdict":"pass","reason":"WSL2 (Ubuntu) cargo kani verification succeeded","package":"synvelis-gateway","packages":["synvelis-gateway"],"harness":"policy::proofs::scoped_effects_denial_bounded","jobs":1,"environment":{"kind":"wsl2","distro":"Ubuntu"},"elapsed_seconds":279.456,"exit_code":0,"harnesses_matched":1,"harnesses":["policy::proofs::scoped_effects_denial_bounded"]}
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-auth-formal/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.98s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-auth-formal/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.94s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-auth-formal/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.92s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-auth-formal/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.96s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-auth-formal/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.95s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-auth-formal/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.84s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-auth-formal/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.92s
+   Compiling synvelis-gateway v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-auth-formal/crates/synvelis-gateway)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.94s
+{"lane":"test-formal-kani","verdict":"pass","reason":"WSL2 (Ubuntu) cargo kani verification succeeded","package":"synvelis-gateway","packages":["synvelis-gateway"],"harness":"policy::proofs::scoped_effects_denial_bounded","jobs":1,"environment":{"kind":"wsl2","distro":"Ubuntu"},"elapsed_seconds":213.829,"exit_code":0,"harnesses_matched":1,"harnesses":["policy::proofs::scoped_effects_denial_bounded"]}

@@ -704,9 +704,9 @@ slice 41 は GP-P08/GP-P10 の公開合成を deterministic finite explicit-stat
 | ID | 検証 |
 | --- | --- |
 | SV659-S41-D1 | [slice 41 boundary](../../evidence/sv659/slice41-authorization-explicit-state-boundary.md) が GP-P08/GP-P10/GP-P11/GW-P02/GW-P03/GW-P08 の必要保証、atomic action、有限境界、除外領域を示し、Authorization budget/revoke 並行性と製品全体保証を除外していることを確認する |
-| SV659-S41-O1 | `mise run test synvelis-gateway scoped_effects_public_explicit_state_oracle` が exit 0 で、16,000 row、正例・unsupported・scope denial・data-access denial の到達、RequestApply 非消費を確認する。直接 cargo 実行は補助証拠にとどめる |
+| SV659-S41-O1 | `mise run test synvelis-gateway scoped_effects_public_explicit_state_oracle` が exit 0 で、64,000 row、正例・unsupported・scope denial（target preflight 優先を含む）・data-access denial の到達、RequestApply 非消費を確認する。直接 cargo 実行は補助証拠にとどめる |
 | SV659-S41-M1 | write effects を coverage chain から外す mutation を同 oracle が検出し、production file を byte exact revert した後に同 oracle が再 Pass することを diff/hash/exit evidence で確認する。Kani mutant rerun は必須としないが、非変異 head の selective Kani regression を記録する |
 | SV659-S41-R1 | `mise run fmt-check`、`mise run check/lint/test synvelis-gateway`、`mise run test-formal`、および `policy::proofs::scoped_effects_denial_bounded` の正規選択 Kani を実走し、exit code・時間・peak memory または `unmeasured`・NotRun cause を記録する |
 | SV659-S41-S1 | design/test-spec/formal spec/boundary matrix/evidence の再実行方法、verdict、境界、残留リスクが一致し、slice 41 Pass を GP-P08/GP-P10 全域や製品全体保証へ転用しないことを確認する |
 
-Pass は 16,000 row の finite explicit-state oracle と mutation negative control が実 head で成立したことだけを示す。Dynamic/Snapshot、複数 resource cardinality/dedup、create/placement、effect 導出、real prepared effects、serde/Value internals、並行 revoke/budget、liveness を保証しない。
+Pass は 64,000 row の finite explicit-state oracle と mutation negative control が実 head で成立したことだけを示す。Dynamic/Snapshot、複数 resource cardinality/dedup、create/placement、effect 導出、real prepared effects、serde/Value internals、並行 revoke/budget、liveness を保証しない。

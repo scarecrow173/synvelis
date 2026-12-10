@@ -130,7 +130,7 @@
     "future_conformance": "後続でケースを formal lane または mise run test synvelis-gateway に登録。対象実装、対象ケースと決定的な入力/trace を記録して再実行。",
     "future_ordering_model": "必要性を判定してから model、設定、正規再実行入口を別 slice で登録。局所 proof の Pass では代用しない。",
     "authorization_conformance_lane": "mise run test-formal（formal_journal::conformance を含む）。個別観測は mise run test synvelis-gateway --test formal_journal conformance::<test>。selective regression は slice 12 の 3 harness を個別に mise run test-formal-kani で実行する。",
-    "public_scoped_effects_explicit_state": "mise run test synvelis-gateway scoped_effects_public_explicit_state_oracle; full lane では mise run test-formal。16,000 row の public explicit-state oracle。"
+    "public_scoped_effects_explicit_state": "mise run test synvelis-gateway scoped_effects_public_explicit_state_oracle; full lane では mise run test-formal。64,000 row の public explicit-state oracle。"
   },
   "connection_profiles": {
     "bind_operation": {
@@ -1403,7 +1403,7 @@
           "heading": "slice 41 Authorization explicit-state/property oracle"
         }
       ],
-      "proof_verdict": "Pass（typed finite projection + 16,000-row public explicit-state oracle; ResourceSet/related closure/Dynamic/Snapshot/BTreeSet internals は対象外）",
+      "proof_verdict": "Pass（typed finite projection + 64,000-row public explicit-state oracle; ResourceSet/related closure/Dynamic/Snapshot/BTreeSet internals は対象外）",
       "slice_13_tests": [
         "exact_resource_membership_bounded",
         "exact_resource_coverage_bounded",
@@ -1413,7 +1413,7 @@
         "scoped_effects_public_explicit_state_oracle"
       ],
       "slice_41_atomic_action": "immutable な store/oracle/clock snapshot に対する 1 回の完全な GrantPolicy::evaluate_effects。action 内へ budget/revoke/store mutation を interleave しない。",
-      "slice_41_finite_boundary": "Exact scope mask 2 resource、read/write/delete position 5^3、unsupported、disclosure/transfer presence × allowance の 16,000 row。",
+      "slice_41_finite_boundary": "Exact scope mask 2 resource、target resource 4 値、read/write/delete position 5^3、unsupported、disclosure/transfer presence × allowance の 64,000 row。target preflight は effects 欠陥に優先する。",
       "slice_41_exclusions": "Dynamic/Snapshot、複数 resource cardinality/dedup、create/placement、effect 導出、real prepared effects、serde/Value internals、budget/revoke 並行性、liveness、製品全体保証。"
     },
     {
@@ -1557,7 +1557,7 @@
           "heading": "slice 41 Authorization explicit-state/property oracle"
         }
       ],
-      "proof_verdict": "Pass（scoped representative truth table + 16,000-row public explicit-state oracle; real prepared effects では unsupported/disclosure/transfer の到達範囲を限定記録）",
+      "proof_verdict": "Pass（scoped representative truth table + 64,000-row public explicit-state oracle; real prepared effects では unsupported/disclosure/transfer の到達範囲を限定記録）",
       "slice_13_tests": [
         "scoped_effects_denial_bounded",
         "effects_uncovered_write_denies_exact_scope",
@@ -1567,7 +1567,7 @@
         "scoped_effects_public_explicit_state_oracle"
       ],
       "slice_41_atomic_action": "immutable な store/oracle/clock snapshot に対する 1 回の完全な GrantPolicy::evaluate_effects。action 内へ budget/revoke/store mutation を interleave しない。",
-      "slice_41_finite_boundary": "Exact scope mask 2 resource、read/write/delete position 5^3、unsupported、disclosure/transfer presence × allowance の 16,000 row。",
+      "slice_41_finite_boundary": "Exact scope mask 2 resource、target resource 4 値、read/write/delete position 5^3、unsupported、disclosure/transfer presence × allowance の 64,000 row。target preflight は effects 欠陥に優先する。",
       "slice_41_exclusions": "Dynamic/Snapshot、複数 resource cardinality/dedup、create/placement、effect 導出、real prepared effects、serde/Value internals、budget/revoke 並行性、liveness、製品全体保証。"
     },
     {
