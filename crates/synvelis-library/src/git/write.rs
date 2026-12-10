@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
+use std::process::{Command, Stdio};
 
 use synvelis_project::ProjectRevision;
 use synvelis_project::vcs::write::{
@@ -18,6 +19,8 @@ use synvelis_project::vcs::{
 };
 
 use super::GitVcsProvider;
+use super::commit::git_path;
+use super::vcs::is_hex_oid;
 
 impl VcsWriteProvider for GitVcsProvider {
     fn plan_stage(
@@ -59,6 +62,48 @@ impl VcsWriteProvider for GitVcsProvider {
         super::commit::commit(self, intent, cancel)
     }
 
+    fn index_tree_oid(&self, cancel: &VcsCancel) -> Result<String, VcsError> {
+        if cancel.is_cancelled() {
+            return Err(VcsError::Cancelled);
+        }
+        // `write-tree` on the real index is the same observation the
+        // commit adapter performs internally; it writes tree objects
+        // but never moves a ref or the index.
+        let mut cmd = Command::new("git");
+        cmd.current_dir(self.worktree_root())
+            .env_remove("GIT_COMMON_DIR")
+            .env_remove("GIT_OBJECT_DIRECTORY")
+            .env_remove("GIT_ALTERNATE_OBJECT_DIRECTORIES")
+            .env_remove("GIT_NAMESPACE")
+            .env_remove("GIT_CONFIG_COUNT")
+            .env_remove("GIT_CONFIG_PARAMETERS")
+            .env_remove("GIT_INDEX_FILE")
+            .env("GIT_DIR", git_path(&self.git_dir).as_ref())
+            .env("GIT_WORK_TREE", git_path(self.worktree_root()).as_ref())
+            .env("GIT_NO_REPLACE_OBJECTS", "1")
+            .env("GIT_NO_LAZY_FETCH", "1")
+            .env("GIT_OPTIONAL_LOCKS", "0")
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .args(["write-tree"])
+            .stdin(Stdio::null())
+            .stderr(Stdio::null());
+        let output = cmd
+            .output()
+            .map_err(|_| tree_unavailable("git write-tree could not start"))?;
+        if !output.status.success() {
+            return Err(tree_unavailable("git write-tree failed"));
+        }
+        let oid = String::from_utf8(output.stdout)
+            .map_err(|_| tree_unavailable("git write-tree returned non-UTF-8"))?
+            .trim_end()
+            .to_owned();
+        if is_hex_oid(&oid, self.object_format) {
+            Ok(oid)
+        } else {
+            Err(tree_unavailable("git write-tree returned a non-OID"))
+        }
+    }
+
     fn preview_sync(
         &self,
         request: &SyncRequest,
@@ -73,6 +118,12 @@ impl VcsWriteProvider for GitVcsProvider {
 
     fn reconcile_sync(&self, recheck: &SyncRecheck, cancel: &VcsCancel) -> SyncReceipt {
         super::sync::reconcile(self, recheck, cancel)
+    }
+}
+
+fn tree_unavailable(detail: &str) -> VcsError {
+    VcsError::Unavailable {
+        detail: detail.to_owned(),
     }
 }
 

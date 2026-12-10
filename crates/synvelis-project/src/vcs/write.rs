@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
-use super::{ProjectRelativePath, ProjectScope, VcsCancel, VcsObjectFormat};
+use super::{ProjectRelativePath, ProjectScope, VcsCancel, VcsError, VcsObjectFormat};
 use crate::{IndexGeneration, ProjectRevision};
 
 pub use super::commit::{
@@ -299,6 +299,20 @@ pub trait VcsWriteProvider {
     /// Commits the exact approved staged input, without implicitly staging files.
     fn commit(&self, _intent: &CommitIntent, _cancel: &VcsCancel) -> CommitReceipt {
         CommitReceipt::unsupported()
+    }
+
+    /// Reads the whole-index tree object ID a commit would publish,
+    /// without staging or committing. The result binds
+    /// [`CommitIntent::index_tree_oid`]; providers that cannot
+    /// observe the index report [`VcsError::UnsupportedCapability`].
+    ///
+    /// # Errors
+    /// [`VcsError::UnsupportedCapability`] when unimplemented,
+    /// [`VcsError::Cancelled`], [`VcsError::Unavailable`].
+    fn index_tree_oid(&self, _cancel: &VcsCancel) -> Result<String, VcsError> {
+        Err(VcsError::UnsupportedCapability {
+            detail: "whole-index tree observation".to_owned(),
+        })
     }
 
     /// Reads the remote and compares fixed commits without a remote write.

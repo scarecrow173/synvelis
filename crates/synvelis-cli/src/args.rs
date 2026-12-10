@@ -201,6 +201,22 @@ pub enum Command {
         /// Output media path.
         output: PathBuf,
     },
+    /// `vcs commit --message <msg> --author-name <n> --author-email <e>
+    /// [--committer-name <n>] [--committer-email <e>] [--remote <name>]`.
+    VcsCommit {
+        /// Exact commit message.
+        message: String,
+        /// Author display name.
+        author_name: String,
+        /// Author email.
+        author_email: String,
+        /// Committer display name (defaults to the author).
+        committer_name: Option<String>,
+        /// Committer email (defaults to the author).
+        committer_email: Option<String>,
+        /// Configured remote to push after commit.
+        remote: Option<String>,
+    },
 }
 
 /// A parse failure plus the format detected before the failure (so the
@@ -239,6 +255,12 @@ const COMMAND_VALUE_FLAGS: &[&str] = &[
     "cursor",
     "ttl-ms",
     "user",
+    "message",
+    "author-name",
+    "author-email",
+    "committer-name",
+    "committer-email",
+    "remote",
 ];
 
 /// Parses `argv` (excluding the program name).
@@ -423,6 +445,7 @@ fn dispatch(positionals: &[String], flags: &BTreeMap<String, String>) -> Result<
         Some("render") => parse_render(positionals, flags),
         Some("script") => parse_script(positionals, flags),
         Some("session") => parse_session(positionals, flags),
+        Some("vcs") => parse_vcs(positionals, flags),
         Some("help") => Ok(Command::Help),
         Some(other) => Err(CliError::Usage(format!("unknown command '{other}'"))),
         None => Err(CliError::Usage("missing command (try --help)".to_owned())),
@@ -716,6 +739,65 @@ fn parse_project(
     }
 }
 
+fn parse_vcs(
+    positionals: &[String],
+    flags: &BTreeMap<String, String>,
+) -> Result<Command, CliError> {
+    match positionals.get(1).map(String::as_str) {
+        Some("commit") => {
+            if positionals.len() != 2 {
+                return Err(CliError::Usage(
+                    "vcs commit takes no positional arguments".to_owned(),
+                ));
+            }
+            take_flags(
+                flags,
+                &[
+                    "message",
+                    "author-name",
+                    "author-email",
+                    "committer-name",
+                    "committer-email",
+                    "remote",
+                ],
+            )?;
+            let message = flag_value(flags, "message")
+                .ok_or_else(|| CliError::Usage("vcs commit requires --message <msg>".to_owned()))?
+                .to_owned();
+            let author_name = flag_value(flags, "author-name")
+                .ok_or_else(|| {
+                    CliError::Usage("vcs commit requires --author-name <name>".to_owned())
+                })?
+                .to_owned();
+            let author_email = flag_value(flags, "author-email")
+                .ok_or_else(|| {
+                    CliError::Usage("vcs commit requires --author-email <email>".to_owned())
+                })?
+                .to_owned();
+            let committer_name = flag_value(flags, "committer-name").map(str::to_owned);
+            let committer_email = flag_value(flags, "committer-email").map(str::to_owned);
+            if committer_name.is_some() != committer_email.is_some() {
+                return Err(CliError::Usage(
+                    "--committer-name and --committer-email must be given together".to_owned(),
+                ));
+            }
+            let remote = flag_value(flags, "remote").map(str::to_owned);
+            Ok(Command::VcsCommit {
+                message,
+                author_name,
+                author_email,
+                committer_name,
+                committer_email,
+                remote,
+            })
+        }
+        Some(other) => Err(CliError::Usage(format!("unknown vcs '{other}'"))),
+        None => Err(CliError::Usage(
+            "vcs requires a subcommand (commit)".to_owned(),
+        )),
+    }
+}
+
 fn parse_render(
     positionals: &[String],
     flags: &BTreeMap<String, String>,
@@ -817,5 +899,112 @@ mod tests {
         .unwrap();
         assert_eq!(a.format, Format::Json);
         assert!(matches!(a.command, Command::ActionInvoke { .. }));
+    }
+
+    #[test]
+    fn parses_vcs_commit() {
+        let a = parse(&argv(&[
+            "vcs",
+            "commit",
+            "--project",
+            "bundle",
+            "--message",
+            "publish",
+            "--author-name",
+            "A",
+            "--author-email",
+            "a@x",
+            "--committer-name",
+            "C",
+            "--committer-email",
+            "c@x",
+            "--remote",
+            "origin",
+        ]))
+        .unwrap();
+        match a.command {
+            Command::VcsCommit {
+                message,
+                author_name,
+                author_email,
+                committer_name,
+                committer_email,
+                remote,
+            } => {
+                assert_eq!(message, "publish");
+                assert_eq!(author_name, "A");
+                assert_eq!(author_email, "a@x");
+                assert_eq!(committer_name.as_deref(), Some("C"));
+                assert_eq!(committer_email.as_deref(), Some("c@x"));
+                assert_eq!(remote.as_deref(), Some("origin"));
+            }
+            other => panic!("expected VcsCommit, got {other:?}"),
+        }
+
+        // Committer identity is optional and defaults to the author.
+        let a = parse(&argv(&[
+            "vcs",
+            "commit",
+            "--message",
+            "m",
+            "--author-name",
+            "A",
+            "--author-email",
+            "a@x",
+        ]))
+        .unwrap();
+        assert!(matches!(a.command, Command::VcsCommit { .. }));
+    }
+
+    #[test]
+    fn rejects_bad_vcs_commit_invocations() {
+        // Required flags.
+        assert!(parse(&argv(&["vcs", "commit"])).is_err());
+        assert!(
+            parse(&argv(&[
+                "vcs",
+                "commit",
+                "--message",
+                "m",
+                "--author-name",
+                "A"
+            ]))
+            .is_err()
+        );
+        // Committer flags must come in pairs.
+        assert!(
+            parse(&argv(&[
+                "vcs",
+                "commit",
+                "--message",
+                "m",
+                "--author-name",
+                "A",
+                "--author-email",
+                "a@x",
+                "--committer-name",
+                "C"
+            ]))
+            .is_err()
+        );
+        // Unknown vcs subcommand / missing subcommand.
+        assert!(parse(&argv(&["vcs", "push"])).is_err());
+        assert!(parse(&argv(&["vcs"])).is_err());
+        // Foreign command flag rejected.
+        assert!(
+            parse(&argv(&[
+                "vcs",
+                "commit",
+                "--message",
+                "m",
+                "--author-name",
+                "A",
+                "--author-email",
+                "a@x",
+                "--file",
+                "x"
+            ]))
+            .is_err()
+        );
     }
 }
