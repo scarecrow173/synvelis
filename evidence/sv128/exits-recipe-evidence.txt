@@ -1,9 +1,9 @@
-run_head=ba35c29824224170090a3dad6d014bcc4cf355e9
+run_head=d0f988a7e998b07ff61ab95ea313bd683501783e
 fmt-check exit=0
 check-synvelis-project exit=0
 lint-synvelis-project exit=0
+test-synvelis-project exit=0
 check-synvelis-render exit=0
 lint-synvelis-render exit=0
-test-synvelis-project exit=0
 test-synvelis-render exit=0
 test-rt exit=0

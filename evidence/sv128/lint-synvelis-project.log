@@ -1,6 +1,5 @@
 [lint] $ if [ "$#" -lt 1 ]; then
     Checking synvelis-project v0.1.0 (G:\orca\workspaces\synvelis\sv128-plugin-state\crates\synvelis-project)
-mbx[progress]: 15s elapsed; 0 hits, 2 misses, 0 bypassed, 71 not looked up; ~0s compiler work saved
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 14.99s
-mbx[cache]: 0 hits, 2 misses, 71 not looked up, 73 incremental; 0 B downloaded, 0 B uploaded, 0 B stored locally
-mbx[savings]: 502330 compilations. rustc did each once; mbx did the rest of the showing up.
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 13.30s
+mbx[cache]: 0 hits, 73 misses; 0 B downloaded, 0 B uploaded, 117.7 KiB stored locally
+mbx[savings]: 8d 11h unspent across 16638 builds. compounding, in a sense.

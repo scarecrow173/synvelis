@@ -1,16 +1,42 @@
 [check] $ cargo check --locked --all-targets -p synvelis-project
    Compiling proc-macro2 v1.0.107
+   Compiling unicode-ident v1.0.27
    Compiling quote v1.0.47
-   Compiling num-traits v0.2.19
+   Compiling serde_core v1.0.229
+    Checking ruviform-media-core v0.1.0 (https://github.com/scarecrow173/ruviform.git#b2526842)
+   Compiling autocfg v1.5.1
+   Compiling zmij v1.0.23
+    Checking windows-link v0.2.1
+   Compiling serde v1.0.229
+   Compiling serde_json v1.0.154
+    Checking memchr v2.8.3
+    Checking itoa v1.0.18
+    Checking stats_alloc v0.1.10
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\b252684\crates\ruviform-media-core\src\lib.rs
     Checking windows-sys v0.61.2
-    Checking ruviform-io-file v0.1.0 (https://github.com/scarecrow173/ruviform.git#202b560c)
-mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\202b560\crates\ruviform-io-file\src\lib.rs
-mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\202b560\crates\ruviform-io-file\src\lib.rs
+   Compiling num-traits v0.2.19
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\b252684\crates\ruviform-media-core\src\lib.rs
+    Checking ruviform-audio-core v0.1.0 (https://github.com/scarecrow173/ruviform.git#b2526842)
+    Checking ruviform-video-core v0.1.0 (https://github.com/scarecrow173/ruviform.git#b2526842)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\b252684\crates\ruviform-video-core\src\lib.rs
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\b252684\crates\ruviform-audio-core\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\b252684\crates\ruviform-video-core\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\b252684\crates\ruviform-audio-core\src\lib.rs
+    Checking ruviform-graph v0.1.0 (https://github.com/scarecrow173/ruviform.git#b2526842)
+    Checking ruviform-plugin-core v0.1.0 (https://github.com/scarecrow173/ruviform.git#b2526842)
+    Checking ruviform-io-file v0.1.0 (https://github.com/scarecrow173/ruviform.git#b2526842)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\b252684\crates\ruviform-plugin-core\src\lib.rs
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\b252684\crates\ruviform-graph\src\lib.rs
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\b252684\crates\ruviform-io-file\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\b252684\crates\ruviform-graph\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\b252684\crates\ruviform-io-file\src\lib.rs
    Compiling syn v3.0.9
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\b252684\crates\ruviform-plugin-core\src\lib.rs
    Compiling serde_derive v1.0.229
-    Checking serde v1.0.229
     Checking synvelis-project v0.1.0 (G:\orca\workspaces\synvelis\sv128-plugin-state\crates\synvelis-project)
-mbx[progress]: 15s elapsed; 12 hits, 0 misses, 0 bypassed, 0 not looked up; ~7.78s compiler work saved
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 19.08s
-mbx[cache]: 12 hits, 73 misses; 0 B downloaded, 0 B uploaded, 9.6 MiB stored locally
-mbx[savings]: your deleted worktrees left 27.4 TiB logical behind. left. past tense.
+mbx[progress]: 15s elapsed; 4 hits, 26 misses, 3 bypassed, 0 not looked up; ~681.5ms compiler work saved
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 23.66s
+mbx[cache]: 4 hits, 99 misses, 3 bypassed; 0 B downloaded, 0 B uploaded, 34.3 MiB stored locally
+mbx[gc]: removed 5 target directories (391.4 GiB logical, 2 abandoned and 3 live); 0 B logical remain
+mbx[gc]: evicted 13420 objects and 2660 action results (184.7 GiB logical); 255.9 GiB logical remain
+mbx[savings]: 28.3 TiB logical of outputs had survived their checkouts. an unnatural state, now corrected.
