@@ -119,3 +119,26 @@ plugin-side transport consumption oracle ではない。
   offset は主張しない。
 - ローカル検証は変更範囲の検証であり、統合検証は merge 後の対象 SHA の CI 証拠。
 - docs index（`docs/**/README.md`）は未同期のまま。Coordinator が統合時に整備する。
+
+## post-merge 再検証（freshness rebase、2026-12-11 Windows）
+
+- merge: `origin/main` `f3bb83d5`（#963 input boundary、#967/#968 evidence 等を含む）を
+  `scarecrow173/sv101-pc-c4-audit` へ merge。ort strategy でコンフリクトなし。
+- post-merge head: `df9765859cc23acd9f58679f85a9a40d43fbaa5b`（merge commit、
+  working tree clean で全 lane を実行）。
+- merge による build 設定差分なし（`Cargo.toml`/`Cargo.lock`/`mise.toml` 不変、
+  ruviform resolved revision `b2526842…` 維持）。
+
+| コマンド | 結果 | exit |
+| --- | --- | --- |
+| `mise run fmt-check` | Pass | 0 |
+| `mise run check synvelis-app` | Pass | 0 |
+| `mise run lint synvelis-app` | Pass | 0 |
+| `mise run test synvelis-app` | Pass | 0 |
+| `mise run test-rt` | Pass | 0 |
+| `mise run test-pc-c4-l1-transport` | Pass（2/2 tests） | 0 |
+
+- `pc-c4-l1-transport-binding.jsonl` 末尾 2 行が本 run の canonical 出力
+  （clap / vst3、`"head"` = `df976585…`）。既存 2 行（`f81bdeb2…`）との差分は
+  `head` field のみで、binding record・PCM oracle・phase 観測値は全て一致した。
+  既存証跡は削除せず追記のみ。
