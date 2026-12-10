@@ -542,6 +542,7 @@ fn routing_deps<'a>(project: &Project, media_root: &Path) -> RoutingDeps<'a> {
                     .unwrap()
             })
             .collect(),
+        inputs: Vec::new(),
         engine_config_generation: 1,
         source_format_generation: 1,
     }
