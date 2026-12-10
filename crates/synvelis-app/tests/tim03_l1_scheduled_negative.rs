@@ -26,6 +26,7 @@ use synvelis_app::engine::{
     TransportApplicationCommand, TransportApplicationError, WindowSchedule,
 };
 use synvelis_app::{ProductOutOfProcessPlugin, SynvelisApp};
+use synvelis_player::dispatch::ScheduledControlObservation;
 use synvelis_player::process_boundary::BoundarySessionError;
 use synvelis_player::routing_control::{
     BoundaryStageError, ScheduledControlBatch, ScheduledControlBatchItem, ScheduledTransportControl,
@@ -303,6 +304,7 @@ fn annotate_row(
 /// proving the production engine really processed audio while nothing was
 /// delivered from the rejected batch.
 fn measure_zero_staging(
+    project: &synvelis_project::Project,
     engine: &synvelis_app::SessionRoutingEngine,
     report_drain: &synvelis_player::PluginReportDrain,
     processor: ProcessorId,
@@ -311,12 +313,13 @@ fn measure_zero_staging(
     let _ = engine.control_drain_observations();
     // Clear any pre-injection physical outcomes (warmup, activation) so
     // the post-run count covers only the measurement series itself.
-    let _ = engine.control_drain_reports(report_drain);
+    let _ = engine.control_drain_reports_with_project(report_drain, project);
     let run = run_blocks(engine, 3, block_frames);
     let (receipts, scheduled) = collect_cycles(engine);
     let outcome_drain = engine
-        .control_drain_reports(report_drain)
-        .expect("production process-outcome drain surface");
+        .control_drain_reports_with_project(report_drain, project)
+        .expect("production process-outcome drain surface")
+        .report;
     let observed_physical_calls = outcome_drain
         .process_outcomes
         .outcomes
@@ -335,21 +338,11 @@ fn measure_zero_staging(
         .unwrap_or_default();
     let accepted_groups = scheduled
         .iter()
-        .filter(|observation| {
-            matches!(
-                observation,
-                synvelis_player::dispatch::ScheduledControlObservation::Accepted { .. }
-            )
-        })
+        .filter(|observation| matches!(observation, ScheduledControlObservation::Accepted { .. }))
         .count();
     let rejected_groups = scheduled
         .iter()
-        .filter(|observation| {
-            matches!(
-                observation,
-                synvelis_player::dispatch::ScheduledControlObservation::Rejected { .. }
-            )
-        })
+        .filter(|observation| matches!(observation, ScheduledControlObservation::Rejected { .. }))
         .count();
     let correlated_receipts = receipts
         .iter()
@@ -391,12 +384,7 @@ fn measure_zero_staging(
     });
     let accepted_correlated = scheduled
         .iter()
-        .filter(|observation| {
-            matches!(
-                observation,
-                synvelis_player::dispatch::ScheduledControlObservation::Accepted { .. }
-            )
-        })
+        .filter(|observation| matches!(observation, ScheduledControlObservation::Accepted { .. }))
         .count();
     let missing_delivery = accepted_correlated > correlated.len();
     let stale_delivery = correlated
@@ -536,6 +524,7 @@ fn negative_validation_rows(
             json!({"boundary": boundary, "window_frames": block_frames}),
         );
         let measurement = measure_zero_staging(
+            setup.app.workspace().session().project(),
             &setup.engine,
             &setup.report_drain,
             setup.processor,
@@ -587,6 +576,7 @@ fn negative_validation_rows(
         json!({"boundary": 0, "window_frames": block_frames}),
     );
     let measurement = measure_zero_staging(
+        setup.app.workspace().session().project(),
         &setup.engine,
         &setup.report_drain,
         setup.processor,
@@ -623,6 +613,7 @@ fn empty_batch_row(setup: &ProductionSetup, probe: &FixtureProbe, block_frames: 
         json!([]),
     );
     let measurement = measure_zero_staging(
+        setup.app.workspace().session().project(),
         &setup.engine,
         &setup.report_drain,
         setup.processor,
@@ -771,7 +762,13 @@ fn pre_surface_rows(
         )
         .unwrap();
     let _ = activate_generation_paced(&engine, "no-control-surface measurement activation");
-    let measurement = measure_zero_staging(&engine, &report_drain, processor, block_frames);
+    let measurement = measure_zero_staging(
+        app.workspace().session().project(),
+        &engine,
+        &report_drain,
+        processor,
+        block_frames,
+    );
     rows.push(rejection_row(
         probe,
         block_frames,
@@ -802,7 +799,13 @@ fn pre_surface_rows(
         "unexpected pre-window error: {error:?}"
     );
     run_blocks(&engine, 2, block_frames);
-    let measurement = measure_zero_staging(&engine, &report_drain, processor, block_frames);
+    let measurement = measure_zero_staging(
+        app.workspace().session().project(),
+        &engine,
+        &report_drain,
+        processor,
+        block_frames,
+    );
     rows.push(rejection_row(
         probe,
         block_frames,
@@ -851,6 +854,7 @@ fn conversion_rejection_rows(
         "unexpected unrepresentable-position error: {error:?}"
     );
     let measurement = measure_zero_staging(
+        setup.app.workspace().session().project(),
         &setup.engine,
         &setup.report_drain,
         setup.processor,
@@ -895,6 +899,7 @@ fn conversion_rejection_rows(
         "unexpected invalid-loop error: {error:?}"
     );
     let measurement = measure_zero_staging(
+        setup.app.workspace().session().project(),
         &setup.engine,
         &setup.report_drain,
         setup.processor,
@@ -1099,6 +1104,7 @@ fn group_too_large_row(
         json!({"group_len": 65}),
     );
     let measurement = measure_zero_staging(
+        setup.app.workspace().session().project(),
         &setup.engine,
         &setup.report_drain,
         setup.processor,
@@ -1154,6 +1160,7 @@ fn inactive_generation_row(
         json!([]),
     );
     let measurement = measure_zero_staging(
+        setup.app.workspace().session().project(),
         &setup.engine,
         &setup.report_drain,
         setup.processor,
@@ -1203,6 +1210,7 @@ fn queue_full_row(setup: &ProductionSetup, probe: &FixtureProbe, block_frames: u
     // non-vacuity proof that the queue really was full. The rejected
     // atomic group contributes zero correlated artifacts.
     let measurement = measure_zero_staging(
+        setup.app.workspace().session().project(),
         &setup.engine,
         &setup.report_drain,
         setup.processor,
@@ -1248,7 +1256,10 @@ fn schedule_late_row(
     // Clear pre-injection physical outcomes (production_setup warmup and
     // activation) so the post-run observed-call count covers only the
     // measurement series itself, same standard as measure_zero_staging.
-    let _ = setup.engine.control_drain_reports(&setup.report_drain);
+    let _ = setup.engine.control_drain_reports_with_project(
+        &setup.report_drain,
+        setup.app.workspace().session().project(),
+    );
     let run = run_blocks(&setup.engine, 3, block_frames);
     let (receipts, scheduled_observations) = collect_cycles(&setup.engine);
     let correlated: Vec<_> = receipts
@@ -1361,8 +1372,12 @@ fn schedule_late_row(
     // rather than assumed empty.
     let outcome_drain = setup
         .engine
-        .control_drain_reports(&setup.report_drain)
-        .expect("production process-outcome drain surface");
+        .control_drain_reports_with_project(
+            &setup.report_drain,
+            setup.app.workspace().session().project(),
+        )
+        .expect("production process-outcome drain surface")
+        .report;
     let observed_physical_calls = outcome_drain
         .process_outcomes
         .outcomes

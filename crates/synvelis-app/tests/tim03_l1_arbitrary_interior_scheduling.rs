@@ -385,8 +385,12 @@ fn positive_seek_row(
     let observed = click_positions(&run);
     let (receipts, scheduled_observations) = collect_cycles(engine);
     let outcome_drain = engine
-        .control_drain_reports(&setup.report_drain)
-        .expect("production process-outcome drain surface");
+        .control_drain_reports_with_project(
+            &setup.report_drain,
+            setup.app.workspace().session().project(),
+        )
+        .expect("production process-outcome drain surface")
+        .report;
     let mut physical_calls: Vec<_> = outcome_drain
         .process_outcomes
         .outcomes

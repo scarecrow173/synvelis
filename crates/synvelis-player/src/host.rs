@@ -38,8 +38,8 @@ use ruviform_audio_plugin_bridge::{
 use ruviform_graph::NodeId;
 use ruviform_media_core::{DeliveryPolicy, InBlockTransportSupport, ScheduleBudget, TimeBase};
 use ruviform_plugin_core::{
-    BusDescriptor, BusDirection, BusRole, ParamInfo, ParameterEnumerationStatus, PluginFactory,
-    ProcessConfig,
+    BusDescriptor, BusDirection, BusRole, ParamInfo, ParamNotice, ParameterEnumerationStatus,
+    PluginFactory, ProcessConfig,
 };
 use ruviform_plugin_host::{
     EndpointBounds, HostCommand, HostError, HostReply, OutOfProcessSpec, PluginHandle, PluginHost,
@@ -47,7 +47,7 @@ use ruviform_plugin_host::{
 
 use synvelis_project::{
     BuildMode, PluginRef, PortDirection, PortRole, Processor, ProcessorBinding, ProcessorId,
-    RoutingFault, SemanticPort,
+    Project, RoutingFault, SemanticPort,
 };
 
 use crate::process_boundary::{
@@ -1021,9 +1021,16 @@ impl PluginReportDrain {
         Self { host }
     }
 
-    /// Runs one `drain_output_reports` pass for `endpoints` against
-    /// `dispatch` — generation/active-generation gating stays inside
-    /// the dispatcher; this handle only supplies the host borrow.
+    /// Runs one drain pass for `endpoints` against `dispatch` —
+    /// generation/active-generation gating stays inside the
+    /// dispatcher; this handle only supplies the host borrow. The
+    /// pass covers plugin→host output reports and the production
+    /// process-outcome channels — the parameter-notice leg needs the
+    /// caller's `project` for authority-change handling and runs only
+    /// through [`Self::drain_param_notices`] (standalone, the
+    /// `ui_pump` pre-tick cadence) or [`Self::drain_with_project`]
+    /// (combined pass), so this compatibility signature leaves
+    /// plugin-side notices queued exactly like the pre-CTL-02 drain.
     /// Returns the typed [`crate::ReportDrainReport`] verbatim.
     #[must_use]
     pub fn drain(
@@ -1043,6 +1050,65 @@ impl PluginReportDrain {
         );
         report.process_outcomes = dispatch.drain_process_outcomes(generation, active_generation);
         report
+    }
+
+    /// [`crate::RoutingControlDispatch::drain_param_notices`] alone —
+    /// the parameter-notice leg without the output-report or
+    /// process-outcome legs. `ui_pump` runs this *before* the control
+    /// tick so a drained `RescanRequested` invalidates parameter
+    /// authority ahead of write dispatch (synvelis#122); the
+    /// remaining legs keep their post-tick position through
+    /// [`Self::drain`]/[`Self::drain_with_project`]. Returns the
+    /// typed [`crate::ParamNoticeDrainReport`] verbatim.
+    #[must_use]
+    pub fn drain_param_notices(
+        &self,
+        dispatch: &mut crate::RoutingControlDispatch,
+        endpoints: &[crate::plugin_state::PluginStateEndpoint],
+        generation: u64,
+        active_generation: Option<u64>,
+        project: &Project,
+    ) -> crate::ParamNoticeDrainReport {
+        dispatch.drain_param_notices(
+            endpoints,
+            generation,
+            active_generation,
+            project,
+            &mut |handle: PluginHandle, out: &mut Vec<ParamNotice>| {
+                self.host.borrow_mut().drain_param_notices(handle, out)
+            },
+        )
+    }
+
+    /// [`Self::drain`] plus the parameter-notice leg (CTL-02 notice
+    /// auto-sync): a drained `RescanRequested` re-queries the node's
+    /// publication so structural invalidation fails writes closed
+    /// before any later enumeration. `project` feeds the dispatch's
+    /// authority-change handling on that leg — the same
+    /// caller-supplied project convention `control_tick` and
+    /// `control_fast_control` use. The legs' typed reports come back
+    /// separately in [`crate::DrainPassReport`] — the notice evidence
+    /// is never embedded in [`crate::ReportDrainReport`], whose
+    /// all-public field set external struct literals rely on.
+    #[must_use]
+    pub fn drain_with_project(
+        &self,
+        dispatch: &mut crate::RoutingControlDispatch,
+        endpoints: &[crate::plugin_state::PluginStateEndpoint],
+        generation: u64,
+        active_generation: Option<u64>,
+        project: &Project,
+    ) -> crate::DrainPassReport {
+        crate::DrainPassReport {
+            report: self.drain(dispatch, endpoints, generation, active_generation),
+            param_notices: self.drain_param_notices(
+                dispatch,
+                endpoints,
+                generation,
+                active_generation,
+                project,
+            ),
+        }
     }
 }
 

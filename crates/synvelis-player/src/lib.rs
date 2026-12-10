@@ -111,11 +111,12 @@ pub use publish::{
 pub use resolver::PreparedClip;
 pub use routing_control::{
     BoundaryStageError, ClockEpochSurfaceState, ClockRestartError, ClockRestartReport,
-    ControlDispatchError, FastControlBlock, FastControlBlockKind, FastControlOutcome,
-    FastControlWrite, MidiStageError, MidiStageReport, MusicalTransportEvidence,
-    MusicalTransportSyncReport, ParamCatalog, ProcessOutcomeDrainReport, ProcessOutcomeLossBracket,
-    ProcessOutcomeObservation, ReportDrainReport, RoutingControlDispatch, RoutingControlPlane,
-    SurfaceReport, SyncOutcome, TickReport, instrument_node_for_clip,
+    ControlDispatchError, DrainPassReport, FastControlBlock, FastControlBlockKind,
+    FastControlOutcome, FastControlWrite, MidiStageError, MidiStageReport,
+    MusicalTransportEvidence, MusicalTransportSyncReport, ParamCatalog, ParamNoticeDrainReport,
+    ProcessOutcomeDrainReport, ProcessOutcomeLossBracket, ProcessOutcomeObservation,
+    ReportDrainReport, RoutingControlDispatch, RoutingControlPlane, SurfaceReport, SyncOutcome,
+    TickReport, instrument_node_for_clip,
 };
 pub use ruviform_audio::{
     DEFAULT_NONFINITE_NOTIFICATION_CAPACITY, TerminalNonFiniteConfig, TerminalNonFiniteError,

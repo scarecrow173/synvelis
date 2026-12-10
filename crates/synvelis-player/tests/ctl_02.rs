@@ -28,16 +28,17 @@ use synvelis_player::resolver::{PreparedClip, prepare};
 use synvelis_player::routing_control::{FastControlOutcome, ParamCatalog};
 use synvelis_player::routing_engine::{RoutingDeps, RoutingEngine};
 use synvelis_player::{
-    FastControlBlockKind, FastControlWrite, HostParamDelivery, RoutingControlDispatch,
+    FastControlBlockKind, FastControlWrite, HostParamDelivery, ProcessOutcomeDrainReport,
+    ReportDrainReport, RoutingControlDispatch,
 };
 use synvelis_project::host_param::strip_channel_target_id;
 use synvelis_project::{
-    ClipExtent, ClipId, ClipPlacement, ClipPlayback, Command, ControlOwner, CounterIdGenerator,
-    LaneId, MediaDuration, MediaTimeValue, ParamMapping, ParameterRole, ParameterTargetId,
-    PlaybackMapping, ProcessorBinding, ProcessorId, Project, ProjectController, ProjectId,
-    ProjectOp, ProjectRevision, RoutingBuildRequestId, RoutingCompileRequest, RuntimeClockEpochRef,
-    RuntimeInstanceId, SourceFrame, SourceId, SourceRange, StripId, TargetCapability, TimeAnchor,
-    TrackId, ValueKind,
+    BeatPoint, ClipExtent, ClipId, ClipPlacement, ClipPlayback, Command, ControlOwner,
+    CounterIdGenerator, LaneId, MediaDuration, MediaTimeValue, ParamMapping, ParameterRole,
+    ParameterTargetId, PlaybackMapping, ProcessorBinding, ProcessorId, Project, ProjectController,
+    ProjectId, ProjectOp, ProjectRevision, RoutingBuildRequestId, RoutingCompileRequest,
+    RuntimeClockEpochRef, RuntimeInstanceId, SourceFrame, SourceId, SourceRange, StripId,
+    TargetCapability, TimeAnchor, TrackId, ValueKind,
 };
 
 use ruviform_audio_core::{AudioFormat, ChannelLayout, SampleFormat, SampleRate};
@@ -541,6 +542,152 @@ fn failed_rescan_revokes_old_authority_and_discards_queued_writes() {
     );
     engine.run(4, PumpPolicy::Every(1)).unwrap();
     assert!(instances.lock().unwrap()[0].lock().unwrap().is_empty());
+}
+
+/// CTL-02 notice auto-sync: a plugin-originated structural rescan
+/// notice drained on the control cadence invalidates the published
+/// parameter authority with no explicit re-enumeration — the surface
+/// observes `Invalidated`, old capability tokens die, queued writes
+/// are discarded and bindings drop before any later scan runs. The
+/// pass runs in the production `ui_pump` order — the notice leg
+/// ahead of the control tick's write dispatch, the report/outcome
+/// legs behind it — through the same `PluginReportDrain` seam
+/// `SessionRoutingEngine::control_drain_param_notices` drives, so a
+/// write queued ahead of the notice can never reach the stale
+/// binding/`ParamId`.
+#[test]
+fn param_notice_drain_invalidates_authority_without_rescan() {
+    let root = scratch("notice-autosync");
+    let (mut controller, media, processor, _) = plugin_project(&root);
+    let target = add_plugin_param(&mut controller, processor, "gain", 7);
+    let revision = controller.live_revision();
+    let project = controller.live();
+    let fail_scan = Arc::new(AtomicBool::new(false));
+    let (adapter, instances) = rec_host_with_scan(Some(Arc::clone(&fail_scan)));
+    let report_drain = adapter.report_drain();
+    let mut engine = new_engine();
+    engine.set_processor_host(Box::new(adapter));
+    let prepared = engine
+        .prepare(
+            &request(1, revision),
+            project,
+            revision,
+            deps_default(project, &media),
+        )
+        .unwrap()
+        .expect_built();
+    engine.publish(prepared, project, revision).unwrap();
+    engine.run(1, PumpPolicy::Every(1)).unwrap();
+    let mut dispatch =
+        RoutingControlDispatch::attach(&mut engine, 1, project, &catalog(processor)).unwrap();
+    assert!(dispatch.binding(target).is_some());
+    assert_eq!(
+        dispatch.fast_control(project, fast_write(target, 300, 0.9, revision), None),
+        FastControlOutcome::Queued { depth: 1 }
+    );
+    fail_scan.store(true, Ordering::Relaxed);
+
+    // The drain itself is the only consumer act — no
+    // `reenumerate_parameters` call stands between the notice and the
+    // invalidation, and it runs before the tick half of the pump.
+    let endpoints = engine.plugin_state_handles(1);
+    let active = active_generation(&engine);
+    let notices = report_drain.drain_param_notices(&mut dispatch, &endpoints, 1, active, project);
+    assert!(notices.attached);
+    assert!(!notices.generation_gated);
+    assert!(!notices.inactive_gated);
+    assert_eq!(notices.drained, 1);
+    assert_eq!(notices.notices, 1);
+    assert_eq!(notices.rescans, 1);
+    assert_eq!(notices.authority_changed, [processor]);
+    assert_eq!(notices.errors, [] as [(ProcessorId, HostError); 0]);
+
+    assert!(matches!(
+        dispatch.parameter_status(processor),
+        Some(ParameterEnumerationStatus::Invalidated { .. })
+    ));
+    assert_eq!(dispatch.queue_depth(), 0);
+    assert!(dispatch.binding(target).is_none());
+
+    // The pump's write-dispatch half runs only after the drain: the
+    // discarded queue stays empty and the tick stages nothing, so no
+    // stale `ParamId` write slips through ahead of invalidation.
+    let tick = dispatch.tick(
+        project,
+        BeatPoint::ZERO,
+        MediaTime::new(300, frame_base()),
+        active,
+    );
+    assert_eq!(tick.queue_delivered, 0);
+    assert_eq!(tick.events, 0);
+    assert_eq!(tick.nodes_dispatched, 0);
+    assert_eq!(
+        dispatch.fast_control(project, fast_write(target, 300, 0.8, revision), active),
+        FastControlOutcome::Blocked(FastControlBlockKind::Lowering)
+    );
+
+    // The fixture re-signals while armed: the second pass drains the
+    // notice again but the publication is already `Invalidated`, so
+    // no new authority change is reported and nothing is re-discarded
+    // — the fail-closed state holds until an explicit scan.
+    let notices = report_drain.drain_param_notices(&mut dispatch, &endpoints, 1, active, project);
+    assert_eq!(notices.drained, 1);
+    assert_eq!(notices.notices, 1);
+    assert_eq!(notices.rescans, 1);
+    assert_eq!(notices.authority_changed, [] as [ProcessorId; 0]);
+    assert!(matches!(
+        dispatch.parameter_status(processor),
+        Some(ParameterEnumerationStatus::Invalidated { .. })
+    ));
+    assert_eq!(dispatch.queue_depth(), 0);
+    assert!(dispatch.binding(target).is_none());
+
+    engine.run(4, PumpPolicy::Every(1)).unwrap();
+    assert!(instances.lock().unwrap()[0].lock().unwrap().is_empty());
+
+    // The combined pass returns both legs as separate typed reports —
+    // `ReportDrainReport` itself carries no notice field.
+    let pass = report_drain.drain_with_project(&mut dispatch, &endpoints, 1, active, project);
+    assert!(pass.report.attached);
+    assert!(pass.param_notices.attached);
+    assert_eq!(pass.param_notices.drained, 1);
+    assert_eq!(pass.param_notices.notices, 1);
+}
+
+/// `ReportDrainReport` keeps its pre-slice all-public field set:
+/// external crates — this integration test is one — must still build
+/// it with a struct literal, spread form included. The notice leg's
+/// evidence moved to `DrainPassReport` instead of a private field
+/// (synvelis#122 Judge rework).
+#[test]
+fn report_drain_report_literal_stays_externally_constructible() {
+    let full = ReportDrainReport {
+        attached: true,
+        generation: 7,
+        generation_gated: false,
+        inactive_gated: true,
+        drained: 2,
+        unavailable: 1,
+        failed: 0,
+        events: 3,
+        param_reports: 2,
+        reported: 1,
+        unbound_param: 1,
+        no_pending: 0,
+        unrouted: 4,
+        errors: vec![],
+        process_outcomes: ProcessOutcomeDrainReport::default(),
+    };
+    assert!(full.attached);
+    assert!(full.inactive_gated);
+    assert_eq!(full.unrouted, 4);
+
+    let spread = ReportDrainReport {
+        generation: 9,
+        ..Default::default()
+    };
+    assert_eq!(spread.generation, 9);
+    assert!(!spread.attached);
 }
 
 // ---------------------------------------------------------------- tests
