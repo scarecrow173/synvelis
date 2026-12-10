@@ -52,26 +52,26 @@ oracle: 外部入力 production graph で write/merge 非干渉を確認（[fina
 | 構成要素 | 状態 | 根拠 |
 | --- | --- | --- |
 | graph input boundary | 空 | ruviform `typed/compile.rs` の `collect_boundaries` は processor-less `NodeKind::Source` output のみを graph input として収集する。`synvelis-player/src/` 全体で `NodeKind::Source` の出現は 0。`lower_semantic`（`crates/synvelis-player/src/routing_lower.rs`）は playback を `NodeKind::Processor`、出力を `NodeKind::Sink` としてのみ emit し、production-composed graph の `PreparedPlan.inputs` は常に空 |
-| audio input feed concept | なし | 唯一の live input は MIDI（`compose_routing_engine_with_live_inputs` / `LiveMidiInputSubscriptions`、`crates/synvelis-app/src/composition.rs`）。monitoring は authored 宣言と latency 投影のみで、「実 Device/Capture/Software Monitor の PCM 経路は本 slice の対象外 — `MonitorAdapter` のミックスや RT graph 搭載は行わない」（`crates/synvelis-app/src/monitoring.rs`）。`Project::monitoring`（`crates/synvelis-project/src/monitoring_data.rs`）は宣言の正本であり audio feed を運ばない |
+| audio input / capture feed | 存在するが routing graph 未接続 | production には device audio input 経路がある。`Device::open_input_stream`（ruviform `ruviform-audio-core/src/device.rs`）を `InputSession::open`/`add`（`crates/synvelis-recording/src/input.rs`）が clock domain 検証付きで束ね、app の `syn.recorder.start`（`RecorderOwner::start`、`crates/synvelis-app/src/recording.rs`）が `preflight` → project session/stream 登録 → `StagingArea`/`StreamWriter` → stream start を行う。capture PCM の行き先は staging file → `commit_session` の project media（Take/Source）であり routing graph ではない。`synvelis-recording` と `crates/synvelis-app/src/recording.rs` から `RoutingRt`/`RoutingEngine`/`input_writer` への参照は 0 |
+| monitor PCM の RT graph 搭載 | 設計上対象外 | `crates/synvelis-app/src/monitoring.rs` は「実 Device/Capture/Software Monitor の PCM 経路は本 slice の対象外 — `MonitorAdapter` のミックスや RT graph 搭載は行わない」と明記する。monitoring は authored 宣言と latency 投影のみ |
 | `input_writer` driver | なし | `RoutingRt::input_writer` は公開 seam（`crates/synvelis-player/src/routing_engine.rs`）だが production `src/` からの呼出しは 0。既存 test（`vcs_w06_rt.rs`、`monitor_rt_*.rs`、`tim03_*` 等）は hand-built graph に Source node を置いて bind しており、production lowering 経路の証拠ではない |
 
 ### 不足 seam（最小再現）
 
-oracle を実行可能にするには次の production 実装が前提となる。
+oracle を実行可能にするには、既存の recording/capture input 経路を routing graph の input boundary へ接続する production 実装が前提となる。
 
-1. audio input feed の project/session concept — device/capture/live input source を project が保持する設計（#18 execution graph / #115 RCD-01 との責務分界を含む）。
-2. lowering がその feed を `NodeKind::Source` boundary node として emit する経路。
-3. callback thread で feed → `RoutingRt::input_writer` を駆動する production driver。
+1. graph input boundary の定義 — input source（既存 recording/capture feed の再利用または専用 live input）を `NodeKind::Source` boundary node として lowering が emit し、`PreparedPlan.inputs` に現れる経路。既存 `InputSession`/`RecorderOwner` の責務（capture→staging→media commit）との分界を設計する（#18 execution graph / #115 RCD-01 との関係を含む）。
+2. feed → `RoutingRt::input_writer` を駆動する production driver — callback thread で graph input へ PCM を供給する経路。
 
 ### verdict
 
-**Blocked / Deferred / NotRun** — production implementation（[#954](https://github.com/scarecrow173/synvelis/issues/954)）が前提。hand-built graph での `input_writer` Pass を production graph の証拠に転用しない。
+**Blocked / Deferred / NotRun** — production implementation（[#954](https://github.com/scarecrow173/synvelis/issues/954)）が前提。recording/capture の audio input concept は存在するが routing graph の `NodeKind::Source` boundary・`PreparedPlan.inputs`・`input_writer` driver へ未接続であるため、hand-built graph での `input_writer` Pass を production graph の証拠に転用しない。
 
 ## まとめ
 
 | lane | oracle | 観測 | verdict | 報告先 |
 | --- | --- | --- | --- | --- |
 | production automatic `OnCommit`→Render attach | production app の自動 `OnCommit` から Render attach まで確認 | production に commit 起動面・自動 bridge・実 render port・Attach wiring が存在しない | Deferred / NotRun | [#953](https://github.com/scarecrow173/synvelis/issues/953) |
-| input boundary / `input_writer` | 外部入力 production graph で write/merge 非干渉を確認 | production lowering が `NodeKind::Source` を emit せず input feed concept / driver が存在しない | Deferred / NotRun | [#954](https://github.com/scarecrow173/synvelis/issues/954) |
+| input boundary / `input_writer` | 外部入力 production graph で write/merge 非干渉を確認 | recording/capture の audio input 経路は存在するが routing graph の `NodeKind::Source` boundary・`PreparedPlan.inputs`・`input_writer` driver へ未接続 | Deferred / NotRun | [#954](https://github.com/scarecrow173/synvelis/issues/954) |
 
 両 lane は production seam の実装完了後に再判定する。#760 の PR は `Refs #760` に留め、全 acceptance 未達のままとする。
