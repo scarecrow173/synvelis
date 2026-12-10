@@ -1,0 +1,25 @@
+diff --git a/crates/synvelis-gateway/src/policy.rs b/crates/synvelis-gateway/src/policy.rs
+index d6f2538c..e20384b6 100644
+--- a/crates/synvelis-gateway/src/policy.rs
++++ b/crates/synvelis-gateway/src/policy.rs
+@@ -1005,14 +1005,12 @@ impl GrantPolicy {
+                 // unit per request — re-encounters (related traversal,
+                 // after-state re-check, effects overlap) are covered
+                 // without re-spending.
+-                if counters.counted.insert(*resource) {
+-                    counters.dynamic_members = counters.dynamic_members.saturating_add(1);
+-                    if dynamic
+-                        .max_members
+-                        .is_some_and(|max| counters.dynamic_members > max)
+-                    {
+-                        return None;
+-                    }
++                counters.dynamic_members = counters.dynamic_members.saturating_add(1);
++                if dynamic
++                    .max_members
++                    .is_some_and(|max| counters.dynamic_members > max)
++                {
++                    return None;
+                 }
+                 Some(())
+             }
