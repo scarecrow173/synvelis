@@ -104,13 +104,14 @@ pub use plugin_instance::{PluginInstanceId, PluginInstanceIdentities, PluginInst
 pub use plugin_state::{
     CaptureMode, CaptureObservation, DirectoryPluginStateStore, InMemoryPluginStateStore,
     PLUGIN_STATE_SCHEMA_VERSION, PluginStateBinding, PluginStateCapture, PluginStateCaptureError,
-    PluginStateError, PluginStateExternalDependencyEvidence, PluginStateExternalDependencyNonExact,
-    PluginStateFailureKind, PluginStateManifest, PluginStateOrderingKey, PluginStateOutcome,
-    PluginStatePort, PluginStateQualitySummary, PluginStateReceipt, PluginStateRecord,
-    PluginStateRestoreOutcome, PluginStateRestoreReceipt, PluginStateRestoreRecord,
-    PluginStateRestoreRequest, PluginStateSaveRequest, PluginStateSession, PluginStateStore,
-    PluginStateStoreError, StateCaptureQuality, StateQualityPolicy, digest_hex, is_manifest_name,
-    parse_plugin_state_manifest, plugin_state_manifest_name,
+    PluginStateError, PluginStateEvidence, PluginStateExternalDependencyEvidence,
+    PluginStateExternalDependencyNonExact, PluginStateFailureKind, PluginStateManifest,
+    PluginStateOrderingKey, PluginStateOutcome, PluginStatePort, PluginStateQualitySummary,
+    PluginStateReceipt, PluginStateRecord, PluginStateRestoreOutcome, PluginStateRestoreReceipt,
+    PluginStateRestoreRecord, PluginStateRestoreRequest, PluginStateSaveRequest,
+    PluginStateSession, PluginStateStore, PluginStateStoreError, StateCaptureQuality,
+    StateQualityPolicy, digest_hex, is_manifest_name, parse_plugin_state_manifest,
+    plugin_state_manifest_name,
 };
 pub use ppqn::{
     PPQN_MAX, PPQN_MIN, PpqnChangePreview, PpqnConversionPolicy, PpqnPreviewSite, ppqn_in_range,
