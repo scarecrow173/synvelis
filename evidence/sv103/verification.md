@@ -73,7 +73,7 @@ ledger が引用する headless fixture の実測 green を確認する
 
 ---
 
-# 2026-12-10 audit refresh verification
+# 2026-12-10 audit refresh verification（2026-12-11 再実行・SHA 再束縛）
 
 OS: Windows 11 Pro 10.0.26300（worktree
 `sv103-pc-c6-audit`）。CPU: Intel Core i9-9900K。FS: NTFS
@@ -81,19 +81,28 @@ OS: Windows 11 Pro 10.0.26300（worktree
 edition 2024、CI pin `1.99.0`）。canonical = `mise run`
 経由。
 
-Synvelis base SHA: `0ff4906d661aba6da670fb163f9ae63886fa183b`
-（origin/main HEAD）。Ruviform resolved SHA:
+Synvelis 検証 SHA: `7dd66fe39fcdbeb24e5417e7bbef6155233b1012`
+（2026-12-11 に `git merge origin/main` で origin/main
+`3fc0181fb5f09472a05ed790d7f2575622145781` を取込んだ merge
+`3d390b6a` に test-only 修正 `7dd66fe3` を載せた tree。
+後続の evidence commit は docs のみで検証対象コードに差分
+なし）。Ruviform resolved SHA:
 `b252684211675b7bcc1f5cfd0a0611f7858d9165`（`Cargo.lock`）。
 `ui/vendor/ruviform` は fresh worktree の stale 状態を
 `mise run sync-ui-deps` で lock rev へ再同期し、
 `check-ruviform-rev` Pass を確認（synvelis#230 の正規復旧）。
 
-本 slice は `evidence/sv103/` の docs/evidence 更新に加え、
-再検証で検出した `test-tim04-l1` の stale oracle を
-`crates/synvelis-player/tests/tim04_l1_abi_state.rs` で
-test-only 修復した（production code 変更なし）。2026-11-14
-ledger が引用する headless fixture の現行 HEAD での再実測と、
-real-ABI L1 lane の再実行可否を確認するために実施した。
+2026-12-10 記録では `0ff4906d` を「origin/main HEAD」と記述
+したが、同 SHA は当時の merge-base であり main HEAD は
+`3fc0181f`、記録した lane 結果も oracle 修復前 base のもの
+ではなく修復込み tree のものであった（Judge REJECT 指摘）。
+2026-12-11 に merge 後 tree で全 lane を再実行し、結果を上記
+検証 SHA に束縛した。本 slice は `evidence/sv103/` の
+docs/evidence 更新に加え、`test-tim04-l1` stale oracle の
+test-only 修復（`bcbfca16`）と evidence JSON の実操作記録
+修正（`7dd66fe3`、test-only）を含む。production code 変更
+なし。2026-11-14 ledger が引用する headless fixture の現行
+tree での再実測と、real-ABI L1 lane の再実行結果を記録する。
 
 ## 実行結果
 
@@ -101,12 +110,12 @@ real-ABI L1 lane の再実行可否を確認するために実施した。
 | --- | --- | --- | --- | --- |
 | `mise run fmt-check` | Windows 11 | mise rust 1.99.1 | 0 | Passed（`cargo fmt --all -- --check`） |
 | `mise run check-ruviform-rev` | Windows 11 | 同上 | 0 | Passed（REV match、`sync-ui-deps` 後） |
-| `mise run test synvelis-project` | Windows 11 | 同上 | 0 | Passed（全 test binary green — `pc_c6_oracle_rel` 7・`pc_c6_oracle_tr` 8・`pc_c2_relation`・`trace_c3`・`tim03_*`・`tim04_plugin_state` 12 等。184 test result blocks 全 ok・failed 0） |
-| `mise run test synvelis-player` | Windows 11 | 同上 | 0 | Passed（`pc_c6_oracle_pl` 8・`pc_c6_oracle_pl_rt`・`pc_c6_oracle_tr_dispatch` 8・`trace_c3_05(_rt)`・`tim03_*`・`tim04_plugin_state`・`tim04_l1/real_abi_state` は artifact-dependent で設計どおり ignored） |
-| `mise run test synvelis-workspace` | Windows 11 | 同上 | 0 | Passed（`pc_c6_oracle_rec` 8・`pc_c6_oracle_ui` 7・`pc_c1`・`aut_01〜04`・`pc_a`・`uic5` 14・`uic5_04` 10・`rel_c5`・`sv47_controls`・`sf_05*` 等） |
-| `mise run test-tim04-real-abi` | Windows 11 | 同上 | 0 | Passed（8/8 — 実 VST3/CLAP test_stateful/test_fault cdylib を production `PluginHost`/`PluginStateHost`/`PluginStateSession`/`DirectoryPluginStateStore` で実走。現行 ruviform rev `b2526842` で再確認） |
-| `mise run test-pc-c4-l1` | Windows 11 | 同上 | 0 | Passed（`pc_c4_l1_real_abi_binding` 2/2・`pc_c4_l1_typed_rejects` 2/2・`pc_c4_l1_rt_contract` 2/2 — 実 VST3/CLAP cdylib × production composition/L1 path。typed rejects VST3 は 17/17 Pass。rt_contract は 24 measured blocks alloc=0・bounded queue/nonblocking verdict Pass） |
-| `mise run test-tim04-l1` | Windows 11 | 同上 | 0 | Passed（5/5 — 初回実行で `l1_permission_fault_matrix_real_rfst` が Fail。原因は synvelis#907（`22699b62`、ordering-key allocation が publish 前に `manifest_names`+`read_manifest` を読む）に対し opt-in lane の oracle が未追従だった stale oracle。test-only 修正後に再実行して Pass — 詳細は `acceptance-ledger.md` refresh 節） |
+| `mise run test synvelis-project` | Windows 11 | 同上 | 0 | Passed（全 test binary green — `pc_c6_oracle_rel` 7・`pc_c6_oracle_tr` 8・`pc_c2_relation`・`trace_c3`・`tim03_*`・`tim04_plugin_state` 12 等。73 test result blocks・801 tests 全 ok・failed 0） |
+| `mise run test synvelis-player` | Windows 11 | 同上 | 0 | Passed（`pc_c6_oracle_pl` 8・`pc_c6_oracle_pl_rt`・`pc_c6_oracle_tr_dispatch` 8・`trace_c3_05(_rt)`・`tim03_*`・`tim04_plugin_state`・`tim04_l1/real_abi_state` は artifact-dependent で設計どおり ignored。64 test result blocks・415 tests 全 ok・failed 0） |
+| `mise run test synvelis-workspace` | Windows 11 | 同上 | 0 | Passed（`pc_c6_oracle_rec` 8・`pc_c6_oracle_ui` 7・`pc_c1`・`aut_01〜04`・`pc_a`・`uic5` 14・`uic5_04` 10・`rel_c5`・`sv47_controls`・`sf_05*` 等。47 test result blocks・552 tests 全 ok・failed 0） |
+| `mise run test-tim04-real-abi` | Windows 11 | 同上 | 0 | Passed（8/8 — 実 VST3/CLAP test_stateful/test_fault cdylib を production `PluginHost`/`PluginStateHost`/`PluginStateSession`/`DirectoryPluginStateStore` で実走。ruviform rev `b2526842` で再確認） |
+| `mise run test-pc-c4-l1` | Windows 11 | 同上 | 0 | Passed（`pc_c4_l1_real_abi_binding` 2/2・`pc_c4_l1_typed_rejects` 2/2・`pc_c4_l1_rt_contract` 2/2 — 実 VST3/CLAP cdylib × production composition/L1 path。typed rejects は VST3/CLAP 各 17/17 Pass。rt_contract は 24 measured blocks alloc=0・bounded queue/nonblocking verdict Pass） |
+| `mise run test-tim04-l1` | Windows 11 | 同上 | 0 | Passed（5/5 — `l1_permission_fault_matrix_real_rfst` 含む。stale oracle は `bcbfca16` で test-only 修復済み、evidence JSON の実操作記録は `7dd66fe3` で修正。検出経緯は `acceptance-ledger.md` refresh 節） |
 | `mise run test-tim04-offline-export-l1` | Windows 11 | 同上 | 0 | Passed（2/2 — VST3/CLAP test_stateful full export PCM bit-exact） |
 | `mise run check synvelis-player` | Windows 11 | 同上 | 0 | Passed（`cargo check --locked --all-targets`） |
 | `mise run lint synvelis-player` | Windows 11 | 同上 | 0 | Passed（`cargo clippy --locked --all-targets -p synvelis-player -- -D warnings`） |
@@ -116,23 +125,21 @@ real-ABI L1 lane の再実行可否を確認するために実施した。
 
 - `cargo fmt`/`clippy`/`test` の直接実行は反復中の補助証拠。
   canonical な記録は上表の `mise run` 行。
-- `mise run test-rt`・`check`/`lint`（変更 package なし）・
-  `check`/`lint` の `synvelis-workspace`: 変更は
-  `evidence/sv103/` docs と `synvelis-player` の
+- `mise run test-rt`・`check`/`lint` の `synvelis-workspace`:
+  変更は `evidence/sv103/` docs と `synvelis-player` の
   `#[ignore]`d artifact-dependent test file のみで
-  production code 非変更のため scoped 検証の対象外
-  （verify-workspace「文書のみの変更」条項に準拠。変更 test
-  file は `test-tim04-l1` lane と `mise run test
-  synvelis-player` の compile で検証済み。前回 slice と同じ
-  判断）。
+  production code 非変更だが、Judge REJECT 修正に伴う
+  再検証として `test-rt`・`check`/`lint synvelis-player`
+  を実行した（上表）。`check`/`lint` の
+  `synvelis-workspace` は未実行（変更なし — `test` のみ
+  証拠引用のため実行）。
 - real-ABI L1 lane（`test-pc-c4-l1`/`test-tim04-l1`/
   `test-tim04-real-abi`/`test-tim04-offline-export-l1`）は
-  本 slice で現行 HEAD `0ff4906d`・ruviform rev `b2526842`
-  で全て再実行した（上表）。`test-tim04-l1` は初回 Fail を
-  検出し、stale oracle を test-only で修復してから Pass を
-  確認した。`tim03_l1_*` transport/tempo/loop lane
-  （`evidence/sv127/`）は本 slice では再実行していない
-  （NotRun — 記録済み証拠を参照統合）。
+  本 slice で検証 SHA `7dd66fe3`・ruviform rev `b2526842`
+  で全て再実行した（上表）。`test-tim04-l1` は stale oracle
+  修復済み tree で 5/5 Pass。`tim03_l1_*` transport/tempo/
+  loop lane（`evidence/sv127/`）は本 slice では再実行して
+  いない（NotRun — 記録済み証拠を参照統合）。
 
 ## Expected vs Observed（refresh で再実測した fixture の代表例）
 
@@ -145,13 +152,13 @@ real-ABI L1 lane の再実行可否を確認するために実施した。
 | `pc_c6_oracle_pl.rs` 8 tests + `pc_c6_oracle_pl_rt.rs` | PL01〜08 の pin/typed reject/QueueFull/atomic/min-frame-offset/zero-misdelivery/boundary が宣言と一致・warm hot path alloc=0 | 全 assert 一致（9/9 pass） | Pass |
 | `pc_c6_oracle_ui.rs` 7 tests | UI01〜07 の relation view/nav/stale/2window/lifecycle/boundary marker が宣言と一致 | 全 assert 一致（7/7 pass） | Pass |
 | `tim04_real_abi_state.rs` 8 tests（`test-tim04-real-abi`） | 実 ABI test plugin の state quality/fault/corrupt blob/capability matrix が typed verdict で観測される | 8/8 pass（現行 ruviform rev `b2526842`） | Pass |
-| `tim04_l1_abi_state.rs` 5 tests（`test-tim04-l1`） | permission fault matrix の denied read が publish 前に fail-closed し success にならない | 初回 4/5（`l1_permission_fault_matrix_real_rfst` Fail — #907 ordering allocation で拒否点が前移動）。oracle 修復後 5/5 pass | Pass（修復後） |
+| `tim04_l1_abi_state.rs` 5 tests（`test-tim04-l1`） | permission fault matrix の denied read が publish 前に fail-closed し success にならない | 5/5 pass（検証 SHA `7dd66fe3` の修復済み tree で再実行。ManifestRead denial case の evidence JSON は publish 未到達を `publish_attempted:false`・`denied_phase` で記録） | Pass |
 
 ## 未検証（NotRun/Unsupported）— refresh 分
 
 - `tim03_l1_*` transport/tempo/loop/frame-offset lane
-  （`evidence/sv127/`）の現行 HEAD 再実行: NotRun
-  （記録済み証拠を参照統合 — 上記「補助証拠」参照）。
+  （`evidence/sv127/`）の検証 SHA `7dd66fe3` での再実行:
+  NotRun（記録済み証拠を参照統合 — 上記「補助証拠」参照）。
 - 実機 audio device・実 plugin GUI/native dock・実 OS GUI・
   両 consumer: `external-gates.md` 2026-12-10 節参照 —
   NotRun/external owner（変更なし）。

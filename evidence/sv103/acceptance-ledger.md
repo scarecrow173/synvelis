@@ -303,21 +303,30 @@ Scenario は NotRun/external owner として分離した。
 
 ## 2026-12-10 audit refresh — post-ledger real-ABI evidence 統合と現行 SHA 再検証
 
-Date: 2026-12-10。監査 refresh slice。2026-11-14 ledger
+Date: 2026-12-10（2026-12-11 に origin/main 取込後へ再実行・
+SHA 再束縛）。監査 refresh slice。2026-11-14 ledger
 （base `eac70aca`）以降に main へ merge された **real-ABI
 （ruviform#630 test plugin 実 VST3/CLAP cdylib）証拠**を
-行へ統合し、引用 headless fixture を現行 HEAD で再実測した。
+行へ統合し、引用 headless fixture を現行 tree で再実測した。
 判定語彙・分類規則は上記「判定ルール」を継承する。本
 addendum は既存行を Pass/accepted に書き換えない —
 real-ABI L1 lane の実測は in-process real-ABI の証拠であり、
 native dock・実 device・実 GUI・consumer 横断の Pass に
 昇格しない。
 
+2026-12-10 記録では `0ff4906d` を「origin/main HEAD」と記述
+したが、同 SHA は当時の merge-base であり main HEAD は
+`3fc0181f`、記録した lane 結果も oracle 修復前 base のもの
+ではなく修復込み tree のものであった（Judge REJECT 指摘）。
+2026-12-11 に `git merge origin/main` で `3fc0181f` を取り
+込み、全 lane を下記検証 SHA の tree で再実行した。
+
 ### 再計測環境
 
 | 項目 | 値 |
 | --- | --- |
-| Synvelis base SHA | `0ff4906d661aba6da670fb163f9ae63886fa183b`（origin/main HEAD = 本 slice base） |
+| Synvelis base SHA | `3fc0181fb5f09472a05ed790d7f2575622145781`（origin/main HEAD — 2026-12-11 に merge 取込。merge commit `3d390b6a`） |
+| Synvelis 検証 SHA | `7dd66fe39fcdbeb24e5417e7bbef6155233b1012`（上記 merge + test-only 修正。後続の evidence commit は docs のみでコード差分なし） |
 | Ruviform resolved SHA | `b252684211675b7bcc1f5cfd0a0611f7858d9165`（`Cargo.lock` git dep。ledger 当時 `fd1d4d5f…` から pin 更新済み） |
 | OS / CPU / FS | Windows 11 Pro 10.0.26300 / Intel Core i9-9900K / NTFS（G:） |
 | Toolchain | Rust `1.99.1`（mise 管理。CI pin は `1.99.0`）、edition 2024 |
@@ -363,7 +372,7 @@ native dock・実 OS window・実 device・商用 plugin の証拠
 | `mise run test synvelis-workspace` | Pass（`pc_c6_oracle_rec` 8・`pc_c6_oracle_ui` 7・`pc_c1`・`aut_01〜04`・`pc_a`・`uic5*`・`rel_c5`・`sv47_controls`・`sf_05*` 等） |
 | `mise run test-tim04-real-abi` | Pass（8/8 — 実 VST3/CLAP test_stateful/test_fault cdylib を production `PluginHost`/`PluginStateHost`/`PluginStateSession`/`DirectoryPluginStateStore` で実走。現行 ruviform rev `b2526842` で再確認） |
 | `mise run test-pc-c4-l1` | Pass（`pc_c4_l1_real_abi_binding` 2/2・`pc_c4_l1_typed_rejects` 2/2・`pc_c4_l1_rt_contract` 2/2 — 実 VST3/CLAP cdylib × production composition/L1 path。typed rejects VST3 は 17/17 Pass。rt_contract は 24 measured blocks alloc=0・bounded queue/nonblocking verdict Pass） |
-| `mise run test-tim04-l1` | Pass（5/5 — 初回実行で `l1_permission_fault_matrix_real_rfst` が Fail。下記「検出した stale oracle」参照。test-only 修復後に再実行して Pass） |
+| `mise run test-tim04-l1` | Pass（5/5 — 検証 SHA `7dd66fe3` の修復済み tree で再実行。stale oracle の検出・修復経緯は下記「検出した stale oracle」節） |
 | `mise run test-tim04-offline-export-l1` | Pass（2/2 — VST3/CLAP test_stateful full export PCM bit-exact） |
 | `mise run check synvelis-player` / `mise run lint synvelis-player` | Pass（変更 package の check/clippy -D warnings） |
 | `mise run test-rt` | Pass（workspace `rt_` filter 全 green） |
@@ -403,11 +412,18 @@ oracle の陳腐化であり、fail-closed 性自体は維持されている
   denial は allocation で `Store(PermissionDenied)` に
   fail-closed（publish 未試行 — より早い拒否点）。
 - evidence JSON の `verdict_basis` を case 別に記録。
+- 追加修正（`7dd66fe3`、Judge REJECT 指摘）: ManifestRead
+  denial case は ordering-key allocation で publish 未到達
+  なのに `publish_operation:"HeadUpdate"` と
+  `head_update+` fault_point を常時出力していたため、
+  実到達段階どおり `denied_operation`/`denied_phase:
+  ordering_key_allocation`/`publish_attempted:false` を
+  記録するよう修正（HeadRead reconcile case は不変）。
 
 修復後 `mise run test-tim04-l1` は 5/5 Pass
 （VST3/CLAP 両 format）。この修復により PC-X6・
 PC-C6-COMP05 が引用する plugin-state real-ABI lane の
-証拠は現行 HEAD で有効である。
+証拠は検証 SHA `7dd66fe3` の tree で有効である。
 
 ### 変更なしで維持する判定
 
@@ -420,8 +436,9 @@ PC-C6-COMP05 が引用する plugin-state real-ABI lane の
   Note/Clip/Tempo×drift 全組合せ fixture（workspace scope
   外）、PC-C5-UI01 の 3 view 単一 fixture、PC-X2 の
   mode×transport 全直積、REL07/X5 の絶対性能閾値。
-- real-ABI L1 lane は現行 HEAD `0ff4906d`・ruviform rev
-  `b2526842` で再実行した: `test-tim04-real-abi`（8/8）・
+- real-ABI L1 lane は検証 SHA `7dd66fe3`（origin/main
+  `3fc0181f` merge 済み tree）・ruviform rev `b2526842`
+  で再実行した: `test-tim04-real-abi`（8/8）・
   `test-pc-c4-l1`（各 2/2）・`test-tim04-l1`（5/5、stale
   oracle 修復後）・`test-tim04-offline-export-l1`（2/2）は
   全て Pass（上表）。`tim03_l1_*` transport/tempo/loop

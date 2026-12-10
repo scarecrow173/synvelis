@@ -160,7 +160,7 @@ plugin より強い証拠だが、native dock・実 device・実 GUI・
 | GUI-PC-01〜04 | sv114 real-os consumer catalog 5/5 pass（SV-OS-01〜05）を記録するが GUI-PC scenario ID は未実装 | 変更なし — 実 GUI Scenario は #114 NotRun |
 | その他全行 | 変更なし | 前掲の判定を維持 |
 
-## 2026-12-10 再検証
+## 2026-12-10 再検証（2026-12-11 再実行・SHA 再束縛）
 
 `acceptance-ledger.md`「再検証」節と同一結果: `mise run
 fmt-check`・`mise run check-ruviform-rev`（`sync-ui-deps`
@@ -168,8 +168,9 @@ fmt-check`・`mise run check-ruviform-rev`（`sync-ui-deps`
 `mise run check/lint synvelis-player`・`mise run test-rt`・
 real-ABI L1 lane 4 本（`test-tim04-real-abi` 8/8・
 `test-pc-c4-l1` 各 2/2・`test-tim04-l1` 5/5・
-`test-tim04-offline-export-l1` 2/2）が現行 HEAD `0ff4906d`・
-ruviform resolved `b2526842` で全て Pass。`test-tim04-l1` は
+`test-tim04-offline-export-l1` 2/2）が検証 SHA `7dd66fe3`
+（origin/main `3fc0181f` merge 済み tree）・ruviform
+resolved `b2526842` で全て Pass。`test-tim04-l1` は
 初回 Fail（#907 ordering-key allocation に対する stale
 oracle）を test-only で修復してから Pass — `acceptance-ledger.md`
 「検出した stale oracle」節参照。`tim03_l1_*` lane は
