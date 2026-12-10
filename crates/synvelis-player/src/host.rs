@@ -128,7 +128,11 @@ pub struct ProcessorControl {
     /// The node's non-RT control handle — its channel is dedicated
     /// to this generation's plugin instance, so staged transport
     /// commands can never reach another generation's plugin
-    /// (wrong-plugin 0 by construction).
+    /// (wrong-plugin 0 by construction). Its `install_plan` is the
+    /// upstream legacy/unstamped seam: plans carrying `ParamValue`
+    /// installed through it bypass `ParamTargetTable`/`ParamDispatch`
+    /// validation entirely, so parameter writes must go through
+    /// [`crate::ParamDispatch`] (see `tests/ctl_02.rs`'s boundary pin).
     pub control: PluginNodeControl,
     /// The `AttachConfig::frame_base` the node was bound with.
     /// [`PluginNodeControl::frame_base`] exposes the same verified
