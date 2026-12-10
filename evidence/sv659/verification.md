@@ -951,3 +951,26 @@ oracle は初回実行で `model_allows` の `target` null 取り扱いの潜在
 選択 Kani は WSL2 Ubuntu・Kani 0.68.0・CBMC 6.11.0・`KANI_JOBS=1` で、`top_level_authorization_scan_bounded` は 0/271 failed（1 unreachable）・4/4 cover・Verification Time 253.94861 秒・runner elapsed 420.722 秒だった。これは既存局所 proof の regression であり、public explicit-state oracle そのものの solver proof ではない。timeout/external stop/OOM は発生しなかった。
 
 検証開始時の worktree HEAD は `4d1d707c5278f6ad5ead4efb7f00d461f017616f`（PR #955 merge、slice 42 の PR #957 merge `7113d433` を含む）だった。証跡ファイル自身を含む commit の full head SHA はその commit 内容から自己参照できないため、本ファイルには base SHA を記録し、実際の PR head SHA は PR body と worker report に full length で記録する。全域 Sync Commit は更新しない。GW-P02/GW-P03/GW-P08 の serde parse 有限射影は前進したが、serde internals 全域・args semantics・受理 model の逆向き・AC3/AC6/AC12/AC13 が残るため Issue #659 は close しない。
+
+## slice 44 GW-P07 forbidden-key position explicit-state oracle
+
+[boundary](slice44-forbidden-position-explicit-state-boundary.md)、[lane logs](slice44-lanes/)、[final lane table](slice44-lane-results-final.tsv)、[mutation ledger](mutation-runs.jsonl)、[proof ledger](formal-proof-runs.jsonl) を参照する。slice 44 は GW-P07（`forbidden_keys_nested_under_args_not_rejected`）の残存領域「任意深さ」の有限射影と、top-level 限定分類契約の補完境界（管理対象 nested 位置・文字列値位置・優先順位）を deterministic finite explicit-state oracle `wire::wire_forbidden_position_explicit_state_oracle` で接続した。対象外は任意深さ・任意形状の args、`Gateway::bind` の args schema 解釈、raw JSON bytes、duplicate keys、深い/巨大 JSON、serde/Value internals、allocation failure、受理 model の逆向き、budget/revoke 並行性、liveness、製品全体保証である。
+
+atomic action は slice 43 と同じく immutable な `serde_json::Value` 1 個に対する 1 回の完全な `WireRequest::parse` とし、GW-P03 は受理行に test-local 独立 `model_allows` を 1 回照合した。有限状態は契約キー全 18 件（authority 13 + implicit target 5 の test-local literal）の位置分割で、`args` subtree 5 代表位置 × 18 = 90 row（全て受理、payload 6 種を key index で回転）、製品管理 owned nested object 12 site × 18 = 216 row（全て `MalformedRequest`、`Err` variant が `Authority`/`ImplicitTarget` なら行 mismatch で即失敗）、文字列値 leaf 11 代表位置 × 18 = 198 row（契約はキー位置のみを対象として受理）、優先順位・合成 14 row（top-level singleton 分類、top-level が args/nested に優先、nested deny が args 不透明性と独立に発火、未知 tag 位置 5、args が malformed request を救済しないこと、非文字列 leaf、複数深さ同時 args）の合計 518 row である。`position_sites` BTreeSet で 34 site の完全一致到達を要求する。
+
+3 つの一時 mutant を `crates/synvelis-gateway/src/wire.rs` に入れ、いずれも同 oracle が exit 101 で検出した。`M-SV44-GW-NESTED-AUTHORITY-LEAK`（`deny_extra_keys` が object キーを `scan_top_level_keys` にも掛ける変異）は `nested/capability/principal` 行で expected `Malformed` に対し `Authority("principal")` を観測し、nested 分類漏洩を検出した（[mutant](slice44-mutation-nested-authority-leak-mutant.txt)、exit 101、peak memory `unmeasured`）。`M-SV44-GW-ARGS-RECURSIVE-SCAN`（matrix が名指す再帰 scan 候補、`parse` が Value 全体を再帰 scan する変異）は `args/principal` 行で expected `Ok` に対し `Authority("principal")` を観測し、args 不透明性違反を検出した（[mutant](slice44-mutation-args-recursive-scan-mutant.txt)、exit 101）。`M-SV44-GW-NESTED-SCAN-BYPASS`（`parse` 内 4 系統 `deny_extra_keys` 除去、slice43 M2 と同型で diff blob sha も同一）は `nested/consistency.latest/principal` 行で serde が `{"kind":"latest","principal":null}` を黙って受理し、`model_allows` 違反として GW-P03 を検出した（[mutant](slice44-mutation-nested-scan-bypass-mutant.txt)、exit 101）。各 mutant の diff と sha256 を [nested-authority-leak](slice44-nested-authority-leak-mutation.diff)/[args-recursive-scan](slice44-args-recursive-scan-mutation.diff)/[nested-scan-bypass](slice44-nested-scan-bypass-mutation.diff) に記録した。revert 後の `src/wire.rs` sha256 は pre-mutation と同じ `3eaf03d43a3342749858e83a7c2343fa24c3cdac962b86230a0565d941b135f4` で、同 oracle は exit 0 だった（[post-revert](slice44-mutation-postrevert.txt)、peak memory `unmeasured`）。秒数は artifact mtime から復元した近似 wall-clock であり、いずれも mutant/revert それぞれの再コンパイルを含む。
+
+最終 canonical lane は次のとおり。peak memory は全件 `unmeasured`。
+
+| lane | exit / verdict | wall-clock seconds | artifact |
+| --- | --- | ---: | --- |
+| `mise run fmt-check` | 0 / Pass | 7 | [log](slice44-lanes/fmt-check-final.txt) |
+| `mise run check synvelis-gateway` | 0 / Pass | 2 | [log](slice44-lanes/check-gateway-final.txt) |
+| `mise run lint synvelis-gateway` | 0 / Pass | 2 | [log](slice44-lanes/lint-gateway-final.txt) |
+| `mise run test synvelis-gateway` | 0 / Pass | 12 | [log](slice44-lanes/test-gateway-final.txt) |
+| `mise run test-formal` | 0 / Pass | 8 | [log](slice44-lanes/test-formal-final.txt) |
+| `KANI_PACKAGE=synvelis-gateway KANI_HARNESS=wire::proofs::top_level_authorization_scan_bounded KANI_JOBS=1 mise run test-formal-kani` | 0 / Pass | 134 | [log](slice44-lanes/kani-top-scan.txt) |
+
+選択 Kani は WSL2 Ubuntu・Kani 0.68.0・CBMC 6.11.0・`KANI_JOBS=1` で、`top_level_authorization_scan_bounded` は 0/271 failed（1 unreachable）・4/4 cover・Verification Time 57.377525 秒・runner elapsed 132.531 秒だった。これは既存局所 proof の regression であり、position explicit-state oracle そのものの solver proof ではない。timeout/external stop/OOM は発生しなかった。
+
+検証開始時の worktree HEAD は `d39e78ba248a98ef77bae24708f3de1e409cc20c`（PR #962 merge）だった。証跡ファイル自身を含む commit の full head SHA はその commit 内容から自己参照できないため、本ファイルには base SHA を記録し、実際の PR head SHA は PR body と worker report に full length で記録する。全域 Sync Commit は更新しない。GW-P07 の位置有限射影は前進したが、任意深さの args・args schema 意味論・AC3/AC6/AC12/AC13 が残るため Issue #659 は close しない。

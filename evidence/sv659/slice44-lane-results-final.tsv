@@ -1,0 +1,6 @@
+fmt-check-final	0	7
+check-gateway-final	0	2
+lint-gateway-final	0	2
+test-gateway-final	0	12
+test-formal-final	0	8
+kani-top-scan	0	134
