@@ -8,3 +8,5 @@ ts	phase	decision	why	evidence	result
 2026-11-28T17:30:46Z	verification	role-only invalid snapshot rejection と positive control を含む canonical lane 結果を記録した	未実行と環境失敗を Pass と混同せず slice acceptance を追跡するため	evidence/sv122/send-level-role-oracle-verification.md	closed
 2026-12-10T13:54:09Z	implementation	parameter notice からの自動同期を consumer half として実装した	IR 残件の未達項目で、production の周期 drain が param notice を drain せず structural invalidation が consumer に届かなかったため	evidence/sv122/param-notice-autosync.md	open
 2026-12-10T13:54:09Z	verification	ctl_02 notice auto-sync test と全 lane の結果を記録した	未実行と環境失敗を Pass と混同せず slice acceptance を追跡するため	evidence/sv122/param-notice-autosync/	open
+2026-12-11T00:00:00Z	implementation	レビュー指摘を受け notice leg を pre-tick 分離し API を additive 化した	queued write が authority invalidate 前に stale ParamId へ dispatch され得る pump 順序と非 additive な API 変更が指摘されたため	evidence/sv122/param-notice-autosync.md	open
+2026-12-11T00:00:00Z	verification	修正後 head c3d8098a に対し全 lane を再実行し log hash を再生成した	evidence が未 commit 差分と base SHA のみに束縛され再現性を欠いていたため	evidence/sv122/param-notice-autosync/	open
