@@ -38,8 +38,8 @@ use ruviform_audio_plugin_bridge::{
 use ruviform_graph::NodeId;
 use ruviform_media_core::{DeliveryPolicy, InBlockTransportSupport, ScheduleBudget, TimeBase};
 use ruviform_plugin_core::{
-    BusDescriptor, BusDirection, BusRole, ParamInfo, ParameterEnumerationStatus, PluginFactory,
-    ProcessConfig,
+    BusDescriptor, BusDirection, BusRole, ParamInfo, ParamNotice, ParameterEnumerationStatus,
+    PluginFactory, ProcessConfig,
 };
 use ruviform_plugin_host::{
     EndpointBounds, HostCommand, HostError, HostReply, OutOfProcessSpec, PluginHandle, PluginHost,
@@ -47,7 +47,7 @@ use ruviform_plugin_host::{
 
 use synvelis_project::{
     BuildMode, PluginRef, PortDirection, PortRole, Processor, ProcessorBinding, ProcessorId,
-    RoutingFault, SemanticPort,
+    Project, RoutingFault, SemanticPort,
 };
 
 use crate::process_boundary::{
@@ -1021,9 +1021,15 @@ impl PluginReportDrain {
         Self { host }
     }
 
-    /// Runs one `drain_output_reports` pass for `endpoints` against
-    /// `dispatch` — generation/active-generation gating stays inside
-    /// the dispatcher; this handle only supplies the host borrow.
+    /// Runs one drain pass for `endpoints` against `dispatch` —
+    /// generation/active-generation gating stays inside the
+    /// dispatcher; this handle only supplies the host borrow. The
+    /// pass covers plugin→host output reports, the production
+    /// process-outcome channels and the parameter-notice channel
+    /// (CTL-02 notice auto-sync): a drained `RescanRequested`
+    /// re-queries the node's publication so structural invalidation
+    /// fails writes closed before any later enumeration. `project`
+    /// feeds the dispatch's authority-change handling on that leg.
     /// Returns the typed [`crate::ReportDrainReport`] verbatim.
     #[must_use]
     pub fn drain(
@@ -1032,6 +1038,7 @@ impl PluginReportDrain {
         endpoints: &[crate::plugin_state::PluginStateEndpoint],
         generation: u64,
         active_generation: Option<u64>,
+        project: &Project,
     ) -> crate::ReportDrainReport {
         let mut report = dispatch.drain_output_reports(
             endpoints,
@@ -1042,6 +1049,15 @@ impl PluginReportDrain {
             },
         );
         report.process_outcomes = dispatch.drain_process_outcomes(generation, active_generation);
+        report.param_notices = dispatch.drain_param_notices(
+            endpoints,
+            generation,
+            active_generation,
+            project,
+            &mut |handle: PluginHandle, out: &mut Vec<ParamNotice>| {
+                self.host.borrow_mut().drain_param_notices(handle, out)
+            },
+        );
         report
     }
 }

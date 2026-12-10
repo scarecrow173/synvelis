@@ -1852,22 +1852,30 @@ impl<B: SessionRoutingBackend + ProbeTracePort> SessionRoutingEngine<B> {
             .flatten()
     }
 
-    /// Runs one `drain_output_reports` pass against the
-    /// composition-registered [`PluginReportDrain`] (PC-C4 drain
-    /// slice, synvelis#101): the attached surface's own generation
-    /// names the endpoints and the routing-generation gate — the app
-    /// never fabricates a generation — and the RT-observed active
-    /// generation comes from `rt_status`. The typed
-    /// [`ReportDrainReport`] (including `generation_gated`/
-    /// `inactive_gated` evidence) is returned verbatim for
-    /// `note_control_drain`. Returns `None` when no control surface
-    /// is attached. Non-RT only — the host drain may allocate.
+    /// Runs one drain pass against the composition-registered
+    /// [`PluginReportDrain`] (PC-C4 drain slice, synvelis#101): the
+    /// attached surface's own generation names the endpoints and the
+    /// routing-generation gate — the app never fabricates a
+    /// generation — and the RT-observed active generation comes from
+    /// `rt_status`. The pass covers output reports, process outcomes
+    /// and parameter notices; `project` feeds the notice leg's
+    /// authority-change handling. The typed [`ReportDrainReport`]
+    /// (including `generation_gated`/`inactive_gated` evidence) is
+    /// returned verbatim for `note_control_drain`. Returns `None` when
+    /// no control surface is attached. Non-RT only — the host drain
+    /// may allocate.
     #[must_use]
-    pub fn control_drain_reports(&self, drain: &PluginReportDrain) -> Option<ReportDrainReport> {
+    pub fn control_drain_reports(
+        &self,
+        drain: &PluginReportDrain,
+        project: &Project,
+    ) -> Option<ReportDrainReport> {
         let generation = self.control_generation()?;
         let endpoints = self.plugin_state_handles(generation);
         let active = observed_active_generation(&self.rt_status());
-        self.with_control_dispatch(|dispatch| drain.drain(dispatch, &endpoints, generation, active))
+        self.with_control_dispatch(|dispatch| {
+            drain.drain(dispatch, &endpoints, generation, active, project)
+        })
     }
 
     /// The attached surface's verified attach-time frame base — the

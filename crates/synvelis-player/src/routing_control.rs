@@ -56,6 +56,15 @@
 //!   errors stay typed evidence. [`Self::observe_cycle`] is the
 //!   generation-scoped per-node projection half — the two never share
 //!   a drain.
+//! - **Parameter-notice invalidation.** [`Self::drain_param_notices`]
+//!   is the `PluginHost::drain_param_notices` consumer half on the
+//!   same cadence: a drained `RescanRequested` re-queries the node's
+//!   publication so upstream's conservative structural invalidation
+//!   reaches the surface as `Invalidated` — capability revoked,
+//!   queued writes discarded, bindings refreshed — before any later
+//!   enumeration runs. Other notice kinds never trigger a snapshot
+//!   query; re-enumeration stays an explicit quiesced control-plane
+//!   op.
 //!
 //! Non-RT only: attach/sync/drain run on the orchestration thread.
 //! Instance snapshots take precedence over legacy caller catalogs.
@@ -72,7 +81,8 @@ use ruviform_media_core::{
     media_time_ticks,
 };
 use ruviform_plugin_core::{
-    Event, EventKind, ParamInfo, ParamWriteMeans, ParameterEnumerationStatus, TimedParamEvent,
+    Event, EventKind, ParamInfo, ParamNotice, ParamWriteMeans, ParameterEnumerationStatus,
+    TimedParamEvent,
 };
 use ruviform_plugin_host::{HostError, PluginHandle, ReportDrain};
 use synvelis_project::trace::ProbeObservation;
@@ -674,6 +684,59 @@ pub struct ReportDrainReport {
     /// control-plane pass. This is observability only: no degradation,
     /// recovery, restart or UI policy is derived from it here.
     pub process_outcomes: ProcessOutcomeDrainReport,
+    /// Parameter-notice drain evidence collected on the same
+    /// control-plane pass — the invalidation half of the plugin→host
+    /// notice channel. A structural `RescanRequested` reaches this
+    /// surface as `Invalidated` before any later enumeration runs.
+    pub param_notices: ParamNoticeDrainReport,
+}
+
+/// Counters from one control-plane parameter-notice drain pass —
+/// the `PluginHost::drain_param_notices` consumer half. Draining
+/// records conservative structural invalidation upstream-side; this
+/// report records what the surface observed afterwards. Nothing here
+/// fabricates success: unavailable endpoints, host errors and gated
+/// generations stay typed.
+#[derive(Clone, Debug, Default)]
+pub struct ParamNoticeDrainReport {
+    /// `false` when no surface is attached — nothing drained.
+    pub attached: bool,
+    /// The surface's routing plan generation.
+    pub generation: u64,
+    /// `true` when `generation` did not name the surface — every
+    /// endpoint was refused before any drain ran.
+    pub generation_gated: bool,
+    /// `true` when `active_generation` did not match the surface —
+    /// notices stay queued plugin-side under the same gate deliveries
+    /// use; the next active drain still sees them.
+    pub inactive_gated: bool,
+    /// Endpoints answered [`ReportDrain::Drained`].
+    pub drained: usize,
+    /// Endpoints with no usable notice channel — `Unavailable`, a
+    /// stale handle or a converged-failed instance.
+    pub unavailable: usize,
+    /// Endpoints whose drain failed non-terminally or answered an
+    /// unknown [`ReportDrain`] variant — notices stay queued
+    /// plugin-side and the surface is untouched.
+    pub failed: usize,
+    /// `ParamNotice`s appended across all drained endpoints (every
+    /// kind — value reports, gesture edges, rescan requests, drops).
+    pub notices: usize,
+    /// Drained endpoints whose batch held at least one
+    /// `RescanRequested` — the only notice kind that can invalidate
+    /// the host publication, so only these re-query parameter status.
+    pub rescans: usize,
+    /// Nodes whose post-drain status query reported an authority
+    /// change or a sync error — queued writes for the processor were
+    /// discarded and surface bindings refreshed, matching
+    /// [`Self::sync`]'s authority-change handling.
+    pub authority_changed: Vec<ProcessorId>,
+    /// Endpoints skipped: the processor has no node surface on this
+    /// generation (static host connection or unvend control).
+    pub unrouted: usize,
+    /// Every `Err(HostError)` drain answer as `(processor, error)`;
+    /// `unavailable`/`failed` record how each was classified.
+    pub errors: Vec<(ProcessorId, HostError)>,
 }
 
 /// Result of [`RoutingControlDispatch::sync`].
@@ -1813,6 +1876,105 @@ impl RoutingControlDispatch {
                         }
                     }
                 }
+            }
+        }
+        self.surface = Some(surface);
+        report
+    }
+
+    /// Drains plugin→host parameter notices for `endpoints` — the
+    /// `PluginHost::drain_param_notices` consumer half — and reflects
+    /// publication invalidation into the attached surface before any
+    /// later enumeration runs (CTL-02 notice auto-sync).
+    ///
+    /// `endpoints`, `generation` and `active_generation` gate exactly
+    /// like [`Self::drain_output_reports`]: a foreign or RT-inactive
+    /// generation refuses the whole pass before any endpoint drains,
+    /// so notices stay queued plugin-side. `drain` is the caller's
+    /// host borrow — e.g.
+    /// `|handle, out| host.borrow_mut().drain_param_notices(handle, out)`
+    /// — injected as a seam so this surface stays host-type thin.
+    /// `project` feeds the same authority-change handling
+    /// [`Self::sync`] runs: queued writes for a changed processor are
+    /// discarded and surface bindings refreshed.
+    ///
+    /// Draining itself never scans — upstream records conservative
+    /// structural invalidation into the instance tracker, and only a
+    /// `RescanRequested` notice can do so. This method re-queries a
+    /// node's publication only when its drained batch held one, so a
+    /// `RescanRequested` reaches the consumer as `Invalidated` —
+    /// capability revoked, queued writes discarded, bindings
+    /// refreshed — while value reports, gesture edges, preset events
+    /// and flush/clear requests never trigger a snapshot query.
+    /// Re-enumeration stays an explicit quiesced control-plane op
+    /// ([`Self::reenumerate_parameters`]); this drain only fails
+    /// closed until it runs.
+    ///
+    /// Non-RT only — draining allocates and is driven from the control
+    /// cadence, never the audio callback.
+    pub fn drain_param_notices(
+        &mut self,
+        endpoints: &[PluginStateEndpoint],
+        generation: u64,
+        active_generation: Option<u64>,
+        project: &Project,
+        mut drain: impl FnMut(PluginHandle, &mut Vec<ParamNotice>) -> Result<ReportDrain, HostError>,
+    ) -> ParamNoticeDrainReport {
+        let mut report = ParamNoticeDrainReport::default();
+        let Some(mut surface) = self.surface.take() else {
+            return report;
+        };
+        report.attached = true;
+        report.generation = surface.generation;
+        if generation != surface.generation {
+            report.generation_gated = true;
+        } else if active_generation != Some(surface.generation) {
+            report.inactive_gated = true;
+        } else {
+            let mut notices = Vec::new();
+            let mut authority_changed = false;
+            for endpoint in endpoints {
+                let Some(node) = surface.nodes.get_mut(&endpoint.processor) else {
+                    report.unrouted += 1;
+                    continue;
+                };
+                notices.clear();
+                match drain(endpoint.handle, &mut notices) {
+                    Ok(ReportDrain::Drained) => {
+                        report.drained += 1;
+                        report.notices += notices.len();
+                        if !notices
+                            .iter()
+                            .any(|notice| matches!(notice, ParamNotice::RescanRequested { .. }))
+                        {
+                            continue;
+                        }
+                        report.rescans += 1;
+                        if Self::query_node_parameter_status(node) {
+                            report.authority_changed.push(endpoint.processor);
+                            authority_changed = true;
+                            Self::discard_queued_writes(
+                                &mut self.queue,
+                                project,
+                                endpoint.processor,
+                            );
+                        }
+                    }
+                    Ok(ReportDrain::Unavailable) => report.unavailable += 1,
+                    Ok(_) => report.failed += 1,
+                    Err(error) => {
+                        report.errors.push((endpoint.processor, error));
+                        if matches!(error, HostError::InvalidHandle | HostError::Failed) {
+                            report.unavailable += 1;
+                        } else {
+                            report.failed += 1;
+                        }
+                    }
+                }
+            }
+            if authority_changed {
+                let catalogs = surface.catalogs.clone();
+                Self::refresh_surface(&mut surface, project, &catalogs);
             }
         }
         self.surface = Some(surface);

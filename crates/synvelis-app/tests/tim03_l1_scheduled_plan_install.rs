@@ -451,7 +451,10 @@ fn click_law_json(
 fn process_json(setup: &ProductionSetup, block_frames: usize, boundary: u32) -> Value {
     let outcome_drain = setup
         .engine
-        .control_drain_reports(&setup.report_drain)
+        .control_drain_reports(
+            &setup.report_drain,
+            setup.app.workspace().session().project(),
+        )
         .expect("production process-outcome drain surface");
     let mut physical_calls: Vec<_> = outcome_drain
         .process_outcomes

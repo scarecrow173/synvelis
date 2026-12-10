@@ -1108,6 +1108,34 @@ fn tick_report_json(report: &TickReport) -> Value {
 /// each typed `(processor, HostError)` pair (the error renders as
 /// debug text — `HostError` has no contract serde).
 fn report_drain_json(report: &ReportDrainReport) -> Value {
+    let notices = &report.param_notices;
+    let param_notices = json!({
+        "attached": notices.attached,
+        "generation": notices.generation,
+        "generation_gated": notices.generation_gated,
+        "inactive_gated": notices.inactive_gated,
+        "drained": notices.drained,
+        "unavailable": notices.unavailable,
+        "failed": notices.failed,
+        "notices": notices.notices,
+        "rescans": notices.rescans,
+        "authority_changed": notices
+            .authority_changed
+            .iter()
+            .map(|processor| processor.to_tagged())
+            .collect::<Vec<_>>(),
+        "unrouted": notices.unrouted,
+        "errors": notices
+            .errors
+            .iter()
+            .map(|(processor, error)| {
+                json!({
+                    "processor": processor.to_tagged(),
+                    "error": format!("{error:?}"),
+                })
+            })
+            .collect::<Vec<_>>(),
+    });
     json!({
         "attached": report.attached,
         "generation": report.generation,
@@ -1132,6 +1160,7 @@ fn report_drain_json(report: &ReportDrainReport) -> Value {
                 })
             })
             .collect::<Vec<_>>(),
+        "param_notices": param_notices,
     })
 }
 
@@ -3047,7 +3076,11 @@ impl SynvelisApp {
         ) else {
             return;
         };
-        if let Some(report) = engine.control_drain_reports(&drain) {
+        let report = {
+            let project = self.workspace.session().project();
+            engine.control_drain_reports(&drain, project)
+        };
+        if let Some(report) = report {
             self.note_control_drain(report);
         }
     }

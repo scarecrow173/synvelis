@@ -542,6 +542,93 @@ fn failed_rescan_revokes_old_authority_and_discards_queued_writes() {
     assert!(instances.lock().unwrap()[0].lock().unwrap().is_empty());
 }
 
+/// CTL-02 notice auto-sync: a plugin-originated structural rescan
+/// notice drained on the control cadence invalidates the published
+/// parameter authority with no explicit re-enumeration — the surface
+/// observes `Invalidated`, old capability tokens die, queued writes
+/// are discarded and bindings drop before any later scan runs.
+#[test]
+fn param_notice_drain_invalidates_authority_without_rescan() {
+    let root = scratch("notice-autosync");
+    let (mut controller, media, processor, _) = plugin_project(&root);
+    let target = add_plugin_param(&mut controller, processor, "gain", 7);
+    let revision = controller.live_revision();
+    let project = controller.live();
+    let fail_scan = Arc::new(AtomicBool::new(false));
+    let (adapter, instances) = rec_host_with_scan(Some(Arc::clone(&fail_scan)));
+    let host = adapter.host();
+    let mut engine = new_engine();
+    engine.set_processor_host(Box::new(adapter));
+    let prepared = engine
+        .prepare(
+            &request(1, revision),
+            project,
+            revision,
+            deps_default(project, &media),
+        )
+        .unwrap()
+        .expect_built();
+    engine.publish(prepared, project, revision).unwrap();
+    engine.run(1, PumpPolicy::Every(1)).unwrap();
+    let mut dispatch =
+        RoutingControlDispatch::attach(&mut engine, 1, project, &catalog(processor)).unwrap();
+    assert!(dispatch.binding(target).is_some());
+    assert_eq!(
+        dispatch.fast_control(project, fast_write(target, 300, 0.9, revision), None),
+        FastControlOutcome::Queued { depth: 1 }
+    );
+    fail_scan.store(true, Ordering::Relaxed);
+
+    // The drain itself is the only consumer act — no
+    // `reenumerate_parameters` call stands between the notice and the
+    // invalidation.
+    let endpoints = engine.plugin_state_handles(1);
+    let active = active_generation(&engine);
+    let report = dispatch.drain_param_notices(&endpoints, 1, active, project, |handle, out| {
+        host.borrow_mut().drain_param_notices(handle, out)
+    });
+    assert!(report.attached);
+    assert!(!report.generation_gated);
+    assert!(!report.inactive_gated);
+    assert_eq!(report.drained, 1);
+    assert_eq!(report.notices, 1);
+    assert_eq!(report.rescans, 1);
+    assert_eq!(report.authority_changed, [processor]);
+    assert_eq!(report.errors, [] as [(ProcessorId, HostError); 0]);
+
+    assert!(matches!(
+        dispatch.parameter_status(processor),
+        Some(ParameterEnumerationStatus::Invalidated { .. })
+    ));
+    assert_eq!(dispatch.queue_depth(), 0);
+    assert!(dispatch.binding(target).is_none());
+    assert_eq!(
+        dispatch.fast_control(project, fast_write(target, 300, 0.8, revision), active),
+        FastControlOutcome::Blocked(FastControlBlockKind::Lowering)
+    );
+
+    // The fixture re-signals while armed: the second pass drains the
+    // notice again but the publication is already `Invalidated`, so
+    // no new authority change is reported and nothing is re-discarded
+    // — the fail-closed state holds until an explicit scan.
+    let report = dispatch.drain_param_notices(&endpoints, 1, active, project, |handle, out| {
+        host.borrow_mut().drain_param_notices(handle, out)
+    });
+    assert_eq!(report.drained, 1);
+    assert_eq!(report.notices, 1);
+    assert_eq!(report.rescans, 1);
+    assert_eq!(report.authority_changed, [] as [ProcessorId; 0]);
+    assert!(matches!(
+        dispatch.parameter_status(processor),
+        Some(ParameterEnumerationStatus::Invalidated { .. })
+    ));
+    assert_eq!(dispatch.queue_depth(), 0);
+    assert!(dispatch.binding(target).is_none());
+
+    engine.run(4, PumpPolicy::Every(1)).unwrap();
+    assert!(instances.lock().unwrap()[0].lock().unwrap().is_empty());
+}
+
 // ---------------------------------------------------------------- tests
 
 /// CTL-02-ACC-01: seeded strip channel params are the persisted Host
