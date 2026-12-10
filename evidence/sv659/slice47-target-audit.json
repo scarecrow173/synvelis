@@ -13,7 +13,7 @@
     "pass_rows": 210,
     "required_or_notrun_rows": 313,
     "fail_rows": 0,
-    "basis": "slice39 coverage audit の merged coverage を直接使う。slice40〜46 は authorization/recovery 系で trailing replay matrix を変更していないため、slice39 merged coverage をそのまま baseline にする。新たな historical artifact correction はない",
+    "basis": "slice39 coverage audit の merged coverage を直接使う。slice40〜46 は authorization/recovery 系で trailing replay matrix を変更していないため、slice39 merged coverage をそのまま baseline にする。slice47-target-audit.json 自体に freeze sequencing の訂正を適用した（slice47-target-audit-correction.md 参照）",
     "remaining_short_tail_required_notrun": 230,
     "remaining_short_tail_required_notrun_by_tail": {
       "T00": 8,
@@ -53,7 +53,7 @@
         "trailing::outcomes::p15_t00::first_sequence_gap",
         "trailing::outcomes::p15_t00::first_accepted"
       ],
-      "target_validity": "source trailing fixed-length parent exists=True; outcome macro invocation absent=False; not Pass済み・削除済み・意味変更済み at freeze"
+      "target_validity": "source trailing fixed-length parent exists=True; outcome macro invocation absent=True at base 5ca9b012 (git show verified); absent=False at freeze-time worktree which already held the pending uncommitted invocations; not Pass済み・削除済み・意味変更済み at freeze"
     },
     {
       "parent": "trailing::p02::t08",
@@ -73,7 +73,7 @@
         "trailing::outcomes::p02_t08::first_sequence_gap",
         "trailing::outcomes::p02_t08::first_accepted"
       ],
-      "target_validity": "source trailing fixed-length parent exists=True; outcome macro invocation absent=False; not Pass済み・削除済み・意味変更済み at freeze"
+      "target_validity": "source trailing fixed-length parent exists=True; outcome macro invocation absent=True at base 5ca9b012 (git show verified); absent=False at freeze-time worktree which already held the pending uncommitted invocations; not Pass済み・削除済み・意味変更済み at freeze"
     },
     {
       "parent": "trailing::p05::t14",
@@ -93,7 +93,7 @@
         "trailing::outcomes::p05_t14::first_sequence_gap",
         "trailing::outcomes::p05_t14::first_accepted"
       ],
-      "target_validity": "source trailing fixed-length parent exists=True; outcome macro invocation absent=False; not Pass済み・削除済み・意味変更済み at freeze"
+      "target_validity": "source trailing fixed-length parent exists=True; outcome macro invocation absent=True at base 5ca9b012 (git show verified); absent=False at freeze-time worktree which already held the pending uncommitted invocations; not Pass済み・削除済み・意味変更済み at freeze"
     }
   ],
   "child_shard_freeze": [
@@ -182,7 +182,7 @@
     "outcomes_rs_sha256": "F32B2BF25F2F16D2A3828F27518539D946686417DA1EF9F49879CC4FAD7CB4D2",
     "frame_outcome_rs_sha256": "E552A5A33A60FCDE668EBFE6F855A72E800BFDEABB295DB13079CC36717B2D5A"
   },
-  "frozen_before_proof_code_change": true,
+  "frozen_before_proof_code_change": false,
   "coverage_expectation_if_all_9_children_pass": {
     "rows": 529,
     "pass_rows": 219,
@@ -324,5 +324,14 @@
       "filter": "trailing::outcomes::p14_t00::first_bad_checksum"
     }
   ],
-  "regression_exact_filter_count": 33
+  "regression_exact_filter_count": 33,
+  "hashes_at_base_origin_main": {
+    "journal_rs_sha256": "199FED50FEC4AD41B92D9246F4C04ECF95F35AD3F66FDE260C54F0A34D1EF0AC",
+    "main_rs_sha256": "998425BAA3A0DA91EC7CFD2BE5735FD81E4BE48C0EB5DCA866E733BF1E7E581E",
+    "trailing_rs_sha256": "A357A56DF4D0B6F500161382CF71A5C4D88CB376173AD97B03D7EF881EC47911",
+    "outcomes_rs_sha256": "2C44B9075DD9D9CA537380C39F2CBF97976DF90D64890E26E13ED9F3B0A4C9C4",
+    "frame_outcome_rs_sha256": "E552A5A33A60FCDE668EBFE6F855A72E800BFDEABB295DB13079CC36717B2D5A"
+  },
+  "freeze_sequencing_note": "freeze は outcomes.rs への3 invocation 追加後・commit 前の worktree で実行された（generated_at 2026-12-10T19:39Z, HEAD=5ca9b012）。したがって hashes_at_freeze.outcomes_rs_sha256 は post-change hash であり、absent 判定は freeze 時 worktree では False だった。pre-slice での absent=True は base commit 5ca9b012 の outcomes.rs（sha256 2C44B9075DD9D9CA…）に対して git show で検証済みで、3 invocation は 0 件である。freeze は proof lane 実行前ではあったが harness 編集後であり、「frozen_before_proof_code_change」は False に訂正する。詳細は slice47-target-audit-correction.md を参照",
+  "correction": "slice47-target-audit-correction.md"
 }

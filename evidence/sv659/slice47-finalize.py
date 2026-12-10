@@ -375,7 +375,7 @@ def main():
         "slice39_baseline_pass_rows": 210,
         "slice39_baseline_required_notrun_rows": 313,
         "slice39_baseline_fail_rows": 0,
-        "baseline_note": "slice39 coverage audit の merged coverage を直接使う。slice40〜46 は authorization/recovery 系で trailing replay matrix を変更していないため、slice39 merged coverage をそのまま baseline にする。新たな historical artifact correction はない",
+        "baseline_note": "slice39 coverage audit の merged coverage を直接使う。slice40〜46 は authorization/recovery 系で trailing replay matrix を変更していないため、slice39 merged coverage をそのまま baseline にする。slice39 baseline への historical artifact correction はない。slice47-target-audit.json の freeze sequencing 訂正は slice47-target-audit-correction.md に記録する",
         "replacement_parent_rows": 3,
         "replacement_child_rows": 9,
         "merged_rows": rows,
@@ -563,7 +563,7 @@ K-GJ-01 全域、44 byte 超、cap 近傍、allocation failure、file/FS/recover
 
 ## coverage accounting
 
-baseline は slice39 coverage audit の 523 rows・210 Pass / 313 Required-or-NotRun / 0 Fail を直接使う。slice40〜46 は authorization/recovery 系で trailing replay matrix を変更していないため、slice39 merged coverage をそのまま baseline にする。新たな historical artifact correction はない。
+baseline は slice39 coverage audit の 523 rows・210 Pass / 313 Required-or-NotRun / 0 Fail を直接使う。slice40〜46 は authorization/recovery 系で trailing replay matrix を変更していないため、slice39 merged coverage をそのまま baseline にする。slice39 baseline への historical artifact correction はない。slice47-target-audit.json の freeze sequencing 訂正は slice47-target-audit-correction.md に記録する。
 
 親3行を外し子9行を加える。actual verdict に従う merged coverage は {rows} rows・{pass_rows} Pass / {required_notrun} Required-or-NotRun / {fail_count} Fail で、short-tail Required/NotRun は {remaining_short_tail} 件である。親/子/diagnostic run、solo rerun、control、solver probe、mutation run は coverage に二重計上しない。
 

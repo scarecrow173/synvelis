@@ -1,11 +1,11 @@
 {
   "schema": "syn.sv659.slice47-coverage-audit/v1",
-  "generated_at": "2026-12-10T22:19:33.312050Z",
+  "generated_at": "2026-12-10T22:43:43.255752Z",
   "slice39_baseline_rows": 523,
   "slice39_baseline_pass_rows": 210,
   "slice39_baseline_required_notrun_rows": 313,
   "slice39_baseline_fail_rows": 0,
-  "baseline_note": "slice39 coverage audit の merged coverage を直接使う。slice40〜46 は authorization/recovery 系で trailing replay matrix を変更していないため、slice39 merged coverage をそのまま baseline にする。新たな historical artifact correction はない",
+  "baseline_note": "slice39 coverage audit の merged coverage を直接使う。slice40〜46 は authorization/recovery 系で trailing replay matrix を変更していないため、slice39 merged coverage をそのまま baseline にする。slice39 baseline への historical artifact correction はない。slice47-target-audit.json の freeze sequencing 訂正は slice47-target-audit-correction.md に記録する",
   "replacement_parent_rows": 3,
   "replacement_child_rows": 9,
   "merged_rows": 529,

@@ -1,6 +1,6 @@
 # slice47 report — K-GJ-01 gateway replay proof decomposition
 
-生成時刻: 2026-12-10T22:19:33.312050Z
+生成時刻: 2026-12-10T22:43:43.255752Z
 
 ## 対象と保証範囲
 
@@ -19,7 +19,7 @@ K-GJ-01 全域、44 byte 超、cap 近傍、allocation failure、file/FS/recover
 
 ## coverage accounting
 
-baseline は slice39 coverage audit の 523 rows・210 Pass / 313 Required-or-NotRun / 0 Fail を直接使う。slice40〜46 は authorization/recovery 系で trailing replay matrix を変更していないため、slice39 merged coverage をそのまま baseline にする。新たな historical artifact correction はない。
+baseline は slice39 coverage audit の 523 rows・210 Pass / 313 Required-or-NotRun / 0 Fail を直接使う。slice40〜46 は authorization/recovery 系で trailing replay matrix を変更していないため、slice39 merged coverage をそのまま baseline にする。slice39 baseline への historical artifact correction はない。slice47-target-audit.json の freeze sequencing 訂正は slice47-target-audit-correction.md に記録する。
 
 親3行を外し子9行を加える。actual verdict に従う merged coverage は 529 rows・219 Pass / 310 Required-or-NotRun / 0 Fail で、short-tail Required/NotRun は 227 件である。親/子/diagnostic run、solo rerun、control、solver probe、mutation run は coverage に二重計上しない。
 

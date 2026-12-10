@@ -38,9 +38,6 @@ def main():
     trailing = (ROOT / "crates/synvelis-gateway/tests/formal_journal/trailing.rs").read_text(
         encoding="utf-8"
     )
-    outcomes = (
-        ROOT / "crates/synvelis-gateway/tests/formal_journal/trailing/outcomes.rs"
-    ).read_text(encoding="utf-8")
     parents = [
         {
             "parent": "trailing::p15::t00",
@@ -73,6 +70,16 @@ def main():
             "cost_risk": "medium",
         },
     ]
+    base_outcomes_bytes = subprocess.check_output(
+        ["git", "show", f"{base}:crates/synvelis-gateway/tests/formal_journal/trailing/outcomes.rs"],
+        cwd=ROOT,
+    )
+    base_outcomes = base_outcomes_bytes.decode("utf-8")
+    base_outcomes_hash = hashlib.sha256(base_outcomes_bytes).hexdigest().upper()
+    outcomes_path = Path(
+        "crates/synvelis-gateway/tests/formal_journal/trailing/outcomes.rs"
+    )
+    outcomes_hash = hashlib.sha256(outcomes_path.read_bytes()).hexdigest().upper()
     for parent in parents:
         module = parent["module"]
         parent["child_shards"] = [
@@ -81,10 +88,10 @@ def main():
             f"trailing::outcomes::{module}::first_accepted",
         ]
         parent_exists = f"t{parent['T']:02d}: {parent['T']}" in trailing
-        absent = f"short_tail_outcomes!({module}" not in outcomes
+        absent = f"short_tail_outcomes!({module}" not in base_outcomes
         parent["target_validity"] = (
             f"source trailing fixed-length parent exists={parent_exists}; "
-            f"outcome macro invocation absent={absent}; "
+            f"outcome macro invocation absent={absent} at base {base[:8]}; "
             "not Pass済み・削除済み・意味変更済み at freeze"
         )
 
@@ -224,7 +231,7 @@ def main():
                 Path("crates/synvelis-gateway/tests/formal_journal/frame_outcome.rs")
             ),
         },
-        "frozen_before_proof_code_change": True,
+        "frozen_before_proof_code_change": outcomes_hash == base_outcomes_hash,
         "coverage_expectation_if_all_9_children_pass": {
             "rows": 529,
             "pass_rows": 219,
