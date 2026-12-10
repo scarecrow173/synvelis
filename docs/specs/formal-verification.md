@@ -730,3 +730,18 @@ $env:KANI_PACKAGE='synvelis-gateway'; $env:KANI_HARNESS='policy::proofs::scoped_
 `scoped_effects_public_explicit_state_oracle` は immutable snapshot 上の 1 回の完全な `GrantPolicy::evaluate_effects` を atomic action とし、Exact scope mask 2 resource、target resource 4 値、read/write/delete 各 position 5 値、unsupported、disclosure/transfer presence × allowance の 64,000 row を handwritten truth table と照合する。`scoped_effects_denial` を oracle から呼ばず、RequestApply の非消費も確認する。selective Kani は既存の局所 ordering proof regression であり、public oracle そのものの solver proof ではない。
 
 この Pass を Dynamic/Snapshot、複数 resource cardinality/dedup、create/placement、effect 導出、real prepared effects、serde internals、budget/revoke 並行性、liveness、製品全体の authorization 保証へ転用しない。詳細な atomic action と残り Deferred property の有限境界は [slice 41 boundary](../../evidence/sv659/slice41-authorization-explicit-state-boundary.md) を参照する。
+
+## synvelis#659 slice 42 GP-P11 repeat/dedup public explicit-state oracle
+
+slice 42 は GP-P11（`coverage_stable_under_repeat_and_dedup`）の公開合成を deterministic finite explicit-state oracle で接続する。正規実行は次である。
+
+```powershell
+mise run test synvelis-gateway coverage_repeat_dedup_public_explicit_state_oracle
+mise run test-formal
+$env:KANI_PACKAGE='synvelis-gateway'; $env:KANI_HARNESS='policy::proofs::scoped_effects_denial_bounded'; $env:KANI_JOBS='1'; mise run test-formal-kani
+$env:KANI_PACKAGE='synvelis-gateway'; $env:KANI_HARNESS='policy::proofs::stage_consumption_request_bounded'; $env:KANI_JOBS='1'; mise run test-formal-kani
+```
+
+`coverage_repeat_dedup_public_explicit_state_oracle` は immutable snapshot 上の 1 回の完全な `GrantPolicy::evaluate_effects` を atomic action とし、scope 11 行（Exact mask 8 + Dynamic `max_members` ∈ {None, 1, 2}）× target 17 行（`ResourceSet` id 列 16 + None-target runtime control 1）× effect 96 行（read 6 × write 4 × delete 4）の 17,952 row、各 row で dedup 済み・重複 1 回目・重複 2 回目の 3 evaluation × 8 stage、合計 430,848 evaluations を handwritten expectation と照合する。fixture capability に `ResourceSet` target が無いため、公開 `schemas_mut`/`register_capability` seam で test-only capability `synvelis.test.bulk-note` を登録し、real `parse_wire` + `bind` で重複を保持した `OperationTarget::ResourceSet.resources` を作る。oracle は production の coverage helper を呼ばず、repeat stability・dedup invariance（target 側・effects 側）・decision の handwritten 一致・Commit stage の正確な 1 unit 消費を確認する。Dynamic counter は 1 evaluation 内で target と effects に共有されるため、合算 cap 超過 row が counter 合成を証明する。
+
+この Pass を Dynamic `max_members` 以外の次元、Snapshot、related graph traversal、creates/placement、effect 導出、real prepared effects、serde internals、budget/revoke 並行性、liveness、製品全体の authorization 保証へ転用しない。詳細な atomic action と除外領域は [slice 42 boundary](../../evidence/sv659/slice42-coverage-dedup-explicit-state-boundary.md) を参照する。

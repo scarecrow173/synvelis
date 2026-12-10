@@ -1591,7 +1591,7 @@
       "bounds": "現行 64 cases、Exact の単一 resource を 1 回または 3 回 reads に含める。Dynamic max_members・集合 cardinality の BE なし",
       "abstractions": "入力の重複有無だけを変える。target と effects の overlap を別検査",
       "required_assurance_kind": "Property Tested",
-      "classification": "Deferred BE",
+      "classification": "Deferred BE・public finite oracle Pass",
       "classification_reason": "共有 counter と集合の意味を維持する局所化後に代数的な BE を再評価",
       "residual_risks": "later-created、after-state、related traversal の複合ケース",
       "independent_oracle": "metamorphic: 重複有無と同一再評価で reason も含む decision 一致。dedup 無効化の負例候補。",
@@ -1627,6 +1627,14 @@
         {
           "path": "docs/designs/issue-659-verification-redesign.md",
           "heading": "7.10 slice 41 Authorization explicit-state/property oracle"
+        },
+        {
+          "path": "docs/designs/issue-659-verification-redesign.md",
+          "heading": "7.11 slice 42 GP-P11 repeat/dedup explicit-state oracle"
+        },
+        {
+          "path": "docs/specs/formal-verification.md",
+          "heading": "synvelis#659 slice 42 GP-P11 repeat/dedup public explicit-state oracle"
         }
       ],
       "test_spec_refs": [
@@ -1637,14 +1645,24 @@
         {
           "path": "docs/test-specs/issue-659-verification-redesign.md",
           "heading": "slice 41 Authorization explicit-state/property oracle"
+        },
+        {
+          "path": "docs/test-specs/issue-659-verification-redesign.md",
+          "heading": "slice 42 GP-P11 repeat/dedup explicit-state oracle"
         }
       ],
-      "proof_verdict": "NotRun",
+      "proof_verdict": "Pass（repeat/dedup public explicit-state oracle; 17,952 rows × 8 stages × 3 evals = 430,848 evaluations; ResourceSet target dedup・effects dedup・Dynamic max_members cap 合成を handwritten expectation と照合。Dynamic 他次元/Snapshot/related traversal/creates/effect 導出/budget-revoke 並行性/liveness は対象外）",
       "slice_41_residual_boundary": {
         "atomic_action": "1 回の完全な evaluation。repeat は action 同士の順列で、action 内へ mutation を挟まない。",
         "finite_boundary": "Exact duplicate/overlap と Dynamic max_members の 1/2 resource 射影を分離する。",
         "excluded_regions": "BTreeSet internals、関連グラフ全域、並行 store mutation、budget/revoke 並行性。"
-      }
+      },
+      "slice_42_tests": [
+        "coverage_repeat_dedup_public_explicit_state_oracle"
+      ],
+      "slice_42_atomic_action": "immutable な store/oracle/clock snapshot に対する 1 回の完全な GrantPolicy::evaluate_effects。action 内へ budget/revoke/store mutation を interleave しない。repeat は action 同士の順列で、action 内へ mutation を挟まない。",
+      "slice_42_finite_boundary": "scope 11 行（Exact mask 8 + Dynamic max_members {None,1,2}）× target 17 行（ResourceSet id 列 16 + None-target runtime control 1）× effect 96 行（read 6 × write 4 × delete 4）= 17,952 row。各 row で dedup 済み・重複1回目・重複2回目の 3 evaluation × 8 stage。",
+      "slice_42_exclusions": "Dynamic max_members 以外の次元、Snapshot、related graph traversal、creates/placement、effect 導出、real prepared effects、serde/Value internals、budget/revoke 並行性、liveness、製品全体保証。"
     },
     {
       "property_id": "GP-P12",
@@ -1795,5 +1813,16 @@
     "scope": "GP-P08/GP-P10 の Exact-scope public composition（target resource を含む）。残り Deferred property は boundary table で atomic action と有限射影を固定。",
     "exclusions": "Dynamic/Snapshot、複数 resource cardinality/dedup、create/placement、effect 導出、real prepared effects、serde/Value internals、budget/revoke 並行性、liveness、製品全体保証。",
     "finite_dimensions": "Exact scope mask 2 resource（4 値）× target resource 4 値（member A/member B/known outside/unresolved）× read/write/delete 各 position 5 値（absent/member A/member B/known outside/unresolved）× unsupported flag × ExternalDisclosure presence × allowance × ProviderTransfer presence × allowance = 64,000 row。production の target preflight → effects → stage gate 順序に従い、uncovered target は effects 欠陥に優先し、effects 内では unsupported が支配する。"
+  },
+  "slice_42": {
+    "branch": "scarecrow173/sv659-auth-residual",
+    "boundary": "evidence/sv659/slice42-coverage-dedup-explicit-state-boundary.md",
+    "atomic_action": "immutable な store/oracle/clock snapshot に対する 1 回の完全な GrantPolicy::evaluate_effects。action 内へ budget/revoke/store mutation を interleave しない。repeat は action 同士の順列。",
+    "implemented_oracle": "coverage_repeat_dedup_public_explicit_state_oracle",
+    "finite_rows": 17952,
+    "evaluations": 430848,
+    "scope": "GP-P11 の repeat/dedup 公開合成（ResourceSet target dedup + effects read/write/delete dedup + Exact/Dynamic max_members scope）。残り Deferred property は slice 41 boundary のまま。",
+    "exclusions": "Dynamic max_members 以外の次元、Snapshot、related graph traversal、creates/placement、effect 導出、real prepared effects、serde/Value internals、budget/revoke 並行性、liveness、製品全体保証。",
+    "finite_dimensions": "scope 11 行（Exact mask 8 + Dynamic max_members {None,1,2}）× target 17 行（ResourceSet id 列 16 + None-target runtime control 1）× effect 96 行（read 6 × write 4 × delete 4）= 17,952 row。各 row で dedup 済み・重複1回目・重複2回目の 3 evaluation × 8 stage = 430,848 evaluations。Dynamic counter は 1 evaluation 内で target と effects に共有される。"
   }
 }

@@ -1,0 +1,64 @@
+[fmt-check] $ node tools/cargo-fmt-batched.mjs --check
+cargo-fmt-batched: 411 target roots, 1 editions, 2 rustfmt batches
+Diff in \\?\G:\orca\workspaces\synvelis\sv659-auth-residual\crates\synvelis-gateway\tests\formal_journal\policy.rs:1981:
+         &[b, u],
+         &[a, b, c, d, u],
+     ];
+[31m-    let read_choices: [Vec<ResourceRef>; 6] = [
+[0m[31m-        vec![],
+[0m[31m-        vec![a],
+[0m[31m-        vec![a, a],
+[0m[31m-        vec![a, b, d],
+[0m[31m-        vec![c],
+[0m[31m-        vec![u],
+[0m[31m-    ];
+[0m[32m+    let read_choices: [Vec<ResourceRef>; 6] =
+[0m[32m+        [vec![], vec![a], vec![a, a], vec![a, b, d], vec![c], vec![u]];
+[0m     let write_choices: [Vec<ResourceRef>; 4] = [vec![], vec![a], vec![b, b], vec![c]];
+     let delete_choices: [Vec<ResourceRef>; 4] = [vec![], vec![a], vec![d, d], vec![u]];
+
+Diff in \\?\G:\orca\workspaces\synvelis\sv659-auth-residual\crates\synvelis-gateway\tests\formal_journal\policy.rs:2109:
+                         let expected = oracle_expect(model, &touched, &covered);
+
+                         for stage in ALL_STAGES {
+[31m-                            let spend_before =
+[0m[31m-                                rig.observed.spend_calls.load(Ordering::Relaxed);
+[0m[32m+                            let spend_before = rig.observed.spend_calls.load(Ordering::Relaxed);
+[0m                             let dedup_decision = rig.policy.evaluate_effects(
+                                 &case.deduplicated,
+                                 stage,
+Diff in \\?\G:\orca\workspaces\synvelis\sv659-auth-residual\crates\synvelis-gateway\tests\formal_journal\policy.rs:2129:
+                                 &case.descriptor,
+                                 &duplicated_effects,
+                             );
+[31m-                            let spend_after =
+[0m[31m-                                rig.observed.spend_calls.load(Ordering::Relaxed);
+[0m[32m+                            let spend_after = rig.observed.spend_calls.load(Ordering::Relaxed);
+[0m                             evals += 3;
+                             repeat_pairs += 1;
+                             dedup_pairs += 1;
+Diff in \\?\G:\orca\workspaces\synvelis\sv659-auth-residual\crates\synvelis-gateway\tests\formal_journal\policy.rs:2166:
+                         rows += 1;
+                         uncovered_rows += usize::from(expected.uncovered);
+                         over_cap_rows += usize::from(expected.over_cap);
+[31m-                        if matches!(
+[0m[31m-                            expected.decision,
+[0m[31m-                            AuthorizationDecision::PermitForStage
+[0m[31m-                        ) {
+[0m[32m+                        if matches!(expected.decision, AuthorizationDecision::PermitForStage) {
+[0m                             permits += 1;
+                         }
+                     }
+Diff in \\?\G:\orca\workspaces\synvelis\sv659-auth-residual\crates\synvelis-gateway\tests\formal_journal\policy.rs:2187:
+         uncovered_rows > 0,
+         "static-coverage denial rows must be reachable"
+     );
+[31m-    assert!(
+[0m[31m-        over_cap_rows > 0,
+[0m[31m-        "max_members cap rows must be reachable"
+[0m[31m-    );
+[0m[32m+    assert!(over_cap_rows > 0, "max_members cap rows must be reachable");
+[0m }
+
+ #[cfg(kani)]
+[fmt-check] ERROR task failed

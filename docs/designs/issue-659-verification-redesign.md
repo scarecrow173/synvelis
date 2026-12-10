@@ -152,7 +152,7 @@ matrix で使う領域 ID を先に定義する。
 | GP-P08 `unresolved_or_uncovered_target_denies` | unresolved/scope外targetは全stageで`target outside grant scope` | PT 64cases・Pass | Required候補・致命・PT | target coverage+oracle resolution | Exact scope中心。Dynamic/Snapshot/relatedは未証明 | Exact membershipをpure scope algebraへ分離しBE。Dynamic関連はPT/別proof |
 | GP-P09 `create_target_defects_deny` | create_within欠如/親未解決/親不許可/kind不許可はcreate拒否 | PT 64cases・Pass。slice 14 で finite representative bounded proof Pass | Required候補・高・PT+代表BE | create axis+owner constraint | 4 defect構造化。有限親/kind射影を証明。placement全形態・実project作成後状態は未証明 | pure `create_axis_denial` を BE 化し、公開 target/effects 接続は conformance を必須維持 |
 | GP-P10 `effects_recheck_actual_resources_and_classes` | unsupported/disclosure/transfer/uncovered readは対応reasonでdeny | PT 64cases・Pass | Required候補・致命・PT | `ScopedEffects`照合 | 4 defect。covered/stray source固定軸。effect導出と全DataAccess組合せは未証明 | effect照合をpure coreへ分離し、resource/data-access algebraの代表BE候補 |
-| GP-P11 `coverage_stable_under_repeat_and_dedup` | 重複resourceと反復評価でdecisionが変わらない | PT 64cases・Pass | Deferred BE・中・PT必須 | scope counter/dedup | reads重複+writes、非commit stage。dynamic max_members全域は未証明 | 集合へ正規化できれば代数的proof候補。現行はPT |
+| GP-P11 `coverage_stable_under_repeat_and_dedup` | 重複resourceと反復評価でdecisionが変わらない | PT 64cases・Pass。slice 42 で public explicit-state oracle Pass（17,952 row × 3 eval × 8 stage） | Deferred BE・中・PT必須 | scope counter/dedup | reads重複+writes、非commit stage。dynamic max_members は {None,1,2} 代表射影のみ証明、他次元・Snapshot・related traversal は未証明 | 集合へ正規化できれば代数的proof候補。現行はPT+有限oracle |
 | GP-P12 `grant_dimension_denies_stay_in_contract` | revoked/expired/superseded/capability/permissions/data_accessは対応reasonでdeny | PT 64cases・Pass | Required・致命・PT→BE候補 | grant dimension gate | 6 defect。clock/epochは決定的注入。連続時刻・並行更新は未証明 | 有限次元×境界前後clockでBE。clock連続域は単調性Propertyへ分離 |
 
 ### 5.4 recording journal/CRC32/session — Property/Example Test 15 件
@@ -334,6 +334,16 @@ slice 41 は GP-P08/GP-P10 の公開合成を、局所 pure core の Kani proof 
 有限状態は Exact scope mask 2 resource、target resource の member A/member B/known outside/unresolved 4 値、read/write/delete 各 position の absent/member A/member B/known outside/unresolved、unsupported flag、ExternalDisclosure presence × grant allowance、ProviderTransfer presence × grant allowance とする。合計 64,000 row を handwritten truth table と照合する。oracle は `scoped_effects_denial` や `exact_resource_coverage` を呼ばず、production の target → effects → stage gate 順序に従い target preflight 優先、effects 内の unsupported 支配、scope fail-closed、data-access 許可不足、正例到達を独立に計算する。
 
 残り Deferred property の atomic action も固定する。GP-P11 は 1 回の完全な evaluation と repeat action の順列、GW-P02/GW-P03/GW-P08 は immutable `serde_json::Value` 1 個に対する 1 回の完全な parse である。これらの有限射影は [slice 41 boundary](../../evidence/sv659/slice41-authorization-explicit-state-boundary.md) に記録し、serde internals、raw JSON duplicate keys、deep/huge JSON、Dynamic/Snapshot、related graph、effect 導出、budget/revoke 並行性、liveness、製品全体保証は除外する。
+
+### 7.11 slice 42 GP-P11 repeat/dedup explicit-state oracle
+
+slice 42 は GP-P11（`coverage_stable_under_repeat_and_dedup`）を、slice 41 と同じ公開 seam（`GrantPolicy::evaluate_effects`）の deterministic finite explicit-state oracle で接続する。atomic action は immutable な store/oracle/clock snapshot に対する 1 回の完全な evaluation であり、action 内に budget/revoke/store mutation は interleave しない。repeat は action 同士の順列で、action 内へ mutation を挟まない。
+
+有限状態は scope 11 行（Exact mask 8 + Dynamic `max_members` ∈ {None, 1, 2}、いずれも kinds={Source}・include_future=true の代表射影）× target 17 行（`ResourceSet` id 列 16 + None-target runtime control 1）× effect 96 行（read 6 × write 4 × delete 4）とする。`ResourceSet` target は fixture capability に存在しないため、公開 `schemas_mut`/`register_capability` seam で test-only capability `synvelis.test.bulk-note` を登録し、real `parse_wire` + `bind` で重複を保持した `OperationTarget::ResourceSet.resources` を作る。各 row は dedup 済み入力・重複入力の 1 回目・2 回目の 3 evaluation を 8 stage で行い、合計 17,952 row × 3 × 8 = 430,848 evaluations を handwritten expectation と照合する。oracle は production の coverage helper を呼ばず、dedup 済み touched 集合上で static coverage と Dynamic `max_members` cap を独立に評価する。Dynamic counter は 1 evaluation 内で target と effects に共有されるため、target+effects 合算で cap を超える row が counter 合成を証明する。
+
+row ごとに repeat stability（重複入力の 2 回評価の一致）、dedup invariance（重複入力と dedup 済み入力の target 側・effects 側の一致）、handwritten expectation との decision 一致を確認し、Commit stage の permit は evaluation あたり正確に 1 budget unit、他 stage は 0 消費を `ObservedStore::spend_calls` で観測する。mutation negative control は `ScopeCounters::counted` の dedup guard を外す変異で、`max_members: Some(1)` の重複 member row が偽の `Deny` を返すことを oracle が検出することを要求し、検出後は byte exact revert する。
+
+この Pass を Dynamic `max_members` 以外の次元（owners/range/include_future/move_args）、Snapshot、related graph traversal、複数 resource cardinality の全域、creates/placement、effect 導出、real prepared effects、serde/Value internals、budget/revoke 並行性、liveness、製品全体保証へ転用しない。`check_resources` 内の `visited` set は性能上の詳細であり、decision に効く dedup は `ScopeCounters::counted` である。詳細は [slice 42 boundary](../../evidence/sv659/slice42-coverage-dedup-explicit-state-boundary.md) を参照する。
 
 ## 8. Recovery・操作順序の inventory と必要性判定
 

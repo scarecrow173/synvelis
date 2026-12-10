@@ -902,3 +902,27 @@ mutation `M-SV41-PUBLIC-EFFECTS-WRITE-CHAIN-SKIP` は write effects を coverage
 selective Kani は WSL2 Ubuntu・Kani 0.68.0・CBMC 6.11.0・`KANI_JOBS=1` で、0/986 failed（1 unreachable）、4/4 cover、Verification Time 151.21004 秒、runner elapsed 213.829 秒だった。これは既存局所 ordering proof の regression であり、public explicit-state oracle そのものの solver proof ではない。timeout/external stop/OOM は発生しなかった。
 
 検証開始時の worktree HEAD は `533b2225bb95efcaff9c85f9682bcb6081554113`（origin/main と同一）だった。証跡ファイル自身を含む commit の full head SHA はその commit 内容から自己参照できないため、本ファイルには base SHA を記録し、実際の PR head SHA は PR body と worker report に full length で記録する。全域 Sync Commit は更新しない。AC6 の Authorization 境界定義と AC9/AC12 の一部は前進したが、AC3/AC6/AC12/AC13 が残るため Issue #659 は close しない。
+
+## slice 42 GP-P11 repeat/dedup public explicit-state oracle
+
+[boundary](slice42-coverage-dedup-explicit-state-boundary.md)、[lane logs](slice42-lanes/)、[final lane table](slice42-lane-results-final.tsv)、[mutation ledger](mutation-runs.jsonl)、[proof ledger](formal-proof-runs.jsonl) を参照する。slice 42 は GP-P11（`coverage_stable_under_repeat_and_dedup`）の公開合成を deterministic finite explicit-state oracle `policy::coverage_repeat_dedup_public_explicit_state_oracle` で接続した。対象外は Authorization budget/revoke 並行性、liveness、Dynamic `max_members` 以外の scope 次元、Snapshot、related graph traversal、複数 resource cardinality の全域、creates/placement、effect 導出、real prepared effects、serde/Value internals、製品全体保証である。
+
+atomic action は immutable な store/oracle/clock snapshot に対する 1 回の完全な `GrantPolicy::evaluate_effects` とした。fixture capability に `ResourceSet` target が無いため、公開 `schemas_mut`/`register_capability` seam で test-only capability `synvelis.test.bulk-note` v1.0 を登録し、real `parse_wire` + `bind` で重複を保持した `OperationTarget::ResourceSet.resources` を作った。oracle は scope 11 行（Exact mask 8 + Dynamic `max_members` ∈ {None, 1, 2}）× target 17 行（`ResourceSet` id 列 16 + None-target runtime control 1）× effect 96 行（read 6 × write 4 × delete 4）の 17,952 row を対象に、各 row で dedup 済み・重複 1 回目・重複 2 回目の 3 evaluation を 8 stage で行う。合計 430,848 evaluations を、production の coverage helper を呼ばない handwritten expectation と照合し、repeat stability・dedup invariance（target 側・effects 側）・decision 一致を確認した。Dynamic counter は 1 evaluation 内で target と effects に共有されるため、合算 cap 超過 row が counter 合成を証明する。Commit stage の permit は evaluation あたり正確に 1 budget unit を消費し、他 stage は 0 だった。
+
+mutation `M-SV42-GPP11-DEDUP-COUNT-SKIP` は `GrantPolicy::coverage` の `if counters.counted.insert(*resource)` dedup guard を外し、Dynamic `dynamic_members` が遭遇ごとに加算される変異である。同 oracle は exit 101・`scope=Dynamic { max_members: Some(1) } touched={Source(SourceId(9))}`（`member_a` 重複）で expected `PermitForStage` に対し `Deny { reason: "target outside grant scope" }` を観測して `DiscoverCapability` stage で検出した（[mutant](slice42-mutation-dedup-count-mutant.txt)、60秒、peak memory `unmeasured`）。revert 後の `crates/synvelis-gateway/src/policy.rs` sha256 は pre-mutation と同じ `c47dec19bd1ebbdc5997cb65162beb53111b56afa61abad711bc714dd472b41d` で、同 oracle は exit 0 だった（[post-revert](slice42-mutation-dedup-count-postrevert.txt)、85秒、peak memory `unmeasured`）。いずれの秒数も mutant/revert それぞれの再コンパイルを含む wall-clock である。
+
+最終 canonical lane は次のとおり。peak memory は全件 `unmeasured`。
+
+| lane | exit / verdict | wall-clock seconds | artifact |
+| --- | --- | ---: | --- |
+| `mise run fmt-check` | 0 / Pass | 9 | [log](slice42-lanes/fmt-check-final.txt) |
+| `mise run check synvelis-gateway` | 0 / Pass | 5 | [log](slice42-lanes/check-gateway-final.txt) |
+| `mise run lint synvelis-gateway` | 0 / Pass | 2 | [log](slice42-lanes/lint-gateway-final.txt) |
+| `mise run test synvelis-gateway` | 0 / Pass | 73 | [log](slice42-lanes/test-gateway-final.txt) |
+| `mise run test-formal` | 0 / Pass | 8 | [log](slice42-lanes/test-formal-final.txt) |
+| `KANI_PACKAGE=synvelis-gateway KANI_HARNESS=policy::proofs::scoped_effects_denial_bounded KANI_JOBS=1 mise run test-formal-kani` | 0 / Pass | 370 | [log](slice42-lanes/kani-scoped-effects.txt) |
+| `KANI_PACKAGE=synvelis-gateway KANI_HARNESS=policy::proofs::stage_consumption_request_bounded KANI_JOBS=1 mise run test-formal-kani` | 0 / Pass | 63 | [log](slice42-lanes/kani-stage-consumption.txt) |
+
+選択 Kani は WSL2 Ubuntu・Kani 0.68.0・CBMC 6.11.0・`KANI_JOBS=1` で、`scoped_effects_denial_bounded` は 0/986 failed（1 unreachable）・4/4 cover・Verification Time 130.18466 秒・runner elapsed 348.999 秒、`stage_consumption_request_bounded` は 0/774 failed（29 unreachable）・4/4 cover・Verification Time 11.792517 秒・runner elapsed 61.634 秒だった。これらは既存局所 proof の regression であり、public explicit-state oracle そのものの solver proof ではない。timeout/external stop/OOM は発生しなかった。
+
+検証開始時の worktree HEAD は `82754f9561262285c888b6357f926693b726c621`（PR #951 merge、origin/main と同一）だった。証跡ファイル自身を含む commit の full head SHA はその commit 内容から自己参照できないため、本ファイルには base SHA を記録し、実際の PR head SHA は PR body と worker report に full length で記録する。全域 Sync Commit は更新しない。GP-P11 の repeat/dedup 有限射影は前進したが、GW-P02/GW-P03/GW-P08 の serde parse 系と AC3/AC6/AC12/AC13 が残るため Issue #659 は close しない。

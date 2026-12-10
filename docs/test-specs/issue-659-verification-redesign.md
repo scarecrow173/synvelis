@@ -710,3 +710,17 @@ slice 41 は GP-P08/GP-P10 の公開合成を deterministic finite explicit-stat
 | SV659-S41-S1 | design/test-spec/formal spec/boundary matrix/evidence の再実行方法、verdict、境界、残留リスクが一致し、slice 41 Pass を GP-P08/GP-P10 全域や製品全体保証へ転用しないことを確認する |
 
 Pass は 64,000 row の finite explicit-state oracle と mutation negative control が実 head で成立したことだけを示す。Dynamic/Snapshot、複数 resource cardinality/dedup、create/placement、effect 導出、real prepared effects、serde/Value internals、並行 revoke/budget、liveness を保証しない。
+
+## slice 42 GP-P11 repeat/dedup explicit-state oracle
+
+slice 42 は GP-P11（`coverage_stable_under_repeat_and_dedup`）の公開合成を deterministic finite explicit-state oracle で検証する。K-GJ-01 の残余 parent、Recovery ordering、budget/revoke 並行性、liveness、Dynamic `max_members` 以外の scope 次元、Snapshot、related graph traversal、creates/placement、effect 導出は対象外である。
+
+| ID | 検証 |
+| --- | --- |
+| SV659-S42-D1 | [slice 42 boundary](../../evidence/sv659/slice42-coverage-dedup-explicit-state-boundary.md) が GP-P11 の必要保証、atomic action、有限境界、除外領域を示し、Authorization budget/revoke 並行性と製品全体保証を除外していることを確認する |
+| SV659-S42-O1 | `mise run test synvelis-gateway coverage_repeat_dedup_public_explicit_state_oracle` が exit 0 で、17,952 row × 3 evaluation × 8 stage = 430,848 evaluations、repeat stability・dedup invariance（target 側 `ResourceSet` と effects 側 read/write/delete）・handwritten expectation 一致・Commit stage の正確な 1 unit 消費・permit/uncovered/over_cap 各 row 到達を確認する。直接 cargo 実行は補助証拠にとどめる |
+| SV659-S42-M1 | `ScopeCounters::counted` の dedup guard を外す mutation を同 oracle が検出し（`max_members: Some(1)` の重複 member row で偽 `Deny`）、production file を byte exact revert した後に同 oracle が再 Pass することを diff/hash/exit evidence で確認する。Kani mutant rerun は必須としないが、非変異 head の選択 Kani regression（`scoped_effects_denial_bounded`、`stage_consumption_request_bounded`）を記録する |
+| SV659-S42-R1 | `mise run fmt-check`、`mise run check/lint/test synvelis-gateway`、`mise run test-formal`、および上記 2 harness の正規選択 Kani を実走し、exit code・時間・peak memory または `unmeasured`・NotRun cause を記録する |
+| SV659-S42-S1 | design/test-spec/formal spec/boundary matrix/evidence の再実行方法、verdict、境界、残留リスクが一致し、slice 42 Pass を GP-P11 全域（Dynamic 他次元・Snapshot・related traversal）や製品全体保証へ転用しないことを確認する |
+
+Pass は 17,952 row の finite explicit-state oracle と mutation negative control が実 head で成立したことだけを示す。Dynamic `max_members` 以外の次元、Snapshot、related graph traversal、複数 resource cardinality の全域、creates/placement、effect 導出、real prepared effects、serde/Value internals、並行 revoke/budget、liveness、製品全体の authorization 保証を対象としない。
