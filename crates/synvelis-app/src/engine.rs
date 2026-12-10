@@ -60,6 +60,7 @@ use synvelis_player::routing_control::{
 use synvelis_player::routing_engine::{
     ObservedBlock, PreparedRouting, RoutingDeps, RoutingEngine, RoutingPrepare, RoutingRt,
 };
+use synvelis_player::routing_lower::{LiveInputBinding, SemanticInput};
 use synvelis_player::{
     DispatchCycle, FastControlOutcome, FastControlWrite, ParamCatalog, PluginReportDrain,
     ProbeRequestError, ReportDrainReport, SurfaceReport, TerminalNonFiniteStats, TickReport,
@@ -557,6 +558,13 @@ struct Inner<B> {
     /// application derives the next physical window from this observed
     /// series; it never substitutes the engine cursor.
     last_observed_window: Option<ObservedBlock>,
+    /// Declared live audio inputs for subsequent builds — each lowers
+    /// to a processor-less `NodeKind::Source` boundary the callback
+    /// side feeds through `RoutingRt::input_writer`. Set through
+    /// [`SessionRoutingEngine::set_live_inputs`]; applies to the next
+    /// revision rebuild (a changed set defeats `NoRebuild`
+    /// equivalence, so the following prepare always rebuilds).
+    inputs: Vec<SemanticInput>,
 }
 
 /// Control-plane operations the session adapter needs from either
@@ -573,6 +581,8 @@ pub trait SessionRoutingBackend {
     fn source_map(&self) -> Option<RoutingSourceMap>;
     /// Published device-input boundary port.
     fn device_input(&self) -> Option<PortId>;
+    /// Published live-input boundary bindings in declaration order.
+    fn input_bindings(&self) -> &[LiveInputBinding];
     /// Drains terminal-output non-finite event records.
     fn drain_non_finite_events(&mut self) -> Vec<NonFiniteBlockReport>;
     /// Reads cumulative terminal-output non-finite counters.
@@ -645,6 +655,9 @@ impl SessionRoutingBackend for ProbeTraceBridge {
     }
     fn device_input(&self) -> Option<PortId> {
         self.engine().device_input()
+    }
+    fn input_bindings(&self) -> &[LiveInputBinding] {
+        self.engine().input_bindings()
     }
     fn drain_non_finite_events(&mut self) -> Vec<NonFiniteBlockReport> {
         self.engine_mut().drain_non_finite_events()
@@ -729,6 +742,9 @@ impl SessionRoutingBackend for ProbeTraceControlBridge {
     }
     fn device_input(&self) -> Option<PortId> {
         self.control().device_input()
+    }
+    fn input_bindings(&self) -> &[LiveInputBinding] {
+        self.control().input_bindings()
     }
     fn drain_non_finite_events(&mut self) -> Vec<NonFiniteBlockReport> {
         self.control_mut().drain_non_finite_events()
@@ -817,6 +833,7 @@ fn new_inner<B>(bridge: B, config: SessionEngineConfig) -> Inner<B> {
         pending_observe_cycles: Vec::new(),
         midi_evidence: Vec::new(),
         last_observed_window: None,
+        inputs: Vec::new(),
     }
 }
 
@@ -1011,6 +1028,7 @@ impl SessionRoutingEngine<ProbeTraceBridge> {
                 pending_observe_cycles: Vec::new(),
                 midi_evidence: Vec::new(),
                 last_observed_window: None,
+                inputs: Vec::new(),
             })),
         }
     }
@@ -1254,6 +1272,28 @@ impl<B: SessionRoutingBackend + ProbeTracePort> SessionRoutingEngine<B> {
     #[must_use]
     pub fn device_input(&self) -> Option<PortId> {
         self.inner.borrow().bridge.device_input()
+    }
+
+    /// Declared live audio inputs for subsequent builds — each lowers
+    /// to a processor-less `NodeKind::Source` boundary the callback
+    /// side feeds through
+    /// [`synvelis_player::routing_input::RoutingInputDriver`]. The
+    /// declaration applies to the next revision rebuild; a changed
+    /// set defeats `NoRebuild` equivalence, so the following prepare
+    /// always rebuilds. Pair with a revision notification for
+    /// immediate effect.
+    pub fn set_live_inputs(&self, inputs: Vec<SemanticInput>) {
+        self.inner.borrow_mut().inputs = inputs;
+    }
+
+    /// The published plan's live-input boundary bindings in
+    /// declaration order — the ports the callback owner feeds. Empty
+    /// before the first publish or when no inputs are declared.
+    /// Runtime IDs are generation-scoped: re-read after every publish
+    /// before rebinding the callback driver.
+    #[must_use]
+    pub fn input_bindings(&self) -> Vec<LiveInputBinding> {
+        self.inner.borrow().bridge.input_bindings().to_vec()
     }
 
     /// Drains pending terminal-output non-finite event records from the
@@ -2047,6 +2087,7 @@ fn rebuild<B: SessionRoutingBackend + ProbeTracePort>(
     let deps = RoutingDeps {
         canonical_of,
         clips,
+        inputs: inner.inputs.clone(),
         engine_config_generation: inner.config.engine_config_generation,
         source_format_generation: inner.source_format_generation,
     };

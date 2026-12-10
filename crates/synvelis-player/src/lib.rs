@@ -44,6 +44,7 @@ pub mod rcp;
 pub mod resolver;
 pub mod routing_control;
 pub mod routing_engine;
+pub mod routing_input;
 pub mod routing_lower;
 pub mod trace;
 pub mod verified_import;

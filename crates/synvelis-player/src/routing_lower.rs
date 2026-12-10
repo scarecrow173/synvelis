@@ -143,6 +143,36 @@ pub enum SemanticNodeRole {
     },
 }
 
+/// One declared live audio input — a caller-fed boundary source the
+/// lowering emits as a processor-less [`NodeKind::Source`] whose
+/// output port lands in `PreparedPlan::inputs`. `strip` names the
+/// strip whose main-input resolution (chain head input or fader
+/// input) the source feeds — the same fan-in point clip playbacks
+/// and routing connections use, so a live input sums with recorded
+/// material exactly like any other strip input.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SemanticInput {
+    /// Strip the input feeds.
+    pub strip: StripId,
+}
+
+/// Runtime binding for one lowered live input — the boundary port the
+/// callback-side driver writes through `RoutingRt::input_writer`.
+/// The node carries no [`SemanticNodeRole`]: the compile factory
+/// leaves it processor-less so the boundary collector files its
+/// output under `PreparedPlan::inputs`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LiveInputBinding {
+    /// Boundary Source node (generation-local runtime ID).
+    pub node_id: NodeId,
+    /// The node's audio output port — the `PreparedPlan::inputs` key
+    /// the driver feeds. Runtime IDs are scoped to the published
+    /// generation; re-vend after every publish.
+    pub out_port: PortId,
+    /// Strip the input feeds (declaration echo for evidence).
+    pub strip: StripId,
+}
+
 /// Semantic lowering output: the executable spec plus everything
 /// needed to bind processors and read the output tap.
 #[derive(Clone, Debug)]
@@ -154,6 +184,11 @@ pub struct SemanticLowered {
     /// Playback bindings in plan order — `prepared` input lists and
     /// `node_roles::Playback(i)` index into this.
     pub playbacks: Vec<PlaybackBinding>,
+    /// Live-input boundary bindings in declaration order — one per
+    /// [`SemanticInput`] passed to the lowering. Empty for
+    /// [`lower_semantic`]/[`lower_semantic_offline`], which declare
+    /// no live inputs.
+    pub inputs: Vec<LiveInputBinding>,
     /// Node → runtime role for the compile factory.
     pub node_roles: BTreeMap<NodeId, SemanticNodeRole>,
     /// Device sink input port — the graph output tap.
@@ -808,6 +843,51 @@ impl<'a> Lower<'a> {
         Ok((playbacks, skipped))
     }
 
+    /// Live-input boundary sources — one processor-less
+    /// [`NodeKind::Source`] per declared [`SemanticInput`], its audio
+    /// output wired to the owning strip's main-input resolution (the
+    /// same fan-in point playbacks use). No `node_roles` entry is
+    /// recorded: the compile factory installs no processor, so the
+    /// boundary collector files the output port under
+    /// `PreparedPlan::inputs` for the callback driver to feed.
+    fn emit_inputs(
+        &mut self,
+        inputs: &[SemanticInput],
+    ) -> Result<Vec<LiveInputBinding>, SemanticLowerError> {
+        let mut bindings = Vec::with_capacity(inputs.len());
+        for input in inputs {
+            let wiring = *self.strip_wiring.get(&input.strip).ok_or_else(|| {
+                SemanticLowerError::MissingStrip {
+                    detail: format!("input strip {} not lowered", input.strip),
+                }
+            })?;
+            let (node_id, out_ports) = self.builder.add_node(&NodeDef {
+                kind: NodeKind::Source,
+                ports: vec![audio_port(
+                    Direction::Output,
+                    GraphPortRole::Main,
+                    self.engine_format,
+                    Multiplicity::unbounded(0),
+                )],
+            });
+            let out_port = out_ports[0];
+            self.connect(
+                GraphPortRef {
+                    node: node_id,
+                    port: out_port,
+                },
+                wiring.entry,
+                None,
+            );
+            bindings.push(LiveInputBinding {
+                node_id,
+                out_port,
+                strip: input.strip,
+            });
+        }
+        Ok(bindings)
+    }
+
     /// Assemble the finished [`SemanticLowered`] — build, budget
     /// check, source map.
     fn finish(
@@ -816,6 +896,7 @@ impl<'a> Lower<'a> {
         generation: u64,
         budget: &BuildBudget,
         playbacks: Vec<PlaybackBinding>,
+        inputs: Vec<LiveInputBinding>,
         skipped: Vec<SkippedPlayback>,
     ) -> Result<SemanticLowered, SemanticLowerError> {
         let spec = self.builder.build();
@@ -847,6 +928,7 @@ impl<'a> Lower<'a> {
                 playback_bindings: self.playback_bindings,
             },
             playbacks,
+            inputs,
             node_roles: self.node_roles,
             device_in,
             skipped,
@@ -1262,6 +1344,35 @@ pub fn lower_semantic(
         key,
         generation,
         budget,
+        &[],
+        SemanticOutput::default(),
+        true,
+    )
+}
+
+/// [`lower_semantic`] plus declared live [`SemanticInput`]s — the
+/// realtime entry point for builds that feed graph input boundaries
+/// through `RoutingRt::input_writer` on the callback thread.
+///
+/// # Errors
+/// [`SemanticLowerError`] — deterministic, never a partial spec.
+pub fn lower_semantic_with_inputs(
+    project: &Project,
+    canonical_of: &dyn Fn(SourceId) -> Option<AudioFormat>,
+    engine: &EngineConfig,
+    key: &RoutingBuildKey,
+    generation: u64,
+    budget: &BuildBudget,
+    inputs: &[SemanticInput],
+) -> Result<SemanticLowered, SemanticLowerError> {
+    lower_semantic_inner(
+        project,
+        canonical_of,
+        engine,
+        key,
+        generation,
+        budget,
+        inputs,
         SemanticOutput::default(),
         true,
     )
@@ -1290,6 +1401,7 @@ pub fn lower_semantic_offline(
         key,
         generation,
         budget,
+        &[],
         output,
         false,
     )
@@ -1303,6 +1415,7 @@ fn lower_semantic_inner(
     key: &RoutingBuildKey,
     generation: u64,
     budget: &BuildBudget,
+    inputs: &[SemanticInput],
     output: SemanticOutput,
     device_nonfinite_output: bool,
 ) -> Result<SemanticLowered, SemanticLowerError> {
@@ -1329,7 +1442,8 @@ fn lower_semantic_inner(
     }
     lower.connect_master_sink()?;
     let (playbacks, skipped) = lower.emit_playbacks(canonical_of, engine)?;
-    lower.finish(key, generation, budget, playbacks, skipped)
+    let inputs = lower.emit_inputs(inputs)?;
+    lower.finish(key, generation, budget, playbacks, inputs, skipped)
 }
 
 /// `SemanticPort::channels`/domain must agree with the engine format —
