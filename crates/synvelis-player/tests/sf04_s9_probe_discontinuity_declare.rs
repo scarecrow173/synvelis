@@ -206,6 +206,7 @@ fn publish(
             .values()
             .map(|clip| prepare(c.live(), clip.source_id, media, &prefetch()).unwrap())
             .collect(),
+        inputs: Vec::new(),
         engine_config_generation: 1,
         source_format_generation: 1,
     };
@@ -226,6 +227,7 @@ fn publish_empty(engine: &mut RoutingEngine, c: &ProjectController, request_id: 
     let deps = RoutingDeps {
         canonical_of: &canonical,
         clips: Vec::new(),
+        inputs: Vec::new(),
         engine_config_generation: 1,
         source_format_generation: 1,
     };

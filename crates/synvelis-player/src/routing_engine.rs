@@ -82,12 +82,14 @@ use crate::process_boundary::BoundarySessionSpec;
 use crate::processor::{ClipPlayer, ClipSync, PlaybackStats};
 use crate::resolver::PreparedClip;
 use crate::routing_lower::{
-    GainProcessor, SemanticLowered, SemanticNodeRole, StripProcessor, engine_format, lower_semantic,
+    GainProcessor, LiveInputBinding, SemanticInput, SemanticLowered, SemanticNodeRole,
+    StripProcessor, engine_format, lower_semantic_with_inputs,
 };
 
 /// External inputs one build consumes — prepared clips in
-/// `SemanticLowered::playbacks` order and the generation counters
-/// the build key pins (engine geometry / canonical source format
+/// `SemanticLowered::playbacks` order, declared live audio inputs in
+/// `SemanticLowered::inputs` order, and the generation counters the
+/// build key pins (engine geometry / canonical source format
 /// revisions managed by the caller). Chain processors are *not*
 /// supplied here: they are provisioned through the engine's
 /// [`ProcessorHost`] during `stage_build`.
@@ -96,6 +98,11 @@ pub struct RoutingDeps<'a> {
     pub canonical_of: &'a dyn Fn(synvelis_project::SourceId) -> Option<AudioFormat>,
     /// One [`PreparedClip`] per lowered playback, same order.
     pub clips: Vec<PreparedClip>,
+    /// Declared live audio inputs — each lowers to a processor-less
+    /// `NodeKind::Source` boundary the callback driver feeds through
+    /// `RoutingRt::input_writer`. Order is the binding order the
+    /// control half vends through [`RoutingControl::input_bindings`].
+    pub inputs: Vec<SemanticInput>,
     /// Engine geometry generation (rate/channels/block revision).
     pub engine_config_generation: u64,
     /// Canonical source format generation.
@@ -161,6 +168,10 @@ pub struct PreparedRouting {
     pub device_in: PortId,
     /// Playback bindings in plan order.
     pub playbacks: Vec<PlaybackBinding>,
+    /// Live-input boundary bindings in declaration order — the
+    /// callback driver feeds each `out_port` through
+    /// `RoutingRt::input_writer`.
+    pub inputs: Vec<LiveInputBinding>,
     /// Generation assigned at compile time.
     pub generation: u64,
     /// Staged prefetch producers (commit on publish).
@@ -361,6 +372,9 @@ pub struct RoutingEngine {
     bindings: Vec<PlaybackBinding>,
     stats: Vec<(NodeContent, Arc<PlaybackStats>)>,
     device_in: Option<PortId>,
+    /// Published plan's live-input boundary bindings in declaration
+    /// order — empty when the build declared no [`SemanticInput`]s.
+    inputs: Vec<LiveInputBinding>,
     /// Latest published plan's source map (replaced wholesale per
     /// publish — runtime IDs are generation-scoped, never persisted).
     source_map: Option<RoutingSourceMap>,
@@ -547,6 +561,7 @@ impl RoutingEngine {
             bindings: Vec::new(),
             stats: Vec::new(),
             device_in: None,
+            inputs: Vec::new(),
             source_map: None,
             published_spec: None,
             probes,
@@ -616,8 +631,10 @@ impl RoutingEngine {
         // NoRebuild equivalence: runs after `checked_key` so stale
         // candidates, wrong epochs and under-budgeted requests are
         // still rejected, and before generation reservation so an
-        // equivalent prepare consumes nothing.
-        if let Some(equivalence) = self.equivalence(&key) {
+        // equivalent prepare consumes nothing. The declared live
+        // inputs participate: they are build inputs outside the
+        // project fingerprint, so a changed set must rebuild.
+        if let Some(equivalence) = self.equivalence(&key, &deps.inputs) {
             return Ok(RoutingPrepare::Equivalent(equivalence));
         }
 
@@ -626,13 +643,14 @@ impl RoutingEngine {
         let generation = self.generation;
         self.generation += 1;
 
-        let lowered = lower_semantic(
+        let lowered = lower_semantic_with_inputs(
             project,
             deps.canonical_of,
             &self.engine,
             &key,
             generation,
             &request.resource_budget,
+            &deps.inputs,
         )
         .map_err(|e| self.fail(request, &key, e.fault()))?;
 
@@ -653,6 +671,32 @@ impl RoutingEngine {
         if key.build_mode == BuildMode::Offline {
             self.check_offline_capability(request, &key, &lowered, &staged.pending)?;
         }
+        self.compile_staged(
+            request,
+            &key,
+            generation,
+            host_capability_generation,
+            lowered,
+            staged,
+        )
+    }
+
+    /// Compiles the staged build against the validated spec and
+    /// packages the result as [`PreparedRouting`] — the second half
+    /// of [`Self::prepare`] once lowering and staging succeeded.
+    /// Processor-less nodes (clip sources, declared input sources,
+    /// the device sink) resolve to [`PrepareOutcome::Boundary`] in
+    /// the compile factory; every other node must have staged a
+    /// processor during [`Self::stage_build`].
+    fn compile_staged(
+        &mut self,
+        request: &RoutingCompileRequest,
+        key: &RoutingBuildKey,
+        generation: u64,
+        host_capability_generation: u64,
+        lowered: SemanticLowered,
+        staged: StagedBuild,
+    ) -> Result<RoutingPrepare, RoutingFault> {
         let StagedBuild {
             mut pending,
             connections,
@@ -666,9 +710,9 @@ impl RoutingEngine {
 
         self.project_rt
             .prepare(lowered.spec.clone())
-            .map_err(|e| self.fail(request, &key, graph_prepare_fault(&e)))?;
+            .map_err(|e| self.fail(request, key, graph_prepare_fault(&e)))?;
         let Some(published) = self.project_rt.published() else {
-            return Err(self.fail(request, &key, RoutingFault::InvalidRouting));
+            return Err(self.fail(request, key, RoutingFault::InvalidRouting));
         };
         let validated = published.graph();
         let mut factory = |node: &NodeSpec,
@@ -689,11 +733,12 @@ impl RoutingEngine {
                 self.graph.allocator(),
                 generation,
             )
-            .map_err(|e| self.fail(request, &key, compile_fault(&e)))?;
+            .map_err(|e| self.fail(request, key, compile_fault(&e)))?;
 
         let SemanticLowered {
             source_map,
             playbacks,
+            inputs,
             device_in,
             skipped: _,
             spec,
@@ -706,18 +751,19 @@ impl RoutingEngine {
             Some(request.request_id),
             Some(key.clone()),
             RoutingActivationState::Prepared {
-                project_revision: revision,
+                project_revision: key.project_revision,
                 planned_generation: generation,
             },
         );
         Ok(RoutingPrepare::Built(Box::new(PreparedRouting {
-            key,
+            key: key.clone(),
             request_id: request.request_id,
             spec,
             source_map,
             compiled,
             device_in,
             playbacks,
+            inputs,
             generation,
             producers,
             handles,
@@ -742,8 +788,24 @@ impl RoutingEngine {
     /// plan's attach/catalog/factory evidence no longer matches what
     /// a rebuild would provision, so the prepare must build fresh
     /// rather than skip onto stale capability evidence.
-    fn equivalence(&self, key: &RoutingBuildKey) -> Option<ExecutionEquivalence> {
+    fn equivalence(
+        &self,
+        key: &RoutingBuildKey,
+        inputs: &[SemanticInput],
+    ) -> Option<ExecutionEquivalence> {
         let source_map = self.source_map.as_ref()?;
+        // Declared live inputs are build inputs outside the project
+        // fingerprint — the published bindings' strips must match the
+        // requested declaration exactly or the plan's boundary ports
+        // no longer correspond to the feeds the caller will drive.
+        let inputs_match = inputs.len() == self.inputs.len()
+            && inputs
+                .iter()
+                .zip(&self.inputs)
+                .all(|(spec, binding)| spec.strip == binding.strip);
+        if !inputs_match {
+            return None;
+        }
         let live = &source_map.build_key;
         let host_current = self.ledger.published_host_capability_generation
             == Some(self.host.capability_generation());
@@ -1100,6 +1162,7 @@ impl RoutingEngine {
                 self.seek_nonces = prepared.seek_nonces;
                 self.drain_nonces = prepared.drain_nonces;
                 self.device_in = Some(prepared.device_in);
+                self.inputs = prepared.inputs;
                 // Semantic probes (Issue #107): semantic re-resolution
                 // + staged generation-scoped rebind of every installed
                 // probe against the just-published plan — the
@@ -2036,6 +2099,17 @@ impl RoutingEngine {
         self.device_in
     }
 
+    /// The latest published plan's live-input boundary bindings in
+    /// declaration order — the ports the callback owner feeds through
+    /// `RoutingRt::input_writer`. Empty before the first publish or
+    /// when the build declared no [`SemanticInput`]s. Runtime IDs are
+    /// generation-scoped: re-read after every publish before rebinding
+    /// the callback driver.
+    #[must_use]
+    pub fn input_bindings(&self) -> &[LiveInputBinding] {
+        &self.inputs
+    }
+
     /// Splits this headless engine once into its non-RT control owner
     /// and callback-owned RT half. Consuming `self` makes the move
     /// one-shot by type: no second `RtRuntime` can be vended, and the
@@ -2147,6 +2221,13 @@ impl RoutingControl {
     #[must_use]
     pub const fn device_input(&self) -> Option<PortId> {
         self.engine.device_input()
+    }
+
+    /// The published plan's live-input boundary bindings in
+    /// declaration order — see [`RoutingEngine::input_bindings`].
+    #[must_use]
+    pub fn input_bindings(&self) -> &[LiveInputBinding] {
+        self.engine.input_bindings()
     }
 
     /// Drains pending terminal-output non-finite reports on the non-RT owner.

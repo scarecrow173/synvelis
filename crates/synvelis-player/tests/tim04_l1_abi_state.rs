@@ -1282,6 +1282,7 @@ fn offline_routing_preflight(
             RoutingDeps {
                 canonical_of: &|_| None,
                 clips: Vec::new(),
+                inputs: Vec::new(),
                 engine_config_generation: 1,
                 source_format_generation: 1,
             },
