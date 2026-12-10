@@ -1,4 +1,5 @@
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.51s
+[test] $ cargo test --locked -p synvelis-workspace --test vcs_w06_commit_render
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.47s
      Running tests\vcs_w06_commit_render.rs (target\debug\deps\vcs_w06_commit_render-f4afe33181e56d3e.exe)
 
 running 4 tests
@@ -7,4 +8,4 @@ test commit_without_oncommit_is_inert_no_job ... ok
 test commit_with_oncommit_produces_observable_render_job ... ok
 test push_failure_is_distinct_from_render_failure ... ok
 
-test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.74s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.78s
