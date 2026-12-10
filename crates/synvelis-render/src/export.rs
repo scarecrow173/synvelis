@@ -40,19 +40,22 @@ use ruviform_media_io::{Error as MediaError, ErrorKind, Muxer};
 
 use crate::error::{ExportError, PreflightError};
 use crate::job::{
-    CapabilityEvidence, ExportJob, ExportOutcome, ExportReceipt, ExportStage, stage_of,
+    CapabilityEvidence, EvidenceExportOutcome, EvidenceExportReceipt, ExportJob, ExportOutcome,
+    ExportReceipt, ExportStage, stage_of,
 };
 use crate::offline_attestation::{
     RuntimeDigestGeometry, RuntimeDigestNode, RuntimeDigestSource, offline_node_transport_commands,
     runtime_transport_program_digest,
 };
-use crate::preflight::{canonical_of, preflight_canonical, preflight_static};
+use crate::preflight::{
+    canonical_of, preflight_canonical, preflight_static_with_plugin_state_evidence,
+};
 use crate::prepare::{decode_window, open_sources};
 use crate::processor::{ClipRenderer, DelayProc, GainProc, OnePoleProc};
 use crate::snapshot::RenderSnapshot;
 use crate::spec::{
     DynPublish, DynVerify, ExportRequest, Insert, OfflineTransportEventProgram, OutputHooks,
-    TailPolicy,
+    PluginStateEvidenceRecipe, TailPolicy,
 };
 use crate::verify::{VerifiedOutput, facts_evidence, reopen_check};
 
@@ -60,8 +63,74 @@ fn no_events(_: &ScheduledEvent<u32>, _: u64) -> Option<NodeEvent> {
     None
 }
 
-fn failed(stage: ExportStage, error: impl Into<ExportError>) -> ExportOutcome {
-    ExportOutcome::Failed {
+/// Completed output of [`run`] — the legacy-shaped receipt plus the
+/// per-processor plugin-state evidence recipe the evidence-aware
+/// entry points echo onto [`EvidenceExportReceipt`].
+struct RunCompleted {
+    /// The terminal receipt — identical to what the legacy `export`
+    /// entry points produce for the same request.
+    receipt: ExportReceipt,
+    /// The evidence recipe carried beside the request (`None` on the
+    /// legacy path and on evidence calls without a recipe).
+    plugin_state_evidence: Option<PluginStateEvidenceRecipe>,
+}
+
+/// Non-completed terminal states of [`run`]. `Completed` is the `Ok`
+/// payload, so this cannot represent a receipt.
+enum RunStop {
+    /// A typed stage failure — no receipt, nothing published.
+    Failed {
+        /// Where it died.
+        stage: ExportStage,
+        /// The typed failure.
+        error: ExportError,
+    },
+    /// Cooperative cancellation landed at a phase boundary.
+    Cancelled {
+        /// `prepare`/`process`/`drain`/`finalize`/`verify`/`publish`.
+        phase: &'static str,
+    },
+}
+
+impl RunStop {
+    fn into_export_outcome(self) -> ExportOutcome {
+        match self {
+            Self::Failed { stage, error } => ExportOutcome::Failed { stage, error },
+            Self::Cancelled { phase } => ExportOutcome::Cancelled { phase },
+        }
+    }
+
+    fn into_evidence_outcome(self) -> EvidenceExportOutcome {
+        match self {
+            Self::Failed { stage, error } => EvidenceExportOutcome::Failed { stage, error },
+            Self::Cancelled { phase } => EvidenceExportOutcome::Cancelled { phase },
+        }
+    }
+}
+
+fn export_outcome(result: Result<RunCompleted, RunStop>) -> ExportOutcome {
+    match result {
+        Ok(done) => ExportOutcome::Completed {
+            receipt: Box::new(done.receipt),
+        },
+        Err(stop) => stop.into_export_outcome(),
+    }
+}
+
+fn evidence_outcome(result: Result<RunCompleted, RunStop>) -> EvidenceExportOutcome {
+    match result {
+        Ok(done) => EvidenceExportOutcome::Completed {
+            receipt: Box::new(EvidenceExportReceipt {
+                export: done.receipt,
+                plugin_state: done.plugin_state_evidence,
+            }),
+        },
+        Err(stop) => stop.into_evidence_outcome(),
+    }
+}
+
+fn failed(stage: ExportStage, error: impl Into<ExportError>) -> RunStop {
+    RunStop::Failed {
         stage,
         error: error.into(),
     }
@@ -82,9 +151,7 @@ pub fn export(
     hooks: OutputHooks,
     job: &ExportJob,
 ) -> ExportOutcome {
-    match run(snapshot, request, &[], hooks, job, None) {
-        Ok(outcome) | Err(outcome) => outcome,
-    }
+    export_outcome(run(snapshot, request, &[], None, hooks, job, None))
 }
 
 /// [`export`] with a [`ProcessorHost`] for semantic chain processors —
@@ -125,9 +192,66 @@ pub fn export_with_host_and_event_programs(
     job: &ExportJob,
     host: &mut dyn ProcessorHost,
 ) -> ExportOutcome {
-    match run(snapshot, request, event_programs, hooks, job, Some(host)) {
-        Ok(outcome) | Err(outcome) => outcome,
-    }
+    export_outcome(run(
+        snapshot,
+        request,
+        event_programs,
+        None,
+        hooks,
+        job,
+        Some(host),
+    ))
+}
+
+/// Evidence-aware [`export`]: the same frozen snapshot, request,
+/// hooks and job, plus a per-processor plugin-state evidence recipe
+/// carried beside [`ExportRequest`] — the same companion-input shape
+/// [`export_with_host_and_event_programs`] uses for transport
+/// programs, so `ExportRequest`'s public fields stay frozen.
+///
+/// `plugin_state` and [`ExportRequest::plugin_state`] are mutually
+/// exclusive: combining the evidence recipe with the legacy aggregate
+/// recipe is a preflight failure, never a merged claim. `None` makes
+/// no plugin-state claim, exactly like the legacy field. The
+/// completed receipt is [`EvidenceExportReceipt`] — the legacy
+/// [`ExportReceipt`] view plus the evidence recipe verbatim.
+///
+/// Node-scoped transport event programs need a [`ProcessorHost`] to
+/// install onto — use
+/// [`export_with_host_and_plugin_state_evidence`] for that pairing.
+#[must_use]
+pub fn export_with_plugin_state_evidence(
+    snapshot: &RenderSnapshot,
+    request: &ExportRequest,
+    plugin_state: Option<PluginStateEvidenceRecipe>,
+    hooks: OutputHooks,
+    job: &ExportJob,
+) -> EvidenceExportOutcome {
+    evidence_outcome(run(snapshot, request, &[], plugin_state, hooks, job, None))
+}
+
+/// [`export_with_plugin_state_evidence`] with a [`ProcessorHost`] for
+/// semantic chain processors — the same provisioning boundary
+/// [`export_with_host`] uses, always in [`BuildMode::Offline`].
+#[must_use]
+pub fn export_with_host_and_plugin_state_evidence(
+    snapshot: &RenderSnapshot,
+    request: &ExportRequest,
+    plugin_state: Option<PluginStateEvidenceRecipe>,
+    event_programs: &[OfflineTransportEventProgram],
+    hooks: OutputHooks,
+    job: &ExportJob,
+    host: &mut dyn ProcessorHost,
+) -> EvidenceExportOutcome {
+    evidence_outcome(run(
+        snapshot,
+        request,
+        event_programs,
+        plugin_state,
+        hooks,
+        job,
+        Some(host),
+    ))
 }
 
 /// Fixed lowering bounds for the offline path — the realtime engine
@@ -140,7 +264,7 @@ const LOWER_MAX_CONNECTIONS: usize = 1 << 17;
 /// has no generation lineage; `1` is its first and only generation.
 const OFFLINE_GENERATION: u64 = 1;
 
-fn graph_failure(detail: impl Into<String>) -> ExportOutcome {
+fn graph_failure(detail: impl Into<String>) -> RunStop {
     failed(
         ExportStage::Compile,
         ExportError::Graph {
@@ -155,7 +279,7 @@ fn decode_latency(
     graph: &ValidatedGraph,
     pending: &BTreeMap<NodeId, Box<dyn GraphProcessor>>,
     max_delay_frames: u32,
-) -> Result<u64, ExportOutcome> {
+) -> Result<u64, RunStop> {
     let spec = graph.spec();
     let mut parents: BTreeMap<NodeId, Vec<NodeId>> = BTreeMap::new();
     for edge in spec.connections() {
@@ -206,12 +330,14 @@ fn run(
     snapshot: &RenderSnapshot,
     request: &ExportRequest,
     event_programs: &[OfflineTransportEventProgram],
+    plugin_state_evidence: Option<PluginStateEvidenceRecipe>,
     hooks: OutputHooks,
     job: &ExportJob,
     mut host: Option<&mut dyn ProcessorHost>,
-) -> Result<ExportOutcome, ExportOutcome> {
+) -> Result<RunCompleted, RunStop> {
     // ---- preflight (static) ----------------------------------------
-    preflight_static(snapshot, request).map_err(|e| failed(ExportStage::Preflight, e))?;
+    preflight_static_with_plugin_state_evidence(snapshot, request, plugin_state_evidence.as_ref())
+        .map_err(|e| failed(ExportStage::Preflight, e))?;
 
     // Event-program scopes are explicit render input, so reject
     // duplicate or nonexistent semantic processor nodes before any
@@ -253,7 +379,7 @@ fn run(
     // corruption. `Cancelled` is an outcome, not a failure.
     let mut opened = open_sources(&snapshot.project, &snapshot.media_root, &job.cancel).map_err(
         |e| match e {
-            ResolveError::Cancelled => ExportOutcome::Cancelled { phase: "prepare" },
+            ResolveError::Cancelled => RunStop::Cancelled { phase: "prepare" },
             ResolveError::UnsupportedCodec { source_id, detail } => failed(
                 ExportStage::Preflight,
                 PreflightError::UnsupportedCodec { source_id, detail },
@@ -403,7 +529,7 @@ fn run(
     let block = request.max_block.max(1);
     for (node, role) in &lowered.node_roles {
         if job.cancel.is_cancelled() {
-            return Err(ExportOutcome::Cancelled { phase: "prepare" });
+            return Err(RunStop::Cancelled { phase: "prepare" });
         }
         match role {
             SemanticNodeRole::Playback(_) => {}
@@ -644,7 +770,7 @@ fn run(
             &job.cancel,
         )
         .map_err(|e| match e {
-            ResolveError::Cancelled => ExportOutcome::Cancelled { phase: "prepare" },
+            ResolveError::Cancelled => RunStop::Cancelled { phase: "prepare" },
             e => failed(ExportStage::Prepare, e),
         })?;
         digest_sources.push(RuntimeDigestSource {
@@ -983,8 +1109,8 @@ fn run(
                 "default verify always reopens"
             );
             let tail_evidence = render_receipt.tail_evidence;
-            Ok(ExportOutcome::Completed {
-                receipt: Box::new(ExportReceipt {
+            Ok(RunCompleted {
+                receipt: ExportReceipt {
                     render: render_receipt,
                     snapshot: snapshot.ids.clone(),
                     source_map: lowered.source_map,
@@ -1002,10 +1128,11 @@ fn run(
                     },
                     verified,
                     plugin_state: request.plugin_state.clone(),
-                }),
+                },
+                plugin_state_evidence,
             })
         }
-        Err(RenderError::Cancelled { phase }) => Ok(ExportOutcome::Cancelled { phase }),
+        Err(RenderError::Cancelled { phase }) => Err(RunStop::Cancelled { phase }),
         Err(e) => Err(failed(stage_of(&e), e)),
     }
 }

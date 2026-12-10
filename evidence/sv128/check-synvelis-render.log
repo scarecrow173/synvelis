@@ -1,0 +1,3 @@
+[check] $ cargo check --locked --all-targets -p synvelis-render
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.64s
+mbx[savings]: 29.5 TiB logical of target/ belonged to checkouts that no longer exist. neither does it.

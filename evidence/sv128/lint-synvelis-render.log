@@ -1,0 +1,5 @@
+[lint] $ if [ "$#" -lt 1 ]; then
+    Checking synvelis-render v0.1.0 (G:\orca\workspaces\synvelis\sv961-additive-api\crates\synvelis-render)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 5.63s
+mbx[cache]: 0 hits, 2 misses, 16 not looked up, 18 incremental; 0 B downloaded, 0 B uploaded, 0 B stored locally
+mbx[savings]: 1.3 TiB shared among checkouts that each believe they are an only child.

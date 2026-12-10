@@ -1,0 +1,5 @@
+[lint] $ if [ "$#" -lt 1 ]; then
+    Checking synvelis-workspace v0.1.0 (G:\orca\workspaces\synvelis\sv961-additive-api\crates\synvelis-workspace)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 10.58s
+mbx[cache]: 0 hits, 0 misses, 47 not looked up, 47 incremental; 0 B downloaded, 0 B uploaded, 0 B stored locally
+mbx[savings]: 50.9 TiB logical tidied away. you may continue not thinking about it.

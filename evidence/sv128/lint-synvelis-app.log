@@ -1,0 +1,10 @@
+[lint] $ if [ "$#" -lt 1 ]; then
+    Checking synvelis-render v0.1.0 (G:\orca\workspaces\synvelis\sv961-additive-api\crates\synvelis-render)
+    Checking synvelis-workspace v0.1.0 (G:\orca\workspaces\synvelis\sv961-additive-api\crates\synvelis-workspace)
+mbx[progress]: 15s elapsed; 0 hits, 1 misses, 0 bypassed, 1 not looked up; ~0s compiler work saved
+    Checking synvelis-app v0.1.0 (G:\orca\workspaces\synvelis\sv961-additive-api\crates\synvelis-app)
+mbx[progress]: 30s elapsed; 0 hits, 1 misses, 0 bypassed, 35 not looked up; ~0s compiler work saved
+mbx[progress]: 45s elapsed; 0 hits, 1 misses, 0 bypassed, 90 not looked up; ~0s compiler work saved
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 47.62s
+mbx[cache]: 0 hits, 1 misses, 95 not looked up, 96 incremental; 0 B downloaded, 0 B uploaded, 0 B stored locally
+mbx[savings]: 8d 14h of compiling skipped across 16868 builds. rustc suspects nothing.

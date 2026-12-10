@@ -3511,3 +3511,92 @@ fn directory_store_blob_path_directory_fault_is_store_failed_not_missing() {
     let _ = std::fs::remove_dir(&blob_path);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+// ── Recipe-facing evidence projection (Issue #128 structured slice) ──
+
+/// `PluginStateEvidence` is the per-processor projection a save
+/// receipt or manifest hands to recipe surfaces: every record field
+/// survives except store/port diagnostics, and exact-eligibility is
+/// the same rule the capture half applies — never upgraded.
+#[test]
+fn evidence_projection_preserves_records_and_drops_diagnostics() {
+    let mut c = controller();
+    let exact = add_processor(&mut c, "exact", resolved("exact"));
+    let degraded = add_processor(&mut c, "degraded", resolved("degraded"));
+    let failed = add_processor(&mut c, "failed", resolved("failed"));
+
+    let mut port = MockPort::default();
+    port.bind_all(c.live(), &[exact, degraded, failed]);
+    port.captures.insert(
+        exact,
+        Ok(MockPort::capture_ok(b"e", StateCaptureQuality::Coordinated)),
+    );
+    port.captures.insert(
+        degraded,
+        Ok(MockPort::capture_ok(b"d", StateCaptureQuality::BestEffort)),
+    );
+    port.captures.insert(
+        failed,
+        Err(PluginStateCaptureError::Failed(
+            PluginStateFailureKind::Timeout,
+        )),
+    );
+
+    let mut session = PluginStateSession::new(port, InMemoryPluginStateStore::new());
+    let receipt = session
+        .save(&save_request(&c, StateQualityPolicy::Standard))
+        .unwrap();
+
+    // Receipt and manifest project the same evidence in record order.
+    let manifest =
+        read_published_manifest(session.store(), receipt.manifest_name.as_deref().unwrap());
+    let from_receipt = receipt.evidences();
+    let from_manifest = manifest.evidences();
+    assert_eq!(from_receipt, from_manifest);
+    assert_eq!(from_receipt.len(), receipt.records.len());
+    for (evidence, record) in from_receipt.iter().zip(&receipt.records) {
+        assert_eq!(evidence.processor_id, record.processor_id);
+        assert_eq!(evidence.binding, record.binding);
+        assert_eq!(evidence.project_revision, record.project_revision);
+        assert_eq!(evidence.stored_at, record.stored_at);
+        assert_eq!(evidence.outcome, record.outcome);
+        assert_eq!(evidence.external_dependencies, record.external_dependencies);
+    }
+
+    // Diagnostics never reach recipe-facing evidence.
+    let mut with_detail = receipt.records[0].clone();
+    with_detail.detail = Some("port diagnostic".into());
+    let projected = PluginStateEvidence::of_record(&with_detail);
+    assert_eq!(projected.processor_id, with_detail.processor_id);
+    assert_eq!(projected.outcome, with_detail.outcome);
+
+    // Exact-eligibility is per-record and never upgraded.
+    let by_processor: BTreeMap<ProcessorId, &PluginStateEvidence> =
+        from_receipt.iter().map(|e| (e.processor_id, e)).collect();
+    assert!(by_processor[&exact].exact_eligible());
+    assert!(!by_processor[&degraded].exact_eligible());
+    assert!(!by_processor[&failed].exact_eligible());
+    assert_eq!(
+        by_processor[&exact].quality(),
+        Some(StateCaptureQuality::Coordinated)
+    );
+    assert_eq!(
+        by_processor[&degraded].quality(),
+        Some(StateCaptureQuality::BestEffort)
+    );
+    assert_eq!(by_processor[&failed].quality(), None);
+    assert_eq!(by_processor[&failed].blob_digest(), None);
+
+    // `of_evidence` aggregates to the same counts `of` produces for
+    // the persisted records — the summary can never disagree with
+    // the evidence it summarizes.
+    assert_eq!(
+        PluginStateQualitySummary::of_evidence(&from_receipt),
+        PluginStateQualitySummary::of(&receipt.records)
+    );
+    assert_eq!(
+        PluginStateQualitySummary::of_evidence(&from_receipt),
+        receipt.summary
+    );
+    assert!(!PluginStateQualitySummary::of_evidence(&from_receipt).exact_eligible());
+}
