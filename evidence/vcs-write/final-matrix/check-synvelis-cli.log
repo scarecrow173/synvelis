@@ -1,0 +1,22 @@
+[check] $ cargo check --locked --all-targets -p synvelis-cli
+    Checking rustls v0.23.46
+    Checking regex-automata v0.4.18
+    Checking ruviform-script v0.1.0 (https://github.com/scarecrow173/ruviform.git#41b54ecc)
+    Checking keyring-core v1.0.1
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\41b54ec\crates\ruviform-script\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\41b54ec\crates\ruviform-script\src\lib.rs
+    Checking ruviform-script-luau v0.1.0 (https://github.com/scarecrow173/ruviform.git#41b54ecc)
+mbx[warning]: rustc cache bypassed: failed to read Cargo's build-script declarations: stream did not contain valid UTF-8
+    Checking synvelis-script-luau v0.1.0 (G:\orca\workspaces\synvelis\sv760-fault-matrix\crates\synvelis-script-luau)
+    Checking regex v1.13.1
+    Checking windows-native-keyring-store v1.1.0
+    Checking keyring v4.2.0
+    Checking synvelis-library v0.1.0 (G:\orca\workspaces\synvelis\sv760-fault-matrix\crates\synvelis-library)
+    Checking synvelis-player v0.1.0 (G:\orca\workspaces\synvelis\sv760-fault-matrix\crates\synvelis-player)
+    Checking synvelis-render v0.1.0 (G:\orca\workspaces\synvelis\sv760-fault-matrix\crates\synvelis-render)
+    Checking synvelis-workspace v0.1.0 (G:\orca\workspaces\synvelis\sv760-fault-matrix\crates\synvelis-workspace)
+mbx[progress]: 15s elapsed; 0 hits, 10 misses, 1 bypassed, 0 not looked up; ~0s compiler work saved
+    Checking synvelis-cli v0.1.0 (G:\orca\workspaces\synvelis\sv760-fault-matrix\crates\synvelis-cli)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 19.58s
+mbx[cache]: 0 hits, 13 misses, 4 not looked up, 1 bypassed; 0 B downloaded, 0 B uploaded, 21.1 MiB stored locally
+mbx[savings]: lent the same 1.3 TiB to every checkout at once. none of them has checked.

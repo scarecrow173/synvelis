@@ -1,0 +1,11 @@
+[lint] $ if [ "$#" -lt 1 ]; then
+    Checking synvelis-library v0.1.0 (G:\orca\workspaces\synvelis\sv760-fault-matrix\crates\synvelis-library)
+    Checking synvelis-script-luau v0.1.0 (G:\orca\workspaces\synvelis\sv760-fault-matrix\crates\synvelis-script-luau)
+    Checking synvelis-player v0.1.0 (G:\orca\workspaces\synvelis\sv760-fault-matrix\crates\synvelis-player)
+    Checking synvelis-render v0.1.0 (G:\orca\workspaces\synvelis\sv760-fault-matrix\crates\synvelis-render)
+    Checking synvelis-workspace v0.1.0 (G:\orca\workspaces\synvelis\sv760-fault-matrix\crates\synvelis-workspace)
+mbx[progress]: 15s elapsed; 0 hits, 4 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
+    Checking synvelis-cli v0.1.0 (G:\orca\workspaces\synvelis\sv760-fault-matrix\crates\synvelis-cli)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 17.49s
+mbx[cache]: 0 hits, 11 misses; 0 B downloaded, 0 B uploaded, 14.2 MiB stored locally
+mbx[savings]: 1.3 TiB of outputs, one copy, several very confident checkouts.

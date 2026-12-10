@@ -1,0 +1,102 @@
+[test] $ cargo test --locked -p synvelis-cli
+   Compiling regex-automata v0.4.18
+   Compiling rustls v0.23.46
+   Compiling ruviform-script v0.1.0 (https://github.com/scarecrow173/ruviform.git#41b54ecc)
+   Compiling keyring-core v1.0.1
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\41b54ec\crates\ruviform-script\src\lib.rs
+   Compiling ruviform-script-luau v0.1.0 (https://github.com/scarecrow173/ruviform.git#41b54ecc)
+mbx[warning]: rustc cache bypassed: failed to read Cargo's build-script declarations: stream did not contain valid UTF-8
+   Compiling synvelis-script-luau v0.1.0 (G:\orca\workspaces\synvelis\sv760-fault-matrix\crates\synvelis-script-luau)
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\41b54ec\crates\ruviform-script\src\lib.rs
+   Compiling regex v1.13.1
+   Compiling windows-native-keyring-store v1.1.0
+   Compiling keyring v4.2.0
+   Compiling synvelis-library v0.1.0 (G:\orca\workspaces\synvelis\sv760-fault-matrix\crates\synvelis-library)
+   Compiling synvelis-player v0.1.0 (G:\orca\workspaces\synvelis\sv760-fault-matrix\crates\synvelis-player)
+   Compiling synvelis-render v0.1.0 (G:\orca\workspaces\synvelis\sv760-fault-matrix\crates\synvelis-render)
+mbx[progress]: 15s elapsed; 0 hits, 8 misses, 1 bypassed, 0 not looked up; ~0s compiler work saved
+   Compiling synvelis-workspace v0.1.0 (G:\orca\workspaces\synvelis\sv760-fault-matrix\crates\synvelis-workspace)
+   Compiling synvelis-cli v0.1.0 (G:\orca\workspaces\synvelis\sv760-fault-matrix\crates\synvelis-cli)
+mbx[progress]: 30s elapsed; 0 hits, 11 misses, 1 bypassed, 0 not looked up; ~0s compiler work saved
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 43.24s
+     Running unittests src\lib.rs (target\debug\deps\synvelis_cli-66b0c570c613c7f7.exe)
+
+running 10 tests
+test args::tests::parses_help_version ... ok
+test args::tests::rejects_script_run_and_script_flag ... ok
+test script::tests::extension_matrix ... ok
+test args::tests::parses_script_analyze ... ok
+test args::tests::parses_vcs_commit ... ok
+test args::tests::rejects_bad_vcs_commit_invocations ... ok
+test script::tests::names_and_poc_flags ... ok
+test args::tests::parses_action_invoke ... ok
+test args::tests::rejects_bad_script_analyze_invocations ... ok
+test session::tests::store_path_prefers_explicit ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\main.rs (target\debug\deps\synvelis_cli-22bf15b3b15da6d3.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\cli_analyze.rs (target\debug\deps\cli_analyze-d55103e290979894.exe)
+
+running 10 tests
+test native_initialization_failure_does_not_fall_back ... ok
+test script_execution_surface_stays_rejected ... ok
+test clean_luau_completes_without_project ... ok
+test cursor_out_of_range_is_invalid_input ... ok
+test unknown_api_is_a_completed_diagnostic_not_a_failure ... ok
+test syntax_diagnostic_is_completed_data ... ok
+test cursor_completion_uses_live_registry_stub ... ok
+test unsupported_and_invalid_inputs_fail_closed ... ok
+test wrong_arity_is_diagnosed_against_injected_signature ... ok
+test human_format_routes_diagnostics_to_stdout ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.05s
+
+     Running tests\cli_e2e.rs (target\debug\deps\cli_e2e-adc9628b2a05aabb.exe)
+mbx[progress]: 45s elapsed; 0 hits, 17 misses, 1 bypassed, 0 not looked up; ~0s compiler work saved
+
+running 28 tests
+test action_list_json_envelope ... ok
+test project_info_reports_saved_state ... ok
+test action_prepare_produces_typed_outcome ... ok
+test interactive_claim_fails_closed ... ok
+test action_invoke_context_query_round_trip ... ok
+test action_prepare_target_stays_inside_operation ... ok
+test help_and_version ... ok
+test action_run_luau_reaches_gateway_and_surfaces_denial ... ok
+test project_info_fail_closed_paths ... ok
+test action_invoke_unknown_capability_version ... ok
+test render_fails_closed_unsupported ... ok
+test action_run_luau_dry_run_reports_recipe_without_executing ... ok
+test dry_run_leaves_project_untouched ... ok
+test action_prepare_dry_run_pins_boot_revision ... ok
+test no_script_command_or_flag ... ok
+test workflow_dry_run_rejects_invalid_dsl ... ok
+test workflow_dry_run_validates_dsl_without_executing ... ok
+test workflow_luau_file_executes_to_completion ... ok
+test workflow_run_atomic_macro_rejects_typed ... ok
+test workflow_run_job_step_rejects_typed ... ok
+test session_issue_list_revoke_roundtrip ... ok
+test workflow_run_query_step_surfaces_typed_denial ... ok
+test workflow_run_yaml_executes_to_completion ... ok
+test action_describe_known_and_unknown ... ok
+test session_claim_reaches_verified_human_attestation ... ok
+test usage_errors_are_typed ... ok
+test workflow_run_inputs_inline_and_file ... ok
+test file_classification_matrix ... ok
+
+test result: ok. 28 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.74s
+
+   Doc-tests synvelis_cli
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+mbx[cache]: 0 hits, 17 misses, 2 bypassed; 0 B downloaded, 0 B uploaded, 1.6 GiB stored locally
+mbx[savings]: 8d 17h refunded over 17136 builds. no receipt necessary.
