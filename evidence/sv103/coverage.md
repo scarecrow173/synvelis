@@ -128,3 +128,49 @@ green）/ ◐ 部分的 / ⛔ 外部 Gate（NotRun/Unsupported —
 - ◐ は部分被覆 — 残件を行内に明記する。
 - headless の成功を GUI/device/plugin/consumer の Pass に
   昇格しない。
+
+---
+
+## 2026-12-10 audit refresh — post-ledger real-ABI evidence 統合
+
+2026-11-14 棚卸し以降に main へ merge された real-ABI
+（ruviform#630 test plugin 実 VST3/CLAP cdylib、in-process
+real-ABI L1 lane）証拠を被覆へ統合した。再計測環境と行別の
+詳細は `acceptance-ledger.md`「2026-12-10 audit refresh」
+節を正本とする。凡例追加: **R-ABI** = real-ABI L1 lane の
+実測（artifact-dependent opt-in、`mise run test-pc-c4-l1` /
+`test-tim04-l1` / `test-tim04-real-abi` /
+`test-tim04-offline-export-l1`）。R-ABI は fake hosted
+plugin より強い証拠だが、native dock・実 device・実 GUI・
+商用 plugin の Pass ではない。
+
+| caseId | refresh での被覆変化 | 判定 |
+| --- | --- | --- |
+| PC-C4-PL01 | +R-ABI: `pc_c4_l1_{vst3,clap}_real_abi_binding`（frame_base/identity/generation pin・PCM oracle） | ✅ T2+R-ABI / ⛔ native dock・実 device は T3 |
+| PC-C4-PL02 | +R-ABI: `pc_c4_l1_{vst3,clap}_typed_rejects`（param identity・ParamRemoved・means 拒否。read-only capability は Unsupported 記録） | ✅ T2+R-ABI（means の read-only は Unsupported） |
+| PC-C4-PL03 | +R-ABI: typed rejects `stale_eval_plan`（PlanStale 実測） | ✅ T2+R-ABI |
+| PC-C4-PL04 | +R-ABI: `queue_full`/`atomic_batch_no_partial_delivery` + rt_contract bounded queue/nonblocking | ✅ T2+R-ABI |
+| PC-C4-PL05 | +R-ABI: rt_contract alloc-free 24 blocks（clip input 込み）+ frame offsets | ✅ T2+R-ABI / ⛔ 実 device latency/xrun は T3 |
+| PC-C4-PL06 | +R-ABI: capability/graph generation drift・rebind・defunct・forged pin case | ✅ T2+R-ABI |
+| PC-C4-PL07 | +R-ABI: same-raw-param foreign record・target isolation positive control（cross-target 0・reject PCM 0 sample） | ✅ T2+R-ABI / ⛔ offline parity・旧 RawID 実機は headless/NotRun |
+| PC-C4-PL08 | 変更なし（boundary marker が NotRun 範囲を保持） | ✅ marker / ⛔ 実 plugin GUI・native dock・実 RT device・商用 plugin NotRun |
+| PC-X6 | +R-ABI: `tim04_real_abi_state` 8 tests（state quality/fault/corrupt blob/capability matrix、typed endpoint Unsupported 正直記録）・`tim04_l1_abi_state` 5 tests（permission fault matrix の stale oracle を test-only 修復 — `acceptance-ledger.md` refresh 節参照）・`tim03_l1_*` transport/loop/frame-offset lanes・`tim04_offline_export_l1` 2 tests（offline export PCM bit-exact） | ◐→強化: plugin state/transport/offline exact の real-ABI 部分実測 / ⛔ 旧 RawID 実機誤配送・商用 plugin NotRun |
+| PC-C6-COMP04 | Synvelis 側に real-ABI L1 RT contract（production L1 path alloc-free）追加 | ◐ Synvelis 側強化 / ⛔ 両 Consumer 判定は ruviform#219/#294 + synvelis#28 |
+| PC-C6-COMP05 | Export=real-ABI offline export（sv764）、Plugin=real-ABI L1 lanes 追加 | ◐ headless+real-ABI 非回帰 / ⛔ 実 device・長時間回帰 NotRun |
+| GUI-PC-01〜04 | sv114 real-os consumer catalog 5/5 pass（SV-OS-01〜05）を記録するが GUI-PC scenario ID は未実装 | 変更なし — 実 GUI Scenario は #114 NotRun |
+| その他全行 | 変更なし | 前掲の判定を維持 |
+
+## 2026-12-10 再検証
+
+`acceptance-ledger.md`「再検証」節と同一結果: `mise run
+fmt-check`・`mise run check-ruviform-rev`（`sync-ui-deps`
+後）・`mise run test synvelis-{project,player,workspace}`・
+`mise run check/lint synvelis-player`・`mise run test-rt`・
+real-ABI L1 lane 4 本（`test-tim04-real-abi` 8/8・
+`test-pc-c4-l1` 各 2/2・`test-tim04-l1` 5/5・
+`test-tim04-offline-export-l1` 2/2）が現行 HEAD `0ff4906d`・
+ruviform resolved `b2526842` で全て Pass。`test-tim04-l1` は
+初回 Fail（#907 ordering-key allocation に対する stale
+oracle）を test-only で修復してから Pass — `acceptance-ledger.md`
+「検出した stale oracle」節参照。`tim03_l1_*` lane は
+記録済み証拠を参照統合（再実行 NotRun）。
