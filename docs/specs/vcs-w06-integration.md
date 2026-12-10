@@ -26,4 +26,4 @@ W06 は Stage、Commit、Sync、semantic merge、Controlled Apply の組み合�
 
 ## 受入の範囲
 
-OS-L1 は Windows、macOS、Linux の実行結果を別々に判定する。実 2Window と conflict UI は GUI-L2、実 HTTP/SSH・credential・ネットワーク障害は EXT-L3 として記録する。headless、ローカル通信、テスト用の組み合わせで得た結果は、未実施の製品経路や環境に転用しない。Case 一覧は [テスト仕様](../test-specs/vcs-w06-integration.md)、現行 Windows lane の統合実測は [final matrix 台帳](../../evidence/vcs-write/final-matrix/ledger.md) を参照する。旧 [W06 台帳](../../evidence/sv760/ledger.md) は初期 slice の記録であり、現行 verdict の根拠にしない。
+OS-L1 は Windows、macOS、Linux の実行結果を別々に判定する。実 2Window と conflict UI は GUI-L2、実 HTTP/SSH・credential・ネットワーク障害は EXT-L3 として記録する。headless、ローカル通信、テスト用の組み合わせで得た結果は、未実施の製品経路や環境に転用しない。Case 一覧は [テスト仕様](../test-specs/vcs-w06-integration.md)、現行 Windows lane の統合実測は [final matrix 台帳](../../evidence/vcs-write/final-matrix/ledger.md) を参照する。残件 2 lane（production automatic `OnCommit`→Render attach、input boundary / `input_writer` oracle）の production seam 不足は [production seam 台帳](../../evidence/vcs-write/production-seams/ledger.md) と #953 / #954 に記録する。旧 [W06 台帳](../../evidence/sv760/ledger.md) は初期 slice の記録であり、現行 verdict の根拠にしない。
