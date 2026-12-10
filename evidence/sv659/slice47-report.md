@@ -1,6 +1,6 @@
 # slice47 report — K-GJ-01 gateway replay proof decomposition
 
-生成時刻: 2026-12-10T22:43:43.255752Z
+生成時刻: 2026-12-10T23:05:58.224245Z
 
 ## 対象と保証範囲
 

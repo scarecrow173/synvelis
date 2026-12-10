@@ -447,10 +447,9 @@ def main():
             row["start_head"] = native_start
             row["end_head"] = native_end
     prek_row = next((row for row in native_rows if row["lane_id"] == "native-prek"), None)
-    current_head = git("rev-parse", "HEAD")
     if prek_row:
-        prek_row["start_head"] = current_head if prek_row["exit_code"] is not None else None
-        prek_row["end_head"] = current_head if prek_row["exit_code"] is not None else None
+        prek_row["start_head"] = native_start if prek_row["exit_code"] is not None else None
+        prek_row["end_head"] = native_end if prek_row["exit_code"] is not None else None
 
     slice47_entries = [row for row in entries.values() if row.get("context", "").startswith("slice47-")]
     kani_ledger_rows = [kani_lane_status(row) for row in sorted(slice47_entries, key=lambda row: row.get("context", ""))]

@@ -8,7 +8,7 @@ measurement surface は `crates/synvelis-gateway/src/journal.rs`、`crates/synve
 
 ```text
 lane execution HEAD: 0a92eee85b2695b8a4f3005b79bf4f91fb61d4ac
-recorded at HEAD: 268519311256479515c7338799a0edb06d0bc061
+recorded at HEAD: 21f67b6439c8dcb0ce5076021377eb105e95882b
 command: git diff --name-only 0a92eee85b2695b8a4f3005b79bf4f91fb61d4ac..HEAD -- crates/synvelis-gateway/src/journal.rs crates/synvelis-gateway/tests/formal_journal/ tools/run-formal-kani.mjs mise.toml mise.ci.toml Cargo.toml Cargo.lock
 output: empty
 ```

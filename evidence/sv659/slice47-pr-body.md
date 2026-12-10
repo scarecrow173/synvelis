@@ -21,7 +21,7 @@ K-GJ-01 の trailing fixed-length short-tail 分解を進め、slice39 後に残
 
 ## Verification
 
-ローカル検証は worker 実測である。統合検証は merge後の対象 SHA に対する CI 証拠であり、本 PR の local Pass を統合受入へ転用しない。branch `scarecrow173/sv659-slice47` の検証対象 HEAD は `268519311256479515c7338799a0edb06d0bc061`。`ci.yml` は workflow_dispatch 専用で pull_request/push trigger がないため branch CI checks は起動していない。手動 dispatch は routine gate にせず、main 検証は Daily CI に委譲する。
+ローカル検証は worker 実測である。統合検証は merge後の対象 SHA に対する CI 証拠であり、本 PR の local Pass を統合受入へ転用しない。branch `scarecrow173/sv659-slice47` の検証対象 HEAD は `21f67b6439c8dcb0ce5076021377eb105e95882b`。`ci.yml` は workflow_dispatch 専用で pull_request/push trigger がないため branch CI checks は起動していない。手動 dispatch は routine gate にせず、main 検証は Daily CI に委譲する。
 
 ### pstack Verification
 
@@ -92,10 +92,11 @@ mismatch 0 が必要な ledger/raw log/exit artifact 機械照合の結果は `0
 
 ### Fixed-point and dirty-worktree measurement
 
-canonical Kani/native lane は measurement surface を commit 済み HEAD `0a92eee85b2695b8a4f3005b79bf4f91fb61d4ac` に固定して実行した。evidence/docs-only commit 後の final HEAD は `268519311256479515c7338799a0edb06d0bc061` であり、final HEAD で lane を実行したとは主張しない。mutation mutant だけは意図的な dirty-worktree measurementで、baseline/revert/mutant を hash で区別する。lane head から final HEAD までの commit chain は次のとおりである。
+canonical Kani/native lane は measurement surface を commit 済み HEAD `0a92eee85b2695b8a4f3005b79bf4f91fb61d4ac` に固定して実行した。evidence/docs-only commit 後の final HEAD は `21f67b6439c8dcb0ce5076021377eb105e95882b` であり、final HEAD で lane を実行したとは主張しない。mutation mutant だけは意図的な dirty-worktree measurementで、baseline/revert/mutant を hash で区別する。lane head から final HEAD までの commit chain は次のとおりである。
 
 ```text
 26851931 test(verification): slice47 Kani/native/mutation 証拠と docs を確定する
+21f67b64 test(verification): slice47 target-audit freeze sequencing を訂正する
 ```
 
 measurement surface diff の exact command と結果は次のとおりである。`empty` は差分なしを意味する。

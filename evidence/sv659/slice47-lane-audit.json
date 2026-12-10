@@ -1,6 +1,6 @@
 {
   "schema": "syn.sv659.slice47-lane-audit/v1",
-  "generated_at": "2026-12-10T22:43:43.255752Z",
+  "generated_at": "2026-12-10T23:05:58.224245Z",
   "ledger_verdict_raw_exit_machine_match_mismatches": [],
   "mismatch_count": 0,
   "rows": [
@@ -323,8 +323,8 @@
       "canonical_command": "mise exec -- prek run --all-files",
       "execution_shape": "native Windows mise lane",
       "os_arch": "Windows x64",
-      "start_head": "268519311256479515c7338799a0edb06d0bc061",
-      "end_head": "268519311256479515c7338799a0edb06d0bc061",
+      "start_head": "0a92eee85b2695b8a4f3005b79bf4f91fb61d4ac",
+      "end_head": "0a92eee85b2695b8a4f3005b79bf4f91fb61d4ac",
       "measurement_surface_dirty": null,
       "worktree_status_summary": null,
       "exit_code": 0,
