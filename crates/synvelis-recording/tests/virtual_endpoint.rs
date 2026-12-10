@@ -10,8 +10,9 @@
 //! - `baseline`: stereo→2 mono round-trip。marker/RMS/latency、
 //!   journal verified prefix、commit→save→reload digest chain。
 //! - `gate`: `PunchInLoop` gate + Arm/Monitor binding。punch 区間のみが
-//!   sample 単位で記録され、Arm Off + Monitor On の tap は writer・
-//!   staging stream・commit を一切作らない。
+//!   sample 単位で記録され、最終 pass は `session_end` で clamp されて
+//!   `project_out` の切捨て線形補間終端まで検証する。Arm Off +
+//!   Monitor On の tap は writer・staging stream・commit を一切作らない。
 //! - `failstop`: 極小 callback queue + pump 停止による queue-full
 //!   fail-stop。verified prefix 保持・capture-fault marker・
 //!   commit 層の recoverable 分離を確認する。
@@ -402,10 +403,15 @@ mod virtual_lane {
     const GATE_LOOP_END_TICK: i64 = 1_920;
     const GATE_PUNCH_IN_TICK: i64 = 480;
     const GATE_PUNCH_OUT_TICK: i64 = 1_440;
+    /// gate scenario 専用の stop tick。pass 3 の punch window
+    /// `[6240, 7200)`（loop 1920 tick 周期）の内側に置き、最終 pass を
+    /// `session_end` で clamp させる。clamp が起きない geometry では
+    /// `assert_gate_pass_projects` の補間期待値が dead branch になる。
+    const GATE_STOP_TICK: i64 = 6_600;
     const FAILSTOP_WARM: Duration = Duration::from_millis(800);
     const FAILSTOP_INDUCE_TIMEOUT: Duration = Duration::from_secs(15);
     const FAILSTOP_POST_FAULT_SETTLE: Duration = Duration::from_millis(300);
-    const SUITE_EXPECTED: &str = "impulse train 0.8/100ms via PcmFixture; production Recorder through real WASAPI virtual endpoints — baseline stereo→2 mono round-trip (marker/RMS/latency, journal verified prefix, commit→save→reload digest) + PunchInLoop gate sample-exact pass spans + Arm Off/Monitor On produces no writer/stream/commit + queue-full fail-stop verified prefix→recoverable";
+    const SUITE_EXPECTED: &str = "impulse train 0.8/100ms via PcmFixture; production Recorder through real WASAPI virtual endpoints — baseline stereo→2 mono round-trip (marker/RMS/latency, journal verified prefix, commit→save→reload digest) + PunchInLoop gate sample-exact pass spans incl. session_end-clamped final pass project_out interpolation + Arm Off/Monitor On produces no writer/stream/commit + queue-full fail-stop verified prefix→recoverable";
     const IMPULSE_AMPLITUDE: f32 = 0.8;
     const IMPULSE_PERIOD_MS: u64 = 100;
     const MARKER_THRESHOLD: f32 = 0.5;
@@ -1224,6 +1230,9 @@ mod virtual_lane {
     /// 同一の `tick_to_media` 権威で計算する。戻り値は pass 昇順の
     /// `(session_in, session_out)` 半開区間（`session_out` は
     /// `session_end` で clamp 済み）と punch 区間の frame 長。
+    /// この suite の geometry は最終 pass が `session_end` で clamp
+    /// されることを必須とする — さもないと `assert_gate_pass_projects`
+    /// の補間期待値が一度も実行されない dead branch になる。
     fn punch_gate_windows(
         plan: &PreparedRecordingPlan,
         sample_rate: u32,
@@ -1259,7 +1268,17 @@ mod virtual_lane {
             pass += 1;
             assert!(pass < 10_000, "gate window runaway");
         }
-        (windows, out_off - in_off)
+        let punch_len = out_off - in_off;
+        let Some(&(last_in, last_out)) = windows.last() else {
+            panic!("gate geometry produced no pass windows");
+        };
+        assert!(
+            last_out == session_end && last_out - last_in < punch_len,
+            "gate geometry must end inside a punch window so the final \
+             pass is session_end-clamped (last window [{last_in},{last_out}), \
+             punch_len={punch_len}, session_end={session_end})"
+        );
+        (windows, punch_len)
     }
 
     /// `spans`（`session_start` 昇順）が `expected` の各 window を
@@ -1411,7 +1430,7 @@ mod virtual_lane {
                 punch_in: MusicalTick::new(GATE_PUNCH_IN_TICK),
                 punch_out: MusicalTick::new(GATE_PUNCH_OUT_TICK),
             },
-            CAPTURE_STOP_TICK,
+            GATE_STOP_TICK,
             input_rate,
             budget,
             max_block,
