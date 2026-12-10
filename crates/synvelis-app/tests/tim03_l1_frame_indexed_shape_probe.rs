@@ -291,6 +291,15 @@ fn nearest_even_adapter_tick(project_seek_ticks: i64, playing_offset_frames: i64
 }
 
 fn evidence_dir() -> PathBuf {
+    if let Some(dir) = env::var_os("TIM03_S1_SHAPE_PROBE_DIR") {
+        let dir = PathBuf::from(dir);
+        if dir.is_absolute() {
+            return dir;
+        }
+        return PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join(dir);
+    }
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .join("evidence/sv127/tim03-s1-frame-indexed-shape-isolation")
