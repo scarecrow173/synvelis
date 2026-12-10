@@ -6,7 +6,10 @@
 
 use std::collections::BTreeMap;
 
-use synvelis_project::{SourceId, SourceState, StateQualityPolicy};
+use synvelis_project::{
+    PluginStateEvidence, PluginStateOutcome, Processor, ProcessorBinding, ProcessorId, SourceId,
+    SourceState, StateQualityPolicy,
+};
 
 use crate::error::PreflightError;
 use crate::prepare::OpenedSource;
@@ -94,7 +97,7 @@ pub fn preflight_static(
             detail: format!("emitted data would exceed the RIFF limit ({bytes} B)"),
         });
     }
-    preflight_plugin_state(request, snapshot.project.routing.processors.len() as u64)?;
+    preflight_plugin_state(request, &snapshot.project.routing.processors)?;
     // Source registration + verification gates — Missing Source and
     // Unverified Source are preflight failures, never silent skips.
     for clip in snapshot.project.clips.values() {
@@ -126,39 +129,119 @@ pub fn preflight_static(
 }
 
 /// TIM-04 plugin-state recipe gate: `Strict` demands exact-eligible
-/// evidence covering exactly the project's processors; degraded,
-/// missing, inconsistent, or coverage-mismatched evidence refuses the
-/// export before any output byte exists. `Standard` passes — the
-/// receipt records the evidence verbatim.
+/// per-processor evidence covering exactly the rendered project's
+/// processors — one record per processor, exact capture quality,
+/// exact external dependency evidence, and a capture-time binding
+/// identity that still matches the project's authored plugin ref.
+/// Degraded, missing, duplicated, stale or coverage-mismatched
+/// evidence refuses the export before any output byte exists.
+/// `Standard` passes — the receipt records the evidence verbatim.
 fn preflight_plugin_state(
     request: &ExportRequest,
-    expected_processors: u64,
+    processors: &BTreeMap<ProcessorId, Processor>,
 ) -> Result<(), PreflightError> {
     let Some(recipe) = &request.plugin_state else {
         return Ok(());
     };
-    if recipe.policy == StateQualityPolicy::Strict
-        && !recipe
-            .evidence
-            .exact_eligible_for_processors(expected_processors)
-    {
-        return Err(PreflightError::PluginStateQuality {
-            detail: format!(
-                concat!(
-                    "strict offline recipe but plugin state evidence is not exact coverage ",
-                    "(evidence: {} processors, {} exact, {} degraded, {} unsupported, ",
-                    "{} failed; project processors: {})"
+    if recipe.policy != StateQualityPolicy::Strict {
+        return Ok(());
+    }
+    let mut seen = BTreeMap::new();
+    for record in &recipe.records {
+        if seen.insert(record.processor_id, record).is_some() {
+            return Err(PreflightError::PluginStateQuality {
+                detail: format!(
+                    "strict offline recipe but plugin state evidence duplicates processor {}",
+                    record.processor_id
                 ),
-                recipe.evidence.processors,
-                recipe.evidence.exact,
-                recipe.evidence.degraded,
-                recipe.evidence.unsupported,
-                recipe.evidence.failed,
-                expected_processors,
-            ),
-        });
+            });
+        }
+    }
+    for processor in processors.values() {
+        let Some(&record) = seen.get(&processor.id) else {
+            return Err(PreflightError::PluginStateQuality {
+                detail: format!(
+                    "strict offline recipe but plugin state evidence lacks processor {}",
+                    processor.id
+                ),
+            });
+        };
+        if !record.exact_eligible() {
+            return Err(PreflightError::PluginStateQuality {
+                detail: format!(
+                    "strict offline recipe but plugin state evidence for {} is not exact ({})",
+                    processor.id,
+                    evidence_defect(record),
+                ),
+            });
+        }
+        let Some(binding) = &record.binding else {
+            return Err(PreflightError::PluginStateQuality {
+                detail: format!(
+                    "strict offline recipe but plugin state evidence for {} carries no capture-time binding",
+                    processor.id
+                ),
+            });
+        };
+        let ProcessorBinding::Resolved(plugin) = &processor.binding else {
+            return Err(PreflightError::PluginStateQuality {
+                detail: format!(
+                    "strict offline recipe but project processor {} binding is unresolved",
+                    processor.id
+                ),
+            });
+        };
+        if binding.descriptor != plugin.descriptor
+            || binding.version != plugin.version
+            || binding.capability_revision != plugin.capability_revision
+        {
+            return Err(PreflightError::PluginStateQuality {
+                detail: format!(
+                    concat!(
+                        "strict offline recipe but plugin state evidence binding ",
+                        "{}@{}#{} for {} != project {}@{}#{}"
+                    ),
+                    binding.descriptor,
+                    binding.version,
+                    binding.capability_revision,
+                    processor.id,
+                    plugin.descriptor,
+                    plugin.version,
+                    plugin.capability_revision,
+                ),
+            });
+        }
+    }
+    for record in &recipe.records {
+        if !processors.contains_key(&record.processor_id) {
+            return Err(PreflightError::PluginStateQuality {
+                detail: format!(
+                    "strict offline recipe but plugin state evidence names processor {} absent from the project",
+                    record.processor_id
+                ),
+            });
+        }
     }
     Ok(())
+}
+
+/// Why one evidence record cannot support an exact offline claim —
+/// the typed outcome class plus the dependency-evidence reason when
+/// the capture itself was exact-eligible.
+fn evidence_defect(record: &PluginStateEvidence) -> String {
+    match &record.outcome {
+        PluginStateOutcome::Captured { quality, .. } if !quality.exact_eligible() => {
+            format!("captured at {quality:?}, not exact-eligible")
+        }
+        PluginStateOutcome::Captured { .. } => {
+            record.external_dependencies.non_exact_reason().map_or_else(
+                || "not exact-eligible".to_owned(),
+                |reason| format!("external dependencies not exact: {reason:?}"),
+            )
+        }
+        PluginStateOutcome::Unsupported => "plugin does not support state".to_owned(),
+        PluginStateOutcome::Failed { kind } => format!("capture failed: {kind:?}"),
+    }
 }
 
 /// Canonical-format checks: the source rate must equal the engine

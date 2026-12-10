@@ -15,19 +15,25 @@ use ruviform_media_core::TransportPlan;
 use ruviform_media_io::{Error as MediaError, MediaSink, Muxer};
 use ruviform_plugin_core::EventKind;
 use synvelis_player::EngineConfig;
-use synvelis_project::{ContentDigest, PluginStateQualitySummary, ProcessorId, StateQualityPolicy};
+use synvelis_project::{
+    ContentDigest, PluginStateEvidence, PluginStateManifest, PluginStateQualitySummary,
+    PluginStateReceipt, ProcessorId, StateQualityPolicy,
+};
 
 /// Plugin-state quality evidence attached to an offline export
 /// recipe (TIM-04, issue #128).
 ///
-/// The recipe carries the *observed* capture quality summary from a
-/// [`synvelis_project::PluginStateSession`] save/restore plus the
-/// manifest digest it came from. Under [`StateQualityPolicy::Strict`]
-/// preflight refuses the export when `evidence.exact_eligible()` is
-/// false — a `BestEffort`/`Unsupported`/failed plugin state can
-/// never silently pass an exact offline requirement. Under
-/// `Standard` the evidence is recorded on the receipt verbatim —
-/// a conditional save is never reported as perfect reproduction.
+/// The recipe carries the *observed* per-processor capture evidence —
+/// the structured [`PluginStateEvidence`] projection of a
+/// [`synvelis_project::PluginStateSession`] save — plus the manifest
+/// digest it came from. Under [`StateQualityPolicy::Strict`]
+/// preflight refuses the export unless every project processor has
+/// exactly one exact-eligible evidence record whose binding identity
+/// still matches the rendered project — a `BestEffort`/`Unsupported`/
+/// failed, missing, duplicated, stale or externally-unpinned record
+/// can never silently pass an exact offline requirement. Under
+/// `Standard` the evidence is recorded on the receipt verbatim — a
+/// conditional save is never reported as perfect reproduction.
 ///
 /// This slice does not instantiate plugins into the render graph;
 /// the recipe is quality evidence + gate only.
@@ -35,12 +41,49 @@ use synvelis_project::{ContentDigest, PluginStateQualitySummary, ProcessorId, St
 pub struct PluginStateRecipe {
     /// Save quality policy the evidence was produced under.
     pub policy: StateQualityPolicy,
-    /// Aggregate capture-quality evidence.
-    pub evidence: PluginStateQualitySummary,
+    /// Per-processor structured evidence, one record per captured
+    /// processor. The aggregate [`PluginStateQualitySummary`] is
+    /// derived via [`Self::summary`] — records are the single source
+    /// of truth, so the two can never disagree.
+    pub records: Vec<PluginStateEvidence>,
     /// Content digest of the plugin-state manifest the evidence
     /// came from (`None` when evidence was produced without a
-    /// published manifest, e.g. a rejected Strict save's summary).
+    /// published manifest).
     pub manifest_digest: Option<ContentDigest>,
+}
+
+impl PluginStateRecipe {
+    /// Aggregate capture-quality summary implied by `records`.
+    #[must_use]
+    pub fn summary(&self) -> PluginStateQualitySummary {
+        PluginStateQualitySummary::of_evidence(&self.records)
+    }
+
+    /// Builds a recipe from a plugin-state save receipt: every record
+    /// becomes structured [`PluginStateEvidence`] and the receipt's
+    /// manifest digest is carried verbatim.
+    #[must_use]
+    pub fn from_save_receipt(receipt: &PluginStateReceipt, policy: StateQualityPolicy) -> Self {
+        Self {
+            policy,
+            records: receipt.evidences(),
+            manifest_digest: receipt.manifest_digest,
+        }
+    }
+
+    /// Builds a recipe from a parsed manifest plus its content digest.
+    #[must_use]
+    pub fn from_manifest(
+        manifest: &PluginStateManifest,
+        manifest_digest: ContentDigest,
+        policy: StateQualityPolicy,
+    ) -> Self {
+        Self {
+            policy,
+            records: manifest.evidences(),
+            manifest_digest: Some(manifest_digest),
+        }
+    }
 }
 
 /// Tail classification handed to the sequential driver.
