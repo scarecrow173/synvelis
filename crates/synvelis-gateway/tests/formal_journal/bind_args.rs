@@ -1206,6 +1206,27 @@ const BIND_CASES: &[&str] = &[
     "transport-1.0",
 ];
 
+/// `GatewayError` codes the oracle's rows produce — the bind-reachable
+/// closed set `code_name` names, minus `"unlisted"`. Pinned exactly so
+/// a gained or lost code fails as drift.
+const BIND_CODES: &[&str] = &[
+    "ConsistencyNotAllowed",
+    "IncompatibleSchema",
+    "InvalidId",
+    "MalformedRequest",
+    "SchemaViolation",
+    "TargetRequired",
+    "TargetShapeMismatch",
+    "Unavailable",
+    "UnknownCapability",
+    "UnknownResourceKind",
+    "UnknownSchema",
+    "UnsupportedCapabilityVersion",
+    "UnsupportedSchemaVersion",
+    "WrongResourceKind",
+    "WrongTimeDomain",
+];
+
 #[derive(Default)]
 struct BindOracle {
     rows: usize,
@@ -2950,8 +2971,9 @@ fn bind_args_schema_explicit_state_oracle() {
     assert_eq!(notes_ok.consistency(), &Consistency::Latest);
 
     // Reachability: every pipeline stage must have produced an outcome,
-    // every declared schema-selection case must be observed, and no
-    // error outside the bind-reachable closed set may appear.
+    // every declared schema-selection case must be observed, and the
+    // observed error codes must equal the bind-reachable closed set
+    // exactly — `"unlisted"` or a missing code fails the pin.
     assert_eq!(oracle.rows, 130, "bind oracle row count drifted");
     assert_eq!(
         oracle.stages,
@@ -2961,9 +2983,9 @@ fn bind_args_schema_explicit_state_oracle() {
         oracle.cases,
         BIND_CASES.iter().copied().collect::<BTreeSet<_>>()
     );
-    assert!(
-        !oracle.codes.contains("unlisted"),
-        "bind closed-set violation"
+    assert_eq!(
+        oracle.codes,
+        BIND_CODES.iter().copied().collect::<BTreeSet<_>>()
     );
     assert!(oracle.accepts > 0, "accept rows must be reachable");
     assert!(oracle.errors > 0, "error rows must be reachable");
