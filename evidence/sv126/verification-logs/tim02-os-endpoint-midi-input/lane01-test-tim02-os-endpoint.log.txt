@@ -1,0 +1,11 @@
+[test-tim02-os-endpoint] $ cargo build --locked -p synvelis-plugin-test-l1-runner && cargo test --locked -p synvelis-app --test tim02_os_endpoint_midi_input -- --ignored --test-threads=1 --nocapture
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.86s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 4.94s
+     Running tests\tim02_os_endpoint_midi_input.rs (target\debug\deps\tim02_os_endpoint_midi_input-054269e0ab92c203.exe)
+
+running 1 test
+test os_endpoint_live_input_reaches_real_abi_instrument ... tim02-os-endpoint composition: revision publish + out-of-process attach + subscription wiring verified (mock-backed input; no OS endpoint)
+tim02-os-endpoint verdict: NotRun: no name-matched input/output pair (inputs=0, outputs=1)
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.87s
