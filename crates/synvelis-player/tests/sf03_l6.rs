@@ -242,6 +242,7 @@ fn deps_default<'a>(project: &Project, media_root: &Path) -> RoutingDeps<'a> {
     RoutingDeps {
         canonical_of: &|_| Some(canonical_format()),
         clips: prepared_clips(project, media_root),
+        inputs: Vec::new(),
         engine_config_generation: 1,
         source_format_generation: 1,
     }

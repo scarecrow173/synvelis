@@ -119,6 +119,7 @@ fn deps_empty() -> RoutingDeps<'static> {
             })
         },
         clips: Vec::new(),
+        inputs: Vec::new(),
         engine_config_generation: 1,
         source_format_generation: 1,
     }

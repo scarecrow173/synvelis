@@ -428,6 +428,7 @@ fn drive(
         deps: RoutingDeps {
             canonical_of: &canonical_of,
             clips: Vec::new(),
+            inputs: Vec::new(),
             engine_config_generation: ENGINE_CONFIG_GENERATION,
             source_format_generation: SOURCE_FORMAT_GENERATION,
         },

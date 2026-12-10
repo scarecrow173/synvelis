@@ -556,6 +556,7 @@ fn run_engine(
         RoutingDeps {
             canonical_of: &|_| Some(canonical()),
             clips,
+            inputs: Vec::new(),
             engine_config_generation: 1,
             source_format_generation: 1,
         },
