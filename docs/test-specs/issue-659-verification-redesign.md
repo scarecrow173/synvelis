@@ -780,3 +780,16 @@ slice 46 は slice 44/45 が名指した残存「任意深さの args」を両�
 | SV659-S46-S1 | design/test-spec/formal spec/boundary matrix/evidence の再実行方法、verdict、境界、残留リスクが一致し、slice 46 Pass を無制限の深さの args・args の業務意味・invoke/authorization・製品全体保証へ転用しないことを確認する |
 
 Pass は 204 row の finite explicit-state oracle と 3 mutation negative control が実 head で成立したことだけを示す。無制限の深さ・形状の args、args の業務意味、`invoke`/authorization/executor、budget/revoke 並行性、liveness、serde internals、製品全体の parse/bind/authorization 保証を対象としない。
+
+## slice 47 K-GJ-01 short-tail の追加 parent 一般化
+
+| ID | 検証 |
+| --- | --- |
+| SV659-S47-D1 | 対象 parent が slice 39 後の coverage 上 Required / NotRun で、同じ short-tail helper が先頭3結果を落とさず適用できることを [target audit](../../evidence/sv659/slice47-target-audit.json) で確認する。選定が `T=0` 昇順の次、`T=8` 下側 residual の降順次、`T=14` 上限境界からの降順次を含み、3件とも trailing parent に存在し outcomes macro 一覧になかったこと、production seam、wire 検査順、oracle、unwinding assertion が変わらないことを確認する |
+| SV659-S47-K1 | [置換 matrix](../../evidence/sv659/slice47-matrix.tsv) の親3件が Required / NotRun であること、先頭の CRC 不一致・seq 不一致・受理が親内で排他的かつ網羅的であること、baseline 523件・210 Pass / 313 Required or NotRun / 0 Fail から actual verdict に従って529件・219 Pass / 310 Required or NotRun / 0 Fail になることを [coverage audit](../../evidence/sv659/slice47-coverage-audit.json) で確認する。slice39 baseline を直接使い、新たな historical artifact correction を引き継がないことを target audit、coverage audit、report で確認する |
+| SV659-S47-K2 | 正規 Kani 入口で `trailing::outcomes::p15_t00`、`trailing::outcomes::p02_t08`、`trailing::outcomes::p05_t14` 配下の9 child を exact harness filter・`KANI_JOBS=1`・直列で選ぶ。各子の failed checks、成功文字列、300秒以内の Verification Time、timeout、unwinding failure、OOM、内部停滞の区別を記録する |
+| SV659-S47-R1 | len00/len01 single-harness、先頭拒否、先頭 incomplete、K-GJ-02/03、class outcome 代表、accepted 代表（p11_t00/p05_t08/p08_t14）、p12_t00 solver-boundary regression、slice 20〜39 の代表を含む33 exact filter、Windows の package/native lane・prek を記録する。filter が0件または複数件へ解決した場合は Pass にせず cause を記録する |
+| SV659-S47-M1 | accepted payload copy に効く mutation を native `mise run test-formal` と少なくとも1 child の selective Kani の両方が検出し、byte-for-byte revert、post-revert の両 lane 再 Pass を `mutation-runs.jsonl` と diff/hash evidence で確認する |
+| SV659-S47-L1 | [lane ledger](../../evidence/sv659/slice47-lane-ledger.md) と [lane audit](../../evidence/sv659/slice47-lane-audit.json) で、全 lane 個別の verdict・exit・raw artifact digest・開始/終了 HEAD・dirty-worktree measurement の有無を照合し、mismatch 0であることを確認する |
+
+Pass は実走した対象 SHA・入力領域の成功だけに対応する。timeout、external stop、OOM、inconclusive、solver crash、infrastructure failure、zero-match、unwinding assertion failure は Pass にしない。coverage accounting は actual verdict に従い、親行と diagnostic run、solo rerun、control、solver probe、mutation run を二重計上しない。全域が完走するまで全域 Sync Commit は更新しない。

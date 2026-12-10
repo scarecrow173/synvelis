@@ -308,7 +308,25 @@ def load_native_master():
 
 def main():
     now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
-    entries = by_context(read_entries(LEDGER))
+    raw_rows = read_entries(LEDGER)
+    entries = by_context(raw_rows)
+    verdict_seq = {}
+    for row in raw_rows:
+        context = row.get("context") or ""
+        if context.startswith("slice47-"):
+            verdict_seq.setdefault(context, []).append(row.get("proof_verdict"))
+    rerun_events = []
+    for context, verdicts in verdict_seq.items():
+        for index, verdict in enumerate(verdicts):
+            if verdict == "Pass" and any(v != "Pass" for v in verdicts[:index]):
+                rerun_events.append(context)
+                break
+    rerun_vts = []
+    for row in raw_rows:
+        if (row.get("context") or "") in rerun_events and row.get("proof_verdict") == "Pass":
+            vt = first_harness(row).get("verification_seconds")
+            if vt is not None:
+                rerun_vts.append(vt)
     mutation_rows = [row for row in read_entries(MUT_LEDGER) if row.get("mutation_id") == "M-SV659-GATEWAY-PAYLOAD-COPY-SLICE47"]
     mutation = mutation_rows[-1] if mutation_rows else None
 
@@ -508,6 +526,15 @@ def main():
     tree_peak = max(tree_peaks) if tree_peaks else None
     cbmc_peak = max(cbmc_peaks) if cbmc_peaks else None
     spike_text = "cost spike と external timeout は新規9 childでは観測されなかった。solo rerun、control 比較、solver probe は実施せず、予防的 solver 変更もない。"
+    if rerun_events:
+        vt_text = f"{min(rerun_vts):.1f}〜{max(rerun_vts):.1f} 秒" if rerun_vts else "未記録"
+        spike_text = (
+            "lane 並列実行中に external CBMC timeout（Resource Limit / external CBMC timeout）が "
+            + "、".join(f"`{context}`" for context in rerun_events)
+            + " で観測された。該当 lane は artifact を破棄して serial で再実行し、dedup 後の verdict はすべて Pass である。"
+            + f"再実行の Verification Time は {vt_text} で 300 秒 budget を下回り、cost spike は再現しなかった。"
+            + "control 比較、solver probe、予防的 solver 変更はない。"
+        )
     if spikes:
         spike_text = "cost spike 候補または external timeout がある: " + ", ".join(f"`{row['context']}`" for row in spikes) + "。切り分け結果は cost-isolation メモと lane ledger を参照する。solver 変更は行っていない。"
     regression_missing = [context for _, context in REGRESSION_ROWS if context not in entries]
@@ -576,7 +603,7 @@ Kani lane と native lane は measurement surface を commit 済み HEAD に固�
 
 ## 環境と直列性
 
-すべての Kani lane は `KANI_JOBS=1`・直列である。実行前の WSL memory 観測は `slice47-wsl-precheck.txt`、regression 束の直前観測は `slice47-wsl-regression-precheck.txt` にある。いずれも available memory は約30 GiB で、memory-heavy CBMC/Kani process はなかった。audio-lens#274、他の Kani slice、手動 CBMC と同時実行していない。各 artifact の `.process.jsonl.gz` に process tree、sampled RSS、external timeout の有無を残した。sampled RSS は exact peak ではない。slice47 lane の最大 sampled tree RSS は {tree_peak} KiB、最大 sampled CBMC RSS は {cbmc_peak} KiB だった。runner observability（内蔵 peak memory、詳細 cause classifier）は lease 外残件である。
+各 Kani lane は `KANI_JOBS=1` で実行した。lane 間は最大2 stream の並列で開始し、external timeout を観測した以降の残 lane と rerun は serial で実行した。実行前の WSL memory 観測は `slice47-wsl-precheck.txt`、regression 束の直前観測は `slice47-wsl-regression-precheck.txt` にある。いずれも available memory は約30 GiB で、memory-heavy CBMC/Kani process はなかった。audio-lens#274、他の Kani slice、手動 CBMC と同時実行していない。各 artifact の `.process.jsonl.gz` に process tree、sampled RSS、external timeout の有無を残した。sampled RSS は exact peak ではない。slice47 lane の最大 sampled tree RSS は {tree_peak} KiB、最大 sampled CBMC RSS は {cbmc_peak} KiB だった。runner observability（内蔵 peak memory、詳細 cause classifier）は lease 外残件である。
 
 ## 残件
 

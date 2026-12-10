@@ -103,7 +103,8 @@ def main():
     for rel in docs:
         if "slice 47" not in (ROOT / rel).read_text(encoding="utf-8"):
             failures.append(f"slice47 docs section missing: {rel}")
-    if subprocess.run(["git", "diff", "--name-only", "origin/main", "--", "docs/**/README.md"], cwd=ROOT, text=True, stdout=subprocess.PIPE).stdout.strip():
+    merge_base = subprocess.run(["git", "merge-base", "origin/main", "HEAD"], cwd=ROOT, text=True, stdout=subprocess.PIPE).stdout.strip()
+    if subprocess.run(["git", "diff", "--name-only", merge_base, "--", "docs/**/README.md"], cwd=ROOT, text=True, stdout=subprocess.PIPE).stdout.strip():
         failures.append("docs index modified")
 
     result = {
