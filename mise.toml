@@ -107,6 +107,16 @@ cargo test --locked -p synvelis-app --test tim03_l1_stateful_boundary -- --ignor
 description = "Build the test-only L1 runners and run the PC-C4 real ABI binding tests"
 run = "cargo build --locked -p synvelis-plugin-test-l1-runner && cargo test --locked -p synvelis-app --test pc_c4_l1_real_abi_binding -- --ignored --test-threads=1 --nocapture && cargo test --locked -p synvelis-app --test pc_c4_l1_typed_rejects -- --ignored --test-threads=1 --nocapture && cargo test --locked -p synvelis-app --test pc_c4_l1_rt_contract -- --ignored --test-threads=1 --nocapture"
 
+# PC-C4 (#101) transport binding slice: production composition に
+# BoundaryDeclaration を供給し、SetLoop/Seek/Play/Stop/ClearLoop の各
+# transport 変更を実 L1 fixture 上で駆動しながら、verified
+# PluginParameterBinding record・control surface generation・wrong-target
+# 0 を照合する dedicated lane。runner は test-only で、fixture artifact
+# resolution contract は test-pc-c4-l1 / test-tim03-transport と同じ。
+[tasks.test-pc-c4-l1-transport]
+description = "Build the test-only L1 runners and run the PC-C4 transport binding tests"
+run = "cargo build --locked -p synvelis-plugin-test-l1-runner && cargo test --locked -p synvelis-app --test pc_c4_l1_transport_binding -- --ignored --test-threads=1 --nocapture"
+
 # TIM-03 (#127) fault-isolation slice: dedicated real ABI test_fault rows
 # を production composition/control surface から実行する。runner は
 # test-only で、artifact hash/staging contract は既存 L1 lane と同じ。
