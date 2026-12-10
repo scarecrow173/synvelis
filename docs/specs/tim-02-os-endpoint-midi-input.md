@@ -40,6 +40,10 @@ real ABI `test_instrument` に到達することを、受動 tap の stamp 証�
 - lane は real OS port を自分で enumerate/open するが、composition 自体は backend に依存しない。
 - backend 非対応・port 無し・pair 無し・unstamped port は `verdict: NotRun`（fail-closed）。
   artifact 欠損・oracle 違反・配送欠損は `Fail`。
+- endpoint 解決の失敗は遅延 NotRun として扱い、composition・project revision publish・
+  out-of-process attach・subscription wiring の検証は endpoint 有無に関わらず
+  mock-backed subscription で実行する — publish/attach 経路の構造的失敗を
+  endpoint 不在の NotRun で隠さない。
 - oracle: scripted sequence の ordered subsequence 到達、WinMM ms stamp 契約
   （declared domain・Carried・単調非減少）、PCM onset が stamped note-on frame+L1 lookahead
   に一致、release が stamped note-off 後の envelope 内で完了、no hanging voice。

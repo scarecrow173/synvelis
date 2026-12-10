@@ -14,7 +14,10 @@
 //!    stamp 証拠と PCM oracle で検証する。endpoint が無い環境では
 //!    `verdict: NotRun` を記録して早期 return する（fail-closed。
 //!    backend/ports/pair が無い場合は NotRun、artifact 欠損や oracle 違反は
-//!    Fail）。
+//!    Fail）。endpoint 解決の失敗は遅延 `NotRun` として扱い、composition・
+//!    project revision publish・attach 検証は endpoint 有無に関わらず
+//!    mock-backed subscription で実行する — publish/attach 経路の構造的
+//!    失敗を endpoint 不在の `NotRun` で隠さないため。
 //!
 //! 仮想 endpoint の provenance 注意: `WinMM` は `MidiPortOrigin::Unknown` を
 //! 報告し、入出力の名前一致は `loopback` candidate であって仮想 endpoint の
@@ -419,6 +422,20 @@ fn scripted_sequence() -> Vec<MidiEvent> {
     ]
 }
 
+/// Resolved OS endpoint leg for the L3 lane: the opened pair plus the
+/// stamp-domain metadata the subscription anchor and oracles need.
+/// `input` is `Option` so the subscription phase can take ownership
+/// for the tap-wrapped `LiveMidiInput` while the rest of the leg
+/// stays available for the send/oracle phase.
+struct EndpointLeg {
+    input: Option<Box<dyn MidiInput>>,
+    output: Box<dyn MidiOutput>,
+    domain: ClockDomainId,
+    stamp_base: TimeBase,
+    in_name: String,
+    environment_kind: &'static str,
+}
+
 /// synvelis#126 TIM-02 virtual-first acceptance case, real lane:
 /// real OS MIDI endpoint pair → synvelis production composition
 /// (`compose_routing_engine_with_out_of_process_and_live_inputs`) →
@@ -427,107 +444,116 @@ fn scripted_sequence() -> Vec<MidiEvent> {
 /// 実行: `SYNVELIS_TIM02_OS_ENDPOINT=1` 相当の opt-in として
 /// `cargo test -p synvelis-app --test tim02_os_endpoint_midi_input -- --ignored`
 /// （mise タスク `test-tim02-os-endpoint`）。endpoint pair が無い環境では
-/// `verdict: NotRun` を出力して return する。
+/// `verdict: NotRun` を出力して return する。endpoint 解決の失敗は遅延
+/// `NotRun` として扱い、composition・project revision publish・attach 検証は
+/// endpoint 有無に関わらず実行する — publish/attach 経路の構造的失敗を
+/// endpoint 不在の `NotRun` で隠さないため。
 #[test]
 #[ignore = "requires a provisioned OS MIDI loopback endpoint pair"]
 #[expect(clippy::too_many_lines, reason = "linear evidence scenario assembly")]
 fn os_endpoint_live_input_reaches_real_abi_instrument() {
-    // --- enumerate + name-match (candidate only; not proof of virtual endpoint)
+    // --- resolve the OS endpoint leg (enumerate + name-match; name
+    // match is a candidate only, not proof of a virtual endpoint).
+    // Every absence is a *deferred* NotRun reason rather than an early
+    // return: the composition, project-revision publish and attach
+    // assertions below run regardless of endpoint presence, so a
+    // structural failure in that path can never hide behind an
+    // endpoint-absence verdict.
     let backend = ruviform_midi_device::backend();
-    let inputs = match backend.input_ports() {
-        Ok(ports) => ports,
-        Err(error) => {
-            emit_line(
-                "verdict: NotRun",
-                &format!("input enumeration unsupported/failed: {error:?}"),
-            );
-            return;
-        }
-    };
-    let outputs = match backend.output_ports() {
-        Ok(ports) => ports,
-        Err(error) => {
-            emit_line(
-                "verdict: NotRun",
-                &format!("output enumeration unsupported/failed: {error:?}"),
-            );
-            return;
-        }
-    };
-    let mut pair = None;
-    'outer: for in_port in &inputs {
-        let in_info = in_port.info();
-        for out_port in &outputs {
-            let out_info = out_port.info();
-            if in_info.name.to_lowercase() == out_info.name.to_lowercase()
-                && !in_info.name.is_empty()
-            {
-                pair = Some((in_info, out_info));
-                break 'outer;
+    let resolution: Result<EndpointLeg, String> = 'resolve: {
+        // --- enumerate + name-match (candidate only; not proof of virtual endpoint)
+        let inputs = match backend.input_ports() {
+            Ok(ports) => ports,
+            Err(error) => {
+                break 'resolve Err(format!("input enumeration unsupported/failed: {error:?}"));
+            }
+        };
+        let outputs = match backend.output_ports() {
+            Ok(ports) => ports,
+            Err(error) => {
+                break 'resolve Err(format!("output enumeration unsupported/failed: {error:?}"));
+            }
+        };
+        let mut pair = None;
+        'outer: for in_port in &inputs {
+            let in_info = in_port.info();
+            for out_port in &outputs {
+                let out_info = out_port.info();
+                if in_info.name.to_lowercase() == out_info.name.to_lowercase()
+                    && !in_info.name.is_empty()
+                {
+                    pair = Some((in_info, out_info));
+                    break 'outer;
+                }
             }
         }
-    }
-    let Some((in_info, out_info)) = pair else {
-        emit_line(
-            "verdict: NotRun",
-            &format!(
+        let Some((in_info, out_info)) = pair else {
+            break 'resolve Err(format!(
                 "no name-matched input/output pair (inputs={}, outputs={})",
                 inputs.len(),
                 outputs.len()
-            ),
-        );
-        return;
-    };
-    let Some(domain) = in_info.capabilities.clock_domain else {
-        emit_line(
-            "verdict: NotRun",
-            &format!(
+            ));
+        };
+        let Some(domain) = in_info.capabilities.clock_domain else {
+            break 'resolve Err(format!(
                 "matched input port declares no clock domain (capabilities: {:?})",
                 in_info.capabilities
-            ),
-        );
-        return;
-    };
-    if !in_info.capabilities.provides_timestamps {
-        emit_line(
-            "verdict: NotRun",
-            &format!(
+            ));
+        };
+        if !in_info.capabilities.provides_timestamps {
+            break 'resolve Err(format!(
                 "matched input port does not provide timestamps (capabilities: {:?})",
                 in_info.capabilities
+            ));
+        }
+        // `WinMM` の名前一致は candidate であり仮想 endpoint の証明ではない。
+        let environment_kind = if in_info.origin == MidiPortOrigin::Virtual {
+            "virtual-os-endpoint"
+        } else {
+            "real-os-api-roundtrip-candidate"
+        };
+        emit_line(
+            "pair",
+            &format!(
+                "input={} output={} origin={:?} environment_kind={environment_kind}",
+                in_info.name, out_info.name, in_info.origin
             ),
         );
-        return;
-    }
-    // `WinMM` の名前一致は candidate であり仮想 endpoint の証明ではない。
-    let environment_kind = if in_info.origin == MidiPortOrigin::Virtual {
-        "virtual-os-endpoint"
-    } else {
-        "real-os-api-roundtrip-candidate"
-    };
-    emit_line(
-        "pair",
-        &format!(
-            "input={} output={} origin={:?} environment_kind={environment_kind}",
-            in_info.name, out_info.name, in_info.origin
-        ),
-    );
 
-    // --- open (input first so nothing sent below arrives before subscription)
-    let in_handle = inputs
-        .iter()
-        .find(|p| p.info().id == in_info.id)
-        .expect("enumerated input port still present");
-    let out_handle = outputs
-        .iter()
-        .find(|p| p.info().id == out_info.id)
-        .expect("enumerated output port still present");
-    let input = match in_handle.open() {
-        Ok(input) => input,
-        Err(error) => panic!("verdict: Fail — matched input port failed to open: {error:?}"),
+        // --- open (input first so nothing sent below arrives before subscription)
+        let in_handle = inputs
+            .iter()
+            .find(|p| p.info().id == in_info.id)
+            .expect("enumerated input port still present");
+        let out_handle = outputs
+            .iter()
+            .find(|p| p.info().id == out_info.id)
+            .expect("enumerated output port still present");
+        let input = match in_handle.open() {
+            Ok(input) => input,
+            Err(error) => panic!("verdict: Fail — matched input port failed to open: {error:?}"),
+        };
+        let output: Box<dyn MidiOutput> = match out_handle.open() {
+            Ok(output) => output,
+            Err(error) => panic!("verdict: Fail — matched output port failed to open: {error:?}"),
+        };
+        // `WinMM` stamps are millisecond ticks on TimeBase::new(1, 1000) in the
+        // port-declared clock domain with Carried provenance. The anchor maps
+        // stamp tick 0 (= midiInStart) to engine frame 0 of epoch 0; at 48 kHz
+        // the ms→frame conversion is exactly ×48 (integer-exact).
+        let stamp_base = TimeBase::new(1, 1_000).unwrap();
+        Ok(EndpointLeg {
+            input: Some(input),
+            output,
+            domain,
+            stamp_base,
+            in_name: in_info.name,
+            environment_kind,
+        })
     };
-    let mut output: Box<dyn MidiOutput> = match out_handle.open() {
-        Ok(output) => output,
-        Err(error) => panic!("verdict: Fail — matched output port failed to open: {error:?}"),
+    let (mut endpoint, notrun_reason) = match resolution {
+        Ok(leg) => (Some(leg), None),
+        Err(reason) => (None, Some(reason)),
     };
 
     // --- real ABI fixture artifacts (missing artifacts are Fail, not NotRun)
@@ -537,7 +563,7 @@ fn os_endpoint_live_input_reaches_real_abi_instrument() {
     let instrument = tim03_l1::descriptor_named(&probe, TEST_INSTRUMENT);
     let _ = staged;
 
-    // --- project + production composition with the OS subscription injected
+    // --- project + production composition with the live-input subscription injected
     let root = scratch("lane");
     fs::create_dir_all(root.join("media")).unwrap();
     let mut app = SynvelisApp::new(BackendReport::available(
@@ -550,27 +576,50 @@ fn os_endpoint_live_input_reaches_real_abi_instrument() {
         tim03_l1::insert_processor(c, strip, TEST_INSTRUMENT, instrument.id)
     };
 
-    // `WinMM` stamps are millisecond ticks on TimeBase::new(1, 1000) in the
-    // port-declared clock domain with Carried provenance. The anchor maps
-    // stamp tick 0 (= midiInStart) to engine frame 0 of epoch 0; at 48 kHz
-    // the ms→frame conversion is exactly ×48 (integer-exact).
-    let stamp_base = TimeBase::new(1, 1_000).unwrap();
-    let os_anchor = ClockAnchor {
-        domain,
-        stamp_ticks: 0,
-        stamp_base,
-        frame: EngineFrame::new(ClockEpochId::new(0), 0),
-        calibration: TimestampProvenance::Carried,
-    };
     let observed = Arc::new(Mutex::new(Vec::new()));
-    let tap = ObservingInput {
-        inner: input,
-        observed: Arc::clone(&observed),
+    // The subscription leg is the resolved OS input when a pair exists
+    // and a mock-backed input otherwise: composition, the revision
+    // publish and the attach assertions are identical either way, so an
+    // endpoint-absent run still proves the structural path instead of
+    // hiding it behind NotRun. `MockInput` holds `Arc`-shared port
+    // state, so dropping the backend/port after `open` is safe — the
+    // fallback subscription is never pumped on the no-endpoint path.
+    let (subscription_input, subscription_anchor) = if let Some(leg) = endpoint.as_mut() {
+        let input = leg
+            .input
+            .take()
+            .expect("resolved leg carries its opened input");
+        let os_anchor = ClockAnchor {
+            domain: leg.domain,
+            stamp_ticks: 0,
+            stamp_base: leg.stamp_base,
+            frame: EngineFrame::new(ClockEpochId::new(0), 0),
+            calibration: TimestampProvenance::Carried,
+        };
+        let tap = ObservingInput {
+            inner: input,
+            observed: Arc::clone(&observed),
+        };
+        (Box::new(tap) as Box<dyn MidiInput>, os_anchor)
+    } else {
+        let mut backend = MockBackend::new();
+        let port = backend.add_port(MidiInputInfo::new(
+            "mock-no-os-endpoint".into(),
+            "Mock No OS Endpoint".into(),
+            MidiPortOrigin::Virtual,
+            MidiPortCapabilities::stamped(false, DOMAIN),
+        ));
+        let input = port.open().unwrap();
+        (input, anchor())
     };
     let mut subscriptions = BTreeMap::new();
     subscriptions.insert(
         processor,
-        LiveMidiInput::new(Box::new(tap), InputConfig::new(16), os_anchor),
+        LiveMidiInput::new(
+            subscription_input,
+            InputConfig::new(16),
+            subscription_anchor,
+        ),
     );
 
     let engine = compose_routing_engine_with_out_of_process_and_live_inputs(
@@ -585,12 +634,56 @@ fn os_endpoint_live_input_reaches_real_abi_instrument() {
     )
     .expect("production composition with out-of-process instrument and live input");
 
+    // The processor was inserted via `controller_mut()` before
+    // composition, and `set_engine` attaches the new engine with no
+    // build history — publish the current project revision so the
+    // out-of-process instrument attaches and the live-input
+    // subscription wires (the same trigger the smoke lane applies).
+    // This runs regardless of endpoint presence: it is the structural
+    // path the L3 verdict depends on, not an endpoint capability.
+    let revision = app.workspace().session().revision();
+    app.workspace_mut()
+        .session_mut()
+        .apply(
+            synvelis_project::ProjectOp::SetProjectName {
+                name: "tim02-os-endpoint-midi-input".into(),
+            },
+            revision,
+        )
+        .unwrap();
+    let generation = engine
+        .control_generation()
+        .expect("project revision publish must attach a control generation");
+    assert!(
+        app.live_midi_input_handle(generation, processor).is_some(),
+        "subscribed processor must have a generation-scoped input handle"
+    );
+    assert!(
+        engine
+            .plugin_state_handles(generation)
+            .iter()
+            .any(|state_endpoint| state_endpoint.processor == processor),
+        "published generation must expose the out-of-process instrument endpoint"
+    );
+
+    let Some(mut leg) = endpoint else {
+        emit_line(
+            "composition",
+            "revision publish + out-of-process attach + subscription wiring verified (mock-backed input; no OS endpoint)",
+        );
+        emit_line(
+            "verdict: NotRun",
+            &notrun_reason.expect("endpoint absence records a reason"),
+        );
+        return;
+    };
+
     // --- send the scripted sequence through the real OS output port.
     // Events carry driver ms stamps; the engine frame counter has not
     // advanced (no run() yet), so every event is in the engine's future.
     let sequence = scripted_sequence();
     for event in &sequence {
-        output
+        leg.output
             .send(*event)
             .unwrap_or_else(|error| panic!("verdict: Fail — output send failed: {error:?}"));
         thread::sleep(Duration::from_millis(8));
@@ -616,7 +709,7 @@ fn os_endpoint_live_input_reaches_real_abi_instrument() {
     let observed_snapshot = observed.lock().unwrap().clone();
     let foreign_base = observed_snapshot
         .iter()
-        .filter(|e| e.stamp.base != stamp_base)
+        .filter(|e| e.stamp.base != leg.stamp_base)
         .count();
     assert_eq!(
         foreign_base, 0,
@@ -624,7 +717,7 @@ fn os_endpoint_live_input_reaches_real_abi_instrument() {
     );
     for event in &observed_snapshot {
         assert_eq!(
-            event.stamp.domain, domain,
+            event.stamp.domain, leg.domain,
             "stamp domain must match the port declaration"
         );
         assert_eq!(
@@ -764,8 +857,8 @@ fn os_endpoint_live_input_reaches_real_abi_instrument() {
     emit_line(
         "verdict: Pass",
         &format!(
-            "environment_kind={environment_kind} pair={} oracle=ordered-subsequence+stamped-pcm",
-            in_info.name
+            "environment_kind={} pair={} oracle=ordered-subsequence+stamped-pcm",
+            leg.environment_kind, leg.in_name
         ),
     );
 }

@@ -45,6 +45,10 @@ relations:
 
 - Rule: lane は backend 非対応・port 無し・pair 無し・unstamped port で `verdict: NotRun`
   を出力して早期 return する。endpoint 非 provisioned を Pass と報告しない。
+  endpoint 解決の失敗は遅延 NotRun として扱い、composition・project revision
+  publish・out-of-process attach・subscription wiring の検証は endpoint 有無に
+  関わらず mock-backed subscription で実行する — publish/attach 経路の構造的
+  失敗を endpoint 不在の NotRun で隠さない。
 - Rule: artifact 欠損・open 失敗・sequence 未到達・oracle 違反は `Fail`（panic）。
 - Rule: 名前一致は loopback candidate であり仮想 endpoint の証明ではない。
   `MidiPortOrigin::Unknown` では `environment_kind=real-os-api-roundtrip-candidate` と記録する。

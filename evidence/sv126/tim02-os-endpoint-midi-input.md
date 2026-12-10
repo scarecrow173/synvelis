@@ -28,7 +28,7 @@ real ABI instrument」の production 経路を 1 つの coherent slice として
 
 | Case | 判定 | 観測 |
 | --- | --- | --- |
-| real OS endpoint → production composition → real ABI `test_instrument` | NotRun | この環境は WinMM input device 0 件（output は Microsoft GS Wavetable Synth のみ）。lane は `verdict: NotRun: no name-matched input/output pair (inputs=0, outputs=1)` を出力して exit 0。fail-closed 設計どおり。Pass 主張なし |
+| real OS endpoint → production composition → real ABI `test_instrument` | NotRun | この環境は WinMM input device 0 件（output は Microsoft GS Wavetable Synth のみ）。endpoint 解決は遅延 NotRun として扱われ、lane は mock-backed subscription で production composition・project revision publish・out-of-process attach・subscription wiring を検証したうえで `composition: revision publish + out-of-process attach + subscription wiring verified (mock-backed input; no OS endpoint)` と `verdict: NotRun: no name-matched input/output pair (inputs=0, outputs=1)` を出力して exit 0。fail-closed 設計どおり。Pass 主張なし |
 
 lane の oracle（実走環境で評価される設計）: scripted sequence（NoteOn/CC64/PitchBend/NoteOff）
 の ordered subsequence 到達、WinMM ms stamp 契約（declared domain・Carried・単調非減少）、
