@@ -19,9 +19,9 @@ use common::tim03_l1_capability::git_sha;
 use ruviform_media_core::{ApplyStatus, InBlockTransportSupport, ScheduleBudget};
 use ruviform_plugin_host::{AudioCounterSnapshot, OutOfProcessSpec, ProcessOutcomeProvenance};
 use ruviform_ui::BackendReport;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use synvelis_app::composition::{
-    compose_routing_engine_with_out_of_process_and_boundaries_observed, PluginHostFailureObserver,
+    PluginHostFailureObserver, compose_routing_engine_with_out_of_process_and_boundaries_observed,
 };
 use synvelis_app::engine::{
     ScheduledTransportApplicationCommand, ScheduledTransportApplicationRequest,
