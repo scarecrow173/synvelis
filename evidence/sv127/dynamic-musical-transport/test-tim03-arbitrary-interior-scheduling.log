@@ -1,0 +1,16 @@
+   Compiling synvelis-app v0.1.0 (G:\orca\workspaces\synvelis\sv127-rf1220-revalidation\crates\synvelis-app)
+mbx[progress]: 15s elapsed; 0 hits, 0 misses, 0 bypassed, 1 not looked up; ~0s compiler work saved
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 16.13s
+     Running tests\tim03_l1_arbitrary_interior_scheduling.rs (target\debug\deps\tim03_l1_arbitrary_interior_scheduling-2369f842ec5ef704.exe)
+
+running 2 tests
+test clap_arbitrary_interior_scheduling ... tim03-l1-arbitrary-interior-scheduling {"descriptor":{"id":"org.ruviform-test.clap-test-instrument","name":"test_instrument"},"evidence_path":"G:\\orca\\workspaces\\synvelis\\sv127-rf1220-revalidation\\crates\\synvelis-app\\../..\\evidence/sv127/tim03-s1-arbitrary-interior-scheduling\\clap.jsonl","fake_evidence_promoted":false,"format":"clap","pass_rows":35,"rows":35,"schema":"tim03-arbitrary-interior-scheduling/v1"}
+ok
+test vst3_arbitrary_interior_scheduling ... mbx[progress]: 30s elapsed; 0 hits, 0 misses, 0 bypassed, 1 not looked up; ~0s compiler work saved
+tim03-l1-arbitrary-interior-scheduling {"descriptor":{"id":"931c7e4a5f8d462be9a37c815f2d8b64","name":"test_instrument"},"evidence_path":"G:\\orca\\workspaces\\synvelis\\sv127-rf1220-revalidation\\crates\\synvelis-app\\../..\\evidence/sv127/tim03-s1-arbitrary-interior-scheduling\\vst3.jsonl","fake_evidence_promoted":false,"format":"vst3","pass_rows":35,"rows":35,"schema":"tim03-arbitrary-interior-scheduling/v1"}
+ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 22.86s
+
+mbx[cache]: 0 hits, 0 misses, 1 not looked up; 0 B downloaded, 0 B uploaded, 502.2 MiB stored locally
+mbx[savings]: across 15342 builds, rustc has been excused from 7d 19h of its duties.

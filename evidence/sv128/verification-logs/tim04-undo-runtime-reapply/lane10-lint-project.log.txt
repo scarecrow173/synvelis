@@ -1,0 +1,5 @@
+[lint] $ if [ "$#" -lt 1 ]; then
+    Checking synvelis-project v0.1.0 (G:\orca\workspaces\synvelis\sv128-tim04-undo-redo\crates\synvelis-project)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.19s
+mbx[cache]: 73 hits, 0 misses; 0 B downloaded, 0 B uploaded, 0 B stored locally
+mbx[savings]: has quietly disposed of 43.2 TiB logical of build leftovers. nobody saw anything.

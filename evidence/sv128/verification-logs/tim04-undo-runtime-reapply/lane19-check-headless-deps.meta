@@ -1,0 +1,11 @@
+lane_id=lane19
+canonical_command=mise run check-headless-deps
+os=windows
+arch=x86_64
+start_head=33f9c670fde10480cdfa8713c0d5cf3882144ea2
+start_status_lines=2
+started_utc=2026-12-07T21:21:39Z
+end_head=33f9c670fde10480cdfa8713c0d5cf3882144ea2
+end_status_lines=2
+ended_utc=2026-12-07T21:21:50Z
+exit_code=0

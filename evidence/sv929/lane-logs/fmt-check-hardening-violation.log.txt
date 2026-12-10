@@ -1,0 +1,11 @@
+[fmt-check] $ node tools/cargo-fmt-batched.mjs --check
+cargo-fmt-batched: 410 target roots, 1 editions, 2 rustfmt batches
+Diff in \\?\G:\orca\workspaces\synvelis\sv929-fmt-order-hardening\crates\synvelis-cli\src\main.rs:173:
+ }
+
+ fn exit_code(code: u8) -> ExitCode {
+[31m-ExitCode::from(code)
+[0m[32m+    ExitCode::from(code)
+[0m }
+
+[fmt-check] ERROR task failed

@@ -298,3 +298,152 @@ Scenario は NotRun/external owner として分離した。
 - 行の証拠 pointer は `file::test` 形式。fixture 本体の
   Expected/Observed 詳細は各 test と先行 slice の
   `docs/impl/ir/pc-c6-*.md` を正本とする。
+
+---
+
+## 2026-12-10 audit refresh — post-ledger real-ABI evidence 統合と現行 SHA 再検証
+
+Date: 2026-12-10（2026-12-11 に origin/main 取込後へ再実行・
+SHA 再束縛）。監査 refresh slice。2026-11-14 ledger
+（base `eac70aca`）以降に main へ merge された **real-ABI
+（ruviform#630 test plugin 実 VST3/CLAP cdylib）証拠**を
+行へ統合し、引用 headless fixture を現行 tree で再実測した。
+判定語彙・分類規則は上記「判定ルール」を継承する。本
+addendum は既存行を Pass/accepted に書き換えない —
+real-ABI L1 lane の実測は in-process real-ABI の証拠であり、
+native dock・実 device・実 GUI・consumer 横断の Pass に
+昇格しない。
+
+2026-12-10 記録では `0ff4906d` を「origin/main HEAD」と記述
+したが、同 SHA は当時の merge-base であり main HEAD は
+`3fc0181f`、記録した lane 結果も oracle 修復前 base のもの
+ではなく修復込み tree のものであった（Judge REJECT 指摘）。
+2026-12-11 に `git merge origin/main` で `3fc0181f` を取り
+込み、全 lane を下記検証 SHA の tree で再実行した。
+
+### 再計測環境
+
+| 項目 | 値 |
+| --- | --- |
+| Synvelis base SHA | `3fc0181fb5f09472a05ed790d7f2575622145781`（origin/main HEAD — 2026-12-11 に merge 取込。merge commit `3d390b6a`） |
+| Synvelis 検証 SHA | `7dd66fe39fcdbeb24e5417e7bbef6155233b1012`（上記 merge + test-only 修正。後続の evidence commit は docs のみでコード差分なし） |
+| Ruviform resolved SHA | `b252684211675b7bcc1f5cfd0a0611f7858d9165`（`Cargo.lock` git dep。ledger 当時 `fd1d4d5f…` から pin 更新済み） |
+| OS / CPU / FS | Windows 11 Pro 10.0.26300 / Intel Core i9-9900K / NTFS（G:） |
+| Toolchain | Rust `1.99.1`（mise 管理。CI pin は `1.99.0`）、edition 2024 |
+| ui vendor | `mise run sync-ui-deps` で lock rev `b2526842` へ再同期後 `check-ruviform-rev` Pass（fresh worktree の stale vendor を synvelis#230 の正規手順で復旧） |
+
+### real-ABI lane の語彙
+
+「real-ABI L1」= ruviform#630 test plugin の実 VST3/CLAP
+cdylib を production composition/`PluginHost` 経路で駆動する
+artifact-dependent opt-in lane（`mise run test-pc-c4-l1` /
+`test-tim04-l1` / `test-tim04-real-abi` /
+`test-tim04-offline-export-l1`）。in-process real-ABI であり、
+native dock・実 OS window・実 device・商用 plugin の証拠
+ではない。`#[ignore]` 付きで `mise run test` では実行
+されない。
+
+### 行への統合（real-ABI evidence 追加分）
+
+| 行 | 追加証拠 pointer | 判定への影響 |
+| --- | --- | --- |
+| PC-C4-PL01 | `crates/synvelis-app/tests/pc_c4_l1_real_abi_binding.rs::pc_c4_l1_{vst3,clap}_real_abi_binding` — 実 test_gain で binding pins・verified frame_base・generation replacement・control-ledger frame offsets・PCM gain oracle（normalized/plain）。証拠: `evidence/sv101/pc-c4-l1-real-abi-binding-verification.md` + `pc-c4-l1-real-abi-binding.jsonl`（実行 base `b59333d4`、artifact sha256・ruviform rev 記録済み） | 「実 plugin capability NotRun」の内、frame_base/identity/generation pin は real-ABI 実測 Pass に更新。native dock・実 device は依然 NotRun |
+| PC-C4-PL02 | `crates/synvelis-app/tests/pc_c4_l1_typed_rejects.rs::pc_c4_l1_{vst3,clap}_typed_rejects` — format 毎 16 case（15 Pass/1 Unsupported）。param identity・`ParamRemoved`・`param_unsupported_means`・`event_param_mismatch`・`readonly_capability`=Unsupported（test_gain が read-only parameter を公開しない — 捏造せず Unsupported 記録）。証拠: `evidence/sv101/pc-c4-l1-typed-rejects.md` + `pc_c4_l1_typed_rejects.jsonl`（base `66dfcca2`） | means 系 capability の real-ABI 部分実測を追加（Immediate means 拒否は実測、read-only は Unsupported）。実 plugin 一般 capability は依然 NotRun |
+| PC-C4-PL03 | 同上 typed rejects の `stale_eval_plan` case（`BindingError::PlanStale` を実 ABI で実測） | plan staleness の real-ABI 部分実測を追加 |
+| PC-C4-PL04 | 同上 `queue_full`・`atomic_batch_no_partial_delivery` case + `crates/synvelis-app/tests/pc_c4_l1_rt_contract.rs::rt_pc_c4_l1_{vst3,clap}_allocation_free_nonblocking_contract` — 実 L1 node queue の bounded/QueueFull・atomic batch・nonblocking（bounded submit queue・late result passthrough・control liveness）を実測。証拠: `evidence/sv101/pc-c4-l1-rt-contract.md` + `pc-c4-l1-rt-contract-{vst3,clap}.json` | QueueFull/atomicity の real-ABI 部分実測を追加 |
+| PC-C4-PL05 | `pc_c4_l1_rt_contract` — production out-of-process L1 経路・warm steady-state 24 blocks で alloc/dealloc/realloc=0（`stats_alloc` 実測、実 clip input 込み）。binding の control-ledger frame offsets と併せ frame offset を real-ABI で実測。証拠: 同上 rt-contract JSON（artifact provenance・ruviform rev 記録） | RT noalloc・frame offset の real-ABI 部分実測を追加。実 device latency/xrun は依然 NotRun |
+| PC-C4-PL06 | typed rejects の `capability_generation_drift`・`graph_generation_drift`・`rebind_old_record_instance_mismatch`・`defunct_binding_record`・`forged_instance_pin` case — 旧 record が新 instance session で `InstanceMismatch`、rebind で新 persisted/stable instance id 発行を実測 | generation drift/reload fail-closed の real-ABI 部分実測を追加 |
+| PC-C4-PL07 | typed rejects の `same_raw_param_foreign_instance_record`・`independent_target_isolation_positive_control` — 同一 raw `ParamId` の独立 target A/B で cross-target delivery 0・reject gain PCM 0 sample を実測。binding の PCM gain oracle（normalized/plain）併用 | 誤配送 0 の real-ABI 部分実測を追加。offline/playback absolute frame parity・旧 RawID 実機再利用は依然 headless/NotRun |
+| PC-C4-PL08 | 変更なし — boundary marker test は引き続き headless/fake 範囲を明示。real-ABI L1 lane の存在は PL08 の NotRun 範囲（実 plugin GUI・native dock・実 RT device・商用 plugin）を狭めない | 変更なし |
+| PC-X6 | `crates/synvelis-player/tests/tim04_real_abi_state.rs`（8 tests、`mise run test-tim04-real-abi`）— 実 test_stateful/test_fault/test_stateful_single VST3/CLAP を production `PluginHost`/`PluginStateHost`/`PluginStateSession`/`DirectoryPluginStateStore` で駆動: state roundtrip oracle・fault permission contract・corrupt blob typed failure・capability matrix 実測。typed runtime endpoint は `Unsupported`（`create_sendable=None`、正直記録）。証拠: `evidence/sv128/real-abi-state.md`・`tim04-abi-quality/`・`tim04-l1-summary.md`。`crates/synvelis-player/tests/tim04_l1_abi_state.rs`（5 tests、`test-tim04-l1`、out-of-process runner）。transport/tempo/loop/frame-offset の real-ABI lane 群（`tim03_l1_*`、証拠 `evidence/sv127/`）。offline export real-ABI（`crates/synvelis-render/tests/tim04_offline_export_l1.rs` 2 tests、`test-tim04-offline-export-l1`、証拠 `evidence/sv764/attested-offline-export.md` — VST3/CLAP test_stateful full export PCM bit-exact） | Plugin State 品質分類・fault・offline exact の real-ABI 部分実測を追加。旧 RawID 実機誤配送・商用 plugin capability は依然 NotRun |
+| PC-C6-COMP04 | Synvelis 側証拠が「lockfile 単一 pin + headless RT noalloc」から「+ real-ABI L1 RT contract（production L1 path で alloc-free 実測）」へ強化 | 両 Consumer 独立判定は依然 external owner（ruviform#219/#294 + synvelis#28） |
+| PC-C6-COMP05 | Export=real-ABI offline export（sv764）追加、Plugin=real-ABI L1 lanes 追加、RT=`*_rt.rs` + real-ABI rt_contract | headless 非回帰に real-ABI 部分を追加。実 device・長時間回帰は依然 NotRun |
+| GUI-PC-01〜04 | `evidence/sv114/sv-os-real-run.jsonl` — real-os consumer catalog lane で SV-OS-01〜05 が 5/5 pass（semantic Command→Receipt→view-state + window focus/geometry、run `sv114.svos-consumer-catalog`）。ただし GUI-PC-01〜04 の scenario ID は SV-OS case に含まれず、引き続き #114 の実装待ち | GUI-PC 行の判定は変更なし（実 GUI Scenario は #114 NotRun）。real-window 基盤の部分進捗のみ記録 |
+| PC-C5-UI01〜07 | 変更なし — sv114 real lane は UI gesture/relation scenario を対象に含まない | 変更なし |
+
+### 再検証（本 slice で実施）
+
+| コマンド | 結果 |
+| --- | --- |
+| `mise run fmt-check` | Pass |
+| `mise run check-ruviform-rev` | Pass（`sync-ui-deps` 後。初回は stale vendor で REV 不一致 → synvelis#230 の正規復旧を実施） |
+| `mise run test synvelis-project` | Pass（全 test binary green — `pc_c6_oracle_rel` 7・`pc_c6_oracle_tr` 8・`pc_c2_relation`・`trace_c3`・`tim03_*`・`tim04_plugin_state` 等） |
+| `mise run test synvelis-player` | Pass（`pc_c6_oracle_pl` 8・`pc_c6_oracle_pl_rt`・`pc_c6_oracle_tr_dispatch` 8・`trace_c3_05(_rt)`・`tim03_*`・`tim04_*` 等。artifact-dependent lane は設計どおり ignored） |
+| `mise run test synvelis-workspace` | Pass（`pc_c6_oracle_rec` 8・`pc_c6_oracle_ui` 7・`pc_c1`・`aut_01〜04`・`pc_a`・`uic5*`・`rel_c5`・`sv47_controls`・`sf_05*` 等） |
+| `mise run test-tim04-real-abi` | Pass（8/8 — 実 VST3/CLAP test_stateful/test_fault cdylib を production `PluginHost`/`PluginStateHost`/`PluginStateSession`/`DirectoryPluginStateStore` で実走。現行 ruviform rev `b2526842` で再確認） |
+| `mise run test-pc-c4-l1` | Pass（`pc_c4_l1_real_abi_binding` 2/2・`pc_c4_l1_typed_rejects` 2/2・`pc_c4_l1_rt_contract` 2/2 — 実 VST3/CLAP cdylib × production composition/L1 path。typed rejects VST3 は 17/17 Pass。rt_contract は 24 measured blocks alloc=0・bounded queue/nonblocking verdict Pass） |
+| `mise run test-tim04-l1` | Pass（5/5 — 検証 SHA `7dd66fe3` の修復済み tree で再実行。stale oracle の検出・修復経緯は下記「検出した stale oracle」節） |
+| `mise run test-tim04-offline-export-l1` | Pass（2/2 — VST3/CLAP test_stateful full export PCM bit-exact） |
+| `mise run check synvelis-player` / `mise run lint synvelis-player` | Pass（変更 package の check/clippy -D warnings） |
+| `mise run test-rt` | Pass（workspace `rt_` filter 全 green） |
+
+### 再検証で検出・修復した stale oracle（test-only）
+
+`mise run test-tim04-l1` の初回実行で
+`l1_permission_fault_matrix_real_rfst` が Fail した
+（`tim04_l1_abi_state.rs` の assert が
+`ReadbackFailed{Indeterminate{HeadUpdate}, PermissionDenied}`
+を期待するが実際は `Store(PermissionDenied)`）。
+
+根本原因: synvelis#907（`22699b62`、2026-12-07 merge）の
+ordering-key migration で `PluginStateSession::save` が
+publish 前に `allocate_ordering_key` を呼び、全 visible
+manifest の `manifest_names`+`read_manifest` を読むように
+なった。この opt-in lane（`#[ignore]`、`mise run test` の
+対象外）の fault-injecting store oracle は同 commit で未更新
+のまま残り、denied `HeadRead`/`ManifestRead` が publish 前の
+allocation で先に fail-closed する現行の正しい挙動と
+乖離していた。production semantic の不具合ではなく test
+oracle の陳腐化であり、fail-closed 性自体は維持されている
+（denied read は publish 試行前に typed `Store` error で
+失敗し、旧 HEAD/manifest/blob は不変）。
+
+修復（`crates/synvelis-player/tests/tim04_l1_abi_state.rs`
+のみ、production code 変更なし）:
+
+- `L1MatrixStore` に `manifest_names()` override を追加。
+  `DirectoryPluginStateStore` が manifests dir を列挙する
+  （HEAD を読まない）のと同じ semantics に揃え、ordering
+  allocation が `HeadRead` に依存しないようにした。
+- indeterminate HEAD update + denied readback の 2 case を
+  現行 call order に合わせて更新: `HeadRead` denial は
+  allocation を通過して reconcile で `ReadbackFailed` に
+  到達（従来どおりの oracle を維持）、`ManifestRead`
+  denial は allocation で `Store(PermissionDenied)` に
+  fail-closed（publish 未試行 — より早い拒否点）。
+- evidence JSON の `verdict_basis` を case 別に記録。
+- 追加修正（`7dd66fe3`、Judge REJECT 指摘）: ManifestRead
+  denial case は ordering-key allocation で publish 未到達
+  なのに `publish_operation:"HeadUpdate"` と
+  `head_update+` fault_point を常時出力していたため、
+  実到達段階どおり `denied_operation`/`denied_phase:
+  ordering_key_allocation`/`publish_attempted:false` を
+  記録するよう修正（HeadRead reconcile case は不変）。
+
+修復後 `mise run test-tim04-l1` は 5/5 Pass
+（VST3/CLAP 両 format）。この修復により PC-X6・
+PC-C6-COMP05 が引用する plugin-state real-ABI lane の
+証拠は検証 SHA `7dd66fe3` の tree で有効である。
+
+### 変更なしで維持する判定
+
+- 全 53 行の external owner / NotRun 分類は維持: 実 GPUI GUI
+  Scenario=#114、実 Plugin Dock=#176+ruviform#630/#631、実
+  audio device/RT callback、製品 Gate=#23、両
+  Consumer=ruviform#219/#294+synvelis#28、Bridge
+  Clock=ruviform#307、絶対性能閾値（baseline 未確定）。
+- headless 部分被覆の残件も維持: PC-C1-R08 の
+  Note/Clip/Tempo×drift 全組合せ fixture（workspace scope
+  外）、PC-C5-UI01 の 3 view 単一 fixture、PC-X2 の
+  mode×transport 全直積、REL07/X5 の絶対性能閾値。
+- real-ABI L1 lane は検証 SHA `7dd66fe3`（origin/main
+  `3fc0181f` merge 済み tree）・ruviform rev `b2526842`
+  で再実行した: `test-tim04-real-abi`（8/8）・
+  `test-pc-c4-l1`（各 2/2）・`test-tim04-l1`（5/5、stale
+  oracle 修復後）・`test-tim04-offline-export-l1`（2/2）は
+  全て Pass（上表）。`tim03_l1_*` transport/tempo/loop
+  lane は本 slice では再実行せず、記録済み証拠
+  （`evidence/sv127/`）を参照統合する。その他の記録済み
+  証拠（`evidence/sv101/`・`evidence/sv128/`・
+  `evidence/sv764/`、各々の base SHA・artifact sha256・
+  ruviform rev 保持）も引き続き参照統合する。

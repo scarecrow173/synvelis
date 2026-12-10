@@ -700,3 +700,112 @@ coverage accounting は既存 `first_accepted` 1 child が Pass 側へ移るた�
 slice 20 の short-tail outcome 分割を `trailing::p13::t00`、`trailing::p04::t08`、`trailing::p07::t14` へ coverage-preserving に適用する。共通の形状は `T < 16` であり、`n = 20 + P + T` がそれぞれ33、32、41である。子は正規入口で `KANI_PACKAGE=synvelis-gateway KANI_HARNESS=trailing::outcomes::p13_t00 KANI_JOBS=1 mise run test-formal-kani`、`trailing::outcomes::p04_t08`、`trailing::outcomes::p07_t14` を指定して選択する。exact harness は各 parent の `first_bad_checksum`、`first_sequence_gap`、`first_accepted` である。
 
 各 parent は、先頭フレームの CRC 不一致、seq 不一致、受理の3件へ分解する。`T < 16` では第2ヘッダーへ到達せず、受理後は `T=0` なら `CleanEnd`、`T>0` なら `TornTail` である。oracle、production seam、wire 検査順、payload と残り byte の任意性、unwinding assertion は変更しない。solver attribute は追加せず、default CaDiCaL を canonical とする。corrected baseline は511行・192 Pass / 319 Required・NotRun / 0 Fail で、slice37 audit の short-tail 235・T00=9 は合計と整合しない historical artifact なので引き継がない。slice38 baseline は short_tail 236・T00=10 とする。実走 verdict は 9 Pass / 0 Fail / 0 NotRun-or-Missing で、merge accounting は517行・201 Pass / 316 Required・NotRun / 0 Fail である。T=15 系列（P00〜P09）は slice34 で完結済みだが、T=0、T=8、T=14 は残余 parent があるため完了宣言しない。K-GJ-01 全域は未完了であり、全域 Sync Commit は更新しない。coverage accounting、実走 verdict、cost、mutation/revert、未完走時の原因分類は [slice38 evidence](../../evidence/sv659/slice38-report.md) に記録する。
+
+## synvelis#659 slice 39 K-GJ-01 short-tail の追加 parent 一般化
+
+slice 20 の short-tail outcome 分割を `trailing::p14::t00`、`trailing::p03::t08`、`trailing::p06::t14` へ coverage-preserving に適用する。共通の形状は `T < 16` であり、`n = 20 + P + T` がそれぞれ34、31、40である。子は正規入口で `KANI_PACKAGE=synvelis-gateway KANI_HARNESS=trailing::outcomes::p14_t00 KANI_JOBS=1 mise run test-formal-kani`、`trailing::outcomes::p03_t08`、`trailing::outcomes::p06_t14` を指定して選択する。exact harness は各 parent の `first_bad_checksum`、`first_sequence_gap`、`first_accepted` である。
+
+各 parent は、先頭フレームの CRC 不一致、seq 不一致、受理の3件へ分解する。`T < 16` では第2ヘッダーへ到達せず、受理後は `T=0` なら `CleanEnd`、`T>0` なら `TornTail` である。oracle、production seam、wire 検査順、payload と残り byte の任意性、unwinding assertion は変更しない。solver attribute は追加せず、default CaDiCaL を canonical とする。baseline は slice38 merged coverage の517行・201 Pass / 316 Required・NotRun / 0 Fail を直接使い、slice37 の historical artifact correction は引き継がない。実走 verdict は 9 Pass / 0 Fail / 0 NotRun-or-Missing で、merge accounting は523行・210 Pass / 313 Required・NotRun / 0 Fail である。T=15 系列（P00〜P09）は slice34 で完結済みだが、T=0、T=8、T=14 は残余 parent があるため完了宣言しない。K-GJ-01 全域は未完了であり、全域 Sync Commit は更新しない。coverage accounting、lane ledger、実走 verdict、cost、mutation/revert、未完走時の原因分類は [slice39 evidence](../../evidence/sv659/slice39-report.md) に記録する。
+
+## synvelis#659 slice 40 Recovery/ordering explicit-state model
+
+slice 40 は design §8 の Recovery/ordering necessity に対し、TLA+/TLC の代わりとなる有限 explicit-state model を導入する。対象は recording checkpoint/recovery ordering と recording commit idempotency ordering で、K-GJ-01 の残余 parent、Authorization の Deferred BE、runner full cause classifier、peak memory 計測基盤、全件 cost comparison は対象外である。
+
+正規再実行は `mise run test-formal-recovery-model`、machine-readable evidence 付きは `mise run test-formal-recovery-model -- --out evidence/sv659/slice40-recovery-ordering-model.json` とする。lane は canonical model 2 件と negative control 6 件を含む。canonical model が両方 `pass` で、media sync 前 checkpoint、resume seq 衝突、scan が durable prefix を落とす操作、違法 session finalize、registry 無視 retry、registry entry を伴わない commit 適用がすべて `killed` のときだけ Pass とする。direct `node` 実行は補助証拠にとどめる。
+
+モデルは media 2 chunk・commit 2 attempt・run あたり高々 1 crash の有限状態空間を探索する。recording model では terminal finalized state 到達後の crash を探索しない。finalized ref は atomic publication であり、crash はその ref を残すか失うかだけで、verified frontier を越える内容へ変更しないため、この bounded safety model では反例を増やさないと仮定する。media/journal record と chunk は原子単位であり、byte-level CRC、torn record、payload cap、sequence gap の decode は既存 codec Property Test/Kani proof に委ねる。`publish_atomic` は atomic rename までを 1 action とし、directory sync 前の公開物は crash 後に残る場合と消える場合の両方を探索する。stream file の directory entry は安定していると仮定し、checkpoint の dir sync は製品実装どおり frontier 条件ではなく evidence として扱う。commit 成功は live project mutation と directory-sync 済み marker publication を意味し、project save 完了を意味しない。未 save mutation と `applied_commits` entry は同じ project mutation に含まれるため crash で一体として消え、再適用は同じ lineage での二重適用ではない。
+
+この Pass を製品全体・実ファイルシステム全域・複数 stream・並行 writer・gateway commit journal・Authorization budget/revoke 並行性・liveness へ転用しない。sampled RSS は checker process の観測値であり OS-level peak ではない。全域 Sync Commit は更新しない。
+
+## synvelis#659 slice 41 Authorization public explicit-state oracle
+
+slice 41 は GP-P08/GP-P10 の公開合成を deterministic finite explicit-state oracle で接続する。正規実行は次である。
+
+```powershell
+mise run test synvelis-gateway scoped_effects_public_explicit_state_oracle
+mise run test-formal
+$env:KANI_PACKAGE='synvelis-gateway'; $env:KANI_HARNESS='policy::proofs::scoped_effects_denial_bounded'; $env:KANI_JOBS='1'; mise run test-formal-kani
+```
+
+`scoped_effects_public_explicit_state_oracle` は immutable snapshot 上の 1 回の完全な `GrantPolicy::evaluate_effects` を atomic action とし、Exact scope mask 2 resource、target resource 4 値、read/write/delete 各 position 5 値、unsupported、disclosure/transfer presence × allowance の 64,000 row を handwritten truth table と照合する。`scoped_effects_denial` を oracle から呼ばず、RequestApply の非消費も確認する。selective Kani は既存の局所 ordering proof regression であり、public oracle そのものの solver proof ではない。
+
+この Pass を Dynamic/Snapshot、複数 resource cardinality/dedup、create/placement、effect 導出、real prepared effects、serde internals、budget/revoke 並行性、liveness、製品全体の authorization 保証へ転用しない。詳細な atomic action と残り Deferred property の有限境界は [slice 41 boundary](../../evidence/sv659/slice41-authorization-explicit-state-boundary.md) を参照する。
+
+## synvelis#659 slice 42 GP-P11 repeat/dedup public explicit-state oracle
+
+slice 42 は GP-P11（`coverage_stable_under_repeat_and_dedup`）の公開合成を deterministic finite explicit-state oracle で接続する。正規実行は次である。
+
+```powershell
+mise run test synvelis-gateway coverage_repeat_dedup_public_explicit_state_oracle
+mise run test-formal
+$env:KANI_PACKAGE='synvelis-gateway'; $env:KANI_HARNESS='policy::proofs::scoped_effects_denial_bounded'; $env:KANI_JOBS='1'; mise run test-formal-kani
+$env:KANI_PACKAGE='synvelis-gateway'; $env:KANI_HARNESS='policy::proofs::stage_consumption_request_bounded'; $env:KANI_JOBS='1'; mise run test-formal-kani
+```
+
+`coverage_repeat_dedup_public_explicit_state_oracle` は immutable snapshot 上の 1 回の完全な `GrantPolicy::evaluate_effects` を atomic action とし、scope 11 行（Exact mask 8 + Dynamic `max_members` ∈ {None, 1, 2}）× target 17 行（`ResourceSet` id 列 16 + None-target runtime control 1）× effect 96 行（read 6 × write 4 × delete 4）の 17,952 row、各 row で dedup 済み・重複 1 回目・重複 2 回目の 3 evaluation × 8 stage、合計 430,848 evaluations を handwritten expectation と照合する。fixture capability に `ResourceSet` target が無いため、公開 `schemas_mut`/`register_capability` seam で test-only capability `synvelis.test.bulk-note` を登録し、real `parse_wire` + `bind` で重複を保持した `OperationTarget::ResourceSet.resources` を作る。oracle は production の coverage helper を呼ばず、repeat stability・dedup invariance（target 側・effects 側）・decision の handwritten 一致・Commit stage の正確な 1 unit 消費を確認する。Dynamic counter は 1 evaluation 内で target と effects に共有されるため、合算 cap 超過 row が counter 合成を証明する。
+
+この Pass を Dynamic `max_members` 以外の次元、Snapshot、related graph traversal、creates/placement、effect 導出、real prepared effects、serde internals、budget/revoke 並行性、liveness、製品全体の authorization 保証へ転用しない。詳細な atomic action と除外領域は [slice 42 boundary](../../evidence/sv659/slice42-coverage-dedup-explicit-state-boundary.md) を参照する。
+
+## synvelis#659 slice 43 GW-P02/GW-P03/GW-P08 serde parse public explicit-state oracle
+
+slice 43 は GW-P02（`parse_never_panics_and_errors_are_closed`）、GW-P03（`accepted_values_satisfy_allowlist_model`）、GW-P08（`unknown_nested_keys_are_malformed`）の serde parse residual を deterministic finite explicit-state oracle で接続する。正規実行は次である。
+
+```powershell
+mise run test synvelis-gateway wire_parse_public_explicit_state_oracle
+mise run test-formal
+$env:KANI_PACKAGE='synvelis-gateway'; $env:KANI_HARNESS='wire::proofs::top_level_authorization_scan_bounded'; $env:KANI_JOBS='1'; mise run test-formal-kani
+```
+
+`wire_parse_public_explicit_state_oracle` は immutable な `serde_json::Value` 1 個に対する 1 回の完全な `WireRequest::parse` を atomic action とし、GW-P03 は受理行に test-local 独立 `model_allows` を 1 回照合する。有限状態は非 object トップレベル 12 row、forbidden-key 2^18 subset × 2 base（適合 request と required `project` 欠落の serde 不通過 base、scan 分類の serde 先行性を全行で証明）= 524,288 row、構造射影 97 row（required 除去・leaf 型・optional presence・consistency 5 kind・target 3 shape・serde#2123 wrong-position key・未知キー注入 13 site・最小 forbidden object 6）の合計 524,397 row である。handwritten expectation は `Ok`/`Malformed`/`Authority(field)`/`ImplicitTarget(field)` の閉じた 4 分類で、`Err` が契約 3 variant 以外なら即座に失敗する。未知キー注入は `top-level`/`capability`/`capability.version`/`schema`/`schema.version`/`target`×3 shape/`consistency`×5 kind の 13 site を全て `MalformedRequest` と確認する。
+
+oracle は `model_allows` の `target` null 取り扱いの潜在的精度不足を初回実行で検出し、serde の `Option` absent 意味論に合わせて test-local model のみを修正した（production 変更なし）。これは Able-to-Fail が mutation 以外でも機能した実例である。`capability`/`schema`/両 version は serde `deny_unknown_fields` が通常 struct に効くため scan なしでも Malformed になるが、`target`/`consistency` は internally tagged enum で serde#2123 により明示 scan が唯一の強制点であり、wrong-position key 行がその穴を直接検査する。
+
+この Pass を raw JSON bytes、duplicate keys、深い/巨大 JSON、serde/Value internals、allocation failure、args semantics（presence 以外）、serde 変換の双方向等価、受理 model の逆向き含意、budget/revoke 並行性、liveness、製品全体の parse/authorization 保証へ転用しない。詳細な atomic action と除外領域は [slice 43 boundary](../../evidence/sv659/slice43-wire-parse-explicit-state-boundary.md) を参照する。
+
+## synvelis#659 slice 44 GW-P07 forbidden-key position public explicit-state oracle
+
+slice 44 は GW-P07（`forbidden_keys_nested_under_args_not_rejected`）の残存領域「任意深さ」と top-level 限定分類契約の補完境界を deterministic finite explicit-state oracle で接続する。正規実行は次である。
+
+```powershell
+mise run test synvelis-gateway wire_forbidden_position_explicit_state_oracle
+mise run test-formal
+$env:KANI_PACKAGE='synvelis-gateway'; $env:KANI_HARNESS='wire::proofs::top_level_authorization_scan_bounded'; $env:KANI_JOBS='1'; mise run test-formal-kani
+```
+
+`wire_forbidden_position_explicit_state_oracle` は slice 43 と同じく immutable な `serde_json::Value` 1 個に対する 1 回の完全な `WireRequest::parse` を atomic action とし、GW-P03 は受理行に test-local 独立 `model_allows` を 1 回照合する。有限状態は契約キー全 18 件（authority 13 + implicit target 5 の test-local literal）の位置分割で、`args` subtree 5 代表位置 × 18 = 90 row（全て受理・payload 6 種回転）、製品管理 owned nested object 12 site × 18 = 216 row（全て `MalformedRequest`・authority/implicit 分類漏洩を variant mismatch で即検出）、文字列値 leaf 11 代表位置 × 18 = 198 row（契約はキー位置のみを対象として受理）、優先順位・合成 14 row（top-level 分類の優先・nested deny の独立発火・未知 tag・args 不透明性・非文字列 leaf・複数深さ同時 args）の合計 518 row である。`position_sites` BTreeSet で 34 site の完全一致到達を要求する。
+
+この Pass を任意深さ・任意形状の args、`Gateway::bind` の args schema 解釈、raw JSON bytes、duplicate keys、深い/巨大 JSON、serde/Value internals、allocation failure、受理 model の逆向き含意、budget/revoke 並行性、liveness、製品全体の parse/authorization 保証へ転用しない。詳細な atomic action と除外領域は [slice 44 boundary](../../evidence/sv659/slice44-forbidden-position-explicit-state-boundary.md) を参照する。
+
+## synvelis#659 slice 45 args schema semantics public explicit-state oracle
+
+slice 45 は slice 44 GW-P07 row が名指した残存「`Gateway::bind` での args schema semantics」を、`ValueSchema::validate` と `Gateway::parse_wire` + `Gateway::bind` の 2 つの public seam の deterministic finite explicit-state oracle で接続する。正規実行は次である。
+
+```powershell
+mise run test synvelis-gateway bind_args
+mise run test-formal
+$env:KANI_PACKAGE='synvelis-gateway'; $env:KANI_HARNESS='bind_args::proofs::schema_ref_compatibility_bounded'; $env:KANI_JOBS='1'; mise run test-formal-kani
+$env:KANI_PACKAGE='synvelis-gateway'; $env:KANI_HARNESS='bind_args::proofs::consistency_domain_legality_bounded'; $env:KANI_JOBS='1'; mise run test-formal-kani
+```
+
+`args_schema_validate_explicit_state_oracle` は immutable な `ValueSchema` と `serde_json::Value` 1 個に対する 1 回の `ValueSchema::validate` を atomic action とし、全 10 variant の代表 bounds と bounded composition（object/array/optional/time-range 合成と first-error ordering）で 221 row を構成する。各行は `Result<(), GatewayError>` を `SchemaViolation` の `path`/`reason` 文字列と typed error の閉じた集合まで完全一致で照合し、全 variant の受理側・拒否側到達を BTreeSet で要求する。`bind_args_schema_explicit_state_oracle` は immutable な wire `Value` 1 個に対する 1 回の `Gateway::parse_wire` + `Gateway::bind` を atomic action とし、schema selection 12・fixture Ok 5・pipeline ordering 21・args presence/shape 11・fixture semantics 37・test-local variant matrix 40・disabled 1・dedicated Ok fields 3 の合計 130 row で構成する。row 数は両 oracle とも `assert_eq!` で pin する。
+
+matrix の `Array::max_len` 除去・`Object` の `deny_unknown` 無効化・`Gateway::bind` の args validate skip の 3 mutant を実行していずれも oracle が検出し、byte exact revert 後に再 Pass する。選択 Kani として bind pipeline の局所 pure decision 2 件（`SchemaRef::is_compatible_with` の bounded symbolic domain、`Consistency::allowed_in` の 5×5 全行列）を `bind_args::proofs` に追加する。
+
+この Pass を任意深さ・任意形状の args、args の業務意味、`invoke`/authorization/executor、budget/revoke 並行性、liveness、serde internals、製品全体の parse/bind/authorization 保証へ転用しない。詳細な atomic action と除外領域は [slice 45 boundary](../../evidence/sv659/slice45-args-schema-explicit-state-boundary.md) を参照する。
+
+## synvelis#659 slice 46 args depth bounded projection public explicit-state oracle
+
+slice 46 は slice 44/45 が名指した残存「任意深さの args」を、`WireRequest::parse`・`ValueSchema::validate`・`Gateway::parse_wire` + `Gateway::bind` の公開 seam にわたる深い有限射影の deterministic explicit-state oracle で接続する。正規実行は次である。
+
+```powershell
+mise run test synvelis-gateway args_depth
+mise run test-formal
+$env:KANI_PACKAGE='synvelis-gateway'; $env:KANI_HARNESS='bind_args::proofs'; $env:KANI_JOBS='1'; mise run test-formal-kani
+$env:KANI_PACKAGE='synvelis-gateway'; $env:KANI_HARNESS='wire::proofs'; $env:KANI_JOBS='1'; mise run test-formal-kani
+```
+
+`wire_args_depth_explicit_state_oracle` は immutable な `serde_json::Value` 1 個に対する 1 回の完全な `WireRequest::parse` を atomic action とし、18 契約 key を `args` 以下の深部 7 site（object chain 4/6/8 edge・object↔array 混在・array root・wide+deep）に置いた 126 row（全受理・payload 6 種回転）・契約 key 文字列の深い値位置 18 row・優先順位/合成 4 row の合計 148 row で構成する。`args_depth_explicit_state_oracle` は section A が immutable な `ValueSchema` + `serde_json::Value` 1 個に対する 1 回の `ValueSchema::validate`（深い合成 schema `args.env.items[i].opt.deep[j].{flag,leaf}` と純粋 object 6 edge chain で受理 8・deep schema 違反 26・first-error ordering 6・pure chain 違反 5 の 45 row）、section B が immutable な wire `Value` 1 個に対する 1 回の `Gateway::parse_wire` + `Gateway::bind`（受理 3・args 段違反 8 の 11 row）を atomic action とし、各行は `Result<(), GatewayError>`/`ErrorEnvelope.code` を handwritten expectation と完全一致で照合する。row 数は全 oracle で `assert_eq!` pin、wire 側は `position_sites` BTreeSet で 11 site の完全一致到達を要求する。
+
+matrix の `Array` 要素 path index 除去・`Optional` の null 委譲・`Object` field 反復逆転の 3 mutant を `schema.rs` に実行していずれも depth oracle が検出し、byte exact revert 後に再 Pass する。wire 側の mutation 補完は slice 44 `M-SV44-GW-ARGS-RECURSIVE-SCAN` が同一 code path を深さ非依存で既に証明するため本 slice では schema 側に限定する。選択 Kani regression として `bind_args::proofs`（2 harness）と `wire::proofs`（1 harness）を非変異 head で実行する。
+
+この Pass を無制限の深さ・形状の args（wire 側は深さ ≤8 edge・schema 側は 7 segment/6 edge の有限射影のみ）、args の業務意味、`invoke`/authorization/executor、budget/revoke 並行性、liveness、serde internals、製品全体の parse/bind/authorization 保証へ転用しない。詳細な atomic action と除外領域は [slice 46 boundary](../../evidence/sv659/slice46-args-depth-explicit-state-boundary.md) を参照する。

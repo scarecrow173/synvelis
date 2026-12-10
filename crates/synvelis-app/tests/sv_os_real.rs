@@ -662,7 +662,7 @@ fn write_evidence(reports: &[ScenarioReport], session: &Value) {
 }
 
 fn blocked_reports(error: &str) -> Vec<ScenarioReport> {
-    sv_os_entries::<RealGui<'static>>()
+    let mut reports = sv_os_entries::<RealGui<'static>>()
         .iter()
         .map(|entry| {
             let mut report = ScenarioReport::new(
@@ -685,7 +685,26 @@ fn blocked_reports(error: &str) -> Vec<ScenarioReport> {
             }));
             report
         })
-        .collect()
+        .collect::<Vec<_>>();
+    let mut sv_os_06 = ScenarioReport::new(
+        sv_os_run_id(),
+        ScenarioId::new("sv-os.catalog"),
+        Some(CaseId::new("SV-OS-06")),
+        ScenarioDriver::RealOs,
+    );
+    sv_os_06.verdict = ScenarioVerdict::NotRun;
+    sv_os_06.detail = Some(format!(
+        "environment_blocked: real OS interactive session preflight failed before case execution: {error}"
+    ));
+    sv_os_06.environment = Some(json!({
+        "lane": "real-os",
+        "os": std::env::consts::OS,
+        "arch": std::env::consts::ARCH,
+        "environment_kind": "deterministic-backend",
+        "environment_blocked": true,
+    }));
+    reports.push(sv_os_06);
+    reports
 }
 
 fn run_real_catalog_session(
@@ -736,21 +755,49 @@ fn run_real_catalog_session(
         })
         .collect::<Vec<_>>();
     for report in &mut reports {
-        let is_two_window_case = report
-            .case
-            .as_ref()
-            .is_some_and(|case| case.as_str() == "SV-OS-05");
+        let case = report.case.as_ref().map(CaseId::as_str).unwrap_or_default();
+        let is_two_window_case = case == "SV-OS-05";
         if is_two_window_case && !(main_focused && secondary_focused) {
             report.verdict = ScenarioVerdict::NotRun;
             report.detail = Some(format!(
                 "environment_blocked: real windows opened, but OS focus transitions were not observed (main={main_focused}, secondary={secondary_focused}); semantic case evidence remains unclaimed for GUI-L2 focus"
             ));
         }
+
+        // A semantic catalog pass is not GUI-L2 evidence. Until the lane
+        // routes the real window through the production NativeShell and the
+        // case produces real input plus pixel evidence in the same run, the
+        // machine-readable verdict must stay fail-closed as NotRun.
+        if report.verdict == ScenarioVerdict::Pass {
+            report.verdict = ScenarioVerdict::NotRun;
+            report.detail = Some(format!(
+                "not_run: semantic Command/Receipt/view-state catalog evidence was collected, but this case did not execute the required same-run real input, pixel capture, and production-service receipt path; the harness-posted receipts are not production receipts ({})",
+                report.detail.as_deref().unwrap_or("no semantic detail")
+            ));
+        }
+        let observed = report.observed.get_or_insert_with(|| json!({}));
+        if let Some(object) = observed.as_object_mut() {
+            object.insert(
+                "gui_l2_augmentation".to_string(),
+                json!({
+                    "executed": case == "SV-OS-01",
+                    "missing": [
+                        "same-run real OS input for the case-specific control",
+                        "same-run pixel capture tied to the input",
+                        "production NativeShell receipt wiring for the real window",
+                    ],
+                    "component_bounds_blocker": "the pinned ruviform-ui-gpui renderer records painted bounds for continuous controls and viz/native-slot surfaces, but not Button or Table components; project.save/transport.play/arrangement.table therefore cannot be aimed through os_pointer_move_to without weakening the test",
+                    "receipt_origin": "harness-posted semantic receipts only",
+                }),
+            );
+        }
         report.environment = Some(json!({
             "lane": "real-os",
             "os": std::env::consts::OS,
             "arch": std::env::consts::ARCH,
             "composition": "RealOsGuiTest + product main/secondary ViewHost",
+            "service_wiring": "not_production",
+            "receipt_origin": "harness_posted",
             "backend": "gpui/real-os",
             "environment_kind": "real-window",
             "gpu": "not_observed",
@@ -763,6 +810,37 @@ fn run_real_catalog_session(
             "windows": geometry,
         }));
         report.evidence.push(format!("env:{REAL_EVIDENCE_ENV}"));
+    }
+
+    if !reports.iter().any(|report| {
+        report
+            .case
+            .as_ref()
+            .is_some_and(|case| case.as_str() == "SV-OS-06")
+    }) {
+        let mut report = ScenarioReport::new(
+            sv_os_run_id(),
+            ScenarioId::new("sv-os.catalog"),
+            Some(CaseId::new("SV-OS-06")),
+            ScenarioDriver::RealOs,
+        );
+        report.verdict = ScenarioVerdict::NotRun;
+        report.detail = Some(
+            "not_run: SV-OS-06 theme/density/DPI/pixel case is defined in the acceptance matrix but has no real-lane catalog entry; no theme, density, DPI, or pixel pass is claimed".to_string(),
+        );
+        report.environment = Some(json!({
+            "lane": "real-os",
+            "os": std::env::consts::OS,
+            "arch": std::env::consts::ARCH,
+            "environment_kind": "real-window",
+            "focus": {
+                "main_requested": main_focus_requested,
+                "main_observed": main_focused,
+                "secondary_requested": secondary_focus_requested,
+                "secondary_observed": secondary_focused,
+            },
+        }));
+        reports.push(report);
     }
     reports
 }
@@ -788,7 +866,7 @@ fn real_os_lane_executes_sv_os_catalog_or_records_not_run() {
 
     match outcome {
         Ok(reports) => {
-            assert_eq!(reports.len(), 5);
+            assert_eq!(reports.len(), 6);
             for report in &reports {
                 assert_ne!(
                     report.verdict,
@@ -809,7 +887,7 @@ fn real_os_lane_executes_sv_os_catalog_or_records_not_run() {
         }
         Err(error) => {
             let reports = blocked_reports(&error.to_string());
-            assert_eq!(reports.len(), 5);
+            assert_eq!(reports.len(), 6);
             assert!(
                 reports
                     .iter()

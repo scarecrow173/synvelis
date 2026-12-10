@@ -192,6 +192,7 @@ fn publish(
             .values()
             .map(|clip| prepare(c.live(), clip.source_id, media, &prefetch()).unwrap())
             .collect(),
+        inputs: Vec::new(),
         engine_config_generation: 1,
         source_format_generation: 1,
     };

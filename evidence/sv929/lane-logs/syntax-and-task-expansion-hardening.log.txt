@@ -1,0 +1,25 @@
+$ node --check tools/cargo-fmt-batched.mjs
+exit=0
+$ node --check tools/cargo-fmt-batched.test.mjs
+exit=0
+$ node --check tools/cargo-fmt-target-identity.mjs
+exit=0
+$ mise exec -- prek run --files tools/cargo-fmt-batched.mjs tools/cargo-fmt-batched.test.mjs tools/cargo-fmt-target-identity.mjs mise.toml
+trim trailing whitespace.................................................Passed
+fix end of files.........................................................Passed
+check yaml...........................................(no files to check)Skipped
+check toml...............................................................Passed
+mixed line ending........................................................Passed
+fix utf-8 byte order marker..............................................Passed
+detect private key.......................................................Passed
+check illegal windows names..........................(no files to check)Skipped
+actionlint (changed workflows).......................(no files to check)Skipped
+exit=0
+$ mise exec -- prek run check-toml --files mise.toml
+check toml...............................................................Passed
+exit=0
+$ mise run -n fmt-check / fmt / test-fmt-batched
+[fmt-check] $ node tools/cargo-fmt-batched.mjs --check
+[fmt] $ node tools/cargo-fmt-batched.mjs
+[test-fmt-batched] $ node --test tools/cargo-fmt-batched.test.mjs
+exit=0

@@ -1,0 +1,17 @@
+{
+  "schema": "syn.sv659.slice39-final-verify/v1",
+  "verdict": "Pass",
+  "failures": [],
+  "coverage": {
+    "merged_rows": 523,
+    "merged_pass_rows": 210,
+    "merged_required_notrun_rows": 313,
+    "merged_fail_rows": 0,
+    "child_pass_count": 9,
+    "child_fail_count": 0,
+    "child_notrun_count": 0
+  },
+  "lane_mismatch_count": 0,
+  "mutation_verdict": "killed",
+  "head": "870cf8520a1a18cbc3f65a9a667fb62699176e2f"
+}

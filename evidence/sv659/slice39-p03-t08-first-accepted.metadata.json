@@ -1,0 +1,19 @@
+{
+  "command": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=trailing::outcomes::p03_t08::first_accepted KANI_JOBS=1 mise run test-formal-kani",
+  "started_utc": "2026-12-07T07:50:16.628188Z",
+  "head": "a1f506ed29d9ba7d0f256360a2ab46af1f3e8577",
+  "branch": "feat/659-kgj01-slice39",
+  "source_sha256": "199FED50FEC4AD41B92D9246F4C04ECF95F35AD3F66FDE260C54F0A34D1EF0AC",
+  "harness_sha256": "475AB03705672D99801786E80E42870ABB2AB21F35DE2D4D0A56B65CF4EFF43A",
+  "trailing_harness_sha256": "A357A56DF4D0B6F500161382CF71A5C4D88CB376173AD97B03D7EF881EC47911",
+  "outcomes_harness_sha256": "2C44B9075DD9D9CA537380C39F2CBF97976DF90D64890E26E13ED9F3B0A4C9C4",
+  "head_source_sha256": "199FED50FEC4AD41B92D9246F4C04ECF95F35AD3F66FDE260C54F0A34D1EF0AC",
+  "source_snapshot_matches_head": true,
+  "finished_utc": "2026-12-07T07:52:05.520196Z",
+  "end_head": "a1f506ed29d9ba7d0f256360a2ab46af1f3e8577",
+  "worktree_status_summary": "M evidence/sv659/formal-proof-runs.jsonl\n M evidence/sv659/slice39-mutation.sh\n M evidence/sv659/slice39-native.sh\n?? evidence/sv659/slice39-cost-memo.py\n?? evidence/sv659/slice39-finalize.py\n?? evidence/sv659/slice39-p03-t08-first-accepted.exit\n?? evidence/sv659/slice39-p03-t08-first-accepted.log.gz\n?? evidence/sv659/slice39-p03-t08-first-accepted.metadata.json\n?? evidence/sv659/slice39-p03-t08-first-accepted.process.jsonl\n?? evidence/sv659/slice39-p03-t08-first-accepted.seconds\n?? evidence/sv659/slice39-p03-t08-first-bad-checksum.exit\n?? evidence/sv659/slice39-p03-t08-first-bad-checksum.log.gz\n?? evidence/sv659/slice39-p03-t08-first-bad-checksum.metadata.json\n?? evidence/sv659/slice39-p03-t08-first-bad-checksum.process.jsonl.gz\n?? evidence/sv659/slice39-p03-t08-first-bad-checksum.seconds\n?? evidence/sv659/slice39-p03-t08-first-sequence-gap.exit\n?? evidence/sv659/slice39-p03-t08-first-sequence-gap.log.gz\n?? evidence/sv659/slice39-p03-t08-first-sequence-gap.metadata.json\n?? evidence/sv659/slice39-p03-t08-first-sequence-gap.process.jsonl.gz\n?? evidence/sv659/slice39-p03-t08-first-sequence-gap.seconds\n?? evidence/sv659/slice39-p14-t00-first-accepted.exit\n?? evidence/sv659/slice39-p14-t00-first-accepted.log.gz\n?? evidence/sv659/slice39-p14-t00-first-accepted.metadata.json\n?? evidence/sv659/slice39-p14-t00-first-accepted.process.jsonl.gz\n?? evidence/sv659/slice39-p14-t00-first-accepted.seconds\n?? evidence/sv659/slice39-p14-t00-first-bad-checksum.exit\n?? evidence/sv659/slice39-p14-t00-first-bad-checksum.log.gz\n?? evidence/sv659/slice39-p14-t00-first-bad-checksum.metadata.json\n?? evidence/sv659/slice39-p14-t00-first-bad-checksum.process.jsonl.gz\n?? evidence/sv659/slice39-p14-t00-first-bad-checksum.seconds\n?? evidence/sv659/slice39-p14-t00-first-sequence-gap.exit\n?? evidence/sv659/slice39-p14-t00-first-sequence-gap.log.gz\n?? evidence/sv659/slice39-p14-t00-first-sequence-gap.metadata.json\n?? evidence/sv659/slice39-p14-t00-first-sequence-gap.process.jsonl.gz\n?? evidence/sv659/slice39-p14-t00-first-sequence-gap.seconds\n?? evidence/sv659/slice39-prek.sh\n?? evidence/sv659/slice39-update-docs.py",
+  "measurement_surface_dirty": false,
+  "log_sha256": "3F2DA35326C73A56F5987AA661D12DAB852272140EDD7AA8ABB2782EA5701796",
+  "exit_artifact_sha256": "13BF7B3039C63BF5A50491FA3CFD8EB4E699D1BA1436315AEF9CBE5711530354",
+  "seconds_artifact_sha256": "EBDB04E9F06A712C05C27C814AAC0F22075938CA2988F5CF6B6147F2FD9BAE65"
+}

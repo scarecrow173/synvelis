@@ -37,7 +37,7 @@
 //! `parse_wire` + `bind` path — `OperationRequest`'s constructor is
 //! private, so trusted `FixtureAdapter` seals supply the caller.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
@@ -45,15 +45,16 @@ use proptest::prelude::*;
 use serde_json::{Value, json};
 use synvelis_gateway::authorization::{AuthorizationDecision, AuthorizationStage, PolicyEvaluator};
 use synvelis_gateway::capability::{
-    CapabilityDescriptor, CapabilityId, CapabilityRef, CapabilityVersion, DataAccessClass,
-    DataAccessSet, PermissionKind, PermissionSet,
+    Availability, CapabilityDescriptor, CapabilityId, CapabilityRef, CapabilityVersion,
+    DataAccessClass, DataAccessSet, EffectKind, EffectSet, ExecutionContract, OperationDomain,
+    PermissionKind, PermissionSet, TargetContract,
 };
 use synvelis_gateway::clock::{ManualClock, PolicyClock, PolicyInstant};
 use synvelis_gateway::fixture::{self, FixtureAdapter, StaticOracle};
 use synvelis_gateway::gateway::Gateway;
 use synvelis_gateway::grant::{
-    ApprovalPolicy, CreateWithin, Grant, GrantBinding, GrantLimits, OwnerConstraint, PolicyEpoch,
-    ResourceAttributes, ResourceFacts, ResourceScope, ScopedEffects, Validity,
+    ApprovalPolicy, CreateWithin, DynamicScope, Grant, GrantBinding, GrantLimits, OwnerConstraint,
+    PolicyEpoch, ResourceAttributes, ResourceFacts, ResourceScope, ScopedEffects, Validity,
 };
 use synvelis_gateway::id::{AdapterId, GrantRef, ProactivePermitRef, TaskRef};
 use synvelis_gateway::policy::{
@@ -63,6 +64,7 @@ use synvelis_gateway::policy::{
 use synvelis_gateway::request::{
     CallerIdentity, OperationRequest, Principal, PrincipalKind, ResourceKind, ResourceRef,
 };
+use synvelis_gateway::schema::{SchemaRef, SchemaVersion, ValueSchema};
 use synvelis_gateway::store::{
     Activation, AuthorizedTask, GrantRecord, InMemoryPolicyStore, PolicyStore, ProactivePermit,
 };
@@ -953,6 +955,191 @@ fn issue_unbound(store: &InMemoryPolicyStore, spine: &Spine, defect: UnboundDefe
     }
 }
 
+/// Deterministic finite explicit-state oracle for the public
+/// `GrantPolicy::evaluate_effects` composition. One atomic action is one
+/// complete evaluation over an immutable store/oracle/clock snapshot; no
+/// budget, revocation, or store mutation interleaves inside that action.
+///
+/// The finite state is the Exact-scope mask over two resources (4 rows),
+/// one explicit target resource (4 rows: either in-scope candidate, known
+/// outside, or unresolved), one optional resource in each read/write/delete
+/// position (5^3 rows: absent plus the same four resource rows), the
+/// unsupported flag, external-disclosure presence × grant allowance, and
+/// provider-transfer presence × grant allowance. The 64,000 rows are
+/// checked against a handwritten expectation that does not call the
+/// production scoped-effects helper. Multi-resource cardinality, Dynamic
+/// scope, related traversal, creates/placement, effect derivation, and
+/// concurrent budget/revoke ordering remain outside this oracle.
+#[allow(clippy::too_many_lines)] // exhaustive finite matrix stays in one oracle for auditability
+#[test]
+fn scoped_effects_public_explicit_state_oracle() {
+    let spine = fixed_budget_spine();
+    let member_a = ResourceRef::Source(SourceId::new(9));
+    let member_b = ResourceRef::Source(SourceId::new(10));
+    let known_outside = ResourceRef::Source(SourceId::new(11));
+    let unresolved = ResourceRef::Source(SourceId::new(12));
+    let resource_for = |choice: u8| match choice {
+        0 => None,
+        1 => Some(member_a),
+        2 => Some(member_b),
+        3 => Some(known_outside),
+        4 => Some(unresolved),
+        _ => unreachable!("five resource rows"),
+    };
+    let covered = |choice: u8, scope_mask: u8| match choice {
+        0 => true,
+        1 => scope_mask & 1 != 0,
+        2 => scope_mask & 2 != 0,
+        3 | 4 => false,
+        _ => unreachable!("five resource rows"),
+    };
+
+    let mut cases = 0_usize;
+    let mut permits = 0_usize;
+    let mut unverifiable = 0_usize;
+    let mut outside_scope = 0_usize;
+    let mut data_access = 0_usize;
+
+    for scope_mask in 0_u8..4 {
+        for disclosure_allowed in [false, true] {
+            for transfer_allowed in [false, true] {
+                let mut rig = rig(spine.now, |oracle| {
+                    oracle.known(spine.project, member_a, source_attrs());
+                    oracle.known(spine.project, member_b, source_attrs());
+                    oracle.known(spine.project, known_outside, source_attrs());
+                });
+                let mut scope_resources = BTreeSet::new();
+                if scope_mask & 1 != 0 {
+                    scope_resources.insert(member_a);
+                }
+                if scope_mask & 2 != 0 {
+                    scope_resources.insert(member_b);
+                }
+                let capability = cap_ref("synvelis.midi.add-note", 1);
+                let mut grant = wide_grant(
+                    &spine,
+                    capability,
+                    ResourceScope::Exact {
+                        resources: scope_resources,
+                    },
+                    ApprovalPolicy::DelegatedApply,
+                    Some(1),
+                );
+                let mut classes = vec![
+                    DataAccessClass::MetadataRead,
+                    DataAccessClass::MediaBytesRead,
+                    DataAccessClass::StructuredContentRead,
+                    DataAccessClass::DerivedDataRead,
+                    DataAccessClass::WorkspaceSelectionRead,
+                ];
+                if disclosure_allowed {
+                    classes.push(DataAccessClass::ExternalDisclosure);
+                }
+                if transfer_allowed {
+                    classes.push(DataAccessClass::ProviderTransfer);
+                }
+                grant.data_access = DataAccessSet::of(classes);
+                issue_task(&rig.store, &spine);
+                rig.store.issue_grant(grant);
+                let requests = [member_a, member_b, known_outside, unresolved]
+                    .into_iter()
+                    .map(|target| {
+                        bind_ok(
+                            &mut rig,
+                            &add_note_wire(&spine, &target),
+                            agent_caller(&spine),
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                let desc = descriptor_of(&rig, "synvelis.midi.add-note", 1);
+
+                for target in 1_u8..5 {
+                    let req = &requests[usize::from(target - 1)];
+                    for read in 0_u8..5 {
+                        for write in 0_u8..5 {
+                            for delete in 0_u8..5 {
+                                for unsupported in [false, true] {
+                                    for disclose in [false, true] {
+                                        for transfer in [false, true] {
+                                            let effects = ScopedEffects {
+                                                unsupported: unsupported
+                                                    .then(|| "opaque".to_owned())
+                                                    .into_iter()
+                                                    .collect(),
+                                                reads: resource_for(read).into_iter().collect(),
+                                                writes: resource_for(write).into_iter().collect(),
+                                                deletes: resource_for(delete).into_iter().collect(),
+                                                creates: vec![],
+                                                disclosures: disclose
+                                                    .then_some(DataAccessClass::ExternalDisclosure)
+                                                    .into_iter()
+                                                    .collect(),
+                                                external_transfers: u32::from(transfer),
+                                            };
+                                            let expected = if !covered(target, scope_mask) {
+                                                Some(OUTSIDE_SCOPE)
+                                            } else if unsupported {
+                                                Some(UNVERIFIABLE)
+                                            } else if ![read, write, delete]
+                                                .into_iter()
+                                                .all(|choice| covered(choice, scope_mask))
+                                            {
+                                                Some(OUTSIDE_SCOPE)
+                                            } else if (disclose && !disclosure_allowed)
+                                                || (transfer && !transfer_allowed)
+                                            {
+                                                Some(DATA_ACCESS_OUTSIDE)
+                                            } else {
+                                                None
+                                            };
+
+                                            let decision = rig.policy.evaluate_effects(
+                                                req,
+                                                AuthorizationStage::RequestApply,
+                                                &desc,
+                                                &effects,
+                                            );
+                                            assert_closed(&decision);
+                                            cases += 1;
+                                            match (expected, &decision) {
+                                                (None, AuthorizationDecision::PermitForStage) => {
+                                                    permits += 1;
+                                                }
+                                                (
+                                                    Some(reason),
+                                                    AuthorizationDecision::Deny { reason: actual },
+                                                ) if actual == reason => {
+                                                    if reason == UNVERIFIABLE {
+                                                        unverifiable += 1;
+                                                    } else if reason == OUTSIDE_SCOPE {
+                                                        outside_scope += 1;
+                                                    } else {
+                                                        data_access += 1;
+                                                    }
+                                                }
+                                                _ => panic!(
+                                                    "explicit-state row mismatch: scope={scope_mask:02b} target={target} read={read} write={write} delete={delete} unsupported={unsupported} disclose={disclose}/{disclosure_allowed} transfer={transfer}/{transfer_allowed}; expected {expected:?}, got {decision:?}"
+                                                ),
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                assert_eq!(rig.observed.spend_calls.load(Ordering::Relaxed), 0);
+            }
+        }
+    }
+
+    assert_eq!(cases, 64_000);
+    assert!(permits > 0, "positive rows must be reachable");
+    assert!(unverifiable > 0, "unsupported rows must be reachable");
+    assert!(outside_scope > 0, "scope-denial rows must be reachable");
+    assert!(data_access > 0, "data-access rows must be reachable");
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
 
@@ -1555,6 +1742,458 @@ fn effects_uncovered_write_denies_exact_scope() {
         assert_closed(&decision);
         assert_eq!(deny_reason(&decision), OUTSIDE_SCOPE);
     }
+}
+
+// ── GP-P11 repeat/dedup explicit-state oracle ───────────────
+
+/// Registers the test-only `synvelis.test.bulk-note` capability — a
+/// `ProjectMutation` with a `ResourceSet` target contract, which no
+/// fixture capability declares. The oracle needs multi-resource
+/// targets so target-side dedup is exercised through the real
+/// `parse_wire` + `bind` path; registration goes through the same
+/// public `schemas_mut`/`register_capability` administrative seam a
+/// host would use.
+fn install_bulk_note(gw: &mut Gateway) {
+    for name in [
+        "synvelis.test.bulk-note.input",
+        "synvelis.test.bulk-note.output",
+    ] {
+        gw.schemas_mut()
+            .register(
+                name,
+                SchemaVersion::new(1, 0),
+                ValueSchema::Object {
+                    fields: BTreeMap::new(),
+                    deny_unknown: false,
+                },
+            )
+            .expect("bulk-note schema registers");
+    }
+    gw.register_capability(
+        CapabilityDescriptor {
+            id: CapabilityId::new("synvelis.test.bulk-note").expect("literal capability id"),
+            version: CapabilityVersion::new(1, 0),
+            domain: OperationDomain::ProjectMutation,
+            input_schema: SchemaRef::new("synvelis.test.bulk-note.input", 1, 0),
+            output_schema: SchemaRef::new("synvelis.test.bulk-note.output", 1, 0),
+            target: TargetContract::ResourceSet {
+                kind: ResourceKind::Source,
+            },
+            effect_bound: EffectSet::of([EffectKind::Read, EffectKind::Write]),
+            required_permissions: PermissionSet::of([PermissionKind::MutateProject]),
+            data_access: DataAccessSet::of([DataAccessClass::MetadataRead]),
+            execution: ExecutionContract::Sync,
+            availability: Availability::Available,
+        },
+        None,
+    )
+    .expect("bulk-note capability registers");
+}
+
+/// The tagged id string a `ResourceSet` wire entry carries — every
+/// oracle resource is a `Source` so `bind_target`'s kind check passes.
+fn source_tagged(resource: &ResourceRef) -> String {
+    let ResourceRef::Source(source) = resource else {
+        unreachable!("oracle ids are sources");
+    };
+    source.to_tagged()
+}
+
+fn bulk_note_wire(spine: &Spine, request_id: &str, ids: &[ResourceRef]) -> Value {
+    json!({
+        "request_id": request_id,
+        "capability": {"id": "synvelis.test.bulk-note", "version": {"major": 1, "minor": 0}},
+        "schema": {"name": "synvelis.test.bulk-note.input", "version": {"major": 1, "minor": 0}},
+        "project": spine.project.to_tagged(),
+        "target": {"shape": "resource-set", "kind": "source", "ids": ids.iter().map(source_tagged).collect::<Vec<_>>()},
+        "args": {},
+        "consistency": {"kind": "expected-revision", "revision": 10},
+        "task": spine.task,
+        "grant": spine.grant,
+    })
+}
+
+/// First-occurrence deduplication — the canonical form the oracle
+/// compares duplicated inputs against.
+fn dedup_resources(resources: &[ResourceRef]) -> Vec<ResourceRef> {
+    let mut seen = BTreeSet::new();
+    resources
+        .iter()
+        .copied()
+        .filter(|resource| seen.insert(*resource))
+        .collect()
+}
+
+/// The handwritten scope model the oracle expectation reasons over —
+/// deliberately independent of the production coverage helpers.
+#[derive(Clone, Copy, Debug)]
+enum OracleScope {
+    /// Exact mask over the three covered candidates.
+    Exact { mask: u8 },
+    /// Dynamic membership with a distinct-member cap (`None` = uncapped).
+    Dynamic { max_members: Option<u32> },
+}
+
+/// One bound request pair plus the resources its target contributes
+/// to the touched set and the descriptor evaluations run under.
+struct OracleRequest {
+    duplicated: OperationRequest,
+    deduplicated: OperationRequest,
+    base: Vec<ResourceRef>,
+    descriptor: CapabilityDescriptor,
+}
+
+/// Whether `resource` passes the static (non-cardinality) scope
+/// constraints under `model`. `covered` lists the three resources the
+/// fixture oracle reports as kind-`Source` members; `kind_mismatch`
+/// (oracle kind `Clip`) and `unresolved` are never statically covered.
+fn oracle_static_covered(
+    model: OracleScope,
+    resource: &ResourceRef,
+    covered: &[ResourceRef; 3],
+) -> bool {
+    match model {
+        OracleScope::Exact { mask } => covered
+            .iter()
+            .enumerate()
+            .any(|(index, member)| member == resource && mask & (1_u8 << index) != 0),
+        OracleScope::Dynamic { .. } => covered.contains(resource),
+    }
+}
+
+/// One oracle row's handwritten expectation plus which defect classes
+/// fired — the flags feed reachability accounting only.
+struct OracleRow {
+    decision: AuthorizationDecision,
+    uncovered: bool,
+    over_cap: bool,
+}
+
+/// The handwritten expectation for one row: `PermitForStage` at every
+/// stage under `DelegatedApply` with an unbounded budget, or
+/// `Deny { "target outside grant scope" }` when any *distinct* touched
+/// resource fails static coverage or the distinct covered count
+/// exceeds a Dynamic `max_members`. Reasoning is over the deduplicated
+/// touched set — the property under test is that production agrees.
+fn oracle_expect(
+    model: OracleScope,
+    touched: &BTreeSet<ResourceRef>,
+    covered: &[ResourceRef; 3],
+) -> OracleRow {
+    let mut uncovered = false;
+    let mut covered_count = 0_u32;
+    for resource in touched {
+        if oracle_static_covered(model, resource, covered) {
+            covered_count += 1;
+        } else {
+            uncovered = true;
+        }
+    }
+    let over_cap = matches!(
+        model,
+        OracleScope::Dynamic {
+            max_members: Some(max)
+        } if covered_count > max
+    );
+    OracleRow {
+        decision: if uncovered || over_cap {
+            AuthorizationDecision::Deny {
+                reason: OUTSIDE_SCOPE.to_owned(),
+            }
+        } else {
+            AuthorizationDecision::PermitForStage
+        },
+        uncovered,
+        over_cap,
+    }
+}
+
+/// Deterministic finite explicit-state oracle for GP-P11
+/// (`coverage_stable_under_repeat_and_dedup`). One atomic action is one
+/// complete `GrantPolicy::evaluate_effects` call over an immutable
+/// store/oracle/clock snapshot; no budget, revocation, or store
+/// mutation interleaves inside that action.
+///
+/// The finite state is: 11 scope rows (8 Exact masks over three
+/// covered candidates plus 3 Dynamic `max_members` caps over the same
+/// candidates), 17 target rows (16 `ResourceSet` sequences over five
+/// oracle resources — duplicates preserved through `bind` — plus one
+/// `None`-target runtime control), and 96 effect rows (6 read × 4
+/// write × 4 delete choices over the same five resources). That is
+/// 17,952 rows × 8 stages × 3 evaluations = 430,848 evaluations, each
+/// checked against a handwritten expectation that never calls the
+/// production coverage helpers.
+///
+/// Per row the oracle asserts: (1) two evaluations of the duplicated
+/// input agree (repeat stability); (2) the duplicated and
+/// deduplicated inputs decide identically (dedup invariance across
+/// both the `ResourceSet` target and the read/write/delete effect
+/// positions); and (3) the decision equals the handwritten
+/// expectation. Commit-stage permits spend exactly one budget unit
+/// per evaluation; every other stage spends none.
+///
+/// The Dynamic counter is shared across target and effects within one
+/// evaluation, so rows where the target alone stays under the cap but
+/// target+effects jointly exceed it prove the counters compose. The
+/// five oracle resources are `member_a`, `member_b`, `member_d` —
+/// known `Source`-kind members created before issuance;
+/// `kind_mismatch` — known but oracle-kind `Clip`, statically
+/// uncovered under both scope kinds; `unresolved` — unresolved. Exact
+/// masks cover subsets of the three members only, so `kind_mismatch`
+/// and `unresolved` are uncovered under every Exact row as well.
+///
+/// Excluded (the slice-41 boundary stands): serde internals,
+/// raw-JSON duplicate keys, deep/huge JSON, Dynamic dimensions other
+/// than `max_members` (`owners`/`range`/`include_future`/`move_args`),
+/// Snapshot scope, related-resource traversal, creates/placement,
+/// effect derivation, budget/revoke concurrency, liveness, and any
+/// whole-product guarantee. The `visited` set inside
+/// `check_resources` is a performance detail; the decision-relevant
+/// dedup is `ScopeCounters::counted`, which the Dynamic rows
+/// exercise directly.
+#[allow(clippy::too_many_lines)] // exhaustive finite matrix stays in one oracle for auditability
+#[test]
+fn coverage_repeat_dedup_public_explicit_state_oracle() {
+    let spine = fixed_budget_spine();
+    let member_a = ResourceRef::Source(SourceId::new(9));
+    let member_b = ResourceRef::Source(SourceId::new(10));
+    let member_d = ResourceRef::Source(SourceId::new(13));
+    let kind_mismatch = ResourceRef::Source(SourceId::new(11));
+    let unresolved = ResourceRef::Source(SourceId::new(12));
+    let covered = [member_a, member_b, member_d];
+
+    // ResourceSet id sequences — duplicates survive `bind_target`
+    // into `OperationTarget::ResourceSet.resources`.
+    let target_seqs: [&[ResourceRef]; 16] = [
+        &[member_a],
+        &[member_b],
+        &[member_d],
+        &[kind_mismatch],
+        &[unresolved],
+        &[member_a, member_a],
+        &[kind_mismatch, kind_mismatch],
+        &[member_a, member_b],
+        &[member_a, member_d],
+        &[member_b, member_d],
+        &[member_a, member_b, member_a],
+        &[member_a, member_b, member_d],
+        &[member_a, member_b, member_d, member_a],
+        &[member_a, kind_mismatch],
+        &[member_b, unresolved],
+        &[member_a, member_b, kind_mismatch, member_d, unresolved],
+    ];
+    let read_choices: [Vec<ResourceRef>; 6] = [
+        vec![],
+        vec![member_a],
+        vec![member_a, member_a],
+        vec![member_a, member_b, member_d],
+        vec![kind_mismatch],
+        vec![unresolved],
+    ];
+    let write_choices: [Vec<ResourceRef>; 4] = [
+        vec![],
+        vec![member_a],
+        vec![member_b, member_b],
+        vec![kind_mismatch],
+    ];
+    let delete_choices: [Vec<ResourceRef>; 4] = [
+        vec![],
+        vec![member_a],
+        vec![member_d, member_d],
+        vec![unresolved],
+    ];
+
+    // 8 Exact masks over {member_a, member_b, member_d} + 3 Dynamic caps.
+    let mut scope_cases: Vec<(ResourceScope, OracleScope)> = Vec::new();
+    for mask in 0_u8..8 {
+        let mut resources = BTreeSet::new();
+        for (index, member) in covered.iter().enumerate() {
+            if mask & (1_u8 << index) != 0 {
+                resources.insert(*member);
+            }
+        }
+        scope_cases.push((
+            ResourceScope::Exact { resources },
+            OracleScope::Exact { mask },
+        ));
+    }
+    for max_members in [None, Some(1), Some(2)] {
+        scope_cases.push((
+            ResourceScope::Dynamic(DynamicScope {
+                owners: OwnerConstraint::Any,
+                kinds: BTreeSet::from([ResourceKind::Source]),
+                range: None,
+                max_members,
+                include_future: true,
+                move_args: None,
+            }),
+            OracleScope::Dynamic { max_members },
+        ));
+    }
+
+    let mut rows = 0_usize;
+    let mut evals = 0_usize;
+    let mut repeat_pairs = 0_usize;
+    let mut dedup_pairs = 0_usize;
+    let mut permits = 0_usize;
+    let mut uncovered_rows = 0_usize;
+    let mut over_cap_rows = 0_usize;
+
+    for (scope, model) in &scope_cases {
+        let mut rig = rig(spine.now, |oracle| {
+            oracle.known(spine.project, member_a, source_attrs());
+            oracle.known(spine.project, member_b, source_attrs());
+            oracle.known(spine.project, member_d, source_attrs());
+            oracle.known(
+                spine.project,
+                kind_mismatch,
+                ResourceAttributes {
+                    kind: ResourceKind::Clip,
+                    ..source_attrs()
+                },
+            );
+            // `unresolved` stays unresolved.
+        });
+        install_bulk_note(&mut rig.gw);
+        issue_task(&rig.store, &spine);
+        let mut grant = wide_grant(
+            &spine,
+            cap_ref("synvelis.test.bulk-note", 0),
+            scope.clone(),
+            ApprovalPolicy::DelegatedApply,
+            None,
+        );
+        grant
+            .capabilities
+            .insert(cap_ref("synvelis.transport.set-position", 0));
+        rig.store.issue_grant(grant);
+
+        let bulk_desc = descriptor_of(&rig, "synvelis.test.bulk-note", 0);
+        let mut request_cases = Vec::with_capacity(target_seqs.len() + 1);
+        for (index, &seq) in target_seqs.iter().enumerate() {
+            let duplicated = bind_ok(
+                &mut rig,
+                &bulk_note_wire(&spine, &format!("req-b{index}"), seq),
+                agent_caller(&spine),
+            );
+            let deduplicated = bind_ok(
+                &mut rig,
+                &bulk_note_wire(&spine, &format!("req-b{index}-d"), &dedup_resources(seq)),
+                agent_caller(&spine),
+            );
+            request_cases.push(OracleRequest {
+                duplicated,
+                deduplicated,
+                base: seq.to_vec(),
+                descriptor: bulk_desc.clone(),
+            });
+        }
+        let transport = transport_wire(&spine, true, true);
+        request_cases.push(OracleRequest {
+            duplicated: bind_ok(&mut rig, &transport, agent_caller(&spine)),
+            deduplicated: bind_ok(&mut rig, &transport, agent_caller(&spine)),
+            base: vec![],
+            descriptor: descriptor_of(&rig, "synvelis.transport.set-position", 0),
+        });
+
+        for case in &request_cases {
+            for reads in &read_choices {
+                for writes in &write_choices {
+                    for deletes in &delete_choices {
+                        let duplicated_effects = ScopedEffects {
+                            reads: reads.clone(),
+                            writes: writes.clone(),
+                            deletes: deletes.clone(),
+                            ..ScopedEffects::default()
+                        };
+                        let deduplicated_effects = ScopedEffects {
+                            reads: dedup_resources(reads),
+                            writes: dedup_resources(writes),
+                            deletes: dedup_resources(deletes),
+                            ..ScopedEffects::default()
+                        };
+                        let mut touched: BTreeSet<ResourceRef> =
+                            case.base.iter().copied().collect();
+                        touched.extend(reads.iter().copied());
+                        touched.extend(writes.iter().copied());
+                        touched.extend(deletes.iter().copied());
+                        let expected = oracle_expect(*model, &touched, &covered);
+
+                        for stage in ALL_STAGES {
+                            let spend_before = rig.observed.spend_calls.load(Ordering::Relaxed);
+                            let dedup_decision = rig.policy.evaluate_effects(
+                                &case.deduplicated,
+                                stage,
+                                &case.descriptor,
+                                &deduplicated_effects,
+                            );
+                            let dup_first = rig.policy.evaluate_effects(
+                                &case.duplicated,
+                                stage,
+                                &case.descriptor,
+                                &duplicated_effects,
+                            );
+                            let dup_second = rig.policy.evaluate_effects(
+                                &case.duplicated,
+                                stage,
+                                &case.descriptor,
+                                &duplicated_effects,
+                            );
+                            let spend_after = rig.observed.spend_calls.load(Ordering::Relaxed);
+                            evals += 3;
+                            repeat_pairs += 1;
+                            dedup_pairs += 1;
+                            for decision in [&dedup_decision, &dup_first, &dup_second] {
+                                assert_closed(decision);
+                            }
+                            assert!(
+                                same_decision(&dup_first, &dup_second),
+                                "repeat evaluation drifted at {stage:?}: {dup_first:?} vs {dup_second:?}"
+                            );
+                            assert!(
+                                same_decision(&dup_first, &dedup_decision),
+                                "deduplication changed the verdict at {stage:?}: dup={dup_first:?} dedup={dedup_decision:?}"
+                            );
+                            assert!(
+                                same_decision(&dup_first, &expected.decision),
+                                "explicit-state oracle mismatch at {stage:?}: expected {:?}, got {dup_first:?} (scope={model:?} touched={touched:?})",
+                                expected.decision
+                            );
+                            let expected_spend = usize::from(
+                                matches!(stage, AuthorizationStage::Commit)
+                                    && matches!(
+                                        expected.decision,
+                                        AuthorizationDecision::PermitForStage
+                                    ),
+                            ) * 3;
+                            assert_eq!(
+                                spend_after - spend_before,
+                                expected_spend,
+                                "commit spend accounting drifted at {stage:?}"
+                            );
+                        }
+                        rows += 1;
+                        uncovered_rows += usize::from(expected.uncovered);
+                        over_cap_rows += usize::from(expected.over_cap);
+                        if matches!(expected.decision, AuthorizationDecision::PermitForStage) {
+                            permits += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    assert_eq!(rows, 17_952);
+    assert_eq!(evals, 430_848);
+    assert_eq!(repeat_pairs, 143_616);
+    assert_eq!(dedup_pairs, 143_616);
+    assert!(permits > 0, "permit rows must be reachable");
+    assert!(
+        uncovered_rows > 0,
+        "static-coverage denial rows must be reachable"
+    );
+    assert!(over_cap_rows > 0, "max_members cap rows must be reachable");
 }
 
 #[cfg(kani)]

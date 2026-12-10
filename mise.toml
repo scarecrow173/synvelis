@@ -28,11 +28,15 @@ run = [
 
 [tasks.fmt]
 description = "Format all Rust sources"
-run = "cargo fmt --all"
+run = "node tools/cargo-fmt-batched.mjs"
 
 [tasks.fmt-check]
 description = "Check formatting without rewriting"
-run = "cargo fmt --all -- --check"
+run = "node tools/cargo-fmt-batched.mjs --check"
+
+[tasks.test-fmt-batched]
+description = "Run the cargo-fmt-batched node:test suite"
+run = "node --test tools/cargo-fmt-batched.test.mjs"
 
 [tasks.check]
 description = "Verify one Cargo package: mise run check <package> [cargo flags] (required package)"
@@ -98,6 +102,14 @@ run = "cargo build --locked -p synvelis-plugin-test-l1-runner && cargo test --lo
 description = "Build the test-only TIM-03 L1 runners and run the CLAP frame-indexed shape probe"
 run = "cargo build --locked -p synvelis-plugin-test-l1-runner && cargo test --locked -p synvelis-app --test tim03_l1_frame_indexed_shape_probe -- --ignored --test-threads=1 --nocapture clap_frame_indexed_shape_probe"
 
+[tasks.test-pd-native-dock-gate]
+description = "Run the PD-01/PD-02 native-dock blocker gate and write machine-readable evidence"
+run = "node tools/run-pd-native-dock-gate.mjs"
+
+[tasks.test-pd-native-dock-gate-negative]
+description = "Run deterministic negative controls for the PD-01/PD-02 native-dock blocker gate oracle"
+run = "node --test tools/run-pd-native-dock-gate.test.mjs"
+
 [tasks.test-tim03-stateful-boundary]
 description = "Verify the TIM-03 real-ABI stateful process boundary and State/Unload lifecycle"
 run = '''
@@ -114,6 +126,16 @@ cargo test --locked -p synvelis-app --test tim03_l1_stateful_boundary -- --ignor
 [tasks.test-pc-c4-l1]
 description = "Build the test-only L1 runners and run the PC-C4 real ABI binding tests"
 run = "cargo build --locked -p synvelis-plugin-test-l1-runner && cargo test --locked -p synvelis-app --test pc_c4_l1_real_abi_binding -- --ignored --test-threads=1 --nocapture && cargo test --locked -p synvelis-app --test pc_c4_l1_typed_rejects -- --ignored --test-threads=1 --nocapture && cargo test --locked -p synvelis-app --test pc_c4_l1_rt_contract -- --ignored --test-threads=1 --nocapture"
+
+# PC-C4 (#101) transport binding slice: production composition に
+# BoundaryDeclaration を供給し、SetLoop/Seek/Play/Stop/ClearLoop の各
+# transport 変更を実 L1 fixture 上で駆動しながら、verified
+# PluginParameterBinding record・control surface generation・wrong-target
+# 0 を照合する dedicated lane。runner は test-only で、fixture artifact
+# resolution contract は test-pc-c4-l1 / test-tim03-transport と同じ。
+[tasks.test-pc-c4-l1-transport]
+description = "Build the test-only L1 runners and run the PC-C4 transport binding tests"
+run = "cargo build --locked -p synvelis-plugin-test-l1-runner && cargo test --locked -p synvelis-app --test pc_c4_l1_transport_binding -- --ignored --test-threads=1 --nocapture"
 
 # TIM-03 (#127) fault-isolation slice: dedicated real ABI test_fault rows
 # を production composition/control surface から実行する。runner は
@@ -525,7 +547,8 @@ run = [
 
 [tasks.test-msrv]
 description = "Compile and test under the declared MSRV toolchain"
-run = "mise exec rust@1.89.0 -- cargo test --workspace --locked"
+run = 'mise exec rust@1.89.0 -- cargo test --workspace --locked{% if env.MISE_ENV is defined and env.MISE_ENV == "ci" %} --profile ci{% endif %}'
+env = { CARGO_INCREMENTAL = '{% if env.MISE_ENV is defined and env.MISE_ENV == "ci" %}0{% else %}{{ env.CARGO_INCREMENTAL | default(value="1") }}{% endif %}' }
 
 # Issue #601 D-layer formal verification slice 1: journal wire codec
 # proptest suites（synvelis-gateway + synvelis-recording の
@@ -533,6 +556,14 @@ run = "mise exec rust@1.89.0 -- cargo test --workspace --locked"
 [tasks.test-formal]
 description = "Issue #601 D-layer journal wire codec property suites (proptest): cargo test --test formal_journal for synvelis-gateway + synvelis-recording"
 run = "cargo test --locked -p synvelis-gateway -p synvelis-recording --test formal_journal"
+
+# Issue #659 Recovery/ordering model lane: TLA+ ではなく、有限境界の
+# explicit-state checker で crash/interleaving を全探索する。codec byte
+# 契約の代替ではなく、checkpoint/recovery/commit publication の順序だけを
+# 検査する。negative control も既定で実行し、検出できなければ lane fail。
+[tasks.test-formal-recovery-model]
+description = "Issue #659 Recovery/ordering explicit-state model lane: bounded crash/interleaving exploration for recording checkpoint recovery + commit idempotency, with fail-closed negative controls"
+run = "node tools/check-recovery-ordering-model.mjs"
 
 # test-formal-kani は同 harness に同梱した #[cfg(kani)] bounded proof
 # を検証する手動/opt-in lane（CI-required gate ではない）。

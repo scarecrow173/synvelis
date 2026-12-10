@@ -1,0 +1,282 @@
+[
+  {
+    "command": "mise run fmt-check",
+    "sha": "8fd8b229ecfeb481a94e3d3a2a603bc7e37dc778",
+    "os": "Microsoft Windows NT 10.0.26300.0",
+    "arch": "X64",
+    "started_utc": "2026-12-09T21:33:34.9918973+00:00",
+    "ended_utc": "2026-12-09T21:33:43.6702747+00:00",
+    "exit_code": 0,
+    "log": "fmt-check.log"
+  },
+  {
+    "command": "mise run test-vcs-write",
+    "sha": "8fd8b229ecfeb481a94e3d3a2a603bc7e37dc778",
+    "os": "Microsoft Windows NT 10.0.26300.0",
+    "arch": "X64",
+    "started_utc": "2026-12-09T21:33:43.6920948+00:00",
+    "ended_utc": "2026-12-09T21:35:39.7144809+00:00",
+    "exit_code": 0,
+    "log": "vcs-write.log"
+  },
+  {
+    "command": "mise run test-vcs-write-timeout",
+    "sha": "8fd8b229ecfeb481a94e3d3a2a603bc7e37dc778",
+    "os": "Microsoft Windows NT 10.0.26300.0",
+    "arch": "X64",
+    "started_utc": "2026-12-09T21:35:39.7177645+00:00",
+    "ended_utc": "2026-12-09T21:36:47.7666087+00:00",
+    "exit_code": 0,
+    "log": "vcs-write-timeout.log"
+  },
+  {
+    "command": "mise run test synvelis-library --test vcs_w01_stage_apply -- -- --nocapture",
+    "sha": "8fd8b229ecfeb481a94e3d3a2a603bc7e37dc778",
+    "os": "Microsoft Windows NT 10.0.26300.0",
+    "arch": "X64",
+    "started_utc": "2026-12-09T21:36:47.7699080+00:00",
+    "ended_utc": "2026-12-09T21:37:38.7506451+00:00",
+    "exit_code": 0,
+    "log": "stage.log"
+  },
+  {
+    "command": "mise run test synvelis-project --test vcs_w06_merge_faults -- -- --nocapture",
+    "sha": "8fd8b229ecfeb481a94e3d3a2a603bc7e37dc778",
+    "os": "Microsoft Windows NT 10.0.26300.0",
+    "arch": "X64",
+    "started_utc": "2026-12-09T21:37:38.7531609+00:00",
+    "ended_utc": "2026-12-09T21:40:27.3524488+00:00",
+    "exit_code": 0,
+    "log": "merge-faults.log"
+  },
+  {
+    "command": "mise run test synvelis-project --test vcs_w06_process_recovery -- -- --nocapture",
+    "sha": "8fd8b229ecfeb481a94e3d3a2a603bc7e37dc778",
+    "os": "Microsoft Windows NT 10.0.26300.0",
+    "arch": "X64",
+    "started_utc": "2026-12-09T21:40:27.3618741+00:00",
+    "ended_utc": "2026-12-09T21:41:14.0220198+00:00",
+    "exit_code": 0,
+    "log": "process-recovery.log"
+  },
+  {
+    "command": "mise run test synvelis-workspace --test vcs_w06_composition -- -- --nocapture",
+    "sha": "8fd8b229ecfeb481a94e3d3a2a603bc7e37dc778",
+    "os": "Microsoft Windows NT 10.0.26300.0",
+    "arch": "X64",
+    "started_utc": "2026-12-09T21:41:14.0255597+00:00",
+    "ended_utc": "2026-12-09T21:43:50.0485352+00:00",
+    "exit_code": 0,
+    "log": "composition.log"
+  },
+  {
+    "command": "mise run test synvelis-workspace --test vcs_w06_session_merge -- -- --nocapture",
+    "sha": "8fd8b229ecfeb481a94e3d3a2a603bc7e37dc778",
+    "os": "Microsoft Windows NT 10.0.26300.0",
+    "arch": "X64",
+    "started_utc": "2026-12-09T21:43:50.0512613+00:00",
+    "ended_utc": "2026-12-09T21:44:41.6148620+00:00",
+    "exit_code": 0,
+    "log": "session-merge.log"
+  },
+  {
+    "command": "mise run test synvelis-player --test vcs_w06_rt -- -- --nocapture",
+    "sha": "8fd8b229ecfeb481a94e3d3a2a603bc7e37dc778",
+    "os": "Microsoft Windows NT 10.0.26300.0",
+    "arch": "X64",
+    "started_utc": "2026-12-09T21:44:41.6170789+00:00",
+    "ended_utc": "2026-12-09T21:45:33.6392509+00:00",
+    "exit_code": 0,
+    "log": "player-rt.log"
+  },
+  {
+    "command": "mise run test synvelis-player --test vcs_w06_rt_split -- -- --nocapture",
+    "sha": "8fd8b229ecfeb481a94e3d3a2a603bc7e37dc778",
+    "os": "Microsoft Windows NT 10.0.26300.0",
+    "arch": "X64",
+    "started_utc": "2026-12-09T21:45:33.6412667+00:00",
+    "ended_utc": "2026-12-09T21:45:50.8752912+00:00",
+    "exit_code": 0,
+    "log": "player-rt-split.log"
+  },
+  {
+    "command": "mise run test synvelis-app --test vcs_w06_app_rt_split -- -- --nocapture",
+    "sha": "8fd8b229ecfeb481a94e3d3a2a603bc7e37dc778",
+    "os": "Microsoft Windows NT 10.0.26300.0",
+    "arch": "X64",
+    "started_utc": "2026-12-09T21:45:50.8788152+00:00",
+    "ended_utc": "2026-12-09T21:49:13.4073801+00:00",
+    "exit_code": 0,
+    "log": "app-rt-split.log"
+  },
+  {
+    "command": "mise run test synvelis-app --test vcs_w06_prod_headless_rt -- -- --nocapture",
+    "sha": "8fd8b229ecfeb481a94e3d3a2a603bc7e37dc778",
+    "os": "Microsoft Windows NT 10.0.26300.0",
+    "arch": "X64",
+    "started_utc": "2026-12-09T21:49:13.4086300+00:00",
+    "ended_utc": "2026-12-09T21:49:29.7372518+00:00",
+    "exit_code": 0,
+    "log": "prod-headless.log"
+  },
+  {
+    "command": "mise run test-rt",
+    "sha": "8fd8b229ecfeb481a94e3d3a2a603bc7e37dc778",
+    "os": "Microsoft Windows NT 10.0.26300.0",
+    "arch": "X64",
+    "started_utc": "2026-12-09T21:49:29.7388672+00:00",
+    "ended_utc": "2026-12-09T22:12:44.2173732+00:00",
+    "exit_code": 0,
+    "log": "test-rt.log"
+  },
+  {
+    "command": "mise run check synvelis-library",
+    "sha": "8fd8b229ecfeb481a94e3d3a2a603bc7e37dc778",
+    "os": "Microsoft Windows NT 10.0.26300.0",
+    "arch": "X64",
+    "started_utc": "2026-12-09T22:12:44.2184878+00:00",
+    "ended_utc": "2026-12-09T22:13:09.3270490+00:00",
+    "exit_code": 0,
+    "log": "check-synvelis-library.log"
+  },
+  {
+    "command": "mise run lint synvelis-library",
+    "sha": "8fd8b229ecfeb481a94e3d3a2a603bc7e37dc778",
+    "os": "Microsoft Windows NT 10.0.26300.0",
+    "arch": "X64",
+    "started_utc": "2026-12-09T22:13:09.3283136+00:00",
+    "ended_utc": "2026-12-09T22:13:25.6654008+00:00",
+    "exit_code": 0,
+    "log": "lint-synvelis-library.log"
+  },
+  {
+    "command": "mise run test synvelis-library",
+    "sha": "8fd8b229ecfeb481a94e3d3a2a603bc7e37dc778",
+    "os": "Microsoft Windows NT 10.0.26300.0",
+    "arch": "X64",
+    "started_utc": "2026-12-09T22:13:25.6668528+00:00",
+    "ended_utc": "2026-12-09T22:15:16.3952258+00:00",
+    "exit_code": 0,
+    "log": "test-synvelis-library.log"
+  },
+  {
+    "command": "mise run check synvelis-project",
+    "sha": "8fd8b229ecfeb481a94e3d3a2a603bc7e37dc778",
+    "os": "Microsoft Windows NT 10.0.26300.0",
+    "arch": "X64",
+    "started_utc": "2026-12-09T22:15:16.3978222+00:00",
+    "ended_utc": "2026-12-09T22:15:35.3294960+00:00",
+    "exit_code": 0,
+    "log": "check-synvelis-project.log"
+  },
+  {
+    "command": "mise run lint synvelis-project",
+    "sha": "8fd8b229ecfeb481a94e3d3a2a603bc7e37dc778",
+    "os": "Microsoft Windows NT 10.0.26300.0",
+    "arch": "X64",
+    "started_utc": "2026-12-09T22:15:35.3305411+00:00",
+    "ended_utc": "2026-12-09T22:15:50.1210774+00:00",
+    "exit_code": 0,
+    "log": "lint-synvelis-project.log"
+  },
+  {
+    "command": "mise run test synvelis-project",
+    "sha": "8fd8b229ecfeb481a94e3d3a2a603bc7e37dc778",
+    "os": "Microsoft Windows NT 10.0.26300.0",
+    "arch": "X64",
+    "started_utc": "2026-12-09T22:15:50.1220071+00:00",
+    "ended_utc": "2026-12-09T22:17:28.0826343+00:00",
+    "exit_code": 0,
+    "log": "test-synvelis-project.log"
+  },
+  {
+    "command": "mise run check synvelis-workspace",
+    "sha": "8fd8b229ecfeb481a94e3d3a2a603bc7e37dc778",
+    "os": "Microsoft Windows NT 10.0.26300.0",
+    "arch": "X64",
+    "started_utc": "2026-12-09T22:17:28.0844931+00:00",
+    "ended_utc": "2026-12-09T22:18:02.2721174+00:00",
+    "exit_code": 0,
+    "log": "check-synvelis-workspace.log"
+  },
+  {
+    "command": "mise run lint synvelis-workspace",
+    "sha": "8fd8b229ecfeb481a94e3d3a2a603bc7e37dc778",
+    "os": "Microsoft Windows NT 10.0.26300.0",
+    "arch": "X64",
+    "started_utc": "2026-12-09T22:18:02.2730550+00:00",
+    "ended_utc": "2026-12-09T22:18:28.8471720+00:00",
+    "exit_code": 0,
+    "log": "lint-synvelis-workspace.log"
+  },
+  {
+    "command": "mise run test synvelis-workspace",
+    "sha": "8fd8b229ecfeb481a94e3d3a2a603bc7e37dc778",
+    "os": "Microsoft Windows NT 10.0.26300.0",
+    "arch": "X64",
+    "started_utc": "2026-12-09T22:18:28.8482107+00:00",
+    "ended_utc": "2026-12-09T22:20:10.1828302+00:00",
+    "exit_code": 0,
+    "log": "test-synvelis-workspace.log"
+  },
+  {
+    "command": "mise run check synvelis-player",
+    "sha": "8fd8b229ecfeb481a94e3d3a2a603bc7e37dc778",
+    "os": "Microsoft Windows NT 10.0.26300.0",
+    "arch": "X64",
+    "started_utc": "2026-12-09T22:20:10.1837988+00:00",
+    "ended_utc": "2026-12-09T22:20:17.9520331+00:00",
+    "exit_code": 0,
+    "log": "check-synvelis-player.log"
+  },
+  {
+    "command": "mise run lint synvelis-player",
+    "sha": "8fd8b229ecfeb481a94e3d3a2a603bc7e37dc778",
+    "os": "Microsoft Windows NT 10.0.26300.0",
+    "arch": "X64",
+    "started_utc": "2026-12-09T22:20:17.9529528+00:00",
+    "ended_utc": "2026-12-09T22:20:25.8060757+00:00",
+    "exit_code": 0,
+    "log": "lint-synvelis-player.log"
+  },
+  {
+    "command": "mise run test synvelis-player",
+    "sha": "8fd8b229ecfeb481a94e3d3a2a603bc7e37dc778",
+    "os": "Microsoft Windows NT 10.0.26300.0",
+    "arch": "X64",
+    "started_utc": "2026-12-09T22:20:25.8069779+00:00",
+    "ended_utc": "2026-12-09T22:22:08.4249345+00:00",
+    "exit_code": 0,
+    "log": "test-synvelis-player.log"
+  },
+  {
+    "command": "mise run check synvelis-app",
+    "sha": "8fd8b229ecfeb481a94e3d3a2a603bc7e37dc778",
+    "os": "Microsoft Windows NT 10.0.26300.0",
+    "arch": "X64",
+    "started_utc": "2026-12-09T22:22:08.4259450+00:00",
+    "ended_utc": "2026-12-09T22:23:20.3396913+00:00",
+    "exit_code": 0,
+    "log": "check-synvelis-app.log"
+  },
+  {
+    "command": "mise run lint synvelis-app",
+    "sha": "8fd8b229ecfeb481a94e3d3a2a603bc7e37dc778",
+    "os": "Microsoft Windows NT 10.0.26300.0",
+    "arch": "X64",
+    "started_utc": "2026-12-09T22:23:20.3406465+00:00",
+    "ended_utc": "2026-12-09T22:24:12.2168672+00:00",
+    "exit_code": 0,
+    "log": "lint-synvelis-app.log"
+  },
+  {
+    "command": "mise run test synvelis-app",
+    "sha": "8fd8b229ecfeb481a94e3d3a2a603bc7e37dc778",
+    "os": "Microsoft Windows NT 10.0.26300.0",
+    "arch": "X64",
+    "started_utc": "2026-12-09T22:24:12.2178850+00:00",
+    "ended_utc": "2026-12-09T22:24:41.8052465+00:00",
+    "exit_code": 0,
+    "log": "test-synvelis-app.log"
+  }
+]

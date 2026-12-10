@@ -129,13 +129,13 @@ matrix で使う領域 ID を先に定義する。
 | Property ID / test | 旧契約 | 現行検証・verdict・cost | 必要保証・risk・assurance | subject/境界 | 領域・除外・未証明 | 新検証案 |
 | --- | --- | --- | --- | --- | --- | --- |
 | GW-P01 `documented_forbidden_lists_stay_in_product` | documented forbidden keyは製品constから削られない | Just(())実質1case・Pass。token削除mutationはexit101で期待Fail；slice3 M-WIRE-TOKEN killed（mutant exit 101・10.408s、revert exit 0） | Required・致命・PT（mutation検証済） | wire scan表。serde内部は境界外 | D-WIRE-FORBIDDEN。製品側追加は許容。未記載keyの意味論は未証明 | test-local契約を維持。pure key scan分離後に有限key集合BE化 |
-| GW-P02 `parse_never_panics_and_errors_are_closed` | 任意JSONでpanicせずErrは3分類に閉じる | PT 256cases・Pass | Deferred BE・致命・PT必須 | `serde_json::Value`→`WireRequest`解釈 | D-WIRE-JSON。深い/巨大JSON、duplicate key、serde内部は未証明 | key scan・形状検査・serde結合を分離し、pure部分だけBE化 |
-| GW-P03 `accepted_values_satisfy_allowlist_model` | 受理入力は独立allow-list modelを満たす | PT 256cases・Pass | Required・高・PT+independent model | near-valid requestとtest-local model | D-WIRE-NEAR。逆方向の全JSON一致は未証明 | 独立modelを維持し、pure structural checkerへ分解してBE候補化 |
+| GW-P02 `parse_never_panics_and_errors_are_closed` | 任意JSONでpanicせずErrは3分類に閉じる | PT 256cases・Pass。slice 43 で public explicit-state oracle Pass（524,397 row: forbidden 2^18 subset×2 base + 非object 12 + 構造射影 97） | Deferred BE・致命・PT必須 | `serde_json::Value`→`WireRequest`解釈 | D-WIRE-JSON。深い/巨大JSON、duplicate key、serde内部は未証明 | key scan・形状検査・serde結合を分離し、pure部分だけBE化 |
+| GW-P03 `accepted_values_satisfy_allowlist_model` | 受理入力は独立allow-list modelを満たす | PT 256cases・Pass。slice 43 で public explicit-state oracle Pass（524,397 row・受理 23 row を独立 model 照合） | Required・高・PT+independent model | near-valid requestとtest-local model | D-WIRE-NEAR。逆方向の全JSON一致は未証明 | 独立modelを維持し、pure structural checkerへ分解してBE候補化 |
 | GW-P04 `authority_fields_rejected` | top-level authority keyはSelfDeclaredAuthorityでfield echo | PT 256cases・Pass。token削除mutationは期待Fail；slice3 M-WIRE-TOKEN killed（mutant exit 101・10.408s、revert exit 0） | Required候補・致命・PT（mutation検証済） | top-level scan | 13key×任意JSON値。nested位置とwire外transportは未証明 | pure key scan抽出後、有限key×代表値BEを次slice評価 |
 | GW-P05 `implicit_target_fields_rejected` | top-level implicit-target keyはImplicitTargetRejectedでfield echo | PT 256cases・Pass | Required候補・高・PT | top-level scan | 5key×任意JSON値。nested位置は未証明 | GW-P04と同じpure scan proofへ統合 |
 | GW-P06 `authority_precedes_implicit_target` | 両方存在時はauthority拒否が優先 | PT 256cases・Pass | Required候補・高・PT | scan順序 | authority13×implicit5。serdeエラーとの全優先順位は未証明 | scan順序をpure coreで有限BE候補化 |
-| GW-P07 `forbidden_keys_nested_under_args_not_rejected` | args配下の同名keyはtop-level拒否にしない | PT 256cases・Pass | PT十分・中・PT | top-level限定契約 | D-WIRE-NEAR+nested注入。args schema意味論は未証明 | PT維持。top-level scan BEの境界外条件として記録 |
-| GW-P08 `unknown_nested_keys_are_malformed` | capability/schema等の未知nested keyはMalformed | PT 256cases・Pass | Deferred BE・高・PT必須 | nested allow-list scan+serde | 4箇所重点。target/consistency全経路は未証明 | nested allow-listをpure structural checkerへ分離後にBE再評価 |
+| GW-P07 `forbidden_keys_nested_under_args_not_rejected` | args配下の同名keyはtop-level拒否にしない | PT 256cases・Pass。slice 44 で public explicit-state oracle Pass（518 row: 18契約key × args subtree 5位置 + owned nested 12 site + 文字列値 leaf 11位置 + 優先順位/合成）。slice 45 で args schema 意味論を有限射影（bind seam 351 row）。slice 46 で args 深さを両 seam の深い有限射影へ拡張（204 row: wire 148 + bind 56、最深 schema path 7 segment） | PT十分・中・PT | top-level限定契約 | D-WIRE-NEAR+nested注入。slice 44 で位置の完全分割を有限射影。slice 45 で args schema 意味論を有限射影。slice 46 で深さ ≤8 edge/7 segment の有限射影。無制限の深さは未証明 | PT維持。top-level scan BEの境界外条件として記録 |
+| GW-P08 `unknown_nested_keys_are_malformed` | capability/schema等の未知nested keyはMalformed | PT 256cases・Pass。slice 43 で public explicit-state oracle Pass（524,397 row・nested unknown-key 13 site 網羅） | Deferred BE・高・PT必須 | nested allow-list scan+serde | slice 43 で target×3 shape・consistency×5 kind を含む 13 site を網羅。args・未知タグの serde 判定・深さ/サイズ全域は未証明 | nested allow-listをpure structural checkerへ分離後にBE再評価 |
 | GW-P09 `missing_required_keys_are_malformed` | required key欠落はMalformed | PT 256cases・Pass | PT十分・高・PT | serde shape validation | required keys有限集合。全欠落組合せは未証明 | PT維持。pure parse分離後に有限集合BEを再評価 |
 
 ### 5.3 gateway GrantPolicy — Property Test 12 件
@@ -152,7 +152,7 @@ matrix で使う領域 ID を先に定義する。
 | GP-P08 `unresolved_or_uncovered_target_denies` | unresolved/scope外targetは全stageで`target outside grant scope` | PT 64cases・Pass | Required候補・致命・PT | target coverage+oracle resolution | Exact scope中心。Dynamic/Snapshot/relatedは未証明 | Exact membershipをpure scope algebraへ分離しBE。Dynamic関連はPT/別proof |
 | GP-P09 `create_target_defects_deny` | create_within欠如/親未解決/親不許可/kind不許可はcreate拒否 | PT 64cases・Pass。slice 14 で finite representative bounded proof Pass | Required候補・高・PT+代表BE | create axis+owner constraint | 4 defect構造化。有限親/kind射影を証明。placement全形態・実project作成後状態は未証明 | pure `create_axis_denial` を BE 化し、公開 target/effects 接続は conformance を必須維持 |
 | GP-P10 `effects_recheck_actual_resources_and_classes` | unsupported/disclosure/transfer/uncovered readは対応reasonでdeny | PT 64cases・Pass | Required候補・致命・PT | `ScopedEffects`照合 | 4 defect。covered/stray source固定軸。effect導出と全DataAccess組合せは未証明 | effect照合をpure coreへ分離し、resource/data-access algebraの代表BE候補 |
-| GP-P11 `coverage_stable_under_repeat_and_dedup` | 重複resourceと反復評価でdecisionが変わらない | PT 64cases・Pass | Deferred BE・中・PT必須 | scope counter/dedup | reads重複+writes、非commit stage。dynamic max_members全域は未証明 | 集合へ正規化できれば代数的proof候補。現行はPT |
+| GP-P11 `coverage_stable_under_repeat_and_dedup` | 重複resourceと反復評価でdecisionが変わらない | PT 64cases・Pass。slice 42 で public explicit-state oracle Pass（17,952 row × 3 eval × 8 stage） | Deferred BE・中・PT必須 | scope counter/dedup | reads重複+writes、非commit stage。dynamic max_members は {None,1,2} 代表射影のみ証明、他次元・Snapshot・related traversal は未証明 | 集合へ正規化できれば代数的proof候補。現行はPT+有限oracle |
 | GP-P12 `grant_dimension_denies_stay_in_contract` | revoked/expired/superseded/capability/permissions/data_accessは対応reasonでdeny | PT 64cases・Pass | Required・致命・PT→BE候補 | grant dimension gate | 6 defect。clock/epochは決定的注入。連続時刻・並行更新は未証明 | 有限次元×境界前後clockでBE。clock連続域は単調性Propertyへ分離 |
 
 ### 5.4 recording journal/CRC32/session — Property/Example Test 15 件
@@ -326,6 +326,69 @@ Kani proof は no-placement 射影の有限 truth table、欠陥 precedence、la
 
 実 `BTreeSet` 構築を直接 solver に入れる設計は採用しない。Kani 0.68.0 では `BTreeSet::from_sorted_iter` または enum 直接 codegen が infrastructure ICE になることを確認したため、typed finite projection proof と deterministic container shell connection に分離する。`BTreeSet` internals/iterator completeness を証明済みとは記録しない。prepared effects の接続は recording `PrepareAuthorizer` が production `PrepareEngine` の渡す実 `PreparedEffects` と facts oracle を記録し、実 `PreparePolicy` へ委譲する公開経路 conformance で行う。
 
+
+### 7.10 slice 41 Authorization explicit-state/property oracle
+
+slice 41 は GP-P08/GP-P10 の公開合成を、局所 pure core の Kani proof とは別の deterministic finite explicit-state oracle で接続する。atomic action は immutable な store/oracle/clock snapshot に対する 1 回の完全な `GrantPolicy::evaluate_effects` とし、action 内に budget/revoke/store mutation は interleave しない。観測は最終 decision/reason、closed decision set、RequestApply の非消費である。
+
+有限状態は Exact scope mask 2 resource、target resource の member A/member B/known outside/unresolved 4 値、read/write/delete 各 position の absent/member A/member B/known outside/unresolved、unsupported flag、ExternalDisclosure presence × grant allowance、ProviderTransfer presence × grant allowance とする。合計 64,000 row を handwritten truth table と照合する。oracle は `scoped_effects_denial` や `exact_resource_coverage` を呼ばず、production の target → effects → stage gate 順序に従い target preflight 優先、effects 内の unsupported 支配、scope fail-closed、data-access 許可不足、正例到達を独立に計算する。
+
+残り Deferred property の atomic action も固定する。GP-P11 は 1 回の完全な evaluation と repeat action の順列、GW-P02/GW-P03/GW-P08 は immutable `serde_json::Value` 1 個に対する 1 回の完全な parse である。これらの有限射影は [slice 41 boundary](../../evidence/sv659/slice41-authorization-explicit-state-boundary.md) に記録し、serde internals、raw JSON duplicate keys、deep/huge JSON、Dynamic/Snapshot、related graph、effect 導出、budget/revoke 並行性、liveness、製品全体保証は除外する。
+
+### 7.11 slice 42 GP-P11 repeat/dedup explicit-state oracle
+
+slice 42 は GP-P11（`coverage_stable_under_repeat_and_dedup`）を、slice 41 と同じ公開 seam（`GrantPolicy::evaluate_effects`）の deterministic finite explicit-state oracle で接続する。atomic action は immutable な store/oracle/clock snapshot に対する 1 回の完全な evaluation であり、action 内に budget/revoke/store mutation は interleave しない。repeat は action 同士の順列で、action 内へ mutation を挟まない。
+
+有限状態は scope 11 行（Exact mask 8 + Dynamic `max_members` ∈ {None, 1, 2}、いずれも kinds={Source}・include_future=true の代表射影）× target 17 行（`ResourceSet` id 列 16 + None-target runtime control 1）× effect 96 行（read 6 × write 4 × delete 4）とする。`ResourceSet` target は fixture capability に存在しないため、公開 `schemas_mut`/`register_capability` seam で test-only capability `synvelis.test.bulk-note` を登録し、real `parse_wire` + `bind` で重複を保持した `OperationTarget::ResourceSet.resources` を作る。各 row は dedup 済み入力・重複入力の 1 回目・2 回目の 3 evaluation を 8 stage で行い、合計 17,952 row × 3 × 8 = 430,848 evaluations を handwritten expectation と照合する。oracle は production の coverage helper を呼ばず、dedup 済み touched 集合上で static coverage と Dynamic `max_members` cap を独立に評価する。Dynamic counter は 1 evaluation 内で target と effects に共有されるため、target+effects 合算で cap を超える row が counter 合成を証明する。
+
+row ごとに repeat stability（重複入力の 2 回評価の一致）、dedup invariance（重複入力と dedup 済み入力の target 側・effects 側の一致）、handwritten expectation との decision 一致を確認し、Commit stage の permit は evaluation あたり正確に 1 budget unit、他 stage は 0 消費を `ObservedStore::spend_calls` で観測する。mutation negative control は `ScopeCounters::counted` の dedup guard を外す変異で、`max_members: Some(1)` の重複 member row が偽の `Deny` を返すことを oracle が検出することを要求し、検出後は byte exact revert する。
+
+この Pass を Dynamic `max_members` 以外の次元（owners/range/include_future/move_args）、Snapshot、related graph traversal、複数 resource cardinality の全域、creates/placement、effect 導出、real prepared effects、serde/Value internals、budget/revoke 並行性、liveness、製品全体保証へ転用しない。`check_resources` 内の `visited` set は性能上の詳細であり、decision に効く dedup は `ScopeCounters::counted` である。詳細は [slice 42 boundary](../../evidence/sv659/slice42-coverage-dedup-explicit-state-boundary.md) を参照する。
+
+### 7.12 slice 43 GW-P02/GW-P03/GW-P08 serde parse explicit-state oracle
+
+slice 43 は GW-P02/GW-P03/GW-P08 の serde parse residual を、公開 seam `WireRequest::parse(&serde_json::Value)` の deterministic finite explicit-state oracle で接続する。atomic action は immutable な `serde_json::Value` 1 個に対する 1 回の完全な parse であり、GW-P03 は受理行に test-local 独立 `model_allows` を 1 回照合する。action 内に parse 以外の状態遷移・I/O はない。
+
+有限状態は非 object トップレベル 12 row、forbidden-key 2^18 subset × 2 base（適合 request と required `project` 欠落の serde 不通過 base）= 524,288 row、構造射影 97 row（required 除去・leaf 型・optional presence・consistency 5 kind・target 3 shape・serde#2123 wrong-position key・未知キー注入 13 site・最小 forbidden object 6）の合計 524,397 row である。handwritten expectation は `Ok`/`Malformed`/`Authority(field)`/`ImplicitTarget(field)` の閉じた 4 分類で、`Err` が契約 3 variant 以外なら即座に失敗する。未知キー注入は `top-level`/`capability`/`capability.version`/`schema`/`schema.version`/`target`×3 shape/`consistency`×5 kind の 13 site を全て `MalformedRequest` と確認する。
+
+oracle は `model_allows` の `target` null 取り扱いの潜在的精度不足を初回実行で検出し、serde の `Option` absent 意味論に合わせて test-local model のみを修正した（production 変更なし）。`capability`/`schema`/両 version は serde `deny_unknown_fields` が通常 struct に効くため scan なしでも Malformed になるが、`target`/`consistency` は internally tagged enum で serde#2123 により明示 scan が唯一の強制点であり、wrong-position key 行がその穴を直接検査する。mutation negative control は top-level scan bypass・nested scan bypass・`deny_unknown_fields` 除去の 3 mutant で、いずれも oracle が検出し byte exact revert 後に再 Pass する。
+
+この Pass を raw JSON bytes、duplicate keys、深い/巨大 JSON、serde/Value internals、allocation failure、args semantics（presence 以外）、serde 変換の双方向等価、受理 model の逆向き含意、budget/revoke 並行性、liveness、製品全体の parse/authorization 保証へ転用しない。詳細は [slice 43 boundary](../../evidence/sv659/slice43-wire-parse-explicit-state-boundary.md) を参照する。
+
+### 7.13 slice 44 GW-P07 forbidden-key position explicit-state oracle
+
+slice 44 は GW-P07（`forbidden_keys_nested_under_args_not_rejected`）と top-level 限定分類契約の補完境界を、公開 seam `WireRequest::parse(&serde_json::Value)` の deterministic finite explicit-state oracle で接続する。atomic action は slice 43 と同じく immutable な `serde_json::Value` 1 個に対する 1 回の完全な parse であり、GW-P03 は受理行に test-local 独立 `model_allows` を 1 回照合する。action 内に parse 以外の状態遷移・I/O はない。
+
+有限状態は契約キー全 18 件（authority 13 + implicit target 5 の test-local literal）の位置分割である。`args` subtree 5 代表位置（`args.child`/`args.grandchild`/`args.great-grandchild`/`args.array-element`/`args.array-root`）× 18 = 90 row は全て受理を期待し、payload を 6 種の JSON 形状で回転させて値非依存を示す。製品管理の owned nested object 12 site（`capability`/`capability.version`/`schema`/`schema.version`/`target` 既知 shape/`consistency` 既知 kind）× 18 = 216 row は全て `MalformedRequest` を期待し、`Err` variant が `Authority`/`ImplicitTarget` なら行 mismatch で即失敗するため nested 分類漏洩を直接検査する。文字列値 leaf 11 代表位置 × 18 = 198 row は契約がキー位置のみを対象とすることを示して受理を期待する。優先順位・合成 14 row は top-level singleton 分類、top-level 分類が args/nested に優先する順序、nested deny が args 不透明性と独立に発火すること、未知 tag 位置、args 不透明性が malformed request を救済しないこと、非文字列 leaf、複数深さ同時 args を確認する。合計 518 row であり、`position_sites` BTreeSet で 34 site の完全一致到達を要求する。
+
+matrix が名指す再帰 scan を mutation 候補として採用し、nested authority 分類漏洩・args 再帰 scan・nested scan bypass の 3 mutant を実行していずれも oracle が検出し、byte exact revert 後に再 Pass する。
+
+この Pass を任意深さ・任意形状の args、`Gateway::bind` の args schema 解釈、raw JSON bytes、duplicate keys、深い/巨大 JSON、serde/Value internals、allocation failure、受理 model の逆向き含意、budget/revoke 並行性、liveness、製品全体の parse/authorization 保証へ転用しない。詳細は [slice 44 boundary](../../evidence/sv659/slice44-forbidden-position-explicit-state-boundary.md) を参照する。
+
+### 7.14 slice 45 args schema semantics explicit-state oracle
+
+slice 45 は slice 44 GW-P07 row が名指した残存「`Gateway::bind` での args schema semantics」を、2 つの公開 seam の deterministic finite explicit-state oracle で接続する。`bind_args::args_schema_validate_explicit_state_oracle` は `ValueSchema::validate(path, &Value)` を、`bind_args::bind_args_schema_explicit_state_oracle` は `Gateway::parse_wire` + `Gateway::bind` を atomic action とし、action 内に I/O・時刻・乱数はない。
+
+oracle 1 は全 10 `ValueSchema` variant の代表 bounds と bounded composition（object/array/optional/time-range の合成と first-error ordering）で 221 row を構成し、各行は `Result<(), GatewayError>` を `SchemaViolation` の `path`/`reason` 文字列と typed error まで完全一致で照合する。`Array` の `max_len` が item 検査に先行する ordering、`String` の char 数長さ、`Optional` の null=absence、`TimeRange` の domain tag 必須と余剰 member 無視、`Object` の sorted 順 first-error を含み、全 variant の受理側・拒否側到達を BTreeSet で要求する。
+
+oracle 2 は 130 row で、schema selection（requested version 駆動の validate と Incompatible/Unsupported/Unknown の各失敗）、pipeline ordering（capability→availability→schema resolve→compat→project→target→consistency→args validate→task/grant/idempotency の各前段が args 段に先行し、args 段が参照構築に先行）、args presence/shape、fixture semantics（add-note/transport/create-source/source-notes/render-export）、test-local variant matrix（全 variant が bind 経路で到達）、disabled control、dedicated Ok field assertion で構成する。`Err` code は閉じた集合に `BTreeSet` 完全一致で pin し `"unlisted"` を禁止し、Ok 行では args verbatim・requested ref echo・trusted caller/ref pass-through を確認する。row 数は両 oracle とも `assert_eq!` で pin する。
+
+matrix の max_len 除去・deny_unknown 無効化・bind の validate skip の 3 mutant を実行していずれも oracle が検出し、byte exact revert 後に再 Pass する。選択 Kani として bind pipeline の局所 pure decision 2 件（`SchemaRef::is_compatible_with` の bounded symbolic domain、`Consistency::allowed_in` の 5×5 全行列）を `bind_args::proofs` に追加し、非変異 head で Pass を記録する。
+
+この Pass を任意深さ・任意形状の args、args の業務意味、`invoke`/authorization/executor、budget/revoke 並行性、liveness、製品全体の parse/bind/authorization 保証へ転用しない。詳細は [slice 45 boundary](../../evidence/sv659/slice45-args-schema-explicit-state-boundary.md) を参照する。
+
+### 7.15 slice 46 args depth bounded projection explicit-state oracle
+
+slice 46 は slice 44/45 が名指した残存「任意深さの args」を、両方の公開 seam にわたる深い有限射影として deterministic explicit-state oracle で固定する。`wire::wire_args_depth_explicit_state_oracle` は `WireRequest::parse(&serde_json::Value)` を、`bind_args::args_depth_explicit_state_oracle` は `ValueSchema::validate`（section A）と `Gateway::parse_wire` + `Gateway::bind`（section B）を atomic action とし、action 内に I/O・時刻・乱数はない。
+
+wire oracle は 148 row で、18 契約 key を `args` 以下の深部 7 site（純粋 object chain 4/6/8 edge・object↔array 混在 2 種・`args` root からの 4 段 array・幅 8 sibling + 深い chain）に KEY として置いた 126 row（全受理・payload 6 種回転）、契約 key 文字列の深い値位置 18 row（契約は top-level KEY のみ対象として受理）、優先順位/合成 4 row（top-level 分類が深い args に優先・nested deny の独立発火・serde 妥当性の維持）で構成し、`position_sites` BTreeSet で 11 site の完全一致到達を要求する。
+
+bind_args oracle は validate 45 row + bind 11 row。validate は深い合成 schema `args.env.items[i].opt.deep[j].{flag,leaf}`（最深 path は `args` 以下 7 segment）と純粋 object 6 edge chain `args.a.b.c.d.e.f` で、受理 8・deep schema 違反 26・first-error ordering 6・pure chain 違反 5 を `SchemaViolation` の `path`/`reason` 文字列まで完全一致で照合し、深さで変わるべきでない semantics（sorted 順 first-error・配列 index 順・`Optional` の null=absence・`deny_unknown` の宣言外非降下・open object extra の受理）を深い位置で再確認する。bind は同じ深い args を test-local `synvelis.test.args-deep` capability 経由で公開 pipeline に通し、受理 3 行で verbatim echo・args 段違反 8 行で同一 violation path の公開到達を確認する。row 数は全 oracle で `assert_eq!` pin。
+
+matrix の schema.rs 3 mutant（`Array` 要素 path の index 除去・`Optional` の null 委譲・`Object` field 反復逆転）を実行していずれも depth oracle が検出し、byte exact revert 後に再 Pass する。wire 側の mutation 補完は slice 44 `M-SV44-GW-ARGS-RECURSIVE-SCAN` が同一 code path を深さ非依存で既に証明するため本 slice では schema 側に限定する。選択 Kani regression として `bind_args::proofs`（2 harness）と `wire::proofs`（1 harness）を非変異 head で実行し Pass を記録する。
+
+この Pass を無制限の深さ・形状の args（wire 側は深さ ≤8 edge・schema 側は 7 segment/6 edge の有限射影のみ）、args の業務意味、`invoke`/authorization/executor、budget/revoke 並行性、liveness、製品全体の parse/bind/authorization 保証へ転用しない。詳細は [slice 46 boundary](../../evidence/sv659/slice46-args-depth-explicit-state-boundary.md) を参照する。
+
 ## 8. Recovery・操作順序の inventory と必要性判定
 
 ### 8.1 状態 inventory
@@ -363,6 +426,20 @@ Recovery の ordering を判定するには、少なくとも次の状態を区�
 ### 8.4 必要性判定
 
 TLA+ または同等の state/ordering model は **必要** と判定する。理由は、上記 property が単一 pure function の入出力ではなく、媒体・journal・manifest・session の複数状態と crash point の interleaving に関係し、Kani/proptest の局所 proof では crash 前後の順序を表現できないためである。ただし slice 1/2 では model を導入しない。後続 slice はまず CP1〜CP7 を最小限の atomic action へ写像し、どの副作用を atomic と仮定するか、fdatasync/fsync/dir sync をどこまで抽象するかをレビューしてから TLC/Apalache等の実用予算を決める。仮定を固定できない場合は model 化を行わず、不足情報として記録する。
+
+### 8.5 slice 40 explicit-state model の atomic action と仮定
+
+slice 40 では TLA+ の代わりに `tools/check-recovery-ordering-model.mjs` の explicit-state checker を採用する。対象は media 2 chunk・commit 2 attempt・run あたり高々 1 crash に制限した有限モデルであり、action interleaving と crash 時の喪失分岐を重複排除付き全探索で検査する。この規模では外部署 tool を導入せず、安全性 invariant を明示的な状態空間で列挙できるため、TLA+/TLC と同等の ordering model として扱う。liveness、timer、fairness は検査しない。media 2 chunk は frontier 単調性と tail 除外を同時に観測できる最小規模、commit 2 attempt は retry/idempotency を観測できる最小規模、1 crash は CP1〜CP7 の部分永続化を recovery 前後へ分ける最小規模である。複数 crash/recovery cycle、3件以上の反復、並行 writer はこの bounded assurance の外に残し、小さい model の Pass から無制限の帰納的保証を主張しない。
+
+atomic action の写像は次のとおりである。`media write` と chunk record append は分離し、CP1 の「media write 後・media sync 前」を保持する。`media sync`、checkpoint record append、`journal sync` は独立 action で、CP2/CP3 をまたぐ crash を探索する。`journal sync` は同期済み prefix が crash 後も残ることを意味し、未同期 suffix は残る場合と失われる場合の両方へ分岐する。checkpoint の directory sync は製品実装でも frontier 確定の条件ではなく evidence であるため、モデルでは stream ファイルの directory entry が安定していることを仮定し、CP4 は namespace 喪失モデルへ拡大しない。commit 側は manifest 公開、project 適用、marker 公開、directory sync、project save を分離し、CP5/CP6 の中途観測を探索する。project 適用は entity 登録と `applied_commits` 更新を同じ atomic mutation として扱い、project save は live state の耐久性だけを決める。未 save の mutation と registry entry は crash で一体として消えるため、再起動後の再適用は同じ lineage に対する二重適用ではない。`publish_atomic` は atomic rename までを 1 action とし、directory sync 前の公開物は crash 後に残る場合と消える場合の両方を列挙する。session close/finalize は `Created → Open → Closed → Finalized` の遷移検査へ写像し、CP7 の違法遷移を invariant で拒否する。
+
+検査する invariant は §8.3 の 1〜6 に対応する。ROP-1 は checkpoint が依存 media sync 後にのみ journal へ入ること、ROP-2 は durable frontier が後退しないこと、ROP-3 は finalized ref が replay の verified checkpoint を越えないこと、ROP-4 は commit retry が registry 済み identity を再適用せず、成功応答と registry/marker が矛盾しないこと、ROP-5 は session 遷移の合法性、ROP-6 は resume 後 seq の非衝突である。負の control として、media sync 前 checkpoint、resume seq 衝突、recovery scan が durable prefix を落とす操作、違法 session finalize、registry 無視 retry、registry entry を伴わない commit 適用をそれぞれ注入し、checker が対応する invariant で停止することを lane の合格条件に含める。
+
+製品実装対応は次の関数境界で固定する。chunk 取り込みは `StreamWriter` が media append を先に、journal Chunk record append を後に行う。`StreamWriter::checkpoint` は media `sync_data`、Checkpoint record append、journal `sync_data`、capability 時の parent dir sync の順で、journal sync 成功後に `DurableFrontier` を更新する。`StreamWriter::finalize` と `recovery::recover_stream_finalize` は durable frontier に対する `verify_stream` の検証後にだけ finalized ref を `publish_atomic` で公開し、Finalize record は診断用の後続 record として扱う。commit 側では `prepare_manifest` が `commit-manifest.json` を原子公開し capability 時に dir sync してから、`commit_session` が `CommitRecording` を単一 project mutation として適用し、最後に `commit.json` marker を公開する。`apply_commit` は entity 登録、session Finalized 化、`applied_commits` 挿入を同じ mutation 内で行うため、モデルが registry entry を project mutation の一部として扱うことに対応する。`JournalAppender::resumed` は recovery scan の `last_seq + 1` から採番し、空でない既存 journal への直接 `StreamWriter::create` は拒否される。
+
+このモデルの保証境界は狭い。byte 列の CRC、torn record、payload cap、sequence gap の decode は codec Property Test/Kani proof に委ね、record・chunk を原子単位として扱う。複数 stream、RT 入力、並行 writer、OS ごとの fsync 意味論差、directory entry 未確定の新規作成、manifest content hash の衝突、gateway commit journal、Authorization budget/revoke 並行性は対象外である。commit model で成功が意味するのは live project mutation と directory-sync 済み marker の publication であり、project の save 完了ではない。project 全体の通常の dirty state と同じく、未 save mutation は crash で失われる。ただし registry entry も同じ mutation に含まれるため、副作用だけが残って再実行防止だけが消える状態はモデル上も製品契約上も成立しない。negative control `M-ROM-COMMIT-APPLY-WITHOUT-REGISTRY` は、その原子性が壊れた場合に ROP-4 で検出できることを示す。
+
+正規再実行は `mise run test-formal-recovery-model`、machine-readable evidence 付きは `mise run test-formal-recovery-model -- --out evidence/sv659/slice40-recovery-ordering-model.json` とする。lane は canonical model 2 件の Pass と全 negative control の検出を要求し、いずれかが欠ければ exit 1 で失敗する。
 
 ## 9. 失敗分類・選択実行・再実行設計
 
@@ -418,9 +495,9 @@ Ruviform へ還元すべきものは、製品固有 Property ではなく、複�
 
 - `K-GJ-01` の coverage-preserving な次分解（slice7 は NotRun/cause class solver）、harnessごとの peak memory 計測と full cause classifier。`K-RJ-01` は slice 15 で Pass した。
 - Wire scan は slice 9 の局所 helper と公開 `parse` の接続を §7.4 に記録する。次の Authorization slice は、存在秘匿・descriptor・budget・grant 次元・scope/effects の局所判定と公開 API の接続を個別に検証する。
-- Recovery ordering model の atomic action/仮定を確定し、TLA+ 等の tool-fit と最小modelを作る。
+- Recovery ordering model は slice 40 で bounded explicit-state model として実走済みである。複数 crash/recovery cycle、media 3 chunk 以上、commit 3 attempt 以上、並行 writer、liveness は残件であり、bounded Pass から無制限の保証へ拡大しない。
 - mutation は slice3 で CRC除去、seq検査除去、wire forbidden token削除、deny先攻順序、budget消費条件の 5 件を実施し、いずれも killed として記録した。検出能力の詳細は mutation ledger と cost matrix を正本とする。
-- slice 2 は selective interface、`K-RJ-03` の bounded pass、`K-RJ-04` の solver NotRun までを確定した。slice 3 は低コスト proof 3 件の再実行と 5 件の mutation matrix を確定した。slice 4 は K-RJ-04 の boundary 再設計と bounded pass を確定した。slice 5 は K-RJ-01 の baseline を solver 未完了として分類し、oracle を弱めず製品内部構造を再設計したが、最終 selective proof も solver 未完了だった。K-GJ-01 の分解、Recovery ordering、full cause classifier、peak memory 計測、全件 cost comparison、Sync Commit 整備は未完了であり、slice 9 の結果で代替しない。K-RJ-01 は slice 15 で解決した。
+- slice 2 は selective interface、`K-RJ-03` の bounded pass、`K-RJ-04` の solver NotRun までを確定した。slice 3 は低コスト proof 3 件の再実行と 5 件の mutation matrix を確定した。slice 4 は K-RJ-04 の boundary 再設計と bounded pass を確定した。slice 5 は K-RJ-01 の baseline を solver 未完了として分類し、oracle を弱めず製品内部構造を再設計したが、最終 selective proof も solver 未完了だった。K-GJ-01 の分解、full cause classifier、peak memory 計測、全件 cost comparison、Sync Commit 整備は未完了であり、slice 9 の結果で代替しない。Recovery ordering は slice 40 で bounded explicit-state model を実走したが、その保証は同条の境界内に限る。K-RJ-01 は slice 15 で解決した。
 
 ## slice 15 K-RJ-01 recording replay decomposition
 
@@ -676,3 +753,13 @@ slice 20 の short-tail helper は `T < 16` の parent を先頭フレームの�
 coverage accounting は、corrected baseline の511行から親3行を外した508行へ子9行を加えた517行である。slice37 audit の `remaining_short_tail_required_notrun=235`・`T00=9` は、319 Required-or-NotRun、non-short-tail 83、T=0 未分解 parent 10件と整合しない historical artifact なので、slice38 baseline は short_tail 236・T00=10 に訂正する。実走 verdict は 9 Pass / 0 Fail / 0 NotRun-or-Missing で、merge accounting は517行・201 Pass / 316 Required・NotRun / 0 Fail である。親行、diagnostic run、solo rerun、control、solver probe、mutation run は二重計上しない。実走 verdict、cost、mutation/revert、未完走時の原因分類は [slice38 evidence](../../evidence/sv659/slice38-report.md) に記録する。production seam、wire 検査順、CRC、seq、payload copy、prefix 再 replay、unwinding assertion は変更しない。全域 Sync Commit は更新しない。
 
 T=15 系列（P00〜P09）は slice34 で完結済みであり、slice38 で新たに完了させる系列ではない。`trailing::p13::t00` が Pass 側へ移っても T=0 には `P14〜P22` が残り、`trailing::p04::t08` が Pass 側へ移っても T=8 には `P00〜P03` が残り、`trailing::p07::t14` が Pass 側へ移っても T=14 には `P00〜P06` が残るため、slice38 ではどの系列も完了宣言しない。actual verdict 時点の short-tail Required/NotRun は233件で、T別内訳は T00=9、T01=22、T02=23、T03=22、T04=20、T05=20、T06=19、T07=17、T08=4、T09=16、T10=15、T11=14、T12=13、T13=12、T14=7、T15=0 である。
+
+## slice 39 K-GJ-01 short-tail 分割の追加 parent 一般化
+
+slice 20 の short-tail helper は `T < 16` の parent を先頭フレームの三結果へ分解できる。slice 39 では、この helper を変更せず、slice 38 後も coverage 上 Required / NotRun のままだった `trailing::p14::t00`（n=34）、`trailing::p03::t08`（n=31）、`trailing::p06::t14`（n=40）へ適用する。`P14/T00` は `T=0` 下端で既分解の `P13/T00` に続く昇順候補、`P03/T08` は `T=8` の下側 residual を降順に閉じる候補、`P06/T14` は `T=14` 上限境界で既分解の `P07/T14` に続く降順候補である。3件とも trailing parent は存在するが、変更前の outcomes macro 一覧にはなく、既存 child filter と重複しないことを target audit に記録する。
+
+実装差分は既存 `short_tail_outcomes!` macro invocation 3件の追加に閉じる。accepted expectation は `P14/T00` が `CleanEnd`・prefix=34・records=1、`P03/T08` が `TornTail`・prefix=23・records=1、`P06/T14` が `TornTail`・prefix=26・records=1 である。payload equality、verified prefix replay、record bounds、record count、seq0、StopReason、prefix length を落とさない。helper、oracle、wire format、wire 検査順、production seam、`unwind=48` は変更しない。cost risk は `P14/T00` が high、`P03/T08` と `P06/T14` が medium とする。cost spike だけを理由に parent 数を減らさず、slice39 では kissat 等の solver 変更、target-local solver attribute、solver 導入を行わない。
+
+coverage accounting は、baseline の517行から親3行を外した514行へ子9行を加えた523行である。実走 verdict は 9 Pass / 0 Fail / 0 NotRun-or-Missing で、merge accounting は523行・210 Pass / 313 Required・NotRun / 0 Fail である。親行、diagnostic run、solo rerun、control、solver probe、mutation run は二重計上しない。実走 verdict、lane ledger、cost、mutation/revert、未完走時の原因分類は [slice39 evidence](../../evidence/sv659/slice39-report.md) に記録する。production seam、wire 検査順、CRC、seq、payload copy、prefix 再 replay、unwinding assertion は変更しない。全域 Sync Commit は更新しない。
+
+T=15 系列（P00〜P09）は slice34 で完結済みであり、slice39 で新たに完了させる系列ではない。`trailing::p14::t00` が Pass 側へ移っても T=0 には残余 parent があり、`trailing::p03::t08` が Pass 側へ移っても T=8 には残余 parent があり、`trailing::p06::t14` が Pass 側へ移っても T=14 には残余 parent があるため、slice39 ではどの系列も完了宣言しない。actual verdict 時点の short-tail Required/NotRun は230件で、T別内訳は T00=8、T01=22、T02=23、T03=22、T04=20、T05=20、T06=19、T07=17、T08=3、T09=16、T10=15、T11=14、T12=13、T13=12、T14=6、T15=0 である。

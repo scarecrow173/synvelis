@@ -197,6 +197,7 @@ fn routing_deps<'a>(
             .values()
             .map(|clip| prepare(project, clip.source_id, media_root, &prefetch()).unwrap())
             .collect(),
+        inputs: Vec::new(),
         engine_config_generation: 1,
         source_format_generation: 1,
     }

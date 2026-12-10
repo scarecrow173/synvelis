@@ -35,7 +35,7 @@
 //! `docs/designs/sf-03-slice2-fault-reconcile-design.md`.
 
 use std::cell::{Ref, RefMut};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -45,7 +45,12 @@ use ruviform_audio::typed::{
     GraphRuntime, InstalledInfo, OfflineRenderSupport, PrepareOutcome, ProcessError, RtRuntime,
     SharedStatusSnapshot, Slot,
 };
+use ruviform_audio::{
+    TerminalNonFiniteBoundary, TerminalNonFiniteConfig, TerminalNonFiniteError,
+    TerminalNonFiniteStats,
+};
 use ruviform_audio_core::AudioFormat;
+use ruviform_audio_core::NonFiniteBlockReport;
 use ruviform_graph::{
     GraphProject, GraphSpec, NodeId, NodeSpec, PortId, PrepareError, ValidationError,
 };
@@ -71,17 +76,20 @@ use crate::host::{
 use crate::lowering::{
     CompSkipReason, EngineConfig, NodeContent, PlaybackBinding, SkippedPlayback,
 };
+use crate::nonfinite_output::product_terminal_nonfinite_config;
 use crate::probe::{ProbeRequestError, ProbeSession};
 use crate::process_boundary::BoundarySessionSpec;
 use crate::processor::{ClipPlayer, ClipSync, PlaybackStats};
 use crate::resolver::PreparedClip;
 use crate::routing_lower::{
-    GainProcessor, SemanticLowered, SemanticNodeRole, StripProcessor, engine_format, lower_semantic,
+    GainProcessor, LiveInputBinding, SemanticInput, SemanticLowered, SemanticNodeRole,
+    StripProcessor, engine_format, lower_semantic_with_inputs,
 };
 
 /// External inputs one build consumes — prepared clips in
-/// `SemanticLowered::playbacks` order and the generation counters
-/// the build key pins (engine geometry / canonical source format
+/// `SemanticLowered::playbacks` order, declared live audio inputs in
+/// `SemanticLowered::inputs` order, and the generation counters the
+/// build key pins (engine geometry / canonical source format
 /// revisions managed by the caller). Chain processors are *not*
 /// supplied here: they are provisioned through the engine's
 /// [`ProcessorHost`] during `stage_build`.
@@ -90,6 +98,11 @@ pub struct RoutingDeps<'a> {
     pub canonical_of: &'a dyn Fn(synvelis_project::SourceId) -> Option<AudioFormat>,
     /// One [`PreparedClip`] per lowered playback, same order.
     pub clips: Vec<PreparedClip>,
+    /// Declared live audio inputs — each lowers to a processor-less
+    /// `NodeKind::Source` boundary the callback driver feeds through
+    /// `RoutingRt::input_writer`. Order is the binding order the
+    /// control half vends through [`RoutingControl::input_bindings`].
+    pub inputs: Vec<SemanticInput>,
     /// Engine geometry generation (rate/channels/block revision).
     pub engine_config_generation: u64,
     /// Canonical source format generation.
@@ -155,6 +168,10 @@ pub struct PreparedRouting {
     pub device_in: PortId,
     /// Playback bindings in plan order.
     pub playbacks: Vec<PlaybackBinding>,
+    /// Live-input boundary bindings in declaration order — the
+    /// callback driver feeds each `out_port` through
+    /// `RoutingRt::input_writer`.
+    pub inputs: Vec<LiveInputBinding>,
     /// Generation assigned at compile time.
     pub generation: u64,
     /// Staged prefetch producers (commit on publish).
@@ -177,6 +194,8 @@ pub struct PreparedRouting {
     /// `publish` rejects the bundle when the live host generation
     /// has moved (`PluginCapabilityChanged`).
     host_capability_generation: u64,
+    /// Non-RT boundary handle for this generation's terminal-output event ring.
+    nonfinite_boundary: Option<TerminalNonFiniteBoundary>,
 }
 
 /// The outcome of [`RoutingEngine::prepare`]: either a freshly
@@ -242,6 +261,8 @@ struct StagedBuild {
     seek_nonces: Vec<Arc<AtomicU64>>,
     drain_nonces: Vec<Arc<AtomicU64>>,
     stats: Vec<(NodeContent, Arc<PlaybackStats>)>,
+    /// Non-RT boundary handle for this generation's terminal-output event ring.
+    nonfinite_boundary: Option<TerminalNonFiniteBoundary>,
 }
 
 /// The clip half of a [`StagedBuild`] — [`RoutingEngine::stage_playbacks`]
@@ -351,6 +372,9 @@ pub struct RoutingEngine {
     bindings: Vec<PlaybackBinding>,
     stats: Vec<(NodeContent, Arc<PlaybackStats>)>,
     device_in: Option<PortId>,
+    /// Published plan's live-input boundary bindings in declaration
+    /// order — empty when the build declared no [`SemanticInput`]s.
+    inputs: Vec<LiveInputBinding>,
     /// Latest published plan's source map (replaced wholesale per
     /// publish — runtime IDs are generation-scoped, never persisted).
     source_map: Option<RoutingSourceMap>,
@@ -379,6 +403,19 @@ pub struct RoutingEngine {
     /// at the next publish, and all non-active generations release
     /// once a newer generation is RT-observed.
     connections: BTreeMap<u64, Vec<RetainedConnection>>,
+    /// Preparation-time terminal device-output non-finite policy.
+    nonfinite_config: TerminalNonFiniteConfig,
+    /// Root boundary for this continuous output stream. The first
+    /// generation uses this handle directly; later generations branch
+    /// from it so counters and output-frame accounting stay continuous.
+    nonfinite_root: Option<TerminalNonFiniteBoundary>,
+    /// Generation-scoped non-RT boundary handles for branched event rings.
+    /// Retired branch handles stay until their final ring is drained so
+    /// republish cannot silently discard completed diagnostic records.
+    nonfinite_events: BTreeMap<u64, TerminalNonFiniteBoundary>,
+    /// Branch generations whose processors can no longer write events. Their
+    /// rings are final; `drain_non_finite_events` empties and then drops them.
+    nonfinite_retired: BTreeSet<u64>,
     /// Node-cursor domain tracking for [`Self::run_observed`]: the
     /// generation the last processed block ran under and the node
     /// frame the next block's callback head starts at. Plugin nodes
@@ -458,6 +495,35 @@ impl RoutingEngine {
         instance: RuntimeInstanceId,
         epoch: RuntimeClockEpochRef,
     ) -> Self {
+        Self::new_inner(engine, instance, epoch, product_terminal_nonfinite_config())
+    }
+
+    /// Creates an engine with a caller-selected terminal device-output
+    /// non-finite policy fixed before any RT callback starts.
+    ///
+    /// # Errors
+    /// [`TerminalNonFiniteError`] when the replacement or notification
+    /// capacity is invalid.
+    pub fn new_with_non_finite_output(
+        engine: EngineConfig,
+        instance: RuntimeInstanceId,
+        epoch: RuntimeClockEpochRef,
+        nonfinite: TerminalNonFiniteConfig,
+    ) -> Result<Self, TerminalNonFiniteError> {
+        // The upstream terminal boundary owns config validation. This
+        // non-RT probe catches invalid policy configuration at engine
+        // construction; geometry is validated again when the typed
+        // processor is prepared for a concrete graph generation.
+        TerminalNonFiniteBoundary::prepare_output(nonfinite)?;
+        Ok(Self::new_inner(engine, instance, epoch, nonfinite))
+    }
+
+    fn new_inner(
+        engine: EngineConfig,
+        instance: RuntimeInstanceId,
+        epoch: RuntimeClockEpochRef,
+        nonfinite: TerminalNonFiniteConfig,
+    ) -> Self {
         let config = CompilerConfig {
             max_frames: engine.block_frames,
             ..CompilerConfig::default()
@@ -495,6 +561,7 @@ impl RoutingEngine {
             bindings: Vec::new(),
             stats: Vec::new(),
             device_in: None,
+            inputs: Vec::new(),
             source_map: None,
             published_spec: None,
             probes,
@@ -504,6 +571,10 @@ impl RoutingEngine {
             ledger: Ledger::default(),
             host: Box::new(StaticProcessorHost::new()),
             connections: BTreeMap::new(),
+            nonfinite_config: nonfinite,
+            nonfinite_root: None,
+            nonfinite_events: BTreeMap::new(),
+            nonfinite_retired: BTreeSet::new(),
             observe_gen: 0,
             observe_head: 0,
         }
@@ -560,8 +631,10 @@ impl RoutingEngine {
         // NoRebuild equivalence: runs after `checked_key` so stale
         // candidates, wrong epochs and under-budgeted requests are
         // still rejected, and before generation reservation so an
-        // equivalent prepare consumes nothing.
-        if let Some(equivalence) = self.equivalence(&key) {
+        // equivalent prepare consumes nothing. The declared live
+        // inputs participate: they are build inputs outside the
+        // project fingerprint, so a changed set must rebuild.
+        if let Some(equivalence) = self.equivalence(&key, &deps.inputs) {
             return Ok(RoutingPrepare::Equivalent(equivalence));
         }
 
@@ -570,13 +643,14 @@ impl RoutingEngine {
         let generation = self.generation;
         self.generation += 1;
 
-        let lowered = lower_semantic(
+        let lowered = lower_semantic_with_inputs(
             project,
             deps.canonical_of,
             &self.engine,
             &key,
             generation,
             &request.resource_budget,
+            &deps.inputs,
         )
         .map_err(|e| self.fail(request, &key, e.fault()))?;
 
@@ -597,6 +671,32 @@ impl RoutingEngine {
         if key.build_mode == BuildMode::Offline {
             self.check_offline_capability(request, &key, &lowered, &staged.pending)?;
         }
+        self.compile_staged(
+            request,
+            &key,
+            generation,
+            host_capability_generation,
+            lowered,
+            staged,
+        )
+    }
+
+    /// Compiles the staged build against the validated spec and
+    /// packages the result as [`PreparedRouting`] — the second half
+    /// of [`Self::prepare`] once lowering and staging succeeded.
+    /// Processor-less nodes (clip sources, declared input sources,
+    /// the device sink) resolve to [`PrepareOutcome::Boundary`] in
+    /// the compile factory; every other node must have staged a
+    /// processor during [`Self::stage_build`].
+    fn compile_staged(
+        &mut self,
+        request: &RoutingCompileRequest,
+        key: &RoutingBuildKey,
+        generation: u64,
+        host_capability_generation: u64,
+        lowered: SemanticLowered,
+        staged: StagedBuild,
+    ) -> Result<RoutingPrepare, RoutingFault> {
         let StagedBuild {
             mut pending,
             connections,
@@ -605,13 +705,14 @@ impl RoutingEngine {
             seek_nonces,
             drain_nonces,
             stats,
+            nonfinite_boundary,
         } = staged;
 
         self.project_rt
             .prepare(lowered.spec.clone())
-            .map_err(|e| self.fail(request, &key, graph_prepare_fault(&e)))?;
+            .map_err(|e| self.fail(request, key, graph_prepare_fault(&e)))?;
         let Some(published) = self.project_rt.published() else {
-            return Err(self.fail(request, &key, RoutingFault::InvalidRouting));
+            return Err(self.fail(request, key, RoutingFault::InvalidRouting));
         };
         let validated = published.graph();
         let mut factory = |node: &NodeSpec,
@@ -632,34 +733,37 @@ impl RoutingEngine {
                 self.graph.allocator(),
                 generation,
             )
-            .map_err(|e| self.fail(request, &key, compile_fault(&e)))?;
+            .map_err(|e| self.fail(request, key, compile_fault(&e)))?;
 
         let SemanticLowered {
             source_map,
             playbacks,
+            inputs,
             device_in,
             skipped: _,
             spec,
             node_roles: _,
             inserts: _,
+            nonfinite_output: _,
         } = lowered;
         self.ledger.planned_generation = Some(generation);
         self.record_state(
             Some(request.request_id),
             Some(key.clone()),
             RoutingActivationState::Prepared {
-                project_revision: revision,
+                project_revision: key.project_revision,
                 planned_generation: generation,
             },
         );
         Ok(RoutingPrepare::Built(Box::new(PreparedRouting {
-            key,
+            key: key.clone(),
             request_id: request.request_id,
             spec,
             source_map,
             compiled,
             device_in,
             playbacks,
+            inputs,
             generation,
             producers,
             handles,
@@ -668,6 +772,7 @@ impl RoutingEngine {
             stats,
             connections,
             host_capability_generation,
+            nonfinite_boundary,
         })))
     }
 
@@ -683,8 +788,24 @@ impl RoutingEngine {
     /// plan's attach/catalog/factory evidence no longer matches what
     /// a rebuild would provision, so the prepare must build fresh
     /// rather than skip onto stale capability evidence.
-    fn equivalence(&self, key: &RoutingBuildKey) -> Option<ExecutionEquivalence> {
+    fn equivalence(
+        &self,
+        key: &RoutingBuildKey,
+        inputs: &[SemanticInput],
+    ) -> Option<ExecutionEquivalence> {
         let source_map = self.source_map.as_ref()?;
+        // Declared live inputs are build inputs outside the project
+        // fingerprint — the published bindings' strips must match the
+        // requested declaration exactly or the plan's boundary ports
+        // no longer correspond to the feeds the caller will drive.
+        let inputs_match = inputs.len() == self.inputs.len()
+            && inputs
+                .iter()
+                .zip(&self.inputs)
+                .all(|(spec, binding)| spec.strip == binding.strip);
+        if !inputs_match {
+            return None;
+        }
         let live = &source_map.build_key;
         let host_current = self.ledger.published_host_capability_generation
             == Some(self.host.capability_generation());
@@ -831,6 +952,31 @@ impl RoutingEngine {
                 }
             }
         }
+        let mut nonfinite_boundary = None;
+        if let Some(binding) = lowered.nonfinite_output {
+            let channels = usize::try_from(port_format.layout.channels())
+                .map_err(|_| self.fail(request, key, RoutingFault::InvalidRouting))?;
+            let prepared = match self.nonfinite_root.as_ref() {
+                Some(root) => root.prepare_processor_branch(
+                    self.nonfinite_config,
+                    channels,
+                    self.engine.block_frames,
+                ),
+                None => TerminalNonFiniteBoundary::prepare_processor(
+                    self.nonfinite_config,
+                    channels,
+                    self.engine.block_frames,
+                ),
+            };
+            let (boundary, processor) =
+                prepared.map_err(|_| self.fail(request, key, RoutingFault::InvalidRouting))?;
+            if self.nonfinite_root.is_none() {
+                self.nonfinite_root = Some(boundary);
+            } else {
+                nonfinite_boundary = Some(boundary);
+            }
+            pending.insert(binding.node_id, Box::new(processor));
+        }
         Ok(StagedBuild {
             pending,
             connections,
@@ -839,6 +985,7 @@ impl RoutingEngine {
             seek_nonces: staged.seek_nonces,
             drain_nonces: staged.drain_nonces,
             stats: staged.stats,
+            nonfinite_boundary,
         })
     }
 
@@ -1005,6 +1152,7 @@ impl RoutingEngine {
             return Err(self.blocked(request_id, &key, RoutingFault::Superseded));
         }
 
+        let nonfinite_boundary = prepared.nonfinite_boundary;
         match self.graph.publish(prepared.compiled) {
             Ok(()) => {
                 self.bindings = prepared.playbacks;
@@ -1014,6 +1162,7 @@ impl RoutingEngine {
                 self.seek_nonces = prepared.seek_nonces;
                 self.drain_nonces = prepared.drain_nonces;
                 self.device_in = Some(prepared.device_in);
+                self.inputs = prepared.inputs;
                 // Semantic probes (Issue #107): semantic re-resolution
                 // + staged generation-scoped rebind of every installed
                 // probe against the just-published plan — the
@@ -1041,6 +1190,19 @@ impl RoutingEngine {
                 let active = self.graph.status().snapshot().active_generation;
                 self.connections
                     .retain(|g, _| *g == generation || *g == active);
+                for retired in self
+                    .nonfinite_events
+                    .keys()
+                    .filter(|g| **g != generation && **g != active)
+                    .copied()
+                    .collect::<Vec<_>>()
+                {
+                    self.nonfinite_retired.insert(retired);
+                }
+                if let Some(boundary) = nonfinite_boundary {
+                    self.nonfinite_retired.remove(&generation);
+                    self.nonfinite_events.insert(generation, boundary);
+                }
                 self.ledger.published_generation = Some(generation);
                 self.ledger.published_request_id = Some(request_id);
                 // The publish gate already proved this equals the
@@ -1669,6 +1831,58 @@ impl RoutingEngine {
         self.cursor
     }
 
+    /// Drains pending fixed-size terminal-output non-finite reports.
+    ///
+    /// Reports are ordered by continuous output-stream frame. Each
+    /// generation's ring is bounded; when one is full, upstream drops
+    /// newer RT records and counts that loss in
+    /// [`TerminalNonFiniteStats::dropped_notifications`]. Retired branch
+    /// rings are final and remain stored until this drain empties them, so
+    /// republish does not silently discard completed diagnostic records.
+    ///
+    /// **RT contract:** non-RT only — allocates the returned vector and
+    /// may update activation evidence.
+    #[allow(clippy::must_use_candidate)]
+    pub fn drain_non_finite_events(&mut self) -> Vec<NonFiniteBlockReport> {
+        self.observe_activation();
+        let mut reports = self
+            .nonfinite_root
+            .as_ref()
+            .map_or_else(Vec::new, TerminalNonFiniteBoundary::drain_events);
+        for boundary in self.nonfinite_events.values() {
+            reports.extend(boundary.drain_events());
+        }
+        for generation in std::mem::take(&mut self.nonfinite_retired) {
+            self.nonfinite_events.remove(&generation);
+        }
+        reports.sort_by_key(|report| report.first_frame);
+        reports
+    }
+
+    /// Reads the cumulative terminal-output non-finite counters.
+    ///
+    /// **RT contract:** non-RT only — monitoring accessor.
+    #[must_use]
+    pub fn non_finite_stats(&self) -> TerminalNonFiniteStats {
+        self.nonfinite_root.as_ref().map_or_else(
+            TerminalNonFiniteStats::default,
+            TerminalNonFiniteBoundary::stats,
+        )
+    }
+
+    /// Reads the terminal boundary's cumulative output-frame cursor.
+    ///
+    /// This is the device-boundary accounting cursor, distinct from the
+    /// transport cursor: rejected and substituted blocks still advance it.
+    ///
+    /// **RT contract:** non-RT only — monitoring accessor.
+    #[must_use]
+    pub fn non_finite_output_frames(&self) -> u64 {
+        self.nonfinite_root
+            .as_ref()
+            .map_or(0, TerminalNonFiniteBoundary::output_frames)
+    }
+
     /// Per-content playback stats of the active plan.
     #[must_use]
     pub fn stats(&self) -> &[(NodeContent, Arc<PlaybackStats>)] {
@@ -1735,6 +1949,15 @@ impl RoutingEngine {
         // so every other generation's plan is retired and its host
         // instances tear down.
         self.connections.retain(|g, _| *g == generation);
+        for retired in self
+            .nonfinite_events
+            .keys()
+            .filter(|g| **g != generation)
+            .copied()
+            .collect::<Vec<_>>()
+        {
+            self.nonfinite_retired.insert(retired);
+        }
         self.record_state(
             Some(request_id),
             Some(key),
@@ -1876,6 +2099,17 @@ impl RoutingEngine {
         self.device_in
     }
 
+    /// The latest published plan's live-input boundary bindings in
+    /// declaration order — the ports the callback owner feeds through
+    /// `RoutingRt::input_writer`. Empty before the first publish or
+    /// when the build declared no [`SemanticInput`]s. Runtime IDs are
+    /// generation-scoped: re-read after every publish before rebinding
+    /// the callback driver.
+    #[must_use]
+    pub fn input_bindings(&self) -> &[LiveInputBinding] {
+        &self.inputs
+    }
+
     /// Splits this headless engine once into its non-RT control owner
     /// and callback-owned RT half. Consuming `self` makes the move
     /// one-shot by type: no second `RtRuntime` can be vended, and the
@@ -1987,6 +2221,31 @@ impl RoutingControl {
     #[must_use]
     pub const fn device_input(&self) -> Option<PortId> {
         self.engine.device_input()
+    }
+
+    /// The published plan's live-input boundary bindings in
+    /// declaration order — see [`RoutingEngine::input_bindings`].
+    #[must_use]
+    pub fn input_bindings(&self) -> &[LiveInputBinding] {
+        self.engine.input_bindings()
+    }
+
+    /// Drains pending terminal-output non-finite reports on the non-RT owner.
+    #[allow(clippy::must_use_candidate)]
+    pub fn drain_non_finite_events(&mut self) -> Vec<NonFiniteBlockReport> {
+        self.engine.drain_non_finite_events()
+    }
+
+    /// Reads cumulative terminal-output non-finite counters.
+    #[must_use]
+    pub fn non_finite_stats(&self) -> TerminalNonFiniteStats {
+        self.engine.non_finite_stats()
+    }
+
+    /// Reads the terminal boundary output-frame cursor.
+    #[must_use]
+    pub fn non_finite_output_frames(&self) -> u64 {
+        self.engine.non_finite_output_frames()
     }
 
     /// Per-content playback statistics.

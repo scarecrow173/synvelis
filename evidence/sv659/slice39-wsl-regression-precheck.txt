@@ -1,0 +1,45 @@
+slice39 WSL regression precheck
+               total        used        free      shared  buff/cache   available
+Mem:            31Gi       1.0Gi        29Gi        29Mi       1.5Gi        30Gi
+Swap:          8.0Gi        55Mi       7.9Gi
+---
+your 131072x1 screen size is bogus. expect trouble
+    PID   RSS COMMAND         COMMAND
+    851 16128 systemd-journal /usr/lib/systemd/systemd-journald
+  86566 12800 wsl-pro-service /usr/libexec/wsl-pro-service
+    195  9472 unattended-upgr /usr/bin/python3 /usr/share/unattended-upgrades/unattended-upgrade-shutdown --wait-for-signal
+      1  8172 systemd         /sbin/init
+    667  7680 docker-desktop- /run/docker-desktop/docker-desktop-user-distro proxy --distro-name Ubuntu --docker-desktop-root /mnt/wsl/docker-desktop C:\Program Files\Docker\Docker\resources
+  62358  7680 polkitd         /usr/lib/polkit-1/polkitd --no-debug
+    341  5696 systemd         /usr/lib/systemd/systemd --user
+    449  5684 systemd         /usr/lib/systemd/systemd --user
+    150  4352 systemd-resolve /usr/lib/systemd/systemd-resolved
+  88206  3840 ps              ps -eo pid,rss,comm,args --sort=-rss
+  88198  3692 (udev-worker)   (udev-worker)
+  88200  3692 (udev-worker)   (udev-worker)
+  88201  3692 (udev-worker)   (udev-worker)
+  88202  3692 (udev-worker)   (udev-worker)
+     92  3584 systemd-udevd   /usr/lib/systemd/systemd-udevd
+    151  3072 systemd-timesyn /usr/lib/systemd/systemd-timesyncd
+    165  3072 systemd-logind  /usr/lib/systemd/systemd-logind
+    178  2432 rsyslogd        /usr/sbin/rsyslogd -n -iNONE
+    158  2176 dbus-daemon     @dbus-daemon --system --address=systemd: --nofork --nopidfile --systemd-activation --syslog-only
+    482  1920 bash            -bash
+    367  1664 bash            -bash
+    342  1472 (sd-pam)        (sd-pam)
+    450  1460 (sd-pam)        (sd-pam)
+    157  1408 cron            /usr/sbin/cron -f -P
+      2  1280 init-systemd(Ub /init
+  88205   896 Relay(88206)    /init
+    406   768 login           /bin/login -f
+    832   768 Relay           /init
+  88204   640 SessionLeader   /init
+    296   512 login           /bin/login -f
+    169   384 agetty          /sbin/agetty -o -p -- \u --noclear --keep-baud - 115200,38400,9600 vt220
+    289   384 Relay(290)      /init
+    666   264 Relay(667)      /init
+      9   256 init            plan9 --control-socket 7 --log-level 4 --server-fd 8 --pipe-fd 10 --log-truncate
+    177   256 agetty          /sbin/agetty -o -p -- \u --noclear - linux
+    290   256 sh              sh
+    665   128 SessionLeader   /init
+    288     0 SessionLeader   /init

@@ -28,12 +28,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use ruviform_audio::typed::GraphProcessor;
+use ruviform_audio_core::AudioFormat;
 use ruviform_audio_core::device::DeviceError;
 use ruviform_audio_core::midi_input::MidiInput;
-use ruviform_audio_core::AudioFormat;
 use ruviform_audio_plugin_bridge::{
-    attach_with_offline_attestation_and_options, attach_with_options, AttachConfig, AttachError,
-    AttachOptions, InputConfig, InputTx, OfflineRenderAttestation, PluginNodeControl, PumpStats,
+    AttachConfig, AttachError, AttachOptions, InputConfig, InputTx, OfflineRenderAttestation,
+    PluginNodeControl, PumpStats, attach_with_offline_attestation_and_options, attach_with_options,
 };
 use ruviform_graph::NodeId;
 use ruviform_media_core::{DeliveryPolicy, InBlockTransportSupport, ScheduleBudget, TimeBase};
@@ -128,7 +128,11 @@ pub struct ProcessorControl {
     /// The node's non-RT control handle — its channel is dedicated
     /// to this generation's plugin instance, so staged transport
     /// commands can never reach another generation's plugin
-    /// (wrong-plugin 0 by construction).
+    /// (wrong-plugin 0 by construction). Its `install_plan` is the
+    /// upstream legacy/unstamped seam: plans carrying `ParamValue`
+    /// installed through it bypass `ParamTargetTable`/`ParamDispatch`
+    /// validation entirely, so parameter writes must go through
+    /// [`crate::ParamDispatch`] (see `tests/ctl_02.rs`'s boundary pin).
     pub control: PluginNodeControl,
     /// The `AttachConfig::frame_base` the node was bound with.
     /// [`PluginNodeControl::frame_base`] exposes the same verified
@@ -707,10 +711,8 @@ pub struct PluginHostProcessors {
     /// live MIDI input を opt-in した processor の attach config。
     /// registration drift は `registration_epoch` で publish gate に見える。
     inputs: BTreeMap<ProcessorId, InputConfig>,
-    /// production composition が登録した L1 out-of-process route の
-    /// descriptor id。`connect` はこの集合に属する route だけへ
-    /// `l1.frame_indexed_pcm.v1` を明示要求し、manual registration や
-    /// in-process route へ暗黙適用しない。
+    /// production composition が登録した L1 out-of-process route の descriptor id。
+    /// これらの route だけが `l1.frame_indexed_pcm.v1` を明示要求する。
     frame_indexed_pcm_routes: BTreeSet<String>,
     /// attach 済み input の generation lifetime registry。lease teardown
     /// と同じ境界で退役する。
@@ -766,12 +768,12 @@ impl PluginHostProcessors {
     pub fn with_offline_attestation_source(
         mut self,
         source: impl FnMut(
-                &mut PluginHost,
-                PluginHandle,
-                &ProcessorConnectRequest,
-                &AttachConfig,
-            ) -> Option<OfflineRenderAttestation>
-            + 'static,
+            &mut PluginHost,
+            PluginHandle,
+            &ProcessorConnectRequest,
+            &AttachConfig,
+        ) -> Option<OfflineRenderAttestation>
+        + 'static,
     ) -> Self {
         self.offline_attestation = Some(Box::new(source));
         self.registration_epoch = self.registration_epoch.saturating_add(1);
@@ -1481,12 +1483,16 @@ mod tests {
         )
         .unwrap();
 
-        assert!(processors
-            .frame_indexed_pcm_routes
-            .contains(L1_DESCRIPTOR.id));
-        assert!(!processors
-            .frame_indexed_pcm_routes
-            .contains("org.synvelis.test.in-process"));
+        assert!(
+            processors
+                .frame_indexed_pcm_routes
+                .contains(L1_DESCRIPTOR.id)
+        );
+        assert!(
+            !processors
+                .frame_indexed_pcm_routes
+                .contains("org.synvelis.test.in-process")
+        );
     }
 
     #[test]

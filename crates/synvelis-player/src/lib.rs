@@ -32,6 +32,7 @@ pub mod monitor;
 pub mod monitor_engine;
 pub mod monitor_rt;
 pub mod musical_transport;
+pub mod nonfinite_output;
 pub mod plugin_state;
 pub mod probe;
 pub mod probe_compare;
@@ -43,6 +44,7 @@ pub mod rcp;
 pub mod resolver;
 pub mod routing_control;
 pub mod routing_engine;
+pub mod routing_input;
 pub mod routing_lower;
 pub mod trace;
 pub mod verified_import;
@@ -89,6 +91,7 @@ pub use monitor_rt::{
 pub use musical_transport::{
     MusicalTransportError, PlanMusicalTransport, compile_project_musical_transport,
 };
+pub use nonfinite_output::product_terminal_nonfinite_config;
 pub use plugin_state::{PluginStateEndpoint, PluginStateHost};
 pub use probe::{ProbeRequestError, ProbeSession};
 pub use probe_compare::{PROBE_COVERAGE_MAX_EVENTS, ProbeCoverage, probe_compare};
@@ -113,6 +116,10 @@ pub use routing_control::{
     MusicalTransportSyncReport, ParamCatalog, ProcessOutcomeDrainReport, ProcessOutcomeLossBracket,
     ProcessOutcomeObservation, ReportDrainReport, RoutingControlDispatch, RoutingControlPlane,
     SurfaceReport, SyncOutcome, TickReport, instrument_node_for_clip,
+};
+pub use ruviform_audio::{
+    DEFAULT_NONFINITE_NOTIFICATION_CAPACITY, TerminalNonFiniteConfig, TerminalNonFiniteError,
+    TerminalNonFiniteStats,
 };
 pub use ruviform_graph::PortId;
 pub use trace::{

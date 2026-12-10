@@ -120,6 +120,7 @@ fn publish(engine: &mut RoutingEngine, c: &ProjectController, request_id: u64) -
     let deps = RoutingDeps {
         canonical_of: &canonical,
         clips: Vec::new(),
+        inputs: Vec::new(),
         engine_config_generation: 1,
         source_format_generation: 1,
     };

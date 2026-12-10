@@ -668,3 +668,115 @@ Pass は実走した対象 SHA・入力領域の成功だけに対応する。ti
 | SV659-S38-M1 | accepted payload copy に効く mutation を native `mise run test-formal` と少なくとも1 child の selective Kani の両方が検出し、byte-for-byte revert、post-revert の両 lane 再 Pass を `mutation-runs.jsonl` と diff/hash evidence で確認する |
 
 Pass は実走した対象 SHA・入力領域の成功だけに対応する。timeout、external stop、OOM、inconclusive、solver crash、infrastructure failure、zero-match、unwinding assertion failure は Pass にしない。coverage accounting は actual verdict に従い、親行と diagnostic run、solo rerun、control、solver probe、mutation run を二重計上しない。全域が完走するまで全域 Sync Commit は更新しない。
+
+## slice 39 K-GJ-01 short-tail の追加 parent 一般化
+
+| ID | 検証 |
+| --- | --- |
+| SV659-S39-D1 | 対象 parent が slice 38 後の coverage 上 Required / NotRun で、同じ short-tail helper が先頭3結果を落とさず適用できることを [target audit](../../evidence/sv659/slice39-target-audit.json) で確認する。選定が `T=0` 昇順の次、`T=8` 下側 residual の降順次、`T=14` 上限境界からの降順次を含み、3件とも trailing parent に存在し outcomes macro 一覧になかったこと、production seam、wire 検査順、oracle、unwinding assertion が変わらないことを確認する |
+| SV659-S39-K1 | [置換 matrix](../../evidence/sv659/slice39-matrix.tsv) の親3件が Required / NotRun であること、先頭の CRC 不一致・seq 不一致・受理が親内で排他的かつ網羅的であること、baseline 517件・201 Pass / 316 Required or NotRun / 0 Fail から actual verdict に従って523件・210 Pass / 313 Required or NotRun / 0 Fail になることを [coverage audit](../../evidence/sv659/slice39-coverage-audit.json) で確認する。slice38 baseline を直接使い、新たな historical artifact correction を引き継がないことを target audit、coverage audit、report で確認する |
+| SV659-S39-K2 | 正規 Kani 入口で `trailing::outcomes::p14_t00`、`trailing::outcomes::p03_t08`、`trailing::outcomes::p06_t14` 配下の9 child を exact harness filter・`KANI_JOBS=1`・直列で選ぶ。各子の failed checks、成功文字列、300秒以内の Verification Time、timeout、unwinding failure、OOM、内部停滞の区別を記録する |
+| SV659-S39-R1 | len00/len01 single-harness、先頭拒否、先頭 incomplete、K-GJ-02/03、class outcome 代表、accepted 代表（p11_t00/p05_t08/p08_t14）、p12_t00 solver-boundary regression、slice 20〜38 の代表を含む32 exact filter、Windows の package/native lane・prek を記録する。filter が0件または複数件へ解決した場合は Pass にせず cause を記録する |
+| SV659-S39-M1 | accepted payload copy に効く mutation を native `mise run test-formal` と少なくとも1 child の selective Kani の両方が検出し、byte-for-byte revert、post-revert の両 lane 再 Pass を `mutation-runs.jsonl` と diff/hash evidence で確認する |
+| SV659-S39-L1 | [lane ledger](../../evidence/sv659/slice39-lane-ledger.md) と [lane audit](../../evidence/sv659/slice39-lane-audit.json) で、全 lane 個別の verdict・exit・raw artifact digest・開始/終了 HEAD・dirty-worktree measurement の有無を照合し、mismatch 0であることを確認する |
+
+Pass は実走した対象 SHA・入力領域の成功だけに対応する。timeout、external stop、OOM、inconclusive、solver crash、infrastructure failure、zero-match、unwinding assertion failure は Pass にしない。coverage accounting は actual verdict に従い、親行と diagnostic run、solo rerun、control、solver probe、mutation run を二重計上しない。全域が完走するまで全域 Sync Commit は更新しない。
+
+## slice 40 Recovery/ordering explicit-state model
+
+slice 40 は design §8 の Recovery/ordering necessity に対し、TLA+ の代わりとなる有限 explicit-state model を導入する。K-GJ-01 の残余 parent、Authorization の Deferred BE、runner full cause classifier、peak memory 計測基盤、全件 cost comparison は対象外である。
+
+| ID | 検証 |
+| --- | --- |
+| SV659-S40-D1 | `docs/designs/issue-659-verification-redesign.md` §8.5 が CP1〜CP7 の atomic action 写像、media/journal sync の喪失分岐、atomic publication、session 遷移、commit の live mutation/durable save 区別と `applied_commits` 原子性、除外領域を明示していることを確認する。CP4 が namespace loss model へ拡大されていない理由が、製品実装で directory sync が frontier 条件ではなく evidence であることと矛盾なく書かれていることを確認する |
+| SV659-S40-M1 | `mise run test-formal-recovery-model` が exit 0 で、recording checkpoint/recovery model と recording commit idempotency model の両方が `pass`、状態数・遷移数・elapsed・sampled RSS を JSON verdict へ出力することを確認する。正規入口以外の直接 node 実行は補助証拠にとどめる |
+| SV659-S40-M2 | 同一 lane の negative control 6件がすべて `killed` であることを確認する。対応は media sync 前 checkpoint→ROP-1、resume seq 衝突→ROP-6、scan が durable prefix を落とす操作→ROP-2、違法 session finalize→ROP-5、registry 無視 retry→ROP-4、registry entry を伴わない commit 適用→ROP-4 とする。1件でも `survived` なら lane Fail とする |
+| SV659-S40-B1 | [model evidence](../../evidence/sv659/slice40-recovery-ordering-model.json) が media 2 chunk・commit 2 attempt・run あたり高々 1 crash・crash loss の有限境界、sampled RSS が OS-level peak でないこと、byte codec・複数 stream・並行 writer・gateway commit journal・Authorization budget/revoke を保証外とすることを記録していることを確認する |
+| SV659-S40-R1 | 独立 oracle 回帰として `mise run test-formal`、影響 package の `mise run check synvelis-recording`、`mise run lint synvelis-recording`、`mise run test synvelis-recording`、および gateway 側の境界変更がないことの確認として必要な package lane を記録する。未実行・環境失敗は Pass にしない |
+| SV659-S40-S1 | `docs/specs/formal-verification.md`、`.agents/skills/verify-synvelis/SKILL.md`、[slice40 report](../../evidence/sv659/slice40-report.md)、`evidence/sv659/verification.md` の再実行方法・ verdict・境界・残留リスクが一致することを確認する。本 slice の model pass を全域 Sync Commit へ転用しない |
+
+Pass は finite model の安全性 invariant が探索済み状態空間で成立したことだけを示す。TLA+/TLC そのものの実行ではなく、byte-level codec、実ファイルシステムの全挙動、製品全体、Authorization 全体、K-GJ-01/K-RJ-01 の残余 proof を保証しない。timeout や環境不足が生じた場合は NotRun とし、negative control が検出できない checker は oracle 不十分として Fail とする。
+
+## slice 41 Authorization explicit-state/property oracle
+
+slice 41 は GP-P08/GP-P10 の公開合成を deterministic finite explicit-state oracle で検証し、Authorization Required/Deferred の残り property について atomic action・有限境界・除外領域を固定する。K-GJ-01 の残余 parent、Recovery ordering、budget/revoke 並行性、liveness は対象外である。
+
+| ID | 検証 |
+| --- | --- |
+| SV659-S41-D1 | [slice 41 boundary](../../evidence/sv659/slice41-authorization-explicit-state-boundary.md) が GP-P08/GP-P10/GP-P11/GW-P02/GW-P03/GW-P08 の必要保証、atomic action、有限境界、除外領域を示し、Authorization budget/revoke 並行性と製品全体保証を除外していることを確認する |
+| SV659-S41-O1 | `mise run test synvelis-gateway scoped_effects_public_explicit_state_oracle` が exit 0 で、64,000 row、正例・unsupported・scope denial（target preflight 優先を含む）・data-access denial の到達、RequestApply 非消費を確認する。直接 cargo 実行は補助証拠にとどめる |
+| SV659-S41-M1 | write effects を coverage chain から外す mutation を同 oracle が検出し、production file を byte exact revert した後に同 oracle が再 Pass することを diff/hash/exit evidence で確認する。Kani mutant rerun は必須としないが、非変異 head の selective Kani regression を記録する |
+| SV659-S41-R1 | `mise run fmt-check`、`mise run check/lint/test synvelis-gateway`、`mise run test-formal`、および `policy::proofs::scoped_effects_denial_bounded` の正規選択 Kani を実走し、exit code・時間・peak memory または `unmeasured`・NotRun cause を記録する |
+| SV659-S41-S1 | design/test-spec/formal spec/boundary matrix/evidence の再実行方法、verdict、境界、残留リスクが一致し、slice 41 Pass を GP-P08/GP-P10 全域や製品全体保証へ転用しないことを確認する |
+
+Pass は 64,000 row の finite explicit-state oracle と mutation negative control が実 head で成立したことだけを示す。Dynamic/Snapshot、複数 resource cardinality/dedup、create/placement、effect 導出、real prepared effects、serde/Value internals、並行 revoke/budget、liveness を保証しない。
+
+## slice 42 GP-P11 repeat/dedup explicit-state oracle
+
+slice 42 は GP-P11（`coverage_stable_under_repeat_and_dedup`）の公開合成を deterministic finite explicit-state oracle で検証する。K-GJ-01 の残余 parent、Recovery ordering、budget/revoke 並行性、liveness、Dynamic `max_members` 以外の scope 次元、Snapshot、related graph traversal、creates/placement、effect 導出は対象外である。
+
+| ID | 検証 |
+| --- | --- |
+| SV659-S42-D1 | [slice 42 boundary](../../evidence/sv659/slice42-coverage-dedup-explicit-state-boundary.md) が GP-P11 の必要保証、atomic action、有限境界、除外領域を示し、Authorization budget/revoke 並行性と製品全体保証を除外していることを確認する |
+| SV659-S42-O1 | `mise run test synvelis-gateway coverage_repeat_dedup_public_explicit_state_oracle` が exit 0 で、17,952 row × 3 evaluation × 8 stage = 430,848 evaluations、repeat stability・dedup invariance（target 側 `ResourceSet` と effects 側 read/write/delete）・handwritten expectation 一致・Commit stage の正確な 1 unit 消費・permit/uncovered/over_cap 各 row 到達を確認する。直接 cargo 実行は補助証拠にとどめる |
+| SV659-S42-M1 | `ScopeCounters::counted` の dedup guard を外す mutation を同 oracle が検出し（`max_members: Some(1)` の重複 member row で偽 `Deny`）、production file を byte exact revert した後に同 oracle が再 Pass することを diff/hash/exit evidence で確認する。Kani mutant rerun は必須としないが、非変異 head の選択 Kani regression（`scoped_effects_denial_bounded`、`stage_consumption_request_bounded`）を記録する |
+| SV659-S42-R1 | `mise run fmt-check`、`mise run check/lint/test synvelis-gateway`、`mise run test-formal`、および上記 2 harness の正規選択 Kani を実走し、exit code・時間・peak memory または `unmeasured`・NotRun cause を記録する |
+| SV659-S42-S1 | design/test-spec/formal spec/boundary matrix/evidence の再実行方法、verdict、境界、残留リスクが一致し、slice 42 Pass を GP-P11 全域（Dynamic 他次元・Snapshot・related traversal）や製品全体保証へ転用しないことを確認する |
+
+Pass は 17,952 row の finite explicit-state oracle と mutation negative control が実 head で成立したことだけを示す。Dynamic `max_members` 以外の次元、Snapshot、related graph traversal、複数 resource cardinality の全域、creates/placement、effect 導出、real prepared effects、serde/Value internals、並行 revoke/budget、liveness、製品全体の authorization 保証を対象としない。
+
+## slice 43 GW-P02/GW-P03/GW-P08 serde parse explicit-state oracle
+
+slice 43 は GW-P02（`parse_never_panics_and_errors_are_closed`）、GW-P03（`accepted_values_satisfy_allowlist_model`）、GW-P08（`unknown_nested_keys_are_malformed`）の serde parse residual を deterministic finite explicit-state oracle で検証する。K-GJ-01 の残余 parent、Recovery ordering、budget/revoke 並行性、liveness、args semantics、serde internals、製品全体保証は対象外である。
+
+| ID | 検証 |
+| --- | --- |
+| SV659-S43-D1 | [slice 43 boundary](../../evidence/sv659/slice43-wire-parse-explicit-state-boundary.md) が GW-P02/GW-P03/GW-P08 の必要保証、atomic action、有限境界（524,397 row の内訳）、除外領域を示し、serde internals・args semantics・製品全体保証を除外していることを確認する |
+| SV659-S43-O1 | `mise run test synvelis-gateway wire_parse_public_explicit_state_oracle` が exit 0 で、非 object top 12・forbidden-key 2^18 subset × 2 base = 524,288・構造射影 97 の合計 524,397 row が handwritten expectation と一致し、閉じた 3 variant 以外の `Err` 不発・受理 23 row の `model_allows` 適合・13 nested site 全到達を確認する。直接 cargo 実行は補助証拠にとどめる |
+| SV659-S43-M1 | 3 つの一時 mutant（top-level scan bypass・nested scan bypass・`deny_unknown_fields` 除去）を同 oracle がそれぞれ検出し（GW-P02 分類不一致・GW-P03 model 違反・GW-P03 top-level allow-list 違反）、production file を byte exact revert した後に同 oracle が再 Pass することを diff/hash/exit evidence で確認する。Kani mutant rerun は必須としないが、非変異 head の選択 Kani regression（`wire::proofs::top_level_authorization_scan_bounded`）を記録する |
+| SV659-S43-R1 | `mise run fmt-check`、`mise run check/lint/test synvelis-gateway`、`mise run test-formal`、および上記 harness の正規選択 Kani を実走し、exit code・時間・peak memory または `unmeasured`・NotRun cause を記録する |
+| SV659-S43-S1 | design/test-spec/formal spec/boundary matrix/evidence の再実行方法、verdict、境界、残留リスクが一致し、slice 43 Pass を serde internals 全域・args semantics・受理 model の逆向き・製品全体保証へ転用しないことを確認する |
+
+Pass は 524,397 row の finite explicit-state oracle と 3 mutation negative control が実 head で成立したことだけを示す。raw JSON bytes、duplicate keys、深い/巨大 JSON、serde/Value internals、allocation failure、args semantics（presence 以外）、serde 変換の双方向等価、受理 model の逆向き含意、budget/revoke 並行性、liveness、製品全体の parse/authorization 保証を対象としない。
+
+## slice 44 GW-P07 forbidden-key position explicit-state oracle
+
+slice 44 は GW-P07（`forbidden_keys_nested_under_args_not_rejected`）の残存領域「任意深さ」と top-level 限定分類契約の補完境界を deterministic finite explicit-state oracle で検証する。K-GJ-01 の残余 parent、Recovery ordering、budget/revoke 並行性、liveness、args schema 意味論、serde internals、製品全体保証は対象外である。
+
+| ID | 検証 |
+| --- | --- |
+| SV659-S44-D1 | [slice 44 boundary](../../evidence/sv659/slice44-forbidden-position-explicit-state-boundary.md) が GW-P07 の必要保証、atomic action、有限境界（518 row の内訳）、除外領域を示し、args schema 意味論・任意深さ・製品全体保証を除外していることを確認する |
+| SV659-S44-O1 | `mise run test synvelis-gateway wire_forbidden_position_explicit_state_oracle` が exit 0 で、args subtree 90・owned nested 216・文字列値 leaf 198・優先順位/合成 14 の合計 518 row が handwritten expectation と一致し、nested 216 row が `Authority`/`ImplicitTarget` variant を返さないこと・受理行の `model_allows` 適合・34 position site 完全一致を確認する。直接 cargo 実行は補助証拠にとどめる |
+| SV659-S44-M1 | 3 つの一時 mutant（nested authority 分類漏洩・args 再帰 scan・nested scan bypass）を同 oracle がそれぞれ検出し、production file を byte exact revert した後に同 oracle が再 Pass することを diff/hash/exit evidence で確認する。Kani mutant rerun は必須としないが、非変異 head の選択 Kani regression（`wire::proofs::top_level_authorization_scan_bounded`）を記録する |
+| SV659-S44-R1 | `mise run fmt-check`、`mise run check/lint/test synvelis-gateway`、`mise run test-formal`、および上記 harness の正規選択 Kani を実走し、exit code・時間・peak memory または `unmeasured`・NotRun cause を記録する |
+| SV659-S44-S1 | design/test-spec/formal spec/boundary matrix/evidence の再実行方法、verdict、境界、残留リスクが一致し、slice 44 Pass を args schema 意味論・任意深さ・製品全体保証へ転用しないことを確認する |
+
+Pass は 518 row の finite explicit-state oracle と 3 mutation negative control が実 head で成立したことだけを示す。任意深さ・任意形状の args、`Gateway::bind` の args schema 解釈、raw JSON bytes、duplicate keys、深い/巨大 JSON、serde/Value internals、allocation failure、受理 model の逆向き含意、budget/revoke 並行性、liveness、製品全体の parse/authorization 保証を対象としない。
+
+## slice 45 args schema semantics explicit-state oracle
+
+slice 45 は slice 44 GW-P07 row が名指した残存「`Gateway::bind` での args schema semantics」を deterministic finite explicit-state oracle で検証する。K-GJ-01 の残余 parent、Recovery ordering、budget/revoke 並行性、liveness、args の業務意味、invoke/authorization、serde internals、製品全体保証は対象外である。
+
+| ID | 検証 |
+| --- | --- |
+| SV659-S45-D1 | [slice 45 boundary](../../evidence/sv659/slice45-args-schema-explicit-state-boundary.md) が args schema semantics の必要保証、2 つの atomic action、有限境界（221 + 130 = 351 row の内訳）、除外領域を示し、任意深さの args・invoke/authorization・製品全体保証を除外していることを確認する |
+| SV659-S45-O1 | `mise run test synvelis-gateway bind_args` が exit 0 で、oracle 1 が 221 row（全 10 `ValueSchema` variant + bounded composition）を `Result<(), GatewayError>` 完全一致（`SchemaViolation` の `path`/`reason` 文字列・typed error の閉じた集合）で、oracle 2 が 130 row（schema selection 12・fixture Ok 5・pipeline ordering 21・args presence/shape 11・fixture semantics 37・test-local variant matrix 40・disabled 1・dedicated Ok fields 3）を `Err` code 閉じた集合で照合し、variant/stage/case/code の BTreeSet 完全一致と row 数 pin を確認する。直接 cargo 実行は補助証拠にとどめる |
+| SV659-S45-M1 | 3 つの一時 mutant（`Array` の `max_len` 事前検査除去・`Object` の `deny_unknown` 無効化・`Gateway::bind` の args validate skip）を同 oracle がそれぞれ検出し（validate oracle の `array-bounded`/`array-of-object` 行・bind oracle の `off_velocity`/args 段行で `Ok` 観測）、production file を byte exact revert した後に同 oracle が再 Pass することを diff/hash/exit evidence で確認する。Kani mutant rerun は必須としないが、非変異 head の選択 Kani regression（`bind_args::proofs` の 2 harness）を記録する |
+| SV659-S45-R1 | `mise run fmt-check`、`mise run check/lint/test synvelis-gateway`、`mise run test-formal`、および上記 harness の正規選択 Kani を実走し、exit code・時間・peak memory または `unmeasured`・NotRun cause を記録する |
+| SV659-S45-S1 | design/test-spec/formal spec/boundary matrix/evidence の再実行方法、verdict、境界、残留リスクが一致し、slice 45 Pass を任意深さの args・args の業務意味・invoke/authorization・製品全体保証へ転用しないことを確認する |
+
+Pass は 351 row の finite explicit-state oracle と 3 mutation negative control が実 head で成立したことだけを示す。任意深さ・任意形状の args、args の業務意味、`invoke`/authorization/executor、budget/revoke 並行性、liveness、serde internals、製品全体の parse/bind/authorization 保証を対象としない。
+
+## slice 46 args depth bounded projection explicit-state oracle
+
+slice 46 は slice 44/45 が名指した残存「任意深さの args」を両公開 seam の深い有限射影で検証する。K-GJ-01 の残余 parent、Recovery ordering、budget/revoke 並行性、liveness、無制限の深さ・形状の args、args の業務意味、invoke/authorization、serde internals、製品全体保証は対象外である。
+
+| ID | 検証 |
+| --- | --- |
+| SV659-S46-D1 | [slice 46 boundary](../../evidence/sv659/slice46-args-depth-explicit-state-boundary.md) が深い有限射影の必要保証、3 つの atomic action、有限境界（wire 148 + validate 45 + bind 11 = 204 row の内訳）、除外領域を示し、無制限の深さの args・invoke/authorization・製品全体保証を除外していることを確認する |
+| SV659-S46-O1 | `mise run test synvelis-gateway args_depth` が exit 0 で、wire oracle が 148 row（18 契約 key × 深部 7 site = 126 受理 + 深い値位置 18 + 優先順位/合成 4）を `Expected` variant + field echo で、bind_args oracle が validate 45 row（受理 8・deep schema 違反 26・first-error ordering 6・pure chain 違反 5）を `SchemaViolation` の `path`/`reason` 完全一致で、bind 11 row（受理 3・args 段違反 8）を `ErrorEnvelope.code` で照合し、`position_sites` 11 site・row 数 pin・BTreeSet 到達を確認する。直接 cargo 実行は補助証拠にとどめる |
+| SV659-S46-M1 | 3 つの一時 mutant（`Array` 要素 path の index 除去・`Optional` の null 委譲・`Object` field 反復逆転）を同 oracle がそれぞれ検出し（`element-non-object`・`deep-valid-full` の `opt:null`・`deep-flag-missing` 行で path/結果の不一致を観測）、production file を byte exact revert した後に同 oracle が再 Pass することを diff/hash/exit evidence で確認する。Kani mutant rerun は必須としないが、非変異 head の選択 Kani regression（`bind_args::proofs` 2 harness + `wire::proofs` 1 harness）を記録する |
+| SV659-S46-R1 | `mise run fmt-check`、`mise run check/lint/test synvelis-gateway`、`mise run test-formal`、および上記 harness の正規選択 Kani を実走し、exit code・時間・peak memory または `unmeasured`・NotRun cause を記録する |
+| SV659-S46-S1 | design/test-spec/formal spec/boundary matrix/evidence の再実行方法、verdict、境界、残留リスクが一致し、slice 46 Pass を無制限の深さの args・args の業務意味・invoke/authorization・製品全体保証へ転用しないことを確認する |
+
+Pass は 204 row の finite explicit-state oracle と 3 mutation negative control が実 head で成立したことだけを示す。無制限の深さ・形状の args、args の業務意味、`invoke`/authorization/executor、budget/revoke 並行性、liveness、serde internals、製品全体の parse/bind/authorization 保証を対象としない。

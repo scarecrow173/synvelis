@@ -97,6 +97,22 @@ pub fn run(args: &Args) -> Result<CommandResult, CliError> {
         Command::SessionRevoke { session } => session_revoke(args, session),
         Command::ProjectInfo => project_info(args),
         Command::Render { output } => render(args, output),
+        Command::VcsCommit {
+            message,
+            author_name,
+            author_email,
+            committer_name,
+            committer_email,
+            remote,
+        } => vcs_commit(
+            args,
+            message,
+            author_name,
+            author_email,
+            committer_name.as_deref(),
+            committer_email.as_deref(),
+            remote.as_deref(),
+        ),
     }
 }
 
@@ -407,6 +423,123 @@ fn render(args: &Args, _output: &std::path::PathBuf) -> Result<CommandResult, Cl
          (deferred to the media-render integration slice)"
             .to_owned(),
     ))
+}
+
+// ── vcs commit ───────────────────────────────────────────────────
+
+/// `vcs commit` — the production commit surface (synvelis#953):
+/// refreshes the worktree project document from the durable store
+/// HEAD, stages and commits it through the real VCS write provider,
+/// then projects the outcome into the render pipeline's typed
+/// commit-trigger vocabulary on the same scheduler the gateway's
+/// `synvelis.render.*` actions drive.
+fn vcs_commit(
+    args: &Args,
+    message: &str,
+    author_name: &str,
+    author_email: &str,
+    committer_name: Option<&str>,
+    committer_email: Option<&str>,
+    remote: Option<&str>,
+) -> Result<CommandResult, CliError> {
+    reject_dry_run(args, "vcs commit")?;
+    let root = require_project_path(args)?;
+    let canonical = root.canonicalize().map_err(|e| {
+        CliError::InvalidInput(format!(
+            "--project '{}' cannot be resolved: {e}",
+            root.display()
+        ))
+    })?;
+    if !canonical.is_dir() {
+        return Err(CliError::InvalidInput(format!(
+            "--project '{}' is not a directory",
+            canonical.display()
+        )));
+    }
+
+    let unix_seconds = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let identity = |name: &str, email: &str| synvelis_project::vcs::write::CommitIdentity {
+        name: name.to_owned(),
+        email: email.to_owned(),
+        unix_seconds,
+        offset_minutes: 0,
+    };
+    let author = identity(author_name, author_email);
+    let committer = match (committer_name, committer_email) {
+        (Some(name), Some(email)) => identity(name, email),
+        _ => author.clone(),
+    };
+
+    let slot: synvelis_workspace::vcs_commit::ProjectSlot =
+        std::sync::Arc::new(std::sync::Mutex::new(None));
+    let jobs = synvelis_workspace::job_system::JobSystem::for_commit_surface(&slot);
+    let request = synvelis_workspace::vcs_commit::CommitSurfaceRequest {
+        bundle: canonical.clone(),
+        message: message.to_owned(),
+        author,
+        committer,
+        remote: remote.map(str::to_owned),
+    };
+    let outcome = synvelis_workspace::vcs_commit::run_commit_surface(&request, &jobs, &slot)
+        .map_err(|e| CliError::Setup(format!("vcs commit failed: {e}")))?;
+
+    let triggers: Vec<Value> = outcome
+        .triggers
+        .iter()
+        .map(|t| {
+            json!({
+                "event": t.event,
+                "outcome": t.outcome,
+                "job_key": t.job_key.as_ref().map(|k| format!("{k:?}")),
+            })
+        })
+        .collect();
+    let commit_landed = outcome.commit_oid.is_some()
+        || outcome.commit_outcome
+            == Some(synvelis_project::vcs::write::CommitOutcome::NothingToCommit);
+    let status = if commit_landed {
+        EnvelopeStatus::Completed
+    } else {
+        EnvelopeStatus::Failed
+    };
+    let mut envelope = CliEnvelope::bare(status);
+    envelope.result = Some(json!({
+        "commit": {
+            "state": if outcome.commit_oid.is_some() { "committed" }
+                else if outcome.commit_outcome == Some(synvelis_project::vcs::write::CommitOutcome::NothingToCommit) { "nothing-to-commit" }
+                else if outcome.commit_outcome == Some(synvelis_project::vcs::write::CommitOutcome::Unsupported) { "unsupported" }
+                else if outcome.commit_outcome.is_some() { "rejected" }
+                else { "not-committed" },
+            "outcome": outcome.commit_outcome.map(|o| format!("{o:?}")),
+            "oid": outcome.commit_oid,
+            "detail": outcome.failure,
+        },
+        "triggers": triggers,
+        "job": outcome.job,
+        "job_receipts": outcome.job_receipts,
+        "external_receipts": outcome.external_receipts,
+    }));
+    let human = format!(
+        "vcs commit: {}\n{}",
+        outcome.commit_oid.as_deref().map_or_else(
+            || {
+                outcome
+                    .failure
+                    .clone()
+                    .unwrap_or_else(|| "no commit produced".to_owned())
+            },
+            |oid| format!("committed {oid}"),
+        ),
+        outcome
+            .triggers
+            .iter()
+            .map(|t| format!("  {} → {}", t.event, t.outcome))
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+    Ok(result(envelope, u8::from(!commit_landed), Some(human)))
 }
 
 // ── shared helpers ───────────────────────────────────────────────

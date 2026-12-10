@@ -38,11 +38,17 @@ pub use dependency::{
     StaticPluginStates, resolve_recipe,
 };
 pub use error::{ExportError, PreflightError};
-pub use export::{export, export_with_host};
+pub use export::{
+    export, export_with_host, export_with_host_and_plugin_state_evidence,
+    export_with_plugin_state_evidence,
+};
 pub use invalidation::{
     ChangedObject, InvalidationPlan, InvalidationReason, classify_invalidation,
 };
-pub use job::{CapabilityEvidence, ExportJob, ExportOutcome, ExportReceipt, ExportStage, stage_of};
+pub use job::{
+    CapabilityEvidence, EvidenceExportOutcome, EvidenceExportReceipt, ExportJob, ExportOutcome,
+    ExportReceipt, ExportStage, stage_of,
+};
 pub use offline_attestation::{
     RuntimeDigestGeometry, RuntimeDigestNode, RuntimeDigestSource, TRANSPORT_PROGRAM_SCHEMA_V1,
     offline_node_transport_commands, runtime_transport_program_digest, sha256_hex,
@@ -64,6 +70,7 @@ pub use recipe::{
 pub use ruviform_audio::typed::OfflineRenderSupport;
 pub use snapshot::{RenderSnapshot, SnapshotIds};
 pub use spec::{
-    ExportRequest, Insert, OutputHooks, PcmExpect, PcmExpectRef, PluginStateRecipe, TailPolicy,
+    ExportRequest, Insert, OutputHooks, PcmExpect, PcmExpectRef, PluginStateEvidenceRecipe,
+    PluginStateRecipe, TailPolicy,
 };
 pub use verify::{VerifiedOutput, reopen_check};

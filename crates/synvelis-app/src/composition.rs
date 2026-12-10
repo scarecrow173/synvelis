@@ -47,7 +47,8 @@ use synvelis_player::{
 };
 use synvelis_project::{
     BuildBudget, BuildMode, ContentDigest, PluginStateStore, ProbeTracePort, ProcessorBinding,
-    ProcessorId, Project, RoutingActivationState, RuntimeClockEpochRef, RuntimeInstanceId,
+    ProcessorId, Project, ProjectRevision, RoutingActivationState, RuntimeClockEpochRef,
+    RuntimeInstanceId,
 };
 use synvelis_workspace::EnginePort;
 use synvelis_workspace::script_editor::{
@@ -389,6 +390,10 @@ pub enum ProjectEngineReattachOperation {
     Open,
     /// `syn.project.reload` through the open path.
     Reload,
+    /// `syn.project.undo` runtime continuity orchestration.
+    Undo,
+    /// `syn.project.redo` runtime continuity orchestration.
+    Redo,
 }
 
 /// Runtime re-attach outcome. Project operation success is represented
@@ -568,6 +573,20 @@ pub enum ProjectEngineStateRestoreVerdict {
 pub enum ProjectEngineStateRestoreFailureReason {
     /// A new unsaved project has no saved-state target.
     NewProjectNoSavedState,
+    /// Undo/redo target content is positively unsaved.
+    UndoRedoTargetUnsaved,
+    /// Undo/redo target content has no usable captured manifest.
+    UndoRedoTargetNotCaptured,
+    /// Undo/redo target manifest correlation is ambiguous.
+    UndoRedoManifestAmbiguous,
+    /// Undo/redo target manifest correlation cannot be proven.
+    UndoRedoManifestUnknown,
+    /// Provenance-selected manifest bytes or metadata failed validation.
+    UndoRedoProvenanceInvalid,
+    /// Endpoint/handle evidence did not prove runtime instance recreation.
+    RecreationUnproven,
+    /// Endpoint/handle evidence proved no runtime instance recreation.
+    NoRecreation,
     /// The project has no processors.
     NoProjectProcessors,
     /// The project has no saved-state directory target.
@@ -898,6 +917,169 @@ impl ProjectEngineReattachReceipt {
             failure_reason: Some(failure_reason),
             state_restore: ProjectEngineStateRestoreReceipt::not_attempted(operation),
         }
+    }
+}
+
+/// Host handle identity evidence for one plugin-state endpoint. The
+/// slot/generation pair is evidence only; it never identifies the semantic
+/// plugin or proves state exactness by itself.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct ProjectUndoRedoEndpointIdentity {
+    /// Host handle slot.
+    pub handle_slot: u32,
+    /// Host handle generation.
+    pub handle_generation: u16,
+}
+
+/// Endpoint transition observed for one semantic processor across undo/redo.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct ProjectUndoRedoEndpointTransition {
+    /// Semantic processor.
+    pub processor_id: ProcessorId,
+    /// Endpoint identity before the content operation, when one was published.
+    pub before: Option<ProjectUndoRedoEndpointIdentity>,
+    /// Endpoint identity after engine revision publication, when one exists.
+    pub after: Option<ProjectUndoRedoEndpointIdentity>,
+}
+
+/// Runtime recreation evidence classification for undo/redo. Generation
+/// advancement alone is deliberately not recreation evidence.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ProjectUndoRedoRecreationEvidence {
+    /// At least one target processor gained a new endpoint/handle or re-entered
+    /// the live project through the undo/redo content transition.
+    RecreationObserved,
+    /// Every target processor kept the same endpoint handle identity.
+    NoRecreationObserved,
+    /// Endpoint evidence required for the decision is absent or incomplete.
+    Unproven {
+        /// Human-readable evidence boundary.
+        detail: String,
+    },
+}
+
+/// Point-in-time runtime evidence used by the undo/redo orchestration.
+#[derive(Clone)]
+pub(crate) struct UndoRedoRuntimeObservation {
+    /// Live project processor set.
+    pub(crate) project_processors: Vec<ProcessorId>,
+    /// Published/active routing generation used for endpoint evidence.
+    pub(crate) generation: Option<u64>,
+    /// Endpoint identity by semantic processor.
+    pub(crate) endpoints: BTreeMap<ProcessorId, ProjectUndoRedoEndpointIdentity>,
+}
+
+/// Additive undo/redo runtime continuity receipt. This is internal/headless
+/// evidence only: it is not a stable wire/API shape and never means capture
+/// exactness, RT activation, atomic rollback, or `BitExact`.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct ProjectUndoRedoStateRestoreReceipt {
+    /// Undo/redo event kind.
+    pub operation: ProjectEngineReattachOperation,
+    /// Live revision before the content operation.
+    pub before_revision: ProjectRevision,
+    /// Live revision after the content operation and engine notification.
+    pub after_revision: ProjectRevision,
+    /// Project content outcome. Runtime restoration never rolls this back.
+    pub content_outcome: &'static str,
+    /// Runtime generation before the operation when endpoint evidence existed.
+    pub before_generation: Option<u64>,
+    /// Runtime generation after engine publication when endpoint evidence exists.
+    pub after_generation: Option<u64>,
+    /// Recreation classification derived from project/endpoint/handle evidence.
+    pub recreation: ProjectUndoRedoRecreationEvidence,
+    /// Measured endpoint transitions for target processors.
+    pub endpoint_transitions: Vec<ProjectUndoRedoEndpointTransition>,
+    /// Lifecycle-neutral restore evidence. Per-record execution and typed
+    /// failure causes remain in this nested receipt.
+    pub state_restore: ProjectEngineStateRestoreReceipt,
+}
+
+fn endpoint_identity(endpoint: PluginStateEndpoint) -> ProjectUndoRedoEndpointIdentity {
+    ProjectUndoRedoEndpointIdentity {
+        handle_slot: endpoint.handle.slot(),
+        handle_generation: endpoint.handle.generation(),
+    }
+}
+
+/// Captures endpoint/handle evidence before or after an undo/redo content
+/// operation. This is control-plane evidence only; it does not claim OS audio
+/// driver quiescence.
+pub(crate) fn observe_undo_redo_runtime(app: &SynvelisApp) -> UndoRedoRuntimeObservation {
+    let project_processors = app
+        .workspace
+        .session()
+        .project()
+        .routing
+        .processors
+        .keys()
+        .copied()
+        .collect();
+    let generation = app.routing_engine.as_ref().and_then(|engine| {
+        let receipt = engine.receipt()?;
+        let (RoutingActivationState::Published { generation, .. }
+        | RoutingActivationState::Active { generation, .. }) = receipt.state
+        else {
+            return None;
+        };
+        Some(generation)
+    });
+    let endpoints = app
+        .routing_engine
+        .as_ref()
+        .and_then(|engine| generation.map(|generation| engine.plugin_state_handles(generation)))
+        .unwrap_or_default()
+        .into_iter()
+        .map(|endpoint| (endpoint.processor, endpoint_identity(endpoint)))
+        .collect();
+    UndoRedoRuntimeObservation {
+        project_processors,
+        generation,
+        endpoints,
+    }
+}
+
+fn undo_redo_endpoint_transitions(
+    before: &UndoRedoRuntimeObservation,
+    after: &UndoRedoRuntimeObservation,
+) -> Vec<ProjectUndoRedoEndpointTransition> {
+    after
+        .project_processors
+        .iter()
+        .copied()
+        .map(|processor_id| ProjectUndoRedoEndpointTransition {
+            processor_id,
+            before: before.endpoints.get(&processor_id).copied(),
+            after: after.endpoints.get(&processor_id).copied(),
+        })
+        .collect()
+}
+
+fn classify_undo_redo_recreation(
+    before: &UndoRedoRuntimeObservation,
+    transitions: &[ProjectUndoRedoEndpointTransition],
+) -> ProjectUndoRedoRecreationEvidence {
+    if transitions.is_empty() {
+        return ProjectUndoRedoRecreationEvidence::NoRecreationObserved;
+    }
+    if transitions
+        .iter()
+        .any(|transition| transition.after.is_none())
+    {
+        return ProjectUndoRedoRecreationEvidence::Unproven {
+            detail: "target processor has no post-operation endpoint".to_string(),
+        };
+    }
+    let recreated = transitions.iter().any(|transition| {
+        !before.project_processors.contains(&transition.processor_id)
+            || transition.before.is_none()
+            || transition.before != transition.after
+    });
+    if recreated {
+        ProjectUndoRedoRecreationEvidence::RecreationObserved
+    } else {
+        ProjectUndoRedoRecreationEvidence::NoRecreationObserved
     }
 }
 
@@ -2789,6 +2971,294 @@ pub(crate) fn restore_plugin_state_at_attach(
     };
 
     finalize_state_restore_execution(receipt, records)
+}
+
+struct UndoRedoRuntimeFacts {
+    operation: ProjectEngineReattachOperation,
+    before_revision: ProjectRevision,
+    after_revision: ProjectRevision,
+    before: UndoRedoRuntimeObservation,
+    after: UndoRedoRuntimeObservation,
+    recreation: ProjectUndoRedoRecreationEvidence,
+    endpoint_transitions: Vec<ProjectUndoRedoEndpointTransition>,
+}
+
+fn undo_redo_state_restore(
+    facts: UndoRedoRuntimeFacts,
+    state_restore: ProjectEngineStateRestoreReceipt,
+) -> ProjectUndoRedoStateRestoreReceipt {
+    ProjectUndoRedoStateRestoreReceipt {
+        operation: facts.operation,
+        before_revision: facts.before_revision,
+        after_revision: facts.after_revision,
+        content_outcome: "applied",
+        before_generation: facts.before.generation,
+        after_generation: facts.after.generation,
+        recreation: facts.recreation,
+        endpoint_transitions: facts.endpoint_transitions,
+        state_restore,
+    }
+}
+
+/// Runs production undo/redo runtime re-apply orchestration after the
+/// content operation and engine revision publication, before UI pumping.
+///
+/// This path is intentionally fail-closed: it uses the restored target
+/// content's live provenance, never `controller.saved()` as a fallback,
+/// applies bytes only when endpoint/handle evidence proves recreation, and
+/// reuses the same lifecycle-neutral plan/executor/finalizer as attach-time
+/// restore. It claims only caller-driven control-plane ordering and
+/// published-generation restoration; it does not claim OS audio driver
+/// quiescence, RT activation, atomic rollback, or capture exactness.
+#[allow(clippy::too_many_lines)] // provenance/recreation/executor 分岐を一責務境界へ線形化する
+pub(crate) fn restore_plugin_state_after_undo_redo(
+    app: &mut SynvelisApp,
+    operation: ProjectEngineReattachOperation,
+    before_revision: ProjectRevision,
+    before: &UndoRedoRuntimeObservation,
+) -> ProjectUndoRedoStateRestoreReceipt {
+    use synvelis_project::controller::history_provenance::ManifestCorrelation;
+    use synvelis_project::plugin_state::{
+        PluginStateSession, StateQualityPolicy, parse_plugin_state_manifest,
+        plugin_state_manifest_name,
+    };
+
+    let after_revision = app.workspace.session().revision();
+    let after = observe_undo_redo_runtime(app);
+    let endpoint_transitions = undo_redo_endpoint_transitions(before, &after);
+    let recreation = classify_undo_redo_recreation(before, &endpoint_transitions);
+    let facts = UndoRedoRuntimeFacts {
+        operation,
+        before_revision,
+        after_revision,
+        before: before.clone(),
+        after: after.clone(),
+        recreation: recreation.clone(),
+        endpoint_transitions: endpoint_transitions.clone(),
+    };
+    let mut base = state_restore_base(operation);
+    macro_rules! finish {
+        ($verdict:expr, $selection:expr, $admission:expr, $execution:expr, $reason:expr) => {
+            return undo_redo_state_restore(
+                facts,
+                finish_state_restore(base, $verdict, $selection, $admission, $execution, $reason),
+            )
+        };
+    }
+
+    if after.project_processors.is_empty() {
+        finish!(
+            ProjectEngineStateRestoreVerdict::NoOp,
+            ProjectEngineStateRestoreSelection::NotApplicable,
+            ProjectEngineStateRestoreAdmission::NotApplicable,
+            ProjectEngineStateRestoreExecution::NotApplicable,
+            ProjectEngineStateRestoreFailureReason::NoProjectProcessors
+        );
+    }
+    if recreation == ProjectUndoRedoRecreationEvidence::NoRecreationObserved {
+        finish!(
+            ProjectEngineStateRestoreVerdict::NoOp,
+            ProjectEngineStateRestoreSelection::NotApplicable,
+            ProjectEngineStateRestoreAdmission::NotApplicable,
+            ProjectEngineStateRestoreExecution::NotApplicable,
+            ProjectEngineStateRestoreFailureReason::NoRecreation
+        );
+    }
+    if matches!(
+        recreation,
+        ProjectUndoRedoRecreationEvidence::Unproven { .. }
+    ) {
+        finish!(
+            ProjectEngineStateRestoreVerdict::Failed,
+            ProjectEngineStateRestoreSelection::NotApplicable,
+            ProjectEngineStateRestoreAdmission::NotApplicable,
+            ProjectEngineStateRestoreExecution::NotAttempted,
+            ProjectEngineStateRestoreFailureReason::RecreationUnproven
+        );
+    }
+
+    let session = app.workspace.session();
+    let project = session.project();
+    let provenance = session.live_content_provenance();
+    let (manifest_name, expected_digest) = match provenance.manifest_correlation() {
+        ManifestCorrelation::Unsaved => finish!(
+            ProjectEngineStateRestoreVerdict::Skipped,
+            ProjectEngineStateRestoreSelection::NotApplicable,
+            ProjectEngineStateRestoreAdmission::NotApplicable,
+            ProjectEngineStateRestoreExecution::NotApplicable,
+            ProjectEngineStateRestoreFailureReason::UndoRedoTargetUnsaved
+        ),
+        ManifestCorrelation::NotCaptured { .. } => finish!(
+            ProjectEngineStateRestoreVerdict::Skipped,
+            ProjectEngineStateRestoreSelection::NoCorrelatedManifest,
+            ProjectEngineStateRestoreAdmission::NotApplicable,
+            ProjectEngineStateRestoreExecution::NotApplicable,
+            ProjectEngineStateRestoreFailureReason::UndoRedoTargetNotCaptured
+        ),
+        ManifestCorrelation::Ambiguous { .. } => finish!(
+            ProjectEngineStateRestoreVerdict::Failed,
+            ProjectEngineStateRestoreSelection::InvalidOrAmbiguous,
+            ProjectEngineStateRestoreAdmission::NotApplicable,
+            ProjectEngineStateRestoreExecution::NotAttempted,
+            ProjectEngineStateRestoreFailureReason::UndoRedoManifestAmbiguous
+        ),
+        ManifestCorrelation::Unknown { .. } => finish!(
+            ProjectEngineStateRestoreVerdict::Failed,
+            ProjectEngineStateRestoreSelection::Failed,
+            ProjectEngineStateRestoreAdmission::NotAttempted,
+            ProjectEngineStateRestoreExecution::NotAttempted,
+            ProjectEngineStateRestoreFailureReason::UndoRedoManifestUnknown
+        ),
+        ManifestCorrelation::Selected {
+            manifest_name,
+            manifest_digest,
+        } => (manifest_name.clone(), *manifest_digest),
+    };
+    let Some(saved) = provenance.saved_state() else {
+        finish!(
+            ProjectEngineStateRestoreVerdict::Failed,
+            ProjectEngineStateRestoreSelection::Failed,
+            ProjectEngineStateRestoreAdmission::NotAttempted,
+            ProjectEngineStateRestoreExecution::NotAttempted,
+            ProjectEngineStateRestoreFailureReason::UndoRedoProvenanceInvalid
+        );
+    };
+
+    let Some(bundle_store) = app.store.as_ref() else {
+        finish!(
+            ProjectEngineStateRestoreVerdict::Failed,
+            ProjectEngineStateRestoreSelection::Failed,
+            ProjectEngineStateRestoreAdmission::NotAttempted,
+            ProjectEngineStateRestoreExecution::NotAttempted,
+            ProjectEngineStateRestoreFailureReason::StoreFailed
+        );
+    };
+    let state_root = app
+        .bundle_path
+        .as_ref()
+        .map(|path| Path::new(path).join("plugin-state"));
+    if !state_root.as_ref().is_some_and(|path| path.is_dir()) {
+        finish!(
+            ProjectEngineStateRestoreVerdict::Failed,
+            ProjectEngineStateRestoreSelection::NoCandidates,
+            ProjectEngineStateRestoreAdmission::NotApplicable,
+            ProjectEngineStateRestoreExecution::NotApplicable,
+            ProjectEngineStateRestoreFailureReason::NoCandidates
+        );
+    }
+    let plugin_store = match bundle_store.plugin_state_store() {
+        Ok(store) => store,
+        Err(_error) => finish!(
+            ProjectEngineStateRestoreVerdict::Failed,
+            ProjectEngineStateRestoreSelection::Failed,
+            ProjectEngineStateRestoreAdmission::NotAttempted,
+            ProjectEngineStateRestoreExecution::NotAttempted,
+            ProjectEngineStateRestoreFailureReason::StoreFailed
+        ),
+    };
+    let bytes = match plugin_store.read_manifest(&manifest_name) {
+        Ok(bytes) => bytes,
+        Err(_error) => finish!(
+            ProjectEngineStateRestoreVerdict::Failed,
+            ProjectEngineStateRestoreSelection::Failed,
+            ProjectEngineStateRestoreAdmission::NotAttempted,
+            ProjectEngineStateRestoreExecution::NotAttempted,
+            ProjectEngineStateRestoreFailureReason::StoreFailed
+        ),
+    };
+    base.selection = ProjectEngineStateRestoreSelection::Selected;
+    base.manifest_name = Some(manifest_name.clone());
+    base.manifest_digest = Some(ContentDigest::sha256(&bytes));
+    let provenance_invalid = plugin_state_manifest_name(&bytes) != manifest_name
+        || ContentDigest::sha256(&bytes) != expected_digest;
+    let parsed = parse_plugin_state_manifest(&bytes).ok();
+    let metadata_matches = parsed.as_ref().is_some_and(|manifest| {
+        manifest.schema_version == synvelis_project::PLUGIN_STATE_SCHEMA_VERSION
+            && manifest.project_id == project.project_id
+            && manifest.project_revision == saved.revision.0
+            && manifest.project_head.as_deref() == Some(saved.head.as_str())
+    });
+    if provenance_invalid || !metadata_matches {
+        finish!(
+            ProjectEngineStateRestoreVerdict::Failed,
+            ProjectEngineStateRestoreSelection::Selected,
+            ProjectEngineStateRestoreAdmission::ManifestInvalid,
+            ProjectEngineStateRestoreExecution::NotAttempted,
+            ProjectEngineStateRestoreFailureReason::UndoRedoProvenanceInvalid
+        );
+    }
+    if let Some(manifest) = parsed.as_ref() {
+        base.ordering_key = manifest.ordering_key.map(|key| key.sequence().get());
+    }
+
+    let Some(capture) = app.plugin_state_capture.as_ref() else {
+        finish!(
+            ProjectEngineStateRestoreVerdict::Unavailable,
+            ProjectEngineStateRestoreSelection::Selected,
+            ProjectEngineStateRestoreAdmission::NotAttempted,
+            ProjectEngineStateRestoreExecution::NotAttempted,
+            ProjectEngineStateRestoreFailureReason::EndpointUnavailable
+        );
+    };
+    let Some(binding) = capture.bind_for_restore(project) else {
+        finish!(
+            ProjectEngineStateRestoreVerdict::Unavailable,
+            ProjectEngineStateRestoreSelection::Selected,
+            ProjectEngineStateRestoreAdmission::NotAttempted,
+            ProjectEngineStateRestoreExecution::NotAttempted,
+            ProjectEngineStateRestoreFailureReason::EndpointUnavailable
+        );
+    };
+    base.generation = Some(binding.generation);
+    base.coverage_issue_count = binding.coverage_issues.len();
+    base.coverage_issues.clone_from(&binding.coverage_issues);
+    if binding.endpoints.is_empty() {
+        finish!(
+            ProjectEngineStateRestoreVerdict::Unavailable,
+            ProjectEngineStateRestoreSelection::Selected,
+            ProjectEngineStateRestoreAdmission::NotAttempted,
+            ProjectEngineStateRestoreExecution::NotAttempted,
+            ProjectEngineStateRestoreFailureReason::EndpointUnavailable
+        );
+    }
+
+    let generation = binding.generation;
+    let endpoints = binding.endpoints.clone();
+    let request = synvelis_project::PluginStateRestoreRequest {
+        manifest: Some(manifest_name),
+        project,
+    };
+    let mut state_session = PluginStateSession::new(binding.port, plugin_store);
+    let plan =
+        match state_session.prepare_restore_with_policy(&request, StateQualityPolicy::Standard) {
+            Ok(plan) => plan,
+            Err(synvelis_project::PluginStateError::Manifest(_)) => finish!(
+                ProjectEngineStateRestoreVerdict::Failed,
+                ProjectEngineStateRestoreSelection::Selected,
+                ProjectEngineStateRestoreAdmission::ManifestInvalid,
+                ProjectEngineStateRestoreExecution::NotAttempted,
+                ProjectEngineStateRestoreFailureReason::ManifestInvalid
+            ),
+            Err(_error) => finish!(
+                ProjectEngineStateRestoreVerdict::Failed,
+                ProjectEngineStateRestoreSelection::Selected,
+                ProjectEngineStateRestoreAdmission::StoreFailed,
+                ProjectEngineStateRestoreExecution::NotAttempted,
+                ProjectEngineStateRestoreFailureReason::StoreFailed
+            ),
+        };
+    base.admission = ProjectEngineStateRestoreAdmission::StandardPlanned;
+    base.missing_states.clone_from(&plan.missing_states);
+    let records = capture.execute_restore_plan(project, generation, &endpoints, &plan);
+    base.atomicity = if records.iter().any(|record| {
+        record.lifecycle_stage != ProjectEngineStateRestoreLifecycleStage::NotAttempted
+    }) {
+        ProjectEngineStateRestoreAtomicity::NonAtomicRollbackUnavailable
+    } else {
+        ProjectEngineStateRestoreAtomicity::NotApplicable
+    };
+    let state_restore = finalize_state_restore_execution(base, records);
+    undo_redo_state_restore(facts, state_restore)
 }
 
 /// Re-attaches production routing after `project.new`/`project.open`

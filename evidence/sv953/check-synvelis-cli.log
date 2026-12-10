@@ -1,0 +1,10 @@
+[check] $ cargo check --locked --all-targets -p synvelis-cli
+    Checking synvelis-library v0.1.0 (G:\orca\workspaces\synvelis\sv953-commit-render\crates\synvelis-library)
+    Checking synvelis-script-luau v0.1.0 (G:\orca\workspaces\synvelis\sv953-commit-render\crates\synvelis-script-luau)
+    Checking synvelis-player v0.1.0 (G:\orca\workspaces\synvelis\sv953-commit-render\crates\synvelis-player)
+    Checking synvelis-render v0.1.0 (G:\orca\workspaces\synvelis\sv953-commit-render\crates\synvelis-render)
+    Checking synvelis-workspace v0.1.0 (G:\orca\workspaces\synvelis\sv953-commit-render\crates\synvelis-workspace)
+    Checking synvelis-cli v0.1.0 (G:\orca\workspaces\synvelis\sv953-commit-render\crates\synvelis-cli)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 11.31s
+mbx[cache]: 0 hits, 5 misses, 6 not looked up, 7 incremental; 0 B downloaded, 0 B uploaded, 7.2 MiB stored locally
+mbx[savings]: 1.2 TiB of outputs, one copy, several very confident checkouts.

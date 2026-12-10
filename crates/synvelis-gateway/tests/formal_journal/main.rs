@@ -35,6 +35,7 @@
 //! bounds and assumptions are documented in
 //! `docs/specs/formal-verification.md`.
 
+mod bind_args;
 mod conformance;
 #[cfg(kani)]
 mod frame_outcome;

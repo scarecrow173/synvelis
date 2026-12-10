@@ -1,0 +1,6 @@
+fmt-check	0	12
+check-gateway	0	41
+lint-gateway	101	26
+test-gateway	0	17
+lint-gateway-rerun1	0	3
+kani-scoped-effects	0	280

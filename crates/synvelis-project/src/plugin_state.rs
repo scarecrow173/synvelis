@@ -384,6 +384,97 @@ pub struct PluginStateRecord {
     pub detail: Option<String>,
 }
 
+/// Structured per-processor plugin-state evidence attached to
+/// Snapshot/Render Recipe surfaces — the Issue #128 evidence shape.
+///
+/// [`PluginStateRecord`] is the persisted manifest entry (schema v1)
+/// and may carry store/port diagnostics; [`PluginStateEvidence`] is
+/// the recipe-facing projection: capture identity, binding
+/// provenance, quality class, blob digest and external dependency
+/// evidence — never diagnostics. `Unsupported`/`Failed` outcomes
+/// carry no blob digest by construction, so evidence can never
+/// fabricate state bytes that were not captured.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PluginStateEvidence {
+    /// Semantic processor this evidence belongs to.
+    pub processor_id: ProcessorId,
+    /// Plugin binding identity at capture time (`None` when the
+    /// binding was unresolved or the port had no live instance).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub binding: Option<PluginStateBinding>,
+    /// Project revision the capture corresponds to.
+    pub project_revision: u64,
+    /// Timestamp token of the save that produced the evidence.
+    pub stored_at: String,
+    /// Capture outcome — quality class plus blob locator for
+    /// `Captured`, or the typed blob-less `Unsupported`/`Failed`
+    /// outcome.
+    pub outcome: PluginStateOutcome,
+    /// External dependency evidence captured with the outcome.
+    #[serde(
+        default,
+        skip_serializing_if = "PluginStateExternalDependencyEvidence::is_unknown"
+    )]
+    pub external_dependencies: PluginStateExternalDependencyEvidence,
+}
+
+impl PluginStateEvidence {
+    /// Projects a persisted [`PluginStateRecord`] into recipe-facing
+    /// evidence, dropping store/port diagnostics.
+    #[must_use]
+    pub fn of_record(record: &PluginStateRecord) -> Self {
+        Self {
+            processor_id: record.processor_id,
+            binding: record.binding.clone(),
+            project_revision: record.project_revision,
+            stored_at: record.stored_at.clone(),
+            outcome: record.outcome.clone(),
+            external_dependencies: record.external_dependencies.clone(),
+        }
+    }
+
+    /// `true` when this evidence can support an exact offline claim:
+    /// a `Captured` outcome at `Quiescent`/`Coordinated` quality whose
+    /// external dependency evidence is exact-restorable. `BestEffort`,
+    /// `Unsupported`, `Failed` and unknown or non-exact dependency
+    /// evidence are never exact — the same rule the RCP-01 eligibility
+    /// seam applies to the capture half of a save/reload pair.
+    #[must_use]
+    pub fn exact_eligible(&self) -> bool {
+        matches!(
+            &self.outcome,
+            PluginStateOutcome::Captured { quality, .. } if quality.exact_eligible()
+        ) && self.external_dependencies.exact_eligible()
+    }
+
+    /// Observed capture quality — `None` for the blob-less
+    /// `Unsupported`/`Failed` outcomes, which carry no quality class.
+    #[must_use]
+    pub fn quality(&self) -> Option<StateCaptureQuality> {
+        match &self.outcome {
+            PluginStateOutcome::Captured { quality, .. } => Some(*quality),
+            PluginStateOutcome::Unsupported | PluginStateOutcome::Failed { .. } => None,
+        }
+    }
+
+    /// Content digest of the captured blob — `None` for the blob-less
+    /// `Unsupported`/`Failed` outcomes.
+    #[must_use]
+    pub fn blob_digest(&self) -> Option<ContentDigest> {
+        match &self.outcome {
+            PluginStateOutcome::Captured { blob_digest, .. } => Some(*blob_digest),
+            PluginStateOutcome::Unsupported | PluginStateOutcome::Failed { .. } => None,
+        }
+    }
+}
+
+impl From<&PluginStateRecord> for PluginStateEvidence {
+    fn from(record: &PluginStateRecord) -> Self {
+        Self::of_record(record)
+    }
+}
+
 /// Ordering key assigned to one ordered plugin-state manifest.
 ///
 /// The sequence is scoped to one `(project_id, project_revision)`
@@ -458,6 +549,18 @@ pub struct PluginStateManifest {
     pub ordering_key: Option<PluginStateOrderingKey>,
     /// Per-processor records, sorted by [`ProcessorId`].
     pub entries: Vec<PluginStateRecord>,
+}
+
+impl PluginStateManifest {
+    /// Projects every entry into recipe-facing
+    /// [`PluginStateEvidence`], preserving manifest order.
+    #[must_use]
+    pub fn evidences(&self) -> Vec<PluginStateEvidence> {
+        self.entries
+            .iter()
+            .map(PluginStateEvidence::of_record)
+            .collect()
+    }
 }
 
 /// One immutable manifest selected for a project correlation class.
@@ -756,19 +859,38 @@ impl PluginStateQualitySummary {
             ..Self::default()
         };
         for record in records {
-            match &record.outcome {
-                PluginStateOutcome::Captured { quality, .. } => {
-                    if quality.exact_eligible() {
-                        summary.exact += 1;
-                    } else {
-                        summary.degraded += 1;
-                    }
-                }
-                PluginStateOutcome::Unsupported => summary.unsupported += 1,
-                PluginStateOutcome::Failed { .. } => summary.failed += 1,
-            }
+            tally_outcome(&record.outcome, &mut summary);
         }
         summary
+    }
+
+    /// Aggregates per-evidence outcomes into the same quality counts
+    /// [`Self::of`] produces for manifest records — the summary a
+    /// recipe-facing [`PluginStateEvidence`] set implies.
+    #[must_use]
+    pub fn of_evidence(evidence: &[PluginStateEvidence]) -> Self {
+        let mut summary = Self {
+            processors: evidence.len() as u64,
+            ..Self::default()
+        };
+        for item in evidence {
+            tally_outcome(&item.outcome, &mut summary);
+        }
+        summary
+    }
+}
+
+fn tally_outcome(outcome: &PluginStateOutcome, summary: &mut PluginStateQualitySummary) {
+    match outcome {
+        PluginStateOutcome::Captured { quality, .. } => {
+            if quality.exact_eligible() {
+                summary.exact += 1;
+            } else {
+                summary.degraded += 1;
+            }
+        }
+        PluginStateOutcome::Unsupported => summary.unsupported += 1,
+        PluginStateOutcome::Failed { .. } => summary.failed += 1,
     }
 }
 
@@ -799,6 +921,18 @@ pub struct PluginStateReceipt {
     /// `true` when an indeterminate manifest publish was proven by
     /// HEAD/blob readback — never asserted without readback.
     pub reconciled: bool,
+}
+
+impl PluginStateReceipt {
+    /// Projects every record into recipe-facing
+    /// [`PluginStateEvidence`], preserving record order.
+    #[must_use]
+    pub fn evidences(&self) -> Vec<PluginStateEvidence> {
+        self.records
+            .iter()
+            .map(PluginStateEvidence::of_record)
+            .collect()
+    }
 }
 
 /// Why a captured record cannot be applied to the currently bound

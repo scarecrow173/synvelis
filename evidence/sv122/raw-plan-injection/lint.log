@@ -1,0 +1,8 @@
+[lint] $ if [ "$#" -lt 1 ]; then
+    Checking synvelis-project v0.1.0 (G:\orca\workspaces\synvelis\sv122-ctl02\crates\synvelis-project)
+    Checking synvelis-recording v0.1.0 (G:\orca\workspaces\synvelis\sv122-ctl02\crates\synvelis-recording)
+    Checking synvelis-library v0.1.0 (G:\orca\workspaces\synvelis\sv122-ctl02\crates\synvelis-library)
+    Checking synvelis-player v0.1.0 (G:\orca\workspaces\synvelis\sv122-ctl02\crates\synvelis-player)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 10.01s
+mbx[cache]: 2 hits, 66 misses; 0 B downloaded, 0 B uploaded, 913.3 KiB stored locally
+mbx[savings]: 1.2 TiB shared among checkouts that each believe they are an only child.

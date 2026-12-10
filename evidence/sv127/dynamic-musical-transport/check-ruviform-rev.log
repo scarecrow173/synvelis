@@ -1,3 +1,2 @@
-=== mise run check-ruviform-rev ===
 [check-ruviform-rev] $ node tools/check-ruviform-rev.mjs
-check-ruviform-rev: resolved 511e1a7944c35797942ba065c092b9263067c48a (36 lockfile sources, lockfile-primary, REV match)
+check-ruviform-rev: resolved 4370bd7cebfb53b21e2e196a2e53580b5c3f9524 (36 lockfile sources, lockfile-primary, REV match)

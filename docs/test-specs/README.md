@@ -608,3 +608,5 @@ Directory: `docs/test-specs`
 | TSPEC-Sv128Tim04RestoreAtAttach01 | sv128 TIM-04 restore-at-attach test spec | approved | [tim04-restore-at-attach.md](./tim04-restore-at-attach.md) |
 | TESTSPEC-s3n127c6v0p4t8i2f3 | TIM-03 S3 negative rows and RT allocation guard | approved | [tim03-s3-negative-rt-guard.md](./tim03-s3-negative-rt-guard.md) |
 | TSPEC-Sv128Tim04RestoreFaultOracles01 | sv128 TIM-04 restore fault oracles test spec | approved | [tim04-restore-fault-oracles.md](./tim04-restore-fault-oracles.md) |
+| TSPEC-Sv128Tim04UndoRuntimeReapply01 | sv128 TIM-04 undo/redo runtime re-apply test spec | approved | [tim04-undo-runtime-reapply.md](./tim04-undo-runtime-reapply.md) |
+| TSPEC-Sv128Tim04OfflineRecipeEvidence01 | sv128 TIM-04 offline recipe plugin-state evidence test spec | approved | [tim04-offline-recipe-evidence.md](./tim04-offline-recipe-evidence.md) |

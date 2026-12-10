@@ -1,0 +1,932 @@
+[test-formal-kani] $ node tools/run-formal-kani.mjs
+[test-formal-kani] lane=WSL2 distro=Ubuntu repo=/mnt/g/orca/workspaces/synvelis/sv659-journal-auth packages=synvelis-recording harness=session_transitions_exhaustive jobs=1
+Kani Rust Verifier 0.68.0 (cargo plugin)
+CBMC 6.11.0
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: unused variable: `i`
+    --> crates/synvelis-recording/tests/common/mod.rs:1315:10
+     |
+1315 | ...or (i, bytes) in cap.media[..journaled].as_chunks::<4>().0.iter()....
+     |        ^
+1316 | ...   let v = f32::from_le_bytes(*bytes);
+1317 | ...   asser...{i}");
+     |       -----...----- you might have meant to use string interpolation in this string literal
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+help: if this is intentional, prefix it with an underscore
+     |
+1315 |     for (_i, bytes) in cap.media[..journaled].as_chunks::<4>().0.iter().enumerate() {
+     |          +
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: unused imports: `ChunkRecord`, `JournalAppender`, and `JournalSpan`
+  --> crates/synvelis-recording/tests/formal_journal.rs:40:23
+   |
+40 |     CheckpointRecord, ChunkRecord, FinalizeOutcome, FinalizeRecord, HEADER_LEN, Journ...ender,
+   |                       ^^^^^^^^^^^                                               ^^^^^...^^^^^
+41 |     JournalSpan, MAGIC, RecordPayload, StopReason, VERSION, encode_record, replay_journal,
+   |     ^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused imports: `IntegrityDigest` and `digest_fold`
+  --> crates/synvelis-recording/tests/formal_journal.rs:44:12
+   |
+44 | ...2, Integ...igest, accepts_registration, accepts_take_verification, crc32, digest_fold,
+   |       ^^^^^...^^^^^                                                          ^^^^^^^^^^^
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: Found the following unsupported constructs:
+             - caller_location (1)
+             - foreign function (2)
+
+         Verification will fail if one or more of these constructs is reachable.
+         See https://model-checking.github.io/kani/rust-feature-support.html for more details.
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: unused variable: `i`
+    --> crates/synvelis-recording/tests/common/mod.rs:1315:10
+     |
+1315 | ...or (i, bytes) in cap.media[..journaled].as_chunks::<4>().0.iter()....
+     |        ^
+1316 | ...   let v = f32::from_le_bytes(*bytes);
+1317 | ...   asser...{i}");
+     |       -----...----- you might have meant to use string interpolation in this string literal
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+help: if this is intentional, prefix it with an underscore
+     |
+1315 |     for (_i, bytes) in cap.media[..journaled].as_chunks::<4>().0.iter().enumerate() {
+     |          +
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: unused variable: `i`
+    --> crates/synvelis-recording/tests/common/mod.rs:1315:10
+     |
+1315 | ...or (i, bytes) in cap.media[..journaled].as_chunks::<4>().0.iter()....
+     |        ^
+1316 | ...   let v = f32::from_le_bytes(*bytes);
+1317 | ...   asser...{i}");
+     |       -----...----- you might have meant to use string interpolation in this string literal
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+help: if this is intentional, prefix it with an underscore
+     |
+1315 |     for (_i, bytes) in cap.media[..journaled].as_chunks::<4>().0.iter().enumerate() {
+     |          +
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: unused variable: `i`
+    --> crates/synvelis-recording/tests/common/mod.rs:1315:10
+     |
+1315 | ...or (i, bytes) in cap.media[..journaled].as_chunks::<4>().0.iter()....
+     |        ^
+1316 | ...   let v = f32::from_le_bytes(*bytes);
+1317 | ...   asser...{i}");
+     |       -----...----- you might have meant to use string interpolation in this string literal
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+help: if this is intentional, prefix it with an underscore
+     |
+1315 |     for (_i, bytes) in cap.media[..journaled].as_chunks::<4>().0.iter().enumerate() {
+     |          +
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: unused variable: `i`
+    --> crates/synvelis-recording/tests/common/mod.rs:1315:10
+     |
+1315 | ...or (i, bytes) in cap.media[..journaled].as_chunks::<4>().0.iter()....
+     |        ^
+1316 | ...   let v = f32::from_le_bytes(*bytes);
+1317 | ...   asser...{i}");
+     |       -----...----- you might have meant to use string interpolation in this string literal
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+help: if this is intentional, prefix it with an underscore
+     |
+1315 |     for (_i, bytes) in cap.media[..journaled].as_chunks::<4>().0.iter().enumerate() {
+     |          +
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: unused variable: `i`
+    --> crates/synvelis-recording/tests/common/mod.rs:1315:10
+     |
+1315 | ...or (i, bytes) in cap.media[..journaled].as_chunks::<4>().0.iter()....
+     |        ^
+1316 | ...   let v = f32::from_le_bytes(*bytes);
+1317 | ...   asser...{i}");
+     |       -----...----- you might have meant to use string interpolation in this string literal
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+help: if this is intentional, prefix it with an underscore
+     |
+1315 |     for (_i, bytes) in cap.media[..journaled].as_chunks::<4>().0.iter().enumerate() {
+     |          +
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: unused variable: `i`
+    --> crates/synvelis-recording/tests/common/mod.rs:1315:10
+     |
+1315 | ...or (i, bytes) in cap.media[..journaled].as_chunks::<4>().0.iter()....
+     |        ^
+1316 | ...   let v = f32::from_le_bytes(*bytes);
+1317 | ...   asser...{i}");
+     |       -----...----- you might have meant to use string interpolation in this string literal
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+help: if this is intentional, prefix it with an underscore
+     |
+1315 |     for (_i, bytes) in cap.media[..journaled].as_chunks::<4>().0.iter().enumerate() {
+     |          +
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: unused variable: `i`
+    --> crates/synvelis-recording/tests/common/mod.rs:1315:10
+     |
+1315 | ...or (i, bytes) in cap.media[..journaled].as_chunks::<4>().0.iter()....
+     |        ^
+1316 | ...   let v = f32::from_le_bytes(*bytes);
+1317 | ...   asser...{i}");
+     |       -----...----- you might have meant to use string interpolation in this string literal
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+help: if this is intentional, prefix it with an underscore
+     |
+1315 |     for (_i, bytes) in cap.media[..journaled].as_chunks::<4>().0.iter().enumerate() {
+     |          +
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: unused variable: `i`
+    --> crates/synvelis-recording/tests/common/mod.rs:1315:10
+     |
+1315 | ...or (i, bytes) in cap.media[..journaled].as_chunks::<4>().0.iter()....
+     |        ^
+1316 | ...   let v = f32::from_le_bytes(*bytes);
+1317 | ...   asser...{i}");
+     |       -----...----- you might have meant to use string interpolation in this string literal
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+help: if this is intentional, prefix it with an underscore
+     |
+1315 |     for (_i, bytes) in cap.media[..journaled].as_chunks::<4>().0.iter().enumerate() {
+     |          +
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: unused variable: `i`
+    --> crates/synvelis-recording/tests/common/mod.rs:1315:10
+     |
+1315 | ...or (i, bytes) in cap.media[..journaled].as_chunks::<4>().0.iter()....
+     |        ^
+1316 | ...   let v = f32::from_le_bytes(*bytes);
+1317 | ...   asser...{i}");
+     |       -----...----- you might have meant to use string interpolation in this string literal
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+help: if this is intentional, prefix it with an underscore
+     |
+1315 |     for (_i, bytes) in cap.media[..journaled].as_chunks::<4>().0.iter().enumerate() {
+     |          +
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+warning: use of an unstable feature
+ --> <crate attribute>:1:12
+  |
+1 | ...re(register_tool)]
+  |       ^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `--force-warn unstable-features`
+
+Checking harness proofs::session_transitions_exhaustive...
+
+VERIFICATION RESULT:
+ ** 0 of 269 failed (4 unreachable)
+
+VERIFICATION:- SUCCESSFUL
+Verification Time: 5.1481223s
+
+Manual Harness Summary:
+Complete - 1 successfully verified harnesses, 0 failures, 1 total.
+   Compiling ruviform-media-core v0.1.0 (https://github.com/scarecrow173/ruviform.git#a453843f)
+   Compiling ruviform-io-file v0.1.0 (https://github.com/scarecrow173/ruviform.git#a453843f)
+   Compiling ruviform-rt v0.1.0 (https://github.com/scarecrow173/ruviform.git#a453843f)
+   Compiling ruviform-math v0.1.0 (https://github.com/scarecrow173/ruviform.git#a453843f)
+   Compiling ruviform-exec v0.1.0 (https://github.com/scarecrow173/ruviform.git#a453843f)
+   Compiling ruviform-audio-core v0.1.0 (https://github.com/scarecrow173/ruviform.git#a453843f)
+   Compiling ruviform-video-core v0.1.0 (https://github.com/scarecrow173/ruviform.git#a453843f)
+   Compiling ruviform-observability v0.1.0 (https://github.com/scarecrow173/ruviform.git#a453843f)
+   Compiling ruviform-dsp v0.1.0 (https://github.com/scarecrow173/ruviform.git#a453843f)
+   Compiling ruviform-graph v0.1.0 (https://github.com/scarecrow173/ruviform.git#a453843f)
+   Compiling ruviform-plugin-core v0.1.0 (https://github.com/scarecrow173/ruviform.git#a453843f)
+   Compiling ruviform-media-io v0.1.0 (https://github.com/scarecrow173/ruviform.git#a453843f)
+   Compiling ruviform-audio-analysis v0.1.0 (https://github.com/scarecrow173/ruviform.git#a453843f)
+   Compiling ruviform-audio v0.1.0 (https://github.com/scarecrow173/ruviform.git#a453843f)
+   Compiling ruviform-plugin-host v0.1.0 (https://github.com/scarecrow173/ruviform.git#a453843f)
+   Compiling synvelis-project v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-journal-auth/crates/synvelis-project)
+   Compiling ruviform-audio-plugin-bridge v0.1.0 (https://github.com/scarecrow173/ruviform.git#a453843f)
+   Compiling ruviform-audio-test v0.1.0 (https://github.com/scarecrow173/ruviform.git#a453843f)
+   Compiling synvelis-recording v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-journal-auth/crates/synvelis-recording)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 13.36s
+   Compiling synvelis-recording v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-journal-auth/crates/synvelis-recording)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.43s
+   Compiling synvelis-recording v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-journal-auth/crates/synvelis-recording)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.89s
+   Compiling synvelis-recording v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-journal-auth/crates/synvelis-recording)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.93s
+   Compiling synvelis-recording v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-journal-auth/crates/synvelis-recording)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.89s
+   Compiling synvelis-recording v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-journal-auth/crates/synvelis-recording)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.90s
+   Compiling synvelis-recording v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-journal-auth/crates/synvelis-recording)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.93s
+   Compiling synvelis-recording v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-journal-auth/crates/synvelis-recording)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.04s
+   Compiling synvelis-recording v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-journal-auth/crates/synvelis-recording)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.09s
+   Compiling synvelis-recording v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-journal-auth/crates/synvelis-recording)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.99s
+   Compiling synvelis-recording v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-journal-auth/crates/synvelis-recording)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.84s
+   Compiling synvelis-recording v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-journal-auth/crates/synvelis-recording)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.86s
+   Compiling synvelis-recording v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-journal-auth/crates/synvelis-recording)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.19s
+   Compiling synvelis-recording v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-journal-auth/crates/synvelis-recording)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.16s
+   Compiling synvelis-recording v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-journal-auth/crates/synvelis-recording)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.77s
+   Compiling synvelis-recording v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-journal-auth/crates/synvelis-recording)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.93s
+   Compiling synvelis-recording v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-journal-auth/crates/synvelis-recording)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.81s
+   Compiling synvelis-recording v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-journal-auth/crates/synvelis-recording)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.79s
+   Compiling synvelis-recording v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-journal-auth/crates/synvelis-recording)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.98s
+   Compiling synvelis-recording v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-journal-auth/crates/synvelis-recording)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.81s
+   Compiling synvelis-recording v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-journal-auth/crates/synvelis-recording)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.78s
+   Compiling synvelis-recording v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-journal-auth/crates/synvelis-recording)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.88s
+   Compiling synvelis-recording v0.1.0 (/mnt/g/orca/workspaces/synvelis/sv659-journal-auth/crates/synvelis-recording)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.82s
+{"lane":"test-formal-kani","verdict":"pass","reason":"WSL2 (Ubuntu) cargo kani verification succeeded","package":"synvelis-recording","packages":["synvelis-recording"],"harness":"session_transitions_exhaustive","jobs":1,"environment":{"kind":"wsl2","distro":"Ubuntu"},"elapsed_seconds":58.579,"exit_code":0,"harnesses_matched":1,"harnesses":["proofs::session_transitions_exhaustive"]}

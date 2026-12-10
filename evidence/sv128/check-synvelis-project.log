@@ -1,0 +1,2 @@
+[check] $ cargo check --locked --all-targets -p synvelis-project
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.57s

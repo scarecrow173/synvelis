@@ -1,0 +1,7 @@
+[lint] $ if [ "$#" -lt 1 ]; then
+    Checking synvelis-gateway v0.1.0 (G:\orca\workspaces\synvelis\sv659-slice46\crates\synvelis-gateway)
+    Checking synvelis-script v0.1.0 (G:\orca\workspaces\synvelis\sv659-slice46\crates\synvelis-script)
+    Checking synvelis-automation v0.1.0 (G:\orca\workspaces\synvelis\sv659-slice46\crates\synvelis-automation)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.02s
+mbx[cache]: 37 hits, 0 misses; 0 B downloaded, 0 B uploaded, 0 B stored locally
+mbx[savings]: this build borrowed 37 compilations from an earlier one. rustc was not informed. (59s saved)

@@ -1,0 +1,5 @@
+fmt-check	0	9
+check-gateway	0	3
+lint-gateway	0	6
+test-gateway	0	7
+test-formal	0	17

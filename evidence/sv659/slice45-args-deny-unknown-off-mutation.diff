@@ -1,0 +1,13 @@
+diff --git a/crates/synvelis-gateway/src/schema.rs b/crates/synvelis-gateway/src/schema.rs
+index 20fd358a..337b36b4 100644
+--- a/crates/synvelis-gateway/src/schema.rs
++++ b/crates/synvelis-gateway/src/schema.rs
+@@ -343,7 +343,7 @@ impl ValueSchema {
+                         None => {}
+                     }
+                 }
+-                if *deny_unknown {
++                if false {
+                     for name in obj.keys() {
+                         if !fields.contains_key(name) {
+                             return Err(violation(&format!("{path}.{name}"), "unknown field"));

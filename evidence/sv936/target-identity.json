@@ -1,0 +1,23 @@
+{
+  "cargoFmtExitCode": 1,
+  "cargoTargetLines": 410,
+  "cargoUnique": 410,
+  "wrapperTargets": 410,
+  "missingInWrapper": 0,
+  "extraInWrapper": 0,
+  "missingPaths": [],
+  "extraPaths": [],
+  "pathSequenceMatches": true,
+  "editionSequenceMatches": true,
+  "targetSequenceMatches": true,
+  "firstSequenceMismatch": null,
+  "editionParityMatches": true,
+  "editionMismatches": [],
+  "kindParityMatches": true,
+  "kindMismatches": [],
+  "withinEditionOrderMatches": true,
+  "withinEditionOrderMismatches": [],
+  "duplicateTargetPolicy": "cargo-fmt inserts targets into a BTreeSet keyed by canonical path; the first inserted target is kept and later duplicates do not replace its edition or kind",
+  "metadataDuplicateTargetCollapseCount": 0,
+  "metadataDuplicateTargetCollapses": []
+}

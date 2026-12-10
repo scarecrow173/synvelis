@@ -29,6 +29,8 @@
 //! chars; the "valid base" generator emits structurally conforming
 //! requests so accept-side structure is exercised, not just rejects.
 
+use std::collections::BTreeSet;
+
 use proptest::prelude::*;
 use serde_json::{Map, Value, json};
 use synvelis_gateway::outcome::GatewayError;
@@ -153,7 +155,10 @@ fn model_allows(value: &Value) -> bool {
             }
         }
     }
-    if let Some(target) = obj.get("target") {
+    // `target` is `Option<WireTarget>`: serde maps an explicit JSON
+    // null to `None`, the same as an absent key, so the model treats
+    // null as absent rather than as a present non-object.
+    if let Some(target) = obj.get("target").filter(|v| !v.is_null()) {
         let Some(target) = target.as_object() else {
             return false;
         };
@@ -494,6 +499,1568 @@ proptest! {
             .remove(key);
         prop_assert!(is_malformed(&WireRequest::parse(&req)));
     }
+}
+
+// ── slice 43 GW-P02/GW-P03/GW-P08 deterministic explicit-state oracle ──
+//
+// One atomic action is one complete `WireRequest::parse` over one
+// immutable `serde_json::Value`; GW-P03 adds one `model_allows`
+// check on accepts. The finite state and exclusions are documented
+// in `evidence/sv659/slice43-wire-parse-explicit-state-boundary.md`.
+
+/// Handwritten expectation for one oracle row — the closed outcome
+/// `WireRequest::parse` must produce. `Malformed` covers every
+/// `MalformedRequest` regardless of `reason` text: serde diagnostics
+/// are not contractual.
+#[derive(Clone, Copy, Debug)]
+enum Expected {
+    Ok,
+    Malformed,
+    Authority(&'static str),
+    ImplicitTarget(&'static str),
+}
+
+/// Normalized actual outcome. An `Err` variant outside the contract
+/// three is a GW-P02 failure raised before comparison.
+#[derive(Debug)]
+enum Actual<'a> {
+    Ok,
+    Malformed,
+    Authority(&'a str),
+    ImplicitTarget(&'a str),
+}
+
+/// Reachability accounting — every outcome class and every GW-P08
+/// nested position must be observed at least once.
+#[derive(Default)]
+struct WireOracle {
+    rows: usize,
+    accepts: usize,
+    malformed: usize,
+    authority_rejects: usize,
+    implicit_rejects: usize,
+    model_checked: usize,
+    nested_unknown_sites: BTreeSet<&'static str>,
+    position_sites: BTreeSet<&'static str>,
+}
+
+impl WireOracle {
+    fn check_inner(
+        &mut self,
+        value: &Value,
+        expected: Expected,
+        ctx: &str,
+        site: Option<&'static str>,
+    ) {
+        self.rows += 1;
+        if let Some(site) = site {
+            self.nested_unknown_sites.insert(site);
+        }
+        let result = WireRequest::parse(value);
+        let actual = match &result {
+            Ok(_) => Actual::Ok,
+            Err(GatewayError::MalformedRequest { .. }) => Actual::Malformed,
+            Err(GatewayError::SelfDeclaredAuthority { field }) => Actual::Authority(field.as_str()),
+            Err(GatewayError::ImplicitTargetRejected { field }) => {
+                Actual::ImplicitTarget(field.as_str())
+            }
+            Err(other) => panic!("GW-P02 closed-set violation at {ctx}: {other:?}"),
+        };
+        if matches!(actual, Actual::Ok) {
+            assert!(
+                model_allows(value),
+                "GW-P03 allow-list violation at {ctx}: accepted {value}"
+            );
+            self.model_checked += 1;
+        }
+        let matched = match (&expected, &actual) {
+            (Expected::Ok, Actual::Ok) => {
+                self.accepts += 1;
+                true
+            }
+            (Expected::Malformed, Actual::Malformed) => {
+                self.malformed += 1;
+                true
+            }
+            (Expected::Authority(field), Actual::Authority(actual)) => {
+                assert_eq!(*field, *actual, "authority field echo drifted at {ctx}");
+                self.authority_rejects += 1;
+                true
+            }
+            (Expected::ImplicitTarget(field), Actual::ImplicitTarget(actual)) => {
+                assert_eq!(
+                    *field, *actual,
+                    "implicit-target field echo drifted at {ctx}"
+                );
+                self.implicit_rejects += 1;
+                true
+            }
+            _ => false,
+        };
+        assert!(
+            matched,
+            "explicit-state oracle mismatch at {ctx}: expected {expected:?}, got {actual:?} for input {value}"
+        );
+    }
+
+    /// One row with an explicit expectation.
+    fn check(&mut self, value: &Value, expected: Expected, ctx: &str) {
+        self.check_inner(value, expected, ctx, None);
+    }
+
+    /// GW-P08 row: `value` must be `MalformedRequest`, and `site`
+    /// records the nested position for reachability.
+    fn check_site(&mut self, value: &Value, site: &'static str) {
+        self.check_inner(value, Expected::Malformed, site, Some(site));
+    }
+
+    /// Forbidden-key position row: `value` must produce `expected`,
+    /// and `site` records the contract-key position for reachability.
+    fn check_position(&mut self, value: &Value, expected: Expected, ctx: &str, site: &'static str) {
+        self.position_sites.insert(site);
+        self.check_inner(value, expected, ctx, None);
+    }
+}
+
+/// The canonical conforming request — every documented top-level
+/// position populated, no forbidden keys, nested objects in
+/// known-tag valid form.
+fn oracle_valid_base() -> Value {
+    json!({
+        "request_id": "req-oracle-1",
+        "capability": {"id": "synvelis.transport.set-position", "version": {"major": 1, "minor": 0}},
+        "schema": {"name": "synvelis.transport.set-position.input", "version": {"major": 1, "minor": 0}},
+        "project": "project-00000000000000000000000000000001",
+        "target": {"shape": "resource", "kind": "source", "id": "source-0000000000000000000000000000000a"},
+        "args": {"position": 0},
+        "consistency": {"kind": "latest"},
+        "task": "task-oracle",
+        "grant": "grant-oracle",
+        "idempotency_key": "idem-oracle",
+    })
+}
+
+/// Same request minus the required `project` key — a serde-doomed
+/// base proving the forbidden-key scan precedes serde validation.
+fn oracle_invalid_base() -> Value {
+    let mut base = oracle_valid_base();
+    base.as_object_mut()
+        .expect("base is an object")
+        .remove("project");
+    base
+}
+
+/// `base` with `key: val` set at `path` — the last element names the
+/// key to insert or replace; every earlier step must be an object.
+fn oracle_set_at(base: &Value, path: &[&str], val: Value) -> Value {
+    oracle_insert_at(base, &path[..path.len() - 1], path[path.len() - 1], val)
+}
+
+/// `base` with `key: val` inserted into the object at `path` — an
+/// empty `path` addresses the top-level object.
+fn oracle_insert_at(base: &Value, path: &[&str], key: &str, val: Value) -> Value {
+    let mut value = base.clone();
+    let mut cursor = value.as_object_mut().expect("base is an object");
+    for step in path {
+        cursor = cursor
+            .get_mut(*step)
+            .and_then(Value::as_object_mut)
+            .expect("oracle path is an object");
+    }
+    cursor.insert(key.to_owned(), val);
+    value
+}
+
+/// `base` with the top-level `key` removed.
+fn oracle_without_top(base: &Value, key: &str) -> Value {
+    oracle_remove_at(base, &[key])
+}
+
+/// `base` with the key at `path` removed.
+fn oracle_remove_at(base: &Value, path: &[&str]) -> Value {
+    let mut value = base.clone();
+    let mut cursor = value.as_object_mut().expect("base is an object");
+    for step in &path[..path.len() - 1] {
+        cursor = cursor
+            .get_mut(*step)
+            .and_then(Value::as_object_mut)
+            .expect("oracle path is an object");
+    }
+    cursor.remove(path[path.len() - 1]);
+    value
+}
+
+/// The forbidden-key contract order — mask bit `i` selects
+/// `AUTHORITY_FIELDS[i]` for `i < 13` and
+/// `IMPLICIT_TARGET_FIELDS[i - 13]` above it. The expected outcome
+/// is the first field in table order of the winning class; the
+/// authority class precedes the implicit-target class regardless of
+/// position, matching `scan_top_level_keys`.
+fn oracle_forbidden_field(mask: u32) -> Option<Expected> {
+    let authority = mask & ((1_u32 << AUTHORITY_FIELDS.len()) - 1);
+    let implicit = mask >> AUTHORITY_FIELDS.len();
+    if authority != 0 {
+        Some(Expected::Authority(
+            AUTHORITY_FIELDS[authority.trailing_zeros() as usize],
+        ))
+    } else if implicit != 0 {
+        Some(Expected::ImplicitTarget(
+            IMPLICIT_TARGET_FIELDS[implicit.trailing_zeros() as usize],
+        ))
+    } else {
+        None
+    }
+}
+
+/// `base` plus every contract key selected by `mask`, each carrying
+/// `Value::Null` — the scan is `contains_key`-only, so the injected
+/// value is outside the contract.
+fn oracle_with_forbidden_mask(base: &Value, mask: u32) -> Value {
+    let mut value = base.clone();
+    let obj = value.as_object_mut().expect("base is an object");
+    for (index, field) in AUTHORITY_FIELDS.iter().enumerate() {
+        if mask & (1_u32 << index) != 0 {
+            obj.insert((*field).to_owned(), Value::Null);
+        }
+    }
+    for (index, field) in IMPLICIT_TARGET_FIELDS.iter().enumerate() {
+        if mask & (1_u32 << (AUTHORITY_FIELDS.len() + index)) != 0 {
+            obj.insert((*field).to_owned(), Value::Null);
+        }
+    }
+    value
+}
+
+/// Deterministic finite explicit-state oracle for the GW-P02
+/// (`parse_never_panics_and_errors_are_closed`), GW-P03
+/// (`accepted_values_satisfy_allowlist_model`), and GW-P08
+/// (`unknown_nested_keys_are_malformed`) serde parse residuals.
+///
+/// The finite state is: (1) every non-object top-level shape (12
+/// rows); (2) the full 2^18 forbidden-key subset space on two bases —
+/// the conforming request and the same request minus required
+/// `project` — proving the top-level scan classification precedes
+/// serde validation (524,288 rows); (3) a structural projection of
+/// required-key removal, leaf type violations, optional-field
+/// presence, consistency/target variant coverage, and the
+/// serde#2123 wrong-position-key hole (the case the manual scan
+/// exists for); (4) unknown-key injection at every owned nested
+/// position — top level, `capability`, `capability.version`,
+/// `schema`, `schema.version`, `target` × 3 known shapes,
+/// `consistency` × 5 known kinds (13 sites).
+///
+/// Every row runs one `WireRequest::parse`; accepts additionally run
+/// `model_allows` (GW-P03), every `Err` must stay inside the closed
+/// three-variant set (GW-P02), and unknown-key rows must be
+/// `MalformedRequest` (GW-P08). Excluded (the slice-41 boundary
+/// stands): raw JSON bytes, duplicate keys, deep/huge JSON,
+/// serde/Value internals, allocation failure, args semantics beyond
+/// presence, and any whole-product guarantee.
+#[allow(clippy::too_many_lines)] // exhaustive finite table stays in one oracle for auditability
+#[test]
+fn wire_parse_public_explicit_state_oracle() {
+    let mut oracle = WireOracle::default();
+    let valid = oracle_valid_base();
+    let invalid = oracle_invalid_base();
+
+    // (2) forbidden-key mask space — 2 bases × 2^18 masks.
+    for mask in 0..(1_u32 << (AUTHORITY_FIELDS.len() + IMPLICIT_TARGET_FIELDS.len())) {
+        for (base, base_expected) in [(&valid, Expected::Ok), (&invalid, Expected::Malformed)] {
+            let expected = oracle_forbidden_field(mask).unwrap_or(base_expected);
+            oracle.check(
+                &oracle_with_forbidden_mask(base, mask),
+                expected,
+                "forbidden-mask",
+            );
+        }
+    }
+
+    // (1) non-object tops — serde rejects every non-map Value.
+    for value in [
+        Value::Null,
+        Value::Bool(true),
+        Value::Bool(false),
+        json!(0),
+        json!(-1),
+        json!(1.5),
+        Value::String(String::new()),
+        Value::String("not-a-request".to_owned()),
+        json!([]),
+        json!([null]),
+        json!([{}]),
+        json!([{"request_id": "x"}]),
+    ] {
+        oracle.check(&value, Expected::Malformed, "non-object-top");
+    }
+
+    // (3a) top-level shape: empty/partial objects and optional fields.
+    oracle.check(&json!({}), Expected::Malformed, "empty-object");
+    oracle.check(
+        &oracle_without_top(&valid, "request_id"),
+        Expected::Malformed,
+        "missing-request_id",
+    );
+    oracle.check(
+        &oracle_without_top(&valid, "capability"),
+        Expected::Malformed,
+        "missing-capability",
+    );
+    oracle.check(
+        &oracle_without_top(&valid, "schema"),
+        Expected::Malformed,
+        "missing-schema",
+    );
+    oracle.check(
+        &oracle_without_top(&valid, "consistency"),
+        Expected::Malformed,
+        "missing-consistency",
+    );
+    oracle.check(&valid, Expected::Ok, "valid-base");
+    oracle.check(
+        &oracle_without_top(&valid, "target"),
+        Expected::Ok,
+        "no-target",
+    );
+    oracle.check(&oracle_without_top(&valid, "args"), Expected::Ok, "no-args");
+    oracle.check(&oracle_without_top(&valid, "task"), Expected::Ok, "no-task");
+    oracle.check(
+        &oracle_without_top(&valid, "grant"),
+        Expected::Ok,
+        "no-grant",
+    );
+    oracle.check(
+        &oracle_without_top(&valid, "idempotency_key"),
+        Expected::Ok,
+        "no-idempotency",
+    );
+    oracle.check(
+        &oracle_set_at(&valid, &["target"], Value::Null),
+        Expected::Ok,
+        "target-null",
+    );
+    oracle.check(
+        &oracle_set_at(&valid, &["args"], Value::Null),
+        Expected::Ok,
+        "args-null",
+    );
+    oracle.check(
+        &oracle_set_at(&valid, &["args"], json!(42)),
+        Expected::Ok,
+        "args-number",
+    );
+    oracle.check(
+        &oracle_set_at(&valid, &["args"], json!([1, "x", null, {"k": [true]}])),
+        Expected::Ok,
+        "args-nested",
+    );
+    oracle.check(
+        &oracle_set_at(
+            &valid,
+            &["args"],
+            json!({"principal": {"deep": [1, {"x": null}]}, "selection": [1, 2]}),
+        ),
+        Expected::Ok,
+        "args-forbidden-keys",
+    );
+    oracle.check(
+        &oracle_set_at(&valid, &["project"], json!("")),
+        Expected::Ok,
+        "project-empty",
+    );
+    oracle.check(
+        &oracle_set_at(&valid, &["project"], json!(42)),
+        Expected::Malformed,
+        "project-number",
+    );
+    oracle.check(
+        &oracle_set_at(&valid, &["task"], Value::Null),
+        Expected::Ok,
+        "task-null",
+    );
+    oracle.check(
+        &oracle_set_at(&valid, &["task"], json!(42)),
+        Expected::Malformed,
+        "task-number",
+    );
+    oracle.check(
+        &oracle_insert_at(&valid, &[], "zz-unknown", Value::Null),
+        Expected::Malformed,
+        "unknown-top-level",
+    );
+
+    // (3b) `request_id` leaf contract (1..=128 chars).
+    oracle.check(
+        &oracle_set_at(&valid, &["request_id"], json!("")),
+        Expected::Malformed,
+        "request-id-empty",
+    );
+    oracle.check(
+        &oracle_set_at(&valid, &["request_id"], json!("x".repeat(129))),
+        Expected::Malformed,
+        "request-id-129",
+    );
+    oracle.check(
+        &oracle_set_at(&valid, &["request_id"], json!("x".repeat(128))),
+        Expected::Ok,
+        "request-id-128",
+    );
+    oracle.check(
+        &oracle_set_at(&valid, &["request_id"], json!(42)),
+        Expected::Malformed,
+        "request-id-number",
+    );
+    oracle.check(
+        &oracle_set_at(&valid, &["request_id"], Value::Null),
+        Expected::Malformed,
+        "request-id-null",
+    );
+
+    // (3c) `capability` / `schema` shape and leaf types.
+    oracle.check(
+        &oracle_set_at(&valid, &["capability"], json!("x")),
+        Expected::Malformed,
+        "capability-string",
+    );
+    oracle.check(
+        &oracle_set_at(&valid, &["capability"], json!({})),
+        Expected::Malformed,
+        "capability-empty",
+    );
+    oracle.check(
+        &oracle_set_at(&valid, &["capability"], json!({"id": "synvelis.x"})),
+        Expected::Malformed,
+        "capability-no-version",
+    );
+    oracle.check(
+        &oracle_set_at(
+            &valid,
+            &["capability"],
+            json!({"id": "synvelis.x", "version": null}),
+        ),
+        Expected::Malformed,
+        "capability-version-null",
+    );
+    oracle.check(
+        &oracle_set_at(
+            &valid,
+            &["capability"],
+            json!({"id": "synvelis.x", "version": 5}),
+        ),
+        Expected::Malformed,
+        "capability-version-number",
+    );
+    oracle.check(
+        &oracle_set_at(
+            &valid,
+            &["capability"],
+            json!({"id": "synvelis.x", "version": {"major": 1}}),
+        ),
+        Expected::Malformed,
+        "capability-version-no-minor",
+    );
+    oracle.check(
+        &oracle_set_at(
+            &valid,
+            &["capability"],
+            json!({"id": "synvelis.x", "version": {"major": -1, "minor": 0}}),
+        ),
+        Expected::Malformed,
+        "capability-version-neg",
+    );
+    oracle.check(
+        &oracle_set_at(
+            &valid,
+            &["capability"],
+            json!({"id": "synvelis.x", "version": {"major": 1.5, "minor": 0}}),
+        ),
+        Expected::Malformed,
+        "capability-version-float",
+    );
+    oracle.check(
+        &oracle_set_at(
+            &valid,
+            &["capability"],
+            json!({"id": "BAD!", "version": {"major": 1, "minor": 0}}),
+        ),
+        Expected::Malformed,
+        "capability-id-charset",
+    );
+    oracle.check(
+        &oracle_set_at(
+            &valid,
+            &["capability"],
+            json!({"id": "", "version": {"major": 1, "minor": 0}}),
+        ),
+        Expected::Malformed,
+        "capability-id-empty",
+    );
+    oracle.check(
+        &oracle_set_at(
+            &valid,
+            &["capability"],
+            json!({"id": "x".repeat(129), "version": {"major": 1, "minor": 0}}),
+        ),
+        Expected::Malformed,
+        "capability-id-129",
+    );
+    oracle.check(
+        &oracle_set_at(&valid, &["schema"], json!("x")),
+        Expected::Malformed,
+        "schema-string",
+    );
+    oracle.check(
+        &oracle_set_at(&valid, &["schema"], json!({"name": "s"})),
+        Expected::Malformed,
+        "schema-no-version",
+    );
+    oracle.check(
+        &oracle_set_at(
+            &valid,
+            &["schema"],
+            json!({"name": "s", "version": {"major": 1}}),
+        ),
+        Expected::Malformed,
+        "schema-version-no-minor",
+    );
+
+    // (3d) `consistency` variants, leaf types, and the wrong-position
+    // key hole the manual scan exists for (serde#2123).
+    oracle.check(
+        &oracle_set_at(&valid, &["consistency"], Value::Null),
+        Expected::Malformed,
+        "consistency-null",
+    );
+    oracle.check(
+        &oracle_set_at(&valid, &["consistency"], json!(5)),
+        Expected::Malformed,
+        "consistency-number",
+    );
+    oracle.check(
+        &oracle_set_at(&valid, &["consistency"], json!({})),
+        Expected::Malformed,
+        "consistency-empty",
+    );
+    oracle.check(
+        &oracle_set_at(&valid, &["consistency"], json!({"kind": "bogus"})),
+        Expected::Malformed,
+        "consistency-unknown-kind",
+    );
+    oracle.check(
+        &oracle_set_at(&valid, &["consistency"], json!({"kind": "Latest"})),
+        Expected::Malformed,
+        "consistency-case",
+    );
+    oracle.check(
+        &oracle_set_at(&valid, &["consistency"], json!({"kind": "read-at"})),
+        Expected::Malformed,
+        "consistency-read-at-no-revision",
+    );
+    oracle.check(
+        &oracle_set_at(
+            &valid,
+            &["consistency"],
+            json!({"kind": "read-at", "revision": "5"}),
+        ),
+        Expected::Malformed,
+        "consistency-revision-string",
+    );
+    oracle.check(
+        &oracle_set_at(
+            &valid,
+            &["consistency"],
+            json!({"kind": "read-at", "revision": -1}),
+        ),
+        Expected::Malformed,
+        "consistency-revision-neg",
+    );
+    oracle.check(
+        &oracle_set_at(
+            &valid,
+            &["consistency"],
+            json!({"kind": "read-at", "revision": 1.5}),
+        ),
+        Expected::Malformed,
+        "consistency-revision-float",
+    );
+    oracle.check(
+        &oracle_set_at(
+            &valid,
+            &["consistency"],
+            json!({"kind": "read-at", "revision": 1.844_674_407_370_955_2e19}),
+        ),
+        Expected::Malformed,
+        "consistency-revision-overflow",
+    );
+    oracle.check(
+        &oracle_set_at(
+            &valid,
+            &["consistency"],
+            json!({"kind": "read-at", "revision": 0}),
+        ),
+        Expected::Ok,
+        "consistency-read-at-0",
+    );
+    oracle.check(
+        &oracle_set_at(
+            &valid,
+            &["consistency"],
+            json!({"kind": "read-at", "revision": u64::MAX}),
+        ),
+        Expected::Ok,
+        "consistency-read-at-max",
+    );
+    oracle.check(
+        &oracle_set_at(
+            &valid,
+            &["consistency"],
+            json!({"kind": "expected-revision", "revision": 7}),
+        ),
+        Expected::Ok,
+        "consistency-expected-revision",
+    );
+    oracle.check(
+        &oracle_set_at(
+            &valid,
+            &["consistency"],
+            json!({"kind": "fixed-snapshot", "snapshot": ""}),
+        ),
+        Expected::Ok,
+        "consistency-snapshot-empty",
+    );
+    oracle.check(
+        &oracle_set_at(
+            &valid,
+            &["consistency"],
+            json!({"kind": "fixed-snapshot", "snapshot": 42}),
+        ),
+        Expected::Malformed,
+        "consistency-snapshot-number",
+    );
+    oracle.check(
+        &oracle_set_at(&valid, &["consistency"], json!({"kind": "fixed-snapshot"})),
+        Expected::Malformed,
+        "consistency-snapshot-missing",
+    );
+    oracle.check(
+        &oracle_set_at(&valid, &["consistency"], json!({"kind": "unconditional"})),
+        Expected::Ok,
+        "consistency-unconditional",
+    );
+    oracle.check(
+        &oracle_set_at(
+            &valid,
+            &["consistency"],
+            json!({"kind": "latest", "revision": 5}),
+        ),
+        Expected::Malformed,
+        "consistency-latest-foreign-revision",
+    );
+    oracle.check(
+        &oracle_set_at(
+            &valid,
+            &["consistency"],
+            json!({"kind": "unconditional", "snapshot": "s"}),
+        ),
+        Expected::Malformed,
+        "consistency-unconditional-foreign-snapshot",
+    );
+    oracle.check(
+        &oracle_set_at(
+            &valid,
+            &["consistency"],
+            json!({"kind": "read-at", "revision": 0, "snapshot": "s"}),
+        ),
+        Expected::Malformed,
+        "consistency-read-at-foreign-snapshot",
+    );
+
+    // (3e) `target` variants and leaf types.
+    oracle.check(
+        &oracle_set_at(&valid, &["target"], json!(5)),
+        Expected::Malformed,
+        "target-number",
+    );
+    oracle.check(
+        &oracle_set_at(&valid, &["target"], json!("x")),
+        Expected::Malformed,
+        "target-string",
+    );
+    oracle.check(
+        &oracle_set_at(&valid, &["target"], json!({})),
+        Expected::Malformed,
+        "target-empty",
+    );
+    oracle.check(
+        &oracle_set_at(
+            &valid,
+            &["target"],
+            json!({"shape": "bogus", "kind": "k", "id": "i"}),
+        ),
+        Expected::Malformed,
+        "target-unknown-shape",
+    );
+    oracle.check(
+        &oracle_set_at(
+            &valid,
+            &["target"],
+            json!({"shape": "Resource", "kind": "k", "id": "i"}),
+        ),
+        Expected::Malformed,
+        "target-shape-case",
+    );
+    oracle.check(
+        &oracle_set_at(&valid, &["target"], json!({"kind": "k", "id": "i"})),
+        Expected::Malformed,
+        "target-no-shape",
+    );
+    oracle.check(
+        &oracle_set_at(
+            &valid,
+            &["target"],
+            json!({"shape": "resource", "kind": "k"}),
+        ),
+        Expected::Malformed,
+        "target-resource-no-id",
+    );
+    oracle.check(
+        &oracle_set_at(&valid, &["target"], json!({"shape": "resource", "id": "i"})),
+        Expected::Malformed,
+        "target-resource-no-kind",
+    );
+    oracle.check(
+        &oracle_set_at(
+            &valid,
+            &["target"],
+            json!({"shape": "resource-set", "kind": "k"}),
+        ),
+        Expected::Malformed,
+        "target-set-no-ids",
+    );
+    oracle.check(
+        &oracle_set_at(
+            &valid,
+            &["target"],
+            json!({"shape": "resource-set", "kind": "k", "ids": []}),
+        ),
+        Expected::Ok,
+        "target-set-empty-ids",
+    );
+    oracle.check(
+        &oracle_set_at(
+            &valid,
+            &["target"],
+            json!({"shape": "resource-set", "kind": "k", "ids": ["a", 1]}),
+        ),
+        Expected::Malformed,
+        "target-set-mixed-ids",
+    );
+    oracle.check(
+        &oracle_set_at(
+            &valid,
+            &["target"],
+            json!({"shape": "resource-set", "kind": "k", "ids": ["a", "b"]}),
+        ),
+        Expected::Ok,
+        "target-set-ids",
+    );
+    oracle.check(
+        &oracle_set_at(
+            &valid,
+            &["target"],
+            json!({"shape": "create", "parent_kind": "k", "parent": "p", "creates": "c"}),
+        ),
+        Expected::Ok,
+        "target-create",
+    );
+    oracle.check(
+        &oracle_set_at(
+            &valid,
+            &["target"],
+            json!({"shape": "create", "parent_kind": "k", "parent": "p"}),
+        ),
+        Expected::Malformed,
+        "target-create-no-creates",
+    );
+    oracle.check(
+        &oracle_set_at(
+            &valid,
+            &["target"],
+            json!({"shape": "resource", "kind": "k", "id": "i", "ids": ["a"]}),
+        ),
+        Expected::Malformed,
+        "target-resource-foreign-ids",
+    );
+    oracle.check(
+        &oracle_set_at(
+            &valid,
+            &["target"],
+            json!({"shape": "resource-set", "kind": "k", "ids": ["a"], "id": "i"}),
+        ),
+        Expected::Malformed,
+        "target-set-foreign-id",
+    );
+    oracle.check(&oracle_set_at(&valid, &["target"], json!({"shape": "create", "parent_kind": "k", "parent": "p", "creates": "c", "id": "i"})), Expected::Malformed, "target-create-foreign-id");
+
+    // (4) GW-P08 — unknown-key injection at every owned nested
+    // position. `capability`/`schema`/versions sit on the valid
+    // base; `target`/`consistency` need each known-tag variant.
+    oracle.check_site(
+        &oracle_insert_at(&valid, &["capability"], "zz-unknown", Value::Null),
+        "capability",
+    );
+    oracle.check_site(
+        &oracle_insert_at(
+            &valid,
+            &["capability", "version"],
+            "zz-unknown",
+            Value::Null,
+        ),
+        "capability.version",
+    );
+    oracle.check_site(
+        &oracle_insert_at(&valid, &["schema"], "zz-unknown", Value::Null),
+        "schema",
+    );
+    oracle.check_site(
+        &oracle_insert_at(&valid, &["schema", "version"], "zz-unknown", Value::Null),
+        "schema.version",
+    );
+    oracle.check_site(
+        &oracle_insert_at(&valid, &[], "zz-unknown", Value::Null),
+        "top-level",
+    );
+    oracle.check_site(
+        &oracle_insert_at(
+            &oracle_insert_at(&valid, &["capability"], "zz-a", Value::Null),
+            &["capability"],
+            "zz-b",
+            json!({"deep": [1]}),
+        ),
+        "capability",
+    );
+    let target_bases = [
+        (
+            "target.resource",
+            json!({"shape": "resource", "kind": "k", "id": "i"}),
+        ),
+        (
+            "target.resource-set",
+            json!({"shape": "resource-set", "kind": "k", "ids": ["a"]}),
+        ),
+        (
+            "target.create",
+            json!({"shape": "create", "parent_kind": "k", "parent": "p", "creates": "c"}),
+        ),
+    ];
+    for (site, target) in target_bases {
+        let base = oracle_set_at(&valid, &["target"], target);
+        oracle.check_site(
+            &oracle_insert_at(&base, &["target"], "zz-unknown", Value::Null),
+            site,
+        );
+    }
+    let consistency_bases = [
+        ("consistency.latest", json!({"kind": "latest"})),
+        (
+            "consistency.unconditional",
+            json!({"kind": "unconditional"}),
+        ),
+        (
+            "consistency.read-at",
+            json!({"kind": "read-at", "revision": 0}),
+        ),
+        (
+            "consistency.expected-revision",
+            json!({"kind": "expected-revision", "revision": 0}),
+        ),
+        (
+            "consistency.fixed-snapshot",
+            json!({"kind": "fixed-snapshot", "snapshot": "s"}),
+        ),
+    ];
+    for (site, consistency) in consistency_bases {
+        let base = oracle_set_at(&valid, &["consistency"], consistency);
+        oracle.check_site(
+            &oracle_insert_at(&base, &["consistency"], "zz-unknown", Value::Null),
+            site,
+        );
+    }
+
+    // Minimal objects carrying only contract keys — the scan fires
+    // before serde sees the missing required fields.
+    oracle.check(
+        &json!({"principal": null}),
+        Expected::Authority("principal"),
+        "only-authority-key",
+    );
+    oracle.check(
+        &json!({"selection": 1}),
+        Expected::ImplicitTarget("selection"),
+        "only-implicit-key",
+    );
+    oracle.check(
+        &json!({"token": null, "focus": null}),
+        Expected::Authority("token"),
+        "authority-beats-implicit",
+    );
+    oracle.check(
+        &json!({"role": 1, "principal": 2}),
+        Expected::Authority("principal"),
+        "authority-first-in-table",
+    );
+    oracle.check(
+        &json!({"current_selection": 1, "selection": 2}),
+        Expected::ImplicitTarget("selection"),
+        "implicit-first-in-table",
+    );
+    oracle.check(
+        &json!({"as_user": 1, "impersonate": 2}),
+        Expected::Authority("impersonate"),
+        "authority-order-mid",
+    );
+
+    // Reachability: every outcome class and every GW-P08 site must
+    // have been exercised, and the row total must match the finite
+    // boundary exactly.
+    let structural_rows = oracle.rows - 524_288 - 12;
+    assert_eq!(
+        structural_rows, 97,
+        "structural projection row count drifted"
+    );
+    assert!(oracle.accepts > 0, "accept rows must be reachable");
+    assert!(oracle.malformed > 0, "malformed rows must be reachable");
+    assert!(
+        oracle.authority_rejects > 0,
+        "authority rows must be reachable"
+    );
+    assert!(
+        oracle.implicit_rejects > 0,
+        "implicit-target rows must be reachable"
+    );
+    assert!(oracle.model_checked > 0, "GW-P03 model checks must run");
+    assert_eq!(
+        oracle.nested_unknown_sites,
+        BTreeSet::from([
+            "capability",
+            "capability.version",
+            "schema",
+            "schema.version",
+            "target.resource",
+            "target.resource-set",
+            "target.create",
+            "consistency.latest",
+            "consistency.unconditional",
+            "consistency.read-at",
+            "consistency.expected-revision",
+            "consistency.fixed-snapshot",
+            "top-level",
+        ]),
+        "every owned nested position must be exercised"
+    );
+}
+
+// ── slice 44 GW-P07 forbidden-key position explicit-state oracle ──
+//
+// One atomic action is one complete `WireRequest::parse` over one
+// immutable `serde_json::Value`; accepts additionally run
+// `model_allows` (GW-P03). The finite state and exclusions are
+// documented in
+// `evidence/sv659/slice44-forbidden-position-explicit-state-boundary.md`.
+
+/// Leaf-position builder for the forbidden-key value rows — sets one
+/// string leaf of `base` to the contract key `key`.
+type PositionBuilder = fn(&Value, &str) -> Value;
+
+/// Deterministic finite explicit-state oracle for the GW-P07
+/// (`forbidden_keys_nested_under_args_not_rejected`) position
+/// residual and the complementary boundary of the top-level-only
+/// forbidden-key classification contract.
+///
+/// The finite state is the complete position partition of the 18
+/// contract keys (13 authority + 5 implicit-target test-local
+/// literals — the same lists the slice-43 oracle injects at the top
+/// level):
+///
+/// 1. `args` subtree — every contract key at five bounded positions
+///    (direct child, grandchild, great-grandchild, inside an array
+///    element, under an array root) with a rotating payload value.
+///    `args` is an opaque `serde_json::Value`, so all 90 rows must
+///    be accepted (GW-P07; bounded depth, not arbitrary depth).
+/// 2. Owned nested objects — every contract key used as a KEY inside
+///    each of the 12 managed nested positions (`capability`,
+///    `capability.version`, `schema`, `schema.version`, `target` × 3
+///    known shapes, `consistency` × 5 known kinds). The key is an
+///    ordinary unknown field there: `MalformedRequest`, never the
+///    authority/implicit classification (216 rows).
+/// 3. String-value leaves — every contract key STRING at 11
+///    representative leaf positions covering each serde leaf type
+///    the wire schema owns (bounded ref, plain `String`,
+///    `Option<String>`, charset id, `Vec<String>` element, enum
+///    payload string, opaque `args` value). The contract is about
+///    top-level KEYS, not strings (198 rows).
+/// 4. Precedence/composition — the top-level scan classifies before
+///    nested deny and serde; nested deny fires independently of args
+///    opacity; unknown-tag positions and non-string leaves still end
+///    `MalformedRequest` (14 rows).
+///
+/// Every row runs one `WireRequest::parse`; accepts additionally run
+/// `model_allows` (GW-P03), every `Err` must stay inside the closed
+/// three-variant set (GW-P02), and no non-top-level position may
+/// produce `Authority`/`ImplicitTarget` — the per-row expectation
+/// makes any classification leak a mismatch. Excluded (the slice-43
+/// boundary stands): arbitrary args depth, args schema semantics at
+/// `Gateway::bind`, raw JSON bytes, duplicate keys, deep/huge JSON,
+/// serde/Value internals, allocation failure, and any whole-product
+/// guarantee.
+#[allow(clippy::too_many_lines)] // exhaustive finite table stays in one oracle for auditability
+#[test]
+fn wire_forbidden_position_explicit_state_oracle() {
+    let mut oracle = WireOracle::default();
+    let valid = oracle_valid_base();
+    let contract_keys: Vec<&'static str> = AUTHORITY_FIELDS
+        .iter()
+        .chain(IMPLICIT_TARGET_FIELDS.iter())
+        .copied()
+        .collect();
+
+    // (1) `args` subtree — opaque at every bounded depth. The
+    // payload rotates through six JSON shapes so acceptance cannot
+    // depend on the carried value.
+    let args_payloads = [
+        Value::Null,
+        json!("payload"),
+        json!(7),
+        json!(true),
+        json!({"nested": []}),
+        json!([1, "two", null]),
+    ];
+    for (key_index, key) in contract_keys.iter().copied().enumerate() {
+        let mut leaf = Map::new();
+        leaf.insert(
+            key.to_owned(),
+            args_payloads[key_index % args_payloads.len()].clone(),
+        );
+        let leaf = Value::Object(leaf);
+        let positions: [(&'static str, Value); 5] = [
+            ("args.child", leaf.clone()),
+            ("args.grandchild", json!({"a": leaf.clone()})),
+            ("args.great-grandchild", json!({"a": {"b": leaf.clone()}})),
+            ("args.array-element", json!({"a": [{"b": leaf.clone()}]})),
+            ("args.array-root", json!([[{"a": leaf}]])),
+        ];
+        for (site, args) in positions {
+            let req = oracle_set_at(&valid, &["args"], args);
+            oracle.check_position(&req, Expected::Ok, &format!("args/{key}"), site);
+        }
+    }
+
+    // (2) owned nested objects — a contract key used as a KEY inside
+    // a managed nested object is an ordinary unknown field:
+    // `MalformedRequest`, never the authority/implicit classification.
+    for (site, path) in [
+        ("capability", &["capability"][..]),
+        ("capability.version", &["capability", "version"][..]),
+        ("schema", &["schema"][..]),
+        ("schema.version", &["schema", "version"][..]),
+    ] {
+        for key in contract_keys.iter().copied() {
+            let req = oracle_insert_at(&valid, path, key, Value::Null);
+            oracle.check_position(
+                &req,
+                Expected::Malformed,
+                &format!("nested/{site}/{key}"),
+                site,
+            );
+        }
+    }
+    for (site, target) in [
+        (
+            "target.resource",
+            json!({"shape": "resource", "kind": "source", "id": "source-0000000000000000000000000000000a"}),
+        ),
+        (
+            "target.resource-set",
+            json!({"shape": "resource-set", "kind": "source", "ids": ["source-0000000000000000000000000000000a"]}),
+        ),
+        (
+            "target.create",
+            json!({"shape": "create", "parent_kind": "kind", "parent": "parent-1", "creates": "created-1"}),
+        ),
+    ] {
+        let base = oracle_set_at(&valid, &["target"], target);
+        for key in contract_keys.iter().copied() {
+            let req = oracle_insert_at(&base, &["target"], key, Value::Null);
+            oracle.check_position(
+                &req,
+                Expected::Malformed,
+                &format!("nested/{site}/{key}"),
+                site,
+            );
+        }
+    }
+    for (site, consistency) in [
+        ("consistency.latest", json!({"kind": "latest"})),
+        (
+            "consistency.unconditional",
+            json!({"kind": "unconditional"}),
+        ),
+        (
+            "consistency.read-at",
+            json!({"kind": "read-at", "revision": 0}),
+        ),
+        (
+            "consistency.expected-revision",
+            json!({"kind": "expected-revision", "revision": 0}),
+        ),
+        (
+            "consistency.fixed-snapshot",
+            json!({"kind": "fixed-snapshot", "snapshot": "snap-1"}),
+        ),
+    ] {
+        let base = oracle_set_at(&valid, &["consistency"], consistency);
+        for key in contract_keys.iter().copied() {
+            let req = oracle_insert_at(&base, &["consistency"], key, Value::Null);
+            oracle.check_position(
+                &req,
+                Expected::Malformed,
+                &format!("nested/{site}/{key}"),
+                site,
+            );
+        }
+    }
+
+    // (3) contract key STRINGS as values — the forbidden contract is
+    // about top-level KEYS, not strings. Every contract key is a
+    // valid string at each covered leaf type.
+    let value_positions: [(&'static str, PositionBuilder); 11] = [
+        ("request_id", |b, k| {
+            oracle_set_at(b, &["request_id"], json!(k))
+        }),
+        ("project", |b, k| oracle_set_at(b, &["project"], json!(k))),
+        ("task", |b, k| oracle_set_at(b, &["task"], json!(k))),
+        ("grant", |b, k| oracle_set_at(b, &["grant"], json!(k))),
+        ("idempotency_key", |b, k| {
+            oracle_set_at(b, &["idempotency_key"], json!(k))
+        }),
+        ("schema.name", |b, k| {
+            oracle_set_at(b, &["schema", "name"], json!(k))
+        }),
+        ("capability.id", |b, k| {
+            oracle_set_at(b, &["capability", "id"], json!(k))
+        }),
+        ("target.id", |b, k| {
+            oracle_set_at(
+                b,
+                &["target"],
+                json!({"shape": "resource", "kind": "source", "id": k}),
+            )
+        }),
+        ("target.ids", |b, k| {
+            oracle_set_at(
+                b,
+                &["target"],
+                json!({"shape": "resource-set", "kind": "source", "ids": [k]}),
+            )
+        }),
+        ("consistency.snapshot", |b, k| {
+            oracle_set_at(
+                b,
+                &["consistency"],
+                json!({"kind": "fixed-snapshot", "snapshot": k}),
+            )
+        }),
+        ("args.value", |b, k| {
+            oracle_set_at(b, &["args"], json!({"v": k}))
+        }),
+    ];
+    for (site, build) in value_positions {
+        for key in contract_keys.iter().copied() {
+            let req = build(&valid, key);
+            oracle.check_position(&req, Expected::Ok, &format!("value/{site}/{key}"), site);
+        }
+    }
+
+    // (4) precedence and composition — the top-level scan classifies
+    // before nested deny and serde; nested deny fires independently
+    // of args opacity; unknown-tag positions and non-string leaves
+    // still end `MalformedRequest`.
+    oracle.check_position(
+        &oracle_insert_at(&valid, &[], "principal", Value::Null),
+        Expected::Authority("principal"),
+        "top-authority-minimal",
+        "top-level",
+    );
+    oracle.check_position(
+        &oracle_insert_at(&valid, &[], "selection", Value::Null),
+        Expected::ImplicitTarget("selection"),
+        "top-implicit-minimal",
+        "top-level",
+    );
+    let args_with_selection = oracle_set_at(&valid, &["args"], json!({"selection": null}));
+    let args_with_principal = oracle_set_at(&valid, &["args"], json!({"principal": null}));
+    oracle.check_position(
+        &oracle_insert_at(&args_with_selection, &[], "principal", Value::Null),
+        Expected::Authority("principal"),
+        "top-authority-over-args",
+        "top-level",
+    );
+    oracle.check_position(
+        &oracle_insert_at(&args_with_principal, &[], "selection", Value::Null),
+        Expected::ImplicitTarget("selection"),
+        "top-implicit-over-args",
+        "top-level",
+    );
+    let capability_with_principal =
+        oracle_insert_at(&valid, &["capability"], "principal", Value::Null);
+    oracle.check_position(
+        &oracle_insert_at(&capability_with_principal, &[], "token", Value::Null),
+        Expected::Authority("token"),
+        "top-authority-over-nested",
+        "top-level",
+    );
+    oracle.check_position(
+        &oracle_set_at(
+            &capability_with_principal,
+            &["args"],
+            json!({"selection": null}),
+        ),
+        Expected::Malformed,
+        "nested-plus-args",
+        "capability",
+    );
+    oracle.check_position(
+        &oracle_insert_at(
+            &capability_with_principal,
+            &["schema"],
+            "token",
+            Value::Null,
+        ),
+        Expected::Malformed,
+        "two-nested-forbidden",
+        "capability",
+    );
+    oracle.check_position(
+        &oracle_set_at(
+            &valid,
+            &["target"],
+            json!({"shape": "bogus", "kind": "k", "id": "i", "principal": null}),
+        ),
+        Expected::Malformed,
+        "target-unknown-shape-forbidden",
+        "target.unknown-shape",
+    );
+    oracle.check_position(
+        &oracle_set_at(
+            &valid,
+            &["consistency"],
+            json!({"kind": "bogus", "principal": null}),
+        ),
+        Expected::Malformed,
+        "consistency-unknown-kind-forbidden",
+        "consistency.unknown-kind",
+    );
+    oracle.check_position(
+        &oracle_set_at(
+            &valid,
+            &["target"],
+            json!({"shape": "principal", "kind": "k", "id": "i"}),
+        ),
+        Expected::Malformed,
+        "target-forbidden-shape-tag",
+        "target.shape-tag",
+    );
+    oracle.check_position(
+        &oracle_set_at(&valid, &["consistency"], json!({"kind": "selection"})),
+        Expected::Malformed,
+        "consistency-forbidden-kind-tag",
+        "consistency.kind-tag",
+    );
+    oracle.check_position(
+        &oracle_remove_at(&args_with_principal, &["project"]),
+        Expected::Malformed,
+        "args-forbidden-missing-project",
+        "args.child",
+    );
+    oracle.check_position(
+        &oracle_set_at(
+            &valid,
+            &["target"],
+            json!({"shape": "resource-set", "kind": "k", "ids": [{"principal": 1}]}),
+        ),
+        Expected::Malformed,
+        "target-ids-object-forbidden",
+        "target.resource-set",
+    );
+    oracle.check_position(
+        &oracle_set_at(
+            &valid,
+            &["args"],
+            json!({"principal": {"a": {"selection": [1]}}}),
+        ),
+        Expected::Ok,
+        "args-multi-depth",
+        "args.deep-mixed",
+    );
+
+    // Reachability: every outcome class and every declared position
+    // site must have been exercised, and the row total must match
+    // the finite boundary exactly (18 keys × (5 args + 12 nested +
+    // 11 value) + 14 precedence rows = 518).
+    assert_eq!(oracle.rows, 518, "position oracle row count drifted");
+    assert!(oracle.accepts > 0, "accept rows must be reachable");
+    assert!(oracle.malformed > 0, "malformed rows must be reachable");
+    assert!(
+        oracle.authority_rejects > 0,
+        "authority rows must be reachable"
+    );
+    assert!(
+        oracle.implicit_rejects > 0,
+        "implicit-target rows must be reachable"
+    );
+    assert!(oracle.model_checked > 0, "GW-P03 model checks must run");
+    assert_eq!(
+        oracle.position_sites,
+        BTreeSet::from([
+            "args.array-element",
+            "args.array-root",
+            "args.child",
+            "args.deep-mixed",
+            "args.grandchild",
+            "args.great-grandchild",
+            "args.value",
+            "capability",
+            "capability.id",
+            "capability.version",
+            "consistency.expected-revision",
+            "consistency.fixed-snapshot",
+            "consistency.kind-tag",
+            "consistency.latest",
+            "consistency.read-at",
+            "consistency.snapshot",
+            "consistency.unconditional",
+            "consistency.unknown-kind",
+            "grant",
+            "idempotency_key",
+            "project",
+            "request_id",
+            "schema",
+            "schema.name",
+            "schema.version",
+            "target.create",
+            "target.id",
+            "target.ids",
+            "target.resource",
+            "target.resource-set",
+            "target.shape-tag",
+            "target.unknown-shape",
+            "task",
+            "top-level",
+        ]),
+        "every declared forbidden-key position must be exercised"
+    );
+}
+
+// ── slice 46 GW-P07 args depth bounded projection ──
+//
+// slice 44 pinned contract-key positions under `args` at ≤ 2 object
+// edges plus array positions; slice 46 pushes the same position
+// partition deeper — the finite projection of the "arbitrary-depth
+// args" residual named by slices 44/45. `args` remains an opaque
+// `serde_json::Value`: every row must be accepted (GW-P07), and
+// `model_allows` re-checks the accept side (GW-P03). The boundary doc
+// is `evidence/sv659/slice46-args-depth-explicit-state-boundary.md`.
+
+/// Deterministic finite explicit-state oracle for the GW-P07
+/// (`forbidden_keys_nested_under_args_not_rejected`) depth residual.
+///
+/// The finite state is the deep-position partition of the same 18
+/// contract keys (13 authority + 5 implicit-target test-local
+/// literals):
+///
+/// 1. `args` subtree at depth — every contract key as an object KEY
+///    inside `args` at seven deeper positions: pure object chains of
+///    4/6/8 edges, two mixed object↔array nestings, a four-level
+///    array root, and a wide object (8 siblings) carrying a deep
+///    chain (126 rows, all `Ok`).
+/// 2. Contract key STRINGS as values at a deep `args` position — the
+///    contract is about top-level KEYS, not strings (18 rows).
+/// 3. Precedence/composition — top-level classification still wins
+///    over arbitrarily deep args content, nested owned-object deny
+///    still fires independently of args depth, and serde validity is
+///    still enforced (4 rows).
+///
+/// Excluded (the slice-43/44/45 boundary stands): unbounded args
+/// depth and shape — this oracle pins depth ≤ 8 — args schema
+/// semantics at `Gateway::bind` (the slice-45/46 `bind_args` oracles
+/// own that seam), raw JSON bytes, duplicate keys, deep/huge JSON,
+/// serde/Value internals, allocation failure, and any whole-product
+/// guarantee.
+#[allow(clippy::too_many_lines)] // exhaustive finite table stays in one oracle for auditability
+#[test]
+fn wire_args_depth_explicit_state_oracle() {
+    let mut oracle = WireOracle::default();
+    let valid = oracle_valid_base();
+    let contract_keys: Vec<&'static str> = AUTHORITY_FIELDS
+        .iter()
+        .chain(IMPLICIT_TARGET_FIELDS.iter())
+        .copied()
+        .collect();
+
+    // (1) `args` subtree at depth — every contract key as an object
+    // KEY whose parent object sits at a deeper `args` position. The
+    // payload rotates through the same six JSON shapes as slice 44 so
+    // acceptance cannot depend on the carried value.
+    let args_payloads = [
+        Value::Null,
+        json!("payload"),
+        json!(7),
+        json!(true),
+        json!({"nested": []}),
+        json!([1, "two", null]),
+    ];
+    for (key_index, key) in contract_keys.iter().copied().enumerate() {
+        let mut leaf = Map::new();
+        leaf.insert(
+            key.to_owned(),
+            args_payloads[key_index % args_payloads.len()].clone(),
+        );
+        let leaf = Value::Object(leaf);
+        // Pure object chains built programmatically: `names` wraps
+        // `leaf` so the contract key's parent object sits `names.len()`
+        // edges below `args` (distinct letters keep paths readable).
+        let chain = |names: &[&str]| {
+            let mut v = leaf.clone();
+            for name in names.iter().rev() {
+                let mut m = Map::new();
+                m.insert((*name).to_owned(), v);
+                v = Value::Object(m);
+            }
+            v
+        };
+        let positions: [(&'static str, Value); 7] = [
+            // Pure object chains — the contract key's parent object
+            // sits 4, 6, and 8 edges below `args`.
+            ("args.chain-4", chain(&["a", "b", "c", "d"])),
+            ("args.chain-6", chain(&["a", "b", "c", "d", "e", "f"])),
+            (
+                "args.chain-8",
+                chain(&["a", "b", "c", "d", "e", "f", "g", "h"]),
+            ),
+            // Mixed object↔array nestings.
+            (
+                "args.mixed-arrays",
+                json!({"a": [{"b": [{"c": leaf.clone()}]}]}),
+            ),
+            (
+                "args.mixed-alt",
+                json!({"a": [{"b": {"c": [{"d": leaf.clone()}]}}]}),
+            ),
+            // Array-only descent from the `args` root.
+            ("args.array-root-deep", json!([[[[leaf.clone()]]]])),
+            // Breadth must not matter: eight ordinary siblings plus a
+            // deep chain inside the same `args` object.
+            (
+                "args.wide-deep",
+                json!({
+                    "w0": 0, "w1": 1, "w2": 2, "w3": 3,
+                    "w4": 4, "w5": 5, "w6": 6, "w7": 7,
+                    "chain": {"a": {"b": {"c": leaf}}},
+                }),
+            ),
+        ];
+        for (site, args) in positions {
+            let req = oracle_set_at(&valid, &["args"], args);
+            oracle.check_position(&req, Expected::Ok, &format!("args/{key}"), site);
+        }
+    }
+
+    // (2) contract key STRINGS as values at a deep `args` position —
+    // the forbidden contract is about top-level KEYS, not strings.
+    for key in &contract_keys {
+        let req = oracle_set_at(&valid, &["args"], json!({"a": {"b": {"c": {"d": key}}}}));
+        oracle.check_position(
+            &req,
+            Expected::Ok,
+            &format!("deep-value/{key}"),
+            "args.deep-value",
+        );
+    }
+
+    // (3) precedence and composition — top-level classification wins
+    // over arbitrarily deep args content; nested owned-object deny
+    // fires independently of args depth; serde validity is still
+    // enforced.
+    // Contract keys six edges below `args`, built programmatically.
+    let mut deep_args = json!({"principal": null, "selection": [1]});
+    for name in ["a", "b", "c", "d", "e", "f"].iter().rev() {
+        let mut m = Map::new();
+        m.insert((*name).to_owned(), deep_args);
+        deep_args = Value::Object(m);
+    }
+    let deep_base = oracle_set_at(&valid, &["args"], deep_args.clone());
+    oracle.check_position(
+        &oracle_insert_at(&deep_base, &[], "token", Value::Null),
+        Expected::Authority("token"),
+        "top-authority-over-deep-args",
+        "top-level",
+    );
+    oracle.check_position(
+        &oracle_insert_at(&deep_base, &[], "focus", Value::Null),
+        Expected::ImplicitTarget("focus"),
+        "top-implicit-over-deep-args",
+        "top-level",
+    );
+    let capability_with_deep_args = oracle_set_at(
+        &oracle_insert_at(&valid, &["capability"], "zz-unknown", Value::Null),
+        &["args"],
+        deep_args,
+    );
+    oracle.check_position(
+        &capability_with_deep_args,
+        Expected::Malformed,
+        "deep-args-plus-nested-deny",
+        "capability",
+    );
+    oracle.check_position(
+        &oracle_remove_at(&deep_base, &["project"]),
+        Expected::Malformed,
+        "deep-args-missing-project",
+        "args.deep-precedence",
+    );
+
+    // Reachability: every outcome class and every declared position
+    // site must have been exercised, and the row total must match the
+    // finite boundary exactly (18 keys × (7 deep positions + 1 deep
+    // value) + 4 precedence rows = 148).
+    assert_eq!(oracle.rows, 148, "depth oracle row count drifted");
+    assert!(oracle.accepts > 0, "accept rows must be reachable");
+    assert!(oracle.malformed > 0, "malformed rows must be reachable");
+    assert!(
+        oracle.authority_rejects > 0,
+        "authority rows must be reachable"
+    );
+    assert!(
+        oracle.implicit_rejects > 0,
+        "implicit-target rows must be reachable"
+    );
+    assert!(oracle.model_checked > 0, "GW-P03 model checks must run");
+    assert_eq!(
+        oracle.position_sites,
+        BTreeSet::from([
+            "args.array-root-deep",
+            "args.chain-4",
+            "args.chain-6",
+            "args.chain-8",
+            "args.deep-precedence",
+            "args.deep-value",
+            "args.mixed-alt",
+            "args.mixed-arrays",
+            "args.wide-deep",
+            "capability",
+            "top-level",
+        ]),
+        "every declared deep position must be exercised"
+    );
 }
 
 #[cfg(kani)]

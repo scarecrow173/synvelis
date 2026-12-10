@@ -1,0 +1,19 @@
+[test] $ cargo test --locked -p synvelis-project --test tim04_undo_history_provenance -- --test-threads=1 --nocapture
+   Compiling synvelis-project v0.1.0 (G:\orca\workspaces\synvelis\sv128-tim04-undo-redo\crates\synvelis-project)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.18s
+     Running tests\tim04_undo_history_provenance.rs (target\debug\deps\tim04_undo_history_provenance-c0988e3d1cc9bf0f.exe)
+
+running 8 tests
+test correlation_is_unique_only_and_fail_closed ... ok
+test digest_is_deterministic_and_baselines_do_not_leak_save_provenance ... ok
+test history_entries_carry_revision_digest_and_survive_undo_redo ... ok
+test malformed_unsupported_missing_metadata_and_scan_failures_are_unknown ... ok
+test not_captured_and_failed_outcomes_are_distinct_negative_evidence ... ok
+test ordering_metadata_uses_canonical_parser_without_provenance_promotion ... ok
+test publish_receipt_must_match_unique_scan_readback ... ok
+test save_annotation_selects_unique_manifest_and_undo_carries_it ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+mbx[cache]: 0 hits, 1 misses; 0 B downloaded, 0 B uploaded, 125.6 MiB stored locally
+mbx[savings]: rustc believes it compiled everything. it is down 7d 16h across 14922 builds. let it believe.

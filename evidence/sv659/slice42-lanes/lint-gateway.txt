@@ -1,0 +1,5 @@
+[lint] $ if [ "$#" -lt 1 ]; then
+    Checking synvelis-gateway v0.1.0 (G:\orca\workspaces\synvelis\sv659-auth-residual\crates\synvelis-gateway)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.53s
+mbx[cache]: 0 hits, 1 misses; 0 B downloaded, 0 B uploaded, 4.5 KiB stored locally
+mbx[savings]: 27.0 TiB logical of target/ had outlived its checkouts. it has been dealt with.

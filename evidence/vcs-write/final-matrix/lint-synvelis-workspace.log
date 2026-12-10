@@ -1,0 +1,14 @@
+[lint] $ if [ "$#" -lt 1 ]; then
+    Checking synvelis-project v0.1.0 (G:\orca\workspaces\synvelis\sv760-vcs-fault-matrix\crates\synvelis-project)
+    Checking synvelis-gateway v0.1.0 (G:\orca\workspaces\synvelis\sv760-vcs-fault-matrix\crates\synvelis-gateway)
+    Checking synvelis-recording v0.1.0 (G:\orca\workspaces\synvelis\sv760-vcs-fault-matrix\crates\synvelis-recording)
+    Checking synvelis-library v0.1.0 (G:\orca\workspaces\synvelis\sv760-vcs-fault-matrix\crates\synvelis-library)
+    Checking synvelis-player v0.1.0 (G:\orca\workspaces\synvelis\sv760-vcs-fault-matrix\crates\synvelis-player)
+    Checking synvelis-script v0.1.0 (G:\orca\workspaces\synvelis\sv760-vcs-fault-matrix\crates\synvelis-script)
+    Checking synvelis-render v0.1.0 (G:\orca\workspaces\synvelis\sv760-vcs-fault-matrix\crates\synvelis-render)
+    Checking synvelis-automation v0.1.0 (G:\orca\workspaces\synvelis\sv760-vcs-fault-matrix\crates\synvelis-automation)
+mbx[progress]: 15s elapsed; 0 hits, 6 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
+    Checking synvelis-workspace v0.1.0 (G:\orca\workspaces\synvelis\sv760-vcs-fault-matrix\crates\synvelis-workspace)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 25.12s
+mbx[cache]: 0 hits, 8 misses, 46 not looked up; 0 B downloaded, 0 B uploaded, 30.6 MiB stored locally
+mbx[savings]: the sweep found 45.8 TiB logical nobody would miss. nobody has.

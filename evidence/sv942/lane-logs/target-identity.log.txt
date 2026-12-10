@@ -1,0 +1,3 @@
+$ node tools/cargo-fmt-target-identity.mjs evidence/sv942/target-identity.json
+
+cargo-fmt-target-identity: cargo 410, wrapper 410, missing 0, extra 0, target sequence match, edition parity match, within-edition order match
