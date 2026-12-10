@@ -49,6 +49,7 @@ pub mod snap;
 pub mod state;
 pub mod tool;
 pub mod variant_diff;
+pub mod vcs_commit;
 pub mod vcs_ui;
 pub mod view;
 pub mod viz_ui;

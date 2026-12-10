@@ -1,0 +1,14 @@
+[test] $ cargo test --locked -p synvelis-cli --lib args::
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.49s
+     Running unittests src\lib.rs (target\debug\deps\synvelis_cli-66b0c570c613c7f7.exe)
+
+running 7 tests
+test args::tests::rejects_bad_script_analyze_invocations ... ok
+test args::tests::parses_action_invoke ... ok
+test args::tests::parses_script_analyze ... ok
+test args::tests::parses_help_version ... ok
+test args::tests::rejects_bad_vcs_commit_invocations ... ok
+test args::tests::rejects_script_run_and_script_flag ... ok
+test args::tests::parses_vcs_commit ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s

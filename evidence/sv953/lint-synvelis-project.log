@@ -1,0 +1,5 @@
+[lint] $ if [ "$#" -lt 1 ]; then
+    Checking synvelis-project v0.1.0 (G:\orca\workspaces\synvelis\sv953-commit-render\crates\synvelis-project)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.20s
+mbx[cache]: 73 hits, 0 misses; 0 B downloaded, 0 B uploaded, 0 B stored locally
+mbx[savings]: 8d 7h of compilation avoided across 16269 builds. imagine the fan noise. now stop.
