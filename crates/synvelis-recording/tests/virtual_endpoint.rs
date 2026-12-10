@@ -5,6 +5,17 @@
 //! `Ruviform Cable Output`（capture/input endpoint）から入る PCMを
 //! production `InputSession`/`InputAdapter`/`RealDeviceRig`/実
 //! `StreamWriter`/journal/staging/project commit→save→reload で検証する。
+//! 1 pair 候補につき 3 scenario を順に実行する:
+//!
+//! - `baseline`: stereo→2 mono round-trip。marker/RMS/latency、
+//!   journal verified prefix、commit→save→reload digest chain。
+//! - `gate`: `PunchInLoop` gate + Arm/Monitor binding。punch 区間のみが
+//!   sample 単位で記録され、最終 pass は `session_end` で clamp されて
+//!   `project_out` の切捨て線形補間終端まで検証する。Arm Off +
+//!   Monitor On の tap は writer・staging stream・commit を一切作らない。
+//! - `failstop`: 極小 callback queue + pump 停止による queue-full
+//!   fail-stop。verified prefix 保持・capture-fault marker・
+//!   commit 層の recoverable 分離を確認する。
 //!
 //! endpoint 名の一致は候補であって証拠ではない。実際に open/start
 //! して stream 経由で観測できた run だけが EXT-L3 Pass を名乗る。
@@ -32,7 +43,7 @@ use ruviform_audio_test::metadata::{
 const RUN_SEED: u64 = 0x115;
 const FIXTURE_VERSION: u32 = 1;
 const CASE_ID: &str = "sv115.rcd01.virtual-endpoint.render-capture-recorder";
-const ORACLE_ID: &str = "marker-rms-journal-commit-reload-v1";
+const ORACLE_ID: &str = "recorder-baseline-gate-failstop-v2";
 
 const fn run_parameters(sample_rate: u32) -> RunParameters {
     RunParameters {
@@ -350,12 +361,13 @@ mod virtual_lane {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
     use std::thread;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     use super::*;
     use common::{
-        RealDeviceRig, all_journal_spans, assert_session_coverage, assert_source_contiguous,
-        capture_of, plan_at, span_frame_total, tap, tmp_dir, verify_capture_integrity,
+        RealDeviceRig, all_journal_spans, assert_prefix_contiguous, assert_session_coverage,
+        assert_source_contiguous, capture_of, plan_at, span_frame_total, tap, tmp_dir,
+        verify_capture_integrity,
     };
     use ruviform_audio_core::device::{
         BufferSize, Device, DeviceEnumerator, DeviceError, OutputCallbackInfo, OutputDataCallback,
@@ -375,17 +387,31 @@ mod virtual_lane {
     };
     use synvelis_recording::real_input::{default_host, negotiate_input_format, real_input_config};
     use synvelis_recording::{
-        ArmState, ChannelMap, CommitOutcome, FinalizedOutcome, FinalizedSourceRef, GateSpec,
-        InputStreamSpec, MonitorState, RecordingOp, StopReason, SynvelisOp, commit_session,
+        ArmState, ChannelMap, CommitOutcome, FAULT_QUEUE_FULL, FinalizedOutcome,
+        FinalizedSourceRef, FinishReport, GateSpec, InputStreamSpec, JournalSpan, MonitorState,
+        PreparedRecordingPlan, RecordingOp, StopReason, SynvelisOp, build_payload, commit_session,
         load_finalized, read_commit_manifest,
     };
 
     const CAPTURE_STOP_TICK: i64 = 6_000;
     const PUMP_INTERVAL: Duration = Duration::from_millis(2);
-    const MAX_RUN: Duration = Duration::from_secs(60);
+    const MAX_RUN: Duration = Duration::from_secs(120);
     const REQUESTED_FRAMES: usize = 480;
     const REAL_MAX_BLOCK: u32 = 8192;
     const REAL_CALLBACK_QUEUE: usize = 256;
+    const QUEUE_FULL_CALLBACK_QUEUE: usize = 8;
+    const GATE_LOOP_END_TICK: i64 = 1_920;
+    const GATE_PUNCH_IN_TICK: i64 = 480;
+    const GATE_PUNCH_OUT_TICK: i64 = 1_440;
+    /// gate scenario 専用の stop tick。pass 3 の punch window
+    /// `[6240, 7200)`（loop 1920 tick 周期）の内側に置き、最終 pass を
+    /// `session_end` で clamp させる。clamp が起きない geometry では
+    /// `assert_gate_pass_projects` の補間期待値が dead branch になる。
+    const GATE_STOP_TICK: i64 = 6_600;
+    const FAILSTOP_WARM: Duration = Duration::from_millis(800);
+    const FAILSTOP_INDUCE_TIMEOUT: Duration = Duration::from_secs(15);
+    const FAILSTOP_POST_FAULT_SETTLE: Duration = Duration::from_millis(300);
+    const SUITE_EXPECTED: &str = "impulse train 0.8/100ms via PcmFixture; production Recorder through real WASAPI virtual endpoints — baseline stereo→2 mono round-trip (marker/RMS/latency, journal verified prefix, commit→save→reload digest) + PunchInLoop gate sample-exact pass spans incl. session_end-clamped final pass project_out interpolation + Arm Off/Monitor On produces no writer/stream/commit + queue-full fail-stop verified prefix→recoverable";
     const IMPULSE_AMPLITUDE: f32 = 0.8;
     const IMPULSE_PERIOD_MS: u64 = 100;
     const MARKER_THRESHOLD: f32 = 0.5;
@@ -436,18 +462,6 @@ mod virtual_lane {
                 ..Self::default()
             }
         }
-    }
-
-    struct RoundTripObserved {
-        input_rate: u32,
-        output_rate: u32,
-        session_frames: i64,
-        pumps: usize,
-        output_callbacks: u64,
-        output_frames: u64,
-        marker_summary: String,
-        commit_summary: String,
-        latency_summary: String,
     }
 
     fn spawn_watchdog() {
@@ -924,20 +938,20 @@ mod virtual_lane {
         assert_eq!(asset.digest, source.content_digest);
     }
 
-    #[allow(clippy::too_many_lines)] // sequential end-to-end fixture scenario; splitting would obscure the stream lifecycle
-    fn run_virtual_round_trip(pair: EndpointPair) -> Result<RoundTripObserved, Vec<String>> {
-        let EndpointPair { render, capture } = pair;
-        eprintln!(
-            "  render: \"{}\" id={} | capture: \"{}\" id={} (candidate, unconfirmed)",
-            render.name, render.id, capture.name, capture.id
-        );
-        let Some(input_format) = capture.format else {
+    struct ScenarioPass {
+        output_rate: u32,
+        summary: String,
+    }
+
+    /// pair の negotiated format を検査する。stereo→2 mono 分割には
+    /// input/output 双方 2ch 以上が必要。
+    fn negotiated_formats(pair: &EndpointPair) -> Result<(AudioFormat, AudioFormat), Vec<String>> {
+        let Some(input_format) = pair.capture.format else {
             return Err(vec!["no F32-openable input format".to_owned()]);
         };
-        let Some(output_format) = render.format else {
+        let Some(output_format) = pair.render.format else {
             return Err(vec!["no F32-openable output format".to_owned()]);
         };
-        eprintln!("  negotiated in={input_format:?} out={output_format:?}");
         if input_format.layout.channels() < 2 || output_format.layout.channels() < 2 {
             return Err(vec![format!(
                 "multi-track stereo split requires >=2 channels (in={} out={})",
@@ -945,7 +959,21 @@ mod virtual_lane {
                 output_format.layout.channels()
             )]);
         }
+        Ok((input_format, output_format))
+    }
 
+    struct RenderEndpoint {
+        stream: Box<dyn OutputStream>,
+        probe: Arc<OutputProbe>,
+        output_rate: u32,
+    }
+
+    /// impulse stimulus fixture + output probe + render stream を開く。
+    /// format/domain の不一致は Fail。
+    fn open_render_endpoint(
+        render: &EndpointCandidate,
+        output_format: AudioFormat,
+    ) -> Result<RenderEndpoint, Vec<String>> {
         let output_channels = u16::try_from(output_format.layout.channels()).unwrap_or(u16::MAX);
         let output_rate = output_format.sample_rate.get();
         let period_frames = (u64::from(output_rate) * IMPULSE_PERIOD_MS / 1_000).max(1);
@@ -958,14 +986,10 @@ mod virtual_lane {
             },
         )
         .map_err(|error| vec![format!("fixture construction failed: {error}")])?;
-
         let probe = Arc::new(OutputProbe::new(output_format));
         let out_stream =
-            match open_output_with_fallback(render.device.as_ref(), output_format, &probe, fixture)
-            {
-                Ok(stream) => stream,
-                Err(error) => return Err(vec![format!("output open failed: {error}")]),
-            };
+            open_output_with_fallback(render.device.as_ref(), output_format, &probe, fixture)
+                .map_err(|error| vec![format!("output open failed: {error}")])?;
         if out_stream.format() != output_format {
             return Err(vec![format!(
                 "opened output format mismatch: requested {output_format:?} got {:?}",
@@ -975,8 +999,132 @@ mod virtual_lane {
         if !same_clock_domain(out_stream.clock_domain(), out_stream.clock_domain()) {
             return Err(vec!["output stream clock domain is UNKNOWN".to_owned()]);
         }
-        let output_latency = out_stream.output_latency();
+        Ok(RenderEndpoint {
+            stream: out_stream,
+            probe,
+            output_rate,
+        })
+    }
 
+    /// input start → output start → bounded pump → stop → finish を
+    /// 駆動する。戻り値は `(finish_report, fault_bits, pumps, stop_errors)`。
+    fn drive_pair_streams(
+        rig: &mut RealDeviceRig,
+        out_stream: &dyn OutputStream,
+        run: Duration,
+    ) -> (FinishReport, u32, usize, Vec<String>) {
+        let mut stop_errors = Vec::new();
+        rig.start_all()
+            .expect("input start on a present candidate must succeed");
+        out_stream
+            .start()
+            .expect("output start on a present candidate must succeed");
+        let pumps = rig.run_for(run, PUMP_INTERVAL);
+        if let Err(error) = out_stream.stop() {
+            stop_errors.push(format!("output stop failed: {error}"));
+        }
+        if let Err(error) = rig.stop_all() {
+            stop_errors.push(format!("input stop failed: {error}"));
+        }
+        rig.pump_all();
+        let bits = rig.session.fault().bits();
+        let report = rig.finish();
+        (report, bits, pumps, stop_errors)
+    }
+
+    /// finalize 出力と output probe を集約した共通の失敗収集。
+    /// 空なら駆動は健全。
+    fn drive_failures(
+        probe: &OutputProbe,
+        stop_errors: Vec<String>,
+        fault_bits: u32,
+        finish_report: &FinishReport,
+    ) -> Vec<String> {
+        let mut failures = analyze_output_probe(probe);
+        failures.extend(stop_errors);
+        if fault_bits != 0 {
+            failures.push(format!(
+                "input capture path faulted: bits {fault_bits:#06x}"
+            ));
+        }
+        for (stream_index, result) in &finish_report.refs {
+            match result {
+                Ok(fin) if fin.outcome == FinalizedOutcome::Complete => {}
+                Ok(fin) => failures.push(format!(
+                    "stream {stream_index} finalize outcome: {:?}",
+                    fin.outcome
+                )),
+                Err(error) => {
+                    failures.push(format!("stream {stream_index} finalize error: {error:?}"));
+                }
+            }
+        }
+        failures
+    }
+
+    /// `CloseSession` → commit → save → reload → digest chain →
+    /// recommit=AlreadyApplied を検証し、観測 summary を返す。
+    /// `stream_indices` は commit 対象の staging stream index。
+    #[allow(clippy::too_many_arguments)]
+    fn commit_reload_verify(
+        controller: &mut ProjectController,
+        rig: &RealDeviceRig,
+        root: &Path,
+        session_id: RecordingSessionId,
+        stream_indices: &[u16],
+        expected_tracks: usize,
+        expected_lanes: usize,
+        expected_clips: usize,
+    ) -> String {
+        rop(controller, RecordingOp::CloseSession { session_id });
+        let report = commit_session(controller, &rig.area).expect("commit_session");
+        assert!(matches!(report.outcome, CommitOutcome::Applied { .. }));
+        assert_eq!(report.sources_committed, stream_indices.len());
+        assert_eq!(report.recoverable.len(), 0);
+        let mut store = DirectoryBundleStore::create(root.join("bundle")).expect("bundle store");
+        controller.save(&mut store).expect("save");
+        let mut reloaded = ProjectController::new(
+            Project::new(ProjectId::new(0), "sv115-virtual-reload"),
+            Box::new(CounterIdGenerator::new(1)),
+        );
+        reloaded.load(&store).expect("load");
+        for &stream_index in stream_indices {
+            assert_digest_chain(rig, controller, stream_index);
+            assert_digest_chain(rig, &reloaded, stream_index);
+        }
+        assert_eq!(controller.live().tracks.len(), expected_tracks);
+        assert_eq!(controller.live().lanes.len(), expected_lanes);
+        assert_eq!(controller.live().clips.len(), expected_clips);
+        assert_eq!(reloaded.live().sources.len(), stream_indices.len());
+        let report2 = commit_session(&mut reloaded, &rig.area).expect("recommit");
+        assert!(matches!(report2.outcome, CommitOutcome::AlreadyApplied));
+        format!(
+            "commit sources={} takes={} clips={} reload_sources={} recommit=AlreadyApplied",
+            report.sources_committed,
+            report.takes_committed,
+            report.clips_committed,
+            reloaded.live().sources.len()
+        )
+    }
+
+    /// baseline scenario: stereo→2 mono の production Recorder
+    /// round-trip（marker/RMS/latency・journal verified prefix・
+    /// commit→save→reload digest chain）。
+    #[allow(clippy::too_many_lines)] // sequential end-to-end fixture scenario; splitting would obscure the stream lifecycle
+    fn run_virtual_round_trip(pair: &EndpointPair) -> Result<ScenarioPass, Vec<String>> {
+        eprintln!(
+            "  baseline: render \"{}\" id={} | capture \"{}\" id={} (candidate, unconfirmed)",
+            pair.render.name, pair.render.id, pair.capture.name, pair.capture.id
+        );
+        let (input_format, output_format) = negotiated_formats(pair)?;
+        eprintln!("  negotiated in={input_format:?} out={output_format:?}");
+
+        let RenderEndpoint {
+            stream: out_stream,
+            probe,
+            output_rate,
+        } = open_render_endpoint(&pair.render, output_format)?;
+        let output_latency = out_stream.output_latency();
         let input_rate = input_format.sample_rate.get();
         let (mut controller, lanes, epoch) = controller_with_tracks(2);
         let (session_id, stream_ids) = open_session_ids(&mut controller, &lanes, epoch);
@@ -1023,7 +1171,7 @@ mod virtual_lane {
             session_id,
             plan,
             input_rate,
-            &[(capture.device.as_ref(), &spec)],
+            &[(pair.capture.device.as_ref(), &spec)],
             Some(stream_ids.as_slice()),
         );
         let input_latency = rig
@@ -1038,52 +1186,10 @@ mod virtual_lane {
         );
 
         let run = run_duration(session_frames, input_rate, 0.8);
-        let (finish_report, fault_bits, pumps, stop_errors) = thread::scope(|scope| {
-            let rig_ref = &mut rig;
-            scope
-                .spawn(move || {
-                    rig_ref
-                        .start_all()
-                        .expect("input start on a present candidate must succeed");
-                    out_stream
-                        .start()
-                        .expect("output start on a present candidate must succeed");
-                    let pumps = rig_ref.run_for(run, PUMP_INTERVAL);
-                    let mut stop_errors = Vec::new();
-                    if let Err(error) = out_stream.stop() {
-                        stop_errors.push(format!("output stop failed: {error}"));
-                    }
-                    if let Err(error) = rig_ref.stop_all() {
-                        stop_errors.push(format!("input stop failed: {error}"));
-                    }
-                    rig_ref.pump_all();
-                    let bits = rig_ref.session.fault().bits();
-                    let report = rig_ref.finish();
-                    (report, bits, pumps, stop_errors)
-                })
-                .join()
-                .expect("drive thread panicked")
-        });
+        let (finish_report, fault_bits, pumps, stop_errors) =
+            drive_pair_streams(&mut rig, out_stream.as_ref(), run);
 
-        let mut failures = analyze_output_probe(&probe);
-        failures.extend(stop_errors);
-        if fault_bits != 0 {
-            failures.push(format!(
-                "input capture path faulted: bits {fault_bits:#06x}"
-            ));
-        }
-        for (stream_index, result) in &finish_report.refs {
-            match result {
-                Ok(fin) if fin.outcome == FinalizedOutcome::Complete => {}
-                Ok(fin) => failures.push(format!(
-                    "stream {stream_index} finalize outcome: {:?}",
-                    fin.outcome
-                )),
-                Err(error) => {
-                    failures.push(format!("stream {stream_index} finalize error: {error:?}"));
-                }
-            }
-        }
+        let failures = drive_failures(&probe, stop_errors, fault_bits, &finish_report);
         if !failures.is_empty() {
             return Err(failures);
         }
@@ -1091,38 +1197,19 @@ mod virtual_lane {
         let audit0 = audit_virtual_stream(&rig, 0, session_frames);
         let audit1 = audit_virtual_stream(&rig, 1, session_frames);
 
-        rop(&mut controller, RecordingOp::CloseSession { session_id });
-        let report = commit_session(&mut controller, &rig.area).expect("commit_session");
-        assert!(matches!(report.outcome, CommitOutcome::Applied { .. }));
-        assert_eq!(report.sources_committed, 2);
-        assert_eq!(report.recoverable.len(), 0);
-        let mut store = DirectoryBundleStore::create(root.join("bundle")).expect("bundle store");
-        controller.save(&mut store).expect("save");
-        let mut reloaded = ProjectController::new(
-            Project::new(ProjectId::new(0), "sv115-virtual-reload"),
-            Box::new(CounterIdGenerator::new(1)),
-        );
-        reloaded.load(&store).expect("load");
-        for stream_index in 0..2_u16 {
-            assert_digest_chain(&rig, &controller, stream_index);
-            assert_digest_chain(&rig, &reloaded, stream_index);
-        }
-        assert_eq!(controller.live().tracks.len(), 2);
-        assert_eq!(controller.live().lanes.len(), 2);
-        assert_eq!(controller.live().clips.len(), 2);
-        assert_eq!(reloaded.live().sources.len(), 2);
-        let report2 = commit_session(&mut reloaded, &rig.area).expect("recommit");
-        assert!(matches!(report2.outcome, CommitOutcome::AlreadyApplied));
+        let commit_summary =
+            commit_reload_verify(&mut controller, &rig, &root, session_id, &[0, 1], 2, 2, 2);
 
-        Ok(RoundTripObserved {
-            input_rate,
+        Ok(ScenarioPass {
             output_rate,
-            session_frames,
-            pumps,
-            output_callbacks: probe.callbacks.load(Ordering::Relaxed),
-            output_frames: probe.frames.load(Ordering::Relaxed),
-            marker_summary: format!(
-                "s0 markers={} interval={:.2}ms first={} latency={:.1}ms rms={:.5} ratio={:.2}; s1 markers={} interval={:.2}ms first={} latency={:.1}ms rms={:.5} ratio={:.2}",
+            summary: format!(
+                "baseline in={} Hz out={} Hz session_frames={} pumps={} out_cb={} out_frames={}; s0 markers={} interval={:.2}ms first={} latency={:.1}ms rms={:.5} ratio={:.2}; s1 markers={} interval={:.2}ms first={} latency={:.1}ms rms={:.5} ratio={:.2}; input_latency={input_latency:?} output_latency={output_latency:?}; {commit_summary}",
+                input_rate,
+                output_rate,
+                session_frames,
+                pumps,
+                probe.callbacks.load(Ordering::Relaxed),
+                probe.frames.load(Ordering::Relaxed),
                 audit0.markers,
                 audit0.mean_interval_ms,
                 audit0.first_marker_frame,
@@ -1136,15 +1223,549 @@ mod virtual_lane {
                 audit1.rms,
                 audit1.level_ratio,
             ),
-            commit_summary: format!(
-                "commit sources={} takes={} clips={} reload_sources={} recommit=AlreadyApplied",
-                report.sources_committed,
-                report.takes_committed,
-                report.clips_committed,
-                reloaded.live().sources.len()
+        })
+    }
+
+    /// `PunchInLoop` gate の期待 session coverage を `GateScheduler` と
+    /// 同一の `tick_to_media` 権威で計算する。戻り値は pass 昇順の
+    /// `(session_in, session_out)` 半開区間（`session_out` は
+    /// `session_end` で clamp 済み）と punch 区間の frame 長。
+    /// この suite の geometry は最終 pass が `session_end` で clamp
+    /// されることを必須とする — さもないと `assert_gate_pass_projects`
+    /// の補間期待値が一度も実行されない dead branch になる。
+    fn punch_gate_windows(
+        plan: &PreparedRecordingPlan,
+        sample_rate: u32,
+    ) -> (Vec<(i64, i64)>, i64) {
+        let frame_of = |tick: MusicalTick| {
+            plan.mapping
+                .tick_to_media(tick, 1, sample_rate)
+                .expect("tick_to_media")
+                .value()
+                - plan.transport_start_frame
+        };
+        let loop_start = frame_of(MusicalTick::ZERO);
+        let loop_end = frame_of(MusicalTick::new(GATE_LOOP_END_TICK));
+        let punch_in = frame_of(MusicalTick::new(GATE_PUNCH_IN_TICK));
+        let punch_out = frame_of(MusicalTick::new(GATE_PUNCH_OUT_TICK));
+        let loop_len = loop_end - loop_start;
+        let in_off = punch_in - loop_start;
+        let out_off = punch_out - loop_start;
+        assert!(
+            loop_len > 0 && in_off >= 0 && out_off > in_off && out_off <= loop_len,
+            "gate geometry: loop_len={loop_len} in_off={in_off} out_off={out_off}"
+        );
+        let session_end = plan.session_end.value();
+        let mut windows = Vec::new();
+        let mut pass = 0_i64;
+        loop {
+            let w_in = loop_start + pass * loop_len + in_off;
+            if w_in >= session_end {
+                break;
+            }
+            let w_out = (loop_start + pass * loop_len + out_off).min(session_end);
+            windows.push((w_in, w_out));
+            pass += 1;
+            assert!(pass < 10_000, "gate window runaway");
+        }
+        let punch_len = out_off - in_off;
+        let Some(&(last_in, last_out)) = windows.last() else {
+            panic!("gate geometry produced no pass windows");
+        };
+        assert!(
+            last_out == session_end && last_out - last_in < punch_len,
+            "gate geometry must end inside a punch window so the final \
+             pass is session_end-clamped (last window [{last_in},{last_out}), \
+             punch_len={punch_len}, session_end={session_end})"
+        );
+        (windows, punch_len)
+    }
+
+    /// `spans`（`session_start` 昇順）が `expected` の各 window を
+    /// 隙間・重複・はみ出しなく cover し、window 番号がそのまま
+    /// `pass_index` であることを検証する。loop pass は project tick
+    /// 範囲が全 pass で同一のため、project oracle だけでは pass
+    /// index の取り違えを検出できない — session window との対応で
+    /// 縛る。
+    fn assert_gate_pass_binding(spans: &[JournalSpan], expected: &[(i64, i64)]) {
+        let mut idx = 0_usize;
+        for (pass, &(start, end)) in expected.iter().enumerate() {
+            let want = u32::try_from(pass).expect("pass index");
+            let mut cur = start;
+            while cur < end {
+                let Some(span) = spans.get(idx) else {
+                    panic!("missing span covering session {cur}..{end} (pass {pass})");
+                };
+                assert_eq!(
+                    span.session_start, cur,
+                    "gap/overlap before session {cur} (span {span:?})"
+                );
+                assert_eq!(
+                    span.pass_index, want,
+                    "window [{start},{end}) pass {pass} span {span:?}"
+                );
+                cur = span.session_start + i64::from(span.frame_count);
+                assert!(cur <= end, "span overruns window end {end}: {span:?}");
+                idx += 1;
+            }
+        }
+        assert_eq!(idx, spans.len(), "unexpected extra spans: {spans:?}");
+    }
+
+    /// pass ごとの span が期待 project 区間を正確に被覆することを
+    /// 確認する。完走 pass（記録 frame 数 = `punch_len`）は
+    /// `project_out == punch_out` を要求し、`session_end` で
+    /// clamp された pass は `GateScheduler` と同じ線形補間の終端を
+    /// 期待する。
+    fn assert_gate_pass_projects(
+        spans: &[JournalSpan],
+        expected_windows: &[(i64, i64)],
+        punch_len: i64,
+    ) {
+        for (pass, &(w_in, w_out)) in expected_windows.iter().enumerate() {
+            let want = u32::try_from(pass).expect("pass index");
+            let pass_spans: Vec<&JournalSpan> = spans
+                .iter()
+                .filter(|span| span.pass_index == want)
+                .collect();
+            assert!(!pass_spans.is_empty(), "pass {pass} has no spans");
+            let in_min = pass_spans
+                .iter()
+                .map(|span| span.project_in)
+                .min()
+                .expect("project_in");
+            let out_max = pass_spans
+                .iter()
+                .map(|span| span.project_out)
+                .max()
+                .expect("project_out");
+            assert_eq!(in_min, GATE_PUNCH_IN_TICK, "pass {pass} project_in");
+            // session_end clamp 時の project_out は gate.rs の
+            // interp_project と同じ切捨て線形補間で求める。
+            let recorded = w_out - w_in;
+            let expected_out = if recorded == punch_len {
+                GATE_PUNCH_OUT_TICK
+            } else {
+                let tick = i128::from(GATE_PUNCH_IN_TICK)
+                    + i128::from(recorded) * i128::from(GATE_PUNCH_OUT_TICK - GATE_PUNCH_IN_TICK)
+                        / i128::from(punch_len);
+                i64::try_from(tick).expect("project_out tick")
+            };
+            assert_eq!(out_max, expected_out, "pass {pass} project_out");
+        }
+    }
+
+    /// gate scenario の軽量信号 oracle — punch 区間連結の media では
+    /// marker 間隔が不規則になるため、厳密な interval/latency 判定は
+    /// baseline scenario の権威とし、ここでは非 finite・marker 個数・
+    /// RMS band のみ確認する。
+    #[expect(clippy::cast_precision_loss)]
+    fn audit_gate_signal(samples: &[f32], rate_hz: u32) -> Result<String, String> {
+        if samples.iter().any(|sample| !sample.is_finite()) {
+            return Err("recorded PCM contains non-finite samples".to_owned());
+        }
+        let refractory = (u64::from(rate_hz) * MARKER_REFRACTORY_MS / 1_000).max(1);
+        let mut markers = 0_usize;
+        let mut next_allowed = 0_u64;
+        for (index, &sample) in samples.iter().enumerate() {
+            let frame = index as u64;
+            if sample.abs() > MARKER_THRESHOLD && frame >= next_allowed {
+                markers += 1;
+                next_allowed = frame + refractory;
+            }
+        }
+        if markers < MARKER_MIN_COUNT {
+            return Err(format!(
+                "marker oracle: only {markers} markers detected (need {MARKER_MIN_COUNT})"
+            ));
+        }
+        let sum_sq: f64 = samples
+            .iter()
+            .map(|&sample| f64::from(sample) * f64::from(sample))
+            .sum();
+        let rms = (sum_sq / samples.len() as f64).sqrt();
+        let expected_interval = IMPULSE_PERIOD_MS as f64 / 1_000.0;
+        let expected_rms =
+            f64::from(IMPULSE_AMPLITUDE) / (f64::from(rate_hz) * expected_interval).sqrt();
+        let ratio = if expected_rms > 0.0 {
+            rms / expected_rms
+        } else {
+            0.0
+        };
+        if !(MIN_LEVEL_RATIO..=MAX_LEVEL_RATIO).contains(&ratio) {
+            return Err(format!(
+                "level oracle: rms ratio {ratio:.3} outside [{MIN_LEVEL_RATIO}, {MAX_LEVEL_RATIO}]"
+            ));
+        }
+        Ok(format!("markers={markers} rms={rms:.5} ratio={ratio:.2}"))
+    }
+
+    /// gate scenario: `PunchInLoop` gate + Arm/Monitor binding の
+    /// EXT-L3 検証。armed tap は punch 区間のみを sample 単位で記録し、
+    /// Arm Off + Monitor On の tap は writer/staging/commit を
+    /// 一切作らないことを実 WASAPI virtual endpoint 経路で確認する。
+    #[allow(clippy::too_many_lines)] // sequential end-to-end fixture scenario; splitting would obscure the stream lifecycle
+    fn run_virtual_gate_scenario(pair: &EndpointPair) -> Result<ScenarioPass, Vec<String>> {
+        eprintln!("  gate: PunchInLoop + Arm/Monitor binding");
+        let (input_format, output_format) = negotiated_formats(pair)?;
+        eprintln!("  negotiated in={input_format:?} out={output_format:?}");
+
+        let RenderEndpoint {
+            stream: out_stream,
+            probe,
+            output_rate,
+        } = open_render_endpoint(&pair.render, output_format)?;
+        let input_rate = input_format.sample_rate.get();
+        let (mut controller, lanes, epoch) = controller_with_tracks(3);
+        let (session_id, stream_ids) = open_session_ids(&mut controller, &lanes, epoch);
+        let (budget, max_block) = real_budget();
+        let plan = plan_at(
+            controller.live(),
+            &lanes,
+            &[1, 1, 1],
+            epoch,
+            GateSpec::PunchInLoop {
+                loop_start: MusicalTick::ZERO,
+                loop_end: MusicalTick::new(GATE_LOOP_END_TICK),
+                punch_in: MusicalTick::new(GATE_PUNCH_IN_TICK),
+                punch_out: MusicalTick::new(GATE_PUNCH_OUT_TICK),
+            },
+            GATE_STOP_TICK,
+            input_rate,
+            budget,
+            max_block,
+        );
+        let session_frames = plan.session_end.value();
+        let (expected_windows, punch_len) = punch_gate_windows(&plan, input_rate);
+        let expected_frames: i64 = expected_windows.iter().map(|(a, b)| b - a).sum();
+        assert!(
+            expected_frames > 0,
+            "punch gate must produce non-empty coverage"
+        );
+        let spec = InputStreamSpec {
+            config: real_input_config(input_format),
+            clock_epoch: epoch,
+            max_block_frames: plan.max_block_frames,
+            callback_queue: REAL_CALLBACK_QUEUE,
+            taps: vec![
+                tap(
+                    &plan,
+                    0,
+                    ChannelMap::mono(0),
+                    ArmState::On,
+                    MonitorState::Off,
+                ),
+                tap(
+                    &plan,
+                    1,
+                    ChannelMap::mono(1),
+                    ArmState::On,
+                    MonitorState::On,
+                ),
+                tap(
+                    &plan,
+                    2,
+                    ChannelMap::mono(0),
+                    ArmState::Off,
+                    MonitorState::On,
+                ),
+            ],
+        };
+        let root = tmp_dir("virtual-endpoint-gate");
+        let mut rig = RealDeviceRig::open(
+            &root,
+            session_id,
+            plan,
+            input_rate,
+            &[(pair.capture.device.as_ref(), &spec)],
+            Some(stream_ids.as_slice()),
+        );
+
+        // Arm/Monitor binding の観測 — TapRecord が独立状態を保持する。
+        let records = &rig.session.adapters()[0].tap_records();
+        assert_eq!(records.len(), 3, "tap record count");
+        assert_eq!(records[0].stream_index, 0);
+        assert_eq!(records[0].arm, ArmState::On);
+        assert_eq!(records[0].monitor, MonitorState::Off);
+        assert!(records[0].capturing);
+        assert_eq!(records[1].stream_index, 1);
+        assert_eq!(records[1].arm, ArmState::On);
+        assert_eq!(records[1].monitor, MonitorState::On);
+        assert!(records[1].capturing);
+        assert_eq!(records[2].stream_index, 2);
+        assert_eq!(records[2].arm, ArmState::Off);
+        assert_eq!(records[2].monitor, MonitorState::On);
+        assert!(!records[2].capturing, "arm-off tap must not capture");
+        // arm-off tap は writer・staging stream を一切作らない。
+        assert_eq!(rig.writers.len(), 2, "arm-off tap must not create writers");
+        assert_eq!(
+            rig.area.manifest.streams.len(),
+            2,
+            "arm-off tap must not register staging streams"
+        );
+
+        let run = run_duration(session_frames, input_rate, 0.8);
+        let (finish_report, fault_bits, pumps, stop_errors) =
+            drive_pair_streams(&mut rig, out_stream.as_ref(), run);
+
+        let failures = drive_failures(&probe, stop_errors, fault_bits, &finish_report);
+        if !failures.is_empty() {
+            return Err(failures);
+        }
+
+        // armed stream ごとの punch coverage・integrity・軽量 signal oracle。
+        let mut signal_summaries = Vec::new();
+        for stream_index in [0_u16, 1] {
+            let fin = finalized_for(&rig.area, stream_index);
+            assert_eq!(fin.outcome, FinalizedOutcome::Complete);
+            assert_eq!(
+                fin.source_frames,
+                u64::try_from(expected_frames).expect("expected frames")
+            );
+            assert_eq!(fin.media_byte_len, fin.source_frames * 4);
+            let cap = capture_of(&rig.area, stream_index);
+            assert!(
+                matches!(cap.replay.stop, StopReason::CleanEnd | StopReason::TornTail),
+                "stream {stream_index} journal stop: {:?}",
+                cap.replay.stop
+            );
+            let spans = all_journal_spans(&cap);
+            assert_gate_pass_binding(&spans, &expected_windows);
+            assert_source_contiguous(&spans, expected_frames);
+            assert_gate_pass_projects(&spans, &expected_windows, punch_len);
+            let checked = verify_capture_integrity(&cap, 1);
+            assert_eq!(
+                checked,
+                usize::try_from(expected_frames).expect("expected frames")
+            );
+            let prefix_len = usize::try_from(fin.media_byte_len).expect("media len");
+            let prefix = &cap.media[..prefix_len];
+            assert_eq!(
+                fin.verified_sha256.as_deref(),
+                Some(sha256_prefixed(prefix).as_str()),
+                "stream {stream_index} verified_sha256"
+            );
+            let samples: Vec<f32> = prefix
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|bytes| f32::from_le_bytes(*bytes))
+                .collect();
+            let audit = audit_gate_signal(&samples, rig.sample_rate)
+                .unwrap_or_else(|error| panic!("stream {stream_index} signal oracle: {error}"));
+            signal_summaries.push(format!("s{stream_index} {audit}"));
+        }
+
+        let commit_summary =
+            commit_reload_verify(&mut controller, &rig, &root, session_id, &[0, 1], 3, 3, 2);
+
+        Ok(ScenarioPass {
+            output_rate,
+            summary: format!(
+                "gate in={} Hz out={} Hz session_frames={} pumps={} pass_windows={} expected_frames={} out_cb={} out_frames={}; {}; {}; {}",
+                input_rate,
+                output_rate,
+                session_frames,
+                pumps,
+                expected_windows.len(),
+                expected_frames,
+                probe.callbacks.load(Ordering::Relaxed),
+                probe.frames.load(Ordering::Relaxed),
+                signal_summaries.join("; "),
+                "arm[on,off-mix] monitor[off,on,on] arm-off=no writer/stream/commit",
+                commit_summary,
             ),
-            latency_summary: format!(
-                "input_latency={input_latency:?} output_latency={output_latency:?}"
+        })
+    }
+
+    /// failstop scenario: 極小 `callback_queue` + pump 停止による
+    /// queue-full fail-stop の EXT-L3 検証。warm 録音で verified
+    /// prefix を作り、fault 後に journal prefix が凍結されること、
+    /// capture-fault marker が durable に残ること、commit 層が全
+    /// stream を recoverable に分離することを確認する。
+    #[allow(clippy::too_many_lines)] // sequential end-to-end fixture scenario; splitting would obscure the stream lifecycle
+    fn run_virtual_failstop_scenario(pair: &EndpointPair) -> Result<ScenarioPass, Vec<String>> {
+        eprintln!("  failstop: queue-full verified prefix + recoverable");
+        let (input_format, output_format) = negotiated_formats(pair)?;
+        eprintln!("  negotiated in={input_format:?} out={output_format:?}");
+
+        let RenderEndpoint {
+            stream: out_stream,
+            probe,
+            output_rate,
+        } = open_render_endpoint(&pair.render, output_format)?;
+        let input_rate = input_format.sample_rate.get();
+        let (mut controller, lanes, epoch) = controller_with_tracks(2);
+        let (session_id, stream_ids) = open_session_ids(&mut controller, &lanes, epoch);
+        let (budget, max_block) = real_budget();
+        let plan = plan_at(
+            controller.live(),
+            &lanes,
+            &[1, 1],
+            epoch,
+            GateSpec::Normal {
+                open: MusicalTick::ZERO,
+            },
+            CAPTURE_STOP_TICK,
+            input_rate,
+            budget,
+            max_block,
+        );
+        let spec = InputStreamSpec {
+            config: real_input_config(input_format),
+            clock_epoch: epoch,
+            max_block_frames: plan.max_block_frames,
+            callback_queue: QUEUE_FULL_CALLBACK_QUEUE,
+            taps: vec![
+                tap(
+                    &plan,
+                    0,
+                    ChannelMap::mono(0),
+                    ArmState::On,
+                    MonitorState::Off,
+                ),
+                tap(
+                    &plan,
+                    1,
+                    ChannelMap::mono(1),
+                    ArmState::On,
+                    MonitorState::Off,
+                ),
+            ],
+        };
+        let root = tmp_dir("virtual-endpoint-failstop");
+        let mut rig = RealDeviceRig::open(
+            &root,
+            session_id,
+            plan,
+            input_rate,
+            &[(pair.capture.device.as_ref(), &spec)],
+            Some(stream_ids.as_slice()),
+        );
+
+        // Phase 1: pump しながら warm 録音して verified prefix を作る。
+        let mut stop_errors = Vec::new();
+        rig.start_all()
+            .expect("input start on a present candidate must succeed");
+        out_stream
+            .start()
+            .expect("output start on a present candidate must succeed");
+        rig.run_for(FAILSTOP_WARM, PUMP_INTERVAL);
+        assert!(
+            !rig.session.fault().is_faulted(),
+            "warm phase must not fault: bits {:x}",
+            rig.session.fault().bits()
+        );
+
+        // Phase 2: pump を止め、溜まった callback が queue を
+        // 溢れさせるのを待つ（real_input queue-full lane と同型）。
+        let deadline = Instant::now() + FAILSTOP_INDUCE_TIMEOUT;
+        while !rig.session.fault().is_faulted() {
+            assert!(
+                Instant::now() < deadline,
+                "FAULT_QUEUE_FULL did not fire within {FAILSTOP_INDUCE_TIMEOUT:?} of stopped pump"
+            );
+            thread::sleep(Duration::from_millis(5));
+        }
+        let fault_bits = rig.session.fault().bits();
+        assert_eq!(
+            fault_bits & FAULT_QUEUE_FULL,
+            FAULT_QUEUE_FULL,
+            "expected FAULT_QUEUE_FULL, got bits {fault_bits:#06x}"
+        );
+
+        // Phase 3: 溜まった work を drain — journal は fault 時点で凍結。
+        rig.pump_all();
+        let mut frozen = [0_i64; 2];
+        for (index, frozen_entry) in frozen.iter_mut().enumerate() {
+            let stream_index = u16::try_from(index).expect("stream index");
+            *frozen_entry =
+                span_frame_total(&all_journal_spans(&capture_of(&rig.area, stream_index)));
+        }
+        assert!(
+            frozen.iter().all(|&frames| frames > 0),
+            "warm prefix must be non-empty: {frozen:?}"
+        );
+        thread::sleep(FAILSTOP_POST_FAULT_SETTLE);
+        rig.pump_all();
+        for (index, &frames) in frozen.iter().enumerate() {
+            let stream_index = u16::try_from(index).expect("stream index");
+            let after = span_frame_total(&all_journal_spans(&capture_of(&rig.area, stream_index)));
+            assert_eq!(
+                after, frames,
+                "post-fault input must not be recorded (stream {index}: {frames} -> {after})"
+            );
+        }
+
+        if let Err(error) = out_stream.stop() {
+            stop_errors.push(format!("output stop failed: {error}"));
+        }
+        if let Err(error) = rig.stop_all() {
+            stop_errors.push(format!("input stop failed: {error}"));
+        }
+        rig.pump_all();
+        let finish_report = rig.finish();
+        assert_eq!(finish_report.refs.len(), 2, "finalize ref count");
+
+        // faulted stream の finalize outcome は Complete ではない
+        // ため drive_failures は使わず、output probe と stop 経路のみ
+        // を検査する（fault 自体は本 scenario の期待動作）。
+        let mut failures = analyze_output_probe(&probe);
+        failures.extend(stop_errors);
+        if !failures.is_empty() {
+            return Err(failures);
+        }
+
+        // verified prefix: capture-fault marker durable・journal intact・
+        // prefix 連続・CRC/integrity 検証。
+        assert!(
+            rig.area.capture_fault_marker_exists(),
+            "capture-fault marker must be recorded"
+        );
+        let detail = rig.area.capture_fault().expect("marker detail");
+        assert!(
+            detail.contains("fault bits"),
+            "marker detail must name fault bits: {detail}"
+        );
+        for stream_index in [0_u16, 1] {
+            let cap = capture_of(&rig.area, stream_index);
+            assert!(
+                matches!(cap.replay.stop, StopReason::CleanEnd | StopReason::TornTail),
+                "stream {stream_index} journal must remain intact: {:?}",
+                cap.replay.stop
+            );
+            let spans = all_journal_spans(&cap);
+            assert_prefix_contiguous(&spans);
+            assert_source_contiguous(&spans, frozen[usize::from(stream_index)]);
+            verify_capture_integrity(&cap, 1);
+        }
+
+        // commit 層: capture-fault marker により全 stream が
+        // recoverable に分離され、Complete media として commit
+        // されない。
+        let (payload, recoverable) =
+            build_payload(controller.live(), &rig.area, session_id, &mut || 0)
+                .expect("build_payload");
+        assert_eq!(recoverable.len(), 2, "both faulted streams recoverable");
+        assert!(payload.streams.is_empty(), "no stream may commit");
+        assert!(payload.passes.is_empty(), "no pass may commit");
+        for entry in &recoverable {
+            assert!(
+                entry.reason.starts_with("capture-fault:"),
+                "recoverable reason: {}",
+                entry.reason
+            );
+        }
+
+        Ok(ScenarioPass {
+            output_rate,
+            summary: format!(
+                "failstop in={} Hz out={} Hz prefix={frozen:?} fault_bits={fault_bits:#06x} recoverable={} out_cb={} out_frames={}",
+                input_rate,
+                output_rate,
+                recoverable.len(),
+                probe.callbacks.load(Ordering::Relaxed),
+                probe.frames.load(Ordering::Relaxed),
             ),
         })
     }
@@ -1156,6 +1777,15 @@ mod virtual_lane {
             message.clone()
         } else {
             "non-string panic payload".to_owned()
+        }
+    }
+
+    fn run_scenario(
+        scenario: impl FnOnce() -> Result<ScenarioPass, Vec<String>>,
+    ) -> Result<ScenarioPass, Vec<String>> {
+        match catch_unwind(AssertUnwindSafe(scenario)) {
+            Ok(result) => result,
+            Err(payload) => Err(vec![format!("panic: {}", panic_message(&payload))]),
         }
     }
 
@@ -1181,58 +1811,66 @@ mod virtual_lane {
                 "pair[{index}]: render=\"{}\" capture=\"{}\" (candidate, unconfirmed)",
                 pair.render.name, pair.capture.name
             );
-            let outcome = catch_unwind(AssertUnwindSafe(|| run_virtual_round_trip(pair)));
-            match outcome {
-                Ok(Ok(observed)) => {
-                    let record = endpoint_record_at(CASE_ID, ORACLE_ID, observed.output_rate)
-                        .with_expected(
-                            "impulse train 0.8/100ms supplied via PcmFixture::fill_view; production Recorder stereo→2 mono tracks; marker/RMS/latency, journal verified prefix, commit→save→reload digest chain",
-                        )
-                        .with_result(
-                            CaseResult::Pass,
-                            format!(
-                                "pair[{index}] EXT-L3 observed through real OS streams (in={} Hz out={} Hz session_frames={} pumps={} out_cb={} out_frames={}); {}; {}; {}",
-                                observed.input_rate,
-                                observed.output_rate,
-                                observed.session_frames,
-                                observed.pumps,
-                                observed.output_callbacks,
-                                observed.output_frames,
-                                observed.marker_summary,
-                                observed.latency_summary,
-                                observed.commit_summary,
-                            ),
-                        )
-                        .with_evidence("crates/synvelis-recording/tests/virtual_endpoint.rs")
-                        .with_evidence("name match is a candidate, not proof; this run opened and streamed the endpoints");
-                    emit_record(&record);
-                    eprintln!("verdict: Pass — virtual endpoint Recorder round-trip observed");
-                    return;
-                }
-                Ok(Err(failures)) => {
-                    eprintln!("  pair[{index}] failed:");
-                    for failure in &failures {
-                        eprintln!("    - {failure}");
+            // 3 scenario を同一 pair で順に実行する。1 scenario の
+            // 失敗で残りを skip しない — 各 scenario は独自に stream を
+            // 開閉するため、失敗しても後続の証拠価値は残る。
+            let baseline = run_scenario(|| run_virtual_round_trip(&pair));
+            let gate = run_scenario(|| run_virtual_gate_scenario(&pair));
+            let failstop = run_scenario(|| run_virtual_failstop_scenario(&pair));
+            let results = [
+                ("baseline", baseline),
+                ("gate", gate),
+                ("failstop", failstop),
+            ];
+            let mut all_pass = true;
+            let mut output_rate = 48_000;
+            let mut summaries: Vec<String> = Vec::new();
+            let mut failures: Vec<String> = Vec::new();
+            for (name, result) in results {
+                match result {
+                    Ok(pass) => {
+                        output_rate = pass.output_rate;
+                        summaries.push(format!("{name}: {}", pass.summary));
                     }
-                    pair_failures.push(format!("pair[{index}]: {}", failures.join("; ")));
-                }
-                Err(payload) => {
-                    let message = panic_message(&payload);
-                    eprintln!("  pair[{index}] panicked: {message}");
-                    pair_failures.push(format!("pair[{index}]: panic: {message}"));
+                    Err(scenario_failures) => {
+                        all_pass = false;
+                        for failure in &scenario_failures {
+                            eprintln!("  pair[{index}] {name} failed: {failure}");
+                        }
+                        failures.push(format!("{name}: {}", scenario_failures.join("; ")));
+                    }
                 }
             }
+            if all_pass {
+                let record = endpoint_record_at(CASE_ID, ORACLE_ID, output_rate)
+                    .with_expected(SUITE_EXPECTED)
+                    .with_result(CaseResult::Pass, summaries.join(" | "))
+                    .with_evidence("crates/synvelis-recording/tests/virtual_endpoint.rs")
+                    .with_evidence("name match is a candidate, not proof; this run opened and streamed the endpoints");
+                emit_record(&record);
+                eprintln!("verdict: Pass — virtual endpoint Recorder suite observed");
+                return;
+            }
+            pair_failures.push(format!(
+                "pair[{index}]: {}{}",
+                failures.join(" | "),
+                if summaries.is_empty() {
+                    String::new()
+                } else {
+                    format!(" (passed: {})", summaries.join(" | "))
+                }
+            ));
         }
         let record = meta.clone().with_result(
             CaseResult::Fail,
             format!(
-                "CANDIDATE_FAILED — no Ruviform pair candidate completed the Recorder round-trip: {}",
+                "CANDIDATE_FAILED — no Ruviform pair candidate completed the Recorder suite: {}",
                 pair_failures.join("; ")
             ),
         );
         emit_record(&record);
         panic!(
-            "verdict: Fail — no Ruviform pair candidate completed the Recorder round-trip:\n{}",
+            "verdict: Fail — no Ruviform pair candidate completed the Recorder suite:\n{}",
             pair_failures.join("\n")
         );
     }
