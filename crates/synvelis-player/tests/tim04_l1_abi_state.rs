@@ -1774,6 +1774,13 @@ impl PluginStateStore for L1MatrixStore {
         Ok(state.head_name.clone())
     }
 
+    fn manifest_names(&self) -> Result<Vec<String>, PluginStateStoreError> {
+        // `DirectoryPluginStateStore` enumerates the manifests
+        // directory without reading HEAD; mirror that so ordering-key
+        // allocation does not depend on `HeadRead`.
+        Ok(self.state.borrow().manifests.keys().cloned().collect())
+    }
+
     fn read_manifest(&self, name: &str) -> Result<Vec<u8>, PluginStateStoreError> {
         let mut state = self.state.borrow_mut();
         state.calls.push(PluginStateStoreOperation::ManifestRead);
@@ -2508,9 +2515,13 @@ fn l1_permission_fault_matrix_real_rfst() {
             &json!({"publish_operation":"BlobPublish","readback_operation":"BlobRead","verdict_basis":"ReadbackFailed","head":control.state.borrow().head_name}),
         );
 
-        for readback_operation in [
-            PluginStateStoreOperation::HeadRead,
-            PluginStateStoreOperation::ManifestRead,
+        // Ordering-key allocation enumerates manifests and reads each
+        // one before publish, so a denied `ManifestRead` fails closed
+        // at allocation while a denied `HeadRead` still reaches the
+        // indeterminate-HEAD reconcile.
+        for (readback_operation, reconciled) in [
+            (PluginStateStoreOperation::HeadRead, true),
+            (PluginStateStoreOperation::ManifestRead, false),
         ] {
             control.reset();
             control.state.borrow_mut().head_indeterminate = Some(true);
@@ -2522,15 +2533,38 @@ fn l1_permission_fault_matrix_real_rfst() {
                 operation_key(readback_operation)
             );
             let error = session.save(&request).unwrap_err();
-            assert!(matches!(
-                error,
-                PluginStateError::ReadbackFailed {
-                    publish_error: PluginStateStoreError::Indeterminate {
-                        operation: PluginStateStoreOperation::HeadUpdate,
-                    },
-                    readback_error: PluginStateStoreError::PermissionDenied { operation: actual, .. },
-                } if actual == readback_operation
-            ));
+            if reconciled {
+                assert!(matches!(
+                    error,
+                    PluginStateError::ReadbackFailed {
+                        publish_error: PluginStateStoreError::Indeterminate {
+                            operation: PluginStateStoreOperation::HeadUpdate,
+                        },
+                        readback_error: PluginStateStoreError::PermissionDenied { operation: actual, .. },
+                    } if actual == readback_operation
+                ));
+            } else {
+                assert!(matches!(
+                    error,
+                    PluginStateError::Store(PluginStateStoreError::PermissionDenied {
+                        operation: actual, ..
+                    }) if actual == readback_operation
+                ));
+            }
+            let (fault_point, observed) = if reconciled {
+                (
+                    format!("head_update+{}", operation_key(readback_operation)),
+                    json!({"publish_operation":"HeadUpdate","readback_operation":format!("{readback_operation:?}"),"verdict_basis":"ReadbackFailed","head":control.state.borrow().head_name}),
+                )
+            } else {
+                (
+                    format!(
+                        "ordering_key_allocation+{}",
+                        operation_key(readback_operation)
+                    ),
+                    json!({"denied_operation":format!("{readback_operation:?}"),"denied_phase":"ordering_key_allocation","publish_attempted":false,"verdict_basis":"Store","head":control.state.borrow().head_name}),
+                )
+            };
             write_evidence(
                 &format!(
                     "{}_permission_indeterminate_head_{}_denied",
@@ -2538,15 +2572,19 @@ fn l1_permission_fault_matrix_real_rfst() {
                     operation_key(readback_operation)
                 ),
                 "Pass",
-                "indeterminate HEAD update plus denied manifest/HEAD readback never becomes success",
+                if reconciled {
+                    "indeterminate HEAD update plus denied HEAD readback never becomes success"
+                } else {
+                    "denied manifest read fails closed during ordering-key allocation before any publish"
+                },
                 &matrix_environment(
                     format,
                     sd,
-                    &format!("head_update+{}", operation_key(readback_operation)),
+                    &fault_point,
                     StateQualityPolicy::Standard,
                     input_quality,
                 ),
-                &json!({"publish_operation":"HeadUpdate","readback_operation":format!("{readback_operation:?}"),"verdict_basis":"ReadbackFailed","head":control.state.borrow().head_name}),
+                &observed,
             );
         }
 

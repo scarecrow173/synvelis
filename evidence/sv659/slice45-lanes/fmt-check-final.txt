@@ -1,0 +1,6 @@
+[fmt-check] $ node tools/cargo-fmt-batched.mjs --check
+cargo-fmt-batched: 412 target roots, 1 editions, 2 rustfmt batches
+
+real	0m7.522s
+user	0m0.015s
+sys	0m0.000s

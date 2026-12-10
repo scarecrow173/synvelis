@@ -2,6 +2,8 @@
 
 headless Fixture/テストの成功を実機・GUI・plugin・consumer の
 Pass にしないための外部 Gate 判定記録。
+2026-12-11 監査（HEAD `0ff4906d`、ruviform `b2526842`）で更新。
+headless 契約カバレッジの現状は `coverage.md` を参照。
 
 | Gate | 対象 case | 状態 | 理由 |
 | --- | --- | --- | --- |

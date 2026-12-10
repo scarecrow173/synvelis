@@ -1,0 +1,15 @@
+diff --git a/crates/synvelis-gateway/src/schema.rs b/crates/synvelis-gateway/src/schema.rs
+index 20fd358a..c7685213 100644
+--- a/crates/synvelis-gateway/src/schema.rs
++++ b/crates/synvelis-gateway/src/schema.rs
+@@ -352,9 +352,7 @@ impl ValueSchema {
+                 }
+             }
+             Self::Optional(inner) => {
+-                if !value.is_null() {
+-                    inner.validate(path, value)?;
+-                }
++                inner.validate(path, value)?;
+             }
+             Self::TimeRange { domain } => {
+                 Self::validate_time_range(*domain, path, value)?;

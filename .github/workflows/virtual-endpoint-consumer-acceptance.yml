@@ -544,7 +544,7 @@ jobs:
                   sha = ($metadata.sha -eq $env:TARGET_SHA)
                   level = ($metadata.level -eq 'ext-l3')
                   environment_kind = ($metadata.environment_kind -eq 'virtual-os-endpoint')
-                  oracle = ($metadata.oracle -eq 'marker-rms-journal-commit-reload-v1')
+                  oracle = ($metadata.oracle -eq 'recorder-baseline-gate-failstop-v2')
                   github_run_evidence = ($evidence -contains $expectedRunEvidence)
                   ruviform_lock_evidence = ($evidence -contains "ruviform-lock-rev:$env:RUVIFORM_LOCK_REV")
                   ruviform_checkout_evidence = ($evidence -contains "ruviform-checkout-rev:$env:RUVIFORM_CHECKOUT_REV")

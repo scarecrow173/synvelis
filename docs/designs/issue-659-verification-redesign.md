@@ -134,7 +134,7 @@ matrix で使う領域 ID を先に定義する。
 | GW-P04 `authority_fields_rejected` | top-level authority keyはSelfDeclaredAuthorityでfield echo | PT 256cases・Pass。token削除mutationは期待Fail；slice3 M-WIRE-TOKEN killed（mutant exit 101・10.408s、revert exit 0） | Required候補・致命・PT（mutation検証済） | top-level scan | 13key×任意JSON値。nested位置とwire外transportは未証明 | pure key scan抽出後、有限key×代表値BEを次slice評価 |
 | GW-P05 `implicit_target_fields_rejected` | top-level implicit-target keyはImplicitTargetRejectedでfield echo | PT 256cases・Pass | Required候補・高・PT | top-level scan | 5key×任意JSON値。nested位置は未証明 | GW-P04と同じpure scan proofへ統合 |
 | GW-P06 `authority_precedes_implicit_target` | 両方存在時はauthority拒否が優先 | PT 256cases・Pass | Required候補・高・PT | scan順序 | authority13×implicit5。serdeエラーとの全優先順位は未証明 | scan順序をpure coreで有限BE候補化 |
-| GW-P07 `forbidden_keys_nested_under_args_not_rejected` | args配下の同名keyはtop-level拒否にしない | PT 256cases・Pass。slice 44 で public explicit-state oracle Pass（518 row: 18契約key × args subtree 5位置 + owned nested 12 site + 文字列値 leaf 11位置 + 優先順位/合成） | PT十分・中・PT | top-level限定契約 | D-WIRE-NEAR+nested注入。slice 44 で位置の完全分割を有限射影。args schema意味論・任意深さは未証明 | PT維持。top-level scan BEの境界外条件として記録 |
+| GW-P07 `forbidden_keys_nested_under_args_not_rejected` | args配下の同名keyはtop-level拒否にしない | PT 256cases・Pass。slice 44 で public explicit-state oracle Pass（518 row: 18契約key × args subtree 5位置 + owned nested 12 site + 文字列値 leaf 11位置 + 優先順位/合成）。slice 45 で args schema 意味論を有限射影（bind seam 351 row）。slice 46 で args 深さを両 seam の深い有限射影へ拡張（204 row: wire 148 + bind 56、最深 schema path 7 segment） | PT十分・中・PT | top-level限定契約 | D-WIRE-NEAR+nested注入。slice 44 で位置の完全分割を有限射影。slice 45 で args schema 意味論を有限射影。slice 46 で深さ ≤8 edge/7 segment の有限射影。無制限の深さは未証明 | PT維持。top-level scan BEの境界外条件として記録 |
 | GW-P08 `unknown_nested_keys_are_malformed` | capability/schema等の未知nested keyはMalformed | PT 256cases・Pass。slice 43 で public explicit-state oracle Pass（524,397 row・nested unknown-key 13 site 網羅） | Deferred BE・高・PT必須 | nested allow-list scan+serde | slice 43 で target×3 shape・consistency×5 kind を含む 13 site を網羅。args・未知タグの serde 判定・深さ/サイズ全域は未証明 | nested allow-listをpure structural checkerへ分離後にBE再評価 |
 | GW-P09 `missing_required_keys_are_malformed` | required key欠落はMalformed | PT 256cases・Pass | PT十分・高・PT | serde shape validation | required keys有限集合。全欠落組合せは未証明 | PT維持。pure parse分離後に有限集合BEを再評価 |
 
@@ -364,6 +364,30 @@ slice 44 は GW-P07（`forbidden_keys_nested_under_args_not_rejected`）と top-
 matrix が名指す再帰 scan を mutation 候補として採用し、nested authority 分類漏洩・args 再帰 scan・nested scan bypass の 3 mutant を実行していずれも oracle が検出し、byte exact revert 後に再 Pass する。
 
 この Pass を任意深さ・任意形状の args、`Gateway::bind` の args schema 解釈、raw JSON bytes、duplicate keys、深い/巨大 JSON、serde/Value internals、allocation failure、受理 model の逆向き含意、budget/revoke 並行性、liveness、製品全体の parse/authorization 保証へ転用しない。詳細は [slice 44 boundary](../../evidence/sv659/slice44-forbidden-position-explicit-state-boundary.md) を参照する。
+
+### 7.14 slice 45 args schema semantics explicit-state oracle
+
+slice 45 は slice 44 GW-P07 row が名指した残存「`Gateway::bind` での args schema semantics」を、2 つの公開 seam の deterministic finite explicit-state oracle で接続する。`bind_args::args_schema_validate_explicit_state_oracle` は `ValueSchema::validate(path, &Value)` を、`bind_args::bind_args_schema_explicit_state_oracle` は `Gateway::parse_wire` + `Gateway::bind` を atomic action とし、action 内に I/O・時刻・乱数はない。
+
+oracle 1 は全 10 `ValueSchema` variant の代表 bounds と bounded composition（object/array/optional/time-range の合成と first-error ordering）で 221 row を構成し、各行は `Result<(), GatewayError>` を `SchemaViolation` の `path`/`reason` 文字列と typed error まで完全一致で照合する。`Array` の `max_len` が item 検査に先行する ordering、`String` の char 数長さ、`Optional` の null=absence、`TimeRange` の domain tag 必須と余剰 member 無視、`Object` の sorted 順 first-error を含み、全 variant の受理側・拒否側到達を BTreeSet で要求する。
+
+oracle 2 は 130 row で、schema selection（requested version 駆動の validate と Incompatible/Unsupported/Unknown の各失敗）、pipeline ordering（capability→availability→schema resolve→compat→project→target→consistency→args validate→task/grant/idempotency の各前段が args 段に先行し、args 段が参照構築に先行）、args presence/shape、fixture semantics（add-note/transport/create-source/source-notes/render-export）、test-local variant matrix（全 variant が bind 経路で到達）、disabled control、dedicated Ok field assertion で構成する。`Err` code は閉じた集合に `BTreeSet` 完全一致で pin し `"unlisted"` を禁止し、Ok 行では args verbatim・requested ref echo・trusted caller/ref pass-through を確認する。row 数は両 oracle とも `assert_eq!` で pin する。
+
+matrix の max_len 除去・deny_unknown 無効化・bind の validate skip の 3 mutant を実行していずれも oracle が検出し、byte exact revert 後に再 Pass する。選択 Kani として bind pipeline の局所 pure decision 2 件（`SchemaRef::is_compatible_with` の bounded symbolic domain、`Consistency::allowed_in` の 5×5 全行列）を `bind_args::proofs` に追加し、非変異 head で Pass を記録する。
+
+この Pass を任意深さ・任意形状の args、args の業務意味、`invoke`/authorization/executor、budget/revoke 並行性、liveness、製品全体の parse/bind/authorization 保証へ転用しない。詳細は [slice 45 boundary](../../evidence/sv659/slice45-args-schema-explicit-state-boundary.md) を参照する。
+
+### 7.15 slice 46 args depth bounded projection explicit-state oracle
+
+slice 46 は slice 44/45 が名指した残存「任意深さの args」を、両方の公開 seam にわたる深い有限射影として deterministic explicit-state oracle で固定する。`wire::wire_args_depth_explicit_state_oracle` は `WireRequest::parse(&serde_json::Value)` を、`bind_args::args_depth_explicit_state_oracle` は `ValueSchema::validate`（section A）と `Gateway::parse_wire` + `Gateway::bind`（section B）を atomic action とし、action 内に I/O・時刻・乱数はない。
+
+wire oracle は 148 row で、18 契約 key を `args` 以下の深部 7 site（純粋 object chain 4/6/8 edge・object↔array 混在 2 種・`args` root からの 4 段 array・幅 8 sibling + 深い chain）に KEY として置いた 126 row（全受理・payload 6 種回転）、契約 key 文字列の深い値位置 18 row（契約は top-level KEY のみ対象として受理）、優先順位/合成 4 row（top-level 分類が深い args に優先・nested deny の独立発火・serde 妥当性の維持）で構成し、`position_sites` BTreeSet で 11 site の完全一致到達を要求する。
+
+bind_args oracle は validate 45 row + bind 11 row。validate は深い合成 schema `args.env.items[i].opt.deep[j].{flag,leaf}`（最深 path は `args` 以下 7 segment）と純粋 object 6 edge chain `args.a.b.c.d.e.f` で、受理 8・deep schema 違反 26・first-error ordering 6・pure chain 違反 5 を `SchemaViolation` の `path`/`reason` 文字列まで完全一致で照合し、深さで変わるべきでない semantics（sorted 順 first-error・配列 index 順・`Optional` の null=absence・`deny_unknown` の宣言外非降下・open object extra の受理）を深い位置で再確認する。bind は同じ深い args を test-local `synvelis.test.args-deep` capability 経由で公開 pipeline に通し、受理 3 行で verbatim echo・args 段違反 8 行で同一 violation path の公開到達を確認する。row 数は全 oracle で `assert_eq!` pin。
+
+matrix の schema.rs 3 mutant（`Array` 要素 path の index 除去・`Optional` の null 委譲・`Object` field 反復逆転）を実行していずれも depth oracle が検出し、byte exact revert 後に再 Pass する。wire 側の mutation 補完は slice 44 `M-SV44-GW-ARGS-RECURSIVE-SCAN` が同一 code path を深さ非依存で既に証明するため本 slice では schema 側に限定する。選択 Kani regression として `bind_args::proofs`（2 harness）と `wire::proofs`（1 harness）を非変異 head で実行し Pass を記録する。
+
+この Pass を無制限の深さ・形状の args（wire 側は深さ ≤8 edge・schema 側は 7 segment/6 edge の有限射影のみ）、args の業務意味、`invoke`/authorization/executor、budget/revoke 並行性、liveness、製品全体の parse/bind/authorization 保証へ転用しない。詳細は [slice 46 boundary](../../evidence/sv659/slice46-args-depth-explicit-state-boundary.md) を参照する。
 
 ## 8. Recovery・操作順序の inventory と必要性判定
 
