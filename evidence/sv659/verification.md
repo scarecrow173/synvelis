@@ -926,3 +926,28 @@ mutation `M-SV42-GPP11-DEDUP-COUNT-SKIP` は `GrantPolicy::coverage` の `if cou
 選択 Kani は WSL2 Ubuntu・Kani 0.68.0・CBMC 6.11.0・`KANI_JOBS=1` で、`scoped_effects_denial_bounded` は 0/986 failed（1 unreachable）・4/4 cover・Verification Time 130.18466 秒・runner elapsed 348.999 秒、`stage_consumption_request_bounded` は 0/774 failed（29 unreachable）・4/4 cover・Verification Time 11.792517 秒・runner elapsed 61.634 秒だった。これらは既存局所 proof の regression であり、public explicit-state oracle そのものの solver proof ではない。timeout/external stop/OOM は発生しなかった。
 
 検証開始時の worktree HEAD は `82754f9561262285c888b6357f926693b726c621`（PR #951 merge、origin/main と同一）だった。証跡ファイル自身を含む commit の full head SHA はその commit 内容から自己参照できないため、本ファイルには base SHA を記録し、実際の PR head SHA は PR body と worker report に full length で記録する。全域 Sync Commit は更新しない。GP-P11 の repeat/dedup 有限射影は前進したが、GW-P02/GW-P03/GW-P08 の serde parse 系と AC3/AC6/AC12/AC13 が残るため Issue #659 は close しない。
+
+## slice 43 GW-P02/GW-P03/GW-P08 serde parse public explicit-state oracle
+
+[boundary](slice43-wire-parse-explicit-state-boundary.md)、[lane logs](slice43-lanes/)、[final lane table](slice43-lane-results-final.tsv)、[mutation ledger](mutation-runs.jsonl)、[proof ledger](formal-proof-runs.jsonl) を参照する。slice 43 は GW-P02（`parse_never_panics_and_errors_are_closed`）、GW-P03（`accepted_values_satisfy_allowlist_model`）、GW-P08（`unknown_nested_keys_are_malformed`）の serde parse residual を deterministic finite explicit-state oracle `wire::wire_parse_public_explicit_state_oracle` で接続した。対象外は raw JSON bytes、duplicate keys、深い/巨大 JSON、serde/Value internals、allocation failure、args semantics（presence 以外）、serde 変換の双方向等価、受理 model の逆向き含意、budget/revoke 並行性、liveness、製品全体保証である。
+
+atomic action は immutable な `serde_json::Value` 1 個に対する 1 回の完全な `WireRequest::parse` とし、GW-P03 は受理行に test-local 独立 `model_allows` を 1 回照合した。有限状態は非 object トップレベル 12 row、forbidden-key 2^18 subset × 2 base（適合 request と required `project` 欠落の serde 不通過 base）= 524,288 row、構造射影 97 row（required 除去・leaf 型・optional presence・consistency 5 kind・target 3 shape・serde#2123 wrong-position key・未知キー注入 13 site・最小 forbidden object 6）の合計 524,397 row である。handwritten expectation は `Ok`/`Malformed`/`Authority(field)`/`ImplicitTarget(field)` の閉じた 4 分類で、`Err` が契約 3 variant 以外なら即座に失敗する。未知キー注入は `top-level`/`capability`/`capability.version`/`schema`/`schema.version`/`target`×3 shape/`consistency`×5 kind の 13 site を全て `MalformedRequest` と確認した。
+
+oracle は初回実行で `model_allows` の `target` null 取り扱いの潜在的精度不足を GW-P03 違反として検出し、serde の `Option` absent 意味論に合わせて test-local model のみを修正した（production `src/` 変更なし）。これは Able-to-Fail が mutation 以外でも機能した実例である。`capability`/`schema`/両 version は serde `deny_unknown_fields` が通常 struct に効くため scan なしでも Malformed になるが、`target`/`consistency` は internally tagged enum で serde#2123 により明示 scan が唯一の強制点であり、wrong-position key 行がその穴を直接検査する。
+
+3 つの一時 mutant を `crates/synvelis-gateway/src/wire.rs` に入れ、いずれも同 oracle が exit 101 で検出した。`M-SV43-GW-TOP-SCAN-BYPASS`（`scan_top_level_keys` の `contains_key` を常に false 化）は mask=1 行で expected `Authority("principal")` に対し `Malformed` を観測し GW-P02 分類・scan 先行性を検出した（[mutant](slice43-mutation-top-scan-bypass-mutant.txt)、exit 101、peak memory `unmeasured`）。`M-SV43-GW-NESTED-SCAN-BYPASS`（`parse` 内 4 系統 `deny_extra_keys` 除去）は `consistency-latest-foreign-revision` 行で serde が `{"kind":"latest","revision":5}` を黙って受理し、`model_allows` 違反として GW-P03 を検出した（[mutant](slice43-mutation-nested-scan-bypass-mutant.txt)、exit 101）。`M-SV43-GW-DENY-UNKNOWN-REMOVAL`（`WireRequest` の `deny_unknown_fields` 除去）は `unknown-top-level` 行で `zz-unknown` が受理され、top-level allow-list 違反として GW-P03 を検出した（[mutant](slice43-mutation-deny-unknown-removal-mutant.txt)、exit 101）。各 mutant の diff と sha256 を [top-scan](slice43-top-scan-bypass-mutation.diff)/[nested-scan](slice43-nested-scan-bypass-mutation.diff)/[deny-unknown](slice43-deny-unknown-removal-mutation.diff) に記録した。revert 後の `src/wire.rs` sha256 は pre-mutation と同じ `3eaf03d43a3342749858e83a7c2343fa24c3cdac962b86230a0565d941b135f4` で、同 oracle は exit 0 だった（[post-revert](slice43-mutation-postrevert.txt)、peak memory `unmeasured`）。いずれの秒数も mutant/revert それぞれの再コンパイルを含む wall-clock である。
+
+最終 canonical lane は次のとおり。peak memory は全件 `unmeasured`。
+
+| lane | exit / verdict | wall-clock seconds | artifact |
+| --- | --- | ---: | --- |
+| `mise run fmt-check` | 0 / Pass | 8 | [log](slice43-lanes/fmt-check-final.txt) |
+| `mise run check synvelis-gateway` | 0 / Pass | 2 | [log](slice43-lanes/check-gateway-final.txt) |
+| `mise run lint synvelis-gateway` | 0 / Pass | 2 | [log](slice43-lanes/lint-gateway-final.txt) |
+| `mise run test synvelis-gateway` | 0 / Pass | 41 | [log](slice43-lanes/test-gateway-final.txt) |
+| `mise run test-formal` | 0 / Pass | 9 | [log](slice43-lanes/test-formal-final.txt) |
+| `KANI_PACKAGE=synvelis-gateway KANI_HARNESS=wire::proofs::top_level_authorization_scan_bounded KANI_JOBS=1 mise run test-formal-kani` | 0 / Pass | 421 | [log](slice43-lanes/kani-top-scan.txt) |
+
+選択 Kani は WSL2 Ubuntu・Kani 0.68.0・CBMC 6.11.0・`KANI_JOBS=1` で、`top_level_authorization_scan_bounded` は 0/271 failed（1 unreachable）・4/4 cover・Verification Time 253.94861 秒・runner elapsed 420.722 秒だった。これは既存局所 proof の regression であり、public explicit-state oracle そのものの solver proof ではない。timeout/external stop/OOM は発生しなかった。
+
+検証開始時の worktree HEAD は `4d1d707c5278f6ad5ead4efb7f00d461f017616f`（PR #955 merge、slice 42 の PR #957 merge `7113d433` を含む）だった。証跡ファイル自身を含む commit の full head SHA はその commit 内容から自己参照できないため、本ファイルには base SHA を記録し、実際の PR head SHA は PR body と worker report に full length で記録する。全域 Sync Commit は更新しない。GW-P02/GW-P03/GW-P08 の serde parse 有限射影は前進したが、serde internals 全域・args semantics・受理 model の逆向き・AC3/AC6/AC12/AC13 が残るため Issue #659 は close しない。
