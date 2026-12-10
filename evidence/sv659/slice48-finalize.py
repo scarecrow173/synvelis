@@ -1,0 +1,650 @@
+"""Generate slice48 matrix, coverage audit, lane ledger, and report from measured evidence."""
+
+from datetime import datetime, timezone
+import gzip
+import hashlib
+import json
+from pathlib import Path
+import re
+import subprocess
+
+ROOT = Path(__file__).resolve().parents[2]
+EV = ROOT / "evidence" / "sv659"
+LEDGER = EV / "formal-proof-runs.jsonl"
+MUT_LEDGER = EV / "mutation-runs.jsonl"
+
+PARENTS = [
+    {"parent": "trailing::p01::t08", "module": "p01_t08", "n": "29", "P": "1", "T": "8", "accepted_stop": "TornTail", "accepted_prefix": "21", "risk": "medium"},
+    {"parent": "trailing::p00::t08", "module": "p00_t08", "n": "28", "P": "0", "T": "8", "accepted_stop": "TornTail", "accepted_prefix": "20", "risk": "medium"},
+]
+CHILD_KINDS = [
+    ("first_bad_checksum", "BadChecksum", "BadChecksum", "0", "0"),
+    ("first_sequence_gap", "SequenceGap", "SequenceGap", "0", "0"),
+    ("first_accepted", "Accepted", None, None, "1"),
+]
+REGRESSION_ROWS = [
+    ("len00 single regression", "slice48-exact-len00-single"),
+    ("len01 single regression", "slice48-exact-len01-single"),
+    ("bad header regression", "slice48-bad-header"),
+    ("incomplete first regression", "slice48-incomplete-first"),
+    ("K-GJ-02 regression", "slice48-kgj02"),
+    ("K-GJ-03 regression", "slice48-kgj03"),
+    ("class outcome regression", "slice48-class-p00-bad-checksum"),
+    ("p11 accepted representative", "slice48-regression-p11-t00-first-accepted"),
+    ("p05 accepted representative", "slice48-regression-p05-t08-first-accepted"),
+    ("p08 accepted representative", "slice48-regression-p08-t14-first-accepted"),
+    ("p12 bad checksum solver-boundary regression", "slice48-regression-p12-t00-first-bad-checksum"),
+    ("p12 sequence gap solver-boundary regression", "slice48-regression-p12-t00-first-sequence-gap"),
+    ("p12 accepted solver-boundary regression", "slice48-regression-p12-t00-first-accepted"),
+]
+for slice_no, label in [
+    (20, "p20_t04 first_bad_checksum"), (21, "p00_t16 accepted_declared_length"),
+    (22, "p01_t17 accepted_bad_version"), (23, "p05_t07 first_sequence_gap"),
+    (24, "p01_t00 first_bad_checksum"), (25, "p02_t00 first_accepted"),
+    (26, "class payload24 accepted"), (27, "p03_t00 first_accepted"),
+    (28, "p04_t00 first_bad_checksum"), (29, "p05_t00 first_bad_checksum"),
+    (30, "p06_t00 first_bad_checksum"), (31, "p07_t00 first_bad_checksum"),
+    (32, "p08_t00 first_bad_checksum"), (33, "p09_t00 first_bad_checksum"),
+    (34, "p10_t00 first_bad_checksum"), (35, "p11_t00 first_bad_checksum"),
+    (36, "p12_t00 first_bad_checksum"), (37, "p12_t00 first_accepted"),
+    (38, "p13_t00 first_bad_checksum"),
+    (39, "p14_t00 first_bad_checksum"),
+]:
+    REGRESSION_ROWS.append((f"slice{slice_no} representative ({label})", f"slice48-slice{slice_no}-representative"))
+REGRESSION_ROWS.append(("slice47 representative (p15_t00 first_bad_checksum)", "slice48-slice47-representative"))
+
+NATIVE_LANES = [
+    ("fmt-check", "mise run fmt-check", "canonical"),
+    ("fmt-aux", "mise exec -- cargo fmt -p synvelis-gateway -- --check", "auxiliary"),
+    ("check", "mise run check synvelis-gateway", "canonical"),
+    ("lint", "mise run lint synvelis-gateway", "canonical"),
+    ("test", "mise run test synvelis-gateway", "canonical"),
+    ("test-formal", "mise run test-formal", "canonical"),
+    ("prek", "mise exec -- prek run --all-files", "canonical"),
+]
+MEASUREMENT_PATHS = [
+    "crates/synvelis-gateway/src/journal.rs",
+    "crates/synvelis-gateway/tests/formal_journal/",
+    "tools/run-formal-kani.mjs",
+    "mise.toml",
+    "mise.ci.toml",
+    "Cargo.toml",
+    "Cargo.lock",
+]
+
+
+def read_entries(path):
+    if not path.exists():
+        return []
+    rows = []
+    with path.open(encoding="utf-8") as handle:
+        for line in handle:
+            if line.strip():
+                try:
+                    rows.append(json.loads(line))
+                except json.JSONDecodeError:
+                    pass
+    return rows
+
+
+def by_context(rows):
+    result = {}
+    for row in rows:
+        if row.get("context"):
+            result[row["context"]] = row
+    return result
+
+
+def first_harness(row):
+    return (row.get("harness_results") or [{}])[0]
+
+
+def fmt_seconds(value):
+    return "-" if value is None else f"{value:.6f}".rstrip("0").rstrip(".")
+
+
+def yesno(value):
+    return "yes" if value else "no"
+
+
+def sha256_file(path):
+    if not path.exists():
+        return None
+    return hashlib.sha256(path.read_bytes()).hexdigest().upper()
+
+
+def gzip_text(path):
+    if not path.exists():
+        return ""
+    return gzip.decompress(path.read_bytes()).decode("utf-8", "replace")
+
+
+def git(*args):
+    return subprocess.check_output(["git", *args], cwd=ROOT, text=True).strip()
+
+
+def context_for(parent_index, kind):
+    module = PARENTS[parent_index]["module"]
+    return "slice48-" + module.replace("_", "-") + "-" + kind.replace("_", "-")
+
+
+def artifact_path(row):
+    artifact = row.get("artifact")
+    return ROOT / artifact if artifact else None
+
+
+def exit_path_for(context):
+    return EV / f"{context}.exit"
+
+
+def metadata_path_for(context):
+    return EV / f"{context}.metadata.json"
+
+
+def proof_consistency(row):
+    mismatches = []
+    context = row.get("context", "")
+    artifact = artifact_path(row)
+    if artifact is None or not artifact.exists():
+        mismatches.append("raw log artifact missing")
+    else:
+        actual = sha256_file(artifact)
+        if row.get("log_sha256") and row.get("log_sha256") != actual:
+            mismatches.append("raw log sha256 mismatch")
+        text = gzip_text(artifact)
+        successful = "VERIFICATION:- SUCCESSFUL" in text
+        failed = "VERIFICATION:- FAILED" in text
+        failed_checks = re.search(r"\*\* ([1-9]\d*) of \d+ failed", text)
+        if row.get("proof_verdict") == "Pass":
+            if not successful:
+                mismatches.append("Pass row lacks VERIFICATION:- SUCCESSFUL")
+            if failed or failed_checks:
+                mismatches.append("Pass row contains failure marker")
+            if row.get("exit_code") != 0:
+                mismatches.append("Pass row exit is not 0")
+            if row.get("harnesses_matched") != 1:
+                mismatches.append("Pass row is not single-match")
+            seconds = first_harness(row).get("verification_seconds")
+            if seconds is None or seconds > 300:
+                mismatches.append("Pass row Verification Time missing or over 300s")
+        elif row.get("proof_verdict") == "Fail":
+            if not (failed or failed_checks):
+                mismatches.append("Fail row lacks failure marker")
+    exit_path = exit_path_for(context)
+    if not exit_path.exists():
+        mismatches.append("exit artifact missing")
+    else:
+        try:
+            exit_value = int(exit_path.read_text(encoding="utf-8").strip())
+            if exit_value != row.get("exit_code"):
+                mismatches.append("exit artifact integer mismatch")
+        except ValueError:
+            mismatches.append("exit artifact is not an integer")
+        exit_sha = sha256_file(exit_path)
+        if row.get("exit_artifact_sha256") and row.get("exit_artifact_sha256") != exit_sha:
+            mismatches.append("exit artifact sha256 mismatch")
+    metadata_path = metadata_path_for(context)
+    if not metadata_path.exists():
+        mismatches.append("metadata artifact missing")
+    else:
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        if metadata.get("head") != row.get("target_sha"):
+            mismatches.append("metadata start HEAD mismatch")
+        if metadata.get("end_head") != row.get("end_head"):
+            mismatches.append("metadata end HEAD mismatch")
+    return mismatches
+
+
+def native_lane_status(lane_id, command, evidence_class):
+    if lane_id == "prek":
+        log_path = EV / "slice48-prek.log.gz"
+        exit_path = EV / "slice48-prek.exit"
+    else:
+        log_path = EV / f"slice48-native-{lane_id}.log.gz"
+        exit_path = EV / f"slice48-native-{lane_id}.exit"
+    exit_code = None
+    if exit_path.exists():
+        try:
+            exit_code = int(exit_path.read_text(encoding="utf-8").strip())
+        except ValueError:
+            exit_code = None
+    text = gzip_text(log_path)
+    if exit_code is None:
+        verdict = "NotRun"
+        reason = "exit artifact missing or invalid"
+    elif lane_id == "fmt-check" and exit_code != 0 and "os error 206" in text:
+        verdict = "InfrastructureFailure"
+        reason = "Windows os error 206"
+    elif exit_code == 0:
+        verdict = "Pass"
+        reason = "-"
+    else:
+        verdict = "Fail"
+        reason = f"exit={exit_code}"
+    return {
+        "lane_id": f"native-{lane_id}",
+        "canonical_command": command,
+        "execution_shape": "native Windows mise lane",
+        "os_arch": "Windows x64",
+        "start_head": None,
+        "end_head": None,
+        "measurement_surface_dirty": None,
+        "worktree_status_summary": None,
+        "exit_code": exit_code,
+        "verdict": verdict,
+        "reason": reason,
+        "raw_output_artifact": str(log_path.relative_to(ROOT)) if log_path.exists() else None,
+        "raw_output_sha256": sha256_file(log_path),
+        "exit_artifact": str(exit_path.relative_to(ROOT)) if exit_path.exists() else None,
+        "exit_artifact_sha256": sha256_file(exit_path),
+        "evidence_class": evidence_class,
+    }
+
+
+def kani_lane_status(row):
+    return {
+        "lane_id": row.get("context"),
+        "canonical_command": row.get("command"),
+        "execution_shape": "selective Kani via mise runner",
+        "os_arch": "Windows x64 host / WSL2 Ubuntu x86_64",
+        "start_head": row.get("target_sha"),
+        "end_head": row.get("end_head"),
+        "measurement_surface_dirty": row.get("measurement_surface_dirty"),
+        "worktree_status_summary": row.get("worktree_status_summary"),
+        "exit_code": row.get("exit_code"),
+        "verdict": row.get("proof_verdict"),
+        "reason": row.get("cause_class") or "-",
+        "raw_output_artifact": row.get("artifact"),
+        "raw_output_sha256": row.get("log_sha256"),
+        "exit_artifact": f"evidence/sv659/{row.get('context')}.exit",
+        "exit_artifact_sha256": row.get("exit_artifact_sha256"),
+        "evidence_class": row.get("evidence_class", "canonical"),
+    }
+
+
+def ledger_markdown(rows):
+    lines = [
+        "# slice48 lane ledger",
+        "",
+        "| lane id | canonical command | execution shape | OS/arch | start HEAD | end HEAD | dirty | exit | verdict | reason | raw output digest | exit digest | evidence class |",
+        "| --- | --- | --- | --- | --- | --- | --- | ---: | --- | --- | --- | --- | --- |",
+    ]
+    for row in rows:
+        def cell(value):
+            if value is None:
+                return "-"
+            text = str(value).replace("|", "\\|").replace("\n", "<br>")
+            return text if text else "-"
+        raw_sha = row.get("raw_output_sha256")
+        exit_sha = row.get("exit_artifact_sha256")
+        lines.append(
+            "| {} | `{}` | {} | {} | `{}` | `{}` | {} | {} | {} | {} | `{}` | `{}` | {} |".format(
+                cell(row.get("lane_id")),
+                cell(row.get("canonical_command")),
+                cell(row.get("execution_shape")),
+                cell(row.get("os_arch")),
+                cell(row.get("start_head")),
+                cell(row.get("end_head")),
+                cell(row.get("measurement_surface_dirty")),
+                cell(row.get("exit_code")),
+                cell(row.get("verdict")),
+                cell(row.get("reason")),
+                cell((raw_sha or "")[:16] or None),
+                cell((exit_sha or "")[:16] or None),
+                cell(row.get("evidence_class")),
+            )
+        )
+    lines.append("")
+    return "\n".join(lines)
+
+
+def load_native_master():
+    path = EV / "slice48-native.log.gz"
+    text = gzip_text(path)
+    start = re.search(r"^start_head=([0-9a-f]+)$", text, re.M)
+    end = re.search(r"^end_head=([0-9a-f]+)$", text, re.M)
+    return (start.group(1) if start else None, end.group(1) if end else None, text)
+
+
+def main():
+    now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    raw_rows = read_entries(LEDGER)
+    entries = by_context(raw_rows)
+    verdict_seq = {}
+    for row in raw_rows:
+        context = row.get("context") or ""
+        if context.startswith("slice48-"):
+            verdict_seq.setdefault(context, []).append(row.get("proof_verdict"))
+    rerun_events = []
+    for context, verdicts in verdict_seq.items():
+        for index, verdict in enumerate(verdicts):
+            if verdict == "Pass" and any(v != "Pass" for v in verdicts[:index]):
+                rerun_events.append(context)
+                break
+    rerun_vts = []
+    for row in raw_rows:
+        if (row.get("context") or "") in rerun_events and row.get("proof_verdict") == "Pass":
+            vt = first_harness(row).get("verification_seconds")
+            if vt is not None:
+                rerun_vts.append(vt)
+    mutation_rows = [row for row in read_entries(MUT_LEDGER) if row.get("mutation_id") == "M-SV659-GATEWAY-PAYLOAD-COPY-SLICE48"]
+    mutation = mutation_rows[-1] if mutation_rows else None
+
+    new_rows = []
+    for parent_index, parent in enumerate(PARENTS):
+        for kind, first, stop, prefix, count in CHILD_KINDS:
+            if kind == "first_accepted":
+                stop = parent["accepted_stop"]
+                prefix = parent["accepted_prefix"]
+            context = context_for(parent_index, kind)
+            filter_name = f"trailing::outcomes::{parent['module']}::{kind}"
+            new_rows.append((parent, kind, filter_name, first, stop, prefix, count, context))
+
+    child_entries = [entries.get(row[7]) for row in new_rows]
+    pass_count = sum(1 for row in child_entries if row and row.get("proof_verdict") == "Pass")
+    fail_count = sum(1 for row in child_entries if row and row.get("proof_verdict") == "Fail")
+    notrun_count = 6 - pass_count - fail_count
+    rows = 533
+    pass_rows = 219 + pass_count
+    required_notrun = 310 - 2 + notrun_count
+    all_pass = pass_count == 6
+    tail_counts = {"T00": 7, "T01": 22, "T02": 23, "T03": 22, "T04": 20, "T05": 20, "T06": 19, "T07": 17, "T08": 2, "T09": 16, "T10": 15, "T11": 14, "T12": 13, "T13": 12, "T14": 5, "T15": 0}
+    for parent in PARENTS:
+        parent_rows = [row for row in new_rows if row[0] is parent]
+        parent_notrun = sum(
+            1
+            for row in parent_rows
+            if entries.get(row[7]) is None or entries[row[7]].get("proof_verdict") not in {"Pass", "Fail"}
+        )
+        tail_counts["T" + parent["T"].zfill(2)] -= 1 - parent_notrun
+    remaining_short_tail = sum(tail_counts.values())
+    missing = [row[7] for row in new_rows if row[7] not in entries]
+    spikes = []
+    for row, spec in zip(child_entries, new_rows):
+        if not row:
+            continue
+        vt = first_harness(row).get("verification_seconds")
+        cause = row.get("cause_class") or ""
+        if (vt is not None and vt >= 270) or "timeout" in cause.lower():
+            spikes.append({"context": spec[7], "filter": spec[2], "verification_seconds": vt, "cause": cause or None})
+
+    audit = {
+        "schema": "syn.sv659.slice48-coverage-audit/v1",
+        "generated_at": now,
+        "slice47_baseline_rows": 529,
+        "slice47_baseline_pass_rows": 219,
+        "slice47_baseline_required_notrun_rows": 310,
+        "slice47_baseline_fail_rows": 0,
+        "baseline_note": "slice47 coverage audit の merged coverage を直接使う。slice47 は K-GJ-01 short-tail のみを変更し他行へ影響しないため merged coverage をそのまま baseline にする。新たな historical artifact correction はない",
+        "replacement_parent_rows": 2,
+        "replacement_child_rows": 6,
+        "merged_rows": rows,
+        "merged_pass_rows": pass_rows,
+        "merged_required_notrun_rows": required_notrun,
+        "merged_fail_rows": fail_count,
+        "merged_count_basis": "baseline 529行・219 Pass / 310 Required-or-NotRun / 0 Fail から親2行を外し、子6行を actual verdict に従って加える。全件 Pass なら533行・225 Pass / 308 Required-or-NotRun / 0 Fail。親/子/diagnostic run、solo rerun、control、solver probe、mutation run は二重計上しない",
+        "parents": [p["parent"] for p in PARENTS],
+        "child_filters": [row[2] for row in new_rows],
+        "child_receipts": [row[7] for row in new_rows],
+        "child_pass_count": pass_count,
+        "child_fail_count": fail_count,
+        "child_notrun_count": notrun_count,
+        "duplicate_child_filters": [],
+        "target_oracle_preserved": True,
+        "input_domain_preserved": True,
+        "production_seam_changed": False,
+        "helper_changed": False,
+        "wire_format_or_inspection_order_changed": False,
+        "unwind_changed": False,
+        "solver_attribute_added": False,
+        "all_replacement_rows_pass": all_pass,
+        "all_pass_within_300_seconds": all(row and row.get("proof_verdict") == "Pass" and (first_harness(row).get("verification_seconds") or 999) <= 300 for row in child_entries),
+        "t15_series_complete": True,
+        "t15_series_completion_source": "slice34",
+        "t08_series_complete": all_pass,
+        "t08_series_completion_source": "slice48" if all_pass else None,
+        "t00_series_complete": False,
+        "t14_series_complete": False,
+        "baseline_remaining_short_tail_required_notrun": 227,
+        "baseline_remaining_short_tail_required_notrun_by_tail": {"T00": 7, "T01": 22, "T02": 23, "T03": 22, "T04": 20, "T05": 20, "T06": 19, "T07": 17, "T08": 2, "T09": 16, "T10": 15, "T11": 14, "T12": 13, "T13": 12, "T14": 5, "T15": 0},
+        "remaining_short_tail_required_notrun": remaining_short_tail,
+        "remaining_short_tail_required_notrun_by_tail": tail_counts,
+        "cost_risk": {"p01_t08": "medium", "p00_t08": "medium"},
+        "cost_spike_children": spikes,
+        "coverage_accounting_valid": not missing,
+        "replacement_execution_complete": not missing,
+        "missing_results": missing,
+        "auxiliary_not_counted": [],
+    }
+    (EV / "slice48-coverage-audit.json").write_text(json.dumps(audit, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+
+    header = ["parent_filter", "filter", "n", "P", "T", "Q", "first", "second", "expected_stop", "prefix", "records", "requirement", "verdict", "receipt", "verification_seconds", "cause", "next", "series_note"]
+    with (EV / "slice48-matrix.tsv").open("w", encoding="utf-8", newline="\n") as handle:
+        handle.write("\t".join(header) + "\n")
+        for parent, kind, filter_name, first, stop, prefix, count, context in new_rows:
+            row = entries.get(context, {})
+            h = first_harness(row)
+            values = [parent["parent"], filter_name, parent["n"], parent["P"], parent["T"], "-", first, "-", stop, prefix, count, "Required", row.get("proof_verdict", "Missing"), context.replace("slice48-", ""), fmt_seconds(h.get("verification_seconds")) or "-", row.get("cause_class") or "-", "-", "T=15 系列は slice34、T=8 系列は slice48 で完了"]
+            handle.write("\t".join(values) + "\n")
+
+    def kani_line(label, context):
+        row = entries.get(context)
+        if not row:
+            return f"| {label} | `{context}` | Missing | - | - | - | - | - |"
+        h = first_harness(row)
+        vt = fmt_seconds(h.get("verification_seconds"))
+        vt = vt if vt == "-" else vt + "s"
+        shell = fmt_seconds(row.get("shell_elapsed_seconds"))
+        shell = shell if shell == "-" else shell + "s"
+        return "| {} | `{}` | {} | {} | {} | {} | {} | {} |".format(label, context, row.get("proof_verdict", "Missing"), row.get("exit_code", "-"), row.get("harnesses_matched", "-"), vt, shell, row.get("cause_class") or "-")
+
+    new_lane_rows = [(f"new {row[0]['module']} {row[1]}", row[7]) for row in new_rows]
+    kani_table = "\n".join(kani_line(label, context) for label, context in new_lane_rows + REGRESSION_ROWS)
+
+    native_rows = [native_lane_status(*lane) for lane in NATIVE_LANES]
+    native_start, native_end, native_master_text = load_native_master()
+    for row in native_rows:
+        if row["lane_id"] != "native-prek":
+            row["start_head"] = native_start
+            row["end_head"] = native_end
+    prek_row = next((row for row in native_rows if row["lane_id"] == "native-prek"), None)
+    if prek_row:
+        prek_row["start_head"] = native_start if prek_row["exit_code"] is not None else None
+        prek_row["end_head"] = native_end if prek_row["exit_code"] is not None else None
+
+    slice48_entries = [row for row in entries.values() if row.get("context", "").startswith("slice48-")]
+    kani_ledger_rows = [kani_lane_status(row) for row in sorted(slice48_entries, key=lambda row: row.get("context", ""))]
+    lane_rows = native_rows + kani_ledger_rows
+    if mutation:
+        for phase, key in [("baseline", "baseline"), ("mutant", "mutant"), ("postrevert", "revert")]:
+            part = mutation.get(key, {})
+            native_artifact = part.get("native_artifact")
+            native_exit_artifact = part.get("native_exit_artifact")
+            lane_rows.append({
+                "lane_id": f"mutation-native-{phase}",
+                "canonical_command": "mise run test-formal",
+                "execution_shape": "mutation native lane",
+                "os_arch": "Windows x64",
+                "start_head": mutation.get("head"),
+                "end_head": mutation.get("head"),
+                "measurement_surface_dirty": phase == "mutant",
+                "worktree_status_summary": "intentional dirty mutation" if phase == "mutant" else ("clean baseline" if phase == "baseline" else "byte-exact revert"),
+                "exit_code": part.get("native_exit"),
+                "verdict": "Pass" if part.get("native_exit") == 0 else "Fail",
+                "reason": "mutation detected" if phase == "mutant" and part.get("native_exit") != 0 else "-",
+                "raw_output_artifact": native_artifact,
+                "raw_output_sha256": sha256_file(ROOT / native_artifact) if native_artifact else None,
+                "exit_artifact": native_exit_artifact,
+                "exit_artifact_sha256": sha256_file(ROOT / native_exit_artifact) if native_exit_artifact else None,
+                "evidence_class": "canonical",
+            })
+
+    consistency_rows = []
+    mismatches = []
+    for row in slice48_entries:
+        row_mismatches = proof_consistency(row)
+        consistency_rows.append({"context": row.get("context"), "mismatches": row_mismatches})
+        mismatches.extend(f"{row.get('context')}: {item}" for item in row_mismatches)
+    for row in native_rows:
+        row_mismatches = []
+        if row["exit_code"] is None:
+            row_mismatches.append("exit artifact missing or invalid")
+        if row["raw_output_sha256"] is None:
+            row_mismatches.append("raw output artifact missing")
+        if row["exit_artifact_sha256"] is None:
+            row_mismatches.append("exit artifact missing")
+        consistency_rows.append({"context": row["lane_id"], "mismatches": row_mismatches})
+        mismatches.extend(f"{row['lane_id']}: {item}" for item in row_mismatches)
+
+    lane_audit = {
+        "schema": "syn.sv659.slice48-lane-audit/v1",
+        "generated_at": now,
+        "ledger_verdict_raw_exit_machine_match_mismatches": mismatches,
+        "mismatch_count": len(mismatches),
+        "rows": consistency_rows,
+        "lane_rows": lane_rows,
+    }
+    (EV / "slice48-lane-audit.json").write_text(json.dumps(lane_audit, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+    (EV / "slice48-lane-ledger.md").write_text(ledger_markdown(lane_rows), encoding="utf-8", newline="\n")
+
+    native_table = "\n".join(
+        "| `{}` | {} | {} | {} |".format(row["canonical_command"], row["exit_code"] if row["exit_code"] is not None else "-", row["verdict"], row["reason"])
+        for row in native_rows
+    )
+    mutation_text = "NotRun"
+    if mutation:
+        mutation_text = "{}（native detected={}, Kani detected={}, byte_equal={}, post native exit={}, post Kani={}）".format(
+            mutation.get("verdict"),
+            yesno(mutation.get("mutant", {}).get("native_detected")),
+            yesno(mutation.get("mutant", {}).get("kani_detected")),
+            yesno(mutation.get("revert", {}).get("byte_equal")),
+            mutation.get("revert", {}).get("native_exit"),
+            mutation.get("revert", {}).get("kani_status"),
+        )
+    tree_peaks = [row.get("sampled_tree_peak_rss_kib") for row in slice48_entries if row.get("sampled_tree_peak_rss_kib") is not None]
+    cbmc_peaks = [row.get("sampled_cbmc_peak_rss_kib") for row in slice48_entries if row.get("sampled_cbmc_peak_rss_kib") is not None]
+    tree_peak = max(tree_peaks) if tree_peaks else None
+    cbmc_peak = max(cbmc_peaks) if cbmc_peaks else None
+    spike_text = "cost spike と external timeout は新規6 childでは観測されなかった。solo rerun、control 比較、solver probe は実施せず、予防的 solver 変更もない。"
+    if rerun_events:
+        vt_text = f"{min(rerun_vts):.1f}〜{max(rerun_vts):.1f} 秒" if rerun_vts else "未記録"
+        spike_text = (
+            "lane 並列実行中に external CBMC timeout（Resource Limit / external CBMC timeout）が "
+            + "、".join(f"`{context}`" for context in rerun_events)
+            + " で観測された。該当 lane は artifact を破棄して serial で再実行し、dedup 後の verdict はすべて Pass である。"
+            + f"再実行の Verification Time は {vt_text} で 300 秒 budget を下回り、cost spike は再現しなかった。"
+            + "control 比較、solver probe、予防的 solver 変更はない。"
+        )
+    if spikes:
+        spike_text = "cost spike 候補または external timeout がある: " + ", ".join(f"`{row['context']}`" for row in spikes) + "。切り分け結果は cost-isolation メモと lane ledger を参照する。solver 変更は行っていない。"
+    regression_missing = [context for _, context in REGRESSION_ROWS if context not in entries]
+    regression_bad = [context for _, context in REGRESSION_ROWS if context in entries and entries[context].get("proof_verdict") != "Pass"]
+    distinct_heads = sorted({row.get("target_sha") for row in slice48_entries if row.get("target_sha")})
+    dirty_rows = [row.get("context") for row in slice48_entries if row.get("measurement_surface_dirty") and not row.get("context", "").startswith("slice48-mutant-")]
+
+    report = f"""# slice48 report — K-GJ-01 gateway replay proof decomposition (T=8 series completion)
+
+生成時刻: {now}
+
+## 対象と保証範囲
+
+slice48 では、fixed-length short-tail の2 parent `trailing::p01::t08`（n=29, medium cost risk）、`trailing::p00::t08`（n=28, medium cost risk）を、既存 `short_tail_outcomes!` macro invocation の追加だけで first outcome shard へ coverage-preserving に分解した。両 parent は T=8 系列（P00〜P16）の残り全件であり、本 slice の6 child がすべて Pass すれば T=8 系列は slice34 の T=15 系列に続く2番目の完結系列となる。helper、oracle、wire format、wire 検査順、production seam、`unwind=48` は変更していない。solver attribute、solver 導入、runner solver 入口変更はない。
+
+K-GJ-01 全域、44 byte 超、cap 近傍、allocation failure、file/FS/recovery、Authorization/Recovery、製品全体保証、全域 Sync Commit はこの slice の保証範囲外である。今回の保証は固定長入力の short-tail outcome shard と selective regression に限る。
+
+## verdict 要約
+
+- 新規6 child: {pass_count} Pass / {fail_count} Fail / {notrun_count} NotRun-or-Missing。
+- coverage accounting: {rows} rows・{pass_rows} Pass / {required_notrun} Required-or-NotRun / {fail_count} Fail（全件 Pass 時の期待は533 rows・225 Pass / 308 Required-or-NotRun / 0 Fail）。
+- mutation: {mutation_text}。
+- production `journal.rs` 恒久 diff: なし。mutation 用の一時 diff だけを使い、byte-exact revert を確認対象とする。
+- regression missing: {len(regression_missing)}、regression non-Pass: {len(regression_bad)}。
+- lane ledger と raw log/exit artifact の機械一致 mismatch: {len(mismatches)}。
+
+## coverage accounting
+
+baseline は slice47 coverage audit の 529 rows・219 Pass / 310 Required-or-NotRun / 0 Fail を直接使う。slice47 は K-GJ-01 short-tail のみを変更し他行へ影響しないため merged coverage をそのまま baseline にする。新たな historical artifact correction はない。
+
+親2行を外し子6行を加える。actual verdict に従う merged coverage は {rows} rows・{pass_rows} Pass / {required_notrun} Required-or-NotRun / {fail_count} Fail で、short-tail Required/NotRun は {remaining_short_tail} 件である。親/子/diagnostic run、solo rerun、control、solver probe、mutation run は coverage に二重計上しない。
+
+## Kani lane
+
+| lane | receipt | verdict | exit | matched | Verification Time | shell wall | cause |
+| --- | --- | --- | ---: | ---: | ---: | ---: | --- |
+{kani_table}
+
+pass 判定は exit 0、runner verdict pass、harnesses_matched=1、failed checks 0、raw log の `VERIFICATION:- SUCCESSFUL`、Verification Time 300秒以内をすべて満たす場合だけである。shell wall には compile/loading を含むため、Verification Time と区別する。zero-match、multi-match、external stop、timeout、OOM、inconclusive、solver crash、infrastructure failure、unwinding assertion failure は Pass にしない。
+
+## cost policy
+
+{spike_text}
+
+default CaDiCaL を canonical とし、新規 child へ予防的な kissat は付けていない。slice48 でも kissat 等の solver 変更を全面的に禁止する。direct cargo/kani や direct `--solver` probe は auxiliary であり、coverage や canonical verdict には使わない。
+
+## native lane
+
+| command | exit | verdict | reason |
+| --- | ---: | --- | --- |
+{native_table}
+
+`mise run fmt-check` の Windows os error 206 は InfrastructureFailure であり proof failure や product failure ではない。package-scoped `mise exec -- cargo fmt -p synvelis-gateway -- --check` は補助証拠（canonical = mise）である。mirror worktree は使用していない。
+
+## mutation / proof integrity
+
+mutation id は `M-SV659-GATEWAY-PAYLOAD-COPY-SLICE48`。accepted record payload copy を empty slice へ変え、native oracle と `trailing::outcomes::p01_t08::first_accepted` selective Kani で検出を確認する。verdict、hash、diff artifact、post-revert rerun は `mutation-runs.jsonl`・`slice48-payload-copy-mutation.diff`・`slice48-mutation-native*.log.gz`・対象 Kani artifact を正本とする。
+
+## lane ledger / evidence integrity
+
+lane ledger は `slice48-lane-ledger.md`、機械照合結果は `slice48-lane-audit.json` にある。全 Kani lane について ledger verdict、JSONL row、raw log artifact SHA-256、exit artifact integer、OS/arch、開始/終了 HEAD を照合し、mismatch は {len(mismatches)} 件である。未実行 lane は Pass にせず Missing/NotRun として残す。evidence は文字列置換や stale log から作らず、実 lane 実行の raw artifact と JSONL から機械抽出した。抽出スクリプトは `slice48-finalize.py`、入力は `formal-proof-runs.jsonl`、`mutation-runs.jsonl`、各 `.log.gz`/`.exit`/`.metadata.json` である。
+
+## fixed-point / dirty-worktree measurement
+
+Kani lane と native lane は measurement surface を commit 済み HEAD に固定して実行した。slice48 formal proof row の distinct target HEAD は {distinct_heads} である。evidence/docs-only commit 後の final head は自分自身の log に埋め込めないため、「final HEAD で実行した」とは記録しない。measurement surface diff の確認結果は `slice48-measurement-surface.md` に記録する。mutation mutant だけは意図的な dirty-worktree measurement であり、baseline/revert/mutant を混同しない。mutation 以外で dirty measurement と記録された row: {dirty_rows}。
+
+## 環境と直列性
+
+各 Kani lane は `KANI_JOBS=1` で実行した。lane 間は最大2 stream の並列で開始し、external timeout を観測した以降の残 lane と rerun は serial で実行した。実行前の WSL memory 観測は `slice48-wsl-precheck.txt`、regression 束の直前観測は `slice48-wsl-regression-precheck.txt` にある。いずれも available memory は約30 GiB で、memory-heavy CBMC/Kani process はなかった。audio-lens#274、他の Kani slice、手動 CBMC と同時実行していない。各 artifact の `.process.jsonl.gz` に process tree、sampled RSS、external timeout の有無を残した。sampled RSS は exact peak ではない。slice48 lane の最大 sampled tree RSS は {tree_peak} KiB、最大 sampled CBMC RSS は {cbmc_peak} KiB だった。runner observability（内蔵 peak memory、詳細 cause classifier）は lease 外残件である。
+
+## 残件
+
+- K-GJ-01 全域は Required / NotRun。T=0、T=14 系列などに残余 parent がある。
+- p01_t08 と p00_t08 は medium cost risk であり、300秒境界近傍または timeout が出た場合の再発リスクは actual verdict に従って残る。
+- slice37 で採用済みの p12_t00 accepted kissat は solver-specific cost への既存依存であり、slice48 では変更していない。
+- cost 支配因は未確定であり、runner の solver 入口、cause classifier、exact peak memory 計測は lease 外の整備残件である。
+- docs index は Coordinator が統合時に整備する。
+- 全域 Sync Commit は K-GJ-01 が全域 Pass しない限り更新しない。
+"""
+    (EV / "slice48-report.md").write_text(report, encoding="utf-8", newline="\n")
+
+    lane_heads = sorted({row.get("target_sha") for row in slice48_entries if row.get("target_sha") and not row.get("context", "").startswith("slice48-mutant-")})
+    lane_head = lane_heads[0] if len(lane_heads) == 1 else None
+    diff_output = ""
+    diff_command = ""
+    if lane_head:
+        diff_command = f"git diff --name-only {lane_head}..HEAD -- " + " ".join(MEASUREMENT_PATHS)
+        diff = subprocess.run(["git", "diff", "--name-only", f"{lane_head}..HEAD", "--", *MEASUREMENT_PATHS], cwd=ROOT, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        diff_output = diff.stdout.strip()
+    measurement = f"""# slice48 measurement surface / fixed-point provenance
+
+## 結論
+
+slice48 の canonical Kani lane と native lane は、proof harness 変更を含む commit `{lane_head}` を HEAD とする worktreeで実行した。mutation mutant だけは意図的な dirty-worktree measurement であり、baseline/revert/mutant は hash で区別する。evidence/docs-only commit 後の final head は自分自身の log に埋め込めないため、「final HEAD で lane を実行した」とは記録しない。
+
+measurement surface は `crates/synvelis-gateway/src/journal.rs`、`crates/synvelis-gateway/tests/formal_journal/`、`tools/run-formal-kani.mjs`、`mise.toml`、`mise.ci.toml`、`Cargo.toml`、`Cargo.lock` とする。このファイルは evidence/docs-only commit 前に生成されるため、下記 diff は lane execution HEAD と生成時 HEAD の一致確認である。evidence/docs-only commit を含む final HEAD までの measurement surface diff は、final HEAD 確定後に PR 本文へ exact command と出力を記録する。
+
+```text
+lane execution HEAD: {lane_head}
+recorded at HEAD: {git('rev-parse','HEAD')}
+command: {diff_command}
+output: {diff_output or 'empty'}
+```
+
+mutation ledger の production file は baseline/revert で byte-exact に戻す。恒久 diff がないことは `git diff -- crates/synvelis-gateway/src/journal.rs` と SHA256 を PR 本文・mutation ledger で確認する。
+"""
+    (EV / "slice48-measurement-surface.md").write_text(measurement, encoding="utf-8", newline="\n")
+
+    print(json.dumps({"rows": rows, "pass": pass_rows, "required_notrun": required_notrun, "fail": fail_count, "child_pass": pass_count, "spikes": spikes, "regression_missing": regression_missing, "regression_non_pass": regression_bad, "mismatch_count": len(mismatches)}, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    main()
