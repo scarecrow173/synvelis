@@ -1,0 +1,13 @@
+diff --git a/crates/synvelis-gateway/src/wire.rs b/crates/synvelis-gateway/src/wire.rs
+index c723ae7b..e007a451 100644
+--- a/crates/synvelis-gateway/src/wire.rs
++++ b/crates/synvelis-gateway/src/wire.rs
+@@ -225,7 +225,7 @@ impl WireRequest {
+     /// - [`GatewayError::MalformedRequest`] — anything else invalid.
+     pub fn parse(value: &Value) -> Result<Self, GatewayError> {
+         if let Some(obj) = value.as_object() {
+-            if let Some(rejection) = scan_top_level_keys(|field| obj.contains_key(field)) {
++            if let Some(rejection) = scan_top_level_keys(|_field| false) {
+                 return Err(match rejection {
+                     TopLevelScanRejection::Authority(field) => {
+                         GatewayError::SelfDeclaredAuthority {

@@ -1,0 +1,3 @@
+[check] $ cargo check --locked --all-targets -p synvelis-gateway
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.72s
+mbx[savings]: 46.8 TiB logical of old files removed to date. the broom sends its regards.
