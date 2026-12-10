@@ -21,19 +21,26 @@ use synvelis_project::{
 };
 
 /// Plugin-state quality evidence attached to an offline export
-/// recipe (TIM-04, issue #128) — the frozen aggregate-only shape.
+/// recipe (TIM-04, issue #128) — the legacy aggregate-only shape.
 ///
 /// The recipe carries the *observed* capture quality summary from a
 /// [`synvelis_project::PluginStateSession`] save/restore plus the
-/// manifest digest it came from.
+/// manifest digest it came from. Under [`StateQualityPolicy::Strict`]
+/// preflight refuses the export when `evidence.exact_eligible()` is
+/// false — a `BestEffort`/`Unsupported`/failed plugin state can
+/// never silently pass an exact offline requirement. Under
+/// `Standard` the evidence is recorded on the receipt verbatim —
+/// a conditional save is never reported as perfect reproduction.
 ///
-/// This is the pre-evidence public shape, kept unchanged so existing
-/// consumers' `PluginStateRecipe { policy, evidence, manifest_digest }`
-/// literals and field reads keep compiling. [`ExportRequest`]'s
-/// `plugin_state` field carries [`PluginStateEvidenceRecipe`] — the
-/// per-processor form the Strict gate actually checks; an
-/// aggregate-only recipe cannot prove per-processor coverage and is
-/// not accepted there.
+/// This slice does not instantiate plugins into the render graph;
+/// the recipe is quality evidence + gate only.
+///
+/// The aggregate summary cannot prove per-processor coverage,
+/// binding identity or external-dependency exactness. Per-processor
+/// evidence travels through [`PluginStateEvidenceRecipe`] on the
+/// evidence-aware entry points
+/// ([`crate::export::export_with_plugin_state_evidence`]) — the two
+/// quality models are mutually exclusive per call.
 #[derive(Clone, Debug)]
 pub struct PluginStateRecipe {
     /// Save quality policy the evidence was produced under.
@@ -47,7 +54,7 @@ pub struct PluginStateRecipe {
 }
 
 /// Per-processor plugin-state evidence attached to an offline export
-/// recipe (TIM-04, issue #128).
+/// (TIM-04, issue #128) — the evidence-aware recipe shape.
 ///
 /// The recipe carries the *observed* per-processor capture evidence —
 /// the structured [`PluginStateEvidence`] projection of a
@@ -56,17 +63,24 @@ pub struct PluginStateRecipe {
 /// payload: [`Self::summary`] derives the aggregate
 /// [`PluginStateQualitySummary`] from it on every call, so no stored
 /// mirror can diverge from the records. Under
-/// [`StateQualityPolicy::Strict`] preflight refuses the export unless
-/// every project processor has exactly one exact-eligible evidence
-/// record whose binding identity still matches the rendered project —
-/// a `BestEffort`/`Unsupported`/failed, missing, duplicated, stale or
+/// [`StateQualityPolicy::Strict`] the evidence-aware preflight
+/// refuses the export unless every project processor has exactly one
+/// exact-eligible evidence record whose binding identity and project
+/// revision still match the rendered project — a
+/// `BestEffort`/`Unsupported`/failed, missing, duplicated, stale or
 /// externally-unpinned record can never silently pass an exact
 /// offline requirement. Under `Standard` the evidence is recorded on
 /// the receipt verbatim — a conditional save is never reported as
 /// perfect reproduction.
 ///
-/// This slice does not instantiate plugins into the render graph;
-/// the recipe is quality evidence + gate only.
+/// This type is carried beside [`ExportRequest`] on the
+/// evidence-aware entry points
+/// ([`crate::export::export_with_plugin_state_evidence`],
+/// [`crate::export::export_with_host_and_plugin_state_evidence`]) —
+/// never through [`ExportRequest::plugin_state`], whose legacy
+/// aggregate contract stays frozen. This slice does not instantiate
+/// plugins into the render graph; the recipe is quality evidence +
+/// gate only.
 #[derive(Clone, Debug)]
 pub struct PluginStateEvidenceRecipe {
     /// Save quality policy the evidence was produced under.
@@ -312,11 +326,14 @@ pub struct ExportRequest {
     pub max_block: u32,
     /// Offline support level clip renderers report.
     pub clip_support: OfflineRenderSupport,
-    /// Plugin-state evidence recipe (TIM-04). `None` = the export
+    /// Plugin-state quality recipe (TIM-04). `None` = the export
     /// makes no plugin-state claim; `Some` under `Strict` is a
-    /// fail-closed preflight gate on the evidence's per-processor
-    /// `exact_eligible()`.
-    pub plugin_state: Option<PluginStateEvidenceRecipe>,
+    /// fail-closed preflight gate on the evidence's
+    /// `exact_eligible()`. Per-processor evidence travels through the
+    /// evidence-aware entry points instead — combining this field
+    /// with [`PluginStateEvidenceRecipe`] input is a preflight
+    /// failure, never a merged claim.
+    pub plugin_state: Option<PluginStateRecipe>,
 }
 
 /// A custom muxer constructor over the borrowed staged file.

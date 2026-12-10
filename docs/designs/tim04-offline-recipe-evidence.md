@@ -4,7 +4,7 @@ type: "design"
 status: "approved"
 title: "sv128 TIM-04 offline recipe plugin-state evidence design"
 created: "2026-12-10"
-updated: "2026-12-10"
+updated: "2026-12-11"
 owners: ["scarecrow173"]
 relations:
   source:
@@ -19,7 +19,7 @@ relations:
 
 `synvelis-project` は plugin state の capture、save、manifest、receipt、restore 契約を所有する。`PluginStateEvidence` はその保存済み per-processor outcome を recipe 面へ投影する型であり、capture identity・binding provenance・quality class・blob digest・external dependency evidence を持つが、store/port の diagnostic detail は持たない。diagnostic は persisted `PluginStateRecord` 側に残る。
 
-`synvelis-render` は offline export recipe とその preflight gate を所有する。`ExportRequest.plugin_state` / `ExportReceipt.plugin_state` は `PluginStateEvidenceRecipe` を運び、policy・per-processor evidence records・manifest digest を持つ。`records` が唯一の authoritative payload であり、集約 `PluginStateQualitySummary` は `summary()` が `records` から `PluginStateQualitySummary::of_evidence` で都度導出する — 集計を別途保持する mirror field は存在せず、公開 field の独立 mutation で evidence と集計が乖離することは構造的にありえない。records 導入前の公開 shape `PluginStateRecipe { policy, evidence, manifest_digest }` は additive API 維持のため変更せず残す — 既存 consumer の struct literal 構築と field 読み取りを壊さない。aggregate-only の `PluginStateRecipe` は per-processor coverage を証明できないため `plugin_state` field の対象外であり、Strict gate は `PluginStateEvidenceRecipe` のみを検査する。
+`synvelis-render` は offline export recipe とその preflight gate を所有する。公開契約 `ExportRequest.plugin_state` / `ExportReceipt.plugin_state` は main の aggregate `PluginStateRecipe { policy, evidence, manifest_digest }` をそのまま運び、field・型・構築・読み取りは凍結されている — additive API 維持のため shape を変更しない。per-processor evidence は `PluginStateEvidenceRecipe { policy, records: Vec<PluginStateEvidence>, manifest_digest }` として request の隣に運ぶ additive API であり、専用 entry point `export_with_plugin_state_evidence` / `export_with_host_and_plugin_state_evidence` が `EvidenceExportOutcome` / `EvidenceExportReceipt { export: ExportReceipt, plugin_state }` を返す。`records` が唯一の authoritative payload であり、集約 `PluginStateQualitySummary` は `summary()` が `records` から `PluginStateQualitySummary::of_evidence` で都度導出する — 集計を別途保持する mirror field は存在せず、公開 field の独立 mutation で evidence と集計が乖離することは構造的にありえない。一回の呼び出しが運べる plugin-state quality model は一つだけであり、evidence recipe と legacy `plugin_state` field の同時指定は preflight が拒否する — 二つの正本が一つの export で矛盾することはない。Legacy API と evidence-aware API は同一の Render Engine（`run`）を共有し、`EvidenceExportReceipt.export` は legacy entry point が返す receipt と同一である。
 
 ## Data shape
 
@@ -29,13 +29,15 @@ relations:
 
 ## Preflight gate
 
-`preflight_plugin_state` は `preflight_static` の一部として、destination へ一切触れる前に評価される。`Standard` policy は gate せず、receipt が evidence を verbatim に記録する。`Strict` policy は次をすべて要求し、いずれかの違反で `PreflightError::PluginStateQuality` により export を拒否する。
+`preflight_static` は従来通り `ExportRequest.plugin_state` の aggregate `PluginStateRecipe` を `preflight_plugin_state` で検査する — この legacy 契約は変更しない。evidence-aware entry point は `preflight_static_with_plugin_state_evidence` を通り、まず evidence recipe と legacy field の同時指定を `PreflightError::PluginStateQuality` で拒否し（ambiguity fail-closed）、続いて `preflight_plugin_state_evidence` が policy を評価する。いずれの gate も destination へ一切触れる前、すなわち staging・publish の前に発火する。`Standard` policy は gate せず、receipt が evidence を verbatim に記録する。`Strict` policy は次をすべて要求し、いずれかの違反で export を拒否する。
 
-1. evidence の `processor_id` に重複がない。
-2. project の全 processor に対し、exactly one の evidence record が存在する。件数一致ではなく processor identity による coverage であり、project に存在しない processor を名指す record も拒否する。
-3. 各 record が `exact_eligible()` である。`Captured` + `Quiescent`/`Coordinated` + exact-restorable external dependency evidence のみが exact であり、`BestEffort`、`Unsupported`、`Failed`、unknown/non-exact dependency evidence は拒否する。
-4. `Captured` record が capture-time binding を持つ。binding 不在の exact claim は stale かどうかを証明できないため拒否する。
-5. project 側 processor binding が `ProcessorBinding::Resolved(plugin)` であり、evidence binding の `descriptor`/`version`/`capability_revision` が `PluginRef` の authored identity と一致する。`Unresolved` binding、version ズレ、capability revision ズレは stale evidence として拒否する。
+1. `manifest_digest` が存在する — 公開 manifest に紐付かない evidence は blob を特定できず、exact-restorable を証明できない。
+2. evidence の `processor_id` に重複がない。
+3. 各 record の `project_revision` が render 対象 snapshot の `live_revision` と一致する — 別 revision で capture された state は rendered project を記述しない。
+4. project の全 processor に対し、exactly one の evidence record が存在する。期待集合は evidence 自身ではなく `snapshot.project.routing.processors` から取る独立した正本であり、件数一致ではなく processor identity による coverage である。project に存在しない processor を名指す record も拒否する。processor を持たない project への空 records は vacuous pass せず、plugin 非使用 project の一律 reject も行わない。
+5. 各 record が `exact_eligible()` である。`Captured` + `Quiescent`/`Coordinated` + exact-restorable external dependency evidence のみが exact であり、`BestEffort`、`Unsupported`、`Failed`、unknown/non-exact dependency evidence は拒否する。
+6. `Captured` record が capture-time binding を持つ。binding 不在の exact claim は stale かどうかを証明できないため拒否する。
+7. project 側 processor binding が `ProcessorBinding::Resolved(plugin)` であり、evidence binding の `descriptor`/`version`/`capability_revision` が `PluginRef` の authored identity と一致する。`Unresolved` binding、version ズレ、capability revision ズレは stale evidence として拒否する。
 
 binding 照合は authored identity（descriptor/version/capability_revision）に限定する。`host_runtime_instance` と `graph_generation` は揮発性の runtime 事実であり、restore admission と同じく acoustic identity 判定には使わない。
 

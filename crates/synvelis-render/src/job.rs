@@ -13,7 +13,7 @@ use synvelis_project::RoutingSourceMap;
 
 use crate::error::ExportError;
 use crate::snapshot::SnapshotIds;
-use crate::spec::PluginStateEvidenceRecipe;
+use crate::spec::{PluginStateEvidenceRecipe, PluginStateRecipe};
 use crate::verify::VerifiedOutput;
 
 /// Cooperative job controls handed to the driver — `Progress` counts
@@ -111,10 +111,31 @@ pub struct ExportReceipt {
     /// What the independent reopen observed — always present on
     /// `Completed`.
     pub verified: VerifiedOutput,
-    /// Plugin-state evidence recipe (TIM-04), recorded verbatim —
-    /// `Some` only when the request carried a recipe. A `Standard`
-    /// recipe's degraded evidence stays visible here; it is never
-    /// upgraded to an exact claim.
+    /// Plugin-state quality recipe evidence (TIM-04), recorded
+    /// verbatim — `Some` only when the request carried a recipe.
+    /// A `Standard` recipe's degraded evidence stays visible here;
+    /// it is never upgraded to an exact claim.
+    pub plugin_state: Option<PluginStateRecipe>,
+}
+
+/// Terminal receipt of a completed evidence-aware export — the
+/// legacy [`ExportReceipt`] plus the per-processor plugin-state
+/// evidence recipe carried beside the request.
+///
+/// The evidence-aware entry points reject a request that also sets
+/// [`crate::spec::ExportRequest::plugin_state`], so the two quality
+/// models never coexist inside one receipt: `export.plugin_state` is
+/// the legacy aggregate view (`None` on this path) and `plugin_state`
+/// here is the authoritative per-processor records.
+#[derive(Debug)]
+pub struct EvidenceExportReceipt {
+    /// The completed export receipt — identical to what the legacy
+    /// `export` entry points produce for the same request.
+    pub export: ExportReceipt,
+    /// Per-processor plugin-state evidence recipe (TIM-04), recorded
+    /// verbatim — `Some` only when the caller supplied a recipe. A
+    /// `Standard` recipe's degraded evidence stays visible here; it
+    /// is never upgraded to an exact claim.
     pub plugin_state: Option<PluginStateEvidenceRecipe>,
 }
 
@@ -144,6 +165,41 @@ pub enum ExportOutcome {
 }
 
 impl ExportOutcome {
+    /// `true` when reopen-verified and published.
+    #[must_use]
+    pub const fn is_completed(&self) -> bool {
+        matches!(self, Self::Completed { .. })
+    }
+}
+
+/// Terminal outcome of the evidence-aware export entry points —
+/// mirrors [`ExportOutcome`] with [`EvidenceExportReceipt`] on
+/// `Completed`. `Partial` never reaches `Completed`: a failed render
+/// carries the stage-typed error, a cancelled one the phase — only a
+/// reopened, published file yields `Completed`.
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum EvidenceExportOutcome {
+    /// Reopen-verified and published.
+    Completed {
+        /// The terminal receipt.
+        receipt: Box<EvidenceExportReceipt>,
+    },
+    /// A typed stage failure — no receipt, nothing published.
+    Failed {
+        /// Where it died.
+        stage: ExportStage,
+        /// The typed failure.
+        error: ExportError,
+    },
+    /// Cooperative cancellation landed at a phase boundary.
+    Cancelled {
+        /// `prepare`/`process`/`drain`/`finalize`/`verify`/`publish`.
+        phase: &'static str,
+    },
+}
+
+impl EvidenceExportOutcome {
     /// `true` when reopen-verified and published.
     #[must_use]
     pub const fn is_completed(&self) -> bool {

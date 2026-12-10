@@ -7,14 +7,14 @@
 use std::collections::BTreeMap;
 
 use synvelis_project::{
-    PluginStateEvidence, PluginStateOutcome, Processor, ProcessorBinding, ProcessorId, SourceId,
-    SourceState, StateQualityPolicy,
+    PluginStateEvidence, PluginStateOutcome, ProcessorBinding, ProcessorId, SourceId, SourceState,
+    StateQualityPolicy,
 };
 
 use crate::error::PreflightError;
 use crate::prepare::OpenedSource;
 use crate::snapshot::RenderSnapshot;
-use crate::spec::{ExportRequest, TailPolicy};
+use crate::spec::{ExportRequest, PluginStateEvidenceRecipe, TailPolicy};
 use ruviform_audio_core::AudioFormat;
 
 /// Static checks needing no decoder: range geometry, tail
@@ -97,7 +97,7 @@ pub fn preflight_static(
             detail: format!("emitted data would exceed the RIFF limit ({bytes} B)"),
         });
     }
-    preflight_plugin_state(request, &snapshot.project.routing.processors)?;
+    preflight_plugin_state(request, snapshot.project.routing.processors.len() as u64)?;
     // Source registration + verification gates — Missing Source and
     // Unverified Source are preflight failures, never silent skips.
     for clip in snapshot.project.clips.values() {
@@ -128,36 +128,105 @@ pub fn preflight_static(
     Ok(())
 }
 
-/// TIM-04 plugin-state recipe gate: `Strict` demands exact-eligible
-/// per-processor evidence covering exactly the rendered project's
-/// processors — one record per processor, exact capture quality,
-/// exact external dependency evidence, and a capture-time binding
-/// identity that still matches the project's authored plugin ref.
-/// Degraded, missing, duplicated, stale or coverage-mismatched
-/// evidence refuses the export before any output byte exists.
-/// `Standard` passes — the receipt records the evidence verbatim.
+/// Evidence-aware variant of [`preflight_static`]: the same static
+/// checks plus the per-processor plugin-state evidence gate carried
+/// beside the request — the companion-input shape
+/// [`crate::export::export_with_plugin_state_evidence`] uses so
+/// [`ExportRequest`]'s public fields stay frozen.
+///
+/// `plugin_state` and [`ExportRequest::plugin_state`] are mutually
+/// exclusive: one call carries exactly one plugin-state quality
+/// model, so the aggregate legacy summary and the per-processor
+/// records can never disagree inside a single export.
+///
+/// # Errors
+/// The first [`PreflightError`] encountered, in the contract order —
+/// an ambiguous plugin-state input is refused before any other check.
+pub fn preflight_static_with_plugin_state_evidence(
+    snapshot: &RenderSnapshot,
+    request: &ExportRequest,
+    plugin_state: Option<&PluginStateEvidenceRecipe>,
+) -> Result<(), PreflightError> {
+    if plugin_state.is_some() && request.plugin_state.is_some() {
+        return Err(PreflightError::PluginStateQuality {
+            detail: "plugin-state evidence recipe cannot be combined with \
+                     the legacy plugin_state recipe"
+                .into(),
+        });
+    }
+    preflight_static(snapshot, request)?;
+    let Some(recipe) = plugin_state else {
+        return Ok(());
+    };
+    preflight_plugin_state_evidence(snapshot, recipe)
+}
+
+/// TIM-04 plugin-state recipe gate (legacy aggregate contract):
+/// `Strict` demands exact-eligible evidence covering exactly the
+/// project's processors; degraded, missing, inconsistent, or
+/// coverage-mismatched evidence refuses the export before any output
+/// byte exists. `Standard` passes — the receipt records the evidence
+/// verbatim.
 fn preflight_plugin_state(
     request: &ExportRequest,
-    processors: &BTreeMap<ProcessorId, Processor>,
+    expected_processors: u64,
 ) -> Result<(), PreflightError> {
     let Some(recipe) = &request.plugin_state else {
         return Ok(());
     };
+    if recipe.policy == StateQualityPolicy::Strict
+        && !recipe
+            .evidence
+            .exact_eligible_for_processors(expected_processors)
+    {
+        return Err(PreflightError::PluginStateQuality {
+            detail: format!(
+                concat!(
+                    "strict offline recipe but plugin state evidence is not exact coverage ",
+                    "(evidence: {} processors, {} exact, {} degraded, {} unsupported, ",
+                    "{} failed; project processors: {})"
+                ),
+                recipe.evidence.processors,
+                recipe.evidence.exact,
+                recipe.evidence.degraded,
+                recipe.evidence.unsupported,
+                recipe.evidence.failed,
+                expected_processors,
+            ),
+        });
+    }
+    Ok(())
+}
+
+/// TIM-04 per-processor plugin-state evidence gate: `Strict` demands
+/// exact-eligible evidence covering exactly the rendered project's
+/// processors — one record per processor, exact capture quality,
+/// exact external dependency evidence, a published-manifest digest,
+/// a capture-time binding identity that still matches the project's
+/// authored plugin ref, and a capture project revision equal to the
+/// rendered snapshot's. Degraded, missing, duplicated, stale or
+/// coverage-mismatched evidence refuses the export before any output
+/// byte exists. `Standard` passes — the receipt records the evidence
+/// verbatim.
+fn preflight_plugin_state_evidence(
+    snapshot: &RenderSnapshot,
+    recipe: &PluginStateEvidenceRecipe,
+) -> Result<(), PreflightError> {
     if recipe.policy != StateQualityPolicy::Strict {
         return Ok(());
     }
-    let mut seen = BTreeMap::new();
-    for record in &recipe.records {
-        if seen.insert(record.processor_id, record).is_some() {
-            return Err(PreflightError::PluginStateQuality {
-                detail: format!(
-                    "strict offline recipe but plugin state evidence duplicates processor {}",
-                    record.processor_id
-                ),
-            });
-        }
+    // Strict exactness requires evidence tied to a published
+    // manifest: without the manifest digest the captured blobs cannot
+    // be located, so the records cannot prove exact-restorable state.
+    if recipe.manifest_digest.is_none() {
+        return Err(PreflightError::PluginStateQuality {
+            detail: "strict offline recipe but plugin state evidence carries \
+                     no manifest digest"
+                .into(),
+        });
     }
-    for processor in processors.values() {
+    let seen = index_evidence_records(snapshot, recipe)?;
+    for processor in snapshot.project.routing.processors.values() {
         let Some(&record) = seen.get(&processor.id) else {
             return Err(PreflightError::PluginStateQuality {
                 detail: format!(
@@ -212,8 +281,46 @@ fn preflight_plugin_state(
             });
         }
     }
+    Ok(())
+}
+
+/// Record-side Strict checks: no duplicate `processor_id`, every
+/// record's `project_revision` equal to the rendered snapshot's live
+/// revision, and no record naming a processor the project does not
+/// have. Returns the records indexed by processor id for the
+/// coverage pass.
+fn index_evidence_records<'a>(
+    snapshot: &RenderSnapshot,
+    recipe: &'a PluginStateEvidenceRecipe,
+) -> Result<BTreeMap<ProcessorId, &'a PluginStateEvidence>, PreflightError> {
+    let expected_revision = snapshot.ids.live_revision.0;
+    let mut seen = BTreeMap::new();
     for record in &recipe.records {
-        if !processors.contains_key(&record.processor_id) {
+        if seen.insert(record.processor_id, record).is_some() {
+            return Err(PreflightError::PluginStateQuality {
+                detail: format!(
+                    "strict offline recipe but plugin state evidence duplicates processor {}",
+                    record.processor_id
+                ),
+            });
+        }
+        if record.project_revision != expected_revision {
+            return Err(PreflightError::PluginStateQuality {
+                detail: format!(
+                    concat!(
+                        "strict offline recipe but plugin state evidence for {} ",
+                        "was captured at project revision {} != rendered revision {}"
+                    ),
+                    record.processor_id, record.project_revision, expected_revision,
+                ),
+            });
+        }
+        if !snapshot
+            .project
+            .routing
+            .processors
+            .contains_key(&record.processor_id)
+        {
             return Err(PreflightError::PluginStateQuality {
                 detail: format!(
                     "strict offline recipe but plugin state evidence names processor {} absent from the project",
@@ -222,7 +329,7 @@ fn preflight_plugin_state(
             });
         }
     }
-    Ok(())
+    Ok(seen)
 }
 
 /// Why one evidence record cannot support an exact offline claim —
