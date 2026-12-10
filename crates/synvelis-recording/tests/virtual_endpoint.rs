@@ -1222,9 +1222,12 @@ mod virtual_lane {
 
     /// `PunchInLoop` gate の期待 session coverage を `GateScheduler` と
     /// 同一の `tick_to_media` 権威で計算する。戻り値は pass 昇順の
-    /// `(session_in, session_out)` 半開区間（最終 pass は
-    /// `session_end` で clamp）。
-    fn punch_gate_windows(plan: &PreparedRecordingPlan, sample_rate: u32) -> Vec<(i64, i64)> {
+    /// `(session_in, session_out)` 半開区間（`session_out` は
+    /// `session_end` で clamp 済み）と punch 区間の frame 長。
+    fn punch_gate_windows(
+        plan: &PreparedRecordingPlan,
+        sample_rate: u32,
+    ) -> (Vec<(i64, i64)>, i64) {
         let frame_of = |tick: MusicalTick| {
             plan.mapping
                 .tick_to_media(tick, 1, sample_rate)
@@ -1256,16 +1259,55 @@ mod virtual_lane {
             pass += 1;
             assert!(pass < 10_000, "gate window runaway");
         }
-        windows
+        (windows, out_off - in_off)
     }
 
-    /// pass ごとの span が punch project 区間 `[punch_in, punch_out)`
-    /// を正確に被覆することを確認する。
-    fn assert_gate_pass_projects(spans: &[JournalSpan], passes: usize) {
-        for pass in 0..passes {
+    /// `spans`（`session_start` 昇順）が `expected` の各 window を
+    /// 隙間・重複・はみ出しなく cover し、window 番号がそのまま
+    /// `pass_index` であることを検証する。loop pass は project tick
+    /// 範囲が全 pass で同一のため、project oracle だけでは pass
+    /// index の取り違えを検出できない — session window との対応で
+    /// 縛る。
+    fn assert_gate_pass_binding(spans: &[JournalSpan], expected: &[(i64, i64)]) {
+        let mut idx = 0_usize;
+        for (pass, &(start, end)) in expected.iter().enumerate() {
+            let want = u32::try_from(pass).expect("pass index");
+            let mut cur = start;
+            while cur < end {
+                let Some(span) = spans.get(idx) else {
+                    panic!("missing span covering session {cur}..{end} (pass {pass})");
+                };
+                assert_eq!(
+                    span.session_start, cur,
+                    "gap/overlap before session {cur} (span {span:?})"
+                );
+                assert_eq!(
+                    span.pass_index, want,
+                    "window [{start},{end}) pass {pass} span {span:?}"
+                );
+                cur = span.session_start + i64::from(span.frame_count);
+                assert!(cur <= end, "span overruns window end {end}: {span:?}");
+                idx += 1;
+            }
+        }
+        assert_eq!(idx, spans.len(), "unexpected extra spans: {spans:?}");
+    }
+
+    /// pass ごとの span が期待 project 区間を正確に被覆することを
+    /// 確認する。完走 pass（記録 frame 数 = `punch_len`）は
+    /// `project_out == punch_out` を要求し、`session_end` で
+    /// clamp された pass は `GateScheduler` と同じ線形補間の終端を
+    /// 期待する。
+    fn assert_gate_pass_projects(
+        spans: &[JournalSpan],
+        expected_windows: &[(i64, i64)],
+        punch_len: i64,
+    ) {
+        for (pass, &(w_in, w_out)) in expected_windows.iter().enumerate() {
+            let want = u32::try_from(pass).expect("pass index");
             let pass_spans: Vec<&JournalSpan> = spans
                 .iter()
-                .filter(|span| span.pass_index == u32::try_from(pass).expect("pass index"))
+                .filter(|span| span.pass_index == want)
                 .collect();
             assert!(!pass_spans.is_empty(), "pass {pass} has no spans");
             let in_min = pass_spans
@@ -1279,18 +1321,18 @@ mod virtual_lane {
                 .max()
                 .expect("project_out");
             assert_eq!(in_min, GATE_PUNCH_IN_TICK, "pass {pass} project_in");
-            assert!(
-                out_max <= GATE_PUNCH_OUT_TICK && out_max > in_min,
-                "pass {pass} project_out {out_max} outside punch region"
-            );
-            // 最終 window のみ session_end で clamp されうる。先行
-            // pass は punch 区間を完走する。
-            if pass + 1 < passes {
-                assert_eq!(
-                    out_max, GATE_PUNCH_OUT_TICK,
-                    "full pass {pass} must reach punch_out"
-                );
-            }
+            // session_end clamp 時の project_out は gate.rs の
+            // interp_project と同じ切捨て線形補間で求める。
+            let recorded = w_out - w_in;
+            let expected_out = if recorded == punch_len {
+                GATE_PUNCH_OUT_TICK
+            } else {
+                let tick = i128::from(GATE_PUNCH_IN_TICK)
+                    + i128::from(recorded) * i128::from(GATE_PUNCH_OUT_TICK - GATE_PUNCH_IN_TICK)
+                        / i128::from(punch_len);
+                i64::try_from(tick).expect("project_out tick")
+            };
+            assert_eq!(out_max, expected_out, "pass {pass} project_out");
         }
     }
 
@@ -1375,7 +1417,7 @@ mod virtual_lane {
             max_block,
         );
         let session_frames = plan.session_end.value();
-        let expected_windows = punch_gate_windows(&plan, input_rate);
+        let (expected_windows, punch_len) = punch_gate_windows(&plan, input_rate);
         let expected_frames: i64 = expected_windows.iter().map(|(a, b)| b - a).sum();
         assert!(
             expected_frames > 0,
@@ -1469,9 +1511,9 @@ mod virtual_lane {
                 cap.replay.stop
             );
             let spans = all_journal_spans(&cap);
-            assert_session_coverage(&spans, &expected_windows);
+            assert_gate_pass_binding(&spans, &expected_windows);
             assert_source_contiguous(&spans, expected_frames);
-            assert_gate_pass_projects(&spans, expected_windows.len());
+            assert_gate_pass_projects(&spans, &expected_windows, punch_len);
             let checked = verify_capture_integrity(&cap, 1);
             assert_eq!(
                 checked,

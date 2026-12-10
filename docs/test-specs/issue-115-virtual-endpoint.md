@@ -4,7 +4,7 @@ type: "test-spec"
 status: "approved"
 title: "Issue #115 RCD-01 Consumer Virtual-WASAPI EXT-L3 検証仕様"
 created: "2026-11-25"
-updated: "2026-12-10"
+updated: "2026-12-11"
 owners: ["scarecrow173"]
 relations:
   source:
@@ -91,9 +91,14 @@ relations:
 
 - `PunchInLoop` の期待 coverage は `GateScheduler` と同一の
   `tick_to_media` 権威で計算し、pass 昇順の session 半開区間と一致する。
+- session window と `pass_index` の対応を検証する。window k（pass 昇順）
+  を被覆する span は全て `pass_index == k` を持つ。loop pass は project
+  tick 範囲が全 pass で同一のため、project 範囲 oracle だけでは pass
+  index の取り違えを検出できない。
 - pass ごとの span project 範囲は punch 区間 `[punch_in, punch_out)` に
   収まり、punch 先頭は `project_in == punch_in`、完走 pass は
-  `project_out == punch_out`（最終 pass のみ `session_end` clamp を許容）。
+  `project_out == punch_out`。`session_end` で clamp された pass のみ
+  `project_out` は clamp 位置の線形補間値を期待する。
 - `TapRecord` が arm/monitor/capturing を独立保持し、Arm Off + Monitor On
   の tap は writer・staging stream・commit payload のいずれも作らない。
 - gate media は punch 区間連結のため marker 間隔 oracle は課さず、
