@@ -28,8 +28,8 @@ use synvelis_project::{
 };
 use synvelis_render::{
     ExportError, ExportJob, ExportOutcome, ExportRequest, ExportStage, OfflineRenderSupport,
-    OutputHooks, PluginStateRecipe, PreflightError, RenderSnapshot, TailPolicy, export,
-    export_with_host, preflight::preflight_static,
+    OutputHooks, PluginStateEvidenceRecipe, PluginStateRecipe, PreflightError, RenderSnapshot,
+    TailPolicy, export, export_with_host, preflight::preflight_static,
 };
 
 static TEST_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -135,7 +135,7 @@ fn engine(rate: u32, channels: u16, block: usize) -> EngineConfig {
     }
 }
 
-fn request(destination: PathBuf, plugin_state: Option<PluginStateRecipe>) -> ExportRequest {
+fn request(destination: PathBuf, plugin_state: Option<PluginStateEvidenceRecipe>) -> ExportRequest {
     ExportRequest {
         engine: engine(48_000, 1, 256),
         range_start: 0,
@@ -279,11 +279,12 @@ fn exact_records(c: &ProjectController) -> Vec<PluginStateEvidence> {
         .collect()
 }
 
-fn recipe(policy: StateQualityPolicy, records: Vec<PluginStateEvidence>) -> PluginStateRecipe {
-    let evidence = PluginStateQualitySummary::of_evidence(&records);
-    PluginStateRecipe {
+fn recipe(
+    policy: StateQualityPolicy,
+    records: Vec<PluginStateEvidence>,
+) -> PluginStateEvidenceRecipe {
+    PluginStateEvidenceRecipe {
         policy,
-        evidence,
         records,
         manifest_digest: None,
     }
@@ -755,7 +756,7 @@ fn recipe_from_save_receipt_carries_structured_evidence() {
         reconciled: false,
     };
 
-    let recipe = PluginStateRecipe::from_save_receipt(&receipt, StateQualityPolicy::Strict);
+    let recipe = PluginStateEvidenceRecipe::from_save_receipt(&receipt, StateQualityPolicy::Strict);
     assert_eq!(recipe.policy, StateQualityPolicy::Strict);
     assert_eq!(recipe.manifest_digest, receipt.manifest_digest);
     assert_eq!(recipe.records.len(), 1);
@@ -767,6 +768,34 @@ fn recipe_from_save_receipt_carries_structured_evidence() {
     assert!(evidence.exact_eligible());
     // Diagnostics stay on the record — evidence never carries them.
     assert!(recipe.summary().exact_eligible());
-    // The compatibility aggregate mirrors the records-derived summary.
-    assert_eq!(recipe.evidence, recipe.summary());
+    // The aggregate is derived from the authoritative records — there
+    // is no stored mirror that could diverge from them.
+    assert_eq!(
+        recipe.summary(),
+        PluginStateQualitySummary::of_evidence(&recipe.records)
+    );
+}
+
+#[test]
+fn legacy_plugin_state_recipe_literal_still_compiles() {
+    // The pre-evidence public shape is frozen: existing consumers'
+    // `PluginStateRecipe { policy, evidence, manifest_digest }`
+    // literals and field reads must keep compiling (additive API).
+    let summary = PluginStateQualitySummary {
+        processors: 1,
+        exact: 1,
+        degraded: 0,
+        unsupported: 0,
+        failed: 0,
+    };
+    let digest = ContentDigest::sha256(b"manifest");
+    let recipe = PluginStateRecipe {
+        policy: StateQualityPolicy::Standard,
+        evidence: summary,
+        manifest_digest: Some(digest),
+    };
+    assert_eq!(recipe.policy, StateQualityPolicy::Standard);
+    assert_eq!(recipe.evidence.processors, 1);
+    assert!(recipe.evidence.exact_eligible());
+    assert_eq!(recipe.manifest_digest, Some(digest));
 }

@@ -21,34 +21,56 @@ use synvelis_project::{
 };
 
 /// Plugin-state quality evidence attached to an offline export
+/// recipe (TIM-04, issue #128) — the frozen aggregate-only shape.
+///
+/// The recipe carries the *observed* capture quality summary from a
+/// [`synvelis_project::PluginStateSession`] save/restore plus the
+/// manifest digest it came from.
+///
+/// This is the pre-evidence public shape, kept unchanged so existing
+/// consumers' `PluginStateRecipe { policy, evidence, manifest_digest }`
+/// literals and field reads keep compiling. [`ExportRequest`]'s
+/// `plugin_state` field carries [`PluginStateEvidenceRecipe`] — the
+/// per-processor form the Strict gate actually checks; an
+/// aggregate-only recipe cannot prove per-processor coverage and is
+/// not accepted there.
+#[derive(Clone, Debug)]
+pub struct PluginStateRecipe {
+    /// Save quality policy the evidence was produced under.
+    pub policy: StateQualityPolicy,
+    /// Aggregate capture-quality evidence.
+    pub evidence: PluginStateQualitySummary,
+    /// Content digest of the plugin-state manifest the evidence
+    /// came from (`None` when evidence was produced without a
+    /// published manifest, e.g. a rejected Strict save's summary).
+    pub manifest_digest: Option<ContentDigest>,
+}
+
+/// Per-processor plugin-state evidence attached to an offline export
 /// recipe (TIM-04, issue #128).
 ///
 /// The recipe carries the *observed* per-processor capture evidence —
 /// the structured [`PluginStateEvidence`] projection of a
 /// [`synvelis_project::PluginStateSession`] save — plus the manifest
-/// digest it came from. Under [`StateQualityPolicy::Strict`]
-/// preflight refuses the export unless every project processor has
-/// exactly one exact-eligible evidence record whose binding identity
-/// still matches the rendered project — a `BestEffort`/`Unsupported`/
-/// failed, missing, duplicated, stale or externally-unpinned record
-/// can never silently pass an exact offline requirement. Under
-/// `Standard` the evidence is recorded on the receipt verbatim — a
-/// conditional save is never reported as perfect reproduction.
+/// digest it came from. `records` is the single authoritative
+/// payload: [`Self::summary`] derives the aggregate
+/// [`PluginStateQualitySummary`] from it on every call, so no stored
+/// mirror can diverge from the records. Under
+/// [`StateQualityPolicy::Strict`] preflight refuses the export unless
+/// every project processor has exactly one exact-eligible evidence
+/// record whose binding identity still matches the rendered project —
+/// a `BestEffort`/`Unsupported`/failed, missing, duplicated, stale or
+/// externally-unpinned record can never silently pass an exact
+/// offline requirement. Under `Standard` the evidence is recorded on
+/// the receipt verbatim — a conditional save is never reported as
+/// perfect reproduction.
 ///
 /// This slice does not instantiate plugins into the render graph;
 /// the recipe is quality evidence + gate only.
 #[derive(Clone, Debug)]
-pub struct PluginStateRecipe {
+pub struct PluginStateEvidenceRecipe {
     /// Save quality policy the evidence was produced under.
     pub policy: StateQualityPolicy,
-    /// Aggregate capture-quality evidence — the compatibility mirror
-    /// of [`Self::records`] retained for the pre-evidence API shape.
-    /// The constructors populate it via
-    /// [`PluginStateQualitySummary::of_evidence`]; [`Self::summary`]
-    /// derives the same aggregate from `records`, which is the
-    /// authoritative per-processor source — prefer `records`/
-    /// `summary()` for new code.
-    pub evidence: PluginStateQualitySummary,
     /// Per-processor structured evidence, one record per captured
     /// processor — the authoritative payload the Strict preflight
     /// gate checks. The aggregate [`PluginStateQualitySummary`] is
@@ -60,7 +82,7 @@ pub struct PluginStateRecipe {
     pub manifest_digest: Option<ContentDigest>,
 }
 
-impl PluginStateRecipe {
+impl PluginStateEvidenceRecipe {
     /// Aggregate capture-quality summary implied by `records`.
     #[must_use]
     pub fn summary(&self) -> PluginStateQualitySummary {
@@ -72,12 +94,9 @@ impl PluginStateRecipe {
     /// manifest digest is carried verbatim.
     #[must_use]
     pub fn from_save_receipt(receipt: &PluginStateReceipt, policy: StateQualityPolicy) -> Self {
-        let records = receipt.evidences();
-        let evidence = PluginStateQualitySummary::of_evidence(&records);
         Self {
             policy,
-            evidence,
-            records,
+            records: receipt.evidences(),
             manifest_digest: receipt.manifest_digest,
         }
     }
@@ -89,12 +108,9 @@ impl PluginStateRecipe {
         manifest_digest: ContentDigest,
         policy: StateQualityPolicy,
     ) -> Self {
-        let records = manifest.evidences();
-        let evidence = PluginStateQualitySummary::of_evidence(&records);
         Self {
             policy,
-            evidence,
-            records,
+            records: manifest.evidences(),
             manifest_digest: Some(manifest_digest),
         }
     }
@@ -296,11 +312,11 @@ pub struct ExportRequest {
     pub max_block: u32,
     /// Offline support level clip renderers report.
     pub clip_support: OfflineRenderSupport,
-    /// Plugin-state quality recipe (TIM-04). `None` = the export
+    /// Plugin-state evidence recipe (TIM-04). `None` = the export
     /// makes no plugin-state claim; `Some` under `Strict` is a
-    /// fail-closed preflight gate on the evidence's
+    /// fail-closed preflight gate on the evidence's per-processor
     /// `exact_eligible()`.
-    pub plugin_state: Option<PluginStateRecipe>,
+    pub plugin_state: Option<PluginStateEvidenceRecipe>,
 }
 
 /// A custom muxer constructor over the borrowed staged file.
