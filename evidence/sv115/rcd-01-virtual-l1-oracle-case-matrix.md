@@ -181,3 +181,28 @@ physical・GUI（Option B）の gate が残るため **open 継続**。
   branch CI/Daily CI の区別を持って記録する。local Windows Pass は
   3OS branch CI Pass ではなく、merge 後 main target SHA の最終証拠は
   Coordinator が収集する integration gate として残る。
+
+## 2026-12-10 harness 拡張 — EXT-L3 scenario suite（実装済み・lane 未実行）
+
+- `crates/synvelis-recording/tests/virtual_endpoint.rs` の
+  `virtual_endpoint_records_through_production_recorder` を、1 pair
+  候補あたり 3 scenario の suite へ拡張した。oracle id は
+  `recorder-baseline-gate-failstop-v2`。
+  - `baseline`: 従来の stereo→2 mono round-trip（marker/RMS/latency、
+    journal verified prefix、commit→save→reload digest chain）を
+    そのまま維持。
+  - `gate`（VE-E2 相当）: `PunchInLoop` gate の pass ごと punch 区間が
+    sample 単位で journal span 化されること、`TapRecord` が
+    arm/monitor/capturing を独立保持し、Arm Off + Monitor On tap が
+    writer/staging stream/commit を作らないことを検証する。
+  - `failstop`（VE-E3 相当）: 極小 `callback_queue` + pump 停止で
+    `FAULT_QUEUE_FULL` を誘発し、verified prefix 凍結・capture-fault
+    marker・commit 層 recoverable 分離を検証する。
+- 共有 workflow `virtual-endpoint-consumer-acceptance.yml` の oracle
+  判定を `recorder-baseline-gate-failstop-v2` へ更新した。lane は
+  manual `workflow_dispatch` のままで、現時点では新 oracle id の
+  EXT-L3 Pass 証拠は存在しない（旧 pin `543dced7` の baseline Pass
+  は `marker-rms-journal-commit-reload-v1` の証拠であり転用しない）。
+- 残る未カバー: rate change / device loss / cancel / RT error の
+  virtual EXT-L3 case、GUI Option B、macOS/Linux、physical device。
+  これらは引き続き本 slice の対象外。

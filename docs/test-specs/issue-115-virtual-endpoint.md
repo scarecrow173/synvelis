@@ -4,7 +4,7 @@ type: "test-spec"
 status: "approved"
 title: "Issue #115 RCD-01 Consumer Virtual-WASAPI EXT-L3 検証仕様"
 created: "2026-11-25"
-updated: "2026-11-25"
+updated: "2026-12-10"
 owners: ["scarecrow173"]
 relations:
   source:
@@ -61,6 +61,8 @@ relations:
 | VE-U4 | NotRun/Fail 分類 | 同上 | pair 0 件は `NotProvisioned`、pair 1 件以上は `Candidates` に分類される | feature 非依存 pure test |
 | VE-N1 | endpoint 不在 fail-closed | `mise run test-recording-virtual-endpoint` | pair 不在なら terminal metadata `result=not-run` / `NOT_PROVISIONED` を出し、test/lane は exit 0 | endpoint 不在環境で必須 |
 | VE-E1 | EXT-L3 round-trip | 同上（endpoint provisioning 済み環境） | output callback→capture→Recorder→commit→save→reload が通り、marker/RMS/latency/journal/digest oracle が Pass | endpoint 不在環境では NotRun |
+| VE-E2 | EXT-L3 gate + Arm/Monitor | 同上 | PunchInLoop の pass ごと punch 区間が sample 単位で journal span 化され、Arm Off + Monitor On tap が writer/staging/commit を作らない | endpoint 不在環境では NotRun |
+| VE-E3 | EXT-L3 queue-full fail-stop | 同上 | 極小 callback_queue + pump 停止で `FAULT_QUEUE_FULL` が発火し、verified prefix が凍結・capture-fault marker が durable・commit 層が recoverable 分離する | endpoint 不在環境では NotRun |
 | VE-R1 | stale probe 現行化 | `mise run lint-recording-real-input` / compile | real-input lane が deterministic PCM fidelity の権威を virtual endpoint harness へ分離したことを正直に出力する | 非回帰 |
 
 ## Oracle detail
@@ -84,6 +86,27 @@ relations:
 - commit manifest entry、Project `Source.content_digest`、`Asset.digest` が
   save→reload 後も一致する。
 - reload 後 recommit は `AlreadyApplied`。
+
+### gate + Arm/Monitor oracle（VE-E2）
+
+- `PunchInLoop` の期待 coverage は `GateScheduler` と同一の
+  `tick_to_media` 権威で計算し、pass 昇順の session 半開区間と一致する。
+- pass ごとの span project 範囲は punch 区間 `[punch_in, punch_out)` に
+  収まり、punch 先頭は `project_in == punch_in`、完走 pass は
+  `project_out == punch_out`（最終 pass のみ `session_end` clamp を許容）。
+- `TapRecord` が arm/monitor/capturing を独立保持し、Arm Off + Monitor On
+  の tap は writer・staging stream・commit payload のいずれも作らない。
+- gate media は punch 区間連結のため marker 間隔 oracle は課さず、
+  非 finite sample・marker 個数・RMS band のみ確認する。
+
+### queue-full fail-stop oracle（VE-E3）
+
+- pump 停止中に `FAULT_QUEUE_FULL` が発火する（15s 以内）。
+- fault 後の pump で journal span 合計が凍結され、以後の入力は記録
+  されない（verified prefix 保持）。
+- `capture-fault` marker が durable に残り、detail が fault bits を含む。
+- `build_payload` が全 faulted stream を `capture-fault:` reason の
+  recoverable に分離し、stream/pass payload は空になる。
 
 ## Fail-closed vocabulary
 
