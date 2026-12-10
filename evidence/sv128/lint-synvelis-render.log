@@ -1,9 +1,5 @@
 [lint] $ if [ "$#" -lt 1 ]; then
-    Checking synvelis-project v0.1.0 (G:\orca\workspaces\synvelis\sv128-plugin-state\crates\synvelis-project)
-    Checking synvelis-library v0.1.0 (G:\orca\workspaces\synvelis\sv128-plugin-state\crates\synvelis-library)
-    Checking synvelis-recording v0.1.0 (G:\orca\workspaces\synvelis\sv128-plugin-state\crates\synvelis-recording)
-    Checking synvelis-player v0.1.0 (G:\orca\workspaces\synvelis\sv128-plugin-state\crates\synvelis-player)
-    Checking synvelis-render v0.1.0 (G:\orca\workspaces\synvelis\sv128-plugin-state\crates\synvelis-render)
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 9.62s
-mbx[cache]: 2 hits, 2 misses, 17 not looked up, 18 incremental; 0 B downloaded, 0 B uploaded, 13.5 KiB stored locally
-mbx[savings]: 28.3 TiB logical of target/ had outlived its checkouts. it has been dealt with.
+    Checking synvelis-render v0.1.0 (G:\orca\workspaces\synvelis\sv961-additive-api\crates\synvelis-render)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 5.63s
+mbx[cache]: 0 hits, 2 misses, 16 not looked up, 18 incremental; 0 B downloaded, 0 B uploaded, 0 B stored locally
+mbx[savings]: 1.3 TiB shared among checkouts that each believe they are an only child.

@@ -1,139 +1,8 @@
 [test] $ cargo test --locked -p synvelis-render
-   Compiling num-traits v0.2.19
-   Compiling cfg-if v1.0.5
-   Compiling bitflags v2.13.2
-   Compiling log v0.4.35
-   Compiling proc-macro2 v1.0.107
-   Compiling quote v1.0.47
-   Compiling strength_reduce v0.2.4
-   Compiling lazy_static v1.5.1
-   Compiling bytemuck v1.25.2
-   Compiling smallvec v1.16.5
-   Compiling rustversion v1.0.23
-   Compiling zerocopy v0.8.63
-   Compiling windows_x86_64_msvc v0.34.0
-   Compiling windows-sys v0.61.2
-   Compiling version_check v0.9.5
-   Compiling regex-lite v0.1.9
-   Compiling rtrb v0.4.1
-   Compiling shlex v2.0.1
-   Compiling getrandom v0.2.17
-   Compiling generic-array v0.14.7
-   Compiling rand_core v0.6.4
-   Compiling find-msvc-tools v0.1.15
-   Compiling typenum v1.20.1
-   Compiling cc v1.11.1
-   Compiling ring v0.17.14
-   Compiling ruviform-io-file v0.1.0 (https://github.com/scarecrow173/ruviform.git#b2526842)
-mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\b252684\crates\ruviform-io-file\src\lib.rs
-   Compiling ruviform-media-io v0.1.0 (https://github.com/scarecrow173/ruviform.git#b2526842)
-   Compiling fearless_simd v1.2.0
-   Compiling zeroize v1.9.1
-   Compiling clap-sys v0.5.0
-   Compiling libloading v0.8.9
-   Compiling untrusted v0.9.0
-   Compiling audio_thread_priority v0.38.0
-mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\b252684\crates\ruviform-io-file\src\lib.rs
-   Compiling extended v0.1.0
-mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\b252684\crates\ruviform-media-io\src\lib.rs
-   Compiling rustls v0.23.46
-mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\b252684\crates\ruviform-media-io\src\lib.rs
-   Compiling cpufeatures v0.2.17
-   Compiling rustls-pki-types v1.15.1
-   Compiling clack-common v0.2.0
-   Compiling schannel v0.1.30
-   Compiling com-scrape-types v0.1.1
-   Compiling subtle v2.6.1
-   Compiling once_cell v1.21.4
-   Compiling windows v0.34.0
-   Compiling ruviform-io-wav v0.1.0 (https://github.com/scarecrow173/ruviform.git#b2526842)
-   Compiling vst3 v0.3.0
-   Compiling rustls-native-certs v0.8.5
-   Compiling ppv-lite86 v0.2.21
-   Compiling crypto-common v0.1.7
-   Compiling block-buffer v0.10.4
-   Compiling clack-host v0.2.0
-   Compiling clack-plugin v0.2.0
-mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\b252684\crates\ruviform-io-wav\src\lib.rs
-   Compiling arc-swap v1.9.3
-   Compiling rand_chacha v0.3.1
-   Compiling win-sys v0.3.1
-   Compiling digest v0.10.7
-   Compiling syn v3.0.9
-   Compiling rand v0.8.8
-   Compiling clack-extensions v0.2.0
-   Compiling sha2 v0.10.9
-   Compiling shared_memory v0.12.4
-   Compiling fearless_simd_macros v0.1.0
-   Compiling serde_derive v1.0.229
-   Compiling ruviform-plugin-export v0.1.0 (https://github.com/scarecrow173/ruviform.git#b2526842)
-mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\b252684\crates\ruviform-plugin-export\src\lib.rs
-   Compiling serde v1.0.229
-   Compiling ruviform-rt v0.1.0 (https://github.com/scarecrow173/ruviform.git#b2526842)
-mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\b252684\crates\ruviform-io-wav\src\lib.rs
-mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\b252684\crates\ruviform-rt\src\lib.rs
-   Compiling ruviform-observability v0.1.0 (https://github.com/scarecrow173/ruviform.git#b2526842)
-   Compiling ruviform-exec v0.1.0 (https://github.com/scarecrow173/ruviform.git#b2526842)
-   Compiling ruviform-media-reader v0.1.0 (https://github.com/scarecrow173/ruviform.git#b2526842)
-mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\b252684\crates\ruviform-observability\src\lib.rs
-mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\b252684\crates\ruviform-exec\src\lib.rs
-mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\b252684\crates\ruviform-media-reader\src\lib.rs
-mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\b252684\crates\ruviform-rt\src\lib.rs
-   Compiling num-integer v0.1.47
-   Compiling num-complex v0.4.6
-   Compiling synvelis-project v0.1.0 (G:\orca\workspaces\synvelis\sv128-plugin-state\crates\synvelis-project)
-   Compiling transpose v0.2.3
-   Compiling primal-check v0.3.4
-   Compiling rustfft v6.4.1
-mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\b252684\crates\ruviform-exec\src\lib.rs
-mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\b252684\crates\ruviform-media-reader\src\lib.rs
-mbx[warning]: build-script result was not stored: build-script stdout is not UTF-8: invalid utf-8 sequence of 1 bytes from index 5555
-mbx[warning]: rustc cache bypassed: failed to read Cargo's build-script declarations: stream did not contain valid UTF-8
-   Compiling ruviform-plugin-host v0.1.0 (https://github.com/scarecrow173/ruviform.git#b2526842)
-mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\b252684\crates\ruviform-plugin-export\src\lib.rs
-   Compiling ruviform-plugin-vst3 v0.1.0 (https://github.com/scarecrow173/ruviform.git#b2526842)
-   Compiling ruviform-plugin-clap v0.1.0 (https://github.com/scarecrow173/ruviform.git#b2526842)
-   Compiling synvelis-recording v0.1.0 (G:\orca\workspaces\synvelis\sv128-plugin-state\crates\synvelis-recording)
-mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\b252684\crates\ruviform-plugin-host\src\lib.rs
-mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\b252684\crates\ruviform-observability\src\lib.rs
-   Compiling rustls-webpki v0.103.16
-mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\b252684\crates\ruviform-plugin-host\src\lib.rs
-   Compiling ruviform-math v0.1.0 (https://github.com/scarecrow173/ruviform.git#b2526842)
-mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\b252684\crates\ruviform-math\src\lib.rs
-   Compiling symphonia-core v0.6.1
-   Compiling ruviform-dsp v0.1.0 (https://github.com/scarecrow173/ruviform.git#b2526842)
-mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\b252684\crates\ruviform-dsp\src\lib.rs
-   Compiling symphonia-metadata v0.6.1
-   Compiling symphonia-codec-pcm v0.6.1
-   Compiling symphonia-codec-adpcm v0.6.1
-   Compiling symphonia-common v0.6.1
-   Compiling symphonia-format-riff v0.6.1
-   Compiling symphonia-codec-vorbis v0.6.1
-   Compiling symphonia-format-mkv v0.6.1
-   Compiling symphonia-format-ogg v0.6.1
-   Compiling symphonia-bundle-flac v0.6.1
-   Compiling ruviform-audio-analysis v0.1.0 (https://github.com/scarecrow173/ruviform.git#b2526842)
-   Compiling symphonia v0.6.1
-mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\b252684\crates\ruviform-audio-analysis\src\lib.rs
-   Compiling ruviform-io-symphonia v0.1.0 (https://github.com/scarecrow173/ruviform.git#b2526842)
-mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\b252684\crates\ruviform-io-symphonia\src\lib.rs
-   Compiling ruviform-audio v0.1.0 (https://github.com/scarecrow173/ruviform.git#b2526842)
-mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\b252684\crates\ruviform-audio\src\lib.rs
-mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\b252684\crates\ruviform-dsp\src\lib.rs
-mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\b252684\crates\ruviform-audio-analysis\src\lib.rs
-mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\b252684\crates\ruviform-math\src\lib.rs
-mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\b252684\crates\ruviform-io-symphonia\src\lib.rs
-   Compiling synvelis-library v0.1.0 (G:\orca\workspaces\synvelis\sv128-plugin-state\crates\synvelis-library)
-   Compiling ruviform-audio-plugin-bridge v0.1.0 (https://github.com/scarecrow173/ruviform.git#b2526842)
-mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\b252684\crates\ruviform-audio-plugin-bridge\src\lib.rs
-mbx[progress]: 15s elapsed; 76 hits, 17 misses, 4 bypassed, 1 not looked up; ~1m 55s compiler work saved
-mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\b252684\crates\ruviform-audio\src\lib.rs
-mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\b252684\crates\ruviform-audio-plugin-bridge\src\lib.rs
-   Compiling synvelis-player v0.1.0 (G:\orca\workspaces\synvelis\sv128-plugin-state\crates\synvelis-player)
-   Compiling synvelis-render v0.1.0 (G:\orca\workspaces\synvelis\sv128-plugin-state\crates\synvelis-render)
-mbx[progress]: 30s elapsed; 76 hits, 20 misses, 4 bypassed, 3 not looked up; ~1m 55s compiler work saved
-mbx[progress]: 45s elapsed; 76 hits, 20 misses, 4 bypassed, 17 not looked up; ~1m 55s compiler work saved
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 52.31s
+   Compiling synvelis-render v0.1.0 (G:\orca\workspaces\synvelis\sv961-additive-api\crates\synvelis-render)
+mbx[progress]: 15s elapsed; 0 hits, 2 misses, 0 bypassed, 15 not looked up; ~0s compiler work saved
+mbx[progress]: 30s elapsed; 0 hits, 2 misses, 0 bypassed, 15 not looked up; ~0s compiler work saved
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 40.69s
      Running unittests src\lib.rs (target\debug\deps\synvelis_render-9bcec02476c01d00.exe)
 
 running 0 tests
@@ -146,35 +15,35 @@ running 7 tests
 test cb_strip_rcp03_boundary_inventory_is_typed_and_cross_scope_rewire_is_rejected ... ok
 test cb_strip_rcp01_branch_pin_revalidates_payload_schema_and_reference ... ok
 test cb_strip_rcp05_send_sidechain_closure_drives_temporal_invalidation_fail_closed ... ok
-test cb_strip_rcp06_shared_sidechain_upstream_moves_both_branch_keys_together ... ok
 test cb_strip_rcp07_bus_strip_scope_uses_same_render_identity_contract ... ok
+test cb_strip_rcp06_shared_sidechain_upstream_moves_both_branch_keys_together ... ok
 test cb_strip_rcp02_scoped_edit_moves_candidate_recipe_not_live_or_foreign_strip ... ok
 test cb_strip_rcp04_verified_artifact_reuse_and_stale_are_recipe_typed ... ok
 
-test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s
 
      Running tests\l2_e2e.rs (target\debug\deps\l2_e2e-48f666fd115b5ee9.exe)
 
 running 17 tests
-test l2_02_all_muted_refused ... ok
 test l2_02_unresolvable_anchor_refused ... ok
-test l2_04_pdc_realigns_not_inflates ... ok
 test l2_04_unknown_tail_and_support_rejected ... ok
-test l2_07_capability_evidence_on_receipt ... ok
-test l2_02_clip_boundaries_gaps_muted ... ok
-test l2_06_snapshot_freeze_and_immutability ... ok
-test l2_04_known_tail_captures_delay ... ok
-test l2_03_delay_zero_is_identity ... ok
-test l2_02_range_edges_and_preroll_clamp ... ok
+test l2_04_pdc_realigns_not_inflates ... ok
 test l2_04_preroll_is_state_semantics ... ok
-test l2_05_fault_injection_partial_never_completed ... ok
+test l2_06_snapshot_freeze_and_immutability ... ok
+test l2_02_clip_boundaries_gaps_muted ... ok
+test l2_07_capability_evidence_on_receipt ... ok
+test l2_02_all_muted_refused ... ok
 test l2_05_destination_policy ... ok
-test l2_01_master_export_reopen_pcm_match ... ok
+test l2_03_delay_zero_is_identity ... ok
+test l2_05_fault_injection_partial_never_completed ... ok
+test l2_02_range_edges_and_preroll_clamp ... ok
+test l2_04_known_tail_captures_delay ... ok
 test l2_03_stateful_inserts_block_invariant ... ok
-test md_b_comp_export_pcm_exact ... ok
+test l2_01_master_export_reopen_pcm_match ... ok
 test md_b_comp_unlowerable_fails_export ... ok
+test md_b_comp_export_pcm_exact ... ok
 
-test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.21s
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.26s
 
      Running tests\rcd_04_rt_comp_pcm.rs (target\debug\deps\rcd_04_rt_comp_pcm-69f41f90f429173f.exe)
 
@@ -182,47 +51,48 @@ running 2 tests
 test rcd_04_rt_engine_unsupported_mapping_fails_closed ... ok
 test rcd_04_rt_engine_comp_pcm_matches_offline_export ... ok
 
-test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.28s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.47s
 
      Running tests\rcp01_recipe.rs (target\debug\deps\rcp01_recipe-4e31e66d7a743b66.exe)
+mbx[progress]: 45s elapsed; 0 hits, 2 misses, 0 bypassed, 15 not looked up; ~0s compiler work saved
 
 running 12 tests
 test rec04_dirty_interval_expansion_and_fail_closed_full ... ok
 test rec04_loop_seek_and_tail_expansion ... ok
 test rec02_plugin_state_unknown_and_degraded_fail_closed ... ok
-test rec02_nonfinite_and_schema_skew_fail_closed ... ok
 test rec05_conservative_branch_pin_digests_are_not_key_input ... ok
+test rec02_nonfinite_and_schema_skew_fail_closed ... ok
 test rec01_display_rename_and_insertion_order_do_not_move_key ... ok
 test rec02_unpinned_asset_unverified_source_live_clock ... ok
 test rec05_revision_only_change_does_not_invalidate ... ok
-test rec05_shared_edit_invalidates_all_branches_internal_edit_isolated ... ok
 test rec03_closure_covers_signal_and_unrelated_subgraph_isolated ... ok
 test rec06_record_verify_and_collision_fail_closed ... ok
+test rec05_shared_edit_invalidates_all_branches_internal_edit_isolated ... ok
 test rec01_acoustic_changes_move_key ... ok
 
-test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.27s
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.38s
 
      Running tests\rcp02_artifact.rs (target\debug\deps\rcp02_artifact-7277a4f001169a95.exe)
 
 running 20 tests
 test rcp_store_02_cancellation_at_stage_boundaries ... ok
-test rcp_store_06_external_manifest_attach_commit_sha_invariant ... ok
-test rcp_store_06_remote_fail_closed_blob_and_manifest ... ok
-test rcp_store_01_manifest_roundtrip_preserves_contract_fields ... ok
 test rcp_store_05_gc_grace_and_tombstone ... ok
-test rcp_store_04_lookup_states_roundtrip ... ok
-test rcp_store_05_gc_reference_lifecycle ... ok
 test rcp_store_02_publish_success_then_failures_preserve_prior_artifact ... ok
+test rcp_store_06_external_manifest_attach_commit_sha_invariant ... ok
 test rcp_store_03_same_recipe_distinct_pcm_distinct_artifacts ... ok
+test rcp_store_01_manifest_roundtrip_preserves_contract_fields ... ok
 test rcp_store_04_request_fit_gates_never_select_exact ... ok
+test rcp_store_05_gc_reference_lifecycle ... ok
+test rcp_store_06_remote_fail_closed_blob_and_manifest ... ok
 test rcp_store_03_blob_dedup_does_not_merge_recipe_identity ... ok
+test rcp_store_04_lookup_states_roundtrip ... ok
+test rcp_store_02_fault_injection_every_stage_fails_closed ... ok
+test rcp_store_02_partial_write_and_cas_conflict_rejected ... ok
 test rcp_store_05_gc_pending_and_external_roots_conservative ... ok
 test rcp_store_04_semantic_contradiction_is_corrupt ... ok
-test rcp_store_02_partial_write_and_cas_conflict_rejected ... ok
-test rcp_store_02_fault_injection_every_stage_fails_closed ... ok
 test rcp_store_06_remote_registration_verified_and_idempotent ... ok
-test rcp_store_05_gc_shared_blob_refcount_and_quarantine ... ok
 test rcp_store_06_remote_fail_closed_trust_claim_and_receipt ... ok
+test rcp_store_05_gc_shared_blob_refcount_and_quarantine ... ok
 test rcp_store_06_remote_media_contradiction_rejected ... ok
 test rcp_store_04_fitness_gates_never_promote_to_exact ... ok
 
@@ -234,51 +104,50 @@ running 30 tests
 test pol04_commit_unsupported_is_typed_not_silent ... ok
 test pol04_provider_and_push_failures_stay_off_job_stream ... ok
 test pol03_save_failure_launches_no_render_job ... ok
+test pol05_besteffort_share_discloses_partial_never_complete ... ok
 test async_headless_scheduler_is_fail_closed ... ok
 test pol04_commit_success_pins_immutable_locator_and_attaches_manifest ... ok
-test pol05_besteffort_share_discloses_partial_never_complete ... ok
-test async_scheduler_bounded_queue_reports_queue_full ... ok
 test async_pol06_grant_update_wakes_gate_pending_job ... ok
-test async_pol06_retryable_failure_retries_once ... ok
-test pol05_missing_plugin_is_a_typed_gap_never_complete ... ok
+test async_scheduler_bounded_queue_reports_queue_full ... ok
 test pol01_mixed_triggers_coalesce_into_one_job_one_artifact ... ok
-test async_pol01_mixed_triggers_coalesce_into_one_job ... ok
-test async_pol01_duplicate_intent_submit_is_idempotent ... ok
-test pol05_complete_package_is_allowed ... ok
+test async_pol06_retryable_failure_retries_once ... ok
 test pol01_duplicate_events_never_duplicate_work ... ok
-test pol02_policy_edits_leave_recipe_key_quality_edits_move_it ... ok
+test pol05_missing_plugin_is_a_typed_gap_never_complete ... ok
+test pol05_complete_package_is_allowed ... ok
+test async_pol01_duplicate_intent_submit_is_idempotent ... ok
+test async_pol01_mixed_triggers_coalesce_into_one_job ... ok
 test pol03_saved_revision_pinned_and_never_reassociated ... ok
-test pol06_budget_and_permission_denials_reject_before_any_work ... ok
-test pol05_requirecomplete_share_blocks_with_typed_gaps ... ok
-test pol06_crash_resumes_without_duplicate_artifacts ... ok
-test pol06_ondemand_requires_explicit_authorization ... ok
-test pol06_retryable_failure_pends_and_retry_completes_once ... ok
 test pol06_cancel_before_and_during_render_is_typed ... ok
+test pol06_budget_and_permission_denials_reject_before_any_work ... ok
 test async_pol06_concurrency_quota_pends_then_resumes ... ok
+test pol05_requirecomplete_share_blocks_with_typed_gaps ... ok
+test pol02_policy_edits_leave_recipe_key_quality_edits_move_it ... ok
+test pol06_retryable_failure_pends_and_retry_completes_once ... ok
+test pol06_crash_resumes_without_duplicate_artifacts ... ok
 test pol06_storage_quota_pends_until_headroom ... ok
+test pol06_ondemand_requires_explicit_authorization ... ok
 test pol06_remote_backend_requires_named_consent ... ok
 test pol06_concurrency_quota_pends_then_resumes ... ok
 test pol07_entry_surfaces_share_one_action_and_coalesce ... ok
 test async_pol06_crash_requires_explicit_resume ... ok
 test async_pol06_cancel_queued_job_is_typed ... ok
 
-test result: ok. 30 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.22s
+test result: ok. 30 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.19s
 
      Running tests\rcp05_branch_render.rs (target\debug\deps\rcp05_branch_render-488ea1e3502dd7b0.exe)
 
 running 9 tests
-mbx[progress]: 1m elapsed; 76 hits, 20 misses, 4 bypassed, 17 not looked up; ~1m 55s compiler work saved
 test rcp05_shared_upstream_edit_moves_both_dependent_branches ... ok
 test rcp05_closure_control_edit_invalidates_key_exact_reuse_and_temporal_plan ... ok
-test rcp05_negative_oracles_never_promote_to_exact ... ok
-test rcp05_closure_out_unrelated_shared_edit_preserves_key_lookup_and_invalidation ... ok
-test rcp05_scoped_edit_moves_only_target_and_old_artifact_is_not_exact ... ok
 test rcp05_adopt_is_single_cas_and_branch_pinned_reference_remains_resolvable ... ok
+test rcp05_closure_out_unrelated_shared_edit_preserves_key_lookup_and_invalidation ... ok
 test rcp05_active_and_pending_roots_keep_gc_and_release_collects_by_contract ... ok
+test rcp05_negative_oracles_never_promote_to_exact ... ok
+test rcp05_scoped_edit_moves_only_target_and_old_artifact_is_not_exact ... ok
 test rcp05_fork_shares_recipe_artifact_and_keeps_reference_states_typed ... ok
 test rcp05_undo_redo_save_reload_re_resolve_same_authority_state ... ok
 
-test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.25s
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.31s
 
      Running tests\rcp07_gate.rs (target\debug\deps\rcp07_gate-cecf96d53957ed1b.exe)
 
@@ -291,7 +160,7 @@ test rcp07_gate06_store_eligibility_drives_resolver_selection ... ok
 test rcp07_gate05_branch_edit_moves_key_adopt_pins_live ... ok
 test rcp07_gate03_verified_artifact_survives_faults_and_gc_roots ... ok
 
-test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.37s
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.43s
 
      Running tests\sf03_render.rs (target\debug\deps\sf03_render-63a084536ef244b0.exe)
 
@@ -299,24 +168,24 @@ running 2 tests
 test sf03_render_01_same_revision_across_consumers ... ok
 test sf03_render_02_fail_closed_same_fault ... ok
 
-test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.27s
 
      Running tests\tim04_offline_export.rs (target\debug\deps\tim04_offline_export-7944ac02cadbe413.exe)
 
 running 11 tests
-test runtime_transport_digest_mismatch_fails_before_render_and_publish ... ok
-test event_program_without_control_seam_fails_install_closed ... ok
-test event_program_frame_base_mismatch_is_invalid_before_render ... ok
 test compiled_latency_above_decode_budget_refuses_publish ... ok
-test empty_event_program_input_preserves_existing_export_behavior ... ok
-test attestation_plugin_scope_mismatch_fails_closed_before_render ... ok
+test event_program_without_control_seam_fails_install_closed ... ok
 test missing_required_attestation_fails_closed_before_render ... ok
 test event_program_seek_play_inconsistency_fails_before_render ... ok
+test attestation_plugin_scope_mismatch_fails_closed_before_render ... ok
+test event_program_frame_base_mismatch_is_invalid_before_render ... ok
+test runtime_transport_digest_mismatch_fails_before_render_and_publish ... ok
+test empty_event_program_input_preserves_existing_export_behavior ... ok
 test offline_event_program_installs_and_delivers_fixture_positions ... ok
 test fixture_latency_decodes_lookahead_through_the_last_emitted_frame ... ok
 test parallel_branches_use_longest_path_plus_serial_insert ... ok
 
-test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.94s
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.86s
 
      Running tests\tim04_offline_export_l1.rs (target\debug\deps\tim04_offline_export_l1-1bb9555df27077d8.exe)
 
@@ -328,22 +197,38 @@ test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; fini
 
      Running tests\tim04_plugin_state.rs (target\debug\deps\tim04_plugin_state-61192075dece904f.exe)
 
-running 13 tests
-test legacy_plugin_state_recipe_literal_still_compiles ... ok
+running 6 tests
 test strict_accepts_exact_and_standard_passes_degraded ... ok
-test strict_rejects_non_exact_external_dependencies ... ok
-test strict_rejects_unresolved_project_binding ... ok
-test strict_rejects_stale_or_missing_binding_identity ... ok
-test strict_rejects_duplicate_processor_records ... ok
-test strict_rejects_same_count_wrong_processor_ids ... ok
-test strict_requires_exact_processor_coverage ... ok
 test strict_rejects_every_non_exact_class ... ok
-test recipe_from_save_receipt_carries_structured_evidence ... ok
+test strict_requires_exact_processor_coverage_and_consistent_counts ... ok
 test strict_export_fails_at_preflight_before_destination ... ok
 test standard_export_completes_and_records_evidence_verbatim ... ok
 test strict_export_with_exact_evidence_completes ... ok
 
-test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
+
+     Running tests\tim04_plugin_state_evidence.rs (target\debug\deps\tim04_plugin_state_evidence-de0f9d0e8746655b.exe)
+
+running 17 tests
+test standard_passes_and_none_claims_nothing ... ok
+test strict_rejects_stale_project_revision ... ok
+test evidence_and_legacy_recipe_are_mutually_exclusive ... ok
+test strict_rejects_records_for_absent_processors_on_empty_project ... ok
+test strict_rejects_duplicate_processor_records ... ok
+test strict_rejects_non_exact_external_dependencies ... ok
+test strict_rejects_stale_or_missing_binding_identity ... ok
+test strict_rejects_unresolved_project_binding ... ok
+test strict_rejects_same_count_wrong_processor_ids ... ok
+test strict_rejects_every_non_exact_class ... ok
+test strict_requires_exact_processor_coverage ... ok
+test strict_requires_manifest_digest ... ok
+test standard_export_completes_and_records_evidence_verbatim ... ok
+test recipe_from_save_receipt_carries_structured_evidence ... ok
+test evidence_entry_point_without_recipe_matches_legacy_behavior ... ok
+test strict_export_fails_at_preflight_before_destination ... ok
+test strict_export_with_exact_evidence_completes ... ok
+
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
 
      Running tests\tim04_rcp01_state_projection.rs (target\debug\deps\tim04_rcp01_state_projection-b7c7917b270b2fa8.exe)
 
@@ -361,18 +246,19 @@ test non_resolved_resolution_never_promotes_verified_artifact ... ok
 test projection_matrix_evidence_rows ... ok
 test directory_state_reopen_preserves_quality_and_exact_eligibility ... ok
 
-test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.18s
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.22s
 
      Running tests\x_e2e.rs (target\debug\deps\x_e2e-6c6b6b5714aeb976.exe)
+mbx[progress]: 1m elapsed; 0 hits, 2 misses, 0 bypassed, 15 not looked up; ~0s compiler work saved
 
 running 5 tests
-test x_05_fault_classes_separate ... ok
 test x_03_identity_revision_undo_save_reload ... ok
+test x_05_fault_classes_separate ... ok
 test x_04_finalized_only_visibility ... ok
 test x_01_recorded_playback_export_bit_exact ... ok
 test x_02_punch_in_loop_per_segment_correspondence ... ok
 
-test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.14s
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.23s
 
    Doc-tests synvelis_render
 
@@ -380,5 +266,5 @@ running 0 tests
 
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
-mbx[cache]: 76 hits, 20 misses, 17 not looked up, 17 incremental, 5 bypassed; 0 B downloaded, 0 B uploaded, 72.2 MiB stored locally
-mbx[savings]: 507159 compilations served. the monocle stays on.
+mbx[cache]: 0 hits, 2 misses, 15 not looked up, 16 incremental, 1 bypassed; 0 B downloaded, 0 B uploaded, 3.9 MiB stored locally
+mbx[savings]: your deleted worktrees left 29.5 TiB logical behind. left. past tense.
