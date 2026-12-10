@@ -1,0 +1,14 @@
+[check] $ cargo check --locked --all-targets -p synvelis-workspace
+    Checking synvelis-project v0.1.0 (G:\orca\workspaces\synvelis\sv953-commit-render\crates\synvelis-project)
+    Checking synvelis-gateway v0.1.0 (G:\orca\workspaces\synvelis\sv953-commit-render\crates\synvelis-gateway)
+    Checking synvelis-library v0.1.0 (G:\orca\workspaces\synvelis\sv953-commit-render\crates\synvelis-library)
+    Checking synvelis-recording v0.1.0 (G:\orca\workspaces\synvelis\sv953-commit-render\crates\synvelis-recording)
+    Checking synvelis-script v0.1.0 (G:\orca\workspaces\synvelis\sv953-commit-render\crates\synvelis-script)
+    Checking synvelis-automation v0.1.0 (G:\orca\workspaces\synvelis\sv953-commit-render\crates\synvelis-automation)
+    Checking synvelis-player v0.1.0 (G:\orca\workspaces\synvelis\sv953-commit-render\crates\synvelis-player)
+    Checking synvelis-render v0.1.0 (G:\orca\workspaces\synvelis\sv953-commit-render\crates\synvelis-render)
+    Checking synvelis-workspace v0.1.0 (G:\orca\workspaces\synvelis\sv953-commit-render\crates\synvelis-workspace)
+mbx[progress]: 15s elapsed; 5 hits, 37 misses, 0 bypassed, 0 not looked up; ~17.92s compiler work saved
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 15.61s
+mbx[cache]: 5 hits, 50 misses; 0 B downloaded, 0 B uploaded, 14.0 MiB stored locally
+mbx[savings]: 46.6 TiB logical of build debris binned so far. cargo clean remains unemployed.

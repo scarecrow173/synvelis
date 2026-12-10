@@ -1,0 +1,27 @@
+[check] $ cargo check --locked --all-targets -p synvelis-library
+    Checking windows-sys v0.61.2
+    Checking getrandom v0.2.17
+    Checking deranged v0.5.9
+    Checking num-conv v0.2.2
+    Checking powerfmt v0.2.1
+    Checking time-core v0.1.9
+    Checking base64 v0.23.1
+    Checking assert_no_alloc v1.1.2
+    Checking ring v0.17.14
+mbx[warning]: rustc cache bypassed: failed to read Cargo's build-script declarations: stream did not contain valid UTF-8
+    Checking time v0.3.55
+    Checking pem v4.0.0
+    Checking schannel v0.1.30
+    Checking ruviform-io-file v0.1.0 (https://github.com/scarecrow173/ruviform.git#e1fea42a)
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\e1fea42\crates\ruviform-io-file\src\lib.rs
+    Checking yasna v0.6.0
+    Checking rustls-native-certs v0.8.5
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\e1fea42\crates\ruviform-io-file\src\lib.rs
+    Checking synvelis-project v0.1.0 (G:\orca\workspaces\synvelis\sv953-commit-render\crates\synvelis-project)
+    Checking rustls-webpki v0.103.16
+    Checking rcgen v0.14.10
+    Checking rustls v0.23.46
+    Checking synvelis-library v0.1.0 (G:\orca\workspaces\synvelis\sv953-commit-render\crates\synvelis-library)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 8.26s
+mbx[cache]: 14 hits, 25 misses, 1 bypassed; 0 B downloaded, 0 B uploaded, 2.6 MiB stored locally
+mbx[savings]: has quietly disposed of 46.6 TiB logical of build leftovers. nobody saw anything.
