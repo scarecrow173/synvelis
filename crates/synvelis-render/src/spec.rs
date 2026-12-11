@@ -4,6 +4,7 @@
 //! classification, preroll, destination, publish policy, output recipe
 //! and the master-bus insert chain.
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -16,9 +17,12 @@ use ruviform_media_io::{Error as MediaError, MediaSink, Muxer};
 use ruviform_plugin_core::EventKind;
 use synvelis_player::EngineConfig;
 use synvelis_project::{
-    ContentDigest, PluginStateEvidence, PluginStateManifest, PluginStateQualitySummary,
-    PluginStateReceipt, ProcessorId, StateQualityPolicy,
+    ContentDigest, PLUGIN_STATE_SCHEMA_VERSION, PluginStateEvidence, PluginStateManifest,
+    PluginStateQualitySummary, PluginStateReceipt, ProcessorId, StateQualityPolicy,
+    is_manifest_name, parse_plugin_state_manifest, plugin_state_manifest_name,
 };
+
+use crate::plugin_state::PluginStateProjectionError;
 
 /// Plugin-state quality evidence attached to an offline export
 /// recipe (TIM-04, issue #128) — the legacy aggregate-only shape.
@@ -116,6 +120,13 @@ impl PluginStateEvidenceRecipe {
     }
 
     /// Builds a recipe from a parsed manifest plus its content digest.
+    ///
+    /// The caller asserts the `manifest`/`manifest_digest` pairing —
+    /// this constructor cannot recompute the digest because the
+    /// original bytes are already consumed. For evidence admitted from
+    /// persisted manifest bytes, prefer
+    /// [`Self::from_verified_manifest_bytes`], which binds digest,
+    /// bytes and records in one verified step.
     #[must_use]
     pub fn from_manifest(
         manifest: &PluginStateManifest,
@@ -127,6 +138,84 @@ impl PluginStateEvidenceRecipe {
             records: manifest.evidences(),
             manifest_digest: Some(manifest_digest),
         }
+    }
+
+    /// Admits a recipe from verified manifest `bytes` — the Evidence
+    /// Admission Boundary for persisted plugin state (TIM-04).
+    ///
+    /// `records` and `manifest_digest` are produced in one step from
+    /// the same bytes: the content digest is computed over `bytes`,
+    /// the manifest is parsed and schema-checked, duplicate processor
+    /// records are refused, and every entry is projected through
+    /// [`PluginStateManifest::evidences`]. When `name` is `Some` it
+    /// must be a well-formed content-derived manifest name
+    /// (`ps-<digest16>.json`) equal to [`plugin_state_manifest_name`]
+    /// of `bytes` — the binding a [`synvelis_project::PluginStateStore`]
+    /// read path relies on. Any mismatch fails closed: this
+    /// constructor never returns a recipe whose records are not
+    /// provably the projection of the verified manifest object.
+    ///
+    /// Blob bytes are deliberately not read here — blob integrity is
+    /// verified at the restore/projection boundary
+    /// ([`crate::plugin_state::PersistedPluginStateProjection`],
+    /// `synvelis_project::PluginStateSession` restore admission), not
+    /// at recipe admission. The recipe carries blob digests as
+    /// locators only;
+    /// [`crate::preflight::preflight_static_with_plugin_state_evidence`]
+    /// remains the consistency gate between these records and the
+    /// rendered project.
+    ///
+    /// # Errors
+    /// [`PluginStateProjectionError`] when `bytes` are not a
+    /// well-formed current-schema duplicate-free plugin-state
+    /// manifest, or `name` is not the content-derived name of `bytes`.
+    pub fn from_verified_manifest_bytes(
+        bytes: &[u8],
+        name: Option<&str>,
+        policy: StateQualityPolicy,
+    ) -> Result<Self, PluginStateProjectionError> {
+        let manifest_digest = ContentDigest::sha256(bytes);
+        if let Some(name) = name {
+            if !is_manifest_name(name) {
+                return Err(PluginStateProjectionError::InvalidManifestName {
+                    name: name.to_owned(),
+                });
+            }
+            let computed_name = plugin_state_manifest_name(bytes);
+            if computed_name != name {
+                return Err(PluginStateProjectionError::ManifestDigestMismatch {
+                    name: name.to_owned(),
+                    computed_name,
+                    digest: manifest_digest,
+                });
+            }
+        }
+        let manifest_name = name.map(str::to_owned);
+        let manifest = parse_plugin_state_manifest(bytes).map_err(|detail| {
+            PluginStateProjectionError::MalformedManifest {
+                name: manifest_name.clone(),
+                detail,
+            }
+        })?;
+        if manifest.schema_version != PLUGIN_STATE_SCHEMA_VERSION {
+            return Err(PluginStateProjectionError::UnsupportedSchema {
+                name: manifest_name,
+                found: manifest.schema_version,
+            });
+        }
+        let mut seen = BTreeSet::new();
+        for entry in &manifest.entries {
+            if !seen.insert(entry.processor_id) {
+                return Err(PluginStateProjectionError::DuplicateProcessor {
+                    processor_id: entry.processor_id,
+                });
+            }
+        }
+        Ok(Self {
+            policy,
+            records: manifest.evidences(),
+            manifest_digest: Some(manifest_digest),
+        })
     }
 }
 

@@ -24,17 +24,19 @@ use synvelis_player::fixture::write_fixture;
 use synvelis_player::import::{ImportOutcome, ImportRequest, import_local};
 use synvelis_project::{
     ClipExtent, ClipPlacement, ClipPlayback, Command, ContentDigest, CounterIdGenerator, LaneId,
-    MediaDuration, MediaTimeValue, PlaybackMapping, PluginStateBinding, PluginStateEvidence,
-    PluginStateExternalDependencyEvidence, PluginStateFailureKind, PluginStateOutcome,
-    PluginStateQualitySummary, PluginStateReceipt, PluginStateRecord, Processor, ProcessorBinding,
-    ProcessorId, Project, ProjectController, ProjectId, ProjectOp, ProjectRevision, SourceFrame,
-    SourceId, SourceRange, StateCaptureQuality, StateQualityPolicy, TimeAnchor,
+    MediaDuration, MediaTimeValue, PLUGIN_STATE_SCHEMA_VERSION, PlaybackMapping,
+    PluginStateBinding, PluginStateEvidence, PluginStateExternalDependencyEvidence,
+    PluginStateFailureKind, PluginStateManifest, PluginStateOutcome, PluginStateQualitySummary,
+    PluginStateReceipt, PluginStateRecord, Processor, ProcessorBinding, ProcessorId, Project,
+    ProjectController, ProjectId, ProjectOp, ProjectRevision, SourceFrame, SourceId, SourceRange,
+    StateCaptureQuality, StateQualityPolicy, TimeAnchor, plugin_state_manifest_name,
 };
 use synvelis_render::{
     EvidenceExportOutcome, EvidenceExportReceipt, ExportError, ExportJob, ExportRequest,
-    ExportStage, OfflineRenderSupport, OutputHooks, PluginStateEvidenceRecipe, PluginStateRecipe,
-    PreflightError, RenderSnapshot, TailPolicy, export_with_host_and_plugin_state_evidence,
-    export_with_plugin_state_evidence, preflight::preflight_static_with_plugin_state_evidence,
+    ExportStage, OfflineRenderSupport, OutputHooks, PluginStateEvidenceRecipe,
+    PluginStateProjectionError, PluginStateRecipe, PreflightError, RenderSnapshot, TailPolicy,
+    export_with_host_and_plugin_state_evidence, export_with_plugin_state_evidence,
+    preflight::preflight_static_with_plugin_state_evidence,
 };
 
 static TEST_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -966,4 +968,186 @@ fn completed_receipt(receipt: &EvidenceExportReceipt) -> &PluginStateEvidenceRec
         .plugin_state
         .as_ref()
         .expect("evidence recipe on receipt")
+}
+
+// ------------------------------------------------------------------
+// Evidence Admission Boundary — `from_verified_manifest_bytes` is the
+// recipe constructor that binds records, manifest digest and manifest
+// bytes in one verified step. `from_manifest` and field construction
+// carry caller-asserted pairings the Strict gate cannot distinguish
+// from admitted evidence; these tests pin the admission contract,
+// not the already-covered Strict gate properties.
+// ------------------------------------------------------------------
+
+/// One manifest [`PluginStateRecord`] mirroring [`record_at`] — the
+/// same identity/revision/binding, plus the persisted `detail` slot.
+fn manifest_record_at(
+    c: &ProjectController,
+    index: usize,
+    outcome: PluginStateOutcome,
+) -> PluginStateRecord {
+    let evidence = record_at(c, index, outcome);
+    PluginStateRecord {
+        processor_id: evidence.processor_id,
+        binding: evidence.binding,
+        project_revision: evidence.project_revision,
+        stored_at: evidence.stored_at,
+        outcome: evidence.outcome,
+        external_dependencies: evidence.external_dependencies,
+        detail: None,
+    }
+}
+
+/// Serialized schema-v1 manifest bytes covering every live processor
+/// with exact-eligible captures — the bytes a store read returns.
+fn exact_manifest_bytes(c: &ProjectController) -> Vec<u8> {
+    let manifest = PluginStateManifest {
+        schema_version: PLUGIN_STATE_SCHEMA_VERSION,
+        project_id: c.live().project_id,
+        project_revision: c.live_revision().0,
+        project_head: None,
+        ordering_key: None,
+        entries: (0..c.live().routing.processors.len())
+            .map(|index| manifest_record_at(c, index, captured(StateCaptureQuality::Coordinated)))
+            .collect(),
+    };
+    serde_json::to_vec(&manifest).unwrap()
+}
+
+#[test]
+fn admission_binds_records_digest_and_bytes() {
+    let root = scratch("admit-ok");
+    let (c, _src) = fixture_with_processors(&root, 2);
+    let bytes = exact_manifest_bytes(&c);
+    let name = plugin_state_manifest_name(&bytes);
+
+    let admitted = PluginStateEvidenceRecipe::from_verified_manifest_bytes(
+        &bytes,
+        Some(&name),
+        StateQualityPolicy::Strict,
+    )
+    .expect("verified manifest bytes admit");
+    assert_eq!(
+        admitted.manifest_digest,
+        Some(ContentDigest::sha256(&bytes))
+    );
+    assert_eq!(admitted.records.len(), 2);
+    // Records are the manifest's own `evidences()` projection — the
+    // same mapping `from_manifest` applies, now digest-bound.
+    let manifest: PluginStateManifest = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(admitted.records, manifest.evidences());
+    assert!(admitted.summary().exact_eligible());
+}
+
+#[test]
+fn admission_rejects_name_that_is_not_content_derived() {
+    let root = scratch("admit-name");
+    let (c, _src) = fixture_with_processors(&root, 1);
+    let bytes = exact_manifest_bytes(&c);
+
+    // A well-formed manifest name for *other* bytes.
+    let foreign = plugin_state_manifest_name(b"other manifest bytes");
+    let err = PluginStateEvidenceRecipe::from_verified_manifest_bytes(
+        &bytes,
+        Some(&foreign),
+        StateQualityPolicy::Strict,
+    )
+    .expect_err("foreign manifest name must fail closed");
+    assert!(matches!(
+        err,
+        PluginStateProjectionError::ManifestDigestMismatch { .. }
+    ));
+
+    // A name outside the content-addressed syntax fails before any
+    // content comparison.
+    let err = PluginStateEvidenceRecipe::from_verified_manifest_bytes(
+        &bytes,
+        Some("not-a-manifest-name"),
+        StateQualityPolicy::Strict,
+    )
+    .expect_err("malformed manifest name must fail closed");
+    assert!(matches!(
+        err,
+        PluginStateProjectionError::InvalidManifestName { .. }
+    ));
+}
+
+#[test]
+fn admission_rejects_malformed_and_unsupported_schema() {
+    let err = PluginStateEvidenceRecipe::from_verified_manifest_bytes(
+        b"not json",
+        None,
+        StateQualityPolicy::Strict,
+    )
+    .expect_err("malformed bytes must fail closed");
+    assert!(matches!(
+        err,
+        PluginStateProjectionError::MalformedManifest { .. }
+    ));
+
+    // A schema-v2 manifest parses but sits outside the supported
+    // ladder — admission refuses rather than guessing.
+    let root = scratch("admit-schema");
+    let (c, _src) = fixture_with_processors(&root, 1);
+    let mut manifest: PluginStateManifest =
+        serde_json::from_slice(&exact_manifest_bytes(&c)).unwrap();
+    manifest.schema_version = PLUGIN_STATE_SCHEMA_VERSION + 1;
+    let bytes = serde_json::to_vec(&manifest).unwrap();
+    let err = PluginStateEvidenceRecipe::from_verified_manifest_bytes(
+        &bytes,
+        None,
+        StateQualityPolicy::Strict,
+    )
+    .expect_err("unsupported schema must fail closed");
+    assert!(matches!(
+        err,
+        PluginStateProjectionError::UnsupportedSchema { .. }
+    ));
+}
+
+#[test]
+fn admission_rejects_duplicate_processor_records() {
+    let root = scratch("admit-dup");
+    let (c, _src) = fixture_with_processors(&root, 2);
+    let mut manifest: PluginStateManifest =
+        serde_json::from_slice(&exact_manifest_bytes(&c)).unwrap();
+    let duplicate = manifest.entries[0].clone();
+    manifest.entries.push(duplicate);
+    let bytes = serde_json::to_vec(&manifest).unwrap();
+
+    let err = PluginStateEvidenceRecipe::from_verified_manifest_bytes(
+        &bytes,
+        None,
+        StateQualityPolicy::Strict,
+    )
+    .expect_err("duplicate processor records must fail closed");
+    assert!(matches!(
+        err,
+        PluginStateProjectionError::DuplicateProcessor { .. }
+    ));
+}
+
+#[test]
+fn admitted_evidence_passes_strict_preflight() {
+    let root = scratch("admit-e2e");
+    let (c, _src) = fixture_with_processors(&root, 2);
+    let snapshot = RenderSnapshot::freeze(&c, root.join("media"));
+    let bytes = exact_manifest_bytes(&c);
+    let name = plugin_state_manifest_name(&bytes);
+    let evidence = PluginStateEvidenceRecipe::from_verified_manifest_bytes(
+        &bytes,
+        Some(&name),
+        StateQualityPolicy::Strict,
+    )
+    .expect("verified manifest bytes admit");
+
+    // The admitted recipe is digest-bound evidence the Strict gate
+    // accepts — admission and preflight compose, neither replaces
+    // the other.
+    preflight_static_with_plugin_state_evidence(
+        &snapshot,
+        &request(root.join("out.wav")),
+        Some(&evidence),
+    )
+    .expect("admitted exact evidence passes Strict preflight");
 }
