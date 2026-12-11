@@ -14,6 +14,6 @@
   "worktree_status_summary": "?? evidence/sv659/slice50-p22-t00-first-bad-checksum.exit\n?? evidence/sv659/slice50-p22-t00-first-bad-checksum.log.gz\n?? evidence/sv659/slice50-p22-t00-first-bad-checksum.metadata.json\n?? evidence/sv659/slice50-p22-t00-first-bad-checksum.process.jsonl\n?? evidence/sv659/slice50-p22-t00-first-bad-checksum.seconds\n?? evidence/sv659/slice50-run-kani.sh",
   "measurement_surface_dirty": false,
   "log_sha256": "2DC3B1E75A473C82DEECE20DEBE0E428958FCE84D8A23336A40B81F07C416CF4",
-  "exit_artifact_sha256": "13BF7B3039C63BF5A50491FA3CFD8EB4E699D1BA1436315AEF9CBE5711530354",
-  "seconds_artifact_sha256": "1E4EF2F4E98C347A03A8935DB681CD36EA3C7CDCC899373D4857BE942129D0CB"
+  "exit_artifact_sha256": "9A271F2A916B0B6EE6CECB2426F0B3206EF074578BE55D9BC94F6F3FE3AB86AA",
+  "seconds_artifact_sha256": "9B52AF14EB8C0EF4C99EDDE4EEED2387518DFE77B4BEBF15F3666D2DDEB21822"
 }

@@ -14,6 +14,6 @@
   "worktree_status_summary": "M docs/designs/issue-659-verification-redesign.md\n M docs/specs/formal-verification.md\n M docs/test-specs/issue-659-verification-redesign.md\n M evidence/sv659/formal-proof-runs.jsonl\n?? evidence/sv659/slice50-finalize.py\n?? evidence/sv659/slice50-p22-t00-first-accepted.exit\n?? evidence/sv659/slice50-p22-t00-first-accepted.log.gz\n?? evidence/sv659/slice50-p22-t00-first-accepted.metadata.json\n?? evidence/sv659/slice50-p22-t00-first-accepted.process.jsonl\n?? evidence/sv659/slice50-p22-t00-first-accepted.seconds\n?? evidence/sv659/slice50-p22-t00-first-bad-checksum.exit\n?? evidence/sv659/slice50-p22-t00-first-bad-checksum.log.gz\n?? evidence/sv659/slice50-p22-t00-first-bad-checksum.metadata.json\n?? evidence/sv659/slice50-p22-t00-first-bad-checksum.process.jsonl.gz\n?? evidence/sv659/slice50-p22-t00-first-bad-checksum.seconds\n?? evidence/sv659/slice50-p22-t00-first-sequence-gap.exit\n?? evidence/sv659/slice50-p22-t00-first-sequence-gap.log.gz\n?? evidence/sv659/slice50-p22-t00-first-sequence-gap.metadata.json\n?? evidence/sv659/slice50-p22-t00-first-sequence-gap.process.jsonl.gz\n?? evidence/sv659/slice50-p22-t00-first-sequence-gap.seconds\n?? evidence/sv659/slice50-run-kani.sh",
   "measurement_surface_dirty": false,
   "log_sha256": "22037036D655AE5E397F6802443607656BE54E2A726AFA89C3482BF7BD071DE5",
-  "exit_artifact_sha256": "13BF7B3039C63BF5A50491FA3CFD8EB4E699D1BA1436315AEF9CBE5711530354",
-  "seconds_artifact_sha256": "E0ED8BA946F49C9D7B4738960A15FD2104D80BDC2C0F4A49BF615B367F2CCB5E"
+  "exit_artifact_sha256": "9A271F2A916B0B6EE6CECB2426F0B3206EF074578BE55D9BC94F6F3FE3AB86AA",
+  "seconds_artifact_sha256": "8DDE5547C3304C7549D9DD97C0F832A61F6049257112C96B4C65708101F50AB3"
 }
