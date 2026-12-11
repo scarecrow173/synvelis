@@ -4,7 +4,7 @@ type: "test-spec"
 status: "active"
 title: "VCS-W06 統合・故障マトリクス"
 created: "2026-12-02"
-updated: "2026-12-10"
+updated: "2026-12-11"
 owners: ["scarecrow173"]
 relations:
   verifies: ["docs/specs/vcs-w06-integration.md"]
@@ -92,3 +92,14 @@ S4 は S2 の session merge seam と S3 の split ownership seamを、同一の 
 直接回帰は `mise run test synvelis-app --test vcs_w06_prod_headless_rt -- -- --nocapture` である。既存の弱めない回帰は `mise run test synvelis-app --test vcs_w06_app_rt_split -- -- --nocapture`、`mise run test synvelis-app --test sf03_session_engine -- -- --nocapture`、`mise run test synvelis-player --test vcs_w06_rt_split -- -- --nocapture`、`mise run test synvelis-player --test vcs_w06_rt -- -- --nocapture`、`mise run test synvelis-workspace --test vcs_w06_session_merge -- -- --nocapture`、`mise run test synvelis-workspace --test vcs_w06_composition -- -- --nocapture`、`mise run test-rt` である。
 
 この Pass は Windows OS-L1 headless に限定する。外部入力 feed を持つ production graph はこの composition で構成できないため input boundary / `input_writer` oracle は NotRun のままである（不足 seam は #954 と [production seam 台帳](../../evidence/vcs-write/production-seams/ledger.md) を参照）。`VCSW-FAULT-06-OS-AUDIO`、GUI-L2、EXT-L3、macOS/Linux OS-L1 はこの slice で Pass にしない。実行記録は [production headless integration 台帳](../../evidence/vcs-write/prod-headless-integration/ledger.md) に残す。
+
+## production commit surface / input boundary Case（2026-12-11 再検証）
+
+2026-12-10 に #953（production automatic `OnCommit`→Render attach の seam）と #954（production routing graph の audio input boundary / `input_writer` feed 経路）が実装されて close した。final matrix の二つの残件 lane は production 経路で実行可能になったため、2026-12-11 に現行 HEAD で再実走した。過去の seam 不足の記録は [production seam 台帳](../../evidence/vcs-write/production-seams/ledger.md) に履歴として残る。
+
+| Case | Package / test target | 独立 Oracle と合格条件 |
+| --- | --- | --- |
+| `VCSW-RCP-01-PROD-ONCOMMIT` | `synvelis-workspace` / `vcs_w06_commit_render`、`synvelis-cli` args | 実 Git worktree と durable bundle に対し production `run_commit_surface`（`synvelis-cli vcs commit` と同一路）で Stage→Commit する。`on-commit` 宣言済み project では `CommitEvent::Committed` が `OnCommit` trigger 経由で production `JobScheduler` の job になり、terminal state と両 receipt stream で観測できる。render backend 未配線のため job は `Failed`/`JobFailureReason::Unsupported` で終端するが、これは typed receipt による正直な報告であり成功偽装ではない。`on-commit` 未宣言では `Inert` で job を生成しない。非 repository bundle では型付き `Unsupported` で mutation も job もない。push 失敗は `CommitPushFailed` の別 external receipt に留まり commit と render attach を revoke しない。Git SHA と commit object bytes は render attach 試行で不変。 |
+| `VCSW-FAULT-06-INPUT-BOUNDARY` | `synvelis-app` / `vcs_w06_input_prod_rt` | `SemanticInput` が lowering で processor-less `NodeKind::Source` となり `PreparedPlan::inputs` に現れ、`RoutingInputDriver` が callback thread で `input_writer` 経由の PCM を供給する production composition（`compose_split_routing_engine` + 同一 `ProjectSession`）を使う。write/merge が journal `Pending` 保持中に callback が 72 block / 18432 frame を進め、PCM は clip+input の和 oracle と全 channel/sample で一致、測定窓の allocator 差分は 0、journal は `Applied`、revision が進み Undo が `ours` へ戻る。fixture feed は deterministic であり、device-backed feed の実装は後続の別責務。 |
+
+この二 Case の Pass は Windows OS-L1 headless の production 経路に限定する。`RenderAction::Attach` の外部 manifest attach 実行と render backend 自体は未配線のままであり、job の `Failed`/`Unsupported` 終端を attach 成功とは扱わない。`VCSW-FAULT-06-OS-AUDIO`、実 2Window/conflict UI の GUI-L2、外部 transport/credential の EXT-L3、macOS/Linux OS-L1 は引き続き NotRun / Deferred である。実行記録は [final matrix 台帳](../../evidence/vcs-write/final-matrix/ledger.md) に残す。

@@ -3,7 +3,7 @@ $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '../../..')).Path
 Set-Location -LiteralPath $repoRoot
 
 $checks = @(Get-Content (Join-Path $PSScriptRoot 'checks.json') -Raw | ConvertFrom-Json)
-if ($checks.Count -ne 28) { throw "検証記録数が不足している: $($checks.Count)" }
+if ($checks.Count -ne 33) { throw "検証記録数が不足している: $($checks.Count)" }
 $sourceSha = $checks[0].sha
 if (@($checks | Where-Object { $_.sha -ne $sourceSha }).Count) { throw '検証 SHA が混在している' }
 foreach ($check in $checks) {
@@ -26,6 +26,8 @@ $expected = @{
     'player-rt-split.log' = @('1 passed; 0 failed; 0 ignored', 'VCSW-FAULT-06-S1-SPLIT ')
     'app-rt-split.log' = @('1 passed; 0 failed; 0 ignored', 'VCSW-FAULT-06-S3-APP-SPLIT ')
     'prod-headless.log' = @('1 passed; 0 failed; 0 ignored', 'VCSW-FAULT-06-PROD-HEADLESS ', 'alloc_delta={allocations:0,reallocations:0,deallocations:0')
+    'commit-render.log' = @('4 passed; 0 failed; 0 ignored', 'commit_with_oncommit_produces_observable_render_job')
+    'input-prod-rt.log' = @('1 passed; 0 failed; 0 ignored', 'VCSW-FAULT-06-INPUT-BOUNDARY ')
 }
 foreach ($name in $expected.Keys) {
     $log = [IO.File]::ReadAllText((Join-Path $PSScriptRoot $name))
@@ -75,5 +77,5 @@ if ($LASTEXITCODE -ne 0) { throw 'diff-check が失敗した' }
     evidence_canary_scan = 'Pass'
     local_links = 'Pass'
     diff_check = 'Pass'
-    scope = '最終 matrix のローカル監査。三 OS・GUI-L2・EXT-L3・製品自動 OnCommit の Pass を意味しない'
+    scope = '最終 matrix のローカル監査。三 OS・GUI-L2・EXT-L3・render attach 実行の Pass を意味しない'
 } | ConvertTo-Json | Set-Content (Join-Path $PSScriptRoot 'audit.json') -Encoding utf8

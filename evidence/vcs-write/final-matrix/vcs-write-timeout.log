@@ -10,4 +10,4 @@ mbx[progress]: 1m elapsed; 0 hits, 0 misses, 0 bypassed, 0 not looked up; ~0s co
 test vcsw_fault_02_deadline_rechecks_without_double_push has been running for over 60 seconds
 test vcsw_fault_02_deadline_rechecks_without_double_push ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 13 filtered out; finished in 66.30s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 13 filtered out; finished in 64.08s

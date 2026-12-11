@@ -1,19 +1,17 @@
 [test] $ cargo test --locked -p synvelis-player --test vcs_w06_rt -- --nocapture
    Compiling clack-extensions v0.2.0
-   Compiling ruviform-plugin-test-vst3 v0.1.0 (https://github.com/scarecrow173/ruviform.git#2cd871a5)
-   Compiling ruviform-plugin-clap v0.1.0 (https://github.com/scarecrow173/ruviform.git#2cd871a5)
-   Compiling ruviform-plugin-test-clap v0.1.0 (https://github.com/scarecrow173/ruviform.git#2cd871a5)
-   Compiling synvelis-player v0.1.0 (G:\orca\workspaces\synvelis\sv760-vcs-fault-matrix\crates\synvelis-player)
-mbx[progress]: 15s elapsed; 1 hits, 0 misses, 3 bypassed, 0 not looked up; ~1.95s compiler work saved
-mbx[progress]: 30s elapsed; 1 hits, 0 misses, 3 bypassed, 0 not looked up; ~1.95s compiler work saved
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 40.13s
+   Compiling ruviform-plugin-test-vst3 v0.1.0 (https://github.com/scarecrow173/ruviform.git#41b54ecc)
+   Compiling ruviform-plugin-clap v0.1.0 (https://github.com/scarecrow173/ruviform.git#41b54ecc)
+   Compiling ruviform-plugin-test-clap v0.1.0 (https://github.com/scarecrow173/ruviform.git#41b54ecc)
+   Compiling synvelis-player v0.1.0 (G:\orca\workspaces\synvelis\sv760-fault-matrix\crates\synvelis-player)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 13.90s
      Running tests\vcs_w06_rt.rs (target\debug\deps\vcs_w06_rt-ddb7eec5dd622f1c.exe)
 
 running 1 test
 VCSW-FAULT-06-process held=true blocks=64 frames=8192 pcm=direct-input-oracle alloc=0 realloc=0 dealloc=0 apply=Applied undo=1
 test rt_vcsw_fault_06_process_continues_during_pending_apply ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
 
-mbx[cache]: 1 hits, 3 misses, 3 bypassed; 0 B downloaded, 0 B uploaded, 377.6 MiB stored locally
-mbx[savings]: 26.7 TiB logical of target/ belonged to checkouts that no longer exist. neither does it.
+mbx[cache]: 1 hits, 3 misses, 3 bypassed; 0 B downloaded, 0 B uploaded, 376.7 MiB stored locally
+mbx[savings]: has quietly disposed of 51.5 TiB logical of build leftovers. nobody saw anything.
