@@ -6,7 +6,7 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
 EV = ROOT / "evidence" / "sv659"
-VERIFIED_HEAD = "29afb3ebbc7c57bf8a705515ada54b4702c8bd03"
+VERIFIED_HEAD = "04ae6ef8160e8ffed31467d6ff6a4fd40ddd1861"
 
 
 def git(*args):
@@ -72,19 +72,19 @@ def main():
     if spikes:
         cost_note = "cost spike 候補: " + "、".join(f"`{row['context']}`" for row in spikes) + "。切り分け結果は slice49-report.md と lane ledger を参照する。"
     else:
-        cost_note = "新規15 child では cost spike・external timeout は観測されていない。予防的 solver 変更はない。regression `slice49-regression-p11-t00-first-accepted` は初回 Fail/Counterexample（VT 116.4s、1/688 checks）を記録したが、同一 harness が slice37/38/39/47 と並行 slice48（同一 base）で Pass していること、serial rerun が Pass したことから、同時稼働していた sibling Kani lane を含む環境要因の疑似失敗と評価した。初回 artifact は `*.attempt1-fail.*` として保全し、dedup 後の verdict のみを coverage/lane 集計に使う。詳細は slice49-report.md の rerun 切り分けを参照。"
+        cost_note = "新規15 child では cost spike・external timeout は観測されていない。予防的 solver 変更はない。regression `slice49-regression-p11-t00-first-accepted` は初回 Fail/Counterexample（VT 116.4s、1/688 checks）を記録したが、同一 harness が slice37/38/39/47/48 の regression lane で Pass していること（slice35 でも parent module 一括 run の一部として Pass）、初回実行時に sibling slice48/audio-lens lane が同一 WSL2 distro で並行稼働し shared target dir の file lock 待機が記録されていること、serial rerun と origin/main merge 後 head での全 lane serial 再実行でも Pass したことから、並行 build/load 下の環境要因の疑似失敗と評価した。初回 artifact は `*.attempt1-fail.*` として保全し、dedup 後の verdict のみを coverage/lane 集計に使う。詳細は slice49-report.md の rerun 切り分けを参照。"
 
     body = f"""Refs #659
 
 ## Why
 
-K-GJ-01 の trailing fixed-length short-tail 分解を進め、slice47 後に coverage 上 Required/NotRun のまま残っていた T=14 系列（P00〜P10）の最後の5 parent `p04_t14`、`p03_t14`、`p02_t14`、`p01_t14`、`p00_t14` を coverage-preserving に first outcome shard へ置き換える。T=14 系列はこれで完結する。並行する slice48（PR #979、T=8 系列の残り2 parent）は open/unmerged で本 branch の base に含まれず、対象 parent は重複しない。Issue #659 は umbrella なので、この PR では close しない。
+K-GJ-01 の trailing fixed-length short-tail 分解を進め、slice47 後に coverage 上 Required/NotRun のまま残っていた T=14 系列（P00〜P10）の最後の5 parent `p04_t14`、`p03_t14`、`p02_t14`、`p01_t14`、`p00_t14` を coverage-preserving に first outcome shard へ置き換える。T=14 系列はこれで完結する。並行する slice48（PR #979、T=8 系列の残り2 parent）は merge 済みで、本 branch は origin/main を merge した head で lane を再実行し coverage を再計上した。対象 parent は重複しない。Issue #659 は umbrella なので、この PR では close しない。
 
 ## What changed
 
 - `short_tail_outcomes!` macro invocation を5件追加した。helper、oracle、wire format、wire 検査順、production seam、`unwind=48` は変更していない。
 - 15 child shard は各 parent の `first_bad_checksum`、`first_sequence_gap`、`first_accepted`。accepted expectation は `p04_t14`=TornTail/prefix 24/records 1、`p03_t14`=prefix 23、`p02_t14`=prefix 22、`p01_t14`=prefix 21、`p00_t14`=prefix 20。
-- coverage accounting は baseline {audit['slice47_baseline_rows']} rows・{audit['slice47_baseline_pass_rows']} Pass / {audit['slice47_baseline_required_notrun_rows']} Required-or-NotRun / {audit['slice47_baseline_fail_rows']} Fail から、{audit['merged_rows']} rows・{audit['merged_pass_rows']} Pass / {audit['merged_required_notrun_rows']} Required-or-NotRun / {audit['merged_fail_rows']} Fail になった。short-tail Required/NotRun 残数は {audit['remaining_short_tail_required_notrun']} 件。
+- coverage accounting は baseline {audit['baseline_rows']} rows・{audit['baseline_pass_rows']} Pass / {audit['baseline_required_notrun_rows']} Required-or-NotRun / {audit['baseline_fail_rows']} Fail（slice48 merged coverage）から、{audit['merged_rows']} rows・{audit['merged_pass_rows']} Pass / {audit['merged_required_notrun_rows']} Required-or-NotRun / {audit['merged_fail_rows']} Fail になった。short-tail Required/NotRun 残数は {audit['remaining_short_tail_required_notrun']} 件。旧値 539/234/305 は pre-#979 基準。
 - solver attribute、solver 導入、runner、CI、mise、依存、docs index の変更はない。
 
 ## Scope
@@ -93,7 +93,7 @@ K-GJ-01 の trailing fixed-length short-tail 分解を進め、slice47 後に co
 
 ## Blast Radius
 
-影響は Kani harness の追加と証跡・検証 docs に限られる。製品実行経路、wire 契約、Authorization/Recording/Recovery 契約、Sync Commit は変更しない。K-GJ-01 全域、44 byte 超、cap 近傍、file/FS/recovery、製品全体保証は未証明のまま残る。slice48 merge 後は両 slice が同一 baseline を起点とするため coverage の再計上が必要になる。
+影響は Kani harness の追加と証跡・検証 docs に限られる。製品実行経路、wire 契約、Authorization/Recording/Recovery 契約、Sync Commit は変更しない。K-GJ-01 全域、44 byte 超、cap 近傍、file/FS/recovery、製品全体保証は未証明のまま残る。slice48 merge に伴う coverage 再計上は本 PR の evidence で 543 rows・240 Pass / 303 Required-or-NotRun / 0 Fail へ更新済み。
 
 ## Verification
 
@@ -143,9 +143,9 @@ $ {diff_command}
 
 ### 残件
 
-- K-GJ-01 全域は Required / NotRun で、T=0/T=1〜T=13 などに残余 parent がある（short-tail 残 {audit['remaining_short_tail_required_notrun']} 件）。T=14 系列は本 slice で完結、T=8 系列は slice48（PR #979、open/unmerged）で完結予定。全域 Sync Commit は更新しない。
+- K-GJ-01 全域は Required / NotRun で、T=0/T=1〜T=13 などに残余 parent がある（short-tail 残 {audit['remaining_short_tail_required_notrun']} 件）。T=14 系列は本 slice で完結、T=8 系列は slice48（PR #979、merge 済み）で完結済み。全域 Sync Commit は更新しない。
 - 5 parent は medium cost risk。cost の支配因と runner full cause classifier、exact peak memory 計測、solver CLI 入口は lease 外残件である。
-- slice48 merge 後は coverage baseline の再計上が必要である。
+- coverage accounting は post-#979 main 基準（slice48 merged 533/225/308 起点）で 543/240/303 へ再計上済み。target audit の freeze 記録は pre-#979 base のものとして保持する。
 - docs index は Coordinator が統合時に整備する。
 """
     (EV / "slice49-pr-body.md").write_text(body, encoding="utf-8", newline="\n")

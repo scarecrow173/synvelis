@@ -83,9 +83,9 @@ def main():
         failures.append("journal.rs has a persistent diff")
 
     expected = {
-        "merged_rows": 539,
-        "merged_pass_rows": 234,
-        "merged_required_notrun_rows": 305,
+        "merged_rows": 543,
+        "merged_pass_rows": 240,
+        "merged_required_notrun_rows": 303,
         "merged_fail_rows": 0,
         "child_pass_count": 15,
         "child_fail_count": 0,

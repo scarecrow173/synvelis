@@ -3,9 +3,9 @@
   "verdict": "Pass",
   "failures": [],
   "coverage": {
-    "merged_rows": 539,
-    "merged_pass_rows": 234,
-    "merged_required_notrun_rows": 305,
+    "merged_rows": 543,
+    "merged_pass_rows": 240,
+    "merged_required_notrun_rows": 303,
     "merged_fail_rows": 0,
     "child_pass_count": 15,
     "child_fail_count": 0,
@@ -13,5 +13,5 @@
   },
   "lane_mismatch_count": 0,
   "mutation_verdict": "killed",
-  "head": "07cefc4ff2846ba4652ee99220143a16a7c74a06"
+  "head": "04ae6ef8160e8ffed31467d6ff6a4fd40ddd1861"
 }

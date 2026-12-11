@@ -353,11 +353,11 @@ def main():
     pass_count = sum(1 for row in child_entries if row and row.get("proof_verdict") == "Pass")
     fail_count = sum(1 for row in child_entries if row and row.get("proof_verdict") == "Fail")
     notrun_count = 15 - pass_count - fail_count
-    rows = 539
-    pass_rows = 219 + pass_count
-    required_notrun = 310 - 5 + notrun_count
+    rows = 543
+    pass_rows = 225 + pass_count
+    required_notrun = 308 - 5 + notrun_count
     all_pass = pass_count == 15
-    tail_counts = {"T00": 7, "T01": 22, "T02": 23, "T03": 22, "T04": 20, "T05": 20, "T06": 19, "T07": 17, "T08": 2, "T09": 16, "T10": 15, "T11": 14, "T12": 13, "T13": 12, "T14": 5, "T15": 0}
+    tail_counts = {"T00": 7, "T01": 22, "T02": 23, "T03": 22, "T04": 20, "T05": 20, "T06": 19, "T07": 17, "T08": 0, "T09": 16, "T10": 15, "T11": 14, "T12": 13, "T13": 12, "T14": 5, "T15": 0}
     for parent in PARENTS:
         parent_rows = [row for row in new_rows if row[0] is parent]
         parent_notrun = sum(
@@ -380,18 +380,18 @@ def main():
     audit = {
         "schema": "syn.sv659.slice49-coverage-audit/v1",
         "generated_at": now,
-        "slice47_baseline_rows": 529,
-        "slice47_baseline_pass_rows": 219,
-        "slice47_baseline_required_notrun_rows": 310,
-        "slice47_baseline_fail_rows": 0,
-        "baseline_note": "slice47 coverage audit の merged coverage を直接使う。slice47 は K-GJ-01 short-tail のみを変更し他行へ影響しないため merged coverage をそのまま baseline にする。slice48（PR #979、T=8 残り2 parent）は open/unmerged で本 baseline に含まれない。新たな historical artifact correction はない",
+        "baseline_rows": 533,
+        "baseline_pass_rows": 225,
+        "baseline_required_notrun_rows": 308,
+        "baseline_fail_rows": 0,
+        "baseline_note": "merge 後の baseline は PR #979（slice48）merge 済み main の coverage、すなわち slice48 coverage audit の merged coverage 533行・225 Pass / 308 Required-or-NotRun / 0 Fail を直接使う。slice49 の対象選定と freeze は pre-#979 base 70649967 の slice47 coverage（529行・219 Pass / 310 Required-or-NotRun / 0 Fail）で実施した。旧 merge accounting 539行・234 Pass / 305 Required-or-NotRun / 0 Fail は pre-#979 基準の値であり、本 merge 後の値ではない。新たな historical artifact correction はない",
         "replacement_parent_rows": 5,
         "replacement_child_rows": 15,
         "merged_rows": rows,
         "merged_pass_rows": pass_rows,
         "merged_required_notrun_rows": required_notrun,
         "merged_fail_rows": fail_count,
-        "merged_count_basis": "baseline 529行・219 Pass / 310 Required-or-NotRun / 0 Fail から親5行を外し、子15行を actual verdict に従って加える。全件 Pass なら539行・234 Pass / 305 Required-or-NotRun / 0 Fail。親/子/diagnostic run、solo rerun、control、solver probe、mutation run は二重計上しない。slice48（PR #979）は open/unmerged で本 baseline に含まれない",
+        "merged_count_basis": "baseline 533行・225 Pass / 308 Required-or-NotRun / 0 Fail（slice48 merged coverage、PR #979 取込済み）から親5行を外し、子15行を actual verdict に従って加える。全件 Pass なら543行・240 Pass / 303 Required-or-NotRun / 0 Fail。親/子/diagnostic run、solo rerun、control、solver probe、mutation run は二重計上しない。旧 539行・234 Pass / 305 Required-or-NotRun / 0 Fail は pre-#979 基準の値",
         "parents": [p["parent"] for p in PARENTS],
         "child_filters": [row[2] for row in new_rows],
         "child_receipts": [row[7] for row in new_rows],
@@ -410,14 +410,14 @@ def main():
         "all_pass_within_300_seconds": all(row and row.get("proof_verdict") == "Pass" and (first_harness(row).get("verification_seconds") or 999) <= 300 for row in child_entries),
         "t15_series_complete": True,
         "t15_series_completion_source": "slice34",
-        "t08_series_complete": False,
-        "t08_series_completion_source": None,
-        "t08_series_note": "T=8 系列の残り2 parent（p01_t08/p00_t08）は slice48（open/unmerged の PR #979）で分解中であり、本 branch の coverage には含まれない",
+        "t08_series_complete": True,
+        "t08_series_completion_source": "slice48",
+        "t08_series_note": "T=8 系列（P00〜P16）は slice48（PR #979）で merge 済み・完結済み",
         "t14_series_complete": all_pass,
         "t14_series_completion_source": "slice49" if all_pass else None,
         "t00_series_complete": False,
-        "baseline_remaining_short_tail_required_notrun": 227,
-        "baseline_remaining_short_tail_required_notrun_by_tail": {"T00": 7, "T01": 22, "T02": 23, "T03": 22, "T04": 20, "T05": 20, "T06": 19, "T07": 17, "T08": 2, "T09": 16, "T10": 15, "T11": 14, "T12": 13, "T13": 12, "T14": 5, "T15": 0},
+        "baseline_remaining_short_tail_required_notrun": 225,
+        "baseline_remaining_short_tail_required_notrun_by_tail": {"T00": 7, "T01": 22, "T02": 23, "T03": 22, "T04": 20, "T05": 20, "T06": 19, "T07": 17, "T08": 0, "T09": 16, "T10": 15, "T11": 14, "T12": 13, "T13": 12, "T14": 5, "T15": 0},
         "remaining_short_tail_required_notrun": remaining_short_tail,
         "remaining_short_tail_required_notrun_by_tail": tail_counts,
         "cost_risk": {"p04_t14": "medium", "p03_t14": "medium", "p02_t14": "medium", "p01_t14": "medium", "p00_t14": "medium"},
@@ -435,7 +435,7 @@ def main():
         for parent, kind, filter_name, first, stop, prefix, count, context in new_rows:
             row = entries.get(context, {})
             h = first_harness(row)
-            values = [parent["parent"], filter_name, parent["n"], parent["P"], parent["T"], "-", first, "-", stop, prefix, count, "Required", row.get("proof_verdict", "Missing"), context.replace("slice49-", ""), fmt_seconds(h.get("verification_seconds")) or "-", row.get("cause_class") or "-", "-", "T=15 系列は slice34、T=14 系列は slice49 で完了（T=8 系列は slice48 PR #979 で完結予定）"]
+            values = [parent["parent"], filter_name, parent["n"], parent["P"], parent["T"], "-", first, "-", stop, prefix, count, "Required", row.get("proof_verdict", "Missing"), context.replace("slice49-", ""), fmt_seconds(h.get("verification_seconds")) or "-", row.get("cause_class") or "-", "-", "T=15 系列は slice34、T=8 系列は slice48（PR #979 merge 済み）、T=14 系列は slice49 で完了"]
             handle.write("\t".join(values) + "\n")
 
     def kani_line(label, context):
@@ -564,8 +564,17 @@ def main():
             )
         explanations = []
         if "slice49-regression-p11-t00-first-accepted" in rerun_events:
+            latest = entries.get("slice49-regression-p11-t00-first-accepted", {})
+            latest_h = first_harness(latest)
+            merge_note = (
+                f"origin/main merge 後の head でも全 lane を serial（KANI_JOBS=1・同時1 stream）で再実行し、"
+                f"本 lane の merge-head verdict は {latest.get('proof_verdict', 'Missing')}"
+                f"（VT={fmt_seconds(latest_h.get('verification_seconds'))}s、target_sha={str(latest.get('target_sha'))[:8]}）であった。"
+            )
             explanations.append(
-                "`slice49-regression-p11-t00-first-accepted` の初回 Fail/Counterexample は、同一 harness が slice37/38/39/47 および並行 slice48（同一 base 70649967、約2時間前）で Pass しており、production/helper/oracle/wire に変更がない本 slice では説明がつかない。再実行は serial で Pass し、初回 artifact（raw log・process・exit・metadata）は `*.attempt1-fail.*` として証跡保全した。同時刻に sibling slice48 lane と audio-lens lane が同一 WSL2 distro で稼働しており、共有 kani target dir 上の並行 build を含む環境要因による疑似失敗（spurious counterexample）と評価する。"
+                "`slice49-regression-p11-t00-first-accepted` の初回 Fail/Counterexample は、同一 harness が slice37/38/39/47/48 の regression lane で Pass しており（slice35 でも parent module 一括 run の一部として Pass）、production/helper/oracle/wire に変更がない本 slice では説明がつかない。初回実行時刻（2026-12-11T02:40〜02:43Z）には sibling slice48 lane と audio-lens lane が同一 WSL2 distro で並行稼働しており、driver log に shared kani target dir の file lock 待機（`Blocking waiting for file lock on build directory`）が記録されている。serial rerun は Pass し、初回 artifact（raw log・process・exit・metadata）は `*.attempt1-fail.*` として証跡保全した。"
+                + merge_note
+                + "同一 harness の Pass 履歴と serial 再現性から、並行 build/load 下の環境要因による疑似失敗（spurious counterexample）と評価する。"
             )
         explanations.append("coverage/lane 集計は dedup 後の最終 verdict のみを使い、初回非 Pass 行は rerun 記録として JSONL に残る。")
         rerun_analysis = (
@@ -576,7 +585,7 @@ def main():
     distinct_heads = sorted({row.get("target_sha") for row in slice49_entries if row.get("target_sha")})
     dirty_rows = [row.get("context") for row in slice49_entries if row.get("measurement_surface_dirty") and not row.get("context", "").startswith("slice49-mutant-")]
 
-    concurrency_note = "観測時点で sibling の slice48 Kani lane と audio-lens の Kani lane が同一 WSL2 distro 内で並行稼働していた。"
+    concurrency_note = "初回 run では観測時点で sibling の slice48 Kani lane と audio-lens の Kani lane が同一 WSL2 distro 内で並行稼働していた。origin/main merge 後の再束縛 run（head 04ae6ef8 以降）では全 lane を serial（同時1 stream）で実行した。"
     report = f"""# slice49 report — K-GJ-01 gateway replay proof decomposition (T=14 series completion)
 
 生成時刻: {now}
@@ -585,14 +594,14 @@ def main():
 
 slice49 では、fixed-length short-tail の5 parent `trailing::p04::t14`（n=38）、`trailing::p03::t14`（n=37）、`trailing::p02::t14`（n=36）、`trailing::p01::t14`（n=35）、`trailing::p00::t14`（n=34）（いずれも medium cost risk）を、既存 `short_tail_outcomes!` macro invocation の追加だけで first outcome shard へ coverage-preserving に分解した。両端を含む T=14 系列（P00〜P10）の残り全件であり、本 slice の15 child がすべて Pass すれば T=14 系列は slice34 の T=15 系列に続く完結系列となる。helper、oracle、wire format、wire 検査順、production seam、`unwind=48` は変更していない。solver attribute、solver 導入、runner solver 入口変更はない。
 
-並行する slice48（PR #979、T=8 系列の残り2 parent `p01_t08`/`p00_t08`）は open/unmerged であり、本 slice の base（origin/main 70649967）には含まれない。両 slice の対象 parent は重複しないが、coverage baseline は同じ slice47 merged coverage を使うため、merge 順に応じて coordinator 側で coverage を再計上する必要がある。
+並行する slice48（PR #979、T=8 系列の残り2 parent `p01_t08`/`p00_t08`）は merge 済みであり、本 slice は origin/main を merge した head で lane を再実行した。両 slice の対象 parent は重複しない。coverage baseline は slice48 merged coverage（533行・225 Pass / 308 Required-or-NotRun / 0 Fail）へ再計上した。旧値 539行・234 Pass / 305 Required-or-NotRun / 0 Fail は pre-#979 基準（slice47 coverage 529/219/310 起点）の値である。
 
 K-GJ-01 全域、44 byte 超、cap 近傍、allocation failure、file/FS/recovery、Authorization/Recovery、製品全体保証、全域 Sync Commit はこの slice の保証範囲外である。今回の保証は固定長入力の short-tail outcome shard と selective regression に限る。
 
 ## verdict 要約
 
 - 新規15 child: {pass_count} Pass / {fail_count} Fail / {notrun_count} NotRun-or-Missing。
-- coverage accounting: {rows} rows・{pass_rows} Pass / {required_notrun} Required-or-NotRun / {fail_count} Fail（全件 Pass 時の期待は539 rows・234 Pass / 305 Required-or-NotRun / 0 Fail）。
+- coverage accounting: {rows} rows・{pass_rows} Pass / {required_notrun} Required-or-NotRun / {fail_count} Fail（全件 Pass 時の期待は543 rows・240 Pass / 303 Required-or-NotRun / 0 Fail。旧 539/234/305 は pre-#979 基準）。
 - mutation: {mutation_text}。
 - production `journal.rs` 恒久 diff: なし。mutation 用の一時 diff だけを使い、byte-exact revert を確認対象とする。
 - regression missing: {len(regression_missing)}、regression non-Pass: {len(regression_bad)}。
@@ -600,7 +609,7 @@ K-GJ-01 全域、44 byte 超、cap 近傍、allocation failure、file/FS/recover
 
 ## coverage accounting
 
-baseline は slice47 coverage audit の 529 rows・219 Pass / 310 Required-or-NotRun / 0 Fail を直接使う。slice47 は K-GJ-01 short-tail のみを変更し他行へ影響しないため merged coverage をそのまま baseline にする。slice48（PR #979）は open/unmerged で本 baseline に含まれず、T08=2 のままである。新たな historical artifact correction はない。
+baseline は merge 後の main coverage、すなわち slice48 coverage audit の merged coverage 533 rows・225 Pass / 308 Required-or-NotRun / 0 Fail（PR #979 取込済み）を直接使う。slice49 の対象選定と freeze は pre-#979 base 70649967 の slice47 coverage（529 rows・219 Pass / 310 Required-or-NotRun / 0 Fail）で実施した。旧 merge accounting 539 rows・234 Pass / 305 Required-or-NotRun / 0 Fail は pre-#979 基準の値であり、本 merge 後の値ではない。新たな historical artifact correction はない。
 
 親5行を外し子15行を加える。actual verdict に従う merged coverage は {rows} rows・{pass_rows} Pass / {required_notrun} Required-or-NotRun / {fail_count} Fail で、short-tail Required/NotRun は {remaining_short_tail} 件である。親/子/diagnostic run、solo rerun、control、solver probe、mutation run は coverage に二重計上しない。
 
@@ -640,14 +649,14 @@ Kani lane と native lane は measurement surface を commit 済み HEAD に固�
 
 ## 環境と直列性
 
-各 Kani lane は `KANI_JOBS=1` で実行した。slice49 としては最大2 stream の並列で開始し、external timeout を観測した以降の残 lane と rerun は serial で実行した。{concurrency_note}実行前の WSL memory 観測は `slice49-wsl-precheck.txt`、regression 束の観測は `slice49-wsl-regression-precheck.txt` にある。いずれも available memory は約28〜29 GiB で、memory-heavy CBMC/Kani process はなかった。各 artifact の `.process.jsonl.gz` に process tree、sampled RSS、external timeout の有無を残した。sampled RSS は exact peak ではない。slice49 lane の最大 sampled tree RSS は {tree_peak} KiB、最大 sampled CBMC RSS は {cbmc_peak} KiB だった。runner observability（内蔵 peak memory、詳細 cause classifier）は lease 外残件である。
+各 Kani lane は `KANI_JOBS=1` で実行した。初回 run では最大2 stream の並列で開始し、external timeout を観測した以降の残 lane と rerun は serial で実行した。{concurrency_note}実行前の WSL memory 観測は `slice49-wsl-precheck.txt`、regression 束の観測は `slice49-wsl-regression-precheck.txt` にある（初回 run 時点の記録）。いずれも available memory は約28〜29 GiB で、memory-heavy CBMC/Kani process はなかった。各 artifact の `.process.jsonl.gz` に process tree、sampled RSS、external timeout の有無を残した。sampled RSS は exact peak ではない。slice49 lane の最大 sampled tree RSS は {tree_peak} KiB、最大 sampled CBMC RSS は {cbmc_peak} KiB だった。runner observability（内蔵 peak memory、詳細 cause classifier）は lease 外残件である。
 
 ## 残件
 
-- K-GJ-01 全域は Required / NotRun。T=0 系列（残り7 parent）や T=1〜T=13 の大半に残余 parent がある。T=14 系列は本 slice で完結、T=8 系列は slice48（PR #979、open/unmerged）で完結予定。
+- K-GJ-01 全域は Required / NotRun。T=0 系列（残り7 parent）や T=1〜T=13 の大半に残余 parent がある。T=14 系列は本 slice で完結、T=8 系列は slice48（PR #979、merge 済み）で完結済み。
 - 5 parent は medium cost risk であり、300秒境界近傍または timeout が出た場合の再発リスクは actual verdict に従って残る。
 - slice37 で採用済みの p12_t00 accepted kissat は solver-specific cost への既存依存であり、slice49 では変更していない。
-- slice48（PR #979）merge 後は coverage baseline の再計上が必要である（両 slice は同一 baseline 529 rows を起点とする）。
+- coverage baseline は merge 後の slice48 merged coverage（533 rows・225 Pass / 308 Required-or-NotRun / 0 Fail）で再計上済み。旧値 539/234/305 は pre-#979 基準であり、target audit の freeze 記録は pre-#979 base 70649967 のものとして保持する。
 - cost 支配因は未確定であり、runner の solver 入口、cause classifier、exact peak memory 計測は lease 外の整備残件である。
 - docs index は Coordinator が統合時に整備する。
 - 全域 Sync Commit は K-GJ-01 が全域 Pass しない限り更新しない。
