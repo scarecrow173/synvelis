@@ -1,0 +1,125 @@
+{
+  "comparisons": {
+    "delayed_head_fail_rows": 0,
+    "delayed_interior_fail_rows": 6,
+    "immediate_head_fail_rows": 0,
+    "immediate_interior_fail_rows": 3,
+    "phase_series": {
+      "delayed-head-B0": [
+        {
+          "delta_frames": 0,
+          "direction": "exact",
+          "pre_roll": 0
+        },
+        {
+          "delta_frames": 0,
+          "direction": "exact",
+          "pre_roll": 1
+        },
+        {
+          "delta_frames": 0,
+          "direction": "exact",
+          "pre_roll": 2
+        }
+      ],
+      "delayed-interior-B1": [
+        {
+          "delta_frames": -1,
+          "direction": "early",
+          "pre_roll": 0
+        },
+        {
+          "delta_frames": -1,
+          "direction": "early",
+          "pre_roll": 1
+        },
+        {
+          "delta_frames": -1,
+          "direction": "early",
+          "pre_roll": 2
+        }
+      ],
+      "delayed-interior-B99": [
+        {
+          "delta_frames": 1,
+          "direction": "late",
+          "pre_roll": 0
+        },
+        {
+          "delta_frames": 1,
+          "direction": "late",
+          "pre_roll": 1
+        },
+        {
+          "delta_frames": 1,
+          "direction": "late",
+          "pre_roll": 2
+        }
+      ],
+      "immediate-head-B0": [
+        {
+          "delta_frames": 0,
+          "direction": "exact",
+          "pre_roll": 0
+        },
+        {
+          "delta_frames": 0,
+          "direction": "exact",
+          "pre_roll": 1
+        },
+        {
+          "delta_frames": 0,
+          "direction": "exact",
+          "pre_roll": 2
+        }
+      ],
+      "immediate-interior-B1": [
+        {
+          "delta_frames": 0,
+          "direction": "exact",
+          "pre_roll": 0
+        },
+        {
+          "delta_frames": 0,
+          "direction": "exact",
+          "pre_roll": 1
+        },
+        {
+          "delta_frames": 0,
+          "direction": "exact",
+          "pre_roll": 2
+        }
+      ],
+      "immediate-interior-B99": [
+        {
+          "delta_frames": 0,
+          "direction": "multi",
+          "pre_roll": 0
+        },
+        {
+          "delta_frames": 0,
+          "direction": "multi",
+          "pre_roll": 1
+        },
+        {
+          "delta_frames": 0,
+          "direction": "multi",
+          "pre_roll": 2
+        }
+      ]
+    }
+  },
+  "expected_matrix_rows": 18,
+  "fail_rows": 9,
+  "format": "clap",
+  "hypotheses": {
+    "H1": "absolute-window alignment is tested by staged/apply/physical exactness in every row",
+    "H2": "supported when delayed interior fails, immediate interior passes, and the click-bearing call has ±1 adapter-tick nearest-even error",
+    "H3": "supported only when direction/delta changes across pre_roll 0/1/2 for the same shape",
+    "H4": "supported only when exact conversion evidence coexists with an independent-law contradiction; per-call TransportInfo remains consumer-unobservable"
+  },
+  "inconclusive_rows": 0,
+  "pass_rows": 9,
+  "rows": 18,
+  "schema": "synvelis.tim03-s1-frame-indexed-shape-probe-summary.v1"
+}

@@ -1,9 +1,23 @@
-[test] $ cargo test --locked -p synvelis-app --test tim03_l1_arbitrary_interior_scheduling -- --ignored --test-threads=1 --nocapture clap_arbitrary_interior_scheduling
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.56s
+[test-tim03-s1-clap] $ cargo build --locked -p synvelis-plugin-test-l1-runner && cargo test --locked -p synvelis-app --test tim03_l1_arbitrary_interior_scheduling -- --ignored --test-threads=1 --nocapture clap_arbitrary_interior_scheduling
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.39s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.53s
      Running tests\tim03_l1_arbitrary_interior_scheduling.rs (target\debug\deps\tim03_l1_arbitrary_interior_scheduling-45af83c9af78e63b.exe)
 
 running 1 test
-test clap_arbitrary_interior_scheduling ... tim03-l1-arbitrary-interior-scheduling {"descriptor":{"id":"org.ruviform-test.clap-test-instrument","name":"test_instrument"},"evidence_path":"G:\\orca\\workspaces\\synvelis\\sv127-tim03-s1\\crates\\synvelis-app\\../..\\evidence/sv127/tim03-s1-arbitrary-interior-scheduling\\clap.jsonl","fake_evidence_promoted":false,"format":"clap","pass_rows":29,"rows":35,"schema":"tim03-arbitrary-interior-scheduling/v1"}
-ok
+test clap_arbitrary_interior_scheduling ...
+thread 'clap_arbitrary_interior_scheduling' (66904) panicked at crates\synvelis-app\tests\tim03_l1_arbitrary_interior_scheduling.rs:423:5:
+assertion `left == right` failed: clap/W100/B1: scheduled click frame mismatch
+  left: [776]
+ right: [777]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 7.39s
+failures:
+
+failures:
+    clap_arbitrary_interior_scheduling
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 1.72s
+
+error: test failed, to rerun pass `-p synvelis-app --test tim03_l1_arbitrary_interior_scheduling`
+[test-tim03-s1-clap] ERROR task failed
