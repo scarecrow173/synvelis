@@ -1,6 +1,6 @@
 {
   "schema": "syn.sv659.slice48-coverage-audit/v1",
-  "generated_at": "2026-12-11T00:47:26.509547Z",
+  "generated_at": "2026-12-11T02:46:54.014790Z",
   "slice47_baseline_rows": 529,
   "slice47_baseline_pass_rows": 219,
   "slice47_baseline_required_notrun_rows": 310,
