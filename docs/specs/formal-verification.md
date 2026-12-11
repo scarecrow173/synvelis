@@ -544,14 +544,12 @@ filter・glob・正規表現・exact 指定の独自文法はない。`KANI_JOBS
 
 ### 6.3 環境要件
 
-- Kani: Linux/macOS は `rustup` + `cargo install --locked
-  kani-verifier` + `cargo kani setup`。Windows は WSL2 distro 内で
-  同上（runner が `wsl.exe -l -q` で列挙し `cargo`+`cargo kani`
-  を持つ distro を先着検出、`/mnt` 越しの build IO を避け WSL
-  native `CARGO_TARGET_DIR` を使う）。環境欠如は `not_run`
-  （`environment_blocked`）で exit 0 — fake pass しない。
-- 手順の正本は verify-synvelis skill。`tools/run-formal-kani.mjs`
-  の provision 参照先も同 skill の環境節を指す。
+- Kani lane は §6.1 表の環境（native `cargo kani`、または
+  `cargo`+`cargo kani` を持つ WSL2 distro）を要求する。環境欠如は
+  `not_run`（`environment_blocked`）で exit 0 — fake pass しない。
+- provision・環境検出の手順正本は
+  `.agents/skills/verify-synvelis/SKILL.md` の Formal verification
+  節。`tools/run-formal-kani.mjs` の provision 参照先も同節を指す。
 
 ## 7. Maintenance
 
