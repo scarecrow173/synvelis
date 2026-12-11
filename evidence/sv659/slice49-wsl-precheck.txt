@@ -1,0 +1,65 @@
+slice49 WSL live Kani workload precheck
+               total        used        free      shared  buff/cache   available
+Mem:            31Gi       5.3Gi        24Gi        54Mi       2.1Gi        25Gi
+Swap:          8.0Gi          0B       8.0Gi
+---
+your 131072x1 screen size is bogus. expect trouble
+    PID   RSS COMMAND         COMMAND
+ 103670 1320768 cbmc          cbmc --no-malloc-may-fail --no-undefined-shift-check --no-signed-overflow-check --nan-check --no-self-loops-to-assumptions --no-pointer-primitive-check --object-bits 16 --unwind 48 --external-sat-solver kissat --slice-formula /home/akiyoshi/.cache/synvelis-kani/target/kani/x86_64-unknown-linux-gnu/debug/build/synvelis-gateway/b4c748fcd6e2e9c3/out/formal_journal-b4c748fcd6e2e9c3__RNvNtNtNtCsjmzTvY4Qy0X_14formal_journal8trailing8outcomes7p12_t0014first_accepted.out --verbosity 9 --json-ui
+ 102831 1299856 kani-driver   cargo-kani kani --tests -j1 --output-format terse --harness trailing::outcomes::p11_t00::first_bad_checksum -p synvelis-gateway
+ 103750 732048 cbmc           cbmc --no-malloc-may-fail --no-undefined-shift-check --no-signed-overflow-check --nan-check --no-self-loops-to-assumptions --no-pointer-primitive-check --object-bits 16 --unwind 43 --sat-solver cadical --slice-formula /home/akiyoshi/.cache/al-formal-kani/src/target/kani/x86_64-unknown-linux-gnu/debug/build/al-media/2b7debbee1f76173/out/al_media-2b7debbee1f76173__RNvNtNtCsagM2MKksdvB_8al_media3mp46proofs48mp4_first_pcm_selection_bounded_len40_tail_exact.out --verbosity 9 --json-ui
+ 103377 187964 kani-driver    cargo-kani kani -p al-media --tests --harness mp4_first_pcm_selection_bounded_len40_tail_exact -Z stubbing
+    648 30304 docker-desktop- /run/docker-desktop/docker-desktop-user-distro proxy --distro-name Ubuntu --docker-desktop-root /mnt/wsl/docker-desktop C:\Program Files\Docker\Docker\resources
+    189 22528 unattended-upgr /usr/bin/python3 /usr/share/unattended-upgrades/unattended-upgrade-shutdown --wait-for-signal
+     42 16320 systemd-journal /usr/lib/systemd/systemd-journald
+      1 12928 systemd         /usr/lib/systemd/systemd --system --deserialize=98
+    150 12672 systemd-resolve /usr/lib/systemd/systemd-resolved
+ 102854 12672 python3         python3 /mnt/g/orca/workspaces/synvelis/sv659-slice48/evidence/sv659/slice16-watch.py /mnt/g/orca/workspaces/synvelis/sv659-slice48 /mnt/g/orca/workspaces/synvelis/sv659-slice48/evidence/sv659/slice48-regression-p12-t00-first-accepted.process.jsonl /mnt/g/orca/workspaces/synvelis/sv659-slice48/evidence/sv659/slice48-regression-p12-t00-first-accepted.exit trailing::outcomes::p12_t00::first_accepted
+ 102786 12416 python3         python3 /mnt/g/orca/workspaces/synvelis/sv659-slice48/evidence/sv659/slice16-watch.py /mnt/g/orca/workspaces/synvelis/sv659-slice48 /mnt/g/orca/workspaces/synvelis/sv659-slice48/evidence/sv659/slice48-slice35-representative.process.jsonl /mnt/g/orca/workspaces/synvelis/sv659-slice48/evidence/sv659/slice48-slice35-representative.exit trailing::outcomes::p11_t00::first_bad_checksum
+    341 11136 systemd         /usr/lib/systemd/systemd --user
+    490 10880 systemd         /usr/lib/systemd/systemd --user
+ 102904 10256 kani-driver     cargo-kani kani --tests -j1 --output-format terse --harness trailing::outcomes::p12_t00::first_accepted -p synvelis-gateway
+    165  8192 systemd-logind  /usr/lib/systemd/systemd-logind
+  21224  7808 polkitd         /usr/lib/polkit-1/polkitd --no-debug
+    151  7552 systemd-timesyn /usr/lib/systemd/systemd-timesyncd
+     92  5888 systemd-udevd   /usr/lib/systemd/systemd-udevd
+    174  5376 rsyslogd        /usr/sbin/rsyslogd -n -iNONE
+    158  5120 dbus-daemon     @dbus-daemon --system --address=systemd: --nofork --nopidfile --systemd-activation --syslog-only
+    363  5120 bash            -bash
+    513  5120 bash            -bash
+   1303  4864 dbus-daemon     /usr/bin/dbus-daemon --session --address=systemd: --nofork --nopidfile --systemd-activation --syslog-only
+    427  4352 login           /bin/login -f
+ 103764  4096 ps              ps -eo pid,rss,comm,args --sort=-rss
+    297  3968 login           /bin/login -f
+ 103757  3792 (udev-worker)   (udev-worker)
+ 103759  3792 (udev-worker)   (udev-worker)
+ 103761  3792 (udev-worker)   (udev-worker)
+ 103358  3584 bash            bash -lc echo Y2QgIiRIT01FLy5jYWNoZS9hbC1mb3JtYWwta2FuaS9zcmMiICYmIGVudiAtdSBHSVRfRElSIC11IEdJVF9XT1JLX1RSRUUgL3Vzci9iaW4vdGltZSAtdiBjYXJnbyBrYW5pIC1wIGFsLW1lZGlhIC0tdGVzdHMgLS1oYXJuZXNzIG1wNF9maXJzdF9wY21fc2VsZWN0aW9uX2JvdW5kZWRfbGVuNDBfdGFpbF9leGFjdCAtWiBzdHViYmluZw== | base64 -d | bash
+    343  3520 (sd-pam)        (sd-pam)
+ 103366  3456 bash            bash
+    491  3380 (sd-pam)        (sd-pam)
+    157  2432 cron            /usr/sbin/cron -f -P
+ 102817  2304 cargo-kani      /home/akiyoshi/.cargo/bin/cargo-kani kani --tests -j1 --output-format terse --harness trailing::outcomes::p11_t00::first_bad_checksum -p synvelis-gateway
+ 102890  2304 cargo-kani      /home/akiyoshi/.cargo/bin/cargo-kani kani --tests -j1 --output-format terse --harness trailing::outcomes::p12_t00::first_accepted -p synvelis-gateway
+ 103368  2304 cargo-kani      /home/akiyoshi/.cargo/bin/cargo-kani kani -p al-media --tests --harness mp4_first_pcm_selection_bounded_len40_tail_exact -Z stubbing
+    169  2048 agetty          /sbin/agetty -o -p -- \u --noclear --keep-baud - 115200,38400,9600 vt220
+      2  1792 init-systemd(Ub /init
+      9  1792 init            plan9 --control-socket 7 --log-level 4 --server-fd 8 --pipe-fd 10 --log-truncate
+    179  1792 agetty          /sbin/agetty -o -p -- \u --noclear - linux
+    296  1664 sh              sh
+ 103367  1280 time            /usr/bin/time -v cargo kani -p al-media --tests --harness mp4_first_pcm_selection_bounded_len40_tail_exact -Z stubbing
+ 102816  1172 Relay(102817)   /init
+ 102889  1172 Relay(102890)   /init
+ 102785  1168 Relay(102786)   /init
+ 102853  1168 Relay(102854)   /init
+ 103357  1168 Relay(103358)   /init
+    647  1164 Relay(648)      /init
+    295  1156 Relay(296)      /init
+ 103763  1040 Relay(103764)   /init
+    646  1028 SessionLeader   /init
+ 102784  1028 SessionLeader   /init
+ 102852  1028 SessionLeader   /init
+ 103356  1028 SessionLeader   /init
+ 103762  1028 SessionLeader   /init
+    294   768 SessionLeader   /init
+ 103648     0 cbmc            [cbmc] <defunct>
