@@ -1,7 +1,7 @@
 [lint] $ if [ "$#" -lt 1 ]; then
-    Checking synvelis-project v0.1.0 (G:\orca\workspaces\synvelis\sv760-vcs-fault-matrix\crates\synvelis-project)
-    Checking synvelis-library v0.1.0 (G:\orca\workspaces\synvelis\sv760-vcs-fault-matrix\crates\synvelis-library)
-mbx[progress]: 15s elapsed; 0 hits, 20 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 14.90s
+    Checking synvelis-project v0.1.0 (G:\orca\workspaces\synvelis\sv760-fault-matrix\crates\synvelis-project)
+mbx[progress]: 15s elapsed; 0 hits, 0 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
+    Checking synvelis-library v0.1.0 (G:\orca\workspaces\synvelis\sv760-fault-matrix\crates\synvelis-library)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 23.95s
 mbx[cache]: 0 hits, 23 misses; 0 B downloaded, 0 B uploaded, 11.9 MiB stored locally
-mbx[savings]: 45.8 TiB logical of old files removed while you were busy compiling other things.
+mbx[savings]: your deleted worktrees left 30.1 TiB logical behind. left. past tense.

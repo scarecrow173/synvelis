@@ -30,7 +30,8 @@
 //   - exit 2 + verdict `fail`        — invalid selective-run configuration
 //     (`configuration_error`), before any verification starts
 //
-// Provision runbook: docs/specs/formal-verification.md.
+// Provision runbook: .agents/skills/verify-synvelis/SKILL.md
+// ("Formal verification" section, Kani provisioning).
 // Invoked via `mise run test-formal-kani`. Portable Node — no POSIX
 // text tools on the host side (WSL-side shell is bash inside the
 // distro only).
@@ -187,8 +188,8 @@ function finishRun(environment, result, successReason, failureReason) {
 }
 
 const provisionHint =
-  "provision Kani per docs/specs/formal-verification.md " +
-  "(rustup + cargo install --locked kani-verifier + cargo kani setup)";
+  "provision Kani per .agents/skills/verify-synvelis/SKILL.md " +
+  "'Formal verification' section (Kani provisioning)";
 
 // 1) native cargo kani (Linux/macOS hosts, or a host where kani runs
 //    natively)

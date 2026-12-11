@@ -310,7 +310,7 @@ harness は独立リテラルに対する完全一致でキーの有無を produ
 
 集合 harness は実 `CapabilityRef`、`PermissionSet`、`DataAccessSet` を production の述語または production shell が呼ぶ typed core に渡す。mask は入力の構成と独立 oracle にだけ使う。順序 harness は三つの述語の結果を全組合せで渡し、集合判定自体は各集合 harness が検査する。capability proof が検査するのは有限 iterator 射影の membership core であり、`BTreeSet` 構築・node 探索・iterator 完走は対象外、実 shell 接続は deterministic test とする。各 harness は拒否と継続の両方を cover する。
 
-GP-P01 の lookup 合成と一律拒否、および GP-P12 の集合述語から公開拒否・非消費までの合成は Kani では証明せず、公開 PT で検査する。`M-GP-DESCRIPTOR-HUMAN-ORDER` は descriptor 照合より前に human を受理させる。`M-GP-DIMENSION-ORDER` は permissions より先に data-access を評価する。`M-GP-CAPABILITY-VERSION-BLIND` は capability membership を ID のみ比較へ変える。いずれも局所 Kani と公開/接続 test で検出し、復元後に再実行する。再実行コマンドは [形式検証仕様](../specs/formal-verification.md#synvelis659-slice-10-grantpolicy) を参照する。
+GP-P01 の lookup 合成と一律拒否、および GP-P12 の集合述語から公開拒否・非消費までの合成は Kani では証明せず、公開 PT で検査する。`M-GP-DESCRIPTOR-HUMAN-ORDER` は descriptor 照合より前に human を受理させる。`M-GP-DIMENSION-ORDER` は permissions より先に data-access を評価する。`M-GP-CAPABILITY-VERSION-BLIND` は capability membership を ID のみ比較へ変える。いずれも局所 Kani と公開/接続 test で検出し、復元後に再実行する。再実行コマンドは [形式検証仕様](../specs/formal-verification.md#6-execution-and-budget) を参照する。
 
 ## slice 11 GrantPolicy の budget 消費
 

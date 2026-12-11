@@ -1,5 +1,6 @@
 [lint] $ if [ "$#" -lt 1 ]; then
-    Checking synvelis-project v0.1.0 (G:\orca\workspaces\synvelis\sv760-vcs-fault-matrix\crates\synvelis-project)
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 13.38s
-mbx[cache]: 0 hits, 73 misses; 0 B downloaded, 0 B uploaded, 9.6 MiB stored locally
-mbx[savings]: 26.7 TiB logical of outputs had survived their checkouts. an unnatural state, now corrected.
+    Checking synvelis-project v0.1.0 (G:\orca\workspaces\synvelis\sv760-fault-matrix\crates\synvelis-project)
+mbx[progress]: 15s elapsed; 0 hits, 0 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 25.05s
+mbx[cache]: 0 hits, 73 misses; 0 B downloaded, 0 B uploaded, 9.8 MiB stored locally
+mbx[savings]: 1.3 TiB of target/ is an elaborate illusion. the disk is in on it.

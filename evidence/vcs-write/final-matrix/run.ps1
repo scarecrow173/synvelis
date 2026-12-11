@@ -13,9 +13,11 @@ $caseChecks = @(
     @{ Name = 'player-rt-split'; Args = @('run', 'test', 'synvelis-player', '--test', 'vcs_w06_rt_split', '--', '--', '--nocapture') },
     @{ Name = 'app-rt-split'; Args = @('run', 'test', 'synvelis-app', '--test', 'vcs_w06_app_rt_split', '--', '--', '--nocapture') },
     @{ Name = 'prod-headless'; Args = @('run', 'test', 'synvelis-app', '--test', 'vcs_w06_prod_headless_rt', '--', '--', '--nocapture') },
+    @{ Name = 'commit-render'; Args = @('run', 'test', 'synvelis-workspace', '--test', 'vcs_w06_commit_render', '--', '--', '--nocapture') },
+    @{ Name = 'input-prod-rt'; Args = @('run', 'test', 'synvelis-app', '--test', 'vcs_w06_input_prod_rt', '--', '--', '--nocapture') },
     @{ Name = 'test-rt'; Args = @('run', 'test-rt') }
 )
-$packages = @('synvelis-library', 'synvelis-project', 'synvelis-workspace', 'synvelis-player', 'synvelis-app')
+$packages = @('synvelis-library', 'synvelis-project', 'synvelis-workspace', 'synvelis-player', 'synvelis-app', 'synvelis-cli')
 $checks = @(@{ Name = 'fmt-check'; Args = @('run', 'fmt-check') }) + $caseChecks
 foreach ($package in $packages) {
     $checks += @{ Name = "check-$package"; Args = @('run', 'check', $package) }
