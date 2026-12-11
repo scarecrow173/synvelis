@@ -135,7 +135,10 @@ pub struct EvidenceExportReceipt {
     /// Per-processor plugin-state evidence recipe (TIM-04), recorded
     /// verbatim — `Some` only when the caller supplied a recipe. A
     /// `Standard` recipe's degraded evidence stays visible here; it
-    /// is never upgraded to an exact claim.
+    /// is never upgraded to an exact claim. `admission` on the recipe
+    /// distinguishes store-verified evidence (manifest and blobs read
+    /// back and checked) from caller-asserted evidence — only the
+    /// former can satisfy a `Strict` gate.
     pub plugin_state: Option<PluginStateEvidenceRecipe>,
 }
 

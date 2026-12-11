@@ -393,7 +393,7 @@ impl PluginStateProbe for PersistedPluginStateProjection {
     }
 }
 
-fn validate_blob(
+pub(crate) fn validate_blob(
     store: &dyn PluginStateStore,
     processor_id: ProcessorId,
     digest: ContentDigest,

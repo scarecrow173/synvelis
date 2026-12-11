@@ -70,7 +70,7 @@ pub use recipe::{
 pub use ruviform_audio::typed::OfflineRenderSupport;
 pub use snapshot::{RenderSnapshot, SnapshotIds};
 pub use spec::{
-    ExportRequest, Insert, OutputHooks, PcmExpect, PcmExpectRef, PluginStateEvidenceRecipe,
-    PluginStateRecipe, TailPolicy,
+    ExportRequest, Insert, OutputHooks, PcmExpect, PcmExpectRef, PluginStateEvidenceAdmission,
+    PluginStateEvidenceRecipe, PluginStateRecipe, TailPolicy,
 };
 pub use verify::{VerifiedOutput, reopen_check};

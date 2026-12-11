@@ -4,6 +4,7 @@
 //! classification, preroll, destination, publish policy, output recipe
 //! and the master-bus insert chain.
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -16,9 +17,13 @@ use ruviform_media_io::{Error as MediaError, MediaSink, Muxer};
 use ruviform_plugin_core::EventKind;
 use synvelis_player::EngineConfig;
 use synvelis_project::{
-    ContentDigest, PluginStateEvidence, PluginStateManifest, PluginStateQualitySummary,
-    PluginStateReceipt, ProcessorId, StateQualityPolicy,
+    ContentDigest, PLUGIN_STATE_SCHEMA_VERSION, PluginStateEvidence, PluginStateManifest,
+    PluginStateOutcome, PluginStateQualitySummary, PluginStateReceipt, PluginStateStore,
+    ProcessorId, StateQualityPolicy, is_manifest_name, parse_plugin_state_manifest,
+    plugin_state_manifest_name,
 };
+
+use crate::plugin_state::{PluginStateProjectionError, PluginStateProjectionSource, validate_blob};
 
 /// Plugin-state quality evidence attached to an offline export
 /// recipe (TIM-04, issue #128) — the legacy aggregate-only shape.
@@ -53,6 +58,78 @@ pub struct PluginStateRecipe {
     pub manifest_digest: Option<ContentDigest>,
 }
 
+/// Store-admission proof carried by [`PluginStateEvidenceRecipe`] —
+/// the Evidence Admission Boundary output (TIM-04, issue #128).
+///
+/// Produced only by the store-bound constructors
+/// ([`PluginStateEvidenceRecipe::from_store_head`],
+/// [`PluginStateEvidenceRecipe::from_store_manifest`]): the manifest
+/// object is read through a [`synvelis_project::PluginStateStore`],
+/// its content-derived name, digest, bytes, schema and duplicate-free
+/// records are verified, and every `Captured` record's blob is read
+/// back and checked against its recorded digest and length — the same
+/// [`crate::plugin_state::validate_blob`] rule
+/// [`crate::plugin_state::PersistedPluginStateProjection`] applies.
+/// The token then binds the exact `records`/`manifest_digest` pair it
+/// was admitted with, so it cannot be transplanted onto different
+/// evidence: [`Self::matches`] fails closed.
+///
+/// All fields are private — the token cannot be fabricated outside
+/// this crate, which is what lets [`crate::preflight`] treat
+/// `Some(admission)` plus a successful match as verified provenance
+/// rather than a caller assertion.
+#[derive(Clone, Debug)]
+pub struct PluginStateEvidenceAdmission {
+    /// Content-derived store object name the manifest was read under.
+    manifest_name: String,
+    /// SHA-256 digest of the exact manifest bytes read.
+    manifest_digest: ContentDigest,
+    /// Store path the manifest was admitted through.
+    source: PluginStateProjectionSource,
+    /// The admitted evidence records, verbatim — the binding target
+    /// [`Self::matches`] checks the recipe against.
+    records: Vec<PluginStateEvidence>,
+    /// Digests of every captured blob verified against the store.
+    verified_blobs: BTreeSet<ContentDigest>,
+}
+
+impl PluginStateEvidenceAdmission {
+    /// Content-derived manifest object name in the store.
+    #[must_use]
+    pub fn manifest_name(&self) -> &str {
+        &self.manifest_name
+    }
+
+    /// SHA-256 digest of the admitted manifest bytes.
+    #[must_use]
+    pub const fn manifest_digest(&self) -> ContentDigest {
+        self.manifest_digest
+    }
+
+    /// Store path the manifest was admitted through (store HEAD or
+    /// an explicit manifest name).
+    #[must_use]
+    pub const fn source(&self) -> PluginStateProjectionSource {
+        self.source
+    }
+
+    /// Digests of the captured blobs whose existence and content were
+    /// verified against the store at admission. Blob-less
+    /// `Unsupported`/`Failed` records contribute nothing.
+    #[must_use]
+    pub const fn verified_blob_digests(&self) -> &BTreeSet<ContentDigest> {
+        &self.verified_blobs
+    }
+
+    /// `true` when this token still describes `recipe` — same manifest
+    /// digest and the same records it admitted. Any post-admission
+    /// mutation of the recipe's evidence fails the match, so a
+    /// transplanted token can never launder unverified records.
+    pub(crate) fn matches(&self, recipe: &PluginStateEvidenceRecipe) -> bool {
+        recipe.manifest_digest == Some(self.manifest_digest) && recipe.records == self.records
+    }
+}
+
 /// Per-processor plugin-state evidence attached to an offline export
 /// (TIM-04, issue #128) — the evidence-aware recipe shape.
 ///
@@ -64,12 +141,15 @@ pub struct PluginStateRecipe {
 /// [`PluginStateQualitySummary`] from it on every call, so no stored
 /// mirror can diverge from the records. Under
 /// [`StateQualityPolicy::Strict`] the evidence-aware preflight
-/// refuses the export unless every project processor has exactly one
-/// exact-eligible evidence record whose binding identity and project
-/// revision still match the rendered project — a
-/// `BestEffort`/`Unsupported`/failed, missing, duplicated, stale or
-/// externally-unpinned record can never silently pass an exact
-/// offline requirement. Under `Standard` the evidence is recorded on
+/// refuses the export unless the recipe carries a matching
+/// [`PluginStateEvidenceAdmission`] — evidence admitted through the
+/// store boundary, where manifest and blob integrity were verified —
+/// and every project processor has exactly one exact-eligible record
+/// whose binding identity and project revision still match the
+/// rendered project. Caller-asserted recipes
+/// ([`Self::from_save_receipt`], [`Self::from_manifest`], struct
+/// literals) stay recordable under `Standard` but can never mint
+/// verified exactness. Under `Standard` the evidence is recorded on
 /// the receipt verbatim — a conditional save is never reported as
 /// perfect reproduction.
 ///
@@ -94,6 +174,15 @@ pub struct PluginStateEvidenceRecipe {
     /// came from (`None` when evidence was produced without a
     /// published manifest).
     pub manifest_digest: Option<ContentDigest>,
+    /// Store-admission proof — `Some` only when the recipe was built
+    /// by [`Self::from_store_head`]/[`Self::from_store_manifest`],
+    /// which read the manifest through a
+    /// [`synvelis_project::PluginStateStore`] and verified every
+    /// captured blob's existence and digest. `None` marks
+    /// caller-asserted evidence: Strict preflight refuses it because
+    /// unverified records cannot prove verified exactness, while
+    /// `Standard` still records it verbatim.
+    pub admission: Option<PluginStateEvidenceAdmission>,
 }
 
 impl PluginStateEvidenceRecipe {
@@ -106,16 +195,33 @@ impl PluginStateEvidenceRecipe {
     /// Builds a recipe from a plugin-state save receipt: every record
     /// becomes structured [`PluginStateEvidence`] and the receipt's
     /// manifest digest is carried verbatim.
+    ///
+    /// The receipt is caller-asserted evidence — `admission` stays
+    /// `None`, so `Strict` preflight refuses it. Callers holding the
+    /// [`synvelis_project::PluginStateStore`] the save published to
+    /// should prefer [`Self::from_store_head`] or
+    /// [`Self::from_store_manifest`] with the receipt's
+    /// `manifest_name`, which re-verify the persisted manifest and
+    /// its blobs before admitting the evidence.
     #[must_use]
     pub fn from_save_receipt(receipt: &PluginStateReceipt, policy: StateQualityPolicy) -> Self {
         Self {
             policy,
             records: receipt.evidences(),
             manifest_digest: receipt.manifest_digest,
+            admission: None,
         }
     }
 
     /// Builds a recipe from a parsed manifest plus its content digest.
+    ///
+    /// The caller asserts the `manifest`/`manifest_digest` pairing —
+    /// this constructor cannot recompute the digest because the
+    /// original bytes are already consumed, and it performs no store
+    /// or blob verification. The result is caller-asserted evidence:
+    /// `admission` stays `None`, so `Strict` preflight refuses it.
+    /// For evidence admitted from the persisted store, use
+    /// [`Self::from_store_head`] or [`Self::from_store_manifest`].
     #[must_use]
     pub fn from_manifest(
         manifest: &PluginStateManifest,
@@ -126,7 +232,147 @@ impl PluginStateEvidenceRecipe {
             policy,
             records: manifest.evidences(),
             manifest_digest: Some(manifest_digest),
+            admission: None,
         }
+    }
+
+    /// Admits a recipe from the manifest the store HEAD points at —
+    /// the Evidence Admission Boundary for persisted plugin state
+    /// (TIM-04).
+    ///
+    /// The manifest object is read through `store`, so its bytes have
+    /// store provenance: the content-derived name must match the
+    /// bytes, the manifest must parse at the current schema version
+    /// with no duplicate processor records, and every `Captured`
+    /// record's blob must exist in the store with the recorded
+    /// digest and length — verified by the same
+    /// [`crate::plugin_state::validate_blob`] rule
+    /// [`crate::plugin_state::PersistedPluginStateProjection`]
+    /// applies. `records` and `manifest_digest` are produced from the
+    /// verified bytes in one step, and the returned recipe carries a
+    /// [`PluginStateEvidenceAdmission`] bound to them — the only
+    /// evidence shape `Strict` preflight accepts for an exact claim.
+    ///
+    /// # Errors
+    /// [`PluginStateProjectionError`] when HEAD is absent or
+    /// unreadable, or the manifest/blob chain cannot be read and
+    /// verified.
+    pub fn from_store_head(
+        store: &dyn PluginStateStore,
+        policy: StateQualityPolicy,
+    ) -> Result<Self, PluginStateProjectionError> {
+        let name = store
+            .head()
+            .map_err(|source| PluginStateProjectionError::HeadRead { source })?
+            .ok_or(PluginStateProjectionError::NoHeadManifest)?;
+        Self::read_admitted(store, &name, policy, PluginStateProjectionSource::StoreHead)
+    }
+
+    /// Admits a recipe from an explicitly named manifest in `store` —
+    /// the same verified boundary as [`Self::from_store_head`] for
+    /// callers selecting a specific persisted manifest (e.g. the
+    /// `manifest_name` a [`synvelis_project::PluginStateReceipt`]
+    /// recorded).
+    ///
+    /// # Errors
+    /// [`PluginStateProjectionError`] when `name` is not a
+    /// content-addressed manifest name, the object cannot be read, or
+    /// the manifest/blob chain cannot be verified.
+    pub fn from_store_manifest(
+        store: &dyn PluginStateStore,
+        name: &str,
+        policy: StateQualityPolicy,
+    ) -> Result<Self, PluginStateProjectionError> {
+        Self::read_admitted(
+            store,
+            name,
+            policy,
+            PluginStateProjectionSource::ExplicitManifest,
+        )
+    }
+
+    /// Reads `name` through `store` and admits it — the shared
+    /// verified path behind both store constructors. Blob bytes are
+    /// verified here, at admission, so evidence that reaches
+    /// [`crate::preflight::preflight_static_with_plugin_state_evidence`]
+    /// under `Strict` already names blobs proven present and intact —
+    /// the offline export path never re-reads them because it never
+    /// applies plugin state.
+    fn read_admitted(
+        store: &dyn PluginStateStore,
+        name: &str,
+        policy: StateQualityPolicy,
+        source: PluginStateProjectionSource,
+    ) -> Result<Self, PluginStateProjectionError> {
+        if !is_manifest_name(name) {
+            return Err(PluginStateProjectionError::InvalidManifestName {
+                name: name.to_owned(),
+            });
+        }
+        let bytes = store.read_manifest(name).map_err(|source_error| {
+            PluginStateProjectionError::ManifestRead {
+                name: name.to_owned(),
+                source: source_error,
+            }
+        })?;
+        let manifest_digest = ContentDigest::sha256(&bytes);
+        let computed_name = plugin_state_manifest_name(&bytes);
+        if computed_name != name {
+            return Err(PluginStateProjectionError::ManifestDigestMismatch {
+                name: name.to_owned(),
+                computed_name,
+                digest: manifest_digest,
+            });
+        }
+        let manifest_name = Some(name.to_owned());
+        let manifest = parse_plugin_state_manifest(&bytes).map_err(|detail| {
+            PluginStateProjectionError::MalformedManifest {
+                name: manifest_name.clone(),
+                detail,
+            }
+        })?;
+        if manifest.schema_version != PLUGIN_STATE_SCHEMA_VERSION {
+            return Err(PluginStateProjectionError::UnsupportedSchema {
+                name: manifest_name,
+                found: manifest.schema_version,
+            });
+        }
+        let mut seen = BTreeSet::new();
+        let mut verified_blobs = BTreeSet::new();
+        for entry in &manifest.entries {
+            if !seen.insert(entry.processor_id) {
+                return Err(PluginStateProjectionError::DuplicateProcessor {
+                    processor_id: entry.processor_id,
+                });
+            }
+            if let PluginStateOutcome::Captured {
+                blob_digest,
+                blob_len,
+                ..
+            } = &entry.outcome
+            {
+                validate_blob(store, entry.processor_id, *blob_digest, *blob_len)?;
+                if entry.binding.is_none() {
+                    return Err(PluginStateProjectionError::MissingCaptureBinding {
+                        processor_id: entry.processor_id,
+                    });
+                }
+                verified_blobs.insert(*blob_digest);
+            }
+        }
+        let records = manifest.evidences();
+        Ok(Self {
+            policy,
+            records: records.clone(),
+            manifest_digest: Some(manifest_digest),
+            admission: Some(PluginStateEvidenceAdmission {
+                manifest_name: name.to_owned(),
+                manifest_digest,
+                source,
+                records,
+                verified_blobs,
+            }),
+        })
     }
 }
 

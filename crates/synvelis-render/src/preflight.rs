@@ -199,12 +199,18 @@ fn preflight_plugin_state(
 }
 
 /// TIM-04 per-processor plugin-state evidence gate: `Strict` demands
-/// exact-eligible evidence covering exactly the rendered project's
+/// store-admitted evidence covering exactly the rendered project's
 /// processors — one record per processor, exact capture quality,
-/// exact external dependency evidence, a published-manifest digest,
-/// a capture-time binding identity that still matches the project's
-/// authored plugin ref, and a capture project revision equal to the
-/// rendered snapshot's. Degraded, missing, duplicated, stale or
+/// exact external dependency evidence, a capture-time binding
+/// identity that still matches the project's authored plugin ref, and
+/// a capture project revision equal to the rendered snapshot's.
+/// Admission ([`PluginStateEvidenceRecipe::admission`] matching the
+/// recipe's records and manifest digest) is what proves the manifest
+/// bytes and every captured blob were read back from a
+/// [`synvelis_project::PluginStateStore`] and verified — caller-
+/// asserted recipes (`from_save_receipt`, `from_manifest`, struct
+/// literals) carry `admission: None` and can never mint verified
+/// exactness. Degraded, missing, duplicated, stale, unadmitted or
 /// coverage-mismatched evidence refuses the export before any output
 /// byte exists. `Standard` passes — the receipt records the evidence
 /// verbatim.
@@ -215,13 +221,18 @@ fn preflight_plugin_state_evidence(
     if recipe.policy != StateQualityPolicy::Strict {
         return Ok(());
     }
-    // Strict exactness requires evidence tied to a published
-    // manifest: without the manifest digest the captured blobs cannot
-    // be located, so the records cannot prove exact-restorable state.
-    if recipe.manifest_digest.is_none() {
+    // Verified exactness requires store admission: only evidence the
+    // manifest+blob boundary verified can support an exact offline
+    // claim, and a transplanted token fails `matches` because it is
+    // bound to the exact records/digest it admitted.
+    let admitted = recipe
+        .admission
+        .as_ref()
+        .is_some_and(|admission| admission.matches(recipe));
+    if !admitted {
         return Err(PreflightError::PluginStateQuality {
-            detail: "strict offline recipe but plugin state evidence carries \
-                     no manifest digest"
+            detail: "strict offline recipe but plugin state evidence lacks \
+                     store admission — manifest and blob integrity are unverified"
                 .into(),
         });
     }
