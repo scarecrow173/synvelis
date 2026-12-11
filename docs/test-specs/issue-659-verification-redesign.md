@@ -793,3 +793,16 @@ Pass は 204 row の finite explicit-state oracle と 3 mutation negative contro
 | SV659-S47-L1 | [lane ledger](../../evidence/sv659/slice47-lane-ledger.md) と [lane audit](../../evidence/sv659/slice47-lane-audit.json) で、全 lane 個別の verdict・exit・raw artifact digest・開始/終了 HEAD・dirty-worktree measurement の有無を照合し、mismatch 0であることを確認する |
 
 Pass は実走した対象 SHA・入力領域の成功だけに対応する。timeout、external stop、OOM、inconclusive、solver crash、infrastructure failure、zero-match、unwinding assertion failure は Pass にしない。coverage accounting は actual verdict に従い、親行と diagnostic run、solo rerun、control、solver probe、mutation run を二重計上しない。全域が完走するまで全域 Sync Commit は更新しない。
+
+## slice 49 K-GJ-01 short-tail T=14 系列の完結
+
+| ID | 検証 |
+| --- | --- |
+| SV659-S49-D1 | 対象 parent が slice 47 後の coverage 上 Required / NotRun で、同じ short-tail helper が先頭3結果を落とさず適用できることを [target audit](../../evidence/sv659/slice49-target-audit.json) で確認する。選定が T=14 系列の残り5 parent（P04→P00 降順）を含み、5件とも trailing parent に存在し outcomes macro 一覧になかったこと、production seam、wire 検査順、oracle、unwinding assertion が変わらないことを確認する |
+| SV659-S49-K1 | [置換 matrix](../../evidence/sv659/slice49-matrix.tsv) の親5件が Required / NotRun であること、先頭の CRC 不一致・seq 不一致・受理が親内で排他的かつ網羅的であること、baseline 529件・219 Pass / 310 Required or NotRun / 0 Fail から actual verdict に従って539件・234 Pass / 305 Required or NotRun / 0 Fail になることを [coverage audit](../../evidence/sv659/slice49-coverage-audit.json) で確認する。slice47 baseline を直接使い、slice48（PR #979）が open/unmerged で baseline に含まれないことを target audit、coverage audit、report で確認する |
+| SV659-S49-K2 | 正規 Kani 入口で `trailing::outcomes::p04_t14`、`trailing::outcomes::p03_t14`、`trailing::outcomes::p02_t14`、`trailing::outcomes::p01_t14`、`trailing::outcomes::p00_t14` 配下の15 child を exact harness filter・`KANI_JOBS=1`・直列で選ぶ。各子の failed checks、成功文字列、300秒以内の Verification Time、timeout、unwinding failure、OOM、内部停滞の区別を記録する |
+| SV659-S49-R1 | len00/len01 single-harness、先頭拒否、先頭 incomplete、K-GJ-02/03、class outcome 代表、accepted 代表（p11_t00/p05_t08/p08_t14）、p12_t00 solver-boundary regression、slice 20〜39 の代表、slice47 代表（p15_t00 first_bad_checksum）を含む34 exact filter、Windows の package/native lane・prek を記録する。filter が0件または複数件へ解決した場合は Pass にせず cause を記録する |
+| SV659-S49-M1 | accepted payload copy に効く mutation を native `mise run test-formal` と少なくとも1 child の selective Kani の両方が検出し、byte-for-byte revert、post-revert の両 lane 再 Pass を `mutation-runs.jsonl` と diff/hash evidence で確認する |
+| SV659-S49-L1 | [lane ledger](../../evidence/sv659/slice49-lane-ledger.md) と [lane audit](../../evidence/sv659/slice49-lane-audit.json) で、全 lane 個別の verdict・exit・raw artifact digest・開始/終了 HEAD・dirty-worktree measurement の有無を照合し、mismatch 0であることを確認する |
+
+Pass は実走した対象 SHA・入力領域の成功だけに対応する。timeout、external stop、OOM、inconclusive、solver crash、infrastructure failure、zero-match、unwinding assertion failure は Pass にしない。coverage accounting は actual verdict に従い、親行と diagnostic run、solo rerun、control、solver probe、mutation run を二重計上しない。全域が完走するまで全域 Sync Commit は更新しない。

@@ -1,0 +1,10 @@
+slice49 WSL regression-bundle precheck (captured after lanes started; concurrent sibling Kani lanes present)
+your 131072x1 screen size is bogus. expect trouble
+hared  buff/cache   available
+Mem:           32056        2638       27205          54        2636       29417
+---
+ 105668 806864 cbmc           cbmc --no-malloc-may-fail --no-undefined-shift-check --no-signed-overflow-check --nan-check --no-self-loops-to-assumptions --no-pointer-primitive-check --object-bits 16 --unwind 48 --sat-solver cadical --slice-formula /home/akiyoshi/.cache/synvelis-kani/target/kani/x86_64-unknown-linux-gnu/debug/build/synvelis-gateway/75c247695cc2cbb4/out/formal_journal-75c247695cc2cbb4__RNvNtNtNtCsjmzTvY4Qy0X_14formal_journal8trailing8outcomes7p00_t1418first_sequence_gap.out --verbosity 9 --json-ui
+ 105720 620472 cbmc           cbmc --no-malloc-may-fail --no-undefined-shift-check --no-signed-overflow-check --nan-check --no-self-loops-to-assumptions --no-pointer-primitive-check --object-bits 16 --unwind 38 --sat-solver cadical --slice-formula /home/akiyoshi/.cache/al-formal-kani/src/target/kani/x86_64-unknown-linux-gnu/debug/build/al-media/f4a66c6a9991174f/out/al_media-f4a66c6a9991174f__RNvNtNtCsagM2MKksdvB_8al_media3mp46proofs48mp4_first_pcm_selection_bounded_len35_tail_exact.out --verbosity 9 --json-ui
+ 104936  9900 kani-driver     cargo-kani kani --tests -j1 --output-format terse --harness trailing::outcomes::p00_t14::first_sequence_gap -p synvelis-gateway
+ 105795  9644 kani-driver     cargo-kani kani --tests -j1 --output-format terse --harness trailing::outcomes::p13_t00::first_bad_checksum -p synvelis-gateway
+ 105484  9024 kani-driver     cargo-kani kani -p al-media --tests --harness mp4_first_pcm_selection_bounded_len35_tail_exact -Z stubbing

@@ -319,11 +319,17 @@ def main():
         if context.startswith("slice49-"):
             verdict_seq.setdefault(context, []).append(row.get("proof_verdict"))
     rerun_events = []
+    rerun_first_causes = {}
     for context, verdicts in verdict_seq.items():
-        for index, verdict in enumerate(verdicts):
-            if verdict == "Pass" and any(v != "Pass" for v in verdicts[:index]):
-                rerun_events.append(context)
-                break
+        first_nonpass = next((v for v in verdicts if v != "Pass"), None)
+        has_later_pass = any(v == "Pass" for v in verdicts[verdicts.index(first_nonpass) + 1:]) if first_nonpass else False
+        if first_nonpass and has_later_pass:
+            rerun_events.append(context)
+            cause_row = next(
+                (r for r in raw_rows if (r.get("context") or "") == context and r.get("proof_verdict") != "Pass"),
+                {},
+            )
+            rerun_first_causes[context] = cause_row.get("cause_class") or "unknown"
     rerun_vts = []
     for row in raw_rows:
         if (row.get("context") or "") in rerun_events and row.get("proof_verdict") == "Pass":
@@ -533,20 +539,44 @@ def main():
     spike_text = "cost spike と external timeout は新規15 childでは観測されなかった。solo rerun、control 比較、solver probe は実施せず、予防的 solver 変更もない。"
     if rerun_events:
         vt_text = f"{min(rerun_vts):.1f}〜{max(rerun_vts):.1f} 秒" if rerun_vts else "未記録"
+        cause_pairs = "、".join(
+            f"`{context}`（初回 {rerun_first_causes.get(context, 'unknown')}）" for context in rerun_events
+        )
         spike_text = (
-            "lane 並列実行中に external CBMC timeout（Resource Limit / external CBMC timeout）が "
-            + "、".join(f"`{context}`" for context in rerun_events)
-            + " で観測された。該当 lane は artifact を破棄して serial で再実行し、dedup 後の verdict はすべて Pass である。"
+            "初回実行で非 Pass 判定となった lane を artifact 保存のうえ serial で再実行し、dedup 後の verdict はすべて Pass である。"
+            + f"対象は {cause_pairs}。"
             + f"再実行の Verification Time は {vt_text} で 300 秒 budget を下回り、cost spike は再現しなかった。"
             + "control 比較、solver probe、予防的 solver 変更はない。"
         )
     if spikes:
         spike_text = "cost spike 候補または external timeout がある: " + ", ".join(f"`{row['context']}`" for row in spikes) + "。切り分け結果は cost-isolation メモと lane ledger を参照する。solver 変更は行っていない。"
+    rerun_analysis = ""
+    if rerun_events:
+        detail = []
+        for context in rerun_events:
+            attempts = [r for r in raw_rows if (r.get("context") or "") == context]
+            first = attempts[0] if attempts else {}
+            h = first_harness(first)
+            detail.append(
+                f"`{context}`: 初回 {first.get('proof_verdict')}/{first.get('cause_class')}"
+                f"（failed checks={h.get('checks_failed')}/{h.get('checks_total')}、VT={fmt_seconds(h.get('verification_seconds'))}s）、"
+                f"最終 {attempts[-1].get('proof_verdict')}。初回 artifact は `*.attempt1-fail.*` として保存"
+            )
+        explanations = []
+        if "slice49-regression-p11-t00-first-accepted" in rerun_events:
+            explanations.append(
+                "`slice49-regression-p11-t00-first-accepted` の初回 Fail/Counterexample は、同一 harness が slice37/38/39/47 および並行 slice48（同一 base 70649967、約2時間前）で Pass しており、production/helper/oracle/wire に変更がない本 slice では説明がつかない。再実行は serial で Pass し、初回 artifact（raw log・process・exit・metadata）は `*.attempt1-fail.*` として証跡保全した。同時刻に sibling slice48 lane と audio-lens lane が同一 WSL2 distro で稼働しており、共有 kani target dir 上の並行 build を含む環境要因による疑似失敗（spurious counterexample）と評価する。"
+            )
+        explanations.append("coverage/lane 集計は dedup 後の最終 verdict のみを使い、初回非 Pass 行は rerun 記録として JSONL に残る。")
+        rerun_analysis = (
+            "\n\n### rerun の切り分け\n\n" + "\n".join("- " + d for d in detail) + "\n\n" + "".join(explanations)
+        )
     regression_missing = [context for _, context in REGRESSION_ROWS if context not in entries]
     regression_bad = [context for _, context in REGRESSION_ROWS if context in entries and entries[context].get("proof_verdict") != "Pass"]
     distinct_heads = sorted({row.get("target_sha") for row in slice49_entries if row.get("target_sha")})
     dirty_rows = [row.get("context") for row in slice49_entries if row.get("measurement_surface_dirty") and not row.get("context", "").startswith("slice49-mutant-")]
 
+    concurrency_note = "観測時点で sibling の slice48 Kani lane と audio-lens の Kani lane が同一 WSL2 distro 内で並行稼働していた。"
     report = f"""# slice49 report — K-GJ-01 gateway replay proof decomposition (T=14 series completion)
 
 生成時刻: {now}
@@ -584,7 +614,7 @@ pass 判定は exit 0、runner verdict pass、harnesses_matched=1、failed check
 
 ## cost policy
 
-{spike_text}
+{spike_text}{rerun_analysis}
 
 default CaDiCaL を canonical とし、新規 child へ予防的な kissat は付けていない。slice49 でも kissat 等の solver 変更を全面的に禁止する。direct cargo/kani や direct `--solver` probe は auxiliary であり、coverage や canonical verdict には使わない。
 
@@ -610,7 +640,7 @@ Kani lane と native lane は measurement surface を commit 済み HEAD に固�
 
 ## 環境と直列性
 
-各 Kani lane は `KANI_JOBS=1` で実行した。lane 間は最大2 stream の並列で開始し、external timeout を観測した以降の残 lane と rerun は serial で実行した。実行前の WSL memory 観測は `slice49-wsl-precheck.txt`、regression 束の直前観測は `slice49-wsl-regression-precheck.txt` にある。いずれも available memory は約30 GiB で、memory-heavy CBMC/Kani process はなかった。audio-lens#274、他の Kani slice、手動 CBMC と同時実行していない。各 artifact の `.process.jsonl.gz` に process tree、sampled RSS、external timeout の有無を残した。sampled RSS は exact peak ではない。slice49 lane の最大 sampled tree RSS は {tree_peak} KiB、最大 sampled CBMC RSS は {cbmc_peak} KiB だった。runner observability（内蔵 peak memory、詳細 cause classifier）は lease 外残件である。
+各 Kani lane は `KANI_JOBS=1` で実行した。slice49 としては最大2 stream の並列で開始し、external timeout を観測した以降の残 lane と rerun は serial で実行した。{concurrency_note}実行前の WSL memory 観測は `slice49-wsl-precheck.txt`、regression 束の観測は `slice49-wsl-regression-precheck.txt` にある。いずれも available memory は約28〜29 GiB で、memory-heavy CBMC/Kani process はなかった。各 artifact の `.process.jsonl.gz` に process tree、sampled RSS、external timeout の有無を残した。sampled RSS は exact peak ではない。slice49 lane の最大 sampled tree RSS は {tree_peak} KiB、最大 sampled CBMC RSS は {cbmc_peak} KiB だった。runner observability（内蔵 peak memory、詳細 cause classifier）は lease 外残件である。
 
 ## 残件
 

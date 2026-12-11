@@ -626,3 +626,9 @@ coordinator へ申請してから行う。
 - 製品契約の正本は §2 の各 crate source と既存製品仕様。
   `POLICIES.md` §6.6 が本書を Property・検証仕様の置き場所と
   定める。
+
+## synvelis#659 slice 49 K-GJ-01 short-tail T=14 系列完結
+
+slice 20 の short-tail outcome 分割を `trailing::p04::t14`、`trailing::p03::t14`、`trailing::p02::t14`、`trailing::p01::t14`、`trailing::p00::t14` へ coverage-preserving に適用する。共通の形状は `T < 16` であり、`n = 20 + P + T` がそれぞれ38、37、36、35、34である。子は正規入口で `KANI_PACKAGE=synvelis-gateway KANI_HARNESS=trailing::outcomes::p04_t14 KANI_JOBS=1 mise run test-formal-kani` など、各 module 名を指定して選択する。exact harness は各 parent の `first_bad_checksum`、`first_sequence_gap`、`first_accepted` である。
+
+各 parent は、先頭フレームの CRC 不一致、seq 不一致、受理の3件へ分解する。`T < 16` では第2ヘッダーへ到達せず、受理後は `T=0` なら `CleanEnd`、`T>0` なら `TornTail` である。oracle、production seam、wire 検査順、payload と残り byte の任意性、unwinding assertion は変更しない。solver attribute は追加せず、default CaDiCaL を canonical とする。baseline は slice47 merged coverage の529行・219 Pass / 310 Required・NotRun / 0 Fail を直接使う。slice48（PR #979、T=8 系列の残り2 parent）は open/unmerged で本 baseline に含まれない。実走 verdict は 15 Pass / 0 Fail / 0 NotRun-or-Missing で、merge accounting は539行・234 Pass / 305 Required・NotRun / 0 Fail である。T=14 系列（P00〜P10）は本 slice で完結だが、T=0、T=1〜T=13 などには残余 parent があるため K-GJ-01 全域の完了宣言はしない。全域 Sync Commit は更新しない。coverage accounting、lane ledger、実走 verdict、cost、mutation/revert、未完走時の原因分類は [slice49 evidence](../../evidence/sv659/slice49-report.md) に記録する。
