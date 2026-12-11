@@ -21,7 +21,7 @@ K-GJ-01 の trailing fixed-length short-tail 分解を進め、slice47 後に co
 
 ## Verification
 
-ローカル検証は worker 実測である。統合検証は merge後の対象 SHA に対する CI 証拠であり、本 PR の local Pass を統合受入へ転用しない。branch `scarecrow173/sv659-slice48` の検証対象 HEAD は `e6392a5ca9733bacfeb322cc281690faa7ab6357`。`ci.yml` は workflow_dispatch 専用で pull_request/push trigger がないため branch CI checks は起動していない。手動 dispatch は routine gate にせず、main 検証は Daily CI に委譲する。
+ローカル検証は worker 実測である。統合検証は merge後の対象 SHA に対する CI 証拠であり、本 PR の local Pass を統合受入へ転用しない。branch `scarecrow173/sv659-slice48` の verified head は `e6392a5ca9733bacfeb322cc281690faa7ab6357`（lane 証拠を確定した HEAD）。final PR head は verified head に evidence/docs-only commit を積んだ branch tip であり、その SHA は本 PR の headRefOid を正本とする（本ファイルは自己 commit の SHA を埋め込めない）。`ci.yml` は workflow_dispatch 専用で pull_request/push trigger がないため branch CI checks は起動していない。手動 dispatch は routine gate にせず、main 検証は Daily CI に委譲する。
 
 ### pstack Verification
 
@@ -89,13 +89,19 @@ mismatch 0 が必要な ledger/raw log/exit artifact 機械照合の結果は `0
 
 ### Fixed-point and dirty-worktree measurement
 
-canonical Kani/native lane は measurement surface を commit 済み HEAD `90ecd840d2e8675e533f972cd0a471b2b3ea0fbf` に固定して実行した。evidence/docs-only commit 後の final HEAD は `e6392a5ca9733bacfeb322cc281690faa7ab6357` であり、final HEAD で lane を実行したとは主張しない。mutation mutant だけは意図的な dirty-worktree measurementで、baseline/revert/mutant を hash で区別する。lane head から final HEAD までの commit chain は次のとおりである。
+canonical Kani/native lane は measurement surface を commit 済み HEAD `90ecd840d2e8675e533f972cd0a471b2b3ea0fbf` に固定して実行した。verified head `e6392a5ca9733bacfeb322cc281690faa7ab6357` 以降に積まれる commit は evidence/docs-only であり、measurement surface diff は lane head から final PR head まで empty である。final PR head の SHA は本ファイルに埋め込めないため本 PR の headRefOid を正本とし、final PR head で lane を実行したとは主張しない。mutation mutant だけは意図的な dirty-worktree measurementで、baseline/revert/mutant を hash で区別する。lane head から verified head までの commit chain は次のとおりである。
 
 ```text
 e6392a5c test(verification): slice48 Kani/native/mutation 証拠と docs を確定する
 ```
 
-measurement surface diff の exact command と結果は次のとおりである。`empty` は差分なしを意味する。
+verified head 以降の commit chain（この本文を確定する commit を除く）は次のとおりであり、いずれも evidence/docs-only で measurement surface を変更しない。
+
+```text
+375c176a test(verification): slice48 PR 本文生成スクリプトと本文を追加する
+```
+
+measurement surface diff の exact command と結果は次のとおりである。`empty` は差分なしを意味する。final PR head で同じ command を実行しても empty である。
 
 ```text
 $ git diff --name-only 90ecd840d2e8675e533f972cd0a471b2b3ea0fbf..HEAD -- crates/synvelis-gateway/src/journal.rs crates/synvelis-gateway/tests/formal_journal/ tools/run-formal-kani.mjs mise.toml mise.ci.toml Cargo.toml Cargo.lock
