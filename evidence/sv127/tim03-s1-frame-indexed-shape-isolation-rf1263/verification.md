@@ -20,7 +20,7 @@ measurement head: `1d61199d`（ruviform pin bump `build(deps): bump ruviform pin
 
 ## lane evidence
 
-全 canonical lane の machine-readable ledger は `lane-ledger.jsonl`（22 lanes）。raw log/exit は `lane-logs/`。shape probe の rows/summaries は `rows-{vst3,clap}.jsonl` / `summary-{vst3,clap}.json`（`TIM03_S1_SHAPE_PROBE_DIR` override で本 dir に出力、新 head 束縛）。s1 rows は canonical path に新 head で再生成済み。synvelis 側コード・oracle は変更していない（pin 更新のみ）。
+全 canonical lane の machine-readable ledger は `lane-ledger.jsonl`（64 lanes: lanes 1-22 は measurement head `1d61199d` の TIM-03/canonical 一式、lanes 23-64 は残り 14 workspace member の check/lint/test 補完で head `4cb7bcbd`、measurement surface は fixed-point check で `1d61199d` と同一と確認済み）。raw log/exit は `lane-logs/`。shape probe の rows/summaries は `rows-{vst3,clap}.jsonl` / `summary-{vst3,clap}.json`（`TIM03_S1_SHAPE_PROBE_DIR` override で本 dir に出力、新 head 束縛）。s1 rows は canonical path に新 head で再生成済み。synvelis 側コード・oracle は変更していない（pin 更新のみ）。
 
 ## 残件
 

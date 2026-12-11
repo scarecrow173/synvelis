@@ -1,6 +1,6 @@
 # evidence SHA chain
 
-measurement head X: `1d61199da772c627eb612a1306b6f10ceb2df60a`
+measurement head X: `1d61199da772c627eb612a1306b6f10ceb2df60a`（lanes 23-64 の supplemental check/lint/test は evidence-only commit `4cb7bcbd` 上で実行したが、measurement surface は本 check で同一と確認済み）
 
 artifact rows were generated at X after the final measurement-surface commit. The evidence/docs commit structurally advances HEAD, so no commit can literally contain evidence whose embedded `synvelis_sha` equals its own commit SHA. This is the fixed-point limitation.
 
