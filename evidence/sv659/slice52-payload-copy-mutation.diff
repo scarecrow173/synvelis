@@ -1,0 +1,13 @@
+diff --git a/crates/synvelis-gateway/src/journal.rs b/crates/synvelis-gateway/src/journal.rs
+index 18274c0a..a2e99ac7 100644
+--- a/crates/synvelis-gateway/src/journal.rs
++++ b/crates/synvelis-gateway/src/journal.rs
+@@ -182,7 +182,7 @@ pub fn replay(bytes: &[u8]) -> ReplayOutcome {
+             }
+             records.push(JournalRecord {
+                 seq,
+-                payload: bytes[pos + HEADER_LEN..pos + HEADER_LEN + plen].to_vec(),
++                payload: bytes[pos + HEADER_LEN..pos + HEADER_LEN].to_vec(),
+             });
+             next_seq = next_seq.saturating_add(1);
+             pos = record_end;
