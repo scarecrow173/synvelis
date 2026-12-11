@@ -1,0 +1,27 @@
+[test-project-real-fs] $ cargo test -p synvelis-project --locked --test real_fs_probe -- --ignored --test-threads=1 --nocapture
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.82s
+     Running tests\real_fs_probe.rs (target\debug\deps\real_fs_probe-f3711ca980c626f5.exe)
+
+running 3 tests
+test sv84_real_01_kill_mid_publish_reopen_invariant ... CASE=SV84-REAL-01 stage=cas-lock status=Some(1) markers=["REALFS_CHILD_ENTERED op=cas rev=2"] stderr_tail=""
+CASE=SV84-REAL-01 round=cas-lock op=cas trigger=head-lock head=r1.json snap_exists=false snap_len=none lock_leftover=true stale_asides=0 temp_residue=0 head_raw=r1.json
+CASE=SV84-REAL-01 stage=cas-snaptemp status=Some(1) markers=["REALFS_CHILD_ENTERED op=cas rev=2"] stderr_tail=""
+CASE=SV84-REAL-01 round=cas-snaptemp op=cas trigger=snapshot-temp head=r1.json snap_exists=false snap_len=none lock_leftover=true stale_asides=0 temp_residue=1 head_raw=r1.json
+CASE=SV84-REAL-01 stage=cas-snapdone status=Some(1) markers=["REALFS_CHILD_ENTERED op=cas rev=2"] stderr_tail=""
+CASE=SV84-REAL-01 round=cas-snapdone op=cas trigger=snapshot-done head=r1.json snap_exists=true snap_len=16777216 lock_leftover=true stale_asides=0 temp_residue=0 head_raw=r1.json
+CASE=SV84-REAL-01 stage=save-snaptemp status=Some(1) markers=["REALFS_CHILD_ENTERED op=save rev=2"] stderr_tail=""
+CASE=SV84-REAL-01 round=save-snaptemp op=save trigger=snapshot-temp head=r1.json snap_exists=false snap_len=none lock_leftover=false stale_asides=0 temp_residue=1 head_raw=r1.json
+CASE=SV84-REAL-01 stage=save-snapdone status=Some(1) markers=["REALFS_CHILD_ENTERED op=save rev=2"] stderr_tail=""
+CASE=SV84-REAL-01 round=save-snapdone op=save trigger=snapshot-done head=r1.json snap_exists=true snap_len=16777216 lock_leftover=false stale_asides=0 temp_residue=0 head_raw=r1.json
+ok
+test sv84_real_02_save_cas_retry_recovers_after_process_kill ... CASE=SV84-REAL-02 stage=kill status=Some(1) markers=["REALFS_CHILD_ENTERED op=cas rev=2"] stderr_tail=""
+CASE=SV84-REAL-02 observed_head=r1.json lock_leftover_before_retry=true
+mbx[progress]: 15s elapsed; 0 hits, 0 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
+CASE=SV84-REAL-02 recovered head=r2.json lock_cleared=true
+ok
+test sv84_real_03_failed_publish_and_conflict_never_advance_head ... CASE=SV84-REAL-03 foreign_publish_error=Store(Store("publish C:\\Users\\akiyoshi\\AppData\\Local\\Temp\\synvelis-realfs-real03-30828-18f04599238718c8\\snapshots\\r2.json: ruviform-io-file: publish failed in publish phase: destination already exists (op-1577) 窶・effect: not published, durability: file synced; temp C:\\Users\\akiyoshi\\AppData\\Local\\Temp\\synvelis-realfs-real03-30828-18f04599238718c8\\snapshots\\r2.json.rvf-tmp-68b92ae304d28714; cause 譌｢縺ｫ蟄伜惠縺吶ｋ繝輔ぃ繧､繝ｫ繧剃ｽ懈・縺吶ｋ縺薙→縺ｯ縺ｧ縺阪∪縺帙ｓ縲・(os error 183)"))
+CASE=SV84-REAL-03 stale_conflict expected=r9.json actual=r1.json head_unchanged=true
+CASE=SV84-REAL-03 retry_committed head=r2.json
+ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 21.10s

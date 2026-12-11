@@ -4,7 +4,7 @@ type: "test-spec"
 status: "active"
 title: "VCS-W06 統合・故障マトリクス"
 created: "2026-12-02"
-updated: "2026-12-11"
+updated: "2026-12-12"
 owners: ["scarecrow173"]
 relations:
   verifies: ["docs/specs/vcs-w06-integration.md"]
@@ -103,3 +103,14 @@ S4 は S2 の session merge seam と S3 の split ownership seamを、同一の 
 | `VCSW-FAULT-06-INPUT-BOUNDARY` | `synvelis-app` / `vcs_w06_input_prod_rt` | `SemanticInput` が lowering で processor-less `NodeKind::Source` となり `PreparedPlan::inputs` に現れ、`RoutingInputDriver` が callback thread で `input_writer` 経由の PCM を供給する production composition（`compose_split_routing_engine` + 同一 `ProjectSession`）を使う。write/merge が journal `Pending` 保持中に callback が 72 block / 18432 frame を進め、PCM は clip+input の和 oracle と全 channel/sample で一致、測定窓の allocator 差分は 0、journal は `Applied`、revision が進み Undo が `ours` へ戻る。fixture feed は deterministic であり、device-backed feed の実装は後続の別責務。 |
 
 この二 Case の Pass は Windows OS-L1 headless の production 経路に限定する。`RenderAction::Attach` の外部 manifest attach 実行と render backend 自体は未配線のままであり、job の `Failed`/`Unsupported` 終端を attach 成功とは扱わない。`VCSW-FAULT-06-OS-AUDIO`、実 2Window/conflict UI の GUI-L2、外部 transport/credential の EXT-L3、macOS/Linux OS-L1 は引き続き NotRun / Deferred である。実行記録は [final matrix 台帳](../../evidence/vcs-write/final-matrix/ledger.md) に残す。
+
+## Apply journal / bundle torn write の補助 Case（2026-12-12）
+
+`VCSW-FAULT-04` の torn write 補助 slice である。`ruviform-io-file` の staged publish（`<name>.rvf-tmp-<token>` sibling への書き込み後に atomic rename で公開）が中断されたときに残り得るディスク状態——temp leftover・torn final record・orphan snapshot——を `synvelis-project` の test target へ直接植え、journal record と bundle HEAD/snapshot の読み書き契約に対する fail-closed oracle を検査する。process kill 境界は `vcs_w06_process_recovery`（journal）と opt-in `test-project-real-fs`（bundle、SV84-REAL-01..03）が担当し、本 slice はそれらが非破壊的に作れない torn final state と staged temp leftover を対象とする。真の電源断（dirty page 喪失）は対象外であり、final matrix の `Apply の電源断・torn write` lane の Pass を主張しない。
+
+| Case | Package / test target | 独立 Oracle と合格条件 |
+| --- | --- | --- |
+| `VCSW-FAULT-04-TORN-JOURNAL` | `synvelis-project` / `vcs_w06_torn_write` | `vcsw_fault_04_torn_journal_staged_temp_is_inert`: staged temp leftover があっても `load` は record なしを返し、Apply は `Applied`、replay は記録済み receipt を返して二重適用せず、一度の Undo で pre-apply へ戻る。`vcsw_fault_04_torn_journal_record_fails_closed`: parse 不能な torn record は `ApplyJournalError::Io` → `JournalUnavailable` で fail-closed し、record bytes・Live・revision・id・Undo は不変で、再試行も同じ拒否に収束する。`vcsw_fault_04_foreign_journal_record_is_indeterminate`: parse 可能だが intent digest の異なる record は `JournalIndeterminate`・effects なしで fail-closed し、同じく状態不変。 |
+| `VCSW-FAULT-04-TORN-BUNDLE` | `synvelis-project` / `vcs_w06_torn_write` | `vcsw_fault_04_torn_bundle_leftovers_are_inert`: snapshot/HEAD の temp sibling と HEAD 非参照の orphan snapshot があっても、HEAD 指しの読み取りと前方 publish は影響されず、残滓は自動削除されない。`vcsw_fault_04_torn_bundle_head_fails_closed`: torn HEAD は `head()` が生 bytes を返す一方、`head_revision`/`load`/CAS `save` は fail-closed で拒否し HEAD を修復しない。`vcsw_fault_04_torn_bundle_snapshot_fails_closed`: HEAD が指す snapshot の torn bytes は `load` と同名 immutable snapshot への再 `save` を拒否し、前方 revision への publish は新名で回復して torn snapshot は参照されない orphan として残る。 |
+
+この二 Case の Pass は Windows OS-L1 の disk-state 注入に限定する。真の電源断・OS レベルの publish 中断は `vcs_w06_process_recovery`（journal）と `test-project-real-fs`（bundle）の既存 lane が別途担当し、本 slice の Pass をそれらや親 `VCSW-FAULT-04` 全体の Pass に転用しない。macOS/Linux OS-L1、GUI-L2、EXT-L3 は対象外である。実行記録は [torn write 台帳](../../evidence/vcs-write/torn-write/ledger.md) に残す。

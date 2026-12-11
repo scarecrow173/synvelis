@@ -1,0 +1,14 @@
+[test] $ cargo test --locked -p synvelis-project --test vcs_w06_process_recovery -- --nocapture
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.99s
+     Running tests\vcs_w06_process_recovery.rs (target\debug\deps\vcs_w06_process_recovery-942877c164049756.exe)
+
+running 1 test
+
+running 1 test
+VCSW-FAULT-04-process before_apply=true killed=true pending=sha256:e4797e6435dc6e2d195c3a0d3c4bc59bc117bf7d7ba93627b3f5d34aaf515dab terminal=sha256:11f773002bcf89777f5681e5ec20613c5dc9c42ccb9e1ff810354cfbc7916e6c revision=0 replay=2 undo=0
+
+running 1 test
+VCSW-FAULT-04-process before_apply=false killed=true pending=sha256:e4797e6435dc6e2d195c3a0d3c4bc59bc117bf7d7ba93627b3f5d34aaf515dab terminal=sha256:243a497b40b9bde3877a476c34f41583154056b3037cf10663e79e2564eae689 revision=1 replay=2 undo=0
+test vcsw_fault_04_apply_process_kill_recovers_saved_pre_and_postimage ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.27s
