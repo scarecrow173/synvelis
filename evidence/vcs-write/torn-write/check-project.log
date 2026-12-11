@@ -1,0 +1,3 @@
+[check] $ cargo check --locked --all-targets -p synvelis-project
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.94s
+mbx[savings]: 534326 compilations dispensed from stock. inventory immaculate.

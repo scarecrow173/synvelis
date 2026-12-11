@@ -1,0 +1,12 @@
+{
+  "sha": "a19d10c75a94a741d30e35cb41a04ffd5756bf8f",
+  "checked_utc": "2026-12-11T18:15:29.9749308+00:00",
+  "command_count": 10,
+  "command_results": "Pass",
+  "source_unchanged": "Pass",
+  "case_observations": "Pass",
+  "evidence_canary_scan": "Pass",
+  "local_links": "Pass",
+  "diff_check": "Pass",
+  "scope": "torn write slice のローカル監査。真の電源断・OS-level publish 中断・3OS・GUI-L2・EXT-L3 の Pass を意味しない"
+}

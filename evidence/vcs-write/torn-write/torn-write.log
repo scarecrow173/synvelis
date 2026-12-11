@@ -1,0 +1,21 @@
+[test] $ cargo test --locked -p synvelis-project --test vcs_w06_torn_write -- --nocapture
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.50s
+     Running tests\vcs_w06_torn_write.rs (target\debug\deps\vcs_w06_torn_write-9bbff2ccd823932b.exe)
+
+running 6 tests
+VCSW-FAULT-04-TORN-JOURNAL-FOREIGN outcome=JournalIndeterminate retries=2 preserved=true
+test vcsw_fault_04_foreign_journal_record_is_indeterminate ... ok
+VCSW-FAULT-04-TORN-JOURNAL-TEMP leftover=true outcome=Applied revision=1 replay=1 undo=1->2
+VCSW-FAULT-04-TORN-JOURNAL-RECORD outcome=JournalUnavailable retries=2 preserved=true
+test vcsw_fault_04_torn_journal_staged_temp_is_inert ... ok
+test vcsw_fault_04_torn_journal_record_fails_closed ... ok
+VCSW-FAULT-04-TORN-BUNDLE-HEAD load=err save=conflict preserved=true
+test vcsw_fault_04_torn_bundle_head_fails_closed ... ok
+VCSW-FAULT-04-TORN-BUNDLE-LEFTOVERS temps=2 orphan=1 head=r1.json revision=1
+test vcsw_fault_04_torn_bundle_leftovers_are_inert ... ok
+VCSW-FAULT-04-TORN-BUNDLE-SNAPSHOT load=err resave=conflict forward=r1.json
+test vcsw_fault_04_torn_bundle_snapshot_fails_closed ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
