@@ -182,8 +182,9 @@ Launch). A `drive` that cannot spawn/serve records the step's
 Boundary note: these are the existing Issue #601 lanes, not a fixed
 promotion path or a general verification order. Method selection,
 assurance strength, boundaries, and synchronization follow
-`POLICIES.md` §6. The journal/authorization lanes remain unmigrated;
-`scarecrow173/synvelis#659` owns their redesign.
+`POLICIES.md` §6 and `docs/specs/formal-verification.md`.
+`scarecrow173/synvelis#659` owns the journal/authorization redesign,
+which is still in progress.
 
 Two additional lanes verify the journal wire codecs
 (`synvelis-gateway` commit journal + `synvelis-recording` staging
@@ -222,6 +223,19 @@ KANI_PACKAGE=synvelis-recording \
 KANI_HARNESS=session_transitions_exhaustive \
 KANI_JOBS=1 mise run test-formal-kani   # rerun K-RJ-04
 ```
+
+Kani provisioning (when `test-formal-kani` returns `not_run` /
+`environment_blocked`):
+
+- Linux / macOS: `rustup` + `cargo install --locked kani-verifier`
+  + `cargo kani setup` (CBMC and other solvers are fetched by
+  `kani-verifier` setup).
+- Windows: the same inside a WSL2 distro. The lane enumerates
+  distros via `wsl.exe -l -q` and picks the first holding `cargo`
+  + `cargo kani`, maps the current Windows path through `wslpath`
+  to `/mnt/<drive>/`, and builds with `CARGO_TARGET_DIR` on the
+  WSL-native filesystem (`$HOME/.cache/synvelis-kani/target`) to
+  avoid slow `/mnt` IO and Windows managed-target mixing.
 
 Authorization wire scan（GW-P01/P04/P05/P06）の選択実行:
 
@@ -283,8 +297,9 @@ Kani Verification Time の予算は 300 秒。シェルの監視上限・停止�
   `evidence/sv659/mutation-runs.jsonl`. Never commit the temporary
   production diff or proptest regression artifacts. Mutation killed is
   oracle detection evidence, not a stronger assurance kind.
-- Coverage, bounds, assumptions, and the provision runbook live in
-  `docs/specs/formal-verification.md`; evidence lands in
+- Coverage, bounds, and assumptions live in
+  `docs/specs/formal-verification.md`; the Kani provisioning
+  procedure is the subsection above. Evidence lands in
   `evidence/sv601/` (`test-formal-kani.log`, `verification.md`,
   mutation-fail records); slice-2 selective proof evidence is in
   `evidence/sv659/formal-proof-runs.jsonl` and its raw output artifacts.

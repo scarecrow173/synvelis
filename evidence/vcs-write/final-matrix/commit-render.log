@@ -1,0 +1,15 @@
+[test] $ cargo test --locked -p synvelis-workspace --test vcs_w06_commit_render -- --nocapture
+   Compiling synvelis-workspace v0.1.0 (G:\orca\workspaces\synvelis\sv760-fault-matrix\crates\synvelis-workspace)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 9.91s
+     Running tests\vcs_w06_commit_render.rs (target\debug\deps\vcs_w06_commit_render-f4afe33181e56d3e.exe)
+
+running 4 tests
+test non_repository_bundle_reports_typed_unsupported ... ok
+test commit_without_oncommit_is_inert_no_job ... ok
+test commit_with_oncommit_produces_observable_render_job ... ok
+test push_failure_is_distinct_from_render_failure ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.23s
+
+mbx[cache]: 0 hits, 1 misses; 0 B downloaded, 0 B uploaded, 351.2 MiB stored locally
+mbx[savings]: 516498 compilations served. the monocle stays on.

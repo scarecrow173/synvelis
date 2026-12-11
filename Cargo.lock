@@ -6493,6 +6493,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ruviform-midi-device"
+version = "0.1.0"
+source = "git+https://github.com/scarecrow173/ruviform.git#52c99529ff97ed04b7f1f1051591a98a22711587"
+dependencies = [
+ "ruviform-audio-core",
+ "ruviform-media-core",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "ruviform-numeric"
 version = "0.1.0"
 source = "git+https://github.com/scarecrow173/ruviform.git#52c99529ff97ed04b7f1f1051591a98a22711587"
@@ -7715,6 +7725,7 @@ dependencies = [
  "ruviform-audio-test",
  "ruviform-media-core",
  "ruviform-media-reader",
+ "ruviform-midi-device",
  "ruviform-observability",
  "ruviform-plugin-clap",
  "ruviform-plugin-core",

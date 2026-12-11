@@ -1,0 +1,44 @@
+slice47 WSL live Kani workload precheck
+               total        used        free      shared  buff/cache   available
+Mem:            31Gi       1.1Gi        29Gi        54Mi       840Mi        30Gi
+Swap:          8.0Gi          0B       8.0Gi
+---
+your 131072x1 screen size is bogus. expect trouble
+    PID   RSS COMMAND         COMMAND
+    648 30304 docker-desktop- /run/docker-desktop/docker-desktop-user-distro proxy --distro-name Ubuntu --docker-desktop-root /mnt/wsl/docker-desktop C:\Program Files\Docker\Docker\resources
+    189 22528 unattended-upgr /usr/bin/python3 /usr/share/unattended-upgrades/unattended-upgrade-shutdown --wait-for-signal
+     42 15936 systemd-journal /usr/lib/systemd/systemd-journald
+      1 12928 systemd         /usr/lib/systemd/systemd --system --deserialize=98
+    150 12672 systemd-resolve /usr/lib/systemd/systemd-resolved
+    341 11136 systemd         /usr/lib/systemd/systemd --user
+    490 10880 systemd         /usr/lib/systemd/systemd --user
+    165  8192 systemd-logind  /usr/lib/systemd/systemd-logind
+  21224  7808 polkitd         /usr/lib/polkit-1/polkitd --no-debug
+    151  7552 systemd-timesyn /usr/lib/systemd/systemd-timesyncd
+     92  5888 systemd-udevd   /usr/lib/systemd/systemd-udevd
+    174  5376 rsyslogd        /usr/sbin/rsyslogd -n -iNONE
+    158  5120 dbus-daemon     @dbus-daemon --system --address=systemd: --nofork --nopidfile --systemd-activation --syslog-only
+    363  5120 bash            -bash
+    513  5120 bash            -bash
+   1303  4864 dbus-daemon     /usr/bin/dbus-daemon --session --address=systemd: --nofork --nopidfile --systemd-activation --syslog-only
+    427  4352 login           /bin/login -f
+    297  3968 login           /bin/login -f
+  39390  3968 ps              ps -eo pid,rss,comm,args --sort=-rss
+  39383  3792 (udev-worker)   (udev-worker)
+  39384  3792 (udev-worker)   (udev-worker)
+  39385  3792 (udev-worker)   (udev-worker)
+  39387  3792 (udev-worker)   (udev-worker)
+    343  3520 (sd-pam)        (sd-pam)
+    491  3380 (sd-pam)        (sd-pam)
+    157  2432 cron            /usr/sbin/cron -f -P
+    169  2048 agetty          /sbin/agetty -o -p -- \u --noclear --keep-baud - 115200,38400,9600 vt220
+      2  1792 init-systemd(Ub /init
+      9  1792 init            plan9 --control-socket 7 --log-level 4 --server-fd 8 --pipe-fd 10 --log-truncate
+    179  1792 agetty          /sbin/agetty -o -p -- \u --noclear - linux
+    296  1664 sh              sh
+  39389  1168 Relay(39390)    /init
+    647  1164 Relay(648)      /init
+    295  1156 Relay(296)      /init
+    646  1028 SessionLeader   /init
+  39388  1028 SessionLeader   /init
+    294   768 SessionLeader   /init

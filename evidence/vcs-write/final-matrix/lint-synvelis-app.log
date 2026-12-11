@@ -1,18 +1,18 @@
 [lint] $ if [ "$#" -lt 1 ]; then
-    Checking synvelis-project v0.1.0 (G:\orca\workspaces\synvelis\sv760-vcs-fault-matrix\crates\synvelis-project)
-   Compiling synvelis-app v0.1.0 (G:\orca\workspaces\synvelis\sv760-vcs-fault-matrix\crates\synvelis-app)
-    Checking synvelis-gateway v0.1.0 (G:\orca\workspaces\synvelis\sv760-vcs-fault-matrix\crates\synvelis-gateway)
-    Checking synvelis-library v0.1.0 (G:\orca\workspaces\synvelis\sv760-vcs-fault-matrix\crates\synvelis-library)
-    Checking synvelis-recording v0.1.0 (G:\orca\workspaces\synvelis\sv760-vcs-fault-matrix\crates\synvelis-recording)
-    Checking synvelis-player v0.1.0 (G:\orca\workspaces\synvelis\sv760-vcs-fault-matrix\crates\synvelis-player)
-mbx[progress]: 15s elapsed; 0 hits, 4 misses, 0 bypassed, 1 not looked up; ~0s compiler work saved
-    Checking synvelis-script v0.1.0 (G:\orca\workspaces\synvelis\sv760-vcs-fault-matrix\crates\synvelis-script)
-    Checking synvelis-render v0.1.0 (G:\orca\workspaces\synvelis\sv760-vcs-fault-matrix\crates\synvelis-render)
-    Checking synvelis-script-luau v0.1.0 (G:\orca\workspaces\synvelis\sv760-vcs-fault-matrix\crates\synvelis-script-luau)
-    Checking synvelis-automation v0.1.0 (G:\orca\workspaces\synvelis\sv760-vcs-fault-matrix\crates\synvelis-automation)
-    Checking synvelis-workspace v0.1.0 (G:\orca\workspaces\synvelis\sv760-vcs-fault-matrix\crates\synvelis-workspace)
+    Checking synvelis-project v0.1.0 (G:\orca\workspaces\synvelis\sv760-fault-matrix\crates\synvelis-project)
+   Compiling synvelis-app v0.1.0 (G:\orca\workspaces\synvelis\sv760-fault-matrix\crates\synvelis-app)
+    Checking synvelis-gateway v0.1.0 (G:\orca\workspaces\synvelis\sv760-fault-matrix\crates\synvelis-gateway)
+    Checking synvelis-recording v0.1.0 (G:\orca\workspaces\synvelis\sv760-fault-matrix\crates\synvelis-recording)
+    Checking synvelis-library v0.1.0 (G:\orca\workspaces\synvelis\sv760-fault-matrix\crates\synvelis-library)
+mbx[progress]: 15s elapsed; 0 hits, 2 misses, 0 bypassed, 1 not looked up; ~0s compiler work saved
+    Checking synvelis-player v0.1.0 (G:\orca\workspaces\synvelis\sv760-fault-matrix\crates\synvelis-player)
+    Checking synvelis-script v0.1.0 (G:\orca\workspaces\synvelis\sv760-fault-matrix\crates\synvelis-script)
+    Checking synvelis-render v0.1.0 (G:\orca\workspaces\synvelis\sv760-fault-matrix\crates\synvelis-render)
+    Checking synvelis-automation v0.1.0 (G:\orca\workspaces\synvelis\sv760-fault-matrix\crates\synvelis-automation)
+    Checking synvelis-script-luau v0.1.0 (G:\orca\workspaces\synvelis\sv760-fault-matrix\crates\synvelis-script-luau)
+    Checking synvelis-workspace v0.1.0 (G:\orca\workspaces\synvelis\sv760-fault-matrix\crates\synvelis-workspace)
 mbx[progress]: 30s elapsed; 0 hits, 11 misses, 0 bypassed, 1 not looked up; ~0s compiler work saved
-mbx[progress]: 45s elapsed; 0 hits, 71 misses, 0 bypassed, 1 not looked up; ~0s compiler work saved
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 50.18s
-mbx[cache]: 0 hits, 103 misses, 1 not looked up; 0 B downloaded, 0 B uploaded, 37.7 MiB stored locally
-mbx[savings]: 45.8 TiB logical of old build output has been shown the door.
+mbx[progress]: 45s elapsed; 0 hits, 53 misses, 0 bypassed, 1 not looked up; ~0s compiler work saved
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 58.22s
+mbx[cache]: 0 hits, 106 misses, 1 not looked up; 0 B downloaded, 0 B uploaded, 38.6 MiB stored locally
+mbx[savings]: your deleted worktrees left 30.1 TiB logical behind. left. past tense.

@@ -91,6 +91,12 @@ ruviform-ui-webview = { git = "https://github.com/scarecrow173/ruviform.git" }
 ruviform-ui-gpui = { git = "https://github.com/scarecrow173/ruviform.git" }
 ruviform-ui-test = { git = "https://github.com/scarecrow173/ruviform.git" }
 ruviform-audio-test = { git = "https://github.com/scarecrow173/ruviform.git" }
+# synvelis#126 (TIM-02) OS-endpoint lane — test-only real OS MIDI
+# backend (`WinMM` input/output ports, honest `Unsupported` off-Windows)
+# for the virtual-first live-input acceptance case. Never a production
+# dependency: production composition keeps the caller-supplied backend
+# seam, only `#[ignore]`-gated opt-in lanes open real OS ports.
+ruviform-midi-device = { git = "https://github.com/scarecrow173/ruviform.git" }
 ruviform-observability = { git = "https://github.com/scarecrow173/ruviform.git" }
 synvelis-theme = { path = "crates/synvelis-theme" }
 rust-embed = "8"

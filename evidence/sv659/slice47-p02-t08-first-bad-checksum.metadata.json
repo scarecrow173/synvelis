@@ -1,0 +1,19 @@
+{
+  "command": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=trailing::outcomes::p02_t08::first_bad_checksum KANI_JOBS=1 mise run test-formal-kani",
+  "started_utc": "2026-12-10T20:46:05.225546Z",
+  "head": "0a92eee85b2695b8a4f3005b79bf4f91fb61d4ac",
+  "branch": "scarecrow173/sv659-slice47",
+  "source_sha256": "199FED50FEC4AD41B92D9246F4C04ECF95F35AD3F66FDE260C54F0A34D1EF0AC",
+  "harness_sha256": "998425BAA3A0DA91EC7CFD2BE5735FD81E4BE48C0EB5DCA866E733BF1E7E581E",
+  "trailing_harness_sha256": "A357A56DF4D0B6F500161382CF71A5C4D88CB376173AD97B03D7EF881EC47911",
+  "outcomes_harness_sha256": "F32B2BF25F2F16D2A3828F27518539D946686417DA1EF9F49879CC4FAD7CB4D2",
+  "head_source_sha256": "199FED50FEC4AD41B92D9246F4C04ECF95F35AD3F66FDE260C54F0A34D1EF0AC",
+  "source_snapshot_matches_head": true,
+  "finished_utc": "2026-12-10T20:47:16.759859Z",
+  "end_head": "0a92eee85b2695b8a4f3005b79bf4f91fb61d4ac",
+  "worktree_status_summary": "M evidence/sv659/formal-proof-runs.jsonl\n?? evidence/sv659/slice47-p02-t08-first-bad-checksum.exit\n?? evidence/sv659/slice47-p02-t08-first-bad-checksum.log.gz\n?? evidence/sv659/slice47-p02-t08-first-bad-checksum.metadata.json\n?? evidence/sv659/slice47-p02-t08-first-bad-checksum.process.jsonl\n?? evidence/sv659/slice47-p02-t08-first-bad-checksum.seconds\n?? evidence/sv659/slice47-p15-t00-first-accepted.exit\n?? evidence/sv659/slice47-p15-t00-first-accepted.log.gz\n?? evidence/sv659/slice47-p15-t00-first-accepted.metadata.json\n?? evidence/sv659/slice47-p15-t00-first-accepted.process.jsonl.gz\n?? evidence/sv659/slice47-p15-t00-first-accepted.seconds\n?? evidence/sv659/slice47-p15-t00-first-bad-checksum.exit\n?? evidence/sv659/slice47-p15-t00-first-bad-checksum.log.gz\n?? evidence/sv659/slice47-p15-t00-first-bad-checksum.metadata.json\n?? evidence/sv659/slice47-p15-t00-first-bad-checksum.process.jsonl.gz\n?? evidence/sv659/slice47-p15-t00-first-bad-checksum.seconds\n?? evidence/sv659/slice47-p15-t00-first-sequence-gap.exit\n?? evidence/sv659/slice47-p15-t00-first-sequence-gap.log.gz\n?? evidence/sv659/slice47-p15-t00-first-sequence-gap.metadata.json\n?? evidence/sv659/slice47-p15-t00-first-sequence-gap.process.jsonl.gz\n?? evidence/sv659/slice47-p15-t00-first-sequence-gap.seconds\n?? evidence/sv659/slice47-slice20-representative.exit\n?? evidence/sv659/slice47-slice20-representative.log.gz\n?? evidence/sv659/slice47-slice20-representative.metadata.json\n?? evidence/sv659/slice47-slice20-representative.process.jsonl.gz\n?? evidence/sv659/slice47-slice20-representative.seconds\n?? evidence/sv659/slice47-slice21-representative.exit\n?? evidence/sv659/slice47-slice21-representative.log.gz\n?? evidence/sv659/slice47-slice21-representative.metadata.json\n?? evidence/sv659/slice47-slice21-representative.process.jsonl.gz\n?? evidence/sv659/slice47-slice21-representative.seconds\n?? evidence/sv659/slice47-slice22-representative.exit\n?? evidence/sv659/slice47-slice22-representative.log.gz\n?? evidence/sv659/slice47-slice22-representative.metadata.json\n?? evidence/sv659/slice47-slice22-representative.process.jsonl.gz\n?? evidence/sv659/slice47-slice22-representative.seconds\n?? evidence/sv659/slice47-slice23-representative.metadata.json\n?? evidence/sv659/slice47-slice23-representative.process.jsonl",
+  "measurement_surface_dirty": false,
+  "log_sha256": "FFDD6BCE783C6C4E9F55D7E62ABAA3B8D711D8DCF4D4359DC118C4A577187695",
+  "exit_artifact_sha256": "13BF7B3039C63BF5A50491FA3CFD8EB4E699D1BA1436315AEF9CBE5711530354",
+  "seconds_artifact_sha256": "2D2FF58216FE7FD84BEB1F766F19D720AD8D51EADA03A57C9B8F05A5D7D43C4E"
+}

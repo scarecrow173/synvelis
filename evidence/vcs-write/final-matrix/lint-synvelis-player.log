@@ -1,5 +1,5 @@
 [lint] $ if [ "$#" -lt 1 ]; then
-    Checking synvelis-player v0.1.0 (G:\orca\workspaces\synvelis\sv760-vcs-fault-matrix\crates\synvelis-player)
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 6.42s
-mbx[cache]: 0 hits, 65 misses; 0 B downloaded, 0 B uploaded, 3.2 MiB stored locally
-mbx[savings]: 26.7 TiB logical of outputs had survived their checkouts. an unnatural state, now corrected.
+    Checking synvelis-player v0.1.0 (G:\orca\workspaces\synvelis\sv760-fault-matrix\crates\synvelis-player)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 6.92s
+mbx[cache]: 0 hits, 65 misses; 0 B downloaded, 0 B uploaded, 3.3 MiB stored locally
+mbx[savings]: 8d 17h refunded over 17121 builds. no receipt necessary.

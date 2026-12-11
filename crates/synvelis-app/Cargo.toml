@@ -67,6 +67,11 @@ ruviform-plugin-test-clap.workspace = true
 # recorded in emitted evidence rows. Test-only crate; never a
 # production dependency.
 ruviform-audio-test.workspace = true
+# synvelis#126 (TIM-02) — `tests/tim02_os_endpoint_midi_input.rs` opens
+# real OS MIDI ports through the upstream production `WinMM` backend
+# for the virtual-first live-input L3 case. Test-only; the production
+# composition seam stays backend-agnostic (caller-supplied `MidiInput`).
+ruviform-midi-device.workspace = true
 
 [features]
 webview = [

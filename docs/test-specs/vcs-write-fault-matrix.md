@@ -4,7 +4,7 @@ type: "test-spec"
 status: "active"
 title: "VCS write fault matrix の再実行"
 created: "2026-12-04"
-updated: "2026-12-10"
+updated: "2026-12-11"
 owners: ["scarecrow173"]
 relations:
   verifies: ["docs/specs/vcs-write-fault-matrix.md"]
@@ -81,4 +81,4 @@ Pending 永続化後の実 child kill（保存済み pre/postimage）と、本�
 
 ## 最終統合 matrix
 
-現行 HEAD の Windows lane を一つの SHA に揃えた再実行は [final matrix 台帳](../../evidence/vcs-write/final-matrix/ledger.md) に記録する。`pwsh -NoProfile -File evidence/vcs-write/final-matrix/run.ps1` は本書に列挙した write/merge、fault、RT、RCP の実行可能 lane と、影響 package の `check` / `lint` / `test` を再実行する。`audit.ps1` は観測行、credential canary、ローカルリンク、検証対象コード不変を確認する。過去の slice 台帳は履歴として保持し、final matrix の verdict に転記しない。
+現行 HEAD の Windows lane を一つの SHA に揃えた再実行は [final matrix 台帳](../../evidence/vcs-write/final-matrix/ledger.md) に記録する。`pwsh -NoProfile -File evidence/vcs-write/final-matrix/run.ps1` は本書に列挙した write/merge、fault、RT、RCP の実行可能 lane に加え、2026-12-11 再検証で追加した production commit surface（`vcs_w06_commit_render` + `synvelis-cli`）と production input boundary（`vcs_w06_input_prod_rt`）の lane、および影響 package の `check` / `lint` / `test` を再実行する。`audit.ps1` は観測行、credential canary、ローカルリンク、検証対象コード不変を確認する。過去の slice 台帳は履歴として保持し、final matrix の verdict に転記しない。

@@ -1,75 +1,102 @@
 [check] $ cargo check --locked --all-targets -p synvelis-library
-   Compiling shlex v2.0.1
    Compiling find-msvc-tools v0.1.15
+   Compiling shlex v2.0.1
    Compiling version_check v0.9.5
    Compiling proc-macro2 v1.0.107
-   Compiling unicode-ident v1.0.27
    Compiling quote v1.0.47
     Checking cfg-if v1.0.5
-    Checking ruviform-media-core v0.1.0 (https://github.com/scarecrow173/ruviform.git#2cd871a5)
+   Compiling unicode-ident v1.0.27
+    Checking windows-link v0.2.1
+    Checking typenum v1.20.1
    Compiling serde_core v1.0.229
     Checking zeroize v1.9.1
-    Checking typenum v1.20.1
-    Checking windows-link v0.2.1
+    Checking ruviform-media-core v0.1.0 (https://github.com/scarecrow173/ruviform.git#41b54ecc)
    Compiling zmij v1.0.23
    Compiling autocfg v1.5.1
     Checking untrusted v0.9.0
-   Compiling serde_json v1.0.154
    Compiling serde v1.0.229
-mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\2cd871a\crates\ruviform-media-core\src\lib.rs
+   Compiling serde_json v1.0.154
+    Checking getrandom v0.2.17
    Compiling generic-array v0.14.7
    Compiling cc v1.11.1
-    Checking getrandom v0.2.17
-    Checking num-conv v0.2.2
-    Checking powerfmt v0.2.1
-    Checking rustls-pki-types v1.15.1
-    Checking windows-sys v0.61.2
-   Compiling num-traits v0.2.19
-    Checking itoa v1.0.18
-    Checking deranged v0.5.9
-   Compiling ring v0.17.14
-    Checking memchr v2.8.3
     Checking time-core v0.1.9
+   Compiling num-traits v0.2.19
+    Checking rustls-pki-types v1.15.1
+    Checking deranged v0.5.9
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\41b54ec\crates\ruviform-media-core\src\lib.rs
+    Checking windows-sys v0.61.2
+    Checking itoa v1.0.18
+    Checking memchr v2.8.3
+   Compiling ring v0.17.14
    Compiling rustls v0.23.46
-    Checking cpufeatures v0.2.17
-    Checking once_cell v1.21.4
-    Checking subtle v2.6.1
+    Checking powerfmt v0.2.1
+    Checking num-conv v0.2.2
     Checking base64 v0.23.1
-    Checking assert_no_alloc v1.1.2
-mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\2cd871a\crates\ruviform-media-core\src\lib.rs
-    Checking ruviform-audio-core v0.1.0 (https://github.com/scarecrow173/ruviform.git#2cd871a5)
-    Checking ruviform-video-core v0.1.0 (https://github.com/scarecrow173/ruviform.git#2cd871a5)
+    Checking cpufeatures v0.2.17
+    Checking subtle v2.6.1
     Checking time v0.3.55
+    Checking once_cell v1.21.4
     Checking pem v4.0.0
-    Checking ruviform-io-file v0.1.0 (https://github.com/scarecrow173/ruviform.git#2cd871a5)
-    Checking schannel v0.1.30
-mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\2cd871a\crates\ruviform-video-core\src\lib.rs
-mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\2cd871a\crates\ruviform-audio-core\src\lib.rs
-mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\2cd871a\crates\ruviform-video-core\src\lib.rs
-mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\2cd871a\crates\ruviform-audio-core\src\lib.rs
-    Checking ruviform-plugin-core v0.1.0 (https://github.com/scarecrow173/ruviform.git#2cd871a5)
-    Checking ruviform-graph v0.1.0 (https://github.com/scarecrow173/ruviform.git#2cd871a5)
-mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\2cd871a\crates\ruviform-plugin-core\src\lib.rs
-mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\2cd871a\crates\ruviform-graph\src\lib.rs
-mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\2cd871a\crates\ruviform-io-file\src\lib.rs
-    Checking crypto-common v0.1.7
-    Checking block-buffer v0.10.4
-   Compiling syn v3.0.9
-    Checking digest v0.10.7
-   Compiling serde_derive v1.0.229
-    Checking sha2 v0.10.9
-mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\2cd871a\crates\ruviform-graph\src\lib.rs
-    Checking rustls-native-certs v0.8.5
-mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\2cd871a\crates\ruviform-io-file\src\lib.rs
+    Checking assert_no_alloc v1.1.2
+mbx[warning]: prediction was not restored: 謖・ｮ壹＆繧後◆繝輔ぃ繧､繝ｫ縺瑚ｦ九▽縺九ｊ縺ｾ縺帙ｓ縲・(os error 2)
+mbx[warning]: prediction was not restored: cached action is missing blob af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\41b54ec\crates\ruviform-media-core\src\lib.rs
+    Checking ruviform-audio-core v0.1.0 (https://github.com/scarecrow173/ruviform.git#41b54ecc)
+    Checking ruviform-video-core v0.1.0 (https://github.com/scarecrow173/ruviform.git#41b54ecc)
     Checking yasna v0.6.0
-mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\2cd871a\crates\ruviform-plugin-core\src\lib.rs
-    Checking synvelis-project v0.1.0 (G:\orca\workspaces\synvelis\sv760-vcs-fault-matrix\crates\synvelis-project)
-mbx[warning]: build-script result was not stored: build-script stdout is not UTF-8: invalid utf-8 sequence of 1 bytes from index 5505
+mbx[warning]: build-script result was not restored: cached action is missing blob 1183334ab092f95622e2ae94b743770055684af434425ef2041a66f0aa63e647
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\41b54ec\crates\ruviform-video-core\src\lib.rs
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\41b54ec\crates\ruviform-audio-core\src\lib.rs
+mbx[warning]: build-script result was not restored: cached action is missing blob 312b789e7135f6f9b57654245493e31b788a0c3bd77276e266df46424ea931af
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\41b54ec\crates\ruviform-video-core\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\41b54ec\crates\ruviform-audio-core\src\lib.rs
+    Checking ruviform-plugin-core v0.1.0 (https://github.com/scarecrow173/ruviform.git#41b54ecc)
+    Checking ruviform-graph v0.1.0 (https://github.com/scarecrow173/ruviform.git#41b54ecc)
+mbx[warning]: build-script result was not restored: cached action is missing blob 1961321244b28aaf4e25cab004f8dab827153ee77e2c96f9801a34f9a2672057
+mbx[warning]: build-script result was not restored: cached action is missing blob bc999f86f4d0eea0453e75edb8451280662db115fb9599e78e9d65312be5293f
+mbx[warning]: build-script result was not restored: cached action is missing blob 3b8da6b999d8cd9ef58e2845db6697140620ef4f16bf3777b14e438c41e3e4d8
+mbx[warning]: build-script result was not restored: cached action is missing blob 33662871d4246c3a7c89cf829f86f0fd07e068d9c45d17939389c25ffa05e840
+    Checking schannel v0.1.30
+    Checking ruviform-io-file v0.1.0 (https://github.com/scarecrow173/ruviform.git#41b54ecc)
+mbx[warning]: prediction was not restored: cached action is missing blob fe10c1c9c6f82da34418438936b1e4e2116513470ea90747eff4053a7e405ed3
+mbx[warning]: prediction was not restored: cached action is missing blob 78bd07a7f63259b5620b3e7090cfb2571cb9963f5f136743d95db1e38474e3e6
+mbx[warning]: build-script result was not restored: cached action is missing blob 763a598cc72e9e41c5bc72bfd5bb9dd25fee6e782b084f46d8f3522c13b77396
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\41b54ec\crates\ruviform-plugin-core\src\lib.rs
+mbx[warning]: prediction was not restored: cached action is missing blob 3a82f156364a31d7a2dbdbb5d1e2444560c09f94e825d5a8b37fc858ad8d251b
+mbx[warning]: prediction was not restored: cached action is missing blob 221349b351a14174dc194f5cd16b9db003f134b0ecebb23ea6dc4235d4b605b0
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\41b54ec\crates\ruviform-io-file\src\lib.rs
+mbx[warning]: prediction was not restored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\41b54ec\crates\ruviform-graph\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\41b54ec\crates\ruviform-graph\src\lib.rs
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\41b54ec\crates\ruviform-io-file\src\lib.rs
+    Checking rustls-native-certs v0.8.5
+    Checking block-buffer v0.10.4
+    Checking crypto-common v0.1.7
+mbx[warning]: result was not stored: absolute path has no stable cache mapping: C:\Users\akiyoshi\.cargo\git\checkouts\ruviform-8f0ffdb08acc57df\41b54ec\crates\ruviform-plugin-core\src\lib.rs
+mbx[warning]: prediction was not restored: cached action is missing blob 2c2c01bd045b80de20e681449859a740a0d333901a48df4c16f27097583359c1
+mbx[warning]: prediction was not restored: cached action is missing blob a6c537113f2c55a64a385da3062ef29cb2d21e127225684d69abd862e07130ef
+mbx[warning]: prediction was not restored: cached action is missing blob cd4307e21a231ee71871a0e9f98068dd48f56b540ddbc781e716aa0480a6651b
+    Checking digest v0.10.7
+mbx[warning]: prediction was not restored: cached action is missing blob 571c5527b9fdc2af57deb8aae9f0a5a9e8ed05945f1f7d4a7cf893c5e24ce082
+mbx[progress]: 15s elapsed; 28 hits, 25 misses, 3 bypassed, 1 not looked up; ~16.50s compiler work saved
+    Checking sha2 v0.10.9
+mbx[warning]: prediction was not restored: cached action is missing blob 8bda0c22e3cfd9746c438e8f58b0535b3a5cfbf24051c96a68bf4f2e55b0f455
+mbx[warning]: prediction was not restored: cached action is missing blob 0641e3a827e41fed361b21f31a4520ae07f1fcada8330e1cdb707dd9b88a6e14
+mbx[warning]: build-script result was not stored: build-script stdout is not UTF-8: invalid utf-8 sequence of 1 bytes from index 5501
+   Compiling syn v3.0.9
+mbx[warning]: prediction was not restored: cached action is missing blob b4fa64a7577346e1352afe0de612c5a49e3f276e1fa3df21941f4b39bb6785fb
 mbx[warning]: rustc cache bypassed: failed to read Cargo's build-script declarations: stream did not contain valid UTF-8
+mbx[warning]: prediction was not restored: cached action is missing blob bcac16d75c6979926f6e1b23685f1ee9f175709039ed099531f9f89c38ce26bb
+mbx[warning]: build-script result was not restored: cached action is missing blob 4ea78292efcb60fb720746c4f1406bd31865cdef06922aebdfe118d927a903a7
     Checking rustls-webpki v0.103.16
     Checking rcgen v0.14.10
-mbx[progress]: 15s elapsed; 53 hits, 13 misses, 1 bypassed, 1 not looked up; ~37.95s compiler work saved
-    Checking synvelis-library v0.1.0 (G:\orca\workspaces\synvelis\sv760-vcs-fault-matrix\crates\synvelis-library)
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 23.73s
-mbx[cache]: 53 hits, 36 misses, 1 not looked up, 1 bypassed; 0 B downloaded, 0 B uploaded, 42.1 MiB stored locally
-mbx[savings]: the checkouts are gone. their 26.7 TiB logical has gone to join them.
+   Compiling serde_derive v1.0.229
+mbx[warning]: prediction was not restored: cached action is missing blob 23240d6aae1d8d03c605cb1fa418a9db65f214bb6fde6d2590729120029c377c
+    Checking synvelis-project v0.1.0 (G:\orca\workspaces\synvelis\sv760-fault-matrix\crates\synvelis-project)
+mbx[progress]: 30s elapsed; 28 hits, 38 misses, 4 bypassed, 1 not looked up; ~16.50s compiler work saved
+mbx[progress]: 45s elapsed; 28 hits, 38 misses, 4 bypassed, 1 not looked up; ~16.50s compiler work saved
+    Checking synvelis-library v0.1.0 (G:\orca\workspaces\synvelis\sv760-fault-matrix\crates\synvelis-library)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 53.40s
+mbx[cache]: 28 hits, 61 misses, 1 not looked up, 4 bypassed; 0 B downloaded, 0 B uploaded, 59.4 MiB stored locally
+mbx[gc]: removed 8 target directories (196.3 GiB logical, 6 abandoned and 2 live, 3 kept for running commands or builds that started meanwhile); 230.7 GiB logical remain
+mbx[gc]: evicted 31458 objects and 5939 action results (398.2 GiB logical); 22.1 GiB logical remain
+mbx[savings]: 8d 17h unspent across 17109 builds. compounding, in a sense.
