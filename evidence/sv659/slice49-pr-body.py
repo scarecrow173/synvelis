@@ -6,7 +6,7 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
 EV = ROOT / "evidence" / "sv659"
-VERIFIED_HEAD = "PENDING"
+VERIFIED_HEAD = "29afb3ebbc7c57bf8a705515ada54b4702c8bd03"
 
 
 def git(*args):
@@ -72,7 +72,7 @@ def main():
     if spikes:
         cost_note = "cost spike 候補: " + "、".join(f"`{row['context']}`" for row in spikes) + "。切り分け結果は slice49-report.md と lane ledger を参照する。"
     else:
-        cost_note = "新規15 child では cost spike・external timeout は観測されていない。予防的 solver 変更はない。"
+        cost_note = "新規15 child では cost spike・external timeout は観測されていない。予防的 solver 変更はない。regression `slice49-regression-p11-t00-first-accepted` は初回 Fail/Counterexample（VT 116.4s、1/688 checks）を記録したが、同一 harness が slice37/38/39/47 と並行 slice48（同一 base）で Pass していること、serial rerun が Pass したことから、同時稼働していた sibling Kani lane を含む環境要因の疑似失敗と評価した。初回 artifact は `*.attempt1-fail.*` として保全し、dedup 後の verdict のみを coverage/lane 集計に使う。詳細は slice49-report.md の rerun 切り分けを参照。"
 
     body = f"""Refs #659
 
