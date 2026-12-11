@@ -1,0 +1,29 @@
+slice48 WSL live Kani workload precheck (regression batch)
+               total        used        free      shared  buff/cache   available
+Mem:              31           1          28           0           2          30
+---
+    PID   RSS COMMAND         COMMAND
+    648 30304 docker-desktop- /run/docker-desktop/docker-desktop-user-distro proxy --distro-name Ubuntu --docker-desktop-root /mnt/wsl/docker-desktop C:\Program Files\Docker\Docker\resources
+    189 22528 unattended-upgr /usr/bin/python3 /usr/share/unattended-upgrades/unattended-upgrade-shutdown --wait-for-signal
+     42 16192 systemd-journal /usr/lib/systemd/systemd-journald
+      1 12928 systemd         /usr/lib/systemd/systemd --system --deserialize=98
+    150 12672 systemd-resolve /usr/lib/systemd/systemd-resolved
+    341 11136 systemd         /usr/lib/systemd/systemd --user
+    490 10880 systemd         /usr/lib/systemd/systemd --user
+    165  8192 systemd-logind  /usr/lib/systemd/systemd-logind
+  21224  7808 polkitd         /usr/lib/polkit-1/polkitd --no-debug
+    151  7552 systemd-timesyn /usr/lib/systemd/systemd-timesyncd
+     92  5888 systemd-udevd   /usr/lib/systemd/systemd-udevd
+    174  5376 rsyslogd        /usr/sbin/rsyslogd -n -iNONE
+    158  5120 dbus-daemon     @dbus-daemon --system --address=systemd: --nofork --nopidfile --systemd-activation --syslog-only
+    363  5120 bash            -bash
+    513  5120 bash            -bash
+   1303  4864 dbus-daemon     /usr/bin/dbus-daemon --session --address=systemd: --nofork --nopidfile --systemd-activation --syslog-only
+    427  4352 login           /bin/login -f
+    297  3968 login           /bin/login -f
+  70008  3968 ps              ps -eo pid,rss,comm,args --sort=-rss
+  69980  3792 (udev-worker)   (udev-worker)
+  69981  3792 (udev-worker)   (udev-worker)
+  69982  3792 (udev-worker)   (udev-worker)
+  69983  3792 (udev-worker)   (udev-worker)
+    343  3520 (sd-pam)        (sd-pam)

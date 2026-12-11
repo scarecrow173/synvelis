@@ -1,0 +1,19 @@
+{
+  "command": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=trailing::outcomes::p01_t08::first_bad_checksum KANI_JOBS=1 mise run test-formal-kani",
+  "started_utc": "2026-12-10T23:36:21.739606Z",
+  "head": "90ecd840d2e8675e533f972cd0a471b2b3ea0fbf",
+  "branch": "scarecrow173/sv659-slice48",
+  "source_sha256": "199FED50FEC4AD41B92D9246F4C04ECF95F35AD3F66FDE260C54F0A34D1EF0AC",
+  "harness_sha256": "998425BAA3A0DA91EC7CFD2BE5735FD81E4BE48C0EB5DCA866E733BF1E7E581E",
+  "trailing_harness_sha256": "A357A56DF4D0B6F500161382CF71A5C4D88CB376173AD97B03D7EF881EC47911",
+  "outcomes_harness_sha256": "B7F5DC2F915F33DDA499BF66B89FBBFB308BE427ECB17BC07864CBE9B2CD899A",
+  "head_source_sha256": "199FED50FEC4AD41B92D9246F4C04ECF95F35AD3F66FDE260C54F0A34D1EF0AC",
+  "source_snapshot_matches_head": true,
+  "finished_utc": "2026-12-10T23:40:21.428039Z",
+  "end_head": "90ecd840d2e8675e533f972cd0a471b2b3ea0fbf",
+  "worktree_status_summary": "M evidence/sv659/formal-proof-runs.jsonl\n?? evidence/sv659/slice48-exact-len00-single.exit\n?? evidence/sv659/slice48-exact-len00-single.log.gz\n?? evidence/sv659/slice48-exact-len00-single.metadata.json\n?? evidence/sv659/slice48-exact-len00-single.process.jsonl.gz\n?? evidence/sv659/slice48-exact-len00-single.seconds\n?? evidence/sv659/slice48-exact-len01-single.metadata.json\n?? evidence/sv659/slice48-exact-len01-single.process.jsonl\n?? evidence/sv659/slice48-native-check.exit\n?? evidence/sv659/slice48-native-check.log.gz\n?? evidence/sv659/slice48-native-fmt-aux.exit\n?? evidence/sv659/slice48-native-fmt-aux.log.gz\n?? evidence/sv659/slice48-native-fmt-check.exit\n?? evidence/sv659/slice48-native-fmt-check.log.gz\n?? evidence/sv659/slice48-native-lint.exit\n?? evidence/sv659/slice48-native-lint.log.gz\n?? evidence/sv659/slice48-native-test-formal.exit\n?? evidence/sv659/slice48-native-test-formal.log.gz\n?? evidence/sv659/slice48-native-test.exit\n?? evidence/sv659/slice48-native-test.log.gz\n?? evidence/sv659/slice48-native.log.gz\n?? evidence/sv659/slice48-p01-t08-first-bad-checksum.exit\n?? evidence/sv659/slice48-p01-t08-first-bad-checksum.log.gz\n?? evidence/sv659/slice48-p01-t08-first-bad-checksum.metadata.json\n?? evidence/sv659/slice48-p01-t08-first-bad-checksum.process.jsonl\n?? evidence/sv659/slice48-p01-t08-first-bad-checksum.seconds\n?? evidence/sv659/slice48-wsl-regression-precheck.txt",
+  "measurement_surface_dirty": false,
+  "log_sha256": "2573E782AC2D1E24644FA7E78D8C30A9A351B7D8C07D985D5DE25C8A91587B26",
+  "exit_artifact_sha256": "13BF7B3039C63BF5A50491FA3CFD8EB4E699D1BA1436315AEF9CBE5711530354",
+  "seconds_artifact_sha256": "AEF3FA8538C74D95A288059B46D31E7BB414BD5C9A53E041DF821EC7485C585E"
+}

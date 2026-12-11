@@ -1,0 +1,7 @@
+parent_filter	filter	n	P	T	Q	first	second	expected_stop	prefix	records	requirement	verdict	receipt	verification_seconds	cause	next	series_note
+trailing::p01::t08	trailing::outcomes::p01_t08::first_bad_checksum	29	1	8	-	BadChecksum	-	BadChecksum	0	0	Required	Pass	p01-t08-first-bad-checksum	35.46373	-	-	T=15 系列は slice34、T=8 系列は slice48 で完了
+trailing::p01::t08	trailing::outcomes::p01_t08::first_sequence_gap	29	1	8	-	SequenceGap	-	SequenceGap	0	0	Required	Pass	p01-t08-first-sequence-gap	90.6622	-	-	T=15 系列は slice34、T=8 系列は slice48 で完了
+trailing::p01::t08	trailing::outcomes::p01_t08::first_accepted	29	1	8	-	Accepted	-	TornTail	21	1	Required	Pass	p01-t08-first-accepted	89.245026	-	-	T=15 系列は slice34、T=8 系列は slice48 で完了
+trailing::p00::t08	trailing::outcomes::p00_t08::first_bad_checksum	28	0	8	-	BadChecksum	-	BadChecksum	0	0	Required	Pass	p00-t08-first-bad-checksum	42.079094	-	-	T=15 系列は slice34、T=8 系列は slice48 で完了
+trailing::p00::t08	trailing::outcomes::p00_t08::first_sequence_gap	28	0	8	-	SequenceGap	-	SequenceGap	0	0	Required	Pass	p00-t08-first-sequence-gap	31.870438	-	-	T=15 系列は slice34、T=8 系列は slice48 で完了
+trailing::p00::t08	trailing::outcomes::p00_t08::first_accepted	28	0	8	-	Accepted	-	TornTail	20	1	Required	Pass	p00-t08-first-accepted	24.584461	-	-	T=15 系列は slice34、T=8 系列は slice48 で完了
