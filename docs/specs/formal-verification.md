@@ -161,7 +161,7 @@ k 以降を intact 化できない（replay は k の直前で必ず停止）。
 | GJ-P12 `encode_frame_over_cap_refused` | `MAX_PAYLOAD` 超で `None` | Example + PT | Example十分 | Pass | cap 超全長は未証明 |
 | GJ-P13 `encode_frame_at_cap_roundtrips` | `MAX_PAYLOAD` ちょうどで roundtrip | Example | Example十分 | Pass | 固定 16 MiB の 1 例 |
 | GJ-P14 `saved_record_rejects_unknown_field` | `Saved` record の未知 field 拒否 | Example | Example十分 | Pass | 他 variant は GJ-P09/P10 |
-| K-GJ-01 replay 分類契約 proofs | ≤44B 任意 stream の分類契約を coverage-preserving に分割（exact-length 45 shard + class oracle + trailing outcome shard） | Bounded Exhaustive（未完了） | Required | **NotRun（分解継続中）** | slice47 時点 merge accounting 529 行・219 Pass / 310 Required・NotRun / 0 Fail。`evidence/sv659/slice*-report.md`、T=15 系列は完結、T=0/T=8/T=14 に残余 parent |
+| K-GJ-01 replay 分類契約 proofs | ≤44B 任意 stream の分類契約を coverage-preserving に分割（exact-length 45 shard + class oracle + trailing outcome shard） | Bounded Exhaustive（未完了） | Required | **NotRun（分解継続中）** | slice 48 時点 merge accounting 533 行・225 Pass / 308 Required・NotRun / 0 Fail。`evidence/sv659/slice*-report.md`、T=8/T=15 系列は完結、T=0/T=14 に残余 parent |
 | K-GJ-02 `encode_replay_roundtrip_bounded` | 固定 12B payload・seq0 単 record roundtrip | Bounded Exhaustive | Required | Pass | `evidence/sv659/formal-proof-runs.jsonl`、可変長・複数 record・full stream は対象外 |
 | K-GJ-03 `nonzero_seq_is_gap_bounded` | 固定 8B payload・任意 seq≠0 が `SequenceGap` | Bounded Exhaustive | Required候補 | Pass | 同上、複数 record 欠番・上位 resume は対象外 |
 
@@ -600,13 +600,13 @@ coordinator へ申請してから行う。
 | 場所 | 内容 |
 | --- | --- |
 | `evidence/sv601/` | #601 baseline: `verification.md`（lane/bound/mutation 記録）、`runs.jsonl`、`test-formal-kani.log`。一部の bound 要約は現行 harness と不一致の履歴的記録を含む（design §2 注記） |
-| `evidence/sv659/verification.md` | #659 slice 別の実走 ledger（slice 1〜47） |
+| `evidence/sv659/verification.md` | #659 slice 別の実走 ledger（slice 1〜46） |
 | `evidence/sv659/formal-proof-runs.jsonl` | proof invocation の機械可読 ledger（`schema: syn.sv659.formal-proof-run/v1`） |
 | `evidence/sv659/mutation-runs.jsonl` | mutation killed の ledger |
 | `evidence/sv659/cost-mutation-matrix.json` | cost/mutation matrix |
 | `evidence/sv659/inventory.json` | Property/test inventory（`kani_proofs` 件数は現行 source と差異あり — §5.3） |
 | `evidence/sv659/authorization-boundary-matrix.json` | GW-P01〜P09・GP-P01〜P12 の保証・境界・手法の正本 |
-| `evidence/sv659/sliceNN-report.md` / `sliceNN-*-boundary.md` | slice 16〜47 の実走報告と境界定義 |
+| `evidence/sv659/sliceNN-report.md` / `sliceNN-*-boundary.md` | slice 16〜48 の実走報告と境界定義 |
 | `evidence/sv659-closeout-reassessment.md` | #659 closeout 判定の正本（verdict・blocking row） |
 | `docs/specs/sv659-closeout-reassessment.md` | close 判定の語彙と受入行の読み方 |
 
@@ -614,7 +614,7 @@ coordinator へ申請してから行う。
 
 - `docs/designs/issue-659-verification-redesign.md` — #659 の
   ledger/matrix 設計・保証設計・失敗分類・Recovery inventory の
-  正本（slice 1〜47 の設計判断を含む）。
+  正本（slice 1〜48 の設計判断を含む）。
 - `docs/test-specs/issue-659-verification-redesign.md` — #659 の
   検証仕様（slice 別 matrix/oracle）。
 - 関連 Issue: `scarecrow173/synvelis#601`（導入元）、

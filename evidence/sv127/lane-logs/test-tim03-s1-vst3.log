@@ -1,14 +1,23 @@
-[test] $ cargo test --locked -p synvelis-app --test tim03_l1_arbitrary_interior_scheduling -- --ignored --test-threads=1 --nocapture vst3_arbitrary_interior_scheduling
-   Compiling synvelis-app v0.1.0 (G:\orca\workspaces\synvelis\sv127-tim03-s1\crates\synvelis-app)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 8.45s
+[test-tim03-s1-vst3] $ cargo build --locked -p synvelis-plugin-test-l1-runner && cargo test --locked -p synvelis-app --test tim03_l1_arbitrary_interior_scheduling -- --ignored --test-threads=1 --nocapture vst3_arbitrary_interior_scheduling
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.38s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.53s
      Running tests\tim03_l1_arbitrary_interior_scheduling.rs (target\debug\deps\tim03_l1_arbitrary_interior_scheduling-45af83c9af78e63b.exe)
 
 running 1 test
-test vst3_arbitrary_interior_scheduling ... mbx[progress]: 15s elapsed; 0 hits, 0 misses, 0 bypassed, 1 not looked up; ~0s compiler work saved
-tim03-l1-arbitrary-interior-scheduling {"descriptor":{"id":"931c7e4a5f8d462be9a37c815f2d8b64","name":"test_instrument"},"evidence_path":"G:\\orca\\workspaces\\synvelis\\sv127-tim03-s1\\crates\\synvelis-app\\../..\\evidence/sv127/tim03-s1-arbitrary-interior-scheduling\\vst3.jsonl","fake_evidence_promoted":false,"format":"vst3","pass_rows":29,"rows":35,"schema":"tim03-arbitrary-interior-scheduling/v1"}
-ok
+test vst3_arbitrary_interior_scheduling ...
+thread 'vst3_arbitrary_interior_scheduling' (49940) panicked at crates\synvelis-app\tests\tim03_l1_arbitrary_interior_scheduling.rs:423:5:
+assertion `left == right` failed: vst3/W100/B1: scheduled click frame mismatch
+  left: [776]
+ right: [777]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 7.01s
+failures:
 
-mbx[cache]: 0 hits, 0 misses, 1 not looked up, 1 incremental; 0 B downloaded, 0 B uploaded, 0 B stored locally
-mbx[savings]: 1002.3 GiB of outputs, one copy, several very confident checkouts.
+failures:
+    vst3_arbitrary_interior_scheduling
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 1.48s
+
+error: test failed, to rerun pass `-p synvelis-app --test tim03_l1_arbitrary_interior_scheduling`
+[test-tim03-s1-vst3] ERROR task failed

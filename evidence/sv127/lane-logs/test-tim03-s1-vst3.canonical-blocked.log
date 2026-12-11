@@ -1,0 +1,19 @@
+lane=test-tim03-s1-vst3
+command=mise run test synvelis-app --test tim03_l1_arbitrary_interior_scheduling -- --ignored --test-threads=1 --nocapture vst3_arbitrary_interior_scheduling
+start_head=a8eebb61c73b899896d2e22eb889beff9e5d316f
+os=windows
+arch=x86_64
+status_start_entries=4
+[test] $ cargo test --locked -p synvelis-app --test tim03_l1_arbitrary_interior_scheduling --ignored --test-threads=1 --nocapture vst3_arbitrary_interior_scheduling
+error: unexpected argument '--ignored' found
+
+  tip: a similar argument exists: '--ignore-rust-version'
+  tip: to pass '--ignored' as a value, use '-- --ignored'
+
+Usage: cargo.exe test --locked --package [<SPEC>] --test [<NAME>] --ignore-rust-version [TESTNAME] [-- [ARGS]...]
+
+For more information, try '--help'.
+[test] ERROR task failed
+end_head=a8eebb61c73b899896d2e22eb889beff9e5d316f
+status_end_entries=4
+exit_code=1

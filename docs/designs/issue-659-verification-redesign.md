@@ -774,6 +774,15 @@ coverage accounting は、baseline の523行から親3行を外した520行へ�
 
 T=15 系列（P00〜P09）は slice34 で完結済みであり、slice47 で新たに完了させる系列ではない。`trailing::p15::t00` が Pass 側へ移っても T=0 には残余 parent があり、`trailing::p02::t08` が Pass 側へ移っても T=8 には残余 parent があり、`trailing::p05::t14` が Pass 側へ移っても T=14 には残余 parent があるため、slice47 ではどの系列も完了宣言しない。actual verdict 時点の short-tail Required/NotRun は227件で、T別内訳は T00=7、T01=22、T02=23、T03=22、T04=20、T05=20、T06=19、T07=17、T08=2、T09=16、T10=15、T11=14、T12=13、T13=12、T14=5、T15=0 である。
 
+## slice 48 K-GJ-01 short-tail T=8 系列の完結
+
+slice 20 の short-tail helper は `T < 16` の parent を先頭フレームの三結果へ分解できる。slice 48 では、この helper を変更せず、slice 47 後も coverage 上 Required / NotRun のままだった T=8 系列の残り2 parent `trailing::p01::t08`（n=29）、`trailing::p00::t08`（n=28）へ適用する。T=8 系列（P00〜P16）は P02〜P16 が分解済みであり、両 parent が Pass 側へ移れば系列完了となる。選定規則の「T=8 下側 residual を降順で閉じる」に従い P01→P00 の順である。2件とも trailing parent は存在するが、変更前の outcomes macro 一覧にはなく、既存 child filter と重複しないことを target audit に記録する。
+
+実装差分は既存 `short_tail_outcomes!` macro invocation 2件の追加に閉じる。accepted expectation は `P01/T08` が `TornTail`・prefix=21・records=1、`P00/T08` が `TornTail`・prefix=20・records=1 である。payload equality、verified prefix replay、record bounds、record count、seq0、StopReason、prefix length を落とさない。helper、oracle、wire format、wire 検査順、production seam、`unwind=48` は変更しない。cost risk は両件とも medium とする。cost spike だけを理由に parent 数を減らさず、slice48 でも kissat 等の solver 変更、target-local solver attribute、solver 導入を行わない。
+
+coverage accounting は、baseline の529行から親2行を外した527行へ子6行を加えた533行である。実走 verdict は 6 Pass / 0 Fail / 0 NotRun-or-Missing で、merge accounting は533行・225 Pass / 308 Required・NotRun / 0 Fail である。親行、diagnostic run、solo rerun、control、solver probe、mutation run は二重計上しない。実走 verdict、lane ledger、cost、mutation/revert、未完走時の原因分類は [slice48 evidence](../../evidence/sv659/slice48-report.md) に記録する。production seam、wire 検査順、CRC、seq、payload copy、prefix 再 replay、unwinding assertion は変更しない。全域 Sync Commit は更新しない。
+
+T=15 系列（P00〜P09）は slice34、T=8 系列（P00〜P16）は slice48 で完結済みである。T=8 系列（P00〜P16）は本 slice で完結。T=0、T=14 など他系列には残余 parent があるため、slice48 では K-GJ-01 全域の完了を宣言しない。actual verdict 時点の short-tail Required/NotRun は225件で、T別内訳は T00=7、T01=22、T02=23、T03=22、T04=20、T05=20、T06=19、T07=17、T08=0、T09=16、T10=15、T11=14、T12=13、T13=12、T14=5、T15=0 である。
 ## slice 49 K-GJ-01 short-tail T=14 系列の完結
 
 slice 20 の short-tail helper は `T < 16` の parent を先頭フレームの三結果へ分解できる。slice 49 では、この helper を変更せず、slice 47 後も coverage 上 Required / NotRun のままだった T=14 系列の残り5 parent `trailing::p04::t14`（n=38）、`trailing::p03::t14`（n=37）、`trailing::p02::t14`（n=36）、`trailing::p01::t14`（n=35）、`trailing::p00::t14`（n=34）へ適用する。T=14 系列（P00〜P10）は P05〜P10 が分解済みであり、5件すべてが Pass 側へ移れば系列完了となる。選定規則の「T=14 上限境界からの降順残りを閉じる」に従い P04→P00 の順である。5件とも trailing parent は存在するが、変更前の outcomes macro 一覧にはなく、既存 child filter と重複しないことを target audit に記録する。
