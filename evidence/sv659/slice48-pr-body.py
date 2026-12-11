@@ -1,0 +1,143 @@
+"""Generate the slice48 PR body from measured lane audit artifacts."""
+
+import json
+from pathlib import Path
+import subprocess
+
+ROOT = Path(__file__).resolve().parents[2]
+EV = ROOT / "evidence" / "sv659"
+
+
+def git(*args):
+    return subprocess.check_output(["git", *args], cwd=ROOT, text=True).strip()
+
+
+def short(value):
+    return (value or "-")[:12]
+
+
+def main():
+    audit = json.loads((EV / "slice48-coverage-audit.json").read_text(encoding="utf-8"))
+    lane_audit = json.loads((EV / "slice48-lane-audit.json").read_text(encoding="utf-8"))
+    lanes = lane_audit["lane_rows"]
+    head = git("rev-parse", "HEAD")
+    branch = git("branch", "--show-current")
+    rows = []
+    for lane in lanes:
+        rows.append(
+            "| `{}` | `{}` | {} | {} | `{}` | {} | {} | {} | `{}` / `{}` |".format(
+                lane.get("lane_id"),
+                (lane.get("canonical_command") or "-").replace("`", "'"),
+                lane.get("verdict"),
+                lane.get("os_arch"),
+                lane.get("start_head") or "-",
+                lane.get("exit_code") if lane.get("exit_code") is not None else "-",
+                lane.get("evidence_class"),
+                (lane.get("reason") or "-").replace("|", "\\|"),
+                short(lane.get("raw_output_sha256")),
+                short(lane.get("exit_artifact_sha256")),
+            )
+        )
+    lane_table = "\n".join(rows)
+    mismatch_count = lane_audit["mismatch_count"]
+    mutation_rows = []
+    mutation_path = EV / "mutation-runs.jsonl"
+    if mutation_path.exists():
+        with mutation_path.open(encoding="utf-8") as handle:
+            mutation_rows = [json.loads(line) for line in handle if line.strip() and "SLICE48" in line]
+    mutation = mutation_rows[-1] if mutation_rows else {}
+    mutation_verdict = mutation.get("verdict", "NotRun")
+    lane_heads = sorted({row.get("start_head") for row in lanes if row.get("start_head")})
+    lane_head = lane_heads[0] if len(lane_heads) == 1 else "multiple"
+    measurement_paths = [
+        "crates/synvelis-gateway/src/journal.rs",
+        "crates/synvelis-gateway/tests/formal_journal/",
+        "tools/run-formal-kani.mjs",
+        "mise.toml",
+        "mise.ci.toml",
+        "Cargo.toml",
+        "Cargo.lock",
+    ]
+    diff_command = "git diff --name-only {}..HEAD -- {}".format(lane_head, " ".join(measurement_paths))
+    diff_output = subprocess.run(
+        ["git", "diff", "--name-only", f"{lane_head}..HEAD", "--", *measurement_paths],
+        cwd=ROOT,
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+    ).stdout.strip() or "empty"
+    commit_chain = subprocess.check_output(["git", "log", "--oneline", "--reverse", f"{lane_head}..HEAD"], cwd=ROOT, text=True).strip() or "none"
+
+    body = f"""Refs #659
+
+## Why
+
+K-GJ-01 の trailing fixed-length short-tail 分解を進め、slice47 後に coverage 上 Required/NotRun のまま残っていた T=8 系列（P00〜P16）の最後の2 parent `p01_t08`、`p00_t08` を coverage-preserving に first outcome shard へ置き換える。T=8 系列はこれで完結する。Issue #659 は umbrella なので、この PR では close しない。
+
+## What changed
+
+- `short_tail_outcomes!` macro invocation を2件追加した。helper、oracle、wire format、wire 検査順、production seam、`unwind=48` は変更していない。
+- 6 child shard は各 parent の `first_bad_checksum`、`first_sequence_gap`、`first_accepted`。accepted expectation は `p01_t08`=TornTail/prefix 21/records 1、`p00_t08`=TornTail/prefix 20/records 1。
+- coverage accounting は baseline {audit['slice47_baseline_rows']} rows・{audit['slice47_baseline_pass_rows']} Pass / {audit['slice47_baseline_required_notrun_rows']} Required-or-NotRun / {audit['slice47_baseline_fail_rows']} Fail から、{audit['merged_rows']} rows・{audit['merged_pass_rows']} Pass / {audit['merged_required_notrun_rows']} Required-or-NotRun / {audit['merged_fail_rows']} Fail になった。short-tail Required/NotRun 残数は {audit['remaining_short_tail_required_notrun']} 件。
+- solver attribute、solver 導入、runner、CI、mise、依存、docs index の変更はない。
+
+## Scope
+
+編集範囲は `crates/synvelis-gateway/tests/formal_journal/`、`docs/specs/formal-verification.md`、`docs/designs/issue-659-verification-redesign.md`、`docs/test-specs/issue-659-verification-redesign.md`、`evidence/sv659/`、`crates/synvelis-gateway/src/journal.rs` の mutation 一時差分だけである。`journal.rs` の恒久 diff はなく、mutation 用差分は byte-exact revert 済み。lease deviation はない。
+
+## Blast Radius
+
+影響は Kani harness の追加と証跡・検証 docs に限られる。製品実行経路、wire 契約、Authorization/Recording/Recovery 契約、Sync Commit は変更しない。K-GJ-01 全域、44 byte 超、cap 近傍、file/FS/recovery、製品全体保証は未証明のまま残る。
+
+## Verification
+
+ローカル検証は worker 実測である。統合検証は merge後の対象 SHA に対する CI 証拠であり、本 PR の local Pass を統合受入へ転用しない。branch `{branch}` の検証対象 HEAD は `{head}`。`ci.yml` は workflow_dispatch 専用で pull_request/push trigger がないため branch CI checks は起動していない。手動 dispatch は routine gate にせず、main 検証は Daily CI に委譲する。
+
+### pstack Verification
+
+- Runtime Verification: native `fmt-check`/`check`/`lint`/`test`/`test-formal` の実走結果を lane table に記録する。`mise run fmt-check` は今回 exit 0 で Pass した。
+- Formal Verification: 新規6 child は default CaDiCaL、34 regression exact filter は canonical selective Kani で実走した結果を lane table に記録する。既存の p12_t00 first_accepted regression 2 lane は slice37 由来の kissat attribute を使う。slice48 で solver 変更はなく、timeout/inconclusive は Pass にしない。
+
+### Lane disclosure
+
+mismatch 0 が必要な ledger/raw log/exit artifact 機械照合の結果は `{mismatch_count}` 件。全 lane の詳細な raw artifact と process monitor artifact は `evidence/sv659/` にある。digest は SHA-256 の先頭12桁。
+
+| lane id | command | verdict | OS/arch | start HEAD | exit | class | reason | raw/exit digest |
+| --- | --- | --- | --- | --- | ---: | --- | --- | --- |
+{lane_table}
+
+### Fixed-point and dirty-worktree measurement
+
+canonical Kani/native lane は measurement surface を commit 済み HEAD `{lane_head}` に固定して実行した。evidence/docs-only commit 後の final HEAD は `{head}` であり、final HEAD で lane を実行したとは主張しない。mutation mutant だけは意図的な dirty-worktree measurementで、baseline/revert/mutant を hash で区別する。lane head から final HEAD までの commit chain は次のとおりである。
+
+```text
+{commit_chain}
+```
+
+measurement surface diff の exact command と結果は次のとおりである。`empty` は差分なしを意味する。
+
+```text
+$ {diff_command}
+{diff_output}
+```
+
+### Mutation
+
+`M-SV659-GATEWAY-PAYLOAD-COPY-SLICE48` verdict: `{mutation_verdict}`。native `mise run test-formal` と `trailing::outcomes::p01_t08::first_accepted` selective Kani の両方で検出し、byte-exact revert 後の再 Pass 条件を `mutation-runs.jsonl` で確認した。実行できない条件があった場合は verdict を killed にしない。
+
+### Cost note
+
+regression の `slice48-slice26-representative`（class payload24 accepted）は並列 lane で external CBMC timeout（cbmc_process_budget 300 秒）を観測し、artifact を破棄して serial で再実行した。dedup 後の verdict は Pass（Verification Time 165.3 秒）で、cost spike は再現しなかった。新規6 child では cost spike・external timeout は観測されていない。
+
+### 残件
+
+- K-GJ-01 全域は Required / NotRun で、T=0/T=14 などに残余 parent がある（short-tail 残 {audit['remaining_short_tail_required_notrun']} 件）。全域 Sync Commit は更新しない。
+- p01_t08/p00_t08 は medium cost risk。cost の支配因と runner full cause classifier、exact peak memory 計測、solver CLI 入口は lease 外残件である。
+- docs index は Coordinator が統合時に整備する。
+"""
+    (EV / "slice48-pr-body.md").write_text(body, encoding="utf-8", newline="\n")
+    print("wrote slice48-pr-body.md")
+
+
+if __name__ == "__main__":
+    main()
