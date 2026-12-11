@@ -1,0 +1,19 @@
+{
+  "command": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=trailing::outcomes::p22_t00::first_bad_checksum KANI_JOBS=1 mise run test-formal-kani",
+  "started_utc": "2026-12-11T05:39:44.782624Z",
+  "head": "93a4a6e904e4a82312f430e259015772ede45f32",
+  "branch": "scarecrow173/sv659-slice50",
+  "source_sha256": "199FED50FEC4AD41B92D9246F4C04ECF95F35AD3F66FDE260C54F0A34D1EF0AC",
+  "harness_sha256": "998425BAA3A0DA91EC7CFD2BE5735FD81E4BE48C0EB5DCA866E733BF1E7E581E",
+  "trailing_harness_sha256": "A357A56DF4D0B6F500161382CF71A5C4D88CB376173AD97B03D7EF881EC47911",
+  "outcomes_harness_sha256": "C66EDE31A539CF304986BC3334ED00BFC1B1B61E25671874579DB7DF85765F2F",
+  "head_source_sha256": "199FED50FEC4AD41B92D9246F4C04ECF95F35AD3F66FDE260C54F0A34D1EF0AC",
+  "source_snapshot_matches_head": true,
+  "finished_utc": "2026-12-11T05:41:48.165075Z",
+  "end_head": "93a4a6e904e4a82312f430e259015772ede45f32",
+  "worktree_status_summary": "?? evidence/sv659/slice50-p22-t00-first-bad-checksum.exit\n?? evidence/sv659/slice50-p22-t00-first-bad-checksum.log.gz\n?? evidence/sv659/slice50-p22-t00-first-bad-checksum.metadata.json\n?? evidence/sv659/slice50-p22-t00-first-bad-checksum.process.jsonl\n?? evidence/sv659/slice50-p22-t00-first-bad-checksum.seconds\n?? evidence/sv659/slice50-run-kani.sh",
+  "measurement_surface_dirty": false,
+  "log_sha256": "2DC3B1E75A473C82DEECE20DEBE0E428958FCE84D8A23336A40B81F07C416CF4",
+  "exit_artifact_sha256": "13BF7B3039C63BF5A50491FA3CFD8EB4E699D1BA1436315AEF9CBE5711530354",
+  "seconds_artifact_sha256": "1E4EF2F4E98C347A03A8935DB681CD36EA3C7CDCC899373D4857BE942129D0CB"
+}

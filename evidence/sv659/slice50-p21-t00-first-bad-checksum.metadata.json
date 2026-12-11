@@ -1,0 +1,19 @@
+{
+  "command": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=trailing::outcomes::p21_t00::first_bad_checksum KANI_JOBS=1 mise run test-formal-kani",
+  "started_utc": "2026-12-11T05:46:10.972469Z",
+  "head": "93a4a6e904e4a82312f430e259015772ede45f32",
+  "branch": "scarecrow173/sv659-slice50",
+  "source_sha256": "199FED50FEC4AD41B92D9246F4C04ECF95F35AD3F66FDE260C54F0A34D1EF0AC",
+  "harness_sha256": "998425BAA3A0DA91EC7CFD2BE5735FD81E4BE48C0EB5DCA866E733BF1E7E581E",
+  "trailing_harness_sha256": "A357A56DF4D0B6F500161382CF71A5C4D88CB376173AD97B03D7EF881EC47911",
+  "outcomes_harness_sha256": "C66EDE31A539CF304986BC3334ED00BFC1B1B61E25671874579DB7DF85765F2F",
+  "head_source_sha256": "199FED50FEC4AD41B92D9246F4C04ECF95F35AD3F66FDE260C54F0A34D1EF0AC",
+  "source_snapshot_matches_head": true,
+  "finished_utc": "2026-12-11T05:47:47.393697Z",
+  "end_head": "93a4a6e904e4a82312f430e259015772ede45f32",
+  "worktree_status_summary": "M docs/designs/issue-659-verification-redesign.md\n M docs/specs/formal-verification.md\n M docs/test-specs/issue-659-verification-redesign.md\n M evidence/sv659/formal-proof-runs.jsonl\n?? evidence/sv659/slice50-finalize.py\n?? evidence/sv659/slice50-p21-t00-first-bad-checksum.exit\n?? evidence/sv659/slice50-p21-t00-first-bad-checksum.log.gz\n?? evidence/sv659/slice50-p21-t00-first-bad-checksum.metadata.json\n?? evidence/sv659/slice50-p21-t00-first-bad-checksum.process.jsonl\n?? evidence/sv659/slice50-p21-t00-first-bad-checksum.seconds\n?? evidence/sv659/slice50-p22-t00-first-accepted.exit\n?? evidence/sv659/slice50-p22-t00-first-accepted.log.gz\n?? evidence/sv659/slice50-p22-t00-first-accepted.metadata.json\n?? evidence/sv659/slice50-p22-t00-first-accepted.process.jsonl.gz\n?? evidence/sv659/slice50-p22-t00-first-accepted.seconds\n?? evidence/sv659/slice50-p22-t00-first-bad-checksum.exit\n?? evidence/sv659/slice50-p22-t00-first-bad-checksum.log.gz\n?? evidence/sv659/slice50-p22-t00-first-bad-checksum.metadata.json\n?? evidence/sv659/slice50-p22-t00-first-bad-checksum.process.jsonl.gz\n?? evidence/sv659/slice50-p22-t00-first-bad-checksum.seconds\n?? evidence/sv659/slice50-p22-t00-first-sequence-gap.exit\n?? evidence/sv659/slice50-p22-t00-first-sequence-gap.log.gz\n?? evidence/sv659/slice50-p22-t00-first-sequence-gap.metadata.json\n?? evidence/sv659/slice50-p22-t00-first-sequence-gap.process.jsonl.gz\n?? evidence/sv659/slice50-p22-t00-first-sequence-gap.seconds\n?? evidence/sv659/slice50-prek.sh\n?? evidence/sv659/slice50-run-kani.sh",
+  "measurement_surface_dirty": false,
+  "log_sha256": "8870AD1392949B589CE9ED9C4AC190FBC6A9223E89099539B110251FC2778187",
+  "exit_artifact_sha256": "13BF7B3039C63BF5A50491FA3CFD8EB4E699D1BA1436315AEF9CBE5711530354",
+  "seconds_artifact_sha256": "BE97BEE2506FDC6599E0E15F0213D78BA513713F006BD5A55FCDE291136BA1C9"
+}
