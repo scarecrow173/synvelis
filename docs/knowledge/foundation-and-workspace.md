@@ -66,7 +66,7 @@ skill script の参照パスは `.agents/skills/` と `.claude/skills/` に混�
 
 ### Rust workspace と Project/Persistence の契約
 
-Cargo workspace 規約は `resolver = "2"`、`edition = "2024"`、`rust-version = "1.89"`（MSRV。CI pin は mise.ci.toml の 1.99.0）、`publish = false`、`[workspace.lints]` は ruviform 規約に合わせる。`unsafe_code = "forbid"`、clippy `all`/`pedantic` は warn とし、`lint` の `-D warnings` で gate する（synvelis#13）。
+Cargo workspace 規約は `resolver = "2"`、`edition = "2024"`、`rust-version = "1.89"`（MSRV。toolchain pin は mise.toml の 1.99.0 で開発・CI 共通）、`publish = false`、`[workspace.lints]` は ruviform 規約に合わせる。`unsafe_code = "forbid"`、clippy `all`/`pedantic` は warn とし、`lint` の `-D warnings` で gate する（synvelis#13）。
 
 Ruviform 依存は既定ブランチ追従の git 依存とし、特定 SHA の恒久的ハードコードと vendor コピーは禁止する。解決 revision は `Cargo.lock` に記録し、`Cargo.lock` は再現性のため追跡する。`ui/vendor/ruviform` は gitignore された生成物で、lock rev が変わる変更の取り込み後は `mise run sync-ui-deps` で再同期する。`check-ruviform-rev` の REV 不一致は stale vendor を検出する fail-closed であり、復旧は `sync-ui-deps` の再実行である（synvelis#13/#36/#230、リポジトリ規約）。
 
