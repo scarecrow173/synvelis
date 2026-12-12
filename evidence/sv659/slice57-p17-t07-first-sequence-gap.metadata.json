@@ -1,0 +1,19 @@
+{
+  "command": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=trailing::outcomes::p17_t07::first_sequence_gap KANI_JOBS=1 mise run test-formal-kani",
+  "started_utc": "2026-12-12T15:47:22.426637Z",
+  "head": "8e843e71deef18f212518ccd117ee10db070059a",
+  "branch": "scarecrow173/sv659-slice57",
+  "source_sha256": "199FED50FEC4AD41B92D9246F4C04ECF95F35AD3F66FDE260C54F0A34D1EF0AC",
+  "harness_sha256": "998425BAA3A0DA91EC7CFD2BE5735FD81E4BE48C0EB5DCA866E733BF1E7E581E",
+  "trailing_harness_sha256": "A357A56DF4D0B6F500161382CF71A5C4D88CB376173AD97B03D7EF881EC47911",
+  "outcomes_harness_sha256": "B5D3BD942D4A94FDA80DA28E0D195E49078368A06ACE9DAFAE7F90A99EF64C8C",
+  "head_source_sha256": "199FED50FEC4AD41B92D9246F4C04ECF95F35AD3F66FDE260C54F0A34D1EF0AC",
+  "source_snapshot_matches_head": true,
+  "finished_utc": "2026-12-12T15:49:05.952973Z",
+  "end_head": "8e843e71deef18f212518ccd117ee10db070059a",
+  "worktree_status_summary": "M docs/designs/issue-659-verification-redesign.md\n M docs/specs/formal-verification.md\n M docs/test-specs/issue-659-verification-redesign.md\n M evidence/sv659/formal-proof-runs.jsonl\n?? .mise.toml\n?? evidence/sv659/slice57-finalize.py\n?? evidence/sv659/slice57-freeze.py\n?? evidence/sv659/slice57-mutation.sh\n?? evidence/sv659/slice57-native-ambient.sh\n?? evidence/sv659/slice57-native.sh\n?? evidence/sv659/slice57-p17-t07-first-bad-checksum.exit\n?? evidence/sv659/slice57-p17-t07-first-bad-checksum.log.gz\n?? evidence/sv659/slice57-p17-t07-first-bad-checksum.metadata.json\n?? evidence/sv659/slice57-p17-t07-first-bad-checksum.process.jsonl.gz\n?? evidence/sv659/slice57-p17-t07-first-bad-checksum.seconds\n?? evidence/sv659/slice57-p17-t07-first-sequence-gap.exit\n?? evidence/sv659/slice57-p17-t07-first-sequence-gap.log.gz\n?? evidence/sv659/slice57-p17-t07-first-sequence-gap.metadata.json\n?? evidence/sv659/slice57-p17-t07-first-sequence-gap.process.jsonl\n?? evidence/sv659/slice57-p17-t07-first-sequence-gap.seconds\n?? evidence/sv659/slice57-pr-body.py\n?? evidence/sv659/slice57-prek.sh\n?? evidence/sv659/slice57-run-kani.sh\n?? evidence/sv659/slice57-target-audit.json\n?? evidence/sv659/slice57-verify-final.py\n?? evidence/sv659/slice57-watch-done.sh\n?? evidence/sv659/slice57-wsl-precheck.txt\n?? evidence/sv659/slice57_kani.py",
+  "measurement_surface_dirty": false,
+  "log_sha256": "6089AA203C64BDFDC25B21EE589673DA3BDF2BB30FA4625469E5C4A408DDC3BB",
+  "exit_artifact_sha256": "9A271F2A916B0B6EE6CECB2426F0B3206EF074578BE55D9BC94F6F3FE3AB86AA",
+  "seconds_artifact_sha256": "505C482E4416BA3D5793E2B798A124CB9C9DBD4A5E9BF28087DCE90CA4324BC1"
+}
