@@ -6,7 +6,7 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
 EV = ROOT / "evidence" / "sv659"
-VERIFIED_HEAD = "PENDING"
+VERIFIED_HEAD = "94f0022f152e845a63f7cc458a6813f78849c2ea"
 
 
 def git(*args):
