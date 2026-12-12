@@ -1,0 +1,19 @@
+{
+  "command": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=trailing::outcomes::p00_t12::first_bad_checksum KANI_JOBS=1 mise run test-formal-kani",
+  "started_utc": "2026-12-11T15:50:53.643416Z",
+  "head": "afbc841b7ee5e4eb0197c056920ce6a1cc07892b",
+  "branch": "scarecrow173/sv659-slice53",
+  "source_sha256": "199FED50FEC4AD41B92D9246F4C04ECF95F35AD3F66FDE260C54F0A34D1EF0AC",
+  "harness_sha256": "998425BAA3A0DA91EC7CFD2BE5735FD81E4BE48C0EB5DCA866E733BF1E7E581E",
+  "trailing_harness_sha256": "A357A56DF4D0B6F500161382CF71A5C4D88CB376173AD97B03D7EF881EC47911",
+  "outcomes_harness_sha256": "1C4384992042FCD892303514007180F5CF2BAC61861363F38781FC23D30AA839",
+  "head_source_sha256": "199FED50FEC4AD41B92D9246F4C04ECF95F35AD3F66FDE260C54F0A34D1EF0AC",
+  "source_snapshot_matches_head": true,
+  "finished_utc": "2026-12-11T15:52:48.976590Z",
+  "end_head": "afbc841b7ee5e4eb0197c056920ce6a1cc07892b",
+  "worktree_status_summary": "?? evidence/sv659/slice53-finalize.py\n?? evidence/sv659/slice53-freeze.py\n?? evidence/sv659/slice53-mutation.sh\n?? evidence/sv659/slice53-native.sh\n?? evidence/sv659/slice53-pr-body.py\n?? evidence/sv659/slice53-prek.sh\n?? evidence/sv659/slice53-run-kani.sh\n?? evidence/sv659/slice53-smoke-p00-t12-first-bad-checksum.exit\n?? evidence/sv659/slice53-smoke-p00-t12-first-bad-checksum.log.gz\n?? evidence/sv659/slice53-smoke-p00-t12-first-bad-checksum.metadata.json\n?? evidence/sv659/slice53-smoke-p00-t12-first-bad-checksum.process.jsonl\n?? evidence/sv659/slice53-smoke-p00-t12-first-bad-checksum.seconds\n?? evidence/sv659/slice53-target-audit.json\n?? evidence/sv659/slice53-verify-final.py\n?? evidence/sv659/slice53-wsl-precheck.txt\n?? evidence/sv659/slice53_kani.py",
+  "measurement_surface_dirty": false,
+  "log_sha256": "FB8969717B01DA38EBF38AA68AE4DBAAB89C05ADE7657EF896BC5477E9F40688",
+  "exit_artifact_sha256": "9A271F2A916B0B6EE6CECB2426F0B3206EF074578BE55D9BC94F6F3FE3AB86AA",
+  "seconds_artifact_sha256": "9176C7076D78687120E2B30852B0AC3EB81556246B6821B927BEC0F651DE8F38"
+}
