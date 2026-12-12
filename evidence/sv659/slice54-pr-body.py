@@ -67,7 +67,7 @@ def main():
         stderr=subprocess.STDOUT,
     ).stdout.strip() or "empty"
     commit_chain = subprocess.check_output(["git", "log", "--oneline", "--reverse", f"{lane_head}..{VERIFIED_HEAD}"], cwd=ROOT, text=True).strip() or "none"
-    post_chain = subprocess.check_output(["git", "log", "--oneline", f"{VERIFIED_HEAD}..HEAD"], cwd=ROOT, text=True).strip() or "none"
+    post_chain = subprocess.check_output(["git", "log", "--oneline", "--first-parent", f"{VERIFIED_HEAD}..HEAD"], cwd=ROOT, text=True).strip() or "none"
     spikes = audit.get("cost_spike_children") or []
     if spikes:
         cost_note = "cost spike 候補: " + "、".join(f"`{row['context']}`" for row in spikes) + "。切り分け結果は slice54-report.md と lane ledger を参照する。"
@@ -97,7 +97,7 @@ K-GJ-01 の trailing fixed-length short-tail（`T < 16`）分解を進め、slic
 
 ## Verification
 
-ローカル検証は worker 実測である。統合検証は merge後の対象 SHA に対する CI 証拠であり、本 PR の local Pass を統合受入へ転用しない。branch `{branch}` の verified head は `{VERIFIED_HEAD}`（lane 証拠を確定した HEAD）。final PR head は verified head に evidence/docs-only commit を積んだ branch tip であり、その SHA は本 PR の headRefOid を正本とする（本ファイルは自己 commit の SHA を埋め込めない）。`ci.yml` は workflow_dispatch 専用で pull_request/push trigger がないため branch CI checks は起動していない。手動 dispatch は routine gate にせず、main 検証は Daily CI に委譲する。
+ローカル検証は worker 実測である。統合検証は merge後の対象 SHA に対する CI 証拠であり、本 PR の local Pass を統合受入へ転用しない。branch `{branch}` の verified head は `{VERIFIED_HEAD}`（lane 証拠を確定した HEAD）。final PR head は verified head に evidence/docs-only commit と measurement surface に影響しない origin/main merge を積んだ branch tip であり、その SHA は本 PR の headRefOid を正本とする（本ファイルは自己 commit の SHA を埋め込めない）。`ci.yml` は workflow_dispatch 専用で pull_request/push trigger がないため branch CI checks は起動していない。手動 dispatch は routine gate にせず、main 検証は Daily CI に委譲する。
 
 ### pstack Verification
 
@@ -114,13 +114,13 @@ mismatch 0 が必要な ledger/raw log/exit artifact 機械照合の結果は `{
 
 ### Fixed-point and dirty-worktree measurement
 
-canonical Kani/native lane は measurement surface を commit 済み HEAD `{lane_head}` に固定して実行した。verified head `{VERIFIED_HEAD}` 以降に積まれる commit は evidence/docs-only であり、measurement surface diff は lane head から final PR head まで empty である。final PR head の SHA は本ファイルに埋め込めないため本 PR の headRefOid を正本とし、final PR head で lane を実行したとは主張しない。mutation mutant だけは意図的な dirty-worktree measurementで、baseline/revert/mutant を hash で区別する。lane head から verified head までの commit chain は次のとおりである。
+canonical Kani/native lane は measurement surface を commit 済み HEAD `{lane_head}` に固定して実行した。verified head `{VERIFIED_HEAD}` 以降に積まれる commit は evidence/docs-only commit と measurement surface diff が empty であることを確認した origin/main merge であり、measurement surface diff は lane head から final PR head まで empty である。final PR head の SHA は本ファイルに埋め込めないため本 PR の headRefOid を正本とし、final PR head で lane を実行したとは主張しない。mutation mutant だけは意図的な dirty-worktree measurementで、baseline/revert/mutant を hash で区別する。lane head から verified head までの commit chain は次のとおりである。
 
 ```text
 {commit_chain}
 ```
 
-verified head 以降の commit chain（この本文を確定する commit を除く）は次のとおりであり、いずれも evidence/docs-only で measurement surface を変更しない。
+verified head 以降の first-parent commit chain（この本文を確定する commit を除く、merge で取り込んだ main 側 commit は含まない）は次のとおりであり、evidence/docs-only commit と measurement surface diff が empty であることを確認した origin/main merge のみで measurement surface を変更しない。
 
 ```text
 {post_chain}

@@ -2,7 +2,7 @@ Refs #659
 
 ## Why
 
-K-GJ-01 の trailing fixed-length short-tail（`T < 16`）分解を進め、slice53 merge 後に coverage 上 Required/NotRun のまま残っていた T=11 系列（P00〜P13、14 parent）を coverage-preserving に outcome shard へ置き換える。T=11 系列はこれで完結系列となる（T=15 は slice34、T=8 は slice48、T=14 は slice49、T=0 は slice50、T=19 header-only は slice51、T=13 は slice52、T=12 は slice53 で完結済み）。slice53（PR #987）は merge pending であり、本 slice はその PR head f10f2ebf を stacked base として lane を実行した。対象 parent は重複しない。Issue #659 は umbrella なので、この PR では close しない。
+K-GJ-01 の trailing fixed-length short-tail（`T < 16`）分解を進め、slice53 merge 後に coverage 上 Required/NotRun のまま残っていた T=11 系列（P00〜P13、14 parent）を coverage-preserving に outcome shard へ置き換える。T=11 系列はこれで完結系列となる（T=15 は slice34、T=8 は slice48、T=14 は slice49、T=0 は slice50、T=19 header-only は slice51、T=13 は slice52、T=12 は slice53 で完結済み）。slice53（PR #987）は lane 実行時点で merge pending であり、本 slice はその PR head f10f2ebf を stacked base として lane を実行した（その後 PR #987 は merge 済み）。対象 parent は重複しない。Issue #659 は umbrella なので、この PR では close しない。
 
 ## What changed
 
@@ -21,7 +21,7 @@ K-GJ-01 の trailing fixed-length short-tail（`T < 16`）分解を進め、slic
 
 ## Verification
 
-ローカル検証は worker 実測である。統合検証は merge後の対象 SHA に対する CI 証拠であり、本 PR の local Pass を統合受入へ転用しない。branch `scarecrow173/sv659-slice54` の verified head は `d7b2fe4c378f0d308ce7719030c2c8361f29189c`（lane 証拠を確定した HEAD）。final PR head は verified head に evidence/docs-only commit を積んだ branch tip であり、その SHA は本 PR の headRefOid を正本とする（本ファイルは自己 commit の SHA を埋め込めない）。`ci.yml` は workflow_dispatch 専用で pull_request/push trigger がないため branch CI checks は起動していない。手動 dispatch は routine gate にせず、main 検証は Daily CI に委譲する。
+ローカル検証は worker 実測である。統合検証は merge後の対象 SHA に対する CI 証拠であり、本 PR の local Pass を統合受入へ転用しない。branch `scarecrow173/sv659-slice54` の verified head は `d7b2fe4c378f0d308ce7719030c2c8361f29189c`（lane 証拠を確定した HEAD）。final PR head は verified head に evidence/docs-only commit と measurement surface に影響しない origin/main merge を積んだ branch tip であり、その SHA は本 PR の headRefOid を正本とする（本ファイルは自己 commit の SHA を埋め込めない）。`ci.yml` は workflow_dispatch 専用で pull_request/push trigger がないため branch CI checks は起動していない。手動 dispatch は routine gate にせず、main 検証は Daily CI に委譲する。
 
 ### pstack Verification
 
@@ -132,15 +132,18 @@ mismatch 0 が必要な ledger/raw log/exit artifact 機械照合の結果は `0
 
 ### Fixed-point and dirty-worktree measurement
 
-canonical Kani/native lane は measurement surface を commit 済み HEAD `d7b2fe4c378f0d308ce7719030c2c8361f29189c` に固定して実行した。verified head `d7b2fe4c378f0d308ce7719030c2c8361f29189c` 以降に積まれる commit は evidence/docs-only であり、measurement surface diff は lane head から final PR head まで empty である。final PR head の SHA は本ファイルに埋め込めないため本 PR の headRefOid を正本とし、final PR head で lane を実行したとは主張しない。mutation mutant だけは意図的な dirty-worktree measurementで、baseline/revert/mutant を hash で区別する。lane head から verified head までの commit chain は次のとおりである。
+canonical Kani/native lane は measurement surface を commit 済み HEAD `d7b2fe4c378f0d308ce7719030c2c8361f29189c` に固定して実行した。verified head `d7b2fe4c378f0d308ce7719030c2c8361f29189c` 以降に積まれる commit は evidence/docs-only commit と measurement surface diff が empty であることを確認した origin/main merge であり、measurement surface diff は lane head から final PR head まで empty である。final PR head の SHA は本ファイルに埋め込めないため本 PR の headRefOid を正本とし、final PR head で lane を実行したとは主張しない。mutation mutant だけは意図的な dirty-worktree measurementで、baseline/revert/mutant を hash で区別する。lane head から verified head までの commit chain は次のとおりである。
 
 ```text
 none
 ```
 
-verified head 以降の commit chain（この本文を確定する commit を除く）は次のとおりであり、いずれも evidence/docs-only で measurement surface を変更しない。
+verified head 以降の first-parent commit chain（この本文を確定する commit を除く、merge で取り込んだ main 側 commit は含まない）は次のとおりであり、evidence/docs-only commit と measurement surface diff が empty であることを確認した origin/main merge のみで measurement surface を変更しない。
 
 ```text
+61c4f58a test(verification): slice54 origin/main merge と PR #987 merge 済み反映を確定する
+4e77572e Merge remote-tracking branch 'origin/main' into scarecrow173/sv659-slice54
+022c8815 test(verification): slice54 PR 本文生成スクリプトと本文・final verify 証拠を追加する
 66894d6b test(verification): slice54 K-GJ-01 T=11 series short-tail 証拠と docs を確定する
 ```
 
@@ -161,7 +164,7 @@ empty
 
 ### 残件
 
-- K-GJ-01 全域は Required / NotRun で、T=1〜T=10 の short-tail 大半と T=16〜T=18 の header-only 残り、T=20〜T=24 の second-frame 領域に残余 parent がある（short-tail 残 174 件、header-only T16〜T19 残 20 件）。T=11 系列は本 slice で完結、T=12 系列は slice53（PR #987、merge pending）、T=13 系列は slice52（PR #985、merge 済み）、T=19 系列は slice51（PR #984、merge 済み）、T=0 系列は slice50（PR #981、merge 済み）、T=14 系列は slice49（PR #980、merge 済み）、T=8 系列は slice48（PR #979、merge 済み）、T=15 系列は slice34 で完結済み。全域 Sync Commit は更新しない。
+- K-GJ-01 全域は Required / NotRun で、T=1〜T=10 の short-tail 大半と T=16〜T=18 の header-only 残り、T=20〜T=24 の second-frame 領域に残余 parent がある（short-tail 残 174 件、header-only T16〜T19 残 20 件）。T=11 系列は本 slice で完結、T=12 系列は slice53（PR #987、merge 済み）、T=13 系列は slice52（PR #985、merge 済み）、T=19 系列は slice51（PR #984、merge 済み）、T=0 系列は slice50（PR #981、merge 済み）、T=14 系列は slice49（PR #980、merge 済み）、T=8 系列は slice48（PR #979、merge 済み）、T=15 系列は slice34 で完結済み。全域 Sync Commit は更新しない。
 - 14 parent は medium cost risk。cost の支配因と runner full cause classifier、exact peak memory 計測、solver CLI 入口は lease 外残件である。
-- coverage accounting は slice53 merged coverage（631/364/267、PR #987 merge pending）を baseline に 659/406/253 へ更新済み。target audit の freeze 記録は stacked base f10f2ebf のものとして保持する。
+- coverage accounting は slice53 merged coverage（631/364/267、PR #987 merge 済み）を baseline に 659/406/253 へ更新済み。target audit の freeze 記録は stacked base f10f2ebf のものとして保持する。
 - docs index は Coordinator が統合時に整備する。
