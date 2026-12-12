@@ -78,7 +78,7 @@ def main():
 
 ## Why
 
-K-GJ-01 の trailing fixed-length short-tail（`T < 16`）分解を進め、slice53 merge 後に coverage 上 Required/NotRun のまま残っていた T=11 系列（P00〜P13、14 parent）を coverage-preserving に outcome shard へ置き換える。T=11 系列はこれで完結系列となる（T=15 は slice34、T=8 は slice48、T=14 は slice49、T=0 は slice50、T=19 header-only は slice51、T=13 は slice52、T=12 は slice53 で完結済み）。slice53（PR #987）は merge pending であり、本 slice はその PR head f10f2ebf を stacked base として lane を実行した。対象 parent は重複しない。Issue #659 は umbrella なので、この PR では close しない。
+K-GJ-01 の trailing fixed-length short-tail（`T < 16`）分解を進め、slice53 merge 後に coverage 上 Required/NotRun のまま残っていた T=11 系列（P00〜P13、14 parent）を coverage-preserving に outcome shard へ置き換える。T=11 系列はこれで完結系列となる（T=15 は slice34、T=8 は slice48、T=14 は slice49、T=0 は slice50、T=19 header-only は slice51、T=13 は slice52、T=12 は slice53 で完結済み）。slice53（PR #987）は lane 実行時点で merge pending であり、本 slice はその PR head f10f2ebf を stacked base として lane を実行した（その後 PR #987 は merge 済み）。対象 parent は重複しない。Issue #659 は umbrella なので、この PR では close しない。
 
 ## What changed
 
@@ -143,9 +143,9 @@ $ {diff_command}
 
 ### 残件
 
-- K-GJ-01 全域は Required / NotRun で、T=1〜T=10 の short-tail 大半と T=16〜T=18 の header-only 残り、T=20〜T=24 の second-frame 領域に残余 parent がある（short-tail 残 {audit['remaining_short_tail_required_notrun']} 件、header-only T16〜T19 残 {audit['remaining_header_only_required_notrun']} 件）。T=11 系列は本 slice で完結、T=12 系列は slice53（PR #987、merge pending）、T=13 系列は slice52（PR #985、merge 済み）、T=19 系列は slice51（PR #984、merge 済み）、T=0 系列は slice50（PR #981、merge 済み）、T=14 系列は slice49（PR #980、merge 済み）、T=8 系列は slice48（PR #979、merge 済み）、T=15 系列は slice34 で完結済み。全域 Sync Commit は更新しない。
+- K-GJ-01 全域は Required / NotRun で、T=1〜T=10 の short-tail 大半と T=16〜T=18 の header-only 残り、T=20〜T=24 の second-frame 領域に残余 parent がある（short-tail 残 {audit['remaining_short_tail_required_notrun']} 件、header-only T16〜T19 残 {audit['remaining_header_only_required_notrun']} 件）。T=11 系列は本 slice で完結、T=12 系列は slice53（PR #987、merge 済み）、T=13 系列は slice52（PR #985、merge 済み）、T=19 系列は slice51（PR #984、merge 済み）、T=0 系列は slice50（PR #981、merge 済み）、T=14 系列は slice49（PR #980、merge 済み）、T=8 系列は slice48（PR #979、merge 済み）、T=15 系列は slice34 で完結済み。全域 Sync Commit は更新しない。
 - 14 parent は medium cost risk。cost の支配因と runner full cause classifier、exact peak memory 計測、solver CLI 入口は lease 外残件である。
-- coverage accounting は slice53 merged coverage（631/364/267、PR #987 merge pending）を baseline に {audit['merged_rows']}/{audit['merged_pass_rows']}/{audit['merged_required_notrun_rows']} へ更新済み。target audit の freeze 記録は stacked base f10f2ebf のものとして保持する。
+- coverage accounting は slice53 merged coverage（631/364/267、PR #987 merge 済み）を baseline に {audit['merged_rows']}/{audit['merged_pass_rows']}/{audit['merged_required_notrun_rows']} へ更新済み。target audit の freeze 記録は stacked base f10f2ebf のものとして保持する。
 - docs index は Coordinator が統合時に整備する。
 """
     (EV / "slice54-pr-body.md").write_text(body, encoding="utf-8", newline="\n")

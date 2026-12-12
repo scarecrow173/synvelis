@@ -1,6 +1,6 @@
 # slice54 report — K-GJ-01 gateway replay proof decomposition (T=11 series completion)
 
-生成時刻: 2026-12-12T03:15:05.685478Z
+生成時刻: 2026-12-12T03:18:46.460464Z
 
 ## 対象と保証範囲
 
@@ -152,7 +152,7 @@ Kani lane と native lane は measurement surface を commit 済み HEAD に固�
 
 ## 残件
 
-- K-GJ-01 全域は Required / NotRun。T=1〜T=10 の short-tail 大半と T=16〜T=18 の header-only 残り、T=20〜T=24 の second-frame 領域に残余 parent がある。T=11 系列は本 slice で完結（全件 Pass 時）、T=12 系列は slice53（PR #987、merge pending）、T=13 系列は slice52（PR #985、merge 済み）、T=19 系列は slice51（PR #984、merge 済み）、T=0 系列は slice50（PR #981、merge 済み）、T=14 系列は slice49（PR #980、merge 済み）、T=8 系列は slice48（PR #979、merge 済み）、T=15 系列は slice34 で完結済み。
+- K-GJ-01 全域は Required / NotRun。T=1〜T=10 の short-tail 大半と T=16〜T=18 の header-only 残り、T=20〜T=24 の second-frame 領域に残余 parent がある。T=11 系列は本 slice で完結（全件 Pass 時）、T=12 系列は slice53（PR #987、merge 済み）、T=13 系列は slice52（PR #985、merge 済み）、T=19 系列は slice51（PR #984、merge 済み）、T=0 系列は slice50（PR #981、merge 済み）、T=14 系列は slice49（PR #980、merge 済み）、T=8 系列は slice48（PR #979、merge 済み）、T=15 系列は slice34 で完結済み。
 - 14 parent は medium cost risk であり、300秒境界近傍または timeout が出た場合の再発リスクは actual verdict に従って残る。
 - slice37 で採用済みの p12_t00 accepted kissat は solver-specific cost への既存依存であり、slice54 では変更していない。
 - coverage baseline は slice53 merged coverage（631 rows・364 Pass / 267 Required-or-NotRun / 0 Fail）で再計上済み。target audit の freeze 記録は stacked base f10f2ebf のものとして保持する。

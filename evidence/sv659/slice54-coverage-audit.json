@@ -1,6 +1,6 @@
 {
   "schema": "syn.sv659.slice54-coverage-audit/v1",
-  "generated_at": "2026-12-12T03:15:05.685478Z",
+  "generated_at": "2026-12-12T03:18:46.460464Z",
   "baseline_rows": 631,
   "baseline_pass_rows": 364,
   "baseline_required_notrun_rows": 267,
@@ -149,7 +149,7 @@
   "t13_series_note": "T=13 short-tail 系列（P00〜P11）は slice52（PR #985）で merge 済み・完結済み",
   "t12_series_complete": true,
   "t12_series_completion_source": "slice53",
-  "t12_series_note": "T=12 short-tail 系列（P00〜P12）は slice53（PR #987 merge pending）で分解済み・完結",
+  "t12_series_note": "T=12 short-tail 系列（P00〜P12）は slice53（PR #987 merge 済み）で分解済み・完結",
   "t11_series_complete": true,
   "t11_series_completion_source": "slice54",
   "t11_series_note": "T=11 short-tail 系列（P00〜P13）は本 slice の14 parent がすべて Pass 側へ移れば全件が分解済みとなり short-tail 領域の完結系列となる",

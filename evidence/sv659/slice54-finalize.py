@@ -76,7 +76,7 @@ MEASUREMENT_PATHS = [
     "Cargo.toml",
     "Cargo.lock",
 ]
-SERIES_NOTE = "T=15 系列は slice34、T=8 系列は slice48（PR #979 merge 済み）、T=14 系列は slice49（PR #980 merge 済み）、T=0 系列は slice50（PR #981 merge 済み）、T=19 header-only 系列は slice51（PR #984 merge 済み）、T=13 系列は slice52（PR #985 merge 済み）、T=12 系列は slice53（PR #987 merge pending）、T=11 系列は slice54"
+SERIES_NOTE = "T=15 系列は slice34、T=8 系列は slice48（PR #979 merge 済み）、T=14 系列は slice49（PR #980 merge 済み）、T=0 系列は slice50（PR #981 merge 済み）、T=19 header-only 系列は slice51（PR #984 merge 済み）、T=13 系列は slice52（PR #985 merge 済み）、T=12 系列は slice53（PR #987 merge 済み）、T=11 系列は slice54"
 
 
 def read_entries(path):
@@ -436,7 +436,7 @@ def main():
         "t13_series_note": "T=13 short-tail 系列（P00〜P11）は slice52（PR #985）で merge 済み・完結済み",
         "t12_series_complete": True,
         "t12_series_completion_source": "slice53",
-        "t12_series_note": "T=12 short-tail 系列（P00〜P12）は slice53（PR #987 merge pending）で分解済み・完結",
+        "t12_series_note": "T=12 short-tail 系列（P00〜P12）は slice53（PR #987 merge 済み）で分解済み・完結",
         "t11_series_complete": all_pass,
         "t11_series_completion_source": "slice54" if all_pass else None,
         "t11_series_note": "T=11 short-tail 系列（P00〜P13）は本 slice の14 parent がすべて Pass 側へ移れば全件が分解済みとなり short-tail 領域の完結系列となる",
@@ -668,7 +668,7 @@ Kani lane と native lane は measurement surface を commit 済み HEAD に固�
 
 ## 残件
 
-- K-GJ-01 全域は Required / NotRun。T=1〜T=10 の short-tail 大半と T=16〜T=18 の header-only 残り、T=20〜T=24 の second-frame 領域に残余 parent がある。T=11 系列は本 slice で完結（全件 Pass 時）、T=12 系列は slice53（PR #987、merge pending）、T=13 系列は slice52（PR #985、merge 済み）、T=19 系列は slice51（PR #984、merge 済み）、T=0 系列は slice50（PR #981、merge 済み）、T=14 系列は slice49（PR #980、merge 済み）、T=8 系列は slice48（PR #979、merge 済み）、T=15 系列は slice34 で完結済み。
+- K-GJ-01 全域は Required / NotRun。T=1〜T=10 の short-tail 大半と T=16〜T=18 の header-only 残り、T=20〜T=24 の second-frame 領域に残余 parent がある。T=11 系列は本 slice で完結（全件 Pass 時）、T=12 系列は slice53（PR #987、merge 済み）、T=13 系列は slice52（PR #985、merge 済み）、T=19 系列は slice51（PR #984、merge 済み）、T=0 系列は slice50（PR #981、merge 済み）、T=14 系列は slice49（PR #980、merge 済み）、T=8 系列は slice48（PR #979、merge 済み）、T=15 系列は slice34 で完結済み。
 - 14 parent は medium cost risk であり、300秒境界近傍または timeout が出た場合の再発リスクは actual verdict に従って残る。
 - slice37 で採用済みの p12_t00 accepted kissat は solver-specific cost への既存依存であり、slice54 では変更していない。
 - coverage baseline は slice53 merged coverage（631 rows・364 Pass / 267 Required-or-NotRun / 0 Fail）で再計上済み。target audit の freeze 記録は stacked base f10f2ebf のものとして保持する。
