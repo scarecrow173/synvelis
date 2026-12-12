@@ -4,7 +4,7 @@ dependencies:
 - repo_url: scarecrow173/apm-packages
   name: basic-dev-foundation
   host: github.com
-  resolved_commit: b887dde0641a9b96f6f08fb76076877274f951b5
+  resolved_commit: 56adaf3c8f5f541934365b04c2cce4047459512b
   resolved_ref: main
   version: 0.1.0
   virtual_path: packages/basic-dev-foundation
@@ -15,7 +15,7 @@ dependencies:
 - repo_url: scarecrow173/apm-packages
   name: japanese-tech-writing
   host: github.com
-  resolved_commit: b887dde0641a9b96f6f08fb76076877274f951b5
+  resolved_commit: 56adaf3c8f5f541934365b04c2cce4047459512b
   resolved_ref: main
   version: 0.1.0
   virtual_path: packages/japanese-tech-writing
@@ -26,7 +26,7 @@ dependencies:
 - repo_url: scarecrow173/apm-packages
   name: pstack-devin
   host: github.com
-  resolved_commit: b887dde0641a9b96f6f08fb76076877274f951b5
+  resolved_commit: 56adaf3c8f5f541934365b04c2cce4047459512b
   resolved_ref: main
   version: 0.1.0
   virtual_path: packages/pstack-devin
@@ -42,19 +42,19 @@ dependencies:
   - .claude/skills/setup-pstack-devin/scripts/roles.json
   - .claude/skills/setup-pstack-devin/scripts/setup.mjs
   deployed_file_hashes:
-    .agents/skills/setup-pstack-devin/SKILL.md: sha256:dc0c3ec5176241b282278f176ae551556dd376544ac2a200decc6213db802fd1
-    .agents/skills/setup-pstack-devin/scripts/roles.json: sha256:b7e75310e8fd3d28a45359aa036172fcefa5f95f689b9ab5f6105a83016ea9c8
-    .agents/skills/setup-pstack-devin/scripts/setup.mjs: sha256:32c40b5696921985296d12d87ca0cfa391d6f5d9a9087c3d32852907e1677e4f
-    .claude/skills/setup-pstack-devin/SKILL.md: sha256:dc0c3ec5176241b282278f176ae551556dd376544ac2a200decc6213db802fd1
-    .claude/skills/setup-pstack-devin/scripts/roles.json: sha256:b7e75310e8fd3d28a45359aa036172fcefa5f95f689b9ab5f6105a83016ea9c8
-    .claude/skills/setup-pstack-devin/scripts/setup.mjs: sha256:32c40b5696921985296d12d87ca0cfa391d6f5d9a9087c3d32852907e1677e4f
-  content_hash: sha256:eb9a671717d8d1f21d902ee018d4f4d943fdfc51b4707154925538cbed4452c9
+    .agents/skills/setup-pstack-devin/SKILL.md: sha256:29756783e78373c05473a9b925f63cfee440c38442f8cbb5e4934a350c88ec86
+    .agents/skills/setup-pstack-devin/scripts/roles.json: sha256:36b114e7ae30ccf54d468ba1c34ad14563693f0bcadc83fa8ebfa9dcee66a755
+    .agents/skills/setup-pstack-devin/scripts/setup.mjs: sha256:e16ecb91f3b45d4cbd4dd708dff4e0de000db32035aabdb52120186442cb0bf0
+    .claude/skills/setup-pstack-devin/SKILL.md: sha256:29756783e78373c05473a9b925f63cfee440c38442f8cbb5e4934a350c88ec86
+    .claude/skills/setup-pstack-devin/scripts/roles.json: sha256:36b114e7ae30ccf54d468ba1c34ad14563693f0bcadc83fa8ebfa9dcee66a755
+    .claude/skills/setup-pstack-devin/scripts/setup.mjs: sha256:e16ecb91f3b45d4cbd4dd708dff4e0de000db32035aabdb52120186442cb0bf0
+  content_hash: sha256:f0da5e50a38063dcdea8269169d9dac593a50eb445c908b1800b6e524d4369f8
   declared_license: MIT
 - repo_url: cursor/plugins
   name: control-cli
   host: github.com
-  resolved_commit: b4a4f6151b8e77f8d71045f09f553a733cf0ed37
-  resolved_ref: b4a4f6151b8e77f8d71045f09f553a733cf0ed37
+  resolved_commit: ecaecf2a4bcdf75d2e0ebfcd3a20dcdbcb2320a8
+  resolved_ref: ecaecf2a4bcdf75d2e0ebfcd3a20dcdbcb2320a8
   version: unknown
   virtual_path: cursor-team-kit/skills/control-cli
   is_virtual: true
@@ -73,8 +73,8 @@ dependencies:
 - repo_url: cursor/plugins
   name: control-ui
   host: github.com
-  resolved_commit: b4a4f6151b8e77f8d71045f09f553a733cf0ed37
-  resolved_ref: b4a4f6151b8e77f8d71045f09f553a733cf0ed37
+  resolved_commit: ecaecf2a4bcdf75d2e0ebfcd3a20dcdbcb2320a8
+  resolved_ref: ecaecf2a4bcdf75d2e0ebfcd3a20dcdbcb2320a8
   version: unknown
   virtual_path: cursor-team-kit/skills/control-ui
   is_virtual: true
@@ -93,8 +93,8 @@ dependencies:
 - repo_url: cursor/plugins
   name: deslop
   host: github.com
-  resolved_commit: b4a4f6151b8e77f8d71045f09f553a733cf0ed37
-  resolved_ref: b4a4f6151b8e77f8d71045f09f553a733cf0ed37
+  resolved_commit: ecaecf2a4bcdf75d2e0ebfcd3a20dcdbcb2320a8
+  resolved_ref: ecaecf2a4bcdf75d2e0ebfcd3a20dcdbcb2320a8
   version: unknown
   virtual_path: cursor-team-kit/skills/deslop
   is_virtual: true
@@ -113,7 +113,7 @@ dependencies:
 - repo_url: github/awesome-copilot
   name: commit-message-storyteller
   host: github.com
-  resolved_commit: 1683f50e94c9fd489191f73d7c8f7e2bd871bd0c
+  resolved_commit: 661f6a79af554bc8dde726805b757a35b3a6224a
   resolved_ref: main
   version: unknown
   virtual_path: skills/commit-message-storyteller
@@ -137,7 +137,7 @@ dependencies:
 - repo_url: github/awesome-copilot
   name: conventional-branch
   host: github.com
-  resolved_commit: 1683f50e94c9fd489191f73d7c8f7e2bd871bd0c
+  resolved_commit: 661f6a79af554bc8dde726805b757a35b3a6224a
   resolved_ref: main
   version: unknown
   virtual_path: skills/conventional-branch
@@ -157,7 +157,7 @@ dependencies:
 - repo_url: github/awesome-copilot
   name: editorconfig
   host: github.com
-  resolved_commit: 1683f50e94c9fd489191f73d7c8f7e2bd871bd0c
+  resolved_commit: 661f6a79af554bc8dde726805b757a35b3a6224a
   resolved_ref: main
   version: unknown
   virtual_path: skills/editorconfig
@@ -177,7 +177,7 @@ dependencies:
 - repo_url: github/awesome-copilot
   name: git-commit
   host: github.com
-  resolved_commit: 1683f50e94c9fd489191f73d7c8f7e2bd871bd0c
+  resolved_commit: 661f6a79af554bc8dde726805b757a35b3a6224a
   resolved_ref: main
   version: unknown
   virtual_path: skills/git-commit
@@ -197,7 +197,7 @@ dependencies:
 - repo_url: github/awesome-copilot
   name: repo-story-time
   host: github.com
-  resolved_commit: 1683f50e94c9fd489191f73d7c8f7e2bd871bd0c
+  resolved_commit: 661f6a79af554bc8dde726805b757a35b3a6224a
   resolved_ref: main
   version: unknown
   virtual_path: skills/repo-story-time
@@ -235,7 +235,7 @@ dependencies:
 - repo_url: microsoft/apm
   name: apm-guide
   host: github.com
-  resolved_commit: fec774db97cca8a26a79dd013a6941aaaec8f825
+  resolved_commit: 61c047f8c9813ad357904dffc54b0eed34046f5b
   resolved_ref: main
   version: 1.0.0
   virtual_path: packages/apm-guide
@@ -269,29 +269,29 @@ dependencies:
   - .cursor/agents/apm-expert.md
   - .github/agents/apm-expert.agent.md
   deployed_file_hashes:
-    .agents/skills/apm-usage/SKILL.md: sha256:3382cf6e27fe86677afc228a344ecacc5e8028ea57aad38d5df5521a1087ed2a
-    .agents/skills/apm-usage/authentication.md: sha256:d2fae651fd0a77825b171fb2c936484cb5d9ee8324337a7d18302b16420f53e0
-    .agents/skills/apm-usage/commands.md: sha256:af7c106c8e2af01063c9cb4a7f7aa23ea9f1741ea1873d14d01f5f759f629a05
-    .agents/skills/apm-usage/dependencies.md: sha256:3ed9c482678a7bdbe5d977ef5a1fbbc0c9ada4d7db1da085e014d66d00ced57c
-    .agents/skills/apm-usage/governance.md: sha256:11b18e055124d93be4c66761d8aad87d70a32ffd63ca0ed229e5ef4f8b72fad6
+    .agents/skills/apm-usage/SKILL.md: sha256:ea6d9154469f0a482f5dbfa84e7cee83683653fb62735f566cb51bcb44afade7
+    .agents/skills/apm-usage/authentication.md: sha256:4711e131ce7b54b8e110a41b3722803f1ede2c0f778a166bb5c9a7937bea2834
+    .agents/skills/apm-usage/commands.md: sha256:4317d5ed6ece6f72b0617fdf9e4af31dfc9c4749de8be646bbc2d0adf4def5b2
+    .agents/skills/apm-usage/dependencies.md: sha256:933f1f673b477afdcfc5391c69081be1c3e49e10cab2474223313b99e61d484b
+    .agents/skills/apm-usage/governance.md: sha256:47253079dddc8babeb8a5c4613f838e4135bb062ce0fbf5e8247e4072e94cb1f
     .agents/skills/apm-usage/installation.md: sha256:a8d33ceeb41626d809ed07e0cdd16ba74f0510b5842bab64b7f6dc3e3fdb1057
-    .agents/skills/apm-usage/package-authoring.md: sha256:32da159a5d0b37300eed026346e14832aec5bc64365aeeee0b3ff854096ad0a5
-    .agents/skills/apm-usage/troubleshooting.md: sha256:65cbab06c5da7931c8b24ac4d87193201f5c19b5a479ae6abd8a45b919af1949
-    .agents/skills/apm-usage/workflow.md: sha256:1bbb710fa9fd710aa2258aea52f6d905c6a2b3d366a1fdc723b028b4bfd2dbae
+    .agents/skills/apm-usage/package-authoring.md: sha256:e01eece33ea81c5437cdd00b9e1b93bce533a81839d2499b27ad2f5a687f065c
+    .agents/skills/apm-usage/troubleshooting.md: sha256:8ccdb12268da67f484706f825f7b5ae8fdb9bc9960defdf4212093d480b36313
+    .agents/skills/apm-usage/workflow.md: sha256:251a9374bd2dc3ef291b519442cdfe8edff7003820392cbdd1bd5ec23b9771b4
     .claude/agents/apm-expert.md: sha256:f6cded3e7eef97ad8fff06208bcfd5a0beafb9cfe810f78e10294c90e16fd8ae
-    .claude/skills/apm-usage/SKILL.md: sha256:3382cf6e27fe86677afc228a344ecacc5e8028ea57aad38d5df5521a1087ed2a
-    .claude/skills/apm-usage/authentication.md: sha256:d2fae651fd0a77825b171fb2c936484cb5d9ee8324337a7d18302b16420f53e0
-    .claude/skills/apm-usage/commands.md: sha256:af7c106c8e2af01063c9cb4a7f7aa23ea9f1741ea1873d14d01f5f759f629a05
-    .claude/skills/apm-usage/dependencies.md: sha256:3ed9c482678a7bdbe5d977ef5a1fbbc0c9ada4d7db1da085e014d66d00ced57c
-    .claude/skills/apm-usage/governance.md: sha256:11b18e055124d93be4c66761d8aad87d70a32ffd63ca0ed229e5ef4f8b72fad6
+    .claude/skills/apm-usage/SKILL.md: sha256:ea6d9154469f0a482f5dbfa84e7cee83683653fb62735f566cb51bcb44afade7
+    .claude/skills/apm-usage/authentication.md: sha256:4711e131ce7b54b8e110a41b3722803f1ede2c0f778a166bb5c9a7937bea2834
+    .claude/skills/apm-usage/commands.md: sha256:4317d5ed6ece6f72b0617fdf9e4af31dfc9c4749de8be646bbc2d0adf4def5b2
+    .claude/skills/apm-usage/dependencies.md: sha256:933f1f673b477afdcfc5391c69081be1c3e49e10cab2474223313b99e61d484b
+    .claude/skills/apm-usage/governance.md: sha256:47253079dddc8babeb8a5c4613f838e4135bb062ce0fbf5e8247e4072e94cb1f
     .claude/skills/apm-usage/installation.md: sha256:a8d33ceeb41626d809ed07e0cdd16ba74f0510b5842bab64b7f6dc3e3fdb1057
-    .claude/skills/apm-usage/package-authoring.md: sha256:32da159a5d0b37300eed026346e14832aec5bc64365aeeee0b3ff854096ad0a5
-    .claude/skills/apm-usage/troubleshooting.md: sha256:65cbab06c5da7931c8b24ac4d87193201f5c19b5a479ae6abd8a45b919af1949
-    .claude/skills/apm-usage/workflow.md: sha256:1bbb710fa9fd710aa2258aea52f6d905c6a2b3d366a1fdc723b028b4bfd2dbae
+    .claude/skills/apm-usage/package-authoring.md: sha256:e01eece33ea81c5437cdd00b9e1b93bce533a81839d2499b27ad2f5a687f065c
+    .claude/skills/apm-usage/troubleshooting.md: sha256:8ccdb12268da67f484706f825f7b5ae8fdb9bc9960defdf4212093d480b36313
+    .claude/skills/apm-usage/workflow.md: sha256:251a9374bd2dc3ef291b519442cdfe8edff7003820392cbdd1bd5ec23b9771b4
     .codex/agents/apm-expert.toml: sha256:0b4bec64f7c6ab70df3841237928eaccfb927789d45300870ce56163230498c4
     .cursor/agents/apm-expert.md: sha256:f6cded3e7eef97ad8fff06208bcfd5a0beafb9cfe810f78e10294c90e16fd8ae
     .github/agents/apm-expert.agent.md: sha256:f6cded3e7eef97ad8fff06208bcfd5a0beafb9cfe810f78e10294c90e16fd8ae
-  content_hash: sha256:498a7f9a01064eae2720f8fb529adcb02d148ef96714d0d3e01c53a56f336427
+  content_hash: sha256:45619a1fae405ec715634c9f031f7785153849bd2cd357ec86c2f857e77fa34e
   declared_license: Apache-2.0
 deployments:
 - kind: project-relative
@@ -320,7 +320,7 @@ deployments:
   owners:
   - microsoft/apm/packages/apm-guide
   active_owner: microsoft/apm/packages/apm-guide
-  content_hash: sha256:3382cf6e27fe86677afc228a344ecacc5e8028ea57aad38d5df5521a1087ed2a
+  content_hash: sha256:ea6d9154469f0a482f5dbfa84e7cee83683653fb62735f566cb51bcb44afade7
 - kind: project-relative
   target: claude
   value: .claude/skills/apm-usage/authentication.md
@@ -329,7 +329,7 @@ deployments:
   owners:
   - microsoft/apm/packages/apm-guide
   active_owner: microsoft/apm/packages/apm-guide
-  content_hash: sha256:d2fae651fd0a77825b171fb2c936484cb5d9ee8324337a7d18302b16420f53e0
+  content_hash: sha256:4711e131ce7b54b8e110a41b3722803f1ede2c0f778a166bb5c9a7937bea2834
 - kind: project-relative
   target: claude
   value: .claude/skills/apm-usage/commands.md
@@ -338,7 +338,7 @@ deployments:
   owners:
   - microsoft/apm/packages/apm-guide
   active_owner: microsoft/apm/packages/apm-guide
-  content_hash: sha256:af7c106c8e2af01063c9cb4a7f7aa23ea9f1741ea1873d14d01f5f759f629a05
+  content_hash: sha256:4317d5ed6ece6f72b0617fdf9e4af31dfc9c4749de8be646bbc2d0adf4def5b2
 - kind: project-relative
   target: claude
   value: .claude/skills/apm-usage/dependencies.md
@@ -347,7 +347,7 @@ deployments:
   owners:
   - microsoft/apm/packages/apm-guide
   active_owner: microsoft/apm/packages/apm-guide
-  content_hash: sha256:3ed9c482678a7bdbe5d977ef5a1fbbc0c9ada4d7db1da085e014d66d00ced57c
+  content_hash: sha256:933f1f673b477afdcfc5391c69081be1c3e49e10cab2474223313b99e61d484b
 - kind: project-relative
   target: claude
   value: .claude/skills/apm-usage/governance.md
@@ -356,7 +356,7 @@ deployments:
   owners:
   - microsoft/apm/packages/apm-guide
   active_owner: microsoft/apm/packages/apm-guide
-  content_hash: sha256:11b18e055124d93be4c66761d8aad87d70a32ffd63ca0ed229e5ef4f8b72fad6
+  content_hash: sha256:47253079dddc8babeb8a5c4613f838e4135bb062ce0fbf5e8247e4072e94cb1f
 - kind: project-relative
   target: claude
   value: .claude/skills/apm-usage/installation.md
@@ -374,7 +374,7 @@ deployments:
   owners:
   - microsoft/apm/packages/apm-guide
   active_owner: microsoft/apm/packages/apm-guide
-  content_hash: sha256:32da159a5d0b37300eed026346e14832aec5bc64365aeeee0b3ff854096ad0a5
+  content_hash: sha256:e01eece33ea81c5437cdd00b9e1b93bce533a81839d2499b27ad2f5a687f065c
 - kind: project-relative
   target: claude
   value: .claude/skills/apm-usage/troubleshooting.md
@@ -383,7 +383,7 @@ deployments:
   owners:
   - microsoft/apm/packages/apm-guide
   active_owner: microsoft/apm/packages/apm-guide
-  content_hash: sha256:65cbab06c5da7931c8b24ac4d87193201f5c19b5a479ae6abd8a45b919af1949
+  content_hash: sha256:8ccdb12268da67f484706f825f7b5ae8fdb9bc9960defdf4212093d480b36313
 - kind: project-relative
   target: claude
   value: .claude/skills/apm-usage/workflow.md
@@ -392,7 +392,7 @@ deployments:
   owners:
   - microsoft/apm/packages/apm-guide
   active_owner: microsoft/apm/packages/apm-guide
-  content_hash: sha256:1bbb710fa9fd710aa2258aea52f6d905c6a2b3d366a1fdc723b028b4bfd2dbae
+  content_hash: sha256:251a9374bd2dc3ef291b519442cdfe8edff7003820392cbdd1bd5ec23b9771b4
 - kind: project-relative
   target: claude
   value: .claude/skills/commit-message-storyteller
@@ -581,7 +581,7 @@ deployments:
   owners:
   - scarecrow173/apm-packages/packages/pstack-devin
   active_owner: scarecrow173/apm-packages/packages/pstack-devin
-  content_hash: sha256:dc0c3ec5176241b282278f176ae551556dd376544ac2a200decc6213db802fd1
+  content_hash: sha256:29756783e78373c05473a9b925f63cfee440c38442f8cbb5e4934a350c88ec86
 - kind: project-relative
   target: claude
   value: .claude/skills/setup-pstack-devin/scripts/roles.json
@@ -590,7 +590,7 @@ deployments:
   owners:
   - scarecrow173/apm-packages/packages/pstack-devin
   active_owner: scarecrow173/apm-packages/packages/pstack-devin
-  content_hash: sha256:b7e75310e8fd3d28a45359aa036172fcefa5f95f689b9ab5f6105a83016ea9c8
+  content_hash: sha256:36b114e7ae30ccf54d468ba1c34ad14563693f0bcadc83fa8ebfa9dcee66a755
 - kind: project-relative
   target: claude
   value: .claude/skills/setup-pstack-devin/scripts/setup.mjs
@@ -599,7 +599,7 @@ deployments:
   owners:
   - scarecrow173/apm-packages/packages/pstack-devin
   active_owner: scarecrow173/apm-packages/packages/pstack-devin
-  content_hash: sha256:32c40b5696921985296d12d87ca0cfa391d6f5d9a9087c3d32852907e1677e4f
+  content_hash: sha256:e16ecb91f3b45d4cbd4dd708dff4e0de000db32035aabdb52120186442cb0bf0
 - kind: project-relative
   target: codex
   value: .agents/skills/apm-usage
@@ -617,7 +617,7 @@ deployments:
   owners:
   - microsoft/apm/packages/apm-guide
   active_owner: microsoft/apm/packages/apm-guide
-  content_hash: sha256:3382cf6e27fe86677afc228a344ecacc5e8028ea57aad38d5df5521a1087ed2a
+  content_hash: sha256:ea6d9154469f0a482f5dbfa84e7cee83683653fb62735f566cb51bcb44afade7
 - kind: project-relative
   target: codex
   value: .agents/skills/apm-usage/authentication.md
@@ -626,7 +626,7 @@ deployments:
   owners:
   - microsoft/apm/packages/apm-guide
   active_owner: microsoft/apm/packages/apm-guide
-  content_hash: sha256:d2fae651fd0a77825b171fb2c936484cb5d9ee8324337a7d18302b16420f53e0
+  content_hash: sha256:4711e131ce7b54b8e110a41b3722803f1ede2c0f778a166bb5c9a7937bea2834
 - kind: project-relative
   target: codex
   value: .agents/skills/apm-usage/commands.md
@@ -635,7 +635,7 @@ deployments:
   owners:
   - microsoft/apm/packages/apm-guide
   active_owner: microsoft/apm/packages/apm-guide
-  content_hash: sha256:af7c106c8e2af01063c9cb4a7f7aa23ea9f1741ea1873d14d01f5f759f629a05
+  content_hash: sha256:4317d5ed6ece6f72b0617fdf9e4af31dfc9c4749de8be646bbc2d0adf4def5b2
 - kind: project-relative
   target: codex
   value: .agents/skills/apm-usage/dependencies.md
@@ -644,7 +644,7 @@ deployments:
   owners:
   - microsoft/apm/packages/apm-guide
   active_owner: microsoft/apm/packages/apm-guide
-  content_hash: sha256:3ed9c482678a7bdbe5d977ef5a1fbbc0c9ada4d7db1da085e014d66d00ced57c
+  content_hash: sha256:933f1f673b477afdcfc5391c69081be1c3e49e10cab2474223313b99e61d484b
 - kind: project-relative
   target: codex
   value: .agents/skills/apm-usage/governance.md
@@ -653,7 +653,7 @@ deployments:
   owners:
   - microsoft/apm/packages/apm-guide
   active_owner: microsoft/apm/packages/apm-guide
-  content_hash: sha256:11b18e055124d93be4c66761d8aad87d70a32ffd63ca0ed229e5ef4f8b72fad6
+  content_hash: sha256:47253079dddc8babeb8a5c4613f838e4135bb062ce0fbf5e8247e4072e94cb1f
 - kind: project-relative
   target: codex
   value: .agents/skills/apm-usage/installation.md
@@ -671,7 +671,7 @@ deployments:
   owners:
   - microsoft/apm/packages/apm-guide
   active_owner: microsoft/apm/packages/apm-guide
-  content_hash: sha256:32da159a5d0b37300eed026346e14832aec5bc64365aeeee0b3ff854096ad0a5
+  content_hash: sha256:e01eece33ea81c5437cdd00b9e1b93bce533a81839d2499b27ad2f5a687f065c
 - kind: project-relative
   target: codex
   value: .agents/skills/apm-usage/troubleshooting.md
@@ -680,7 +680,7 @@ deployments:
   owners:
   - microsoft/apm/packages/apm-guide
   active_owner: microsoft/apm/packages/apm-guide
-  content_hash: sha256:65cbab06c5da7931c8b24ac4d87193201f5c19b5a479ae6abd8a45b919af1949
+  content_hash: sha256:8ccdb12268da67f484706f825f7b5ae8fdb9bc9960defdf4212093d480b36313
 - kind: project-relative
   target: codex
   value: .agents/skills/apm-usage/workflow.md
@@ -689,7 +689,7 @@ deployments:
   owners:
   - microsoft/apm/packages/apm-guide
   active_owner: microsoft/apm/packages/apm-guide
-  content_hash: sha256:1bbb710fa9fd710aa2258aea52f6d905c6a2b3d366a1fdc723b028b4bfd2dbae
+  content_hash: sha256:251a9374bd2dc3ef291b519442cdfe8edff7003820392cbdd1bd5ec23b9771b4
 - kind: project-relative
   target: codex
   value: .agents/skills/commit-message-storyteller
@@ -878,7 +878,7 @@ deployments:
   owners:
   - scarecrow173/apm-packages/packages/pstack-devin
   active_owner: scarecrow173/apm-packages/packages/pstack-devin
-  content_hash: sha256:dc0c3ec5176241b282278f176ae551556dd376544ac2a200decc6213db802fd1
+  content_hash: sha256:29756783e78373c05473a9b925f63cfee440c38442f8cbb5e4934a350c88ec86
 - kind: project-relative
   target: codex
   value: .agents/skills/setup-pstack-devin/scripts/roles.json
@@ -887,7 +887,7 @@ deployments:
   owners:
   - scarecrow173/apm-packages/packages/pstack-devin
   active_owner: scarecrow173/apm-packages/packages/pstack-devin
-  content_hash: sha256:b7e75310e8fd3d28a45359aa036172fcefa5f95f689b9ab5f6105a83016ea9c8
+  content_hash: sha256:36b114e7ae30ccf54d468ba1c34ad14563693f0bcadc83fa8ebfa9dcee66a755
 - kind: project-relative
   target: codex
   value: .agents/skills/setup-pstack-devin/scripts/setup.mjs
@@ -896,7 +896,7 @@ deployments:
   owners:
   - scarecrow173/apm-packages/packages/pstack-devin
   active_owner: scarecrow173/apm-packages/packages/pstack-devin
-  content_hash: sha256:32c40b5696921985296d12d87ca0cfa391d6f5d9a9087c3d32852907e1677e4f
+  content_hash: sha256:e16ecb91f3b45d4cbd4dd708dff4e0de000db32035aabdb52120186442cb0bf0
 - kind: project-relative
   target: codex
   value: .codex/agents/apm-expert.toml
