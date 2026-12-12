@@ -1,0 +1,14 @@
+[test] $ cargo test --locked -p synvelis-project --test vcs_w06_merge_faults -- --nocapture
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.89s
+     Running tests\vcs_w06_merge_faults.rs (target\debug\deps\vcs_w06_merge_faults-0b9f07f635b52402.exe)
+
+running 5 tests
+test vcsw_fault_05_unverifiable_inputs_never_apply_clean_subset ... ok
+test vcsw_fault_04_matching_target_is_not_a_whole_postimage ... ok
+VCSW-FAULT-04 Failed pending_digest=sha256:e4797e6435dc6e2d195c3a0d3c4bc59bc117bf7d7ba93627b3f5d34aaf515dab terminal_digest=sha256:11f773002bcf89777f5681e5ec20613c5dc9c42ccb9e1ff810354cfbc7916e6c saved_head=r0.json revision=0 undo=0
+test vcsw_fault_04_reopened_preimage_is_terminal_without_applying ... ok
+test vcsw_fault_03_merge_cancel_after_pending_is_durable ... ok
+VCSW-FAULT-04 Applied pending_digest=sha256:e4797e6435dc6e2d195c3a0d3c4bc59bc117bf7d7ba93627b3f5d34aaf515dab terminal_digest=sha256:243a497b40b9bde3877a476c34f41583154056b3037cf10663e79e2564eae689 saved_head=r1.json revision=1 undo=1->0
+test vcsw_fault_04_reopened_apply_with_pending_but_no_history ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.99s

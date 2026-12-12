@@ -4,7 +4,7 @@ type: "test-spec"
 status: "active"
 title: "VCS write fault matrix の再実行"
 created: "2026-12-04"
-updated: "2026-12-11"
+updated: "2026-12-12"
 owners: ["scarecrow173"]
 relations:
   verifies: ["docs/specs/vcs-write-fault-matrix.md"]
@@ -82,3 +82,11 @@ Pending 永続化後の実 child kill（保存済み pre/postimage）と、本�
 ## 最終統合 matrix
 
 現行 HEAD の Windows lane を一つの SHA に揃えた再実行は [final matrix 台帳](../../evidence/vcs-write/final-matrix/ledger.md) に記録する。`pwsh -NoProfile -File evidence/vcs-write/final-matrix/run.ps1` は本書に列挙した write/merge、fault、RT、RCP の実行可能 lane に加え、2026-12-11 再検証で追加した production commit surface（`vcs_w06_commit_render` + `synvelis-cli`）と production input boundary（`vcs_w06_input_prod_rt`）の lane、および影響 package の `check` / `lint` / `test` を再実行する。`audit.ps1` は観測行、credential canary、ローカルリンク、検証対象コード不変を確認する。過去の slice 台帳は履歴として保持し、final matrix の verdict に転記しない。
+
+## Apply torn write slice
+
+2026-12-12 の torn write slice では、`VCSW-FAULT-04` の journal record と bundle store が中断 publish 後に残し得る disk state（temp leftover・torn final・orphan snapshot・intent digest 不一致の foreign record）を `synvelis-project` の `vcs_w06_torn_write` で検査する。最終 Case は [W06 一覧](vcs-w06-integration.md) の `VCSW-FAULT-04-TORN-JOURNAL` / `VCSW-FAULT-04-TORN-BUNDLE` を参照する。
+
+直接回帰は `mise run test synvelis-project --test vcs_w06_torn_write -- -- --nocapture` である。同一 SHA で関連 lane の `mise run test synvelis-project --test vcs_w06_merge_faults -- -- --nocapture`、`mise run test synvelis-project --test vcs_w06_process_recovery -- -- --nocapture`、opt-in の `mise run test-project-real-fs`、影響 package の `check` / `lint` / `test`、`fmt-check`（Windows コマンド長制限時は package fmt を補助証拠）を再実行する。RT・production コードは変更しないため `test-rt` は再実行しない。
+
+この slice は真の電源断（dirty page 喪失）を対象にしない。process kill による中断は `vcs_w06_process_recovery`（journal）と `test-project-real-fs`（bundle、SV84-REAL-01..03）が担当し、disk-state 注入は本 slice が担当する。final matrix の `Apply の電源断・torn write` lane の verdict は本 slice では変更せず、次回 final matrix 再実行で統合判定する。実行記録は [torn write 台帳](../../evidence/vcs-write/torn-write/ledger.md) に残す。

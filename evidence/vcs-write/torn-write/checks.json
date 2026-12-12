@@ -1,0 +1,102 @@
+[
+  {
+    "command": "mise run test synvelis-project --test vcs_w06_torn_write -- -- --nocapture",
+    "sha": "a19d10c75a94a741d30e35cb41a04ffd5756bf8f",
+    "os": "Microsoft Windows NT 10.0.26300.0",
+    "arch": "X64",
+    "started_utc": "2026-12-11T18:12:14.2347614+00:00",
+    "ended_utc": "2026-12-11T18:12:17.5931364+00:00",
+    "exit_code": 0,
+    "log": "torn-write.log"
+  },
+  {
+    "command": "mise run test synvelis-project --test vcs_w06_merge_faults -- -- --nocapture",
+    "sha": "a19d10c75a94a741d30e35cb41a04ffd5756bf8f",
+    "os": "Microsoft Windows NT 10.0.26300.0",
+    "arch": "X64",
+    "started_utc": "2026-12-11T18:12:17.6460417+00:00",
+    "ended_utc": "2026-12-11T18:12:28.6536104+00:00",
+    "exit_code": 0,
+    "log": "merge-faults.log"
+  },
+  {
+    "command": "mise run test synvelis-project --test vcs_w06_process_recovery -- -- --nocapture",
+    "sha": "a19d10c75a94a741d30e35cb41a04ffd5756bf8f",
+    "os": "Microsoft Windows NT 10.0.26300.0",
+    "arch": "X64",
+    "started_utc": "2026-12-11T18:12:28.6596280+00:00",
+    "ended_utc": "2026-12-11T18:12:31.7870896+00:00",
+    "exit_code": 0,
+    "log": "process-recovery.log"
+  },
+  {
+    "command": "mise run test-project-real-fs",
+    "sha": "a19d10c75a94a741d30e35cb41a04ffd5756bf8f",
+    "os": "Microsoft Windows NT 10.0.26300.0",
+    "arch": "X64",
+    "started_utc": "2026-12-11T18:12:31.7895533+00:00",
+    "ended_utc": "2026-12-11T18:12:55.8524735+00:00",
+    "exit_code": 0,
+    "log": "real-fs.log"
+  },
+  {
+    "command": "mise run fmt-check",
+    "sha": "a19d10c75a94a741d30e35cb41a04ffd5756bf8f",
+    "os": "Microsoft Windows NT 10.0.26300.0",
+    "arch": "X64",
+    "started_utc": "2026-12-11T18:12:55.8581631+00:00",
+    "ended_utc": "2026-12-11T18:13:28.1000523+00:00",
+    "exit_code": 0,
+    "log": "fmt.log"
+  },
+  {
+    "command": "mise exec -- cargo fmt -p synvelis-project -- --check",
+    "sha": "a19d10c75a94a741d30e35cb41a04ffd5756bf8f",
+    "os": "Microsoft Windows NT 10.0.26300.0",
+    "arch": "X64",
+    "started_utc": "2026-12-11T18:13:28.1017957+00:00",
+    "ended_utc": "2026-12-11T18:13:30.8007466+00:00",
+    "exit_code": 0,
+    "log": "fmt-package.log"
+  },
+  {
+    "command": "mise run check synvelis-project",
+    "sha": "a19d10c75a94a741d30e35cb41a04ffd5756bf8f",
+    "os": "Microsoft Windows NT 10.0.26300.0",
+    "arch": "X64",
+    "started_utc": "2026-12-11T18:13:30.8028853+00:00",
+    "ended_utc": "2026-12-11T18:13:33.2679540+00:00",
+    "exit_code": 0,
+    "log": "check-project.log"
+  },
+  {
+    "command": "mise run lint synvelis-project",
+    "sha": "a19d10c75a94a741d30e35cb41a04ffd5756bf8f",
+    "os": "Microsoft Windows NT 10.0.26300.0",
+    "arch": "X64",
+    "started_utc": "2026-12-11T18:13:33.2699020+00:00",
+    "ended_utc": "2026-12-11T18:13:35.9235714+00:00",
+    "exit_code": 0,
+    "log": "lint-project.log"
+  },
+  {
+    "command": "mise run test synvelis-project",
+    "sha": "a19d10c75a94a741d30e35cb41a04ffd5756bf8f",
+    "os": "Microsoft Windows NT 10.0.26300.0",
+    "arch": "X64",
+    "started_utc": "2026-12-11T18:13:35.9301804+00:00",
+    "ended_utc": "2026-12-11T18:13:55.6896413+00:00",
+    "exit_code": 0,
+    "log": "test-project.log"
+  },
+  {
+    "command": "mise exec -- prek run --all-files",
+    "sha": "a19d10c75a94a741d30e35cb41a04ffd5756bf8f",
+    "os": "Microsoft Windows NT 10.0.26300.0",
+    "arch": "X64",
+    "started_utc": "2026-12-11T18:13:55.6908585+00:00",
+    "ended_utc": "2026-12-11T18:13:57.3342664+00:00",
+    "exit_code": 0,
+    "log": "prek.log"
+  }
+]
