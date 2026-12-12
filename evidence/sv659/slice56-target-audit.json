@@ -1,0 +1,705 @@
+{
+  "schema": "syn.sv659.slice56-target-audit/v1",
+  "generated_at": "2026-12-12T10:46:50.287260Z",
+  "base_origin_main": "48a1328b662c6f4ac8bfcda6f66ac03e6a0c63af",
+  "stacked_base_head": "48a1328b662c6f4ac8bfcda6f66ac03e6a0c63af",
+  "expected_base_head": "48a1328b662c6f4ac8bfcda6f66ac03e6a0c63af",
+  "current_head_at_freeze": "48a1328b662c6f4ac8bfcda6f66ac03e6a0c63af",
+  "branch_at_freeze": "scarecrow173/sv659-slice56",
+  "post_slice55_relevant_drift": "slice55（PR #989、T=10 系列）は merge 済みであり、origin/main は 48a1328b（PR #989 squash merge）である。本 slice は merge 済み main を直接 base として lane を実行する。coverage baseline は slice55 coverage audit の merged coverage（689行・451 Pass / 238 Required-or-NotRun / 0 Fail、PR #989 時点）を直接使う。measurement surface（journal.rs、formal_journal tests、tools/run-formal-kani.mjs、mise/Cargo 定義）に slice55 merge 以降の drift はない。並行 Kani slice がなければ slice55 の coverage を baseline としてそのまま引き継ぐ",
+  "lease_state_at_freeze": "Dispatch の編集可能範囲は synvelis-gateway tests、docs/specs、docs/designs、docs/test-specs、evidence/sv659 であり、この slice の変更対象はその範囲に収まる。mise.toml、tools/run-formal-kani.mjs、CI、依存、Cargo.lock、solver導入は変更しない",
+  "worker_start_live_kani_check": "evidence/sv659/slice56-wsl-precheck.txt。WSL available memory と top RSS を freeze 時に記録する。他 Kani slice、手動 CBMC と同時実行しない",
+  "coverage_baseline": {
+    "rows": 689,
+    "pass_rows": 451,
+    "required_or_notrun_rows": 238,
+    "fail_rows": 0,
+    "basis": "slice55 coverage audit の merged coverage（PR #989 時点）を直接使う。slice55 は K-GJ-01 short-tail T=10 系列のみを変更し、authorization/recovery 系の他行と short-tail T1〜T9 領域へ影響しないため merged coverage をそのまま baseline にする。T9 short-tail 系列の残り16 parent（P00〜P15、全件未解決）を対象とする。新たな historical artifact correction はない",
+    "remaining_short_tail_required_notrun": 159,
+    "remaining_short_tail_required_notrun_by_tail": {
+      "T00": 0,
+      "T01": 22,
+      "T02": 23,
+      "T03": 22,
+      "T04": 20,
+      "T05": 20,
+      "T06": 19,
+      "T07": 17,
+      "T08": 0,
+      "T09": 16,
+      "T10": 0,
+      "T11": 0,
+      "T12": 0,
+      "T13": 0,
+      "T14": 0,
+      "T15": 0
+    },
+    "header_only_remaining_required_notrun_by_tail": {
+      "T16": 7,
+      "T17": 7,
+      "T18": 6,
+      "T19": 0
+    },
+    "header_only_basis": "T16〜T19 の fixed-length parent は P+T<=24 で T16=P00〜P08(9件)、T17=P00〜P07(8件)、T18=P00〜P06(7件)、T19=P00〜P05(6件)。既に Pass 側へ移ったのは T16=p00_t16 分解済み・p08_t16 直接 Pass、T17=p01_t17 分解済み、T18=p02_t18 分解済み、T19=p00〜p04_t19 分解済み・p05_t19 直接 Pass（slice18、slice51）であり、残りは T16=7・T17=7・T18=6・T19=0。T20〜T24 の second-frame 領域は per-harness 行構造が異なり本集計の対象外"
+  },
+  "targets": [
+    {
+      "parent": "trailing::p15::t09",
+      "P": 15,
+      "T": 9,
+      "n": 44,
+      "selection_rule": "T=9 系列完了 — 全16 parent を上限側から降順で閉じる（P15→P00）",
+      "accepted_expectation": {
+        "stop": "TornTail",
+        "prefix": 35,
+        "records": 1
+      },
+      "module": "p15_t09",
+      "cost_risk": "medium",
+      "child_shards": [
+        "trailing::outcomes::p15_t09::first_bad_checksum",
+        "trailing::outcomes::p15_t09::first_sequence_gap",
+        "trailing::outcomes::p15_t09::first_accepted"
+      ],
+      "target_validity": "source trailing fixed-length parent exists=True; outcome macro invocation absent=True at base 48a1328b; not Pass済み・削除済み・意味変更済み at freeze"
+    },
+    {
+      "parent": "trailing::p14::t09",
+      "P": 14,
+      "T": 9,
+      "n": 43,
+      "selection_rule": "T=9 系列完了 — 全16 parent を上限側から降順で閉じる（P15→P00）",
+      "accepted_expectation": {
+        "stop": "TornTail",
+        "prefix": 34,
+        "records": 1
+      },
+      "module": "p14_t09",
+      "cost_risk": "medium",
+      "child_shards": [
+        "trailing::outcomes::p14_t09::first_bad_checksum",
+        "trailing::outcomes::p14_t09::first_sequence_gap",
+        "trailing::outcomes::p14_t09::first_accepted"
+      ],
+      "target_validity": "source trailing fixed-length parent exists=True; outcome macro invocation absent=True at base 48a1328b; not Pass済み・削除済み・意味変更済み at freeze"
+    },
+    {
+      "parent": "trailing::p13::t09",
+      "P": 13,
+      "T": 9,
+      "n": 42,
+      "selection_rule": "T=9 系列完了 — 全16 parent を上限側から降順で閉じる（P15→P00）",
+      "accepted_expectation": {
+        "stop": "TornTail",
+        "prefix": 33,
+        "records": 1
+      },
+      "module": "p13_t09",
+      "cost_risk": "medium",
+      "child_shards": [
+        "trailing::outcomes::p13_t09::first_bad_checksum",
+        "trailing::outcomes::p13_t09::first_sequence_gap",
+        "trailing::outcomes::p13_t09::first_accepted"
+      ],
+      "target_validity": "source trailing fixed-length parent exists=True; outcome macro invocation absent=True at base 48a1328b; not Pass済み・削除済み・意味変更済み at freeze"
+    },
+    {
+      "parent": "trailing::p12::t09",
+      "P": 12,
+      "T": 9,
+      "n": 41,
+      "selection_rule": "T=9 系列完了 — 全16 parent を上限側から降順で閉じる（P15→P00）",
+      "accepted_expectation": {
+        "stop": "TornTail",
+        "prefix": 32,
+        "records": 1
+      },
+      "module": "p12_t09",
+      "cost_risk": "medium",
+      "child_shards": [
+        "trailing::outcomes::p12_t09::first_bad_checksum",
+        "trailing::outcomes::p12_t09::first_sequence_gap",
+        "trailing::outcomes::p12_t09::first_accepted"
+      ],
+      "target_validity": "source trailing fixed-length parent exists=True; outcome macro invocation absent=True at base 48a1328b; not Pass済み・削除済み・意味変更済み at freeze"
+    },
+    {
+      "parent": "trailing::p11::t09",
+      "P": 11,
+      "T": 9,
+      "n": 40,
+      "selection_rule": "T=9 系列完了 — 全16 parent を上限側から降順で閉じる（P15→P00）",
+      "accepted_expectation": {
+        "stop": "TornTail",
+        "prefix": 31,
+        "records": 1
+      },
+      "module": "p11_t09",
+      "cost_risk": "medium",
+      "child_shards": [
+        "trailing::outcomes::p11_t09::first_bad_checksum",
+        "trailing::outcomes::p11_t09::first_sequence_gap",
+        "trailing::outcomes::p11_t09::first_accepted"
+      ],
+      "target_validity": "source trailing fixed-length parent exists=True; outcome macro invocation absent=True at base 48a1328b; not Pass済み・削除済み・意味変更済み at freeze"
+    },
+    {
+      "parent": "trailing::p10::t09",
+      "P": 10,
+      "T": 9,
+      "n": 39,
+      "selection_rule": "T=9 系列完了 — 全16 parent を上限側から降順で閉じる（P15→P00）",
+      "accepted_expectation": {
+        "stop": "TornTail",
+        "prefix": 30,
+        "records": 1
+      },
+      "module": "p10_t09",
+      "cost_risk": "medium",
+      "child_shards": [
+        "trailing::outcomes::p10_t09::first_bad_checksum",
+        "trailing::outcomes::p10_t09::first_sequence_gap",
+        "trailing::outcomes::p10_t09::first_accepted"
+      ],
+      "target_validity": "source trailing fixed-length parent exists=True; outcome macro invocation absent=True at base 48a1328b; not Pass済み・削除済み・意味変更済み at freeze"
+    },
+    {
+      "parent": "trailing::p09::t09",
+      "P": 9,
+      "T": 9,
+      "n": 38,
+      "selection_rule": "T=9 系列完了 — 全16 parent を上限側から降順で閉じる（P15→P00）",
+      "accepted_expectation": {
+        "stop": "TornTail",
+        "prefix": 29,
+        "records": 1
+      },
+      "module": "p09_t09",
+      "cost_risk": "medium",
+      "child_shards": [
+        "trailing::outcomes::p09_t09::first_bad_checksum",
+        "trailing::outcomes::p09_t09::first_sequence_gap",
+        "trailing::outcomes::p09_t09::first_accepted"
+      ],
+      "target_validity": "source trailing fixed-length parent exists=True; outcome macro invocation absent=True at base 48a1328b; not Pass済み・削除済み・意味変更済み at freeze"
+    },
+    {
+      "parent": "trailing::p08::t09",
+      "P": 8,
+      "T": 9,
+      "n": 37,
+      "selection_rule": "T=9 系列完了 — 全16 parent を上限側から降順で閉じる（P15→P00）",
+      "accepted_expectation": {
+        "stop": "TornTail",
+        "prefix": 28,
+        "records": 1
+      },
+      "module": "p08_t09",
+      "cost_risk": "medium",
+      "child_shards": [
+        "trailing::outcomes::p08_t09::first_bad_checksum",
+        "trailing::outcomes::p08_t09::first_sequence_gap",
+        "trailing::outcomes::p08_t09::first_accepted"
+      ],
+      "target_validity": "source trailing fixed-length parent exists=True; outcome macro invocation absent=True at base 48a1328b; not Pass済み・削除済み・意味変更済み at freeze"
+    },
+    {
+      "parent": "trailing::p07::t09",
+      "P": 7,
+      "T": 9,
+      "n": 36,
+      "selection_rule": "T=9 系列完了 — 全16 parent を上限側から降順で閉じる（P15→P00）",
+      "accepted_expectation": {
+        "stop": "TornTail",
+        "prefix": 27,
+        "records": 1
+      },
+      "module": "p07_t09",
+      "cost_risk": "medium",
+      "child_shards": [
+        "trailing::outcomes::p07_t09::first_bad_checksum",
+        "trailing::outcomes::p07_t09::first_sequence_gap",
+        "trailing::outcomes::p07_t09::first_accepted"
+      ],
+      "target_validity": "source trailing fixed-length parent exists=True; outcome macro invocation absent=True at base 48a1328b; not Pass済み・削除済み・意味変更済み at freeze"
+    },
+    {
+      "parent": "trailing::p06::t09",
+      "P": 6,
+      "T": 9,
+      "n": 35,
+      "selection_rule": "T=9 系列完了 — 全16 parent を上限側から降順で閉じる（P15→P00）",
+      "accepted_expectation": {
+        "stop": "TornTail",
+        "prefix": 26,
+        "records": 1
+      },
+      "module": "p06_t09",
+      "cost_risk": "medium",
+      "child_shards": [
+        "trailing::outcomes::p06_t09::first_bad_checksum",
+        "trailing::outcomes::p06_t09::first_sequence_gap",
+        "trailing::outcomes::p06_t09::first_accepted"
+      ],
+      "target_validity": "source trailing fixed-length parent exists=True; outcome macro invocation absent=True at base 48a1328b; not Pass済み・削除済み・意味変更済み at freeze"
+    },
+    {
+      "parent": "trailing::p05::t09",
+      "P": 5,
+      "T": 9,
+      "n": 34,
+      "selection_rule": "T=9 系列完了 — 全16 parent を上限側から降順で閉じる（P15→P00）",
+      "accepted_expectation": {
+        "stop": "TornTail",
+        "prefix": 25,
+        "records": 1
+      },
+      "module": "p05_t09",
+      "cost_risk": "medium",
+      "child_shards": [
+        "trailing::outcomes::p05_t09::first_bad_checksum",
+        "trailing::outcomes::p05_t09::first_sequence_gap",
+        "trailing::outcomes::p05_t09::first_accepted"
+      ],
+      "target_validity": "source trailing fixed-length parent exists=True; outcome macro invocation absent=True at base 48a1328b; not Pass済み・削除済み・意味変更済み at freeze"
+    },
+    {
+      "parent": "trailing::p04::t09",
+      "P": 4,
+      "T": 9,
+      "n": 33,
+      "selection_rule": "T=9 系列完了 — 全16 parent を上限側から降順で閉じる（P15→P00）",
+      "accepted_expectation": {
+        "stop": "TornTail",
+        "prefix": 24,
+        "records": 1
+      },
+      "module": "p04_t09",
+      "cost_risk": "medium",
+      "child_shards": [
+        "trailing::outcomes::p04_t09::first_bad_checksum",
+        "trailing::outcomes::p04_t09::first_sequence_gap",
+        "trailing::outcomes::p04_t09::first_accepted"
+      ],
+      "target_validity": "source trailing fixed-length parent exists=True; outcome macro invocation absent=True at base 48a1328b; not Pass済み・削除済み・意味変更済み at freeze"
+    },
+    {
+      "parent": "trailing::p03::t09",
+      "P": 3,
+      "T": 9,
+      "n": 32,
+      "selection_rule": "T=9 系列完了 — 全16 parent を上限側から降順で閉じる（P15→P00）",
+      "accepted_expectation": {
+        "stop": "TornTail",
+        "prefix": 23,
+        "records": 1
+      },
+      "module": "p03_t09",
+      "cost_risk": "medium",
+      "child_shards": [
+        "trailing::outcomes::p03_t09::first_bad_checksum",
+        "trailing::outcomes::p03_t09::first_sequence_gap",
+        "trailing::outcomes::p03_t09::first_accepted"
+      ],
+      "target_validity": "source trailing fixed-length parent exists=True; outcome macro invocation absent=True at base 48a1328b; not Pass済み・削除済み・意味変更済み at freeze"
+    },
+    {
+      "parent": "trailing::p02::t09",
+      "P": 2,
+      "T": 9,
+      "n": 31,
+      "selection_rule": "T=9 系列完了 — 全16 parent を上限側から降順で閉じる（P15→P00）",
+      "accepted_expectation": {
+        "stop": "TornTail",
+        "prefix": 22,
+        "records": 1
+      },
+      "module": "p02_t09",
+      "cost_risk": "medium",
+      "child_shards": [
+        "trailing::outcomes::p02_t09::first_bad_checksum",
+        "trailing::outcomes::p02_t09::first_sequence_gap",
+        "trailing::outcomes::p02_t09::first_accepted"
+      ],
+      "target_validity": "source trailing fixed-length parent exists=True; outcome macro invocation absent=True at base 48a1328b; not Pass済み・削除済み・意味変更済み at freeze"
+    },
+    {
+      "parent": "trailing::p01::t09",
+      "P": 1,
+      "T": 9,
+      "n": 30,
+      "selection_rule": "T=9 系列完了 — 全16 parent を上限側から降順で閉じる（P15→P00）",
+      "accepted_expectation": {
+        "stop": "TornTail",
+        "prefix": 21,
+        "records": 1
+      },
+      "module": "p01_t09",
+      "cost_risk": "medium",
+      "child_shards": [
+        "trailing::outcomes::p01_t09::first_bad_checksum",
+        "trailing::outcomes::p01_t09::first_sequence_gap",
+        "trailing::outcomes::p01_t09::first_accepted"
+      ],
+      "target_validity": "source trailing fixed-length parent exists=True; outcome macro invocation absent=True at base 48a1328b; not Pass済み・削除済み・意味変更済み at freeze"
+    },
+    {
+      "parent": "trailing::p00::t09",
+      "P": 0,
+      "T": 9,
+      "n": 29,
+      "selection_rule": "T=9 系列完了 — 全16 parent を上限側から降順で閉じる（P15→P00）",
+      "accepted_expectation": {
+        "stop": "TornTail",
+        "prefix": 20,
+        "records": 1
+      },
+      "module": "p00_t09",
+      "cost_risk": "medium",
+      "child_shards": [
+        "trailing::outcomes::p00_t09::first_bad_checksum",
+        "trailing::outcomes::p00_t09::first_sequence_gap",
+        "trailing::outcomes::p00_t09::first_accepted"
+      ],
+      "target_validity": "source trailing fixed-length parent exists=True; outcome macro invocation absent=True at base 48a1328b; not Pass済み・削除済み・意味変更済み at freeze"
+    }
+  ],
+  "child_shard_freeze": [
+    "trailing::outcomes::p15_t09::first_bad_checksum",
+    "trailing::outcomes::p15_t09::first_sequence_gap",
+    "trailing::outcomes::p15_t09::first_accepted",
+    "trailing::outcomes::p14_t09::first_bad_checksum",
+    "trailing::outcomes::p14_t09::first_sequence_gap",
+    "trailing::outcomes::p14_t09::first_accepted",
+    "trailing::outcomes::p13_t09::first_bad_checksum",
+    "trailing::outcomes::p13_t09::first_sequence_gap",
+    "trailing::outcomes::p13_t09::first_accepted",
+    "trailing::outcomes::p12_t09::first_bad_checksum",
+    "trailing::outcomes::p12_t09::first_sequence_gap",
+    "trailing::outcomes::p12_t09::first_accepted",
+    "trailing::outcomes::p11_t09::first_bad_checksum",
+    "trailing::outcomes::p11_t09::first_sequence_gap",
+    "trailing::outcomes::p11_t09::first_accepted",
+    "trailing::outcomes::p10_t09::first_bad_checksum",
+    "trailing::outcomes::p10_t09::first_sequence_gap",
+    "trailing::outcomes::p10_t09::first_accepted",
+    "trailing::outcomes::p09_t09::first_bad_checksum",
+    "trailing::outcomes::p09_t09::first_sequence_gap",
+    "trailing::outcomes::p09_t09::first_accepted",
+    "trailing::outcomes::p08_t09::first_bad_checksum",
+    "trailing::outcomes::p08_t09::first_sequence_gap",
+    "trailing::outcomes::p08_t09::first_accepted",
+    "trailing::outcomes::p07_t09::first_bad_checksum",
+    "trailing::outcomes::p07_t09::first_sequence_gap",
+    "trailing::outcomes::p07_t09::first_accepted",
+    "trailing::outcomes::p06_t09::first_bad_checksum",
+    "trailing::outcomes::p06_t09::first_sequence_gap",
+    "trailing::outcomes::p06_t09::first_accepted",
+    "trailing::outcomes::p05_t09::first_bad_checksum",
+    "trailing::outcomes::p05_t09::first_sequence_gap",
+    "trailing::outcomes::p05_t09::first_accepted",
+    "trailing::outcomes::p04_t09::first_bad_checksum",
+    "trailing::outcomes::p04_t09::first_sequence_gap",
+    "trailing::outcomes::p04_t09::first_accepted",
+    "trailing::outcomes::p03_t09::first_bad_checksum",
+    "trailing::outcomes::p03_t09::first_sequence_gap",
+    "trailing::outcomes::p03_t09::first_accepted",
+    "trailing::outcomes::p02_t09::first_bad_checksum",
+    "trailing::outcomes::p02_t09::first_sequence_gap",
+    "trailing::outcomes::p02_t09::first_accepted",
+    "trailing::outcomes::p01_t09::first_bad_checksum",
+    "trailing::outcomes::p01_t09::first_sequence_gap",
+    "trailing::outcomes::p01_t09::first_accepted",
+    "trailing::outcomes::p00_t09::first_bad_checksum",
+    "trailing::outcomes::p00_t09::first_sequence_gap",
+    "trailing::outcomes::p00_t09::first_accepted"
+  ],
+  "accepted_oracle_invariants": [
+    "payload equality",
+    "verified prefix replay",
+    "record bounds",
+    "record count",
+    "seq0",
+    "StopReason",
+    "prefix length"
+  ],
+  "regression_filters": {
+    "len00_single": "proofs::replay_exact_len00_bounded",
+    "len01_single": "proofs::replay_exact_len01_bounded",
+    "leading_header_rejection": "replay_partition_bad_header_bounded",
+    "leading_incomplete_first_frame": "replay_partition_incomplete_first_frame_bounded",
+    "kgj02": "encode_replay_roundtrip_bounded",
+    "kgj03": "nonzero_seq_is_gap_bounded",
+    "class_outcome_representative": "proofs::replay_class_payload00_outcomes::bad_checksum",
+    "accepted_representatives": [
+      "trailing::outcomes::p11_t00::first_accepted",
+      "trailing::outcomes::p05_t08::first_accepted",
+      "trailing::outcomes::p08_t14::first_accepted"
+    ],
+    "p12_solver_boundary_regression": [
+      "trailing::outcomes::p12_t00::first_bad_checksum",
+      "trailing::outcomes::p12_t00::first_sequence_gap",
+      "trailing::outcomes::p12_t00::first_accepted"
+    ],
+    "slice20_39_representatives": {
+      "slice20": "trailing::outcomes::p20_t04::first_bad_checksum",
+      "slice21": "trailing::outcomes::p00_t16::accepted_declared_length",
+      "slice22": "trailing::outcomes::p01_t17::accepted_bad_version",
+      "slice23": "trailing::outcomes::p05_t07::first_sequence_gap",
+      "slice24": "trailing::outcomes::p01_t00::first_bad_checksum",
+      "slice25": "trailing::outcomes::p02_t00::first_accepted",
+      "slice26": "proofs::replay_class_payload24_outcomes::accepted",
+      "slice27": "trailing::outcomes::p03_t00::first_accepted",
+      "slice28": "trailing::outcomes::p04_t00::first_bad_checksum",
+      "slice29": "trailing::outcomes::p05_t00::first_bad_checksum",
+      "slice30": "trailing::outcomes::p06_t00::first_bad_checksum",
+      "slice31": "trailing::outcomes::p07_t00::first_bad_checksum",
+      "slice32": "trailing::outcomes::p08_t00::first_bad_checksum",
+      "slice33": "trailing::outcomes::p09_t00::first_bad_checksum",
+      "slice34": "trailing::outcomes::p10_t00::first_bad_checksum",
+      "slice35": "trailing::outcomes::p11_t00::first_bad_checksum",
+      "slice36": "trailing::outcomes::p12_t00::first_bad_checksum",
+      "slice37": "trailing::outcomes::p12_t00::first_accepted",
+      "slice38": "trailing::outcomes::p13_t00::first_bad_checksum",
+      "slice39": "trailing::outcomes::p14_t00::first_bad_checksum"
+    },
+    "slice47_representative": "trailing::outcomes::p15_t00::first_bad_checksum",
+    "slice48_representative": "trailing::outcomes::p01_t08::first_bad_checksum",
+    "slice49_representative": "trailing::outcomes::p04_t14::first_bad_checksum",
+    "slice50_representative": "trailing::outcomes::p22_t00::first_accepted",
+    "slice51_representative": "trailing::outcomes::p03_t19::accepted_declared_length",
+    "slice52_representative": "trailing::outcomes::p11_t13::first_accepted",
+    "slice53_representative": "trailing::outcomes::p12_t12::first_accepted",
+    "slice54_representative": "trailing::outcomes::p13_t11::first_accepted",
+    "slice55_representative": "trailing::outcomes::p14_t10::first_accepted",
+    "legacy_grouped_filters_not_pass_if_multi_match": [
+      "replay_exact_len0",
+      "replay_exact_len1"
+    ]
+  },
+  "cost_budget": {
+    "canonical_selective_kani_verification_seconds_max": 300,
+    "runner_external_cbmc_process_budget_seconds": 300,
+    "jobs": 1,
+    "serial": true,
+    "cost_basis": "slice48〜55 の Pass 済み short-tail/header-only child の Verification Time は formal-proof-runs.jsonl に記録済み（T=0 first_accepted は最大 149.7s、T=19 header-only は最大 254.4s、T=13 first_accepted は最大 87.3s、T=12 first_accepted は最大 122.6s、T=11 first_accepted は最大 92.7s、T=10 first_accepted は最大実測値を slice55 evidence に記録）。cost は n 単調ではなく instance-specific variance として扱う。slice56 の T=9 は n=29〜44 で既分解系列と同じ上限を持つ",
+    "target_cost_risk": "p15_t09=medium、p14_t09=medium、p13_t09=medium、p12_t09=medium、p11_t09=medium、p10_t09=medium、p09_t09=medium、p08_t09=medium、p07_t09=medium、p06_t09=medium、p05_t09=medium、p04_t09=medium、p03_t09=medium、p02_t09=medium、p01_t09=medium、p00_t09=medium",
+    "solver_policy": "新規 child は default CaDiCaL 先行。slice56 でも kissat 等の solver 変更、target-local solver attribute 追加、solver 導入を全面的に禁止する。external timeout または300秒境界近傍の高 cost が出た child だけ solo rerun・Pass側control・process/RSS で切り分ける。direct --solver probe は auxiliary であり coverage に使わない"
+  },
+  "canonical_auxiliary_boundary": {
+    "canonical": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=<exact filter> KANI_JOBS=1 mise run test-formal-kani",
+    "auxiliary": "direct cargo/kani、--solver probe、verbose log、GOTO symbol map、staged proof-only variant。coverage や canonical verdict にしない",
+    "pass_rule": "exit 0、runner verdict pass、harnesses_matched=1、failed checks 0、raw log に VERIFICATION:- SUCCESSFUL、Kani Verification Time 300秒以内をすべて満たす場合だけ Pass"
+  },
+  "hashes_at_freeze": {
+    "journal_rs_sha256": "199FED50FEC4AD41B92D9246F4C04ECF95F35AD3F66FDE260C54F0A34D1EF0AC",
+    "main_rs_sha256": "998425BAA3A0DA91EC7CFD2BE5735FD81E4BE48C0EB5DCA866E733BF1E7E581E",
+    "trailing_rs_sha256": "A357A56DF4D0B6F500161382CF71A5C4D88CB376173AD97B03D7EF881EC47911",
+    "outcomes_rs_sha256": "28128AB14234CE118C7CB1BEA34204C860B3507DDDE9B84903631BF65A52DB51",
+    "frame_outcome_rs_sha256": "E552A5A33A60FCDE668EBFE6F855A72E800BFDEABB295DB13079CC36717B2D5A"
+  },
+  "frozen_before_proof_code_change": true,
+  "t09_series_completion": {
+    "series": "T=9 short-tail (P00〜P15)",
+    "decomposed_before_slice56": [],
+    "direct_pass_before_slice56": [],
+    "remaining_before_slice56": [
+      "trailing::p15::t09",
+      "trailing::p14::t09",
+      "trailing::p13::t09",
+      "trailing::p12::t09",
+      "trailing::p11::t09",
+      "trailing::p10::t09",
+      "trailing::p09::t09",
+      "trailing::p08::t09",
+      "trailing::p07::t09",
+      "trailing::p06::t09",
+      "trailing::p05::t09",
+      "trailing::p04::t09",
+      "trailing::p03::t09",
+      "trailing::p02::t09",
+      "trailing::p01::t09",
+      "trailing::p00::t09"
+    ],
+    "completion_source": "slice56",
+    "note": "T=15 系列は slice34、T=8 系列は slice48（PR #979 merge 済み）、T=14 系列は slice49（PR #980 merge 済み）、T=0 系列は slice50（PR #981 merge 済み）、T=19 header-only 系列は slice51（PR #984 merge 済み）、T=13 系列は slice52（PR #985 merge 済み）、T=12 系列は slice53（PR #987 merge 済み）、T=11 系列は slice54（PR #988 merge 済み）、T=10 系列は slice55（PR #989 merge 済み）で完結済み。T=9 は本 slice の16 parent が Pass 側へ移れば P00〜P15 全件が分解済みとなり short-tail 領域の完結系列となる。ただし K-GJ-01 全域の Pass ではない"
+  },
+  "coverage_expectation_if_all_48_children_pass": {
+    "rows": 721,
+    "pass_rows": 499,
+    "required_or_notrun_rows": 222,
+    "fail_rows": 0
+  },
+  "coverage_accounting_rule": "baseline 689 rows・451 Pass / 238 Required-or-NotRun / 0 Fail から親16行を外し子48行を加える。親/子/diagnostic run、solo rerun、control、solver probe、mutation run は coverage に二重計上しない。actual verdict が期待と異なる場合は期待値を達成済みとみなさない",
+  "regression_exact_filters": [
+    {
+      "label": "exact-len00-single",
+      "filter": "proofs::replay_exact_len00_bounded"
+    },
+    {
+      "label": "exact-len01-single",
+      "filter": "proofs::replay_exact_len01_bounded"
+    },
+    {
+      "label": "bad-header",
+      "filter": "replay_partition_bad_header_bounded"
+    },
+    {
+      "label": "incomplete-first",
+      "filter": "replay_partition_incomplete_first_frame_bounded"
+    },
+    {
+      "label": "kgj02",
+      "filter": "encode_replay_roundtrip_bounded"
+    },
+    {
+      "label": "kgj03",
+      "filter": "nonzero_seq_is_gap_bounded"
+    },
+    {
+      "label": "class-p00-bad-checksum",
+      "filter": "proofs::replay_class_payload00_outcomes::bad_checksum"
+    },
+    {
+      "label": "regression-p11-t00-first-accepted",
+      "filter": "trailing::outcomes::p11_t00::first_accepted"
+    },
+    {
+      "label": "regression-p05-t08-first-accepted",
+      "filter": "trailing::outcomes::p05_t08::first_accepted"
+    },
+    {
+      "label": "regression-p08-t14-first-accepted",
+      "filter": "trailing::outcomes::p08_t14::first_accepted"
+    },
+    {
+      "label": "regression-p12-t00-first-bad-checksum",
+      "filter": "trailing::outcomes::p12_t00::first_bad_checksum"
+    },
+    {
+      "label": "regression-p12-t00-first-sequence-gap",
+      "filter": "trailing::outcomes::p12_t00::first_sequence_gap"
+    },
+    {
+      "label": "regression-p12-t00-first-accepted",
+      "filter": "trailing::outcomes::p12_t00::first_accepted"
+    },
+    {
+      "label": "slice20-representative",
+      "filter": "trailing::outcomes::p20_t04::first_bad_checksum"
+    },
+    {
+      "label": "slice21-representative",
+      "filter": "trailing::outcomes::p00_t16::accepted_declared_length"
+    },
+    {
+      "label": "slice22-representative",
+      "filter": "trailing::outcomes::p01_t17::accepted_bad_version"
+    },
+    {
+      "label": "slice23-representative",
+      "filter": "trailing::outcomes::p05_t07::first_sequence_gap"
+    },
+    {
+      "label": "slice24-representative",
+      "filter": "trailing::outcomes::p01_t00::first_bad_checksum"
+    },
+    {
+      "label": "slice25-representative",
+      "filter": "trailing::outcomes::p02_t00::first_accepted"
+    },
+    {
+      "label": "slice26-representative",
+      "filter": "proofs::replay_class_payload24_outcomes::accepted"
+    },
+    {
+      "label": "slice27-representative",
+      "filter": "trailing::outcomes::p03_t00::first_accepted"
+    },
+    {
+      "label": "slice28-representative",
+      "filter": "trailing::outcomes::p04_t00::first_bad_checksum"
+    },
+    {
+      "label": "slice29-representative",
+      "filter": "trailing::outcomes::p05_t00::first_bad_checksum"
+    },
+    {
+      "label": "slice30-representative",
+      "filter": "trailing::outcomes::p06_t00::first_bad_checksum"
+    },
+    {
+      "label": "slice31-representative",
+      "filter": "trailing::outcomes::p07_t00::first_bad_checksum"
+    },
+    {
+      "label": "slice32-representative",
+      "filter": "trailing::outcomes::p08_t00::first_bad_checksum"
+    },
+    {
+      "label": "slice33-representative",
+      "filter": "trailing::outcomes::p09_t00::first_bad_checksum"
+    },
+    {
+      "label": "slice34-representative",
+      "filter": "trailing::outcomes::p10_t00::first_bad_checksum"
+    },
+    {
+      "label": "slice35-representative",
+      "filter": "trailing::outcomes::p11_t00::first_bad_checksum"
+    },
+    {
+      "label": "slice36-representative",
+      "filter": "trailing::outcomes::p12_t00::first_bad_checksum"
+    },
+    {
+      "label": "slice37-representative",
+      "filter": "trailing::outcomes::p12_t00::first_accepted"
+    },
+    {
+      "label": "slice38-representative",
+      "filter": "trailing::outcomes::p13_t00::first_bad_checksum"
+    },
+    {
+      "label": "slice39-representative",
+      "filter": "trailing::outcomes::p14_t00::first_bad_checksum"
+    },
+    {
+      "label": "slice47-representative",
+      "filter": "trailing::outcomes::p15_t00::first_bad_checksum"
+    },
+    {
+      "label": "slice48-representative",
+      "filter": "trailing::outcomes::p01_t08::first_bad_checksum"
+    },
+    {
+      "label": "slice49-representative",
+      "filter": "trailing::outcomes::p04_t14::first_bad_checksum"
+    },
+    {
+      "label": "slice50-representative",
+      "filter": "trailing::outcomes::p22_t00::first_accepted"
+    },
+    {
+      "label": "slice51-representative",
+      "filter": "trailing::outcomes::p03_t19::accepted_declared_length"
+    },
+    {
+      "label": "slice52-representative",
+      "filter": "trailing::outcomes::p11_t13::first_accepted"
+    },
+    {
+      "label": "slice53-representative",
+      "filter": "trailing::outcomes::p12_t12::first_accepted"
+    },
+    {
+      "label": "slice54-representative",
+      "filter": "trailing::outcomes::p13_t11::first_accepted"
+    },
+    {
+      "label": "slice55-representative",
+      "filter": "trailing::outcomes::p14_t10::first_accepted"
+    }
+  ],
+  "regression_exact_filter_count": 42
+}
