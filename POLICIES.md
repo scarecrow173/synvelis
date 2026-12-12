@@ -37,7 +37,7 @@ Effective: 2026-12-11
 
 - ローカルでは変更対象packageと直接影響する範囲のチェック、単体・統合・回帰テスト、必要Feature、軽量な整形・静的検査を実行する（例: `mise run check <package>`、`mise run test <package>`）。対象テストの失敗をCIに委譲して完了扱いにしない。製品固有の精度・RT・状態整合性Oracleを維持する。
 - 通常のmise `check`/`lint`/`test`/`build` はpackage指定を必須とする。全Workspace、全Feature Matrix、3OS横断、MSRV、長時間回帰等は既存の変更検知付きDaily Full CI／手動Full CIに委ねる。高リスク変更や原因調査では必要な範囲を追加検証する。
-- `*-full` は検証範囲の名称であり、現在のOSでのWorkspace標準Feature範囲を指す。`verify-full` はリポジトリの全体検証を束ねる。CIは `MISE_ENV=ci`、`mise.ci.toml` の固定Rust、Cargo `ci` Profile（dev継承、`debug = "line-tables-only"`、外部依存は `debug = "none"`、`incremental = false`）と `CARGO_INCREMENTAL=0` を使用する。通常ローカルは環境のRustと標準dev/test Profileを使用する。
+- `*-full` は検証範囲の名称であり、現在のOSでのWorkspace標準Feature範囲を指す。`verify-full` はリポジトリの全体検証を束ねる。Rust toolchain は `mise.toml` の pin（開発・CI 共通）を使う。CIは `MISE_ENV=ci` で Cargo `ci` Profile（dev継承、`debug = "line-tables-only"`、外部依存は `debug = "none"`、`incremental = false`）と `CARGO_INCREMENTAL=0` を使用する。通常ローカルは同じ pinned Rust と標準dev/test Profileを使用する。
 - CIのfail-closed集約と必要OS-L1/Feature/Oracleを維持する。未実装のCI検証を実行済みとせず、必要な不足は既存レーンで補う。重複WorkflowやPR必須Full CIを一律に増設しない。Daily Full CIは継続的な回帰検出であり、Issue完了後の結果待ちを要求しない。
 - 文書・Issue・ポリシーのみの変更はMarkdown・リンク等の軽量チェックのみとし、Rustの全体Build/Testは不要。CI設定等の変更には対応する構文・設定検査を行う。
 

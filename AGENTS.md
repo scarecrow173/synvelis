@@ -99,7 +99,7 @@ mise run setup
 ```
 
 - 開発ツールのバージョンは既存の `mise.lock` で復元する。ツール定義を変更した場合のみ、対応するlockfileと生成物を確認する。
-- RustツールチェーンとCargo Profileの設定は `mise.toml` / `mise.ci.toml` / `Cargo.toml`、適用方針は `POLICIES.md` を参照する。ツール更新時のlockfileは通常環境とCI環境を区別して更新する。
+- RustツールチェーンとCargo Profileの設定は `mise.toml` / `Cargo.toml`、適用方針は `POLICIES.md` を参照する。Rust toolchain は開発・CI 共通で `mise.toml` に pin し、ツール更新時は `mise lock` で `mise.lock` を更新する。
 - APM CLI は `mise.toml` で `github:microsoft/apm` バックエンドを使用する。GitHub 配布バイナリを利用するため、APM CLI 自身の Python/pipx 依存グラフ sidecar は不要となる。
 - mise lockfile 形式 v2 以降では、npm・PyPI系ツールの依存グラフが `.mise/locks/` に生成される場合がある。`mise.lock` が参照する sidecar は一緒にコミットする。`mise lock --sidecars` で参照を確認し、`.gitignore` の `!.mise/locks/` 例外を維持する（`.mise/` 全体を無視しない）。
 - 管理対象ツールを直接起動する必要がある場合は、原則 `mise exec -- <command>` を使用する。
@@ -110,7 +110,7 @@ mise run setup
 
 ## Rust ワークスペース規約
 
-- ルート `Cargo.toml` がワークスペースの正本。`resolver = "2"`・`edition = "2024"`・`rust-version = "1.89"`（MSRV。CI toolchain pin は `mise.ci.toml` の `1.99.0`）・`publish = false`・`[workspace.lints]` は ruviform の規約に合わせる。
+- ルート `Cargo.toml` がワークスペースの正本。`resolver = "2"`・`edition = "2024"`・`rust-version = "1.89"`（MSRV。toolchain pin は `mise.toml` の `1.99.0` で開発・CI 共通）・`publish = false`・`[workspace.lints]` は ruviform の規約に合わせる。
 - Workspace全体のメンバー・Feature・依存方向はルートの `Cargo.toml` と各 `crates/<name>/Cargo.toml` を正本とする。初期PoC時点のクレート一覧や依存DAGをこのファイルに固定しない。
 - Ruviform 依存は既定ブランチ追従の git 依存とし、解決 revision は `Cargo.lock` に記録する。特定 SHA の恒久的ハードコード・vendor コピーは禁止。
 - `ui/vendor/ruviform` は gitignore された生成物で、`.worktreeinclude` により worktree へそのままコピーされる。`Cargo.lock` の ruviform 解決 rev が変わる変更（pin 更新・`cargo update`・ブランチ切替）を取り込んだ後は `mise run sync-ui-deps` で lock rev へ再同期する。`check-ruviform-rev` の REV 不一致はこの stale vendor を検出した fail-closed であり、復旧は `sync-ui-deps` の再実行（synvelis#230）。

@@ -137,7 +137,7 @@ VCS diff の `overall` は tri-state（fake asset digest で `unknown` を返し
 
 plan/task の status=in-progress のまま IR が completed という齟齬が本領域では常態化していた。特に RCD-04 の merge 済み 3 task + 3 impl は frontmatter/checkbox が stale で、residual closeout が事実整合の修正を行った。正しい対応は「事実整合の status 修正 + 当時の作業記録本文は書き換えない + 生成物は手編集しない」で統一されている。
 
-canonical 検証は `mise run <task>` 経由（`fmt-check`/`check`/`lint`/`test`/`test-rt`/`check-app-native`/`lint-app-native`/`test-msrv`/`build`）で行い、直接 `cargo test` は補助証拠として使う。canonical=mise と明記する規約である。環境は Windows 11 x64・rust 1.99.0 pinned（mise.toml/mise.ci.toml）、MSRV は rust 1.89.0。`test-msrv` の実行有無は slice ごとの指示に依存し、Daily CI 委譲として NotRun にした slice と `mise exec rust@1.89.0` で実際に Pass させた slice が混在する。
+canonical 検証は `mise run <task>` 経由（`fmt-check`/`check`/`lint`/`test`/`test-rt`/`check-app-native`/`lint-app-native`/`test-msrv`/`build`）で行い、直接 `cargo test` は補助証拠として使う。canonical=mise と明記する規約である。環境は Windows 11 x64・rust 1.99.0 pinned（mise.toml）、MSRV は rust 1.89.0。`test-msrv` の実行有無は slice ごとの指示に依存し、Daily CI 委譲として NotRun にした slice と `mise exec rust@1.89.0` で実際に Pass させた slice が混在する。
 
 review-protocol（worker 契約に基づく承認代替）は Reviewer A（spec 適合）/Reviewer B（敵対的正当性）の分離 pass で Issue Candidate を洗い、確認済み指摘を修正する運用である。`session_json` phase の live punch 参照→`plan.gate` 凍結値修正、literal schema pin 2 件の v12 bump 対応、`punch_range` の `Removed` range 欠落修正、MIDI wire 値の canonical 変換修正など、複数 slice で実際に欠陥を検出・修正している。
 

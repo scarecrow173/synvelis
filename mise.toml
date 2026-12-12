@@ -13,9 +13,12 @@ prek = "0.5.5"
 git-lfs = "3.8.0"
 "github:microsoft/apm" = "0.33.0"
 "pipx:serena-agent" = "1.7.0"
-# Rust toolchain はここでは pin しない。通常開発は環境導入済みの
-# rust(rustup / global mise)を使い、CI 用の pin は mise.ci.toml
-# (MISE_ENV=ci で有効化)に分離する。
+# Rust toolchain は開発・CI 共通でここに pin する（synvelis#992）。
+# ambient toolchain（rustup / global mise）の drift で mise lane が
+# 壊れないようにするため、CI（MISE_ENV=ci）も同じ pin を使い、
+# Cargo profile のみ ci へ切り替わる。新 version への追従は
+# deliberate な pin 更新で行う。
+rust = { version = "1.99.0", components = ["rustfmt", "clippy"] }
 node = "26.12.1"
 
 [tasks.setup]

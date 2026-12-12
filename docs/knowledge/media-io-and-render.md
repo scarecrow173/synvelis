@@ -170,7 +170,7 @@ Ruviform 依存は既定ブランチ追従の git 依存で、解決 revision �
 
 `ruviform-media-core` の `Tick`/`TickDuration` は unchecked `Add`/`Sub` のみ公開であり、Synvelis 側の時間演算はすべて checked（`checked_add`/`checked_sub`）で行い、同演算子の直接利用は lint 対象である（synvelis#290）。
 
-toolchain は mise 管理で `rust-version = "1.89"`（MSRV）、CI toolchain pin は `mise.ci.toml` の `1.99.0` であり、記録上は rustc 1.99.0 で検証されている（synvelis#25、#293）。
+toolchain は mise 管理で `rust-version = "1.89"`（MSRV）、toolchain pin は `mise.toml` の `1.99.0`（開発・CI 共通）であり、記録上は rustc 1.99.0 で検証されている（synvelis#25、#293）。
 
 docs 検証補助コマンドは `doc_status.js lint --type {spec,design,plan,task,test-spec}`、`doc_maintenance.js index apply`、`audit_impl_record.js`/`audit_experiment_log.js --json`、`audit_docs.js --type all --json`、`route_graph.js --focus <topic> --json`、`review-protocol` である（synvelis#21、#22）。pre-existing の無関係な broken relations（route graph の `artifact-graph` blocked 等）は本 slice 範囲外として修復せず記録のみとする。無関係な既存 docs の問題を勝手に直さない（synvelis#22）。
 
