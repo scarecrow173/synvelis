@@ -247,3 +247,30 @@ scenario の EXT-L3 実走 Pass 証拠は依然として存在せず、旧 pin
 `543dced7` baseline Pass（`marker-rms-journal-commit-reload-v1`）を
 新 oracle へ転用しない。matrix 内の EXT-L3 / GUI / physical /
 macOS-Linux cell の NotRun 記述は本追記で変更しない。
+
+## 2026-12-13 provisioned consumer run — oracle `recorder-baseline-gate-failstop-v2` 初回 Pass
+
+manual `workflow_dispatch` の `virtual-endpoint-consumer-acceptance`
+workflow が、synvelis SHA
+`aa4e1fed926cf16a9e9ce711002370f029263ac0`（`wip/115-provisioned-gate`
+head = dispatch 時点の `origin/main` head）× ruviform pin
+`52c99529ff97ed04b7f1f1051591a98a22711587` で run `49028945042`
+attempt `1` を実行した。GitHub-hosted `windows-2025` runner 上で
+Ruviform Cable Input/Output pair を provision し、canonical
+`mise run test-recording-virtual-endpoint` が terminal
+RunMetadata `result=pass` / oracle `recorder-baseline-gate-failstop-v2`
+を記録した。baseline（stereo→2 mono round-trip）・gate
+（PunchInLoop pass coverage + session_end clamp + Arm Off/Monitor On
+非生成）・failstop（`FAULT_QUEUE_FULL` verified prefix→recoverable）
+の 3 scenario が同一 pair で Pass。workflow verdict は
+`ext-l3-pass-candidate`、consumer/cleanup 両 artifact の検収で欠損
+なし。詳細は `issue-115-virtual-endpoint-baseline-gate-failstop-v2.md`
+と `run-49028945042/` を参照。
+
+この Pass は当該 SHA×pin の virtual endpoint EXT-L3 suite に限定される。
+旧 oracle `marker-rms-journal-commit-reload-v1` の過去 Pass
+（run `47497094564` / `47554629382`）を本 oracle へ転用しない。
+rate change / device loss / cancel / RT error の virtual EXT-L3、
+GUI Option B、macOS/Linux、physical device は引き続き本 slice の
+対象外であり、matrix 内の該当 cell の NotRun 記述は本追記では
+変更しない（cell 単位の reconcile は後続 slice が行う）。

@@ -232,3 +232,24 @@ ruviform pin `437aaa8a` で行った。guard は `--list --skip 'real_lane::'` �
 `: test$` 行を 5 件数えた。test 実行は `--ignored` / `--include-ignored`
 を付けず、5 passed / 10 ignored だった。詳細は
 `evidence/sv115/real-device-osl1-ci/verification.md` に記録する。
+
+## 2026-12-13 provisioned consumer virtual endpoint EXT-L3 update
+
+manual `workflow_dispatch` の `virtual-endpoint-consumer-acceptance`
+workflow run `49028945042` attempt `1` が、Synvelis SHA
+`aa4e1fed926cf16a9e9ce711002370f029263ac0` × ruviform pin
+`52c99529ff97ed04b7f1f1051591a98a22711587` で consumer virtual
+endpoint EXT-L3 suite（oracle `recorder-baseline-gate-failstop-v2`）
+を実行し、terminal RunMetadata `result=pass` を記録した。baseline
+（stereo→2 mono Recorder round-trip）・gate（PunchInLoop pass
+coverage + session_end clamp + Arm Off/Monitor On 非生成）・
+failstop（`FAULT_QUEUE_FULL` verified prefix→recoverable）の 3
+scenario が同一 provisioned pair で Pass。workflow verdict は
+`ext-l3-pass-candidate`。
+
+| Lane / evidence | Status | 境界 |
+| --- | --- | --- |
+| consumer virtual endpoint EXT-L3（run `49028945042`） | Pass（provisioned virtual endpoint、`recorder-baseline-gate-failstop-v2`） | 当該 SHA×pin の suite に限定。旧 oracle `marker-rms-journal-commit-reload-v1` の Pass（run `47554629382`）や current-pin 全体への主張へ転用しない。rate change / device loss / cancel / RT error の virtual EXT-L3、GUI Option B、macOS/Linux、physical device は本 slice の対象外 |
+
+詳細は `issue-115-virtual-endpoint-baseline-gate-failstop-v2.md` と
+`run-49028945042/` を参照。
