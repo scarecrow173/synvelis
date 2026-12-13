@@ -738,6 +738,9 @@ pub struct LibraryViewModel {
     registry: Arc<ProviderRegistry>,
     principal: PrincipalId,
     state: LibraryViewState,
+    /// The Inspector pin is evidence for an explicit locator, not for
+    /// whichever entry happens to be selected. Provider changes clear it.
+    pin_locator: Option<String>,
     /// Cooperative cancel for an in-flight preview fetch.
     preview_cancel: synvelis_library::CancellationToken,
     /// The pinned ref + intent of the last import attempt, kept so
@@ -762,6 +765,7 @@ impl LibraryViewModel {
             registry,
             principal,
             state: LibraryViewState::default(),
+            pin_locator: None,
             preview_cancel: synvelis_library::CancellationToken::new(),
             pending_import: None,
             credentials: None,
@@ -1021,6 +1025,7 @@ impl LibraryViewModel {
                 self.state.search_text = None;
                 self.state.selected_locator = None;
                 self.state.stat = None;
+                self.pin_locator = None;
                 self.state.pin = PinUiState::Idle;
                 self.state.preview = PreviewUiState::Idle;
                 self.state.drag = DragUiState::Idle;
@@ -1248,6 +1253,10 @@ impl LibraryViewModel {
 
     fn entry_select(&mut self, locator: &str) {
         if self.asset_for(locator).is_ok() {
+            if self.pin_locator.as_deref() != Some(locator) {
+                self.pin_locator = None;
+                self.state.pin = PinUiState::Idle;
+            }
             self.state.selected_locator = Some(locator.to_string());
             self.entry_stat(locator);
         }
@@ -1286,6 +1295,7 @@ impl LibraryViewModel {
         let Ok(asset) = self.asset_for(locator) else {
             return;
         };
+        self.pin_locator = Some(locator.to_string());
         let caps = provider.capabilities(Some(&asset));
         if !caps.pin.is_supported() {
             self.state.pin = PinUiState::Unsupported {
@@ -4814,6 +4824,60 @@ mod tests {
             None,
         );
         assert!(matches!(m2.state().pin, PinUiState::Pinned { .. }));
+    }
+
+    #[test]
+    fn inspector_pin_tracks_its_locator_across_selection_changes() {
+        let mut provider = FakeProvider::new(1, false, true, false);
+        for locator in ["loc-a", "loc-b"] {
+            provider.stats.get_mut().unwrap().push((
+                locator.to_string(),
+                AssetStat {
+                    asset: RemoteAssetRef {
+                        provider: provider.id,
+                        locator: OpaqueLocator::new(locator).unwrap(),
+                    },
+                    availability: Availability::Available,
+                    facts: EntryFacts::all_unknown(),
+                    provenance: Vec::new(),
+                },
+            ));
+        }
+        let mut m = model_with(provider);
+        select(&mut m);
+        m.entry_select("loc-a");
+        m.entry_pin("loc-a");
+        let evidence = m.state().pin.clone();
+        assert!(matches!(evidence, PinUiState::Pinned { .. }));
+        m.entry_select("loc-a");
+        assert_eq!(m.state().pin, evidence, "same entry keeps its evidence");
+        m.entry_select("loc-b");
+        assert_eq!(m.state().selected_locator.as_deref(), Some("loc-b"));
+        assert_eq!(m.state().stat.as_ref().unwrap().locator, "loc-b");
+        assert_eq!(m.state().pin, PinUiState::Idle);
+        let ComponentSpec::Panel(panel) = detail_panel(m.state()) else {
+            panic!("inspector panel");
+        };
+        assert!(panel.children.iter().any(|child| matches!(
+            child, ComponentSpec::Label(label)
+                if label.key.0 == "library.detail.pin" && label.text == "pin: idle"
+        )));
+    }
+
+    #[test]
+    fn inspector_pin_before_selection_survives_only_for_its_own_entry() {
+        let mut m = model_with(FakeProvider::new(1, false, true, false));
+        select(&mut m);
+        // Explicit pins do not require an ambient selection. Even a
+        // subsequent stat failure must not attach A's evidence to B.
+        m.entry_pin("loc-a");
+        m.entry_select("loc-a");
+        assert!(matches!(m.state().pin, PinUiState::Pinned { .. }));
+        select(&mut m);
+        m.entry_pin("loc-a");
+        m.entry_select("loc-b");
+        assert!(m.state().stat.is_none());
+        assert_eq!(m.state().pin, PinUiState::Idle);
     }
 
     #[test]
