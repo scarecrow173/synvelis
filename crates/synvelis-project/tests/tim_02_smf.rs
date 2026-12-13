@@ -1547,3 +1547,171 @@ fn smf_phrase_boundary_virtual_off_and_panic() {
     assert_eq!(off.source_tick, Some(mt(1_440)));
     assert_no_hanging_notes(&plan);
 }
+
+// ===========================================================================
+// Structural edge cases: format/track consistency, varlen bounds,
+// truncated payloads, non-canonical meta, division boundaries
+// ===========================================================================
+
+/// Builds a raw `MTrk` chunk from literal body bytes (for inputs the
+/// `ev`/`meta` helpers cannot express).
+fn raw_mtrk(body: &[u8]) -> Vec<u8> {
+    let mut v = b"MTrk".to_vec();
+    v.extend_from_slice(&u32::try_from(body.len()).unwrap().to_be_bytes());
+    v.extend_from_slice(body);
+    v
+}
+
+#[test]
+fn smf_format0_with_multiple_tracks_is_malformed() {
+    // SMF Format 0 is defined as a single MTrk chunk. A header
+    // claiming format 0 while carrying two MTrk chunks is internally
+    // inconsistent — typed Malformed, never a silently merged doc.
+    let bytes = smf_file(0, 480, &[mtrk(&[ev(0, &eot())]), mtrk(&[ev(0, &eot())])]);
+    let err = parse_smf(&bytes).unwrap_err();
+    assert!(matches!(err, SmfError::Malformed { .. }), "got {err:?}");
+
+    // The same shape cannot be smuggled through a crafted snapshot:
+    // `SmfDocument`'s serde gate re-runs `validate()` on load.
+    let doc = parse_smf(&format1_two_channels()).unwrap();
+    let mut json = serde_json::to_value(&doc).unwrap();
+    json["format"] = serde_json::json!("format0");
+    assert!(serde_json::from_value::<SmfDocument>(json).is_err());
+
+    // And a hand-built document fails the same authoritative check.
+    let bad = SmfDocument {
+        format: SmfFormat::Format0,
+        division: 480,
+        tracks: vec![SmfTrack::default(), SmfTrack::default()],
+    };
+    assert!(matches!(bad.validate(), Err(Error::Validation(_))));
+}
+
+#[test]
+fn smf_varlen_longer_than_eight_bytes_is_malformed() {
+    // Eight continuation bytes never terminate the quantity — the
+    // reader refuses past its i64-domain bound.
+    let mut body = vec![0x80u8; 8];
+    body.extend_from_slice(&eot());
+    let bytes = smf_file(0, 480, &[raw_mtrk(&body)]);
+    let err = parse_smf(&bytes).unwrap_err();
+    assert!(matches!(err, SmfError::Malformed { .. }), "got {err:?}");
+}
+
+#[test]
+fn smf_truncated_meta_and_sysex_payloads_are_malformed() {
+    // Meta status byte with no type byte following.
+    let bytes = smf_file(0, 480, &[raw_mtrk(&[0x00, 0xFF])]);
+    assert!(matches!(
+        parse_smf(&bytes).unwrap_err(),
+        SmfError::Malformed { .. }
+    ));
+
+    // Meta type present but its length varlen is cut off.
+    let bytes = smf_file(0, 480, &[raw_mtrk(&[0x00, 0xFF, 0x03, 0x80])]);
+    assert!(matches!(
+        parse_smf(&bytes).unwrap_err(),
+        SmfError::Malformed { .. }
+    ));
+
+    // Meta payload shorter than its declared length.
+    let bytes = smf_file(0, 480, &[raw_mtrk(&[0x00, 0xFF, 0x03, 0x05, b'a', b'b'])]);
+    assert!(matches!(
+        parse_smf(&bytes).unwrap_err(),
+        SmfError::Malformed { .. }
+    ));
+
+    // Sysex payload shorter than its declared length.
+    let bytes = smf_file(0, 480, &[raw_mtrk(&[0x00, 0xF0, 0x05, 0x01, 0x02])]);
+    assert!(matches!(
+        parse_smf(&bytes).unwrap_err(),
+        SmfError::Malformed { .. }
+    ));
+}
+
+#[test]
+fn smf_eot_with_payload_is_meta_other_and_roundtrips() {
+    // `FF 2F 00` is EndOfTrack; `FF 2F <len> <data>` with a nonzero
+    // length is NOT an end-of-track — it is preserved verbatim as
+    // raw meta provenance and re-emitted byte-identically.
+    let bytes = smf_file(
+        0,
+        480,
+        &[mtrk(&[
+            ev(0, &note_on(0, 60, 100)),
+            ev(120, &meta(0x2F, &[0x00, 0x01])),
+            ev(120, &note_off(0, 60, 64)),
+            ev(0, &eot()),
+        ])],
+    );
+    let doc = parse_smf(&bytes).unwrap();
+    assert_eq!(
+        doc.tracks[0].events[1].kind,
+        SmfEventKind::MetaOther {
+            meta_kind: 0x2F,
+            data: vec![0x00, 0x01],
+        }
+    );
+
+    let mut c = controller();
+    apply(
+        &mut c,
+        ProjectOp::ImportMidiSmf {
+            document: doc.clone(),
+        },
+    );
+    let source = *c.live().smf_documents.keys().next().unwrap();
+    let file = export_smf(
+        c.live(),
+        &source,
+        &SmfExportOptions {
+            format: SmfFormat::Format0,
+            division: 480,
+        },
+    )
+    .unwrap();
+    let reparsed = parse_smf(&file.bytes).unwrap();
+    assert_eq!(reparsed, doc);
+    assert!(file.bytes.windows(4).any(|w| w == [0xFF, 0x2F, 0x02, 0x00]));
+}
+
+#[test]
+fn smf_division_boundaries_parse_and_export() {
+    // PPQN domain edges: 1 and 32767 (0x7FFF) are the SMF extremes.
+    for division in [1u16, 0x7FFF] {
+        let bytes = smf_file(
+            0,
+            division,
+            &[mtrk(&[
+                ev(0, &note_on(0, 60, 100)),
+                ev(1, &note_off(0, 60, 64)),
+                ev(0, &eot()),
+            ])],
+        );
+        let doc = parse_smf(&bytes).unwrap();
+        assert_eq!(doc.division, u32::from(division));
+        assert_eq!(doc.paired_notes().unwrap().len(), 1);
+
+        let mut c = controller();
+        apply(
+            &mut c,
+            ProjectOp::ImportMidiSmf {
+                document: doc.clone(),
+            },
+        );
+        let source = *c.live().smf_documents.keys().next().unwrap();
+        for out_div in [1u32, 0x7FFF] {
+            let file = export_smf(
+                c.live(),
+                &source,
+                &SmfExportOptions {
+                    format: SmfFormat::Format0,
+                    division: out_div,
+                },
+            )
+            .unwrap();
+            let reparsed = parse_smf(&file.bytes).unwrap();
+            assert_eq!(reparsed.division, out_div);
+        }
+    }
+}
