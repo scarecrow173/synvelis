@@ -313,7 +313,7 @@ run = "node tools/ci-summary.mjs gate"
 
 [tasks.test-ci-summary]
 description = "ci-summary gate の node:test スイート"
-run = "node --test tools/ci-summary.test.mjs"
+run = "node --test tools/ci-summary.test.mjs tools/document-locations.test.mjs"
 
 # Issue #167: consumer 側 reconcile 入口契約(共有 pin 単一性・mode 分離・
 # guard・入口 trigger・既存入口不変)を静的に pin する。
@@ -365,7 +365,7 @@ env = { CARGO_INCREMENTAL = '{% if env.MISE_ENV is defined and env.MISE_ENV == "
 
 [tasks.test-tracked-inputs]
 description = "Verify tracked lockfiles and local-only worktree boundaries"
-run = "node --test tools/tracked-inputs.test.mjs"
+run = "node --test tools/tracked-inputs.test.mjs tools/document-locations.test.mjs"
 
 [tasks.verify-full]
 description = "Standard workspace verification (current OS): format, check, lint, test"
