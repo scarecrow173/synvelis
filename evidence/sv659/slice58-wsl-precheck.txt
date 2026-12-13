@@ -1,0 +1,56 @@
+slice58 WSL live Kani workload precheck
+               total        used        free      shared  buff/cache   available
+Mem:            31Gi       4.8Gi        24Gi        45Mi       2.6Gi        26Gi
+Swap:          8.0Gi        81Mi       7.9Gi
+---
+your 131072x1 screen size is bogus. expect trouble
+  PID   RSS COMMAND         COMMAND
+ 7120 3871072 cbmc          cbmc --no-malloc-may-fail --no-undefined-shift-check --no-signed-overflow-check --nan-check --no-self-loops-to-assumptions --no-pointer-primitive-check --object-bits 16 --unwind 40 --sat-solver cadical --slice-formula /home/akiyoshi/.cache/al-formal-kani/src/target/kani/x86_64-unknown-linux-gnu/debug/build/al-media/74d86bd5aa7e18a0/out/al_media-74d86bd5aa7e18a0__RNvNtNtCsagM2MKksdvB_8al_media3wav6proofs43wav_decode_samples_len_reject_bounded_exact.out --verbosity 9 --json-ui
+ 4389 37760 find            find / -name goto-instrument -type f
+  636 24320 docker-desktop- /run/docker-desktop/docker-desktop-user-distro proxy --distro-name Ubuntu --docker-desktop-root /mnt/wsl/docker-desktop C:\Program Files\Docker\Docker\resources
+  196 18304 unattended-upgr /usr/bin/python3 /usr/share/unattended-upgrades/unattended-upgrade-shutdown --wait-for-signal
+   45 15060 systemd-journal /usr/lib/systemd/systemd-journald
+  148 12672 systemd-resolve /usr/lib/systemd/systemd-resolved
+    1 12248 systemd         /sbin/init
+  500 11392 systemd         /usr/lib/systemd/systemd --user
+  340 11264 systemd         /usr/lib/systemd/systemd --user
+ 6989  9668 kani-driver     cargo-kani kani -p al-media --tests --harness wav_decode_samples_len_reject_bounded_exact -Z stubbing
+  166  8320 systemd-logind  /usr/lib/systemd/systemd-logind
+  149  7680 systemd-timesyn /usr/lib/systemd/systemd-timesyncd
+   91  5632 systemd-udevd   /usr/lib/systemd/systemd-udevd
+  186  5632 rsyslogd        /usr/sbin/rsyslogd -n -iNONE
+  156  4864 dbus-daemon     @dbus-daemon --system --address=systemd: --nofork --nopidfile --systemd-activation --syslog-only
+  363  3968 bash            -bash
+  291  3840 login           /bin/login -f
+  528  3840 bash            -bash
+ 7434  3840 ps              ps -eo pid,rss,comm,args --sort=-rss
+ 7410  3660 (udev-worker)   (udev-worker)
+ 7411  3660 (udev-worker)   (udev-worker)
+ 7412  3660 (udev-worker)   (udev-worker)
+ 7427  3660 (udev-worker)   (udev-worker)
+ 7428  3660 (udev-worker)   (udev-worker)
+  341  3520 (sd-pam)        (sd-pam)
+  467  3456 login           /bin/login -f
+ 4380  3456 bash            bash -lc which goto-instrument goto-cc cbmc 2>/dev/null; ls ~/.kani/kani-0.68.0/bin/ 2>/dev/null | head; find / -name "goto-instrument" -type f 2>/dev/null | head -3
+ 6970  3456 bash            bash -lc echo Y2QgIiRIT01FLy5jYWNoZS9hbC1mb3JtYWwta2FuaS9zcmMiICYmIGVudiAtdSBHSVRfRElSIC11IEdJVF9XT1JLX1RSRUUgL3Vzci9iaW4vdGltZSAtdiBjYXJnbyBrYW5pIC1wIGFsLW1lZGlhIC0tdGVzdHMgLS1oYXJuZXNzIHdhdl9kZWNvZGVfc2FtcGxlc19sZW5fcmVqZWN0X2JvdW5kZWRfZXhhY3QgLVogc3R1YmJpbmc= | base64 -d | bash
+  503  3376 (sd-pam)        (sd-pam)
+ 6978  3328 bash            bash
+  155  2560 cron            /usr/sbin/cron -f -P
+ 6980  2176 cargo-kani      /home/akiyoshi/.cargo/bin/cargo-kani kani -p al-media --tests --harness wav_decode_samples_len_reject_bounded_exact -Z stubbing
+  180  1920 agetty          /sbin/agetty -o -p -- \u --noclear --keep-baud - 115200,38400,9600 vt220
+  190  1920 agetty          /sbin/agetty -o -p -- \u --noclear - linux
+    2  1792 init-systemd(Ub /init
+    9  1792 init            plan9 --control-socket 7 --log-level 4 --server-fd 8 --pipe-fd 10 --log-truncate
+ 4390  1664 head            head -3
+  454  1536 sh              sh
+  635  1292 Relay(636)      /init
+ 6979  1280 time            /usr/bin/time -v cargo kani -p al-media --tests --harness wav_decode_samples_len_reject_bounded_exact -Z stubbing
+  453  1036 Relay(454)      /init
+  452  1028 SessionLeader   /init
+  634  1028 SessionLeader   /init
+ 4379  1024 Relay(4380)     /init
+ 6969  1024 Relay(6970)     /init
+ 7433  1024 Relay(7434)     /init
+ 4378   896 SessionLeader   /init
+ 6968   896 SessionLeader   /init
+ 7432   896 SessionLeader   /init
