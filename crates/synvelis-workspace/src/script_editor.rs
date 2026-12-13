@@ -509,6 +509,13 @@ impl ScriptEditorDocument {
     pub fn edit(&mut self, text: impl Into<String>) {
         self.text = text.into();
         self.revision = SourceRevision(self.revision.0.saturating_add(1));
+        self.invalidate_analysis();
+    }
+
+    // Accepted rows belong to the exact source and definition pins.
+    // Keep pending requests so their late responses can be rejected.
+    fn invalidate_analysis(&mut self) {
+        self.diagnostics.clear();
         self.completions.clear();
         if matches!(self.status, ScriptAnalyzerStatus::Ready { .. }) {
             self.status = ScriptAnalyzerStatus::Dirty;
@@ -532,9 +539,7 @@ impl ScriptEditorDocument {
         if self.definitions.as_ref() != Some(&pins) {
             self.definitions = Some(pins);
             self.type_definitions = vec![injection.type_definition()];
-            if matches!(self.status, ScriptAnalyzerStatus::Ready { .. }) {
-                self.status = ScriptAnalyzerStatus::Dirty;
-            }
+            self.invalidate_analysis();
         }
     }
 
