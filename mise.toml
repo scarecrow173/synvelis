@@ -363,9 +363,14 @@ description = "Workspace-wide build; dev profile locally, CI Cargo profile when 
 run = 'cargo build --workspace --locked{% if env.MISE_ENV is defined and env.MISE_ENV == "ci" %} --profile ci{% endif %}'
 env = { CARGO_INCREMENTAL = '{% if env.MISE_ENV is defined and env.MISE_ENV == "ci" %}0{% else %}{{ env.CARGO_INCREMENTAL | default(value="1") }}{% endif %}' }
 
+[tasks.test-tracked-inputs]
+description = "Verify tracked lockfiles and local-only worktree boundaries"
+run = "node --test tools/tracked-inputs.test.mjs"
+
 [tasks.verify-full]
 description = "Standard workspace verification (current OS): format, check, lint, test"
 run = [
+  "mise run test-tracked-inputs",
   "mise run fmt-check",
   "mise run check-full",
   "mise run lint-full",

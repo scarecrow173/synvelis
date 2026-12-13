@@ -114,7 +114,7 @@ mise run setup
 - Workspace全体のメンバー・Feature・依存方向はルートの `Cargo.toml` と各 `crates/<name>/Cargo.toml` を正本とする。初期PoC時点のクレート一覧や依存DAGをこのファイルに固定しない。
 - Ruviform 依存は既定ブランチ追従の git 依存とし、解決 revision は `Cargo.lock` に記録する。特定 SHA の恒久的ハードコード・vendor コピーは禁止。
 - `ui/vendor/ruviform` は gitignore された生成物で、`.worktreeinclude` により worktree へそのままコピーされる。`Cargo.lock` の ruviform 解決 rev が変わる変更（pin 更新・`cargo update`・ブランチ切替）を取り込んだ後は `mise run sync-ui-deps` で lock rev へ再同期する。`check-ruviform-rev` の REV 不一致はこの stale vendor を検出した fail-closed であり、復旧は `sync-ui-deps` の再実行（synvelis#230）。
-- `Cargo.lock` は再現性のため追跡する。依存変更時は `mise exec -- cargo update -p <dependency>` 等で必要な範囲のlockfileを更新し、差分を確認する。
+- 依存変更時は `mise exec -- cargo update -p <dependency>` 等で必要な範囲のlockfileを更新し、差分を確認する。
 - `ruviform-media-core` の `Tick`/`TickDuration` は unchecked `Add`/`Sub` のみ公開。Synvelis 側の時間演算はすべてチェック付き（`checked_add`/`checked_sub`）で行い、同演算子の直接利用は lint 対象。
 - 通常の検証タスクは `mise.toml` を参照し、`mise run <task>` 経由で実行する。
 
@@ -122,9 +122,8 @@ mise run setup
 
 - APM依存パッケージ、対象エージェント、MCPの定義は `apm.yml` を正本とする。
 - 共通の開発支援パッケージをAPM経由で導入し、各パッケージの詳細な指示をこのファイルに複製しない。
-- `apm install` で依存関係を復元し、生成された `apm.lock.yaml` を確認してコミットする。
+- `apm install` で依存関係を復元し、生成された `apm.lock.yaml` の差分を確認する。
 - `apm.yml` を変更したら依存関係を再解決し、lockfileと生成物の整合性を確認する。
-- `apm_modules/`、各エージェント向けの配布生成物、およびSerena等のローカル状態はコミットしない。追跡する設定と生成物の区別は `.gitignore` を確認する。
 - APMで管理されるMCPは `apm.yml` に従って復元する。Serenaの起動にはmise管理下の実行環境を使用する。
 
 ## 開発フローとドキュメント
@@ -138,4 +137,3 @@ mise run setup
 - 明示的な依頼なく、履歴書き換え、強制push、ブランチ削除などの破壊的なGit操作を行わない。
 - 秘密情報、環境固有の認証情報、キャッシュやビルド生成物をコミットしない。
 - `.gitattributes` と `.gitignore` は共通ルールを保持し、言語別・製品固有の例外は必要になったときに追加する。
-- `mise.lock` と `apm.lock.yaml` は生成物であっても再現性のため追跡する。これらを他の一時生成物と混同しない。
