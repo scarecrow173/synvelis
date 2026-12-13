@@ -15,7 +15,7 @@ SHORT_TAIL_CHILDREN = [
     ("first_accepted", "TornTail", None, "1"),
 ]
 
-STACKED_BASE = "6d57971f7a5433740c8ec9e1d398aa3a2ab4f2ba"
+STACKED_BASE = "d5725f2d3482d81b94cef99b88d9b400518247da"
 
 
 def sha(path):
@@ -148,7 +148,7 @@ def main():
         "expected_base_head": STACKED_BASE,
         "current_head_at_freeze": head,
         "branch_at_freeze": branch,
-        "post_slice57_relevant_drift": "slice57（PR #991、T=7 系列）は merge 済みであり、origin/main は 6d57971f（PR #999 merge）である。前 Worker は rev 更新前の 4ac44b7b を base に少数 leg を実行したが、PR #999（ruviform pin a14dc135、Cargo.lock 変化）により無効化されたため、本 slice は rebase 後の merge 済み main 6d57971f を直接 base として全 lane を新規実行する（古い lockfile 基点の evidence は completion に使わず slice58-pre-rev/ へ退避）。coverage baseline は slice57 coverage audit の merged coverage（755行・550 Pass / 205 Required-or-NotRun / 0 Fail、PR #991 時点）を直接使う。journal.rs、formal_journal tests、tools/run-formal-kani.mjs、mise 定義に slice57 merge 以降の drift はなく、Cargo.lock のみが rev 更新で変化した。並行 Kani slice がなければ slice57 の coverage を baseline としてそのまま引き継ぐ",
+        "post_slice57_relevant_drift": "slice57（PR #991、T=7 系列）は merge 済みである。origin/main は d5725f2d（PR #1009 merge）で、間に PR #999（ruviform pin a14dc135）・#1002（c7f9ed8d）・#1005（050e469b）・#1006（60519d02）の rev 更新と SMF/import-races 系 feature merge を含む。本 slice の第1回 lane は base 6d57971f で全て Pass したが、lane 実行中に origin/main が 0cc5c9e5→d5725f2d へ進み Cargo.lock（measurement surface 内）が drift した。drift non-impact 証明（slice58-drift-non-impact.md、closure 6 crate ∩ upstream diff 3 crate = empty）を作成したが、Coordinator は固定点規律と前例（4ac44b7b→6d57971f の同種 lockfile rev 変更による lane 無効化）との一貫性を優先し、全 lane の再実行を指示した。第1回 base の artifact は slice58-base-6d57971f/ へ退避し、本 freeze は rebase 後の merge 済み main d5725f2d を直接 base として実施する。coverage baseline は slice57 coverage audit の merged coverage（755行・550 Pass / 205 Required-or-NotRun / 0 Fail、PR #991 時点）を直接使う。journal.rs、formal_journal tests、tools/run-formal-kani.mjs、mise 定義に slice57 merge 以降の drift はなく、Cargo.lock のみが rev 更新で変化した。並行 Kani slice がなければ slice57 の coverage を baseline としてそのまま引き継ぐ",
         "lease_state_at_freeze": "Dispatch の編集可能範囲は synvelis-gateway tests、docs/specs、docs/designs、docs/test-specs、evidence/sv659 であり、この slice の変更対象はその範囲に収まる。mise.toml、tools/run-formal-kani.mjs、CI、依存、Cargo.lock、solver導入は変更しない",
         "worker_start_live_kani_check": "evidence/sv659/slice58-wsl-precheck.txt。WSL available memory と top RSS を freeze 時に記録する。他 Kani slice、手動 CBMC と同時実行しない",
         "coverage_baseline": {

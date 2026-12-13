@@ -397,7 +397,7 @@ def main():
         "baseline_pass_rows": 550,
         "baseline_required_notrun_rows": 205,
         "baseline_fail_rows": 0,
-        "baseline_note": "merge 後の baseline は PR #991（slice57）merge 済み main の coverage、すなわち slice57 coverage audit の merged coverage 755行・550 Pass / 205 Required-or-NotRun / 0 Fail を直接使う。slice58 の対象選定と freeze は merge 済み origin/main 6d57971f（PR #999 merge。前 Worker が 4ac44b7b で実行した少数 leg は PR #999 の ruviform pin bump（Cargo.lock 変化）で無効化されたため、impl commit を rebase して全 lane を新規実行した。旧 base の artifact は slice58-pre-rev/ と slice58-pre-rev-runs.jsonl へ退避）で実施した。新たな historical artifact correction はない",
+        "baseline_note": "merge 後の baseline は PR #991（slice57）merge 済み main の coverage、すなわち slice57 coverage audit の merged coverage 755行・550 Pass / 205 Required-or-NotRun / 0 Fail を直接使う。slice58 の対象選定と freeze は merge 済み origin/main d5725f2d（PR #1009 merge）で実施した。前 Worker が 4ac44b7b で実行した少数 leg は PR #999 の ruviform pin bump（Cargo.lock 変化）で無効化され slice58-pre-rev/ へ退避、第1回完走 lane は base 6d57971f で全 Pass したが lane 実行中の origin/main drift（ruviform pin a14dc135→60519d02、Cargo.lock 変化）により固定点規律上無効化され slice58-base-6d57971f/ へ退避したうえで impl commit を rebase して全 lane を新規実行した。新たな historical artifact correction はない",
         "replacement_parent_rows": 19,
         "replacement_child_rows": 57,
         "merged_rows": rows,
@@ -616,7 +616,7 @@ def main():
     distinct_heads = sorted({row.get("target_sha") for row in slice58_entries if row.get("target_sha")})
     dirty_rows = [row.get("context") for row in slice58_entries if row.get("measurement_surface_dirty") and not row.get("context", "").startswith("slice58-mutant-")]
 
-    concurrency_note = "全 lane を serial（KANI_JOBS=1・同時1 stream）で実行した。freeze 時の WSL precheck（`slice58-wsl-precheck.txt`）では WSL は 31 GiB 中 available 約30 GiB で競合 Kani lane は観測されなかったが、lane 実行中に audio-lens リポジトリの al-media Kani lane（cbmc 1 stream、synvelis とは別 product の検証）の併走を process 一覧で確認した。併走時間帯に重い regression leg 3件が external CBMC timeout（300 秒 process budget 超過）で NotRun となり、solo rerun で Pass した。新規57 child は併走の影響を受けず全件 Pass で、p04_t06 first_accepted のみ Verification Time 283.4 秒の境界近傍観測があり cost-isolation メモで solo rerun（77.6 秒）との比較を記録した。他 lane との干渉による timeout・cost spike の有無は actual verdict に従う。"
+    concurrency_note = "全 lane を serial（KANI_JOBS=1・同時1 stream）で実行した。freeze 時の WSL precheck（`slice58-wsl-precheck.txt`）で WSL available memory と top RSS を記録する。第1回 lane（base 6d57971f）では lane 実行中に audio-lens リポジトリの al-media Kani lane（cbmc 1 stream、synvelis とは別 product の検証）の併走を process 一覧で確認し、併走時間帯に重い regression leg 3件が external CBMC timeout で NotRun となり solo rerun で Pass、p04_t06 first_accepted は Verification Time 283.4 秒の境界近傍観測があった（詳細は slice58-base-6d57971f/ の退避 artifact と slice58-drift-non-impact.md）。その後の固定点規律に基づく全 lane 再実行（base d5725f2d）での併走・timeout・cost の有無は actual verdict に従う。"
     report = f"""# slice58 report — K-GJ-01 gateway replay proof decomposition (T=6 series completion)
 
 生成時刻: {now}
@@ -625,7 +625,7 @@ def main():
 
 slice58 では、fixed-length short-tail（`T < 16`）の残り19 parent `trailing::p18::t06`（n=44）から `trailing::p00::t06`（n=26）まで全19件（いずれも medium cost risk）を、既存 `short_tail_outcomes!` macro invocation の追加だけで first outcome shard へ coverage-preserving に分解した。T=6 系列（P00〜P18）の残り全件であり、分解・直接 Pass 済みの parent はない。本 slice の57 child がすべて Pass すれば T=6 系列は slice34 の T=15 系列、slice48 の T=8 系列、slice49 の T=14 系列、slice50 の T=0 系列、slice51 の T=19 header-only 系列、slice52 の T=13 系列、slice53 の T=12 系列、slice54 の T=11 系列、slice55 の T=10 系列、slice56 の T=9 系列、slice57 の T=7 系列に続く完結系列となる。helper、oracle、wire format、wire 検査順、production seam、`unwind=48` は変更していない。solver attribute、solver 導入、runner solver 入口変更はない。
 
-slice57（PR #991、T=7 系列）は merge 済みであり、本 slice は merge 後の origin/main 6d57971f（PR #999 の ruviform pin bump で Cargo.lock が変化）を直接 base として lane を実行した。対象 parent は重複しない。coverage baseline は slice57 coverage audit の merged coverage（755行・550 Pass / 205 Required-or-NotRun / 0 Fail、PR #991 時点）をそのまま引き継ぐ。
+slice57（PR #991、T=7 系列）は merge 済みであり、本 slice は merge 後の origin/main d5725f2d（PR #1009 merge。PR #999/#1002/#1005/#1006 の ruviform pin 更新と feature merge を含む）を直接 base として lane を再実行した。第1回 lane は base 6d57971f で全 Pass したが、lane 実行中の origin/main drift により固定点規律上無効化され、全 lane を新 base でやり直した（drift non-impact 証明は slice58-drift-non-impact.md、旧 base artifact は slice58-base-6d57971f/）。対象 parent は重複しない。coverage baseline は slice57 coverage audit の merged coverage（755行・550 Pass / 205 Required-or-NotRun / 0 Fail、PR #991 時点）をそのまま引き継ぐ。
 
 K-GJ-01 全域、44 byte 超、cap 近傍、allocation failure、file/FS/recovery、Authorization/Recovery、製品全体保証、全域 Sync Commit はこの slice の保証範囲外である。今回の保証は固定長入力の short-tail outcome shard と selective regression に限る。
 
@@ -640,7 +640,7 @@ K-GJ-01 全域、44 byte 超、cap 近傍、allocation failure、file/FS/recover
 
 ## coverage accounting
 
-baseline は slice57 coverage audit の merged coverage 755 rows・550 Pass / 205 Required-or-NotRun / 0 Fail（PR #991 時点）を直接使う。slice58 の対象選定と freeze は merge 済み origin/main 6d57971f で実施した。新たな historical artifact correction はない。
+baseline は slice57 coverage audit の merged coverage 755 rows・550 Pass / 205 Required-or-NotRun / 0 Fail（PR #991 時点）を直接使う。slice58 の対象選定と freeze は merge 済み origin/main d5725f2d で実施した。新たな historical artifact correction はない。
 
 親19行を外し子57行を加える。actual verdict に従う merged coverage は {rows} rows・{pass_rows} Pass / {required_notrun} Required-or-NotRun / {fail_count} Fail で、short-tail Required/NotRun は {remaining_short_tail} 件、header-only（T16〜T19 fixed-length parent）Required/NotRun は {remaining_header_only} 件である。親/子/diagnostic run、solo rerun、control、solver probe、mutation run は coverage に二重計上しない。
 
@@ -687,7 +687,7 @@ Kani lane と native lane は measurement surface を commit 済み HEAD に固�
 - K-GJ-01 全域は Required / NotRun。T=1〜T=5 の short-tail と T=16〜T=18 の header-only 残り、T=20〜T=24 の second-frame 領域に残余 parent がある。T=6 系列は本 slice で完結（全件 Pass 時）、T=7 系列は slice57（PR #991、merge 済み）、T=9 系列は slice56（PR #990、merge 済み）、T=10 系列は slice55（PR #989、merge 済み）、T=11 系列は slice54（PR #988、merge 済み）、T=12 系列は slice53（PR #987、merge 済み）、T=13 系列は slice52（PR #985、merge 済み）、T=19 系列は slice51（PR #984、merge 済み）、T=0 系列は slice50（PR #981、merge 済み）、T=14 系列は slice49（PR #980、merge 済み）、T=8 系列は slice48（PR #979、merge 済み）、T=15 系列は slice34 で完結済み。
 - 19 parent は medium cost risk であり、300秒境界近傍または timeout が出た場合の再発リスクは actual verdict に従って残る。
 - slice37 で採用済みの p12_t00 accepted kissat は solver-specific cost への既存依存であり、slice58 では変更していない。
-- coverage baseline は slice57 merged coverage（755 rows・550 Pass / 205 Required-or-NotRun / 0 Fail）で再計上済み。target audit の freeze 記録は merge 済み origin/main 6d57971f のものとして保持する。
+- coverage baseline は slice57 merged coverage（755 rows・550 Pass / 205 Required-or-NotRun / 0 Fail）で再計上済み。target audit の freeze 記録は merge 済み origin/main d5725f2d のものとして保持する。
 - cost 支配因は未確定であり、runner の solver 入口、cause classifier、exact peak memory 計測は lease 外の整備残件である。
 - docs index は Coordinator が統合時に整備する。
 - 全域 Sync Commit は K-GJ-01 が全域 Pass しない限り更新しない。

@@ -6,7 +6,7 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
 EV = ROOT / "evidence" / "sv659"
-VERIFIED_HEAD = "12e1723c40f19abf519cd7feb0d610d68b67e81e"
+VERIFIED_HEAD = "6a4b3dceb73968810a2288e3a59bd35e77a49321"
 
 
 def git(*args):
@@ -78,7 +78,7 @@ def main():
 
 ## Why
 
-K-GJ-01 の trailing fixed-length short-tail（`T < 16`）分解を進め、slice57 merge 後に coverage 上 Required/NotRun のまま残っていた T=6 系列（P00〜P18、19 parent）を coverage-preserving に outcome shard へ置き換える。T=6 系列はこれで完結系列となる（T=15 は slice34、T=8 は slice48、T=14 は slice49、T=0 は slice50、T=19 header-only は slice51、T=13 は slice52、T=12 は slice53、T=11 は slice54、T=10 は slice55、T=9 は slice56、T=7 は slice57 で完結済み）。slice57（PR #991）は merge 済みであり、本 slice は merge 後の origin/main 6d57971f（PR #999 の ruviform pin bump で Cargo.lock が変化）を直接 base として lane を再実行した。対象 parent は重複しない。Issue #659 は umbrella なので、この PR では close しない。
+K-GJ-01 の trailing fixed-length short-tail（`T < 16`）分解を進め、slice57 merge 後に coverage 上 Required/NotRun のまま残っていた T=6 系列（P00〜P18、19 parent）を coverage-preserving に outcome shard へ置き換える。T=6 系列はこれで完結系列となる（T=15 は slice34、T=8 は slice48、T=14 は slice49、T=0 は slice50、T=19 header-only は slice51、T=13 は slice52、T=12 は slice53、T=11 は slice54、T=10 は slice55、T=9 は slice56、T=7 は slice57 で完結済み）。slice57（PR #991）は merge 済みであり、本 slice は merge 後の origin/main d5725f2d（PR #1009 merge。PR #999/#1002/#1005/#1006 の ruviform pin 更新を含む）を直接 base として lane を再実行した。第1回 lane は base 6d57971f で全 Pass したが lane 実行中の origin/main drift により固定点規律上無効化され、全 lane を新 base でやり直した（旧 base artifact は `evidence/sv659/slice58-base-6d57971f/`）。対象 parent は重複しない。Issue #659 は umbrella なので、この PR では close しない。
 
 ## What changed
 
@@ -133,7 +133,7 @@ $ {diff_command}
 {diff_output}
 ```
 
-lane 実行後に origin/main が `0cc5c9e5` へ進み、`Cargo.lock` の ruviform pin が `a14dc135`→`60519d02` へ drift した。measurement surface の `synvelis-gateway` 依存 closure に含まれる ruviform crate は6件（audio-core/graph/io-file/media-core/plugin-core/video-core）であり、upstream diff が触れた crate（audio-plugin-bridge/plugin-dock-test/plugin-test-vst3+evidence）との積は empty であることを `evidence/sv659/slice58-drift-non-impact.md` で証明した。merge 時に main 側 `Cargo.lock` を取り込むが、compiled code への影響はないと証明済みのため lane 再実行は行わない。
+lane 実行後に origin/main が `0cc5c9e5`→`d5725f2d` へ進み、`Cargo.lock` の ruviform pin が `a14dc135`→`60519d02` へ drift した。measurement surface の `synvelis-gateway` 依存 closure に含まれる ruviform crate は6件（audio-core/graph/io-file/media-core/plugin-core/video-core）であり、upstream diff が触れた crate（audio-plugin-bridge/plugin-dock-test/plugin-test-vst3+evidence）との積は empty であることを `evidence/sv659/slice58-drift-non-impact.md` で証明した。しかし固定点規律と前例（`4ac44b7b`→`6d57971f` の同種 lockfile rev 変更による lane 無効化）との一貫性を優先する Coordinator 判断により、影響分析の結果に関わらず全 lane を base `d5725f2d` で再実行した。
 
 ### Mutation
 
@@ -147,7 +147,7 @@ lane 実行後に origin/main が `0cc5c9e5` へ進み、`Cargo.lock` の ruvifo
 
 - K-GJ-01 全域は Required / NotRun で、T=1〜T=5 の short-tail と T=16〜T=18 の header-only 残り、T=20〜T=24 の second-frame 領域に残余 parent がある（short-tail 残 {audit['remaining_short_tail_required_notrun']} 件、header-only T16〜T19 残 {audit['remaining_header_only_required_notrun']} 件）。T=6 系列（P00〜P18）は本 slice で完結、T=7 系列は slice57（PR #991、merge 済み）、T=9 系列は slice56（PR #990、merge 済み）、T=10 系列は slice55（PR #989、merge 済み）、T=11 系列は slice54（PR #988、merge 済み）、T=12 系列は slice53（PR #987、merge 済み）、T=13 系列は slice52（PR #985、merge 済み）、T=19 系列は slice51（PR #984、merge 済み）、T=0 系列は slice50（PR #981、merge 済み）、T=14 系列は slice49（PR #980、merge 済み）、T=8 系列は slice48（PR #979、merge 済み）、T=15 系列は slice34 で完結済み。全域 Sync Commit は更新しない。
 - 19 parent は medium cost risk。cost の支配因と runner full cause classifier、exact peak memory 計測、solver CLI 入口は lease 外残件である。
-- coverage accounting は slice57 merged coverage（755/550/205、PR #991 merge 済み）を baseline に {audit['merged_rows']}/{audit['merged_pass_rows']}/{audit['merged_required_notrun_rows']} へ更新済み。target audit の freeze 記録は merge 済み origin/main 6d57971f のものとして保持する。
+- coverage accounting は slice57 merged coverage（755/550/205、PR #991 merge 済み）を baseline に {audit['merged_rows']}/{audit['merged_pass_rows']}/{audit['merged_required_notrun_rows']} へ更新済み。target audit の freeze 記録は merge 済み origin/main d5725f2d のものとして保持する。
 - docs index は Coordinator が統合時に整備する。
 """
     (EV / "slice58-pr-body.md").write_text(body, encoding="utf-8", newline="\n")
