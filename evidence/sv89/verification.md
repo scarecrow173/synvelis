@@ -296,3 +296,107 @@ drain を行う形に追随。新規 8 test が job lane を固定:
 - direct `op_library_action` 経路は `DirectJobDrive` で
   progress event を発行しない — progress は ledger
   projection（`stage`/`progress`）経由でのみ観測可能。
+
+## ALIB-05-MW1 two-window concurrent-import CAS lane（2026-12-13、追記）
+
+Slice: `LIB-IMPORT-07 multiple windows` 残件へ向けた
+headless two-window concurrent-import CAS/recovery の
+characterize。2 つの `AssetLibrary` view が別
+`NativeShell`+`FakeDriver` window で 1 project を共有し、
+2 つの distinct gated import が `commit-pending` に並ぶ
+とき、reconcile が一方を `committed-live`・他方を typed
+`stale-revision` にし、origin window の `import.rebase`+
+`import.retry` が完遂して両 window が同一
+`syn.library.jobs` を読む契約を test-first で固定。
+**契約は既に成立しており violated invariant は無い**
+— production 変更を伴わない pure characterization。
+fixture 追加は `FakeProvider::with_asset_bytes`（provider
+ごとの distinct bytes で content-addressed blob
+destination を分離）のみ。HEADLESS ONLY — 実 OS
+window 2 面・GUI-L2（#114）・実 provider（#91）・
+v5 real-data（#86）は対象外。
+
+### Environment
+
+||| Field | Value |
+||| --- | --- |
+||| Synvelis commit | `9b3a70c0e644fb651f94f8b396ab74f9b565357b`（branch `scarecrow173/sv89-mw1-import-cas` base = origin/main HEAD）+ this change set |
+||| OS | Windows (win32), NTFS |
+||| Toolchain | rustc 1.99.1（mise managed; CI pin 1.99.0 in mise.ci.toml） |
+||| Cargo.lock Ruviform SHA | 変更なし |
+||| Provider / Import ports | scripted in-memory `FakeProvider`×2（`with_asset_bytes` で distinct bytes）+ `Gate`/`GatePublisher` gate fixture（`tests/common/library.rs`）・temp-dir `ImportStore` + `LocalBlobDir` + `StagedBlobPublisher`。network/credential/実データ不使用 |
+
+### Commands run (canonical = mise)
+
+||| Command | Exit | Result |
+||| --- | --- | --- |
+||| `mise run fmt-check` | 0 | pass |
+||| `mise run check synvelis-app` | 0 | pass（`cargo check --locked --all-targets -p synvelis-app`） |
+||| `mise run lint synvelis-app` | 0 | pass（`cargo clippy --locked --all-targets -p synvelis-app -- -D warnings`、warning 0。`too_many_lines` は `#[allow]` で sequential scenario を明示） |
+||| `mise run test synvelis-app` | 0 | pass — 全 suite green。`library_native_mount` 9/9（新規 MW1 test 含む・default feature lane） |
+||| `mise run test-rt` | 0 | pass — `cargo test --workspace --locked rt_` 全 green |
+||| `mise run check-headless-deps` | 0 | pass — "no GUI framework deps in 12 headless crates" |
+||| `mise run check-app-uitest` | 0 | pass（`--features uitest`） |
+||| `mise run lint-app-uitest` | 0 | pass |
+||| `mise run test-app-uitest` | 0 | pass — `library_native_mount` 10/10（uitest-gated `uitest_adapter_pushes_refreshed_library_spec` + MW1 test を含む全 10 件・default lane は gated test を除く 9/9）。初回実行は GPUI test binary 並列 link の linker OOM（`LNK1102`・環境 resource 制約）で fail → `CARGO_BUILD_JOBS` 上限付き再実行で green。件数は 2026-12-13 の再実行で確認（`Running tests\library_native_mount.rs` → `running 10 tests` → `test result: ok. 10 passed; 0 failed`） |
+||| `mise run check-app-native` | 0 | pass（`cargo check -p synvelis-app --features native --all-targets`。`proc-macro-error2 v2.0.1` future-incompat は既存依存由来） |
+||| `mise run lint-app-native` | 0 | pass |
+||| `mise run build-app-native` | 0 | pass — `synvelis-native` binary link 成功 |
+||| `mise exec -- prek run --all-files` | 0 | pass — 全 hook green |
+
+production code（`synvelis-app`/`synvelis-workspace`）の
+変更は無いため `check/lint/test synvelis-workspace` は
+本 slice の対象外（workspace production fallback 未使用）。
+
+### MW1 test 写像（library_native_mount: default lane 9 件 / uitest lane 10 件）
+
+新規 1 test が契約を固定:
+
+- `two_windows_concurrent_imports_commit_one_and_stale_
+  the_other` — 2 view・2 `NativeShell`+`FakeDriver`
+  window・2 provider（distinct bytes）・2 import が
+  `commit-pending` に並ぶ。w2 の `syn.library.jobs` read
+  が 1 回の reconcile で `import-…07`→`committed-live
+  {revision:rev0+1,reused:false}`・`import-…1048576`→
+  `stale-revision{expected:rev0,actual:rev0+1}` を投影。
+  w3 の同 op が byte-identical な ledger を返し、
+  per-view surface は各 spawning view に materialize。
+  w3 の `import.rebase`+`import.retry` が `committed-live
+  {revision:rev0+2,reused:false}` に収束。最終 ledger は
+  両 window で一致、`asset_id`/`source_id` は distinct、
+  `syn.library.imports` の durable manifest 2 行は
+  `applied:true`/`stage:"committed"`、rebase 済み行の
+  `expected_project_revision` は `rev0+1` を保持。
+
+### NotRun（本 slice・正直記録）
+
+- GUI-L2・実 OS window 2 面・実 provider/network/
+  credential・v5 real-data — #114/#91/#86 deferred。
+  headless の Pass を実 GUI 受入に昇格しない。
+- `mise run fmt`（`cargo fmt --all`）— 既知の
+  `os error 206`（Windows コマンド長制限）環境制約。
+  `mise run fmt-check`（batched rustfmt --check）が
+  pass で代替確認済み。
+- `test-full`/`verify-full` 等 Daily Full CI 委譲 lane。
+
+### Known limitation / residual finding（本 slice・正直記録）
+
+- **`reservation_floor` concurrent-submit race**:
+  `synvelis-library` の `reservation_floor` が sibling
+  staging dir/manifest の reserved raw を数えるため、
+  並行 submit で先に staging dir を作った job が floor
+  を吊り上げ、より小さい caller-chosen `import_id` の
+  job が `job-state` で失敗し得る（uitest lane で観測）。
+  `synvelis-library` は本 slice の変更 boundary 外のため
+  修正せず、test は submit 逐次化（先行 manifest の
+  durable 化を待機）+ 後続 `import_id` を `1<<20`
+  （`JOB_ID_BAND` scale）に置いて決定的にした。
+  import_id mint 経路の採番次第で実害の有無が変わる
+  ため別途 triage 推奨。
+- **same-digest publish `CreateNew` race**:
+  content-addressed blob destination（SHA-256 digest
+  由来）を同一 bytes の並行 import が共有すると
+  `PublishMode::CreateNew` で衝突し、敗者は
+  `recoverable{publish-failed}` terminal になる
+  （stat→publish の TOCTOU・retry の reuse 経路で収束）。
+  本 lane は provider ごとの distinct bytes で分離。

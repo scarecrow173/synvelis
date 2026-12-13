@@ -47,7 +47,8 @@ impl Read for ChanReader {
 }
 
 /// In-memory fake provider — browse/stat/pin/preview scripted,
-/// search optional, `open_pinned` streams [`ASSET_BYTES`] so the
+/// search optional, `open_pinned` streams [`ASSET_BYTES`] (or the
+/// [`FakeProvider::with_asset_bytes`] override) so the
 /// verified-import path can run end-to-end against temp-dir ports.
 pub struct FakeProvider {
     id: ProviderId,
@@ -61,6 +62,7 @@ pub struct FakeProvider {
     preview_gate: Option<Arc<Gate>>,
     pin_unsupported: bool,
     pinned_supported: bool,
+    asset_bytes: Vec<u8>,
 }
 
 impl FakeProvider {
@@ -110,7 +112,16 @@ impl FakeProvider {
             preview_gate: None,
             pin_unsupported: !pinnable,
             pinned_supported: pinnable,
+            asset_bytes: ASSET_BYTES.to_vec(),
         }
+    }
+
+    /// Overrides the bytes `open_pinned` streams — distinct content
+    /// per provider keeps concurrent imports on distinct content-
+    /// addressed blob destinations instead of racing `CreateNew`.
+    pub fn with_asset_bytes(mut self, bytes: &[u8]) -> Self {
+        self.asset_bytes = bytes.to_vec();
+        self
     }
 
     /// Gates `open_preview`'s byte stream on `gate` — the reader
@@ -233,7 +244,7 @@ impl AssetProvider for FakeProvider {
                 revision: RevisionKey::new("commit:abc123").unwrap(),
             },
             object_identity: ObjectIdentity::new("blob:test-asset").unwrap(),
-            expected_size: Some(ASSET_BYTES.len() as u64),
+            expected_size: Some(self.asset_bytes.len() as u64),
             digest_hint: None,
         })
     }
@@ -247,7 +258,7 @@ impl AssetProvider for FakeProvider {
             return Err(ProviderError::unsupported("open_pinned", "fake"));
         }
         let (tx, rx) = std::sync::mpsc::channel();
-        tx.send(ASSET_BYTES.to_vec()).unwrap();
+        tx.send(self.asset_bytes.clone()).unwrap();
         drop(tx);
         let slot = Arc::new(FetchSlot::new());
         Ok(PinnedRead {

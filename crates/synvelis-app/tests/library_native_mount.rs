@@ -23,6 +23,7 @@
 mod common;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use common::library::*;
@@ -37,6 +38,7 @@ use serde_json::{Value, json};
 
 use synvelis_app::screens::{MountSpec, PendingMount, mount_library_view};
 use synvelis_app::{MainScreenState, NativeShell, SynvelisApp};
+use synvelis_workspace::LibraryJobLedger;
 
 /// `view-{n}` wire id → `ViewInstanceId`, the same parse
 /// `synvelis-native::open_library_view` performs.
@@ -798,4 +800,334 @@ fn uitest_adapter_pushes_refreshed_library_spec() {
     );
     drop(pushes);
     let _ = std::fs::remove_dir_all(lib_root.parent().unwrap());
+}
+
+// ---------------------------------------------------------------------------
+// ALIB-05-MW1 — two windows, concurrent gated imports, CAS/recovery
+// (LIB-IMPORT-07 multiple windows, synvelis#89)
+// ---------------------------------------------------------------------------
+
+/// `syn.library.jobs` `jobs` array read through `window`'s intent
+/// channel — the reconcile-first cross-window ledger projection.
+fn jobs_on(
+    shell: &mut NativeShell,
+    driver: &mut FakeDriver,
+    window: WindowId,
+    id: &str,
+) -> Vec<Value> {
+    let (ok, data) = dispatch_op(shell, driver, window, id, "syn.library.jobs", json!({}));
+    assert!(ok, "syn.library.jobs must answer on {id}");
+    data.expect("jobs data")["jobs"]
+        .as_array()
+        .expect("jobs array")
+        .clone()
+}
+
+/// The ledger entry for `key` inside a [`jobs_on`] payload.
+fn ledger_entry(jobs: &[Value], key: &str) -> Value {
+    jobs.iter()
+        .find(|j| j["job_key"].as_str() == Some(key))
+        .cloned()
+        .unwrap_or_else(|| panic!("no ledger entry for {key}"))
+}
+
+/// `wait_job` for the shell lane — polls the reconcile-first
+/// `syn.library.jobs` surface until `key` reaches `done`.
+fn wait_job_on(
+    shell: &mut NativeShell,
+    driver: &mut FakeDriver,
+    window: WindowId,
+    ledger: &Arc<Mutex<LibraryJobLedger>>,
+    key: &str,
+) -> Value {
+    let key = key.to_string();
+    bounded_wait(
+        &format!("job {key} done"),
+        || {
+            jobs_on(shell, driver, window, "wait-jobs")
+                .iter()
+                .find(|j| j["job_key"].as_str() == Some(key.as_str()))
+                .filter(|j| j["state"].as_str() == Some("done"))
+                .cloned()
+        },
+        || raw_job_timeout_diagnostic(ledger, &key, "done"),
+    )
+}
+
+/// `ProviderId::new(2)` tagged form — the second fake provider each
+/// window's view selects so the two imports carry distinct content.
+const PROVIDER_TAG_B: &str = "provider-00000000000000000000000000000002";
+
+/// Second import's caller-chosen id — at the `JOB_ID_BAND` scale so it
+/// always exceeds the raw ids the band-seeded scratch draws reserve.
+const IMPORT_B: u64 = 1 << 20;
+
+/// Two `AssetLibrary` views on separate `NativeShell`+`FakeDriver`
+/// windows share one project. Two distinct gated imports both reach
+/// `commit-pending`; the next reconcile commits the lower-keyed one
+/// and types the other `stale-revision` — one atomic pass, no
+/// duplicate or corrupt commit. The origin window's `import.rebase` +
+/// `import.retry` then converges, and both windows keep reading the
+/// identical `syn.library.jobs` ledger throughout.
+#[allow(clippy::too_many_lines)] // sequential two-window scenario
+#[test]
+fn two_windows_concurrent_imports_commit_one_and_stale_the_other() {
+    let gate = Gate::new();
+    // Distinct bytes per provider — identical content would share one
+    // content-addressed blob destination and race `CreateNew` at
+    // publish instead of exercising the commit CAS under test.
+    let (mut app, dir) = app_with_import_gate(
+        "mw1-cas",
+        gate.clone(),
+        vec![
+            FakeProvider::new(1, true, true, true)
+                .with_asset_bytes(b"mw1-asset-bytes-for-window-a"),
+            FakeProvider::new(2, true, true, true)
+                .with_asset_bytes(b"mw1-asset-bytes-for-window-b"),
+        ],
+    );
+    let view_a = open_view(&mut app);
+    let view_b = open_view(&mut app);
+    let rev0 = app.workspace().session().revision().0;
+    // The raw ledger handle survives the app sealing into the shell —
+    // reads through it never reconcile, so both `commit-pending`
+    // entries stay observable before any commit lands.
+    let ledger = shared_job_ledger(&app);
+    let (mut shell, mut driver) = shell_harness(app);
+    let _main = ready_window(&mut shell, &mut driver);
+    let w2 = second_window(&mut shell, &mut driver);
+    let w3 = second_window(&mut shell, &mut driver);
+
+    // One AssetLibrary view per window — the two-window contract.
+    shell
+        .attach_view(&mut driver, w2, &view_a, &[])
+        .expect("attach view A");
+    shell
+        .attach_view(&mut driver, w3, &view_b, &[])
+        .expect("attach view B");
+    assert_eq!(shell.view_window(&view_a), Some(w2));
+    assert_eq!(shell.view_window(&view_b), Some(w3));
+
+    // Each view selects its own provider through its own window's
+    // intent channel — the same op surface a mounted control drives.
+    for (window, view, provider, tag) in [
+        (w2, view_a.as_str(), PROVIDER_TAG, "a"),
+        (w3, view_b.as_str(), PROVIDER_TAG_B, "b"),
+    ] {
+        for (op_id, action) in [
+            (
+                "provider-select",
+                json!({ "action": "provider.select", "provider": provider }),
+            ),
+            ("browse-refresh", json!({ "action": "browse.refresh" })),
+        ] {
+            let mut params = action;
+            params["view_id"] = json!(view);
+            let (ok, _) = dispatch_op(
+                &mut shell,
+                &mut driver,
+                window,
+                &format!("{tag}-{op_id}"),
+                "syn.library.action",
+                params,
+            );
+            assert!(ok, "{tag}-{op_id} must answer ok");
+        }
+    }
+
+    // Two distinct imports pinned to the same live revision — the CAS
+    // collision under test. Distinct providers/locators keep the blob
+    // destinations apart so both reach `commit-pending`.
+    //
+    // `reservation_floor` counts sibling staging dirs, so the submits
+    // are serialized: B's job must not run its floor scan until A's
+    // durable manifest exists, or a faster B could raise the floor
+    // past A's caller-chosen id and fail it `job-state`. B's id sits
+    // at the `JOB_ID_BAND` scale so it always exceeds the raw ids the
+    // band-seeded scratch draws reserve for A. The ledger keys order
+    // by import id, so A commits and B goes stale in one reconcile.
+    let import_a = 7_u64;
+    let key_a = import_key(import_a);
+    let key_b = import_key(IMPORT_B);
+    let (ok, _) = dispatch_op(
+        &mut shell,
+        &mut driver,
+        w2,
+        "submit-a",
+        "syn.library.action",
+        json!({
+            "view_id": view_a.as_str(),
+            "action": "import.submit",
+            "import_id": import_a,
+            "locator": "loc-a",
+            "expected_project_revision": rev0,
+            "allow_full_object": true,
+        }),
+    );
+    assert!(ok, "submit-a must answer ok");
+    // A's reservation is durable once its manifest lands on disk —
+    // only then is B's floor scan guaranteed to observe it.
+    let manifest_a = dir
+        .join("staging")
+        .join(format!("import-{import_a:032x}"))
+        .join("import-manifest.json");
+    bounded_wait(
+        "import A durable manifest",
+        || manifest_a.exists().then_some(()),
+        || format!("manifest {} never appeared", manifest_a.display()),
+    );
+    let (ok, _) = dispatch_op(
+        &mut shell,
+        &mut driver,
+        w3,
+        "submit-b",
+        "syn.library.action",
+        json!({
+            "view_id": view_b.as_str(),
+            "action": "import.submit",
+            "import_id": IMPORT_B,
+            "locator": "loc-b",
+            "expected_project_revision": rev0,
+            "allow_full_object": true,
+        }),
+    );
+    assert!(ok, "submit-b must answer ok");
+
+    // Release the publish gate — both workers run to their park
+    // boundary. The raw-ledger wait never reconciles, so both
+    // `commit-pending` entries are observed before any commit lands.
+    gate.open();
+    for key in [&key_a, &key_b] {
+        let diag_key = key.clone();
+        bounded_wait(
+            &format!("job {key} commit-pending"),
+            || {
+                raw_job(&ledger, key.as_str())
+                    .filter(|j| j["pending_commit"].as_bool() == Some(true))
+            },
+            || raw_job_timeout_diagnostic(&ledger, &diag_key, "pending_commit"),
+        );
+    }
+
+    // The first reconcile — dispatched on w2 — commits import 7 and
+    // types import 8 `stale-revision` in the same pass.
+    let jobs_first = jobs_on(&mut shell, &mut driver, w2, "jobs-first");
+    assert_eq!(jobs_first.len(), 2, "jobs: {jobs_first:?}");
+    let done_a = ledger_entry(&jobs_first, &key_a);
+    let done_b = ledger_entry(&jobs_first, &key_b);
+    assert_eq!(done_a["state"], "done", "{done_a}");
+    assert_eq!(done_b["state"], "done", "{done_b}");
+    assert_eq!(done_a["terminal"]["kind"], "committed-live", "{done_a}");
+    assert_eq!(done_b["terminal"]["kind"], "stale-revision", "{done_b}");
+    // The CAS facts: 7 committed at rev0+1; 8 was rejected against the
+    // moved live revision — expected/actual carried verbatim.
+    assert_eq!(done_a["terminal"]["revision"].as_u64(), Some(rev0 + 1));
+    assert_eq!(done_a["terminal"]["reused"].as_bool(), Some(false));
+    assert_eq!(done_b["terminal"]["expected"].as_u64(), Some(rev0));
+    assert_eq!(done_b["terminal"]["actual"].as_u64(), Some(rev0 + 1));
+
+    // Both windows read the identical ledger — one source of truth,
+    // never a per-window copy.
+    let jobs_w3 = jobs_on(&mut shell, &mut driver, w3, "jobs-w3");
+    assert_eq!(jobs_first, jobs_w3, "windows must read identical jobs");
+
+    // Per-view surfaces: each spawning view materializes its own
+    // terminal — committed-live on A, stale-revision on B.
+    let proj_a = proj_shell(&mut shell, &mut driver, w2, &view_a);
+    assert_eq!(proj_a["state"]["import"]["state"], "committed-live");
+    let proj_b = proj_shell(&mut shell, &mut driver, w3, &view_b);
+    assert_eq!(proj_b["state"]["import"]["state"], "stale-revision");
+    assert_eq!(proj_b["state"]["import"]["expected"].as_u64(), Some(rev0));
+    assert_eq!(proj_b["state"]["import"]["actual"].as_u64(), Some(rev0 + 1));
+
+    // The origin window rebases the stale intent to live and retries
+    // through the same op surface — `import.rebase` is synchronous,
+    // `import.retry` re-enters the job lane under the same key.
+    let (ok, _) = dispatch_op(
+        &mut shell,
+        &mut driver,
+        w3,
+        "rebase-b",
+        "syn.library.action",
+        json!({
+            "view_id": view_b,
+            "action": "import.rebase",
+            "import_id": IMPORT_B,
+            "expected_project_revision": rev0 + 1,
+        }),
+    );
+    assert!(ok, "import.rebase must answer ok");
+    let proj_b = proj_shell(&mut shell, &mut driver, w3, &view_b);
+    assert!(
+        proj_b["state"]["fault"].is_null(),
+        "rebase must not record a fault: {proj_b}"
+    );
+
+    let (ok, _) = dispatch_op(
+        &mut shell,
+        &mut driver,
+        w3,
+        "retry-b",
+        "syn.library.action",
+        json!({ "view_id": view_b, "action": "import.retry" }),
+    );
+    assert!(ok, "import.retry must answer ok");
+    let retried = wait_job_on(&mut shell, &mut driver, w3, &ledger, &key_b);
+    assert_eq!(retried["terminal"]["kind"], "committed-live", "{retried}");
+    assert_eq!(retried["terminal"]["revision"].as_u64(), Some(rev0 + 2));
+    assert_eq!(retried["terminal"]["reused"].as_bool(), Some(false));
+
+    // Post-retry both windows still read one identical ledger; the
+    // two committed-live receipts are distinct commits at consecutive
+    // revisions — no duplicate or corrupt commit remains.
+    let jobs_final_a = jobs_on(&mut shell, &mut driver, w2, "jobs-final-a");
+    let jobs_final_b = jobs_on(&mut shell, &mut driver, w3, "jobs-final-b");
+    assert_eq!(jobs_final_a, jobs_final_b);
+    assert_eq!(jobs_final_a.len(), 2, "jobs: {jobs_final_a:?}");
+    let final_a = ledger_entry(&jobs_final_a, &key_a);
+    let final_b = ledger_entry(&jobs_final_a, &key_b);
+    assert_eq!(final_a["terminal"]["kind"], "committed-live");
+    assert_eq!(final_b["terminal"]["kind"], "committed-live");
+    assert_eq!(final_a["terminal"]["revision"].as_u64(), Some(rev0 + 1));
+    assert_eq!(final_b["terminal"]["revision"].as_u64(), Some(rev0 + 2));
+    assert_ne!(
+        final_a["terminal"]["asset_id"],
+        final_b["terminal"]["asset_id"]
+    );
+    assert_ne!(
+        final_a["terminal"]["source_id"],
+        final_b["terminal"]["source_id"]
+    );
+
+    // The durable manifest truth agrees: both imports applied exactly
+    // once, the rebased one carrying the post-commit expectation.
+    let (ok, data) = dispatch_op(
+        &mut shell,
+        &mut driver,
+        w2,
+        "imports",
+        "syn.library.imports",
+        json!({}),
+    );
+    assert!(ok, "syn.library.imports must answer");
+    let imports = data.expect("imports data")["imports"]
+        .as_array()
+        .expect("imports array")
+        .clone();
+    assert_eq!(imports.len(), 2, "imports: {imports:?}");
+    for row in &imports {
+        assert_eq!(row["applied"].as_bool(), Some(true), "{row}");
+        assert_eq!(row["stage"].as_str(), Some("committed"), "{row}");
+    }
+    let rebased = imports
+        .iter()
+        .find(|r| r["import_id"] == json!(format!("import-{IMPORT_B:032x}")))
+        .expect("rebased import manifest row");
+    assert_eq!(
+        rebased["expected_project_revision"].as_u64(),
+        Some(rev0 + 1),
+        "rebase must persist the new expectation: {rebased}"
+    );
+
+    let _ = std::fs::remove_dir_all(dir);
 }
