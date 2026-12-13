@@ -45,6 +45,11 @@ fn manifest_file(dir: &Path, import_id: u64) -> PathBuf {
         .join("import-manifest.json")
 }
 
+fn manifest_json(dir: &Path, import_id: u64) -> Value {
+    serde_json::from_slice(&std::fs::read(manifest_file(dir, import_id)).expect("manifest bytes"))
+        .expect("manifest json")
+}
+
 fn asset_digest() -> String {
     ContentDigest::new(DigestAlgorithm::Sha256, &sha2::Sha256::digest(ASSET_BYTES)).to_string()
 }
@@ -517,6 +522,150 @@ fn same_key_targeted_retry_dedups_in_flight_without_duplicate_worker() {
 }
 
 #[test]
+fn inflight_rebase_is_rejected_and_post_done_rebase_still_converges() {
+    let gate = Gate::new();
+    let provider = Arc::new(FakeProvider::new(1, true, true, true));
+    let (mut app, dir) = app_with_publisher_arcs(
+        "inflight-rebase",
+        Arc::new(GatePublisher::new(gate.clone())),
+        vec![provider],
+    );
+    let proj = project_dir("inflight-rebase");
+    app.project_new(&proj.to_string_lossy(), Some("p"))
+        .expect("project_new");
+    let view = open_view(&mut app);
+    select_provider(&mut app, &view);
+    submit(&mut app, &view, 21);
+    wait_stage(&mut app, &import_key(21), "materializing");
+    assert_eq!(manifest_json(&dir, 21)["expected_project_revision"], 0);
+
+    // Move the live project while the worker holds its in-memory copy.
+    app.project_set_ppqn(&json!({
+        "old_ppqn": 960,
+        "new_ppqn": 480,
+        "policy": "exact",
+    }))
+    .expect("unrelated project edit");
+    assert_eq!(app.project_info()["revision"], 1);
+
+    let rejected = action_json(
+        &mut app,
+        &view,
+        json!({
+            "action": "import.rebase",
+            "import_id": 21,
+            "expected_project_revision": 1,
+        }),
+    );
+    assert_eq!(rejected["status"], "in-flight");
+    assert_eq!(
+        manifest_json(&dir, 21)["expected_project_revision"],
+        0,
+        "an in-flight rebase must not rewrite the durable manifest"
+    );
+
+    gate.open();
+    let stale = wait_job(&mut app, &import_key(21));
+    assert_eq!(stale["terminal"]["kind"], "stale-revision");
+    assert_eq!(stale["terminal"]["expected"], 0);
+    assert_eq!(stale["terminal"]["actual"], 1);
+    assert_eq!(project_import_counts(&app), (0, 0, 0));
+
+    action(
+        &mut app,
+        &view,
+        json!({
+            "action": "import.rebase",
+            "import_id": 21,
+            "expected_project_revision": 1,
+        }),
+    );
+    assert_eq!(manifest_json(&dir, 21)["expected_project_revision"], 1);
+    targeted_retry(&mut app, &view, 21);
+    let committed = wait_job(&mut app, &import_key(21));
+    assert_eq!(committed["terminal"]["kind"], "committed-live");
+    assert_eq!(committed["terminal"]["reused"], false);
+    assert_eq!(project_import_counts(&app), (1, 1, 1));
+    assert_eq!(app.project_info()["revision"], 2);
+
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&proj);
+}
+
+#[test]
+fn restored_noncommit_job_with_corrupt_manifest_is_not_resumable() {
+    let gate = Gate::new();
+    let provider = Arc::new(FakeProvider::new(1, true, true, true));
+    let (mut app, dir) = app_with_publisher_arcs(
+        "restore-corrupt",
+        Arc::new(GatePublisher::new(gate)),
+        vec![provider.clone()],
+    );
+    let proj = project_dir("restore-corrupt");
+    app.project_new(&proj.to_string_lossy(), Some("p"))
+        .expect("project_new");
+    let view = open_view(&mut app);
+    select_provider(&mut app, &view);
+    submit(&mut app, &view, 22);
+    wait_stage(&mut app, &import_key(22), "materializing");
+    app.project_save().expect("project_save");
+    std::fs::write(manifest_file(&dir, 22), "{not-json").expect("corrupt manifest");
+    drop(app);
+
+    let mut app2 = reopen_import_app_with(&dir, provider, Arc::new(StagedBlobPublisher));
+    app2.project_open(&proj.to_string_lossy())
+        .expect("project_open");
+    let restored = job(&mut app2, &import_key(22)).expect("restored job");
+    assert_eq!(restored["terminal"]["kind"], "failed");
+    assert_eq!(restored["terminal"]["reason"], "interrupted");
+    assert_ne!(restored["terminal"]["kind"], "recoverable");
+    let row = manifest_row(&mut app2, 22).expect("corrupt row still inspects");
+    assert_eq!(row["recovery"]["manifest_valid"], false);
+    assert_eq!(row["recovery"]["targeted_retry"], false);
+
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&proj);
+}
+
+#[test]
+fn restored_commit_pending_job_with_corrupt_manifest_is_not_resumable() {
+    let gate = Gate::new();
+    let provider = Arc::new(FakeProvider::new(1, true, true, true));
+    let (mut app, dir) = app_with_publisher_arcs(
+        "restore-corrupt-commit-pending",
+        Arc::new(GatePublisher::new(gate.clone())),
+        vec![provider.clone()],
+    );
+    let proj = project_dir("restore-corrupt-commit-pending");
+    app.project_new(&proj.to_string_lossy(), Some("p"))
+        .expect("project_new");
+    let view = open_view(&mut app);
+    select_provider(&mut app, &view);
+    submit(&mut app, &view, 23);
+    wait_stage(&mut app, &import_key(23), "materializing");
+    gate.open();
+    let parked = wait_raw_commit_boundary(&app, &import_key(23));
+    assert_eq!(parked["pending_commit"], true);
+    app.project_save().expect("project_save");
+    std::fs::write(manifest_file(&dir, 23), "{not-json").expect("corrupt manifest");
+    drop(app);
+
+    let mut app2 = reopen_import_app_with(&dir, provider, Arc::new(StagedBlobPublisher));
+    app2.project_open(&proj.to_string_lossy())
+        .expect("project_open");
+    let restored = job(&mut app2, &import_key(23)).expect("restored job");
+    assert_eq!(restored["terminal"]["kind"], "failed");
+    assert_eq!(restored["terminal"]["reason"], "interrupted");
+    assert_ne!(restored["terminal"]["kind"], "recoverable");
+    let row = manifest_row(&mut app2, 23).expect("corrupt row still inspects");
+    assert_eq!(row["recovery"]["manifest_valid"], false);
+    assert_eq!(row["recovery"]["targeted_retry"], false);
+
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&proj);
+}
+
+#[test]
 fn already_applied_targeted_retry_only_reuses_receipt() {
     let (mut app, dir) = app_with_import("already-applied");
     let proj = project_dir("already-applied");
@@ -527,13 +676,23 @@ fn already_applied_targeted_retry_only_reuses_receipt() {
     submit(&mut app, &view, 18);
     let first = wait_job(&mut app, &import_key(18));
     assert_eq!(first["terminal"]["kind"], "committed-live");
-    let revision = app.project_info()["revision"].clone();
+    let first_commit_revision = first["terminal"]["revision"].clone();
     let counts = project_import_counts(&app);
+    app.project_set_ppqn(&json!({
+        "old_ppqn": 960,
+        "new_ppqn": 480,
+        "policy": "exact",
+    }))
+    .expect("unrelated project edit");
+    let revision_after_edit = app.project_info()["revision"].clone();
+    assert_ne!(revision_after_edit, first_commit_revision);
 
     targeted_retry(&mut app, &view, 18);
     let second = wait_job(&mut app, &import_key(18));
     assert_eq!(second["terminal"]["kind"], "committed-live");
     assert_eq!(second["terminal"]["reused"], true);
+    assert_eq!(second["terminal"]["revision"], first_commit_revision);
+    assert_ne!(second["terminal"]["revision"], revision_after_edit);
     assert_eq!(
         second["terminal"]["asset_id"], first["terminal"]["asset_id"],
         "idempotent replay keeps the original asset identity"
@@ -543,7 +702,7 @@ fn already_applied_targeted_retry_only_reuses_receipt() {
         "idempotent replay keeps the original source identity"
     );
     assert_eq!(project_import_counts(&app), counts);
-    assert_eq!(app.project_info()["revision"], revision);
+    assert_eq!(app.project_info()["revision"], revision_after_edit);
 
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&proj);

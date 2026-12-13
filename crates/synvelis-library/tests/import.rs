@@ -171,9 +171,22 @@ fn replay_same_import_is_idempotent() {
     let first = run(&provider, &it, &tree, &mut c).expect("first");
     let assets = c.live().assets.len();
     let sources = c.live().sources.len();
+    // Move the live revision with an unrelated edit: a reuse receipt
+    // must still report the revision at which this import committed,
+    // not whatever revision the project happens to occupy now.
+    c.apply(Command {
+        expected_revision: c.live_revision(),
+        op: ProjectOp::AddTrack {
+            name: "unrelated".into(),
+        },
+    })
+    .unwrap();
+    assert_ne!(c.live_revision(), first.commit.revision);
 
     let second = run(&provider, &it, &tree, &mut c).expect("replay");
     assert!(second.reused);
+    assert_eq!(second.commit.revision, first.commit.revision);
+    assert_ne!(second.commit.revision, c.live_revision());
     assert_eq!(second.commit.asset_id, first.commit.asset_id);
     assert_eq!(second.commit.source_id, first.commit.source_id);
     assert_eq!(second.content_digest, first.content_digest);
@@ -2415,14 +2428,86 @@ fn subprocess_crash_during_publish_or_commit_resumes_across_processes() {
 
 // ── strict recovery-read API (synvelis#89) ───────────────────────
 
+fn rewrite_manifest_value(
+    path: &std::path::Path,
+    base: &[u8],
+    mutate: impl FnOnce(&mut serde_json::Value),
+) {
+    let mut value: serde_json::Value = serde_json::from_slice(base).expect("parse manifest");
+    mutate(&mut value);
+    fs::write(path, serde_json::to_vec_pretty(&value).unwrap()).expect("rewrite manifest");
+}
+
+fn corrupt_recovery_detail(store: &ImportStore, import_id: ImportId) -> String {
+    match read_import_recovery(store, import_id) {
+        Err(ImportRecoveryError::Corrupt { detail, .. }) => detail,
+        other => panic!("expected corrupt recovery read, got {other:?}"),
+    }
+}
+
+fn published_stale_fixture(
+    name: &str,
+    import_raw: u128,
+    payload: &[u8],
+) -> (
+    TempTree,
+    LocalFolderProvider,
+    ProjectController,
+    ImportIntent,
+) {
+    let tree = TempTree::new(name);
+    tree.write("payload.bin", payload);
+    let provider = LocalFolderProvider::new(pid(1), tree.path()).unwrap();
+    let mut c = controller();
+    c.apply(Command {
+        expected_revision: c.live_revision(),
+        op: ProjectOp::AddTrack {
+            name: "advance".into(),
+        },
+    })
+    .unwrap();
+    let it = intent(&provider, import_raw, "payload.bin", 0);
+    let err = run(&provider, &it, &tree, &mut c).unwrap_err();
+    assert!(
+        matches!(err, ImportError::StaleRevision { .. }),
+        "fixture must publish then hit stale revision, got {err:?}"
+    );
+    let jobs = inspect_imports(&store(&tree), c.live()).unwrap();
+    let job = jobs
+        .iter()
+        .find(|j| j.import_id == it.import_id)
+        .expect("published job row");
+    assert_eq!(job.stage, ImportStage::Published);
+    (tree, provider, c, it)
+}
+
+fn write_store_blob(store: &ImportStore, digest: &ContentDigest, bytes: &[u8]) {
+    let path = store.blob_path(digest);
+    fs::create_dir_all(path.parent().unwrap()).expect("blob parent");
+    fs::write(path, bytes).expect("write store blob");
+}
+
 #[test]
 fn recovery_read_returns_the_validated_manifest_intent() {
     let tree = TempTree::new("imp-recovery-read");
     tree.write("a.bin", b"recovery-read-bytes");
     let provider = LocalFolderProvider::new(pid(1), tree.path()).unwrap();
     let mut c = controller();
-    let it = intent(&provider, 301, "a.bin", 0);
-    run(&provider, &it, &tree, &mut c).expect("import");
+    c.apply(Command {
+        expected_revision: c.live_revision(),
+        op: ProjectOp::AddTrack { name: "A".into() },
+    })
+    .unwrap();
+    let track = c.live().tracks.keys().next().copied().unwrap();
+    c.apply(Command {
+        expected_revision: c.live_revision(),
+        op: ProjectOp::AddLane { track_id: track },
+    })
+    .unwrap();
+    let lane = c.live().lanes.keys().next().copied().unwrap();
+    let mut it = intent(&provider, 301, "a.bin", c.live_revision().0);
+    it.target = Some(dummy_target(track, lane));
+    let out = run(&provider, &it, &tree, &mut c).expect("import");
 
     let recovery = read_import_recovery(&store(&tree), it.import_id).expect("recovery read");
     let recovered = recovery.intent();
@@ -2433,7 +2518,135 @@ fn recovery_read_returns_the_validated_manifest_intent() {
     );
     assert_eq!(recovered.source, it.source);
     assert_eq!(recovered.target, it.target);
+    assert!(
+        recovered.target.is_some(),
+        "target must survive the round-trip"
+    );
+    assert_eq!(recovery.manifest.asset_id, out.commit.asset_id);
+    assert_eq!(recovery.manifest.source_id, out.commit.source_id);
+    assert_eq!(recovery.manifest.clip_id, out.commit.clip_id);
+    assert_eq!(
+        recovery.manifest.content_digest,
+        Some(sha256_of(b"recovery-read-bytes"))
+    );
+    assert_eq!(
+        recovery.manifest.byte_len,
+        b"recovery-read-bytes".len() as u64
+    );
     assert_eq!(recovery.manifest.stage, ImportStage::Committed);
+}
+
+#[test]
+fn recovery_read_rejects_pin_digest_size_and_identity_mismatches() {
+    let tree = TempTree::new("imp-recovery-pin-mismatch");
+    let payload = b"pin-relationship-bytes";
+    tree.write("a.bin", payload);
+    let provider = LocalFolderProvider::new(pid(1), tree.path()).unwrap();
+    let mut c = controller();
+    let it = intent(&provider, 304, "a.bin", 0);
+    run(&provider, &it, &tree, &mut c).expect("import");
+    let store = store(&tree);
+    let path = store.staging_dir(it.import_id).join("import-manifest.json");
+    let base = fs::read(&path).expect("manifest bytes");
+    let other = sha256_of(b"other-pin-relationship-bytes");
+
+    rewrite_manifest_value(&path, &base, |v| {
+        v["content_digest"] = serde_json::json!(other.to_string());
+    });
+    assert!(
+        corrupt_recovery_detail(&store, it.import_id).contains("measured digest"),
+        "content digest substitution must be rejected"
+    );
+
+    rewrite_manifest_value(&path, &base, |v| {
+        v["source"]["expected_size"] = serde_json::json!(payload.len() as u64 + 1);
+    });
+    assert!(
+        corrupt_recovery_detail(&store, it.import_id).contains("expected_size"),
+        "pin size mismatch must be rejected"
+    );
+
+    rewrite_manifest_value(&path, &base, |v| {
+        v["source"]["digest_hint"] = serde_json::json!(other.to_string());
+    });
+    assert!(
+        corrupt_recovery_detail(&store, it.import_id).contains("digest hint"),
+        "digest hint/proof mismatch must be rejected"
+    );
+
+    rewrite_manifest_value(&path, &base, |v| {
+        v["source"]["proof"]["token"]["digest"] = serde_json::json!(other.to_string());
+    });
+    assert!(
+        corrupt_recovery_detail(&store, it.import_id).contains("digest hint"),
+        "content-hash proof mismatch must be rejected"
+    );
+
+    rewrite_manifest_value(&path, &base, |v| {
+        v["source"]["object_identity"] = serde_json::json!(other.to_string());
+    });
+    assert!(
+        matches!(
+            read_import_recovery(&store, it.import_id),
+            Err(ImportRecoveryError::Corrupt { .. })
+        ),
+        "object identity inconsistency must be rejected"
+    );
+
+    fs::write(&path, &base).expect("restore manifest");
+    assert!(read_import_recovery(&store, it.import_id).is_ok());
+}
+
+#[test]
+fn published_manifest_cannot_substitute_another_valid_blob() {
+    let payload = b"original-published-bytes";
+    let (tree, provider, mut c, it) = published_stale_fixture("imp-substitute", 305, payload);
+    let store = store(&tree);
+    rebase_import(&store, it.import_id, c.live_revision(), c.live()).expect("rebase");
+    // The attacker-controlled edit names another *valid* store blob.
+    // The blob exists and matches the substituted digest, so a
+    // stat-only or blob-only check would commit the wrong content.
+    let q_bytes = b"substitute-published-bytes";
+    let q_digest = sha256_of(q_bytes);
+    write_store_blob(&store, &q_digest, q_bytes);
+    let path = store.staging_dir(it.import_id).join("import-manifest.json");
+    let base = fs::read(&path).expect("manifest bytes");
+    rewrite_manifest_value(&path, &base, |v| {
+        v["content_digest"] = serde_json::json!(q_digest.to_string());
+    });
+
+    assert!(
+        corrupt_recovery_detail(&store, it.import_id).contains("measured digest"),
+        "strict recovery read must reject the substitution"
+    );
+    let err = run(&provider, &it, &tree, &mut c).unwrap_err();
+    assert!(
+        matches!(err, ImportError::Corrupt { .. }),
+        "pipeline consumption must reject the substitution, got {err:?}"
+    );
+    assert!(!c.live().applied_imports.contains_key(&it.import_id));
+    assert_eq!(c.live().assets.len(), 0);
+}
+
+#[test]
+fn published_blob_bitrot_is_reverified_before_commit() {
+    let payload = b"published-bytes-before-bitrot";
+    let (tree, provider, mut c, it) = published_stale_fixture("imp-bitrot", 306, payload);
+    let store = store(&tree);
+    rebase_import(&store, it.import_id, c.live_revision(), c.live()).expect("rebase");
+    let digest = sha256_of(payload);
+    let blob_path = store.blob_path(&digest);
+    let mut rotted = fs::read(&blob_path).expect("published blob");
+    rotted[0] ^= 0xff;
+    fs::write(&blob_path, rotted).expect("bitrot blob");
+
+    let err = run(&provider, &it, &tree, &mut c).unwrap_err();
+    assert!(
+        matches!(err, ImportError::IntegrityMismatch { .. }),
+        "pre-commit byte verification must reject bitrot, got {err:?}"
+    );
+    assert!(!c.live().applied_imports.contains_key(&it.import_id));
+    assert_eq!(c.live().assets.len(), 0);
 }
 
 #[test]

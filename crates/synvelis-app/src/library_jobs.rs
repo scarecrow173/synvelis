@@ -7,8 +7,9 @@
 //! restores it at `syn.project.open` through the ledger's public API.
 //! Workers cannot survive a process restart, so entries that were
 //! in-flight land as *typed terminals* rather than fake in-flight
-//! states: an import job whose durable manifest exists → `recoverable`
-//! at the manifest's stage, a recorded user cancel → `cancelled`,
+//! states: an import job whose strictly valid durable recovery intent
+//! exists → `recoverable` at the manifest's stage, a recorded user
+//! cancel → `cancelled` with the same strict resumability evidence,
 //! everything else → `failed` with reason `interrupted`. `done`
 //! entries keep their recorded receipt verbatim.
 //!
@@ -20,7 +21,9 @@
 //! and the next `syn.library.*` reconcile replays it —
 //! `CommittedLive`, or the typed terminal (`stale-revision` when the
 //! live revision moved). A `commit-pending` entry whose manifest can
-//! no longer prove the intent keeps the sv643 `recoverable` degrade.
+//! no longer strictly prove the intent is not reinserted and degrades
+//! to `failed{interrupted}` rather than claiming recovery from the
+//! sidecar alone.
 
 use std::collections::BTreeMap;
 
@@ -114,24 +117,27 @@ impl SynvelisApp {
             tracing::warn!("library jobs sidecar names a different project — not restored");
             return Ok(());
         }
-        // Resumability evidence: which imports left a durable manifest.
-        // `inspect_imports` failing degrades to "no manifest provable" —
-        // entries then read `failed` rather than claiming a resume the
-        // store cannot show.
-        let manifests: BTreeMap<u128, ImportStage> = self
-            .library_import
-            .as_ref()
-            .and_then(|services| {
-                synvelis_library::inspect_imports(&services.store, project)
-                    .map_err(
-                        |e| tracing::warn!(error = %e, "inspect_imports failed during job restore"),
-                    )
-                    .ok()
-            })
-            .unwrap_or_default()
-            .into_iter()
-            .map(|j| (j.import_id.raw(), j.stage))
-            .collect();
+        // Resumability evidence: which imports left a strictly valid
+        // durable recovery intent. `inspect_imports` deliberately keeps
+        // unreadable manifests as rows so GC/reporting do not drop them;
+        // row presence is therefore only an enumeration mechanism here.
+        // Entries whose strict read fails degrade to `failed` rather
+        // than claiming a resume the store cannot prove.
+        let mut manifests: BTreeMap<u128, ImportStage> = BTreeMap::new();
+        if let Some(services) = self.library_import.as_ref() {
+            match synvelis_library::inspect_imports(&services.store, project) {
+                Ok(rows) => {
+                    for row in rows {
+                        if let Ok(recovery) = read_import_recovery(&services.store, row.import_id) {
+                            manifests.insert(row.import_id.raw(), recovery.manifest.stage);
+                        }
+                    }
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, "inspect_imports failed during job restore");
+                }
+            }
+        }
         // Replay intents for persisted `commit-pending` entries — the
         // durable manifest is the only place the intent survives (the
         // sidecar wire never carried it). Read before the ledger lock:
@@ -160,8 +166,8 @@ impl SynvelisApp {
 /// duplicate manifest filename/format validation. `None` (no services
 /// bound, unparseable `import_id`, missing/unreadable/foreign-id/
 /// unknown-format/corrupt manifest, or a manifest that never reached
-/// `Published`) keeps the sv643 `recoverable` degrade — only import-lane
-/// entries can owe a commit.
+/// `Published`) leaves the entry on the terminal restore path — only
+/// import-lane entries can owe a commit.
 fn pending_commit_intent(
     services: Option<&LibraryImportServices>,
     wire: &LibraryJobWire,
@@ -265,9 +271,9 @@ fn restore_job_entry(
 
 /// The terminal an in-flight entry lands as — the worker did not
 /// survive the restart, so the honest receipt is `cancelled` when a
-/// user cancel was already recorded, `recoverable` while a durable
-/// manifest exists for the import to converge through, `failed`
-/// otherwise.
+/// user cancel was already recorded, `recoverable` while a strictly
+/// valid durable manifest exists for the import to converge through,
+/// `failed` otherwise.
 fn recovery_terminal(
     wire: &LibraryJobWire,
     manifests: &BTreeMap<u128, ImportStage>,
@@ -276,16 +282,16 @@ fn recovery_terminal(
         "job {} was interrupted by a process restart before reaching a terminal",
         wire.job_key
     );
-    // A parked commit proves the durable manifest reached `Published`
-    // — the owed commit survives for a resubmit to land.
-    let manifest_stage = if wire.pending_commit {
-        Some(ImportStage::Published)
-    } else {
-        wire.import_id
-            .as_deref()
-            .and_then(|tagged| ImportId::from_tagged(tagged).ok())
-            .and_then(|id| manifests.get(&id.raw()).copied())
-    };
+    // `pending_commit` in the sidecar is only a claim made at save
+    // time. A strictly valid commit-pending manifest is reinserted
+    // before this terminal path; when resumability is projected here,
+    // it must come from the strict-read evidence map rather than the
+    // sidecar claim or lenient row presence.
+    let manifest_stage = wire
+        .import_id
+        .as_deref()
+        .and_then(|tagged| ImportId::from_tagged(tagged).ok())
+        .and_then(|id| manifests.get(&id.raw()).copied());
     if wire.cancel_requested {
         return LibraryJobTerminal::Cancelled {
             resumable: manifest_stage.is_some(),
@@ -306,9 +312,8 @@ fn recovery_terminal(
 }
 
 /// The `Recoverable.stage`/`Cancelled.stage` vocabulary — mirrors the
-/// workspace's private `ux_stage` mapping verbatim (synvelis-workspace
-/// is read-only for this slice; the strings are the durable-stage
-/// wording `import.retry` receipts already report).
+/// workspace's private `ux_stage` mapping verbatim (the strings are the
+/// durable-stage wording `import.retry` receipts already report).
 fn recovery_stage_name(stage: ImportStage) -> &'static str {
     match stage {
         ImportStage::Started => "fetching",

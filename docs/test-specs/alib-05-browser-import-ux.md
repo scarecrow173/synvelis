@@ -474,8 +474,10 @@ reconcile に委ねる job/commit split を headless に固定する。
 - Rule: job terminal は typed のまま潰れない — `committed-live`
   （receipt 全部・`reused` flag 付き）/`already-applied`/
   `cancelled{resumable,stage}`/`failed{reason,detail}`/
-  `recoverable{reason,stage,detail}`（durable manifest が stage に
-  残り `import.retry`/resubmit が完遂する）/`stale-revision
+  `recoverable{reason,stage,detail}`（runtime failure では worker
+  が到達した durable stage、restart recovery では strict に valid
+  な durable manifest がある場合だけ `import.retry`/resubmit が
+  完遂できる）/`stale-revision
   {expected,actual}`/`preview-ready`/`preview-plan`。
   provider 由来の terminal reason は `provider_kind_from_tag` で
   `state.fault` にも typed 着地し、同期経路の fault と区別が
@@ -875,19 +877,27 @@ job を再起動時に自動 resume しない。
 - Rule: `synvelis-library::read_import_recovery(store,
   import_id)` は durable manifest を 1 件だけ strict に読み、
   format version・embedded import id・target/reserved clip id・
-  stage と digest/byte length・publish evidence を検証する。
+  stage と digest/byte length・publish evidence・pin 内で検査
+  できる digest/size/object identity consistency を検証する。
   missing/corrupt/foreign-id/unknown-format/IO は typed error
   であり、receipt や commit を捏造しない。返す
   `ImportRecovery` は reserved ids を含む validated manifest を
   保持し、`intent()` は import id・`PinnedAssetRef`・target・
   expected revision をそのまま運び、新しい pin を mint しない。
+  `import_verified` も manifest 消費境界で同じ validation を
+  実行し、Published+ resume の commit 前には参照 blob bytes を
+  再読して digest/byte length を再検証する。
 - Rule: `import.retry` の optional `import_id` は additive な
   explicit target。省略時は従来どおり同 process の memory-only
   pending intent にだけ効く。`import_id` を持つ retry/rebase は
   manifest strict read に成功したときだけ pending intent を
-  adopt する。`import.rebase` は pending intent が無くても
-  explicit target の manifest intent を adopt でき、already
-  applied import は rebase しない。
+  adopt する。strict read は pin が客観的に検査できる digest/
+  size/object identity の矛盾も拒否する。`import.rebase` は
+  pending intent が無くても explicit target の manifest intent
+  を adopt できるが、same ledger key が non-Done の間は
+  `in-flight` で拒否され、受理済み rebase を worker の古い
+  in-memory manifest が上書きしない。already applied import は
+  rebase しない。
 - Rule: provider は manifest pin の
   `intent.source.asset.provider` から解決する。registry に無い
   provider は typed `unknown-provider` であり、選択中 provider
@@ -898,7 +908,9 @@ job を再起動時に自動 resume しない。
   同一 key の in-flight retry は `in-flight` dedup で二重
   worker を起こさない。already-applied import の retry は
   idempotent reuse receipt のみを返し、project mutation を
-  重複させない。
+  重複させない。reuse receipt の revision は現在の live
+  revision ではなく、元の commit が返した revision（manifest
+  base revision + 1）を示す。
 - Rule: `syn.library.imports` は single recoverable import を
   推測しない。wire contract を test で pin できる範囲に限り、
   各行へ `recovery:{manifest_valid,targeted_retry,
@@ -912,9 +924,13 @@ job を再起動時に自動 resume しない。
 - Rule: restored terminal は typed のまま。manifest が無い・
   corrupt・foreign-id・unknown-format・provider missing の
   retry は typed failure で終わり、project revision・asset/
-  source/clip 数・receipt/commit を変えない。`cancelled
-  {resumable:true}` の restored import は explicit targeted
-  retry を受け付ける。
+  source/clip 数・receipt/commit を変えない。restored job の
+  resumability は lenient row presence ではなく strict recovery
+  read の成功にだけ依存する。corrupt manifest を持つ restored
+  non-commit/commit-pending job は `Recoverable` または
+  `Cancelled{resumable:true}` を主張せず、valid な
+  `cancelled{resumable:true}` の restored import だけが explicit
+  targeted retry を受け付ける。
 
 ### Examples（targeted recovery lane、headless）
 
@@ -949,15 +965,33 @@ job を再起動時に自動 resume しない。
 - `same_key_targeted_retry_dedups_in_flight_without_duplicate_worker`
   — in-flight targeted retry への同 key retry が `in-flight`
   dedup になり、ledger entry と commit が 1 つに留まる。
+- `inflight_rebase_is_rejected_and_post_done_rebase_still_converges`
+  — non-Done job に対する rebase が manifest を書き換えず
+  `in-flight` で拒否され、worker が stale terminal に落ちた後の
+  rebase+retry だけが commit に収束する。
+- `restored_noncommit_job_with_corrupt_manifest_is_not_resumable` /
+  `restored_commit_pending_job_with_corrupt_manifest_is_not_resumable`
+  — save 時点では non-Done だった job・parked commit-pending job の
+  manifest を corrupt にして再開すると、restored terminal は
+  `failed{interrupted}` で `recoverable`/resumable を主張しない。
 - `already_applied_targeted_retry_only_reuses_receipt` —
   committed manifest への targeted retry が project を再変更せず
-  `reused:true` receipt を返す。
+  `reused:true` receipt を返す。unrelated edit で live revision
+  が進んだ後でも、receipt revision は元の commit revision を
+  示す。
 - `recovery_read_returns_the_validated_manifest_intent` /
   `recovery_read_has_typed_missing_corrupt_foreign_and_unknown_format_failures`
+  / `recovery_read_rejects_pin_digest_size_and_identity_mismatches`
   （`synvelis-library/tests/import.rs`）— strict read が validated
   manifest の reserved ids/digest/byte length を保持しつつ pin・
-  target・expected revision を intent へ再構成し、failure 分類を
-  library 層で固定する。
+  target・expected revision を intent へ再構成し、failure 分類と
+  pin digest/size/object identity mismatch を library 層で固定
+  する。
+- `published_manifest_cannot_substitute_another_valid_blob` /
+  `published_blob_bitrot_is_reverified_before_commit` —
+  Published+ resume が valid な別 blob を指す digest 差替えを
+  strict validation で拒否し、manifest と blob path が一致して
+  いても bitrot した bytes を commit 前再検証で拒否する。
 
 ### Guarantees / Non-goals（targeted recovery lane）
 

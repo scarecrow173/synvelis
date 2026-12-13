@@ -115,13 +115,23 @@ manifest を単一 import について厳密に検証して recovery intent
   `read_import_recovery(store, import_id)` を追加した。reader は
   manifest を 1 件だけ読み、format version、embedded import id、
   target/reserved clip id、stage と digest/byte length、publish
-  evidence の関係を検証する。missing/corrupt/foreign-id/
+  evidence に加えて、pin が客観的に検査できる関係
+  （`digest_hint`・`ContentHash` proof・content-addressed
+  object identity と measured digest、`expected_size` と byte
+  length）を検証する。missing/corrupt/foreign-id/
   unknown-format/IO は別 typed error で、receipt や commit を
   合成しない。`ImportRecovery::intent()` は manifest の pin・
   target・expected revision をそのまま返し、pin も id も新規
   発行しない。`rebase_import` は manifest 読解をこの API に
   委譲し、検証済み manifest の `expected_project_revision` だけを
-  書き換える。
+  書き換える。`import_verified` 自身も既存 manifest の消費境界で
+  同じ strict validation を実行するため、caller-side precheck や
+  direct replay が検証を迂回しない。commit 前には Published+
+  resume でも content-addressed path を stat するだけでなく blob
+  bytes を再読し、digest と byte length を再検証する。already
+  applied replay の receipt revision は現在の live revision では
+  なく、successful commit の base revision + 1（`apply` が返した
+  元の revision）を再構成する。
 - `crates/synvelis-workspace/src/library_ui.rs`:
   `LibraryAction::ImportRetry` に optional `import_id` を追加した。
   省略時は従来の pending-intent replay、指定時は strict manifest
@@ -131,30 +141,44 @@ manifest を単一 import について厳密に検証して recovery intent
   `provider_for(ProviderId)` に集約し、recovery は selected
   provider ではなく pin の provider id を引く。job 化前の
   `prepare_import_retry` も同じ adoption/provider 規則を使う。
+  ledger には read-only の `is_in_flight` 判定を追加し、action
+  layer が job を登録せずに overlap を拒否できるようにした。
 - `crates/synvelis-app/src/ui_ops.rs`: explicit `import_id` を
   parse して deterministic ledger key `import:<tagged>` を作り、
   `prepare_import_retry` へ渡す。same-key in-flight は既存
   `LibraryJobBegin::InFlight` のまま dedup し、worker を二重に
-  起こさない。`syn.library.imports` には additive な
-  `recovery:{manifest_valid,targeted_retry,targeted_rebase,
-  rebase_required,job_in_flight}` を投影する。single recoverable
-  import の推測や implicit target 化はしない。
+  起こさない。`import.rebase` も同じ key が non-Done の間は
+  `in-flight` で拒否し、worker が持つ古い in-memory manifest が
+  受理済み rebase を上書きする race を防ぐ。`syn.library.imports`
+  には additive な `recovery:{manifest_valid,targeted_retry,
+  targeted_rebase,rebase_required,job_in_flight}` を投影する。
+  single recoverable import の推測や implicit target 化はしない。
 - `crates/synvelis-app/src/library_jobs.rs`: sv646 の
   `pending_commit` intent 再構成を `read_import_recovery` 経由に
   置き換え、app 側の manifest filename/format mirror を削除した。
-  `Published` 未満または strict read に失敗する manifest は従来
-  どおり `recoverable` degrade で、receipt を捏造しない。
+  `Published` 未満または strict read に失敗する manifest は live
+  commit-pending replay に使わず、receipt を捏造しない。
+  commit-pending を含む restored job についても、resumability は
+  sidecar の claim や lenient row presence ではなく import ごとの
+  strict recovery read に成功した場合だけ true になる。corrupt/
+  foreign/missing manifest は `Recoverable` や
+  `Cancelled{resumable:true}` を主張しない。
 - `crates/synvelis-app/tests/sv89_manifest_recovery.rs`:
   restart を store/session reassembly で再現する headless
-  acceptance 8 件を追加した。`tests/common/library.rs` の
+  acceptance 11 件に拡張した。`tests/common/library.rs` の
   `FakeProvider` に pin/open counter を追加し、retry が新しい pin
   を mint しないことと、verify 後 retry が source stream を
-  やり直さないことを観測できるようにした。
+  やり直さないことを観測できるようにした。in-flight rebase
+  rejection、corrupt manifest を持つ restored non-commit/
+  commit-pending job、unrelated edit 後の reused receipt revision
+  を固定する。`sv646_pending_commit_replay.rs` の missing/corrupt
+  commit-pending case も strict resumability に合わせ、sidecar
+  claim だけでは `recoverable` にしない terminal を固定する。
 - `docs/test-specs/alib-05-browser-import-ux.md`: 旧来の
   pending-only 記述を targeted recovery lane で補正し、strict
-  read、explicit target、no-repin、provider 解決、dedup、
-  already-applied reuse、typed failure、actionability metadata を
-  追記した。
+  read、explicit target、no-repin、provider 解決、dedup、race
+  rejection、restore resumability、already-applied reuse、typed
+  failure、actionability metadata を追記した。
 
 ### 設計判断と却下案
 
@@ -186,18 +210,32 @@ manifest を単一 import について厳密に検証して recovery intent
   が冪等性 authority なので、targeted retry も通常の
   `import_verified` に入れ、same-id/same-content replay の
   `reused:true` だけを返す。rebase は applied import に対して
-  従来どおり失敗させ、manifest を書き換えない。
+  従来どおり失敗させ、manifest を書き換えない。reuse receipt の
+  revision は schema を増やさず manifest の最終 base revision + 1
+  から再構成する。successful commit は expected revision に対する
+  1 回の `apply` なので、この値は現在の live revision ではなく
+  元の commit revision と一致する。
+- **pin から検査できない改ざんは証明しない**: strict validation
+  が拒否できるのは、pin が digest・size・content-addressed
+  identity を持ち、manifest 内部で矛盾する場合である。pin が
+  content digest を提供しない provider では、manifest 全体を
+  矛盾なく書き換えた攻撃を区別する材料がない。この場合でも
+  pipeline は参照先 blob bytes が manifest digest/byte length と
+  一致することを commit 前に再検証するが、manifest 自体の
+  真正性までは主張しない。
 
 ## Verification
 
-library 層は `recovery_read_returns_the_validated_manifest_intent`
-と `recovery_read_has_typed_missing_corrupt_foreign_and_unknown_format_failures`
-が strict intent 再構成と typed failure taxonomy を固定する。app
-層は `sv89_manifest_recovery.rs` の 8 test が、publish 中断、
-sidecar 欠落、stale revision からの targeted rebase+retry、
-restored resumable cancel、invalid manifest taxonomy、missing
-provider no-fallback、same-key in-flight dedup、already-applied
-reuse を headless に固定する。canonical lane と Pass 数の正本は
+library 層は strict read の valid/invalid round-trip に加え、
+pin digest/size/identity mismatch、valid blob への digest 差替え、
+Published blob bitrot、unrelated edit 後の reused revision を
+`tests/import.rs` で固定する。app 層は
+`sv89_manifest_recovery.rs` の 11 test が、publish 中断、sidecar
+欠落、stale revision からの targeted rebase+retry、restored
+resumable cancel、invalid manifest taxonomy、missing provider
+no-fallback、same-key in-flight dedup、in-flight rebase race、
+corrupt manifest を持つ restored non-commit/commit-pending job、
+already-applied reuse を headless に固定する。canonical lane と Pass 数の正本は
 `evidence/sv89/verification.md`、受入行写像は
 `evidence/sv89/acceptance-ledger.md` を参照。
 

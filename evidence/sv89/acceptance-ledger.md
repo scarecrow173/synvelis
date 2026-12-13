@@ -441,12 +441,14 @@ synvelis#89 interrupted-import recovery slice。durable
 `ImportManifest` だけが残った import を、memory-only pending
 intent なしに explicit `import_id` で回収する経路を追加した。
 production 変更は `synvelis-library` の strict recovery-read
-API、`synvelis-workspace` の targeted retry/rebase adoption、
+API・manifest 消費境界 validation・commit 前 blob byte 再検証、
+`synvelis-workspace` の targeted retry/rebase adoption、
 `synvelis-app` の deterministic ledger key・in-flight dedup・
-sv646 pending-commit 復元の strict read 化、`syn.library.imports`
-の per-row recovery metadata。新規 acceptance は
-`crates/synvelis-app/tests/sv89_manifest_recovery.rs` の 8 test、
-library 側は `tests/import.rs` の strict read 2 test。
+in-flight rebase rejection・restore resumability の strict read
+化、`syn.library.imports` の per-row recovery metadata。新規
+acceptance は `crates/synvelis-app/tests/sv89_manifest_recovery.rs`
+の 11 test、library 側は `tests/import.rs` の strict/corruption/
+reused-receipt regression。
 
 **実 process kill、実 OS window/GUI、実 provider/network/
 credential、v5 real-data import は実行していない。** restart は
@@ -466,8 +468,12 @@ provider 受入（#91）に昇格しない。
 | invalid manifest taxonomy | missing/corrupt/foreign-id/unknown-format manifest は typed failure で終わり、receipt/commit/project mutation を捏造しない | `invalid_recovery_manifests_fail_typed_without_receipt_or_commit`（4 tag・project counts 0/0/0・revision 0・ledger job 無しを各 case で assert）+ library strict read taxonomy test | Pass-measured (headless) |
 | provider missing no-fallback | manifest pin の provider が registry に無いときは typed `unknown-provider` で、選択中/代替 provider へ fallback しない | `missing_pin_provider_is_unknown_provider_without_fallback`（fallback provider の `pin/open_pinned` counter が両方 0、project revision/counts 不変） | Pass-measured (headless) |
 | same-key in-flight dedup | 同一 deterministic `import:<tagged>` key の in-flight retry は dedup され、二重 worker を起こさない | `same_key_targeted_retry_dedups_in_flight_without_duplicate_worker`（duplicate ack `in-flight`・publisher entry 1 回・ledger entry 1 件・最終 commit 1 回） | Pass-measured (headless) |
-| already-applied idempotent reuse | applied import の targeted retry は `reused:true` receipt のみで、asset/source/applied-import 数と revision を変えない | `already_applied_targeted_retry_only_reuses_receipt`（asset/source identity 維持・counts/revision 不変） | Pass-measured (headless) |
-| strict recovery-read API | library が validated manifest から import id/pin/target/expected revision/reserved ids/digest evidence を再構成し、missing/corrupt/foreign-id/unknown-format を typed に分ける | `recovery_read_returns_the_validated_manifest_intent`・`recovery_read_has_typed_missing_corrupt_foreign_and_unknown_format_failures` | Pass-measured (headless) |
+| in-flight rebase race rejection | same ledger key が non-Done の間は `import.rebase` を受理せず、worker の古い in-memory manifest が受理済み revision を上書きしない。job 終了後の rebase+retry だけが収束する | `inflight_rebase_is_rejected_and_post_done_rebase_still_converges`（in-flight ack・manifest expected revision 不変・stale terminal・post-Done rebase で 1 commit） | Pass-measured (headless) |
+| restored corrupt interrupted jobs | corrupt manifest を持つ restored non-commit/commit-pending job は sidecar claim や lenient row presence だけで `Recoverable`/resumable を主張しない | `restored_noncommit_job_with_corrupt_manifest_is_not_resumable`・`restored_commit_pending_job_with_corrupt_manifest_is_not_resumable`（両方で restored terminal `failed{interrupted}`・`manifest_valid:false`・`targeted_retry:false`）+ sv646 `pending_commit_without_manifest_is_not_resumable` / `pending_commit_unreadable_manifest_is_not_resumable` | Pass-measured (headless) |
+| already-applied idempotent reuse | applied import の targeted retry は `reused:true` receipt のみで project mutation を重複させず、unrelated edit 後でも receipt revision は現在 live revision ではなく元の commit revision を示す | `already_applied_targeted_retry_only_reuses_receipt`（asset/source identity 維持・counts/live revision が retry で不変・receipt revision=first commit revision）+ library `replay_same_import_is_idempotent` | Pass-measured (headless) |
+| strict recovery-read API | library が validated manifest から import id/pin/target/expected revision/reserved ids/digest evidence を再構成し、missing/corrupt/foreign-id/unknown-format を typed に分ける | `recovery_read_returns_the_validated_manifest_intent`（target 付き round-trip・reserved ids/digest/byte length assert）・`recovery_read_has_typed_missing_corrupt_foreign_and_unknown_format_failures` | Pass-measured (headless) |
+| corrupt-but-parseable pin relationships | measured digest と pin digest hint/content-hash proof/content-addressed object identity、byte length と expected size の矛盾は strict read と pipeline 消費の両方で拒否される | `recovery_read_rejects_pin_digest_size_and_identity_mismatches`・`published_manifest_cannot_substitute_another_valid_blob`（valid な別 store blob Q を指す Published manifest が commit せず `Corrupt`） | Pass-measured (library) |
+| pre-commit blob byte verification | Published+ resume は content-addressed path の存在だけで commit せず、参照 blob bytes を digest/byte length で再検証する。bitrot や wrong occupant は commit しない | `published_blob_bitrot_is_reverified_before_commit`（Published blob bitrot → `IntegrityMismatch`・no commit）+ 既存 `existing_blob_mismatch_is_integrity_error` | Pass-measured (library) |
 
 ### 既知の未カバー・residual（targeted recovery lane・正直記録）
 
@@ -477,9 +483,15 @@ provider 受入（#91）に昇格しない。
   library suite 既存の subprocess crash regression は通過したが、
   それを本 slice の app-level real-kill 受入に昇格しない。
 - strict reader は manifest identity・format・stage/digest/
-  publish evidence の関係を検証する。blob byte の再検証は
-  reader 自身では行わず、retry した import pipeline が commit
-  前に行う既存境界に残す。
+  publish evidence・pin が提供する digest/size/object identity
+  consistency を検証する。reader 自身は blob byte を読まないが、
+  `import_verified` は manifest 消費境界で同じ strict validation
+  を行い、Published+ resume の commit 前に参照 blob bytes を
+  digest/byte length で再検証する。pin が content digest を提供
+  しない provider では、manifest 全体を内部矛盾なく書き換える
+  改ざんを区別する材料がない。この場合の byte verification は
+  「blob が manifest の claim と一致する」ことだけを示し、
+  manifest の真正性を示さない。
 - ViewSpec 上の generic retry button は legacy untargeted action
   のままである。restart 後の target 推測は行わず、consumer は
   `syn.library.imports` の explicit `import_id` を `import.retry`

@@ -4,7 +4,7 @@ type: "impl"
 status: "in-progress"
 title: "ALIB-05 residual 2 — pending_commit job の intent 永続化 + commit replay（workspace restore/reinsert API）（synvelis#646）"
 created: "2026-11-27"
-updated: "2026-11-27"
+updated: "2026-12-13"
 owners: ["scarecrow173"]
 relations:
   source:
@@ -81,6 +81,14 @@ app 側の `restore_library_jobs` が durable `ImportManifest` から
 `import_verified` の終端 commit を live controller に replay
 して `committed-live`（live revision が動いていれば
 `stale-revision`）の typed terminal に落ちる。
+
+2026-12-13 の synvelis#89 review 修正で、manifest を読む経路は
+`read_import_recovery` の strict validation に集約された。missing/
+corrupt/foreign-id/unknown-format の manifest では sidecar の
+`pending_commit` claim だけで `recoverable` や resumable を主張せず、
+live reinsert もせず `failed{interrupted}` に落ちる。後述の
+「manifest が証明できない場合は `recoverable` degrade」という記述は
+この strict resumability 境界によって廃止された。
 
 ## Context
 

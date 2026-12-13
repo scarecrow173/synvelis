@@ -3384,7 +3384,9 @@ pub enum LibraryJobTerminal {
         source_id: String,
         /// Tagged clip id when placed.
         clip_id: Option<String>,
-        /// The live revision the commit landed at.
+        /// The revision the commit originally landed at. A reused
+        /// replay keeps this original commit revision rather than the
+        /// current live revision.
         revision: u64,
         /// Verified content digest (hex).
         content_digest: String,
@@ -3679,6 +3681,16 @@ impl LibraryJobLedger {
     #[must_use]
     pub fn import_key(id: ImportId) -> String {
         format!("import:{}", id.to_tagged())
+    }
+
+    /// Whether `key` is owned by a non-terminal job. Action gates use
+    /// this read-only form when they must reject overlap without
+    /// registering or mutating a job.
+    #[must_use]
+    pub fn is_in_flight(&self, key: &str) -> bool {
+        self.entries
+            .get(key)
+            .is_some_and(|e| e.state != LibraryJobState::Done)
     }
 
     /// The job-key a view's preview fetch registers under.

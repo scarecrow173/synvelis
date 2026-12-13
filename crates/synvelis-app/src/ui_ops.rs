@@ -7095,6 +7095,31 @@ impl SynvelisApp {
                             Err(_) => return Err(internal("library job ledger lock poisoned")),
                         }
                     }
+                    synvelis_workspace::LibraryAction::ImportRebase { import_id, .. } => {
+                        let in_flight = if let Ok(target) =
+                            synvelis_workspace::LibraryViewModel::parse_import_id(import_id)
+                        {
+                            let key = LibraryJobLedger::import_key(target);
+                            let live = match ledger.lock() {
+                                Ok(l) => l.is_in_flight(&key),
+                                Err(_) => {
+                                    return Err(internal("library job ledger lock poisoned"));
+                                }
+                            };
+                            Some((key, live))
+                        } else {
+                            None
+                        };
+                        if let Some((key, true)) = in_flight {
+                            LibraryActionEffect::Result(
+                                json!({"ok": true, "view_id": view_name, "job_key": key,
+                                       "status": "in-flight"}),
+                            )
+                        } else {
+                            model.apply(&action, ports.as_ref(), Some(session.controller_mut()));
+                            LibraryActionEffect::Result(json!({ "ok": true, "view_id": view_name }))
+                        }
+                    }
                     synvelis_workspace::LibraryAction::ImportRetry { import_id } => {
                         let Some(services) = import else {
                             model.apply(&action, None, Some(session.controller_mut()));

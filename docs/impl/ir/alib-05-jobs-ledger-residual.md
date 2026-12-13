@@ -4,7 +4,7 @@ type: "impl"
 status: "in-progress"
 title: "ALIB-05 residual — syn.library.jobs ledger の永続化/recovery・syn.library.imports op 化・generic job.cancel wire 到達（synvelis#643）"
 created: "2026-11-26"
-updated: "2026-11-26"
+updated: "2026-12-13"
 owners: ["scarecrow173"]
 relations:
   source:
@@ -84,6 +84,13 @@ cancel は `cancelled`、それ以外は `failed`、理由は `interrupted`）�
 op として job 系 op と同じ wire/ledger 経路に載せ、ruviform 汎用
 `job.cancel` が `CallOutcome::Job` で起こした import/preview job の
 協調 cancel token へ到達することを headless に計測した。
+
+2026-12-13 の synvelis#89 review 修正で、「durable manifest が残る」
+だけでは `recoverable`/`cancelled{resumable:true}` の根拠にしない。
+restore は import ごとに `read_import_recovery` の strict read を行い、
+成功した stage だけを resumability evidence に使う。missing/corrupt/
+foreign-id/unknown-format の manifest は `failed{interrupted}` または
+`cancelled{resumable:false}` に落ちる。
 
 ## Context
 
