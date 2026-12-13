@@ -4,7 +4,7 @@ type: "test-spec"
 status: "draft"
 title: "ALIB-05 Browser/Import UX headless view-model + syn.library.* ops + driver-neutral ViewSpec（synvelis#89 ALIB-UX-H slice）"
 created: "2026-11-15"
-updated: "2026-11-25"
+updated: "2026-12-13"
 owners: ["scarecrow173"]
 relations:
   source:
@@ -531,3 +531,86 @@ reconcile に委ねる job/commit split を headless に固定する。
 - preview byte の `LibraryCache` 経由・verified 化 — ALIB-03/
   #87 領域。job の `PreviewReady` は引き続き unverified
   observation。
+
+## ALIB-05-MW1 two-window concurrent-import CAS lane（2026-12-13 追記 / synvelis#89 LIB-IMPORT-07 multiple windows）
+
+`LIB-IMPORT-07 multiple windows` 残件へ向けた characterize
+slice。2 つの `AssetLibrary` view が別 `NativeShell`+
+`FakeDriver` window で 1 project を共有し、2 つの distinct
+gated import が `commit-pending` に並ぶとき、reconcile が
+一方を `committed-live`・他方を typed `stale-revision` に
+し、origin window の `import.rebase`+`import.retry` が完遂
+して両 window が同一 `syn.library.jobs` を読む契約を
+headless に固定する。test-first で書き下ろした結果
+**契約は既に成立しており violated invariant は無い**
+— production 変更を伴わない pure characterization
+（`FakeProvider::with_asset_bytes` fixture 追加のみ）。
+
+### Rules（MW1 lane）
+
+- Rule: `commit-pending` に park した複数 import の
+  reconcile は ledger key（`import:<tagged-id>`）順の
+  1 回の atomic pass で replay され、先に commit した
+  import は `committed-live`（live revision 起点 +1）、
+  同じ `expected_project_revision` を pin した後続は
+  live revision が動いたため typed
+  `stale-revision{expected,actual}` になる — duplicate
+  または corrupt commit を残さない（CAS 不変条件）。
+- Rule: `stale-revision` を受けた origin window は
+  `import.rebase`（manifest の `expected_project_revision`
+  を live revision へ書換・同期 op）+ `import.retry`
+  （同一 ledger key で job lane へ再投入）で
+  `committed-live` に収束する。rebase は fault を残さず、
+  retry の commit は連続する live revision に着地する。
+- Rule: 両 window は app 所有の単一 `syn.library.jobs`
+  ledger を読む — per-window の job copy は存在せず、
+  reconcile 前後で両 window の wire 投影は一致する。
+- Rule（fixture 境界・発見の記録）: content-addressed
+  blob destination は SHA-256 digest 由来のため、同一
+  bytes の並行 import は publish で `CreateNew` race に
+  なり得る（敗者は `recoverable{publish-failed}`・
+  retry で reuse 経路が収束）。本 lane は provider ごとに
+  異なる bytes を供給してこの層を CAS 試験から分離する。
+- Rule（fixture 境界・発見の記録）: `reservation_floor`
+  は sibling staging dir/manifest の reserved raw を数え、
+  caller-chosen `import_id` が floor 以下なら `job-state`
+  で失敗する。並行 submit では先に staging dir を作った
+  job が floor を吊り上げ、より小さい `import_id` の job
+  が負け得る — 本 lane は submit を逐次化（先行 manifest
+  の durable 化を待つ）し後続 id を `JOB_ID_BAND` scale
+  に置いて決定的にする。この race 自体は
+  `synvelis-library` の責務であり本 slice の boundary 外
+  — acceptance-ledger に residual として記録する。
+
+### Examples（MW1 lane、headless）
+
+- `two_windows_concurrent_imports_commit_one_and_stale_the_
+  other`（`library_native_mount.rs`、default/uitest 両
+  feature lane）— 2 view・2 window・2 provider（distinct
+  bytes）・2 import が `commit-pending` に並び、w2 の
+  `syn.library.jobs` read が 1 回の reconcile で
+  `import-…07`→`committed-live{revision:rev0+1,
+  reused:false}`・`import-…1048576`→`stale-revision
+  {expected:rev0,actual:rev0+1}` を投影。w3 の同 op が
+  byte-identical な ledger を返し、per-view surface は
+  各 spawning view に materialize される（A=committed-
+  live・B=stale-revision+expected/actual）。w3 の
+  `import.rebase`+`import.retry` が `committed-live
+  {revision:rev0+2,reused:false}` に収束し、最終 ledger
+  は両 window で一致・`asset_id`/`source_id` は distinct・
+  `syn.library.imports` の durable manifest 2 行は
+  `applied:true`/`stage:"committed"`、rebase 済み行の
+  `expected_project_revision` は `rev0+1` を保持する。
+
+### Guarantees / Non-goals（MW1 lane）
+
+- 上記契約が headless（`NativeShell`+`FakeDriver`・
+  scripted provider・temp-dir import ports）で
+  Pass-measured であることのみを保証する。実 OS window
+  2 面・実 provider・実 credential・v5 real-data は
+  synvelis#114/#91/#86 に deferred のまま。
+- `reservation_floor` の concurrent-submit race と
+  same-digest publish `CreateNew` race は観測・記録のみ
+  — `synvelis-library` は本 slice の変更 boundary 外
+  であり、修正は行わない（acceptance-ledger の residual
+  記録を参照）。

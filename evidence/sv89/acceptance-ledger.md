@@ -257,3 +257,64 @@ import・process 再起動越しの job recovery は一切実行して
   `job.cancel` wire からの cancel は未検証。
 - 実 OS window・実 provider・v5 real-data — #114/#91/#86
   へ deferred のまま。
+
+## ALIB-05-MW1 two-window concurrent-import CAS lane（2026-12-13 追記）
+
+`LIB-IMPORT-07 multiple windows` 残件へ向けた characterize
+slice（ALIB-05-MW1）。2 つの `AssetLibrary` view が別
+`NativeShell`+`FakeDriver` window で 1 project を共有し、
+2 つの distinct gated import が `commit-pending` に並ぶとき
+の CAS/recovery を test-first で固定する。test-first で
+書き下ろした結果 **契約は既に成立しており violated
+invariant は無い** — production 変更を伴わない pure
+characterization。fixture 追加は `FakeProvider::with_asset_
+bytes`（provider ごとの distinct bytes）のみ。
+`library_native_mount.rs` 9 test に写像
+（`two_windows_concurrent_imports_commit_one_and_stale_
+the_other` を追加・既存 8 test 不変）。
+
+**実 OS window 2 面・実 provider/network/credential・
+v5 real-data import は一切実行していない。** headless
+の Pass を実 GUI 受入（#114）に昇格しない。
+
+### 受入行 → 証拠写像（MW1 lane）
+
+| 受入行 | 要件 | 証拠（test） | 判定 |
+| --- | --- | --- | --- |
+| two-window concurrent commit CAS | 2 window が共有 project で 2 distinct gated import を `commit-pending` に進めると、1 回の reconcile が一方を `committed-live`・他方を typed `stale-revision{expected,actual}` にし duplicate/corrupt commit を残さない | `two_windows_concurrent_imports_commit_one_and_stale_the_other`（w2 の `syn.library.jobs` read で `import-…07`→`committed-live{revision:rev0+1,reused:false}`・`import-…1048576`→`stale-revision{expected:rev0,actual:rev0+1}`） | Pass-measured (headless) |
+| stale-revision recovery | `stale-revision` の origin window が `import.rebase`+`import.retry` で `committed-live{revision:rev0+2,reused:false}` に収束し、rebase が fault を残さない | 同上（w3 で `import.rebase` の後 `syn.library.jobs` の stale entry に fault なし → `import.retry` → `committed-live`） | Pass-measured (headless) |
+| shared ledger read | 両 window が app 所有の単一 `syn.library.jobs` ledger を読み、reconcile 前後で byte-identical な wire 投影を得る（per-window copy なし） | 同上（w2/w3 の `syn.library.jobs` result が一致・per-view `ImportUiState` は各 spawning view に materialize） | Pass-measured (headless) |
+| durable manifest truth | 2 import の durable manifest が `applied:true`/`stage:"committed"`、rebase 済み行の `expected_project_revision` が live revision へ書換済み | 同上（`syn.library.imports` の 2 行 assertion） | Pass-measured (headless) |
+
+### 既知の未カバー・residual（MW1 lane・正直記録）
+
+- **`reservation_floor` concurrent-submit race（residual
+  finding）**: `synvelis-library` の `reservation_floor`
+  は sibling staging dir/manifest の reserved raw を数え、
+  caller-chosen `import_id` が floor 以下なら `job-state`
+  で失敗する。並行 submit では先に staging dir を作った
+  job が floor を吊り上げ、より小さい `import_id` の job
+  が負け得る — uitest feature lane で観測（default lane
+  は timing で通過）。本 slice の変更 boundary 外
+  （`synvelis-library` は許可ファイル外）のため修正せず、
+  test は submit 逐次化 + 後続 id を `JOB_ID_BAND`
+  scale（`1<<20`）に置いて決定的にした。import_id の
+  mint 経路が caller-chosen raw をどう採番するか次第で
+  実害の有無が変わるため、別 slice/Issue での triage を
+  推奨。
+- **same-digest publish `CreateNew` race（residual
+  finding）**: content-addressed blob destination は
+  SHA-256 digest 由来のため、同一 bytes の並行 import は
+  `PublishMode::CreateNew` で衝突し得る（敗者は
+  `recoverable{publish-failed}`、retry の reuse 経路で
+  収束）。dedup 意図の副作用と解釈できるが、stat→
+  publish の TOCTOU で recoverable terminal が出る点は
+  記録に値する。本 lane は provider ごとの distinct
+  bytes でこの層を CAS 試験から分離した。
+- `mise run test-app-uitest` 初回実行は GPUI test binary
+  の並列 link で linker OOM（`LNK1102`）— 環境 resource
+  制約で、`CARGO_BUILD_JOBS` 上限付き再実行で green。
+- 実 OS window 2 面・GUI-L2・実 provider・v5 real-data —
+  #114/#91/#86 deferred のまま。`LIB-IMPORT-07
+  multiple windows` の headless CAS/recovery 契約は
+  Pass-measured で固定済み、real-GUI 側の受入は残件。
