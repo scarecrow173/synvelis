@@ -296,6 +296,7 @@ fn credential_fixture(tag: &str) -> Fixture {
     app.set_library_backend(LibraryBackend {
         registry: Arc::new(registry),
         principal: PrincipalId::new("test").expect("principal"),
+        cache: None,
     });
     app.set_library_import(LibraryImportServices {
         store: import_store,

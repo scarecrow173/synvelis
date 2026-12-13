@@ -665,6 +665,7 @@ fn import_without_backend_or_fetch_is_typed() {
             FakeProvider::new(1, true, true, true).with_pinned_bytes(false),
         ),
         principal: synvelis_library::PrincipalId::new("test").unwrap(),
+        cache: None,
     });
     let view2 = open_view(&mut app2);
     select_and_browse(&mut app2, &view2);

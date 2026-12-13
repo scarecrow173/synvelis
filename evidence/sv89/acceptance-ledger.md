@@ -376,3 +376,61 @@ headless の Pass を実 GUI 受入（#114）に昇格しない。
   #114/#91/#86 deferred のまま。`LIB-IMPORT-07
   multiple windows` の View projection 契約は
   Pass-measured で固定済み、real-GUI 側の受入は残件。
+
+## ALIB-CACHE-UX-1 catalog cache lane（2026-12-13 追記）
+
+ALIB-03（synvelis#87）実装済みの `LibraryCache` を
+Browser/Import UX の catalog browse/search 経路へ接続
+する consumer wiring slice（synvelis#89
+ALIB-CACHE-UX-1）。`LibraryBackend.cache` →
+`LibraryViewModel` dispatch、`CatalogFetchMode::
+{Normal,ForceRefresh}` による `browse.refresh`
+revalidation 意味保持、canonical-root sha2 の provider
+id 導出、credential resolver 交換時の principal
+retire、`SYNVELIS_LIBRARY_CACHE_DIR` env の native
+composition（unset/open 失敗は direct fallback）。
+production 変更は `synvelis-library`（catalog.rs の
+additive mode）・`synvelis-workspace`（library_ui.rs
+の cache dispatch）・`synvelis-app`（library_provider
+・app.rs・synvelis-native.rs）の 3 crate。新規 test
+は library `tests/cache.rs` +3・`library_ui.rs` unit
++2・`tests/library_cache.rs` 新規 10・
+`library_provider.rs` unit +3。
+
+**実 OS window・実 GPUI mount 描画・実 provider/
+network/credential・v5 real-data import は一切実行
+していない。** headless の Pass を実 GUI 受入（#114）
+に昇格しない。`run-app-native`/`sv_os_real` は
+Coordinator gate で NotRun。
+
+### 受入行 → 証拠写像（cache lane）
+
+| 受入行 | 要件 | 証拠（test） | 判定 |
+| --- | --- | --- | --- |
+| cache 経由 browse/search | `LibraryBackend.cache` bind 時、cache 適格 provider の browse/search が `LibraryCache` facade 経由で fresh-hit serve（provider call 不増） | `fresh_hit_serves_index_without_provider_walk`・`catalog_cache_hit_skips_walk_and_refresh_rewalks`・`catalog_force_refresh_rewalks_within_ttl` | Pass-measured (headless) |
+| `browse.refresh` revalidation | 明示 refresh が `CatalogFetchMode::ForceRefresh` で TTL 内 fresh-hit を bypass し provider walk。失敗時は aged snapshot fallback、generation bump 無し、cursor は refresh しない | `forced_refresh_rewalks_within_ttl`・`catalog_force_refresh_rewalks_within_ttl`/`_never_bumps_generation_or_loses_fallback`/`_mode_ignores_cursor_continuation` | Pass-measured (headless) |
+| offline/stale の最後の索引表示 | expired index + provider Offline/Transient で `offline-cached`/`stale` coverage tag + snapshot entries を typed 投影（fault にしない） | `offline_refresh_serves_offline_cached_snapshot`・`transient_refresh_serves_stale_snapshot` | Pass-measured (headless) |
+| typed fault 非 collapse | permission/auth 系は snapshot lane に collapse せず `permission-denied`/`auth-expired` typed fault。cache internal/IO は provider fault を捏造しない | `denied_refresh_is_typed_fault_and_retires_index`・`fail_catalog` の `cache-*` kind tag | Pass-measured (headless) |
+| cache なし現行維持 | `cache: None`（env unset/open 失敗 fallback）で全 listing が provider direct — 既存動作を完全維持 | `uncached_backend_preserves_direct_browse`・既存全 suite（`cache: None` backend）green | Pass-measured (headless) |
+| provider connection identity | `SYNVELIS_LIBRARY_DIR` canonical root から stable `ProviderId` 導出 — root ごとに cache key 分離、固定 `ProviderId::new(1)` 衝突を解消 | `provider_id_for_root` unit 3 件・`provider_switch_isolates_cache_keys` | Pass-measured (headless) |
+| credential invalidation | `set_credential_resolver` 交換で `credentials_changed` → epoch bump + principal catalog/preview retire、次 Normal fetch が re-walk | `credential_replacement_retires_principal_catalog`・`catalog_credential_change_invalidates`（library 既存） | Pass-measured (headless) |
+| rebind 後 cache 生存 | `project.new`/`open` の backend rebind で `Arc<LibraryCache>` が生存し fresh hit 継続 | `project_reload_rebind_keeps_cache_handle` | Pass-measured (headless) |
+| ProjectAssets cache bypass | `ProviderKind::ProjectAssets` は generation ownership 未設計のため cache 対象外 — cache bound でも direct path | `catalog_cache_exempts_project_assets_provider` | Pass-measured (headless) |
+| cursor continuation | `browse.more`/search cursor は index から serve され provider call を増やさず refresh もしない | `cursor_continuation_serves_from_index_without_provider_walk`・`catalog_force_refresh_mode_ignores_cursor_continuation` | Pass-measured (headless) |
+
+### 既知の未カバー・residual（cache lane・正直記録）
+
+- credential epoch は in-memory — app 終了中の credential
+  変更は次回 resolver attach まで不可視（OS store
+  version 追跡は #91 scope）。
+- `SYNVELIS_LIBRARY_CACHE_DIR` の実 env 経路の native
+  window 動作は未検証 — composition は
+  `build-app-native` で compile/link 済み、実機確認は
+  interactive lane（Coordinator gate）。
+- preview byte の `LibraryCache` 経由・verified 化 —
+  ALIB-03/#87 領域の deferred（NON-GOAL）。
+- `ProjectAssetsProvider` の cache generation
+  ownership — live project catalog revision の pin
+  設計が別途必要（現状 bypass 固定）。
+- 実 OS window・GUI-L2・実 provider・v5 real-data —
+  #114/#91/#86 deferred のまま。

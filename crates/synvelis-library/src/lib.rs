@@ -64,8 +64,8 @@ pub use capability::{
     AccessMode, Capability, PinCapability, ProviderCapabilities, UnsupportedReason,
 };
 pub use catalog::{
-    CatalogCacheKey, CatalogGeneration, CatalogQuery, IndexCompleteness, IndexPartialReason,
-    IndexStatus,
+    CatalogCacheKey, CatalogFetchMode, CatalogGeneration, CatalogQuery, IndexCompleteness,
+    IndexPartialReason, IndexStatus,
 };
 pub use context::{
     CancellationToken, Clock, CredentialResolver, FixedClock, ProviderContext, ProviderLimits,

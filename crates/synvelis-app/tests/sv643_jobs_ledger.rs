@@ -59,6 +59,7 @@ fn reopen_import_app(dir: &Path) -> SynvelisApp {
     app.set_library_backend(LibraryBackend {
         registry: registry_with(FakeProvider::new(1, true, true, true)),
         principal: PrincipalId::new("test").unwrap(),
+        cache: None,
     });
     app.set_library_import(LibraryImportServices {
         store,
