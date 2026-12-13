@@ -11,8 +11,9 @@ mod common;
 
 use std::fs;
 use std::io::Read;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use ruviform_io_file::{DurabilityEvidence, PublishEffect, PublishFailureKind, PublishPhase};
 use synvelis_library::{
@@ -1798,6 +1799,386 @@ fn cancel_at_commit_boundary_parks_at_published_and_resumes() {
     assert_eq!(publisher.calls.load(Ordering::SeqCst), 0);
     assert_eq!(c.live().applied_imports.len(), 1);
     assert_eq!(c.live().assets.len(), 1);
+}
+
+// ── synvelis#1001: concurrent-import residual races ─────────────
+//
+// The ALIB-05-MW1 lane observed two residual races (issue #1001):
+// `reservation_floor` counted sibling staging dirs/manifests so a
+// smaller caller-chosen `import_id` lost its job state, and
+// same-digest concurrent imports hit the `CreateNew` stat→publish
+// TOCTOU into `recoverable{publish-failed}`. The fixes live in the
+// library — these tests pin the convergent contract with real
+// threads, never serialized submits or distinct-bytes workarounds.
+
+/// Reader parked on its first body read until `open` flips — holds
+/// an import at `Started` with its manifest already durable, the
+/// transient state a concurrent submit's floor scan observes.
+struct ParkedReader {
+    inner: Box<dyn Read + Send>,
+    open: Arc<AtomicBool>,
+    waited: bool,
+}
+
+impl Read for ParkedReader {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if !self.waited {
+            self.waited = true;
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while !self.open.load(Ordering::SeqCst) && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+        self.inner.read(buf)
+    }
+}
+
+/// [`ScriptedProvider`] whose body stream parks on first read.
+struct ParkedProvider {
+    inner: ScriptedProvider,
+    open: Arc<AtomicBool>,
+}
+
+impl AssetProvider for ParkedProvider {
+    fn id(&self) -> ProviderId {
+        self.inner.id()
+    }
+    fn kind(&self) -> ProviderKind {
+        self.inner.kind()
+    }
+    fn capabilities(&self, asset: Option<&RemoteAssetRef>) -> ProviderCapabilities {
+        self.inner.capabilities(asset)
+    }
+    fn browse(
+        &self,
+        req: &synvelis_library::BrowseRequest,
+        cx: &ProviderContext,
+    ) -> Result<synvelis_library::BrowsePage, ProviderError> {
+        self.inner.browse(req, cx)
+    }
+    fn stat(
+        &self,
+        asset: &RemoteAssetRef,
+        cx: &ProviderContext,
+    ) -> Result<synvelis_library::AssetStat, ProviderError> {
+        self.inner.stat(asset, cx)
+    }
+    fn pin(
+        &self,
+        asset: &RemoteAssetRef,
+        cx: &ProviderContext,
+    ) -> Result<PinnedAssetRef, ProviderError> {
+        self.inner.pin(asset, cx)
+    }
+    fn open_pinned(
+        &self,
+        pin: &PinnedAssetRef,
+        cx: &ProviderContext,
+    ) -> Result<PinnedRead, ProviderError> {
+        let mut pr = self.inner.open_pinned(pin, cx)?;
+        pr.reader = Box::new(ParkedReader {
+            inner: pr.reader,
+            open: self.open.clone(),
+            waited: false,
+        });
+        Ok(pr)
+    }
+}
+
+/// A sibling job's durable reservation must not gate a smaller
+/// caller-chosen `import_id`: the floor constrains generator draws
+/// only — the idempotency key's uniqueness is owned by the staging
+/// dir + manifest + `applied_imports` registry (synvelis#1001).
+#[test]
+fn small_import_id_is_not_gated_by_sibling_reservation_floor() {
+    let tree = TempTree::new("imp-floorid");
+    let sibling_provider = ScriptedProvider {
+        id: pid(30),
+        bytes: b"sibling-reservation".to_vec(),
+        chunk: 4096,
+        digest_override: None,
+    };
+    let small_provider = ScriptedProvider {
+        id: pid(31),
+        bytes: b"small-import-id".to_vec(),
+        chunk: 4096,
+        digest_override: None,
+    };
+    let mut c = ProjectController::new(
+        Project::new(ProjectId::new(1), "p"),
+        Box::new(CounterIdGenerator::new(1_000_000)),
+    );
+    // The sibling commits with a hash-scale caller-chosen id — its
+    // manifest keeps recording that reservation until GC.
+    let sibling = ImportIntent {
+        import_id: ImportId::new(1u128 << 62),
+        expected_project_revision: ProjectRevision(0),
+        source: sibling_provider.pin_for(),
+        target: None,
+    };
+    let sib_out = import_verified(
+        &sibling_provider,
+        &sibling,
+        &store(&tree),
+        &blobs(&tree),
+        &StagedBlobPublisher,
+        &mut c,
+        &cx(),
+    )
+    .expect("sibling import");
+
+    // Pre-fix this returned `JobState` — 7 <= floor. The import must
+    // keep its job state; its entity ids still draw above the floor.
+    let small = ImportIntent {
+        import_id: ImportId::new(7),
+        expected_project_revision: c.live_revision(),
+        source: small_provider.pin_for(),
+        target: None,
+    };
+    let out = import_verified(
+        &small_provider,
+        &small,
+        &store(&tree),
+        &blobs(&tree),
+        &StagedBlobPublisher,
+        &mut c,
+        &cx(),
+    )
+    .expect("small import id");
+    assert_eq!(out.import_id, small.import_id);
+    assert_eq!(out.source_state, SourceState::Imported);
+    assert_ne!(out.commit.asset_id, sib_out.commit.asset_id);
+    assert_ne!(out.commit.source_id, sib_out.commit.source_id);
+    assert_eq!(c.live().applied_imports.len(), 2);
+}
+
+/// Concurrent submits with small caller-chosen `import_id`s must all
+/// keep their job state while a sibling import is parked mid-flight
+/// — its durable manifest raises the entity floor but never gates
+/// the idempotency key (synvelis#1001).
+#[test]
+fn concurrent_small_import_ids_survive_in_flight_sibling() {
+    const SMALL_JOBS: usize = 3;
+    let tree = TempTree::new("imp-floorconc");
+    let store = store(&tree);
+    let release = Arc::new(AtomicBool::new(false));
+
+    // The sibling parks inside its provider stream at `Started` —
+    // its manifest (hash-scale import id + band-drawn entity ids) is
+    // already durable while the job itself is still in flight.
+    let sibling_provider = ParkedProvider {
+        inner: ScriptedProvider {
+            id: pid(30),
+            bytes: b"sibling-in-flight".to_vec(),
+            chunk: 4096,
+            digest_override: None,
+        },
+        open: release.clone(),
+    };
+    let sibling_pin = sibling_provider.inner.pin_for();
+    let sibling_store = store.clone();
+    let sibling_blobs = LocalBlobDir::new(store.blob_dir());
+    let sibling = std::thread::spawn(move || {
+        let mut c = ProjectController::new(
+            Project::new(ProjectId::new(1), "sibling"),
+            Box::new(CounterIdGenerator::new(1_000_000)),
+        );
+        let it = ImportIntent {
+            import_id: ImportId::new(1u128 << 62),
+            expected_project_revision: ProjectRevision(0),
+            source: sibling_pin,
+            target: None,
+        };
+        import_verified(
+            &sibling_provider,
+            &it,
+            &sibling_store,
+            &sibling_blobs,
+            &StagedBlobPublisher,
+            &mut c,
+            &cx(),
+        )
+    });
+
+    // Wait for the sibling's manifest — its reservation is durable
+    // while the job itself is still parked mid-stream.
+    let sibling_manifest = store
+        .staging_dir(ImportId::new(1u128 << 62))
+        .join("import-manifest.json");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !sibling_manifest.exists() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(sibling_manifest.exists(), "sibling manifest never landed");
+
+    // Three concurrent submits, all with small caller-chosen ids —
+    // pre-fix every one failed `JobState` against the sibling's
+    // floor; post-fix all keep their job state and commit.
+    let smalls: Vec<_> = (0..SMALL_JOBS)
+        .map(|i| {
+            let provider = ScriptedProvider {
+                id: pid(40 + i as u128),
+                bytes: vec![u8::try_from(i + 1).unwrap(); 8192],
+                chunk: 4096,
+                digest_override: None,
+            };
+            let pin = provider.pin_for();
+            let import_id = ImportId::new(11 * (i as u128 + 1));
+            let store = store.clone();
+            let blobs = LocalBlobDir::new(store.blob_dir());
+            std::thread::spawn(move || {
+                let mut c = ProjectController::new(
+                    Project::new(ProjectId::new(1), "small"),
+                    Box::new(CounterIdGenerator::new(2_000_000 + 1_000_000 * i as u128)),
+                );
+                let it = ImportIntent {
+                    import_id,
+                    expected_project_revision: ProjectRevision(0),
+                    source: pin,
+                    target: None,
+                };
+                import_verified(
+                    &provider,
+                    &it,
+                    &store,
+                    &blobs,
+                    &StagedBlobPublisher,
+                    &mut c,
+                    &cx(),
+                )
+            })
+        })
+        .collect();
+    for (i, handle) in smalls.into_iter().enumerate() {
+        handle
+            .join()
+            .expect("small join")
+            .unwrap_or_else(|e| panic!("small import {i} lost its job state: {e:?}"));
+    }
+    release.store(true, Ordering::SeqCst);
+    sibling
+        .join()
+        .expect("sibling join")
+        .expect("sibling import");
+}
+
+/// Publish gate releasing once `parties` callers arrive — both
+/// imports have already observed `NotFound` before either publish
+/// runs, so the atomic `CreateNew` decides exactly one winner.
+struct PublishRace {
+    parties: usize,
+    arrived: AtomicUsize,
+    destination_exists: AtomicUsize,
+}
+
+impl BlobPublisher for PublishRace {
+    fn publish(
+        &self,
+        staged_source: &std::path::Path,
+        expected: &ContentDigest,
+        expected_len: u64,
+        destination: &std::path::Path,
+        durability: synvelis_library::PublishDurability,
+        cx: &ProviderContext,
+    ) -> Result<synvelis_library::BlobPublishReceipt, BlobPublishError> {
+        self.arrived.fetch_add(1, Ordering::SeqCst);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while self.arrived.load(Ordering::SeqCst) < self.parties && Instant::now() < deadline {
+            std::thread::yield_now();
+        }
+        match StagedBlobPublisher.publish(
+            staged_source,
+            expected,
+            expected_len,
+            destination,
+            durability,
+            cx,
+        ) {
+            Err(BlobPublishError::Publish(f))
+                if f.kind == PublishFailureKind::DestinationExists =>
+            {
+                self.destination_exists.fetch_add(1, Ordering::SeqCst);
+                Err(BlobPublishError::Publish(f))
+            }
+            other => other,
+        }
+    }
+}
+
+/// Same-digest concurrent imports must converge through the
+/// content-addressed reuse path — the `CreateNew` loser observes the
+/// winner's verified blob instead of terminating
+/// `recoverable{publish-failed}` (synvelis#1001).
+#[test]
+fn concurrent_same_digest_imports_converge_to_reuse() {
+    let tree = TempTree::new("imp-pubrace");
+    let provider = ScriptedProvider {
+        id: pid(3),
+        bytes: b"same-digest-for-two-imports".to_vec(),
+        chunk: 4096,
+        digest_override: None,
+    };
+    let store = store(&tree);
+    let blobs = LocalBlobDir::new(store.blob_dir());
+    let publisher = PublishRace {
+        parties: 2,
+        arrived: AtomicUsize::new(0),
+        destination_exists: AtomicUsize::new(0),
+    };
+    let results: Vec<_> = std::thread::scope(|s| {
+        [31u128, 32]
+            .iter()
+            .enumerate()
+            .map(|(i, raw)| {
+                let provider = &provider;
+                let store = &store;
+                let blobs = &blobs;
+                let publisher = &publisher;
+                s.spawn(move || {
+                    let mut c = ProjectController::new(
+                        Project::new(ProjectId::new(1), "p"),
+                        Box::new(CounterIdGenerator::new(1_000_000 + 1_000_000 * i as u128)),
+                    );
+                    let it = ImportIntent {
+                        import_id: ImportId::new(*raw),
+                        expected_project_revision: ProjectRevision(0),
+                        source: provider.pin_for(),
+                        target: None,
+                    };
+                    import_verified(provider, &it, store, blobs, publisher, &mut c, &cx())
+                })
+            })
+            .collect::<Vec<_>>()
+            .into_iter()
+            .map(|h| h.join().expect("join"))
+            .collect()
+    });
+
+    // The race must actually fire: exactly one `CreateNew` loser.
+    assert_eq!(
+        publisher.destination_exists.load(Ordering::SeqCst),
+        1,
+        "exactly one publish must lose the atomic create"
+    );
+    let outs: Vec<_> = results
+        .into_iter()
+        .map(|r| r.expect("same-digest imports converge"))
+        .collect();
+    assert_eq!(outs.len(), 2);
+    assert_eq!(outs[0].content_digest, outs[1].content_digest);
+    assert_eq!(outs[0].blob.identity, outs[1].blob.identity);
+    assert_eq!(outs[0].blob.destination, outs[1].blob.destination);
+    assert_ne!(outs[0].commit.asset_id, outs[1].commit.asset_id);
+    assert_ne!(outs[0].commit.source_id, outs[1].commit.source_id);
+    let created = outs
+        .iter()
+        .filter(|o| o.blob.materialized == BlobMaterialization::Created)
+        .count();
+    let reused = outs
+        .iter()
+        .filter(|o| o.blob.materialized == BlobMaterialization::Reused)
+        .count();
+    assert_eq!((created, reused), (1, 1));
 }
 
 // ── LIB-IMPORT-08: real process crash → cross-process resume ─────
