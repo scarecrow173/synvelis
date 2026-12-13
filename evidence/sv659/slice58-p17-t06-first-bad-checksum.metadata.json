@@ -1,0 +1,19 @@
+{
+  "command": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=trailing::outcomes::p17_t06::first_bad_checksum KANI_JOBS=1 mise run test-formal-kani",
+  "started_utc": "2026-12-13T00:26:40.143368Z",
+  "head": "12e1723c40f19abf519cd7feb0d610d68b67e81e",
+  "branch": "scarecrow173/sv659-slice58",
+  "source_sha256": "199FED50FEC4AD41B92D9246F4C04ECF95F35AD3F66FDE260C54F0A34D1EF0AC",
+  "harness_sha256": "998425BAA3A0DA91EC7CFD2BE5735FD81E4BE48C0EB5DCA866E733BF1E7E581E",
+  "trailing_harness_sha256": "A357A56DF4D0B6F500161382CF71A5C4D88CB376173AD97B03D7EF881EC47911",
+  "outcomes_harness_sha256": "D3BB0F7715954A6A42344BE1CC2E647FC50C49DB14C19333C98614907EC97E49",
+  "head_source_sha256": "199FED50FEC4AD41B92D9246F4C04ECF95F35AD3F66FDE260C54F0A34D1EF0AC",
+  "source_snapshot_matches_head": true,
+  "finished_utc": "2026-12-13T00:28:07.291099Z",
+  "end_head": "12e1723c40f19abf519cd7feb0d610d68b67e81e",
+  "worktree_status_summary": "M evidence/sv659/formal-proof-runs.jsonl\n?? evidence/sv659/slice58-finalize.py\n?? evidence/sv659/slice58-freeze.py\n?? evidence/sv659/slice58-mutation.sh\n?? evidence/sv659/slice58-native.sh\n?? evidence/sv659/slice58-p17-t06-first-bad-checksum.exit\n?? evidence/sv659/slice58-p17-t06-first-bad-checksum.log.gz\n?? evidence/sv659/slice58-p17-t06-first-bad-checksum.metadata.json\n?? evidence/sv659/slice58-p17-t06-first-bad-checksum.process.jsonl\n?? evidence/sv659/slice58-p17-t06-first-bad-checksum.seconds\n?? evidence/sv659/slice58-p18-t06-first-accepted.exit\n?? evidence/sv659/slice58-p18-t06-first-accepted.log.gz\n?? evidence/sv659/slice58-p18-t06-first-accepted.metadata.json\n?? evidence/sv659/slice58-p18-t06-first-accepted.process.jsonl.gz\n?? evidence/sv659/slice58-p18-t06-first-accepted.seconds\n?? evidence/sv659/slice58-p18-t06-first-bad-checksum.exit\n?? evidence/sv659/slice58-p18-t06-first-bad-checksum.log.gz\n?? evidence/sv659/slice58-p18-t06-first-bad-checksum.metadata.json\n?? evidence/sv659/slice58-p18-t06-first-bad-checksum.process.jsonl.gz\n?? evidence/sv659/slice58-p18-t06-first-bad-checksum.seconds\n?? evidence/sv659/slice58-p18-t06-first-sequence-gap.exit\n?? evidence/sv659/slice58-p18-t06-first-sequence-gap.log.gz\n?? evidence/sv659/slice58-p18-t06-first-sequence-gap.metadata.json\n?? evidence/sv659/slice58-p18-t06-first-sequence-gap.process.jsonl.gz\n?? evidence/sv659/slice58-p18-t06-first-sequence-gap.seconds\n?? evidence/sv659/slice58-pr-body.py\n?? evidence/sv659/slice58-pre-rev-runs.jsonl\n?? evidence/sv659/slice58-pre-rev/\n?? evidence/sv659/slice58-prek.sh\n?? evidence/sv659/slice58-run-kani-wrapper.sh\n?? evidence/sv659/slice58-run-kani.sh\n?? evidence/sv659/slice58-target-audit.json\n?? evidence/sv659/slice58-verify-final.py\n?? evidence/sv659/slice58-wsl-precheck.txt\n?? evidence/sv659/slice58_kani.py",
+  "measurement_surface_dirty": false,
+  "log_sha256": "F841F20C9B0577D4EA16C2E7EED3D0AB07762E3C00BEEB9A13A95073B30CC466",
+  "exit_artifact_sha256": "9A271F2A916B0B6EE6CECB2426F0B3206EF074578BE55D9BC94F6F3FE3AB86AA",
+  "seconds_artifact_sha256": "AC926826A7177AE8717C590EF11C0D32B3B76DB73CCF68DAD607C3B1FA046466"
+}
