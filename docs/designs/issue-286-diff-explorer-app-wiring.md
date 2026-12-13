@@ -10,7 +10,6 @@ relations:
   source:
     - "https://github.com/scarecrow173/synvelis/issues/286"
     - "docs/specs/issue-286-diff-explorer-app-wiring.md"
-    - "docs/discovery/issue-286-diff-explorer-app-wiring.md"
   changes:
     added: []
     modified: []

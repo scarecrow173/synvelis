@@ -61,7 +61,6 @@ relations:
     - "crates/synvelis-automation/src/coordinator.rs"
     - "crates/synvelis-workspace/tests/autx08_e2e.rs"
     - "crates/synvelis-workspace/tests/rig/mod.rs"
-    - "docs/automation/tasks.md"
   defers: []
   deferred-by: []
 ---
@@ -260,7 +259,7 @@ catalog lowering seam は merge 済みであり、Leg B の
 ## Sources and Relations
 
 - Issue: <https://github.com/scarecrow173/synvelis/issues/267>
-- `docs/automation/tasks.md` §AUTX-08（T-08-1〜T-08-3）
+- [tasks（当時）](https://github.com/scarecrow173/synvelis/blob/da0ed7d7abbbb594d4f5fa28e72678580c6ad317/docs/automation/tasks.md) §AUTX-08（T-08-1〜T-08-3）
 - `docs/test-specs/autx-08-common-e2e.md`（Leg A 契約 freeze・
   Rule AUTX-E2E-SAME-01/FAILCLOSED/IDEM/NOAUTHORITY）
 - `docs/impl/ir/autx-08-headless-common-e2e-slice-same-wire-3-

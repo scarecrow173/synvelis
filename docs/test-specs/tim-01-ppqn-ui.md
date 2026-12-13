@@ -23,9 +23,7 @@ relations:
   blocks: []
   supersedes: []
   superseded-by: []
-  related:
-    - "docs/test-specs/tim-01-ppqn-preview.md"
-    - "docs/test-specs/tim-01-app-ppqn.md"
+  related: []
   refines: []
   refined-by: []
   derives-from:
@@ -50,8 +48,8 @@ explicit-tick-preservation ポリシーが spec の受入基準を
 満たすことを `crates/synvelis-app/tests/tim01_ppqn_ui.rs`
 （headless `UiRuntime::dispatch_op` + `SynvelisApp::ppqn_*`
 経路）で固定する。preview/set の wire 契約網羅は
-`docs/test-specs/tim-01-ppqn-preview.md` /
-`docs/test-specs/tim-01-app-ppqn.md` が担う。実 GUI・
+[tim-01-ppqn-preview（当時）](https://github.com/scarecrow173/synvelis/blob/da0ed7d7abbbb594d4f5fa28e72678580c6ad317/docs/test-specs/tim-01-ppqn-preview.md) /
+[tim-01-app-ppqn（当時）](https://github.com/scarecrow173/synvelis/blob/da0ed7d7abbbb594d4f5fa28e72678580c6ad317/docs/test-specs/tim-01-app-ppqn.md) が担う。実 GUI・
 実 OS/実機・製品 Oracle は対象外のため、本 spec が退役
 するのは UI slice が上位 slice に統合された時点。
 

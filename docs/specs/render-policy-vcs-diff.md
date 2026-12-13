@@ -10,7 +10,6 @@ owners: ["scarecrow173"]
 relations:
   source:
     - "https://github.com/scarecrow173/synvelis/issues/97"
-    - "docs/discovery/render-policy-vcs-diff-gap.md"
 ---
 
 # render_policy VCS semantic diff compare coverage (synvelis#97)
@@ -22,7 +21,7 @@ synvelis#97（VCS-06 fixture matrix）の実測で、schema v15 の
 preference・opaque JSON）は VCS-02 semantic diff のどの adapter
 projection にも存在せず、render-policy-only 差分の snapshot 対が
 `identity.digest` が異なるのに `changes = 0`・`Equal`/`Complete`
-を返すことが確定した（`docs/discovery/render-policy-vcs-diff-gap.md`、
+を返すことが確定した（[render-policy-vcs-diff-gap（当時）](https://github.com/scarecrow173/synvelis/blob/da0ed7d7abbbb594d4f5fa28e72678580c6ad317/docs/discovery/render-policy-vcs-diff-gap.md)、
 ledger `VCS-DIFF-12` = Blocked）。本 spec はその compare-surface
 gap を閉じる分類契約を定義する。variant_sets（synvelis#457）と
 異なり entity model を持たない singleton field なので、新しい

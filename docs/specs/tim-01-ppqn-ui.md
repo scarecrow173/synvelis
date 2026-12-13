@@ -31,7 +31,6 @@ relations:
     - "docs/designs/tim-01-ppqn-preview-design.md"
     - "docs/plans/tim-01-ppqn-preview-plan.md"
     - "docs/tasks/tim-01-ppqn-preview-task.md"
-    - "docs/test-specs/tim-01-ppqn-preview.md"
     - "docs/impl/ir/tim-01-ppqn-preview.md"
   refines: []
   refined-by: []

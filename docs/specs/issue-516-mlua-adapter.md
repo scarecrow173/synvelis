@@ -9,7 +9,6 @@ owners: ["scarecrow173"]
 relations:
   source:
     - "https://github.com/scarecrow173/synvelis/issues/516"
-    - "docs/discovery/issue-516-mlua-adapter.md"
   changes:
     added: []
     modified: []
@@ -29,8 +28,7 @@ relations:
     - "docs/specs/sv-script-03-luau-backend.md"
   refines: []
   refined-by: []
-  derives-from:
-    - "docs/discovery/issue-516-mlua-adapter.md"
+  derives-from: []
   derived-by:
     - "docs/adr/issue-516-mlua-adapter.md"
     - "docs/designs/issue-516-mlua-adapter.md"

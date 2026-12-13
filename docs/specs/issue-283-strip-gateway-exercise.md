@@ -143,5 +143,5 @@ headless で pin する。
   `docs/impl/exp/cb-06-track-bus-adapter.md`
 - 検証証拠: `evidence/sv283/acceptance-ledger.md`、
   `evidence/sv283/verification.md`
-- contract 先例: `docs/discovery/issue-539-arrangement-adapter.md`
+- contract 先例: [issue-539-arrangement-adapter（当時）](https://github.com/scarecrow173/synvelis/blob/da0ed7d7abbbb594d4f5fa28e72678580c6ad317/docs/discovery/issue-539-arrangement-adapter.md)
   系（gateway adapter 登録 slice）

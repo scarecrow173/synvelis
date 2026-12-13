@@ -155,7 +155,7 @@ mise run setup
 | `.gitattributes` / `.gitignore` | テキスト・LFS・除外設定 |
 | `.worktreeinclude` | worktree間で共有するローカル設定の指定 |
 
-DAW本体のソースコードは未着手ですが、正式に合意した設計書は`docs/designs/`に保存されています（上記索引参照）。
+[Rust クレート](crates/)・[UI](ui/) と [設計文書の索引](docs/designs/README.md) を参照してください。
 
 ## License and name
 

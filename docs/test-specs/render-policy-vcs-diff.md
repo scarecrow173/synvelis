@@ -22,7 +22,7 @@ relations:
 ## Purpose
 
 synvelis#97 が `Blocked` として正直 pin した render_policy
-compare-surface gap（`docs/discovery/render-policy-vcs-diff-gap.md`、
+compare-surface gap（[render-policy-vcs-diff-gap（当時）](https://github.com/scarecrow173/synvelis/blob/da0ed7d7abbbb594d4f5fa28e72678580c6ad317/docs/discovery/render-policy-vcs-diff-gap.md)、
 ledger `VCS-DIFF-12`）が閉じたことを、headless fixture で恒久的に
 保証する。実装を退行させる変更（leaf 除去・encoding の presence
 喪失・nested 再帰の復活・policy 戻し）は本 spec の失敗として

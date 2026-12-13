@@ -11,7 +11,6 @@ relations:
   source:
     - "https://github.com/scarecrow173/synvelis/issues/97"
     - "docs/specs/vcs-06-render-policy-matrix.md"
-    - "docs/discovery/render-policy-vcs-diff-gap.md"
   realizes:
     - "docs/specs/vcs-06-render-policy-matrix.md"
 ---

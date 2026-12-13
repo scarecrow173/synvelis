@@ -33,8 +33,7 @@ relations:
   derived-by:
     - "docs/designs/sf-03-slice8-revision-fixture-design.md"
   verifies: []
-  verified-by:
-    - "docs/test-specs/sf-03-slice8-revision-fixture.md"
+  verified-by: []
   references:
     - "docs/specs/sf-03-map-semantic-runtime-contract.md"
     - "docs/designs/sf-03-map-semantic-runtime-mapping-design.md"

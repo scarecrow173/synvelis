@@ -9,7 +9,6 @@ owners: ["scarecrow173"]
 relations:
   source:
     - "https://github.com/scarecrow173/synvelis/issues/565"
-    - "docs/discovery/issue-565-processor-binding-cascade.md"
   changes:
     added: []
     modified: []
@@ -19,8 +18,7 @@ relations:
     generated: []
   implements: []
   implemented-by: []
-  depends-on:
-    - "docs/discovery/issue-565-processor-binding-cascade.md"
+  depends-on: []
   blocks: []
   supersedes: []
   superseded-by: []

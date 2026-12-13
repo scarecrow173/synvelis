@@ -9,7 +9,6 @@ owners: ["scarecrow173"]
 relations:
   source:
     - "https://github.com/scarecrow173/synvelis/issues/539"
-    - "docs/discovery/issue-539-arrangement-adapter.md"
   changes:
     added: []
     modified: []
@@ -20,7 +19,6 @@ relations:
   implements: []
   implemented-by: []
   depends-on:
-    - "docs/discovery/issue-539-arrangement-adapter.md"
     - "docs/adr/issue-539-arrangement-adapter.md"
   blocks: []
   supersedes: []
@@ -29,8 +27,7 @@ relations:
     - "docs/designs/issue-539-arrangement-adapter.md"
   refines: []
   refined-by: []
-  derives-from:
-    - "docs/discovery/issue-539-arrangement-adapter.md"
+  derives-from: []
   derived-by:
     - "docs/designs/issue-539-arrangement-adapter.md"
     - "docs/plans/issue-539-arrangement-adapter.md"

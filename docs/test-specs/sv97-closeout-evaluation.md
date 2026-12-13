@@ -33,8 +33,7 @@ relations:
   derived-by: []
   verifies:
     - "docs/specs/sv97-closeout-evaluation.md"
-  verified-by:
-    - "docs/impl/ir/sv97-closeout-evaluation.md"
+  verified-by: []
   references:
     - "evidence/sv97/closeout-evaluation.md"
     - "evidence/reports/vcs-06-fixture-matrix-ledger.md"

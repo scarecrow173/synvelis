@@ -18,8 +18,6 @@ relations:
       - type: "file"
         path: "docs/test-specs/sv97-closeout-evaluation.md"
       - type: "file"
-        path: "docs/impl/ir/sv97-closeout-evaluation.md"
-      - type: "file"
         path: "evidence/sv97/closeout-evaluation.md"
     modified: []
     deleted: []
@@ -28,8 +26,7 @@ relations:
     generated: []
   implements:
     - "docs/specs/sv97-closeout-evaluation.md"
-  implemented-by:
-    - "docs/impl/ir/sv97-closeout-evaluation.md"
+  implemented-by: []
   depends-on: []
   blocks: []
   supersedes: []
@@ -119,7 +116,7 @@ real GUI、plugin dock、consumer、ALIB 等は既存 owner issue へ対応づ�
 - `docs/specs/sv97-closeout-evaluation.md`
 - `docs/designs/sv97-closeout-evaluation.md`
 - `docs/test-specs/sv97-closeout-evaluation.md`
-- `docs/impl/ir/sv97-closeout-evaluation.md`
+- [sv97-closeout-evaluation（当時）](https://github.com/scarecrow173/synvelis/blob/da0ed7d7abbbb594d4f5fa28e72678580c6ad317/docs/impl/ir/sv97-closeout-evaluation.md)
 - `evidence/sv97/closeout-evaluation.md`
 
 docs index は編集しない。production code、test fixture、CI、Issue 状態も変更しない。

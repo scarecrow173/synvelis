@@ -227,21 +227,6 @@ Directory: `docs/designs`
 | DESIGN-sv274-native-luau-analyzer | SV274: native analyzer の契約変換と定義寿命 | approved | [sv274-native-luau-analyzer.md](./sv274-native-luau-analyzer.md) |
 | DESIGN-Sv274ScriptEditorGpui01 | sv274-script-editor-gpui-scenario — GPUI semantic lane の設計 | approved | [sv274-script-editor-gpui-scenario.md](./sv274-script-editor-gpui-scenario.md) |
 | DESIGN-SV28ObsNoninterference01 | SV28 OBS non-interference oracle 設計 | approved | [sv28-obs-noninterference-oracle.md](./sv28-obs-noninterference-oracle.md) |
-| DESIGN-oUrOomvnZMA5AM8kCylUEWGZH | SV#28 Ruviform pin 更新設計（c6d87d19 → 29ee7958） | approved | [sv28-ruviform-pin-29ee7958.md](./sv28-ruviform-pin-29ee7958.md) |
-| DESIGN-GpXR8LH2YZH205mEd5xb0o | SV#28 Ruviform pin 36867def 適応設計 | approved | [sv28-ruviform-pin-36867def.md](./sv28-ruviform-pin-36867def.md) |
-| DESIGN-sv28pin437aaa8a001 | SV#28 Ruviform pin 437aaa8a 適応設計 | approved | [sv28-ruviform-pin-437aaa8a.md](./sv28-ruviform-pin-437aaa8a.md) |
-| DESIGN-sv28-ruviform-pin-4ad7e1e1 | SV#28 Ruviform pin 4ad7e1e1 適応設計 | approved | [sv28-ruviform-pin-4ad7e1e1.md](./sv28-ruviform-pin-4ad7e1e1.md) |
-| DESIGN-sv28pin543dced7001 | SV#28 Ruviform pin 543dced7 適応設計 | approved | [sv28-ruviform-pin-543dced7.md](./sv28-ruviform-pin-543dced7.md) |
-| DESIGN-b6Vd3Nx9Qm2Lp8Rt5Yw7Ks | SV#28 Ruviform pin 更新設計（20dc41f7 → 87a7ba8f） | approved | [sv28-ruviform-pin-87a7ba8f.md](./sv28-ruviform-pin-87a7ba8f.md) |
-| DESIGN-sv28pin8ed7cd7d001 | SV#28 Ruviform pin 8ed7cd7d 適応設計 | approved | [sv28-ruviform-pin-8ed7cd7d.md](./sv28-ruviform-pin-8ed7cd7d.md) |
-| DESIGN-gAU8JKJSNsO9ZsGEgF0CDj | SV#28 Ruviform pin 更新 設計 — lockfile pin 更新と API 追従の境界（fd1d4d5f → ac10a2f7） | approved | [sv28-ruviform-pin-ac10a2f7.md](./sv28-ruviform-pin-ac10a2f7.md) |
-| DESIGN-034VobNphX5isOqTl9Wg5i | SV#28 Ruviform pin 更新 設計 — lockfile pin 更新と API 追従の境界 | approved | [sv28-ruviform-pin-b02942c2.md](./sv28-ruviform-pin-b02942c2.md) |
-| DESIGN-2z5KtdGhRdUvPQ0fJobGHe | SV#28 Ruviform pin 更新 設計 — lockfile pin 更新と API 追従の境界（abb9f372 → cbcc8343） | approved | [sv28-ruviform-pin-cbcc8343.md](./sv28-ruviform-pin-cbcc8343.md) |
-| DESIGN-43KJVuVRlioN1JtUFVuqtW | SV#28 Ruviform pin 更新 設計 — lockfile pin 更新と API 追従の境界 | approved | [sv28-ruviform-pin-cc7d5296.md](./sv28-ruviform-pin-cc7d5296.md) |
-| DESIGN-SUG9rPAOFoDfmakB0eUSzg | SV#28 Ruviform pin ef848f5c 適応設計 | approved | [sv28-ruviform-pin-ef848f5c.md](./sv28-ruviform-pin-ef848f5c.md) |
-| DESIGN-pUP3YcQ2Ei9zrJe8eJcATMdv | SV#28 Ruviform pin f4d1334e 適応設計 | approved | [sv28-ruviform-pin-f4d1334e.md](./sv28-ruviform-pin-f4d1334e.md) |
-| DESIGN-AyDQMCLnAv4MbV3s4qnT8D | SV#28 Ruviform pin 更新 設計 — lockfile pin 更新と API 追従の境界（9865cd57 → fd1d4d5f） | approved | [sv28-ruviform-pin-fd1d4d5f.md](./sv28-ruviform-pin-fd1d4d5f.md) |
-| DESIGN-rf1029k8Qw3Vx7Lm2Np6Ty4Rs9Zd | SV#28 Ruviform pin 更新設計（87a7ba8f → 0479fa62 / rf#1029） | approved | [sv28-ruviform-pin-rf1029.md](./sv28-ruviform-pin-rf1029.md) |
 | DESIGN-XIH1YjE7gCOlIHlrIPt8Rn | sv293 semantic→selection integration 設計 (synvelis#293 deferred residual slice) | approved | [sv293-semantic-selection-integration.md](./sv293-semantic-selection-integration.md) |
 | DESIGN-034YnFdVxCjVKSDV4JZaWa | Issue #488 lint-app-native clippy::large_enum_variant 是正 — 設計 | approved | [sv488-lint-app-native.md](./sv488-lint-app-native.md) |
 | — | design: sv659 closeout reassessment — 照合設計 | draft | [sv659-closeout-reassessment.md](./sv659-closeout-reassessment.md) |
@@ -374,7 +359,6 @@ Directory: `docs/designs`
 | DESIGN-BWzJVIfJHZS8suU7aFFAGf | SV175 Native App Shell 設計 — NativeShell routing・ViewBinding adapter・native feature lane | approved | [sv175-native-shell-design.md](./sv175-native-shell-design.md) |
 | DESIGN-034T728YcMrGoBwDtbkIqS | SV177 Product Theme / Workspace Preset — synvelis-theme crate・DTCG overrides・slot-based preset・semantic screen spec | approved | [sv177-product-theme-workspace-preset-design.md](./sv177-product-theme-workspace-preset-design.md) |
 | DESIGN-Xk9mQ2vR7wTzLp4nHs8dFj | SV185-01 mixer.gain projection 設計 — ControlModel bootstrap・wire target・display_value | approved | [sv185-mixer-gain-projection-design.md](./sv185-mixer-gain-projection-design.md) |
-| DESIGN-43KJVuVRlioN1JtUFVuqtW | SV#28 Ruviform pin 更新 設計 — lockfile pin 更新と API 追従の境界 | approved | [sv28-ruviform-pin-cc7d5296.md](./sv28-ruviform-pin-cc7d5296.md) |
 | DESIGN-034T2aGDbNinkumWeftaiP | SYN-IO-02 DirectoryBundleStore StagedFile 移行設計 | approved | [syn-io-02-directory-bundle-store-stagedfile-design.md](./syn-io-02-directory-bundle-store-stagedfile-design.md) |
 | DESIGN-034RBzdpo91wcbqBK7Gb9t | SYN-OBS-01 Design — Host所有 Logging Owner・設定解決・Source Catalog | approved | [syn-obs-01-design-host-logging-owner-source-catalog.md](./syn-obs-01-design-host-logging-owner-source-catalog.md) |
 | DESIGN-034T2RF305WAVSTAGED00Y | SYN-RF305 WAV Export StagedFile 移行設計 | approved | [syn-rf305-wav-export-staged-file-design.md](./syn-rf305-wav-export-staged-file-design.md) |
@@ -398,7 +382,6 @@ Directory: `docs/designs`
 | DESIGN-pcC4L1TypedReject01 | PC-C4 L1 typed reject matrix design | approved | [pc-c4-l1-typed-rejects.md](./pc-c4-l1-typed-rejects.md) |
 | DESIGN-SV114SVOSCONSUMER0000001 | SV-OS consumer catalog — catalog/headless/real lane 設計 (synvelis#114) | approved | [sv114-svos-consumer-catalog.md](./sv114-svos-consumer-catalog.md) |
 | DESIGN-Tim04PermissionMatrix01 | TIM-04 permission fault matrix design | approved | [tim-04-permission-matrix.md](./tim-04-permission-matrix.md) |
-| DESIGN-rf1029k8Qw3Vx7Lm2Np6Ty4Rs9Zd | SV#28 Ruviform pin 更新設計（87a7ba8f → 0479fa62 / rf#1029） | approved | [sv28-ruviform-pin-rf1029.md](./sv28-ruviform-pin-rf1029.md) |
 | DESIGN-Tim04Rcp01StateProjection01 | TIM-04 RCP-01 persisted plugin-state projection design | approved | [tim-04-rcp01-state-projection.md](./tim-04-rcp01-state-projection.md) |
 | DESIGN-kPeDqP4gwqUY0r89uRpuRV | CTL-02 canonical persistence 設計 | approved | [ctl-02-canonical-persistence.md](./ctl-02-canonical-persistence.md) |
 | DESIGN-n8Vw2Kx6Qm4Rt9LyTzC3 | TIM-03 transport application minimal vertical | approved | [tim-03-transport-application.md](./tim-03-transport-application.md) |
@@ -412,9 +395,6 @@ Directory: `docs/designs`
 | DESIGN-Tim04HistoryManifestCorrelation01 | TIM-04 history manifest correlation design | approved | [tim-04-history-manifest-correlation.md](./tim-04-history-manifest-correlation.md) |
 | DESIGN-Tim04VcsHistoryManifestCorrelation01 | TIM-04 VCS history manifest correlation design | approved | [tim-04-vcs-history-manifest-correlation.md](./tim-04-vcs-history-manifest-correlation.md) |
 | DESIGN-QcHZlfhcfHpFtd9s | TIM-03 fault isolation consumer oracle | approved | [tim-03-fault-isolation.md](./tim-03-fault-isolation.md) |
-| DESIGN-SUG9rPAOFoDfmakB0eUSzg | SV#28 Ruviform pin ef848f5c 適応設計 | approved | [sv28-ruviform-pin-ef848f5c.md](./sv28-ruviform-pin-ef848f5c.md) |
-| DESIGN-GpXR8LH2YZH205mEd5xb0o | SV#28 Ruviform pin 36867def 適応設計 | approved | [sv28-ruviform-pin-36867def.md](./sv28-ruviform-pin-36867def.md) |
-| DESIGN-pUP3YcQ2Ei9zrJe8eJcATMdv | SV#28 Ruviform pin f4d1334e 適応設計 | approved | [sv28-ruviform-pin-f4d1334e.md](./sv28-ruviform-pin-f4d1334e.md) |
 | DESIGN-afm127Qw3Ln8KrTyVzM1 | TIM-03 automation/frame-offset finite matrix | approved | [tim-03-automation-frame-matrix.md](./tim-03-automation-frame-matrix.md) |
 | — | SV-GPUI-02 same-instance editor host 設計 | approved | [sv-gpui-02-same-instance-editor-host.md](./sv-gpui-02-same-instance-editor-host.md) |
 | DES-pcC4L1RtContract01 | PC-C4 L1 RT allocation-free/non-blocking contract design | approved | [pc-c4-l1-rt-contract.md](./pc-c4-l1-rt-contract.md) |
@@ -423,7 +403,6 @@ Directory: `docs/designs`
 | DESIGN-lac127Pq3Rs5Tu7Vw9Xy1 | TIM-03 loop/transport + automation coexistence matrix | approved | [tim-03-loop-automation-coexistence.md](./tim-03-loop-automation-coexistence.md) |
 | DESIGN-pcC4L1ControlWire01 | PC-C4 L1 syn.control wire design | approved | [pc-c4-l1-control-wire.md](./pc-c4-l1-control-wire.md) |
 | DESIGN-H5jdoRH8VMKfwoNfZTnmJI | CTL-02 readonly real fixture design | approved | [ctl-02-readonly-real-fixture.md](./ctl-02-readonly-real-fixture.md) |
-| DESIGN-sv28-ruviform-pin-4ad7e1e1 | SV#28 Ruviform pin 4ad7e1e1 適応設計 | approved | [sv28-ruviform-pin-4ad7e1e1.md](./sv28-ruviform-pin-4ad7e1e1.md) |
 | DESIGN-TiM01pPqNiNpUt00000002 | TIM-01 任意 PPQN 入力と既存プレビューの接続 | approved | [tim-01-ppqn-input.md](./tim-01-ppqn-input.md) |
 | DESIGN-sv274-native-luau-analyzer | SV274: native analyzer の契約変換と定義寿命 | approved | [sv274-native-luau-analyzer.md](./sv274-native-luau-analyzer.md) |
 | DESIGN-5uRP8chPbGa4mDf3exVXzB | CTL-02 host snapshot と stamped install の接続 | draft | [ctl-02-param-snapshot-consumer.md](./ctl-02-param-snapshot-consumer.md) |
@@ -436,7 +415,6 @@ Directory: `docs/designs`
 | DESIGN-126tim02liveMidiInput01 | TIM-02 live MIDI input seam — registry ownership と generation fail-closed | draft | [tim-02-live-midi-input.md](./tim-02-live-midi-input.md) |
 | DESIGN-126tim02liveMidiInputApp01 | TIM-02 live MIDI input app composition — owner/pump/anchor ownership | draft | [tim-02-live-midi-input-app.md](./tim-02-live-midi-input-app.md) |
 | DESIGN-036Sv97CloseoutEval01 | sv#97 closeout evaluation — evidence 照合・lane 分離・close 判定の設計 | approved | [sv97-closeout-evaluation.md](./sv97-closeout-evaluation.md) |
-| DESIGN-oUrOomvnZMA5AM8kCylUEWGZH | SV#28 Ruviform pin 更新設計（c6d87d19 → 29ee7958） | approved | [sv28-ruviform-pin-29ee7958.md](./sv28-ruviform-pin-29ee7958.md) |
 | DESIGN-vcs-git-large-history | VCS-GIT large-history batched metadata design | approved | [vcs-git-large-history.md](./vcs-git-large-history.md) |
 | — | sv659 closeout reassessment — 照合設計 | draft | [sv659-closeout-reassessment.md](./sv659-closeout-reassessment.md) |
 | DESIGN-VCSWriteFaultMatrix760 | VCS push 中断の独立 Oracle | active | [vcs-write-fault-matrix.md](./vcs-write-fault-matrix.md) |
@@ -458,15 +436,12 @@ Directory: `docs/designs`
 | DESIGN-Sv128Tim04Rcp01RecipeEligibility01 | sv128 TIM-04 RCP-01 plugin-state Recipe/Eligibility typed seam design | approved | [sv128-tim04-rcp01-recipe-eligibility.md](./sv128-tim04-rcp01-recipe-eligibility.md) |
 | DESIGN-sv127NoteoffReleaseCapability | TIM-03 note-off/release capability evidence | approved | [sv127-noteoff-release-capability.md](./sv127-noteoff-release-capability.md) |
 | DESIGN-Sv274ScriptEditorGpui01 | sv274-script-editor-gpui-scenario — GPUI semantic lane の設計 | approved | [sv274-script-editor-gpui-scenario.md](./sv274-script-editor-gpui-scenario.md) |
-| DESIGN-sv28pin8ed7cd7d001 | SV#28 Ruviform pin 8ed7cd7d 適応設計 | approved | [sv28-ruviform-pin-8ed7cd7d.md](./sv28-ruviform-pin-8ed7cd7d.md) |
 | DESIGN-TIM04ProjectPluginStateQuality128 | TIM-04 project plugin-state quality matrix design | active | [tim04-project-plugin-state-quality.md](./tim04-project-plugin-state-quality.md) |
 | DESIGN-Sv274NativeAnalyzerComposition01 | sv274-native-analyzer-composition — design | approved | [sv274-native-analyzer-composition.md](./sv274-native-analyzer-composition.md) |
 | DESIGN-35XOPwqzA0qjMI9NkQNEzx | CTL-02 channel conversion oracle 設計 | approved | [ctl-02-channel-conversion-oracle.md](./ctl-02-channel-conversion-oracle.md) |
-| DESIGN-sv28pin543dced7001 | SV#28 Ruviform pin 543dced7 適応設計 | approved | [sv28-ruviform-pin-543dced7.md](./sv28-ruviform-pin-543dced7.md) |
 | DESIGN-SV115HFC3N8QW7Z2X6LPA | sv#115 headless fault closeout design | approved | [sv115-headless-fault-closeout.md](./sv115-headless-fault-closeout.md) |
 | DESIGN-SV115PRF543DCED7KQ2M | sv#115 post-rf1191 provisioned consumer rerun evidence gate design | approved | [sv115-post-rf1191-provisioned-rerun.md](./sv115-post-rf1191-provisioned-rerun.md) |
 | DESIGN-Sv128Tim04SavePathWiring01 | sv128 TIM-04 plugin-state save-path wiring design | approved | [tim04-save-path-wiring.md](./tim04-save-path-wiring.md) |
-| DESIGN-sv28pin437aaa8a001 | SV#28 Ruviform pin 437aaa8a 適応設計 | approved | [sv28-ruviform-pin-437aaa8a.md](./sv28-ruviform-pin-437aaa8a.md) |
 | DESIGN-aiD127s1Tm03SchedCmd | TIM-03 S1 scheduled transport command | approved | [tim03-s1-scheduled-transport-command.md](./tim03-s1-scheduled-transport-command.md) |
 | DESIGN-Sv128Tim04ProjectSwitchReattach01 | sv128 TIM-04 project-switch engine re-attach design | approved | [tim04-project-switch-reattach.md](./tim04-project-switch-reattach.md) |
 | DESIGN-Tim04PluginStateOrderingMigration01 | TIM-04 plugin state ordering migration design | approved | [tim04-plugin-state-ordering-migration.md](./tim04-plugin-state-ordering-migration.md) |

@@ -10,7 +10,6 @@ relations:
   source:
     - "https://github.com/scarecrow173/synvelis/issues/553"
     - "docs/specs/issue-553-intent-facts.md"
-    - "docs/discovery/issue-553-intent-facts.md"
   changes:
     added: []
     modified: []

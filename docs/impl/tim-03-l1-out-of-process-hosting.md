@@ -16,8 +16,7 @@ relations:
     renamed: []
     moved: []
     generated: []
-  implements:
-    - "docs/plans/tim-03-l1-out-of-process-hosting.md"
+  implements: []
   implemented-by: []
   depends-on:
     - "docs/designs/tim-03-l1-out-of-process-hosting.md"

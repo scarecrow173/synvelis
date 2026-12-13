@@ -16,8 +16,7 @@ relations:
     renamed: []
     moved: []
     generated: []
-  implements:
-    - "docs/plans/pc-c4-l1-real-abi-binding.md"
+  implements: []
   implemented-by: []
   depends-on:
     - "docs/designs/pc-c4-l1-real-abi-binding.md"

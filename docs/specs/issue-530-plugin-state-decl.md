@@ -9,7 +9,6 @@ owners: ["scarecrow173"]
 relations:
   source:
     - "https://github.com/scarecrow173/synvelis/issues/530"
-    - "docs/discovery/issue-530-plugin-state-decl.md"
   changes:
     added: []
     modified: []
@@ -20,7 +19,6 @@ relations:
   implements: []
   implemented-by: []
   depends-on:
-    - "docs/discovery/issue-530-plugin-state-decl.md"
     - "docs/adr/issue-530-plugin-state-decl.md"
   blocks: []
   supersedes: []
@@ -30,8 +28,7 @@ relations:
     - "evidence/sv530/decision-ledger.md"
   refines: []
   refined-by: []
-  derives-from:
-    - "docs/discovery/issue-530-plugin-state-decl.md"
+  derives-from: []
   derived-by:
     - "docs/designs/issue-530-plugin-state-decl.md"
     - "docs/plans/issue-530-plugin-state-decl.md"

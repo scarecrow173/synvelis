@@ -35,8 +35,7 @@ relations:
   derived-by:
     - "docs/plans/tim-01-configurable-ppqn.md"
   verifies: []
-  verified-by:
-    - "docs/test-specs/tim-01-configurable-ppqn.md"
+  verified-by: []
   references:
     - "https://github.com/scarecrow173/ruviform/issues/189"
     - "https://github.com/scarecrow173/ruviform/issues/196"

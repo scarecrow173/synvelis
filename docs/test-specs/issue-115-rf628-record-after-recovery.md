@@ -24,9 +24,7 @@ relations:
   blocks: []
   supersedes: []
   superseded-by: []
-  related:
-    - "docs/test-specs/issue-115-rf628-consumer-oracle.md"
-    - "docs/test-specs/rcd-01-virtual-l1-oracle.md"
+  related: []
   refines: []
   refined-by: []
   derives-from:
@@ -95,5 +93,5 @@ commit/save/reload 経路で通す。期待値は `pcm_reference_block`
 | `rf628_stereo_device_two_mono_taps_commit_reload` | R8（SV-8 literal stereo→2mono） |
 
 先行 slice 対応: SV-1〜SV-6 の R1〜R5 は
-`docs/test-specs/issue-115-rf628-consumer-oracle.md` を参照
+[issue-115-rf628-consumer-oracle（当時）](https://github.com/scarecrow173/synvelis/blob/da0ed7d7abbbb594d4f5fa28e72678580c6ad317/docs/test-specs/issue-115-rf628-consumer-oracle.md) を参照
 （本 slice で変更しない）。

@@ -16,8 +16,7 @@ relations:
     renamed: []
     moved: []
     generated: []
-  implements:
-    - "docs/plans/ctl-02-canonical-persistence.md"
+  implements: []
   implemented-by: []
   depends-on:
     - "docs/designs/ctl-02-canonical-persistence.md"

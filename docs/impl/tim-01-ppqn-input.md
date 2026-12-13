@@ -8,7 +8,7 @@ updated: "2026-12-01"
 owners: ["scarecrow173"]
 relations:
   source: ["https://github.com/scarecrow173/synvelis/issues/125"]
-  implements: ["docs/tasks/tim-01-ppqn-input.md"]
+  implements: []
   depends-on: ["docs/test-specs/tim-01-ppqn-input.md"]
   references: ["evidence/sv125/tim01-ppqn-input-headless.md"]
   changes:
@@ -30,7 +30,7 @@ Project タブの任意 PPQN 入力を headless の選択・プレビュー経�
 
 ## Context
 
-既存のボタンは `new_ppqn` を固定値として宣言するため、推奨値以外は入力できなかった。[実装タスク](../tasks/tim-01-ppqn-input.md)では、既存のプレビュー経路を残したまま任意入力を追加する。
+既存のボタンは `new_ppqn` を固定値として宣言するため、推奨値以外は入力できなかった。そのため、既存のプレビュー経路を残したまま任意入力を追加した。
 
 ## Implementation
 

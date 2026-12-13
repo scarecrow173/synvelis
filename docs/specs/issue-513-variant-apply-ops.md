@@ -8,7 +8,7 @@ updated: "2026-11-20"
 owners: ["scarecrow173"]
 relations:
   source: ["https://github.com/scarecrow173/synvelis/issues/513"]
-  derives-from: ["docs/discovery/issue-513-variant-apply-ops.md"]
+  derives-from: []
   derived-by:
     - "docs/designs/issue-513-variant-apply-ops.md"
     - "docs/plans/issue-513-variant-apply-ops.md"

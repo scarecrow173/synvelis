@@ -25,8 +25,7 @@ relations:
   blocks: []
   supersedes: []
   superseded-by: []
-  related:
-    - "docs/test-specs/ctl-02-adopt-sendlevel.md"
+  related: []
   refines: []
   refined-by: []
   derives-from:

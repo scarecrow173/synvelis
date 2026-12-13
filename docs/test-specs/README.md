@@ -55,12 +55,10 @@ Directory: `docs/test-specs`
 | TSPEC-034X8sKuWkm8UBzSfXcpb1 | Capability / Command Gateway 設計契約 検証仕様 (synvelis#45) | approved | [command-gateway.md](./command-gateway.md) |
 | TSPEC-5P0o8UbBZq07LRZPbXsEoV | Context Inspector テスト仕様 — Follow/Explore/Pinned・Selection/Linked Context・Probe・一括編集の UX Fixture 定義（synvelis#5） | approved | [context-inspector.md](./context-inspector.md) |
 | TSPEC-034CTL01Pr2sUv7wY4zAbCdEfG | CTL-01 ControlOwner/AutomationTimeScope 検証仕様 | approved | [ctl-01-e2e-control-owner-time-scope.md](./ctl-01-e2e-control-owner-time-scope.md) |
-| TSPEC-l7ZEZAPF6fGjIhiojtusYR | CTL-02 adoption SendLevel canonical spec 検証仕様 | approved | [ctl-02-adopt-sendlevel.md](./ctl-02-adopt-sendlevel.md) |
 | TSPEC-034X9DglWzVt6ACpSlw4YC | 標準 DAW 制作ワークフロー UX 仕様の文書契約検証 | approved | [daw-workflow.md](./daw-workflow.md) |
 | TSPEC-034QAmjdN5ihez8HzDIvIs | ED-A 検証仕様 — Editing Model 合意5項目 headless 受入 | approved | [ed-a-e2e-editing-model.md](./ed-a-e2e-editing-model.md) |
 | TSPEC-034QN1oYnTtpV7t5CPcc5e | ED-B e2e media-domain editing acceptance | approved | [ed-b-e2e-media-domain-editing.md](./ed-b-e2e-media-domain-editing.md) |
 | TSPEC-034X83U7r7ZrZZjmIhd8Em | Execution Plan Test Spec — DAG acyclicity・Owner/Gate/Acceptance matrix invariants・OS level rules | approved | [execution-plan.md](./execution-plan.md) |
-| TSPEC-FBuBxX4T4QwzjTi0GVihWW | Issue #115 rf#628 consumer oracle test-spec | approved | [issue-115-rf628-consumer-oracle.md](./issue-115-rf628-consumer-oracle.md) |
 | TSPEC-KV4kCWrFJsrB7hfC0dcpAp | Issue #115 rf#628 record-after-recovery test-spec | approved | [issue-115-rf628-record-after-recovery.md](./issue-115-rf628-record-after-recovery.md) |
 | TSPEC-sv115VirtualEndpointRcd01 | Issue #115 RCD-01 Consumer Virtual-WASAPI EXT-L3 検証仕様 | approved | [issue-115-virtual-endpoint.md](./issue-115-virtual-endpoint.md) |
 | TSPEC-O00hUfnnLCmwn9LGFITe1d | Issue #145 ci.yml manual-only test specification — dispatch 専用・陰性 trigger・lane 構造不変 | proposed | [issue-145-ci-manual-only.md](./issue-145-ci-manual-only.md) |
@@ -124,7 +122,6 @@ Directory: `docs/test-specs`
 | TSPEC-YEy9TAHyUte5MD6kpyZJFI | PC-C6 oracle E2E — REL01〜07 / TR01〜08 独立照合 fixture | approved | [pc-c6-e2e-oracle-rel-tr.md](./pc-c6-e2e-oracle-rel-tr.md) |
 | TSPEC-034VmVmcW4lYrji082NUve | PC-C6 oracle E2E — R01〜R08 / PL01〜PL08 / UI01〜UI07 / COMP01〜COMP05 独立照合 fixture | approved | [pc-c6-oracle-rows.md](./pc-c6-oracle-rows.md) |
 | TSPEC-034W1WRQXbMr2y30mwzX1z | PC-C6 TR ledger oracle 検証仕様 — TR01/03/04/05/07/08 実経路照合 | approved | [pc-c6-tr-ledger-oracle.md](./pc-c6-tr-ledger-oracle.md) |
-| TSPEC-034WxmAJbjUwK6FBs7Xiy2 | PC-C6 TR02/TR06 realpath oracle 検証仕様 | approved | [pc-c6-tr02-tr06-realpath-oracle.md](./pc-c6-tr02-tr06-realpath-oracle.md) |
 | TSPEC-034XPHWmSBL0haKHzw1gua | SV-GPUI-02 Plugin Dock Gate — PD-01〜07 case freeze test spec (synvelis#176) | approved | [pd-01-07-plugin-dock.md](./pd-01-07-plugin-dock.md) |
 | TSPEC-034X6WyRxC2dhnz0S3A9uA | Playback Graph Test Spec — EX-001〜020 case map to existing fixtures | approved | [playback-graph.md](./playback-graph.md) |
 | TSPEC-034VNrSyPxIGK6pnJSonNR | plugin_instances VCS semantic diff 分類 fixture matrix | proposed | [plugin-instances-vcs-diff.md](./plugin-instances-vcs-diff.md) |
@@ -135,7 +132,6 @@ Directory: `docs/test-specs`
 | TSPEC-Ua2lj36FOpxjA8UBWt5nhl | RCD-01 fake port input adapter 検証仕様 | proposed | [rcd-01-input-adapter-fake-port.md](./rcd-01-input-adapter-fake-port.md) |
 | TSPEC-htPhSCIWfZxHOOGdEAyaeK | RCD-01 実Audio Device 到達準備 検証仕様 — stamp placement fallback + real backend lane | proposed | [rcd-01-real-backend-readiness.md](./rcd-01-real-backend-readiness.md) |
 | TSPEC-034W91IonN281HbgpyCQ1P | RCD-01 実機 capture coverage 拡張 test-spec | proposed | [rcd-01-real-input-coverage.md](./rcd-01-real-input-coverage.md) |
-| TSPEC-GDVJyEaURIyTbCcZGMAkDR | RCD-01 Virtual L1 Oracle test-spec | approved | [rcd-01-virtual-l1-oracle.md](./rcd-01-virtual-l1-oracle.md) |
 | TSPEC-nb7F26elY2sGZvVr3qyB2r | RCD-02 Blob SHA-256 Digest test-spec | approved | [rcd-02-blob-sha256-digest.md](./rcd-02-blob-sha256-digest.md) |
 | TSPEC-034UrlOOfZIvsdF1bdNXfE | RCD-02 Durability / Recovery Review / Commit Receipt fault matrix | approved | [rcd-02-durability-recovery-review-fault-matrix.md](./rcd-02-durability-recovery-review-fault-matrix.md) |
 | TSPEC-034XHOEGGpnzgIiRL1WpeX | RCD-02 residual closeout — AC 照合・canonical lane・gate 棚卸し検証仕様 | approved | [rcd-02-residual-closeout.md](./rcd-02-residual-closeout.md) |
@@ -175,8 +171,6 @@ Directory: `docs/test-specs`
 | TSPEC-034UgPehQz0fcmoolbwWKY | SF-03 slice4 受入テスト仕様 — NoRebuild Equivalence・世代連動 control・SF-ACT-05 headless | approved | [sf-03-slice4-act-acceptance.md](./sf-03-slice4-act-acceptance.md) |
 | TSPEC-034Uj7Mjz5Aoak1Vz7O3S4 | SF-03 slice5 受入テスト仕様 — session→routing activation e2e | approved | [sf-03-slice5-session-engine-connect.md](./sf-03-slice5-session-engine-connect.md) |
 | TSPEC-034UJrwI2ZQcJUrzIaZFZE | SF-03 slice6 test-spec — sf03_l6 control surface acceptance | approved | [sf-03-slice6-act06-control-surface.md](./sf-03-slice6-act06-control-surface.md) |
-| TSPEC-0HnGRMaXEy6WChONldI4n2 | SF-03 slice7 — render semantic-lowering 消費 test-spec | approved | [sf-03-slice7-render-consumption.md](./sf-03-slice7-render-consumption.md) |
-| TSPEC-034VoSrQGRatV4fFu1xhFo | SF-03 slice8 — app/workspace same-Revision fixture test-spec | approved | [sf-03-slice8-revision-fixture.md](./sf-03-slice8-revision-fixture.md) |
 | TSPEC-034VWwjeNu5OL7N0dTcTSF | SF-03 slice9 — host capability generation live firing test-spec | approved | [sf-03-slice9-capability-firing.md](./sf-03-slice9-capability-firing.md) |
 | TSPEC-FqOD6GcN3rNgRT08cdU9qO | SF-04 loop-discontinuity テスト仕様 — OpName wire + loop→probe 不連続宣言 | approved | [sf-04-loop-discontinuity.md](./sf-04-loop-discontinuity.md) |
 | TSPEC-jzXzcw5lLdoj5CBmmoL86c | SF-04 probe adapter — Issue #107 SF-PROBE-01..08 受入集約 テスト仕様 | approved | [sf-04-probe-adapter.md](./sf-04-probe-adapter.md) |
@@ -220,12 +214,6 @@ Directory: `docs/test-specs`
 | TSPEC-zjbHKZf81iknbLJPzohrKC | SV175-02 検証仕様: ViewHost mount → typed binding → lifecycle | approved | [sv175-02-native-view-mount.md](./sv175-02-native-view-mount.md) |
 | TSPEC-034T7Ieio7KRMC297yqbIs | SV177 theme contract + workspace preset headless verification | approved | [sv177-theme-preset-contract.md](./sv177-theme-preset-contract.md) |
 | TSPEC-Xk9mQ2vR7wTzLp4nHs8dFj | SV185-01 検証仕様: mixer.gain projection・Fader controlled display/commit | approved | [sv185-01-mixer-gain-fader.md](./sv185-01-mixer-gain-fader.md) |
-| TSPEC-3k4PHbyLAFIsmHw7CNvrYM | SV#28 Ruviform pin 更新 検証仕様（fd1d4d5f → ac10a2f7） | approved | [sv28-ruviform-pin-ac10a2f7.md](./sv28-ruviform-pin-ac10a2f7.md) |
-| TSPEC-z4Xc8Vb2Nm6Qw9Er5Ty7Ui | SV#28 Ruviform pin 更新 検証仕様（20dc41f7 → 87a7ba8f） | approved | [sv28-ruviform-pin-87a7ba8f.md](./sv28-ruviform-pin-87a7ba8f.md) |
-| TSPEC-034Voc4dPYUq3RE0eQXwi7 | SV#28 Ruviform pin 更新 検証仕様 | approved | [sv28-ruviform-pin-b02942c2.md](./sv28-ruviform-pin-b02942c2.md) |
-| TSPEC-6TEktuxBLkWUIBtS8qbO8g | SV#28 Ruviform pin 更新 検証仕様（abb9f372 → cbcc8343） | approved | [sv28-ruviform-pin-cbcc8343.md](./sv28-ruviform-pin-cbcc8343.md) |
-| TSPEC-CrvvXGRCC7NBEy9bfba4LH | SV#28 Ruviform pin 更新 検証仕様 | approved | [sv28-ruviform-pin-cc7d5296.md](./sv28-ruviform-pin-cc7d5296.md) |
-| TSPEC-31xKoCzy7Vtv6MX1J7safw | SV#28 Ruviform pin 更新 検証仕様（9865cd57 → fd1d4d5f） | approved | [sv28-ruviform-pin-fd1d4d5f.md](./sv28-ruviform-pin-fd1d4d5f.md) |
 | TSPEC-L2jQuI21cajGQw5SR950IW | sv293 semantic→selection integration 検証仕様 (synvelis#293 deferred residual slice) | approved | [sv293-semantic-selection-integration.md](./sv293-semantic-selection-integration.md) |
 | TSPEC-034YnFeOkg2FPSb1D7r4ci | Issue #488 lint-app-native clippy::large_enum_variant 是正 — 検証仕様 | approved | [sv488-lint-app-native.md](./sv488-lint-app-native.md) |
 | TSTS-SvtE2e05aB2cD3eF4gH5iK0 | SV-GUI-05: SVT-01〜09 Headless UI Scenario テスト仕様 | approved | [svt-product-e2e.md](./svt-product-e2e.md) |
@@ -239,10 +227,6 @@ Directory: `docs/test-specs`
 | TSPEC-034T2RF305WAVSTAGED01B | SYN-RF305 Export StagedFile Publish 契約試験 | approved | [syn-rf305-export-staged-publish-contract.md](./syn-rf305-export-staged-publish-contract.md) |
 | TSPEC-UB4fnjlz7vYEkTNeKiDU3G | Take Lane / Comp Editor — UI 契約・受入検証仕様（synvelis#12 §14/§15 後続 slice — docs-only） | approved | [take-lane-comp-editor.md](./take-lane-comp-editor.md) |
 | TSPEC-DvNh4xQwTvsBbMkBb9PPmy | Target Architecture 設計レビュー検証仕様 — TA-001〜012 + GUI 方針の oracle・fixture・証拠分類 | approved | [target-architecture.md](./target-architecture.md) |
-| TSPEC-034VtALo1YCyrOraJu0URr | TIM-01 app 層 PPQN — test spec | approved | [tim-01-app-ppqn.md](./tim-01-app-ppqn.md) |
-| TSPEC-034UHWDhuZ4tU11F5QFAEh | TIM-01 configurable PPQN — test spec | approved | [tim-01-configurable-ppqn.md](./tim-01-configurable-ppqn.md) |
-| TSPEC-3ppuFy4wUxgYHFtuGGZHG6 | TIM-01 PPQN config — punch marks 再投影と受入残件 test spec | approved | [tim-01-ppqn-config.md](./tim-01-ppqn-config.md) |
-| TSPEC-5nMbVcXzKlJhGfDsApOi | TIM-01 PPQN Preview + New Project PPQN — test spec | approved | [tim-01-ppqn-preview.md](./tim-01-ppqn-preview.md) |
 | TSPEC-TiM01uIxYzAbCdEfGh5 | TIM-01 PPQN 選択 UI + Snap/Grid ポリシー — test spec | approved | [tim-01-ppqn-ui.md](./tim-01-ppqn-ui.md) |
 | TSPEC-034XmP8sXtVhPzDbAfJuNr | TIM-02 SMF app ops — op 経路 fixture matrix | proposed | [tim-02-app-ops-smf.md](./tim-02-app-ops-smf.md) |
 | TSPEC-623tim02midiNodeDeliv01 | TIM-02 MidiClipPlan→plugin node 配送 seam — fixture matrix | proposed | [tim-02-midi-node-delivery.md](./tim-02-midi-node-delivery.md) |
@@ -296,7 +280,6 @@ Directory: `docs/test-specs`
 | TSPEC-034X8sKuWkm8UBzSfXcpb1 | Capability / Command Gateway 設計契約 検証仕様 (synvelis#45) | approved | [command-gateway.md](./command-gateway.md) |
 | TSPEC-5P0o8UbBZq07LRZPbXsEoV | Context Inspector テスト仕様 — Follow/Explore/Pinned・Selection/Linked Context・Probe・一括編集の UX Fixture 定義（synvelis#5） | approved | [context-inspector.md](./context-inspector.md) |
 | TSPEC-034CTL01Pr2sUv7wY4zAbCdEfG | CTL-01 ControlOwner/AutomationTimeScope 検証仕様 | approved | [ctl-01-e2e-control-owner-time-scope.md](./ctl-01-e2e-control-owner-time-scope.md) |
-| TSPEC-l7ZEZAPF6fGjIhiojtusYR | CTL-02 adoption SendLevel canonical spec 検証仕様 | approved | [ctl-02-adopt-sendlevel.md](./ctl-02-adopt-sendlevel.md) |
 | TSPEC-034X9DglWzVt6ACpSlw4YC | 標準 DAW 制作ワークフロー UX 仕様の文書契約検証 | approved | [daw-workflow.md](./daw-workflow.md) |
 | TSPEC-034QAmjdN5ihez8HzDIvIs | ED-A 検証仕様 — Editing Model 合意5項目 headless 受入 | approved | [ed-a-e2e-editing-model.md](./ed-a-e2e-editing-model.md) |
 | TSPEC-034QN1oYnTtpV7t5CPcc5e | ED-B e2e media-domain editing acceptance | approved | [ed-b-e2e-media-domain-editing.md](./ed-b-e2e-media-domain-editing.md) |
@@ -340,7 +323,6 @@ Directory: `docs/test-specs`
 | TSPEC-YEy9TAHyUte5MD6kpyZJFI | PC-C6 oracle E2E — REL01〜07 / TR01〜08 独立照合 fixture | approved | [pc-c6-e2e-oracle-rel-tr.md](./pc-c6-e2e-oracle-rel-tr.md) |
 | TSPEC-034VmVmcW4lYrji082NUve | PC-C6 oracle E2E — R01〜R08 / PL01〜PL08 / UI01〜UI07 / COMP01〜COMP05 独立照合 fixture | approved | [pc-c6-oracle-rows.md](./pc-c6-oracle-rows.md) |
 | TSPEC-034W1WRQXbMr2y30mwzX1z | PC-C6 TR ledger oracle 検証仕様 — TR01/03/04/05/07/08 実経路照合 | approved | [pc-c6-tr-ledger-oracle.md](./pc-c6-tr-ledger-oracle.md) |
-| TSPEC-034WxmAJbjUwK6FBs7Xiy2 | PC-C6 TR02/TR06 realpath oracle 検証仕様 | approved | [pc-c6-tr02-tr06-realpath-oracle.md](./pc-c6-tr02-tr06-realpath-oracle.md) |
 | TSPEC-034X6WyRxC2dhnz0S3A9uA | Playback Graph Test Spec — EX-001〜020 case map to existing fixtures | approved | [playback-graph.md](./playback-graph.md) |
 | TSPEC-034VNrSyPxIGK6pnJSonNR | plugin_instances VCS semantic diff 分類 fixture matrix | proposed | [plugin-instances-vcs-diff.md](./plugin-instances-vcs-diff.md) |
 | TSPEC-034X3jTF3hBjJmyjdZVSsr | Synvelis 製品価値と中核体験 — Acceptance Matrix・UX評価テスト仕様 | approved | [product-value-core.md](./product-value-core.md) |
@@ -350,7 +332,6 @@ Directory: `docs/test-specs`
 | TSPEC-Ua2lj36FOpxjA8UBWt5nhl | RCD-01 fake port input adapter 検証仕様 | proposed | [rcd-01-input-adapter-fake-port.md](./rcd-01-input-adapter-fake-port.md) |
 | TSPEC-htPhSCIWfZxHOOGdEAyaeK | RCD-01 実Audio Device 到達準備 検証仕様 — stamp placement fallback + real backend lane | proposed | [rcd-01-real-backend-readiness.md](./rcd-01-real-backend-readiness.md) |
 | TSPEC-034W91IonN281HbgpyCQ1P | RCD-01 実機 capture coverage 拡張 test-spec | proposed | [rcd-01-real-input-coverage.md](./rcd-01-real-input-coverage.md) |
-| TSPEC-GDVJyEaURIyTbCcZGMAkDR | RCD-01 Virtual L1 Oracle test-spec | approved | [rcd-01-virtual-l1-oracle.md](./rcd-01-virtual-l1-oracle.md) |
 | TSPEC-nb7F26elY2sGZvVr3qyB2r | RCD-02 Blob SHA-256 Digest test-spec | approved | [rcd-02-blob-sha256-digest.md](./rcd-02-blob-sha256-digest.md) |
 | TSPEC-034UrlOOfZIvsdF1bdNXfE | RCD-02 Durability / Recovery Review / Commit Receipt fault matrix | approved | [rcd-02-durability-recovery-review-fault-matrix.md](./rcd-02-durability-recovery-review-fault-matrix.md) |
 | TSPEC-034XHOEGGpnzgIiRL1WpeX | RCD-02 residual closeout — AC 照合・canonical lane・gate 棚卸し検証仕様 | approved | [rcd-02-residual-closeout.md](./rcd-02-residual-closeout.md) |
@@ -383,8 +364,6 @@ Directory: `docs/test-specs`
 | TSPEC-034UgPehQz0fcmoolbwWKY | SF-03 slice4 受入テスト仕様 — NoRebuild Equivalence・世代連動 control・SF-ACT-05 headless | approved | [sf-03-slice4-act-acceptance.md](./sf-03-slice4-act-acceptance.md) |
 | TSPEC-034Uj7Mjz5Aoak1Vz7O3S4 | SF-03 slice5 受入テスト仕様 — session→routing activation e2e | approved | [sf-03-slice5-session-engine-connect.md](./sf-03-slice5-session-engine-connect.md) |
 | TSPEC-034UJrwI2ZQcJUrzIaZFZE | SF-03 slice6 test-spec — sf03_l6 control surface acceptance | approved | [sf-03-slice6-act06-control-surface.md](./sf-03-slice6-act06-control-surface.md) |
-| TSPEC-0HnGRMaXEy6WChONldI4n2 | SF-03 slice7 — render semantic-lowering 消費 test-spec | approved | [sf-03-slice7-render-consumption.md](./sf-03-slice7-render-consumption.md) |
-| TSPEC-034VoSrQGRatV4fFu1xhFo | SF-03 slice8 — app/workspace same-Revision fixture test-spec | approved | [sf-03-slice8-revision-fixture.md](./sf-03-slice8-revision-fixture.md) |
 | TSPEC-034VWwjeNu5OL7N0dTcTSF | SF-03 slice9 — host capability generation live firing test-spec | approved | [sf-03-slice9-capability-firing.md](./sf-03-slice9-capability-firing.md) |
 | TSPEC-FqOD6GcN3rNgRT08cdU9qO | SF-04 loop-discontinuity テスト仕様 — OpName wire + loop→probe 不連続宣言 | approved | [sf-04-loop-discontinuity.md](./sf-04-loop-discontinuity.md) |
 | TSPEC-jzXzcw5lLdoj5CBmmoL86c | SF-04 probe adapter — Issue #107 SF-PROBE-01..08 受入集約 テスト仕様 | approved | [sf-04-probe-adapter.md](./sf-04-probe-adapter.md) |
@@ -426,10 +405,6 @@ Directory: `docs/test-specs`
 | TSPEC-zjbHKZf81iknbLJPzohrKC | SV175-02 検証仕様: ViewHost mount → typed binding → lifecycle | approved | [sv175-02-native-view-mount.md](./sv175-02-native-view-mount.md) |
 | TSPEC-034T7Ieio7KRMC297yqbIs | SV177 theme contract + workspace preset headless verification | approved | [sv177-theme-preset-contract.md](./sv177-theme-preset-contract.md) |
 | TSPEC-Xk9mQ2vR7wTzLp4nHs8dFj | SV185-01 検証仕様: mixer.gain projection・Fader controlled display/commit | approved | [sv185-01-mixer-gain-fader.md](./sv185-01-mixer-gain-fader.md) |
-| TSPEC-3k4PHbyLAFIsmHw7CNvrYM | SV#28 Ruviform pin 更新 検証仕様（fd1d4d5f → ac10a2f7） | approved | [sv28-ruviform-pin-ac10a2f7.md](./sv28-ruviform-pin-ac10a2f7.md) |
-| TSPEC-034Voc4dPYUq3RE0eQXwi7 | SV#28 Ruviform pin 更新 検証仕様 | approved | [sv28-ruviform-pin-b02942c2.md](./sv28-ruviform-pin-b02942c2.md) |
-| TSPEC-CrvvXGRCC7NBEy9bfba4LH | SV#28 Ruviform pin 更新 検証仕様 | approved | [sv28-ruviform-pin-cc7d5296.md](./sv28-ruviform-pin-cc7d5296.md) |
-| TSPEC-31xKoCzy7Vtv6MX1J7safw | SV#28 Ruviform pin 更新 検証仕様（9865cd57 → fd1d4d5f） | approved | [sv28-ruviform-pin-fd1d4d5f.md](./sv28-ruviform-pin-fd1d4d5f.md) |
 | TSTS-SvtE2e05aB2cD3eF4gH5iK0 | SV-GUI-05: SVT-01〜09 Headless UI Scenario テスト仕様 | approved | [svt-product-e2e.md](./svt-product-e2e.md) |
 | TSPEC-034XaDSzD3ZeB9n3sazAZD | SV-GUI-05 Real OS E2E — SV-OS-01〜09 case freeze test spec (synvelis#114) | approved | [svt-real-os-e2e.md](./svt-real-os-e2e.md) |
 | TSPEC-034UvylKq35FCXtkknERpp | SYN-IO-01 I/O 境界 Golden/Negative/Crash 検証計画 | approved | [syn-io-01-io-boundary-verification.md](./syn-io-01-io-boundary-verification.md) |
@@ -441,10 +416,6 @@ Directory: `docs/test-specs`
 | TSPEC-034T2RF305WAVSTAGED01B | SYN-RF305 Export StagedFile Publish 契約試験 | approved | [syn-rf305-export-staged-publish-contract.md](./syn-rf305-export-staged-publish-contract.md) |
 | TSPEC-UB4fnjlz7vYEkTNeKiDU3G | Take Lane / Comp Editor — UI 契約・受入検証仕様（synvelis#12 §14/§15 後続 slice — docs-only） | approved | [take-lane-comp-editor.md](./take-lane-comp-editor.md) |
 | TSPEC-DvNh4xQwTvsBbMkBb9PPmy | Target Architecture 設計レビュー検証仕様 — TA-001〜012 + GUI 方針の oracle・fixture・証拠分類 | approved | [target-architecture.md](./target-architecture.md) |
-| TSPEC-034VtALo1YCyrOraJu0URr | TIM-01 app 層 PPQN — test spec | approved | [tim-01-app-ppqn.md](./tim-01-app-ppqn.md) |
-| TSPEC-034UHWDhuZ4tU11F5QFAEh | TIM-01 configurable PPQN — test spec | approved | [tim-01-configurable-ppqn.md](./tim-01-configurable-ppqn.md) |
-| TSPEC-3ppuFy4wUxgYHFtuGGZHG6 | TIM-01 PPQN config — punch marks 再投影と受入残件 test spec | approved | [tim-01-ppqn-config.md](./tim-01-ppqn-config.md) |
-| TSPEC-5nMbVcXzKlJhGfDsApOi | TIM-01 PPQN Preview + New Project PPQN — test spec | approved | [tim-01-ppqn-preview.md](./tim-01-ppqn-preview.md) |
 | TSPEC-TiM01uIxYzAbCdEfGh5 | TIM-01 PPQN 選択 UI + Snap/Grid ポリシー — test spec | approved | [tim-01-ppqn-ui.md](./tim-01-ppqn-ui.md) |
 | TESTSPEC-126tim02playerMidiRt01 | TIM-02 player MIDI RT/Offline 結合 fixtures | approved | [tim-02-player-midi-rt-fixtures.md](./tim-02-player-midi-rt-fixtures.md) |
 | TSPEC-TiM02PpqnSmfXg05 | TIM-02 × TIM-01 PPQN×SMF cross-golden fixture — test spec | approved | [tim-02-ppqn-smf-cross-golden.md](./tim-02-ppqn-smf-cross-golden.md) |
@@ -511,7 +482,6 @@ Directory: `docs/test-specs`
 | TSPEC-zjbHKZf81iknbLJPzohrKC | SV175-02 検証仕様: ViewHost mount → typed binding → lifecycle | approved | [sv175-02-native-view-mount.md](./sv175-02-native-view-mount.md) |
 | TSPEC-034T7Ieio7KRMC297yqbIs | SV177 theme contract + workspace preset headless verification | approved | [sv177-theme-preset-contract.md](./sv177-theme-preset-contract.md) |
 | TSPEC-Xk9mQ2vR7wTzLp4nHs8dFj | SV185-01 検証仕様: mixer.gain projection・Fader controlled display/commit | approved | [sv185-01-mixer-gain-fader.md](./sv185-01-mixer-gain-fader.md) |
-| TSPEC-CrvvXGRCC7NBEy9bfba4LH | SV#28 Ruviform pin 更新 検証仕様 | approved | [sv28-ruviform-pin-cc7d5296.md](./sv28-ruviform-pin-cc7d5296.md) |
 | TSPEC-034T2c6eMscPucNt6w8iYW | SYN-IO-02 Store Publish 契約試験 | approved | [syn-io-02-store-publish-contract.md](./syn-io-02-store-publish-contract.md) |
 | TSPEC-034RBFeQnmt3PcI7beSRpy | SYN-OBS-01 検証仕様 — Host Logging install・設定解決・Health・Source catalog | draft | [syn-obs-01-logging-source-catalog.md](./syn-obs-01-logging-source-catalog.md) |
 | TSPEC-034T2RF305WAVSTAGED01B | SYN-RF305 Export StagedFile Publish 契約試験 | approved | [syn-rf305-export-staged-publish-contract.md](./syn-rf305-export-staged-publish-contract.md) |
@@ -523,7 +493,6 @@ Directory: `docs/test-specs`
 | TSPEC-zzdcoJZ1siQdbof0DBfv5l | X 検証仕様 — Recorded Source→Generic Playback/Export・Frame/ID/Content integrity | approved | [x-e2e-recorded-source-playback-export.md](./x-e2e-recorded-source-playback-export.md) |
 | TSPEC-vcs05-apply-restore-fixtures | VCS-05 apply/restore fixtures | approved | [vcs-05-apply-restore-fixtures.md](./vcs-05-apply-restore-fixtures.md) |
 | TSPEC-PCc4030bs3vN1pQ8wXyZ2aF | PC-C4-03 param observation — drain→ledger・gate・typed 終端 test 保証 | approved | [pc-c4-03-param-observation.md](./pc-c4-03-param-observation.md) |
-| TSPEC-571ProcessorBindingStale03 | Issue #571 test-spec — rebind port stamp 再導出と UnresolvedPort 拒否 parity の検証仕様 | approved | [issue-571-processor-binding-stale.md](./issue-571-processor-binding-stale.md) |
 | TSPEC-3kN7eQ3gW0xY6uC9nR7zKjPd | SV-GPUI-02 headless PluginDock panel テスト仕様 — 4-ID 状態機械 + syn.plugin_dock.* op (synvelis#176) | approved | [sv-gpui-02-plugin-dock-headless-panel.md](./sv-gpui-02-plugin-dock-headless-panel.md) |
 | TSPEC-TiM01wIdGeTnPw04 | TIM-01 PPQN 選択 widget intent — test spec（synvelis#125） | approved | [tim-01-ppqn-widget.md](./tim-01-ppqn-widget.md) |
 | TSPEC-iHM3SpiejBbfVhTbjCGjfdoT | SV-GPUI-02 PluginDock native slot テスト仕様 — shared surface authority + GPUI-simulated binding (synvelis#176) | approved | [sv-gpui-02-plugin-dock-native-slot.md](./sv-gpui-02-plugin-dock-native-slot.md) |
@@ -532,7 +501,6 @@ Directory: `docs/test-specs`
 | TSPEC-pcC4L1TypedReject01 | PC-C4 L1 typed reject matrix test spec | approved | [pc-c4-l1-typed-rejects.md](./pc-c4-l1-typed-rejects.md) |
 | TSPEC-SV114SVOSCONSUMER000001 | SV-OS consumer catalog verification matrix (synvelis#114) | approved | [sv114-svos-consumer-catalog.md](./sv114-svos-consumer-catalog.md) |
 | TSPEC-Tim04PermissionMatrix01 | TIM-04 permission fault matrix test spec | approved | [tim-04-permission-matrix.md](./tim-04-permission-matrix.md) |
-| TSPEC-rf1029v5Nx8Lp2Qw7Km4Ty6Zs1Jd | SV#28 Ruviform pin 更新 検証仕様（87a7ba8f → 0479fa62 / rf#1029） | approved | [sv28-ruviform-pin-rf1029.md](./sv28-ruviform-pin-rf1029.md) |
 | TSPEC-Tim04Rcp01StateProjection01 | TIM-04 RCP-01 persisted plugin-state projection test spec | approved | [tim-04-rcp01-state-projection.md](./tim-04-rcp01-state-projection.md) |
 | TSPEC-LxmoRkKfW8lDUiHntJVgGO | CTL-02 canonical persistence 検証仕様 | approved | [ctl-02-canonical-persistence.md](./ctl-02-canonical-persistence.md) |
 | TSPEC-j6Hm3Qw8Ln4Xv7RtYsK9 | tim-03-transport-application | approved | [tim-03-transport-application.md](./tim-03-transport-application.md) |
@@ -545,18 +513,12 @@ Directory: `docs/test-specs`
 | TSPEC-Tim04RestoreAdmission01 | TIM-04 restore admission test spec | approved | [tim-04-restore-admission.md](./tim-04-restore-admission.md) |
 | TSPEC-Tim04HistoryManifestCorrelation01 | TIM-04 history manifest correlation test spec | approved | [tim-04-history-manifest-correlation.md](./tim-04-history-manifest-correlation.md) |
 | TSPEC-Tim04VcsHistoryManifestCorrelation01 | TIM-04 VCS history manifest correlation test spec | approved | [tim-04-vcs-history-manifest-correlation.md](./tim-04-vcs-history-manifest-correlation.md) |
-| TSPEC-a8douEqcPH4FFX9EXHidCU | SV#28 Ruviform pin ef848f5c 検証仕様 | approved | [sv28-ruviform-pin-ef848f5c.md](./sv28-ruviform-pin-ef848f5c.md) |
-| TSPEC-mYy0deJQvVl6kqawyHlEoq | SV#28 Ruviform pin 36867def 検証仕様 | approved | [sv28-ruviform-pin-36867def.md](./sv28-ruviform-pin-36867def.md) |
-| TSPEC-Nqc32T0DIMQ6DDwXyf5to31Z | SV#28 Ruviform pin f4d1334e 検証仕様 | approved | [sv28-ruviform-pin-f4d1334e.md](./sv28-ruviform-pin-f4d1334e.md) |
 | TESTSPEC-afm127nQw7Ln9KrTyVzM3 | TIM-03 automation/frame-offset finite matrix | approved | [tim-03-automation-frame-matrix.md](./tim-03-automation-frame-matrix.md) |
 | — | SV-GPUI-02 same-instance editor host test spec | approved | [sv-gpui-02-same-instance-editor-host.md](./sv-gpui-02-same-instance-editor-host.md) |
-| TSPEC-pcC4L1RtContract01 | PC-C4 L1 RT allocation-free/non-blocking contract test spec | approved | [pc-c4-l1-rt-contract.md](./pc-c4-l1-rt-contract.md) |
 | TSPEC-sv122ctltrace0001 | sv122 CTL-02 SourceMap/ControlTrace 統合 test spec | approved | [sv122-control-trace-sourcemap.md](./sv122-control-trace-sourcemap.md) |
-| TSPEC-pcC4ClipInputRtAlloc01 | PC-C4 clip input RT allocation diagnosis and measurement boundary test spec | approved | [pc-c4-clip-input-rt-alloc.md](./pc-c4-clip-input-rt-alloc.md) |
 | TESTSPEC-lac127Zx4Cv6Bn8Mm0Qw | TIM-03 loop/transport + automation coexistence matrix | approved | [tim-03-loop-automation-coexistence.md](./tim-03-loop-automation-coexistence.md) |
 | TSPEC-pcC4L1ControlWire01 | PC-C4 L1 syn.control wire test spec | approved | [pc-c4-l1-control-wire.md](./pc-c4-l1-control-wire.md) |
 | TSPEC-gwaajp1Ng8k9Hy2WYWxlk3 | CTL-02 readonly real fixture test spec | approved | [ctl-02-readonly-real-fixture.md](./ctl-02-readonly-real-fixture.md) |
-| TSPEC-sv28-ruviform-pin-4ad7e1e1 | SV#28 Ruviform pin 4ad7e1e1 検証仕様 | approved | [sv28-ruviform-pin-4ad7e1e1.md](./sv28-ruviform-pin-4ad7e1e1.md) |
 | TSPEC-TiM01pPqNiNpUt00000003 | TIM-01 任意 PPQN 入力の headless 検証 | approved | [tim-01-ppqn-input.md](./tim-01-ppqn-input.md) |
 | TSPEC-sv274-native-luau-analyzer | SV274: native Luau analyzer の OS-L1 検証 | approved | [sv274-native-luau-analyzer.md](./sv274-native-luau-analyzer.md) |
 | TSPEC-4MrSfYq3cd2QwDpTxW76tH | CTL-02 snapshot consumer の検証仕様 | proposed | [ctl-02-param-snapshot-consumer.md](./ctl-02-param-snapshot-consumer.md) |
@@ -569,7 +531,6 @@ Directory: `docs/test-specs`
 | TSPEC-126tim02liveMidiInput01 | TIM-02 live MIDI input seam — headless fixture matrix | proposed | [tim-02-live-midi-input.md](./tim-02-live-midi-input.md) |
 | TSPEC-126tim02liveMidiInputApp01 | TIM-02 live MIDI input app composition — headless production fixture matrix | proposed | [tim-02-live-midi-input-app.md](./tim-02-live-midi-input-app.md) |
 | TSPEC-036Sv97CloseoutEval01 | sv#97 closeout evaluation — evidence 照合表と close 判定材料の検証仕様 | approved | [sv97-closeout-evaluation.md](./sv97-closeout-evaluation.md) |
-| TSPEC-hRhe9SmlpSoeZNMNu9PU2gYQQ | SV#28 Ruviform pin 更新 検証仕様（c6d87d19 → 29ee7958） | approved | [sv28-ruviform-pin-29ee7958.md](./sv28-ruviform-pin-29ee7958.md) |
 | TSPEC-vcs-git-large-history | VCS-GIT large-history bounded-resource tests | approved | [vcs-git-large-history.md](./vcs-git-large-history.md) |
 | — | sv659 closeout reassessment — 検証設計 | draft | [sv659-closeout-reassessment.md](./sv659-closeout-reassessment.md) |
 | TEST-VCSWriteFaultMatrix760 | VCS write fault matrix の再実行 | active | [vcs-write-fault-matrix.md](./vcs-write-fault-matrix.md) |
@@ -591,15 +552,12 @@ Directory: `docs/test-specs`
 | TSPEC-Sv128Tim04Rcp01RecipeEligibility01 | sv128 TIM-04 RCP-01 plugin-state Recipe/Eligibility typed seam test spec | approved | [sv128-tim04-rcp01-recipe-eligibility.md](./sv128-tim04-rcp01-recipe-eligibility.md) |
 | TESTSPEC-sv127NoteoffReleaseCapability | TIM-03 note-off/release capability evidence | approved | [sv127-noteoff-release-capability.md](./sv127-noteoff-release-capability.md) |
 | TSPEC-Sv274ScriptEditorGpui01 | sv274-script-editor-gpui-scenario — test spec | approved | [sv274-script-editor-gpui-scenario.md](./sv274-script-editor-gpui-scenario.md) |
-| TSPEC-sv28pin8ed7cd7d001 | SV#28 Ruviform pin 8ed7cd7d 検証仕様 | approved | [sv28-ruviform-pin-8ed7cd7d.md](./sv28-ruviform-pin-8ed7cd7d.md) |
 | TEST-TIM04ProjectPluginStateQuality128 | TIM-04 project plugin-state quality matrix verification | active | [tim04-project-plugin-state-quality.md](./tim04-project-plugin-state-quality.md) |
 | TSPEC-Sv274NativeAnalyzerComposition01 | sv274-native-analyzer-composition — test spec | approved | [sv274-native-analyzer-composition.md](./sv274-native-analyzer-composition.md) |
 | TSPEC-Uk1pkiQgJfGGWNIGHtvq6q | CTL-02 channel conversion oracle 検証仕様 | approved | [ctl-02-channel-conversion-oracle.md](./ctl-02-channel-conversion-oracle.md) |
-| TSPEC-sv28pin543dced7001 | SV#28 Ruviform pin 543dced7 検証仕様 | approved | [sv28-ruviform-pin-543dced7.md](./sv28-ruviform-pin-543dced7.md) |
 | TSPEC-SV115HFC6R4TDN9B2XQW7 | sv#115 headless fault closeout test-spec | approved | [sv115-headless-fault-closeout.md](./sv115-headless-fault-closeout.md) |
 | TSPEC-SV115PRF543DCED7N8QW | sv#115 post-rf1191 provisioned consumer rerun test-spec | approved | [sv115-post-rf1191-provisioned-rerun.md](./sv115-post-rf1191-provisioned-rerun.md) |
 | TSPEC-Sv128Tim04SavePathWiring01 | sv128 TIM-04 plugin-state save-path wiring test spec | approved | [tim04-save-path-wiring.md](./tim04-save-path-wiring.md) |
-| TSPEC-sv28pin437aaa8a001 | SV#28 Ruviform pin 437aaa8a 検証仕様 | approved | [sv28-ruviform-pin-437aaa8a.md](./sv28-ruviform-pin-437aaa8a.md) |
 | TESTSPEC-aiT127s1Tm03Sched | TIM-03 S1 scheduled transport command | approved | [tim03-s1-scheduled-transport-command.md](./tim03-s1-scheduled-transport-command.md) |
 | TSPEC-Sv128Tim04ProjectSwitchReattach01 | sv128 TIM-04 project-switch engine re-attach test spec | approved | [tim04-project-switch-reattach.md](./tim04-project-switch-reattach.md) |
 | TESTSPEC-Tim04PluginStateOrderingMigration01 | TIM-04 plugin state ordering migration test spec | approved | [tim04-plugin-state-ordering-migration.md](./tim04-plugin-state-ordering-migration.md) |

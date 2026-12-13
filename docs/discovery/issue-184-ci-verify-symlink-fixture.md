@@ -26,8 +26,7 @@ relations:
   blocks: []
   supersedes: []
   superseded-by: []
-  related:
-    - "docs/discovery/issue-148-evidence-fail-open-gap.md"
+  related: []
   refines: []
   refined-by: []
   derives-from: []

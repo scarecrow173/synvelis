@@ -21,7 +21,6 @@ relations:
   implemented-by: []
   depends-on:
     - "docs/specs/sv293-semantic-selection-integration.md"
-    - "docs/discovery/sv293-semantic-selection-integration.md"
     - "docs/designs/rcp-render-recipe-design.md"
   blocks: []
   supersedes: []

@@ -22,7 +22,6 @@ relations:
   depends-on:
     - "docs/specs/render-checkpoint.md"
     - "docs/designs/rcp-render-recipe-design.md"
-    - "docs/discovery/sv293-semantic-selection-integration.md"
   blocks: []
   supersedes: []
   superseded-by: []

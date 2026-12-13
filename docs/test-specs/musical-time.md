@@ -27,10 +27,6 @@ relations:
   supersedes: []
   superseded-by: []
   related:
-    - "docs/test-specs/tim-01-configurable-ppqn.md"
-    - "docs/test-specs/tim-01-ppqn-config.md"
-    - "docs/test-specs/tim-01-app-ppqn.md"
-    - "docs/test-specs/tim-01-ppqn-preview.md"
     - "docs/test-specs/tim-01-ppqn-ui.md"
     - "docs/test-specs/tim-02-smf-format01-fixtures.md"
     - "docs/test-specs/tim-02-ppqn-smf-cross-golden.md"

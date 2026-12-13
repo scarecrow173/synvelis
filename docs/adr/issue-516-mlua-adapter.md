@@ -12,7 +12,6 @@ relations:
     - "https://github.com/scarecrow173/synvelis/issues/271"
     - "https://github.com/scarecrow173/synvelis/issues/272"
     - "https://github.com/scarecrow173/synvelis/issues/273"
-    - "docs/discovery/issue-516-mlua-adapter.md"
   changes:
     added:
       - type: "file"

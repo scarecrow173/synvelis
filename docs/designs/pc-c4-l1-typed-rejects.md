@@ -18,8 +18,7 @@ relations:
     generated: []
   implements:
     - "docs/specs/pc-c4-l1-typed-rejects.md"
-  implemented-by:
-    - "docs/plans/pc-c4-l1-typed-rejects.md"
+  implemented-by: []
   depends-on:
     - "docs/designs/pc-c4-l1-real-abi-binding.md"
     - "docs/designs/tim-03-l1-out-of-process-hosting.md"

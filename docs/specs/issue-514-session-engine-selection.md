@@ -9,7 +9,6 @@ owners: ["scarecrow173"]
 relations:
   source:
     - "https://github.com/scarecrow173/synvelis/issues/514"
-    - "docs/discovery/issue-514-session-engine-selection.md"
   changes:
     added: []
     modified: []
@@ -20,7 +19,6 @@ relations:
   implements: []
   implemented-by: []
   depends-on:
-    - "docs/discovery/issue-514-session-engine-selection.md"
     - "docs/adr/issue-514-session-engine-selection.md"
   blocks: []
   supersedes: []
@@ -30,8 +28,7 @@ relations:
     - "evidence/sv514/decision-ledger.md"
   refines: []
   refined-by: []
-  derives-from:
-    - "docs/discovery/issue-514-session-engine-selection.md"
+  derives-from: []
   derived-by:
     - "docs/designs/issue-514-session-engine-selection.md"
     - "docs/plans/issue-514-session-engine-selection.md"

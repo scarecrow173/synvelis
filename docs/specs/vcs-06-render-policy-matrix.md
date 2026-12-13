@@ -10,7 +10,6 @@ owners: ["scarecrow173"]
 relations:
   source:
     - "https://github.com/scarecrow173/synvelis/issues/97"
-    - "docs/discovery/render-policy-vcs-diff-gap.md"
 ---
 
 # VCS-06 render_policy matrix — schema v15 opaque JSON の正直記録証拠行
@@ -37,7 +36,7 @@ relations:
 
 - `crates/synvelis-project/tests/vcs06_render_policy_matrix.rs` の新規追加。
 - `evidence/reports/vcs-06-fixture-matrix-ledger.md` への VCS-DIFF-12、VCS-RESTORE-11、VCS-APPLY-11 行追加と環境情報の更新。
-- `docs/discovery/render-policy-vcs-diff-gap.md` と slug `vcs-06-render-policy-matrix` の docs chain。
+- [render-policy-vcs-diff-gap（当時）](https://github.com/scarecrow173/synvelis/blob/da0ed7d7abbbb594d4f5fa28e72678580c6ad317/docs/discovery/render-policy-vcs-diff-gap.md) と slug `vcs-06-render-policy-matrix` の docs chain。
 - `evidence/sv97/` への machine-readable row と日本語 summary 追加。
 
 ### Out of Scope

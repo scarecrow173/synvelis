@@ -9,7 +9,6 @@ owners: []
 relations:
   source:
     - "https://github.com/scarecrow173/synvelis/issues/286"
-    - "docs/discovery/issue-286-diff-explorer-app-wiring.md"
     - "docs/specs/issue-286-diff-explorer-app-wiring.md"
     - "docs/designs/issue-286-diff-explorer-app-wiring.md"
   changes:

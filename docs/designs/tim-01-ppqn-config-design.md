@@ -38,8 +38,7 @@ relations:
   derived-by:
     - "docs/plans/tim-01-ppqn-config-plan.md"
   verifies: []
-  verified-by:
-    - "docs/test-specs/tim-01-ppqn-config.md"
+  verified-by: []
   references:
     - "https://github.com/scarecrow173/synvelis/issues/125"
     - "https://github.com/scarecrow173/synvelis/issues/17"

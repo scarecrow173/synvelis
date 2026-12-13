@@ -19,12 +19,10 @@ relations:
     moved: []
     generated: []
   depends-on:
-    - "docs/discovery/x-recorded-verified-source-playback-export-discovery.md"
     - "docs/specs/vs-d-recording-commit-e2e-idempotency-undo-reload.md"
     - "docs/specs/l1-local-wav-verified-media-graph-playback.md"
     - "docs/specs/l2-master-sequential-offline-wav-export.md"
-  derives-from:
-    - "docs/discovery/x-recorded-verified-source-playback-export-discovery.md"
+  derives-from: []
 ---
 
 # X — Recorded Source→Generic Playback/Export (E2E-X)
@@ -148,7 +146,7 @@ capability gap 記録)、Ruviform 側の変更 (不足があれば upstream issu
 ## Sources and Relations
 
 - Issue #26 本文 (X-01..X-07 受入・禁止事項)
-- `docs/discovery/x-recorded-verified-source-playback-export-discovery.md`
+- [x-recorded-verified-source-playback-export-discovery（当時）](https://github.com/scarecrow173/synvelis/blob/da0ed7d7abbbb594d4f5fa28e72678580c6ad317/docs/discovery/x-recorded-verified-source-playback-export-discovery.md)
 - `docs/specs/vs-d-recording-commit-e2e-idempotency-undo-reload.md`
 - `docs/specs/l1-local-wav-verified-media-graph-playback.md`
 - `docs/specs/l2-master-sequential-offline-wav-export.md`

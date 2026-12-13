@@ -11,7 +11,6 @@ relations:
   source:
     - "https://github.com/scarecrow173/synvelis/issues/97"
     - "docs/specs/render-policy-vcs-diff.md"
-    - "docs/discovery/render-policy-vcs-diff-gap.md"
   realizes:
     - "docs/specs/render-policy-vcs-diff.md"
 ---
@@ -20,7 +19,7 @@ relations:
 
 ## Context
 
-`docs/discovery/render-policy-vcs-diff-gap.md`（synvelis#97 で
+[render-policy-vcs-diff-gap（当時）](https://github.com/scarecrow173/synvelis/blob/da0ed7d7abbbb594d4f5fa28e72678580c6ad317/docs/discovery/render-policy-vcs-diff-gap.md)（synvelis#97 で
 merge）が確定した gap: `Project::render_policy`（schema v15・
 persisted authored state・opaque JSON）は VCS-02 semantic diff の
 compare surface に存在せず、render-policy-only 差分が
