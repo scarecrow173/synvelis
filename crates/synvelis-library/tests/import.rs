@@ -20,12 +20,12 @@ use synvelis_library::{
     AccessMode, AssetProvider, BlobMaterialization, BlobObject, BlobPublishError,
     BlobPublishFailure, BlobPublisher, BlobRetainReason, CancellationToken, Capability,
     ContentDigest, DigestAlgorithm, DirectorySync, FetchClaims, FetchCompletion, FetchSlot,
-    ImportError, ImportIntent, ImportManifest, ImportStage, ImportStore, ImportTarget,
-    LocalBlobDir, LocalFolderProvider, ObjectIdentity, PinCapability, PinnedAssetRef, PinnedRead,
-    ProjectBlobStore, ProviderCapabilities, ProviderContext, ProviderError, ProviderErrorKind,
-    ProviderId, ProviderKind, RemoteAssetRef, StagedBlobPublisher, StagingRetainReason,
-    StrongRevisionToken, VerificationPolicy, gc_orphans, import_verified, inspect_imports,
-    rebase_import,
+    ImportError, ImportIntent, ImportManifest, ImportRecoveryError, ImportStage, ImportStore,
+    ImportTarget, LocalBlobDir, LocalFolderProvider, ObjectIdentity, PinCapability, PinnedAssetRef,
+    PinnedRead, ProjectBlobStore, ProviderCapabilities, ProviderContext, ProviderError,
+    ProviderErrorKind, ProviderId, ProviderKind, RemoteAssetRef, StagedBlobPublisher,
+    StagingRetainReason, StrongRevisionToken, VerificationPolicy, gc_orphans, import_verified,
+    inspect_imports, read_import_recovery, rebase_import,
 };
 use synvelis_project::{
     ClipExtent, ClipPlacement, ClipPlayback, Command, CounterIdGenerator, ImportId,
@@ -2411,4 +2411,99 @@ fn subprocess_crash_during_publish_or_commit_resumes_across_processes() {
         ImportStage::Published,
         BlobMaterialization::Created,
     );
+}
+
+// ── strict recovery-read API (synvelis#89) ───────────────────────
+
+#[test]
+fn recovery_read_returns_the_validated_manifest_intent() {
+    let tree = TempTree::new("imp-recovery-read");
+    tree.write("a.bin", b"recovery-read-bytes");
+    let provider = LocalFolderProvider::new(pid(1), tree.path()).unwrap();
+    let mut c = controller();
+    let it = intent(&provider, 301, "a.bin", 0);
+    run(&provider, &it, &tree, &mut c).expect("import");
+
+    let recovery = read_import_recovery(&store(&tree), it.import_id).expect("recovery read");
+    let recovered = recovery.intent();
+    assert_eq!(recovered.import_id, it.import_id);
+    assert_eq!(
+        recovered.expected_project_revision,
+        it.expected_project_revision
+    );
+    assert_eq!(recovered.source, it.source);
+    assert_eq!(recovered.target, it.target);
+    assert_eq!(recovery.manifest.stage, ImportStage::Committed);
+}
+
+#[test]
+fn recovery_read_has_typed_missing_corrupt_foreign_and_unknown_format_failures() {
+    let tree = TempTree::new("imp-recovery-invalid");
+    tree.write("a.bin", b"recovery-invalid-bytes");
+    let provider = LocalFolderProvider::new(pid(1), tree.path()).unwrap();
+    let mut c = controller();
+    let it = intent(&provider, 302, "a.bin", 0);
+    run(&provider, &it, &tree, &mut c).expect("import");
+    let store = store(&tree);
+    let path = store.staging_dir(it.import_id).join("import-manifest.json");
+    let original = fs::read(&path).expect("manifest bytes");
+
+    let missing_id = ImportId::new(399);
+    assert!(matches!(
+        read_import_recovery(&store, missing_id),
+        Err(ImportRecoveryError::Missing { import_id }) if import_id == missing_id
+    ));
+
+    fs::write(&path, "{not-json").expect("corrupt manifest");
+    assert!(matches!(
+        read_import_recovery(&store, it.import_id),
+        Err(ImportRecoveryError::Corrupt { import_id, .. }) if import_id == it.import_id
+    ));
+
+    fs::write(&path, &original).expect("restore manifest");
+    let mut foreign: serde_json::Value = serde_json::from_slice(&original).expect("parse manifest");
+    foreign["import_id"] = serde_json::json!(ImportId::new(303).to_tagged());
+    fs::write(&path, serde_json::to_vec_pretty(&foreign).unwrap()).expect("foreign manifest");
+    assert!(matches!(
+        read_import_recovery(&store, it.import_id),
+        Err(ImportRecoveryError::ForeignImportId { requested, found })
+            if requested == it.import_id && found == ImportId::new(303)
+    ));
+
+    fs::write(&path, &original).expect("restore manifest");
+    let mut unknown: serde_json::Value = serde_json::from_slice(&original).expect("parse manifest");
+    unknown["format_version"] = serde_json::json!(999);
+    fs::write(&path, serde_json::to_vec_pretty(&unknown).unwrap()).expect("unknown format");
+    assert!(matches!(
+        read_import_recovery(&store, it.import_id),
+        Err(ImportRecoveryError::UnknownFormat {
+            import_id,
+            format_version: 999,
+        }) if import_id == it.import_id
+    ));
+
+    fs::write(&path, &original).expect("restore manifest");
+    let mut inconsistent: serde_json::Value =
+        serde_json::from_slice(&original).expect("parse manifest");
+    inconsistent["byte_len"] = serde_json::json!(0);
+    fs::write(&path, serde_json::to_vec_pretty(&inconsistent).unwrap())
+        .expect("inconsistent manifest");
+    assert!(matches!(
+        read_import_recovery(&store, it.import_id),
+        Err(ImportRecoveryError::Corrupt { import_id, .. }) if import_id == it.import_id
+    ));
+
+    fs::write(&path, &original).expect("restore manifest");
+    let mut missing_evidence: serde_json::Value =
+        serde_json::from_slice(&original).expect("parse manifest");
+    missing_evidence["materialized"] = serde_json::Value::Null;
+    fs::write(&path, serde_json::to_vec_pretty(&missing_evidence).unwrap())
+        .expect("missing-evidence manifest");
+    assert!(matches!(
+        read_import_recovery(&store, it.import_id),
+        Err(ImportRecoveryError::Corrupt { import_id, .. }) if import_id == it.import_id
+    ));
+
+    fs::write(&path, &original).expect("restore manifest");
+    assert!(read_import_recovery(&store, it.import_id).is_ok());
 }

@@ -666,3 +666,101 @@ provider/network/credential（#91）・v5 real-data（#86）
 - cache open 失敗は typed diagnostic（stderr +
   `tracing::error`）を残して direct fallback —
   browse を不可用にしない設計判断（impl doc 参照）。
+
+## ALIB-05 targeted import recovery lane（2026-12-13、追記）
+
+Slice: synvelis#89 interrupted-import recovery。durable manifest
+だけが残った import を explicit `import_id` で回収するため、
+`synvelis-library` に strict recovery-read API を追加し、
+workspace/app の retry/rebase・job ledger・sv646 pending-commit
+復元をその API に接続した。`syn.library.imports` には per-row
+`recovery` metadata を additive に投影する。worker auto-resume、
+real process kill、実 GUI、実 provider/network/credential、v5
+real-data は対象外。
+
+### Environment
+
+| Field | Value |
+| --- | --- |
+| Synvelis commit | `b1ef50697806a396f6bd54f3583f54d6cba71a3c`（branch `scarecrow173/sv89-import-recovery` base = origin/main HEAD）+ this change set |
+| OS | Windows (win32), NTFS |
+| Toolchain | rustc 1.99.0（mise managed）、MSRV lane は rustc 1.89.0 |
+| Cargo.lock Ruviform SHA | `60519d022002566c737d53eb7994baef61b3cd4f`（変更なし） |
+| Provider / Import ports | scripted in-memory `FakeProvider` + `Gate`/`FailOnce`/`Counting` publisher fixtures、temp-dir `ImportStore` + `LocalBlobDir` + `StagedBlobPublisher`。network/credential/実データ不使用 |
+
+### Commands run (canonical = mise)
+
+| Command | Exit | Result |
+| --- | --- | --- |
+| `mise run fmt-check` | 0 | pass — 422 target roots、2 rustfmt batches |
+| `mise run check synvelis-library` | 0 | pass |
+| `mise run lint synvelis-library` | 0 | pass（warning 0） |
+| `mise run test synvelis-library` | 0 | pass — 374 passed / 0 failed / 1 ignored。strict recovery-read 2 test を含む |
+| `mise run check synvelis-workspace` | 0 | pass |
+| `mise run lint synvelis-workspace` | 0 | pass（warning 0） |
+| `mise run test synvelis-workspace` | 0 | pass — 554 passed / 0 failed / 1 ignored |
+| `mise run check synvelis-app` | 0 | pass |
+| `mise run lint synvelis-app` | 0 | pass（warning 0） |
+| `mise run test synvelis-app` | 0 | pass — 638 passed / 0 failed / 58 ignored。`sv89_manifest_recovery` 8/8 を含む |
+| `mise run test synvelis-app --test sv89_manifest_recovery` | 0 | pass — focused acceptance 8 passed / 0 failed（最終ソースで再確認） |
+| `mise run check-app-native` | 0 | pass（2m 52s。`proc-macro-error2` future-incompat は既存依存由来） |
+| `mise run lint-app-native` | 0 | pass（3m 17s） |
+| `mise run build-app-native` | 0 | pass — `synvelis-native` link 成功（7m 51s）。`CARGO_BUILD_JOBS=4` |
+| `mise run check-app-uitest` | 0 | pass（1m 02s） |
+| `mise run lint-app-uitest` | 0 | pass（56.88s） |
+| `mise run test-app-uitest` | 0 | pass — 647 passed / 0 failed / 58 ignored（100 test-result lines）。`sv89_manifest_recovery` 8/8・`library_native_mount` 13/13・`library_browser` 25/25・`library_cache` 10/10。`CARGO_BUILD_JOBS=4` |
+| `mise run check-headless-deps` | 0 | pass — "no GUI framework deps in 12 headless crates" |
+| `mise exec -- cargo test --locked -p synvelis-library -p synvelis-workspace -p synvelis-app rt_` | 0 | pass — package-scoped `rt_` filterで 91 passed / 0 failed / 14 ignored。workspace 全体 lane は Daily Full CI 委譲 |
+| `CARGO_TARGET_DIR=target/msrv mise exec rust@1.89.0 -- cargo test --locked -p synvelis-library -p synvelis-workspace -p synvelis-app` | 0 | pass — MSRV 1.89.0 で 1566 passed / 0 failed / 60 ignored（166 test-result lines）。`sv89_manifest_recovery` 8/8 を含む。workspace 全体 lane は Daily Full CI 委譲 |
+| `mise exec -- prek run --all-files` | 0 | pass — 全 hook green |
+
+### Targeted recovery test 写像（acceptance case → 証拠）
+
+- publish 中断 → explicit retry で 1 commit・no re-pin/no reopen →
+  `publish_interruption_targeted_retry_recovers_once_without_repin`。
+- sidecar 欠落で `job:null`、untargeted malformed、targeted retry
+  収束 → `manifest_without_sidecar_job_is_job_null_and_targeted_retry_converges`。
+- stale reopen → targeted rebase → targeted retry で 1 commit →
+  `stale_reopen_targeted_rebase_then_retry_commits_once`。
+- restored `cancelled{resumable:true}` → explicit retry 許可 →
+  `restored_resumable_cancelled_import_accepts_explicit_targeted_retry`。
+- missing/corrupt/foreign-id/unknown-format → typed failure・
+  receipt/commit 捏造なし →
+  `invalid_recovery_manifests_fail_typed_without_receipt_or_commit` と
+  library strict-read taxonomy test。
+- provider missing → typed `unknown-provider`・fallback なし →
+  `missing_pin_provider_is_unknown_provider_without_fallback`。
+- same key in-flight → dedup・worker/publisher 重複なし →
+  `same_key_targeted_retry_dedups_in_flight_without_duplicate_worker`。
+- already-applied → idempotent reuse のみ →
+  `already_applied_targeted_retry_only_reuses_receipt`。
+- validated intent 再構成・reserved ids/digest evidence →
+  `recovery_read_returns_the_validated_manifest_intent`。
+
+### NotRun（本 slice・正直記録）
+
+- `run-app-native`/`sv_os_real` interactive lane — Coordinator
+  gate。実 OS window/実 GPUI mount は #114 deferred。
+- real process kill による app-level recovery 受入。本 lane は
+  store/session reassembly のみで、canonical library suite 既存の
+  subprocess crash regression を本 slice の受入に昇格しない。
+- 実 provider/network/credential・v5 real-data — #91/#86
+  deferred。
+- queued/running/cancel-requested worker の auto-resume —
+  sv646 が明示的に scope 外とした境界を維持。
+- workspace 全体 `test-rt`/`test-msrv`/`test-full`/`verify-full`
+  — Daily Full CI 委譲。対象 3 package scope で実施済み。
+
+### Known limitation / residual finding（本 slice・正直記録）
+
+- strict reader は manifest の整合性を検証するが、blob byte の
+  再検証はしない。byte verification は retry 後の import
+  pipeline が commit 前に行う既存 boundary に残る。
+- `syn.library.imports` の `recovery` metadata は actionability
+  projection であり、実行権威ではない。実際の retry/rebase は
+  consumer が explicit `import_id` を渡したときだけ strict read
+  を再実行する。ViewSpec generic retry button は legacy
+  untargeted action のまま残し、target 推測を追加していない。
+- sidecar は save 時点の投影である。last save 後に開始した job
+  は `job:null` と表示されるが、データを補完せず targeted
+  retry に委ねる設計である。

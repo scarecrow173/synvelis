@@ -149,6 +149,8 @@ ViewSpec projection
   `Failed{reason}`・`Cancelled` も typed のまま。
   stage-level manifest recovery（`inspect_imports`）は本
   slice では別 op として surface しない（AL-R-11）。
+  2026-12-13 の targeted recovery lane が explicit target
+  による retry/rebase 経路を追加した（後述）。
 - Rule: drag は ghost のみ。`drag.begin` は
   `DragUiState::Ghost{locator, display_name}` を立てるが
   Project Asset/Source/Clip record を verified import+commit
@@ -174,9 +176,13 @@ ViewSpec projection
   provider の root からやり直す。未知 provider は
   `unknown-provider` fault で現 provider を保持する。
   pending import intent も provider-bound な pin 証拠を
-  持つため切替で破棄され、`import.retry` は typed fault
-  になる — ただし `CommittedLive` receipt は project
-  commit の事実であり provider を跨いで残る。
+  持つため切替で破棄され、legacy の target なし
+  `import.retry` は typed fault になる。targeted
+  recovery lane 以降、explicit `import_id` を持つ retry/
+  rebase は manifest pin の provider を resolve するため
+  provider 切替後でも回収できる — ただし
+  `CommittedLive` receipt は project commit の事実で
+  あり provider を跨いで残る。
 - Rule: `LibraryViewState` は view-local（provider 選択・
   scope・entries・cursor・search・selection・stat・
   pin/preview/import/drag surface・fault）のみを保持し、
@@ -521,9 +527,11 @@ reconcile に委ねる job/commit split を headless に固定する。
 
 ### Non-goals（jobs lane・deferred 継続）
 
-- job ledger の永続化・process 再起動越しの recovery — 現状は
-  app in-memory の `Arc<Mutex<LibraryJobLedger>>`。cross-session
-  recovery は別 slice。
+- job ledger の永続化・process 再起動越しの recovery — jobs lane
+  時点では app in-memory の `Arc<Mutex<LibraryJobLedger>>`。
+  targeted recovery lane（後述）が durable manifest からの
+  explicit user-driven retry/rebase を追加する。queued/running
+  worker の auto-resume は引き続き対象外。
 - runtime `job.cancel` op wire（`job.cancel` dispatch 経路その
   もの）— `import.cancel` action と token 共有済みだが、汎用
   `job.cancel` → library cancel への言及は runtime 契約側の
@@ -851,3 +859,114 @@ identity の canonical-root 導出、credential resolver 交換時
   synvelis#91。
 - `run-app-native`/`sv_os_real` interactive lane —
   Coordinator gate。
+
+## ALIB-05 targeted import recovery lane（2026-12-13 追記 / synvelis#89 interrupted-import recovery）
+
+process 中断後に durable import manifest だけが残る import を、
+ユーザーが explicit `import_id` target で回収できるようにする
+slice。`synvelis-library` が strict recovery-read API を持ち、
+workspace/app はその validated intent を adopt して既存の
+deterministic `import:<tagged-import-id>` ledger key と
+job/commit split で retry/rebase を実行する。worker や queued
+job を再起動時に自動 resume しない。
+
+### Rules（targeted recovery lane）
+
+- Rule: `synvelis-library::read_import_recovery(store,
+  import_id)` は durable manifest を 1 件だけ strict に読み、
+  format version・embedded import id・target/reserved clip id・
+  stage と digest/byte length・publish evidence を検証する。
+  missing/corrupt/foreign-id/unknown-format/IO は typed error
+  であり、receipt や commit を捏造しない。返す
+  `ImportRecovery` は reserved ids を含む validated manifest を
+  保持し、`intent()` は import id・`PinnedAssetRef`・target・
+  expected revision をそのまま運び、新しい pin を mint しない。
+- Rule: `import.retry` の optional `import_id` は additive な
+  explicit target。省略時は従来どおり同 process の memory-only
+  pending intent にだけ効く。`import_id` を持つ retry/rebase は
+  manifest strict read に成功したときだけ pending intent を
+  adopt する。`import.rebase` は pending intent が無くても
+  explicit target の manifest intent を adopt でき、already
+  applied import は rebase しない。
+- Rule: provider は manifest pin の
+  `intent.source.asset.provider` から解決する。registry に無い
+  provider は typed `unknown-provider` であり、選択中 provider
+  や他 provider への fallback をしない。retry 中に provider
+  `pin` を再度呼ばず、完了済み stage を redo しない。
+- Rule: app は既存の `import:<tagged-import-id>` ledger key、
+  begin/dedup/epoch セマンティクス、job pipeline を使う。
+  同一 key の in-flight retry は `in-flight` dedup で二重
+  worker を起こさない。already-applied import の retry は
+  idempotent reuse receipt のみを返し、project mutation を
+  重複させない。
+- Rule: `syn.library.imports` は single recoverable import を
+  推測しない。wire contract を test で pin できる範囲に限り、
+  各行へ `recovery:{manifest_valid,targeted_retry,
+  targeted_rebase,rebase_required,job_in_flight}` を additive に
+  投影する。strict read に失敗した行は `manifest_valid:false`・
+  `targeted_retry:false` であり、UI/consumer は別行の import id
+  を推測代入しない。既存 ViewSpec の generic retry button は
+  legacy untargeted action のままとし、restart 後に単一 row へ
+  target を推測補完しない — 実行 target は consumer が
+  `syn.library.imports` の explicit `import_id` から供給する。
+- Rule: restored terminal は typed のまま。manifest が無い・
+  corrupt・foreign-id・unknown-format・provider missing の
+  retry は typed failure で終わり、project revision・asset/
+  source/clip 数・receipt/commit を変えない。`cancelled
+  {resumable:true}` の restored import は explicit targeted
+  retry を受け付ける。
+
+### Examples（targeted recovery lane、headless）
+
+- `publish_interruption_targeted_retry_recovers_once_without_repin`
+  — publish 中断を temp-dir store/session reassembly で再現し、
+  restored `recoverable` から targeted retry がちょうど 1 回
+  `committed-live` に収束する。ids/digest/byte length、asset/
+  source/clip 数、provider `pin`/`open_pinned` counter（新 pin
+  なし）を assert する。
+- `manifest_without_sidecar_job_is_job_null_and_targeted_retry_converges`
+  — durable manifest はあるが `library-jobs.json` sidecar entry が
+  無い再開で `syn.library.imports` が `job:null` を返し、target の
+  無い retry が recoverable row を推測せず typed `malformed` で
+  終わること、その後の targeted retry が commit に収束する。
+- `stale_reopen_targeted_rebase_then_retry_commits_once` —
+  pending-commit restore が live revision 変更後に typed
+  `stale-revision` へ落ち、explicit targeted rebase が manifest
+  revision を live に書き換え、targeted retry がちょうど 1 回
+  commit する。
+- `restored_resumable_cancelled_import_accepts_explicit_targeted_retry`
+  — restored `cancelled{resumable:true}` が explicit targeted retry
+  で `committed-live` に収束する。
+- `invalid_recovery_manifests_fail_typed_without_receipt_or_commit`
+  — missing/corrupt/foreign-id/unknown-format manifest がそれぞれ
+  `manifest-missing`/`manifest-corrupt`/`manifest-foreign-id`/
+  `manifest-unknown-format` に写像され、project revision・asset/
+  source/clip 数が不変。
+- `missing_pin_provider_is_unknown_provider_without_fallback` —
+  pin が指す provider を registry から外した再開で typed
+  `unknown-provider` になり、fallback provider の pin/open を
+  呼ばない。
+- `same_key_targeted_retry_dedups_in_flight_without_duplicate_worker`
+  — in-flight targeted retry への同 key retry が `in-flight`
+  dedup になり、ledger entry と commit が 1 つに留まる。
+- `already_applied_targeted_retry_only_reuses_receipt` —
+  committed manifest への targeted retry が project を再変更せず
+  `reused:true` receipt を返す。
+- `recovery_read_returns_the_validated_manifest_intent` /
+  `recovery_read_has_typed_missing_corrupt_foreign_and_unknown_format_failures`
+  （`synvelis-library/tests/import.rs`）— strict read が validated
+  manifest の reserved ids/digest/byte length を保持しつつ pin・
+  target・expected revision を intent へ再構成し、failure 分類を
+  library 層で固定する。
+
+### Guarantees / Non-goals（targeted recovery lane）
+
+- 上記契約は headless な store/session reassembly で
+  Pass-measured。real process kill、実 OS window/GUI、実
+  provider/network/credential、v5 real-data は実行しない
+  （synvelis#114/#91/#86 deferred）。
+- queued/running worker の auto-resume、runtime `job.cancel`
+  wire、`ImportIdConflict`/`SourceChanged` の「import as new
+  id/new pin」製品判断は対象外。
+- `run-app-native`/`sv_os_real` interactive lane は本 slice では
+  実行しない（Coordinator gate）。

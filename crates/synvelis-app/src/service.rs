@@ -140,7 +140,7 @@ pub const OPS: &[OpInfo] = &[
     },
     OpInfo {
         name: "syn.library.imports",
-        summary: "durable import inspection — inspect_imports manifest rows + registry applied + ledger job correlation {imports:[{import_id,stage,applied,job,...}]} (ALIB-05 residual)",
+        summary: "durable import inspection — inspect_imports manifest rows + registry applied + ledger job correlation + targeted-recovery metadata {imports:[{import_id,stage,applied,job,recovery,...}]} (ALIB-05 residual)",
     },
     OpInfo {
         name: "syn.autx.visual",

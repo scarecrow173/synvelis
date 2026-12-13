@@ -69,6 +69,8 @@ pub struct FakeProvider {
     /// avoid a provider walk" (synvelis#89).
     browse_calls: AtomicU64,
     search_calls: AtomicU64,
+    pin_calls: AtomicU64,
+    open_pinned_calls: AtomicU64,
     browse_error: Mutex<Option<ProviderErrorKind>>,
     search_error: Mutex<Option<ProviderErrorKind>>,
 }
@@ -123,6 +125,8 @@ impl FakeProvider {
             asset_bytes: ASSET_BYTES.to_vec(),
             browse_calls: AtomicU64::new(0),
             search_calls: AtomicU64::new(0),
+            pin_calls: AtomicU64::new(0),
+            open_pinned_calls: AtomicU64::new(0),
             browse_error: Mutex::new(None),
             search_error: Mutex::new(None),
         }
@@ -191,6 +195,18 @@ impl FakeProvider {
     /// Provider `search` invocations so far.
     pub fn search_calls(&self) -> u64 {
         self.search_calls.load(Ordering::SeqCst)
+    }
+
+    /// Provider `pin` invocations so far — recovery must leave this
+    /// unchanged because the durable manifest pin is authoritative.
+    pub fn pin_calls(&self) -> u64 {
+        self.pin_calls.load(Ordering::SeqCst)
+    }
+
+    /// Provider `open_pinned` invocations so far — a post-verify retry
+    /// must resume durable bytes without restarting the source stream.
+    pub fn open_pinned_calls(&self) -> u64 {
+        self.open_pinned_calls.load(Ordering::SeqCst)
     }
 
     /// Makes every subsequent `browse` fail with `kind` (`None`
@@ -273,6 +289,7 @@ impl AssetProvider for FakeProvider {
         asset: &RemoteAssetRef,
         _cx: &ProviderContext,
     ) -> Result<PinnedAssetRef, ProviderError> {
+        self.pin_calls.fetch_add(1, Ordering::SeqCst);
         if self.pin_unsupported {
             return Err(ProviderError::unsupported("pin", "fake"));
         }
@@ -292,6 +309,7 @@ impl AssetProvider for FakeProvider {
         pin: &PinnedAssetRef,
         _cx: &ProviderContext,
     ) -> Result<PinnedRead, ProviderError> {
+        self.open_pinned_calls.fetch_add(1, Ordering::SeqCst);
         if !self.pinned_supported {
             return Err(ProviderError::unsupported("open_pinned", "fake"));
         }
@@ -538,6 +556,21 @@ pub fn app_with_publisher(
     publisher: Arc<dyn synvelis_library::BlobPublisher>,
     providers: Vec<FakeProvider>,
 ) -> (SynvelisApp, std::path::PathBuf) {
+    app_with_publisher_arcs(
+        tag,
+        publisher,
+        providers.into_iter().map(Arc::new).collect(),
+    )
+}
+
+/// [`app_with_publisher`] over shared provider handles — callers keep
+/// the `Arc`s so provider-call counters remain observable after the
+/// registry takes its own clones.
+pub fn app_with_publisher_arcs(
+    tag: &str,
+    publisher: Arc<dyn synvelis_library::BlobPublisher>,
+    providers: Vec<Arc<FakeProvider>>,
+) -> (SynvelisApp, std::path::PathBuf) {
     let dir = std::env::temp_dir().join(format!(
         "sv89-libapp-{tag}-{}-{}",
         std::process::id(),
@@ -557,7 +590,7 @@ pub fn app_with_publisher(
                     kind: provider.kind.clone(),
                     display_name: "fake".to_string(),
                 },
-                Arc::new(provider),
+                provider,
             )
             .expect("register fake provider");
     }

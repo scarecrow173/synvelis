@@ -434,3 +434,63 @@ Coordinator gate で NotRun。
   設計が別途必要（現状 bypass 固定）。
 - 実 OS window・GUI-L2・実 provider・v5 real-data —
   #114/#91/#86 deferred のまま。
+
+## ALIB-05 targeted import recovery lane（2026-12-13 追記）
+
+synvelis#89 interrupted-import recovery slice。durable
+`ImportManifest` だけが残った import を、memory-only pending
+intent なしに explicit `import_id` で回収する経路を追加した。
+production 変更は `synvelis-library` の strict recovery-read
+API、`synvelis-workspace` の targeted retry/rebase adoption、
+`synvelis-app` の deterministic ledger key・in-flight dedup・
+sv646 pending-commit 復元の strict read 化、`syn.library.imports`
+の per-row recovery metadata。新規 acceptance は
+`crates/synvelis-app/tests/sv89_manifest_recovery.rs` の 8 test、
+library 側は `tests/import.rs` の strict read 2 test。
+
+**実 process kill、実 OS window/GUI、実 provider/network/
+credential、v5 real-data import は実行していない。** restart は
+headless な store/session reassembly で再現し、worker は auto
+resume しない。headless の Pass を実 GUI 受入（#114）や実
+provider 受入（#91）に昇格しない。
+
+### 受入行 → 証拠写像（targeted recovery lane）
+
+| 受入行 | 要件 | 証拠（test） | 判定 |
+| --- | --- | --- | --- |
+| publish 中断からの explicit retry | publish 中断後に restored `recoverable` な import が、explicit `import_id` の retry でちょうど 1 回 `committed-live` に収束し、ids/digest/byte length と asset/source/applied-import 数が正しい | `publish_interruption_targeted_retry_recovers_once_without_repin`（restored terminal・`verified` manifest row・`reused:false`・digest/byte length・project counts 1/1/1・ledger entry 1 件を assert） | Pass-measured (headless) |
+| no-repin / no reopen 証明 | retry は manifest pin を権威とし、新しい pin を mint せず、完了済み verify の source stream をやり直さない | 同上（初回 import で `pin_calls=1`/`open_pinned_calls=1`、targeted retry 後も両 counter が 1 のまま） | Pass-measured (headless) |
+| sidecar に無い job の回収 | last save 後に開始した import は `syn.library.imports` で `job:null` と正直に投影され、untargeted retry は malformed、explicit targeted retry だけが収束する | `manifest_without_sidecar_job_is_job_null_and_targeted_retry_converges`（`job:null`・untargeted malformed・targeted retry で project counts 1/1/1） | Pass-measured (headless) |
+| stale revision の rebase+retry | sv646 stale ケースで reopen/reconcile が typed `stale-revision` を出し、live revision への targeted rebase の後の targeted retry がちょうど 1 回 commit する | `stale_reopen_targeted_rebase_then_retry_commits_once`（expected 0/actual 1・`rebase_required:true`・rebase 後 retry で revision 2・counts 1/1/1） | Pass-measured (headless) |
+| restored resumable cancel | restart 後に復元された `cancelled{resumable:true}` は explicit targeted retry を受け付ける | `restored_resumable_cancelled_import_accepts_explicit_targeted_retry`（restored terminal assert の後 targeted retry が `committed-live`） | Pass-measured (headless) |
+| invalid manifest taxonomy | missing/corrupt/foreign-id/unknown-format manifest は typed failure で終わり、receipt/commit/project mutation を捏造しない | `invalid_recovery_manifests_fail_typed_without_receipt_or_commit`（4 tag・project counts 0/0/0・revision 0・ledger job 無しを各 case で assert）+ library strict read taxonomy test | Pass-measured (headless) |
+| provider missing no-fallback | manifest pin の provider が registry に無いときは typed `unknown-provider` で、選択中/代替 provider へ fallback しない | `missing_pin_provider_is_unknown_provider_without_fallback`（fallback provider の `pin/open_pinned` counter が両方 0、project revision/counts 不変） | Pass-measured (headless) |
+| same-key in-flight dedup | 同一 deterministic `import:<tagged>` key の in-flight retry は dedup され、二重 worker を起こさない | `same_key_targeted_retry_dedups_in_flight_without_duplicate_worker`（duplicate ack `in-flight`・publisher entry 1 回・ledger entry 1 件・最終 commit 1 回） | Pass-measured (headless) |
+| already-applied idempotent reuse | applied import の targeted retry は `reused:true` receipt のみで、asset/source/applied-import 数と revision を変えない | `already_applied_targeted_retry_only_reuses_receipt`（asset/source identity 維持・counts/revision 不変） | Pass-measured (headless) |
+| strict recovery-read API | library が validated manifest から import id/pin/target/expected revision/reserved ids/digest evidence を再構成し、missing/corrupt/foreign-id/unknown-format を typed に分ける | `recovery_read_returns_the_validated_manifest_intent`・`recovery_read_has_typed_missing_corrupt_foreign_and_unknown_format_failures` | Pass-measured (headless) |
+
+### 既知の未カバー・residual（targeted recovery lane・正直記録）
+
+- real process kill で app worker を落とす検証は実行していない。
+  本 lane の restart は durable staging/media root と project
+  sidecar を残した store/session reassembly である。canonical
+  library suite 既存の subprocess crash regression は通過したが、
+  それを本 slice の app-level real-kill 受入に昇格しない。
+- strict reader は manifest identity・format・stage/digest/
+  publish evidence の関係を検証する。blob byte の再検証は
+  reader 自身では行わず、retry した import pipeline が commit
+  前に行う既存境界に残す。
+- ViewSpec 上の generic retry button は legacy untargeted action
+  のままである。restart 後の target 推測は行わず、consumer は
+  `syn.library.imports` の explicit `import_id` を `import.retry`
+  /`import.rebase` に渡す。`recovery` metadata はその addressing
+  を補助する additive projection であり、第二の ledger wire では
+  ない。
+- sidecar は save 時点の投影である。last save 後に開始した job
+  は復元されず `job:null` になるが、これは欠落を隠さない意図
+  された正直な投影であり、targeted retry で回収できる。
+- queued/running/cancel-requested worker の auto-resume、
+  `ImportIdConflict`/`SourceChanged` の「import as new id/new
+  pin」製品判断、runtime 汎用 `job.cancel` wire、実 OS window/
+  GUI、実 provider/network/credential、v5 real-data は引き続き
+  対象外（#114/#91/#86 deferred）。

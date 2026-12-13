@@ -26,7 +26,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use synvelis_library::{ImportIntent, ImportManifest, ImportStage};
+use synvelis_library::{ImportIntent, ImportStage, read_import_recovery};
 use synvelis_project::{ImportId, ProjectStore};
 use synvelis_workspace::{
     LibraryJobBegin, LibraryJobKind, LibraryJobLedger, LibraryJobRestore, LibraryJobState,
@@ -44,18 +44,6 @@ const LIBRARY_JOBS_SIDECAR: &str = "library-jobs.json";
 /// loudly instead of silently degrading (the snapshot envelope's
 /// `deny_unknown_fields` honesty, applied to the sidecar).
 const LIBRARY_JOBS_FORMAT: &str = "synvelis-library-jobs/1";
-
-/// The durable manifest filename under each
-/// [`synvelis_library::ImportStore::staging_dir`] — the
-/// rustdoc-documented layout (`synvelis-library`'s `manifest_path`/
-/// `read_manifest` stay private; its own test lanes join the same
-/// name).
-const IMPORT_MANIFEST_NAME: &str = "import-manifest.json";
-
-/// Mirror of `synvelis-library`'s private `MANIFEST_FORMAT` — a
-/// manifest whose format tag is unknown fails closed into the
-/// `recoverable` degrade rather than being misread as replay intent.
-const IMPORT_MANIFEST_FORMAT: u32 = 1;
 
 /// The persisted payload — a `jobs_snapshot()` verbatim plus the
 /// format tag and the owning project's tagged id (a foreign project's
@@ -168,12 +156,12 @@ impl SynvelisApp {
 }
 
 /// Reconstructs the replay intent for one persisted `commit-pending`
-/// entry from its durable manifest — [`IMPORT_MANIFEST_NAME`] under
-/// [`synvelis_library::ImportStore::staging_dir`] is the documented
-/// layout. `None` (no services bound, unparseable `import_id`,
-/// missing/unreadable/foreign-id/unknown-format manifest, or a
-/// manifest that never reached `Published`) keeps the sv643
-/// `recoverable` degrade — only import-lane entries can owe a commit.
+/// entry through the library's strict recovery read — the app does not
+/// duplicate manifest filename/format validation. `None` (no services
+/// bound, unparseable `import_id`, missing/unreadable/foreign-id/
+/// unknown-format/corrupt manifest, or a manifest that never reached
+/// `Published`) keeps the sv643 `recoverable` degrade — only import-lane
+/// entries can owe a commit.
 fn pending_commit_intent(
     services: Option<&LibraryImportServices>,
     wire: &LibraryJobWire,
@@ -186,22 +174,11 @@ fn pending_commit_intent(
     }
     let services = services?;
     let id = ImportId::from_tagged(wire.import_id.as_deref()?).ok()?;
-    let manifest: ImportManifest =
-        std::fs::read(services.store.staging_dir(id).join(IMPORT_MANIFEST_NAME))
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())?;
-    if manifest.import_id != id
-        || manifest.format_version != IMPORT_MANIFEST_FORMAT
-        || manifest.stage < ImportStage::Published
-    {
+    let recovery = read_import_recovery(&services.store, id).ok()?;
+    if recovery.manifest.stage < ImportStage::Published {
         return None;
     }
-    Some(ImportIntent {
-        import_id: id,
-        expected_project_revision: manifest.expected_project_revision,
-        source: manifest.source,
-        target: manifest.target,
-    })
+    Some(recovery.intent())
 }
 
 /// Rebuilds one wire entry through the public ledger API — `begin`
