@@ -479,6 +479,7 @@ fn seeded() -> (ProjectController, Seeded) {
                         ],
                     },
                 ],
+                provenance: None,
             },
         },
     );

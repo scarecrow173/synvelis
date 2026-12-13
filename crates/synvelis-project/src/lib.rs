@@ -181,8 +181,9 @@ pub use routing_tx::{
     TempConnectionId, TempSendId, port_capability_generation, preflight as routing_preflight,
 };
 pub use smf::{
-    SmfConversionReport, SmfDocument, SmfError, SmfEvent, SmfEventKind, SmfExportOptions, SmfFile,
-    SmfFormat, SmfNoteSpec, SmfRational, SmfTrack, SmfUnsupportedEvent, export_smf, parse_smf,
+    SmfChunk, SmfConversionReport, SmfDocument, SmfError, SmfEvent, SmfEventKind, SmfExportOptions,
+    SmfFile, SmfFormat, SmfNoteSpec, SmfRational, SmfSourceProvenance, SmfTrack,
+    SmfUnsupportedEvent, export_smf, parse_smf,
 };
 pub use snapshot::{
     AssetAvailabilityManifest, AssetResolution, BlobProbe, BlobRead, ContentDigest, ContentStatus,

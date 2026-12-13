@@ -79,6 +79,10 @@ const STEPS: &[MigrationStep] = &[
         from: 15,
         migrate: migrate_v15_canonical_internal_specs,
     },
+    MigrationStep {
+        from: 16,
+        migrate: migrate_v16_smf_provenance,
+    },
 ];
 
 /// Runs the ordered ladder from `version` to [`SCHEMA_VERSION`].
@@ -529,5 +533,22 @@ fn migrate_v15_canonical_internal_specs(mut project: Project) -> Result<Project,
     for target in project.control.targets.values_mut() {
         normalize_canonical_internal_spec(target);
     }
+    Ok(project)
+}
+
+/// v16 → v17: add `SmfDocument::provenance` — the raw source bytes
+/// and ordered chunk inventory captured by `parse_smf` (synvelis
+/// #1007). v16 bodies predate the field, so the serde
+/// `#[serde(default)]` already yields `None`; there is no backfill —
+/// the original file bytes are not recoverable from a v16 snapshot,
+/// and documents without provenance simply take the canonical export
+/// path. Deterministic — allocates no IDs and leaves `id_watermark`
+/// untouched.
+///
+/// # Errors
+/// Never fails: the step is the identity projection. The `Result`
+/// shape keeps the ladder uniform.
+#[allow(clippy::unnecessary_wraps)]
+fn migrate_v16_smf_provenance(project: Project) -> Result<Project, Error> {
     Ok(project)
 }

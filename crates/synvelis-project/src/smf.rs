@@ -18,6 +18,16 @@
 //! Every native→target tick conversion is accounted for in
 //! [`SmfConversionReport`] — there is no implicit quantization.
 //!
+//! Issue #1007 adds raw-source fidelity: [`parse_smf`] also captures
+//! the complete source bytes plus an ordered chunk inventory
+//! ([`SmfSourceProvenance`]) inside the document. An unedited
+//! document exported at its own format/division re-emits those bytes
+//! verbatim — byte-exact identity — while the canonical serializer
+//! still places unknown non-`MTrk` chunks ([`SmfChunk::Opaque`]) at
+//! their recorded positions whenever the document is edited or
+//! re-shaped. Opaque chunks are byte provenance only: they are never
+//! interpreted as MIDI event data and never executed.
+//!
 //! Scope is deliberately narrow: Format 0 and Format 1 with PPQN
 //! division only. SMPTE time bases, Format 2, and MIDI 2.0/MPE are
 //! rejected as [`SmfError::Unsupported`] — never silently accepted.
@@ -166,6 +176,56 @@ pub struct SmfTrack {
     pub events: Vec<SmfEvent>,
 }
 
+/// One top-level chunk in a source file's chunk stream (issue
+/// #1007). The inventory runs in file order after `MThd`: `MTrk`
+/// markers record which parsed track each track chunk became, and
+/// `Opaque` chunks preserve every other chunk ID verbatim.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SmfChunk {
+    /// An `MTrk` chunk — `track` is the 0-based index into
+    /// [`SmfDocument::tracks`] this chunk parsed into.
+    MTrk {
+        /// Index into [`SmfDocument::tracks`] (file order).
+        track: u16,
+    },
+    /// A non-`MTrk` chunk preserved verbatim. The payload is opaque
+    /// byte provenance — never interpreted as MIDI event data and
+    /// never executed.
+    Opaque {
+        /// The 4-byte chunk ID exactly as it appeared on the wire.
+        id: [u8; 4],
+        /// The chunk payload — exactly the declared length's worth
+        /// of bytes following the chunk header.
+        data: Vec<u8>,
+    },
+}
+
+/// Raw-source provenance captured by [`parse_smf`] (issue #1007).
+///
+/// `bytes` is the complete original file — `MThd` header through the
+/// last chunk — kept verbatim so an unedited document can re-emit
+/// byte-identical output regardless of how non-canonical the source
+/// encoding was (non-minimal varlen, running status, chunk order,
+/// header padding). `chunks` is the ordered top-level chunk
+/// inventory so the canonical serializer can still place unknown
+/// chunks at their recorded positions when the document is edited or
+/// re-shaped. `fingerprint` detects semantic edits: it hashes
+/// `(format, division, tracks)` at capture time and is recomputed at
+/// export — any mutation to the document's event content invalidates
+/// the byte-identity path (the document still exports through the
+/// canonical serializer with opaque chunks preserved).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SmfSourceProvenance {
+    /// The complete original SMF file bytes.
+    pub bytes: Vec<u8>,
+    /// Ordered chunk inventory after `MThd`.
+    pub chunks: Vec<SmfChunk>,
+    /// Fingerprint of `(format, division, tracks)` at capture time.
+    pub fingerprint: u64,
+}
+
 /// Wire form for [`SmfDocument`]; validates on conversion so a
 /// crafted snapshot cannot smuggle an out-of-domain document past
 /// deserialization.
@@ -178,6 +238,11 @@ struct SmfDocumentRepr {
     division: u32,
     /// Tracks in file order.
     tracks: Vec<SmfTrack>,
+    /// Raw-source provenance (issue #1007). Absent in snapshots
+    /// written before the field existed — those documents simply
+    /// have no byte-identity path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    provenance: Option<SmfSourceProvenance>,
 }
 
 /// A parsed SMF file: format, PPQN division, and ordered tracks.
@@ -198,6 +263,14 @@ pub struct SmfDocument {
     pub division: u32,
     /// Tracks in file order.
     pub tracks: Vec<SmfTrack>,
+    /// Raw-source provenance captured at parse time (issue #1007).
+    /// `None` for synthesized or hand-built documents — they always
+    /// take the canonical re-serialization path. Mutating `format`,
+    /// `division`, or `tracks` after parse invalidates the
+    /// byte-identity fast path (the semantic fingerprint no longer
+    /// matches); the canonical path still re-emits `Opaque`
+    /// provenance chunks at their recorded positions.
+    pub provenance: Option<SmfSourceProvenance>,
 }
 
 impl SmfDocument {
@@ -247,6 +320,20 @@ impl SmfDocument {
                 prev = event.tick;
                 validate_event_kind(&event.kind)
                     .map_err(|m| Error::Validation(format!("smf track {ti} event {ei}: {m}")))?;
+            }
+        }
+        // Opaque provenance payloads are re-emitted with a u32
+        // length prefix — reject sizes the wire format cannot
+        // express (unreachable from `parse_smf`, possible only in a
+        // crafted snapshot).
+        if let Some(provenance) = &self.provenance {
+            let oversized = provenance.chunks.iter().any(|chunk| {
+                matches!(chunk, SmfChunk::Opaque { data, .. } if u32::try_from(data.len()).is_err())
+            });
+            if oversized {
+                return Err(Error::Validation(
+                    "smf opaque chunk payload exceeds u32 length domain".into(),
+                ));
             }
         }
         Ok(())
@@ -360,6 +447,49 @@ impl SmfDocument {
         tagged.sort_by_key(|(t, ti, ei, _)| (*t, *ti, *ei));
         tagged.into_iter().map(|(_, _, _, e)| e).collect()
     }
+
+    /// The verbatim source bytes [`export_smf`] would re-emit for
+    /// `options` — the typed contract for issue #1007's unedited
+    /// Import→Export byte identity.
+    ///
+    /// Returns `Some` iff all of the following hold:
+    ///
+    /// - the document carries [`SmfSourceProvenance`] (i.e. it came
+    ///   from [`parse_smf`], not synthesis or a hand-built literal),
+    /// - `options.format` and `options.division` equal the
+    ///   document's own format and division — no re-shaping, and
+    /// - the semantic fingerprint still matches, i.e. `format`,
+    ///   `division`, and `tracks` are unmutated since parse.
+    ///
+    /// Otherwise `None`: the export takes the canonical serializer,
+    /// which still re-emits [`SmfChunk::Opaque`] provenance chunks at
+    /// their recorded positions but normalizes the encoding
+    /// (minimal varlen, canonical running status, fixed `MThd`
+    /// header), so byte identity is not promised — that loss of raw
+    /// identity on edit is the documented contract, not a bug.
+    #[must_use]
+    pub fn identity_bytes(&self, options: &SmfExportOptions) -> Option<&[u8]> {
+        let provenance = self.provenance.as_ref()?;
+        if options.format != self.format || options.division != self.division {
+            return None;
+        }
+        (provenance.fingerprint == self.semantic_fingerprint())
+            .then_some(provenance.bytes.as_slice())
+    }
+
+    /// Fingerprint of the semantic content — `(format, division,
+    /// tracks)` serialized canonically and hashed with the crate's
+    /// SHA-256. Any post-parse mutation of those fields changes the
+    /// value, invalidating the byte-identity path while leaving the
+    /// opaque chunk inventory usable for canonical re-emission.
+    fn semantic_fingerprint(&self) -> u64 {
+        let canonical = serde_json::to_vec(&(self.format, self.division, &self.tracks))
+            .expect("smf semantic fields serialize infallibly");
+        let digest = crate::snapshot::ContentDigest::sha256(&canonical);
+        let mut head = [0u8; 8];
+        head.copy_from_slice(&digest.as_bytes()[..8]);
+        u64::from_be_bytes(head)
+    }
 }
 
 impl From<SmfDocument> for SmfDocumentRepr {
@@ -368,6 +498,7 @@ impl From<SmfDocument> for SmfDocumentRepr {
             format: d.format,
             division: d.division,
             tracks: d.tracks,
+            provenance: d.provenance,
         }
     }
 }
@@ -379,6 +510,7 @@ impl TryFrom<SmfDocumentRepr> for SmfDocument {
             format: repr.format,
             division: repr.division,
             tracks: repr.tracks,
+            provenance: repr.provenance,
         };
         doc.validate()?;
         Ok(doc)
@@ -563,11 +695,15 @@ impl Default for SmfConversionReport {
     }
 }
 
-/// The result of [`export_smf`]: canonical SMF bytes plus the
-/// conversion report.
+/// The result of [`export_smf`]: SMF bytes plus the conversion
+/// report. `bytes` are the verbatim source bytes when the document's
+/// byte-identity contract holds (see [`SmfDocument::identity_bytes`]),
+/// otherwise canonical re-serialization output.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SmfFile {
-    /// Deterministic SMF bytes.
+    /// Deterministic SMF bytes — either the captured source bytes
+    /// verbatim (unedited document, matching format/division) or the
+    /// canonical encoding.
     pub bytes: Vec<u8>,
     /// Conversion accounting.
     pub report: SmfConversionReport,
@@ -626,6 +762,12 @@ fn read_varlen(data: &[u8], pos: &mut usize) -> Result<u64, SmfError> {
 
 /// Parses SMF Format 0/1 bytes into a [`SmfDocument`].
 ///
+/// The returned document carries [`SmfSourceProvenance`]: the
+/// complete source bytes plus an ordered chunk inventory in which
+/// every non-`MTrk` chunk is preserved as [`SmfChunk::Opaque`] byte
+/// provenance — unknown chunk IDs are never interpreted as MIDI
+/// event data.
+///
 /// # Errors
 /// [`SmfError::Malformed`] on structural violations,
 /// [`SmfError::Unsupported`] on Format 2 / SMPTE division /
@@ -672,6 +814,10 @@ pub fn parse_smf(bytes: &[u8]) -> Result<SmfDocument, SmfError> {
     }
 
     let mut tracks = Vec::with_capacity(ntracks);
+    // Issue #1007: keep an ordered inventory of every top-level chunk
+    // after `MThd` so unknown non-track chunks survive as opaque
+    // provenance instead of being silently skipped.
+    let mut chunks = Vec::new();
     while pos < bytes.len() {
         if bytes.len() - pos < 8 {
             return Err(malformed(pos, "trailing bytes after last chunk"));
@@ -687,12 +833,23 @@ pub fn parse_smf(bytes: &[u8]) -> Result<SmfDocument, SmfError> {
         }
         let data = &bytes[pos..pos + chunk_len];
         if chunk_id == b"MTrk" {
+            chunks.push(SmfChunk::MTrk {
+                // The post-loop count check guarantees this fits u16
+                // for every document that survives validation.
+                track: u16::try_from(tracks.len()).unwrap_or(u16::MAX),
+            });
             tracks.push(SmfTrack {
                 events: parse_track(data)?,
             });
+        } else {
+            // Unknown chunk IDs stay opaque: the payload is byte
+            // provenance for re-emission, never interpreted as MIDI
+            // event data.
+            chunks.push(SmfChunk::Opaque {
+                id: [chunk_id[0], chunk_id[1], chunk_id[2], chunk_id[3]],
+                data: data.to_vec(),
+            });
         }
-        // Unknown chunk IDs are skipped — forward compatibility for
-        // non-track chunks without pretending they are events.
         pos += chunk_len;
     }
     if tracks.len() != ntracks {
@@ -712,9 +869,19 @@ pub fn parse_smf(bytes: &[u8]) -> Result<SmfDocument, SmfError> {
         format,
         division,
         tracks,
+        provenance: None,
     };
     doc.validate()
         .map_err(|e| malformed(0, format!("parsed document failed validation: {e}")))?;
+    // Issue #1007: capture the complete source bytes plus the chunk
+    // inventory as provenance. The fingerprint pins the semantic
+    // content so later edits invalidate the byte-identity path.
+    let mut doc = doc;
+    doc.provenance = Some(SmfSourceProvenance {
+        bytes: bytes.to_vec(),
+        chunks,
+        fingerprint: doc.semantic_fingerprint(),
+    });
     Ok(doc)
 }
 
@@ -1061,9 +1228,14 @@ fn midi_tick(v: i64) -> Result<MidiTick, Error> {
 /// A source with a provenance [`SmfDocument`] in
 /// `project.smf_documents` re-emits that document — all event kinds,
 /// ordering, and meta/sysex payloads preserved — converted to
-/// `options.division` and shaped as `options.format`. A source
-/// without provenance synthesizes notes-only Format 0/1 output on
-/// channel 0 (the note model carries no channel).
+/// `options.division` and shaped as `options.format`. When the
+/// document is unedited and `options` match its own format/division,
+/// the captured source bytes are returned verbatim
+/// ([`SmfDocument::identity_bytes`]); otherwise the canonical
+/// serializer runs and still places `Opaque` provenance chunks at
+/// their recorded positions. A source without provenance synthesizes
+/// notes-only Format 0/1 output on channel 0 (the note model carries
+/// no channel).
 ///
 /// # Errors
 /// [`SmfError::NotFound`] when `source_id` is not a MIDI source,
@@ -1095,6 +1267,12 @@ pub fn export_smf(
         // fields are trusted as wire bytes.
         doc.validate()
             .map_err(|e| malformed(0, format!("smf document failed validation: {e}")))?;
+        // Issue #1007 byte-identity fast path: an unedited document
+        // exported at its own format/division re-emits the captured
+        // source bytes verbatim.
+        if let Some(file) = identity_export(doc, *options) {
+            return Ok(file);
+        }
         for (ti, track) in doc.tracks.iter().enumerate() {
             for (si, event) in track.events.iter().enumerate() {
                 items.push(EmitItem {
@@ -1167,14 +1345,38 @@ pub fn export_smf(
         let tick = convert_tick(item.tick, from_div, options.division, &mut report)?;
         converted.push(EmitItem { tick, ..item });
     }
-    let provenance_tracks = project
-        .smf_documents
-        .get(source_id)
-        .map(|doc| doc.tracks.len());
-    let out_tracks = shape_tracks(options.format, provenance_tracks, converted);
+    let doc = project.smf_documents.get(source_id);
+    let out_tracks = shape_tracks(options.format, doc.map(|d| d.tracks.len()), converted);
 
-    let bytes = encode_smf(options.format, options.division, &out_tracks)?;
+    let bytes = encode_smf(
+        options.format,
+        options.division,
+        &out_tracks,
+        doc.and_then(|d| d.provenance.as_ref()),
+    )?;
     Ok(SmfFile { bytes, report })
+}
+
+/// Issue #1007 byte-identity fast path: returns the captured source
+/// bytes verbatim plus an all-exact report when `doc` satisfies
+/// [`SmfDocument::identity_bytes`] for `options`. Same division
+/// means every event converts exactly, so the report mirrors what
+/// the canonical path computes for this document.
+fn identity_export(doc: &SmfDocument, options: SmfExportOptions) -> Option<SmfFile> {
+    let bytes = doc.identity_bytes(&options)?;
+    let event_count = doc
+        .tracks
+        .iter()
+        .map(|track| track.events.len() as u64)
+        .sum();
+    Some(SmfFile {
+        bytes: bytes.to_vec(),
+        report: SmfConversionReport {
+            event_count,
+            exact_count: event_count,
+            ..SmfConversionReport::default()
+        },
+    })
 }
 
 /// Groups converted items into output tracks of `(tick, kind)` pairs
@@ -1275,6 +1477,7 @@ fn encode_smf(
     format: SmfFormat,
     division: u32,
     tracks: &[Vec<(i64, SmfEventKind)>],
+    provenance: Option<&SmfSourceProvenance>,
 ) -> Result<Vec<u8>, SmfError> {
     let ntracks = u16::try_from(tracks.len())
         .map_err(|_| overflow("track count exceeds SMF u16".to_string()))?;
@@ -1291,7 +1494,28 @@ fn encode_smf(
     out.extend_from_slice(&ntracks.to_be_bytes());
     out.extend_from_slice(&division.to_be_bytes());
 
-    for track in tracks {
+    // Issue #1007: group opaque provenance chunks by output position.
+    // A chunk's anchor is the number of MTrk entries preceding it in
+    // the source inventory; point p emits before output track p
+    // (p == track count emits after the last track). When the output
+    // track count differs from the source's — Format 0 merge,
+    // re-division — anchors past the end collapse to the tail in
+    // inventory order, so chunks are reordered but never dropped.
+    let mut opaque: Vec<Vec<([u8; 4], &[u8])>> = vec![Vec::new(); tracks.len() + 1];
+    if let Some(provenance) = provenance {
+        let mut anchor = 0usize;
+        for chunk in &provenance.chunks {
+            match chunk {
+                SmfChunk::MTrk { .. } => anchor += 1,
+                SmfChunk::Opaque { id, data } => {
+                    opaque[anchor.min(tracks.len())].push((*id, data.as_slice()));
+                }
+            }
+        }
+    }
+
+    for (ti, track) in tracks.iter().enumerate() {
+        emit_opaque_chunks(&mut out, &opaque[ti])?;
         let mut body = Vec::new();
         let mut prev_tick = 0i64;
         for (tick, kind) in track {
@@ -1316,7 +1540,22 @@ fn encode_smf(
         out.extend_from_slice(&body_len.to_be_bytes());
         out.extend_from_slice(&body);
     }
+    emit_opaque_chunks(&mut out, &opaque[tracks.len()])?;
     Ok(out)
+}
+
+/// Writes opaque provenance chunks verbatim — `id`, u32 length,
+/// payload — in inventory order. The payload is byte provenance only
+/// and is never interpreted.
+fn emit_opaque_chunks(out: &mut Vec<u8>, chunks: &[([u8; 4], &[u8])]) -> Result<(), SmfError> {
+    for (id, data) in chunks {
+        let len = u32::try_from(data.len())
+            .map_err(|_| overflow("opaque chunk payload exceeds SMF u32".to_string()))?;
+        out.extend_from_slice(id);
+        out.extend_from_slice(&len.to_be_bytes());
+        out.extend_from_slice(data);
+    }
+    Ok(())
 }
 
 fn encode_event(out: &mut Vec<u8>, kind: &SmfEventKind) -> Result<(), SmfError> {

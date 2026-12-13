@@ -4,7 +4,7 @@ type: "spec"
 status: "approved"
 title: "Musical Time — Configurable PPQN・Rational Beat・Source-Native Tick・Tempo/Frame 量子化・SMF Fidelity 設計契約（synvelis#19）"
 created: "2026-11-14"
-updated: "2026-11-14"
+updated: "2026-12-13"
 owners: ["scarecrow173"]
 relations:
   source:
@@ -248,12 +248,30 @@ tick 値を暗黙に比較・加算してはならない — 比較・加算は
   event order・tempo/time signature・sysex・provenance・
   raw source data を保存する。note projection は
   `paired_notes()` の明示経路のみ。
+- import はさらに source file 全体の raw bytes と
+  `MThd` 以降の top-level chunk inventory を
+  `SmfDocument::provenance` として保持する（synvelis#1007）。
+  `MTrk` 以外の未知 chunk は `SmfChunk::Opaque` の byte
+  provenance であり、executable MIDI event として解釈・
+  実行しない。
+- 未編集 document（parse 由来・semantic fingerprint 一致）を
+  自身の format/division で export した場合、capture 済み
+  source bytes を verbatim で再出力し byte-exact identity
+  を保証する。`SmfDocument::identity_bytes` がこの条件を
+  型付きで返す。
+- 編集・format/division 変更を伴う export は canonical
+  再シリアライズとなり raw byte identity は失われる
+  （最短 varlen・canonical event 順・固定 `MThd` header に
+  正規化）。この場合も `Opaque` chunk は inventory の
+  記録位置へ byte 内容・相対順序を保って再出力される。
 - source 由来 note の直接編集は provenance 破壊として拒否。
   明示的 detach は独立した編集可能 copy を作る。
 - export は `ConversionReport` を返し、同 tick event の
   NoteOff→NoteOn 順序を deterministic に保証する。
 - SMF Import→Export→Reimport の golden round-trip を
-  versioned fixture で判定する。
+  versioned fixture で判定する。未編集 round-trip の
+  byte-exact identity は `tim_02_smf_raw_bytes.rs` の
+  byte 比較 oracle で判定する。
 
 ### R-MT-07 Compatibility / Migration
 

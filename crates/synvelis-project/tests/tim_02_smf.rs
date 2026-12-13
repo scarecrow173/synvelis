@@ -618,7 +618,7 @@ fn smf_document_survives_save_load_and_schema_is_v10() {
         .unwrap();
     let env: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(env["schema_version"], serde_json::json!(SCHEMA_VERSION));
-    assert_eq!(SCHEMA_VERSION, 16);
+    assert_eq!(SCHEMA_VERSION, 17);
     // The document is persisted inside the project snapshot.
     assert!(env["project"]["smf_documents"].is_object());
 
@@ -1174,6 +1174,7 @@ fn smf_export_overflow_is_typed() {
                 },
             }],
         }],
+        provenance: None,
     };
     doc.validate().unwrap();
 
@@ -1583,6 +1584,7 @@ fn smf_format0_with_multiple_tracks_is_malformed() {
         format: SmfFormat::Format0,
         division: 480,
         tracks: vec![SmfTrack::default(), SmfTrack::default()],
+        provenance: None,
     };
     assert!(matches!(bad.validate(), Err(Error::Validation(_))));
 }

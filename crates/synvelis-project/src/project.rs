@@ -454,8 +454,10 @@ pub struct Project {
     /// imported into (issue #126). The document owns the source-native
     /// event stream — track/channel ordering, tempo/meta, sysex —
     /// while `MidiSource.notes` is its deterministic note projection.
-    /// `#[serde(default)]` keeps pre-v9 bodies loadable; `load()`
-    /// still requires schema v9.
+    /// Parsed documents also carry `SmfDocument::provenance` (issue
+    /// #1007): the raw source bytes and opaque chunk inventory that
+    /// make an unedited Import→Export byte-identical. `#[serde(default)]`
+    /// keeps pre-v9 bodies loadable; `load()` still requires schema v9.
     #[serde(default)]
     pub smf_documents: BTreeMap<SourceId, SmfDocument>,
     /// Clock epochs by ID.

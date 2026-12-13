@@ -286,6 +286,7 @@ fn vcsw_merge_06_digest_only_edits_are_not_mislabeled_as_field_overlap() {
             format: SmfFormat::Format0,
             division: 480,
             tracks: vec![SmfTrack::default()],
+            provenance: None,
         },
     );
     let head = |division| {

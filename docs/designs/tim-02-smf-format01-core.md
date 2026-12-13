@@ -4,11 +4,12 @@ type: "design"
 status: "approved"
 title: "TIM-02 SMF Format0/1 core — crate 内完結設計"
 created: "2026-11-09"
-updated: "2026-11-09"
+updated: "2026-12-13"
 owners: ["scarecrow173"]
 relations:
   source:
     - "https://github.com/scarecrow173/synvelis/issues/126"
+    - "https://github.com/scarecrow173/synvelis/issues/1007"
   changes:
     added: []
     modified: []
@@ -109,9 +110,17 @@ SmfDocument {
     format: SmfFormat,          // Format0 | Format1
     division: u32,              // PPQN ticks-per-quarter, 1..=0x7FFF
     tracks: Vec<SmfTrack>,      // parse 順を保持
+    provenance: Option<SmfSourceProvenance>,  // #1007 raw bytes
 }
 SmfTrack { events: Vec<SmfEvent> }   // tick 昇順（非減少）
 SmfEvent { tick: MidiTick, kind: SmfEventKind }
+// #1007: MThd 以降の top-level chunk inventory（file 順）
+SmfChunk = MTrk{track} | Opaque{id:[u8;4], data:Vec<u8>}
+SmfSourceProvenance {
+    bytes: Vec<u8>,             // source file 全体（verbatim）
+    chunks: Vec<SmfChunk>,      // ordered inventory
+    fingerprint: u64,           // (format,division,tracks) の hash
+}
 SmfEventKind =
     NoteOn{channel,key,velocity} | NoteOff{channel,key,velocity}
   | PolyAftertouch{channel,key,value} | Cc{channel,controller,value}
@@ -135,6 +144,11 @@ SmfEventKind =
   に raw bytes 保存。**未知 event を executable MIDI に
   変換しない** — document は provenance であり、note/lane
   への射影は明示的なメソッド経由のみ。
+  #1007: chunk loop は `MTrk` 以外の全 chunk を `SmfChunk::
+  Opaque{id,data}` として inventory に記録し、source bytes
+  全体・inventory・semantic fingerprint を
+  `SmfDocument::provenance` に保持する（schema v17、
+  `#[serde(default)]` で旧 body は provenance 無し load）。
 - `SmfDocument::paired_notes() -> Result<Vec<SmfNoteSpec>,
   Error>`: `(channel, key)` ごとに FIFO で NoteOn↔NoteOff を
   pair（velocity 0 NoteOn は NoteOff 扱い）。note-off に
@@ -156,6 +170,24 @@ SmfEventKind =
     `options.format` / `options.division` へ変換して emit。
     Format1 は track 構造を保持、Format0 は全 track を
     `(converted_tick, track_index, seq)` で merge。
+  - #1007 byte-identity fast path: document が未編集
+    （`identity_bytes` — provenance 有・options が document
+    自身の format/division と一致・semantic fingerprint が
+    parse 時と一致）なら capture 済み source bytes を
+    verbatim で返す。report は canonical path と同じ
+    全 exact 会計。編集・再 division・再 format・
+    provenance 無し document は canonical serializer へ
+    fallback し、`Opaque` chunk を inventory の anchor
+    （先行 MTrk 数）位置へ順序保持で再出力する — track 数が
+    変わる場合は末尾側 anchor が inventory 順に collapse
+    するが chunk は drop されない。
+  - **raw identity の型付き契約**: byte-exact が保証されるのは
+    「parse 由来・未編集・options 一致」のみ。編集後の
+    canonical 再シリアライズは最短 varlen・canonical event
+    順・固定 `MThd` header に正規化されるため byte identity
+    は失われる（opaque chunk の byte 内容と相対順序は保持）。
+    この喪失は `SmfDocument::identity_bytes -> Option<&[u8]>`
+    が `None` を返す形で型付きに観測できる。
   - provenance を持たない source → `MidiSource.notes` から
     単一 event 列を合成（NoteOn/NoteOff のみ、meta なし）。
     Format1 合成は空 conductor track + event track の 2
@@ -246,7 +278,9 @@ compile_midi_comp(selection, lanes=doc.controller_events())
 
 - deterministic: parse/export/ID 採番/整列はすべて決定的。
   running status 不使用・最短 varlen で byte-level 再現性を
-  semantic roundtrip として保証。
+  semantic roundtrip として保証。#1007 で未編集 document の
+  Import→Export は byte-exact identity（byte 比較 oracle
+  `tim_02_smf_raw_bytes.rs`）まで強化された。
 - fail-closed: malformed/overflow/unsupported は typed error。
   未知 event は executable MIDI に変換しない。
 - no implicit quantization: native tick は保存され、変換は
@@ -258,6 +292,10 @@ compile_midi_comp(selection, lanes=doc.controller_events())
 - `SmfDocument` を snapshot に永続化すると payload が
   増える → event bytes を raw `Vec<u8>` で保持する設計で
   必要最小限に留め、gzip 等は将来検討（PoC 規模では不要）。
+  #1007 の `provenance.bytes` は source file 全体を保持する
+  ため大きな SMF では payload がさらに増える — merge budget
+  (`check_smf_clone`) が provenance 分を課金済み。編集後の
+  byte-exact canonical 化は本 slice 対象外（別提案）。
 - `validate_references` での `paired_notes()` 再計算は
   apply ごとに O(events log events) → project 規模では
   許容。巨大 file の場合は将来 cache を検討。
