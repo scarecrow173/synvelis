@@ -565,42 +565,53 @@ headless に固定する。test-first で書き下ろした結果
 - Rule: 両 window は app 所有の単一 `syn.library.jobs`
   ledger を読む — per-window の job copy は存在せず、
   reconcile 前後で両 window の wire 投影は一致する。
-- Rule（fixture 境界・発見の記録）: content-addressed
-  blob destination は SHA-256 digest 由来のため、同一
-  bytes の並行 import は publish で `CreateNew` race に
-  なり得る（敗者は `recoverable{publish-failed}`・
-  retry で reuse 経路が収束）。本 lane は provider ごとに
-  異なる bytes を供給してこの層を CAS 試験から分離する。
-- Rule（fixture 境界・発見の記録）: `reservation_floor`
-  は sibling staging dir/manifest の reserved raw を数え、
-  caller-chosen `import_id` が floor 以下なら `job-state`
-  で失敗する。並行 submit では先に staging dir を作った
-  job が floor を吊り上げ、より小さい `import_id` の job
-  が負け得る — 本 lane は submit を逐次化（先行 manifest
-  の durable 化を待つ）し後続 id を `JOB_ID_BAND` scale
-  に置いて決定的にする。この race 自体は
-  `synvelis-library` の責務であり本 slice の boundary 外
-  — acceptance-ledger に residual として記録する。
+- Rule: content-addressed blob destination は SHA-256
+  digest 由来のため、同一 bytes の並行 import は publish で
+  `CreateNew` race になる。synvelis#1001 の修正で敗者の
+  `DestinationExists`+`NotPublished` は publish 失敗では
+  なく並行 publish の信号として扱われ、勝者の bytes を
+  検証して `Reused` へ収束する — 別 example
+  （`two_windows_same_digest_imports_converge_to_reuse`）
+  がこの収束を固定する。本 CAS lane は provider ごとに
+  異なる bytes を供給して publish 層を分離する。
+- Rule: `reservation_floor` は generator draw の
+  asset/source/clip raw のみを数え、caller-chosen
+  `import_id` は冪等キーとして floor 対象外
+  （synvelis#1001）。本 lane は先行 job の durable
+  manifest を待ってから小さい `import_id` を submit する
+  — sibling staging state が存在する決定的な interleave で、
+  修正前は `job-state` で失敗した経路を固定する。
 
 ### Examples（MW1 lane、headless）
 
 - `two_windows_concurrent_imports_commit_one_and_stale_the_
   other`（`library_native_mount.rs`、default/uitest 両
   feature lane）— 2 view・2 window・2 provider（distinct
-  bytes）・2 import が `commit-pending` に並び、w2 の
-  `syn.library.jobs` read が 1 回の reconcile で
-  `import-…07`→`committed-live{revision:rev0+1,
-  reused:false}`・`import-…1048576`→`stale-revision
-  {expected:rev0,actual:rev0+1}` を投影。w3 の同 op が
-  byte-identical な ledger を返し、per-view surface は
-  各 spawning view に materialize される（A=committed-
-  live・B=stale-revision+expected/actual）。w3 の
-  `import.rebase`+`import.retry` が `committed-live
-  {revision:rev0+2,reused:false}` に収束し、最終 ledger
-  は両 window で一致・`asset_id`/`source_id` は distinct・
-  `syn.library.imports` の durable manifest 2 行は
-  `applied:true`/`stage:"committed"`、rebase 済み行の
-  `expected_project_revision` は `rev0+1` を保持する。
+  bytes）・2 import が `commit-pending` に並ぶ。先に
+  submit した `import-…08`（小 band seed）の durable
+  manifest を待ってから `import-…07` を submit し、
+  sibling staging state が存在する決定的 interleave を
+  作る（synvelis#1001 race 1 — 修正前は `job-state`
+  floor collision で失敗）。w2 の `syn.library.jobs` read
+  が 1 回の reconcile で `import-…07`→`committed-live
+  {revision:rev0+1,reused:false}`・`import-…08`→
+  `stale-revision{expected:rev0,actual:rev0+1}` を投影。
+  view_a の `import.rebase`+`import.retry` が
+  `committed-live{revision:rev0+2,reused:false}` に収束し、
+  最終 ledger は両 window で一致・`asset_id`/`source_id`
+  は distinct・`syn.library.imports` の durable manifest
+  2 行は `applied:true`/`stage:"committed"`、rebase 済み
+  行の `expected_project_revision` は `rev0+1` を保持する。
+- `two_windows_same_digest_imports_converge_to_reuse`
+  （同 file）— 2 provider が byte-identical asset を供給し
+  1 つの content-addressed blob destination を共有する。
+  `GatePublisher` が両 publish を `stat→NotFound` 観測後に
+  park させるため `CreateNew` race が決定的に発火し、勝者
+  `created`・敗者 `reused` の manifest 記録で収束する
+  （synvelis#1001 race 2 — 修正前は敗者が
+  `recoverable{publish-failed}`）。以降の CAS・rebase・
+  retry 契約は distinct-bytes lane と同一で、2 manifest の
+  `content_digest` が一致することも assert する。
 
 ### Guarantees / Non-goals（MW1 lane）
 
@@ -609,8 +620,11 @@ headless に固定する。test-first で書き下ろした結果
   Pass-measured であることのみを保証する。実 OS window
   2 面・実 provider・実 credential・v5 real-data は
   synvelis#114/#91/#86 に deferred のまま。
-- `reservation_floor` の concurrent-submit race と
-  same-digest publish `CreateNew` race は観測・記録のみ
-  — `synvelis-library` は本 slice の変更 boundary 外
-  であり、修正は行わない（acceptance-ledger の residual
-  記録を参照）。
+- かつて観測・記録のみだった `reservation_floor` の
+  concurrent-submit race と same-digest publish
+  `CreateNew` race は synvelis#1001 で `synvelis-library`
+  側を修正済み — 上記 2 example が fail→pass を固定する
+  （library 層の deterministic regression は
+  `crates/synvelis-library/tests/import.rs` の
+  synvelis#1001 section）。real-GUI 側の受入は
+  #114/#91/#86 deferred のまま。

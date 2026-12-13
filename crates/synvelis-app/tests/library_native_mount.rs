@@ -858,9 +858,13 @@ fn wait_job_on(
 /// window's view selects so the two imports carry distinct content.
 const PROVIDER_TAG_B: &str = "provider-00000000000000000000000000000002";
 
-/// Second import's caller-chosen id — at the `JOB_ID_BAND` scale so it
-/// always exceeds the raw ids the band-seeded scratch draws reserve.
-const IMPORT_B: u64 = 1 << 20;
+/// First-submitted import's caller-chosen id — deliberately *larger*
+/// than the second job's: pre-fix `reservation_floor` counted the
+/// sibling manifest's `import_id`, so the smaller id submitted after
+/// a durable sibling manifest died `job-state` (synvelis#1001). The
+/// id is the idempotency key, not a generator reservation — sibling
+/// staging state must never gate it.
+const IMPORT_EARLY: u64 = 8;
 
 /// Two `AssetLibrary` views on separate `NativeShell`+`FakeDriver`
 /// windows share one project. Two distinct gated imports both reach
@@ -936,68 +940,75 @@ fn two_windows_concurrent_imports_commit_one_and_stale_the_other() {
     }
 
     // Two distinct imports pinned to the same live revision — the CAS
-    // collision under test. Distinct providers/locators keep the blob
-    // destinations apart so both reach `commit-pending`.
+    // collision under test. Distinct providers/locators and distinct
+    // bytes keep the blob destinations apart so both reach
+    // `commit-pending`; the ledger keys order by import id, so the
+    // smaller id commits and the larger goes stale in one reconcile.
     //
-    // `reservation_floor` counts sibling staging dirs, so the submits
-    // are serialized: B's job must not run its floor scan until A's
-    // durable manifest exists, or a faster B could raise the floor
-    // past A's caller-chosen id and fail it `job-state`. B's id sits
-    // at the `JOB_ID_BAND` scale so it always exceeds the raw ids the
-    // band-seeded scratch draws reserve for A. The ledger keys order
-    // by import id, so A commits and B goes stale in one reconcile.
-    let import_a = 7_u64;
-    let key_a = import_key(import_a);
-    let key_b = import_key(IMPORT_B);
+    // Submit order is the deterministic synvelis#1001 race-1
+    // interleaving: the first job's manifest must be durable before
+    // the second submits, because pre-fix `reservation_floor` counted
+    // the sibling's `import_id` — the second job's smaller
+    // caller-chosen id then died `job-state`. Post-fix the floor
+    // constrains generator draws only and never gates `import_id`, so
+    // this ordering is harmless; the jobs still overlap fully because
+    // the first is parked inside the publish gate while the second
+    // runs its pipeline. Band order follows dispatch order, so the
+    // second job's scratch draws land in the high band either way.
+    let import_early = IMPORT_EARLY;
+    let import_late = 7_u64;
+    let key_early = import_key(import_early);
+    let key_late = import_key(import_late);
     let (ok, _) = dispatch_op(
         &mut shell,
         &mut driver,
         w2,
-        "submit-a",
+        "submit-early",
         "syn.library.action",
         json!({
             "view_id": view_a.as_str(),
             "action": "import.submit",
-            "import_id": import_a,
+            "import_id": import_early,
             "locator": "loc-a",
             "expected_project_revision": rev0,
             "allow_full_object": true,
         }),
     );
-    assert!(ok, "submit-a must answer ok");
-    // A's reservation is durable once its manifest lands on disk —
-    // only then is B's floor scan guaranteed to observe it.
-    let manifest_a = dir
+    assert!(ok, "submit-early must answer ok");
+    // The early import's reservation is durable once its manifest
+    // lands on disk — only then is the late job's floor scan
+    // guaranteed to observe the sibling state the race needs.
+    let manifest_early = dir
         .join("staging")
-        .join(format!("import-{import_a:032x}"))
+        .join(format!("import-{import_early:032x}"))
         .join("import-manifest.json");
     bounded_wait(
-        "import A durable manifest",
-        || manifest_a.exists().then_some(()),
-        || format!("manifest {} never appeared", manifest_a.display()),
+        "import-early durable manifest",
+        || manifest_early.exists().then_some(()),
+        || format!("manifest {} never appeared", manifest_early.display()),
     );
     let (ok, _) = dispatch_op(
         &mut shell,
         &mut driver,
         w3,
-        "submit-b",
+        "submit-late",
         "syn.library.action",
         json!({
             "view_id": view_b.as_str(),
             "action": "import.submit",
-            "import_id": IMPORT_B,
+            "import_id": import_late,
             "locator": "loc-b",
             "expected_project_revision": rev0,
             "allow_full_object": true,
         }),
     );
-    assert!(ok, "submit-b must answer ok");
+    assert!(ok, "submit-late must answer ok");
 
     // Release the publish gate — both workers run to their park
     // boundary. The raw-ledger wait never reconciles, so both
     // `commit-pending` entries are observed before any commit lands.
     gate.open();
-    for key in [&key_a, &key_b] {
+    for key in [&key_early, &key_late] {
         let diag_key = key.clone();
         bounded_wait(
             &format!("job {key} commit-pending"),
@@ -1009,22 +1020,28 @@ fn two_windows_concurrent_imports_commit_one_and_stale_the_other() {
         );
     }
 
-    // The first reconcile — dispatched on w2 — commits import 7 and
-    // types import 8 `stale-revision` in the same pass.
+    // The first reconcile — dispatched on w2 — commits the lower-keyed
+    // import (id 7) and types id 8 `stale-revision` in the same pass.
     let jobs_first = jobs_on(&mut shell, &mut driver, w2, "jobs-first");
     assert_eq!(jobs_first.len(), 2, "jobs: {jobs_first:?}");
-    let done_a = ledger_entry(&jobs_first, &key_a);
-    let done_b = ledger_entry(&jobs_first, &key_b);
-    assert_eq!(done_a["state"], "done", "{done_a}");
-    assert_eq!(done_b["state"], "done", "{done_b}");
-    assert_eq!(done_a["terminal"]["kind"], "committed-live", "{done_a}");
-    assert_eq!(done_b["terminal"]["kind"], "stale-revision", "{done_b}");
+    let done_early = ledger_entry(&jobs_first, &key_early);
+    let done_late = ledger_entry(&jobs_first, &key_late);
+    assert_eq!(done_early["state"], "done", "{done_early}");
+    assert_eq!(done_late["state"], "done", "{done_late}");
+    assert_eq!(
+        done_late["terminal"]["kind"], "committed-live",
+        "{done_late}"
+    );
+    assert_eq!(
+        done_early["terminal"]["kind"], "stale-revision",
+        "{done_early}"
+    );
     // The CAS facts: 7 committed at rev0+1; 8 was rejected against the
     // moved live revision — expected/actual carried verbatim.
-    assert_eq!(done_a["terminal"]["revision"].as_u64(), Some(rev0 + 1));
-    assert_eq!(done_a["terminal"]["reused"].as_bool(), Some(false));
-    assert_eq!(done_b["terminal"]["expected"].as_u64(), Some(rev0));
-    assert_eq!(done_b["terminal"]["actual"].as_u64(), Some(rev0 + 1));
+    assert_eq!(done_late["terminal"]["revision"].as_u64(), Some(rev0 + 1));
+    assert_eq!(done_late["terminal"]["reused"].as_bool(), Some(false));
+    assert_eq!(done_early["terminal"]["expected"].as_u64(), Some(rev0));
+    assert_eq!(done_early["terminal"]["actual"].as_u64(), Some(rev0 + 1));
 
     // Both windows read the identical ledger — one source of truth,
     // never a per-window copy.
@@ -1032,13 +1049,13 @@ fn two_windows_concurrent_imports_commit_one_and_stale_the_other() {
     assert_eq!(jobs_first, jobs_w3, "windows must read identical jobs");
 
     // Per-view surfaces: each spawning view materializes its own
-    // terminal — committed-live on A, stale-revision on B.
+    // terminal — committed-live on B, stale-revision on A.
     let proj_a = proj_shell(&mut shell, &mut driver, w2, &view_a);
-    assert_eq!(proj_a["state"]["import"]["state"], "committed-live");
+    assert_eq!(proj_a["state"]["import"]["state"], "stale-revision");
+    assert_eq!(proj_a["state"]["import"]["expected"].as_u64(), Some(rev0));
+    assert_eq!(proj_a["state"]["import"]["actual"].as_u64(), Some(rev0 + 1));
     let proj_b = proj_shell(&mut shell, &mut driver, w3, &view_b);
-    assert_eq!(proj_b["state"]["import"]["state"], "stale-revision");
-    assert_eq!(proj_b["state"]["import"]["expected"].as_u64(), Some(rev0));
-    assert_eq!(proj_b["state"]["import"]["actual"].as_u64(), Some(rev0 + 1));
+    assert_eq!(proj_b["state"]["import"]["state"], "committed-live");
 
     // The origin window rebases the stale intent to live and retries
     // through the same op surface — `import.rebase` is synchronous,
@@ -1046,33 +1063,33 @@ fn two_windows_concurrent_imports_commit_one_and_stale_the_other() {
     let (ok, _) = dispatch_op(
         &mut shell,
         &mut driver,
-        w3,
-        "rebase-b",
+        w2,
+        "rebase-early",
         "syn.library.action",
         json!({
-            "view_id": view_b,
+            "view_id": view_a,
             "action": "import.rebase",
-            "import_id": IMPORT_B,
+            "import_id": import_early,
             "expected_project_revision": rev0 + 1,
         }),
     );
     assert!(ok, "import.rebase must answer ok");
-    let proj_b = proj_shell(&mut shell, &mut driver, w3, &view_b);
+    let proj_a = proj_shell(&mut shell, &mut driver, w2, &view_a);
     assert!(
-        proj_b["state"]["fault"].is_null(),
-        "rebase must not record a fault: {proj_b}"
+        proj_a["state"]["fault"].is_null(),
+        "rebase must not record a fault: {proj_a}"
     );
 
     let (ok, _) = dispatch_op(
         &mut shell,
         &mut driver,
-        w3,
-        "retry-b",
+        w2,
+        "retry-early",
         "syn.library.action",
-        json!({ "view_id": view_b, "action": "import.retry" }),
+        json!({ "view_id": view_a, "action": "import.retry" }),
     );
     assert!(ok, "import.retry must answer ok");
-    let retried = wait_job_on(&mut shell, &mut driver, w3, &ledger, &key_b);
+    let retried = wait_job_on(&mut shell, &mut driver, w2, &ledger, &key_early);
     assert_eq!(retried["terminal"]["kind"], "committed-live", "{retried}");
     assert_eq!(retried["terminal"]["revision"].as_u64(), Some(rev0 + 2));
     assert_eq!(retried["terminal"]["reused"].as_bool(), Some(false));
@@ -1084,19 +1101,19 @@ fn two_windows_concurrent_imports_commit_one_and_stale_the_other() {
     let jobs_final_b = jobs_on(&mut shell, &mut driver, w3, "jobs-final-b");
     assert_eq!(jobs_final_a, jobs_final_b);
     assert_eq!(jobs_final_a.len(), 2, "jobs: {jobs_final_a:?}");
-    let final_a = ledger_entry(&jobs_final_a, &key_a);
-    let final_b = ledger_entry(&jobs_final_a, &key_b);
-    assert_eq!(final_a["terminal"]["kind"], "committed-live");
-    assert_eq!(final_b["terminal"]["kind"], "committed-live");
-    assert_eq!(final_a["terminal"]["revision"].as_u64(), Some(rev0 + 1));
-    assert_eq!(final_b["terminal"]["revision"].as_u64(), Some(rev0 + 2));
+    let final_early = ledger_entry(&jobs_final_a, &key_early);
+    let final_late = ledger_entry(&jobs_final_a, &key_late);
+    assert_eq!(final_early["terminal"]["kind"], "committed-live");
+    assert_eq!(final_late["terminal"]["kind"], "committed-live");
+    assert_eq!(final_early["terminal"]["revision"].as_u64(), Some(rev0 + 2));
+    assert_eq!(final_late["terminal"]["revision"].as_u64(), Some(rev0 + 1));
     assert_ne!(
-        final_a["terminal"]["asset_id"],
-        final_b["terminal"]["asset_id"]
+        final_early["terminal"]["asset_id"],
+        final_late["terminal"]["asset_id"]
     );
     assert_ne!(
-        final_a["terminal"]["source_id"],
-        final_b["terminal"]["source_id"]
+        final_early["terminal"]["source_id"],
+        final_late["terminal"]["source_id"]
     );
 
     // The durable manifest truth agrees: both imports applied exactly
@@ -1121,13 +1138,210 @@ fn two_windows_concurrent_imports_commit_one_and_stale_the_other() {
     }
     let rebased = imports
         .iter()
-        .find(|r| r["import_id"] == json!(format!("import-{IMPORT_B:032x}")))
+        .find(|r| r["import_id"] == json!(format!("import-{import_early:032x}")))
         .expect("rebased import manifest row");
     assert_eq!(
         rebased["expected_project_revision"].as_u64(),
         Some(rev0 + 1),
         "rebase must persist the new expectation: {rebased}"
     );
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Two `AssetLibrary` views on separate windows import byte-identical
+/// assets through different providers — one content-addressed blob
+/// destination. [`GatePublisher`] parks both publishes after their
+/// `stat → NotFound`, so both `CreateNew`s race the same destination:
+/// exactly one publishes, the loser re-observes the winner's verified
+/// bytes and converges to `Reused` — the synvelis#1001 same-digest
+/// residual race that used to die `recoverable{publish-failed}`. Both
+/// still reach `commit-pending`; the ledger CAS types one
+/// `stale-revision`, and rebase+retry converges it — one durable
+/// manifest records `created`, the other `reused`.
+#[allow(clippy::too_many_lines)] // sequential two-window scenario
+#[test]
+fn two_windows_same_digest_imports_converge_to_reuse() {
+    let gate = Gate::new();
+    // Identical bytes per provider — one content-addressed blob
+    // destination, so the gated publishes race `CreateNew` instead of
+    // the commit CAS the MW1 test exercises.
+    let (mut app, dir) = app_with_import_gate(
+        "mw1-same-digest",
+        gate.clone(),
+        vec![
+            FakeProvider::new(1, true, true, true)
+                .with_asset_bytes(b"mw1-shared-bytes-for-both-windows"),
+            FakeProvider::new(2, true, true, true)
+                .with_asset_bytes(b"mw1-shared-bytes-for-both-windows"),
+        ],
+    );
+    let view_a = open_view(&mut app);
+    let view_b = open_view(&mut app);
+    let rev0 = app.workspace().session().revision().0;
+    let ledger = shared_job_ledger(&app);
+    let (mut shell, mut driver) = shell_harness(app);
+    let _main = ready_window(&mut shell, &mut driver);
+    let w2 = second_window(&mut shell, &mut driver);
+    let w3 = second_window(&mut shell, &mut driver);
+
+    shell
+        .attach_view(&mut driver, w2, &view_a, &[])
+        .expect("attach view A");
+    shell
+        .attach_view(&mut driver, w3, &view_b, &[])
+        .expect("attach view B");
+    assert_eq!(shell.view_window(&view_a), Some(w2));
+    assert_eq!(shell.view_window(&view_b), Some(w3));
+
+    for (window, view, provider, tag) in [
+        (w2, view_a.as_str(), PROVIDER_TAG, "a"),
+        (w3, view_b.as_str(), PROVIDER_TAG_B, "b"),
+    ] {
+        for (op_id, action) in [
+            (
+                "provider-select",
+                json!({ "action": "provider.select", "provider": provider }),
+            ),
+            ("browse-refresh", json!({ "action": "browse.refresh" })),
+        ] {
+            let mut params = action;
+            params["view_id"] = json!(view);
+            let (ok, _) = dispatch_op(
+                &mut shell,
+                &mut driver,
+                window,
+                &format!("{tag}-{op_id}"),
+                "syn.library.action",
+                params,
+            );
+            assert!(ok, "{tag}-{op_id} must answer ok");
+        }
+    }
+
+    // Concurrent submits — small caller-chosen ids must not be gated
+    // by sibling staging state (synvelis#1001 race 1).
+    let import_a = 7_u64;
+    let import_b = 8_u64;
+    let key_a = import_key(import_a);
+    let key_b = import_key(import_b);
+    let (ok, _) = dispatch_op(
+        &mut shell,
+        &mut driver,
+        w2,
+        "submit-a",
+        "syn.library.action",
+        json!({
+            "view_id": view_a.as_str(),
+            "action": "import.submit",
+            "import_id": import_a,
+            "locator": "loc-a",
+            "expected_project_revision": rev0,
+            "allow_full_object": true,
+        }),
+    );
+    assert!(ok, "submit-a must answer ok");
+    let (ok, _) = dispatch_op(
+        &mut shell,
+        &mut driver,
+        w3,
+        "submit-b",
+        "syn.library.action",
+        json!({
+            "view_id": view_b.as_str(),
+            "action": "import.submit",
+            "import_id": import_b,
+            "locator": "loc-b",
+            "expected_project_revision": rev0,
+            "allow_full_object": true,
+        }),
+    );
+    assert!(ok, "submit-b must answer ok");
+
+    // Release both publishes together — the `CreateNew` race fires on
+    // the shared destination. Pre-fix the loser died
+    // `recoverable{publish-failed}` here; post-fix it re-observes and
+    // reuses, so both park at `commit-pending`.
+    gate.open();
+    for key in [&key_a, &key_b] {
+        let diag_key = key.clone();
+        bounded_wait(
+            &format!("job {key} commit-pending"),
+            || {
+                raw_job(&ledger, key.as_str())
+                    .filter(|j| j["pending_commit"].as_bool() == Some(true))
+            },
+            || raw_job_timeout_diagnostic(&ledger, &diag_key, "pending_commit"),
+        );
+    }
+
+    // One reconcile commits the lower-keyed import and types the
+    // other `stale-revision` — the CAS contract is unchanged by the
+    // publish convergence.
+    let jobs_first = jobs_on(&mut shell, &mut driver, w2, "jobs-first");
+    assert_eq!(jobs_first.len(), 2, "jobs: {jobs_first:?}");
+    let done_a = ledger_entry(&jobs_first, &key_a);
+    let done_b = ledger_entry(&jobs_first, &key_b);
+    assert_eq!(done_a["terminal"]["kind"], "committed-live", "{done_a}");
+    assert_eq!(done_b["terminal"]["kind"], "stale-revision", "{done_b}");
+    assert_eq!(done_a["terminal"]["revision"].as_u64(), Some(rev0 + 1));
+    assert_eq!(done_b["terminal"]["expected"].as_u64(), Some(rev0));
+    assert_eq!(done_b["terminal"]["actual"].as_u64(), Some(rev0 + 1));
+
+    // Rebase + retry converges the stale import — the reused blob
+    // commits cleanly at the moved revision.
+    let (ok, _) = dispatch_op(
+        &mut shell,
+        &mut driver,
+        w3,
+        "rebase-b",
+        "syn.library.action",
+        json!({
+            "view_id": view_b,
+            "action": "import.rebase",
+            "import_id": import_b,
+            "expected_project_revision": rev0 + 1,
+        }),
+    );
+    assert!(ok, "import.rebase must answer ok");
+    let (ok, _) = dispatch_op(
+        &mut shell,
+        &mut driver,
+        w3,
+        "retry-b",
+        "syn.library.action",
+        json!({ "view_id": view_b, "action": "import.retry" }),
+    );
+    assert!(ok, "import.retry must answer ok");
+    let retried = wait_job_on(&mut shell, &mut driver, w3, &ledger, &key_b);
+    assert_eq!(retried["terminal"]["kind"], "committed-live", "{retried}");
+    assert_eq!(retried["terminal"]["revision"].as_u64(), Some(rev0 + 2));
+
+    // Durable truth: both manifests recorded one measured digest, one
+    // `created` and one `reused` materialization — the race resolved
+    // to content-addressed reuse, never a second blob or a failure.
+    let mut materialized = Vec::new();
+    let mut digests = Vec::new();
+    for import_id in [import_a, import_b] {
+        let manifest_path = dir
+            .join("staging")
+            .join(format!("import-{import_id:032x}"))
+            .join("import-manifest.json");
+        let manifest: Value = serde_json::from_str(
+            &std::fs::read_to_string(&manifest_path)
+                .unwrap_or_else(|e| panic!("read {}: {e}", manifest_path.display())),
+        )
+        .expect("manifest json");
+        materialized.push(manifest["materialized"].as_str().map(str::to_string));
+        digests.push(manifest["content_digest"].clone());
+    }
+    materialized.sort();
+    assert_eq!(
+        materialized,
+        vec![Some("created".to_string()), Some("reused".to_string())],
+        "one import must create the blob, the other reuse it"
+    );
+    assert_eq!(digests[0], digests[1], "same bytes must measure one digest");
 
     let _ = std::fs::remove_dir_all(dir);
 }

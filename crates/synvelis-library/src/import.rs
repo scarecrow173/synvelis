@@ -743,6 +743,15 @@ fn write_manifest(stage_dir: &Path, manifest: &ImportManifest) -> Result<(), Imp
 /// reserved raw ID — the floor new reservations must exceed so a
 /// generator restored from an older save cannot re-issue IDs that
 /// durable manifests still reference.
+///
+/// Only generator-drawn reservations count: `asset_id`/`source_id`/
+/// `clip_id`. `import_id` is the caller-chosen idempotency key — it
+/// is never issued by the generator, so sibling manifests (or their
+/// staging dir names) must not inflate the floor; counting
+/// hash-scale import ids rejected legitimate small ids as job-state
+/// errors and could stretch `draw_reserved` into astronomical skip
+/// loops (synvelis#1001). Import-id uniqueness stays owned by the
+/// staging dir + manifest replay/conflict + `applied_imports`.
 fn reservation_floor(staging_root: &Path) -> u128 {
     let mut floor = 0u128;
     let Ok(entries) = fs::read_dir(staging_root) else {
@@ -753,21 +762,10 @@ fn reservation_floor(staging_root: &Path) -> u128 {
         if !path.is_dir() {
             continue;
         }
-        // The directory name alone reserves the import_id raw even
-        // when the manifest is unreadable.
-        if let Some(raw) = entry
-            .file_name()
-            .to_str()
-            .and_then(|n| n.strip_prefix("import-"))
-            .and_then(|h| u128::from_str_radix(h, 16).ok())
-        {
-            floor = floor.max(raw);
-        }
         let Ok(manifest) = read_manifest(&manifest_path(&path)) else {
             continue;
         };
-        let mut max = manifest.import_id.raw();
-        max = max.max(manifest.asset_id.raw());
+        let mut max = manifest.asset_id.raw();
         max = max.max(manifest.source_id.raw());
         if let Some(clip) = manifest.clip_id {
             max = max.max(clip.raw());
@@ -979,6 +977,13 @@ fn verify_existing_blob(
     Ok(())
 }
 
+/// Bound on stat→publish observe rounds in [`publish_blob`]. Each
+/// lost `CreateNew` race re-observes the destination; the bound only
+/// trips when the destination keeps appearing and vanishing under
+/// interference outside this pipeline — reported as an honest
+/// publish failure, never retried forever.
+const PUBLISH_OBSERVE_ROUNDS: u32 = 4;
+
 /// Publish: land the verified staged bytes under the SHA-256 blob
 /// namespace, or confirm an identical existing blob.
 #[allow(clippy::too_many_lines)] // fault trichotomy must stay explicit
@@ -1000,91 +1005,123 @@ fn publish_blob(
     let destination = store.blob_path(&digest);
     let staged_source = stage_dir.join("source.bin");
 
-    // Existing destination? Re-verify content, then reuse — never
-    // overwrite and never trust the name alone.
-    match blobs.stat(&identity) {
-        Ok(_) => {
-            verify_existing_blob(blobs, &identity, &digest, manifest.byte_len, cx)?;
-            manifest.materialized = Some(BlobMaterialization::Reused);
-            manifest.durability = Some("preexisting-verified".into());
-            manifest.directory_sync = Some(DirectorySync::NotRequested);
-            manifest.stage = ImportStage::Published;
-            return write_manifest(stage_dir, manifest);
-        }
-        Err(e) if e.kind() == ProviderErrorKind::NotFound => {}
-        Err(e) => return Err(ImportError::Provider(e)),
-    }
-
-    match publisher.publish(
-        &staged_source,
-        &digest,
-        manifest.byte_len,
-        &destination,
-        PublishDurability::FileAndDirectorySync,
-        cx,
-    ) {
-        Ok(receipt) => {
-            manifest.materialized = Some(BlobMaterialization::Created);
-            manifest.durability = Some(receipt.durability.to_string());
-            manifest.directory_sync = Some(receipt.directory_sync);
-        }
-        Err(BlobPublishError::Publish(failure)) => match failure.effect {
-            // The file landed; only a post-publish guarantee failed.
-            // Verify the destination, then record honestly.
-            PublishEffect::Published => {
+    // The blob namespace is content-addressed: a concurrent
+    // same-digest import can win the atomic `CreateNew` between the
+    // stat below and this publish. `DestinationExists`/
+    // `NotPublished` then reports a lost create race — a verified
+    // peer landed the same content — not a publish failure. Each
+    // loss re-enters the observe path, which verifies the winner's
+    // bytes and takes the reuse branch (synvelis#1001).
+    let mut round = 0u32;
+    loop {
+        round += 1;
+        // Existing destination? Re-verify content, then reuse —
+        // never overwrite and never trust the name alone.
+        match blobs.stat(&identity) {
+            Ok(_) => {
                 verify_existing_blob(blobs, &identity, &digest, manifest.byte_len, cx)?;
+                manifest.materialized = Some(BlobMaterialization::Reused);
+                manifest.durability = Some("preexisting-verified".into());
+                manifest.directory_sync = Some(DirectorySync::NotRequested);
+                manifest.stage = ImportStage::Published;
+                return write_manifest(stage_dir, manifest);
+            }
+            Err(e) if e.kind() == ProviderErrorKind::NotFound => {}
+            Err(e) => return Err(ImportError::Provider(e)),
+        }
+
+        match publisher.publish(
+            &staged_source,
+            &digest,
+            manifest.byte_len,
+            &destination,
+            PublishDurability::FileAndDirectorySync,
+            cx,
+        ) {
+            Ok(receipt) => {
                 manifest.materialized = Some(BlobMaterialization::Created);
-                manifest.durability = Some(failure.durability.to_string());
-                // Publish landed but a post-publish guarantee failed —
-                // record exactly what the failure reported.
-                manifest.directory_sync = Some(failure.directory_sync);
+                manifest.durability = Some(receipt.durability.to_string());
+                manifest.directory_sync = Some(receipt.directory_sync);
             }
-            PublishEffect::Indeterminate => {
-                manifest.publish_indeterminate = true;
-                write_manifest(stage_dir, manifest)?;
-                // Reconcile by observation — never assume either way.
-                match blobs.stat(&identity) {
-                    Ok(_) => {
-                        verify_existing_blob(blobs, &identity, &digest, manifest.byte_len, cx)?;
-                        manifest.materialized = Some(BlobMaterialization::Created);
-                        manifest.durability = Some(failure.durability.to_string());
-                        manifest.directory_sync = Some(DirectorySync::Unknown);
-                    }
-                    Err(e) if e.kind() == ProviderErrorKind::NotFound => {
-                        // Definitively absent now — one fresh attempt.
-                        match publisher.publish(
-                            &staged_source,
-                            &digest,
-                            manifest.byte_len,
-                            &destination,
-                            PublishDurability::FileAndDirectorySync,
-                            cx,
-                        ) {
-                            Ok(receipt) => {
-                                manifest.materialized = Some(BlobMaterialization::Created);
-                                manifest.durability = Some(receipt.durability.to_string());
-                                manifest.directory_sync = Some(receipt.directory_sync);
-                            }
-                            Err(BlobPublishError::Publish(f2))
-                                if f2.effect == PublishEffect::Indeterminate =>
-                            {
-                                return Err(ImportError::PublishIndeterminate { destination });
-                            }
-                            Err(BlobPublishError::Publish(f2)) => {
-                                return Err(publish_failed(f2));
-                            }
-                            Err(e) => return Err(map_publish_error(e)),
-                        }
-                    }
-                    Err(e) => return Err(ImportError::Provider(e)),
+            Err(BlobPublishError::Publish(failure)) => match failure.effect {
+                // The file landed; only a post-publish guarantee failed.
+                // Verify the destination, then record honestly.
+                PublishEffect::Published => {
+                    verify_existing_blob(blobs, &identity, &digest, manifest.byte_len, cx)?;
+                    manifest.materialized = Some(BlobMaterialization::Created);
+                    manifest.durability = Some(failure.durability.to_string());
+                    // Publish landed but a post-publish guarantee failed —
+                    // record exactly what the failure reported.
+                    manifest.directory_sync = Some(failure.directory_sync);
                 }
-            }
-            _ => return Err(publish_failed(failure)),
-        },
-        Err(e) => return Err(map_publish_error(e)),
+                PublishEffect::Indeterminate => {
+                    manifest.publish_indeterminate = true;
+                    write_manifest(stage_dir, manifest)?;
+                    // Reconcile by observation — never assume either way.
+                    match blobs.stat(&identity) {
+                        Ok(_) => {
+                            verify_existing_blob(blobs, &identity, &digest, manifest.byte_len, cx)?;
+                            manifest.materialized = Some(BlobMaterialization::Created);
+                            manifest.durability = Some(failure.durability.to_string());
+                            manifest.directory_sync = Some(DirectorySync::Unknown);
+                        }
+                        Err(e) if e.kind() == ProviderErrorKind::NotFound => {
+                            // Definitively absent now — one fresh attempt.
+                            match publisher.publish(
+                                &staged_source,
+                                &digest,
+                                manifest.byte_len,
+                                &destination,
+                                PublishDurability::FileAndDirectorySync,
+                                cx,
+                            ) {
+                                Ok(receipt) => {
+                                    manifest.materialized = Some(BlobMaterialization::Created);
+                                    manifest.durability = Some(receipt.durability.to_string());
+                                    manifest.directory_sync = Some(receipt.directory_sync);
+                                }
+                                Err(BlobPublishError::Publish(f2))
+                                    if f2.effect == PublishEffect::Indeterminate =>
+                                {
+                                    return Err(ImportError::PublishIndeterminate { destination });
+                                }
+                                Err(BlobPublishError::Publish(f2))
+                                    if f2.effect == PublishEffect::NotPublished
+                                        && f2.kind == PublishFailureKind::DestinationExists
+                                        && round < PUBLISH_OBSERVE_ROUNDS =>
+                                {
+                                    // A concurrent same-digest publish
+                                    // landed between the reconcile stat
+                                    // and this retry — observe it on
+                                    // the next round.
+                                    continue;
+                                }
+                                Err(BlobPublishError::Publish(f2)) => {
+                                    return Err(publish_failed(f2));
+                                }
+                                Err(e) => return Err(map_publish_error(e)),
+                            }
+                        }
+                        Err(e) => return Err(ImportError::Provider(e)),
+                    }
+                }
+                // A concurrent same-digest publish won the atomic
+                // create — observe the winner on the next round
+                // while rounds remain; past the bound the loss is an
+                // honest publish failure with the real diagnostic.
+                PublishEffect::NotPublished
+                    if failure.kind == PublishFailureKind::DestinationExists
+                        && round < PUBLISH_OBSERVE_ROUNDS =>
+                {
+                    continue;
+                }
+                _ => return Err(publish_failed(failure)),
+            },
+            Err(e) => return Err(map_publish_error(e)),
+        }
+        manifest.stage = ImportStage::Published;
+        return write_manifest(stage_dir, manifest);
     }
-    manifest.stage = ImportStage::Published;
-    write_manifest(stage_dir, manifest)
 }
 
 fn publish_failed(f: BlobPublishFailure) -> ImportError {
@@ -1432,18 +1469,11 @@ pub fn import_verified(
             // manifest reservation so a generator restored from an
             // older save cannot re-issue them. The floor is computed
             // BEFORE this job's directory exists so it cannot count
-            // itself.
+            // itself. It constrains generator draws only — the
+            // caller-chosen `import_id` is the idempotency key, not
+            // a reservation, and sibling staging state must not
+            // reject it (synvelis#1001).
             let floor = reservation_floor(store.staging_root());
-            // import_id itself must also exceed the floor — the caller
-            // chooses it, so a colliding choice is a job-state error.
-            if intent.import_id.raw() <= floor {
-                return Err(ImportError::JobState {
-                    detail: format!(
-                        "import_id {} collides with a durable reservation (floor {floor})",
-                        intent.import_id
-                    ),
-                });
-            }
             fs::create_dir_all(&stage_dir).map_err(|e| io_import("create staging dir", e))?;
             let count = if intent.target.is_some() { 4 } else { 3 };
             let raws = draw_reserved(controller, floor, count);

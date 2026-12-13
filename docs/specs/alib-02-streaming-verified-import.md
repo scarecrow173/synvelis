@@ -130,11 +130,18 @@ CRC32 系 digest・`live_revision()` 無条件 commit・dir-sync 非対応を
   commit はその値を使う。stale は `StaleRevision` typed error とし、
   `live_revision()` への無条件差替えをしない。解決は明示 `rebase_import`。
 - staging manifest は各 stage で atomic に永続化し、crash 直前直後で
-  resume 可能。予約 ID（import/asset/source/clip）は manifest に記録し、
-  reload 後の再発行を reservation-floor 前進と commit 時衝突検査で防ぐ。
+  resume 可能。予約 ID（import/asset/source/clip）は manifest に記録する。
+  generator が draw する asset/source/clip の再発行は reservation-floor
+  前進と commit 時衝突検査で防ぐ。`import_id` は caller-chosen の冪等
+  キーで generator 予約ではないため floor 対象外とし、一意性は staging
+  dir・manifest replay/conflict・`applied_imports` registry が担う
+  （synvelis#1001）。
 - publish は `PublishEffect` の `NotPublished`/`Published`/`Indeterminate`
   を保持し、Indeterminate を「未公開」と誤報しない（destination を stat で
-  reconcile してから判定する）。
+  reconcile してから判定する）。同一 digest の並行 import が `CreateNew`
+  に競合して `DestinationExists`+`NotPublished` を返した場合は publish
+  失敗ではなく並行 publish の信号として扱い、勝者の bytes を stat で
+  検証して reuse へ収束する（bounded observe round、synvelis#1001）。
 - DirSync 非対応は `DirectorySync::Unsupported`/`Failed` として記録し、
   publish 自体の成否と混同しない。Mock/double FS の結果を実 durability
   証拠として報告しない。
