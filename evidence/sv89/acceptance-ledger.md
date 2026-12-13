@@ -269,9 +269,11 @@ slice（ALIB-05-MW1）。2 つの `AssetLibrary` view が別
 invariant は無い** — production 変更を伴わない pure
 characterization。fixture 追加は `FakeProvider::with_asset_
 bytes`（provider ごとの distinct bytes）のみ。
-`library_native_mount.rs` 9 test に写像
+`library_native_mount.rs` の test 関数は計 10
 （`two_windows_concurrent_imports_commit_one_and_stale_
-the_other` を追加・既存 8 test 不変）。
+the_other` を追加 — default lane 9 件 / uitest lane
+10 件・uitest-gated `uitest_adapter_pushes_refreshed_
+library_spec` を含む）。
 
 **実 OS window 2 面・実 provider/network/credential・
 v5 real-data import は一切実行していない。** headless

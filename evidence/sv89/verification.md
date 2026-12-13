@@ -338,7 +338,7 @@ v5 real-data（#86）は対象外。
 ||| `mise run check-headless-deps` | 0 | pass — "no GUI framework deps in 12 headless crates" |
 ||| `mise run check-app-uitest` | 0 | pass（`--features uitest`） |
 ||| `mise run lint-app-uitest` | 0 | pass |
-||| `mise run test-app-uitest` | 0 | pass — `library_native_mount` 9/9（MW1 test は uitest feature lane でも green）。初回実行は GPUI test binary 並列 link の linker OOM（`LNK1102`・環境 resource 制約）で fail → `CARGO_BUILD_JOBS` 上限付き再実行で green |
+||| `mise run test-app-uitest` | 0 | pass — `library_native_mount` 10/10（uitest-gated `uitest_adapter_pushes_refreshed_library_spec` + MW1 test を含む全 10 件・default lane は gated test を除く 9/9）。初回実行は GPUI test binary 並列 link の linker OOM（`LNK1102`・環境 resource 制約）で fail → `CARGO_BUILD_JOBS` 上限付き再実行で green。件数は 2026-12-13 の再実行で確認（`Running tests\library_native_mount.rs` → `running 10 tests` → `test result: ok. 10 passed; 0 failed`） |
 ||| `mise run check-app-native` | 0 | pass（`cargo check -p synvelis-app --features native --all-targets`。`proc-macro-error2 v2.0.1` future-incompat は既存依存由来） |
 ||| `mise run lint-app-native` | 0 | pass |
 ||| `mise run build-app-native` | 0 | pass — `synvelis-native` binary link 成功 |
@@ -348,7 +348,7 @@ production code（`synvelis-app`/`synvelis-workspace`）の
 変更は無いため `check/lint/test synvelis-workspace` は
 本 slice の対象外（workspace production fallback 未使用）。
 
-### MW1 test 写像（library_native_mount 9 test）
+### MW1 test 写像（library_native_mount: default lane 9 件 / uitest lane 10 件）
 
 新規 1 test が契約を固定:
 
