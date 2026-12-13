@@ -279,8 +279,7 @@ fn apply_error_maps_typed_vocabulary() {
     ));
 }
 
-#[test]
-fn accepted_result_projects_rows_and_ready_status() {
+fn analyzed_document() -> ScriptEditorDocument {
     let mut doc = doc();
     doc.edit("local r = synvelisNope()\n");
     doc.set_definitions(&injection_for(false));
@@ -319,6 +318,12 @@ fn accepted_result_projects_rows_and_ready_status() {
     };
     doc.apply_result(&result, &descriptor()).unwrap();
 
+    doc
+}
+
+#[test]
+fn accepted_result_projects_rows_and_ready_status() {
+    let doc = analyzed_document();
     assert_eq!(doc.diagnostics().len(), 1);
     assert_eq!(doc.diagnostics()[0].severity, "error");
     assert_eq!(doc.diagnostics()[0].code, "unknown-api");
@@ -332,6 +337,50 @@ fn accepted_result_projects_rows_and_ready_status() {
     assert_eq!(view.text, "local r = synvelisNope()\n");
     assert_eq!(view.diagnostics.len(), 1);
     assert!(!view.analyzer_failed());
+}
+
+#[test]
+fn source_edit_discards_accepted_rows_but_preserves_the_new_document() {
+    let mut doc = analyzed_document();
+    let next = "local x = 2";
+    doc.edit(next);
+
+    let view = doc.view();
+    assert_eq!(view.text, next);
+    assert_eq!(view.revision, 2);
+    assert_eq!(view.status, ScriptAnalyzerStatus::Dirty);
+    assert!(view.diagnostics.is_empty());
+    assert!(view.completions.is_empty());
+}
+
+#[test]
+fn definition_refresh_only_discards_rows_when_the_pins_change() {
+    let mut doc = analyzed_document();
+    let before = doc.view();
+    doc.set_definitions(&injection_for(false));
+    assert_eq!(doc.view(), before, "unchanged pins keep accepted results");
+
+    let request = doc.begin_analysis(wanted());
+    doc.set_definitions(&injection_for(true));
+    let view = doc.view();
+    assert_eq!(view.text, before.text);
+    assert_eq!(view.revision, before.revision);
+    assert_ne!(view.definitions, before.definitions);
+    assert_eq!(view.status, ScriptAnalyzerStatus::Dirty);
+    assert!(view.completions.is_empty());
+    assert!(view.diagnostics.is_empty());
+
+    let late = synvelis_script::AnalyzeResult {
+        source_revision: request.source.revision,
+        diagnostics: vec![],
+        completions: None,
+    };
+    assert_eq!(
+        doc.apply_result(&late, &descriptor()),
+        Err(ScriptEditorError::StaleResult)
+    );
+    assert_eq!(doc.pending_count(), 0);
+    assert!(doc.view().completions.is_empty());
 }
 
 #[test]
