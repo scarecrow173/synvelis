@@ -2263,10 +2263,14 @@ fn entries_table(state: &LibraryViewState) -> ComponentSpec {
 }
 
 /// Builds the driver-neutral [`ViewSpec`] for a library view. Pure and
-/// deterministic — identical `(model, state)` inputs produce identical
-/// specs, and component keys are stable across projections.
+/// deterministic — identical `(model, state, jobs)` inputs produce
+/// identical specs, and component keys are stable across projections.
+/// `jobs` is the app-owned ledger snapshot
+/// ([`LibraryViews::jobs_snapshot`]): the shared cross-view job
+/// projection every attached window renders identically, while
+/// browse/selection/pin stay view-local (ALIB-05-MW2).
 #[must_use]
-pub fn library_spec(model: &LibraryViewModel) -> ViewSpec {
+pub fn library_spec(model: &LibraryViewModel, jobs: &[LibraryJobWire]) -> ViewSpec {
     let state = model.state();
     let mut children = vec![
         providers_panel(model),
@@ -2274,6 +2278,7 @@ pub fn library_spec(model: &LibraryViewModel) -> ViewSpec {
         detail_panel(state),
         preview_panel(state),
         import_panel(state),
+        jobs_panel(jobs),
         drag_panel(state),
     ];
     if let Some(fault) = &state.fault {
@@ -2575,6 +2580,107 @@ fn import_template_id(provider: Option<&str>, locator: &str) -> u64 {
         h = h.wrapping_mul(0x0000_0100_0000_01b3);
     }
     h
+}
+
+/// The cross-view job projection — every app-owned ledger entry,
+/// keyed by `job_key`, plus a cancel affordance per live job. This is
+/// the *shared* half of the spec: browse/selection/pin stay
+/// view-local, but job progress is the single ledger truth every
+/// attached window renders identically, so a view that never spawned
+/// a job still observes it and can address `import.cancel` by key
+/// (ALIB-05-MW2).
+fn jobs_panel(jobs: &[LibraryJobWire]) -> ComponentSpec {
+    let rows: Vec<Vec<Option<CellValue>>> = jobs
+        .iter()
+        .map(|j| {
+            vec![
+                Some(CellValue::Text(j.job_key.clone())),
+                Some(CellValue::Text(job_tag(&j.kind))),
+                Some(CellValue::Text(j.view.clone())),
+                Some(CellValue::Text(job_tag(&j.state))),
+                Some(CellValue::Text(
+                    j.stage.clone().unwrap_or_else(|| "—".to_string()),
+                )),
+                Some(CellValue::Text(job_progress_label(j.progress.as_ref()))),
+                Some(CellValue::Text(job_terminal_label(j.terminal.as_ref()))),
+            ]
+        })
+        .collect();
+    let mut children = vec![ComponentSpec::Table(TableSpec {
+        key: key("library.jobs.table"),
+        columns: vec![
+            "key".to_string(),
+            "kind".to_string(),
+            "view".to_string(),
+            "state".to_string(),
+            "stage".to_string(),
+            "progress".to_string(),
+            "terminal".to_string(),
+        ],
+        rows,
+        selection: None,
+        visual: ComponentVisualState::default(),
+        a11y: a11y(A11yRole::Table, "jobs"),
+    })];
+    // Cancel addresses the ledger entry by `job_key` — the same
+    // addressing `syn.library.jobs` publishes — so any view/window
+    // can cancel a job it did not spawn.
+    for j in jobs.iter().filter(|j| j.state != LibraryJobState::Done) {
+        children.push(button(
+            &format!("library.job.cancel.{}", j.job_key),
+            &format!("cancel {}", j.job_key),
+            "import.cancel",
+            serde_json::json!({ "job_key": j.job_key }),
+        ));
+    }
+    panel("library.jobs", "Jobs", children)
+}
+
+/// Kebab-case tag for a job enum field — serde is the single source
+/// of the wire vocabulary, so the spec cell can never drift from the
+/// `syn.library.jobs` projection.
+fn job_tag(value: &impl Serialize) -> String {
+    serde_json::to_value(value)
+        .ok()
+        .and_then(|v| v.as_str().map(str::to_string))
+        .unwrap_or_else(|| "?".to_string())
+}
+
+/// Latest-wins progress as one cell — `done/total detail`, `—` before
+/// the first report.
+fn job_progress_label(progress: Option<&LibraryJobProgress>) -> String {
+    progress.map_or_else(
+        || "—".to_string(),
+        |p| format!("{}/{} {}", p.done, p.total, p.detail),
+    )
+}
+
+/// Compact terminal receipt — the full typed terminal stays on
+/// `syn.library.jobs`; the cell carries enough to tell receipts apart.
+fn job_terminal_label(terminal: Option<&LibraryJobTerminal>) -> String {
+    let Some(t) = terminal else {
+        return "—".to_string();
+    };
+    match t {
+        LibraryJobTerminal::CommittedLive {
+            revision, reused, ..
+        } => format!("committed-live rev={revision} reused={reused}"),
+        LibraryJobTerminal::AlreadyApplied { .. } => "already-applied".to_string(),
+        LibraryJobTerminal::Cancelled { resumable, .. } => {
+            format!("cancelled resumable={resumable}")
+        }
+        LibraryJobTerminal::Failed { reason, .. } => format!("failed {reason}"),
+        LibraryJobTerminal::Recoverable { reason, stage, .. } => {
+            format!("recoverable {reason} stage={stage}")
+        }
+        LibraryJobTerminal::StaleRevision { expected, actual } => {
+            format!("stale-revision expected={expected} actual={actual}")
+        }
+        LibraryJobTerminal::PreviewReady { byte_len } => {
+            format!("preview-ready {byte_len}B")
+        }
+        LibraryJobTerminal::PreviewPlan { plan, .. } => format!("preview-plan {plan}"),
+    }
 }
 
 fn drag_panel(state: &LibraryViewState) -> ComponentSpec {
@@ -4343,8 +4449,8 @@ mod tests {
         assert!(m.state().fault.is_none());
         assert!(m.state().provider.is_some());
         // spec is deterministic
-        let s1 = library_spec(&m);
-        let s2 = library_spec(&m);
+        let s1 = library_spec(&m, &[]);
+        let s2 = library_spec(&m, &[]);
         assert_eq!(
             serde_json::to_string(&s1).unwrap(),
             serde_json::to_string(&s2).unwrap()
