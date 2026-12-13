@@ -25,7 +25,6 @@ relations:
   supersedes: []
   superseded-by: []
   related:
-    - "docs/test-specs/issue-571-processor-binding-stale.md"
     - "docs/specs/issue-565-processor-binding-cascade.md"
   refines: []
 ---

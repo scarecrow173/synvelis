@@ -9,7 +9,6 @@ owners: ["scarecrow173"]
 relations:
   source:
     - "https://github.com/scarecrow173/synvelis/issues/517"
-    - "docs/discovery/issue-517-render-branch-wiring.md"
   changes:
     added: []
     modified: []
@@ -28,8 +27,7 @@ relations:
   related: []
   refines: []
   refined-by: []
-  derives-from:
-    - "docs/discovery/issue-517-render-branch-wiring.md"
+  derives-from: []
   derived-by:
     - "docs/adr/issue-517-render-branch-wiring.md"
     - "docs/designs/issue-517-render-branch-wiring.md"

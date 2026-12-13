@@ -18,8 +18,6 @@ relations:
       - type: "file"
         path: "docs/test-specs/sv97-closeout-evaluation.md"
       - type: "file"
-        path: "docs/impl/ir/sv97-closeout-evaluation.md"
-      - type: "file"
         path: "evidence/sv97/closeout-evaluation.md"
     modified: []
     deleted: []

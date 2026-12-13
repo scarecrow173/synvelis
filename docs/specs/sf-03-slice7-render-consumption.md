@@ -32,8 +32,7 @@ relations:
   derived-by:
     - "docs/designs/sf-03-slice7-render-consumption-design.md"
   verifies: []
-  verified-by:
-    - "docs/test-specs/sf-03-slice7-render-consumption.md"
+  verified-by: []
   references:
     - "docs/specs/sf-03-map-semantic-runtime-contract.md"
     - "docs/specs/sf-03-slice6-act06-control-surface.md"

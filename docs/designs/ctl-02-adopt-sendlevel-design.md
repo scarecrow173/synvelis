@@ -213,5 +213,5 @@ caller
 - canonical: `mise run fmt-check` / `check` / `lint` / `test` /
   `test-rt` / `check-app-native` / `lint-app-native` /
   `test-msrv` / `build`。
-- test-spec `docs/test-specs/ctl-02-adopt-sendlevel.md` の各
+- test-spec [ctl-02-adopt-sendlevel（当時）](https://github.com/scarecrow173/synvelis/blob/da0ed7d7abbbb594d4f5fa28e72678580c6ad317/docs/test-specs/ctl-02-adopt-sendlevel.md) の各
   Feature が `tests/ctl_02.rs` の fixture で担保されること。

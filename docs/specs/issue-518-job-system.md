@@ -9,7 +9,6 @@ owners: ["scarecrow173"]
 relations:
   source:
     - "https://github.com/scarecrow173/synvelis/issues/518"
-    - "docs/discovery/issue-518-job-system.md"
   changes:
     added: []
     modified: []
@@ -28,8 +27,7 @@ relations:
   related: []
   refines: []
   refined-by: []
-  derives-from:
-    - "docs/discovery/issue-518-job-system.md"
+  derives-from: []
   derived-by:
     - "docs/adr/issue-518-job-system.md"
     - "docs/designs/issue-518-job-system.md"

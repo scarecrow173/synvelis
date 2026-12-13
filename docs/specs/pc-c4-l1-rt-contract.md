@@ -31,8 +31,7 @@ relations:
   derives-from: []
   derived-by: []
   verifies: []
-  verified-by:
-    - "docs/test-specs/pc-c4-l1-rt-contract.md"
+  verified-by: []
   references:
     - "evidence/sv101/pc-c4-l1-rt-contract-vst3.json"
     - "evidence/sv101/pc-c4-l1-rt-contract-clap.json"

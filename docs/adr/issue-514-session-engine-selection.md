@@ -11,13 +11,10 @@ relations:
     - "https://github.com/scarecrow173/synvelis/issues/514"
     - "https://github.com/scarecrow173/synvelis/issues/293"
     - "https://github.com/scarecrow173/synvelis/issues/106"
-    - "docs/discovery/issue-514-session-engine-selection.md"
     - "docs/specs/issue-514-session-engine-selection.md"
     - "docs/designs/issue-514-session-engine-selection.md"
   changes:
     added:
-      - type: "file"
-        path: "docs/discovery/issue-514-session-engine-selection.md"
       - type: "file"
         path: "docs/specs/issue-514-session-engine-selection.md"
       - type: "file"

@@ -29,8 +29,7 @@ relations:
   blocks: []
   supersedes: []
   superseded-by: []
-  related:
-    - "docs/test-specs/pc-c6-tr02-tr06-realpath-oracle.md"
+  related: []
   refines: []
   refined-by: []
   derives-from:

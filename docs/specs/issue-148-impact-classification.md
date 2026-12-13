@@ -10,7 +10,6 @@ relations:
   source:
     - "https://github.com/scarecrow173/synvelis/issues/148"
     - "https://github.com/scarecrow173/ruviform/issues/333"
-    - "docs/discovery/issue-148-evidence-fail-open-gap.md"
   changes:
     added:
       - type: "file"
@@ -30,8 +29,7 @@ relations:
   implemented-by:
     - "docs/designs/issue-148-impact-classification.md"
     - "docs/plans/issue-148-impact-classification.md"
-  depends-on:
-    - "docs/discovery/issue-148-evidence-fail-open-gap.md"
+  depends-on: []
   blocks: []
   supersedes: []
   superseded-by:
@@ -41,8 +39,7 @@ relations:
     - "docs/specs/issue-151-ui-ci-lane.md"
   refines: []
   refined-by: []
-  derives-from:
-    - "docs/discovery/issue-148-evidence-fail-open-gap.md"
+  derives-from: []
   derived-by:
     - "docs/designs/issue-148-impact-classification.md"
     - "docs/plans/issue-148-impact-classification.md"
@@ -269,6 +266,6 @@ job skip を「成功」として扱う GitHub セマンティクスの上に立
 
 - Issue: https://github.com/scarecrow173/synvelis/issues/148
 - 汎用契約 Owner: https://github.com/scarecrow173/ruviform/issues/333
-- Discovery: `docs/discovery/issue-148-evidence-fail-open-gap.md`
+- Discovery: [issue-148-evidence-fail-open-gap（当時）](https://github.com/scarecrow173/synvelis/blob/da0ed7d7abbbb594d4f5fa28e72678580c6ad317/docs/discovery/issue-148-evidence-fail-open-gap.md)
 - 上流: `docs/specs/ci-synvelis-pr-push-regression-gate.md`(Issue #83 系)
 - 整合対象: ruviform CI-OPT-00 #327・Ruleset #145(synvelis)

@@ -31,8 +31,7 @@ relations:
     - "docs/specs/ws-a-workspace-foundation-view-selection-linkgroup-command-dock.md"
   refines: []
   refined-by: []
-  derives-from:
-    - "docs/discovery/sv175-native-shell-inventory.md"
+  derives-from: []
   derived-by: []
   verifies: []
   verified-by: []

@@ -18,8 +18,7 @@ relations:
     generated: []
   implements:
     - "docs/specs/tim-03-instrument-transport-oracle.md"
-  implemented-by:
-    - "docs/plans/tim-03-instrument-transport-oracle.md"
+  implemented-by: []
   depends-on:
     - "docs/designs/tim-03-l1-out-of-process-hosting.md"
     - "docs/designs/tim-03-transport-application.md"

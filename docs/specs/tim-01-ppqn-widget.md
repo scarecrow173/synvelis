@@ -27,10 +27,8 @@ relations:
   superseded-by: []
   related:
     - "docs/designs/tim-01-ppqn-widget.md"
-    - "docs/tasks/tim-01-ppqn-widget.md"
     - "docs/test-specs/tim-01-ppqn-widget.md"
     - "docs/impl/tim-01-ppqn-widget.md"
-    - "docs/plans/tim-01-ppqn-widget.md"
     - "docs/specs/tim-01-ppqn-ui.md"
   refines: []
   refined-by: []
@@ -38,7 +36,6 @@ relations:
     - "https://github.com/scarecrow173/synvelis/issues/125"
   derived-by:
     - "docs/designs/tim-01-ppqn-widget.md"
-    - "docs/plans/tim-01-ppqn-widget.md"
   verifies: []
   verified-by:
     - "docs/test-specs/tim-01-ppqn-widget.md"

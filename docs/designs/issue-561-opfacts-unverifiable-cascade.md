@@ -10,7 +10,6 @@ relations:
   source:
     - "https://github.com/scarecrow173/synvelis/issues/561"
     - "docs/specs/issue-561-opfacts-unverifiable-cascade.md"
-    - "docs/discovery/issue-561-opfacts-unverifiable-cascade.md"
   changes:
     added: []
     modified: []

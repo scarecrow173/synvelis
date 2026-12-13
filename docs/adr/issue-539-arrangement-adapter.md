@@ -9,13 +9,10 @@ owners: ["scarecrow173"]
 relations:
   source:
     - "https://github.com/scarecrow173/synvelis/issues/539"
-    - "docs/discovery/issue-539-arrangement-adapter.md"
     - "docs/specs/issue-539-arrangement-adapter.md"
     - "docs/designs/issue-539-arrangement-adapter.md"
   changes:
     added:
-      - type: "file"
-        path: "docs/discovery/issue-539-arrangement-adapter.md"
       - type: "file"
         path: "docs/specs/issue-539-arrangement-adapter.md"
       - type: "file"

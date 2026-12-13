@@ -9,7 +9,6 @@ owners: []
 relations:
   source:
     - "https://github.com/scarecrow173/synvelis/issues/286"
-    - "docs/discovery/issue-286-diff-explorer-app-wiring.md"
   changes:
     added: []
     modified: []
@@ -19,8 +18,7 @@ relations:
     generated: []
   implements: []
   implemented-by: []
-  depends-on:
-    - "docs/discovery/issue-286-diff-explorer-app-wiring.md"
+  depends-on: []
   blocks: []
   supersedes: []
   superseded-by: []
@@ -110,7 +108,7 @@ adopt-preview / adopt までの一連の経路を成立させる。
 
 ## 関連
 
-- 前提: `docs/discovery/issue-286-diff-explorer-app-wiring.md`
+- 前提: [issue-286-diff-explorer-app-wiring（当時）](https://github.com/scarecrow173/synvelis/blob/da0ed7d7abbbb594d4f5fa28e72678580c6ad317/docs/discovery/issue-286-diff-explorer-app-wiring.md)
 - 後続: `docs/designs/issue-286-diff-explorer-app-wiring.md`、
   `docs/plans/issue-286-diff-explorer-app-wiring.md`、
   `docs/tasks/issue-286-diff-explorer-app-wiring.md`

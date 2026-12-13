@@ -18,7 +18,6 @@ relations:
     generated: []
   implements:
     - "docs/specs/pc-c4-l1-rt-contract.md"
-    - "docs/test-specs/pc-c4-l1-rt-contract.md"
   implemented-by: []
   depends-on:
     - "docs/designs/pc-c4-l1-rt-contract.md"

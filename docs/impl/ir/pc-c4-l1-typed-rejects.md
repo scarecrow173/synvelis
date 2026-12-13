@@ -16,8 +16,7 @@ relations:
     renamed: []
     moved: []
     generated: []
-  implements:
-    - "docs/plans/pc-c4-l1-typed-rejects.md"
+  implements: []
   implemented-by: []
   depends-on:
     - "docs/designs/pc-c4-l1-typed-rejects.md"

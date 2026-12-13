@@ -9,13 +9,11 @@ owners: ["scarecrow173"]
 relations:
   source:
     - "https://github.com/scarecrow173/synvelis/issues/101"
-  implemented-by:
-    - "docs/impl/ir/pc-c4-clip-input-rt-alloc.md"
+  implemented-by: []
   depends-on:
     - "docs/designs/pc-c4-clip-input-rt-alloc.md"
     - "docs/specs/pc-c4-l1-rt-contract.md"
-  verified-by:
-    - "docs/test-specs/pc-c4-clip-input-rt-alloc.md"
+  verified-by: []
   references:
     - "evidence/sv101/pc-c4-clip-input-rt-alloc.md"
     - "evidence/sv101/pc-c4-l1-rt-contract-vst3.json"

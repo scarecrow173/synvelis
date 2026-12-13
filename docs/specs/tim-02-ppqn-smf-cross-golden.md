@@ -31,7 +31,6 @@ relations:
     - "docs/designs/tim-02-smf-format01-core.md"
     - "docs/designs/configurable-ppqn-musical-time-architecture.md"
     - "docs/test-specs/tim-02-smf-format01-fixtures.md"
-    - "docs/test-specs/tim-01-configurable-ppqn.md"
   refines: []
   refined-by: []
   derives-from:

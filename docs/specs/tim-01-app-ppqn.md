@@ -28,7 +28,6 @@ relations:
     - "docs/designs/tim-01-configurable-ppqn-design.md"
     - "docs/plans/tim-01-configurable-ppqn.md"
     - "docs/tasks/tim-01-configurable-ppqn.md"
-    - "docs/test-specs/tim-01-configurable-ppqn.md"
     - "docs/impl/ir/tim-01-configurable-ppqn.md"
   refines: []
   refined-by: []
@@ -38,8 +37,7 @@ relations:
     - "docs/designs/tim-01-app-ppqn-design.md"
     - "docs/plans/tim-01-app-ppqn-plan.md"
   verifies: []
-  verified-by:
-    - "docs/test-specs/tim-01-app-ppqn.md"
+  verified-by: []
   references:
     - "https://github.com/scarecrow173/synvelis/issues/125"
   defers: []
@@ -55,7 +53,7 @@ Synvelis Issue #125 の app 層 slice。TIM-01 headless Command slice
 open-recording 拒否）は merge 済みだが、製品経路から PPQN を
 変更する op が存在せず、設計上 app 層責務とされた前提条件
 （transport-stopped・automation-write・merge-commit）も未検証
-だった（`docs/test-specs/tim-01-configurable-ppqn.md` の Non-goals
+だった（[tim-01-configurable-ppqn（当時）](https://github.com/scarecrow173/synvelis/blob/da0ed7d7abbbb594d4f5fa28e72678580c6ad317/docs/test-specs/tim-01-configurable-ppqn.md) の Non-goals
 で明示的に defer）。
 
 本 slice は `synvelis-app` の `syn.*` service 面に

@@ -25,7 +25,6 @@ relations:
   superseded-by: []
   related:
     - "docs/test-specs/tim-01-ppqn-ui.md"
-    - "docs/test-specs/tim-01-ppqn-preview.md"
   refines: []
   refined-by: []
   derives-from:
@@ -34,8 +33,7 @@ relations:
   verifies:
     - "docs/specs/tim-01-ppqn-widget.md"
   verified-by: []
-  references:
-    - "docs/tasks/tim-01-ppqn-widget.md"
+  references: []
   defers: []
   deferred-by: []
 ---

@@ -200,21 +200,6 @@ Directory: `docs/specs`
 | SPEC-sv274-native-luau-analyzer | SV274: native Luau analyzer の CLI 契約 | approved | [sv274-native-luau-analyzer.md](./sv274-native-luau-analyzer.md) |
 | SPEC-Sv274ScriptEditorGpui01 | sv274-script-editor-gpui-scenario — Script Editor GPUI semantic scenario | approved | [sv274-script-editor-gpui-scenario.md](./sv274-script-editor-gpui-scenario.md) |
 | SPEC-SV28ObsNoninterference01 | SV28 OBS PCM/RT/Project non-interference canonical headless oracle | approved | [sv28-obs-noninterference-oracle.md](./sv28-obs-noninterference-oracle.md) |
-| SPEC-6tYY13RWfOM8WHVKjIWqJHKpb | SV#28 Ruviform pin 更新仕様（c6d87d19 → 29ee7958） | approved | [sv28-ruviform-pin-29ee7958.md](./sv28-ruviform-pin-29ee7958.md) |
-| SPEC-V8BoDuq2XqKVv1g0xS0atj | SV#28 Ruviform pin 36867def 追従仕様 | approved | [sv28-ruviform-pin-36867def.md](./sv28-ruviform-pin-36867def.md) |
-| SPEC-sv28pin437aaa8a001 | SV#28 Ruviform pin 437aaa8a 追従仕様 | approved | [sv28-ruviform-pin-437aaa8a.md](./sv28-ruviform-pin-437aaa8a.md) |
-| SPEC-sv28-ruviform-pin-4ad7e1e1 | SV#28 Ruviform pin 4ad7e1e1 追従仕様 | approved | [sv28-ruviform-pin-4ad7e1e1.md](./sv28-ruviform-pin-4ad7e1e1.md) |
-| SPEC-sv28pin543dced70001 | SV#28 Ruviform pin 543dced7 追従仕様 | approved | [sv28-ruviform-pin-543dced7.md](./sv28-ruviform-pin-543dced7.md) |
-| SPEC-w8Qp2Lm5Xc7Nv4Rb1Ty6Ks | SV#28 Ruviform pin 更新仕様（20dc41f7 → 87a7ba8f） | approved | [sv28-ruviform-pin-87a7ba8f.md](./sv28-ruviform-pin-87a7ba8f.md) |
-| SPEC-sv28pin8ed7cd7d0001 | SV#28 Ruviform pin 8ed7cd7d 追従仕様 | approved | [sv28-ruviform-pin-8ed7cd7d.md](./sv28-ruviform-pin-8ed7cd7d.md) |
-| SPEC-xsFxwBkyqhXpEtoPXGAuah | SV#28 Ruviform pin 更新 — fd1d4d5f → ac10a2f7 と API 追従評価 | approved | [sv28-ruviform-pin-ac10a2f7.md](./sv28-ruviform-pin-ac10a2f7.md) |
-| SPEC-034VobGQ7ailU8PviI0F9x | SV#28 Ruviform pin 更新 — 0f5b5737 → b02942c2 と API 追従 | approved | [sv28-ruviform-pin-b02942c2.md](./sv28-ruviform-pin-b02942c2.md) |
-| SPEC-5mj8EIwK50gAS6F6xk87Ua | SV#28 Ruviform pin 更新 — abb9f372 → cbcc8343 と API 追従評価 | approved | [sv28-ruviform-pin-cbcc8343.md](./sv28-ruviform-pin-cbcc8343.md) |
-| SPEC-0D1aGavIsYu1NgyvnRxeRx | SV#28 Ruviform pin 更新 — 863a7a9d → cc7d5296 と API 追従（SV#190 前提解消） | approved | [sv28-ruviform-pin-cc7d5296.md](./sv28-ruviform-pin-cc7d5296.md) |
-| SPEC-DWMLNpBpuraZG8AYXGINhH | SV#28 Ruviform pin ef848f5c 追従仕様 | approved | [sv28-ruviform-pin-ef848f5c.md](./sv28-ruviform-pin-ef848f5c.md) |
-| SPEC-ztAMwo70E7kuLC4dT0k5HVad | SV#28 Ruviform pin f4d1334e 追従仕様 | approved | [sv28-ruviform-pin-f4d1334e.md](./sv28-ruviform-pin-f4d1334e.md) |
-| SPEC-YmpDjzBvQVDopM2MpgcdhL | SV#28 Ruviform pin 更新 — 9865cd57 → fd1d4d5f と API 追従 | approved | [sv28-ruviform-pin-fd1d4d5f.md](./sv28-ruviform-pin-fd1d4d5f.md) |
-| SPEC-rf1029p4Lx8Qm2Nv7Ty5Ks1Wd9Zc | SV#28 Ruviform pin 更新仕様（87a7ba8f → 0479fa62 / rf#1029） | approved | [sv28-ruviform-pin-rf1029.md](./sv28-ruviform-pin-rf1029.md) |
 | SPEC-uTwqq0mP3J2SzmvaRnBQVo | sv293 semantic→selection integration 仕様 (synvelis#293 deferred residual slice) | approved | [sv293-semantic-selection-integration.md](./sv293-semantic-selection-integration.md) |
 | — | spec: sv659 closeout reassessment — close 判定仕様 | draft | [sv659-closeout-reassessment.md](./sv659-closeout-reassessment.md) |
 | SPEC-SvtE2e01aB2cD3eF4gH5iJ6 | SV-GUI-05: SVT-01〜09 製品 State/Receipt Headless UI Scenario | approved | [svt-product-e2e.md](./svt-product-e2e.md) |

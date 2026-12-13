@@ -19,7 +19,6 @@ relations:
   implements: []
   implemented-by: []
   depends-on:
-    - "docs/discovery/l1-local-wav-verified-playback-discovery.md"
     - "docs/specs/vs-d-recording-commit-e2e-idempotency-undo-reload.md"
   blocks: []
   supersedes: []
@@ -29,8 +28,7 @@ relations:
     - "docs/designs/playback-mixer-generic-execution-graph-architecture.md"
   refines: []
   refined-by: []
-  derives-from:
-    - "docs/discovery/l1-local-wav-verified-playback-discovery.md"
+  derives-from: []
   derived-by: []
 ---
 

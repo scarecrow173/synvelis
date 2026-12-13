@@ -34,8 +34,7 @@ relations:
     - "docs/designs/tim-01-configurable-ppqn-design.md"
     - "docs/plans/tim-01-configurable-ppqn.md"
   verifies: []
-  verified-by:
-    - "docs/test-specs/tim-01-configurable-ppqn.md"
+  verified-by: []
   references:
     - "https://github.com/scarecrow173/synvelis/issues/125"
     - "https://github.com/scarecrow173/synvelis/issues/126"

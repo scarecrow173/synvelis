@@ -28,7 +28,6 @@ relations:
     - "docs/impl/exp/cb-06-track-bus-adapter.md"
     - "evidence/sv283/acceptance-ledger.md"
     - "evidence/sv283/verification.md"
-    - "docs/discovery/issue-539-arrangement-adapter.md"
   refines: []
   refined-by: []
   derives-from: []

@@ -28,7 +28,6 @@ relations:
   superseded-by: []
   related:
     - "docs/adr/sv-gui-02-syn-binding-ipc-surface-notify-outbox-bounded-wire-dto.md"
-    - "docs/discovery/sv175-native-shell-inventory.md"
   refines: []
   refined-by: []
   derives-from:

@@ -10,7 +10,6 @@ relations:
   source:
     - "https://github.com/scarecrow173/synvelis/issues/565"
     - "docs/specs/issue-565-processor-binding-cascade.md"
-    - "docs/discovery/issue-565-processor-binding-cascade.md"
   changes:
     added: []
     modified: []

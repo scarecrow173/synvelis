@@ -35,7 +35,6 @@ relations:
   depends-on:
     - "docs/specs/issue-516-mlua-adapter.md"
     - "docs/adr/issue-516-mlua-adapter.md"
-    - "docs/discovery/issue-516-mlua-adapter.md"
   blocks: []
   supersedes: []
   superseded-by: []

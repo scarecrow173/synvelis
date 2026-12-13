@@ -10,7 +10,6 @@ relations:
   source:
     - "https://github.com/scarecrow173/synvelis/issues/539"
     - "docs/specs/issue-539-arrangement-adapter.md"
-    - "docs/discovery/issue-539-arrangement-adapter.md"
   changes:
     added: []
     modified: []

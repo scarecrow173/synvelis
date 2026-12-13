@@ -22,8 +22,6 @@ Owner 境界・依存 DAG の canonical 文書セットである。
 | Design | [design-workflow-run.md](design-workflow-run.md) | Plan/Run 状態遷移・Fault/Recovery Matrix |
 | Design | [design-script.md](design-script.md) | Script 統合契約（YAML/Luau/Rhai） |
 | Design | [design-owner-dag.md](design-owner-dag.md) | Owner/Dependency DAG・Case ID・非重複境界 |
-| Plan | [plan.md](plan.md) | 実装計画・Slice・統合ゲート |
-| Task | [tasks.md](tasks.md) | Owner Issue 別タスク分解 |
 
 ## 読み方
 
@@ -41,7 +39,6 @@ Owner 境界・依存 DAG の canonical 文書セットである。
 | --- | --- |
 | spec.md | approved |
 | design-*.md | approved |
-| plan.md / tasks.md | approved |
 
 2026-11 追記: review-protocol レビューは blocker なしで通過済み
 （spec.md AC-6 チェック済み）。AUTX-01〜07 / SV-SCRIPT-01〜03 の

@@ -10,7 +10,6 @@ relations:
   source:
     - "https://github.com/scarecrow173/synvelis/issues/530"
     - "docs/specs/issue-530-plugin-state-decl.md"
-    - "docs/discovery/issue-530-plugin-state-decl.md"
   changes:
     added: []
     modified: []

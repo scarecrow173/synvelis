@@ -18,13 +18,9 @@ relations:
       - type: "file"
         path: "docs/designs/tim-01-ppqn-widget.md"
       - type: "file"
-        path: "docs/tasks/tim-01-ppqn-widget.md"
-      - type: "file"
         path: "docs/test-specs/tim-01-ppqn-widget.md"
       - type: "file"
         path: "docs/impl/tim-01-ppqn-widget.md"
-      - type: "file"
-        path: "docs/plans/tim-01-ppqn-widget.md"
     modified:
       - type: "file"
         path: "crates/synvelis-app/src/screens.rs"
@@ -53,8 +49,6 @@ relations:
   superseded-by: []
   related:
     - "docs/test-specs/tim-01-ppqn-widget.md"
-    - "docs/tasks/tim-01-ppqn-widget.md"
-    - "docs/plans/tim-01-ppqn-widget.md"
     - "evidence/sv125/"
   refines: []
   refined-by: []

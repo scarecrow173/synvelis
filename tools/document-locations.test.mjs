@@ -3,43 +3,7 @@ import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
 import test from "node:test";
 
-// Exact paths only, never a blanket folder exemption. Remove with the
-// pre-existing planning files once their work is accounted for (#1022).
-const legacy = new Set([
-  "docs/plans/cb-06-strip-render-cache.md",
-  "docs/plans/ctl-02-canonical-persistence.md",
-  "docs/plans/ctl-02-dynamic-param-mutation.md",
-  "docs/plans/ctl-02-param-snapshot-consumer.md",
-  "docs/plans/ctl-02-readonly-real-fixture.md",
-  "docs/plans/pc-c4-clip-input-rt-alloc.md",
-  "docs/plans/pc-c4-l1-control-wire.md",
-  "docs/plans/pc-c4-l1-real-abi-binding.md",
-  "docs/plans/pc-c4-l1-rt-contract.md",
-  "docs/plans/pc-c4-l1-typed-rejects.md",
-  "docs/plans/rcp-05-branch-render-view.md",
-  "docs/plans/rcp-05-dependency-precision.md",
-  "docs/plans/render-policy-vcs-diff.md",
-  "docs/plans/sv28-obs-noninterference-oracle.md",
-  "docs/plans/tim-01-ppqn-input.md",
-  "docs/plans/tim-01-ppqn-widget.md",
-  "docs/plans/tim-03-capability-matrix.md",
-  "docs/plans/tim-03-dynamic-musical-transport.md",
-  "docs/plans/tim-03-dynamic-tempo-matrix.md",
-  "docs/plans/tim-03-dynamic-tempo-undo-redo.md",
-  "docs/plans/tim-03-frame-boundary-matrix.md",
-  "docs/plans/tim-03-instrument-transport-oracle.md",
-  "docs/plans/tim-03-l1-out-of-process-hosting.md",
-  "docs/plans/tim-03-production-musical-transport.md",
-  "docs/plans/tim-03-transport-application.md",
-  "docs/plans/tim-04-history-manifest-correlation.md",
-  "docs/plans/tim-04-l1-state-fault.md",
-  "docs/plans/tim-04-offline-export.md",
-  "docs/plans/tim-04-permission-matrix.md",
-  "docs/plans/tim-04-rcp01-state-projection.md",
-  "docs/plans/tim-04-restore-admission.md",
-  "docs/plans/tim-04-vcs-history-manifest-correlation.md",
-  "docs/plans/vcs-06-render-policy-matrix.md"
-]);
+const legacy = new Set();
 
 // Inspect directory components, not extensions or substrings in names
 // like plan.md, planet, raw-plan-injection or an archive.rs module.

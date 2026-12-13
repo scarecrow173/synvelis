@@ -27,10 +27,8 @@ relations:
   superseded-by: []
   related:
     - "docs/specs/tim-01-ppqn-widget.md"
-    - "docs/tasks/tim-01-ppqn-widget.md"
     - "docs/test-specs/tim-01-ppqn-widget.md"
     - "docs/impl/tim-01-ppqn-widget.md"
-    - "docs/plans/tim-01-ppqn-widget.md"
   refines: []
   refined-by: []
   derives-from:

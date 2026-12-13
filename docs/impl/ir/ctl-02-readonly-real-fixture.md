@@ -12,17 +12,11 @@ relations:
   changes:
     added:
       - type: "file"
-        path: "docs/discovery/ctl-02-readonly-real-fixture.md"
-      - type: "file"
         path: "docs/specs/ctl-02-readonly-real-fixture.md"
       - type: "file"
         path: "docs/designs/ctl-02-readonly-real-fixture.md"
       - type: "file"
-        path: "docs/plans/ctl-02-readonly-real-fixture.md"
-      - type: "file"
         path: "docs/test-specs/ctl-02-readonly-real-fixture.md"
-      - type: "file"
-        path: "docs/tasks/ctl-02-readonly-real-fixture.md"
       - type: "file"
         path: "docs/impl/ir/ctl-02-readonly-real-fixture.md"
       - type: "file"
@@ -38,8 +32,7 @@ relations:
     renamed: []
     moved: []
     generated: []
-  implements:
-    - "docs/plans/ctl-02-readonly-real-fixture.md"
+  implements: []
   implemented-by: []
   depends-on:
     - "docs/designs/ctl-02-readonly-real-fixture.md"

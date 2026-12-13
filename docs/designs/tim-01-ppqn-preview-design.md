@@ -35,8 +35,7 @@ relations:
     - "docs/specs/tim-01-ppqn-preview.md"
   derived-by: []
   verifies: []
-  verified-by:
-    - "docs/test-specs/tim-01-ppqn-preview.md"
+  verified-by: []
   references:
     - "https://github.com/scarecrow173/synvelis/issues/125"
   defers: []

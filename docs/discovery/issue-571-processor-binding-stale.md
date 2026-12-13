@@ -25,8 +25,6 @@ relations:
   superseded-by: []
   related:
     - "docs/specs/issue-571-processor-binding-stale.md"
-    - "docs/test-specs/issue-571-processor-binding-stale.md"
-    - "docs/discovery/issue-565-processor-binding-cascade.md"
     - "docs/specs/issue-565-processor-binding-cascade.md"
 ---
 
@@ -35,7 +33,7 @@ relations:
 ## 背景
 
 `synvelis#565` の processor-binding cascade 監査
-（`evidence/sv565/audit.md` ADJ-1、`docs/discovery/issue-565-processor-binding-cascade.md`）
+（`evidence/sv565/audit.md` ADJ-1、[issue-565-processor-binding-cascade（当時）](https://github.com/scarecrow173/synvelis/blob/da0ed7d7abbbb594d4f5fa28e72678580c6ad317/docs/discovery/issue-565-processor-binding-cascade.md)）
 で発見された P2 として起票された pre-existing defect —
 `synvelis#565` 起因ではなく main 既存。`SetProcessorBinding`
 による rebind が `Processor.binding` と persisted

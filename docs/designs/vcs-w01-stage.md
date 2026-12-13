@@ -9,7 +9,7 @@ owners: ["scarecrow173"]
 relations:
   source: ["https://github.com/scarecrow173/synvelis/issues/755"]
   implements: ["docs/specs/vcs-w01-stage.md"]
-  related: ["docs/impl/ir/vcs-w01-stage.md"]
+  related: []
 ---
 
 # VCS-W01 Stage — 観測と適用の境界

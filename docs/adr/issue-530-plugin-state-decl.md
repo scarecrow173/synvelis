@@ -11,13 +11,10 @@ relations:
     - "https://github.com/scarecrow173/synvelis/issues/530"
     - "https://github.com/scarecrow173/synvelis/issues/514"
     - "https://github.com/scarecrow173/synvelis/issues/293"
-    - "docs/discovery/issue-530-plugin-state-decl.md"
     - "docs/specs/issue-530-plugin-state-decl.md"
     - "docs/designs/issue-530-plugin-state-decl.md"
   changes:
     added:
-      - type: "file"
-        path: "docs/discovery/issue-530-plugin-state-decl.md"
       - type: "file"
         path: "docs/specs/issue-530-plugin-state-decl.md"
       - type: "file"

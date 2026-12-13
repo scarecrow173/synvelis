@@ -31,7 +31,6 @@ relations:
     - "docs/designs/tim-01-app-ppqn-design.md"
     - "docs/plans/tim-01-app-ppqn-plan.md"
     - "docs/tasks/tim-01-task2-app-ppqn.md"
-    - "docs/test-specs/tim-01-app-ppqn.md"
     - "docs/impl/ir/tim-01-app-ppqn-slice.md"
   refines: []
   refined-by: []
@@ -41,8 +40,7 @@ relations:
     - "docs/designs/tim-01-ppqn-preview-design.md"
     - "docs/plans/tim-01-ppqn-preview-plan.md"
   verifies: []
-  verified-by:
-    - "docs/test-specs/tim-01-ppqn-preview.md"
+  verified-by: []
   references:
     - "https://github.com/scarecrow173/synvelis/issues/125"
   defers: []

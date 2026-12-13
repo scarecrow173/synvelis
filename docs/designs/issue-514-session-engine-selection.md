@@ -10,7 +10,6 @@ relations:
   source:
     - "https://github.com/scarecrow173/synvelis/issues/514"
     - "docs/specs/issue-514-session-engine-selection.md"
-    - "docs/discovery/issue-514-session-engine-selection.md"
   changes:
     added: []
     modified: []

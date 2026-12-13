@@ -21,9 +21,7 @@ relations:
     - "docs/adr/l1-player-slice-boundaries.md"
     - "docs/adr/l2-render-slice-boundaries.md"
     - "docs/specs/x-recorded-verified-source-playback-export.md"
-    - "docs/discovery/x-recorded-verified-source-playback-export-discovery.md"
-  derives-from:
-    - "docs/discovery/x-recorded-verified-source-playback-export-discovery.md"
+  derives-from: []
 metadata:
   adr:
     decision-makers: ["scarecrow173"]

@@ -23,9 +23,7 @@ relations:
   blocks: []
   supersedes: []
   superseded-by: []
-  related:
-    - "docs/test-specs/rcd-01-virtual-l1-oracle.md"
-    - "docs/test-specs/issue-115-rf628-consumer-oracle.md"
+  related: []
   refines: []
   refined-by: []
   derives-from:

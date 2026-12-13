@@ -26,7 +26,6 @@ relations:
   superseded-by: []
   related:
     - "docs/test-specs/tim-02-smf-format01-fixtures.md"
-    - "docs/test-specs/tim-01-configurable-ppqn.md"
   refines: []
   refined-by: []
   derives-from:
@@ -56,7 +55,7 @@ end-to-end に固定されることを保証する。
 observable な bytes/doc equality として検証する。
 parse 異常系・chase・undo 等の単体契約は
 `docs/test-specs/tim-02-smf-format01-fixtures.md` /
-`docs/test-specs/tim-01-configurable-ppqn.md` が担い、
+[tim-01-configurable-ppqn（当時）](https://github.com/scarecrow173/synvelis/blob/da0ed7d7abbbb594d4f5fa28e72678580c6ad317/docs/test-specs/tim-01-configurable-ppqn.md) が担い、
 本 spec が退役するのは本 slice が上位 slice に統合
 された時点。
 

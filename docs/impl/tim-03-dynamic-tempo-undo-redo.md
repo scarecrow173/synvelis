@@ -7,7 +7,7 @@ created: "2026-11-28"
 updated: "2026-11-28"
 owners: ["scarecrow173"]
 relations:
-  references: ["docs/tasks/tim-03-dynamic-tempo-undo-redo.md"]
+  references: []
 ---
 
 # TIM-03 tempo undo/redo identity 実装記録
