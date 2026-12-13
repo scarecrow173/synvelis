@@ -286,6 +286,7 @@ fn remove_midi_source_drops_smf_document() {
                         },
                     ],
                 }],
+                provenance: None,
             },
         },
     );

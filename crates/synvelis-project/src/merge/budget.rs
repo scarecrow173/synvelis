@@ -4,7 +4,7 @@ use serde::Serialize;
 use serde_json::ser::{CompactFormatter, Formatter};
 
 use crate::project::Project;
-use crate::smf::SmfEventKind;
+use crate::smf::{SmfChunk, SmfEventKind};
 
 use super::{MergeBudget, MergeConflict, MergeError, MergeInput, MergeIssue, MergedChange};
 
@@ -137,6 +137,18 @@ fn check_smf_clone(project: &Project, mut remaining: usize) -> Result<(), MergeE
                         charge(data.len())?;
                     }
                     _ => {}
+                }
+            }
+        }
+        // Issue #1007: provenance carries the whole source file plus
+        // every opaque chunk payload — the dominant serialized cost
+        // of an SMF-backed document.
+        if let Some(provenance) = &document.provenance {
+            charge(provenance.bytes.len())?;
+            charge(provenance.chunks.len().saturating_mul(24))?;
+            for chunk in &provenance.chunks {
+                if let SmfChunk::Opaque { data, .. } = chunk {
+                    charge(data.len())?;
                 }
             }
         }
