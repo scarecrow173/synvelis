@@ -30,8 +30,10 @@ const MANIFEST = join(
   "dist",
   "synvelis-assets.json",
 );
-const RUVIFORM_GIT = /scarecrow173\/ruviform\.git/;
-const SHA = /[0-9a-f]{40}/;
+// Match Cargo's generated source field at the repository boundary. A
+// similarly named crate or a different Git host is not this dependency.
+const RUVIFORM_GIT = /^source\s*=\s*"git\+https:\/\/github\.com\/scarecrow173\/ruviform\.git(?=[?#"]|$)(.*)$/;
+const RESOLVED = /^#([0-9a-f]{40})"$/;
 
 const failures = [];
 const fail = (msg) => failures.push(msg);
@@ -42,13 +44,16 @@ function lockfileSha() {
   const shas = new Set();
   let count = 0;
   for (const line of lines) {
-    if (!line.trimStart().startsWith("source = ") || !RUVIFORM_GIT.test(line)) {
+    const suffix = line.trim().match(RUVIFORM_GIT)?.[1];
+    if (suffix === undefined) continue;
+    count += 1;
+    if (suffix.startsWith("?")) {
+      fail("ruviform must track the default branch; remove explicit Git selectors");
       continue;
     }
-    count += 1;
-    const sha = line.match(new RegExp(`#(${SHA.source})"?\\s*$`))?.[1];
+    const sha = suffix.match(RESOLVED)?.[1];
     if (sha === undefined) {
-      fail(`ruviform lockfile source without #<sha> fragment: ${line.trim()}`);
+      fail("ruviform lockfile source without #<sha> fragment");
       continue;
     }
     shas.add(sha);
