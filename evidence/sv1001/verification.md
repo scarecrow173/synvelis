@@ -84,17 +84,21 @@ same-digest 層は新規 test が担う。
 | lint | `mise run lint synvelis-library` | Pass（`-D warnings`、warning 0） |
 | test | `mise run test synvelis-library` | Pass（全 suite 0 failed） |
 | test | `mise run test synvelis-app` | 初回 `LNK1102` linker OOM（sv89 ledger 記録済みの環境 resource 制約・test binary 並列 link）→ `CARGO_BUILD_JOBS=4` で再実行 Pass（全 suite 0 failed、`library_native_mount` 10/10） |
-| test（対象絞り） | `cargo test -p synvelis-app --test library_native_mount two_windows --test-threads=1` | Pass 2/2（default feature lane） |
-| test（uitest lane・対象絞り） | `CARGO_BUILD_JOBS=4 cargo test --locked -p synvelis-app --features uitest --test library_native_mount two_windows -- --test-threads=1` | Pass 2/2（`rvf.uitest.v1` seam を内包する uitest feature build、同一 test が feature 非依存で両 lane を通過） |
+| check | `mise run check synvelis-app` | Pass（`cargo check --locked --all-targets`、9.85s）— judge REJECT 対応で追加実行 |
+| test | `mise run test-app-uitest` | 初回 `LNK1123` linker COFF 破損（`LNK1102` と同系の環境 resource 制約・test binary 並列 link）→ `CARGO_BUILD_JOBS=4` で再実行 Pass（`cargo test -p synvelis-app --features uitest` 全 suite、98 test binaries 全て `ok`・0 failed、artifact-dependent L1 lane は設計通り ignored）— judge REJECT 対応で追加実行 |
+| test（対象絞り・補助記録） | `cargo test -p synvelis-app --test library_native_mount two_windows --test-threads=1` | Pass 2/2（default feature lane）— raw cargo は完了証拠ではなく fail→pass 切り分け用の補助記録 |
+| test（uitest lane・対象絞り・補助記録） | `CARGO_BUILD_JOBS=4 cargo test --locked -p synvelis-app --features uitest --test library_native_mount two_windows -- --test-threads=1` | Pass 2/2（`rvf.uitest.v1` seam を内包する uitest feature build、同一 test が feature 非依存で両 lane を通過）— raw cargo は完了証拠ではなく補助記録。canonical lane は上記 `mise run test-app-uitest` |
 | lint | `mise run lint synvelis-app` | Pass（`-D warnings`） |
+
+前回 Pass 済みの lane（fmt / check・lint・test synvelis-library /
+test synvelis-app / lint synvelis-app）は head `cee6ac0b` のコードに
+対して実行済みであり、今回の追記は evidence/PR 本文のみでコード
+差分がないため再実行していない。judge REJECT で不足と指摘された
+canonical lane（`mise run check synvelis-app`、全量
+`mise run test-app-uitest`）のみを本ラウンドで追加した。
 
 ## NotRun
 
-- `mise run test-app-uitest` 全量: NotRun — task 定義は
-  `cargo test -p synvelis-app --features uitest` の全 suite 実行。
-  本変更が触れたのは `library_native_mount.rs` のみで、対象 2 test
-  を同 feature build で個別実行して Pass を確認済み（上表）。
-  suite 全体の uitest lane は本 PR の regression 範囲外。
 - GUI-L2 / real GUI（synvelis#114 系）: NotRun — headless
   FakeDriver lane の範囲外。実 OS window・実 provider の受入は
   引き続き deferred で、headless Pass を real 受入に昇格しない。
