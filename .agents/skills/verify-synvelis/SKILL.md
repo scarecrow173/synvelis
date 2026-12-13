@@ -88,7 +88,7 @@ target/debug/syn-ctl doctor --dry-run                         # plan only — sp
 proves the AUT is *this* checkout's synvelis — `welcome.app.name ==
 "synvelis"`, `app.version ==` this binary's `CARGO_PKG_VERSION`, and
 `app.revision == synvelis_app::HOST_REVISION` (the ruviform pin baked
-from `Cargo.lock`, currently `84a68f25…`). A wrong binary that speaks
+from `Cargo.lock`). A wrong binary that speaks
 the protocol fails here, not silently.
 
 Report: `type:"doctor"`, `lane:"syn-ctl-doctor"`, `welcome`,
@@ -362,7 +362,7 @@ Ledger: `evidence/sv600/` (per-issue convention). Artifact kinds:
   `environment`), one `step` line per op with params + result,
   `child_exit`, and a closing `verdict` line.
 - **`verification.md`** — the human-readable ledger: SHA (synvelis +
-  resolved ruviform `84a68f25`), OS/arch, environment kind, commands,
+  resolved ruviform), OS/arch, environment kind, commands,
   expected vs observed, NotRun/Unsupported with reasons.
 
 Existing slice-1 assets (`uitest-inert-probes.jsonl`,
