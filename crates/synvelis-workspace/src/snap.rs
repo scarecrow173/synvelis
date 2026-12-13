@@ -169,10 +169,14 @@ pub fn resolve_snap(
     if let Some(step) = step
         && step > 0
     {
-        for base in [position.div_euclid(step), position.div_euclid(step) + 1] {
+        // Either neighbor can lie outside i64. Keep the other one, lower first on ties.
+        let offset = position.rem_euclid(step);
+        let lower = position.checked_sub(offset);
+        let upper = position.checked_add(step - offset);
+        for line in [lower, upper].into_iter().flatten() {
             candidates.push(SnapCandidate {
                 source: SnapSource::Grid,
-                position: base * step,
+                position: line,
                 domain,
             });
         }
@@ -262,5 +266,43 @@ pub fn snap_unit_ppqn_effect(unit: SnapUnit, old_ppqn: u32, new_ppqn: u32) -> Sn
         quantum_ticks: Some(ticks),
         beats_before: Some(ticks as f64 / old),
         beats_after: Some(ticks as f64 / new),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SnapConfig, SnapEnvironment, SnapSource, SnapUnit, SnapWinner, resolve_snap};
+    use crate::selection::EditTimeDomain;
+
+    #[test]
+    fn grid_neighbors_are_independently_representable() {
+        for (position, step, threshold, expected) in [
+            (i64::MAX, 1, 0, Some(i64::MAX)),
+            (i64::MAX, 2, 1, Some(i64::MAX - 1)),
+            (i64::MAX, 2, 0, None),
+            (i64::MIN, 3, 2, Some(i64::MIN + 2)),
+            (i64::MIN, 3, 1, None),
+            (-5, 2, 1, Some(-6)),
+        ] {
+            for unit in [SnapUnit::Explicit(step), SnapUnit::Auto] {
+                let config = SnapConfig {
+                    unit,
+                    threshold_ticks: threshold,
+                    ..SnapConfig::default()
+                };
+                let env = SnapEnvironment {
+                    auto_step: step,
+                    ..SnapEnvironment::default()
+                };
+                assert_eq!(
+                    resolve_snap(&config, &env, position, EditTimeDomain::Musical, None),
+                    expected.map(|position| SnapWinner {
+                        source: SnapSource::Grid,
+                        position,
+                    }),
+                    "{position}, {unit:?}, threshold {threshold}"
+                );
+            }
+        }
     }
 }
