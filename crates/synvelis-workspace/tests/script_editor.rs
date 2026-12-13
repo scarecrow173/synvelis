@@ -349,8 +349,8 @@ fn source_edit_discards_accepted_rows_but_preserves_the_new_document() {
     assert_eq!(view.text, next);
     assert_eq!(view.revision, 2);
     assert_eq!(view.status, ScriptAnalyzerStatus::Dirty);
-    assert!(view.diagnostics.is_empty());
-    assert!(view.completions.is_empty());
+    assert_eq!(view.diagnostics.as_slice(), &[]);
+    assert_eq!(view.completions.as_slice(), &[]);
 }
 
 #[test]
@@ -367,8 +367,8 @@ fn definition_refresh_only_discards_rows_when_the_pins_change() {
     assert_eq!(view.revision, before.revision);
     assert_ne!(view.definitions, before.definitions);
     assert_eq!(view.status, ScriptAnalyzerStatus::Dirty);
-    assert!(view.completions.is_empty());
-    assert!(view.diagnostics.is_empty());
+    assert_eq!(view.completions.as_slice(), &[]);
+    assert_eq!(view.diagnostics.as_slice(), &[]);
 
     let late = synvelis_script::AnalyzeResult {
         source_revision: request.source.revision,
@@ -380,7 +380,7 @@ fn definition_refresh_only_discards_rows_when_the_pins_change() {
         Err(ScriptEditorError::StaleResult)
     );
     assert_eq!(doc.pending_count(), 0);
-    assert!(doc.view().completions.is_empty());
+    assert_eq!(doc.view().completions.as_slice(), &[]);
 }
 
 #[test]
