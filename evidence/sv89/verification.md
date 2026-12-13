@@ -516,3 +516,153 @@ lane 13 件）:
   正本 — spec を第二の ledger wire にしない設計判断
   （impl doc `docs/impl/ir/alib-05-mw2-job-projection.md`
   参照）。
+
+## ALIB-CACHE-UX-1 catalog cache lane（2026-12-13、追記）
+
+Slice: ALIB-03（synvelis#87）実装済みの `LibraryCache`
+を Browser/Import UX の catalog browse/search 経路へ接続
+する consumer wiring（synvelis#89）。`LibraryBackend.
+cache: Option<Arc<LibraryCache>>` → `LibraryViewModel`
+dispatch、`CatalogFetchMode::{Normal,ForceRefresh}` に
+よる `browse.refresh` revalidation 意味保持、provider
+identity の canonical-root sha2 導出、credential resolver
+交換時の principal retire、`SYNVELIS_LIBRARY_CACHE_DIR`
+env による native composition（unset/open 失敗は direct
+fallback）。HEADLESS ONLY — 実 GPUI mount（#114）・実
+provider/network/credential（#91）・v5 real-data（#86）
+は対象外。
+
+### Environment
+
+||| Field | Value |
+||| --- | --- |
+||| Synvelis commit | `d5725f2d`（branch `scarecrow173/sv89-cache-ux1` base = origin/main HEAD）+ this change set |
+||| OS | Windows (win32), NTFS |
+||| Toolchain | rustc 1.99.1（mise managed; CI pin 1.99.0 in mise.ci.toml）。MSRV lane は rust 1.89.0 |
+||| Cargo.lock Ruviform SHA | 変更なし（新規外部依存なし — `sha2` は synvelis-app 既存依存） |
+||| Provider / Cache | scripted in-memory `FakeProvider`（call counter + scripted fault 注入追加）・temp-dir `LibraryCache`（`app_with_cache` helper）。`SYNVELIS_LIBRARY_CACHE_DIR` composition は `synvelis-native` bin の code path として実装・headless test は `LibraryBackend.cache` 直接 bind で同一 dispatch を検証。network/credential/実データ不使用 |
+
+### Commands run (canonical = mise)
+
+||| Command | Exit | Result |
+||| --- | --- | --- |
+||| `mise run fmt-check` | 0 | pass（初回は新規コードの format 差分で fail → `mise run fmt` で修正後 green） |
+||| `mise run check synvelis-library` | 0 | pass |
+||| `mise run lint synvelis-library` | 0 | pass（warning 0） |
+||| `mise run test synvelis-library` | 0 | pass — 全 suite green。`tests/cache.rs` に forced revalidation 3 test 追加（`catalog_force_refresh_rewalks_within_ttl`/`_never_bumps_generation_or_loses_fallback`/`_mode_ignores_cursor_continuation`） |
+||| `mise run check synvelis-workspace` | 0 | pass |
+||| `mise run lint synvelis-workspace` | 0 | pass（warning 0） |
+||| `mise run test synvelis-workspace` | 0 | pass — 全 suite green。`library_ui` unit に cache dispatch 2 test 追加 |
+||| `mise run check synvelis-app` | 0 | pass |
+||| `mise run lint synvelis-app` | 0 | pass（warning 0） |
+||| `mise run test synvelis-app` | 0 | pass — 全 suite green（97 test binaries）。`tests/library_cache.rs` 新規 10/10、`library_browser` 25/25、`credential_resolver` 等の既存 suite は `cache: None` で現行 direct 経路を維持。`CARGO_BUILD_JOBS=4` 付き |
+||| `mise run check-app-native` | 0 | pass（`--features native --all-targets`。`proc-macro-error2` future-incompat は既存依存由来） |
+||| `mise run lint-app-native` | 0 | pass |
+||| `mise run build-app-native` | 0 | pass — `synvelis-native` binary link 成功（derived provider id + `SYNVELIS_LIBRARY_CACHE_DIR` composition を含む）。`CARGO_BUILD_JOBS=4` 付き |
+||| `mise run check-app-uitest` | 0 | pass（`--features uitest`） |
+||| `mise run lint-app-uitest` | 0 | pass |
+||| `mise run test-app-uitest` | 0 | pass — `library_cache` 10/10・`library_browser` 25/25・`library_native_mount` 13/13（uitest-gated 含む）。`CARGO_BUILD_JOBS=4` 付き |
+||| `mise run check-headless-deps` | 0 | pass — "no GUI framework deps in 12 headless crates" |
+||| `mise exec -- cargo test --locked -p synvelis-library -p synvelis-workspace -p synvelis-app rt_` | 0 | pass — 対象 3 package の `rt_` filter suite 全 green（`rt_cache`/`rt_queue_is_bounded`/`rt_vcsw_fault_06`/`rt_job` 系を含む。workspace 全体 lane は Daily Full CI 委譲のため package scope で実施） |
+||| `mise exec rust@1.89.0 -- cargo test --locked -p synvelis-library -p synvelis-workspace -p synvelis-app` | 0 | pass — MSRV 1.89.0 で対象 3 package 全 suite green（166 test-result 全 ok・0 failed。`library_cache` 10/10 含む）。workspace 全体 MSRV は Daily Full CI 委譲のため package scope で実施 |
+
+### Cache lane test 写像（scout headless case → 証拠）
+
+- fresh hit で provider call 不増 →
+  `fresh_hit_serves_index_without_provider_walk`
+  （`library_cache.rs`: browse/search call counter 不変・
+  `search.clear` Normal re-list も walk しない）+
+  `catalog_cache_hit_skips_walk_and_refresh_rewalks`
+  （`library_ui.rs` unit）+
+  `catalog_force_refresh_rewalks_within_ttl`（library:
+  TTL 内 fresh-hit は provider call 0）。
+- forced refresh で TTL 内 walk →
+  `forced_refresh_rewalks_within_ttl`（`library_cache.rs`:
+  `browse.refresh` が browse/search 双方の index を
+  re-walk）+ `catalog_force_refresh_rewalks_within_ttl`
+  （library）。
+- offline で `OfflineCached` aged snapshot →
+  `offline_refresh_serves_offline_cached_snapshot`
+  （`library_cache.rs`: expired index + provider Offline
+  で coverage `offline-cached`・entries 温存・fault 無し）
+  + `catalog_force_refresh_never_bumps_generation_or_loses_
+  fallback`（library: generation 不変で fallback 保持）。
+- transient で `Stale` →
+  `transient_refresh_serves_stale_snapshot`
+  （`library_cache.rs`: coverage `stale`）。
+- permission/auth は typed fault 非 collapse →
+  `denied_refresh_is_typed_fault_and_retires_index`
+  （`library_cache.rs`: `permission-denied`/`auth-expired`
+  が snapshot lane に落ちず typed fault・cache entry
+  retire）。
+- cache なし現行維持 →
+  `uncached_backend_preserves_direct_browse`
+  （`library_cache.rs`: `cache: None` で全 listing が
+  provider へ届く）+ 既存全 suite が `cache: None`
+  backend で green。
+- root 変更で cache key 変更 → `provider_id_for_root`
+  unit tests（`library_provider.rs`: distinct root →
+  distinct id・canonical spelling 収束・legacy 固定
+  `ProviderId::new(1)` 非再利用）+
+  `provider_switch_isolates_cache_keys`（`library_cache.rs`:
+  provider id 別 key 分離で他 root の index を serve
+  しない）。
+- credential replacement で principal retire →
+  `credential_replacement_retires_principal_catalog`
+  （`library_cache.rs`: `set_credential_resolver` で
+  catalog_entries 0・次 Normal fetch が re-walk）+
+  `catalog_credential_change_invalidates`（library 既存）。
+- project reload rebind 後も cache handle 生存 →
+  `project_reload_rebind_keeps_cache_handle`
+  （`library_cache.rs`: `project.new` 後の新 view が
+  同一 `Arc<LibraryCache>` の fresh index を hit）。
+- cursor continuation は refresh しない →
+  `cursor_continuation_serves_from_index_without_provider_
+  walk`（`library_cache.rs`: 66 entry index の
+  `browse.more` が provider call を増やさない）+
+  `catalog_force_refresh_mode_ignores_cursor_continuation`
+  （library）。
+- `ProjectAssetsProvider` cache bypass →
+  `catalog_cache_exempts_project_assets_provider`
+  （`library_ui.rs` unit: cache bound でも direct path）。
+
+### NotRun（本 slice・正直記録）
+
+- GUI-L2・実 OS window・実 GPUI mount 描画・実
+  provider/network/credential・v5 real-data —
+  #114/#91/#86 deferred。headless の Pass を実 GUI
+  受入に昇格しない。
+- `run-app-native`/`sv_os_real` interactive lane —
+  Coordinator gate（POLICIES.md: 実機・対話 lane は
+  本 slice の検証対象外）。
+- `SYNVELIS_LIBRARY_CACHE_DIR` の実 env 経路での
+  native window 動作 — composition code path は
+  `build-app-native` で compile/link 済み、env bind
+  の実機確認は interactive lane（Coordinator gate）。
+- preview byte の `LibraryCache` 経由 — ALIB-03/#87
+  領域の deferred（NON-GOAL）。
+- workspace 全体 `test-msrv`/`test-rt` canonical
+  lane・`test-full`/`verify-full` — Daily Full CI 委譲
+  （POLICIES §5）。対象 3 package scope で実施済み。
+
+### Known limitation / residual finding（本 slice・正直記録）
+
+- credential epoch は in-memory — app 終了中の credential
+  変更は次回起動の resolver attach まで検知しない
+  （OS credential store の version 追跡は #91 scope）。
+- `set_backend` は既存 materialized model へ cache を
+  propagate しない（registry と同じ lifetime 規則 —
+  doc comment 明記）。`project.new`/`open` の rebind は
+  `LibraryViews` を作り直すため新 model が backend の
+  cache を拾う（`project_reload_rebind_keeps_cache_
+  handle` で固定）。
+- live provider の catalog generation は
+  `CatalogGeneration(0)` 固定 — caller-visible revision
+  を持たない provider では freshness を TTL +
+  ForceRefresh が所有する設計。revision pin を持つ
+  provider kind（将来の ProjectAssets generation
+  ownership）が現れたら key に実 revision を載せる
+  拡張点。
+- cache open 失敗は typed diagnostic（stderr +
+  `tracing::error`）を残して direct fallback —
+  browse を不可用にしない設計判断（impl doc 参照）。

@@ -41,11 +41,12 @@ use ruviform_ui::view::{
 use serde::{Deserialize, Serialize};
 use synvelis_library::{
     AssetObservation, AssetProvider, Availability, BlobPublisher, BrowseEntry, BrowsePage,
-    BrowseRequest, BrowseScope, Coverage, CredentialResolver, EntryFacts, EntryKind, FilterSpec,
-    ImportError, ImportIntent, ImportManifest, ImportOutcome, ImportStage, ImportStore,
-    ImportTarget, ObservedAt, OpaqueLocator, OpaquePageCursor, PinnedAssetRef, PreviewPlan,
-    PrincipalId, ProjectBlobStore, ProvenanceRecord, ProviderCapabilities, ProviderContext,
-    ProviderError, ProviderErrorKind, ProviderId, ProviderRegistry, RemoteAssetRef, SearchQuery,
+    BrowseRequest, BrowseScope, CacheError, CatalogFetchMode, CatalogGeneration, Coverage,
+    CredentialResolver, EntryFacts, EntryKind, FilterSpec, ImportError, ImportIntent,
+    ImportManifest, ImportOutcome, ImportStage, ImportStore, ImportTarget, LibraryCache,
+    ObservedAt, OpaqueLocator, OpaquePageCursor, PinnedAssetRef, PreviewPlan, PrincipalId,
+    ProjectBlobStore, ProvenanceRecord, ProviderCapabilities, ProviderContext, ProviderError,
+    ProviderErrorKind, ProviderId, ProviderKind, ProviderRegistry, RemoteAssetRef, SearchQuery,
     SortSpec, import_verified, rebase_import,
 };
 use synvelis_project::{ClipId, ImportId, ProjectController, ProjectRevision};
@@ -112,6 +113,20 @@ fn provider_kind_from_tag(tag: &str) -> Option<ProviderErrorKind> {
         "internal" => ProviderErrorKind::Internal,
         _ => return None,
     })
+}
+
+/// Kind tag for a non-provider [`CacheError`] — cache faults stay
+/// typed diagnostics on the wire and are never reported as provider
+/// error kinds (ALIB-CACHE-UX-1, synvelis#89).
+fn cache_error_tag(e: &CacheError) -> String {
+    match e {
+        CacheError::Io { .. } => "cache-io",
+        CacheError::Internal { .. } => "cache-internal",
+        CacheError::LeaseExhausted => "cache-lease-exhausted",
+        CacheError::FullDownloadRequired { .. } => "cache-full-download-required",
+        CacheError::Provider(_) => "cache-provider",
+    }
+    .to_string()
 }
 
 /// Kebab-case provider-family tag for the wire (`other` carries its
@@ -704,6 +719,12 @@ pub struct LibraryImportPorts<'a> {
 
 // ── view model ──────────────────────────────────────────────────────
 
+/// The catalog generation token for live providers — they expose no
+/// caller-visible revision, so the index key is constant and
+/// freshness is owned by the cache TTL plus `browse.refresh`'s
+/// `ForceRefresh` (ALIB-CACHE-UX-1, synvelis#89).
+const LIVE_CATALOG_GENERATION: CatalogGeneration = CatalogGeneration(0);
+
 /// The headless Asset Library view model for one view instance.
 ///
 /// Owns the provider registry handle, the principal scope, and the
@@ -727,6 +748,10 @@ pub struct LibraryViewModel {
     /// credentialless; remote providers then fail typed instead of
     /// receiving a substitute secret.
     credentials: Option<Arc<dyn CredentialResolver>>,
+    /// Optional catalog cache (ALIB-03, synvelis#89) shared by every
+    /// view's browse/search. `None` — or a cache-exempt provider kind
+    /// — keeps the exact direct provider path.
+    cache: Option<Arc<LibraryCache>>,
 }
 
 impl LibraryViewModel {
@@ -740,6 +765,7 @@ impl LibraryViewModel {
             preview_cancel: synvelis_library::CancellationToken::new(),
             pending_import: None,
             credentials: None,
+            cache: None,
         }
     }
 
@@ -748,6 +774,15 @@ impl LibraryViewModel {
     /// models retain only the same `Arc` handle.
     pub fn set_credentials(&mut self, credentials: Option<Arc<dyn CredentialResolver>>) {
         self.credentials = credentials;
+    }
+
+    /// Shares the app-owned catalog cache into this model's
+    /// browse/search calls. Models materialized after a backend
+    /// (re)bind pick up the backend's cache; an already-materialized
+    /// model keeps the cache it was built with — the same lifetime
+    /// rule the registry follows.
+    pub fn set_cache(&mut self, cache: Option<Arc<LibraryCache>>) {
+        self.cache = cache;
     }
 
     /// The view-local state (read-only projection source).
@@ -900,6 +935,72 @@ impl LibraryViewModel {
         self.state.fault = Some(LibraryFault::from_provider(e.kind(), e.detail()));
     }
 
+    /// Maps a catalog-path error: provider faults pass through
+    /// [`Self::fail_provider`] verbatim; cache-internal faults land as
+    /// typed `internal` diagnostics — never fabricated provider
+    /// errors (ALIB-CACHE-UX-1, synvelis#89).
+    fn fail_catalog(&mut self, e: &CacheError) {
+        match e.provider_error() {
+            Some(pe) => self.fail_provider(pe),
+            None => {
+                self.state.fault = Some(LibraryFault::new(
+                    LibraryReason::Internal,
+                    Some(cache_error_tag(e)),
+                    e.to_string(),
+                ));
+            }
+        }
+    }
+
+    /// The cache facade for `provider`'s catalog calls — `None` when
+    /// no cache is bound *or* the provider kind is cache-exempt.
+    /// `ProjectAssetsProvider` stays direct: its catalog revision is
+    /// the live project session's and generation ownership for it is
+    /// undesigned (synvelis#89) — caching it under the live-provider
+    /// generation could serve a stale project catalog across edits.
+    /// It keeps the direct path until a revision pin exists.
+    fn catalog_cache(&self, provider: &dyn AssetProvider) -> Option<&Arc<LibraryCache>> {
+        if provider.kind() == ProviderKind::ProjectAssets {
+            return None;
+        }
+        self.cache.as_ref()
+    }
+
+    /// One browse page fetch — through the bound cache when the
+    /// provider is cache-eligible, else the direct provider call.
+    /// Both arms produce [`CacheError`] so provider faults map
+    /// verbatim downstream.
+    fn catalog_browse(
+        &self,
+        provider: &Arc<dyn AssetProvider>,
+        req: &BrowseRequest,
+        mode: CatalogFetchMode,
+        cx: &ProviderContext,
+    ) -> Result<BrowsePage, CacheError> {
+        match self.catalog_cache(provider.as_ref()) {
+            Some(cache) => {
+                cache.browse_with_mode(provider.as_ref(), req, LIVE_CATALOG_GENERATION, mode, cx)
+            }
+            None => provider.browse(req, cx).map_err(CacheError::from),
+        }
+    }
+
+    /// [`Self::catalog_browse`] for provider-side search.
+    fn catalog_search(
+        &self,
+        provider: &Arc<dyn AssetProvider>,
+        query: &SearchQuery,
+        mode: CatalogFetchMode,
+        cx: &ProviderContext,
+    ) -> Result<BrowsePage, CacheError> {
+        match self.catalog_cache(provider.as_ref()) {
+            Some(cache) => {
+                cache.search_with_mode(provider.as_ref(), query, LIVE_CATALOG_GENERATION, mode, cx)
+            }
+            None => provider.search(query, cx).map_err(CacheError::from),
+        }
+    }
+
     fn provider_select(&mut self, provider: &str) {
         match ProviderId::from_tagged(provider) {
             Ok(id) => {
@@ -978,10 +1079,14 @@ impl LibraryViewModel {
 
     /// Runs the active listing mode — search while `search_text` is
     /// set, browse otherwise — so refresh/more/scope never silently
-    /// switch result sets underneath the user.
-    fn run_browse(&mut self, append: bool) {
+    /// switch result sets underneath the user. `mode` is the catalog
+    /// fetch mode: only `browse.refresh` passes
+    /// [`CatalogFetchMode::ForceRefresh`]; navigation and cursor
+    /// continuation stay `Normal` (cursor pages never refresh inside
+    /// the cache either).
+    fn run_browse(&mut self, append: bool, mode: CatalogFetchMode) {
         if self.state.search_text.is_some() {
-            self.run_search(append);
+            self.run_search(append, mode);
             return;
         }
         let Ok(provider) = self.provider() else {
@@ -997,9 +1102,9 @@ impl LibraryViewModel {
         };
         let req = self.browse_request(cursor);
         let cx = self.context();
-        match provider.browse(&req, &cx) {
+        match self.catalog_browse(&provider, &req, mode, &cx) {
             Ok(page) => self.apply_page(page, append),
-            Err(e) => self.fail_provider(&e),
+            Err(e) => self.fail_catalog(&e),
         }
     }
 
@@ -1008,7 +1113,7 @@ impl LibraryViewModel {
     /// page replaces the listing. The typed unsupported fault is
     /// raised here too so `browse.more` on a search listing cannot
     /// bypass the capability gate `search.set` applied.
-    fn run_search(&mut self, append: bool) {
+    fn run_search(&mut self, append: bool, mode: CatalogFetchMode) {
         let Some(text) = self.state.search_text.clone() else {
             return;
         };
@@ -1034,9 +1139,9 @@ impl LibraryViewModel {
             cursor,
         };
         let cx = self.context();
-        match provider.search(&query, &cx) {
+        match self.catalog_search(&provider, &query, mode, &cx) {
             Ok(page) => self.apply_page(page, append),
-            Err(e) => self.fail_provider(&e),
+            Err(e) => self.fail_catalog(&e),
         }
     }
 
@@ -1059,8 +1164,14 @@ impl LibraryViewModel {
         self.state.coverage = Some(coverage_tag(page.coverage).to_string());
     }
 
+    /// `browse.refresh` is the explicit revalidation gesture — it
+    /// forces a provider re-walk through the cache's
+    /// [`CatalogFetchMode::ForceRefresh`] (fresh-hit bypass, aged
+    /// snapshot still serves on provider failure). Every other
+    /// listing path stays `Normal` so navigation and paging reuse a
+    /// TTL-fresh index instead of re-scanning.
     fn browse_refresh(&mut self) {
-        self.run_browse(false);
+        self.run_browse(false, CatalogFetchMode::ForceRefresh);
     }
 
     fn browse_scope(&mut self, locator: &str) {
@@ -1079,7 +1190,7 @@ impl LibraryViewModel {
         self.state.entries.clear();
         self.state.next_cursor = None;
         self.state.coverage = None;
-        self.run_browse(false);
+        self.run_browse(false, CatalogFetchMode::Normal);
     }
 
     fn browse_more(&mut self) {
@@ -1091,7 +1202,7 @@ impl LibraryViewModel {
             ));
             return;
         }
-        self.run_browse(true);
+        self.run_browse(true, CatalogFetchMode::Normal);
     }
 
     fn search_set(&mut self, text: &str) {
@@ -1116,12 +1227,12 @@ impl LibraryViewModel {
             cursor: None,
         };
         let cx = self.context();
-        match provider.search(&query, &cx) {
+        match self.catalog_search(&provider, &query, CatalogFetchMode::Normal, &cx) {
             Ok(page) => {
                 self.state.search_text = Some(text.to_string());
                 self.apply_page(page, false);
             }
-            Err(e) => self.fail_provider(&e),
+            Err(e) => self.fail_catalog(&e),
         }
     }
 
@@ -1132,7 +1243,7 @@ impl LibraryViewModel {
         self.state.entries.clear();
         self.state.next_cursor = None;
         self.state.coverage = None;
-        self.run_browse(false);
+        self.run_browse(false, CatalogFetchMode::Normal);
     }
 
     fn entry_select(&mut self, locator: &str) {
@@ -2728,6 +2839,11 @@ pub struct LibraryBackend {
     pub registry: Arc<ProviderRegistry>,
     /// Principal scope key for provider calls.
     pub principal: PrincipalId,
+    /// Optional catalog cache (ALIB-03, synvelis#89) shared by every
+    /// view's browse/search — the `Arc` survives workspace rebuilds
+    /// because the app retains the whole backend. `None` keeps the
+    /// exact direct provider path (pre-cache behavior).
+    pub cache: Option<Arc<LibraryCache>>,
 }
 
 /// Per-view [`LibraryViewModel`] registry — owned by
@@ -2839,6 +2955,7 @@ impl LibraryViews {
             let mut model =
                 LibraryViewModel::new(Arc::clone(&backend.registry), backend.principal.clone());
             model.set_credentials(self.credentials.clone());
+            model.set_cache(backend.cache.clone());
             self.models.insert(view, model);
         }
         self.models.get_mut(&view)
@@ -4176,6 +4293,9 @@ mod tests {
         search_results: Mutex<Option<BrowsePage>>,
         pin_unsupported: bool,
         pinned_supported: bool,
+        /// Provider `browse` invocations — the cache-hit oracle for
+        /// the ALIB-CACHE-UX-1 dispatch tests (synvelis#89).
+        browse_calls: std::sync::atomic::AtomicU64,
     }
 
     impl FakeProvider {
@@ -4221,7 +4341,20 @@ mod tests {
                 search_results: Mutex::new(None),
                 pin_unsupported: !pinnable,
                 pinned_supported: false,
+                browse_calls: std::sync::atomic::AtomicU64::new(0),
             }
+        }
+
+        /// Overrides the provider family — the cache-exemption lane
+        /// needs a non-`LocalFolder` kind (`ProjectAssets`).
+        fn with_kind(mut self, kind: ProviderKind) -> Self {
+            self.kind = kind;
+            self
+        }
+
+        /// Provider `browse` invocations so far.
+        fn browse_calls(&self) -> u64 {
+            self.browse_calls.load(std::sync::atomic::Ordering::SeqCst)
         }
 
         /// Whether `open_pinned` serves bytes — the verified-import
@@ -4253,6 +4386,8 @@ mod tests {
             req: &BrowseRequest,
             _cx: &ProviderContext,
         ) -> Result<BrowsePage, ProviderError> {
+            self.browse_calls
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             let pages = self.pages.lock().unwrap();
             if pages.is_empty() {
                 return Ok(BrowsePage {
@@ -4411,6 +4546,12 @@ mod tests {
     }
 
     fn model_with(provider: FakeProvider) -> LibraryViewModel {
+        model_with_arc(Arc::new(provider))
+    }
+
+    /// [`model_with`] over a shared provider handle — cache-dispatch
+    /// tests keep the `Arc` to read `browse_calls` after actions.
+    fn model_with_arc(provider: Arc<FakeProvider>) -> LibraryViewModel {
         let mut registry = ProviderRegistry::new();
         registry
             .register(
@@ -4419,7 +4560,7 @@ mod tests {
                     kind: provider.kind.clone(),
                     display_name: "fake".to_string(),
                 },
-                Arc::new(provider),
+                provider,
             )
             .unwrap();
         LibraryViewModel::new(Arc::new(registry), PrincipalId::new("test").unwrap())
@@ -4497,6 +4638,85 @@ mod tests {
             m.state().fault.as_ref().map(|f| f.reason),
             Some(LibraryReason::Malformed)
         );
+    }
+
+    // ── catalog cache dispatch (ALIB-CACHE-UX-1, synvelis#89) ──────
+
+    /// A `LibraryCache` over a fresh temp root; returns the handle
+    /// and the dir for cleanup.
+    fn open_test_cache(tag: &str) -> (Arc<LibraryCache>, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!(
+            "sv89-ws-cache-{tag}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let cache = Arc::new(
+            LibraryCache::open(dir.join("cache"), synvelis_library::CachePolicy::default())
+                .expect("open test cache"),
+        );
+        (cache, dir)
+    }
+
+    #[test]
+    fn catalog_cache_hit_skips_walk_and_refresh_rewalks() {
+        // With a cache bound, Normal-mode lists serve the TTL-fresh
+        // index without a provider call; `browse.refresh` keeps its
+        // revalidation meaning and re-walks inside the TTL.
+        let provider = Arc::new(FakeProvider::new(1, true, true, true).with_page(page(
+            vec![entry("a.wav", "loc-a", EntryKind::Asset)],
+            Coverage::Complete,
+            None,
+        )));
+        let (cache, dir) = open_test_cache("hit");
+        let mut m = model_with_arc(provider.clone());
+        m.set_cache(Some(cache));
+        select(&mut m);
+        m.apply(&LibraryAction::BrowseRefresh {}, None, None);
+        assert_eq!(provider.browse_calls(), 1, "initial refresh walks once");
+
+        // `search.clear` re-lists browse in Normal mode — the fresh
+        // index serves without reaching the provider.
+        m.apply(&LibraryAction::SearchClear {}, None, None);
+        assert_eq!(provider.browse_calls(), 1, "fresh index — no provider walk");
+        assert_eq!(m.state().entries.len(), 1);
+        assert!(m.state().fault.is_none());
+
+        m.apply(&LibraryAction::BrowseRefresh {}, None, None);
+        assert_eq!(provider.browse_calls(), 2, "refresh must re-walk");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn catalog_cache_exempts_project_assets_provider() {
+        // `ProjectAssetsProvider` stays on the direct path even with a
+        // cache bound: its catalog revision is the live project
+        // session's and generation ownership for it is undesigned
+        // (synvelis#89) — caching it under the live-provider
+        // generation could serve a stale project catalog.
+        let provider = Arc::new(
+            FakeProvider::new(1, true, true, true)
+                .with_kind(ProviderKind::ProjectAssets)
+                .with_page(page(
+                    vec![entry("a.wav", "loc-a", EntryKind::Asset)],
+                    Coverage::Complete,
+                    None,
+                )),
+        );
+        let (cache, dir) = open_test_cache("exempt");
+        let mut m = model_with_arc(provider.clone());
+        m.set_cache(Some(cache));
+        select(&mut m);
+        m.apply(&LibraryAction::BrowseRefresh {}, None, None);
+        m.apply(&LibraryAction::SearchClear {}, None, None);
+        assert_eq!(
+            provider.browse_calls(),
+            2,
+            "exempt kind keeps the direct provider path"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -5122,6 +5342,7 @@ mod tests {
         views.set_backend(LibraryBackend {
             registry,
             principal: PrincipalId::new("test").unwrap(),
+            cache: None,
         });
         let view = ruviform_ui::dock::ViewInstanceId::new(3).unwrap();
         let _ = views.model_mut(view); // materialize the spawning view's model

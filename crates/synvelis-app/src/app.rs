@@ -719,11 +719,31 @@ impl SynvelisApp {
     /// Retains the app-owned credential resolver and attaches it to the
     /// current Asset Library views. Project rebuilds re-apply this same
     /// resolver through [`Self::bind_library_backend`].
+    ///
+    /// A resolver *replacement* may carry different credentials, so the
+    /// bound backend's catalog cache conservatively retires the
+    /// principal's entries (ALIB-CACHE-UX-1, synvelis#89): the cache
+    /// bumps its credential epoch — every key computed under the old
+    /// epoch misses — and drops the principal's indexes, so the next
+    /// browse/search re-walks the provider instead of serving data
+    /// fetched under the previous credentials. No deep equality: an
+    /// `Arc<dyn CredentialResolver>` has no value comparison, and
+    /// over-invalidating a same-value replacement costs one re-walk.
+    /// Note the cache's epoch is in-memory — credentials changed while
+    /// the app was closed are invisible until a provider denial or a
+    /// new resolver lands (OS-store versioning is synvelis#91 scope).
     pub fn set_credential_resolver(&mut self, resolver: Arc<dyn CredentialResolver>) {
         self.credential_resolver = Some(resolver);
         self.workspace
             .library_mut()
             .set_credentials(self.credential_resolver.clone());
+        if let Some(backend) = &self.library_backend
+            && let Some(cache) = &backend.cache
+        {
+            // Infallible today; a future fallible store reports through
+            // CacheError — the next browse still fails typed there.
+            let _ = cache.credentials_changed(&backend.principal);
+        }
     }
 
     /// Rebinds the retained [`Self::library_backend`] onto the current

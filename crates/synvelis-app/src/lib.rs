@@ -44,6 +44,7 @@ pub mod engine;
 pub mod error;
 pub mod host;
 mod library_jobs;
+pub mod library_provider;
 pub mod logging;
 pub mod midi_input;
 pub mod monitoring;
@@ -91,6 +92,7 @@ pub use engine::{
 };
 pub use error::{AppError, AssetError, AssetErrorKind};
 pub use host::{HeadlessWindowHost, ShellWindowHost};
+pub use library_provider::provider_id_for_root;
 pub use logging::{
     CliOverrides, EnvOverrides, HostLog, InstallState, LogInstallError, LogSettings, SettingsError,
     install, parse_args, to_logging_config,

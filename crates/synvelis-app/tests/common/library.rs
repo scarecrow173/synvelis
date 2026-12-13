@@ -5,6 +5,7 @@
 #![allow(dead_code)]
 
 use std::io::Read;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -14,12 +15,12 @@ use serde_json::{Value, json};
 use synvelis_app::{LibraryImportServices, SynvelisApp};
 use synvelis_library::{
     AccessMode, AssetKind, AssetObservation, AssetProvider, AssetStat, Availability, BrowseEntry,
-    BrowsePage, BrowseRequest, Capability, Coverage, EntryFacts, EntryKind, FetchClaims,
-    FetchCompletion, FetchSlot, MediaFacts, ObjectIdentity, ObservationOrigin, OpaqueLocator,
-    OpaquePageCursor, PinCapability, PinProof, PinnedAssetRef, PinnedRead, PrincipalId,
-    ProviderCapabilities, ProviderContext, ProviderDescriptor, ProviderError, ProviderErrorKind,
-    ProviderId, ProviderKind, ProviderRegistry, RemoteAssetRef, RevisionKey, SearchQuery,
-    UnavailableReason, VerificationPolicy,
+    BrowsePage, BrowseRequest, CachePolicy, Capability, Coverage, EntryFacts, EntryKind,
+    FetchClaims, FetchCompletion, FetchSlot, LibraryCache, MediaFacts, ObjectIdentity,
+    ObservationOrigin, OpaqueLocator, OpaquePageCursor, PinCapability, PinProof, PinnedAssetRef,
+    PinnedRead, PrincipalId, ProviderCapabilities, ProviderContext, ProviderDescriptor,
+    ProviderError, ProviderErrorKind, ProviderId, ProviderKind, ProviderRegistry, RemoteAssetRef,
+    RevisionKey, SearchQuery, UnavailableReason, VerificationPolicy,
 };
 use synvelis_workspace::{LibraryBackend, LibraryJobLedger};
 
@@ -63,6 +64,13 @@ pub struct FakeProvider {
     pin_unsupported: bool,
     pinned_supported: bool,
     asset_bytes: Vec<u8>,
+    /// Provider-call counters + scripted failure kinds — the
+    /// ALIB-CACHE-UX-1 lane's oracle for "did the cache actually
+    /// avoid a provider walk" (synvelis#89).
+    browse_calls: AtomicU64,
+    search_calls: AtomicU64,
+    browse_error: Mutex<Option<ProviderErrorKind>>,
+    search_error: Mutex<Option<ProviderErrorKind>>,
 }
 
 impl FakeProvider {
@@ -113,6 +121,10 @@ impl FakeProvider {
             pin_unsupported: !pinnable,
             pinned_supported: pinnable,
             asset_bytes: ASSET_BYTES.to_vec(),
+            browse_calls: AtomicU64::new(0),
+            search_calls: AtomicU64::new(0),
+            browse_error: Mutex::new(None),
+            search_error: Mutex::new(None),
         }
     }
 
@@ -170,6 +182,28 @@ impl FakeProvider {
         ));
         self
     }
+
+    /// Provider `browse` invocations so far — the cache-hit oracle.
+    pub fn browse_calls(&self) -> u64 {
+        self.browse_calls.load(Ordering::SeqCst)
+    }
+
+    /// Provider `search` invocations so far.
+    pub fn search_calls(&self) -> u64 {
+        self.search_calls.load(Ordering::SeqCst)
+    }
+
+    /// Makes every subsequent `browse` fail with `kind` (`None`
+    /// restores the scripted pages) — offline/stale/denial injection
+    /// for the cache fallback lanes.
+    pub fn set_browse_error(&self, kind: Option<ProviderErrorKind>) {
+        *self.browse_error.lock().unwrap() = kind;
+    }
+
+    /// [`Self::set_browse_error`] for `search`.
+    pub fn set_search_error(&self, kind: Option<ProviderErrorKind>) {
+        *self.search_error.lock().unwrap() = kind;
+    }
 }
 
 impl AssetProvider for FakeProvider {
@@ -190,6 +224,10 @@ impl AssetProvider for FakeProvider {
         req: &BrowseRequest,
         _cx: &ProviderContext,
     ) -> Result<BrowsePage, ProviderError> {
+        self.browse_calls.fetch_add(1, Ordering::SeqCst);
+        if let Some(kind) = *self.browse_error.lock().unwrap() {
+            return Err(ProviderError::new(kind, "scripted browse failure"));
+        }
         let pages = self.pages.lock().unwrap();
         if pages.is_empty() {
             return Ok(BrowsePage {
@@ -279,6 +317,10 @@ impl AssetProvider for FakeProvider {
         _query: &SearchQuery,
         _cx: &ProviderContext,
     ) -> Result<BrowsePage, ProviderError> {
+        self.search_calls.fetch_add(1, Ordering::SeqCst);
+        if let Some(kind) = *self.search_error.lock().unwrap() {
+            return Err(ProviderError::new(kind, "scripted search failure"));
+        }
         self.search_results
             .lock()
             .unwrap()
@@ -359,6 +401,13 @@ pub fn page(entries: Vec<BrowseEntry>, coverage: Coverage, cursor: Option<&str>)
 
 /// A registry holding one [`FakeProvider`] under `PROVIDER_TAG`.
 pub fn registry_with(provider: FakeProvider) -> Arc<ProviderRegistry> {
+    registry_with_arc(Arc::new(provider))
+}
+
+/// [`registry_with`] over a shared provider handle — cache-lane
+/// tests keep the `Arc` to read call counters and inject failures
+/// after registration.
+pub fn registry_with_arc(provider: Arc<FakeProvider>) -> Arc<ProviderRegistry> {
     let mut registry = ProviderRegistry::new();
     registry
         .register(
@@ -367,7 +416,7 @@ pub fn registry_with(provider: FakeProvider) -> Arc<ProviderRegistry> {
                 kind: provider.kind.clone(),
                 display_name: "fake".to_string(),
             },
-            Arc::new(provider),
+            provider,
         )
         .expect("register fake provider");
     Arc::new(registry)
@@ -380,6 +429,7 @@ pub fn app_with(provider: FakeProvider) -> SynvelisApp {
     app.set_library_backend(LibraryBackend {
         registry: registry_with(provider),
         principal: PrincipalId::new("test").unwrap(),
+        cache: None,
     });
     app
 }
@@ -455,6 +505,7 @@ pub fn app_with_local_provider(
     app.set_library_backend(LibraryBackend {
         registry: Arc::new(registry),
         principal: PrincipalId::new("test").unwrap(),
+        cache: None,
     });
     app.set_library_import(LibraryImportServices {
         store,
@@ -514,6 +565,7 @@ pub fn app_with_publisher(
     app.set_library_backend(LibraryBackend {
         registry: Arc::new(registry),
         principal: PrincipalId::new("test").unwrap(),
+        cache: None,
     });
     app.set_library_import(LibraryImportServices {
         store,
@@ -521,6 +573,34 @@ pub fn app_with_publisher(
         publisher,
     });
     (app, dir)
+}
+
+/// `SynvelisApp` with `provider` bound *through* a [`LibraryCache`]
+/// rooted at `<dir>/cache` under `policy` — the ALIB-CACHE-UX-1
+/// composition (synvelis#89). Returns the app, the shared cache
+/// handle (for stats/survival assertions), and the temp root.
+pub fn app_with_cache(
+    tag: &str,
+    provider: Arc<FakeProvider>,
+    policy: CachePolicy,
+) -> (SynvelisApp, Arc<LibraryCache>, std::path::PathBuf) {
+    let dir = std::env::temp_dir().join(format!(
+        "sv89-libcache-{tag}-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let cache =
+        Arc::new(LibraryCache::open(dir.join("cache"), policy).expect("open library cache"));
+    let mut app = SynvelisApp::new(BackendReport::available("gpui", "test-0.1".to_string()));
+    app.set_library_backend(LibraryBackend {
+        registry: registry_with_arc(provider),
+        principal: PrincipalId::new("test").unwrap(),
+        cache: Some(Arc::clone(&cache)),
+    });
+    (app, cache, dir)
 }
 
 /// `syn.library.visual{action:"open"}` → wire `view_id`.

@@ -38,7 +38,11 @@
 //! binds the real `LocalFolderProvider` backend so `syn.library.*`
 //! ops project live provider state; unset or unusable keeps the
 //! backend unbound and the ops answer their typed `unavailable`
-//! fault), and `SYNVELIS_ASSET_LIBRARY` (ALIB-05 native mount —
+//! fault), `SYNVELIS_LIBRARY_CACHE_DIR` (ALIB-CACHE-UX-1 — an
+//! existing-or-creatable folder binds the ALIB-03 `LibraryCache`
+//! over browse/search; unset keeps direct provider calls, unusable
+//! falls back to direct with a diagnostic), and
+//! `SYNVELIS_ASSET_LIBRARY` (ALIB-05 native mount —
 //! same truthy values open an `AssetLibrary` view through
 //! `syn.library.visual{action:"open"}` and mount the
 //! `syn.library.view` spec verbatim on its own window; unset keeps
@@ -327,13 +331,36 @@ fn asset_library_enabled() -> bool {
 /// `std::env` crosses into the library. `project.new`/`open`/`reload`
 /// rebind is the app's retained-binding mechanism's job, not
 /// repeated here.
+///
+/// ALIB-CACHE-UX-1 (synvelis#89): the provider id is derived from the
+/// canonical root (`provider_id_for_root`) so distinct library roots
+/// never share a catalog-cache key — the previous fixed
+/// `ProviderId::new(1)` would have collided every root onto one
+/// cache entry. `SYNVELIS_LIBRARY_CACHE_DIR` opts into the ALIB-03
+/// [`LibraryCache`]: unset keeps the exact direct provider path;
+/// set-but-unusable logs a diagnostic and falls back to direct mode —
+/// a bad cache path must not take browse down with it.
 fn compose_library_backend(app: &mut SynvelisApp) {
     let Some(dir) = std::env::var_os("SYNVELIS_LIBRARY_DIR") else {
         return;
     };
     let root = PathBuf::from(&dir);
-    let id = synvelis_library::ProviderId::new(1);
-    let provider = match synvelis_library::LocalFolderProvider::new(id, &root) {
+    // Canonicalize once: the provider id hashes this spelling and
+    // `LocalFolderProvider` re-canonicalizes idempotently, so env
+    // aliases of one folder share one cache identity.
+    let canonical = match root.canonicalize() {
+        Ok(path) => path,
+        Err(e) => {
+            eprintln!(
+                "synvelis-native: SYNVELIS_LIBRARY_DIR {} is not a usable local folder: {e}",
+                root.display()
+            );
+            tracing::error!(root = %root.display(), error = %e, "library provider root unusable — backend unbound");
+            return;
+        }
+    };
+    let id = synvelis_app::provider_id_for_root(&canonical);
+    let provider = match synvelis_library::LocalFolderProvider::new(id, &canonical) {
         Ok(provider) => provider,
         Err(e) => {
             eprintln!(
@@ -358,11 +385,30 @@ fn compose_library_backend(app: &mut SynvelisApp) {
         tracing::error!(error = %e, "library provider registration failed — backend unbound");
         return;
     }
+    let cache = std::env::var_os("SYNVELIS_LIBRARY_CACHE_DIR").and_then(|cache_dir| {
+        let cache_dir = PathBuf::from(cache_dir);
+        match synvelis_library::LibraryCache::open(
+            &cache_dir,
+            synvelis_library::CachePolicy::default(),
+        ) {
+            Ok(cache) => Some(Arc::new(cache)),
+            Err(e) => {
+                eprintln!(
+                    "synvelis-native: SYNVELIS_LIBRARY_CACHE_DIR {} could not be opened: {e} — library browse runs uncached",
+                    cache_dir.display()
+                );
+                tracing::error!(dir = %cache_dir.display(), error = %e, "library cache open failed — direct browse fallback");
+                None
+            }
+        }
+    });
+    let cached = cache.is_some();
     app.set_library_backend(synvelis_workspace::LibraryBackend {
         registry: Arc::new(registry),
         principal: synvelis_library::PrincipalId::new("user").expect("static principal id"),
+        cache,
     });
-    tracing::info!(root = %root.display(), "library provider backend bound");
+    tracing::info!(root = %root.display(), cached, "library provider backend bound");
 }
 
 /// ALIB-05 (synvelis#89): binds the verified-import ports

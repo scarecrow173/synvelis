@@ -731,3 +731,123 @@ view-local state は混線させない。
   ledger 永続化は synvelis#643 系の別 slice。
 - `run-app-native`/`sv_os_real` interactive lane は
   本 slice では実行しない（Coordinator gate）。
+
+## ALIB-CACHE-UX-1 catalog cache lane（2026-12-13 追記 / synvelis#89 ALIB-03 consumer wiring）
+
+ALIB-03（synvelis#87）で実装済みの `LibraryCache` を
+Browser/Import UX の catalog browse/search 経路へ接続する
+slice。cache はこれまで tests でしか使われず、workspace は
+browse/search を provider へ直接呼んでいたため、親仕様
+`docs/specs/asset-library.md` の「paging/往復で再スキャン
+しない」「offline/stale の最後の索引表示」を製品経路で
+満たせていなかった。本 lane は `LibraryBackend.cache` →
+`LibraryViewModel` → `catalog_browse`/`catalog_search`
+dispatch、`CatalogFetchMode::{Normal,ForceRefresh}` による
+`browse.refresh` の revalidation 意味保持、provider
+identity の canonical-root 導出、credential resolver 交換時
+の principal retire を headless に固定する。
+
+### Rules（cache lane）
+
+- Rule: `LibraryBackend.cache: Option<Arc<LibraryCache>>`
+  が bind されているとき、cache 適格 provider
+  （`ProviderKind::ProjectAssets` 以外）の browse/search は
+  `LibraryCache::browse_with_mode`/`search_with_mode` 経由で
+  catalog index を引く。`CacheError::Provider` は既存
+  `fail_provider` へ verbatim 写像し、cache internal/IO
+  failure は `LibraryReason::Internal` + `cache-*` kind
+  tag の typed fault であって provider fault を捏造しない。
+- Rule: `cache: None`（`SYNVELIS_LIBRARY_CACHE_DIR` 未設定、
+  または `LibraryCache::open` 失敗の typed diagnostic 付き
+  fallback）は従来の direct provider 呼出を完全に維持する
+  — `browse.refresh` を含む全 listing が provider へ届き、
+  cache open 失敗で browse 全体を不可用にしない。
+- Rule: `browse.refresh` は明示的 revalidation gesture で
+  あり `CatalogFetchMode::ForceRefresh` — TTL 内でも
+  fresh-hit を bypass して provider walk し、失敗時は既存
+  aged snapshot fallback（`offline-cached`/`stale`）を使う。
+  `CatalogGeneration` bump で refresh してはならない
+  （generation は caller-pinned key で、bump は offline
+  fallback の aged snapshot を失わせる）。cursor
+  continuation（`browse.more`・search cursor）は refresh
+  しない — cursor page は index から serve され provider
+  call を増やさない。
+- Rule: `ProviderKind::ProjectAssets` は cache 対象外 —
+  catalog revision が live project session の所有で
+  generation ownership が未設計のため direct path を維持
+  する（cache bypass の明示固定）。
+- Rule: provider connection identity は
+  `SYNVELIS_LIBRARY_DIR` の canonical root から sha2 で
+  derive した stable `ProviderId`（`provider_id_for_root`）
+  — root ごとに cache key が分かれ、固定
+  `ProviderId::new(1)` の key 衝突を解消する。
+- Rule: `SynvelisApp::set_credential_resolver` による
+  credential resolver 交換は `LibraryCache::
+  credentials_changed(principal)` を呼び、credential
+  epoch bump + 当該 principal の catalog/preview entry を
+  retire する（保守的 invalidation — resolver の値等価
+  比較は行わない。epoch は in-memory で、closed-app の
+  credential 変更は #91 の実 credential lane まで不可視）。
+
+### Examples（cache lane、headless）
+
+- `catalog_force_refresh_rewalks_within_ttl` /
+  `catalog_force_refresh_never_bumps_generation_or_loses_
+  fallback` /
+  `catalog_force_refresh_mode_ignores_cursor_continuation`
+  （`synvelis-library/tests/cache.rs`）— forced
+  revalidation が TTL 内 walk・generation 不変・aged
+  fallback 保持・cursor 非 refresh を固定。
+- `catalog_cache_hit_skips_walk_and_refresh_rewalks` /
+  `catalog_cache_exempts_project_assets_provider`
+  （`library_ui.rs` unit、`library_ui::tests`）— Normal-mode
+  list が fresh index を serve して provider `browse`
+  call を増やさず、`browse.refresh` が TTL 内で re-walk、
+  `ProjectAssets` kind が cache bound でも direct path を
+  維持することを固定。
+- `fresh_hit_serves_index_without_provider_walk`
+  （`tests/library_cache.rs`）— browse+search の fresh hit
+  で provider call counter が不変、`search.clear` の
+  Normal re-list も walk しない。
+- `forced_refresh_rewalks_within_ttl`（同 file）—
+  `browse.refresh` が browse/search 双方の index を TTL
+  内で re-walk する。
+- `cursor_continuation_serves_from_index_without_provider_
+  walk`（同 file）— 66 entry index の view page 継続が
+  provider call を増やさない。
+- `offline_refresh_serves_offline_cached_snapshot` /
+  `transient_refresh_serves_stale_snapshot`（同 file）—
+  TTL 経過後の provider offline/transient で
+  `offline-cached`/`stale` coverage tag + snapshot entries
+  を typed に投影し fault を立てない。
+- `denied_refresh_is_typed_fault_and_retires_index`
+  （同 file）— `permission-denied`/`auth-expired` が
+  snapshot lane に collapse せず typed fault になり、
+  cache entry が retire される。
+- `uncached_backend_preserves_direct_browse`（同 file）—
+  `cache: None` で全 listing gesture が provider へ届く
+  現行動作。
+- `provider_switch_isolates_cache_keys`（同 file）—
+  provider id 別の cache key 分離。
+- `credential_replacement_retires_principal_catalog`
+  （同 file）— resolver 交換で principal catalog が
+  retire され次の Normal fetch が re-walk。
+- `project_reload_rebind_keeps_cache_handle`（同 file）—
+  `project.new` 後の backend rebind で `Arc<LibraryCache>`
+  が生存し fresh hit を継続。
+- `provider_id_for_root` unit tests（`synvelis-app`
+  `src/library_provider.rs`）— distinct root → distinct
+  id・canonical spelling 収束・legacy 固定 id 非再利用。
+
+### Non-goals（cache lane・deferred 継続）
+
+- preview byte の `LibraryCache` 経由・verified 化 —
+  ALIB-03/#87 領域のまま deferred。
+- `SYNVELIS_LIBRARY_CACHE_DIR` 未設定時の cache 無し
+  direct 動作は現行維持 — cache 有効化は明示 opt-in で、
+  open 失敗は typed diagnostic を残して direct fallback
+  する（browse を不可用にしない）。
+- OS credential store・実 credential 変更の検知 —
+  synvelis#91。
+- `run-app-native`/`sv_os_real` interactive lane —
+  Coordinator gate。

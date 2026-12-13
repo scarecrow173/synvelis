@@ -17,14 +17,14 @@ use std::time::Duration;
 use common::*;
 use synvelis_library::{
     AccessMode, AssetProvider, Availability, BrowseEntry, BrowsePage, BrowseRequest, BrowseScope,
-    ByteRange, CacheError, CachePolicy, CacheStats, Capability, CatalogGeneration, CatalogQuery,
-    Coverage, EntryFacts, EntryKind, FetchClaims, FetchCompletion, FetchSlot, FilterSpec,
-    IndexCompleteness, IndexPartialReason, IndexStatus, LibraryCache, LibraryEvent,
-    LibraryEventKind, LibraryEventSink, LibraryGeneration, LocalFolderProvider, ObjectIdentity,
-    ObservedAt, PinCapability, PinProof, PinnedAssetRef, PinnedRead, PreviewFormat, PreviewPlan,
-    PreviewRequest, ProviderCapabilities, ProviderContext, ProviderError, ProviderErrorKind,
-    ProviderId, ProviderKind, RemoteAssetRef, RetireReason, RevisionKey, RtEventQueue, SearchQuery,
-    SortSpec, SuppressingSink, UnsupportedReason, VerificationPolicy,
+    ByteRange, CacheError, CachePolicy, CacheStats, Capability, CatalogFetchMode,
+    CatalogGeneration, CatalogQuery, Coverage, EntryFacts, EntryKind, FetchClaims, FetchCompletion,
+    FetchSlot, FilterSpec, IndexCompleteness, IndexPartialReason, IndexStatus, LibraryCache,
+    LibraryEvent, LibraryEventKind, LibraryEventSink, LibraryGeneration, LocalFolderProvider,
+    ObjectIdentity, ObservedAt, PinCapability, PinProof, PinnedAssetRef, PinnedRead, PreviewFormat,
+    PreviewPlan, PreviewRequest, ProviderCapabilities, ProviderContext, ProviderError,
+    ProviderErrorKind, ProviderId, ProviderKind, RemoteAssetRef, RetireReason, RevisionKey,
+    RtEventQueue, SearchQuery, SortSpec, SuppressingSink, UnsupportedReason, VerificationPolicy,
 };
 
 // ---------------------------------------------------------------------------
@@ -734,6 +734,176 @@ fn catalog_credential_change_invalidates() {
     cache.revoke_principal(&cx.principal).expect("revoke");
     assert_eq!(stats(&cache).catalog_entries, 0);
     assert_eq!(stats(&cache).preview_entries, 0);
+}
+
+#[test]
+fn catalog_force_refresh_rewalks_within_ttl() {
+    // ALIB-CACHE-UX-1 (synvelis#89): `ForceRefresh` is the
+    // `browse.refresh` semantic — it bypasses a TTL-fresh hit and
+    // re-walks the provider, then commits a new index instance.
+    let fixture = Arc::new(Fixture::new(23).with_entries(&["a", "b", "c"]));
+    let (_tree, cache) = open_cache("cat-force", CachePolicy::default());
+    let cx = cx();
+
+    cache
+        .browse(&*fixture, &browse_req_limit(2), CatalogGeneration(0), &cx)
+        .expect("initial");
+    assert_eq!(fixture.calls().0, 1);
+
+    // A cursor minted against the first index instance.
+    let pre_refresh_cursor = {
+        let mut req = browse_req_limit(1);
+        req.cursor = None;
+        let page = cache
+            .browse(&*fixture, &req, CatalogGeneration(0), &cx)
+            .expect("cursor source");
+        page.next_cursor.clone().expect("cursor")
+    };
+
+    // Normal mode on the fresh index is a hit — no provider call.
+    let _ = cache
+        .browse(&*fixture, &browse_req_limit(2), CatalogGeneration(0), &cx)
+        .expect("hit");
+    assert_eq!(fixture.calls().0, 1);
+
+    // The provider's contents change — the forced re-walk commits a
+    // new index *instance* (fresh `index_fp`), which is what retires
+    // cursors minted against the previous payload.
+    fixture.edit(|st| st.entries.push(entry("d")));
+
+    // ForceRefresh re-walks even though the index is TTL-fresh.
+    let page = cache
+        .browse_with_mode(
+            &*fixture,
+            &browse_req_limit(2),
+            CatalogGeneration(0),
+            CatalogFetchMode::ForceRefresh,
+            &cx,
+        )
+        .expect("forced");
+    assert_eq!(fixture.calls().0, 2, "forced refresh must re-walk");
+    assert_eq!(page.entries.len(), 2);
+    assert_eq!(
+        stats(&cache).catalog_entries,
+        1,
+        "refresh replaces, not adds"
+    );
+
+    // The rebuilt index mints a new instance — the pre-refresh
+    // cursor is stale, exactly like a provider-side rebuild.
+    let mut req = browse_req_limit(2);
+    req.cursor = Some(pre_refresh_cursor);
+    let err = cache
+        .browse(&*fixture, &req, CatalogGeneration(0), &cx)
+        .expect_err("pre-refresh cursor");
+    assert!(matches!(
+        err,
+        CacheError::Provider(e) if e.kind() == ProviderErrorKind::CursorInvalid
+    ));
+    assert_eq!(fixture.calls().0, 2, "stale cursor never reaches provider");
+
+    // Search honors the same mode.
+    let query = SearchQuery {
+        text: "a".to_owned(),
+        scope: BrowseScope::Root,
+        page_limit: 10,
+        cursor: None,
+    };
+    cache
+        .search(&*fixture, &query, CatalogGeneration(0), &cx)
+        .expect("search initial");
+    assert_eq!(fixture.calls().1, 1);
+    let _ = cache
+        .search_with_mode(
+            &*fixture,
+            &query,
+            CatalogGeneration(0),
+            CatalogFetchMode::ForceRefresh,
+            &cx,
+        )
+        .expect("search forced");
+    assert_eq!(fixture.calls().1, 2, "forced search must re-walk");
+}
+
+#[test]
+fn catalog_force_refresh_never_bumps_generation_or_loses_fallback() {
+    // The refresh path must keep the caller-pinned generation: the
+    // aged snapshot stays reachable under the *same* key, so an
+    // offline forced refresh still serves `OfflineCached`.
+    let fixture = Arc::new(Fixture::new(24).with_entries(&["a", "b"]));
+    let policy = CachePolicy {
+        catalog_ttl: Duration::ZERO,
+        ..CachePolicy::default()
+    };
+    let (_tree, cache) = open_cache("cat-force-offline", policy);
+    let cx = cx();
+
+    cache
+        .browse(&*fixture, &browse_req_limit(10), CatalogGeneration(7), &cx)
+        .expect("initial");
+    fixture.edit(|st| st.catalog_err = Some(ProviderErrorKind::Offline));
+    let page = cache
+        .browse_with_mode(
+            &*fixture,
+            &browse_req_limit(10),
+            CatalogGeneration(7),
+            CatalogFetchMode::ForceRefresh,
+            &cx,
+        )
+        .expect("offline forced refresh serves aged snapshot");
+    assert_eq!(page.coverage, Coverage::OfflineCached);
+    assert_eq!(page.entries.len(), 2);
+    // Same key — the aged index was *not* swept by a generation bump.
+    assert_eq!(stats(&cache).catalog_entries, 1);
+
+    // Denials still retire the principal on the forced path.
+    fixture.edit(|st| {
+        st.catalog_err = Some(ProviderErrorKind::PermissionDenied);
+    });
+    let err = cache
+        .browse_with_mode(
+            &*fixture,
+            &browse_req_limit(10),
+            CatalogGeneration(7),
+            CatalogFetchMode::ForceRefresh,
+            &cx,
+        )
+        .expect_err("denied forced refresh");
+    assert!(matches!(
+        err,
+        CacheError::Provider(e) if e.kind() == ProviderErrorKind::PermissionDenied
+    ));
+    assert_eq!(stats(&cache).catalog_entries, 0);
+}
+
+#[test]
+fn catalog_force_refresh_mode_ignores_cursor_continuation() {
+    // Cursor pages never refresh — `ForceRefresh` on a cursor
+    // request is a no-op mode: the page is sliced from the pinned
+    // index instance with zero provider calls.
+    let fixture = Arc::new(Fixture::new(25).with_entries(&["a", "b", "c"]));
+    let (_tree, cache) = open_cache("cat-force-cursor", CachePolicy::default());
+    let cx = cx();
+
+    let page = cache
+        .browse(&*fixture, &browse_req_limit(2), CatalogGeneration(0), &cx)
+        .expect("page1");
+    assert_eq!(fixture.calls().0, 1);
+    let cursor = page.next_cursor.clone().expect("cursor");
+
+    let mut req = browse_req_limit(2);
+    req.cursor = Some(cursor);
+    let page2 = cache
+        .browse_with_mode(
+            &*fixture,
+            &req,
+            CatalogGeneration(0),
+            CatalogFetchMode::ForceRefresh,
+            &cx,
+        )
+        .expect("cursor page");
+    assert_eq!(fixture.calls().0, 1, "cursor continuation must not refresh");
+    assert_eq!(page2.entries.len(), 1);
 }
 
 #[test]

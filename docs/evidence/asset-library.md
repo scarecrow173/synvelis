@@ -18,7 +18,7 @@ WebDAV は `tests/webdav.rs` + in-process fixture（`TcpListener` で request �
 
 ALIB-07 は Case ID 別 matrix（LIB-* 42 class）で Expected/Observed/Status を記録し、git 3 件・webdav 9 件・import 2 件（slice1）+ import 4 件（slice2: verify/publish/commit 相 cancel + subprocess crash 2 point）を追加した（synvelis#91）。
 
-ALIB-03 は scripted provider fixture（online/offline/permission/auth-expired/search-unsupported/truncated/gated slow stream/per-principal preview bytes/open-stream counter）と `stats_alloc` Region による RT alloc 計測を計画したが、plan/task は in-progress で実施記録はない（synvelis#87）。
+ALIB-03 は scripted provider fixture（online/offline/permission/auth-expired/search-unsupported/truncated/gated slow stream/per-principal preview bytes/open-stream counter）と `stats_alloc` Region による RT alloc 計測を計画したが、plan/task は in-progress で実施記録はない（synvelis#87）。（追記 2026-12-13: 本記述は当時の計画状態の記録。ALIB-03 は synvelis#87 で `synvelis-library::LibraryCache`（catalog index・coverage/principal 世代・cancel・byte budget）として実装済み・Close しており、Browser/Import UX への consumer wiring は synvelis#89 ALIB-CACHE-UX-1 で実施した。preview byte の cache 経由は引き続き deferred。）
 
 asset-library（synvelis#9）は case ledger に LIB-* case → fixture/oracle/Owner/mode/layer/expected-observed/status/diagnostic/link を配置し、実装 case は `NotRun`、docs 検証 case のみ実行結果を記録する方針である（synvelis#9）。
 
@@ -100,4 +100,4 @@ doc graph の pre-existing findings として、repo 全体に legacy invalid-id
 
 ## 出処
 
-この記録の由来となった Issue は以下のとおりである。ALIB-01 Asset Provider 基準契約（synvelis#85）、ALIB-02 Streaming Verified Import・v5 互換（synvelis#86）、ALIB-03 Catalog/Preview Cache（synvelis#87、計画のみ）、ALIB-04 Git Remote Provider（synvelis#88）と Git LFS remote fetch（synvelis#331）、ALIB-05 Browser/Import UX（synvelis#89）、ALIB-06 WebDAV Provider（synvelis#90）、ALIB-07 Fault Matrix・import cancel（synvelis#91）、および製品レベル Asset Library 設計契約（synvelis#9）である。containment 修復の検証は ruviform#398（PR401）・ruviform#409（PR412）に対応し、https LFS transport は synvelis#521 に関連する。
+この記録の由来となった Issue は以下のとおりである。ALIB-01 Asset Provider 基準契約（synvelis#85）、ALIB-02 Streaming Verified Import・v5 互換（synvelis#86）、ALIB-03 Catalog/Preview Cache（synvelis#87。catalog cache は実装済み、preview byte 経由は deferred）、ALIB-04 Git Remote Provider（synvelis#88）と Git LFS remote fetch（synvelis#331）、ALIB-05 Browser/Import UX（synvelis#89）、ALIB-06 WebDAV Provider（synvelis#90）、ALIB-07 Fault Matrix・import cancel（synvelis#91）、および製品レベル Asset Library 設計契約（synvelis#9）である。containment 修復の検証は ruviform#398（PR401）・ruviform#409（PR412）に対応し、https LFS transport は synvelis#521 に関連する。

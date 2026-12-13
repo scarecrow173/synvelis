@@ -55,6 +55,22 @@ const INDEX_FORMAT: u32 = 1;
 #[serde(transparent)]
 pub struct CatalogGeneration(pub u64);
 
+/// How a catalog call treats a TTL-fresh cached index.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub enum CatalogFetchMode {
+    /// Serve a fresh index without a provider call — the default.
+    #[default]
+    Normal,
+    /// Bypass the fresh-hit path and re-walk the provider — the
+    /// `browse.refresh` semantic. A provider failure still falls back
+    /// to the aged snapshot through the usual degradation rules, and
+    /// the caller-pinned generation is *not* bumped: bumping would
+    /// forfeit the fallback (the new generation misses the aged
+    /// index) and is not what refresh means. Cursor continuations
+    /// never refresh regardless of mode.
+    ForceRefresh,
+}
+
 /// What a catalog index covers — browse sort/filter or a search text.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "query", rename_all = "kebab-case", deny_unknown_fields)]
@@ -181,9 +197,10 @@ struct CacheCursorPayload {
     v: u8,
     /// Catalog key fingerprint the cursor belongs to.
     key_fp: String,
-    /// Fingerprint of the exact `index.json` instance — invalidated
-    /// when the index is rebuilt (survives restarts via the
-    /// sidecar).
+    /// Fingerprint of the exact `index.json` payload — invalidated
+    /// when a rebuild produces different content (a byte-identical
+    /// rebuild keeps the same instance token; survives restarts via
+    /// the sidecar).
     index_fp: String,
     /// Entries already emitted.
     offset: u64,
@@ -314,6 +331,23 @@ impl LibraryCache {
         generation: CatalogGeneration,
         cx: &ProviderContext,
     ) -> Result<BrowsePage, CacheError> {
+        self.browse_with_mode(provider, req, generation, CatalogFetchMode::Normal, cx)
+    }
+
+    /// [`Self::browse`] with an explicit [`CatalogFetchMode`] —
+    /// [`CatalogFetchMode::ForceRefresh`] re-walks the provider even
+    /// when a TTL-fresh index exists (explicit user refresh).
+    ///
+    /// # Errors
+    /// Same surface as [`Self::browse`].
+    pub fn browse_with_mode(
+        &self,
+        provider: &dyn AssetProvider,
+        req: &BrowseRequest,
+        generation: CatalogGeneration,
+        mode: CatalogFetchMode,
+        cx: &ProviderContext,
+    ) -> Result<BrowsePage, CacheError> {
         let key = self.key_for(
             provider.id(),
             req.scope.clone(),
@@ -324,7 +358,14 @@ impl LibraryCache {
             generation,
             cx,
         );
-        self.catalog_page(provider, &key, req.page_limit, req.cursor.as_ref(), cx)
+        self.catalog_page(
+            provider,
+            &key,
+            req.page_limit,
+            req.cursor.as_ref(),
+            mode,
+            cx,
+        )
     }
 
     /// Serves one page of `query`'s provider-side search from the
@@ -340,6 +381,22 @@ impl LibraryCache {
         generation: CatalogGeneration,
         cx: &ProviderContext,
     ) -> Result<BrowsePage, CacheError> {
+        self.search_with_mode(provider, query, generation, CatalogFetchMode::Normal, cx)
+    }
+
+    /// [`Self::search`] with an explicit [`CatalogFetchMode`] — same
+    /// fresh-hit bypass semantics as [`Self::browse_with_mode`].
+    ///
+    /// # Errors
+    /// Same surface as [`Self::search`].
+    pub fn search_with_mode(
+        &self,
+        provider: &dyn AssetProvider,
+        query: &SearchQuery,
+        generation: CatalogGeneration,
+        mode: CatalogFetchMode,
+        cx: &ProviderContext,
+    ) -> Result<BrowsePage, CacheError> {
         let key = self.key_for(
             provider.id(),
             query.scope.clone(),
@@ -349,7 +406,14 @@ impl LibraryCache {
             generation,
             cx,
         );
-        self.catalog_page(provider, &key, query.page_limit, query.cursor.as_ref(), cx)
+        self.catalog_page(
+            provider,
+            &key,
+            query.page_limit,
+            query.cursor.as_ref(),
+            mode,
+            cx,
+        )
     }
 
     /// Read-only index status — no provider call, no build.
@@ -417,13 +481,14 @@ impl LibraryCache {
     }
 
     /// Shared page path for `browse`/`search`: fresh hit → serve;
-    /// miss/expired → single-flight build then serve.
+    /// miss/expired/`ForceRefresh` → single-flight build then serve.
     fn catalog_page(
         &self,
         provider: &dyn AssetProvider,
         key: &CatalogCacheKey,
         page_limit: u32,
         cursor: Option<&OpaquePageCursor>,
+        mode: CatalogFetchMode,
         cx: &ProviderContext,
     ) -> Result<BrowsePage, CacheError> {
         if page_limit == 0 {
@@ -445,10 +510,13 @@ impl LibraryCache {
             return self.serve_cursor_page(&key_fp, meta, cursor, page_limit);
         }
 
-        // Fresh hit — no provider call. A corrupt payload already
-        // retired the entry inside `load_index`; fall through to a
-        // rebuild.
-        if let Some(meta) = meta.as_ref().filter(|m| !m.expired(now))
+        // Fresh hit — no provider call. `ForceRefresh` skips this
+        // path and re-walks below; cursor pages already returned
+        // above and never refresh either way. A corrupt payload
+        // already retired the entry inside `load_index`; fall
+        // through to a rebuild.
+        if mode == CatalogFetchMode::Normal
+            && let Some(meta) = meta.as_ref().filter(|m| !m.expired(now))
             && let Some(record) = self.load_index(meta)
         {
             self.core.note_hit();
