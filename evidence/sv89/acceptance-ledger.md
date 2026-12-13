@@ -470,10 +470,13 @@ provider 受入（#91）に昇格しない。
 | same-key in-flight dedup | 同一 deterministic `import:<tagged>` key の in-flight retry は dedup され、二重 worker を起こさない | `same_key_targeted_retry_dedups_in_flight_without_duplicate_worker`（duplicate ack `in-flight`・publisher entry 1 回・ledger entry 1 件・最終 commit 1 回） | Pass-measured (headless) |
 | in-flight rebase race rejection | same ledger key が non-Done の間は `import.rebase` を受理せず、worker の古い in-memory manifest が受理済み revision を上書きしない。job 終了後の rebase+retry だけが収束する | `inflight_rebase_is_rejected_and_post_done_rebase_still_converges`（in-flight ack・manifest expected revision 不変・stale terminal・post-Done rebase で 1 commit） | Pass-measured (headless) |
 | restored corrupt interrupted jobs | corrupt manifest を持つ restored non-commit/commit-pending job は sidecar claim や lenient row presence だけで `Recoverable`/resumable を主張しない | `restored_noncommit_job_with_corrupt_manifest_is_not_resumable`・`restored_commit_pending_job_with_corrupt_manifest_is_not_resumable`（両方で restored terminal `failed{interrupted}`・`manifest_valid:false`・`targeted_retry:false`）+ sv646 `pending_commit_without_manifest_is_not_resumable` / `pending_commit_unreadable_manifest_is_not_resumable` | Pass-measured (headless) |
-| already-applied idempotent reuse | applied import の targeted retry は `reused:true` receipt のみで project mutation を重複させず、unrelated edit 後でも receipt revision は現在 live revision ではなく元の commit revision を示す | `already_applied_targeted_retry_only_reuses_receipt`（asset/source identity 維持・counts/live revision が retry で不変・receipt revision=first commit revision）+ library `replay_same_import_is_idempotent` | Pass-measured (headless) |
+| already-applied idempotent reuse | applied import の targeted retry は `reused:true` receipt のみで project mutation を重複させず、schema v18 row では receipt revision が記録済みの元の commit revision、legacy row では unknown/null を示す | `already_applied_targeted_retry_only_reuses_receipt`（asset/source identity 維持・counts/live revision が retry で不変・receipt revision=first commit revision）+ library `replay_same_import_is_idempotent` / `pre_v18_applied_import_migrates_to_unknown_revision_and_replay_stays_honest` | Pass-measured (headless) |
 | strict recovery-read API | library が validated manifest から import id/pin/target/expected revision/reserved ids/digest evidence を再構成し、missing/corrupt/foreign-id/unknown-format を typed に分ける | `recovery_read_returns_the_validated_manifest_intent`（target 付き round-trip・reserved ids/digest/byte length assert）・`recovery_read_has_typed_missing_corrupt_foreign_and_unknown_format_failures` | Pass-measured (headless) |
-| corrupt-but-parseable pin relationships | measured digest と pin digest hint/content-hash proof/content-addressed object identity、byte length と expected size の矛盾は strict read と pipeline 消費の両方で拒否される | `recovery_read_rejects_pin_digest_size_and_identity_mismatches`・`published_manifest_cannot_substitute_another_valid_blob`（valid な別 store blob Q を指す Published manifest が commit せず `Corrupt`） | Pass-measured (library) |
-| pre-commit blob byte verification | Published+ resume は content-addressed path の存在だけで commit せず、参照 blob bytes を digest/byte length で再検証する。bitrot や wrong occupant は commit しない | `published_blob_bitrot_is_reverified_before_commit`（Published blob bitrot → `IntegrityMismatch`・no commit）+ 既存 `existing_blob_mismatch_is_integrity_error` | Pass-measured (library) |
+| corrupt-but-parseable pin relationships | measured digest と pin digest hint/content-hash proof、byte length と expected size の矛盾は strict read と pipeline 消費の両方で拒否される。object identity は provider-opaque で digest evidence に再解釈しない | `recovery_read_rejects_pin_digest_and_size_mismatches`・`published_manifest_cannot_substitute_another_valid_blob`（valid な別 store blob Q を指す Published manifest が commit せず `Corrupt`）・unknown field fail-closed regression | Pass-measured (library) |
+| pre-commit blob byte verification | Published+ resume は content-addressed path の存在だけで commit せず、参照 blob bytes を digest/byte length で再検証する。bitrot や wrong occupant は commit しない。cost は retry/commit ごとに O(blob size) | `published_blob_bitrot_is_reverified_before_commit`（Published blob bitrot → `IntegrityMismatch`・no commit）+ 既存 `existing_blob_mismatch_is_integrity_error` | Pass-measured (library) |
+| live object identity equality | object identity は provider-opaque だが、pin・fetch claims/receipt の byte-for-byte equality は live path で強制する。mismatch は typed failure で commit/project mutation を作らない | `first_import_rejects_provider_object_identity_mismatch`（`IntegrityMismatch`・no applied import・no staged `source.bin`） | Pass-measured (library) |
+| manifestless replay blob evidence | committed staging GC で manifest が無い replay は、成功 receipt の前に blob bytes を verify し、missing blob は staged bytes から repair して再検証し、bitrot は成功 receipt にしない。materialization evidence を default `Reused` で捏造しない | `manifestless_replay_after_gc_reuses_verified_blob_and_recorded_revision`・`manifestless_replay_after_gc_repairs_missing_blob_before_reuse_receipt`・`manifestless_replay_after_gc_rejects_bitrotted_blob` | Pass-measured (library) |
+| pre-v18 applied-import migration | schema v18 は `AppliedImport.commit_revision: Option<u64>` を記録し、legacy row は `None` に migrate する。replay は live revision や manifest base revision + 1 を元の commit revision として捏造しない | `pre_v18_applied_import_migrates_to_unknown_revision_and_replay_stays_honest`（migration 後 row `None`・replay revision `None`・project mutation 無し）+ project `alib02_digest` migration assertion | Pass-measured (library/project) |
 
 ### 既知の未カバー・residual（targeted recovery lane・正直記録）
 
@@ -483,15 +486,23 @@ provider 受入（#91）に昇格しない。
   library suite 既存の subprocess crash regression は通過したが、
   それを本 slice の app-level real-kill 受入に昇格しない。
 - strict reader は manifest identity・format・stage/digest/
-  publish evidence・pin が提供する digest/size/object identity
-  consistency を検証する。reader 自身は blob byte を読まないが、
+  publish evidence・pin が提供する digest/size consistency を検証
+  する。object identity は provider-opaque で、sha256 形でも digest
+  evidence に再解釈しない。reader 自身は blob byte を読まないが、
   `import_verified` は manifest 消費境界で同じ strict validation
-  を行い、Published+ resume の commit 前に参照 blob bytes を
-  digest/byte length で再検証する。pin が content digest を提供
-  しない provider では、manifest 全体を内部矛盾なく書き換える
-  改ざんを区別する材料がない。この場合の byte verification は
-  「blob が manifest の claim と一致する」ことだけを示し、
-  manifest の真正性を示さない。
+  を行い、commit/reuse receipt 前に参照 blob bytes を digest/byte
+  length で再検証する。この digest evidence が検出するのは
+  manifest 内部の不一致と blob mismatch であり、manifest の真正性
+  ではない。manifest は mutable な recovery authority なので、
+  digest/size/object identity を含む全体を内部矛盾なく書き換えた
+  改ざんは区別できない。byte verification は「参照 blob がその
+  manifest の claim と一致する」ことだけを示す。
+- byte verification は retry/commit ごとに O(blob size) の re-read
+  cost を持つ。`ImportManifest` は `deny_unknown_fields` であり、
+  additive layout 変更は silent drop せず `format_version` を
+  上げる。`LibraryViewModel::apply` の direct caller は ledger を
+  見ないため、in-flight rebase exclusion は app op boundary が
+  所有する。
 - ViewSpec 上の generic retry button は legacy untargeted action
   のままである。restart 後の target 推測は行わず、consumer は
   `syn.library.imports` の explicit `import_id` を `import.retry`

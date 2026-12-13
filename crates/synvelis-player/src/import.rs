@@ -127,6 +127,8 @@ pub struct CommitImport {
     pub source_id: SourceId,
     /// Verified content digest.
     pub content_hash: String,
+    /// Revision this operation records for its successful commit.
+    pub commit_revision: u64,
 }
 
 impl Operation for CommitImport {
@@ -174,6 +176,7 @@ impl Operation for CommitImport {
                 content_hash: self.content_hash.clone(),
                 asset_id: self.asset_id,
                 source_id: self.source_id,
+                commit_revision: Some(self.commit_revision),
             },
         );
         Ok(())
@@ -537,15 +540,25 @@ pub fn import_local(
     }
 
     // ---- stage: expected-revision project mutation --------------------
+    let expected_revision = controller.live_revision();
+    let commit_revision =
+        expected_revision
+            .0
+            .checked_add(1)
+            .ok_or_else(|| ImportError::Orphaned {
+                digest: manifest.digest.clone(),
+                detail: "commit revision is unrepresentable".into(),
+            })?;
     let op = CommitImport {
         import_id: manifest.import_id,
         asset_id: manifest.asset_id,
         source_id: manifest.source_id,
         content_hash: manifest.digest.clone(),
+        commit_revision,
     };
     let revision = controller
         .apply(Command {
-            expected_revision: controller.live_revision(),
+            expected_revision,
             op,
         })
         .map_err(|e| ImportError::Orphaned {

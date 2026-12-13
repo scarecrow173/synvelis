@@ -168,8 +168,11 @@ pub enum DirectorySync {
 /// `<staging_root>/import-<id>/import-manifest.json`.
 ///
 /// Written atomically at every stage transition; a crash at any
-/// point resumes from the last recorded stage.
+/// point resumes from the last recorded stage. Unknown fields are
+/// rejected: additive manifest changes must advance `format_version`
+/// rather than being silently dropped at this integrity boundary.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ImportManifest {
     /// Manifest format version.
     pub format_version: u32,
@@ -537,9 +540,10 @@ pub struct BlobImportReceipt {
 #[derive(Clone, Debug)]
 pub struct CommitReceipt {
     /// Revision returned by `ProjectController::apply` for the original
-    /// commit. Reused replays reconstruct that same revision rather
-    /// than reporting the current live revision.
-    pub revision: ProjectRevision,
+    /// commit. `None` is honest unknown revision evidence on a reused
+    /// pre-v18 applied-import row; replay never substitutes the current
+    /// live revision or a retry-time reconstruction for missing history.
+    pub revision: Option<ProjectRevision>,
     /// Registered asset.
     pub asset_id: AssetId,
     /// Registered source.
@@ -859,9 +863,12 @@ fn recovery_corrupt(import_id: ImportId, detail: impl Into<String>) -> ImportRec
     }
 }
 
-/// Validates every digest/size/object relationship the pin itself
-/// makes objective. Pins without content-digest evidence cannot prove
-/// a coherent manifest substitution; callers must not claim otherwise.
+/// Validates every digest/size relationship the pin itself makes
+/// objective. `object_identity` is provider-opaque and is deliberately
+/// not digest evidence; providers express content digests through
+/// `digest_hint` or a `ContentHash` proof. Pins without content-digest
+/// evidence cannot prove a coherent manifest substitution; callers
+/// must not claim otherwise.
 fn validate_pin_consistency(manifest: &ImportManifest) -> Result<(), ImportRecoveryError> {
     let import_id = manifest.import_id;
     let pin = &manifest.source;
@@ -901,45 +908,14 @@ fn validate_pin_consistency(manifest: &ImportManifest) -> Result<(), ImportRecov
             ),
         ));
     }
-    if let Ok(object_digest) = ContentDigest::parse(pin.object_identity.as_str()) {
-        if let Some(measured) = &manifest.content_digest
-            && *measured != object_digest
-        {
-            return Err(recovery_corrupt(
-                import_id,
-                format!(
-                    "measured digest {measured} disagrees with object identity {object_digest}"
-                ),
-            ));
-        }
-        if let Some(hint) = &pin.digest_hint
-            && *hint != object_digest
-        {
-            return Err(recovery_corrupt(
-                import_id,
-                format!("pin digest hint {hint} disagrees with object identity {object_digest}"),
-            ));
-        }
-        if let Some(proof) = proof_digest
-            && *proof != object_digest
-        {
-            return Err(recovery_corrupt(
-                import_id,
-                format!(
-                    "content-hash proof {proof} disagrees with object identity {object_digest}"
-                ),
-            ));
-        }
-    }
     Ok(())
 }
 
 /// Validates the field relationships a recovery caller may rely on.
 /// Stage evidence is checked only where the v1 pipeline makes it
-/// invariant; pin-carried digest/size/object identities are checked
-/// wherever the v1 pin itself makes them objective. This is not a
-/// re-verification of blob bytes, which the import pipeline itself
-/// performs before use.
+/// invariant; pin-carried digest/size evidence is checked wherever the
+/// v1 pin itself makes it objective. This is not a re-verification of
+/// blob bytes, which the import pipeline itself performs before use.
 fn validate_recovery_manifest(manifest: &ImportManifest) -> Result<(), ImportRecoveryError> {
     let import_id = manifest.import_id;
     if manifest.target.is_some() != manifest.clip_id.is_some() {
@@ -1164,6 +1140,15 @@ fn stage_source(
     cx: &ProviderContext,
 ) -> Result<(), ImportError> {
     let mut pinned = provider.open_pinned(pin, cx)?;
+    if pinned.claims.object_identity != pin.object_identity {
+        return Err(ImportError::IntegrityMismatch {
+            detail: format!(
+                "provider claims object identity {} != pinned {}",
+                pinned.claims.object_identity.as_str(),
+                pin.object_identity.as_str()
+            ),
+        });
+    }
     let staged_path = stage_dir.join("source.bin");
     let mut out = File::create(&staged_path).map_err(|e| io_import("create staged file", e))?;
     let mut hasher = sha2::Sha256::new();
@@ -1209,6 +1194,17 @@ fn stage_source(
         match outcome {
             Err(typed) => return Err(ImportError::Provider(typed)),
             Ok(receipt) => {
+                // The fetched object identity is provider-opaque, but
+                // it must be exactly the object the pin requested.
+                if receipt.object_identity != pin.object_identity {
+                    return Err(ImportError::IntegrityMismatch {
+                        detail: format!(
+                            "provider receipt object identity {} != pinned {}",
+                            receipt.object_identity.as_str(),
+                            pin.object_identity.as_str()
+                        ),
+                    });
+                }
                 // The provider's measured digest must agree with ours
                 // — both are SHA-256 over the same bytes.
                 if let Some(provider_digest) = receipt.digest
@@ -1474,6 +1470,11 @@ pub struct CommitVerifiedImport {
     pub clip_id: Option<ClipId>,
     /// Verified content digest (`"sha256:<hex>"`).
     pub content_digest: String,
+    /// Revision this operation records for its successful commit.
+    /// `ProjectController::apply` advances by exactly one revision, so
+    /// the operation constructed for `expected_project_revision` knows
+    /// the revision it will produce if accepted.
+    pub commit_revision: u64,
     /// Optional clip target.
     pub target: Option<ImportTarget>,
 }
@@ -1582,6 +1583,7 @@ impl Operation for CommitVerifiedImport {
                 content_hash: self.content_digest.clone(),
                 asset_id: self.asset_id,
                 source_id: self.source_id,
+                commit_revision: Some(self.commit_revision),
             },
         );
         if let (Some(target), Some(clip_id)) = (&self.target, self.clip_id) {
@@ -1614,24 +1616,79 @@ fn commit_op(manifest: &ImportManifest) -> Result<CommitVerifiedImport, ImportEr
             detail: "commit without measured digest".into(),
         })?
         .to_string();
+    let commit_revision = manifest
+        .expected_project_revision
+        .0
+        .checked_add(1)
+        .ok_or_else(|| ImportError::Corrupt {
+            detail: format!(
+                "import {} has an unrepresentable commit revision",
+                manifest.import_id
+            ),
+        })?;
     Ok(CommitVerifiedImport {
         import_id: manifest.import_id,
         asset_id: manifest.asset_id,
         source_id: manifest.source_id,
         clip_id: manifest.clip_id,
         content_digest,
+        commit_revision,
         target: manifest.target,
     })
 }
 
+/// Verifies (or, when absent, republishes and then verifies) the blob a
+/// reused applied-import receipt is about to name. Missing materialization
+/// evidence becomes `Reused` only after byte verification has actually
+/// reused the existing object — never by default.
+fn ensure_replay_blob(
+    store: &ImportStore,
+    blobs: &dyn ProjectBlobStore,
+    publisher: &dyn BlobPublisher,
+    stage_dir: &Path,
+    manifest: &mut ImportManifest,
+    cx: &ProviderContext,
+) -> Result<(), ImportError> {
+    let digest = manifest
+        .content_digest
+        .clone()
+        .ok_or_else(|| ImportError::JobState {
+            detail: "applied replay without measured digest".into(),
+        })?;
+    let identity = store.blob_identity(&digest);
+    match blobs.stat(&identity) {
+        Ok(_) => {
+            verify_existing_blob(blobs, &identity, &digest, manifest.byte_len, cx)?;
+            if manifest.materialized.is_none() {
+                manifest.materialized = Some(BlobMaterialization::Reused);
+                manifest.durability = Some("preexisting-verified".into());
+                manifest.directory_sync = Some(DirectorySync::NotRequested);
+            }
+        }
+        Err(e) if e.kind() == ProviderErrorKind::NotFound => {
+            publish_blob(store, blobs, publisher, stage_dir, manifest, cx)?;
+            // A replay receipt may be issued only after the repaired
+            // destination itself has been re-measured.
+            verify_existing_blob(blobs, &identity, &digest, manifest.byte_len, cx)?;
+        }
+        Err(e) => return Err(ImportError::Provider(e)),
+    }
+    Ok(())
+}
+
 /// The registry-replay check shared by the entry fast path and the
 /// post-staging path. Returns `Some(outcome)` when the import is
-/// already applied — reconciling the manifest to `Committed`.
+/// already applied — reconciling the manifest to `Committed` only
+/// after the blob bytes the receipt names have been verified or
+/// repaired.
 fn applied_replay(
     project: &Project,
     manifest: &mut ImportManifest,
     stage_dir: &Path,
     store: &ImportStore,
+    blobs: &dyn ProjectBlobStore,
+    publisher: &dyn BlobPublisher,
+    cx: &ProviderContext,
 ) -> Result<Option<ImportOutcome>, ImportError> {
     let Some(content_digest) = manifest.content_digest.clone() else {
         return Ok(None);
@@ -1644,6 +1701,7 @@ fn applied_replay(
             import_id: manifest.import_id,
         });
     }
+    ensure_replay_blob(store, blobs, publisher, stage_dir, manifest, cx)?;
     // The registry is authoritative for the committed identities —
     // sync the manifest (a manifest-less replay reserves fresh IDs
     // that must not leak into the receipt). The clip is only reported
@@ -1674,23 +1732,7 @@ fn applied_replay(
         manifest.stage = ImportStage::Committed;
     }
     write_manifest(stage_dir, manifest)?;
-    // `ProjectController::apply` advances by exactly one revision, so
-    // the successful commit's receipt revision is recoverable from the
-    // durable base revision without schematizing it into the project.
-    // Using the current live revision here would falsely move the
-    // original commit forward across unrelated edits.
-    let committed_revision = ProjectRevision(
-        manifest
-            .expected_project_revision
-            .0
-            .checked_add(1)
-            .ok_or_else(|| ImportError::Corrupt {
-                detail: format!(
-                    "applied import {} has an unrepresentable commit revision",
-                    manifest.import_id
-                ),
-            })?,
-    );
+    let committed_revision = applied.commit_revision.map(ProjectRevision);
     Ok(Some(outcome_from(
         manifest,
         store,
@@ -1699,10 +1741,13 @@ fn applied_replay(
         manifest.clip_id,
         committed_revision,
         true,
-    )))
+    )?))
 }
 
 /// Assembles the public outcome from manifest + receipt fields.
+/// Missing materialization/durability evidence is a job-state failure:
+/// successful receipts never synthesize a default `Reused`, durability,
+/// or directory-sync claim.
 #[allow(clippy::too_many_arguments)]
 fn outcome_from(
     manifest: &ImportManifest,
@@ -1710,14 +1755,37 @@ fn outcome_from(
     asset_id: AssetId,
     source_id: SourceId,
     clip_id: Option<ClipId>,
-    revision: ProjectRevision,
+    revision: Option<ProjectRevision>,
     reused: bool,
-) -> ImportOutcome {
+) -> Result<ImportOutcome, ImportError> {
     let digest = manifest
         .content_digest
         .clone()
         .expect("outcome requires measured digest");
-    ImportOutcome {
+    let materialized = manifest.materialized.ok_or_else(|| ImportError::JobState {
+        detail: format!(
+            "import {} outcome lacks blob materialization evidence",
+            manifest.import_id
+        ),
+    })?;
+    let durability = manifest
+        .durability
+        .clone()
+        .ok_or_else(|| ImportError::JobState {
+            detail: format!(
+                "import {} outcome lacks blob durability evidence",
+                manifest.import_id
+            ),
+        })?;
+    let directory_sync = manifest
+        .directory_sync
+        .ok_or_else(|| ImportError::JobState {
+            detail: format!(
+                "import {} outcome lacks directory-sync evidence",
+                manifest.import_id
+            ),
+        })?;
+    Ok(ImportOutcome {
         import_id: manifest.import_id,
         content_digest: digest.clone(),
         byte_len: manifest.byte_len,
@@ -1725,11 +1793,9 @@ fn outcome_from(
             identity: store.blob_identity(&digest),
             destination: store.blob_path(&digest),
             byte_len: manifest.byte_len,
-            materialized: manifest.materialized.unwrap_or(BlobMaterialization::Reused),
-            durability: manifest.durability.clone().unwrap_or_default(),
-            directory_sync: manifest
-                .directory_sync
-                .unwrap_or(DirectorySync::NotRequested),
+            materialized,
+            durability,
+            directory_sync,
         },
         commit: CommitReceipt {
             revision,
@@ -1740,7 +1806,7 @@ fn outcome_from(
         reused,
         publish_indeterminate: manifest.publish_indeterminate,
         source_state: SourceState::Imported,
-    }
+    })
 }
 
 /// Runs the verified-import pipeline against `controller`.
@@ -1832,7 +1898,15 @@ pub fn import_verified(
     };
 
     // Registry fast-path: digest already measured → replay cheaply.
-    if let Some(outcome) = applied_replay(controller.live(), &mut manifest, &stage_dir, store)? {
+    if let Some(outcome) = applied_replay(
+        controller.live(),
+        &mut manifest,
+        &stage_dir,
+        store,
+        blobs,
+        publisher,
+        cx,
+    )? {
         return Ok(outcome);
     }
 
@@ -1843,7 +1917,15 @@ pub fn import_verified(
     }
     // Post-staging replay check: catches a manifest-less replay whose
     // digest only became known after streaming.
-    if let Some(outcome) = applied_replay(controller.live(), &mut manifest, &stage_dir, store)? {
+    if let Some(outcome) = applied_replay(
+        controller.live(),
+        &mut manifest,
+        &stage_dir,
+        store,
+        blobs,
+        publisher,
+        cx,
+    )? {
         return Ok(outcome);
     }
 
@@ -1872,6 +1954,10 @@ pub fn import_verified(
             Ok(_) => verify_existing_blob(blobs, &identity, &digest, manifest.byte_len, cx)?,
             Err(e) if e.kind() == ProviderErrorKind::NotFound => {
                 publish_blob(store, blobs, publisher, &stage_dir, &mut manifest, cx)?;
+                // The repaired destination is part of the commit
+                // evidence too: re-measure it rather than trusting a
+                // successful copy report.
+                verify_existing_blob(blobs, &identity, &digest, manifest.byte_len, cx)?;
             }
             Err(e) => return Err(ImportError::Provider(e)),
         }
@@ -1905,15 +1991,15 @@ pub fn import_verified(
     manifest.stage = ImportStage::Committed;
     write_manifest(&stage_dir, &manifest)?;
 
-    Ok(outcome_from(
+    outcome_from(
         &manifest,
         store,
         manifest.asset_id,
         manifest.source_id,
         manifest.clip_id,
-        revision,
+        Some(revision),
         false,
-    ))
+    )
 }
 
 /// Explicitly moves an import's project-revision expectation — the

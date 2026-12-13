@@ -70,6 +70,14 @@ impl<'de> Deserialize<'de> for RevisionKey {
 /// history, an object identity names *which object*. For a
 /// content-addressed store they coincide; for a Git remote the object
 /// is the blob/tree OID while the revision is the commit.
+///
+/// The value is provider-opaque even when a provider happens to use a
+/// digest-shaped string: consumers may store it and require exact
+/// byte-for-byte equality, but must never reinterpret it as a
+/// [`ContentDigest`] or treat it as payload-integrity evidence. A
+/// provider with real content-digest semantics exposes them through
+/// `digest_hint` or [`StrongRevisionToken::ContentHash`], not through
+/// this field.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[serde(transparent)]
 pub struct ObjectIdentity(String);

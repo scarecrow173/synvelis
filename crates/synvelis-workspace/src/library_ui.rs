@@ -438,8 +438,9 @@ pub enum ImportUiState {
         source_id: String,
         /// Committed clip id when a target placement was given.
         clip_id: Option<String>,
-        /// Project revision the commit landed at.
-        revision: u64,
+        /// Project revision the commit landed at, or `None` when a
+        /// reused pre-v18 receipt honestly cannot know it.
+        revision: Option<u64>,
         /// Content digest hex of the verified bytes.
         content_digest: String,
         /// Byte length.
@@ -822,6 +823,13 @@ impl LibraryViewModel {
     /// Applies one action. `ports`/`controller` are required only by
     /// `ImportSubmit`/`ImportRebase`/`ImportRetry` — every other action
     /// is provider-read-only and needs neither.
+    ///
+    /// This bare model API is not the job-ledger authority: it cannot
+    /// see `LibraryViews::jobs`, so a direct `ImportRebase` application
+    /// does not enforce the in-flight ledger rejection by itself. The
+    /// production op boundary in `synvelis-app` performs that check
+    /// before dispatching here; direct model use is limited to tests or
+    /// callers that provide equivalent ledger exclusion.
     ///
     /// # Errors
     /// Never — failures land in [`LibraryViewState::fault`] or the
@@ -2176,7 +2184,7 @@ impl LibraryViewModel {
                     asset_id: String::new(),
                     source_id: String::new(),
                     clip_id: None,
-                    revision: 0,
+                    revision: None,
                     content_digest: String::new(),
                     byte_len: 0,
                     reused: true,
@@ -2341,7 +2349,7 @@ fn import_outcome_state(outcome: &ImportOutcome) -> ImportUiState {
         asset_id: outcome.commit.asset_id.to_tagged(),
         source_id: outcome.commit.source_id.to_tagged(),
         clip_id: outcome.commit.clip_id.map(ClipId::to_tagged),
-        revision: outcome.commit.revision.0,
+        revision: outcome.commit.revision.map(|revision| revision.0),
         content_digest: outcome.content_digest.hex().to_string(),
         byte_len: outcome.byte_len,
         reused: outcome.reused,
@@ -2732,9 +2740,12 @@ fn import_panel(state: &LibraryViewState) -> ComponentSpec {
             revision,
             reused,
             ..
-        } => format!(
-            "import: committed-live {import_id} asset={asset_id} rev={revision} reused={reused}"
-        ),
+        } => {
+            let revision = revision.map_or_else(|| "unknown".to_string(), |r| r.to_string());
+            format!(
+                "import: committed-live {import_id} asset={asset_id} rev={revision} reused={reused}"
+            )
+        }
         ImportUiState::StaleRevision {
             import_id,
             expected,
@@ -2906,7 +2917,10 @@ fn job_terminal_label(terminal: Option<&LibraryJobTerminal>) -> String {
     match t {
         LibraryJobTerminal::CommittedLive {
             revision, reused, ..
-        } => format!("committed-live rev={revision} reused={reused}"),
+        } => {
+            let revision = revision.map_or_else(|| "unknown".to_string(), |r| r.to_string());
+            format!("committed-live rev={revision} reused={reused}")
+        }
         LibraryJobTerminal::AlreadyApplied { .. } => "already-applied".to_string(),
         LibraryJobTerminal::Cancelled { resumable, .. } => {
             format!("cancelled resumable={resumable}")
@@ -3187,7 +3201,7 @@ impl LibraryViews {
                                 asset_id: outcome.commit.asset_id.to_tagged(),
                                 source_id: outcome.commit.source_id.to_tagged(),
                                 clip_id: outcome.commit.clip_id.map(ClipId::to_tagged),
-                                revision: outcome.commit.revision.0,
+                                revision: outcome.commit.revision.map(|revision| revision.0),
                                 content_digest: outcome.content_digest.hex().to_string(),
                                 byte_len: outcome.byte_len,
                                 reused: outcome.reused,
@@ -3280,9 +3294,11 @@ fn provider_wires(registry: &ProviderRegistry) -> Vec<ProviderWire> {
 // seeded in a disjoint raw-ID band — parks at `commit-pending`, and
 // [`LibraryViews::reconcile_jobs`] replays the terminal commit on the
 // real controller at the next `syn.library.*` read. Staged, verified,
-// and published blobs are durable, so the replay only pays the commit
-// stage; `applied_replay`, `expected_revision`, reserved-id
-// validation, and `id_watermark` reseeding all still run.
+// and published blobs are durable, so the replay does not fetch or
+// re-measure the provider source, but it still re-opens and re-measures
+// the referenced blob bytes (O(blob size)) before commit or reuse;
+// `applied_replay`, `expected_revision`, reserved-id validation, and
+// `id_watermark` reseeding all still run.
 
 /// How the durable [`ImportStage`] reads on the UX surface — the
 /// `progress_detail` stage tag and the `Recoverable.stage` wording
@@ -3384,10 +3400,11 @@ pub enum LibraryJobTerminal {
         source_id: String,
         /// Tagged clip id when placed.
         clip_id: Option<String>,
-        /// The revision the commit originally landed at. A reused
-        /// replay keeps this original commit revision rather than the
-        /// current live revision.
-        revision: u64,
+        /// The revision the commit originally landed at. `None` means
+        /// the applied-import row predates schema v18 and the original
+        /// revision is unknown; it is never reconstructed from
+        /// retry-time state.
+        revision: Option<u64>,
         /// Verified content digest (hex).
         content_digest: String,
         /// Materialized bytes.

@@ -92,7 +92,10 @@ use crate::{controller::ProjectRevision, error::Error, id::ProjectId, project::P
 /// bytes / opaque chunk inventory) — `#[serde(default)]`, so the
 /// v16→v17 step is a pass-through and pre-v17 documents simply carry
 /// no byte-identity path.
-pub const SCHEMA_VERSION: u32 = 17;
+/// v18 adds `AppliedImport::commit_revision` (synvelis#89 ALIB-05
+/// idempotent replay evidence) — `#[serde(default)]`, so pre-v18 rows
+/// migrate to `None` and never claim a reconstructed commit revision.
+pub const SCHEMA_VERSION: u32 = 18;
 
 /// Versioned snapshot wrapper. Unknown fields are rejected on load so a
 /// newer format fails loudly instead of being silently degraded.

@@ -189,8 +189,17 @@ fn v5_snapshot_with_crc_digests_migrates_losslessly() {
             content_hash: CRC_DIGEST.into(),
             asset_id: asset,
             source_id: source,
+            commit_revision: None,
         },
     );
+    env["project"]["applied_imports"]
+        .as_object_mut()
+        .unwrap()
+        .get_mut(import_id.to_tagged().as_str())
+        .unwrap()
+        .as_object_mut()
+        .unwrap()
+        .remove("commit_revision");
     let v5_head = store
         .save("p", saved_rev, &serde_json::to_vec(&env).unwrap())
         .unwrap();
@@ -204,6 +213,7 @@ fn v5_snapshot_with_crc_digests_migrates_losslessly() {
     assert_eq!(p.applied_imports[&import_id].content_hash, CRC_DIGEST);
     assert_eq!(p.applied_imports[&import_id].asset_id, asset);
     assert_eq!(p.applied_imports[&import_id].source_id, source);
+    assert_eq!(p.applied_imports[&import_id].commit_revision, None);
     // Typed: the legacy form is classified weak — never a verified
     // content address.
     assert_eq!(
@@ -306,6 +316,7 @@ fn applied_import_receipt_must_name_live_entities() {
         content_hash: CRC_DIGEST.into(),
         asset_id: asset,
         source_id: source,
+        commit_revision: None,
     };
     let mut store = InMemoryStore::new();
     c.save(&mut store).unwrap();

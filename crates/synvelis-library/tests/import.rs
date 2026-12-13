@@ -149,7 +149,7 @@ fn import_streams_verifies_publishes_and_commits() {
     );
     // Live commit advanced the live revision but saved() stays None —
     // CommittedLive never implies SavedRevision/HEAD.
-    assert_eq!(out.commit.revision, c.live_revision());
+    assert_eq!(out.commit.revision, Some(c.live_revision()));
     assert!(c.saved().is_none());
     // inspect_imports reports the committed job.
     let jobs = inspect_imports(&store(&tree), live).unwrap();
@@ -181,18 +181,97 @@ fn replay_same_import_is_idempotent() {
         },
     })
     .unwrap();
-    assert_ne!(c.live_revision(), first.commit.revision);
+    assert_ne!(Some(c.live_revision()), first.commit.revision);
 
     let second = run(&provider, &it, &tree, &mut c).expect("replay");
     assert!(second.reused);
     assert_eq!(second.commit.revision, first.commit.revision);
-    assert_ne!(second.commit.revision, c.live_revision());
+    assert_ne!(second.commit.revision, Some(c.live_revision()));
     assert_eq!(second.commit.asset_id, first.commit.asset_id);
     assert_eq!(second.commit.source_id, first.commit.source_id);
     assert_eq!(second.content_digest, first.content_digest);
     assert_eq!(c.live().assets.len(), assets);
     assert_eq!(c.live().sources.len(), sources);
     assert_eq!(c.live().applied_imports.len(), 1);
+}
+
+#[test]
+fn manifestless_replay_after_gc_reuses_verified_blob_and_recorded_revision() {
+    let tree = TempTree::new("imp-replay-after-gc");
+    tree.write("a.bin", b"replay-after-gc-bytes");
+    let provider = LocalFolderProvider::new(pid(1), tree.path()).unwrap();
+    let mut c = controller();
+    let it = intent(&provider, 12, "a.bin", 0);
+
+    let first = run(&provider, &it, &tree, &mut c).expect("first");
+    let report = gc_orphans(&store(&tree), c.live()).expect("gc");
+    assert!(report.deleted_staging.contains(&it.import_id));
+    assert!(!store(&tree).staging_dir(it.import_id).exists());
+    c.apply(Command {
+        expected_revision: c.live_revision(),
+        op: ProjectOp::AddTrack {
+            name: "unrelated-after-gc".into(),
+        },
+    })
+    .unwrap();
+
+    let second = run(&provider, &it, &tree, &mut c).expect("manifestless replay");
+    assert!(second.reused);
+    assert_eq!(second.commit.revision, first.commit.revision);
+    assert_ne!(second.commit.revision, Some(c.live_revision()));
+    assert_eq!(second.blob.materialized, BlobMaterialization::Reused);
+    assert_eq!(second.commit.asset_id, first.commit.asset_id);
+    assert_eq!(second.commit.source_id, first.commit.source_id);
+    assert_eq!(
+        c.live().applied_imports[&it.import_id].commit_revision,
+        first.commit.revision.map(|revision| revision.0)
+    );
+}
+
+#[test]
+fn manifestless_replay_after_gc_repairs_missing_blob_before_reuse_receipt() {
+    let tree = TempTree::new("imp-replay-repair");
+    tree.write("a.bin", b"repairable-replay-bytes");
+    let provider = LocalFolderProvider::new(pid(1), tree.path()).unwrap();
+    let mut c = controller();
+    let it = intent(&provider, 13, "a.bin", 0);
+
+    let first = run(&provider, &it, &tree, &mut c).expect("first");
+    gc_orphans(&store(&tree), c.live()).expect("gc");
+    fs::remove_file(&first.blob.destination).expect("delete project blob");
+    assert!(!first.blob.destination.exists());
+
+    let second = run(&provider, &it, &tree, &mut c).expect("repairing replay");
+    assert!(second.reused);
+    assert_eq!(second.commit.revision, first.commit.revision);
+    assert_eq!(second.blob.materialized, BlobMaterialization::Created);
+    assert_eq!(
+        fs::read(&first.blob.destination).expect("repaired blob"),
+        b"repairable-replay-bytes"
+    );
+}
+
+#[test]
+fn manifestless_replay_after_gc_rejects_bitrotted_blob() {
+    let tree = TempTree::new("imp-replay-bitrot");
+    tree.write("a.bin", b"bitrot-replay-bytes");
+    let provider = LocalFolderProvider::new(pid(1), tree.path()).unwrap();
+    let mut c = controller();
+    let it = intent(&provider, 14, "a.bin", 0);
+
+    let first = run(&provider, &it, &tree, &mut c).expect("first");
+    gc_orphans(&store(&tree), c.live()).expect("gc");
+    let mut rotted = fs::read(&first.blob.destination).expect("blob");
+    rotted[0] ^= 0xff;
+    fs::write(&first.blob.destination, rotted).expect("bitrot blob");
+
+    let err = run(&provider, &it, &tree, &mut c).unwrap_err();
+    assert!(
+        matches!(err, ImportError::IntegrityMismatch { .. }),
+        "bitrotted blob must fail rather than receive a reuse receipt: {err:?}"
+    );
+    assert_eq!(c.live().applied_imports.len(), 1);
+    assert_eq!(c.live().assets.len(), 1);
 }
 
 #[test]
@@ -347,6 +426,53 @@ impl AssetProvider for ScriptedProvider {
     }
 }
 
+/// A provider whose fetched-object claims do not name the object the
+/// pin requested. The bytes and digest evidence are valid; only the
+/// provider-opaque identity is wrong.
+struct WrongClaimsIdentityProvider(ScriptedProvider);
+
+impl AssetProvider for WrongClaimsIdentityProvider {
+    fn id(&self) -> ProviderId {
+        self.0.id()
+    }
+    fn kind(&self) -> ProviderKind {
+        self.0.kind()
+    }
+    fn capabilities(&self, asset: Option<&RemoteAssetRef>) -> ProviderCapabilities {
+        self.0.capabilities(asset)
+    }
+    fn browse(
+        &self,
+        req: &synvelis_library::BrowseRequest,
+        cx: &ProviderContext,
+    ) -> Result<synvelis_library::BrowsePage, ProviderError> {
+        self.0.browse(req, cx)
+    }
+    fn stat(
+        &self,
+        asset: &RemoteAssetRef,
+        cx: &ProviderContext,
+    ) -> Result<synvelis_library::AssetStat, ProviderError> {
+        self.0.stat(asset, cx)
+    }
+    fn pin(
+        &self,
+        asset: &RemoteAssetRef,
+        cx: &ProviderContext,
+    ) -> Result<PinnedAssetRef, ProviderError> {
+        self.0.pin(asset, cx)
+    }
+    fn open_pinned(
+        &self,
+        pin: &PinnedAssetRef,
+        cx: &ProviderContext,
+    ) -> Result<PinnedRead, ProviderError> {
+        let mut read = self.0.open_pinned(pin, cx)?;
+        read.claims.object_identity = ObjectIdentity::new("different-provider-object")?;
+        Ok(read)
+    }
+}
+
 #[test]
 fn bounded_memory_streaming_with_tiny_chunks() {
     let tree = TempTree::new("imp-bounded");
@@ -397,6 +523,47 @@ fn bounded_memory_streaming_with_tiny_chunks() {
 }
 
 // ── integrity failures ───────────────────────────────────────────
+
+#[test]
+fn first_import_rejects_provider_object_identity_mismatch() {
+    let tree = TempTree::new("imp-object-identity-mismatch");
+    let provider = WrongClaimsIdentityProvider(ScriptedProvider {
+        id: pid(3),
+        bytes: b"object-identity-bytes".to_vec(),
+        chunk: 4096,
+        digest_override: None,
+    });
+    let mut c = controller();
+    let it = ImportIntent {
+        import_id: ImportId::new(40),
+        expected_project_revision: ProjectRevision(0),
+        source: provider.0.pin_for(),
+        target: None,
+    };
+
+    let err = import_verified(
+        &provider,
+        &it,
+        &store(&tree),
+        &blobs(&tree),
+        &StagedBlobPublisher,
+        &mut c,
+        &cx(),
+    )
+    .unwrap_err();
+
+    assert!(
+        matches!(err, ImportError::IntegrityMismatch { ref detail } if detail.contains("object identity")),
+        "unexpected: {err:?}"
+    );
+    assert!(!c.live().applied_imports.contains_key(&it.import_id));
+    assert!(
+        !store(&tree)
+            .staging_dir(it.import_id)
+            .join("source.bin")
+            .exists()
+    );
+}
 
 #[test]
 fn digest_mismatch_is_integrity_error() {
@@ -747,7 +914,7 @@ fn stale_revision_rejected_then_explicit_rebase_converges() {
     )
     .unwrap();
     let out = run(&provider, &b, &tree, &mut c).expect("rebased import");
-    assert_eq!(out.commit.revision, c.live_revision());
+    assert_eq!(out.commit.revision, Some(c.live_revision()));
     assert_eq!(c.live().applied_imports.len(), 2);
 }
 
@@ -956,7 +1123,7 @@ fn publish_failure_resumes_from_manifest() {
         &cx(),
     )
     .expect("resumed import");
-    assert_eq!(out.commit.revision, c.live_revision());
+    assert_eq!(out.commit.revision, Some(c.live_revision()));
     assert_eq!(c.live().applied_imports.len(), 1);
 }
 
@@ -1158,7 +1325,7 @@ fn directory_sync_unsupported_is_recorded_not_hidden() {
     assert_eq!(manifest.stage, ImportStage::Committed);
     assert_eq!(manifest.directory_sync, Some(DirectorySync::Unsupported));
     // Publish/commit converged independently of the dirsync verdict.
-    assert_eq!(out.commit.revision, c.live_revision());
+    assert_eq!(out.commit.revision, Some(c.live_revision()));
     assert_eq!(c.live().applied_imports.len(), 1);
     assert_eq!(c.live().assets.len(), 1);
 }
@@ -1438,7 +1605,7 @@ fn cancel_mid_stream_is_typed_and_same_import_resumes() {
         &cx(),
     )
     .expect("resumed import");
-    assert_eq!(out.commit.revision, c.live_revision());
+    assert_eq!(out.commit.revision, Some(c.live_revision()));
     assert_eq!(c.live().applied_imports.len(), 1);
     assert_eq!(c.live().assets.len(), 1);
     assert_eq!(out.source_state, SourceState::Imported);
@@ -1649,7 +1816,7 @@ fn cancel_during_verify_is_typed_and_same_import_resumes() {
         &cx(),
     )
     .expect("resumed import");
-    assert_eq!(out.commit.revision, c.live_revision());
+    assert_eq!(out.commit.revision, Some(c.live_revision()));
     assert_eq!(c.live().applied_imports.len(), 1);
     assert_eq!(c.live().assets.len(), 1);
     assert_eq!(c.live().sources.len(), 1);
@@ -1714,7 +1881,7 @@ fn cancel_during_publish_is_typed_and_same_import_resumes() {
         &cx(),
     )
     .expect("resumed import");
-    assert_eq!(out.commit.revision, c.live_revision());
+    assert_eq!(out.commit.revision, Some(c.live_revision()));
     assert_eq!(c.live().applied_imports.len(), 1);
     assert_eq!(c.live().assets.len(), 1);
     assert_eq!(publisher.calls.load(Ordering::SeqCst), 2);
@@ -1807,7 +1974,7 @@ fn cancel_at_commit_boundary_parks_at_published_and_resumes() {
         &cx(),
     )
     .expect("resumed import");
-    assert_eq!(out.commit.revision, c.live_revision());
+    assert_eq!(out.commit.revision, Some(c.live_revision()));
     assert_eq!(out.blob.materialized, BlobMaterialization::Created);
     assert_eq!(publisher.calls.load(Ordering::SeqCst), 0);
     assert_eq!(c.live().applied_imports.len(), 1);
@@ -2375,7 +2542,7 @@ fn crash_mode_roundtrip(
         &cx(),
     )
     .expect("cross-process resume");
-    assert_eq!(out.commit.revision, c.live_revision(), "{mode}");
+    assert_eq!(out.commit.revision, Some(c.live_revision()), "{mode}");
     assert_eq!(out.blob.materialized, materialized, "{mode}");
     // The IDs the dead process reserved are the ones that commit.
     assert_eq!(out.commit.asset_id, manifest.asset_id, "{mode}");
@@ -2537,7 +2704,7 @@ fn recovery_read_returns_the_validated_manifest_intent() {
 }
 
 #[test]
-fn recovery_read_rejects_pin_digest_size_and_identity_mismatches() {
+fn recovery_read_rejects_pin_digest_and_size_mismatches() {
     let tree = TempTree::new("imp-recovery-pin-mismatch");
     let payload = b"pin-relationship-bytes";
     tree.write("a.bin", payload);
@@ -2586,11 +2753,8 @@ fn recovery_read_rejects_pin_digest_size_and_identity_mismatches() {
         v["source"]["object_identity"] = serde_json::json!(other.to_string());
     });
     assert!(
-        matches!(
-            read_import_recovery(&store, it.import_id),
-            Err(ImportRecoveryError::Corrupt { .. })
-        ),
-        "object identity inconsistency must be rejected"
+        read_import_recovery(&store, it.import_id).is_ok(),
+        "object identity is provider-opaque and must not be reinterpreted as digest evidence"
     );
 
     fs::write(&path, &base).expect("restore manifest");
@@ -2694,6 +2858,20 @@ fn recovery_read_has_typed_missing_corrupt_foreign_and_unknown_format_failures()
             format_version: 999,
         }) if import_id == it.import_id
     ));
+
+    fs::write(&path, &original).expect("restore manifest");
+    let mut unknown_field: serde_json::Value =
+        serde_json::from_slice(&original).expect("parse manifest");
+    unknown_field["future_extension"] = serde_json::json!({"opaque": true});
+    fs::write(&path, serde_json::to_vec_pretty(&unknown_field).unwrap())
+        .expect("unknown-field manifest");
+    assert!(
+        matches!(
+            read_import_recovery(&store, it.import_id),
+            Err(ImportRecoveryError::Corrupt { import_id, .. }) if import_id == it.import_id
+        ),
+        "unknown fields must fail closed rather than be silently dropped"
+    );
 
     fs::write(&path, &original).expect("restore manifest");
     let mut inconsistent: serde_json::Value =

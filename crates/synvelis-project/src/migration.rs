@@ -83,6 +83,10 @@ const STEPS: &[MigrationStep] = &[
         from: 16,
         migrate: migrate_v16_smf_provenance,
     },
+    MigrationStep {
+        from: 17,
+        migrate: migrate_v17_applied_import_revisions,
+    },
 ];
 
 /// Runs the ordered ladder from `version` to [`SCHEMA_VERSION`].
@@ -550,5 +554,21 @@ fn migrate_v15_canonical_internal_specs(mut project: Project) -> Result<Project,
 /// shape keeps the ladder uniform.
 #[allow(clippy::unnecessary_wraps)]
 fn migrate_v16_smf_provenance(project: Project) -> Result<Project, Error> {
+    Ok(project)
+}
+
+/// v17 → v18: add `AppliedImport::commit_revision` — durable evidence
+/// of the revision at which a verified import committed (synvelis#89
+/// ALIB-05). v17 rows predate the field, so serde already reads them
+/// as `None`; there is no backfill because the original revision is
+/// not recoverable from retry-time state and must never be fabricated.
+/// Deterministic — allocates no IDs and leaves `id_watermark`
+/// untouched.
+///
+/// # Errors
+/// Never fails: the step is the identity projection. The `Result`
+/// shape keeps the ladder uniform.
+#[allow(clippy::unnecessary_wraps)]
+fn migrate_v17_applied_import_revisions(project: Project) -> Result<Project, Error> {
     Ok(project)
 }

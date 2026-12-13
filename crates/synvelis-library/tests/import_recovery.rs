@@ -146,7 +146,7 @@ fn receipt_survives_save_load_and_replays() {
     // live state; CommittedLive alone never implied SavedRevision.
     let mut store = InMemoryStore::new();
     let saved = c.save(&mut store).expect("save");
-    assert_eq!(saved.revision, first.commit.revision);
+    assert_eq!(Some(saved.revision), first.commit.revision);
 
     // Reload into a fresh controller — the durable receipt travels
     // with the snapshot.
@@ -167,6 +167,57 @@ fn receipt_survives_save_load_and_replays() {
     assert_eq!(c2.live().applied_imports.len(), 1);
     assert_eq!(c2.live().assets.len(), 1);
     assert_eq!(c2.live().sources.len(), 1);
+}
+
+#[test]
+fn pre_v18_applied_import_migrates_to_unknown_revision_and_replay_stays_honest() {
+    let tree = TempTree::new("rec-legacy-applied-import");
+    tree.write("a.bin", b"legacy-applied-import-bytes");
+    let provider = LocalFolderProvider::new(pid(1), tree.path()).unwrap();
+    let mut c = controller();
+    let it = intent(&provider, 103, "a.bin", 0);
+    let first = run(&provider, &it, &tree, &mut c).expect("import");
+    assert!(first.commit.revision.is_some());
+
+    // Persist the v18 state, then shape the same project as a pre-v18
+    // snapshot by removing only the new receipt field. The migration
+    // must preserve the row but leave its revision unknown.
+    let mut current_store = InMemoryStore::new();
+    let saved = c.save(&mut current_store).expect("save current");
+    let current_head = current_store.head().unwrap().unwrap();
+    let bytes = current_store.read_snapshot(&current_head).unwrap();
+    let mut env: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    env["schema_version"] = serde_json::json!(17);
+    let import_key = it.import_id.to_tagged();
+    let receipt = env["project"]["applied_imports"]
+        .as_object_mut()
+        .unwrap()
+        .get_mut(import_key.as_str())
+        .unwrap()
+        .as_object_mut()
+        .unwrap();
+    assert!(receipt.remove("commit_revision").is_some());
+    let mut legacy_store = InMemoryStore::new();
+    legacy_store
+        .save("p", saved.revision, &serde_json::to_vec(&env).unwrap())
+        .expect("write legacy-shaped snapshot");
+
+    let mut migrated = controller();
+    migrated
+        .load(&legacy_store)
+        .expect("migrate legacy snapshot");
+    assert_eq!(
+        migrated.live().applied_imports[&it.import_id].commit_revision,
+        None
+    );
+    assert_ne!(migrated.live_revision(), first.commit.revision.unwrap());
+
+    let replay = run(&provider, &it, &tree, &mut migrated).expect("legacy replay");
+    assert!(replay.reused);
+    assert_eq!(replay.commit.revision, None);
+    assert_ne!(replay.commit.revision, Some(migrated.live_revision()));
+    assert_eq!(replay.commit.asset_id, first.commit.asset_id);
+    assert_eq!(replay.commit.source_id, first.commit.source_id);
 }
 
 #[test]
@@ -200,7 +251,7 @@ fn save_failure_preserves_commit_and_recovers() {
     assert_eq!(replay.commit.asset_id, out.commit.asset_id);
     assert_eq!(
         synvelis_project::head_revision(&good).unwrap(),
-        Some(out.commit.revision)
+        out.commit.revision
     );
 }
 

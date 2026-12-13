@@ -674,13 +674,19 @@ Slice: synvelis#89 interrupted-import recovery。durable manifest
 `synvelis-library` に strict recovery-read API を追加し、
 workspace/app の retry/rebase・job ledger・sv646 pending-commit
 復元をその API に接続した。review 指摘を受けて、manifest 消費
-境界でも同じ strict validation を実行し、Published+ resume の
-commit 前に参照 blob bytes を digest/byte length で再検証する。
-`import.rebase` は same ledger key が non-Done の間 `in-flight`
-で拒否し、restored job の resumability は lenient row presence
-ではなく strict read 成功にだけ依存する。worker auto-resume、
-real process kill、実 GUI、実 provider/network/credential、v5
-real-data は対象外。
+境界でも同じ strict validation を実行し、commit/reuse receipt
+前に参照 blob bytes を digest/byte length で再検証する。object
+identity は provider-opaque で digest evidence に再解釈せず、
+pin・fetch claims・fetch receipt の exact equality だけを強制
+する。`AppliedImport` は schema v18 で元の commit revision を
+`Option` として記録し、legacy row は unknown/null を返す。
+manifestless replay は blob bytes を verify し、missing blob は
+staged bytes から repair して再検証し、bitrot は成功 receipt に
+しない。`import.rebase` は same ledger key が non-Done の間
+`in-flight` で拒否し、restored job の resumability は lenient row
+presence ではなく strict read 成功にだけ依存する。worker
+auto-resume、real process kill、実 GUI、実 provider/network/
+credential、v5 real-data は対象外。
 
 ### Environment
 
@@ -690,6 +696,7 @@ real-data は対象外。
 | OS | Windows (win32), NTFS |
 | Toolchain | rustc 1.99.0（mise managed）、MSRV lane は rustc 1.89.0 |
 | Cargo.lock Ruviform SHA | `60519d022002566c737d53eb7994baef61b3cd4f`（変更なし） |
+| Project schema | `SCHEMA_VERSION = 18`（`AppliedImport.commit_revision: Option<u64>` 追加。pre-v18 row は `None`） |
 | Provider / Import ports | scripted in-memory `FakeProvider` + `Gate`/`FailOnce`/`Counting` publisher fixtures、temp-dir `ImportStore` + `LocalBlobDir` + `StagedBlobPublisher`。network/credential/実データ不使用 |
 
 ### Commands run (canonical = mise)
@@ -699,7 +706,13 @@ real-data は対象外。
 | `mise run fmt-check` | 0 | pass — 422 target roots、2 rustfmt batches |
 | `mise run check synvelis-library` | 0 | pass |
 | `mise run lint synvelis-library` | 0 | pass（warning 0） |
-| `mise run test synvelis-library` | 0 | pass — 377 passed / 0 failed / 1 ignored。strict recovery-read、pin relationship、Published manifest substitution、blob bitrot regression を含む |
+| `mise run test synvelis-library` | 0 | pass — 382 passed / 0 failed / 1 ignored。strict recovery-read、pin relationship、Published manifest substitution、blob bitrot、live object-identity mismatch、committed-staging GC replay regression を含む |
+| `mise run check synvelis-project` | 0 | pass |
+| `mise run lint synvelis-project` | 0 | pass（warning 0） |
+| `mise run test synvelis-project` | 0 | pass — 826 passed / 0 failed / 3 ignored。schema v18 / pre-v18 `AppliedImport.commit_revision` migration assertion を含む |
+| `mise run check synvelis-player` | 0 | pass |
+| `mise run lint synvelis-player` | 0 | pass（warning 0） |
+| `mise run test synvelis-player` | 0 | pass — 402 passed / 0 failed / 13 ignored。`verified_import` 8/8 を含む |
 | `mise run check synvelis-workspace` | 0 | pass |
 | `mise run lint synvelis-workspace` | 0 | pass（warning 0） |
 | `mise run test synvelis-workspace` | 0 | pass — 554 passed / 0 failed / 1 ignored |
@@ -714,8 +727,8 @@ real-data は対象外。
 | `mise run lint-app-uitest` | 0 | pass |
 | `mise run test-app-uitest` | 0 | pass — 650 passed / 0 failed / 58 ignored（100 test-result lines）。`sv89_manifest_recovery` 11/11・`sv646_pending_commit_replay` 5/5・`library_native_mount` 13/13・`library_browser` 25/25・`library_cache` 10/10。`CARGO_BUILD_JOBS=4` |
 | `mise run check-headless-deps` | 0 | pass — "no GUI framework deps in 12 headless crates" |
-| `mise exec -- cargo test --locked -p synvelis-library -p synvelis-workspace -p synvelis-app rt_` | 0 | pass — package-scoped `rt_` filterで 91 passed / 0 failed / 14 ignored。workspace 全体 lane は Daily Full CI 委譲 |
-| `CARGO_TARGET_DIR=target/msrv mise exec rust@1.89.0 -- cargo test --locked -p synvelis-library -p synvelis-workspace -p synvelis-app` | 0 | pass — MSRV 1.89.0 で 1572 passed / 0 failed / 60 ignored（167 test-result lines）。`sv89_manifest_recovery` 11/11・`sv646_pending_commit_replay` 5/5 を含む。workspace 全体 lane は Daily Full CI 委譲 |
+| `mise exec -- cargo test --locked -p synvelis-library -p synvelis-workspace -p synvelis-app rt_` | 0 | pass — package-scoped `rt_` filterで 93 passed / 0 failed / 14 ignored。workspace 全体 lane は Daily Full CI 委譲 |
+| `CARGO_TARGET_DIR=target/msrv mise exec rust@1.89.0 -- cargo test --locked -p synvelis-library -p synvelis-workspace -p synvelis-app` | 0 | pass — MSRV 1.89.0 で 1577 passed / 0 failed / 60 ignored（167 test-result lines）。`sv89_manifest_recovery` 11/11・`sv646_pending_commit_replay` 5/5 を含む。workspace 全体 lane は Daily Full CI 委譲 |
 | `mise exec -- prek run --all-files` | 0 | pass — 全 hook green。`git diff --check` clean |
 
 ### Targeted recovery test 写像（acceptance case → 証拠）
@@ -744,20 +757,34 @@ real-data は対象外。
   `restored_noncommit_job_with_corrupt_manifest_is_not_resumable` と
   `restored_commit_pending_job_with_corrupt_manifest_is_not_resumable`。
 - already-applied → idempotent reuse のみ。unrelated edit 後でも
-  reused receipt revision は元の commit revision →
+  schema v18 row の reused receipt revision は記録済みの元の commit
+  revision、legacy row では unknown/null →
   `already_applied_targeted_retry_only_reuses_receipt` と library
-  `replay_same_import_is_idempotent`。
+  `replay_same_import_is_idempotent` /
+  `pre_v18_applied_import_migrates_to_unknown_revision_and_replay_stays_honest`。
 - validated intent 再構成・target round-trip・reserved ids/digest
   evidence → `recovery_read_returns_the_validated_manifest_intent`。
-- pin digest hint/content-hash proof/content-addressed object
-  identity/expected size と measured digest/byte length の矛盾 →
-  `recovery_read_rejects_pin_digest_size_and_identity_mismatches`。
+- pin digest hint/content-hash proof/expected size と measured
+  digest/byte length の矛盾 →
+  `recovery_read_rejects_pin_digest_and_size_mismatches`。object
+  identity は opaque contract どおり digest evidence にしない。
+  unknown field は fail-closed に corrupt とする strict-read
+  regression を含む。
 - valid な別 store blob を指す Published manifest substitution →
   strict read と pipeline 消費の両方で reject・no commit →
   `published_manifest_cannot_substitute_another_valid_blob`。
 - Published blob bitrot → commit 前 byte re-verify が
   `IntegrityMismatch`・no commit →
   `published_blob_bitrot_is_reverified_before_commit`。
+- live fetch object identity mismatch → first import は typed
+  `IntegrityMismatch` で停止し staged bytes/project mutation を
+  作らない → `first_import_rejects_provider_object_identity_mismatch`。
+- committed staging GC 後の manifestless replay → existing blob を
+  byte verify して reuse、missing blob を repair して reuse receipt、
+  bitrot を reject →
+  `manifestless_replay_after_gc_reuses_verified_blob_and_recorded_revision` /
+  `manifestless_replay_after_gc_repairs_missing_blob_before_reuse_receipt` /
+  `manifestless_replay_after_gc_rejects_bitrotted_blob`。
 
 ### NotRun（本 slice・正直記録）
 
@@ -776,15 +803,31 @@ real-data は対象外。
 ### Known limitation / residual finding（本 slice・正直記録）
 
 - strict reader は manifest identity・format・stage/digest/
-  publish evidence・pin が提供する digest/size/object identity
-  consistency を検証するが、reader 自身は blob byte を読まない。
-  `import_verified` は消費する exact manifest copy に同じ strict
-  validation を適用し、Published+ resume の commit 前に参照 blob
-  bytes を digest/byte length で再検証する。pin が content digest
-  を提供しない provider では、manifest 全体を内部矛盾なく
-  書き換える改ざんを区別する材料がない。この場合の byte
-  verification は「blob が manifest の claim と一致する」こと
-  だけを示し、manifest の真正性を示さない。
+  publish evidence・pin が提供する digest/size consistency を検証
+  するが、reader 自身は blob byte を読まない。`object_identity`
+  は provider-opaque であり、sha256 形でも digest evidence へ
+  再解釈しない。`import_verified` は消費する exact manifest copy
+  に同じ strict validation を適用し、commit/reuse receipt 前に
+  参照 blob bytes を digest/byte length で再検証する。この digest
+  evidence が検出するのは manifest 内部の不一致と blob bytes の
+  mismatch であり、manifest の真正性ではない。manifest は mutable
+  な recovery authority なので、digest/size/object identity を
+  含む全体を内部矛盾なく書き換えた改ざんは区別できない。byte
+  verification は「参照 blob がその manifest の claim と一致する」
+  ことだけを示す。
+- byte verification の cost は retry/commit ごとに O(blob size)。
+  Published+ resume・already-applied reuse・missing blob repair
+  後の確認で参照 blob を再読する。stat-only 短絡は integrity
+  boundary を満たさないため採用しない。
+- `ImportManifest` は `deny_unknown_fields`。additive layout 変更を
+  黙って落とすと recovery evidence が失われるため fail-closed を
+  選び、additive 変更は `format_version` を上げる契約にした。
+- `LibraryViewModel::apply` の bare model API は job ledger を
+  参照できず、direct caller は in-flight rebase rejection を単独
+  では強制しない。生産経路では app op boundary が same-key
+  non-Done を拒否してから dispatch する。direct API は test または
+  同等の exclusion を持つ caller に限定すると docs/rustdoc に
+  明記した。
 - `syn.library.imports` の `recovery` metadata は actionability
   projection であり、実行権威ではない。実際の retry/rebase は
   consumer が explicit `import_id` を渡したときだけ strict read

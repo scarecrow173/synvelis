@@ -21,7 +21,21 @@ relations:
       - type: "file"
         path: "crates/synvelis-library/src/lib.rs"
       - type: "file"
+        path: "crates/synvelis-library/src/refs.rs"
+      - type: "file"
         path: "crates/synvelis-library/tests/import.rs"
+      - type: "file"
+        path: "crates/synvelis-library/tests/import_recovery.rs"
+      - type: "file"
+        path: "crates/synvelis-project/src/project.rs"
+      - type: "file"
+        path: "crates/synvelis-project/src/store.rs"
+      - type: "file"
+        path: "crates/synvelis-project/src/migration.rs"
+      - type: "file"
+        path: "crates/synvelis-project/tests/alib02_digest.rs"
+      - type: "file"
+        path: "crates/synvelis-player/src/import.rs"
       - type: "file"
         path: "crates/synvelis-workspace/src/library_ui.rs"
       - type: "file"
@@ -116,11 +130,15 @@ manifest を単一 import について厳密に検証して recovery intent
   manifest を 1 件だけ読み、format version、embedded import id、
   target/reserved clip id、stage と digest/byte length、publish
   evidence に加えて、pin が客観的に検査できる関係
-  （`digest_hint`・`ContentHash` proof・content-addressed
-  object identity と measured digest、`expected_size` と byte
-  length）を検証する。missing/corrupt/foreign-id/
-  unknown-format/IO は別 typed error で、receipt や commit を
-  合成しない。`ImportRecovery::intent()` は manifest の pin・
+  （`digest_hint`・`ContentHash` proof と measured digest、
+  `expected_size` と byte length）を検証する。`object_identity`
+  は provider-opaque であり、sha256 形でも content digest へ
+  再解釈しない。live fetch では pin・`FetchClaims`・
+  `FetchReceipt` の object identity の byte-for-byte equality
+  だけを強制する。manifest serde は unknown field を fail-closed
+  に拒否し、additive な layout 変更は `format_version` を上げる
+  契約にする。missing/corrupt/foreign-id/unknown-format/IO は
+  別 typed error で、receipt や commit を合成しない。`ImportRecovery::intent()` は manifest の pin・
   target・expected revision をそのまま返し、pin も id も新規
   発行しない。`rebase_import` は manifest 読解をこの API に
   委譲し、検証済み manifest の `expected_project_revision` だけを
@@ -129,9 +147,16 @@ manifest を単一 import について厳密に検証して recovery intent
   direct replay が検証を迂回しない。commit 前には Published+
   resume でも content-addressed path を stat するだけでなく blob
   bytes を再読し、digest と byte length を再検証する。already
-  applied replay の receipt revision は現在の live revision では
-  なく、successful commit の base revision + 1（`apply` が返した
-  元の revision）を再構成する。
+  applied replay でも reuse receipt を出す前に同じ blob byte
+  verification を行い、blob が無ければ staged bytes から repair
+  して再検証し、bitrot は typed failure にする。materialization・
+  durability・directory-sync evidence が無い receipt を default
+  `Reused` や空文字で捏造しない。`AppliedImport` は schema v18
+  で `commit_revision: Option<u64>` を記録し、reuse receipt は
+  recorded revision だけを報告する。pre-v18 row は migration で
+  `None` になり、receipt revision も unknown/null であって、
+  retry 時点の revision や manifest base revision + 1 を捏造
+  しない。
 - `crates/synvelis-workspace/src/library_ui.rs`:
   `LibraryAction::ImportRetry` に optional `import_id` を追加した。
   省略時は従来の pending-intent replay、指定時は strict manifest
@@ -203,6 +228,17 @@ manifest を単一 import について厳密に検証して recovery intent
   per-row `recovery` object に限定し、consumer はその explicit
   `import_id` を action へ渡す。ViewSpec executable-only
   hardening は別 slice のままとする。
+- **bare model は ledger authority ではない**:
+  `LibraryViewModel::apply` は ledger を参照できないため、direct
+  model application は in-flight rebase rejection を単独では強制
+  しない。生産経路では `synvelis-app` の op boundary
+  が同 key non-Done を拒否してから dispatch し、direct model API
+  は test または同等の exclusion を持つ caller に限定する。
+- **byte verification の cost は隠さない**: commit/reuse receipt
+  の前に blob を再読するため、retry/commit 1 回ごとに O(blob
+  size) の read cost が残る。missing blob repair 後も destination
+  を再読する。stat-only の短絡は integrity boundary を満たさない
+  ため採用しない。
 - **worker auto-resume はしない**: sv643/sv646 の境界どおり、
   process を越えられるのは durable state と typed terminal だけ。
   ユーザーが explicit retry したときだけ新しい worker を起こす。
@@ -211,25 +247,28 @@ manifest を単一 import について厳密に検証して recovery intent
   `import_verified` に入れ、same-id/same-content replay の
   `reused:true` だけを返す。rebase は applied import に対して
   従来どおり失敗させ、manifest を書き換えない。reuse receipt の
-  revision は schema を増やさず manifest の最終 base revision + 1
-  から再構成する。successful commit は expected revision に対する
-  1 回の `apply` なので、この値は現在の live revision ではなく
-  元の commit revision と一致する。
+  revision は schema v18 の `AppliedImport.commit_revision` に
+  記録された値だけを使う。legacy row では unknown を表し、
+  現在の live revision や manifest base revision + 1 を元の
+  commit revision と偽らない。
 - **pin から検査できない改ざんは証明しない**: strict validation
-  が拒否できるのは、pin が digest・size・content-addressed
-  identity を持ち、manifest 内部で矛盾する場合である。pin が
+  が拒否できるのは、pin が digest・size evidence を持ち、
+  manifest 内部で矛盾する場合である。`object_identity` は
+  provider-opaque のため digest evidence に数えない。pin が
   content digest を提供しない provider では、manifest 全体を
   矛盾なく書き換えた攻撃を区別する材料がない。この場合でも
   pipeline は参照先 blob bytes が manifest digest/byte length と
-  一致することを commit 前に再検証するが、manifest 自体の
+  一致することを commit/reuse 前に再検証するが、manifest 自体の
   真正性までは主張しない。
 
 ## Verification
 
 library 層は strict read の valid/invalid round-trip に加え、
-pin digest/size/identity mismatch、valid blob への digest 差替え、
-Published blob bitrot、unrelated edit 後の reused revision を
-`tests/import.rs` で固定する。app 層は
+pin digest/size mismatch、first-import object identity mismatch、
+valid blob への digest 差替え、Published blob bitrot、committed
+staging GC 後の manifestless reuse/repair/bitrot、pre-v18
+`AppliedImport` migration、unrelated edit 後の reused revision を
+`tests/import.rs` / `tests/import_recovery.rs` で固定する。app 層は
 `sv89_manifest_recovery.rs` の 11 test が、publish 中断、sidecar
 欠落、stale revision からの targeted rebase+retry、restored
 resumable cancel、invalid manifest taxonomy、missing provider

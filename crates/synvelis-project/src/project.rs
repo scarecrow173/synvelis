@@ -392,6 +392,12 @@ pub struct AppliedImport {
     pub asset_id: AssetId,
     /// Source registered by the import.
     pub source_id: SourceId,
+    /// Live revision at which this import's commit was recorded.
+    /// `None` means a pre-v18 legacy row whose original commit revision
+    /// is unknowable; it must never be reconstructed from retry-time
+    /// state.
+    #[serde(default)]
+    pub commit_revision: Option<u64>,
 }
 
 /// The recording registry: all session-scoped entities.

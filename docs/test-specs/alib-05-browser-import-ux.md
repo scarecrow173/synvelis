@@ -138,7 +138,9 @@ ViewSpec projection
   `rebase_import` 経由でのみ commit し、成功は
   `ImportUiState::CommittedLive`（import_id・asset_id・
   source_id・clip_id・revision・content_digest・byte_len・
-  reused receipt）として現れる。`CommittedLive` は
+  reused receipt）として現れる。revision は新規 commit と
+  schema v18 row を持つ reuse では元の commit revision、
+  pre-v18 legacy row の reuse では unknown/null を示す。`CommittedLive` は
   project commit の receipt であり saved `HEAD`/
   `SavedRevision` とは別軸 — save 完了を意味しない
   （AL-R-10/11、AC-4 の UX 面）。
@@ -878,21 +880,29 @@ job を再起動時に自動 resume しない。
   import_id)` は durable manifest を 1 件だけ strict に読み、
   format version・embedded import id・target/reserved clip id・
   stage と digest/byte length・publish evidence・pin 内で検査
-  できる digest/size/object identity consistency を検証する。
-  missing/corrupt/foreign-id/unknown-format/IO は typed error
-  であり、receipt や commit を捏造しない。返す
+  できる digest/size consistency を検証する。`object_identity`
+  は provider-opaque であり、sha256 形でも digest evidence に
+  再解釈しない。live fetch では pin・`FetchClaims`・
+  `FetchReceipt` の object identity の byte-for-byte equality
+  を強制し、manifest serde は unknown field を fail-closed に
+  拒否する。missing/corrupt/foreign-id/unknown-format/IO は
+  typed error であり、receipt や commit を捏造しない。返す
   `ImportRecovery` は reserved ids を含む validated manifest を
   保持し、`intent()` は import id・`PinnedAssetRef`・target・
   expected revision をそのまま運び、新しい pin を mint しない。
   `import_verified` も manifest 消費境界で同じ validation を
   実行し、Published+ resume の commit 前には参照 blob bytes を
-  再読して digest/byte length を再検証する。
+  再読して digest/byte length を再検証する。already-applied
+  replay も reuse receipt の前に同じ検証を行い、missing blob
+  は staged bytes から repair して再検証し、bitrot は typed
+  failure にする。この再読は retry/commit ごとに O(blob size)
+  の cost として残る。
 - Rule: `import.retry` の optional `import_id` は additive な
   explicit target。省略時は従来どおり同 process の memory-only
   pending intent にだけ効く。`import_id` を持つ retry/rebase は
   manifest strict read に成功したときだけ pending intent を
   adopt する。strict read は pin が客観的に検査できる digest/
-  size/object identity の矛盾も拒否する。`import.rebase` は
+  size の矛盾も拒否する。`import.rebase` は
   pending intent が無くても explicit target の manifest intent
   を adopt できるが、same ledger key が non-Done の間は
   `in-flight` で拒否され、受理済み rebase を worker の古い
@@ -908,9 +918,11 @@ job を再起動時に自動 resume しない。
   同一 key の in-flight retry は `in-flight` dedup で二重
   worker を起こさない。already-applied import の retry は
   idempotent reuse receipt のみを返し、project mutation を
-  重複させない。reuse receipt の revision は現在の live
-  revision ではなく、元の commit が返した revision（manifest
-  base revision + 1）を示す。
+  重複させない。schema v18 の `AppliedImport.commit_revision`
+  に記録がある reuse receipt はその元の commit revision を
+  示す。pre-v18 legacy row では revision は unknown/null であり、
+  現在の live revision や manifest base revision + 1 を元の
+  commit revision と偽らない。
 - Rule: `syn.library.imports` は single recoverable import を
   推測しない。wire contract を test で pin できる範囲に限り、
   各行へ `recovery:{manifest_valid,targeted_retry,
@@ -977,21 +989,34 @@ job を再起動時に自動 resume しない。
 - `already_applied_targeted_retry_only_reuses_receipt` —
   committed manifest への targeted retry が project を再変更せず
   `reused:true` receipt を返す。unrelated edit で live revision
-  が進んだ後でも、receipt revision は元の commit revision を
-  示す。
+  が進んだ後でも、schema v18 row の receipt revision は記録済み
+  の元の commit revision を示し、legacy row では unknown/null
+  を示す。
 - `recovery_read_returns_the_validated_manifest_intent` /
   `recovery_read_has_typed_missing_corrupt_foreign_and_unknown_format_failures`
-  / `recovery_read_rejects_pin_digest_size_and_identity_mismatches`
+  / `recovery_read_rejects_pin_digest_and_size_mismatches` /
+  `first_import_rejects_provider_object_identity_mismatch`
   （`synvelis-library/tests/import.rs`）— strict read が validated
   manifest の reserved ids/digest/byte length を保持しつつ pin・
-  target・expected revision を intent へ再構成し、failure 分類と
-  pin digest/size/object identity mismatch を library 層で固定
-  する。
+  target・expected revision を intent へ再構成し、failure 分類・
+  unknown field fail-closed・pin digest/size mismatch・live
+  object identity mismatch を library 層で固定する。
 - `published_manifest_cannot_substitute_another_valid_blob` /
   `published_blob_bitrot_is_reverified_before_commit` —
   Published+ resume が valid な別 blob を指す digest 差替えを
   strict validation で拒否し、manifest と blob path が一致して
   いても bitrot した bytes を commit 前再検証で拒否する。
+- `manifestless_replay_after_gc_reuses_verified_blob_and_recorded_revision`
+  / `manifestless_replay_after_gc_repairs_missing_blob_before_reuse_receipt`
+  / `manifestless_replay_after_gc_rejects_bitrotted_blob` —
+  committed staging GC で manifest が無い replay でも、reuse
+  receipt 前に blob bytes を検証し、missing blob は repair、
+  bitrot は成功 receipt にしない。
+- `pre_v18_applied_import_migrates_to_unknown_revision_and_replay_stays_honest`
+  （`synvelis-library/tests/import_recovery.rs`）— pre-v18
+  `AppliedImport` row は migration で `commit_revision=None` に
+  なり、live revision や manifest base revision + 1 を元の
+  commit revision として再構成しない。
 
 ### Guarantees / Non-goals（targeted recovery lane）
 
