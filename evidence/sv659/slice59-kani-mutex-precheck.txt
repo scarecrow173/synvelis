@@ -1,0 +1,7 @@
+recorded_at=2026-12-13T12:26:09Z
+origin_main=ebc1c1bad76396708ac1303f12e5a2034f6fca6c
+lane_head=4463e386992d05e6338804520e58df3475bc684a
+merge_base=ebc1c1bad76396708ac1303f12e5a2034f6fca6c
+wsl_process_scan_begin
+your 131072x1 screen size is bogus. expect trouble
+wsl_process_scan_end

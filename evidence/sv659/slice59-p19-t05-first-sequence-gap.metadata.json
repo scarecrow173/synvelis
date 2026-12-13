@@ -1,0 +1,19 @@
+{
+  "command": "KANI_PACKAGE=synvelis-gateway KANI_HARNESS=trailing::outcomes::p19_t05::first_sequence_gap KANI_JOBS=1 mise run test-formal-kani",
+  "started_utc": "2026-12-13T12:30:58.120141Z",
+  "head": "4463e386992d05e6338804520e58df3475bc684a",
+  "branch": "scarecrow173/sv659-slice59",
+  "source_sha256": "199FED50FEC4AD41B92D9246F4C04ECF95F35AD3F66FDE260C54F0A34D1EF0AC",
+  "harness_sha256": "998425BAA3A0DA91EC7CFD2BE5735FD81E4BE48C0EB5DCA866E733BF1E7E581E",
+  "trailing_harness_sha256": "A357A56DF4D0B6F500161382CF71A5C4D88CB376173AD97B03D7EF881EC47911",
+  "outcomes_harness_sha256": "FB0792CEB07B4ACB28AC339A52A778B58A45BB9DFE895676C2FC2B15E567688B",
+  "head_source_sha256": "199FED50FEC4AD41B92D9246F4C04ECF95F35AD3F66FDE260C54F0A34D1EF0AC",
+  "source_snapshot_matches_head": true,
+  "finished_utc": "2026-12-13T12:33:22.854577Z",
+  "end_head": "4463e386992d05e6338804520e58df3475bc684a",
+  "worktree_status_summary": "M evidence/sv659/formal-proof-runs.jsonl\n?? evidence/sv659/slice59-finalize.py\n?? evidence/sv659/slice59-freeze.py\n?? evidence/sv659/slice59-kani-mutex-precheck.txt\n?? evidence/sv659/slice59-mutation.sh\n?? evidence/sv659/slice59-native.sh\n?? evidence/sv659/slice59-p19-t05-first-bad-checksum.exit\n?? evidence/sv659/slice59-p19-t05-first-bad-checksum.log.gz\n?? evidence/sv659/slice59-p19-t05-first-bad-checksum.metadata.json\n?? evidence/sv659/slice59-p19-t05-first-bad-checksum.process.jsonl.gz\n?? evidence/sv659/slice59-p19-t05-first-bad-checksum.seconds\n?? evidence/sv659/slice59-p19-t05-first-sequence-gap.exit\n?? evidence/sv659/slice59-p19-t05-first-sequence-gap.log.gz\n?? evidence/sv659/slice59-p19-t05-first-sequence-gap.metadata.json\n?? evidence/sv659/slice59-p19-t05-first-sequence-gap.process.jsonl\n?? evidence/sv659/slice59-p19-t05-first-sequence-gap.seconds\n?? evidence/sv659/slice59-pr-body.py\n?? evidence/sv659/slice59-prek.sh\n?? evidence/sv659/slice59-run-kani-wrapper.sh\n?? evidence/sv659/slice59-run-kani.sh\n?? evidence/sv659/slice59-target-audit.json\n?? evidence/sv659/slice59-verify-final.py\n?? evidence/sv659/slice59-wsl-precheck.txt\n?? evidence/sv659/slice59_kani.py",
+  "measurement_surface_dirty": false,
+  "log_sha256": "2CF0A91F2C2E2FA8AC5E8B664C91BCBF5E5AC0605665527F75BECF15864519A5",
+  "exit_artifact_sha256": "9A271F2A916B0B6EE6CECB2426F0B3206EF074578BE55D9BC94F6F3FE3AB86AA",
+  "seconds_artifact_sha256": "635FC14F1FF28BD7D6B320DA12A0AB3A9519D204C470F496CDBE464941BAA34A"
+}

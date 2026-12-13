@@ -1,0 +1,30 @@
+{
+  "schema": "syn.sv659.slice59-solo-rerun/v1",
+  "generated_at": "2026-12-13T17:09:59.932650Z",
+  "results": [
+    {
+      "context": "slice59-p16-t05-first-accepted",
+      "action": "rerun",
+      "attempt": 2,
+      "harness": "trailing::outcomes::p16_t05::first_accepted",
+      "moved_attempt_artifacts": [],
+      "exit_code": 0
+    },
+    {
+      "context": "slice59-p14-t05-first-accepted",
+      "action": "rerun",
+      "attempt": 2,
+      "harness": "trailing::outcomes::p14_t05::first_accepted",
+      "moved_attempt_artifacts": [],
+      "exit_code": 0
+    },
+    {
+      "context": "slice59-slice51-representative",
+      "action": "rerun",
+      "attempt": 2,
+      "harness": "trailing::outcomes::p03_t19::accepted_declared_length",
+      "moved_attempt_artifacts": [],
+      "exit_code": 0
+    }
+  ]
+}
