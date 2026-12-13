@@ -320,3 +320,59 @@ v5 real-data import は一切実行していない。** headless
   #114/#91/#86 deferred のまま。`LIB-IMPORT-07
   multiple windows` の headless CAS/recovery 契約は
   Pass-measured で固定済み、real-GUI 側の受入は残件。
+
+## ALIB-05-MW2 job projection lane（2026-12-13 追記）
+
+`LIB-IMPORT-07 multiple windows` 残件のうち View
+projection 側へ向けた slice（ALIB-05-MW2）。app 所有
+`LibraryJobLedger` を唯一の進行元に、`syn.library.view`
+の driver-neutral `ViewSpec` へ job key/kind/view/
+state/stage/progress/terminal を deterministic に投影
+する。runtime job event → `library_dirty` → mount
+refresh の既存経路で attach 済み全 Asset Library
+window が fresh spec を受け取り、非 spawning
+view/window でも同じ job を `job_key` 単位で観測して
+`import.cancel` addressing を失わない。browse/
+selection/pin/import surface は view-local のまま。
+production 変更は `library_ui.rs`（`library_spec`
+への `jobs` 引数 + `jobs_panel`）と `ui_ops.rs`
+（`op_library_view` の `jobs_snapshot` 配線）のみ。
+`library_native_mount.rs` の test 関数は計 13
+（`two_windows_observe_same_job_and_cancel_cross_view`
+と uitest-gated `uitest_adapter_pushes_job_projection_
+to_all_library_mounts` を追加 — default lane 11 件 /
+uitest lane 13 件）。
+
+**実 OS window・実 GPUI mount 描画・実 provider/network/
+credential・v5 real-data import は一切実行していない。**
+headless の Pass を実 GUI 受入（#114）に昇格しない。
+
+### 受入行 → 証拠写像（MW2 lane）
+
+| 受入行 | 要件 | 証拠（test） | 判定 |
+| --- | --- | --- | --- |
+| ViewSpec job 投影 | `syn.library.view` の spec が ledger 全 entry を `library.jobs.table`（key/kind/view/state/stage/progress/terminal 列）に投影し、identical `(model,state,jobs)` で identical spec（deterministic） | `spec_projects_ledger_jobs_for_non_spawning_view`（view2 spec の row cell 全文一致）・`library_ui.rs` determinism unit test | Pass-measured (headless) |
+| 非 spawning view の job 観測 | job を spawn していない view が同じ job を `job_key` で観測し、自身の import surface は `idle` のまま | 同上（view2 `state.import=="idle"`・row `view`=ledger view） | Pass-measured (headless) |
+| job_key cancel addressing | spec の cancel `ButtonSpec`（`library.job.cancel.{job_key}`・action `import.cancel`・params `{"job_key":…}`）が非 spawning view/window から `cancel-requested` → `done`/`cancelled resumable=true` に収束。done job は affordance 無し | 同上（view2 から spec params merge で cancel）・`two_windows_observe_same_job_and_cancel_cross_view`（view B の `library_intent` で `result_ok`） | Pass-measured (headless) |
+| 全 attach window への投影 | runtime job event 後に attach 済み全 `MountSpec::Library` window が fresh spec を push で受け取り、両 mount の最新 spec が identical job row を持つ | `uitest_adapter_pushes_job_projection_to_all_library_mounts`（`SynvelisTestApp`+2 `PendingMount` の `push_spec` 記録で running/terminal 両 push を bounded wait）・`two_windows_observe_same_job_and_cancel_cross_view`（2 window の refresh spec が byte-identical） | Pass-measured (headless) |
+| view-local state 非混線 | job 投影は shared half — provider selection・locator containment・browse/selection/pin/import surface は view ごとに独立 | `two_windows_observe_same_job_and_cancel_cross_view`（`loc-a`/`loc-b` containment・provider selection・import surface assert）・`spec_projects_ledger_jobs_for_non_spawning_view`（view2 `idle`/view1 `cancelled`） | Pass-measured (headless) |
+
+### 既知の未カバー・residual（MW2 lane・正直記録）
+
+- spec の jobs panel は静的投影 — progress の視覚的
+  refresh（アニメーション・virtual scroll）は driver
+  側責務。投影の存在と determinism のみを固定。
+- spec cell の progress/terminal は compact label で
+  typed terminal 全文は `syn.library.jobs` wire が正本
+  — spec を第二の ledger wire にしない設計判断
+  （`docs/impl/ir/alib-05-mw2-job-projection.md`）。
+- `uitest_adapter_pushes_job_projection_to_all_
+  library_mounts` の event 駆動は production と同じ
+  `driver.inject`+`driver.pump` 経路を使う —
+  `test_app.on_event` 直叩きは FakeDriver の Ready
+  bookkeeping を bypass し `post_event` が backlog に
+  滞留する（初回失敗の原因として記録）。
+- 実 OS window・GUI-L2・実 provider・v5 real-data —
+  #114/#91/#86 deferred のまま。`LIB-IMPORT-07
+  multiple windows` の View projection 契約は
+  Pass-measured で固定済み、real-GUI 側の受入は残件。

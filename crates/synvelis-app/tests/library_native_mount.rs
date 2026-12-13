@@ -706,6 +706,25 @@ fn result_ok(driver: &FakeDriver, window: WindowId, id: &str) -> bool {
         .unwrap_or_else(|| panic!("no result for {id}"))
 }
 
+/// The run loop's dirty→re-read→push block for one `MountSpec::Library`
+/// mount: re-reads the wire spec through `syn.library.view` and reports
+/// it when it moved past `applied` (updating `applied`), `None` when
+/// unchanged — the same compare-and-push `synvelis-native`'s run loop
+/// performs per attached mount.
+fn refresh_library_mount(
+    shell: &mut NativeShell,
+    driver: &mut FakeDriver,
+    view: &str,
+    applied: &mut ViewSpec,
+) -> Option<ViewSpec> {
+    let fresh = shell.library_view_spec(view, driver)?;
+    if *applied == fresh {
+        return None;
+    }
+    *applied = fresh.clone();
+    Some(fresh)
+}
+
 // ---------------------------------------------------------------------------
 // uitest adapter — the run loop's mount/push semantics on the seam
 // ---------------------------------------------------------------------------
@@ -800,6 +819,194 @@ fn uitest_adapter_pushes_refreshed_library_spec() {
     );
     drop(pushes);
     let _ = std::fs::remove_dir_all(lib_root.parent().unwrap());
+}
+
+/// ALIB-05-MW2 through the real [`SynvelisTestApp`] adapter: two
+/// library mounts on separate windows both receive the fresh spec —
+/// carrying the shared `job_key` row — once runtime job events mark
+/// the library dirty, and the non-spawning window's pushed spec
+/// supplies working cancel addressing.
+#[cfg(feature = "uitest")]
+#[allow(clippy::too_many_lines)] // sequential two-mount scenario
+#[test]
+fn uitest_adapter_pushes_job_projection_to_all_library_mounts() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use ruviform_ui_test::TestApp;
+    use synvelis_app::uitest::SynvelisTestApp;
+
+    let gate = Gate::new();
+    let (mut app, dir) = app_with_import_gate(
+        "uitest-mw2",
+        gate.clone(),
+        vec![
+            FakeProvider::new(1, true, true, true).with_asset_bytes(b"uitest-mw2-a"),
+            FakeProvider::new(2, true, true, true).with_asset_bytes(b"uitest-mw2-b"),
+        ],
+    );
+    let view_a = open_view(&mut app);
+    let view_b = open_view(&mut app);
+    for (view, provider) in [
+        (view_a.as_str(), PROVIDER_TAG),
+        (view_b.as_str(), PROVIDER_TAG_B),
+    ] {
+        action(
+            &mut app,
+            view,
+            json!({ "action": "provider.select", "provider": provider }),
+        );
+        action(&mut app, view, json!({ "action": "browse.refresh" }));
+    }
+    let spec_a: ViewSpec =
+        serde_json::from_value(proj(&mut app, &view_a)["spec"].clone()).expect("spec a");
+    let spec_b: ViewSpec =
+        serde_json::from_value(proj(&mut app, &view_b)["spec"].clone()).expect("spec b");
+    let screen_state = app.main_screen_cell();
+    let vcs_screens = app.vcs_screen_cell();
+    let autx_screens = app.automation_screen_cell();
+    let shell = NativeShell::new(app, Duration::from_millis(16)).expect("compose shell");
+    let mut driver = FakeDriver::new();
+    let win_a = driver
+        .create_window(&WindowSpec::default())
+        .expect("window a");
+    let win_b = driver
+        .create_window(&WindowSpec::default())
+        .expect("window b");
+
+    let pushes: Rc<RefCell<Vec<(WindowId, Value)>>> = Rc::new(RefCell::new(Vec::new()));
+    let recorder = Rc::clone(&pushes);
+    let mounts = vec![
+        PendingMount {
+            window: win_a,
+            view_id: view_a.clone(),
+            targets: Vec::new(),
+            spec_kind: MountSpec::Library(instance_of(&view_a), Box::new(spec_a)),
+            attached: false,
+        },
+        PendingMount {
+            window: win_b,
+            view_id: view_b.clone(),
+            targets: Vec::new(),
+            spec_kind: MountSpec::Library(instance_of(&view_b), Box::new(spec_b)),
+            attached: false,
+        },
+    ];
+    let mut test_app = SynvelisTestApp::new(
+        shell,
+        mounts,
+        screen_state,
+        vcs_screens,
+        autx_screens,
+        Box::new(move |window, spec| {
+            recorder
+                .borrow_mut()
+                .push((window, serde_json::to_value(&spec).expect("spec json")));
+            Ok(())
+        }),
+    );
+    // Drive every event through `FakeDriver::pump` — the same path
+    // the real run loop uses — so Ready bookkeeping delivers posted
+    // events instead of backlogging them.
+    let drive = |test_app: &mut SynvelisTestApp, driver: &mut FakeDriver, ev: DriverEvent| {
+        driver.inject(ev);
+        driver.pump(&mut |e, d| test_app.on_event(e, d));
+    };
+    for window in [win_a, win_b] {
+        for event in [WindowLifecycle::Created, WindowLifecycle::Ready] {
+            drive(
+                &mut test_app,
+                &mut driver,
+                DriverEvent::Windowed { window, event },
+            );
+        }
+    }
+    assert_eq!(pushes.borrow().len(), 2, "post-attach push per mount");
+
+    // Submit on window A — the runtime owns the worker; its job
+    // events mark the library dirty on the next Tick and the adapter
+    // pushes the fresh spec to every attached library mount.
+    let import_id = 61_u64;
+    let key = import_key(import_id);
+    drive(
+        &mut test_app,
+        &mut driver,
+        DriverEvent::Windowed {
+            window: win_a,
+            event: WindowLifecycle::Action(Intent::new(
+                "submit-a",
+                "syn.library.action",
+                json!({
+                    "view_id": view_a,
+                    "action": "import.submit",
+                    "import_id": import_id,
+                    "locator": "loc-a",
+                    "allow_full_object": true,
+                }),
+            )),
+        },
+    );
+
+    let latest = |window: WindowId| -> Option<Value> {
+        pushes
+            .borrow()
+            .iter()
+            .rev()
+            .find(|(w, _)| *w == window)
+            .map(|(_, spec)| spec.clone())
+    };
+    bounded_wait(
+        "both mounts pushed the running job spec",
+        || {
+            for _ in 0..8 {
+                drive(&mut test_app, &mut driver, DriverEvent::Tick);
+            }
+            let row_a = spec_job_opt(&latest(win_a)?, &key)?.0;
+            let row_b = spec_job_opt(&latest(win_b)?, &key)?.0;
+            (row_a == row_b && row_a["state"] == "running").then_some(())
+        },
+        || "job spec never reached both mounts".to_string(),
+    );
+
+    // Cancel through window B's own pushed spec — the mounted control's
+    // `job_key` addressing survives on the non-spawning window.
+    let (_row, params) = spec_job(&latest(win_b).expect("window B spec"), &key);
+    let params = params.expect("live job renders cancel params");
+    drive(
+        &mut test_app,
+        &mut driver,
+        DriverEvent::Windowed {
+            window: win_b,
+            event: WindowLifecycle::Action(library_intent(
+                &view_b,
+                "cancel-b",
+                &format!("library.job.cancel.{key}"),
+                "import.cancel",
+                &params,
+            )),
+        },
+    );
+    assert!(result_ok(&driver, win_b, "cancel-b"));
+
+    // The terminal event pushes done/cancelled to both mounts.
+    bounded_wait(
+        "both mounts pushed the terminal job spec",
+        || {
+            for _ in 0..8 {
+                drive(&mut test_app, &mut driver, DriverEvent::Tick);
+            }
+            let row_a = spec_job_opt(&latest(win_a)?, &key)?.0;
+            let row_b = spec_job_opt(&latest(win_b)?, &key)?.0;
+            (row_a == row_b
+                && row_a["state"] == "done"
+                && row_a["terminal"] == "cancelled resumable=true")
+                .then_some(())
+        },
+        || "terminal spec never reached both mounts".to_string(),
+    );
+
+    gate.open();
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 // ---------------------------------------------------------------------------
@@ -1343,5 +1550,202 @@ fn two_windows_same_digest_imports_converge_to_reuse() {
     );
     assert_eq!(digests[0], digests[1], "same bytes must measure one digest");
 
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+// ---------------------------------------------------------------------------
+// ALIB-05-MW2 — job projection into every attached window's spec
+// (synvelis#89)
+// ---------------------------------------------------------------------------
+
+/// Two `AssetLibrary` views on separate windows share the app-owned
+/// ledger *through the spec itself*: a job submitted on window A
+/// appears — keyed by `job_key`, with a `job_key`-addressed cancel
+/// affordance — in the fresh spec BOTH mounted windows receive once
+/// the runtime job events mark the library dirty. The non-spawning
+/// view's own browse/import surfaces stay view-local; only the jobs
+/// projection is shared.
+#[allow(clippy::too_many_lines)] // sequential two-window scenario
+#[test]
+fn two_windows_observe_same_job_and_cancel_cross_view() {
+    let gate = Gate::new();
+    let (mut app, dir) = app_with_import_gate(
+        "mw2-projection",
+        gate.clone(),
+        vec![
+            FakeProvider::new(1, true, true, true)
+                .with_asset_bytes(b"mw2-asset-bytes-for-window-a")
+                .with_page(page(
+                    vec![entry("a.wav", "loc-a", synvelis_library::EntryKind::Asset)],
+                    synvelis_library::Coverage::Complete,
+                    None,
+                )),
+            FakeProvider::new(2, true, true, true)
+                .with_asset_bytes(b"mw2-asset-bytes-for-window-b")
+                .with_page(page(
+                    vec![entry("b.wav", "loc-b", synvelis_library::EntryKind::Asset)],
+                    synvelis_library::Coverage::Complete,
+                    None,
+                )),
+        ],
+    );
+    let view_a = open_view(&mut app);
+    let view_b = open_view(&mut app);
+    // Each view selects its own provider and browses before sealing —
+    // the view-local state the job projection must not cross.
+    for (view, provider) in [
+        (view_a.as_str(), PROVIDER_TAG),
+        (view_b.as_str(), PROVIDER_TAG_B),
+    ] {
+        action(
+            &mut app,
+            view,
+            json!({ "action": "provider.select", "provider": provider }),
+        );
+        action(&mut app, view, json!({ "action": "browse.refresh" }));
+    }
+    let spec_a: ViewSpec =
+        serde_json::from_value(proj(&mut app, &view_a)["spec"].clone()).expect("spec a");
+    let spec_b: ViewSpec =
+        serde_json::from_value(proj(&mut app, &view_b)["spec"].clone()).expect("spec b");
+    let ledger = shared_job_ledger(&app);
+    let (mut shell, mut driver) = shell_harness(app);
+    let _main = ready_window(&mut shell, &mut driver);
+    let w2 = second_window(&mut shell, &mut driver);
+    let w3 = second_window(&mut shell, &mut driver);
+    shell
+        .attach_view(&mut driver, w2, &view_a, &[])
+        .expect("attach view A");
+    shell
+        .attach_view(&mut driver, w3, &view_b, &[])
+        .expect("attach view B");
+    assert_eq!(shell.view_window(&view_a), Some(w2));
+    assert_eq!(shell.view_window(&view_b), Some(w3));
+
+    // The applied spec each mount holds — captured after browse, so
+    // the first job-driven refresh below is attributable to the
+    // ledger projection alone.
+    let mut applied_a = spec_a;
+    let mut applied_b = spec_b;
+    let _ = shell.take_library_dirty();
+
+    // Submit on window A — the runtime owns the worker and its job
+    // events buffer until the next Tick drains them.
+    let import_id = 51_u64;
+    let key = import_key(import_id);
+    let (ok, _) = dispatch_op(
+        &mut shell,
+        &mut driver,
+        w2,
+        "submit-a",
+        "syn.library.action",
+        json!({
+            "view_id": view_a.as_str(),
+            "action": "import.submit",
+            "import_id": import_id,
+            "locator": "loc-a",
+            "allow_full_object": true,
+        }),
+    );
+    assert!(ok, "submit must answer ok");
+    let _ = shell.take_library_dirty(); // the action dispatch's own mark
+
+    // Parked mid-publish — progress events are buffered in the runtime.
+    let diag_key = key.clone();
+    bounded_wait(
+        &format!("job {key} materializing"),
+        || raw_job(&ledger, key.as_str()).filter(|j| j["stage"].as_str() == Some("materializing")),
+        || raw_job_timeout_diagnostic(&ledger, &diag_key, "materializing"),
+    );
+
+    // Tick drains the buffered job events → dirty → the run loop's
+    // per-mount re-read pushes a fresh spec to BOTH windows.
+    inject(&mut shell, &mut driver, DriverEvent::Tick);
+    assert!(
+        shell.take_library_dirty(),
+        "runtime job events must mark the library dirty"
+    );
+    let push_a = refresh_library_mount(&mut shell, &mut driver, &view_a, &mut applied_a)
+        .expect("window A must receive the job spec");
+    let push_b = refresh_library_mount(&mut shell, &mut driver, &view_b, &mut applied_b)
+        .expect("window B must receive the job spec");
+
+    // Both windows project the SAME ledger row — `job_key`-addressed —
+    // while their browse surfaces stay view-local.
+    let spec_json_a = serde_json::to_value(&push_a).expect("spec a json");
+    let spec_json_b = serde_json::to_value(&push_b).expect("spec b json");
+    let (row_a, cancel_a) = spec_job(&spec_json_a, &key);
+    let (row_b, cancel_b) = spec_job(&spec_json_b, &key);
+    assert_eq!(
+        row_a, row_b,
+        "both windows must project the identical job row"
+    );
+    assert_eq!(row_a["kind"], "import-submit");
+    assert_eq!(row_a["state"], "running");
+    assert_eq!(row_a["stage"], "materializing");
+    let cancel_a = cancel_a.expect("live job renders cancel on window A");
+    let cancel_b = cancel_b.expect("live job renders cancel on window B");
+    assert_eq!(cancel_a, cancel_b);
+    assert_eq!(cancel_a, json!({ "job_key": key }));
+    let spec_text_a = serde_json::to_string(&spec_json_a).unwrap();
+    let spec_text_b = serde_json::to_string(&spec_json_b).unwrap();
+    assert!(spec_text_a.contains("loc-a") && !spec_text_a.contains("loc-b"));
+    assert!(spec_text_b.contains("loc-b") && !spec_text_b.contains("loc-a"));
+
+    // The non-spawning window's own pushed spec supplies the cancel
+    // addressing — a mounted `rvf.ui.command.v1` press lands the same
+    // typed cancel the op surface answers.
+    send_intent(
+        &mut shell,
+        &mut driver,
+        w3,
+        library_intent(
+            &view_b,
+            "cancel-b",
+            &format!("library.job.cancel.{key}"),
+            "import.cancel",
+            &cancel_b,
+        ),
+    );
+    assert!(
+        result_ok(&driver, w3, "cancel-b"),
+        "cross-view cancel must answer ok"
+    );
+    let diag_key = key.clone();
+    let done = bounded_wait(
+        &format!("job {key} done"),
+        || raw_job(&ledger, key.as_str()).filter(|j| j["state"].as_str() == Some("done")),
+        || raw_job_timeout_diagnostic(&ledger, &diag_key, "done"),
+    );
+    assert_eq!(done["terminal"]["kind"], "cancelled", "{done}");
+    assert_eq!(done["terminal"]["resumable"], true, "{done}");
+
+    // The terminal event marks dirty again — both windows' next specs
+    // project done/cancelled with no cancel affordance left.
+    inject(&mut shell, &mut driver, DriverEvent::Tick);
+    let _ = shell.take_library_dirty();
+    let push_a = refresh_library_mount(&mut shell, &mut driver, &view_a, &mut applied_a)
+        .expect("window A must receive the terminal spec");
+    let push_b = refresh_library_mount(&mut shell, &mut driver, &view_b, &mut applied_b)
+        .expect("window B must receive the terminal spec");
+    let (row_a, cancel_a) = spec_job(&serde_json::to_value(&push_a).unwrap(), &key);
+    let (row_b, cancel_b) = spec_job(&serde_json::to_value(&push_b).unwrap(), &key);
+    assert_eq!(row_a["state"], "done");
+    assert_eq!(row_a["terminal"], "cancelled resumable=true");
+    assert_eq!(row_a, row_b);
+    assert_eq!(cancel_a, None, "done jobs render no cancel affordance");
+    assert_eq!(cancel_b, None);
+
+    // View-local surfaces stayed put: B's own import state is idle and
+    // its provider selection is its own; A reads the materialized
+    // cancel on its import surface.
+    let v_a = proj_shell(&mut shell, &mut driver, w2, &view_a);
+    let v_b = proj_shell(&mut shell, &mut driver, w3, &view_b);
+    assert_eq!(v_a["state"]["import"]["state"], "cancelled");
+    assert_eq!(v_b["state"]["import"]["state"], "idle");
+    assert_eq!(v_b["state"]["provider"], PROVIDER_TAG_B);
+    assert_eq!(v_a["state"]["provider"], PROVIDER_TAG);
+
+    gate.open();
     let _ = std::fs::remove_dir_all(dir);
 }

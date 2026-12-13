@@ -400,3 +400,119 @@ production code（`synvelis-app`/`synvelis-workspace`）の
   `recoverable{publish-failed}` terminal になる
   （stat→publish の TOCTOU・retry の reuse 経路で収束）。
   本 lane は provider ごとの distinct bytes で分離。
+
+## ALIB-05-MW2 job projection lane（2026-12-13、追記）
+
+Slice: `LIB-IMPORT-07 multiple windows` 残件のうち View
+projection 側 — app 所有 `LibraryJobLedger` を唯一の
+進行元に、`syn.library.view` の driver-neutral
+`ViewSpec` へ job key/kind/view/state/stage/progress/
+terminal を deterministic に投影する。attach 済み全
+Asset Library window が runtime job event 後に fresh
+spec を受け取り、非 spawning view/window でも同じ job
+を `job_key` 単位で観測して `import.cancel`
+addressing を失わない。browse/selection/pin 等の
+view-local state は混線させない。HEADLESS ONLY —
+実 OS window・実 GPUI mount 描画・実 provider/network/
+credential・v5 real-data は対象外。
+
+### Environment
+
+|||| Field | Value |
+|||| --- | --- |
+|||| Synvelis commit | `b19b7d0592892ae62a57926f317e6613b94c4f3a`（branch `scarecrow173/sv89-mw2-job-projection` base = origin/main HEAD）+ this change set |
+|||| OS | Windows (win32), NTFS |
+|||| Toolchain | rustc 1.99.1（mise managed; CI pin 1.99.0 in mise.ci.toml） |
+|||| Cargo.lock Ruviform SHA | 変更なし |
+|||| Provider / Import ports | scripted in-memory `FakeProvider`・`Gate`/`GatePublisher` gate fixture（`tests/common/library.rs`）・temp-dir `ImportStore` + `LocalBlobDir` + `StagedBlobPublisher`。network/credential/実データ不使用 |
+
+### Commands run (canonical = mise)
+
+|||| Command | Exit | Result |
+|||| --- | --- | --- |
+|||| `mise run fmt-check` | 0 | pass（初回は新規コードの format 差分で fail → `mise run fmt` で修正後 green） |
+|||| `mise run check synvelis-workspace` | 0 | pass（`cargo check --locked --all-targets -p synvelis-workspace`） |
+|||| `mise run lint synvelis-workspace` | 0 | pass（`cargo clippy --locked --all-targets -p synvelis-workspace -- -D warnings`、warning 0） |
+|||| `mise run test synvelis-workspace` | 0 | pass — 全 suite green（`library_ui` determinism unit test 含む） |
+|||| `mise run check synvelis-app` | 0 | pass |
+|||| `mise run lint synvelis-app` | 0 | pass（初回は test 内 `similar_names` で fail → binding 名修正後 green） |
+|||| `mise run test synvelis-app` | 0 | pass — 全 suite green。`CARGO_BUILD_JOBS=4` 付き（初回は test binary 並列 link の linker OOM `LNK1102` で fail → 上限付き再実行で green。MW1 lane と同じ環境制約）。`library_browser` 25/25・`library_native_mount` default lane 11/11（新規 2 test 含む） |
+|||| `mise run check-app-uitest` | 0 | pass（`--features uitest`） |
+|||| `mise run lint-app-uitest` | 0 | pass（初回は uitest-gated test の `too_many_lines` で fail → sequential scenario の `#[allow]` 慣行で green） |
+|||| `mise run test-app-uitest` | 0 | pass — `library_native_mount` 13/13（uitest-gated 2 件含む）・`library_browser` 25/25。`CARGO_BUILD_JOBS=4` 付き |
+|||| `mise run check-app-native` | 0 | pass（`cargo check -p synvelis-app --features native --all-targets`。`proc-macro-error2 v2.0.1` future-incompat は既存依存由来） |
+|||| `mise run lint-app-native` | 0 | pass |
+|||| `mise run build-app-native` | 0 | pass — `synvelis-native` binary link 成功。`CARGO_BUILD_JOBS=4` 付き |
+|||| `mise run check-headless-deps` | 0 | pass — "no GUI framework deps in 12 headless crates" |
+
+### MW2 test 写像
+
+新規 3 test が契約を固定（`library_browser.rs` 25 件・
+`library_native_mount.rs` default lane 11 件 / uitest
+lane 13 件）:
+
+- `spec_projects_ledger_jobs_for_non_spawning_view`
+  （`library_browser.rs`、default/uitest 両 lane）—
+  view1 が gated import を `materializing` で park
+  した状態で、spawn していない view2 の `syn.library.
+  view` spec が同一 ledger row（`kind=import-submit`・
+  `state=running`・`stage=materializing`・`progress=
+  "3/5 materializing"`・`terminal="—"`・`view`=ledger
+  view）と `{"job_key":…}` params の cancel button を
+  持つ。view2 の `state.import` は `idle` のまま。
+  spec params merge の `import.cancel` が
+  `cancel-requested` → `done`/`cancelled
+  resumable=true` に収束し、両 spec が terminal row を
+  投影（done は cancel button 無し）・view2 import
+  surface `idle`・view1 `cancelled` を assert。
+- `two_windows_observe_same_job_and_cancel_cross_view`
+  （`library_native_mount.rs`、default/uitest 両
+  lane）— 2 view・2 `NativeShell`+`FakeDriver`
+  window・provider/locator 分離（`PROVIDER_TAG`/
+  `PROVIDER_TAG_B`・`loc-a`/`loc-b`）。view A の gated
+  import submit 後、両 window の refresh 済み spec が
+  byte-identical な job row と等しい cancel params を
+  持つ。view B の `library_intent` で `import.cancel`
+  が `result_ok`、terminal spec push が両 mount で
+  `done`/`cancelled resumable=true`・cancel button
+  消滅。view-local 隔離（provider selection・
+  locator containment・import surface）も assert。
+- `uitest_adapter_pushes_job_projection_to_all_
+  library_mounts`（`library_native_mount.rs`、
+  `#[cfg(feature="uitest")]`）— `SynvelisTestApp` +
+  2 `PendingMount`（`MountSpec::Library`）の `push_
+  spec` 記録で、win_a submit → Tick drain → 両
+  mount の最新 push が running job row を持つまで
+  bounded wait → win_b の push spec params で
+  cancel → 両 mount の terminal push を bounded
+  wait。event 駆動は production と同じ
+  `driver.inject`+`driver.pump` 経路（`on_event`
+  直叩きは FakeDriver Ready bookkeeping を bypass
+  し `post_event` が backlog に滞留する — 本 test
+  の初回失敗原因として記録）。
+
+### NotRun（本 slice・正直記録）
+
+- GUI-L2・実 OS window・実 GPUI mount 描画・実
+  provider/network/credential・v5 real-data —
+  #114/#91/#86 deferred。headless の Pass を実 GUI
+  受入に昇格しない。
+- `run-app-native`/`sv_os_real` interactive lane —
+  Coordinator gate（POLICIES.md: 実機・対話 lane は
+  本 slice の検証対象外）。
+- `test-full`/`verify-full` 等 Daily Full CI 委譲
+  lane・`*-msrv` 系。
+- 汎用 `job.cancel` wire・ledger 永続化/recovery —
+  synvelis#643 系の別 slice。
+
+### Known limitation / residual finding（本 slice・正直記録）
+
+- jobs panel は `ViewSpec` の静的投影で、progress の
+  視覚的 refresh（アニメーション・virtual scroll）は
+  driver 側の責務 — 本 slice は投影の存在と
+  determinism のみを固定する。
+- spec cell の progress/terminal は compact label で、
+  typed terminal の全文は `syn.library.jobs` wire が
+  正本 — spec を第二の ledger wire にしない設計判断
+  （impl doc `docs/impl/ir/alib-05-mw2-job-projection.md`
+  参照）。

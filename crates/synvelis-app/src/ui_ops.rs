@@ -6632,6 +6632,10 @@ impl SynvelisApp {
                 if session.revision() != revision_before {
                     session.notify_committed_change();
                 }
+                // The spec's jobs panel is the app-owned ledger
+                // snapshot — every attached window projects the same
+                // `job_key`-addressed rows (ALIB-05-MW2).
+                let jobs = views.jobs_snapshot();
                 let model = views
                     .model_mut(inst)
                     .ok_or_else(Self::library_unavailable)?;
@@ -6639,7 +6643,7 @@ impl SynvelisApp {
                     "view_id": view_name,
                     "providers": model.providers(),
                     "state": model.state(),
-                    "spec": synvelis_workspace::library_spec(model),
+                    "spec": synvelis_workspace::library_spec(model, &jobs),
                 }))
             })
     }

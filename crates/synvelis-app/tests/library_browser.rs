@@ -1225,3 +1225,78 @@ fn view_close_leaves_job_in_ledger() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn spec_projects_ledger_jobs_for_non_spawning_view() {
+    // ALIB-05-MW2 (synvelis#89): the `ViewSpec` itself carries the
+    // app-owned ledger — a view that never spawned the job still
+    // renders its key/kind/state/stage/progress/terminal row and a
+    // `job_key`-addressed cancel affordance, while its own import
+    // surface stays `idle`.
+    let gate = Gate::new();
+    let (mut app, dir) = app_with_import_gate(
+        "specjobs",
+        gate.clone(),
+        vec![FakeProvider::new(1, true, true, true)],
+    );
+    let view = open_view(&mut app);
+    select_and_browse(&mut app, &view);
+    let view2 = open_view(&mut app);
+    let key = import_key(37);
+
+    action_json(
+        &mut app,
+        &view,
+        json!({
+            "action": "import.submit",
+            "import_id": 37,
+            "locator": "loc-a",
+            "allow_full_object": true,
+        }),
+    );
+    wait_stage(&mut app, &key, "materializing");
+
+    // The non-spawning view's spec carries the same ledger row the
+    // spawning view's does — keyed by `job_key`, with cancel addressing.
+    let v2 = proj(&mut app, &view2);
+    assert_eq!(v2["state"]["import"]["state"], "idle");
+    let ledger_view = job(&mut app, &key).unwrap()["view"].clone();
+    let (row, params) = spec_job(&v2["spec"], &key);
+    assert_eq!(row["kind"], "import-submit");
+    assert_eq!(row["state"], "running");
+    assert_eq!(row["stage"], "materializing");
+    assert_eq!(row["progress"], "3/5 materializing");
+    assert_eq!(row["terminal"], "—");
+    assert_eq!(row["view"], ledger_view);
+    let params = params.expect("live job renders a cancel affordance");
+    assert_eq!(params, json!({ "job_key": key }));
+
+    // The spec's own cancel affordance addresses the job — pressed
+    // from the non-spawning view it lands the typed cancel.
+    let mut cancel = json!({ "action": "import.cancel" });
+    cancel
+        .as_object_mut()
+        .unwrap()
+        .extend(params.as_object().unwrap().clone());
+    let ack = action_json(&mut app, &view2, cancel);
+    assert_eq!(ack["status"], "cancel-requested");
+    assert_eq!(ack["job_key"], key);
+
+    let j = wait_job(&mut app, &key);
+    assert_eq!(j["terminal"]["kind"], "cancelled");
+    // Both specs now project the done/cancelled terminal — and the
+    // done job renders no cancel affordance; the non-spawning view's
+    // own import surface is still untouched.
+    let (row, params) = spec_job(&proj(&mut app, &view2)["spec"], &key);
+    assert_eq!(row["state"], "done");
+    assert_eq!(row["terminal"], "cancelled resumable=true");
+    assert_eq!(params, None);
+    assert_eq!(proj(&mut app, &view2)["state"]["import"]["state"], "idle");
+    assert_eq!(
+        proj(&mut app, &view)["state"]["import"]["state"],
+        "cancelled"
+    );
+
+    gate.open();
+    let _ = std::fs::remove_dir_all(&dir);
+}

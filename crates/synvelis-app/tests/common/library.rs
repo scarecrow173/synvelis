@@ -942,3 +942,80 @@ pub fn app_with_import_gate(
 ) -> (SynvelisApp, std::path::PathBuf) {
     app_with_publisher(tag, Arc::new(GatePublisher::new(gate)), providers)
 }
+
+// ── spec job projection (ALIB-05-MW2) ─────────────────────────────
+
+fn spec_nodes<'a>(node: &'a Value, out: &mut Vec<&'a Value>) {
+    match node {
+        Value::Object(map) => {
+            out.push(node);
+            for v in map.values() {
+                spec_nodes(v, out);
+            }
+        }
+        Value::Array(items) => {
+            for v in items {
+                spec_nodes(v, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Finds the `library.jobs.table` row for `job_key` in a serialized
+/// `ViewSpec` — the same shape `syn.library.view` returns and a
+/// mounted window receives via `update_view`.
+///
+/// Returns `(row, cancel_params)`: `row` maps column name to cell
+/// text (`null` cells stay `Value::Null`); `cancel_params` is the
+/// `import.cancel` button's action params (`{"job_key": ...}`) while
+/// the job is live, `None` once it is `done` (done jobs render no
+/// cancel affordance).
+///
+/// # Panics
+/// Panics when the spec carries no `library.jobs.table` or no row
+/// for `job_key`.
+pub fn spec_job(spec: &Value, job_key: &str) -> (Value, Option<Value>) {
+    spec_job_opt(spec, job_key).unwrap_or_else(|| panic!("spec carries a jobs row for {job_key}"))
+}
+
+/// `spec_job` minus the panic — `None` when the spec carries no row
+/// for `job_key`. For polls that wait on the projection appearing.
+pub fn spec_job_opt(spec: &Value, job_key: &str) -> Option<(Value, Option<Value>)> {
+    let mut nodes = Vec::new();
+    spec_nodes(spec, &mut nodes);
+
+    let table = nodes
+        .iter()
+        .copied()
+        .find(|n| n["key"].as_str() == Some("library.jobs.table"))?;
+    let columns: Vec<&str> = table["columns"]
+        .as_array()?
+        .iter()
+        .map(Value::as_str)
+        .collect::<Option<Vec<&str>>>()?;
+    let key_col = columns.iter().position(|c| *c == "key")?;
+    let row = table["rows"].as_array()?.iter().find(|r| {
+        r.as_array()
+            .and_then(|cells| cells.get(key_col))
+            .and_then(Value::as_str)
+            == Some(job_key)
+    })?;
+    let cells = row.as_array()?;
+    let row_map: Value = columns
+        .iter()
+        .zip(cells)
+        .map(|(name, cell)| ((*name).to_string(), cell.clone()))
+        .collect::<serde_json::Map<String, Value>>()
+        .into();
+    let cancel_params = nodes
+        .iter()
+        .copied()
+        .find(|n| {
+            n["type"].as_str() == Some("button")
+                && n["action"].as_str() == Some("import.cancel")
+                && n["params"]["job_key"].as_str() == Some(job_key)
+        })
+        .map(|n| n["params"].clone());
+    Some((row_map, cancel_params))
+}

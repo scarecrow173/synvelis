@@ -628,3 +628,106 @@ headless に固定する。test-first で書き下ろした結果
   `crates/synvelis-library/tests/import.rs` の
   synvelis#1001 section）。real-GUI 側の受入は
   #114/#91/#86 deferred のまま。
+
+## ALIB-05-MW2 job projection lane（2026-12-13 追記 / synvelis#89 job key/kind/state/stage/progress/terminal の ViewSpec 投影）
+
+`LIB-IMPORT-07 multiple windows` 残件のうち View projection
+側へ向けた slice。app 所有の `LibraryJobLedger` を唯一の
+進行元とし、`syn.library.view` が返す driver-neutral
+`ViewSpec` へ job key/kind/view/state/stage/progress/
+terminal を deterministic に投影する。runtime job
+progress event 後に attach 済み全 Asset Library window が
+fresh spec を受け取り、job を spawn していない view でも
+同じ job を `job_key` 単位で観測して `import.cancel`
+addressing を失わない。browse/selection/pin 等の
+view-local state は混線させない。
+
+### Rules（MW2 lane）
+
+- Rule: `library_spec(model, jobs)` は `jobs` に
+  `LibraryViews::jobs_snapshot()`（`reconcile_jobs` 後の
+  app 所有 ledger 投影）を取り、`library.jobs` panel に
+  `library.jobs.table`（columns: `key`/`kind`/`view`/
+  `state`/`stage`/`progress`/`terminal`）を 1 行 1 job で
+  描く。cell 語彙は serde wire tag と同一 source
+  （kebab-case）で、`syn.library.jobs` wire 投影と drift
+  しない。identical `(model, state, jobs)` は identical
+  spec を返す（deterministic）。
+- Rule: `state != done` の各 job に
+  `library.job.cancel.{job_key}` の cancel `ButtonSpec`
+  を 1 つ置く。action は `import.cancel`、params は
+  `{"job_key": <job_key>}` — ledger entry を key で
+  address する `syn.library.jobs` と同じ addressing で、
+  spawn していない window/view からも cancel が届く。
+  `done` job は cancel affordance を描かない。
+- Rule: job panel は spec の shared half であり、
+  browse/selection/pin/import surface は従来どおり
+  view-local のまま — 非 spawning view の spec は同じ
+  job row を持つが、自身の `state.import` は `idle` を
+  保ち、cancel は ledger entry にだけ効く。
+- Rule: runtime job progress/terminal event は既存の
+  `Event::Job` → `library_dirty` → mount refresh 経路を
+  そのまま使い、attach 済み全 `MountSpec::Library`
+  window が fresh spec（jobs panel 入り）を push で受け取る
+  — driver-neutral で、Browser projection と 2-window/
+  headless mount の両 lane が同一 `ViewSpec` を観測する。
+
+### Examples（MW2 lane、headless）
+
+- `spec_projects_ledger_jobs_for_non_spawning_view`
+  （`library_browser.rs`、default/uitest 両 feature
+  lane）— view1 が gated import を submit し
+  `materializing` で park。spawn していない view2 の
+  `syn.library.view` spec が同一 job row
+  （`kind=import-submit`・`state=running`・
+  `stage=materializing`・`progress="3/5 materializing"`・
+  `terminal="—"`・`view`=ledger view）と
+  `{"job_key":…}` params の cancel button を持ち、
+  view2 の `state.import` は `idle` のまま。view2 から
+  spec params merge の `import.cancel` が
+  `cancel-requested` → `done`/`cancelled
+  resumable=true` に収束し、両 view の spec が terminal
+  row を投影（done は cancel button 無し）・view2 の
+  import surface は `idle`・view1 は `cancelled`。
+- `two_windows_observe_same_job_and_cancel_cross_view`
+  （`library_native_mount.rs`、default/uitest 両
+  feature lane）— 2 view・2 `NativeShell`+`FakeDriver`
+  window・provider/locator を分離（`loc-a`/`loc-b`・
+  `PROVIDER_TAG`/`PROVIDER_TAG_B`）。view A が gated
+  import を submit すると、両 window の refresh 済み
+  spec が byte-identical な job row と等しい cancel
+  params を持つ。view B 側の `library_intent` で
+  `import.cancel` が `result_ok` し、terminal spec push
+  が両 mount で `done`/`cancelled resumable=true`・
+  cancel button 消滅を示す。view-local 隔離（provider
+  selection・locator containment・各 view の import
+  surface）も併せて assert。
+- `uitest_adapter_pushes_job_projection_to_all_library_
+  mounts`（`library_native_mount.rs`、
+  `#[cfg(feature="uitest")]`）— `SynvelisTestApp` に
+  2 つの `PendingMount`（`MountSpec::Library`）を立て、
+  `push_spec` closure が受けた spec を記録。win_a の
+  view で import submit → Tick drain で両 mount の
+  最新 push spec が running job row を持つまで bounded
+  wait。win_b の push spec params で cancel → 両 mount
+  の terminal push（`done`/`cancelled resumable=true`）
+  を bounded wait。実 adapter の push 経路（driver
+  `update_view`）越しに job projection が全 mount へ
+  deterministic に届くことを固定する。
+
+### Guarantees / Non-goals（MW2 lane）
+
+- 上記契約が headless（`NativeShell`+`FakeDriver`・
+  `SynvelisTestApp`+`FakeDriver`・scripted provider・
+  temp-dir import ports）で Pass-measured であることのみ
+  を保証する。実 OS window・実 GPUI mount の描画・
+  実 provider/network/credential・v5 real-data は
+  synvelis#114/#91/#86 に deferred のまま。
+- jobs panel は表示投影であり ledger の第二の正本では
+  ない — cancel は spec の params が運ぶ `job_key`
+  addressing で `import.cancel` action に届き、
+  `syn.library.jobs` op・reconcile・terminal wire は
+  従来どおり ledger が正本。`job.cancel` 汎用 wire・
+  ledger 永続化は synvelis#643 系の別 slice。
+- `run-app-native`/`sv_os_real` interactive lane は
+  本 slice では実行しない（Coordinator gate）。
