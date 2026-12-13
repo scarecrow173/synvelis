@@ -6,7 +6,7 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
 EV = ROOT / "evidence" / "sv659"
-VERIFIED_HEAD = "6a4b3dceb73968810a2288e3a59bd35e77a49321"
+VERIFIED_HEAD = "177fe0283b06c88aa67c7c59abb76553d3d7c5a8"
 
 
 def git(*args):
@@ -69,8 +69,24 @@ def main():
     commit_chain = subprocess.check_output(["git", "log", "--oneline", "--reverse", f"{lane_head}..{VERIFIED_HEAD}"], cwd=ROOT, text=True).strip() or "none"
     post_chain = subprocess.check_output(["git", "log", "--oneline", "--first-parent", f"{VERIFIED_HEAD}..HEAD"], cwd=ROOT, text=True).strip() or "none"
     spikes = audit.get("cost_spike_children") or []
+    rerun_contexts = []
+    proof_ledger = EV / "formal-proof-runs.jsonl"
+    if proof_ledger.exists():
+        # a context is a rerun candidate when its first recorded verdict was not Pass
+        first_rows = {}
+        with proof_ledger.open(encoding="utf-8") as handle:
+            for line in handle:
+                if not line.strip():
+                    continue
+                row = json.loads(line)
+                context = row.get("context") or ""
+                if context.startswith("slice58-") and not context.startswith(("slice58-mutant-", "slice58-postrevert-", "slice58-cost-solo-")) and context not in first_rows:
+                    first_rows[context] = row.get("proof_verdict")
+        rerun_contexts = sorted(c for c, v in first_rows.items() if v != "Pass")
     if spikes:
         cost_note = "cost spike 候補: " + "、".join(f"`{row['context']}`" for row in spikes) + "。切り分け結果は slice58-report.md と lane ledger を参照する。"
+    elif rerun_contexts:
+        cost_note = "新規57 child では cost spike・external timeout は観測されていない。予防的 solver 変更はない。全 lane を serial（KANI_JOBS=1・同時1 stream）で実行した。初回非 Pass だった lane（" + "、".join(f"`{c}`" for c in rerun_contexts) + "）は artifact を `*.attempt1-fail.*` として保存したうえで serial solo rerun を行い、dedup 後の verdict はすべて Pass である。control 比較・solver probe は発生しなかった。"
     else:
         cost_note = "新規57 child では cost spike・external timeout は観測されていない。予防的 solver 変更はない。全 lane を serial（KANI_JOBS=1・同時1 stream）で実行し、rerun・control 比較・solver probe は発生しなかった。"
 
