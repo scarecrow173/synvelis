@@ -181,6 +181,9 @@ struct SmfDocumentRepr {
 }
 
 /// A parsed SMF file: format, PPQN division, and ordered tracks.
+/// Format 0 documents carry exactly one track; Format 1 carries the
+/// conductor/meta track plus event tracks (a single-track Format 1
+/// is legal output of a Format 0 → Format 1 export).
 ///
 /// `division` is the source-native PPQN resolution — the same role
 /// [`crate::MidiDivision::Ppqn`] plays for a [`crate::MidiSource`].
@@ -217,6 +220,17 @@ impl SmfDocument {
         if self.tracks.is_empty() || self.tracks.len() > usize::from(u16::MAX) {
             return Err(Error::Validation(format!(
                 "smf track count {} outside 1..=65535",
+                self.tracks.len()
+            )));
+        }
+        // SMF Format 0 is defined as a single MTrk chunk — a
+        // document claiming Format 0 with more tracks is internally
+        // inconsistent (a file like that is malformed input, and a
+        // crafted snapshot must not smuggle the same shape past
+        // deserialization).
+        if self.format == SmfFormat::Format0 && self.tracks.len() != 1 {
+            return Err(Error::Validation(format!(
+                "smf format 0 requires exactly one track, found {}",
                 self.tracks.len()
             )));
         }
