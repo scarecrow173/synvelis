@@ -5,8 +5,7 @@
 //! conditional `GET`s, `Range` responses, redirects, and typed error
 //! statuses, plus a `MockTlsServer` whose fixture CA exercises the
 //! `https` transport end to end. Real network hosts, OS credential
-//! stores, and the GUI are NotRun/Unsupported by design — see
-//! `docs/test-specs/alib-06-webdav-provider.md`.
+//! stores, and the GUI are NotRun/Unsupported by design.
 
 mod common;
 

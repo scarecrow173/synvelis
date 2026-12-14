@@ -4,8 +4,7 @@
 //! traversal leaf rejection, and case-conflicting siblings.
 //!
 //! Real OS durability certification, real provider/plugin-host E2E,
-//! and consumer lanes stay `NotRun`
-//! (see `evidence/reports/vcs-06-fixture-matrix-ledger.md`).
+//! and consumer lanes stay `NotRun`.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -1021,8 +1020,7 @@ fn case_conflicting_sibling_is_rejected() {
 // enforceable through `std::fs` on Windows (NTFS ignores it for
 // child creation), so the honest fault targets are files inside
 // the staging tree — the same boundary `store_publish.rs` uses.
-// Non-Windows legs of these rows stay `NotRun`
-// (see `evidence/reports/vcs-06-fixture-matrix-ledger.md`).
+// Non-Windows legs of these rows stay `NotRun`.
 
 /// The staging manifest filename — the on-disk journal contract
 /// (`restore.json` inside `.<leaf>.restore-<id>/`).

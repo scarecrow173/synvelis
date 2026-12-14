@@ -32,7 +32,7 @@
 //! GUI-L2・EXT-L3 の受入ではない（`POLICIES.md`）。実機 lane は
 //! `real-device` feature の opt-in `tests/real_input.rs`、
 //! `scarecrow173/ruviform#628` fixture variant・`scarecrow173/ruviform#629`
-//! 仮想 endpoint EXT-L3 は `evidence/sv115/` の case matrix で
+//! 仮想 endpoint EXT-L3 は
 //! NotRun/NotRequired として正直に分類する。
 
 #[allow(dead_code)]

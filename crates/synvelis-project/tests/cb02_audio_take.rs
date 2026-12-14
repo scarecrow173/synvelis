@@ -8,7 +8,7 @@
 //! entities, recording/missing-material fail-closed gates). Raw
 //! `Source`/`Asset`/`Take`/recording-session data stays shared and
 //! bitwise immutable throughout. Real OS / plugin / RT / render lanes
-//! are `NotRun` — recorded in `evidence/sv279/`.
+//! are `NotRun`.
 
 use synvelis_project::snapshot::{SnapshotCancel, SnapshotResolver};
 use synvelis_project::store::InMemoryStore;

@@ -7,7 +7,7 @@
 //! same-context render-pin staleness (the CB-MIDI-04/RCP-01 identity
 //! half), honest capability reporting, and typed rejection of
 //! unsupported/ambiguous ops. Real OS / plugin / RT / MIDI-device /
-//! GUI lanes are `NotRun` — recorded in `evidence/sv280/`.
+//! GUI lanes are `NotRun`.
 
 use synvelis_project::diff::{
     AmbiguityReason, ChangeKind, ComparisonSpec, ObjectKind, SemanticChange, compare_snapshots,

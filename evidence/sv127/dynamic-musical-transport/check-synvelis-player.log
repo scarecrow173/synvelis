@@ -1,3 +1,0 @@
-[check] $ cargo check --locked --all-targets -p synvelis-player
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.74s
-mbx[savings]: has saved 7d 19h across 15347 builds. this line is the only thanks it needs.

@@ -44,7 +44,7 @@
 //!
 //! Real GPUI mount, OS/window/IME/pixel acceptance, real plugin dock,
 //! and PCM/RT signal measurement are out of scope (CB-10/CB-11,
-//! #114/#176/#288 gates) — see `evidence/sv286/`.
+//! #114/#176/#288 gates).
 
 use std::collections::BTreeMap;
 use std::sync::PoisonError;

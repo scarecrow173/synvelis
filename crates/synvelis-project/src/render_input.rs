@@ -1,7 +1,7 @@
 //! Render-input read adapter (synvelis#290, RCP-01).
 //!
 //! This module is the *read side* of the canonical Render Recipe
-//! contract (`docs/specs/render-checkpoint.md`): it resolves which
+//! contract: it resolves which
 //! [`Project`] a render recipe is computed over and exposes the
 //! canonical, name-free semantic entity values the recipe digests
 //! are built from.

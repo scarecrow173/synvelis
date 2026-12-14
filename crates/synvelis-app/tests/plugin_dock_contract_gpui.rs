@@ -24,8 +24,7 @@
 //! (`capture_raw_parent` is `None` under `gpui-test`), so this lane
 //! never leases/redeems: no native container, child-HWND, pixel, or
 //! input evidence can exist here, and none is claimed.
-//! PD-01〜07 Real OS / Real Plugin lanes stay `NotRun`
-//! (`evidence/sv176/`).
+//! PD-01〜07 Real OS / Real Plugin lanes stay `NotRun`.
 
 #![cfg(feature = "gpui-test")]
 

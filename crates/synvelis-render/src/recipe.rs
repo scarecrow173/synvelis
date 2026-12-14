@@ -1,5 +1,5 @@
 //! Canonical Render Recipe — types, canonical bytes and `RecipeKey`
-//! (synvelis#290, RCP-01; contract: `docs/specs/render-checkpoint.md`).
+//! (synvelis#290, RCP-01).
 //!
 //! A [`RenderRecipeV1`] is the deterministic, versioned description of
 //! *processing conditions* for one render boundary: which typed

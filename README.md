@@ -12,8 +12,6 @@
 > **音の流れが見える。創作の可能性が広がる。**  
 > ※ コンセプトを検討するための暫定的なメッセージです。
 
-**開発状況：主要設計ベースライン（v0.3〜v0.7.1）合意済み・実装準備段階。** 現在のリポジトリは開発基盤のテンプレートから作成されており、DAWとして動作するアプリケーションはまだありません。**設計の合意とコード/PoCの実装・試験完了は別**です。
-
 ## Vision
 
 Synvelisが目指すのは、通常の制作作業を直感的に進められ、必要なときには音声・MIDI・ルーティング・パラメータ制御の**構造と関係性を理解できるDAW**です。
@@ -59,17 +57,7 @@ Synvelisが目指すのは、通常の制作作業を直感的に進められ、
 
 Signal Flowをノードとして表示する案と、選択対象の関連情報を示すContext Inspectorを検討しています。これらは**初期UIの方向性**であり、最終仕様ではありません。
 
-**Workspaceの必須要件:** Viewのドッキング・分離、複数ウィンドウ・複数モニター対応を初期設計に含めます。レイアウトと画面間状態の統合方針は[Workspace / Docking / Multi-Window 統合設計](docs/designs/workspace-docking-state-architecture.md)を参照してください（設計段階・未実装）。
-
-### Interactive UI mockup
-
-[**Synvelis DAW UI Concept — HTMLモックアップ**](docs/mockups/synvelis-daw.html)
-
-Arrangement / Timeline、Mixer、Signal Flow、Automation、Context Inspectorの関係を検討するための**インタラクティブなデザイン資料**です。旧仮称「Auvane」で作成した初期案の表記を「Synvelis」に更新したものです。
-
-**実際のDAW機能を提供するアプリケーションではありません。** 再生、録音、メーター、波形、パラメーター値は視覚的なデモであり、音声エンジンやプロジェクトの永続化には接続されていません。UI構成や挙動も今後変更する可能性があります。
-
-GitHubのファイル画面ではHTMLソースとして表示されます。実際に操作する場合はリポジトリをクローンし、`docs/mockups/synvelis-daw.html` をブラウザで開いてください（ロゴは `assets/branding/logo-dark.svg` を参照します）。
+制作中は画面を行き来しても、どの音を聴き、どこを編集していたかが分かる配置を優先します。ウィンドウやモニターをまたいで表示を分けても、経路を調べるだけで編集対象が変わらないことを大切にします。
 
 ## Planned capabilities
 
@@ -98,20 +86,7 @@ RuviformにcrateやAPIが存在することは、SynvelisのDAW要件への適�
 
 Ruviformを共通基盤とする **[AudioLens](https://github.com/scarecrow173/audio-lens)** は独立した音声解析ツールであり、Synvelisへの統合は現在の方針ではありません。
 
-## Approved architecture baselines（2026-11-01）
-
-製品コンセプトから個別設計・Ruviform汎用基盤・PoCまでの参照経路は[Synvelis #22 — 全体設計・トレーサビリティ索引](https://github.com/scarecrow173/synvelis/issues/22)を正本とし、Ruviformの移行管理は[ruviform #192](https://github.com/scarecrow173/ruviform/issues/192)を参照します。
-
-| 設計 | 正本 |
-| --- | --- |
-| Project / Asset / Persistence v0.3 | [Synvelis #17](https://github.com/scarecrow173/synvelis/issues/17) / [設計書](docs/designs/project-asset-persistence-architecture.md) |
-| Playback / Mixer / Graph v0.4 | [Synvelis #18](https://github.com/scarecrow173/synvelis/issues/18) / [設計書](docs/designs/playback-mixer-generic-execution-graph-architecture.md) |
-| Musical Time / Variable PPQN | [Synvelis #19](https://github.com/scarecrow173/synvelis/issues/19) / [設計書](docs/designs/configurable-ppqn-musical-time-architecture.md) |
-| Transport / MIDI / Automation / Plugin v0.5 | [Synvelis #20](https://github.com/scarecrow173/synvelis/issues/20) / [設計書](docs/designs/time-transport-midi-automation-plugin-integration-architecture.md) |
-| Media / Import / Export / UI / Diagnostics v0.6 | [Synvelis #21](https://github.com/scarecrow173/synvelis/issues/21) / [設計書](docs/designs/media-import-export-offline-render-ui-diagnostics-architecture.md) |
-| Ruviform Target Architecture v0.7.1 | [Synvelis #22](https://github.com/scarecrow173/synvelis/issues/22) / [設計書](docs/designs/synvelis-driven-ruviform-target-architecture-v07.md) |
-
-Workspace/Recording/Asset Library等の詳細Issueは#22の索引から辿れます。現在の主要な未解決PoCは[Ruviform #190 Transport/Plugin Block](https://github.com/scarecrow173/ruviform/issues/190)、[#189 Variable PPQN実装](https://github.com/scarecrow173/ruviform/issues/189)、[#191 PCM WAV Output](https://github.com/scarecrow173/ruviform/issues/191)です。
+設計上の判断と未完了の作業は [設計の索引](https://github.com/scarecrow173/synvelis/issues/22) と [Issue 一覧](https://github.com/scarecrow173/synvelis/issues) で追跡します。
 
 ## Development roadmap
 
@@ -123,9 +98,7 @@ Workspace/Recording/Asset Library等の詳細Issueは#22の索引から辿れま
 4. **Practical alpha：** MIDI、音源、録音、プラグイン、Undo/Redo、書き出しなどを整備。
 5. **Experience & reliability：** 高度なルーティング、制御関係の表示、安定性・互換性を強化。
 
-## Getting started (development foundation only)
-
-現在はアプリケーションコードのビルド手順ではなく、共通開発環境の初期化手順だけを提供しています。
+## Getting started
 
 前提：`git` と [mise](https://mise.jdx.dev/) がインストールされ、このリポジトリへのアクセス権があること。
 
@@ -139,23 +112,7 @@ mise run setup
 
 `mise run setup` はAPM依存関係の復元、`prek`のフック導入、リポジトリローカルのGit LFS設定を行います。必要に応じて、`mise exec -- prek run --all-files` で設定済みのフックを実行できます。
 
-現時点ではRustのアプリケーションワークスペース、ビルド、テスト、CIの定義はありません。これらは実装方針の確定後に整備します。初回セットアップ後に生成される`mise.lock`と`apm.lock.yaml`は、内容を確認してからコミットする運用です。
-
-## Repository layout
-
-| ファイル | 内容 |
-| --- | --- |
-| `README.md` | プロジェクト概要と現時点の方向性 |
-| `assets/branding/` | ロゴ（明色・暗色）とシンボルのSVGアセット |
-| `docs/mockups/synvelis-daw.html` | DAW UIのインタラクティブなデザインモックアップ |
-| `AGENTS.md` | 開発・設計・作業時の共通契約 |
-| `mise.toml` | 開発ツールとセットアップタスク |
-| `apm.yml` | AIエージェント関連の依存設定 |
-| `.pre-commit-config.yaml` | Gitフック設定 |
-| `.gitattributes` / `.gitignore` | テキスト・LFS・除外設定 |
-| `.worktreeinclude` | worktree間で共有するローカル設定の指定 |
-
-[Rust クレート](crates/)・[UI](ui/) と [設計文書の索引](docs/designs/README.md) を参照してください。
+[Rust クレート](crates/)・[UI](ui/)・[開発と検証](POLICIES.md)・[実行タスク](mise.toml) を参照してください。
 
 ## License and name
 

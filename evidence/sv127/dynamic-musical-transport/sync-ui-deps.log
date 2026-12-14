@@ -1,2 +1,0 @@
-[sync-ui-deps] $ node tools/sync-ruviform-ui.mjs
-ruviform ui/* already synced @ 4370bd7ceb

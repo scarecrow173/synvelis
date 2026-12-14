@@ -1,7 +1,7 @@
 //! SV266-NR-05 (synvelis#266) — AUTX-07 composition-root mount wiring
 //! and `autx.*` action dispatch tests.
 //!
-//! Covers `docs/test-specs/autx-07-mount-wiring.md`:
+//! Covers:
 //! - `AUTX-MOUNT-REGISTER` — `syn.autx.visual{action:"open"}` mints a
 //!   detached view per surface, the shared automation screen cell
 //!   publishes one state per registered view, and `automation_screen_spec`

@@ -1,4 +1,0 @@
-command: git diff --exit-code -- crates/synvelis-gateway/src/wire.rs
---- output ---
---- result ---
-exit_code: 0

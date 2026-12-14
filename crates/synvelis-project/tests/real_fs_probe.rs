@@ -6,8 +6,7 @@
 //! を挟んで検証する opt-in lane。全 test が `#[ignore]` で既定
 //! `cargo test` / CI には含まれない（`mise run
 //! test-project-real-fs`）。観測値は `CASE=SV84-REAL-*` 行として
-//! stdout に出し、`evidence/reports/
-//! syn-io-02-windows-real-fs.md` へ実測転記する。
+//! stdout に出す。
 //!
 //! Case ID（Issue #84「まず Windows 実機」行の残件）:
 //!

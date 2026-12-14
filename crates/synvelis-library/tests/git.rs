@@ -4,8 +4,7 @@
 //! repo plus a bare remote built through the git CLI, with LFS
 //! objects laid down under the remote's `lfs/objects` store. Real git
 //! servers, SSH/HTTP transports against live hosts, OS credential
-//! stores, and the GUI are NotRun/Unsupported by design — see
-//! `docs/test-specs/alib-04-git-remote-provider.md`.
+//! stores, and the GUI are NotRun/Unsupported by design.
 //!
 //! Tests skip honestly (early return) when no `git` binary exists.
 

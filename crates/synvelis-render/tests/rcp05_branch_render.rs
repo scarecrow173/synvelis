@@ -1,5 +1,4 @@
-//! RCP-05 branch render view headless projection tests (synvelis#294;
-//! `docs/test-specs/rcp-05-branch-render-view.md`).
+//! RCP-05 branch render view headless projection tests (synvelis#294).
 //!
 //! These tests use public APIs only. They pin the read-only projection
 //! contract: authority pins stay separate from acoustic recipe identity,

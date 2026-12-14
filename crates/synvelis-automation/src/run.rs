@@ -7,8 +7,7 @@
 //! state replayable. It deliberately does **not** own Project revision /
 //! CAS / Undo, Job execution phase, Grant / Approval state, or
 //! Proposal / Apply state — those remain with the Gateway, Job engine,
-//! and project authorities (`docs/automation/design-workflow-run.md`
-//! §1 boundary table). Journal entries carry references and observed
+//! and project authorities. Journal entries carry references and observed
 //! values only; they never become a second source of truth for those
 //! domains.
 //!
@@ -72,8 +71,7 @@ impl std::fmt::Display for RunId {
     }
 }
 
-/// Run-level finite state machine
-/// (`docs/automation/design-workflow-run.md` §2).
+/// Run-level finite state machine.
 ///
 /// `Created → Ready → Running ⇄ Waiting → Approval? → Completed`,
 /// `Running → CancelRequested → Completed|Failed`, `Running → Failed`,
@@ -158,8 +156,7 @@ impl RunState {
     }
 }
 
-/// Step-level state machine
-/// (`docs/automation/design-workflow-run.md` §2).
+/// Step-level state machine.
 ///
 /// `Pending → Ready → Running → {Completed | Failed | Waiting |
 /// Approval | CancelRequested | Indeterminate}`. `Waiting` and

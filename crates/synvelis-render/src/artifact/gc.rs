@@ -1,7 +1,6 @@
 //! GC eligibility — mark/sweep over typed roots with grace period,
 //! pending (unresolved remote) pins and tombstones
-//! (synvelis#291, RCP-02; contract: `docs/specs/render-checkpoint.md`
-//! §Retention/GC).
+//! (synvelis#291, RCP-02).
 //!
 //! Roots are the RCP-00 vocabulary materialized as
 //! [`ArtifactReference`]s plus external render-manifest attachments

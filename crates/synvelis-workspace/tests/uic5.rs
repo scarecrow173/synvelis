@@ -1,5 +1,4 @@
-//! UI-C5-02/03 acceptance fixtures — Synvelis #102 slice 2
-//! (`docs/test-specs/pc-c5-02-03-gesture-stale-inspector.md`).
+//! UI-C5-02/03 acceptance fixtures — Synvelis #102 slice 2.
 //!
 //! Covers: Control Layer edge gesture Begin/Preview/Commit/Cancel with
 //! stale drop (window epoch + project revision CAS), inspect ≠ edit,

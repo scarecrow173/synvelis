@@ -10,7 +10,7 @@
 //! 実 OS audio device・WASAPI callback・GUI・physical hardware の
 //! 受入を一切含意しない（`ruviform-audio-test` lib.rs の test-only
 //! boundary と同じ語彙）。`scarecrow173/ruviform#629` 仮想 endpoint
-//! EXT-L3・physical・GUI lane は `evidence/sv115/` の case matrix で
+//! EXT-L3・physical・GUI lane は
 //! NotRun/NotRequired のまま維持する。
 //!
 //! 期待値は `ruviform_audio_test::oracle::pcm_reference_block` —

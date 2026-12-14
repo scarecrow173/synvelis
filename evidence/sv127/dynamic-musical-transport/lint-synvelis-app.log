@@ -1,5 +1,0 @@
-[lint] $ if [ "$#" -lt 1 ]; then
-    Checking synvelis-app v0.1.0 (G:\orca\workspaces\synvelis\sv127-rf1220-revalidation\crates\synvelis-app)
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 4.44s
-mbx[cache]: 0 hits, 1 misses, 1 incremental; 0 B downloaded, 0 B uploaded, 0 B stored locally
-mbx[savings]: 7d 19h of rustc's calendar cleared across 15367 builds.

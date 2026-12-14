@@ -9,8 +9,7 @@
 //! external-wiring ops, one-CAS adopt with undo/save-reload and
 //! runtime-publish receipt separation, recording-active and
 //! stale-scope gates, and per-candidate plugin-instance/state
-//! honesty. Real OS / plugin / RT / PCM lanes are `NotRun` —
-//! recorded in `evidence/sv282/`.
+//! honesty. Real OS / plugin / RT / PCM lanes are `NotRun`.
 
 use std::collections::BTreeMap;
 

@@ -1,3 +1,0 @@
-[check] $ cargo check --locked --all-targets -p synvelis-player
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.87s
-mbx[savings]: 514013 compilations, and the box has forgotten none of them.

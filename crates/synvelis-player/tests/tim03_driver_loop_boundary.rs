@@ -1,7 +1,5 @@
 //! TIM-03 driver-side loop-wrap boundary derivation acceptance tests —
-//! Issue #127 driver slice (headless mock; spec
-//! `docs/specs/tim-03-driver-loop-boundary.md`, test spec rules
-//! DB-01..DB-08 in `docs/test-specs/tim-03-driver-loop-boundary.md`).
+//! Issue #127 driver slice (headless mock; DB-01..DB-08).
 //!
 //! [`HeadlessDriver`] keeps a scheduler-faithful [`WrapSim`] per
 //! attached node (`AttachedDispatch::wrap_sim`), advanced through

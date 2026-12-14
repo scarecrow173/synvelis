@@ -2,7 +2,7 @@
 //!
 //! Every test spawns the actual `synvelis-cli` executable and asserts
 //! on process exit codes plus the stdout/stderr contract — no in-process
-//! shortcuts. Case IDs follow `docs/test-specs/autx-03-headless-cli.md`.
+//! shortcuts.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command as Proc, Output};

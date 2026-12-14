@@ -1,7 +1,7 @@
 //! Workspace Model (Issue #2) headless acceptance — playback-active
 //! dock/window churn.
 //!
-//! `docs/test-specs/workspace-model.md` WSM-T-08: while transport is
+//! WSM-T-08: while transport is
 //! rolling, dock moves, window create/close-veto, view detach/reattach
 //! and layout churn must not touch transport state, the project
 //! revision, the engine graph build counter, or the undo history.

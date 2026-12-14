@@ -7,7 +7,7 @@
 //! Mock-vs-Pipeline provenance, deterministic `ViewSpec` output, and
 //! view-local state serde tolerance. Real GPUI mount, OS/window/IME,
 //! real plugin dock, PCM/RT signal measurement, and the CB-08
-//! orchestrator are `NotRun` — recorded in `evidence/sv286/`.
+//! orchestrator are `NotRun`.
 //!
 //! Semantic evidence in these tests is produced by the merged
 //! `compare_snapshots` engine (real implementation consumption, not a

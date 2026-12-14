@@ -7,7 +7,7 @@
 //! honest `StateCaptureQuality` assessment, shared-context staleness,
 //! one-CAS adopt with undo/redo, and typed gates (recording-active,
 //! missing plugin, unsupported ops). Real OS / plugin / RT / GUI
-//! lanes are `NotRun` — recorded in `evidence/sv281/`.
+//! lanes are `NotRun`.
 
 use std::collections::BTreeMap;
 

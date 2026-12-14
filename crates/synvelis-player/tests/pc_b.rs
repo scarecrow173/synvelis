@@ -1,4 +1,4 @@
-//! PC-B acceptance tests — `docs/test-specs/pc-b-e2e-parameter-dispatch.md`.
+//! PC-B acceptance tests.
 //!
 //! PC-B-01: host-resolved values reach a real plugin endpoint through
 //! the ruviform plugin bridge (`PluginHost` → `attach` → `PluginNode`

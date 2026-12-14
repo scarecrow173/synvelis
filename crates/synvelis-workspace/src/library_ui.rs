@@ -1,6 +1,5 @@
 //! ALIB-UX-H — headless Asset Library browser/import view-model +
-//! driver-neutral [`ViewSpec`] projection (synvelis#89, spec
-//! `docs/specs/asset-library.md`, design `docs/designs/asset-library-design.md`).
+//! driver-neutral [`ViewSpec`] projection (synvelis#89).
 //!
 //! This module is the *presentation/read-model* layer for the remote-aware
 //! Asset Library. It consumes the typed provider boundary

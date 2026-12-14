@@ -1,7 +1,6 @@
 //! AUTX-06 fault-fixture suite: WorkflowRun/Step FSM, journal replay,
 //! idempotent resume, cancel honesty, and indeterminate preservation —
-//! all over `MemoryRunJournal` + scripted lanes (F-1..F-10 matrix,
-//! `docs/automation/design-workflow-run.md` §5).
+//! all over `MemoryRunJournal` + scripted lanes (F-1..F-10 matrix).
 
 mod common;
 

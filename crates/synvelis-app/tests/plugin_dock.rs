@@ -16,7 +16,7 @@
 //!     ops never touch project/DSP state.
 //!
 //! Nothing here claims real OS/native-plugin evidence — rows 1/7/8
-//! stay `NotRun`/`Deferred` (`evidence/sv176/`).
+//! stay `NotRun`/`Deferred`.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;

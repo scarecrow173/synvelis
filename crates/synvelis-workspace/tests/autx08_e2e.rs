@@ -26,8 +26,7 @@
 //!
 //! Scope honesty: this is the headless slice only. Passing here does
 //! not satisfy real Windows GUI-L2 or EXT-L3 acceptance — those stay
-//! with #114/#267's OS-evidence lane (see `docs/test-specs/
-//! autx-08-common-e2e.md` Non-goals).
+//! with #114/#267's OS-evidence lane.
 
 mod rig;
 

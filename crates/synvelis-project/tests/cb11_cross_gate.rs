@@ -1,8 +1,7 @@
 //! CB-11 Creative Branch cross-gate headless fixtures (synvelis#288).
 //!
 //! This is the *runnable headless subset* of the CB-11 coverage
-//! inventory (`docs/test-specs/cb-11-cross-gate.md`,
-//! `evidence/sv288/coverage.md`): it drives the merged CB-01..06
+//! inventory: it drives the merged CB-01..06
 //! domain adapters, the VCS-02 semantic diff and the RCP branch
 //! render-pin resolver together in one project so the cross-domain
 //! invariants are pinned, not re-proven per adapter:
@@ -26,8 +25,7 @@
 //! - a stale-scope adopt rejection commits nothing and leaves other
 //!   domains' candidates untouched (CB-E2E-05 cross-gate half).
 //!
-//! Real OS / GUI / plugin / RT / PCM / consumer lanes are `NotRun` —
-//! recorded in `evidence/sv288/external-gates.md`. Headless green
+//! Real OS / GUI / plugin / RT / PCM / consumer lanes are `NotRun`. Headless green
 //! here is a headless contract pass only, never product acceptance.
 
 use std::collections::BTreeSet;
@@ -1806,7 +1804,7 @@ fn cb11_e2e_03_arrangement_composite_adopt_undo_scope_isolation() {
 // opaque plugin state downgrades provider claims, non-finite metrics
 // fail quality validation, and probe loss surfaces as unresolved
 // issues instead of fabricated equality. Real RT/plugin signal stays
-// NotRun (evidence/sv288/external-gates.md).
+// NotRun.
 // ===========================================================================
 
 /// Mock provider returning one finite metric row — visibly `Mock`

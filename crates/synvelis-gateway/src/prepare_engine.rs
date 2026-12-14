@@ -1464,8 +1464,7 @@ impl PrepareEngine {
 
     /// The AUTX-04 GW-04 bindings seam — lowers a
     /// `synvelis.operation.batch` whose non-empty `bindings` declare
-    /// create-then-reference output bindings (the
-    /// `docs/automation/design-atomic-macro.md` §3 target form).
+    /// create-then-reference output bindings.
     ///
     /// Members are processed in order on a private scratch clone of
     /// the pinned base, seeded at `base.id_watermark` — the same

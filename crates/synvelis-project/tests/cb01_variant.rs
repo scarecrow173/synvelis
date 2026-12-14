@@ -5,8 +5,7 @@
 //! CAS semantics, stale-rejection fail-closed behavior, live-space ID
 //! reservation, lineage, typed rejections, and the project-commit /
 //! runtime-publish receipt split (CB-MODEL-01..08, CB-MODEL-RCP-01
-//! fixture portion). Real OS / plugin / RT / render lanes are `NotRun`
-//! — recorded in `evidence/sv278/`.
+//! fixture portion). Real OS / plugin / RT / render lanes are `NotRun`.
 
 use std::collections::BTreeSet;
 

@@ -1,5 +1,4 @@
-//! Deterministic golden coverage: canonical digests, plan ordering,
-//! and the evidence ledger values recorded under `evidence/sv264/`.
+//! Deterministic golden coverage: canonical digests and plan ordering.
 
 mod common;
 
@@ -57,7 +56,7 @@ fn definition_digest_changes_with_definition() {
 #[test]
 fn basic_workflow_golden_digest() {
     let out = compile(BASIC_WORKFLOW, basic_inputs()).unwrap();
-    // Golden values recorded in evidence/sv264 (AUTX-05-DIG-*).
+    // Golden values (AUTX-05-DIG-*).
     assert_eq!(
         out.plan.definition_digest,
         "1c1a411fb54370886dcdc2307dfcf4110e134178167159898b2f26156e004bae"

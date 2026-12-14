@@ -13,8 +13,8 @@
 //! Evidence honesty (POLICIES.md): every pass here is OS-L1 semantic/
 //! headless evidence. Real OS window/input/focus/DPI/pixel (GUI-L2),
 //! native dock, real plugin editor sessions, `CallOutcome::Job` product
-//! ops, and real audio/MIDI devices (EXT-L3) are `NotRun`/`Unsupported`
-//! — recorded in `evidence/sv114/`, never upgraded by these tests.
+//! ops, and real audio/MIDI devices (EXT-L3) are `NotRun`/`Unsupported`;
+//! these tests do not change that verdict.
 
 mod common;
 
@@ -501,7 +501,7 @@ fn svt06b_meter_push_frame_snapshot() {
 /// surviving window keeps full function. Real OS window/focus/DPI and
 /// native dock are `NotRun` (GUI-L2/EXT-L3); `CallOutcome::Job` has no
 /// `syn.*` producer today — job-lifetime semantics are `Unsupported`
-/// at this layer (see `evidence/sv114/`).
+/// at this layer.
 #[test]
 fn svt07_two_window_ownership_close_and_project_lifetime() {
     let mut f = fixture();

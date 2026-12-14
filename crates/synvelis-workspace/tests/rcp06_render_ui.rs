@@ -1,8 +1,7 @@
 //! RCP-06 headless contract tests — Missing Plugin / render
 //! availability presentation model, Branch Difference Explorer,
 //! Render Policy projection, request preview, and job-control
-//! vocabulary (synvelis#295;
-//! `docs/test-specs/rcp-06-render-gui.md`).
+//! vocabulary (synvelis#295).
 //!
 //! These tests exercise the *projection* layer only: every fixture is
 //! pinned authority evidence (`PluginVerdict`, `ArtifactEligibility`,

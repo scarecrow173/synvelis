@@ -22,7 +22,7 @@
 //!   for any scope kind a ports map does not wire.
 //!
 //! Real AI integration, real VCS/durable backends and consumer Gate A
-//! lanes stay `NotRun` — see `evidence/sv288/external-gates.md`.
+//! lanes stay `NotRun`.
 
 mod rig;
 

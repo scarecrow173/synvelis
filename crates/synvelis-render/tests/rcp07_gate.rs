@@ -1,13 +1,11 @@
-//! RCP-07 cross-gate headless fixtures (synvelis#296;
-//! `docs/test-specs/rcp-07-cross-gate.md`).
+//! RCP-07 cross-gate headless fixtures (synvelis#296).
 //!
 //! These tests compose the merged RCP-01..05 foundations across their
 //! seams — canonical recipe → artifact store → invalidation →
 //! policy/job → branch pin → missing-plugin resolver — through public
 //! APIs only. They pin *decision contracts* at contract level: a
 //! headless PASS here is never promoted to real-plugin, real-OS,
-//! real-GUI, RT, or consumer acceptance. Those lanes stay `NotRun`
-//! in `evidence/sv296/` (RCP-GATE-08..10).
+//! real-GUI, RT, or consumer acceptance. Those lanes stay `NotRun` (RCP-GATE-08..10).
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};

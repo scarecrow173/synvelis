@@ -1,7 +1,5 @@
 //! TIM-03 session→driver/routing wiring acceptance tests — Issue #127
-//! slice 3 (headless mock; spec `docs/specs/tim-03-session-driver-wiring.md`,
-//! test spec rules SW-01..SW-10 in
-//! `docs/test-specs/tim-03-session-driver-wiring.md`, plus the lease-local
+//! slice 3 (headless mock; SW-01..SW-10, plus the lease-local
 //! SW-11/SW-12 clock-restart core-semantics cases).
 //!
 //! Two composition paths under test:

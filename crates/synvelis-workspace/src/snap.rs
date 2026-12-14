@@ -216,8 +216,7 @@ pub fn resolve_snap(
 /// PPQN is lossy for arbitrary quanta (e.g. 100 ticks at 960 → 1000
 /// is 104.1̄6 ticks), persisted presets cannot be rewritten from a
 /// project command, and `SnapUnit::Explicit`'s contract is
-/// tick-fixed by definition. See
-/// `docs/designs/tim-01-ppqn-ui-design.md`.
+/// tick-fixed by definition.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SnapPpqnEffect {
     /// The quantum's fixed tick count — `None` for

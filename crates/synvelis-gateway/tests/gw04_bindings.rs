@@ -2,7 +2,7 @@
 //!
 //! A `synvelis.operation.batch` carrying a non-empty `bindings`
 //! array is the create-then-reference wire form the atomic-macro
-//! compiler emits (`docs/automation/design-atomic-macro.md` §3):
+//! compiler emits:
 //! members reference `$output.<name>` through deterministic
 //! placeholder ids, and the prepare engine resolves them against a
 //! scratch apply seeded at the pinned base's `id_watermark` — the

@@ -30,9 +30,7 @@
 //!   surfaces that counter through `reconcile`, it does not
 //!   reinterpret it.
 //!
-//! [`RoutingFault`] covers the 18 Issue #106 §5 categories — the
-//! mint-path table lives in
-//! `docs/designs/sf-03-slice2-fault-reconcile-design.md`.
+//! [`RoutingFault`] covers the 18 Issue #106 §5 categories.
 
 use std::cell::{Ref, RefMut};
 use std::collections::{BTreeMap, BTreeSet};

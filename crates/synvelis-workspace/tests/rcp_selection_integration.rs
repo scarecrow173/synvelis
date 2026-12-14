@@ -1,5 +1,5 @@
 //! RCP-04 semantic→selection integration oracle (synvelis#293
-//! deferred residual slice; `docs/test-specs/sv293-semantic-selection-integration.md`).
+//! deferred residual slice).
 //!
 //! These tests exercise the *integration wiring* only: a semantic
 //! `Project::routing` model plus caller-pinned plugin environment

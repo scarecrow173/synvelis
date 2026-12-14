@@ -1,15 +1,10 @@
 # docker/ — WebDAV 実 provider 検証環境（synvelis#633）
 
 ローカル/opt-in の検証 lane。CI には組み込まない。
-`docs/test-specs/alib-07-fault-matrix.md` の「実 WebDAV server は
-NotRun」注記行を実走するための、TLS・Basic 認証付き Apache
+TLS・Basic 認証付きの Apache
 httpd + mod_dav サーバを docker compose で立てる。
 `verified-playback.wav` を実 WebDAV から取り込み、サーバ停止後に
 保存したプロジェクトと公開済み blob だけでサンプル単位の再生結果を照合する。
-
-- 仕様・手順・接続設定: `docs/specs/alib-07-webdav-real-run.md`
-- イメージ選定根拠: `docs/designs/alib-07-webdav-docker-provider.md`
-- 実測記録: `evidence/sv90/verification.md`（再生）、`evidence/sv633/verification.md`（接続）
 
 ## 構成
 
@@ -34,8 +29,7 @@ cp docker/.env.example docker/.env   # 初回のみ。値を編集する
 bash docker/verify.sh                # 一括実行（推奨）
 ```
 
-probe は `mise exec -- cargo` で起動する。個別実行と一時ディレクトリの
-扱いは [実サーバ検証手順](../docs/specs/alib-07-webdav-real-run.md) を参照。
+probe は `mise exec -- cargo` で起動する。一時ディレクトリの扱いは [検証スクリプト](verify.sh) を参照。
 macOS/Linux では production credential backend が未対応なので lane は
 `NotRun` で終了する。plaintext/env fallback は用意しない。
 

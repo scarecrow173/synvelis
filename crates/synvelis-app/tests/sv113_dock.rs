@@ -1,8 +1,7 @@
 //! SV#113 (SV-GUI-04) slice1 precursor — headless multi-window
 //! `WindowHandle` + dock fixture verification.
 //!
-//! Covers the contract layer only, per
-//! `docs/test-specs/sv-gui-04-01-headless-window-handle-dock.md`:
+//! Covers the contract layer only:
 //!
 //! - `HeadlessWindowHost` issues distinct `WindowId`s that share one
 //!   `ProjectSession` through `WorkspaceManager`, and a window

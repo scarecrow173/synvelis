@@ -16,8 +16,6 @@
 //! units (project ticks) and is **preserved verbatim** across a
 //! project PPQN change — only its musical (beat) spacing changes,
 //! which [`snap_unit_ppqn_effect`] quantifies for preview surfaces.
-//! Rationale is recorded in
-//! `docs/designs/tim-01-ppqn-ui-design.md`.
 //!
 //! Mounted through `state` while `lib.rs` is leased to the SV-107
 //! worker — the coordinator relocates the declaration to a top-level

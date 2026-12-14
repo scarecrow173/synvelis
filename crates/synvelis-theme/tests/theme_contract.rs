@@ -462,8 +462,7 @@ fn srgb(hex: &str) -> ResolvedColor {
 }
 
 /// Canonical color keys `ViewPalette::from_theme` reads, mapped to the
-/// shipped product value each mode must resolve (design doc
-/// `docs/designs/issue-177-design-tokens.md` mapping table).
+/// shipped product value each mode must resolve.
 const CANONICAL_COLORS: &[(&str, &str, &str)] = &[
     // (canonical key, dark value, light value)
     ("surface.bg", "#1b1d21", "#f5f6f8"),

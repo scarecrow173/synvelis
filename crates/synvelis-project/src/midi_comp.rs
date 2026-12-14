@@ -23,8 +23,7 @@
 //!
 //! The selection is **plan-level data**, not persisted project
 //! state: persisting a MIDI comp model is deferred until the #126
-//! native-tick/chase event model is settled (see
-//! `docs/specs/rcd-04-comp-transition-midi-phrase-fixture.md`).
+//! native-tick/chase event model is settled.
 //! Like [`crate::project_comp`]'s [`crate::EffectiveComp`], the
 //! plan is a pure, reproducible projection — nothing is mutated.
 //!

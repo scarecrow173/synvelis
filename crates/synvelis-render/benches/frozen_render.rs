@@ -16,8 +16,7 @@
 //! FROZEN: the naive mixer, the cell matrix and the measurement
 //! procedure are part of the pinned contract — changing them
 //! invalidates `benches/frozen/baseline.sv602.json` and requires a
-//! `--write-baseline` candidate → manual promote re-pin
-//! (`docs/test-specs/issue-602-frozen-render-bench.md`).
+//! `--write-baseline` candidate → manual promote re-pin.
 
 use std::alloc::System;
 use std::env;

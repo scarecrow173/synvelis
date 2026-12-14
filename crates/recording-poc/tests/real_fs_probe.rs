@@ -2,9 +2,8 @@
 //! dir sync capability・unsynced tail の実挙動を opt-in で実測する。
 //!
 //! 全 test が `#[ignore]` で、既定 `cargo test` / CI には含まれない
-//! （`mise run test-recording-real-fs`）。観測値は stdout に出し、
-//! `evidence/reports/rcd-02-durability-recovery-review-ledger.md`
-//! へ実測行として転記する。真の power-loss は非破壊的に自動化
+//! （`mise run test-recording-real-fs`）。観測値は stdout に出す。
+//! 真の power-loss は非破壊的に自動化
 //! できないため対象外 — process kill（TerminateProcess 相当）で
 //! 代替可能な範囲のみを実測し、power-loss 相当の Pass は主張
 //! しない。

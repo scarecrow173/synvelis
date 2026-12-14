@@ -505,8 +505,7 @@ proptest! {
 //
 // One atomic action is one complete `WireRequest::parse` over one
 // immutable `serde_json::Value`; GW-P03 adds one `model_allows`
-// check on accepts. The finite state and exclusions are documented
-// in `evidence/sv659/slice43-wire-parse-explicit-state-boundary.md`.
+// check on accepts.
 
 /// Handwritten expectation for one oracle row — the closed outcome
 /// `WireRequest::parse` must produce. `Malformed` covers every
@@ -1463,9 +1462,7 @@ fn wire_parse_public_explicit_state_oracle() {
 //
 // One atomic action is one complete `WireRequest::parse` over one
 // immutable `serde_json::Value`; accepts additionally run
-// `model_allows` (GW-P03). The finite state and exclusions are
-// documented in
-// `evidence/sv659/slice44-forbidden-position-explicit-state-boundary.md`.
+// `model_allows` (GW-P03).
 
 /// Leaf-position builder for the forbidden-key value rows — sets one
 /// string leaf of `base` to the contract key `key`.
@@ -1867,8 +1864,7 @@ fn wire_forbidden_position_explicit_state_oracle() {
 // partition deeper — the finite projection of the "arbitrary-depth
 // args" residual named by slices 44/45. `args` remains an opaque
 // `serde_json::Value`: every row must be accepted (GW-P07), and
-// `model_allows` re-checks the accept side (GW-P03). The boundary doc
-// is `evidence/sv659/slice46-args-depth-explicit-state-boundary.md`.
+// `model_allows` re-checks the accept side (GW-P03).
 
 /// Deterministic finite explicit-state oracle for the GW-P07
 /// (`forbidden_keys_nested_under_args_not_rejected`) depth residual.

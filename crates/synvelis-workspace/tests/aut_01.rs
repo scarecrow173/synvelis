@@ -1,5 +1,4 @@
-//! AUT-01 acceptance tests — `docs/test-specs/aut-01-e2e-touch-return-writer-state.md`
-//! (issue #131).
+//! AUT-01 acceptance tests (issue #131).
 //!
 //! The agreed mode-boundary + Touch-return contracts, verified
 //! headlessly on the session clock: Read/Touch/Latch/Write writer

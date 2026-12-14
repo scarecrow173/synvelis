@@ -13,8 +13,7 @@
 //! replay、undo/redo、fail-closed rejection boundaries を測定する。
 //!
 //! Same headless contract as the other `vcs06_*` matrices: real
-//! GUI/plugin/render/provider/consumer lanes remain `NotRun`
-//! (see `evidence/reports/vcs-06-fixture-matrix-ledger.md`).
+//! GUI/plugin/render/provider/consumer lanes remain `NotRun`.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;

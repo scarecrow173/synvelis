@@ -28,7 +28,8 @@ window (`native-app-via-seam`), the six main-screen tabs
   identity, shutdown, and child exit in one shot.
 - `syn-ctl` always spawns its own AUT child — never attach a
   controller to a window the user owns.
-- Record results under `evidence/sv600/` with the verdict vocabulary
+- Create `evidence/sv600/` before using `--out` directly. Keep output
+  local; report results in the Issue or PR using the verdict vocabulary
   of `POLICIES.md` §3.
 
 ## Driving conventions
@@ -149,7 +150,7 @@ Pending / blocked (recorded honestly, not faked):
   `scarecrow173/synvelis#232`); no feature file is kept for it.
 - Real-OS/plugin-dock EXT-L3 lanes (real ABI test plugin, native
   editor HWND, pixel/focus) — `NotRun` until their environment
-  exists; see `plugin-dock.md` and `evidence/sv176/`.
+  exists; see `plugin-dock.md` and [#176](https://github.com/scarecrow173/synvelis/issues/176).
 - GUI scenario catalog driving through `syn-ctl` — the scenario port
   runs under `test`/`test-app-gpui` lanes; a `syn-ctl` route is a
   later slice.

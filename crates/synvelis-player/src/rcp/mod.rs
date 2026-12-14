@@ -1,8 +1,7 @@
 //! RCP-04 — Missing Plugin Subgraph Resolver, Execution Intent,
 //! and Safe Plan Reconciliation (synvelis#293), headless slice.
 //!
-//! This module implements the product-side resolver contract from
-//! `docs/specs/render-checkpoint.md` §RCP-04 inside
+//! This module implements the product-side resolver contract (RCP-04) inside
 //! `synvelis-player` only:
 //!
 //! - [`model`] — the pinned `ResolvedGraphSnapshot` typed-graph

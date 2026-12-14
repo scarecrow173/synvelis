@@ -1,6 +1,5 @@
 //! Immutable Render Artifact manifest — identity, content fields and
-//! canonical encoding (synvelis#291, RCP-02; contract:
-//! `docs/specs/render-checkpoint.md` §Artifact Publish/Retention).
+//! canonical encoding (synvelis#291, RCP-02).
 //!
 //! A [`RenderArtifactId`] is `SHA-256(domain || canonical_manifest_bytes)`
 //! — it binds the immutable output content hash, container/codec format

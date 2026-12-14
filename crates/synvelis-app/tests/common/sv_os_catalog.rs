@@ -1,6 +1,6 @@
 //! synvelis#114 SV-GUI-05 — SV-OS-01〜05 の consumer catalog。
 //!
-//! frozen `evidence/sv114/sv-os-case-definitions.md` の case identity を、
+//! SV-OS の case identity を、
 //! ruviform#464/#631 の `ScenarioEntry`/`ScenarioMatrix`/`DriverBinding`
 //! 形式へ写す。case 本体は通常の Rust 関数であり、既存の
 //! driver-neutral scenario helper と製品 namespace oracle を共有する。

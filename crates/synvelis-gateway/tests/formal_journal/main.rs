@@ -31,9 +31,7 @@
 //!   re-validate the tag on decode.
 //!
 //! The `#[cfg(kani)]` module at the bottom carries the same contracts
-//! as bounded proofs (run via `mise run test-formal-kani`); the
-//! bounds and assumptions are documented in
-//! `docs/specs/formal-verification.md`.
+//! as bounded proofs (run via `mise run test-formal-kani`).
 
 mod bind_args;
 mod conformance;
@@ -486,8 +484,7 @@ fn header_without_crc_terminal_classification_branches() {
 
 /// Bounded proofs of the same contracts, verified exhaustively over
 /// symbolic input by Kani (`cargo kani --tests`; run via
-/// `mise run test-formal-kani`). Bounds and assumptions:
-/// `docs/specs/formal-verification.md`.
+/// `mise run test-formal-kani`).
 #[cfg(kani)]
 mod proofs {
     use super::*;

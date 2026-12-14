@@ -4,9 +4,7 @@
 //! covering `PROPFIND` multistatus bodies, conditional `GET`s, `Range`
 //! responses, redirects, malformed wire input, silent/stalling peers,
 //! and typed error statuses. Real network hosts, TLS, OS credential
-//! stores, and the GUI are NotRun/Unsupported by design — see
-//! `docs/test-specs/alib-06-webdav-provider.md` and
-//! `docs/test-specs/alib-07-fault-matrix.md`.
+//! stores, and the GUI are NotRun/Unsupported by design.
 //!
 //! Helpers are shared across test targets; each target only uses a
 //! subset, so dead-code is allowed module-wide.

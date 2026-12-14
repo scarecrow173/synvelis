@@ -3,7 +3,7 @@
 //!
 //! A *workflow script* is one typed implementation of a
 //! [`synvelis_automation::WorkflowDefinition`] — the script-side
-//! contract from `docs/automation/design-script.md`. This module owns
+//! contract. This module owns
 //! three plain-data artifacts:
 //!
 //! - [`WorkflowScriptDefinition`] — the versioned, digest-pinned
@@ -49,8 +49,7 @@ pub const WORKFLOW_SPEC_SCHEMA_VERSION: u32 = 1;
 /// automation importer additionally bounds the expanded step count.
 pub const MAX_WORKFLOW_NODES: usize = 16_384;
 
-/// The versioned, digest-pinned contract of one workflow script —
-/// `docs/automation/design-script.md` §workflow script.
+/// The versioned, digest-pinned contract of one workflow script.
 ///
 /// Authority-free by construction: identity, language/backend
 /// requirements, and a source digest only — no grants, approvals,

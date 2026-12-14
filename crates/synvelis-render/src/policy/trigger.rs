@@ -1,6 +1,5 @@
 //! Typed Save/Commit/Share/OnDemand trigger ports (RCP-03,
-//! synvelis#292; canonical contract `docs/specs/render-checkpoint.md`
-//! §6).
+//! synvelis#292).
 //!
 //! These are *ports*, not integrations: the events and receipts are
 //! the typed contract every entry surface (GUI, headless CLI,

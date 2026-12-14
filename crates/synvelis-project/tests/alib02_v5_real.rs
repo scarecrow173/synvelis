@@ -1,7 +1,7 @@
 //! ALIB-02 residual slice 2 (synvelis#86 DoD-1): the *real* v5 snapshot
 //! format end-to-end — bytes serialized by the actual v5 build (commit
 //! `a401e5c`, the last `SCHEMA_VERSION = 5` checkout; generator source
-//! and provenance in `evidence/issue-86-v5-migration/`).
+//! and provenance in `git show c28972844ce0:evidence/issue-86-v5-migration/emit_v5_fixture.rs`).
 //!
 //! Unlike `alib02_digest.rs`, which derives a v5-shaped envelope from
 //! current project JSON, the fixture here carries exactly what the v5

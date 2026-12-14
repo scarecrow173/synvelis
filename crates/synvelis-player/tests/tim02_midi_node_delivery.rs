@@ -1,5 +1,4 @@
-//! TIM-02 clip→node delivery acceptance (issue #623, headless
-//! slice; design `docs/designs/tim-02-midi-node-delivery.md`).
+//! TIM-02 clip→node delivery acceptance (issue #623, headless slice).
 //!
 //! Covers the `RoutingControlDispatch` MIDI seam that
 //! `tim02_midi_playback.rs` left at the `HeadlessDriver` boundary:

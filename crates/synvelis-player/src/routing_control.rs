@@ -3734,8 +3734,7 @@ impl RoutingControlDispatch {
 /// delivery, synvelis#623).
 ///
 /// The chain's first processor is the instrument slot under the
-/// insert-chain convention this slice records in
-/// `docs/designs/tim-02-midi-node-delivery.md`: an instrument lives
+/// insert-chain convention: an instrument lives
 /// at the head of its track's chain and effects follow. The rule is
 /// strict — only `processors[0]` qualifies, so a clip never
 /// "falls through" to an effect when the head is unresolved; the
