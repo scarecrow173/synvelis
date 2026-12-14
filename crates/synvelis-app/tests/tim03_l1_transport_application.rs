@@ -216,6 +216,54 @@ fn block_matches_gain(left: &[f32], right: &[f32], gain: f32) -> bool {
     })
 }
 
+// The command starts after two activation blocks. The independent
+// fixture coordinates (not the observed ledger) fix the event offset;
+// the L1 path then contributes two blocks of lookahead.
+const LOOKAHEAD_FRAMES: usize = 2 * BLOCK_FRAMES;
+
+fn gain_change_frame() -> usize {
+    let seek_delta = usize::try_from(AUTOMATION_FRAME - SEEK_FRAME).unwrap();
+    2 * BLOCK_FRAMES + seek_delta + LOOKAHEAD_FRAMES
+}
+
+fn first_gain_mismatch(left: &[f32], right: &[f32], gain: f32) -> Option<usize> {
+    assert_eq!(left.len(), right.len());
+    let change = gain_change_frame();
+    left.iter()
+        .zip(right)
+        .enumerate()
+        .find_map(|(frame, (&l, &r))| {
+            let factor = if frame < LOOKAHEAD_FRAMES {
+                0.0
+            } else if frame < change {
+                1.0
+            } else {
+                gain
+            };
+            let expected = INPUT * factor;
+            let matches = (l - expected).abs() <= TOLERANCE && (r + expected).abs() <= TOLERANCE;
+            (!matches).then_some(frame)
+        })
+}
+
+#[test]
+fn automation_transition_rejects_offset_channel_and_normalization_errors() {
+    assert_eq!(gain_change_frame(), 1056);
+    let mut left = vec![0.0; 1536];
+    left[512..1056].fill(0.25);
+    left[1056..].fill(0.1875);
+    let right: Vec<f32> = left.iter().map(|&x| -x).collect();
+    assert_eq!(first_gain_mismatch(&left, &right, 0.75), None);
+    for (frame, wrong) in [(1055, 0.1875), (1056, 0.25), (1056, 0.09375)] {
+        let mut shifted = left.clone();
+        shifted[frame] = wrong;
+        assert_eq!(first_gain_mismatch(&shifted, &right, 0.75), Some(frame));
+    }
+    let mut wrong_right = right;
+    wrong_right[1056] = -0.25;
+    assert_eq!(first_gain_mismatch(&left, &wrong_right, 0.75), Some(1056));
+}
+
 fn pcm_gain_blocks(report: &synvelis_player::driver::PlayReport, gain: f32) -> Vec<usize> {
     report.pcm[0]
         .as_chunks::<BLOCK_FRAMES>()
@@ -471,11 +519,19 @@ fn collect_control_pcm_evidence(
     let mut pcm_classes = Vec::new();
     classify_blocks(0, &pcm_report.pcm[0], &pcm_report.pcm[1], &mut pcm_classes);
     let automation_blocks = pcm_gain_blocks(&pcm_report, case.expected_gain);
-    assert!(
-        automation_blocks.contains(&4) && automation_blocks.iter().any(|block| *block >= 5),
-        "PCM oracle did not observe fresh post-transition automation-gain blocks (gain {}): {pcm_classes:?}",
+    for plane in &pcm_report.pcm {
+        assert_eq!(plane.len(), 12 * BLOCK_FRAMES);
+    }
+    assert_eq!(
+        first_gain_mismatch(&pcm_report.pcm[0], &pcm_report.pcm[1], case.expected_gain),
+        None,
+        "unexpected PCM in transport gain law (gain {}): {pcm_classes:?}",
         case.expected_gain
     );
+    // Block 4 starts in unity and changes at offset 32; it must not
+    // count as a full post-transition block.
+    let first_full = gain_change_frame().div_ceil(BLOCK_FRAMES);
+    assert_eq!(automation_blocks, (first_full..12).collect::<Vec<_>>());
     let unity_blocks = pcm_gain_blocks(&pcm_report, 1.0);
     let wrong_quarter_gain_blocks = pcm_gain_blocks(&pcm_report, 0.25);
     assert_eq!(
@@ -643,7 +699,8 @@ fn pcm_oracle_json(control: &ControlPcmEvidence, case: AutomationCase) -> Value 
         "wrong_quarter_gain_blocks": control.wrong_quarter_gain_blocks.clone(),
         "normalized_as_plain_blocks": control.normalized_as_plain_blocks.clone(),
         "lookahead_blocks": 2,
-        "freshness_rule": "only full stereo blocks matching input times the expected plain gain count; silence, lookahead, unity, and transition blocks do not count",
+        "expected_gain_change_output_frame": gain_change_frame(),
+        "freshness_rule": "compare every stereo sample, including the mixed transition block; only whole post-transition blocks count as fresh",
     })
 }
 

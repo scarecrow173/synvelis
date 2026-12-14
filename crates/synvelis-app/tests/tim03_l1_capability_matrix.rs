@@ -825,42 +825,49 @@ fn div_round_nearest_even(numerator: i128, denominator: i128) -> i128 {
     }
 }
 
-/// Independently derives the fixture transport-click positions for the
-/// fixed seek/tempo geometry. Production supplies block-start musical
-/// snapshots by converting the exact media position to project ticks
-/// with nearest-even rounding. The upstream fixture then emits `0.5 *
-/// volume` once at every 960-tick quarter boundary representable inside
-/// that block. The fixed window contains exactly one click: input frame
-/// 14,411, output frame 14,923.
+/// Derive click frames from the fixed 120 BPM seek on the sample
+/// timeline. The real fixtures use sub-tick musical time: rounding the
+/// block start to a project tick before scheduling would move this click
+/// by 11 frames. The rounded tick is retained only for display.
 fn production_transport_clicks() -> Vec<(usize, usize, i64, i64, u32)> {
     let mut clicks = Vec::new();
-    let ppqn = i128::from(NOTE_PPQN);
-    let tempo_numerator = i128::from(SAMPLE_RATE) * 60_000;
-    let tempo_denominator = 120_000 * ppqn;
-    for block_start in (0..instrument_input_frames()).step_by(BLOCK_FRAMES) {
-        let exact_tick_numerator =
-            i128::from(CLIP_START_TICK) * 24_000 + i128::try_from(block_start).unwrap() * ppqn;
-        let position_ticks = div_round_nearest_even(exact_tick_numerator, 24_000);
-        let mut boundary = position_ticks.div_euclid(ppqn) * ppqn;
-        if position_ticks.rem_euclid(ppqn) != 0 {
-            boundary += ppqn;
+    let ppqn = i64::from(NOTE_PPQN);
+    let frames_per_beat = i64::from(SAMPLE_RATE) * 60 / 120;
+    assert_eq!(frames_per_beat, ppqn * frames_per_tick());
+    let seek = CLIP_START_TICK * frames_per_tick();
+    let mut boundary = seek.div_euclid(frames_per_beat);
+    if seek.rem_euclid(frames_per_beat) != 0 {
+        boundary += 1;
+    }
+    loop {
+        let input = usize::try_from(boundary * frames_per_beat - seek).unwrap();
+        if input >= instrument_input_frames() {
+            break;
         }
-        let delta = boundary - position_ticks;
-        let offset = (delta * tempo_numerator + tempo_denominator - 1) / tempo_denominator;
-        if (0..i128::try_from(BLOCK_FRAMES).unwrap()).contains(&offset) {
-            let offset = u32::try_from(offset).unwrap();
-            let input_frame = block_start + usize::try_from(offset).unwrap();
-            let output_frame = input_frame + lookahead_frames();
-            clicks.push((
-                input_frame,
-                output_frame,
-                i64::try_from(position_ticks).unwrap(),
-                i64::try_from(boundary).unwrap(),
-                offset,
-            ));
-        }
+        let offset = input % BLOCK_FRAMES;
+        let block_start = seek + i64::try_from(input - offset).unwrap();
+        let display_tick =
+            div_round_nearest_even(i128::from(block_start), i128::from(frames_per_tick()));
+        clicks.push((
+            input,
+            input + lookahead_frames(),
+            i64::try_from(display_tick).unwrap(),
+            boundary * ppqn,
+            u32::try_from(offset).unwrap(),
+        ));
+        boundary += 1;
     }
     clicks
+}
+
+#[test]
+fn transport_click_uses_exact_position_inside_block() {
+    // (960 - 384) ticks * 25 frames/tick. The block starts at tick
+    // 957 + 11/25, not tick 957: 64 frames remain instead of 75.
+    assert_eq!(
+        production_transport_clicks(),
+        [(14_400, 14_912, 957, 960, 64)]
+    );
 }
 
 /// Generates the independent expected voice PCM for the fixed input.
@@ -1022,7 +1029,7 @@ fn transport_click_json(note_off: usize) -> Vec<Value> {
         "fixed geometry must contain exactly one transport click"
     );
     assert_eq!(
-        clicks[0].1, 14_923,
+        clicks[0].1, 14_912,
         "independently derived transport-click output frame"
     );
     assert!(
@@ -1131,7 +1138,7 @@ fn verify_note_lifecycle_pcm(
         "tolerance": TOLERANCE,
         "rf628_comparison": "ruviform_audio_test::oracle::pcm_assert_eq(PcmCompare::AbsEpsilon)",
         "transport_clicks": transport_click_json(note_off),
-        "transport_click_model": "production project-owned musical transport: exact media position -> nearest-even project tick snapshot per physical call -> upstream fixture click at 960-tick boundaries; no caller-built TransportInfo",
+        "transport_click_model": "production project-owned musical transport: exact beat boundary minus seek on the 48 kHz timeline; block-start integer tick is display only; no caller-built TransportInfo",
         "block_boundary": {
             "block_frames": BLOCK_FRAMES,
             "lookahead_blocks": LOOKAHEAD_BLOCKS,
