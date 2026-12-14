@@ -14,7 +14,7 @@ use synvelis_project::{
 use crate::error::PreflightError;
 use crate::prepare::OpenedSource;
 use crate::snapshot::RenderSnapshot;
-use crate::spec::{ExportRequest, PluginStateEvidenceRecipe, TailPolicy};
+use crate::spec::{ExportRequest, PluginStateEvidenceRecipe};
 use ruviform_audio_core::AudioFormat;
 
 /// Static checks needing no decoder: range geometry, tail
@@ -36,9 +36,7 @@ pub fn preflight_static(
             detail: "range must be non-empty at a non-zero engine rate".into(),
         });
     }
-    if request.tail.is_none() {
-        return Err(PreflightError::UnknownTail);
-    }
+    let tail = request.tail.ok_or(PreflightError::UnknownTail)?.frames();
     if request.destination.exists() && !request.replace_existing {
         return Err(PreflightError::DestinationConflict {
             path: request.destination.clone(),
@@ -63,11 +61,6 @@ pub fn preflight_static(
             detail: format!("max_block {} out of 1..={MAX_FRAMES}", request.max_block),
         });
     }
-    let tail_carried: u64 = request
-        .inserts
-        .iter()
-        .map(crate::spec::Insert::tail_frames)
-        .sum();
     if let Some(ins) = request
         .inserts
         .iter()
@@ -77,18 +70,26 @@ pub fn preflight_static(
             detail: format!("insert {ins:?} exceeds the {MAX_FRAMES}-frame bound"),
         });
     }
-    if tail_carried > 0 && request.tail == Some(TailPolicy::None) {
+    // Delays are serial effects, not PDC. Even an estimate cannot
+    // discard a known part of the chain's audible output.
+    let required = request
+        .inserts
+        .iter()
+        .try_fold(0_u64, |n, insert| n.checked_add(insert.tail_frames()))
+        .ok_or_else(|| PreflightError::InvalidRange {
+            detail: "insert tail length overflow".into(),
+        })?;
+    if tail < required {
         return Err(PreflightError::InvalidRange {
             detail: format!(
-                "insert chain carries a {tail_carried}-frame tail; \
-                 TailPolicy::None would drop it — declare Known or Estimated"
+                "declared tail {tail} frames is shorter than the {required}-frame insert tail"
             ),
         });
     }
     let frames = request
         .range_end
         .saturating_sub(request.range_start)
-        .saturating_add(request.tail.map_or(0, TailPolicy::frames));
+        .saturating_add(tail);
     let bytes = frames
         .saturating_mul(channels.max(1) as u64)
         .saturating_mul(u64::from(request.wire_format.bits_per_sample() / 8));

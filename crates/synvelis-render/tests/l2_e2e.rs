@@ -898,6 +898,101 @@ fn l2_04_known_tail_captures_delay() {
     );
 }
 
+/// A shorter estimate cannot override the hard minimum of a serial
+/// delay chain. PDC latency, by contrast, does not extend the tail.
+#[test]
+fn l2_04_serial_delay_requires_at_least_the_full_chain() {
+    let root = scratch("l204serial");
+    let wav = root.join("s.wav");
+    write_fixture(&wav, 1, 48_000, 1_024).unwrap();
+    let mut c = controller();
+    let out = import(&mut c, &root, &wav);
+    let lane = lane(&mut c);
+    add_clip(&mut c, lane, out.commit.source_id, 0, 512, 48_000, 0);
+    let snapshot = freeze(&c, &root);
+    let dest = root.join("serial.wav");
+    fs::write(&dest, b"previous").unwrap();
+    let mut req = request(
+        dest.clone(),
+        engine(48_000, 1, 256),
+        0,
+        512,
+        None,
+        0,
+        SampleFormat::F32,
+        vec![Insert::Delay { frames: 2 }, Insert::Delay { frames: 3 }],
+        256,
+    );
+    req.replace_existing = true;
+    for tail in [
+        None,
+        Some(TailPolicy::None),
+        Some(TailPolicy::Known(0)),
+        Some(TailPolicy::Known(4)),
+        Some(TailPolicy::Estimated(0)),
+        Some(TailPolicy::Estimated(4)),
+    ] {
+        req.tail = tail;
+        let (stage, err) = failed(export(
+            &snapshot,
+            &req,
+            OutputHooks::default(),
+            &ExportJob::new(),
+        ));
+        assert_eq!(stage, ExportStage::Preflight);
+        match tail {
+            None => assert!(matches!(
+                err,
+                ExportError::Preflight(PreflightError::UnknownTail)
+            )),
+            Some(_) => assert!(matches!(
+                err,
+                ExportError::Preflight(PreflightError::InvalidRange { .. })
+            )),
+        }
+        assert_eq!(fs::read(&dest).unwrap(), b"previous");
+        assert_eq!(leftover_temps(&root), Vec::<PathBuf>::new());
+    }
+    for frames in [5_u64, 6] {
+        for tail in [TailPolicy::Known(frames), TailPolicy::Estimated(frames)] {
+            req.tail = Some(tail);
+            let mut expected = vec![0.0; 5];
+            expected.extend((0..512).map(|i| fixture_sample_f32(0, i)));
+            expected.resize(usize::try_from(512 + frames).unwrap(), 0.0);
+            let hooks = OutputHooks {
+                expect_pcm: Some(pcm_hook(
+                    Some(vec![expected]),
+                    0.0,
+                    Arc::new(Mutex::new(None)),
+                )),
+                ..OutputHooks::default()
+            };
+            let receipt = completed(export(&snapshot, &req, hooks, &ExportJob::new()));
+            assert_eq!(receipt.render.frames_emitted, 512 + frames);
+            assert_eq!(
+                receipt.capability.tail_evidence,
+                if matches!(tail, TailPolicy::Known(_)) {
+                    ruviform_audio::render::TailEvidence::Known
+                } else {
+                    ruviform_audio::render::TailEvidence::Estimated
+                }
+            );
+        }
+    }
+    req.inserts = vec![
+        Insert::Delay { frames: 0 },
+        Insert::OnePole { a: 0.0, latency: 5 },
+    ];
+    req.tail = Some(TailPolicy::None);
+    let receipt = completed(export(
+        &snapshot,
+        &req,
+        OutputHooks::default(),
+        &ExportJob::new(),
+    ));
+    assert_eq!(receipt.render.frames_emitted, 512);
+}
+
 /// L2-04 (rejects): unclassified tail and below-Verified processor
 /// support are explicit preflight failures — never a degraded render.
 #[test]
