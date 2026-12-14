@@ -559,8 +559,7 @@ impl LocalFolderProvider {
             }
             let ext = path
                 .extension()
-                .map(|e| e.to_string_lossy().to_ascii_lowercase())
-                .unwrap_or_default();
+                .map_or_default(|e| e.to_string_lossy().to_ascii_lowercase());
             if !exts.iter().any(|want| want.eq_ignore_ascii_case(&ext)) {
                 return false;
             }

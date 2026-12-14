@@ -392,9 +392,9 @@ fn input_missing_fails_closed_to_muted_on_engine() {
         assert!(rec.input_missing && !rec.input_supplied);
     }
     // [300,700) は完全無音。
-    for ch in 0..report.monitor.len() {
+    for channel in &report.monitor {
         assert!(
-            report.monitor[ch][300..700].iter().all(|s| *s == 0.0),
+            channel[300..700].iter().all(|s| *s == 0.0),
             "input-missing region must be silent"
         );
     }

@@ -2,7 +2,7 @@
 name = "synvelis-webdav-probe"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.89"
+rust-version = "1.100"
 publish = false
 
 # root workspace（../../Cargo.toml）の members は crates/* に限定されており、

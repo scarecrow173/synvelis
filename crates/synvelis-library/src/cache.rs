@@ -96,8 +96,8 @@ impl Default for CachePolicy {
         Self {
             max_disk_bytes: 256 * 1024 * 1024,
             max_entries: 4096,
-            catalog_ttl: Duration::from_secs(15 * 60),
-            preview_ttl: Duration::from_secs(60 * 60),
+            catalog_ttl: Duration::from_mins(15),
+            preview_ttl: Duration::from_hours(1),
             max_index_entries: 50_000,
             max_index_pages: 512,
             max_index_payload_bytes: 64 * 1024 * 1024,
@@ -860,8 +860,7 @@ impl CacheCore {
                     let dir = kfp_dir.path();
                     let rel = dir
                         .strip_prefix(&self.root)
-                        .map(|r| r.to_string_lossy().replace('\\', "/"))
-                        .unwrap_or_default();
+                        .map_or_default(|r| r.to_string_lossy().replace('\\', "/"));
                     if dir.join(RETIRED_MARKER).exists() {
                         let _ = fs::remove_dir_all(&dir);
                         continue;

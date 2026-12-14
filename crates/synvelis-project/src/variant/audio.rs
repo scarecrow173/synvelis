@@ -142,8 +142,7 @@ pub(crate) fn strip_recording_gate_lanes(project: &Project, strip: StripId) -> V
         StripOwner::Track(track) => project
             .tracks
             .get(&track)
-            .map(|t| t.lane_ids.clone())
-            .unwrap_or_default(),
+            .map_or_default(|t| t.lane_ids.clone()),
         StripOwner::Bus(_) => project.lanes.keys().copied().collect(),
     }
 }

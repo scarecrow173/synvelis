@@ -96,142 +96,174 @@ macro_rules! define_id {
 
 define_id!(
     /// Identifies a [`crate::Project`].
-    ProjectId, "project"
+    ProjectId,
+    "project"
 );
 define_id!(
     /// Identifies a [`crate::Track`].
-    TrackId, "track"
+    TrackId,
+    "track"
 );
 define_id!(
     /// Identifies a [`crate::Lane`].
-    LaneId, "lane"
+    LaneId,
+    "lane"
 );
 define_id!(
     /// Identifies a [`crate::Clip`].
-    ClipId, "clip"
+    ClipId,
+    "clip"
 );
 define_id!(
     /// Identifies a readable source — a media [`crate::Source`] or a
     /// project-owned [`crate::MidiSource`]; the two share one ID space.
-    SourceId, "source"
+    SourceId,
+    "source"
 );
 define_id!(
     /// Identifies a stored [`crate::Asset`].
-    AssetId, "asset"
+    AssetId,
+    "asset"
 );
 define_id!(
     /// Identifies a [`crate::Take`].
-    TakeId, "take"
+    TakeId,
+    "take"
 );
 define_id!(
     /// Identifies a [`crate::RecordingSession`].
-    RecordingSessionId, "recording-session"
+    RecordingSessionId,
+    "recording-session"
 );
 define_id!(
     /// Identifies a [`crate::RecordingPass`].
-    RecordingPassId, "recording-pass"
+    RecordingPassId,
+    "recording-pass"
 );
 define_id!(
     /// Identifies a [`crate::CaptureStream`].
-    CaptureStreamId, "capture-stream"
+    CaptureStreamId,
+    "capture-stream"
 );
 define_id!(
     /// Identifies a [`crate::CaptureSegment`].
-    CaptureSegmentId, "capture-segment"
+    CaptureSegmentId,
+    "capture-segment"
 );
 define_id!(
     /// Identifies a [`crate::ClockEpoch`].
-    ClockEpochId, "clock-epoch"
+    ClockEpochId,
+    "clock-epoch"
 );
 define_id!(
     /// Identifies one safe local media import operation.
-    ImportId, "import"
+    ImportId,
+    "import"
 );
 define_id!(
     /// Identifies a [`crate::TakeGroup`].
-    TakeGroupId, "take-group"
+    TakeGroupId,
+    "take-group"
 );
 define_id!(
     /// Identifies a [`crate::Comp`].
-    CompId, "comp"
+    CompId,
+    "comp"
 );
 define_id!(
     /// Identifies a [`crate::CompRegion`].
-    CompRegionId, "comp-region"
+    CompRegionId,
+    "comp-region"
 );
 define_id!(
     /// Identifies a [`crate::CompTransition`].
-    CompTransitionId, "comp-transition"
+    CompTransitionId,
+    "comp-transition"
 );
 define_id!(
     /// Identifies a [`crate::control::ParameterTarget`].
-    ParameterTargetId, "param"
+    ParameterTargetId,
+    "param"
 );
 define_id!(
     /// Identifies a [`crate::control::AutomationLane`].
-    AutomationLaneId, "automation-lane"
+    AutomationLaneId,
+    "automation-lane"
 );
 define_id!(
     /// Identifies a [`crate::control::ModulationSource`].
-    ModulationSourceId, "mod-source"
+    ModulationSourceId,
+    "mod-source"
 );
 define_id!(
     /// Identifies a [`crate::control::ModulationAssignment`].
-    ModulationAssignmentId, "mod-assign"
+    ModulationAssignmentId,
+    "mod-assign"
 );
 define_id!(
     /// Identifies a note entity (placeholder for clip-local note scope).
-    NoteId, "note"
+    NoteId,
+    "note"
 );
 define_id!(
     /// Identifies a [`crate::routing::Bus`] — a logical route
     /// (group/return/master), not an audio device endpoint.
-    BusId, "bus"
+    BusId,
+    "bus"
 );
 define_id!(
     /// Identifies a [`crate::routing::ChannelStrip`] — the owner of
     /// DSP/fader/pan/insert/send, distinct from `TrackId`.
-    StripId, "strip"
+    StripId,
+    "strip"
 );
 define_id!(
     /// Identifies a [`crate::routing::Processor`].
-    ProcessorId, "processor"
+    ProcessorId,
+    "processor"
 );
 define_id!(
     /// Identifies a [`crate::routing::ProcessorChain`].
-    ChainId, "chain"
+    ChainId,
+    "chain"
 );
 define_id!(
     /// Identifies a [`crate::routing::SemanticPort`] — the project
     /// semantic port, a different type from the runtime graph `PortId`
     /// and from any plugin-local port identifier.
-    SemanticPortId, "semantic-port"
+    SemanticPortId,
+    "semantic-port"
 );
 define_id!(
     /// Identifies a [`crate::routing::RoutingConnection`] — the single
     /// authority for where a signal goes.
-    RoutingConnectionId, "connection"
+    RoutingConnectionId,
+    "connection"
 );
 define_id!(
     /// Identifies a [`crate::routing::SendConfig`].
-    SendId, "send"
+    SendId,
+    "send"
 );
 define_id!(
     /// Identifies a [`crate::midi_comp::MidiPhraseRegion`] inside a
     /// plan-level MIDI comp selection (RCD-04 fixture semantics —
     /// not a persisted project entity).
-    MidiCompRegionId, "midi-comp-region"
+    MidiCompRegionId,
+    "midi-comp-region"
 );
 define_id!(
     /// Identifies a [`crate::variant::VariantSet`] — a group of
     /// production-candidate branches over one typed scope
     /// (synvelis#278).
-    VariantSetId, "variant-set"
+    VariantSetId,
+    "variant-set"
 );
 define_id!(
     /// Identifies a [`crate::variant::Branch`] — one versioned
     /// candidate inside a variant set (synvelis#278).
-    BranchId, "branch"
+    BranchId,
+    "branch"
 );
 
 /// Source of fresh stable-ID raw values. Injected into

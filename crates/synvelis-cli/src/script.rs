@@ -433,8 +433,7 @@ fn resolve_inputs(
 fn run_ids() -> Result<(RunId, IdempotencyKey), CliError> {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or_default();
+        .map_or_default(|d| d.as_nanos());
     let nonce = format!("{nanos:x}-{}", std::process::id());
     let run_id = RunId::new(format!("cli-run-{nonce}"))
         .map_err(|e| CliError::Internal(format!("cannot mint run id: {e}")))?;

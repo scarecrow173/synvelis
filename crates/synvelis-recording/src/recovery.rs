@@ -428,8 +428,7 @@ pub fn scan(root: &Path) -> std::io::Result<RecoveryReport> {
     for dir in dirs {
         let session_id = dir
             .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
+            .map_or_default(|n| n.to_string_lossy().into_owned());
         let manifest_path = dir.join("manifest.json");
         if !manifest_path.exists() {
             continue;

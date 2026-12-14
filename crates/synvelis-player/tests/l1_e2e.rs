@@ -357,17 +357,15 @@ fn l1_03_headless_clip_playback_exact() {
     let report = driver.run(6, PumpPolicy::Every(1)).unwrap();
     assert_eq!(driver.state(), DriverState::Playing);
     assert_eq!(report.pcm.len(), 2);
-    for ch in 0..2 {
-        for frame in 0..report.pcm[ch].len() {
+    for (ch, samples) in report.pcm.iter().enumerate() {
+        assert_eq!(samples.len(), 6 * 256);
+        for (frame, &actual) in samples.iter().enumerate() {
             let expected = if (64..764).contains(&frame) {
                 fixture_sample_f32(ch, 13 + (frame - 64))
             } else {
                 0.0
             };
-            assert_eq!(
-                report.pcm[ch][frame], expected,
-                "ch{ch} frame{frame} mismatch"
-            );
+            assert_eq!(actual, expected, "ch{ch} frame{frame} mismatch");
         }
     }
     let stats = driver.stats_of(clip_id).unwrap().snapshot();
@@ -457,13 +455,14 @@ fn l1_03_clip_end_past_source_eof() {
         "DIAG stats={:?}",
         driver.stats_of(clip_id).unwrap().snapshot()
     );
-    for frame in 0..512 {
+    assert_eq!(report.pcm[0].len(), 512);
+    for (frame, &actual) in report.pcm[0].iter().enumerate() {
         let expected = if frame < 300 {
             fixture_sample_f32(0, frame)
         } else {
             0.0
         };
-        assert_eq!(report.pcm[0][frame], expected, "frame{frame}");
+        assert_eq!(actual, expected, "frame{frame}");
     }
     let stats = driver.stats_of(clip_id).unwrap().snapshot();
     eprintln!("DIAG stats={stats:?} pcm0={:?}", &report.pcm[0][..8]);
@@ -673,10 +672,11 @@ fn l1_05_time_conversion_is_exact_and_documented() {
     driver.activate(&lowered, prepared).unwrap();
     let report = driver.run(21, PumpPolicy::Every(1)).unwrap();
     assert_eq!(report.pcm[0][0], 0.0);
-    for frame in 1..=100_usize {
+    for (offset, &actual) in report.pcm[0][1..=100].iter().enumerate() {
+        let frame = offset + 1;
         assert_eq!(
-            report.pcm[0][frame],
-            fixture_sample_f32(0, 5 + (frame - 1)),
+            actual,
+            fixture_sample_f32(0, 5 + offset),
             "media clip frame{frame}"
         );
     }

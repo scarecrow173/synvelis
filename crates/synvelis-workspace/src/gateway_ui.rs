@@ -1372,8 +1372,7 @@ impl GatewayUi {
         let cancel_requests = self
             .jobs
             .as_ref()
-            .map(|j| j.note_grant_revoked(grant))
-            .unwrap_or_default();
+            .map_or_default(|j| j.note_grant_revoked(grant));
         Ok(RevocationReport {
             state: Revocation::Confirmed,
             cancel_requests,

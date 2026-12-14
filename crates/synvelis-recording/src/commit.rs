@@ -1060,8 +1060,7 @@ pub fn prepare_manifest(
         ) {
             CommitStatus::AlreadyApplied | CommitStatus::IntegrityConflict => {
                 let recoverable = build_payload(controller.live(), area, session_id, &mut || 0)
-                    .map(|(_, r)| r)
-                    .unwrap_or_default();
+                    .map_or_default(|(_, r)| r);
                 return Ok(PreparedCommit {
                     manifest: existing,
                     recoverable,

@@ -298,8 +298,7 @@ impl VcsReadProvider for FakeProvider {
         let parents = scripted_nodes()
             .into_iter()
             .find(|n| n.revision == *fixed)
-            .map(|n| n.parents)
-            .unwrap_or_default();
+            .map_or_default(|n| n.parents);
         Ok(RevisionRelations {
             revision: fixed.clone(),
             parents,

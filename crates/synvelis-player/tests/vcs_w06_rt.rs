@@ -73,9 +73,9 @@ impl Drive {
                 .rt
                 .input_writer(self.playback_source, FRAMES)
                 .expect("playback input");
-            for channel in 0..2 {
+            for (channel, samples) in self.playback[..2].iter().enumerate() {
                 slot.data.channel_mut(channel).unwrap()[..FRAMES]
-                    .copy_from_slice(&self.playback[channel][..FRAMES]);
+                    .copy_from_slice(&samples[..FRAMES]);
             }
         }
         {
@@ -83,9 +83,9 @@ impl Drive {
                 .rt
                 .input_writer(self.monitor_source, FRAMES)
                 .expect("monitor input");
-            for channel in 0..2 {
+            for (channel, samples) in self.monitor_input[..2].iter().enumerate() {
                 slot.data.channel_mut(channel).unwrap()[..FRAMES]
-                    .copy_from_slice(&self.monitor_input[channel][..FRAMES]);
+                    .copy_from_slice(&samples[..FRAMES]);
             }
         }
         self.rt.process(FRAMES, &self.ctx).expect("process");

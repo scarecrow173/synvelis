@@ -896,8 +896,7 @@ fn reconcile_clip(
         let after_list = after
             .lanes
             .get(&clip.lane_id)
-            .map(|l| l.clip_ids.clone())
-            .unwrap_or_default();
+            .map_or_default(|l| l.clip_ids.clone());
         let pos = insert_pos(&after_list, &lane.clip_ids, &clip.id);
         lane.clip_ids.insert(pos, clip.id);
     }
@@ -925,8 +924,7 @@ fn reconcile_lane(
         let after_list = after
             .tracks
             .get(&lane.track_id)
-            .map(|t| t.lane_ids.clone())
-            .unwrap_or_default();
+            .map_or_default(|t| t.lane_ids.clone());
         let pos = insert_pos(&after_list, &track.lane_ids, &lane.id);
         track.lane_ids.insert(pos, lane.id);
     }
@@ -991,8 +989,7 @@ fn reconcile_port(
                     .routing
                     .strips
                     .get(&strip_id)
-                    .map(|s| s.port_ids.clone())
-                    .unwrap_or_default();
+                    .map_or_default(|s| s.port_ids.clone());
                 let pos = insert_pos(&after_list, &strip.port_ids, &port_id);
                 strip.port_ids.insert(pos, port_id);
             }
@@ -1005,8 +1002,7 @@ fn reconcile_port(
                     .routing
                     .processors
                     .get(&owner_id)
-                    .map(|p| p.port_ids.clone())
-                    .unwrap_or_default();
+                    .map_or_default(|p| p.port_ids.clone());
                 let pos = insert_pos(&after_list, &proc.port_ids, &port_id);
                 proc.port_ids.insert(pos, port_id);
             }

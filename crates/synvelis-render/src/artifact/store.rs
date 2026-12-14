@@ -718,8 +718,7 @@ impl ArtifactStore for InMemoryArtifactStore {
         let current: Vec<RenderArtifactId> = self
             .index
             .get(&recipe_key)
-            .map(|set| set.iter().copied().collect())
-            .unwrap_or_default();
+            .map_or_default(|set| set.iter().copied().collect());
         if current != commit.expected_index {
             return Err(StoreError::Conflict {
                 detail: "index entries changed since lookup".to_owned(),
@@ -797,8 +796,7 @@ impl ArtifactStore for InMemoryArtifactStore {
         Ok(self
             .index
             .get(recipe)
-            .map(|set| set.iter().copied().collect())
-            .unwrap_or_default())
+            .map_or_default(|set| set.iter().copied().collect()))
     }
 
     fn artifacts(&self) -> Result<Vec<ArtifactRecord>, StoreError> {
@@ -882,18 +880,14 @@ impl ArtifactStore for InMemoryArtifactStore {
     }
 
     fn references(&self, artifact: &RenderArtifactId) -> Result<Vec<ReferenceRecord>, StoreError> {
-        Ok(self
-            .references
-            .get(artifact)
-            .map(|refs| {
-                refs.iter()
-                    .map(|(reference, state)| ReferenceRecord {
-                        reference: reference.clone(),
-                        state: *state,
-                    })
-                    .collect()
-            })
-            .unwrap_or_default())
+        Ok(self.references.get(artifact).map_or_default(|refs| {
+            refs.iter()
+                .map(|(reference, state)| ReferenceRecord {
+                    reference: reference.clone(),
+                    state: *state,
+                })
+                .collect()
+        }))
     }
 
     fn attach_external_manifest(&mut self, entry: ExternalManifestEntry) -> Result<(), StoreError> {

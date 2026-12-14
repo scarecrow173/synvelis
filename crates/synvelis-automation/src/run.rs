@@ -678,8 +678,7 @@ impl RunJournal for MemoryRunJournal {
         Ok(self
             .lock()
             .get(run_id)
-            .map(|d| d.entries.clone())
-            .unwrap_or_default())
+            .map_or_default(|d| d.entries.clone()))
     }
 }
 

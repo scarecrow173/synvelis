@@ -1577,8 +1577,7 @@ fn tim03_sched_frame_boundary_matrix_exact_spans() {
                 .flat_map(|len| {
                     contract
                         .partition(*len)
-                        .map(|partition| partition_lengths(&partition))
-                        .unwrap_or_default()
+                        .map_or_default(|partition| partition_lengths(&partition))
                 })
                 .collect();
             assert_eq!(physical, expected_lengths);

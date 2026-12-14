@@ -128,14 +128,16 @@ define_u128_id!(
     ///
     /// Assigned by [`crate::Gateway::bind`]; never carried on the wire —
     /// the wire only sees the caller-assigned [`RequestId`].
-    OperationId, "operation"
+    OperationId,
+    "operation"
 );
 
 define_u128_id!(
     /// Identifies a trusted adapter endpoint that attested a
     /// [`crate::CallerIdentity`]. Minted by the crate's adapter
     /// constructions; not a wire value.
-    AdapterId, "adapter"
+    AdapterId,
+    "adapter"
 );
 
 define_u128_id!(
@@ -144,7 +146,8 @@ define_u128_id!(
     /// Assigned by the commit gate from the ordered journal sequence —
     /// the commit identity is the same durable value a retry/reconcile
     /// resolves after a disconnect or restart.
-    CommitId, "commit"
+    CommitId,
+    "commit"
 );
 
 define_string_ref!(
@@ -152,7 +155,9 @@ define_string_ref!(
     ///
     /// Correlates a wire request to its response. It is *not* the identity
     /// of the accepted operation — that is [`OperationId`].
-    RequestId, 128, "request id"
+    RequestId,
+    128,
+    "request id"
 );
 
 define_string_ref!(
@@ -160,7 +165,9 @@ define_string_ref!(
     ///
     /// Presence in a request grants nothing; evaluation is the policy
     /// evaluator's concern.
-    TaskRef, 256, "task ref"
+    TaskRef,
+    256,
+    "task ref"
 );
 
 define_string_ref!(
@@ -168,7 +175,9 @@ define_string_ref!(
     ///
     /// Presence in a request grants nothing; evaluation is the policy
     /// evaluator's concern.
-    GrantRef, 256, "grant ref"
+    GrantRef,
+    256,
+    "grant ref"
 );
 
 define_string_ref!(
@@ -177,22 +186,30 @@ define_string_ref!(
     /// Identifies the explicit activation authority under which a task
     /// was proactively started — separate from any execution grant
     /// (AHG-007: delegated apply is not proactive-activation authority).
-    ProactivePermitRef, 256, "proactive permit ref"
+    ProactivePermitRef,
+    256,
+    "proactive permit ref"
 );
 
 define_string_ref!(
     /// Opaque reference to a prepared proposal (GW-05 domain).
-    ProposalRef, 256, "proposal ref"
+    ProposalRef,
+    256,
+    "proposal ref"
 );
 
 define_string_ref!(
     /// Opaque reference to an approval request or receipt (GW-05 domain).
-    ApprovalRef, 256, "approval ref"
+    ApprovalRef,
+    256,
+    "approval ref"
 );
 
 define_string_ref!(
     /// Opaque reference to a fixed immutable snapshot (GW-03 domain).
-    SnapshotRef, 256, "snapshot ref"
+    SnapshotRef,
+    256,
+    "snapshot ref"
 );
 
 define_string_ref!(
@@ -202,7 +219,9 @@ define_string_ref!(
     /// Issued by the context engine and bound to a snapshot reference, the
     /// caller identity, the task/grant refs, and the emitted data classes.
     /// Holding one is a lookup key, never an authorization proof.
-    CursorRef, 256, "cursor ref"
+    CursorRef,
+    256,
+    "cursor ref"
 );
 
 define_string_ref!(
@@ -212,7 +231,9 @@ define_string_ref!(
     /// Selection state may be disclosed only through a view the request
     /// names explicitly; UI selection is never an implicit input and
     /// never resolves operation targets (SEC-07/AHG-006).
-    SelectionViewRef, 256, "selection view ref"
+    SelectionViewRef,
+    256,
+    "selection view ref"
 );
 
 define_string_ref!(
@@ -223,7 +244,9 @@ define_string_ref!(
     /// lookup key, not an authorization proof. Kept semantically
     /// distinct from [`OperationId`] (the gateway-assigned handle),
     /// [`RequestId`], [`TaskRef`], and [`ProposalRef`].
-    JobRef, 256, "job ref"
+    JobRef,
+    256,
+    "job ref"
 );
 
 define_string_ref!(
@@ -233,7 +256,9 @@ define_string_ref!(
     /// The staged-media record is the registration input for the
     /// project-placement path — the media ref itself carries no bytes
     /// and is never a project [`crate::request::ResourceRef`].
-    MediaRef, 256, "media ref"
+    MediaRef,
+    256,
+    "media ref"
 );
 
 define_string_ref!(
@@ -242,5 +267,7 @@ define_string_ref!(
     /// Scoped to (principal, project): the same key with the same payload
     /// fingerprint is a duplicate; with a different fingerprint it is a
     /// conflict. Durable record/replay semantics belong to GW-06.
-    IdempotencyKey, 256, "idempotency key"
+    IdempotencyKey,
+    256,
+    "idempotency key"
 );

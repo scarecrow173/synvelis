@@ -551,8 +551,7 @@ impl ControlSession {
             .probe_session
             .by_view
             .get(&subscriber)
-            .map(|keys| keys.iter().copied().collect())
-            .unwrap_or_default();
+            .map_or_default(|keys| keys.iter().copied().collect());
         let mut report = ProbeReleaseReport::default();
         for key in keys {
             self.release_subscriber_key(port, subscriber, key, &mut report)?;
@@ -679,8 +678,7 @@ impl ControlSession {
         self.probe_session
             .targets
             .get(&key)
-            .map(|targets| targets.iter().copied().collect())
-            .unwrap_or_default()
+            .map_or_default(|targets| targets.iter().copied().collect())
     }
 
     /// The principals currently holding a lease on `key` — empty
@@ -690,8 +688,7 @@ impl ControlSession {
         self.probe_session
             .leases
             .get(&key)
-            .map(|holders| holders.iter().copied().collect())
-            .unwrap_or_default()
+            .map_or_default(|holders| holders.iter().copied().collect())
     }
 
     /// The keys view `subscriber` currently leases — the read-side
@@ -701,8 +698,7 @@ impl ControlSession {
         self.probe_session
             .by_view
             .get(&subscriber)
-            .map(|keys| keys.iter().copied().collect())
-            .unwrap_or_default()
+            .map_or_default(|keys| keys.iter().copied().collect())
     }
 
     /// Shared per-key release for [`Self::probe_unsubscribe`] and
