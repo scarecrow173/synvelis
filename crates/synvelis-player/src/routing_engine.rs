@@ -1629,7 +1629,7 @@ impl RoutingEngine {
     ) -> Vec<crate::plugin_state::PluginStateEndpoint> {
         self.connections
             .get(&generation)
-            .map(|connections| {
+            .map_or_default(|connections| {
                 connections
                     .iter()
                     .filter_map(|connection| {
@@ -1642,7 +1642,6 @@ impl RoutingEngine {
                     })
                     .collect()
             })
-            .unwrap_or_default()
     }
 
     /// Runs `blocks` blocks of `engine.block_frames`, collecting the

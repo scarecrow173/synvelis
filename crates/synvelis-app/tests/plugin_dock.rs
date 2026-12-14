@@ -421,11 +421,7 @@ impl PluginEditorHost for FakeEditorHost {
         if let Some(e) = self.ops_err {
             return Err(e);
         }
-        let log = self
-            .scripts
-            .get(&handle.slot())
-            .map(Rc::clone)
-            .unwrap_or_default();
+        let log = self.scripts.get(&handle.slot()).map_or_default(Rc::clone);
         Ok(Box::new(FakeOpsAdapter { log, redeem }))
     }
 }

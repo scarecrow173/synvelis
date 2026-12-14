@@ -18,7 +18,7 @@ git-lfs = "3.8.0"
 # 壊れないようにするため、CI（MISE_ENV=ci）も同じ pin を使い、
 # Cargo profile のみ ci へ切り替わる。新 version への追従は
 # deliberate な pin 更新で行う。
-rust = { version = "1.99.0", components = ["rustfmt", "clippy"] }
+rust = { version = "1.100.0", components = ["rustfmt", "clippy"] }
 node = "26.12.1"
 
 [tasks.setup]
@@ -566,7 +566,7 @@ run = [
 
 [tasks.test-msrv]
 description = "Compile and test under the declared MSRV toolchain"
-run = 'mise exec rust@1.89.0 -- cargo test --workspace --locked{% if env.MISE_ENV is defined and env.MISE_ENV == "ci" %} --profile ci{% endif %}'
+run = 'mise exec rust@1.100.0 -- cargo test --workspace --locked{% if env.MISE_ENV is defined and env.MISE_ENV == "ci" %} --profile ci{% endif %}'
 env = { CARGO_INCREMENTAL = '{% if env.MISE_ENV is defined and env.MISE_ENV == "ci" %}0{% else %}{{ env.CARGO_INCREMENTAL | default(value="1") }}{% endif %}' }
 
 # Issue #601 D-layer formal verification slice 1: journal wire codec

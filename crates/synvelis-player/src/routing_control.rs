@@ -3054,20 +3054,16 @@ impl RoutingControlDispatch {
                 Err(e) => report.errors.push((*processor, e.to_string())),
             }
         }
-        let stale: Vec<ProcessorId> = self
-            .surface
-            .as_ref()
-            .map(|surface| {
-                surface
-                    .nodes
-                    .iter()
-                    .filter(|(processor, node)| {
-                        !plans.contains_key(*processor) && !node.dispatch.staged_midi().is_empty()
-                    })
-                    .map(|(processor, _)| *processor)
-                    .collect()
-            })
-            .unwrap_or_default();
+        let stale: Vec<ProcessorId> = self.surface.as_ref().map_or_default(|surface| {
+            surface
+                .nodes
+                .iter()
+                .filter(|(processor, node)| {
+                    !plans.contains_key(*processor) && !node.dispatch.staged_midi().is_empty()
+                })
+                .map(|(processor, _)| *processor)
+                .collect()
+        });
         for processor in stale {
             match self.clear_midi_plan(project, processor) {
                 Ok(_) => report.cleared.push(processor),

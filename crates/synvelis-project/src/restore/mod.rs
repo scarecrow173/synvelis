@@ -126,10 +126,7 @@ pub trait RestorePluginStateSource {
     /// # Errors
     /// Read/transport failure detail.
     fn manifest_names(&self) -> Result<Vec<String>, String> {
-        Ok(self
-            .head_manifest()?
-            .map(|(name, _)| vec![name])
-            .unwrap_or_default())
+        Ok(self.head_manifest()?.map_or_default(|(name, _)| vec![name]))
     }
 
     /// Reads immutable manifest `name`.

@@ -235,8 +235,7 @@ impl SchemaRegistry {
     pub fn versions(&self, name: &str) -> Vec<SchemaVersion> {
         self.schemas
             .get(name)
-            .map(|v| v.keys().copied().collect())
-            .unwrap_or_default()
+            .map_or_default(|v| v.keys().copied().collect())
     }
 }
 

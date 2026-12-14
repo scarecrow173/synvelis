@@ -157,14 +157,11 @@ fn capture_for_params(view: &str, key: &Value) -> Value {
 /// Sorted string list — holder/subscriber order is an impl detail;
 /// the assertions care about membership.
 fn sorted_strings(value: &Value) -> Vec<String> {
-    let mut v: Vec<String> = value
-        .as_array()
-        .map(|a| {
-            a.iter()
-                .map(|x| x.as_str().unwrap_or_default().to_string())
-                .collect()
-        })
-        .unwrap_or_default();
+    let mut v: Vec<String> = value.as_array().map_or_default(|a| {
+        a.iter()
+            .map(|x| x.as_str().unwrap_or_default().to_string())
+            .collect()
+    });
     v.sort();
     v
 }

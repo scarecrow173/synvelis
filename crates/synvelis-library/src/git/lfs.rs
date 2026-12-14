@@ -363,15 +363,11 @@ fn open_remote(
     // is added inside `request` only when the target is the remote
     // origin — signed cross-origin URLs never see it.
     let target = download_target(&action.href, &origin)?;
-    let mut headers: Vec<(String, String)> = action
-        .headers
-        .as_ref()
-        .map(|m| {
-            m.iter()
-                .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_owned())))
-                .collect()
-        })
-        .unwrap_or_default();
+    let mut headers: Vec<(String, String)> = action.headers.as_ref().map_or_default(|m| {
+        m.iter()
+            .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_owned())))
+            .collect()
+    });
     // Server-supplied header names/values are re-validated at the
     // wire boundary; drop anything that could not be emitted.
     headers.retain(|(n, v)| {

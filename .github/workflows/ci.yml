@@ -977,11 +977,6 @@ jobs:
           key: ${{ runner.os }}-cargo-msrv-${{ hashFiles('Cargo.lock') }}
           restore-keys: ${{ runner.os }}-cargo-msrv-
 
-      # rust-version = "1.89" 宣言に一致する toolchain を明示 install
-      # してから test-msrv(mise exec rust@1.89.0)を実行する。
-      - name: Install MSRV toolchain (rust@1.89.0)
-        run: mise install rust@1.89.0
-
       - name: Test workspace under MSRV (mise run test-msrv)
         id: msrv
         run: mise run test-msrv
@@ -999,7 +994,7 @@ jobs:
             echo ""
             echo "| step | result |"
             echo "|---|---|"
-            echo "| test-msrv (rust@1.89.0) | ${{ steps.msrv.outcome || 'not run' }} |"
+            echo "| test-msrv (locked Rust) | ${{ steps.msrv.outcome || 'not run' }} |"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Cleanup credential

@@ -411,16 +411,12 @@ impl JobEngine {
             .iter()
             .map(|resource| {
                 let (content_digest, source_state) = match resource {
-                    ResourceRef::Source(id) => state
-                        .sources
-                        .get(id)
-                        .map(|s| {
-                            (
-                                Some(s.content_digest.clone()),
-                                Some(crate::snapshot::source_state_name(s.state).to_owned()),
-                            )
-                        })
-                        .unwrap_or_default(),
+                    ResourceRef::Source(id) => state.sources.get(id).map_or_default(|s| {
+                        (
+                            Some(s.content_digest.clone()),
+                            Some(crate::snapshot::source_state_name(s.state).to_owned()),
+                        )
+                    }),
                     _ => (None, None),
                 };
                 InputPin {

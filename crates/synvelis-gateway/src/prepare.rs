@@ -1688,9 +1688,7 @@ pub(crate) fn derive_effects(
             after: after_obs.map(|o| o.attrs.clone()),
             before_detail: before_obs.map(|o| o.detail.clone()),
             after_detail: after_obs.map(|o| o.detail.clone()),
-            references: before_obs
-                .map(|a| a.attrs.related.clone())
-                .unwrap_or_default(),
+            references: before_obs.map_or_default(|a| a.attrs.related.clone()),
             data_class: None,
         });
     }

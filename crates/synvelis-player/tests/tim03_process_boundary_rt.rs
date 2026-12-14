@@ -408,8 +408,7 @@ fn rt_process_boundary_hot_path_alloc_free() {
     assert!(log.len >= 64 * 2, "two spans per callback: {}", log.len);
     let mut calls = 0usize;
     let mut param_calls = 0usize;
-    for i in 0..log.len {
-        let hit = log.calls[i];
+    for (i, hit) in log.calls[..log.len].iter().enumerate() {
         assert!(
             contract.legal_call_len(hit.frames),
             "illegal call {} at index {i}",

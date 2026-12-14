@@ -2887,11 +2887,7 @@ impl std::fmt::Debug for LibraryViews {
             .field("credentials", &self.credentials.is_some())
             .field(
                 "jobs",
-                &self
-                    .jobs
-                    .lock()
-                    .map(|l| l.entries.len())
-                    .unwrap_or_default(),
+                &self.jobs.lock().map_or_default(|l| l.entries.len()),
             )
             .finish()
     }
@@ -3026,17 +3022,13 @@ impl LibraryViews {
         controller: &mut ProjectController,
         ports: Option<&LibraryImportPorts<'_>>,
     ) -> bool {
-        let pending: Vec<(String, ImportIntent)> = self
-            .jobs
-            .lock()
-            .map(|l| {
-                l.entries
-                    .values()
-                    .filter(|e| e.pending_commit && e.terminal.is_none())
-                    .filter_map(|e| e.intent.clone().map(|i| (e.key.clone(), i)))
-                    .collect()
-            })
-            .unwrap_or_default();
+        let pending: Vec<(String, ImportIntent)> = self.jobs.lock().map_or_default(|l| {
+            l.entries
+                .values()
+                .filter(|e| e.pending_commit && e.terminal.is_none())
+                .filter_map(|e| e.intent.clone().map(|i| (e.key.clone(), i)))
+                .collect()
+        });
         let mut moved = false;
         for (key, intent) in pending {
             let terminal = match ports.zip(self.backend.as_ref().and_then(|b| {
@@ -3093,17 +3085,14 @@ impl LibraryViews {
         // Materialize unprojected terminals onto their spawning
         // views — a closed view's terminal stays in the ledger as the
         // honest record (jobs/receipts outlive their view).
-        let unprojected: Vec<(ruviform_ui::dock::ViewInstanceId, String)> = self
-            .jobs
-            .lock()
-            .map(|l| {
+        let unprojected: Vec<(ruviform_ui::dock::ViewInstanceId, String)> =
+            self.jobs.lock().map_or_default(|l| {
                 l.entries
                     .values()
                     .filter(|e| e.terminal.is_some() && !e.projected)
                     .map(|e| (e.view, e.key.clone()))
                     .collect()
-            })
-            .unwrap_or_default();
+            });
         for (view, key) in unprojected {
             let Some((kind, import_id, terminal)) = self.jobs.lock().ok().and_then(|l| {
                 l.entries

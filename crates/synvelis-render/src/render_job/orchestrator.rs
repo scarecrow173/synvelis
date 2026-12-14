@@ -1331,20 +1331,13 @@ impl<'a> JobOrchestrator<'a> {
     /// just split so the scheduler can interleave commands between
     /// demands (synvelis#518).
     fn drive_render_step(&mut self, key: &RenderJobKey) -> DriveOutcome {
-        let resolutions: Vec<BoundaryResolution> = self
-            .jobs
-            .get(key)
-            .map(|j| j.boundaries.clone())
-            .unwrap_or_default();
+        let resolutions: Vec<BoundaryResolution> =
+            self.jobs.get(key).map_or_default(|j| j.boundaries.clone());
         let profile = self.jobs.get(key).map(|j| j.renderer.clone());
         let Some(profile) = profile else {
             return DriveOutcome::Unknown;
         };
-        let cancel = self
-            .jobs
-            .get(key)
-            .map(|j| j.cancel.clone())
-            .unwrap_or_default();
+        let cancel = self.jobs.get(key).map_or_default(|j| j.cancel.clone());
 
         for bres in &resolutions {
             let (demand_idx, recipe_key, recipe) = match bres {
@@ -1621,11 +1614,7 @@ impl<'a> JobOrchestrator<'a> {
     /// independent of job state; gaps are typed.
     fn completeness_report(&self, key: &RenderJobKey) -> CompletenessReport {
         let mut gaps = Vec::new();
-        let boundaries = self
-            .jobs
-            .get(key)
-            .map(|j| j.boundaries.clone())
-            .unwrap_or_default();
+        let boundaries = self.jobs.get(key).map_or_default(|j| j.boundaries.clone());
         let compatibility_profile = self.jobs.get(key).map_or_else(
             || ContentDigest::sha256(b"missing-renderer"),
             |j| j.renderer.compatibility_profile,
@@ -1798,8 +1787,7 @@ impl<'a> JobOrchestrator<'a> {
         let artifacts = self
             .jobs
             .get(&job_key)
-            .map(|j| j.artifacts.iter().copied().collect::<Vec<_>>())
-            .unwrap_or_default();
+            .map_or_default(|j| j.artifacts.iter().copied().collect::<Vec<_>>());
 
         let verdict = match (report.verdict, completion) {
             (CompletenessVerdict::Complete, _) => ShareGateVerdict::Allowed { artifacts },
@@ -1949,8 +1937,7 @@ impl<'a> JobOrchestrator<'a> {
         let artifacts: Vec<RenderArtifactId> = self
             .jobs
             .get(key)
-            .map(|j| j.artifacts.iter().copied().collect())
-            .unwrap_or_default();
+            .map_or_default(|j| j.artifacts.iter().copied().collect());
         let failure = self.jobs.get(key).and_then(|j| j.failure.clone());
         let completeness = verdict.or_else(|| {
             self.jobs

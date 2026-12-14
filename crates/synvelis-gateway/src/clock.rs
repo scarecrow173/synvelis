@@ -59,8 +59,7 @@ impl PolicyClock for SystemClock {
     fn now(&self) -> PolicyInstant {
         let millis = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
-            .unwrap_or_default();
+            .map_or_default(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
         PolicyInstant(millis)
     }
 }

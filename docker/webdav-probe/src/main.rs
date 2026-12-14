@@ -11,10 +11,9 @@ use std::sync::Arc;
 
 use base64::Engine as _;
 use ruviform_media_reader::PrefetchConfig;
-use synvelis_app::{
-    AssetCredentialResolver, CREDENTIAL_STORE_SERVICE, CredentialEntryState, credential_store_user,
-    encode_credential_envelope,
-};
+use synvelis_app::{AssetCredentialResolver, CredentialEntryState, encode_credential_envelope};
+#[cfg(windows)]
+use synvelis_app::{CREDENTIAL_STORE_SERVICE, credential_store_user};
 use synvelis_library::{
     AssetProvider, Availability, BrowseRequest, BrowseScope, ByteRange, CredentialKey, EntryKind,
     FilterSpec, ImportTarget, PinProof, PreconditionKind, PrincipalId, ProviderContext,

@@ -1305,10 +1305,7 @@ impl<F: CommitFence> CommitGate<F> {
             .view(proposal)
             .and_then(|v| v.apply)
             .and_then(|a| a.approval);
-        let approval_ticket = approval
-            .as_ref()
-            .map(|a| a.as_str().to_owned())
-            .unwrap_or_default();
+        let approval_ticket = approval.as_ref().map_or_default(|a| a.as_str().to_owned());
         let (revision, provenance) = match &record.mutation {
             crate::prepare::PreparedMutation::Project(op) => {
                 match controller.apply(Command {
@@ -1543,8 +1540,7 @@ impl<F: CommitFence> CommitGate<F> {
                 self.deps
                     .proposals
                     .view(proposal)
-                    .map(|v| v.changeset.digest.to_string())
-                    .unwrap_or_default(),
+                    .map_or_default(|v| v.changeset.digest.to_string()),
             ),
             policy_lsn,
             state,

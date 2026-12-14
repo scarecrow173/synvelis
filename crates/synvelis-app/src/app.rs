@@ -2517,7 +2517,7 @@ impl SynvelisApp {
         let sinks: Vec<Value> = self
             .observability
             .logging_snapshot()
-            .map(|snapshot| {
+            .map_or_default(|snapshot| {
                 snapshot
                     .sinks
                     .iter()
@@ -2536,8 +2536,7 @@ impl SynvelisApp {
                         })
                     })
                     .collect()
-            })
-            .unwrap_or_default();
+            });
         let degraded: Vec<Value> = self
             .observability
             .logging_degraded()

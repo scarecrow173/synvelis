@@ -1153,7 +1153,7 @@ impl<'a> Session<'a> {
                         phase.name(),
                         progress,
                         cancel.name(),
-                        detail_prefix.map(|p| format!(" ({p})")).unwrap_or_default(),
+                        detail_prefix.map_or_default(|p| format!(" ({p})")),
                     );
                     // settle_step deduplicates repeat observations of
                     // the same class — re-drives do not spam the journal.

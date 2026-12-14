@@ -283,10 +283,9 @@ fn default_replace_zero_substitutes_nan_and_infinities_at_device_boundary() {
     assert_eq!(report.frames, BLOCK_FRAMES as u64);
     assert_eq!(engine.cursor(), BLOCK_FRAMES as u64);
     assert_eq!(report.pcm.len(), CHANNELS);
-    for channel in 0..CHANNELS {
-        assert_eq!(report.pcm[channel].len(), BLOCK_FRAMES);
-        for frame in 0..BLOCK_FRAMES {
-            let actual = report.pcm[channel][frame];
+    for (channel, samples) in report.pcm.iter().enumerate() {
+        assert_eq!(samples.len(), BLOCK_FRAMES);
+        for (frame, &actual) in samples.iter().enumerate() {
             if injected_kind(frame, channel).is_some() {
                 assert_eq!(
                     actual.to_bits(),

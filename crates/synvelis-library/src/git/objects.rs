@@ -478,7 +478,7 @@ impl GitObjectStream {
         let status = lock_child(&self.child).wait().map_err(|e| {
             ProviderError::new(ProviderErrorKind::TransientIo, format!("git wait: {e}"))
         })?;
-        let stderr = self.err_h.take().map(join_drain).unwrap_or_default();
+        let stderr = self.err_h.take().map_or_default(join_drain);
         if status.success() {
             Ok(String::from_utf8_lossy(&stderr).into_owned())
         } else {

@@ -316,8 +316,7 @@ impl GitRemoteProvider {
             }
             let ext = name
                 .rsplit_once('.')
-                .map(|(_, e)| e.to_ascii_lowercase())
-                .unwrap_or_default();
+                .map_or_default(|(_, e)| e.to_ascii_lowercase());
             if !exts.iter().any(|want| want.eq_ignore_ascii_case(&ext)) {
                 return false;
             }

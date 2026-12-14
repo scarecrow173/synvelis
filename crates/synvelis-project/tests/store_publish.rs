@@ -439,7 +439,7 @@ fn satisfied_resave_reestablishes_snapshot_durability() {
     // Sentinel mtime far in the past: a publish-renewed file carries
     // the staged temp's (fresh) write time; an untouched file keeps
     // the sentinel — deterministic on any real filesystem.
-    let stale = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(946_684_800);
+    let stale = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_hours(262_968);
     fs::File::options()
         .write(true)
         .open(&target)

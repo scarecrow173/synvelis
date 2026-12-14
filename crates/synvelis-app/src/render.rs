@@ -287,8 +287,7 @@ fn policy_text(policy: &RenderPolicyView) -> String {
                 t.label,
                 if t.enabled { "on" } else { "off" },
                 t.blocked_reason
-                    .map(|r| format!(" ({})", r.code()))
-                    .unwrap_or_default(),
+                    .map_or_default(|r| format!(" ({})", r.code())),
             )
         })
         .collect::<Vec<_>>()
@@ -448,10 +447,7 @@ fn boundary_row(row: &BoundaryDiffRow) -> Vec<Option<CellValue>> {
         format!(
             "{:?}{}",
             s.resolution,
-            s.recipe_key
-                .as_ref()
-                .map(|k| format!(" {k}"))
-                .unwrap_or_default(),
+            s.recipe_key.as_ref().map_or_default(|k| format!(" {k}")),
         )
     };
     vec![

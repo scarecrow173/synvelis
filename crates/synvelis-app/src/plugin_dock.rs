@@ -1866,9 +1866,8 @@ fn plugin_dock_status_text(status: &PluginDockStatus) -> String {
     match (status.instance, status.session_state) {
         (None, _) => "no editor".to_string(),
         (Some(instance), Some(state)) => {
-            let mode = session_state_mode(&state)
-                .map(|m| format!(" ({m:?})").to_lowercase())
-                .unwrap_or_default();
+            let mode =
+                session_state_mode(&state).map_or_default(|m| format!(" ({m:?})").to_lowercase());
             format!(
                 "instance {} — {}{}",
                 instance.get(),

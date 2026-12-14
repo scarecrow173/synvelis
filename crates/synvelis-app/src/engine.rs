@@ -2217,13 +2217,12 @@ fn compile_midi_clip_evidence(project: &Project, engine: &EngineConfig) -> Vec<M
             lanes: project
                 .smf_documents
                 .get(&source_id)
-                .map(|document| {
+                .map_or_default(|document| {
                     vec![MidiControllerLane {
                         source_id,
                         events: document.controller_events(),
                     }]
-                })
-                .unwrap_or_default(),
+                }),
         };
         let compiled = compile_midi_comp(project, &selection, &lanes)
             .map_err(|error| error.to_string())
@@ -2341,8 +2340,7 @@ fn sync_control_dispatch<B: SessionRoutingBackend>(inner: &mut Inner<B>, project
     let catalogs = inner
         .param_catalog
         .as_ref()
-        .map(|cell| cell.borrow().clone())
-        .unwrap_or_default();
+        .map_or_default(|cell| cell.borrow().clone());
     let engine = inner.bridge.control_plane();
     let result = match inner.dispatch.as_mut() {
         Some(dispatch) => dispatch

@@ -474,8 +474,7 @@ impl Evidence {
             record: EvidenceRecord {
                 test_id: test_id.to_owned(),
                 requirements: matrix_row(test_id)
-                    .map(|r| r.requirements.iter().map(|s| (*s).to_owned()).collect())
-                    .unwrap_or_default(),
+                    .map_or_default(|r| r.requirements.iter().map(|s| (*s).to_owned()).collect()),
                 owner: matrix_row(test_id).map_or("GW10-?", |r| r.owner).to_owned(),
                 gate: matrix_row(test_id)
                     .map_or("?", |r| r.gate.label())

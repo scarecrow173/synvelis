@@ -106,8 +106,7 @@ impl LinkGroupManager {
     pub fn members(&self, group: LinkGroupId) -> Vec<ViewInstanceId> {
         self.members
             .get(&group)
-            .map(|s| s.iter().copied().collect())
-            .unwrap_or_default()
+            .map_or_default(|s| s.iter().copied().collect())
     }
 
     /// All current `(view, group)` assignments — for persistence.

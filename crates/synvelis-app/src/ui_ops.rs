@@ -1234,8 +1234,7 @@ fn observe_status_json(engine: Option<&SessionRoutingEngine>) -> Value {
         engine.with_control_dispatch(|dispatch| {
             let processors = dispatch
                 .report()
-                .map(|report| report.controlled_processors.clone())
-                .unwrap_or_default();
+                .map_or_default(|report| report.controlled_processors.clone());
             processors
                 .into_iter()
                 .map(|processor| (processor, dispatch.last_observed_span(processor).copied()))
@@ -3477,31 +3476,28 @@ impl SynvelisApp {
         let keep = (MAX_METER_BINS / channels).clamp(1, METER_HISTORY_CAP);
         let skip = depth.saturating_sub(keep);
         let shown = depth.saturating_sub(skip);
-        let channel_levels: Vec<Vec<MeterBin>> =
-            (0..channels)
-                .map(|ch| {
-                    history
-                        .map(|hist| {
-                            hist.iter()
-                                .skip(skip)
-                                .enumerate()
-                                .map(|(i, frame_channels)| {
-                                    let level = frame_channels.get(ch);
-                                    MeterBin {
-                                        start: i as u64,
-                                        end: i as u64 + 1,
-                                        peak: level.map_or(f64::NAN, |l| l.peak),
-                                        rms: level.map_or(f64::NAN, |l| l.rms),
-                                        count: u64::from(level.is_some_and(|l| {
-                                            l.peak.is_finite() || l.rms.is_finite()
-                                        })),
-                                    }
-                                })
-                                .collect()
+        let channel_levels: Vec<Vec<MeterBin>> = (0..channels)
+            .map(|ch| {
+                history.map_or_default(|hist| {
+                    hist.iter()
+                        .skip(skip)
+                        .enumerate()
+                        .map(|(i, frame_channels)| {
+                            let level = frame_channels.get(ch);
+                            MeterBin {
+                                start: i as u64,
+                                end: i as u64 + 1,
+                                peak: level.map_or(f64::NAN, |l| l.peak),
+                                rms: level.map_or(f64::NAN, |l| l.rms),
+                                count: u64::from(
+                                    level.is_some_and(|l| l.peak.is_finite() || l.rms.is_finite()),
+                                ),
+                            }
                         })
-                        .unwrap_or_default()
+                        .collect()
                 })
-                .collect();
+            })
+            .collect();
         MeterScreenState {
             channels,
             viewport: 0..shown as u64,
@@ -3827,8 +3823,7 @@ impl SynvelisApp {
                     .controls
                     .strip_row(&view, &target)
                     .and_then(|row| row.observed)
-                    .map(|projection| projection.delivery)
-                    .unwrap_or_default();
+                    .map_or_default(|projection| projection.delivery);
                 MixerDeliveryRow {
                     key,
                     label,
@@ -8543,8 +8538,7 @@ impl SynvelisApp {
         let focus = self
             .workspace
             .control_relation_state(inst)
-            .map(|s| s.inspection.clone())
-            .unwrap_or_default();
+            .map_or_default(|s| s.inspection.clone());
         let query_anchor = anchor.or_else(|| focus.target_entity());
         let relation = query_anchor.map(|entity| {
             relation_view_json(&relation_rows(
