@@ -444,13 +444,13 @@ fn analyzer_status_transitions_never_change_verdicts_or_executability() {
 
     // Drive the document through the whole analyzer status vocabulary.
     doc.edit("synvelisPlay()");
-    let req = doc.begin_analysis(wanted());
+    let (ticket, req) = doc.begin_tracked(wanted()).unwrap();
     let accepted = AnalyzeResult {
         source_revision: req.source.revision,
         diagnostics: vec![],
         completions: None,
     };
-    doc.apply_result(&accepted, &analyzer_descriptor())
+    doc.finish_tracked(&ticket, Ok((accepted, analyzer_descriptor())))
         .expect("current revision accepted");
     assert_eq!(doc.status().label(), "ready");
     assert_eq!(
@@ -459,6 +459,7 @@ fn analyzer_status_transitions_never_change_verdicts_or_executability() {
         "Ready must not alter verdicts"
     );
 
+    let (pending, _) = doc.begin_tracked(wanted()).unwrap();
     doc.edit("synvelisPlay() -- edited");
     assert_eq!(doc.status().label(), "dirty");
     assert_eq!(
@@ -473,7 +474,10 @@ fn analyzer_status_transitions_never_change_verdicts_or_executability() {
         diagnostics: vec![],
         completions: None,
     };
-    assert!(doc.apply_result(&stale, &analyzer_descriptor()).is_err());
+    assert!(
+        doc.finish_tracked(&pending, Ok((stale, analyzer_descriptor())))
+            .is_err()
+    );
     assert_eq!(doc.status().label(), "stale");
     assert_eq!(
         doc.api(),
@@ -498,7 +502,8 @@ fn analyzer_status_transitions_never_change_verdicts_or_executability() {
             "rejected",
         ),
     ] {
-        doc.apply_error(SourceRevision(doc.revision().0), &error);
+        let (ticket, _) = doc.begin_tracked(wanted()).unwrap();
+        assert!(doc.finish_tracked(&ticket, Err(error)).is_err());
         assert_eq!(doc.status().label(), label);
         assert_eq!(
             doc.api(),

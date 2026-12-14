@@ -160,14 +160,15 @@ fn edit_bumps_revision_and_marks_dirty() {
     doc.edit("local x = 1");
     assert_eq!(doc.revision(), SourceRevision(1));
     doc.set_definitions(&injection_for(false));
-    let req = doc.begin_analysis(wanted());
+    let (ticket, req) = doc.begin_tracked(wanted()).unwrap();
     // Simulate an accepted result at rev 1 via a fabricated result.
     let result = synvelis_script::AnalyzeResult {
         source_revision: SourceRevision(1),
         diagnostics: vec![],
         completions: None,
     };
-    doc.apply_result(&result, &descriptor()).unwrap();
+    doc.finish_tracked(&ticket, Ok((result, descriptor())))
+        .unwrap();
     assert!(matches!(doc.status(), ScriptAnalyzerStatus::Ready { .. }));
 
     doc.edit("local x = 2");
@@ -180,7 +181,7 @@ fn edit_bumps_revision_and_marks_dirty() {
 fn delayed_result_is_rejected_as_stale() {
     let mut doc = doc();
     doc.edit("synvelisNope()");
-    let _req = doc.begin_analysis(wanted());
+    let (ticket, _) = doc.begin_tracked(wanted()).unwrap();
     // User edits again before the async result arrives.
     doc.edit("synvelisNope() -- edited");
     assert_eq!(doc.revision(), SourceRevision(2));
@@ -192,7 +193,7 @@ fn delayed_result_is_rejected_as_stale() {
         completions: None,
     };
     let err = doc
-        .apply_result(&stale, &descriptor())
+        .finish_tracked(&ticket, Ok((stale, descriptor())))
         .expect_err("stale revision rejects");
     assert_eq!(err, ScriptEditorError::StaleResult);
     assert_eq!(doc.status(), &ScriptAnalyzerStatus::Stale);
@@ -203,16 +204,15 @@ fn delayed_result_is_rejected_as_stale() {
 fn unsolicited_result_is_rejected() {
     let mut doc = doc();
     doc.edit("x");
-    // No begin_analysis — a result arrives anyway.
-    let result = synvelis_script::AnalyzeResult {
-        source_revision: SourceRevision(1),
-        diagnostics: vec![],
-        completions: None,
-    };
+    let (ticket, _) = doc.begin_tracked(wanted()).unwrap();
+    doc.finish_tracked(&ticket, Ok((response("accepted"), descriptor())))
+        .unwrap();
+    let before = doc.view();
     let err = doc
-        .apply_result(&result, &descriptor())
-        .expect_err("unsolicited rejects");
+        .finish_tracked(&ticket, Ok((response("duplicate"), descriptor())))
+        .expect_err("settled ticket rejects repeated delivery");
     assert!(matches!(err, ScriptEditorError::UnsolicitedResult { .. }));
+    assert_eq!(doc.view(), before);
 }
 
 #[test]
@@ -220,7 +220,7 @@ fn definition_digest_drift_rejects_in_flight_result() {
     let mut doc = doc();
     doc.edit("synvelisPlay()");
     doc.set_definitions(&injection_for(false));
-    let _req = doc.begin_analysis(wanted());
+    let (ticket, _) = doc.begin_tracked(wanted()).unwrap();
 
     // Registry/model updated → new stub digests installed before the
     // in-flight result lands.
@@ -236,7 +236,7 @@ fn definition_digest_drift_rejects_in_flight_result() {
         completions: None,
     };
     let err = doc
-        .apply_result(&result, &descriptor())
+        .finish_tracked(&ticket, Ok((result, descriptor())))
         .expect_err("digest drift is stale");
     assert_eq!(err, ScriptEditorError::StaleResult);
     assert_eq!(doc.status(), &ScriptAnalyzerStatus::Stale);
@@ -246,35 +246,32 @@ fn definition_digest_drift_rejects_in_flight_result() {
 fn apply_error_maps_typed_vocabulary() {
     let mut doc = doc();
     doc.edit("x");
-    let req = doc.begin_analysis(wanted());
-    doc.apply_error(req.source.revision, &AnalyzerError::Unavailable);
-    assert_eq!(doc.status(), &ScriptAnalyzerStatus::Unavailable);
-
-    let req = doc.begin_analysis(wanted());
-    doc.apply_error(
-        req.source.revision,
-        &AnalyzerError::Unsupported {
-            capability: "completion".to_owned(),
-        },
+    let mut publish = |error: AnalyzerError| {
+        let (ticket, _) = doc.begin_tracked(wanted()).unwrap();
+        assert_eq!(
+            doc.finish_tracked(&ticket, Err(error.clone())),
+            Err(ScriptEditorError::Analyzer(error))
+        );
+        doc.status().clone()
+    };
+    assert_eq!(
+        publish(AnalyzerError::Unavailable),
+        ScriptAnalyzerStatus::Unavailable
     );
     assert_eq!(
-        doc.status(),
-        &ScriptAnalyzerStatus::Unsupported {
+        publish(AnalyzerError::Unsupported {
+            capability: "completion".to_owned()
+        }),
+        ScriptAnalyzerStatus::Unsupported {
             capability: "completion".to_owned()
         }
     );
-
-    let req = doc.begin_analysis(wanted());
-    doc.apply_error(
-        req.source.revision,
-        &AnalyzerError::VersionMismatch {
+    assert!(matches!(
+        publish(AnalyzerError::VersionMismatch {
             field: "contract_version".to_owned(),
             expected: "1".to_owned(),
             actual: "0".to_owned(),
-        },
-    );
-    assert!(matches!(
-        doc.status(),
+        }),
         ScriptAnalyzerStatus::Rejected { .. }
     ));
 }
@@ -283,9 +280,15 @@ fn analyzed_document() -> ScriptEditorDocument {
     let mut doc = doc();
     doc.edit("local r = synvelisNope()\n");
     doc.set_definitions(&injection_for(false));
-    let _req = doc.begin_analysis(wanted());
+    let (ticket, _) = doc.begin_tracked(wanted()).unwrap();
 
-    let result = synvelis_script::AnalyzeResult {
+    doc.finish_tracked(&ticket, Ok((response("synvelisPlay"), descriptor())))
+        .unwrap();
+    doc
+}
+
+fn response(label: &str) -> synvelis_script::AnalyzeResult {
+    synvelis_script::AnalyzeResult {
         source_revision: SourceRevision(1),
         diagnostics: vec![synvelis_script::Diagnostic {
             severity: synvelis_script::DiagnosticSeverity::Error,
@@ -305,7 +308,7 @@ fn analyzed_document() -> ScriptEditorDocument {
             source_revision: SourceRevision(1),
         }],
         completions: Some(vec![synvelis_script::Completion {
-            label: "synvelisPlay".to_owned(),
+            label: label.to_owned(),
             kind: synvelis_script::CompletionKind::GeneratedFunction,
             detail: Some("synvelisPlay(project, args, consistency): PlayOutput".to_owned()),
             insert_text: None,
@@ -315,10 +318,163 @@ fn analyzed_document() -> ScriptEditorDocument {
             },
             source_revision: SourceRevision(1),
         }]),
-    };
-    doc.apply_result(&result, &descriptor()).unwrap();
+    }
+}
 
-    doc
+#[test]
+fn latest_request_wins_same_revision_in_both_delivery_orders() {
+    for newer_first in [false, true] {
+        let mut d = doc();
+        d.edit("example()");
+        d.set_definitions(&injection_for(false));
+        let (a, first) = d.begin_tracked(wanted()).unwrap();
+        d.set_definitions(&injection_for(true));
+        let (b, second) = d.begin_tracked(wanted()).unwrap();
+        assert_eq!(first.source.revision, second.source.revision);
+        assert_eq!(d.pending_count(), 1);
+        let reject_old = |d: &mut ScriptEditorDocument| {
+            let before = d.view();
+            for outcome in [
+                Ok((response("old"), descriptor())),
+                Err(AnalyzerError::Unavailable),
+            ] {
+                assert_eq!(
+                    d.finish_tracked(&a, outcome),
+                    Err(ScriptEditorError::StaleResult)
+                );
+                assert_eq!(d.view(), before);
+            }
+        };
+        if !newer_first {
+            reject_old(&mut d);
+            assert_eq!(d.pending_count(), 1);
+        }
+        d.finish_tracked(&b, Ok((response("new"), descriptor())))
+            .unwrap();
+        if newer_first {
+            reject_old(&mut d);
+        }
+        assert_eq!(d.pending_count(), 0);
+        assert_eq!(d.completions().len(), 1);
+        assert_eq!(d.completions()[0].label, "new");
+        assert!(matches!(d.status(), ScriptAnalyzerStatus::Ready { .. }));
+    }
+}
+
+#[test]
+fn ticket_never_crosses_a_document_lifetime() {
+    let mut other = doc();
+    other.edit("same");
+    let (foreign, _) = other.begin_tracked(wanted()).unwrap();
+    let mut reopened = doc();
+    reopened.edit("same");
+    let (own, _) = reopened.begin_tracked(wanted()).unwrap();
+    assert_eq!(
+        reopened.finish_tracked(&foreign, Err(AnalyzerError::Unavailable)),
+        Err(ScriptEditorError::StaleResult)
+    );
+    drop(other);
+    assert_eq!(
+        reopened.finish_tracked(&foreign, Ok((response("wrong"), descriptor()))),
+        Err(ScriptEditorError::StaleResult)
+    );
+    assert_eq!(reopened.pending_count(), 1);
+    reopened
+        .finish_tracked(&own, Ok((response("right"), descriptor())))
+        .unwrap();
+    assert_eq!(reopened.completions()[0].label, "right");
+}
+
+#[test]
+fn cursor_and_definition_round_trips_invalidate_only_the_old_request() {
+    let mut d = doc();
+    d.edit("example()");
+    d.set_definitions(&injection_for(false));
+    let (a, _) = d.begin_tracked(wanted()).unwrap();
+    d.set_definitions(&injection_for(true));
+    d.set_definitions(&injection_for(false));
+    assert_eq!(
+        d.finish_tracked(&a, Ok((response("old"), descriptor()))),
+        Err(ScriptEditorError::StaleResult)
+    );
+    let cursor = |byte_offset| Some(synvelis_script::Cursor { byte_offset });
+    d.set_cursor(cursor(2));
+    let (b, _) = d.begin_tracked(wanted()).unwrap();
+    d.set_cursor(cursor(4));
+    d.set_cursor(cursor(2));
+    assert_eq!(
+        d.finish_tracked(&b, Err(AnalyzerError::Unavailable)),
+        Err(ScriptEditorError::StaleResult)
+    );
+    let (c, _) = d.begin_tracked(wanted()).unwrap();
+    d.set_cursor(cursor(4));
+    let (latest, _) = d.begin_tracked(wanted()).unwrap();
+    assert_eq!(
+        d.finish_tracked(&c, Ok((response("old"), descriptor()))),
+        Err(ScriptEditorError::StaleResult)
+    );
+    assert_eq!(d.completions(), &[]);
+    d.set_cursor(cursor(4));
+    d.set_definitions(&injection_for(false));
+    d.finish_tracked(&latest, Ok((response("new"), descriptor())))
+        .unwrap();
+    assert_eq!(d.completions()[0].label, "new");
+    assert_eq!(d.revision(), SourceRevision(1));
+    d.set_cursor(cursor(1));
+    assert_eq!(d.completions(), &[]);
+    assert_eq!(d.diagnostics().len(), 1);
+}
+
+#[test]
+fn repeated_same_input_and_changed_wanted_use_distinct_tickets() {
+    let mut d = doc();
+    d.edit("example()");
+    let (first, _) = d.begin_tracked(wanted()).unwrap();
+    let (second, _) = d.begin_tracked(wanted()).unwrap();
+    assert_eq!(
+        d.finish_tracked(&first, Err(AnalyzerError::Unavailable)),
+        Err(ScriptEditorError::StaleResult)
+    );
+    let (latest, _) = d
+        .begin_tracked(WantedCapabilities {
+            diagnostics: Some(DiagnosticLevel::SyntaxAndType),
+            completion: false,
+        })
+        .unwrap();
+    assert_eq!(
+        d.finish_tracked(&second, Ok((response("not-wanted"), descriptor()))),
+        Err(ScriptEditorError::StaleResult)
+    );
+    assert_eq!(d.pending_count(), 1);
+    let mut result = response("omitted");
+    result.completions = None;
+    d.finish_tracked(&latest, Ok((result, descriptor())))
+        .unwrap();
+    assert_eq!(d.completions(), &[]);
+    assert_eq!(d.diagnostics().len(), 1);
+    assert_eq!(d.pending_count(), 0);
+}
+
+#[test]
+fn mismatched_projection_rows_are_rejected_atomically() {
+    let mut d = doc();
+    d.edit("example()");
+    for part in 0..3 {
+        let mut result = response("outdated");
+        match part {
+            0 => result.source_revision = SourceRevision(0),
+            1 => result.diagnostics[0].source_revision = SourceRevision(0),
+            _ => result.completions.as_mut().unwrap()[0].source_revision = SourceRevision(0),
+        }
+        let (ticket, _) = d.begin_tracked(wanted()).unwrap();
+        assert_eq!(
+            d.finish_tracked(&ticket, Ok((result, descriptor()))),
+            Err(ScriptEditorError::StaleResult)
+        );
+        assert_eq!(d.pending_count(), 0);
+        assert_eq!(d.completions(), &[]);
+        assert_eq!(d.diagnostics(), &[]);
+    }
 }
 
 #[test]
@@ -360,7 +516,7 @@ fn definition_refresh_only_discards_rows_when_the_pins_change() {
     doc.set_definitions(&injection_for(false));
     assert_eq!(doc.view(), before, "unchanged pins keep accepted results");
 
-    let request = doc.begin_analysis(wanted());
+    let (ticket, request) = doc.begin_tracked(wanted()).unwrap();
     doc.set_definitions(&injection_for(true));
     let view = doc.view();
     assert_eq!(view.text, before.text);
@@ -376,7 +532,7 @@ fn definition_refresh_only_discards_rows_when_the_pins_change() {
         completions: None,
     };
     assert_eq!(
-        doc.apply_result(&late, &descriptor()),
+        doc.finish_tracked(&ticket, Ok((late, descriptor()))),
         Err(ScriptEditorError::StaleResult)
     );
     assert_eq!(doc.pending_count(), 0);
