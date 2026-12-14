@@ -15,6 +15,7 @@ use std::time::Duration;
 
 use common::library::*;
 use ruviform_ui::BackendReport;
+use ruviform_ui::dock::ViewInstanceId;
 use serde_json::{Value, json};
 
 use synvelis_app::SynvelisApp;
@@ -33,13 +34,30 @@ fn fresh_policy() -> CachePolicy {
     }
 }
 
-/// Short TTL + a sleep past it — the aged-snapshot fallback lanes
-/// (`OfflineCached`/`Stale`) only tag *expired* indexes by design.
-fn expiring_policy() -> CachePolicy {
-    CachePolicy {
-        catalog_ttl: Duration::from_millis(50),
-        ..CachePolicy::default()
-    }
+/// Re-open the same persisted index under a zero TTL: the open-time
+/// scan recomputes expiry from the commit timestamp. Keep the same
+/// model and provider so refresh still exercises the live view.
+fn expire_catalog(app: &mut SynvelisApp, view: &str, fresh: &LibraryCache) -> Arc<LibraryCache> {
+    assert_eq!(fresh.stats().catalog_entries, 1);
+    assert_eq!(fresh.stats().expired_entries, 0);
+    let policy = CachePolicy {
+        catalog_ttl: Duration::ZERO,
+        ..fresh_policy()
+    };
+    let aged = Arc::new(LibraryCache::open(fresh.root(), policy).expect("reopen catalog"));
+    assert_eq!(aged.stats().catalog_entries, 1);
+    assert_eq!(aged.stats().expired_entries, 1);
+    let id = view
+        .strip_prefix("view-")
+        .and_then(|n| n.parse::<u64>().ok())
+        .and_then(ViewInstanceId::new)
+        .expect("view id parses");
+    app.workspace_mut()
+        .library_mut()
+        .model_mut(id)
+        .expect("selected library view")
+        .set_cache(Some(Arc::clone(&aged)));
+    aged
 }
 
 fn select_and_browse(app: &mut SynvelisApp, view: &str) {
@@ -232,7 +250,7 @@ fn offline_refresh_serves_offline_cached_snapshot() {
         Coverage::Complete,
         None,
     )));
-    let (mut app, cache, dir) = app_with_cache("offline", provider.clone(), expiring_policy());
+    let (mut app, cache, dir) = app_with_cache("offline", provider.clone(), fresh_policy());
     let view = open_view(&mut app);
     select_and_browse(&mut app, &view);
     assert_eq!(
@@ -240,8 +258,7 @@ fn offline_refresh_serves_offline_cached_snapshot() {
         Some("complete")
     );
 
-    // Let the index age past TTL, then take the provider offline.
-    std::thread::sleep(Duration::from_millis(120));
+    let cache = expire_catalog(&mut app, &view, &cache);
     provider.set_browse_error(Some(ProviderErrorKind::Offline));
     action(&mut app, &view, json!({ "action": "browse.refresh" }));
 
@@ -269,7 +286,7 @@ fn transient_refresh_serves_stale_snapshot() {
         Coverage::Complete,
         None,
     )));
-    let (mut app, _cache, dir) = app_with_cache("stale", provider.clone(), expiring_policy());
+    let (mut app, cache, dir) = app_with_cache("stale", provider.clone(), fresh_policy());
     let view = open_view(&mut app);
     select_and_browse(&mut app, &view);
     assert_eq!(
@@ -277,7 +294,7 @@ fn transient_refresh_serves_stale_snapshot() {
         Some("complete")
     );
 
-    std::thread::sleep(Duration::from_millis(120));
+    let cache = expire_catalog(&mut app, &view, &cache);
     provider.set_browse_error(Some(ProviderErrorKind::TransientIo));
     action(&mut app, &view, json!({ "action": "browse.refresh" }));
 
@@ -291,6 +308,7 @@ fn transient_refresh_serves_stale_snapshot() {
     assert_eq!(entry_count(&v), 1);
     assert!(fault_reason(&v).is_none());
 
+    assert_eq!(cache.stats().catalog_entries, 1, "snapshot retained");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
