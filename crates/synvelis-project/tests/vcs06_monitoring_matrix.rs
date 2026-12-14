@@ -7,8 +7,7 @@
 //! round-trip.
 //!
 //! Same headless contract as the other `vcs06_*` matrices: real
-//! GUI/plugin/consumer lanes remain `NotRun`
-//! (see `evidence/reports/vcs-06-fixture-matrix-ledger.md`).
+//! GUI/plugin/consumer lanes remain `NotRun`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;

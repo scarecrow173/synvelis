@@ -8,8 +8,7 @@
 //! no git network operation ever runs. `MockTlsServer` adds the
 //! `https://` path: a rustls server with a fixture CA that
 //! `TlsTrust::from_pem` pins. SSH, `git://`, real remotes, and real
-//! HTTPS endpoints stay NotRun/Unsupported by design — see
-//! `docs/test-specs/alib-04-lfs-remote-fetch.md`.
+//! HTTPS endpoints stay NotRun/Unsupported by design.
 
 mod common;
 

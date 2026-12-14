@@ -1,10 +1,7 @@
 # synvelis#633 — WebDAV 実 provider 検証環境（ローカル/opt-in lane）
 #
 # Apache httpd + mod_dav による TLS・Basic 認証付き WebDAV サーバ。
-# fault matrix（docs/test-specs/alib-07-fault-matrix.md）の
-# 「実 WebDAV server は NotRun」行を実走するための環境であり、
-# CI には組み込まない。手順と契約は docs/specs/alib-07-webdav-real-run.md、
-# 選定根拠は docs/designs/alib-07-webdav-docker-provider.md を参照。
+# この環境は CI には組み込まない。接続設定は docker/README.md を参照。
 #
 # 使い方（repo ルートから。変数は docker/.env から読む）:
 #   cp docker/.env.example docker/.env   # 初回のみ

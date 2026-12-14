@@ -1,6 +1,5 @@
 //! TIM-03 loop-boundary auto-derivation acceptance tests — Issue #127
-//! slice (headless mock; spec `docs/specs/tim-03-loop-boundary.md`,
-//! test spec rules R1–R9 in `docs/test-specs/tim-03-loop-boundary.md`).
+//! slice (headless mock; R1–R9).
 //!
 //! [`RoutingControlDispatch::boundary_loop_wraps`] derives the
 //! loop-wrap [`BoundaryPoint`]s inside the upcoming physical window

@@ -1,4 +1,4 @@
-//! PC-B acceptance tests — `docs/test-specs/pc-b-e2e-parameter-dispatch.md`.
+//! PC-B acceptance tests.
 //!
 //! PC-B-02: note-local expression scope — `ControlOwner::Note` resolves
 //! to a note-relative beat domain anchored inside its owning clip, and

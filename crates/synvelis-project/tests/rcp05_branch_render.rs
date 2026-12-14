@@ -1,5 +1,4 @@
-//! RCP-05 project-side branch render pin tests (synvelis#294;
-//! `docs/test-specs/rcp-05-branch-render-view.md`).
+//! RCP-05 project-side branch render pin tests (synvelis#294).
 //!
 //! These tests pin the project/variant authority contract consumed by the
 //! render projection. They do not place render-crate types in

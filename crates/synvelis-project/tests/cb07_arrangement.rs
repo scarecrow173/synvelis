@@ -11,7 +11,7 @@
 //! (`Removed` writes for `Clip | Note`, typed rejection for
 //! move-outs and unsupported kinds). Real OS / plugin / RT / PCM /
 //! GUI timeline lanes are
-//! `NotRun` — recorded in `evidence/sv284/` and `evidence/sv511/`.
+//! `NotRun`.
 
 use std::collections::BTreeSet;
 

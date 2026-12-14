@@ -1,8 +1,7 @@
 //! Render Policy — non-exclusive trigger declarations, scope,
 //! quality-profile reference, completion requirement, resource
 //! budget, retention, and provenance-tracked three-layer resolution
-//! (RCP-03, synvelis#292; canonical contract
-//! `docs/specs/render-checkpoint.md` §6).
+//! (RCP-03, synvelis#292).
 //!
 //! Policy is a *request and caps* document: it never grants
 //! CPU/GPU/network/remote permission ([`LocalGrants`] does, at job

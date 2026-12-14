@@ -88,8 +88,7 @@ pub enum VisibilityHint {
 
 /// Lifecycle/registration verdict for one catalog entry.
 ///
-/// Mirrors `docs/automation/design-capability-action.md` §3: each
-/// non-`Available` state is a *distinct* machine-readable verdict, and
+/// Each non-`Available` state is a *distinct* machine-readable verdict, and
 /// none of them is an execution grant.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "kebab-case")]

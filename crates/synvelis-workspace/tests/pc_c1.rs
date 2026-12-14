@@ -1,4 +1,4 @@
-//! PC-C1 acceptance tests — `docs/test-specs/pc-c1-e2e-recording-transaction.md`.
+//! PC-C1 acceptance tests.
 //!
 //! The recording-transaction safety contract (issue #98 / issue #6):
 //! non-destructive `prepare`, CAS-bound apply against the fixed

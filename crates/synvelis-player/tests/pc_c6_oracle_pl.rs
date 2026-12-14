@@ -10,7 +10,7 @@
 //! Evidence boundary: the "plugin" is the in-process `RecPlugin`
 //! recorder behind `PluginHost` — **headless fixture evidence only**.
 //! Real VST3 capability, real OS scheduling and GUI focus stay `NotRun`
-//! (Issue #114 / ledger `docs/test-specs/pc-c6-oracle-rows.md`).
+//! (Issue #114).
 
 use std::sync::{Arc, Mutex};
 
@@ -960,6 +960,5 @@ fn pc_c6_pl08_headless_fixture_boundary_marker() {
     assert_eq!(got, expected(&[ev]));
     assert_eq!(got.len(), 1);
     assert_eq!(got[0].param_id, 7);
-    // Real-plugin capability rows stay NotRun — recorded in
-    // docs/test-specs/pc-c6-oracle-rows.md, never asserted here.
+    // Real-plugin capability rows stay NotRun, never asserted here.
 }

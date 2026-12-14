@@ -1,4 +1,4 @@
-//! PC-C4 acceptance tests — `docs/test-specs/pc-c4-e2e-plugin-param-binding.md`.
+//! PC-C4 acceptance tests.
 //!
 //! PLUG-C4-01: eval → bind → dispatch → delivered frame/value receipt
 //! matches between the playback-style `RtRuntime` drive and the

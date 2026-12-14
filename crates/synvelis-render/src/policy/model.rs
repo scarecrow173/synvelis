@@ -1,6 +1,5 @@
 //! Render Policy model — the typed declaration of *when* and *how*
-//! non-real-time renders are requested (RCP-03, synvelis#292;
-//! canonical contract `docs/specs/render-checkpoint.md` §6).
+//! non-real-time renders are requested (RCP-03, synvelis#292).
 //!
 //! A [`RenderPolicy`] declares a non-exclusive trigger set, a render
 //! scope, a quality-profile reference, a completion requirement, a

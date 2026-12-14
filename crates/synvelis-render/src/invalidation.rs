@@ -1,5 +1,5 @@
 //! Temporal invalidation + partial re-render classification
-//! (synvelis#290, RCP-01; contract: `docs/specs/render-checkpoint.md`).
+//! (synvelis#290, RCP-01).
 //!
 //! [`classify_invalidation`] answers "which output frames must
 //! re-render when these semantic objects changed?" for a resolved

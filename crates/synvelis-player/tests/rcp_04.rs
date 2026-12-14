@@ -1,4 +1,4 @@
-//! RCP-04 headless oracle tests — `docs/test-specs/rcp-04-missing-plugin-resolver.md`.
+//! RCP-04 headless oracle tests.
 //!
 //! Every case is a deterministic fixture: pinned snapshots, fake
 //! capability environments, and declared render candidates. These

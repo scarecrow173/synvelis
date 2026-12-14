@@ -1,4 +1,4 @@
-//! PC-A acceptance tests — `docs/test-specs/pc-a-e2e-parameter-control.md`.
+//! PC-A acceptance tests.
 //!
 //! The agreed parameter-control contracts (issue #40 / issue #6),
 //! verified headlessly: deterministic `CounterIdGenerator` ids,

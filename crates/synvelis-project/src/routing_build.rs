@@ -287,8 +287,7 @@ pub struct RoutingSourceMap {
 }
 
 /// Explicit build/activation failure taxonomy — the 18 categories of
-/// Issue #106 §5, one variant each, minted deterministically by the
-/// paths documented in `docs/designs/sf-03-slice2-fault-reconcile-design.md`.
+/// Issue #106 §5, one variant each.
 /// No duplicate or catch-all classification exists: every fault
 /// path maps to exactly one variant.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]

@@ -1,5 +1,4 @@
-//! UI-C5-04 acceptance fixtures — Synvelis #102 slice 4
-//! (`docs/test-specs/pc-c5-04-recording-status.md`).
+//! UI-C5-04 acceptance fixtures — Synvelis #102 slice 4.
 //!
 //! Covers the recording-status read model end-to-end through real
 //! session ops: the five display states (Conflict / Prepare /

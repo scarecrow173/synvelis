@@ -1,6 +1,5 @@
 //! `CacheLookup` — deterministic artifact eligibility evaluation
-//! (synvelis#291, RCP-02; contract: `docs/specs/render-checkpoint.md`
-//! §Eligibility).
+//! (synvelis#291, RCP-02).
 //!
 //! The lookup consumes the RCP-01 [`RecipeResolution`] as the *input
 //! completeness* authority: media verification alone never promotes an

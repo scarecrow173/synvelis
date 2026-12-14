@@ -49,7 +49,7 @@
 //!   `Unsupported` for routing/entity-remove/preset-select).
 //!
 //! Real PCM/RT/plugin lanes stay `NotRun` — they belong to external
-//! gates, not this headless slice. See `evidence/sv283/`.
+//! gates, not this headless slice.
 
 mod rig;
 
@@ -1661,8 +1661,7 @@ fn cb06_strip_553_variant_edit_send_remove_unobservable_cascade_denied() {
 /// SEC-14 boundary top-level `send.remove` already accepts
 /// (unobservable kind, strictly 1:1 with the send — synvelis#550).
 /// `declared_facts`' Adopt arm propagates no inner facts because
-/// `AdoptIntent` carries no inner op — the audit record is
-/// `docs/evidence/mixer-strip-and-variants.md`.
+/// `AdoptIntent` carries no inner op.
 #[test]
 fn cb06_strip_557_adopt_send_remove_candidate_materializes_teardown() {
     let mut vrig = variant_rig();

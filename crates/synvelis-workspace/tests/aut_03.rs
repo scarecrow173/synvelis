@@ -1,4 +1,4 @@
-//! AUT-03 acceptance tests — `docs/test-specs/aut-03-e2e-loop-write-one-pass.md`.
+//! AUT-03 acceptance tests.
 //!
 //! The loop-recording contract (issue #133 / AUT-F01 deferred to
 //! issue #6): a write pass lives for exactly one loop pass; the wrap

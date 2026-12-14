@@ -1,7 +1,5 @@
 //! TIM-03 attach-wiring acceptance tests — Issue #127 slice 2
-//! (headless mock; spec: `docs/specs/tim03-process-boundary.md`,
-//! test spec rules PB-14..PB-16 in
-//! `docs/test-specs/tim03-process-boundary.md`).
+//! (headless mock; PB-14..PB-16).
 //!
 //! Two layers:
 //!

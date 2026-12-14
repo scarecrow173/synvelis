@@ -1,6 +1,5 @@
 //! TIM-03 per-request plan wiring + precision provenance — Issue
-//! #127 wiring slice (headless mock; spec:
-//! `docs/specs/tim03-process-boundary.md`).
+//! #127 wiring slice (headless mock).
 //!
 //! `ProcessBoundarySession` is the runtime half of the TIM-03 oracle:
 //! every stage evaluates the upcoming window *before* touching the

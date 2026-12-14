@@ -67,10 +67,8 @@ const PALETTE_LENGTH_KEYS: &[&str] = &["space.sm", "space.md"];
 
 /// Screen design fixture (synvelis#177): semantic component keys each
 /// product screen mounts, grouped by region. `screens.rs` の spec が
-/// 生成する key を stable fixture として固定し、canonical token
-/// 語彙への対応は `docs/designs/issue-177-design-tokens.md` の
-/// mapping 表が正本。`toggle.mute`/`toggle.solo` は state 依存の
-/// 条件付き mount のため fixture 対象外（evidence に記録）。
+/// 生成する key を stable fixture として固定。`toggle.mute`/`toggle.solo` は state 依存の
+/// 条件付き mount のため fixture 対象外。
 const MAIN_SCREEN_FIXTURE: &[&str] = &[
     // chrome
     "screen.root",

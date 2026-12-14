@@ -36,7 +36,7 @@
 //!    one — selects the `ValueSchema` that validates args, and the
 //!    *requested* `SchemaRef` is what `input_schema()` reports.
 //!
-//! Boundary (see `evidence/sv659/slice45-args-schema-explicit-state-boundary.md`):
+//! Boundary:
 //! finite schema shapes only — every `ValueSchema` variant with
 //! representative bounds — composition to bounded depth, the fixture
 //! capabilities plus test-local registrations covering variants the
@@ -3007,8 +3007,6 @@ fn bind_args_schema_explicit_state_oracle() {
 //    `bind` over a wire `Value` carrying deep args against a
 //    test-local `synvelis.test.args-deep` capability registered with
 //    the same deep schema.
-//
-// Boundary: `evidence/sv659/slice46-args-depth-explicit-state-boundary.md`.
 
 /// The slice-46 deep composition schema —
 /// `args.env.items[i].opt.deep[j].{flag,leaf}`: closed Object →

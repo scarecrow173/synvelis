@@ -4,7 +4,7 @@
 //!
 //! Real local temp repositories via the `git` CLI (same fixture as
 //! VCS-03). Real remotes/auth, GC, OS permission matrices, and GUI
-//! stay `NotRun` (see `evidence/reports/vcs-06-fixture-matrix-ledger.md`).
+//! stay `NotRun`.
 
 mod common;
 

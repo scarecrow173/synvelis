@@ -14,19 +14,27 @@ const tracked = new Set(
 );
 
 test("reproducible tool and product inputs stay tracked", () => {
-  for (const file of ["mise.lock", "apm.lock.yaml", "Cargo.lock", "ui/package-lock.json"]) {
+  for (const file of [
+    "mise.lock", "apm.lock.yaml", "Cargo.lock", "ui/package-lock.json",
+    "crates/synvelis-project/tests/fixtures/alib02-v5-legacy.json",
+    "crates/synvelis-project/tests/fixtures/alib02-v5-legacy.blob",
+    "crates/synvelis-script/tests/fixtures/registry_snapshot.json",
+    "crates/synvelis-render/benches/frozen/baseline.sv602.json",
+    "docs/specs/formal-verification.md",
+  ]) {
     assert.ok(tracked.has(file), "missing from Git index: " + file);
   }
 });
 
 // .worktreeinclude lists local-only paths copied into a new worktree.
-// A blanket ban on all ignored files would also discard archived test logs.
+// Keep named inputs separate from local run output, even after git add -f.
 const local = readFileSync(resolve(root, ".worktreeinclude"), "utf8")
   .split(/\r?\n/)
   .map((s) => s.trim())
   .filter((s) => s && !s.startsWith("#"));
 
 function generated(path) {
+  if (/^(?:docs\/)?evidence(?:\/|$)/i.test(path)) return true;
   if (/(^|\/)(apm_modules|\.serena)(\/|$)/.test(path)) return true;
   if (path.startsWith(".agents/skills/verify-synvelis/")) return false;
   if (path === "crates/synvelis-app/frontend/dist/.gitkeep") return false;
@@ -40,7 +48,7 @@ test("local-only worktree artifacts stay out of the Git index", () => {
   assert.deepEqual([...tracked].filter(generated), []);
 });
 
-test("the generated-path boundary retains authored and historical inputs", () => {
+test("local verification output cannot be staged as authored input", () => {
   for (const path of [
     "nested/apm_modules/pkg/package.json",
     ".serena/state",
@@ -51,6 +59,10 @@ test("the generated-path boundary retains authored and historical inputs", () =>
     "ui/vendor",
     "crates/synvelis-app/frontend/dist/bundle.js",
     "ui/node_modules/pkg/index.js",
+    "evidence/sv122/result.log",
+    "evidence/sv659/formal-proof-runs.jsonl",
+    "Evidence/sv600/doctor.json",
+    "docs/evidence/ledger.md",
   ]) {
     assert.ok(generated(path), path);
   }
@@ -59,7 +71,9 @@ test("the generated-path boundary retains authored and historical inputs", () =>
     "crates/synvelis-app/frontend/dist/.gitkeep",
     ".mise/locks/dependency.json",
     ".env.example",
-    "evidence/sv122/result.log",
+    "crates/synvelis-gateway/src/evidence.rs",
+    "crates/synvelis-render/benches/frozen/baseline.sv602.json",
+    "docs/specs/formal-verification.md",
     ".github/workflows/ci.yml",
     "ui/vendor-readme.md",
   ]) {

@@ -2,8 +2,7 @@
 //! validated fail-closed before registration, and commit-associated
 //! attach uses an external render-manifest registry that never
 //! rewrites VCS history
-//! (synvelis#291, RCP-02; contract: `docs/specs/render-checkpoint.md`
-//! §Sharing).
+//! (synvelis#291, RCP-02).
 //!
 //! A remote artifact is *not* trusted because it arrived over a share
 //! channel: manifest canonicality, identity binding, resource bounds,

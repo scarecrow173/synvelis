@@ -30,7 +30,7 @@
 //!   intact; [`NoCommitPort`]/[`NoAdminPort`] leave the boundary
 //!   fail-closed.
 //!
-//! Deferred to later slices (recorded in `evidence/sv261/`): the
+//! Deferred to later slices: the
 //! `synvelis-project` port adapter for real project open/lock/reopen,
 //! the `synvelis-runtime` CLI binary, and real multi-process commit
 //! verification. The durable `CliSessionStore` landed in synvelis#515

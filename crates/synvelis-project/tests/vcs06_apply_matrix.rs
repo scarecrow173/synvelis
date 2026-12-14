@@ -4,8 +4,7 @@
 //! singleton fields, stale-target `TargetMissing`/`TargetConflict`,
 //! and on-disk `DirectoryApplyJournal` crash/replay persistence.
 //!
-//! Headless only: real engine/GUI/provider lanes stay `NotRun`
-//! (see `evidence/reports/vcs-06-fixture-matrix-ledger.md`).
+//! Headless only: real engine/GUI/provider lanes stay `NotRun`.
 
 use std::path::PathBuf;
 
@@ -609,7 +608,7 @@ fn directory_journal_survives_restart_and_replays() {
 // `DirectoryApplyJournal`. Windows-only by construction (`share_mode`
 // is Win32; a read-only directory attribute is not enforceable via
 // `std::fs` on Windows), so non-Windows legs of these rows stay
-// `NotRun` — see `evidence/reports/vcs-06-fixture-matrix-ledger.md`.
+// `NotRun`.
 
 /// Builds the deterministic `UnsupportedField` (ppqn drift) apply
 /// fixture shared by the Windows FS-fault journal rows: the intent

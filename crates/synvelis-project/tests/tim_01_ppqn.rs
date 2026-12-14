@@ -1242,7 +1242,7 @@ fn ppqn_sweep_save_reload_undo_redo_matrix() {
 }
 
 /// The real v5 snapshot bytes (`schema_version` 5, last v5 writer —
-/// provenance in `evidence/issue-86-v5-migration/`).
+/// provenance in `git show c28972844ce0:evidence/issue-86-v5-migration/emit_v5_fixture.rs`).
 const V5_SNAPSHOT: &[u8] = include_bytes!("fixtures/alib02-v5-legacy.json");
 const V5_PROJECT_ID: &str = "project-00000000000000000000000000000086";
 const V5_REVISION: u64 = 22;

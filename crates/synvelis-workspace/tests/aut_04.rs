@@ -1,4 +1,4 @@
-//! AUT-04 acceptance tests — `docs/test-specs/aut-04-e2e-automation-curve-lod-record-budget.md`.
+//! AUT-04 acceptance tests.
 //!
 //! The headless contract (issue #134): recorded automation is
 //! preserved **losslessly** (exact `BeatPoint` rationals, original

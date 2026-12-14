@@ -1,5 +1,5 @@
 //! TIM-03 acceptance tests — Issue #127 process-boundary slice
-//! (headless mock; spec: `docs/specs/tim03-process-boundary.md`).
+//! (headless mock).
 //!
 //! Three layers, matching the slice contract:
 //!

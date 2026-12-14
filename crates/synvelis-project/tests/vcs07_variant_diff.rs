@@ -7,9 +7,7 @@
 //! the same fail-closed partial-selection guarantees.
 //!
 //! Same headless contract as the other `vcs06_*`/`vcs02_*` fixtures:
-//! real GUI/plugin/consumer lanes remain `NotRun`
-//! (see `evidence/reports/vcs-06-fixture-matrix-ledger.md` and
-//! `evidence/sv457/`).
+//! real GUI/plugin/consumer lanes remain `NotRun`.
 
 use std::collections::BTreeMap;
 

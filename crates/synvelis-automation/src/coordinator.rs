@@ -14,8 +14,7 @@
 //!   `JobPort` truth (`JobPhase`/`CancelLink`/`CancelResponse`
 //!   honesty) without owning job state.
 //!
-//! Boundaries this coordinator keeps (per
-//! `docs/automation/design-workflow-run.md` §1):
+//! Boundaries this coordinator keeps:
 //!
 //! - It never holds Gateway, `CommitFence`, or project locks across a
 //!   call — every port call is sequential and returns before the next

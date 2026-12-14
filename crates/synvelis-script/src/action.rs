@@ -2,7 +2,7 @@
 //! SV-SCRIPT-02 lowering from a script-level action contract to the
 //! existing Gateway invocation / atomic-batch path.
 //!
-//! Contract (`docs/automation/design-script.md`):
+//! Contract:
 //!
 //! - A script action is *one implementation of an Action*
 //!   (`CapabilityRef`) — there is no second capability registry, no
@@ -149,8 +149,7 @@ impl AvailableBackends {
     }
 }
 
-/// The versioned, digest-pinned contract of one script action —
-/// `docs/automation/design-script.md` §`ScriptActionDefinition`.
+/// The versioned, digest-pinned contract of one script action.
 ///
 /// Authority-free by construction: the type carries identity,
 /// language/backend requirements, a source digest, and schema refs —

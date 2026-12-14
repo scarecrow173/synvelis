@@ -1,6 +1,6 @@
 ---
 name: verify-synvelis
-description: Verify Synvelis — the `synvelis-native` GPUI app driven over the `rvf.uitest.v1` external-control seam by the `syn-ctl` control CLI, plus the headless `synvelis-cli` surface — with evidence in `evidence/sv600/`. Use when asked to launch the app-under-test, run a health doctor, drive the live window, or record Issue #600 verification for synvelis.
+description: Verify Synvelis — the `synvelis-native` GPUI app driven over the `rvf.uitest.v1` external-control seam by the `syn-ctl` control CLI, plus the headless `synvelis-cli` surface — with local output in `evidence/sv600/`. Use when asked to launch the app-under-test, run a health doctor, drive the live window, or record Issue #600 verification for synvelis.
 ---
 
 # verify-synvelis
@@ -76,9 +76,10 @@ window op.
 mise run test-app-uitest-ctl
 
 # direct (auxiliary evidence — canonical = mise)
+node -e "require('node:fs').mkdirSync('evidence/sv600', {recursive:true})"
 target/debug/syn-ctl doctor                                   # stdout JSON
 target/debug/syn-ctl doctor --out evidence/sv600/syn-ctl-doctor.json
-target/debug/syn-ctl doctor --transport tcp                   # loopback + run-bound secret — see evidence/sv600/syn-ctl-doctor-tcp.json
+target/debug/syn-ctl doctor --transport tcp                   # loopback + run-bound secret
 target/debug/syn-ctl doctor --app target/debug/synvelis-native.exe
 target/debug/syn-ctl doctor --dry-run                         # plan only — spawns nothing
 ```
@@ -101,23 +102,9 @@ Report: `type:"doctor"`, `lane:"syn-ctl-doctor"`, `welcome`,
 
 ## Drive
 
-The `rvf.uitest.v1` closed op set (measured on the live
-`synvelis-native` seam — `capabilities` from `evidence/sv600`):
-
-| Op | Mutating? |
-| --- | --- |
-| `test.hello`, `test.capabilities`, `test.shutdown`, `test.notices` | no (hello/shutdown are session bounds) |
-| `test.observe.windows`, `test.observe.receipts`, `test.observe.screenshot` | no — observation only |
-| `test.fixture.prepare`, `test.clock.advance`, `test.fault.set`, `test.fault.clear`, `test.window.request_close` | yes — drive ops |
-
-Measured capability set: `fixture:true`,
-`clock_domains:["host_tick"]`, `faults:["window_crash",
-"ipc_disconnect"]`, `observation:["windows","receipts","notices"]`,
-`screenshot:true`, `input_injection:false`, `dom_access:false`
-(structurally denied by the port, not just absent). Screenshot of a
-full-size window currently trips the protocol's 1 MiB reply cap —
-that is an honest bounded `service_error`, not an adapter fault
-(ruviform-side follow-up candidate).
+Check the current `test.capabilities` reply before driving the live seam.
+A screenshot can exceed the 1 MiB reply cap; distinguish a bounded
+`service_error` from an adapter failure.
 
 `syn-ctl drive` injects one `syn.*` intent — `syn.app.info` by
 default (the canned probe, the reproducible leg of the slice-1 live
@@ -277,7 +264,7 @@ Kani Verification Time の予算は 300 秒。シェルの監視上限・停止�
   unwinding/bound soundness failures; `scarecrow173/synvelis#659`
   owns that redesign. The honest `not_run` behavior is retained —
   environment absence is never a fake pass.
-- K-RJ-01 selective rerun (`replay_journal_contract_bounded`), both K-RJ-02 shards (`encode_replay_roundtrip_checkpoint_bounded` and `encode_replay_roundtrip_finalize_bounded`), and K-RJ-04 selective rerun (`session_transitions_exhaustive`) use the commands above. The practical budget is 300 seconds of Kani Verification Time per proof; because the runner has no built-in timeout, enforce the budget from the invoking shell or supervisor and record the exact invocation, stop method, exit code, and raw output when it fires. Do not treat timeout, external stop, exit 15, or a bare exit 0 as proof success. Pass requires `VERIFICATION:- SUCCESSFUL`, the failed-check count, runner verdict `pass`, exit 0, and a matched harness count consistent with the selected harness. Record Kani Verification Time, runner elapsed, and shell wall-clock separately. If the proof does not run or does not finish, record NotRun plus the best-supported cause class (`compile`, `symex`, `solver`, `memory`, `infrastructure`, or `product_oracle_failure`) without claiming the unimplemented full classifier or unmeasured peak memory. As of slice 4, K-RJ-04 passes after the boundary redesign: proptest-only test code is excluded from Kani codegen via `cfg(not(kani))`, and illegal-transition error text is built from a finite static lookup instead of `format!`; the 4x4/acceptance-gate oracle and product implementation calls are unchanged. K-RJ-01's slice 5 verdict and cost are recorded in `evidence/sv659/formal-proof-runs.jsonl`; even a future Pass covers only streams of at most 44 bytes and does not extend to valid-record round trips, cap paths, Chunk allocation, longer streams, or filesystem recovery. As of slice 6, K-RJ-02 passes as two kind-partitioned shards; run both shards. That Pass covers only Checkpoint/Finalize fixed-size kinds at seq0 for a single record and does not extend to Chunk, variable length, multiple records, arbitrary corrupted streams, cap paths, or filesystem recovery. As of slice 7, K-GJ-01 has a selective baseline/final record but remains NotRun with cause class `solver` after external timeout; do not report it as a Required proof completion. Its diagnostics did not justify committing a boundary or product redesign, so the production journal implementation and original harness boundary remain unchanged.
+- K-RJ-01 selective rerun (`replay_journal_contract_bounded`), both K-RJ-02 shards (`encode_replay_roundtrip_checkpoint_bounded` and `encode_replay_roundtrip_finalize_bounded`), and K-RJ-04 selective rerun (`session_transitions_exhaustive`) use the commands above. The practical budget is 300 seconds of Kani Verification Time per proof; because the runner has no built-in timeout, enforce the budget from the invoking shell or supervisor and record the exact invocation, stop method, exit code, and raw output when it fires. Do not treat timeout, external stop, exit 15, or a bare exit 0 as proof success. Pass requires `VERIFICATION:- SUCCESSFUL`, the failed-check count, runner verdict `pass`, exit 0, and a matched harness count consistent with the selected harness. Record Kani Verification Time, runner elapsed, and shell wall-clock separately. If the proof does not run or does not finish, record NotRun plus the best-supported cause class (`compile`, `symex`, `solver`, `memory`, `infrastructure`, or `product_oracle_failure`) without claiming the unimplemented full classifier or unmeasured peak memory.
 - `test-formal-recovery-model` runs the Issue #659 bounded Recovery/ordering
   explicit-state checker. It passes only when both canonical models pass and
   every built-in negative control is detected. Its boundary is checkpoint /
@@ -285,9 +272,7 @@ Kani Verification Time の予算は 300 秒。シェルの監視上限・停止�
   attempts, and at most one crash per bounded run; byte codecs,
   multi-stream parallelism, concurrent writers, gateway commit ordering,
   Authorization budget/revoke concurrency, liveness, and production-wide
-  correctness stay outside. Evidence reruns may add
-  `-- --out evidence/sv659/slice40-recovery-ordering-model.json`; the JSON
-  records sampled RSS, not an OS-level peak.
+  correctness stay outside.
 - sv659 mutation recording procedure: apply exactly one temporary
   production mutation, capture its diff, run canonical
   `mise run test-formal`, restore the file completely, prove the
@@ -297,18 +282,14 @@ Kani Verification Time の予算は 300 秒。シェルの監視上限・停止�
   `evidence/sv659/mutation-runs.jsonl`. Never commit the temporary
   production diff or proptest regression artifacts. Mutation killed is
   oracle detection evidence, not a stronger assurance kind.
-- Coverage, bounds, and assumptions live in
-  `docs/specs/formal-verification.md`; the Kani provisioning
-  procedure is the subsection above. Evidence lands in
-  `evidence/sv601/` (`test-formal-kani.log`, `verification.md`,
-  mutation-fail records); slice-2 selective proof evidence is in
-  `evidence/sv659/formal-proof-runs.jsonl` and its raw output artifacts.
+- Use the proof harnesses and model for executable bounds and inputs.
+  Keep rerun output local and summarize results in the Issue or PR.
 - Change-impact procedure: when production code, harnesses, models,
   bounds, assumptions, or tools affecting these lanes change, judge
   the impacted Properties, rerun the affected verification, confirm
   detection capability, and synchronize evidence/sync-commit records.
   Follow `POLICIES.md` §6 and `docs/specs/formal-verification.md` for
-  the policy and Property details; `scarecrow173/synvelis#659` owns
+  the policy and assurance decisions; `scarecrow173/synvelis#659` owns
   redesign of the unmigrated lanes.
 
 ## Bench (Issue #602)
@@ -341,18 +322,12 @@ mise run bench-frozen -- --help           # full mode/filter contract
   candidate with `approval: null`; a human flips it to an approval
   object at the pin path. Missing/malformed/unpromoted baselines fail
   the gate; zero matching cells is `gate not_run` + exit 0.
-- Known upstream wart: ruviform#823 makes `Prefetch::manual` useless
-  in release (pool init lives in `debug_assert!`) — the
-  `[profile.bench.package.ruviform-media-reader]` override in the
-  root `Cargo.toml` is the recorded workaround; remove it once the
-  fix lands upstream.
-- Full contract: `docs/test-specs/issue-602-frozen-render-bench.md`;
-  evidence lands in `evidence/sv602/` (`decision.tsv`, `runs.jsonl`,
-  `selftest-gate-fail.jsonl`, `verification.md`).
+- The benchmark creates its own local `evidence/sv602/decision.tsv`.
 
 ## Evidence
 
-Ledger: `evidence/sv600/` (per-issue convention). Artifact kinds:
+Local output: `evidence/sv600/`. Report the SHA, environment, commands,
+observations and any untested cases in the relevant Issue or PR.
 
 - **Doctor JSON** — `syn-ctl doctor --out` report; `checks[]` rows
   carry the verdict vocabulary plus `error.stage`/`next_step` on
@@ -361,13 +336,6 @@ Ledger: `evidence/sv600/` (per-issue convention). Artifact kinds:
   line (`lane`, `run_id`, `app`, `transport`, `repo.sha`,
   `environment`), one `step` line per op with params + result,
   `child_exit`, and a closing `verdict` line.
-- **`verification.md`** — the human-readable ledger: SHA (synvelis +
-  resolved ruviform), OS/arch, environment kind, commands,
-  expected vs observed, NotRun/Unsupported with reasons.
-
-Existing slice-1 assets (`uitest-inert-probes.jsonl`,
-`uitest-live-transcript-run{1,2}.jsonl`, `uitest-live-receipts.jsonl`)
-stay — the `syn-ctl` artifacts sit beside them.
 
 Proof standard: evidence must show a real user path driven end to
 end — the actions taken *and* the resulting state (Welcome JSON,
@@ -389,8 +357,7 @@ Remove only what you started:
 - `syn-ctl` kills the child itself when `child-exit` fails and
   reports it in `checks[]` / the transcript.
 - Never `kill` by process name; kill only PIDs you spawned.
-- Never delete evidence — `evidence/sv600/` artifacts must survive
-  teardown.
+- Preserve the current run’s local output during teardown.
 - `mbx`/`target` build artifacts are managed — do not redirect or
   hand-clean them.
 

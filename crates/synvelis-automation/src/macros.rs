@@ -1,6 +1,6 @@
 //! Atomic Macro v1 — versioned Recipe definitions and the
 //! Recipe → `synvelis.operation.batch` compiler (AUTX-04 /
-//! synvelis#263, canonical contract `docs/automation/design-atomic-macro.md`).
+//! synvelis#263).
 //!
 //! An [`AtomicMacroDefinition`] is a *static, authority-free* recipe:
 //! schema-versioned identity, typed parameters, an ordered list of
@@ -807,8 +807,7 @@ impl CompiledMacro {
     /// declaration carries no create-then-reference, which is the
     /// only form the gateway currently accepts (non-empty bindings
     /// answer with the typed unsupported verdict until the GW-04
-    /// scratch-ID seam lands; see
-    /// `docs/automation/design-atomic-macro.md` §3).
+    /// scratch-ID seam lands).
     ///
     /// # Errors
     /// [`AutomationError::Json`] if the artifact cannot be represented.

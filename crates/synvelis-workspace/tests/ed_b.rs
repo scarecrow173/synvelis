@@ -1,4 +1,4 @@
-//! ED-B acceptance tests — `docs/test-specs/ed-b-e2e-media-domain-editing.md`.
+//! ED-B acceptance tests.
 //!
 //! Issue #65: media-domain move/trim, `SlipClip` → `SetClipPlayback`
 //! commit semantics per `PlaybackMapping`, explicit mixed-domain

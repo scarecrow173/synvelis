@@ -27,8 +27,7 @@
 //!   (Issue #109 SF-MODEL-05).
 //!
 //! Headless fixture evidence only — real OS GUI/Device/plugin and
-//! consumer gates are `NotRun` (see `evidence/reports/
-//! sf-06-cross-gate-ledger.md`).
+//! consumer gates are `NotRun`.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 

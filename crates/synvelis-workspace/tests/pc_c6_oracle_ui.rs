@@ -7,8 +7,7 @@
 //!
 //! Evidence boundary: `FakeWindowHost` + headless `WorkspaceManager`
 //! views — **headless oracle evidence only**. Real GPUI windows, real
-//! OS focus, IME and plugin GUI stay `NotRun` (Issue #114; ledger
-//! `docs/test-specs/pc-c6-oracle-rows.md`).
+//! OS focus, IME and plugin GUI stay `NotRun` (Issue #114).
 
 use ruviform_ui::dock::{DockTarget, ViewInstanceId};
 use ruviform_ui::window::WindowId;

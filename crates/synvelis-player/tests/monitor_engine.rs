@@ -1,7 +1,6 @@
 //! RCD-03 monitor engine: `MonitorEngine`/`MonitorSession` が実
 //! headless engine 経路（`HeadlessDriver`）に搭載され、gate・
-//! route・PCM 混合が block 単位で正しく動くことを pin する
-//! （docs/test-specs/rcd-03-monitor-engine.md）。
+//! route・PCM 混合が block 単位で正しく動くことを pin する。
 //!
 //! すべて fixture 駆動の headless 検証であり、実 device・実 GUI
 //! の受入を主張しない。

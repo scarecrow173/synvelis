@@ -4,7 +4,7 @@
 //!
 //! Same headless contract as VCS-02: `Unknown` is never promoted to
 //! `Equal`, identity stays typed, and real GUI/plugin/consumer lanes
-//! remain `NotRun` (see `evidence/reports/vcs-06-fixture-matrix-ledger.md`).
+//! remain `NotRun`.
 
 use synvelis_project::control::{
     AutomationPoint, AutomationRegion, AutomationTimeScope, BeatPoint, BeatRange, ConflictPolicy,

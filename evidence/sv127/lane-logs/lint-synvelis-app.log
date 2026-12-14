@@ -1,2 +1,0 @@
-[lint] $ if [ "$#" -lt 1 ]; then
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.60s

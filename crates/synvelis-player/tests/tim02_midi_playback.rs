@@ -1,6 +1,5 @@
 //! TIM-02 player MIDI RT/Offline integration tests — issue #126
-//! (headless slice; spec `docs/specs/tim-02-player-midi-rt-offline.md`,
-//! test spec `docs/test-specs/tim-02-player-midi-rt-fixtures.md`).
+//! (headless slice).
 //!
 //! Covers the player-side binding/playback slice:
 //! `compile_midi_events` lowers a project `MidiPlaybackPlan` to

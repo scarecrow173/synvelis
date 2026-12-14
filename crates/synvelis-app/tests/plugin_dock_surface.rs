@@ -11,7 +11,7 @@
 //! `FakeNativeSlot` fixture (no OS window, no real native parent, no
 //! plugin binary). These tests pin ledger/generation semantics only;
 //! they are never evidence of real native docking — that stays with
-//! the OS-backed lanes (`evidence/sv176/`).
+//! the OS-backed lanes.
 
 use std::cell::RefCell;
 use std::collections::HashMap;

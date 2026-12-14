@@ -1,6 +1,5 @@
 //! Typed Action Recipe → atomic batch lowering (SV-SCRIPT-02 /
-//! synvelis#272, canonical contract `docs/automation/design-script.md`
-//! + `docs/automation/design-atomic-macro.md`).
+//! synvelis#272).
 //!
 //! [`compile_action_recipe`] is the *only* bridge from a script-side
 //! [`synvelis_script::ActionRecipe`] into the AUTX-04 batch path. It

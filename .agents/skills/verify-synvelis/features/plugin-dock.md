@@ -25,7 +25,7 @@ claimed.
 - There is no user-facing plugin-browser/dock surface yet — the
   contract surface is the scenario vocabulary plus the `NativeSlot`
   spec; PD-01〜07 Real OS / Real Plugin lanes stay `NotRun`
-  (`evidence/sv176/`).
+  ([#176](https://github.com/scarecrow173/synvelis/issues/176)).
 - `syn-ctl` carries no `syn.plugin.*` op family — plugin dock is not
   a `drive --op` surface (`blocked: seam 未対応` for live plugin
   evidence).

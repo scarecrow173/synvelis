@@ -1,6 +1,6 @@
 //! RCP-02 headless contract tests — immutable artifact manifest,
 //! verified publish, CAS references/GC and shared verification
-//! (synvelis#291; `docs/test-specs/rcp-02-artifact-manifest.md`).
+//! (synvelis#291).
 //!
 //! All tests run against [`InMemoryArtifactStore`] — the injectable,
 //! filesystem-free store contract. Blob fixtures are hand-built

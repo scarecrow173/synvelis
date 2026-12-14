@@ -1,4 +1,4 @@
-//! WS-A acceptance tests — `docs/test-specs/ws-a-e2e-workspace-foundation.md`.
+//! WS-A acceptance tests.
 //!
 //! Deterministic: `CounterIdGenerator` ids and `FakeWindowHost`.
 

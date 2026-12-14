@@ -85,10 +85,10 @@ body:
       label: 変更してよい範囲 / 触らない範囲
       description: |
         変更してよいクレート・ディレクトリ・ファイルと、触ってはいけないもの。
-        共有ファイル（`Cargo.toml` members、`Cargo.lock`、docs index）を変更するかも書く。
+        共有ファイル（`Cargo.toml` members、`Cargo.lock`、`mise.toml`）を変更するかも書く。
       placeholder: |
-        - 変更してよい: `crates/ruviform-ui/`
-        - 触らない: 公開 API の型名、`docs/adr/`
+        - 変更してよい: `crates/synvelis-workspace/`
+        - 触らない: 公開 API の型名、`assets/branding/`
         - 共有ファイル: `Cargo.lock` の更新あり
     validations:
       required: false

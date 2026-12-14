@@ -21,7 +21,7 @@
 //! The Fake adapter's `view-mount` `Pass` is contract conformance
 //! evidence only. It is not Native Dock, not a real plugin editor,
 //! not pixel/input/focus evidence — PD-01〜07 Real OS / Real Plugin
-//! lanes stay `NotRun` (`evidence/sv176/`).
+//! lanes stay `NotRun`.
 
 use std::cell::Cell;
 use std::collections::BTreeSet;

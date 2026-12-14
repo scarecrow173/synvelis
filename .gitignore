@@ -8,6 +8,10 @@ Desktop.ini
 .env.*
 !.env.example
 
+# Local verification output; attach results to the relevant Issue or PR.
+/evidence/
+/docs/evidence/
+
 # Transient local files
 *.log
 logs/

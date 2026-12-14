@@ -1,5 +1,5 @@
 //! SV-GUI-03-07 keymap dispatch tests —
-//! `docs/test-specs/sv-gui-03-06-keyboard-gesture.md` TS-EX-01…11
+//! TS-EX-01…11
 //! (Issue #112). Headless only: `CounterIdGenerator` ids,
 //! `FakeWindowHost`, semantic `HitProbe`s — no OS key events, no
 //! pixels, no IME (TS-GUI-* stay deferred to #114/#176).

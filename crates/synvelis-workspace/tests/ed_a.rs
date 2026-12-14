@@ -1,4 +1,4 @@
-//! ED-A acceptance tests — `docs/test-specs/ed-a-e2e-editing-model.md`.
+//! ED-A acceptance tests.
 //!
 //! The agreed editing-model contracts (issue #11/#38), verified
 //! headlessly: deterministic `CounterIdGenerator` ids,

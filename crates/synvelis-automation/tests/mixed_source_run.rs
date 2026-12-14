@@ -4,7 +4,7 @@
 //! pair and then execute through the *same* `WorkflowCoordinator` +
 //! `MemoryRunJournal` + scripted `StepLane`/`JobLane` — proving run
 //! behavior is source-independent (PAR-01 / CXL-P / IND-P / RPL-P /
-//! XSRC-01 / SRC-0, `docs/test-specs/autx-06-mixed-source-run.md`).
+//! XSRC-01 / SRC-0).
 //!
 //! Script-side fixtures mirror `tests/importer.rs`: a minimal
 //! `ScriptApiModel`/`BindingSet` over gateway capabilities whose ids

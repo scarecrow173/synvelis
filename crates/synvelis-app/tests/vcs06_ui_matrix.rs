@@ -17,8 +17,7 @@
 //! A/B pins, merge parents, live-stale, view lifecycle, and dock
 //! state retention are covered by `vcs04_history.rs` and the
 //! synvelis-workspace `vcs04_history` tests — not duplicated here.
-//! Real GPUI/IME/keyboard/two-window evidence stays `NotRun` (#114);
-//! see `evidence/reports/vcs-06-fixture-matrix-ledger.md`.
+//! Real GPUI/IME/keyboard/two-window evidence stays `NotRun` (#114).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;

@@ -29,9 +29,7 @@
 //!   `accepts_take_verification` exactly in `Open | Closed`.
 //!
 //! The `#[cfg(kani)]` module at the bottom carries the same contracts
-//! as bounded proofs (run via `mise run test-formal-kani`); the
-//! bounds and assumptions are documented in
-//! `docs/specs/formal-verification.md`.
+//! as bounded proofs (run via `mise run test-formal-kani`).
 
 #[cfg(not(kani))]
 use proptest::prelude::*;
@@ -614,8 +612,7 @@ fn chunk_record_at_cap_boundary() {
 
 /// Bounded proofs of the same contracts, verified exhaustively over
 /// symbolic input by Kani (`cargo kani --tests`; run via
-/// `mise run test-formal-kani`). Bounds and assumptions:
-/// `docs/specs/formal-verification.md`.
+/// `mise run test-formal-kani`).
 #[cfg(kani)]
 mod proofs {
     use super::*;

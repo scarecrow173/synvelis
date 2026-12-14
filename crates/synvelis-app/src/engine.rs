@@ -29,8 +29,7 @@
 //! selection-driven engine build is identical to the direct
 //! `prepare`/`publish` driven here. Selection remains a caller-driven
 //! decision layer until its input supply chain and a live
-//! `ExecutionSelection` consumer exist; see
-//! `docs/adr/issue-514-session-engine-selection.md`.
+//! `ExecutionSelection` consumer exist.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;

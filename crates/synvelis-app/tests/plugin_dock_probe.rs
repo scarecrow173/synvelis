@@ -18,7 +18,7 @@
 //!   recorded with whatever verdict the real binary produces.
 //!
 //! Nothing here claims a real OS window, a child HWND, or a pixel oracle —
-//! acceptance rows 1/7 stay `NotRun` (see `evidence/sv176/`).
+//! acceptance rows 1/7 stay `NotRun`.
 
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};

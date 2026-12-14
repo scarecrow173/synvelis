@@ -1,7 +1,6 @@
 //! RCP-03 headless contract tests — Render Policy, Save/Commit/Share
 //! typed trigger ports, asynchronous render-job orchestration and
-//! completeness verdicts (synvelis#292;
-//! `docs/test-specs/rcp-03-render-policy.md`).
+//! completeness verdicts (synvelis#292).
 //!
 //! Every case maps to an acceptance id (RCP-POL-01..07). All tests
 //! run against [`InMemoryArtifactStore`] plus injected fixture ports

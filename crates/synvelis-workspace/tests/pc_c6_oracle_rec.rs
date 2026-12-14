@@ -8,8 +8,7 @@
 //!
 //! Evidence boundary: `FakeWindowHost` + in-memory `ProjectController`
 //! — **headless oracle evidence only**. Real GUI recording, real OS
-//! transport and plugin capture stay `NotRun` (ledger
-//! `docs/test-specs/pc-c6-oracle-rows.md`).
+//! transport and plugin capture stay `NotRun`.
 
 use ruviform_media_core::ClockEpochId;
 use synvelis_project::{

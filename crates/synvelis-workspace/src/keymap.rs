@@ -1,21 +1,20 @@
 //! Keymap dispatch — SV-GUI-03-07 (Issue #112).
 //!
 //! Headless key→command layer between the OS/GPUI key event source
-//! and [`WorkspaceManager::dispatch`], implementing the observable
-//! contract of `docs/designs/sv-gui-03-06-keyboard-gesture-design.md`:
+//! and [`WorkspaceManager::dispatch`], with the following contract:
 //!
-//! - §3.2 default binding table in *logical* modifier form — `Mod`
-//!   resolves to Ctrl on Windows/Linux and Cmd on macOS (§3.3);
-//! - §4.1 `InputContext` × lane firing matrix, applied as a single
+//! - default binding table in *logical* modifier form — `Mod`
+//!   resolves to Ctrl on Windows/Linux and Cmd on macOS;
+//! - `InputContext` × lane firing matrix, applied as a single
 //!   keymap-layer gate (KG-D-4 — the contract fixes observable
 //!   behaviour, not which layer owns it);
-//! - §4.2 pipeline: text/IME consumption → `Esc` reserved key →
+//! - pipeline: text/IME consumption → `Esc` reserved key →
 //!   binding match → repeat gate → lane gate → gesture-preview gate
 //!   → `CommandContext` → `dispatch`, with `CommandOutcome` returned
-//!   verbatim (§4.5);
-//! - §5.3 auto-repeat policy — only `view.scroll-*`, `edit.undo`,
+//!   verbatim;
+//! - auto-repeat policy — only `view.scroll-*`, `edit.undo`,
 //!   `edit.redo` accept repeat re-fires;
-//! - §5.4/KG-C-5 remap conflict rejection — lane-internal uniqueness
+//! - KG-C-5 remap conflict rejection — lane-internal uniqueness
 //!   and OS-reserved chords are refused with a reason, never
 //!   silently overwritten.
 //!
@@ -24,7 +23,7 @@
 //! sequences, remap persistence and the settings UI, and the menu
 //! model itself (#114 GUI-L2 / #176 EXT-L3 / later slices). The
 //! [`menu_coverage`] table and [`Keymap::accelerator_label`] are the
-//! headless contract surface for §6 menu coverage — they describe
+//! headless contract surface for menu coverage — they describe
 //! coverage, they do not implement menus.
 
 use ruviform_ui::window::WindowHandle;

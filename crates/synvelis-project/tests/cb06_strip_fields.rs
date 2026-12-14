@@ -8,7 +8,7 @@
 //! with undo/save-reload and stale-scope/recording/missing-plugin
 //! gates, per-candidate plugin-instance/state honesty, and render-pin
 //! identity independence. Real OS / plugin / RT / PCM lanes are
-//! `NotRun` — recorded in `evidence/sv283/`.
+//! `NotRun`.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -3470,7 +3470,7 @@ fn send_modulated_closure(
 /// rejected by `plan_adopt_writes` with the typed
 /// `VariantError::UnverifiableRemoval`, leaving live and the
 /// variant set untouched. The same scenario materialized
-/// pre-fix — recorded in `evidence/sv559/reproduction.md`.
+/// pre-fix.
 #[test]
 fn cb_strip_559_adopt_unobservable_removal_rejected() {
     let mut c = controller();

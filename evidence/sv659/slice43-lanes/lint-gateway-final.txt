@@ -1,3 +1,0 @@
-[lint] $ if [ "$#" -lt 1 ]; then
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.59s
-mbx[savings]: 500052 compilations dispensed from stock. inventory immaculate.
