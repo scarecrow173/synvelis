@@ -59,6 +59,13 @@ fn worker_panic(payload: &(dyn std::any::Any + Send)) -> MediaError {
     )
 }
 
+// The borrowed demuxer bridge resumes an unwinding worker on this
+// thread. Keep that failure inside the typed verification pipeline.
+fn guarded_decode<T>(read: impl FnOnce() -> Result<T, MediaError>) -> Result<T, MediaError> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(read))
+        .map_err(|payload| worker_panic(&*payload))?
+}
+
 /// Decoded output returned by the bridge worker — canonical facts plus
 /// the planes the caller still needs for `expect_pcm`. `Send` by
 /// construction so it can leave the worker-thread callback.
@@ -66,7 +73,7 @@ struct DecodedPlanes {
     rate: u32,
     channels: usize,
     frames: u64,
-    planes: Vec<Vec<f32>>,
+    planes: Option<Vec<Vec<f32>>>,
 }
 
 /// Demux + canonical decode through the borrowed demuxer — runs on the
@@ -77,6 +84,7 @@ fn decode_borrowed(
     facts_rate: SampleRate,
     facts_channels: u32,
     facts_frames: u64,
+    collect_pcm: bool,
 ) -> Result<DecodedPlanes, MediaError> {
     let stream = {
         let streams = demuxer.streams();
@@ -97,18 +105,28 @@ fn decode_borrowed(
     if canonical.sample_rate != facts_rate || canonical.layout.channels() != facts_channels {
         return Err(invalid("rate or channel count mismatch"));
     }
-    let mut planes = vec![Vec::new(); canonical.layout.channels() as usize];
-    let mut scratch = vec![vec![0.0f32; CHUNK]; planes.len()];
+    let channels = canonical.layout.channels() as usize;
+    // Without a comparison hook the worker only needs the current chunk.
+    let mut planes = collect_pcm.then(|| vec![Vec::new(); channels]);
+    let mut scratch = vec![vec![0.0f32; CHUNK]; channels];
     let mut frames = 0u64;
     loop {
         let mut views: Vec<&mut [f32]> = scratch.iter_mut().map(Vec::as_mut_slice).collect();
         let outcome = reader.read_planar(&mut views, CHUNK)?;
-        for (plane, src) in planes.iter_mut().zip(&scratch) {
-            plane.extend_from_slice(&src[..outcome.frames]);
+        frames = frames
+            .checked_add(outcome.frames as u64)
+            .filter(|n| *n <= facts_frames)
+            .ok_or_else(|| invalid("decoded frame count mismatch"))?;
+        if let Some(planes) = &mut planes {
+            for (plane, src) in planes.iter_mut().zip(&scratch) {
+                plane.extend_from_slice(&src[..outcome.frames]);
+            }
         }
-        frames += outcome.frames as u64;
-        if outcome.eof || outcome.frames == 0 {
+        if outcome.eof {
             break;
+        }
+        if outcome.frames == 0 {
+            return Err(invalid("decoder made no progress"));
         }
     }
     if frames != facts_frames {
@@ -116,7 +134,7 @@ fn decode_borrowed(
     }
     Ok(DecodedPlanes {
         rate: canonical.sample_rate.get(),
-        channels: planes.len(),
+        channels,
         frames,
         planes,
     })
@@ -148,19 +166,24 @@ pub fn reopen_check(
     let facts_rate = facts.sample_rate;
     let facts_channels = facts.layout.channels();
     let facts_frames = facts.frames_emitted;
-    // A worker panic crosses the bridge as `resume_unwind`; catch it
-    // here so it stays the typed verify failure the pipeline
-    // classifies, not an unwinding `render()` caller.
-    let decoded = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+    let collect_pcm = expect_pcm.is_some();
+    let decoded = guarded_decode(move || {
         ruviform_io_symphonia::with_borrowed_demuxer(&mut readback, move |demuxer| {
-            decode_borrowed(demuxer, facts_rate, facts_channels, facts_frames)
+            decode_borrowed(
+                demuxer,
+                facts_rate,
+                facts_channels,
+                facts_frames,
+                collect_pcm,
+            )
         })
-    })) {
-        Ok(result) => result?,
-        Err(payload) => return Err(worker_panic(&*payload)),
-    };
+    })?;
     let pcm_checked = if let Some(expect) = expect_pcm {
-        if !expect(&decoded.planes) {
+        let planes = decoded
+            .planes
+            .as_deref()
+            .ok_or_else(|| invalid("missing PCM comparison data"))?;
+        if !expect(planes) {
             return Err(invalid("PCM expectation refused"));
         }
         true
@@ -187,5 +210,37 @@ pub fn facts_evidence(facts_channels: usize, facts_rate: u32, facts_frames: u64)
         sample_rate: facts_rate,
         reopened: false,
         pcm_checked: false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use synvelis_player::fixture::wav_pcm16;
+
+    #[test]
+    fn bridge_panic_becomes_a_verification_failure() {
+        let mut source = io::Cursor::new(wav_pcm16(2, 48_000, 8));
+        let result: Result<(), MediaError> = guarded_decode(|| {
+            ruviform_io_symphonia::with_borrowed_demuxer(&mut source, |_| {
+                panic!("intentional readback failure")
+            })
+        });
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn structural_readback_retains_no_sample_planes() {
+        for frames in [CHUNK - 1, CHUNK, CHUNK + 1, CHUNK * 8 + 1] {
+            let mut source = io::Cursor::new(wav_pcm16(2, 48_000, frames));
+            let count = u64::try_from(frames).unwrap();
+            let result = ruviform_io_symphonia::with_borrowed_demuxer(&mut source, |demuxer| {
+                decode_borrowed(demuxer, SampleRate::new(48_000).unwrap(), 2, count, false)
+            })
+            .unwrap();
+            assert_eq!(result.frames, count);
+            assert_eq!(result.channels, 2);
+            assert!(result.planes.is_none());
+        }
     }
 }
