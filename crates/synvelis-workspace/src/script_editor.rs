@@ -3,8 +3,8 @@
 //!
 //! [`ScriptEditorDocument`] is the driver-neutral editor read model:
 //! it owns the source text under a monotonically increasing
-//! [`SourceRevision`], the pending analysis requests keyed by that
-//! revision, the accepted diagnostics/completions projection, the
+//! [`SourceRevision`], a single latest analysis ticket, the accepted
+//! diagnostics/completions projection, the
 //! analyzer status vocabulary, and the `ScriptApiModel` verdict rows.
 //! It consumes the `synvelis-script` analyzer port
 //! ([`AnalyzeRequest`]/[`AnalyzeResult`]/[`AnalyzerError`]) and the
@@ -12,19 +12,17 @@
 //! implements analysis itself and never becomes project/grant/job
 //! truth.
 //!
-//! Stale rejection is consumer-side (F-14): a result is accepted only
-//! when its `source_revision` equals the *current* document revision
-//! **and** a pending request exists for that revision **and** the
-//! definition digests pinned at request time still match the current
-//! injection. Anything else is discarded as stale — a delayed
-//! asynchronous response can never overwrite newer state.
+//! Stale rejection is consumer-side (F-14). A source revision alone
+//! cannot identify a request: definitions and cursors can change
+//! without an edit. Only the issuing document's current ticket may
+//! settle the request; it is never forwarded to the analyzer.
 //!
 //! [`ScriptEditorViewState`] is the per-view persisted slice (row
 //! selections only) carried in [`crate::ViewState`]; the document
 //! itself is runtime state owned by the composition layer.
 
-use std::collections::BTreeMap;
 use std::fmt;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 pub use synvelis_script::{
@@ -327,6 +325,8 @@ pub enum ScriptEditorError {
     /// definition digests drifted — consumer-side stale rejection
     /// (F-14).
     StaleResult,
+    /// The current analyzer failed. Its typed failure is also projected to the view.
+    Analyzer(AnalyzerError),
     /// The document has no pending request for the reported revision —
     /// an unsolicited result is never accepted.
     UnsolicitedResult {
@@ -338,6 +338,7 @@ pub enum ScriptEditorError {
 impl fmt::Display for ScriptEditorError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Analyzer(error) => error.fmt(f),
             Self::StaleResult => write!(f, "stale analyzer result"),
             Self::UnsolicitedResult { revision } => {
                 write!(
@@ -351,14 +352,25 @@ impl fmt::Display for ScriptEditorError {
 
 impl std::error::Error for ScriptEditorError {}
 
-/// The Script Editor document — source + revision + analysis state.
-///
-/// Construct with [`ScriptEditorDocument::new`], feed edits through
-/// [`ScriptEditorDocument::edit`], issue analyses through
-/// [`ScriptEditorDocument::begin_analysis`] (which returns the
-/// [`AnalyzeRequest`] to hand to `synvelis_automation::analyze_source`),
-/// and settle them through [`ScriptEditorDocument::apply_result`] /
-/// [`ScriptEditorDocument::apply_error`].
+/// Opaque handle for a single editor request. Clones cannot settle it twice.
+#[derive(Debug, Clone)]
+pub struct AnalysisTicket {
+    document: Arc<()>,
+    generation: u64,
+    revision: SourceRevision,
+}
+
+#[derive(Debug)]
+struct PendingAnalysis {
+    definitions: Option<DefinitionPins>,
+    cursor: Option<Cursor>,
+    wanted: WantedCapabilities,
+    // Retain invalidation even if the cursor or pins change back (A→B→A).
+    invalidated: bool,
+}
+
+/// Script editor state. Use [`Self::analyze`] synchronously, or pair
+/// [`Self::begin_tracked`] and [`Self::finish_tracked`] for delayed responses.
 #[derive(Debug)]
 pub struct ScriptEditorDocument {
     name: String,
@@ -372,8 +384,9 @@ pub struct ScriptEditorDocument {
     diagnostics: Vec<ScriptDiagnosticRow>,
     completions: Vec<ScriptCompletionRow>,
     status: ScriptAnalyzerStatus,
-    /// In-flight request revisions → definition pins at request time.
-    pending: BTreeMap<u64, Option<DefinitionPins>>,
+    identity: Arc<()>,
+    generation: u64,
+    pending: Option<PendingAnalysis>,
 }
 
 impl ScriptEditorDocument {
@@ -392,7 +405,9 @@ impl ScriptEditorDocument {
             diagnostics: Vec::new(),
             completions: Vec::new(),
             status: ScriptAnalyzerStatus::Idle,
-            pending: BTreeMap::new(),
+            identity: Arc::new(()),
+            generation: 0,
+            pending: None,
         }
     }
 
@@ -426,21 +441,18 @@ impl ScriptEditorDocument {
         &mut self,
         authority: Option<&ScriptEditorAuthority>,
     ) -> Result<(), AnalyzerError> {
-        let request = self.begin_analysis(WantedCapabilities {
+        let (ticket, request) = self.begin_tracked(WantedCapabilities {
             diagnostics: Some(DiagnosticLevel::SyntaxAndType),
             completion: self.cursor.is_some(),
-        });
-        let outcome = (|| {
-            let authority = authority.ok_or(AnalyzerError::Unavailable)?;
-            let (result, descriptor) = (authority.analyze)(&request)?;
-            verify_result_revision(&result, request.source.revision)?;
-            self.apply_result(&result, &descriptor)
-                .map_err(|_| AnalyzerError::StaleResult)
-        })();
-        if let Err(error) = &outcome {
-            self.apply_error(request.source.revision, error);
-        }
-        outcome
+        })?;
+        let response = authority
+            .ok_or(AnalyzerError::Unavailable)
+            .and_then(|authority| (authority.analyze)(&request));
+        self.finish_tracked(&ticket, response)
+            .map_err(|error| match error {
+                ScriptEditorError::Analyzer(error) => error,
+                _ => AnalyzerError::StaleResult,
+            })
     }
 
     /// Document display name.
@@ -500,7 +512,7 @@ impl ScriptEditorDocument {
     /// Number of pending (in-flight or unsettled) analysis requests.
     #[must_use]
     pub fn pending_count(&self) -> usize {
-        self.pending.len()
+        usize::from(self.pending.is_some())
     }
 
     /// Replaces the source text and bumps the revision. Any accepted
@@ -515,6 +527,9 @@ impl ScriptEditorDocument {
     // Accepted rows belong to the exact source and definition pins.
     // Keep pending requests so their late responses can be rejected.
     fn invalidate_analysis(&mut self) {
+        if let Some(pending) = &mut self.pending {
+            pending.invalidated = true;
+        }
         self.diagnostics.clear();
         self.completions.clear();
         if matches!(self.status, ScriptAnalyzerStatus::Ready { .. }) {
@@ -525,7 +540,15 @@ impl ScriptEditorDocument {
     /// Sets the completion cursor (byte offset). Does not bump the
     /// revision — cursor motion is not a source edit.
     pub fn set_cursor(&mut self, cursor: Option<Cursor>) {
-        self.cursor = cursor;
+        if self.cursor != cursor {
+            if let Some(pending) = &mut self.pending
+                && pending.wanted.completion
+            {
+                pending.invalidated = true;
+            }
+            self.completions.clear();
+            self.cursor = cursor;
+        }
     }
 
     /// Installs the type definitions for subsequent analyses
@@ -549,16 +572,35 @@ impl ScriptEditorDocument {
         self.api = rows;
     }
 
-    /// Begins an analysis at the current revision: records the pending
-    /// request (keyed by revision, pinning the current definition
-    /// digests) and returns the [`AnalyzeRequest`] to run through
-    /// `synvelis_automation::analyze_source` / `analyze_with_injection`.
-    #[must_use]
-    pub fn begin_analysis(&mut self, wanted: WantedCapabilities) -> AnalyzeRequest {
-        let cursor = self.cursor;
-        self.pending
-            .insert(self.revision.0, self.definitions.clone());
-        AnalyzeRequest {
+    /// Issue a request, replacing the only pending slot. Keep its ticket
+    /// beside the response, not in the analyzer protocol.
+    ///
+    /// # Errors
+    /// Returns [`AnalyzerError::Internal`] on generation exhaustion; the
+    /// previous ticket stays valid and no generation is reused.
+    pub fn begin_tracked(
+        &mut self,
+        wanted: WantedCapabilities,
+    ) -> Result<(AnalysisTicket, AnalyzeRequest), AnalyzerError> {
+        let generation = self
+            .generation
+            .checked_add(1)
+            .ok_or_else(|| AnalyzerError::Internal {
+                message: "analysis generation exhausted".to_owned(),
+            })?;
+        self.generation = generation;
+        self.pending = Some(PendingAnalysis {
+            definitions: self.definitions.clone(),
+            cursor: self.cursor,
+            wanted: wanted.clone(),
+            invalidated: false,
+        });
+        let ticket = AnalysisTicket {
+            document: Arc::clone(&self.identity),
+            generation,
+            revision: self.revision,
+        };
+        let request = AnalyzeRequest {
             source: ScriptSource {
                 text: self.text.clone(),
                 language: self.language.clone(),
@@ -567,64 +609,73 @@ impl ScriptEditorDocument {
             language: self.language.clone(),
             type_definitions: self.type_definitions.clone(),
             wanted,
-            cursor,
-        }
+            cursor: self.cursor,
+        };
+        Ok((ticket, request))
     }
 
-    /// Accepts an [`AnalyzeResult`] — only when it was computed for
-    /// the current revision against the current definition digests.
+    /// Settle the exact request once. A reply to another document or an
+    /// older request cannot consume the current slot or overwrite its view.
     ///
     /// # Errors
-    /// [`ScriptEditorError::StaleResult`] — revision mismatch or
-    /// definition-digest drift (status becomes
-    /// [`ScriptAnalyzerStatus::Stale`]);
-    /// [`ScriptEditorError::UnsolicitedResult`] — no pending request
-    /// exists for the claimed revision.
-    pub fn apply_result(
+    /// Returns typed stale, unsolicited, or current analyzer failure.
+    pub fn finish_tracked(
         &mut self,
-        result: &AnalyzeResult,
-        analyzer: &AnalyzerDescriptor,
+        ticket: &AnalysisTicket,
+        response: Result<(AnalyzeResult, AnalyzerDescriptor), AnalyzerError>,
     ) -> Result<(), ScriptEditorError> {
-        let revision = result.source_revision;
-        // Consumer-side stale rejection (F-14): the result must match
-        // the revision it was requested against *and* that must still
-        // be the document's current revision.
-        if verify_result_revision(result, self.revision).is_err() {
-            self.pending.remove(&revision.0);
+        if !Arc::ptr_eq(&self.identity, &ticket.document) || ticket.generation != self.generation {
+            return Err(ScriptEditorError::StaleResult);
+        }
+        let pending = self
+            .pending
+            .take()
+            .ok_or(ScriptEditorError::UnsolicitedResult {
+                revision: ticket.revision.0,
+            })?;
+        if pending.invalidated
+            || ticket.revision != self.revision
+            || pending.definitions != self.definitions
+            || (pending.wanted.completion && pending.cursor != self.cursor)
+        {
             self.status = ScriptAnalyzerStatus::Stale;
             return Err(ScriptEditorError::StaleResult);
         }
-        let Some(pending_definitions) = self.pending.remove(&revision.0) else {
-            self.status = ScriptAnalyzerStatus::Stale;
-            return Err(ScriptEditorError::UnsolicitedResult {
-                revision: revision.0,
-            });
-        };
-        if pending_definitions != self.definitions {
+        let (result, analyzer) = response.map_err(|error| {
+            self.publish_error(&error);
+            ScriptEditorError::Analyzer(error)
+        })?;
+        if verify_result_revision(&result, ticket.revision).is_err()
+            || result
+                .diagnostics
+                .iter()
+                .any(|row| row.source_revision != ticket.revision)
+            || result
+                .completions
+                .iter()
+                .flatten()
+                .any(|row| row.source_revision != ticket.revision)
+            || (!pending.wanted.completion && result.completions.is_some())
+            || (pending.wanted.diagnostics.is_none() && !result.diagnostics.is_empty())
+        {
             self.status = ScriptAnalyzerStatus::Stale;
             return Err(ScriptEditorError::StaleResult);
         }
         self.diagnostics = result.diagnostics.iter().map(diagnostic_row).collect();
         self.completions = result
             .completions
-            .clone()
-            .unwrap_or_default()
             .iter()
+            .flatten()
             .map(completion_row)
             .collect();
         self.status = ScriptAnalyzerStatus::Ready {
-            analyzer_id: analyzer.analyzer_id.clone(),
-            impl_version: analyzer.version.impl_version.clone(),
+            analyzer_id: analyzer.analyzer_id,
+            impl_version: analyzer.version.impl_version,
         };
         Ok(())
     }
 
-    /// Records an [`AnalyzerError`] for the request issued at
-    /// `request_revision` and maps it onto the status vocabulary —
-    /// `Unavailable`/`Unsupported`/`StaleResult`/`InvalidRequest`/
-    /// `VersionMismatch`/`Internal` all stay typed and visible.
-    pub fn apply_error(&mut self, request_revision: SourceRevision, error: &AnalyzerError) {
-        self.pending.remove(&request_revision.0);
+    fn publish_error(&mut self, error: &AnalyzerError) {
         self.status = match error {
             AnalyzerError::Unavailable => ScriptAnalyzerStatus::Unavailable,
             AnalyzerError::Unsupported { capability } => ScriptAnalyzerStatus::Unsupported {
@@ -812,5 +863,28 @@ impl ScriptEditorViewState {
             }
             ScriptEditorViewAction::ToggleApi => self.show_api = !self.show_api,
         }
+    }
+}
+
+#[cfg(test)]
+mod ticket_tests {
+    use super::*;
+
+    #[test]
+    fn generation_exhaustion_never_reuses_or_drops_a_ticket() {
+        let mut doc = ScriptEditorDocument::new("main", ScriptLanguageId::luau());
+        doc.generation = u64::MAX - 1;
+        let (last, _) = doc.begin_tracked(WantedCapabilities::default()).unwrap();
+        assert_eq!(last.generation, u64::MAX);
+        assert!(matches!(
+            doc.begin_tracked(WantedCapabilities::default()),
+            Err(AnalyzerError::Internal { .. })
+        ));
+        assert_eq!(doc.pending_count(), 1);
+        assert_eq!(
+            doc.finish_tracked(&last, Err(AnalyzerError::Unavailable)),
+            Err(ScriptEditorError::Analyzer(AnalyzerError::Unavailable))
+        );
+        assert_eq!(doc.pending_count(), 0);
     }
 }

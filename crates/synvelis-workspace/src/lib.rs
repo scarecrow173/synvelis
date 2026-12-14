@@ -177,9 +177,9 @@ pub use routing_gesture::{
     RoutingPortAssessment, routing_connection_kind, routing_gesture_intent,
 };
 pub use script_editor::{
-    DefinitionPins, ScriptAnalyzerStatus, ScriptApiRow, ScriptCompletionRow, ScriptDiagnosticRow,
-    ScriptEditorDocument, ScriptEditorError, ScriptEditorView, ScriptEditorViewAction,
-    ScriptEditorViewState, project_script_api,
+    AnalysisTicket, DefinitionPins, ScriptAnalyzerStatus, ScriptApiRow, ScriptCompletionRow,
+    ScriptDiagnosticRow, ScriptEditorDocument, ScriptEditorError, ScriptEditorView,
+    ScriptEditorViewAction, ScriptEditorViewState, project_script_api,
 };
 pub use selection::{
     EditBinding, EditTimeDomain, EditTimePoint, LaneScope, ObjectSelections, SelectionDomain,
