@@ -262,7 +262,7 @@ fn resolve_artifact(format: Format) -> PathBuf {
         .expect("test executable lives in target deps")
         .to_path_buf();
     let revision = ruviform_revision();
-    let stem = format!("{}-", format.artifact_file());
+    let stem = format!("{}{}-", env::consts::DLL_PREFIX, format.artifact_file());
     let suffix = env::consts::DLL_SUFFIX;
     let mut matches: Vec<PathBuf> = fs::read_dir(&deps)
         .unwrap()

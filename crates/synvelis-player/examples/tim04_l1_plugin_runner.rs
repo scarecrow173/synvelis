@@ -46,7 +46,7 @@ fn resolve_fixture(crate_name: &str) -> Result<PathBuf, String> {
     if let Some(path) = candidates.iter().find(|path| path.is_file()) {
         return Ok(path.clone());
     }
-    let stem = format!("{crate_name}-");
+    let stem = format!("{}{crate_name}-", env::consts::DLL_PREFIX);
     for dir in candidate_dirs() {
         let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;
