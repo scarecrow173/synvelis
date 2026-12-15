@@ -70,7 +70,7 @@ use ruviform_ui::{
 };
 use ruviform_ui_gpui::{GpuiDriver, ViewMount};
 use serde_json::json;
-use synvelis_theme::{ResolvedTheme, ThemeCatalog, ThemeSelection};
+use synvelis_theme::{Appearance, ResolvedTheme, ThemeCatalog, ThemePreferences};
 
 use synvelis_app::composition::{
     ProductPluginComposition, ProductPluginRegistryRebuildError, ProductRoutingReattachPolicy,
@@ -239,39 +239,33 @@ fn log_capabilities(caps: &WindowCapabilities) {
     );
 }
 
-/// Resolves the shipped product theme (`synvelis/dark/comfortable`)
-/// through the `synvelis-theme` catalog — RF385 `ResolvedTheme`
-/// interpretation stays delegated upstream; this function only selects
-/// the layered documents. `None` yields the driver's literal fallback
-/// palette — a missing theme is degraded, never fatal.
-fn product_theme() -> Option<synvelis_theme::ResolvedTheme> {
-    let mut catalog = ThemeCatalog::new();
-    for json in [
-        include_str!("../../../../assets/themes/synvelis-base.dtcg.json"),
-        include_str!("../../../../assets/themes/synvelis-dark.dtcg.json"),
-        include_str!("../../../../assets/themes/synvelis-density-comfortable.dtcg.json"),
-        include_str!("../../../../assets/themes/synvelis-density-compact.dtcg.json"),
-        include_str!("../../../../assets/themes/synvelis-light.dtcg.json"),
-    ] {
-        match synvelis_theme::load_document(json) {
-            Ok(doc) => {
-                catalog.insert(doc);
-            }
-            Err(e) => tracing::warn!(error = %e, "theme document rejected"),
-        }
-    }
-    let sel = ThemeSelection {
-        theme: "synvelis".to_string(),
-        mode: "dark".to_string(),
-        density: "comfortable".to_string(),
-    };
-    match catalog.resolve(&sel) {
-        Ok(theme) => Some(theme),
+/// Restore the versioned preference for every window, outside project
+/// and workspace storage. Bad overrides keep the shipped dark default.
+fn product_theme() -> Option<ResolvedTheme> {
+    let catalog = ThemeCatalog::bundled().and_then(|catalog| {
+        let appearance = Appearance::new(&catalog)?;
+        Ok((catalog, appearance))
+    });
+    let (catalog, mut appearance) = match catalog {
+        Ok(pair) => pair,
         Err(e) => {
-            tracing::warn!(error = %e, "theme resolution failed — fallback palette");
-            None
+            tracing::warn!(error = %e, "invalid packaged theme — fallback palette");
+            return None;
+        }
+    };
+    if let Ok(json) = std::env::var("SYNVELIS_THEME_PREFERENCES") {
+        match ThemePreferences::from_json(&json)
+            .and_then(|prefs| appearance.request(prefs.selection).resolve(&catalog))
+        {
+            Ok(candidate) => {
+                // Pre-mount: this one committed theme is passed to every
+                // initial and subsequently opened editor window.
+                let _ = appearance.publish(candidate, |_| Ok::<(), std::convert::Infallible>(()));
+            }
+            Err(e) => tracing::warn!(error = %e, "theme preference rejected; using default"),
         }
     }
+    Some(appearance.current().clone())
 }
 
 /// Truthy env gate — `1`/`true`/`yes`/`on` (case-insensitive,
