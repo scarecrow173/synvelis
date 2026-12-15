@@ -767,3 +767,36 @@ fn routing_engine_implements_engine_blocks() {
     assert_impl::<HeadlessDriver>();
     assert_impl::<RoutingEngine>();
 }
+
+#[test]
+fn count_in_and_playback_click_leave_master_samples_unchanged() {
+    use synvelis_player::monitor_rt::cue::CuePlan;
+    let fx = fx("click", 8192, None);
+    let plan = plan_for(&fx, punch_gate(), 200);
+    for phase in [TransportPhase::CountIn, TransportPhase::Playing] {
+        let mut me = make_engine(
+            &fx,
+            &plan,
+            ctx(MonitorState::Auto, ArmState::On, true),
+            engine_cfg(RATE),
+        );
+        me.set_phase(phase);
+        let mut report = run(&mut me, 2, true);
+        let master = report.playback.clone();
+        let original = report.monitor.clone();
+        let click = CuePlan::prepare(
+            1,
+            &fx.c.live().tempo_map,
+            RATE,
+            MusicalTick::ZERO..MusicalTick::new(200),
+        )
+        .unwrap();
+        let mut playback = click
+            .start(0, false, fx.tempo_revision, Some(RATE))
+            .unwrap();
+        playback.mix_monitor(&mut report).unwrap();
+        assert_eq!(report.playback, master);
+        assert_ne!(report.monitor, original);
+        assert_eq!(&report.monitor[0][128..], &original[0][128..]);
+    }
+}
