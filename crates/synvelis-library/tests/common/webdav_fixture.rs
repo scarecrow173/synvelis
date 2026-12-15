@@ -1,4 +1,4 @@
-//! Shared WebDAV mock server for ALIB-06/ALIB-07 tests.
+//! Shared `WebDAV` mock server for ALIB-06/ALIB-07 tests.
 //!
 //! An in-process `TcpListener` mock — a scripted HTTP/1.1 server
 //! covering `PROPFIND` multistatus bodies, conditional `GET`s, `Range`
