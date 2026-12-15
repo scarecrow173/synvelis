@@ -42,6 +42,7 @@ pub mod routing_build;
 pub mod routing_tx;
 pub mod smf;
 pub mod snapshot;
+pub mod spot;
 pub mod store;
 pub mod tempo;
 pub mod time;
