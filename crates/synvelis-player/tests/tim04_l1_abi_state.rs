@@ -1924,13 +1924,26 @@ fn l1_scan_lifecycle_and_capture_quality_matrix() {
                     let mut observed = l1_capture_case(format, kind, lifecycle, mode, &result);
                     observed["fixture"] = json!(descriptor.name);
                     if kind == FixtureKind::Gain && mode == CaptureMode::Coordinated {
-                        assert!(matches!(
-                            host.borrow_mut().execute(HostCommand::BeginStateCapture {
-                                handle: instance.handle,
-                            }),
-                            Err(HostError::Unsupported)
-                        ));
-                        observed["agreement_result"] = json!("unsupported (separate host probe)");
+                        // The L1 command-side issuer checks the boundary before
+                        // dispatch to the control face's capability query. This
+                        // does not grant a private agreement to the gain fixture.
+                        let (expected, detail) = if lifecycle == LifecycleState::Processing {
+                            (
+                                HostError::InvalidValue,
+                                "processing-boundary (separate host probe)",
+                            )
+                        } else {
+                            (HostError::Unsupported, "unsupported (separate host probe)")
+                        };
+                        assert_eq!(
+                            host.borrow_mut()
+                                .execute(HostCommand::BeginStateCapture {
+                                    handle: instance.handle,
+                                })
+                                .unwrap_err(),
+                            expected
+                        );
+                        observed["agreement_result"] = json!(detail);
                     }
                     write_evidence(
                         &format!(
@@ -1994,9 +2007,10 @@ fn l1_capture_case(
     let (expected_agreement, expected_quality) = match (attempt, agreement_capable, processing) {
         (false, _, true) => ("not-requested", StateCaptureQuality::BestEffort),
         (false, _, false) => ("not-requested", StateCaptureQuality::Quiescent),
-        (true, true, true) => ("processing-boundary", StateCaptureQuality::BestEffort),
+        // L1 prep_begin_capture refuses Processing before the capability gate.
+        // The in-process host has a separate, capability-first oracle.
+        (true, _, true) => ("processing-boundary", StateCaptureQuality::BestEffort),
         (true, true, false) => ("acknowledged", StateCaptureQuality::Coordinated),
-        (true, false, true) => ("unsupported", StateCaptureQuality::BestEffort),
         (true, false, false) => ("unsupported", StateCaptureQuality::Quiescent),
     };
     let (agreement, provenance) = capture
