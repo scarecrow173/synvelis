@@ -18,6 +18,9 @@ impl Fixture {
         Self::at_rate(name, 48000)
     }
     pub fn at_rate(name: &str, rate: u32) -> Self {
+        Self::with_source(name, rate, |_| {})
+    }
+    pub fn with_source(name: &str, rate: u32, write: impl FnOnce(&mut [u8])) -> Self {
         let root = std::env::temp_dir().join(format!("delivery-{}-{name}", std::process::id()));
         fs::create_dir(&root).unwrap();
         let mut c = ProjectController::new(
@@ -28,6 +31,7 @@ impl Fixture {
         let path = root.join("source.wav");
         let mut wav = wav_pcm16(2, rate, 65536);
         wav[44..].fill(0);
+        write(&mut wav[44..]);
         fs::write(&path, wav).unwrap();
         let source_id = import_local(
             &mut c,

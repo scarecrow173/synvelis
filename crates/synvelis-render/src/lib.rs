@@ -40,8 +40,8 @@ pub use dependency::{
 };
 pub use error::{ExportError, PreflightError};
 pub use export::{
-    export, export_delivery, export_with_host, export_with_host_and_plugin_state_evidence,
-    export_with_plugin_state_evidence,
+    export, export_delivery, export_delivery_qc, export_with_host,
+    export_with_host_and_plugin_state_evidence, export_with_plugin_state_evidence,
 };
 pub use invalidation::{
     ChangedObject, InvalidationPlan, InvalidationReason, classify_invalidation,

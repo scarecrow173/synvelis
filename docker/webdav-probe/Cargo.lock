@@ -2187,6 +2187,7 @@ name = "synvelis-render"
 version = "0.1.0"
 dependencies = [
  "ruviform-audio",
+ "ruviform-audio-analysis",
  "ruviform-audio-core",
  "ruviform-audio-plugin-bridge",
  "ruviform-dsp",

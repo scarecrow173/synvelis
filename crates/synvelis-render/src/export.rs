@@ -162,15 +162,47 @@ pub fn export_delivery(
     recipe: DeliveryRecipe,
     job: &ExportJob,
 ) -> DeliveryResult {
-    let delivery = match Delivery::new(recipe, request) {
+    export_delivery_inner(snapshot, request, recipe, None, job)
+}
+
+/// Measure only the final sealed PCM. A strict rejection is a Verify-stage
+/// failure with a diagnostic, never a completed export.
+#[must_use]
+pub fn export_delivery_qc(
+    snapshot: &RenderSnapshot,
+    request: &ExportRequest,
+    recipe: DeliveryRecipe,
+    qc: crate::delivery::DeliveryQc,
+    job: &ExportJob,
+) -> DeliveryResult {
+    export_delivery_inner(snapshot, request, recipe, Some(qc), job)
+}
+
+fn export_delivery_inner(
+    snapshot: &RenderSnapshot,
+    request: &ExportRequest,
+    recipe: DeliveryRecipe,
+    qc: Option<crate::delivery::DeliveryQc>,
+    job: &ExportJob,
+) -> DeliveryResult {
+    let mut delivery = match Delivery::new(recipe, request).and_then(|d| {
+        if qc.is_some_and(|policy| !policy.valid()) {
+            return Err(PreflightError::InsufficientCapability {
+                detail: "invalid delivery QC limits".into(),
+            });
+        }
+        Ok(d)
+    }) {
         Ok(d) => d,
         Err(e) => {
             return DeliveryResult {
                 outcome: failed(ExportStage::Preflight, e).into_export_outcome(),
                 evidence: None,
+                measurement: None,
             };
         }
     };
+    delivery.qc = qc;
     let outcome = export_outcome(run(
         snapshot,
         request,
@@ -188,7 +220,11 @@ pub fn export_delivery(
     } else {
         None
     };
-    DeliveryResult { outcome, evidence }
+    DeliveryResult {
+        outcome,
+        evidence,
+        measurement: delivery.measurement(),
+    }
 }
 
 struct OutputSetup {
