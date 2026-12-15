@@ -222,13 +222,20 @@ fn renderer() -> RendererProfile {
 }
 
 fn resolve_live(project: &Project) -> RecipeResolution {
+    resolve_with(project, &NoExternalAssets, temporal())
+}
+
+fn resolve_with(
+    project: &Project,
+    assets: &dyn synvelis_render::ExternalAssetProbe,
+    domain: TemporalDomain,
+) -> RecipeResolution {
     let resolved = resolve_render_project(project, None).unwrap();
     let boundary = RenderBoundary::master(&resolved.project).expect("master boundary");
     let plugins = NoPluginStates;
-    let assets = NoExternalAssets;
     let env = RecipeEnvironment {
         plugin_states: &plugins,
-        external_assets: &assets,
+        external_assets: assets,
     };
     let output = OutputContract {
         ports: boundary
@@ -244,7 +251,7 @@ fn resolve_live(project: &Project) -> RecipeResolution {
     resolve_recipe(&RecipeRequest {
         project: &resolved.project,
         boundary,
-        temporal: temporal(),
+        temporal: domain,
         renderer: renderer(),
         output,
         environment: &env,
@@ -1692,3 +1699,6 @@ fn rcp07_gate07_job_keys_separate_stale_and_current_recipes() {
         "current R2 artifact not eligible: {out2:?}"
     );
 }
+
+#[path = "rcp07_gate/independent.rs"]
+mod independent;
