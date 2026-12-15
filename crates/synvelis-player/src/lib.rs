@@ -26,6 +26,7 @@ pub mod fixture;
 pub mod host;
 pub mod host_param;
 pub mod import;
+pub mod loop_audio;
 pub mod lowering;
 pub mod midi;
 pub mod monitor;

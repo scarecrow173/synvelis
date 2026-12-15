@@ -45,12 +45,12 @@ use crate::job::{
 };
 use crate::offline_attestation::{
     RuntimeDigestGeometry, RuntimeDigestNode, RuntimeDigestSource, offline_node_transport_commands,
-    runtime_transport_program_digest,
+    runtime_transport_program_digest_with_mapping,
 };
 use crate::preflight::{
     canonical_of, preflight_canonical, preflight_static_with_plugin_state_evidence,
 };
-use crate::prepare::{decode_window, open_sources};
+use crate::prepare::{decode_playback, open_sources};
 use crate::processor::{ClipRenderer, DelayProc, GainProc, OnePoleProc};
 use crate::snapshot::RenderSnapshot;
 use crate::spec::{
@@ -762,17 +762,11 @@ fn run(
             };
             failed(ExportStage::Prepare, error)
         })?;
-        let decoded = decode_window(
-            &mut opened_src.reader,
-            binding.canonical,
-            binding.window,
-            play_pos..drive_end,
-            &job.cancel,
-        )
-        .map_err(|e| match e {
-            ResolveError::Cancelled => RunStop::Cancelled { phase: "prepare" },
-            e => failed(ExportStage::Prepare, e),
-        })?;
+        let decoded = decode_playback(opened_src, binding, play_pos..drive_end, &job.cancel)
+            .map_err(|e| match e {
+                ResolveError::Cancelled => RunStop::Cancelled { phase: "prepare" },
+                e => failed(ExportStage::Prepare, e),
+            })?;
         digest_sources.push(RuntimeDigestSource {
             source_id: binding.source_id,
             content_digest: opened_src.digest.clone(),
@@ -782,14 +776,17 @@ fn run(
         });
         pending.insert(
             binding.node_id,
-            Box::new(ClipRenderer::new(
-                decoded.planes,
-                decoded.base,
-                binding.window,
-                binding.fade,
-                play_pos_i64,
-                request.clip_support,
-            )),
+            Box::new(
+                ClipRenderer::new(
+                    decoded.planes,
+                    decoded.base,
+                    binding.window,
+                    binding.fade,
+                    play_pos_i64,
+                    request.clip_support,
+                )
+                .with_loop(binding.loop_window),
+            ),
         );
     }
 
@@ -992,7 +989,13 @@ fn run(
                 .get(processor)
                 .map(|program| program.plan.as_ref()),
         };
-        let actual = runtime_transport_program_digest(&digest_geometry, &node, &digest_sources);
+        let actual = runtime_transport_program_digest_with_mapping(
+            &digest_geometry,
+            &node,
+            digest_sources
+                .iter()
+                .zip(lowered.playbacks.iter().map(|binding| binding.loop_window)),
+        );
         if !attestation.runtime_transport_program_matches(&actual) {
             return Err(failed(
                 ExportStage::Preflight,
