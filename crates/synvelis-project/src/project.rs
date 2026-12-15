@@ -523,6 +523,9 @@ pub struct Project {
     /// Authored timeline points and regions. Missing in v17 and earlier.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub cues: BTreeMap<crate::id::CueId, crate::cue::CueV1>,
+    /// Optional reference-only picture lane, never lowered as audible clips.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<crate::picture::PictureEditV1>,
 }
 
 impl Project {
@@ -567,6 +570,7 @@ impl Project {
             variant_sets: BTreeMap::new(),
             render_policy: None,
             cues: BTreeMap::new(),
+            picture: None,
         }
     }
 
@@ -596,6 +600,9 @@ impl Project {
         // silently strand every musical-time consumer.
         let mapping = crate::tempo::TickTimeMapping::new(&self.tempo_map)?;
         self.validate_cues(&mapping)?;
+        if let Some(picture) = &self.picture {
+            picture.validate(self)?;
+        }
         // PPQN coherence (issue #125): the project setting and the
         // tempo map's tick context must agree and stay inside the SMF
         // 15-bit selectable range — a snapshot that splits them gives

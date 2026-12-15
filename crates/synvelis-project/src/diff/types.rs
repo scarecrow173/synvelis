@@ -572,7 +572,8 @@ pub struct ComparisonSpec {
 /// `Equal`/`Complete` under v4 now reports `Different`. Same
 /// `ComparisonKey` collision argument.
 /// v6 includes authored cue identities, bounds and provenance in Project.
-pub const DIFF_POLICY_VERSION: u32 = 6;
+/// v7 adds the ordered reference picture and immutable stream pins.
+pub const DIFF_POLICY_VERSION: u32 = 7;
 
 impl ComparisonSpec {
     /// A spec comparing `before` → `after` over all domains.

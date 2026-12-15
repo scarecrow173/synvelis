@@ -129,7 +129,7 @@ fn render_policy_beta() -> serde_json::Value {
 
 #[test]
 fn render_policy_only_difference_is_deterministic_typed_change_ab_ba() {
-    assert_eq!(DIFF_POLICY_VERSION, 6);
+    assert_eq!(DIFF_POLICY_VERSION, 7);
     let (before, after) = policy_pair(Some(render_policy_alpha()), Some(render_policy_beta()));
     assert_ne!(before.identity.digest, after.identity.digest);
 
