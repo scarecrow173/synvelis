@@ -828,7 +828,7 @@ fn run_loop(
             .map(|(i, _)| i)
             .collect();
         shell.handle(event, driver);
-        for i in ready {
+        for &i in &ready {
             let window = {
                 let m = &mut mounts[i];
                 m.attached = true;
@@ -840,6 +840,9 @@ fn run_loop(
                 }
                 m.window
             };
+            if matches!(mounts[i].spec_kind, MountSpec::Library(..)) {
+                continue; // one acknowledged push below, including on Ready
+            }
             // A window that attached after the state cell moved must
             // not keep its mount-time spec — push the current one.
             let state = screen_state.borrow().clone();
@@ -863,7 +866,10 @@ fn run_loop(
             applied_vcs = vcs_state.clone();
             applied_autx = autx_revs;
             let mut pushed = false;
-            for m in mounts.iter().filter(|m| m.attached) {
+            for m in mounts
+                .iter()
+                .filter(|m| m.attached && !matches!(m.spec_kind, MountSpec::Library(..)))
+            {
                 if let Some(spec) = m.spec(&state, &vcs_state, &autx_state) {
                     match view_driver.update_view(m.window, spec) {
                         Ok(()) => pushed = true,
@@ -884,22 +890,9 @@ fn run_loop(
                 tracing::error!(error = %e, "native slot projection failed");
             }
         }
-        if shell.take_library_dirty() {
-            for m in mounts.iter_mut().filter(|m| m.attached) {
-                if let MountSpec::Library(_, applied) = &mut m.spec_kind {
-                    let view_id = m.view_id.clone();
-                    let window = m.window;
-                    if let Some(fresh) = shell.library_view_spec(&view_id, driver)
-                        && **applied != fresh
-                    {
-                        **applied = fresh.clone();
-                        if let Err(e) = view_driver.update_view(window, fresh) {
-                            tracing::error!(error = %e, "library spec update failed");
-                        }
-                    }
-                }
-            }
-        }
+        shell.refresh_library_mounts(&mut mounts, &ready, driver, |window, spec| {
+            view_driver.update_view(window, spec)
+        });
     });
     match result {
         Ok(()) => {

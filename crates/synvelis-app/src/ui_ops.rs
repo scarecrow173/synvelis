@@ -6945,9 +6945,9 @@ impl SynvelisApp {
                                 json!({"ok": true, "view_id": view_name, "job_key": key,
                                        "status": "in-flight"}),
                             ),
-                            Ok(LibraryJobBegin::Spawn { token, .. }) => {
+                            Ok(LibraryJobBegin::Spawn { token, epoch }) => {
                                 if let Ok((provider, asset)) =
-                                    model.prepare_preview_job(locator, &key)
+                                    model.prepare_preview_at(locator, &key, epoch)
                                 {
                                     LibraryActionEffect::Job {
                                         plan: Box::new(LibraryJobPlan {

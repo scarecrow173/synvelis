@@ -776,12 +776,26 @@ pub const VIEW_STATE_TARGET: &str = "view";
 /// param — the op owns validation of the action name itself.
 pub const PPQN_ACTION_PREFIX: &str = "ppqn.";
 
-/// Logical target of the mounted Asset Library actions (the library
-/// spec's Buttons and entries-table selection). The shell routes these
+/// Logical target of mounted library buttons. Positional selections
+/// use a revision-bearing target. The shell routes these
 /// to `syn.library.action`; `params` is the action payload — a Button's
 /// declared params verbatim, or the table row resolved to the entry's
 /// locator.
 pub const LIBRARY_TARGET: &str = "synvelis.library";
+
+/// Exact, canonical model and listing identifiers. Admission never
+/// resolves a row; only the handler has access to the live projection.
+pub(crate) fn listing_target(target: &str) -> bool {
+    let Some((epoch, revision)) = target
+        .strip_prefix("synvelis.library.entries.v1:")
+        .and_then(|suffix| suffix.split_once(':'))
+    else {
+        return false;
+    };
+    [epoch, revision]
+        .into_iter()
+        .all(|field| field.parse::<u64>().is_ok_and(|n| n.to_string() == field))
+}
 
 /// The service op a `project` action invokes — `None` for an unknown
 /// action, which the shell answers with a rejected command.
@@ -1007,7 +1021,20 @@ pub fn decode_view_command(params: &Value) -> Result<ViewCommand, WireTranslateE
             // params the strict `syn.project.ppqn` decode, and the
             // library params the strict `LibraryAction` serde tag —
             // admission here is not acceptance.
+            let listing = listing_target(&w.target);
+            if w.target.starts_with("synvelis.library.entries.")
+                && !(listing
+                    && w.control_id == "library.entries"
+                    && w.action == "select"
+                    && w.params
+                        .as_ref()
+                        .and_then(Value::as_object)
+                        .is_some_and(|m| m.len() == 1 && m.get("row").is_some_and(Value::is_u64)))
+            {
+                return Err(werr("invalid library listing command"));
+            }
             if w.params.is_some()
+                && !listing
                 && w.target != VIEW_STATE_TARGET
                 && w.target != LIBRARY_TARGET
                 && !crate::automation::is_autx_target(&w.target)
