@@ -18,6 +18,7 @@ mod adapter;
 mod arrangement;
 mod audio;
 pub mod compare;
+pub mod match_audition;
 pub(crate) mod engine;
 mod error;
 mod instrument;
