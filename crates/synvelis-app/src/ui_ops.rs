@@ -564,16 +564,16 @@ fn variant_diff_dispatch_err(error: &VariantDiffDispatchError) -> ErrorBody {
 
 /// Honest capability split for the app-wired explorer: edit/adopt is
 /// available (the CAS adopt path exists for every merged domain);
-/// exact audition stays `Unavailable{MissingPlugin}` — no plugin or
-/// render probe is bound headlessly, so exact-audition evidence can
-/// never be claimed (CB-UI-RCP-01).
+/// a missing observation is not evidence that a plugin is missing.
+/// Without the plugin probe, neither exact audio nor a missing plugin
+/// may be claimed (CB-UI-RCP-01).
 fn variant_diff_capabilities() -> CapabilityEvidence {
     CapabilityEvidence {
         editability: EvidenceState::Available,
-        exact_audition: EvidenceState::Unavailable {
-            reason: VariantDiffReason::MissingPlugin,
+        exact_audition: EvidenceState::Unknown {
+            reason: VariantDiffReason::EvidenceUnknown,
         },
-        reasons: vec![VariantDiffReason::MissingPlugin],
+        reasons: vec![VariantDiffReason::EvidenceUnknown],
     }
 }
 
@@ -7981,7 +7981,19 @@ impl SynvelisApp {
             .variant_diff_view_state(inst)?
             .cloned()
             .unwrap_or_default();
-        // View-local actions never consult authority — the workspace's
+        // Once a pair is displayed, reject a delayed audition from an
+        // older revision. No command is sent to the adoption path.
+        if matches!(
+            action,
+            VariantDiffViewAction::SetAudition { branch: Some(_) }
+        ) && next_state.target.is_some()
+        {
+            let input = self.variant_diff_input(inst)?;
+            let shown = project_variant_diff(&input, &next_state);
+            apply_variant_diff_action(&mut next_state, &shown, &input.authority, &action)
+                .map_err(variant_diff_reject_err)?;
+        }
+        // Other view-local actions never consult authority — the workspace's
         // view-local subset applies them directly (`set-target` is the
         // bootstrap action on a fresh view; no projection exists yet).
         if apply_variant_diff_view_local(&mut next_state, &action) {
