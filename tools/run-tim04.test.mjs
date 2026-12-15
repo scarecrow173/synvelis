@@ -1,0 +1,38 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { fixturePath, lockedRevision } from "./run-tim04.mjs";
+
+const rev = "caab211" + "b".repeat(33);
+const repository = "git+https://github.com/scarecrow173/ruviform.git#";
+const lock = 'source = "' + repository + rev + '"\r\n';
+const crate = "ruviform-plugin-test-vst3";
+const stem = crate.replaceAll("-", "_");
+const source = "/cargo/git/checkouts/ruviform-a01c8/" + rev.slice(0, 7) + "/crates/" + crate + "/src/lib.rs";
+function fixture(path) {
+  return {
+    package_id: repository + crate + "@0.1.0",
+    target: { name: stem, crate_types: ["rlib", "cdylib"], src_path: source },
+    filenames: ["/tmp/a.rlib", path],
+  };
+}
+
+test("exact locked fixture is independent of target directory layout", () => {
+  assert.equal(lockedRevision(lock + lock), rev);
+  for (const [os, filename] of [["linux","lib" + stem + ".so"],["win32",stem + ".dll"],["darwin","lib" + stem + ".dylib"]]) {
+    const path = os === "win32" ? "C:\\cargo team\\build\\hash\\out\\" + filename : "/cargo team/build/hash/out/" + filename;
+    const msg = fixture(path);
+    if (os === "win32") msg.target.src_path = source.replaceAll("/", "\\");
+    assert.equal(fixturePath([msg], rev, "vst3", os), path);
+  }
+});
+
+test("reject absent, ambiguous, wrong-crate, stale and foreign builds", () => {
+  const msg = fixture("/profile/lib" + stem + ".so");
+  assert.throws(() => lockedRevision(""));
+  assert.throws(() => lockedRevision(lock + lock.replace(rev, "1".repeat(40))));
+  for (const messages of [[], [msg,msg], [fixture("/profile/other.so")], [{...msg,package_id:"foreign"}],
+    [{...msg,target:{...msg.target,src_path:source.replace("caab211","f55f111")}}],
+    [{...msg,target:{...msg.target,src_path:source.replace(crate,"different")}}]]) {
+    assert.throws(() => fixturePath(messages, rev, "vst3", "linux"));
+  }
+});
