@@ -1495,6 +1495,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "ruviform-io-avi"
+version = "0.1.0"
+source = "git+https://github.com/scarecrow173/ruviform.git#60519d022002566c737d53eb7994baef61b3cd4f"
+dependencies = [
+ "ruviform-audio-core",
+ "ruviform-media-core",
+ "ruviform-media-io",
+ "ruviform-video-core",
+]
+
+[[package]]
 name = "ruviform-io-file"
 version = "0.1.0"
 source = "git+https://github.com/scarecrow173/ruviform.git#60519d022002566c737d53eb7994baef61b3cd4f"
@@ -1682,6 +1693,17 @@ dependencies = [
  "ruviform-rt",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "ruviform-video"
+version = "0.1.0"
+source = "git+https://github.com/scarecrow173/ruviform.git#60519d022002566c737d53eb7994baef61b3cd4f"
+dependencies = [
+ "ruviform-media-core",
+ "ruviform-media-io",
+ "ruviform-rt",
+ "ruviform-video-core",
 ]
 
 [[package]]
@@ -2135,6 +2157,7 @@ dependencies = [
  "ruviform-audio-plugin-bridge",
  "ruviform-exec",
  "ruviform-graph",
+ "ruviform-io-avi",
  "ruviform-io-symphonia",
  "ruviform-io-wav",
  "ruviform-media-core",
@@ -2146,6 +2169,8 @@ dependencies = [
  "ruviform-plugin-host",
  "ruviform-plugin-vst3",
  "ruviform-rt",
+ "ruviform-video",
+ "ruviform-video-core",
  "serde",
  "serde_json",
  "sha2 0.10.9",

@@ -17,6 +17,9 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 ruviform-media-core.workspace = true
+ruviform-io-avi = { git = "https://github.com/scarecrow173/ruviform.git" }
+ruviform-video = { git = "https://github.com/scarecrow173/ruviform.git" }
+ruviform-video-core = { git = "https://github.com/scarecrow173/ruviform.git" }
 ruviform-media-io.workspace = true
 ruviform-media-reader.workspace = true
 ruviform-io-symphonia.workspace = true
