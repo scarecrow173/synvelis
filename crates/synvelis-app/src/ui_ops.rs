@@ -2785,8 +2785,13 @@ fn projection_bind(
     }
 }
 
-fn projection_unbind(view: ViewInstanceId, window: WindowId) -> NativeSlotProjection {
+fn projection_unbind(
+    view: ViewInstanceId,
+    window: WindowId,
+    slot: SurfaceSlotId,
+) -> NativeSlotProjection {
     NativeSlotProjection::Unbind {
+        slot,
         view,
         window,
         key: PLUGIN_DOCK_SLOT_KEY.into(),
@@ -2807,7 +2812,7 @@ fn push_projection_transition(
     if let Some((window, slot)) = before
         && after != Some((window, slot))
     {
-        push_projection(queue, projection_unbind(view, window));
+        push_projection(queue, projection_unbind(view, window, slot));
     }
     if (force_bind || before != after)
         && let Some((window, slot)) = after
@@ -2940,9 +2945,9 @@ impl SynvelisApp {
                 let _ = dock.close(&mut self.ui.plugin_sessions, None);
             }
             if let Some(dock) = self.ui.plugin_docks.get_mut(&view) {
-                if let Some((window, _)) = dock.slot_binding() {
+                if let Some((window, slot)) = dock.slot_binding() {
                     let queue = Rc::clone(&self.ui.native_slot_projections);
-                    push_projection(&queue, projection_unbind(view, window));
+                    push_projection(&queue, projection_unbind(view, window, slot));
                 }
                 dock.notify_window_lost(&mut self.ui.plugin_sessions);
             }
@@ -4302,9 +4307,9 @@ impl SynvelisApp {
             let binding = dock.slot_binding();
             dock.close(sessions, host)
                 .map_err(|e| plugin_dock_err(&e))?;
-            if let Some((window, _)) = binding {
+            if let Some((window, slot)) = binding {
                 let queue = Rc::clone(&self.ui.native_slot_projections);
-                push_projection(&queue, projection_unbind(inst, window));
+                push_projection(&queue, projection_unbind(inst, window, slot));
             }
             dock.release_slot().map_err(|e| plugin_dock_err(&e))?;
             self.ui.plugin_docks.remove(&inst);
@@ -5336,13 +5341,13 @@ impl SynvelisApp {
         let after = dock.slot_binding();
         if relocated.is_ok() {
             push_projection_transition(&queue, inst, before, after, true);
-        } else if let Some((window, _)) = before {
+        } else if let Some((window, slot)) = before {
             // A failed re-parent intentionally keeps the old slot/lease
             // alive for editor survival, but the view itself already
             // moved or remounted away from that owner. Never rebind the
             // stale region as if the failed move had succeeded; the next
             // successful attach/open projects a fresh honest bind.
-            push_projection(&queue, projection_unbind(inst, window));
+            push_projection(&queue, projection_unbind(inst, window, slot));
         }
         if let Err(e) = relocated {
             tracing::warn!(view = inst.get(), error = %e, "plugin dock re-parent failed");
@@ -5362,8 +5367,8 @@ impl SynvelisApp {
         let Some(dock) = self.ui.plugin_docks.get_mut(&inst) else {
             return;
         };
-        if let Some((window, _)) = dock.slot_binding() {
-            push_projection(&queue, projection_unbind(inst, window));
+        if let Some((window, slot)) = dock.slot_binding() {
+            push_projection(&queue, projection_unbind(inst, window, slot));
         }
         let host = self.ui.plugin_editor_host.as_deref_mut();
         let sessions = &mut self.ui.plugin_sessions;
@@ -5587,9 +5592,9 @@ impl SynvelisApp {
             if let Some(inst) = parse_view_instance(view)
                 && let Some(dock) = self.ui.plugin_docks.get_mut(&inst)
             {
-                if let Some((window, _)) = dock.slot_binding() {
+                if let Some((window, slot)) = dock.slot_binding() {
                     let queue = Rc::clone(&self.ui.native_slot_projections);
-                    push_projection(&queue, projection_unbind(inst, window));
+                    push_projection(&queue, projection_unbind(inst, window, slot));
                 }
                 dock.notify_window_lost(&mut self.ui.plugin_sessions);
             }
