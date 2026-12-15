@@ -7818,6 +7818,7 @@ dependencies = [
  "ruviform-audio",
  "ruviform-audio-core",
  "ruviform-audio-plugin-bridge",
+ "ruviform-dsp",
  "ruviform-exec",
  "ruviform-graph",
  "ruviform-io-file",
