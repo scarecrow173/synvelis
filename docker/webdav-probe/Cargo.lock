@@ -2245,6 +2245,7 @@ dependencies = [
 name = "synvelis-workspace"
 version = "0.1.0"
 dependencies = [
+ "ruviform-audio-analysis",
  "ruviform-audio-core",
  "ruviform-graph",
  "ruviform-media-core",

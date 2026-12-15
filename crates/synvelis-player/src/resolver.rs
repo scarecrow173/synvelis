@@ -46,7 +46,11 @@ pub struct PreparedClip {
 /// mode — returning the reader plus its canonical format, declared
 /// frame count, and verified digest. Shared by [`prepare`] and
 /// [`canonical_format`] so both observe identical verification.
-pub(crate) fn open_verified(
+///
+/// # Errors
+/// Missing project references, blob or codec mismatch and all read errors
+/// are surfaced before the reader is returned. Non-RT control jobs only.
+pub fn open_verified(
     project: &Project,
     source_id: SourceId,
     media_root: &Path,
