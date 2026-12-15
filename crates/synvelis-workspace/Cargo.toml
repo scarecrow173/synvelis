@@ -19,6 +19,8 @@ synvelis-render = { path = "../synvelis-render" }
 synvelis-library = { path = "../synvelis-library" }
 ruviform-ui.workspace = true
 ruviform-media-core.workspace = true
+ruviform-video-core = { git = "https://github.com/scarecrow173/ruviform.git" }
+ruviform-video-proc = { git = "https://github.com/scarecrow173/ruviform.git" }
 ruviform-plugin-core.workspace = true
 ruviform-rt.workspace = true
 ruviform-viz.workspace = true
