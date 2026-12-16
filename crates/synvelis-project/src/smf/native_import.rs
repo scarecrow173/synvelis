@@ -14,6 +14,12 @@ use super::native_preview::{
 };
 use crate::{ContentDigest, MediaTimeValue, MidiTick, MusicalTick, ProjectPpqn, ppqn_in_range};
 
+mod plan;
+
+pub use plan::{
+    NativeSmfProjectIntent, NativeSmfProjectOrigin, NativeSmfProjectPlan, NativeSmfProjectPlanError,
+};
+
 /// Hard maximum input size for one opt-in preparation. A file reader should
 /// enforce it before reading a file into memory.
 pub const MAX_NATIVE_SMF_IMPORT_BYTES: usize = 1_048_576;
