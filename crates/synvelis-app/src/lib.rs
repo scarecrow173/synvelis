@@ -40,6 +40,7 @@ pub mod composition;
 pub mod credentials;
 pub mod engine;
 pub mod error;
+pub mod external_clock;
 pub mod host;
 mod library_jobs;
 pub mod library_provider;

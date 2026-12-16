@@ -237,3 +237,63 @@ impl TickTimeMapping {
             .map_err(|e| Error::Validation(format!("ppqn: {e:?}")))
     }
 }
+
+/// Insert or replace exactly one tempo point without touching signatures or
+/// other tempo events. A project revision CAS belongs to the caller's
+/// [`crate::Command`], not to this value.
+#[derive(Debug, Copy, Clone)]
+pub struct SetTempoAtTick {
+    /// Project tick at which the approved tempo takes effect.
+    pub tick: i64,
+    /// Approved milli-BPM (same bounds as a new tempo event).
+    pub bpm_milli: u32,
+}
+
+impl crate::Operation for SetTempoAtTick {
+    fn validate(&self, project: &crate::Project) -> Result<(), Error> {
+        if !(1..=999_999_999).contains(&self.bpm_milli) {
+            return Err(Error::Validation("tempo bpm_milli out of range".into()));
+        }
+        if project
+            .recording
+            .sessions
+            .values()
+            .any(|session| session.state == crate::SessionState::Open)
+        {
+            return Err(Error::Validation(
+                "cannot change tempo while a recording session is open".into(),
+            ));
+        }
+        if project.tempo_map.revision == u64::MAX {
+            return Err(Error::Validation("tempo map revision exhausted".into()));
+        }
+        Ok(())
+    }
+
+    fn apply(
+        &self,
+        project: &mut crate::Project,
+        _: &mut dyn crate::IdGenerator,
+    ) -> Result<(), Error> {
+        let map = &mut project.tempo_map;
+        let next_revision = map
+            .revision
+            .checked_add(1)
+            .ok_or_else(|| Error::Validation("tempo map revision exhausted".into()))?;
+        if let Some(event) = map
+            .tempo_events
+            .iter_mut()
+            .find(|event| event.tick == self.tick)
+        {
+            event.bpm_milli = self.bpm_milli;
+        } else {
+            map.tempo_events.push(TempoEventDto {
+                tick: self.tick,
+                bpm_milli: self.bpm_milli,
+            });
+        }
+        map.compile()?;
+        map.revision = next_revision;
+        Ok(())
+    }
+}

@@ -530,6 +530,7 @@ pub struct SynvelisApp {
     /// project session is replaced so a stale backend is never pumped
     /// against a retired input channel.
     pub(crate) live_midi_inputs: LiveMidiInputOwner,
+    pub(crate) external_clock: crate::external_clock::ExternalClock,
     /// Composition-registered plugin→host report drain handle
     /// (PC-C4 drain slice, synvelis#101) — `ui_pump` and
     /// [`Self::drain_control_reports`] drive one
@@ -692,6 +693,7 @@ impl SynvelisApp {
             routing_engine: None,
             product_routing_reattach_policy: None,
             live_midi_inputs: LiveMidiInputOwner::default(),
+            external_clock: crate::external_clock::ExternalClock::default(),
             control_report_drain: None,
             plugin_state_capture: None,
             composition_plugin_editor_host: false,
@@ -1223,6 +1225,7 @@ impl SynvelisApp {
     pub fn attach_routing_engine(&mut self, engine: SessionRoutingEngine) {
         self.routing_engine = Some(engine.clone());
         self.live_midi_inputs.clear();
+        self.external_clock.clear();
         self.control_report_drain = None;
         self.plugin_state_capture = None;
         self.clear_composition_plugin_editor_host();
@@ -1242,6 +1245,7 @@ impl SynvelisApp {
     pub fn attach_split_routing_control(&mut self, control: SessionRoutingControl) {
         self.routing_engine = None;
         self.live_midi_inputs.clear();
+        self.external_clock.clear();
         self.control_report_drain = None;
         self.plugin_state_capture = None;
         self.clear_composition_plugin_editor_host();
@@ -1740,6 +1744,7 @@ impl SynvelisApp {
         self.bundle_path = Some(path.to_string());
         self.routing_engine = None;
         self.live_midi_inputs.clear();
+        self.external_clock.clear();
         self.control_report_drain = None;
         self.plugin_state_capture = None;
         self.clear_composition_plugin_editor_host();
@@ -1834,6 +1839,7 @@ impl SynvelisApp {
         self.bundle_path = Some(path.to_string());
         self.routing_engine = None;
         self.live_midi_inputs.clear();
+        self.external_clock.clear();
         self.control_report_drain = None;
         self.plugin_state_capture = None;
         self.clear_composition_plugin_editor_host();
@@ -2758,7 +2764,7 @@ fn expected_revision_param(
 /// record disabled. The project layer never sees session state, so
 /// the precondition lives here; `what` names the attempted change
 /// in the rejection message.
-fn project_mutation_gate(session: &ProjectSession, what: &str) -> Result<(), ErrorBody> {
+pub(crate) fn project_mutation_gate(session: &ProjectSession, what: &str) -> Result<(), ErrorBody> {
     if session.transport().playing {
         return Err(invalid_params(format!(
             "transport is playing — stop transport before {what}"
