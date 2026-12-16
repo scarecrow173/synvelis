@@ -547,22 +547,12 @@ run = [
 ]
 
 [tasks.dev-ui]
-description = "開発ループ: ui/ を build して synvelis app を debug 起動(assets は live FS 読み)"
-depends = ["install-ui"]
-run = [
-  "node tools/sync-ruviform-ui.mjs --check",
-  "npm --prefix ui run build",
-  "cargo run -p synvelis-app --features webview --bin synvelis",
-]
+description = "開発用のSynvelis GPUI版を起動"
+depends = ["run-app-native"]
 
 [tasks.build-app]
-description = "本番 lane: ui/ build → synvelis-app release build(frontend dist 埋め込み)"
-depends = ["install-ui"]
-run = [
-  "node tools/sync-ruviform-ui.mjs --check",
-  "npm --prefix ui run build",
-  "cargo build -p synvelis-app --features webview --release --locked",
-]
+description = "Synvelis GPUI版をリリースビルド"
+run = "cargo build -p synvelis-app --features native --bin synvelis-native --release --locked"
 
 [tasks.test-msrv]
 description = "Compile and test under the declared MSRV toolchain"

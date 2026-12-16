@@ -83,7 +83,7 @@ fn mount_secondary_gpui(gui: &mut GpuiGuiTest, state: &MainScreenState) -> Windo
 }
 
 /// GPUI lane の pass 記録 — `ScenarioReport` は adapter 実測の
-/// `GpuiSimulated` + `{SemanticAction, MultiWindow}` を記録し、
+/// `GpuiSimulated` + `{SemanticAction, SemanticTextEntry, MultiWindow, SimulatedPointerOrKeyboard}` を記録し、
 /// semantic pass を実機・pixel pass へ昇格させない。
 fn assert_gpui_pass_report(
     gui: &GpuiGuiTest,
@@ -169,7 +169,7 @@ fn run_parity_suite<G: SemanticGuiTest>(
 /// adapter で pass する — seek/fader gesture parity、transport play
 /// invoke、Arrangement row select、4-tab 巡回、Inspector read-only。
 /// `ScenarioReport` は adapter 実測の `GpuiSimulated` +
-/// `{SemanticAction, MultiWindow}` を記録する。
+/// `{SemanticAction, SemanticTextEntry, MultiWindow, SimulatedPointerOrKeyboard}` を記録する。
 #[test]
 fn gpui_main_screen_scenarios_pass_with_declared_capabilities() {
     let state = screen_state();
@@ -949,4 +949,11 @@ fn gpui_script_editor_typed_failure_projection() {
     report.verdict = ScenarioVerdict::Pass;
     assert_eq!(report.driver, ScenarioDriver::GpuiSimulated);
     assert_honest_capabilities(&report);
+}
+
+#[test]
+fn gpui_project_inputs_emit_only_their_own_text() {
+    let mut gui = GpuiGuiTest::new();
+    let window = mount_main_gpui(&mut gui, &screen_state());
+    common::scenario::assert_bundle_inputs(&mut gui, window);
 }

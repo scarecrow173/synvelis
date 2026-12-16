@@ -12,7 +12,7 @@
 //! app is sealed; the logical `view_id` is the persisted identity,
 //! never the epoch.
 //!
-//! Startup order mirrors the `synvelis` (webview) entry: install the
+//! Startup installs the
 //! process-global logging subscriber first (SYN-OBS-01), then compose
 //! the app, open the main window through the driver, and run the loop.
 //! The driver's `WindowCapabilities` snapshot is logged verbatim —
@@ -21,7 +21,7 @@
 //! process never claims a native capability it does not have.
 //!
 //! Logging flags: `--log[=FILTER]`, `--log-file <DIR>`,
-//! `--log-format text|jsonl` — same contract as `synvelis`.
+//! `--log-format text|jsonl` — common logging options.
 //! Environment: `SYNVELIS_LOG`, `SYNVELIS_LOG_FILE`,
 //! `SYNVELIS_LOG_FORMAT`, `SYNVELIS_PROJECT_DIR`,
 //! `SYNVELIS_PLUGIN_ARTIFACTS` (sv#176 explicit plugin registry —
