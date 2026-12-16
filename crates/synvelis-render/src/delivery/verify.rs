@@ -3,7 +3,7 @@ use crate::{VerifiedOutput, reopen_check};
 use ruviform_audio::render::OutputFacts;
 use ruviform_audio_core::SampleFormat;
 use ruviform_io_file::SealedFile;
-use ruviform_io_wav::{BextTiming, Rf64PcmReader, parse_bext_timing};
+use ruviform_io_wav::{BextTiming, Rf64PcmReader};
 use ruviform_media_core::Fact;
 use ruviform_media_io::{Error, ErrorKind, Result};
 use sha2::{Digest, Sha256};
@@ -14,6 +14,26 @@ fn invalid() -> Error {
 }
 fn io(e: std::io::Error) -> Error {
     Error::with_source(ErrorKind::Io, e)
+}
+
+const TIME_ONLY_BEXT_CHUNK_SIZE: usize = 8 + 602;
+const TIME_REFERENCE_OFFSET: usize = 8 + 338;
+const TIME_ONLY_BEXT_AND_DATA_HEADER_SIZE: u64 = 8 + 602 + 8;
+
+// Our delivery profile permits exactly a fixed v0 bext and the approved
+// time reference. A generic timing parser correctly ignores other fields
+// in imported BWF, but sealed delivery must not carry unapproved metadata.
+fn read_time_only_bext(mut source: impl Read, time_reference: u64) -> Result<()> {
+    let mut actual = [0; TIME_ONLY_BEXT_CHUNK_SIZE];
+    source.read_exact(&mut actual).map_err(io)?;
+    let mut expected = [0; TIME_ONLY_BEXT_CHUNK_SIZE];
+    expected[..8].copy_from_slice(b"bext\x5a\x02\0\0");
+    expected[TIME_REFERENCE_OFFSET..TIME_REFERENCE_OFFSET + 8]
+        .copy_from_slice(&time_reference.to_le_bytes());
+    if actual != expected {
+        return Err(invalid());
+    }
+    Ok(())
 }
 
 impl Delivery {
@@ -27,7 +47,17 @@ impl Delivery {
         }
     }
 
-    fn rf64_hash(&self, source: impl Read + Seek, facts: &OutputFacts) -> Result<Sha256> {
+    fn rf64_hash(&self, mut source: impl Read + Seek, facts: &OutputFacts) -> Result<Sha256> {
+        if let Some(reference) = self.recipe.broadcast.time_reference {
+            let bext = self
+                .plan
+                .header_bytes
+                .checked_sub(TIME_ONLY_BEXT_AND_DATA_HEADER_SIZE)
+                .ok_or_else(invalid)?;
+            source.seek(SeekFrom::Start(bext)).map_err(io)?;
+            read_time_only_bext(&mut source, reference)?;
+            source.rewind().map_err(io)?;
+        }
         let mut reader = Rf64PcmReader::open(source, 64 * 1024)?;
         let info = *reader.facts();
         if info.start != 0
@@ -75,14 +105,8 @@ impl Delivery {
         {
             return Err(invalid());
         }
-        if self.recipe.broadcast.time_reference.is_some() {
-            let mut bext = [0; 610];
-            source.read_exact(&mut bext).map_err(io)?;
-            if &bext[..8] != b"bext\x5a\x02\0\0"
-                || !self.matches_time(Fact::Known(parse_bext_timing(&bext[8..], 602)?))
-            {
-                return Err(invalid());
-            }
+        if let Some(reference) = self.recipe.broadcast.time_reference {
+            read_time_only_bext(&mut source, reference)?;
         }
         let mut data = [0; 8];
         source.read_exact(&mut data).map_err(io)?;
