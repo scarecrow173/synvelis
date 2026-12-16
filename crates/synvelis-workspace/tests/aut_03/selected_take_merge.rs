@@ -1,0 +1,592 @@
+//! V2 finite selected-take merge through the real project session.
+
+use synvelis_project::{Error, evaluate_control};
+use synvelis_workspace::ControlSession;
+use synvelis_workspace::control::takes::{
+    AutomationTakeLimits,
+    merge::{AutomationMergeError as Refusal, PreparedAutomationMerge},
+};
+
+use super::{
+    AutomationLaneId, AutomationMode, AutomationRegion, BeatPoint, BeatRange, ClockAnchor,
+    ClockDomainId, ClockEpochId, ConflictPolicy, CounterIdGenerator, EngineFrame, Interpolation,
+    LoopPassId, ParameterTargetId, Project, ProjectController, ProjectOp, RecordingTransactionId,
+    TimeBase, TimestampProvenance, WriteArm, Ws, add_automation_lane, add_track_target, advance,
+    apply, bp, fresh_ws, open_recording, pt, write,
+};
+
+fn region(
+    ws: &mut Ws,
+    lane: AutomationLaneId,
+    (first, last): (i64, i64),
+    interpolation: Interpolation,
+    points: &[(i64, f64)],
+) {
+    apply(
+        ws,
+        ProjectOp::WriteAutomationRegion {
+            lane,
+            region: AutomationRegion {
+                range: BeatRange::try_new(bp(first), bp(last)).unwrap(),
+                interpolation,
+                points: points
+                    .iter()
+                    .map(|&(pos, value)| pt(bp(pos), value))
+                    .collect(),
+            },
+            policy: ConflictPolicy::Reject,
+        },
+    );
+}
+
+fn begin(ws: &mut Ws) {
+    ws.session_mut()
+        .control_with(|c, p| c.set_loop(p, Some((bp(0), bp(4)))))
+        .unwrap();
+    ws.session_mut()
+        .control_with(ControlSession::transport_play);
+    ws.session_mut()
+        .control_begin_automation_takes(AutomationTakeLimits::new(4, 1024).unwrap())
+        .unwrap();
+}
+
+fn gesture(ws: &mut Ws, target: ParameterTargetId, first: f64, last: (BeatPoint, f64)) {
+    let rev = ws.session().revision();
+    ws.session_mut()
+        .control_with(|c, p| c.gesture_begin(p, target, bp(1), rev))
+        .unwrap();
+    let session = ws.session_mut();
+    session
+        .control_mut()
+        .gesture_update(target, bp(1), first)
+        .unwrap();
+    session
+        .control_mut()
+        .gesture_update(target, last.0, last.1)
+        .unwrap();
+    session.control_gesture_end(target).unwrap();
+}
+
+fn retain(ws: &mut Ws, id: RecordingTransactionId) {
+    assert!(advance(ws, 4).wrapped);
+    ws.session_mut().control_retain_automation_take(id).unwrap();
+}
+
+fn select(ws: &mut Ws, id: RecordingTransactionId) {
+    ws.session_mut()
+        .control_mut()
+        .select_automation_take(id)
+        .unwrap();
+}
+
+fn stop(ws: &mut Ws) {
+    ws.session_mut()
+        .control_with(ControlSession::transport_stop);
+}
+
+fn preview(ws: &mut Ws) -> PreparedAutomationMerge {
+    ws.session_mut()
+        .control_prepare_selected_automation_merge()
+        .unwrap()
+}
+
+fn ready() -> (
+    Ws,
+    ParameterTargetId,
+    AutomationLaneId,
+    [RecordingTransactionId; 2],
+) {
+    let mut ws = fresh_ws();
+    let (_, target) = add_track_target(&mut ws, "recorded", 0.4);
+    let lane = add_automation_lane(&mut ws, target);
+    begin(&mut ws);
+    let mut ids = [RecordingTransactionId(0); 2];
+    for (id, values) in ids.iter_mut().zip([[0.2, 0.3], [0.7, 0.9]]) {
+        *id = open_recording(&mut ws, target, lane, AutomationMode::Touch);
+        gesture(&mut ws, target, values[0], (bp(2), values[1]));
+        retain(&mut ws, *id);
+    }
+    select(&mut ws, ids[0]);
+    stop(&mut ws);
+    (ws, target, lane, ids)
+}
+
+struct ThreePasses {
+    ws: Ws,
+    target: ParameterTargetId,
+    destination: AutomationLaneId,
+    sibling: AutomationLaneId,
+    unrelated: AutomationLaneId,
+    middle: RecordingTransactionId,
+}
+
+fn take_fixture() -> ThreePasses {
+    let mut ws = fresh_ws();
+    let (_, target) = add_track_target(&mut ws, "recorded", 0.4);
+    let destination = add_automation_lane(&mut ws, target);
+    let sibling = add_automation_lane(&mut ws, target);
+    region(
+        &mut ws,
+        sibling,
+        (0, 5),
+        Interpolation::Step,
+        &[(0, 0.125), (1, 0.25), (3, 0.375)],
+    );
+    region(
+        &mut ws,
+        sibling,
+        (5, 10),
+        Interpolation::Linear,
+        &[(5, 0.5), (8, 0.875)],
+    );
+    let (_, untouched) = add_track_target(&mut ws, "unrelated", 0.6);
+    let unrelated = add_automation_lane(&mut ws, untouched);
+    region(
+        &mut ws,
+        unrelated,
+        (0, 5),
+        Interpolation::Step,
+        &[(0, 0.25)],
+    );
+    apply(
+        &mut ws,
+        ProjectOp::RegisterAsset {
+            digest: "automation-fixture-audio".into(),
+        },
+    );
+    let asset_id = *ws.session().project().assets.keys().next().unwrap();
+    apply(
+        &mut ws,
+        ProjectOp::RegisterSource {
+            asset_id,
+            content_digest: "automation-fixture-audio".into(),
+        },
+    );
+    begin(&mut ws);
+    let mut ids = Vec::new();
+    for [first, last] in [[0.1, 0.15], [0.7, 0.9], [0.3, 0.35]] {
+        let id = open_recording(&mut ws, target, destination, AutomationMode::Touch);
+        gesture(&mut ws, target, first, (bp(2), last));
+        retain(&mut ws, id);
+        ids.push(id);
+    }
+    ThreePasses {
+        ws,
+        target,
+        destination,
+        sibling,
+        unrelated,
+        middle: ids[1],
+    }
+}
+
+#[test]
+fn aut_f01_selected_middle_take_writes_exact_rows_and_one_undo() {
+    let ThreePasses {
+        mut ws,
+        target,
+        destination,
+        sibling,
+        unrelated,
+        middle,
+    } = take_fixture();
+
+    assert_eq!(
+        ws.session_mut()
+            .control_prepare_selected_automation_merge()
+            .unwrap_err(),
+        Refusal::NoSelection
+    );
+    select(&mut ws, middle);
+    assert_eq!(
+        ws.session_mut()
+            .control_prepare_selected_automation_merge()
+            .unwrap_err(),
+        Refusal::Busy
+    );
+    stop(&mut ws);
+    let before = ws.session().project().clone();
+    let revision = ws.session().revision();
+    let builds = ws.session().engine().graph_builds();
+    let originals = ws
+        .session()
+        .control()
+        .retained_automation_takes()
+        .unwrap()
+        .passes()
+        .clone();
+    let declined = preview(&mut ws);
+    assert!(
+        ws.session_mut()
+            .control_cancel_selected_automation_merge(&declined)
+    );
+    let candidate = preview(&mut ws);
+    let plan = candidate.preview();
+    let exact_end = bp(2)
+        .checked_add(BeatPoint::new(1, u32::MAX).unwrap())
+        .unwrap();
+    let range = BeatRange::try_new(bp(1), exact_end).unwrap();
+    assert_eq!(
+        (plan.take, plan.pass, plan.revision),
+        (middle, LoopPassId(2), revision)
+    );
+    assert_preview_writes(plan, target, destination, sibling, range);
+    assert_unchanged(&ws, &before, revision, builds);
+
+    let receipt = ws
+        .session_mut()
+        .control_confirm_selected_automation_merge(&candidate)
+        .unwrap();
+    assert_eq!(
+        (receipt.take, receipt.pass, receipt.revision.0),
+        (middle, LoopPassId(2), revision.0 + 1)
+    );
+    let after = ws.session().project().clone();
+    assert_eq!(ws.session().engine().graph_builds(), builds + 1);
+    assert_eq!(
+        ws.session().engine().last_built_revision(),
+        receipt.revision
+    );
+    assert_project_effect(&before, &after, destination, unrelated, target, range);
+    assert_eq!(
+        ws.session()
+            .control()
+            .retained_automation_takes()
+            .unwrap()
+            .passes(),
+        &originals
+    );
+    assert_retired(&mut ws, &candidate);
+    assert!(ws.session_mut().undo().unwrap());
+    assert_eq!(ws.session().project(), &before);
+    assert_eq!(ws.session().engine().graph_builds(), builds + 2);
+    assert_retired(&mut ws, &candidate);
+    assert!(ws.session_mut().redo().unwrap());
+    assert_eq!(ws.session().project(), &after);
+    assert_eq!(ws.session().engine().graph_builds(), builds + 3);
+    assert_eq!(
+        ws.session()
+            .control()
+            .retained_automation_takes()
+            .unwrap()
+            .passes(),
+        &originals
+    );
+}
+
+fn assert_preview_writes(
+    plan: &synvelis_workspace::control::takes::merge::AutomationMergePreview,
+    target: ParameterTargetId,
+    destination: AutomationLaneId,
+    sibling: AutomationLaneId,
+    range: BeatRange,
+) {
+    let [planned] = &plan.writes[..] else {
+        panic!("one lane")
+    };
+    let [impact] = &planned.impacts[..] else {
+        panic!("one overlapping sibling region")
+    };
+    assert_eq!(
+        (
+            planned.target,
+            planned.lane,
+            planned.range,
+            planned.point_count
+        ),
+        (target, destination, range, 2)
+    );
+    assert_eq!(
+        (impact.lane, impact.overlap, impact.replaced_points),
+        (sibling, range, 1)
+    );
+}
+
+fn assert_project_effect(
+    before: &Project,
+    after: &Project,
+    destination: AutomationLaneId,
+    unrelated: AutomationLaneId,
+    target: ParameterTargetId,
+    range: BeatRange,
+) {
+    let written = after.control.lanes[&destination]
+        .regions
+        .iter()
+        .find(|r| r.range == range)
+        .unwrap();
+    assert_eq!(written.points, vec![pt(bp(1), 0.7), pt(bp(2), 0.9)]);
+    assert_eq!(written.interpolation, Interpolation::Linear);
+    assert_eq!(
+        after.control.lanes[&unrelated],
+        before.control.lanes[&unrelated]
+    );
+    assert_eq!(after.sources, before.sources);
+    assert_eq!(after.assets, before.assets);
+    assert_eq!(after.recording, before.recording);
+    assert_eq!(synvelis_project::control::detect_conflicts(after), []);
+    for at in [bp(0), range.end(), bp(3), bp(6), bp(8)] {
+        assert_eq!(
+            evaluate_control(after, target, at, None)
+                .unwrap()
+                .reference
+                .to_bits(),
+            evaluate_control(before, target, at, None)
+                .unwrap()
+                .reference
+                .to_bits(),
+            "outside candidate at {at}",
+        );
+    }
+}
+
+fn assert_unchanged(
+    ws: &Ws,
+    project: &Project,
+    revision: synvelis_project::ProjectRevision,
+    builds: u64,
+) {
+    assert_eq!(ws.session().project(), project);
+    assert_eq!(ws.session().revision(), revision);
+    assert_eq!(ws.session().engine().graph_builds(), builds);
+}
+
+fn assert_retired(ws: &mut Ws, candidate: &PreparedAutomationMerge) {
+    let before = ws.session().project().clone();
+    let revision = ws.session().revision();
+    let builds = ws.session().engine().graph_builds();
+    assert_eq!(
+        ws.session_mut()
+            .control_confirm_selected_automation_merge(candidate),
+        Err(Refusal::RetiredApproval)
+    );
+    assert_unchanged(ws, &before, revision, builds);
+}
+
+#[test]
+fn aut_f01_foreign_superseded_and_finished_tickets_never_write() {
+    let (mut a, _, _, ids) = ready();
+    let (mut b, _, _, _) = ready();
+    let a_ticket = preview(&mut a);
+    let b_ticket = preview(&mut b);
+    assert_eq!(
+        (
+            a_ticket.preview().project,
+            a_ticket.preview().take,
+            a_ticket.preview().revision
+        ),
+        (
+            b_ticket.preview().project,
+            b_ticket.preview().take,
+            b_ticket.preview().revision
+        )
+    );
+    assert_retired(&mut b, &a_ticket);
+    assert!(
+        !b.session_mut()
+            .control_cancel_selected_automation_merge(&a_ticket)
+    );
+    b.session_mut()
+        .control_confirm_selected_automation_merge(&b_ticket)
+        .unwrap();
+
+    select(&mut a, ids[1]);
+    select(&mut a, ids[0]);
+    assert_retired(&mut a, &a_ticket);
+    let candidate = preview(&mut a);
+    let next = preview(&mut a);
+    assert_retired(&mut a, &candidate);
+    assert!(
+        a.session_mut()
+            .control_mut()
+            .finish_automation_take_collection()
+            .is_some()
+    );
+    assert_retired(&mut a, &next);
+}
+
+#[test]
+fn aut_f01_latest_revision_is_not_an_implicit_rebase() {
+    let (mut ws, _, _, _) = ready();
+    let take = preview(&mut ws);
+    let captured = ws.session().revision();
+    let before = ws.session().project().clone();
+    let current = apply(
+        &mut ws,
+        ProjectOp::SetProjectName {
+            name: "foreign change".into(),
+        },
+    );
+    assert_retired(&mut ws, &take);
+    assert_eq!(
+        ws.session_mut()
+            .control_prepare_selected_automation_merge()
+            .unwrap_err(),
+        Refusal::RevisionConflict { captured, current }
+    );
+    assert!(ws.session_mut().undo().unwrap());
+    assert_eq!(ws.session().project(), &before);
+    assert!(ws.session().revision() > captured);
+    assert_retired(&mut ws, &take);
+}
+
+#[test]
+fn aut_f01_same_revision_controller_replacement_retires_candidate() {
+    let (mut ws, _, _, _) = ready();
+    let candidate = preview(&mut ws);
+    let mut replacement = ws.session().project().clone();
+    replacement.name = "controller replacement".into();
+    let revision = ws.session().revision();
+    let generator = Box::new(CounterIdGenerator::new(replacement.id_watermark));
+    *ws.session_mut().controller_mut() =
+        ProjectController::new_at_revision(replacement, revision, generator);
+    assert_retired(&mut ws, &candidate);
+    assert_eq!(
+        ws.session_mut()
+            .control_prepare_selected_automation_merge()
+            .unwrap_err(),
+        Refusal::ContextChanged
+    );
+}
+
+#[test]
+fn aut_f01_clock_or_loop_changes_reject_old_approval() {
+    let (mut ws, _, _, _) = ready();
+    let initial = preview(&mut ws);
+    ws.session_mut()
+        .control_with(|c, p| c.set_loop(p, Some((bp(0), bp(5)))))
+        .unwrap();
+    assert_retired(&mut ws, &initial);
+    assert_eq!(
+        ws.session_mut()
+            .control_prepare_selected_automation_merge()
+            .unwrap_err(),
+        Refusal::ContextChanged
+    );
+    ws.session_mut()
+        .control_with(|c, p| c.set_loop(p, Some((bp(0), bp(4)))))
+        .unwrap();
+    let prepare_again = preview(&mut ws);
+    let epoch = ClockEpochId::new(81);
+    let time_base = TimeBase::COMMON_90K;
+    let anchor = ClockAnchor {
+        domain: ClockDomainId::MONOTONIC,
+        stamp_ticks: 0,
+        stamp_base: time_base,
+        frame: EngineFrame::new(epoch, 0),
+        calibration: TimestampProvenance::Carried,
+    };
+    ws.session_mut()
+        .control_with(|c, p| c.install_clock_anchor(p, anchor));
+    assert_retired(&mut ws, &prepare_again);
+    assert_eq!(
+        ws.session_mut()
+            .control_prepare_selected_automation_merge()
+            .unwrap_err(),
+        Refusal::ContextChanged
+    );
+}
+
+#[test]
+fn aut_f01_one_ambiguous_lane_refuses_the_entire_selected_take() {
+    let mut ws = fresh_ws();
+    let (_, a) = add_track_target(&mut ws, "one batch", 0.4);
+    let a_lane = add_automation_lane(&mut ws, a);
+    let (_, b) = add_track_target(&mut ws, "two deliveries", 0.4);
+    let b_lane = add_automation_lane(&mut ws, b);
+    begin(&mut ws);
+    ws.session_mut()
+        .control_with(|c, p| c.bind_write_lane(p, b, b_lane))
+        .unwrap();
+    ws.session_mut()
+        .control_with(|c, p| c.set_mode(p, b, AutomationMode::Touch))
+        .unwrap();
+    ws.session_mut()
+        .control_with(|c, p| c.set_arm(p, b, WriteArm::Armed))
+        .unwrap();
+    let id = open_recording(&mut ws, a, a_lane, AutomationMode::Touch);
+    gesture(&mut ws, a, 0.6, (bp(2), 0.8));
+    write(&mut ws, b, 0, 0.2);
+    write(&mut ws, b, 3, 0.5);
+    retain(&mut ws, id);
+    select(&mut ws, id);
+    stop(&mut ws);
+    let before = ws.session().project().clone();
+    let rev = ws.session().revision();
+    let builds = ws.session().engine().graph_builds();
+    let tx = ws
+        .session()
+        .control()
+        .retained_automation_takes()
+        .unwrap()
+        .selected()
+        .unwrap()
+        .clone();
+    assert_eq!(
+        (tx.deliveries[&a_lane].len(), tx.deliveries[&b_lane].len()),
+        (1, 2)
+    );
+    assert_eq!(
+        ws.session_mut()
+            .control_prepare_selected_automation_merge()
+            .unwrap_err(),
+        Refusal::UnsupportedCoverage
+    );
+    assert_unchanged(&ws, &before, rev, builds);
+    assert_eq!(
+        ws.session()
+            .control()
+            .retained_automation_takes()
+            .unwrap()
+            .selected(),
+        Some(&tx)
+    );
+}
+
+#[test]
+fn aut_f01_unrepresentable_end_and_held_tail_fail_closed() {
+    for held in [false, true] {
+        let mut ws = fresh_ws();
+        let (_, target) = add_track_target(&mut ws, "recorded", 0.4);
+        let lane = add_automation_lane(&mut ws, target);
+        begin(&mut ws);
+        let mode = if held {
+            AutomationMode::Write
+        } else {
+            AutomationMode::Touch
+        };
+        let id = open_recording(&mut ws, target, lane, mode);
+        if held {
+            write(&mut ws, target, 1, 0.75);
+        } else {
+            let fractional = BeatPoint::new(5, 4).unwrap();
+            assert_eq!(
+                fractional.checked_add(BeatPoint::new(1, u32::MAX).unwrap()),
+                Err(Error::Overflow)
+            );
+            gesture(&mut ws, target, 0.25, (fractional, 0.75));
+        }
+        retain(&mut ws, id);
+        select(&mut ws, id);
+        stop(&mut ws);
+        let tx = ws
+            .session()
+            .control()
+            .retained_automation_takes()
+            .unwrap()
+            .selected()
+            .unwrap();
+        assert_eq!(tx.deliveries[&lane].len(), 1);
+        assert_eq!(tx.coverage_end.contains_key(&lane), held);
+        let before = ws.session().project().clone();
+        let rev = ws.session().revision();
+        let builds = ws.session().engine().graph_builds();
+        assert_eq!(
+            ws.session_mut()
+                .control_prepare_selected_automation_merge()
+                .unwrap_err(),
+            Refusal::UnsupportedCoverage
+        );
+        assert_unchanged(&ws, &before, rev, builds);
+    }
+}
