@@ -826,8 +826,15 @@ fn ppqn_round_policy_applies_declared_rounding() {
 /// A project seeded with an inexact musical position (anchor tick 1
 /// = 1/960 beat) for the policy tests above.
 fn seeded_inexact() -> (ProjectController, Seeded) {
+    seeded_with_clip_anchor(1, 960)
+}
+
+fn seeded_with_clip_anchor(anchor: i64, ppqn: u32) -> (ProjectController, Seeded) {
     let (project, mut s) = seeded_project();
     let mut c = controller(project);
+    if ppqn != 960 {
+        apply(&mut c, ppqn_op(960, ppqn, PpqnConversionPolicy::Exact));
+    }
     let lane = s.lane_id;
     apply(
         &mut c,
@@ -835,8 +842,8 @@ fn seeded_inexact() -> (ProjectController, Seeded) {
             lane_id: lane,
             source_id: SourceId::new(5),
             placement: ClipPlacement {
-                anchor: TimeAnchor::Musical(MusicalTick::new(1)),
-                extent: ClipExtent::Musical(MusicalDuration::new(960).unwrap()),
+                anchor: TimeAnchor::Musical(MusicalTick::new(anchor)),
+                extent: ClipExtent::Musical(MusicalDuration::new(i64::from(ppqn)).unwrap()),
             },
             playback: ClipPlayback {
                 source_region: SourceRange::try_new(
@@ -1478,4 +1485,156 @@ fn preview_ppqn_reports_inexact_punch_marks() {
     assert_eq!(preview.inexact[0].projected, Some(1));
     assert!(preview.applies);
     assert_eq!(c.live().ppqn, ProjectPpqn(960), "preview is read-only");
+}
+
+#[test]
+fn ppqn_owner_vector_one_seventh_preserves_project_wire_and_requires_explicit_projection() {
+    let seventh = BeatPoint::new(1, 7).unwrap();
+    let (mut c, _) = seeded();
+    let lane = *c.live().control.lanes.keys().last().unwrap();
+    let mut region = c.live().control.lanes[&lane].regions[0].clone();
+    region.points[0].pos = seventh;
+    apply(
+        &mut c,
+        ProjectOp::WriteAutomationRegion {
+            lane,
+            region,
+            policy: ConflictPolicy::Replace,
+        },
+    );
+    let stored = |project: &Project| project.control.lanes[&lane].regions[0].points[0].pos;
+    assert_eq!(stored(c.live()), seventh);
+    let mut store = InMemoryStore::new();
+    for grid in [960, 1_000] {
+        if grid != 960 {
+            apply(&mut c, ppqn_op(960, grid, PpqnConversionPolicy::Exact));
+        }
+        c.save(&mut store).unwrap();
+        let name = store.head().unwrap().unwrap();
+        let bytes = store.read_snapshot(&name).unwrap();
+        let envelope: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let lane_key = lane.to_tagged();
+        assert_eq!(envelope["project"]["ppqn"], serde_json::json!(grid));
+        assert_eq!(
+            envelope["project"]["control"]["lanes"][lane_key.as_str()]["regions"][0]["points"][0]["pos"],
+            serde_json::json!({"num": 1, "den": 7})
+        );
+
+        let mut loaded = controller(Project::new(ProjectId::new(0), "reload"));
+        loaded.load(&store).unwrap();
+        assert_eq!(stored(loaded.live()), seventh);
+    }
+    assert!(c.undo().unwrap());
+    assert_eq!(c.live().ppqn, ProjectPpqn(960));
+    assert_eq!(stored(c.live()), seventh);
+    assert!(c.redo().unwrap());
+    assert_eq!(c.live().ppqn, ProjectPpqn(1_000));
+    assert_eq!(stored(c.live()), seventh);
+
+    // A different authored integer site asserts the projection of exactly
+    // 1/7 beat to 960: 960 = 137 * 7 + 1, not an integer target tick.
+    let (mut c, ids) = seeded_with_clip_anchor(1, 7);
+    let exact = PpqnConversionPolicy::Exact;
+    assert_owner_anchor_preview(&c, ids.clip_musical, 1, 960, exact, None);
+    rejected(&mut c, ppqn_op(7, 960, exact));
+    for (rounding, tick) in [(Rounding::Floor, 137), (Rounding::Ceil, 138)] {
+        let (mut c, ids) = seeded_with_clip_anchor(1, 7);
+        let policy = PpqnConversionPolicy::Round(rounding);
+        assert_owner_anchor_preview(&c, ids.clip_musical, 1, 960, policy, Some(tick));
+        apply(&mut c, ppqn_op(7, 960, policy));
+        assert_eq!(
+            c.live().clips[&ids.clip_musical].placement.anchor,
+            TimeAnchor::Musical(MusicalTick::new(tick))
+        );
+    }
+}
+
+#[test]
+fn ppqn_owner_vector_negative_half_tick_uses_euclidean_floor_and_ceil() {
+    let (mut c, ids) = seeded_with_clip_anchor(-1, 960);
+    let exact = PpqnConversionPolicy::Exact;
+    assert_owner_anchor_preview(&c, ids.clip_musical, -1, 480, exact, None);
+    rejected(&mut c, ppqn_op(960, 480, exact));
+
+    // -1 * 480 / 960 = -1/2: negative floor is not truncation toward zero.
+    for (rounding, tick) in [(Rounding::Floor, -1), (Rounding::Ceil, 0)] {
+        let (mut c, ids) = seeded_with_clip_anchor(-1, 960);
+        let policy = PpqnConversionPolicy::Round(rounding);
+        assert_owner_anchor_preview(&c, ids.clip_musical, -1, 480, policy, Some(tick));
+        apply(&mut c, ppqn_op(960, 480, policy));
+        assert_eq!(
+            c.live().clips[&ids.clip_musical].placement.anchor,
+            TimeAnchor::Musical(MusicalTick::new(tick))
+        );
+    }
+}
+
+fn assert_owner_anchor_preview(
+    c: &ProjectController,
+    clip: ClipId,
+    origin: i64,
+    target: u32,
+    policy: PpqnConversionPolicy,
+    expected: Option<i64>,
+) {
+    let before = c.live().clone();
+    let revision = c.live_revision();
+    let preview = preview_ppqn(c.live(), target, policy).unwrap();
+    assert_eq!(preview.overflow_sites, Vec::new());
+    assert!(!preview.exact_ok);
+    assert!(preview.round_ok);
+    assert_eq!(preview.applies, expected.is_some());
+    assert_eq!(preview.inexact.len(), 1);
+    let site = &preview.inexact[0];
+    assert_eq!(site.kind, "clip_anchor");
+    assert_eq!(site.instance, clip.to_tagged());
+    assert_eq!(site.tick, origin);
+    assert_eq!(site.projected, expected);
+    assert_eq!(c.live_revision(), revision);
+    assert_eq!(c.live(), &before);
+}
+
+#[test]
+fn ppqn_owner_vector_lattice_counts_classify_every_tempo_site() {
+    let mut project = Project::new(ProjectId::new(0), "lattice");
+    // Distinct sorted tick anchors, identical tempo: valid old grid with
+    // exact constant rational beat→seconds slope, not accumulating an
+    // arbitrary sequence of unrelated rational tempo denominators.
+    project.tempo_map.tempo_events = (0..960)
+        .map(|tick| TempoEventDto {
+            tick,
+            bpm_milli: 120_000,
+        })
+        .collect();
+    let _source_map = project.tempo_map.compile().unwrap();
+    project.validate_references().unwrap();
+    let before = project.clone();
+
+    // The old denominator is 960. Exact grid intersections count
+    // gcd(960, target) over a full period 0..960, independently of the
+    // PPQN code under test. This is not an SMF export rounding report.
+    for (target, exact_count) in [(480, 480), (1_000, 40), (1_440, 480)] {
+        let expected_inexact: Vec<_> = (0_i64..960)
+            .filter(|tick| (tick * i64::from(target)) % 960 != 0)
+            .collect();
+        assert_eq!(960 - expected_inexact.len(), exact_count);
+        let preview = preview_ppqn(&project, target, PpqnConversionPolicy::Exact).unwrap();
+        assert_eq!(
+            preview.site_count,
+            960 + project.tempo_map.signature_events.len()
+        );
+        assert_eq!(preview.overflow_sites, Vec::new());
+        assert!(!preview.exact_ok);
+        assert!(!preview.applies);
+        assert_eq!(preview.inexact.len(), 960 - exact_count);
+        assert!(
+            preview
+                .inexact
+                .iter()
+                .all(|site| site.kind == "tempo_event" && site.projected.is_none())
+        );
+        let found: Vec<_> = preview.inexact.iter().map(|site| site.tick).collect();
+        assert_eq!(found, expected_inexact, "inexact lattice @ {target}");
+    }
+    assert_eq!(project, before);
 }
