@@ -13,7 +13,7 @@ const lanes = {
 };
 const runner = "tim04-l1-plugin-runner";
 
-function run(args, env, capture = false) {
+export function run(args, env, capture = false) {
   const result = spawnSync("cargo", args, {
     cwd: root, env, encoding: "utf8", stdio: ["ignore", capture ? "pipe" : "inherit", "inherit"],
     maxBuffer: 32 * 1024 * 1024,
@@ -23,7 +23,7 @@ function run(args, env, capture = false) {
   return result.stdout;
 }
 
-function build(args) {
+export function build(args) {
   return run(["build", "--locked", "--message-format=json-render-diagnostics", ...args], process.env, true)
     .split(/\r?\n/u).filter(Boolean).map((s) => JSON.parse(s))
     .filter((m) => m.reason === "compiler-artifact");

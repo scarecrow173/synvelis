@@ -355,7 +355,7 @@ env = { CARGO_INCREMENTAL = '{% if env.MISE_ENV is defined and env.MISE_ENV == "
 
 [tasks.test-full]
 description = "Workspace-wide test; dev profile locally, CI Cargo profile when MISE_ENV=ci"
-run = 'cargo test --workspace --locked{% if env.MISE_ENV is defined and env.MISE_ENV == "ci" %} --profile ci{% endif %}'
+run = 'node tools/run-fixture-test.mjs workspace{% if env.MISE_ENV is defined and env.MISE_ENV == "ci" %} ci{% endif %}'
 env = { CARGO_INCREMENTAL = '{% if env.MISE_ENV is defined and env.MISE_ENV == "ci" %}0{% else %}{{ env.CARGO_INCREMENTAL | default(value="1") }}{% endif %}' }
 
 [tasks.build-full]
@@ -505,7 +505,7 @@ env = { CARGO_INCREMENTAL = '{% if env.MISE_ENV is defined and env.MISE_ENV == "
 
 [tasks.test-app-gpui]
 description = "synvelis-app gpui-test feature テスト(GPUI-simulated scenario lane)"
-run = 'cargo test -p synvelis-app --features gpui-test{% if env.MISE_ENV is defined and env.MISE_ENV == "ci" %} --profile ci{% endif %}'
+run = 'node tools/run-fixture-test.mjs app-gpui{% if env.MISE_ENV is defined and env.MISE_ENV == "ci" %} ci{% endif %}'
 env = { CARGO_INCREMENTAL = '{% if env.MISE_ENV is defined and env.MISE_ENV == "ci" %}0{% else %}{{ env.CARGO_INCREMENTAL | default(value="1") }}{% endif %}' }
 
 # synvelis-app `uitest` feature lane (Issue #600 stage 1 slice 1,
@@ -561,7 +561,7 @@ run = "cargo build -p synvelis-app --features native --bin synvelis-native --rel
 
 [tasks.test-msrv]
 description = "Compile and test under the declared MSRV toolchain"
-run = 'mise exec rust@1.100.0 -- cargo test --workspace --locked{% if env.MISE_ENV is defined and env.MISE_ENV == "ci" %} --profile ci{% endif %}'
+run = 'mise exec rust@1.100.0 -- node tools/run-fixture-test.mjs workspace{% if env.MISE_ENV is defined and env.MISE_ENV == "ci" %} ci{% endif %}'
 env = { CARGO_INCREMENTAL = '{% if env.MISE_ENV is defined and env.MISE_ENV == "ci" %}0{% else %}{{ env.CARGO_INCREMENTAL | default(value="1") }}{% endif %}' }
 
 # Issue #601 D-layer formal verification slice 1: journal wire codec

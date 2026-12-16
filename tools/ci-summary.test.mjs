@@ -9,6 +9,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { evaluateGate, expectedJobs, verifySha } from "./ci-summary.mjs";
+import { runFixtureTest } from "./run-fixture-test.mjs";
 
 const REQUIRED_LEG_NAMES = [
   "verify (ubuntu-latest)", "verify (windows-latest)",
@@ -414,8 +415,14 @@ describe("CI workflow: Linux-only shared lint with native OS-L1 coverage", () =>
     const lane = job("msrv-verify");
     assert.ok(lane.includes("mise install --locked rust git-lfs") && lane.includes("run: mise run test-msrv"), "MSRV lane must use locked Rust and run test-msrv");
     assert.doesNotMatch(lane, /mise install [^\n]*rust@/, "do not install a second toolchain in the MSRV lane");
-    assert.ok(task.includes("mise exec rust@" + pin + " -- cargo test --workspace --locked"), "MSRV toolchain or workspace test selection changed");
-    assert.ok(task.includes('{% if env.MISE_ENV is defined and env.MISE_ENV == "ci" %} --profile ci{% endif %}'), "test-msrv must select the CI profile only in CI");
+    assert.ok(task.includes("mise exec rust@" + pin + " -- node tools/run-fixture-test.mjs workspace"), "MSRV toolchain or workspace test entry changed");
+    assert.ok(task.includes('{% if env.MISE_ENV is defined and env.MISE_ENV == "ci" %} ci{% endif %}'), "test-msrv must pass the CI profile only in CI");
+    const env = { RUVIFORM_PLUGIN_DOCK_TEST_VST3: "vst3", RUVIFORM_PLUGIN_DOCK_TEST_CLAP: "clap" };
+    for (const profile of [undefined, "ci"]) {
+      let selectedArgs;
+      runFixtureTest("workspace", profile, { env, runTest: (args) => { selectedArgs = args; } });
+      assert.deepEqual(selectedArgs, ["test", "--locked", "--workspace", ...(profile ? ["--profile", "ci"] : [])]);
+    }
     assert.ok(task.includes("CARGO_INCREMENTAL"), "test-msrv must pin CI incremental compilation off");
   });
 });
