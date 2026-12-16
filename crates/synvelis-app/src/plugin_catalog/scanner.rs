@@ -1,7 +1,7 @@
 //! Explicit, trusted non-UI worker port. The port is never registered as an
 //! IPC op and returns metadata, not an instance or a catalog publication.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -13,7 +13,8 @@ use ruviform_plugin_core::{
 use ruviform_plugin_host::{ArtifactScanError, ArtifactScanReport, scan_artifact_once};
 
 use super::{
-    PluginCatalog, ScanObservation, ScanStatus, ScanTicket, descriptors_valid, explicit_file_path,
+    CatalogError, MAX_ARTIFACTS, PluginCatalog, ScanObservation, ScanStatus, ScanTicket,
+    descriptors_valid, explicit_file_path,
 };
 use crate::plugin_registry::PluginArtifactFormat;
 
@@ -139,6 +140,58 @@ impl ScanCompletion {
 }
 
 impl PluginCatalog {
+    /// Reserve one isolated-only generation from explicitly selected, pinned grants.
+    ///
+    /// A trusted product caller must obtain approval to examine each exact
+    /// selected module and provision each exact runner/digest before calling.
+    /// This checks the selection and its deadline but performs no I/O or work.
+    /// Pinned digests are expected identities, not observations: the isolated
+    /// worker still verifies bytes before starting and explicit confirmation
+    /// must revalidate them again before any metadata is published.
+    ///
+    /// # Errors
+    /// Empty, oversized or non-unique selection, inconsistent pins for a
+    /// shared runner, a runner also selected as a module, invalid deadline,
+    /// or exhausted generation. A rejected request preserves the prior
+    /// candidate and last-good catalog.
+    pub fn begin_isolated_scan(
+        &mut self,
+        grants: &[ApprovedScanGrant],
+        now: Instant,
+        deadline: Instant,
+    ) -> Result<Vec<ScanTicket>, CatalogError> {
+        if grants.is_empty() || grants.len() > MAX_ARTIFACTS {
+            return Err(CatalogError::InvalidSelection);
+        }
+        let mut modules = BTreeSet::new();
+        let mut runners = BTreeMap::new();
+        for grant in grants {
+            if !modules.insert(grant.artifact.as_path())
+                || runners
+                    .insert(grant.runner.as_path(), &grant.runner_sha256)
+                    .is_some_and(|pin| pin != &grant.runner_sha256)
+            {
+                return Err(CatalogError::InvalidSelection);
+            }
+        }
+        if runners.keys().any(|path| modules.contains(path)) {
+            return Err(CatalogError::InvalidSelection);
+        }
+        let generation = self.next_generation(now, deadline)?;
+        let tickets: Vec<_> = grants
+            .iter()
+            .map(|grant| ScanTicket {
+                generation,
+                format: grant.format,
+                approved_path: grant.artifact.clone(),
+                digest: grant.artifact_sha256.clone(),
+                adapter_rev: grant.adapter_revision(),
+            })
+            .collect();
+        self.install_batch(generation, now, deadline, true, &tickets);
+        Ok(tickets)
+    }
+
     /// Bind an existing pending ticket to an explicit trusted grant.
     /// Performs no file I/O; keeps the already reserved batch's absolute deadline.
     /// The reservation is one-shot; callers must share an explicit

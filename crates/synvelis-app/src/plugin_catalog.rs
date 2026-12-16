@@ -209,6 +209,7 @@ struct Batch {
     generation: u64,
     started: Instant,
     deadline: Instant,
+    isolated_only: bool,
     cancelled: bool,
     isolation_reserved: BTreeMap<PathBuf, Arc<()>>,
     confirmation: Option<ConfirmationReservation>,
@@ -240,13 +241,7 @@ impl PluginCatalog {
         deadline: Instant,
     ) -> Result<Vec<ScanTicket>, CatalogError> {
         validate_selection(&selection)?;
-        if deadline <= now || deadline.duration_since(now) > MAX_WAIT {
-            return Err(CatalogError::InvalidDeadline);
-        }
-        let generation = self
-            .sequence
-            .checked_add(1)
-            .ok_or(CatalogError::Exhausted)?;
+        let generation = self.next_generation(now, deadline)?;
         // Check every required capability before hashing any selected file.
         let revisions = selection
             .iter()
@@ -267,11 +262,31 @@ impl PluginCatalog {
             })
             .collect::<Result<Vec<_>, CatalogError>>()?;
 
+        self.install_batch(generation, now, deadline, false, &tickets);
+        Ok(tickets)
+    }
+
+    fn next_generation(&self, now: Instant, deadline: Instant) -> Result<u64, CatalogError> {
+        if deadline <= now || deadline.duration_since(now) > MAX_WAIT {
+            return Err(CatalogError::InvalidDeadline);
+        }
+        self.sequence.checked_add(1).ok_or(CatalogError::Exhausted)
+    }
+
+    fn install_batch(
+        &mut self,
+        generation: u64,
+        now: Instant,
+        deadline: Instant,
+        isolated_only: bool,
+        tickets: &[ScanTicket],
+    ) {
         self.sequence = generation;
         self.current = Some(Batch {
             generation,
             started: now,
             deadline,
+            isolated_only,
             cancelled: false,
             isolation_reserved: BTreeMap::new(),
             confirmation: None,
@@ -281,14 +296,14 @@ impl PluginCatalog {
                 .map(|t| (t, ScanStatus::Pending))
                 .collect(),
         });
-        Ok(tickets)
     }
 
-    /// Attach one correlated result. Terminal, stale, and duplicate replies
+    /// Attach one correlated result to a legacy (non-isolated-only) batch. Terminal, stale, and duplicate replies
     /// cannot overwrite a pending generation or a confirmed catalog.
     ///
     /// # Errors
-    /// Stale, unknown, cancelled, or already resolved ticket.
+    /// Stale, unknown, cancelled, or already resolved ticket; isolated-only
+    /// batches require typed receipts through the explicit confirmation path.
     pub fn complete(
         &mut self,
         ticket: &ScanTicket,
@@ -296,6 +311,9 @@ impl PluginCatalog {
         now: Instant,
     ) -> Result<(), CatalogError> {
         let batch = self.batch_mut(ticket.generation)?;
+        if batch.isolated_only {
+            return Err(CatalogError::NotVerified);
+        }
         let (_, status) = batch
             .results
             .iter_mut()
@@ -353,7 +371,7 @@ impl PluginCatalog {
     /// or duplicate plugin ID. There is no partial commit.
     pub fn confirm(&mut self, generation: u64) -> Result<(), CatalogError> {
         let batch = self.batch_mut(generation)?;
-        if batch.cancelled || batch.confirmation.is_some() {
+        if batch.cancelled || batch.isolated_only || batch.confirmation.is_some() {
             return Err(CatalogError::NotVerified);
         }
         let mut ids = BTreeSet::new();

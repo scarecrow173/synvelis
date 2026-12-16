@@ -444,3 +444,136 @@ mod controlled_linux {
         );
     }
 }
+
+#[test]
+fn pinned_selection_neither_reads_files_nor_accepts_legacy_completion() {
+    let case = Case::new();
+    let mut catalog = PluginCatalog::default();
+    let old = case.ticket(&mut catalog);
+    catalog
+        .complete(
+            &old,
+            ScanObservation::Verified {
+                digest: digest(FIXTURE_BYTES),
+                adapter_rev: old.adapter_revision().to_owned(),
+                descriptors: vec![row("last-good", "Last good")],
+            },
+            Instant::now(),
+        )
+        .unwrap();
+    catalog.confirm(old.generation()).unwrap();
+
+    std::fs::remove_file(&case.artifact).unwrap();
+    assert!(!case.runner.exists());
+    let grant = case.grant();
+    let now = Instant::now();
+    let mut generation = catalog
+        .begin_isolated_scan(std::slice::from_ref(&grant), now, now + WAIT)
+        .unwrap();
+    let ticket = generation.remove(0);
+    assert_eq!(ticket.generation(), old.generation() + 1);
+    assert_eq!(ticket.digest(), &digest(FIXTURE_BYTES));
+    assert_eq!(ticket.adapter_revision(), grant.adapter_revision());
+    assert_eq!(catalog.status(&ticket), Some(&ScanStatus::Pending));
+    assert_eq!(
+        catalog.complete(
+            &ticket,
+            ScanObservation::Verified {
+                digest: digest(FIXTURE_BYTES),
+                adapter_rev: ticket.adapter_revision().to_owned(),
+                descriptors: vec![row("new", "Never published")],
+            },
+            Instant::now(),
+        ),
+        Err(CatalogError::NotVerified),
+    );
+    assert_eq!(
+        catalog.confirm(ticket.generation()),
+        Err(CatalogError::NotVerified)
+    );
+    let outcome = catalog
+        .prepare_isolated_scan(&ticket, grant)
+        .unwrap()
+        .run(&AtomicBool::new(false))
+        .into_parts()
+        .1;
+    assert!(matches!(
+        outcome,
+        Err(ScanWorkError::Scanner(ArtifactScanError::Unavailable))
+    ));
+    assert_eq!(catalog.confirmed_generation(), Some(old.generation()));
+    assert_eq!(catalog.entries()[0].descriptor.id, "last-good");
+}
+
+#[test]
+fn invalid_pinned_selection_keeps_live_generation_and_wait_limit() {
+    let case = Case::new();
+    let mut catalog = PluginCatalog::default();
+    let now = Instant::now();
+    let current = catalog
+        .begin_isolated_scan(&[case.grant()], now, now + WAIT)
+        .unwrap()
+        .remove(0);
+    let second = case.root.join("selected-second.bin");
+    let duplicate = [case.grant(), case.grant()];
+    let conflict = [
+        case.grant(),
+        ApprovedScanGrant::new(
+            ABI,
+            second.clone(),
+            digest(b"second"),
+            case.runner.clone(),
+            digest(b"different expected runner"),
+        )
+        .unwrap(),
+    ];
+    let runner_is_another_module = [
+        case.grant(),
+        ApprovedScanGrant::new(
+            ABI,
+            case.runner.clone(),
+            digest(b"second"),
+            second.clone(),
+            digest(b"another runner"),
+        )
+        .unwrap(),
+    ];
+    for invalid in [&[][..], &duplicate, &conflict, &runner_is_another_module] {
+        assert_eq!(
+            catalog.begin_isolated_scan(invalid, now, now + WAIT),
+            Err(CatalogError::InvalidSelection)
+        );
+        assert_eq!(catalog.status(&current), Some(&ScanStatus::Pending));
+    }
+    for invalid in [now, now + Duration::from_secs(61)] {
+        assert_eq!(
+            catalog.begin_isolated_scan(&[case.grant()], now, invalid),
+            Err(CatalogError::InvalidDeadline)
+        );
+        assert_eq!(catalog.status(&current), Some(&ScanStatus::Pending));
+    }
+    let coherent = [
+        case.grant(),
+        ApprovedScanGrant::new(
+            ABI,
+            second,
+            digest(b"second"),
+            case.runner.clone(),
+            digest(b"configured runner"),
+        )
+        .unwrap(),
+    ];
+    let next = catalog
+        .begin_isolated_scan(&coherent, now, now + WAIT)
+        .unwrap();
+    assert_eq!(next.len(), 2);
+    assert!(
+        next.iter()
+            .all(|ticket| ticket.generation() == current.generation() + 1)
+    );
+    assert!(
+        next.iter()
+            .all(|ticket| catalog.status(ticket) == Some(&ScanStatus::Pending))
+    );
+    assert_eq!(catalog.status(&current), None);
+}
