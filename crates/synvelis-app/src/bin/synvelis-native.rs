@@ -46,6 +46,8 @@
 //! `syn.library.visual{action:"open"}` and mount the
 //! `syn.library.view` spec verbatim on its own window; unset keeps
 //! no library window).
+//! `SYNVELIS_THEME_PREFERENCES` is a session-only JSON appearance override;
+//! normal appearance choices are stored in the user configuration directory.
 //!
 //! Exit codes: `0` clean shutdown (last window destroyed /
 //! `syn.app.quit`), `3` plugin-registry, service-registration,
@@ -240,11 +242,35 @@ fn log_capabilities(caps: &WindowCapabilities) {
     );
 }
 
+/// Location only; never derive user preferences from the open project.
+fn product_preference_path() -> Option<PathBuf> {
+    #[cfg(target_os = "windows")]
+    let dir = std::env::var_os("APPDATA").map(PathBuf::from);
+    #[cfg(target_os = "macos")]
+    let dir = std::env::var_os("HOME").map(|home| {
+        PathBuf::from(home)
+            .join("Library")
+            .join("Application Support")
+    });
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    let dir = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|dir| dir.is_absolute())
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")));
+    dir.filter(|dir| dir.is_absolute())
+        .map(|dir| dir.join("synvelis").join("appearance.json"))
+}
+
 /// Restore the versioned preference for every window, outside project
 /// and workspace storage. Bad overrides keep the shipped dark default.
 fn product_appearance() -> Option<LiveAppearance> {
-    let preferences = std::env::var("SYNVELIS_THEME_PREFERENCES").ok();
-    match LiveAppearance::new(preferences.as_deref()) {
+    let preferences = match std::env::var("SYNVELIS_THEME_PREFERENCES") {
+        Ok(text) => Some(text),
+        Err(std::env::VarError::NotPresent) => None,
+        // An explicitly set but invalid override is still session-only.
+        Err(std::env::VarError::NotUnicode(_)) => Some(String::new()),
+    };
+    match LiveAppearance::new(preferences.as_deref(), product_preference_path()) {
         Ok(appearance) => Some(appearance),
         Err(e) => {
             tracing::warn!(error = %e, "invalid packaged theme — fallback palette");

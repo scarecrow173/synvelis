@@ -231,6 +231,9 @@ pub trait AppearanceHost {
     /// Unknown choice, unavailable window, or another choice still pending.
     fn request(&mut self, window: WindowId, command_id: &str, action: &str) -> Result<(), UiError>;
 
+    /// Collect completed non-RT preference saves without blocking the UI loop.
+    fn poll(&mut self, _driver: &mut dyn WindowDriver) {}
+
     /// Forget a window's dead lease before applying any later choice.
     fn destroyed(&mut self, window: WindowId);
 }
@@ -652,6 +655,9 @@ impl NativeShell {
         // Every handled event can push into the outbox (op results do,
         // teardown replays do) — drain it into the windows before the
         // quit check so a `syn.app.quit`'s trailing notifies still land.
+        if let Some(host) = self.appearance_host.as_mut() {
+            host.poll(driver);
+        }
         self.drain_outbox(driver);
         self.drain_window_requests(driver);
         self.sync_script_editor_mounts(driver);
