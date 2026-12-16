@@ -902,6 +902,11 @@ fn apply_edit(
             let conn = &staging.project.routing.connections[&connection_id];
             let (src, dst) = (conn.source, conn.destination);
             check_channel_policy(staging, src, dst, channel_map.as_ref(), approved)?;
+            // Retained wiring may outlive a plugin binding, but a new explicit
+            // map cannot target an endpoint that is currently unresolved.
+            if channel_map.is_some() {
+                resolved_endpoints(staging, &PortRef::Existing(src), &PortRef::Existing(dst))?;
+            }
             staging.apply_op(
                 &ProjectOp::SetConnectionChannelMap {
                     connection_id,

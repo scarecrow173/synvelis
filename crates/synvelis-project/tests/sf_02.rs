@@ -542,6 +542,152 @@ fn channel_layout_mismatch_needs_an_explicit_approved_map() {
     assert!(err.to_string().contains("routing-unsupported-map"), "{err}");
 }
 
+fn retained_sidechain_to_unresolved_port()
+-> (ProjectController, RoutingConnectionId, SemanticPortId, u64) {
+    let mut c = controller();
+    let kick = add_track(&mut c, "kick");
+    let kick_strip = add_track_strip(&mut c, kick);
+    let bus = add_bus(&mut c, BusKind::Group, "key bus");
+    let bus_strip = c.live().routing.buses[&bus].strip;
+    c.apply(cmd(
+        &c,
+        ProjectOp::InsertProcessor {
+            strip_id: bus_strip,
+            index: 0,
+            name: "sidechain processor".into(),
+            binding: ProcessorBinding::Resolved(PluginRef {
+                descriptor: "fixture.sidechain".into(),
+                version: "1".into(),
+                capability_revision: 7,
+            }),
+            sidechain_input: true,
+        },
+    ))
+    .unwrap();
+    let processor = *c.live().routing.processors.keys().next_back().unwrap();
+    let original = ExplicitChannelMap {
+        entries: vec![1, 0],
+    };
+    let mut create = intent(
+        &c,
+        vec![RoutingEdit::CreateConnection {
+            temp_id: TempConnectionId(1),
+            source: strip_main(kick_strip, PortDirection::Output),
+            destination: PortRef::ProcessorPort {
+                processor,
+                role: PortRole::Sidechain,
+                direction: PortDirection::Input,
+            },
+            kind: ConnectionKind::Sidechain,
+            channel_map: Some(original.clone()),
+        }],
+    );
+    create.approved_conversion = ExplicitConversionPolicy::Approved;
+    apply_intent(&mut c, create).unwrap();
+    let conn = c
+        .live()
+        .routing
+        .connections
+        .values()
+        .find(|conn| conn.kind == ConnectionKind::Sidechain)
+        .unwrap();
+    let (connection_id, port) = (conn.id, conn.destination);
+    let resolved_generation = port_capability_generation(c.live());
+
+    c.apply(cmd(
+        &c,
+        ProjectOp::SetProcessorBinding {
+            processor_id: processor,
+            binding: ProcessorBinding::Unresolved {
+                descriptor: "fixture.sidechain".into(),
+            },
+        },
+    ))
+    .unwrap();
+    assert!(matches!(
+        c.live().routing.ports[&port].binding,
+        PortBinding::Unresolved { .. }
+    ));
+    assert_eq!(
+        c.live().routing.connections[&connection_id]
+            .channel_map
+            .as_ref(),
+        Some(&original),
+        "missing plugin must not erase a correct persisted map",
+    );
+    (c, connection_id, port, resolved_generation)
+}
+
+#[test]
+fn changing_an_explicit_map_rejects_fresh_unresolved_endpoint_without_touching_undo() {
+    let (mut c, connection_id, port, resolved_generation) = retained_sidechain_to_unresolved_port();
+    let before = c.live().clone();
+    let revision = c.live_revision();
+    let watermark = c.snapshot_id_watermark();
+    let history: Vec<_> = c.history_states().cloned().collect();
+    let replacement = |approved_conversion, entries: Option<Vec<u32>>| RoutingEditIntent {
+        operation_id: "replace-retained-map".into(),
+        expected_port_capability_generation: port_capability_generation(&before),
+        edits: vec![RoutingEdit::ChangeChannelMap {
+            connection: ConnectionRef::Existing(connection_id),
+            channel_map: entries.map(|entries| ExplicitChannelMap { entries }),
+        }],
+        approved_conversion,
+    };
+    let approved = replacement(ExplicitConversionPolicy::Approved, Some(vec![0, 0]));
+    assert_ne!(
+        approved.expected_port_capability_generation,
+        resolved_generation
+    );
+    let mut ids = CounterIdGenerator::new(watermark);
+    assert!(matches!(
+        routing_preflight(
+            &before,
+            &RoutingEditIntent {
+                expected_port_capability_generation: resolved_generation,
+                ..approved.clone()
+            },
+            &mut ids,
+        ),
+        Err(RoutingEditError::StalePortCapability { .. }),
+    ));
+    let unapproved = replacement(ExplicitConversionPolicy::None, Some(vec![0, 0]));
+    assert!(matches!(
+        routing_preflight(&before, &unapproved, &mut ids),
+        Err(RoutingEditError::RequiresUserDecision { .. }),
+    ));
+    let invalid = replacement(ExplicitConversionPolicy::Approved, Some(vec![0, 2]));
+    assert!(matches!(
+        routing_preflight(&before, &invalid, &mut ids),
+        Err(RoutingEditError::UnsupportedChannelMap { .. }),
+    ));
+    let result = routing_preflight(&before, &approved, &mut ids);
+    assert!(
+        matches!(&result, Err(RoutingEditError::UnresolvedPort { port: refused }) if *refused == port),
+        "a fresh approved replacement must reject the unresolved fixed port; got {:?}",
+        result
+            .as_ref()
+            .map(|plan| &plan.project.routing.connections[&connection_id].channel_map),
+    );
+    let err = apply_intent(&mut c, approved).unwrap_err();
+    assert!(err.to_string().contains("routing-unresolved-port"), "{err}");
+    assert_eq!(c.live(), &before);
+    assert_eq!(c.live_revision(), revision);
+    assert_eq!(c.snapshot_id_watermark(), watermark);
+    assert_eq!(c.history_states().cloned().collect::<Vec<_>>(), history);
+
+    // Clearing a retained map is still legal when the shape needs no map.
+    let clear = replacement(ExplicitConversionPolicy::None, None);
+    apply_intent(&mut c, clear).unwrap();
+    assert_eq!(c.live_revision().0, revision.0 + 1);
+    assert_eq!(
+        c.live().routing.connections[&connection_id].channel_map,
+        None
+    );
+    assert!(c.undo().unwrap());
+    assert_eq!(c.live(), &before);
+}
+
 // ── SF02-REJ-04: cycles ───────────────────────────────────────────
 
 #[test]

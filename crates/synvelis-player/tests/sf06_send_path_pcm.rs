@@ -31,12 +31,13 @@ use synvelis_player::routing_engine::{RoutingDeps, RoutingEngine};
 use synvelis_player::{ImportOutcome, PlayReport};
 use synvelis_project::{
     BuildBudget, BuildMode, BusKind, BusRef, ClipExtent, ClipPlacement, ClipPlayback, Command,
-    ConnectionKind, ControlOwner, CounterIdGenerator, ExplicitConversionPolicy, InMemoryStore,
-    MediaDuration, MediaTimeValue, ParameterRole, PlaybackMapping, PortDirection, PortRef, Project,
-    ProjectController, ProjectId, ProjectOp, ProjectRevision, RoutingBuildRequestId,
-    RoutingCompileRequest, RoutingEdit, RoutingEditIntent, RuntimeClockEpochRef, RuntimeInstanceId,
-    SendGainSpec, SendTap, SourceFrame, SourceId, SourceRange, StripId, StripRef, TempBusId,
-    TempConnectionId, TempSendId, TimeAnchor, port_capability_generation,
+    ConnectionKind, ConnectionRef, ControlOwner, CounterIdGenerator, ExplicitChannelMap,
+    ExplicitConversionPolicy, InMemoryStore, MediaDuration, MediaTimeValue, ParameterRole,
+    PlaybackMapping, PortDirection, PortRef, Project, ProjectController, ProjectId, ProjectOp,
+    ProjectRevision, RoutingBuildRequestId, RoutingCompileRequest, RoutingEdit, RoutingEditIntent,
+    RuntimeClockEpochRef, RuntimeInstanceId, SendGainSpec, SendTap, SourceFrame, SourceId,
+    SourceRange, StripId, StripRef, TempBusId, TempConnectionId, TempSendId, TimeAnchor,
+    port_capability_generation, routing_fingerprint,
 };
 
 use ruviform_audio_core::{AudioFormat, ChannelLayout, SampleFormat, SampleRate};
@@ -580,4 +581,120 @@ fn sf06_mute_solo_pcm_through_sends() {
             assert_eq!(*s, expected, "solo A: ch{ch} frame{f}");
         }
     }
+}
+
+fn assert_swapped_fixture_pcm(pcm: &[Vec<f32>]) {
+    assert_eq!(pcm.len(), 2);
+    for (dst, plane) in pcm.iter().enumerate() {
+        assert_eq!(plane.len(), 3 * 256);
+        for (frame, actual) in plane.iter().enumerate() {
+            let expected = clip_source_frame(frame).map_or(0.0, |f| fixture_sample_f32(1 - dst, f));
+            assert_eq!(
+                actual.to_bits(),
+                expected.to_bits(),
+                "dst{dst} frame{frame}"
+            );
+        }
+    }
+}
+
+#[test]
+fn sf06_explicit_stereo_map_swaps_channels_only_after_approval() {
+    let root = scratch("explicit-stereo-map");
+    let mut c = controller();
+    let out = import_stereo(&mut c, &root, "stereo.wav", 4_800);
+    let (track, lane) = add_track_strip(&mut c);
+    add_clip(
+        &mut c,
+        lane,
+        out.commit.source_id,
+        0,
+        u64::try_from(CLIP_FRAMES).unwrap(),
+        0,
+    );
+    let strip = strip_of_track(c.live(), track);
+    let master = master_strip(c.live());
+    let connection_id = c
+        .live()
+        .routing
+        .connections
+        .values()
+        .find(|conn| {
+            conn.kind == ConnectionKind::Main
+                && c.live().routing.strips[&strip]
+                    .port_ids
+                    .contains(&conn.source)
+                && c.live().routing.strips[&master]
+                    .port_ids
+                    .contains(&conn.destination)
+        })
+        .unwrap()
+        .id;
+    let before = c.live().clone();
+    let revision = c.live_revision();
+    let history_depth = c.history_states().count();
+    let before_fingerprint = routing_fingerprint(&before);
+    let media = root.join("media");
+    let identity = render(&mut c, &media, 1, 3);
+    assert_eq!(identity.pcm.len(), 2);
+    assert_golden(&identity.pcm, 1.0, "unmapped stereo");
+
+    let map = ExplicitChannelMap {
+        entries: vec![1, 0],
+    };
+    let mut swap = intent(
+        &c,
+        vec![RoutingEdit::ChangeChannelMap {
+            connection: ConnectionRef::Existing(connection_id),
+            channel_map: Some(map.clone()),
+        }],
+    );
+    let attempt = |intent| Command {
+        expected_revision: revision,
+        op: ProjectOp::Routing { intent },
+    };
+    let err = c.apply(attempt(swap.clone())).unwrap_err();
+    assert!(
+        err.to_string().contains("routing-requires-decision"),
+        "{err}"
+    );
+    assert_eq!(c.live_revision(), revision);
+    assert_eq!(c.history_states().count(), history_depth);
+    assert_eq!(c.live(), &before);
+    let refused = render(&mut c, &media, 2, 3);
+    assert_eq!(refused.pcm, identity.pcm);
+    assert_eq!(refused.crc, identity.crc);
+
+    swap.approved_conversion = ExplicitConversionPolicy::Approved;
+    c.apply(attempt(swap)).unwrap();
+    assert_eq!(c.live_revision().0, revision.0 + 1);
+    assert_eq!(c.history_states().count(), history_depth + 1);
+    // The only persisted change is the single canonical connection map.
+    let mut mapped = before.clone();
+    mapped
+        .routing
+        .connections
+        .get_mut(&connection_id)
+        .unwrap()
+        .channel_map = Some(map);
+    assert_eq!(c.live(), &mapped);
+    assert_ne!(routing_fingerprint(c.live()), before_fingerprint);
+
+    let swapped = render(&mut c, &media, 3, 3);
+    assert_swapped_fixture_pcm(&swapped.pcm);
+
+    let mut store = InMemoryStore::new();
+    c.save(&mut store).unwrap();
+    let mut reopened = controller();
+    reopened.load(&store).unwrap();
+    assert_eq!(reopened.live(), &mapped);
+    let reloaded = render(&mut reopened, &media, 4, 3);
+    assert_eq!(reloaded.pcm, swapped.pcm);
+    assert_eq!(reloaded.crc, swapped.crc);
+
+    assert!(c.undo().unwrap());
+    assert_eq!(c.live(), &before);
+    let undone = render(&mut c, &media, 5, 3);
+    assert_eq!(undone.pcm, identity.pcm);
+    assert_eq!(undone.crc, identity.crc);
 }
