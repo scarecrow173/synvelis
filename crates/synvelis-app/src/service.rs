@@ -24,6 +24,14 @@ use crate::error::AppError;
 /// The `syn.*` ops this service registers.
 pub const OPS: &[OpInfo] = &[
     OpInfo {
+        name: "syn.plugin.catalog.state",
+        summary: "read confirmed and candidate plugin metadata without paths",
+    },
+    OpInfo {
+        name: "syn.plugin.catalog.scan",
+        summary: "explicit module scan availability; never loads the selection",
+    },
+    OpInfo {
         name: "syn.app.info",
         summary: "application revision, host/IPC revisions, backend probe, counters",
     },
@@ -492,6 +500,8 @@ impl AppService {
         params: &Value,
     ) -> Option<Result<Value, ErrorBody>> {
         Some(match op {
+            "syn.plugin.catalog.state" => Ok(self.app.plugin_catalog().projection()),
+            "syn.plugin.catalog.scan" => crate::plugin_catalog::request_unavailable(params),
             "syn.signal_flow.view" => self.app.op_signal_flow_view(params),
             "syn.signal_flow.visual" => self.app.op_signal_flow_visual(params),
             "syn.signal_flow.inspection" => self.app.op_signal_flow_inspection(params),

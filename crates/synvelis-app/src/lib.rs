@@ -46,6 +46,7 @@ pub mod library_provider;
 pub mod logging;
 pub mod midi_input;
 pub mod monitoring;
+pub mod plugin_catalog;
 pub mod plugin_dock;
 pub mod plugin_registry;
 pub mod recording;
