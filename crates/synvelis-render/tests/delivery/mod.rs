@@ -22,14 +22,25 @@ impl Fixture {
     }
     pub fn with_source(name: &str, rate: u32, write: impl FnOnce(&mut [u8])) -> Self {
         let root = std::env::temp_dir().join(format!("delivery-{}-{name}", std::process::id()));
+        Self::with_placements(root, rate, 65_536, &[0], write)
+    }
+
+    pub fn with_placements(
+        root: PathBuf,
+        rate: u32,
+        source_frames: usize,
+        starts: &[i64],
+        write: impl FnOnce(&mut [u8]),
+    ) -> Self {
         fs::create_dir(&root).unwrap();
+        let frames = i64::try_from(source_frames).unwrap();
         let mut c = ProjectController::new(
             Project::new(ProjectId::new(1037), "broadcast"),
             Box::new(CounterIdGenerator::new(1)),
         );
         let media_root = root.join("media");
         let path = root.join("source.wav");
-        let mut wav = wav_pcm16(2, rate, 65536);
+        let mut wav = wav_pcm16(2, rate, source_frames);
         wav[44..].fill(0);
         write(&mut wav[44..]);
         fs::write(&path, wav).unwrap();
@@ -62,25 +73,27 @@ impl Fixture {
         apply(&mut c, ProjectOp::AddLane { track_id });
         apply(&mut c, ProjectOp::AddTrackStrip { track_id });
         let lane_id = *c.live().lanes.keys().next().unwrap();
-        apply(
-            &mut c,
-            ProjectOp::AddClip {
-                lane_id,
-                source_id,
-                placement: ClipPlacement {
-                    anchor: TimeAnchor::Absolute(MediaTimeValue::new(0, 1, rate).unwrap()),
-                    extent: ClipExtent::Absolute(MediaDuration::new(65536, 1, rate).unwrap()),
+        for &start in starts {
+            apply(
+                &mut c,
+                ProjectOp::AddClip {
+                    lane_id,
+                    source_id,
+                    placement: ClipPlacement {
+                        anchor: TimeAnchor::Absolute(MediaTimeValue::new(start, 1, rate).unwrap()),
+                        extent: ClipExtent::Absolute(MediaDuration::new(frames, 1, rate).unwrap()),
+                    },
+                    playback: ClipPlayback {
+                        source_region: SourceRange::try_new(
+                            SourceFrame::new(0).unwrap(),
+                            SourceFrame::new(frames).unwrap(),
+                        )
+                        .unwrap(),
+                        mapping: PlaybackMapping::Natural,
+                    },
                 },
-                playback: ClipPlayback {
-                    source_region: SourceRange::try_new(
-                        SourceFrame::new(0).unwrap(),
-                        SourceFrame::new(65536).unwrap(),
-                    )
-                    .unwrap(),
-                    mapping: PlaybackMapping::Natural,
-                },
-            },
-        );
+            );
+        }
         let snap = RenderSnapshot::freeze(&c, media_root);
         Self(root, snap)
     }
