@@ -1,0 +1,408 @@
+//! Connect an explicitly negotiated monitor sink to the app's real
+//! session commands. The driver remains the source of block clock and
+//! validated monitor-route tiles; no audio backend is selected here.
+
+use std::ops::Range;
+
+use synvelis_player::{
+    MonitorRtControlError, MonitorRtNodeConfig, MonitorRtSchedule,
+    monitor_rt::{
+        cue::{CueError, CuePlan},
+        output::{
+            MonitorOutputCallback, MonitorOutputControl, MonitorOutputError, prepare_monitor_output,
+        },
+    },
+};
+use synvelis_project::{ClockEpochId, MusicalTick, TempoMapData};
+use synvelis_recording::GateSpec;
+
+use super::MonitorSessionState;
+use crate::SynvelisApp;
+
+/// Monitor sink availability and scheduling refusals.
+#[derive(Debug)]
+pub enum MonitorOutputBindingError {
+    /// An existing session must stop first.
+    SessionActive,
+    /// The supplied clock epoch does not exist in this project.
+    UnknownClock,
+    /// The app has no negotiated output.
+    Unavailable,
+    /// No monitoring session is active.
+    NoSession,
+    /// Session, driver or tempo revision changed.
+    ClockMismatch,
+    /// Ordinary monitor routing rejected the submitted packet.
+    Route(MonitorRtControlError),
+    /// The existing cue planner rejected the request.
+    Cue(CueError),
+    /// The separate PCM graph could not be prepared.
+    Output(MonitorOutputError),
+}
+
+/// A non-RT receipt. Only the actual monitor callback proves PCM.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MonitorOutputSubmission {
+    /// True when the route was queued together with a cue tile.
+    pub cue_queued: bool,
+    /// Cue-only refusal; the ordinary route was still queued.
+    pub cue_unavailable: Option<CueError>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct ArmScope {
+    window: Range<MusicalTick>,
+    audible: Vec<Range<MusicalTick>>,
+    looping: bool,
+}
+
+struct Arm {
+    scope: ArmScope,
+    next_frame: i64,
+}
+
+pub(super) struct OutputBinding {
+    pub(super) clock: ClockEpochId,
+    pub(super) rate: u32,
+    control: MonitorOutputControl,
+    last_epoch: u64,
+    armed: Option<Arm>,
+    needs_reanchor: bool,
+    pub(super) unavailable: Option<CueError>,
+}
+
+impl Drop for OutputBinding {
+    fn drop(&mut self) {
+        self.retire_cue();
+    }
+}
+
+impl OutputBinding {
+    pub(super) fn retire_cue(&mut self) {
+        self.control.schedule().stop_click();
+        self.armed = None;
+        self.needs_reanchor = false;
+        self.unavailable = None;
+    }
+
+    fn invalidate_cue(&mut self) {
+        self.retire_cue();
+        self.needs_reanchor = true;
+    }
+
+    fn submit(
+        &mut self,
+        session: &MonitorSessionState,
+        tempo: &TempoMapData,
+        clock: ClockEpochId,
+        start: i64,
+        route: MonitorRtSchedule,
+    ) -> Result<MonitorOutputSubmission, MonitorOutputBindingError> {
+        if clock != self.clock
+            || clock != session.clock_epoch
+            || self.rate != session.sample_rate
+            || tempo.revision != session.cue_tempo_revision
+        {
+            self.invalidate_cue();
+            return Err(MonitorOutputBindingError::ClockMismatch);
+        }
+        if let Some(reason) = self.unavailable {
+            return self.submit_plain(route, Some(reason));
+        }
+        let result = self.submit_current(session, tempo, start, route);
+        if let Err(MonitorOutputBindingError::Cue(
+            reason @ (CueError::Meter | CueError::Output | CueError::Capacity),
+        )) = result
+        {
+            // These refusals affect the cue only, not the ordinary route
+            // on the already validated output clock.
+            self.retire_cue();
+            self.unavailable = Some(reason);
+            return self.submit_plain(route, Some(reason));
+        }
+        if result.is_err() {
+            self.invalidate_cue();
+        }
+        result
+    }
+
+    fn submit_plain(
+        &mut self,
+        route: MonitorRtSchedule,
+        unavailable: Option<CueError>,
+    ) -> Result<MonitorOutputSubmission, MonitorOutputBindingError> {
+        let segments = route
+            .segments
+            .get(..usize::from(route.len))
+            .ok_or(MonitorOutputBindingError::Cue(CueError::Timing))?;
+        self.control
+            .schedule()
+            .push_tile(route.sequence, route.frames, segments)
+            .map_err(MonitorOutputBindingError::Route)?;
+        Ok(MonitorOutputSubmission {
+            cue_queued: false,
+            cue_unavailable: unavailable,
+        })
+    }
+
+    fn submit_current(
+        &mut self,
+        session: &MonitorSessionState,
+        tempo: &TempoMapData,
+        start: i64,
+        route: MonitorRtSchedule,
+    ) -> Result<MonitorOutputSubmission, MonitorOutputBindingError> {
+        let segments = route
+            .segments
+            .get(..usize::from(route.len))
+            .ok_or(MonitorOutputBindingError::Cue(CueError::Timing))?;
+        let end = start
+            .checked_add(i64::from(route.frames))
+            .ok_or(CueError::Timing);
+        let scope = cue_scope(session, start, end.map_err(MonitorOutputBindingError::Cue)?)
+            .map_err(MonitorOutputBindingError::Cue)?;
+        let Some(scope) = scope else {
+            self.retire_cue();
+            return self.submit_plain(route, None);
+        };
+        let expected = self
+            .armed
+            .as_ref()
+            .map_or_else(
+                || media_frame(session, session.position),
+                |arm| Ok(arm.next_frame),
+            )
+            .map_err(MonitorOutputBindingError::Cue)?;
+        if self.needs_reanchor || expected != start {
+            return Err(MonitorOutputBindingError::Cue(CueError::Epoch));
+        }
+        let next = next_frame(session, &scope, start, route.frames)
+            .map_err(MonitorOutputBindingError::Cue)?;
+        if self
+            .armed
+            .as_ref()
+            .is_none_or(|arm| arm.next_frame != start || arm.scope != scope)
+        {
+            let continuing = self
+                .armed
+                .as_ref()
+                .is_some_and(|arm| arm.next_frame == start);
+            if !continuing {
+                self.last_epoch = self
+                    .last_epoch
+                    .checked_add(1)
+                    .ok_or(MonitorOutputBindingError::Cue(CueError::Epoch))?;
+            }
+            let plan = CuePlan::prepare_selected(
+                self.last_epoch,
+                tempo,
+                self.rate,
+                scope.window.clone(),
+                &scope.audible,
+            )
+            .map_err(MonitorOutputBindingError::Cue)?;
+            let playback = plan
+                .start(start, scope.looping, tempo.revision, Some(self.rate))
+                .map_err(MonitorOutputBindingError::Cue)?;
+            let lane = self.control.schedule();
+            if continuing {
+                lane.continue_click(playback)
+            } else {
+                lane.arm_click(playback)
+            }
+            .map_err(MonitorOutputBindingError::Cue)?;
+        }
+        self.control
+            .schedule()
+            .push_click_tile(route.sequence, route.frames, segments)
+            .map_err(MonitorOutputBindingError::Cue)?;
+        self.armed = Some(Arm {
+            scope,
+            next_frame: next,
+        });
+        Ok(MonitorOutputSubmission {
+            cue_queued: true,
+            cue_unavailable: None,
+        })
+    }
+}
+
+fn media_frame(session: &MonitorSessionState, tick: MusicalTick) -> Result<i64, CueError> {
+    session
+        .plan
+        .mapping
+        .tick_to_media(tick, 1, session.sample_rate)
+        .map(|media| media.value())
+        .map_err(|_| CueError::Timing)
+}
+
+fn loop_window(session: &MonitorSessionState) -> Option<Range<MusicalTick>> {
+    match session.plan.gate {
+        GateSpec::Loop {
+            loop_start,
+            loop_end,
+        }
+        | GateSpec::PunchInLoop {
+            loop_start,
+            loop_end,
+            ..
+        } => Some(loop_start..loop_end),
+        GateSpec::Normal { .. } | GateSpec::Punch { .. } => None,
+    }
+}
+
+fn cue_scope(
+    session: &MonitorSessionState,
+    start: i64,
+    end: i64,
+) -> Result<Option<ArmScope>, CueError> {
+    if !session.playing || (!session.cue_metronome && session.count_in.is_none()) {
+        return Ok(None);
+    }
+    if session.cue_metronome
+        && let Some(loop_ticks) = loop_window(session)
+    {
+        let loop_start = media_frame(session, loop_ticks.start)?;
+        let loop_end = media_frame(session, loop_ticks.end)?;
+        if start >= loop_start && start < loop_end {
+            return Ok(Some(ArmScope {
+                window: loop_ticks.clone(),
+                audible: vec![loop_ticks],
+                looping: true,
+            }));
+        }
+        // The driver must split a discontinuity that enters and wraps
+        // a loop within the same block. Do not invent a linear clock.
+        if start < loop_start && end > loop_end {
+            return Err(CueError::Timing);
+        }
+    }
+    let earliest = [session.count_in, session.pre_roll]
+        .into_iter()
+        .flatten()
+        .map(|(start, _)| start)
+        .fold(session.transport_start, Ord::min);
+    if start >= media_frame(session, session.stop)? {
+        return Ok(None);
+    }
+    if start < media_frame(session, earliest)? {
+        return Err(CueError::Timing);
+    }
+    let mut audible = Vec::with_capacity(2);
+    if let Some((start, stop)) = session.count_in {
+        audible.push(start..stop);
+    }
+    if session.cue_metronome {
+        // Before the first loop entry, still play the approach without
+        // looping the earlier count-in or pre-roll.
+        if let Some(loop_ticks) = loop_window(session)
+            && start >= media_frame(session, loop_ticks.end)?
+        {
+            return Err(CueError::Timing);
+        }
+        audible.push(session.transport_start..session.stop);
+    }
+    Ok(Some(ArmScope {
+        window: earliest..session.stop,
+        audible,
+        looping: false,
+    }))
+}
+
+fn next_frame(
+    session: &MonitorSessionState,
+    scope: &ArmScope,
+    start: i64,
+    frames: u32,
+) -> Result<i64, CueError> {
+    let end = start
+        .checked_add(i64::from(frames))
+        .ok_or(CueError::Timing)?;
+    if !scope.looping {
+        return Ok(end);
+    }
+    let begin = i128::from(media_frame(session, scope.window.start)?);
+    let limit = i128::from(media_frame(session, scope.window.end)?);
+    if begin >= limit {
+        return Err(CueError::Timing);
+    }
+    i64::try_from(begin + (i128::from(end) - begin).rem_euclid(limit - begin))
+        .map_err(|_| CueError::Timing)
+}
+
+impl SynvelisApp {
+    /// Attach an already negotiated monitor output for this project's
+    /// clock. The caller owns the returned audio callback; attaching
+    /// alone does not mean playback or capture has started.
+    ///
+    /// # Errors
+    /// An active session, absent clock, or an invalid sink configuration.
+    pub fn install_monitor_output(
+        &mut self,
+        clock: ClockEpochId,
+        config: MonitorRtNodeConfig,
+    ) -> Result<MonitorOutputCallback, MonitorOutputBindingError> {
+        if self.monitoring.session.is_some() {
+            return Err(MonitorOutputBindingError::SessionActive);
+        }
+        if !self
+            .workspace
+            .session()
+            .project()
+            .clock_epochs
+            .contains_key(&clock)
+        {
+            return Err(MonitorOutputBindingError::UnknownClock);
+        }
+        let (control, callback) =
+            prepare_monitor_output(config).map_err(MonitorOutputBindingError::Output)?;
+        self.monitoring.output = Some(OutputBinding {
+            clock,
+            rate: config.format.sample_rate.get(),
+            control,
+            last_epoch: 0,
+            armed: None,
+            needs_reanchor: false,
+            unavailable: None,
+        });
+        Ok(callback)
+    }
+
+    /// Disconnect this negotiated sink and retire queued cues and tiles
+    /// for subsequent callback entries. The driver retires the native
+    /// endpoint and any callbacks already in flight.
+    pub fn detach_monitor_output(&mut self) {
+        self.monitoring.output = None;
+    }
+
+    /// Queue one verified monitor-route tile on the non-RT owner. Supply
+    /// the backend's current **timeline** frame, not its raw callback
+    /// count. Session commands decide count-in and metronome intent.
+    ///
+    /// # Errors
+    /// No matching sink/session, stale clock, or a refused schedule.
+    pub fn queue_monitor_output(
+        &mut self,
+        clock: ClockEpochId,
+        timeline_frame: i64,
+        route: MonitorRtSchedule,
+    ) -> Result<MonitorOutputSubmission, MonitorOutputBindingError> {
+        let output = self
+            .monitoring
+            .output
+            .as_mut()
+            .ok_or(MonitorOutputBindingError::Unavailable)?;
+        let session = self
+            .monitoring
+            .session
+            .as_ref()
+            .ok_or(MonitorOutputBindingError::NoSession)?;
+        output.submit(
+            session,
+            &self.workspace.session().project().tempo_map,
+            clock,
+            timeline_frame,
+            route,
+        )
+    }
+}

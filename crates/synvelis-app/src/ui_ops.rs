@@ -9027,6 +9027,10 @@ impl SynvelisApp {
     /// `pre_roll_start`/`pre_roll_end`（tick、対で指定 —
     /// `transport_start` 以前の session 開始前 transport 位相。
     /// gate は構造上開かない）。
+    /// `metronome` (optional bool, default false) enables cues during
+    /// playback. A declared count-in always requests cues for its own
+    /// interval. Neither request can sound without a negotiated monitor
+    /// sink; `syn.monitoring.state.cue_output` reports that boundary.
     ///
     /// `"stop"` は session を破棄する（宣言・punch・latency 注入は
     /// 保持）。session の start/stop は project revision・capture・
@@ -9060,6 +9064,15 @@ impl SynvelisApp {
                             .ok_or_else(|| invalid("params.max_block_frames (u32) required"))
                     })
                     .transpose()?;
+                let metronome = params
+                    .get("metronome")
+                    .map(|value| {
+                        value
+                            .as_bool()
+                            .ok_or_else(|| invalid("params.metronome (bool) required"))
+                    })
+                    .transpose()?
+                    .unwrap_or(false);
                 let request = MonitorSessionParams {
                     transport_start,
                     stop,
@@ -9074,6 +9087,9 @@ impl SynvelisApp {
                 self.monitoring
                     .start_session(project, request)
                     .map_err(invalid)?;
+                if let Some(session) = &mut self.monitoring.session {
+                    session.cue_metronome = metronome;
+                }
                 Ok(json!({ "action": "start", "active": true }))
             }
             "stop" => {
