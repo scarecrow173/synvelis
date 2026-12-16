@@ -4,8 +4,9 @@
 //! separate receipts; an interrupted import leaves an explicit orphan
 //! (manifest + blob), never a partial project mutation.
 
+mod stream;
+
 use std::fs::{self, File};
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -13,7 +14,7 @@ use synvelis_project::{
     AppliedImport, Asset, AssetId, Command, IdGenerator, ImportId, Operation, Project,
     ProjectController, Source, SourceId, SourceState,
 };
-use synvelis_recording::crc32::{Crc32, crc32};
+use synvelis_recording::crc32::crc32;
 use synvelis_recording::staging::{
     DirSyncCapability, detect_dir_sync, publish_atomic, sync_parent_dir,
 };
@@ -190,6 +191,9 @@ enum ImportStage {
 
 #[derive(Serialize, Deserialize)]
 struct ImportManifest {
+    // Legacy manifests did not persist the request revision.
+    #[serde(default)]
+    expected_revision: Option<u64>,
     import_id: ImportId,
     asset_id: AssetId,
     source_id: SourceId,
@@ -237,37 +241,7 @@ pub fn content_digest(bytes: &[u8]) -> String {
 /// # Errors
 /// [`std::io::Error`] — read/seek failures.
 pub fn content_digest_stream(file: &mut File) -> std::io::Result<String> {
-    use std::io::{Read, Seek, SeekFrom};
-    const CHUNK: usize = 1 << 16;
-    // usize fits u64 on every real target — the projection is exact.
-    let chunk = u64::try_from(CHUNK).unwrap_or(u64::MAX);
-    let len = file.seek(SeekFrom::End(0))?;
-    file.seek(SeekFrom::Start(0))?;
-    let mut buf = vec![0u8; CHUNK];
-    let (mut fwd, mut bwd) = (Crc32::new(), Crc32::new());
-    let mut pos = 0u64;
-    while pos < len {
-        let take = usize::try_from((len - pos).min(chunk)).unwrap_or(usize::MAX);
-        file.read_exact(&mut buf[..take])?;
-        fwd.update(&buf[..take]);
-        pos += take as u64;
-    }
-    let mut end = len;
-    while end > 0 {
-        let take = usize::try_from(end.min(chunk)).unwrap_or(usize::MAX);
-        let start = end - take as u64;
-        file.seek(SeekFrom::Start(start))?;
-        file.read_exact(&mut buf[..take])?;
-        buf[..take].reverse();
-        bwd.update(&buf[..take]);
-        end = start;
-    }
-    file.seek(SeekFrom::Start(0))?;
-    Ok(format!(
-        "{:08x}{:08x}",
-        u64::from(fwd.finish()),
-        u64::from(bwd.finish())
-    ))
+    stream::digest(file, &mut vec![0; stream::CHUNK])
 }
 
 /// The canonical blob path for `digest` under `media_root`.
@@ -314,6 +288,7 @@ pub fn import_local(
     } else {
         let import_id = ImportId::new(controller.draw_raw_id());
         let manifest = ImportManifest {
+            expected_revision: Some(controller.live_revision().0),
             import_id,
             asset_id: AssetId::new(controller.draw_raw_id()),
             source_id: SourceId::new(controller.draw_raw_id()),
@@ -340,6 +315,12 @@ pub fn import_local(
                 import_id: manifest.import_id,
             });
         }
+        let path = blob_path(&request.media_root, &manifest.digest);
+        stream::verify(
+            &mut File::open(&path).map_err(stream::io_error)?,
+            &manifest,
+            &mut vec![0; stream::CHUNK],
+        )?;
         return Ok(ImportOutcome {
             media: VerifiedMedia {
                 digest: manifest.digest.clone(),
@@ -354,7 +335,7 @@ pub fn import_local(
             },
             blob: BlobReceipt {
                 digest: manifest.digest.clone(),
-                path: blob_path(&request.media_root, &manifest.digest),
+                path,
                 byte_len: manifest.byte_len,
                 materialized: BlobMaterialization::Reused,
             },
@@ -370,44 +351,33 @@ pub fn import_local(
 
     // ---- stage: copy local file → non-RT staging ----------------------
     let staged = stage_dir.join("source.bin");
-    if !staged.exists() || manifest.digest.is_empty() {
-        let bytes = fs::read(&request.path).map_err(|e| ImportError::StagingIo {
-            detail: e.to_string(),
-        })?;
-        {
-            let mut out = File::create(&staged).map_err(|e| ImportError::StagingIo {
-                detail: e.to_string(),
-            })?;
-            out.write_all(&bytes).map_err(|e| ImportError::StagingIo {
-                detail: e.to_string(),
-            })?;
-            out.sync_all().map_err(|e| ImportError::StagingIo {
-                detail: e.to_string(),
-            })?;
-        }
-        manifest.digest = content_digest(&bytes);
-        manifest.byte_len = bytes.len() as u64;
-        write_manifest(&stage_dir, &manifest)?;
+    let expected_revision = manifest.expected_revision.map_or_else(
+        || controller.live_revision(),
+        synvelis_project::ProjectRevision,
+    );
+    if expected_revision != controller.live_revision() {
+        return if manifest.stage >= ImportStage::BlobPublished {
+            Err(ImportError::Orphaned {
+                digest: manifest.digest,
+                detail: "stale import revision".into(),
+            })
+        } else {
+            Err(ImportError::Conflict {
+                import_id: manifest.import_id,
+            })
+        };
     }
-    let staged_bytes = fs::read(&staged).map_err(|e| ImportError::StagingIo {
-        detail: e.to_string(),
-    })?;
-    if content_digest(&staged_bytes) != manifest.digest {
-        return Err(ImportError::Corrupt {
-            detail: "staged copy digest drifted".into(),
-        });
-    }
+    let mut scratch = vec![0; stream::CHUNK];
+    let mut file = stream::stage(&request.path, &staged, &mut manifest, &mut scratch)?;
+    write_manifest(&stage_dir, &manifest)?;
 
     // ---- stage: verify (container/codec/frame/channel) ----------------
     let media = if manifest.stage == ImportStage::Staged {
-        let demuxer = ruviform_io_symphonia::open_demuxer(File::open(&staged).map_err(|e| {
-            ImportError::StagingIo {
-                detail: e.to_string(),
-            }
-        })?)
-        .map_err(|e| ImportError::Corrupt {
-            detail: e.to_string(),
-        })?;
+        let demuxer =
+            ruviform_io_symphonia::open_demuxer(file.try_clone().map_err(stream::io_error)?)
+                .map_err(|e| ImportError::Corrupt {
+                    detail: e.to_string(),
+                })?;
         let stream = demuxer
             .streams()
             .iter()
@@ -446,7 +416,16 @@ pub fn import_local(
                 .map_err(|e| ImportError::Corrupt {
                     detail: e.to_string(),
                 })?;
-            frames += out.frames as u64;
+            if out.frames == 0 && !out.eof {
+                return Err(ImportError::Corrupt {
+                    detail: "decoder made no progress".into(),
+                });
+            }
+            frames = frames
+                .checked_add(out.frames as u64)
+                .ok_or_else(|| ImportError::Corrupt {
+                    detail: "decoded frame count overflow".into(),
+                })?;
             if out.eof {
                 break;
             }
@@ -504,20 +483,8 @@ pub fn import_local(
             }
         })?;
     }
-    let materialized = if blob.exists() {
-        let existing = fs::read(&blob).map_err(|e| ImportError::StagingIo {
-            detail: e.to_string(),
-        })?;
-        if content_digest(&existing) != manifest.digest {
-            return Err(ImportError::Corrupt {
-                detail: format!("existing blob {} digest mismatch", manifest.digest),
-            });
-        }
-        BlobMaterialization::Reused
-    } else {
-        publish_atomic(&blob, &staged_bytes).map_err(|e| ImportError::StagingIo {
-            detail: e.to_string(),
-        })?;
+    let materialized = stream::materialize(&blob, &mut file, &manifest, &mut scratch)?;
+    if materialized == BlobMaterialization::Created {
         // Directory sync only where the measured capability allows it —
         // on Windows a dir cannot be `File::open`ed for sync, so the
         // recorded durability receipt reflects the real guarantee.
@@ -529,8 +496,7 @@ pub fn import_local(
                 detail: e.to_string(),
             })?;
         }
-        BlobMaterialization::Created
-    };
+    }
     if manifest.stage < ImportStage::BlobPublished {
         manifest.stage = ImportStage::BlobPublished;
         write_manifest(&stage_dir, &manifest)?;
@@ -545,7 +511,7 @@ pub fn import_local(
     };
     let revision = controller
         .apply(Command {
-            expected_revision: controller.live_revision(),
+            expected_revision,
             op,
         })
         .map_err(|e| ImportError::Orphaned {

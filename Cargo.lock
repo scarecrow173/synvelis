@@ -6656,6 +6656,7 @@ dependencies = [
  "ruviform-media-core",
  "ruviform-media-io",
  "ruviform-media-reader",
+ "ruviform-numeric",
  "ruviform-plugin-clap",
  "ruviform-plugin-core",
  "ruviform-plugin-export",
