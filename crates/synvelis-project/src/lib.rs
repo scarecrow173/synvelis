@@ -25,6 +25,7 @@ pub mod midi_comp;
 pub(crate) mod migration;
 pub mod monitoring_data;
 pub mod ops;
+pub mod picture;
 pub mod placement;
 pub mod plugin_instance;
 pub mod plugin_state;

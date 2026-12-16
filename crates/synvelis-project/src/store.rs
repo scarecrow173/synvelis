@@ -93,7 +93,8 @@ use crate::{controller::ProjectRevision, error::Error, id::ProjectId, project::P
 /// v16→v17 step is a pass-through and pre-v17 documents simply carry
 /// no byte-identity path.
 /// v18 adds project cues (#1056). Older snapshots have no cues.
-pub const SCHEMA_VERSION: u32 = 18;
+/// v19 adds an optional visual-only reference edition.
+pub const SCHEMA_VERSION: u32 = 19;
 
 /// Versioned snapshot wrapper. Unknown fields are rejected on load so a
 /// newer format fails loudly instead of being silently degraded.

@@ -87,6 +87,10 @@ const STEPS: &[MigrationStep] = &[
         from: 17,
         migrate: migrate_v17_cues,
     },
+    MigrationStep {
+        from: 18,
+        migrate: migrate_v18_picture,
+    },
 ];
 
 /// Runs the ordered ladder from `version` to [`SCHEMA_VERSION`].
@@ -554,6 +558,13 @@ fn migrate_v15_canonical_internal_specs(mut project: Project) -> Result<Project,
 /// shape keeps the ladder uniform.
 #[allow(clippy::unnecessary_wraps)]
 fn migrate_v16_smf_provenance(project: Project) -> Result<Project, Error> {
+    Ok(project)
+}
+
+fn migrate_v18_picture(project: Project) -> Result<Project, Error> {
+    if project.picture.is_some() {
+        return Err(Error::Validation("picture requires schema v19".into()));
+    }
     Ok(project)
 }
 

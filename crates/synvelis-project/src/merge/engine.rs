@@ -167,6 +167,15 @@ impl Rows {
                 (MergeComparison::BaseTheirs, input.theirs),
             ] {
                 // The legacy singleton payload can only apply name.
+                if input.base.projection.project().picture != head.projection.project().picture {
+                    self.collect(
+                        comparison,
+                        [ComparisonIssue::PartialProjection {
+                            domain: ComparisonDomain::Project,
+                            detail: "picture-merge-needs-typed-field-application".into(),
+                        }],
+                    );
+                }
                 // Never return success while dropping a cue edit.
                 if input.base.projection.project().cues != head.projection.project().cues {
                     self.collect(
