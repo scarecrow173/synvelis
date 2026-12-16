@@ -42,6 +42,10 @@ pub mod engine;
 pub mod error;
 pub mod external_clock;
 pub mod host;
+#[cfg(any(feature = "native", test))]
+mod library_delivery;
+#[cfg(feature = "native")]
+mod library_gpui;
 mod library_jobs;
 pub mod library_provider;
 pub mod logging;

@@ -67,7 +67,7 @@ use ruviform_ui::{
     BackendReport, Capability, LogicalPosition, LogicalSize, WindowCapabilities, WindowDriver,
     WindowId, WindowSpec,
 };
-use ruviform_ui_gpui::{GpuiDriver, ViewMount};
+use ruviform_ui_gpui::{GpuiDriver, ViewMount, ViewMountPin};
 use serde_json::json;
 #[path = "synvelis-native/appearance.rs"]
 mod appearance;
@@ -640,6 +640,42 @@ fn open_library_view(
     Ok((view_id, instance, host, spec))
 }
 
+fn open_library_window(
+    driver: &mut GpuiDriver,
+    appearance: Option<&LiveAppearance>,
+    view_id: String,
+    instance: ViewInstanceId,
+    host: ViewHost,
+    spec: ViewSpec,
+) -> Result<(PendingMount, ViewMountPin), ExitCode> {
+    let (view, epoch, generation) = (host.view_id(), host.attach_epoch(), host.generation());
+    let window_spec = WindowSpec {
+        title: "Synvelis — Asset Library".to_string(),
+        logical_size: LogicalSize::new(1100, 720),
+        position: Some(LogicalPosition::new(160, 160)),
+        resizable: true,
+    };
+    let window = create_view_window(
+        driver,
+        &window_spec,
+        host,
+        appearance,
+        "asset library window creation",
+    )?;
+    tracing::info!(window = %window, view_id = %view_id, "asset library window reserved");
+    let mount = PendingMount {
+        window,
+        view_id,
+        // An Asset Library view subscribes to no control targets
+        // — its spec is a verbatim `syn.library.view` projection
+        // refreshed by the run loop's op re-reads.
+        targets: Vec::new(),
+        spec_kind: MountSpec::Library(instance, Box::new(spec)),
+        attached: false,
+    };
+    Ok((mount, ViewMountPin::new(window, view, epoch, generation)))
+}
+
 /// Creates the OS windows for the mounted views — the main window
 /// always, the transport-deck window only when the env gate mounted a
 /// secondary view, the VCS History window only when the env gate
@@ -653,7 +689,7 @@ fn open_windows(
     vcs_host: Option<(String, ViewInstanceId, ViewHost)>,
     autx_hosts: Vec<(String, ViewInstanceId, ViewHost, &'static str)>,
     library_host: Option<(String, ViewInstanceId, ViewHost, ViewSpec)>,
-) -> Result<Vec<PendingMount>, ExitCode> {
+) -> Result<(Vec<PendingMount>, Option<ViewMountPin>), ExitCode> {
     let window = create_view_window(
         driver,
         &WindowSpec {
@@ -743,33 +779,14 @@ fn open_windows(
         });
     }
 
-    if let Some((view_id, instance, host, spec)) = library_host {
-        let window_spec = WindowSpec {
-            title: "Synvelis — Asset Library".to_string(),
-            logical_size: LogicalSize::new(1100, 720),
-            position: Some(LogicalPosition::new(160, 160)),
-            resizable: true,
-        };
-        let window = create_view_window(
-            driver,
-            &window_spec,
-            host,
-            appearance,
-            "asset library window creation",
-        )?;
-        tracing::info!(window = %window, view_id = %view_id, "asset library window reserved");
-        mounts.push(PendingMount {
-            window,
-            view_id,
-            // An Asset Library view subscribes to no control targets
-            // — its spec is a verbatim `syn.library.view` projection
-            // refreshed by the run loop's op re-reads.
-            targets: Vec::new(),
-            spec_kind: MountSpec::Library(instance, Box::new(spec)),
-            attached: false,
-        });
-    }
-    Ok(mounts)
+    let library_pin = if let Some((view_id, instance, host, spec)) = library_host {
+        let (mount, pin) = open_library_window(driver, appearance, view_id, instance, host, spec)?;
+        mounts.push(mount);
+        Some(pin)
+    } else {
+        None
+    };
+    Ok((mounts, library_pin))
 }
 
 /// Drives the shell through the driver's blocking event loop. Each
@@ -990,7 +1007,7 @@ fn compose_app(
         driver: driver.clone(),
         appearance: appearance.clone(),
     });
-    let mounts = open_windows(
+    let (mounts, library_pin) = open_windows(
         driver,
         appearance.as_ref(),
         main_host,
@@ -999,6 +1016,7 @@ fn compose_app(
         autx_hosts,
         library_host,
     )?;
+    shell.install_gpui_library_delivery(driver.clone(), library_pin);
     Ok(Composed {
         shell,
         mounts,
