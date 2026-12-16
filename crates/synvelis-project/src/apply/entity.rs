@@ -103,7 +103,8 @@ pub(crate) fn adopt_supported_kind(kind: ObjectKind) -> bool {
 
 /// `true` for object kinds the adopt path may materialize as
 /// `Removed` writes — the arrangement-removable surface (clip/note
-/// entity deletion with its referential cascade) plus the strip
+/// entity deletion with its referential cascade), editable MIDI
+/// source note deletion, and the strip
 /// scope's removable control/routing entities (synvelis#550): send
 /// configs and their edges, strip-sourced connections, and the
 /// control-closure entities a send or declared field owns. Each
@@ -118,6 +119,7 @@ pub(crate) fn removal_supported_kind(kind: ObjectKind) -> bool {
         kind,
         ObjectKind::Clip
             | ObjectKind::Note
+            | ObjectKind::MidiNote
             | ObjectKind::ParameterTarget
             | ObjectKind::AutomationLane
             | ObjectKind::ModulationSource
@@ -458,8 +460,14 @@ pub(crate) fn write_all(
     // owning set's `branches` map, so every `VariantSet` write (incl.
     // `Added` sets) must already be in place. `Removed` writes take
     // the delete arm — they carry no after-entity payload.
+    // A MidiSource metadata payload preserves the pinned live note map.
+    // An explicit note deletion must run after that parent write, not
+    // be silently restored by it. Other removal ordering is unchanged.
+    let late_midi_removal = |write: &PlannedWrite| {
+        write.object.kind == ObjectKind::MidiNote && write.change_kind == ChangeKind::Removed
+    };
     for write in writes {
-        if write.object.kind == ObjectKind::VariantBranch {
+        if write.object.kind == ObjectKind::VariantBranch || late_midi_removal(write) {
             continue;
         }
         if write.change_kind == ChangeKind::Removed {
@@ -471,6 +479,8 @@ pub(crate) fn write_all(
     for write in writes {
         if write.object.kind == ObjectKind::VariantBranch {
             write_entity(project, after, write, &mut max_new_id)?;
+        } else if late_midi_removal(write) {
+            remove_entity(project, write)?;
         }
     }
     reconcile_membership(project, after, writes)?;
@@ -683,6 +693,17 @@ fn remove_entity(project: &mut Project, write: &PlannedWrite) -> Result<(), Erro
             let note_id = NoteId::from_tagged(&write.object.stable_id)
                 .map_err(|e| Error::InvalidId(e.to_string()))?;
             project.notes.remove(&note_id);
+        }
+        ObjectKind::MidiNote => {
+            let note_id = NoteId::from_tagged(&write.object.stable_id)
+                .map_err(|e| Error::InvalidId(e.to_string()))?;
+            // Project validation guarantees one owner for NoteId across
+            // all sources and clip-local notes. Do not alter the source,
+            // clip, SMF provenance, or any other note.
+            project
+                .midi_sources
+                .values_mut()
+                .find_map(|source| source.notes.remove(&note_id));
         }
         // synvelis#550 strip-scope removals: each arm deletes exactly
         // its declared entity. The referential cascade a live

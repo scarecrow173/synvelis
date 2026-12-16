@@ -26,10 +26,10 @@ use synvelis_project::variant::{
 };
 use synvelis_project::{
     BranchId, ClipExtent, ClipId, ClipPlacement, ClipPlayback, Command, CounterIdGenerator, LaneId,
-    MidiDivision, MidiNote, MidiTick, MusicalDuration, MusicalTick, NoteId, PlaybackMapping,
-    Project, ProjectController, ProjectId, ProjectOp, ProjectRevision, RenderBranchTarget,
-    SmfDocument, SourceFrame, SourceId, SourceRange, StretchRatio, TimeAnchor, VariantSetId,
-    parse_smf, resolve_render_project,
+    MidiDivision, MidiTick, MusicalDuration, MusicalTick, NoteId, PlaybackMapping, Project,
+    ProjectController, ProjectId, ProjectOp, ProjectRevision, RenderBranchTarget, SmfDocument,
+    SourceFrame, SourceId, SourceRange, StretchRatio, TimeAnchor, VariantSetId, parse_smf,
+    resolve_render_project,
 };
 
 // ---------- SMF byte builders (tim_02_smf.rs conventions) ----------
@@ -825,30 +825,35 @@ fn cb_midi_02_delete_add_never_merges_into_modified() {
     let n2 = fx.notes[1];
     let before = c.live().clone();
 
-    // Crafted after-state: n2 removed, a fresh note added. The diff
-    // engine reads projections, not validation.
-    let mut crafted = before.clone();
-    crafted
-        .midi_sources
-        .get_mut(&fx.source)
-        .unwrap()
+    let mut h = Fx::new(c);
+    let forked = h.fork(midi_scope(fx.clip));
+    let (set, cand) = (forked.variant_set, forked.candidate);
+    h.edit(
+        set,
+        cand,
+        ProjectOp::RemoveMidiNote {
+            source_id: fx.source,
+            note_id: n2,
+        },
+    );
+    h.edit(
+        set,
+        cand,
+        ProjectOp::AddMidiNote {
+            source_id: fx.source,
+            key: 62,
+            velocity: 64,
+            start: mt(500),
+            len: mt(60),
+        },
+    );
+    let after = h.candidate(set, cand);
+    let fresh = after.midi_sources[&fx.source]
         .notes
-        .remove(&n2);
-    let fresh = MidiNote {
-        id: NoteId::new(0xDEAD_BEEF),
-        key: 62,
-        velocity: 64,
-        start: mt(500),
-        len: mt(60),
-    };
-    crafted
-        .midi_sources
-        .get_mut(&fx.source)
-        .unwrap()
-        .notes
-        .insert(fresh.id, fresh.clone());
-
-    let cs = compare(&before, &crafted);
+        .values()
+        .find(|note| note.key == 62)
+        .unwrap();
+    let cs = compare(&before, &after);
     let note_changes = midi_note_changes(&cs);
     let removed = note_changes
         .iter()
@@ -1214,6 +1219,190 @@ fn cb_midi_05_adopt_is_single_cas_with_undo_redo() {
     assert_eq!(h.controller.live().variant_sets[&set].branches.len(), 2);
 }
 
+#[test]
+fn cb_midi_05_removed_source_note_adopts_once_and_retains_unrelated_source() {
+    let mut c = controller();
+    let fx = midi_fixture(&mut c);
+    apply_op(
+        &mut c,
+        ProjectOp::AddMidiSource {
+            division: MidiDivision::ppqn(96).unwrap(),
+        },
+    );
+    let sibling = *c
+        .live()
+        .midi_sources
+        .keys()
+        .find(|&&id| id != fx.source)
+        .unwrap();
+    apply_op(
+        &mut c,
+        ProjectOp::AddMidiNote {
+            source_id: sibling,
+            key: 72,
+            velocity: 100,
+            start: mt(48),
+            len: mt(8),
+        },
+    );
+    let sibling_before = c.live().midi_sources[&sibling].clone();
+    let sibling_note = *sibling_before.notes.keys().next().unwrap();
+    let owned_before = c.live().midi_sources[&fx.source].clone();
+    let clip_before = c.live().clips[&fx.clip].clone();
+    let mut h = Fx::new(c);
+    let scope = midi_scope(fx.clip);
+    let forked = h.fork(scope.clone());
+    let (set, cand) = (forked.variant_set, forked.candidate);
+    let alien = h.try_edit(
+        set,
+        cand,
+        ProjectOp::RemoveMidiNote {
+            source_id: sibling,
+            note_id: sibling_note,
+        },
+    );
+    assert!(matches!(alien, Err(VariantError::ScopeViolation { .. })));
+    assert_eq!(
+        h.candidate(set, cand).midi_sources[&sibling],
+        sibling_before
+    );
+
+    let removed = fx.notes[0];
+    h.edit(
+        set,
+        cand,
+        ProjectOp::RemoveMidiNote {
+            source_id: fx.source,
+            note_id: removed,
+        },
+    );
+    let mut owned_after = owned_before.clone();
+    owned_after.notes.remove(&removed);
+    assert_eq!(h.candidate(set, cand).midi_sources[&fx.source], owned_after);
+    assert_eq!(h.controller.live().midi_sources[&fx.source], owned_before);
+    let rev = h.controller.live_revision();
+    assert_eq!(h.adopt(set, cand, &scope).after_revision.0, rev.0 + 1);
+    assert_eq!(h.controller.live().midi_sources[&fx.source], owned_after);
+    assert_eq!(h.controller.live().midi_sources[&sibling], sibling_before);
+    assert_eq!(h.controller.live().clips[&fx.clip], clip_before);
+
+    assert!(h.controller.undo().unwrap());
+    assert_eq!(h.controller.live().midi_sources[&fx.source], owned_before);
+    assert!(h.controller.redo().unwrap());
+    assert_eq!(h.controller.live().midi_sources[&fx.source], owned_after);
+    let mut store = InMemoryStore::new();
+    h.controller.save(&mut store).unwrap();
+    let mut reopened = controller();
+    reopened.load(&store).unwrap();
+    assert_eq!(reopened.live().midi_sources[&fx.source], owned_after);
+    assert_eq!(reopened.live().midi_sources[&sibling], sibling_before);
+    assert_eq!(reopened.live().clips[&fx.clip], clip_before);
+}
+
+#[test]
+fn cb_midi_05_removes_inherited_candidate_note_but_rejects_unproven_live_note() {
+    let mut c = controller();
+    let fx = midi_fixture(&mut c);
+    let mut h = Fx::new(c);
+    let scope = midi_scope(fx.clip);
+    let forked = h.fork(scope.clone());
+    let (set, cand) = (forked.variant_set, forked.candidate);
+    h.edit(
+        set,
+        cand,
+        ProjectOp::AddMidiNote {
+            source_id: fx.source,
+            key: 72,
+            velocity: 100,
+            start: mt(12),
+            len: mt(8),
+        },
+    );
+    let minted = h.candidate(set, cand).midi_sources[&fx.source]
+        .notes
+        .values()
+        .find(|note| note.key == 72)
+        .unwrap()
+        .id;
+    let child = synvelis_project::variant::add_branch(
+        &mut h.controller,
+        &h.adapter,
+        &mut h.store,
+        &h.resolver,
+        set,
+        cand,
+        &SnapshotCancel::new(),
+    )
+    .unwrap()
+    .branch;
+    h.adopt(set, cand, &scope);
+    assert!(
+        h.controller.live().midi_sources[&fx.source]
+            .notes
+            .contains_key(&minted)
+    );
+    h.edit(
+        set,
+        child,
+        ProjectOp::RemoveMidiNote {
+            source_id: fx.source,
+            note_id: minted,
+        },
+    );
+    h.adopt(set, child, &scope);
+    assert!(
+        !h.controller.live().midi_sources[&fx.source]
+            .notes
+            .contains_key(&minted)
+    );
+
+    apply_op(
+        &mut h.controller,
+        ProjectOp::AddMidiNote {
+            source_id: fx.source,
+            key: 74,
+            velocity: 100,
+            start: mt(14),
+            len: mt(8),
+        },
+    );
+    let live = h.controller.live().midi_sources[&fx.source]
+        .notes
+        .values()
+        .find(|note| note.key == 74)
+        .unwrap()
+        .id;
+    let live_capture = synvelis_project::variant::add_branch(
+        &mut h.controller,
+        &h.adapter,
+        &mut h.store,
+        &h.resolver,
+        set,
+        child,
+        &SnapshotCancel::new(),
+    )
+    .unwrap()
+    .branch;
+    let rev = h.controller.live_revision();
+    assert!(matches!(
+        h.try_edit(
+            set,
+            live_capture,
+            ProjectOp::RemoveMidiNote {
+                source_id: fx.source,
+                note_id: live
+            }
+        ),
+        Err(VariantError::Unsupported { .. }),
+    ));
+    assert_eq!(h.controller.live_revision(), rev);
+    assert!(
+        h.candidate(set, live_capture).midi_sources[&fx.source]
+            .notes
+            .contains_key(&live)
+    );
+}
+
 // ===========================================================================
 // CB-MIDI-06: honest capabilities + typed rejection, nothing deleted
 // or silently normalized
@@ -1226,8 +1415,8 @@ fn cb_midi_06_capabilities_match_enforcement() {
     assert_eq!(caps.note_add, ProcessingCapability::Supported);
     assert_eq!(caps.note_move, ProcessingCapability::Supported);
     assert_eq!(caps.note_velocity, ProcessingCapability::Supported);
+    assert_eq!(caps.note_remove, ProcessingCapability::Supported);
     for unsupported in [
-        caps.note_remove,
         caps.note_key,
         caps.note_len,
         caps.cc,
@@ -1259,10 +1448,6 @@ fn cb_midi_06_unsupported_ops_reject_typed_and_preserve_state() {
     // Every unsupported surface rejects typed — no panic, no silent
     // apply, no state drift.
     for op in [
-        ProjectOp::RemoveMidiNote {
-            source_id: fx.source,
-            note_id: n1,
-        },
         ProjectOp::AddMidiSource {
             division: MidiDivision::ppqn(96).unwrap(),
         },

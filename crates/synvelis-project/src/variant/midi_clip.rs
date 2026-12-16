@@ -21,11 +21,10 @@
 //!   owned set mid-branch, which the engine's no-removal invariant
 //!   rejects fail-closed).
 //! - **Honest capabilities**: [`MidiClipCapabilities`] reports the
-//!   same verdict `edit_candidate` enforces — note add/move/velocity
-//!   are `Supported`; note removal (scope-entity removal is
-//!   unsupported in this slice), key/len edits, CC/PitchBend/CC64,
-//!   MIDI2 and unknown-event editing are `Unsupported` because no
-//!   project op surface exists for them (CB-MIDI-06).
+//!   same verdict `edit_candidate` enforces — add/move/velocity and
+//!   scoped removal on editable sources are `Supported`; key/len
+//!   edits, CC/PitchBend/CC64, MIDI2 and unknown-event editing remain
+//!   `Unsupported` (CB-MIDI-06).
 //!
 //! Scope confinement for the MIDI op surface lives in the shared
 //! helpers ([`check_op_targets`](super::adapter) /
@@ -36,11 +35,14 @@
 //! outside the scope or rebind the clip's source, and the post-edit
 //! scope derivation would diverge from the declared scope.
 
+use std::collections::BTreeSet;
+
 use crate::{
     Error, IdGenerator, Operation, Project, ProjectOp,
+    diff::{ObjectKind, SemanticObjectRef},
     variant::{
         BranchEditOp, DomainAdapter, VariantError, VariantScope,
-        adapter::edit_scoped_project_op,
+        adapter::{ScopeRemovalCheck, edit_scoped_project_op_with_removal},
         audio::{
             ProcessingCapability, clip_edit_guard, lane_recording_open, playback_mapping_capability,
         },
@@ -62,9 +64,10 @@ pub struct MidiClipCapabilities {
     pub note_move: ProcessingCapability,
     /// `SetMidiNoteVelocity` — velocity 1–127.
     pub note_velocity: ProcessingCapability,
-    /// `RemoveMidiNote`/clip-local `RemoveNote` — scope-entity removal
-    /// is unsupported in this slice (typed `Unsupported` at the
-    /// confinement layer).
+    /// `RemoveMidiNote` — exactly one source-native note in the
+    /// exclusively owned, editable MIDI source with fork-origin or
+    /// candidate lineage. SMF-backed and clip-local notes are not
+    /// enabled for removal by this flag.
     pub note_remove: ProcessingCapability,
     /// Note key edits — no `ProjectOp` surface exists.
     pub note_key: ProcessingCapability,
@@ -122,7 +125,7 @@ impl MidiClipAdapter {
             note_add: ProcessingCapability::Supported,
             note_move: ProcessingCapability::Supported,
             note_velocity: ProcessingCapability::Supported,
-            note_remove: ProcessingCapability::Unsupported,
+            note_remove: ProcessingCapability::Supported,
             note_key: ProcessingCapability::Unsupported,
             note_len: ProcessingCapability::Unsupported,
             cc: ProcessingCapability::Unsupported,
@@ -153,6 +156,22 @@ fn is_midi_note_op(op: &ProjectOp) -> bool {
             | ProjectOp::SetMidiNoteVelocity { .. }
             | ProjectOp::MoveMidiNote { .. }
     )
+}
+
+// Target confinement and RemoveMidiNote validation already checked the
+// owning SourceId and stable NoteId. Only that operation may authorize
+// one MidiNote departure; losing any other scope object stays rejected.
+fn check_note_removal(
+    _candidate: &Project,
+    removed: &BTreeSet<SemanticObjectRef>,
+) -> Result<(), VariantError> {
+    if removed.len() == 1 && removed.iter().all(|r| r.kind == ObjectKind::MidiNote) {
+        Ok(())
+    } else {
+        Err(VariantError::Unsupported {
+            detail: "a MIDI removal must remove exactly one owned source note".into(),
+        })
+    }
 }
 
 impl DomainAdapter for MidiClipAdapter {
@@ -207,7 +226,18 @@ impl DomainAdapter for MidiClipAdapter {
         if is_midi_note_op(project_op) {
             project_op.validate(candidate)?;
         }
-        edit_scoped_project_op(candidate, scope, project_op, ids, Some(&clip_edit_guard))
+        let removal: Option<ScopeRemovalCheck> = match project_op {
+            ProjectOp::RemoveMidiNote { .. } => Some(check_note_removal),
+            _ => None,
+        };
+        edit_scoped_project_op_with_removal(
+            candidate,
+            scope,
+            project_op,
+            ids,
+            Some(&clip_edit_guard),
+            removal,
+        )
     }
 
     fn preflight_adopt(

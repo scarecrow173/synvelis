@@ -45,7 +45,7 @@ use crate::{
         plan::{self, PlannedWrite},
     },
     diff::ChangeId,
-    diff::ChangeKind,
+    diff::{ChangeKind, ObjectKind},
     id::{BranchId, VariantSetId},
     snapshot::{BlobProbe, ContentDigest, SnapshotCancel, SnapshotResolver},
     store::SCHEMA_VERSION,
@@ -799,8 +799,9 @@ pub fn add_branch(
 ///
 /// Fail-closed rules:
 ///
-/// - candidate-side removal of an entity present at fork and still
-///   live materializes as a `Removed` write only for kinds with
+/// - candidate-side removal of a still-live fork-origin object or
+///   a branch-lineage MIDI note materializes as a `Removed` write
+///   only for kinds with
 ///   defined cascade semantics ([`entity::removal_supported_kind`]);
 ///   an entity that merely left the scope but still exists in the
 ///   candidate (move-out) or a kind without removal semantics →
@@ -837,13 +838,20 @@ pub(crate) fn plan_adopt_writes(
 
     let mut writes: Vec<PlannedWrite> = Vec::new();
 
-    // Candidate-side removal of an entity that existed at fork and is
-    // still live-scoped but absent from the candidate scope. The
+    // A candidate can remove an origin object or a MIDI NoteId minted
+    // in its own branch lineage. A live-only note absent from an older
+    // candidate is never assumed to be a deliberate removal.
+    let minted_midi_removals = live_scope.iter().filter(|object| {
+        object.kind == ObjectKind::MidiNote
+            && branch.lineage.local_ids.contains_key(&object.stable_id)
+            && !origin_ids.contains(&object.stable_id)
+    });
+    // The entity must still be live-scoped but absent from the candidate scope. The
     // entity's own presence in the candidate distinguishes a genuine
     // deletion (absent → `Removed` write, kinds permitting) from a
     // move-out of the declared range (present → `Unsupported`, the
     // same verdict the adapter's edit-time removal check gives).
-    for origin in &set.origin_objects {
+    for origin in set.origin_objects.iter().chain(minted_midi_removals) {
         if !live_scope.contains(origin) || cand_scope.contains(origin) {
             continue;
         }
@@ -983,6 +991,30 @@ pub fn edit_branch(
     )
 }
 
+fn check_midi_removal_lineage(
+    live: &Project,
+    intent: &BranchEditOpIntent,
+) -> Result<(), VariantError> {
+    let BranchEditOp::Project(ProjectOp::RemoveMidiNote { note_id, .. }) = &intent.op else {
+        return Ok(());
+    };
+    let set = &live.variant_sets[&intent.variant_set];
+    let branch = &set.branches[&intent.branch];
+    let tagged = note_id.to_tagged();
+    if branch.lineage.local_ids.contains_key(&tagged)
+        || set
+            .origin_objects
+            .iter()
+            .any(|o| o.kind == ObjectKind::MidiNote && o.stable_id == tagged)
+    {
+        Ok(())
+    } else {
+        Err(VariantError::Unsupported {
+            detail: "MIDI note removal needs fork-origin or candidate lineage".into(),
+        })
+    }
+}
+
 /// Edits one branch with any [`BranchEditOp`]. Adopted branch → live
 /// edit + mirror bookkeeping in one CAS. Non-adopted → new immutable
 /// candidate payload; live is untouched.
@@ -1036,11 +1068,10 @@ pub fn edit_branch_op(
             .get(&intent.variant_set)
             .and_then(|s| s.branches.get(&intent.branch))
             .map(|b| b.content.revision());
-        let changed = new_rev.is_some_and(|r| r != content_rev);
         return Ok(EditReceipt {
             variant_set: intent.variant_set,
             branch: intent.branch,
-            content_revision: changed.then_some(new_rev.unwrap_or(content_rev)),
+            content_revision: new_rev.filter(|&r| r != content_rev),
             project_revision: controller.live_revision(),
         });
     }
@@ -1066,6 +1097,7 @@ pub fn edit_branch_op(
         let mut id_draws = ReservingIdGenerator::new(controller);
         adapter.edit_candidate(&mut candidate, &scope, &intent.op, &mut id_draws)?;
     }
+    check_midi_removal_lineage(controller.live(), intent)?;
     candidate.id_watermark = controller.peek_raw_id();
     candidate.validate_references()?;
     let after_objects = scope::scope_objects(&candidate, &scope)?;
