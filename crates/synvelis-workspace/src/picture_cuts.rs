@@ -233,6 +233,12 @@ impl CutReview {
         Ok(Some(delta))
     }
 
+    /// Whether this review still belongs to the installed project snapshot and analysis epoch.
+    #[must_use]
+    pub fn is_current(&self, c: &ProjectController, epoch: u64) -> bool {
+        self.check_current(c, epoch).is_ok()
+    }
+
     fn check_current(&self, c: &ProjectController, epoch: u64) -> Result<(), CutError> {
         if self.epoch != epoch
             || self.owner != c.live().project_id

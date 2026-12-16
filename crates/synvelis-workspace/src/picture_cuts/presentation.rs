@@ -35,9 +35,10 @@ pub struct CutReviewPage {
     project_rate: u32,
 }
 
-const PAGE_ROWS: usize = 256;
-
 impl CutReviewPage {
+    /// Maximum candidate rows per immutable presentation page.
+    pub const MAX_ROWS: usize = 256;
+
     /// Immutable rows in increasing source PTS and nondecreasing project time.
     #[must_use]
     pub fn rows(&self) -> &[CutCandidateRow] {
@@ -141,7 +142,7 @@ impl CutReview {
         for (&pts, &index) in &self.by_pts {
             let evidence = self.proposals[index];
             if viewport.contains(&evidence.sample) {
-                if total >= offset && rows.len() < PAGE_ROWS {
+                if total >= offset && rows.len() < CutReviewPage::MAX_ROWS {
                     rows.push(CutCandidateRow {
                         key: CutCandidateKey {
                             review: self.id,
