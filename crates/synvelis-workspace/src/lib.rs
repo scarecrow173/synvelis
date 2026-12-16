@@ -32,6 +32,7 @@ pub mod keymap;
 pub mod library_ui;
 pub mod link;
 pub mod persist;
+pub mod picture_cuts;
 pub mod ppqn_ui;
 pub mod preset;
 pub mod probe_trace;

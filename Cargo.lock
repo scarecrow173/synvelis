@@ -5841,6 +5841,15 @@ version = "0.1.0"
 source = "git+https://github.com/scarecrow173/ruviform.git#2131a65ece8e2775ccbc09b8f2f8ab7944bd0a6e"
 
 [[package]]
+name = "ruviform-video-proc"
+version = "0.1.0"
+source = "git+https://github.com/scarecrow173/ruviform.git#2131a65ece8e2775ccbc09b8f2f8ab7944bd0a6e"
+dependencies = [
+ "ruviform-media-core",
+ "ruviform-video-core",
+]
+
+[[package]]
 name = "ruviform-viz"
 version = "0.1.0"
 source = "git+https://github.com/scarecrow173/ruviform.git#2131a65ece8e2775ccbc09b8f2f8ab7944bd0a6e"
@@ -6827,6 +6836,8 @@ dependencies = [
  "ruviform-plugin-core",
  "ruviform-rt",
  "ruviform-ui",
+ "ruviform-video-core",
+ "ruviform-video-proc",
  "ruviform-viz",
  "serde",
  "serde_json",
