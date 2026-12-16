@@ -342,3 +342,186 @@ fn a_real_post_fader_stem_is_not_a_freeze_source() -> io::Result<()> {
     assert_eq!(fixture.control.live_revision(), cut.revision());
     Ok(())
 }
+
+// Independent fixture expectation: positioned natural window 16..64,
+// followed neither by added tail nor scaling by the live strip's pan.
+fn expected_frozen_pcm() -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    let mut digest = Sha256::new();
+    digest.update(b"synvelis/track-freeze/pcm/v1\0");
+    digest.update(48_000u32.to_le_bytes());
+    digest.update(2u32.to_le_bytes());
+    digest.update(64u64.to_le_bytes());
+    for frame in 0..64 {
+        for channel in 0..2 {
+            let value = if frame < 16 {
+                0.0
+            } else {
+                fixture_sample_f32(channel, frame)
+            };
+            digest.update(value.to_bits().to_le_bytes());
+        }
+    }
+    digest.finalize().into()
+}
+
+#[test]
+fn freeze_stage_keeps_both_pre_fader_channels_and_does_not_replace_anything() {
+    let mut fixture = Fixture::new();
+    let control = &mut fixture.control;
+    let fader = control
+        .live()
+        .control
+        .targets
+        .values()
+        .find(|target| {
+            target.owner == synvelis_project::ControlOwner::Strip(fixture.strip)
+                && target.role == synvelis_project::ParameterRole::Fader
+        })
+        .unwrap()
+        .id;
+    apply(
+        control,
+        ProjectOp::SetParameterBase {
+            target: fader,
+            value: 0.25,
+        },
+    );
+    apply(
+        control,
+        ProjectOp::SetStripPan {
+            strip_id: fixture.strip,
+            pan: 0.0,
+        },
+    );
+    let actual_project = fixture.control.live().clone();
+    let revision = fixture.control.live_revision();
+    let original = fs::read(&fixture.imported.blob.path).unwrap();
+
+    let stage_root = fixture.temp.0.join("private-freeze-stage");
+    fs::create_dir(&stage_root).unwrap();
+    let destination = stage_root.join("do-not-replace.wav");
+    fs::write(&destination, b"preexisting destination").unwrap();
+
+    let cancel = CancellationToken::new();
+    let intent = fixture.prepare(&cancel).unwrap();
+    {
+        let mut stage = intent.stage_wav(&destination, &cancel).unwrap();
+        let second = intent.stage_wav(&destination, &cancel).unwrap();
+        let receipt = stage.verify_for(&fixture.control, &cancel).unwrap();
+        assert_eq!(receipt, second.receipt());
+        assert_eq!(receipt.track, fixture.track);
+        assert_eq!(receipt.frames, 64);
+        assert_eq!((receipt.sample_rate, receipt.channels), (48_000, 2));
+        assert_eq!(receipt.pcm_sha256, expected_frozen_pcm());
+        assert_eq!(fs::read(&destination).unwrap(), b"preexisting destination");
+    }
+    assert_eq!(fs::read_dir(stage_root).unwrap().count(), 1);
+    assert_eq!(fixture.control.live(), &actual_project);
+    assert_eq!(fixture.control.live_revision(), revision);
+    assert_eq!(fs::read(&fixture.imported.blob.path).unwrap(), original);
+}
+
+#[test]
+fn freeze_stage_refuses_stale_foreign_and_changed_input_without_authorizing_a_swap() {
+    use synvelis_render::track_freeze::FreezeStageError;
+    let mut fixture = Fixture::new();
+    let cancel = CancellationToken::new();
+    apply(
+        &mut fixture.control,
+        ProjectOp::SetStripPan {
+            strip_id: fixture.strip,
+            pan: 0.25,
+        },
+    );
+    let intent = fixture.prepare(&cancel).unwrap();
+    let not_created = fixture.temp.0.join("private-stage-name.wav");
+    let mut stage = intent.stage_wav(&not_created, &cancel).unwrap();
+    let original = stage.receipt().clone();
+    let mut foreign = fixture.control.live().clone();
+    foreign.project_id = ProjectId::new(8080);
+    let foreign = ProjectController::new(foreign, Box::new(CounterIdGenerator::new(500)));
+    assert!(matches!(
+        stage.verify_for(&foreign, &cancel),
+        Err(FreezeStageError::Intent(FreezeError::Stale))
+    ));
+
+    apply(
+        &mut fixture.control,
+        ProjectOp::SetStripPan {
+            strip_id: fixture.strip,
+            pan: 0.75,
+        },
+    );
+    assert!(matches!(
+        stage.verify_for(&fixture.control, &cancel),
+        Err(FreezeStageError::Intent(FreezeError::Stale))
+    ));
+    let next = fixture.prepare(&cancel).unwrap();
+    let mut next_stage = next.stage_wav(&not_created, &cancel).unwrap();
+    assert_eq!(next_stage.receipt().recipe, original.recipe);
+    assert_eq!(next_stage.receipt().wav_sha256, original.wav_sha256);
+    assert_ne!(next_stage.receipt().revision, original.revision);
+
+    let revision = fixture.control.live_revision();
+    let project = fixture.control.live().clone();
+    // Replace bytes at the same path; recheck never trusts the prior FD or
+    // an otherwise unchanged path. A newly staged attempt also refuses.
+    fs::write(&fixture.imported.blob.path, b"changed PCM blob").unwrap();
+    for result in [
+        next_stage.verify_for(&fixture.control, &cancel).map(|_| ()),
+        next.stage_wav(&not_created, &cancel).map(|_| ()),
+    ] {
+        assert!(matches!(
+            result,
+            Err(FreezeStageError::Source {
+                error: ResolveError::HashMismatch { .. },
+                ..
+            })
+        ));
+    }
+    assert_eq!(fixture.control.live(), &project);
+    assert_eq!(fixture.control.live_revision(), revision);
+    assert!(!not_created.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn freeze_stage_rechecks_owned_sealed_bytes_and_handles_cancel_without_publishing() {
+    use synvelis_render::track_freeze::FreezeStageError;
+    let fixture = Fixture::new();
+    let cancel = CancellationToken::new();
+    let intent = fixture.prepare(&cancel).unwrap();
+    let directory = fixture.temp.0.join("isolated-stage");
+    fs::create_dir(&directory).unwrap();
+    let destination = directory.join("never-published.wav");
+
+    let stopped = CancellationToken::new();
+    stopped.cancel();
+    assert!(matches!(
+        intent.stage_wav(&destination, &stopped),
+        Err(FreezeStageError::Cancelled)
+    ));
+    assert_eq!(fs::read_dir(&directory).unwrap().count(), 0);
+    {
+        let mut stage = intent.stage_wav(&destination, &cancel).unwrap();
+        let entries: Vec<_> = fs::read_dir(&directory)
+            .unwrap()
+            .map(|item| item.unwrap().path())
+            .collect();
+        let [owned] = entries.as_slice() else {
+            panic!("expected one owned staging file");
+        };
+        assert_ne!(owned, &destination);
+        let mut bytes = fs::read(owned).unwrap();
+        assert_eq!(bytes.len() as u64, stage.receipt().byte_len);
+        *bytes.last_mut().unwrap() ^= 1;
+        fs::write(owned, bytes).unwrap();
+        assert!(matches!(
+            stage.verify_for(&fixture.control, &cancel),
+            Err(FreezeStageError::Integrity)
+        ));
+        assert!(!destination.exists());
+    }
+    assert_eq!(fs::read_dir(&directory).unwrap().count(), 0);
+}

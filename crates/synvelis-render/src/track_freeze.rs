@@ -19,6 +19,11 @@ use synvelis_project::{
 use crate::prepare::open_source;
 use crate::snapshot::RenderSnapshot;
 
+mod artifact;
+mod pcm;
+
+pub use artifact::{FreezeStageError, FreezeWavReceipt, FreezeWavRecipeId, VerifiedFreezeWav};
+
 /// Why a closed-cut preparation or recheck did not succeed.
 #[derive(Debug)]
 pub enum FreezeError {
@@ -81,6 +86,8 @@ pub struct FreezeIntent {
 
 impl FreezeIntent {
     /// Pin the selected cut and verify the exact original source bytes.
+    /// This pre-existing intent admission can hash the entire original blob;
+    /// the finite I/O profile of [`Self::stage_wav`] starts only afterward.
     ///
     /// # Errors
     /// Rejects a non-closed cut, unsupported content or engine, corrupt
@@ -131,6 +138,8 @@ impl FreezeIntent {
     }
 
     /// Reject edits, same-revision foreign snapshots, and source byte drift.
+    /// This pre-existing check may hash whole original blobs without the
+    /// bounded stage's per-source cap; staged receipts have a separate check.
     ///
     /// # Errors
     /// A stale live project, cancelled check, or changed/unreadable source
@@ -142,17 +151,22 @@ impl FreezeIntent {
         cancel: &CancellationToken,
     ) -> Result<(), FreezeError> {
         checkpoint(cancel)?;
-        if controller.live_revision() != self.revision()
-            || controller.live() != &self.snapshot.project
-        {
-            return Err(FreezeError::Stale);
-        }
+        self.check_project(controller)?;
         for (source, pin) in &self.sources {
             if pin_source(&self.snapshot, *source, cancel)? != *pin {
                 return Err(FreezeError::Stale);
             }
         }
         checkpoint(cancel)
+    }
+
+    fn check_project(&self, controller: &ProjectController) -> Result<(), FreezeError> {
+        if controller.live_revision() != self.revision()
+            || controller.live() != &self.snapshot.project
+        {
+            return Err(FreezeError::Stale);
+        }
+        Ok(())
     }
 
     /// Track the prepared cut belongs to.
