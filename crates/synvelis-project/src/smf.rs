@@ -1393,8 +1393,9 @@ fn shape_tracks(
     let mut out_tracks: Vec<Vec<(i64, SmfEventKind)>> = Vec::new();
     match format {
         SmfFormat::Format0 => {
-            // Merge all tracks; EndOfTrack items are dropped and a
-            // single terminal EOT is appended by the writer.
+            // One terminal EOT must cover all source tracks, including
+            // silence after the last emitted event or an EOT-only track.
+            let end_tick = converted.iter().map(|event| event.tick).max().unwrap_or(0);
             let mut merged: Vec<EmitItem> = converted
                 .into_iter()
                 .filter(|c| !matches!(c.kind, SmfEventKind::EndOfTrack))
@@ -1407,10 +1408,9 @@ fn shape_tracks(
                     b.seq,
                 ))
             });
-            let last_tick = merged.last().map_or(0, |c| c.tick);
             let mut track: Vec<(i64, SmfEventKind)> =
                 merged.into_iter().map(|c| (c.tick, c.kind)).collect();
-            track.push((last_tick, SmfEventKind::EndOfTrack));
+            track.push((end_tick, SmfEventKind::EndOfTrack));
             out_tracks.push(track);
         }
         SmfFormat::Format1 => {

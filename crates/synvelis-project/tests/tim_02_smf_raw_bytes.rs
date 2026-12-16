@@ -524,3 +524,115 @@ fn smf_format0_merge_keeps_opaque_chunks_in_order() {
     assert_eq!(reparsed.format, SmfFormat::Format0);
     assert_eq!(reparsed.tracks.len(), 1);
 }
+
+#[test]
+fn smf_format0_redivision_keeps_delayed_eot_and_original_identity() {
+    let bytes = smf_file(
+        0,
+        480,
+        1,
+        &[
+            chunk(*b"JUNK", b"opaque"),
+            mtrk(&[
+                ev(0, &note_on(0, 60, 80)),
+                ev(1, &cc(0, 64, 127)),
+                ev(1, &note_off(0, 60, 0)),
+                ev(3, &eot()), // Note Off at 2; authored track ends at 5.
+            ]),
+        ],
+    );
+    let mut c = controller();
+    let (original, source) = import(&mut c, &bytes);
+    assert_eq!(
+        export_smf(c.live(), &source, &options(SmfFormat::Format0, 480))
+            .unwrap()
+            .bytes,
+        bytes,
+        "original byte-identity path",
+    );
+
+    let file = export_smf(c.live(), &source, &options(SmfFormat::Format0, 960)).unwrap();
+    let golden = smf_file(
+        0,
+        960,
+        1,
+        &[
+            chunk(*b"JUNK", b"opaque"),
+            mtrk(&[
+                ev(0, &note_on(0, 60, 80)),
+                ev(2, &cc(0, 64, 127)),
+                ev(2, &note_off(0, 60, 0)),
+                ev(6, &eot()), // Same exact native duration: 10 output ticks.
+            ]),
+        ],
+    );
+    assert_eq!(file.bytes, golden);
+    assert_eq!(file.report.event_count, 4);
+    assert_eq!(file.report.exact_count, 4);
+    assert_eq!(file.report.rounded_count, 0);
+    let reparsed = parse_smf(&file.bytes).unwrap();
+    assert_eq!(reparsed.division, 960);
+    let terminal = reparsed.tracks[0].events.last().unwrap();
+    assert_eq!(terminal.kind, SmfEventKind::EndOfTrack);
+    assert_eq!(terminal.tick.value(), 10);
+    assert_eq!(c.live().smf_documents[&source], original);
+}
+
+#[test]
+fn smf_format0_merge_keeps_longest_source_end_even_on_eot_only_track() {
+    let bytes = smf_file(
+        1,
+        960,
+        2,
+        &[
+            mtrk(&[
+                ev(0, &note_on(0, 60, 80)),
+                ev(2, &note_off(0, 60, 0)),
+                ev(0, &note_on(0, 60, 70)),
+                ev(2, &note_off(0, 60, 0)),
+                ev(2, &eot()), // First track ends at native tick 6.
+            ]),
+            chunk(*b"JUNK", b"between"),
+            mtrk(&[ev(9, &eot())]), // Latest end belongs to the silent track.
+        ],
+    );
+    let mut c = controller();
+    let (original, source) = import(&mut c, &bytes);
+    assert_eq!(
+        export_smf(c.live(), &source, &options(SmfFormat::Format1, 960))
+            .unwrap()
+            .bytes,
+        bytes,
+    );
+    let file = export_smf(c.live(), &source, &options(SmfFormat::Format0, 480)).unwrap();
+    let golden = smf_file(
+        0,
+        480,
+        1,
+        &[
+            mtrk(&[
+                ev(0, &note_on(0, 60, 80)),
+                ev(1, &note_off(0, 60, 0)),
+                ev(0, &note_on(0, 60, 70)), // Keep same-tick Off before On.
+                ev(1, &note_off(0, 60, 0)),
+                ev(3, &eot()), // One terminal tick 5; round-half-up(9 * 480/960).
+            ]),
+            chunk(*b"JUNK", b"between"),
+        ],
+    );
+    assert_eq!(file.bytes, golden);
+    assert_eq!(file.report.event_count, 6);
+    assert_eq!(file.report.exact_count, 5);
+    assert_eq!(file.report.rounded_count, 1);
+    assert_eq!(file.report.max_error, SmfRational::new(1, 2));
+    let reparsed = parse_smf(&file.bytes).unwrap();
+    assert_eq!(reparsed.tracks.len(), 1);
+    let ends = reparsed.tracks[0]
+        .events
+        .iter()
+        .filter(|event| event.kind == SmfEventKind::EndOfTrack)
+        .map(|event| event.tick.value())
+        .collect::<Vec<_>>();
+    assert_eq!(ends, [5]);
+    assert_eq!(c.live().smf_documents[&source], original);
+}
