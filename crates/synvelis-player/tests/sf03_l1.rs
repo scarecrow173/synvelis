@@ -33,6 +33,9 @@ use synvelis_project::{
 use ruviform_audio_core::{AudioFormat, ChannelLayout, SampleFormat, SampleRate};
 use ruviform_media_reader::PrefetchConfig;
 
+#[global_allocator]
+static ALLOC: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;
+
 static TEST_SEQ: AtomicU64 = AtomicU64::new(0);
 
 fn scratch(name: &str) -> PathBuf {
@@ -598,12 +601,13 @@ fn sf03_02b_two_track_mix_is_additive() {
     let imp_b = import_stereo(&mut ref_b, &root, "b.wav", 4_800);
     add_clip_project(&mut ref_b, imp_b.commit.source_id);
 
-    let mut engine = new_engine();
-    let mix = drive(&mut engine, &mut c_mix, &media, 1, 4);
-    let mut engine_a = new_engine();
-    let ra = drive(&mut engine_a, &mut ref_a, &media, 1, 4);
-    let mut engine_b = new_engine();
-    let rb = drive(&mut engine_b, &mut ref_b, &media, 1, 4);
+    // The PCM reports are owned, so each independent reference can
+    // retire its working graph before starting the next one.
+    let render =
+        |controller: &mut ProjectController| drive(&mut new_engine(), controller, &media, 1, 4);
+    let mix = render(&mut c_mix);
+    let ra = render(&mut ref_a);
+    let rb = render(&mut ref_b);
 
     // Unity gain everywhere → the mix is the per-sample sum of the
     // two single-track references (each strip passes its clip at
@@ -1105,5 +1109,108 @@ fn sf03_06_chain_processor_instance() {
         for (hs, fs) in h.iter().zip(f.iter()) {
             assert!((*hs - fs * 0.5).abs() < 1e-6, "expected half gain");
         }
+    }
+}
+
+const LOOP_BLOCK: usize = 16;
+fn loop_engine() -> RoutingEngine {
+    let config = EngineConfig {
+        block_frames: LOOP_BLOCK,
+        ..engine()
+    };
+    RoutingEngine::new(config, RuntimeInstanceId(1), RuntimeClockEpochRef(1))
+}
+
+#[test]
+fn semantic_loop_survives_strip_publication_and_seek_without_pumping() {
+    let root = scratch("sf03-loop");
+    let mut c = controller();
+    let source_id = import_stereo(&mut c, &root, "period.wav", 64)
+        .commit
+        .source_id;
+    let (_, lane_id) = add_track_strip(&mut c);
+    let mut playback = natural_playback(10, 3);
+    playback.mapping = PlaybackMapping::Loop;
+    apply(
+        &mut c,
+        ProjectOp::AddClip {
+            lane_id,
+            source_id,
+            placement: media_placement(2, 10, 48_000),
+            playback,
+        },
+    );
+    let mut engine = loop_engine();
+    let rev = c.live_revision();
+    let prepared = engine
+        .prepare(
+            &request(1, rev),
+            c.live(),
+            rev,
+            deps_for(c.live(), &root.join("media")),
+        )
+        .unwrap()
+        .expect_built();
+    engine.publish(prepared, c.live(), rev).unwrap();
+    let pcm = engine.run(1, PumpPolicy::Every(0)).unwrap().pcm;
+    assert_eq!(pcm[0][..2], [0.0; 2]);
+    let expected = [10, 11, 12, 10, 11, 12, 10, 11]
+        .map(|i| synvelis_player::fixture::fixture_sample_f32(0, i));
+    assert_eq!(pcm[0][2..10], expected);
+    assert!(pcm[0][10..].iter().all(|v| *v == 0.0));
+    engine.seek(6);
+    assert_eq!(engine.pump_prefetch(), 0);
+    let pcm = engine.run(1, PumpPolicy::Every(0)).unwrap().pcm;
+    assert_eq!(pcm[0][..4], expected[4..]);
+    assert!(pcm[0][4..].iter().all(|v| *v == 0.0));
+}
+
+#[test]
+fn split_loop_callback_is_allocation_free_and_does_not_need_a_worker() {
+    let root = scratch("sf03-loop-rt");
+    let mut c = controller();
+    let source_id = import_stereo(&mut c, &root, "period.wav", 64)
+        .commit
+        .source_id;
+    let (_, lane_id) = add_track_strip(&mut c);
+    let mut playback = natural_playback(10, 3);
+    playback.mapping = PlaybackMapping::Loop;
+    apply(
+        &mut c,
+        ProjectOp::AddClip {
+            lane_id,
+            source_id,
+            placement: media_placement(0, 10000, 48_000),
+            playback,
+        },
+    );
+    let (mut control, mut rt) = loop_engine().split_rt_ownership();
+    let rev = c.live_revision();
+    let prepared = control
+        .prepare(
+            &request(1, rev),
+            c.live(),
+            rev,
+            deps_for(c.live(), &root.join("media")),
+        )
+        .unwrap()
+        .expect_built();
+    control.publish(prepared, c.live(), rev).unwrap();
+    let device = control.device_input().unwrap();
+    assert_no_alloc::permit_alloc(|| {});
+    rt.process(LOOP_BLOCK).unwrap();
+    let mut actual = [0.0_f32; 4096];
+    assert_no_alloc::assert_no_alloc(|| {
+        for chunk in actual.as_chunks_mut::<LOOP_BLOCK>().0 {
+            rt.process(LOOP_BLOCK).unwrap();
+            let output = rt.output_reader(device).unwrap();
+            chunk.copy_from_slice(&output.data.channel(0).unwrap()[..LOOP_BLOCK]);
+        }
+    });
+    for (frame, sample) in actual.into_iter().enumerate() {
+        assert_eq!(
+            sample,
+            synvelis_player::fixture::fixture_sample_f32(0, 10 + (frame + LOOP_BLOCK) % 3)
+        );
     }
 }

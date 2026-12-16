@@ -19,6 +19,7 @@ sha2.workspace = true
 ruviform-media-core.workspace = true
 ruviform-media-io.workspace = true
 ruviform-media-reader.workspace = true
+ruviform-dsp = { git = "https://github.com/scarecrow173/ruviform.git" }
 ruviform-numeric = { git = "https://github.com/scarecrow173/ruviform.git" }
 ruviform-io-symphonia.workspace = true
 ruviform-io-wav.workspace = true
@@ -35,6 +36,8 @@ ruviform-audio-plugin-bridge.workspace = true
 ruviform-exec.workspace = true
 
 [dev-dependencies]
+rcgen = "0.14"
+rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "ring"] }
 assert_no_alloc = "1.1"
 serde_json.workspace = true
 stats_alloc = "0.1"

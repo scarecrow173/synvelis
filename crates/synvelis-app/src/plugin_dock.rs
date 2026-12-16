@@ -457,6 +457,8 @@ pub enum NativeSlotProjection {
         window: WindowId,
         /// Mounted component key (`plugin.editor`).
         key: ComponentKey,
+        /// Original slot identity, including the retiring generation.
+        slot: SurfaceSlotId,
     },
 }
 
@@ -516,7 +518,7 @@ impl NativeSlotBindingDriver for ruviform_ui_gpui::GpuiDriver {
 /// projections are idempotent and a moved panel can re-bind its key to
 /// a fresh slot. It does not read, mint, or validate slots/leases.
 pub struct NativeSlotProjectionState {
-    bindings: HashMap<(WindowId, ComponentKey), SurfaceSlotId>,
+    bindings: HashMap<(WindowId, ComponentKey), (ViewInstanceId, SurfaceSlotId)>,
 }
 
 impl NativeSlotProjectionState {
@@ -529,7 +531,7 @@ impl NativeSlotProjectionState {
     }
 
     /// Applies one desired projection step through the driver port.
-    /// Repeated binds of the same `(window,key,slot)` are no-ops;
+    /// Repeated binds of the same `(window,key,view,slot)` are no-ops;
     /// repeated unbinds are no-ops; a bind over a different slot first
     /// removes the composition's previous binding. A window that is
     /// already gone is treated as already unbound because driver
@@ -546,22 +548,43 @@ impl NativeSlotProjectionState {
     ) -> Result<(), UiError> {
         match projection {
             NativeSlotProjection::Bind {
-                window, key, slot, ..
+                view,
+                window,
+                key,
+                slot,
             } => {
                 let id = (window, key.clone());
-                if self.bindings.get(&id) == Some(&slot) {
+                let previous = self.bindings.get(&id).copied();
+                if previous == Some((view, slot)) {
                     return Ok(());
                 }
-                if self.bindings.contains_key(&id) {
+                if previous.is_some() {
                     driver.unbind_native_slot(window, &key)?;
                     self.bindings.remove(&id);
                 }
-                driver.bind_native_slot(window, key.clone(), slot)?;
-                self.bindings.insert(id, slot);
+                if let Err(error) = driver.bind_native_slot(window, key.clone(), slot) {
+                    // GPUI rejects double binding. If a late stale bind displaced a
+                    // still-live owner, restore it through the same ledger; never
+                    // remember a restoration that the driver itself refused.
+                    if let Some(owner) = previous
+                        && driver.bind_native_slot(window, key, owner.1).is_ok()
+                    {
+                        self.bindings.insert(id, owner);
+                    }
+                    return Err(error);
+                }
+                self.bindings.insert(id, (view, slot));
             }
-            NativeSlotProjection::Unbind { window, key, .. } => {
+            NativeSlotProjection::Unbind {
+                view,
+                window,
+                key,
+                slot,
+            } => {
                 let id = (window, key.clone());
-                if self.bindings.contains_key(&id) {
+                // Never let an old teardown remove a different panel or the
+                // recycled slot now presenting a newer generation.
+                if self.bindings.get(&id) == Some(&(view, slot)) {
                     if driver.has_window(window) {
                         driver.unbind_native_slot(window, &key)?;
                     }
@@ -1444,7 +1467,17 @@ impl PluginDock {
             }
             return Ok(());
         };
-        let new_lease = self.authority.borrow_mut().lease_parent(new_slot)?;
+        let candidate = self.authority.borrow_mut().lease_parent(new_slot);
+        let new_lease = match candidate {
+            Ok(lease) => lease,
+            Err(error) => {
+                // No re-parent has happened. Preserve the authority and binding
+                // of the live editor and retire the unclaimed candidate.
+                self.slot = Some(old_slot);
+                self.authority.borrow_mut().release_slot(new_slot)?;
+                return Err(error.into());
+            }
+        };
         let parent = ParentSlotLease::new(new_lease.raw());
         let reattached = Self::reattach_with_ops(host, &self.authority, sessions, &binding, parent);
         match reattached {
