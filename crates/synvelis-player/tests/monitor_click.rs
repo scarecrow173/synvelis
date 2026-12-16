@@ -1,0 +1,126 @@
+//! Independent media-clock oracle; no wall clock, endpoint or audio codec needed.
+use synvelis_player::MonitorRunReport;
+use synvelis_player::monitor_rt::cue::{CueError, CuePlan, CuePlayback};
+use synvelis_project::{MusicalTick, TempoEventDto, TempoMapData};
+
+fn plan(map: &TempoMapData, beats: i64) -> Result<CuePlan, CueError> {
+    CuePlan::prepare(
+        1,
+        map,
+        48_000,
+        MusicalTick::ZERO..MusicalTick::new(beats * 960),
+    )
+}
+
+fn stream(first: i64, repeat: bool) -> CuePlayback {
+    plan(&TempoMapData::default(), 4)
+        .unwrap()
+        .start(first, repeat, 0, Some(48_000))
+        .unwrap()
+}
+
+fn render(mut cursor: CuePlayback, total: usize, step: usize) -> Vec<f32> {
+    let mut result = Vec::new();
+    while result.len() < total {
+        let count = (total - result.len()).min(step);
+        let mut report = MonitorRunReport {
+            playback: vec![vec![0.375; count]],
+            monitor: vec![vec![0.0; count]],
+            frames: count as u64,
+        };
+        cursor.mix_monitor(&mut report).unwrap();
+        assert!(
+            report.playback[0]
+                .iter()
+                .all(|x| x.to_bits() == 0.375_f32.to_bits())
+        );
+        result.extend_from_slice(&report.monitor[0]);
+    }
+    result
+}
+
+#[test]
+fn four_four_and_tempo_change_use_actual_tick_mapping() {
+    let mut map = TempoMapData::default();
+    let four = plan(&map, 4).unwrap();
+    let events: Vec<_> = four.events().iter().map(|e| (e.frame, e.accent)).collect();
+    assert_eq!(
+        events,
+        [(0, true), (24_000, false), (48_000, false), (72_000, false)]
+    );
+    assert_eq!(plan(&map, 5).unwrap().events()[4].frame, 96_000);
+    map.tempo_events.push(TempoEventDto {
+        tick: 960,
+        bpm_milli: 60_000,
+    });
+    map.revision = 1;
+    let changed = plan(&map, 4).unwrap();
+    assert_eq!(changed.tempo_revision(), 1);
+    assert_eq!(
+        changed.events().iter().map(|e| e.frame).collect::<Vec<_>>(),
+        [0, 24_000, 72_000, 120_000]
+    );
+    assert_eq!(
+        changed.start(0, false, 0, Some(48_000)).unwrap_err(),
+        CueError::Epoch
+    );
+}
+
+#[test]
+fn click_only_appears_once_per_beat_at_any_partition_and_wrap() {
+    let single = render(stream(0, true), 96_001, 96_001);
+    let onsets: Vec<_> = single
+        .iter()
+        .enumerate()
+        .filter_map(|(i, x)| (*x != 0.0 && (i == 0 || single[i - 1] == 0.0)).then_some(i))
+        .collect();
+    assert_eq!(onsets, [0, 24_000, 48_000, 72_000, 96_000]);
+    assert!(single[0] > single[24_000]);
+    assert_eq!(single[0].to_bits(), single[96_000].to_bits());
+    for step in [1, 31, 64, 127, 23_999, 24_000, 48_000, 96_000] {
+        assert_eq!(render(stream(0, true), 96_001, step), single);
+    }
+    assert_eq!(render(stream(23_999, false), 3, 1), single[23_999..24_002]);
+    assert!(
+        render(stream(24_001, false), 128, 31)
+            .iter()
+            .all(|x| *x == 0.0)
+    );
+    assert_eq!(
+        render(stream(95_999, true), 3, 1),
+        [0.0, single[0], single[1]]
+    );
+    assert_eq!(render(stream(95_999, false), 3, 1), [0.0; 3]);
+}
+
+#[test]
+fn no_implicit_meter_output_tempo_or_work_beyond_budget() {
+    let mut map = TempoMapData::default();
+    assert_eq!(
+        plan(&map, 4).unwrap().start(0, false, 0, None).unwrap_err(),
+        CueError::Output
+    );
+    map.signature_events[0].numerator = 3;
+    assert_eq!(plan(&map, 4).unwrap_err(), CueError::Meter);
+    map.signature_events.clear();
+    assert_eq!(plan(&map, 4).unwrap_err(), CueError::Meter);
+    let mut map = TempoMapData::default();
+    map.tempo_events.clear();
+    assert_eq!(plan(&map, 4).unwrap_err(), CueError::Timing);
+    let mut cursor = CuePlan::prepare(
+        1,
+        &TempoMapData::default(),
+        48_000,
+        MusicalTick::ZERO..MusicalTick::new(1),
+    )
+    .unwrap()
+    .start(0, true, 0, Some(48_000))
+    .unwrap();
+    let mut report = MonitorRunReport {
+        monitor: vec![vec![0.; 1024]],
+        playback: vec![],
+        frames: 1024,
+    };
+    assert_eq!(cursor.mix_monitor(&mut report), Err(CueError::Capacity));
+    assert!(report.monitor[0].iter().all(|v| *v == 0.0));
+}

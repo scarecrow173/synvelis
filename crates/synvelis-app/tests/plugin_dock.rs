@@ -90,6 +90,7 @@ fn test_parent_token(seq: u32) -> u64 {
 /// **Headless/test-only** — no OS window, no real native parent.
 struct TestSlotAuthority {
     inner: FakeNativeSlot,
+    reject_next_lease: bool,
     /// Mirror of each live slot's declared spec, updated on
     /// geometry/visibility mutation — the fake validates through its
     /// registry but does not expose specs, and the product seam
@@ -101,6 +102,7 @@ impl TestSlotAuthority {
     fn new() -> Self {
         Self {
             inner: FakeNativeSlot::new(),
+            reject_next_lease: false,
             specs: HashMap::new(),
         }
     }
@@ -169,6 +171,9 @@ impl NativeSurfaceSlot for TestSlotAuthority {
     }
 
     fn lease_parent(&mut self, slot: SurfaceSlotId) -> Result<SlotLease, SlotError> {
+        if std::mem::take(&mut self.reject_next_lease) {
+            return Err(SlotError::Unsupported);
+        }
         self.inner.lease_parent(slot)
     }
 
@@ -2396,8 +2401,8 @@ fn native_slot_projection_follows_open_detach_reattach_and_close() {
     assert!(
         detached.iter().any(|p| matches!(
             p,
-            NativeSlotProjection::Unbind { view: v, window, key }
-                if *v == view && *window == w1 && key.0 == "plugin.editor"
+            NativeSlotProjection::Unbind { view: v, window, key, slot: s }
+                if *v == view && *window == w1 && *s == slot && key.0 == "plugin.editor"
         )),
         "detach must unbind the unmounted projection: {detached:?}"
     );
@@ -2492,4 +2497,108 @@ fn native_slot_projection_unbinds_at_project_boundary() {
         authority.borrow().state(slot).ok().flatten(),
         Some(SlotState::Released)
     );
+}
+
+#[test]
+fn failed_candidate_lease_keeps_the_active_panel_and_retires_candidate() {
+    let authority = Rc::new(RefCell::new(TestSlotAuthority::new()));
+    let mut panel = Panel::with_authority(9, 1, authority.clone());
+    panel.open(7);
+    let old = *panel.dock.binding().unwrap();
+    authority.borrow_mut().reject_next_lease = true;
+    assert!(matches!(
+        panel
+            .dock
+            .relocate(&mut panel.sessions, Some(&mut panel.host), win(2)),
+        Err(PluginDockError::Slot(SlotError::Unsupported))
+    ));
+    assert_eq!(authority.borrow().specs.len(), 1);
+    assert_eq!(panel.dock.slot_binding(), Some((win(1), old.slot)));
+    assert_eq!(panel.dock.binding().unwrap().session, old.session);
+    assert!(
+        authority
+            .borrow()
+            .validate_lease(old.lease().unwrap())
+            .is_ok()
+    );
+    assert!(is_attached(panel.state().as_ref()));
+    panel
+        .dock
+        .relocate(&mut panel.sessions, Some(&mut panel.host), win(2))
+        .unwrap();
+    assert_eq!(panel.dock.binding().unwrap().session, old.session);
+    assert_eq!(panel.dock.slot_binding().unwrap().0, win(2));
+    assert_eq!(authority.borrow().specs.len(), 1);
+}
+
+#[test]
+fn retired_slot_generation_or_foreign_view_cannot_unbind_current_owner() {
+    use ruviform_ui::{UiError, view::ComponentKey};
+    use synvelis_app::plugin_dock::{
+        NativeSlotBindingDriver, NativeSlotProjection, NativeSlotProjectionState,
+    };
+    #[derive(Default)]
+    struct Driver {
+        active: Option<SurfaceSlotId>,
+        releases: usize,
+        retired: Option<SurfaceSlotId>,
+    }
+    impl NativeSlotBindingDriver for Driver {
+        fn has_window(&self, _: WindowId) -> bool {
+            true
+        }
+        fn bind_native_slot(
+            &mut self,
+            _: WindowId,
+            _: ComponentKey,
+            slot: SurfaceSlotId,
+        ) -> Result<(), UiError> {
+            if self.retired == Some(slot) {
+                return Err(UiError::Internal {
+                    message: "stale slot".into(),
+                });
+            }
+            assert!(self.active.replace(slot).is_none());
+            Ok(())
+        }
+        fn unbind_native_slot(&mut self, _: WindowId, _: &ComponentKey) -> Result<(), UiError> {
+            self.active.take().expect("no duplicate release");
+            self.releases += 1;
+            Ok(())
+        }
+    }
+    let mut state = NativeSlotProjectionState::new();
+    let mut driver = Driver::default();
+    let old = SurfaceSlotId::new(2, 7);
+    let next = SurfaceSlotId::new(2, 8);
+    let bind = |slot| NativeSlotProjection::Bind {
+        view: view(9),
+        window: win(1),
+        key: "plugin.editor".into(),
+        slot,
+    };
+    let close = |slot, owner| NativeSlotProjection::Unbind {
+        view: view(owner),
+        window: win(1),
+        key: "plugin.editor".into(),
+        slot,
+    };
+    state.apply(&mut driver, bind(old)).unwrap();
+    driver.retired = Some(old);
+    state.apply(&mut driver, bind(next)).unwrap();
+    state.apply(&mut driver, close(old, 9)).unwrap();
+    state.apply(&mut driver, close(next, 10)).unwrap();
+    assert_eq!(driver.releases, 1);
+    assert_eq!(driver.active, Some(next));
+    assert!(state.apply(&mut driver, bind(old)).is_err());
+    assert_eq!(
+        driver.active,
+        Some(next),
+        "failed replacement restored the current owner"
+    );
+    let before = driver.releases;
+    state.apply(&mut driver, close(next, 9)).unwrap();
+    state.apply(&mut driver, close(next, 9)).unwrap();
+    assert_eq!(driver.active, None);
+    assert_eq!(driver.releases, before + 1);
 }

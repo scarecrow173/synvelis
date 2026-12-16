@@ -1,5 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use ruviform_vcs::{Decision, Edits};
+
 use crate::diff::{
     AmbiguityReason, ChangeKind, ChangeSet, ComparisonBudget, ComparisonDomain, ComparisonIssue,
     ComparisonSpec, DIFF_POLICY_VERSION, DiffError, ObjectKind, SemanticChange, SemanticObjectRef,
@@ -164,6 +166,26 @@ impl Rows {
                 (MergeComparison::BaseOurs, input.ours),
                 (MergeComparison::BaseTheirs, input.theirs),
             ] {
+                // The legacy singleton payload can only apply name.
+                if input.base.projection.project().picture != head.projection.project().picture {
+                    self.collect(
+                        comparison,
+                        [ComparisonIssue::PartialProjection {
+                            domain: ComparisonDomain::Project,
+                            detail: "picture-merge-needs-typed-field-application".into(),
+                        }],
+                    );
+                }
+                // Never return success while dropping a cue edit.
+                if input.base.projection.project().cues != head.projection.project().cues {
+                    self.collect(
+                        comparison,
+                        [ComparisonIssue::PartialProjection {
+                            domain: ComparisonDomain::Project,
+                            detail: "cue-merge-needs-typed-field-application".into(),
+                        }],
+                    );
+                }
                 if input.base.projection.project().render_policy
                     != head.projection.project().render_policy
                 {
@@ -227,13 +249,18 @@ impl Rows {
         }
         for (object, (ours, mut theirs)) in objects {
             if !ours.is_empty() && !theirs.is_empty() {
-                if let Some(conflict) = competing_edits(&ours, &theirs, object) {
-                    self.conflicts.insert(conflict);
-                    continue;
-                }
-                if ours[0].kind == ChangeKind::Removed {
-                    // Identical deletion of a Base object is one operation.
-                    theirs.clear();
+                match ruviform_vcs::classify(&edits(&ours), &edits(&theirs)) {
+                    Decision::SameDeletion => theirs.clear(),
+                    Decision::Disjoint => {}
+                    decision => {
+                        self.conflicts.insert(match decision {
+                            Decision::AmbiguousIdentity => MergeConflict::AmbiguousIdentity(object),
+                            Decision::DeleteVsModify => MergeConflict::DeleteVsModify(object),
+                            Decision::OverlappingFields => MergeConflict::BothModified(object),
+                            _ => MergeConflict::UnknownChange(object),
+                        });
+                        continue;
+                    }
                 }
             }
             self.changes.extend(
@@ -295,47 +322,18 @@ impl Rows {
     }
 }
 
-fn competing_edits(
-    ours: &[&SemanticChange],
-    theirs: &[&SemanticChange],
-    object: SemanticObjectRef,
-) -> Option<MergeConflict> {
-    match (ours[0].kind, theirs[0].kind) {
-        (ChangeKind::Added, _) | (_, ChangeKind::Added) => {
-            Some(MergeConflict::AmbiguousIdentity(object))
-        }
-        (ChangeKind::Removed, ChangeKind::Removed) => None,
-        (ChangeKind::Removed, _) | (_, ChangeKind::Removed) => {
-            Some(MergeConflict::DeleteVsModify(object))
-        }
-        _ if ours
-            .iter()
-            .chain(theirs)
-            .any(|row| row.evidence.fields.is_empty()) =>
-        {
-            Some(MergeConflict::UnknownChange(object))
-        }
-        _ if overlap(ours, theirs) => Some(MergeConflict::BothModified(object)),
-        _ => None,
+fn edits<'a>(rows: &[&'a SemanticChange]) -> Edits<'a> {
+    match rows[0].kind {
+        ChangeKind::Added => Edits::ADDED,
+        ChangeKind::Removed => Edits::REMOVED,
+        _ => Edits::modified(rows.iter().map(|change| {
+            change
+                .evidence
+                .fields
+                .iter()
+                .map(|field| field.field.as_str())
+        })),
     }
-}
-
-fn overlap(ours: &[&SemanticChange], theirs: &[&SemanticChange]) -> bool {
-    fn fields<'a>(rows: &[&'a SemanticChange]) -> BTreeSet<&'a str> {
-        rows.iter()
-            .flat_map(|change| &change.evidence.fields)
-            .map(|field| field.field.as_str())
-            .collect()
-    }
-    fn covered(fields: &BTreeSet<&str>, path: &str) -> bool {
-        fields.contains(path)
-            || path
-                .match_indices('.')
-                .any(|(end, _)| fields.contains(&path[..end]))
-    }
-    let ours = fields(ours);
-    let theirs = fields(theirs);
-    ours.iter().any(|path| covered(&theirs, path)) || theirs.iter().any(|path| covered(&ours, path))
 }
 
 fn candidate(change: &SemanticChange, side: MergeSide) -> MergedChange {

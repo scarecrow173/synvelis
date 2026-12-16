@@ -164,6 +164,7 @@ impl Fixture {
                 ComponentSpec::Label(label) if label.key.0 == key => Some(node.clone()),
                 ComponentSpec::Table(table) if table.key.0 == key => Some(node.clone()),
                 ComponentSpec::Button(button) if button.key.0 == key => Some(node.clone()),
+                ComponentSpec::TextArea(area) if area.key.0 == key => Some(node.clone()),
                 _ => None,
             }
         }
@@ -182,23 +183,32 @@ impl Fixture {
         window: WindowId,
         input: impl FnOnce(&mut ViewHost),
     ) -> (Result<Value, ErrorBody>, Vec<Event>) {
-        let intent = {
-            let mut hosts = self.host.0.borrow_mut();
-            let host = hosts.get_mut(&window).unwrap();
-            input(host);
-            let mut events = host.drain_events().into_iter().filter_map(|event| match event {
-                ViewEvent::Intent { intent, command_id, expect_receipt } => {
-                    Some(Intent::new(command_id.clone(), COMMAND_INTENT_OP, json!({
-                        "command_id": command_id, "expect_receipt": expect_receipt, "intent": intent,
-                    })))
-                }
+        let intent = self.take_view_command(window, input);
+        self.dispatch_with_events(window, intent)
+    }
+
+    fn take_view_command(&mut self, window: WindowId, input: impl FnOnce(&mut ViewHost)) -> Intent {
+        let mut hosts = self.host.0.borrow_mut();
+        let host = hosts.get_mut(&window).unwrap();
+        input(host);
+        let mut events = host
+            .drain_events()
+            .into_iter()
+            .filter_map(|event| match event {
+                ViewEvent::Intent {
+                    intent,
+                    command_id,
+                    expect_receipt,
+                } => Some(Intent::new(
+                    command_id.clone(),
+                    COMMAND_INTENT_OP,
+                    json!({"command_id": command_id, "expect_receipt": expect_receipt, "intent": intent}),
+                )),
                 _ => None,
             });
-            let intent = events.next().expect("input emitted a command");
-            assert!(events.next().is_none());
-            intent
-        };
-        self.dispatch_with_events(window, intent)
+        let intent = events.next().expect("input emitted a command");
+        assert!(events.next().is_none());
+        intent
     }
 
     fn command(
@@ -287,7 +297,10 @@ fn open_mount_select_toggle_analyze_and_close_share_the_service_path() {
     });
     let mut fixture = Fixture::new(Some(authority));
     let (view, window) = fixture.open();
-    assert_eq!(fixture.label(window, "svscript.editor.source"), SOURCE);
+    assert!(matches!(
+        fixture.component(window, "svscript.editor.source"),
+        Some(ComponentSpec::TextArea(editor)) if editor.text == SOURCE && editor.document_id == view
+    ));
     let epoch = fixture.host.0.borrow()[&window].attach_epoch();
 
     let state = fixture
@@ -451,4 +464,136 @@ fn stale_and_unsupported_outcomes_refresh_the_mounted_spec() {
             .label(window, "svscript.editor.analyzer")
             .contains("unsupported")
     );
+}
+
+struct RejectScriptMount;
+
+impl ScriptEditorHost for RejectScriptMount {
+    fn mount(
+        &mut self,
+        _driver: &mut dyn WindowDriver,
+        _spec: &WindowSpec,
+        _host: ViewHost,
+    ) -> Result<WindowId, UiError> {
+        Err(UiError::host("injected editor window failure"))
+    }
+
+    fn update(&mut self, _window: WindowId, _spec: ViewSpec) -> Result<(), UiError> {
+        panic!("failed mount cannot receive an update");
+    }
+}
+
+fn launcher_fixture() -> Fixture {
+    use synvelis_app::{MainScreenState, main_view_id, main_view_targets, mount_main_view};
+
+    let mut fixture = Fixture::new(None);
+    let main = fixture.main;
+    fixture
+        .shell
+        .attach_view(
+            &mut fixture.driver,
+            main,
+            &main_view_id(),
+            &main_view_targets(),
+        )
+        .unwrap();
+    let host = mount_main_view(
+        &fixture.shell.attach_epoch_allocator(),
+        &MainScreenState::default(),
+    )
+    .expect("product main");
+    fixture.host.0.borrow_mut().insert(main, host);
+    fixture
+}
+
+#[test]
+fn toolbar_launch_rejects_a_failed_window_without_leaking_a_detached_draft() {
+    let mut fixture = launcher_fixture();
+    let main = fixture.main;
+    fixture.shell.install_script_editor_host(RejectScriptMount);
+    let before = fixture.op("syn.window.list", json!({})).unwrap()["detached_views"].clone();
+    let rejected = fixture.press(main, "script.open").unwrap_err();
+    assert!(rejected.message.contains("injected editor window failure"));
+    assert_eq!(
+        fixture.op("syn.window.list", json!({})).unwrap()["detached_views"],
+        before
+    );
+    assert_eq!(fixture.driver.windows(), vec![main]);
+}
+
+#[test]
+fn pending_toolbar_launch_rolls_back_when_either_window_closes_before_ready() {
+    for close_source in [false, true] {
+        let mut fixture = launcher_fixture();
+        let main = fixture.main;
+        let other = fixture
+            .driver
+            .create_window(&WindowSpec::default())
+            .unwrap();
+        fixture.event(other, WindowLifecycle::Ready);
+        let before = fixture.op("syn.window.list", json!({})).unwrap()["detached_views"].clone();
+        let key = ComponentKey::from("script.open");
+        let Some(ComponentSpec::Button(button)) = fixture.component(main, &key.0) else {
+            panic!("missing launcher");
+        };
+        let intent = fixture.take_view_command(main, |host| {
+            host.dispatch_action(host.generation(), &key, button.target, &button.action, None)
+                .unwrap();
+        });
+        let command_id = intent.id.clone();
+        fixture.event(main, WindowLifecycle::Action(intent));
+        assert!(
+            !fixture
+                .driver
+                .events_for(main)
+                .iter()
+                .any(|e| matches!(e, Event::Result { id, .. } if id == &command_id))
+        );
+        assert_eq!(
+            fixture.op("syn.window.list", json!({})).unwrap()["detached_views"]
+                .as_array()
+                .unwrap()
+                .len(),
+            before.as_array().unwrap().len() + 1
+        );
+        let editor = fixture
+            .driver
+            .windows()
+            .into_iter()
+            .find(|w| *w != main && *w != other)
+            .unwrap();
+        fixture
+            .driver
+            .destroy_window(if close_source { main } else { editor })
+            .unwrap();
+        fixture
+            .driver
+            .pump(&mut |event, driver| fixture.shell.handle(event, driver));
+        let listing = fixture
+            .dispatch(
+                other,
+                Intent::new("after-close", "syn.window.list", json!({})),
+            )
+            .unwrap();
+        let mut expected = before.as_array().unwrap().clone();
+        if close_source {
+            // Default window-close policy pools the already attached main
+            // view. It must never pool the *unattached* draft.
+            expected.push(json!(synvelis_app::main_view_id()));
+        }
+        assert_eq!(listing["detached_views"], json!(expected));
+        assert!(!fixture.driver.windows().contains(&editor));
+        if !close_source {
+            let results: Vec<_> = fixture
+                .driver
+                .events_for(main)
+                .into_iter()
+                .filter(|e| matches!(e, Event::Result { id, .. } if id == &command_id))
+                .collect();
+            assert!(matches!(
+                results.as_slice(),
+                [Event::Result { ok: false, .. }]
+            ));
+        }
+    }
 }

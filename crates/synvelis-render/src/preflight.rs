@@ -26,6 +26,18 @@ pub fn preflight_static(
     snapshot: &RenderSnapshot,
     request: &ExportRequest,
 ) -> Result<(), PreflightError> {
+    preflight_profile(
+        snapshot,
+        request,
+        crate::delivery::DeliveryRecipe::default(),
+    )
+}
+
+fn preflight_profile(
+    snapshot: &RenderSnapshot,
+    request: &ExportRequest,
+    recipe: crate::delivery::DeliveryRecipe,
+) -> Result<(), PreflightError> {
     // Request magnitudes must stay inside what the pipeline can
     // honestly allocate — an unbounded block or delay line aborts the
     // allocator rather than producing a typed failure. `1<<20` frames
@@ -86,18 +98,7 @@ pub fn preflight_static(
             ),
         });
     }
-    let frames = request
-        .range_end
-        .saturating_sub(request.range_start)
-        .saturating_add(tail);
-    let bytes = frames
-        .saturating_mul(channels.max(1) as u64)
-        .saturating_mul(u64::from(request.wire_format.bits_per_sample() / 8));
-    if bytes > caps.max_data_bytes {
-        return Err(PreflightError::InsufficientCapability {
-            detail: format!("emitted data would exceed the RIFF limit ({bytes} B)"),
-        });
-    }
+    recipe.plan(request)?;
     preflight_plugin_state(request, snapshot.project.routing.processors.len() as u64)?;
     // Source registration + verification gates — Missing Source and
     // Unverified Source are preflight failures, never silent skips.
@@ -148,6 +149,20 @@ pub fn preflight_static_with_plugin_state_evidence(
     request: &ExportRequest,
     plugin_state: Option<&PluginStateEvidenceRecipe>,
 ) -> Result<(), PreflightError> {
+    preflight_delivery(
+        snapshot,
+        request,
+        plugin_state,
+        crate::delivery::DeliveryRecipe::default(),
+    )
+}
+
+pub(crate) fn preflight_delivery(
+    snapshot: &RenderSnapshot,
+    request: &ExportRequest,
+    plugin_state: Option<&PluginStateEvidenceRecipe>,
+    recipe: crate::delivery::DeliveryRecipe,
+) -> Result<(), PreflightError> {
     if plugin_state.is_some() && request.plugin_state.is_some() {
         return Err(PreflightError::PluginStateQuality {
             detail: "plugin-state evidence recipe cannot be combined with \
@@ -155,7 +170,7 @@ pub fn preflight_static_with_plugin_state_evidence(
                 .into(),
         });
     }
-    preflight_static(snapshot, request)?;
+    preflight_profile(snapshot, request, recipe)?;
     let Some(recipe) = plugin_state else {
         return Ok(());
     };

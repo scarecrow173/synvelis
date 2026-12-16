@@ -2307,7 +2307,38 @@ fn async_pol06_retryable_failure_retries_once() {
     assert_eq!(pended.state, RenderJobState::Queue);
     assert_eq!(calls.load(Ordering::SeqCst), 1);
 
-    assert!(scheduler.retry(&key).expect("alive"), "retry accepted");
+    // A stale rendered control must not cancel or retry the visible
+    // job even when the key itself still matches.
+    assert!(
+        !scheduler
+            .cancel_displayed(&key, pended.attempt + 1, pended.state, &[])
+            .unwrap()
+    );
+    assert!(
+        !scheduler
+            .retry_displayed(&key, pended.attempt, RenderJobState::Failed, &[])
+            .unwrap()
+    );
+    assert!(
+        !scheduler
+            .retry_displayed(&key, pended.attempt, pended.state, &["other".to_owned()])
+            .unwrap()
+    );
+    assert_eq!(
+        scheduler.job(&key).unwrap().unwrap().attempt,
+        pended.attempt
+    );
+    assert!(
+        scheduler
+            .retry_displayed(&key, pended.attempt, pended.state, &[])
+            .expect("alive"),
+        "retry accepted"
+    );
+    assert!(
+        !scheduler
+            .retry_displayed(&key, pended.attempt, pended.state, &[])
+            .unwrap()
+    );
     let view = scheduler
         .wait_terminal(&key, Duration::from_secs(10))
         .expect("job reaches terminal");

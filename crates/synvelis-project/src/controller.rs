@@ -322,6 +322,13 @@ impl ProjectController {
     /// Any store/serialization error, including a head CAS conflict;
     /// live and prior saved state persist.
     pub fn save(&mut self, store: &mut dyn ProjectStore) -> Result<SavedState, Error> {
+        if let Some(picture) = &self.live.picture {
+            picture.validate(&self.live)?;
+        }
+        if !self.live.cues.is_empty() {
+            self.live
+                .validate_cues(&crate::tempo::TickTimeMapping::new(&self.live.tempo_map)?)?;
+        }
         self.live.id_watermark = self.generator.peek();
         let envelope = SnapshotEnvelope {
             schema_version: SCHEMA_VERSION,

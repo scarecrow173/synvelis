@@ -32,6 +32,7 @@ pub mod keymap;
 pub mod library_ui;
 pub mod link;
 pub mod persist;
+pub mod picture_cuts;
 pub mod ppqn_ui;
 pub mod preset;
 pub mod probe_trace;
@@ -45,6 +46,7 @@ pub mod script_editor;
 pub mod selection;
 pub mod session;
 pub mod signal_flow_ui;
+pub mod silence;
 pub mod snap;
 pub mod state;
 pub mod tool;
@@ -133,8 +135,8 @@ pub use render_ui::{
     BoundarySideView, BranchDiffInput, BranchDiffView, BranchSideInput, ChangedParameterRow,
     CommitView, CompletenessGapView, CompletenessView, Editability, Executability, JobControlOp,
     JobFailureView, JobReceiptView, NodeRenderEvidence, PlaybackQuality, PolicyFieldView,
-    ReasonCategory, RenderActionCandidate, RenderActionKind, RenderCommand, RenderJobView,
-    RenderNodePresentation, RenderPolicyView, RenderReason, RenderRequestPreview,
+    ReasonCategory, RenderActionCandidate, RenderActionKind, RenderCommand, RenderJobPin,
+    RenderJobView, RenderNodePresentation, RenderPolicyView, RenderReason, RenderRequestPreview,
     RenderSelectionView, RenderSurface, RenderUiError, RenderValidity, RenderViewAction,
     RenderViewState, RuntimeState, SelectionPins, SemanticChange, SemanticDiffRow, SnapshotPinView,
     SubstitutionView, TriggerProvider, TriggerRow, apply_render_view_action, completion_label,

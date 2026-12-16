@@ -11,7 +11,7 @@
 // is a gitignored generated artifact restored by `mise run setup`/
 // `mise run sync-ui-deps`.
 //
-// The source is the *local* cargo checkout (`~/.cargo/git/checkouts/`),
+// The source is the *local* cargo checkout (`$CARGO_HOME/git/checkouts/`),
 // so sync works offline — no network fetch beyond the one `cargo fetch`
 // that populated the checkout.
 //
@@ -52,9 +52,10 @@ export function readPin(lockPath = join(REPO_ROOT, "Cargo.lock")) {
   return { rev: [...revs][0], url };
 }
 
-/** Locate the cargo git checkout for `rev` under ~/.cargo/git/checkouts. */
+/** Locate the cargo git checkout for `rev` under the active Cargo home. */
 function findCheckout(rev) {
-  const checkouts = join(homedir(), ".cargo", "git", "checkouts");
+  const cargoHome = process.env.CARGO_HOME || join(homedir(), ".cargo");
+  const checkouts = join(cargoHome, "git", "checkouts");
   for (const entry of readdirSync(checkouts)) {
     if (!entry.startsWith("ruviform-")) continue;
     const base = join(checkouts, entry);

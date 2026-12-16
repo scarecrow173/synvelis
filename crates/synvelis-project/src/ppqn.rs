@@ -201,6 +201,7 @@ fn reproject_project_range(
 /// outside this walk by construction.
 fn reproject_ppqn_with(
     project: &mut Project,
+    target_grid: u32,
     convert: &mut TickConversion<'_>,
 ) -> Result<(), Error> {
     for (i, event) in project.tempo_map.tempo_events.iter_mut().enumerate() {
@@ -213,6 +214,22 @@ fn reproject_ppqn_with(
         )?;
     }
 
+    for (id, cue) in &mut project.cues {
+        let mut endpoint = |anchor: &mut crate::cue::CueAnchor, kind| -> Result<(), Error> {
+            if let crate::cue::CueAnchor::Musical { tick, ppqn } = anchor {
+                if *ppqn != project.ppqn.0 {
+                    return Err(Error::Validation("cue grid differs from project".into()));
+                }
+                *tick = convert(&PpqnSite::single(kind, id.to_tagged()), *tick)?;
+                *ppqn = target_grid;
+            }
+            Ok(())
+        };
+        endpoint(&mut cue.anchor, "cue_start")?;
+        if let crate::cue::CueExtent::Range(end) = &mut cue.extent {
+            endpoint(end, "cue_end")?;
+        }
+    }
     for clip in project.clips.values_mut() {
         let instance = clip.id.to_tagged();
         if let TimeAnchor::Musical(tick) = &mut clip.placement.anchor {
@@ -324,7 +341,7 @@ pub(crate) fn reproject_ppqn(
     let old = ruviform_ppqn(old_ppqn)?;
     let new = ruviform_ppqn(new_ppqn)?;
 
-    reproject_ppqn_with(project, &mut |site, tick| {
+    reproject_ppqn_with(project, new_ppqn, &mut |site, tick| {
         reproject_tick(site, tick, old, new, policy)
     })?;
 
@@ -427,7 +444,7 @@ pub fn preview_ppqn(
     let mut overflow_sites = Vec::new();
     {
         let mut scratch = project.clone();
-        reproject_ppqn_with(&mut scratch, &mut |site, tick| {
+        reproject_ppqn_with(&mut scratch, new_ppqn, &mut |site, tick| {
             site_count += 1;
             let beat = TickPosition::new(Tick::new(tick), old).to_beat();
             let floor = TickPosition::from_beat(beat, new, Rounding::Floor);
