@@ -194,13 +194,47 @@ impl ProjectSession {
         Ok(end)
     }
 
+    /// Opts into retaining wrapped automation passes without writing
+    /// active project automation. Playback and recording arm stay as-is.
+    ///
+    /// # Errors
+    /// Returns a typed refusal if capture cannot start on the current
+    /// rolling loop, or if a collection/pending transaction already exists.
+    pub fn control_begin_automation_takes(
+        &mut self,
+        limits: crate::control::takes::AutomationTakeLimits,
+    ) -> Result<(), crate::control::takes::AutomationTakeError> {
+        self.control.begin_automation_takes(
+            self.controller.live(),
+            self.controller.live_revision(),
+            limits,
+        )
+    }
+
+    /// Explicitly moves the named sealed pass into the session collection.
+    /// Does not apply or re-arm recording.
+    ///
+    /// # Errors
+    /// Returns a typed refusal on stale identity, invalid seal, delivery
+    /// loss, context drift, or capacity. No refusal consumes the pass.
+    pub fn control_retain_automation_take(
+        &mut self,
+        id: crate::control::RecordingTransactionId,
+    ) -> Result<(), crate::control::takes::AutomationTakeError> {
+        self.control.retain_automation_take(
+            self.controller.live(),
+            self.controller.live_revision(),
+            id,
+        )
+    }
+
     /// Commits the open recording transaction as **one undo step**
     /// through the PC-C1 protocol (issue #98):
     /// [`ControlSession::prepare_record_commit`] snapshots the columns
     /// non-destructively and CAS-checks the transaction's fixed
     /// revision, the controller applies the `Composite` against that
     /// expectation, and only a successful apply reaches
-    /// [`ControlSession::finish_record_commit`] — the sole consumer.
+    /// [`ControlSession::finish_record_commit`] — the commit consumer.
     /// A conflict or rejection leaves every recorded point in place.
     ///
     /// The internal apply deliberately bypasses

@@ -14,8 +14,10 @@
 //! columns **non-destructively** and checks the transaction's fixed
 //! revision against the live one, `ProjectController::apply` is the
 //! CAS authority, and [`ControlSession::finish_record_commit`] is the
-//! only consumer — a failed prepare or apply leaves every recorded
-//! point in place for Inspect / Retry / Explicit Rebase / Abort.
+//! consumer after successful apply — a failed prepare or apply leaves
+//! every recorded point in place for Inspect / Retry / Explicit Rebase /
+//! Abort. Explicit take retention moves a sealed pass to session-only
+//! inspection without a project apply.
 //!
 //! Consumed upstream contracts (never reimplemented):
 //!
@@ -49,6 +51,9 @@ use synvelis_project::{
 };
 
 use crate::probe_trace::ProbeTraceSession;
+
+/// Explicitly retained automation passes, independent of active project automation.
+pub mod takes;
 
 /// The UI-facing automation mode (`#6` 決定④). Selected per target;
 /// default is `Read`. **Selecting a mode never mutates the project** —
@@ -199,7 +204,8 @@ impl fmt::Display for RecordingTransactionId {
 
 /// Lifecycle state of a recording transaction. Failures leave the
 /// transaction in `Conflict`/`Rejected` **with its point columns
-/// retained** — only `Committed` consumes it.
+/// retained**. A normal commit consumes only after successful apply;
+/// explicit abort or take retention are separate from commit.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub enum RecordingTxnState {
     /// Accumulating points or ready to commit.
@@ -334,8 +340,9 @@ pub struct ControlGesture {
 /// mapping, arm state, transport epoch context and project revision
 /// are **fixed at start** — later Inspector follow/focus changes
 /// cannot retarget the write. The recorded point columns are never
-/// consumed before a successful [`ControlSession::finish_record_commit`]
-/// (issue #98).
+/// consumed by normal commit before a successful
+/// [`ControlSession::finish_record_commit`] (issue #98). Explicit
+/// retention instead moves the entire sealed transaction unchanged.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RecordingTransaction {
     /// Session-unique transaction id.
@@ -1148,6 +1155,7 @@ pub struct ControlSession {
     manual_overrides: BTreeMap<ParameterTargetId, f64>,
     latch_held: BTreeMap<ParameterTargetId, f64>,
     recording: Option<RecordingTransaction>,
+    retained_takes: Option<takes::RetainedAutomationTakes>,
     observations: BTreeMap<ParameterTargetId, ControlObservation>,
     write_lanes: BTreeMap<ParameterTargetId, AutomationLaneId>,
     clock_anchor: Option<ClockAnchor>,
@@ -1197,6 +1205,7 @@ impl ControlSession {
             manual_overrides: BTreeMap::new(),
             latch_held: BTreeMap::new(),
             recording: None,
+            retained_takes: None,
             observations: BTreeMap::new(),
             write_lanes: BTreeMap::new(),
             clock_anchor: None,
@@ -1484,6 +1493,11 @@ impl ControlSession {
         reason: SealReason,
         bound: BeatPoint,
     ) -> bool {
+        if reason != SealReason::LoopWrap
+            && let Some(takes) = &mut self.retained_takes
+        {
+            takes.close_capture();
+        }
         let loop_end = self.playback.loop_range.map(|(_, end)| end);
         let bound = loop_end.map_or(bound, |end| bound.min(end));
         let Some(tx) = self.recording.as_ref() else {
@@ -1497,6 +1511,7 @@ impl ControlSession {
             .iter()
             .map(|(target, lane)| (*target, *lane))
             .collect();
+        let mut flush_failed = false;
         for (target, _) in &fixed {
             let Some(g) = self.gestures.get(target) else {
                 continue;
@@ -1507,8 +1522,8 @@ impl ControlSession {
                 .copied()
                 .filter(|(pos, _)| *pos <= bound && loop_end.is_none_or(|end| *pos < end))
                 .collect();
-            if !clipped.is_empty() {
-                let _ = self.record_points(project, *target, &clipped);
+            if !clipped.is_empty() && self.record_points(project, *target, &clipped).is_err() {
+                flush_failed = true;
             }
         }
         let covered: Vec<AutomationLaneId> = fixed
@@ -1528,6 +1543,12 @@ impl ControlSession {
             tx.coverage_end.insert(lane, bound);
         }
         tx.sealed = Some(reason);
+        if flush_failed
+            && reason == SealReason::LoopWrap
+            && let Some(takes) = &mut self.retained_takes
+        {
+            takes.note_failed_wrap_flush(tx.id);
+        }
         true
     }
 
@@ -2901,6 +2922,9 @@ impl ControlSession {
             revision: applied_revision,
         });
         if let Some(revision) = applied_revision {
+            if let Some(takes) = &mut self.retained_takes {
+                takes.close_capture();
+            }
             self.applied.insert(
                 tx.id,
                 AppliedRecord {
@@ -3231,6 +3255,11 @@ impl ControlSession {
     /// epoch change seals an open recording transaction — the epoch
     /// fixed at `record_start` no longer holds (issue #133).
     pub fn install_clock_anchor(&mut self, project: &Project, anchor: ClockAnchor) {
+        if self.playback.epoch != anchor.frame.epoch()
+            && let Some(takes) = &mut self.retained_takes
+        {
+            takes.close_capture();
+        }
         let epoch_changed = self
             .recording
             .as_ref()

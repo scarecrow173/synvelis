@@ -997,3 +997,6 @@ fn aut_03_prepared_commit_pins_fixed_context() {
     assert!(prepared.was_sealed);
     assert!(prepared.op.is_some());
 }
+
+#[path = "aut_03/retained_takes.rs"]
+mod retained_takes;
