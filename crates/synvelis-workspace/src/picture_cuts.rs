@@ -4,13 +4,27 @@ use ruviform_video_core::{
     ColorPrimaries, ColorRange, MatrixCoefficients, TransferCharacteristics, VideoFrame,
 };
 use ruviform_video_proc::{LumaDelta, LumaDeltaPlan, LumaRect, RowSelection, ScanLayout};
-use std::collections::BTreeSet;
+use std::{
+    collections::{BTreeMap, BTreeSet, btree_map::Entry},
+    sync::atomic::{AtomicU64, Ordering},
+};
 use synvelis_project::{
     ProjectController, ProjectId, ProjectRevision, SourceFrame, SourceId, SourceRange, SourceState,
     cue::{CueAnchor, CueExtent, CueOrigin, CueV1},
     picture::{PictureItem, PictureOrigin, PictureRef},
     snapshot::ContentDigest,
 };
+
+mod presentation;
+pub use presentation::{CutCandidateKey, CutCandidateRow, CutReviewPage};
+
+fn next_review_id() -> Result<u64, CutError> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    NEXT.try_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
+        value.checked_add(1)
+    })
+    .map_err(|_| CutError::Budget)
+}
 
 /// Explicit rational Y' difference threshold.
 #[derive(Debug, Clone, Copy)]
@@ -60,6 +74,7 @@ pub struct CutProposal {
 }
 /// A finite review with one preceding frame, no render/audio state.
 pub struct CutReview {
+    id: u64,
     source: SourceId,
     owner: ProjectId,
     revision: ProjectRevision,
@@ -71,12 +86,14 @@ pub struct CutReview {
     threshold: CutThreshold,
     prev: Option<VideoFrame>,
     proposals: Vec<CutProposal>,
+    by_pts: BTreeMap<i64, usize>,
 }
 impl CutReview {
     /// Bind a single CFR trim from the current committed edition.
     ///
     /// # Errors
-    /// VFR, multiple items, gaps, absent picture or invalid measurement settings.
+    /// VFR, multiple items, gaps, absent picture, invalid settings, a stale
+    /// source pin or exhaustion of the review identity allocator.
     pub fn begin(
         c: &ProjectController,
         source: SourceId,
@@ -104,6 +121,7 @@ impl CutReview {
             return Err(CutError::Unknown);
         }
         Ok(Self {
+            id: next_review_id()?,
             source,
             owner: c.live().project_id,
             revision: c.live_revision(),
@@ -115,6 +133,7 @@ impl CutReview {
             threshold,
             prev: None,
             proposals: vec![],
+            by_pts: BTreeMap::new(),
         })
     }
     /// Immutable view of every selected pair.
@@ -188,6 +207,7 @@ impl CutReview {
         let p = self.threshold;
         if u128::from(delta.clipped_sad) * u128::from(p.denominator)
             >= u128::from(delta.denominator) * u128::from(p.numerator)
+            && let Entry::Vacant(entry) = self.by_pts.entry(frame.pts().value())
         {
             if self.proposals.len() >= 65_536 {
                 return Err(CutError::Budget);
@@ -197,6 +217,7 @@ impl CutReview {
                 .origin
                 .first_sample(self.clip.source_time_base, local, self.rate)
                 .map_err(|_| CutError::Unknown)?;
+            let index = self.proposals.len();
             self.proposals.push(CutProposal {
                 edition: self.edition,
                 digest,
@@ -206,9 +227,21 @@ impl CutReview {
                 threshold: p,
                 algorithm: "RF/LumaDeltaPlan/8bit-progressive/v1",
             });
+            entry.insert(index);
         }
         self.prev = Some(frame);
         Ok(Some(delta))
+    }
+
+    fn check_current(&self, c: &ProjectController, epoch: u64) -> Result<(), CutError> {
+        if self.epoch != epoch
+            || self.owner != c.live().project_id
+            || self.revision != c.live_revision()
+            || c.live().picture.as_ref().and_then(|p| p.identity().ok()) != Some(self.edition)
+        {
+            return Err(CutError::Stale);
+        }
+        Ok(())
     }
 
     /// Materialize only the approved positions in one cue command.
@@ -221,13 +254,7 @@ impl CutReview {
         epoch: u64,
         indices: &[usize],
     ) -> Result<ProjectRevision, CutError> {
-        if self.epoch != epoch
-            || self.owner != c.live().project_id
-            || self.revision != c.live_revision()
-            || c.live().picture.as_ref().and_then(|p| p.identity().ok()) != Some(self.edition)
-        {
-            return Err(CutError::Stale);
-        }
+        self.check_current(c, epoch)?;
         let mut unique = BTreeSet::new();
         let mut cues = Vec::new();
         for &i in indices {
