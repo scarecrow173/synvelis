@@ -496,6 +496,23 @@ impl ProjectSession {
         self.control.note_project_changed(self.controller.live());
     }
 
+    /// Executes the existing picture review's single-writer Cue command,
+    /// then notifies engine/control only after a successful commit.
+    /// Refused selections never retire the live control basis.
+    ///
+    /// # Errors
+    /// Stale review, invalid selection, or rejected Cue transaction.
+    pub fn accept_picture_cut_candidates(
+        &mut self,
+        review: &crate::picture_cuts::CutReview,
+        epoch: u64,
+        keys: &[crate::picture_cuts::CutCandidateKey],
+    ) -> Result<ProjectRevision, crate::picture_cuts::CutError> {
+        let revision = review.accept_candidates(&mut self.controller, epoch, keys)?;
+        self.notify_committed_change();
+        Ok(revision)
+    }
+
     /// Sets transport rolling/stopped. Never touches the project.
     pub fn set_playing(&mut self, playing: bool) {
         self.transport.playing = playing;

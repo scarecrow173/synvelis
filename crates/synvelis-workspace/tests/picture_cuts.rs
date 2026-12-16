@@ -331,3 +331,62 @@ fn candidates_are_bounded_sorted_and_cannot_be_retargeted_to_another_review() {
     assert!(c.undo().unwrap());
     assert_eq!(c.live(), &before);
 }
+
+#[test]
+fn session_notifies_only_after_the_guarded_cut_selection_commits() {
+    use synvelis_workspace::ProjectSession;
+
+    let mut session = ProjectSession::new(session(false));
+    let original = session.project().clone();
+    let revision = session.revision();
+    let mut review = CutReview::begin(
+        session.controller(),
+        SourceId::new(4),
+        8,
+        48000,
+        CutThreshold::default(),
+    )
+    .unwrap();
+    for (pts, y) in [(5, DARK), (6, LIGHT)] {
+        review
+            .push(digest(), 8, Some(plane(pts, y, ColorRange::Full)))
+            .unwrap();
+    }
+    let page = review
+        .review_page(session.controller(), 8, &(0..10_000), 0)
+        .unwrap();
+    let key = page.rows()[0].key;
+
+    assert_eq!(
+        session.accept_picture_cut_candidates(&review, 9, &[key]),
+        Err(CutError::Stale)
+    );
+    assert_eq!(
+        session.accept_picture_cut_candidates(&review, 8, &[]),
+        Err(CutError::Selection)
+    );
+    assert_eq!(session.revision(), revision);
+    assert_eq!(session.project(), &original);
+    assert_eq!(session.engine().graph_builds(), 0);
+
+    let committed = session
+        .accept_picture_cut_candidates(&review, 8, &[key])
+        .unwrap();
+    assert_eq!(session.engine().graph_builds(), 1);
+    assert_eq!(session.engine().last_built_revision(), committed);
+    assert_eq!(
+        session.project().cues.values().next().unwrap().anchor,
+        CueAnchor::Absolute {
+            frame: 2320,
+            rate: 48000
+        }
+    );
+    assert_eq!(
+        session.accept_picture_cut_candidates(&review, 8, &[key]),
+        Err(CutError::Stale)
+    );
+    assert_eq!(session.engine().graph_builds(), 1);
+    assert!(session.undo().unwrap());
+    assert_eq!(session.project(), &original);
+    assert_eq!(session.engine().graph_builds(), 2);
+}
