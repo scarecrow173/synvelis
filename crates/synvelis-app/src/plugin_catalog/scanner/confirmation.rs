@@ -1,0 +1,508 @@
+//! Explicit approval of isolated scan metadata, and separate off-UI revalidation.
+//! This is a trusted Rust boundary, not an IPC operation or module-load permit.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::{self, Read};
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::time::Instant;
+
+use ruviform_plugin_core::scan_artifact::{measure_scan_bytes, open_scan_file};
+use ruviform_plugin_core::{ArtifactSha256, OwnedPluginDescriptor};
+
+use super::{ApprovedScanGrant, ScanCompletion};
+use crate::plugin_catalog::{
+    Batch, CatalogEntry, MAX_WAIT, PluginCatalog, ScanObservation, ScanStatus, ScanTicket,
+    descriptors_valid,
+};
+
+const APPROVAL_OPEN: u8 = 0;
+const APPROVAL_CANCELLED: u8 = 1;
+const APPROVAL_CLAIMED: u8 = 2;
+
+/// Refusal of a metadata confirmation. No confirmed entry changes on error.
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum ConfirmationError {
+    /// The exact generation, catalog owner, or approval snapshot changed.
+    Stale,
+    /// At least one required scan result was absent, mismatched or not verified.
+    NotVerified,
+    /// Different rows would collide in the existing one-ID catalog.
+    DuplicatePluginId,
+    /// The requested revalidation deadline is not in the bounded future.
+    InvalidDeadline,
+    /// This candidate already has a preview or a consumed confirmation.
+    AlreadyReserved,
+    /// The owner cancelled this candidate or its revalidation.
+    Cancelled,
+    /// The scan or explicit revalidation deadline elapsed.
+    TimedOut,
+    /// Open or read failed for the exact selected module.
+    ArtifactRead(io::ErrorKind),
+    /// The independently read module digest differed from the approved one.
+    ArtifactChanged,
+    /// Open or read failed for the exact trusted runner.
+    RunnerRead(io::ErrorKind),
+    /// The independently read runner digest differed from the approved one.
+    RunnerChanged,
+}
+
+#[derive(Debug)]
+pub(in crate::plugin_catalog) struct ConfirmationReservation {
+    token: Arc<AtomicU8>,
+    prepared: bool,
+}
+
+impl ConfirmationReservation {
+    pub(in crate::plugin_catalog) fn cancel(&self) {
+        let _ = cancel_token(&self.token);
+    }
+}
+
+impl Drop for ConfirmationReservation {
+    fn drop(&mut self) {
+        self.cancel();
+    }
+}
+
+struct Capture {
+    ticket: ScanTicket,
+    grant: ApprovedScanGrant,
+    descriptors: Vec<OwnedPluginDescriptor>,
+}
+
+/// A whole scanned batch to display before a separate owner confirmation.
+///
+/// Only the current catalog can create it from trusted worker packets. Its
+/// configuration is not supplied by, or exposed through, raw IPC.
+pub struct CatalogConfirmationPreview {
+    generation: u64,
+    token: Arc<AtomicU8>,
+    artifacts: Vec<Capture>,
+}
+
+impl CatalogConfirmationPreview {
+    /// Numeric generation for display. This alone is not an approval.
+    #[must_use]
+    pub const fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// Display metadata only. Trusted runner details remain private.
+    pub fn rows(&self) -> impl Iterator<Item = (&ScanTicket, &OwnedPluginDescriptor)> {
+        self.artifacts
+            .iter()
+            .flat_map(|a| a.descriptors.iter().map(move |row| (&a.ticket, row)))
+    }
+}
+
+/// An exact one-shot confirmation, ready for an off-UI worker.
+pub struct PreparedCatalogConfirmation {
+    preview: CatalogConfirmationPreview,
+    deadline: Instant,
+}
+
+/// Cancellation handle for one confirmation. It grants no file access.
+#[derive(Clone)]
+pub struct ConfirmationCancellation(Arc<AtomicU8>);
+
+impl ConfirmationCancellation {
+    /// Retire the worker/receipt only if cancellation wins the approval race.
+    #[must_use]
+    pub fn cancel(&self) -> bool {
+        cancel_token(&self.0)
+    }
+}
+
+/// Typed revalidation result; not yet applied to any catalog.
+pub struct CatalogConfirmationReceipt {
+    preview: CatalogConfirmationPreview,
+    deadline: Instant,
+    checked: Result<(), ConfirmationError>,
+}
+
+impl CatalogConfirmationReceipt {
+    /// Worker result only; owner commit may still reject a stale receipt.
+    ///
+    /// # Errors
+    /// Reports a worker-side file check, cancellation, or deadline failure.
+    pub const fn outcome(&self) -> Result<(), ConfirmationError> {
+        self.checked
+    }
+}
+
+impl PluginCatalog {
+    /// Stage the entire exact verified selection as a reviewable candidate.
+    ///
+    /// Requires typed completions for the current Pending scan tickets before
+    /// their deadline. This performs no I/O and does not change last-good.
+    ///
+    /// # Errors
+    ///
+    /// Stale, incomplete, invalid, duplicated, or expired scan selection.
+    pub fn capture_isolated_confirmation(
+        &mut self,
+        completions: Vec<ScanCompletion>,
+    ) -> Result<CatalogConfirmationPreview, ConfirmationError> {
+        let batch = self.current.as_mut().ok_or(ConfirmationError::Stale)?;
+        if batch.cancelled {
+            return Err(ConfirmationError::Cancelled);
+        }
+        if batch.confirmation.is_some() {
+            return Err(ConfirmationError::AlreadyReserved);
+        }
+        let now = Instant::now();
+        if now < batch.started {
+            return Err(ConfirmationError::Stale);
+        }
+        if now >= batch.deadline {
+            return Err(ConfirmationError::TimedOut);
+        }
+        let artifacts = collect_captures(batch, completions)?;
+        let staged: Vec<_> = artifacts
+            .iter()
+            .map(|a| ScanStatus::Verified(a.descriptors.clone()))
+            .collect();
+        let token = Arc::new(AtomicU8::new(APPROVAL_OPEN));
+        if Instant::now() >= batch.deadline {
+            return Err(ConfirmationError::TimedOut);
+        }
+        for ((_, status), verified) in batch.results.iter_mut().zip(staged) {
+            *status = verified;
+        }
+        batch.confirmation = Some(ConfirmationReservation {
+            token: Arc::clone(&token),
+            prepared: false,
+        });
+        Ok(CatalogConfirmationPreview {
+            generation: batch.generation,
+            token,
+            artifacts,
+        })
+    }
+
+    /// Consume the shown snapshot after a separate authorized owner action.
+    ///
+    /// Only a trusted product caller may use this. An origin window, worker
+    /// result, or passing data validation is not consent. Revalidation uses
+    /// a fresh bounded deadline. This neither opens files nor starts a job.
+    ///
+    /// # Errors
+    ///
+    /// Stale/cancelled/reused approval or invalid revalidation deadline.
+    pub fn prepare_isolated_confirmation(
+        &mut self,
+        shown: CatalogConfirmationPreview,
+        deadline: Instant,
+    ) -> Result<PreparedCatalogConfirmation, ConfirmationError> {
+        let now = Instant::now();
+        if deadline <= now || deadline.duration_since(now) > MAX_WAIT {
+            return Err(ConfirmationError::InvalidDeadline);
+        }
+        let batch = self
+            .batch_mut(shown.generation)
+            .map_err(|_| ConfirmationError::Stale)?;
+        validate_current(batch, &shown)?;
+        let reservation = batch
+            .confirmation
+            .as_mut()
+            .ok_or(ConfirmationError::Stale)?;
+        if reservation.prepared {
+            return Err(ConfirmationError::AlreadyReserved);
+        }
+        reservation.prepared = true;
+        Ok(PreparedCatalogConfirmation {
+            preview: shown,
+            deadline,
+        })
+    }
+
+    /// Atomically commit an exact independently revalidated receipt, or nothing.
+    ///
+    /// No I/O, factory creation, or project edits. Metadata describes measured
+    /// bytes, not a lock on a live path or later permission to load a module.
+    ///
+    /// # Errors
+    ///
+    /// Stale/cancelled/late/reused approval or the worker's typed refusal.
+    pub fn commit_isolated_confirmation(
+        &mut self,
+        receipt: CatalogConfirmationReceipt,
+    ) -> Result<(), ConfirmationError> {
+        let preview = receipt.preview;
+        let generation = preview.generation;
+        let batch = self
+            .batch_mut(generation)
+            .map_err(|_| ConfirmationError::Stale)?;
+        validate_current(batch, &preview)?;
+        if !batch.confirmation.as_ref().is_some_and(|p| p.prepared) {
+            return Err(ConfirmationError::Stale);
+        }
+        check_live(receipt.deadline, &preview.token)?;
+        receipt.checked?;
+        let next = preview
+            .artifacts
+            .into_iter()
+            .flat_map(|artifact| {
+                let ticket = artifact.ticket;
+                artifact
+                    .descriptors
+                    .into_iter()
+                    .map(move |descriptor| CatalogEntry {
+                        ticket: ticket.clone(),
+                        descriptor,
+                    })
+            })
+            .collect();
+        claim_commit(receipt.deadline, &preview.token)?;
+        self.entries = next;
+        self.confirmed_generation = Some(generation);
+        self.current = None;
+        Ok(())
+    }
+}
+
+fn collect_captures(
+    batch: &Batch,
+    completions: Vec<ScanCompletion>,
+) -> Result<Vec<Capture>, ConfirmationError> {
+    if completions.len() != batch.results.len() || completions.is_empty() {
+        return Err(ConfirmationError::NotVerified);
+    }
+    let mut by_path = BTreeMap::new();
+    for completion in completions {
+        let path = completion.ticket.approved_path().to_owned();
+        if by_path.insert(path, completion).is_some() {
+            return Err(ConfirmationError::NotVerified);
+        }
+    }
+    let mut ids = BTreeSet::new();
+    let mut artifacts = Vec::with_capacity(batch.results.len());
+    for (ticket, status) in &batch.results {
+        let reserved = batch
+            .isolation_reserved
+            .get(ticket.approved_path())
+            .ok_or(ConfirmationError::Stale)?;
+        let completion = by_path
+            .remove(ticket.approved_path())
+            .ok_or(ConfirmationError::NotVerified)?;
+        if *status != ScanStatus::Pending
+            || completion.ticket != *ticket
+            || !Arc::ptr_eq(reserved, &completion.reservation)
+        {
+            return Err(ConfirmationError::Stale);
+        }
+        let a = decode_capture(completion)?;
+        for row in &a.descriptors {
+            if !ids.insert(row.id.clone()) {
+                return Err(ConfirmationError::DuplicatePluginId);
+            }
+        }
+        artifacts.push(a);
+    }
+    Ok(artifacts)
+}
+
+fn decode_capture(completion: ScanCompletion) -> Result<Capture, ConfirmationError> {
+    let ScanCompletion {
+        ticket,
+        grant,
+        outcome,
+        ..
+    } = completion;
+    let Ok(ScanObservation::Verified {
+        digest,
+        adapter_rev,
+        descriptors,
+    }) = outcome
+    else {
+        return Err(ConfirmationError::NotVerified);
+    };
+    if &digest != ticket.digest()
+        || adapter_rev != ticket.adapter_revision()
+        || grant.artifact.as_path() != ticket.approved_path()
+        || grant.artifact_sha256 != digest
+        || grant.format != ticket.format()
+        || grant.adapter_revision() != adapter_rev
+        || !descriptors_valid(&descriptors)
+    {
+        return Err(ConfirmationError::NotVerified);
+    }
+    Ok(Capture {
+        ticket,
+        grant: *grant,
+        descriptors,
+    })
+}
+
+fn validate_current(
+    batch: &Batch,
+    preview: &CatalogConfirmationPreview,
+) -> Result<(), ConfirmationError> {
+    if !batch
+        .confirmation
+        .as_ref()
+        .is_some_and(|p| Arc::ptr_eq(&p.token, &preview.token))
+    {
+        return Err(ConfirmationError::Stale);
+    }
+    if batch.cancelled {
+        return Err(ConfirmationError::Cancelled);
+    }
+    validate_open(&preview.token)?;
+    if batch.results.len() != preview.artifacts.len()
+        || !batch
+            .results
+            .iter()
+            .zip(&preview.artifacts)
+            .all(|((ticket, status), a)| {
+                ticket == &a.ticket
+                    && matches!(status, ScanStatus::Verified(rows) if rows == &a.descriptors)
+            })
+    {
+        return Err(ConfirmationError::Stale);
+    }
+    Ok(())
+}
+
+impl PreparedCatalogConfirmation {
+    /// Retire this exact worker or a later queued receipt.
+    #[must_use]
+    pub fn cancellation(&self) -> ConfirmationCancellation {
+        ConfirmationCancellation(Arc::clone(&self.preview.token))
+    }
+
+    /// Independently hash the pinned files on a non-RT, non-UI worker.
+    ///
+    /// No lookup, module load, publication, or replacement approval.
+    /// Kernel I/O cannot be preempted.
+    #[must_use]
+    pub fn revalidate(self) -> CatalogConfirmationReceipt {
+        let checked = self.revalidate_files();
+        CatalogConfirmationReceipt {
+            preview: self.preview,
+            deadline: self.deadline,
+            checked,
+        }
+    }
+
+    fn revalidate_files(&self) -> Result<(), ConfirmationError> {
+        let mut runners = BTreeMap::new();
+        for artifact in &self.preview.artifacts {
+            let grant = &artifact.grant;
+            let runner = grant.runner.as_path();
+            if let Some(old) = runners.insert(runner, &grant.runner_sha256) {
+                if old != &grant.runner_sha256 {
+                    return Err(ConfirmationError::RunnerChanged);
+                }
+            } else {
+                self.expect_file(
+                    runner,
+                    &grant.runner_sha256,
+                    ConfirmationError::RunnerRead,
+                    ConfirmationError::RunnerChanged,
+                )?;
+            }
+            self.expect_file(
+                &grant.artifact,
+                &grant.artifact_sha256,
+                ConfirmationError::ArtifactRead,
+                ConfirmationError::ArtifactChanged,
+            )?;
+        }
+        check_live(self.deadline, &self.preview.token)
+    }
+
+    fn expect_file(
+        &self,
+        path: &Path,
+        expected: &ArtifactSha256,
+        read_error: impl Fn(io::ErrorKind) -> ConfirmationError,
+        changed: ConfirmationError,
+    ) -> Result<(), ConfirmationError> {
+        let token = &self.preview.token;
+        check_live(self.deadline, token)?;
+        let result = open_scan_file(path).and_then(|file| {
+            measure_scan_bytes(CheckedRead {
+                file,
+                deadline: self.deadline,
+                cancelled: token,
+            })
+        });
+        check_live(self.deadline, token)?;
+        if &result.map_err(|err| read_error(err.kind()))? != expected {
+            return Err(changed);
+        }
+        Ok(())
+    }
+}
+
+fn cancel_token(token: &AtomicU8) -> bool {
+    token
+        .compare_exchange(
+            APPROVAL_OPEN,
+            APPROVAL_CANCELLED,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        )
+        .is_ok()
+}
+
+fn validate_open(token: &AtomicU8) -> Result<(), ConfirmationError> {
+    match token.load(Ordering::Acquire) {
+        APPROVAL_OPEN => Ok(()),
+        APPROVAL_CANCELLED => Err(ConfirmationError::Cancelled),
+        _ => Err(ConfirmationError::Stale),
+    }
+}
+
+fn check_live(deadline: Instant, token: &AtomicU8) -> Result<(), ConfirmationError> {
+    validate_open(token)?;
+    if Instant::now() >= deadline {
+        return Err(ConfirmationError::TimedOut);
+    }
+    Ok(())
+}
+
+fn claim_commit(deadline: Instant, token: &AtomicU8) -> Result<(), ConfirmationError> {
+    check_live(deadline, token)?;
+    token
+        .compare_exchange(
+            APPROVAL_OPEN,
+            APPROVAL_CLAIMED,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        )
+        .map_err(|phase| {
+            if phase == APPROVAL_CANCELLED {
+                ConfirmationError::Cancelled
+            } else {
+                ConfirmationError::Stale
+            }
+        })?;
+    // A claim that itself crossed the deadline still cannot publish, and will
+    // not become reusable. The owner has not mutated last-good yet.
+    if Instant::now() >= deadline {
+        return Err(ConfirmationError::TimedOut);
+    }
+    Ok(())
+}
+
+struct CheckedRead<'a> {
+    file: std::fs::File,
+    deadline: Instant,
+    cancelled: &'a AtomicU8,
+}
+
+impl Read for CheckedRead<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        check_live(self.deadline, self.cancelled)
+            .map_err(|_| io::Error::from(io::ErrorKind::ConnectionAborted))?;
+        self.file.read(buf)
+    }
+}
+
+#[cfg(test)]
+mod tests;

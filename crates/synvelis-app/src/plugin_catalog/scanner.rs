@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
@@ -102,7 +103,8 @@ impl std::error::Error for ScanWorkError {}
 #[derive(Debug)]
 pub struct PreparedScan {
     ticket: ScanTicket,
-    grant: ApprovedScanGrant,
+    grant: Box<ApprovedScanGrant>,
+    reservation: Arc<()>,
     deadline: Instant,
     prior_descriptors: Vec<OwnedPluginDescriptor>,
 }
@@ -111,6 +113,8 @@ pub struct PreparedScan {
 #[derive(Debug)]
 pub struct ScanCompletion {
     ticket: ScanTicket,
+    grant: Box<ApprovedScanGrant>,
+    reservation: Arc<()>,
     outcome: Result<ScanObservation, ScanWorkError>,
 }
 
@@ -184,15 +188,20 @@ impl PluginCatalog {
         let batch = self
             .batch_mut(ticket.generation)
             .map_err(|_| ScanWorkError::StaleTicket)?;
-        if !batch
+        if batch
             .isolation_reserved
-            .insert(ticket.approved_path.clone())
+            .contains_key(ticket.approved_path())
         {
             return Err(ScanWorkError::AlreadyReserved);
         }
+        let reservation = Arc::new(());
+        batch
+            .isolation_reserved
+            .insert(ticket.approved_path.clone(), Arc::clone(&reservation));
         Ok(PreparedScan {
             ticket: ticket.clone(),
-            grant,
+            grant: Box::new(grant),
+            reservation,
             deadline,
             prior_descriptors: priors,
         })
@@ -223,6 +232,8 @@ impl PreparedScan {
         let outcome = self.observe(cancelled, scan);
         ScanCompletion {
             ticket: self.ticket,
+            grant: self.grant,
+            reservation: self.reservation,
             outcome,
         }
     }
@@ -303,6 +314,7 @@ fn matches_confirmed_rows(
     })
 }
 
+pub mod confirmation;
 pub mod jobs;
 
 #[cfg(test)]

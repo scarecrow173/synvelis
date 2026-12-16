@@ -4,9 +4,10 @@
 
 pub mod scanner;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::path::{Component, Path, PathBuf, Prefix};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ruviform_plugin_core::{ArtifactSha256, OwnedPluginDescriptor};
@@ -16,6 +17,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::plugin_registry::{ExplicitPluginArtifact, PluginArtifactFormat};
+use scanner::confirmation::ConfirmationReservation;
 
 const MAX_ARTIFACTS: usize = 64;
 const MAX_CLASSES: usize = 256;
@@ -208,7 +210,8 @@ struct Batch {
     started: Instant,
     deadline: Instant,
     cancelled: bool,
-    isolation_reserved: BTreeSet<PathBuf>,
+    isolation_reserved: BTreeMap<PathBuf, Arc<()>>,
+    confirmation: Option<ConfirmationReservation>,
     results: Vec<(ScanTicket, ScanStatus)>,
 }
 
@@ -270,7 +273,8 @@ impl PluginCatalog {
             started: now,
             deadline,
             cancelled: false,
-            isolation_reserved: BTreeSet::new(),
+            isolation_reserved: BTreeMap::new(),
+            confirmation: None,
             results: tickets
                 .iter()
                 .cloned()
@@ -330,6 +334,9 @@ impl PluginCatalog {
     pub fn cancel(&mut self, generation: u64) -> Result<(), CatalogError> {
         let batch = self.batch_mut(generation)?;
         batch.cancelled = true;
+        if let Some(reservation) = &batch.confirmation {
+            reservation.cancel();
+        }
         for (_, state) in &mut batch.results {
             if matches!(state, ScanStatus::Pending | ScanStatus::Verified(_)) {
                 *state = ScanStatus::Cancelled;
@@ -346,7 +353,7 @@ impl PluginCatalog {
     /// or duplicate plugin ID. There is no partial commit.
     pub fn confirm(&mut self, generation: u64) -> Result<(), CatalogError> {
         let batch = self.batch_mut(generation)?;
-        if batch.cancelled {
+        if batch.cancelled || batch.confirmation.is_some() {
             return Err(CatalogError::NotVerified);
         }
         let mut ids = BTreeSet::new();
