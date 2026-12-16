@@ -469,6 +469,7 @@ impl Default for ObservabilityOwner {
 /// `run` closure (UI thread) or by a headless `UiRuntime` driver in
 /// tests/CLI.
 pub struct SynvelisApp {
+    plugin_catalog: crate::plugin_catalog::PluginCatalog,
     /// `pub(crate)` so `ui_ops` can borrow the session disjoint from
     /// the `ui` gateway state (method accessors would borrow all of
     /// `self`).
@@ -655,6 +656,18 @@ pub struct LibraryImportServices {
 }
 
 impl SynvelisApp {
+    /// Read the catalog without touching the live host.
+    #[must_use]
+    pub const fn plugin_catalog(&self) -> &crate::plugin_catalog::PluginCatalog {
+        &self.plugin_catalog
+    }
+
+    /// Catalog control for trusted Rust integrations, never an IPC receipt sink.
+    #[must_use]
+    pub const fn plugin_catalog_mut(&mut self) -> &mut crate::plugin_catalog::PluginCatalog {
+        &mut self.plugin_catalog
+    }
+
     /// Composes the app around a fresh untitled project; `backend` is
     /// the probed `WebView` report the shell surfaces as capability
     /// information (`BackendReport` is backend-agnostic — headless
@@ -662,6 +675,7 @@ impl SynvelisApp {
     #[must_use]
     pub fn new(backend: BackendReport) -> Self {
         Self {
+            plugin_catalog: crate::plugin_catalog::PluginCatalog::default(),
             workspace: WorkspaceManager::new(
                 ShellWindowHost::new(),
                 Self::fresh_session("untitled"),
