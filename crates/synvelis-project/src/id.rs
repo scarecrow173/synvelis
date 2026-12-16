@@ -266,6 +266,12 @@ define_id!(
     "branch"
 );
 
+define_id!(
+    /// Stable id of a project point or region.
+    CueId,
+    "cue"
+);
+
 /// Source of fresh stable-ID raw values. Injected into
 /// [`crate::ProjectController`] so tests are fully deterministic.
 /// The `Send` bound lets the single writer live behind a mutex on a

@@ -333,6 +333,19 @@ fn cb09_app_view_local_actions_never_touch_authority() {
     let projection = f.view(&view_id).expect("view projects");
     assert_eq!(projection["state"]["selected_row"], json!(3));
     assert!(projection["state"]["audition"].is_object());
+    let spec = projection["spec"].to_string();
+    assert!(spec.contains("evidence-unknown"));
+    assert!(!spec.contains("missing-plugin"));
+    let mut obsolete = f.pin(f.candidate);
+    obsolete.revision.0 += 1;
+    assert!(
+        f.action(&view_id, json!({"action":"audition","branch":obsolete}))
+            .is_err()
+    );
+    assert_eq!(
+        f.view(&view_id).unwrap()["state"]["audition"],
+        projection["state"]["audition"]
+    );
     assert_eq!(
         projection["state"]["target"],
         serde_json::to_value(&target).unwrap()
