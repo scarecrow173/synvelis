@@ -48,6 +48,8 @@ keyring.workspace = true
 
 [dev-dependencies]
 stats_alloc = "0.1"
+# Controlled typed Y-prime review fixture, no product decode edge.
+ruviform-video-core = { git = "https://github.com/scarecrow173/ruviform.git" }
 ruviform-ui-test.workspace = true
 # synvelis#176 slice S1 — `tests/plugin_dock_probe.rs` runs the upstream
 # `rf631.plugin-dock` HEADLESS_MATRIX via `ruviform-plugin-dock-test`,

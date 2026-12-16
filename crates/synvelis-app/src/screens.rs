@@ -519,6 +519,8 @@ pub struct MainScreenState {
     /// Arrangement table rows — the project-backed track/lane/clip
     /// read model (synvelis#112 slice 2).
     pub arrangement_rows: Vec<ArrangementRow>,
+    /// Optional typed cut review currently bound to the Arrangement mount.
+    pub picture_cut_review: Option<Rc<ComponentSpec>>,
     /// Transport status/position/loop readout.
     pub transport: TransportScreenState,
     /// Inspector breakdown display.
@@ -2032,10 +2034,13 @@ fn main_tabs(state: &MainScreenState, seek_range: f64) -> Vec<TabSpec> {
             child: Box::new(panel(
                 "tab.arrangement.panel",
                 None,
-                vec![
+                [
                     arrangement_table(&state.arrangement_rows),
                     waveform_panel(&state.viz.waveform),
-                ],
+                ]
+                .into_iter()
+                .chain(state.picture_cut_review.as_deref().cloned())
+                .collect(),
             )),
         },
         TabSpec {

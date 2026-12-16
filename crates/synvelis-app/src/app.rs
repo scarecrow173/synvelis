@@ -474,6 +474,8 @@ pub struct SynvelisApp {
     /// the `ui` gateway state (method accessors would borrow all of
     /// `self`).
     pub(crate) workspace: WorkspaceManager<ShellWindowHost>,
+    pub(crate) picture_cut_surface: RefCell<crate::picture_cut_surface::PictureCutSurface>,
+    pub(crate) picture_cut_inbox: crate::picture_cut_surface::Inbox,
     pub(crate) script_editor_authority:
         Option<synvelis_workspace::script_editor::ScriptEditorAuthority>,
     pub(crate) script_editor_documents:
@@ -681,6 +683,8 @@ impl SynvelisApp {
                 ShellWindowHost::new(),
                 Self::fresh_session("untitled"),
             ),
+            picture_cut_surface: RefCell::default(),
+            picture_cut_inbox: Rc::default(),
             store: None,
             audio: AudioRuntimeSlot::default(),
             recorder: crate::recording::RecorderOwner::default(),
@@ -998,6 +1002,7 @@ impl SynvelisApp {
         let mut screen = self.main_screen.borrow_mut();
         screen.project_length_seconds = self.project_length_seconds();
         screen.arrangement_rows = self.arrangement_rows();
+        screen.picture_cut_review = self.picture_cut_projection();
         let anchor = screen.inspector.target.clone();
         screen.relations = Self::relation_view(self.workspace.session(), anchor.as_deref())
             .map_or_else(RelationScreenState::default, RelationScreenState::from_view);
@@ -1739,6 +1744,7 @@ impl SynvelisApp {
         Self::refresh_project_file(&store, path)?;
         self.converge_plugin_docks_for_project_boundary();
         self.script_editor_documents.clear();
+        self.clear_picture_cut_review();
         self.workspace = workspace;
         self.store = Some(store);
         self.bundle_path = Some(path.to_string());
@@ -1834,6 +1840,7 @@ impl SynvelisApp {
         Self::refresh_project_file(&store, path)?;
         self.converge_plugin_docks_for_project_boundary();
         self.script_editor_documents.clear();
+        self.clear_picture_cut_review();
         self.workspace = workspace;
         self.store = Some(store);
         self.bundle_path = Some(path.to_string());

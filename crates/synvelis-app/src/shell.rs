@@ -167,6 +167,7 @@ pub struct NativeShell {
     script_editor_screens: ScriptEditorScreens,
     script_editor_host: Option<Box<dyn ScriptEditorHost>>,
     appearance_host: Option<Box<dyn AppearanceHost>>,
+    picture_cut_inbox: crate::picture_cut_surface::Inbox,
     script_editor_mounts: BTreeMap<ViewInstanceId, ScriptEditorMount>,
     pending_script_launches: BTreeMap<ViewInstanceId, ScriptLaunch>,
     /// Boot app-state push — delivered to each window on `Ready`.
@@ -280,6 +281,7 @@ impl NativeShell {
         let native_slot_projections = app.native_slot_projections();
         let attach_epochs = app.attach_epoch_allocator();
         let script_editor_screens = Rc::clone(&app.script_editor_screens);
+        let picture_cut_inbox = Rc::clone(&app.picture_cut_inbox);
         let initial_notify = app.app_state_notify();
         let mut rt = UiRuntime::new(data);
         rt.register_service(AppService::new(app))?;
@@ -294,6 +296,7 @@ impl NativeShell {
             script_editor_screens,
             script_editor_host: None,
             appearance_host: None,
+            picture_cut_inbox,
             script_editor_mounts: BTreeMap::new(),
             pending_script_launches: BTreeMap::new(),
             initial_notify,
@@ -1236,6 +1239,10 @@ impl NativeShell {
             }
         };
         if let CommandIntent::Action { target, action, .. } = &cmd.intent {
+            if crate::picture_cut_surface::owns_target(target) {
+                self.dispatch_picture_cut_action(window, &view, &cmd, driver);
+                return;
+            }
             if target == SCRIPT_LAUNCH_TARGET {
                 self.dispatch_script_launcher(driver, window, &view, action, &cmd);
                 return;
@@ -1364,6 +1371,57 @@ impl NativeShell {
         if let Err(e) = result {
             Self::reject_view_command(driver, window, cmd.command_id.clone(), e.to_string());
         }
+    }
+
+    fn dispatch_picture_cut_action(
+        &mut self,
+        window: WindowId,
+        view: &str,
+        cmd: &crate::binding::ViewCommand,
+        driver: &mut dyn WindowDriver,
+    ) {
+        use crate::picture_cut_surface::{Delivery, OP, decode};
+        let CommandIntent::Action {
+            target,
+            control_id,
+            action,
+            ..
+        } = &cmd.intent
+        else {
+            return; // Called only from the classified Action arm.
+        };
+        let delivery = (view == crate::screens::main_view_id()
+            && cmd.origin_view.as_deref() == Some(view)
+            && cmd.expect_receipt)
+            .then(|| self.view_generation.get(view).copied())
+            .flatten()
+            .zip(decode(
+                target,
+                control_id,
+                action,
+                cmd.action_params.as_ref(),
+            ))
+            .map(|(generation, command)| Delivery {
+                window,
+                generation,
+                command,
+            });
+        let Some(delivery) = delivery.filter(|_| self.picture_cut_inbox.borrow().is_none()) else {
+            Self::reject_view_command(
+                driver,
+                window,
+                cmd.command_id.clone(),
+                "Picture review requires the attached Arrangement panel.".to_owned(),
+            );
+            return;
+        };
+        self.picture_cut_inbox.replace(Some(delivery));
+        let intent = ruviform_ui::ipc::Intent::new(cmd.command_id.clone(), OP, json!({}));
+        for result in self.rt.dispatch_window_intent(window, intent) {
+            self.post_routed(&result, driver);
+        }
+        // A dispatch refusal must not strand a command for a later raw call.
+        self.picture_cut_inbox.replace(None);
     }
 
     fn dispatch_script_launcher(

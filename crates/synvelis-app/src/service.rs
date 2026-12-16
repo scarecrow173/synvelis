@@ -52,6 +52,10 @@ pub const OPS: &[OpInfo] = &[
         summary: "open an existing project bundle at params.path",
     },
     OpInfo {
+        name: crate::picture_cut_surface::OP,
+        summary: "consume one bound native Arrangement review action",
+    },
+    OpInfo {
         name: BUNDLE_ACTION_OP,
         summary: "apply one native Project-tab name/new/open action",
     },
@@ -694,7 +698,7 @@ impl Service for AppService {
         &mut self,
         op: &str,
         params: &Value,
-        _ctx: &mut ServiceContext<'_>,
+        ctx: &mut ServiceContext<'_>,
     ) -> Result<CallOutcome, ErrorBody> {
         // Non-RT boundary: tracing is allowed here (service ops run on
         // the UI/host thread, never on an audio callback). Event fields
@@ -708,6 +712,10 @@ impl Service for AppService {
         // typed terminal either way.
         let result = if op == "syn.library.action" {
             self.app.library_action_call(params)
+        } else if op == crate::picture_cut_surface::OP {
+            self.app
+                .call_picture_cut(params, ctx.origin)
+                .map(CallOutcome::Result)
         } else {
             self.dispatch(op, params).map(CallOutcome::Result)
         };

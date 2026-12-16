@@ -962,6 +962,22 @@ pub struct ViewCommand {
     pub action_params: Option<Value>,
 }
 
+fn validate_picture_cut_action(w: &RvfActionIntent) -> Result<bool, WireTranslateError> {
+    let picture_cut = crate::picture_cut_surface::owns_target(&w.target);
+    if picture_cut
+        && crate::picture_cut_surface::decode(
+            &w.target,
+            &w.control_id,
+            &w.action,
+            w.params.as_ref(),
+        )
+        .is_none()
+    {
+        return Err(werr("invalid picture-cut panel command"));
+    }
+    Ok(picture_cut)
+}
+
 /// Decodes the `params` of a [`COMMAND_INTENT_OP`] intent. Strict:
 /// unknown envelope keys, unknown `kind`, missing fields, and wrong
 /// types all fail rather than defaulting.
@@ -1034,8 +1050,10 @@ pub fn decode_view_command(params: &Value) -> Result<ViewCommand, WireTranslateE
             {
                 return Err(werr("invalid library listing command"));
             }
+            let picture_cut = validate_picture_cut_action(&w)?;
             if w.params.is_some()
                 && !listing
+                && !picture_cut
                 && w.target != VIEW_STATE_TARGET
                 && w.target != LIBRARY_TARGET
                 && w.target != crate::bundle_form::TARGET
