@@ -4,29 +4,18 @@ dependencies:
 - repo_url: scarecrow173/apm-packages
   name: basic-dev-foundation
   host: github.com
-  resolved_commit: 56adaf3c8f5f541934365b04c2cce4047459512b
+  resolved_commit: efcc0b4fb0d4b2f4be4043312a8d3b451c461902
   resolved_ref: main
   version: 0.1.0
   virtual_path: packages/basic-dev-foundation
   is_virtual: true
   package_type: apm_package
-  content_hash: sha256:f335766918f641ff2a6e93b70f783b3b66aa2692b6aad54cede97a766821e69d
-  declared_license: MIT
-- repo_url: scarecrow173/apm-packages
-  name: japanese-tech-writing
-  host: github.com
-  resolved_commit: 56adaf3c8f5f541934365b04c2cce4047459512b
-  resolved_ref: main
-  version: 0.1.0
-  virtual_path: packages/japanese-tech-writing
-  is_virtual: true
-  package_type: apm_package
-  content_hash: sha256:3e1dfa1ba7f7802bbf865c2e683c117f8101157e50f84192faf169df85423a55
+  content_hash: sha256:96743fc483ab9dc2c01d5732a8cd2a7f8e2537957febfb3c5a2a039b75e97f84
   declared_license: MIT
 - repo_url: scarecrow173/apm-packages
   name: pstack-devin
   host: github.com
-  resolved_commit: 56adaf3c8f5f541934365b04c2cce4047459512b
+  resolved_commit: efcc0b4fb0d4b2f4be4043312a8d3b451c461902
   resolved_ref: main
   version: 0.1.0
   virtual_path: packages/pstack-devin
@@ -113,7 +102,7 @@ dependencies:
 - repo_url: github/awesome-copilot
   name: commit-message-storyteller
   host: github.com
-  resolved_commit: 661f6a79af554bc8dde726805b757a35b3a6224a
+  resolved_commit: 09282f29d6d8c7d54a4b503fb9aa02b606f49cf4
   resolved_ref: main
   version: unknown
   virtual_path: skills/commit-message-storyteller
@@ -137,7 +126,7 @@ dependencies:
 - repo_url: github/awesome-copilot
   name: conventional-branch
   host: github.com
-  resolved_commit: 661f6a79af554bc8dde726805b757a35b3a6224a
+  resolved_commit: 09282f29d6d8c7d54a4b503fb9aa02b606f49cf4
   resolved_ref: main
   version: unknown
   virtual_path: skills/conventional-branch
@@ -157,7 +146,7 @@ dependencies:
 - repo_url: github/awesome-copilot
   name: editorconfig
   host: github.com
-  resolved_commit: 661f6a79af554bc8dde726805b757a35b3a6224a
+  resolved_commit: 09282f29d6d8c7d54a4b503fb9aa02b606f49cf4
   resolved_ref: main
   version: unknown
   virtual_path: skills/editorconfig
@@ -177,7 +166,7 @@ dependencies:
 - repo_url: github/awesome-copilot
   name: git-commit
   host: github.com
-  resolved_commit: 661f6a79af554bc8dde726805b757a35b3a6224a
+  resolved_commit: 09282f29d6d8c7d54a4b503fb9aa02b606f49cf4
   resolved_ref: main
   version: unknown
   virtual_path: skills/git-commit
@@ -197,7 +186,7 @@ dependencies:
 - repo_url: github/awesome-copilot
   name: repo-story-time
   host: github.com
-  resolved_commit: 661f6a79af554bc8dde726805b757a35b3a6224a
+  resolved_commit: 09282f29d6d8c7d54a4b503fb9aa02b606f49cf4
   resolved_ref: main
   version: unknown
   virtual_path: skills/repo-story-time
@@ -214,28 +203,10 @@ dependencies:
     .agents/skills/repo-story-time/SKILL.md: sha256:1b5e89152b3c3201726c4e12d582c90c952f61a99bfc94c0e34f633391be324a
     .claude/skills/repo-story-time/SKILL.md: sha256:1b5e89152b3c3201726c4e12d582c90c952f61a99bfc94c0e34f633391be324a
   content_hash: sha256:8f85047285d0e911bafb2ced184c0034784598f1035df96247a1b5bcd570abbf
-- repo_url: k16shikano/fd287c3133457c4fd8f5601d34aa817d
-  alias: japanese-tech-writing
-  name: japanese-tech-writing
-  host: gist.github.com
-  resolved_commit: 8f2d57610a73efc97d743c9b0b0ecb1002e09fa4
-  version: unknown
-  depth: 2
-  resolved_by: scarecrow173/apm-packages
-  package_type: claude_skill
-  deployed_files:
-  - .agents/skills/japanese-tech-writing
-  - .agents/skills/japanese-tech-writing/SKILL.md
-  - .claude/skills/japanese-tech-writing
-  - .claude/skills/japanese-tech-writing/SKILL.md
-  deployed_file_hashes:
-    .agents/skills/japanese-tech-writing/SKILL.md: sha256:ad350e0e6f5630fd94d8ab98a6aee194053b0096fdc944c23e271d6dfa09ee68
-    .claude/skills/japanese-tech-writing/SKILL.md: sha256:ad350e0e6f5630fd94d8ab98a6aee194053b0096fdc944c23e271d6dfa09ee68
-  content_hash: sha256:9ddea7db32f38a243da9ff3c08f19fa1f4eb39f9cc27f3a966842cfb323376f3
 - repo_url: microsoft/apm
   name: apm-guide
   host: github.com
-  resolved_commit: 61c047f8c9813ad357904dffc54b0eed34046f5b
+  resolved_commit: 5633b8df556daed7c5383b1b7911c83516d58437
   resolved_ref: main
   version: 1.0.0
   virtual_path: packages/apm-guide
@@ -269,30 +240,94 @@ dependencies:
   - .cursor/agents/apm-expert.md
   - .github/agents/apm-expert.agent.md
   deployed_file_hashes:
-    .agents/skills/apm-usage/SKILL.md: sha256:ea6d9154469f0a482f5dbfa84e7cee83683653fb62735f566cb51bcb44afade7
-    .agents/skills/apm-usage/authentication.md: sha256:4711e131ce7b54b8e110a41b3722803f1ede2c0f778a166bb5c9a7937bea2834
-    .agents/skills/apm-usage/commands.md: sha256:4317d5ed6ece6f72b0617fdf9e4af31dfc9c4749de8be646bbc2d0adf4def5b2
-    .agents/skills/apm-usage/dependencies.md: sha256:933f1f673b477afdcfc5391c69081be1c3e49e10cab2474223313b99e61d484b
-    .agents/skills/apm-usage/governance.md: sha256:47253079dddc8babeb8a5c4613f838e4135bb062ce0fbf5e8247e4072e94cb1f
+    .agents/skills/apm-usage/SKILL.md: sha256:87f7b5f4d542a724aaffa44d3843d18d41cb6542f10fb0901cdd4236cd36f025
+    .agents/skills/apm-usage/authentication.md: sha256:18faec1564a4630cb0d1a53f08d634327cab341c771141fe81e3bbe4a6b42f51
+    .agents/skills/apm-usage/commands.md: sha256:d237eab87546ba4c39000a1455ff69257a25576baf1979640716994cf45cb1bb
+    .agents/skills/apm-usage/dependencies.md: sha256:502bf982ddf75682e8fd616b0add948d37a9b557435504b58448930798e88c9b
+    .agents/skills/apm-usage/governance.md: sha256:9864e814206ebb2a50469819511d5fe763dd8e2108ea3af5e8f7762eee3a02e6
     .agents/skills/apm-usage/installation.md: sha256:a8d33ceeb41626d809ed07e0cdd16ba74f0510b5842bab64b7f6dc3e3fdb1057
-    .agents/skills/apm-usage/package-authoring.md: sha256:e01eece33ea81c5437cdd00b9e1b93bce533a81839d2499b27ad2f5a687f065c
+    .agents/skills/apm-usage/package-authoring.md: sha256:810ea0e3e4ceaf9f2f8200d015aed57a8c1dd52858184e5cb8ae2366279e6f3f
     .agents/skills/apm-usage/troubleshooting.md: sha256:8ccdb12268da67f484706f825f7b5ae8fdb9bc9960defdf4212093d480b36313
-    .agents/skills/apm-usage/workflow.md: sha256:251a9374bd2dc3ef291b519442cdfe8edff7003820392cbdd1bd5ec23b9771b4
+    .agents/skills/apm-usage/workflow.md: sha256:3d93010b0968a860a8535035606cdc5ae6c78d84f9b7165c78038056e4328858
     .claude/agents/apm-expert.md: sha256:f6cded3e7eef97ad8fff06208bcfd5a0beafb9cfe810f78e10294c90e16fd8ae
-    .claude/skills/apm-usage/SKILL.md: sha256:ea6d9154469f0a482f5dbfa84e7cee83683653fb62735f566cb51bcb44afade7
-    .claude/skills/apm-usage/authentication.md: sha256:4711e131ce7b54b8e110a41b3722803f1ede2c0f778a166bb5c9a7937bea2834
-    .claude/skills/apm-usage/commands.md: sha256:4317d5ed6ece6f72b0617fdf9e4af31dfc9c4749de8be646bbc2d0adf4def5b2
-    .claude/skills/apm-usage/dependencies.md: sha256:933f1f673b477afdcfc5391c69081be1c3e49e10cab2474223313b99e61d484b
-    .claude/skills/apm-usage/governance.md: sha256:47253079dddc8babeb8a5c4613f838e4135bb062ce0fbf5e8247e4072e94cb1f
+    .claude/skills/apm-usage/SKILL.md: sha256:87f7b5f4d542a724aaffa44d3843d18d41cb6542f10fb0901cdd4236cd36f025
+    .claude/skills/apm-usage/authentication.md: sha256:18faec1564a4630cb0d1a53f08d634327cab341c771141fe81e3bbe4a6b42f51
+    .claude/skills/apm-usage/commands.md: sha256:d237eab87546ba4c39000a1455ff69257a25576baf1979640716994cf45cb1bb
+    .claude/skills/apm-usage/dependencies.md: sha256:502bf982ddf75682e8fd616b0add948d37a9b557435504b58448930798e88c9b
+    .claude/skills/apm-usage/governance.md: sha256:9864e814206ebb2a50469819511d5fe763dd8e2108ea3af5e8f7762eee3a02e6
     .claude/skills/apm-usage/installation.md: sha256:a8d33ceeb41626d809ed07e0cdd16ba74f0510b5842bab64b7f6dc3e3fdb1057
-    .claude/skills/apm-usage/package-authoring.md: sha256:e01eece33ea81c5437cdd00b9e1b93bce533a81839d2499b27ad2f5a687f065c
+    .claude/skills/apm-usage/package-authoring.md: sha256:810ea0e3e4ceaf9f2f8200d015aed57a8c1dd52858184e5cb8ae2366279e6f3f
     .claude/skills/apm-usage/troubleshooting.md: sha256:8ccdb12268da67f484706f825f7b5ae8fdb9bc9960defdf4212093d480b36313
-    .claude/skills/apm-usage/workflow.md: sha256:251a9374bd2dc3ef291b519442cdfe8edff7003820392cbdd1bd5ec23b9771b4
+    .claude/skills/apm-usage/workflow.md: sha256:3d93010b0968a860a8535035606cdc5ae6c78d84f9b7165c78038056e4328858
     .codex/agents/apm-expert.toml: sha256:0b4bec64f7c6ab70df3841237928eaccfb927789d45300870ce56163230498c4
     .cursor/agents/apm-expert.md: sha256:f6cded3e7eef97ad8fff06208bcfd5a0beafb9cfe810f78e10294c90e16fd8ae
     .github/agents/apm-expert.agent.md: sha256:f6cded3e7eef97ad8fff06208bcfd5a0beafb9cfe810f78e10294c90e16fd8ae
-  content_hash: sha256:45619a1fae405ec715634c9f031f7785153849bd2cd357ec86c2f857e77fa34e
+  content_hash: sha256:d66b5a69d1be74c43793f901b58172c11f8231bd7b8d99085a511548c7f5d7fb
   declared_license: Apache-2.0
+- repo_url: scarecrow173/apm-packages
+  name: humanizer
+  host: github.com
+  resolved_commit: efcc0b4fb0d4b2f4be4043312a8d3b451c461902
+  resolved_ref: main
+  version: 0.1.0
+  virtual_path: packages/humanizer
+  is_virtual: true
+  depth: 2
+  resolved_by: scarecrow173/apm-packages
+  package_type: apm_package
+  content_hash: sha256:8a9cf7bf5d79cc5fbee0f101ef56e3d2b12ae6b27007693a347b7e2365f52196
+  declared_license: MIT
+- repo_url: scarecrow173/apm-packages
+  name: japanese-tech-writing
+  host: github.com
+  resolved_commit: efcc0b4fb0d4b2f4be4043312a8d3b451c461902
+  resolved_ref: main
+  version: 0.1.0
+  virtual_path: packages/japanese-tech-writing
+  is_virtual: true
+  depth: 2
+  resolved_by: scarecrow173/apm-packages
+  package_type: apm_package
+  content_hash: sha256:3e1dfa1ba7f7802bbf865c2e683c117f8101157e50f84192faf169df85423a55
+  declared_license: MIT
+- repo_url: blader/humanizer
+  alias: humanizer
+  name: humanizer
+  host: github.com
+  resolved_commit: a7d8ee075f06e624024beac0d4485b179a5e16ab
+  version: unknown
+  virtual_path: skills/humanizer
+  is_virtual: true
+  depth: 3
+  resolved_by: scarecrow173/apm-packages
+  package_type: claude_skill
+  deployed_files:
+  - .agents/skills/humanizer
+  - .agents/skills/humanizer/SKILL.md
+  - .claude/skills/humanizer
+  - .claude/skills/humanizer/SKILL.md
+  deployed_file_hashes:
+    .agents/skills/humanizer/SKILL.md: sha256:27056f29f711f28d4f397cb2d8df448f96fac1fa52d1cf90da4feee17690ff62
+    .claude/skills/humanizer/SKILL.md: sha256:27056f29f711f28d4f397cb2d8df448f96fac1fa52d1cf90da4feee17690ff62
+  content_hash: sha256:9274e2825cbb198d41b595e14c763c65a524d87e3c98177a3d09b3eb44d57bd0
+- repo_url: k16shikano/fd287c3133457c4fd8f5601d34aa817d
+  alias: japanese-tech-writing
+  name: japanese-tech-writing
+  host: gist.github.com
+  resolved_commit: 8f2d57610a73efc97d743c9b0b0ecb1002e09fa4
+  version: unknown
+  depth: 3
+  resolved_by: scarecrow173/apm-packages
+  package_type: claude_skill
+  deployed_files:
+  - .agents/skills/japanese-tech-writing
+  - .agents/skills/japanese-tech-writing/SKILL.md
+  - .claude/skills/japanese-tech-writing
+  - .claude/skills/japanese-tech-writing/SKILL.md
+  deployed_file_hashes:
+    .agents/skills/japanese-tech-writing/SKILL.md: sha256:ad350e0e6f5630fd94d8ab98a6aee194053b0096fdc944c23e271d6dfa09ee68
+    .claude/skills/japanese-tech-writing/SKILL.md: sha256:ad350e0e6f5630fd94d8ab98a6aee194053b0096fdc944c23e271d6dfa09ee68
+  content_hash: sha256:9ddea7db32f38a243da9ff3c08f19fa1f4eb39f9cc27f3a966842cfb323376f3
 deployments:
 - kind: project-relative
   target: claude
@@ -320,7 +355,7 @@ deployments:
   owners:
   - microsoft/apm/packages/apm-guide
   active_owner: microsoft/apm/packages/apm-guide
-  content_hash: sha256:ea6d9154469f0a482f5dbfa84e7cee83683653fb62735f566cb51bcb44afade7
+  content_hash: sha256:87f7b5f4d542a724aaffa44d3843d18d41cb6542f10fb0901cdd4236cd36f025
 - kind: project-relative
   target: claude
   value: .claude/skills/apm-usage/authentication.md
@@ -329,7 +364,7 @@ deployments:
   owners:
   - microsoft/apm/packages/apm-guide
   active_owner: microsoft/apm/packages/apm-guide
-  content_hash: sha256:4711e131ce7b54b8e110a41b3722803f1ede2c0f778a166bb5c9a7937bea2834
+  content_hash: sha256:18faec1564a4630cb0d1a53f08d634327cab341c771141fe81e3bbe4a6b42f51
 - kind: project-relative
   target: claude
   value: .claude/skills/apm-usage/commands.md
@@ -338,7 +373,7 @@ deployments:
   owners:
   - microsoft/apm/packages/apm-guide
   active_owner: microsoft/apm/packages/apm-guide
-  content_hash: sha256:4317d5ed6ece6f72b0617fdf9e4af31dfc9c4749de8be646bbc2d0adf4def5b2
+  content_hash: sha256:d237eab87546ba4c39000a1455ff69257a25576baf1979640716994cf45cb1bb
 - kind: project-relative
   target: claude
   value: .claude/skills/apm-usage/dependencies.md
@@ -347,7 +382,7 @@ deployments:
   owners:
   - microsoft/apm/packages/apm-guide
   active_owner: microsoft/apm/packages/apm-guide
-  content_hash: sha256:933f1f673b477afdcfc5391c69081be1c3e49e10cab2474223313b99e61d484b
+  content_hash: sha256:502bf982ddf75682e8fd616b0add948d37a9b557435504b58448930798e88c9b
 - kind: project-relative
   target: claude
   value: .claude/skills/apm-usage/governance.md
@@ -356,7 +391,7 @@ deployments:
   owners:
   - microsoft/apm/packages/apm-guide
   active_owner: microsoft/apm/packages/apm-guide
-  content_hash: sha256:47253079dddc8babeb8a5c4613f838e4135bb062ce0fbf5e8247e4072e94cb1f
+  content_hash: sha256:9864e814206ebb2a50469819511d5fe763dd8e2108ea3af5e8f7762eee3a02e6
 - kind: project-relative
   target: claude
   value: .claude/skills/apm-usage/installation.md
@@ -374,7 +409,7 @@ deployments:
   owners:
   - microsoft/apm/packages/apm-guide
   active_owner: microsoft/apm/packages/apm-guide
-  content_hash: sha256:e01eece33ea81c5437cdd00b9e1b93bce533a81839d2499b27ad2f5a687f065c
+  content_hash: sha256:810ea0e3e4ceaf9f2f8200d015aed57a8c1dd52858184e5cb8ae2366279e6f3f
 - kind: project-relative
   target: claude
   value: .claude/skills/apm-usage/troubleshooting.md
@@ -392,7 +427,7 @@ deployments:
   owners:
   - microsoft/apm/packages/apm-guide
   active_owner: microsoft/apm/packages/apm-guide
-  content_hash: sha256:251a9374bd2dc3ef291b519442cdfe8edff7003820392cbdd1bd5ec23b9771b4
+  content_hash: sha256:3d93010b0968a860a8535035606cdc5ae6c78d84f9b7165c78038056e4328858
 - kind: project-relative
   target: claude
   value: .claude/skills/commit-message-storyteller
@@ -530,6 +565,24 @@ deployments:
   content_hash: sha256:a95bb7e996516a1c73df745b0598ba650d7161eb1da559712e8fabb5dacb7c5c
 - kind: project-relative
   target: claude
+  value: .claude/skills/humanizer
+  runtime: null
+  scope: project
+  owners:
+  - blader/humanizer/skills/humanizer
+  active_owner: blader/humanizer/skills/humanizer
+  content_hash: null
+- kind: project-relative
+  target: claude
+  value: .claude/skills/humanizer/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - blader/humanizer/skills/humanizer
+  active_owner: blader/humanizer/skills/humanizer
+  content_hash: sha256:27056f29f711f28d4f397cb2d8df448f96fac1fa52d1cf90da4feee17690ff62
+- kind: project-relative
+  target: claude
   value: .claude/skills/japanese-tech-writing
   runtime: null
   scope: project
@@ -617,7 +670,7 @@ deployments:
   owners:
   - microsoft/apm/packages/apm-guide
   active_owner: microsoft/apm/packages/apm-guide
-  content_hash: sha256:ea6d9154469f0a482f5dbfa84e7cee83683653fb62735f566cb51bcb44afade7
+  content_hash: sha256:87f7b5f4d542a724aaffa44d3843d18d41cb6542f10fb0901cdd4236cd36f025
 - kind: project-relative
   target: codex
   value: .agents/skills/apm-usage/authentication.md
@@ -626,7 +679,7 @@ deployments:
   owners:
   - microsoft/apm/packages/apm-guide
   active_owner: microsoft/apm/packages/apm-guide
-  content_hash: sha256:4711e131ce7b54b8e110a41b3722803f1ede2c0f778a166bb5c9a7937bea2834
+  content_hash: sha256:18faec1564a4630cb0d1a53f08d634327cab341c771141fe81e3bbe4a6b42f51
 - kind: project-relative
   target: codex
   value: .agents/skills/apm-usage/commands.md
@@ -635,7 +688,7 @@ deployments:
   owners:
   - microsoft/apm/packages/apm-guide
   active_owner: microsoft/apm/packages/apm-guide
-  content_hash: sha256:4317d5ed6ece6f72b0617fdf9e4af31dfc9c4749de8be646bbc2d0adf4def5b2
+  content_hash: sha256:d237eab87546ba4c39000a1455ff69257a25576baf1979640716994cf45cb1bb
 - kind: project-relative
   target: codex
   value: .agents/skills/apm-usage/dependencies.md
@@ -644,7 +697,7 @@ deployments:
   owners:
   - microsoft/apm/packages/apm-guide
   active_owner: microsoft/apm/packages/apm-guide
-  content_hash: sha256:933f1f673b477afdcfc5391c69081be1c3e49e10cab2474223313b99e61d484b
+  content_hash: sha256:502bf982ddf75682e8fd616b0add948d37a9b557435504b58448930798e88c9b
 - kind: project-relative
   target: codex
   value: .agents/skills/apm-usage/governance.md
@@ -653,7 +706,7 @@ deployments:
   owners:
   - microsoft/apm/packages/apm-guide
   active_owner: microsoft/apm/packages/apm-guide
-  content_hash: sha256:47253079dddc8babeb8a5c4613f838e4135bb062ce0fbf5e8247e4072e94cb1f
+  content_hash: sha256:9864e814206ebb2a50469819511d5fe763dd8e2108ea3af5e8f7762eee3a02e6
 - kind: project-relative
   target: codex
   value: .agents/skills/apm-usage/installation.md
@@ -671,7 +724,7 @@ deployments:
   owners:
   - microsoft/apm/packages/apm-guide
   active_owner: microsoft/apm/packages/apm-guide
-  content_hash: sha256:e01eece33ea81c5437cdd00b9e1b93bce533a81839d2499b27ad2f5a687f065c
+  content_hash: sha256:810ea0e3e4ceaf9f2f8200d015aed57a8c1dd52858184e5cb8ae2366279e6f3f
 - kind: project-relative
   target: codex
   value: .agents/skills/apm-usage/troubleshooting.md
@@ -689,7 +742,7 @@ deployments:
   owners:
   - microsoft/apm/packages/apm-guide
   active_owner: microsoft/apm/packages/apm-guide
-  content_hash: sha256:251a9374bd2dc3ef291b519442cdfe8edff7003820392cbdd1bd5ec23b9771b4
+  content_hash: sha256:3d93010b0968a860a8535035606cdc5ae6c78d84f9b7165c78038056e4328858
 - kind: project-relative
   target: codex
   value: .agents/skills/commit-message-storyteller
@@ -825,6 +878,24 @@ deployments:
   - github/awesome-copilot/skills/git-commit
   active_owner: github/awesome-copilot/skills/git-commit
   content_hash: sha256:a95bb7e996516a1c73df745b0598ba650d7161eb1da559712e8fabb5dacb7c5c
+- kind: project-relative
+  target: codex
+  value: .agents/skills/humanizer
+  runtime: null
+  scope: project
+  owners:
+  - blader/humanizer/skills/humanizer
+  active_owner: blader/humanizer/skills/humanizer
+  content_hash: null
+- kind: project-relative
+  target: codex
+  value: .agents/skills/humanizer/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - blader/humanizer/skills/humanizer
+  active_owner: blader/humanizer/skills/humanizer
+  content_hash: sha256:27056f29f711f28d4f397cb2d8df448f96fac1fa52d1cf90da4feee17690ff62
 - kind: project-relative
   target: codex
   value: .agents/skills/japanese-tech-writing
