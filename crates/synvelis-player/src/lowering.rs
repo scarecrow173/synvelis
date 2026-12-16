@@ -911,6 +911,34 @@ pub fn plan_playbacks(
     (plans, skipped)
 }
 
+/// Plans only the selected track's plain audio clips. The caller
+/// has already rejected active comp ownership for this track. No
+/// unrelated clip can cause a canonical-source lookup.
+pub(crate) fn plan_plain_track_playbacks(
+    project: &Project,
+    canonical_of: &dyn Fn(SourceId) -> Option<AudioFormat>,
+    engine: &EngineConfig,
+    track: synvelis_project::TrackId,
+) -> (Vec<PlaybackPlan>, Vec<SkippedPlayback>) {
+    let env = PlanEnv {
+        project,
+        canonical_of,
+        engine,
+    };
+    let tempo = TickTimeMapping::new(&project.tempo_map).ok();
+    let mut plans = Vec::new();
+    let mut skipped = Vec::new();
+    for clip in project.clips.values().filter(|clip| {
+        project
+            .lanes
+            .get(&clip.lane_id)
+            .is_some_and(|lane| lane.track_id == track)
+    }) {
+        plan_clip(&env, clip, &[], tempo.as_ref(), &mut plans, &mut skipped);
+    }
+    (plans, skipped)
+}
+
 /// Plans one clip into a [`PlaybackPlan`] or an explicit skip —
 /// muted, superseded-by-comp, missing-source, rate-mismatch,
 /// unresolvable-anchor and unsupported-mapping each land in
