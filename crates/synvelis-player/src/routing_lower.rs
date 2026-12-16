@@ -49,6 +49,9 @@ use crate::lowering::{
     plan_playbacks, playback_lane_id,
 };
 
+mod track_pre_fader;
+pub use track_pre_fader::{IsolatedTrackPreFader, TrackPreFaderError, lower_track_pre_fader};
+
 /// Deterministic lowering failures — each maps to a [`RoutingFault`]
 /// at the engine boundary; none are silent.
 #[derive(Clone, Debug, PartialEq, Eq)]
