@@ -3,8 +3,10 @@
 
 use std::fmt;
 
-use ruviform_io_smf::{ChunkData, Event, Mode, SmfDocument, SmfLimits, encode_smf, parse_smf};
-use ruviform_media_core::{SmfDivision, SmfTimeError};
+use ruviform_io_smf::{
+    ChunkData, Event, EventKind, Mode, SmfDocument, SmfLimits, encode_smf, parse_smf,
+};
+use ruviform_media_core::{SmfDivision, SmfTimeError, SmpteDivision};
 
 use crate::{ClipExtent, ClipPlacement, MediaDuration, MediaTimeValue, MidiTick, TimeAnchor};
 
@@ -30,6 +32,47 @@ pub struct NativeSmfPlacement {
     pub placement: ClipPlacement,
 }
 
+/// One native SMF record on the selected, source-relative SMPTE grid.
+///
+/// This is file provenance, not a MIDI message scheduled for a player:
+/// metadata, `SysEx`, channel records, and EOT are retained as-is. Absolute
+/// position is the plan's Project anchor plus this exact elapsed duration.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NativeSmfTimedEvent<'a> {
+    /// Zero-based `MTrk` index in the original file, even for Format 2.
+    pub track: usize,
+    /// Zero-based record index within that track, including meta records.
+    pub ordinal: usize,
+    /// Unchanged native tick on the file's declared SMPTE grid.
+    pub native_tick: MidiTick,
+    /// Exact source-relative duration; the Project anchor has not been added.
+    pub elapsed: MediaDuration,
+    /// Parsed kind and payload, borrowing the original file.
+    pub kind: EventKind<'a>,
+}
+
+/// Immutable timing proposal with no sample-frame rounding or dispatch policy.
+#[derive(Debug, PartialEq, Eq)]
+pub struct NativeSmfEventPlan<'a> {
+    placement: NativeSmfPlacement,
+    events: Vec<NativeSmfTimedEvent<'a>>,
+}
+
+impl<'a> NativeSmfEventPlan<'a> {
+    /// User-supplied origin, selected sequence(s) and native EOT extent.
+    #[must_use]
+    pub const fn placement(&self) -> NativeSmfPlacement {
+        self.placement
+    }
+
+    /// Chronological records in (native tick, track, ordinal) order.
+    /// This tie order is for inspection, not note-off/chase/playback scheduling.
+    #[must_use]
+    pub fn events(&self) -> &[NativeSmfTimedEvent<'a>] {
+        &self.events
+    }
+}
+
 /// Why a non-legacy SMF could not be inspected, placed, or re-exported.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -48,6 +91,15 @@ pub enum NativeSmfError {
     MetricalPlacementUnsupported,
     /// A zero-duration sequence can be preserved, but cannot form a placement.
     EmptyPlacement,
+    /// Plan would exceed the caller's output-record limit; nothing returned.
+    EventBudget {
+        /// Requested maximum number of records in the plan.
+        limit: usize,
+        /// Number of records actually needed for this selection.
+        required: usize,
+    },
+    /// Allocation failed while reserving the bounded output plan.
+    EventAllocation,
     /// Native time conversion failed without rounding.
     Clock(SmfTimeError),
     /// A checked project value could not represent the proposed placement.
@@ -72,6 +124,13 @@ impl fmt::Display for NativeSmfError {
             Self::TrackNotFound(track) => write!(f, "native SMF track {track} not found"),
             Self::MetricalPlacementUnsupported => f.write_str("metrical SMF has no absolute clock"),
             Self::EmptyPlacement => f.write_str("zero-duration SMF cannot form a placement"),
+            Self::EventBudget { limit, required } => {
+                write!(
+                    f,
+                    "SMF timing plan needs {required} records, limit is {limit}"
+                )
+            }
+            Self::EventAllocation => f.write_str("could not allocate SMF timing plan"),
             Self::Clock(e) => write!(f, "unrepresentable native SMPTE time: {e:?}"),
             Self::Project(e) => fmt::Display::fmt(e, f),
         }
@@ -163,15 +222,7 @@ impl<'a> NativeSmfPreview<'a> {
         if native_end.value() == 0 {
             return Err(NativeSmfError::EmptyPlacement);
         }
-        let exact = smpte
-            .to_media(native_end.value().unsigned_abs())
-            .map_err(NativeSmfError::Clock)?;
-        let duration = MediaDuration::new(
-            exact.value(),
-            exact.base().numerator(),
-            exact.base().denominator(),
-        )
-        .map_err(NativeSmfError::Project)?;
+        let duration = smpte_elapsed(smpte, native_end)?;
         Ok(NativeSmfPlacement {
             selection,
             native_end,
@@ -180,6 +231,62 @@ impl<'a> NativeSmfPreview<'a> {
                 extent: ClipExtent::Absolute(duration),
             },
         })
+    }
+
+    /// Build an exact, read-only event timing plan for the chosen SMPTE sequence(s).
+    ///
+    /// The explicit Project origin stays separate from each source-relative
+    /// duration, including when their time bases differ. This method neither
+    /// adds them in a rounded base nor treats Tempo/SMPTE Offset as an origin.
+    /// All records count toward `event_limit`, including EOT. Original
+    /// bytes, including unselected tracks, remain available via export.
+    ///
+    /// # Errors
+    /// The placement preflight fails, the selected output exceeds
+    /// `event_limit`, allocation fails, or a time value cannot be represented.
+    /// No partial event plan is returned.
+    pub fn absolute_event_plan(
+        &self,
+        selection: NativeSmfSelection,
+        anchor: MediaTimeValue,
+        event_limit: usize,
+    ) -> Result<NativeSmfEventPlan<'a>, NativeSmfError> {
+        let placement = self.absolute_placement(selection, anchor)?;
+        let smpte = self
+            .division()
+            .smpte()
+            .ok_or(NativeSmfError::MetricalPlacementUnsupported)?;
+        let (skip, take) = match selection {
+            NativeSmfSelection::Synchronous => (0, usize::MAX),
+            NativeSmfSelection::Independent(track) => (track, 1),
+        };
+        let selected_tracks = || self.tracks().skip(skip).take(take);
+        // The strict decoder already checked the global parsed record sum
+        // (SmfLimits::events), so a subset's count cannot overflow.
+        let required = selected_tracks().map(<[Event<'a>]>::len).sum();
+        if required > event_limit {
+            return Err(NativeSmfError::EventBudget {
+                limit: event_limit,
+                required,
+            });
+        }
+        let mut events = Vec::new();
+        events
+            .try_reserve_exact(required)
+            .map_err(|_| NativeSmfError::EventAllocation)?;
+        for event in selected_tracks().flatten() {
+            let native_tick =
+                MidiTick::new(event.absolute_tick).map_err(NativeSmfError::Project)?;
+            events.push(NativeSmfTimedEvent {
+                track: event.track,
+                ordinal: event.ordinal,
+                native_tick,
+                elapsed: smpte_elapsed(smpte, native_tick)?,
+                kind: event.kind,
+            });
+        }
+        events.sort_unstable_by_key(|e| (e.native_tick, e.track, e.ordinal));
+        Ok(NativeSmfEventPlan { placement, events })
     }
 
     /// Re-export the whole original file (not the subset selected for placement).
@@ -199,4 +306,16 @@ impl<'a> NativeSmfPreview<'a> {
             }
         })
     }
+}
+
+fn smpte_elapsed(smpte: SmpteDivision, tick: MidiTick) -> Result<MediaDuration, NativeSmfError> {
+    let exact = smpte
+        .to_media(tick.value().unsigned_abs())
+        .map_err(NativeSmfError::Clock)?;
+    MediaDuration::new(
+        exact.value(),
+        exact.base().numerator(),
+        exact.base().denominator(),
+    )
+    .map_err(NativeSmfError::Project)
 }
