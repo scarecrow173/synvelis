@@ -288,8 +288,9 @@ fn resolve_artifact(format: Format) -> PathBuf {
 }
 
 fn runner_program() -> PathBuf {
-    let path = option_env!("CARGO_BIN_EXE_tim04-l1-plugin-runner")
+    let path = env::var_os("SYNVELIS_TIM04_RUNNER")
         .map(PathBuf::from)
+        .or_else(|| option_env!("CARGO_BIN_EXE_tim04-l1-plugin-runner").map(PathBuf::from))
         .unwrap_or_else(|| {
             env::current_exe()
                 .expect("current_exe")

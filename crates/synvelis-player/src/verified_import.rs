@@ -27,9 +27,10 @@ use synvelis_project::{
     Command, ImportId, ProjectController, ProjectOp, ProjectRevision, SourceState,
 };
 
-use ruviform_media_core::{Fact, StreamKind};
-use ruviform_media_io::{CodecId, DecodeMode, Demuxer};
-use ruviform_media_reader::SourceReader;
+use crate::error::ResolveError;
+use crate::resolver::{checked_flac, playback_reader};
+use ruviform_io_symphonia::{FlacCheckedReader, FlacIntegrity, FlacLength, FlacReceipt};
+use ruviform_media_core::Fact;
 
 use crate::blob::open_blob_verified;
 use crate::error::VerifiedImportError;
@@ -197,7 +198,9 @@ pub fn import_verified_pinned(
     // Runs through the same digest-kind blob layer the resolver uses,
     // so a source whose bytes cannot decode is never advanced.
     let digest = outcome.content_digest.to_string();
-    let media = verify_blob_media(&request.media_root, &digest, &outcome)?;
+    let media = verify_blob_media(&request.media_root, &digest, &outcome, cx)?;
+    cx.check_interrupts()
+        .map_err(VerifiedImportError::Provider)?;
 
     // ---- state advance: Imported → Verified --------------------------
     // `SetSourceState` is strictly one-stage-forward; a replay whose
@@ -228,41 +231,70 @@ pub fn import_verified_pinned(
     })
 }
 
-/// Decode-verifies the published blob through the shared digest-kind
-/// resolution and measures the media facts a player needs — mirrors
-/// `resolver`'s audio/PCM gate plus `import_local`'s full decode, so
-/// `Verified` is only ever applied to bytes the player can actually
-/// play.
+fn media_error(error: ResolveError) -> VerifiedImportError {
+    match error {
+        ResolveError::UnsupportedCodec { detail, .. } => {
+            VerifiedImportError::UnsupportedCodec { detail }
+        }
+        ResolveError::Corrupt { detail } => VerifiedImportError::Corrupt { detail },
+        err => VerifiedImportError::Resolve(err),
+    }
+}
+
+fn corrupt(error: impl std::fmt::Display) -> VerifiedImportError {
+    VerifiedImportError::Corrupt {
+        detail: error.to_string(),
+    }
+}
+
+// Packet CRCs and optional PCM MD5 are checked on native integer frames,
+// separately from the canonical playback pass. No length-based allocation.
+fn check_native(
+    mut reader: FlacCheckedReader,
+    cx: &ProviderContext,
+) -> Result<FlacReceipt, VerifiedImportError> {
+    loop {
+        cx.check_interrupts()
+            .map_err(VerifiedImportError::Provider)?;
+        if reader.decode_next().map_err(corrupt)?.is_none() {
+            break;
+        }
+    }
+    let receipt = reader.finish().map_err(corrupt)?;
+    if receipt.measured_frames == 0
+        || !matches!(
+            receipt.length,
+            FlacLength::Matched | FlacLength::Unspecified
+        )
+        || !matches!(
+            receipt.integrity,
+            FlacIntegrity::Verified | FlacIntegrity::Unspecified
+        )
+    {
+        return Err(corrupt("invalid FLAC length or PCM checksum"));
+    }
+    Ok(receipt)
+}
+
+/// Decode through the actual resolver's canonical playback entry.
 fn verify_blob_media(
     media_root: &std::path::Path,
     digest: &str,
     outcome: &synvelis_library::ImportOutcome,
+    cx: &ProviderContext,
 ) -> Result<VerifiedMedia, VerifiedImportError> {
-    let blob = open_blob_verified(media_root, digest).map_err(VerifiedImportError::Resolve)?;
-    let demuxer = ruviform_io_symphonia::open_demuxer(blob.file).map_err(|e| {
-        VerifiedImportError::Corrupt {
-            detail: e.to_string(),
-        }
-    })?;
-    let stream = demuxer
-        .streams()
-        .iter()
-        .find(|s| s.stream.kind == StreamKind::Audio)
-        .ok_or_else(|| VerifiedImportError::UnsupportedCodec {
-            detail: "no audio stream".into(),
-        })?
-        .clone();
-    if stream.codec.codec != CodecId::Pcm {
-        return Err(VerifiedImportError::UnsupportedCodec {
-            detail: format!("codec {:?} is not PCM", stream.codec.codec),
-        });
-    }
-    let mut reader = SourceReader::open(Box::new(demuxer), stream.stream.id, DecodeMode::Canonical)
-        .map_err(|e| VerifiedImportError::Corrupt {
-            detail: e.to_string(),
-        })?;
+    let mut file = open_blob_verified(media_root, digest)
+        .map_err(VerifiedImportError::Resolve)?
+        .file;
+    let id = outcome.commit.source_id;
+    let flac = checked_flac(&mut file, id)
+        .map_err(media_error)?
+        .map(|reader| check_native(reader, cx))
+        .transpose()?;
+    let mut reader =
+        playback_reader(file, id, flac.as_ref().map(|v| &v.facts)).map_err(media_error)?;
     let canonical = reader.metadata().canonical;
-    let declared = match reader.metadata().frame_count {
+    let declared = match flac.map_or(reader.metadata().frame_count, |v| v.facts.total) {
         Fact::Known(frames) => Some(frames),
         _ => None,
     };
@@ -270,6 +302,8 @@ fn verify_blob_media(
     let mut bufs: Vec<Vec<f32>> = vec![vec![0.0; 4096]; channels];
     let mut frames = 0_u64;
     loop {
+        cx.check_interrupts()
+            .map_err(VerifiedImportError::Provider)?;
         let mut views: Vec<&mut [f32]> = bufs.iter_mut().map(Vec::as_mut_slice).collect();
         let out =
             reader
@@ -277,10 +311,18 @@ fn verify_blob_media(
                 .map_err(|e| VerifiedImportError::Corrupt {
                     detail: e.to_string(),
                 })?;
-        frames += out.frames as u64;
-        if out.eof || out.frames == 0 {
+        frames = frames
+            .checked_add(out.frames as u64)
+            .ok_or_else(|| corrupt("frame count overflow"))?;
+        if out.eof {
             break;
         }
+        if out.frames == 0 {
+            return Err(corrupt("decoder made no progress"));
+        }
+    }
+    if flac.is_some_and(|v| v.measured_frames != frames) {
+        return Err(corrupt("native/canonical FLAC length mismatch"));
     }
     Ok(VerifiedMedia {
         digest: digest.to_owned(),
@@ -290,7 +332,7 @@ fn verify_blob_media(
         sample_rate: canonical.sample_rate.get(),
         declared_frames: declared,
         container: reader.metadata().container.format.name().to_owned(),
-        codec: "pcm".into(),
+        codec: if flac.is_some() { "flac" } else { "pcm" }.into(),
         // Honest publish evidence, never the requested level —
         // DirectorySync::Unsupported (Windows) is recorded, not hidden.
         durability: format!(

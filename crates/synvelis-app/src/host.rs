@@ -1,28 +1,11 @@
-//! [`ShellWindowHost`] — the single-shell-window [`WindowHandle`]
-//! adapter handed to `WorkspaceManager`.
-//!
-//! The product shell owns exactly one window per app (the host window
-//! `ruviform-ui-webview` created from `HostConfig`); a second window
-//! is never synthesized here — `create_window` reports
-//! [`UiError::BackendUnavailable`] so a stray `WorkspaceManager` view
-//! spawn fails loudly instead of lying about a window that cannot
-//! exist. `eval` is a no-op record because no views are mounted in
-//! SV-GUI-01 (the single shell's own event routing goes through
-//! `HostHandle`, not this port); SV-GUI-02 replaces this stub with the
-//! real adapter when the dock/view layer comes online.
-//!
-//! [`HeadlessWindowHost`] is the multi-window counterpart added for
-//! SV#113 (SV-GUI-04 slice1 precursor): an in-memory [`WindowHandle`]
-//! that issues and tracks arbitrary [`WindowId`]s so the
-//! `WorkspaceManager` dock contract and the `NativeShell` view-origin
-//! rules can be verified headlessly. It does not replace
-//! [`ShellWindowHost`] — the product shell stays single-window until
-//! the real GPUI backend lands — it is the reference implementation
-//! of the multi-window semantics that backend must honour.
+//! In-memory workspace window ports. Real native windows and UI
+//! notifications are owned by the GPUI driver. These hosts are
+//! ready synchronously, so typed events are recorded only for live windows.
 
 use std::collections::BTreeSet;
 
 use ruviform_ui::UiError;
+use ruviform_ui::ipc::Event;
 use ruviform_ui::window::{CloseDecision, MonitorInfo, WindowConfig, WindowHandle, WindowId};
 
 /// The one [`WindowId`] the shell claims.
@@ -32,7 +15,7 @@ const SHELL_WINDOW: u64 = 1;
 #[derive(Debug)]
 pub struct ShellWindowHost {
     window: WindowId,
-    evals: Vec<String>,
+    events: Vec<Event>,
     close_requested: bool,
     destroyed: bool,
     exited: bool,
@@ -49,7 +32,7 @@ impl ShellWindowHost {
         Self {
             // SHELL_WINDOW is a nonzero literal — infallible.
             window: WindowId::new(SHELL_WINDOW).expect("SHELL_WINDOW must be nonzero"),
-            evals: Vec::new(),
+            events: Vec::new(),
             close_requested: false,
             destroyed: false,
             exited: false,
@@ -62,12 +45,10 @@ impl ShellWindowHost {
         self.window
     }
 
-    /// Scripts queued via [`WindowHandle::eval`]. No real webview sits
-    /// behind this port — the scripts are recorded so tests can assert
-    /// what the workspace *would* have pushed.
+    /// Typed events delivered to the live shell key, in order.
     #[must_use]
-    pub fn eval_log(&self) -> &[String] {
-        &self.evals
+    pub fn event_log(&self) -> &[Event] {
+        &self.events
     }
 
     /// Whether [`WindowHandle::request_close`] was invoked.
@@ -90,8 +71,10 @@ impl Default for ShellWindowHost {
 }
 
 impl WindowHandle for ShellWindowHost {
-    fn eval(&mut self, _window: WindowId, script: &str) {
-        self.evals.push(script.to_string());
+    fn post_event(&mut self, window: WindowId, event: &Event) {
+        if window == self.window && !self.destroyed {
+            self.events.push(event.clone());
+        }
     }
 
     fn resize(&mut self, _window: WindowId, _width: u32, _height: u32) -> Result<(), UiError> {
@@ -104,8 +87,7 @@ impl WindowHandle for ShellWindowHost {
 
     fn create_window(&mut self, _config: &WindowConfig) -> Result<WindowId, UiError> {
         Err(UiError::backend_unavailable(
-            "synvelis shell is single-window (SV-GUI-01); multi-window \
-             support arrives with the SV-GUI-02 workspace wiring",
+            "use the native driver to create platform windows",
         ))
     }
 
@@ -153,7 +135,7 @@ impl WindowHandle for ShellWindowHost {
 ///
 /// Unlike [`ShellWindowHost`] — which honestly reports
 /// [`UiError::BackendUnavailable`] from `create_window` because the
-/// product shell owns exactly one OS window today — this host tracks
+/// workspace port owns one logical shell key — this host tracks
 /// an arbitrary set of window identities in memory, so the
 /// `WorkspaceManager` dock contract (create / spawn / detach /
 /// reattach / transfer / close / destroy) can be exercised end to end
@@ -165,7 +147,7 @@ impl WindowHandle for ShellWindowHost {
 /// and are never reused after destroy, per the [`WindowId`] contract.
 /// Host calls are recorded in the public fields so tests can assert
 /// what the workspace asked the host to do; fire-and-forget calls
-/// (`eval`, `request_close`) record only live destinations, matching
+/// (`post_event`, `request_close`) record only live destinations, matching
 /// the [`WindowHandle`] delivery-safety contract.
 #[derive(Debug, Default)]
 pub struct HeadlessWindowHost {
@@ -178,11 +160,11 @@ pub struct HeadlessWindowHost {
     pub fail_create: bool,
     /// `create_window` configs, in creation order.
     pub created: Vec<(WindowId, WindowConfig)>,
-    /// `eval` calls that reached a live window, in order. Messages to
+    /// Typed events delivered to a live window, in order. Messages to
     /// unknown or destroyed windows are silently dropped per the
     /// [`WindowHandle`] delivery-safety contract, so they never appear
     /// here.
-    pub evals: Vec<(WindowId, String)>,
+    pub events: Vec<(WindowId, Event)>,
     /// `resize` calls, in order.
     pub resizes: Vec<(WindowId, u32, u32)>,
     /// `focus` calls, in order.
@@ -211,9 +193,9 @@ impl HeadlessWindowHost {
 }
 
 impl WindowHandle for HeadlessWindowHost {
-    fn eval(&mut self, window: WindowId, script: &str) {
+    fn post_event(&mut self, window: WindowId, event: &Event) {
         if self.live.contains(&window) {
-            self.evals.push((window, script.to_string()));
+            self.events.push((window, event.clone()));
         }
     }
 

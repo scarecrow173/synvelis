@@ -1011,30 +1011,36 @@ impl RoutingEngine {
             let Some(mut clip) = clips.next() else {
                 return Err(self.fail(request, key, RoutingFault::InvalidRouting));
             };
+            let loop_pcm = crate::loop_audio::LoopPcm::for_binding(binding, &mut clip)
+                .map_err(|_| self.fail(request, key, RoutingFault::BadSourceMap))?;
             let stat = Arc::new(PlaybackStats::default());
             let nonce = Arc::new(AtomicU64::new(0));
             let drain = Arc::new(AtomicU64::new(0));
             staged.pending.insert(
                 binding.node_id,
-                Box::new(ClipPlayer::new(
-                    clip.consumer,
-                    binding.window,
-                    binding.fade,
-                    ClipSync {
-                        clock: Arc::clone(&self.clock),
-                        pending_seek: Arc::clone(&nonce),
-                        drain: Arc::clone(&drain),
-                    },
-                    Arc::clone(&stat),
-                    self.engine.block_frames,
-                    clip.canonical.layout.channels() as usize,
-                )),
+                Box::new(
+                    ClipPlayer::new(
+                        clip.consumer,
+                        binding.window,
+                        binding.fade,
+                        ClipSync {
+                            clock: Arc::clone(&self.clock),
+                            pending_seek: Arc::clone(&nonce),
+                            drain: Arc::clone(&drain),
+                        },
+                        Arc::clone(&stat),
+                        self.engine.block_frames,
+                        clip.canonical.layout.channels() as usize,
+                    )
+                    .with_loop(loop_pcm),
+                ),
             );
             staged.stats.push((binding.content, stat));
-            if clip
-                .handle
-                .seek(SourceFrame(binding.window.source_start))
-                .is_ok()
+            if binding.loop_window.is_none()
+                && clip
+                    .handle
+                    .seek(SourceFrame(binding.window.source_start))
+                    .is_ok()
             {
                 nonce.fetch_add(1, Ordering::Relaxed);
             }
@@ -1744,6 +1750,9 @@ impl RoutingEngine {
         }
         self.cursor = engine_frame;
         for (index, binding) in self.bindings.iter().enumerate() {
+            if binding.loop_window.is_some() {
+                continue;
+            }
             let w = binding.window;
             let target = if engine_frame < w.engine_start {
                 w.source_start
@@ -2068,7 +2077,10 @@ impl RoutingEngine {
     /// Non-RT only: decode and source I/O belong to this control side.
     pub fn pump_prefetch(&mut self) -> usize {
         let mut pushed = 0;
-        for producer in &mut self.producers {
+        for (binding, producer) in self.bindings.iter().zip(&mut self.producers) {
+            if binding.loop_window.is_some() {
+                continue;
+            }
             for _ in 0..64 {
                 if matches!(producer.pump(), Ok(PumpOutcome::Pushed)) {
                     pushed += 1;

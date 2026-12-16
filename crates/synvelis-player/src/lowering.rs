@@ -43,9 +43,8 @@ pub struct EngineConfig {
     pub block_frames: usize,
 }
 
-/// A playback node's resolved window: engine frames
-/// `[start, start+len)` map 1:1 onto source frames
-/// `[source_start, source_start+source_len)`.
+/// Resolved half-open spans. A direct loop's source span is one period;
+/// other nodes map engine frames 1:1 onto their source span.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ClipWindow {
     /// First engine frame of the node.
@@ -171,6 +170,8 @@ pub struct PlaybackBinding {
     pub out_port: PortId,
     /// Resolved engine/source window.
     pub window: ClipWindow,
+    /// Repetition applies only to direct audio clips, never MIDI or comps.
+    pub loop_window: Option<crate::loop_audio::LoopWindow>,
     /// The source's canonical output format.
     pub canonical: AudioFormat,
     /// Crossfade envelope — `Some` only on transition-side nodes.
@@ -192,6 +193,8 @@ pub struct PlaybackPlan {
     pub source_id: SourceId,
     /// Resolved engine/source window.
     pub window: ClipWindow,
+    /// Repetition applies only to direct audio clips, never MIDI or comps.
+    pub loop_window: Option<crate::loop_audio::LoopWindow>,
     /// The source's canonical output format.
     pub canonical: AudioFormat,
     /// Crossfade envelope — `Some` only on transition-side nodes.
@@ -264,9 +267,8 @@ pub enum SkippedPlayback {
         /// The unresolved source.
         source_id: SourceId,
     },
-    /// The playback mapping is not lowerable by the 1:1 clip-player
-    /// graph (loop/stretch need a different node family — MD-A scope
-    /// keeps them explicit skips, never silent).
+    /// Mapping outside this route's contract: stretch for direct
+    /// audio clips, non-natural mappings for MIDI.
     UnsupportedMapping {
         /// The clip.
         clip_id: ClipId,
@@ -468,7 +470,7 @@ struct PlanEnv<'a> {
 /// `binding.window` (a segment plays the whole base window; a
 /// transition side plays only the extended head/tail slice, since the
 /// base read belongs to the region's own segment node). Only `Natural`
-/// mappings lower — the 1:1 contract clips already enforce.
+/// mappings lower — a comp never repeats an adopted region.
 fn comp_node_plan(
     env: &PlanEnv<'_>,
     binding: &SourceBinding,
@@ -566,6 +568,7 @@ fn plan_comp(
                 content,
                 source_id: binding.source_id,
                 window,
+                loop_window: None,
                 canonical,
                 fade: None,
             }),
@@ -675,6 +678,7 @@ fn plan_transition(
                 content,
                 source_id: binding.source_id,
                 window,
+                loop_window: None,
                 canonical,
                 fade: Some(fade),
             }),
@@ -847,6 +851,7 @@ pub fn lower_with_inserts(
             node_id,
             out_port,
             window: plan.window,
+            loop_window: plan.loop_window,
             canonical: plan.canonical,
             fade: plan.fade,
         });
@@ -951,7 +956,7 @@ fn plan_clip(
         skipped.push(SkippedPlayback::UnresolvableAnchor { clip_id: clip.id });
         return;
     };
-    if !matches!(resolved.mapping, PlaybackMapping::Natural) {
+    if matches!(resolved.mapping, PlaybackMapping::SimpleStretch(_)) {
         skipped.push(SkippedPlayback::UnsupportedMapping { clip_id: clip.id });
         return;
     }
@@ -975,7 +980,31 @@ fn plan_clip(
         skipped.push(SkippedPlayback::UnresolvableAnchor { clip_id: clip.id });
         return;
     }
-    let source_start = u64::try_from(resolved.source_start.value()).unwrap_or(0) + lead;
+    let loop_window = if matches!(resolved.mapping, PlaybackMapping::Loop) {
+        let Some(period) = crate::loop_audio::LoopWindow::new(
+            resolved.source_start.value(),
+            clip.playback.source_region.end().value(),
+            lead,
+        ) else {
+            skipped.push(SkippedPlayback::UnresolvableAnchor { clip_id: clip.id });
+            return;
+        };
+        Some(period)
+    } else {
+        None
+    };
+    let (source_start, source_len) = loop_window.map_or_else(
+        || {
+            (
+                u64::try_from(resolved.source_start.value()).unwrap_or(0) + lead,
+                len,
+            )
+        },
+        |spec| {
+            let period = spec.period();
+            (period.start, period.end - period.start)
+        },
+    );
     plans.push(PlaybackPlan {
         content: NodeContent::Clip(clip.id),
         source_id: clip.source_id,
@@ -983,8 +1012,9 @@ fn plan_clip(
             engine_start,
             engine_len: len,
             source_start,
-            source_len: len,
+            source_len,
         },
+        loop_window,
         canonical,
         fade: None,
     });

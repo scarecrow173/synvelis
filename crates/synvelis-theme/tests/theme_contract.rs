@@ -649,3 +649,71 @@ fn preferences_roundtrip_and_schema_guard() {
         Err(ThemeError::Schema(_))
     ));
 }
+
+#[test]
+fn published_choice_is_latest_only_and_survives_invalid_or_failed_switches() {
+    use synvelis_theme::Appearance;
+    let catalog = ThemeCatalog::bundled().unwrap();
+    let mut state = Appearance::new(&catalog).unwrap();
+    let mut other = Appearance::new(&catalog).unwrap();
+    let a = state
+        .request(selection("dark", "comfortable"))
+        .resolve(&catalog)
+        .unwrap();
+    let b = state
+        .request(selection("light", "compact"))
+        .resolve(&catalog)
+        .unwrap();
+    let latest = state
+        .request(selection("dark", "compact"))
+        .resolve(&catalog)
+        .unwrap();
+    let foreign = other
+        .request(selection("dark", "compact"))
+        .resolve(&catalog)
+        .unwrap();
+    assert!(
+        state
+            .publish(latest, |theme| {
+                assert_eq!(theme.length("control.height").unwrap().value, 22.0);
+                Ok::<_, ()>(())
+            })
+            .unwrap()
+    );
+    for stale in [a, b, foreign] {
+        assert!(
+            !state
+                .publish::<()>(stale, |_| panic!("stale appearance reached renderer"))
+                .unwrap()
+        );
+    }
+    let saved = state.preferences().to_json();
+    let late = state
+        .request(selection("light", "comfortable"))
+        .resolve(&catalog)
+        .unwrap();
+    assert!(
+        state
+            .request(selection("invalid", "compact"))
+            .resolve(&catalog)
+            .is_err()
+    );
+    assert!(
+        !state
+            .publish::<()>(late, |_| panic!("old result after invalid choice"))
+            .unwrap()
+    );
+    let fail = state
+        .request(selection("light", "compact"))
+        .resolve(&catalog)
+        .unwrap();
+    assert!(state.publish(fail, |_| Err("rejected")).is_err());
+    assert_eq!(state.preferences().to_json(), saved);
+    assert_eq!(state.current().mode(), "dark");
+    let restart = other
+        .request(ThemePreferences::from_json(&saved).unwrap().selection)
+        .resolve(&catalog)
+        .unwrap();
+    assert!(other.publish::<()>(restart, |_| Ok(())).unwrap());
+    assert_eq!(other.preferences(), state.preferences());
+}
