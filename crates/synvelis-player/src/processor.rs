@@ -143,6 +143,7 @@ pub struct ClipSync {
 /// declared engine window, silence outside it. A [`FadeWindow`]
 /// (transition-side nodes only) shapes the emitted gain per frame.
 pub struct ClipPlayer {
+    loop_pcm: Option<crate::loop_audio::LoopPcm>,
     consumer: PrefetchConsumer,
     window: ClipWindow,
     fade: Option<FadeWindow>,
@@ -185,6 +186,7 @@ impl ClipPlayer {
         let base_generation = consumer.generation();
         Self {
             consumer,
+            loop_pcm: None,
             window,
             fade,
             sync,
@@ -194,6 +196,11 @@ impl ClipPlayer {
             base_generation,
             drained: 0,
         }
+    }
+
+    pub(crate) fn with_loop(mut self, pcm: Option<crate::loop_audio::LoopPcm>) -> Self {
+        self.loop_pcm = pcm;
+        self
     }
 
     /// The shared stats handle the driver reports through.
@@ -292,6 +299,11 @@ impl ClipPlayer {
     /// are counted as `mismatch`.
     fn fill_window(&mut self, done: usize, take: usize, local: u64, ctx: &RtContext) {
         let window = self.window;
+        if let Some(pcm) = &self.loop_pcm {
+            pcm.copy(&mut self.scratch, done, take, local);
+            self.stats.written.fetch_add(take as u64, Ordering::Relaxed);
+            return;
+        }
         let mut filled = 0usize;
         let mut probes = 0_u64;
         while filled < take {
@@ -364,13 +376,13 @@ impl GraphProcessor for ClipPlayer {
         let window = self.window;
         let base = self.sync.clock.load(Ordering::Relaxed);
         let quiesce = self.sync.drain.load(Ordering::Relaxed);
-        if quiesce != self.drained {
+        if self.loop_pcm.is_none() && quiesce != self.drained {
             self.drain_inflight(ctx);
             self.drained = quiesce;
         }
         let mut done = 0usize;
         while done < frames {
-            let engine = base + done as u64;
+            let engine = base.saturating_add(done as u64);
             let remaining = frames - done;
             if engine < window.engine_start {
                 let take = remaining

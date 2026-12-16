@@ -72,6 +72,7 @@ fn populated_view() -> ScriptEditorView {
 
 fn populated_state() -> ScriptEditorScreenState {
     ScriptEditorScreenState {
+        document_id: "view-3".to_owned(),
         editor: Some(populated_view()),
         view: ScriptEditorViewState::default(),
     }

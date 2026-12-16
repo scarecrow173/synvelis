@@ -1840,3 +1840,88 @@ fn md_b_comp_unlowerable_fails_export() {
         "expected UnrenderableComp, got {error:?}"
     );
 }
+
+fn loop_snapshot(root: &Path, period: u64) -> RenderSnapshot {
+    let wav = root.join("loop.wav");
+    write_fixture(&wav, 2, 48_000, 64).unwrap();
+    let mut c = controller();
+    let source_id = import(&mut c, root, &wav).commit.source_id;
+    let lane_id = lane(&mut c);
+    let mut playback = natural_playback(10, period);
+    playback.mapping = PlaybackMapping::Loop;
+    apply(
+        &mut c,
+        ProjectOp::AddClip {
+            lane_id,
+            source_id,
+            placement: media_placement(-2, 6, 48_000),
+            playback,
+        },
+    );
+    freeze(&c, root)
+}
+
+#[test]
+fn loop_clip_l2_reopens_exact_phase_and_clips_export_subrange() {
+    let root = scratch("loop-reopen");
+    let snapshot = loop_snapshot(&root, 3);
+    for (block, start) in [(1_u32, 0_usize), (2, 1), (7, 2), (64, 0)] {
+        let req = request(
+            root.join(format!("period-{block}.wav")),
+            engine(48_000, 2, block as usize),
+            start as u64,
+            9,
+            Some(TailPolicy::None),
+            0,
+            SampleFormat::F32,
+            Vec::new(),
+            block,
+        );
+        let expected: Vec<_> = (0..2)
+            .map(|ch| {
+                let mut plane = [12, 10, 11, 12, 10, 11]
+                    .map(|i| fixture_sample_f32(ch, i))
+                    .to_vec();
+                plane.extend([0.0; 3]);
+                plane[start..].to_vec()
+            })
+            .collect();
+        let capture = Arc::new(Mutex::new(None));
+        let hooks = OutputHooks {
+            expect_pcm: Some(pcm_hook(Some(expected.clone()), 0.0, Arc::clone(&capture))),
+            ..OutputHooks::default()
+        };
+        let receipt = completed(export(&snapshot, &req, hooks, &ExportJob::new()));
+        assert!(receipt.verified.reopened && receipt.verified.pcm_checked);
+        assert_eq!(*capture.lock().unwrap(), Some(expected));
+    }
+}
+
+#[test]
+fn loop_clip_l2_refuses_incomplete_period_before_output() {
+    let root = scratch("loop-overrun");
+    let snapshot = loop_snapshot(&root, 55);
+    let dest = root.join("preserved.wav");
+    fs::write(&dest, b"existing audio").unwrap();
+    let mut req = request(
+        dest.clone(),
+        engine(48_000, 2, 64),
+        0,
+        9,
+        Some(TailPolicy::None),
+        0,
+        SampleFormat::F32,
+        Vec::new(),
+        64,
+    );
+    req.replace_existing = true;
+    let (stage, _) = failed(export(
+        &snapshot,
+        &req,
+        OutputHooks::default(),
+        &ExportJob::new(),
+    ));
+    assert_eq!(stage, ExportStage::Prepare);
+    assert_eq!(fs::read(&dest).unwrap(), b"existing audio");
+    assert_eq!(leftover_temps(&root), Vec::<PathBuf>::new());
+}

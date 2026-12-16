@@ -142,7 +142,7 @@ fn plugin_dock_spec_requires_native_dock_and_visual_capture() {
 /// `view-mount` case: `plugin_dock_view_spec` を Fake adapter に
 /// mount し、`plugin.editor` slot の resolve/observe が `Pass` する。
 /// `ScenarioReport` は adapter 実測の `Fake` +
-/// `{SemanticAction, MultiWindow}` のみを記録し、semantic pass を
+/// `semantic text/actions, multi-window and simulated input` のみを記録し、semantic pass を
 /// dock/window/pixel/plugin 証拠へ昇格させない。
 #[test]
 fn view_mount_case_passes_on_the_fake_adapter() {
@@ -168,6 +168,7 @@ fn view_mount_case_passes_on_the_fake_adapter() {
         report.capabilities,
         BTreeSet::from([
             ScenarioCapability::SemanticAction,
+            ScenarioCapability::SemanticTextEntry,
             ScenarioCapability::MultiWindow,
         ])
     );
