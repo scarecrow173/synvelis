@@ -1,6 +1,6 @@
 //! Source-native SMF provenance and absolute placement (#129), not playback.
 
-use ruviform_io_smf::{ErrorKind, Limit, SmfLimits};
+use ruviform_io_smf::{ErrorKind, EventKind, Limit, SmfLimits};
 use synvelis_project::{
     ClipExtent, Command, CounterIdGenerator, MediaDuration, MediaTimeValue, Project,
     ProjectController, ProjectId, ProjectOp, SmfError, SmfExportOptions, SmfFormat, TimeAnchor,
@@ -200,4 +200,180 @@ fn smf_native_does_not_route_legacy_running_status_through_strict_parser() {
         panic!("this legacy file must not silently pass through strict RF decoding");
     };
     assert_eq!(error.kind, ErrorKind::Malformed);
+}
+
+#[test]
+fn smf_native_timing_plan_keeps_drop_frame_elapsed_preroll_and_delayed_eot_exact() {
+    const LONG: &[u8] = &[
+        0, 0xff, 0x51, 3, 0x0f, 0x42, 0x40, // Tempo ignores this clock.
+        0, 0xff, 0x54, 5, 0x41, 0, 0, 0, 0, // -29 SMPTE label, not Project origin.
+        0, 0x90, 60, 80, // native zero
+        0xff, 0xff, 0xff, 0x7f, 0x80, 60, 0, // max SMF delta: 2^28 - 1
+        0, 0xf0, 2, 0x7d, 0xf7, // retained SysEx, not dispatched
+        1, 0xff, 0x2f, 0, // end is later than the final MIDI payload
+    ];
+    let bytes = smf(2, 0xe350, &[SECOND, LONG]); // 80 ticks/frame at 30000/1001
+    let source = NativeSmfPreview::parse(&bytes, LIMITS).unwrap();
+    let preroll = MediaTimeValue::new(-1, 1, 44_100).unwrap();
+    let selection = NativeSmfSelection::Independent(1);
+    let plan = source.absolute_event_plan(selection, preroll, 6).unwrap();
+    assert_eq!(plan.placement().selection, selection);
+    assert_eq!(
+        plan.placement().placement.anchor,
+        TimeAnchor::Absolute(preroll)
+    );
+    assert_eq!(plan.placement().native_end.value(), 268_435_456);
+    assert_eq!(
+        plan.placement().placement.extent,
+        ClipExtent::Absolute(MediaDuration::new(268_435_456, 1001, 2_400_000).unwrap()),
+    );
+    assert_eq!(
+        plan.events()
+            .iter()
+            .map(|e| (e.track, e.ordinal, e.native_tick.value()))
+            .collect::<Vec<_>>(),
+        [
+            (1, 0, 0),
+            (1, 1, 0),
+            (1, 2, 0),
+            (1, 3, 268_435_455),
+            (1, 4, 268_435_455),
+            (1, 5, 268_435_456)
+        ],
+    );
+    assert_eq!(
+        plan.events()[3].elapsed,
+        MediaDuration::new(268_435_455, 1001, 2_400_000).unwrap(),
+    );
+    assert_eq!(
+        plan.events()[5].elapsed,
+        MediaDuration::new(268_435_456, 1001, 2_400_000).unwrap(),
+    );
+    assert_eq!(
+        plan.events()[0].kind,
+        EventKind::Meta {
+            tag: 0x51,
+            payload: &[0x0f, 0x42, 0x40]
+        }
+    );
+    assert_eq!(
+        plan.events()[1].kind,
+        EventKind::Meta {
+            tag: 0x54,
+            payload: &[0x41, 0, 0, 0, 0]
+        }
+    );
+    assert_eq!(
+        plan.events()[4].kind,
+        EventKind::SysEx {
+            status: 0xf0,
+            payload: &[0x7d, 0xf7]
+        }
+    );
+    assert_eq!(
+        plan.events()[5].kind,
+        EventKind::Meta {
+            tag: 0x2f,
+            payload: &[]
+        }
+    );
+    assert_eq!(
+        source.absolute_event_plan(selection, preroll, 5),
+        Err(NativeSmfError::EventBudget {
+            limit: 5,
+            required: 6
+        }),
+    );
+    // Original export still retains the unselected independent track.
+    let original = source.export_original(LIMITS).unwrap();
+    assert_eq!(original, bytes);
+    let reimport = NativeSmfPreview::parse(&original, LIMITS).unwrap();
+    assert_eq!(
+        reimport.absolute_event_plan(selection, preroll, 6).unwrap(),
+        plan
+    );
+    let other = reimport
+        .absolute_event_plan(NativeSmfSelection::Independent(0), preroll, 4)
+        .unwrap();
+    assert_eq!(other.placement().native_end.value(), 480);
+    assert!(other.events().iter().all(|e| e.track == 0));
+}
+
+#[test]
+fn smf_native_timing_plan_stably_orders_synchronous_tracks_with_same_tick_ties() {
+    const TRACK0: &[u8] = &[
+        0, 0x90, 60, 80, 1, 0x80, 60, 0, 0, 0x90, 60, 80, 2, 0xff, 0x2f, 0,
+    ];
+    const TRACK1: &[u8] = &[0, 0x90, 64, 80, 1, 0x80, 64, 0, 0, 0xff, 0x2f, 0];
+    let bytes = smf(1, 0xe250, &[TRACK0, TRACK1]);
+    let source = NativeSmfPreview::parse(&bytes, LIMITS).unwrap();
+    let plan = source
+        .absolute_event_plan(NativeSmfSelection::Synchronous, anchor(), 7)
+        .unwrap();
+    assert_eq!(
+        plan.events()
+            .iter()
+            .map(|e| (e.native_tick.value(), e.track, e.ordinal))
+            .collect::<Vec<_>>(),
+        [
+            (0, 0, 0),
+            (0, 1, 0),
+            (1, 0, 1),
+            (1, 0, 2),
+            (1, 1, 1),
+            (1, 1, 2),
+            (3, 0, 3)
+        ],
+    );
+    assert_eq!(
+        plan.events().iter().map(|e| e.elapsed).collect::<Vec<_>>(),
+        [0, 0, 1, 1, 1, 1, 3].map(|t| MediaDuration::new(t, 1, 2400).unwrap()),
+    );
+    assert_eq!(
+        plan.events()[2].kind,
+        EventKind::Channel {
+            status: 0x80,
+            data: &[60, 0]
+        }
+    );
+    assert_eq!(
+        plan.events()[3].kind,
+        EventKind::Channel {
+            status: 0x90,
+            data: &[60, 80]
+        }
+    );
+    assert_eq!(plan.placement().native_end.value(), 3);
+    assert_eq!(
+        source.absolute_event_plan(NativeSmfSelection::Independent(0), anchor(), 7),
+        Err(NativeSmfError::SynchronousSelectionRequired),
+    );
+}
+
+#[test]
+fn smf_native_timing_plan_does_not_guess_selection_or_assign_ppqn_an_absolute_clock() {
+    let ppqn = smf(2, 480, &[FIRST, SECOND]);
+    let source = NativeSmfPreview::parse(&ppqn, LIMITS).unwrap();
+    assert_eq!(
+        source.absolute_event_plan(NativeSmfSelection::Independent(0), anchor(), 32),
+        Err(NativeSmfError::MetricalPlacementUnsupported),
+    );
+    assert_eq!(source.export_original(LIMITS).unwrap(), ppqn);
+    let smpte = smf(2, 0xe750, &[FIRST, SECOND]);
+    let source = NativeSmfPreview::parse(&smpte, LIMITS).unwrap();
+    assert_eq!(
+        source.absolute_event_plan(NativeSmfSelection::Synchronous, anchor(), 0),
+        Err(NativeSmfError::IndependentSelectionRequired),
+    );
+    assert_eq!(
+        source.absolute_event_plan(NativeSmfSelection::Independent(2), anchor(), 0),
+        Err(NativeSmfError::TrackNotFound(2)),
+    );
+    let zero = smf(0, 0xe750, &[&[0, 0xff, 0x2f, 0]]);
+    let source = NativeSmfPreview::parse(&zero, LIMITS).unwrap();
+    assert_eq!(
+        source.absolute_event_plan(NativeSmfSelection::Synchronous, anchor(), 32),
+        Err(NativeSmfError::EmptyPlacement),
+    );
+    assert_eq!(source.export_original(LIMITS).unwrap(), zero);
 }
