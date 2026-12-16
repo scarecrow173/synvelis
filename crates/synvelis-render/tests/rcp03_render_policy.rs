@@ -2546,3 +2546,6 @@ fn async_headless_scheduler_is_fail_closed() {
     assert!(scheduler.jobs().expect("alive").is_empty());
     scheduler.shutdown();
 }
+
+#[path = "rcp03_render_policy/owner_worker.rs"]
+mod owner_worker;
