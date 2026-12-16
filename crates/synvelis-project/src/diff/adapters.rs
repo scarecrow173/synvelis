@@ -359,6 +359,7 @@ impl DomainAdapter for ProjectMetaAdapter {
                     "signature_events": p.tempo_map.signature_events,
                 },
                 "render_policy": render_policy_leaf(p.render_policy.as_ref()),
+                "cues":p.cues,
             })
         };
         let before = view(ctx.before);

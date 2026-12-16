@@ -107,7 +107,7 @@ impl StagePlanIntent {
             return Err(StageViolation::MalformedIndexGeneration);
         }
         if let StageHead::Commit(oid) = &self.expected_head
-            && (oid.len() != object_format.oid_len() || !oid.bytes().all(|b| b.is_ascii_hexdigit()))
+            && !object_format.is_hex_oid(oid)
         {
             return Err(StageViolation::MalformedHead);
         }
