@@ -2,7 +2,9 @@
 //! This adapter owns no theme renderer, theme merge, or platform handles.
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::mpsc::{Receiver, TryRecvError};
 
 use ruviform_ui::ipc::{ErrorBody, Event, codes};
 use ruviform_ui::view::ViewHost;
@@ -11,6 +13,11 @@ use ruviform_ui_gpui::{FixedThemeTarget, GpuiDriver, ViewMount};
 use serde_json::json;
 use synvelis_app::shell::AppearanceHost;
 use synvelis_theme::{Appearance, ResolvedTheme, ThemeCatalog, ThemeError, ThemePreferences};
+
+#[path = "appearance/preferences.rs"]
+mod preferences;
+
+use preferences::{PreferenceWriteResult, restore_preferences, start_preferences_write};
 
 #[derive(Clone)]
 pub(super) struct LiveAppearance {
@@ -22,29 +29,49 @@ struct State {
     appearance: Appearance,
     targets: BTreeMap<WindowId, FixedThemeTarget>,
     busy: bool,
+    preference_path: Option<PathBuf>,
+    no_store_reason: &'static str,
+    pending: Option<PendingPreferences>,
+}
+
+struct PendingPreferences {
+    window: WindowId,
+    command_id: String,
+    preferences: ThemePreferences,
+    result: Receiver<PreferenceWriteResult>,
+}
+
+fn applied_preferences(
+    command_id: String,
+    preferences: &ThemePreferences,
+    persistence: &str,
+) -> Event {
+    Event::result_ok(
+        command_id,
+        json!({
+            "status":"applied",
+            "preferences":preferences,
+            "persistence":persistence,
+        }),
+    )
 }
 
 impl LiveAppearance {
-    pub(super) fn new(prefs_json: Option<&str>) -> Result<Self, ThemeError> {
+    pub(super) fn new(
+        prefs_json: Option<&str>,
+        preference_path: Option<PathBuf>,
+    ) -> Result<Self, ThemeError> {
         let catalog = ThemeCatalog::bundled()?;
-        let mut appearance = Appearance::new(&catalog)?;
-        if let Some(json) = prefs_json {
-            match ThemePreferences::from_json(json)
-                .and_then(|p| appearance.request(p.selection).resolve(&catalog))
-            {
-                Ok(candidate) => {
-                    let _ =
-                        appearance.publish(candidate, |_| Ok::<_, std::convert::Infallible>(()));
-                }
-                Err(e) => tracing::warn!(error = %e, "theme preference rejected; using default"),
-            }
-        }
+        let restored = restore_preferences(&catalog, prefs_json, preference_path)?;
         Ok(Self {
             state: Rc::new(RefCell::new(State {
                 catalog,
-                appearance,
+                appearance: restored.appearance,
                 targets: BTreeMap::new(),
                 busy: false,
+                preference_path: restored.preference_path,
+                no_store_reason: restored.no_store_reason,
+                pending: None,
             })),
         })
     }
@@ -95,7 +122,7 @@ pub(super) struct LiveAppearanceHost {
 impl AppearanceHost for LiveAppearanceHost {
     fn request(&mut self, window: WindowId, command_id: &str, action: &str) -> Result<(), UiError> {
         let mut state = self.app.state.borrow_mut();
-        if state.busy {
+        if state.busy || state.pending.is_some() {
             return Err(UiError::host("a theme update is already pending"));
         }
         if !state.targets.contains_key(&window) {
@@ -126,13 +153,28 @@ impl AppearanceHost for LiveAppearanceHost {
                 state.busy = false;
                 let result = state.appearance.publish(candidate, |_| result);
                 let event = match result {
-                    Ok(true) => Event::result_ok(
-                        command_id,
-                        json!({
-                            "status": "applied",
-                            "preferences": state.appearance.preferences(),
-                        }),
-                    ),
+                    Ok(true) => {
+                        let preferences = state.appearance.preferences().clone();
+                        if let Some(path) = state.preference_path.clone() {
+                            match start_preferences_write(path, &preferences) {
+                                Ok(result) => {
+                                    state.pending = Some(PendingPreferences {
+                                        window,
+                                        command_id,
+                                        preferences,
+                                        result,
+                                    });
+                                    return;
+                                }
+                                Err(error) => {
+                                    tracing::warn!(%error, "could not start appearance preference save");
+                                    applied_preferences(command_id, &preferences, "failed")
+                                }
+                            }
+                        } else {
+                            applied_preferences(command_id, &preferences, state.no_store_reason)
+                        }
+                    }
                     Ok(false) => Event::result_err(
                         command_id,
                         ErrorBody::new(codes::SERVICE_ERROR, "stale theme update"),
@@ -146,6 +188,33 @@ impl AppearanceHost for LiveAppearanceHost {
                 driver.post_event(window, &event);
             });
         Ok(())
+    }
+
+    fn poll(&mut self, driver: &mut dyn WindowDriver) {
+        let mut state = self.app.state.borrow_mut();
+        let Some(pending) = state.pending.as_ref() else {
+            return;
+        };
+        let saved = match pending.result.try_recv() {
+            Ok(Ok(())) => "saved",
+            Ok(Err(error)) => {
+                tracing::warn!(error = %error.detail, effect = %error.effect, "appearance changed; preference save reported an error");
+                error.receipt()
+            }
+            Err(TryRecvError::Disconnected) => {
+                tracing::warn!("appearance preference worker stopped without a result");
+                "unknown"
+            }
+            Err(TryRecvError::Empty) => return,
+        };
+        let pending = state.pending.take().expect("write still in flight");
+        drop(state);
+        if driver.windows().contains(&pending.window) {
+            driver.post_event(
+                pending.window,
+                &applied_preferences(pending.command_id, &pending.preferences, saved),
+            );
+        }
     }
 
     fn destroyed(&mut self, window: WindowId) {

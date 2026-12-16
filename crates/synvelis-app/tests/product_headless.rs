@@ -1,7 +1,12 @@
 //! Mounted Synvelis product screens driven via Ruviform's persistent GPUI
 //! session. Simulated pointer events and true offscreen frames are distinct;
 //! neither is Windows native GUI, native plugin, hardware, or IME evidence.
-use std::{cell::RefCell, rc::Rc, time::Duration};
+use std::{
+    cell::RefCell,
+    path::PathBuf,
+    rc::Rc,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 
 use ruviform_ui::behavior::CommandPhase;
 use ruviform_ui::view::ComponentKey;
@@ -14,7 +19,7 @@ use synvelis_app::{
     main_view_targets, mount_main_view, mount_secondary_view, secondary_view_id,
     secondary_view_targets,
 };
-use synvelis_theme::ResolvedTheme;
+use synvelis_theme::{ResolvedTheme, ThemePreferences};
 
 #[path = "../src/bin/synvelis-native/appearance.rs"]
 mod appearance;
@@ -24,6 +29,36 @@ const DECK_PLAY: &str = "transport2.play";
 const DECK_STOP: &str = "transport2.stop";
 const STATUS: &str = "transport.status";
 const VIEWPORT: LogicalSize = LogicalSize::new(960, 640);
+
+struct PreferenceFixture {
+    dir: PathBuf,
+}
+
+impl PreferenceFixture {
+    fn new(label: &str) -> Self {
+        let tag = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("sv177-{label}-{}-{tag}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        Self { dir }
+    }
+
+    fn path(&self) -> PathBuf {
+        self.dir.join("appearance.json")
+    }
+
+    fn read(&self) -> ThemePreferences {
+        ThemePreferences::from_json(&std::fs::read_to_string(self.path()).unwrap()).unwrap()
+    }
+}
+
+impl Drop for PreferenceFixture {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
 
 struct Mounted {
     ui: GpuiObserver,
@@ -154,6 +189,11 @@ impl Mounted {
         assert!(matches!(&status.plan, DrawnPlan::Label { text } if text.starts_with(expected)));
     }
 
+    fn play_height(&mut self) -> f64 {
+        let pin = self.target(self.deck);
+        self.ui.inspect_frame(&pin).unwrap().clipped[&ComponentKey::from(DECK_PLAY)].height
+    }
+
     fn click(&mut self, key: &str, action: &str) {
         let target = self.target(self.deck);
         let key = ComponentKey::from(key);
@@ -178,17 +218,31 @@ impl Mounted {
             "no duplicate or background command"
         );
         assert_eq!(intents[before].params["intent"]["action"], action);
-        let view = self.ui.observe(self.deck).expect("post-command deck");
-        let phase = view
-            .components
-            .iter()
-            .find(|c| c.key == key)
-            .expect("same control")
-            .snapshot
-            .phase;
+        let phase = |mounted: &Self| {
+            let view = mounted.ui.observe(mounted.deck).expect("post-command deck");
+            view.components
+                .iter()
+                .find(|c| c.key == key)
+                .expect("same control")
+                .snapshot
+                .phase
+        };
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        while matches!(phase(self), CommandPhase::Pending | CommandPhase::Accepted)
+            && std::time::Instant::now() < deadline
+        {
+            self.adapter
+                .borrow_mut()
+                .on_event(ruviform_ui::DriverEvent::Tick, self.ui.driver_mut());
+            self.settle();
+            // The product worker runs real file I/O; the GUI test clock
+            // alone cannot advance it. No production wait on this path.
+            std::thread::park_timeout(Duration::from_millis(1));
+        }
+        let outcome = phase(self);
         assert!(
-            matches!(phase, CommandPhase::Applied | CommandPhase::Observed),
-            "{phase:?}"
+            matches!(outcome, CommandPhase::Applied | CommandPhase::Observed),
+            "{outcome:?}"
         );
         assert_eq!(
             self.target(self.deck),
@@ -216,11 +270,52 @@ fn deck_pointer_delivery_reaches_the_synvelis_transport_and_projected_view() {
 fn appearance_choices_get_applied_receipts_via_the_product_view() {
     let mut mounted = Mounted::with_live_appearance(
         GpuiObserver::new(),
-        LiveAppearance::new(None).expect("bundled theme"),
+        LiveAppearance::new(None, None).expect("bundled theme"),
     );
     mounted.click("appearance.light", "light");
     mounted.click("appearance.compact", "compact");
     mounted.assert_status("Stopped");
+}
+
+#[test]
+fn persisted_appearance_reopens_from_product_commands_without_gpu_readback() {
+    let preferences = PreferenceFixture::new("toolkit");
+    let mut mounted = Mounted::with_live_appearance(
+        GpuiObserver::new(),
+        LiveAppearance::new(None, Some(preferences.path())).unwrap(),
+    );
+    assert!(!preferences.path().exists(), "startup is read-only");
+    let comfortable_height = mounted.play_height();
+    let main = mounted.target(mounted.main);
+    let deck = mounted.target(mounted.deck);
+    mounted.click(DECK_PLAY, "play");
+    mounted.click("appearance.light", "light");
+    let light = preferences.read();
+    assert_eq!(light.selection.mode, "light");
+    assert_eq!(light.selection.density, "comfortable");
+    mounted.click("appearance.compact", "compact");
+    let compact = preferences.read();
+    assert_eq!(compact.selection.mode, "light");
+    assert_eq!(compact.selection.density, "compact");
+    let compact_height = mounted.play_height();
+    assert!(compact_height < comfortable_height);
+    assert_eq!(mounted.target(mounted.main), main);
+    assert_eq!(mounted.target(mounted.deck), deck);
+    mounted.assert_status("Playing");
+    mounted.click(DECK_STOP, "stop");
+    drop(mounted);
+
+    let mut reopened = Mounted::with_live_appearance(
+        GpuiObserver::new(),
+        LiveAppearance::new(None, Some(preferences.path())).unwrap(),
+    );
+    assert_eq!(
+        preferences.read(),
+        compact,
+        "restore does not rewrite the selection"
+    );
+    assert_eq!(reopened.play_height(), compact_height);
+    reopened.assert_status("Stopped");
 }
 
 #[cfg(all(
@@ -335,10 +430,15 @@ mod offscreen {
 
     #[test]
     #[ignore = "requires a real offscreen GPU backend (Linux software Vulkan is sufficient)"]
-    fn user_theme_commands_apply_to_both_fixed_mounts_without_touching_transport() {
+    fn user_theme_commands_apply_to_both_fixed_mounts_and_persist_without_touching_transport() {
+        let preferences = PreferenceFixture::new("offscreen");
         let mut mounted = Mounted::with_live_appearance(
             GpuiObserver::offscreen().expect("offscreen renderer"),
-            LiveAppearance::new(None).expect("bundled theme"),
+            LiveAppearance::new(None, Some(preferences.path())).expect("bundled theme"),
+        );
+        assert!(
+            !preferences.path().exists(),
+            "starting up must not write user preferences"
         );
         let [main, deck] = [mounted.main, mounted.deck];
         for window in [main, deck] {
@@ -387,7 +487,27 @@ mod offscreen {
             "compacted Play {before:?} → {after:?}"
         );
         mounted.assert_status("Playing");
+        let saved = preferences.read();
+        assert_eq!(saved.selection.mode, "light");
+        assert_eq!(saved.selection.density, "compact");
         mounted.click(DECK_STOP, "stop");
         mounted.assert_status("Stopped");
+        drop(mounted);
+
+        let mut reopened = Mounted::with_live_appearance(
+            GpuiObserver::offscreen().expect("reopened offscreen renderer"),
+            LiveAppearance::new(None, Some(preferences.path()))
+                .expect("restore versioned preferences"),
+        );
+        reopened
+            .ui
+            .set_offscreen_viewport(reopened.deck, VIEWPORT, 1.0)
+            .unwrap();
+        reopened.settle();
+        let restored = reopened.ui.capture_offscreen(reopened.deck).unwrap();
+        assert_eq!(restored.theme_mode.as_deref(), Some("light"));
+        let pin = reopened.target(reopened.deck);
+        let restored_play = reopened.ui.inspect_frame(&pin).unwrap().clipped[&button];
+        assert_eq!(restored_play.height, after.height);
     }
 }
