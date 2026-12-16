@@ -601,12 +601,13 @@ fn sf03_02b_two_track_mix_is_additive() {
     let imp_b = import_stereo(&mut ref_b, &root, "b.wav", 4_800);
     add_clip_project(&mut ref_b, imp_b.commit.source_id);
 
-    let mut engine = new_engine();
-    let mix = drive(&mut engine, &mut c_mix, &media, 1, 4);
-    let mut engine_a = new_engine();
-    let ra = drive(&mut engine_a, &mut ref_a, &media, 1, 4);
-    let mut engine_b = new_engine();
-    let rb = drive(&mut engine_b, &mut ref_b, &media, 1, 4);
+    // The PCM reports are owned, so each independent reference can
+    // retire its working graph before starting the next one.
+    let render =
+        |controller: &mut ProjectController| drive(&mut new_engine(), controller, &media, 1, 4);
+    let mix = render(&mut c_mix);
+    let ra = render(&mut ref_a);
+    let rb = render(&mut ref_b);
 
     // Unity gain everywhere → the mix is the per-sample sum of the
     // two single-track references (each strip passes its clip at

@@ -40,6 +40,7 @@ pub mod probe_compare;
 pub mod probe_trace;
 pub mod process_boundary;
 pub mod processor;
+pub mod proxy;
 pub mod publish;
 pub mod rcp;
 pub mod resolver;
