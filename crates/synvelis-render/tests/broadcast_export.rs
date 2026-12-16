@@ -1,4 +1,7 @@
-//! #1037: small real RF64/RIFF files and arithmetic-only capacity probes.
+//! #1037: real RF64/RIFF fixtures, layout limits, and opt-in allocated exports.
+#[cfg(target_os = "linux")]
+#[path = "delivery/allocated.rs"]
+mod allocated;
 mod delivery;
 use delivery::Fixture;
 use ruviform_audio_core::SampleFormat;
