@@ -385,6 +385,140 @@ fn bounded_memory_streaming_with_tiny_chunks() {
 
 // ── integrity failures ───────────────────────────────────────────
 
+/// Uses a real Local Folder read and completion. Only its provider-opaque
+/// identity claim is changed; the bytes, digest, length and terminal outcome
+/// are supplied by the production reader.
+struct ObjectIdentityMismatchProvider {
+    inner: LocalFolderProvider,
+    mismatch: IdentityMismatch,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum IdentityMismatch {
+    Claim,
+    Receipt,
+}
+
+impl AssetProvider for ObjectIdentityMismatchProvider {
+    fn id(&self) -> ProviderId {
+        self.inner.id()
+    }
+
+    fn kind(&self) -> ProviderKind {
+        self.inner.kind()
+    }
+
+    fn capabilities(&self, asset: Option<&RemoteAssetRef>) -> ProviderCapabilities {
+        self.inner.capabilities(asset)
+    }
+
+    fn browse(
+        &self,
+        req: &synvelis_library::BrowseRequest,
+        cx: &ProviderContext,
+    ) -> Result<synvelis_library::BrowsePage, ProviderError> {
+        self.inner.browse(req, cx)
+    }
+
+    fn stat(
+        &self,
+        asset: &RemoteAssetRef,
+        cx: &ProviderContext,
+    ) -> Result<synvelis_library::AssetStat, ProviderError> {
+        self.inner.stat(asset, cx)
+    }
+
+    fn pin(
+        &self,
+        asset: &RemoteAssetRef,
+        cx: &ProviderContext,
+    ) -> Result<PinnedAssetRef, ProviderError> {
+        let mut pin = self.inner.pin(asset, cx)?;
+        pin.object_identity = ObjectIdentity::new("opaque:requested-catalog-entry")?;
+        Ok(pin)
+    }
+
+    fn open_pinned(
+        &self,
+        pin: &PinnedAssetRef,
+        cx: &ProviderContext,
+    ) -> Result<PinnedRead, ProviderError> {
+        let actual = self.inner.pin(&pin.asset, cx)?;
+        let mut opened = self.inner.open_pinned(&actual, cx)?;
+        if self.mismatch == IdentityMismatch::Receipt {
+            // Opening agrees with the pin. The real reader's terminal
+            // receipt still names its own distinct object.
+            opened.claims.object_identity = pin.object_identity.clone();
+        }
+        Ok(opened)
+    }
+}
+
+fn assert_object_identity_mismatch_never_publishes(mismatch: IdentityMismatch, expected: &str) {
+    const PAYLOAD: &[u8] = b"identical bytes and strong digest are not an object identity";
+    let tree = TempTree::new("imp-provider-object-identity");
+    tree.write("media.bin", PAYLOAD);
+    let provider = ObjectIdentityMismatchProvider {
+        inner: LocalFolderProvider::new(pid(1), tree.path()).unwrap(),
+        mismatch,
+    };
+    let mut controller = controller();
+    let it = ImportIntent {
+        import_id: ImportId::new(43),
+        expected_project_revision: controller.live_revision(),
+        source: provider.pin(&aref(pid(1), "media.bin"), &cx()).unwrap(),
+        target: None,
+    };
+    let store = store(&tree);
+    let error = import_verified(
+        &provider,
+        &it,
+        &store,
+        &blobs(&tree),
+        &StagedBlobPublisher,
+        &mut controller,
+        &cx(),
+    )
+    .unwrap_err();
+    assert!(
+        matches!(error, ImportError::IntegrityMismatch { ref detail } if detail == expected),
+        "unexpected error: {error:?}",
+    );
+    let digest = sha256_of(PAYLOAD);
+    assert_eq!(it.source.digest_hint, Some(digest.clone()));
+    assert_eq!(controller.live_revision(), ProjectRevision(0));
+    assert_eq!(controller.live().assets.len(), 0);
+    assert_eq!(controller.live().sources.len(), 0);
+    assert_eq!(controller.live().applied_imports.len(), 0);
+    assert!(!store.blob_path(&digest).exists());
+    let rows = inspect_imports(&store, controller.live()).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].stage, ImportStage::Started);
+    assert!(!rows[0].applied);
+    let staged = store.staging_dir(it.import_id).join("source.bin");
+    if mismatch == IdentityMismatch::Receipt {
+        assert_eq!(fs::read(staged).unwrap(), PAYLOAD);
+    } else {
+        assert!(!staged.exists());
+    }
+}
+
+#[test]
+fn provider_claim_must_name_pinned_identity_before_staging() {
+    assert_object_identity_mismatch_never_publishes(
+        IdentityMismatch::Claim,
+        "provider claim does not match the pinned object identity",
+    );
+}
+
+#[test]
+fn provider_terminal_receipt_must_name_pinned_identity_before_publishing() {
+    assert_object_identity_mismatch_never_publishes(
+        IdentityMismatch::Receipt,
+        "provider receipt does not match the pinned object identity",
+    );
+}
+
 #[test]
 fn digest_mismatch_is_integrity_error() {
     let tree = TempTree::new("imp-digest");
