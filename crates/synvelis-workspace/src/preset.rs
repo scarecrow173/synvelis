@@ -564,10 +564,9 @@ fn dock_to_slots(node: &DockNode, slot_of: &BTreeMap<u64, u32>) -> PresetDock {
 impl<H: WindowHandle> WorkspaceManager<H> {
     /// Applies `preset` as the workspace's full layout.
     ///
-    /// Steps: validate → bind slots (adopt-by-kind in registry order,
-    /// else spawn) → build the [`LayoutSnapshot`] and run the
-    /// *validating* [`LayoutSnapshot::restore`] — all structural
-    /// errors surface before any window is destroyed → close existing
+    /// Steps: validate → plan existing and new slot bindings without
+    /// registering or consuming new ids → validate and restore the
+    /// [`LayoutSnapshot`] → register planned views → close existing
     /// windows (views park in the detached pool) → free bound views →
     /// create windows and attach restored trees → re-apply links and
     /// focus. Existing windows are always closed (preset apply is a
@@ -576,14 +575,13 @@ impl<H: WindowHandle> WorkspaceManager<H> {
     ///
     /// Residual views (existing views no preset slot adopted) stay in
     /// the detached pool with their state intact. Project/session
-    /// state is never touched. Once step 4 begins mutating, a host or
-    /// dock failure can still leave a partially applied layout; dock
-    /// invariants are preserved at each step and homeless views are
-    /// re-pooled, but window placement may be incomplete.
+    /// state is never touched. Once a valid plan begins applying,
+    /// a host or dock failure can still leave a partially applied
+    /// layout. Prevalidation is not a host transaction or rollback.
     ///
     /// # Errors
-    /// [`WorkspaceError::Preset`] on validation or layout-structure
-    /// failure (raised before any mutation);
+    /// [`WorkspaceError::Preset`] on validation, layout-structure
+    /// failure or exhausted view ids, before any mutation;
     /// [`WorkspaceError::Ui`]/[`WorkspaceError::Dock`] on host/dock
     /// failures mid-apply.
     #[allow(clippy::too_many_lines)] // numbered apply steps kept linear for review
@@ -595,12 +593,13 @@ impl<H: WindowHandle> WorkspaceManager<H> {
         preset.validate()?;
         let mut report = PresetReport::default();
 
-        // 1. Slot → view binding: adopt compatible existing views
-        //    (kind match, registry-id order), spawn the rest into the
-        //    detached pool. Preset state applies to spawned views
-        //    only — adopted views keep their live state.
+        // 1. Plan bindings in declaration order. New ids remain local:
+        //    no registry, detached-pool, or allocator writes before RF
+        //    validates the entire layout.
         let mut binding: BTreeMap<u32, ViewInstanceId> = BTreeMap::new();
         let mut bound: BTreeSet<ViewInstanceId> = BTreeSet::new();
+        let mut next_id = self.view_id_watermark();
+        let mut new_views = Vec::new();
         for pv in &preset.views {
             let candidate = self.registry.ids().into_iter().find(|id| {
                 !bound.contains(id)
@@ -613,11 +612,12 @@ impl<H: WindowHandle> WorkspaceManager<H> {
                 report.adopted.push(id);
                 id
             } else {
-                let id = self.spawn_detached_view(pv.kind, &pv.title)?;
-                report.spawned.push(id);
-                if let Some(state) = &pv.state {
-                    self.states.insert(id, state.clone().into_view_state());
-                }
+                let id = next_id
+                    .checked_add(1)
+                    .and_then(ViewInstanceId::new)
+                    .ok_or_else(|| WorkspaceError::Preset("view ids exhausted".into()))?;
+                next_id = id.get();
+                new_views.push((id, pv));
                 id
             };
             binding.insert(pv.slot, id);
@@ -665,6 +665,16 @@ impl<H: WindowHandle> WorkspaceManager<H> {
         let restored = layout
             .restore(monitors)
             .map_err(|e| WorkspaceError::Preset(format!("layout invalid: {e}")))?;
+
+        // The structural preflight passed. Register the exact planned ids
+        // using the same detached/state path as ordinary view adoption.
+        for (id, pv) in new_views {
+            self.adopt_view(id, pv.kind, &pv.title, None)?;
+            report.spawned.push(id);
+            if let Some(state) = &pv.state {
+                self.states.insert(id, state.clone().into_view_state());
+            }
+        }
 
         // 3. Close every existing window: views land in the detached
         //    pool (DetachViews) — nothing is destroyed.
