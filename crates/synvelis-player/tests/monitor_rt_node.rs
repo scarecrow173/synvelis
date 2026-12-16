@@ -66,6 +66,7 @@ struct Fixture {
     monitor_source: PortId,
     monitor_sink: PortId,
     nonmonitor_sink: PortId,
+    raw_sink: PortId,
     monitor_node: NodeId,
 }
 
@@ -112,6 +113,10 @@ impl Fixture {
             kind: NodeKind::Sink,
             ports: vec![audio_port(Direction::Input)],
         });
+        let (raw_sink, raw_ports) = builder.add_node(&NodeDef {
+            kind: NodeKind::Sink,
+            ports: vec![audio_port(Direction::Input)],
+        });
         let connect = |from: PortRef, to: PortRef| ConnDef {
             from,
             to,
@@ -134,6 +139,10 @@ impl Fixture {
         builder.connect(&connect(
             port_ref(playback_source, playback_source_ports[0]),
             port_ref(nonmonitor_sink, nonmonitor_sink_ports[0]),
+        ));
+        builder.connect(&connect(
+            port_ref(monitor_source, monitor_source_ports[0]),
+            port_ref(raw_sink, raw_ports[0]),
         ));
         let graph = Validator::validate(&builder.build()).expect("graph validates");
 
@@ -170,6 +179,7 @@ impl Fixture {
             monitor_source: monitor_source_ports[0],
             monitor_sink: monitor_sink_ports[0],
             nonmonitor_sink: nonmonitor_sink_ports[0],
+            raw_sink: raw_ports[0],
             monitor_node,
         }
     }
@@ -634,4 +644,53 @@ fn monitor_rt_node_control_overflow_mutes_next_observed_block() {
     assert_ne!(status.fault_flags() & MONITOR_RT_FAULT_CONTROL_OVERFLOW, 0);
     assert_eq!(status.schedule_contract_violations(), 1);
     assert_eq!(status.applied_blocks(), 0);
+}
+
+#[test]
+fn queued_cues_respect_device_epoch_and_only_touch_monitor() {
+    use synvelis_player::monitor_rt::cue::{CueError, CuePlan};
+    use synvelis_project::{MusicalTick, TempoMapData};
+    let mut f = Fixture::new(0, 8);
+    let playback = playback_pcm(FRAMES);
+    let input = input_pcm(FRAMES);
+    let click = |epoch| {
+        CuePlan::prepare(
+            epoch,
+            &TempoMapData::default(),
+            48_000,
+            MusicalTick::ZERO..MusicalTick::new(960),
+        )
+        .unwrap()
+        .start(0, false, 0, Some(48_000))
+        .unwrap()
+    };
+    let segments = [MonitorRtSegment::new(0, 128, MonitorRoute::Input)];
+    f.control.arm_click(click(1)).unwrap();
+    f.control.push_click_tile(0, 128, &segments).unwrap();
+    f.control.arm_click(click(2)).unwrap();
+    assert_eq!(f.control.arm_click(click(1)), Err(CueError::Epoch));
+    f.control.push_click_tile(1, 128, &segments).unwrap();
+    for index in 0..2 {
+        write_inputs(&mut f, &playback, Some(&input), FRAMES);
+        f.process(FRAMES);
+        assert_bit_eq(&f.nonmonitor_pcm(FRAMES), &playback);
+        assert_bit_eq(&f.read_output(f.raw_sink, FRAMES), &input);
+        if index == 0 {
+            assert_bit_eq(&f.monitor_pcm(FRAMES), &input);
+        } else {
+            assert_eq!(
+                f.monitor_pcm(FRAMES)[0][0].to_bits(),
+                (input[0][0] + 0.125_f32).to_bits()
+            );
+        }
+    }
+    f.control.stop_click();
+    assert_eq!(
+        f.control.push_click_tile(2, 128, &segments),
+        Err(CueError::Epoch)
+    );
+    push_single(&mut f, 2, FRAMES, MonitorRoute::Input);
+    write_inputs(&mut f, &playback, Some(&input), FRAMES);
+    f.process(FRAMES);
+    assert_bit_eq(&f.monitor_pcm(FRAMES), &input);
 }

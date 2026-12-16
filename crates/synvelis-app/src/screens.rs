@@ -512,6 +512,8 @@ impl Default for PpqnScreenState {
 /// `ViewHost::update`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MainScreenState {
+    /// Latest native Project bundle form outcome.
+    pub bundle_feedback: String,
     /// Live project length in seconds — the Seek range source.
     pub project_length_seconds: f64,
     /// Arrangement table rows — the project-backed track/lane/clip
@@ -683,6 +685,22 @@ fn transport_seek_keyed(key_name: &str, range_seconds: f64) -> ComponentSpec {
     })
 }
 
+/// Opens an isolated local draft through the native shell.
+fn script_editor_launcher() -> ComponentSpec {
+    ComponentSpec::Button(ButtonSpec {
+        key: key("script.open"),
+        label: "Script Editor".to_owned(),
+        target: crate::script_editor::SCRIPT_LAUNCH_TARGET.to_owned(),
+        action: crate::script_editor::NEW_LUAU_DRAFT.to_owned(),
+        params: None,
+        visual: ComponentVisualState::default(),
+        a11y: A11ySpec {
+            label: Some("Open a new Luau script draft".to_owned()),
+            ..A11ySpec::default()
+        },
+    })
+}
+
 /// A product `project` action button — Save/Reload. The press emits one
 /// `Action` on [`PROJECT_TARGET`]; the shell runs the matching service op.
 fn project_button(key_name: &str, label: &str, action: &str) -> ComponentSpec {
@@ -701,6 +719,34 @@ fn project_button(key_name: &str, label: &str, action: &str) -> ComponentSpec {
 /// discrete `Action` on [`TRANSPORT_TARGET`]; `ControlsUi::route_action`
 /// resolves `play`/`stop` into the transport ops and broadcasts the
 /// resulting `TransportProjection` (synvelis#112 slice 1).
+pub(crate) const APPEARANCE_TARGET: &str = "synvelis.appearance";
+
+fn appearance_choices() -> ComponentSpec {
+    panel(
+        "appearance.choices",
+        Some("Appearance"),
+        [
+            ("light", "Light"),
+            ("dark", "Dark"),
+            ("compact", "Compact"),
+            ("comfortable", "Comfortable"),
+        ]
+        .into_iter()
+        .map(|(action, label)| {
+            ComponentSpec::Button(ButtonSpec {
+                key: key(&format!("appearance.{action}")),
+                label: label.to_owned(),
+                target: APPEARANCE_TARGET.to_owned(),
+                action: action.to_owned(),
+                params: None,
+                visual: ComponentVisualState::default(),
+                a11y: A11ySpec::default(),
+            })
+        })
+        .collect(),
+    )
+}
+
 fn transport_button(key_name: &str, label: &str, action: &str) -> ComponentSpec {
     ComponentSpec::Button(ButtonSpec {
         key: key(key_name),
@@ -1946,6 +1992,7 @@ pub fn main_screen_spec(state: &MainScreenState) -> ViewSpec {
                         project_button("project.reload", "Reload", "reload"),
                         project_button("project.undo", "Undo", "undo"),
                         project_button("project.redo", "Redo", "redo"),
+                        script_editor_launcher(),
                     ],
                 ),
                 ComponentSpec::Tabs(TabsSpec {
@@ -1969,6 +2016,15 @@ pub fn main_screen_spec(state: &MainScreenState) -> ViewSpec {
 /// The main screen's tab strip — Arrangement (table + waveform),
 /// Transport, Mixer (strips + meter), Inspector, Signal Flow.
 fn main_tabs(state: &MainScreenState, seek_range: f64) -> Vec<TabSpec> {
+    let mut project = crate::bundle_form::entries(&state.bundle_feedback);
+    project.extend([
+        ppqn_status_label(&state.ppqn),
+        ppqn_candidates_panel(),
+        ppqn_preview_label(&state.ppqn),
+        ppqn_effects_label(&state.ppqn),
+        ppqn_sites_table(&state.ppqn),
+        ppqn_gesture_panel(),
+    ]);
     vec![
         TabSpec {
             key: key("tab.arrangement"),
@@ -2045,18 +2101,12 @@ fn main_tabs(state: &MainScreenState, seek_range: f64) -> Vec<TabSpec> {
         TabSpec {
             key: key("tab.project"),
             title: "Project".to_string(),
-            child: Box::new(panel(
-                "tab.project.panel",
-                None,
-                vec![
-                    ppqn_status_label(&state.ppqn),
-                    ppqn_candidates_panel(),
-                    ppqn_preview_label(&state.ppqn),
-                    ppqn_effects_label(&state.ppqn),
-                    ppqn_sites_table(&state.ppqn),
-                    ppqn_gesture_panel(),
-                ],
-            )),
+            child: Box::new(panel("tab.project.panel", None, project)),
+        },
+        TabSpec {
+            key: key("tab.appearance"),
+            title: "Appearance".to_owned(),
+            child: Box::new(appearance_choices()),
         },
     ]
 }
@@ -2087,6 +2137,7 @@ pub fn secondary_screen_spec(state: &MainScreenState) -> ViewSpec {
                     ],
                 ),
                 transport_seek_keyed("seek2.position", seek_range),
+                appearance_choices(),
             ],
         ),
     }

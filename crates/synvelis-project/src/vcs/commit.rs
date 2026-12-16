@@ -74,11 +74,7 @@ impl CommitIntent {
         if self.approval.ticket.trim().is_empty() {
             return Err(CommitViolation::Unapproved);
         }
-        let oid_valid = |oid: &str| {
-            oid.len() == format.oid_len()
-                && oid.bytes().all(|b| b.is_ascii_hexdigit())
-                && oid.bytes().any(|b| b != b'0')
-        };
+        let oid_valid = |oid: &str| format.provider_format().is_nonzero(oid);
         if !oid_valid(&self.index_tree_oid)
             || self.expected_index_generation.0.is_empty()
             || self
