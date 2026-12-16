@@ -31,6 +31,7 @@ pub mod region;
 pub mod render_job;
 pub mod snapshot;
 pub mod spec;
+pub mod track_freeze;
 pub mod verify;
 
 pub use dependency::{
