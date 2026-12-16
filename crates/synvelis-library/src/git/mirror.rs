@@ -22,7 +22,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use crate::context::ProviderContext;
 use crate::error::{ProviderError, ProviderErrorKind};
 use crate::git::objects::{
-    GitEntryMode, GitRunner, GitTreeEntry, LS_TREE_MAX_BYTES, LS_TREE_MAX_RECORDS, parse_ls_tree_zl,
+    FixedTreeError, GitEntryMode, GitRunner, GitTreeEntry, LS_TREE_MAX_BYTES, LS_TREE_MAX_RECORDS,
+    browse_ls_tree, fixed_ls_tree,
 };
 use crate::git::url::GitRemoteUrl;
 
@@ -208,7 +209,7 @@ impl GitMirror {
     /// Lists one level of `path`'s tree at commit `sha`.
     /// `path == ""` lists the commit's root tree.
     ///
-    /// Returns `(entries, truncated, skipped_non_utf8)`.
+    /// Returns `(entries, truncated, skipped_unaddressable_or_invalid)`.
     pub(crate) fn list_tree(
         &self,
         sha: &str,
@@ -221,16 +222,19 @@ impl GitMirror {
         } else {
             format!("{sha}:{path}")
         };
-        let max_records = u64::try_from(LS_TREE_MAX_RECORDS).unwrap_or(u64::MAX);
+        let format = self.tree_object_format()?;
         let (bytes, byte_truncated) = self.runner.run_stdout_bounded(
             Some(&self.dir),
             &["ls-tree", "-z", "-l", &tree_ish],
             LS_TREE_MAX_BYTES,
             cx,
         )?;
-        let (entries, skipped) = parse_ls_tree_zl(&bytes);
-        let record_truncated = entries.len() as u64 + skipped as u64 > max_records;
-        Ok((entries, byte_truncated || record_truncated, skipped))
+        Ok(browse_ls_tree(
+            &bytes,
+            format,
+            byte_truncated,
+            LS_TREE_MAX_RECORDS,
+        ))
     }
 
     /// Stats one path within commit `sha`; `None` = absent.
@@ -263,6 +267,7 @@ impl GitMirror {
         // a pathspec/glob, and never an option. ls-tree echoes the
         // entry's full path in the name field, so an exact match on
         // `path` proves the record is the requested object.
+        let format = self.tree_object_format()?;
         let pathspec = format!(":(literal){path}");
         let (bytes, truncated) = self.runner.run_stdout_bounded(
             Some(&self.dir),
@@ -270,27 +275,20 @@ impl GitMirror {
             LS_TREE_MAX_BYTES,
             cx,
         )?;
-        if truncated {
-            return Err(ProviderError::new(
+        fixed_ls_tree(&bytes, format, truncated, path).map_err(|error| match error {
+            FixedTreeError::BudgetExceeded => ProviderError::new(
                 ProviderErrorKind::BudgetExceeded,
                 "ls-tree output exceeded capture bound",
-            ));
-        }
-        let (entries, skipped) = parse_ls_tree_zl(&bytes);
-        if skipped > 0 {
-            return Err(ProviderError::new(
+            ),
+            FixedTreeError::Unparseable => ProviderError::new(
                 ProviderErrorKind::Internal,
                 "ls-tree output contained unparseable records",
-            ));
-        }
-        match entries.as_slice() {
-            [] => Ok(None),
-            [entry] if entry.name == path => Ok(Some(entry.clone())),
-            _ => Err(ProviderError::new(
+            ),
+            FixedTreeError::PathMismatch => ProviderError::new(
                 ProviderErrorKind::Internal,
                 "ls-tree literal pathspec did not resolve to exactly one entry",
-            )),
-        }
+            ),
+        })
     }
 
     /// Reads up to `head_len` bytes of a blob's head — used at pin
@@ -360,6 +358,17 @@ impl GitMirror {
     /// The detected object id format (after ensure).
     pub(crate) fn object_format(&self) -> Option<GitObjectFormat> {
         self.state.lock().ok().and_then(|s| s.object_format)
+    }
+
+    fn tree_object_format(&self) -> Result<ruviform_vcs::ObjectFormat, ProviderError> {
+        match self.object_format() {
+            Some(GitObjectFormat::Sha1) => Ok(ruviform_vcs::ObjectFormat::Sha1),
+            Some(GitObjectFormat::Sha256) => Ok(ruviform_vcs::ObjectFormat::Sha256),
+            None => Err(ProviderError::new(
+                ProviderErrorKind::Internal,
+                "Git tree object format is unavailable",
+            )),
+        }
     }
 
     /// The detected mirror mode (after ensure).

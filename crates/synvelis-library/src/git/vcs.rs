@@ -37,7 +37,8 @@ use synvelis_project::vcs::{
 use crate::context::{CancellationToken, ProviderContext};
 use crate::error::{ProviderError, ProviderErrorKind};
 use crate::git::objects::{
-    GitEntryMode, GitRunner, GitTreeEntry, is_pointer_sized, parse_lfs_pointer, parse_ls_tree_zl,
+    FixedTreeError, GitEntryMode, GitRunner, GitTreeEntry, LS_TREE_MAX_BYTES, fixed_ls_tree,
+    is_pointer_sized, parse_lfs_pointer,
 };
 use crate::git::url::GitRemoteUrl;
 use crate::id::PrincipalId;
@@ -439,26 +440,23 @@ impl GitVcsProvider {
         let args = ["ls-tree", "-z", "-l", oid, "--", pathspec.as_str()];
         let (bytes, truncated) = self
             .runner
-            .run_stdout_bounded(Some(&self.worktree), &args, LS_FILES_MAX_BYTES, cx)
+            .run_stdout_bounded(Some(&self.worktree), &args, LS_TREE_MAX_BYTES, cx)
             .map_err(|e| map_provider_error(&e, Some("tree lookup")))?;
-        if truncated {
-            return Err(VcsError::BudgetExceeded {
+        let format = match self.object_format {
+            VcsObjectFormat::Sha1 => ruviform_vcs::ObjectFormat::Sha1,
+            VcsObjectFormat::Sha256 => ruviform_vcs::ObjectFormat::Sha256,
+        };
+        fixed_ls_tree(&bytes, format, truncated, path).map_err(|error| match error {
+            FixedTreeError::BudgetExceeded => VcsError::BudgetExceeded {
                 detail: "tree listing exceeded capture bound".to_owned(),
-            });
-        }
-        let (entries, skipped) = parse_ls_tree_zl(&bytes);
-        if skipped > 0 {
-            return Err(VcsError::Unavailable {
+            },
+            FixedTreeError::Unparseable => VcsError::Unavailable {
                 detail: "tree listing contained unparseable records".to_owned(),
-            });
-        }
-        match entries.as_slice() {
-            [] => Ok(None),
-            [entry] if entry.name == path => Ok(Some(entry.clone())),
-            _ => Err(VcsError::Unavailable {
+            },
+            FixedTreeError::PathMismatch => VcsError::Unavailable {
                 detail: "tree pathspec did not resolve to exactly one entry".to_owned(),
-            }),
-        }
+            },
+        })
     }
 
     /// Bounded `cat-file blob <oid>` read.

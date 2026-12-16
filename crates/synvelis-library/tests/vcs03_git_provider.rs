@@ -765,6 +765,23 @@ fn sha256_object_format_is_distinct_from_content_digest() {
     assert_eq!(fixed.object_format, VcsObjectFormat::Sha256);
     assert_eq!(fixed.commit_oid.len(), 64, "sha256 object ids are 64-hex");
 
+    // Exercise ls-tree at the detected SHA-256 width, not only rev-parse.
+    // Removing the file on HEAD must not change the pinned revision.
+    fx.remove("proj/a.txt");
+    fx.commit_all("remove a");
+    let path = ProjectRelativePath::new("proj/a.txt").unwrap();
+    assert_eq!(
+        p.read_revision_file(&fixed, &path, &no_cancel()).unwrap(),
+        b"a\n"
+    );
+    let current = p
+        .resolve_fixed_revision(&RevisionSelector::Head, &no_cancel())
+        .unwrap();
+    assert!(matches!(
+        p.read_revision_file(&current, &path, &no_cancel()),
+        Err(VcsError::MissingProjectFile { .. })
+    ));
+
     // Object ids are NOT project content digests: the commit oid has
     // no `sha256:` prefix and never parses as a ContentDigest.
     assert!(ContentDigest::from_str(&fixed.commit_oid).is_err());
