@@ -1674,8 +1674,7 @@ pub fn render_request_candidates(
 #[must_use]
 pub fn render_job_candidates(record: &JobRecord) -> Vec<RenderActionCandidate> {
     let active = !record.state.is_terminal() && !record.cancel_requested;
-    let retryable = matches!(record.state, RenderJobState::Failed)
-        && record.failure.as_ref().is_some_and(JobFailure::retryable);
+    let retryable = job_control_allowed(JobControlOp::Retry, record);
     let attachable = matches!(
         record.state,
         RenderJobState::Published | RenderJobState::Partial
@@ -1893,10 +1892,59 @@ pub struct JobReceiptView {
     pub kind: String,
 }
 
+/// Identity of the action *as displayed*, never an authorization token.
+/// A retried attempt has a new pin even when its job key is unchanged.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RenderJobPin {
+    pub(crate) key: RenderJobKey,
+    pub(crate) attempt: u32,
+    pub(crate) state: RenderJobState,
+    pub(crate) manifests: Vec<String>,
+}
+
+impl RenderJobPin {
+    fn of(record: &JobRecord) -> Self {
+        Self {
+            key: record.key.clone(),
+            attempt: record.attempt,
+            state: record.state,
+            manifests: record.external_manifests.clone(),
+        }
+    }
+
+    /// Check the complete displayed identity, state gate and *current*
+    /// authorization immediately before handing off to the job owner.
+    /// No selection is resolved from the current table row.
+    ///
+    /// # Errors
+    /// Changed job, attempt, policy, manifests or action availability,
+    /// or authorization withdrawn since the panel was projected.
+    pub fn dispatch<T>(
+        &self,
+        op: JobControlOp,
+        live: &JobRecord,
+        authorize: impl FnOnce(JobControlOp, &RenderJobKey) -> bool,
+        apply: impl FnOnce(JobControlOp, &RenderJobKey) -> T,
+    ) -> Result<T, RenderUiError> {
+        if *self != Self::of(live) || !job_control_allowed(op, live) {
+            return Err(RenderUiError::Stale);
+        }
+        if !authorize(op, &live.key) {
+            return Err(RenderUiError::NotExecutable {
+                reason: RenderReason::AuthDenied,
+            });
+        }
+        Ok(apply(op, &live.key))
+    }
+}
+
 /// One render job's presentation — key summary, state, receipts,
 /// completeness, failure, and gated action candidates.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RenderJobView {
+    /// Full action identity, not the display digest prefix.
+    pub pin: RenderJobPin,
     /// Job key summary (`action / purpose / grant / pin-prefix`).
     pub key_summary: String,
     /// Current state label.
@@ -2025,6 +2073,7 @@ pub fn project_render_job(record: &JobRecord, receipts: &[JobReceipt]) -> Render
         .rev()
         .collect();
     RenderJobView {
+        pin: RenderJobPin::of(record),
         key_summary: format!(
             "{} / {} / {} / {}",
             record.action.0,
@@ -2207,18 +2256,39 @@ pub enum RenderCommand {
         /// Action id (`ACTION_RENDER_*`).
         action: String,
     },
-    /// Job control on the selected job — the composition layer
-    /// resolves the job key and calls the orchestrator's idempotent
-    /// `cancel`/`retry`/attach ports.
+    /// Job control on the rendered job, not a later selection.
     JobControl {
-        /// `cancel` / `retry` / `attach`.
+        /// Displayed key and attempt. Use [`RenderJobPin::dispatch`].
+        pin: Box<RenderJobPin>,
+        /// `cancel` / `retry` / `attach` / `verify`.
         op: JobControlOp,
     },
+}
+
+impl RenderCommand {
+    /// Carry the displayed job to the ordinary capability dispatcher.
+    /// The gateway, not the button, owns authorization. The scheduler
+    /// checks the attempt again on the worker before cancel or retry.
+    #[must_use]
+    pub fn job_gateway_request(&self) -> Option<(&'static str, serde_json::Value)> {
+        let Self::JobControl { pin, op } = self else {
+            return None;
+        };
+        let action = match op {
+            JobControlOp::Cancel => ACTION_RENDER_CANCEL,
+            JobControlOp::Retry => ACTION_RENDER_RETRY,
+            JobControlOp::Attach => ACTION_RENDER_ATTACH,
+            JobControlOp::Verify => ACTION_RENDER_VERIFY,
+        };
+        Some((action, serde_json::json!({"pin":pin})))
+    }
 }
 
 /// Job-control operation vocabulary.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum JobControlOp {
+    /// Read-only verification of the pinned work.
+    Verify,
     /// Cooperative cancel — idempotent on the job key.
     Cancel,
     /// Retry a retryable failure — idempotent on the job key.
@@ -2300,10 +2370,16 @@ pub fn render_job_command(op: JobControlOp, key: RenderJobKey) -> (JobControlOp,
 #[must_use]
 pub fn job_control_allowed(op: JobControlOp, record: &JobRecord) -> bool {
     match op {
+        JobControlOp::Verify => true,
         JobControlOp::Cancel => !record.state.is_terminal() && !record.cancel_requested,
         JobControlOp::Retry => {
-            matches!(record.state, RenderJobState::Failed)
-                && record.failure.as_ref().is_some_and(JobFailure::retryable)
+            !record.cancel_requested
+                && ((matches!(record.state, RenderJobState::Failed)
+                    && record.failure.as_ref().is_some_and(JobFailure::retryable))
+                    || (record.state == RenderJobState::Queue
+                        && record
+                            .pending_reason
+                            .is_some_and(|reason| reason.retryable() && !reason.gate_managed())))
         }
         JobControlOp::Attach => {
             matches!(

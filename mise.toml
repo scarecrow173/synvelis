@@ -482,9 +482,10 @@ run = 'cargo build -p synvelis-app --features native --bin synvelis-native --loc
 env = { CARGO_INCREMENTAL = '{% if env.MISE_ENV is defined and env.MISE_ENV == "ci" %}0{% else %}{{ env.CARGO_INCREMENTAL | default(value="1") }}{% endif %}' }
 
 [tasks.run-app-native]
+alias = ["dev-ui"]
 description = "synvelis-native 実窓起動(GPUI;mount/close の手動・実機検証入口)"
 depends = ["build-app-native"]
-run = "cargo run -p synvelis-app --features native --bin synvelis-native --locked"
+run = "cargo run -p synvelis-app --features native --bin synvelis-native --locked --"
 
 # synvelis-app `gpui-test` feature lane (SV-GUI-03 slice 5,
 # synvelis#112 AC5)。Fake/GPUI parity の GPUI-simulated scenario
@@ -512,6 +513,14 @@ env = { CARGO_INCREMENTAL = '{% if env.MISE_ENV is defined and env.MISE_ENV == "
 # `native` feature を内包するため headless 既定 lane と分離する。
 # 制御ポート自体は実行時 `RVF_TEST_*` opt-in で、feature 有効
 # ビルドでも既定は無効 (serve_from_env の Off 解決)。
+
+[tasks.test-app-product-headless]
+description = "Mounted Synvelis product actions using GPUI-simulated toolkit events"
+run = "cargo test --locked -p synvelis-app --features gpui-test,uitest --test product_headless"
+
+[tasks.test-app-product-offscreen]
+description = "Synvelis product views with true offscreen framebuffer (Linux Vulkan / macOS Metal)"
+run = "cargo test --locked -p synvelis-app --features gpui-offscreen-test --test product_headless -- --include-ignored --test-threads=1"
 
 [tasks.check-app-uitest]
 description = "synvelis-app uitest feature 型チェック(rvf.uitest.v1 seam 含む)"
@@ -546,23 +555,9 @@ run = [
   "cargo run -p synvelis-app --features uitest --bin syn-ctl --locked -- doctor --transport tcp --out evidence/sv600/syn-ctl-doctor-tcp.json",
 ]
 
-[tasks.dev-ui]
-description = "開発ループ: ui/ を build して synvelis app を debug 起動(assets は live FS 読み)"
-depends = ["install-ui"]
-run = [
-  "node tools/sync-ruviform-ui.mjs --check",
-  "npm --prefix ui run build",
-  "cargo run -p synvelis-app --features webview --bin synvelis",
-]
-
 [tasks.build-app]
-description = "本番 lane: ui/ build → synvelis-app release build(frontend dist 埋め込み)"
-depends = ["install-ui"]
-run = [
-  "node tools/sync-ruviform-ui.mjs --check",
-  "npm --prefix ui run build",
-  "cargo build -p synvelis-app --features webview --release --locked",
-]
+description = "Synvelis GPUI版をリリースビルド"
+run = "cargo build -p synvelis-app --features native --bin synvelis-native --release --locked"
 
 [tasks.test-msrv]
 description = "Compile and test under the declared MSRV toolchain"

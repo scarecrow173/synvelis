@@ -15,6 +15,7 @@ pub mod adapter;
 pub mod catalog;
 pub mod document;
 pub mod error;
+mod selection;
 pub mod status;
 pub mod validate;
 
@@ -24,6 +25,7 @@ pub use document::{
     ProductMeta, SV_THEME_SCHEMA, ThemeDocument, TokenTree, UpstreamProfile, parse_document,
 };
 pub use error::{ProblemKind, ThemeError, TokenProblem};
+pub use selection::{Appearance, AppearanceRequest, PreparedAppearance};
 pub use status::StatusTone;
 // Re-export the upstream contract surface the adapter exposes so
 // consumers do not need their own `ruviform-ui-theme` dependency —

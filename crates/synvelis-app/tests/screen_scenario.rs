@@ -6,7 +6,7 @@
 //! driver-neutral scenario bodies in `tests/common/scenario.rs` —
 //! the same functions `tests/scenario_gpui.rs` runs on
 //! `GpuiGuiTest` (`gpui-test` feature). Fake evidence only —
-//! `ScenarioDriver::Fake` claims `SemanticAction`/`MultiWindow`,
+//! `ScenarioDriver::Fake` claims `SemanticAction`/`SemanticTextEntry`/`MultiWindow`,
 //! never OS/pointer/pixel proof; the app-side `ControlsUi` dispatch
 //! is proven end-to-end in `view_mount.rs`.
 
@@ -369,4 +369,11 @@ fn fake_unrunnable_items_report_unsupported_not_run_not_pass() {
             .capabilities
             .contains(&ScenarioCapability::RealOsPointerOrKeyboard)
     );
+}
+
+#[test]
+fn fake_project_inputs_emit_only_their_own_text() {
+    let mut gui = FakeGuiTest::new();
+    let window = mount_main(&mut gui, &screen_state());
+    common::scenario::assert_bundle_inputs(&mut gui, window);
 }
