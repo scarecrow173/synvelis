@@ -199,6 +199,56 @@ pub fn reopen_check(
     })
 }
 
+/// Check the caller's exact owned staged-byte copy. The caller can hash
+/// these very bytes before transferring them here; no file is reopened
+/// during verification. Bound decoded output by the expected frame count
+/// and reject alternate codec/container/wire representations before decode.
+pub(crate) fn check_freeze_snapshot(
+    bytes: Vec<u8>,
+    facts: &OutputFacts,
+    expected: &[Vec<f32>],
+) -> Result<(), MediaError> {
+    use ruviform_audio_core::SampleFormat;
+    use ruviform_media_io::{CodecFormat, CodecId, ContainerFormat};
+
+    let decoded = guarded_decode(move || {
+        let mut demuxer = ruviform_io_symphonia::open_demuxer(std::io::Cursor::new(bytes))?;
+        let [stream] = demuxer.streams() else {
+            return Err(invalid("expected one staged WAV stream"));
+        };
+        let Some(CodecFormat::Audio(native)) = stream.codec.native_format.get() else {
+            return Err(invalid("missing staged WAV native format"));
+        };
+        if demuxer.container().format != ContainerFormat::Wav
+            || stream.codec.codec != CodecId::Pcm
+            || native.sample_format != SampleFormat::F32
+            || native.sample_rate != facts.sample_rate
+            || native.layout.channels() != facts.layout.channels()
+        {
+            return Err(invalid("unexpected staged freeze WAV wire format"));
+        }
+        decode_borrowed(
+            &mut demuxer,
+            facts.sample_rate,
+            facts.layout.channels(),
+            facts.frames_emitted,
+            true,
+        )
+    })?;
+    let actual = decoded
+        .planes
+        .as_deref()
+        .ok_or_else(|| invalid("missing decoded freeze PCM"))?;
+    if actual.len() != expected.len()
+        || !actual.iter().zip(expected).all(|(a, b)| {
+            a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits())
+        })
+    {
+        return Err(invalid("staged freeze PCM bit comparison failed"));
+    }
+    Ok(())
+}
+
 /// Synthesizes verify evidence from [`OutputFacts`] when a
 /// caller-supplied hook replaced the built-in reopen — the receipt
 /// stays honest: `reopened`/`pcm_checked` are `false`.
