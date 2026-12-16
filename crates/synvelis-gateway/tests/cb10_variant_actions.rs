@@ -29,7 +29,9 @@ use rig::*;
 use serde_json::{Value, json};
 use synvelis_gateway::*;
 use synvelis_project::variant::scope_digest;
-use synvelis_project::{BranchId, ClipId, CounterIdGenerator, ProjectRevision, VariantSetId};
+use synvelis_project::{
+    BranchId, ClipId, CounterIdGenerator, NoteId, ProjectRevision, SourceId, VariantSetId,
+};
 
 // ── Request builders ─────────────────────────────────────────
 
@@ -696,6 +698,167 @@ fn adopt_with_consumed_receipt_commits() {
             || prov.get("runtime").is_some()
             || prov.get("publish").is_some()
             || prov.is_object()
+    );
+}
+
+fn edited_midi_note_removal(
+    vrig: &mut VariantRig,
+    gate: &CommitGate,
+    clip: ClipId,
+) -> (VariantSetId, BranchId, SourceId, NoteId) {
+    commit_human(
+        vrig,
+        gate,
+        op(
+            "synvelis.clip.detach-source",
+            res_target("clip", &ResourceRef::Clip(clip)),
+            json!({}),
+        ),
+        live_rev(gate),
+    );
+    publish(gate, &vrig.rig);
+    let (source, note) = gate.inspect(|c| {
+        let source = c.live().clips[&clip].source_id;
+        let note = *c.live().midi_sources[&source].notes.keys().next().unwrap();
+        (source, note)
+    });
+
+    commit_human(
+        vrig,
+        gate,
+        op(
+            "synvelis.branch.fork",
+            create_target("project", &project_ref(), "variant-set"),
+            json!({"scope": {"kind": "midi-clip", "clip": clip.to_tagged()}}),
+        ),
+        live_rev(gate),
+    );
+    publish(gate, &vrig.rig);
+    let (set, _, candidate) = only_set(gate);
+    let remove = op(
+        "synvelis.midi.note.remove",
+        res_target("source", &ResourceRef::Source(source)),
+        json!({"note": note.to_tagged()}),
+    );
+    commit_human(
+        vrig,
+        gate,
+        edit_op(
+            &set,
+            &candidate,
+            branch_revision(gate, &set, &candidate),
+            &remove,
+        ),
+        live_rev(gate),
+    );
+    publish(gate, &vrig.rig);
+
+    (set, candidate, source, note)
+}
+
+fn approve_midi_adopt(rig: &mut Rig, proposal: &str, digest: &str, rev: u64) {
+    let GatewayOutcome::ApprovalRequired { approval } =
+        apply_agent(rig, proposal, digest, None, "t1", "g1", rev)
+    else {
+        panic!("MIDI adopt must require approval");
+    };
+    complete(
+        rig.gw
+            .handle(&approve_req(proposal, digest), human())
+            .unwrap(),
+    );
+    assert!(matches!(
+        apply_agent(
+            rig,
+            proposal,
+            digest,
+            Some(approval.as_str()),
+            "t1",
+            "g1",
+            rev
+        ),
+        GatewayOutcome::Accepted { .. }
+    ));
+}
+
+#[test]
+fn adopted_midi_note_removal_is_observable_by_gateway() {
+    let mut vrig = variant_rig();
+    let dir = tmpdir("cb10-midi-remove");
+    let gate = boot_variant(&vrig, &dir);
+    let clip = ClipId::new(12);
+    let original = SourceId::new(10);
+    let original_notes = gate.inspect(|c| c.live().midi_sources[&original].notes.clone());
+    let (set, candidate, source, note) = edited_midi_note_removal(&mut vrig, &gate, clip);
+    assert_ne!(source, original);
+
+    issue_agent(
+        &vrig.rig.store,
+        "t1",
+        branch_grant(
+            "g1",
+            "t1",
+            &["synvelis.branch.adopt"],
+            ApprovalPolicy::ApproveToApply,
+        ),
+    );
+    let rev = live_rev(&gate);
+    let digest =
+        gate.inspect(|c| scope_digest(c.live(), &c.live().variant_sets[&set].scope).unwrap());
+    let result = complete(
+        vrig.rig
+            .gw
+            .handle(
+                &prepare_req(
+                    Some("t1"),
+                    Some("g1"),
+                    adopt_op(
+                        &set,
+                        &candidate,
+                        rev,
+                        branch_revision(&gate, &set, &candidate),
+                        &digest,
+                    ),
+                    expected(rev),
+                ),
+                agent(),
+            )
+            .unwrap(),
+    );
+    let record = record_for(&vrig.rig, &result);
+    let deleted = record
+        .prepared
+        .effects
+        .iter()
+        .filter(|ef| ef.kind == EffectKind::Delete)
+        .collect::<Vec<_>>();
+    assert_eq!(deleted.len(), 1);
+    assert_eq!(deleted[0].resource, ResourceRef::Note(note));
+    assert_eq!(
+        deleted[0].before.as_ref().unwrap().owner,
+        Some(ResourceRef::Source(source))
+    );
+    assert!(deleted[0].after.is_none());
+    assert!(gate.inspect(|c| c.live().midi_sources[&source].notes.contains_key(&note)));
+    assert!(
+        !record.prepared.candidate.midi_sources[&source]
+            .notes
+            .contains_key(&note)
+    );
+
+    let proposal = result["proposal"].as_str().unwrap();
+    approve_midi_adopt(
+        &mut vrig.rig,
+        proposal,
+        result["digest"].as_str().unwrap(),
+        rev,
+    );
+    let receipt = gate.commit(&ProposalRef::new(proposal).unwrap()).unwrap();
+    assert_eq!(receipt.revision, ProjectRevision(rev + 1));
+    assert!(!gate.inspect(|c| c.live().midi_sources[&source].notes.contains_key(&note)));
+    assert_eq!(
+        gate.inspect(|c| c.live().midi_sources[&original].notes.clone()),
+        original_notes
     );
 }
 
