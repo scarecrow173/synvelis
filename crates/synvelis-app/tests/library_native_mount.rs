@@ -21,6 +21,9 @@
 //! (synvelis#114); nothing here asserts it.
 
 mod common;
+#[cfg(all(feature = "gpui-test", feature = "uitest"))]
+#[path = "library_native_mount/gpui_delivery.rs"]
+mod gpui_delivery;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};

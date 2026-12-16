@@ -86,6 +86,8 @@ use crate::binding::{
     view_command_dispatch,
 };
 use crate::bundle_form::{OP as BUNDLE_ACTION_OP, TARGET as BUNDLE_TARGET};
+#[cfg(any(feature = "native", test))]
+use crate::library_delivery::{Failure as LibraryFailure, LibraryDeliveries};
 use crate::plugin_dock::{NativeSlotProjection, NativeSlotProjectionQueue};
 use crate::screens::{MountSpec, PendingMount};
 use crate::script_editor::{
@@ -214,6 +216,9 @@ pub struct NativeShell {
     /// No stale spec is kept: retry reads from the model again. True
     /// schedules exactly one more callback; false waits for new dirty.
     library_retry: HashMap<(WindowId, ViewInstanceId), bool>,
+    /// Backend-acknowledged delivery; absent in legacy injected hosts.
+    #[cfg(any(feature = "native", test))]
+    library_delivery: Option<LibraryDeliveries>,
     /// Shell-minted intent ids for teardown/lifecycle replays.
     teardown_seq: u64,
 }
@@ -299,6 +304,8 @@ impl NativeShell {
             dock_domain: HashSet::new(),
             library_dirty: false,
             library_retry: HashMap::new(),
+            #[cfg(any(feature = "native", test))]
+            library_delivery: None,
             teardown_seq: 0,
         })
     }
@@ -487,6 +494,12 @@ impl NativeShell {
         mut push: impl FnMut(WindowId, ViewSpec) -> Result<(), UiError>,
     ) {
         let dirty = self.take_library_dirty();
+        #[cfg(any(feature = "native", test))]
+        if let Some(mut deliveries) = self.library_delivery.take() {
+            self.refresh_acknowledged_library_mounts(mounts, ready, driver, dirty, &mut deliveries);
+            self.library_delivery = Some(deliveries);
+            return;
+        }
         for (i, mount) in mounts.iter_mut().enumerate() {
             let MountSpec::Library(instance, applied) = &mut mount.spec_kind else {
                 continue;
@@ -523,6 +536,73 @@ impl NativeShell {
             }
             self.library_retry
                 .insert(key, initial || retry != Some(true));
+        }
+    }
+
+    #[cfg(feature = "native")]
+    pub(crate) fn install_library_delivery(&mut self, deliveries: LibraryDeliveries) {
+        self.library_delivery = Some(deliveries);
+    }
+
+    #[cfg(any(feature = "native", test))]
+    fn refresh_acknowledged_library_mounts(
+        &mut self,
+        mounts: &mut [PendingMount],
+        ready: &[usize],
+        driver: &mut dyn WindowDriver,
+        dirty: bool,
+        deliveries: &mut LibraryDeliveries,
+    ) {
+        for (i, mount) in mounts.iter_mut().enumerate() {
+            let MountSpec::Library(instance, applied) = &mut mount.spec_kind else {
+                continue;
+            };
+            let key = (mount.window, *instance);
+            let initial = ready.contains(&i);
+            let owner_generation = self.view_generation.get(&mount.view_id).copied();
+            let Some(generation) = owner_generation.filter(|_| {
+                mount.attached
+                    && self.is_ready(mount.window)
+                    && self.view_window(&mount.view_id) == Some(mount.window)
+            }) else {
+                deliveries.active.remove(&key);
+                if initial {
+                    deliveries.discard_reservation(key);
+                }
+                continue;
+            };
+            if initial {
+                deliveries.activate(key, generation);
+            }
+            if deliveries
+                .active
+                .get(&key)
+                .is_some_and(|binding| binding.stamp.owner_generation != generation)
+            {
+                deliveries.active.remove(&key);
+            }
+            let Some(binding) = deliveries.active.get_mut(&key) else {
+                continue;
+            };
+            let Some(work) = binding.begin_event(dirty, applied.as_mut()) else {
+                continue;
+            };
+            let Some(fresh) = self.library_view_spec(&mount.view_id, driver) else {
+                tracing::error!(view = %mount.view_id, "library spec read failed");
+                binding.failed(work, LibraryFailure::Retryable);
+                continue;
+            };
+            if !work.force() && **applied == fresh {
+                continue;
+            }
+            let Some(token) = deliveries.tokens.mint() else {
+                tracing::error!(view = %mount.view_id, "library spec delivery tokens exhausted");
+                binding.failed(work, LibraryFailure::Retired);
+                continue;
+            };
+            let stamp = binding.stamp;
+            let reply = binding.submitted(work, token, fresh.clone());
+            (deliveries.submit)(stamp, fresh, reply);
         }
     }
 
@@ -1757,6 +1837,20 @@ impl NativeShell {
             .insert(intent.id.clone(), (op, view.to_string(), owner));
     }
 
+    fn invalidate_library_delivery_epoch(&mut self, view: &str) {
+        if let Some(instance) = view
+            .strip_prefix("view-")
+            .and_then(|id| id.parse().ok())
+            .and_then(ViewInstanceId::new)
+        {
+            self.library_retry.retain(|(_, id), _| *id != instance);
+            #[cfg(any(feature = "native", test))]
+            if let Some(deliveries) = self.library_delivery.as_mut() {
+                deliveries.invalidate_view(instance);
+            }
+        }
+    }
+
     /// Applies a dispatch result to the `views` map before the event
     /// is forwarded — teardown bookkeeping only, never intercepting
     /// the result itself.
@@ -1775,14 +1869,7 @@ impl NativeShell {
         }
         // Each successful attachment or teardown ends the previous
         // delivery epoch, including legacy detach (which keeps an owner).
-        if !self.library_retry.is_empty()
-            && let Some(instance) = view
-                .strip_prefix("view-")
-                .and_then(|id| id.parse().ok())
-                .and_then(ViewInstanceId::new)
-        {
-            self.library_retry.retain(|(_, id), _| *id != instance);
-        }
+        self.invalidate_library_delivery_epoch(&view);
         match op {
             // The declared window is the owner the domain attached
             // the view to — mirror it exactly. A declared `window_id`
@@ -1892,6 +1979,17 @@ impl NativeShell {
         }
     }
 
+    fn retire_window_hosts(&mut self, window: WindowId) {
+        #[cfg(any(feature = "native", test))]
+        if let Some(deliveries) = self.library_delivery.as_mut() {
+            deliveries.retire_window(window);
+        }
+        if let Some(host) = self.appearance_host.as_mut() {
+            host.destroyed(window);
+        }
+        self.windows.remove(&window);
+    }
+
     /// `Destroyed`: cancel the window's jobs, forward the lifecycle
     /// fact so the workspace applies the recorded
     /// `WindowCloseDisposition` (the app tears docked views down per
@@ -1901,10 +1999,7 @@ impl NativeShell {
     /// bookkeeping, and exit the loop when no window remains
     /// (app-exit is consumer policy).
     fn on_destroyed(&mut self, window: WindowId, driver: &mut dyn WindowDriver) {
-        if let Some(host) = self.appearance_host.as_mut() {
-            host.destroyed(window);
-        }
-        self.windows.remove(&window);
+        self.retire_window_hosts(window);
         let retired_mounts = self
             .script_editor_mounts
             .iter_mut()
