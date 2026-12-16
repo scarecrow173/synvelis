@@ -1000,3 +1000,6 @@ fn aut_03_prepared_commit_pins_fixed_context() {
 
 #[path = "aut_03/retained_takes.rs"]
 mod retained_takes;
+
+#[path = "aut_03/selected_take_merge.rs"]
+mod selected_take_merge;

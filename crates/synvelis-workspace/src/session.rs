@@ -18,6 +18,9 @@ use synvelis_project::{
     ProjectOp, ProjectRevision, SnapshotCancel,
 };
 
+use crate::control::takes::merge::{
+    AutomationMergeError, AutomationMergeReceipt, PreparedAutomationMerge,
+};
 use crate::control::{
     ControlSession, GestureEnd, PreparedRecordingCommit, RecordCommitError, RecordingOutcome,
     RecordingTransactionId,
@@ -141,6 +144,7 @@ impl ProjectSession {
     /// Mutable controller access for undo/redo/save flows.
     #[must_use]
     pub fn controller_mut(&mut self) -> &mut ProjectController {
+        self.control.retire_automation_merge_basis();
         &mut self.controller
     }
 
@@ -226,6 +230,52 @@ impl ProjectSession {
             self.controller.live_revision(),
             id,
         )
+    }
+
+    /// Previews one selected retained automation take. Does not write, rebase,
+    /// or arm recording. Replaces any previous preview.
+    ///
+    /// # Errors
+    /// Returns a typed refusal for a stale, busy, incomplete, or unsupported candidate.
+    pub fn control_prepare_selected_automation_merge(
+        &mut self,
+    ) -> Result<PreparedAutomationMerge, AutomationMergeError> {
+        let revision = self.revision();
+        self.control
+            .prepare_automation_merge(self.controller.live(), revision)
+    }
+
+    /// Explicitly confirms this exact preview as one project edit and one Undo.
+    /// The original recorded takes are not consumed.
+    ///
+    /// # Errors
+    /// Rejects a retired/foreign approval, changed capture context, active
+    /// recording, or any controller refusal. No failed confirmation writes.
+    pub fn control_confirm_selected_automation_merge(
+        &mut self,
+        candidate: &PreparedAutomationMerge,
+    ) -> Result<AutomationMergeReceipt, AutomationMergeError> {
+        let revision = self.revision();
+        let pending =
+            self.control
+                .take_automation_merge(self.controller.live(), revision, candidate)?;
+        let (take, pass, expected, op) = pending.into_op();
+        let revision = self
+            .apply(op, expected)
+            .map_err(AutomationMergeError::Rejected)?;
+        Ok(AutomationMergeReceipt {
+            take,
+            pass,
+            revision,
+        })
+    }
+
+    /// Declines only the matching preview. The retained take and project stay intact.
+    pub fn control_cancel_selected_automation_merge(
+        &mut self,
+        candidate: &PreparedAutomationMerge,
+    ) -> bool {
+        self.control.cancel_automation_merge(candidate)
     }
 
     /// Commits the open recording transaction as **one undo step**

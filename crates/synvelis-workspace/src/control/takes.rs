@@ -1,5 +1,8 @@
 //! Opt-in, session-local retention and read-only preview of sealed loop
-//! automation takes. Never arms playback, applies a take, or writes a schema.
+//! automation takes. Capture and selection never arm playback or write a schema.
+
+/// Explicit approval and single-writer merge for a selected retained take.
+pub mod merge;
 
 use std::collections::BTreeMap;
 
@@ -83,6 +86,8 @@ pub struct RetainedAutomationTakes {
     passes: BTreeMap<RecordingTransactionId, RecordingTransaction>,
     selected: Option<RecordingTransactionId>,
     failed_wrap_flush: Option<RecordingTransactionId>,
+    pending_merge: Option<merge::PendingAutomationMerge>,
+    merge_basis_retired: bool,
 }
 
 impl RetainedAutomationTakes {
@@ -113,6 +118,7 @@ impl RetainedAutomationTakes {
 
     pub(super) fn close_capture(&mut self) {
         self.accepting = false;
+        self.pending_merge = None;
     }
 
     pub(super) fn note_failed_wrap_flush(&mut self, id: RecordingTransactionId) {
@@ -251,6 +257,8 @@ impl ControlSession {
             passes: BTreeMap::new(),
             selected: None,
             failed_wrap_flush: None,
+            pending_merge: None,
+            merge_basis_retired: false,
         });
         Ok(())
     }
@@ -307,7 +315,10 @@ impl ControlSession {
         if !takes.passes.contains_key(&id) {
             return Err(AutomationTakeError::UnknownTake);
         }
-        takes.selected = Some(id);
+        if takes.selected != Some(id) {
+            takes.pending_merge = None;
+            takes.selected = Some(id);
+        }
         Ok(())
     }
 
