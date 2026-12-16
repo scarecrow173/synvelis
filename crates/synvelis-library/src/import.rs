@@ -361,17 +361,73 @@ fn io_err(op: &'static str, e: impl std::fmt::Display) -> BlobPublishError {
 pub struct StagedBlobPublisher;
 
 impl StagedBlobPublisher {
-    /// One publish attempt at `level`.
-    #[allow(clippy::too_many_arguments)]
-    fn publish_once(
-        staged_source: &Path,
+    /// Publish an already owned, bounded, immutable byte buffer through the
+    /// same independently verified [`PublishMode::CreateNew`] pipeline as
+    /// staged-file import.
+    ///
+    /// The caller supplies a digest it has already certified. The operation
+    /// grants neither a project reference nor an artifact/cache lease.
+    /// A successful result may remain an unreferenced blob if a later
+    /// project command cannot commit. This operation is non-RT.
+    ///
+    /// This finite entry accepts at most eight MiB, or the provider limit
+    /// when smaller. Its slice cannot grow while read; a refused digest,
+    /// empty input, preflight interruption or over-budget request creates no directory.
+    ///
+    /// # Errors
+    /// [`BlobPublishError`] for disallowed input, cancellation, durability
+    /// failure, or a pre-existing destination (never replaced).
+    pub fn publish_verified_buffer(
+        &self,
+        bytes: &[u8],
+        expected: &ContentDigest,
+        destination: &Path,
+        durability: PublishDurability,
+        cx: &ProviderContext,
+    ) -> Result<BlobPublishReceipt, BlobPublishError> {
+        // Deliberate cap for the already-in-memory entry point. File-based
+        // imports continue using their own streaming contract.
+        const MAX_BUFFER_BYTES: u64 = 8 * 1024 * 1024;
+        cx.check_interrupts()
+            .map_err(BlobPublishError::Interrupted)?;
+        let limit = MAX_BUFFER_BYTES.min(cx.limits.max_bytes);
+        let len = u64::try_from(bytes.len())
+            .ok()
+            .filter(|len| *len <= limit)
+            .ok_or_else(|| {
+                BlobPublishError::Interrupted(ProviderError::new(
+                    ProviderErrorKind::BudgetExceeded,
+                    "verified buffer exceeds publication byte cap",
+                ))
+            })?;
+        if len == 0 {
+            return Err(BlobPublishError::IntegrityMismatch(
+                "empty verified buffer".into(),
+            ));
+        }
+        let actual = ContentDigest::new(DigestAlgorithm::Sha256, &sha2::Sha256::digest(bytes));
+        if actual != *expected {
+            return Err(BlobPublishError::IntegrityMismatch(format!(
+                "verified buffer digest {actual} does not match {expected}"
+            )));
+        }
+        cx.check_interrupts()
+            .map_err(BlobPublishError::Interrupted)?;
+        // Each attempt reads the same immutable slice from offset zero.
+        Self::publish_at_level(destination, durability, |level| {
+            let mut input = bytes;
+            Self::publish_reader(&mut input, expected, len, destination, level, cx)
+        })
+    }
+
+    fn publish_reader(
+        input: &mut dyn Read,
         expected: &ContentDigest,
         expected_len: u64,
         destination: &Path,
         level: PublishDurability,
         cx: &ProviderContext,
     ) -> Result<BlobPublishReceipt, BlobPublishError> {
-        let mut input = File::open(staged_source).map_err(|e| io_err("open staged source", e))?;
         let mut staged =
             StagedFile::create(destination).map_err(|e| io_err("create staged file", e))?;
         let mut hasher = sha2::Sha256::new();
@@ -463,6 +519,29 @@ impl StagedBlobPublisher {
             }
         }
     }
+
+    fn publish_at_level(
+        destination: &Path,
+        durability: PublishDurability,
+        mut attempt: impl FnMut(PublishDurability) -> Result<BlobPublishReceipt, BlobPublishError>,
+    ) -> Result<BlobPublishReceipt, BlobPublishError> {
+        if let Some(parent) = destination.parent() {
+            fs::create_dir_all(parent).map_err(|e| io_err("create blob dir", e))?;
+        }
+        // Fall back only on an unsupported, not-published durability attempt.
+        let receipt = attempt(durability);
+        if let (PublishDurability::FileAndDirectorySync, Err(BlobPublishError::Publish(f))) =
+            (durability, &receipt)
+            && f.kind == PublishFailureKind::Unsupported
+            && f.effect == PublishEffect::NotPublished
+        {
+            return attempt(PublishDurability::FileSync).map(|mut r| {
+                r.directory_sync = DirectorySync::Unsupported;
+                r
+            });
+        }
+        receipt
+    }
 }
 
 impl BlobPublisher for StagedBlobPublisher {
@@ -475,39 +554,11 @@ impl BlobPublisher for StagedBlobPublisher {
         durability: PublishDurability,
         cx: &ProviderContext,
     ) -> Result<BlobPublishReceipt, BlobPublishError> {
-        if let Some(parent) = destination.parent() {
-            fs::create_dir_all(parent).map_err(|e| io_err("create blob dir", e))?;
-        }
-        // FileAndDirectorySync falls back to FileSync only when the
-        // platform reports the stronger request unsupported *before
-        // publishing* — the receipt then records Unsupported honestly.
-        let mut receipt = Self::publish_once(
-            staged_source,
-            expected,
-            expected_len,
-            destination,
-            durability,
-            cx,
-        );
-        if let (PublishDurability::FileAndDirectorySync, Err(BlobPublishError::Publish(f))) =
-            (durability, &receipt)
-            && f.kind == PublishFailureKind::Unsupported
-            && f.effect == PublishEffect::NotPublished
-        {
-            receipt = Self::publish_once(
-                staged_source,
-                expected,
-                expected_len,
-                destination,
-                PublishDurability::FileSync,
-                cx,
-            )
-            .map(|mut r| {
-                r.directory_sync = DirectorySync::Unsupported;
-                r
-            });
-        }
-        receipt
+        Self::publish_at_level(destination, durability, |level| {
+            let mut input =
+                File::open(staged_source).map_err(|e| io_err("open staged source", e))?;
+            Self::publish_reader(&mut input, expected, expected_len, destination, level, cx)
+        })
     }
 }
 

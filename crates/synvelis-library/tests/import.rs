@@ -2546,3 +2546,151 @@ fn subprocess_crash_during_publish_or_commit_resumes_across_processes() {
         BlobMaterialization::Created,
     );
 }
+
+#[test]
+fn verified_buffer_publishes_real_bytes_create_new_and_refuses_existing() {
+    use synvelis_library::PublishDurability;
+
+    let tree = TempTree::new("verified-buffer-create-new");
+    let store = store(&tree);
+    // Cross a real publisher copy chunk; the staged bytes and their readback
+    // must have the exact complete SHA-256 and length.
+    let bytes: Vec<u8> = (0_u8..=255).cycle().take(70_012).collect();
+    let digest = sha256_of(&bytes);
+    let destination = store.blob_path(&digest);
+    let publish = || {
+        StagedBlobPublisher.publish_verified_buffer(
+            &bytes,
+            &digest,
+            &destination,
+            PublishDurability::FileSync,
+            &cx(),
+        )
+    };
+    let receipt = publish().expect("verified immutable buffer publishes");
+    assert_eq!(receipt.destination, destination);
+    assert_eq!(receipt.directory_sync, DirectorySync::NotRequested);
+    assert_eq!(fs::read(&destination).unwrap(), bytes);
+    // A caller may reconcile identical existing bytes through the normal
+    // store reader. This write path itself never silently reuses a filename.
+    assert!(matches!(publish(), Err(BlobPublishError::Publish(failure))
+        if failure.kind == PublishFailureKind::DestinationExists
+            && failure.effect == PublishEffect::NotPublished));
+
+    // A corrupt occupant at the content-named path must never be overwritten.
+    fs::write(&destination, b"foreign occupant").unwrap();
+    assert!(matches!(publish(), Err(BlobPublishError::Publish(failure))
+        if failure.kind == PublishFailureKind::DestinationExists
+            && failure.effect == PublishEffect::NotPublished));
+    assert_eq!(fs::read(&destination).unwrap(), b"foreign occupant");
+}
+
+#[test]
+fn verified_buffer_refuses_invalid_budget_or_digest_before_any_filesystem_effect() {
+    use synvelis_library::PublishDurability;
+
+    let tree = TempTree::new("verified-buffer-refusal");
+    let store = store(&tree);
+    let bytes = b"not authorized to publish yet";
+    let correct = sha256_of(bytes);
+    let target = store.blob_path(&correct);
+    let wrong = sha256_of(b"other digest");
+    let run = |payload: &[u8], expected: &ContentDigest, context: &ProviderContext| {
+        StagedBlobPublisher.publish_verified_buffer(
+            payload,
+            expected,
+            &target,
+            PublishDurability::FileSync,
+            context,
+        )
+    };
+    assert!(matches!(
+        run(bytes, &wrong, &cx()),
+        Err(BlobPublishError::IntegrityMismatch(_))
+    ));
+    assert!(matches!(
+        run(&[], &sha256_of(&[]), &cx()),
+        Err(BlobPublishError::IntegrityMismatch(_))
+    ));
+
+    let mut too_small = cx();
+    too_small.limits.max_bytes = u64::try_from(bytes.len() - 1).unwrap();
+    assert!(
+        matches!(run(bytes, &correct, &too_small), Err(BlobPublishError::Interrupted(error))
+        if error.kind() == ProviderErrorKind::BudgetExceeded)
+    );
+
+    // The finite buffer cap applies even when the provider budget is larger.
+    let capped = vec![0_u8; 8 * 1024 * 1024 + 1];
+    assert!(
+        matches!(run(&capped, &correct, &cx()), Err(BlobPublishError::Interrupted(error))
+        if error.kind() == ProviderErrorKind::BudgetExceeded)
+    );
+
+    let cancelled = cx();
+    cancelled.cancel.cancel();
+    assert!(
+        matches!(run(bytes, &correct, &cancelled), Err(BlobPublishError::Interrupted(error))
+        if error.kind() == ProviderErrorKind::Cancelled)
+    );
+    assert!(!target.exists());
+    assert!(
+        !store.media_root().exists(),
+        "refusal must precede parent creation"
+    );
+}
+
+#[test]
+fn verified_buffer_has_no_implicit_gc_root_but_a_remaining_asset_protects_shared_bytes() {
+    use synvelis_library::PublishDurability;
+
+    let tree = TempTree::new("verified-buffer-orphan");
+    let store = store(&tree);
+    let shared_bytes = b"verified shared diagnostic bytes";
+    let orphan_bytes = b"verified orphan diagnostic bytes";
+    let shared = sha256_of(shared_bytes);
+    let orphan = sha256_of(orphan_bytes);
+    for (bytes, digest) in [(&shared_bytes[..], &shared), (&orphan_bytes[..], &orphan)] {
+        StagedBlobPublisher
+            .publish_verified_buffer(
+                bytes,
+                digest,
+                &store.blob_path(digest),
+                PublishDurability::FileSync,
+                &cx(),
+            )
+            .unwrap();
+    }
+    let foreign = store.blob_dir().join("sha256").join("foreign-note.txt");
+    fs::write(&foreign, b"outside collector namespace").unwrap();
+    let mut controller = controller();
+    assert!(
+        controller.live().assets.is_empty(),
+        "publication itself must not register an asset"
+    );
+    for _ in 0..2 {
+        controller
+            .apply(Command {
+                expected_revision: controller.live_revision(),
+                op: ProjectOp::RegisterAsset {
+                    digest: shared.to_string(),
+                },
+            })
+            .unwrap();
+    }
+    assert!(controller.undo().unwrap());
+    assert_eq!(controller.live().assets.len(), 1);
+
+    // GC sees the actual remaining Project asset, not a new publisher pin.
+    // This deliberately does NOT claim history-only redo retention.
+    let report = gc_orphans(&store, controller.live()).unwrap();
+    assert_eq!(report.deleted_blobs, vec![orphan.to_string()]);
+    assert!(
+        report
+            .retained_blobs
+            .contains(&(shared.to_string(), BlobRetainReason::ReferencedByProject))
+    );
+    assert_eq!(fs::read(store.blob_path(&shared)).unwrap(), shared_bytes);
+    assert!(!store.blob_path(&orphan).exists());
+    assert_eq!(fs::read(foreign).unwrap(), b"outside collector namespace");
+}
