@@ -180,6 +180,29 @@ pub fn runtime_transport_program_digest(
     node: &RuntimeDigestNode<'_>,
     sources: &[RuntimeDigestSource],
 ) -> String {
+    runtime_transport_program_digest_with_mapping(
+        geometry,
+        node,
+        sources.iter().map(|source| (source, None)),
+    )
+}
+
+/// Binds a loop's phase and exact period to the attested PCM inputs.
+/// Natural bindings retain the original schema-v1 byte representation.
+///
+/// # Panics
+/// Only if the same finite schema as the natural entry cannot serialize.
+#[must_use]
+pub fn runtime_transport_program_digest_with_mapping<'a>(
+    geometry: &RuntimeDigestGeometry,
+    node: &RuntimeDigestNode<'_>,
+    sources: impl IntoIterator<
+        Item = (
+            &'a RuntimeDigestSource,
+            Option<synvelis_player::loop_audio::LoopWindow>,
+        ),
+    >,
+) -> String {
     let geometry_json = json!([
         geometry.sample_rate,
         geometry.graph_channels,
@@ -203,10 +226,11 @@ pub fn runtime_transport_program_digest(
         node.plan.map(|plan| format!("{:?}", plan.musical_ppqn)),
         events,
     ]);
+    let mut schema = TRANSPORT_PROGRAM_SCHEMA_V1;
     let sources_json: Vec<_> = sources
-        .iter()
-        .map(|source| {
-            json!([
+        .into_iter()
+        .map(|(source, mapping)| {
+            let natural = json!([
                 source.source_id.to_tagged(),
                 source.content_digest,
                 format_json(source.canonical),
@@ -217,12 +241,24 @@ pub fn runtime_transport_program_digest(
                     source.window.source_len,
                 ],
                 [source.decode_range.start, source.decode_range.end],
-            ])
+            ]);
+            if let Some(period) = mapping {
+                schema = "synvelis-offline-transport-program/2";
+                json!([
+                    "loop-v1",
+                    natural,
+                    period.period().start,
+                    period.period().end,
+                    period.index(0)
+                ])
+            } else {
+                natural
+            }
         })
         .collect();
     sha256_hex(
         &serde_json::to_vec(&json!([
-            TRANSPORT_PROGRAM_SCHEMA_V1,
+            schema,
             geometry_json,
             node.processor.to_tagged(),
             base_json(node.frame_base),

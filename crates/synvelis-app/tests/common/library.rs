@@ -61,6 +61,7 @@ pub struct FakeProvider {
     preview_bytes: Vec<u8>,
     preview_supported: bool,
     preview_gate: Option<Arc<Gate>>,
+    preview_for: Option<(String, Vec<u8>)>,
     pin_unsupported: bool,
     pinned_supported: bool,
     asset_bytes: Vec<u8>,
@@ -118,6 +119,7 @@ impl FakeProvider {
             preview_bytes: b"fake-preview".to_vec(),
             preview_supported: preview,
             preview_gate: None,
+            preview_for: None,
             pin_unsupported: !pinnable,
             pinned_supported: pinnable,
             asset_bytes: ASSET_BYTES.to_vec(),
@@ -133,6 +135,11 @@ impl FakeProvider {
     /// addressed blob destinations instead of racing `CreateNew`.
     pub fn with_asset_bytes(mut self, bytes: &[u8]) -> Self {
         self.asset_bytes = bytes.to_vec();
+        self
+    }
+
+    pub fn with_preview_for(mut self, locator: &str, bytes: &[u8]) -> Self {
+        self.preview_for = Some((locator.to_owned(), bytes.to_vec()));
         self
     }
 
@@ -330,14 +337,18 @@ impl AssetProvider for FakeProvider {
 
     fn open_preview(
         &self,
-        _asset: &RemoteAssetRef,
+        asset: &RemoteAssetRef,
         _range: Option<synvelis_library::ByteRange>,
         cx: &ProviderContext,
     ) -> Result<PinnedRead, ProviderError> {
         if !self.preview_supported {
             return Err(ProviderError::unsupported("open_preview", "fake"));
         }
-        let bytes = self.preview_bytes.clone();
+        let bytes = self
+            .preview_for
+            .as_ref()
+            .filter(|(locator, _)| locator == asset.locator.as_str())
+            .map_or_else(|| self.preview_bytes.clone(), |(_, bytes)| bytes.clone());
         let slot = Arc::new(FetchSlot::new());
         if let Some(gate) = &self.preview_gate {
             return Ok(PinnedRead {

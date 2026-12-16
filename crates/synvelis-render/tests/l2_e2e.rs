@@ -12,17 +12,11 @@
 use std::fs;
 use std::io::{Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-
-use synvelis_player::EngineConfig;
 use synvelis_player::fixture::{fixture_sample_f32, write_fixture};
-use synvelis_player::import::{ImportOutcome, ImportRequest, import_local};
 use synvelis_project::{
-    ClipExtent, ClipId, ClipPlacement, ClipPlayback, Command, CompOp, CounterIdGenerator,
-    MediaDuration, MediaTimeValue, MusicalDuration, MusicalTick, PlaybackMapping, Project,
-    ProjectController, ProjectId, ProjectOp, ProjectRevision, SourceFrame, SourceId, SourceRange,
-    TimeAnchor,
+    ClipExtent, ClipPlacement, Command, CompOp, MusicalDuration, MusicalTick, PlaybackMapping,
+    ProjectController, ProjectOp, ProjectRevision, SourceFrame, SourceId, SourceRange, TimeAnchor,
 };
 use synvelis_recording::ops::RecordingOp;
 
@@ -36,68 +30,12 @@ use synvelis_render::{
     export,
 };
 
-static TEST_SEQ: AtomicU64 = AtomicU64::new(0);
-
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "synvelis-l2-{name}-{}-{}",
-        std::process::id(),
-        TEST_SEQ.fetch_add(1, Ordering::Relaxed)
-    ));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
-fn controller() -> ProjectController {
-    ProjectController::new(
-        Project::new(ProjectId::new(9), "l2"),
-        Box::new(CounterIdGenerator::new(1)),
-    )
-}
-
-fn cmd(c: &ProjectController, op: ProjectOp) -> Command<ProjectOp> {
-    Command {
-        expected_revision: c.live_revision(),
-        op,
-    }
-}
-
-fn apply(c: &mut ProjectController, op: ProjectOp) -> ProjectRevision {
-    c.apply(cmd(c, op)).unwrap()
-}
-
-fn media_placement(start: i64, end: i64, rate: u32) -> ClipPlacement {
-    ClipPlacement {
-        anchor: TimeAnchor::Absolute(MediaTimeValue::new(start, 1, rate).unwrap()),
-        extent: ClipExtent::Absolute(MediaDuration::new(end - start, 1, rate).unwrap()),
-    }
-}
-
-fn natural_playback(offset: u64, frames: u64) -> ClipPlayback {
-    ClipPlayback {
-        source_region: SourceRange::try_new(
-            SourceFrame::new(i64::try_from(offset).unwrap()).unwrap(),
-            SourceFrame::new(i64::try_from(offset + frames).unwrap()).unwrap(),
-        )
-        .unwrap(),
-        mapping: PlaybackMapping::Natural,
-    }
-}
-
-fn import(c: &mut ProjectController, root: &Path, path: &Path) -> ImportOutcome {
-    import_local(
-        c,
-        &ImportRequest {
-            path: path.to_path_buf(),
-            staging_root: root.join("staging"),
-            media_root: root.join("media"),
-            resume: None,
-        },
-    )
-    .unwrap()
-}
-
+#[path = "support/delivery.rs"]
+mod delivery;
+use delivery::{
+    add_clip, apply, controller, engine, freeze, import, leftover_temps, media_placement,
+    natural_playback, request, scratch,
+};
 fn lane(c: &mut ProjectController) -> synvelis_project::LaneId {
     apply(c, ProjectOp::AddTrack { name: "t".into() });
     let track = *c.live().tracks.keys().next().unwrap();
@@ -112,80 +50,133 @@ fn lane(c: &mut ProjectController) -> synvelis_project::LaneId {
     lane
 }
 
-fn add_clip(
-    c: &mut ProjectController,
-    lane: synvelis_project::LaneId,
-    source_id: SourceId,
-    start: i64,
-    end: i64,
-    rate: u32,
-    offset: u64,
-) -> ClipId {
+#[test]
+fn stretched_clip_export_reopens_the_exact_proxy_used_by_live_seek() {
+    use synvelis_player::{
+        HeadlessDriver, PumpPolicy,
+        lowering::lower,
+        proxy::{StretchIntent, render_stretch},
+        resolver::prepare,
+    };
+    let root = scratch("stretch-proxy");
+    let wav = root.join("stretch.wav");
+    let media = root.join("media");
+    write_fixture(&wav, 2, 48_000, 48_000).unwrap();
+    let mut c = controller();
+    let source_id = import(&mut c, &root, &wav).commit.source_id;
+    let lane_id = lane(&mut c);
+    let mut playback = natural_playback(0, 48_000);
+    playback.mapping =
+        PlaybackMapping::SimpleStretch(synvelis_project::StretchRatio::new(2, 1).unwrap());
     apply(
-        c,
+        &mut c,
         ProjectOp::AddClip {
-            lane_id: lane,
+            lane_id,
             source_id,
-            placement: media_placement(start, end, rate),
-            playback: natural_playback(offset, u64::try_from(end - start).unwrap()),
+            placement: media_placement(0, 24_000, 48_000),
+            playback,
         },
     );
-    *c.live().clips.keys().next_back().unwrap()
+    let clip = *c.live().clips.keys().next().unwrap();
+    let original = c.live().clone();
+    let intent = StretchIntent::capture(&c, clip, &media).unwrap();
+    let prepared = render_stretch(&c, &intent, &media, 127, &|| false).unwrap();
+    let snapshot = RenderSnapshot::freeze_stretched(&c, &media, &prepared).unwrap();
+    let proxy = snapshot.project.clips[&clip].source_id;
+    assert_eq!(snapshot.ids.source_digests[&proxy], prepared.blob().digest);
+    assert_eq!(snapshot.ids.live_revision, c.live_revision());
+    let config = engine(48_000, 2, 64);
+    let reader = prepare(
+        &snapshot.project,
+        proxy,
+        &media,
+        &ruviform_media_reader::PrefetchConfig {
+            sample_rate: 48_000,
+            channels: 2,
+            block_frames: 256,
+            block_count: 4,
+        },
+    )
+    .unwrap();
+    let graph = lower(&snapshot.project, &|_| Some(reader.canonical), &config);
+    let mut driver = HeadlessDriver::new(config);
+    driver.activate(&graph, vec![reader]).unwrap();
+    driver.seek(7_887).unwrap();
+    let expected = driver.run(2, PumpPolicy::Every(1)).unwrap().pcm;
+    assert!(expected[0].iter().any(|v| *v != 0.0));
+    let req = request(
+        root.join("out.wav"),
+        engine(48_000, 2, 64),
+        7_887,
+        8_015,
+        Some(TailPolicy::None),
+        0,
+        SampleFormat::F32,
+        Vec::new(),
+        64,
+    );
+    let capture = Arc::new(Mutex::new(None));
+    let hooks = OutputHooks {
+        expect_pcm: Some(pcm_hook(Some(expected.clone()), 0.0, Arc::clone(&capture))),
+        ..OutputHooks::default()
+    };
+    let receipt = completed(export(&snapshot, &req, hooks, &ExportJob::new()));
+    assert!(receipt.verified.reopened && receipt.verified.pcm_checked);
+    assert_eq!(*capture.lock().unwrap(), Some(expected));
+    assert_eq!(*c.live(), original);
+    assert!(c.undo().unwrap());
+    assert!(RenderSnapshot::freeze_stretched(&c, &media, &prepared).is_err());
 }
 
-fn engine(rate: u32, channels: u16, block: usize) -> EngineConfig {
-    EngineConfig {
-        sample_rate: rate,
-        channels,
-        block_frames: block,
-    }
-}
-
-fn freeze(c: &ProjectController, root: &Path) -> RenderSnapshot {
-    RenderSnapshot::freeze(c, root.join("media"))
-}
-
-#[allow(clippy::too_many_arguments)]
-fn request(
-    destination: PathBuf,
-    engine: EngineConfig,
-    range_start: u64,
-    range_end: u64,
-    tail: Option<TailPolicy>,
-    preroll: u64,
-    wire_format: SampleFormat,
-    inserts: Vec<Insert>,
-    max_block: u32,
-) -> ExportRequest {
-    ExportRequest {
-        engine,
-        range_start,
-        range_end,
-        tail,
-        preroll,
-        destination,
-        replace_existing: false,
-        wire_format,
-        inserts,
-        max_block,
-        clip_support: OfflineRenderSupport::Verified,
-        plugin_state: None,
-    }
-}
-
-/// Leftover staged temp files in `dir` (`.rvf-tmp-` tag).
-fn leftover_temps(dir: &Path) -> Vec<PathBuf> {
-    fs::read_dir(dir)
+#[test]
+fn explicit_resampled_freeze_pins_verified_readback_and_rejects_stale_adoption() {
+    use synvelis_player::proxy::{RateConversionIntent, convert_rate};
+    let root = scratch("resampled-freeze");
+    let wav = root.join("native.wav");
+    let media = root.join("media");
+    write_fixture(&wav, 2, 44_100, 4_410).unwrap();
+    let mut c = controller();
+    let source_id = import(&mut c, &root, &wav).commit.source_id;
+    let owner = lane(&mut c);
+    let clip = add_clip(&mut c, owner, source_id, 0, 1024, 48_000, 0);
+    let original = c.live().clone();
+    let intent = RateConversionIntent::capture(&c, source_id, &media, 48_000).unwrap();
+    let prepared = convert_rate(&c, &intent, &media, 127, &|| false)
         .unwrap()
-        .filter_map(std::result::Result::ok)
-        .map(|e| e.path())
-        .filter(|p| {
-            p.file_name()
-                .is_some_and(|n| n.to_string_lossy().contains(".rvf-tmp-"))
-        })
-        .collect()
+        .unwrap();
+    let snapshot = RenderSnapshot::freeze_resampled(&c, &media, clip, &prepared).unwrap();
+    let proxy = snapshot.project.clips[&clip].source_id;
+    assert_ne!(source_id, proxy);
+    assert_eq!(snapshot.ids.source_digests[&proxy], prepared.blob().digest);
+    let req = request(
+        root.join("out.wav"),
+        engine(48_000, 2, 64),
+        0,
+        1024,
+        Some(TailPolicy::None),
+        0,
+        SampleFormat::F32,
+        Vec::new(),
+        64,
+    );
+    let capture = Arc::new(Mutex::new(None));
+    let hooks = OutputHooks {
+        expect_pcm: Some(pcm_hook(None, 0.0, Arc::clone(&capture))),
+        ..OutputHooks::default()
+    };
+    let receipt = completed(export(&snapshot, &req, hooks, &ExportJob::new()));
+    assert!(receipt.verified.reopened && receipt.verified.pcm_checked);
+    assert_eq!(receipt.verified.frames, 1024);
+    assert_eq!(receipt.verified.sample_rate, 48_000);
+    assert!(
+        capture.lock().unwrap().as_ref().unwrap()[0]
+            .iter()
+            .any(|x| *x != 0.0)
+    );
+    assert_eq!(*c.live(), original);
+    assert!(c.undo().unwrap());
+    assert!(RenderSnapshot::freeze_resampled(&c, &media, clip, &prepared).is_err());
 }
-
 // ------------------------------------------------------------------
 // Analytic expectation model
 // ------------------------------------------------------------------
@@ -1839,4 +1830,89 @@ fn md_b_comp_unlowerable_fails_export() {
         ),
         "expected UnrenderableComp, got {error:?}"
     );
+}
+
+fn loop_snapshot(root: &Path, period: u64) -> RenderSnapshot {
+    let wav = root.join("loop.wav");
+    write_fixture(&wav, 2, 48_000, 64).unwrap();
+    let mut c = controller();
+    let source_id = import(&mut c, root, &wav).commit.source_id;
+    let lane_id = lane(&mut c);
+    let mut playback = natural_playback(10, period);
+    playback.mapping = PlaybackMapping::Loop;
+    apply(
+        &mut c,
+        ProjectOp::AddClip {
+            lane_id,
+            source_id,
+            placement: media_placement(-2, 6, 48_000),
+            playback,
+        },
+    );
+    freeze(&c, root)
+}
+
+#[test]
+fn loop_clip_l2_reopens_exact_phase_and_clips_export_subrange() {
+    let root = scratch("loop-reopen");
+    let snapshot = loop_snapshot(&root, 3);
+    for (block, start) in [(1_u32, 0_usize), (2, 1), (7, 2), (64, 0)] {
+        let req = request(
+            root.join(format!("period-{block}.wav")),
+            engine(48_000, 2, block as usize),
+            start as u64,
+            9,
+            Some(TailPolicy::None),
+            0,
+            SampleFormat::F32,
+            Vec::new(),
+            block,
+        );
+        let expected: Vec<_> = (0..2)
+            .map(|ch| {
+                let mut plane = [12, 10, 11, 12, 10, 11]
+                    .map(|i| fixture_sample_f32(ch, i))
+                    .to_vec();
+                plane.extend([0.0; 3]);
+                plane[start..].to_vec()
+            })
+            .collect();
+        let capture = Arc::new(Mutex::new(None));
+        let hooks = OutputHooks {
+            expect_pcm: Some(pcm_hook(Some(expected.clone()), 0.0, Arc::clone(&capture))),
+            ..OutputHooks::default()
+        };
+        let receipt = completed(export(&snapshot, &req, hooks, &ExportJob::new()));
+        assert!(receipt.verified.reopened && receipt.verified.pcm_checked);
+        assert_eq!(*capture.lock().unwrap(), Some(expected));
+    }
+}
+
+#[test]
+fn loop_clip_l2_refuses_incomplete_period_before_output() {
+    let root = scratch("loop-overrun");
+    let snapshot = loop_snapshot(&root, 55);
+    let dest = root.join("preserved.wav");
+    fs::write(&dest, b"existing audio").unwrap();
+    let mut req = request(
+        dest.clone(),
+        engine(48_000, 2, 64),
+        0,
+        9,
+        Some(TailPolicy::None),
+        0,
+        SampleFormat::F32,
+        Vec::new(),
+        64,
+    );
+    req.replace_existing = true;
+    let (stage, _) = failed(export(
+        &snapshot,
+        &req,
+        OutputHooks::default(),
+        &ExportJob::new(),
+    ));
+    assert_eq!(stage, ExportStage::Prepare);
+    assert_eq!(fs::read(&dest).unwrap(), b"existing audio");
+    assert_eq!(leftover_temps(&root), Vec::<PathBuf>::new());
 }

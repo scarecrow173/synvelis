@@ -3,6 +3,8 @@
 //! `render()` over a real io-wav encoder/muxer → reopen verify →
 //! safe publish → typed outcome.
 
+pub mod stems;
+
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
@@ -10,7 +12,7 @@ use synvelis_player::error::ResolveError;
 use synvelis_player::lowering::{EngineConfig, NodeContent, SkippedPlayback};
 use synvelis_player::routing_lower::{
     GainProcessor, SemanticNodeRole, SemanticOutput, StripProcessor, engine_format,
-    lower_semantic_offline,
+    lower_semantic_taps,
 };
 use synvelis_player::{ProcessorConnectRequest, ProcessorHost};
 use synvelis_project::{
@@ -46,10 +48,10 @@ use crate::job::{
 };
 use crate::offline_attestation::{
     RuntimeDigestGeometry, RuntimeDigestNode, RuntimeDigestSource, offline_node_transport_commands,
-    runtime_transport_program_digest,
+    runtime_transport_program_digest_with_mapping,
 };
 use crate::preflight::{canonical_of, preflight_canonical, preflight_delivery};
-use crate::prepare::{decode_window, open_sources};
+use crate::prepare::{decode_playback, open_sources};
 use crate::processor::{ClipRenderer, DelayProc, GainProc, OnePoleProc};
 use crate::snapshot::RenderSnapshot;
 use crate::spec::{
@@ -162,15 +164,47 @@ pub fn export_delivery(
     recipe: DeliveryRecipe,
     job: &ExportJob,
 ) -> DeliveryResult {
-    let delivery = match Delivery::new(recipe, request) {
+    export_delivery_inner(snapshot, request, recipe, None, job)
+}
+
+/// Measure only the final sealed PCM. A strict rejection is a Verify-stage
+/// failure with a diagnostic, never a completed export.
+#[must_use]
+pub fn export_delivery_qc(
+    snapshot: &RenderSnapshot,
+    request: &ExportRequest,
+    recipe: DeliveryRecipe,
+    qc: crate::delivery::DeliveryQc,
+    job: &ExportJob,
+) -> DeliveryResult {
+    export_delivery_inner(snapshot, request, recipe, Some(qc), job)
+}
+
+fn export_delivery_inner(
+    snapshot: &RenderSnapshot,
+    request: &ExportRequest,
+    recipe: DeliveryRecipe,
+    qc: Option<crate::delivery::DeliveryQc>,
+    job: &ExportJob,
+) -> DeliveryResult {
+    let mut delivery = match Delivery::new(recipe, request).and_then(|d| {
+        if qc.is_some_and(|policy| !policy.valid()) {
+            return Err(PreflightError::InsufficientCapability {
+                detail: "invalid delivery QC limits".into(),
+            });
+        }
+        Ok(d)
+    }) {
         Ok(d) => d,
         Err(e) => {
             return DeliveryResult {
                 outcome: failed(ExportStage::Preflight, e).into_export_outcome(),
                 evidence: None,
+                measurement: None,
             };
         }
     };
+    delivery.qc = qc;
     let outcome = export_outcome(run(
         snapshot,
         request,
@@ -188,7 +222,11 @@ pub fn export_delivery(
     } else {
         None
     };
-    DeliveryResult { outcome, evidence }
+    DeliveryResult {
+        outcome,
+        evidence,
+        measurement: delivery.measurement(),
+    }
 }
 
 struct OutputSetup {
@@ -375,7 +413,16 @@ fn decode_latency(
     Ok(total)
 }
 
-#[expect(clippy::too_many_lines, reason = "one orchestration pass")]
+enum Target {
+    Master(OutputSetup),
+    Stems(stems::Targets),
+}
+
+enum Completed {
+    Master(Box<RunCompleted>),
+    Stems(stems::Delivery),
+}
+
 fn run(
     snapshot: &RenderSnapshot,
     request: &ExportRequest,
@@ -383,13 +430,40 @@ fn run(
     plugin_state_evidence: Option<PluginStateEvidenceRecipe>,
     setup: impl Into<OutputSetup>,
     job: &ExportJob,
-    mut host: Option<&mut dyn ProcessorHost>,
+    host: Option<&mut dyn ProcessorHost>,
 ) -> Result<RunCompleted, RunStop> {
+    match dispatch(
+        snapshot,
+        request,
+        event_programs,
+        plugin_state_evidence,
+        Target::Master(setup.into()),
+        job,
+        host,
+    )? {
+        Completed::Master(result) => Ok(*result),
+        Completed::Stems(_) => Err(graph_failure("master dispatch returned a stem receipt")),
+    }
+}
+
+#[expect(clippy::too_many_lines, reason = "one orchestration pass")]
+fn dispatch(
+    snapshot: &RenderSnapshot,
+    request: &ExportRequest,
+    event_programs: &[OfflineTransportEventProgram],
+    plugin_state_evidence: Option<PluginStateEvidenceRecipe>,
+    mode: Target,
+    job: &ExportJob,
+    mut host: Option<&mut dyn ProcessorHost>,
+) -> Result<Completed, RunStop> {
     // ---- preflight (static) ----------------------------------------
-    let OutputSetup { hooks, delivery } = setup.into();
-    let recipe = delivery
-        .as_ref()
-        .map_or_else(DeliveryRecipe::default, |d| d.recipe);
+    let recipe = match &mode {
+        Target::Master(setup) => setup
+            .delivery
+            .as_ref()
+            .map_or_else(DeliveryRecipe::default, |d| d.recipe),
+        Target::Stems(_) => DeliveryRecipe::default(),
+    };
     let options = recipe.broadcast.options();
     preflight_delivery(snapshot, request, plugin_state_evidence.as_ref(), recipe)
         .map_err(|e| failed(ExportStage::Preflight, e))?;
@@ -503,17 +577,24 @@ fn run(
         max_connections: LOWER_MAX_CONNECTIONS,
         max_frames: usize::try_from(request.max_block).unwrap_or(usize::MAX),
     };
-    let lowered = lower_semantic_offline(
+    let strips = match &mode {
+        Target::Master(_) => Vec::new(),
+        Target::Stems(set) => set.strips(),
+    };
+    let (lowered, tap_ports) = lower_semantic_taps(
         &snapshot.project,
         &|id: SourceId| canonical_of(&opened, id),
         &lower_engine,
         &key,
         OFFLINE_GENERATION,
         &budget,
-        SemanticOutput {
-            insert_count: request.inserts.len(),
-            format: Some(sink_format),
-        },
+        (
+            SemanticOutput {
+                insert_count: request.inserts.len(),
+                format: Some(sink_format),
+            },
+            &strips,
+        ),
     )
     .map_err(|e| {
         failed(
@@ -817,17 +898,11 @@ fn run(
             };
             failed(ExportStage::Prepare, error)
         })?;
-        let decoded = decode_window(
-            &mut opened_src.reader,
-            binding.canonical,
-            binding.window,
-            play_pos..drive_end,
-            &job.cancel,
-        )
-        .map_err(|e| match e {
-            ResolveError::Cancelled => RunStop::Cancelled { phase: "prepare" },
-            e => failed(ExportStage::Prepare, e),
-        })?;
+        let decoded = decode_playback(opened_src, binding, play_pos..drive_end, &job.cancel)
+            .map_err(|e| match e {
+                ResolveError::Cancelled => RunStop::Cancelled { phase: "prepare" },
+                e => failed(ExportStage::Prepare, e),
+            })?;
         digest_sources.push(RuntimeDigestSource {
             source_id: binding.source_id,
             content_digest: opened_src.digest.clone(),
@@ -837,14 +912,17 @@ fn run(
         });
         pending.insert(
             binding.node_id,
-            Box::new(ClipRenderer::new(
-                decoded.planes,
-                decoded.base,
-                binding.window,
-                binding.fade,
-                play_pos_i64,
-                request.clip_support,
-            )),
+            Box::new(
+                ClipRenderer::new(
+                    decoded.planes,
+                    decoded.base,
+                    binding.window,
+                    binding.fade,
+                    play_pos_i64,
+                    request.clip_support,
+                )
+                .with_loop(binding.loop_window),
+            ),
         );
     }
 
@@ -1047,7 +1125,13 @@ fn run(
                 .get(processor)
                 .map(|program| program.plan.as_ref()),
         };
-        let actual = runtime_transport_program_digest(&digest_geometry, &node, &digest_sources);
+        let actual = runtime_transport_program_digest_with_mapping(
+            &digest_geometry,
+            &node,
+            digest_sources
+                .iter()
+                .zip(lowered.playbacks.iter().map(|binding| binding.loop_window)),
+        );
         if !attestation.runtime_transport_program_matches(&actual) {
             return Err(failed(
                 ExportStage::Preflight,
@@ -1061,6 +1145,13 @@ fn run(
     }
 
     // ---- staged output + verify/publish --------------------------------
+    let OutputSetup { hooks, delivery } = match mode {
+        Target::Master(setup) => setup,
+        Target::Stems(set) => {
+            return stems::deliver(set, prepared, &spec, &tap_ports, request, job)
+                .map(Completed::Stems);
+        }
+    };
     let OutputHooks {
         wrap_sink,
         verify,
@@ -1182,7 +1273,7 @@ fn run(
                 "default verify always reopens"
             );
             let tail_evidence = render_receipt.tail_evidence;
-            Ok(RunCompleted {
+            Ok(Completed::Master(Box::new(RunCompleted {
                 receipt: ExportReceipt {
                     render: render_receipt,
                     snapshot: snapshot.ids.clone(),
@@ -1203,7 +1294,7 @@ fn run(
                     plugin_state: request.plugin_state.clone(),
                 },
                 plugin_state_evidence,
-            })
+            })))
         }
         Err(RenderError::Cancelled { phase }) => Err(RunStop::Cancelled { phase }),
         Err(e) => Err(failed(stage_of(&e), e)),
