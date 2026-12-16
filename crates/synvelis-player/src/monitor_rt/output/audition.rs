@@ -8,7 +8,9 @@ use std::sync::{
 use ruviform_audio_core::ChannelLayout;
 use synvelis_recording::MonitorRoute;
 
-use super::{MonitorOutputCallback, MonitorOutputControl, MonitorOutputError, silence};
+use super::{
+    MonitorAuditionPermit, MonitorOutputCallback, MonitorOutputControl, MonitorOutputError, silence,
+};
 use crate::monitor_rt::{
     MonitorRtControlError, MonitorRtSchedule, MonitorRtSegment, cue::CueBlock,
 };
@@ -20,6 +22,7 @@ pub struct MonitorAuditionBlock {
     tag: u64,
     ordinal: u64,
     live: Arc<AtomicBool>,
+    guards: Option<[MonitorAuditionPermit; 2]>,
     rendered: AtomicBool,
 }
 
@@ -83,6 +86,35 @@ impl MonitorOutputControl {
         sequence: u64,
         planes: [Box<[f32]>; 2],
     ) -> Result<MonitorAuditionBlock, MonitorAuditionError> {
+        self.queue_audition_inner(sequence, planes, None)
+    }
+
+    /// Queue a block under two caller-owned lifetime permits (off RT).
+    ///
+    /// A caller can bind distinct owners such as selection and transport
+    /// lifetimes. Neither permit proves Project identity, PCM provenance,
+    /// consent, a negotiated device, or which owners supplied the permits.
+    ///
+    /// # Errors
+    /// A retired permit or any ordinary audition setup/queue refusal.
+    pub fn queue_guarded_audition_block(
+        &mut self,
+        sequence: u64,
+        planes: [Box<[f32]>; 2],
+        guards: [MonitorAuditionPermit; 2],
+    ) -> Result<MonitorAuditionBlock, MonitorAuditionError> {
+        if !guards.iter().all(MonitorAuditionPermit::is_live) {
+            return Err(MonitorAuditionError::Expired);
+        }
+        self.queue_audition_inner(sequence, planes, Some(guards))
+    }
+
+    fn queue_audition_inner(
+        &mut self,
+        sequence: u64,
+        planes: [Box<[f32]>; 2],
+        guards: Option<[MonitorAuditionPermit; 2]>,
+    ) -> Result<MonitorAuditionBlock, MonitorAuditionError> {
         if self.format.layout != ChannelLayout::Stereo || self.format.sample_rate.get() != 48_000 {
             return Err(MonitorAuditionError::Format);
         }
@@ -130,6 +162,7 @@ impl MonitorOutputControl {
             tag,
             ordinal: self.control.submitted_packets,
             live: Arc::clone(&self.live),
+            guards,
             rendered: AtomicBool::new(false),
         })
     }
@@ -150,8 +183,9 @@ impl MonitorOutputCallback {
     ///
     /// Only monitor PCM is written; borrowed PCM, master and capture are not
     /// mutated. Release owned blocks off RT. No graph-Ok-only acknowledgement
-    /// and no device-presentation claim. Retirement affects callback entry,
-    /// not a guaranteed interruption of an already executing callback.
+    /// and no device-presentation claim. Retirement observed at entry or
+    /// after copy clears the monitor buffer and prevents a new receipt. It
+    /// does not synchronize with the device or recall a completed callback.
     ///
     /// # Errors
     /// Wrong owner, retired or consumed block, invalid output shape/graph,
@@ -161,7 +195,16 @@ impl MonitorOutputCallback {
         block: &MonitorAuditionBlock,
         monitor: &mut [&mut [f32]],
     ) -> Result<MonitorAuditionReceipt, MonitorAuditionError> {
-        let result = self.process_audition_inner(block, monitor);
+        self.process_audition_at_copy(block, monitor, || {})
+    }
+
+    fn process_audition_at_copy(
+        &mut self,
+        block: &MonitorAuditionBlock,
+        monitor: &mut [&mut [f32]],
+        after_copy: impl FnOnce(),
+    ) -> Result<MonitorAuditionReceipt, MonitorAuditionError> {
+        let result = self.process_audition_inner(block, monitor, after_copy);
         if result.is_err() {
             silence(monitor);
         }
@@ -171,12 +214,17 @@ impl MonitorOutputCallback {
     fn live_audition(&self, block: &MonitorAuditionBlock) -> bool {
         self.live.load(Ordering::Acquire)
             && self.status.audition_active.load(Ordering::Acquire) == block.tag
+            && block
+                .guards
+                .as_ref()
+                .is_none_or(|guards| guards.iter().all(MonitorAuditionPermit::is_live))
     }
 
     fn process_audition_inner(
         &mut self,
         block: &MonitorAuditionBlock,
         monitor: &mut [&mut [f32]],
+        after_copy: impl FnOnce(),
     ) -> Result<MonitorAuditionReceipt, MonitorAuditionError> {
         if !Arc::ptr_eq(&self.live, &block.live)
             || !self.live_audition(block)
@@ -193,6 +241,7 @@ impl MonitorOutputCallback {
         let result = self.process_inner(&[&block.planes[0], &block.planes[1]], None, monitor);
         self.status.audition_expected.store(0, Ordering::Relaxed);
         result.map_err(MonitorAuditionError::Output)?;
+        after_copy();
         // A later observation can suppress output, not synchronize with the
         // OS/driver or guarantee cancellation of concurrent callbacks.
         if !self.live_audition(block) {
@@ -214,3 +263,6 @@ impl MonitorOutputCallback {
         })
     }
 }
+
+#[cfg(test)]
+mod tests;
