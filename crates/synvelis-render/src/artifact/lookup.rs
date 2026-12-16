@@ -503,7 +503,7 @@ fn outcome_of(best: &CandidateReport) -> LookupOutcome {
 /// Authority provenance for one branch render projection. These
 /// identities locate the branch revision the view was resolved from;
 /// they are deliberately outside the hashed recipe identity.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BranchRenderAuthority {
     /// Owning project identity.
     pub project_id: ProjectId,

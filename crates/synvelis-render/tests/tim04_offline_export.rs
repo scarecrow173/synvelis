@@ -1099,3 +1099,99 @@ fn attestation_plugin_scope_mismatch_fails_closed_before_render() {
     assert_eq!(probe.lock().unwrap().delivered.as_slice(), &[]);
     assert!(!request.destination.exists());
 }
+
+#[test]
+fn independent_zero_and_seven_frame_latency_stems_share_the_master_impulse() {
+    use synvelis_player::fixture::wav_pcm16;
+    use synvelis_render::{
+        OnePoleProc,
+        export::stems::{Stem, StemSet, export_stems},
+    };
+    let root = Scratch::new("stem-pdc");
+    let mut controller = ProjectController::new(
+        Project::new(ProjectId::new(1045), "stem-pdc"),
+        Box::new(CounterIdGenerator::new(1)),
+    );
+    let mut wav = wav_pcm16(2, RATE, SOURCE_FRAMES);
+    wav[44..].fill(0);
+    for channel in 0..2 {
+        let sample = 44 + 4 * 63 + 2 * channel;
+        wav[sample..sample + 2].copy_from_slice(&8192_i16.to_le_bytes());
+    }
+    let path = root.0.join("impulse.wav");
+    fs::write(&path, wav).unwrap();
+    let media_root = root.0.join("media");
+    let source = import_local(
+        &mut controller,
+        &ImportRequest {
+            path,
+            staging_root: root.0.join("staging"),
+            media_root: media_root.clone(),
+            resume: None,
+        },
+    )
+    .unwrap()
+    .commit
+    .source_id;
+    let mut host = StaticProcessorHost::new();
+    let mut reference = StaticProcessorHost::new();
+    let mut items = Vec::new();
+    for delay in [0, 7] {
+        let processor = add_branch(&mut controller, source);
+        let track = *controller.live().tracks.keys().next_back().unwrap();
+        let strip = controller.live().routing.strip_of_track(track).unwrap().id;
+        host.insert(processor, Box::new(OnePoleProc::new(0.0, delay, 2)));
+        reference.insert(processor, Box::new(OnePoleProc::new(0.0, delay, 2)));
+        items.push(Stem {
+            strip,
+            path: root.0.join(format!("stem_{delay}.wav")),
+            tail: TailPolicy::None,
+            expect_pcm: Some(Box::new(|pcm| {
+                pcm.len() == 2
+                    && pcm.iter().all(|ch| {
+                        ch.len() == 128
+                            && ch.iter().enumerate().all(|(i, v)| {
+                                v.to_bits() == if i == 63 { 0.25_f32.to_bits() } else { 0 }
+                            })
+                    })
+            })),
+        });
+    }
+    let snapshot = RenderSnapshot::freeze(&controller, media_root);
+    let mut req = request(&root.0, vec![]);
+    req.max_block = 64;
+    req.range_end = 128;
+    req.tail = Some(TailPolicy::None);
+    let master = export_with_host(
+        &snapshot,
+        &req,
+        OutputHooks {
+            expect_pcm: Some(Box::new(|pcm| {
+                pcm.len() == 2
+                    && pcm.iter().all(|ch| {
+                        ch.len() == 128
+                            && ch.iter().enumerate().all(|(i, v)| {
+                                v.to_bits() == if i == 63 { 0.5_f32.to_bits() } else { 0 }
+                            })
+                    })
+            })),
+            ..OutputHooks::default()
+        },
+        &ExportJob::new(),
+        &mut reference,
+    );
+    assert!(
+        matches!(master, ExportOutcome::Completed { .. }),
+        "{master:?}"
+    );
+    let delivery = export_stems(
+        &snapshot,
+        StemSet::freeze(&snapshot, req, items),
+        &ExportJob::new(),
+        Some(&mut host),
+    )
+    .unwrap();
+    assert!(delivery.complete());
+    assert_eq!(delivery.frames, 128);
+    assert_eq!(*controller.live(), snapshot.project);
+}

@@ -12,6 +12,7 @@
 //! shared manifests/blobs are re-verified fail-closed before
 //! registration ([`register_remote`]).
 
+pub mod attachment;
 pub mod gc;
 pub mod lookup;
 pub mod manifest;

@@ -11,6 +11,8 @@
 //! - `synvelis.render.cancel` / `synvelis.render.retry` /
 //!   `synvelis.render.inspect` — `args` is `{"job": <RenderJobKey>}`
 //!   (inspect also accepts an absent/empty object to list all jobs).
+//!   Displayed cancel/retry instead carry an exclusive `{"pin": ...}`
+//!   envelope. Never fall back to a fresh selection after a stale pin.
 //! - `synvelis.render.verify` / `attach` / `publish` / `remote` —
 //!   typed `Unavailable`: re-verification, manifest attach, the
 //!   share gate, and remote backends are separate gates, never
@@ -222,6 +224,35 @@ impl WorkspaceRenderDispatch {
     }
 
     fn job_control(&self, args: &Value, retry: bool) -> RenderDispatchOutcome {
+        if let Some(raw) = args.get("pin") {
+            let failure = |reason: &str| {
+                Self::outcome(
+                    RenderDispatchState::Failed {
+                        reason: reason.to_owned(),
+                    },
+                    None,
+                    None,
+                )
+            };
+            let Ok(pin) = serde_json::from_value::<crate::RenderJobPin>(raw.clone()) else {
+                return failure("invalid-render-job-pin");
+            };
+            if args != &serde_json::json!({"pin":pin}) {
+                return failure("invalid-render-job-pin");
+            }
+            let accepted = if retry {
+                self.scheduler
+                    .retry_displayed(&pin.key, pin.attempt, pin.state, &pin.manifests)
+            } else {
+                self.scheduler
+                    .cancel_displayed(&pin.key, pin.attempt, pin.state, &pin.manifests)
+            };
+            return match accepted {
+                Ok(true) => Self::outcome(RenderDispatchState::Dispatched, None, Some(raw.clone())),
+                Ok(false) => failure("stale-or-ineligible-render-job"),
+                Err(error) => Self::scheduler_error(&error),
+            };
+        }
         let key = match Self::decode_key(args) {
             Ok(k) => k,
             Err(o) => return o,

@@ -36,10 +36,26 @@ impl VcsObjectFormat {
     /// The object-id hex length for this format.
     #[must_use]
     pub const fn oid_len(self) -> usize {
+        self.provider_format().hex_len()
+    }
+
+    pub(super) const fn provider_format(self) -> ruviform_vcs::ObjectFormat {
         match self {
-            Self::Sha1 => 40,
-            Self::Sha256 => 64,
+            Self::Sha1 => ruviform_vcs::ObjectFormat::Sha1,
+            Self::Sha256 => ruviform_vcs::ObjectFormat::Sha256,
         }
+    }
+
+    /// Full provider hex shape, allowing either case and the all-zero sentinel.
+    #[must_use]
+    pub fn is_hex_oid(self, oid: &str) -> bool {
+        self.provider_format().is_hex(oid)
+    }
+
+    /// Full lowercase provider hex shape; does not prove object existence.
+    #[must_use]
+    pub fn is_canonical_oid(self, oid: &str) -> bool {
+        self.provider_format().is_canonical(oid)
     }
 
     /// The lowercase format label (`"sha1"` / `"sha256"`).
@@ -231,10 +247,7 @@ impl FixedVcsRevision {
     /// malformed) revision strings before touching the object store.
     #[must_use]
     pub fn oid_matches_format(&self, oid: &str) -> bool {
-        oid.len() == self.object_format.oid_len()
-            && oid
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        self.object_format.is_canonical_oid(oid)
     }
 }
 

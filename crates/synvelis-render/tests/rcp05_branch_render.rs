@@ -1285,3 +1285,196 @@ fn rcp05_adopt_is_single_cas_and_branch_pinned_reference_remains_resolvable() {
         matches!(evaluated(&after).0.outcome, LookupOutcome::EligibleExact { artifact: id } if id == artifact)
     );
 }
+
+mod late_attachment {
+    use super::{
+        ArtifactStore, BranchFixture, BranchId, BranchRenderProjectionRequest, CLIP_FRAMES,
+        ContentDigest, FrameInterval, InMemoryArtifactStore, PROJECT_ID, ProjectId, ProjectOp,
+        SCHEMA_VERSION, TrustScope, VariantSetId, audio_scope, base, branch_ref, publish_for,
+        render_fixture, request, resolved_parts, view,
+    };
+    use synvelis_project::snapshot::{FixedSnapshotLocator, SnapshotIdentity, SnapshotOrigin};
+    use synvelis_render::artifact::attachment::{Attachment, AttachmentSlot, AttachmentTarget};
+
+    fn identity(commit: &str) -> SnapshotIdentity {
+        SnapshotIdentity {
+            project_id: ProjectId::new(PROJECT_ID),
+            source: SnapshotOrigin::VcsCommitted,
+            locator: FixedSnapshotLocator::VcsCommitted {
+                repository_id: "fixture".into(),
+                fixed_revision: commit.into(),
+                project_path: "project.json".into(),
+            },
+            // Deliberately the same bytes for two different immutable commits.
+            digest: ContentDigest::sha256(b"same"),
+            schema_version: SCHEMA_VERSION,
+            projection_version: SCHEMA_VERSION,
+            capture_generation: 4,
+        }
+    }
+    fn target<'a>(
+        fixture: &'a BranchFixture,
+        set: VariantSetId,
+        branch: BranchId,
+        head: &'a SnapshotIdentity,
+        projection: &'a BranchRenderProjectionRequest<'a>,
+    ) -> AttachmentTarget<'a> {
+        AttachmentTarget {
+            controller: &fixture.controller,
+            branch: fixture.target(set, branch),
+            snapshot: head,
+            projection,
+        }
+    }
+
+    #[test]
+    fn fork_identity_is_not_permission_and_late_results_never_retarget() {
+        let (c, fx, _) = base();
+        let mut f = BranchFixture::new(c);
+        let fork = f.fork(audio_scope(fx.clip));
+        let set = fork.variant_set;
+        let rf = render_fixture(f.controller.live());
+        let span = FrameInterval::new(0, CLIP_FRAMES).unwrap();
+        let request_start = request(&rf, f.controller.live_revision(), span);
+        let mut store = InMemoryArtifactStore::new();
+        let mut slot = AttachmentSlot::default();
+        let head = identity("c");
+        let b = target(&f, set, fork.candidate, &head, &request_start);
+        let pin = slot.begin(&b, &store).unwrap().unwrap();
+        let before = view(&f, &store, set, fork.candidate, &request_start);
+        let (recipe, key) = resolved_parts(&before);
+        assert_eq!(pin.recipe_key(), key);
+        let (artifact, _) = publish_for(&mut store, key, recipe, None);
+        let adopted = target(&f, set, fork.adopted, &head, &request_start);
+        assert_eq!(
+            resolved_parts(&view(&f, &store, set, fork.adopted, &request_start)).1,
+            key
+        );
+        assert_eq!(
+            slot.attach(&pin, &adopted, artifact, &mut store).unwrap(),
+            Attachment::Stale
+        );
+        let next = identity("d");
+        let moved = target(&f, set, fork.candidate, &next, &request_start);
+        assert_eq!(
+            slot.attach(&pin, &moved, artifact, &mut store).unwrap(),
+            Attachment::Stale
+        );
+        assert_eq!((head.clone(), next), (identity("c"), identity("d")));
+        f.edit(
+            set,
+            fork.candidate,
+            ProjectOp::SetClipMuted {
+                clip_id: fx.clip,
+                muted: true,
+            },
+        );
+        let current = request(&rf, f.controller.live_revision(), span);
+        let changed = target(&f, set, fork.candidate, &head, &current);
+        assert_eq!(
+            slot.attach(&pin, &changed, artifact, &mut store).unwrap(),
+            Attachment::Stale
+        );
+        assert_eq!(store.references(&artifact).unwrap().len(), 0);
+        assert_eq!(
+            resolved_parts(&view(&f, &store, set, fork.adopted, &current)).1,
+            key
+        );
+    }
+    #[test]
+    fn latest_attempt_rechecks_access_and_a_release_cannot_be_undone_by_replay() {
+        let (c, fx, _) = base();
+        let mut f = BranchFixture::new(c);
+        let fork = f.fork(audio_scope(fx.clip));
+        let (set, branch) = (fork.variant_set, fork.candidate);
+        let rf = render_fixture(f.controller.live());
+        let mut req = request(
+            &rf,
+            f.controller.live_revision(),
+            FrameInterval::new(0, CLIP_FRAMES).unwrap(),
+        );
+        let mut store = InMemoryArtifactStore::new();
+        let mut slot = AttachmentSlot::default();
+        let head = identity("c");
+        let b = target(&f, set, branch, &head, &req);
+        let stale = slot.begin(&b, &store).unwrap().unwrap();
+        let pin = slot.begin(&b, &store).unwrap().unwrap();
+        let before = view(&f, &store, set, branch, &req);
+        let (recipe, key) = resolved_parts(&before);
+        let (artifact, _) = publish_for(&mut store, key, recipe, None);
+        assert_eq!(
+            slot.attach(&stale, &b, artifact, &mut store).unwrap(),
+            Attachment::Stale
+        );
+        assert_eq!(
+            slot.attach(&pin, &b, artifact, &mut store).unwrap(),
+            Attachment::Attached
+        );
+        assert_eq!(
+            slot.attach(&pin, &b, artifact, &mut store).unwrap(),
+            Attachment::Duplicate
+        );
+        assert_eq!(store.references(&artifact).unwrap().len(), 1);
+        store
+            .release_reference(&artifact, &branch_ref(set, branch))
+            .unwrap();
+        assert_eq!(
+            slot.attach(&pin, &b, artifact, &mut store).unwrap(),
+            Attachment::Stale
+        );
+        req.trust_scope = TrustScope::Shared;
+        let shared = target(&f, set, branch, &head, &req);
+        let fresh = slot.begin(&shared, &store).unwrap().unwrap();
+        assert_eq!(
+            slot.attach(&fresh, &shared, artifact, &mut store).unwrap(),
+            Attachment::Ineligible
+        );
+        slot.cancel();
+        assert_eq!(
+            slot.attach(&fresh, &shared, artifact, &mut store).unwrap(),
+            Attachment::Stale
+        );
+    }
+
+    #[test]
+    fn display_only_revision_reuses_recipe_but_requires_new_authority() {
+        let (controller, fx, _) = base();
+        let mut fixture = BranchFixture::new(controller);
+        let fork = fixture.fork(audio_scope(fx.clip));
+        let (set, branch) = (fork.variant_set, fork.candidate);
+        let rf = render_fixture(fixture.controller.live());
+        let span = FrameInterval::new(0, CLIP_FRAMES).unwrap();
+        let req = request(&rf, fixture.controller.live_revision(), span);
+        let head = identity("original");
+        let mut slot = AttachmentSlot::default();
+        let mut store = InMemoryArtifactStore::new();
+        let first = target(&fixture, set, branch, &head, &req);
+        let stale = slot.begin(&first, &store).unwrap().unwrap();
+        let before = view(&fixture, &store, set, branch, &req);
+        let (recipe, key) = resolved_parts(&before);
+        let (artifact, _) = publish_for(&mut store, key, recipe, None);
+        super::apply(
+            &mut fixture.controller,
+            ProjectOp::SetProjectName {
+                name: "new display title".into(),
+            },
+        );
+        let updated = request(&rf, fixture.controller.live_revision(), span);
+        let current = target(&fixture, set, branch, &head, &updated);
+        assert_eq!(
+            slot.attach(&stale, &current, artifact, &mut store).unwrap(),
+            Attachment::Stale
+        );
+        let fresh = slot.begin(&current, &store).unwrap().unwrap();
+        assert_eq!(fresh.recipe_key(), key);
+        assert_eq!(
+            slot.attach(&fresh, &current, artifact, &mut store).unwrap(),
+            Attachment::Attached
+        );
+        store.quarantine(&artifact, "late corrupt report");
+        assert_eq!(
+            slot.attach(&fresh, &current, artifact, &mut store).unwrap(),
+            Attachment::Ineligible
+        );
+    }
+}
