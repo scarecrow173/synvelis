@@ -520,6 +520,12 @@ pub struct Project {
     /// v14→v15 migration is a pass-through (see `crate::migration`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub render_policy: Option<serde_json::Value>,
+    /// Authored timeline points and regions. Missing in v17 and earlier.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub cues: BTreeMap<crate::id::CueId, crate::cue::CueV1>,
+    /// Optional reference-only picture lane, never lowered as audible clips.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<crate::picture::PictureEditV1>,
 }
 
 impl Project {
@@ -563,6 +569,8 @@ impl Project {
             plugin_instances: crate::plugin_instance::PluginInstanceIdentities::default(),
             variant_sets: BTreeMap::new(),
             render_policy: None,
+            cues: BTreeMap::new(),
+            picture: None,
         }
     }
 
@@ -590,7 +598,11 @@ impl Project {
     pub fn validate_references(&self) -> Result<(), Error> {
         // The persisted tempo map must compile — a malformed map would
         // silently strand every musical-time consumer.
-        crate::tempo::TickTimeMapping::new(&self.tempo_map)?;
+        let mapping = crate::tempo::TickTimeMapping::new(&self.tempo_map)?;
+        self.validate_cues(&mapping)?;
+        if let Some(picture) = &self.picture {
+            picture.validate(self)?;
+        }
         // PPQN coherence (issue #125): the project setting and the
         // tempo map's tick context must agree and stay inside the SMF
         // 15-bit selectable range — a snapshot that splits them gives
@@ -1081,6 +1093,7 @@ impl Project {
         fold!(max, self.tracks);
         fold!(max, self.lanes);
         fold!(max, self.clips);
+        fold!(max, self.cues);
         fold!(max, self.notes);
         fold!(max, self.assets);
         fold!(max, self.sources);

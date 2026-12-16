@@ -44,7 +44,46 @@ impl RenderSnapshot {
     /// never mutate the project or push an operation onto undo/redo.
     #[must_use]
     pub fn freeze(controller: &ProjectController, media_root: impl Into<PathBuf>) -> Self {
-        let project = controller.live().clone();
+        Self::from_projection(controller, controller.live().clone(), media_root.into())
+    }
+
+    /// Freeze the same verified projection that playback accepts. The
+    /// original controller is not edited. Both original and derived
+    /// content identities are recorded alongside the live revision.
+    ///
+    /// # Errors
+    /// Rejects stale authorization, changed inputs or a damaged proxy.
+    pub fn freeze_stretched(
+        controller: &ProjectController,
+        media_root: impl Into<PathBuf>,
+        receipt: &synvelis_player::proxy::StretchReceipt,
+    ) -> Result<Self, synvelis_player::proxy::ProxyError> {
+        let root = media_root.into();
+        let project = receipt.adopt(controller, &root)?;
+        Ok(Self::from_projection(controller, project, root))
+    }
+
+    /// Freeze an explicit sample-rate conversion without overwriting
+    /// the authored source, revision, placement or original controller.
+    ///
+    /// # Errors
+    /// Rejects a stale revision, mismatched clip or damaged proxy.
+    pub fn freeze_resampled(
+        controller: &ProjectController,
+        media_root: impl Into<PathBuf>,
+        clip: synvelis_project::ClipId,
+        receipt: &synvelis_player::proxy::RateConversionReceipt,
+    ) -> Result<Self, synvelis_player::proxy::ProxyError> {
+        let root = media_root.into();
+        let project = receipt.adopt(controller, clip, &root)?;
+        Ok(Self::from_projection(controller, project, root))
+    }
+
+    fn from_projection(
+        controller: &ProjectController,
+        project: Project,
+        media_root: PathBuf,
+    ) -> Self {
         Self {
             ids: SnapshotIds {
                 live_revision: controller.live_revision(),
@@ -57,7 +96,7 @@ impl RenderSnapshot {
                     .collect(),
             },
             project,
-            media_root: media_root.into(),
+            media_root,
         }
     }
 }

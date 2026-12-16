@@ -83,7 +83,7 @@ pub struct CapabilityEvidence {
     pub total_latency: u64,
     /// Tail classification actually rendered.
     pub tail_evidence: TailEvidence,
-    /// io-wav container facts (single-stream, no RF64/BWF).
+    /// True only for explicit RF64 delivery, not general BWF support.
     pub wav_rf64: bool,
     /// Whether `ChannelLayout::Custom` output is writable.
     pub wav_custom_layouts: bool,

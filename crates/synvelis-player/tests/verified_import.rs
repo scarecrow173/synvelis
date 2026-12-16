@@ -697,3 +697,112 @@ fn crc32_fold_source_still_resolves() {
     )
     .unwrap();
 }
+
+// Reuse the ALIB-06 loopback fixture including its ephemeral TLS CA.
+// This module deliberately exposes extra helpers for other test suites.
+#[allow(dead_code)]
+#[path = "../../synvelis-library/tests/common/webdav_fixture.rs"]
+mod webdav_fixture;
+
+fn webdav_import_chain(replaced: bool) {
+    use sha2::{Digest, Sha256};
+    use std::sync::Arc;
+    use synvelis_library::{TlsTrust, WebDavConfig, WebDavProvider, WebDavUrl};
+    use webdav_fixture::{MockResponse, MockTlsServer, file_props, propfind_response};
+    let root = scratch("https-audio");
+    let wav = root.join("in.wav");
+    let bytes = write_fixture(&wav, 2, 48_000, 4_800).unwrap();
+    let expected = Sha256::digest(&bytes);
+    fs::remove_file(wav).unwrap();
+    let count = Arc::new(AtomicU64::new(0));
+    let observe = Arc::clone(&count);
+    let server = MockTlsServer::start(Arc::new(move |req| {
+        let tag = "\"recording-v1\"";
+        if req.method == "PROPFIND" {
+            return propfind_response(
+                "/a.wav",
+                &[("/a.wav", &file_props(bytes.len() as u64, Some(tag)))],
+            );
+        }
+        assert_eq!(req.method, "GET");
+        assert_eq!(req.header("if-match"), Some(tag));
+        observe.fetch_add(1, Ordering::SeqCst);
+        if replaced {
+            return 412.into();
+        }
+        MockResponse::new(200)
+            .header("etag", tag)
+            .header("content-length", &bytes.len().to_string())
+            .body(bytes.clone())
+    }));
+    let provider_id = ProviderId::new(90);
+    let provider = WebDavProvider::new(
+        provider_id,
+        WebDavConfig::new(WebDavUrl::parse(&server.url()).unwrap()),
+    )
+    .unwrap();
+    let mut context = cx();
+    context.tls = Some(TlsTrust::from_pem(&server.trust_pem()).unwrap());
+    let pin = provider
+        .pin(
+            &RemoteAssetRef {
+                provider: provider_id,
+                locator: OpaqueLocator::new("/a.wav").unwrap(),
+            },
+            &context,
+        )
+        .unwrap();
+    let mut c = controller();
+    let target = clip_target(&mut c);
+    let before = c.live().clone();
+    let revision = c.live_revision();
+    let result = import_verified_pinned(
+        &mut c,
+        &provider,
+        PinnedVerifiedImportRequest {
+            pin,
+            staging_root: root.join("staging"),
+            media_root: root.join("media"),
+            target: Some(target),
+            import_id: None,
+        },
+        &context,
+    );
+    drop(provider);
+    drop(context);
+    drop(server);
+    assert_eq!(count.load(Ordering::SeqCst), 1);
+    if replaced {
+        assert!(
+            matches!(result,Err(VerifiedImportError::Import(LibImportError::Provider(e))) if e.kind()==ProviderErrorKind::PreconditionFailed)
+        );
+        assert_eq!(c.live_revision(), revision);
+        assert_eq!(c.live(), &before);
+    } else {
+        let result = result.unwrap();
+        assert_eq!(result.media.digest, format!("sha256:{expected:x}"));
+        let source_id = result.import.commit.source_id;
+        let mut store = DirectoryBundleStore::create(root.join("bundle")).unwrap();
+        c.save(&mut store).unwrap();
+        let mut reloaded = controller();
+        reloaded.load(&store).unwrap();
+        assert_eq!(
+            reloaded.live().sources[&source_id].state,
+            SourceState::Verified
+        );
+        let pcm = play(reloaded.live(), &root.join("media"), source_id);
+        assert!(pcm.iter().all(|p| p.len() == 1536));
+        assert_window_pcm(&pcm);
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn webdav_https_conditional_read_to_verified_offline_pcm() {
+    webdav_import_chain(false);
+}
+
+#[test]
+fn webdav_https_changed_revision_refuses_before_project_commit() {
+    webdav_import_chain(true);
+}

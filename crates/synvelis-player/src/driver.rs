@@ -48,8 +48,8 @@ pub enum DriverState {
 /// When prefetch producers pump relative to blocks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PumpPolicy {
-    /// Pump every producer once every `n`-th block (`0` = never —
-    /// deterministic underrun).
+    /// Pump every streaming producer once every `n`-th block (`0` =
+    /// never). Cached periods do not require streaming.
     Every(u64),
 }
 
@@ -68,6 +68,8 @@ pub struct PlayReport {
 /// the previously published plan (if any) stays live.
 #[derive(Debug)]
 pub enum ActivateError {
+    /// The complete loop period cannot be verified and cached.
+    InvalidLoop(NodeId),
     /// `GraphProject::prepare` rejected the spec.
     Validation(PrepareError),
     /// The typed compiler rejected the validated graph.
@@ -88,6 +90,7 @@ pub enum ActivateError {
 impl fmt::Display for ActivateError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::InvalidLoop(id) => write!(f, "cannot prepare loop for node {id}"),
             Self::Validation(e) => write!(f, "graph validation failed: {e}"),
             Self::Compile(e) => write!(f, "graph compile failed: {e}"),
             Self::Publish(e) => write!(f, "graph publish failed: {e}"),
@@ -702,8 +705,8 @@ impl HeadlessDriver {
     ///
     /// # Errors
     /// [`ActivateError`] — the attempted revision is recorded on the
-    /// project either way, except [`ActivateError::UnmatchedAttached`]
-    /// which returns before `prepare` and records nothing.
+    /// project either way, except for pre-staging failures (invalid
+    /// loop, unmatched attachment or refused boundary session).
     ///
     /// # Panics
     /// When the graph project fails to expose the plan it just
@@ -739,30 +742,36 @@ impl HeadlessDriver {
         let mut nonces = Vec::with_capacity(lowered.playbacks.len());
         let mut drains = Vec::with_capacity(lowered.playbacks.len());
         for (binding, mut clip) in lowered.playbacks.iter().zip(prepared) {
+            let loop_pcm = crate::loop_audio::LoopPcm::for_binding(binding, &mut clip)
+                .map_err(ActivateError::InvalidLoop)?;
             let stat = Arc::new(PlaybackStats::default());
             let nonce = Arc::new(AtomicU64::new(0));
             let drain = Arc::new(AtomicU64::new(0));
             pending.insert(
                 binding.node_id,
-                Box::new(ClipPlayer::new(
-                    clip.consumer,
-                    binding.window,
-                    binding.fade,
-                    ClipSync {
-                        clock: Arc::clone(&self.clock),
-                        pending_seek: Arc::clone(&nonce),
-                        drain: Arc::clone(&drain),
-                    },
-                    Arc::clone(&stat),
-                    self.engine.block_frames,
-                    clip.canonical.layout.channels() as usize,
-                )),
+                Box::new(
+                    ClipPlayer::new(
+                        clip.consumer,
+                        binding.window,
+                        binding.fade,
+                        ClipSync {
+                            clock: Arc::clone(&self.clock),
+                            pending_seek: Arc::clone(&nonce),
+                            drain: Arc::clone(&drain),
+                        },
+                        Arc::clone(&stat),
+                        self.engine.block_frames,
+                        clip.canonical.layout.channels() as usize,
+                    )
+                    .with_loop(loop_pcm),
+                ),
             );
             stats.push((binding.content, stat));
-            if clip
-                .handle
-                .seek(SourceFrame(binding.window.source_start))
-                .is_ok()
+            if binding.loop_window.is_none()
+                && clip
+                    .handle
+                    .seek(SourceFrame(binding.window.source_start))
+                    .is_ok()
             {
                 nonce.fetch_add(1, Ordering::Relaxed);
             }
@@ -954,7 +963,10 @@ impl HeadlessDriver {
         for index in 0..blocks as u64 {
             let PumpPolicy::Every(n) = policy;
             if n > 0 && index % n == 0 {
-                for producer in &mut self.producers {
+                for (binding, producer) in self.bindings.iter().zip(&mut self.producers) {
+                    if binding.loop_window.is_some() {
+                        continue;
+                    }
                     // One `pump` emits at most one item — drive until the
                     // producer idles so markers and decoded blocks both
                     // reach the ring (bounded for determinism).
@@ -1122,6 +1134,9 @@ impl HeadlessDriver {
         }
         self.cursor = engine_frame;
         for (index, binding) in self.bindings.iter().enumerate() {
+            if binding.loop_window.is_some() {
+                continue;
+            }
             let w = binding.window;
             let target = if engine_frame < w.engine_start {
                 w.source_start

@@ -571,7 +571,9 @@ pub struct ComparisonSpec {
 /// leaf — a render-policy-only difference that reported
 /// `Equal`/`Complete` under v4 now reports `Different`. Same
 /// `ComparisonKey` collision argument.
-pub const DIFF_POLICY_VERSION: u32 = 5;
+/// v6 includes authored cue identities, bounds and provenance in Project.
+/// v7 adds the ordered reference picture and immutable stream pins.
+pub const DIFF_POLICY_VERSION: u32 = 7;
 
 impl ComparisonSpec {
     /// A spec comparing `before` → `after` over all domains.

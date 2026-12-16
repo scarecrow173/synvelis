@@ -14,6 +14,7 @@ pub mod apply;
 pub mod comp;
 pub mod control;
 pub mod controller;
+pub mod cue;
 pub mod diff;
 pub mod error;
 pub mod host_param;
@@ -24,6 +25,7 @@ pub mod midi_comp;
 pub(crate) mod migration;
 pub mod monitoring_data;
 pub mod ops;
+pub mod picture;
 pub mod placement;
 pub mod plugin_instance;
 pub mod plugin_state;
@@ -42,6 +44,7 @@ pub mod routing_build;
 pub mod routing_tx;
 pub mod smf;
 pub mod snapshot;
+pub mod spot;
 pub mod store;
 pub mod tempo;
 pub mod time;
@@ -80,7 +83,7 @@ pub use host_param::{
 };
 pub use id::{
     AssetId, AutomationLaneId, BranchId, BusId, CaptureSegmentId, CaptureStreamId, ChainId, ClipId,
-    ClockEpochId, CompId, CompRegionId, CompTransitionId, CounterIdGenerator, IdGenerator,
+    ClockEpochId, CompId, CompRegionId, CompTransitionId, CounterIdGenerator, CueId, IdGenerator,
     ImportId, LaneId, MidiCompRegionId, ModulationAssignmentId, ModulationSourceId, NoteId,
     ParameterTargetId, ProcessorId, ProjectId, RecordingPassId, RecordingSessionId,
     RoutingConnectionId, SemanticPortId, SendId, SourceId, StripId, TakeGroupId, TakeId, TrackId,
