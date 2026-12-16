@@ -9,7 +9,7 @@ use ruviform_media_io::{AudioFrame, Encoder, Frame, Muxer};
 use std::io::{Seek, SeekFrom, Write};
 use synvelis_player::lowering::EngineConfig;
 
-fn profile() -> (ExportRequest, Delivery, WireEncoder, WavOutputSpec) {
+fn profile(container: Container) -> (ExportRequest, Delivery, WireEncoder, WavOutputSpec) {
     let request = ExportRequest {
         engine: EngineConfig {
             sample_rate: 48000,
@@ -31,7 +31,7 @@ fn profile() -> (ExportRequest, Delivery, WireEncoder, WavOutputSpec) {
     };
     let recipe = DeliveryRecipe {
         broadcast: BroadcastOptions {
-            container: Container::Rf64,
+            container,
             time_reference: Some(7),
         },
         quantization: DeliveryQuantization::TpdfV1 { seed: 0 },
@@ -69,7 +69,7 @@ fn audio(samples: &[f32]) -> Frame {
 
 #[test]
 fn tpdf_rejects_nonfinite_without_advancing_and_saturates_exactly_once() {
-    let (_, d, mut enc, _) = profile();
+    let (_, d, mut enc, _) = profile(Container::Rf64);
     for v in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
         assert!(enc.send_frame(audio(&[v, 0.])).is_err());
         assert!(enc.receive_packet().unwrap().is_none());
@@ -98,37 +98,83 @@ fn tpdf_rejects_nonfinite_without_advancing_and_saturates_exactly_once() {
     assert!(enc.send_frame(audio(&[0., 0.])).is_err());
 }
 
+fn staged_delivery(
+    container: Container,
+    mutate: Option<(u64, u8)>,
+) -> (
+    ExportRequest,
+    Delivery,
+    ruviform_io_file::SealedFile,
+    OutputFacts,
+) {
+    let (req, delivery, mut encoder, spec) = profile(container);
+    let mut stage = StagedFile::create(&req.destination).unwrap();
+    {
+        let mut mux = WavMuxer::with_options(
+            &mut stage,
+            &[spec.stream_info()],
+            delivery.recipe.broadcast.options(),
+        )
+        .unwrap();
+        encoder.send_frame(audio(&[0.; 6])).unwrap();
+        encoder.drain().unwrap();
+        mux.write_packet(encoder.receive_packet().unwrap().unwrap())
+            .unwrap();
+        mux.finalize().unwrap();
+    }
+    if let Some((offset, value)) = mutate {
+        stage.seek(SeekFrom::Start(offset)).unwrap();
+        stage.write_all(&[value]).unwrap();
+    }
+    let facts = OutputFacts {
+        sample_rate: spec.sample_rate,
+        layout: spec.layout,
+        frames_emitted: 3,
+        range_start: 0,
+        range_end_with_tail: 3,
+    };
+    (req, delivery, stage.seal(), facts)
+}
+
 #[test]
 fn sealed_rf64_mismatch_never_produces_evidence() {
     for pos in [28u64, 36, 418, 690] {
-        let (req, d, mut encoder, spec) = profile();
-        let mut stage = StagedFile::create(&req.destination).unwrap();
-        {
-            let mut mux = WavMuxer::with_options(
-                &mut stage,
-                &[spec.stream_info()],
-                d.recipe.broadcast.options(),
-            )
-            .unwrap();
-            encoder.send_frame(audio(&[0.; 6])).unwrap();
-            encoder.drain().unwrap();
-            mux.write_packet(encoder.receive_packet().unwrap().unwrap())
-                .unwrap();
-            mux.finalize().unwrap();
-        }
-        stage.seek(SeekFrom::Start(pos)).unwrap();
-        stage.write_all(&[0x7f]).unwrap();
-        let mut sealed = stage.seal();
-        let facts = OutputFacts {
-            sample_rate: spec.sample_rate,
-            layout: spec.layout,
-            frames_emitted: 3,
-            range_start: 0,
-            range_end_with_tail: 3,
-        };
+        let (req, d, mut sealed, facts) = staged_delivery(Container::Rf64, Some((pos, 0x7f)));
         assert!(d.verify(&mut sealed, &facts).is_err(), "mutated {pos}");
         assert!(d.evidence().is_none());
         sealed.abort().unwrap();
         assert!(!req.destination.exists());
     }
+}
+
+#[test]
+fn sealed_classic_and_rf64_reject_unapproved_bext_bytes() {
+    let mut admitted = Vec::new();
+    for (container, body) in [(Container::Classic, 44u64), (Container::Rf64, 80)] {
+        let (req, delivery, mut sealed, facts) = staged_delivery(container, None);
+        let verified = delivery.verify(&mut sealed, &facts);
+        let evidenced = delivery.evidence().is_some();
+        sealed.abort().unwrap();
+        assert!(!req.destination.exists());
+        assert!(verified.is_ok(), "{container:?}: {verified:?}");
+        assert!(evidenced);
+
+        // Change either a description byte or a reserved byte without
+        // altering the chunk size, time, version, or any PCM byte.
+        for field in [0, 500] {
+            let (req, delivery, mut sealed, facts) =
+                staged_delivery(container, Some((body + field, b'x')));
+            let verified = delivery.verify(&mut sealed, &facts).is_ok();
+            let evidenced = delivery.evidence().is_some();
+            sealed.abort().unwrap();
+            assert!(!req.destination.exists());
+            if verified || evidenced {
+                admitted.push((container, field, verified, evidenced));
+            }
+        }
+    }
+    assert!(
+        admitted.is_empty(),
+        "unapproved bext byte accepted: {admitted:?}"
+    );
 }
