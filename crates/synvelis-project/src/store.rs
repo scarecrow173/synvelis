@@ -34,6 +34,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::{controller::ProjectRevision, error::Error, id::ProjectId, project::Project};
 
+/// Read-only project media root observations for a local bundle.
+pub mod raw_asset_roots;
+
 /// The schema version this build writes. Reading accepts every version
 /// reachable through `crate::migration`'s ordered step registry.
 /// v2 adds `Project::control` (the issue-#40 Parameter Control Model);
