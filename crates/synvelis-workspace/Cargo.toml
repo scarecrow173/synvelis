@@ -25,6 +25,7 @@ ruviform-plugin-core.workspace = true
 ruviform-rt.workspace = true
 ruviform-viz.workspace = true
 ruviform-graph.workspace = true
+ruviform-audio-analysis = { git = "https://github.com/scarecrow173/ruviform.git" }
 ruviform-audio-core.workspace = true
 
 [dev-dependencies]

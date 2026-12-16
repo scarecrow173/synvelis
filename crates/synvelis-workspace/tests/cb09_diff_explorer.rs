@@ -2214,3 +2214,35 @@ fn cb09_engine_adopt_rejects_typed() {
         ))
     ));
 }
+
+#[test]
+fn audition_never_follows_a_recycled_branch_revision() {
+    let scope = scope_for(0);
+    let authority = authority_for(&scope);
+    let input = input_for(&scope, authority.clone());
+    let mut state = VariantDiffViewState {
+        audition: Some(pin(2, 2)),
+        ..Default::default()
+    };
+    let view = project_variant_diff(&input, &state);
+    assert!(!view.branches[1].auditioning);
+    let old = VariantDiffViewAction::SetAudition {
+        branch: Some(pin(2, 2)),
+    };
+    assert_eq!(
+        apply_variant_diff_action(&mut state, &view, &authority, &old),
+        Err(VariantDiffReject::StaleRevision)
+    );
+    let current = VariantDiffViewAction::SetTarget {
+        target: VariantDiffTarget {
+            variant_set: VariantSetId::new(SET),
+            left: pin(1, 1),
+            right: pin(2, 1),
+        },
+    };
+    assert_eq!(
+        apply_variant_diff_action(&mut state, &view, &authority, &current),
+        Ok(None)
+    );
+    assert!(state.audition.is_none());
+}

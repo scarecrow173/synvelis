@@ -268,7 +268,8 @@ define_id!(
 
 define_id!(
     /// Stable id of a project point or region.
-    CueId, "cue"
+    CueId,
+    "cue"
 );
 
 /// Source of fresh stable-ID raw values. Injected into

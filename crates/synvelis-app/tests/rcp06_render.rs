@@ -173,18 +173,30 @@ fn decode_view_local_and_domain_commands() {
             index: 0
         }))
     );
-    assert_eq!(
-        decode_render_command(RCP_RENDER_TARGET, "job-control", &json!({ "op": "cancel" })),
-        Some(RenderCommand::JobControl {
-            op: synvelis_workspace::JobControlOp::Cancel
-        })
-    );
-    assert_eq!(
-        decode_render_command(RCP_RENDER_TARGET, "job-control", &json!({ "op": "retry" })),
-        Some(RenderCommand::JobControl {
-            op: synvelis_workspace::JobControlOp::Retry
-        })
-    );
+    for op in ["cancel", "retry", "attach", "verify"] {
+        let params = job_params(op);
+        assert!(matches!(
+            decode_render_command(RCP_RENDER_TARGET, "job-control", &params),
+            Some(RenderCommand::JobControl { .. })
+        ));
+        let (capability, args) = decode_render_command(RCP_RENDER_TARGET, "job-control", &params)
+            .unwrap()
+            .job_gateway_request()
+            .unwrap();
+        assert_eq!(capability, format!("synvelis.render.{op}"));
+        assert_eq!(args, json!({"pin":params["pin"]}));
+        // The former row-only action must not bind to a later selection.
+        assert_eq!(
+            decode_render_command(RCP_RENDER_TARGET, "job-control", &json!({ "op": op })),
+            None
+        );
+        let mut extra = params.clone();
+        extra["pin"]["key"]["unexpected"] = json!(true);
+        assert_eq!(
+            decode_render_command(RCP_RENDER_TARGET, "job-control", &extra),
+            None
+        );
+    }
     assert_eq!(
         decode_render_command(
             RCP_RENDER_TARGET,
@@ -250,9 +262,7 @@ fn view_local_command_applies_to_state_only() {
     );
     apply_render_view_command(
         &mut state,
-        &RenderCommand::JobControl {
-            op: synvelis_workspace::JobControlOp::Cancel,
-        },
+        &decode_render_command(RCP_RENDER_TARGET, "job-control", &job_params("cancel")).unwrap(),
     );
     assert_eq!(state.selected_boundary, Some(2));
     assert_eq!(state.selected_job, None);
@@ -476,4 +486,25 @@ fn populated_status_state_mounts_without_spec_errors() {
         mount_render_status_view(&alloc, instance(94), &state).expect("populated mounts");
     let text = spec_text(&render_status_screen_spec(&state));
     assert!(text.contains("draft policy edits pending"));
+}
+
+fn job_params(op: &str) -> serde_json::Value {
+    let digest = synvelis_project::ContentDigest::sha256(&[42; 32]);
+    json!({
+        "op": op,
+        "pin": {
+            "key": {
+                "snapshot_locator":"saved|p|head",
+                "snapshot_digest":digest,
+                "recipe_keys":[],
+                "purpose":{"kind":"selection"},
+                "policy_resolution":digest,
+                "action":"synvelis.render.request",
+                "grant":null
+            },
+            "attempt":1,
+            "state":"rendering",
+            "manifests":[]
+        }
+    })
 }

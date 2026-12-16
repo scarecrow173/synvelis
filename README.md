@@ -114,6 +114,8 @@ mise run setup
 
 `mise run setup` はAPM依存関係の復元、`prek`のフック導入、リポジトリローカルのGit LFS設定を行います。必要に応じて、`mise exec -- prek run --all-files` で設定済みのフックを実行できます。
 
+`mise run dev-ui` は GPUI 版を起動し、`mise run build-app` は `synvelis-native` をリリースビルドします。どちらも TypeScript のビルドは不要です。
+
 [Rust クレート](crates/)・[UI](ui/)・[開発と検証](POLICIES.md)・[実行タスク](mise.toml) を参照してください。
 
 ## License and name
