@@ -737,6 +737,14 @@ pub struct LibraryViewModel {
     registry: Arc<ProviderRegistry>,
     principal: PrincipalId,
     state: LibraryViewState,
+    // Issued by the owning LibraryViews; None permanently disables
+    // positional selection if this epoch or revision space is exhausted.
+    model_epoch: u64,
+    listing_revision: Option<u64>,
+    // Only the producer of the visible surface may complete it. An epoch
+    // is the app ledger's request sequence (never a row index or UI key).
+    preview_asset: Option<RemoteAssetRef>,
+    preview_epoch: Option<u64>,
     /// The Inspector pin is evidence for an explicit locator, not for
     /// whichever entry happens to be selected. Provider changes clear it.
     pin_locator: Option<String>,
@@ -764,6 +772,10 @@ impl LibraryViewModel {
             registry,
             principal,
             state: LibraryViewState::default(),
+            model_epoch: 0,
+            listing_revision: Some(0),
+            preview_asset: None,
+            preview_epoch: None,
             pin_locator: None,
             preview_cancel: synvelis_library::CancellationToken::new(),
             pending_import: None,
@@ -1004,6 +1016,25 @@ impl LibraryViewModel {
         }
     }
 
+    fn invalidate_listing(&mut self) {
+        self.listing_revision = self.listing_revision.and_then(|n| n.checked_add(1));
+    }
+
+    fn selection_target(&self) -> Option<TableSelectionSpec> {
+        self.listing_revision.map(|revision| TableSelectionSpec {
+            target: format!(
+                "synvelis.library.entries.v1:{}:{revision}",
+                self.model_epoch
+            ),
+        })
+    }
+
+    fn reset_preview(&mut self) {
+        self.preview_asset = None;
+        self.preview_epoch = None;
+        self.state.preview = PreviewUiState::Idle;
+    }
+
     fn provider_select(&mut self, provider: &str) {
         match ProviderId::from_tagged(provider) {
             Ok(id) => {
@@ -1018,6 +1049,7 @@ impl LibraryViewModel {
                 self.state.provider = Some(provider.to_string());
                 // Provider switch invalidates browse/selection/preview
                 // surfaces — cursors and pins are provider-bound.
+                self.invalidate_listing();
                 self.state.entries.clear();
                 self.state.next_cursor = None;
                 self.state.coverage = None;
@@ -1026,7 +1058,7 @@ impl LibraryViewModel {
                 self.state.stat = None;
                 self.pin_locator = None;
                 self.state.pin = PinUiState::Idle;
-                self.state.preview = PreviewUiState::Idle;
+                self.reset_preview();
                 self.state.drag = DragUiState::Idle;
                 self.state.scope_locator = None;
                 // The pending intent's pin belongs to the old provider
@@ -1158,6 +1190,7 @@ impl LibraryViewModel {
     }
 
     fn apply_page(&mut self, page: BrowsePage, append: bool) {
+        self.invalidate_listing();
         if !append {
             self.state.entries.clear();
         }
@@ -1188,6 +1221,7 @@ impl LibraryViewModel {
             return;
         }
         self.state.scope_locator = Some(locator.to_string());
+        self.invalidate_listing();
         // A scope change makes the current listing wrong-label data —
         // drop it up front so a failed re-list shows empty+fault,
         // never old-scope rows under the new scope.
@@ -1241,6 +1275,7 @@ impl LibraryViewModel {
     }
 
     fn search_clear(&mut self) {
+        self.invalidate_listing();
         self.state.search_text = None;
         // Same wrong-label rule as `browse.scope`: search rows must
         // not linger under the browse-mode label if the re-list fails.
@@ -1255,6 +1290,9 @@ impl LibraryViewModel {
             if self.pin_locator.as_deref() != Some(locator) {
                 self.pin_locator = None;
                 self.state.pin = PinUiState::Idle;
+            }
+            if self.preview_asset.as_ref().map(|a| a.locator.as_str()) != Some(locator) {
+                self.reset_preview();
             }
             self.state.selected_locator = Some(locator.to_string());
             self.entry_stat(locator);
@@ -1328,6 +1366,7 @@ impl LibraryViewModel {
     }
 
     fn preview_plan(&mut self, locator: &str, allow_full_object: bool) {
+        self.reset_preview();
         let _ = allow_full_object; // plan is consent-neutral; fetch re-checks
         let Ok(provider) = self.provider() else {
             return;
@@ -1341,6 +1380,7 @@ impl LibraryViewModel {
         // a plain provider call — it must not carry the fetch cancel
         // token (a cancelled earlier fetch would poison every later
         // plan's size hint).
+        self.preview_asset = Some(asset.clone());
         let caps = provider.capabilities(Some(&asset));
         if !caps.preview.is_supported() {
             self.state.preview = PreviewUiState::Failed {
@@ -1367,6 +1407,7 @@ impl LibraryViewModel {
     }
 
     fn preview_fetch(&mut self, locator: &str, allow_full_object: bool) {
+        self.reset_preview();
         self.preview_cancel = synvelis_library::CancellationToken::new();
         let Ok(provider) = self.provider() else {
             self.state.preview = PreviewUiState::Failed {
@@ -1387,6 +1428,7 @@ impl LibraryViewModel {
             };
             return;
         };
+        self.preview_asset = Some(asset.clone());
         let caps = provider.capabilities(Some(&asset));
         if !caps.preview.is_supported() {
             self.state.preview = PreviewUiState::Failed {
@@ -1500,6 +1542,7 @@ impl LibraryViewModel {
     }
 
     fn preview_cancel(&mut self) {
+        self.preview_epoch = None;
         self.preview_cancel.cancel();
         // Cancel is an explicit typed outcome — recorded even when no
         // fetch was in flight so the surface never fakes "still running".
@@ -1854,6 +1897,7 @@ impl LibraryViewModel {
         locator: &str,
         job_key: &str,
     ) -> Result<(Arc<dyn AssetProvider>, RemoteAssetRef), ()> {
+        self.reset_preview();
         let provider = self.provider()?;
         let asset = self.asset_for(locator).map_err(|()| {
             self.state.preview = PreviewUiState::Failed {
@@ -1861,10 +1905,53 @@ impl LibraryViewModel {
                 detail: "locator malformed".to_string(),
             };
         })?;
+        self.preview_asset = Some(asset.clone());
         self.state.preview = PreviewUiState::InFlight {
             job_key: job_key.to_string(),
         };
         Ok((provider, asset))
+    }
+
+    /// Prepare a preview and bind it to this exact ledger generation.
+    ///
+    /// # Errors
+    /// Returns the same typed model fault as [`Self::prepare_preview_job`].
+    #[allow(clippy::result_unit_err)]
+    pub fn prepare_preview_at(
+        &mut self,
+        locator: &str,
+        job_key: &str,
+        epoch: u64,
+    ) -> Result<(Arc<dyn AssetProvider>, RemoteAssetRef), ()> {
+        if self
+            .state
+            .selected_locator
+            .as_deref()
+            .is_some_and(|selected| selected != locator)
+        {
+            self.set_fault(LibraryFault::new(
+                LibraryReason::Malformed,
+                None,
+                "preview locator is no longer selected",
+            ));
+            return Err(());
+        }
+        let result = self.prepare_preview_job(locator, job_key)?;
+        self.preview_epoch = Some(epoch);
+        Ok(result)
+    }
+
+    fn owns_preview(&self, key: &str, epoch: u64) -> bool {
+        self.preview_epoch == Some(epoch)
+            && self.preview_asset.as_ref().is_some_and(|asset| {
+                Some(asset.provider) == self.provider_id()
+                    && self
+                        .state
+                        .selected_locator
+                        .as_deref()
+                        .is_none_or(|selected| selected == asset.locator.as_str())
+            })
+            && matches!(&self.state.preview, PreviewUiState::InFlight { job_key } if job_key == key)
     }
 
     /// Resolves an `import.submit` into its job inputs — parses the
@@ -1971,6 +2058,12 @@ impl LibraryViewModel {
         import_id: Option<&str>,
         terminal: &LibraryJobTerminal,
     ) {
+        if kind == LibraryJobKind::PreviewFetch
+            && (self.preview_epoch.is_some()
+                || !matches!(&self.state.preview, PreviewUiState::InFlight { .. }))
+        {
+            return;
+        }
         match (kind, terminal) {
             (
                 LibraryJobKind::ImportSubmit | LibraryJobKind::ImportRetry,
@@ -2348,7 +2441,8 @@ fn button(key_name: &str, text: &str, action: &str, params: serde_json::Value) -
     })
 }
 
-fn entries_table(state: &LibraryViewState) -> ComponentSpec {
+fn entries_table(model: &LibraryViewModel) -> ComponentSpec {
+    let state = model.state();
     let rows: Vec<Vec<Option<CellValue>>> = state
         .entries
         .iter()
@@ -2374,9 +2468,7 @@ fn entries_table(state: &LibraryViewState) -> ComponentSpec {
             "bytes".to_string(),
         ],
         rows,
-        selection: Some(TableSelectionSpec {
-            target: "synvelis.library".to_string(),
-        }),
+        selection: model.selection_target(),
         visual: ComponentVisualState::default(),
         a11y: a11y(A11yRole::Table, "asset entries"),
     })
@@ -2394,7 +2486,7 @@ pub fn library_spec(model: &LibraryViewModel, jobs: &[LibraryJobWire]) -> ViewSp
     let state = model.state();
     let mut children = vec![
         providers_panel(model),
-        browse_panel(state),
+        browse_panel(model),
         detail_panel(state),
         preview_panel(state),
         import_panel(state),
@@ -2469,7 +2561,8 @@ fn providers_panel(model: &LibraryViewModel) -> ComponentSpec {
     panel("library.providers.panel", "Providers", children)
 }
 
-fn browse_panel(state: &LibraryViewState) -> ComponentSpec {
+fn browse_panel(model: &LibraryViewModel) -> ComponentSpec {
+    let state = model.state();
     let coverage = state
         .coverage
         .clone()
@@ -2483,7 +2576,7 @@ fn browse_panel(state: &LibraryViewState) -> ComponentSpec {
             "library.browse.coverage",
             &format!("coverage: {coverage} · mode: {search}"),
         ),
-        entries_table(state),
+        entries_table(model),
         button(
             "library.browse.refresh",
             "refresh",
@@ -2865,6 +2958,7 @@ pub struct LibraryBackend {
 /// library model only materializes when a `syn.library.*` op (or test)
 /// actually asks for one, so non-library views never carry one.
 pub struct LibraryViews {
+    last_model_epoch: u64,
     models: std::collections::BTreeMap<ruviform_ui::dock::ViewInstanceId, LibraryViewModel>,
     backend: Option<LibraryBackend>,
     /// The single app-owned job ledger (`syn.library.jobs`) — import
@@ -2904,6 +2998,7 @@ impl LibraryViews {
     #[must_use]
     pub fn new() -> Self {
         Self {
+            last_model_epoch: 0,
             models: std::collections::BTreeMap::new(),
             backend: None,
             jobs: std::sync::Arc::new(std::sync::Mutex::new(LibraryJobLedger::default())),
@@ -2959,6 +3054,12 @@ impl LibraryViews {
             let backend = self.backend.as_ref()?;
             let mut model =
                 LibraryViewModel::new(Arc::clone(&backend.registry), backend.principal.clone());
+            if let Some(next) = self.last_model_epoch.checked_add(1) {
+                self.last_model_epoch = next;
+                model.model_epoch = next;
+            } else {
+                model.listing_revision = None;
+            }
             model.set_credentials(self.credentials.clone());
             model.set_cache(backend.cache.clone());
             self.models.insert(view, model);
@@ -3085,27 +3186,34 @@ impl LibraryViews {
         // Materialize unprojected terminals onto their spawning
         // views — a closed view's terminal stays in the ledger as the
         // honest record (jobs/receipts outlive their view).
-        let unprojected: Vec<(ruviform_ui::dock::ViewInstanceId, String)> =
-            self.jobs.lock().map_or_default(|l| {
-                l.entries
-                    .values()
-                    .filter(|e| e.terminal.is_some() && !e.projected)
-                    .map(|e| (e.view, e.key.clone()))
-                    .collect()
-            });
-        for (view, key) in unprojected {
-            let Some((kind, import_id, terminal)) = self.jobs.lock().ok().and_then(|l| {
-                l.entries
-                    .get(&key)
-                    .and_then(|e| e.terminal.clone().map(|t| (e.kind, e.import_id.clone(), t)))
-            }) else {
-                continue;
-            };
+        let unprojected = self.jobs.lock().map_or_default(|l| {
+            l.entries
+                .values()
+                .filter(|e| !e.projected)
+                .filter_map(|e| {
+                    Some((
+                        e.view,
+                        e.key.clone(),
+                        e.epoch,
+                        e.kind,
+                        e.import_id.clone(),
+                        e.terminal.clone()?,
+                    ))
+                })
+                .collect::<Vec<_>>()
+        });
+        for (view, key, epoch, kind, import_id, terminal) in unprojected {
             if let Some(model) = self.models.get_mut(&view) {
-                model.apply_job_terminal(kind, import_id.as_deref(), &terminal);
+                if kind != LibraryJobKind::PreviewFetch {
+                    model.apply_job_terminal(kind, import_id.as_deref(), &terminal);
+                } else if model.owns_preview(&key, epoch) {
+                    model.preview_epoch = None;
+                    model.apply_job_terminal(kind, None, &terminal);
+                }
             }
             if let Ok(mut l) = self.jobs.lock()
                 && let Some(e) = l.entries.get_mut(&key)
+                && e.epoch == epoch
             {
                 e.projected = true;
             }
@@ -4562,6 +4670,141 @@ mod tests {
             )
             .unwrap();
         LibraryViewModel::new(Arc::new(registry), PrincipalId::new("test").unwrap())
+    }
+
+    fn preview_views() -> LibraryViews {
+        let model = model_with(FakeProvider::new(1, true, true, true));
+        let mut views = LibraryViews::new();
+        views.set_backend(LibraryBackend {
+            registry: model.registry,
+            principal: model.principal,
+            cache: None,
+        });
+        views
+    }
+
+    #[test]
+    fn listing_identity_tracks_mutations_not_repaints_and_never_wraps() {
+        let mut views = preview_views();
+        let view = ruviform_ui::dock::ViewInstanceId::new(1).unwrap();
+        let model = views.model_mut(view).unwrap();
+        let target = |m: &LibraryViewModel| m.selection_target().unwrap().target;
+        let initial = target(model);
+        select(model);
+        let mut seen = std::collections::HashSet::from([initial.clone(), target(model)]);
+        for append in [false, true, false] {
+            model.apply_page(
+                page(
+                    vec![entry("a", "loc-a", EntryKind::Asset)],
+                    Coverage::Complete,
+                    None,
+                ),
+                append,
+            );
+            assert!(seen.insert(target(model)));
+            let before = target(model);
+            model.entry_select("loc-a");
+            model.entry_stat("loc-a");
+            let _ = library_spec(model, &[]);
+            assert_eq!(target(model), before);
+        }
+        model.browse_scope("folder");
+        assert!(seen.insert(target(model)));
+        model.search_clear();
+        assert!(seen.insert(target(model)));
+        select(model);
+        assert!(seen.insert(target(model)));
+        model.listing_revision = Some(u64::MAX);
+        model.invalidate_listing();
+        model.invalidate_listing();
+        assert!(model.selection_target().is_none());
+        views.remove(view);
+        assert_ne!(initial, target(views.model_mut(view).unwrap()));
+        views.remove(view);
+        views.last_model_epoch = u64::MAX;
+        assert!(views.model_mut(view).unwrap().selection_target().is_none());
+    }
+
+    #[test]
+    fn preview_terminals_require_live_epoch_owner_and_in_flight_surface() {
+        let mut views = preview_views();
+        let view = ruviform_ui::dock::ViewInstanceId::new(1).unwrap();
+        let key = LibraryJobLedger::preview_key(view);
+        let jobs = views.jobs();
+        let mut controller = ProjectController::new(
+            Project::new(ProjectId::new(1), "preview"),
+            Box::new(CounterIdGenerator::new(1)),
+        );
+        let revision = controller.live_revision();
+        let mut previous = 0;
+        for case in ["round-trip", "provider", "cancel", "plan", "close", "same"] {
+            let model = views.model_mut(view).unwrap();
+            select(model);
+            model.entry_select("loc-a");
+            let LibraryJobBegin::Spawn { epoch, .. } = jobs.lock().unwrap().begin(
+                key.clone(),
+                LibraryJobKind::PreviewFetch,
+                view,
+                None,
+                None,
+            ) else {
+                panic!("terminal key must admit a fresh request");
+            };
+            assert!(epoch > previous);
+            model.prepare_preview_at("loc-a", &key, epoch).unwrap();
+            assert!(model.owns_preview(&key, epoch));
+            assert!(!model.owns_preview(&key, previous));
+            previous = epoch;
+            match case {
+                "round-trip" => {
+                    model.entry_select("loc-b");
+                    model.entry_select("loc-a");
+                }
+                "provider" => select(model),
+                "cancel" => model.preview_cancel(),
+                "plan" => model.preview_plan("loc-b", true),
+                "close" => views.remove(view),
+                "same" => model.entry_select("loc-a"),
+                _ => unreachable!(),
+            }
+            let model = views.model_mut(view).unwrap();
+            let expected = serde_json::to_value(&model.state.preview).unwrap();
+            let terminal = if case == "round-trip" {
+                LibraryJobTerminal::Failed {
+                    reason: "offline".to_owned(),
+                    detail: "old".to_owned(),
+                }
+            } else {
+                LibraryJobTerminal::PreviewReady { byte_len: 12 }
+            };
+            let fault = serde_json::to_value(&model.state.fault).unwrap();
+            jobs.lock().unwrap().finish(&key, terminal);
+            assert!(!views.reconcile_jobs(&mut controller, None));
+            let model = views.model_mut(view).unwrap();
+            if case == "same" {
+                assert!(matches!(
+                    model.state.preview,
+                    PreviewUiState::Ready { byte_len: 12, .. }
+                ));
+                model.reset_preview();
+            } else {
+                assert_eq!(
+                    serde_json::to_value(&model.state.preview).unwrap(),
+                    expected,
+                    "{case}"
+                );
+                assert_eq!(serde_json::to_value(&model.state.fault).unwrap(), fault);
+            }
+            assert!(jobs.lock().unwrap().entries[&key].projected);
+            assert!(!views.reconcile_jobs(&mut controller, None));
+            if case == "same" {
+                assert!(matches!(
+                    views.model(view).unwrap().state.preview,
+                    PreviewUiState::Idle
+                ));
+            }
+            assert_eq!(controller.live_revision(), revision);
+        }
     }
 
     fn select(model: &mut LibraryViewModel) {

@@ -83,7 +83,7 @@ fn mount_secondary_gpui(gui: &mut GpuiGuiTest, state: &MainScreenState) -> Windo
 }
 
 /// GPUI lane の pass 記録 — `ScenarioReport` は adapter 実測の
-/// `GpuiSimulated` + `{SemanticAction, MultiWindow}` を記録し、
+/// `GpuiSimulated` + `{SemanticAction, SemanticTextEntry, MultiWindow, SimulatedPointerOrKeyboard}` を記録し、
 /// semantic pass を実機・pixel pass へ昇格させない。
 fn assert_gpui_pass_report(
     gui: &GpuiGuiTest,
@@ -169,7 +169,7 @@ fn run_parity_suite<G: SemanticGuiTest>(
 /// adapter で pass する — seek/fader gesture parity、transport play
 /// invoke、Arrangement row select、4-tab 巡回、Inspector read-only。
 /// `ScenarioReport` は adapter 実測の `GpuiSimulated` +
-/// `{SemanticAction, MultiWindow}` を記録する。
+/// `{SemanticAction, SemanticTextEntry, MultiWindow, SimulatedPointerOrKeyboard}` を記録する。
 #[test]
 fn gpui_main_screen_scenarios_pass_with_declared_capabilities() {
     let state = screen_state();
@@ -803,9 +803,16 @@ fn gpui_script_editor_production_path_semantic_scenario() {
         drawn_label(&fixture.gui, window, KEY_SCRIPT_STATUS).contains("analyzer idle"),
         "initial status projection must come from the mounted spec"
     );
-    assert_eq!(
-        drawn_label(&fixture.gui, window, KEY_SCRIPT_SOURCE),
-        SCRIPT_EDITOR_SOURCE
+    assert!(
+        fixture
+            .gui
+            .observer()
+            .observe(window)
+            .unwrap()
+            .components
+            .iter()
+            .any(|component| component.key.0 == KEY_SCRIPT_SOURCE),
+        "mounted editable source"
     );
     let api_rows = drawn_table_rows(&fixture.gui, window, KEY_SCRIPT_API_TABLE);
     assert_eq!(api_rows.len(), 1);
@@ -868,7 +875,7 @@ fn gpui_script_editor_production_path_semantic_scenario() {
             command_actions(&analyzed_outcome.intents),
         ],
         "status": drawn_label(&fixture.gui, window, KEY_SCRIPT_STATUS),
-        "source": drawn_label(&fixture.gui, window, KEY_SCRIPT_SOURCE),
+        "source_editor": KEY_SCRIPT_SOURCE,
         "api_first_row": api_rows[0],
         "selected_api_row": selected.snapshot.selected,
         "select_receipt_phase": format!("{:?}", selected.snapshot.phase),
@@ -877,6 +884,89 @@ fn gpui_script_editor_production_path_semantic_scenario() {
     assert_eq!(report.driver, ScenarioDriver::GpuiSimulated);
     assert_eq!(report.verdict.lane_status(), "pass");
     assert_honest_capabilities(&report);
+}
+
+#[test]
+fn gpui_script_editor_draft_commits_only_through_owner_and_matching_revision() {
+    use ruviform_ui_gpui::SimulatedInput;
+
+    let mut fixture = ScriptEditorGpuiFixture::new(Some(successful_authority()));
+    let (view_id, window, view) = fixture.open_script_editor();
+    fixture
+        .gui
+        .observer_mut()
+        .driver_mut()
+        .focus(window, true)
+        .unwrap();
+    fixture.settle_action();
+    let target = fixture
+        .gui
+        .resolve_target(&TargetQuery::new(window, view))
+        .unwrap();
+    let click = SimulatedInput::Click(ComponentKey::from(KEY_SCRIPT_SOURCE));
+
+    let mut send = |input| {
+        let ui = fixture.gui.observer_mut();
+        let frame = ui.inspect_frame(&target).unwrap();
+        ui.simulate(&frame, input).unwrap();
+        fixture.settle_action();
+    };
+    send(click);
+    send(SimulatedInput::Key("ctrl-a".to_owned()));
+    send(SimulatedInput::Key("backspace".to_owned()));
+    send(SimulatedInput::Character('x'));
+    send(SimulatedInput::Key("enter".to_owned()));
+    send(SimulatedInput::Character('y'));
+    send(SimulatedInput::Key("ctrl-z".to_owned()));
+    send(SimulatedInput::Key("ctrl-y".to_owned()));
+    assert!(
+        fixture.gui.drain_intents().is_empty(),
+        "typing/undo/redo never submit"
+    );
+
+    let ui = fixture.gui.observer_mut();
+    let frame = ui.inspect_frame(&target).unwrap();
+    ui.simulate(&frame, SimulatedInput::Key("ctrl-enter".to_owned()))
+        .unwrap();
+    fixture.settle_action();
+    let intents = fixture.gui.drain_intents();
+    assert_eq!(intents.len(), 1);
+    let CommandIntent::Action {
+        target: command_target,
+        action,
+        params: Some(payload),
+        ..
+    } = &intents[0].intent
+    else {
+        panic!("expected a versioned text commit action");
+    };
+    assert_eq!(command_target, "svscript.editor");
+    assert_eq!(action, "commit-source");
+    assert_eq!(payload["text"], "x\ny");
+    assert_eq!(payload["document_id"], view_id);
+    assert!(drawn_label(&fixture.gui, window, KEY_SCRIPT_STATUS).contains("rev 1"));
+    let source = fixture
+        .gui
+        .observer()
+        .observe(window)
+        .unwrap()
+        .components
+        .into_iter()
+        .find(|component| component.key.0 == KEY_SCRIPT_SOURCE)
+        .unwrap();
+    assert_eq!(source.snapshot.phase, CommandPhase::Applied);
+
+    // Replaying the prior product op with modified source must not advance
+    // the document. This accompanies the optimistic GUI test above.
+    let mut stale = payload.clone();
+    stale["text"] = json!("q\nr");
+    fixture.send_op(
+        "syn.script-editor.action",
+        json!({
+            "view_id":view_id,"target":"svscript.editor","action":"commit-source","params":stale
+        }),
+    );
+    assert!(drawn_label(&fixture.gui, window, KEY_SCRIPT_STATUS).contains("rev 1"));
 }
 
 /// 同じ GPUI semantic lane で typed failure vocabulary を検証する。
@@ -949,4 +1039,11 @@ fn gpui_script_editor_typed_failure_projection() {
     report.verdict = ScenarioVerdict::Pass;
     assert_eq!(report.driver, ScenarioDriver::GpuiSimulated);
     assert_honest_capabilities(&report);
+}
+
+#[test]
+fn gpui_project_inputs_emit_only_their_own_text() {
+    let mut gui = GpuiGuiTest::new();
+    let window = mount_main_gpui(&mut gui, &screen_state());
+    common::scenario::assert_bundle_inputs(&mut gui, window);
 }

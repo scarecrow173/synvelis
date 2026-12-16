@@ -164,6 +164,7 @@ impl Fixture {
                 ComponentSpec::Label(label) if label.key.0 == key => Some(node.clone()),
                 ComponentSpec::Table(table) if table.key.0 == key => Some(node.clone()),
                 ComponentSpec::Button(button) if button.key.0 == key => Some(node.clone()),
+                ComponentSpec::TextArea(area) if area.key.0 == key => Some(node.clone()),
                 _ => None,
             }
         }
@@ -287,7 +288,10 @@ fn open_mount_select_toggle_analyze_and_close_share_the_service_path() {
     });
     let mut fixture = Fixture::new(Some(authority));
     let (view, window) = fixture.open();
-    assert_eq!(fixture.label(window, "svscript.editor.source"), SOURCE);
+    assert!(matches!(
+        fixture.component(window, "svscript.editor.source"),
+        Some(ComponentSpec::TextArea(editor)) if editor.text == SOURCE && editor.document_id == view
+    ));
     let epoch = fixture.host.0.borrow()[&window].attach_epoch();
 
     let state = fixture

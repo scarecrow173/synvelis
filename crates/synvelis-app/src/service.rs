@@ -18,6 +18,7 @@ use ruviform_ui::ipc::{ErrorBody, codes};
 use ruviform_ui::{CallOutcome, OpInfo, Service, ServiceContext};
 
 use crate::app::SynvelisApp;
+use crate::bundle_form::{BundleForm, OP as BUNDLE_ACTION_OP};
 use crate::error::AppError;
 
 /// The `syn.*` ops this service registers.
@@ -41,6 +42,10 @@ pub const OPS: &[OpInfo] = &[
     OpInfo {
         name: "syn.project.open",
         summary: "open an existing project bundle at params.path",
+    },
+    OpInfo {
+        name: BUNDLE_ACTION_OP,
+        summary: "apply one native Project-tab name/new/open action",
     },
     OpInfo {
         name: "syn.project.save",
@@ -423,13 +428,17 @@ pub const OPS: &[OpInfo] = &[
 /// [`Service`] over [`SynvelisApp`] — the GUI/headless op boundary.
 pub struct AppService {
     app: SynvelisApp,
+    bundle_form: BundleForm,
 }
 
 impl AppService {
     /// Wraps `app`.
     #[must_use]
     pub const fn new(app: SynvelisApp) -> Self {
-        Self { app }
+        Self {
+            app,
+            bundle_form: BundleForm::new(),
+        }
     }
 
     /// The composed application.
@@ -545,6 +554,7 @@ impl AppService {
                 let path = Self::string_param(params, "path")?;
                 self.app.project_open(path).map_err(AppError::into_body)
             }
+            BUNDLE_ACTION_OP => self.bundle_form.apply(&mut self.app, params),
             "syn.project.save" => self.app.project_save().map_err(AppError::into_body),
             "syn.project.reload" => self.app.project_reload().map_err(AppError::into_body),
             "syn.project.info" => Ok(self.app.project_info()),

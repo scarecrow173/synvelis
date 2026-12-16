@@ -120,6 +120,28 @@ impl ThemeCatalog {
         Self::default()
     }
 
+    /// The exact packaged theme layers used by the native app and its
+    /// headless product sessions. Never resolve a partial bundle.
+    ///
+    /// # Errors
+    /// A malformed or duplicate layer invalidates the bundle.
+    pub fn bundled() -> Result<Self, ThemeError> {
+        let mut catalog = Self::new();
+        for json in [
+            include_str!("../../../assets/themes/synvelis-base.dtcg.json"),
+            include_str!("../../../assets/themes/synvelis-dark.dtcg.json"),
+            include_str!("../../../assets/themes/synvelis-density-comfortable.dtcg.json"),
+            include_str!("../../../assets/themes/synvelis-density-compact.dtcg.json"),
+            include_str!("../../../assets/themes/synvelis-light.dtcg.json"),
+        ] {
+            let document = crate::load_document(json)?;
+            if catalog.insert(document).is_some() {
+                return Err(ThemeError::Schema("duplicate bundled layer".to_owned()));
+            }
+        }
+        Ok(catalog)
+    }
+
     /// Insert a validated document. Returns the replaced entry when a
     /// document with the same key was already present (duplicate
     /// `(theme, mode, density)` declarations are suspicious — callers
