@@ -4,6 +4,8 @@
 
 use std::ops::Range;
 
+use ruviform_audio_core::AudioFormat;
+
 use synvelis_player::{
     MonitorRtControlError, MonitorRtNodeConfig, MonitorRtSchedule,
     monitor_rt::{
@@ -13,10 +15,19 @@ use synvelis_player::{
         },
     },
 };
-use synvelis_project::{ClockEpochId, MusicalTick, TempoMapData};
+use synvelis_project::{
+    ClockEpochId, MusicalTick, TempoMapData,
+    variant::match_audition::{MatchKey, MatchUnavailable},
+};
 use synvelis_recording::GateSpec;
 
-use super::MonitorSessionState;
+use super::{
+    MonitorSessionState,
+    audition_source::{
+        AuditionSourceRefusal, AuditionSourceRequest, Context as AuditionSourceContext,
+        PreparedAuditionSource, TrustedAuditionPcm, prepare_source,
+    },
+};
 use crate::SynvelisApp;
 
 /// Monitor sink availability and scheduling refusals.
@@ -64,6 +75,7 @@ struct Arm {
 pub(super) struct OutputBinding {
     pub(super) clock: ClockEpochId,
     pub(super) rate: u32,
+    format: AudioFormat,
     control: MonitorOutputControl,
     last_epoch: u64,
     armed: Option<Arm>,
@@ -331,6 +343,61 @@ fn next_frame(
 }
 
 impl SynvelisApp {
+    /// Prepare selected PCM for this exact negotiated monitor format.
+    /// Does not open a sink, queue any audio, mutate Project/Undo or publish
+    /// evidence of output. The render owner must supply current exact pins.
+    ///
+    /// # Errors
+    /// Unavailable or mismatched sink/policy/frame provenance/PCM.
+    pub fn prepare_monitor_audition_source(
+        &self,
+        request: &AuditionSourceRequest<'_>,
+        sides: &[TrustedAuditionPcm<'_>; 2],
+    ) -> Result<PreparedAuditionSource, AuditionSourceRefusal> {
+        let output = self
+            .monitoring
+            .output
+            .as_ref()
+            .ok_or(AuditionSourceRefusal::Unavailable)?;
+        let monitor = self
+            .monitoring
+            .session
+            .as_ref()
+            .ok_or(AuditionSourceRefusal::Unavailable)?;
+        let controller = self.workspace.session().controller();
+        if output.clock != request.clock
+            || monitor.clock_epoch != request.clock
+            || monitor.sample_rate != output.format.sample_rate.get()
+            || monitor.cue_tempo_revision != controller.live().tempo_map.revision
+        {
+            return Err(AuditionSourceRefusal::Stale);
+        }
+        if !monitor.playing || monitor.cue_metronome || monitor.count_in.is_some() {
+            return Err(AuditionSourceRefusal::Unavailable);
+        }
+        let manual_gain = request.comparison.monitor.gain_db;
+        if !manual_gain.is_finite() || manual_gain.abs() > 0.0 {
+            // Level match is not an implementation of independent output gain.
+            return Err(AuditionSourceRefusal::Match(MatchUnavailable::Unsupported));
+        }
+        let key = MatchKey::from_session(request.comparison, request.window)
+            .map_err(AuditionSourceRefusal::Match)?;
+        prepare_source(
+            AuditionSourceContext {
+                project: controller.live().project_id,
+                revision: controller.live_revision(),
+                clock: request.clock,
+                format: output.format,
+            },
+            key,
+            sides,
+            request.side,
+            request.alignment,
+        )
+    }
+}
+
+impl SynvelisApp {
     /// Attach an already negotiated monitor output for this project's
     /// clock. The caller owns the returned audio callback; attaching
     /// alone does not mean playback or capture has started.
@@ -359,6 +426,7 @@ impl SynvelisApp {
         self.monitoring.output = Some(OutputBinding {
             clock,
             rate: config.format.sample_rate.get(),
+            format: config.format,
             control,
             last_epoch: 0,
             armed: None,
