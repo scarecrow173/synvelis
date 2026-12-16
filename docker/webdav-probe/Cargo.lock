@@ -2166,6 +2166,7 @@ name = "synvelis-project"
 version = "0.1.0"
 dependencies = [
  "num-traits",
+ "ruviform-audio-analysis",
  "ruviform-audio-core",
  "ruviform-graph",
  "ruviform-io-file",
