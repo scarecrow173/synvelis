@@ -169,7 +169,7 @@ impl TestApp for SynvelisTestApp {
             .map(|(i, _)| i)
             .collect();
         self.shell.handle(dev, drv);
-        for i in ready {
+        for &i in &ready {
             let window = {
                 let m = &mut self.mounts[i];
                 m.attached = true;
@@ -184,6 +184,9 @@ impl TestApp for SynvelisTestApp {
                 }
                 m.window
             };
+            if matches!(self.mounts[i].spec_kind, MountSpec::Library(..)) {
+                continue; // one acknowledged push below, including on Ready
+            }
             // A window that attached after the state cell moved must
             // not keep its mount-time spec — push the current one.
             let state = self.screen_state.borrow().clone();
@@ -210,7 +213,11 @@ impl TestApp for SynvelisTestApp {
             self.applied_vcs = vcs_state.clone();
             self.applied_autx = autx_revs;
             let mut pushed = false;
-            for m in self.mounts.iter().filter(|m| m.attached) {
+            for m in self
+                .mounts
+                .iter()
+                .filter(|m| m.attached && !matches!(m.spec_kind, MountSpec::Library(..)))
+            {
                 if let Some(spec) = m.spec(&state, &vcs_state, &autx_state) {
                     match (self.push_spec)(m.window, spec) {
                         Ok(()) => pushed = true,
@@ -226,22 +233,8 @@ impl TestApp for SynvelisTestApp {
         // spec is re-read through `syn.library.view` whenever a
         // `syn.library.*` op ran, then pushed like every other spec
         // change. Same semantics as `synvelis-native`'s run loop.
-        if self.shell.take_library_dirty() {
-            for m in self.mounts.iter_mut().filter(|m| m.attached) {
-                if let MountSpec::Library(_, applied) = &mut m.spec_kind {
-                    let view_id = m.view_id.clone();
-                    let window = m.window;
-                    if let Some(fresh) = self.shell.library_view_spec(&view_id, drv)
-                        && **applied != fresh
-                    {
-                        **applied = fresh.clone();
-                        if let Err(e) = (self.push_spec)(window, fresh) {
-                            tracing::error!(error = %e, "library spec update failed");
-                        }
-                    }
-                }
-            }
-        }
+        self.shell
+            .refresh_library_mounts(&mut self.mounts, &ready, drv, &mut self.push_spec);
         // Attach/op-side projections are drained after view attach and
         // spec refresh so a projection emitted by this very event is
         // applied before the next frame; nothing waits for a later,

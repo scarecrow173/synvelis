@@ -1292,6 +1292,7 @@ impl<'a> Lower<'a> {
             node_id,
             out_port,
             window: plan.window,
+            loop_window: plan.loop_window,
             canonical: plan.canonical,
             fade: plan.fade,
         })

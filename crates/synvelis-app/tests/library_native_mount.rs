@@ -31,7 +31,7 @@ use common::vcs::authority;
 use ruviform_ui::BackendReport;
 use ruviform_ui::dock::ViewInstanceId;
 use ruviform_ui::ipc::{Event, Intent, codes};
-use ruviform_ui::view::ViewSpec;
+use ruviform_ui::view::{ComponentKey, ViewEvent, ViewSpec};
 use ruviform_ui::{DriverEvent, WindowDriver, WindowId, WindowLifecycle, WindowSpec};
 use ruviform_ui_test::FakeDriver;
 use serde_json::{Value, json};
@@ -501,6 +501,128 @@ fn native_shell_attaches_marks_dirty_and_re_reads_library_spec() {
 // rvf.ui.command.v1 → synvelis.library admission + routing
 // ---------------------------------------------------------------------------
 
+fn mounted_row(shell: &NativeShell, view: &str, data: &Value) -> Intent {
+    let spec = serde_json::from_value(data["spec"].clone()).unwrap();
+    let mut host =
+        mount_library_view(&shell.attach_epoch_allocator(), instance_of(view), spec).unwrap();
+    host.select_row(
+        host.generation(),
+        &ComponentKey("library.entries".to_owned()),
+        0,
+    )
+    .unwrap();
+    let mut actions = host
+        .drain_events()
+        .into_iter()
+        .filter_map(|event| match event {
+            ViewEvent::Intent {
+                intent,
+                command_id,
+                expect_receipt,
+            } => Some(Intent::new(
+                command_id.clone(),
+                "rvf.ui.command.v1",
+                json!({
+                    "command_id": command_id, "expect_receipt": expect_receipt, "intent": intent,
+                }),
+            )),
+            _ => None,
+        });
+    let command = actions.next().expect("table emitted one selection");
+    assert!(actions.next().is_none());
+    command
+}
+
+#[test]
+fn delayed_row_from_previous_listing_cannot_select_the_replacement() {
+    let (mut app, dir, _) =
+        app_with_local_provider("stale-row", &[("a.wav", b"aaaa"), ("b.wav", b"bbbb")]);
+    let view = open_view(&mut app);
+    action(
+        &mut app,
+        &view,
+        json!({"action":"provider.select", "provider":PROVIDER_TAG}),
+    );
+    action(&mut app, &view, json!({"action":"browse.refresh"}));
+    let (mut shell, mut driver) = shell_harness(app);
+    let w1 = ready_window(&mut shell, &mut driver);
+    let w2 = second_window(&mut shell, &mut driver);
+    shell.attach_view(&mut driver, w2, &view, &[]).unwrap();
+    let old = proj_shell(&mut shell, &mut driver, w1, &view);
+    let pending = mounted_row(&shell, &view, &old);
+    let command_id = pending.id.clone();
+    let first = old["state"]["entries"][0]["locator"].as_str().unwrap();
+    assert!(matches!(first, "a.wav" | "b.wav"));
+    std::fs::remove_file(dir.join(first)).unwrap();
+    assert!(
+        dispatch_op(
+            &mut shell,
+            &mut driver,
+            w1,
+            "replace",
+            "syn.library.action",
+            json!({"action":"browse.refresh", "view_id":view})
+        )
+        .0
+    );
+    send_intent(&mut shell, &mut driver, w2, pending);
+    let results: Vec<_> = driver
+        .events_for(w2)
+        .into_iter()
+        .filter(|e| matches!(e, Event::Result {id,..} if id == &command_id))
+        .collect();
+    assert!(matches!(results.as_slice(), [Event::Result {
+        ok:false,error:Some(e),..}] if e.message == "stale-library-listing"));
+    let legacy = library_intent(
+        &view,
+        "legacy",
+        "library.entries",
+        "select",
+        &json!({"row":0}),
+    );
+    send_intent(&mut shell, &mut driver, w2, legacy);
+    assert!(!result_ok(&driver, w2, "legacy"));
+    let fresh = proj_shell(&mut shell, &mut driver, w1, &view);
+    assert!(fresh["state"]["selected_locator"].is_null());
+    let replacement = &fresh["state"]["entries"][0]["locator"];
+    assert_ne!(first, replacement.as_str().unwrap());
+    let mut current = mounted_row(&shell, &view, &fresh);
+    let id = current.id.clone();
+    let target = current.params["intent"]["target"].clone();
+    for invalid in [
+        "synvelis.library.entries.v1:01:2",
+        "synvelis.library.entries.v1:+1:2",
+        "synvelis.library.entries.v1:18446744073709551616:2",
+        "synvelis.library.entries.v1:1:2:3",
+    ] {
+        current.params["intent"]["target"] = json!(invalid);
+        send_intent(&mut shell, &mut driver, w2, current.clone());
+        assert!(!result_ok(&driver, w2, &id));
+    }
+    current.params["intent"]["target"] = target;
+    current.params["intent"]["control_id"] = json!("other.entries");
+    send_intent(&mut shell, &mut driver, w2, current.clone());
+    assert!(!result_ok(&driver, w2, &id));
+    current.params["intent"]["control_id"] = json!("library.entries");
+    for params in [
+        json!({"row":-1}),
+        json!({"row":0,"other":true}),
+        json!({"row":1}),
+    ] {
+        current.params["intent"]["params"] = params;
+        send_intent(&mut shell, &mut driver, w2, current.clone());
+        assert!(!result_ok(&driver, w2, &id));
+    }
+    current.params["intent"]["params"] = json!({"row":0});
+    send_intent(&mut shell, &mut driver, w2, current);
+    assert!(result_ok(&driver, w2, &id));
+    assert_eq!(
+        &proj_shell(&mut shell, &mut driver, w1, &view)["state"]["selected_locator"],
+        replacement
+    );
+    let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+}
+
 /// Every mounted Asset Library control fires `rvf.ui.command.v1`
 /// action intents carrying `params` — Buttons their declared payload,
 /// the entries table `select{row}`. `decode_view_command`'s params
@@ -553,6 +675,7 @@ fn library_command_intent_decodes_and_routes_to_library_action() {
         .expect("entry locator")
         .to_string();
 
+    let row = mounted_row(&shell, &view, &v);
     // A mounted Button intent — `synvelis.library` target + params —
     // decodes (admission) and routes to `syn.library.action`.
     send_intent(
@@ -576,20 +699,10 @@ fn library_command_intent_decodes_and_routes_to_library_action() {
 
     // The entries table fires `select{row}` — the shell resolves it to
     // `entry.select{locator}` against the live spec.
-    send_intent(
-        &mut shell,
-        &mut driver,
-        w2,
-        library_intent(
-            &view,
-            "lib-row",
-            "library.entries",
-            "select",
-            &json!({ "row": 0 }),
-        ),
-    );
+    let row_id = row.id.clone();
+    send_intent(&mut shell, &mut driver, w2, row);
     assert!(
-        result_ok(&driver, w2, "lib-row"),
+        result_ok(&driver, w2, &row_id),
         "entries select must resolve row→locator and settle ok"
     );
     let v = proj_shell(&mut shell, &mut driver, w1, &view);
@@ -725,6 +838,114 @@ fn refresh_library_mount(
     Some(fresh)
 }
 
+fn fail_push() -> ruviform_ui::UiError {
+    ruviform_ui::UiError::Host {
+        message: "injected view delivery failure".to_string(),
+    }
+}
+
+fn acknowledged(mount: &PendingMount) -> &ViewSpec {
+    let MountSpec::Library(_, spec) = &mount.spec_kind else {
+        panic!("library mount")
+    };
+    spec
+}
+
+#[test]
+fn library_ack_retry_is_bounded_rereads_and_does_not_replay_sibling_or_action() {
+    use std::cell::Cell;
+    let (mut app, dir, _) = app_with_local_provider("ack-retry", &[("a.wav", b"a")]);
+    let a = open_view(&mut app);
+    let b = open_view(&mut app);
+    let (mut shell, mut driver) = shell_harness(app);
+    let w1 = ready_window(&mut shell, &mut driver);
+    let w2 = second_window(&mut shell, &mut driver);
+    let mut mounts = [(w1, &a), (w2, &b)].map(|(window, id)| {
+        shell.attach_view(&mut driver, window, id, &[]).unwrap();
+        let spec = shell.library_view_spec(id, &mut driver).unwrap();
+        PendingMount {
+            window,
+            view_id: id.clone(),
+            targets: Vec::new(),
+            attached: true,
+            spec_kind: MountSpec::Library(instance_of(id), Box::new(spec)),
+        }
+    });
+    let first = acknowledged(&mounts[0]).clone();
+    let attempts = Cell::new(0);
+    let other = Cell::new(0);
+    let fail = Cell::new(true);
+    let push = |window, _: ViewSpec| {
+        if window == w1 {
+            attempts.set(attempts.get() + 1);
+            if fail.get() {
+                return Err(fail_push());
+            }
+        } else {
+            other.set(other.get() + 1);
+        }
+        Ok(())
+    };
+    shell.refresh_library_mounts(&mut mounts, &[0, 1], &mut driver, push);
+    assert_eq!((attempts.get(), other.get()), (1, 1));
+    fail.set(false);
+    shell.refresh_library_mounts(&mut mounts, &[], &mut driver, push);
+    assert_eq!((attempts.get(), other.get()), (2, 1));
+    fail.set(true);
+    let action = |shell: &mut NativeShell, driver: &mut FakeDriver, name| {
+        assert!(
+            dispatch_op(
+                shell,
+                driver,
+                w1,
+                name,
+                "syn.library.action",
+                if name == "provider.select" {
+                    json!({"action":name,"view_id":a, "provider":PROVIDER_TAG})
+                } else {
+                    json!({"action":name,"view_id":a})
+                }
+            )
+            .0
+        );
+    };
+    action(&mut shell, &mut driver, "provider.select");
+    shell.refresh_library_mounts(&mut mounts, &[], &mut driver, push);
+    assert_eq!(attempts.get(), 3);
+    assert_eq!(acknowledged(&mounts[0]), &first);
+    action(&mut shell, &mut driver, "browse.refresh");
+    fail.set(false);
+    let latest = shell.library_view_spec(&a, &mut driver).unwrap();
+    assert_ne!(first, latest);
+    shell.refresh_library_mounts(&mut mounts, &[], &mut driver, push);
+    assert_eq!(acknowledged(&mounts[0]), &latest);
+    assert_eq!(attempts.get(), 4);
+    fail.set(true);
+    action(&mut shell, &mut driver, "browse.refresh");
+    for _ in 0..4 {
+        shell.refresh_library_mounts(&mut mounts, &[], &mut driver, push);
+    }
+    assert_eq!(attempts.get(), 6);
+    assert_eq!(acknowledged(&mounts[0]), &latest);
+    action(&mut shell, &mut driver, "browse.refresh");
+    shell.refresh_library_mounts(&mut mounts, &[], &mut driver, push);
+    assert_eq!(attempts.get(), 7);
+    assert!(
+        dispatch_op(
+            &mut shell,
+            &mut driver,
+            w1,
+            "close",
+            "syn.library.visual",
+            json!({"action":"close","view_id":a})
+        )
+        .0
+    );
+    shell.refresh_library_mounts(&mut mounts, &[], &mut driver, push);
+    assert_eq!((attempts.get(), other.get()), (7, 1));
+    let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+}
+
 // ---------------------------------------------------------------------------
 // uitest adapter — the run loop's mount/push semantics on the seam
 // ---------------------------------------------------------------------------
@@ -776,6 +997,9 @@ fn uitest_adapter_pushes_refreshed_library_spec() {
         autx_screens,
         Box::new(move |window, spec| {
             recorder.borrow_mut().push((window, spec));
+            if recorder.borrow().len() == 2 {
+                return Err(fail_push());
+            }
             Ok(())
         }),
     );
@@ -806,8 +1030,18 @@ fn uitest_adapter_pushes_refreshed_library_spec() {
             },
             &mut driver,
         );
+        let before = pushes.borrow().len();
+        test_app.on_event(DriverEvent::Tick, &mut driver);
+        let attempts = pushes.borrow();
+        if before == 2 {
+            assert_eq!(attempts.len(), 3);
+            assert_eq!(attempts[1], attempts[2]);
+        } else {
+            assert_eq!(attempts.len(), before);
+        }
     }
     let pushes = pushes.borrow();
+    assert_eq!(pushes.len(), 4, "initial, failed B, retried B, fresh C");
     let (_w, refreshed) = pushes.last().expect("a pushed refreshed spec");
     assert_ne!(refreshed, &initial_spec);
     // The refreshed spec is the wire projection again — entries the

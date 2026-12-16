@@ -842,3 +842,47 @@ fn render_view_state_round_trips_and_tolerates_unknown_fields() {
     assert_eq!(back.draft_scope, Some(RenderScope::MixSnapshot));
     assert_eq!(back.surface, RenderSurface::BranchDiff);
 }
+
+#[test]
+fn delayed_control_never_targets_a_later_job_attempt_or_revoked_grant() {
+    use std::cell::Cell;
+    let record = job_record(RenderJobState::Rendering, None);
+    let display = project_render_job(&record, &[]);
+    let pin: RenderJobPin =
+        serde_json::from_value(serde_json::to_value(display.pin).unwrap()).unwrap();
+    let calls = Cell::new(0);
+    let submit = |live: &JobRecord, granted| {
+        pin.dispatch(
+            JobControlOp::Cancel,
+            live,
+            |_, _| granted,
+            |op, key| {
+                assert_eq!(op, JobControlOp::Cancel);
+                assert_eq!(key, &record.key);
+                calls.set(calls.get() + 1);
+            },
+        )
+    };
+    assert_eq!(
+        submit(&record, false),
+        Err(RenderUiError::NotExecutable {
+            reason: RenderReason::AuthDenied
+        })
+    );
+    for mutation in 0..7 {
+        let mut changed = job_record(RenderJobState::Rendering, None);
+        match mutation {
+            0 => changed.key.snapshot_locator.push_str("-later"),
+            1 => changed.key.policy_resolution = digest(42),
+            2 => changed.key.grant = Some("replacement".into()),
+            3 => changed.attempt += 1,
+            4 => changed.cancel_requested = true,
+            5 => changed.state = RenderJobState::Published,
+            _ => changed.external_manifests.push("new".to_owned()),
+        }
+        assert_eq!(submit(&changed, true), Err(RenderUiError::Stale));
+    }
+    assert_eq!(calls.get(), 0);
+    submit(&record, true).unwrap();
+    assert_eq!(calls.get(), 1);
+}

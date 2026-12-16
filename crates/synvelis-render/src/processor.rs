@@ -18,6 +18,7 @@ use synvelis_player::{ClipWindow, FadeWindow};
 /// [`FadeWindow`] (comp transition-side nodes only) shapes the
 /// emitted gain per frame.
 pub struct ClipRenderer {
+    loop_window: Option<synvelis_player::loop_audio::LoopWindow>,
     pcm: Vec<Vec<f32>>,
     /// Window-local frame `pcm[c][0]` corresponds to — the decode may
     /// start mid-window when only part of it is processed.
@@ -46,6 +47,7 @@ impl ClipRenderer {
     ) -> Self {
         Self {
             pcm,
+            loop_window: None,
             pcm_base,
             window,
             fade,
@@ -53,6 +55,13 @@ impl ClipRenderer {
             processed: 0,
             support,
         }
+    }
+    pub(crate) fn with_loop(
+        mut self,
+        period: Option<synvelis_player::loop_audio::LoopWindow>,
+    ) -> Self {
+        self.loop_window = period;
+        self
     }
 }
 
@@ -73,11 +82,11 @@ impl GraphProcessor for ClipRenderer {
                 let src = self.pcm.get(ch).map_or(&[][..], Vec::as_slice);
                 for (j, d) in dst[..frames].iter_mut().enumerate() {
                     let pos = first + i64::try_from(j).unwrap_or(i64::MAX);
-                    let local = pos
-                        .checked_sub(i64::try_from(window.engine_start).unwrap_or(i64::MAX))
-                        .unwrap_or(0);
-                    let rel = u64::try_from(local)
+                    let rel = u64::try_from(pos)
                         .ok()
+                        .and_then(|frame| frame.checked_sub(window.engine_start))
+                        .filter(|local| *local < window.engine_len)
+                        .map(|local| self.loop_window.map_or(local, |period| period.index(local)))
                         .and_then(|l| l.checked_sub(self.pcm_base))
                         .and_then(|r| usize::try_from(r).ok());
                     let sample = rel.and_then(|i| src.get(i)).copied().unwrap_or(0.0);

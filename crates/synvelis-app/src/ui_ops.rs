@@ -564,16 +564,16 @@ fn variant_diff_dispatch_err(error: &VariantDiffDispatchError) -> ErrorBody {
 
 /// Honest capability split for the app-wired explorer: edit/adopt is
 /// available (the CAS adopt path exists for every merged domain);
-/// exact audition stays `Unavailable{MissingPlugin}` — no plugin or
-/// render probe is bound headlessly, so exact-audition evidence can
-/// never be claimed (CB-UI-RCP-01).
+/// a missing observation is not evidence that a plugin is missing.
+/// Without the plugin probe, neither exact audio nor a missing plugin
+/// may be claimed (CB-UI-RCP-01).
 fn variant_diff_capabilities() -> CapabilityEvidence {
     CapabilityEvidence {
         editability: EvidenceState::Available,
-        exact_audition: EvidenceState::Unavailable {
-            reason: VariantDiffReason::MissingPlugin,
+        exact_audition: EvidenceState::Unknown {
+            reason: VariantDiffReason::EvidenceUnknown,
         },
-        reasons: vec![VariantDiffReason::MissingPlugin],
+        reasons: vec![VariantDiffReason::EvidenceUnknown],
     }
 }
 
@@ -2785,8 +2785,13 @@ fn projection_bind(
     }
 }
 
-fn projection_unbind(view: ViewInstanceId, window: WindowId) -> NativeSlotProjection {
+fn projection_unbind(
+    view: ViewInstanceId,
+    window: WindowId,
+    slot: SurfaceSlotId,
+) -> NativeSlotProjection {
     NativeSlotProjection::Unbind {
+        slot,
         view,
         window,
         key: PLUGIN_DOCK_SLOT_KEY.into(),
@@ -2807,7 +2812,7 @@ fn push_projection_transition(
     if let Some((window, slot)) = before
         && after != Some((window, slot))
     {
-        push_projection(queue, projection_unbind(view, window));
+        push_projection(queue, projection_unbind(view, window, slot));
     }
     if (force_bind || before != after)
         && let Some((window, slot)) = after
@@ -2940,9 +2945,9 @@ impl SynvelisApp {
                 let _ = dock.close(&mut self.ui.plugin_sessions, None);
             }
             if let Some(dock) = self.ui.plugin_docks.get_mut(&view) {
-                if let Some((window, _)) = dock.slot_binding() {
+                if let Some((window, slot)) = dock.slot_binding() {
                     let queue = Rc::clone(&self.ui.native_slot_projections);
-                    push_projection(&queue, projection_unbind(view, window));
+                    push_projection(&queue, projection_unbind(view, window, slot));
                 }
                 dock.notify_window_lost(&mut self.ui.plugin_sessions);
             }
@@ -4302,9 +4307,9 @@ impl SynvelisApp {
             let binding = dock.slot_binding();
             dock.close(sessions, host)
                 .map_err(|e| plugin_dock_err(&e))?;
-            if let Some((window, _)) = binding {
+            if let Some((window, slot)) = binding {
                 let queue = Rc::clone(&self.ui.native_slot_projections);
-                push_projection(&queue, projection_unbind(inst, window));
+                push_projection(&queue, projection_unbind(inst, window, slot));
             }
             dock.release_slot().map_err(|e| plugin_dock_err(&e))?;
             self.ui.plugin_docks.remove(&inst);
@@ -5336,13 +5341,13 @@ impl SynvelisApp {
         let after = dock.slot_binding();
         if relocated.is_ok() {
             push_projection_transition(&queue, inst, before, after, true);
-        } else if let Some((window, _)) = before {
+        } else if let Some((window, slot)) = before {
             // A failed re-parent intentionally keeps the old slot/lease
             // alive for editor survival, but the view itself already
             // moved or remounted away from that owner. Never rebind the
             // stale region as if the failed move had succeeded; the next
             // successful attach/open projects a fresh honest bind.
-            push_projection(&queue, projection_unbind(inst, window));
+            push_projection(&queue, projection_unbind(inst, window, slot));
         }
         if let Err(e) = relocated {
             tracing::warn!(view = inst.get(), error = %e, "plugin dock re-parent failed");
@@ -5362,8 +5367,8 @@ impl SynvelisApp {
         let Some(dock) = self.ui.plugin_docks.get_mut(&inst) else {
             return;
         };
-        if let Some((window, _)) = dock.slot_binding() {
-            push_projection(&queue, projection_unbind(inst, window));
+        if let Some((window, slot)) = dock.slot_binding() {
+            push_projection(&queue, projection_unbind(inst, window, slot));
         }
         let host = self.ui.plugin_editor_host.as_deref_mut();
         let sessions = &mut self.ui.plugin_sessions;
@@ -5587,9 +5592,9 @@ impl SynvelisApp {
             if let Some(inst) = parse_view_instance(view)
                 && let Some(dock) = self.ui.plugin_docks.get_mut(&inst)
             {
-                if let Some((window, _)) = dock.slot_binding() {
+                if let Some((window, slot)) = dock.slot_binding() {
                     let queue = Rc::clone(&self.ui.native_slot_projections);
-                    push_projection(&queue, projection_unbind(inst, window));
+                    push_projection(&queue, projection_unbind(inst, window, slot));
                 }
                 dock.notify_window_lost(&mut self.ui.plugin_sessions);
             }
@@ -6945,9 +6950,9 @@ impl SynvelisApp {
                                 json!({"ok": true, "view_id": view_name, "job_key": key,
                                        "status": "in-flight"}),
                             ),
-                            Ok(LibraryJobBegin::Spawn { token, .. }) => {
+                            Ok(LibraryJobBegin::Spawn { token, epoch }) => {
                                 if let Ok((provider, asset)) =
-                                    model.prepare_preview_job(locator, &key)
+                                    model.prepare_preview_at(locator, &key, epoch)
                                 {
                                     LibraryActionEffect::Job {
                                         plan: Box::new(LibraryJobPlan {
@@ -7257,6 +7262,29 @@ impl SynvelisApp {
                     return Err(invalid("script editor row is not visible"));
                 }
                 state.apply(&action);
+            }
+            ScriptEditorCommand::CommitSource {
+                document_id,
+                base_revision,
+                text,
+                head,
+                ..
+            } => {
+                if document_id != view
+                    || base_revision != document.revision().0
+                    || base_revision == u64::MAX
+                {
+                    return Err(invalid(
+                        "Script source commit refers to a stale view or revision.",
+                    ));
+                }
+                if text == document.text() {
+                    return Err(invalid("Script source commit has no change."));
+                }
+                document.edit(text);
+                document.set_cursor_byte_offset(head);
+                state.selected_diagnostic = None;
+                state.selected_completion = None;
             }
             ScriptEditorCommand::Analyze => {
                 document
@@ -7981,7 +8009,19 @@ impl SynvelisApp {
             .variant_diff_view_state(inst)?
             .cloned()
             .unwrap_or_default();
-        // View-local actions never consult authority — the workspace's
+        // Once a pair is displayed, reject a delayed audition from an
+        // older revision. No command is sent to the adoption path.
+        if matches!(
+            action,
+            VariantDiffViewAction::SetAudition { branch: Some(_) }
+        ) && next_state.target.is_some()
+        {
+            let input = self.variant_diff_input(inst)?;
+            let shown = project_variant_diff(&input, &next_state);
+            apply_variant_diff_action(&mut next_state, &shown, &input.authority, &action)
+                .map_err(variant_diff_reject_err)?;
+        }
+        // Other view-local actions never consult authority — the workspace's
         // view-local subset applies them directly (`set-target` is the
         // bootstrap action on a fresh view; no projection exists yet).
         if apply_variant_diff_view_local(&mut next_state, &action) {
