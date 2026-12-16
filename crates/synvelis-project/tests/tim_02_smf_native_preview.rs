@@ -2,9 +2,13 @@
 
 use ruviform_io_smf::{ErrorKind, EventKind, Limit, SmfLimits};
 use synvelis_project::{
-    ClipExtent, Command, CounterIdGenerator, MediaDuration, MediaTimeValue, Project,
-    ProjectController, ProjectId, ProjectOp, SmfError, SmfExportOptions, SmfFormat, TimeAnchor,
-    export_smf, parse_smf,
+    ClipExtent, Command, ContentDigest, CounterIdGenerator, MediaDuration, MediaTimeValue,
+    MusicalTick, Project, ProjectController, ProjectId, ProjectOp, ProjectPpqn, SmfError,
+    SmfExportOptions, SmfFormat, TimeAnchor, export_smf, parse_smf,
+    smf::native_import::{
+        MAX_NATIVE_SMF_IMPORT_BYTES, NativeSmfImportOrigin, NativeSmfPrepareError,
+        NativeSmfPreparedPlacement, PreparedNativeSmfImport,
+    },
     smf::native_preview::{NativeSmfError, NativeSmfPreview, NativeSmfSelection},
 };
 
@@ -376,4 +380,143 @@ fn smf_native_timing_plan_does_not_guess_selection_or_assign_ppqn_an_absolute_cl
         Err(NativeSmfError::EmptyPlacement),
     );
     assert_eq!(source.export_original(LIMITS).unwrap(), zero);
+}
+
+#[test]
+fn prepare_native_smf_smpte_keeps_raw_extent_and_preroll_separate() {
+    let bytes = smf(2, 0xe350, &[SECOND, FIRST]);
+    let origin = MediaTimeValue::new(-1, 1, 44_100).unwrap();
+    let selection = NativeSmfSelection::Independent(1);
+    let prepared = PreparedNativeSmfImport::prepare(
+        bytes.clone(),
+        selection,
+        NativeSmfImportOrigin::Absolute(origin),
+    )
+    .unwrap();
+    assert_eq!(prepared.format(), 2);
+    assert_eq!(prepared.division().to_raw(), 0xe350);
+    assert_eq!(prepared.selection(), selection);
+    assert_eq!(prepared.original_bytes(), bytes);
+    assert_eq!(prepared.original_digest(), ContentDigest::sha256(&bytes));
+    let NativeSmfPreparedPlacement::Absolute(placement) = prepared.placement() else {
+        panic!("SMPTE prep must keep absolute placement");
+    };
+    assert_eq!(placement.native_end.value(), 2400);
+    assert_eq!(placement.placement.anchor, TimeAnchor::Absolute(origin));
+    assert_eq!(
+        placement.placement.extent,
+        ClipExtent::Absolute(MediaDuration::new(2400, 1001, 2_400_000).unwrap())
+    );
+}
+
+#[test]
+fn prepare_native_smf_metrical_format2_never_rescales_native_ticks() {
+    let mut selected = SECOND.to_vec();
+    let eot_delta = selected.len() - 4;
+    selected[eot_delta] = 1; // EOT 481, not the last voice event at 480.
+    let bytes = smf(2, 480, &[FIRST, &selected]);
+    let origin = MusicalTick::new(-11);
+    let selection = NativeSmfSelection::Independent(1);
+    let prepared = PreparedNativeSmfImport::prepare(
+        bytes.clone(),
+        selection,
+        NativeSmfImportOrigin::Musical {
+            anchor: origin,
+            project_ppqn: ProjectPpqn(441),
+        },
+    )
+    .unwrap();
+    let NativeSmfPreparedPlacement::Musical {
+        anchor,
+        project_ppqn,
+        source_ppqn,
+        native_end,
+    } = prepared.placement()
+    else {
+        panic!("metrical Format 2 keeps both tick contexts");
+    };
+    assert_eq!(anchor, origin);
+    assert_eq!(project_ppqn, ProjectPpqn(441));
+    assert_eq!(source_ppqn, 480);
+    assert_eq!(native_end.value(), 481);
+    assert_ne!(
+        (native_end.value() * i64::from(project_ppqn.0)) % i64::from(source_ppqn),
+        0
+    );
+    assert_eq!(prepared.selection(), selection);
+    assert_eq!(prepared.original_bytes(), bytes);
+    assert_eq!(prepared.original_digest(), ContentDigest::sha256(&bytes));
+}
+
+#[test]
+fn prepare_native_smf_refuses_wrong_origin_legacy_selection_and_oversized_input() {
+    let selection = NativeSmfSelection::Independent(0);
+    let musical = NativeSmfImportOrigin::Musical {
+        anchor: MusicalTick::new(0),
+        project_ppqn: ProjectPpqn(960),
+    };
+    let absolute = NativeSmfImportOrigin::Absolute(anchor());
+    assert_eq!(
+        PreparedNativeSmfImport::prepare(smf(2, 480, &[SECOND]), selection, absolute).unwrap_err(),
+        NativeSmfPrepareError::MusicalOriginRequired,
+    );
+    assert_eq!(
+        PreparedNativeSmfImport::prepare(smf(2, 0xe250, &[SECOND]), selection, musical)
+            .unwrap_err(),
+        NativeSmfPrepareError::AbsoluteOriginRequired,
+    );
+    assert_eq!(
+        PreparedNativeSmfImport::prepare(
+            smf(0, 480, &[SECOND]),
+            NativeSmfSelection::Synchronous,
+            musical
+        )
+        .unwrap_err(),
+        NativeSmfPrepareError::Preview(NativeSmfError::LegacyMetrical),
+    );
+    assert_eq!(
+        PreparedNativeSmfImport::prepare(
+            smf(2, 480, &[SECOND]),
+            selection,
+            NativeSmfImportOrigin::Musical {
+                anchor: MusicalTick::new(0),
+                project_ppqn: ProjectPpqn(0),
+            },
+        )
+        .unwrap_err(),
+        NativeSmfPrepareError::InvalidProjectPpqn(0),
+    );
+    assert_eq!(
+        PreparedNativeSmfImport::prepare(
+            smf(2, 480, &[SECOND]),
+            NativeSmfSelection::Synchronous,
+            musical,
+        )
+        .unwrap_err(),
+        NativeSmfPrepareError::Preview(NativeSmfError::IndependentSelectionRequired),
+    );
+    assert_eq!(
+        PreparedNativeSmfImport::prepare(
+            smf(2, 480, &[SECOND]),
+            NativeSmfSelection::Independent(1),
+            musical,
+        )
+        .unwrap_err(),
+        NativeSmfPrepareError::Preview(NativeSmfError::TrackNotFound(1)),
+    );
+    assert_eq!(
+        PreparedNativeSmfImport::prepare(smf(2, 480, &[&[0, 0xff, 0x2f, 0]]), selection, musical,)
+            .unwrap_err(),
+        NativeSmfPrepareError::Preview(NativeSmfError::EmptyPlacement),
+    );
+    let err = PreparedNativeSmfImport::prepare(
+        vec![0u8; MAX_NATIVE_SMF_IMPORT_BYTES + 1],
+        selection,
+        absolute,
+    )
+    .unwrap_err();
+    let NativeSmfPrepareError::Preview(NativeSmfError::Codec(err)) = err else {
+        panic!("size bound must fail before parsing an invalid header");
+    };
+    assert_eq!(err.kind, ErrorKind::Limit(Limit::Input));
 }
