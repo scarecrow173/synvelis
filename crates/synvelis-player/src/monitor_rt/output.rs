@@ -6,6 +6,10 @@ mod audition;
 
 pub use audition::{MonitorAuditionBlock, MonitorAuditionError, MonitorAuditionReceipt};
 
+mod audition_scope;
+
+pub use audition_scope::{MonitorAuditionBasis, MonitorAuditionPermit};
+
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
