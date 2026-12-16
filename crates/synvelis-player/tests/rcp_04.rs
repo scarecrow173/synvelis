@@ -621,6 +621,9 @@ fn ex02_required_midi_output_needs_typed_artifact_support() {
         ],
         ..audio_only
     };
+    let mut contradicted = typed.clone();
+    contradicted.outputs[1].format = audio_format();
+    assert!(!validate_cutset(&snap, &contradicted).accepted);
     let report = validate_cutset(&snap, &typed);
     assert!(report.accepted, "{:?}", report.rejections);
 }
@@ -1514,4 +1517,110 @@ fn ex05_active_requires_matching_generation_and_epoch() {
         rec2.active().unwrap().state,
         RoutingActivationState::Published { .. }
     ));
+}
+
+#[test]
+fn ex02_main_and_sidechain_share_one_verified_cut_without_duplicate_providers() {
+    let o = OUT_BASE;
+    let mut instrument = plugin_node(2, "instrument");
+    instrument.ports.push(audio_out(1));
+    let mut side = builtin_node(4);
+    side.ports[0].role = PortRole::Sidechain;
+    let mut feed = edge(3, (2, o + 1), (4, 0), EdgeKind::Sidechain);
+    feed.pdc_frames = 7;
+    let mut snap = snapshot(
+        vec![
+            source_node(1),
+            instrument,
+            builtin_node(3),
+            side,
+            sink_node(5),
+            sink_node(6),
+        ],
+        vec![
+            edge(1, (1, o), (2, 0), EdgeKind::Main),
+            edge(2, (2, o), (3, 0), EdgeKind::Main),
+            feed,
+            edge(4, (3, o), (5, 0), EdgeKind::Main),
+            edge(5, (4, o), (6, 0), EdgeKind::Main),
+        ],
+        vec![main_out_req(5), main_out_req(6)],
+    );
+    let mut candidate = artifact(
+        "two-output",
+        &[2],
+        vec![out(2, 0, SignalDomain::Audio, 0)],
+        BTreeSet::from([pin_in(2, 0)]),
+        ArtifactEligibility::EligibleExact,
+        ReproducibilityClass::BitExactCertified,
+    );
+    let missing = caps(vec![]);
+    let select = |c: &RenderCandidate| {
+        ExecutionSelector::select(
+            &snap,
+            &ExecutionIntent::MainPlayback,
+            &missing,
+            &index(vec![c.clone()], &snap),
+        )
+    };
+    assert_eq!(select(&candidate).verdict, SelectionVerdict::Blocked);
+    candidate.outputs.push(out(2, 1, SignalDomain::Audio, 7));
+    let selected = select(&candidate);
+    assert_eq!(selected.verdict, SelectionVerdict::Exact);
+    assert_eq!(selected.substitutions.len(), 1);
+    let routes = synvelis_player::rcp::cutset::boundary_routes(&snap, &candidate).unwrap();
+    // Single-impulse oracle for the two selected routes (not a host/RT test).
+    let mut impulses = BTreeMap::new();
+    for (output, edge) in routes {
+        *impulses
+            .entry((edge.to, output.latency_frames))
+            .or_insert(0u8) += 1;
+    }
+    assert_eq!(
+        impulses,
+        BTreeMap::from([((pin_in(3, 0), 0), 1), ((pin_in(4, 0), 7), 1)])
+    );
+    let mut bad = candidate.clone();
+    bad.outputs.push(out(2, 1, SignalDomain::Audio, 7));
+    assert!(synvelis_player::rcp::cutset::boundary_routes(&snap, &bad).is_err());
+    assert_eq!(select(&bad).verdict, SelectionVerdict::Blocked);
+    bad.outputs[2].latency_frames = 1;
+    for _ in 0..2 {
+        assert_eq!(select(&bad).verdict, SelectionVerdict::Blocked);
+        bad.outputs.reverse();
+    }
+    let mut rec = PlanReconciler::new();
+    let prepared = rec.prepare(&selected.receipt);
+    snap.edges[2].pdc_frames = 8;
+    snap.structure_digest = snap.compute_structure_digest();
+    let blocked = rec.publish(&prepared, &snap, &missing, Ok(()));
+    assert!(matches!(
+        blocked.state,
+        RoutingActivationState::Blocked {
+            fault: RoutingFault::SpeculativeMismatch,
+            ..
+        }
+    ));
+    assert!(rec.active().is_none());
+}
+
+#[test]
+fn ex02_overflowing_latency_is_not_a_verified_maximum() {
+    let mut snap = chain_snapshot();
+    snap.nodes.get_mut(&RcpNodeId(2)).unwrap().latency_frames = u64::MAX;
+    let feed = snap
+        .edges
+        .iter_mut()
+        .find(|e| e.from.node == RcpNodeId(2))
+        .unwrap();
+    feed.pdc_frames = 1;
+    let cand = artifact(
+        "overflow",
+        &[2],
+        vec![out(2, 0, SignalDomain::Audio, u64::MAX)],
+        BTreeSet::from([pin_in(2, 0)]),
+        ArtifactEligibility::EligibleExact,
+        ReproducibilityClass::BitExactCertified,
+    );
+    assert!(!validate_cutset(&snap, &cand).accepted);
 }
