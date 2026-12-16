@@ -1,5 +1,9 @@
 //! #1064: actual RF planar YUV kernels, never a compositor screenshot.
 use ruviform_media_core::{MediaTime, TimeBase};
+use ruviform_ui::{
+    dock::ViewInstanceId,
+    view::{AttachEpochAllocator, CellValue, ComponentSpec, ViewHost},
+};
 use ruviform_video_core::{
     ColorInfo, ColorPrimaries, ColorRange, MatrixCoefficients, PixelFormat,
     TransferCharacteristics, VideoFrame,
@@ -19,6 +23,9 @@ fn digest() -> ContentDigest {
     ContentDigest::sha256(b"verified planar fixture")
 }
 fn session(vfr: bool) -> ProjectController {
+    session_for(vfr, 5, 8)
+}
+fn session_for(vfr: bool, start: i64, duration: i64) -> ProjectController {
     let mut p = Project::new(ProjectId::new(2), "cuts");
     let asset_id = AssetId::new(3);
     p.assets.insert(
@@ -45,10 +52,15 @@ fn session(vfr: bool) -> ProjectController {
         asset_digest: digest(),
         stream_id: 0,
         source_time_base: clock,
-        source_in: 5,
-        duration: 8,
-        source_end: 30,
-        vfr: vfr.then(|| vec![PtsInterval { start: 5, end: 7 }]),
+        source_in: start,
+        duration,
+        source_end: start + duration + 17,
+        vfr: vfr.then(|| {
+            vec![PtsInterval {
+                start,
+                end: start + 2,
+            }]
+        }),
     };
     let doc = PictureEditV1 {
         sequence_clock: clock,
@@ -183,4 +195,139 @@ fn raw_limited_clip_and_invalidated_history() {
         .err(),
         Some(CutError::Unknown)
     );
+}
+
+#[test]
+fn review_table_preserves_integer_pts_and_raw_and_clipped_evidence_without_writing() {
+    const START: i64 = 9_007_199_254_740_994;
+    let mut c = session_for(false, START, 8);
+    let before = c.live().clone();
+    let mut review =
+        CutReview::begin(&c, SourceId::new(4), 5, 48000, CutThreshold::default()).unwrap();
+    for (step, y) in [[0; 4], [255; 4], [0; 4]].into_iter().enumerate() {
+        review
+            .push(
+                digest(),
+                5,
+                Some(plane(
+                    START + i64::try_from(step).unwrap(),
+                    y,
+                    ColorRange::Limited,
+                )),
+            )
+            .unwrap();
+    }
+
+    // Exclude the second hit at the half-open endpoint. Exact PTS must not
+    // round through f64 or be mistaken for the project's sample position.
+    let page = review.review_page(&c, 5, &(2320..4240), 0).unwrap();
+    assert_eq!(page.total(), 1);
+    let mut epochs = AttachEpochAllocator::new();
+    let mut host = ViewHost::new(ViewInstanceId::new(7).unwrap(), epochs.mint());
+    host.mount(page.view_spec()).unwrap();
+    let ComponentSpec::Table(table) = &host.spec().unwrap().root else {
+        panic!("expected a real Ruviform table");
+    };
+    assert!(table.selection.is_none());
+    let text_cells = table.rows[0]
+        .iter()
+        .map(|cell| match cell {
+            Some(CellValue::Text(value)) => value.as_str(),
+            _ => panic!("exact integer evidence must be represented as text"),
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        &text_cells[..9],
+        &[
+            "2320 @ 48000 Hz",
+            "9007199254740994 @ 1/25 s",
+            "9007199254740995 @ 1/25 s",
+            "Limited",
+            "1020",
+            "876",
+            "876/876",
+            "4",
+            "0,0 2x2",
+        ]
+    );
+    assert_eq!(c.live(), &before);
+    review
+        .accept_candidates(&mut c, 5, &[page.rows()[0].key])
+        .unwrap();
+    assert_eq!(c.live().cues.len(), 1);
+    assert_eq!(
+        c.live().cues.values().next().unwrap().anchor,
+        CueAnchor::Absolute {
+            frame: 2320,
+            rate: 48000,
+        }
+    );
+    assert!(c.undo().unwrap());
+    assert_eq!(c.live(), &before);
+}
+
+#[test]
+fn candidates_are_bounded_sorted_and_cannot_be_retargeted_to_another_review() {
+    let mut c = session_for(false, 5, 300);
+    let before = c.live().clone();
+    let begin = |c: &ProjectController| {
+        CutReview::begin(c, SourceId::new(4), 6, 48000, CutThreshold::default()).unwrap()
+    };
+    let mut review = begin(&c);
+    let mut fresh = begin(&c);
+    let feed = |review: &mut CutReview, pts| {
+        let y = if pts % 2 == 0 { DARK } else { LIGHT };
+        review.push(digest(), 6, Some(plane(pts, y, ColorRange::Full)))
+    };
+    // Arrive in order 7,8 then reverse to 5,6; re-observing 7,8
+    // must not create a duplicate key, or pin row positions to arrival order.
+    for pts in [7, 8, 5, 6, 7, 8].into_iter().chain(9..267) {
+        feed(&mut review, pts).unwrap();
+        feed(&mut fresh, pts).unwrap();
+    }
+    let a = review.review_page(&c, 6, &(0..i64::MAX), 0).unwrap();
+    let b = review.review_page(&c, 6, &(0..i64::MAX), 256).unwrap();
+    assert_eq!(a.total(), 261);
+    assert_eq!(a.rows().len(), 256);
+    assert_eq!(b.rows().len(), 5);
+    assert_eq!(a.rows()[0].evidence.delta.current_pts.value(), 6);
+    assert_eq!(a.rows()[255].evidence.delta.current_pts.value(), 261);
+    assert_eq!(b.rows()[0].evidence.delta.current_pts.value(), 262);
+    let captured = [b.rows()[0].key, a.rows()[0].key];
+    assert_eq!(
+        fresh.accept_candidates(&mut c, 6, &captured),
+        Err(CutError::Stale)
+    );
+    assert_eq!(
+        review.accept_candidates(&mut c, 7, &captured),
+        Err(CutError::Stale)
+    );
+    assert_eq!(
+        review.accept_candidates(&mut c, 6, &[captured[0], captured[0]]),
+        Err(CutError::Selection)
+    );
+    assert!(matches!(
+        review.review_page(&c, 7, &(0..i64::MAX), 0),
+        Err(CutError::Stale)
+    ));
+    assert_eq!(c.live(), &before);
+    review.accept_candidates(&mut c, 6, &captured).unwrap();
+    assert_eq!(c.live().cues.len(), 2);
+    let mut samples: Vec<_> = c
+        .live()
+        .cues
+        .values()
+        .map(|cue| match cue.anchor {
+            CueAnchor::Absolute { frame, rate: 48000 } => frame,
+            _ => panic!("picture candidates use the reviewed project rate"),
+        })
+        .collect();
+    samples.sort_unstable();
+    assert_eq!(samples, [2320, 493_840]);
+    assert!(matches!(
+        review.review_page(&c, 6, &(0..i64::MAX), 0),
+        Err(CutError::Stale)
+    ));
+    assert!(c.undo().unwrap());
+    assert_eq!(c.live(), &before);
 }
