@@ -88,3 +88,28 @@ fn debug_and_unsupported_receipt_do_not_echo_request_inputs() {
     assert_eq!(receipt.outcome, CommitOutcome::Unsupported);
     assert_eq!(receipt.commit_oid, None);
 }
+
+#[test]
+fn provider_object_id_shape_is_distinct_from_a_content_digest() {
+    for format in [VcsObjectFormat::Sha1, VcsObjectFormat::Sha256] {
+        let n = format.oid_len();
+        let (lower, upper, zeros, unicode) = (
+            "a".repeat(n),
+            "A".repeat(n),
+            "0".repeat(n),
+            "é".repeat(n / 2),
+        );
+        assert!(format.is_canonical_oid(&lower));
+        assert!(format.is_canonical_oid(&zeros));
+        assert!(format.is_hex_oid(&upper));
+        assert!(!format.is_canonical_oid(&upper));
+        assert!(!format.is_hex_oid(&unicode));
+        let mut request = intent();
+        request.index_tree_oid = upper;
+        assert_eq!(request.validate(format), Ok(()));
+        for bad in [zeros, unicode, lower[..n - 1].to_owned()] {
+            request.index_tree_oid = bad;
+            assert_eq!(request.validate(format), Err(CommitViolation::InvalidIndex));
+        }
+    }
+}

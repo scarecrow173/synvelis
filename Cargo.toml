@@ -89,6 +89,7 @@ ruviform-plugin-test-vst3 = { git = "https://github.com/scarecrow173/ruviform.gi
 ruviform-plugin-test-clap = { git = "https://github.com/scarecrow173/ruviform.git" }
 ruviform-ui-gpui = { git = "https://github.com/scarecrow173/ruviform.git" }
 ruviform-ui-test = { git = "https://github.com/scarecrow173/ruviform.git" }
+ruviform-vcs = { git = "https://github.com/scarecrow173/ruviform.git" }
 ruviform-audio-test = { git = "https://github.com/scarecrow173/ruviform.git" }
 # synvelis#126 (TIM-02) OS-endpoint lane — test-only real OS MIDI
 # backend (`WinMM` input/output ports, honest `Unsupported` off-Windows)
