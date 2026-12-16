@@ -38,7 +38,7 @@ use ruviform_ui::dock::ViewInstanceId;
 use ruviform_ui::ipc::Intent;
 use ruviform_ui::view::{AttachEpochAllocator, ComponentKey, ViewHost, ViewSpec};
 use ruviform_ui::{BackendReport, UiError, WindowDriver, WindowId, WindowSpec};
-use ruviform_ui_gpui::{DrawnPlan, GpuiDriver, GpuiGuiTest, ViewMount};
+use ruviform_ui_gpui::{DrawnPlan, GpuiDriver, GpuiGuiTest, SimulatedInput, ViewMount};
 use ruviform_ui_test::{
     FakeGuiTest, ScenarioCapability, ScenarioDriver, ScenarioError, ScenarioTarget,
     ScenarioVerdict, SemanticGuiTest, TargetQuery,
@@ -47,8 +47,8 @@ use serde_json::json;
 
 use synvelis_app::script_editor::ScriptEditorHost;
 use synvelis_app::{
-    MainScreenState, NativeShell, SynvelisApp, main_screen_spec, main_view_instance,
-    secondary_screen_spec, secondary_view_instance,
+    MainScreenState, NativeShell, SynvelisApp, main_screen_spec, main_view_id, main_view_instance,
+    main_view_targets, mount_main_view, secondary_screen_spec, secondary_view_instance,
 };
 use synvelis_workspace::script_editor::{
     AnalyzeRequest, AnalyzeResult, AnalyzerCapabilities, AnalyzerDescriptor, AnalyzerError,
@@ -544,14 +544,24 @@ impl ScriptEditorGpuiFixture {
         if let Some(authority) = authority {
             app = app.with_script_editor_authority(authority);
         }
+        let screen = app.main_screen_cell();
+        let main_host = mount_main_view(&app.attach_epoch_allocator(), &screen.borrow()).unwrap();
         let mut shell = NativeShell::new(app, Duration::from_millis(16)).expect("compose shell");
         let mut gui = GpuiGuiTest::new();
         shell.install_script_editor_host(GpuiScriptEditorTestHost {
             driver: gui.observer().driver().clone(),
         });
-        let main = shell
-            .open_main(gui.observer_mut().driver_mut())
-            .expect("open main window");
+        let main = gui
+            .observer_mut()
+            .driver_mut()
+            .create_view_window(
+                &WindowSpec::default(),
+                ViewMount {
+                    host: main_host,
+                    theme: None,
+                },
+            )
+            .expect("native main view");
         let shell = Rc::new(RefCell::new(shell));
         let mut fixture = Self {
             gui,
@@ -566,6 +576,17 @@ impl ScriptEditorGpuiFixture {
             "main window must reach Ready through the GPUI driver"
         );
         fixture
+            .shell
+            .borrow_mut()
+            .attach_view(
+                fixture.gui.observer_mut().driver_mut(),
+                main,
+                &main_view_id(),
+                &main_view_targets(),
+            )
+            .expect("attach native main view");
+        fixture.settle_action();
+        fixture
     }
 
     fn settle_shell(&mut self) {
@@ -573,6 +594,53 @@ impl ScriptEditorGpuiFixture {
         self.gui.observer_mut().settle(move |event, driver| {
             shell.borrow_mut().handle(event, driver);
         });
+    }
+
+    fn send_widget_input(&mut self, window: WindowId, view: ViewInstanceId, input: SimulatedInput) {
+        let target = self
+            .gui
+            .resolve_target(&TargetQuery::new(window, view))
+            .unwrap();
+        let ui = self.gui.observer_mut();
+        let frame = ui.inspect_frame(&target).unwrap();
+        let input_label = format!("{input:?}");
+        ui.simulate(&frame, input)
+            .unwrap_or_else(|error| panic!("Script Editor input {input_label}: {error}"));
+        self.settle_action();
+    }
+
+    fn open_script_from_toolbar(&mut self) -> (WindowId, ViewInstanceId) {
+        let mut before: BTreeSet<_> = self.gui.windows().into_iter().collect();
+        self.send_widget_input(
+            self.main,
+            main_view_instance(),
+            SimulatedInput::Click(ComponentKey::from("script.open")),
+        );
+        self.settle_action();
+        let added: Vec<_> = self
+            .gui
+            .windows()
+            .into_iter()
+            .filter(|w| before.insert(*w))
+            .collect();
+        let [window] = added.as_slice() else {
+            panic!("expected one editor, got {added:?}");
+        };
+        let main = self.gui.observer().observe(self.main).unwrap();
+        let opener = main
+            .components
+            .iter()
+            .find(|c| c.key.0 == "script.open")
+            .unwrap();
+        assert_eq!(opener.snapshot.phase, CommandPhase::Applied);
+        let view = self.gui.observer().observe(*window).unwrap().view;
+        assert_eq!(
+            self.shell
+                .borrow()
+                .view_window(&format!("view-{}", view.get())),
+            Some(*window)
+        );
+        (*window, view)
     }
 
     /// 製品 op を driver の typed intent ingress（mounted view と同じ
@@ -888,8 +956,6 @@ fn gpui_script_editor_production_path_semantic_scenario() {
 
 #[test]
 fn gpui_script_editor_draft_commits_only_through_owner_and_matching_revision() {
-    use ruviform_ui_gpui::SimulatedInput;
-
     let mut fixture = ScriptEditorGpuiFixture::new(Some(successful_authority()));
     let (view_id, window, view) = fixture.open_script_editor();
     fixture
@@ -967,6 +1033,54 @@ fn gpui_script_editor_draft_commits_only_through_owner_and_matching_revision() {
         }),
     );
     assert!(drawn_label(&fixture.gui, window, KEY_SCRIPT_STATUS).contains("rev 1"));
+}
+
+#[test]
+fn toolbar_opens_isolated_luau_drafts_and_displays_production_type_diagnostics() {
+    let authority = synvelis_app::composition::compose_script_editor_authority().unwrap();
+    let mut fixture = ScriptEditorGpuiFixture::new(Some(authority));
+    let (first, first_view) = fixture.open_script_from_toolbar();
+    let (second, second_view) = fixture.open_script_from_toolbar();
+    assert_ne!(first_view, second_view);
+    assert_ne!(first, second);
+
+    fixture
+        .gui
+        .observer_mut()
+        .driver_mut()
+        .focus(second, true)
+        .unwrap();
+    fixture.settle_action();
+    fixture.send_widget_input(
+        second,
+        second_view,
+        SimulatedInput::Click(ComponentKey::from(KEY_SCRIPT_SOURCE)),
+    );
+    for ch in "local answer: number = \"text\"".chars() {
+        fixture.send_widget_input(second, second_view, SimulatedInput::Character(ch));
+    }
+    fixture.send_widget_input(
+        second,
+        second_view,
+        SimulatedInput::Key("ctrl-enter".to_owned()),
+    );
+    assert!(drawn_label(&fixture.gui, second, KEY_SCRIPT_STATUS).contains("rev 1"));
+    assert!(drawn_label(&fixture.gui, first, KEY_SCRIPT_STATUS).contains("rev 0"));
+    fixture.send_widget_input(
+        second,
+        second_view,
+        SimulatedInput::Click(ComponentKey::from(KEY_SCRIPT_ANALYZE)),
+    );
+
+    assert!(drawn_label(&fixture.gui, second, KEY_SCRIPT_ANALYZER).contains("ready"));
+    let diagnostics = drawn_table_rows(&fixture.gui, second, "svscript.diagnostics.table");
+    assert!(
+        diagnostics
+            .iter()
+            .any(|row| row[1].as_deref() == Some("type")),
+        "{diagnostics:?}"
+    );
+    assert!(drawn_table_rows(&fixture.gui, first, "svscript.diagnostics.table").is_empty());
 }
 
 /// 同じ GPUI semantic lane で typed failure vocabulary を検証する。

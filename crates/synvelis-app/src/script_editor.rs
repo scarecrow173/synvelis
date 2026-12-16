@@ -55,6 +55,8 @@ pub const SV_SCRIPT_COMPLETIONS_TARGET: &str = "svscript.completions";
 pub const SV_SCRIPT_API_TARGET: &str = "svscript.api";
 
 pub(crate) const SCRIPT_EDITOR_TITLE: &str = "Script Editor";
+pub(crate) const SCRIPT_LAUNCH_TARGET: &str = "svscript.launch";
+pub(crate) const NEW_LUAU_DRAFT: &str = "new-luau-draft";
 // Aligned with the Luau backend's source contract; history is a separate bound.
 pub(crate) const EDITOR_MAX_BYTES: usize = 1 << 20;
 const EDITOR_HISTORY_BYTES: usize = 256 << 10;
@@ -404,6 +406,8 @@ pub fn script_editor_screen_spec(state: &ScriptEditorScreenState) -> ViewSpec {
             "Script editor status",
             status_text(editor),
         ),
+        // Actions must remain reachable even when diagnostics, completion and API rows extend past the viewport.
+        panel("svscript.editor.buttons", None, editor_buttons(state)),
         source_component(state, editor),
         label(
             "svscript.editor.analyzer",
@@ -435,11 +439,6 @@ pub fn script_editor_screen_spec(state: &ScriptEditorScreenState) -> ViewSpec {
         ));
         children.push(api_table(&editor.api));
     }
-    children.push(panel(
-        "svscript.editor.buttons",
-        None,
-        editor_buttons(state),
-    ));
     ViewSpec {
         root: panel("svscript.editor.root", Some("Script Editor"), children),
     }
