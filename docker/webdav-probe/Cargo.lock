@@ -2164,6 +2164,7 @@ dependencies = [
  "rustls",
  "rustls-native-certs",
  "ruviform-io-file",
+ "ruviform-vcs",
  "serde",
  "serde_json",
  "sha2 0.10.9",

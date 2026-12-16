@@ -144,6 +144,31 @@ fn browse_root_lists_fixed_commit_tree() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn browse_non_utf8_record_is_partial_without_losing_valid_neighbors() {
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt as _;
+
+    let Some(fix) = GitFixture::new() else { return };
+    let raw_name = OsString::from_vec(b"notes-\xff.txt".to_vec());
+    fs::write(fix.work.join(raw_name), b"cannot become a locator\n").unwrap();
+    fix.commit_all("add unaddressable entry");
+    fix.push();
+
+    let provider = provider(&fix, "mirror");
+    let page = provider.browse(&browse_req(100), &cx()).unwrap();
+    assert_eq!(page.coverage, Coverage::Partial);
+    assert!(page.next_cursor.is_none());
+    assert!(!page.entries.iter().any(|e| e.display_name.contains('�')));
+    assert_eq!(entry(&page, "notes.txt").kind, EntryKind::Asset);
+    let stat = provider
+        .stat(&aref(provider_id(), "HEAD:notes.txt"), &cx())
+        .unwrap();
+    assert_eq!(stat.availability, Availability::Available);
+    assert_eq!(stat.facts.byte_len.value(), Some(&10));
+}
+
 #[test]
 fn browse_subtree_scopes_and_odd_names() {
     let Some(fix) = GitFixture::new() else { return };

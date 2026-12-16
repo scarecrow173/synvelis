@@ -29,42 +29,16 @@ use crate::id::CredentialKey;
 /// How often a running git child is polled for cancellation.
 const WAIT_POLL: Duration = Duration::from_millis(25);
 
-/// `ls-tree` record cap for one browse level — bounds both record
-/// count and raw output bytes so a hostile/huge tree cannot exhaust
-/// memory. Excess is reported as truncation, never silently dropped.
-pub(crate) const LS_TREE_MAX_RECORDS: usize = 100_000;
-pub(crate) const LS_TREE_MAX_BYTES: u64 = 64 * 1024 * 1024;
+mod tree;
+
+pub(crate) use tree::{
+    FixedTreeError, GitEntryMode, GitTreeEntry, LS_TREE_MAX_BYTES, LS_TREE_MAX_RECORDS,
+    browse_ls_tree, fixed_ls_tree,
+};
 
 /// Git LFS pointer files are tiny; anything larger is not a pointer.
 const LFS_POINTER_MAX: usize = 1024;
 const LFS_SPEC_URL: &str = "https://git-lfs.github.com/spec/v1";
-
-/// One `ls-tree` entry, classified by git mode+type.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct GitTreeEntry {
-    /// The git mode (`040000`, `100644`, `100755`, `120000`, `160000`).
-    pub mode: GitEntryMode,
-    /// The object id (hex; length depends on the repo's object format).
-    pub oid: String,
-    /// Blob byte length when git reports one (`None` for trees and
-    /// gitlinks — `-` in `ls-tree -l` output).
-    pub size: Option<u64>,
-    /// Entry name (single path component, not `/`-joined).
-    pub name: String,
-}
-
-/// The semantic class of a tree entry.
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
-pub(crate) enum GitEntryMode {
-    /// `040000 tree` — a browsable subtree.
-    Tree,
-    /// `100644`/`100755 blob` — fetchable bytes.
-    Blob { executable: bool },
-    /// `120000 blob` — symlink; the blob content is the target path.
-    Symlink,
-    /// `160000 commit` — submodule/gitlink; not fetchable here.
-    Gitlink,
-}
 
 /// A parsed Git LFS pointer: `oid sha256:<hex>` + declared `size`.
 /// The pointer is metadata only — it never counts as fetched bytes.
@@ -613,76 +587,6 @@ fn read_bounded(mut stdout: ChildStdout, max_bytes: u64) -> (Vec<u8>, bool) {
     }
 }
 
-/// Parses `git ls-tree -z -l` output into entries.
-///
-/// Record layout: `<mode> SP <type> SP <oid> SP <size|-> TAB <name> NUL`.
-/// Non-UTF-8 names cannot become locators/display names — they are
-/// skipped and reported via the returned `skipped` count so callers
-/// can mark coverage partial rather than silently dropping entries.
-pub(crate) fn parse_ls_tree_zl(bytes: &[u8]) -> (Vec<GitTreeEntry>, usize) {
-    let mut entries = Vec::new();
-    let mut skipped = 0usize;
-    for record in bytes.split(|&b| b == 0) {
-        if record.is_empty() {
-            continue;
-        }
-        let Some(tab) = record.iter().position(|&b| b == b'\t') else {
-            skipped += 1;
-            continue;
-        };
-        let meta = &record[..tab];
-        let name_bytes = &record[tab + 1..];
-        let Ok(name) = std::str::from_utf8(name_bytes) else {
-            skipped += 1;
-            continue;
-        };
-        // `ls-tree -l` right-pads the size column with spaces, so the
-        // meta fields are separated by *runs* of whitespace — split
-        // on whitespace, never on a single space.
-        let Ok(meta) = std::str::from_utf8(meta) else {
-            skipped += 1;
-            continue;
-        };
-        let mut parts = meta.split_ascii_whitespace();
-        let (Some(mode_s), Some(type_s), Some(oid), Some(size_s)) =
-            (parts.next(), parts.next(), parts.next(), parts.next())
-        else {
-            skipped += 1;
-            continue;
-        };
-        if parts.next().is_some() {
-            skipped += 1;
-            continue;
-        }
-        let mode = match (mode_s, type_s) {
-            ("040000", "tree") => GitEntryMode::Tree,
-            ("160000", "commit") => GitEntryMode::Gitlink,
-            ("120000", "blob") => GitEntryMode::Symlink,
-            ("100644", "blob") => GitEntryMode::Blob { executable: false },
-            ("100755", "blob") => GitEntryMode::Blob { executable: true },
-            _ => {
-                skipped += 1;
-                continue;
-            }
-        };
-        let size = if size_s == "-" {
-            None
-        } else if let Ok(v) = size_s.parse::<u64>() {
-            Some(v)
-        } else {
-            skipped += 1;
-            continue;
-        };
-        entries.push(GitTreeEntry {
-            mode,
-            oid: oid.to_owned(),
-            size,
-            name: name.to_owned(),
-        });
-    }
-    (entries, skipped)
-}
-
 /// Parses a Git LFS pointer. Strict three-line format:
 ///
 /// ```text
@@ -1036,33 +940,6 @@ mod tests {
         ] {
             assert_not_rate_limited(stderr, transport);
         }
-    }
-
-    #[test]
-    fn parses_ls_tree_records() {
-        let blob = b"100644 blob 19c10ccecaa1815078cbfa4dc1113eb06038c813 12\ttop.txt\0";
-        let tree = b"040000 tree a55e768a920c0422fbfab79cee663536f980551a -\tsub dir\0";
-        let link = b"120000 blob 975fbec8256d3e8a3797e7a3611380f27c49f4ac 9\tlink\0";
-        let gitlink = b"160000 commit 587be6b4c3f93f93c489c0111bba5596147a26cb -\tsub\0";
-        let exe = b"100755 blob b68025345d5301abad4d9ec9166f455243a0d746 3\trun.sh\0";
-        let mut all = Vec::new();
-        all.extend_from_slice(blob);
-        all.extend_from_slice(tree);
-        all.extend_from_slice(link);
-        all.extend_from_slice(gitlink);
-        all.extend_from_slice(exe);
-        let (entries, skipped) = parse_ls_tree_zl(&all);
-        assert_eq!(skipped, 0);
-        assert_eq!(entries.len(), 5);
-        assert_eq!(entries[0].mode, GitEntryMode::Blob { executable: false });
-        assert_eq!(entries[0].size, Some(12));
-        assert_eq!(entries[1].mode, GitEntryMode::Tree);
-        assert_eq!(entries[1].size, None);
-        assert_eq!(entries[2].mode, GitEntryMode::Symlink);
-        assert_eq!(entries[3].mode, GitEntryMode::Gitlink);
-        assert_eq!(entries[4].mode, GitEntryMode::Blob { executable: true });
-        assert!(matches!(entries[3].mode, GitEntryMode::Gitlink));
-        assert!(matches!(entries[2].mode, GitEntryMode::Symlink));
     }
 
     #[test]
