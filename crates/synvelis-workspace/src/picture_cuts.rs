@@ -1,0 +1,279 @@
+//! Visual-only cut proposals on one approved CFR trim. No scene edit
+//! or cue creation happens until a selection is explicitly accepted.
+use ruviform_video_core::{
+    ColorPrimaries, ColorRange, MatrixCoefficients, TransferCharacteristics, VideoFrame,
+};
+use ruviform_video_proc::{LumaDelta, LumaDeltaPlan, LumaRect, RowSelection, ScanLayout};
+use std::collections::BTreeSet;
+use synvelis_project::{
+    ProjectController, ProjectId, ProjectRevision, SourceFrame, SourceId, SourceRange, SourceState,
+    cue::{CueAnchor, CueExtent, CueOrigin, CueV1},
+    picture::{PictureItem, PictureOrigin, PictureRef},
+    snapshot::ContentDigest,
+};
+
+/// Explicit rational Y' difference threshold.
+#[derive(Debug, Clone, Copy)]
+pub struct CutThreshold {
+    /// Required fraction, in units of denominator.
+    pub numerator: u64,
+    /// Positive denominator.
+    pub denominator: u64,
+}
+impl Default for CutThreshold {
+    fn default() -> Self {
+        Self {
+            numerator: 3,
+            denominator: 5,
+        }
+    }
+}
+/// Uncertain input never means a detected cut.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CutError {
+    /// Unsupported geometry, VFR, out-of-range or missing PTS, unknown color, invalid threshold.
+    Unknown,
+    /// Source, edition, project or seek generation changed.
+    Stale,
+    /// Invalid, empty or repeated selection.
+    Selection,
+    /// The review budget is exhausted.
+    Budget,
+}
+/// Contiguous frame-pair evidence, never a confirmed scene change.
+#[derive(Debug, Clone, Copy)]
+pub struct CutProposal {
+    /// Hash of the currently reviewed picture edition.
+    pub edition: ContentDigest,
+    /// Pinned media bytes.
+    pub digest: ContentDigest,
+    /// Generation at analysis time.
+    pub epoch: u64,
+    /// Full-frame ROI, range, both PTS, raw and clipped SAD, denominator.
+    pub delta: LumaDelta,
+    /// First eligible sample at the second frame's presentation time.
+    pub sample: i64,
+    /// Exact comparison used for this candidate.
+    pub threshold: CutThreshold,
+    /// Version of the measurement.
+    pub algorithm: &'static str,
+}
+/// A finite review with one preceding frame, no render/audio state.
+pub struct CutReview {
+    source: SourceId,
+    owner: ProjectId,
+    revision: ProjectRevision,
+    edition: ContentDigest,
+    clip: PictureRef,
+    origin: PictureOrigin,
+    epoch: u64,
+    rate: u32,
+    threshold: CutThreshold,
+    prev: Option<VideoFrame>,
+    proposals: Vec<CutProposal>,
+}
+impl CutReview {
+    /// Bind a single CFR trim from the current committed edition.
+    ///
+    /// # Errors
+    /// VFR, multiple items, gaps, absent picture or invalid measurement settings.
+    pub fn begin(
+        c: &ProjectController,
+        source: SourceId,
+        epoch: u64,
+        rate: u32,
+        threshold: CutThreshold,
+    ) -> Result<Self, CutError> {
+        let edit = c.live().picture.as_ref().ok_or(CutError::Unknown)?;
+        let [PictureItem::Clip(clip)] = edit.items.as_slice() else {
+            return Err(CutError::Unknown);
+        };
+        let pin = c.live().sources.get(&source).ok_or(CutError::Unknown)?;
+        if pin.asset_id != clip.asset_id
+            || pin.content_digest != clip.asset_digest.to_string()
+            || pin.state < SourceState::Verified
+        {
+            return Err(CutError::Stale);
+        }
+        if clip.vfr.is_some()
+            || threshold.denominator == 0
+            || threshold.numerator == 0
+            || threshold.numerator > threshold.denominator
+            || rate == 0
+        {
+            return Err(CutError::Unknown);
+        }
+        Ok(Self {
+            source,
+            owner: c.live().project_id,
+            revision: c.live_revision(),
+            edition: edit.identity().map_err(|_| CutError::Unknown)?,
+            clip: clip.clone(),
+            origin: edit.origin,
+            epoch,
+            rate,
+            threshold,
+            prev: None,
+            proposals: vec![],
+        })
+    }
+    /// Immutable view of every selected pair.
+    #[must_use]
+    pub fn proposals(&self) -> &[CutProposal] {
+        &self.proposals
+    }
+
+    fn valid(&self, frame: &VideoFrame) -> bool {
+        let t = frame.pts();
+        let b = self.clip.source_time_base;
+        let color = frame.color();
+        t.base().numerator() == b.num
+            && t.base().denominator() == b.den
+            && (self.clip.source_in..self.clip.source_in + self.clip.duration).contains(&t.value())
+            && matches!(color.range, ColorRange::Full | ColorRange::Limited)
+            && color.matrix != MatrixCoefficients::Unspecified
+            && color.primaries != ColorPrimaries::Unspecified
+            && color.transfer != TransferCharacteristics::Unspecified
+            && color.hdr.is_none()
+    }
+    /// Feed one progressive, 8-bit Y' frame, or None on an uncovered PTS.
+    /// Returns the measured delta even when below the threshold. A seek
+    /// requires a new review. Errors reset adjacency; discontinuities seed
+    /// a new history but never become candidate pairs.
+    ///
+    /// # Errors
+    /// Stale generation, unknown metadata, incomplete observation or budget.
+    pub fn push(
+        &mut self,
+        digest: ContentDigest,
+        epoch: u64,
+        frame: Option<VideoFrame>,
+    ) -> Result<Option<LumaDelta>, CutError> {
+        let previous = self.prev.take();
+        if epoch != self.epoch || digest != self.clip.asset_digest {
+            return Err(CutError::Stale);
+        }
+        let frame = frame.filter(|f| self.valid(f)).ok_or(CutError::Unknown)?;
+        let Some(prev) = previous else {
+            self.prev = Some(frame);
+            return Ok(None);
+        };
+        if prev.pts().value().checked_add(1) != Some(frame.pts().value())
+            || prev.width() != frame.width()
+            || prev.height() != frame.height()
+            || prev.format() != frame.format()
+            || prev.color() != frame.color()
+        {
+            self.prev = Some(frame);
+            return Ok(None);
+        }
+        let roi = LumaRect {
+            x: 0,
+            y: 0,
+            width: frame.width(),
+            height: frame.height(),
+        };
+        let plan = LumaDeltaPlan::prepare(
+            frame.format(),
+            frame.width(),
+            frame.height(),
+            roi,
+            RowSelection::All,
+            33_554_432,
+        )
+        .map_err(|_| CutError::Unknown)?;
+        let delta = plan
+            .measure(&prev, &frame, ScanLayout::Progressive)
+            .map_err(|_| CutError::Unknown)?;
+        let p = self.threshold;
+        if u128::from(delta.clipped_sad) * u128::from(p.denominator)
+            >= u128::from(delta.denominator) * u128::from(p.numerator)
+        {
+            if self.proposals.len() >= 65_536 {
+                return Err(CutError::Budget);
+            }
+            let local = frame.pts().value() - self.clip.source_in;
+            let sample = self
+                .origin
+                .first_sample(self.clip.source_time_base, local, self.rate)
+                .map_err(|_| CutError::Unknown)?;
+            self.proposals.push(CutProposal {
+                edition: self.edition,
+                digest,
+                epoch,
+                delta,
+                sample,
+                threshold: p,
+                algorithm: "RF/LumaDeltaPlan/8bit-progressive/v1",
+            });
+        }
+        self.prev = Some(frame);
+        Ok(Some(delta))
+    }
+
+    /// Materialize only the approved positions in one cue command.
+    ///
+    /// # Errors
+    /// A stale revision, wrong owner, stale epoch or duplicate/out-of-bounds selection.
+    pub fn accept(
+        &self,
+        c: &mut ProjectController,
+        epoch: u64,
+        indices: &[usize],
+    ) -> Result<ProjectRevision, CutError> {
+        if self.epoch != epoch
+            || self.owner != c.live().project_id
+            || self.revision != c.live_revision()
+            || c.live().picture.as_ref().and_then(|p| p.identity().ok()) != Some(self.edition)
+        {
+            return Err(CutError::Stale);
+        }
+        let mut unique = BTreeSet::new();
+        let mut cues = Vec::new();
+        for &i in indices {
+            let p = self.proposals.get(i).ok_or(CutError::Selection)?;
+            if !unique.insert(p.delta.current_pts.value()) {
+                return Err(CutError::Selection);
+            }
+            cues.push(CueV1 {
+                label: "Picture cut".into(),
+                anchor: CueAnchor::Absolute {
+                    frame: p.sample,
+                    rate: self.rate,
+                },
+                extent: CueExtent::Point,
+                origin: CueOrigin::Analysis {
+                    source_id: self.source,
+                    source_digest: p.digest.to_string(),
+                    revision: self.revision,
+                    span: SourceRange::try_new(
+                        SourceFrame::new(p.delta.anchor_pts.value())
+                            .map_err(|_| CutError::Unknown)?,
+                        SourceFrame::new(
+                            p.delta
+                                .current_pts
+                                .value()
+                                .checked_add(1)
+                                .ok_or(CutError::Unknown)?,
+                        )
+                        .map_err(|_| CutError::Unknown)?,
+                    )
+                    .map_err(|_| CutError::Unknown)?,
+                    algorithm: format!(
+                        "{}/edition={}/stream={}/threshold={}:{}",
+                        p.algorithm,
+                        p.edition,
+                        self.clip.stream_id,
+                        p.threshold.numerator,
+                        p.threshold.denominator
+                    ),
+                },
+            });
+        }
+        if cues.is_empty() {
+            return Err(CutError::Selection);
+        }
+        c.insert_cues(self.revision, &cues)
+            .map_err(|_| CutError::Stale)
+    }
+}

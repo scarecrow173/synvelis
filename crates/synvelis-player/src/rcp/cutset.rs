@@ -68,7 +68,17 @@ pub enum CutsetRejection {
         /// Domain the artifact declares.
         found: SignalDomain,
     },
-    /// Audio artifact output format differs from the replaced
+    /// Two providers claiming the same source are never an unambiguous cut.
+    AmbiguousProvider {
+        /// Multiply declared source endpoint.
+        source: PortEndpoint,
+    },
+    /// The required effective latency cannot be represented.
+    LatencyOverflow {
+        /// Source whose node latency plus PDC overflowed.
+        source: PortEndpoint,
+    },
+    /// Artifact output format differs from the replaced
     /// port's format — channel maps cannot repair rate/layout/
     /// encoding changes.
     FormatMismatch {
@@ -157,15 +167,11 @@ fn expected_latency(
     snapshot: &ResolvedGraphSnapshot,
     edge_source: PortEndpoint,
     edge_pdc: u64,
-) -> u64 {
+) -> Option<u64> {
     let node_latency = snapshot
         .node(edge_source.node)
         .map_or(0, |n| n.latency_frames);
-    edge_pdc.saturating_add(node_latency)
-}
-
-fn output_covers(candidate: &RenderCandidate, source: PortEndpoint) -> Option<&ArtifactOutput> {
-    candidate.outputs.iter().find(|o| o.source == source)
+    edge_pdc.checked_add(node_latency)
 }
 
 /// Validates `candidate.node_set` as a substitution region against
@@ -223,12 +229,20 @@ fn check_boundary_outputs(
     rejections: &mut Vec<CutsetRejection>,
 ) -> BTreeSet<PortEndpoint> {
     let mut covered = BTreeSet::new();
+    let mut providers = BTreeMap::new();
+    for output in &candidate.outputs {
+        if providers.insert(output.source, output).is_some() {
+            rejections.push(CutsetRejection::AmbiguousProvider {
+                source: output.source,
+            });
+        }
+    }
     for edge in boundary_outputs {
         let source_port = snapshot
             .node(edge.from.node)
             .and_then(|n| n.port(edge.from.port))
             .map_or(SignalDomain::Audio, super::model::ResolvedPort::domain);
-        let Some(output) = output_covers(candidate, edge.from) else {
+        let Some(output) = providers.get(&edge.from).copied() else {
             rejections.push(CutsetRejection::UncoveredOutput {
                 source: edge.from,
                 destination: edge.to,
@@ -268,19 +282,19 @@ fn check_output_contract(
     let expected_format = snapshot
         .node(edge.from.node)
         .and_then(|n| n.port(edge.from.port))
-        .map(|p| format!("{:?}", p.format));
-    let found_format = format!("{:?}", output.format);
-    if source_port == SignalDomain::Audio
-        && expected_format.as_deref() != Some(found_format.as_str())
-    {
+        .map(|p| &p.format);
+    if expected_format != Some(&output.format) || output.domain != output.format.domain() {
         ok = false;
         rejections.push(CutsetRejection::FormatMismatch {
             source: edge.from,
-            expected: expected_format.unwrap_or_default(),
-            found: found_format,
+            expected: expected_format.map_or_else(String::new, |f| format!("{f:?}")),
+            found: format!("{:?}", output.format),
         });
     }
-    let expected = expected_latency(snapshot, edge.from, edge.pdc_frames);
+    let Some(expected) = expected_latency(snapshot, edge.from, edge.pdc_frames) else {
+        rejections.push(CutsetRejection::LatencyOverflow { source: edge.from });
+        return false;
+    };
     if output.latency_frames != expected {
         ok = false;
         rejections.push(CutsetRejection::LatencyMismatch {
@@ -389,4 +403,26 @@ fn check_double_feeds(
             });
         }
     }
+}
+
+/// Precompute one source binding per outgoing boundary edge, in edge ID order.
+/// The caller still checks current access and selection before publishing.
+/// This is non-RT routing preparation, not sample processing.
+///
+/// # Errors
+/// The same typed report as [`validate_cutset`] on any ambiguous or invalid cut.
+pub fn boundary_routes<'a>(
+    snapshot: &'a ResolvedGraphSnapshot,
+    candidate: &'a RenderCandidate,
+) -> Result<Vec<(&'a ArtifactOutput, &'a super::model::ResolvedEdge)>, CutsetReport> {
+    let report = validate_cutset(snapshot, candidate);
+    if !report.accepted {
+        return Err(report);
+    }
+    let (outputs, _) = snapshot.cut_boundary(&candidate.node_set);
+    let sources: BTreeMap<_, _> = candidate.outputs.iter().map(|o| (o.source, o)).collect();
+    Ok(outputs
+        .into_iter()
+        .map(|edge| (sources[&edge.from], edge))
+        .collect())
 }

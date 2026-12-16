@@ -1161,6 +1161,76 @@ fn import_publish_failure_is_recoverable_and_resumes() {
 }
 
 #[test]
+fn switching_selection_revokes_only_the_preview_projection() {
+    let gate = Gate::new();
+    let provider = FakeProvider::new(1, true, true, true)
+        .with_page(page(
+            vec![
+                entry("a.wav", "loc-a", synvelis_library::EntryKind::Asset),
+                entry("b.wav", "loc-b", synvelis_library::EntryKind::Asset),
+            ],
+            synvelis_library::Coverage::Complete,
+            None,
+        ))
+        .with_preview_for("loc-b", b"other")
+        .with_preview_gate(gate.clone());
+    let mut app = app_with(provider);
+    let view = open_view(&mut app);
+    let sibling = open_view(&mut app);
+    let revision = app.workspace().session().revision();
+    select_and_browse(&mut app, &view);
+    let key = preview_key(&view);
+    let select = |app: &mut SynvelisApp, locator| {
+        action(
+            app,
+            &view,
+            json!({"action":"entry.select", "locator":locator}),
+        )
+    };
+    let fetch = |app: &mut SynvelisApp, locator| {
+        action_json(
+            app,
+            &view,
+            json!({"action":"preview.fetch", "locator":locator,
+            "allow_full_object":true}),
+        );
+    };
+    select(&mut app, "loc-a");
+    fetch(&mut app, "loc-a");
+    let a = wait_job_registered(&mut app, &key);
+    select(&mut app, "loc-b");
+    let idle = |app: &mut SynvelisApp| {
+        let state = &proj(app, &view)["state"];
+        assert_eq!(state["selected_locator"], "loc-b");
+        assert_eq!(state["preview"]["state"], "idle");
+    };
+    idle(&mut app);
+    fetch(&mut app, "loc-b"); // no implicit retry/rebind while A owns the key
+    idle(&mut app);
+    gate.open();
+    let done = wait_job(&mut app, &key);
+    assert_eq!(
+        done["terminal"],
+        json!({"kind":"preview-ready","byte_len":12})
+    );
+    assert_eq!(done["epoch"], a["epoch"]);
+    idle(&mut app);
+    assert_eq!(
+        proj(&mut app, &sibling)["state"]["preview"]["state"],
+        "idle"
+    );
+    fetch(&mut app, "loc-b");
+    let b = wait_job(&mut app, &key);
+    assert_ne!(b["epoch"], done["epoch"]);
+    assert_eq!(b["terminal"]["byte_len"], 5);
+    select(&mut app, "loc-b");
+    let projected = proj(&mut app, &view);
+    assert_eq!(projected["state"]["preview"]["state"], "ready");
+    assert_eq!(projected["state"]["preview"]["byte_len"], 5);
+    assert_eq!(revision, app.workspace().session().revision());
+}
+
+#[test]
 fn preview_fetch_job_cancels_cooperatively() {
     // `preview.cancel` raises the job's token — the gated reader
     // observes it mid-stream and the terminal lands as a typed

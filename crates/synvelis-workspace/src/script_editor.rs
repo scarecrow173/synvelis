@@ -551,6 +551,14 @@ impl ScriptEditorDocument {
         }
     }
 
+    /// Point completion at a checked byte boundary of the current source.
+    /// A stale/invalid offset clears completion context rather than guessing.
+    pub fn set_cursor_byte_offset(&mut self, offset: usize) {
+        self.set_cursor(self.text.is_char_boundary(offset).then_some(Cursor {
+            byte_offset: offset,
+        }));
+    }
+
     /// Installs the type definitions for subsequent analyses
     /// (`DefinitionInjection` from the current `ScriptApiModel` →
     /// `LuauStub` projection). A digest change invalidates accepted

@@ -112,8 +112,9 @@ fn open_typed(path: &Path, digest: &str) -> Result<File, ResolveError> {
 /// Streams `file` to EOF measuring SHA-256, then rewinds to byte 0 —
 /// the same shape as [`content_digest_stream`], for the strong-digest
 /// namespace. Returns the lowercase hex payload.
-fn sha256_stream(file: &mut File) -> std::io::Result<String> {
+pub(crate) fn sha256_stream(file: &mut File) -> std::io::Result<String> {
     const HEX: &[u8; 16] = b"0123456789abcdef";
+    file.rewind()?;
     let mut hasher = sha2::Sha256::new();
     let mut buf = vec![0u8; 1 << 16];
     loop {

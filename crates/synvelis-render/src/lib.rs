@@ -14,6 +14,7 @@
 //! `HeadlessDriver`.
 
 pub mod artifact;
+pub mod delivery;
 pub mod dependency;
 pub mod error;
 pub mod export;
@@ -26,6 +27,7 @@ pub mod preflight;
 pub mod prepare;
 pub mod processor;
 pub mod recipe;
+pub mod region;
 pub mod render_job;
 pub mod snapshot;
 pub mod spec;
@@ -39,8 +41,8 @@ pub use dependency::{
 };
 pub use error::{ExportError, PreflightError};
 pub use export::{
-    export, export_with_host, export_with_host_and_plugin_state_evidence,
-    export_with_plugin_state_evidence,
+    export, export_delivery, export_delivery_qc, export_with_host,
+    export_with_host_and_plugin_state_evidence, export_with_plugin_state_evidence,
 };
 pub use invalidation::{
     ChangedObject, InvalidationPlan, InvalidationReason, classify_invalidation,

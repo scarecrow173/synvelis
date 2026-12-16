@@ -6,6 +6,9 @@
 //! codec, unresolved source and missing media are distinct variants —
 //! a pre-import path or an unverified source can never resolve.
 
+use ruviform_io_symphonia::{FlacCheckedReader, FlacFacts};
+use std::fs::File;
+use std::io::{Read, Seek};
 use std::path::Path;
 
 use synvelis_project::{AssetId, Project, SourceId, SourceState};
@@ -39,11 +42,15 @@ pub struct PreparedClip {
 
 /// Runs the full verified-open chain for `source_id` — state gate,
 /// asset check, blob read + digest verify, demuxer open, audio-stream
-/// and PCM-codec checks, and `SourceReader` open in canonical decode
+/// and PCM / native FLAC profile checks, and `SourceReader` open in canonical decode
 /// mode — returning the reader plus its canonical format, declared
 /// frame count, and verified digest. Shared by [`prepare`] and
 /// [`canonical_format`] so both observe identical verification.
-fn open_verified(
+///
+/// # Errors
+/// Missing project references, blob or codec mismatch and all read errors
+/// are surfaced before the reader is returned. Non-RT control jobs only.
+pub fn open_verified(
     project: &Project,
     source_id: SourceId,
     media_root: &Path,
@@ -64,10 +71,66 @@ fn open_verified(
     }
     let digest = source.content_digest.clone();
     let blob = open_blob_verified(media_root, &digest)?;
-    let demuxer =
-        ruviform_io_symphonia::open_demuxer(blob.file).map_err(|e| ResolveError::Corrupt {
-            detail: e.to_string(),
-        })?;
+    let mut file = blob.file;
+    let facts = checked_flac(&mut file, source_id)?.map(|r| *r.facts());
+    let reader = playback_reader(file, source_id, facts.as_ref())?;
+    let declared = facts.map_or(reader.metadata().frame_count, |f| f.total);
+    let canonical = reader.metadata().canonical;
+    Ok((reader, canonical, declared, digest))
+}
+
+fn corrupt(error: impl std::fmt::Display) -> ResolveError {
+    ResolveError::Corrupt {
+        detail: error.to_string(),
+    }
+}
+
+// Both import and resolution inspect the same immutable, verified handle.
+// A FLAC stream embedded in another container is not a native FLAC file.
+pub(crate) fn checked_flac(
+    file: &mut File,
+    source_id: SourceId,
+) -> Result<Option<FlacCheckedReader>, ResolveError> {
+    let mut magic = [0; 4];
+    file.read_exact(&mut magic).map_err(corrupt)?;
+    file.rewind().map_err(corrupt)?;
+    if &magic != b"fLaC" {
+        return Ok(None);
+    }
+    // STREAMINFO's largest possible block is finite. Canonical reads below
+    // slice it separately; ordinary encoders can emit packets >4096 frames.
+    let reader = FlacCheckedReader::open(
+        file.try_clone().map_err(corrupt)?,
+        true,
+        usize::from(u16::MAX),
+    )
+    .map_err(|e| {
+        if e.kind() == ruviform_media_io::ErrorKind::Unsupported {
+            ResolveError::UnsupportedCodec {
+                source_id,
+                detail: e.to_string(),
+            }
+        } else {
+            corrupt(e)
+        }
+    })?;
+    if reader.facts().original_bits != 16 || !matches!(reader.facts().channels, 1 | 2) {
+        return Err(ResolveError::UnsupportedCodec {
+            source_id,
+            detail: "expected mono/stereo 16-bit FLAC".into(),
+        });
+    }
+    Ok(Some(reader))
+}
+
+pub(crate) fn playback_reader(
+    mut file: File,
+    source_id: SourceId,
+    flac: Option<&FlacFacts>,
+) -> Result<SourceReader<'static>, ResolveError> {
+    // try_clone shares an offset; checked_flac has finished and been dropped.
+    file.rewind().map_err(corrupt)?;
+    let demuxer = ruviform_io_symphonia::open_demuxer(file).map_err(corrupt)?;
     let stream = demuxer
         .streams()
         .iter()
@@ -77,10 +140,15 @@ fn open_verified(
             detail: "no audio stream".into(),
         })?
         .clone();
-    if stream.codec.codec != CodecId::Pcm {
+    let expected = if flac.is_some() {
+        CodecId::Flac
+    } else {
+        CodecId::Pcm
+    };
+    if stream.codec.codec != expected {
         return Err(ResolveError::UnsupportedCodec {
             source_id,
-            detail: format!("codec {:?} is not PCM", stream.codec.codec),
+            detail: format!("codec {:?}, expected {expected:?}", stream.codec.codec),
         });
     }
     let reader = SourceReader::open(Box::new(demuxer), stream.stream.id, DecodeMode::Canonical)
@@ -88,8 +156,13 @@ fn open_verified(
             detail: e.to_string(),
         })?;
     let canonical = reader.metadata().canonical;
-    let declared = reader.metadata().frame_count;
-    Ok((reader, canonical, declared, digest))
+    if let Some(facts) = flac
+        && (facts.rate != canonical.sample_rate.get()
+            || u32::from(facts.channels) != canonical.layout.channels())
+    {
+        return Err(corrupt("native/canonical FLAC format mismatch"));
+    }
+    Ok(reader)
 }
 
 /// Probes the canonical `f32` planar [`AudioFormat`] of a registered

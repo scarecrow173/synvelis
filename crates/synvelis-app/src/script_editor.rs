@@ -33,7 +33,7 @@ use ruviform_ui::dock::ViewInstanceId;
 use ruviform_ui::driver::{WindowDriver, WindowSpec};
 use ruviform_ui::view::{
     A11ySpec, AttachEpochAllocator, ButtonSpec, CellValue, ComponentSpec, ComponentVisualState,
-    LabelSpec, TableSelectionSpec, TableSpec, ViewHost, ViewSpec,
+    LabelSpec, TableSelectionSpec, TableSpec, TextAreaSpec, ViewHost, ViewSpec,
 };
 use ruviform_ui::window::WindowId;
 use serde_json::Value;
@@ -55,6 +55,12 @@ pub const SV_SCRIPT_COMPLETIONS_TARGET: &str = "svscript.completions";
 pub const SV_SCRIPT_API_TARGET: &str = "svscript.api";
 
 pub(crate) const SCRIPT_EDITOR_TITLE: &str = "Script Editor";
+pub(crate) const SCRIPT_LAUNCH_TARGET: &str = "svscript.launch";
+pub(crate) const NEW_LUAU_DRAFT: &str = "new-luau-draft";
+// Aligned with the Luau backend's source contract; history is a separate bound.
+pub(crate) const EDITOR_MAX_BYTES: usize = 1 << 20;
+const EDITOR_HISTORY_BYTES: usize = 256 << 10;
+pub(crate) const EDIT_SOURCE: &str = "commit-source";
 
 pub(crate) fn is_script_editor_target(target: &str) -> bool {
     matches!(
@@ -73,6 +79,8 @@ pub(crate) fn is_script_editor_target(target: &str) -> bool {
 /// the empty-state spec.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ScriptEditorScreenState {
+    /// View-scoped document identity pinned by commits.
+    pub document_id: String,
     /// Latest applied editor projection.
     pub editor: Option<ScriptEditorView>,
     /// Per-view persisted state.
@@ -84,6 +92,12 @@ pub(crate) type ScriptEditorScreens =
 
 /// Host-side mount/update port for Script Editor dock windows.
 pub trait ScriptEditorHost {
+    /// False while the host is applying an atomic product-wide UI change.
+    /// The shell leaves the new view pending and retries on the next event.
+    fn can_mount(&self) -> bool {
+        true
+    }
+
     /// Presents a mounted host in a new window.
     ///
     /// # Errors
@@ -174,12 +188,28 @@ fn status_text(editor: &ScriptEditorView) -> String {
     )
 }
 
-fn source_text(editor: &ScriptEditorView) -> String {
-    if editor.text.is_empty() {
-        "(empty source)".to_string()
-    } else {
-        editor.text.clone()
+fn source_component(state: &ScriptEditorScreenState, editor: &ScriptEditorView) -> ComponentSpec {
+    if state.document_id.is_empty() || editor.text.len() > EDITOR_MAX_BYTES {
+        return label(
+            "svscript.editor.source",
+            "Script source",
+            "Source not editable: missing identity or source exceeds the editor limit.".to_owned(),
+        );
     }
+    ComponentSpec::TextArea(TextAreaSpec {
+        key: key("svscript.editor.source"),
+        document_id: state.document_id.clone(),
+        revision: editor.revision,
+        text: editor.text.clone(),
+        read_only: false,
+        target: SV_SCRIPT_TARGET.to_owned(),
+        action: EDIT_SOURCE.to_owned(),
+        label: "Script source (Ctrl+Enter to apply)".to_owned(),
+        a11y: A11ySpec::default(),
+        visual: ComponentVisualState::default(),
+        max_bytes: EDITOR_MAX_BYTES,
+        history_bytes: EDITOR_HISTORY_BYTES,
+    })
 }
 
 fn diagnostic_detail(state: &ScriptEditorScreenState, editor: &ScriptEditorView) -> String {
@@ -376,11 +406,9 @@ pub fn script_editor_screen_spec(state: &ScriptEditorScreenState) -> ViewSpec {
             "Script editor status",
             status_text(editor),
         ),
-        label(
-            "svscript.editor.source",
-            "Script source",
-            source_text(editor),
-        ),
+        // Actions must remain reachable even when diagnostics, completion and API rows extend past the viewport.
+        panel("svscript.editor.buttons", None, editor_buttons(state)),
+        source_component(state, editor),
         label(
             "svscript.editor.analyzer",
             "Analyzer status",
@@ -411,11 +439,6 @@ pub fn script_editor_screen_spec(state: &ScriptEditorScreenState) -> ViewSpec {
         ));
         children.push(api_table(&editor.api));
     }
-    children.push(panel(
-        "svscript.editor.buttons",
-        None,
-        editor_buttons(state),
-    ));
     ViewSpec {
         root: panel("svscript.editor.root", Some("Script Editor"), children),
     }
@@ -453,6 +476,19 @@ pub enum ScriptEditorCommand {
     /// layer invokes the injected analysis authority and projects the
     /// document's settled result.
     Analyze,
+    /// Explicit user commit bounded by the mounted draft and the live revision.
+    CommitSource {
+        /// Identity of the document the draft was created from.
+        document_id: String,
+        /// Revision on which the edit is based.
+        base_revision: u64,
+        /// The draft's complete UTF-8 source.
+        text: String,
+        /// Fixed selection offset (UTF-8 bytes).
+        anchor: usize,
+        /// Active selection offset (UTF-8 bytes).
+        head: usize,
+    },
 }
 
 fn params_usize(params: &Value, key: &str) -> Option<usize> {
@@ -472,6 +508,35 @@ pub fn decode_script_editor_command(
     params: &Value,
 ) -> Option<ScriptEditorCommand> {
     match (target, action) {
+        (SV_SCRIPT_TARGET, EDIT_SOURCE) => {
+            let params = params.as_object()?;
+            if params.len() != 5 {
+                return None;
+            }
+            let get = |key| params.get(key)?.as_str();
+            let offset = |key| usize::try_from(params.get(key)?.as_u64()?).ok();
+            let revision = get("base_revision")?;
+            let base_revision: u64 = revision.parse().ok()?;
+            if base_revision.to_string() != revision {
+                return None;
+            }
+            let text = get("text")?;
+            let anchor = offset("anchor")?;
+            let head = offset("head")?;
+            if text.len() > EDITOR_MAX_BYTES
+                || !text.is_char_boundary(anchor)
+                || !text.is_char_boundary(head)
+            {
+                return None;
+            }
+            Some(ScriptEditorCommand::CommitSource {
+                document_id: get("document_id")?.to_owned(),
+                base_revision,
+                text: text.to_owned(),
+                anchor,
+                head,
+            })
+        }
         (SV_SCRIPT_TARGET, "analyze") => Some(ScriptEditorCommand::Analyze),
         (SV_SCRIPT_TARGET, "toggle-api") => Some(ScriptEditorCommand::ViewLocal(
             ScriptEditorViewAction::ToggleApi,

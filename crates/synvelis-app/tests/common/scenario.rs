@@ -22,9 +22,9 @@ use ruviform_ui::ipc::Event;
 use ruviform_ui::view::{ComponentKey, ComponentSnapshot, TAB_SELECT_ACTION, TABLE_SELECT_ACTION};
 use ruviform_ui_test::golden::{BaselineStore, GoldenKey, GoldenVerdict};
 use ruviform_ui_test::{
-    CaptureOutcome, CaseId, GuiAction, MintedIntent, RunId, ScenarioCapability, ScenarioError,
-    ScenarioId, ScenarioReport, ScenarioTarget, ScenarioVerdict, SemanticGuiTest, TargetQuery,
-    VisualGuiTest, parity_gesture_scenario,
+    CaptureOutcome, CaseId, GuiAction, MintedIntent, RunId, ScenarioCapability, ScenarioDriver,
+    ScenarioError, ScenarioId, ScenarioReport, ScenarioTarget, ScenarioVerdict, SemanticGuiTest,
+    TargetQuery, VisualGuiTest, parity_gesture_scenario,
 };
 use serde_json::{Value, json};
 use synvelis_app::binding::VIEW_STATE_TARGET;
@@ -75,8 +75,7 @@ const FADER_PLAIN: f64 = 0.4;
 /// Authoritative projection revision the scenarios post back.
 const PROJECTION_REVISION: u64 = 1;
 
-/// Capabilities no semantic adapter may claim — asserted absent from
-/// every report this lane produces.
+/// Negative preflight cases for Fake. GPUI accepts simulated input only.
 pub const HONESTY_ABSENT: [ScenarioCapability; 5] = [
     ScenarioCapability::SimulatedPointerOrKeyboard,
     ScenarioCapability::RealOsPointerOrKeyboard,
@@ -653,6 +652,13 @@ pub fn assert_stale_generation_pin_rejected(
 #[track_caller]
 pub fn assert_unclaimed_capabilities_rejected(gui: &mut impl SemanticGuiTest) {
     for capability in HONESTY_ABSENT {
+        if capability == ScenarioCapability::SimulatedPointerOrKeyboard
+            && gui.driver() == ScenarioDriver::GpuiSimulated
+        {
+            gui.require_capabilities(&BTreeSet::from([capability]))
+                .expect("GPUI declares simulated input, not OS input");
+            continue;
+        }
         let err = gui
             .require_capabilities(&BTreeSet::from([capability]))
             .expect_err("capability must be unsupported");
@@ -706,25 +712,23 @@ pub fn assert_visual_honesty<G>(
 // ScenarioReport — the adapter's own evidence level, never upgraded
 // ---------------------------------------------------------------------
 
-/// `ScenarioReport` が adapter の正直な証拠水準を保持していること
-/// を検証する oracle — `capabilities` は `{SemanticAction,
-/// MultiWindow}` のみで、pointer/real-OS/IME/pixel/native-dock の
-/// 強い証拠は一切申告されない。全 lane で同一。
+/// Exact capabilities for the fixtures without a framebuffer. Only GPUI
+/// supports simulated input; neither claims real OS, IME, or pixel evidence.
 #[track_caller]
 pub fn assert_honest_capabilities(report: &ScenarioReport) {
-    assert_eq!(
-        report.capabilities,
-        BTreeSet::from([
-            ScenarioCapability::SemanticAction,
-            ScenarioCapability::MultiWindow,
-        ])
-    );
-    for absent in HONESTY_ABSENT {
-        assert!(
-            !report.capabilities.contains(&absent),
-            "{absent:?} must not be claimed by a semantic adapter"
-        );
+    let mut expected = BTreeSet::from([
+        ScenarioCapability::SemanticAction,
+        ScenarioCapability::SemanticTextEntry,
+        ScenarioCapability::MultiWindow,
+    ]);
+    match report.driver {
+        ScenarioDriver::Fake => {}
+        ScenarioDriver::GpuiSimulated => {
+            expected.insert(ScenarioCapability::SimulatedPointerOrKeyboard);
+        }
+        _ => panic!("expected a headless adapter"),
     }
+    assert_eq!(report.capabilities, expected);
 }
 
 /// `ScenarioReport` の骨格 — adapter 実測の `driver()`/`capabilities()`
@@ -789,4 +793,32 @@ pub fn command_actions(intents: &[MintedIntent]) -> Vec<(String, String, Option<
             _ => None,
         })
         .collect()
+}
+
+/// Project-tab semantic input parity, not real keyboard/IME evidence.
+pub fn assert_bundle_inputs(gui: &mut impl SemanticGuiTest, window: WindowId) {
+    let view = synvelis_app::main_view_instance();
+    let tabs = tab_cycle_scenario(gui, window, view, KEY_SCREEN_TABS, &[5]).unwrap();
+    assert_eq!(tabs.selected, Some(5));
+    for (field, text) in [
+        ("bundle.name", "テスト"),
+        ("bundle.new", "/example/New"),
+        ("bundle.open", "/example/Open"),
+    ] {
+        let (target, key) = resolve_component(gui, window, view, field).unwrap();
+        gui.submit_text(&target, &key, text).unwrap();
+        gui.settle().unwrap();
+        assert_eq!(
+            command_actions(&gui.drain_intents()),
+            vec![(
+                "synvelis.project.bundle".to_string(),
+                field.trim_start_matches("bundle.").to_string(),
+                Some(if field == "bundle.name" {
+                    json!({ "name": text })
+                } else {
+                    json!({ "path": text })
+                })
+            )]
+        );
+    }
 }

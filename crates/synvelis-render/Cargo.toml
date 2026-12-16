@@ -19,9 +19,11 @@ ruviform-io-file.workspace = true
 ruviform-media-io.workspace = true
 ruviform-media-reader.workspace = true
 ruviform-io-symphonia.workspace = true
-ruviform-io-wav.workspace = true
+ruviform-io-wav = { workspace = true, features = ["rf64-read"] }
+ruviform-dsp = { git = "https://github.com/scarecrow173/ruviform.git" }
 ruviform-graph.workspace = true
 ruviform-audio.workspace = true
+ruviform-audio-analysis = { git = "https://github.com/scarecrow173/ruviform.git" }
 ruviform-audio-core.workspace = true
 ruviform-rt.workspace = true
 ruviform-exec.workspace = true

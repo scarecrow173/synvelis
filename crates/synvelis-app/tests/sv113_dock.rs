@@ -86,14 +86,22 @@ fn window_identity_is_monotonic_and_shell_host_stays_single_window() {
             "dead window must fail with UiError::Host, got {result:?}"
         );
     }
-    ws.host.eval(w2, "dead()");
+    let event = Event::result_ok("event-id", json!({"source":"test"}));
+    ws.host.post_event(w2, &event);
     ws.host.request_close(w2);
-    assert!(ws.host.evals.iter().all(|(id, _)| *id != w2));
+    assert!(ws.host.events.is_empty());
     assert!(!ws.host.close_requests.contains(&w2));
 
-    // `eval` to a live window is recorded.
-    ws.host.eval(w1, "live()");
-    assert_eq!(ws.host.evals.last().map(|(id, _)| *id), Some(w1));
+    // A live window receives the same typed event exactly once.
+    ws.host.post_event(w1, &event);
+    let [(destination, delivered)] = &ws.host.events[..] else {
+        panic!("expected one delivery");
+    };
+    assert_eq!(*destination, w1);
+    assert_eq!(
+        serde_json::to_value(delivered).unwrap(),
+        serde_json::to_value(&event).unwrap(),
+    );
 
     // `fail_create` injection fails honestly — no id issued, no
     // phantom window recorded.
