@@ -69,7 +69,9 @@ use ruviform_ui::{
 };
 use ruviform_ui_gpui::{GpuiDriver, ViewMount};
 use serde_json::json;
-use synvelis_theme::{ResolvedTheme, ThemeCatalog, ThemeSelection};
+#[path = "synvelis-native/appearance.rs"]
+mod appearance;
+use appearance::LiveAppearance;
 
 use synvelis_app::composition::{
     ProductPluginComposition, ProductPluginRegistryRebuildError, ProductRoutingReattachPolicy,
@@ -238,36 +240,14 @@ fn log_capabilities(caps: &WindowCapabilities) {
     );
 }
 
-/// Resolves the shipped product theme (`synvelis/dark/comfortable`)
-/// through the `synvelis-theme` catalog — RF385 `ResolvedTheme`
-/// interpretation stays delegated upstream; this function only selects
-/// the layered documents. `None` yields the driver's literal fallback
-/// palette — a missing theme is degraded, never fatal.
-fn product_theme() -> Option<synvelis_theme::ResolvedTheme> {
-    let mut catalog = ThemeCatalog::new();
-    for json in [
-        include_str!("../../../../assets/themes/synvelis-base.dtcg.json"),
-        include_str!("../../../../assets/themes/synvelis-dark.dtcg.json"),
-        include_str!("../../../../assets/themes/synvelis-density-comfortable.dtcg.json"),
-        include_str!("../../../../assets/themes/synvelis-density-compact.dtcg.json"),
-        include_str!("../../../../assets/themes/synvelis-light.dtcg.json"),
-    ] {
-        match synvelis_theme::load_document(json) {
-            Ok(doc) => {
-                catalog.insert(doc);
-            }
-            Err(e) => tracing::warn!(error = %e, "theme document rejected"),
-        }
-    }
-    let sel = ThemeSelection {
-        theme: "synvelis".to_string(),
-        mode: "dark".to_string(),
-        density: "comfortable".to_string(),
-    };
-    match catalog.resolve(&sel) {
-        Ok(theme) => Some(theme),
+/// Restore the versioned preference for every window, outside project
+/// and workspace storage. Bad overrides keep the shipped dark default.
+fn product_appearance() -> Option<LiveAppearance> {
+    let preferences = std::env::var("SYNVELIS_THEME_PREFERENCES").ok();
+    match LiveAppearance::new(preferences.as_deref()) {
+        Ok(appearance) => Some(appearance),
         Err(e) => {
-            tracing::warn!(error = %e, "theme resolution failed — fallback palette");
+            tracing::warn!(error = %e, "invalid packaged theme — fallback palette");
             None
         }
     }
@@ -471,43 +451,45 @@ fn create_view_window(
     driver: &mut GpuiDriver,
     spec: &WindowSpec,
     host: ViewHost,
-    theme: Option<&ResolvedTheme>,
+    appearance: Option<&LiveAppearance>,
     what: &str,
 ) -> Result<WindowId, ExitCode> {
-    driver
-        .create_view_window(
-            spec,
-            ViewMount {
-                host,
-                theme: theme.cloned(),
-            },
-        )
-        .map_err(|e| {
-            eprintln!("synvelis-native: {what} failed: {e}");
-            tracing::error!(error = %e, "{what} failed");
-            ExitCode::from(3)
-        })
+    let created = if let Some(appearance) = appearance {
+        appearance.mount(driver, spec, host)
+    } else {
+        driver.create_view_window(spec, ViewMount { host, theme: None })
+    };
+    created.map_err(|e| {
+        eprintln!("synvelis-native: {what} failed: {e}");
+        tracing::error!(error = %e, "{what} failed");
+        ExitCode::from(3)
+    })
 }
 
 struct GpuiScriptEditorHost {
     driver: GpuiDriver,
-    theme: Option<ResolvedTheme>,
+    appearance: Option<LiveAppearance>,
 }
 
 impl ScriptEditorHost for GpuiScriptEditorHost {
+    fn can_mount(&self) -> bool {
+        self.appearance
+            .as_ref()
+            .is_none_or(|appearance| !appearance.is_busy())
+    }
+
     fn mount(
         &mut self,
         _driver: &mut dyn WindowDriver,
         spec: &WindowSpec,
         host: ViewHost,
     ) -> Result<WindowId, ruviform_ui::UiError> {
-        self.driver.create_view_window(
-            spec,
-            ViewMount {
-                host,
-                theme: self.theme.clone(),
-            },
-        )
+        if let Some(appearance) = &self.appearance {
+            appearance.mount(&mut self.driver, spec, host)
+        } else {
+            self.driver
+                .create_view_window(spec, ViewMount { host, theme: None })
+        }
     }
 
     fn update(&mut self, window: WindowId, spec: ViewSpec) -> Result<(), ruviform_ui::UiError> {
@@ -665,7 +647,7 @@ fn open_library_view(
 /// order.
 fn open_windows(
     driver: &mut GpuiDriver,
-    theme: Option<&ResolvedTheme>,
+    appearance: Option<&LiveAppearance>,
     main_host: ViewHost,
     secondary_host: Option<ViewHost>,
     vcs_host: Option<(String, ViewInstanceId, ViewHost)>,
@@ -679,7 +661,7 @@ fn open_windows(
             ..WindowSpec::default()
         },
         main_host,
-        theme,
+        appearance,
         "window creation",
     )?;
     let mut mounts = vec![PendingMount {
@@ -697,7 +679,8 @@ fn open_windows(
             position: Some(LogicalPosition::new(80, 80)),
             resizable: true,
         };
-        let window = create_view_window(driver, &spec, host, theme, "secondary window creation")?;
+        let window =
+            create_view_window(driver, &spec, host, appearance, "secondary window creation")?;
         tracing::info!(window = %window, "secondary window reserved");
         mounts.push(PendingMount {
             window,
@@ -715,7 +698,13 @@ fn open_windows(
             position: Some(LogicalPosition::new(160, 160)),
             resizable: true,
         };
-        let window = create_view_window(driver, &spec, host, theme, "vcs history window creation")?;
+        let window = create_view_window(
+            driver,
+            &spec,
+            host,
+            appearance,
+            "vcs history window creation",
+        )?;
         tracing::info!(window = %window, view_id = %view_id, "vcs history window reserved");
         mounts.push(PendingMount {
             window,
@@ -735,8 +724,13 @@ fn open_windows(
             position: Some(LogicalPosition::new(160, 160)),
             resizable: true,
         };
-        let window =
-            create_view_window(driver, &spec, host, theme, "autx surface window creation")?;
+        let window = create_view_window(
+            driver,
+            &spec,
+            host,
+            appearance,
+            "autx surface window creation",
+        )?;
         tracing::info!(window = %window, view_id = %view_id, title, "autx surface window reserved");
         mounts.push(PendingMount {
             window,
@@ -760,7 +754,7 @@ fn open_windows(
             driver,
             &window_spec,
             host,
-            theme,
+            appearance,
             "asset library window creation",
         )?;
         tracing::info!(window = %window, view_id = %view_id, "asset library window reserved");
@@ -827,7 +821,7 @@ fn run_loop(
             .map(|(i, _)| i)
             .collect();
         shell.handle(event, driver);
-        for i in ready {
+        for &i in &ready {
             let window = {
                 let m = &mut mounts[i];
                 m.attached = true;
@@ -839,6 +833,9 @@ fn run_loop(
                 }
                 m.window
             };
+            if matches!(mounts[i].spec_kind, MountSpec::Library(..)) {
+                continue; // one acknowledged push below, including on Ready
+            }
             // A window that attached after the state cell moved must
             // not keep its mount-time spec — push the current one.
             let state = screen_state.borrow().clone();
@@ -862,7 +859,10 @@ fn run_loop(
             applied_vcs = vcs_state.clone();
             applied_autx = autx_revs;
             let mut pushed = false;
-            for m in mounts.iter().filter(|m| m.attached) {
+            for m in mounts
+                .iter()
+                .filter(|m| m.attached && !matches!(m.spec_kind, MountSpec::Library(..)))
+            {
                 if let Some(spec) = m.spec(&state, &vcs_state, &autx_state) {
                     match view_driver.update_view(m.window, spec) {
                         Ok(()) => pushed = true,
@@ -883,22 +883,9 @@ fn run_loop(
                 tracing::error!(error = %e, "native slot projection failed");
             }
         }
-        if shell.take_library_dirty() {
-            for m in mounts.iter_mut().filter(|m| m.attached) {
-                if let MountSpec::Library(_, applied) = &mut m.spec_kind {
-                    let view_id = m.view_id.clone();
-                    let window = m.window;
-                    if let Some(fresh) = shell.library_view_spec(&view_id, driver)
-                        && **applied != fresh
-                    {
-                        **applied = fresh.clone();
-                        if let Err(e) = view_driver.update_view(window, fresh) {
-                            tracing::error!(error = %e, "library spec update failed");
-                        }
-                    }
-                }
-            }
-        }
+        shell.refresh_library_mounts(&mut mounts, &ready, driver, |window, spec| {
+            view_driver.update_view(window, spec)
+        });
     });
     match result {
         Ok(()) => {
@@ -995,14 +982,17 @@ fn compose_app(
         tracing::error!(error = %e, "service registration failed");
         ExitCode::from(3)
     })?;
-    let theme = product_theme();
+    let appearance = product_appearance();
+    if let Some(appearance) = &appearance {
+        shell.install_appearance_host(appearance.host(driver.clone()));
+    }
     shell.install_script_editor_host(GpuiScriptEditorHost {
         driver: driver.clone(),
-        theme: theme.clone(),
+        appearance: appearance.clone(),
     });
     let mounts = open_windows(
         driver,
-        theme.as_ref(),
+        appearance.as_ref(),
         main_host,
         secondary_host,
         vcs_host,

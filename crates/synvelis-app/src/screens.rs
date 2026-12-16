@@ -703,6 +703,34 @@ fn project_button(key_name: &str, label: &str, action: &str) -> ComponentSpec {
 /// discrete `Action` on [`TRANSPORT_TARGET`]; `ControlsUi::route_action`
 /// resolves `play`/`stop` into the transport ops and broadcasts the
 /// resulting `TransportProjection` (synvelis#112 slice 1).
+pub(crate) const APPEARANCE_TARGET: &str = "synvelis.appearance";
+
+fn appearance_choices() -> ComponentSpec {
+    panel(
+        "appearance.choices",
+        Some("Appearance"),
+        [
+            ("light", "Light"),
+            ("dark", "Dark"),
+            ("compact", "Compact"),
+            ("comfortable", "Comfortable"),
+        ]
+        .into_iter()
+        .map(|(action, label)| {
+            ComponentSpec::Button(ButtonSpec {
+                key: key(&format!("appearance.{action}")),
+                label: label.to_owned(),
+                target: APPEARANCE_TARGET.to_owned(),
+                action: action.to_owned(),
+                params: None,
+                visual: ComponentVisualState::default(),
+                a11y: A11ySpec::default(),
+            })
+        })
+        .collect(),
+    )
+}
+
 fn transport_button(key_name: &str, label: &str, action: &str) -> ComponentSpec {
     ComponentSpec::Button(ButtonSpec {
         key: key(key_name),
@@ -2058,6 +2086,11 @@ fn main_tabs(state: &MainScreenState, seek_range: f64) -> Vec<TabSpec> {
             title: "Project".to_string(),
             child: Box::new(panel("tab.project.panel", None, project)),
         },
+        TabSpec {
+            key: key("tab.appearance"),
+            title: "Appearance".to_owned(),
+            child: Box::new(appearance_choices()),
+        },
     ]
 }
 
@@ -2087,6 +2120,7 @@ pub fn secondary_screen_spec(state: &MainScreenState) -> ViewSpec {
                     ],
                 ),
                 transport_seek_keyed("seek2.position", seek_range),
+                appearance_choices(),
             ],
         ),
     }
