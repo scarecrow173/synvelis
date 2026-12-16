@@ -22,6 +22,7 @@ pub mod invalidation;
 pub mod job;
 pub mod offline_attestation;
 pub mod plugin_state;
+pub mod plugin_tail;
 pub mod policy;
 pub mod preflight;
 pub mod prepare;
