@@ -1,0 +1,405 @@
+//! Product panel over one typed, already analyzed Workspace cut review.
+//! This is a UI/proposal boundary, not a decoder or playback integration.
+
+use std::{cell::RefCell, ops::Range, rc::Rc};
+
+use ruviform_ui::{
+    WindowId,
+    ipc::{ErrorBody, codes},
+    view::{A11ySpec, ButtonSpec, ComponentSpec, ComponentVisualState, TableSelectionSpec},
+};
+use serde_json::{Value, json};
+use synvelis_workspace::{
+    ProjectSession,
+    picture_cuts::{CutCandidateKey, CutError, CutReview, CutReviewPage},
+};
+
+use crate::{
+    app::{SynvelisApp, project_mutation_gate},
+    screens::{key, main_view_id, panel},
+};
+
+pub(crate) const OP: &str = "syn.picture.cuts.action";
+const PREFIX: &str = "synvelis.picture-cuts.";
+const TABLE: &str = "picture.cut_candidates";
+const ADOPT: &str = "picture.cut_candidates.adopt";
+const NEXT: &str = "picture.cut_candidates.next";
+const PREVIOUS: &str = "picture.cut_candidates.previous";
+
+#[derive(Debug, Clone, Copy)]
+enum Action {
+    Select(usize),
+    Adopt,
+    Next,
+    Previous,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Command {
+    stamp: u64,
+    action: Action,
+}
+
+pub(crate) fn owns_target(target: &str) -> bool {
+    target.starts_with(PREFIX)
+}
+
+/// Checks the shape of a `ViewHost` command only. The page and row must
+/// still resolve through the owning session's immutable rendered page.
+pub(crate) fn decode(
+    target: &str,
+    control: &str,
+    action: &str,
+    params: Option<&Value>,
+) -> Option<Command> {
+    let (kind, hex) = target.strip_prefix(PREFIX)?.split_once('.')?;
+    if hex.len() != 16
+        || !hex
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return None;
+    }
+    let stamp = u64::from_str_radix(hex, 16).ok().filter(|n| *n != 0)?;
+    let action = match (kind, control, action, params) {
+        ("page", TABLE, "select", Some(Value::Object(m))) if m.len() == 1 => {
+            Action::Select(usize::try_from(m.get("row")?.as_u64()?).ok()?)
+        }
+        ("adopt", ADOPT, "adopt", None) => Action::Adopt,
+        ("page", NEXT, "next", None) => Action::Next,
+        ("page", PREVIOUS, "previous", None) => Action::Previous,
+        _ => return None,
+    };
+    Some(Command { stamp, action })
+}
+
+/// One synchronous shell → service hop. The public wire op carries no
+/// command/owner fields and cannot mint this app-private evidence.
+pub(crate) type Inbox = Rc<RefCell<Option<Delivery>>>;
+pub(crate) struct Delivery {
+    pub(crate) window: WindowId,
+    pub(crate) generation: u32,
+    pub(crate) command: Command,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct Mount {
+    window: String,
+    generation: u32,
+}
+
+struct Live {
+    review: CutReview,
+    epoch: u64,
+    viewport: Range<i64>,
+    page: CutReviewPage,
+    offset: usize,
+    page_stamp: u64,
+    selected: Option<(CutCandidateKey, usize, u64)>,
+}
+
+#[derive(Default)]
+pub(crate) struct PictureCutSurface {
+    live: Option<Live>,
+    mount: Option<Mount>,
+    stamp: u64,
+    spec: Option<Rc<ComponentSpec>>,
+}
+
+fn error(kind: &'static str, description: &'static str) -> ErrorBody {
+    let mut error = ErrorBody::new(codes::INVALID_PARAMS, description);
+    error.details = Some(json!({ "picture_cut": kind }));
+    error
+}
+
+fn cut_error(cause: CutError) -> ErrorBody {
+    match cause {
+        CutError::Stale => error("stale", "Picture review changed; obtain a fresh review."),
+        CutError::Selection => error("selection", "No valid picture cut selection."),
+        CutError::Budget => error("budget", "Picture review budget exhausted."),
+        CutError::Unknown => error(
+            "unsupported",
+            "No comparable picture evidence for this request.",
+        ),
+    }
+}
+
+fn stamp(next: &mut u64) -> Result<u64, CutError> {
+    *next = next.checked_add(1).ok_or(CutError::Budget)?;
+    Ok(*next)
+}
+
+fn target(kind: &str, stamp: u64) -> String {
+    format!("{PREFIX}{kind}.{stamp:016x}")
+}
+
+fn button(id: &str, label: &str, target: String, action: &str) -> ComponentSpec {
+    ComponentSpec::Button(ButtonSpec {
+        key: key(id),
+        label: label.to_owned(),
+        target,
+        action: action.to_owned(),
+        params: None,
+        visual: ComponentVisualState::default(),
+        a11y: A11ySpec::default(),
+    })
+}
+
+impl Live {
+    fn draw(&self) -> ComponentSpec {
+        let mut table = self.page.view_spec().root;
+        let page_target = target("page", self.page_stamp);
+        if let ComponentSpec::Table(table) = &mut table {
+            table.selection = Some(TableSelectionSpec {
+                target: page_target.clone(),
+            });
+        }
+        let mut children = vec![table];
+        if self.offset > 0 {
+            children.push(button(
+                PREVIOUS,
+                "Previous candidates",
+                page_target.clone(),
+                "previous",
+            ));
+        }
+        if self.offset + self.page.rows().len() < self.page.total() {
+            children.push(button(NEXT, "Next candidates", page_target, "next"));
+        }
+        if let Some((_, row, stamp)) = self.selected {
+            children.push(button(
+                ADOPT,
+                &format!("Adopt candidate {} as Cue", self.offset + row + 1),
+                target("adopt", stamp),
+                "adopt",
+            ));
+        }
+        panel(
+            "picture.cut-review",
+            Some("Picture cut candidates"),
+            children,
+        )
+    }
+
+    fn current(&self, session: &ProjectSession) -> bool {
+        self.review.is_current(session.controller(), self.epoch)
+    }
+
+    fn navigate(
+        &mut self,
+        session: &ProjectSession,
+        command: Command,
+        serial: &mut u64,
+    ) -> Result<Value, ErrorBody> {
+        if self.page_stamp != command.stamp {
+            return Err(cut_error(CutError::Stale));
+        }
+        match command.action {
+            Action::Select(row) => {
+                let key = self
+                    .page
+                    .rows()
+                    .get(row)
+                    .ok_or_else(|| cut_error(CutError::Selection))?
+                    .key;
+                self.selected = Some((key, row, stamp(serial).map_err(cut_error)?));
+                Ok(json!({ "selected": row }))
+            }
+            action => {
+                let limit = CutReviewPage::MAX_ROWS;
+                let offset = match action {
+                    Action::Next if self.offset + limit < self.page.total() => self.offset + limit,
+                    Action::Previous if self.offset > 0 => self.offset - limit,
+                    _ => return Err(cut_error(CutError::Selection)),
+                };
+                let page = self
+                    .review
+                    .review_page(session.controller(), self.epoch, &self.viewport, offset)
+                    .map_err(cut_error)?;
+                self.page_stamp = stamp(serial).map_err(cut_error)?;
+                self.page = page;
+                self.offset = offset;
+                self.selected = None;
+                Ok(json!({ "offset": offset }))
+            }
+        }
+    }
+}
+
+impl PictureCutSurface {
+    pub(crate) fn clear(&mut self) {
+        self.live = None;
+        self.spec = None;
+        // Preserve the stamp counter: no old rendered token can be reused.
+    }
+
+    fn set(
+        &mut self,
+        session: &ProjectSession,
+        review: CutReview,
+        epoch: u64,
+        viewport: Range<i64>,
+    ) -> Result<(), CutError> {
+        let page = review.review_page(session.controller(), epoch, &viewport, 0)?;
+        let page_stamp = stamp(&mut self.stamp)?;
+        self.live = Some(Live {
+            review,
+            epoch,
+            viewport,
+            page,
+            offset: 0,
+            page_stamp,
+            selected: None,
+        });
+        self.render();
+        Ok(())
+    }
+
+    fn render(&mut self) {
+        self.spec = self
+            .mount
+            .as_ref()
+            .and(self.live.as_ref())
+            .map(|live| Rc::new(live.draw()));
+    }
+
+    // Service's real attached generation, not the view id or generation
+    // declared by arbitrary command params. A reattach drops old intents.
+    pub(crate) fn project(
+        &mut self,
+        session: &ProjectSession,
+        owner: Option<(&str, u32)>,
+    ) -> Option<Rc<ComponentSpec>> {
+        if self
+            .live
+            .as_ref()
+            .is_some_and(|live| !live.current(session))
+        {
+            self.clear();
+        }
+        let mount = owner.map(|(w, generation)| Mount {
+            window: w.to_owned(),
+            generation,
+        });
+        if self.mount != mount {
+            self.mount = mount;
+            if let Some(live) = &mut self.live {
+                if let Ok(next) = stamp(&mut self.stamp) {
+                    live.page_stamp = next;
+                    live.selected = None;
+                } else {
+                    self.clear();
+                }
+            }
+            self.render();
+        }
+        self.spec.clone()
+    }
+
+    fn apply(
+        &mut self,
+        session: &mut ProjectSession,
+        delivery: &Delivery,
+    ) -> Result<Value, ErrorBody> {
+        let Some(live) = self.live.as_mut() else {
+            return Err(cut_error(CutError::Stale));
+        };
+        if !live.current(session)
+            || !self.mount.as_ref().is_some_and(|mount| {
+                mount.generation == delivery.generation
+                    && mount.window == delivery.window.to_string()
+            })
+        {
+            return Err(cut_error(CutError::Stale));
+        }
+        let command = delivery.command;
+        if matches!(command.action, Action::Adopt) {
+            let selected = live
+                .selected
+                .filter(|(_, _, stamp)| *stamp == command.stamp);
+            let Some((key, _, _)) = selected else {
+                return Err(cut_error(CutError::Stale));
+            };
+            project_mutation_gate(session, "adopting a picture cut")?;
+            let revision = session
+                .accept_picture_cut_candidates(&live.review, live.epoch, &[key])
+                .map_err(cut_error)?;
+            self.clear();
+            return Ok(json!({ "adopted": 1, "revision": revision.0 }));
+        }
+        let result = live.navigate(session, command, &mut self.stamp)?;
+        self.render();
+        Ok(result)
+    }
+}
+
+impl SynvelisApp {
+    /// Stages trusted typed picture-cut evidence. This bounded ingress
+    /// is not a decoder: callers supply a real Workspace review anchored
+    /// to the current project, analysis epoch and viewport.
+    ///
+    /// # Errors
+    /// Stale review, unsupported viewport, or exhausted stamp space.
+    pub fn install_picture_cut_review(
+        &mut self,
+        review: CutReview,
+        epoch: u64,
+        viewport: Range<i64>,
+    ) -> Result<(), CutError> {
+        self.picture_cut_surface
+            .get_mut()
+            .set(self.workspace.session(), review, epoch, viewport)
+    }
+
+    /// Invalidates a prior typed input before its decoder/seek owner
+    /// changes, without modifying the project or touching the audio path.
+    pub fn clear_picture_cut_review(&mut self) {
+        self.picture_cut_surface.get_mut().clear();
+    }
+
+    pub(crate) fn picture_cut_projection(&self) -> Option<Rc<ComponentSpec>> {
+        let main = main_view_id();
+        let owner =
+            self.ui
+                .controls
+                .view_state(&main)
+                .and_then(|(window, generation, attached)| {
+                    window.filter(|_| attached).map(|w| (w, generation))
+                });
+        self.picture_cut_surface
+            .borrow_mut()
+            .project(self.workspace.session(), owner)
+    }
+
+    pub(crate) fn call_picture_cut(
+        &mut self,
+        params: &Value,
+        origin: Option<WindowId>,
+    ) -> Result<Value, ErrorBody> {
+        if !params.as_object().is_some_and(serde_json::Map::is_empty) {
+            return Err(error(
+                "origin",
+                "Picture actions only come from the attached review panel.",
+            ));
+        }
+        let owner = self.ui.controls.view_state(&main_view_id());
+        let mut inbox = self.picture_cut_inbox.borrow_mut();
+        let Some(queued) = inbox.take_if(|action| {
+            Some(action.window) == origin
+                && owner.is_some_and(|(w, g, attached)| {
+                    attached
+                        && g == action.generation
+                        && w == Some(action.window.to_string().as_str())
+                })
+        }) else {
+            return Err(error(
+                "origin",
+                "Picture actions only come from the attached review panel.",
+            ));
+        };
+        drop(inbox);
+        self.picture_cut_surface
+            .get_mut()
+            .apply(self.workspace.session_mut(), &queued)
+    }
+}

@@ -6613,6 +6613,7 @@ dependencies = [
  "ruviform-ui",
  "ruviform-ui-gpui",
  "ruviform-ui-test",
+ "ruviform-video-core",
  "serde",
  "serde_json",
  "sha2 0.10.9",
