@@ -30,6 +30,9 @@
 //!   bounded work を満たす。scratch は構築時に固定確保し、RT hot path
 //!   では長さを変えない。
 
+pub mod cue;
+use cue::{CueBlock, CuePlayback};
+
 use std::fmt;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -397,6 +400,7 @@ impl std::error::Error for MonitorRtControlError {}
 #[derive(Debug)]
 pub struct MonitorRtStatus {
     fault_flags: AtomicU64,
+    cue_epoch: AtomicU64,
     schedule_missing_blocks: AtomicU64,
     schedule_contract_violations: AtomicU64,
     control_overflows: AtomicU64,
@@ -412,6 +416,7 @@ impl Default for MonitorRtStatus {
     fn default() -> Self {
         Self {
             fault_flags: AtomicU64::new(0),
+            cue_epoch: AtomicU64::new(0),
             schedule_missing_blocks: AtomicU64::new(0),
             schedule_contract_violations: AtomicU64::new(0),
             control_overflows: AtomicU64::new(0),
@@ -503,7 +508,10 @@ impl MonitorRtStatus {
 /// counter を進める。RT node は次にその変化を観測した block を
 /// fail-closed に mute する。
 pub struct MonitorRtControl {
-    producer: Producer<MonitorRtSchedule>,
+    producer: Producer<(MonitorRtSchedule, CueBlock)>,
+    rate: u32,
+    playback: Option<CuePlayback>,
+    last_epoch: u64,
     max_block_frames: usize,
     status: Arc<MonitorRtStatus>,
 }
@@ -536,7 +544,15 @@ impl MonitorRtControl {
         &mut self,
         schedule: MonitorRtSchedule,
     ) -> Result<(), MonitorRtControlError> {
-        if self.producer.try_push(schedule).is_ok() {
+        self.enqueue(schedule, CueBlock::default())
+    }
+
+    fn enqueue(
+        &mut self,
+        schedule: MonitorRtSchedule,
+        cue: CueBlock,
+    ) -> Result<(), MonitorRtControlError> {
+        if self.producer.try_push((schedule, cue)).is_ok() {
             Ok(())
         } else {
             MonitorRtStatus::add(&self.status.control_overflows, 1);
@@ -560,7 +576,7 @@ impl MonitorRtControl {
 /// PCM mixing だけを行い、route 判定・transport 判定・PDC/latency 補正は
 /// 持たない。
 pub struct MonitorRtNode {
-    consumer: Consumer<MonitorRtSchedule>,
+    consumer: Consumer<(MonitorRtSchedule, CueBlock)>,
     status: Arc<MonitorRtStatus>,
     channels: usize,
     max_block_frames: usize,
@@ -626,6 +642,9 @@ impl MonitorRtNode {
             seen_control_overflows: 0,
         };
         let control = MonitorRtControl {
+            rate: config.format.sample_rate.get(),
+            last_epoch: 0,
+            playback: None,
             producer,
             max_block_frames: config.max_block_frames,
             status,
@@ -813,7 +832,7 @@ impl GraphProcessor for MonitorRtNode {
         }
 
         let mut valid_schedule = None;
-        if let Ok(schedule) = self.consumer.try_pop() {
+        if let Ok((schedule, cue)) = self.consumer.try_pop() {
             if schedule.sequence != self.next_sequence {
                 self.record_schedule_fault(MONITOR_RT_FAULT_SEQUENCE);
                 self.next_sequence = if schedule.sequence > self.next_sequence {
@@ -829,7 +848,7 @@ impl GraphProcessor for MonitorRtNode {
             } else {
                 self.next_sequence = self.next_sequence.saturating_add(1);
                 if !overflow_pending {
-                    valid_schedule = Some(schedule);
+                    valid_schedule = Some((schedule, cue));
                 }
             }
         } else {
@@ -838,7 +857,7 @@ impl GraphProcessor for MonitorRtNode {
             self.next_sequence = self.next_sequence.saturating_add(1);
         }
 
-        let Some(schedule) = valid_schedule else {
+        let Some((schedule, cue)) = valid_schedule else {
             self.ramp_muted(&mut output, frames);
             return;
         };
@@ -863,6 +882,13 @@ impl GraphProcessor for MonitorRtNode {
             playback.as_ref(),
             monitor_input.as_ref(),
         );
+        if cue.epoch != 0 && cue.epoch == self.status.cue_epoch.load(Ordering::Acquire) {
+            for index in 0..self.channels {
+                if let Some(channel) = output.channel_mut(index) {
+                    cue.mix(channel);
+                }
+            }
+        }
     }
 }
 

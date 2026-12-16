@@ -11,9 +11,8 @@
 //! ## Layer boundary
 //!
 //! The library half is headless — it never imports a windowing or
-//! webview/GPUI type. Everything platform-dependent (wry/tao host,
-//! embedded assets, the desktop entry points) sits behind the
-//! non-default `webview`/`native` features so `cargo check
+//! GPUI type. The native entry point is behind the non-default
+//! `native` feature so `cargo check
 //! --workspace` stays a headless verification path. GUI, CLI, and
 //! headless callers all reach the same [`ruviform_ui::UiRuntime`] +
 //! [`Service`] contract, so the single-project-source-of-truth
@@ -34,10 +33,9 @@
 //! see [`service::OPS`].
 
 pub mod app;
-#[cfg(feature = "webview")]
-pub mod assets;
 pub mod automation;
 pub mod binding;
+mod bundle_form;
 pub mod composition;
 pub mod credentials;
 pub mod engine;
@@ -48,6 +46,7 @@ pub mod library_provider;
 pub mod logging;
 pub mod midi_input;
 pub mod monitoring;
+pub mod plugin_catalog;
 pub mod plugin_dock;
 pub mod plugin_registry;
 pub mod recording;

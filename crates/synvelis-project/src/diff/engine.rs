@@ -442,9 +442,7 @@ where
 {
     ctx.tick(before.len() + after.len())?;
     ctx.entities += before.len() + after.len();
-    let mut keys: BTreeSet<K> = before.keys().copied().collect();
-    keys.extend(after.keys().copied());
-    for key in keys {
+    for (key, before, after) in ruviform_vcs::align(before, after) {
         if ctx.cancel.is_cancelled() {
             return Err(DiffError::Cancelled);
         }
@@ -453,7 +451,7 @@ where
             stable_id: key.tagged(),
             raw: key.raw_u128(),
         };
-        match (before.get(&key), after.get(&key)) {
+        match (before, after) {
             (Some(b), Some(a)) => {
                 ctx.diff_matched(entity, b, a, affected_range, digest_only)?;
             }

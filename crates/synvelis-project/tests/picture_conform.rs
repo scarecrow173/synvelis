@@ -202,3 +202,59 @@ fn an_audio_grid_origin_is_not_rounded_to_the_nearest_video_frame() {
     assert_eq!(e.origin.first_sample(c, 1, 48000).unwrap(), 6402);
     assert_eq!(e.origin.first_sample(c, -1, 48000).unwrap(), 3199);
 }
+
+#[test]
+fn picture_only_fork_cannot_claim_clean_merge_when_legacy_apply_would_drop_it() {
+    use synvelis_project::{
+        diff::{ComparisonDomain, ComparisonDomains, ComparisonIssue},
+        merge::{MergeBudget, MergeConflict, MergeInput, MergeOverall, plan_merge},
+        snapshot::{BlobProbe, BlobRead, SnapshotCancel, SnapshotResolver},
+    };
+    struct ApprovedMedia(String);
+    impl BlobProbe for ApprovedMedia {
+        fn probe(&self, expected: &str) -> BlobRead {
+            if expected == self.0 {
+                BlobRead::Present(b"approved-local-video".to_vec())
+            } else {
+                BlobRead::Absent
+            }
+        }
+    }
+    let mut c = session();
+    let capture = |c: &ProjectController| {
+        SnapshotResolver::new()
+            .capture_live(
+                c,
+                c.live_revision(),
+                &SnapshotCancel::new(),
+                Some(&ApprovedMedia(digest().to_string())),
+            )
+            .unwrap()
+    };
+    let base = capture(&c);
+    PictureReview::prepare(&c, Some(edition()))
+        .unwrap()
+        .accept(&mut c)
+        .unwrap();
+    let changed = capture(&c);
+    for (ours, theirs) in [(&changed, &base), (&base, &changed)] {
+        let plan = plan_merge(&MergeInput {
+            base: &base,
+            ours,
+            theirs,
+            domains: ComparisonDomains([ComparisonDomain::Project].into_iter().collect()),
+            budget: MergeBudget::default(),
+        })
+        .unwrap();
+        assert_ne!(plan.overall(), MergeOverall::Clean);
+        assert_eq!(plan.conflicts(), [MergeConflict::UnsupportedProjection]);
+        assert_eq!(plan.changes(), []);
+        assert!(plan.unresolved().iter().any(|row| matches!(
+            &row.issue,
+            ComparisonIssue::PartialProjection {
+                domain: ComparisonDomain::Project,
+                detail,
+            } if detail == "picture-merge-needs-typed-field-application"
+        )));
+    }
+}

@@ -275,3 +275,40 @@ fn prior_schema_and_malformed_anchors_cannot_replace_live_state() {
         assert_eq!(c.live_revision(), ProjectRevision(0));
     }
 }
+
+#[test]
+fn cue_only_fork_cannot_claim_clean_merge_when_legacy_apply_would_drop_it() {
+    use synvelis_project::{
+        diff::{ComparisonDomain, ComparisonDomains, ComparisonIssue},
+        merge::{MergeBudget, MergeConflict, MergeInput, MergeOverall, plan_merge},
+    };
+    let mut c = c();
+    let capture = |c: &ProjectController| {
+        SnapshotResolver::new()
+            .capture_project(c.live(), c.live_revision(), &SnapshotCancel::new(), None)
+            .unwrap()
+    };
+    let base = capture(&c);
+    c.insert_cues(c.live_revision(), &[point(abs(11))]).unwrap();
+    let changed = capture(&c);
+    for (ours, theirs) in [(&changed, &base), (&base, &changed)] {
+        let plan = plan_merge(&MergeInput {
+            base: &base,
+            ours,
+            theirs,
+            domains: ComparisonDomains([ComparisonDomain::Project].into_iter().collect()),
+            budget: MergeBudget::default(),
+        })
+        .unwrap();
+        assert_ne!(plan.overall(), MergeOverall::Clean);
+        assert_eq!(plan.conflicts(), [MergeConflict::UnsupportedProjection]);
+        assert_eq!(plan.changes(), []);
+        assert!(plan.unresolved().iter().any(|row| matches!(
+            &row.issue,
+            ComparisonIssue::PartialProjection {
+                domain: ComparisonDomain::Project,
+                detail,
+            } if detail == "cue-merge-needs-typed-field-application"
+        )));
+    }
+}
