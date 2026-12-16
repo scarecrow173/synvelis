@@ -42,6 +42,9 @@ use crate::{
     routing::WELL_KNOWN_BASE,
 };
 
+/// Bounded read-only modulation preview on the project sample grid.
+pub mod bake;
+
 // ---------------------------------------------------------------------------
 // time wire types
 // ---------------------------------------------------------------------------
