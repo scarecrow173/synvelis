@@ -490,10 +490,8 @@ impl AppService {
         }
     }
 
-    /// Per-surface screen ops — signal-flow, VCS history, and the
-    /// AUTX-07 automation surfaces (synvelis#266 SV266-NR-05). Returns
-    /// `None` for ops outside the surface family so [`Self::dispatch`]
-    /// keeps its flat table for everything else.
+    /// Per-surface handlers, including visualization and automation.
+    /// Returns `None` for all other ops, which [`Self::dispatch`] handles.
     fn dispatch_surface_ops(
         &mut self,
         op: &str,
@@ -522,6 +520,15 @@ impl AppService {
             "syn.variant-diff.visual" => self.app.op_variant_diff_visual(params),
             "syn.variant-diff.view" => self.app.op_variant_diff_view(params),
             "syn.variant-diff.action" => self.app.op_variant_diff_action(params),
+            "syn.viz.bind" => self.app.op_viz_bind(params),
+            "syn.viz.meta" => self.app.op_viz_meta(params),
+            "syn.viz.query" => self.app.op_viz_query(params),
+            "syn.viz.viewport" => self.app.op_viz_viewport(params),
+            "syn.viz.select" => self.app.op_viz_select(params),
+            "syn.viz.snapshot" => self.app.op_viz_snapshot(params),
+            "syn.viz.register" => self.app.op_viz_register(params),
+            "syn.viz.push_frame" => self.app.op_viz_push_frame(params),
+            "syn.viz.source_changed" => self.app.op_viz_source_changed(params),
             _ => return None,
         })
     }
@@ -629,15 +636,6 @@ impl AppService {
             "syn.monitoring.latency" => self.app.op_monitoring_latency(params),
             "syn.monitoring.state" => Ok(self.app.op_monitoring_state()),
             name if name.starts_with("syn.recorder.") => self.dispatch_recorder(name, params),
-            "syn.viz.bind" => self.app.op_viz_bind(params),
-            "syn.viz.meta" => self.app.op_viz_meta(params),
-            "syn.viz.query" => self.app.op_viz_query(params),
-            "syn.viz.viewport" => self.app.op_viz_viewport(params),
-            "syn.viz.select" => self.app.op_viz_select(params),
-            "syn.viz.snapshot" => self.app.op_viz_snapshot(params),
-            "syn.viz.register" => self.app.op_viz_register(params),
-            "syn.viz.push_frame" => self.app.op_viz_push_frame(params),
-            "syn.viz.source_changed" => self.app.op_viz_source_changed(params),
             _ => Err(ErrorBody::new(
                 codes::UNKNOWN_OP,
                 format!("unhandled op: {op}"),

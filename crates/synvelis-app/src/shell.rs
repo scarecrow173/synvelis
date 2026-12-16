@@ -531,7 +531,7 @@ impl NativeShell {
                         continue;
                     }
                     Err(e) => {
-                        tracing::error!(error = %e, view = %mount.view_id, "library spec push failed")
+                        tracing::error!(error = %e, view = %mount.view_id, "library spec push failed");
                     }
                 }
             } else {
@@ -1228,28 +1228,7 @@ impl NativeShell {
                 return;
             }
         };
-        let resolved = if let Some(view) = &cmd.origin_view {
-            match self.views.get(view) {
-                Some(owner) if *owner == window => Ok(view.clone()),
-                Some(owner) => Err(format!(
-                    "view command origin_view {view} is attached to window {owner}, not this one"
-                )),
-                None => Err(format!("view command origin_view {view} is not attached")),
-            }
-        } else {
-            let mut bound = self.views.iter().filter(|(_, w)| **w == window);
-            match (bound.next(), bound.next()) {
-                (Some((view, _)), None) => Ok(view.clone()),
-                (None, _) => Err(
-                    "view command carries no origin_view and window has no bound view".to_string(),
-                ),
-                _ => Err(
-                    "view command carries no origin_view and window has multiple bound views"
-                        .to_string(),
-                ),
-            }
-        };
-        let view = match resolved {
+        let view = match self.resolve_view_command_origin(window, cmd.origin_view.as_deref()) {
             Ok(view) => view,
             Err(message) => {
                 Self::reject_view_command(driver, window, intent.id, message);
@@ -1262,24 +1241,7 @@ impl NativeShell {
                 return;
             }
             if target == crate::screens::APPEARANCE_TARGET {
-                let result =
-                    if cmd.action_params.is_some() || !self.view_generation.contains_key(&view) {
-                        Err(UiError::host(
-                            "appearance requires an attached view and a packaged choice",
-                        ))
-                    } else if let Some(host) = self.appearance_host.as_mut() {
-                        host.request(window, &cmd.command_id, action)
-                    } else {
-                        Err(UiError::host("fixed appearance is unavailable"))
-                    };
-                if let Err(e) = result {
-                    Self::reject_view_command(
-                        driver,
-                        window,
-                        cmd.command_id.clone(),
-                        e.to_string(),
-                    );
-                }
+                self.dispatch_appearance_action(window, &view, action, &cmd, driver);
                 return;
             }
             if target == BUNDLE_TARGET {
@@ -1351,6 +1313,56 @@ impl NativeShell {
                 continue;
             }
             self.post_routed(&re, driver);
+        }
+    }
+
+    fn resolve_view_command_origin(
+        &self,
+        window: WindowId,
+        origin_view: Option<&str>,
+    ) -> Result<String, String> {
+        if let Some(view) = origin_view {
+            match self.views.get(view) {
+                Some(owner) if *owner == window => Ok(view.to_owned()),
+                Some(owner) => Err(format!(
+                    "view command origin_view {view} is attached to window {owner}, not this one"
+                )),
+                None => Err(format!("view command origin_view {view} is not attached")),
+            }
+        } else {
+            let mut bound = self.views.iter().filter(|(_, w)| **w == window);
+            match (bound.next(), bound.next()) {
+                (Some((view, _)), None) => Ok(view.clone()),
+                (None, _) => Err(
+                    "view command carries no origin_view and window has no bound view".to_string(),
+                ),
+                _ => Err(
+                    "view command carries no origin_view and window has multiple bound views"
+                        .to_string(),
+                ),
+            }
+        }
+    }
+
+    fn dispatch_appearance_action(
+        &mut self,
+        window: WindowId,
+        view: &str,
+        action: &str,
+        cmd: &ViewCommand,
+        driver: &mut dyn WindowDriver,
+    ) {
+        let result = if cmd.action_params.is_some() || !self.view_generation.contains_key(view) {
+            Err(UiError::host(
+                "appearance requires an attached view and a packaged choice",
+            ))
+        } else if let Some(host) = self.appearance_host.as_mut() {
+            host.request(window, &cmd.command_id, action)
+        } else {
+            Err(UiError::host("fixed appearance is unavailable"))
+        };
+        if let Err(e) = result {
+            Self::reject_view_command(driver, window, cmd.command_id.clone(), e.to_string());
         }
     }
 
@@ -1930,57 +1942,36 @@ impl NativeShell {
                 self.dock_domain.remove(&view);
             }
             ViewOp::DockCommit => {
-                // `data.to` names the committed destination — the
-                // dock already moved; mirror the new owner.
-                if let Some(owner) = data
-                    .as_ref()
-                    .and_then(|d| d["to"].as_str())
-                    .and_then(parse_window_id_str)
-                {
-                    self.views.insert(view.clone(), owner);
-                } else {
-                    self.views.remove(&view);
-                }
-                let generation = data
-                    .as_ref()
-                    .and_then(|d| d["generation"].as_u64())
-                    .map(|g| u32::try_from(g).unwrap_or(u32::MAX));
-                match generation {
-                    Some(g) => {
-                        self.view_generation.insert(view, g);
-                    }
-                    None => {
-                        self.view_generation.remove(&view);
-                    }
-                }
+                // `data.to` names the committed destination.
+                self.mirror_dock_relocation(view, data.as_ref(), "to");
             }
             ViewOp::DockAbort => {
-                // `data.owner` is the restored owner (`"w{n}"` or
-                // JSON null for the detached pool).
-                match data
-                    .as_ref()
-                    .and_then(|d| d["owner"].as_str())
-                    .and_then(parse_window_id_str)
-                {
-                    Some(owner) => {
-                        self.views.insert(view.clone(), owner);
-                    }
-                    None => {
-                        self.views.remove(&view);
-                    }
-                }
-                let generation = data
-                    .as_ref()
-                    .and_then(|d| d["generation"].as_u64())
-                    .map(|g| u32::try_from(g).unwrap_or(u32::MAX));
-                match generation {
-                    Some(g) => {
-                        self.view_generation.insert(view, g);
-                    }
-                    None => {
-                        self.view_generation.remove(&view);
-                    }
-                }
+                // `data.owner` names the restored owner or the detached pool.
+                self.mirror_dock_relocation(view, data.as_ref(), "owner");
+            }
+        }
+    }
+
+    fn mirror_dock_relocation(&mut self, view: String, data: Option<&Value>, owner_field: &str) {
+        if let Some(owner) = data
+            .and_then(|d| d[owner_field].as_str())
+            .and_then(parse_window_id_str)
+        {
+            self.views.insert(view.clone(), owner);
+        } else {
+            self.views.remove(&view);
+        }
+        // A dock-pool receipt can carry a generation without an owner.
+        // Mirror them independently, unlike initial attachment.
+        let generation = data
+            .and_then(|d| d["generation"].as_u64())
+            .map(|g| u32::try_from(g).unwrap_or(u32::MAX));
+        match generation {
+            Some(g) => {
+                self.view_generation.insert(view, g);
+            }
+            None => {
+                self.view_generation.remove(&view);
             }
         }
     }
@@ -1996,16 +1987,7 @@ impl NativeShell {
         self.windows.remove(&window);
     }
 
-    /// `Destroyed`: cancel the window's jobs, forward the lifecycle
-    /// fact so the workspace applies the recorded
-    /// `WindowCloseDisposition` (the app tears docked views down per
-    /// disposition — `DetachViews` pools them UI-side, `ReleaseViews`
-    /// closes them), replay `syn.view.close` only for *legacy*
-    /// (non-dock) views the shell recorded on the window, drop
-    /// bookkeeping, and exit the loop when no window remains
-    /// (app-exit is consumer policy).
-    fn on_destroyed(&mut self, window: WindowId, driver: &mut dyn WindowDriver) {
-        self.retire_window_hosts(window);
+    fn retire_window_script_editors(&mut self, window: WindowId, driver: &mut dyn WindowDriver) {
         let retired_mounts = self
             .script_editor_mounts
             .iter_mut()
@@ -2033,6 +2015,19 @@ impl NativeShell {
                 )),
             );
         }
+    }
+
+    /// `Destroyed`: cancel the window's jobs, forward the lifecycle
+    /// fact so the workspace applies the recorded
+    /// `WindowCloseDisposition` (the app tears docked views down per
+    /// disposition — `DetachViews` pools them UI-side, `ReleaseViews`
+    /// closes them), replay `syn.view.close` only for *legacy*
+    /// (non-dock) views the shell recorded on the window, drop
+    /// bookkeeping, and exit the loop when no window remains
+    /// (app-exit is consumer policy).
+    fn on_destroyed(&mut self, window: WindowId, driver: &mut dyn WindowDriver) {
+        self.retire_window_hosts(window);
+        self.retire_window_script_editors(window, driver);
         let cancelled = self.rt.cancel_window_jobs(window);
         if cancelled > 0 {
             tracing::info!(window = %window, cancelled, "cancelled window jobs");
