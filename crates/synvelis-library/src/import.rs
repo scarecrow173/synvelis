@@ -853,6 +853,12 @@ fn stage_source(
     cx: &ProviderContext,
 ) -> Result<(), ImportError> {
     let mut pinned = provider.open_pinned(pin, cx)?;
+    // Provider-opaque identity is separate from digest/length evidence.
+    if pinned.claims.object_identity != pin.object_identity {
+        return Err(ImportError::IntegrityMismatch {
+            detail: "provider claim does not match the pinned object identity".into(),
+        });
+    }
     let staged_path = stage_dir.join("source.bin");
     let mut out = File::create(&staged_path).map_err(|e| io_import("create staged file", e))?;
     let mut hasher = sha2::Sha256::new();
@@ -898,6 +904,11 @@ fn stage_source(
         match outcome {
             Err(typed) => return Err(ImportError::Provider(typed)),
             Ok(receipt) => {
+                if receipt.object_identity != pin.object_identity {
+                    return Err(ImportError::IntegrityMismatch {
+                        detail: "provider receipt does not match the pinned object identity".into(),
+                    });
+                }
                 // The provider's measured digest must agree with ours
                 // — both are SHA-256 over the same bytes.
                 if let Some(provider_digest) = receipt.digest
