@@ -303,5 +303,7 @@ fn matches_confirmed_rows(
     })
 }
 
+pub mod jobs;
+
 #[cfg(test)]
 mod tests;
