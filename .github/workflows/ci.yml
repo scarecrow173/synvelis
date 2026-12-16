@@ -87,6 +87,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     env:
+      MISE_ENABLE_TOOLS: rust,prek,git-lfs,actionlint,node
       CARGO_INCREMENTAL: "0"
     steps:
       - name: Checkout repository
@@ -104,7 +105,7 @@ jobs:
         shell: bash
         run: |
           mise trust
-          mise install --locked rust prek git-lfs actionlint
+          mise install --locked rust prek git-lfs actionlint node
 
       - name: Resolve ruviform dep access
         id: dep-access
@@ -459,6 +460,7 @@ jobs:
     # Issue #377: verify と同じ feature lane 追加に伴い 60m へ。
     timeout-minutes: 60
     env:
+      MISE_ENABLE_TOOLS: rust,prek,git-lfs,actionlint,node
       CARGO_INCREMENTAL: "0"
     steps:
       - name: Checkout repository
@@ -476,7 +478,7 @@ jobs:
         shell: bash
         run: |
           mise trust
-          mise install --locked rust prek git-lfs actionlint
+          mise install --locked rust prek git-lfs actionlint node
 
       - name: Resolve ruviform dep access
         id: dep-access
@@ -943,6 +945,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
+      MISE_ENABLE_TOOLS: rust,git-lfs,node
       CARGO_INCREMENTAL: "0"
     steps:
       - name: Checkout repository
@@ -959,7 +962,7 @@ jobs:
         shell: bash
         run: |
           mise trust
-          mise install --locked rust git-lfs
+          mise install --locked rust git-lfs node
 
       - name: Resolve ruviform dep access
         id: dep-access
