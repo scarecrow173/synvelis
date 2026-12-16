@@ -1000,8 +1000,9 @@ pub fn decode_view_command(params: &Value) -> Result<ViewCommand, WireTranslateE
             // automation surface's select/capture arguments, a library
             // action's arguments). The view owns that state, so only
             // the view-local targets may carry it — `view`, the five
-            // `autx.*` automation targets, `svscript.*`, and `synvelis.library`; a
-            // domain action with params is not representable. The
+            // `autx.*` automation targets, `svscript.*`, `synvelis.library`
+            // and the Project bundle form; a domain action with params
+            // is not representable. The
             // `autx.*` params still face the strict
             // `decode_automation_command` table at dispatch, the ppqn
             // params the strict `syn.project.ppqn` decode, and the
@@ -1010,6 +1011,7 @@ pub fn decode_view_command(params: &Value) -> Result<ViewCommand, WireTranslateE
             if w.params.is_some()
                 && w.target != VIEW_STATE_TARGET
                 && w.target != LIBRARY_TARGET
+                && w.target != crate::bundle_form::TARGET
                 && !crate::automation::is_autx_target(&w.target)
                 && !crate::script_editor::is_script_editor_target(&w.target)
             {

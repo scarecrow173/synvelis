@@ -1,9 +1,7 @@
 //! Headless `check_bundle` acceptance/rejection tests (SV-GUI-01).
 //!
-//! Every [`AssetErrorKind`] must be reachable so the startup path can
-//! explain exactly why a bundle was rejected — a bundle that fails any
-//! check is never served (the binary falls back to a generated error
-//! page; see `src/bin/synvelis.rs`).
+//! Retained TypeScript bundle tooling must identify every
+//! [`AssetErrorKind`]. Native GPUI startup does not consume this bundle.
 
 use serde_json::{Value, json};
 

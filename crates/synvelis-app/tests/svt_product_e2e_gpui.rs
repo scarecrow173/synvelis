@@ -7,7 +7,7 @@
 //! the GPUI-simulated adapter: the same driver-neutral scenarios
 //! `tests/common/scenario.rs` defines, mapped to their SVT cases.
 //!
-//! Evidence honesty: `GpuiSimulated` + `{SemanticAction, MultiWindow}`
+//! Evidence honesty: `GpuiSimulated` + `{SemanticAction, SemanticTextEntry, MultiWindow, SimulatedPointerOrKeyboard}`
 //! only — never real OS window/input/pixel (GUI-L2) or native dock /
 //! plugin session (EXT-L3); those stay `NotRun`/`Unsupported`.
 
