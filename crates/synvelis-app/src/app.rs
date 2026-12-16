@@ -783,6 +783,7 @@ impl SynvelisApp {
         }
         for (&id, document) in &self.script_editor_documents {
             let state = crate::script_editor::ScriptEditorScreenState {
+                document_id: format!("view-{}", id.get()),
                 editor: Some(document.view()),
                 view: self
                     .workspace

@@ -1,0 +1,393 @@
+//! Mounted Synvelis product screens driven via Ruviform's persistent GPUI
+//! session. Simulated pointer events and true offscreen frames are distinct;
+//! neither is Windows native GUI, native plugin, hardware, or IME evidence.
+use std::{cell::RefCell, rc::Rc, time::Duration};
+
+use ruviform_ui::behavior::CommandPhase;
+use ruviform_ui::view::ComponentKey;
+use ruviform_ui::{BackendReport, LogicalSize, WindowDriver, WindowId, WindowSpec};
+use ruviform_ui_gpui::{DrawnPlan, GpuiObserver, SimulatedInput, ViewMount};
+use ruviform_ui_test::{ScenarioTarget, TestApp};
+use synvelis_app::uitest::SynvelisTestApp;
+use synvelis_app::{
+    MainScreenState, MountSpec, NativeShell, PendingMount, SynvelisApp, main_view_id,
+    main_view_targets, mount_main_view, mount_secondary_view, secondary_view_id,
+    secondary_view_targets,
+};
+use synvelis_theme::ResolvedTheme;
+
+#[path = "../src/bin/synvelis-native/appearance.rs"]
+mod appearance;
+use appearance::LiveAppearance;
+
+const DECK_PLAY: &str = "transport2.play";
+const DECK_STOP: &str = "transport2.stop";
+const STATUS: &str = "transport.status";
+const VIEWPORT: LogicalSize = LogicalSize::new(960, 640);
+
+struct Mounted {
+    ui: GpuiObserver,
+    adapter: Rc<RefCell<SynvelisTestApp>>,
+    screen: Rc<RefCell<MainScreenState>>,
+    main: WindowId,
+    deck: WindowId,
+}
+
+impl Mounted {
+    fn new(ui: GpuiObserver, theme: Option<ResolvedTheme>) -> Self {
+        Self::compose(ui, theme, None)
+    }
+
+    fn with_live_appearance(ui: GpuiObserver, appearance: LiveAppearance) -> Self {
+        Self::compose(ui, None, Some(appearance))
+    }
+
+    fn compose(
+        mut ui: GpuiObserver,
+        theme: Option<ResolvedTheme>,
+        appearance: Option<LiveAppearance>,
+    ) -> Self {
+        let app = SynvelisApp::new(BackendReport::available(
+            "gpui",
+            ruviform_ui_gpui::version().to_owned(),
+        ));
+        let screen = app.main_screen_cell();
+        let vcs = app.vcs_screen_cell();
+        let automation = app.automation_screen_cell();
+        let epochs = app.attach_epoch_allocator();
+        let main_host = mount_main_view(&epochs, &screen.borrow()).expect("production main spec");
+        let deck_host =
+            mount_secondary_view(&epochs, &screen.borrow()).expect("production deck spec");
+        let spec = WindowSpec {
+            logical_size: VIEWPORT,
+            ..WindowSpec::default()
+        };
+        let mut mount = |host| {
+            if let Some(appearance) = &appearance {
+                assert!(!appearance.is_busy());
+                appearance.mount(ui.driver_mut(), &spec, host)
+            } else {
+                ui.driver_mut().create_view_window(
+                    &spec,
+                    ViewMount {
+                        host,
+                        theme: theme.clone(),
+                    },
+                )
+            }
+        };
+        let main = mount(main_host).expect("mount main");
+        let deck = mount(deck_host).expect("mount deck");
+        let mut shell = NativeShell::new(app, Duration::from_millis(16)).expect("seal app service");
+        if let Some(appearance) = appearance {
+            shell.install_appearance_host(appearance.host(ui.driver().clone()));
+        }
+        let driver = ui.driver().clone();
+        let adapter = SynvelisTestApp::new(
+            shell,
+            vec![
+                PendingMount {
+                    window: main,
+                    view_id: main_view_id(),
+                    targets: main_view_targets(),
+                    spec_kind: MountSpec::Main,
+                    attached: false,
+                },
+                PendingMount {
+                    window: deck,
+                    view_id: secondary_view_id(),
+                    targets: secondary_view_targets(),
+                    spec_kind: MountSpec::Secondary,
+                    attached: false,
+                },
+            ],
+            Rc::clone(&screen),
+            vcs,
+            automation,
+            Box::new(move |window, spec| driver.update_view(window, spec)),
+        );
+        let mut mounted = Self {
+            ui,
+            adapter: Rc::new(RefCell::new(adapter)),
+            screen,
+            main,
+            deck,
+        };
+        mounted.settle();
+        mounted
+    }
+
+    fn settle(&mut self) {
+        let adapter = Rc::clone(&self.adapter);
+        self.ui
+            .settle(move |event, driver| adapter.borrow_mut().on_event(event, driver));
+        let deck = self.deck;
+        self.ui
+            .settle_until(8, Duration::ZERO, |ui| {
+                Ok(ui.observe(deck).is_some_and(|view| view.inbox_len == 0))
+            })
+            .expect("bounded delivery of GPUI window and app events");
+    }
+
+    fn target(&self, window: WindowId) -> ScenarioTarget {
+        let view = self.ui.observe(window).expect("mounted view");
+        ScenarioTarget {
+            window,
+            view: view.view,
+            attach_epoch: view.attach_epoch,
+            generation: view.generation,
+            component: None,
+        }
+    }
+
+    fn assert_status(&self, expected: &str) {
+        assert_eq!(
+            self.screen.borrow().transport.status.as_deref(),
+            Some(expected)
+        );
+        let draw = self.ui.drawn(self.deck).expect("observed deck");
+        let status = draw
+            .components
+            .iter()
+            .find(|c| c.key.0 == STATUS)
+            .expect("rendered readout");
+        assert!(matches!(&status.plan, DrawnPlan::Label { text } if text.starts_with(expected)));
+    }
+
+    fn click(&mut self, key: &str, action: &str) {
+        let target = self.target(self.deck);
+        let key = ComponentKey::from(key);
+        let frame = self
+            .ui
+            .inspect_frame(&target)
+            .expect("actual GPUI paint ledger");
+        assert!(
+            frame.clipped.contains_key(&key),
+            "visible focusable {key:?}"
+        );
+        let before = self.ui.intents().len();
+        self.ui
+            .simulate(&frame, SimulatedInput::Click(key.clone()))
+            .expect("toolkit hit");
+        self.settle();
+
+        let intents = self.ui.intents();
+        assert_eq!(
+            intents.len(),
+            before + 1,
+            "no duplicate or background command"
+        );
+        assert_eq!(intents[before].params["intent"]["action"], action);
+        let view = self.ui.observe(self.deck).expect("post-command deck");
+        let phase = view
+            .components
+            .iter()
+            .find(|c| c.key == key)
+            .expect("same control")
+            .snapshot
+            .phase;
+        assert!(
+            matches!(phase, CommandPhase::Applied | CommandPhase::Observed),
+            "{phase:?}"
+        );
+        assert_eq!(
+            self.target(self.deck),
+            target,
+            "in-place update retains host pins"
+        );
+    }
+}
+
+#[test]
+fn deck_pointer_delivery_reaches_the_synvelis_transport_and_projected_view() {
+    let mut mounted = Mounted::new(GpuiObserver::new(), None);
+    assert_ne!(
+        mounted.target(mounted.main).view,
+        mounted.target(mounted.deck).view
+    );
+    mounted.assert_status("Stopped");
+    mounted.click(DECK_PLAY, "play");
+    mounted.assert_status("Playing");
+    mounted.click(DECK_STOP, "stop");
+    mounted.assert_status("Stopped");
+}
+
+#[test]
+fn appearance_choices_get_applied_receipts_via_the_product_view() {
+    let mut mounted = Mounted::with_live_appearance(
+        GpuiObserver::new(),
+        LiveAppearance::new(None).expect("bundled theme"),
+    );
+    mounted.click("appearance.light", "light");
+    mounted.click("appearance.compact", "compact");
+    mounted.assert_status("Stopped");
+}
+
+#[cfg(all(
+    feature = "gpui-offscreen-test",
+    any(target_os = "linux", target_os = "macos")
+))]
+mod offscreen {
+    use super::*;
+    use ruviform_ui_gpui::OffscreenFrame;
+    use ruviform_ui_test::golden::{CapturePath, RgbaImage};
+    use synvelis_theme::{ThemeCatalog, ThemeSelection};
+
+    #[test]
+    #[ignore = "requires a real offscreen GPU backend (Linux software Vulkan is sufficient)"]
+    fn two_product_windows_draw_for_each_theme_density_and_viewport() {
+        let catalog = ThemeCatalog::bundled().expect("bundled product documents");
+        for mode in ["dark", "light"] {
+            for density in ["comfortable", "compact"] {
+                let theme = catalog
+                    .resolve(&ThemeSelection {
+                        theme: "synvelis".to_owned(),
+                        mode: mode.to_owned(),
+                        density: density.to_owned(),
+                    })
+                    .expect("complete product theme");
+                let mut mounted = Mounted::new(
+                    GpuiObserver::offscreen().expect("offscreen renderer"),
+                    Some(theme),
+                );
+                for window in [mounted.main, mounted.deck] {
+                    for (scale, dimensions) in [(1.0, (960, 640)), (1.5, (1440, 960))] {
+                        mounted
+                            .ui
+                            .set_offscreen_viewport(window, VIEWPORT, scale)
+                            .expect("viewport");
+                        mounted.settle();
+                        let frame = mounted
+                            .ui
+                            .capture_offscreen(window)
+                            .expect("GPUI GPU readback");
+                        assert_eq!(frame.theme_mode.as_deref(), Some(mode));
+                        assert_eq!(frame.observation.window, window);
+                        assert_eq!(OffscreenFrame::CAPTURE_PATH, CapturePath::Offscreen);
+                        let image = frame.frame.image;
+                        assert_eq!((image.width(), image.height()), dimensions);
+                        assert!(
+                            image
+                                .pixels()
+                                .chunks_exact(4)
+                                .any(|p| p[3] > 0 && p != &image.pixels()[..4]),
+                            "non-flat visible production framebuffer: {mode}/{density}, {window}, {scale}"
+                        );
+                        let decoded = RgbaImage::from_png(&image.to_png().expect("encode capture"))
+                            .expect("decode capture");
+                        assert_eq!(decoded.pixels(), image.pixels());
+                    }
+                }
+            }
+        }
+    }
+
+    fn status_band(image: &RgbaImage, end_row: usize) -> &[u8] {
+        &image.pixels()[..4 * (image.width() as usize) * end_row]
+    }
+
+    #[test]
+    #[ignore = "requires a real offscreen GPU backend (Linux software Vulkan is sufficient)"]
+    fn live_transport_motion_changes_the_visible_deck_without_remount() {
+        let mut mounted =
+            Mounted::new(GpuiObserver::offscreen().expect("offscreen renderer"), None);
+        let deck = mounted.deck;
+        mounted
+            .ui
+            .set_offscreen_viewport(deck, VIEWPORT, 1.0)
+            .expect("viewport");
+        mounted.settle();
+        mounted.assert_status("Stopped");
+        let before = mounted
+            .ui
+            .capture_offscreen(deck)
+            .expect("stopped framebuffer");
+        let target = mounted.target(deck);
+        let frame = mounted
+            .ui
+            .inspect_frame(&target)
+            .expect("measure Play button");
+        let key = ComponentKey::from(DECK_PLAY);
+        let button_y = frame.clipped[&key].y.floor();
+        assert!(button_y >= 1.0 && button_y <= f64::from(VIEWPORT.height));
+        // Limit the oracle to the band above the first button. A changed
+        // focus border in the button area cannot fake a visible status update.
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let end_row = button_y as usize;
+        mounted.click(DECK_PLAY, "play");
+        mounted.assert_status("Playing");
+        let after = mounted
+            .ui
+            .capture_offscreen(deck)
+            .expect("playing framebuffer");
+        assert_eq!(
+            before.observation.attach_epoch,
+            after.observation.attach_epoch
+        );
+        assert_eq!(before.observation.generation, after.observation.generation);
+        assert_ne!(
+            status_band(&before.frame.image, end_row),
+            status_band(&after.frame.image, end_row)
+        );
+        mounted.click(DECK_STOP, "stop");
+        mounted.assert_status("Stopped");
+    }
+
+    #[test]
+    #[ignore = "requires a real offscreen GPU backend (Linux software Vulkan is sufficient)"]
+    fn user_theme_commands_apply_to_both_fixed_mounts_without_touching_transport() {
+        let mut mounted = Mounted::with_live_appearance(
+            GpuiObserver::offscreen().expect("offscreen renderer"),
+            LiveAppearance::new(None).expect("bundled theme"),
+        );
+        let [main, deck] = [mounted.main, mounted.deck];
+        for window in [main, deck] {
+            mounted
+                .ui
+                .set_offscreen_viewport(window, VIEWPORT, 1.0)
+                .unwrap();
+            mounted.settle();
+        }
+        let main_dark = mounted.ui.capture_offscreen(main).unwrap();
+        let deck_dark = mounted.ui.capture_offscreen(deck).unwrap();
+        assert_eq!(main_dark.theme_mode.as_deref(), Some("dark"));
+        assert_eq!(deck_dark.theme_mode.as_deref(), Some("dark"));
+        mounted.click(DECK_PLAY, "play");
+        mounted.assert_status("Playing");
+
+        mounted.click("appearance.light", "light");
+        let main_light = mounted.ui.capture_offscreen(main).unwrap();
+        let deck_light = mounted.ui.capture_offscreen(deck).unwrap();
+        assert_eq!(main_light.theme_mode.as_deref(), Some("light"));
+        assert_eq!(deck_light.theme_mode.as_deref(), Some("light"));
+        assert_ne!(
+            main_light.frame.image.pixels(),
+            main_dark.frame.image.pixels()
+        );
+        assert_ne!(
+            deck_light.frame.image.pixels(),
+            deck_dark.frame.image.pixels()
+        );
+        assert_eq!(
+            main_light.observation.attach_epoch,
+            main_dark.observation.attach_epoch
+        );
+        assert_eq!(
+            deck_light.observation.generation,
+            deck_dark.observation.generation
+        );
+
+        let pin = mounted.target(deck);
+        let button = ComponentKey::from(DECK_PLAY);
+        let before = mounted.ui.inspect_frame(&pin).unwrap().clipped[&button];
+        mounted.click("appearance.compact", "compact");
+        let after = mounted.ui.inspect_frame(&pin).unwrap().clipped[&button];
+        assert!(
+            after.height < before.height,
+            "compacted Play {before:?} → {after:?}"
+        );
+        mounted.assert_status("Playing");
+        mounted.click(DECK_STOP, "stop");
+        mounted.assert_status("Stopped");
+    }
+}

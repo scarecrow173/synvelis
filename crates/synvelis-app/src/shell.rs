@@ -82,10 +82,12 @@ use ruviform_ui::{DataRegistry, UiError, UiRuntime};
 use crate::app::SynvelisApp;
 use crate::binding::{
     COMMAND_INTENT_OP, LIBRARY_TARGET, PPQN_ACTION_PREFIX, PROJECT_TARGET, VIEW_STATE_TARGET,
-    decode_view_command, notify_to_view_event, project_action_op, view_command_dispatch,
+    decode_view_command, listing_target, notify_to_view_event, project_action_op,
+    view_command_dispatch,
 };
 use crate::bundle_form::{OP as BUNDLE_ACTION_OP, TARGET as BUNDLE_TARGET};
 use crate::plugin_dock::{NativeSlotProjection, NativeSlotProjectionQueue};
+use crate::screens::{MountSpec, PendingMount};
 use crate::script_editor::{
     SCRIPT_EDITOR_TITLE, ScriptEditorHost, ScriptEditorScreenState, ScriptEditorScreens,
     is_script_editor_target, mount_script_editor_view, script_editor_screen_spec,
@@ -161,6 +163,7 @@ pub struct NativeShell {
     attach_epochs: Rc<RefCell<AttachEpochAllocator>>,
     script_editor_screens: ScriptEditorScreens,
     script_editor_host: Option<Box<dyn ScriptEditorHost>>,
+    appearance_host: Option<Box<dyn AppearanceHost>>,
     script_editor_mounts: BTreeMap<ViewInstanceId, ScriptEditorMount>,
     /// Boot app-state push — delivered to each window on `Ready`.
     initial_notify: Event,
@@ -206,8 +209,23 @@ pub struct NativeShell {
     /// `syn.library.view` re-read (the library model lives inside
     /// the sealed app, not in a shared screen-state cell).
     library_dirty: bool,
+    /// No stale spec is kept: retry reads from the model again. True
+    /// schedules exactly one more callback; false waits for new dirty.
+    library_retry: HashMap<(WindowId, ViewInstanceId), bool>,
     /// Shell-minted intent ids for teardown/lifecycle replays.
     teardown_seq: u64,
+}
+
+/// Product appearance application at the window-host boundary, not a
+/// project operation. A successfully queued request owns its eventual receipt.
+pub trait AppearanceHost {
+    /// Queue a choice for an attached product window.
+    /// # Errors
+    /// Unknown choice, unavailable window, or another choice still pending.
+    fn request(&mut self, window: WindowId, command_id: &str, action: &str) -> Result<(), UiError>;
+
+    /// Forget a window's dead lease before applying any later choice.
+    fn destroyed(&mut self, window: WindowId);
 }
 
 struct ScriptEditorMount {
@@ -260,6 +278,7 @@ impl NativeShell {
             attach_epochs,
             script_editor_screens,
             script_editor_host: None,
+            appearance_host: None,
             script_editor_mounts: BTreeMap::new(),
             initial_notify,
             tick_ms: u64::try_from(tick.as_millis()).unwrap_or(u64::MAX),
@@ -271,6 +290,7 @@ impl NativeShell {
             saga_windows: HashMap::new(),
             dock_domain: HashSet::new(),
             library_dirty: false,
+            library_retry: HashMap::new(),
             teardown_seq: 0,
         })
     }
@@ -278,6 +298,11 @@ impl NativeShell {
     /// Installs the view-host adapter before the driver loop starts.
     pub fn install_script_editor_host(&mut self, host: impl ScriptEditorHost + 'static) {
         self.script_editor_host = Some(Box::new(host));
+    }
+
+    /// Installs the product window appearance adapter before event delivery.
+    pub fn install_appearance_host(&mut self, host: impl AppearanceHost + 'static) {
+        self.appearance_host = Some(Box::new(host));
     }
 
     /// The session `AttachEpoch` allocator — mints every `ViewHost`'s
@@ -443,6 +468,56 @@ impl NativeShell {
         std::mem::replace(&mut self.library_dirty, false)
     }
 
+    /// Apply the latest library projection at most once per mount per
+    /// event, including initial attachment. A failed delivery never
+    /// advances the acknowledged spec or repeats the originating action.
+    pub fn refresh_library_mounts(
+        &mut self,
+        mounts: &mut [PendingMount],
+        ready: &[usize],
+        driver: &mut dyn WindowDriver,
+        mut push: impl FnMut(WindowId, ViewSpec) -> Result<(), UiError>,
+    ) {
+        let dirty = self.take_library_dirty();
+        for (i, mount) in mounts.iter_mut().enumerate() {
+            let MountSpec::Library(instance, applied) = &mut mount.spec_kind else {
+                continue;
+            };
+            let key = (mount.window, *instance);
+            if !mount.attached
+                || self.view_window(&mount.view_id) != Some(mount.window)
+                || !self.is_ready(mount.window)
+            {
+                self.library_retry.remove(&key);
+                continue;
+            }
+            let initial = ready.contains(&i);
+            let retry = self.library_retry.get(&key).copied();
+            if !initial && !dirty && retry != Some(true) {
+                continue;
+            }
+            if let Some(fresh) = self.library_view_spec(&mount.view_id, driver) {
+                if !initial && retry.is_none() && **applied == fresh {
+                    continue;
+                }
+                match push(mount.window, fresh.clone()) {
+                    Ok(()) => {
+                        **applied = fresh;
+                        self.library_retry.remove(&key);
+                        continue;
+                    }
+                    Err(e) => {
+                        tracing::error!(error = %e, view = %mount.view_id, "library spec push failed")
+                    }
+                }
+            } else {
+                tracing::error!(view = %mount.view_id, "library spec read failed");
+            }
+            self.library_retry
+                .insert(key, initial || retry != Some(true));
+        }
+    }
+
     /// Re-reads one Asset Library view's [`ViewSpec`] through
     /// `syn.library.view` — the same wire spec the mount path
     /// installs, so a pushed update is exactly the projection the op
@@ -518,6 +593,13 @@ impl NativeShell {
         for (id, state) in screens {
             if self.script_editor_mounts.contains_key(&id) {
                 self.refresh_script_editor_mount(id, state, driver);
+                continue;
+            }
+            if self
+                .script_editor_host
+                .as_ref()
+                .is_some_and(|host| !host.can_mount())
+            {
                 continue;
             }
             let spec = WindowSpec {
@@ -1057,6 +1139,27 @@ impl NativeShell {
             }
         };
         if let CommandIntent::Action { target, action, .. } = &cmd.intent {
+            if target == crate::screens::APPEARANCE_TARGET {
+                let result =
+                    if cmd.action_params.is_some() || !self.view_generation.contains_key(&view) {
+                        Err(UiError::host(
+                            "appearance requires an attached view and a packaged choice",
+                        ))
+                    } else if let Some(host) = self.appearance_host.as_mut() {
+                        host.request(window, &cmd.command_id, action)
+                    } else {
+                        Err(UiError::host("fixed appearance is unavailable"))
+                    };
+                if let Err(e) = result {
+                    Self::reject_view_command(
+                        driver,
+                        window,
+                        cmd.command_id.clone(),
+                        e.to_string(),
+                    );
+                }
+                return;
+            }
             if target == BUNDLE_TARGET {
                 if view != crate::screens::main_view_id()
                     || !self.view_generation.contains_key(&view)
@@ -1099,7 +1202,7 @@ impl NativeShell {
             // address `synvelis.library` — app-level surface commands
             // routed to `syn.library.action` like `autx.*` routes to
             // `syn.autx.action`, never through `syn.control.dispatch`.
-            if target == LIBRARY_TARGET {
+            if target == LIBRARY_TARGET || listing_target(target) {
                 self.dispatch_library_action(window, &view, &cmd, driver);
                 return;
             }
@@ -1303,8 +1406,8 @@ impl NativeShell {
         cmd: &crate::binding::ViewCommand,
         driver: &mut dyn WindowDriver,
     ) {
-        let action = match &cmd.intent {
-            CommandIntent::Action { action, .. } => action.clone(),
+        let (target, action) = match &cmd.intent {
+            CommandIntent::Action { target, action, .. } => (target, action.clone()),
             _ => unreachable!("library branch only sees Action intents"),
         };
         let mut params = match cmd.action_params.clone() {
@@ -1321,12 +1424,13 @@ impl NativeShell {
             }
         };
         let action = if action == TABLE_SELECT_ACTION {
-            let Some(locator) = self.library_row_locator(view, params.get("row"), driver) else {
+            let Some(locator) = self.library_row_locator(view, target, params.get("row"), driver)
+            else {
                 Self::reject_view_command(
                     driver,
                     window,
                     cmd.command_id.clone(),
-                    "entries select could not resolve params.row to a locator".to_string(),
+                    "stale-library-listing".to_string(),
                 );
                 return;
             };
@@ -1355,10 +1459,14 @@ impl NativeShell {
     fn library_row_locator(
         &mut self,
         view: &str,
+        target: &str,
         row: Option<&Value>,
         driver: &mut dyn WindowDriver,
     ) -> Option<String> {
         let row = row?.as_u64().and_then(|v| usize::try_from(v).ok())?;
+        if !listing_target(target) {
+            return None;
+        }
         let spec = self.library_view_spec(view, driver)?;
         let mut stack = vec![&spec.root];
         while let Some(component) = stack.pop() {
@@ -1368,6 +1476,9 @@ impl NativeShell {
                     stack.extend(tabs.tabs.iter().map(|tab| tab.child.as_ref()));
                 }
                 ComponentSpec::Table(table) if table.key.0 == "library.entries" => {
+                    if table.selection.as_ref()?.target != target {
+                        return None;
+                    }
                     let column = table.columns.iter().position(|c| c == "locator")?;
                     let cell = table.rows.get(row)?.get(column)?.as_ref()?;
                     return match cell {
@@ -1445,7 +1556,11 @@ impl NativeShell {
             "syn.view.attach" => ViewOp::Attach,
             "syn.view.detach" => ViewOp::Detach,
             "syn.view.close" => ViewOp::Close,
-            "syn.script-editor.visual" if intent.params["action"] == "close" => ViewOp::Close,
+            "syn.script-editor.visual" | "syn.library.visual"
+                if intent.params["action"] == "close" =>
+            {
+                ViewOp::Close
+            }
             "syn.window.dock_commit" | "syn.window.dock_reattach" => ViewOp::DockCommit,
             "syn.window.dock_detach" => ViewOp::DockDetach,
             "syn.window.dock_abort" => ViewOp::DockAbort,
@@ -1484,6 +1599,16 @@ impl NativeShell {
         };
         if !*ok {
             return;
+        }
+        // Each successful attachment or teardown ends the previous
+        // delivery epoch, including legacy detach (which keeps an owner).
+        if !self.library_retry.is_empty()
+            && let Some(instance) = view
+                .strip_prefix("view-")
+                .and_then(|id| id.parse().ok())
+                .and_then(ViewInstanceId::new)
+        {
+            self.library_retry.retain(|(_, id), _| *id != instance);
         }
         match op {
             // The declared window is the owner the domain attached
@@ -1603,6 +1728,9 @@ impl NativeShell {
     /// bookkeeping, and exit the loop when no window remains
     /// (app-exit is consumer policy).
     fn on_destroyed(&mut self, window: WindowId, driver: &mut dyn WindowDriver) {
+        if let Some(host) = self.appearance_host.as_mut() {
+            host.destroyed(window);
+        }
         for mount in self.script_editor_mounts.values_mut() {
             if mount.window == Some(window) {
                 mount.window = None;

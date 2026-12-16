@@ -514,6 +514,14 @@ env = { CARGO_INCREMENTAL = '{% if env.MISE_ENV is defined and env.MISE_ENV == "
 # 制御ポート自体は実行時 `RVF_TEST_*` opt-in で、feature 有効
 # ビルドでも既定は無効 (serve_from_env の Off 解決)。
 
+[tasks.test-app-product-headless]
+description = "Mounted Synvelis product actions using GPUI-simulated toolkit events"
+run = "cargo test --locked -p synvelis-app --features gpui-test,uitest --test product_headless"
+
+[tasks.test-app-product-offscreen]
+description = "Synvelis product views with true offscreen framebuffer (Linux Vulkan / macOS Metal)"
+run = "cargo test --locked -p synvelis-app --features gpui-offscreen-test --test product_headless -- --include-ignored --test-threads=1"
+
 [tasks.check-app-uitest]
 description = "synvelis-app uitest feature 型チェック(rvf.uitest.v1 seam 含む)"
 run = "cargo check -p synvelis-app --features uitest --all-targets"

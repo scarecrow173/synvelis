@@ -86,6 +86,8 @@ native = [
 # product's GPUI feature name); non-default so the headless lanes
 # stay gpui-free.
 gpui-test = ["native", "ruviform-ui-gpui/gpui-test"]
+# Explicit GPU readback of the same product view, not OS screenshots.
+gpui-offscreen-test = ["gpui-test", "uitest", "ruviform-ui-gpui/gpui-offscreen-test"]
 # Issue #600 stage 1 slice 1 (ruviform#313/#314, RF-GT-03/04): the
 # `rvf.uitest.v1` external-control seam — `WindowedIo` over the real
 # GPUI loop plus the app-side `TestApp` wiring, so external fixtures
@@ -117,3 +119,8 @@ required-features = ["uitest"]
 name = "sv_os_real"
 path = "tests/sv_os_real.rs"
 required-features = ["real-os-scenario"]
+
+[[test]]
+name = "product_headless"
+path = "tests/product_headless.rs"
+required-features = ["gpui-test", "uitest"]

@@ -803,9 +803,16 @@ fn gpui_script_editor_production_path_semantic_scenario() {
         drawn_label(&fixture.gui, window, KEY_SCRIPT_STATUS).contains("analyzer idle"),
         "initial status projection must come from the mounted spec"
     );
-    assert_eq!(
-        drawn_label(&fixture.gui, window, KEY_SCRIPT_SOURCE),
-        SCRIPT_EDITOR_SOURCE
+    assert!(
+        fixture
+            .gui
+            .observer()
+            .observe(window)
+            .unwrap()
+            .components
+            .iter()
+            .any(|component| component.key.0 == KEY_SCRIPT_SOURCE),
+        "mounted editable source"
     );
     let api_rows = drawn_table_rows(&fixture.gui, window, KEY_SCRIPT_API_TABLE);
     assert_eq!(api_rows.len(), 1);
@@ -868,7 +875,7 @@ fn gpui_script_editor_production_path_semantic_scenario() {
             command_actions(&analyzed_outcome.intents),
         ],
         "status": drawn_label(&fixture.gui, window, KEY_SCRIPT_STATUS),
-        "source": drawn_label(&fixture.gui, window, KEY_SCRIPT_SOURCE),
+        "source_editor": KEY_SCRIPT_SOURCE,
         "api_first_row": api_rows[0],
         "selected_api_row": selected.snapshot.selected,
         "select_receipt_phase": format!("{:?}", selected.snapshot.phase),
@@ -877,6 +884,79 @@ fn gpui_script_editor_production_path_semantic_scenario() {
     assert_eq!(report.driver, ScenarioDriver::GpuiSimulated);
     assert_eq!(report.verdict.lane_status(), "pass");
     assert_honest_capabilities(&report);
+}
+
+#[test]
+fn gpui_script_editor_draft_commits_only_through_owner_and_matching_revision() {
+    use ruviform_ui_gpui::SimulatedInput;
+
+    let mut fixture = ScriptEditorGpuiFixture::new(Some(successful_authority()));
+    let (view_id, window, view) = fixture.open_script_editor();
+    fixture
+        .gui
+        .observer_mut()
+        .driver_mut()
+        .focus(window, true)
+        .unwrap();
+    fixture.settle_action();
+    let target = fixture
+        .gui
+        .resolve_target(&TargetQuery::new(window, view))
+        .unwrap();
+    let click = SimulatedInput::Click(ComponentKey::from(KEY_SCRIPT_SOURCE));
+
+    let mut send = |input| {
+        let ui = fixture.gui.observer_mut();
+        let frame = ui.inspect_frame(&target).unwrap();
+        ui.simulate(&frame, input).unwrap();
+        fixture.settle_action();
+    };
+    send(click);
+    send(SimulatedInput::Key("ctrl-a".to_owned()));
+    send(SimulatedInput::Key("backspace".to_owned()));
+    send(SimulatedInput::Character('x'));
+    send(SimulatedInput::Key("enter".to_owned()));
+    send(SimulatedInput::Character('y'));
+    send(SimulatedInput::Key("ctrl-z".to_owned()));
+    send(SimulatedInput::Key("ctrl-y".to_owned()));
+    assert!(
+        fixture.gui.drain_intents().is_empty(),
+        "typing/undo/redo never submit"
+    );
+
+    let ui = fixture.gui.observer_mut();
+    let frame = ui.inspect_frame(&target).unwrap();
+    ui.simulate(&frame, SimulatedInput::Key("ctrl-enter".to_owned()))
+        .unwrap();
+    fixture.settle_action();
+    let intents = fixture.gui.drain_intents();
+    assert_eq!(intents.len(), 1);
+    let payload = &intents[0].params["intent"]["params"];
+    assert_eq!(payload["text"], "x\ny");
+    assert_eq!(payload["document_id"], view_id);
+    assert!(drawn_label(&fixture.gui, window, KEY_SCRIPT_STATUS).contains("rev 1"));
+    let source = fixture
+        .gui
+        .observer()
+        .observe(window)
+        .unwrap()
+        .components
+        .into_iter()
+        .find(|component| component.key.0 == KEY_SCRIPT_SOURCE)
+        .unwrap();
+    assert_eq!(source.snapshot.phase, CommandPhase::Applied);
+
+    // Replaying the prior product op with modified source must not advance
+    // the document. This accompanies the optimistic GUI test above.
+    let mut stale = payload.clone();
+    stale["text"] = json!("q\nr");
+    fixture.send_op(
+        "syn.script-editor.action",
+        json!({
+            "view_id":view_id,"target":"svscript.editor","action":"commit-source","params":stale
+        }),
+    );
+    assert!(drawn_label(&fixture.gui, window, KEY_SCRIPT_STATUS).contains("rev 1"));
 }
 
 /// 同じ GPUI semantic lane で typed failure vocabulary を検証する。

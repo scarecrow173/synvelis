@@ -324,20 +324,21 @@ fn job_action_buttons(job: &RenderJobView) -> Vec<ComponentSpec> {
     job.actions
         .iter()
         .filter(|a| a.executable)
-        .map(|a| {
+        .filter_map(|a| {
             let op = match a.kind {
                 synvelis_workspace::RenderActionKind::Cancel => "cancel",
                 synvelis_workspace::RenderActionKind::Retry => "retry",
                 synvelis_workspace::RenderActionKind::Attach => "attach",
-                _ => "verify",
+                synvelis_workspace::RenderActionKind::Verify => "verify",
+                _ => return None,
             };
-            action_button(
+            Some(action_button(
                 &format!("rcp.render.job.{op}"),
                 a.label,
                 RCP_RENDER_TARGET,
                 "job-control",
-                Some(serde_json::json!({ "op": op })),
-            )
+                Some(serde_json::json!({ "op": op, "pin": job.pin })),
+            ))
         })
         .collect()
 }
@@ -825,6 +826,7 @@ fn params_scope(params: &Value) -> Option<synvelis_workspace::RenderScope> {
 
 fn params_job_op(params: &Value) -> Option<synvelis_workspace::JobControlOp> {
     match params_str(params, "op")?.as_str() {
+        "verify" => Some(synvelis_workspace::JobControlOp::Verify),
         "cancel" => Some(synvelis_workspace::JobControlOp::Cancel),
         "retry" => Some(synvelis_workspace::JobControlOp::Retry),
         "attach" => Some(synvelis_workspace::JobControlOp::Attach),
@@ -849,9 +851,17 @@ pub fn decode_render_command(target: &str, action: &str, params: &Value) -> Opti
                 index: params_usize(params, "row")?,
             }))
         }
-        (RCP_RENDER_TARGET, "job-control") => Some(RenderCommand::JobControl {
-            op: params_job_op(params)?,
-        }),
+        (RCP_RENDER_TARGET, "job-control") => {
+            let pin: synvelis_workspace::RenderJobPin =
+                serde_json::from_value(params.get("pin")?.clone()).ok()?;
+            if params.as_object()?.len() != 2 || serde_json::to_value(&pin).ok()? != params["pin"] {
+                return None;
+            }
+            Some(RenderCommand::JobControl {
+                op: params_job_op(params)?,
+                pin: Box::new(pin),
+            })
+        }
         (RCP_RENDER_TARGET, "toggle-trigger") => {
             Some(RenderCommand::ViewLocal(RenderViewAction::ToggleTrigger {
                 trigger: params_trigger(params)?,

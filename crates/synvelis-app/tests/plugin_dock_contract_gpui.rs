@@ -464,7 +464,12 @@ fn gpui_native_slot_projection_visible_then_unbind_suppresses_hidden() {
     projection
         .apply(
             gui.observer_mut().driver_mut(),
-            NativeSlotProjection::Unbind { view, window, key },
+            NativeSlotProjection::Unbind {
+                view,
+                window,
+                key,
+                slot,
+            },
         )
         .expect("project plugin.editor unbind");
     gui.observer_mut()
