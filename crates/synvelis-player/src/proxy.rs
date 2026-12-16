@@ -23,7 +23,10 @@ use crate::{
 mod rate;
 mod stretch;
 pub use rate::{RateConversionIntent, RateConversionReceipt, convert_rate};
-pub use stretch::{DerivedStretchKey, StretchIntent, StretchReceipt, render_stretch};
+pub use stretch::{
+    DerivedStretchKey, PreparedStretchPlayback, StretchIntent, StretchPlaybackError,
+    StretchPlaybackPrepare, StretchReceipt, render_stretch,
+};
 
 const BLOCK: usize = 4096;
 // Maximum aggregate decoded f32 bytes per side of a bounded offline job.

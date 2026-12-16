@@ -201,6 +201,64 @@ pub fn decode_window(
     needed: std::ops::Range<u64>,
     cancel: &CancellationToken,
 ) -> Result<DecodedWindow, ResolveError> {
+    decode(reader, canonical, window, needed, cancel, false)
+}
+
+/// Resolve the entire verified period once, including for a subrange
+/// export. The source interval is distinct from the requested timeline.
+pub(crate) fn decode_playback(
+    source: &mut OpenedSource,
+    binding: &synvelis_player::PlaybackBinding,
+    needed: std::ops::Range<u64>,
+    cancel: &CancellationToken,
+) -> Result<DecodedWindow, ResolveError> {
+    let Some(period) = binding.loop_window else {
+        return decode_window(
+            &mut source.reader,
+            binding.canonical,
+            binding.window,
+            needed,
+            cancel,
+        );
+    };
+    let frames = period
+        .cache_frames(
+            source.declared_frames.get().copied(),
+            binding.canonical.layout.channels() as usize,
+        )
+        .ok_or_else(|| ResolveError::Corrupt {
+            detail: "invalid or oversized loop period".into(),
+        })?;
+    let window = ClipWindow {
+        engine_start: 0,
+        engine_len: frames as u64,
+        source_start: period.period().start,
+        source_len: frames as u64,
+    };
+    let decoded = decode(
+        &mut source.reader,
+        binding.canonical,
+        window,
+        0..window.engine_len,
+        cancel,
+        true,
+    )?;
+    if decoded.frames != frames {
+        return Err(ResolveError::Corrupt {
+            detail: "short decode of verified loop period".into(),
+        });
+    }
+    Ok(decoded)
+}
+
+fn decode(
+    reader: &mut SourceReader<'_>,
+    canonical: AudioFormat,
+    window: ClipWindow,
+    needed: std::ops::Range<u64>,
+    cancel: &CancellationToken,
+    exact: bool,
+) -> Result<DecodedWindow, ResolveError> {
     let channels = usize::try_from(canonical.layout.channels()).unwrap_or(usize::MAX);
     // Window-local span intersected with the processed span.
     let lo = needed
@@ -228,6 +286,13 @@ pub fn decode_window(
             detail: format!("seek failed: {e}"),
         })?
         .landed;
+    // Seek receipts can report an earlier packet origin. The reader's
+    // position after its internal preroll is the next decoded frame.
+    if exact && reader.position().0 != target {
+        return Err(ResolveError::Corrupt {
+            detail: "loop seek missed period start".into(),
+        });
+    }
     let mut planes: Vec<Vec<f32>> = vec![vec![0.0; want]; channels];
     let mut decoded = 0usize;
     if landed.0 > target {

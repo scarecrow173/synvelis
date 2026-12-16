@@ -37,9 +37,7 @@ impl SyncRequest {
                 .strip_prefix("refs/heads/")
                 .is_none_or(str::is_empty)
             || !self.branch.bytes().all(|b| b.is_ascii_graphic())
-            || self.local_oid.len() != format.oid_len()
-            || !self.local_oid.bytes().all(|b| b.is_ascii_hexdigit())
-            || self.local_oid.bytes().all(|b| b == b'0')
+            || !format.provider_format().is_nonzero(&self.local_oid)
         {
             return Err(SyncOutcome::InvalidRequest);
         }

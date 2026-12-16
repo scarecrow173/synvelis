@@ -4,11 +4,15 @@ use super::{
     MAX_SAMPLES, ProxyBlob, ProxyError, check, io, media, open_blob_verified, publish_f32,
     read_f32, sha256_stream,
 };
-use crate::resolver::canonical_format;
+use crate::{
+    resolver::canonical_format,
+    routing_engine::{PreparedRouting, RoutingDeps, RoutingEngine, RoutingPrepare},
+};
 use ruviform_dsp::stretch::{StretchLimits, WsolaPlan, WsolaSpec};
 use std::path::Path;
 use synvelis_project::{
-    ClipId, PlaybackMapping, Project, ProjectController, ProjectId, ProjectRevision, SourceFrame,
+    ClipId, ExecutionEquivalence, PlaybackMapping, Project, ProjectController, ProjectId,
+    ProjectRevision, RoutingActivationReceipt, RoutingCompileRequest, RoutingFault, SourceFrame,
     SourceId, SourceRange, StretchRatio, TickTimeMapping,
 };
 
@@ -165,6 +169,54 @@ pub struct StretchReceipt {
     intent: StretchIntent,
     blob: ProxyBlob,
 }
+/// Refusal to prepare or publish a revision-checked stretch plan.
+#[derive(Debug)]
+pub enum StretchPlaybackError {
+    /// The receipt no longer matches the authored project or verified media.
+    Proxy(ProxyError),
+    /// A prepared reader does not match the projected graph's source digest.
+    BindingMismatch,
+    /// The existing routing authority refused the operation.
+    Routing(RoutingFault),
+}
+
+/// Either a pending plan or the existing engine's no-rebuild evidence.
+pub enum StretchPlaybackPrepare {
+    /// A fresh plan, not yet published or RT-active.
+    Built(PreparedStretchPlayback),
+    /// Routing already covers the projection; no publish is needed.
+    Equivalent(ExecutionEquivalence),
+}
+
+/// Exclusive non-RT plan for one verified stretch receipt.
+pub struct PreparedStretchPlayback {
+    receipt: StretchReceipt,
+    routing: Box<PreparedRouting>,
+}
+
+impl PreparedStretchPlayback {
+    /// Revalidate the current revision, source and proxy before delegating
+    /// to the normal routing publication boundary. The returned receipt
+    /// is not RT activation; observe the engine for its block-edge ACK.
+    ///
+    /// # Errors
+    /// The intent became stale, verification failed, or routing rejected it.
+    pub fn publish(
+        self,
+        current: &ProjectController,
+        media_root: &Path,
+        engine: &mut RoutingEngine,
+    ) -> Result<RoutingActivationReceipt, StretchPlaybackError> {
+        let projection = self
+            .receipt
+            .adopt(current, media_root)
+            .map_err(StretchPlaybackError::Proxy)?;
+        engine
+            .publish(*self.routing, &projection, current.live_revision())
+            .map_err(StretchPlaybackError::Routing)
+    }
+}
+
 impl StretchReceipt {
     /// Canonical transform and media identity.
     #[must_use]
@@ -176,6 +228,63 @@ impl StretchReceipt {
     #[must_use]
     pub fn blob(&self) -> &ProxyBlob {
         &self.blob
+    }
+
+    /// Compile the projected graph without changing the live controller.
+    ///
+    /// Supply the usual routing dependencies in plan order, opening their
+    /// sources against the result of [`Self::adopt`]. A fresh plan carries
+    /// this revision and verified content into [`PreparedStretchPlayback::publish`].
+    ///
+    /// # Errors
+    /// Stale intent, invalid or mismatched source dependencies, unavailable
+    /// media, or failure of the existing routing prepare.
+    pub fn prepare_playback(
+        &self,
+        current: &ProjectController,
+        media_root: &Path,
+        engine: &mut RoutingEngine,
+        request: &RoutingCompileRequest,
+        deps: RoutingDeps<'_>,
+    ) -> Result<StretchPlaybackPrepare, StretchPlaybackError> {
+        let projection = self
+            .adopt(current, media_root)
+            .map_err(StretchPlaybackError::Proxy)?;
+        let source = projection.clips[&self.intent.clip].source_id;
+        let digests: Vec<_> = deps.clips.iter().map(|clip| clip.digest.clone()).collect();
+        if !digests.contains(&self.blob.digest) {
+            return Err(StretchPlaybackError::BindingMismatch);
+        }
+        match engine
+            .prepare(request, &projection, current.live_revision(), deps)
+            .map_err(StretchPlaybackError::Routing)?
+        {
+            RoutingPrepare::Equivalent(receipt) => Ok(StretchPlaybackPrepare::Equivalent(receipt)),
+            RoutingPrepare::Built(routing) => {
+                if !routing
+                    .playbacks
+                    .iter()
+                    .any(|binding| binding.source_id == source)
+                    || routing.playbacks.len() != digests.len()
+                    || routing
+                        .playbacks
+                        .iter()
+                        .zip(&digests)
+                        .any(|(binding, digest)| {
+                            projection
+                                .sources
+                                .get(&binding.source_id)
+                                .is_none_or(|source| source.content_digest != *digest)
+                        })
+                {
+                    return Err(StretchPlaybackError::BindingMismatch);
+                }
+                Ok(StretchPlaybackPrepare::Built(PreparedStretchPlayback {
+                    receipt: self.clone(),
+                    routing,
+                }))
+            }
+        }
     }
 
     /// Produce an isolated projection for the normal prepare/publish

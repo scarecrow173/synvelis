@@ -1134,10 +1134,7 @@ pub(super) fn index_generation_for_listing(listing: &[u8]) -> IndexGeneration {
 
 /// `true` when `oid` is lowercase-hex of the format's length.
 pub(super) fn is_hex_oid(oid: &str, format: VcsObjectFormat) -> bool {
-    oid.len() == format.oid_len()
-        && oid
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    format.is_canonical_oid(oid)
 }
 
 /// Validates a caller-supplied revision expression: bounded, no
