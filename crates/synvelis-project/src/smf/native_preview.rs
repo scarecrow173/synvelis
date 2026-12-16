@@ -194,25 +194,7 @@ impl<'a> NativeSmfPreview<'a> {
         selection: NativeSmfSelection,
         anchor: MediaTimeValue,
     ) -> Result<NativeSmfPlacement, NativeSmfError> {
-        let tick = match (self.format(), selection) {
-            (2, NativeSmfSelection::Independent(track)) => self
-                .tracks()
-                .nth(track)
-                .ok_or(NativeSmfError::TrackNotFound(track))?
-                .last()
-                .map(|e| e.absolute_tick),
-            (2, NativeSmfSelection::Synchronous) => {
-                return Err(NativeSmfError::IndependentSelectionRequired);
-            }
-            (_, NativeSmfSelection::Independent(_)) => {
-                return Err(NativeSmfError::SynchronousSelectionRequired);
-            }
-            (_, NativeSmfSelection::Synchronous) => self
-                .tracks()
-                .filter_map(|t| t.last())
-                .map(|e| e.absolute_tick)
-                .max(),
-        };
+        let tick = self.selected_end_tick(selection)?;
         let smpte = self
             .division()
             .smpte()
@@ -295,6 +277,31 @@ impl<'a> NativeSmfPreview<'a> {
     /// The upstream codec rejects an output limit or allocation failure.
     pub fn export_original(&self, limits: SmfLimits) -> Result<Vec<u8>, NativeSmfError> {
         encode_smf(&self.document, Mode::Original, limits).map_err(NativeSmfError::Codec)
+    }
+
+    pub(super) fn selected_end_tick(
+        &self,
+        selection: NativeSmfSelection,
+    ) -> Result<Option<i64>, NativeSmfError> {
+        Ok(match (self.format(), selection) {
+            (2, NativeSmfSelection::Independent(track)) => self
+                .tracks()
+                .nth(track)
+                .ok_or(NativeSmfError::TrackNotFound(track))?
+                .last()
+                .map(|e| e.absolute_tick),
+            (2, NativeSmfSelection::Synchronous) => {
+                return Err(NativeSmfError::IndependentSelectionRequired);
+            }
+            (_, NativeSmfSelection::Independent(_)) => {
+                return Err(NativeSmfError::SynchronousSelectionRequired);
+            }
+            (_, NativeSmfSelection::Synchronous) => self
+                .tracks()
+                .filter_map(|t| t.last())
+                .map(|e| e.absolute_tick)
+                .max(),
+        })
     }
 
     fn tracks(&self) -> impl Iterator<Item = &[Event<'a>]> {

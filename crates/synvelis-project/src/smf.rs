@@ -45,6 +45,7 @@ use crate::{
 };
 
 /// Non-legacy SMF import provenance and placement preflight.
+pub mod native_import;
 pub mod native_preview;
 
 /// SMF format selector — the only two formats this slice supports.
