@@ -1612,10 +1612,9 @@ impl SynvelisApp {
     /// session/slot/lease/window identities are never re-injected: a
     /// restored panel is a closed logical panel until an explicit
     /// open/restore command mints fresh runtime identities.
-    fn read_plugin_docks_sidecar(&self) -> Result<Option<PluginDocksSidecar>, AppError> {
-        let Some(store) = self.store.as_ref() else {
-            return Ok(None);
-        };
+    fn read_plugin_docks_sidecar(
+        store: &dyn ProjectStore,
+    ) -> Result<Option<PluginDocksSidecar>, AppError> {
         let Some(bytes) = store
             .read_sidecar(PLUGIN_DOCKS_SIDECAR)
             .map_err(|e| AppError::store(e.to_string()))?
@@ -1808,6 +1807,10 @@ impl SynvelisApp {
             .controller_mut()
             .load(&store)
             .map_err(|e| AppError::store(e.to_string()))?;
+        // Validate the candidate before changing the active session or
+        // closing any of its plugin editors.
+        self.restore_library_jobs(&workspace, &store)?;
+        let dock_sidecar = Self::read_plugin_docks_sidecar(&store)?;
         Self::refresh_project_file(&store, path)?;
         self.converge_plugin_docks_for_project_boundary();
         self.script_editor_documents.clear();
@@ -1841,11 +1844,6 @@ impl SynvelisApp {
         self.ui.reset_variant_diff();
         self.bind_vcs_backend(path);
         self.bind_library_backend();
-        // Restore the app-owned job ledger last — the sidecar read is
-        // honest about failure (corrupt/unknown-format errors open
-        // instead of silently dropping the receipts).
-        self.restore_library_jobs()?;
-        let dock_sidecar = self.read_plugin_docks_sidecar()?;
         let reattach = crate::composition::reattach_product_routing_after_project_switch(
             self,
             reattach_operation,

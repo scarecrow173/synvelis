@@ -38,10 +38,8 @@ ruviform-plugin-clap = { workspace = true, features = ["host"] }
 ruviform-ui.workspace = true
 ruviform-observability = { workspace = true, features = ["logging"] }
 tracing.workspace = true
-ruviform-ui-webview = { workspace = true, optional = true }
 ruviform-ui-gpui = { workspace = true, optional = true }
 ruviform-ui-test = { workspace = true, optional = true }
-rust-embed = { workspace = true, optional = true }
 synvelis-theme = { workspace = true, optional = true }
 
 [target.'cfg(windows)'.dependencies]
@@ -74,14 +72,9 @@ ruviform-audio-test.workspace = true
 ruviform-midi-device.workspace = true
 
 [features]
-webview = [
-  "dep:ruviform-ui-webview",
-  "ruviform-ui-webview/webview",
-  "dep:rust-embed",
-]
 # SV-GPUI-01: GPUI standard-driver assembly — the only place `gpui` and
 # OS-window types enter the tree. Non-default so `cargo check
-# --workspace` stays headless, same pattern as `webview`.
+# --workspace` stays headless.
 native = [
   "dep:ruviform-ui-gpui",
   "ruviform-ui-gpui/gpui",
@@ -105,11 +98,6 @@ uitest = ["native", "ruviform-ui-gpui/uitest", "dep:ruviform-ui-test"]
 # the ruviform `RealOsGuiTest` contract; interactive desktop availability is a
 # runtime preflight recorded as NotRun when absent.
 real-os-scenario = ["native", "ruviform-ui-gpui/real-scenario"]
-
-[[bin]]
-name = "synvelis"
-path = "src/bin/synvelis.rs"
-required-features = ["webview"]
 
 [[bin]]
 name = "synvelis-native"

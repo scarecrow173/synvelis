@@ -151,7 +151,7 @@ fn view_mount_body(
 /// `view-mount` case on `GpuiSimulated`: the shared spec mounts
 /// through the GPUI production composition shape, the `plugin.editor`
 /// slot resolves and observes, and the report records the adapter's
-/// honest `GpuiSimulated` + `{SemanticAction, MultiWindow}` — never
+/// honest `GpuiSimulated` + `semantic text/actions, multi-window and simulated input` — never
 /// promoted to real-OS/pixel/native-dock evidence.
 #[test]
 fn gpui_view_mount_case_passes_with_declared_capabilities() {
@@ -175,7 +175,9 @@ fn gpui_view_mount_case_passes_with_declared_capabilities() {
         report.capabilities,
         BTreeSet::from([
             ScenarioCapability::SemanticAction,
+            ScenarioCapability::SemanticTextEntry,
             ScenarioCapability::MultiWindow,
+            ScenarioCapability::SimulatedPointerOrKeyboard,
         ])
     );
     assert!(

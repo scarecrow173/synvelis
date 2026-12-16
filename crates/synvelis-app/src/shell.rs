@@ -84,6 +84,7 @@ use crate::binding::{
     COMMAND_INTENT_OP, LIBRARY_TARGET, PPQN_ACTION_PREFIX, PROJECT_TARGET, VIEW_STATE_TARGET,
     decode_view_command, notify_to_view_event, project_action_op, view_command_dispatch,
 };
+use crate::bundle_form::{OP as BUNDLE_ACTION_OP, TARGET as BUNDLE_TARGET};
 use crate::plugin_dock::{NativeSlotProjection, NativeSlotProjectionQueue};
 use crate::script_editor::{
     SCRIPT_EDITOR_TITLE, ScriptEditorHost, ScriptEditorScreenState, ScriptEditorScreens,
@@ -1056,6 +1057,21 @@ impl NativeShell {
             }
         };
         if let CommandIntent::Action { target, action, .. } = &cmd.intent {
+            if target == BUNDLE_TARGET {
+                if view != crate::screens::main_view_id()
+                    || !self.view_generation.contains_key(&view)
+                {
+                    Self::reject_view_command(
+                        driver,
+                        window,
+                        cmd.command_id.clone(),
+                        "Project bundle controls require an attached main view.".to_owned(),
+                    );
+                    return;
+                }
+                self.dispatch_surface_action(window, &view, BUNDLE_ACTION_OP, &cmd, driver);
+                return;
+            }
             if target == PROJECT_TARGET {
                 self.dispatch_project_action(window, &cmd.command_id, action, driver);
                 return;

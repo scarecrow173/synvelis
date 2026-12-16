@@ -88,8 +88,6 @@ crates/recording-poc/poc-out/
 ui/node_modules/
 ui/vendor/
 
-# Built frontend bundle consumed by synvelis-app's rust-embed.
-# `.gitkeep` keeps the folder present so `cargo check --features webview`
-# works on a fresh checkout before the first `build-ui`.
+# TypeScript bundle and manifest produced by the separate build-ui task.
 crates/synvelis-app/frontend/dist/*
 !crates/synvelis-app/frontend/dist/.gitkeep

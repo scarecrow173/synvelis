@@ -512,6 +512,8 @@ impl Default for PpqnScreenState {
 /// `ViewHost::update`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MainScreenState {
+    /// Latest native Project bundle form outcome.
+    pub bundle_feedback: String,
     /// Live project length in seconds — the Seek range source.
     pub project_length_seconds: f64,
     /// Arrangement table rows — the project-backed track/lane/clip
@@ -1969,6 +1971,15 @@ pub fn main_screen_spec(state: &MainScreenState) -> ViewSpec {
 /// The main screen's tab strip — Arrangement (table + waveform),
 /// Transport, Mixer (strips + meter), Inspector, Signal Flow.
 fn main_tabs(state: &MainScreenState, seek_range: f64) -> Vec<TabSpec> {
+    let mut project = crate::bundle_form::entries(&state.bundle_feedback);
+    project.extend([
+        ppqn_status_label(&state.ppqn),
+        ppqn_candidates_panel(),
+        ppqn_preview_label(&state.ppqn),
+        ppqn_effects_label(&state.ppqn),
+        ppqn_sites_table(&state.ppqn),
+        ppqn_gesture_panel(),
+    ]);
     vec![
         TabSpec {
             key: key("tab.arrangement"),
@@ -2045,18 +2056,7 @@ fn main_tabs(state: &MainScreenState, seek_range: f64) -> Vec<TabSpec> {
         TabSpec {
             key: key("tab.project"),
             title: "Project".to_string(),
-            child: Box::new(panel(
-                "tab.project.panel",
-                None,
-                vec![
-                    ppqn_status_label(&state.ppqn),
-                    ppqn_candidates_panel(),
-                    ppqn_preview_label(&state.ppqn),
-                    ppqn_effects_label(&state.ppqn),
-                    ppqn_sites_table(&state.ppqn),
-                    ppqn_gesture_panel(),
-                ],
-            )),
+            child: Box::new(panel("tab.project.panel", None, project)),
         },
     ]
 }

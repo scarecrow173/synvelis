@@ -103,10 +103,11 @@ impl SynvelisApp {
     /// [`AppError::Store`] on a corrupt or unknown-format sidecar — a
     /// foreign `project_id` degrades to "not restored" (never an
     /// error: a bundle dir may be reused).
-    pub(crate) fn restore_library_jobs(&self) -> Result<(), AppError> {
-        let Some(store) = self.store.as_ref() else {
-            return Ok(());
-        };
+    pub(crate) fn restore_library_jobs(
+        &self,
+        workspace: &synvelis_workspace::WorkspaceManager<ShellWindowHost>,
+        store: &dyn ProjectStore,
+    ) -> Result<(), AppError> {
         let Some(bytes) = store
             .read_sidecar(LIBRARY_JOBS_SIDECAR)
             .map_err(|e| AppError::store(e.to_string()))?
@@ -121,7 +122,7 @@ impl SynvelisApp {
                 sidecar.format
             )));
         }
-        let project = self.workspace.session().project();
+        let project = workspace.session().project();
         if sidecar.project_id != project.project_id.to_tagged() {
             tracing::warn!("library jobs sidecar names a different project — not restored");
             return Ok(());
@@ -156,7 +157,7 @@ impl SynvelisApp {
             .filter(|w| w.pending_commit && w.state != LibraryJobState::Done)
             .filter_map(|w| pending_commit_intent(services, w).map(|i| (w.job_key.clone(), i)))
             .collect();
-        let ledger = self.workspace.library().jobs();
+        let ledger = workspace.library().jobs();
         let Ok(mut ledger) = ledger.lock() else {
             return Ok(());
         };

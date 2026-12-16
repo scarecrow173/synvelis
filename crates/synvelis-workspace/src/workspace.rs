@@ -266,7 +266,6 @@ impl<H: WindowHandle> WorkspaceManager<H> {
             width,
             height,
             position: Some((x, y)),
-            ..WindowConfig::default()
         };
         let id = self.host.create_window(&config)?;
         self.dock.register_window(id);
