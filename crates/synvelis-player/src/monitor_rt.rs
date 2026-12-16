@@ -34,6 +34,10 @@ pub mod cue;
 pub mod output;
 use cue::{CueBlock, CuePlayback};
 
+// Never a public schedule field: zero is ordinary, nonzero requires the
+// same callback to borrow the privately minted audition block.
+type MonitorRtPacket = (MonitorRtSchedule, CueBlock, u64);
+
 use std::fmt;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -402,6 +406,10 @@ impl std::error::Error for MonitorRtControlError {}
 pub struct MonitorRtStatus {
     fault_flags: AtomicU64,
     cue_epoch: AtomicU64,
+    audition_active: AtomicU64,
+    audition_expected: AtomicU64,
+    audition_applied: AtomicU64,
+    popped_packets: AtomicU64,
     schedule_missing_blocks: AtomicU64,
     schedule_contract_violations: AtomicU64,
     control_overflows: AtomicU64,
@@ -418,6 +426,10 @@ impl Default for MonitorRtStatus {
         Self {
             fault_flags: AtomicU64::new(0),
             cue_epoch: AtomicU64::new(0),
+            audition_active: AtomicU64::new(0),
+            audition_expected: AtomicU64::new(0),
+            audition_applied: AtomicU64::new(0),
+            popped_packets: AtomicU64::new(0),
             schedule_missing_blocks: AtomicU64::new(0),
             schedule_contract_violations: AtomicU64::new(0),
             control_overflows: AtomicU64::new(0),
@@ -509,7 +521,8 @@ impl MonitorRtStatus {
 /// counter を進める。RT node は次にその変化を観測した block を
 /// fail-closed に mute する。
 pub struct MonitorRtControl {
-    producer: Producer<(MonitorRtSchedule, CueBlock)>,
+    producer: Producer<MonitorRtPacket>,
+    submitted_packets: u64,
     rate: u32,
     playback: Option<CuePlayback>,
     last_epoch: u64,
@@ -553,7 +566,17 @@ impl MonitorRtControl {
         schedule: MonitorRtSchedule,
         cue: CueBlock,
     ) -> Result<(), MonitorRtControlError> {
-        if self.producer.try_push((schedule, cue)).is_ok() {
+        self.enqueue_tagged(schedule, cue, 0)
+    }
+
+    fn enqueue_tagged(
+        &mut self,
+        schedule: MonitorRtSchedule,
+        cue: CueBlock,
+        audition: u64,
+    ) -> Result<(), MonitorRtControlError> {
+        if self.producer.try_push((schedule, cue, audition)).is_ok() {
+            self.submitted_packets = self.submitted_packets.wrapping_add(1);
             Ok(())
         } else {
             MonitorRtStatus::add(&self.status.control_overflows, 1);
@@ -577,7 +600,8 @@ impl MonitorRtControl {
 /// PCM mixing だけを行い、route 判定・transport 判定・PDC/latency 補正は
 /// 持たない。
 pub struct MonitorRtNode {
-    consumer: Consumer<(MonitorRtSchedule, CueBlock)>,
+    consumer: Consumer<MonitorRtPacket>,
+    popped_packets: u64,
     status: Arc<MonitorRtStatus>,
     channels: usize,
     max_block_frames: usize,
@@ -631,6 +655,7 @@ impl MonitorRtNode {
         let channels = usize::try_from(config.format.layout.channels()).unwrap_or(0);
         let node = Self {
             consumer,
+            popped_packets: 0,
             status: Arc::clone(&status),
             channels,
             max_block_frames: config.max_block_frames,
@@ -647,6 +672,7 @@ impl MonitorRtNode {
             last_epoch: 0,
             playback: None,
             producer,
+            submitted_packets: 0,
             max_block_frames: config.max_block_frames,
             status,
         };
@@ -669,6 +695,15 @@ impl MonitorRtNode {
     #[must_use]
     pub fn playback_gain(&self) -> f32 {
         self.playback_gain
+    }
+
+    fn pop_packet(&mut self) -> Option<MonitorRtPacket> {
+        let packet = self.consumer.try_pop().ok()?;
+        self.popped_packets = self.popped_packets.wrapping_add(1);
+        self.status
+            .popped_packets
+            .store(self.popped_packets, Ordering::Release);
+        Some(packet)
     }
 
     fn record_schedule_fault(&self, bit: u64) {
@@ -833,10 +868,13 @@ impl GraphProcessor for MonitorRtNode {
         }
 
         let mut valid_schedule = None;
-        if let Ok((schedule, cue)) = self.consumer.try_pop() {
+        if let Some((schedule, cue, audition)) = self.pop_packet() {
             if schedule.sequence != self.next_sequence {
                 self.record_schedule_fault(MONITOR_RT_FAULT_SEQUENCE);
-                self.next_sequence = if schedule.sequence > self.next_sequence {
+                // Only the legacy route producer can re-anchor the clock.
+                // A rejected audition still spends this physical tick but
+                // cannot jump the ordinary monitor to its proposed sequence.
+                self.next_sequence = if audition == 0 && schedule.sequence > self.next_sequence {
                     schedule.sequence.saturating_add(1)
                 } else {
                     self.next_sequence.saturating_add(1)
@@ -848,8 +886,10 @@ impl GraphProcessor for MonitorRtNode {
                 self.next_sequence = self.next_sequence.saturating_add(1);
             } else {
                 self.next_sequence = self.next_sequence.saturating_add(1);
-                if !overflow_pending {
-                    valid_schedule = Some((schedule, cue));
+                if !overflow_pending
+                    && audition == self.status.audition_expected.load(Ordering::Relaxed)
+                {
+                    valid_schedule = Some((schedule, cue, audition));
                 }
             }
         } else {
@@ -858,7 +898,7 @@ impl GraphProcessor for MonitorRtNode {
             self.next_sequence = self.next_sequence.saturating_add(1);
         }
 
-        let Some((schedule, cue)) = valid_schedule else {
+        let Some((schedule, cue, audition)) = valid_schedule else {
             self.ramp_muted(&mut output, frames);
             return;
         };
@@ -876,13 +916,29 @@ impl GraphProcessor for MonitorRtNode {
             self.ramp_muted(&mut output, frames);
             return;
         }
+        if audition != 0 && playback.is_none() {
+            self.status.flag(MONITOR_RT_STATUS_PLAYBACK_MISSING);
+            MonitorRtStatus::add(&self.status.playback_missing_blocks, 1);
+            self.ramp_muted(&mut output, frames);
+            return;
+        }
+        let input_for_mix = if audition == 0 {
+            monitor_input.as_ref()
+        } else {
+            None
+        };
         self.render_valid_schedule(
             &mut output,
             frames,
             &schedule,
             playback.as_ref(),
-            monitor_input.as_ref(),
+            input_for_mix,
         );
+        if audition != 0 {
+            self.status
+                .audition_applied
+                .store(audition, Ordering::Relaxed);
+        }
         if cue.epoch != 0 && cue.epoch == self.status.cue_epoch.load(Ordering::Acquire) {
             for index in 0..self.channels {
                 if let Some(channel) = output.channel_mut(index) {

@@ -2,6 +2,10 @@
 //! Read-only playback/capture planes go through the existing monitor node;
 //! its output cannot replace the original playback or capture planes.
 
+mod audition;
+
+pub use audition::{MonitorAuditionBlock, MonitorAuditionError, MonitorAuditionReceipt};
+
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -18,7 +22,9 @@ use ruviform_graph::{
 };
 use ruviform_rt::RtContext;
 
-use super::{MonitorRtControl, MonitorRtNode, MonitorRtNodeConfig, MonitorRtNodeError};
+use super::{
+    MonitorRtControl, MonitorRtNode, MonitorRtNodeConfig, MonitorRtNodeError, MonitorRtStatus,
+};
 
 /// Failure to set up or process the separately owned monitor output.
 #[derive(Debug)]
@@ -44,6 +50,8 @@ pub struct MonitorOutputControl {
     control: MonitorRtControl,
     graph: GraphRuntime,
     live: Arc<AtomicBool>,
+    format: AudioFormat,
+    audition_generation: u64,
 }
 
 impl Drop for MonitorOutputControl {
@@ -71,6 +79,7 @@ pub struct MonitorOutputCallback {
     max_frames: usize,
     channels: usize,
     live: Arc<AtomicBool>,
+    status: Arc<MonitorRtStatus>,
 }
 
 fn audio_port(direction: Direction, format: AudioFormat) -> PortDef {
@@ -219,11 +228,14 @@ pub fn prepare_monitor_output(
         .map_err(graph_error)?;
     owner.publish(plan).map_err(graph_error)?;
     let live = Arc::new(AtomicBool::new(true));
+    let status = Arc::clone(control.status());
     Ok((
         MonitorOutputControl {
             control,
             graph: owner,
             live: live.clone(),
+            format: config.format,
+            audition_generation: 0,
         },
         MonitorOutputCallback {
             rt,
@@ -234,6 +246,7 @@ pub fn prepare_monitor_output(
             max_frames: config.max_block_frames,
             channels,
             live,
+            status,
         },
     ))
 }
@@ -254,14 +267,12 @@ impl MonitorOutputCallback {
         monitor: &mut [&mut [f32]],
     ) -> Result<(), MonitorOutputError> {
         let result = if self.live.load(Ordering::Acquire) {
-            self.process_inner(playback, capture, monitor)
+            self.process_inner(playback, Some(capture), monitor)
         } else {
             Err(MonitorOutputError::Retired)
         };
         if result.is_err() {
-            for plane in monitor {
-                plane.fill(0.0);
-            }
+            silence(monitor);
         }
         result
     }
@@ -269,34 +280,38 @@ impl MonitorOutputCallback {
     fn process_inner(
         &mut self,
         playback: &[&[f32]],
-        capture: &[&[f32]],
+        capture: Option<&[&[f32]]>,
         monitor: &mut [&mut [f32]],
     ) -> Result<(), MonitorOutputError> {
         let frames = monitor.first().map_or(0, |plane| plane.len());
         if frames == 0
             || frames > self.max_frames
             || playback.len() != self.channels
-            || capture.len() != self.channels
+            || capture.is_some_and(|planes| {
+                planes.len() != self.channels || planes.iter().any(|plane| plane.len() != frames)
+            })
             || monitor.len() != self.channels
-            || playback
-                .iter()
-                .chain(capture)
-                .any(|plane| plane.len() != frames)
+            || playback.iter().any(|plane| plane.len() != frames)
             || monitor.iter().any(|plane| plane.len() != frames)
         {
             return Err(MonitorOutputError::Shape);
         }
-        for (endpoint, planes) in [(self.playback, playback), (self.capture, capture)] {
+        for (endpoint, planes) in [(self.playback, Some(playback)), (self.capture, capture)] {
             let mut writer = self
                 .rt
                 .input_writer(endpoint, frames)
                 .ok_or(MonitorOutputError::Endpoint)?;
-            for (channel, plane) in planes.iter().enumerate() {
+            for channel in 0..self.channels {
                 let dest = writer
                     .data
                     .channel_mut(channel)
                     .ok_or(MonitorOutputError::Endpoint)?;
-                dest[..frames].copy_from_slice(plane);
+                if let Some(plane) = planes.and_then(|input| input.get(channel)) {
+                    dest[..frames].copy_from_slice(plane);
+                } else {
+                    // A dedicated audition supplies silence, never raw capture.
+                    dest[..frames].fill(0.0);
+                }
             }
         }
         self.rt
@@ -314,5 +329,11 @@ impl MonitorOutputCallback {
             plane.copy_from_slice(&data[..frames]);
         }
         Ok(())
+    }
+}
+
+fn silence(monitor: &mut [&mut [f32]]) {
+    for plane in monitor {
+        plane.fill(0.0);
     }
 }
