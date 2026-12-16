@@ -3,11 +3,13 @@
 use ruviform_io_smf::{ErrorKind, EventKind, Limit, SmfLimits};
 use synvelis_project::{
     ClipExtent, Command, ContentDigest, CounterIdGenerator, MediaDuration, MediaTimeValue,
-    MusicalTick, Project, ProjectController, ProjectId, ProjectOp, ProjectPpqn, SmfError,
-    SmfExportOptions, SmfFormat, TimeAnchor, export_smf, parse_smf,
+    MidiTick, MusicalTick, PpqnConversionPolicy, Project, ProjectController, ProjectId, ProjectOp,
+    ProjectPpqn, ProjectRevision, SmfError, SmfExportOptions, SmfFormat, SnapshotCancel,
+    SnapshotError, SnapshotLimits, SnapshotResolver, TimeAnchor, export_smf, parse_smf,
     smf::native_import::{
         MAX_NATIVE_SMF_IMPORT_BYTES, NativeSmfImportOrigin, NativeSmfPrepareError,
-        NativeSmfPreparedPlacement, PreparedNativeSmfImport,
+        NativeSmfPreparedPlacement, NativeSmfProjectIntent, NativeSmfProjectOrigin,
+        NativeSmfProjectPlan, NativeSmfProjectPlanError, PreparedNativeSmfImport,
     },
     smf::native_preview::{NativeSmfError, NativeSmfPreview, NativeSmfSelection},
 };
@@ -519,4 +521,164 @@ fn prepare_native_smf_refuses_wrong_origin_legacy_selection_and_oversized_input(
         panic!("size bound must fail before parsing an invalid header");
     };
     assert_eq!(err.kind, ErrorKind::Limit(Limit::Input));
+}
+
+// ---------- Read-only live Project basis, no writer/engine/IO ----------
+
+#[test]
+fn native_smf_project_plan_uses_live_ppqn_and_retains_full_original() {
+    let mut controller = ProjectController::new(
+        Project::new(ProjectId::new(42), "native-smf-plan"),
+        Box::new(CounterIdGenerator::new(1)),
+    );
+    controller
+        .apply(Command {
+            expected_revision: controller.live_revision(),
+            op: ProjectOp::SetProjectPpqn {
+                old_ppqn: controller.live().ppqn.0,
+                new_ppqn: 441,
+                policy: PpqnConversionPolicy::Exact,
+            },
+        })
+        .unwrap();
+    let mut selected = SECOND.to_vec();
+    let end = selected.len() - 4;
+    selected[end] = 1;
+    let bytes = smf(2, 480, &[FIRST, &selected]);
+    let intent = NativeSmfProjectIntent {
+        project_id: controller.live().project_id,
+        expected_revision: controller.live_revision(),
+        selection: NativeSmfSelection::Independent(1),
+        origin: NativeSmfProjectOrigin::Musical(MusicalTick::new(-11)),
+    };
+    let before = controller.live().clone();
+    let before_saved = controller.saved().cloned();
+    let before_ids = controller.peek_raw_id();
+    let before_history = controller.history_states().count();
+    let resolver = SnapshotResolver::new();
+    let cancel = SnapshotCancel::new();
+    let result =
+        NativeSmfProjectPlan::prepare(&controller, &resolver, intent, bytes.clone(), &cancel)
+            .unwrap();
+    assert_eq!(result.intent(), intent);
+    assert_eq!(result.prepared().original_bytes(), bytes);
+    assert_eq!(
+        result.prepared().original_digest(),
+        ContentDigest::sha256(&bytes)
+    );
+    assert_eq!(
+        result.prepared().placement(),
+        NativeSmfPreparedPlacement::Musical {
+            anchor: MusicalTick::new(-11),
+            project_ppqn: ProjectPpqn(441),
+            source_ppqn: 480,
+            native_end: MidiTick::new(481).unwrap(),
+        }
+    );
+    result
+        .check_current(&controller, &resolver, &cancel)
+        .unwrap();
+    // No false change due to a different resolver-local capture generation.
+    result
+        .check_current(&controller, &SnapshotResolver::new(), &cancel)
+        .unwrap();
+    assert_eq!(controller.live(), &before);
+    assert_eq!(controller.live_revision(), intent.expected_revision);
+    assert_eq!(controller.peek_raw_id(), before_ids);
+    assert_eq!(controller.history_states().count(), before_history);
+    assert_eq!(controller.saved(), before_saved.as_ref());
+}
+
+#[test]
+fn native_smf_project_plan_rejects_same_revision_different_envelope_and_foreign_project() {
+    let controller = |id, name| {
+        ProjectController::new(
+            Project::new(ProjectId::new(id), name),
+            Box::new(CounterIdGenerator::new(1)),
+        )
+    };
+    let live = controller(42, "basis-a");
+    let changed = controller(42, "basis-b");
+    let foreign = controller(43, "basis-a");
+    assert_eq!(live.live_revision(), changed.live_revision());
+    assert_eq!(live.live().project_id, changed.live().project_id);
+    assert_eq!(live.live().ppqn, changed.live().ppqn);
+
+    let bytes = smf(2, 0xe350, &[SECOND, FIRST]);
+    let entered = MediaTimeValue::new(-1, 1, 44_100).unwrap();
+    let intent = NativeSmfProjectIntent {
+        project_id: live.live().project_id,
+        expected_revision: live.live_revision(),
+        selection: NativeSmfSelection::Independent(1),
+        origin: NativeSmfProjectOrigin::Absolute(entered),
+    };
+    let resolver = SnapshotResolver::new();
+    let cancel = SnapshotCancel::new();
+    let plan =
+        NativeSmfProjectPlan::prepare(&live, &resolver, intent, bytes.clone(), &cancel).unwrap();
+    let NativeSmfPreparedPlacement::Absolute(placement) = plan.prepared().placement() else {
+        panic!("SMPTE plan requires absolute placement");
+    };
+    assert_eq!(placement.placement.anchor, TimeAnchor::Absolute(entered));
+    assert_eq!(placement.native_end.value(), 2400);
+    assert_eq!(
+        placement.placement.extent,
+        ClipExtent::Absolute(MediaDuration::new(2400, 1001, 2_400_000).unwrap())
+    );
+    assert!(matches!(
+        plan.check_current(&changed, &resolver, &cancel),
+        Err(NativeSmfProjectPlanError::BasisChanged { expected, actual }) if expected != actual
+    ));
+    assert!(matches!(
+        plan.check_current(&foreign, &resolver, &cancel),
+        Err(NativeSmfProjectPlanError::WrongProject { .. })
+    ));
+    assert!(matches!(
+        NativeSmfProjectPlan::prepare(&foreign, &resolver, intent, bytes, &cancel),
+        Err(NativeSmfProjectPlanError::WrongProject { .. })
+    ));
+}
+
+#[test]
+fn native_smf_project_plan_rejects_stale_revision_cancel_and_full_envelope_budget() {
+    let live = ProjectController::new(
+        Project::new(ProjectId::new(42), "budget"),
+        Box::new(CounterIdGenerator::new(1)),
+    );
+    let bytes = smf(2, 480, &[FIRST, SECOND]);
+    let intent = NativeSmfProjectIntent {
+        project_id: live.live().project_id,
+        expected_revision: live.live_revision(),
+        selection: NativeSmfSelection::Independent(0),
+        origin: NativeSmfProjectOrigin::Musical(MusicalTick::new(0)),
+    };
+    let cancel = SnapshotCancel::new();
+    let resolver = SnapshotResolver::new();
+    let one_byte = SnapshotResolver::with_limits(SnapshotLimits {
+        max_snapshot_bytes: 1,
+    });
+    assert!(matches!(
+        NativeSmfProjectPlan::prepare(&live, &one_byte, intent, bytes.clone(), &cancel),
+        Err(NativeSmfProjectPlanError::Snapshot(
+            SnapshotError::BudgetExceeded { limit: 1, actual }
+        )) if actual > 1
+    ));
+    let stale = NativeSmfProjectIntent {
+        expected_revision: ProjectRevision(intent.expected_revision.0 + 1),
+        ..intent
+    };
+    assert!(matches!(
+        NativeSmfProjectPlan::prepare(&live, &resolver, stale, bytes.clone(), &cancel),
+        Err(NativeSmfProjectPlanError::Snapshot(
+            SnapshotError::StaleLiveRevision { .. }
+        ))
+    ));
+    cancel.cancel();
+    assert_eq!(
+        NativeSmfProjectPlan::prepare(&live, &resolver, intent, bytes, &cancel).unwrap_err(),
+        NativeSmfProjectPlanError::Snapshot(SnapshotError::Cancelled)
+    );
+    assert_eq!(live.live_revision(), intent.expected_revision);
+    assert_eq!(live.history_states().count(), 0);
+    assert!(live.saved().is_none());
 }
