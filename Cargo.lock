@@ -5543,6 +5543,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ruviform-io-smf"
+version = "0.1.0"
+source = "git+https://github.com/scarecrow173/ruviform.git#2131a65ece8e2775ccbc09b8f2f8ab7944bd0a6e"
+dependencies = [
+ "ruviform-media-core",
+]
+
+[[package]]
 name = "ruviform-io-symphonia"
 version = "0.1.0"
 source = "git+https://github.com/scarecrow173/ruviform.git#2131a65ece8e2775ccbc09b8f2f8ab7944bd0a6e"
@@ -6737,6 +6745,7 @@ dependencies = [
  "ruviform-audio-core",
  "ruviform-graph",
  "ruviform-io-file",
+ "ruviform-io-smf",
  "ruviform-media-core",
  "ruviform-plugin-core",
  "ruviform-vcs",

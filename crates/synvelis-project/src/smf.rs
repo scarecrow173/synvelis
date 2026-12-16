@@ -44,6 +44,9 @@ use crate::{
     time::MidiTick,
 };
 
+/// Non-legacy SMF import provenance and placement preflight.
+pub mod native_preview;
+
 /// SMF format selector — the only two formats this slice supports.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
