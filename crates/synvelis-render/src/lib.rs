@@ -27,6 +27,7 @@ pub mod preflight;
 pub mod prepare;
 pub mod processor;
 pub mod recipe;
+pub mod region;
 pub mod render_job;
 pub mod snapshot;
 pub mod spec;
