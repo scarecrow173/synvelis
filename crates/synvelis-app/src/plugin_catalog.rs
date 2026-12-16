@@ -2,6 +2,8 @@
 //! startup, factory creation, or project/engine mutation happen here.
 //! Only a trusted host integration can return scan observations.
 
+pub mod scanner;
+
 use std::collections::BTreeSet;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf, Prefix};
@@ -206,6 +208,7 @@ struct Batch {
     started: Instant,
     deadline: Instant,
     cancelled: bool,
+    isolation_reserved: BTreeSet<PathBuf>,
     results: Vec<(ScanTicket, ScanStatus)>,
 }
 
@@ -267,6 +270,7 @@ impl PluginCatalog {
             started: now,
             deadline,
             cancelled: false,
+            isolation_reserved: BTreeSet::new(),
             results: tickets
                 .iter()
                 .cloned()
