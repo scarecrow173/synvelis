@@ -82,15 +82,16 @@ use ruviform_ui::{DataRegistry, UiError, UiRuntime};
 use crate::app::SynvelisApp;
 use crate::binding::{
     COMMAND_INTENT_OP, LIBRARY_TARGET, PPQN_ACTION_PREFIX, PROJECT_TARGET, VIEW_STATE_TARGET,
-    decode_view_command, listing_target, notify_to_view_event, project_action_op,
+    ViewCommand, decode_view_command, listing_target, notify_to_view_event, project_action_op,
     view_command_dispatch,
 };
 use crate::bundle_form::{OP as BUNDLE_ACTION_OP, TARGET as BUNDLE_TARGET};
 use crate::plugin_dock::{NativeSlotProjection, NativeSlotProjectionQueue};
 use crate::screens::{MountSpec, PendingMount};
 use crate::script_editor::{
-    SCRIPT_EDITOR_TITLE, ScriptEditorHost, ScriptEditorScreenState, ScriptEditorScreens,
-    is_script_editor_target, mount_script_editor_view, script_editor_screen_spec,
+    NEW_LUAU_DRAFT, SCRIPT_EDITOR_TITLE, SCRIPT_LAUNCH_TARGET, ScriptEditorHost,
+    ScriptEditorScreenState, ScriptEditorScreens, is_script_editor_target,
+    mount_script_editor_view, script_editor_screen_spec,
 };
 use crate::service::AppService;
 use crate::ui_ops::{UiOutbox, WindowRequest};
@@ -165,6 +166,7 @@ pub struct NativeShell {
     script_editor_host: Option<Box<dyn ScriptEditorHost>>,
     appearance_host: Option<Box<dyn AppearanceHost>>,
     script_editor_mounts: BTreeMap<ViewInstanceId, ScriptEditorMount>,
+    pending_script_launches: BTreeMap<ViewInstanceId, ScriptLaunch>,
     /// Boot app-state push — delivered to each window on `Ready`.
     initial_notify: Event,
     /// `Tick` cadence in ms — the clock advance per tick.
@@ -228,6 +230,11 @@ pub trait AppearanceHost {
     fn destroyed(&mut self, window: WindowId);
 }
 
+struct ScriptLaunch {
+    source: WindowId,
+    command_id: String,
+}
+
 struct ScriptEditorMount {
     window: Option<WindowId>,
     attached: bool,
@@ -280,6 +287,7 @@ impl NativeShell {
             script_editor_host: None,
             appearance_host: None,
             script_editor_mounts: BTreeMap::new(),
+            pending_script_launches: BTreeMap::new(),
             initial_notify,
             tick_ms: u64::try_from(tick.as_millis()).unwrap_or(u64::MAX),
             windows: BTreeMap::new(),
@@ -579,6 +587,22 @@ impl NativeShell {
             return;
         }
         let screens = self.script_editor_screens.borrow().clone();
+        self.pending_script_launches.retain(|id, launch| {
+            if screens.contains_key(id) {
+                return true;
+            }
+            driver.post_event(
+                launch.source,
+                &Event::result_err(
+                    &launch.command_id,
+                    ErrorBody::new(
+                        codes::SERVICE_ERROR,
+                        "Script draft was closed before attachment",
+                    ),
+                ),
+            );
+            false
+        });
         self.script_editor_mounts.retain(|id, mount| {
             if screens.contains_key(id) {
                 return true;
@@ -606,15 +630,21 @@ impl NativeShell {
                 title: SCRIPT_EDITOR_TITLE.to_owned(),
                 ..WindowSpec::default()
             };
-            let window = mount_script_editor_view(&self.attach_epochs, id, &state)
-                .and_then(|host| {
+            let created =
+                mount_script_editor_view(&self.attach_epochs, id, &state).and_then(|host| {
                     self.script_editor_host
                         .as_mut()
                         .expect("host installed")
                         .mount(driver, &spec, host)
-                })
-                .map_err(|error| tracing::error!(%error, "Script Editor mount failed"))
-                .ok();
+                });
+            let window = match created {
+                Ok(window) => Some(window),
+                Err(error) => {
+                    tracing::error!(%error, "Script Editor mount failed");
+                    self.finish_script_launch(driver, id, Err(error));
+                    None
+                }
+            };
             if let Some(window) = window {
                 self.window_titles.insert(window, spec.title);
             }
@@ -644,6 +674,7 @@ impl NativeShell {
             && let Err(error) = self.attach_view(driver, window, &view, &[])
         {
             tracing::error!(%error, %view, "Script Editor attach failed");
+            self.finish_script_launch(driver, id, Err(error));
             if let Some(mount) = self.script_editor_mounts.get_mut(&id) {
                 mount.window = None;
             }
@@ -652,6 +683,7 @@ impl NativeShell {
             }
             return;
         }
+        self.finish_script_launch(driver, id, Ok(window));
         let mount = self
             .script_editor_mounts
             .get_mut(&id)
@@ -1139,6 +1171,10 @@ impl NativeShell {
             }
         };
         if let CommandIntent::Action { target, action, .. } = &cmd.intent {
+            if target == SCRIPT_LAUNCH_TARGET {
+                self.dispatch_script_launcher(driver, window, &view, action, &cmd);
+                return;
+            }
             if target == crate::screens::APPEARANCE_TARGET {
                 let result =
                     if cmd.action_params.is_some() || !self.view_generation.contains_key(&view) {
@@ -1229,6 +1265,143 @@ impl NativeShell {
                 continue;
             }
             self.post_routed(&re, driver);
+        }
+    }
+
+    fn dispatch_script_launcher(
+        &mut self,
+        driver: &mut dyn WindowDriver,
+        window: WindowId,
+        view: &str,
+        action: &str,
+        cmd: &ViewCommand,
+    ) {
+        if view != crate::screens::main_view_id()
+            || !self.view_generation.contains_key(view)
+            || !self.is_ready(window)
+            || action != NEW_LUAU_DRAFT
+            || cmd.action_params.is_some()
+        {
+            Self::reject_view_command(
+                driver,
+                window,
+                cmd.command_id.clone(),
+                "New Script Editor requires the attached main view.".to_owned(),
+            );
+            return;
+        }
+        self.launch_script_draft(driver, window, &cmd.command_id);
+    }
+
+    /// Uses the existing document authority to create an unsaved draft.
+    /// The launcher completes only after Ready and successful attachment,
+    /// not when the initial document creation or window reservation returns.
+    fn launch_script_draft(
+        &mut self,
+        driver: &mut dyn WindowDriver,
+        source: WindowId,
+        command_id: &str,
+    ) {
+        if self.script_editor_host.is_none()
+            || self
+                .pending_script_launches
+                .values()
+                .any(|p| p.source == source)
+        {
+            driver.post_event(
+                source,
+                &Event::result_err(
+                    command_id,
+                    ErrorBody::new(
+                        codes::SERVICE_ERROR,
+                        "Script Editor unavailable or still opening",
+                    ),
+                ),
+            );
+            return;
+        }
+        let intent = ruviform_ui::ipc::Intent::new(
+            command_id,
+            "syn.script-editor.visual",
+            json!({"action":"open","name":"Untitled.luau","language":"luau","text":"","cursor":0}),
+        );
+        for re in self.rt.dispatch_window_intent(source, intent) {
+            match re.event {
+                Event::Result {
+                    ok: true, ref data, ..
+                } => {
+                    let instance = data
+                        .as_ref()
+                        .and_then(|d| d["view_id"].as_str())
+                        .and_then(|v| v.strip_prefix("view-"))
+                        .and_then(|s| s.parse().ok())
+                        .and_then(ViewInstanceId::new);
+                    if let Some(id) = instance {
+                        self.pending_script_launches.insert(
+                            id,
+                            ScriptLaunch {
+                                source,
+                                command_id: command_id.to_owned(),
+                            },
+                        );
+                    } else {
+                        driver.post_event(
+                            source,
+                            &Event::result_err(
+                                command_id,
+                                ErrorBody::new(
+                                    codes::SERVICE_ERROR,
+                                    "Script Editor authority did not return a view identity",
+                                ),
+                            ),
+                        );
+                    }
+                }
+                _ => self.post_routed(&re, driver),
+            }
+        }
+    }
+
+    fn finish_script_launch(
+        &mut self,
+        driver: &mut dyn WindowDriver,
+        id: ViewInstanceId,
+        outcome: Result<WindowId, UiError>,
+    ) {
+        let Some(launch) = self.pending_script_launches.remove(&id) else {
+            return;
+        };
+        let failed = outcome.is_err();
+        let event = match outcome {
+            Ok(window) => Event::result_ok(
+                launch.command_id,
+                json!({
+                    "status":"applied", "view_id": format!("view-{}", id.get()), "window_id": window.to_string()
+                }),
+            ),
+            Err(e) => Event::result_err(
+                launch.command_id,
+                ErrorBody::new(codes::SERVICE_ERROR, e.to_string()),
+            ),
+        };
+        if self.is_ready(launch.source) {
+            driver.post_event(launch.source, &event);
+        }
+        if failed {
+            self.teardown_seq += 1;
+            let close_id = format!("shell-script-launch-abort-{}", self.teardown_seq);
+            let close = ruviform_ui::ipc::Intent::new(
+                close_id,
+                "syn.script-editor.visual",
+                json!({"action":"close","view_id":format!("view-{}", id.get())}),
+            );
+            self.track_view_op(&close);
+            for re in self.rt.dispatch_window_intent(launch.source, close) {
+                self.observe_result(&re);
+                if matches!(&re.event, Event::Result { ok: false, .. }) {
+                    tracing::warn!("failed to discard an unopened Script Editor draft");
+                }
+            }
         }
     }
 
@@ -1731,16 +1904,38 @@ impl NativeShell {
         if let Some(host) = self.appearance_host.as_mut() {
             host.destroyed(window);
         }
-        for mount in self.script_editor_mounts.values_mut() {
-            if mount.window == Some(window) {
-                mount.window = None;
-            }
+        self.windows.remove(&window);
+        let retired_mounts = self
+            .script_editor_mounts
+            .iter_mut()
+            .filter_map(|(&id, mount)| {
+                if mount.window == Some(window) {
+                    mount.window = None;
+                    Some(id)
+                } else {
+                    None
+                }
+            });
+        let retired: std::collections::BTreeSet<_> = retired_mounts
+            .chain(
+                self.pending_script_launches
+                    .iter()
+                    .filter_map(|(&id, launch)| (launch.source == window).then_some(id)),
+            )
+            .collect();
+        for id in retired {
+            self.finish_script_launch(
+                driver,
+                id,
+                Err(UiError::host(
+                    "Script Editor window closed before attachment",
+                )),
+            );
         }
         let cancelled = self.rt.cancel_window_jobs(window);
         if cancelled > 0 {
             tracing::info!(window = %window, cancelled, "cancelled window jobs");
         }
-        self.windows.remove(&window);
         self.window_titles.remove(&window);
 
         // A saga destination dying before commit aborts the pending

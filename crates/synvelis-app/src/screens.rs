@@ -685,6 +685,22 @@ fn transport_seek_keyed(key_name: &str, range_seconds: f64) -> ComponentSpec {
     })
 }
 
+/// Opens an isolated local draft through the native shell.
+fn script_editor_launcher() -> ComponentSpec {
+    ComponentSpec::Button(ButtonSpec {
+        key: key("script.open"),
+        label: "Script Editor".to_owned(),
+        target: crate::script_editor::SCRIPT_LAUNCH_TARGET.to_owned(),
+        action: crate::script_editor::NEW_LUAU_DRAFT.to_owned(),
+        params: None,
+        visual: ComponentVisualState::default(),
+        a11y: A11ySpec {
+            label: Some("Open a new Luau script draft".to_owned()),
+            ..A11ySpec::default()
+        },
+    })
+}
+
 /// A product `project` action button — Save/Reload. The press emits one
 /// `Action` on [`PROJECT_TARGET`]; the shell runs the matching service op.
 fn project_button(key_name: &str, label: &str, action: &str) -> ComponentSpec {
@@ -1976,6 +1992,7 @@ pub fn main_screen_spec(state: &MainScreenState) -> ViewSpec {
                         project_button("project.reload", "Reload", "reload"),
                         project_button("project.undo", "Undo", "undo"),
                         project_button("project.redo", "Redo", "redo"),
+                        script_editor_launcher(),
                     ],
                 ),
                 ComponentSpec::Tabs(TabsSpec {
