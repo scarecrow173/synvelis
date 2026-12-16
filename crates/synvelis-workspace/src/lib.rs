@@ -45,6 +45,7 @@ pub mod script_editor;
 pub mod selection;
 pub mod session;
 pub mod signal_flow_ui;
+pub mod silence;
 pub mod snap;
 pub mod state;
 pub mod tool;

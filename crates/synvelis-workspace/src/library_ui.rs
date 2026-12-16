@@ -2977,6 +2977,7 @@ impl std::fmt::Debug for LibraryViews {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("LibraryViews")
             .field("models", &self.models.keys().collect::<Vec<_>>())
+            .field("last_model_epoch", &self.last_model_epoch)
             .field("backend", &self.backend.is_some())
             .field("credentials", &self.credentials.is_some())
             .field(
