@@ -623,6 +623,92 @@ fn delayed_row_from_previous_listing_cannot_select_the_replacement() {
     let _ = std::fs::remove_dir_all(dir.parent().unwrap());
 }
 
+#[test]
+fn current_row_refuses_non_owner_and_emptied_list_without_side_effects() {
+    let (mut app, dir, _) = app_with_local_provider("wrong-window-empty", &[("a.wav", b"aaaa")]);
+    let view = open_view(&mut app);
+    action(
+        &mut app,
+        &view,
+        json!({"action":"provider.select","provider":PROVIDER_TAG}),
+    );
+    action(&mut app, &view, json!({"action":"browse.refresh"}));
+    let (mut shell, mut driver) = shell_harness(app);
+    let other = ready_window(&mut shell, &mut driver);
+    let owner = second_window(&mut shell, &mut driver);
+    shell.attach_view(&mut driver, owner, &view, &[]).unwrap();
+    let listing = proj_shell(&mut shell, &mut driver, owner, &view);
+    let pending = mounted_row(&shell, &view, &listing);
+    let command_id = pending.id.clone();
+    assert_eq!(pending.params["intent"]["origin_view"], view);
+    let snapshot = |shell: &mut NativeShell, driver: &mut FakeDriver| {
+        let state = proj_shell(shell, driver, owner, &view)["state"].clone();
+        let (ok, project) = dispatch_op(
+            shell,
+            driver,
+            owner,
+            "oracle-project",
+            "syn.project.info",
+            json!({}),
+        );
+        assert!(ok);
+        let (ok, imports) = dispatch_op(
+            shell,
+            driver,
+            owner,
+            "oracle-imports",
+            "syn.library.imports",
+            json!({}),
+        );
+        assert!(ok);
+        json!({
+            "selected": state["selected_locator"],
+            "pin": state["pin"],
+            "imports": imports.unwrap()["imports"],
+            "revision": project.unwrap()["revision"],
+            "jobs": jobs_on(shell, driver, owner, "oracle-jobs"),
+        })
+    };
+    let reject_once = |driver: &FakeDriver, window, reason: &str| {
+        let results: Vec<_> = driver
+            .events_for(window)
+            .into_iter()
+            .filter(|event| matches!(event, Event::Result { id, .. } if id == &command_id))
+            .collect();
+        assert!(
+            matches!(
+                results.as_slice(),
+                [Event::Result { ok:false, error:Some(error), .. }] if error.message.contains(reason)
+            ),
+            "{results:?}"
+        );
+    };
+    let before = snapshot(&mut shell, &mut driver);
+    send_intent(&mut shell, &mut driver, other, pending.clone());
+    reject_once(&driver, other, "not this one");
+    assert_eq!(snapshot(&mut shell, &mut driver), before);
+
+    std::fs::remove_file(dir.join("a.wav")).unwrap();
+    assert!(
+        dispatch_op(
+            &mut shell,
+            &mut driver,
+            other,
+            "empty-replace",
+            "syn.library.action",
+            json!({"action":"browse.refresh","view_id":view}),
+        )
+        .0
+    );
+    let empty = proj_shell(&mut shell, &mut driver, owner, &view);
+    assert_eq!(empty["state"]["entries"], json!([]));
+    let before = snapshot(&mut shell, &mut driver);
+    send_intent(&mut shell, &mut driver, owner, pending);
+    reject_once(&driver, owner, "stale-library-listing");
+    assert_eq!(snapshot(&mut shell, &mut driver), before);
+    let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+}
+
 /// Every mounted Asset Library control fires `rvf.ui.command.v1`
 /// action intents carrying `params` — Buttons their declared payload,
 /// the entries table `select{row}`. `decode_view_command`'s params
