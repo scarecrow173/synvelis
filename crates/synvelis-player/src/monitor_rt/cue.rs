@@ -46,6 +46,7 @@ pub struct CuePlan {
     rate: u32,
     window: Range<i64>,
     events: Vec<CueEvent>,
+    voice_ends: Vec<i64>,
 }
 
 impl CuePlan {
@@ -60,6 +61,26 @@ impl CuePlan {
         rate: u32,
         ticks: Range<MusicalTick>,
     ) -> Result<Self, CueError> {
+        Self::prepare_selected(epoch, map, rate, ticks.clone(), &[ticks])
+    }
+
+    /// Freeze a continuous transport window with only selected cue regions.
+    /// This allows a callback to cross count-in/playback boundaries without
+    /// filling inactive regions or requiring equal callback partitions.
+    ///
+    /// # Errors
+    /// Same as [`Self::prepare`]; regions must be ordered disjoint, within
+    /// the transport window and contain at most eight intervals.
+    pub fn prepare_selected(
+        epoch: u64,
+        map: &TempoMapData,
+        rate: u32,
+        ticks: Range<MusicalTick>,
+        audible: &[Range<MusicalTick>],
+    ) -> Result<Self, CueError> {
+        if audible.is_empty() || audible.len() > 8 {
+            return Err(CueError::Timing);
+        }
         if epoch == 0 {
             return Err(CueError::Epoch);
         }
@@ -90,22 +111,35 @@ impl CuePlan {
             return Err(CueError::Timing);
         }
         let ppqn = i128::from(map.ppqn);
-        let mut beat = -(-i128::from(ticks.start.value())).div_euclid(ppqn);
         let mut events: Vec<CueEvent> = Vec::new();
-        while beat * ppqn < i128::from(ticks.end.value()) {
-            if events.len() == EVENT_BUDGET {
-                return Err(CueError::Capacity);
-            }
-            let tick = i64::try_from(beat * ppqn).map_err(|_| CueError::Timing)?;
-            let frame = media(MusicalTick::new(tick))?;
-            if !window.contains(&frame) || events.last().is_some_and(|e| e.frame >= frame) {
+        let mut voice_ends = Vec::new();
+        let mut last = ticks.start;
+        for region in audible {
+            if region.is_empty() || region.start < last || region.end > ticks.end {
                 return Err(CueError::Timing);
             }
-            events.push(CueEvent {
-                frame,
-                accent: beat.rem_euclid(4) == 0,
-            });
-            beat += 1;
+            last = region.end;
+            let voice_end = media(region.end)?;
+            let mut beat = -(-i128::from(region.start.value())).div_euclid(ppqn);
+            while beat * ppqn < i128::from(region.end.value()) {
+                if events.len() == EVENT_BUDGET {
+                    return Err(CueError::Capacity);
+                }
+                let tick = i64::try_from(beat * ppqn).map_err(|_| CueError::Timing)?;
+                let frame = media(MusicalTick::new(tick))?;
+                if !window.contains(&frame)
+                    || frame >= voice_end
+                    || events.last().is_some_and(|e| e.frame >= frame)
+                {
+                    return Err(CueError::Timing);
+                }
+                events.push(CueEvent {
+                    frame,
+                    accent: beat.rem_euclid(4) == 0,
+                });
+                voice_ends.push(voice_end);
+                beat += 1;
+            }
         }
         Ok(Self {
             epoch,
@@ -113,6 +147,7 @@ impl CuePlan {
             rate,
             window,
             events,
+            voice_ends,
         })
     }
 
@@ -200,13 +235,22 @@ impl CueBlock {
         first: i64,
         offset: u32,
         events: &[CueEvent],
+        voice_ends: &[i64],
     ) -> Result<(), CueError> {
         let lower = start.saturating_sub(i64::from(VOICE_LENGTH) - 1).max(first);
         let index = events.partition_point(|event| event.frame < lower);
-        for event in events[index..].iter().take_while(|e| e.frame < end) {
+        for (event, voice_end) in events[index..]
+            .iter()
+            .zip(&voice_ends[index..])
+            .take_while(|(event, _)| event.frame < end)
+        {
             let begin = event.frame.max(start);
+            let voice_end = end.min(*voice_end);
+            if begin >= voice_end {
+                continue;
+            }
             let phase = u8::try_from(begin - event.frame).map_err(|_| CueError::Timing)?;
-            let count = u8::try_from(end - begin)
+            let count = u8::try_from(voice_end - begin)
                 .unwrap_or(u8::MAX)
                 .min(VOICE_LENGTH - phase);
             let offset = offset
@@ -254,7 +298,14 @@ impl CuePlayback {
             let end = start
                 .saturating_add(i64::from(frames - offset))
                 .min(self.plan.window.end);
-            block.append(start, end, first, offset, &self.plan.events)?;
+            block.append(
+                start,
+                end,
+                first,
+                offset,
+                &self.plan.events,
+                &self.plan.voice_ends,
+            )?;
             offset += u32::try_from(end - start).map_err(|_| CueError::Timing)?;
             start = end;
         }
@@ -311,6 +362,25 @@ impl MonitorRtControl {
         self.last_epoch = epoch;
         self.playback = Some(click);
         self.status.cue_epoch.store(epoch, Ordering::Release);
+        Ok(())
+    }
+
+    /// Continue the same epoch with a newly prepared adjacent region.
+    /// Already queued packets stay valid; a seek/restart must instead
+    /// call [`Self::stop_click`] and [`Self::arm_click`].
+    ///
+    /// # Errors
+    /// The active epoch, tempo, sample rate or exact next frame did not match.
+    pub fn continue_click(&mut self, click: CuePlayback) -> Result<(), CueError> {
+        if self.playback.as_ref().is_none_or(|current| {
+            current.plan.epoch != click.plan.epoch
+                || current.plan.rate != click.plan.rate
+                || current.plan.tempo_revision != click.plan.tempo_revision
+                || current.next != click.first
+        }) {
+            return Err(CueError::Epoch);
+        }
+        self.playback = Some(click);
         Ok(())
     }
 

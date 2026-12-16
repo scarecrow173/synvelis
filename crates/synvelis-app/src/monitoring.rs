@@ -25,9 +25,13 @@
 //! - Hardware Direct Monitor は外部観測として verbatim に保持・
 //!   投影する。`Unknown` を制御可能と偽らず、DAW Mute/Solo で
 //!   その値を変更しない。
-//! - 実 Device/Capture/Software Monitor の PCM 経路は本 slice の
-//!   対象外 — `MonitorAdapter` のミックスや RT graph 搭載は
-//!   行わない（latency 解決投影のみ消費）。
+//! - Monitor PCM is available only after a driver installs an explicitly
+//!   negotiated output. The dedicated callback never mutates capture or
+//!   project playback, and session state is not proof of an OS callback.
+
+mod output;
+use output::OutputBinding;
+pub use output::{MonitorOutputBindingError, MonitorOutputSubmission};
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -165,6 +169,8 @@ pub struct MonitorSessionState {
     pub count_in: Option<(MusicalTick, MusicalTick)>,
     /// pre-roll 宣言区間 `[start, end)`。
     pub pre_roll: Option<(MusicalTick, MusicalTick)>,
+    cue_tempo_revision: u64,
+    pub(crate) cue_metronome: bool,
 }
 
 /// track 単位の session 観測 overlay — 永続化しない。
@@ -201,6 +207,7 @@ pub struct MonitorUxState {
     pub low_latency: LowLatencyReadiness,
     /// 通常 monitor との音質差が既知か。
     pub tone_difference: bool,
+    output: Option<OutputBinding>,
 }
 
 impl MonitorUxState {
@@ -322,6 +329,11 @@ impl MonitorUxState {
                     .ok_or_else(|| "params.position (tick) required for seek".to_owned())?;
             }
         }
+        if action != MonitorTransportAction::Play
+            && let Some(output) = &mut self.output
+        {
+            output.retire_cue();
+        }
         Ok(())
     }
 
@@ -437,6 +449,8 @@ impl MonitorUxState {
             stop: params.stop,
             count_in: decls.count_in,
             pre_roll: decls.pre_roll,
+            cue_tempo_revision: project.tempo_map.revision,
+            cue_metronome: false,
         });
         Ok(())
     }
@@ -445,6 +459,9 @@ impl MonitorUxState {
     /// authored 宣言・punch は project 側にあり常に保持される。
     /// session 観測 overlay・latency 注入も保持される。
     pub fn stop_session(&mut self) {
+        if let Some(output) = &mut self.output {
+            output.retire_cue();
+        }
         self.session = None;
     }
 
@@ -625,6 +642,7 @@ impl MonitorUxState {
         let punch = project.monitoring.punch;
         json!({
             "session": self.session_json(position_frame),
+            "cue_output": self.cue_output_status(project.tempo_map.revision),
             "punch_marks": {
                 "punch_in": punch.punch_in.map(MusicalTick::value),
                 "punch_out": punch.punch_out.map(MusicalTick::value),
@@ -635,6 +653,30 @@ impl MonitorUxState {
             "notices": notices,
             "latency": self.latency_json(),
         })
+    }
+
+    fn cue_output_status(&self, tempo_revision: u64) -> Value {
+        match (&self.output, &self.session) {
+            (None, _) => json!({"status":"unavailable","reason":"no_negotiated_output"}),
+            (Some(_), None) => json!({"status":"idle"}),
+            (Some(out), Some(session))
+                if out.clock != session.clock_epoch || out.rate != session.sample_rate =>
+            {
+                json!({"status":"unavailable","reason":"clock_or_rate_mismatch"})
+            }
+            (Some(_), Some(session)) if tempo_revision != session.cue_tempo_revision => {
+                json!({"status":"unavailable","reason":"tempo_revision_changed"})
+            }
+            (Some(out), Some(_)) if out.unavailable.is_some() => json!({
+                "status":"unavailable",
+                "reason":out.unavailable.map(|error| format!("{error:?}")),
+            }),
+            (Some(_), Some(session)) => json!({
+                "status":"configured",
+                "count_in":session.count_in.is_some(),
+                "metronome":session.cue_metronome,
+            }),
+        }
     }
 
     /// position の session-frame 位置。session 無し・tick→media

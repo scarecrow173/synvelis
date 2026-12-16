@@ -31,6 +31,7 @@
 //!   では長さを変えない。
 
 pub mod cue;
+pub mod output;
 use cue::{CueBlock, CuePlayback};
 
 use std::fmt;
