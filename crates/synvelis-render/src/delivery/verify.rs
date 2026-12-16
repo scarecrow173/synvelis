@@ -130,18 +130,21 @@ impl Delivery {
             reopen_check(sealed, facts, None)?;
         }
         let pcm_sha256: [u8; 32] = hash.finalize().into();
-        let mut state = self.state.lock().map_err(|_| invalid())?;
+        let state = self.state.lock().map_err(|_| invalid())?;
         let expected: [u8; 32] = state.hash.clone().finalize().into();
         if expected != pcm_sha256 {
             return Err(invalid());
         }
-        state.evidence = Some(DeliveryEvidence {
+        let evidence = DeliveryEvidence {
             recipe: self.recipe,
             layout: self.plan,
             pcm_sha256,
             quantized: (self.recipe.quantization != DeliveryQuantization::None)
                 .then_some(state.counts),
-        });
+        };
+        drop(state);
+        self.measure(sealed, facts, &evidence)?;
+        self.state.lock().map_err(|_| invalid())?.evidence = Some(evidence);
         Ok(VerifiedOutput {
             frames: facts.frames_emitted,
             channels: facts.layout.channels() as usize,

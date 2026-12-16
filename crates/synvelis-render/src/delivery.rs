@@ -9,6 +9,8 @@ use std::sync::{Arc, Mutex};
 use synvelis_project::snapshot::ContentDigest;
 
 mod encoder;
+mod qc;
+pub use qc::{DeliveryMeasurement, DeliveryQc, GainAdvice, QcMode, QcState};
 mod verify;
 pub(crate) use encoder::WireEncoder;
 
@@ -156,10 +158,13 @@ pub struct DeliveryResult {
     pub outcome: ExportOutcome,
     /// Set only on verified publication.
     pub evidence: Option<DeliveryEvidence>,
+    /// Sealed-file diagnostic, available even when strict QC rejects publication.
+    pub measurement: Option<DeliveryMeasurement>,
 }
 
 #[derive(Default)]
 struct Progress {
+    measurement: Option<DeliveryMeasurement>,
     hash: Sha256,
     counts: ruviform_dsp::QuantizeCounts,
     evidence: Option<DeliveryEvidence>,
@@ -170,6 +175,7 @@ pub(crate) struct Delivery {
     pub(crate) recipe: DeliveryRecipe,
     pub(crate) plan: WavSizePlan,
     format: SampleFormat,
+    pub(crate) qc: Option<DeliveryQc>,
     state: Arc<Mutex<Progress>>,
 }
 
@@ -181,9 +187,14 @@ impl Delivery {
         Ok(Self {
             recipe,
             plan: recipe.plan(request)?,
+            qc: None,
             format: request.wire_format,
             state: Arc::default(),
         })
+    }
+
+    pub(crate) fn measurement(&self) -> Option<DeliveryMeasurement> {
+        self.state.lock().ok()?.measurement.clone()
     }
 
     pub(crate) fn evidence(&self) -> Option<DeliveryEvidence> {
