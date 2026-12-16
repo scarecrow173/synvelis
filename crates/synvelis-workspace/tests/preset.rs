@@ -3,7 +3,7 @@
 //! Presets are slot-based templates: application adopts compatible
 //! existing views, spawns missing ones, parks residuals in the
 //! detached pool, and delegates monitor/off-screen fallback to
-//! ruviform's `LayoutSnapshot::restore_or_default`.
+//! ruviform's `LayoutSnapshot::restore`.
 
 use std::path::PathBuf;
 
@@ -143,17 +143,33 @@ fn two_window_preset_builds_split_layout() {
 
 #[test]
 fn missing_monitor_falls_back_to_available_geometry() {
+    use ruviform_ui::dock::MonitorHint;
+
     let mut ws = fresh_ws();
-    // Preset targets a second monitor at x=1620 which does not exist
-    // here → restore_or_default re-centers onto the primary.
-    let preset = WorkspacePreset::from_json(&asset("synvelis.mixing.json")).unwrap();
+    let mut preset = WorkspacePreset::from_json(&asset("synvelis.mixing.json")).unwrap();
+    let secondary = preset.windows[1].geometry.as_mut().unwrap();
+    // The stock secondary center (2260,450) is actually *inside* the
+    // 2560x1440 primary, so it does not exercise fallback.
+    secondary.x = 10_000;
+    secondary.monitor = Some(MonitorHint {
+        name: Some("unplugged-display".to_owned()),
+        width: 1920,
+        height: 1080,
+        scale_factor: 1.5,
+    });
     let report = ws.apply_preset(&preset, &monitors(&ws)).unwrap();
     assert_eq!(report.windows.len(), 2);
-    // Both windows exist and have non-zero geometry (corrected, not
-    // dropped).
-    for w in ws.windows() {
-        assert!(w.geometry.width > 0 && w.geometry.height > 0);
-    }
+    let primary = &ws.windows()[0].geometry;
+    assert_eq!(
+        (primary.x, primary.y, primary.width, primary.height),
+        (0, 0, 1600, 900)
+    );
+    // Hand-computed center of 1280x900 on the remaining 2560x1440.
+    let restored = &ws.windows()[1].geometry;
+    assert_eq!(
+        (restored.x, restored.y, restored.width, restored.height),
+        (640, 270, 1280, 900)
+    );
 }
 
 #[test]
@@ -228,18 +244,103 @@ fn capture_to_preset_roundtrip() {
 }
 
 #[test]
-fn structurally_invalid_presets_fail_before_mutating() {
-    // A dock-structure error (bad ratio) must surface *before* any
-    // window is destroyed — regression test for post-destruction
-    // partial apply.
+fn invalid_preset_restore_cannot_register_ghost_views_or_consume_ids() {
+    use synvelis_workspace::{PresetDock, PresetView};
+
     let mut ws = fresh_ws();
     let win = ws.create_window("keep", 800, 600).unwrap();
-    let bad = asset("synvelis.editing.json").replace("\"ratio\": 0.75", "\"ratio\": 1.5");
-    let preset = WorkspacePreset::from_json(&bad).unwrap();
-    let err = ws.apply_preset(&preset, &monitors(&ws)).unwrap_err();
-    assert!(matches!(err, WorkspaceError::Preset(_)));
-    assert_eq!(ws.windows().len(), 1);
-    assert_eq!(ws.windows()[0].id, win);
+    let existing = ws
+        .spawn_view(
+            ViewType::Arrangement,
+            "Edited Arrangement",
+            ruviform_ui::dock::DockTarget::Window(win),
+        )
+        .unwrap();
+    let residual = ws
+        .spawn_detached_view(ViewType::Mixer, "Keep Mixer")
+        .unwrap();
+    ws.session_mut().set_playing(true);
+    let before = ws.capture().unwrap().to_json().unwrap();
+    let project = ws.session().project().clone();
+    let revision = ws.session().revision();
+    let builds = ws.session().engine().graph_builds();
+    let watermark = ws.view_id_watermark();
+
+    let valid = WorkspacePreset::from_json(&asset("synvelis.editing.json")).unwrap();
+    // Historical negative control: a bad split ratio passes outer slot
+    // validation, then fails RF's DockNode constructor. The old apply
+    // already spawned the missing Inspector by that point.
+    let mut bad_ratio = valid.clone();
+    let PresetDock::Split { ratio, .. } = &mut bad_ratio.windows[0].dock else {
+        panic!("editing fixture is split");
+    };
+    *ratio = 1.5;
+
+    // Geometry reaches RF LayoutSnapshot::restore, rather than the
+    // split constructor. Neither path may change the live workspace.
+    let mut zero_width = valid.clone();
+    zero_width.windows[0].geometry.as_mut().unwrap().width = 0;
+
+    let mut repeated_detached = valid.clone();
+    repeated_detached.views.push(PresetView {
+        slot: 3,
+        kind: ViewType::PluginDock,
+        title: "Do not register this slot".to_owned(),
+        state: None,
+    });
+    repeated_detached.detached = vec![3, 3];
+
+    for malformed in [&bad_ratio, &zero_width, &repeated_detached] {
+        malformed
+            .validate()
+            .expect("fail deeper in full layout preflight");
+        let err = ws.apply_preset(malformed, &monitors(&ws)).unwrap_err();
+        assert!(matches!(err, WorkspaceError::Preset(_)));
+        assert_eq!(ws.capture().unwrap().to_json().unwrap(), before);
+        assert_eq!(ws.registry().ids(), [existing, residual]);
+        assert_eq!(ws.view_id_watermark(), watermark);
+        assert_eq!(ws.windows().len(), 1);
+        assert_eq!(ws.windows()[0].id, win);
+        assert!(ws.dock().is_detached(residual));
+        assert_eq!(ws.session().project(), &project);
+        assert_eq!(ws.session().revision(), revision);
+        assert_eq!(ws.session().engine().graph_builds(), builds);
+        assert!(ws.session().transport().playing);
+    }
+
+    // Healthy retry adopts the live Arrangement, parks the Mixer,
+    // and consumes exactly the immediately next id for Inspector.
+    let report = ws.apply_preset(&valid, &monitors(&ws)).unwrap();
+    assert_eq!(report.adopted, [existing]);
+    assert_eq!(report.detached, [residual]);
+    assert_eq!(report.spawned.len(), 1);
+    assert_eq!(report.spawned[0].get(), watermark + 1);
+    assert!(report.focused);
+    assert_eq!(ws.session().project(), &project);
+    assert_eq!(ws.session().revision(), revision);
+    assert_eq!(ws.session().engine().graph_builds(), builds);
+    assert!(ws.session().transport().playing);
+}
+
+#[test]
+fn preset_id_exhaustion_leaves_the_last_available_id_unclaimed() {
+    use ruviform_ui::dock::ViewInstanceId;
+
+    let mut ws = fresh_ws();
+    let reserved = ViewInstanceId::new(u64::MAX - 1).unwrap();
+    ws.adopt_view(reserved, ViewType::Mixer, "Existing high id", None)
+        .unwrap();
+    let valid = WorkspacePreset::from_json(&asset("synvelis.editing.json")).unwrap();
+    // Editing needs two new views; only one id remains. No allocation
+    // is committed even after the first slot's id can be planned.
+    let before = ws.capture().unwrap().to_json().unwrap();
+    assert!(matches!(
+        ws.apply_preset(&valid, &monitors(&ws)),
+        Err(WorkspaceError::Preset(_))
+    ));
+    assert_eq!(ws.capture().unwrap().to_json().unwrap(), before);
+    assert_eq!(ws.registry().ids(), [reserved]);
+    assert_eq!(ws.view_id_watermark(), u64::MAX - 1);
 }
 
 #[test]
