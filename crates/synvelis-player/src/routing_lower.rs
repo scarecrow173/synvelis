@@ -462,6 +462,55 @@ impl<'a> Lower<'a> {
         self.device = Some((node, ports[0]));
     }
 
+    // A direct fanout from post-fader, *before* any master inserts.
+    // No solo/mute mutation: sends, shared returns and sidechains stay intact.
+    fn emit_post_fader_taps(
+        &mut self,
+        strips: &[StripId],
+    ) -> Result<Vec<PortId>, SemanticLowerError> {
+        let mut ports = Vec::with_capacity(strips.len());
+        let mut seen = std::collections::BTreeSet::new();
+        let master = self
+            .routing
+            .buses
+            .get(&self.routing.master)
+            .ok_or(SemanticLowerError::MasterMissing)?
+            .strip;
+        for strip in strips {
+            if *strip == master || !seen.insert(*strip) {
+                return Err(SemanticLowerError::OutputFormat {
+                    detail: "duplicate tap or attempted master tap",
+                });
+            }
+            let from = self
+                .strip_wiring
+                .get(strip)
+                .ok_or_else(|| SemanticLowerError::MissingStrip {
+                    detail: format!("missing stem strip {strip:?}"),
+                })?
+                .main_out;
+            let (node, inputs) = self.builder.add_node(&NodeDef {
+                kind: NodeKind::Sink,
+                ports: vec![audio_port(
+                    Direction::Input,
+                    GraphPortRole::Main,
+                    self.engine_format,
+                    Multiplicity::unbounded(0),
+                )],
+            });
+            self.connect(
+                from,
+                GraphPortRef {
+                    node,
+                    port: inputs[0],
+                },
+                None,
+            );
+            ports.push(inputs[0]);
+        }
+        Ok(ports)
+    }
+
     /// Terminal device-output non-finite policy node — engine-format,
     /// one input + one output, exactly one edge per port. Like output
     /// inserts it carries no semantic meaning; the routing engine owns
@@ -1348,7 +1397,9 @@ pub fn lower_semantic(
         &[],
         SemanticOutput::default(),
         true,
+        &[],
     )
+    .map(|(lowered, _)| lowered)
 }
 
 /// [`lower_semantic`] plus declared live [`SemanticInput`]s — the
@@ -1376,7 +1427,9 @@ pub fn lower_semantic_with_inputs(
         inputs,
         SemanticOutput::default(),
         true,
+        &[],
     )
+    .map(|(lowered, _)| lowered)
 }
 
 /// [`lower_semantic`] plus an explicit [`SemanticOutput`] stage —
@@ -1405,6 +1458,36 @@ pub fn lower_semantic_offline(
         &[],
         output,
         false,
+        &[],
+    )
+    .map(|(lowered, _)| lowered)
+}
+
+/// Preserve the complete offline graph and add independent, ordered
+/// post-fader boundary ports for delivery. These are not lossy probe taps.
+///
+/// # Errors
+/// Missing/duplicate/master strips or non-lowerable semantic routing.
+pub fn lower_semantic_taps(
+    project: &Project,
+    canonical_of: &dyn Fn(SourceId) -> Option<AudioFormat>,
+    engine: &EngineConfig,
+    key: &RoutingBuildKey,
+    generation: u64,
+    budget: &BuildBudget,
+    taps: (SemanticOutput, &[StripId]),
+) -> Result<(SemanticLowered, Vec<PortId>), SemanticLowerError> {
+    lower_semantic_inner(
+        project,
+        canonical_of,
+        engine,
+        key,
+        generation,
+        budget,
+        &[],
+        taps.0,
+        false,
+        taps.1,
     )
 }
 
@@ -1419,7 +1502,8 @@ fn lower_semantic_inner(
     inputs: &[SemanticInput],
     output: SemanticOutput,
     device_nonfinite_output: bool,
-) -> Result<SemanticLowered, SemanticLowerError> {
+    tap_strips: &[StripId],
+) -> Result<(SemanticLowered, Vec<PortId>), SemanticLowerError> {
     if let Some(format) = output.format {
         let engine_format = engine_format(engine);
         if format.sample_rate != engine_format.sample_rate
@@ -1444,7 +1528,11 @@ fn lower_semantic_inner(
     lower.connect_master_sink()?;
     let (playbacks, skipped) = lower.emit_playbacks(canonical_of, engine)?;
     let inputs = lower.emit_inputs(inputs)?;
-    lower.finish(key, generation, budget, playbacks, inputs, skipped)
+    let taps = lower.emit_post_fader_taps(tap_strips)?;
+    Ok((
+        lower.finish(key, generation, budget, playbacks, inputs, skipped)?,
+        taps,
+    ))
 }
 
 /// `SemanticPort::channels`/domain must agree with the engine format —

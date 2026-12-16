@@ -3,6 +3,8 @@
 //! `render()` over a real io-wav encoder/muxer → reopen verify →
 //! safe publish → typed outcome.
 
+pub mod stems;
+
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
@@ -10,7 +12,7 @@ use synvelis_player::error::ResolveError;
 use synvelis_player::lowering::{EngineConfig, NodeContent, SkippedPlayback};
 use synvelis_player::routing_lower::{
     GainProcessor, SemanticNodeRole, SemanticOutput, StripProcessor, engine_format,
-    lower_semantic_offline,
+    lower_semantic_taps,
 };
 use synvelis_player::{ProcessorConnectRequest, ProcessorHost};
 use synvelis_project::{
@@ -375,7 +377,16 @@ fn decode_latency(
     Ok(total)
 }
 
-#[expect(clippy::too_many_lines, reason = "one orchestration pass")]
+enum Target {
+    Master(OutputSetup),
+    Stems(stems::Targets),
+}
+
+enum Completed {
+    Master(Box<RunCompleted>),
+    Stems(stems::Delivery),
+}
+
 fn run(
     snapshot: &RenderSnapshot,
     request: &ExportRequest,
@@ -383,13 +394,40 @@ fn run(
     plugin_state_evidence: Option<PluginStateEvidenceRecipe>,
     setup: impl Into<OutputSetup>,
     job: &ExportJob,
-    mut host: Option<&mut dyn ProcessorHost>,
+    host: Option<&mut dyn ProcessorHost>,
 ) -> Result<RunCompleted, RunStop> {
+    match dispatch(
+        snapshot,
+        request,
+        event_programs,
+        plugin_state_evidence,
+        Target::Master(setup.into()),
+        job,
+        host,
+    )? {
+        Completed::Master(result) => Ok(*result),
+        Completed::Stems(_) => Err(graph_failure("master dispatch returned a stem receipt")),
+    }
+}
+
+#[expect(clippy::too_many_lines, reason = "one orchestration pass")]
+fn dispatch(
+    snapshot: &RenderSnapshot,
+    request: &ExportRequest,
+    event_programs: &[OfflineTransportEventProgram],
+    plugin_state_evidence: Option<PluginStateEvidenceRecipe>,
+    mode: Target,
+    job: &ExportJob,
+    mut host: Option<&mut dyn ProcessorHost>,
+) -> Result<Completed, RunStop> {
     // ---- preflight (static) ----------------------------------------
-    let OutputSetup { hooks, delivery } = setup.into();
-    let recipe = delivery
-        .as_ref()
-        .map_or_else(DeliveryRecipe::default, |d| d.recipe);
+    let recipe = match &mode {
+        Target::Master(setup) => setup
+            .delivery
+            .as_ref()
+            .map_or_else(DeliveryRecipe::default, |d| d.recipe),
+        Target::Stems(_) => DeliveryRecipe::default(),
+    };
     let options = recipe.broadcast.options();
     preflight_delivery(snapshot, request, plugin_state_evidence.as_ref(), recipe)
         .map_err(|e| failed(ExportStage::Preflight, e))?;
@@ -503,17 +541,24 @@ fn run(
         max_connections: LOWER_MAX_CONNECTIONS,
         max_frames: usize::try_from(request.max_block).unwrap_or(usize::MAX),
     };
-    let lowered = lower_semantic_offline(
+    let strips = match &mode {
+        Target::Master(_) => Vec::new(),
+        Target::Stems(set) => set.strips(),
+    };
+    let (lowered, tap_ports) = lower_semantic_taps(
         &snapshot.project,
         &|id: SourceId| canonical_of(&opened, id),
         &lower_engine,
         &key,
         OFFLINE_GENERATION,
         &budget,
-        SemanticOutput {
-            insert_count: request.inserts.len(),
-            format: Some(sink_format),
-        },
+        (
+            SemanticOutput {
+                insert_count: request.inserts.len(),
+                format: Some(sink_format),
+            },
+            &strips,
+        ),
     )
     .map_err(|e| {
         failed(
@@ -1064,6 +1109,13 @@ fn run(
     }
 
     // ---- staged output + verify/publish --------------------------------
+    let OutputSetup { hooks, delivery } = match mode {
+        Target::Master(setup) => setup,
+        Target::Stems(set) => {
+            return stems::deliver(set, prepared, &spec, &tap_ports, request, job)
+                .map(Completed::Stems);
+        }
+    };
     let OutputHooks {
         wrap_sink,
         verify,
@@ -1185,7 +1237,7 @@ fn run(
                 "default verify always reopens"
             );
             let tail_evidence = render_receipt.tail_evidence;
-            Ok(RunCompleted {
+            Ok(Completed::Master(Box::new(RunCompleted {
                 receipt: ExportReceipt {
                     render: render_receipt,
                     snapshot: snapshot.ids.clone(),
@@ -1206,7 +1258,7 @@ fn run(
                     plugin_state: request.plugin_state.clone(),
                 },
                 plugin_state_evidence,
-            })
+            })))
         }
         Err(RenderError::Cancelled { phase }) => Err(RunStop::Cancelled { phase }),
         Err(e) => Err(failed(stage_of(&e), e)),
