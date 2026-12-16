@@ -34,6 +34,8 @@
 
 #![allow(clippy::module_name_repetitions)]
 
+pub mod audition;
+
 use std::collections::VecDeque;
 use std::fmt;
 

@@ -229,6 +229,8 @@ enum SchedulerMsg {
     },
     /// Cooperative cancel.
     Cancel {
+        /// Optional UI guard checked on the scheduler thread.
+        displayed: Option<(u32, RenderJobState, Vec<String>)>,
         /// Job key.
         key: RenderJobKey,
         /// `true` when the job existed and was non-terminal.
@@ -236,6 +238,8 @@ enum SchedulerMsg {
     },
     /// Retry a retryable failure.
     Retry {
+        /// Optional UI guard checked on the scheduler thread.
+        displayed: Option<(u32, RenderJobState, Vec<String>)>,
         /// Job key.
         key: RenderJobKey,
         /// `true` when the retry was accepted.
@@ -495,7 +499,31 @@ impl JobScheduler {
     /// # Errors
     /// [`SchedulerError`] — see [`Self::handle_report`].
     pub fn cancel(&self, key: &RenderJobKey) -> Result<bool, SchedulerError> {
+        self.send_cancel(key, None)
+    }
+
+    /// Apply a displayed cancel only on the same attempt and state.
+    /// No concurrent scheduler message can run between comparison and mutation.
+    ///
+    /// # Errors
+    /// [`SchedulerError`] if the worker or command queue is unavailable.
+    pub fn cancel_displayed(
+        &self,
+        key: &RenderJobKey,
+        attempt: u32,
+        state: RenderJobState,
+        manifests: &[String],
+    ) -> Result<bool, SchedulerError> {
+        self.send_cancel(key, Some((attempt, state, manifests.to_owned())))
+    }
+
+    fn send_cancel(
+        &self,
+        key: &RenderJobKey,
+        displayed: Option<(u32, RenderJobState, Vec<String>)>,
+    ) -> Result<bool, SchedulerError> {
         self.call(|reply| SchedulerMsg::Cancel {
+            displayed,
             key: key.clone(),
             reply,
         })
@@ -506,7 +534,31 @@ impl JobScheduler {
     /// # Errors
     /// [`SchedulerError`] — see [`Self::handle_report`].
     pub fn retry(&self, key: &RenderJobKey) -> Result<bool, SchedulerError> {
+        self.send_retry(key, None)
+    }
+
+    /// Apply a displayed retry only on the same attempt and state.
+    /// No concurrent scheduler message can run between comparison and mutation.
+    ///
+    /// # Errors
+    /// [`SchedulerError`] if the worker or command queue is unavailable.
+    pub fn retry_displayed(
+        &self,
+        key: &RenderJobKey,
+        attempt: u32,
+        state: RenderJobState,
+        manifests: &[String],
+    ) -> Result<bool, SchedulerError> {
+        self.send_retry(key, Some((attempt, state, manifests.to_owned())))
+    }
+
+    fn send_retry(
+        &self,
+        key: &RenderJobKey,
+        displayed: Option<(u32, RenderJobState, Vec<String>)>,
+    ) -> Result<bool, SchedulerError> {
         self.call(|reply| SchedulerMsg::Retry {
+            displayed,
             key: key.clone(),
             reply,
         })
@@ -658,6 +710,21 @@ fn pick_candidate(orch: &JobOrchestrator<'_>, state: &WorkerState) -> Option<Ren
     None
 }
 
+fn display_is_current(
+    orch: &JobOrchestrator<'_>,
+    key: &RenderJobKey,
+    displayed: Option<(u32, RenderJobState, Vec<String>)>,
+) -> bool {
+    displayed.is_none_or(|(attempt, state, manifests)| {
+        orch.job(key).is_some_and(|record| {
+            record.attempt == attempt
+                && record.state == state
+                && record.external_manifests == manifests
+                && !record.cancel_requested
+        })
+    })
+}
+
 /// Applies one scheduler command. Returns `true` on `Shutdown`.
 fn handle_message(
     orch: &mut JobOrchestrator<'_>,
@@ -675,11 +742,20 @@ fn handle_message(
             let routed = orch.route(&report);
             let _ = reply.send(RoutePreview::from(routed));
         }
-        SchedulerMsg::Cancel { key, reply } => {
-            let _ = reply.send(orch.cancel(&key));
+        SchedulerMsg::Cancel {
+            key,
+            displayed,
+            reply,
+        } => {
+            let accepted = display_is_current(orch, &key, displayed) && orch.cancel(&key);
+            let _ = reply.send(accepted);
         }
-        SchedulerMsg::Retry { key, reply } => {
-            let ok = orch.retry(&key);
+        SchedulerMsg::Retry {
+            key,
+            displayed,
+            reply,
+        } => {
+            let ok = display_is_current(orch, &key, displayed) && orch.retry(&key);
             if ok {
                 state.resting.clear();
             }

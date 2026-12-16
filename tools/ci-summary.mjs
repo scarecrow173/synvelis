@@ -85,7 +85,6 @@ const DECLARED_NOT_RUN = [
   { lane: "RF-GT-02 IPC conformance fixture", status: "NotRun", reason: "ruviform #311 landed; synvelis lane adoption not implemented" },
   { lane: "RF-GT-03/04 Secure Test Host / OS Driver + SV-GUI-05", status: "NotRun", reason: "ruviform #312/#313, synvelis #114 not implemented" },
   { lane: "Visual Golden", status: "NotRun", reason: "ruviform #314 not implemented" },
-  { lane: "synvelis-app webview feature real-window host", status: "Unsupported", reason: "capability-separated: real WebView needs a display host; headless surface is covered by verify (mise tasks check-app-webview/lint-app-webview/test-app-webview remain local)" },
   { lane: "Recording real Device/Plugin Binding/PPQN-MIDI/Automation feature lanes", status: "NotRun", reason: "feature implementations pending (#115-#134)" },
   { lane: "AudioLens consumer regression", status: "NotRun", reason: "ruviform #294 / audio-lens #142 ownership" },
 ];

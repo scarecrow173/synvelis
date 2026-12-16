@@ -616,7 +616,7 @@ impl BranchLabel {
     pub fn label(self) -> &'static str {
         match self {
             Self::Adopted => "Adopted",
-            Self::Auditioning => "Auditioning",
+            Self::Auditioning => "Audition selected",
             Self::Editing => "Editing",
             Self::RtActive => "RT Active",
             Self::RtPending => "RT Pending",
@@ -964,10 +964,11 @@ fn branch_view(
         .map_or((false, RuntimePublishState::NotRequested), |b| {
             (b.editing, b.publish.clone())
         });
-    let auditioning = view
-        .audition
-        .as_ref()
-        .is_some_and(|a| a.branch == pin.branch);
+    let auditioning = view.audition.as_ref() == Some(&pin)
+        && authority
+            .branches
+            .get(&pin.branch)
+            .is_some_and(|live| live.revision == pin.revision);
     let mut labels = Vec::new();
     if adopted {
         labels.push(BranchLabel::Adopted);
@@ -1439,11 +1440,18 @@ pub fn apply_variant_diff_action(
             Ok(None)
         }
         VariantDiffViewAction::SetAudition { branch } => {
+            if let Some(pin) = branch {
+                validate_pin(authority, pin)?;
+                if !view.branches.iter().any(|b| b.pin == *pin) {
+                    return Err(VariantDiffReject::StaleContext);
+                }
+                require_current(view, authority)?;
+            }
             state.audition.clone_from(branch);
             Ok(None)
         }
         VariantDiffViewAction::SetTarget { target } => {
-            state.target = Some(target.clone());
+            select_pair(state, target);
             Ok(None)
         }
         VariantDiffViewAction::Compare { left, right } => {
@@ -1502,10 +1510,26 @@ pub fn apply_variant_diff_view_local(
     match action {
         VariantDiffViewAction::SelectRow { row } => state.selected_row = Some(*row),
         VariantDiffViewAction::SetAudition { branch } => state.audition.clone_from(branch),
-        VariantDiffViewAction::SetTarget { target } => state.target = Some(target.clone()),
+        VariantDiffViewAction::SetTarget { target } => select_pair(state, target),
         _ => return false,
     }
     true
+}
+
+fn select_pair(state: &mut VariantDiffViewState, target: &VariantDiffTarget) {
+    let changing_set = state
+        .target
+        .as_ref()
+        .is_some_and(|old| old.variant_set != target.variant_set);
+    if changing_set
+        || state
+            .audition
+            .as_ref()
+            .is_some_and(|pin| *pin != target.left && *pin != target.right)
+    {
+        state.audition = None;
+    }
+    state.target = Some(target.clone());
 }
 
 fn validate_pin(authority: &CompareAuthority, pin: &BranchPin) -> Result<(), VariantDiffReject> {

@@ -21,6 +21,7 @@ pub mod compare;
 pub(crate) mod engine;
 mod error;
 mod instrument;
+pub mod match_audition;
 mod midi_clip;
 mod processing_range;
 mod runtime;

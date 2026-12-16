@@ -3,12 +3,13 @@ use ruviform_audio_core::SampleFormat;
 use sha2::{Digest, Sha256};
 use std::{fs, path::PathBuf};
 use synvelis_player::fixture::{fixture_sample_f32, write_fixture};
-use synvelis_project::{ProjectController, ProjectOp};
+use synvelis_project::{PlaybackMapping, ProjectController, ProjectOp};
 use synvelis_render::{ExportJob, ExportRequest, ExportStage, PcmExpect, TailPolicy};
 #[path = "support/delivery.rs"]
 mod delivery;
 use delivery::{
-    add_clip, apply, controller, engine, freeze, import, leftover_temps, request, scratch,
+    add_clip, apply, controller, engine, freeze, import, leftover_temps, natural_playback, request,
+    scratch,
 };
 use synvelis_render::export::stems::{Publication, Stem, StemError, StemSet, export_stems};
 
@@ -97,6 +98,41 @@ fn ordered_post_fader_taps_share_range_tail_and_do_not_mutate_live() {
     assert_eq!(c.live_revision(), snapshot.ids.live_revision);
     assert!(!root.join("must-not-exist.wav").exists());
     assert_eq!(leftover_temps(&root), Vec::<PathBuf>::new());
+}
+
+#[test]
+fn loop_clip_keeps_exact_phase_on_its_post_fader_stem() {
+    let (root, mut c, mut stems, req) = fixture("stems-loop");
+    let clip_id = *c.live().clips.keys().next().unwrap();
+    let mut playback = natural_playback(10, 3);
+    playback.mapping = PlaybackMapping::Loop;
+    apply(&mut c, ProjectOp::SetClipPlayback { clip_id, playback });
+    let snapshot = freeze(&c, &root);
+    stems[0].expect_pcm = Some(Box::new(|planes| {
+        planes.len() == 2
+            && planes.iter().enumerate().all(|(channel, plane)| {
+                plane.len() == 508
+                    && plane.iter().enumerate().all(|(frame, sample)| {
+                        let expected = if frame < 499 {
+                            fixture_sample_f32(channel, 10 + (frame + 13) % 3)
+                        } else {
+                            0.0
+                        };
+                        sample.to_bits() == expected.to_bits()
+                    })
+            })
+    }));
+    let receipt = export_stems(
+        &snapshot,
+        StemSet::freeze(&snapshot, req, stems),
+        &ExportJob::new(),
+        None,
+    )
+    .unwrap();
+    assert!(receipt.complete());
+    assert_eq!(receipt.frames, 508);
+    assert_eq!(*c.live(), snapshot.project);
+    assert_eq!(c.live_revision(), snapshot.ids.live_revision);
 }
 
 #[test]
