@@ -482,9 +482,10 @@ run = 'cargo build -p synvelis-app --features native --bin synvelis-native --loc
 env = { CARGO_INCREMENTAL = '{% if env.MISE_ENV is defined and env.MISE_ENV == "ci" %}0{% else %}{{ env.CARGO_INCREMENTAL | default(value="1") }}{% endif %}' }
 
 [tasks.run-app-native]
+alias = ["dev-ui"]
 description = "synvelis-native 実窓起動(GPUI;mount/close の手動・実機検証入口)"
 depends = ["build-app-native"]
-run = "cargo run -p synvelis-app --features native --bin synvelis-native --locked"
+run = "cargo run -p synvelis-app --features native --bin synvelis-native --locked --"
 
 # synvelis-app `gpui-test` feature lane (SV-GUI-03 slice 5,
 # synvelis#112 AC5)。Fake/GPUI parity の GPUI-simulated scenario
@@ -545,10 +546,6 @@ run = [
   "cargo run -p synvelis-app --features uitest --bin syn-ctl --locked -- doctor --out evidence/sv600/syn-ctl-doctor.json",
   "cargo run -p synvelis-app --features uitest --bin syn-ctl --locked -- doctor --transport tcp --out evidence/sv600/syn-ctl-doctor-tcp.json",
 ]
-
-[tasks.dev-ui]
-description = "開発用のSynvelis GPUI版を起動"
-depends = ["run-app-native"]
 
 [tasks.build-app]
 description = "Synvelis GPUI版をリリースビルド"

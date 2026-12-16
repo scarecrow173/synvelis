@@ -12,9 +12,8 @@
 //! app is sealed; the logical `view_id` is the persisted identity,
 //! never the epoch.
 //!
-//! Startup installs the
-//! process-global logging subscriber first (SYN-OBS-01), then compose
-//! the app, open the main window through the driver, and run the loop.
+//! Startup installs the process-global logging subscriber first. Then it
+//! composes the app, opens the main native window, and runs the event loop.
 //! The driver's `WindowCapabilities` snapshot is logged verbatim —
 //! `ime` stays `Unsupported` (Issue #389 owner) and
 //! `native_surface_slot` reports the real backend availability; the
