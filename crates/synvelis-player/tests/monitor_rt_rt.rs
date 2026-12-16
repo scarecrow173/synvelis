@@ -212,7 +212,7 @@ fn plane(base: f32) -> Vec<Vec<f32>> {
         .collect()
 }
 
-fn fixture() -> (GraphRuntime, Drive, MonitorRtControl) {
+fn fixture(click: bool) -> (GraphRuntime, Drive, MonitorRtControl) {
     let (node, mut control) = MonitorRtNode::new(MonitorRtNodeConfig {
         format: fmt(),
         max_block_frames: 256,
@@ -227,7 +227,31 @@ fn fixture() -> (GraphRuntime, Drive, MonitorRtControl) {
         MonitorRtSegment::new(0, 64, MonitorRoute::Input),
         MonitorRtSegment::new(64, u32::try_from(FRAMES).unwrap(), MonitorRoute::Playback),
     ];
+    if click {
+        use synvelis_player::monitor_rt::cue::CuePlan;
+        use synvelis_project::{MusicalTick, TempoMapData};
+        let playback = CuePlan::prepare(
+            1,
+            &TempoMapData::default(),
+            48_000,
+            MusicalTick::ZERO..MusicalTick::new(5),
+        )
+        .unwrap()
+        .start(0, true, 0, Some(48_000))
+        .unwrap();
+        control.arm_click(playback).unwrap();
+    }
     for sequence in 0..(WARM_BLOCKS + MEASURED_BLOCKS) {
+        if click {
+            control
+                .push_click_tile(
+                    u64::try_from(sequence).unwrap(),
+                    u32::try_from(FRAMES).unwrap(),
+                    &segments,
+                )
+                .unwrap();
+            continue;
+        }
         control
             .push_tile(
                 u64::try_from(sequence).unwrap(),
@@ -251,7 +275,13 @@ fn fixture() -> (GraphRuntime, Drive, MonitorRtControl) {
 
 #[test]
 fn rt_monitor_node_process_hot_path_alloc_free() {
-    let (_runtime, mut drive, control) = fixture();
+    let plain = measured(false);
+    let clicked = measured(true);
+    assert_ne!(plain.to_bits(), clicked.to_bits());
+}
+
+fn measured(click: bool) -> f32 {
+    let (_runtime, mut drive, control) = fixture(click);
 
     // First-touch activation, schedule ordering, slot configuration and
     // immutable-borrow paths are warm before measurement.
@@ -295,4 +325,5 @@ fn rt_monitor_node_process_hot_path_alloc_free() {
     assert!(observed_crossfade.is_finite() && observed_crossfade != 0.0);
     assert_eq!(status.input_missing_blocks(), 0);
     assert_eq!(status.schedule_contract_violations(), 0);
+    observed_head
 }
