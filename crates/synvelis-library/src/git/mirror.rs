@@ -48,12 +48,10 @@ pub enum GitObjectFormat {
 }
 
 impl GitObjectFormat {
-    /// Expected hex length of an object id.
-    #[must_use]
-    pub(crate) const fn oid_len(self) -> usize {
+    const fn vcs_format(self) -> synvelis_project::vcs::VcsObjectFormat {
         match self {
-            Self::Sha1 => 40,
-            Self::Sha256 => 64,
+            Self::Sha1 => synvelis_project::vcs::VcsObjectFormat::Sha1,
+            Self::Sha256 => synvelis_project::vcs::VcsObjectFormat::Sha256,
         }
     }
 
@@ -404,7 +402,7 @@ impl GitMirror {
     /// Validates an object id against the detected format.
     fn validate_oid(&self, oid: &str) -> Result<(), ProviderError> {
         let format = self.object_format().unwrap_or(GitObjectFormat::Sha1);
-        let ok = oid.len() == format.oid_len() && oid.bytes().all(|b| b.is_ascii_hexdigit());
+        let ok = format.vcs_format().is_hex_oid(oid);
         if ok {
             Ok(())
         } else {

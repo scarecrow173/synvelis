@@ -6,6 +6,7 @@
 use std::collections::BTreeSet;
 
 use ruviform_ui::UiError;
+use ruviform_ui::ipc::Event;
 use ruviform_ui::window::{CloseDecision, MonitorInfo, WindowConfig, WindowHandle, WindowId};
 
 /// Deterministic fake multi-window host.
@@ -16,8 +17,8 @@ pub struct FakeWindowHost {
     /// When set, `create_window` fails with this error once cleared or
     /// while `true` — set to `true` for permanent failure injection.
     pub fail_create: bool,
-    /// `eval` calls, in order.
-    pub evals: Vec<(WindowId, String)>,
+    /// Typed events delivered to live windows, in order.
+    pub events: Vec<(WindowId, Event)>,
     /// `resize` calls, in order.
     pub resizes: Vec<(WindowId, u32, u32)>,
     /// `focus` calls, in order.
@@ -46,8 +47,10 @@ impl FakeWindowHost {
 }
 
 impl WindowHandle for FakeWindowHost {
-    fn eval(&mut self, window: WindowId, script: &str) {
-        self.evals.push((window, script.to_string()));
+    fn post_event(&mut self, window: WindowId, event: &Event) {
+        if self.live.contains(&window) {
+            self.events.push((window, event.clone()));
+        }
     }
 
     fn resize(&mut self, window: WindowId, width: u32, height: u32) -> Result<(), UiError> {
