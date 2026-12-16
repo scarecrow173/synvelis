@@ -5,7 +5,7 @@ use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use ruviform_ui::behavior::CommandPhase;
 use ruviform_ui::view::ComponentKey;
-use ruviform_ui::{BackendReport, LogicalSize, WindowDriver, WindowId, WindowSpec};
+use ruviform_ui::{BackendReport, LogicalSize, WindowId, WindowSpec};
 use ruviform_ui_gpui::{DrawnPlan, GpuiObserver, SimulatedInput, ViewMount};
 use ruviform_ui_test::{ScenarioTarget, TestApp};
 use synvelis_app::uitest::SynvelisTestApp;

@@ -931,7 +931,17 @@ fn gpui_script_editor_draft_commits_only_through_owner_and_matching_revision() {
     fixture.settle_action();
     let intents = fixture.gui.drain_intents();
     assert_eq!(intents.len(), 1);
-    let payload = &intents[0].params["intent"]["params"];
+    let CommandIntent::Action {
+        target: command_target,
+        action,
+        params: Some(payload),
+        ..
+    } = &intents[0].intent
+    else {
+        panic!("expected a versioned text commit action");
+    };
+    assert_eq!(command_target, "svscript.editor");
+    assert_eq!(action, "commit-source");
     assert_eq!(payload["text"], "x\ny");
     assert_eq!(payload["document_id"], view_id);
     assert!(drawn_label(&fixture.gui, window, KEY_SCRIPT_STATUS).contains("rev 1"));
