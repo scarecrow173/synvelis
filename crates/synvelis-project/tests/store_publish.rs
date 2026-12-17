@@ -48,6 +48,28 @@ fn bundle(tag: &str) -> (BundleGuard, PathBuf, DirectoryBundleStore) {
     (BundleGuard(dir.clone()), dir, store)
 }
 
+#[test]
+fn opening_existing_never_creates_a_root_or_repairs_an_incomplete_layout() {
+    let root = workdir("existing-only");
+    let _cleanup = BundleGuard(root.clone());
+    assert!(DirectoryBundleStore::open_existing(&root).is_err());
+    assert!(!root.exists());
+
+    fs::create_dir(&root).unwrap();
+    assert!(DirectoryBundleStore::open_existing(&root).is_err());
+    let snapshots = root.join("snapshots");
+    assert!(!snapshots.exists());
+    fs::write(&snapshots, b"not a directory").unwrap();
+    assert!(DirectoryBundleStore::open_existing(&root).is_err());
+    assert_eq!(fs::read(&snapshots).unwrap(), b"not a directory");
+
+    fs::remove_file(&snapshots).unwrap();
+    fs::create_dir(&snapshots).unwrap();
+    let store = DirectoryBundleStore::open_existing(&root).unwrap();
+    assert_eq!(store.head().unwrap(), None);
+    assert_eq!(fs::read_dir(snapshots).unwrap().count(), 0);
+}
+
 // E1 (Rule 2, 7): two saves publish both immutable snapshots and
 // repoint HEAD to the newest — the HEAD file holds the name verbatim.
 #[test]
