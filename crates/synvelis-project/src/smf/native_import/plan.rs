@@ -4,7 +4,7 @@
 //! construct a source, or queue playback. The owning session must still
 //! authorize any future apply against its current controller.
 
-use std::fmt;
+use std::{fmt, io};
 
 use crate::{
     ContentDigest, MediaTimeValue, MusicalTick, ProjectController, ProjectId, ProjectPpqn,
@@ -12,7 +12,10 @@ use crate::{
 };
 
 use super::super::native_preview::NativeSmfSelection;
-use super::{NativeSmfImportOrigin, NativeSmfPrepareError, PreparedNativeSmfImport};
+use super::{
+    MAX_NATIVE_SMF_IMPORT_BYTES, NativeSmfImportOrigin, NativeSmfPrepareError,
+    PreparedNativeSmfImport,
+};
 
 /// The explicitly entered placement origin. Project PPQN must come from
 /// the live Project; callers cannot supply a substitute.
@@ -52,6 +55,8 @@ pub enum NativeSmfProjectPlanError {
     Snapshot(SnapshotError),
     /// The bounded native SMF preparation refused the source or placement.
     Prepare(NativeSmfPrepareError),
+    /// The input stream failed before its end could be established.
+    Read(io::ErrorKind),
     /// The envelope no longer matches, even though its numeric revision may.
     BasisChanged {
         /// Exact envelope digest observed by preparation.
@@ -72,6 +77,7 @@ impl fmt::Display for NativeSmfProjectPlanError {
             }
             Self::Snapshot(error) => fmt::Display::fmt(error, f),
             Self::Prepare(error) => fmt::Display::fmt(error, f),
+            Self::Read(kind) => write!(f, "could not read native SMF: {kind}"),
             Self::BasisChanged { .. } => f.write_str("native SMF plan Project basis changed"),
         }
     }
@@ -141,6 +147,46 @@ impl NativeSmfProjectPlan {
             prepared,
             basis,
         })
+    }
+
+    /// Prepare a file or other synchronous reader without trusting its reported length.
+    ///
+    /// Reads at most [`MAX_NATIVE_SMF_IMPORT_BYTES`] plus one sentinel byte from
+    /// the supplied reader. The sentinel distinguishes an exact-size file from
+    /// an oversized one. Reads can block; cancellation is checked between reads.
+    ///
+    /// # Errors
+    /// Returns the same target, size, codec and placement refusals as
+    /// [`Self::prepare`]. A non-interrupted I/O error, even after a complete
+    /// SMF prefix, yields no plan. An already stale or cancelled target is
+    /// rejected before reading the source.
+    pub fn prepare_from_reader(
+        controller: &ProjectController,
+        resolver: &SnapshotResolver,
+        intent: NativeSmfProjectIntent,
+        mut source: impl io::Read,
+        cancel: &SnapshotCancel,
+    ) -> Result<Self, NativeSmfProjectPlanError> {
+        check_target(controller, intent, cancel)?;
+        let mut original = Vec::new();
+        let mut chunk = [0; 8192];
+        while original.len() <= MAX_NATIVE_SMF_IMPORT_BYTES {
+            if cancel.is_cancelled() {
+                return Err(NativeSmfProjectPlanError::Snapshot(
+                    SnapshotError::Cancelled,
+                ));
+            }
+            let want = chunk
+                .len()
+                .min(MAX_NATIVE_SMF_IMPORT_BYTES + 1 - original.len());
+            match source.read(&mut chunk[..want]) {
+                Ok(0) => break,
+                Ok(n) => original.extend_from_slice(&chunk[..n]),
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(e) => return Err(NativeSmfProjectPlanError::Read(e.kind())),
+            }
+        }
+        Self::prepare(controller, resolver, intent, original, cancel)
     }
 
     /// Exact native contract and original all-track bytes, with no write authority.
