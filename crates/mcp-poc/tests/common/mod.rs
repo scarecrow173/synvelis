@@ -10,6 +10,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+mod startup;
+
 use serde_json::{Value, json};
 
 pub const BIN: &str = env!("CARGO_BIN_EXE_mcp-poc");
@@ -171,12 +173,19 @@ impl Server {
         let stdin: ChildStdin = child.stdin.take().expect("stdin pipe");
         let stdout: ChildStdout = child.stdout.take().expect("stdout pipe");
         let stderr: ChildStderr = child.stderr.take().expect("stderr pipe");
-        let port = match wait_control_port(stderr) {
+        let port = match startup::wait_control_port(stderr) {
             Ok(port) => port,
             Err(message) => {
+                // Observe before cleanup: a status caused by our own kill is
+                // not evidence that the child exited during startup.
+                let state = match child.try_wait() {
+                    Ok(Some(status)) => format!("exited ({status})"),
+                    Ok(None) => "not yet exited".into(),
+                    Err(error) => format!("status unavailable ({})", error.kind()),
+                };
                 let _ = child.kill();
                 let _ = child.wait();
-                panic!("{message}");
+                panic!("{message}; child before cleanup: {state}");
             }
         };
         Self {
@@ -201,35 +210,6 @@ impl Server {
             reader: BufReader::new(Box::new(read)),
             next_id: 0,
         }
-    }
-}
-
-/// Reads the control listener's bound port from the child's stderr —
-/// `serve` reports `control-port=<bound>` once the socket is bound.
-/// The pipe keeps draining to EOF on a thread so a panicking session
-/// thread can never wedge the child on a full stderr buffer.
-fn wait_control_port(stderr: ChildStderr) -> Result<u16, String> {
-    let (tx, rx) = std::sync::mpsc::channel();
-    let log = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-    let sink = log.clone();
-    std::thread::spawn(move || {
-        for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-            if let Some(port) = line.strip_prefix("control-port=") {
-                let _ = tx.send(port.parse::<u16>());
-            }
-            sink.lock().expect("stderr log").push(line);
-        }
-    });
-    match rx.recv_timeout(std::time::Duration::from_secs(30)) {
-        Ok(Ok(port)) => Ok(port),
-        Ok(Err(_)) => Err("mcp-poc reported an unparsable control port".to_owned()),
-        Err(
-            std::sync::mpsc::RecvTimeoutError::Timeout
-            | std::sync::mpsc::RecvTimeoutError::Disconnected,
-        ) => Err(format!(
-            "mcp-poc never reported its control port — stderr: {}",
-            log.lock().expect("stderr log").join(" | ")
-        )),
     }
 }
 
