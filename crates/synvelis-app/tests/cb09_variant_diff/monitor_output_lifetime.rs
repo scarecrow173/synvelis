@@ -1,0 +1,300 @@
+//! Prepared source lifetime through the real App composition and monitor ops.
+
+use ruviform_audio_core::{AudioFormat, ChannelLayout, SampleFormat, SampleRate};
+use serde_json::json;
+use synvelis_app::monitoring::audition_source::{
+    AuditionSourceRefusal, AuditionSourceRequest, PreparedAuditionSource, TrustedAuditionPcm,
+    canonical_audition_pcm_sha256,
+};
+use synvelis_player::{
+    MonitorRoute, MonitorRtNodeConfig, MonitorRtSchedule, MonitorRtSegment,
+    monitor_rt::output::MonitorOutputCallback,
+};
+use synvelis_project::{
+    ClockEpochId, ContentDigest, ProjectId, ProjectOp,
+    variant::{
+        AlignmentPolicy, CompareSide, ComparisonOrchestrator, ComparisonSession, MonitoringPolicy,
+        SessionOptions, SignalAlignment,
+        match_audition::{MatchKey, MonitorWindow},
+    },
+};
+
+use super::{DiffFixture, DirectoryBranchContentStore, SnapshotCancel, apply_op, fixture};
+
+const FRAMES: usize = 128;
+
+fn configuration() -> MonitorRtNodeConfig {
+    MonitorRtNodeConfig {
+        format: AudioFormat {
+            sample_rate: SampleRate::new(48_000).unwrap(),
+            layout: ChannelLayout::Stereo,
+            sample_format: SampleFormat::F32,
+        },
+        max_block_frames: FRAMES,
+        ramp_frames: 0,
+        control_capacity: 4,
+    }
+}
+
+fn start(f: &mut DiffFixture, clock: ClockEpochId) {
+    f.app
+        .op_monitoring_session(&json!({
+            "action": "start", "transport_start":0, "stop":3840,
+            "sample_rate":48000, "clock_epoch":clock.to_tagged(),
+        }))
+        .unwrap();
+    f.app
+        .op_monitoring_transport(&json!({"action":"play"}))
+        .unwrap();
+}
+
+fn setup(f: &mut DiffFixture) -> (ClockEpochId, MonitorOutputCallback) {
+    apply_op(
+        &mut f.app,
+        ProjectOp::RegisterClockEpoch {
+            description: "audition source lifetime".into(),
+        },
+    );
+    let project = f.app.workspace().session().project();
+    let clock = *project.clock_epochs.keys().next().unwrap();
+    let track = *project.tracks.keys().next().unwrap();
+    apply_op(&mut f.app, ProjectOp::AddTrackStrip { track_id: track });
+    f.app
+        .op_monitoring_set(&json!({
+            "track": track.to_tagged(), "monitor":"auto", "arm":"on",
+            "input_output_ready":true,
+        }))
+        .unwrap();
+    let callback = f
+        .app
+        .install_monitor_output(clock, configuration())
+        .unwrap();
+    start(f, clock);
+    (clock, callback)
+}
+
+struct Material {
+    comparison: ComparisonSession,
+    project: ProjectId,
+    clock: ClockEpochId,
+    window: MonitorWindow,
+    samples: [Vec<f32>; 2],
+}
+
+impl Material {
+    fn new(f: &DiffFixture, clock: ClockEpochId) -> Self {
+        let store = DirectoryBranchContentStore::new(f.bundle.join("branch-content"));
+        let orchestrator = ComparisonOrchestrator::new(4);
+        let project = f.app.workspace().session().project();
+        let [left, right] = [f.adopted, f.candidate].map(|side| {
+            orchestrator
+                .pin_branch(project, &store, f.variant_set, side)
+                .unwrap()
+        });
+        let options = SessionOptions {
+            alignment: AlignmentPolicy::Aligned,
+            monitor: MonitoringPolicy {
+                level_match: true,
+                ..MonitoringPolicy::default()
+            },
+            ..SessionOptions::default()
+        };
+        let comparison = orchestrator
+            .open_session(
+                project,
+                &store,
+                left,
+                right,
+                f.app.workspace().session().revision(),
+                &options,
+                None,
+                &SnapshotCancel::new(),
+            )
+            .unwrap();
+        let a: Vec<_> = (0..96_000)
+            .map(|frame| {
+                0.125
+                    * (std::f32::consts::TAU * f32::from(u8::try_from(frame % 48).unwrap()) / 48.0)
+                        .sin()
+            })
+            .collect();
+        let b = a.iter().map(|sample| 0.5 * sample).collect();
+        Self {
+            comparison,
+            project: project.project_id,
+            clock,
+            window: MonitorWindow {
+                start: Some(0),
+                frames: 96_000,
+                rate: configuration().format.sample_rate,
+                layout: ChannelLayout::Stereo,
+            },
+            samples: [a, b],
+        }
+    }
+
+    fn planes(&self) -> [TrustedAuditionPcm<'_>; 2] {
+        std::array::from_fn(|i| {
+            let stereo = [self.samples[i].as_slice(); 2];
+            TrustedAuditionPcm {
+                project: self.project,
+                clock: self.clock,
+                branch: [&self.comparison.left, &self.comparison.right][i],
+                revision: self.comparison.pinned_context.project_revision,
+                window: self.window,
+                render: ContentDigest::sha256(if i == 0 { b"A" } else { b"B" }),
+                pcm_sha256: canonical_audition_pcm_sha256(self.window, stereo).unwrap(),
+                stereo,
+            }
+        })
+    }
+
+    fn prepare_on(
+        &self,
+        f: &DiffFixture,
+        clock: ClockEpochId,
+    ) -> Result<PreparedAuditionSource, AuditionSourceRefusal> {
+        f.app.prepare_monitor_audition_source(
+            &AuditionSourceRequest {
+                comparison: &self.comparison,
+                window: self.window,
+                clock,
+                alignment: SignalAlignment::Aligned,
+                side: CompareSide::Left,
+            },
+            &self.planes(),
+        )
+    }
+
+    fn prepare(&self, f: &DiffFixture) -> PreparedAuditionSource {
+        self.prepare_on(f, self.clock).unwrap()
+    }
+
+    fn current(&self, prepared: &PreparedAuditionSource) -> bool {
+        let sources = self.planes();
+        let key = MatchKey::from_session(&self.comparison, self.window).unwrap();
+        prepared.matches_preparation(
+            &key,
+            self.project,
+            self.clock,
+            configuration().format,
+            sources.each_ref().map(|source| source.render),
+            sources.each_ref().map(|source| source.pcm_sha256),
+        )
+    }
+}
+
+#[test]
+fn prepared_app_audition_expires_on_equal_position_seek_pause_stop_and_rebind() {
+    let mut f = fixture();
+    let (clock, _) = setup(&mut f);
+    let material = Material::new(&f, clock);
+    let first = material.prepare(&f);
+    assert!(material.current(&first));
+    assert!(
+        f.app
+            .op_monitoring_transport(&json!({"action":"seek"}))
+            .is_err()
+    );
+    // The active binding cannot be overwritten even with the same format.
+    assert!(
+        f.app
+            .install_monitor_output(clock, configuration())
+            .is_err()
+    );
+    let foreign_clock = ClockEpochId::new(clock.raw().checked_add(1).unwrap());
+    assert_eq!(
+        material.prepare_on(&f, foreign_clock).err(),
+        Some(AuditionSourceRefusal::Stale)
+    );
+    assert_eq!(f.app.op_monitoring_state()["session"]["position"], 0);
+    assert!(material.current(&first), "refused actions retire nothing");
+
+    for transport in [
+        json!({"action":"seek","position":0}),
+        json!({"action":"pause"}),
+        json!({"action":"stop"}),
+    ] {
+        let before = material.prepare(&f);
+        assert!(material.current(&before));
+        f.app.op_monitoring_transport(&transport).unwrap();
+        f.app
+            .op_monitoring_transport(&json!({"action":"play"}))
+            .unwrap();
+        assert!(
+            !material.current(&before),
+            "rearm may not revive old material"
+        );
+    }
+    assert!(!material.current(&first));
+
+    let before_session_end = material.prepare(&f);
+    f.app
+        .op_monitoring_session(&json!({"action":"stop"}))
+        .unwrap();
+    start(&mut f, clock);
+    assert!(!material.current(&before_session_end));
+
+    let before_rebind = material.prepare(&f);
+    f.app.detach_monitor_output();
+    assert!(!material.current(&before_rebind));
+    f.app
+        .op_monitoring_session(&json!({"action":"stop"}))
+        .unwrap();
+    f.app
+        .install_monitor_output(clock, configuration())
+        .unwrap();
+    start(&mut f, clock);
+    assert!(!material.current(&before_rebind));
+    assert!(material.current(&material.prepare(&f)));
+    assert_eq!(
+        f.app.workspace().session().revision(),
+        material.comparison.pinned_context.project_revision
+    );
+    let bundle = f.bundle.clone();
+    drop(f);
+    std::fs::remove_dir_all(bundle).unwrap();
+}
+
+#[test]
+fn prepared_audition_lifetime_retirement_preserves_queued_plain_monitor_pcm() {
+    let mut f = fixture();
+    let (clock, mut callback) = setup(&mut f);
+    let material = Material::new(&f, clock);
+    let prepared = material.prepare(&f);
+    let frames = u32::try_from(FRAMES).unwrap();
+    let route = MonitorRtSchedule::tile(
+        0,
+        frames,
+        &[MonitorRtSegment::new(0, frames, MonitorRoute::Playback)],
+        FRAMES,
+    )
+    .unwrap();
+    f.app.queue_monitor_output(clock, 0, route).unwrap();
+    f.app
+        .op_monitoring_transport(&json!({"action":"pause"}))
+        .unwrap();
+    assert!(!material.current(&prepared));
+
+    let master = [[0.25_f32; FRAMES], [-0.125_f32; FRAMES]];
+    let capture = [[0.75_f32; FRAMES], [-0.5_f32; FRAMES]];
+    let mut out = [[0.0_f32; FRAMES]; 2];
+    let [left, right] = &mut out;
+    callback
+        .process(
+            &master.each_ref().map(<[f32; FRAMES]>::as_slice),
+            &capture.each_ref().map(<[f32; FRAMES]>::as_slice),
+            &mut [left, right],
+        )
+        .unwrap();
+    assert_eq!(
+        out.map(|plane| plane.map(f32::to_bits)),
+        master.map(|plane| plane.map(f32::to_bits))
+    );
+    assert_eq!(master, [[0.25; FRAMES], [-0.125; FRAMES]]);
+    assert_eq!(capture, [[0.75; FRAMES], [-0.5; FRAMES]]);
+    let bundle = f.bundle.clone();
+    drop(callback);
+    drop(f);
+    std::fs::remove_dir_all(bundle).unwrap();
+}

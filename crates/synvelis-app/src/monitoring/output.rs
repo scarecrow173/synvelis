@@ -2,7 +2,7 @@
 //! session commands. The driver remains the source of block clock and
 //! validated monitor-route tiles; no audio backend is selected here.
 
-use std::ops::Range;
+use std::{cell::OnceCell, ops::Range};
 
 use ruviform_audio_core::AudioFormat;
 
@@ -11,7 +11,8 @@ use synvelis_player::{
     monitor_rt::{
         cue::{CueError, CuePlan},
         output::{
-            MonitorOutputCallback, MonitorOutputControl, MonitorOutputError, prepare_monitor_output,
+            MonitorAuditionBasis, MonitorAuditionPermit, MonitorOutputCallback,
+            MonitorOutputControl, MonitorOutputError, prepare_monitor_output,
         },
     },
 };
@@ -79,17 +80,29 @@ pub(super) struct OutputBinding {
     control: MonitorOutputControl,
     last_epoch: u64,
     armed: Option<Arm>,
+    audition_lifetime: OnceCell<MonitorAuditionBasis>,
     needs_reanchor: bool,
     pub(super) unavailable: Option<CueError>,
 }
 
 impl Drop for OutputBinding {
     fn drop(&mut self) {
+        self.retire_audition_lifetime();
         self.retire_cue();
     }
 }
 
 impl OutputBinding {
+    fn audition_permit(&self) -> MonitorAuditionPermit {
+        self.audition_lifetime
+            .get_or_init(MonitorAuditionBasis::default)
+            .permit()
+    }
+
+    pub(super) fn retire_audition_lifetime(&mut self) {
+        drop(self.audition_lifetime.take());
+    }
+
     pub(super) fn retire_cue(&mut self) {
         self.control.schedule().stop_click();
         self.armed = None;
@@ -382,7 +395,7 @@ impl SynvelisApp {
         }
         let key = MatchKey::from_session(request.comparison, request.window)
             .map_err(AuditionSourceRefusal::Match)?;
-        prepare_source(
+        let prepared = prepare_source(
             AuditionSourceContext {
                 project: controller.live().project_id,
                 revision: controller.live_revision(),
@@ -393,7 +406,8 @@ impl SynvelisApp {
             sides,
             request.side,
             request.alignment,
-        )
+        )?;
+        Ok(prepared.bind_output_lifetime(output.audition_permit()))
     }
 }
 
@@ -430,6 +444,7 @@ impl SynvelisApp {
             control,
             last_epoch: 0,
             armed: None,
+            audition_lifetime: OnceCell::new(),
             needs_reanchor: false,
             unavailable: None,
         });

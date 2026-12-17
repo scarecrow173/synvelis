@@ -311,6 +311,14 @@ impl MonitorUxState {
             .session
             .as_mut()
             .ok_or_else(|| "no active monitor session".to_owned())?;
+        if action == MonitorTransportAction::Seek && position.is_none() {
+            return Err("params.position (tick) required for seek".to_owned());
+        }
+        if action != MonitorTransportAction::Play
+            && let Some(output) = &mut self.output
+        {
+            output.retire_audition_lifetime();
+        }
         match action {
             MonitorTransportAction::Play => {
                 session.paused = false;
@@ -327,8 +335,9 @@ impl MonitorUxState {
                 session.paused = false;
             }
             MonitorTransportAction::Seek => {
-                session.position = position
-                    .ok_or_else(|| "params.position (tick) required for seek".to_owned())?;
+                if let Some(position) = position {
+                    session.position = position;
+                }
             }
         }
         if action != MonitorTransportAction::Play
@@ -462,6 +471,7 @@ impl MonitorUxState {
     /// session 観測 overlay・latency 注入も保持される。
     pub fn stop_session(&mut self) {
         if let Some(output) = &mut self.output {
+            output.retire_audition_lifetime();
             output.retire_cue();
         }
         self.session = None;

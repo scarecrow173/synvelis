@@ -636,3 +636,6 @@ fn cb09_app_project_switch_clears_variant_diff_state() {
         "missing evidence must degrade honestly, got: {spec_b}"
     );
 }
+
+#[path = "cb09_variant_diff/monitor_output_lifetime.rs"]
+mod monitor_output_lifetime;
