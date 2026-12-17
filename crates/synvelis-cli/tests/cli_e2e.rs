@@ -1327,3 +1327,6 @@ fn session_credential_path_reports_unsupported() {
     ]);
     assert_eq!(exit_code(&out), 5, "--session must report Unsupported");
 }
+
+#[path = "cli_e2e/native_smf.rs"]
+mod native_smf;

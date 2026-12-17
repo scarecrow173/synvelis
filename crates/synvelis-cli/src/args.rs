@@ -22,6 +22,7 @@
 //!   workflow run   --file <path> --project <path>
 //!   script analyze --file <path> [--cursor <byte-offset>]
 //!   project info   --project <path>
+//!   project preview-native-smf --project <path> --selection <selection> --origin <origin> < song.mid
 //!   render         --project <path> --output <path>
 //!   session issue [--ttl-ms <ms>] [--user <id>]
 //!   session list
@@ -196,6 +197,13 @@ pub enum Command {
     },
     /// `project info`.
     ProjectInfo,
+    /// Read native SMF bytes from stdin and preview against a saved Project.
+    PreviewNativeSmf {
+        /// Synchronous tracks or one explicitly selected independent sequence.
+        selection: synvelis_project::smf::native_preview::NativeSmfSelection,
+        /// Absolute media origin or signed tick on the loaded Project grid.
+        origin: synvelis_project::smf::native_import::NativeSmfProjectOrigin,
+    },
     /// `render --output <path>`.
     Render {
         /// Output media path.
@@ -253,6 +261,8 @@ const COMMAND_VALUE_FLAGS: &[&str] = &[
     "inputs",
     "inputs-file",
     "cursor",
+    "selection",
+    "origin",
     "ttl-ms",
     "user",
     "message",
@@ -732,9 +742,18 @@ fn parse_project(
             take_flags(flags, &[])?;
             Ok(Command::ProjectInfo)
         }
+        Some("preview-native-smf") => {
+            if positionals.len() != 2 {
+                return Err(CliError::Usage(
+                    "preview-native-smf reads SMF bytes from stdin".into(),
+                ));
+            }
+            take_flags(flags, &["selection", "origin"])?;
+            crate::native_smf::command(flag_value(flags, "selection"), flag_value(flags, "origin"))
+        }
         Some(other) => Err(CliError::Usage(format!("unknown project '{other}'"))),
         None => Err(CliError::Usage(
-            "project requires a subcommand (info)".to_owned(),
+            "project requires a subcommand (info|preview-native-smf)".to_owned(),
         )),
     }
 }
