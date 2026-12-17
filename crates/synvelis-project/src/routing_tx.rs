@@ -114,7 +114,8 @@ pub enum ConnectionRef {
 /// A semantic-port target. `StripMain` resolves a strip's unique
 /// main-role port by direction; `ProcessorPort` resolves a processor's
 /// unique (role, direction) port — the way a gesture names a sidechain
-/// input without knowing the stable ID.
+/// input without knowing the stable ID. If several ports match, the
+/// gesture must supply its exact stable ID with [`PortRef::Existing`].
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum PortRef {
@@ -131,7 +132,7 @@ pub enum PortRef {
     ProcessorPort {
         /// Owning processor.
         processor: ProcessorId,
-        /// Port role (`Sidechain` selects the key input).
+        /// Port role (`Sidechain` selects a key input when there is only one).
         role: PortRole,
         /// Port direction.
         direction: PortDirection,
@@ -714,20 +715,29 @@ impl Staging {
                     .ok_or_else(|| RoutingEditError::DanglingReference {
                         detail: format!("processor {processor} does not exist"),
                     })?;
-                proc_ref
-                    .port_ids
-                    .iter()
-                    .find(|id| {
-                        self.project
-                            .routing
-                            .ports
-                            .get(id)
-                            .is_some_and(|p| p.role == *role && p.direction == *direction)
-                    })
-                    .copied()
-                    .ok_or_else(|| RoutingEditError::UnresolvedReference {
-                        detail: format!("processor {processor} has no {role:?} {direction:?} port"),
-                    })
+                let mut matches = proc_ref.port_ids.iter().copied().filter(|id| {
+                    self.project
+                        .routing
+                        .ports
+                        .get(id)
+                        .is_some_and(|p| p.role == *role && p.direction == *direction)
+                });
+                let first =
+                    matches
+                        .next()
+                        .ok_or_else(|| RoutingEditError::UnresolvedReference {
+                            detail: format!(
+                                "processor {processor} has no {role:?} {direction:?} port"
+                            ),
+                        })?;
+                if matches.next().is_some() {
+                    return Err(RoutingEditError::UnresolvedReference {
+                        detail: format!(
+                            "ambiguous {role:?} {direction:?} port on processor {processor}; select an exact port ID"
+                        ),
+                    });
+                }
+                Ok(first)
             }
         }
     }
