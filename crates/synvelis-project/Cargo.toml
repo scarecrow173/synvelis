@@ -13,6 +13,7 @@ serde.workspace = true
 serde_json.workspace = true
 ruviform-audio-core.workspace = true
 ruviform-audio-analysis = { git = "https://github.com/scarecrow173/ruviform.git" }
+ruviform-dsp = { git = "https://github.com/scarecrow173/ruviform.git" }
 ruviform-graph.workspace = true
 ruviform-io-file.workspace = true
 ruviform-io-smf.workspace = true

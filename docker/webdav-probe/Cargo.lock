@@ -1421,7 +1421,7 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 [[package]]
 name = "ruviform-audio"
 version = "0.1.0"
-source = "git+https://github.com/scarecrow173/ruviform.git#1fd369a85a2c30eb5c397f819c25aa022bfc8acd"
+source = "git+https://github.com/scarecrow173/ruviform.git#fd7a9b0f85539ba4636bb00f3acf7eb02daa2367"
 dependencies = [
  "ruviform-audio-analysis",
  "ruviform-audio-core",
@@ -1438,7 +1438,7 @@ dependencies = [
 [[package]]
 name = "ruviform-audio-analysis"
 version = "0.1.0"
-source = "git+https://github.com/scarecrow173/ruviform.git#1fd369a85a2c30eb5c397f819c25aa022bfc8acd"
+source = "git+https://github.com/scarecrow173/ruviform.git#fd7a9b0f85539ba4636bb00f3acf7eb02daa2367"
 dependencies = [
  "ruviform-audio-core",
  "ruviform-dsp",
@@ -1448,7 +1448,7 @@ dependencies = [
 [[package]]
 name = "ruviform-audio-core"
 version = "0.1.0"
-source = "git+https://github.com/scarecrow173/ruviform.git#1fd369a85a2c30eb5c397f819c25aa022bfc8acd"
+source = "git+https://github.com/scarecrow173/ruviform.git#fd7a9b0f85539ba4636bb00f3acf7eb02daa2367"
 dependencies = [
  "ruviform-media-core",
 ]
@@ -1456,7 +1456,7 @@ dependencies = [
 [[package]]
 name = "ruviform-audio-plugin-bridge"
 version = "0.1.0"
-source = "git+https://github.com/scarecrow173/ruviform.git#1fd369a85a2c30eb5c397f819c25aa022bfc8acd"
+source = "git+https://github.com/scarecrow173/ruviform.git#fd7a9b0f85539ba4636bb00f3acf7eb02daa2367"
 dependencies = [
  "ruviform-audio",
  "ruviform-audio-core",
@@ -1470,7 +1470,7 @@ dependencies = [
 [[package]]
 name = "ruviform-dsp"
 version = "0.1.0"
-source = "git+https://github.com/scarecrow173/ruviform.git#1fd369a85a2c30eb5c397f819c25aa022bfc8acd"
+source = "git+https://github.com/scarecrow173/ruviform.git#fd7a9b0f85539ba4636bb00f3acf7eb02daa2367"
 dependencies = [
  "ruviform-audio-core",
  "ruviform-math",
@@ -1480,7 +1480,7 @@ dependencies = [
 [[package]]
 name = "ruviform-exec"
 version = "0.1.0"
-source = "git+https://github.com/scarecrow173/ruviform.git#1fd369a85a2c30eb5c397f819c25aa022bfc8acd"
+source = "git+https://github.com/scarecrow173/ruviform.git#fd7a9b0f85539ba4636bb00f3acf7eb02daa2367"
 dependencies = [
  "audio_thread_priority",
  "ruviform-rt",
@@ -1489,7 +1489,7 @@ dependencies = [
 [[package]]
 name = "ruviform-graph"
 version = "0.1.0"
-source = "git+https://github.com/scarecrow173/ruviform.git#1fd369a85a2c30eb5c397f819c25aa022bfc8acd"
+source = "git+https://github.com/scarecrow173/ruviform.git#fd7a9b0f85539ba4636bb00f3acf7eb02daa2367"
 dependencies = [
  "ruviform-audio-core",
 ]
@@ -1497,7 +1497,7 @@ dependencies = [
 [[package]]
 name = "ruviform-io-avi"
 version = "0.1.0"
-source = "git+https://github.com/scarecrow173/ruviform.git#1fd369a85a2c30eb5c397f819c25aa022bfc8acd"
+source = "git+https://github.com/scarecrow173/ruviform.git#fd7a9b0f85539ba4636bb00f3acf7eb02daa2367"
 dependencies = [
  "ruviform-audio-core",
  "ruviform-media-core",
@@ -1508,7 +1508,7 @@ dependencies = [
 [[package]]
 name = "ruviform-io-file"
 version = "0.1.0"
-source = "git+https://github.com/scarecrow173/ruviform.git#1fd369a85a2c30eb5c397f819c25aa022bfc8acd"
+source = "git+https://github.com/scarecrow173/ruviform.git#fd7a9b0f85539ba4636bb00f3acf7eb02daa2367"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
@@ -1517,7 +1517,7 @@ dependencies = [
 [[package]]
 name = "ruviform-io-smf"
 version = "0.1.0"
-source = "git+https://github.com/scarecrow173/ruviform.git#1fd369a85a2c30eb5c397f819c25aa022bfc8acd"
+source = "git+https://github.com/scarecrow173/ruviform.git#fd7a9b0f85539ba4636bb00f3acf7eb02daa2367"
 dependencies = [
  "ruviform-media-core",
 ]
@@ -1525,7 +1525,7 @@ dependencies = [
 [[package]]
 name = "ruviform-io-symphonia"
 version = "0.1.0"
-source = "git+https://github.com/scarecrow173/ruviform.git#1fd369a85a2c30eb5c397f819c25aa022bfc8acd"
+source = "git+https://github.com/scarecrow173/ruviform.git#fd7a9b0f85539ba4636bb00f3acf7eb02daa2367"
 dependencies = [
  "ruviform-audio-core",
  "ruviform-media-core",
@@ -1536,7 +1536,7 @@ dependencies = [
 [[package]]
 name = "ruviform-io-wav"
 version = "0.1.0"
-source = "git+https://github.com/scarecrow173/ruviform.git#1fd369a85a2c30eb5c397f819c25aa022bfc8acd"
+source = "git+https://github.com/scarecrow173/ruviform.git#fd7a9b0f85539ba4636bb00f3acf7eb02daa2367"
 dependencies = [
  "ruviform-audio-core",
  "ruviform-media-core",
@@ -1546,7 +1546,7 @@ dependencies = [
 [[package]]
 name = "ruviform-math"
 version = "0.1.0"
-source = "git+https://github.com/scarecrow173/ruviform.git#1fd369a85a2c30eb5c397f819c25aa022bfc8acd"
+source = "git+https://github.com/scarecrow173/ruviform.git#fd7a9b0f85539ba4636bb00f3acf7eb02daa2367"
 dependencies = [
  "fearless_simd",
  "fearless_simd_macros",
@@ -1555,12 +1555,12 @@ dependencies = [
 [[package]]
 name = "ruviform-media-core"
 version = "0.1.0"
-source = "git+https://github.com/scarecrow173/ruviform.git#1fd369a85a2c30eb5c397f819c25aa022bfc8acd"
+source = "git+https://github.com/scarecrow173/ruviform.git#fd7a9b0f85539ba4636bb00f3acf7eb02daa2367"
 
 [[package]]
 name = "ruviform-media-io"
 version = "0.1.0"
-source = "git+https://github.com/scarecrow173/ruviform.git#1fd369a85a2c30eb5c397f819c25aa022bfc8acd"
+source = "git+https://github.com/scarecrow173/ruviform.git#fd7a9b0f85539ba4636bb00f3acf7eb02daa2367"
 dependencies = [
  "ruviform-audio-core",
  "ruviform-media-core",
@@ -1570,7 +1570,7 @@ dependencies = [
 [[package]]
 name = "ruviform-media-reader"
 version = "0.1.0"
-source = "git+https://github.com/scarecrow173/ruviform.git#1fd369a85a2c30eb5c397f819c25aa022bfc8acd"
+source = "git+https://github.com/scarecrow173/ruviform.git#fd7a9b0f85539ba4636bb00f3acf7eb02daa2367"
 dependencies = [
  "ruviform-audio-core",
  "ruviform-media-core",
@@ -1581,12 +1581,12 @@ dependencies = [
 [[package]]
 name = "ruviform-numeric"
 version = "0.1.0"
-source = "git+https://github.com/scarecrow173/ruviform.git#1fd369a85a2c30eb5c397f819c25aa022bfc8acd"
+source = "git+https://github.com/scarecrow173/ruviform.git#fd7a9b0f85539ba4636bb00f3acf7eb02daa2367"
 
 [[package]]
 name = "ruviform-observability"
 version = "0.1.0"
-source = "git+https://github.com/scarecrow173/ruviform.git#1fd369a85a2c30eb5c397f819c25aa022bfc8acd"
+source = "git+https://github.com/scarecrow173/ruviform.git#fd7a9b0f85539ba4636bb00f3acf7eb02daa2367"
 dependencies = [
  "ruviform-media-core",
  "ruviform-rt",
@@ -1598,7 +1598,7 @@ dependencies = [
 [[package]]
 name = "ruviform-plugin-clap"
 version = "0.1.0"
-source = "git+https://github.com/scarecrow173/ruviform.git#1fd369a85a2c30eb5c397f819c25aa022bfc8acd"
+source = "git+https://github.com/scarecrow173/ruviform.git#fd7a9b0f85539ba4636bb00f3acf7eb02daa2367"
 dependencies = [
  "clack-common",
  "clack-extensions",
@@ -1614,7 +1614,7 @@ dependencies = [
 [[package]]
 name = "ruviform-plugin-core"
 version = "0.1.0"
-source = "git+https://github.com/scarecrow173/ruviform.git#1fd369a85a2c30eb5c397f819c25aa022bfc8acd"
+source = "git+https://github.com/scarecrow173/ruviform.git#fd7a9b0f85539ba4636bb00f3acf7eb02daa2367"
 dependencies = [
  "ruviform-audio-core",
  "ruviform-media-core",
@@ -1624,7 +1624,7 @@ dependencies = [
 [[package]]
 name = "ruviform-plugin-export"
 version = "0.1.0"
-source = "git+https://github.com/scarecrow173/ruviform.git#1fd369a85a2c30eb5c397f819c25aa022bfc8acd"
+source = "git+https://github.com/scarecrow173/ruviform.git#fd7a9b0f85539ba4636bb00f3acf7eb02daa2367"
 dependencies = [
  "ruviform-media-core",
  "ruviform-plugin-core",
@@ -1636,7 +1636,7 @@ dependencies = [
 [[package]]
 name = "ruviform-plugin-host"
 version = "0.1.0"
-source = "git+https://github.com/scarecrow173/ruviform.git#1fd369a85a2c30eb5c397f819c25aa022bfc8acd"
+source = "git+https://github.com/scarecrow173/ruviform.git#fd7a9b0f85539ba4636bb00f3acf7eb02daa2367"
 dependencies = [
  "libc",
  "ruviform-audio-core",
@@ -1652,7 +1652,7 @@ dependencies = [
 [[package]]
 name = "ruviform-plugin-vst3"
 version = "0.1.0"
-source = "git+https://github.com/scarecrow173/ruviform.git#1fd369a85a2c30eb5c397f819c25aa022bfc8acd"
+source = "git+https://github.com/scarecrow173/ruviform.git#fd7a9b0f85539ba4636bb00f3acf7eb02daa2367"
 dependencies = [
  "libloading",
  "ruviform-audio-core",
@@ -1665,7 +1665,7 @@ dependencies = [
 [[package]]
 name = "ruviform-rt"
 version = "0.1.0"
-source = "git+https://github.com/scarecrow173/ruviform.git#1fd369a85a2c30eb5c397f819c25aa022bfc8acd"
+source = "git+https://github.com/scarecrow173/ruviform.git#fd7a9b0f85539ba4636bb00f3acf7eb02daa2367"
 dependencies = [
  "arc-swap",
  "rtrb",
@@ -1674,7 +1674,7 @@ dependencies = [
 [[package]]
 name = "ruviform-script"
 version = "0.1.0"
-source = "git+https://github.com/scarecrow173/ruviform.git#1fd369a85a2c30eb5c397f819c25aa022bfc8acd"
+source = "git+https://github.com/scarecrow173/ruviform.git#fd7a9b0f85539ba4636bb00f3acf7eb02daa2367"
 dependencies = [
  "serde_json",
  "sha2 0.10.9",
@@ -1683,7 +1683,7 @@ dependencies = [
 [[package]]
 name = "ruviform-script-luau"
 version = "0.1.0"
-source = "git+https://github.com/scarecrow173/ruviform.git#1fd369a85a2c30eb5c397f819c25aa022bfc8acd"
+source = "git+https://github.com/scarecrow173/ruviform.git#fd7a9b0f85539ba4636bb00f3acf7eb02daa2367"
 dependencies = [
  "cc",
  "find-msvc-tools",
@@ -1695,7 +1695,7 @@ dependencies = [
 [[package]]
 name = "ruviform-ui"
 version = "0.1.0"
-source = "git+https://github.com/scarecrow173/ruviform.git#1fd369a85a2c30eb5c397f819c25aa022bfc8acd"
+source = "git+https://github.com/scarecrow173/ruviform.git#fd7a9b0f85539ba4636bb00f3acf7eb02daa2367"
 dependencies = [
  "ruviform-exec",
  "ruviform-rt",
@@ -1704,9 +1704,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ruviform-vcs"
+version = "0.1.0"
+source = "git+https://github.com/scarecrow173/ruviform.git#fd7a9b0f85539ba4636bb00f3acf7eb02daa2367"
+
+[[package]]
 name = "ruviform-video"
 version = "0.1.0"
-source = "git+https://github.com/scarecrow173/ruviform.git#1fd369a85a2c30eb5c397f819c25aa022bfc8acd"
+source = "git+https://github.com/scarecrow173/ruviform.git#fd7a9b0f85539ba4636bb00f3acf7eb02daa2367"
 dependencies = [
  "ruviform-media-core",
  "ruviform-media-io",
@@ -1717,20 +1722,15 @@ dependencies = [
 [[package]]
 name = "ruviform-video-core"
 version = "0.1.0"
-source = "git+https://github.com/scarecrow173/ruviform.git#1fd369a85a2c30eb5c397f819c25aa022bfc8acd"
+source = "git+https://github.com/scarecrow173/ruviform.git#fd7a9b0f85539ba4636bb00f3acf7eb02daa2367"
 dependencies = [
  "ruviform-media-core",
 ]
 
 [[package]]
-name = "ruviform-vcs"
-version = "0.1.0"
-source = "git+https://github.com/scarecrow173/ruviform.git#1fd369a85a2c30eb5c397f819c25aa022bfc8acd"
-
-[[package]]
 name = "ruviform-video-proc"
 version = "0.1.0"
-source = "git+https://github.com/scarecrow173/ruviform.git#1fd369a85a2c30eb5c397f819c25aa022bfc8acd"
+source = "git+https://github.com/scarecrow173/ruviform.git#fd7a9b0f85539ba4636bb00f3acf7eb02daa2367"
 dependencies = [
  "ruviform-media-core",
  "ruviform-video-core",
@@ -1739,7 +1739,7 @@ dependencies = [
 [[package]]
 name = "ruviform-viz"
 version = "0.1.0"
-source = "git+https://github.com/scarecrow173/ruviform.git#1fd369a85a2c30eb5c397f819c25aa022bfc8acd"
+source = "git+https://github.com/scarecrow173/ruviform.git#fd7a9b0f85539ba4636bb00f3acf7eb02daa2367"
 dependencies = [
  "ruviform-exec",
  "ruviform-media-core",
@@ -2211,6 +2211,7 @@ dependencies = [
  "num-traits",
  "ruviform-audio-analysis",
  "ruviform-audio-core",
+ "ruviform-dsp",
  "ruviform-graph",
  "ruviform-io-file",
  "ruviform-io-smf",
