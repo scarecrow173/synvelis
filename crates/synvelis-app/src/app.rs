@@ -1006,9 +1006,27 @@ impl SynvelisApp {
         let anchor = screen.inspector.target.clone();
         screen.relations = Self::relation_view(self.workspace.session(), anchor.as_deref())
             .map_or_else(RelationScreenState::default, RelationScreenState::from_view);
+        let evidence = self.signal_flow_runtime_evidence();
         screen.signal_flow = SignalFlowScreenState::from_view(
-            self.signal_flow_view(&crate::screens::main_view_id()),
+            self.signal_flow_with_evidence(&crate::screens::main_view_id(), evidence.as_ref()),
         );
+        let active_generation = self
+            .routing_engine
+            .as_ref()
+            .map_or(0, |engine| engine.rt_status().active_generation);
+        let session = self.workspace.session();
+        let runtime = evidence.as_ref().map_or(
+            crate::render_availability::Runtime::Unverified,
+            |evidence| {
+                crate::render_availability::runtime(
+                    session,
+                    evidence.receipt.as_ref(),
+                    evidence.source_map.as_ref(),
+                    active_generation,
+                )
+            },
+        );
+        crate::render_availability::update(&mut screen.render_availability, session, runtime);
         screen.mixer = mixer_strip_targets(&self.workspace.session().project().control);
         let live_ppqn = self.workspace.session().project().ppqn.0;
         // Re-sync the view-owned PPQN gesture against the live
@@ -1491,6 +1509,15 @@ impl SynvelisApp {
     /// state is touched.
     #[must_use]
     pub fn signal_flow_view(&self, view: &str) -> SignalFlowView {
+        let evidence = self.signal_flow_runtime_evidence();
+        self.signal_flow_with_evidence(view, evidence.as_ref())
+    }
+
+    fn signal_flow_with_evidence(
+        &self,
+        view: &str,
+        evidence: Option<&SignalFlowRuntimeEvidence>,
+    ) -> SignalFlowView {
         let options = crate::ui_ops::parse_view_instance(view)
             .and_then(|inst| self.workspace.state(inst).ok())
             .and_then(|state| state.signal_flow.as_ref())
@@ -1498,8 +1525,7 @@ impl SynvelisApp {
                 sf.visual
                     .view_options(SIGNAL_FLOW_MAX_NODES, SIGNAL_FLOW_MAX_EDGES)
             });
-        let evidence = self.signal_flow_runtime_evidence();
-        signal_flow_graph(self.workspace.session(), &options, evidence.as_ref())
+        signal_flow_graph(self.workspace.session(), &options, evidence)
     }
 
     /// Engine-side evidence snapshot for one Signal Flow query —
@@ -1746,6 +1772,8 @@ impl SynvelisApp {
         self.script_editor_documents.clear();
         self.clear_picture_cut_review();
         self.workspace = workspace;
+        // Different bundles can carry the same project ID and revision.
+        self.main_screen.borrow_mut().render_availability = None;
         self.store = Some(store);
         self.bundle_path = Some(path.to_string());
         self.routing_engine = None;
@@ -1842,6 +1870,8 @@ impl SynvelisApp {
         self.script_editor_documents.clear();
         self.clear_picture_cut_review();
         self.workspace = workspace;
+        // Different bundles can carry the same project ID and revision.
+        self.main_screen.borrow_mut().render_availability = None;
         self.store = Some(store);
         self.bundle_path = Some(path.to_string());
         self.routing_engine = None;

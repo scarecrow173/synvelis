@@ -3603,11 +3603,19 @@ impl SynvelisApp {
         }
         let signal_flow_probes = self.signal_flow_probe_rows();
         let mixer_delivery = self.mixer_delivery_rows();
+        let session = self.workspace.session();
+        let render_runtime =
+            crate::render_availability::runtime_from_engine(session, self.routing_engine.as_ref());
         let mut screen = self.main_screen.borrow_mut();
         screen.transport = transport;
         screen.inspector = inspector;
         screen.mixer_delivery = mixer_delivery;
         screen.signal_flow_probes = signal_flow_probes;
+        crate::render_availability::update(
+            &mut screen.render_availability,
+            session,
+            render_runtime,
+        );
         screen.viz = self.capture_viz_state();
     }
 
