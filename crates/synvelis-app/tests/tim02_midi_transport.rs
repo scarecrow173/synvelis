@@ -673,11 +673,9 @@ fn same_tick_off_chase_on_order_and_no_hanging_voices() {
     }
 }
 
-/// Seeking forward into a sustained note releases the old voice and
-/// retriggers it before its natural off. Ruviform deliberately
-/// defers controller-state chase on transport discontinuities, so
-/// this test fixes note chase while dynamic controller chase is
-/// recorded as Unsupported in the slice evidence.
+/// Seeking forward into a sustained note releases the old voice,
+/// restores the latest controller value at the target, and retriggers
+/// the note before its natural off.
 #[test]
 fn seek_into_sustained_note_releases_chases_and_retriggers() {
     let smf = smf_events(&[
@@ -702,8 +700,8 @@ fn seek_into_sustained_note_releases_chases_and_retriggers() {
     let log = delivered(f.instances.as_ref().unwrap(), 0);
     assert_eq!(
         events_at(&log, 10_000),
-        vec![Ev::Off(60), Ev::On(60)],
-        "seek note chase must be release → retrigger: {log:?}"
+        vec![Ev::Off(60), Ev::Cc(7, 90), Ev::On(60)],
+        "seek must release, restore the target CC7, then retrigger: {log:?}"
     );
 
     f.engine.run(45, PumpPolicy::Every(1)).unwrap();
@@ -754,8 +752,9 @@ fn pause_releases_and_resume_chases_at_frozen_position() {
 }
 
 /// Stop releases the sounding voice as the position resets to zero.
-/// A later explicit seek+play reconstructs the sustained note at the
-/// seek target instead of resurrecting the pre-stop voice.
+/// A later explicit seek+play restores controller state and retriggers
+/// the sustained note at the target without releasing the pre-stop
+/// voice a second time.
 #[test]
 fn stop_releases_then_seek_play_reconstructs_target_state() {
     let smf = smf_events(&[
@@ -796,16 +795,16 @@ fn stop_releases_then_seek_play_reconstructs_target_state() {
     let log = delivered(f.instances.as_ref().unwrap(), 0);
     assert_eq!(
         events_at(&log, 10_000),
-        vec![Ev::On(60)],
-        "after stop there is no old voice to release; seek+play retriggers the sustained note: {log:?}"
+        vec![Ev::Cc(7, 90), Ev::On(60)],
+        "seek+play must restore target CC7 before retriggering, without a second release: {log:?}"
     );
 }
 
 /// A loop boundary releases and retriggers a note sustained across
 /// the boundary, refires interior notes and in-loop controller
 /// events on every lap, and leaves no hanging voice after the loop
-/// is cleared and the clip ends. Dynamic controller-state chase at
-/// the wrap is upstream-deferred and therefore not asserted here.
+/// is cleared and the clip ends. Each wrap restores the loop-start
+/// controller value between release and retrigger.
 #[test]
 fn loop_wrap_release_chase_refire_and_clear_finish_cleanly() {
     let smf = smf_events(&[
@@ -840,10 +839,17 @@ fn loop_wrap_release_chase_refire_and_clear_finish_cleanly() {
     f.engine.run(60, PumpPolicy::Every(1)).unwrap();
     let log = delivered(f.instances.as_ref().unwrap(), 0);
 
-    let wrap = events_at(&log, 5_000);
-    assert!(
-        wrap.windows(2).any(|w| w == [Ev::Off(62), Ev::On(62)]),
-        "loop wrap must be release → retrigger: {wrap:?}\n{log:?}"
+    assert_eq!(
+        events_at(&log, 5_000),
+        vec![
+            Ev::Off(62),
+            Ev::Cc(7, 30),
+            Ev::On(62),
+            Ev::Off(62),
+            Ev::Cc(7, 30),
+            Ev::On(62),
+        ],
+        "both wraps must release, restore loop-start CC7, then retrigger: {log:?}"
     );
     assert!(
         count_event(&log, 6_000, Ev::On(60)) >= 2,
