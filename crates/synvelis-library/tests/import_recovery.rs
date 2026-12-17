@@ -9,6 +9,8 @@
 
 mod common;
 
+use std::fs;
+
 use synvelis_library::{
     AssetProvider, ImportError, ImportIntent, ImportStage, ImportStore, ImportTarget, LocalBlobDir,
     LocalFolderProvider, ObjectIdentity, ProjectBlobStore, StagedBlobPublisher, gc_orphans,
@@ -22,6 +24,19 @@ use synvelis_project::{
 };
 
 use common::{TempTree, aref, cx, pid};
+
+fn assert_rootless_gc_refused(store: &ImportStore, project: &Project) {
+    let error = gc_orphans(store, project).expect_err("rootless GC must refuse before any sweep");
+    assert!(
+        matches!(
+            &error,
+            ImportError::JobState { detail }
+                if detail
+                    == "orphan GC refused: complete roots and a current exclusive writer lease are required"
+        ),
+        "{error}"
+    );
+}
 
 fn store(tree: &TempTree) -> ImportStore {
     ImportStore::new(tree.join("staging"), tree.join("media"))
@@ -234,16 +249,26 @@ fn undo_after_commit_reimport_converges() {
     assert_eq!(c.live().applied_imports.len(), 1);
     assert_eq!(c.live().assets.len(), 1);
 
-    // GC now sees a confirmed committed+applied job — the staging
-    // directory is a legitimate delete candidate.
-    let report = gc_orphans(&store(&tree), c.live()).expect("gc");
-    assert!(report.deleted_staging.contains(&it.import_id));
+    let store = store(&tree);
+    let manifest = store.staging_dir(it.import_id).join("import-manifest.json");
+    let manifest_bytes = fs::read(&manifest).unwrap();
+    assert_rootless_gc_refused(&store, c.live());
+    let jobs = inspect_imports(&store, c.live()).unwrap();
+    assert_eq!(jobs[0].stage, ImportStage::Committed);
+    assert!(jobs[0].applied);
+    assert_eq!(fs::read(manifest).unwrap(), manifest_bytes);
+    assert_eq!(
+        fs::read(store.blob_path(&out.content_digest))
+            .unwrap()
+            .as_slice(),
+        b"undo-bytes"
+    );
 }
 
 // ── stale revision → target loss → honest rejection ──────────────
 
 #[test]
-fn stale_then_target_gone_rejects_and_orphan_protected() {
+fn stale_then_target_gone_rejects_and_pending_import_survives_gc_refusal() {
     let tree = TempTree::new("rec-targetgone");
     tree.write("a.bin", b"target-gone-bytes");
     let provider = LocalFolderProvider::new(pid(1), tree.path()).unwrap();
@@ -299,15 +324,18 @@ fn stale_then_target_gone_rejects_and_orphan_protected() {
     assert!(c.live().clips.is_empty());
     assert_eq!(c.live().lanes[&lane_a].clip_ids.len(), 0);
 
-    // The published blob stays protected by its manifest — GC keeps
-    // it as an active-import orphan, never silently deletes.
-    let report = gc_orphans(&store(&tree), c.live()).expect("gc");
-    assert_eq!(report.deleted_blobs.len(), 0);
-    assert!(
-        report
-            .retained_blobs
-            .iter()
-            .any(|(_, r)| matches!(r, synvelis_library::BlobRetainReason::ActiveImport))
+    let store = store(&tree);
+    let manifest = store.staging_dir(it.import_id).join("import-manifest.json");
+    let manifest_bytes = fs::read(&manifest).unwrap();
+    assert_rootless_gc_refused(&store, c.live());
+    let jobs = inspect_imports(&store, c.live()).unwrap();
+    assert_eq!(jobs[0].stage, ImportStage::Published);
+    assert!(!jobs[0].applied);
+    let digest = jobs[0].content_digest.as_ref().unwrap();
+    assert_eq!(fs::read(manifest).unwrap(), manifest_bytes);
+    assert_eq!(
+        fs::read(store.blob_path(digest)).unwrap().as_slice(),
+        b"target-gone-bytes"
     );
 }
 
@@ -407,15 +435,94 @@ fn legacy_crc_blob_coexists_with_sha256_namespace() {
     );
     assert!(flat.exists());
 
-    // GC sweeps only `blobs/sha256/` — the flat legacy blob is never
-    // a deletion candidate even when unreferenced by name.
-    let report = gc_orphans(&store(&tree), c.live()).expect("gc");
-    assert!(flat.exists());
+    let store = store(&tree);
+    assert_rootless_gc_refused(&store, c.live());
+    assert_eq!(fs::read(flat).unwrap(), legacy_bytes);
+    assert_eq!(
+        fs::read(store.blob_path(&out.content_digest))
+            .unwrap()
+            .as_slice(),
+        b"new-sha256-bytes"
+    );
+}
+
+#[test]
+fn rootless_gc_never_unlinks_a_saved_only_blob() {
+    let tree = TempTree::new("rec-gc-red-saved-temp");
+    let bundle = tree.join("project");
+    let mut snapshots = synvelis_project::DirectoryBundleStore::create(&bundle).unwrap();
+    let store = ImportStore::new(bundle.join("staging"), bundle.join("media"));
+    let payload = b"fixture retained solely by real saved HEAD";
+    let sha = synvelis_project::snapshot::ContentDigest::sha256(payload);
+    let digest = synvelis_library::ContentDigest::parse(&sha.to_string()).unwrap();
+    let blob = store.blob_path(&digest);
+    StagedBlobPublisher
+        .publish_verified_buffer(
+            payload,
+            &digest,
+            &blob,
+            synvelis_library::PublishDurability::FileSync,
+            &cx(),
+        )
+        .unwrap();
+    let mut editor = controller();
+    editor
+        .apply(cmd(
+            &editor,
+            ProjectOp::RegisterAsset {
+                digest: digest.to_string(),
+            },
+        ))
+        .unwrap();
+    let saved = editor.save(&mut snapshots).unwrap();
+    let saved_envelope = snapshots.read_snapshot(&saved.head).unwrap();
+
+    assert!(editor.undo().unwrap());
+    editor
+        .apply(cmd(
+            &editor,
+            ProjectOp::SetProjectName {
+                name: "discarded redo without retaining the fixture asset".into(),
+            },
+        ))
+        .unwrap();
+    assert!(!editor.redo().unwrap());
+    assert!(editor.live().assets.is_empty());
+    assert!(editor.history_states().all(|past| past.assets.is_empty()));
+    assert!(!store.staging_root().exists());
+    assert_eq!(std::fs::read(&blob).unwrap().as_slice(), payload);
+
+    // Intentionally call the exact legacy entry with this temporary real
+    // bundle. Save independently survives; the raw file may not. Capture
+    // bytes before checking error typing, to expose the actual old effect.
+    let outcome = gc_orphans(&store, editor.live());
+    let mut reopened = controller();
+    reopened.load(&snapshots).unwrap();
+    assert_eq!(reopened.saved(), Some(&saved));
+    assert_eq!(
+        reopened.live().assets.values().next().unwrap().digest,
+        digest.to_string()
+    );
+    assert_eq!(
+        snapshots.read_snapshot(&saved.head).unwrap(),
+        saved_envelope
+    );
+    assert!(!store.staging_root().exists());
+    let after_blob = std::fs::read(&blob);
     assert!(
-        report
-            .retained_blobs
-            .iter()
-            .any(|(id, r)| id == &out.content_digest.to_string()
-                && matches!(r, synvelis_library::BlobRetainReason::ReferencedByProject))
+        after_blob.as_deref().ok() == Some(payload.as_slice()),
+        "saved HEAD still references {digest}, but actual raw bytes changed before refusal: \
+         head={}, blob={after_blob:?}, collector={outcome:?}",
+        saved.head
+    );
+    let error = outcome.expect_err("rootless GC must refuse incomplete scope");
+    assert!(
+        matches!(
+            &error,
+            ImportError::JobState { detail }
+                if detail
+                    == "orphan GC refused: complete roots and a current exclusive writer lease are required"
+        ),
+        "{error}"
     );
 }

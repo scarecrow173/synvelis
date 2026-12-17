@@ -29,8 +29,9 @@
 //! production), and commits asset + source + applied-import (+
 //! optional clip) atomically at the manifest-pinned project revision.
 //! [`ImportManifest`] is the durable job record driving crash
-//! recovery; [`rebase_import`], [`inspect_imports`], and
-//! [`gc_orphans`] are the explicit recovery surface. `CommittedLive`
+//! recovery; [`rebase_import`] and [`inspect_imports`] are the
+//! explicit recovery surface. The legacy [`gc_orphans`] call refuses
+//! incomplete scope without reading or reclaiming storage. `CommittedLive`
 //! never implies `SavedRevision`/`HEAD` — saving stays the caller's
 //! `ProjectController::save` concern.
 

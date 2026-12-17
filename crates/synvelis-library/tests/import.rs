@@ -3,7 +3,7 @@
 //! Covers the slice acceptance criteria: bounded-memory streaming,
 //! SHA-256 namespace, replay idempotency/conflict, staged fault
 //! recovery, stale-revision + explicit rebase, target validation,
-//! honest publish trichotomy, orphan GC, and live-vs-saved
+//! honest publish trichotomy, rootless GC refusal, and live-vs-saved
 //! separation. Mock/double publishers prove *classification* only —
 //! they are never durability evidence.
 
@@ -18,14 +18,13 @@ use std::time::{Duration, Instant};
 use ruviform_io_file::{DurabilityEvidence, PublishEffect, PublishFailureKind, PublishPhase};
 use synvelis_library::{
     AccessMode, AssetProvider, BlobMaterialization, BlobObject, BlobPublishError,
-    BlobPublishFailure, BlobPublisher, BlobRetainReason, CancellationToken, Capability,
-    ContentDigest, DigestAlgorithm, DirectorySync, FetchClaims, FetchCompletion, FetchSlot,
-    ImportError, ImportIntent, ImportManifest, ImportStage, ImportStore, ImportTarget,
-    LocalBlobDir, LocalFolderProvider, ObjectIdentity, PinCapability, PinnedAssetRef, PinnedRead,
+    BlobPublishFailure, BlobPublisher, CancellationToken, Capability, ContentDigest,
+    DigestAlgorithm, DirectorySync, FetchClaims, FetchCompletion, FetchSlot, ImportError,
+    ImportIntent, ImportManifest, ImportStage, ImportStore, ImportTarget, LocalBlobDir,
+    LocalFolderProvider, ObjectIdentity, PinCapability, PinnedAssetRef, PinnedRead,
     ProjectBlobStore, ProviderCapabilities, ProviderContext, ProviderError, ProviderErrorKind,
-    ProviderId, ProviderKind, RemoteAssetRef, StagedBlobPublisher, StagingRetainReason,
-    StrongRevisionToken, VerificationPolicy, gc_orphans, import_verified, inspect_imports,
-    rebase_import,
+    ProviderId, ProviderKind, RemoteAssetRef, StagedBlobPublisher, StrongRevisionToken,
+    VerificationPolicy, gc_orphans, import_verified, inspect_imports, rebase_import,
 };
 use synvelis_project::{
     ClipExtent, ClipPlacement, ClipPlayback, Command, CounterIdGenerator, ImportId,
@@ -1284,57 +1283,78 @@ fn directory_sync_unsupported_is_recorded_not_hidden() {
     assert_eq!(c.live().assets.len(), 1);
 }
 
-// ── orphan GC ────────────────────────────────────────────────────
+// ── legacy rootless GC refusal ─────────────────────────────────
+
+fn assert_rootless_gc_refused(store: &ImportStore, project: &Project) {
+    let error = gc_orphans(store, project).expect_err("rootless GC must refuse before any sweep");
+    assert!(
+        matches!(
+            &error,
+            ImportError::JobState { detail }
+                if detail
+                    == "orphan GC refused: complete roots and a current exclusive writer lease are required"
+        ),
+        "{error}"
+    );
+}
 
 #[test]
-fn orphan_gc_protects_reachable_and_deletes_only_orphans() {
-    let tree = TempTree::new("imp-gc");
-    tree.write("a.bin", b"gc-bytes");
+fn rootless_gc_refuses_without_touching_blobs_or_applied_staging() {
+    let tree = TempTree::new("imp-rootless-gc");
+    let payload = b"gc-bytes";
+    tree.write("a.bin", payload);
     let provider = LocalFolderProvider::new(pid(1), tree.path()).unwrap();
     let mut c = controller();
     let it = intent(&provider, 81, "a.bin", 0);
     let out = run(&provider, &it, &tree, &mut c).expect("import");
+    let store = store(&tree);
+    let manifest = store.staging_dir(it.import_id).join("import-manifest.json");
+    let manifest_bytes = fs::read(&manifest).unwrap();
+    let sha_dir = store.blob_dir().join("sha256");
+    let orphan = store.blob_path(&sha256_of(b"orphan"));
+    let foreign = sha_dir.join("not-a-digest.txt");
+    let legacy = store.blob_dir().join("legacyflat");
+    fs::write(&orphan, b"orphan").unwrap();
+    fs::write(&foreign, b"foreign").unwrap();
+    fs::write(&legacy, b"legacy").unwrap();
 
-    // Plant an orphan blob (valid sha256 name, unreferenced) and a
-    // foreign-name file in the sha256 namespace.
-    let sha_dir = store(&tree).blob_dir().join("sha256");
-    fs::create_dir_all(&sha_dir).unwrap();
-    let orphan_hex = "00".repeat(32);
-    fs::write(sha_dir.join(&orphan_hex), b"orphan").unwrap();
-    fs::write(sha_dir.join("not-a-digest.txt"), b"foreign").unwrap();
-    // A legacy flat blob outside the sha256 namespace — never GC'd.
-    fs::create_dir_all(store(&tree).blob_dir()).unwrap();
-    fs::write(store(&tree).blob_dir().join("legacyflat"), b"legacy").unwrap();
-
-    let report = gc_orphans(&store(&tree), c.live()).expect("gc");
-
-    // Orphan deleted; committed import's blob + staging retained then
-    // staging collected (committed+applied).
-    assert!(
-        report
-            .deleted_blobs
-            .contains(&format!("sha256:{orphan_hex}"))
+    // Even apparently unreferenced, correctly named media, and an applied
+    // Committed manifest do not make this incomplete call safe to mutate.
+    assert_rootless_gc_refused(&store, c.live());
+    let jobs = inspect_imports(&store, c.live()).unwrap();
+    assert_eq!(jobs.len(), 1);
+    assert_eq!(jobs[0].import_id, it.import_id);
+    assert_eq!(jobs[0].stage, ImportStage::Committed);
+    assert!(jobs[0].applied);
+    assert_eq!(fs::read(&manifest).unwrap(), manifest_bytes);
+    assert_eq!(
+        fs::read(store.blob_path(&out.content_digest))
+            .unwrap()
+            .as_slice(),
+        payload
     );
-    assert_eq!(report.skipped_foreign_blobs, 1);
-    assert!(
-        report
-            .retained_blobs
-            .iter()
-            .any(|(id, r)| id == out.blob.identity.as_str()
-                && *r == BlobRetainReason::ReferencedByProject)
-    );
-    assert!(report.deleted_staging.contains(&it.import_id));
-    // Legacy flat blob untouched.
-    assert!(store(&tree).blob_dir().join("legacyflat").exists());
-    assert!(sha_dir.join("not-a-digest.txt").exists());
-    // Project-referenced blob still opens.
-    blobs(&tree)
-        .open(&out.blob.identity)
-        .expect("blob survives gc");
+    assert_eq!(fs::read(&orphan).unwrap().as_slice(), b"orphan");
+    assert_eq!(fs::read(&foreign).unwrap().as_slice(), b"foreign");
+    assert_eq!(fs::read(&legacy).unwrap().as_slice(), b"legacy");
 }
 
 #[test]
-fn incomplete_job_and_blob_are_protected_from_gc() {
+fn rootless_gc_refuses_before_reading_unavailable_or_creating_missing_roots() {
+    let tree = TempTree::new("imp-rootless-missing");
+    let staging = tree.write("staging-file", b"not a staging directory");
+    let media = tree.join("absent-media");
+    let store = ImportStore::new(staging.clone(), media.clone());
+    let c = controller();
+    assert_rootless_gc_refused(&store, c.live());
+    assert_eq!(
+        fs::read(staging).unwrap().as_slice(),
+        b"not a staging directory"
+    );
+    assert!(!media.exists());
+}
+
+#[test]
+fn rootless_gc_refuses_without_touching_published_uncommitted_import() {
     let tree = TempTree::new("imp-gcprotect");
     let provider = ScriptedProvider {
         id: pid(3),
@@ -1370,22 +1390,22 @@ fn incomplete_job_and_blob_are_protected_from_gc() {
     .unwrap_err();
     assert!(matches!(err, ImportError::StaleRevision { .. }));
 
-    let report = gc_orphans(&store(&tree), c.live()).unwrap();
-    // Published-but-uncommitted blob is protected by the manifest.
+    let store = store(&tree);
     let digest = sha256_of(b"protected-bytes");
-    assert!(
-        report
-            .retained_blobs
-            .iter()
-            .any(|(id, r)| id == &digest.to_string() && *r == BlobRetainReason::ActiveImport)
+    let manifest = store.staging_dir(it.import_id).join("import-manifest.json");
+    let manifest_bytes = fs::read(&manifest).unwrap();
+    assert_rootless_gc_refused(&store, c.live());
+    let jobs = inspect_imports(&store, c.live()).unwrap();
+    assert_eq!(jobs.len(), 1);
+    assert_eq!(jobs[0].import_id, it.import_id);
+    assert_eq!(jobs[0].stage, ImportStage::Published);
+    assert_eq!(jobs[0].content_digest.as_ref(), Some(&digest));
+    assert!(!jobs[0].applied);
+    assert_eq!(fs::read(manifest).unwrap(), manifest_bytes);
+    assert_eq!(
+        fs::read(store.blob_path(&digest)).unwrap().as_slice(),
+        b"protected-bytes"
     );
-    assert!(
-        report
-            .retained_staging
-            .iter()
-            .any(|(id, r)| *id == it.import_id && *r == StagingRetainReason::Incomplete)
-    );
-    assert_eq!(report.deleted_blobs.len(), 0);
 }
 
 // ── namespace separation ─────────────────────────────────────────
@@ -2641,7 +2661,7 @@ fn verified_buffer_refuses_invalid_budget_or_digest_before_any_filesystem_effect
 }
 
 #[test]
-fn verified_buffer_has_no_implicit_gc_root_but_a_remaining_asset_protects_shared_bytes() {
+fn verified_buffer_does_not_adopt_media_and_rootless_gc_refuses() {
     use synvelis_library::PublishDurability;
 
     let tree = TempTree::new("verified-buffer-orphan");
@@ -2681,16 +2701,77 @@ fn verified_buffer_has_no_implicit_gc_root_but_a_remaining_asset_protects_shared
     assert!(controller.undo().unwrap());
     assert_eq!(controller.live().assets.len(), 1);
 
-    // GC sees the actual remaining Project asset, not a new publisher pin.
-    // This deliberately does NOT claim history-only redo retention.
-    let report = gc_orphans(&store, controller.live()).unwrap();
-    assert_eq!(report.deleted_blobs, vec![orphan.to_string()]);
+    // This publisher created bytes, not an import manifest or a retaining
+    // lease. Both raw blobs survive because this incomplete sweep is refused.
     assert!(
-        report
-            .retained_blobs
-            .contains(&(shared.to_string(), BlobRetainReason::ReferencedByProject))
+        inspect_imports(&store, controller.live())
+            .unwrap()
+            .is_empty()
     );
+    assert!(!store.staging_root().exists());
+    assert_rootless_gc_refused(&store, controller.live());
     assert_eq!(fs::read(store.blob_path(&shared)).unwrap(), shared_bytes);
-    assert!(!store.blob_path(&orphan).exists());
+    assert_eq!(fs::read(store.blob_path(&orphan)).unwrap(), orphan_bytes);
     assert_eq!(fs::read(foreign).unwrap(), b"outside collector namespace");
+    assert!(
+        inspect_imports(&store, controller.live())
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn rootless_gc_never_unlinks_a_blob_or_applied_manifest() {
+    let tree = TempTree::new("imp-gc-red-temp");
+    tree.write("source.bin", b"verified committed fixture");
+    let provider = LocalFolderProvider::new(pid(1), tree.path()).unwrap();
+    let mut editor = controller();
+    let it = intent(&provider, 9401, "source.bin", 0);
+    let imported = run(&provider, &it, &tree, &mut editor).unwrap();
+    let store = store(&tree);
+    let manifest = store.staging_dir(it.import_id).join("import-manifest.json");
+    let original_manifest = fs::read(&manifest).unwrap();
+    let jobs = inspect_imports(&store, editor.live()).unwrap();
+    assert_eq!(jobs.len(), 1);
+    assert_eq!(jobs[0].import_id, it.import_id);
+    assert_eq!(jobs[0].stage, ImportStage::Committed);
+    assert!(jobs[0].applied);
+    let scratch = b"separate verified scratch fixture";
+    let scratch_digest = sha256_of(scratch);
+    let scratch_path = store.blob_path(&scratch_digest);
+    StagedBlobPublisher
+        .publish_verified_buffer(
+            scratch,
+            &scratch_digest,
+            &scratch_path,
+            synvelis_library::PublishDurability::FileSync,
+            &cx(),
+        )
+        .unwrap();
+    assert_eq!(fs::read(&scratch_path).unwrap().as_slice(), scratch);
+
+    // Fixture-owned filesystem only. Inspect actual bytes BEFORE requiring
+    // the new typed refusal, so a RED run shows the old mutating effect.
+    let outcome = gc_orphans(&store, editor.live());
+    let after_scratch = fs::read(&scratch_path);
+    let after_manifest = fs::read(&manifest);
+    let after_import = fs::read(store.blob_path(&imported.content_digest));
+    assert!(
+        after_scratch.as_deref().ok() == Some(scratch.as_slice())
+            && after_manifest.as_deref().ok() == Some(original_manifest.as_slice())
+            && after_import.as_deref().ok() == Some(b"verified committed fixture".as_slice()),
+        "rootless GC changed real fixture bytes before the refusal check: \
+         scratch_digest={scratch_digest}, scratch={after_scratch:?}, \
+         manifest={after_manifest:?}, imported={after_import:?}, collector={outcome:?}"
+    );
+    let error = outcome.expect_err("rootless GC must refuse incomplete scope");
+    assert!(
+        matches!(
+            &error,
+            ImportError::JobState { detail }
+                if detail
+                    == "orphan GC refused: complete roots and a current exclusive writer lease are required"
+        ),
+        "{error}"
+    );
 }
