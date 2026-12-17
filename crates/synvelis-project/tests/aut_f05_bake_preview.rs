@@ -401,3 +401,143 @@ fn bake_declines_unsupported_sources_and_wrong_target_instead_of_falling_back() 
         Err(BakePreviewError::UnsupportedAssignment)
     );
 }
+
+fn hold_preset(seed: u64) -> synvelis_project::control::bake::UniformHoldPresetV1 {
+    synvelis_project::control::bake::UniformHoldPresetV1 {
+        seed,
+        hold_frames: std::num::NonZeroU64::new(7).unwrap(),
+    }
+}
+
+#[test]
+fn hold_audition_uses_absolute_frames_across_partitions_and_distinct_seeds() {
+    let (c, intent) = fixture(project(), SourceKind::Macro { value: 0.75 }, 0.0, 1.0);
+    let intent = BakePreviewIntent {
+        frames: span(5, 9),
+        ..intent
+    };
+    let recipe = hold_preset(0);
+    let preview = intent
+        .audition_uniform_hold_v1(&c, recipe, || false)
+        .unwrap();
+    let samples = preview.samples();
+    assert_eq!(preview.preset(), recipe);
+    assert_eq!(preview.intent(), &intent);
+    let bits: Vec<_> = samples
+        .iter()
+        .map(|s| s.host_normalized.to_bits())
+        .collect();
+    // Independent V1 bit vectors: shared stream, epoch zero, cells 0 and 1.
+    let cell0 = 0x3fd4_50b3_9b93_839e;
+    let cell1 = 0x3fd3_56f9_4c0a_ce30;
+    assert_eq!(bits, [cell0, cell0, cell1, cell1]);
+    // Request the second half first: neither seek nor chunk order is a reset.
+    for (a, b, expected) in [(7, 9, &samples[2..]), (5, 7, &samples[..2])] {
+        let intent = BakePreviewIntent {
+            frames: span(a, b),
+            ..intent
+        };
+        assert_eq!(
+            intent
+                .audition_uniform_hold_v1(&c, recipe, || false)
+                .unwrap()
+                .samples(),
+            expected
+        );
+    }
+    assert_eq!(
+        intent
+            .audition_uniform_hold_v1(&c, hold_preset(1), || false)
+            .unwrap()
+            .samples()[0]
+            .host_normalized
+            .to_bits(),
+        0x3fd1_66bc_de79_72c0
+    );
+    let rate = BakePreviewIntent {
+        sample_rate: 96_000,
+        ..intent
+    };
+    let other_grid = rate.audition_uniform_hold_v1(&c, recipe, || false).unwrap();
+    assert_ne!(other_grid.samples()[0].beat, samples[0].beat);
+    assert_eq!(other_grid.samples()[0].host_normalized.to_bits(), cell0);
+}
+
+#[test]
+fn hold_audition_replaces_only_the_candidate_signal_without_editing() {
+    let (mut c, mut intent) = fixture(project(), SourceKind::Macro { value: -0.5 }, 0.25, 0.5);
+    apply(
+        &mut c,
+        ProjectOp::AddAutomationLane {
+            target: intent.target,
+        },
+    );
+    let lane = *c.live().control.lanes.keys().last().unwrap();
+    apply(
+        &mut c,
+        ProjectOp::WriteAutomationRegion {
+            lane,
+            region: AutomationRegion {
+                range: Range::try_new(bp(1, 24_000), bp(1, 12_000)).unwrap(),
+                interpolation: Interpolation::Step,
+                points: vec![AutomationPoint {
+                    pos: bp(1, 24_000),
+                    value: 1.0,
+                }],
+            },
+            policy: ConflictPolicy::Reject,
+        },
+    );
+    intent.revision = c.live_revision();
+    let live = c.live().clone();
+    let history: Vec<_> = c.history_states().cloned().collect();
+    let ids = c.snapshot_id_watermark();
+    let before = intent.preview(&c, || false).unwrap();
+    let candidate = intent
+        .audition_uniform_hold_v1(&c, hold_preset(0), || false)
+        .unwrap();
+    let raw = f64::from_bits(0x3fd4_50b3_9b93_839e);
+    for (i, sample) in candidate.samples().iter().enumerate() {
+        let reference = if i == 0 { 0.25_f64 } else { 1.0_f64 };
+        assert_eq!(sample.reference.to_bits(), reference.to_bits());
+        assert_eq!(
+            sample.host_normalized.to_bits(),
+            (reference + 0.5 * raw).min(1.0).to_bits()
+        );
+    }
+    assert_ne!(before.samples(), candidate.samples());
+    assert_eq!(intent.preview(&c, || false).unwrap(), before);
+    assert_eq!(c.live(), &live);
+    assert_eq!(c.history_states().cloned().collect::<Vec<_>>(), history);
+    assert_eq!(c.snapshot_id_watermark(), ids);
+}
+
+#[test]
+fn hold_audition_returns_no_series_for_cancelled_disabled_or_stale_intents() {
+    let (mut c, mut intent) = fixture(project(), SourceKind::Macro { value: 0.0 }, 0.0, 1.0);
+    let mut polls = 0;
+    assert_eq!(
+        intent.audition_uniform_hold_v1(&c, hold_preset(0), || {
+            polls += 1;
+            polls == 3
+        }),
+        Err(BakePreviewError::Cancelled)
+    );
+    apply(
+        &mut c,
+        ProjectOp::SetModulationAssignment {
+            id: intent.assignment,
+            depth: None,
+            enabled: Some(false),
+        },
+    );
+    assert!(matches!(
+        intent.audition_uniform_hold_v1(&c, hold_preset(0), || false),
+        Err(BakePreviewError::Project(Error::StaleRevision { .. }))
+    ));
+    intent.revision = c.live_revision();
+    assert_eq!(
+        intent.audition_uniform_hold_v1(&c, hold_preset(0), || false),
+        Err(BakePreviewError::UnsupportedAssignment)
+    );
+}

@@ -1,10 +1,12 @@
 //! Read-only, sample-grid modulation preview. This is not an Automation write API.
 
-use std::fmt;
+use std::{collections::BTreeSet, fmt, num::NonZeroU64};
+
+use ruviform_dsp::{HoldCoordinate, HoldStream, UniformHoldV1};
 
 use ruviform_media_core::{MediaTime, TimeBase};
 
-use super::{AutomationTimeScope, BeatPoint, SourceKind, ValueKind, evaluate_control};
+use super::{AutomationTimeScope, BeatPoint, SourceKind, ValueKind, eval_inner};
 use crate::{
     Error, ModulationAssignmentId, ParameterTargetId, Project, ProjectController, ProjectId,
     ProjectRevision, SessionFrame, SessionRange,
@@ -69,6 +71,49 @@ impl BakePreview {
     }
 
     /// Every frame in the request window in ascending order.
+    #[must_use]
+    pub fn samples(&self) -> &[BakePreviewSample] {
+        &self.samples
+    }
+}
+
+/// A proposed (not authored) uniform sample-and-hold source. V1 emits raw
+/// values in [0, 1), in half-open cells counted from project frame zero
+/// on the request's sample grid. It always uses the shared stream and
+/// epoch zero: seeking or partitioning a preview does not reset the law.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UniformHoldPresetV1 {
+    /// Deterministic seed; zero is valid.
+    pub seed: u64,
+    /// Number of project frames in each hold cell.
+    pub hold_frames: NonZeroU64,
+}
+
+/// Hypothetical replacement of the named assignment's source signal only.
+/// Not a preview of the authored source, an edit, or an RT observation.
+#[derive(Clone, Debug, PartialEq)]
+pub struct UniformHoldAudition {
+    /// Candidate recipe used for this audition.
+    preset: UniformHoldPresetV1,
+    /// Project, revision, assignment and frame grid that were evaluated.
+    intent: BakePreviewIntent,
+    samples: Vec<BakePreviewSample>,
+}
+
+impl UniformHoldAudition {
+    /// Candidate recipe used for this audition.
+    #[must_use]
+    pub const fn preset(&self) -> UniformHoldPresetV1 {
+        self.preset
+    }
+
+    /// Exact request, including the preview's sample rate.
+    #[must_use]
+    pub const fn intent(&self) -> &BakePreviewIntent {
+        &self.intent
+    }
+
+    /// Exactly one sample per requested frame, in ascending order.
     #[must_use]
     pub fn samples(&self) -> &[BakePreviewSample] {
         &self.samples
@@ -164,6 +209,41 @@ impl BakePreviewIntent {
         controller: &ProjectController,
         mut cancelled: impl FnMut() -> bool,
     ) -> Result<BakePreview, BakePreviewError> {
+        let samples = self.collect(controller, None, &mut cancelled)?;
+        Ok(BakePreview {
+            intent: self,
+            samples,
+        })
+    }
+
+    /// Auditions a proposed fixed random signal *instead of* the existing
+    /// Macro/StepSeq signal, using the authored assignment transform, depth,
+    /// reference and clamp. Uses absolute project frames, never rounded beats.
+    /// Does not install a generator, write automation or change history.
+    ///
+    /// # Errors
+    /// Same support, revision, budget and cancellation checks as [`Self::preview`].
+    pub fn audition_uniform_hold_v1(
+        self,
+        controller: &ProjectController,
+        preset: UniformHoldPresetV1,
+        mut cancelled: impl FnMut() -> bool,
+    ) -> Result<UniformHoldAudition, BakePreviewError> {
+        let law = UniformHoldV1::new(preset.seed, preset.hold_frames);
+        let samples = self.collect(controller, Some(law), &mut cancelled)?;
+        Ok(UniformHoldAudition {
+            intent: self,
+            preset,
+            samples,
+        })
+    }
+
+    fn collect(
+        self,
+        controller: &ProjectController,
+        law: Option<UniformHoldV1>,
+        cancelled: &mut impl FnMut() -> bool,
+    ) -> Result<Vec<BakePreviewSample>, BakePreviewError> {
         let project = controller.live();
         if project.project_id != self.project {
             return Err(BakePreviewError::WrongProject);
@@ -177,7 +257,7 @@ impl BakePreviewIntent {
             .into());
         }
         let count = self.point_count()?;
-        check_cancelled(&mut cancelled)?;
+        check_cancelled(cancelled)?;
         let source = self.source(project)?;
         let base = TimeBase::new(1, self.sample_rate)
             .map_err(|_| Error::Validation("bake preview requires a nonzero sample rate".into()))?;
@@ -186,15 +266,30 @@ impl BakePreviewIntent {
         samples
             .try_reserve_exact(count)
             .map_err(|_| BakePreviewError::Allocation)?;
+        let mut visiting = BTreeSet::new();
         for value in self.frames.start().value()..self.frames.end().value() {
-            check_cancelled(&mut cancelled)?;
+            check_cancelled(cancelled)?;
             let frame = SessionFrame::new(value)?;
             let beat = tempo
                 .media_to_beat(MediaTime::new(value, base))
                 .map(BeatPoint::from_beat)
                 .map_err(|_| Error::Overflow)?;
-            let evaluation = evaluate_control(project, self.target, beat, None)?;
-            if let SourceKind::StepSeq { values, step } = source {
+            let audition = law.map(|law| {
+                (
+                    self.assignment,
+                    law.sample_at(
+                        HoldCoordinate {
+                            tick: frame.value(),
+                            epoch: 0,
+                        },
+                        HoldStream::Shared,
+                    ),
+                )
+            });
+            let evaluation = eval_inner(project, self.target, beat, None, audition, &mut visiting)?;
+            if law.is_none()
+                && let SourceKind::StepSeq { values, step } = source
+            {
                 let exact = exact_step_value(beat, *step, values);
                 if evaluation
                     .contributions
@@ -216,11 +311,8 @@ impl BakePreviewIntent {
                 host_normalized: evaluation.host_normalized,
             });
         }
-        check_cancelled(&mut cancelled)?;
-        Ok(BakePreview {
-            intent: self,
-            samples,
-        })
+        check_cancelled(cancelled)?;
+        Ok(samples)
     }
 
     fn point_count(self) -> Result<usize, BakePreviewError> {
