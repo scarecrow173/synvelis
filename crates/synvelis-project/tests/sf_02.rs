@@ -304,6 +304,188 @@ fn a_sidechain_connection_joins_strip_output_to_processor_key() {
     assert_eq!(sc_port.owner, PortOwner::Processor(processor));
 }
 
+// #123: valid saved Projects may contain multiple distinct sidechain inputs.
+fn two_sidechain_ports() -> (
+    Project,
+    ProcessorId,
+    SemanticPortId,
+    SemanticPortId,
+    SemanticPortId,
+) {
+    let mut c = controller();
+    let kick = add_track(&mut c, "kick");
+    let kick_strip = add_track_strip(&mut c, kick);
+    let keys = add_track(&mut c, "keys");
+    let keys_strip = add_track_strip(&mut c, keys);
+    let bus = add_bus(&mut c, BusKind::Group, "drums");
+    let bus_strip = c.live().routing.buses[&bus].strip;
+    c.apply(cmd(
+        &c,
+        ProjectOp::InsertProcessor {
+            strip_id: bus_strip,
+            index: 0,
+            name: "two-key processor".into(),
+            binding: ProcessorBinding::Resolved(PluginRef {
+                descriptor: "vendor.two-key".into(),
+                version: "1.0".into(),
+                capability_revision: 7,
+            }),
+            sidechain_input: true,
+        },
+    ))
+    .unwrap();
+    let processor = *c.live().routing.processors.keys().next_back().unwrap();
+    let first = *c.live().routing.processors[&processor]
+        .port_ids
+        .iter()
+        .find(|id| c.live().routing.ports[id].role == PortRole::Sidechain)
+        .unwrap();
+    let retained = intent(
+        &c,
+        vec![RoutingEdit::CreateConnection {
+            temp_id: TempConnectionId(1),
+            source: strip_main(kick_strip, PortDirection::Output),
+            destination: PortRef::Existing(first),
+            kind: ConnectionKind::Sidechain,
+            channel_map: Some(ExplicitChannelMap {
+                entries: vec![1, 0],
+            }),
+        }],
+    );
+    apply_intent(
+        &mut c,
+        RoutingEditIntent {
+            approved_conversion: ExplicitConversionPolicy::Approved,
+            ..retained
+        },
+    )
+    .unwrap();
+
+    // Current InsertProcessor creates one key port. Use the existing legal
+    // saved Project representation to provide the second advertised input.
+    let mut saved = c.live().clone();
+    let second = SemanticPortId::new(saved.id_watermark);
+    saved.id_watermark += 1;
+    saved.routing.ports.insert(
+        second,
+        SemanticPort {
+            id: second,
+            binding: PortBinding::PluginDeclared {
+                plugin: "vendor.two-key".into(),
+                advertised: "key-b".into(),
+                capability_revision: 7,
+            },
+            ..saved.routing.ports[&first].clone()
+        },
+    );
+    saved
+        .routing
+        .processors
+        .get_mut(&processor)
+        .unwrap()
+        .port_ids
+        .push(second);
+    let keys_out = strip_port(&saved, keys_strip, PortDirection::Output);
+    assert!(saved.validate_references().is_ok());
+    (saved, processor, first, second, keys_out)
+}
+
+#[test]
+fn an_ambiguous_sidechain_selector_never_selects_by_list_order() {
+    let (saved, processor, first, second, keys_out) = two_sidechain_ports();
+    let mut diagnostics = Vec::new();
+    for reverse in [false, true] {
+        let mut baseline = saved.clone();
+        if reverse {
+            baseline
+                .routing
+                .processors
+                .get_mut(&processor)
+                .unwrap()
+                .port_ids
+                .reverse();
+        }
+        let watermark = baseline.id_watermark;
+        let mut c = ProjectController::new(
+            baseline.clone(),
+            Box::new(CounterIdGenerator::new(watermark)),
+        );
+        let rev = c.live_revision();
+        let edits = |destination| RoutingEditIntent {
+            operation_id: "select-sidechain".into(),
+            expected_port_capability_generation: port_capability_generation(&baseline),
+            edits: vec![RoutingEdit::CreateConnection {
+                temp_id: TempConnectionId(1),
+                source: PortRef::Existing(keys_out),
+                destination,
+                kind: ConnectionKind::Sidechain,
+                channel_map: Some(ExplicitChannelMap {
+                    entries: vec![0, 0],
+                }),
+            }],
+            approved_conversion: ExplicitConversionPolicy::Approved,
+        };
+        let mut ids = CounterIdGenerator::new(watermark);
+        let structural = edits(PortRef::ProcessorPort {
+            processor,
+            role: PortRole::Sidechain,
+            direction: PortDirection::Input,
+        });
+        let result = routing_preflight(c.live(), &structural, &mut ids);
+        let Err(RoutingEditError::UnresolvedReference { detail }) = result else {
+            panic!(
+                "ambiguous reference should fail, got {:?}",
+                result.map(|planned| {
+                    planned
+                        .project
+                        .routing
+                        .connections
+                        .values()
+                        .find(|edge| {
+                            edge.source == keys_out && edge.kind == ConnectionKind::Sidechain
+                        })
+                        .map(|edge| edge.destination)
+                })
+            );
+        };
+        assert!(detail.contains("ambiguous"), "{detail}");
+        diagnostics.push(detail);
+        let error = apply_intent(&mut c, structural).unwrap_err();
+        assert!(
+            error.to_string().contains("routing-unresolved-ref"),
+            "{error}"
+        );
+        assert_eq!(c.live(), &baseline);
+        assert_eq!(c.live_revision(), rev);
+        assert_eq!(c.snapshot_id_watermark(), watermark);
+        assert_eq!(c.history_states().count(), 0);
+
+        apply_intent(&mut c, edits(PortRef::Existing(second))).unwrap();
+        let new_edges: Vec<_> = c
+            .live()
+            .routing
+            .connections
+            .values()
+            .filter(|edge| edge.source == keys_out && edge.kind == ConnectionKind::Sidechain)
+            .collect();
+        assert_eq!(new_edges.len(), 1);
+        assert_eq!(new_edges[0].destination, second);
+        assert_eq!(new_edges[0].channel_map.as_ref().unwrap().entries, [0, 0]);
+        let previous = baseline
+            .routing
+            .connections
+            .values()
+            .find(|edge| edge.destination == first && edge.kind == ConnectionKind::Sidechain)
+            .unwrap();
+        assert_eq!(&c.live().routing.connections[&previous.id], previous);
+        assert_eq!(c.live_revision().0, rev.0 + 1);
+        assert!(c.undo().unwrap());
+        assert_eq!(c.live(), &baseline);
+        assert!(!c.undo().unwrap());
+    }
+    assert_eq!(diagnostics[0], diagnostics[1]);
+}
+
 // ── SF02-REJ-01: stale preconditions ──────────────────────────────
 
 #[test]
