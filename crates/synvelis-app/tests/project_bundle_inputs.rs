@@ -1,4 +1,4 @@
-//! Product Project tab → ViewHost → NativeShell → directory bundle and
+//! Product Project tab → `ViewHost` → `NativeShell` → directory bundle and
 //! active project. The driver is headless; no OS keyboard/IME claim.
 mod common;
 
