@@ -530,6 +530,8 @@ pub struct MainScreenState {
     pub relations: RelationScreenState,
     /// Signal Flow graph/status display (synvelis#108 SF-05 slice 1).
     pub signal_flow: SignalFlowScreenState,
+    /// Read-only render availability and verified runtime identity.
+    pub render_availability: Option<crate::RenderAvailabilityView>,
     /// Signal Flow probe subscriptions held by the main view
     /// (synvelis#108 SF-05 slice3) — session probe state projected by
     /// the UI pump's screen-state capture. A sibling of `signal_flow`
@@ -2027,6 +2029,15 @@ fn main_tabs(state: &MainScreenState, seek_range: f64) -> Vec<TabSpec> {
         ppqn_sites_table(&state.ppqn),
         ppqn_gesture_panel(),
     ]);
+    let mut signal_flow = vec![
+        signal_flow_status_label(&state.signal_flow),
+        signal_flow_nodes_table(&state.signal_flow),
+        signal_flow_edges_table(&state.signal_flow),
+        signal_flow_probes_table(&state.signal_flow_probes),
+    ];
+    if let Some(availability) = &state.render_availability {
+        signal_flow.push(crate::render_availability::spec(availability));
+    }
     vec![
         TabSpec {
             key: key("tab.arrangement"),
@@ -2092,16 +2103,7 @@ fn main_tabs(state: &MainScreenState, seek_range: f64) -> Vec<TabSpec> {
         TabSpec {
             key: key("tab.signal_flow"),
             title: "Signal Flow".to_string(),
-            child: Box::new(panel(
-                "tab.signal_flow.panel",
-                None,
-                vec![
-                    signal_flow_status_label(&state.signal_flow),
-                    signal_flow_nodes_table(&state.signal_flow),
-                    signal_flow_edges_table(&state.signal_flow),
-                    signal_flow_probes_table(&state.signal_flow_probes),
-                ],
-            )),
+            child: Box::new(panel("tab.signal_flow.panel", None, signal_flow)),
         },
         TabSpec {
             key: key("tab.project"),

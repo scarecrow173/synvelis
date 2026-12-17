@@ -57,6 +57,7 @@ pub mod plugin_dock;
 pub mod plugin_registry;
 pub mod recording;
 pub mod render;
+mod render_availability;
 pub mod revision;
 pub mod screens;
 pub mod script_editor;
@@ -123,6 +124,7 @@ pub use render::{
     mount_render_request_view, mount_render_status_view, render_request_screen_spec,
     render_status_screen_spec,
 };
+pub use render_availability::RenderAvailabilityView;
 pub use revision::{APP_ASSET_SCHEMA, AssetManifest, HOST_REVISION, MANIFEST_NAME, check_bundle};
 pub use screens::{
     InspectorRow, InspectorScreenState, MainScreenState, MeterScreenState, MixerScreenState,
