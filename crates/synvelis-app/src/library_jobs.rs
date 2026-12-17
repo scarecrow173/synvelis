@@ -104,9 +104,9 @@ impl SynvelisApp {
     /// foreign `project_id` degrades to "not restored" (never an
     /// error: a bundle dir may be reused).
     pub(crate) fn restore_library_jobs(
-        &self,
         workspace: &synvelis_workspace::WorkspaceManager<ShellWindowHost>,
         store: &dyn ProjectStore,
+        services: Option<&LibraryImportServices>,
     ) -> Result<(), AppError> {
         let Some(bytes) = store
             .read_sidecar(LIBRARY_JOBS_SIDECAR)
@@ -131,9 +131,7 @@ impl SynvelisApp {
         // `inspect_imports` failing degrades to "no manifest provable" —
         // entries then read `failed` rather than claiming a resume the
         // store cannot show.
-        let manifests: BTreeMap<u128, ImportStage> = self
-            .library_import
-            .as_ref()
+        let manifests: BTreeMap<u128, ImportStage> = services
             .and_then(|services| {
                 synvelis_library::inspect_imports(&services.store, project)
                     .map_err(
@@ -150,7 +148,6 @@ impl SynvelisApp {
         // sidecar wire never carried it). Read before the ledger lock:
         // manifest I/O must not run under it (the ledger's lock
         // discipline is bookkeeping-only).
-        let services = self.library_import.as_ref();
         let intents: BTreeMap<String, ImportIntent> = sidecar
             .jobs
             .iter()

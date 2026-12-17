@@ -104,6 +104,8 @@ pub enum AppError {
     Host(String),
     /// A project store operation failed.
     Store(String),
+    /// A queued or running native library import still owns the active bundle's ports.
+    LibraryImportBusy,
 }
 
 impl AppError {
@@ -133,6 +135,9 @@ impl Display for AppError {
             Self::Asset(e) => write!(f, "frontend asset bundle rejected: {e}"),
             Self::Host(d) => write!(f, "host error: {d}"),
             Self::Store(d) => write!(f, "project store error: {d}"),
+            Self::LibraryImportBusy => f.write_str(
+                "an asset import is still running; retry the project switch when it finishes",
+            ),
         }
     }
 }
@@ -141,7 +146,10 @@ impl Error for AppError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
             Self::Asset(e) => Some(e),
-            Self::BackendUnavailable(_) | Self::Host(_) | Self::Store(_) => None,
+            Self::BackendUnavailable(_)
+            | Self::Host(_)
+            | Self::Store(_)
+            | Self::LibraryImportBusy => None,
         }
     }
 }
