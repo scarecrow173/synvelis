@@ -2221,7 +2221,7 @@ pub fn evaluate_control(
     manual: Option<f64>,
 ) -> Result<ControlEvaluation, Error> {
     let mut visiting = BTreeSet::new();
-    eval_inner(project, target, pos, manual, &mut visiting)
+    eval_inner(project, target, pos, manual, None, &mut visiting)
 }
 
 fn referenced_source_kind(
@@ -2240,6 +2240,7 @@ fn eval_inner(
     target_id: ParameterTargetId,
     pos: BeatPoint,
     manual: Option<f64>,
+    audition: Option<(ModulationAssignmentId, f64)>,
     visiting: &mut BTreeSet<ParameterTargetId>,
 ) -> Result<ControlEvaluation, Error> {
     if !visiting.insert(target_id) {
@@ -2266,7 +2267,12 @@ fn eval_inner(
                 continue;
             }
             let source = referenced_source_kind(&project.control, assignment.source)?;
-            let raw = source.checked_value(local)?;
+            // The read-only frame preview can audition one candidate raw
+            // signal. All assignment/reference/quantization laws stay here.
+            let raw = match audition {
+                Some((id, raw)) if id == assignment.id => raw,
+                _ => source.checked_value(local)?,
+            };
             let mut transformed = assignment.transform.apply(raw);
             if assignment.polarity == Polarity::Unipolar {
                 transformed = transformed.midpoint(1.0);
@@ -2275,7 +2281,7 @@ fn eval_inner(
                 Some(ds) => {
                     // Depth modulation reads the driver's resolved value;
                     // manual gestures do not propagate into drivers.
-                    let driver = eval_inner(project, ds, pos, None, visiting)?;
+                    let driver = eval_inner(project, ds, pos, None, audition, visiting)?;
                     assignment.depth * driver.host_normalized
                 }
                 None => assignment.depth,
