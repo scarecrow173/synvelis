@@ -784,23 +784,26 @@ impl SourceKind {
                 }
             }
             Self::StepSeq { values, step } => {
-                if step.to_f64() <= 0.0 {
-                    return Err(Error::Validation("step length must be > 0".into()));
-                }
-                if values.is_empty() {
-                    return Err(Error::Validation("step sequence is empty".into()));
-                }
-                if values
-                    .iter()
-                    .any(|v| !v.is_finite() || !(-1.0..=1.0).contains(v))
-                {
-                    return Err(Error::Validation(
-                        "step sequence value outside [-1,1]".into(),
-                    ));
-                }
+                validate_step_layout(values, *step)?;
+                validate_step_values(values)?;
             }
         }
         Ok(())
+    }
+
+    // Point queries need not traverse every step. Check the layout before
+    // indexing and the selected value after running the unchanged signal law.
+    // A plan checks every value before the RT evaluator can use it.
+    fn checked_value(&self, pos: BeatPoint) -> Result<f64, Error> {
+        if let Self::StepSeq { values, step } = self {
+            validate_step_layout(values, *step)?;
+            let selected = self.value(pos);
+            validate_step_values(std::slice::from_ref(&selected))?;
+            Ok(selected)
+        } else {
+            self.validate()?;
+            Ok(self.value(pos))
+        }
     }
 
     /// The source's signal at `pos` — deterministic `f64` math on the
@@ -838,6 +841,28 @@ impl SourceKind {
             }
         }
     }
+}
+
+fn validate_step_layout(values: &[f64], step: BeatPoint) -> Result<(), Error> {
+    if step.to_f64() <= 0.0 {
+        return Err(Error::Validation("step length must be > 0".into()));
+    }
+    if values.is_empty() {
+        return Err(Error::Validation("step sequence is empty".into()));
+    }
+    Ok(())
+}
+
+fn validate_step_values(values: &[f64]) -> Result<(), Error> {
+    if values
+        .iter()
+        .any(|v| !v.is_finite() || !(-1.0..=1.0).contains(v))
+    {
+        return Err(Error::Validation(
+            "step sequence value outside [-1,1]".into(),
+        ));
+    }
+    Ok(())
 }
 
 /// A modulation signal provider owned by an entity. The owner carries
@@ -2184,8 +2209,11 @@ fn curve_view_bins(
 ///
 /// # Errors
 /// [`Error::NotFound`] for missing entities, [`Error::ScopeUnavailable`]
-/// when the scope coordinate cannot be resolved,
-/// [`Error::ControlCycle`] when depth-source references recurse.
+/// when the scope coordinate cannot be resolved, [`Error::Validation`]
+/// for an invalid enabled source definition or selected source value,
+/// or [`Error::ControlCycle`] when depth-source references recurse.
+/// A point query does not validate the unselected values of a step sequence;
+/// [`ControlGraph::compile`] validates the complete prepared definition.
 pub fn evaluate_control(
     project: &Project,
     target: ParameterTargetId,
@@ -2194,6 +2222,17 @@ pub fn evaluate_control(
 ) -> Result<ControlEvaluation, Error> {
     let mut visiting = BTreeSet::new();
     eval_inner(project, target, pos, manual, &mut visiting)
+}
+
+fn referenced_source_kind(
+    control: &ControlModel,
+    id: ModulationSourceId,
+) -> Result<&SourceKind, Error> {
+    control
+        .sources
+        .get(&id)
+        .map(|source| &source.kind)
+        .ok_or_else(|| Error::NotFound(format!("mod source {id}")))
 }
 
 fn eval_inner(
@@ -2226,12 +2265,8 @@ fn eval_inner(
             if assignment.target != target_id || !assignment.enabled {
                 continue;
             }
-            let source = project
-                .control
-                .sources
-                .get(&assignment.source)
-                .ok_or_else(|| Error::NotFound(format!("mod source {}", assignment.source)))?;
-            let raw = source.kind.value(local);
+            let source = referenced_source_kind(&project.control, assignment.source)?;
+            let raw = source.checked_value(local)?;
             let mut transformed = assignment.transform.apply(raw);
             if assignment.polarity == Polarity::Unipolar {
                 transformed = transformed.midpoint(1.0);
@@ -2363,7 +2398,8 @@ impl ControlGraph {
     ///
     /// # Errors
     /// [`Error::ControlCycle`] when enabled assignments form a
-    /// zero-delay dependency cycle.
+    /// zero-delay dependency cycle. [`Error::NotFound`] or
+    /// [`Error::Validation`] if a used enabled source is missing or malformed.
     pub fn compile(project: &Project) -> Result<EvalPlan, Error> {
         let mut edges: BTreeMap<ParameterTargetId, Vec<ParameterTargetId>> = BTreeMap::new();
         for target_id in project.control.targets.keys() {
@@ -2399,24 +2435,28 @@ impl ControlGraph {
                     .assignments
                     .values()
                     .filter(|a| a.target == *id && a.enabled)
-                    .map(|a| PreparedAssignment {
-                        source: project.control.sources[&a.source].kind.clone(),
-                        depth: a.depth,
-                        polarity: a.polarity,
-                        transform: a.transform,
-                        depth_source: a.depth_source.map(|ds| order_index[&ds]),
+                    .map(|a| {
+                        let source = referenced_source_kind(&project.control, a.source)?;
+                        source.validate()?;
+                        Ok(PreparedAssignment {
+                            source: source.clone(),
+                            depth: a.depth,
+                            polarity: a.polarity,
+                            transform: a.transform,
+                            depth_source: a.depth_source.map(|ds| order_index[&ds]),
+                        })
                     })
-                    .collect();
-                PreparedTarget {
+                    .collect::<Result<_, Error>>()?;
+                Ok(PreparedTarget {
                     owner: target.owner,
                     time_scope: target.time_scope,
                     base: target.base,
                     kind: target.kind,
                     series: merged_series(project, *id).into_boxed_slice(),
                     assignments,
-                }
+                })
             })
-            .collect();
+            .collect::<Result<_, Error>>()?;
         Ok(EvalPlan { order, prepared })
     }
 }
@@ -2468,9 +2508,9 @@ impl EvalPlan {
     /// (message formatting) — the RT contract covers the success path.
     ///
     /// # Errors
-    /// Same surface as [`evaluate_control`], plus
-    /// [`Error::NotFound`] when `target` is not in the plan and
-    /// [`Error::Validation`] when `scratch` is undersized.
+    /// A scope-resolution error, [`Error::NotFound`] when `target` is
+    /// not in the plan, or [`Error::Validation`] when `scratch` is
+    /// undersized. Source definitions were checked at compile time.
     pub fn eval_rt(
         &self,
         project: &Project,
