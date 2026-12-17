@@ -29,9 +29,10 @@
 //! `ImportId` + same content replays to the same receipt
 //! (`reused = true`); same `ImportId` + different content is
 //! [`ImportError::IntegrityConflict`]. Crash recovery is driven by
-//! the durable [`ImportManifest`]; [`inspect_imports`],
-//! [`rebase_import`], and [`gc_orphans`] are the explicit recovery
-//! surface. `CommittedLive` (live revision) is never reported as
+//! the durable [`ImportManifest`]; [`inspect_imports`] and
+//! [`rebase_import`] are the explicit recovery surface.
+//! The legacy [`gc_orphans`] entry refuses to reclaim without
+//! complete roots and a writer lease. `CommittedLive` (live revision) is never reported as
 //! `SavedRevision`/`HEAD` — saving stays the caller's
 //! `ProjectController::save` concern.
 //!
@@ -43,7 +44,6 @@
 //! Everything here is blocking, non-RT worker code: no Tokio, no
 //! callbacks into real-time threads.
 
-use std::collections::BTreeSet;
 use std::fmt;
 use std::fs::{self, File};
 use std::io::{Read, Write};
@@ -683,8 +683,8 @@ pub enum ImportError {
         /// The destination whose state is unknowable.
         destination: PathBuf,
     },
-    /// Job-state problem (missing manifest, illegal rebase, foreign
-    /// manifest).
+    /// Job-state or scope precondition failure (missing or foreign
+    /// manifest, illegal rebase, or an unsafe rootless collection request).
     JobState {
         /// Diagnostic detail.
         detail: String,
@@ -1758,7 +1758,7 @@ pub fn inspect_imports(
     Ok(jobs)
 }
 
-/// Why a blob was retained by GC.
+/// Legacy report reason for a retained blob.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BlobRetainReason {
     /// Referenced by a project asset digest.
@@ -1767,7 +1767,7 @@ pub enum BlobRetainReason {
     ActiveImport,
 }
 
-/// Why a staging directory was retained by GC.
+/// Legacy report reason for a retained staging directory.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StagingRetainReason {
     /// Stage before `Committed` — resumable job state.
@@ -1780,7 +1780,10 @@ pub enum StagingRetainReason {
     UnreadableManifest,
 }
 
-/// Result of [`gc_orphans`].
+/// Legacy result schema for orphan collection.
+///
+/// Kept for callers of [`gc_orphans`]. That entry no longer runs a sweep
+/// or returns a success report; this type is not deletion authority.
 #[derive(Clone, Debug, Default)]
 pub struct OrphanGcReport {
     /// Deleted blob identities in sha256-namespaced form.
@@ -1796,129 +1799,20 @@ pub struct OrphanGcReport {
     pub retained_staging: Vec<(ImportId, StagingRetainReason)>,
 }
 
-/// One scanned staging job: directory name → import id, plus the
-/// parsed manifest when readable.
-struct JobDir {
-    import_id: ImportId,
-    path: PathBuf,
-    manifest: Option<ImportManifest>,
-}
-
-/// Explicit orphan GC — the only deletion path.
+/// Refuses collection through the legacy rootless API.
 ///
-/// Reachability: a `blobs/sha256/<hex>` file is protected when its
-/// `"sha256:<hex>"` identity appears in a project asset digest or in
-/// any surviving manifest. A staging directory is deleted only when
-/// its manifest reached `Committed` *and* the project registry
-/// applies the import. Nothing else is touched — legacy flat blobs,
-/// foreign names, and unreadable manifests are always retained.
+/// The current project and storage paths cannot establish complete
+/// reachability or exclusivity against bundle/media writers. Unlike the
+/// old behavior, this entry does not inspect, prune, or delete anything,
+/// including applied staging jobs that might previously have been removed.
 ///
 /// # Errors
-/// [`ImportError::Io`] on filesystem failures; GC is re-runnable.
-pub fn gc_orphans(store: &ImportStore, project: &Project) -> Result<OrphanGcReport, ImportError> {
-    let mut report = OrphanGcReport::default();
-    let applied: BTreeSet<ImportId> = project.applied_imports.keys().copied().collect();
-
-    // Scan staging jobs once — manifests protect both their blobs and
-    // their directories.
-    let mut jobs: Vec<JobDir> = Vec::new();
-    let project_refs: BTreeSet<String> = project
-        .assets
-        .values()
-        .map(|asset| asset.digest.clone())
-        .collect();
-    let mut manifest_digests: BTreeSet<String> = BTreeSet::new();
-    match fs::read_dir(store.staging_root()) {
-        Ok(entries) => {
-            for entry in entries {
-                let entry = entry.map_err(|e| io_import("read staging entry", e))?;
-                let path = entry.path();
-                if !path.is_dir() {
-                    continue;
-                }
-                let Some(raw) = entry
-                    .file_name()
-                    .to_str()
-                    .and_then(|n| n.strip_prefix("import-"))
-                    .and_then(|h| u128::from_str_radix(h, 16).ok())
-                else {
-                    continue;
-                };
-                let import_id = ImportId::new(raw);
-                let manifest = read_manifest(&manifest_path(&path))
-                    .ok()
-                    .filter(|m| m.import_id == import_id);
-                if let Some(m) = &manifest
-                    && let Some(digest) = &m.content_digest
-                {
-                    manifest_digests.insert(digest.to_string());
-                }
-                jobs.push(JobDir {
-                    import_id,
-                    path,
-                    manifest,
-                });
-            }
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => return Err(io_import("read staging root", e)),
-    }
-    // Blob sweep — only inside the sha256 namespace directory; legacy
-    // flat blobs and foreign names are never touched.
-    let sha_dir = store.blob_dir().join(DigestAlgorithm::Sha256.tag());
-    if let Ok(entries) = fs::read_dir(&sha_dir) {
-        for entry in entries {
-            let entry = entry.map_err(|e| io_import("read blob dir", e))?;
-            let name = entry.file_name();
-            let is_hex = name
-                .to_str()
-                .is_some_and(|t| t.len() == 64 && t.bytes().all(|b| b.is_ascii_hexdigit()));
-            if !is_hex || !entry.file_type().is_ok_and(|t| t.is_file()) {
-                report.skipped_foreign_blobs += 1;
-                continue;
-            }
-            let text = name.to_string_lossy().to_ascii_lowercase();
-            let identity = format!("{}:{text}", DigestAlgorithm::Sha256.tag());
-            let reason = if project_refs.contains(&identity) {
-                Some(BlobRetainReason::ReferencedByProject)
-            } else if manifest_digests.contains(&identity) {
-                Some(BlobRetainReason::ActiveImport)
-            } else {
-                None
-            };
-            if let Some(r) = reason {
-                report.retained_blobs.push((identity, r));
-            } else {
-                fs::remove_file(entry.path()).map_err(|e| io_import("delete orphan blob", e))?;
-                report.deleted_blobs.push(identity);
-            }
-        }
-    }
-
-    // Staging sweep — delete only confirmed committed+applied jobs.
-    for job in &jobs {
-        match &job.manifest {
-            Some(m) if m.stage == ImportStage::Committed && applied.contains(&job.import_id) => {
-                fs::remove_dir_all(&job.path).map_err(|e| io_import("delete staging dir", e))?;
-                report.deleted_staging.push(job.import_id);
-            }
-            Some(m) => report.retained_staging.push((
-                job.import_id,
-                if m.stage == ImportStage::Committed {
-                    StagingRetainReason::CommittedNotApplied
-                } else {
-                    StagingRetainReason::Incomplete
-                },
-            )),
-            None => report
-                .retained_staging
-                .push((job.import_id, StagingRetainReason::UnreadableManifest)),
-        }
-    }
-
-    report.deleted_blobs.sort();
-    report.retained_blobs.sort_by(|a, b| a.0.cmp(&b.0));
-    report.deleted_staging.sort_by_key(|id| id.raw());
-    report.retained_staging.sort_by_key(|(id, _)| id.raw());
-    Ok(report)
+/// Always returns [`ImportError::JobState`] for an incomplete collection
+/// scope before accessing the filesystem.
+pub fn gc_orphans(_store: &ImportStore, _project: &Project) -> Result<OrphanGcReport, ImportError> {
+    Err(ImportError::JobState {
+        detail:
+            "orphan GC refused: complete roots and a current exclusive writer lease are required"
+                .to_owned(),
+    })
 }
