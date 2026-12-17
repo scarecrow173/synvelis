@@ -9,13 +9,15 @@
 //! routing engine when the composition root injects one. Dock/
 //! layout/focus operations never touch either.
 
-use synvelis_project::controller::history_provenance::HistoryContentProvenance;
+use synvelis_project::controller::history_provenance::{
+    HistoryContentProvenance, PluginStateProvenanceAnnotation, ProvenanceAnnotationOutcome,
+};
 use synvelis_project::merge::{
     ResolveIntent, ResolveOutcome, ResolveReceipt, ResolveServices, apply_resolution,
 };
 use synvelis_project::{
     ApplyJournal, Command, Error, Operation, ParameterTargetId, Project, ProjectController,
-    ProjectOp, ProjectRevision, SnapshotCancel,
+    ProjectOp, ProjectRevision, ProjectStore, SavedState, SnapshotCancel,
 };
 
 use crate::control::takes::merge::{
@@ -146,6 +148,34 @@ impl ProjectSession {
     pub fn controller_mut(&mut self) -> &mut ProjectController {
         self.control.retire_automation_merge_basis();
         &mut self.controller
+    }
+
+    /// Saves the current controller's snapshot without exposing a controller
+    /// replacement or reload. Saving does not edit the automation lanes. A
+    /// retained take at this exact revision can request a fresh preview;
+    /// an earlier approval cannot straddle the save.
+    ///
+    /// # Errors
+    /// Propagates the controller's validation or store error (including a
+    /// conflicting HEAD). On failure the existing takes remain available for
+    /// inspection but cannot authorize a write against the uncertain basis.
+    pub fn save_snapshot(&mut self, store: &mut dyn ProjectStore) -> Result<SavedState, Error> {
+        self.control.retire_automation_merge();
+        let result = self.controller.save(store);
+        if result.is_err() {
+            self.control.retire_automation_merge_basis();
+        }
+        result
+    }
+
+    /// Annotates the exact saved head's history metadata without exposing
+    /// a mutable controller. Neither automation points nor revisions change.
+    #[must_use]
+    pub fn annotate_plugin_state_provenance(
+        &mut self,
+        annotation: &PluginStateProvenanceAnnotation,
+    ) -> ProvenanceAnnotationOutcome {
+        self.controller.annotate_plugin_state_provenance(annotation)
     }
 
     /// The transport stub.
