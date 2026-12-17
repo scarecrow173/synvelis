@@ -638,3 +638,170 @@ fn eval_plan_is_stale_tracks_frozen_inputs() {
         "a rejected recompile means the plan is out of date"
     );
 }
+
+fn source_admission_fixture() -> (
+    Project,
+    ParameterTargetId,
+    ModulationSourceId,
+    ModulationAssignmentId,
+) {
+    let mut c = controller();
+    c.apply(cmd(
+        &c,
+        ProjectOp::AddParameterTarget {
+            name: "source admission".into(),
+            owner: ControlOwner::Project,
+            role: ParameterRole::Generic,
+            time_scope: AutomationTimeScope::ProjectMusical,
+            kind: ValueKind::Continuous,
+            mapping: ParamMapping::Linear,
+            capability: None,
+            base: 0.5,
+        },
+    ))
+    .unwrap();
+    let target = c
+        .live()
+        .control
+        .targets
+        .values()
+        .find(|target| target.name == "source admission")
+        .unwrap()
+        .id;
+    c.apply(cmd(
+        &c,
+        ProjectOp::AddModulationSource {
+            owner: ControlOwner::Project,
+            kind: SourceKind::Macro { value: 0.0 },
+        },
+    ))
+    .unwrap();
+    let source = *c.live().control.sources.keys().next().unwrap();
+    c.apply(cmd(
+        &c,
+        ProjectOp::AddModulationAssignment {
+            source,
+            target,
+            depth: 0.25,
+            depth_source: None,
+            polarity: Polarity::Bipolar,
+            transform: Transform::Identity,
+            enabled: true,
+        },
+    ))
+    .unwrap();
+    let assignment = *c.live().control.assignments.keys().next().unwrap();
+    (c.live().clone(), target, source, assignment)
+}
+
+fn invalidate_source(project: &mut Project, source: ModulationSourceId) {
+    project.control.sources.get_mut(&source).unwrap().kind = SourceKind::StepSeq {
+        values: Vec::new(),
+        step: BeatPoint::new(1, 1).unwrap(),
+    };
+}
+
+#[test]
+fn source_admission_rejects_malformed_enabled_source_before_preparing() {
+    let (project, _, source, _) = source_admission_fixture();
+    let prior = ControlGraph::compile(&project).unwrap();
+    let mut malformed = project.clone();
+    invalidate_source(&mut malformed, source);
+
+    assert!(matches!(
+        ControlGraph::compile(&malformed),
+        Err(Error::Validation(_))
+    ));
+    assert!(prior.is_stale(&malformed));
+    assert!(!prior.is_stale(&project));
+}
+
+#[test]
+fn source_admission_reports_missing_enabled_source_without_a_plan() {
+    let (mut project, target, source, _) = source_admission_fixture();
+    project.control.sources.remove(&source).unwrap();
+
+    assert!(matches!(
+        ControlGraph::compile(&project),
+        Err(Error::NotFound(_))
+    ));
+    assert!(matches!(
+        evaluate_control(&project, target, BeatPoint::ZERO, None),
+        Err(Error::NotFound(_))
+    ));
+}
+
+#[test]
+fn source_admission_rejects_malformed_value_only_on_consuming_target() {
+    let (mut project, target, source, _) = source_admission_fixture();
+    let other = *project
+        .control
+        .targets
+        .keys()
+        .find(|id| **id != target)
+        .unwrap();
+    let before = evaluate_control(&project, other, BeatPoint::ZERO, None).unwrap();
+    invalidate_source(&mut project, source);
+
+    assert!(matches!(
+        evaluate_control(&project, target, BeatPoint::ZERO, None),
+        Err(Error::Validation(_))
+    ));
+    assert_eq!(
+        evaluate_control(&project, other, BeatPoint::ZERO, None).unwrap(),
+        before
+    );
+}
+
+#[test]
+fn source_admission_point_query_checks_only_the_selected_step() {
+    let (mut project, target, source, _) = source_admission_fixture();
+    project.control.sources.get_mut(&source).unwrap().kind = SourceKind::StepSeq {
+        values: vec![f64::NAN, 0.25, f64::NAN],
+        step: BeatPoint::new(1, 1).unwrap(),
+    };
+
+    let valid = evaluate_control(&project, target, BeatPoint::new(1, 1).unwrap(), None).unwrap();
+    assert_eq!(valid.contributions[0].raw.to_bits(), 0.25_f64.to_bits());
+    assert!(matches!(
+        evaluate_control(&project, target, BeatPoint::ZERO, None),
+        Err(Error::Validation(_))
+    ));
+    assert!(matches!(
+        ControlGraph::compile(&project),
+        Err(Error::Validation(_))
+    ));
+}
+
+#[test]
+fn source_admission_distinguishes_disabled_from_enabled_zero() {
+    let (mut project, target, source, assignment) = source_admission_fixture();
+    let before = evaluate_control(&project, target, BeatPoint::ZERO, None).unwrap();
+    let previous_plan = ControlGraph::compile(&project).unwrap();
+    assert_eq!(before.contributions.len(), 1);
+    assert_eq!(before.contributions[0].raw.to_bits(), 0.0_f64.to_bits());
+
+    project
+        .control
+        .assignments
+        .get_mut(&assignment)
+        .unwrap()
+        .enabled = false;
+    invalidate_source(&mut project, source);
+    let disabled = evaluate_control(&project, target, BeatPoint::ZERO, None).unwrap();
+    assert_eq!(
+        disabled.contributions,
+        [] as [synvelis_project::Contribution; 0]
+    );
+    assert_eq!(
+        disabled.host_normalized.to_bits(),
+        before.host_normalized.to_bits()
+    );
+
+    for plan in [previous_plan, ControlGraph::compile(&project).unwrap()] {
+        let actual = plan
+            .eval_rt(&project, target, BeatPoint::ZERO, None, &mut plan.scratch())
+            .unwrap();
+        assert_eq!(actual.to_bits(), before.host_normalized.to_bits());
+    }
+}
