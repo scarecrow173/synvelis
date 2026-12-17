@@ -909,7 +909,10 @@ impl ArtifactStore for InMemoryArtifactStore {
         }
         let key = (entry.locator.clone(), entry.snapshot_digest);
         let entries = self.external_entries.entry(key.clone()).or_default();
-        if !entries.contains(&entry) {
+        if !entries
+            .iter()
+            .any(|stored| stored.artifact == entry.artifact)
+        {
             entries.push(entry.clone());
             entries.sort();
         }

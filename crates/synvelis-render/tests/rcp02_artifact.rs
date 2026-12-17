@@ -1257,6 +1257,116 @@ fn rcp_store_06_remote_media_contradiction_rejected() {
 }
 
 #[test]
+fn rcp_store_06_external_manifest_replay_preserves_first_attachment_tick() {
+    let mut store = InMemoryArtifactStore::new();
+    let (artifact, _) = publish_ok(&mut store, recipe_key(0x15), &sine_blob());
+    let reference = ExternalManifestRef {
+        commit_locator: "fixed-replay-oid".to_owned(),
+        snapshot_digest: ContentDigest::sha256(b"fixed snapshot"),
+        artifact,
+    };
+    let rows = |store: &InMemoryArtifactStore| {
+        store
+            .external_manifests(&reference.commit_locator, &reference.snapshot_digest)
+            .unwrap()
+    };
+    let manifest = store.read_manifest(&artifact).unwrap().unwrap();
+    store.advance_clock(7);
+    let first_tick = store.now();
+    attach_external_manifest(&mut store, &reference).unwrap();
+    let first = rows(&store);
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].attached_tick, first_tick);
+
+    store.advance_clock(11);
+    assert_ne!(store.now(), first_tick);
+    attach_external_manifest(&mut store, &reference).unwrap();
+    assert_eq!(rows(&store), first, "replay is not another attachment");
+    assert_eq!(store.read_manifest(&artifact).unwrap(), Some(manifest));
+
+    store
+        .detach_external_manifest(
+            &reference.commit_locator,
+            &reference.snapshot_digest,
+            &artifact,
+        )
+        .unwrap();
+    assert!(!store.has_external_manifest(&artifact).unwrap());
+    store.advance_clock(13);
+    attach_external_manifest(&mut store, &reference).unwrap();
+    let reattached = rows(&store);
+    assert_eq!(reattached.len(), 1);
+    assert_eq!(reattached[0].attached_tick, store.now());
+}
+
+#[test]
+fn rcp_store_06_external_manifest_keeps_distinct_scopes_and_conflict() {
+    let mut store = InMemoryArtifactStore::new();
+    let (one, _) = publish_ok(&mut store, recipe_key(0x15), &sine_blob());
+    let (other, _) = publish_ok(&mut store, recipe_key(0x16), &other_blob());
+    assert_ne!(one, other);
+
+    let pinned = ExternalManifestRef {
+        commit_locator: "fixed-oid-a".to_owned(),
+        snapshot_digest: ContentDigest::sha256(b"a"),
+        artifact: one,
+    };
+    let digest_b = ContentDigest::sha256(b"b");
+    for reference in [
+        pinned.clone(),
+        ExternalManifestRef {
+            snapshot_digest: digest_b,
+            ..pinned.clone()
+        },
+        ExternalManifestRef {
+            artifact: other,
+            ..pinned.clone()
+        },
+        ExternalManifestRef {
+            commit_locator: "fixed-oid-b".to_owned(),
+            ..pinned.clone()
+        },
+    ] {
+        store.advance_clock(1);
+        attach_external_manifest(&mut store, &reference).unwrap();
+    }
+    let rows_a = store
+        .external_manifests(&pinned.commit_locator, &pinned.snapshot_digest)
+        .unwrap();
+    assert_eq!(rows_a.len(), 2);
+    assert!(rows_a.iter().any(|entry| entry.artifact == one));
+    assert!(rows_a.iter().any(|entry| entry.artifact == other));
+    for (locator, digest) in [
+        (pinned.commit_locator.as_str(), digest_b),
+        ("fixed-oid-b", pinned.snapshot_digest),
+    ] {
+        let rows = store.external_manifests(locator, &digest).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].artifact, one);
+    }
+
+    store.quarantine(&one, "fixture quarantine");
+    assert!(matches!(
+        attach_external_manifest(&mut store, &pinned),
+        Err(StoreError::Conflict { .. })
+    ));
+    assert_eq!(
+        store
+            .external_manifests(&pinned.commit_locator, &pinned.snapshot_digest)
+            .unwrap(),
+        rows_a,
+        "a rejected replay cannot overwrite existing provenance"
+    );
+    store
+        .detach_external_manifest(&pinned.commit_locator, &pinned.snapshot_digest, &one)
+        .unwrap();
+    assert!(
+        store.has_external_manifest(&one).unwrap(),
+        "scoped detach must not release the other fixed roots"
+    );
+}
+
+#[test]
 fn rcp_store_06_external_manifest_attach_commit_sha_invariant() {
     let mut store = InMemoryArtifactStore::new();
     let key = recipe_key(0x15);
