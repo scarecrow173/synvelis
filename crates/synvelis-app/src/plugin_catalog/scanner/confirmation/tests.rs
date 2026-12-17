@@ -1,4 +1,5 @@
 mod receipt_status;
+mod scan_status;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
