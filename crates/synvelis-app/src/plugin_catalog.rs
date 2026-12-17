@@ -99,7 +99,7 @@ pub enum ScanRejection {
     MissingArtifact,
     /// The selected file is not a readable, bounded regular file.
     UnreadableArtifact,
-    /// The trusted scan runner could not be read during revalidation.
+    /// The trusted scan runner is unavailable for scanning or revalidation.
     AdapterUnavailable,
     /// The isolated worker rejected the binary or its ABI.
     AdapterRejected,

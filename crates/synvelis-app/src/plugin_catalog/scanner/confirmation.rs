@@ -11,7 +11,7 @@ use std::time::Instant;
 use ruviform_plugin_core::scan_artifact::{measure_scan_bytes, open_scan_file};
 use ruviform_plugin_core::{ArtifactSha256, OwnedPluginDescriptor};
 
-use super::{ApprovedScanGrant, ScanCompletion};
+use super::{ApprovedScanGrant, ScanCompletion, ScanWorkError};
 use crate::plugin_catalog::{
     Batch, CatalogEntry, MAX_WAIT, PluginCatalog, ScanObservation, ScanRejection, ScanStatus,
     ScanTicket, descriptors_valid,
@@ -140,7 +140,9 @@ impl PluginCatalog {
     /// Stage the entire exact verified selection as a reviewable candidate.
     ///
     /// Requires typed completions for the current Pending scan tickets before
-    /// their deadline. This performs no I/O and does not change last-good.
+    /// their deadline. A complete, authenticated batch with a failed scan
+    /// exposes its terminal candidate states but never yields a preview.
+    /// This performs no I/O and does not change last-good.
     ///
     /// # Errors
     ///
@@ -163,18 +165,18 @@ impl PluginCatalog {
         if now >= batch.deadline {
             return Err(ConfirmationError::TimedOut);
         }
-        let artifacts = collect_captures(batch, completions)?;
-        let staged: Vec<_> = artifacts
-            .iter()
-            .map(|a| ScanStatus::Verified(a.descriptors.clone()))
-            .collect();
-        let token = Arc::new(AtomicU8::new(APPROVAL_OPEN));
+        let (artifacts, states) = collect_captures(batch, completions)?;
+        let all_verified = artifacts.len() == states.len();
         if Instant::now() >= batch.deadline {
             return Err(ConfirmationError::TimedOut);
         }
-        for ((_, status), verified) in batch.results.iter_mut().zip(staged) {
-            *status = verified;
+        for ((_, status), terminal) in batch.results.iter_mut().zip(states) {
+            *status = terminal;
         }
+        if !all_verified {
+            return Err(ConfirmationError::NotVerified);
+        }
+        let token = Arc::new(AtomicU8::new(APPROVAL_OPEN));
         batch.confirmation = Some(ConfirmationReservation {
             token: Arc::clone(&token),
             prepared: false,
@@ -274,7 +276,7 @@ impl PluginCatalog {
 fn collect_captures(
     batch: &Batch,
     completions: Vec<ScanCompletion>,
-) -> Result<Vec<Capture>, ConfirmationError> {
+) -> Result<(Vec<Capture>, Vec<ScanStatus>), ConfirmationError> {
     if completions.len() != batch.results.len() || completions.is_empty() {
         return Err(ConfirmationError::NotVerified);
     }
@@ -287,6 +289,7 @@ fn collect_captures(
     }
     let mut ids = BTreeSet::new();
     let mut artifacts = Vec::with_capacity(batch.results.len());
+    let mut states = Vec::with_capacity(batch.results.len());
     for (ticket, status) in &batch.results {
         let reserved = batch
             .isolation_reserved
@@ -301,15 +304,51 @@ fn collect_captures(
         {
             return Err(ConfirmationError::Stale);
         }
+        let grant = &completion.grant;
+        if grant.format != ticket.format()
+            || grant.artifact.as_path() != ticket.approved_path()
+            || &grant.artifact_sha256 != ticket.digest()
+            || grant.adapter_revision() != ticket.adapter_revision()
+        {
+            return Err(ConfirmationError::NotVerified);
+        }
+        // Never write a row before checking all sibling tickets and leases.
+        if let Err(error) = &completion.outcome {
+            states.push(scan_failure(*error)?);
+            continue;
+        }
         let a = decode_capture(completion)?;
         for row in &a.descriptors {
             if !ids.insert(row.id.clone()) {
                 return Err(ConfirmationError::DuplicatePluginId);
             }
         }
+        states.push(ScanStatus::Verified(a.descriptors.clone()));
         artifacts.push(a);
     }
-    Ok(artifacts)
+    Ok((artifacts, states))
+}
+
+fn scan_failure(error: ScanWorkError) -> Result<ScanStatus, ConfirmationError> {
+    use ruviform_plugin_host::ArtifactScanError as Rf;
+    let reason = match error {
+        ScanWorkError::Scanner(Rf::Cancelled) => return Ok(ScanStatus::Cancelled),
+        ScanWorkError::Scanner(Rf::TimedOut) => return Ok(ScanStatus::TimedOut),
+        ScanWorkError::Scanner(Rf::Unavailable) => ScanRejection::AdapterUnavailable,
+        // RF intentionally does not distinguish missing from unreadable here.
+        ScanWorkError::Scanner(Rf::InvalidArtifact) => ScanRejection::UnreadableArtifact,
+        ScanWorkError::Scanner(Rf::ArtifactMismatch) => ScanRejection::ArtifactChanged,
+        ScanWorkError::Scanner(Rf::AdapterMismatch | Rf::RunnerMismatch)
+        | ScanWorkError::ProvenanceMismatch => ScanRejection::ProvenanceMismatch,
+        ScanWorkError::DescriptorMismatch => ScanRejection::InvalidDescriptors,
+        ScanWorkError::Scanner(_) => ScanRejection::AdapterRejected,
+        ScanWorkError::InvalidGrant
+        | ScanWorkError::StaleTicket
+        | ScanWorkError::AlreadyReserved => {
+            return Err(ConfirmationError::Stale);
+        }
+    };
+    Ok(ScanStatus::Rejected(reason))
 }
 
 fn decode_capture(completion: ScanCompletion) -> Result<Capture, ConfirmationError> {
@@ -329,10 +368,6 @@ fn decode_capture(completion: ScanCompletion) -> Result<Capture, ConfirmationErr
     };
     if &digest != ticket.digest()
         || adapter_rev != ticket.adapter_revision()
-        || grant.artifact.as_path() != ticket.approved_path()
-        || grant.artifact_sha256 != digest
-        || grant.format != ticket.format()
-        || grant.adapter_revision() != adapter_rev
         || !descriptors_valid(&descriptors)
     {
         return Err(ConfirmationError::NotVerified);
