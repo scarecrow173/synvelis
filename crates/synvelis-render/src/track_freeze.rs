@@ -22,7 +22,9 @@ use crate::snapshot::RenderSnapshot;
 mod artifact;
 mod pcm;
 
-pub use artifact::{FreezeStageError, FreezeWavReceipt, FreezeWavRecipeId, VerifiedFreezeWav};
+pub use artifact::{
+    FreezeStageError, FreezeWavReceipt, FreezeWavRecipeId, FreezeWavSnapshot, VerifiedFreezeWav,
+};
 
 /// Why a closed-cut preparation or recheck did not succeed.
 #[derive(Debug)]
