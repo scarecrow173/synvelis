@@ -682,3 +682,155 @@ fn native_smf_project_plan_rejects_stale_revision_cancel_and_full_envelope_budge
     assert_eq!(live.history_states().count(), 0);
     assert!(live.saved().is_none());
 }
+
+fn reader_fixture() -> (ProjectController, NativeSmfProjectIntent) {
+    let live = ProjectController::new(
+        Project::new(ProjectId::new(42), "native SMF reader"),
+        Box::new(CounterIdGenerator::new(1)),
+    );
+    let intent = NativeSmfProjectIntent {
+        project_id: live.live().project_id,
+        expected_revision: live.live_revision(),
+        selection: NativeSmfSelection::Independent(1),
+        origin: NativeSmfProjectOrigin::Musical(MusicalTick::new(-11)),
+    };
+    (live, intent)
+}
+
+#[test]
+fn native_smf_reader_accepts_exact_size_file_but_consumes_only_one_excess_byte() {
+    use std::io::{Cursor, Seek as _, Write as _};
+
+    let (live, intent) = reader_fixture();
+    let resolver = SnapshotResolver::new();
+    let cancel = SnapshotCancel::new();
+    let mut bytes = smf(2, 480, &[FIRST, SECOND]);
+    let pad = MAX_NATIVE_SMF_IMPORT_BYTES - bytes.len() - 8;
+    chunk(&mut bytes, *b"pad!", &vec![0x5a; pad]);
+    assert_eq!(bytes.len(), MAX_NATIVE_SMF_IMPORT_BYTES);
+
+    let path = std::env::temp_dir().join(format!(
+        "sv129-native-reader-{}-{}.mid",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let mut file = std::fs::File::options()
+        .create_new(true)
+        .read(true)
+        .write(true)
+        .open(&path)
+        .unwrap();
+    file.write_all(&bytes).unwrap();
+    file.rewind().unwrap();
+    let plan = NativeSmfProjectPlan::prepare_from_reader(&live, &resolver, intent, file, &cancel);
+    std::fs::remove_file(path).unwrap();
+    let plan = plan.unwrap();
+    let vec_plan =
+        NativeSmfProjectPlan::prepare(&live, &resolver, intent, bytes.clone(), &cancel).unwrap();
+    assert_eq!(plan.prepared().original_bytes(), bytes);
+    assert_eq!(
+        plan.prepared().original_digest(),
+        ContentDigest::sha256(&bytes)
+    );
+    assert_eq!(plan.prepared().placement(), vec_plan.prepared().placement());
+    assert_eq!(plan.intent(), vec_plan.intent());
+    plan.check_current(&live, &resolver, &cancel).unwrap();
+
+    bytes.extend_from_slice(b"unread tail");
+    let mut source = Cursor::new(bytes);
+    let failure =
+        NativeSmfProjectPlan::prepare_from_reader(&live, &resolver, intent, &mut source, &cancel)
+            .unwrap_err();
+    assert!(matches!(failure, NativeSmfProjectPlanError::Prepare(
+        NativeSmfPrepareError::Preview(NativeSmfError::Codec(e))
+    ) if e.kind == ErrorKind::Limit(Limit::Input)));
+    assert_eq!(
+        source.position(),
+        u64::try_from(MAX_NATIVE_SMF_IMPORT_BYTES + 1).unwrap()
+    );
+}
+
+#[test]
+fn native_smf_reader_retries_interruption_and_refuses_a_valid_prefix_with_late_io_error() {
+    use std::io::{self, Read};
+
+    struct InterruptOnce<R>(Option<io::ErrorKind>, R);
+    impl<R: Read> Read for InterruptOnce<R> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            match self.0.take() {
+                Some(kind) => Err(kind.into()),
+                None => self.1.read(buf),
+            }
+        }
+    }
+    let (live, intent) = reader_fixture();
+    let resolver = SnapshotResolver::new();
+    let cancel = SnapshotCancel::new();
+    let bytes = smf(2, 480, &[FIRST, SECOND]);
+    let plan = NativeSmfProjectPlan::prepare_from_reader(
+        &live,
+        &resolver,
+        intent,
+        InterruptOnce(Some(io::ErrorKind::Interrupted), bytes.as_slice()),
+        &cancel,
+    )
+    .unwrap();
+    assert_eq!(plan.prepared().original_bytes(), bytes);
+    let late = bytes
+        .as_slice()
+        .chain(InterruptOnce(Some(io::ErrorKind::BrokenPipe), io::empty()));
+    assert_eq!(
+        NativeSmfProjectPlan::prepare_from_reader(&live, &resolver, intent, late, &cancel)
+            .unwrap_err(),
+        NativeSmfProjectPlanError::Read(io::ErrorKind::BrokenPipe)
+    );
+    assert_eq!(live.live_revision(), intent.expected_revision);
+    assert_eq!(live.history_states().count(), 0);
+    assert!(live.saved().is_none());
+}
+
+#[test]
+fn native_smf_reader_rejects_stale_before_io_and_can_cancel_between_retries() {
+    use std::io::{self, Cursor, Read};
+
+    struct CancelOnRead<'a>(&'a SnapshotCancel, usize);
+    impl Read for CancelOnRead<'_> {
+        fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+            self.1 += 1;
+            assert_eq!(self.1, 1, "no further reads after cancellation");
+            self.0.cancel();
+            Err(io::ErrorKind::Interrupted.into())
+        }
+    }
+    let (live, intent) = reader_fixture();
+    let resolver = SnapshotResolver::new();
+    let cancel = SnapshotCancel::new();
+    let stale = NativeSmfProjectIntent {
+        expected_revision: ProjectRevision(intent.expected_revision.0 + 1),
+        ..intent
+    };
+    let mut source = Cursor::new([0; 16]);
+    assert!(matches!(
+        NativeSmfProjectPlan::prepare_from_reader(&live, &resolver, stale, &mut source, &cancel),
+        Err(NativeSmfProjectPlanError::Snapshot(
+            SnapshotError::StaleLiveRevision { .. }
+        ))
+    ));
+    assert_eq!(source.position(), 0);
+    let mut reader = CancelOnRead(&cancel, 0);
+    assert_eq!(
+        NativeSmfProjectPlan::prepare_from_reader(&live, &resolver, intent, &mut reader, &cancel)
+            .unwrap_err(),
+        NativeSmfProjectPlanError::Snapshot(SnapshotError::Cancelled)
+    );
+    assert_eq!(reader.1, 1);
+    assert_eq!(
+        NativeSmfProjectPlan::prepare_from_reader(&live, &resolver, intent, &mut source, &cancel)
+            .unwrap_err(),
+        NativeSmfProjectPlanError::Snapshot(SnapshotError::Cancelled)
+    );
+    assert_eq!(source.position(), 0);
+}
