@@ -1827,8 +1827,7 @@ impl SynvelisApp {
         let (mut store, imports) = self.prepare_project_bundle(path)?;
         workspace
             .session_mut()
-            .controller_mut()
-            .save(&mut store)
+            .save_snapshot(&mut store)
             .map_err(|e| AppError::store(e.to_string()))?;
         // The ledger sidecar is written before the workspace swap so a
         // reused bundle dir never keeps a foreign project's job rows —
@@ -2039,8 +2038,7 @@ impl SynvelisApp {
             let saved_state = self
                 .workspace
                 .session_mut()
-                .controller_mut()
-                .save(store)
+                .save_snapshot(store)
                 .map_err(|e| AppError::store(e.to_string()))?;
             // The ledger sidecar rides the same save: HEAD and
             // `library-jobs.json` describe one point in time, and an
@@ -2192,7 +2190,6 @@ impl SynvelisApp {
         let result = self
             .workspace
             .session_mut()
-            .controller_mut()
             .annotate_plugin_state_provenance(&annotation);
         if result == ProvenanceAnnotationOutcome::StaleTarget {
             tracing::warn!(
