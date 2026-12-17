@@ -3,7 +3,10 @@
 
 use ruviform_audio_core::{AudioFormat, ChannelLayout, SampleFormat};
 use sha2::{Digest, Sha256};
-use synvelis_player::{MonitorRunReport, monitor_engine::audition::MatchedAudition};
+use synvelis_player::{
+    MonitorRunReport, monitor_engine::audition::MatchedAudition,
+    monitor_rt::output::MonitorAuditionPermit,
+};
 use synvelis_project::{
     ClockEpochId, ContentDigest, ProjectId, ProjectRevision,
     variant::{
@@ -129,9 +132,15 @@ pub struct PreparedAuditionSource {
     renders: [ContentDigest; 2],
     original_pcm: [[u8; 32]; 2],
     stereo: [Vec<f32>; 2],
+    output_lifetime: Option<MonitorAuditionPermit>,
 }
 
 impl PreparedAuditionSource {
+    pub(super) fn bind_output_lifetime(mut self, lifetime: MonitorAuditionPermit) -> Self {
+        self.output_lifetime = Some(lifetime);
+        self
+    }
+
     /// The exact content window (not the native/output stream clock).
     #[must_use]
     pub const fn window(&self) -> MonitorWindow {
@@ -146,8 +155,9 @@ impl PreparedAuditionSource {
     }
 
     /// Check a fresh authority/material observation before a later queue.
-    /// This content check does not substitute for sink/transport lifetime
-    /// invalidation or a real callback receipt.
+    /// App-prepared sources must still belong to their original negotiated
+    /// monitor output and rolling lifetime. This check does not establish
+    /// Project ownership or a callback/device receipt.
     #[must_use]
     pub fn matches_preparation(
         &self,
@@ -158,13 +168,16 @@ impl PreparedAuditionSource {
         renders: [ContentDigest; 2],
         original_pcm: [[u8; 32]; 2],
     ) -> bool {
-        self.context
-            == (Context {
-                project,
-                revision: live.revision,
-                clock,
-                format,
-            })
+        self.output_lifetime
+            .as_ref()
+            .is_none_or(MonitorAuditionPermit::is_live)
+            && self.context
+                == (Context {
+                    project,
+                    revision: live.revision,
+                    clock,
+                    format,
+                })
             && self.key == *live
             && self.renders == renders
             && self.original_pcm == original_pcm
@@ -250,6 +263,7 @@ pub(super) fn prepare_source(
         renders: sides.each_ref().map(|source| source.render),
         original_pcm: digests,
         stereo,
+        output_lifetime: None,
     })
 }
 
