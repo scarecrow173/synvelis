@@ -288,10 +288,121 @@ fn check_cancelled(cancelled: &mut impl FnMut() -> bool) -> Result<(), BakePrevi
 // Only certifies the StepSeq discontinuity against the rational beat grid.
 // Overall values always come from evaluate_control; this is not a second mixer.
 fn exact_step_value(beat: BeatPoint, step: BeatPoint, values: &[f64]) -> Option<f64> {
-    let num = i128::from(beat.num()) * i128::from(step.den());
-    let den = i128::from(step.num()) * i128::from(beat.den());
-    let exact_index = i64::try_from(num.div_euclid(den)).ok()?;
+    let cell = exact_grid_cell(beat, step)?;
     let length = i64::try_from(values.len()).ok()?;
-    let index = usize::try_from(exact_index.rem_euclid(length)).ok()?;
+    let index = usize::try_from(cell.checked_rem_euclid(length)?).ok()?;
     values.get(index).copied()
+}
+
+// Use the authored beat width directly, not PPQN rounding. Both cross
+// products fit in i128; a positive width makes Euclidean division floor
+// toward negative infinity. A coordinate outside i64 is unavailable.
+fn exact_grid_cell(beat: BeatPoint, width: BeatPoint) -> Option<i64> {
+    if width.num() <= 0 {
+        return None;
+    }
+    let position = i128::from(beat.num()) * i128::from(width.den());
+    let period = i128::from(width.num()) * i128::from(beat.den());
+    i64::try_from(position.div_euclid(period)).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use ruviform_media_core::{Ppqn, Tick, TickPosition};
+
+    use super::{BeatPoint, MediaTime, TimeBase, exact_grid_cell, exact_step_value};
+    use crate::control::{AutomationTimeScope, ControlOwner, resolve_scope_pos};
+    use crate::{Project, ProjectId};
+
+    fn beat(num: i64, den: u32) -> BeatPoint {
+        BeatPoint::new(num, den).unwrap()
+    }
+
+    #[test]
+    fn signed_grid_cells_do_not_round_through_f64_or_saturate() {
+        for (position, width, expected) in [
+            (beat(-7, 9), beat(2, 3), -2),
+            (beat(-2, 3), beat(2, 3), -1),
+            (beat(-1, 3), beat(2, 3), -1),
+            (BeatPoint::ZERO, beat(2, 3), 0),
+            (beat(1, 3), beat(2, 3), 0),
+            (beat(2, 3), beat(2, 3), 1),
+            (
+                beat(9_007_199_254_740_993, 1),
+                beat(3, 1),
+                3_002_399_751_580_331,
+            ),
+            (beat(i64::MIN, 1), beat(1, 1), i64::MIN),
+            (beat(i64::MAX, 1), beat(1, 1), i64::MAX),
+        ] {
+            assert_eq!(exact_grid_cell(position, width), Some(expected));
+        }
+    }
+
+    #[test]
+    fn invalid_or_unrepresentable_grid_does_not_mint_a_zero_cell() {
+        let position = beat(1, 1);
+        for invalid in [BeatPoint::ZERO, beat(-1, 3)] {
+            assert_eq!(exact_grid_cell(position, invalid), None);
+        }
+        for extreme in [i64::MIN, i64::MAX] {
+            assert_eq!(exact_grid_cell(beat(extreme, 1), beat(1, u32::MAX)), None);
+        }
+        assert!(exact_step_value(position, beat(1, 1), &[]).is_none());
+    }
+
+    #[test]
+    fn equivalent_ppqn_spellings_select_identical_cells() {
+        let q480 = Ppqn::new(480).unwrap();
+        let q960 = Ppqn::new(960).unwrap();
+        let width = beat(2, 3);
+        for (ticks_480, ticks_960, expected) in [
+            (-481, -962, -2),
+            (-320, -640, -1),
+            (-319, -638, -1),
+            (319, 638, 0),
+            (320, 640, 1),
+        ] {
+            let a = BeatPoint::from_beat(TickPosition::new(Tick::new(ticks_480), q480).to_beat());
+            let b = BeatPoint::from_beat(TickPosition::new(Tick::new(ticks_960), q960).to_beat());
+            assert_eq!(a, b);
+            assert_eq!(exact_grid_cell(a, width), Some(expected));
+            assert_eq!(exact_grid_cell(b, beat(4, 6)), Some(expected));
+        }
+    }
+
+    #[test]
+    fn tempo_and_project_musical_scope_keep_signed_preroll_boundaries() {
+        let project = Project::new(ProjectId::new(136), "grid oracle");
+        let tempo = project.tempo_map.compile().unwrap();
+        let base = TimeBase::new(1, 48_000).unwrap();
+        let width = beat(2, 3);
+        let values = [0.25, 0.5, 0.75];
+        // Default 120 BPM: frames +/-16,000 are exactly +/-2/3 beat.
+        // Use signed media time, not the recording SessionFrame type.
+        for (frame, expected, value) in [
+            (-16_001, -2, 0.5_f64),
+            (-16_000, -1, 0.75),
+            (-15_999, -1, 0.75),
+            (-1, -1, 0.75),
+            (0, 0, 0.25),
+            (15_999, 0, 0.25),
+            (16_000, 1, 0.5),
+        ] {
+            let beat =
+                BeatPoint::from_beat(tempo.media_to_beat(MediaTime::new(frame, base)).unwrap());
+            let position = resolve_scope_pos(
+                &project,
+                ControlOwner::Project,
+                AutomationTimeScope::ProjectMusical,
+                beat,
+            )
+            .unwrap();
+            assert_eq!(exact_grid_cell(position, width), Some(expected));
+            assert_eq!(
+                exact_step_value(position, width, &values).map(f64::to_bits),
+                Some(value.to_bits())
+            );
+        }
+    }
 }
