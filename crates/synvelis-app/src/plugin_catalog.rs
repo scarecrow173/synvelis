@@ -99,6 +99,8 @@ pub enum ScanRejection {
     MissingArtifact,
     /// The selected file is not a readable, bounded regular file.
     UnreadableArtifact,
+    /// The trusted scan runner could not be read during revalidation.
+    AdapterUnavailable,
     /// The isolated worker rejected the binary or its ABI.
     AdapterRejected,
     /// Observed digest or adapter revision did not match the ticket.
@@ -114,6 +116,7 @@ impl ScanRejection {
         match self {
             Self::MissingArtifact => "missing-artifact",
             Self::UnreadableArtifact => "unreadable-artifact",
+            Self::AdapterUnavailable => "adapter-unavailable",
             Self::AdapterRejected => "adapter-rejected",
             Self::ProvenanceMismatch => "provenance-mismatch",
             Self::ArtifactChanged => "artifact-changed",

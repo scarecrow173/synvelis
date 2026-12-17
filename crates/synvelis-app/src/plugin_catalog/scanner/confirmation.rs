@@ -13,8 +13,8 @@ use ruviform_plugin_core::{ArtifactSha256, OwnedPluginDescriptor};
 
 use super::{ApprovedScanGrant, ScanCompletion};
 use crate::plugin_catalog::{
-    Batch, CatalogEntry, MAX_WAIT, PluginCatalog, ScanObservation, ScanStatus, ScanTicket,
-    descriptors_valid,
+    Batch, CatalogEntry, MAX_WAIT, PluginCatalog, ScanObservation, ScanRejection, ScanStatus,
+    ScanTicket, descriptors_valid,
 };
 
 const APPROVAL_OPEN: u8 = 0;
@@ -120,7 +120,7 @@ impl ConfirmationCancellation {
 pub struct CatalogConfirmationReceipt {
     preview: CatalogConfirmationPreview,
     deadline: Instant,
-    checked: Result<(), ConfirmationError>,
+    checked: Result<(), RevalidationFailure>,
 }
 
 impl CatalogConfirmationReceipt {
@@ -129,7 +129,10 @@ impl CatalogConfirmationReceipt {
     /// # Errors
     /// Reports a worker-side file check, cancellation, or deadline failure.
     pub const fn outcome(&self) -> Result<(), ConfirmationError> {
-        self.checked
+        match self.checked {
+            Ok(()) => Ok(()),
+            Err(failure) => Err(failure.reason),
+        }
     }
 }
 
@@ -221,6 +224,8 @@ impl PluginCatalog {
 
     /// Atomically commit an exact independently revalidated receipt, or nothing.
     ///
+    /// A current file-check failure rejects only affected candidate rows,
+    /// leaving the last-good catalog intact.
     /// No I/O, factory creation, or project edits. Metadata describes measured
     /// bytes, not a lock on a live path or later permission to load a module.
     ///
@@ -241,7 +246,9 @@ impl PluginCatalog {
             return Err(ConfirmationError::Stale);
         }
         check_live(receipt.deadline, &preview.token)?;
-        receipt.checked?;
+        if let Err(failure) = receipt.checked {
+            return failure.reject_candidate(batch, &preview, receipt.deadline);
+        }
         let next = preview
             .artifacts
             .into_iter()
@@ -256,7 +263,7 @@ impl PluginCatalog {
                     })
             })
             .collect();
-        claim_commit(receipt.deadline, &preview.token)?;
+        claim_receipt(receipt.deadline, &preview.token)?;
         self.entries = next;
         self.confirmed_generation = Some(generation);
         self.current = None;
@@ -388,14 +395,18 @@ impl PreparedCatalogConfirmation {
         }
     }
 
-    fn revalidate_files(&self) -> Result<(), ConfirmationError> {
+    fn revalidate_files(&self) -> Result<(), RevalidationFailure> {
         let mut runners = BTreeMap::new();
-        for artifact in &self.preview.artifacts {
+        for (index, artifact) in self.preview.artifacts.iter().enumerate() {
+            let at_file = |reason| RevalidationFailure {
+                index: Some(index),
+                reason,
+            };
             let grant = &artifact.grant;
             let runner = grant.runner.as_path();
             if let Some(old) = runners.insert(runner, &grant.runner_sha256) {
                 if old != &grant.runner_sha256 {
-                    return Err(ConfirmationError::RunnerChanged);
+                    return Err(at_file(ConfirmationError::RunnerChanged));
                 }
             } else {
                 self.expect_file(
@@ -403,16 +414,21 @@ impl PreparedCatalogConfirmation {
                     &grant.runner_sha256,
                     ConfirmationError::RunnerRead,
                     ConfirmationError::RunnerChanged,
-                )?;
+                )
+                .map_err(at_file)?;
             }
             self.expect_file(
                 &grant.artifact,
                 &grant.artifact_sha256,
                 ConfirmationError::ArtifactRead,
                 ConfirmationError::ArtifactChanged,
-            )?;
+            )
+            .map_err(at_file)?;
         }
-        check_live(self.deadline, &self.preview.token)
+        check_live(self.deadline, &self.preview.token).map_err(|reason| RevalidationFailure {
+            index: None,
+            reason,
+        })
     }
 
     fn expect_file(
@@ -436,6 +452,48 @@ impl PreparedCatalogConfirmation {
             return Err(changed);
         }
         Ok(())
+    }
+}
+
+// Private correlation into the immutable, validated preview. The owner
+// never reopens a path or infers a failed module from a failed runner.
+#[derive(Clone, Copy)]
+struct RevalidationFailure {
+    index: Option<usize>,
+    reason: ConfirmationError,
+}
+
+impl RevalidationFailure {
+    fn reject_candidate(
+        self,
+        batch: &mut Batch,
+        shown: &CatalogConfirmationPreview,
+        deadline: Instant,
+    ) -> Result<(), ConfirmationError> {
+        let Some(index) = self.index else {
+            return Err(self.reason);
+        };
+        let (reason, shared_runner) = match self.reason {
+            ConfirmationError::ArtifactRead(kind) => {
+                (crate::plugin_catalog::read_error(kind), false)
+            }
+            ConfirmationError::ArtifactChanged => (ScanRejection::ArtifactChanged, false),
+            ConfirmationError::RunnerRead(_) => (ScanRejection::AdapterUnavailable, true),
+            ConfirmationError::RunnerChanged => (ScanRejection::ProvenanceMismatch, true),
+            _ => return Err(self.reason),
+        };
+        let affected = shown.artifacts.get(index).ok_or(ConfirmationError::Stale)?;
+        // A queued negative receipt competes with cancellation by exactly
+        // the same one-shot claim as a positive one.
+        claim_receipt(deadline, &shown.token)?;
+        for (i, ((_, status), artifact)) in
+            batch.results.iter_mut().zip(&shown.artifacts).enumerate()
+        {
+            if i == index || (shared_runner && artifact.grant.runner == affected.grant.runner) {
+                *status = ScanStatus::Rejected(reason);
+            }
+        }
+        Err(self.reason)
     }
 }
 
@@ -466,7 +524,7 @@ fn check_live(deadline: Instant, token: &AtomicU8) -> Result<(), ConfirmationErr
     Ok(())
 }
 
-fn claim_commit(deadline: Instant, token: &AtomicU8) -> Result<(), ConfirmationError> {
+fn claim_receipt(deadline: Instant, token: &AtomicU8) -> Result<(), ConfirmationError> {
     check_live(deadline, token)?;
     token
         .compare_exchange(
