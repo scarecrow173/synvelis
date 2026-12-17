@@ -20,14 +20,23 @@ use std::str::FromStr;
 use common::git_fixture::{plain_path, sha256_hex};
 use common::vcs_git_fixture::VcsGitFixture;
 use synvelis_library::GitVcsProvider;
+use synvelis_project::diff::{
+    ChangeKind, ComparisonBudget, ComparisonCompleteness, ComparisonDomain, ComparisonDomains,
+    ComparisonEquality, ComparisonSpec, DIFF_POLICY_VERSION, ObjectKind, compare_snapshots,
+};
+use synvelis_project::restore::{
+    MissingAssetsPolicy, RestoreBlobSource, RestoreOutcome, RestorePorts, RestoreReceipt,
+    RestoreRequest, restore_as_copy,
+};
 use synvelis_project::vcs::{
     HistoryQuery, ProjectPath, ProjectRelativePath, ProjectScope, RevisionSelector, VcsCancel,
     VcsError, VcsObjectFormat, VcsReadProvider,
 };
 use synvelis_project::{
-    Command, ContentDigest, ContentStatus, CounterIdGenerator, Project, ProjectController,
-    ProjectId, ProjectOp, ProjectRevision, SCHEMA_VERSION, SnapshotCancel, SnapshotEnvelope,
-    SnapshotLocator, SnapshotResolver, SnapshotValidation, VcsBytesPort, VcsLocator,
+    BlobRead, Command, ContentDigest, ContentStatus, CounterIdGenerator, DirectoryBundleStore,
+    ImmutableSnapshot, Project, ProjectController, ProjectId, ProjectOp, ProjectRevision,
+    SCHEMA_VERSION, SnapshotCancel, SnapshotEnvelope, SnapshotLocator, SnapshotResolver,
+    SnapshotValidation, VcsBytesPort, VcsLocator,
 };
 
 // ---------------------------------------------------------------------------
@@ -503,6 +512,211 @@ fn committed_snapshot_is_stable_across_branch_moves() {
         .expect("committed resolve again");
     assert_eq!(snap.identity.digest, snap2.identity.digest);
     let _ = bytes;
+}
+
+/// Binds the restore test's generic byte port to a real, fixed Git
+/// revision. No fixture map, index fallback or worktree fallback serves it.
+struct PinnedGitRestoreBlobs<'a> {
+    provider: &'a GitVcsProvider,
+    locator: VcsLocator,
+}
+
+impl RestoreBlobSource for PinnedGitRestoreBlobs<'_> {
+    fn read_blob(&self, digest: &str, cancel: &SnapshotCancel) -> Result<BlobRead, String> {
+        if cancel.is_cancelled() {
+            return Err("fixed Git restore fixture cancelled".into());
+        }
+        self.provider
+            .read_blob(&self.locator, digest)
+            .map_err(|err| format!("{err:?}"))
+    }
+
+    fn stat_blob(&self, _digest: &str) -> Result<Option<u64>, String> {
+        Ok(None)
+    }
+}
+
+fn assert_fixed_git_comparison(
+    historical: &ImmutableSnapshot,
+    staged: &ImmutableSnapshot,
+    cancel: &SnapshotCancel,
+) {
+    let diff = compare_snapshots(
+        historical,
+        staged,
+        &ComparisonSpec {
+            before: historical.identity.clone(),
+            after: staged.identity.clone(),
+            policy_version: DIFF_POLICY_VERSION,
+            domains: ComparisonDomains([ComparisonDomain::Project].into()),
+            budget: ComparisonBudget::default(),
+        },
+        cancel,
+    )
+    .unwrap();
+    assert_eq!(diff.overall, ComparisonEquality::Different);
+    assert_eq!(diff.completeness, ComparisonCompleteness::Complete);
+    assert_eq!(diff.changes.len(), 1);
+    assert_eq!(diff.changes[0].object.kind, ObjectKind::Project);
+    assert_eq!(diff.changes[0].kind, ChangeKind::Modified);
+    let [field] = diff.changes[0].evidence.fields.as_slice() else {
+        panic!("expected exactly one changed project field");
+    };
+    assert_eq!(field.field, "name");
+    assert_eq!(field.before.as_str(), Some("historical A"));
+    assert_eq!(field.after.as_str(), Some("index B"));
+}
+
+fn assert_restored_git_copy(
+    fx: &VcsGitFixture,
+    source: &PinnedGitRestoreBlobs<'_>,
+    historical: ImmutableSnapshot,
+    a_bytes: &[u8],
+    a_blob: &str,
+    media: &[u8],
+) {
+    let new_project_id = ProjectId::new(42);
+    let dest = fx.tmp.join("independent-copy");
+    let source_digest = historical.identity.digest;
+    let source_locator = historical.identity.locator.clone();
+    let mut old_envelope: SnapshotEnvelope = serde_json::from_slice(a_bytes).unwrap();
+    let receipt = restore_as_copy(
+        &RestoreRequest {
+            restore_id: "fixed-git-copy".into(),
+            snapshot: historical,
+            output_dir: dest.clone(),
+            new_project_id,
+            missing_assets: MissingAssetsPolicy::Fail,
+        },
+        &RestorePorts {
+            blobs: source,
+            plugin_state: None,
+            storage: None,
+            branch_content: None,
+        },
+        &SnapshotCancel::new(),
+    )
+    .expect("restore A without fetching or changing the source repository");
+    assert_eq!(receipt.outcome, RestoreOutcome::Published);
+    assert_eq!(receipt.source_project_id, old_envelope.project_id);
+    assert_eq!(receipt.new_project_id, new_project_id);
+    assert_eq!(receipt.source_snapshot_digest, source_digest);
+    assert_eq!(receipt.source_locator, source_locator);
+    assert_eq!(receipt.project_revision, old_envelope.revision);
+    assert_eq!(receipt.assets.copied, 1);
+    assert_eq!(receipt.assets.degraded, [] as [String; 0]);
+    assert_eq!(
+        fs::read(dest.join(a_blob.strip_prefix("proj/").unwrap())).unwrap(),
+        media
+    );
+
+    let persisted: RestoreReceipt =
+        serde_json::from_slice(&fs::read(dest.join("restore-receipt.json")).unwrap()).unwrap();
+    assert_eq!(persisted, receipt);
+    let mut reloaded = controller_plain();
+    let store = DirectoryBundleStore::create(&dest).unwrap();
+    reloaded.load(&store).expect("open the independent bundle");
+    old_envelope.project.project_id = new_project_id;
+    assert_eq!(reloaded.live(), &old_envelope.project);
+    assert_eq!(reloaded.live_revision(), old_envelope.revision);
+}
+
+#[test]
+fn fixed_git_history_restores_sibling_without_changing_index_or_worktree() {
+    const HISTORICAL_MEDIA: &[u8] = b"historical-only asset bytes";
+    let fx = fixture();
+    let write_project = |name: &str, media: &[u8]| {
+        let hex = sha256_hex(media);
+        let blob_path = format!("proj/blobs/sha256/{hex}");
+        let mut controller = controller_with_asset(&format!("sha256:{hex}"));
+        apply(
+            &mut controller,
+            ProjectOp::SetProjectName { name: name.into() },
+        );
+        let bytes = envelope_bytes(&controller);
+        fx.write(PROJECT_FILE, &bytes);
+        fx.write(&blob_path, media);
+        (bytes, blob_path)
+    };
+    let (a_bytes, a_blob) = write_project("historical A", HISTORICAL_MEDIA);
+    let a_commit = fx.commit_all("record A");
+    let provider = fx.provider();
+    let repo = fx.repository_id();
+    let pin = provider
+        .resolve_fixed_revision(&RevisionSelector::Head, &no_cancel())
+        .expect("pin A before moving HEAD");
+    assert_eq!(pin.commit_oid, a_commit);
+    let resolver = SnapshotResolver::new();
+    let cancel = SnapshotCancel::new();
+    let locate_a = committed_locator(&repo, &pin.commit_oid);
+    let original_a = resolver.resolve_vcs(&provider, &locate_a, &cancel).unwrap();
+
+    fx.remove(&a_blob);
+    write_project("later HEAD", b"current-head asset bytes");
+    let later = fx.commit_all("advance HEAD and remove A's blob");
+    assert_ne!(pin.commit_oid, later);
+    let (b_bytes, b_blob) = write_project("index B", b"index-only asset bytes");
+    fx.stage(PROJECT_FILE);
+    fx.stage(&b_blob);
+    let (c_bytes, c_blob) = write_project("worktree C", b"worktree-only asset bytes");
+
+    let oracle = || {
+        (
+            fx.head(),
+            fx.git(&["symbolic-ref", "HEAD"]),
+            fx.git(&["--no-optional-locks", "status", "--porcelain=v1", "-z"]),
+            fs::read(fx.git_common().join("index")).unwrap(),
+            fx.git(&["show", ":proj/main.json"]).into_bytes(),
+            fs::read(fx.repo.join(PROJECT_FILE)).unwrap(),
+            fs::read(fx.repo.join(&b_blob)).unwrap(),
+            fs::read(fx.repo.join(&c_blob)).unwrap(),
+        )
+    };
+    let before = oracle();
+    assert_eq!(before.0, later);
+    assert_eq!(before.1, "refs/heads/main");
+    assert_eq!(before.4, b_bytes);
+    assert_eq!(before.5, c_bytes);
+    assert_eq!(
+        fx.git(&["show", &format!("{a_commit}:proj/main.json")])
+            .into_bytes(),
+        a_bytes
+    );
+    assert!(!fx.repo.join(&a_blob).exists());
+
+    let historical = resolver.resolve_vcs(&provider, &locate_a, &cancel).unwrap();
+    let staged = resolver
+        .resolve_vcs(&provider, &staged_locator(&repo), &cancel)
+        .unwrap();
+    // Capture generation is observation-local, unlike locator and bytes.
+    assert_eq!(historical.identity.locator, original_a.identity.locator);
+    assert_eq!(historical.identity.digest, original_a.identity.digest);
+    assert_eq!(historical.identity.digest, ContentDigest::sha256(&a_bytes));
+    assert_eq!(staged.identity.digest, ContentDigest::sha256(&b_bytes));
+    assert_eq!(historical.assets.entries[0].status, ContentStatus::Present);
+    assert_eq!(staged.assets.entries[0].status, ContentStatus::Present);
+    assert_fixed_git_comparison(&historical, &staged, &cancel);
+    assert_restored_git_copy(
+        &fx,
+        &PinnedGitRestoreBlobs {
+            provider: &provider,
+            locator: VcsLocator::Committed {
+                repository_id: repo,
+                project_path: PROJECT_FILE.into(),
+                fixed_revision: pin.commit_oid,
+            },
+        },
+        historical,
+        &a_bytes,
+        &a_blob,
+        HISTORICAL_MEDIA,
+    );
+    assert_eq!(
+        oracle(),
+        before,
+        "source Git and worktree must stay unchanged"
+    );
+    assert!(!fx.repo.join(a_blob).exists());
 }
 
 #[test]
