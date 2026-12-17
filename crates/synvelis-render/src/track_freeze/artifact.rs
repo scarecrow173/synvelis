@@ -116,6 +116,30 @@ pub struct FreezeWavReceipt {
     pub byte_len: u64,
 }
 
+/// Owned immutable WAV bytes and the render receipt they match.
+///
+/// This value describes the original at the time it was rechecked. It is not
+/// a store capability, freshness guarantee for later adoption, or permission
+/// to change playback. It never contains the private staging path.
+pub struct FreezeWavSnapshot {
+    bytes: Vec<u8>,
+    receipt: FreezeWavReceipt,
+}
+
+impl FreezeWavSnapshot {
+    /// Bounded bytes checked against the receipt's exact length and SHA-256.
+    #[must_use]
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    /// The render facts certified for these exact bytes.
+    #[must_use]
+    pub const fn receipt(&self) -> &FreezeWavReceipt {
+        &self.receipt
+    }
+}
+
 /// Owns exactly one unpublished object, privately tied to its original intent.
 ///
 /// There is no write, rename, publish, or bind surface here. Disposal uses
@@ -144,6 +168,57 @@ impl VerifiedFreezeWav<'_> {
         controller: &ProjectController,
         cancel: &CancellationToken,
     ) -> Result<&FreezeWavReceipt, FreezeStageError> {
+        self.verify_original(controller, cancel)?;
+        if seal_hash(&mut self.sealed, cancel)? != (self.receipt.byte_len, self.receipt.wav_sha256)
+        {
+            return Err(FreezeStageError::Integrity);
+        }
+        cancellable(cancel)?;
+        Ok(&self.receipt)
+    }
+
+    /// Recheck the live original and capture an immutable copy of the verified WAV.
+    ///
+    /// Read the owned stage once for the copy and compare the exact captured
+    /// bytes to the already minted WAV digest and length. Unlike a separate
+    /// check followed by a fresh file read, later stage changes cannot alter
+    /// the returned bytes. The original receipt's independent PCM verification
+    /// applies to that exact digest. This method never publishes or edits.
+    ///
+    /// # Errors
+    /// Rejects cancellation, stale original or changed dependencies, over-budget
+    /// requests (no more than the smaller of `max_bytes` and the render cap),
+    /// and stage readback inconsistent with the receipt.
+    pub fn detach_for(
+        &mut self,
+        controller: &ProjectController,
+        max_bytes: u64,
+        cancel: &CancellationToken,
+    ) -> Result<FreezeWavSnapshot, FreezeStageError> {
+        cancellable(cancel)?;
+        let limit = max_bytes.min(WAV_BYTE_CAP);
+        if self.receipt.byte_len > limit {
+            return Err(FreezeStageError::Budget);
+        }
+        self.verify_original(controller, cancel)?;
+        let bytes = snapshot_bytes(&mut self.sealed, limit, cancel)?;
+        let size = u64::try_from(bytes.len()).map_err(|_| FreezeStageError::Budget)?;
+        let digest: [u8; 32] = Sha256::digest(&bytes).into();
+        if size != self.receipt.byte_len || digest != self.receipt.wav_sha256 {
+            return Err(FreezeStageError::Integrity);
+        }
+        cancellable(cancel)?;
+        Ok(FreezeWavSnapshot {
+            bytes,
+            receipt: self.receipt.clone(),
+        })
+    }
+
+    fn verify_original(
+        &self,
+        controller: &ProjectController,
+        cancel: &CancellationToken,
+    ) -> Result<(), FreezeStageError> {
         cancellable(cancel)?;
         self.intent
             .check_project(controller)
@@ -154,12 +229,7 @@ impl VerifiedFreezeWav<'_> {
                 return Err(FreezeStageError::Integrity);
             }
         }
-        if seal_hash(&mut self.sealed, cancel)? != (self.receipt.byte_len, self.receipt.wav_sha256)
-        {
-            return Err(FreezeStageError::Integrity);
-        }
-        cancellable(cancel)?;
-        Ok(&self.receipt)
+        Ok(())
     }
 }
 
@@ -616,7 +686,7 @@ fn verify_snapshot(
     expected: &[Vec<f32>],
     cancel: &CancellationToken,
 ) -> Result<VerifiedSnapshot, FreezeStageError> {
-    let bytes = snapshot_bytes(sealed, cancel)?;
+    let bytes = snapshot_bytes(sealed, WAV_BYTE_CAP, cancel)?;
     let byte_len = u64::try_from(bytes.len()).map_err(|_| FreezeStageError::Budget)?;
     let wav_sha256 = Sha256::digest(&bytes).into();
     // Take ownership of the exact same copy already hashed above. This
@@ -633,15 +703,18 @@ fn verify_snapshot(
 
 fn snapshot_bytes(
     stage: &mut SealedFile,
+    max_bytes: u64,
     cancel: &CancellationToken,
 ) -> Result<Vec<u8>, FreezeStageError> {
     cancellable(cancel)?;
+    let cap = max_bytes.min(WAV_BYTE_CAP);
+    let limit = usize::try_from(cap).map_err(|_| FreezeStageError::Budget)?;
     let input = stage
         .open_readback()
         .map_err(|err| FreezeStageError::Io(err.to_string()))?;
-    // Read one byte beyond the cap to detect overlength without an
-    // unbounded allocation or an unchecked physical file-length claim.
-    let mut input = input.take(WAV_BYTE_CAP + 1);
+    // Probe at most one byte beyond the cap. Never append the excess byte
+    // or trust a physical file-length observation for this read.
+    let mut input = input.take(cap + 1);
     let mut bytes = Vec::new();
     let mut scratch = vec![0u8; 64 * 1024];
     loop {
@@ -650,10 +723,10 @@ fn snapshot_bytes(
         if n == 0 {
             break;
         }
+        if n > limit - bytes.len() {
+            return Err(FreezeStageError::Budget);
+        }
         bytes.extend_from_slice(&scratch[..n]);
-    }
-    if u64::try_from(bytes.len()).map_err(|_| FreezeStageError::Budget)? > WAV_BYTE_CAP {
-        return Err(FreezeStageError::Budget);
     }
     Ok(bytes)
 }
