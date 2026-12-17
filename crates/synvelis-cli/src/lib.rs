@@ -31,5 +31,6 @@ pub mod envelope;
 pub mod error;
 pub mod exitcode;
 pub mod host;
+mod native_smf;
 pub mod script;
 pub mod session;

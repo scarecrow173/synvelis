@@ -7,6 +7,7 @@
 //! never mints a caller itself.
 
 use std::fmt::Write as _;
+use std::io::IsTerminal as _;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde_json::{Value, json};
@@ -95,6 +96,16 @@ pub fn run(args: &Args) -> Result<CommandResult, CliError> {
         Command::SessionList => session_list(args),
         Command::SessionRevoke { session } => session_revoke(args, session),
         Command::ProjectInfo => project_info(args),
+        Command::PreviewNativeSmf { selection, origin } => {
+            let input = std::io::stdin();
+            if input.is_terminal() {
+                return Err(CliError::Usage(
+                    "redirect or pipe a binary SMF into stdin".into(),
+                ));
+            }
+            let probe = load_saved_project(args)?;
+            crate::native_smf::preview(&probe, *selection, *origin, input.lock())
+        }
         Command::Render { output } => render(args, output),
         Command::VcsCommit {
             message,
@@ -366,6 +377,26 @@ fn session_revoke(args: &Args, session_id: &str) -> Result<CommandResult, CliErr
 
 fn project_info(args: &Args) -> Result<CommandResult, CliError> {
     reject_dry_run(args, "project info")?;
+    let probe = load_saved_project(args)?;
+    let project = probe.live();
+    let revision = probe.live_revision();
+    let mut envelope = CliEnvelope::bare(EnvelopeStatus::Completed);
+    envelope.project_revision = Some(revision.0);
+    envelope.result = Some(json!({
+        "project_id": project.project_id.to_tagged(),
+        "name": project.name,
+        "revision": revision.0,
+    }));
+    let human = format!(
+        "project: {}\nname: {}\nrevision: {}\n",
+        project.project_id.to_tagged(),
+        project.name,
+        revision.0
+    );
+    Ok(result(envelope, 0, Some(human)))
+}
+
+fn load_saved_project(args: &Args) -> Result<ProjectController, CliError> {
     let root = require_project_path(args)?;
     let canonical = root.canonicalize().map_err(|e| {
         CliError::InvalidInput(format!(
@@ -374,7 +405,7 @@ fn project_info(args: &Args) -> Result<CommandResult, CliError> {
         ))
     })?;
     host::require_saved_bundle(&canonical)?;
-    let store = DirectoryBundleStore::create(&canonical)
+    let store = DirectoryBundleStore::open_existing(&canonical)
         .map_err(|e| CliError::Setup(format!("cannot open project bundle: {e}")))?;
     if head_revision(&store)
         .map_err(|e| CliError::Setup(format!("cannot read project HEAD: {e}")))?
@@ -392,22 +423,7 @@ fn project_info(args: &Args) -> Result<CommandResult, CliError> {
     probe
         .load(&store)
         .map_err(|e| CliError::Setup(format!("cannot load project snapshot: {e}")))?;
-    let project = probe.live();
-    let revision = probe.live_revision();
-    let mut envelope = CliEnvelope::bare(EnvelopeStatus::Completed);
-    envelope.project_revision = Some(revision.0);
-    envelope.result = Some(json!({
-        "project_id": project.project_id.to_tagged(),
-        "name": project.name,
-        "revision": revision.0,
-    }));
-    let human = format!(
-        "project: {}\nname: {}\nrevision: {}\n",
-        project.project_id.to_tagged(),
-        project.name,
-        revision.0
-    );
-    Ok(result(envelope, 0, Some(human)))
+    Ok(probe)
 }
 
 // ── render ───────────────────────────────────────────────────────

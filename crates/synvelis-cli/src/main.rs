@@ -71,6 +71,12 @@ COMMANDS:
                                    execution: diagnostics and
                                    completions only
     project info --project <path>  Show project id/name/revision
+    project preview-native-smf --project <path> --selection <sync|track:N>
+                    --origin <musical:TICK|absolute:VALUE:NUM:DEN> < song.mid
+                                   Inspect stdin (1 MiB maximum) against the saved
+                                   project; no import, playback, or project write.
+                                   Track indexes start at zero. Absolute units are
+                                   NUM/DEN seconds; musical ticks use project PPQN.
     render --project <path> --output <path>
                                    Render media (provider not wired —
                                    fails closed Unsupported)

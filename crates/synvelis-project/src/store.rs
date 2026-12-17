@@ -413,6 +413,23 @@ pub struct DirectoryBundleStore {
 }
 
 impl DirectoryBundleStore {
+    /// Open an existing bundle without creating any directories. This does not
+    /// validate or pin its HEAD; use the read or save contract for that operation.
+    ///
+    /// # Errors
+    /// Returns a store error if the snapshots directory is absent or inaccessible.
+    pub fn open_existing(root: impl AsRef<Path>) -> Result<Self, Error> {
+        let store = Self {
+            root: root.as_ref().to_path_buf(),
+        };
+        let metadata = fs::metadata(store.snapshots_dir())
+            .map_err(|e| Error::Store(format!("open bundle snapshots: {e}")))?;
+        if !metadata.is_dir() {
+            return Err(Error::Store("bundle snapshots is not a directory".into()));
+        }
+        Ok(store)
+    }
+
     /// Opens (creating if needed) a bundle directory.
     ///
     /// # Errors
