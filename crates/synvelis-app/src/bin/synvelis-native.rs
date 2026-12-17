@@ -84,11 +84,11 @@ use synvelis_app::plugin_dock::NativeSlotProjectionState;
 use synvelis_app::screens::mount_library_view;
 use synvelis_app::script_editor::ScriptEditorHost;
 use synvelis_app::{
-    AssetCredentialResolver, AutomationScreenPublish, ExplicitPluginRegistry,
-    LibraryImportServices, LogSettings, MainScreenState, MountSpec, NativeShell, PendingMount,
-    SynvelisApp, VcsScreenState, log_screen_state_update, main_view_id, main_view_targets,
-    mount_automation_view, mount_main_view, mount_secondary_view, mount_vcs_history_view,
-    parse_artifact_specs, secondary_view_id, secondary_view_targets,
+    AssetCredentialResolver, AutomationScreenPublish, ExplicitPluginRegistry, LogSettings,
+    MainScreenState, MountSpec, NativeShell, PendingMount, SynvelisApp, VcsScreenState,
+    log_screen_state_update, main_view_id, main_view_targets, mount_automation_view,
+    mount_main_view, mount_secondary_view, mount_vcs_history_view, parse_artifact_specs,
+    secondary_view_id, secondary_view_targets,
 };
 
 /// UI tick cadence — job drain, outbox flush, and clock advance rate.
@@ -414,29 +414,6 @@ fn compose_library_backend(app: &mut SynvelisApp) {
         cache,
     });
     tracing::info!(root = %root.display(), cached, "library provider backend bound");
-}
-
-/// ALIB-05 (synvelis#89): binds the verified-import ports
-/// `syn.library.*` import actions compose — an [`ImportStore`]
-/// staging under `<SYNVELIS_PROJECT_DIR>/staging` and the blob
-/// object store under `<SYNVELIS_PROJECT_DIR>/media` (the same
-/// media dir [`compose_product_routing`] serves the engine),
-/// surfaced as [`LocalBlobDir`] + [`StagedBlobPublisher`]. Without a
-/// boot project dir the ports stay unbound and import actions land
-/// the typed fault — never an implicit write location.
-fn compose_library_import(app: &mut SynvelisApp) {
-    let Some(dir) = std::env::var_os("SYNVELIS_PROJECT_DIR") else {
-        return;
-    };
-    let dir = PathBuf::from(dir);
-    let store = synvelis_library::ImportStore::new(dir.join("staging"), dir.join("media"));
-    let blobs = synvelis_library::LocalBlobDir::new(store.blob_dir());
-    app.set_library_import(LibraryImportServices {
-        store,
-        blobs: Arc::new(blobs),
-        publisher: Arc::new(synvelis_library::StagedBlobPublisher),
-    });
-    tracing::info!(project = %dir.display(), "library import ports bound");
 }
 
 /// Mounts the product view hosts while the app is still
@@ -972,7 +949,7 @@ fn compose_app(
     log_degraded: Vec<SinkDegraded>,
 ) -> Result<Composed, ExitCode> {
     log_capabilities(&driver.capabilities());
-    let mut app = SynvelisApp::new(BackendReport::available(
+    let mut app = SynvelisApp::new_with_local_bundle_imports(BackendReport::available(
         "gpui",
         ruviform_ui_gpui::version().to_string(),
     ));
@@ -987,7 +964,6 @@ fn compose_app(
     compose_product_routing(&mut app)?;
     app.set_credential_resolver(Arc::new(AssetCredentialResolver::system()));
     compose_library_backend(&mut app);
-    compose_library_import(&mut app);
     let script_editor_authority = compose_script_editor_authority().map_err(|e| {
         eprintln!("synvelis-native: failed to compose script editor analyzer: {e}");
         tracing::error!(error = %e, "script editor analyzer composition failed");

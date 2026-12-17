@@ -620,16 +620,9 @@ pub struct SynvelisApp {
     /// [`crate::automation::AutomationScreenPublish`] — `Cell` because
     /// [`Self::publish_automation_screens`] runs under `&self`.
     pub(crate) autx_publish_rev: Cell<u64>,
-    /// Verified-import backends the `syn.library.*` ops compose into
-    /// [`synvelis_workspace::LibraryImportPorts`] (ALIB-UX-H,
-    /// synvelis#89): the durable [`synvelis_library::ImportStore`],
-    /// the project blob read port, and the blob publisher. `None`
-    /// until [`Self::set_library_import`] — import actions then land
-    /// the typed `Malformed`/`Unavailable` fault instead of touching
-    /// the project. Browse/stat/pin/preview never need this: they run
-    /// through the provider registry bound on the workspace's
-    /// [`synvelis_workspace::LibraryViews`].
-    pub(crate) library_import: Option<LibraryImportServices>,
+    /// Scope of library staging and blob operations. Browse/stat/pin/preview
+    /// still use the independent, host-level provider registry.
+    pub(crate) library_import: LibraryImportBinding,
     /// The provider registry + principal bound via
     /// [`Self::set_library_backend`], retained so
     /// `project.new`/`project.open`/`project.reload` — which replace
@@ -644,10 +637,9 @@ pub struct SynvelisApp {
     pub(crate) credential_resolver: Option<Arc<dyn CredentialResolver>>,
 }
 
-/// The import-side backends `syn.library.*` import actions borrow for
-/// one call — injected once by the composition root or a test fixture
-/// (real `ImportStore`/`LocalBlobDir`/`StagedBlobPublisher` over a
-/// temp root, or fault-injecting doubles).
+/// The explicit import-side ports for an embedding or fixture — real
+/// stores or controlled doubles. Native bundle-following composition does
+/// not take caller-supplied ports.
 #[derive(Clone)]
 pub struct LibraryImportServices {
     /// Durable import manifest/staging store.
@@ -656,6 +648,49 @@ pub struct LibraryImportServices {
     pub blobs: Arc<dyn synvelis_library::ProjectBlobStore>,
     /// Blob publisher write port.
     pub publisher: Arc<dyn synvelis_library::BlobPublisher>,
+}
+
+pub(crate) enum LibraryImportBinding {
+    Explicit(Option<LibraryImportServices>),
+    LocalBundle(Option<LibraryImportServices>),
+}
+
+impl LibraryImportBinding {
+    pub(crate) const fn services(&self) -> Option<&LibraryImportServices> {
+        match self {
+            Self::Explicit(services) | Self::LocalBundle(services) => services.as_ref(),
+        }
+    }
+
+    fn ensure_idle(&self) -> Result<(), AppError> {
+        // The App is the only persistent owner of this concrete publisher.
+        // A queued plan or its nested writer pins another Arc through all
+        // import I/O; cancellation and ledger state do not prove quiescence.
+        // Service-thread mutation prevents admitting a new plan during the
+        // swap. Refuse every switch while pinned, even to a different path.
+        if let Self::LocalBundle(Some(ports)) = self
+            && Arc::strong_count(&ports.publisher) > 1
+        {
+            return Err(AppError::LibraryImportBusy);
+        }
+        Ok(())
+    }
+
+    fn for_bundle(&self, root: &std::path::Path) -> Self {
+        match self {
+            Self::Explicit(ports) => Self::Explicit(ports.clone()),
+            Self::LocalBundle(_) => {
+                let store =
+                    synvelis_library::ImportStore::new(root.join("staging"), root.join("media"));
+                let blobs = Arc::new(synvelis_library::LocalBlobDir::new(store.blob_dir()));
+                Self::LocalBundle(Some(LibraryImportServices {
+                    store,
+                    blobs,
+                    publisher: Arc::new(synvelis_library::StagedBlobPublisher),
+                }))
+            }
+        }
+    }
 }
 
 impl SynvelisApp {
@@ -715,10 +750,22 @@ impl SynvelisApp {
             autx_request_seq: 0,
             automation_screens: Rc::new(RefCell::new(BTreeMap::new())),
             autx_publish_rev: Cell::new(0),
-            library_import: None,
+            library_import: LibraryImportBinding::Explicit(None),
             library_backend: None,
             credential_resolver: None,
         }
+    }
+
+    /// Creates an App whose local import ports follow its successfully selected
+    /// directory bundle. An untitled session has no import destination.
+    ///
+    /// Unlike [`Self::new`], this composition never uses explicitly injected
+    /// import ports or an independently supplied media path.
+    #[must_use]
+    pub fn new_with_local_bundle_imports(backend: BackendReport) -> Self {
+        let mut app = Self::new(backend);
+        app.library_import = LibraryImportBinding::LocalBundle(None);
+        app
     }
 
     /// Binds the provider registry + principal every lazily-created
@@ -818,12 +865,16 @@ impl SynvelisApp {
         }
     }
 
-    /// Injects the verified-import backends `syn.library.*` import
-    /// actions use — the durable [`synvelis_library::ImportStore`],
-    /// blob read port, and blob publisher. Until bound, import actions
-    /// land the typed fault and never touch the project.
+    /// Injects verified-import backends into an App constructed by [`Self::new`].
+    /// Explicit embedding intentionally retains these ports across project switches.
+    /// Calls on [`Self::new_with_local_bundle_imports`] leave its bundle-owned
+    /// ports unchanged.
     pub fn set_library_import(&mut self, services: LibraryImportServices) {
-        self.library_import = Some(services);
+        if let LibraryImportBinding::Explicit(ports) = &mut self.library_import {
+            *ports = Some(services);
+        } else {
+            tracing::warn!("explicit import ports cannot replace bundle-owned import ports");
+        }
     }
 
     /// Injects the VCS history backend `syn.vcs.*` ops use (VCS-04).
@@ -1588,7 +1639,8 @@ impl SynvelisApp {
     /// initial revision, and resets the workspace/session around it.
     ///
     /// # Errors
-    /// [`AppError::Store`] on bundle-creation or save failures.
+    /// [`AppError::Store`] on bundle-creation or save failures;
+    /// [`AppError::LibraryImportBusy`] while current native imports still own the ports.
     pub fn project_new(&mut self, path: &str, name: Option<&str>) -> Result<Value, AppError> {
         self.project_new_with_ppqn(path, name, None)
     }
@@ -1604,7 +1656,8 @@ impl SynvelisApp {
     /// `Exact` is the strictest policy and needs no rounding param.
     ///
     /// # Errors
-    /// [`AppError::Store`] on bundle-creation, PPQN, or save failures.
+    /// [`AppError::Store`] on bundle-creation, PPQN, or save failures;
+    /// [`AppError::LibraryImportBusy`] while current native imports still own the ports.
     pub fn project_new_with_ppqn(
         &mut self,
         path: &str,
@@ -1722,6 +1775,26 @@ impl SynvelisApp {
         json!({ "restored": restored, "rejected": rejected })
     }
 
+    /// Refuses native bundle changes while the current importer still owns
+    /// write ports, including before a host reserves a new directory.
+    pub(crate) fn ensure_project_import_idle(&self) -> Result<(), AppError> {
+        self.library_import.ensure_idle()
+    }
+
+    fn prepare_project_bundle(
+        &self,
+        path: &str,
+    ) -> Result<(DirectoryBundleStore, LibraryImportBinding), AppError> {
+        let root = std::path::Path::new(path);
+        // Check writer quiescence before mkdir, load, sidecar reads, or saving
+        // the candidate. Both store and local ports derive from the one selection.
+        self.ensure_project_import_idle()?;
+        let imports = self.library_import.for_bundle(root);
+        let store =
+            DirectoryBundleStore::create(root).map_err(|e| AppError::store(e.to_string()))?;
+        Ok((store, imports))
+    }
+
     fn project_new_inner(
         &mut self,
         path: &str,
@@ -1751,8 +1824,7 @@ impl SynvelisApp {
                     .map_err(|e| AppError::store(format!("syn.project.new ppqn: {e}")))?;
             }
         }
-        let mut store =
-            DirectoryBundleStore::create(path).map_err(|e| AppError::store(e.to_string()))?;
+        let (mut store, imports) = self.prepare_project_bundle(path)?;
         workspace
             .session_mut()
             .controller_mut()
@@ -1776,6 +1848,7 @@ impl SynvelisApp {
         self.main_screen.borrow_mut().render_availability = None;
         self.store = Some(store);
         self.bundle_path = Some(path.to_string());
+        self.library_import = imports;
         self.routing_engine = None;
         self.live_midi_inputs.clear();
         self.external_clock.clear();
@@ -1827,8 +1900,8 @@ impl SynvelisApp {
     /// the workspace/session around the loaded project.
     ///
     /// # Errors
-    /// [`AppError::Store`] when the bundle is missing, empty, or fails
-    /// to load.
+    /// [`AppError::Store`] when the bundle is missing, empty, or fails to load;
+    /// [`AppError::LibraryImportBusy`] while current native imports still own the ports.
     pub fn project_open(&mut self, path: &str) -> Result<Value, AppError> {
         let result = self.project_open_inner(path);
         match &result {
@@ -1852,8 +1925,7 @@ impl SynvelisApp {
         path: &str,
         reattach_operation: crate::composition::ProjectEngineReattachOperation,
     ) -> Result<Value, AppError> {
-        let store =
-            DirectoryBundleStore::create(path).map_err(|e| AppError::store(e.to_string()))?;
+        let (store, imports) = self.prepare_project_bundle(path)?;
         let session = Self::fresh_session("loading");
         let mut workspace = WorkspaceManager::new(ShellWindowHost::new(), session);
         workspace
@@ -1863,7 +1935,7 @@ impl SynvelisApp {
             .map_err(|e| AppError::store(e.to_string()))?;
         // Validate the candidate before changing the active session or
         // closing any of its plugin editors.
-        self.restore_library_jobs(&workspace, &store)?;
+        Self::restore_library_jobs(&workspace, &store, imports.services())?;
         let dock_sidecar = Self::read_plugin_docks_sidecar(&store)?;
         Self::refresh_project_file(&store, path)?;
         self.converge_plugin_docks_for_project_boundary();
@@ -1874,6 +1946,7 @@ impl SynvelisApp {
         self.main_screen.borrow_mut().render_availability = None;
         self.store = Some(store);
         self.bundle_path = Some(path.to_string());
+        self.library_import = imports;
         self.routing_engine = None;
         self.live_midi_inputs.clear();
         self.external_clock.clear();
@@ -1924,8 +1997,8 @@ impl SynvelisApp {
     /// discarding unsaved edits.
     ///
     /// # Errors
-    /// [`AppError::Store`] when no bundle was opened yet or the reopen
-    /// fails.
+    /// [`AppError::Store`] when no bundle was opened yet or the reopen fails;
+    /// [`AppError::LibraryImportBusy`] while current native imports still own the ports.
     pub fn project_reload(&mut self) -> Result<Value, AppError> {
         let path = self
             .bundle_path

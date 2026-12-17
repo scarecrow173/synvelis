@@ -6627,7 +6627,7 @@ impl SynvelisApp {
     /// view, or an unbound library backend.
     pub fn op_library_view(&mut self, params: &Value) -> Result<Value, ErrorBody> {
         let (view_name, inst) = self.library_view_instance(params)?;
-        let import = self.library_import.as_ref();
+        let import = self.library_import.services();
         self.workspace
             .with_library(|views, session| -> Result<Value, ErrorBody> {
                 let ports = import.map(|s| synvelis_workspace::LibraryImportPorts {
@@ -6669,7 +6669,7 @@ impl SynvelisApp {
     /// [`ErrorBody`] on invalid parameters only — the ledger itself is
     /// always available (empty list when no job ever ran).
     pub fn op_library_jobs(&mut self, params: &Value) -> Result<Value, ErrorBody> {
-        let import = self.library_import.as_ref();
+        let import = self.library_import.services();
         let mut jobs = self.workspace.with_library(
             |views, session| -> Result<Vec<synvelis_workspace::LibraryJobWire>, ErrorBody> {
                 let ports = import.map(|s| synvelis_workspace::LibraryImportPorts {
@@ -6705,7 +6705,7 @@ impl SynvelisApp {
     /// [`ErrorBody`] `unavailable` when no import services are bound;
     /// `service_error` on staging-root read failures.
     pub fn op_library_imports(&mut self, _params: &Value) -> Result<Value, ErrorBody> {
-        let Some(import) = self.library_import.as_ref() else {
+        let Some(import) = self.library_import.services() else {
             return Err(ErrorBody::new(
                 codes::UNAVAILABLE,
                 "asset library import services not bound — import inspection unavailable",
@@ -6858,7 +6858,7 @@ impl SynvelisApp {
         }
         let action: synvelis_workspace::LibraryAction =
             serde_json::from_value(action_params).map_err(|e| invalid(format!("params: {e}")))?;
-        let import = self.library_import.as_ref();
+        let import = self.library_import.services();
         self.workspace
             .with_library(|views, session| -> Result<LibraryActionEffect, ErrorBody> {
                 let ports = import.map(|s| synvelis_workspace::LibraryImportPorts {

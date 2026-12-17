@@ -110,6 +110,8 @@ impl BundleForm {
                 reasons.join(", ")
             )));
         }
+        app.ensure_project_import_idle()
+            .map_err(AppError::into_body)?;
         let (info, verb) = if open {
             if !destination.join("HEAD").is_file() || !destination.join("snapshots").is_dir() {
                 return Err(invalid(
