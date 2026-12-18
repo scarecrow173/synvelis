@@ -6624,6 +6624,7 @@ dependencies = [
  "synvelis-player",
  "synvelis-project",
  "synvelis-recording",
+ "synvelis-render",
  "synvelis-script-luau",
  "synvelis-theme",
  "synvelis-workspace",

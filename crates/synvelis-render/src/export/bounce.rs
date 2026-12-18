@@ -1,6 +1,12 @@
 //! Detached PCM handoff from one frozen post-fader bus. No destination,
 //! bundle capability, publication, registration or Project edit.
 
+mod placement;
+
+pub use placement::{
+    BounceCopyError, BounceDestination, PreparedBounceCopy, prepare_bus_bounce_copy,
+};
+
 use std::{io::Cursor, path::PathBuf, sync::Arc};
 
 use ruviform_audio::render::{PreparedRender, RenderSpec};

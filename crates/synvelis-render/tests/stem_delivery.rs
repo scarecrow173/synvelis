@@ -492,3 +492,194 @@ fn detached_bounce_refuses_wrong_or_unverified_cancelled_inputs() {
     assert!(c.saved().is_none());
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn bounce_copy_pins_verified_audio_and_separate_absolute_destination() {
+    use synvelis_render::export::bounce::{BounceDestination, prepare_bus_bounce_copy};
+    let (root, mut c, bus, _) = bounce_input("bounce-copy-prepared");
+    let track = *c.live().tracks.keys().next_back().unwrap();
+    apply(&mut c, ProjectOp::AddLane { track_id: track });
+    let source = bounce_request(&c, bus);
+    let destination = BounceDestination {
+        lane: *c.live().lanes.keys().next_back().unwrap(),
+        anchor_frame: 13,
+    };
+    let saved = c.live().clone();
+    let receipt = prepare_bus_bounce_copy(
+        &c,
+        &root.join("media"),
+        source,
+        destination,
+        &ExportJob::new(),
+    )
+    .unwrap();
+    assert_eq!(receipt.destination(), destination);
+    assert_eq!(
+        receipt.placement(),
+        delivery::media_placement(13, 18, 48_000)
+    );
+    let expected = (4..9)
+        .flat_map(|frame| {
+            (0..2).flat_map(move |ch| (fixture_sample_f32(ch, frame + 3) * 0.5).to_le_bytes())
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(bounce_wav_data(receipt.audio().wav_bytes()), expected);
+    assert_eq!(receipt.audio().evidence().bus, bus);
+    assert!(receipt.is_current(&c));
+    let foreign = ProjectController::new_at_revision(
+        saved.clone(),
+        source.revision,
+        Box::new(synvelis_project::CounterIdGenerator::new(1000)),
+    );
+    assert!(!receipt.is_current(&foreign));
+    assert_eq!(c.live(), &saved);
+    assert_eq!(c.live_revision(), source.revision);
+    assert!(c.saved().is_none());
+    assert_eq!(fs::read_dir(&root).unwrap().count(), 2);
+    apply(
+        &mut c,
+        ProjectOp::SetProjectName {
+            name: "edited".into(),
+        },
+    );
+    assert!(!receipt.is_current(&c));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn bounce_copy_refuses_upstream_missing_and_overflowing_destinations_before_media_io() {
+    use synvelis_render::export::bounce::{
+        BounceCopyError, BounceDestination, prepare_bus_bounce_copy,
+    };
+    let (root, mut c, bus, _) = bounce_input("bounce-copy-reject");
+    let source = bounce_request(&c, bus);
+    let upstream = *c.live().lanes.keys().next().unwrap();
+    let other = *c.live().lanes.keys().next_back().unwrap();
+    let run = |c: &ProjectController, source, lane, anchor_frame| {
+        prepare_bus_bounce_copy(
+            c,
+            &root.join("does-not-exist"),
+            source,
+            BounceDestination { lane, anchor_frame },
+            &ExportJob::new(),
+        )
+    };
+    assert!(matches!(
+        run(&c, source, upstream, 0),
+        Err(BounceCopyError::SourceLane)
+    ));
+    assert!(matches!(
+        run(&c, source, synvelis_project::LaneId::new(9999), 0),
+        Err(BounceCopyError::InvalidLane)
+    ));
+    assert!(matches!(
+        run(&c, source, other, i64::MAX),
+        Err(BounceCopyError::InvalidRange)
+    ));
+    assert!(matches!(
+        run(
+            &c,
+            BounceRequest {
+                project: ProjectId::new(888),
+                ..source
+            },
+            other,
+            0
+        ),
+        Err(BounceCopyError::StaleProject)
+    ));
+    assert_eq!(c.live_revision(), source.revision);
+
+    // The second track now feeds a separate bus whose output feeds the chosen bus.
+    apply(
+        &mut c,
+        ProjectOp::AddBus {
+            kind: BusKind::Group,
+            name: "intermediate".into(),
+        },
+    );
+    let middle = c
+        .live()
+        .routing
+        .buses
+        .values()
+        .find(|b| b.kind == BusKind::Group)
+        .unwrap()
+        .strip;
+    let other_strip = c
+        .live()
+        .routing
+        .strip_of_track(c.live().lanes[&other].track_id)
+        .unwrap()
+        .id;
+    let bus_strip = c.live().routing.buses[&bus].strip;
+    for (a, b) in [(other_strip, middle), (middle, bus_strip)] {
+        let source = bounce_port(&c, a, PortDirection::Output);
+        let destination = bounce_port(&c, b, PortDirection::Input);
+        apply(
+            &mut c,
+            ProjectOp::AddConnection {
+                source,
+                destination,
+                kind: ConnectionKind::Main,
+                channel_map: None,
+            },
+        );
+    }
+    assert!(matches!(
+        run(&c, bounce_request(&c, bus), other, 0),
+        Err(BounceCopyError::SourceLane)
+    ));
+    assert!(c.saved().is_none());
+    assert!(!root.join("does-not-exist").exists());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn bounce_copy_refuses_a_midi_destination_without_guessing_an_audio_lane() {
+    use synvelis_project::{
+        ClipExtent, ClipPlacement, MidiDivision, MusicalDuration, MusicalTick, TimeAnchor,
+    };
+    use synvelis_render::export::bounce::{
+        BounceCopyError, BounceDestination, prepare_bus_bounce_copy,
+    };
+    let (root, mut c, bus, _) = bounce_input("bounce-copy-midi");
+    let lane = *c.live().lanes.keys().next_back().unwrap();
+    apply(
+        &mut c,
+        ProjectOp::AddMidiSource {
+            division: MidiDivision::ppqn(480).unwrap(),
+        },
+    );
+    let source_id = *c.live().midi_sources.keys().next().unwrap();
+    apply(
+        &mut c,
+        ProjectOp::AddClip {
+            lane_id: lane,
+            source_id,
+            placement: ClipPlacement {
+                anchor: TimeAnchor::Musical(MusicalTick::ZERO),
+                extent: ClipExtent::Musical(MusicalDuration::new(480).unwrap()),
+            },
+            playback: natural_playback(0, 480),
+        },
+    );
+    let snapshot = c.live().clone();
+    let request = bounce_request(&c, bus);
+    assert!(matches!(
+        prepare_bus_bounce_copy(
+            &c,
+            &root.join("unopened"),
+            request,
+            BounceDestination {
+                lane,
+                anchor_frame: 0
+            },
+            &ExportJob::new()
+        ),
+        Err(BounceCopyError::InvalidLane)
+    ));
+    assert_eq!(c.live(), &snapshot);
+    assert_eq!(c.live_revision(), request.revision);
+    fs::remove_dir_all(root).unwrap();
+}
