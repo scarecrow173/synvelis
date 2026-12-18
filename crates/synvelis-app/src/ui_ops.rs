@@ -2683,6 +2683,15 @@ fn semantic_inspector_rows(
     }
     match target {
         SemanticTarget::Clip(id) => {
+            if let Some(clip) = project.smpte_smf_clips.get(&id) {
+                return vec![
+                    row("kind", "absolute SMPTE clip"),
+                    row("id", id.to_tagged()),
+                    row("source", clip.import_id.to_tagged()),
+                    row("lane", clip.lane_id.to_tagged()),
+                    row("playback", "unsupported"),
+                ];
+            }
             let Some(clip) = project.clips.get(&id) else {
                 return vec![row("state", "clip not in project")];
             };

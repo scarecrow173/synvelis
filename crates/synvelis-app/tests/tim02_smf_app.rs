@@ -1266,3 +1266,179 @@ fn smpte_original_export_never_overwrites_and_refuses_retired_or_corrupt_origina
         revision
     );
 }
+
+fn attach_smpte_test_lane(f: &Fixture) -> (synvelis_project::TrackId, synvelis_project::LaneId) {
+    apply_project(
+        f,
+        ProjectOp::AddTrack {
+            name: "Clock lane".to_owned(),
+        },
+    );
+    let track_id = *live_project(f).tracks.last_key_value().unwrap().0;
+    apply_project(f, ProjectOp::AddLane { track_id });
+    (track_id, live_project(f).tracks[&track_id].lane_ids[0])
+}
+
+fn smpte_place_request(
+    basis: &Value,
+    track_id: synvelis_project::TrackId,
+    lane_id: synvelis_project::LaneId,
+) -> Value {
+    json!({
+        "basis": basis,
+        "track_id": track_id,
+        "lane_id": lane_id,
+        "absolute_origin": { "value": -1, "numerator": 1, "denominator": 96_000 },
+        "frame_rate": 48_000,
+    })
+}
+
+#[test]
+fn place_native_smpte_clip_on_the_real_lane_undo_redo_tempo_and_reopen() {
+    let (mut f, bundle) = selected_smpte_fixture("smpte-real-lane");
+    let (track, lane) = attach_smpte_test_lane(&f);
+    let original = smpte_wire(1, 0xe350);
+    let input = write_smf(&f.root, "native.mid", &original);
+    let imported = ok(
+        &mut f.rt,
+        "syn.project.import_smpte_smf",
+        smpte_params(&input),
+    );
+    let before = live_project(&f);
+    let source_id = &imported["import_id"];
+    let basis = inspect_smpte(&mut f, source_id)["basis"].clone();
+    let placed = ok(
+        &mut f.rt,
+        "syn.project.place_smpte_clip",
+        smpte_place_request(&basis, track, lane),
+    );
+    assert_eq!(placed["state"], "placed-absolute");
+    assert_eq!(placed["playable"], false);
+    assert_half_frame_at(&placed["frame_span"]["start"], -1);
+    assert_half_frame_at(&placed["frame_span"]["end"], 48_047);
+    let project = live_project(&f);
+    let id = *project.smpte_smf_clips.first_key_value().unwrap().0;
+    assert_eq!(placed["clip_id"], id.to_tagged());
+    assert_eq!(project.lanes[&lane].clip_ids, vec![id]);
+    assert_eq!(project.smpte_smf_imports, before.smpte_smf_imports);
+    assert!(project.clips.is_empty() && project.midi_sources.is_empty());
+    let engine = session_config(f.root.join("unused-media")).engine;
+    let (legacy_midi, _) = synvelis_player::lowering::plan_midi_clips(&project, &engine);
+    let (audio, skipped) = synvelis_player::lowering::plan_playbacks(&project, &|_| None, &engine);
+    assert!(legacy_midi.is_empty() && audio.is_empty());
+    assert_eq!(
+        skipped,
+        vec![synvelis_player::lowering::SkippedPlayback::UnsupportedSmpteSmf { clip_id: id }],
+    );
+    let rows = f.svc.borrow().app().arrangement_rows();
+    let [row] = rows.as_slice() else {
+        panic!("one existing arrangement row: {rows:?}")
+    };
+    assert_eq!(row.clip, id.to_tagged());
+    assert_eq!(row.source, source_id.as_str().unwrap());
+    assert!((row.start_seconds.unwrap() + 1.0 / 96_000.0).abs() < 1e-12);
+    assert!((row.end_seconds.unwrap() - (1.001 - 1.0 / 96_000.0)).abs() < 1e-12);
+
+    assert_eq!(ok(&mut f.rt, "syn.project.undo", json!({}))["undone"], true);
+    assert_eq!(live_project(&f), before);
+    assert_eq!(ok(&mut f.rt, "syn.project.redo", json!({}))["redone"], true);
+    assert_eq!(live_project(&f), project);
+    apply_project(
+        &f,
+        ProjectOp::AddTempoEvent {
+            tick: 1,
+            bpm_milli: 37_000,
+        },
+    );
+    assert_eq!(f.svc.borrow().app().arrangement_rows(), rows);
+    fs::remove_file(input).unwrap();
+    ok(&mut f.rt, "syn.project.save", json!({}));
+
+    let mut opened = fixture_with_import_binding("smpte-real-lane-reopen", true);
+    ok(
+        &mut opened.rt,
+        "syn.project.open",
+        json!({ "path": bundle }),
+    );
+    assert_eq!(
+        live_project(&opened).smpte_smf_clips,
+        project.smpte_smf_clips
+    );
+    assert_eq!(live_project(&opened).lanes[&lane].clip_ids, vec![id]);
+    assert_eq!(opened.svc.borrow().app().arrangement_rows(), rows);
+    assert_eq!(
+        fs::read(smpte_blob_path(&bundle, &original)).unwrap(),
+        original
+    );
+}
+
+#[test]
+fn smpte_lane_conflicts_fail_closed_and_remove_preserves_the_original() {
+    let (mut f, _) = selected_smpte_fixture("smpte-real-lane-conflict");
+    let (track, lane) = attach_smpte_test_lane(&f);
+    let (other_track, _) = attach_smpte_test_lane(&f);
+    let input = write_smf(&f.root, "native.mid", &smpte_wire(0, 0xe350));
+    let imported = ok(
+        &mut f.rt,
+        "syn.project.import_smpte_smf",
+        smpte_params(&input),
+    );
+    let source_id = &imported["import_id"];
+    let prior = live_project(&f);
+    let basis = inspect_smpte(&mut f, source_id)["basis"].clone();
+    let place_op = "syn.project.place_smpte_clip";
+    let wrong_owner = fail(
+        &mut f.rt,
+        place_op,
+        smpte_place_request(&basis, other_track, lane),
+    );
+    assert_eq!(wrong_owner["details"]["smf_error"]["kind"], "project_basis");
+    assert_eq!(live_project(&f), prior);
+
+    let placed = ok(
+        &mut f.rt,
+        place_op,
+        smpte_place_request(&basis, track, lane),
+    );
+    let next = live_project(&f);
+    let stale = fail(
+        &mut f.rt,
+        place_op,
+        smpte_place_request(&basis, track, lane),
+    );
+    assert_eq!(stale["details"]["smf_error"]["kind"], "project_basis");
+    let fresh = inspect_smpte(&mut f, source_id)["basis"].clone();
+    let duplicate = fail(
+        &mut f.rt,
+        place_op,
+        smpte_place_request(&fresh, track, lane),
+    );
+    assert_eq!(duplicate["details"]["smf_error"]["kind"], "project_basis");
+    {
+        let mut svc = f.svc.borrow_mut();
+        let session = svc.app_mut().workspace_mut().session_mut();
+        let revision = session.revision();
+        assert!(
+            session
+                .apply(ProjectOp::RemoveLane { lane_id: lane }, revision)
+                .is_err()
+        );
+        assert_eq!(session.revision(), revision);
+    }
+    assert_eq!(live_project(&f), next);
+
+    let removed = ok(
+        &mut f.rt,
+        "syn.project.remove_smpte_clip",
+        json!({ "basis": fresh, "clip_id": placed["clip_id"] }),
+    );
+    assert_eq!(removed["state"], "removed");
+    assert_eq!(
+        live_project(&f).lanes[&lane].clip_ids,
+        Vec::<synvelis_project::ClipId>::new()
+    );
+    assert!(live_project(&f).smpte_smf_clips.is_empty());
+    assert_eq!(live_project(&f).smpte_smf_imports, prior.smpte_smf_imports);
+    assert_eq!(ok(&mut f.rt, "syn.project.undo", json!({}))["undone"], true);
+    assert_eq!(live_project(&f), next);
+}

@@ -241,6 +241,11 @@ pub enum CompSkipReason {
 /// explicit, never silent.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SkippedPlayback {
+    /// A placed native SMPTE clip, until a verified absolute MIDI scheduler is available.
+    UnsupportedSmpteSmf {
+        /// The arrangement clip that was not played.
+        clip_id: ClipId,
+    },
     /// Muted clip — lowers to silence by contract.
     Muted {
         /// The muted clip.
@@ -901,6 +906,12 @@ pub fn plan_playbacks(
     for clip in env.project.clips.values() {
         plan_clip(&env, clip, &zones, tempo.as_ref(), &mut plans, &mut skipped);
     }
+    skipped.extend(
+        env.project
+            .smpte_smf_clips
+            .keys()
+            .map(|&clip_id| SkippedPlayback::UnsupportedSmpteSmf { clip_id }),
+    );
 
     // Comp pass: active comps in take-group order contribute their
     // adopted segments and transition sides.
@@ -936,6 +947,13 @@ pub(crate) fn plan_plain_track_playbacks(
     }) {
         plan_clip(&env, clip, &[], tempo.as_ref(), &mut plans, &mut skipped);
     }
+    skipped.extend(project.smpte_smf_clips.values().filter_map(|clip| {
+        project
+            .lanes
+            .get(&clip.lane_id)
+            .is_some_and(|lane| lane.track_id == track)
+            .then_some(SkippedPlayback::UnsupportedSmpteSmf { clip_id: clip.id })
+    }));
     (plans, skipped)
 }
 

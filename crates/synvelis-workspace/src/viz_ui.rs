@@ -3292,8 +3292,53 @@ pub(crate) fn timeline_items(
             },
         ));
     }
+    let native = append_smpte_timeline_items(project, axis, media_rate, &mut items);
     items.sort_by(|a, b| a.start.total_cmp(&b.start));
-    (items, unresolved)
+    (items, unresolved + native)
+}
+
+fn append_smpte_timeline_items(
+    project: &synvelis_project::Project,
+    axis: TimelineAxis,
+    media_rate: u32,
+    items: &mut Vec<TimelineItem>,
+) -> usize {
+    use std::num::NonZeroU32;
+    use synvelis_project::smf::native_preview::NativeSmfFramePosition;
+
+    // Native clips are displayed on the seconds axis only. The UI approximation
+    // does not feed an edit, tempo map, scheduler, or sample-frame rounding.
+    let Some(rate) = NonZeroU32::new(media_rate).filter(|_| matches!(axis, TimelineAxis::Seconds))
+    else {
+        return project.smpte_smf_clips.len();
+    };
+    let mut unresolved = 0;
+    for clip in project.smpte_smf_clips.values() {
+        let Ok(span) = clip.placement(project).and_then(|placement| {
+            placement
+                .frame_span(rate)
+                .map_err(|_| synvelis_project::Error::Overflow)
+        }) else {
+            unresolved += 1;
+            continue;
+        };
+        #[allow(clippy::cast_precision_loss)] // presentation only; exact geometry stays in Project
+        let seconds = |p: NativeSmfFramePosition| {
+            (tick_as_f64(p.frame) + p.fraction_numerator as f64 / p.fraction_denominator as f64)
+                / f64::from(media_rate)
+        };
+        items.push(LaneItem::new(
+            seconds(span.start),
+            seconds(span.end),
+            TimelinePayload {
+                clip: clip.id.to_tagged(),
+                lane: clip.lane_id.to_tagged(),
+                source: clip.import_id.to_tagged(),
+                muted: false,
+            },
+        ));
+    }
+    unresolved
 }
 
 /// Project length in seconds — the latest clip end on the seconds

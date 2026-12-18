@@ -306,6 +306,13 @@ fn clip_sources(
     {
         return Err(FreezeError::ActiveComp);
     }
+    if let Some(clip) = project
+        .smpte_smf_clips
+        .values()
+        .find(|clip| lanes.contains(&clip.lane_id))
+    {
+        return Err(FreezeError::UnsupportedClip(clip.id));
+    }
     let clips = project
         .clips
         .values()

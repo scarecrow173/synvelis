@@ -56,7 +56,14 @@ pub fn map_to_track(selection: &EditingSelection, project: &Project) -> Option<S
         SemanticTarget::Clip(clip_id) => project
             .clips
             .get(&clip_id)
-            .and_then(|clip| project.lanes.get(&clip.lane_id))
+            .map(|clip| clip.lane_id)
+            .or_else(|| {
+                project
+                    .smpte_smf_clips
+                    .get(&clip_id)
+                    .map(|clip| clip.lane_id)
+            })
+            .and_then(|lane_id| project.lanes.get(&lane_id))
             .map(|lane| SemanticTarget::Track(lane.track_id)),
         SemanticTarget::Lane(lane_id) => project
             .lanes

@@ -116,6 +116,14 @@ pub const OPS: &[OpInfo] = &[
         summary: "create a new file of the exact verified SMPTE original — params.basis/path (no overwrite or timing rewrite)",
     },
     OpInfo {
+        name: "syn.project.place_smpte_clip",
+        summary: "attach a full-length absolute SMPTE clip — params.basis/track_id/lane_id/absolute_origin/frame_rate (playback unsupported)",
+    },
+    OpInfo {
+        name: "syn.project.remove_smpte_clip",
+        summary: "remove one absolute SMPTE clip without deleting its original — params.basis/clip_id",
+    },
+    OpInfo {
         name: "syn.project.export_smf",
         summary: "export a MIDI source to an SMF file — params.source_id/path, format?, division? → conversion report (read-only)",
     },
@@ -580,8 +588,23 @@ impl AppService {
         }
     }
 
+    fn dispatch_smpte(&mut self, op: &str, params: &Value) -> Option<Result<Value, ErrorBody>> {
+        Some(match op {
+            "syn.project.import_smpte_smf" => self.app.project_import_smpte_smf(params),
+            "syn.project.inspect_smpte_smf" => self.app.project_inspect_smpte_smf(params),
+            "syn.project.relocate_smpte_smf" => self.app.project_relocate_smpte_smf(params),
+            "syn.project.export_smpte_original" => self.app.project_export_smpte_original(params),
+            "syn.project.place_smpte_clip" => self.app.project_place_smpte_clip(params),
+            "syn.project.remove_smpte_clip" => self.app.project_remove_smpte_clip(params),
+            _ => return None,
+        })
+    }
+
     fn dispatch(&mut self, op: &str, params: &Value) -> Result<Value, ErrorBody> {
-        if let Some(result) = self.dispatch_surface_ops(op, params) {
+        if let Some(result) = self
+            .dispatch_surface_ops(op, params)
+            .or_else(|| self.dispatch_smpte(op, params))
+        {
             return result;
         }
         match op {
@@ -614,10 +637,6 @@ impl AppService {
             "syn.project.preview_ppqn" => self.app.project_preview_ppqn(params),
             "syn.project.ppqn" => self.app.op_project_ppqn(params),
             "syn.project.import_smf" => self.app.project_import_smf(params),
-            "syn.project.import_smpte_smf" => self.app.project_import_smpte_smf(params),
-            "syn.project.inspect_smpte_smf" => self.app.project_inspect_smpte_smf(params),
-            "syn.project.relocate_smpte_smf" => self.app.project_relocate_smpte_smf(params),
-            "syn.project.export_smpte_original" => self.app.project_export_smpte_original(params),
             "syn.project.export_smf" => self.app.project_export_smf(params),
             "syn.recording.info" => Ok(self.app.recording_info()),
             "syn.project.undo" => self.app.op_project_undo(),

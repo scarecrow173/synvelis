@@ -21,17 +21,21 @@ use synvelis_library::{
     ProviderErrorKind, PublishDurability, StagedBlobPublisher,
 };
 use synvelis_project::{
-    MediaTimeValue, Project, ProjectController, SmpteSmfImportId, SnapshotCancel, SnapshotResolver,
+    ClipId, LaneId, MediaTimeValue, Project, ProjectController, ProjectOp, ProjectRevision,
+    SmpteSmfImportId, SnapshotCancel, SnapshotResolver, TrackId,
     controller::ProjectBaselineIdentity,
     smf::{
         SmfFormat,
         native_import::{
             MAX_NATIVE_SMF_IMPORT_BYTES, NativeSmfPrepareError, NativeSmfProjectIntent,
             NativeSmfProjectOrigin, NativeSmfProjectPlan, NativeSmfProjectPlanError,
-            SmpteSmfPlacementBasis, SmpteSmfPlacementError, SmpteSmfPlacementReceipt,
-            SmpteSmfSourceRef, commit_smpte_smf, relocate_smpte_smf,
+            SmpteSmfClipIntent, SmpteSmfPlacementBasis, SmpteSmfPlacementError,
+            SmpteSmfPlacementReceipt, SmpteSmfSourceRef, commit_smpte_smf, place_smpte_smf_clip,
+            relocate_smpte_smf,
         },
-        native_preview::{NativeSmfError, NativeSmfFramePosition, NativeSmfSelection},
+        native_preview::{
+            NativeSmfError, NativeSmfFramePosition, NativeSmfFrameSpan, NativeSmfSelection,
+        },
     },
 };
 
@@ -188,15 +192,7 @@ impl SynvelisApp {
         let session = self.workspace.session_mut();
         let receipt =
             relocate_smpte_smf(session.controller_mut(), basis.source, origin, &bytes, rate)
-                .map_err(|error| match error {
-                    SmpteSmfPlacementError::Project(error) => {
-                        smpte_placement_body("project_basis", error.to_string())
-                    }
-                    SmpteSmfPlacementError::Frame(error) => {
-                        smpte_placement_body("frame_grid", error.to_string())
-                    }
-                    _ => readback_error(),
-                })?;
+                .map_err(app_placement_error)?;
         if receipt.changed {
             session.notify_committed_change();
         }
@@ -229,6 +225,78 @@ impl SynvelisApp {
             "state": "exported-original",
             "absolute_origin_embedded": false,
         }))
+    }
+
+    pub(crate) fn project_place_smpte_clip(&mut self, params: &Value) -> Result<Value, ErrorBody> {
+        let basis = placement_basis_param(params)?;
+        let lane_id = LaneId::from_tagged(string_param(params, "lane_id")?)
+            .map_err(|error| invalid_params(error.to_string()))?;
+        let track_id = TrackId::from_tagged(string_param(params, "track_id")?)
+            .map_err(|error| invalid_params(error.to_string()))?;
+        let absolute_origin = absolute_origin_param(params)?;
+        let rate = frame_rate_param(params)?;
+        let ports = self.smpte_bundle_ports()?;
+        project_mutation_gate(self.workspace.session(), "placing a SMPTE SMF clip")?;
+        self.ensure_project_import_idle()
+            .map_err(crate::error::AppError::into_body)?;
+        let source = self.current_smpte_source(&basis)?;
+        let bytes = read_registered_original(ports, source)?;
+        let session = self.workspace.session_mut();
+        let receipt = place_smpte_smf_clip(
+            session.controller_mut(),
+            SmpteSmfClipIntent {
+                basis: basis.source,
+                track_id,
+                lane_id,
+                absolute_origin,
+            },
+            &bytes,
+            rate,
+        )
+        .map_err(app_placement_error)?;
+        session.notify_committed_change();
+        Ok(json!({
+            "clip_id": receipt.clip.id,
+            "import_id": receipt.clip.import_id,
+            "lane_id": receipt.clip.lane_id,
+            "track_id": track_id,
+            "absolute_origin": receipt.clip.absolute_origin,
+            "revision": receipt.revision.0,
+            "frame_span": frame_span_json(receipt.frame_span, rate),
+            "state": "placed-absolute",
+            "playable": false,
+        }))
+    }
+
+    pub(crate) fn project_remove_smpte_clip(&mut self, params: &Value) -> Result<Value, ErrorBody> {
+        let basis = placement_basis_param(params)?;
+        let clip_id = ClipId::from_tagged(string_param(params, "clip_id")?)
+            .map_err(|error| invalid_params(error.to_string()))?;
+        self.smpte_bundle_ports()?;
+        project_mutation_gate(self.workspace.session(), "removing a SMPTE SMF clip")?;
+        self.current_smpte_source(&basis)?;
+        let session = self.workspace.session_mut();
+        let clip = session
+            .project()
+            .smpte_smf_clips
+            .get(&clip_id)
+            .filter(|clip| clip.import_id == basis.source.import_id)
+            .ok_or_else(|| {
+                smpte_placement_body(
+                    "project_basis",
+                    "SMPTE clip is absent or belongs to another original",
+                )
+            })?;
+        let lane_id = clip.lane_id;
+        let revision = session
+            .apply(
+                ProjectOp::RemoveClip { clip_id },
+                ProjectRevision(basis.source.revision),
+            )
+            .map_err(|error| smpte_placement_body("project_basis", error.to_string()))?;
+        Ok(
+            json!({ "clip_id": clip_id, "lane_id": lane_id, "revision": revision.0, "state": "removed" }),
+        )
     }
 
     fn current_smpte_source(
@@ -294,7 +362,19 @@ fn smpte_placement_body(kind: &str, message: impl Into<String>) -> ErrorBody {
     body
 }
 
-fn placement_json(receipt: SmpteSmfPlacementReceipt, rate: NonZeroU32, owner_epoch: u64) -> Value {
+fn app_placement_error(error: SmpteSmfPlacementError) -> ErrorBody {
+    match error {
+        SmpteSmfPlacementError::Project(error) => {
+            smpte_placement_body("project_basis", error.to_string())
+        }
+        SmpteSmfPlacementError::Frame(error) => {
+            smpte_placement_body("frame_grid", error.to_string())
+        }
+        _ => readback_error(),
+    }
+}
+
+fn frame_span_json(span: NativeSmfFrameSpan, rate: NonZeroU32) -> Value {
     let position = |value: NativeSmfFramePosition| {
         json!({
             "frame": value.frame,
@@ -303,14 +383,18 @@ fn placement_json(receipt: SmpteSmfPlacementReceipt, rate: NonZeroU32, owner_epo
         })
     };
     json!({
+        "frame_rate": rate.get(),
+        "start": position(span.start),
+        "end": position(span.end),
+    })
+}
+
+fn placement_json(receipt: SmpteSmfPlacementReceipt, rate: NonZeroU32, owner_epoch: u64) -> Value {
+    json!({
         "basis": SmpteAppPlacementBasis { owner_epoch, source: receipt.basis },
         "native_end": receipt.placement.native_end,
         "placement": receipt.placement.placement,
-        "frame_span": {
-            "frame_rate": rate.get(),
-            "start": position(receipt.frame_span.start),
-            "end": position(receipt.frame_span.end),
-        },
+        "frame_span": frame_span_json(receipt.frame_span, rate),
         "changed": receipt.changed,
         "state": "registered-original",
         "arrangement_clip": false,
