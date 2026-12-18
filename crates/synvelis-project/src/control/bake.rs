@@ -6,7 +6,7 @@ use ruviform_dsp::{HoldCoordinate, HoldStream, UniformHoldV1};
 
 use ruviform_media_core::{MediaTime, TimeBase};
 
-use super::{AutomationTimeScope, BeatPoint, SourceKind, ValueKind, eval_inner};
+use super::{AutomationTimeScope, BeatPoint, ControlPosition, SourceKind, ValueKind, eval_inner};
 use crate::{
     Error, ModulationAssignmentId, ParameterTargetId, Project, ProjectController, ProjectId,
     ProjectRevision, SessionFrame, SessionRange,
@@ -15,7 +15,7 @@ use crate::{
 /// Maximum frames (and therefore samples) in a single preview.
 pub const MAX_BAKE_PREVIEW_POINTS: usize = 65_536;
 
-/// One preview of one explicit Macro/StepSeq assignment on a validated project.
+/// One preview of a macro, step sequence or authored `RandomHoldV1` assignment.
 ///
 /// Frames are relative to the project's media-time zero at the requested rate.
 /// The scope is internal, continuous, project-musical targets. The named
@@ -258,7 +258,7 @@ impl BakePreviewIntent {
         }
         let count = self.point_count()?;
         check_cancelled(cancelled)?;
-        let source = self.source(project)?;
+        let source = self.source(project, law.is_some())?;
         let base = TimeBase::new(1, self.sample_rate)
             .map_err(|_| Error::Validation("bake preview requires a nonzero sample rate".into()))?;
         let tempo = project.tempo_map.compile()?;
@@ -270,8 +270,9 @@ impl BakePreviewIntent {
         for value in self.frames.start().value()..self.frames.end().value() {
             check_cancelled(cancelled)?;
             let frame = SessionFrame::new(value)?;
+            let time = MediaTime::new(value, base);
             let beat = tempo
-                .media_to_beat(MediaTime::new(value, base))
+                .media_to_beat(time)
                 .map(BeatPoint::from_beat)
                 .map_err(|_| Error::Overflow)?;
             let audition = law.map(|law| {
@@ -286,7 +287,14 @@ impl BakePreviewIntent {
                     ),
                 )
             });
-            let evaluation = eval_inner(project, self.target, beat, None, audition, &mut visiting)?;
+            let evaluation = eval_inner(
+                project,
+                self.target,
+                ControlPosition::at(beat, time),
+                None,
+                audition,
+                &mut visiting,
+            )?;
             if law.is_none()
                 && let SourceKind::StepSeq { values, step } = source
             {
@@ -328,7 +336,7 @@ impl BakePreviewIntent {
             .ok_or(BakePreviewError::PointBudget { required, limit })
     }
 
-    fn source(self, project: &Project) -> Result<&SourceKind, BakePreviewError> {
+    fn source(self, project: &Project, audition: bool) -> Result<&SourceKind, BakePreviewError> {
         let model = &project.control;
         let target = model
             .targets
@@ -361,7 +369,8 @@ impl BakePreviewIntent {
         if !matches!(
             source,
             SourceKind::Macro { .. } | SourceKind::StepSeq { .. }
-        ) {
+        ) && (audition || !matches!(source, SourceKind::RandomHoldV1 { .. }))
+        {
             return Err(BakePreviewError::UnsupportedSource);
         }
         source.validate()?;

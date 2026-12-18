@@ -251,4 +251,32 @@ fn rt_control_eval_and_lower_alloc_free() {
         assert_eq!(stats.deallocations, 0, "deallocations: {stats:?}");
     }
     assert_eq!(events.len(), 64);
+    // The authored frame-based source must keep the RT success path allocation
+    // free, including exact regridding and dependency-chain evaluation.
+    let mut project = project;
+    project
+        .control
+        .sources
+        .get_mut(&ModulationSourceId::new(1))
+        .unwrap()
+        .kind = SourceKind::RandomHoldV1 {
+        seed: 7,
+        hold_frames: 11_u64.try_into().unwrap(),
+        frames_per_second: 48_000_u32.try_into().unwrap(),
+    };
+    let plan = ControlGraph::compile(&project).unwrap();
+    let mut scratch = plan.scratch();
+    let region = Region::new(ALLOC);
+    for frame in 0..64 {
+        let pos = synvelis_project::ControlPosition::at(bp(1), MediaTime::new(frame, base));
+        std::hint::black_box(
+            plan.eval_rt_at(&project, target, pos, None, &mut scratch)
+                .unwrap(),
+        );
+    }
+    let stats = region.change();
+    assert_eq!(
+        (stats.allocations, stats.reallocations, stats.deallocations),
+        (0, 0, 0)
+    );
 }

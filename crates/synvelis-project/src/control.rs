@@ -22,8 +22,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::num::{NonZeroU32, NonZeroU64};
 
-use ruviform_media_core::{BeatPosition, MediaTime, Ppqn, Tick, TickPosition};
+use ruviform_dsp::{HoldCoordinate, HoldStream, UniformHoldV1};
+use ruviform_media_core::{BeatPosition, MediaTime, Ppqn, Rounding, Tick, TickPosition, TimeBase};
 use ruviform_plugin_core::{
     ParamEvent, ParamFlags, ParamId, ParamInfo, ParamValue, ParamWriteMeans, TimedParamEvent,
     check_param_write,
@@ -737,6 +739,36 @@ pub enum LfoShape {
     Square,
 }
 
+/// Musical position plus, when known, the corresponding absolute project time.
+/// Both coordinates must describe the same transport instant. The media time
+/// is never the start of the current block, a device clock, or an event offset.
+#[derive(Clone, Copy, Debug)]
+pub struct ControlPosition {
+    beat: BeatPoint,
+    time: Option<MediaTime>,
+}
+
+impl ControlPosition {
+    /// Supplies the authoritative timeline time alongside the musical position.
+    #[must_use]
+    pub const fn at(beat: BeatPoint, time: MediaTime) -> Self {
+        Self {
+            beat,
+            time: Some(time),
+        }
+    }
+
+    fn at_local_beat(self, beat: BeatPoint) -> Self {
+        Self { beat, ..self }
+    }
+}
+
+impl From<BeatPoint> for ControlPosition {
+    fn from(beat: BeatPoint) -> Self {
+        Self { beat, time: None }
+    }
+}
+
 /// What a [`ModulationSource`] emits: a normalized source signal in
 /// `[-1, 1]` (bipolar sources) or `[0, 1]` (unipolar).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -763,6 +795,18 @@ pub enum SourceKind {
         /// Step length in beats (> 0).
         step: BeatPoint,
     },
+    /// Uniform `[0, 1)` sample-and-hold. The rate defines the *authored*
+    /// frame grid, independent of the playback/render device rate. The V1
+    /// recipe uses Ruviform's shared stream and epoch zero, with half-open
+    /// cells anchored at project time zero. Seeking never restarts the law.
+    RandomHoldV1 {
+        /// Persistent seed; zero is valid.
+        seed: u64,
+        /// Duration of each cell in authored frames.
+        hold_frames: NonZeroU64,
+        /// Number of authored frames per second.
+        frames_per_second: NonZeroU32,
+    },
 }
 
 impl SourceKind {
@@ -787,32 +831,51 @@ impl SourceKind {
                 validate_step_layout(values, *step)?;
                 validate_step_values(values)?;
             }
+            Self::RandomHoldV1 { .. } => {} // nonzero types enforce the recipe
         }
         Ok(())
     }
 
-    // Point queries need not traverse every step. Check the layout before
-    // indexing and the selected value after running the unchanged signal law.
-    // A plan checks every value before the RT evaluator can use it.
-    fn checked_value(&self, pos: BeatPoint) -> Result<f64, Error> {
+    /// Evaluates at a target-local beat, optionally with absolute project time.
+    /// Checks only the selected step; plan compilation validates the whole series.
+    ///
+    /// # Errors
+    /// A beat-only request cannot resolve an absolute-time generator. Invalid
+    /// source definitions and unrepresentable frame coordinates are rejected.
+    pub fn value(&self, pos: impl Into<ControlPosition>) -> Result<f64, Error> {
+        let pos = pos.into();
         if let Self::StepSeq { values, step } = self {
             validate_step_layout(values, *step)?;
-            let selected = self.value(pos);
+            let selected = self.prepared_value(pos)?;
             validate_step_values(std::slice::from_ref(&selected))?;
             Ok(selected)
         } else {
             self.validate()?;
-            Ok(self.value(pos))
+            self.prepared_value(pos)
         }
     }
 
-    /// The source's signal at `pos` — deterministic `f64` math on the
-    /// lossy projection; the canonical position stays `BeatPosition`.
-    #[must_use]
     #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
-    // documented lossy evaluation path; step-seq index truncation is intentional
-    pub fn value(&self, pos: BeatPoint) -> f64 {
-        match self {
+    fn prepared_value(&self, position: ControlPosition) -> Result<f64, Error> {
+        let pos = position.beat;
+        Ok(match self {
+            Self::RandomHoldV1 {
+                seed,
+                hold_frames,
+                frames_per_second,
+            } => {
+                let time = position.time.ok_or_else(|| Error::ScopeUnavailable {
+                    detail: "RandomHoldV1 needs absolute project time".into(),
+                })?;
+                let base =
+                    TimeBase::sample_rate(frames_per_second.get()).map_err(|_| Error::Overflow)?;
+                let tick = time
+                    .convert(base, Rounding::Floor)
+                    .map_err(|_| Error::Overflow)?
+                    .value();
+                UniformHoldV1::new(*seed, *hold_frames)
+                    .sample_at(HoldCoordinate { tick, epoch: 0 }, HoldStream::Shared)
+            }
             Self::Lfo {
                 rate,
                 shape,
@@ -839,7 +902,7 @@ impl SourceKind {
                 let len = i64::try_from(values.len()).unwrap_or(i64::MAX);
                 values[usize::try_from(idx.rem_euclid(len)).unwrap_or(0)]
             }
-        }
+        })
     }
 }
 
@@ -2220,6 +2283,20 @@ pub fn evaluate_control(
     pos: BeatPoint,
     manual: Option<f64>,
 ) -> Result<ControlEvaluation, Error> {
+    evaluate_control_at(project, target, pos.into(), manual)
+}
+
+/// Evaluates using authored musical and absolute time coordinates. For an
+/// absolute-time source pass the project timeline instant, not a block offset.
+///
+/// # Errors
+/// As for [`evaluate_control`]; missing absolute time returns [`Error::ScopeUnavailable`].
+pub fn evaluate_control_at(
+    project: &Project,
+    target: ParameterTargetId,
+    pos: ControlPosition,
+    manual: Option<f64>,
+) -> Result<ControlEvaluation, Error> {
     let mut visiting = BTreeSet::new();
     eval_inner(project, target, pos, manual, None, &mut visiting)
 }
@@ -2238,7 +2315,7 @@ fn referenced_source_kind(
 fn eval_inner(
     project: &Project,
     target_id: ParameterTargetId,
-    pos: BeatPoint,
+    pos: ControlPosition,
     manual: Option<f64>,
     audition: Option<(ModulationAssignmentId, f64)>,
     visiting: &mut BTreeSet<ParameterTargetId>,
@@ -2254,7 +2331,7 @@ fn eval_inner(
             .targets
             .get(&target_id)
             .ok_or_else(|| Error::NotFound(format!("param {target_id}")))?;
-        let local = resolve_scope_pos(project, target.owner, target.time_scope, pos)?;
+        let local = resolve_scope_pos(project, target.owner, target.time_scope, pos.beat)?;
         let automation = lane_value(project, target_id, local);
         let (reference, reference_source) = match (manual, automation) {
             (Some(m), _) => (m, ReferenceSource::Manual),
@@ -2271,7 +2348,7 @@ fn eval_inner(
             // signal. All assignment/reference/quantization laws stay here.
             let raw = match audition {
                 Some((id, raw)) if id == assignment.id => raw,
-                _ => source.checked_value(local)?,
+                _ => source.value(pos.at_local_beat(local))?,
             };
             let mut transformed = assignment.transform.apply(raw);
             if assignment.polarity == Polarity::Unipolar {
@@ -2525,6 +2602,21 @@ impl EvalPlan {
         manual: Option<f64>,
         scratch: &mut EvalScratch,
     ) -> Result<f64, Error> {
+        self.eval_rt_at(project, target, pos.into(), manual, scratch)
+    }
+
+    /// Allocation-free success path for a mixed musical/absolute-time graph.
+    ///
+    /// # Errors
+    /// As for [`Self::eval_rt`]; missing absolute time returns [`Error::ScopeUnavailable`].
+    pub fn eval_rt_at(
+        &self,
+        project: &Project,
+        target: ParameterTargetId,
+        pos: ControlPosition,
+        manual: Option<f64>,
+        scratch: &mut EvalScratch,
+    ) -> Result<f64, Error> {
         let idx = self
             .order
             .iter()
@@ -2541,7 +2633,7 @@ impl EvalPlan {
         &self,
         project: &Project,
         idx: usize,
-        pos: BeatPoint,
+        pos: ControlPosition,
         manual: Option<f64>,
         scratch: &mut EvalScratch,
     ) -> Result<f64, Error> {
@@ -2549,7 +2641,7 @@ impl EvalPlan {
             return Ok(scratch.values[idx]);
         }
         let t = &self.prepared[idx];
-        let local = resolve_scope_pos(project, t.owner, t.time_scope, pos)?;
+        let local = resolve_scope_pos(project, t.owner, t.time_scope, pos.beat)?;
         let automation = prepared_lane_value(&t.series, local);
         let reference = match (manual, automation) {
             (Some(m), _) => m,
@@ -2558,7 +2650,7 @@ impl EvalPlan {
         };
         let mut raw_total = reference;
         for a in &t.assignments {
-            let raw = a.source.value(local);
+            let raw = a.source.prepared_value(pos.at_local_beat(local))?;
             let mut transformed = a.transform.apply(raw);
             if a.polarity == Polarity::Unipolar {
                 transformed = transformed.midpoint(1.0);

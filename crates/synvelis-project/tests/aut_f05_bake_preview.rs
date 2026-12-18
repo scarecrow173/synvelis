@@ -541,3 +541,181 @@ fn hold_audition_returns_no_series_for_cancelled_disabled_or_stale_intents() {
         Err(BakePreviewError::UnsupportedAssignment)
     );
 }
+
+fn authored_random() -> SourceKind {
+    SourceKind::RandomHoldV1 {
+        seed: 0,
+        hold_frames: 7_u64.try_into().unwrap(),
+        frames_per_second: 48_000_u32.try_into().unwrap(),
+    }
+}
+
+#[test]
+fn authored_hold_persists_replays_and_uses_the_authored_grid() {
+    use ruviform_media_core::{MediaTime, TimeBase};
+    use synvelis_project::{
+        ControlGraph, ControlPosition, DirectoryBundleStore, evaluate_control_at,
+    };
+    let (mut c, intent) = fixture(project(), authored_random(), 0.0, 1.0);
+    let boundary_frames = span(12, 16);
+    let twice = BakePreviewIntent {
+        frames: boundary_frames,
+        sample_rate: 96_000,
+        ..intent
+    };
+    let folded = [
+        0x3fd4_50b3_9b93_839e,
+        0x3fd4_50b3_9b93_839e,
+        0x3fd3_56f9_4c0a_ce30,
+        0x3fd3_56f9_4c0a_ce30,
+    ];
+    let check = |c: &ProjectController| {
+        let twice = BakePreviewIntent {
+            revision: c.live_revision(),
+            ..twice
+        };
+        let seen = twice.preview(c, || false).unwrap();
+        assert_eq!(
+            seen.samples()
+                .iter()
+                .map(|s| s.host_normalized.to_bits())
+                .collect::<Vec<_>>(),
+            folded
+        );
+        let p = c.live();
+        let plan = ControlGraph::compile(p).unwrap();
+        let mut scratch = plan.scratch();
+        assert!(matches!(
+            plan.eval_rt(p, twice.target, BeatPoint::ZERO, None, &mut scratch),
+            Err(Error::ScopeUnavailable { .. })
+        ));
+        let base = TimeBase::sample_rate(96_000).unwrap();
+        // Ask out of order. No mutable RNG, conversion from rounded beats,
+        // nearest-frame quantization or block-local restart can pass all four.
+        for i in [2_usize, 1, 3, 0] {
+            let sample = seen.samples()[i];
+            let coord =
+                ControlPosition::at(sample.beat, MediaTime::new(sample.frame.value(), base));
+            let rich = evaluate_control_at(p, twice.target, coord, None).unwrap();
+            assert_eq!(rich.contributions[0].raw.to_bits(), folded[i]);
+            assert_eq!(
+                plan.eval_rt_at(p, twice.target, coord, None, &mut scratch)
+                    .unwrap()
+                    .to_bits(),
+                folded[i]
+            );
+        }
+    };
+    check(&c);
+    assert!(c.undo().unwrap()); // one operation removes assignment without removing source
+    assert!(c.live().control.assignments.is_empty());
+    assert!(c.redo().unwrap());
+    check(&c);
+    let temp = std::env::temp_dir().join(format!("synvelis-136-{}-roundtrip", std::process::id()));
+    std::fs::create_dir(&temp).unwrap();
+    let mut store = DirectoryBundleStore::create(&temp).unwrap();
+    c.save(&mut store).unwrap();
+    drop(c);
+    drop(store);
+    let store = DirectoryBundleStore::open_existing(&temp).unwrap();
+    let mut reloaded = controller(project());
+    reloaded.load(&store).unwrap();
+    check(&reloaded);
+    std::fs::remove_dir_all(temp).unwrap();
+}
+
+#[test]
+fn authored_hold_rejects_invalid_recipe_and_false_old_schema() {
+    use synvelis_project::{InMemoryStore, ProjectStore};
+    let good = serde_json::to_value(authored_random()).unwrap();
+    for key in ["hold_frames", "frames_per_second"] {
+        let mut bad = good.clone();
+        bad[key] = 0.into();
+        assert!(serde_json::from_value::<SourceKind>(bad).is_err());
+    }
+    let mut unknown = good;
+    unknown["source"] = "RandomHoldV2".into();
+    assert!(serde_json::from_value::<SourceKind>(unknown).is_err());
+    let (mut c, _) = fixture(project(), authored_random(), 0.0, 1.0);
+    let mut store = InMemoryStore::new();
+    let saved = c.save(&mut store).unwrap();
+    let data = store.read_snapshot(&saved.head).unwrap();
+    let mut env: serde_json::Value = serde_json::from_slice(&data).unwrap();
+    env["schema_version"] = 19.into();
+    let mut store = InMemoryStore::new();
+    store
+        .save("old", c.live_revision(), &serde_json::to_vec(&env).unwrap())
+        .unwrap();
+    let mut fresh = controller(project());
+    let before = fresh.live().clone();
+    assert!(
+        matches!(fresh.load(&store), Err(Error::Validation(message)) if message.contains("RandomHoldV1"))
+    );
+    assert_eq!(fresh.live(), &before);
+}
+
+#[test]
+fn hold_missing_time_preroll_and_overflow_are_not_silent_zeroes() {
+    use ruviform_media_core::{MediaTime, TimeBase};
+    use synvelis_project::ControlPosition;
+    let recipe = authored_random();
+    assert!(matches!(
+        recipe.value(BeatPoint::ZERO),
+        Err(Error::ScopeUnavailable { .. })
+    ));
+    // A negative half-frame is authored cell -1, not zero or the next cell.
+    let negative = ControlPosition::at(
+        BeatPoint::ZERO,
+        MediaTime::new(-1, TimeBase::sample_rate(96_000).unwrap()),
+    );
+    assert_eq!(
+        recipe.value(negative).unwrap().to_bits(),
+        0x3fe3_baef_7e99_170f
+    );
+    let overflow = ControlPosition::at(
+        BeatPoint::ZERO,
+        MediaTime::new(i64::MAX, TimeBase::new(1, 1).unwrap()),
+    );
+    assert_eq!(recipe.value(overflow), Err(Error::Overflow));
+}
+
+#[test]
+fn v19_macro_migration_preserves_old_project_and_source_bytes() {
+    use synvelis_project::{InMemoryStore, ProjectStore};
+    let (mut c, intent) = fixture(project(), SourceKind::Macro { value: 0.375 }, 0.0, 1.0);
+    let mut store = InMemoryStore::new();
+    let saved = c.save(&mut store).unwrap();
+    let mut env: serde_json::Value =
+        serde_json::from_slice(&store.read_snapshot(&saved.head).unwrap()).unwrap();
+    env["schema_version"] = 19.into();
+    let old = serde_json::to_vec(&env).unwrap();
+    let mut store = InMemoryStore::new();
+    let head = store.save("v19", c.live_revision(), &old).unwrap();
+    let mut fresh = controller(project());
+    fresh.load(&store).unwrap();
+    assert_eq!(fresh.live(), c.live());
+    assert_eq!(fresh.live_revision().0, c.live_revision().0 + 1); // unsaved v20 projection
+    let intent = BakePreviewIntent {
+        revision: fresh.live_revision(),
+        ..intent
+    };
+    let result = fresh
+        .live()
+        .control
+        .sources
+        .values()
+        .next()
+        .unwrap()
+        .kind
+        .value(BeatPoint::ZERO)
+        .unwrap();
+    assert_eq!(result.to_bits(), 0.375_f64.to_bits());
+    assert_eq!(
+        intent.preview(&fresh, || false).unwrap().samples()[0]
+            .host_normalized
+            .to_bits(),
+        result.to_bits()
+    );
+    assert_eq!(store.read_snapshot(&head).unwrap(), old);
+    assert_eq!(store.head().unwrap().as_deref(), Some(head.as_str()));
+}
