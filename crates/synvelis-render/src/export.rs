@@ -79,6 +79,7 @@ struct RunCompleted {
 
 /// Non-completed terminal states of [`run`]. `Completed` is the `Ok`
 /// payload, so this cannot represent a receipt.
+#[derive(Debug)]
 enum RunStop {
     /// A typed stage failure — no receipt, nothing published.
     Failed {
@@ -215,6 +216,7 @@ fn export_delivery_inner(
             hooks: OutputHooks::default(),
             delivery: Some(delivery.clone()),
             tail_gate: None,
+            authored_hold: false,
         },
         job,
         None,
@@ -231,6 +233,7 @@ fn export_delivery_inner(
     }
 }
 
+mod authored_control;
 mod tail_gate;
 
 use tail_gate::{ConnectedL1, LiveTailHost, TailGate};
@@ -313,6 +316,7 @@ fn run_guarded_master(
         hooks: OutputHooks::default(),
         delivery: None,
         tail_gate: Some(gate),
+        authored_hold: false,
     };
     export_outcome(run(
         snapshot,
@@ -329,6 +333,7 @@ struct OutputSetup {
     hooks: OutputHooks,
     delivery: Option<Delivery>,
     tail_gate: Option<TailGate>,
+    authored_hold: bool,
 }
 impl From<OutputHooks> for OutputSetup {
     fn from(hooks: OutputHooks) -> Self {
@@ -336,13 +341,17 @@ impl From<OutputHooks> for OutputSetup {
             hooks,
             delivery: None,
             tail_gate: None,
+            authored_hold: false,
         }
     }
 }
 
 /// [`export`] with a [`ProcessorHost`] for semantic chain processors —
 /// the same provisioning boundary the realtime routing engine uses,
-/// always in [`BuildMode::Offline`].
+/// always in [`BuildMode::Offline`]. Compiles bounded authored sample-and-hold
+/// sources on their absolute project grid. Unsupported control combinations
+/// and mismatched offline attestations fail rather than publishing a file
+/// with missing control.
 #[must_use]
 pub fn export_with_host(
     snapshot: &RenderSnapshot,
@@ -351,7 +360,18 @@ pub fn export_with_host(
     job: &ExportJob,
     host: &mut dyn ProcessorHost,
 ) -> ExportOutcome {
-    export_with_host_and_event_programs(snapshot, request, &[], hooks, job, host)
+    export_outcome(run(
+        snapshot,
+        request,
+        &[],
+        None,
+        OutputSetup {
+            authored_hold: true,
+            ..hooks.into()
+        },
+        job,
+        Some(host),
+    ))
 }
 
 /// [`export_with_host`] with explicit node-scoped offline transport
@@ -362,7 +382,8 @@ pub fn export_with_host(
 /// Keeping them a companion input preserves source compatibility for
 /// existing `ExportRequest` construction while making every target
 /// scope and `TransportPlan` explicit at the render boundary. When the
-/// slice is empty the behavior is exactly [`export_with_host`].
+/// slice is empty, this explicit-program entry does not generate any plan.
+/// Use [`export_with_host`] for the supported authored sample-and-hold path.
 ///
 /// Every targeted node must lower to a semantic chain processor and
 /// expose the existing plugin control seam. Installation and the
@@ -578,6 +599,13 @@ fn dispatch(
     }
     .map_err(|e| failed(ExportStage::Preflight, e))?;
 
+    let authored = if matches!(&mode, Target::Master(setup) if setup.authored_hold) {
+        Some(authored_control::AuthoredTargets::discover(
+            &snapshot.project,
+        )?)
+    } else {
+        None
+    };
     // Event-program scopes are explicit render input, so reject
     // duplicate or nonexistent semantic processor nodes before any
     // decode, instance creation or output staging. Frame-base
@@ -1058,6 +1086,71 @@ fn dispatch(
         )));
     }
 
+    // Bind authored controls only to connected offline runtime nodes. Retain
+    // their validated dispatchers through render and sealed-output verification.
+    let mut authored_installs = BTreeMap::new();
+    if let Some(authored) = authored {
+        for processor in authored.processors() {
+            if !held.iter().any(|(id, ..)| *id == processor) {
+                return Err(failed(
+                    ExportStage::Preflight,
+                    PreflightError::InvalidTransportProgram {
+                        processor: Some(processor),
+                        detail: "authored hold did not lower to an offline chain processor".into(),
+                    },
+                ));
+            }
+        }
+        let nodes: BTreeMap<_, _> = lowered
+            .node_roles
+            .iter()
+            .filter_map(|(node, role)| match role {
+                SemanticNodeRole::ChainProcessor { processor } => Some((*processor, *node)),
+                _ => None,
+            })
+            .collect();
+        for (processor, _, control, handle, attestation) in &mut held {
+            if !authored.contains(*processor) {
+                continue;
+            }
+            let fail = |detail| {
+                failed(
+                    ExportStage::Preflight,
+                    PreflightError::TransportProgramInstall {
+                        processor: *processor,
+                        detail,
+                    },
+                )
+            };
+            let control = control
+                .take()
+                .ok_or_else(|| fail("authored hold has no attached control".into()))?;
+            let endpoint = handle
+                .and_then(|handle| host.as_deref()?.parameter_snapshot_endpoint(handle))
+                .ok_or_else(|| fail("authored hold has no attached parameter registry".into()))?;
+            let enumeration = endpoint
+                .query()
+                .map_err(|e| fail(format!("authored hold registry: {e:?}")))?;
+            let attestation = attestation
+                .as_ref()
+                .ok_or_else(|| fail("authored hold lacks offline attestation".into()))?;
+            let installed = authored.install(
+                &snapshot.project,
+                *processor,
+                nodes[processor],
+                control,
+                enumeration,
+                attestation,
+                OFFLINE_GENERATION,
+                engine.sample_rate,
+                block,
+                play_pos..drive_end,
+                &job.cancel,
+            )?;
+            authored_installs.insert(*processor, installed);
+        }
+    }
+
     // ---- install explicit offline event programs ----------------------
     // Installation is deliberately after compile and before the first
     // render callback: only successfully provisioned, capability-
@@ -1221,7 +1314,15 @@ fn dispatch(
         let Some(attestation) = attestation else {
             continue;
         };
-        let Some(control) = control.as_ref() else {
+        let authored_install = authored_installs.get(processor);
+        let Some(frame_base) = authored_install
+            .map(|installed| installed.dispatch.frame_base())
+            .or_else(|| {
+                control
+                    .as_ref()
+                    .map(ruviform_audio_plugin_bridge::PluginNodeControl::frame_base)
+            })
+        else {
             return Err(failed(
                 ExportStage::Preflight,
                 PreflightError::OfflineAttestationScope {
@@ -1230,14 +1331,18 @@ fn dispatch(
                 },
             ));
         };
-        let commands = offline_node_transport_commands(play_pos, control.frame_base());
+        let commands = offline_node_transport_commands(play_pos, frame_base);
         let node = RuntimeDigestNode {
             processor: *processor,
-            frame_base: control.frame_base(),
+            frame_base,
             commands: &commands,
-            plan: event_program_map
-                .get(processor)
-                .map(|program| program.plan.as_ref()),
+            plan: authored_install
+                .map(|installed| installed.plan.as_ref())
+                .or_else(|| {
+                    event_program_map
+                        .get(processor)
+                        .map(|program| program.plan.as_ref())
+                }),
         };
         let actual = runtime_transport_program_digest_with_mapping(
             &digest_geometry,
@@ -1261,6 +1366,7 @@ fn dispatch(
     let armed_tail = match &mode {
         Target::Master(OutputSetup {
             tail_gate: Some(gate),
+            authored_hold: false,
             ..
         }) => {
             let refuse = |error| failed(ExportStage::Preflight, ExportError::L1Tail(error));
@@ -1391,9 +1497,16 @@ fn dispatch(
         )
     })?;
     let mut tail_failure = None;
+    let mut authored_failure = None;
     // RF calls this synchronously after the last processed block and sealing.
     // The public guarded entry has no replacement verify/publish hook.
     let verify_before_publish = |sealed: &mut SealedFile, facts: &OutputFacts| {
+        for (&processor, install) in &mut authored_installs {
+            if let Err(detail) = install.verify() {
+                authored_failure = Some(ExportError::AuthoredControl { processor, detail });
+                return Err(MediaError::from_kind(ErrorKind::InvalidData));
+            }
+        }
         verify_fn(sealed, facts)?;
         if let Some(armed) = armed_tail
             && let Err(error) = armed.verify()
@@ -1477,9 +1590,14 @@ fn dispatch(
             })))
         }
         Err(RenderError::Cancelled { phase }) => Err(RunStop::Cancelled { phase }),
-        Err(e) => match tail_failure {
-            Some(error) => Err(failed(ExportStage::Verify, ExportError::L1Tail(error))),
-            None => Err(failed(stage_of(&e), e)),
-        },
+        Err(e) => {
+            if let Some(error) = authored_failure {
+                Err(failed(ExportStage::Verify, error))
+            } else if let Some(error) = tail_failure {
+                Err(failed(ExportStage::Verify, ExportError::L1Tail(error)))
+            } else {
+                Err(failed(stage_of(&e), e))
+            }
+        }
     }
 }

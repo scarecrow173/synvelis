@@ -254,6 +254,13 @@ impl std::error::Error for PreflightError {}
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum ExportError {
+    /// An authored offline control did not reach a clean applied state.
+    AuthoredControl {
+        /// The affected attached processor.
+        processor: ProcessorId,
+        /// Scheduler or observation failure.
+        detail: String,
+    },
     /// Refused before output — capability, range, tail, source
     /// registration/state or destination policy.
     Preflight(PreflightError),
@@ -282,6 +289,12 @@ impl fmt::Display for ExportError {
         match self {
             Self::Preflight(e) => write!(f, "{e}"),
             Self::Resolve(e) => write!(f, "source resolution failed: {e}"),
+            Self::AuthoredControl { processor, detail } => {
+                write!(
+                    f,
+                    "authored offline control for {processor} failed: {detail}"
+                )
+            }
             Self::Graph { detail } => write!(f, "graph validation failed: {detail}"),
             Self::Render(e) => write!(f, "{e}"),
             Self::L1Tail(e) => write!(f, "{e}"),
