@@ -726,6 +726,8 @@ fn sys_capabilities_lists_smf_ops() {
     let ops = serde_json::to_string(&caps).expect("caps serializes");
     assert!(ops.contains("syn.project.import_smf"), "{ops}");
     assert!(ops.contains("syn.project.export_smf"), "{ops}");
+    assert!(ops.contains("syn.project.inspect_smpte_smf"), "{ops}");
+    assert!(ops.contains("syn.project.relocate_smpte_smf"), "{ops}");
 }
 
 fn smpte_wire(format: u16, division: u16) -> Vec<u8> {
@@ -898,5 +900,248 @@ fn import_smpte_rejects_format2_and_corrupt_readback_without_project_write() {
     assert_eq!(
         f.svc.borrow().app().workspace().session().revision(),
         revision
+    );
+}
+
+fn inspect_smpte(f: &mut Fixture, import_id: &Value) -> Value {
+    ok(
+        &mut f.rt,
+        "syn.project.inspect_smpte_smf",
+        json!({ "import_id": import_id, "frame_rate": 48_000 }),
+    )
+}
+
+fn relocate_smpte_request(basis: &Value, value: i64, denominator: u32) -> Value {
+    json!({
+        "basis": basis,
+        "absolute_origin": { "value": value, "numerator": 1, "denominator": denominator },
+        "frame_rate": 48_000,
+    })
+}
+
+fn relocate_smpte(f: &mut Fixture, basis: &Value, value: i64, denominator: u32) -> Value {
+    ok(
+        &mut f.rt,
+        "syn.project.relocate_smpte_smf",
+        relocate_smpte_request(basis, value, denominator),
+    )
+}
+
+fn assert_half_frame_at(position: &Value, floor: i64) {
+    assert_eq!(position["frame"], floor, "{position}");
+    let num = position["fraction_numerator"].as_u64().unwrap();
+    let den = position["fraction_denominator"].as_u64().unwrap();
+    assert!(
+        den > 0 && u128::from(num) * 2 == u128::from(den),
+        "{position}"
+    );
+}
+
+fn selected_smpte_fixture(name: &str) -> (Fixture, PathBuf) {
+    let mut f = fixture_with_import_binding(name, true);
+    let bundle = f.root.join("bundle");
+    ok(
+        &mut f.rt,
+        "syn.project.new",
+        json!({ "path": bundle, "name": "SMPTE" }),
+    );
+    (f, bundle)
+}
+
+#[test]
+fn smpte_signed_fractional_endpoints_are_exact_on_all_native_rates() {
+    let (mut f, _) = selected_smpte_fixture("smpte-placement-rate");
+    // 2400 native ticks at 80 ticks per timecode frame = 30 timecode frames,
+    // independently of each track's tempo meta events.
+    let clocks = [
+        (0, 0xe850, 60_000), // 24 fps
+        (1, 0xe750, 57_600), // 25 fps
+        (0, 0xe350, 48_048), // 30 * 1001 / 30000 seconds
+        (1, 0xe250, 48_000), // 30 fps
+    ];
+    for (format, division, length) in clocks {
+        let bytes = smpte_wire(format, division);
+        let path = write_smf(&f.root, &format!("{division}.mid"), &bytes);
+        let original = ok(
+            &mut f.rt,
+            "syn.project.import_smpte_smf",
+            smpte_params(&path),
+        );
+        let id = &original["import_id"];
+        let inspected = inspect_smpte(&mut f, id);
+        assert_eq!(inspected["changed"], false);
+        assert_eq!(inspected["arrangement_clip"], false);
+        assert_eq!(inspected["playable"], false);
+        assert_eq!(
+            inspected["basis"]["source"]["original_digest"],
+            original["original_digest"]
+        );
+        let moved = relocate_smpte(&mut f, &inspected["basis"], -1, 96_000);
+        assert_eq!(moved["changed"], true);
+        assert_half_frame_at(&moved["frame_span"]["start"], -1);
+        assert_half_frame_at(&moved["frame_span"]["end"], length - 1);
+        assert_eq!(inspect_smpte(&mut f, id)["frame_span"], moved["frame_span"]);
+        assert_eq!(fs::read(path).unwrap(), bytes);
+    }
+    let project = live_project(&f);
+    assert_eq!(project.smpte_smf_imports.len(), 4);
+    assert!(project.clips.is_empty() && project.midi_sources.is_empty());
+}
+
+#[test]
+fn smpte_origin_edit_is_one_undo_tempo_invariant_and_reopens_without_input_file() {
+    let (mut f, bundle) = selected_smpte_fixture("smpte-relocate-save");
+    let original = smpte_wire(1, 0xe350);
+    let input = write_smf(&f.root, "clip.mid", &original);
+    let imported = ok(
+        &mut f.rt,
+        "syn.project.import_smpte_smf",
+        smpte_params(&input),
+    );
+    let id = &imported["import_id"];
+    let baseline = live_project(&f);
+    let before = inspect_smpte(&mut f, id);
+    let moved = relocate_smpte(&mut f, &before["basis"], 3, 96_000);
+    assert_half_frame_at(&moved["frame_span"]["start"], 1);
+    assert_half_frame_at(&moved["frame_span"]["end"], 48_049);
+    let no_change = relocate_smpte(&mut f, &moved["basis"], 3, 96_000);
+    assert_eq!(no_change["changed"], false);
+    assert_eq!(no_change["basis"], moved["basis"]);
+    let equivalent = relocate_smpte(&mut f, &moved["basis"], 6, 192_000);
+    assert_eq!(
+        equivalent, no_change,
+        "equal rational origin must keep the retained base"
+    );
+    assert_eq!(ok(&mut f.rt, "syn.project.undo", json!({}))["undone"], true);
+    assert_eq!(
+        inspect_smpte(&mut f, id)["frame_span"],
+        before["frame_span"]
+    );
+    assert_eq!(live_project(&f), baseline);
+    assert_eq!(ok(&mut f.rt, "syn.project.redo", json!({}))["redone"], true);
+    assert_eq!(inspect_smpte(&mut f, id)["frame_span"], moved["frame_span"]);
+    assert_eq!(live_project(&f).assets, baseline.assets);
+    apply_project(
+        &f,
+        ProjectOp::AddTempoEvent {
+            tick: 1,
+            bpm_milli: 37_000,
+        },
+    );
+    assert_ne!(live_project(&f).tempo_map, baseline.tempo_map);
+    assert_eq!(inspect_smpte(&mut f, id)["frame_span"], moved["frame_span"]);
+    assert_eq!(fs::read(&input).unwrap(), original);
+    fs::remove_file(input).unwrap();
+
+    ok(&mut f.rt, "syn.project.save", json!({}));
+    let mut reopened = fixture_with_import_binding("smpte-relocate-reopen", true);
+    ok(
+        &mut reopened.rt,
+        "syn.project.open",
+        json!({ "path": bundle }),
+    );
+    let reopened_geometry = inspect_smpte(&mut reopened, id);
+    assert_eq!(reopened_geometry["frame_span"], moved["frame_span"]);
+    assert_eq!(
+        reopened_geometry["basis"]["source"]["absolute_origin"],
+        moved["basis"]["source"]["absolute_origin"]
+    );
+    assert_eq!(
+        fs::read(smpte_blob_path(&bundle, &original)).unwrap(),
+        original
+    );
+}
+
+#[test]
+fn smpte_relocation_fails_closed_on_foreign_stale_corrupt_and_unrepresentable_input() {
+    let (mut f, bundle) = selected_smpte_fixture("smpte-relocate-refusal");
+    let original = smpte_wire(0, 0xe350);
+    let input = write_smf(&f.root, "clip.mid", &original);
+    let imported = ok(
+        &mut f.rt,
+        "syn.project.import_smpte_smf",
+        smpte_params(&input),
+    );
+    let id = &imported["import_id"];
+    let initial = inspect_smpte(&mut f, id)["basis"].clone();
+    let before = live_project(&f);
+    let mut foreign = initial.clone();
+    foreign["source"]["project_id"] = json!(synvelis_project::ProjectId::new(u128::MAX));
+    let mut stale = initial.clone();
+    stale["source"]["revision"] = json!(initial["source"]["revision"].as_u64().unwrap() - 1);
+    let mut changed_original = initial.clone();
+    changed_original["source"]["original_digest"] =
+        json!(synvelis_project::ContentDigest::sha256(b"other original"));
+    for basis in [&foreign, &stale, &changed_original] {
+        let err = fail(
+            &mut f.rt,
+            "syn.project.relocate_smpte_smf",
+            relocate_smpte_request(basis, 1, 1),
+        );
+        assert_eq!(
+            err["details"]["smf_error"]["kind"], "project_basis",
+            "{err}"
+        );
+    }
+    let overflow = fail(
+        &mut f.rt,
+        "syn.project.relocate_smpte_smf",
+        relocate_smpte_request(&initial, i64::MAX, 1),
+    );
+    assert_eq!(overflow["details"]["smf_error"]["kind"], "frame_grid");
+    assert_eq!(inspect_smpte(&mut f, id)["basis"], initial);
+
+    let blob = smpte_blob_path(&bundle, &original);
+    let corrupt = vec![0x42; original.len()];
+    fs::write(&blob, &corrupt).unwrap();
+    for (op, params) in [
+        (
+            "syn.project.inspect_smpte_smf",
+            json!({ "import_id": id, "frame_rate": 48_000 }),
+        ),
+        (
+            "syn.project.relocate_smpte_smf",
+            relocate_smpte_request(&initial, 1, 1),
+        ),
+    ] {
+        assert_eq!(fail(&mut f.rt, op, params)["code"], "service_error");
+    }
+    assert_eq!(fs::read(blob).unwrap(), corrupt);
+    assert_eq!(fs::read(input).unwrap(), original);
+    assert_eq!(live_project(&f), before);
+    assert_eq!(
+        f.svc.borrow().app().workspace().session().revision().0,
+        initial["source"]["revision"].as_u64().unwrap()
+    );
+}
+
+#[test]
+fn smpte_edit_basis_is_retired_even_when_reloaded_project_bytes_are_identical() {
+    let (mut f, _) = selected_smpte_fixture("smpte-identical-reload");
+    let input = write_smf(&f.root, "clip.mid", &smpte_wire(0, 0xe350));
+    let imported = ok(
+        &mut f.rt,
+        "syn.project.import_smpte_smf",
+        smpte_params(&input),
+    );
+    let id = &imported["import_id"];
+    ok(&mut f.rt, "syn.project.save", json!({}));
+    let old_basis = inspect_smpte(&mut f, id)["basis"].clone();
+
+    ok(&mut f.rt, "syn.project.reload", json!({}));
+    let before = live_project(&f);
+    let stale = fail(
+        &mut f.rt,
+        "syn.project.relocate_smpte_smf",
+        relocate_smpte_request(&old_basis, 2, 1),
+    );
+    assert_eq!(stale["details"]["smf_error"]["kind"], "project_basis");
+    assert_eq!(live_project(&f), before);
+    let current_basis = inspect_smpte(&mut f, id)["basis"].clone();
+    assert_eq!(old_basis["source"], current_basis["source"]);
+    assert_ne!(old_basis["owner_epoch"], current_basis["owner_epoch"]);
+    assert_eq!(
+        relocate_smpte(&mut f, &current_basis, 2, 1)["changed"],
+        true
     );
 }

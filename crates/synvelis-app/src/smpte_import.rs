@@ -1,27 +1,36 @@
-//! Product-owned import of a bounded synchronous SMPTE SMF original.
-//! Unlike preview, this requires an existing selected local Project bundle.
+//! Product-owned registration, inspection, and repositioning of bounded SMPTE
+//! originals in a selected local Project bundle, without arrangement playback.
 
-use std::{io::Read as _, path::Path};
+use std::{
+    cell::RefCell,
+    io::Read as _,
+    num::NonZeroU32,
+    path::Path,
+    sync::atomic::{AtomicU64, Ordering},
+};
 
 use ruviform_io_file::{
     FileError, FileErrorKind, PublishEffect, PublishFailureKind,
     rooted::{FollowMode, RelativePath, RootedDir, RootedFile},
 };
 use ruviform_ui::ipc::{ErrorBody, codes};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use synvelis_library::{
     BlobObject, BlobPublishError, ContentDigest, DigestAlgorithm, PrincipalId, ProviderContext,
     ProviderErrorKind, PublishDurability, StagedBlobPublisher,
 };
 use synvelis_project::{
-    MediaTimeValue, SnapshotCancel, SnapshotResolver,
+    MediaTimeValue, ProjectController, SmpteSmfImportId, SnapshotCancel, SnapshotResolver,
+    controller::ProjectBaselineIdentity,
     smf::{
         native_import::{
             MAX_NATIVE_SMF_IMPORT_BYTES, NativeSmfPrepareError, NativeSmfProjectIntent,
             NativeSmfProjectOrigin, NativeSmfProjectPlan, NativeSmfProjectPlanError,
-            commit_smpte_smf,
+            SmpteSmfPlacementBasis, SmpteSmfPlacementError, SmpteSmfPlacementReceipt,
+            SmpteSmfSourceRef, commit_smpte_smf, relocate_smpte_smf,
         },
-        native_preview::{NativeSmfError, NativeSmfSelection},
+        native_preview::{NativeSmfError, NativeSmfFramePosition, NativeSmfSelection},
     },
 };
 
@@ -30,25 +39,55 @@ use super::{
     invalid_params, project_mutation_gate, string_param,
 };
 
+static NEXT_SMPTE_PLACEMENT_EPOCH: AtomicU64 = AtomicU64::new(1);
+
+/// One token per observed live owner, without retaining per-request slots.
+#[derive(Default)]
+pub(super) struct SmptePlacementScope(RefCell<Option<(ProjectBaselineIdentity, u64)>>);
+
+impl SmptePlacementScope {
+    fn capture(&self, controller: &ProjectController) -> Result<u64, ErrorBody> {
+        let mut stored = self.0.borrow_mut();
+        if let Some((_, epoch)) = stored
+            .as_ref()
+            .filter(|(owner, _)| owner.matches(controller))
+        {
+            return Ok(*epoch);
+        }
+        let epoch = NEXT_SMPTE_PLACEMENT_EPOCH
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
+                value.checked_add(1)
+            })
+            .map_err(|_| ErrorBody::new(codes::SERVICE_ERROR, "SMPTE placement owner exhausted"))?;
+        *stored = Some((controller.baseline_identity(), epoch));
+        Ok(epoch)
+    }
+
+    fn matches(&self, controller: &ProjectController, epoch: u64) -> bool {
+        self.0
+            .borrow()
+            .as_ref()
+            .is_some_and(|(owner, current)| *current == epoch && owner.matches(controller))
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct SmpteAppPlacementBasis {
+    owner_epoch: u64,
+    source: SmpteSmfPlacementBasis,
+}
+
 impl SynvelisApp {
     pub(crate) fn project_import_smpte_smf(&mut self, params: &Value) -> Result<Value, ErrorBody> {
         let path = string_param(params, "path")?;
-        let origin: MediaTimeValue =
-            serde_json::from_value(params.get("absolute_origin").cloned().ok_or_else(|| {
-                invalid_params("params.absolute_origin {value, numerator, denominator} required")
-            })?)
-            .map_err(|e| invalid_params(format!("invalid params.absolute_origin: {e}")))?;
+        let origin = absolute_origin_param(params)?;
         let session = self.workspace.session();
         let expected_revision = expected_revision_param(session, params)?;
         project_mutation_gate(session, "importing a SMPTE SMF original")?;
         self.ensure_project_import_idle()
             .map_err(crate::error::AppError::into_body)?;
-        let LibraryImportBinding::LocalBundle(Some(ports)) = &self.library_import else {
-            return Err(ErrorBody::new(
-                codes::UNAVAILABLE,
-                "SMPTE SMF import requires a selected local Project bundle",
-            ));
-        };
+        let ports = self.smpte_bundle_ports()?;
 
         let source = open_selected_source(Path::new(path))?;
         let cancel = SnapshotCancel::new();
@@ -93,6 +132,154 @@ impl SynvelisApp {
             "playable": false,
         }))
     }
+
+    pub(crate) fn project_inspect_smpte_smf(&self, params: &Value) -> Result<Value, ErrorBody> {
+        let import_id = SmpteSmfImportId::from_tagged(string_param(params, "import_id")?)
+            .map_err(|e| invalid_params(e.to_string()))?;
+        let rate = frame_rate_param(params)?;
+        let ports = self.smpte_bundle_ports()?;
+        let session = self.workspace.session();
+        let project = session.project();
+        let source = *project
+            .smpte_smf_imports
+            .get(&import_id)
+            .ok_or_else(|| smpte_placement_body("not_found", "SMPTE SMF not found"))?;
+        let asset = project
+            .assets
+            .get(&source.asset_id())
+            .ok_or_else(readback_error)?;
+        source.verify_asset(asset).map_err(|_| readback_error())?;
+        let bytes = read_registered_original(ports, source)?;
+        let placement = source
+            .verified_placement(&bytes)
+            .map_err(|_| readback_error())?;
+        let frame_span = placement
+            .frame_span(rate)
+            .map_err(|error| smpte_placement_body("frame_grid", error.to_string()))?;
+        let epoch = self.smpte_placement_scope.capture(session.controller())?;
+        Ok(placement_json(
+            SmpteSmfPlacementReceipt {
+                basis: SmpteSmfPlacementBasis {
+                    project_id: project.project_id,
+                    revision: session.revision().0,
+                    import_id,
+                    original_digest: source.original_digest(),
+                    absolute_origin: source.absolute_origin(),
+                },
+                placement,
+                frame_span,
+                changed: false,
+            },
+            rate,
+            epoch,
+        ))
+    }
+
+    pub(crate) fn project_relocate_smpte_smf(
+        &mut self,
+        params: &Value,
+    ) -> Result<Value, ErrorBody> {
+        let basis: SmpteAppPlacementBasis = serde_json::from_value(
+            params
+                .get("basis")
+                .cloned()
+                .ok_or_else(|| invalid_params("params.basis required"))?,
+        )
+        .map_err(|e| invalid_params(format!("invalid params.basis: {e}")))?;
+        let origin = absolute_origin_param(params)?;
+        let rate = frame_rate_param(params)?;
+        let ports = self.smpte_bundle_ports()?;
+        let session = self.workspace.session();
+        if !self
+            .smpte_placement_scope
+            .matches(session.controller(), basis.owner_epoch)
+        {
+            return Err(smpte_placement_body(
+                "project_basis",
+                "SMPTE SMF placement belongs to another loaded project",
+            ));
+        }
+        project_mutation_gate(session, "repositioning a SMPTE SMF original")?;
+        self.ensure_project_import_idle()
+            .map_err(crate::error::AppError::into_body)?;
+        let source = basis
+            .source
+            .current_source(session.controller())
+            .map_err(|error| smpte_placement_body("project_basis", error.to_string()))?;
+        let bytes = read_registered_original(ports, source)?;
+        let session = self.workspace.session_mut();
+        let receipt =
+            relocate_smpte_smf(session.controller_mut(), basis.source, origin, &bytes, rate)
+                .map_err(|error| match error {
+                    SmpteSmfPlacementError::Project(error) => {
+                        smpte_placement_body("project_basis", error.to_string())
+                    }
+                    SmpteSmfPlacementError::Frame(error) => {
+                        smpte_placement_body("frame_grid", error.to_string())
+                    }
+                    _ => readback_error(),
+                })?;
+        if receipt.changed {
+            session.notify_committed_change();
+        }
+        Ok(placement_json(receipt, rate, basis.owner_epoch))
+    }
+
+    fn smpte_bundle_ports(&self) -> Result<&LibraryImportServices, ErrorBody> {
+        let LibraryImportBinding::LocalBundle(Some(ports)) = &self.library_import else {
+            return Err(ErrorBody::new(
+                codes::UNAVAILABLE,
+                "SMPTE SMF originals require a selected local Project bundle",
+            ));
+        };
+        Ok(ports)
+    }
+}
+
+fn absolute_origin_param(params: &Value) -> Result<MediaTimeValue, ErrorBody> {
+    serde_json::from_value(params.get("absolute_origin").cloned().ok_or_else(|| {
+        invalid_params("params.absolute_origin {value, numerator, denominator} required")
+    })?)
+    .map_err(|e| invalid_params(format!("invalid params.absolute_origin: {e}")))
+}
+
+fn frame_rate_param(params: &Value) -> Result<NonZeroU32, ErrorBody> {
+    params
+        .get("frame_rate")
+        .and_then(Value::as_u64)
+        .and_then(|value| u32::try_from(value).ok())
+        .and_then(NonZeroU32::new)
+        .ok_or_else(|| invalid_params("params.frame_rate (positive u32) required"))
+}
+
+fn smpte_placement_body(kind: &str, message: impl Into<String>) -> ErrorBody {
+    let mut body = ErrorBody::new(codes::INVALID_PARAMS, message);
+    body.details = Some(json!({ "smf_error": { "kind": kind } }));
+    body
+}
+
+fn placement_json(receipt: SmpteSmfPlacementReceipt, rate: NonZeroU32, owner_epoch: u64) -> Value {
+    let position = |value: NativeSmfFramePosition| {
+        json!({
+            "frame": value.frame,
+            "fraction_numerator": value.fraction_numerator,
+            "fraction_denominator": value.fraction_denominator,
+        })
+    };
+    json!({
+        "basis": SmpteAppPlacementBasis { owner_epoch, source: receipt.basis },
+        "native_end": receipt.placement.native_end,
+        "placement": receipt.placement.placement,
+        "frame_span": {
+            "frame_rate": rate.get(),
+            "start": position(receipt.frame_span.start),
+            "end": position(receipt.frame_span.end),
+        },
+        "changed": receipt.changed,
+        "state": "registered-original",
+        "arrangement_clip": false,
+        "playable": false,
+    })
 }
 
 fn open_selected_source(path: &Path) -> Result<RootedFile, ErrorBody> {
@@ -193,6 +380,20 @@ fn publish_original(
         read_blob(blob, source.original_bytes().len())?,
         materialization,
     ))
+}
+
+fn read_registered_original(
+    ports: &LibraryImportServices,
+    source: SmpteSmfSourceRef,
+) -> Result<Vec<u8>, ErrorBody> {
+    let digest = ContentDigest::new(DigestAlgorithm::Sha256, source.original_digest().as_bytes());
+    let object = ports.store.blob_identity(&digest);
+    let blob = ports.blobs.open(&object).map_err(|_| readback_error())?;
+    let len = usize::try_from(blob.byte_len)
+        .ok()
+        .filter(|&len| len <= MAX_NATIVE_SMF_IMPORT_BYTES)
+        .ok_or_else(readback_error)?;
+    read_blob(blob, len)
 }
 
 fn read_blob(blob: BlobObject, expected_len: usize) -> Result<Vec<u8>, ErrorBody> {

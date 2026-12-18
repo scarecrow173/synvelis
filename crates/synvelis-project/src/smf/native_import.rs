@@ -1,8 +1,8 @@
-//! Bounded preparation for a future explicit native-SMF Project import.
+//! Bounded native-SMF preparation and registration of synchronous SMPTE originals.
 //!
-//! This module cannot modify a Project, create a playable source, or
-//! persist bytes. It validates the proposed selection/placement and
-//! retains exact bytes and clock provenance for the writer.
+//! Preparation is read-only and retains exact bytes and clock provenance.
+//! The Project writer can register or reposition a verified SMPTE original;
+//! bundle I/O stays with the owning session. Nothing here creates a playable clip.
 
 use std::fmt;
 
@@ -16,6 +16,7 @@ use crate::{ContentDigest, MediaTimeValue, MidiTick, MusicalTick, ProjectPpqn, p
 
 mod plan;
 mod smpte_commit;
+mod smpte_placement;
 mod smpte_source;
 
 pub use plan::{
@@ -23,6 +24,9 @@ pub use plan::{
 };
 
 pub use smpte_commit::{SmpteSmfCommit, SmpteSmfCommitError, commit_smpte_smf};
+pub use smpte_placement::{
+    SmpteSmfPlacementBasis, SmpteSmfPlacementError, SmpteSmfPlacementReceipt, relocate_smpte_smf,
+};
 pub use smpte_source::{SmpteSmfSourceError, SmpteSmfSourceRef};
 
 /// Hard maximum input size for one opt-in preparation. A file reader should
