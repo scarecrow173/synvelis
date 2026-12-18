@@ -62,6 +62,17 @@ const SOURCE_FRAMES: usize = 532_480;
 const _: () = assert!(RANGE_END + TAIL + PLUGIN_LATENCY as u64 == SOURCE_FRAMES as u64);
 const EVENTS: [(i64, f64); 3] = [(137, 0.375), (2_048, 0.875), (5_000, 0.5)];
 
+#[derive(Clone, Copy)]
+struct ExportSpan {
+    range_end: u64,
+    tail_frames: u64,
+}
+
+const TIM04_SPAN: ExportSpan = ExportSpan {
+    range_end: RANGE_END,
+    tail_frames: TAIL,
+};
+
 struct Scratch(PathBuf);
 
 impl Scratch {
@@ -388,15 +399,16 @@ fn full_export_digest(
     content_digest: &str,
     frame_base: TimeBase,
     plan: &TransportPlan<EventKind>,
+    span: ExportSpan,
 ) -> String {
-    let drive_end = RANGE_END + TAIL + u64::from(PLUGIN_LATENCY);
+    let drive_end = span.range_end + span.tail_frames + u64::from(PLUGIN_LATENCY);
     let geometry = RuntimeDigestGeometry {
         sample_rate: RATE,
         graph_channels: 2,
         output_layout: ChannelLayout::Stereo,
         range_start: 0,
-        range_end: RANGE_END,
-        tail: TailPolicy::Known(TAIL),
+        range_end: span.range_end,
+        tail: TailPolicy::Known(span.tail_frames),
         preroll: 0,
         max_block: MAX_BLOCK,
         play_pos: 0,
@@ -742,18 +754,38 @@ fn execute_full_export(
     export_with_host_and_event_programs(snapshot, request, programs, hooks, &ExportJob::new(), host)
 }
 
-fn fixture_attestation(
+#[derive(Clone, Copy)]
+struct AttestedFixture {
     format: Format,
+    descriptor: PluginDescriptor,
+    span: ExportSpan,
+    // Proof reference for the test-owned fixture, never a product grant.
+    proof: Option<(&'static str, &'static str)>,
+}
+
+impl AttestedFixture {
+    fn tim04(format: Format) -> Self {
+        Self {
+            format,
+            descriptor: descriptor(format),
+            span: TIM04_SPAN,
+            proof: None,
+        }
+    }
+}
+
+fn fixture_attestation(
+    fixture: AttestedFixture,
     cfg: &AttachConfig,
     artifact_sha: &str,
     initial_state: &[u8],
     runtime_digest: &str,
     instance_token: String,
 ) -> OfflineRenderAttestation {
-    let d = descriptor(format);
+    let format = fixture.format;
     let scope = OfflineRenderScope {
-        plugin_id: d.id.into(),
-        plugin_version: d.version.into(),
+        plugin_id: fixture.descriptor.id.into(),
+        plugin_version: fixture.descriptor.version.into(),
         artifact: OfflinePluginArtifact::BinarySha256(artifact_sha.to_owned()),
         abi: format.abi(),
         host_mode: OfflineHostMode::L1,
@@ -776,14 +808,23 @@ fn fixture_attestation(
         },
         initial_state_sha256: sha256_hex(initial_state),
         transport_program_sha256: runtime_digest.to_owned(),
-        tail: TailSpec::Known(TAIL),
+        tail: TailSpec::Known(fixture.span.tail_frames),
     };
+    let (artifact, oracle) = fixture.proof.map_or_else(
+        || {
+            (
+                format!(
+                    "evidence/sv764/tim04-offline-export-l1.jsonl#{}-full-export",
+                    format.label()
+                ),
+                "sv764-stateful-full-export-pcm-v1",
+            )
+        },
+        |(artifact, oracle)| (artifact.to_owned(), oracle),
+    );
     let evidence = OfflineRenderEvidenceRef {
-        artifact: format!(
-            "evidence/sv764/tim04-offline-export-l1.jsonl#{}-full-export",
-            format.label()
-        ),
-        oracle: "sv764-stateful-full-export-pcm-v1".into(),
+        artifact,
+        oracle: oracle.into(),
         capture: OfflineRenderCaptureEvidence {
             token_outcome: OfflineCaptureTokenOutcome::ExactEchoConsumed,
             save_state_oracle_byte_identical: Some(true),
@@ -831,9 +872,15 @@ fn measure_full_export(format: Format) {
                 &digest_source,
                 cfg.frame_base,
                 digest_plan.as_ref(),
+                TIM04_SPAN,
             );
             let attestation = fixture_attestation(
-                format, cfg, &artifact_for_scope, &initial_state, &runtime_digest, instance.token,
+                AttestedFixture::tim04(format),
+                cfg,
+                &artifact_for_scope,
+                &initial_state,
+                &runtime_digest,
+                instance.token,
             );
             *measurement_slot.borrow_mut() = Some(json!({
                 "attestation_issued": true,

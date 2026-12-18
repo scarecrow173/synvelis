@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fixturePath, lockedRevision } from "./run-tim04.mjs";
+import { fixturePath, lockedRevision, tim04TestArgs } from "./run-tim04.mjs";
 
 const rev = "caab211" + "b".repeat(33);
 const repository = "git+https://github.com/scarecrow173/ruviform.git#";
@@ -35,4 +35,12 @@ test("reject absent, ambiguous, wrong-crate, stale and foreign builds", () => {
     [{...msg,target:{...msg.target,src_path:source.replace(crate,"different")}}]]) {
     assert.throws(() => fixturePath(messages, rev, "vst3", "linux"));
   }
+});
+
+test("legacy offline lane excludes opt-in generic runner cases", () => {
+  const args = tim04TestArgs("offline");
+  assert.deepEqual(args.slice(2, 6), ["-p", "synvelis-render", "--test", "tim04_offline_export_l1"]);
+  assert.deepEqual(args.slice(-2), ["--skip", "tail_gate::"]);
+  assert(!tim04TestArgs("l1").includes("--skip"));
+  assert(!tim04TestArgs("real").includes("--skip"));
 });
