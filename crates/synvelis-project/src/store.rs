@@ -407,6 +407,71 @@ fn snapshot_collision(existing: &[u8], incoming: &[u8]) -> SnapshotCollision {
     }
 }
 
+/// Worker-prepared bytes and owned temporary sibling. Dropping it never
+/// publishes a snapshot or HEAD.
+pub struct StagedFrozenSave {
+    snapshot: crate::FrozenSaveSnapshot,
+    sealed: ruviform_io_file::SealedFile,
+    replacement: Option<ruviform_io_file::SealedFile>,
+}
+
+impl StagedFrozenSave {
+    /// The exact version this staging receipt is allowed to publish.
+    #[must_use]
+    pub const fn snapshot(&self) -> &crate::FrozenSaveSnapshot {
+        &self.snapshot
+    }
+}
+
+/// Owned temporary sibling of an explicitly named bundle sidecar.
+pub struct StagedFrozenSidecar(ruviform_io_file::SealedFile);
+
+/// Proof returned only after the existing HEAD CAS and durability fence.
+pub struct FrozenSaveHead {
+    snapshot: crate::FrozenSaveSnapshot,
+    expected: Option<String>,
+    head: String,
+}
+
+impl FrozenSaveHead {
+    /// The exact version associated with the landed HEAD.
+    #[must_use]
+    pub const fn snapshot(&self) -> &crate::FrozenSaveSnapshot {
+        &self.snapshot
+    }
+    pub(crate) fn into_parts(self) -> (crate::FrozenSaveSnapshot, Option<String>, String) {
+        (self.snapshot, self.expected, self.head)
+    }
+    /// The predecessor HEAD observed under the lock.
+    #[must_use]
+    pub fn expected(&self) -> Option<&str> {
+        self.expected.as_deref()
+    }
+    /// The snapshot named by the landed HEAD.
+    #[must_use]
+    pub fn head(&self) -> &str {
+        &self.head
+    }
+}
+
+/// Exact outcome of the deferred save's single, non-waiting HEAD attempt.
+#[derive(Debug)]
+pub enum FrozenSaveCasError {
+    /// Existing lock. No waiting, stale-lock breaking or HEAD write occurred.
+    Busy,
+    /// The existing compare step rejected the requested predecessor.
+    Conflict {
+        /// The HEAD the job carried.
+        expected: Option<String>,
+        /// The HEAD observed in the critical section.
+        actual: Option<String>,
+    },
+    /// Failed before attempting to replace HEAD; the staged snapshot may be orphaned.
+    BeforeHead(Error),
+    /// HEAD publication was attempted, but its durable result is unconfirmed.
+    DurabilityUnconfirmed(Error),
+}
+
 /// Directory-bundle store: `<root>/snapshots/<name>` + `<root>/HEAD`.
 pub struct DirectoryBundleStore {
     root: PathBuf,
@@ -472,13 +537,28 @@ impl DirectoryBundleStore {
         mode: PublishMode,
         durability: Durability,
     ) -> Result<(), PublishStepError> {
+        let sealed = Self::seal_staged(path, bytes)?;
+        Self::publish_sealed(sealed, mode, durability)
+    }
+
+    fn seal_staged(
+        path: &Path,
+        bytes: &[u8],
+    ) -> Result<ruviform_io_file::SealedFile, PublishStepError> {
         let mut staged = StagedFile::create(path).map_err(PublishStepError::Stage)?;
         if let Err(source) = staged.write_all(bytes) {
             let temp = staged.temp_path().map(Path::to_path_buf);
             return Err(PublishStepError::Write { source, temp });
         }
-        let mut receipt = staged
-            .seal()
+        Ok(staged.seal())
+    }
+
+    fn publish_sealed(
+        sealed: ruviform_io_file::SealedFile,
+        mode: PublishMode,
+        durability: Durability,
+    ) -> Result<(), PublishStepError> {
+        let mut receipt = sealed
             .publish(PublishOptions::new(mode, durability))
             .map_err(PublishStepError::Publish)?;
         // A retained temp after a successful publish is an orphan;
@@ -500,6 +580,9 @@ impl DirectoryBundleStore {
     /// contract).
     fn publish_error(path: &Path, error: PublishStepError) -> Error {
         match error {
+            PublishStepError::DeferredCollision => {
+                Error::Store("frozen save collision requires explicit retry".to_owned())
+            }
             PublishStepError::Stage(e) => {
                 Error::Store(format!("stage create {}: {e}", path.display()))
             }
@@ -541,12 +624,39 @@ impl DirectoryBundleStore {
     fn publish_snapshot(&self, revision: ProjectRevision, bytes: &[u8]) -> Result<String, Error> {
         let name = snapshot_name(revision);
         let target = self.snapshots_dir().join(&name);
-        match Self::publish_staged(
+        Self::publish_snapshot_using(
             &target,
+            &name,
             bytes,
-            PublishMode::CreateNew,
-            Durability::FileAndDirectorySync,
-        ) {
+            false,
+            || {
+                Self::publish_staged(
+                    &target,
+                    bytes,
+                    PublishMode::CreateNew,
+                    Durability::FileAndDirectorySync,
+                )
+            },
+            |winning| {
+                Self::publish_staged(
+                    &target,
+                    winning,
+                    PublishMode::Replace,
+                    Durability::FileAndDirectorySync,
+                )
+            },
+        )
+    }
+
+    fn publish_snapshot_using(
+        target: &Path,
+        name: &str,
+        bytes: &[u8],
+        exact: bool,
+        create: impl FnOnce() -> Result<(), PublishStepError>,
+        replace: impl FnOnce(&[u8]) -> Result<(), PublishStepError>,
+    ) -> Result<String, Error> {
+        match create() {
             Ok(()) => {}
             // Immutable snapshots are idempotent under retry: an
             // existing snapshot holding the same logical content is
@@ -566,7 +676,7 @@ impl DirectoryBundleStore {
                 {
                     let _ = handle.cleanup();
                 }
-                match fs::read(&target) {
+                match fs::read(target) {
                     Err(e) => {
                         // The refused publish left the destination
                         // untouched but we cannot prove equivalence —
@@ -591,28 +701,29 @@ impl DirectoryBundleStore {
                         // failed re-publish propagates instead of
                         // letting HEAD advance onto an undurable name.
                         let winning: &[u8] = match snapshot_collision(&existing, bytes) {
-                            SnapshotCollision::Satisfied => existing.as_slice(),
+                            SnapshotCollision::Satisfied if !exact || existing == bytes => {
+                                existing.as_slice()
+                            }
+                            SnapshotCollision::Satisfied => {
+                                return Err(Error::Store(
+                                    "frozen save collision: existing snapshot bytes differ".into(),
+                                ));
+                            }
                             SnapshotCollision::Refresh => bytes,
                             SnapshotCollision::Conflict => {
                                 return Err(Self::publish_error(
-                                    &target,
+                                    target,
                                     PublishStepError::Publish(failure),
                                 ));
                             }
                         };
-                        Self::publish_staged(
-                            &target,
-                            winning,
-                            PublishMode::Replace,
-                            Durability::FileAndDirectorySync,
-                        )
-                        .map_err(|e| Self::publish_error(&target, e))?;
+                        replace(winning).map_err(|e| Self::publish_error(target, e))?;
                     }
                 }
             }
-            Err(e) => return Err(Self::publish_error(&target, e)),
+            Err(e) => return Err(Self::publish_error(target, e)),
         }
-        Ok(name)
+        Ok(name.to_owned())
     }
 
     /// Repoints `HEAD` at `name` — the unconditional `Replace`
@@ -703,55 +814,253 @@ impl DirectoryBundleStore {
         let path = self.head_lock_path();
         let deadline = Instant::now() + HEAD_LOCK_BUSY_TIMEOUT;
         loop {
-            let token = format!(
-                "{}-{}-{}",
-                std::process::id(),
-                LOCK_COUNTER.fetch_add(1, Ordering::Relaxed),
-                now_unix_nanos()
-            );
-            let content = format!(
-                "synvelis-head-lock/1\ncreated_ns={}\ntoken={token}\n",
-                now_unix_nanos()
-            );
-            match Self::publish_staged(
-                &path,
-                content.as_bytes(),
-                PublishMode::CreateNew,
-                // The lock is advisory mutual exclusion, not durable
-                // state — a crash may lose the name entirely, which
-                // is exactly the stale-lock case the breaker handles.
-                Durability::BestEffort,
-            ) {
-                Ok(()) => return Ok(HeadLock { path, token }),
-                Err(PublishStepError::Publish(mut failure))
-                    if failure.kind() == PublishFailureKind::DestinationExists =>
-                {
-                    if failure.effect() != PublishEffect::Indeterminate
-                        && let Some(handle) = failure.take_recovery_handle()
-                    {
-                        let _ = handle.cleanup();
+            if let Some(lock) = self.try_acquire_head_lock().map_err(HeadCasError::Store)? {
+                return Ok(lock);
+            }
+            match Self::head_lock_state(&path) {
+                HeadLockState::Held => {
+                    if Instant::now() >= deadline {
+                        return Err(HeadCasError::Store(Error::Store(format!(
+                            "HEAD lock busy: {}",
+                            path.display()
+                        ))));
                     }
-                    match Self::head_lock_state(&path) {
-                        HeadLockState::Held => {
-                            if Instant::now() >= deadline {
-                                return Err(HeadCasError::Store(Error::Store(format!(
-                                    "HEAD lock busy: {}",
-                                    path.display()
-                                ))));
-                            }
-                            std::thread::sleep(HEAD_LOCK_POLL_INTERVAL);
-                        }
-                        HeadLockState::Stale => {
-                            Self::break_head_lock(&path).map_err(HeadCasError::Store)?;
-                        }
-                        HeadLockState::Gone => {}
-                    }
+                    std::thread::sleep(HEAD_LOCK_POLL_INTERVAL);
                 }
-                Err(e) => {
-                    return Err(HeadCasError::Store(Self::publish_error(&path, e)));
+                HeadLockState::Stale => {
+                    Self::break_head_lock(&path).map_err(HeadCasError::Store)?;
                 }
+                HeadLockState::Gone => {}
             }
         }
+    }
+
+    fn try_acquire_head_lock(&self) -> Result<Option<HeadLock>, Error> {
+        let path = self.head_lock_path();
+        let token = format!(
+            "{}-{}-{}",
+            std::process::id(),
+            LOCK_COUNTER.fetch_add(1, Ordering::Relaxed),
+            now_unix_nanos()
+        );
+        let content = format!(
+            "synvelis-head-lock/1\ncreated_ns={}\ntoken={token}\n",
+            now_unix_nanos()
+        );
+        match Self::publish_staged(
+            &path,
+            content.as_bytes(),
+            PublishMode::CreateNew,
+            Durability::BestEffort,
+        ) {
+            Ok(()) => Ok(Some(HeadLock { path, token })),
+            Err(PublishStepError::Publish(mut error))
+                if error.kind() == PublishFailureKind::DestinationExists =>
+            {
+                if error.effect() != PublishEffect::Indeterminate
+                    && let Some(handle) = error.take_recovery_handle()
+                {
+                    let _ = handle.cleanup();
+                }
+                Ok(None)
+            }
+            Err(error) => Err(Self::publish_error(&path, error)),
+        }
+    }
+
+    /// Stage, seal and independently read back one exact capture.
+    /// This does not acquire the HEAD lock or publish either final name.
+    ///
+    /// # Errors
+    /// I/O failure or a mismatch in the staged bytes.
+    pub fn stage_frozen_save(
+        &self,
+        snapshot: crate::FrozenSaveSnapshot,
+    ) -> Result<StagedFrozenSave, Error> {
+        let target = self
+            .snapshots_dir()
+            .join(snapshot_name(snapshot.revision()));
+        let mut sealed = Self::seal_staged(&target, snapshot.bytes())
+            .map_err(|error| Self::publish_error(&target, error))?;
+        {
+            let mut readback = sealed
+                .open_readback()
+                .map_err(|e| Error::Store(e.to_string()))?;
+            let mut blocks = [0; 8192];
+            for expected in snapshot.bytes().chunks(blocks.len()) {
+                std::io::Read::read_exact(&mut readback, &mut blocks[..expected.len()])
+                    .map_err(|e| Error::Store(e.to_string()))?;
+                if &blocks[..expected.len()] != expected {
+                    return Err(Error::Store("staged frozen snapshot differs".to_owned()));
+                }
+            }
+            if std::io::Read::read(&mut readback, &mut blocks[..1])
+                .map_err(|e| Error::Store(e.to_string()))?
+                != 0
+            {
+                return Err(Error::Store(
+                    "staged frozen snapshot has extra bytes".to_owned(),
+                ));
+            }
+        }
+        // Only an already-present collision earns a second temp. A new
+        // racing collision must be explicitly retried, not written out on
+        // the owner thread while it holds HEAD.
+        let replacement = if target
+            .try_exists()
+            .map_err(|e| Error::Store(e.to_string()))?
+        {
+            Some(
+                Self::seal_staged(&target, snapshot.bytes())
+                    .map_err(|e| Self::publish_error(&target, e))?,
+            )
+        } else {
+            None
+        };
+        Ok(StagedFrozenSave {
+            snapshot,
+            sealed,
+            replacement,
+        })
+    }
+
+    /// Stage a regular bundle sidecar, to be published only after HEAD succeeds.
+    ///
+    /// # Errors
+    /// The sidecar name is reserved or staging fails.
+    pub fn stage_frozen_sidecar(
+        &self,
+        name: &str,
+        bytes: &[u8],
+    ) -> Result<StagedFrozenSidecar, Error> {
+        check_sidecar_name(name)?;
+        let path = self.root.join(name);
+        Self::seal_staged(&path, bytes)
+            .map(StagedFrozenSidecar)
+            .map_err(|e| Self::publish_error(&path, e))
+    }
+
+    /// Publish an already staged sidecar from the post-HEAD hook.
+    ///
+    /// # Errors
+    /// Different destination or I/O/durability failure.
+    pub fn publish_frozen_sidecar(
+        &mut self,
+        name: &str,
+        sidecar: StagedFrozenSidecar,
+    ) -> Result<(), Error> {
+        check_sidecar_name(name)?;
+        let path = self.root.join(name);
+        if sidecar.0.destination() != path {
+            return Err(Error::WrongOwner("staged frozen sidecar".to_owned()));
+        }
+        Self::publish_sealed(
+            sidecar.0,
+            PublishMode::Replace,
+            Durability::FileAndDirectorySync,
+        )
+        .map_err(|e| Self::publish_error(&path, e))
+    }
+
+    /// Compare and publish a prepared capture without waiting on a held lock.
+    /// The after-HEAD hook runs under that same lock, but is neither part of
+    /// the HEAD atomic operation nor proof of atomicity for sidecars.
+    ///
+    /// # Errors
+    /// Busy, conflict, wrong store, or a classified publication failure.
+    pub fn commit_frozen_save<T>(
+        &mut self,
+        staged: StagedFrozenSave,
+        expected: Option<String>,
+        after_head: impl FnOnce(&mut Self, &crate::FrozenSaveSnapshot) -> T,
+    ) -> Result<(FrozenSaveHead, T), FrozenSaveCasError> {
+        let StagedFrozenSave {
+            snapshot,
+            sealed,
+            replacement,
+        } = staged;
+        let name = snapshot_name(snapshot.revision());
+        let target = self.snapshots_dir().join(&name);
+        if sealed.destination() != target {
+            return Err(FrozenSaveCasError::BeforeHead(Error::WrongOwner(
+                "staged frozen snapshot".to_owned(),
+            )));
+        }
+        let lock = self
+            .try_acquire_head_lock()
+            .map_err(FrozenSaveCasError::BeforeHead)?
+            .ok_or(FrozenSaveCasError::Busy)?;
+        let head = self.commit_locked_snapshot(&lock, expected.as_deref(), || {
+            Self::publish_snapshot_using(
+                &target,
+                &name,
+                snapshot.bytes(),
+                true,
+                || {
+                    Self::publish_sealed(
+                        sealed,
+                        PublishMode::CreateNew,
+                        Durability::FileAndDirectorySync,
+                    )
+                },
+                |winning| {
+                    debug_assert_eq!(winning, snapshot.bytes());
+                    let replacement = replacement.ok_or(PublishStepError::DeferredCollision)?;
+                    Self::publish_sealed(
+                        replacement,
+                        PublishMode::Replace,
+                        Durability::FileAndDirectorySync,
+                    )
+                },
+            )
+        })?;
+        let effects = after_head(self, &snapshot);
+        if !lock.still_ours() {
+            return Err(FrozenSaveCasError::DurabilityUnconfirmed(Error::Store(
+                "HEAD CAS indeterminate: lock lost after HEAD publish".to_owned(),
+            )));
+        }
+        Ok((
+            FrozenSaveHead {
+                snapshot,
+                expected,
+                head,
+            },
+            effects,
+        ))
+    }
+
+    fn commit_locked_snapshot(
+        &self,
+        lock: &HeadLock,
+        expected: Option<&str>,
+        publish_snapshot: impl FnOnce() -> Result<String, Error>,
+    ) -> Result<String, FrozenSaveCasError> {
+        let actual = self.head().map_err(FrozenSaveCasError::BeforeHead)?;
+        if actual.as_deref() != expected {
+            return Err(FrozenSaveCasError::Conflict {
+                expected: expected.map(str::to_owned),
+                actual,
+            });
+        }
+        let name = publish_snapshot().map_err(FrozenSaveCasError::BeforeHead)?;
+        if !lock.still_ours() {
+            return Err(FrozenSaveCasError::BeforeHead(Error::Store(format!(
+                "HEAD lock lost during CAS save: {}",
+                self.head_lock_path().display()
+            ))));
+        }
+        self.publish_head(&name)
+            .map_err(FrozenSaveCasError::DurabilityUnconfirmed)?;
+        if !lock.still_ours() {
+            return Err(FrozenSaveCasError::DurabilityUnconfirmed(Error::Store(
+                format!(
+                    "HEAD CAS indeterminate: lock lost during HEAD publish: {}",
+                    self.head_lock_path().display()
+                ),
+            )));
+        }
+        Ok(name)
     }
 }
 
@@ -808,6 +1117,7 @@ impl Drop for HeadLock {
 /// `Publish` keeps the `ruviform-io-file` [`PublishFailure`] intact so
 /// the store can classify before flattening to [`Error::Store`].
 enum PublishStepError {
+    DeferredCollision,
     /// `StagedFile::create` failed before any bytes were written; the
     /// destination was never touched.
     Stage(ruviform_io_file::FileError),
@@ -854,43 +1164,19 @@ impl ProjectStore for DirectoryBundleStore {
         // here, so the second always observes the first's committed
         // HEAD and reports Conflict instead of repointing blindly.
         let lock = self.acquire_head_lock()?;
-        let actual = self.head().map_err(HeadCasError::Store)?;
-        if actual.as_deref() != expected_head {
-            return Err(HeadCasError::Conflict {
-                expected: expected_head.map(str::to_owned),
-                actual,
-            });
-        }
-        let name = self
-            .publish_snapshot(revision, bytes)
-            .map_err(HeadCasError::Store)?;
-        // Fencing: if the lock was broken as stale while the
-        // snapshot published, another writer may already have
-        // committed — abort before repointing HEAD. The published
-        // snapshot stays an orphan (same crash-window semantics as
-        // `save`), HEAD is untouched.
-        if !lock.still_ours() {
-            return Err(HeadCasError::Store(Error::Store(format!(
-                "HEAD lock lost during CAS save: {}",
-                self.head_lock_path().display()
-            ))));
-        }
-        self.publish_head(&name).map_err(HeadCasError::Store)?;
-        // Post-publish fencing: the pre-publish check cannot cover a
-        // break landing between it and the HEAD rename — a critical
-        // section held past HEAD_LOCK_STALE_AFTER is breakable, so a
-        // contender may have committed concurrently. Our publish did
-        // land, but reporting Ok could hide that the other writer's
-        // commit was overwritten (or ours was) — surface an
-        // indeterminate store error and let the caller reconcile via
-        // `head()` instead of claiming success.
-        if !lock.still_ours() {
-            return Err(HeadCasError::Store(Error::Store(format!(
-                "HEAD CAS indeterminate: lock lost during HEAD publish: {}",
-                self.head_lock_path().display()
-            ))));
-        }
-        Ok(name)
+        self.commit_locked_snapshot(&lock, expected_head, || {
+            self.publish_snapshot(revision, bytes)
+        })
+        .map_err(|error| match error {
+            FrozenSaveCasError::Conflict { expected, actual } => {
+                HeadCasError::Conflict { expected, actual }
+            }
+            FrozenSaveCasError::BeforeHead(error)
+            | FrozenSaveCasError::DurabilityUnconfirmed(error) => HeadCasError::Store(error),
+            FrozenSaveCasError::Busy => {
+                unreachable!("the synchronous lock has already been acquired")
+            }
+        })
     }
 
     fn head(&self) -> Result<Option<String>, Error> {

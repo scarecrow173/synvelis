@@ -74,7 +74,10 @@ pub use control::{
     lane_value, lower_event, modulation_allowed, quantize_value, resolve_scope_pos,
     validate_control_binding, validate_control_owner,
 };
-pub use controller::{Command, Operation, ProjectController, ProjectRevision, SavedState};
+pub use controller::{
+    Command, FrozenSaveInput, FrozenSaveSnapshot, Operation, ProjectController, ProjectRevision,
+    SavedState,
+};
 pub use error::Error;
 pub use host_param::{
     PluginParameterInstanceBinding, SemanticPluginBinding, plugin_instance_binding,

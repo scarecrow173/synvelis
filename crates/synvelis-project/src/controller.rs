@@ -30,6 +30,11 @@ use history_provenance::{
 #[serde(transparent)]
 pub struct ProjectRevision(pub u64);
 
+#[path = "save_job.rs"]
+mod save_job;
+
+pub use save_job::{FrozenSaveInput, FrozenSaveSnapshot};
+
 /// Record of the last successful save.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SavedState {

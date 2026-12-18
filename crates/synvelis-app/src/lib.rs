@@ -41,6 +41,7 @@ pub mod credentials;
 pub mod engine;
 pub mod error;
 pub mod external_clock;
+mod frozen_save;
 pub mod host;
 #[cfg(any(feature = "native", test))]
 mod library_delivery;

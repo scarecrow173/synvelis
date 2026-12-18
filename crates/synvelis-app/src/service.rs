@@ -64,6 +64,18 @@ pub const OPS: &[OpInfo] = &[
         summary: "save the live project to the open bundle",
     },
     OpInfo {
+        name: "syn.project.save.begin",
+        summary: "accept one explicitly pinned local asynchronous Project save",
+    },
+    OpInfo {
+        name: "syn.project.save.status",
+        summary: "read the current frozen-save scope or a job status without executing it",
+    },
+    OpInfo {
+        name: "syn.project.save.cancel",
+        summary: "cancel a frozen Project save before its HEAD attempt",
+    },
+    OpInfo {
         name: "syn.project.reload",
         summary: "reopen the bundle this session was created or opened from (discards unsaved edits)",
     },
@@ -577,6 +589,9 @@ impl AppService {
             }
             BUNDLE_ACTION_OP => self.bundle_form.apply(&mut self.app, params),
             "syn.project.save" => self.app.project_save().map_err(AppError::into_body),
+            "syn.project.save.begin" => self.app.begin_frozen_save(params),
+            "syn.project.save.status" => self.app.frozen_save_status(params),
+            "syn.project.save.cancel" => self.app.cancel_frozen_save(params),
             "syn.project.reload" => self.app.project_reload().map_err(AppError::into_body),
             "syn.project.info" => Ok(self.app.project_info()),
             "syn.project.set_ppqn" => self.app.project_set_ppqn(params),
