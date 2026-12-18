@@ -144,6 +144,7 @@ fn native_preview_refuses_wrong_clock_selection_limit_and_nonexistent_bundle() {
     let oversized = preview(&bundle, &file, "track:1", "musical:0");
     assert_eq!(exit_code(&oversized), 2);
     let failure = stdout_json(&oversized);
+    assert_eq!(failure["error"]["code"], "cli.invalid-input");
     assert!(
         failure["error"]["message"]
             .as_str()
@@ -176,6 +177,42 @@ fn native_preview_refuses_wrong_clock_selection_limit_and_nonexistent_bundle() {
         2
     );
     assert!(!missing.exists());
+}
+
+#[test]
+fn native_preview_distinguishes_unsupported_format_from_malformed_input() {
+    let bundle = project_dir("native-capability");
+    let before = tree(&bundle);
+    let root = scratch("native-capability-input");
+    let file = root.join("input.mid");
+    // The unsupported input is a complete two-track file with only the
+    // format word changed. Truncation of otherwise supported Format 2
+    // is a structurally different failure.
+    let unsupported = smf(3, 480);
+    let mut malformed = smf(2, 480);
+    malformed.pop().unwrap();
+
+    for (bytes, exit, code, category, retry) in [
+        (unsupported, 5, "cli.unsupported", "capability", "never"),
+        (
+            malformed,
+            2,
+            "cli.invalid-input",
+            "validation",
+            "after-correction",
+        ),
+    ] {
+        fs::write(&file, bytes).unwrap();
+        let out = preview(&bundle, &file, "track:1", "musical:0");
+        let body = stdout_json(&out);
+        assert_eq!(exit_code(&out), exit, "{body}");
+        assert_eq!(body["status"], "failed");
+        assert_eq!(body["error"]["code"], code);
+        assert_eq!(body["error"]["category"], category);
+        assert_eq!(body["error"]["retry"], retry);
+        assert!(body["result"].is_null());
+        assert_eq!(tree(&bundle), before);
+    }
 }
 
 #[test]

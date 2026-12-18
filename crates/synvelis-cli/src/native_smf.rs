@@ -9,7 +9,7 @@ use synvelis_project::smf::{
         NativeSmfPrepareError, NativeSmfPreparedPlacement, NativeSmfProjectIntent,
         NativeSmfProjectOrigin, NativeSmfProjectPlan, NativeSmfProjectPlanError,
     },
-    native_preview::{NativeSmfError, NativeSmfFramePosition, NativeSmfSelection},
+    native_preview::{NativeSmfFramePosition, NativeSmfSelection},
 };
 use synvelis_project::{
     MediaTimeValue, MusicalTick, ProjectController, SnapshotCancel, SnapshotResolver,
@@ -113,13 +113,15 @@ pub(super) fn preview(
         input,
         &SnapshotCancel::new(),
     )
-    .map_err(|error| match error {
+    .map_err(|error| match &error {
         NativeSmfProjectPlanError::Read(_) | NativeSmfProjectPlanError::Snapshot(_) => {
             CliError::Setup(error.to_string())
         }
-        NativeSmfProjectPlanError::Prepare(NativeSmfPrepareError::Preview(
-            NativeSmfError::LegacyMetrical,
-        )) => CliError::Unsupported(error.to_string()),
+        NativeSmfProjectPlanError::Prepare(NativeSmfPrepareError::Preview(reason))
+            if reason.is_unsupported_input() =>
+        {
+            CliError::Unsupported(error.to_string())
+        }
         _ => CliError::InvalidInput(error.to_string()),
     })?;
     let source = plan.prepared();
