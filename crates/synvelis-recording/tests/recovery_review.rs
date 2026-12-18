@@ -580,6 +580,10 @@ fn rcd02_review_adopt_verified_prefix_and_idempotent() {
     };
     assert_eq!(r2.digest, r.digest);
     assert_eq!(r2.media_byte_len, r.media_byte_len);
+    let review_before = fs::read(review_path(&root, 208, 0)).unwrap();
+    let err = review_stream(&area, 0, ReviewAction::Hold, None, &mut faults).unwrap_err();
+    assert!(matches!(err, ReviewError::Refused(_)));
+    assert_eq!(fs::read(review_path(&root, 208, 0)).unwrap(), review_before);
     fs::remove_dir_all(&root).ok();
 }
 
@@ -674,10 +678,26 @@ fn rcd02_review_discard_fail_closed_and_idempotent() {
     let rec = review_record(&root, 210, 0).expect("review record");
     assert_eq!(rec.decision, ReviewDecision::Discarded);
 
+    let decision_path = review_path(&root, 210, 0);
+    let discarded_decision = fs::read(&decision_path).unwrap();
+    // A later Hold must not claim the removed media is still being held.
+    let mut faults = PublishFaults::new();
+    let err = review_stream(&area, 0, ReviewAction::Hold, None, &mut faults).unwrap_err();
+    assert!(matches!(err, ReviewError::Refused(_)));
+    assert_eq!(fs::read(&decision_path).unwrap(), discarded_decision);
+    let report = recovery::scan(&root).unwrap();
+    assert_eq!(
+        report.sessions[0].streams[0].review_state,
+        ReviewState::Discarded
+    );
+    assert!(!media_path(&root, 210, 0).exists());
+    assert!(!journal_path(&root, 210, 0).exists());
+
     // 再 Discard は probe 無しでも冪等に成功（副作用の重複なし）。
     let mut faults = PublishFaults::new();
     let out = review_stream(&area, 0, ReviewAction::Discard, None, &mut faults).unwrap();
     assert_eq!(out, ReviewOutcome::Discarded);
+    assert_eq!(fs::read(decision_path).unwrap(), discarded_decision);
     fs::remove_dir_all(&root).ok();
 }
 
