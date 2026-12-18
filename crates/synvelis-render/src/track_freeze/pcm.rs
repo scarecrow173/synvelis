@@ -295,13 +295,11 @@ mod tests {
         let old =
             crate::prepare::decode_window(&mut reader, format, window, 0..8, &cancel).unwrap();
         assert_eq!(old.frames, 8);
-        for channel in 0..2 {
-            assert_eq!(&old.planes[channel][..3], &[0.0; 3]);
-            for frame in 3..8 {
-                assert_eq!(
-                    old.planes[channel][frame].to_bits(),
-                    fixture_sample_f32(channel, frame - 3).to_bits()
-                );
+        for (channel, plane) in old.planes[..2].iter().enumerate() {
+            assert_eq!(&plane[..3], &[0.0; 3]);
+            for (offset, actual) in plane[3..8].iter().enumerate() {
+                let expected = fixture_sample_f32(channel, offset);
+                assert_eq!(actual.to_bits(), expected.to_bits());
             }
         }
         assert!(matches!(
