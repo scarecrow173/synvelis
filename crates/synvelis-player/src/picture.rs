@@ -10,6 +10,7 @@ use ruviform_video_core::VideoFrame;
 use std::{collections::VecDeque, io::Cursor};
 use synvelis_project::{
     ProjectController, ProjectId, ProjectRevision,
+    controller::ProjectBaselineIdentity,
     picture::{PictureEditV1, PictureTarget},
     snapshot::ContentDigest,
 };
@@ -277,9 +278,11 @@ pub struct PictureResult {
     frame: VideoFrame,
 }
 
-/// Read-side control model. Owner must bind a fresh edition on project
-/// change and signal every discontinuity (including same-position seeks).
+/// Read-side control model tied to the current controller baseline and
+/// edition. Bind again on replacement or reload, and signal every
+/// discontinuity (including same-position seeks).
 pub struct PictureFollower {
+    baseline: ProjectBaselineIdentity,
     project: ProjectId,
     revision: ProjectRevision,
     edition: ContentDigest,
@@ -295,6 +298,7 @@ impl PictureFollower {
     pub fn bind(c: &ProjectController) -> Result<Self, PictureError> {
         let edit = c.live().picture.clone().ok_or(PictureError::NoVideo)?;
         Ok(Self {
+            baseline: c.baseline_identity(),
             project: c.live().project_id,
             revision: c.live_revision(),
             edition: edit.identity().map_err(|_| PictureError::Corrupt)?,
@@ -313,7 +317,8 @@ impl PictureFollower {
         Ok(())
     }
     fn check(&self, c: &ProjectController) -> Result<(), PictureError> {
-        if c.live().project_id != self.project
+        if !self.baseline.matches(c)
+            || c.live().project_id != self.project
             || c.live_revision() != self.revision
             || c.live().picture.as_ref() != Some(&self.edit)
         {

@@ -6,6 +6,8 @@
 //! only — the live revision always advances, never rewinds, and saved
 //! state is unaffected.
 
+use std::sync::Arc;
+
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -73,10 +75,27 @@ pub trait Operation {
     fn apply(&self, project: &mut Project, ids: &mut dyn IdGenerator) -> Result<(), Error>;
 }
 
+/// Process-local identity of one loaded controller baseline.
+///
+/// Equal project IDs, revisions or contents do not establish this identity.
+/// A successful load replaces the baseline; edits, undo/redo and save do
+/// not. This is not a persisted identifier or a substitute for a revision.
+#[derive(Clone, Debug)]
+pub struct ProjectBaselineIdentity(Arc<()>);
+
+impl ProjectBaselineIdentity {
+    /// Whether this is still the baseline of the given controller.
+    #[must_use]
+    pub fn matches(&self, controller: &ProjectController) -> bool {
+        Arc::ptr_eq(&self.0, &controller.baseline_identity.0)
+    }
+}
+
 /// The authoritative in-memory project editor. Commands of any
 /// [`Operation`] type may be applied; the operation type is a parameter
 /// of [`ProjectController::apply`], not of the controller.
 pub struct ProjectController {
+    baseline_identity: ProjectBaselineIdentity,
     live: Project,
     live_provenance: HistoryContentProvenance,
     live_revision: u64,
@@ -97,6 +116,7 @@ impl ProjectController {
     pub fn new(project: Project, generator: Box<dyn IdGenerator>) -> Self {
         let live_provenance = HistoryContentProvenance::unsaved(&project, ProjectRevision(0));
         Self {
+            baseline_identity: ProjectBaselineIdentity(Arc::new(())),
             live: project,
             live_provenance,
             live_revision: 0,
@@ -123,6 +143,7 @@ impl ProjectController {
     ) -> Self {
         let live_provenance = HistoryContentProvenance::unknown_baseline(&project, revision);
         Self {
+            baseline_identity: ProjectBaselineIdentity(Arc::new(())),
             live: project,
             live_provenance,
             live_revision: revision.0,
@@ -131,6 +152,14 @@ impl ProjectController {
             redo: Vec::new(),
             saved: None,
         }
+    }
+
+    /// Capture this controller's current in-memory baseline identity.
+    ///
+    /// Pair it with a revision to qualify delayed read-side results.
+    #[must_use]
+    pub fn baseline_identity(&self) -> ProjectBaselineIdentity {
+        self.baseline_identity.clone()
     }
 
     /// The live project (read-only).
@@ -399,7 +428,9 @@ impl ProjectController {
 
     /// Loads the snapshot at the store's HEAD. On success the controller
     /// takes the saved state as its new baseline: `live_revision` becomes
-    /// the saved revision and the undo/redo stacks are cleared.
+    /// the saved revision and the undo/redo stacks are cleared. Successful
+    /// load replaces the process-local baseline identity even when the
+    /// stored revision and content repeat.
     ///
     /// Older supported schema versions are migrated through
     /// `crate::migration`'s ordered registry — the source snapshot bytes
@@ -451,6 +482,7 @@ impl ProjectController {
         self.undo.clear();
         self.redo.clear();
         self.generator.reseed(self.live.id_watermark);
+        self.baseline_identity = ProjectBaselineIdentity(Arc::new(()));
         Ok(())
     }
 }

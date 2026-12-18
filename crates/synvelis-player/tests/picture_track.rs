@@ -3,7 +3,7 @@ use ruviform_media_core::{MediaTime, TimeBase};
 use ruviform_video_core::{PixelFormat, VideoFrame};
 use synvelis_player::picture::{IndexedAviPrepareError, PictureError, PictureFollower};
 use synvelis_project::{
-    Asset, AssetId, CounterIdGenerator, Project, ProjectController, ProjectId,
+    Asset, AssetId, CounterIdGenerator, InMemoryStore, Project, ProjectController, ProjectId,
     picture::{
         PictureClock, PictureEditV1, PictureItem, PictureOrigin, PictureRef, PictureReview,
         PtsInterval,
@@ -340,4 +340,100 @@ fn indexed_avi_does_not_fallback_on_unverified_index_or_replace_a_missing_pts() 
         Some(PictureError::MissingPts)
     );
     assert!(worker.decode(valid, 2, &|| false).is_ok());
+}
+
+#[test]
+fn ready_avi_frame_is_stale_for_an_independent_controller_at_the_same_revision() {
+    let input = indexed_avi();
+    let mut original = session(&input, 0, false);
+    let mut store = InMemoryStore::new();
+    original.save(&mut store).unwrap();
+
+    let mut replacement = ProjectController::new(
+        Project::new(ProjectId::new(76), "replacement"),
+        Box::new(CounterIdGenerator::new(1)),
+    );
+    replacement.load(&store).unwrap();
+    assert_eq!(original.live().project_id, replacement.live().project_id);
+    assert_eq!(original.live_revision(), replacement.live_revision());
+    assert_eq!(original.live().picture, replacement.live().picture);
+
+    let sample = 6720;
+    let mut follower = PictureFollower::bind(&original).unwrap();
+    let request = follower.request(&original, sample, 48000).unwrap().unwrap();
+    let mut worker = request
+        .prepare_indexed_avi(input.clone(), input.len(), &|| false)
+        .unwrap();
+    let late = worker.decode(request, 2, &|| false).unwrap();
+    assert_eq!(
+        follower.receive(&replacement, late),
+        Err(PictureError::Stale)
+    );
+    assert_eq!(follower.buffered(), 0);
+    assert_eq!(
+        follower.request(&replacement, sample, 48000).err(),
+        Some(PictureError::Stale)
+    );
+    follower
+        .receive(&original, worker.decode(request, 2, &|| false).unwrap())
+        .unwrap();
+    assert_eq!(
+        follower.present(&replacement, sample, 48000).err(),
+        Some(PictureError::Stale)
+    );
+    let displayed = follower.present(&original, sample, 48000).unwrap().unwrap();
+    assert_eq!(
+        displayed.plane(0).unwrap().row(0).unwrap()[..4],
+        [22, 7, 3, 255]
+    );
+
+    let mut fresh = PictureFollower::bind(&replacement).unwrap();
+    let request = fresh.request(&replacement, sample, 48000).unwrap().unwrap();
+    fresh
+        .receive(&replacement, worker.decode(request, 2, &|| false).unwrap())
+        .unwrap();
+    let displayed = fresh.present(&replacement, sample, 48000).unwrap().unwrap();
+    assert_eq!(
+        displayed.pts(),
+        MediaTime::new(1, TimeBase::new(1, 25).unwrap())
+    );
+    assert_eq!(
+        displayed.plane(0).unwrap().row(0).unwrap()[..4],
+        [22, 7, 3, 255]
+    );
+}
+
+#[test]
+fn successful_reload_retires_avi_frames_but_save_and_failed_load_do_not() {
+    let input = indexed_avi();
+    let mut c = session(&input, 0, false);
+    let initial_revision = c.live_revision();
+    let initial_edition = c.live().picture.clone();
+    let mut follower = PictureFollower::bind(&c).unwrap();
+    let request = follower.request(&c, 4800, 48000).unwrap().unwrap();
+    let mut worker = request
+        .prepare_indexed_avi(input.clone(), input.len(), &|| false)
+        .unwrap();
+    follower
+        .receive(&c, worker.decode(request, 2, &|| false).unwrap())
+        .unwrap();
+
+    let mut store = InMemoryStore::new();
+    assert!(c.load(&store).is_err());
+    assert!(follower.present(&c, 4800, 48000).unwrap().is_some());
+    c.save(&mut store).unwrap();
+    assert!(follower.present(&c, 4800, 48000).unwrap().is_some());
+    let before_reload = worker.decode(request, 2, &|| false).unwrap();
+
+    c.load(&store).unwrap();
+    assert_eq!(c.live_revision(), initial_revision);
+    assert_eq!(c.live().picture, initial_edition);
+    assert_eq!(
+        follower.present(&c, 4800, 48000).err(),
+        Some(PictureError::Stale)
+    );
+    assert_eq!(
+        follower.receive(&c, before_reload),
+        Err(PictureError::Stale)
+    );
 }
