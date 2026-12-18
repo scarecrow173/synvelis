@@ -159,6 +159,6 @@ fn a_complete_batch_records_each_typed_adapter_failure_without_a_preview() {
         catalog.status(&tickets[1]),
         Some(&ScanStatus::Rejected(ScanRejection::AdapterRejected))
     );
-    assert!(catalog.entries().is_empty());
+    assert_eq!(catalog.entries(), []);
     assert_eq!(catalog.confirmed_generation(), None);
 }
