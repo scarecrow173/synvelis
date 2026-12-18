@@ -500,21 +500,60 @@ fn import_smf_survives_save_reload() {
     assert_eq!(source.division.ticks_per_quarter(), 960);
 }
 
-/// Full op-path round trip: import → export at a different division
-/// → re-import — the second source is distinct and carries the
-/// re-derived native ticks.
+/// A converted export must not replace the imported source file.
+/// A fresh destination still carries the converted bytes and
+/// re-imports as a distinct native source.
 #[test]
 fn import_export_reimport_round_trip() {
     let mut f = fixture("roundtrip");
-    let path = write_smf(&f.root, "in.mid", &format0_notes());
+    let original = format0_notes();
+    let path = write_smf(&f.root, "in.mid", &original);
     let first = import(&mut f, &path);
-    let out = f.root.join("out.mid").to_string_lossy().to_string();
+    let before = live_project(&f);
+    let revision = ok(&mut f.rt, "syn.project.info", json!({}))["revision"].clone();
 
-    ok(
+    let err = fail(
+        &mut f.rt,
+        "syn.project.export_smf",
+        json!({ "source_id": first, "path": path, "division": 480 }),
+    );
+    assert_eq!(err["code"], "service_error");
+    assert_eq!(
+        err["details"]["io_error"],
+        json!({ "action": "write", "path": path, "kind": "AlreadyExists" }),
+    );
+    assert_eq!(fs::read(&path).unwrap(), original);
+    assert_eq!(live_project(&f), before);
+    assert_eq!(
+        ok(&mut f.rt, "syn.project.info", json!({}))["revision"],
+        revision,
+    );
+
+    let out = f.root.join("out.mid").to_string_lossy().to_string();
+    let reply = ok(
         &mut f.rt,
         "syn.project.export_smf",
         json!({ "source_id": first, "path": out, "division": 480 }),
     );
+    let expected = smf_file(
+        0,
+        480,
+        &[mtrk(&[
+            ev(0, &tempo(500_000)),
+            ev(0, &cc(0, 64, 127)),
+            ev(0, &note_on(0, 60, 100)),
+            ev(240, &note_off(0, 60, 64)),
+            ev(0, &note_on(1, 64, 90)),
+            ev(240, &note_off(1, 64, 40)),
+            ev(480, &eot()),
+        ])],
+    );
+    assert_eq!(fs::read(&out).unwrap(), expected);
+    assert_eq!(reply["bytes"], expected.len());
+    assert_eq!(reply["report"]["rounded_count"], 0);
+    assert_eq!(reply["report"]["max_error"], json!({ "num": 0, "den": 1 }));
+    assert_eq!(fs::read(&path).unwrap(), original);
+    assert_eq!(live_project(&f), before);
     let second = import(&mut f, &out);
     assert_ne!(first, second);
 
