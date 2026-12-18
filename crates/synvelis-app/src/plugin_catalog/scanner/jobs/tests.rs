@@ -26,6 +26,9 @@ const OPS: &[OpInfo] = &[OpInfo {
 }];
 static SERIAL: AtomicU64 = AtomicU64::new(0);
 
+#[cfg(target_os = "linux")]
+mod controlled_linux;
+
 struct Fixture {
     root: PathBuf,
     artifact: PathBuf,
@@ -200,8 +203,16 @@ fn start(rt: &mut UiRuntime) -> u64 {
 }
 
 fn await_terminal(rt: &mut UiRuntime, id: u64, expected: JobState) -> Option<Value> {
-    let end = Instant::now() + WAIT;
-    while Instant::now() < end {
+    await_terminal_by(rt, id, expected, Instant::now() + WAIT)
+}
+
+fn await_terminal_by(
+    rt: &mut UiRuntime,
+    id: u64,
+    expected: JobState,
+    deadline: Instant,
+) -> Option<Value> {
+    while Instant::now() < deadline {
         for event in rt.poll(Some(Duration::from_millis(10))) {
             if let Event::Job {
                 job, state, data, ..
