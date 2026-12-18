@@ -29,6 +29,14 @@ use synvelis_player::lowering::EngineConfig;
 use synvelis_player::resolver::prepare;
 use synvelis_player::routing_engine::{RoutingDeps, RoutingEngine};
 use synvelis_player::{ImportOutcome, PlayReport};
+use synvelis_project::apply::ApplyApproval;
+use synvelis_project::snapshot::{SnapshotCancel, SnapshotResolver};
+use synvelis_project::variant::{
+    AdoptIntent, AdoptOutcome, AdoptSources, BranchEditOp, BranchEditOpIntent,
+    DirectoryBranchContentStore, NoopRuntimePublish, RuntimePublishState, StripDomainMask,
+    StripField, StripFieldsAdapter, VariantScope, adopt_branch_adapted, edit_branch_op,
+    fork_variant_set, scope_digest,
+};
 use synvelis_project::{
     BuildBudget, BuildMode, BusKind, BusRef, ClipExtent, ClipPlacement, ClipPlayback, Command,
     ConnectionKind, ConnectionRef, ControlOwner, CounterIdGenerator, ExplicitChannelMap,
@@ -345,7 +353,13 @@ fn assert_golden(pcm: &[Vec<f32>], gain: f32, label: &str) {
 /// source `[0, CLIP_FRAMES)`; clip B covers `[CLIP_FRAMES, 2·CLIP)`
 /// reading the same source range — `src` is the source frame.
 fn assert_two_clip_golden(pcm: &[Vec<f32>], gain_a: f32, gain_b: f32, label: &str) {
+    assert_eq!(pcm.len(), 2, "{label}: expected stereo");
     for (ch, plane) in pcm.iter().enumerate() {
+        assert_eq!(
+            plane.len(),
+            4 * engine().block_frames,
+            "{label}: ch{ch} length"
+        );
         for (f, s) in plane.iter().enumerate() {
             let expected = if f < CLIP_FRAMES {
                 fixture_sample_f32(ch, f) * gain_a
@@ -354,7 +368,7 @@ fn assert_two_clip_golden(pcm: &[Vec<f32>], gain_a: f32, gain_b: f32, label: &st
             } else {
                 0.0
             };
-            assert_eq!(*s, expected, "{label}: ch{ch} frame{f}");
+            assert_eq!(s.to_bits(), expected.to_bits(), "{label}: ch{ch} frame{f}");
         }
     }
 }
@@ -476,6 +490,145 @@ fn sf06_graph_edit_pcm_undo_save_reload() {
     assert_eq!(undone.crc, before.crc);
 }
 
+/// Two non-overlapping clips on distinct strips. Each sends half of
+/// its post-fader signal to the same return bus, which feeds master.
+fn two_clip_send_fixture(c: &mut ProjectController, root: &Path) -> (StripId, StripId) {
+    let frames = u64::try_from(CLIP_FRAMES).unwrap();
+    let a = import_stereo(c, root, "a.wav", 4_800);
+    let b = import_stereo(c, root, "b.wav", 4_800);
+    let (track_a, lane_a) = add_track_strip(c);
+    add_clip(c, lane_a, a.commit.source_id, 0, frames, 0);
+    let (track_b, lane_b) = add_track_strip(c);
+    add_clip(c, lane_b, b.commit.source_id, frames, 2 * frames, 0);
+    let strip_a = strip_of_track(c.live(), track_a);
+    let strip_b = strip_of_track(c.live(), track_b);
+    let master = master_strip(c.live());
+    wire_sends(
+        c,
+        master,
+        &[
+            (strip_a, SendTap::PostFader, 0.5),
+            (strip_b, SendTap::PostFader, 0.5),
+        ],
+    );
+    (strip_a, strip_b)
+}
+
+/// CB-STRIP-05: fork and edit a real `StripFields` candidate. Only an
+/// explicit Project adopt changes the PCM that a fresh Player accepts.
+/// This does not test an in-flight runtime republish or UI/Gateway approval.
+#[test]
+fn cb_strip_05_fader_candidate_adopt_and_undo_render_through_return() {
+    let root = scratch("cb-strip-fader-adopt");
+    let mut c = controller();
+    let (strip, _) = two_clip_send_fixture(&mut c, &root);
+    let media = root.join("media");
+    let fader = strip_fader_target(&c, strip);
+
+    let before = render(&mut c, &media, 1, 4);
+    assert_two_clip_golden(&before.pcm, 1.5, 1.5, "before fork");
+
+    let scope = VariantScope::StripFields {
+        strip,
+        fields: StripDomainMask([StripField::Fader].into_iter().collect()),
+    };
+    let adapter = StripFieldsAdapter::new();
+    let mut store = DirectoryBranchContentStore::for_bundle(&root);
+    let fork = fork_variant_set(
+        &mut c,
+        &adapter,
+        &mut store,
+        &SnapshotResolver::new(),
+        scope.clone(),
+        &SnapshotCancel::new(),
+    )
+    .unwrap();
+    let set = fork.variant_set;
+    let candidate = fork.candidate;
+    let expected_branch_revision = c.live().variant_sets[&set].branches[&candidate]
+        .content
+        .revision();
+    edit_branch_op(
+        &mut c,
+        &adapter,
+        &mut store,
+        &BranchEditOpIntent {
+            variant_set: set,
+            branch: candidate,
+            expected_branch_revision,
+            op: BranchEditOp::Project(ProjectOp::SetParameterBase {
+                target: fader,
+                value: 0.5,
+            }),
+        },
+    )
+    .unwrap();
+
+    let staged = render(&mut c, &media, 2, 4);
+    assert_eq!(
+        staged.pcm, before.pcm,
+        "candidate edit must not affect live PCM"
+    );
+    assert_eq!(staged.crc, before.crc);
+
+    let intent = AdoptIntent {
+        variant_set: set,
+        branch: candidate,
+        expected_project_revision: c.live_revision(),
+        expected_branch_revision: c.live().variant_sets[&set].branches[&candidate]
+            .content
+            .revision(),
+        expected_scope_digest: scope_digest(c.live(), &scope).unwrap(),
+        approval: ApplyApproval {
+            ticket: "approve-fader-only".into(),
+        },
+    };
+    let before_adopt = c.live().clone();
+    let receipt = adopt_branch_adapted(
+        &mut c,
+        &adapter,
+        &mut store,
+        &AdoptSources {
+            assets: None,
+            plugins: None,
+            runtime: &NoopRuntimePublish,
+        },
+        &intent,
+    )
+    .unwrap();
+    assert_eq!(receipt.outcome, AdoptOutcome::Applied);
+    assert_eq!(receipt.runtime.state, RuntimePublishState::NotRequested);
+    assert!(receipt.project.committed);
+    assert_eq!(receipt.project.undo_steps, 1);
+    assert_eq!(
+        receipt.after_revision.0,
+        intent.expected_project_revision.0 + 1
+    );
+    assert_eq!(c.live_revision(), receipt.after_revision);
+    assert_eq!(c.live().variant_sets[&set].adopted, candidate);
+    // Except for active-branch bookkeeping, only A's declared fader changes.
+    let mut expected = before_adopt.clone();
+    expected
+        .variant_sets
+        .insert(set, c.live().variant_sets[&set].clone());
+    expected.control.targets.get_mut(&fader).unwrap().base = 0.5;
+    assert_eq!(c.live(), &expected);
+
+    let adopted = render(&mut c, &media, 3, 4);
+    // A's main contribution is 0.5x and its post-fader send is 0.25x.
+    // B's main and send contributions stay 1.0x + 0.5x.
+    assert_two_clip_golden(&adopted.pcm, 0.75, 1.5, "adopted fader");
+
+    assert!(c.undo().unwrap());
+    assert_eq!(c.live(), &before_adopt);
+    let undone = render(&mut c, &media, 4, 4);
+    assert_eq!(
+        undone.pcm, before.pcm,
+        "one undo must restore pre-adopt PCM"
+    );
+    assert_eq!(undone.crc, before.crc);
+}
+
 /// SF-VALID-03/04: mute and solo semantics hold through the send
 /// path at PCM level — a muted strip's main *and* send contributions
 /// are measured silence at the master, and a soloed strip is the
@@ -489,45 +642,8 @@ fn sf06_graph_edit_pcm_undo_save_reload() {
 fn sf06_mute_solo_pcm_through_sends() {
     let root = scratch("ms");
     let mut c = controller();
-    let out_a = import_stereo(&mut c, &root, "a.wav", 4_800);
-    let out_b = import_stereo(&mut c, &root, "b.wav", 4_800);
-    let (ta, la) = add_track_strip(&mut c);
-    add_clip(
-        &mut c,
-        la,
-        out_a.commit.source_id,
-        0,
-        u64::try_from(CLIP_FRAMES).unwrap(),
-        0,
-    );
-    let (tb, lb) = add_track_strip(&mut c);
-    // Clip B covers engine [480, 960) reading source [0, 480).
-    apply(
-        &mut c,
-        ProjectOp::AddClip {
-            lane_id: lb,
-            source_id: out_b.commit.source_id,
-            placement: media_placement(
-                u64::try_from(CLIP_FRAMES).unwrap(),
-                2 * u64::try_from(CLIP_FRAMES).unwrap(),
-                48_000,
-            ),
-            playback: natural_playback(0, i64::try_from(CLIP_FRAMES).unwrap()),
-        },
-    );
-    let strip_a = strip_of_track(c.live(), ta);
-    let strip_b = strip_of_track(c.live(), tb);
+    let (strip_a, _) = two_clip_send_fixture(&mut c, &root);
     let media = root.join("media");
-
-    let master = master_strip(c.live());
-    wire_sends(
-        &mut c,
-        master,
-        &[
-            (strip_a, SendTap::PostFader, 0.5),
-            (strip_b, SendTap::PostFader, 0.5),
-        ],
-    );
 
     // 4 blocks = 1024 frames: both clip windows plus tail silence.
     let both = render(&mut c, &media, 1, 4);
