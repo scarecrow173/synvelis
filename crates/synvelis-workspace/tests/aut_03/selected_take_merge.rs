@@ -590,3 +590,125 @@ fn aut_f01_unrepresentable_end_and_held_tail_fail_closed() {
         assert_unchanged(&ws, &before, rev, builds);
     }
 }
+
+fn disjoint_comp_fixture() -> (Ws, ParameterTargetId, Vec<RecordingTransactionId>) {
+    let mut ws = fresh_ws();
+    let (_, target) = add_track_target(&mut ws, "comp", 0.4);
+    let lane = add_automation_lane(&mut ws, target);
+    region(
+        &mut ws,
+        lane,
+        (0, 4),
+        Interpolation::Step,
+        &[(0, 0.5), (2, 0.375)],
+    );
+    begin(&mut ws);
+    let mut ids = vec![];
+    for (first, last, x, y) in [(0, 1, 0.125, 0.25), (2, 3, 0.625, 0.875), (1, 2, 0.6, 0.7)] {
+        let id = open_recording(&mut ws, target, lane, AutomationMode::Touch);
+        let rev = ws.session().revision();
+        ws.session_mut()
+            .control_with(|c, p| c.gesture_begin(p, target, bp(first), rev))
+            .unwrap();
+        ws.session_mut()
+            .control_mut()
+            .gesture_update(target, bp(first), x)
+            .unwrap();
+        ws.session_mut()
+            .control_mut()
+            .gesture_update(target, bp(last), y)
+            .unwrap();
+        ws.session_mut().control_gesture_end(target).unwrap();
+        retain(&mut ws, id);
+        ids.push(id);
+    }
+    stop(&mut ws);
+    (ws, target, ids)
+}
+
+#[test]
+fn aut_f01_disjoint_comp_preserves_gap_and_originals_as_one_edit() {
+    let (mut ws, target, ids) = disjoint_comp_fixture();
+    let before = ws.session().project().clone();
+    let revision = ws.session().revision();
+    let builds = ws.session().engine().graph_builds();
+    let originals = ws
+        .session()
+        .control()
+        .retained_automation_takes()
+        .unwrap()
+        .passes()
+        .clone();
+    // Select the later interval first. Its precedence over the other pass
+    // must not affect time ordering or silently select the third pass.
+    select(&mut ws, ids[1]);
+    for bad in [ids[1], ids[2], RecordingTransactionId(999)] {
+        assert_eq!(
+            ws.session_mut()
+                .control_prepare_disjoint_automation_comp(bad)
+                .unwrap_err(),
+            Refusal::InvalidComp
+        );
+    }
+    let obsolete = ws
+        .session_mut()
+        .control_prepare_disjoint_automation_comp(ids[0])
+        .unwrap();
+    select(&mut ws, ids[2]);
+    assert_retired(&mut ws, &obsolete);
+    select(&mut ws, ids[1]);
+    let ticket = ws
+        .session_mut()
+        .control_prepare_disjoint_automation_comp(ids[0])
+        .unwrap();
+    let plan = ticket.preview();
+    assert_eq!(plan.companion, Some((ids[0], LoopPassId(1))));
+    assert_eq!(
+        plan.writes
+            .iter()
+            .map(|w| (w.take, w.range.start(), w.point_count))
+            .collect::<Vec<_>>(),
+        [(ids[0], bp(0), 2), (ids[1], bp(2), 2)]
+    );
+    assert_unchanged(&ws, &before, revision, builds);
+    let receipt = ws
+        .session_mut()
+        .control_confirm_selected_automation_merge(&ticket)
+        .unwrap();
+    assert_eq!(receipt.revision.0, revision.0 + 1);
+    assert_eq!(
+        (receipt.take, receipt.companion),
+        (ids[1], Some((ids[0], LoopPassId(1))))
+    );
+    let after = ws.session().project().clone();
+    for (at, expected) in [
+        (bp(0), 0.125_f64),
+        (bp(1), 0.25_f64),
+        (BeatPoint::new(3, 2).unwrap(), 0.5_f64),
+        (bp(2), 0.625_f64),
+        (bp(3), 0.875_f64),
+        (BeatPoint::new(7, 2).unwrap(), 0.375_f64),
+    ] {
+        assert_eq!(
+            evaluate_control(&after, target, at, None)
+                .unwrap()
+                .reference
+                .to_bits(),
+            expected.to_bits(),
+            "at {at}"
+        );
+    }
+    assert_eq!(
+        ws.session()
+            .control()
+            .retained_automation_takes()
+            .unwrap()
+            .passes(),
+        &originals
+    );
+    assert_retired(&mut ws, &ticket);
+    assert!(ws.session_mut().undo().unwrap());
+    assert_eq!(ws.session().project(), &before);
+    assert!(ws.session_mut().redo().unwrap());
+    assert_eq!(ws.session().project(), &after);
+}

@@ -34,6 +34,9 @@ pub enum AutomationMergeError {
     ContextChanged,
     /// The selected points are not backed by one complete representable span per written lane.
     UnsupportedCoverage,
+    /// Disjoint comp requires two different retained passes, each supplying
+    /// one whole interval on the same lane, with no overlap.
+    InvalidComp,
     /// The preview cannot list every overlapping region within its resource bound.
     PreviewLimit,
     /// The approval is foreign, superseded, cancelled or already used.
@@ -58,6 +61,8 @@ pub struct AutomationMergeImpact {
 /// Exact candidate write and conflicts, in project musical beats.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AutomationMergeWrite {
+    /// Immutable retained transaction that supplied this specific interval.
+    pub take: RecordingTransactionId,
     /// Parameter whose logical series would change.
     pub target: ParameterTargetId,
     /// Lane receiving the recorded rows.
@@ -81,11 +86,13 @@ pub struct AutomationMergePreview {
     pub take: RecordingTransactionId,
     /// Loop pass recorded by that take.
     pub pass: LoopPassId,
+    /// Other retained take/pass, present only for an explicit disjoint comp.
+    pub companion: Option<(RecordingTransactionId, LoopPassId)>,
     /// Clock epoch under which the take was recorded.
     pub epoch: ClockEpochId,
     /// Captured project loop, half-open.
     pub loop_range: BeatRange,
-    /// Proposed writes and their conflicts in lane-id order.
+    /// Proposed writes and conflicts, in lane order (time order for a comp).
     pub writes: Vec<AutomationMergeWrite>,
 }
 
@@ -109,6 +116,8 @@ pub struct AutomationMergeReceipt {
     pub take: RecordingTransactionId,
     /// The retained loop pass.
     pub pass: LoopPassId,
+    /// Other retained take/pass when this was a disjoint comp.
+    pub companion: Option<(RecordingTransactionId, LoopPassId)>,
     /// New committed live revision.
     pub revision: ProjectRevision,
 }
@@ -124,20 +133,8 @@ impl PendingAutomationMerge {
         Arc::ptr_eq(&self.preview, &candidate.0)
     }
 
-    pub(crate) fn into_op(
-        self,
-    ) -> (
-        RecordingTransactionId,
-        LoopPassId,
-        ProjectRevision,
-        ProjectOp,
-    ) {
-        (
-            self.preview.take,
-            self.preview.pass,
-            self.preview.revision,
-            self.op,
-        )
+    pub(crate) fn into_parts(self) -> (Arc<AutomationMergePreview>, ProjectOp) {
+        (self.preview, self.op)
     }
 }
 
@@ -159,15 +156,47 @@ impl ControlSession {
         &mut self,
         project: &Project,
         revision: ProjectRevision,
+        companion: Option<RecordingTransactionId>,
     ) -> Result<PreparedAutomationMerge, AutomationMergeError> {
         self.retire_automation_merge();
         let (takes, tx) = self.merge_context(project, revision)?;
-        let (ops, writes) = build_writes(project, tx, takes.pins.loop_range)?;
+        let mut remaining = MAX_IMPACTS;
+        let (mut ops, mut writes) =
+            build_writes(project, tx, takes.pins.loop_range, &mut remaining)?;
+        let companion = if let Some(id) = companion {
+            let other = takes
+                .passes
+                .get(&id)
+                .filter(|other| other.id != tx.id)
+                .ok_or(AutomationMergeError::InvalidComp)?;
+            // Retention already sealed both immutable transactions against the
+            // same capture pins. Never crop a gesture or infer a winner.
+            let (other_ops, other_writes) =
+                build_writes(project, other, takes.pins.loop_range, &mut remaining)?;
+            let ([a], [b]) = (&writes[..], &other_writes[..]) else {
+                return Err(AutomationMergeError::InvalidComp);
+            };
+            if a.target != b.target || a.lane != b.lane || a.range.intersection(&b.range).is_some()
+            {
+                return Err(AutomationMergeError::InvalidComp);
+            }
+            let reverse = b.range.start() < a.range.start();
+            ops.extend(other_ops);
+            writes.extend(other_writes);
+            if reverse {
+                ops.reverse();
+                writes.reverse();
+            }
+            Some((other.id, other.pass))
+        } else {
+            None
+        };
         let preview = Arc::new(AutomationMergePreview {
             project: takes.pins.project,
             revision,
             take: tx.id,
             pass: tx.pass,
+            companion,
             epoch: tx.epoch,
             loop_range: BeatRange::try_new(takes.pins.loop_range.0, takes.pins.loop_range.1)
                 .map_err(|_| AutomationMergeError::ContextChanged)?,
@@ -267,6 +296,7 @@ fn build_writes(
     project: &Project,
     tx: &RecordingTransaction,
     loop_range: (BeatPoint, BeatPoint),
+    remaining_impacts: &mut usize,
 ) -> Result<(Vec<ProjectOp>, Vec<AutomationMergeWrite>), AutomationMergeError> {
     if tx.sealed != Some(SealReason::LoopWrap)
         || tx.state != RecordingTxnState::Pending
@@ -278,7 +308,6 @@ fn build_writes(
         return Err(AutomationMergeError::UnsupportedCoverage);
     }
     let mut by_target = BTreeSet::new();
-    let mut remaining_impacts = MAX_IMPACTS;
     let mut ops = Vec::new();
     let mut writes = Vec::new();
     for (&lane, points) in &tx.segments {
@@ -290,7 +319,7 @@ fn build_writes(
             return Err(AutomationMergeError::ContextChanged);
         }
         let range = covered_range(tx, lane, points, loop_range)?;
-        let impacts = preview_impacts(project, target, &range, &mut remaining_impacts)?;
+        let impacts = preview_impacts(project, target, &range, remaining_impacts)?;
         let op = ProjectOp::WriteAutomationRegion {
             lane,
             region: AutomationRegion {
@@ -304,6 +333,7 @@ fn build_writes(
             .map_err(AutomationMergeError::Rejected)?;
         ops.push(op);
         writes.push(AutomationMergeWrite {
+            take: tx.id,
             target,
             lane,
             range,
