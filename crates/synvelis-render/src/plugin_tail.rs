@@ -13,6 +13,9 @@ use ruviform_audio_plugin_bridge::{OfflineHostMode, OfflinePluginAbi, OfflinePlu
 use ruviform_plugin_core::{DeclaredTail, PluginHandle, TailFact, TailSnapshot};
 use synvelis_project::{ContentDigest, PluginRef, ProcessorId, RuntimeInstanceId};
 
+mod l1;
+pub use l1::{L1PluginTailError, L1PluginTailProof};
+
 /// Host-owned identity of the exact running plugin and captured state.
 ///
 /// Construct from the render owner's live connection and verified state,
