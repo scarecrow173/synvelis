@@ -1015,3 +1015,74 @@ fn signal_flow_state_is_per_view_and_survives_snapshot_round_trip() {
         SignalFlowScope::Local { .. }
     ));
 }
+
+#[test]
+fn conversion_probe_measures_only_the_dropped_pair_without_consent_or_project_writes() {
+    use synvelis_project::CounterIdGenerator;
+    for (source_channels, target_channels, expected) in [
+        (2, 1, json!([[0.5, 0.5, 1.0, 0.0]])),
+        (
+            1,
+            2,
+            json!([[1.0, 0.0, -1.0, 0.25], [1.0, 0.0, -1.0, 0.25]]),
+        ),
+    ] {
+        let mut app = SynvelisApp::new(BackendReport::available("gpui", "test".to_string()));
+        let c = app.workspace_mut().session_mut().controller_mut();
+        let (_, left, _) = add_track_strip(c, "left");
+        let (_, right, _) = add_track_strip(c, "right");
+        let source = strip_main_port(c.live(), left, PortDirection::Output);
+        let target = strip_main_port(c.live(), right, PortDirection::Input);
+        let mut project = c.live().clone();
+        project.routing.ports.get_mut(&source).unwrap().channels = source_channels;
+        project.routing.ports.get_mut(&target).unwrap().channels = target_channels;
+        let watermark = project.id_watermark;
+        *c = ProjectController::new(
+            project.clone(),
+            Box::new(CounterIdGenerator::new(watermark)),
+        );
+        let op = json!({"action":"probe_conversion"});
+        app.op_signal_flow_routing(&json!({"action":"begin", "port":source.to_tagged()}))
+            .unwrap();
+        let hover = app
+            .op_signal_flow_routing(&json!({"action":"hover", "port":target.to_tagged()}))
+            .unwrap();
+        assert_eq!(hover["assessment"]["verdict"], "needs_mapping");
+        assert!(
+            app.op_signal_flow_routing(&op).is_err(),
+            "hover must not authorize a probe"
+        );
+        app.op_signal_flow_routing(&json!({"action":"drop"}))
+            .unwrap();
+        let result = app.op_signal_flow_routing(&op).unwrap();
+        assert_eq!(result["scope"], "isolated-runtime-probe");
+        assert_eq!(result["target"], target.to_tagged());
+        assert_eq!(result["source"], source.to_tagged());
+        assert_eq!(result["applied"], false);
+        assert_eq!(result["probe"]["output"], expected);
+        let coefficients = if source_channels == 2 {
+            json!([[0.5, 0.5]])
+        } else {
+            json!([[1.0], [1.0]])
+        };
+        assert_eq!(result["probe"]["coefficients"], coefficients);
+        assert_eq!(result["probe"]["latency_frames"], 0);
+        assert_eq!(app.workspace().session().project(), &project);
+        assert!(
+            app.op_signal_flow_routing(&json!({"action":"confirm"}))
+                .is_err()
+        );
+        assert_eq!(app.workspace().session().project(), &project);
+        // Reinstall the *same* snapshot, preserving IDs, revision and port
+        // capabilities. A fresh instance must invalidate old probe and confirm.
+        let c = app.workspace_mut().session_mut().controller_mut();
+        *c = ProjectController::new(
+            project.clone(),
+            Box::new(CounterIdGenerator::new(watermark)),
+        );
+        assert!(app.op_signal_flow_routing(&op).is_err());
+        let stale = app.op_signal_flow_routing(&json!({"action":"confirm","channel_map":{"entries":vec![0; usize::try_from(target_channels).unwrap()]}})).unwrap();
+        assert_eq!(stale["outcome"]["outcome"], "stale");
+        assert_eq!(app.workspace().session().project(), &project);
+    }
+}

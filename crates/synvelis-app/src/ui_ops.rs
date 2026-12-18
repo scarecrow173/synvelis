@@ -6159,8 +6159,51 @@ impl SynvelisApp {
         }))
     }
 
+    // Explicitly requested, bounded, read-only. Never run while hovering or
+    // publish a matrix to the project engine as a side effect of inspection.
+    fn probe_dropped_conversion(&self, inst: ViewInstanceId) -> Result<Value, ErrorBody> {
+        let fixation = self
+            .workspace
+            .routing_gesture(inst)
+            .ok_or_else(|| invalid("no routing gesture"))?;
+        let preview = self
+            .workspace
+            .routing_gesture_preview(inst)
+            .ok_or_else(|| invalid("no routing gesture"))?;
+        let target = preview
+            .dropped_target
+            .ok_or_else(|| invalid("drop the target before probing"))?;
+        let session = self.workspace.session();
+        let project = session.project();
+        if !self.workspace.routing_gesture_is_current(inst) {
+            return Err(invalid("stale routing gesture; restart before probing"));
+        }
+        if !matches!(
+            preview.assessment,
+            Some(RoutingPortAssessment::NeedsMapping { .. })
+        ) {
+            return Err(invalid("no applicable conversion assessment"));
+        }
+        let endpoint = |id| {
+            project
+                .routing
+                .ports
+                .get(&id)
+                .ok_or_else(|| invalid("routing port unavailable"))
+        };
+        let probe = synvelis_player::routing_conversion_probe::probe_strip_conversion(
+            endpoint(fixation.source)?,
+            endpoint(target)?,
+        )
+        .map_err(invalid)?;
+        Ok(
+            json!({"ok": true, "scope": "isolated-runtime-probe", "source": fixation.source.to_tagged(),
+            "target": target.to_tagged(), "applied": false, "probe": probe}),
+        )
+    }
+
     /// `syn.signal_flow.routing` — the port-drag routing gesture
-    /// (SF-UX-03). `params.action` ∈ `begin|hover|drop|confirm|cancel|
+    /// (SF-UX-03). `params.action` ∈ `begin|hover|drop|probe_conversion|confirm|cancel|
     /// state`:
     ///
     /// - `begin` takes `port` (tagged `SemanticPortId`) — fixes view,
@@ -6173,6 +6216,9 @@ impl SynvelisApp {
     /// - `drop` fixes the hovered candidate as the immutable target;
     ///   dropping on empty canvas cancels. Returns the fixed port or
     ///   `null`.
+    /// - `probe_conversion` exercises a fixed, dropped internal mono/stereo pair
+    ///   with signed test signals in an isolated graph; it never approves,
+    ///   persists or connects the route.
     /// - `confirm` takes optional `channel_map` (`{"entries": [...]}`)
     ///   — the explicit channel-conversion consent. One atomic
     ///   `ProjectOp::Routing` commit = one undo boundary; stale
@@ -6230,6 +6276,7 @@ impl SynvelisApp {
                     "dropped": dropped.map(SemanticPortId::to_tagged),
                 }))
             }
+            "probe_conversion" => self.probe_dropped_conversion(inst),
             "confirm" => {
                 let channel_map = match params.get("channel_map") {
                     None | Some(Value::Null) => None,

@@ -50,6 +50,9 @@ use crate::gesture::CancelReason;
 /// is captured once at Begin; nothing later may rewrite it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RoutingGestureFixation {
+    /// Process-local owner token. Never serialize this or compare only project IDs:
+    /// the same saved project can be loaded twice with identical revisions.
+    pub(crate) baseline: synvelis_project::controller::ProjectBaselineIdentity,
     /// The view that owns the gesture.
     pub view: ViewInstanceId,
     /// The port the drag started from — fixed at Begin.

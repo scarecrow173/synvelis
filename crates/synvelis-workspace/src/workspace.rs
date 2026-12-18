@@ -1307,6 +1307,7 @@ impl<H: WindowHandle> WorkspaceManager<H> {
             )));
         }
         let fixation = RoutingGestureFixation {
+            baseline: self.session.controller().baseline_identity(),
             view,
             source,
             revision: self.session.revision(),
@@ -1331,6 +1332,20 @@ impl<H: WindowHandle> WorkspaceManager<H> {
             .get(view)
             .and_then(|s| s.routing_gesture.as_ref())
             .map(|g| &g.fixation)
+    }
+
+    /// Whether an in-progress routing preview still refers to its original
+    /// project installation, revision, port generation and owning window.
+    #[must_use]
+    pub fn routing_gesture_is_current(&self, view: ViewInstanceId) -> bool {
+        self.routing_gesture(view).is_some_and(|fixation| {
+            fixation.baseline.matches(self.session.controller())
+                && fixation.revision == self.session.revision()
+                && fixation.capability_generation
+                    == port_capability_generation(self.session.project())
+                && !self.dock.is_transferring(view)
+                && fixation.window == self.dock.owner_of(view)
+        })
     }
 
     /// Returns the running routing gesture's preview, if any.
@@ -1451,11 +1466,7 @@ impl<H: WindowHandle> WorkspaceManager<H> {
         // Stale checks — window epoch moved (dock transfer), project
         // revision advanced, or plugin port reconfigure moved the
         // capability generation. All drop the gesture; none retarget.
-        if self.dock.is_transferring(view) || self.dock.owner_of(view) != fixation.window {
-            self.state_mut(view)?.routing_gesture = None;
-            return Ok(RoutingGestureOutcome::Stale);
-        }
-        if port_capability_generation(self.session.project()) != fixation.capability_generation {
+        if !self.routing_gesture_is_current(view) {
             self.state_mut(view)?.routing_gesture = None;
             return Ok(RoutingGestureOutcome::Stale);
         }
