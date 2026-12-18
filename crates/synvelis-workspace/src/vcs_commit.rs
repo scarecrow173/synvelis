@@ -112,6 +112,29 @@ pub struct TriggerObservation {
     pub job_key: Option<RenderJobKey>,
 }
 
+/// A render-scheduler follow-up step that failed after Git confirmed the commit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CommitFollowupPhase {
+    /// The scheduler did not acknowledge the commit event.
+    OnCommitReport,
+    /// The requested push failed and the scheduler could not record its failure.
+    PushFailureReport,
+    /// The accepted job's receipt stream could not be read.
+    JobReceipts,
+    /// The scheduler's external receipt stream could not be read.
+    ExternalReceipts,
+}
+
+/// A downstream failure, not a Git commit failure or a fabricated job receipt.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct CommitFollowupFailure {
+    /// What failed after the commit.
+    pub phase: CommitFollowupPhase,
+    /// Sanitized detail derived from the typed scheduler/provider boundary.
+    pub detail: String,
+}
+
 /// The surface's typed result — every field is an observation, never
 /// a fabricated success.
 #[derive(Clone, Debug, Default)]
@@ -133,9 +156,46 @@ pub struct CommitSurfaceOutcome {
     pub external_receipts: Vec<String>,
 }
 
-/// Failures before any commit/render observation — bundle I/O,
-/// durable-store access, committed-snapshot resolution, scheduler
-/// transport.
+/// Separately reports the provider's outcome and downstream scheduler observations.
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct CommitSurfaceReport {
+    /// The provider result and positively observed trigger/job receipts.
+    pub outcome: CommitSurfaceOutcome,
+    /// Failures reported after Git confirmed the commit; never synthetic receipts.
+    pub followup_failures: Vec<CommitFollowupFailure>,
+}
+
+#[derive(Default)]
+struct Followups {
+    preserve_commit: bool,
+    failures: Vec<CommitFollowupFailure>,
+}
+
+impl Followups {
+    fn record(
+        &mut self,
+        outcome: &CommitSurfaceOutcome,
+        phase: CommitFollowupPhase,
+        error: CommitSurfaceError,
+    ) -> Result<(), CommitSurfaceError> {
+        if !self.preserve_commit
+            || outcome.commit_outcome != Some(CommitOutcome::Committed)
+            || outcome.commit_oid.is_none()
+        {
+            return Err(error);
+        }
+        self.failures.push(CommitFollowupFailure {
+            phase,
+            detail: error.to_string(),
+        });
+        Ok(())
+    }
+}
+
+/// Bundle I/O, durable-store access, snapshot resolution, or scheduler
+/// errors. The reporting surface keeps scheduler errors after a confirmed
+/// commit separate.
 #[derive(Debug)]
 pub enum CommitSurfaceError {
     /// Filesystem or path access failed.
@@ -300,15 +360,48 @@ pub fn commit_scheduler_ports(slot: &ProjectSlot) -> SchedulerPorts {
 /// collecting the resulting receipts.
 ///
 /// # Errors
-/// [`CommitSurfaceError`] for failures that precede any typed commit
-/// observation (bundle/store/snapshot/scheduler transport). Commit-side
-/// rejections are *outcomes*, not errors.
-#[allow(clippy::too_many_lines)] // one linear pass — each early return is a distinct typed receipt path, splitting would scatter the commit→render ordering
+/// [`CommitSurfaceError`] on bundle/store/snapshot or scheduler failure.
+/// This legacy entry point short-circuits on a scheduler error even
+/// after the provider commits. Use [`run_commit_surface_report`] to
+/// preserve the confirmed commit receipt in that case.
 pub fn run_commit_surface(
     request: &CommitSurfaceRequest,
     jobs: &JobSystem,
     slot: &ProjectSlot,
 ) -> Result<CommitSurfaceOutcome, CommitSurfaceError> {
+    run_commit_surface_inner(request, jobs, slot, Followups::default()).map(|report| report.outcome)
+}
+
+/// Runs the same commit surface while preserving a confirmed Git commit
+/// and its OID when a subsequent scheduler operation fails. An explicit
+/// push remains after the `OnCommit` attempt and requires a confirmed commit.
+///
+/// # Errors
+/// [`CommitSurfaceError`] for bundle/store access, committed-snapshot
+/// resolution or scheduler failure without a confirmed commit.
+pub fn run_commit_surface_report(
+    request: &CommitSurfaceRequest,
+    jobs: &JobSystem,
+    slot: &ProjectSlot,
+) -> Result<CommitSurfaceReport, CommitSurfaceError> {
+    run_commit_surface_inner(
+        request,
+        jobs,
+        slot,
+        Followups {
+            preserve_commit: true,
+            ..Followups::default()
+        },
+    )
+}
+
+#[allow(clippy::too_many_lines)] // model the commit→render ordering across both receipt surfaces
+fn run_commit_surface_inner(
+    request: &CommitSurfaceRequest,
+    jobs: &JobSystem,
+    slot: &ProjectSlot,
+    mut followups: Followups,
+) -> Result<CommitSurfaceReport, CommitSurfaceError> {
     let cancel = VcsCancel::new();
     let root = ProjectPath::new(request.bundle.to_string_lossy().into_owned())
         .map_err(|e| CommitSurfaceError::Io(format!("invalid project path: {e}")))?;
@@ -331,6 +424,7 @@ pub fn run_commit_surface(
                     triggers: vec![observation],
                     ..CommitSurfaceOutcome::default()
                 },
+                followups,
             );
         }
         Err(error) => {
@@ -341,6 +435,7 @@ pub fn run_commit_surface(
                     triggers: vec![observation],
                     ..CommitSurfaceOutcome::default()
                 },
+                followups,
             );
         }
     };
@@ -355,6 +450,7 @@ pub fn run_commit_surface(
                     triggers: vec![observation],
                     ..CommitSurfaceOutcome::default()
                 },
+                followups,
             );
         }
     };
@@ -422,7 +518,7 @@ pub fn run_commit_surface(
             )?],
             ..CommitSurfaceOutcome::default()
         };
-        return finish(jobs, outcome);
+        return finish(jobs, outcome, followups);
     }
 
     let branch = match current_branch(&info) {
@@ -437,7 +533,7 @@ pub fn run_commit_surface(
                 )?],
                 ..CommitSurfaceOutcome::default()
             };
-            return finish(jobs, outcome);
+            return finish(jobs, outcome, followups);
         }
     };
 
@@ -454,7 +550,7 @@ pub fn run_commit_surface(
                 )?],
                 ..CommitSurfaceOutcome::default()
             };
-            return finish(jobs, outcome);
+            return finish(jobs, outcome, followups);
         }
     };
     let staged_generation = provider
@@ -494,9 +590,9 @@ pub fn run_commit_surface(
                 },
                 "unsupported",
             )?];
-            return finish(jobs, outcome);
+            return finish(jobs, outcome, followups);
         }
-        CommitOutcome::NothingToCommit => return finish(jobs, outcome),
+        CommitOutcome::NothingToCommit => return finish(jobs, outcome, followups),
         other => {
             outcome.triggers = vec![submit_event(
                 jobs,
@@ -505,7 +601,7 @@ pub fn run_commit_surface(
                 },
                 "provider-failed",
             )?];
-            return finish(jobs, outcome);
+            return finish(jobs, outcome, followups);
         }
     }
 
@@ -538,26 +634,36 @@ pub fn run_commit_surface(
             project,
         },
     };
-    outcome.triggers.push(submit_event(
+    match submit_event(
         jobs,
         CommitEvent::Committed(Box::new(render_receipt)),
         "committed",
-    )?);
+    ) {
+        Ok(observation) => outcome.triggers.push(observation),
+        Err(error) => followups.record(&outcome, CommitFollowupPhase::OnCommitReport, error)?,
+    }
 
     if let Some(remote) = &request.remote
         && let Err(detail) = push_commit(&provider, remote, &branch, &commit_oid, &cancel)
     {
-        outcome.triggers.push(submit_event(
+        match submit_event(
             jobs,
             CommitEvent::PushFailed {
-                commit_locator: commit_oid.clone(),
-                detail,
+                commit_locator: commit_oid,
+                detail: detail.clone(),
             },
             "push-failed",
-        )?);
+        ) {
+            Ok(observation) => outcome.triggers.push(observation),
+            Err(error) => followups.record(
+                &outcome,
+                CommitFollowupPhase::PushFailureReport,
+                CommitSurfaceError::Scheduler(format!("{detail}; {error}")),
+            )?,
+        }
     }
 
-    finish(jobs, outcome)
+    finish(jobs, outcome, followups)
 }
 
 // ---------------------------------------------------------------------------
@@ -696,25 +802,35 @@ fn submit_event(
 fn finish(
     jobs: &JobSystem,
     mut outcome: CommitSurfaceOutcome,
-) -> Result<CommitSurfaceOutcome, CommitSurfaceError> {
+    mut followups: Followups,
+) -> Result<CommitSurfaceReport, CommitSurfaceError> {
     if let Some(key) = outcome.triggers.iter().find_map(|t| t.job_key.clone())
         && let Some(view) = jobs.scheduler().wait_terminal(&key, JOB_WAIT)
     {
         outcome.job = Some(view);
-        outcome.job_receipts = jobs
-            .scheduler()
-            .job_receipts(&key)
-            .map_err(|e| CommitSurfaceError::Scheduler(format!("receipts unavailable: {e:?}")))?
-            .iter()
-            .map(|r| format!("{r:?}"))
-            .collect();
+        match jobs.scheduler().job_receipts(&key) {
+            Ok(receipts) => {
+                outcome.job_receipts = receipts.iter().map(|r| format!("{r:?}")).collect();
+            }
+            Err(error) => followups.record(
+                &outcome,
+                CommitFollowupPhase::JobReceipts,
+                CommitSurfaceError::Scheduler(format!("receipts unavailable: {error:?}")),
+            )?,
+        }
     }
-    outcome.external_receipts = jobs
-        .scheduler()
-        .external_receipts()
-        .map_err(|e| CommitSurfaceError::Scheduler(format!("receipts unavailable: {e:?}")))?
-        .iter()
-        .map(|r| format!("{r:?}"))
-        .collect();
-    Ok(outcome)
+    match jobs.scheduler().external_receipts() {
+        Ok(receipts) => {
+            outcome.external_receipts = receipts.iter().map(|r| format!("{r:?}")).collect();
+        }
+        Err(error) => followups.record(
+            &outcome,
+            CommitFollowupPhase::ExternalReceipts,
+            CommitSurfaceError::Scheduler(format!("receipts unavailable: {error:?}")),
+        )?,
+    }
+    Ok(CommitSurfaceReport {
+        outcome,
+        followup_failures: followups.failures,
+    })
 }
