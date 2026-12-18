@@ -18,6 +18,7 @@ pub mod handoff;
 pub mod input;
 pub mod journal;
 pub mod media_probe;
+pub mod midi_stage;
 pub mod mock;
 pub mod monitor;
 pub mod ops;
