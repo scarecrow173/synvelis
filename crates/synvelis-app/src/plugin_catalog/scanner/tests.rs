@@ -330,51 +330,16 @@ fn actual_rf_preflight_marks_missing_runner_unavailable_without_a_fixture_launch
 #[cfg(target_os = "linux")]
 mod controlled_linux {
     use super::{
-        ApprovedScanGrant, ArtifactSha256, AtomicBool, Duration, ExplicitPluginArtifact, Instant,
-        PathBuf, PluginArtifactFormat, PluginCatalog, ScanAdapters, ScanObservation, ScanStatus,
+        AtomicBool, Duration, ExplicitPluginArtifact, Instant, PluginArtifactFormat, PluginCatalog,
+        ScanAdapters, ScanObservation, ScanStatus,
     };
-
-    fn proof_path(variable: &str, name: &str) -> PathBuf {
-        let raw = std::env::var_os(variable).unwrap_or_else(|| panic!("missing {variable}"));
-        let path = PathBuf::from(raw).canonicalize().unwrap();
-        assert_eq!(
-            path.file_name().and_then(std::ffi::OsStr::to_str),
-            Some(name)
-        );
-        path
-    }
-
-    fn proof_digest(variable: &str) -> ArtifactSha256 {
-        ArtifactSha256::new(
-            std::env::var(variable).unwrap_or_else(|_| panic!("missing {variable}")),
-        )
-        .unwrap()
-    }
+    use crate::plugin_catalog::scanner::controlled_fixture::ControlledFixture;
 
     fn check(format: PluginArtifactFormat, gain_id: &str, gain_features: &[&str]) {
-        // Opt-in only. The verifier provisions exact outputs and independent
-        // hashes of the two tracked Ruviform fixture packages, not arbitrary
-        // plugins, paths discovered on the host, or a fallback runner.
-        let abi = format.as_str();
-        let prefix = format!("SV1047_RF_{}", abi.to_ascii_uppercase());
-        let module = proof_path(
-            &format!("{prefix}_MODULE"),
-            &format!("libruviform_plugin_test_{abi}.so"),
-        );
-        let runner = proof_path(
-            &format!("{prefix}_RUNNER"),
-            &format!("ruviform-plugin-{abi}-artifact-runner"),
-        );
-        let module_sha = proof_digest(&format!("{prefix}_MODULE_SHA256"));
-        let runner_sha = proof_digest(&format!("{prefix}_RUNNER_SHA256"));
-        let grant = ApprovedScanGrant::new(
-            format,
-            module.clone(),
-            module_sha.clone(),
-            runner,
-            runner_sha,
-        )
-        .unwrap();
+        let fixture = ControlledFixture::from_build_receipt(format);
+        let module = fixture.module().to_owned();
+        let module_sha = fixture.module_digest().clone();
+        let grant = fixture.grant(&module);
         let revision = grant.adapter_revision();
         let mut adapters = ScanAdapters::default();
         match format {
