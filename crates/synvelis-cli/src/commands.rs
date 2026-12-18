@@ -110,7 +110,11 @@ pub fn run(args: &Args) -> Result<CommandResult, CliError> {
             let probe = load_saved_project(args)?;
             crate::native_smf::preview(&probe, *selection, *origin, *sample_rate, input.lock())
         }
-        Command::PreviewSmfNote { source, onset } => preview_smf_note(args, *source, *onset),
+        Command::PreviewSmfNote {
+            source,
+            onset,
+            candidate,
+        } => preview_smf_note(args, *source, *onset, *candidate),
         Command::Render { output } => render(args, output),
         Command::VcsCommit {
             message,
@@ -405,6 +409,7 @@ fn preview_smf_note(
     args: &Args,
     source: synvelis_project::SourceId,
     onset: synvelis_project::smf::SmfNoteOccurrence,
+    candidate: Option<crate::args::SmfVelocityArgs>,
 ) -> Result<CommandResult, CliError> {
     use synvelis_project::smf::SmfNoteBindingError;
 
@@ -422,7 +427,7 @@ fn preview_smf_note(
             }
             _ => CliError::InvalidInput(error.to_string()),
         })?;
-    let report = json!({
+    let mut report = json!({
         "operation": "preview-smf-note",
         "project_id": project.project_id,
         "saved_head": saved.head,
@@ -439,11 +444,62 @@ fn preview_smf_note(
         "native_start_tick": binding.spec.start.value(),
         "native_len_tick": binding.spec.len.value(),
     });
+    if let Some(candidate) = candidate {
+        report["velocity_preview"] = preview_smf_velocity(project, &binding, candidate)?;
+    }
     let human = format!("Original SMF note preview (no edit or playback):\n{report:#}\n");
     let mut envelope = CliEnvelope::bare(EnvelopeStatus::Completed);
     envelope.project_revision = Some(saved.revision.0);
     envelope.result = Some(report);
     Ok(result(envelope, 0, Some(human)))
+}
+
+fn preview_smf_velocity(
+    project: &synvelis_project::Project,
+    binding: &synvelis_project::smf::SmfNoteBinding,
+    candidate: crate::args::SmfVelocityArgs,
+) -> Result<Value, CliError> {
+    use synvelis_player::{EngineConfig, preview_smf_clip_velocity};
+
+    let preview = preview_smf_clip_velocity(
+        project,
+        EngineConfig {
+            sample_rate: candidate.sample_rate.get(),
+            channels: 2,
+            block_frames: 128,
+        },
+        candidate.clip,
+        binding,
+        candidate.velocity,
+    )
+    .map_err(|error| CliError::InvalidInput(error.to_string()))?;
+    if preview.baseline_events.len() != preview.candidate_events.len() {
+        return Err(CliError::Internal(
+            "velocity preview changed the wire event count".into(),
+        ));
+    }
+    let changed_count = preview
+        .baseline_events
+        .iter()
+        .zip(&preview.candidate_events)
+        .filter(|(original, changed)| original != changed)
+        .count();
+    if changed_count != usize::from(preview.binding.spec.velocity != candidate.velocity) {
+        return Err(CliError::Internal(
+            "velocity preview did not isolate the target wire event".into(),
+        ));
+    }
+    Ok(json!({
+        "clip_id": preview.clip,
+        "sample_rate": preview.engine.sample_rate,
+        "original_velocity": preview.binding.spec.velocity,
+        "candidate_velocity": preview.candidate_velocity,
+        "note_on_frame": preview.note_on_frame,
+        "note_off_frame": preview.note_off_frame,
+        "event_count": preview.baseline_events.len(),
+        "changed_event_count": changed_count,
+        "rendered_or_dispatched": false,
+    }))
 }
 
 fn load_saved_project(args: &Args) -> Result<ProjectController, CliError> {

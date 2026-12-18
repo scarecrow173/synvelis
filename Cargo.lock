@@ -6667,6 +6667,7 @@ dependencies = [
  "serde_json",
  "synvelis-automation",
  "synvelis-gateway",
+ "synvelis-player",
  "synvelis-project",
  "synvelis-script",
  "synvelis-script-luau",

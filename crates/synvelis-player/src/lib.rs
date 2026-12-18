@@ -74,7 +74,10 @@ pub use lowering::{
     ClipWindow, CompSkipReason, EngineConfig, FadeDirection, FadeWindow, Lowered, NodeContent,
     OverlapSide, PlaybackBinding, SkippedPlayback,
 };
-pub use midi::{MidiCompileError, compile_midi_events};
+pub use midi::{
+    MidiCompileError, SmfClipVelocityPreview, SmfClipVelocityPreviewError, compile_midi_events,
+    preview_smf_clip_velocity,
+};
 pub use monitor::{
     LatencyBasis, LatencyComponent, LatencyQuality, LatencyReport, LatencyResolution,
     LatencyResolutionBasis, LowLatencyMonitor, LowLatencyReadiness, LowLatencyReason,

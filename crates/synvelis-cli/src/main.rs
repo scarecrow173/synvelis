@@ -83,6 +83,9 @@ COMMANDS:
                                    Identify an original PPQN SMF Note On in the
                                    saved project. Track/record indices start at
                                    zero; includes meta/SysEx records. No write.
+                    [--clip <id> --velocity <1..127> [--sample-rate <Hz>]]
+                                   Compare that note's wire velocity in one clip
+                                   (48 kHz default). No dispatch or render.
     render --project <path> --output <path>
                                    Render media (provider not wired —
                                    fails closed Unsupported)
