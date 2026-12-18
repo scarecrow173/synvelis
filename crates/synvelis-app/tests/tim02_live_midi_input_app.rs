@@ -765,3 +765,295 @@ fn deferred_monitor_prefix_is_not_recorded_on_second_read() {
     );
     assert_eq!(recorded.events.last().unwrap().ordinal, 10);
 }
+
+fn prepare_one_take(fx: &mut Fixture) -> synvelis_app::midi_input::PreparedMidiTake {
+    let arm = punch(fx, 4);
+    fx.app.start_live_midi_stage(fx.instrument, arm).unwrap();
+    fx.port.push(timed(291, note_on(67)));
+    let before = fx.reads.get();
+    fx.app.ui_pump();
+    let sealed = fx.app.prepare_live_midi_take().unwrap().unwrap();
+    assert_eq!(fx.reads.get(), before + 1);
+    sealed
+}
+
+#[test]
+fn live_midi_capture_finalizes_once_and_roundtrips_the_take() {
+    use synvelis_app::midi_input::MidiTakeCommitError;
+    use synvelis_project::{DirectoryBundleStore, ProjectStore, SCHEMA_VERSION};
+
+    let mut fx = fixture();
+    let bundle = scratch("midi-take").join("bundle");
+    let mut store = DirectoryBundleStore::create(&bundle).unwrap();
+    fx.app
+        .workspace_mut()
+        .session_mut()
+        .controller_mut()
+        .save(&mut store)
+        .unwrap();
+    let old_head = store.head().unwrap();
+    let before = fx.app.workspace().session().controller().live().clone();
+    let original_revision = fx.app.workspace().session().revision();
+    let sealed = prepare_one_take(&mut fx);
+    // A later delivery through the same live subscription is not part of the sealed request.
+    fx.port.push(timed(292, note_on(68)));
+    fx.app.ui_pump();
+    assert_eq!(fx.app.workspace().session().controller().live(), &before);
+
+    let receipt = fx.app.commit_live_midi_take(&sealed).unwrap();
+    assert_eq!(receipt.session_id, sealed.session_id());
+    assert_eq!(receipt.lane_id, fx.lane);
+    let session = fx.app.workspace().session();
+    assert_eq!(session.revision().0, original_revision.0 + 1);
+    assert_eq!(store.head().unwrap(), old_head);
+    let p = session.controller().live();
+    assert_eq!(p.sources, before.sources);
+    assert_eq!(p.assets, before.assets);
+    assert_eq!(p.clips, before.clips);
+    assert_eq!(p.recording.takes, before.recording.takes);
+    assert_eq!(
+        p.recording.applied_commits,
+        before.recording.applied_commits
+    );
+    let take = p.recording.midi_takes[&receipt.take_id].clone();
+    assert_eq!(take.receipt, receipt);
+    assert_eq!(take.capture_v1.events.len(), 1);
+    let event = take.capture_v1.events[0];
+    assert_eq!(
+        event.original().unwrap(),
+        (timed(291, note_on(67)).stamp, note_on(67))
+    );
+    assert_eq!(event.frame.value(), 35);
+
+    assert_eq!(fx.app.commit_live_midi_take(&sealed).unwrap(), receipt);
+    assert_eq!(
+        fx.app.workspace().session().revision().0,
+        original_revision.0 + 1
+    );
+    assert!(fx.app.workspace_mut().session_mut().undo().unwrap());
+    assert_eq!(fx.app.workspace().session().controller().live(), &before);
+    assert!(matches!(
+        fx.app.commit_live_midi_take(&sealed),
+        Err(MidiTakeCommitError::Stale)
+    ));
+    assert!(fx.app.workspace_mut().session_mut().redo().unwrap());
+    let saved = fx
+        .app
+        .workspace_mut()
+        .session_mut()
+        .controller_mut()
+        .save(&mut store)
+        .unwrap();
+    let serialized: serde_json::Value =
+        serde_json::from_slice(&store.read_snapshot(&saved.head).unwrap()).unwrap();
+    assert_eq!(SCHEMA_VERSION, 22);
+    assert_eq!(serialized["schema_version"], 22);
+
+    let store = DirectoryBundleStore::open_existing(&bundle).unwrap();
+    let mut reopened = fixture();
+    reopened
+        .app
+        .workspace_mut()
+        .session_mut()
+        .controller_mut()
+        .load(&store)
+        .unwrap();
+    let reopened_revision = reopened.app.workspace().session().revision();
+    assert_eq!(
+        reopened
+            .app
+            .workspace()
+            .session()
+            .controller()
+            .live()
+            .recording
+            .midi_takes[&receipt.take_id],
+        take
+    );
+    assert_eq!(
+        reopened.app.commit_live_midi_take(&sealed).unwrap(),
+        receipt
+    );
+    assert_eq!(
+        reopened.app.workspace().session().revision(),
+        reopened_revision
+    );
+
+    assert_midi_take_receipt_conflict(&mut reopened, &sealed, receipt, serialized);
+}
+
+fn assert_midi_take_receipt_conflict(
+    reopened: &mut Fixture,
+    sealed: &synvelis_app::midi_input::PreparedMidiTake,
+    receipt: synvelis_project::recorded_midi::RecordedMidiReceipt,
+    mut serialized: serde_json::Value,
+) {
+    use synvelis_app::midi_input::MidiTakeCommitError;
+    use synvelis_project::{InMemoryStore, ProjectStore};
+
+    // A valid but different canonical note payload under the same project and
+    // session is a receipt conflict, not a write or a no-op success.
+    let reopened_revision = reopened.app.workspace().session().revision();
+    serialized["project"]["recording"]["midi_takes"][receipt.take_id.to_tagged()]["capture_v1"]["events"]
+        [0]["message"]["velocity"] = serde_json::json!(0);
+    let mut changed = InMemoryStore::new();
+    let project = reopened
+        .app
+        .workspace()
+        .session()
+        .controller()
+        .live()
+        .project_id;
+    changed
+        .save(
+            &project.to_tagged(),
+            reopened_revision,
+            &serde_json::to_vec(&serialized).unwrap(),
+        )
+        .unwrap();
+    reopened
+        .app
+        .workspace_mut()
+        .session_mut()
+        .controller_mut()
+        .load(&changed)
+        .unwrap();
+    assert!(matches!(
+        reopened.app.commit_live_midi_take(sealed),
+        Err(MidiTakeCommitError::Conflict)
+    ));
+    assert_eq!(
+        reopened.app.workspace().session().revision(),
+        reopened_revision
+    );
+}
+
+#[test]
+fn live_midi_capture_rejects_stale_handoff_without_adoption() {
+    use synvelis_app::midi_input::MidiTakeCommitError;
+
+    let mut fx = fixture();
+    let prepared = prepare_one_take(&mut fx);
+    let mut other = fixture();
+    assert!(matches!(
+        other.app.commit_live_midi_take(&prepared),
+        Err(MidiTakeCommitError::Stale)
+    ));
+    let revision = fx.app.workspace().session().revision();
+    let lane = fx.lane;
+    fx.app
+        .workspace_mut()
+        .session_mut()
+        .apply(ProjectOp::RemoveLane { lane_id: lane }, revision)
+        .unwrap();
+    let controller = fx.app.workspace().session().controller();
+    let expected = controller.live().clone();
+    let expected_revision = controller.live_revision();
+    assert!(matches!(
+        fx.app.commit_live_midi_take(&prepared),
+        Err(MidiTakeCommitError::Stale)
+    ));
+    let controller = fx.app.workspace().session().controller();
+    assert_eq!(controller.live(), &expected);
+    assert_eq!(controller.live_revision(), expected_revision);
+    assert_eq!(controller.live().recording.midi_takes.len(), 0);
+}
+
+#[test]
+fn live_midi_capture_rejects_clock_faults_and_never_registers_unarmed_or_empty() {
+    use ruviform_media_core::MapRejection;
+    use synvelis_app::midi_input::{MidiStageError, MidiTakeCommitError};
+
+    let mut fx = fixture();
+    let before = fx.app.workspace().session().controller().live().clone();
+    let baseline = fx.app.workspace().session().revision();
+    let arm = punch(&fx, 4);
+    fx.port.push(timed(291, note_on(67)));
+    fx.app.ui_pump();
+    assert!(matches!(
+        fx.app.prepare_live_midi_take(),
+        Err(MidiTakeCommitError::Stage(MidiStageError::NotStarted))
+    ));
+    let invalid = synvelis_app::midi_input::MidiPunch {
+        engine_origin: EngineFrame::new(ClockEpochId::new(9), 256),
+        ..arm
+    };
+    assert_eq!(
+        fx.app.start_live_midi_stage(fx.instrument, invalid),
+        Err(MidiStageError::Clock(MapRejection::EpochMismatch))
+    );
+    fx.app.start_live_midi_stage(fx.instrument, arm).unwrap();
+    fx.app.ui_pump();
+    assert!(fx.app.prepare_live_midi_take().unwrap().is_none());
+
+    let wrong_base = {
+        let mut value = timed(291, note_on(67));
+        value.stamp.base = TimeBase::sample_rate(96_000).unwrap();
+        value
+    };
+    for (event, rejection) in [
+        (wrong_base, MapRejection::BaseMismatch),
+        (timed(u64::MAX, note_on(67)), MapRejection::Overflow),
+    ] {
+        fx.app.start_live_midi_stage(fx.instrument, arm).unwrap();
+        fx.port.push(event);
+        fx.app.ui_pump();
+        assert!(matches!(fx.app.prepare_live_midi_take(),
+            Err(MidiTakeCommitError::Stage(MidiStageError::Clock(reason))) if reason == rejection));
+    }
+    assert_eq!(fx.app.workspace().session().revision(), baseline);
+    assert_eq!(fx.app.workspace().session().controller().live(), &before);
+}
+
+#[test]
+fn live_midi_capture_app_subscription_routes_once() {
+    use synvelis_app::midi_input::{MidiStageError, MidiTakeCommitError};
+    use synvelis_project::{DirectoryBundleStore, ProjectStore};
+
+    let mut fx = fixture();
+    let box_dir = scratch("unarmed-live-midi").join("bundle");
+    let mut store = DirectoryBundleStore::create(&box_dir).unwrap();
+    fx.app
+        .workspace_mut()
+        .session_mut()
+        .controller_mut()
+        .save(&mut store)
+        .unwrap();
+    let head = store.head().unwrap();
+    let ctrl = fx.app.workspace().session().controller();
+    let before = ctrl.live().clone();
+    let revision = ctrl.live_revision();
+    let undo = ctrl.history_states().count();
+    let arm = punch(&fx, 4);
+
+    fx.engine.run(1, PumpPolicy::Every(1)).unwrap();
+    // The virtual App's ordinary transport API shares the non-playing
+    // state for Pause and Stop. Do not call the distinct L1 boundary
+    // transport surface: this fixture is a virtual L0 instrument.
+    for playing in [false, true, false] {
+        fx.app.transport_set(playing);
+        fx.engine.run(1, PumpPolicy::Every(1)).unwrap();
+        fx.port.push(timed(291, note_on(67)));
+        let before_reads = fx.reads.get();
+        fx.app.ui_pump();
+        assert_eq!(fx.reads.get(), before_reads + 1);
+        assert!(matches!(
+            fx.app.prepare_live_midi_take(),
+            Err(MidiTakeCommitError::Stage(MidiStageError::NotStarted))
+        ));
+    }
+    // Neither an explicitly staged-but-failed capture nor running transport
+    // without Arm is allowed to edit, create a receipt or advance HEAD.
+    fx.app.start_live_midi_stage(fx.instrument, arm).unwrap();
+    fx.port.inject_dropped(1);
+    fx.app.ui_pump();
+    assert!(matches!(
+        fx.app.prepare_live_midi_take(),
+        Err(MidiTakeCommitError::Stage(MidiStageError::Dropped))
+    ));
+    let ctrl = fx.app.workspace().session().controller();
+    assert_eq!(ctrl.live(), &before);
+    assert_eq!(ctrl.live_revision(), revision);
+    assert_eq!(ctrl.history_states().count(), undo);
+    assert_eq!(store.head().unwrap(), head);
+}

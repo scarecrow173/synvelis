@@ -9,7 +9,9 @@
 //! stale generationが app layer経由で backendや channelを生かし続けることは
 //! ない。
 
+mod persist;
 mod staging;
+pub use persist::{MidiTakeCommitError, PreparedMidiTake};
 use staging::{ActiveStage, ObservedRead};
 use std::collections::BTreeMap;
 pub use synvelis_recording::midi_stage::{MidiPunch, MidiStageError, StagedMidiInput};

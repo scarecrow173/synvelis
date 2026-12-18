@@ -10,7 +10,7 @@ use ruviform_media_core::{
 use synvelis_project::{LaneId, MusicalTick, Project, SessionFrame, SessionRange, TickTimeMapping};
 
 /// Maximum in-gate events in the first bounded, single-pass staging format.
-pub const MAX_STAGED_EVENTS: usize = 65_536;
+pub const MAX_STAGED_EVENTS: usize = synvelis_project::recorded_midi::MAX_RECORDED_MIDI_EVENTS;
 
 /// User-selected bounds: session zero is at the transport start, not at punch-in.
 #[derive(Clone, Copy, Debug)]
@@ -78,6 +78,8 @@ pub struct StagedMidiInput {
     pub anchor: ClockAnchor,
     /// Attached engine timebase when the stage started.
     pub frame_base: TimeBase,
+    /// Frozen half-open punch interval in relative session frames.
+    pub gate: SessionRange,
     /// Bounded in-gate events in original read order.
     pub events: Vec<StagedMidiEvent>,
     /// Number of otherwise valid events outside the half-open gate.
@@ -89,7 +91,7 @@ pub struct MidiInputStage {
     punch: MidiPunch,
     anchor: ClockAnchor,
     frame_base: TimeBase,
-    end: SessionFrame,
+    gate: SessionRange,
     schedule: GateSchedule,
     pieces: BoundedVec<CapturePiece>,
     events: Vec<StagedMidiEvent>,
@@ -141,11 +143,17 @@ impl MidiInputStage {
         };
         let start = to_frame(punch.transport_start)?;
         let stop = to_frame(punch.punch_out)?;
-        if to_frame(punch.punch_in)? >= stop {
+        let open = to_frame(punch.punch_in)?;
+        if open >= stop {
             return Err(MidiStageError::InvalidPlan);
         }
         let end = SessionFrame::new(stop.checked_sub(start).ok_or(MidiStageError::Overflow)?)
             .map_err(|_| MidiStageError::InvalidPlan)?;
+        let gate_start =
+            SessionFrame::new(open.checked_sub(start).ok_or(MidiStageError::Overflow)?)
+                .map_err(|_| MidiStageError::InvalidPlan)?;
+        let gate =
+            SessionRange::try_new(gate_start, end).map_err(|_| MidiStageError::InvalidPlan)?;
         let ticks: Vec<_> = project
             .tempo_map
             .tempo_events
@@ -177,7 +185,7 @@ impl MidiInputStage {
             punch,
             anchor,
             frame_base,
-            end,
+            gate,
             schedule,
             pieces: BoundedVec::with_capacity(1),
             events: Vec::with_capacity(punch.capacity),
@@ -249,7 +257,7 @@ impl MidiInputStage {
             .checked_sub(self.punch.engine_origin.frame())
         {
             let relative = i64::try_from(relative).map_err(|_| MidiStageError::Overflow)?;
-            if relative < self.end.value() {
+            if relative < self.gate.end().value() {
                 let frame = SessionFrame::new(relative).map_err(|_| MidiStageError::Overflow)?;
                 let next =
                     SessionFrame::new(relative.checked_add(1).ok_or(MidiStageError::Overflow)?)
@@ -291,6 +299,7 @@ impl MidiInputStage {
             punch: self.punch,
             anchor: self.anchor,
             frame_base: self.frame_base,
+            gate: self.gate,
             events: self.events,
             outside_gate: self.outside,
         })

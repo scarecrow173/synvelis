@@ -274,6 +274,7 @@ fn classify_recording(kind: ObjectKind, top: &str) -> FieldClass {
             "stream_id" | "pass_id" => FieldClass::Identity,
             _ => FieldClass::Modified,
         },
+        ObjectKind::RecordedMidiTake if top == "receipt" => FieldClass::Identity,
         ObjectKind::Take => match top {
             "session_id" | "pass_id" | "stream_id" | "lane_id" => FieldClass::Identity,
             _ => FieldClass::Modified,
@@ -965,6 +966,14 @@ impl DomainAdapter for RecordingAdapter {
             &rec_a.takes,
             no_range,
             false,
+        )?;
+        diff_map(
+            ctx,
+            ObjectKind::RecordedMidiTake,
+            &rec_b.midi_takes,
+            &rec_a.midi_takes,
+            no_range,
+            true,
         )?;
         diff_map(
             ctx,

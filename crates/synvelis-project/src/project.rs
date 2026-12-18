@@ -408,6 +408,9 @@ pub struct RecordingRegistry {
     pub segments: BTreeMap<CaptureSegmentId, CaptureSegment>,
     /// Takes by ID.
     pub takes: BTreeMap<TakeId, Take>,
+    /// Stamp-preserving MIDI Takes with no PCM backing source.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub midi_takes: BTreeMap<TakeId, crate::recorded_midi::RecordedMidiTake>,
     /// Applied recording commits by session ID. `#[serde(default)]`
     /// keeps snapshots written before VS-D loadable.
     #[serde(default)]
@@ -781,6 +784,7 @@ impl Project {
                 )));
             }
         }
+        self.validate_recorded_midi()?;
         let rec = &self.recording;
         for pass in rec.passes.values() {
             if !rec.sessions.contains_key(&pass.session_id) {
@@ -1126,6 +1130,7 @@ impl Project {
         fold!(max, self.recording.streams);
         fold!(max, self.recording.segments);
         fold!(max, self.recording.takes);
+        fold!(max, self.recording.midi_takes);
         fold!(max, self.comp.take_groups);
         fold!(max, self.comp.comps);
         fold!(max, self.comp.regions);

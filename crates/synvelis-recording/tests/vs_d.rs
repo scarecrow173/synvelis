@@ -865,6 +865,29 @@ fn vs_d_save_reload_integrity() {
     let before = serde_json::to_value(c.live()).unwrap();
     let after = serde_json::to_value(c2.live()).unwrap();
     assert_eq!(before, after, "project snapshot roundtrip");
+    // A v21 snapshot genuinely containing PCM recording entities keeps
+    // exactly the same project body through the v22 MIDI Take migration.
+    let saved = c.saved().unwrap();
+    let mut document: serde_json::Value =
+        serde_json::from_slice(&store.read_snapshot(&saved.head).unwrap()).unwrap();
+    assert!(document["project"]["recording"].get("midi_takes").is_none());
+    document["schema_version"] = serde_json::json!(21);
+    let mut legacy = InMemoryStore::new();
+    legacy
+        .save(
+            &c.live().project_id.to_tagged(),
+            c.live_revision(),
+            &serde_json::to_vec(&document).unwrap(),
+        )
+        .unwrap();
+    let mut migrated = ProjectController::new(
+        Project::new(ProjectId::new(0), "legacy"),
+        Box::new(CounterIdGenerator::new(1)),
+    );
+    migrated.load(&legacy).unwrap();
+    assert!(migrated.live().recording.midi_takes.is_empty());
+    assert_eq!(migrated.live(), c.live());
+
     // session/source/take/clip/placement + registry が永続化。
     let p = c2.live();
     assert_eq!(

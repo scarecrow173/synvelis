@@ -381,6 +381,12 @@ fn recording_objects(project: &Project, out: &mut BTreeSet<SemanticObjectRef>) {
     ins_map!(
         out,
         pid,
+        ObjectKind::RecordedMidiTake,
+        project.recording.midi_takes
+    );
+    ins_map!(
+        out,
+        pid,
         ObjectKind::AppliedCommit,
         project.recording.applied_commits
     );
@@ -643,6 +649,7 @@ fn canonical_keyed_entity_value(
             keyed_value!(project.recording.segments, CaptureSegmentId, object)
         }
         ObjectKind::Take => keyed_value!(project.recording.takes, TakeId, object),
+        ObjectKind::RecordedMidiTake => keyed_value!(project.recording.midi_takes, TakeId, object),
         ObjectKind::AppliedCommit => {
             keyed_value!(
                 project.recording.applied_commits,

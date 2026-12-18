@@ -35,6 +35,7 @@ pub mod probe_trace;
 pub mod project;
 pub mod range;
 pub mod recipe_eligibility;
+pub mod recorded_midi;
 pub mod recording_data;
 pub mod relation;
 pub mod render_input;
