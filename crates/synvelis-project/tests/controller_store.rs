@@ -60,6 +60,163 @@ fn apply_advances_revision_and_is_atomic() {
     assert!(c.live().lanes.is_empty());
 }
 
+fn routing_connection_fixture() -> (ProjectController, RoutingConnection, SemanticPortId) {
+    let mut c = controller();
+    c.apply(cmd(
+        &c,
+        ProjectOp::AddTrack {
+            name: "track".into(),
+        },
+    ))
+    .unwrap();
+    let track_id = *c.live().tracks.keys().next().unwrap();
+    c.apply(cmd(&c, ProjectOp::AddTrackStrip { track_id }))
+        .unwrap();
+    let existing = c
+        .live()
+        .routing
+        .connections
+        .values()
+        .next()
+        .unwrap()
+        .clone();
+    c.apply(cmd(
+        &c,
+        ProjectOp::AddBus {
+            kind: BusKind::Return,
+            name: "return".into(),
+        },
+    ))
+    .unwrap();
+    let bus = c
+        .live()
+        .routing
+        .buses
+        .values()
+        .find(|bus| bus.kind == BusKind::Return)
+        .unwrap();
+    let input = c.live().routing.strips[&bus.strip]
+        .port_ids
+        .iter()
+        .copied()
+        .find(|id| c.live().routing.ports[id].direction == PortDirection::Input)
+        .unwrap();
+    (c, existing, input)
+}
+
+fn add_main(source: SemanticPortId, destination: SemanticPortId) -> ProjectOp {
+    ProjectOp::AddConnection {
+        source,
+        destination,
+        kind: ConnectionKind::Main,
+        channel_map: None,
+    }
+}
+
+#[test]
+fn direct_duplicate_connection_leaves_the_snapshot_watermark_and_bytes_unchanged() {
+    let (mut c, edge, return_input) = routing_connection_fixture();
+    c.apply(cmd(
+        &c,
+        ProjectOp::SetProjectName {
+            name: "future name".into(),
+        },
+    ))
+    .unwrap();
+    assert!(c.undo().unwrap()); // keep real Redo content present during the rejection
+    let reservation = c.draw_raw_id(); // an explicit reservation made before the command
+    let next_raw = c.peek_raw_id();
+    assert_eq!(next_raw, reservation + 1);
+    let mut store = InMemoryStore::new();
+    let saved = c.save(&mut store).unwrap();
+    let before = store.read_snapshot(&saved.head).unwrap();
+    let live = c.live().clone();
+    let history: Vec<_> = c.history_states().cloned().collect();
+    let revision = c.live_revision();
+
+    let operation = add_main(edge.source, edge.destination);
+    let error = Error::Validation(format!(
+        "duplicate connection {} -> {}",
+        edge.source, edge.destination
+    ));
+    assert_eq!(c.apply(cmd(&c, operation)), Err(error));
+    assert_eq!(c.live(), &live);
+    assert_eq!(c.live_revision(), revision);
+    assert_eq!(c.saved(), Some(&saved));
+    assert_eq!(c.history_states().cloned().collect::<Vec<_>>(), history);
+    assert_eq!(
+        c.snapshot_id_watermark(),
+        next_raw,
+        "a rejected edge must not consume an ID"
+    );
+    assert_eq!(c.save(&mut store).unwrap(), saved);
+    assert_eq!(store.read_snapshot(&saved.head).unwrap(), before);
+
+    c.apply(cmd(&c, add_main(edge.source, return_input)))
+        .unwrap();
+    let issued = RoutingConnectionId::new(next_raw);
+    assert_eq!(
+        c.live().routing.connections[&issued].destination,
+        return_input
+    );
+}
+
+#[test]
+fn composite_can_add_a_replacement_before_removing_the_previous_edge() {
+    let (mut c, edge, _) = routing_connection_fixture();
+    let next_raw = c.peek_raw_id();
+    let revision = c.live_revision();
+    let before = c.live().clone();
+    c.apply(cmd(
+        &c,
+        ProjectOp::Composite {
+            ops: vec![
+                add_main(edge.source, edge.destination),
+                ProjectOp::RemoveConnection {
+                    connection_id: edge.id,
+                },
+            ],
+        },
+    ))
+    .unwrap();
+    assert_eq!(c.live_revision().0, revision.0 + 1);
+    assert!(!c.live().routing.connections.contains_key(&edge.id));
+    assert_eq!(
+        c.live().routing.connections[&RoutingConnectionId::new(next_raw)].destination,
+        edge.destination
+    );
+    assert!(c.undo().unwrap());
+    assert_eq!(c.live(), &before);
+}
+
+#[test]
+fn main_connection_can_share_endpoints_with_parallel_sends() {
+    let (mut c, edge, return_input) = routing_connection_fixture();
+    for tap in [SendTap::PostFader, SendTap::PreFader] {
+        c.apply(cmd(
+            &c,
+            ProjectOp::AddSend {
+                source: edge.source,
+                destination: return_input,
+                tap,
+                gain_target: None,
+            },
+        ))
+        .unwrap();
+    }
+    c.apply(cmd(&c, add_main(edge.source, return_input)))
+        .unwrap();
+    assert_eq!(
+        c.live()
+            .routing
+            .connections
+            .values()
+            .filter(|conn| { conn.source == edge.source && conn.destination == return_input })
+            .count(),
+        3
+    );
+}
+
 #[test]
 fn undo_redo_issue_new_revisions_and_keep_saved_intact() {
     let mut c = controller();

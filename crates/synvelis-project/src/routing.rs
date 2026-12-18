@@ -155,6 +155,25 @@ impl RoutingModel {
             .find(|s| s.owner == StripOwner::Track(track_id))
     }
 
+    /// Refuses a redundant standalone main/sidechain connection before
+    /// it draws a stable ID. The persisted model is indexed by connection
+    /// ID, so this is a short-circuit scan without a second index.
+    pub(crate) fn check_new_non_send_endpoints(
+        &self,
+        source: SemanticPortId,
+        destination: SemanticPortId,
+    ) -> Result<(), Error> {
+        let pair = (source, destination);
+        if self
+            .connections
+            .values()
+            .any(|connection| connection.unique_endpoint_pair() == Some(pair))
+        {
+            return Err(duplicate_connection_error(pair));
+        }
+        Ok(())
+    }
+
     /// Validates the whole model against the project — the routing part
     /// of the load/apply oracle.
     ///
@@ -464,13 +483,10 @@ impl RoutingModel {
                     conn.id
                 )));
             }
-            if !matches!(conn.kind, ConnectionKind::Send(_))
-                && !endpoint_pairs.insert((conn.source, conn.destination))
+            if let Some(pair) = conn.unique_endpoint_pair()
+                && !endpoint_pairs.insert(pair)
             {
-                return Err(Error::Validation(format!(
-                    "duplicate connection {} -> {}",
-                    conn.source, conn.destination
-                )));
+                return Err(duplicate_connection_error(pair));
             }
             if let Err(shape) = validate_connection_channel_shape(
                 src.channels,
@@ -1003,6 +1019,17 @@ pub struct RoutingConnection {
     pub enabled: bool,
     /// Explicit channel mapping (required when port layouts differ).
     pub channel_map: Option<ExplicitChannelMap>,
+}
+
+impl RoutingConnection {
+    // Sends are deliberate parallel paths, not aliases of other edges.
+    fn unique_endpoint_pair(&self) -> Option<(SemanticPortId, SemanticPortId)> {
+        (!matches!(self.kind, ConnectionKind::Send(_))).then_some((self.source, self.destination))
+    }
+}
+
+fn duplicate_connection_error((source, destination): (SemanticPortId, SemanticPortId)) -> Error {
+    Error::Validation(format!("duplicate connection {source} -> {destination}"))
 }
 
 /// The kind of a [`RoutingConnection`].
