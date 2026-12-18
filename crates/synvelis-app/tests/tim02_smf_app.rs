@@ -330,6 +330,56 @@ fn import_smf_typed_errors() {
     assert!(live_project(&f).midi_sources.is_empty());
 }
 
+/// Format 2 is a diagnostic-only format, not a DAW import. Both wire
+/// time bases must be rejected before an existing Project can change.
+#[test]
+fn import_smf_format2_is_unsupported_without_project_or_source_mutation() {
+    let mut f = fixture("import-format2");
+    let supported = write_smf(&f.root, "existing.mid", &format0_notes());
+    assert_eq!(
+        ok(
+            &mut f.rt,
+            "syn.project.import_smf",
+            json!({ "path": supported })
+        )["import"]["format"],
+        "format0"
+    );
+    let project = live_project(&f);
+    let revision = f.svc.borrow().app().workspace().session().revision();
+    let tracks = [
+        mtrk(&[
+            ev(0, &tempo(500_000)),
+            ev(0, &note_on(0, 60, 100)),
+            ev(480, &note_off(0, 60, 64)),
+            ev(120, &eot()),
+        ]),
+        mtrk(&[
+            ev(0, &tempo(1_000_000)),
+            ev(0, &note_on(0, 64, 90)),
+            ev(960, &note_off(0, 64, 64)),
+            ev(240, &eot()),
+        ]),
+    ];
+    for (name, division) in [("format2-ppqn.mid", 480), ("format2-smpte.mid", 0xe350)] {
+        let bytes = smf_file(2, division, &tracks);
+        let path = write_smf(&f.root, name, &bytes);
+        let err = fail(
+            &mut f.rt,
+            "syn.project.import_smf",
+            json!({ "path": path, "expected_revision": revision.0 }),
+        );
+        assert_eq!(err["code"], "invalid_params", "{name}");
+        assert_eq!(err["details"]["smf_error"]["kind"], "unsupported", "{name}");
+        assert_eq!(live_project(&f), project, "{name}");
+        assert_eq!(
+            f.svc.borrow().app().workspace().session().revision(),
+            revision,
+            "{name}"
+        );
+        assert_eq!(fs::read(f.root.join(name)).unwrap(), bytes, "{name}");
+    }
+}
+
 /// The shared mutation gate: import rejects while transport is
 /// playing and succeeds after stop.
 #[test]
@@ -578,6 +628,8 @@ fn capabilities_reports_midi_section() {
     let caps = ok(&mut f.rt, "syn.app.capabilities", json!({}));
     let midi = &caps["midi"];
     assert_eq!(midi["smf"]["state"], "available");
+    assert_eq!(midi["smf"]["formats"], json!(["format0", "format1"]));
+    assert_eq!(midi["smf"]["division"], "ppqn 1..=32767");
     assert_eq!(
         midi["smf"]["ops"],
         json!(["syn.project.import_smf", "syn.project.export_smf"])
@@ -596,6 +648,14 @@ fn capabilities_reports_midi_section() {
             "missing unsupported entry for {feature}"
         );
     }
+    let format2 = unsupported
+        .iter()
+        .find(|entry| entry["feature"] == "smf_format2")
+        .expect("the DAW reports Format 2 explicitly");
+    assert_eq!(
+        format2["reason"],
+        "not supported for DAW import, placement, or playback; native preview is read-only"
+    );
 }
 
 // ===========================================================================
