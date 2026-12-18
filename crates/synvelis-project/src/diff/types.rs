@@ -207,6 +207,8 @@ pub enum ObjectKind {
     /// diffed globally by `BranchId` like `MidiNote`, with the owning
     /// set tracked for owner-conflict detection.
     VariantBranch,
+    /// An authored synchronous SMPTE SMF original, distinct from playable sources.
+    SmpteSmfImport,
 }
 
 impl ObjectKind {
@@ -220,7 +222,8 @@ impl ObjectKind {
             | Self::MediaSource
             | Self::MidiSource
             | Self::MidiNote
-            | Self::SmfDocument => ComparisonDomain::Media,
+            | Self::SmfDocument
+            | Self::SmpteSmfImport => ComparisonDomain::Media,
             Self::ParameterTarget
             | Self::AutomationLane
             | Self::ModulationSource
@@ -573,7 +576,8 @@ pub struct ComparisonSpec {
 /// `ComparisonKey` collision argument.
 /// v6 includes authored cue identities, bounds and provenance in Project.
 /// v7 adds the ordered reference picture and immutable stream pins.
-pub const DIFF_POLICY_VERSION: u32 = 7;
+/// v8 includes authored SMPTE SMF original references in the media domain.
+pub const DIFF_POLICY_VERSION: u32 = 8;
 
 impl ComparisonSpec {
     /// A spec comparing `before` → `after` over all domains.

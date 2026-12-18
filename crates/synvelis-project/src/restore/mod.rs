@@ -1007,6 +1007,9 @@ fn stable_id_counts(project: &Project) -> BTreeMap<String, u64> {
         project.midi_sources.values().map(|s| s.notes.len()).sum(),
     );
     bump("smf-document", project.smf_documents.len());
+    if !project.smpte_smf_imports.is_empty() {
+        bump("smpte-smf-import", project.smpte_smf_imports.len());
+    }
     bump("clock-epoch", project.clock_epochs.len());
     bump("recording-session", project.recording.sessions.len());
     bump("recording-pass", project.recording.passes.len());

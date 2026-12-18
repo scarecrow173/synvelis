@@ -6,6 +6,8 @@
 
 use std::{fmt, io};
 
+use crate::controller::ProjectBaselineIdentity;
+
 use crate::{
     ContentDigest, MediaTimeValue, MusicalTick, ProjectController, ProjectId, ProjectPpqn,
     ProjectRevision, SnapshotCancel, SnapshotError, SnapshotResolver,
@@ -111,6 +113,7 @@ pub struct NativeSmfProjectPlan {
     intent: NativeSmfProjectIntent,
     prepared: PreparedNativeSmfImport,
     basis: Basis,
+    baseline: ProjectBaselineIdentity,
 }
 
 impl NativeSmfProjectPlan {
@@ -146,6 +149,7 @@ impl NativeSmfProjectPlan {
             intent,
             prepared,
             basis,
+            baseline: controller.baseline_identity(),
         })
     }
 
@@ -199,6 +203,10 @@ impl NativeSmfProjectPlan {
     #[must_use]
     pub const fn intent(&self) -> NativeSmfProjectIntent {
         self.intent
+    }
+
+    pub(super) fn matches_baseline(&self, controller: &ProjectController) -> bool {
+        self.baseline.matches(controller)
     }
 
     /// Re-read the live Project and require the exact captured envelope.

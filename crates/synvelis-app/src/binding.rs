@@ -507,6 +507,13 @@ impl ViewBinding {
         self.push("syn.project.import_smf", params)
     }
 
+    /// `syn.project.import_smpte_smf` — register an unchanged Format 0/1
+    /// SMPTE original in the current local bundle, without creating a clip
+    /// or saving automatically. Requires `path` and `absolute_origin`.
+    pub fn project_import_smpte_smf(&mut self, params: Value) -> String {
+        self.push("syn.project.import_smpte_smf", params)
+    }
+
     /// `syn.project.export_smf` — export a MIDI source to an SMF
     /// file (TIM-02, synvelis#126). `params` carries
     /// `source_id`/`path` plus optional `format`/`division`.

@@ -48,7 +48,7 @@ use crate::{
         ClipId, ClockEpochId, CompId, CompRegionId, CompTransitionId, CounterIdGenerator, ImportId,
         LaneId, ModulationAssignmentId, ModulationSourceId, NoteId, ParameterTargetId, ProcessorId,
         ProjectId, RecordingPassId, RecordingSessionId, RoutingConnectionId, SemanticPortId,
-        SendId, SourceId, StripId, TakeGroupId, TakeId, TrackId, VariantSetId,
+        SendId, SmpteSmfImportId, SourceId, StripId, TakeGroupId, TakeId, TrackId, VariantSetId,
     },
     snapshot::ContentDigest,
     variant::{
@@ -337,6 +337,12 @@ fn arrangement_objects(project: &Project, out: &mut BTreeSet<SemanticObjectRef>)
 fn media_objects(project: &Project, out: &mut BTreeSet<SemanticObjectRef>) {
     let pid = project.project_id;
     ins_map!(out, pid, ObjectKind::Asset, project.assets);
+    ins_map!(
+        out,
+        pid,
+        ObjectKind::SmpteSmfImport,
+        project.smpte_smf_imports
+    );
     ins_map!(out, pid, ObjectKind::MediaSource, project.sources);
     ins_map!(out, pid, ObjectKind::MidiSource, project.midi_sources);
     for source in project.midi_sources.values() {
@@ -617,6 +623,9 @@ fn canonical_keyed_entity_value(
         ObjectKind::Clip => keyed_value!(project.clips, ClipId, object),
         ObjectKind::Note => keyed_value!(project.notes, NoteId, object),
         ObjectKind::Asset => keyed_value!(project.assets, AssetId, object),
+        ObjectKind::SmpteSmfImport => {
+            keyed_value!(project.smpte_smf_imports, SmpteSmfImportId, object)
+        }
         ObjectKind::MediaSource => keyed_value!(project.sources, SourceId, object),
         ObjectKind::MidiSource => keyed_value!(project.midi_sources, SourceId, object),
         ObjectKind::SmfDocument => keyed_value!(project.smf_documents, SourceId, object),

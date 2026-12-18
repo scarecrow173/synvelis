@@ -100,6 +100,10 @@ pub const OPS: &[OpInfo] = &[
         summary: "import an SMF Format 0/1 file as a new MIDI source — params.path, expected_revision? → source_id + import summary",
     },
     OpInfo {
+        name: "syn.project.import_smpte_smf",
+        summary: "register a synchronous SMPTE SMF original (not playable) — params.path/absolute_origin/expected_revision?",
+    },
+    OpInfo {
         name: "syn.project.export_smf",
         summary: "export a MIDI source to an SMF file — params.source_id/path, format?, division? → conversion report (read-only)",
     },
@@ -598,6 +602,7 @@ impl AppService {
             "syn.project.preview_ppqn" => self.app.project_preview_ppqn(params),
             "syn.project.ppqn" => self.app.op_project_ppqn(params),
             "syn.project.import_smf" => self.app.project_import_smf(params),
+            "syn.project.import_smpte_smf" => self.app.project_import_smpte_smf(params),
             "syn.project.export_smf" => self.app.project_export_smf(params),
             "syn.recording.info" => Ok(self.app.recording_info()),
             "syn.project.undo" => self.app.op_project_undo(),

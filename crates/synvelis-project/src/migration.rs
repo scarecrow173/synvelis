@@ -95,6 +95,10 @@ const STEPS: &[MigrationStep] = &[
         from: 19,
         migrate: migrate_v19_modulation,
     },
+    MigrationStep {
+        from: 20,
+        migrate: migrate_v20_smpte_smf,
+    },
 ];
 
 /// Runs the ordered ladder from `version` to [`SCHEMA_VERSION`].
@@ -589,6 +593,15 @@ fn migrate_v19_modulation(project: Project) -> Result<Project, Error> {
         .any(|source| matches!(source.kind, crate::SourceKind::RandomHoldV1 { .. }))
     {
         return Err(Error::Validation("RandomHoldV1 requires schema v20".into()));
+    }
+    Ok(project)
+}
+
+fn migrate_v20_smpte_smf(project: Project) -> Result<Project, Error> {
+    if !project.smpte_smf_imports.is_empty() {
+        return Err(Error::Validation(
+            "SMPTE SMF references require schema v21".into(),
+        ));
     }
     Ok(project)
 }

@@ -77,6 +77,7 @@ impl_entity_key!(
     crate::id::RoutingConnectionId,
     crate::id::VariantSetId,
     crate::id::BranchId,
+    crate::id::SmpteSmfImportId,
 );
 
 /// Internal field classification produced by the per-domain policy.
@@ -467,6 +468,24 @@ where
     Ok(())
 }
 
+fn add_media_kind_ids(project: &Project, mut add: impl FnMut(ObjectKind, u128)) {
+    for id in project.assets.keys() {
+        add(ObjectKind::Asset, id.raw());
+    }
+    for id in project.smpte_smf_imports.keys() {
+        add(ObjectKind::SmpteSmfImport, id.raw());
+    }
+    for id in project.sources.keys() {
+        add(ObjectKind::MediaSource, id.raw());
+    }
+    for (id, src) in &project.midi_sources {
+        add(ObjectKind::MidiSource, id.raw());
+        for nid in src.notes.keys() {
+            add(ObjectKind::MidiNote, nid.raw());
+        }
+    }
+}
+
 /// Builds `raw u128 → claimed object kinds` for one project, covering
 /// every entity-issued ID collection. Keyed-synthetic collections
 /// (`smf_documents`, `applied_commits`, `monitoring.tracks`,
@@ -492,18 +511,7 @@ fn raw_kind_map(project: &Project) -> BTreeMap<u128, BTreeSet<ObjectKind>> {
     for id in project.notes.keys() {
         add(ObjectKind::Note, id.raw());
     }
-    for id in project.assets.keys() {
-        add(ObjectKind::Asset, id.raw());
-    }
-    for id in project.sources.keys() {
-        add(ObjectKind::MediaSource, id.raw());
-    }
-    for (id, src) in &project.midi_sources {
-        add(ObjectKind::MidiSource, id.raw());
-        for nid in src.notes.keys() {
-            add(ObjectKind::MidiNote, nid.raw());
-        }
-    }
+    add_media_kind_ids(project, &mut add);
     for id in project.clock_epochs.keys() {
         add(ObjectKind::ClockEpoch, id.raw());
     }

@@ -81,6 +81,9 @@ use crate::screens::{
 };
 use crate::ui_ops::UiOpsState;
 
+#[path = "smpte_import.rs"]
+mod smpte_import;
+
 /// Crate version baked at build time — the app revision reported to
 /// the frontend.
 const APP_REVISION: &str = env!("CARGO_PKG_VERSION");
@@ -2816,8 +2819,18 @@ impl SynvelisApp {
                     "reason": "no OS backend implemented (ruviform#253)",
                 },
             },
+            "smpte_original": {
+                "state": if matches!(&self.library_import, LibraryImportBinding::LocalBundle(Some(_))) {
+                    "available"
+                } else {
+                    "unavailable"
+                },
+                "op": "syn.project.import_smpte_smf",
+                "formats": ["format0", "format1"],
+                "playable": false,
+            },
             "unsupported": [
-                { "feature": "smpte_division", "state": "unsupported", "reason": "deferred to synvelis#129" },
+                { "feature": "smpte_division", "state": "unsupported", "reason": "legacy MIDI import and playback remain metrical; SMPTE original registration is separate" },
                 { "feature": "smf_format2", "state": "unsupported", "reason": "not supported for DAW import, placement, or playback; native preview is read-only" },
                 { "feature": "midi2", "state": "unsupported", "reason": "future — synvelis#130 / ruviform#317" },
             ],

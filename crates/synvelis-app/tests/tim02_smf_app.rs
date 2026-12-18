@@ -94,8 +94,17 @@ fn session_config(media_root: PathBuf) -> SessionEngineConfig {
 }
 
 fn fixture(name: &str) -> Fixture {
+    fixture_with_import_binding(name, false)
+}
+
+fn fixture_with_import_binding(name: &str, local: bool) -> Fixture {
     let root = tmp_dir(name);
-    let mut app = SynvelisApp::new(BackendReport::available("webview2", "test-1.0".into()));
+    let backend = BackendReport::available("webview2", "test-1.0".into());
+    let mut app = if local {
+        SynvelisApp::new_with_local_bundle_imports(backend)
+    } else {
+        SynvelisApp::new(backend)
+    };
     let engine = SessionRoutingEngine::new(session_config(root.join("media")));
     app.attach_routing_engine(engine.clone());
     let svc = Rc::new(RefCell::new(AppService::new(app)));
@@ -717,4 +726,177 @@ fn sys_capabilities_lists_smf_ops() {
     let ops = serde_json::to_string(&caps).expect("caps serializes");
     assert!(ops.contains("syn.project.import_smf"), "{ops}");
     assert!(ops.contains("syn.project.export_smf"), "{ops}");
+}
+
+fn smpte_wire(format: u16, division: u16) -> Vec<u8> {
+    let first = mtrk(&[
+        ev(0, &tempo(500_000)),
+        ev(0, &note_on(0, 60, 100)),
+        ev(2390, &note_off(0, 60, 64)),
+        ev(10, &eot()),
+    ]);
+    let second = mtrk(&[
+        ev(0, &tempo(1_000_000)),
+        ev(0, &note_on(0, 62, 90)),
+        ev(480, &note_off(0, 62, 64)),
+        ev(20, &eot()),
+    ]);
+    let tracks = if format == 0 {
+        vec![first]
+    } else {
+        vec![first, second]
+    };
+    smf_file(format, division, &tracks)
+}
+
+fn smpte_params(path: &str) -> Value {
+    json!({
+        "path": path,
+        "absolute_origin": { "value": -137, "numerator": 1, "denominator": 1000 },
+    })
+}
+
+fn smpte_blob_path(bundle: &Path, source_bytes: &[u8]) -> PathBuf {
+    let digest = synvelis_project::ContentDigest::sha256(source_bytes).to_string();
+    bundle
+        .join("media/blobs/sha256")
+        .join(digest.strip_prefix("sha256:").unwrap())
+}
+
+#[test]
+fn import_smpte_original_undo_save_and_reopen_preserve_exact_file_without_playable_source() {
+    let mut f = fixture_with_import_binding("smpte-original", true);
+    let bundle = f.root.join("opened-bundle");
+    ok(
+        &mut f.rt,
+        "syn.project.new",
+        json!({ "path": bundle, "name": "SMPTE" }),
+    );
+    let original = smpte_wire(1, 0xe350);
+    let source_file = write_smf(&f.root, "in.mid", &original);
+    let receipt = ok(
+        &mut f.rt,
+        "syn.project.import_smpte_smf",
+        smpte_params(&source_file),
+    );
+    assert_eq!(receipt["format"], 1);
+    assert_eq!(receipt["division_raw"], 0xe350);
+    assert_eq!(receipt["state"], "registered-original");
+    assert_eq!(receipt["materialization"], "created");
+    assert_eq!(receipt["saved"], false);
+    assert_eq!(receipt["playable"], false);
+    let authored = live_project(&f);
+    let (id, source) = authored.smpte_smf_imports.first_key_value().unwrap();
+    assert_eq!(receipt["import_id"], id.to_tagged());
+    assert_eq!(source.native_end().value(), 2400);
+    assert_eq!(source.absolute_origin().value(), -137);
+    let blob = smpte_blob_path(&bundle, &original);
+    assert_eq!(fs::read(&blob).unwrap(), original);
+    assert_eq!(fs::read(&source_file).unwrap(), original);
+    assert!(authored.sources.is_empty());
+    assert!(authored.midi_sources.is_empty());
+    assert!(authored.clips.is_empty());
+
+    assert_eq!(ok(&mut f.rt, "syn.project.undo", json!({}))["undone"], true);
+    assert!(live_project(&f).smpte_smf_imports.is_empty());
+    assert!(live_project(&f).assets.is_empty());
+    assert_eq!(fs::read(&blob).unwrap(), original);
+    assert_eq!(ok(&mut f.rt, "syn.project.redo", json!({}))["redone"], true);
+    assert_eq!(
+        live_project(&f).smpte_smf_imports,
+        authored.smpte_smf_imports
+    );
+
+    let repeated = ok(
+        &mut f.rt,
+        "syn.project.import_smpte_smf",
+        smpte_params(&source_file),
+    );
+    assert_eq!(repeated["materialization"], "reused");
+    assert_eq!(repeated["asset_id"], receipt["asset_id"]);
+    assert_ne!(repeated["import_id"], receipt["import_id"]);
+    assert_eq!(live_project(&f).assets.len(), 1);
+
+    fs::remove_file(source_file).unwrap();
+    ok(&mut f.rt, "syn.project.save", json!({}));
+    let saved = live_project(&f);
+    let mut reopened = fixture_with_import_binding("smpte-original-reopened", true);
+    ok(
+        &mut reopened.rt,
+        "syn.project.open",
+        json!({ "path": bundle }),
+    );
+    assert_eq!(
+        live_project(&reopened).smpte_smf_imports,
+        saved.smpte_smf_imports
+    );
+    assert_eq!(live_project(&reopened).assets, saved.assets);
+    assert_eq!(source.verify_original(&fs::read(blob).unwrap()), Ok(()));
+}
+
+#[test]
+fn import_smpte_rejects_format2_and_corrupt_readback_without_project_write() {
+    let mut f = fixture_with_import_binding("smpte-refused", true);
+    let bundle = f.root.join("bundle");
+    ok(
+        &mut f.rt,
+        "syn.project.new",
+        json!({ "path": bundle, "name": "SMF" }),
+    );
+    let before = live_project(&f);
+    let revision = f.svc.borrow().app().workspace().session().revision();
+
+    for (name, division) in [("two-ppqn.mid", 480), ("two-smpte.mid", 0xe350)] {
+        let original = smpte_wire(2, division);
+        let input = write_smf(&f.root, name, &original);
+        let err = fail(
+            &mut f.rt,
+            "syn.project.import_smpte_smf",
+            smpte_params(&input),
+        );
+        assert_eq!(err["details"]["smf_error"]["kind"], "unsupported", "{name}");
+        assert!(!smpte_blob_path(&bundle, &original).exists(), "{name}");
+    }
+
+    let original = smpte_wire(0, 0xe350);
+    let input = write_smf(&f.root, "smpte.mid", &original);
+    let blob = smpte_blob_path(&bundle, &original);
+    #[cfg(unix)]
+    {
+        let link = f.root.join("link.mid");
+        std::os::unix::fs::symlink(&input, &link).unwrap();
+        let refused = fail(
+            &mut f.rt,
+            "syn.project.import_smpte_smf",
+            smpte_params(link.to_str().unwrap()),
+        );
+        assert_eq!(refused["code"], "invalid_params");
+        assert!(!blob.exists());
+    }
+
+    let mut stale = smpte_params(&input);
+    stale["expected_revision"] = json!(revision.0 + 1);
+    let err = fail(&mut f.rt, "syn.project.import_smpte_smf", stale);
+    assert_eq!(err["details"]["smf_error"]["kind"], "project_basis");
+    assert!(!blob.exists());
+    fs::create_dir_all(blob.parent().unwrap()).unwrap();
+    let corrupt = vec![0x55; original.len()];
+    fs::write(&blob, &corrupt).unwrap();
+    let err = fail(
+        &mut f.rt,
+        "syn.project.import_smpte_smf",
+        smpte_params(&input),
+    );
+    assert_eq!(err["code"], "service_error");
+    assert_eq!(
+        fs::read(blob).unwrap(),
+        corrupt,
+        "never replace the existing object"
+    );
+    assert_eq!(fs::read(input).unwrap(), original);
+    assert_eq!(live_project(&f), before);
+    assert_eq!(
+        f.svc.borrow().app().workspace().session().revision(),
+        revision
+    );
 }

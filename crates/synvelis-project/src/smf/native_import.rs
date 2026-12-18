@@ -15,10 +15,15 @@ use super::native_preview::{
 use crate::{ContentDigest, MediaTimeValue, MidiTick, MusicalTick, ProjectPpqn, ppqn_in_range};
 
 mod plan;
+mod smpte_commit;
+mod smpte_source;
 
 pub use plan::{
     NativeSmfProjectIntent, NativeSmfProjectOrigin, NativeSmfProjectPlan, NativeSmfProjectPlanError,
 };
+
+pub use smpte_commit::{SmpteSmfCommit, SmpteSmfCommitError, commit_smpte_smf};
+pub use smpte_source::{SmpteSmfSourceError, SmpteSmfSourceRef};
 
 /// Hard maximum input size for one opt-in preparation. A file reader should
 /// enforce it before reading a file into memory.
