@@ -1,7 +1,7 @@
 //! #1040: real Rust AVI decode and controlled VFR samples. No OS painting.
 use ruviform_media_core::{MediaTime, TimeBase};
 use ruviform_video_core::{PixelFormat, VideoFrame};
-use synvelis_player::picture::{PictureError, PictureFollower};
+use synvelis_player::picture::{IndexedAviPrepareError, PictureError, PictureFollower};
 use synvelis_project::{
     Asset, AssetId, CounterIdGenerator, Project, ProjectController, ProjectId,
     picture::{
@@ -56,7 +56,25 @@ fn avi() -> Vec<u8> {
         &[b"AVI ".to_vec(), hdrl, list(*b"movi", frames)].concat(),
     )
 }
+fn indexed_avi() -> Vec<u8> {
+    let source = avi();
+    let mut body = source[8..].to_vec();
+    // Relative to the movi FourCC: first 00db header starts at +4.
+    // Every 2x2 DIB has 16 bytes plus its 8-byte chunk header.
+    let mut index = Vec::new();
+    for i in 0..4_u32 {
+        index.extend_from_slice(b"00db");
+        index.extend_from_slice(&0x10_u32.to_le_bytes());
+        index.extend_from_slice(&(4 + 24 * i).to_le_bytes());
+        index.extend_from_slice(&16_u32.to_le_bytes());
+    }
+    body.extend(riff(*b"idx1", &index));
+    riff(*b"RIFF", &body)
+}
 fn session(data: &[u8], stream_id: u32, vfr: bool) -> ProjectController {
+    session_clock(data, stream_id, vfr, PictureClock { num: 1, den: 25 })
+}
+fn session_clock(data: &[u8], stream_id: u32, vfr: bool, clock: PictureClock) -> ProjectController {
     let mut p = Project::new(ProjectId::new(75), "reference");
     let id = AssetId::new(4);
     let digest = ContentDigest::sha256(data);
@@ -68,7 +86,6 @@ fn session(data: &[u8], stream_id: u32, vfr: bool) -> ProjectController {
         },
     );
     let mut c = ProjectController::new(p, Box::new(CounterIdGenerator::new(5)));
-    let clock = PictureClock { num: 1, den: 25 };
     let r = PictureRef {
         asset_id: id,
         asset_digest: digest,
@@ -182,4 +199,145 @@ fn unequal_vfr_pts_and_replacement_guard() {
         .accept(&mut c)
         .unwrap();
     assert_eq!(f.receive(&c, response()), Err(PictureError::Stale));
+}
+
+#[test]
+fn actual_indexed_avi_late_frame_exceeds_lazy_poll_budget() {
+    let input = indexed_avi();
+    let c = session(&input, 0, false);
+    let mut follower = PictureFollower::bind(&c).unwrap();
+    let last = 4800 + 3 * 1920;
+    let request = follower.request(&c, last, 48_000).unwrap().unwrap();
+    assert_eq!(
+        request.decode_avi(input.clone(), 2, &|| false).err(),
+        Some(PictureError::Interrupted)
+    );
+    assert!(follower.present(&c, last, 48_000).unwrap().is_none());
+    let lazy = request.decode_avi(input, 64, &|| false).unwrap();
+    follower.receive(&c, lazy).unwrap();
+    let result = follower.present(&c, last, 48_000).unwrap().unwrap();
+    assert_eq!(
+        result.pts(),
+        MediaTime::new(3, TimeBase::new(1, 25).unwrap())
+    );
+    assert_eq!(
+        result.plane(0).unwrap().row(0).unwrap()[..4],
+        [24, 7, 3, 255]
+    );
+}
+
+#[test]
+fn prepared_indexed_avi_lands_in_two_polls_and_never_adopts_an_old_seek() {
+    let input = indexed_avi();
+    let c = session(&input, 0, false);
+    let mut follower = PictureFollower::bind(&c).unwrap();
+    let last = 4800 + 3 * 1920;
+    let last_request = follower.request(&c, last, 48_000).unwrap().unwrap();
+    let mut worker = last_request
+        .prepare_indexed_avi(input.clone(), input.len(), &|| false)
+        .unwrap();
+    assert_eq!(
+        worker.decode(last_request, 1, &|| false).err(),
+        Some(PictureError::Interrupted)
+    );
+    assert_eq!(
+        worker.decode(last_request, 2, &|| true).err(),
+        Some(PictureError::Interrupted)
+    );
+    let late = worker.decode(last_request, 2, &|| false).unwrap();
+    follower.seek().unwrap();
+    assert_eq!(follower.receive(&c, late), Err(PictureError::Stale));
+    assert!(follower.present(&c, last, 48_000).unwrap().is_none());
+
+    // Same prepared bytes, new project seek epoch; includes forward,
+    // backward and repeat. Only a current result may be shown.
+    for (sample, tick, red) in [(last, 3, 24), (4800, 0, 21), (4800, 0, 21), (last, 3, 24)] {
+        let request = follower.request(&c, sample, 48_000).unwrap().unwrap();
+        follower
+            .receive(&c, worker.decode(request, 2, &|| false).unwrap())
+            .unwrap();
+        let frame = follower.present(&c, sample, 48_000).unwrap().unwrap();
+        assert_eq!(
+            frame.pts(),
+            MediaTime::new(tick, TimeBase::new(1, 25).unwrap())
+        );
+        assert_eq!(
+            frame.plane(0).unwrap().row(0).unwrap()[..4],
+            [red, 7, 3, 255]
+        );
+    }
+    assert!(follower.present(&c, 12480, 48_000).unwrap().is_none());
+    assert!(c.live().clips.is_empty() && c.live().tracks.is_empty());
+}
+
+#[test]
+fn indexed_avi_does_not_fallback_on_unverified_index_or_replace_a_missing_pts() {
+    let input = indexed_avi();
+    let request_for = |bytes: &[u8], stream| {
+        let c = session(bytes, stream, false);
+        PictureFollower::bind(&c)
+            .unwrap()
+            .request(&c, 4800, 48_000)
+            .unwrap()
+            .unwrap()
+    };
+    let valid = request_for(&input, 0);
+    assert_eq!(
+        valid
+            .prepare_indexed_avi(input.clone(), input.len() - 1, &|| false)
+            .err(),
+        Some(IndexedAviPrepareError::InputTooLarge)
+    );
+    assert_eq!(
+        valid
+            .prepare_indexed_avi(input.clone(), input.len(), &|| true)
+            .err(),
+        Some(IndexedAviPrepareError::Picture(PictureError::Interrupted))
+    );
+    let ordinary = avi();
+    let unindexed = request_for(&ordinary, 0);
+    assert_eq!(
+        unindexed
+            .prepare_indexed_avi(ordinary.clone(), ordinary.len(), &|| false)
+            .err(),
+        Some(IndexedAviPrepareError::IndexUnavailable)
+    );
+    assert!(unindexed.decode_avi(ordinary, 2, &|| false).is_ok());
+
+    let mut bad_index = input.clone();
+    let first_entry_size = bad_index.len() - 64 + 12;
+    bad_index[first_entry_size] ^= 1;
+    assert_eq!(
+        valid
+            .prepare_indexed_avi(bad_index.clone(), bad_index.len(), &|| false)
+            .err(),
+        Some(IndexedAviPrepareError::Picture(PictureError::Corrupt))
+    );
+    let malformed = request_for(&bad_index, 0);
+    assert_eq!(
+        malformed
+            .prepare_indexed_avi(bad_index.clone(), bad_index.len(), &|| false)
+            .err(),
+        Some(IndexedAviPrepareError::Picture(PictureError::Corrupt))
+    );
+
+    let mut worker = valid
+        .prepare_indexed_avi(input.clone(), input.len(), &|| false)
+        .unwrap();
+    for foreign in [malformed, request_for(&input, 1)] {
+        assert_eq!(
+            worker.decode(foreign, 16, &|| false).err(),
+            Some(PictureError::Corrupt)
+        );
+    }
+    let c = session_clock(&input, 0, false, PictureClock { num: 1, den: 50 });
+    let follower = PictureFollower::bind(&c).unwrap();
+    let missing = follower.request(&c, 5760, 48_000).unwrap().unwrap();
+    assert_eq!(missing.target().interval.start, 1);
+    // 1/50 is between DIB's 0 and 1/25: neither may be substituted.
+    assert_eq!(
+        worker.decode(missing, 16, &|| false).err(),
+        Some(PictureError::MissingPts)
+    );
+    assert!(worker.decode(valid, 2, &|| false).is_ok());
 }
