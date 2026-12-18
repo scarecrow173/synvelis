@@ -1,5 +1,6 @@
 //! Control-side reference picture only. The audio path never calls a
 //! decoder, waits on display I/O or receives a reference audio packet.
+use ruviform_io_avi::AviDemuxer;
 use ruviform_media_core::{MediaDuration, MediaTime, StreamId, StreamKind, TimeBase};
 use ruviform_media_io::{Demuxer, Error, ErrorKind};
 use ruviform_video::{
@@ -50,6 +51,26 @@ fn pts(t: PictureTarget, value: i64) -> Result<MediaTime, PictureError> {
     Ok(MediaTime::new(value, base))
 }
 
+/// Why the opt-in indexed worker could not be prepared.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IndexedAviPrepareError {
+    /// The caller's byte budget or the worker's hard bound was exceeded.
+    InputTooLarge,
+    /// No supported, fully validated classic AVI seek index.
+    IndexUnavailable,
+    /// The ordinary picture error underlying the refusal.
+    Picture(PictureError),
+}
+
+impl From<PictureError> for IndexedAviPrepareError {
+    fn from(error: PictureError) -> Self {
+        Self::Picture(error)
+    }
+}
+
+/// Hard input bound for the opt-in in-memory indexed AVI worker.
+pub const MAX_INDEXED_AVI_BYTES: usize = 64 * 1024 * 1024;
+
 /// Pinned dispatch key for a single frame. Created only by [`PictureFollower`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PictureRequest {
@@ -87,6 +108,49 @@ impl PictureRequest {
             frame,
         })
     }
+    /// Prepare a reusable worker over the exact selected classic AVI bytes.
+    ///
+    /// Opt-in and non-RT: the RF classic index is verified once under RF's
+    /// own metadata cap and this API's explicit byte cap before use. It
+    /// does not verify authored VFR timestamps or replace the ordinary
+    /// lazy path. No fallback is attempted when the index is unverified.
+    /// Cancellation is checked around preparation, not inside RF's
+    /// synchronous index-validation pass.
+    ///
+    /// # Errors
+    /// Cancellation, byte budget exhaustion, pin mismatch, missing stream,
+    /// unsupported index, corrupt file, or unavailable canonical decoder.
+    pub fn prepare_indexed_avi(
+        self,
+        bytes: Vec<u8>,
+        max_bytes: usize,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<IndexedAviPicture, IndexedAviPrepareError> {
+        if cancelled() {
+            return Err(PictureError::Interrupted.into());
+        }
+        if bytes.len() > max_bytes.min(MAX_INDEXED_AVI_BYTES) {
+            return Err(IndexedAviPrepareError::InputTooLarge);
+        }
+        let digest = ContentDigest::sha256(&bytes);
+        if digest != self.target.digest {
+            return Err(PictureError::Corrupt.into());
+        }
+        let id = StreamId(self.target.stream_id);
+        let demux = ruviform_io_avi::open_video_indexed(Cursor::new(bytes), id).map_err(
+            |error| match error.kind() {
+                ErrorKind::Unsupported => IndexedAviPrepareError::IndexUnavailable,
+                ErrorKind::InvalidValue => PictureError::NoVideo.into(),
+                _ => decode_error(&error).into(),
+            },
+        )?;
+        if cancelled() {
+            return Err(PictureError::Interrupted.into());
+        }
+        let video = open_avi_video(demux, id)?;
+        Ok(IndexedAviPicture { digest, id, video })
+    }
+
     /// Decode from caller-approved, already acquired AVI bytes on a worker.
     /// Uses RF's selected-stream session. Other packets, including audio,
     /// are discarded here. No media scan, I/O or decoding is run on audio.
@@ -117,19 +181,28 @@ impl PictureRequest {
         {
             return Err(PictureError::NoVideo);
         }
-        let mut video = RoutedVideoSession::open(
-            demux,
-            id,
-            FramePipeline::new(),
-            FrameScheduler::new(ruviform_video::SyncThresholds::default()),
-        )
-        .map_err(|e| decode_error(&e))?;
+        let mut video = open_avi_video(demux, id)?;
+        self.decode_current(&mut video, digest, id, max_steps, cancelled)
+    }
+
+    fn decode_current(
+        self,
+        video: &mut RoutedVideoSession<AviDemuxer>,
+        digest: ContentDigest,
+        id: StreamId,
+        max_steps: usize,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<PictureResult, PictureError> {
         let required = pts(self.target, self.target.interval.start)?;
+        let seek_generation = video.generation();
         for _ in 0..max_steps {
             if cancelled() {
                 return Err(PictureError::Interrupted);
             }
             match video.step().map_err(|e| decode_error(&e))? {
+                VideoStep::Frame { generation, .. } if generation != seek_generation => {
+                    return Err(PictureError::Stale);
+                }
                 VideoStep::Frame { frame, .. } if frame.pts() >= required => {
                     return self.complete(digest, id.0, Some(frame));
                 }
@@ -138,6 +211,63 @@ impl PictureRequest {
             }
         }
         Err(PictureError::Interrupted)
+    }
+}
+
+fn open_avi_video(
+    demux: AviDemuxer,
+    id: StreamId,
+) -> Result<RoutedVideoSession<AviDemuxer>, PictureError> {
+    RoutedVideoSession::open(
+        demux,
+        id,
+        FramePipeline::new(),
+        FrameScheduler::new(ruviform_video::SyncThresholds::default()),
+    )
+    .map_err(|e| decode_error(&e))
+}
+
+/// Non-RT worker bound to one fully validated classic AVI index and input.
+/// Created by [`PictureRequest::prepare_indexed_avi`]; never paints or
+/// adopts a frame. The follower still checks the returned request epoch.
+pub struct IndexedAviPicture {
+    digest: ContentDigest,
+    id: StreamId,
+    video: RoutedVideoSession<AviDemuxer>,
+}
+
+impl IndexedAviPicture {
+    /// Seek the verified index (including a repeated or backward request)
+    /// and decode the exact target within the caller's polling budget.
+    ///
+    /// The index supplies the codec's derived DIB grid, not evidence of
+    /// file-authored timestamps. It cannot substitute a nearest frame if
+    /// the display target disagrees with that grid.
+    ///
+    /// # Errors
+    /// Cancelled/over budget, different asset/stream, absent exact PTS,
+    /// or an invalid seek/decode. A worker fault is not retried as lazy.
+    pub fn decode(
+        &mut self,
+        request: PictureRequest,
+        max_steps: usize,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<PictureResult, PictureError> {
+        if cancelled() || max_steps == 0 {
+            return Err(PictureError::Interrupted);
+        }
+        if request.target.digest != self.digest || request.target.stream_id != self.id.0 {
+            return Err(PictureError::Corrupt);
+        }
+        let required = pts(request.target, request.target.interval.start)?;
+        self.video
+            .seek(required)
+            .map_err(|error| match error.kind() {
+                ErrorKind::InvalidValue => PictureError::MissingPts,
+                ErrorKind::TimeOverflow => PictureError::Clock,
+                _ => decode_error(&error),
+            })?;
+        request.decode_current(&mut self.video, self.digest, self.id, max_steps, cancelled)
     }
 }
 
