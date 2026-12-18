@@ -736,6 +736,9 @@ type OfflineAttestationSource = dyn FnMut(
     &AttachConfig,
 ) -> Option<OfflineRenderAttestation>;
 
+type OfflineAttestationObserver<'a> = dyn FnMut(&mut PluginHost, PluginHandle, &ProcessorConnectRequest, &OfflineRenderAttestation)
+    + 'a;
+
 impl PluginHostProcessors {
     /// Wraps `host`. The same `Rc` is shared with every minted lease so
     /// teardown reaches the host regardless of which generation drops
@@ -1113,9 +1116,39 @@ impl PluginReportDrain {
 }
 
 impl PluginHostProcessors {
+    /// Connect through the usual trusted attestation source and observe its
+    /// result on the same Activated control owner, before `StartProcessing`.
+    ///
+    /// The per-connect observer cannot install an attestation. It is not
+    /// called without an attestation or during a realtime connect. The
+    /// bridge still determines whether the attestation is valid.
+    ///
+    /// # Errors
+    /// Returns the same lifecycle, configuration or bridge failures as
+    /// [`ProcessorHost::connect_with_offline_attestation`].
+    pub fn connect_observing_offline_attestation(
+        &mut self,
+        request: &ProcessorConnectRequest,
+        mut observe: impl FnMut(
+            &mut PluginHost,
+            PluginHandle,
+            &ProcessorConnectRequest,
+            &OfflineRenderAttestation,
+        ),
+    ) -> Result<AttestedProcessorConnection, ProcessorConnectError> {
+        self.connect_core(request, Some(&mut observe))
+            .map(
+                |(connection, offline_attestation)| AttestedProcessorConnection {
+                    connection,
+                    offline_attestation,
+                },
+            )
+    }
+
     fn connect_core(
         &mut self,
         request: &ProcessorConnectRequest,
+        observer: Option<&mut OfflineAttestationObserver<'_>>,
     ) -> Result<(ProcessorConnection, Option<OfflineRenderAttestation>), ProcessorConnectError>
     {
         let ProcessorBinding::Resolved(plugin) = &request.processor.binding else {
@@ -1158,6 +1191,7 @@ impl PluginHostProcessors {
                 input,
                 frame_indexed_pcm,
                 offline_attestation: self.offline_attestation.as_deref_mut(),
+                observer,
             },
         );
         match result {
@@ -1240,7 +1274,7 @@ impl ProcessorHost for PluginHostProcessors {
         &mut self,
         request: ProcessorConnectRequest,
     ) -> Result<ProcessorConnection, ProcessorConnectError> {
-        self.connect_core(&request)
+        self.connect_core(&request, None)
             .map(|(connection, _)| connection)
     }
 
@@ -1248,7 +1282,7 @@ impl ProcessorHost for PluginHostProcessors {
         &mut self,
         request: ProcessorConnectRequest,
     ) -> Result<AttestedProcessorConnection, ProcessorConnectError> {
-        self.connect_core(&request)
+        self.connect_core(&request, None)
             .map(
                 |(connection, offline_attestation)| AttestedProcessorConnection {
                     connection,
@@ -1321,11 +1355,12 @@ fn fnv_fold(mut hash: u64, bytes: &[u8]) -> u64 {
 /// `Instantiate` + the three lifecycle commands up to
 /// `StartProcessing`. Any failure before `attach` maps through
 /// [`host_error`]; the caller owns teardown of `handle`.
-struct ConnectAttachmentInput<'a> {
+struct ConnectAttachmentInput<'a, 'o> {
     delivery: Option<AttachDelivery>,
     input: Option<InputConfig>,
     frame_indexed_pcm: bool,
     offline_attestation: Option<&'a mut OfflineAttestationSource>,
+    observer: Option<&'a mut OfflineAttestationObserver<'o>>,
 }
 
 fn connect_attached(
@@ -1333,13 +1368,14 @@ fn connect_attached(
     handle: PluginHandle,
     request: &ProcessorConnectRequest,
     process_config: ProcessConfig,
-    attachment: ConnectAttachmentInput<'_>,
+    attachment: ConnectAttachmentInput<'_, '_>,
 ) -> Result<ruviform_audio_plugin_bridge::Attached, ProcessorConnectError> {
     let ConnectAttachmentInput {
         delivery,
         input,
         frame_indexed_pcm,
         offline_attestation,
+        observer,
     } = attachment;
     exec(host, HostCommand::Initialize { handle }).map_err(lifecycle)?;
     exec(
@@ -1378,6 +1414,9 @@ fn connect_attached(
     };
     let attestation = if let Some(source) = source {
         let attestation = source(host, handle, request, &config);
+        if let (Some(observer), Some(attestation)) = (observer, attestation.as_ref()) {
+            observer(host, handle, request, attestation);
+        }
         exec(host, HostCommand::StartProcessing { handle }).map_err(lifecycle)?;
         attestation
     } else {

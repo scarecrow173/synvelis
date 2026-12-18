@@ -19,9 +19,12 @@ use ruviform_plugin_core::{
     AdapterIdentity, ArtifactSha256, DeclaredTail, L1ArtifactLaunch, TailFact, wire,
 };
 use ruviform_plugin_host::L1ArtifactLauncher;
-use synvelis_project::{ContentDigest, RuntimeInstanceId};
-use synvelis_render::error::ExportError;
-use synvelis_render::export::{L1TailExportCapture, L1TailExportError, export_master_with_l1_tail};
+use synvelis_project::{ContentDigest, RoutingFault, RuntimeInstanceId};
+use synvelis_render::error::{ExportError, PreflightError};
+use synvelis_render::export::{
+    L1TailExportCapture, L1TailExportError, export_master_with_l1_tail,
+    export_master_with_observed_l1_tail,
+};
 use synvelis_render::job::ExportStage;
 use synvelis_render::plugin_tail::{L1PluginTailError, PluginTailBinding};
 
@@ -44,6 +47,7 @@ enum Case {
     Unchanged,
     MutateState,
     WrongGeneration,
+    MissingAttestation,
 }
 
 const PINNED_RF: &str = "d1604faabbbb1c66aaa4745aa42a55972c1e5e28";
@@ -153,7 +157,7 @@ impl Fixture {
     fn host(
         &self,
         plan: Arc<TransportPlan<EventKind>>,
-        capture: L1TailExportCapture,
+        capture: Option<L1TailExportCapture>,
         case: Case,
     ) -> PluginHostProcessors {
         let subject = self.subject;
@@ -177,6 +181,9 @@ impl Fixture {
         let artifact_sha = self.digest.as_str().to_owned();
         PluginHostProcessors::new(host).with_offline_attestation_source(
             move |host, handle, req: &ProcessorConnectRequest, cfg: &AttachConfig| {
+                if matches!(case, Case::MissingAttestation) {
+                    return None;
+                }
                 let state = coordinated_initial_state(host, handle);
                 subject.require_live_tail(host, handle, &state);
                 let HostReply::Provenance { provenance } = host
@@ -195,29 +202,27 @@ impl Fixture {
                 let ProcessorBinding::Resolved(plugin) = &req.processor.binding else {
                     panic!("expected resolved L1 fixture");
                 };
-                capture
-                    .observe(
-                        host,
-                        PluginTailBinding {
-                            // Frozen exports have no engine lineage. The RF
-                            // control owner, not this sentinel, binds the live instance.
-                            runtime: RuntimeInstanceId(0),
-                            processor: req.processor.id,
-                            binding_generation: if matches!(case, Case::WrongGeneration) {
-                                req.generation + 1
-                            } else {
-                                req.generation
+                if let Some(capture) = &capture {
+                    capture
+                        .observe(
+                            host,
+                            PluginTailBinding {
+                                // Frozen exports have no engine lineage. The RF
+                                // control owner, not this sentinel, binds the live instance.
+                                runtime: RuntimeInstanceId(0),
+                                processor: req.processor.id,
+                                binding_generation: req.generation + 1,
+                                handle,
+                                plugin: plugin.clone(),
+                                artifact: OfflinePluginArtifact::BinarySha256(artifact_sha.clone()),
+                                abi: scope.format.abi(),
+                                host_mode: OfflineHostMode::L1,
+                                state_digest: ContentDigest::sha256(&state),
+                                format: cfg.port_format,
                             },
-                            handle,
-                            plugin: plugin.clone(),
-                            artifact: OfflinePluginArtifact::BinarySha256(artifact_sha.clone()),
-                            abi: scope.format.abi(),
-                            host_mode: OfflineHostMode::L1,
-                            state_digest: ContentDigest::sha256(&state),
-                            format: cfg.port_format,
-                        },
-                    )
-                    .unwrap();
+                        )
+                        .unwrap();
+                }
                 let runtime_digest = full_export_digest(
                     req.processor.id,
                     source_id,
@@ -264,13 +269,17 @@ impl Fixture {
                 .unwrap();
         }
         let plan = Arc::new(builder.build());
-        let capture = L1TailExportCapture::default();
+        let capture = matches!(case, Case::WrongGeneration).then(L1TailExportCapture::default);
         let mut host = self.host(Arc::clone(&plan), capture.clone(), case);
         let programs = [OfflineTransportEventProgram {
             processor: self.processor,
             plan,
         }];
-        export_master_with_l1_tail(&self.snapshot, request, &programs, capture, job, &mut host)
+        if let Some(capture) = capture {
+            export_master_with_l1_tail(&self.snapshot, request, &programs, capture, job, &mut host)
+        } else {
+            export_master_with_observed_l1_tail(&self.snapshot, request, &programs, job, &mut host)
+        }
     }
 }
 
@@ -371,6 +380,31 @@ fn live_tail_gate_refuses_another_connection_generation_before_staging() {
         ),
         "expected admission refusal for a mismatched generation: {rejected:?}"
     );
+    assert!(!request.destination.exists());
+}
+
+#[test]
+#[ignore = "requires the exact pinned RF VST3 generic runner and test_stateful receipts"]
+fn live_tail_gate_does_not_publish_without_independent_offline_attestation() {
+    let scratch = Scratch::new("guarded-vst3-missing-attestation");
+    let fixture = Fixture::new(&scratch.0, Subject::Vst3);
+    let request = fixture.request(&scratch.0);
+    let names = directory_names(&scratch.0);
+    let rejected = fixture.render(&request, Case::MissingAttestation, &ExportJob::new());
+    assert!(
+        matches!(
+            rejected,
+            ExportOutcome::Failed {
+                stage: ExportStage::Preflight,
+                error: ExportError::Preflight(PreflightError::RoutingLowering {
+                    fault: RoutingFault::OfflineCapabilityMismatch,
+                    ..
+                })
+            }
+        ),
+        "automatic retrieval must not substitute for offline authority: {rejected:?}"
+    );
+    assert_eq!(directory_names(&scratch.0), names);
     assert!(!request.destination.exists());
 }
 
