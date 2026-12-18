@@ -213,6 +213,8 @@ pub enum Command {
         source: synvelis_project::SourceId,
         /// File-order track and record ordinal, each zero-based.
         onset: synvelis_project::smf::SmfNoteOccurrence,
+        /// When provided, compare one velocity edit within this clip only.
+        candidate: Option<SmfVelocityArgs>,
     },
     /// `render --output <path>`.
     Render {
@@ -235,6 +237,17 @@ pub enum Command {
         /// Configured remote to push after commit.
         remote: Option<String>,
     },
+}
+
+/// A transient, scoped velocity comparison, not a mutating operation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SmfVelocityArgs {
+    /// Explicit target clip (tagged identifier).
+    pub clip: synvelis_project::ClipId,
+    /// Candidate velocity (1 through 127).
+    pub velocity: u8,
+    /// The output frame grid; defaults to 48 kHz.
+    pub sample_rate: std::num::NonZeroU32,
 }
 
 /// A parse failure plus the format detected before the failure (so the
@@ -277,6 +290,8 @@ const COMMAND_VALUE_FLAGS: &[&str] = &[
     "source",
     "track",
     "ordinal",
+    "clip",
+    "velocity",
     "ttl-ms",
     "user",
     "message",
@@ -775,7 +790,17 @@ fn parse_project(
                     "preview-smf-note takes no positional arguments".into(),
                 ));
             }
-            take_flags(flags, &["source", "track", "ordinal"])?;
+            take_flags(
+                flags,
+                &[
+                    "source",
+                    "track",
+                    "ordinal",
+                    "clip",
+                    "velocity",
+                    "sample-rate",
+                ],
+            )?;
             let source = flag_value(flags, "source")
                 .and_then(|id| synvelis_project::SourceId::from_tagged(id).ok())
                 .ok_or_else(|| {
@@ -792,6 +817,7 @@ fn parse_project(
                     track: index("track")?,
                     ordinal: index("ordinal")?,
                 },
+                candidate: parse_smf_velocity_args(flags)?,
             })
         }
         Some(other) => Err(CliError::Usage(format!("unknown project '{other}'"))),
@@ -799,6 +825,41 @@ fn parse_project(
             "project requires a subcommand (info|preview-native-smf|preview-smf-note)".to_owned(),
         )),
     }
+}
+
+fn parse_smf_velocity_args(
+    flags: &BTreeMap<String, String>,
+) -> Result<Option<SmfVelocityArgs>, CliError> {
+    use std::num::NonZeroU32;
+
+    let clip = flag_value(flags, "clip");
+    let velocity = flag_value(flags, "velocity");
+    let rate = flag_value(flags, "sample-rate");
+    let (clip, velocity) = match (clip, velocity, rate) {
+        (None, None, None) => return Ok(None),
+        (Some(clip), Some(velocity), _) => (clip, velocity),
+        _ => {
+            return Err(CliError::Usage(
+                "--clip and --velocity must be supplied together".into(),
+            ));
+        }
+    };
+    let sample_rate = match rate {
+        None => NonZeroU32::new(48_000).expect("preview sample rate is positive"),
+        Some(value) => value.parse::<NonZeroU32>().map_err(|_| {
+            CliError::Usage("--sample-rate must be a positive integer in Hz".into())
+        })?,
+    };
+    Ok(Some(SmfVelocityArgs {
+        clip: synvelis_project::ClipId::from_tagged(clip)
+            .map_err(|_| CliError::Usage("velocity preview requires a tagged --clip ID".into()))?,
+        velocity: velocity
+            .parse::<u8>()
+            .ok()
+            .filter(|value| (1..=127).contains(value))
+            .ok_or_else(|| CliError::Usage("--velocity must be an integer 1 through 127".into()))?,
+        sample_rate,
+    }))
 }
 
 fn parse_vcs(

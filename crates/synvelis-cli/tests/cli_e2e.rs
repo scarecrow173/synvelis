@@ -1331,14 +1331,14 @@ fn session_credential_path_reports_unsupported() {
 #[path = "cli_e2e/native_smf.rs"]
 mod native_smf;
 
+// PPQN 480: metadata 0, onset 1, velocity-0 release 2, EOT 3.
+const SMF_NOTE_FOR_PREVIEW: &[u8] = b"MThd\0\0\0\x06\0\0\0\x01\x01\xe0MTrk\0\0\0\x11\0\xff\x03\x01X\x0c\x95\x40\x64\x18\x95\x40\0\0\xff\x2f\0";
+
 #[test]
 fn cli_previews_one_original_smf_note_without_writing_the_bundle() {
     use std::fs;
     use synvelis_project::{parse_smf, snapshot_name};
 
-    // PPQN 480. Per-track ordinal 0 is a meta record, 1 the onset,
-    // 2 its velocity-0 Note Off and 3 EOT.
-    let smf = b"MThd\0\0\0\x06\0\0\0\x01\x01\xe0MTrk\0\0\0\x11\0\xff\x03\x01X\x0c\x95\x40\x64\x18\x95\x40\0\0\xff\x2f\0";
     let bundle = scratch("smf-note-preview");
     let mut store = DirectoryBundleStore::create(&bundle).unwrap();
     let mut controller = ProjectController::new(
@@ -1349,7 +1349,7 @@ fn cli_previews_one_original_smf_note_without_writing_the_bundle() {
         .apply(Command {
             expected_revision: controller.live_revision(),
             op: ProjectOp::ImportMidiSmf {
-                document: parse_smf(smf).unwrap(),
+                document: parse_smf(SMF_NOTE_FOR_PREVIEW).unwrap(),
             },
         })
         .unwrap();
@@ -1391,6 +1391,130 @@ fn cli_previews_one_original_smf_note_without_writing_the_bundle() {
     let rejected = run("0");
     assert_eq!(exit_code(&rejected), 2);
     assert_eq!(stdout_json(&rejected)["error"]["code"], "cli.invalid-input");
+    assert_eq!(fs::read(bundle.join("HEAD")).unwrap(), head);
+    assert_eq!(fs::read(snapshot).unwrap(), before);
+    assert!(!bundle.join("HEAD.lock").exists());
+}
+
+fn saved_smf_velocity_clip(bundle: &Path) -> (String, String, String) {
+    use synvelis_project::{
+        ClipExtent, ClipPlacement, ClipPlayback, MusicalDuration, MusicalTick, PlaybackMapping,
+        SourceFrame, SourceRange, TimeAnchor, parse_smf,
+    };
+
+    let mut store = DirectoryBundleStore::create(bundle).unwrap();
+    let mut editor = ProjectController::new(
+        Project::new(ProjectId::new(7), "smf-velocity-cli-fixture"),
+        Box::new(CounterIdGenerator::new(9_000)),
+    );
+    let apply = |editor: &mut ProjectController, op| {
+        editor
+            .apply(Command {
+                expected_revision: editor.live_revision(),
+                op,
+            })
+            .unwrap();
+    };
+    apply(
+        &mut editor,
+        ProjectOp::ImportMidiSmf {
+            document: parse_smf(SMF_NOTE_FOR_PREVIEW).unwrap(),
+        },
+    );
+    let source_id = *editor.live().midi_sources.keys().next().unwrap();
+    apply(
+        &mut editor,
+        ProjectOp::AddTrack {
+            name: "midi".into(),
+        },
+    );
+    let track_id = *editor.live().tracks.keys().next().unwrap();
+    apply(&mut editor, ProjectOp::AddLane { track_id });
+    let lane_id = *editor.live().lanes.keys().next().unwrap();
+    apply(
+        &mut editor,
+        ProjectOp::AddClip {
+            lane_id,
+            source_id,
+            placement: ClipPlacement {
+                anchor: TimeAnchor::Musical(MusicalTick::new(0)),
+                extent: ClipExtent::Musical(MusicalDuration::new(960).unwrap()),
+            },
+            playback: ClipPlayback {
+                source_region: SourceRange::try_new(
+                    SourceFrame::ZERO,
+                    SourceFrame::new(480).unwrap(),
+                )
+                .unwrap(),
+                mapping: PlaybackMapping::Natural,
+            },
+        },
+    );
+    let clip = editor.live().clips.keys().next().unwrap().to_tagged();
+    let source = source_id.to_tagged();
+    let saved = editor.save(&mut store).unwrap();
+    (source, clip, saved.head)
+}
+
+#[test]
+fn cli_velocity_preview_lowers_one_clip_without_writing() {
+    use std::fs;
+
+    let bundle = scratch("smf-velocity-preview");
+    let (source, clip, saved_head) = saved_smf_velocity_clip(&bundle);
+    let snapshot = bundle.join("snapshots").join(saved_head);
+    let before = fs::read(&snapshot).unwrap();
+    let head = fs::read(bundle.join("HEAD")).unwrap();
+    let run = |extra: &[&str]| {
+        let mut args = vec![
+            "--format",
+            "json",
+            "project",
+            "preview-smf-note",
+            "--project",
+            bundle.to_str().unwrap(),
+            "--source",
+            &source,
+            "--track",
+            "0",
+            "--ordinal",
+            "1",
+        ];
+        args.extend_from_slice(extra);
+        cli(&args)
+    };
+    let out = run(&[
+        "--clip",
+        &clip,
+        "--velocity",
+        "113",
+        "--sample-rate",
+        "48000",
+    ]);
+    let body = stdout_json(&out);
+    assert_eq!(exit_code(&out), 0, "{body}");
+    assert_eq!(
+        body["result"]["velocity_preview"],
+        serde_json::json!({
+            "clip_id": clip, "sample_rate": 48000, "original_velocity": 100,
+            "candidate_velocity": 113, "note_on_frame": 600, "note_off_frame": 1800,
+            "event_count": 3, "changed_event_count": 1, "rendered_or_dispatched": false,
+        })
+    );
+    let unchanged = run(&["--clip", &clip, "--velocity", "100"]);
+    assert_eq!(exit_code(&unchanged), 0);
+    assert_eq!(
+        stdout_json(&unchanged)["result"]["velocity_preview"]["changed_event_count"],
+        0
+    );
+    for args in [
+        &["--velocity", "113"][..],
+        &["--clip", &clip, "--velocity", "0"][..],
+    ] {
+        let rejected = run(args);
+        assert_eq!(exit_code(&rejected), 2);
+        assert_eq!(stdout_json(&rejected)["error"]["code"], "cli.usage");
+    }
     assert_eq!(fs::read(bundle.join("HEAD")).unwrap(), head);
     assert_eq!(fs::read(snapshot).unwrap(), before);
     assert!(!bundle.join("HEAD.lock").exists());

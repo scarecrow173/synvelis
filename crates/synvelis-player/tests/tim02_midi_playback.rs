@@ -1212,3 +1212,202 @@ fn tim02_rt_offline_parity() {
     );
     let _ = std::fs::remove_file(&dest);
 }
+
+fn smf_velocity_clip(c: &mut ProjectController, source_id: SourceId, anchor: i64) -> ClipId {
+    let lane_id = if let Some(&lane) = c.live().lanes.keys().next() {
+        lane
+    } else {
+        apply(
+            c,
+            ProjectOp::AddTrack {
+                name: "midi".into(),
+            },
+        );
+        let track_id = *c.live().tracks.keys().next().unwrap();
+        apply(c, ProjectOp::AddLane { track_id });
+        *c.live().lanes.keys().next().unwrap()
+    };
+    apply(
+        c,
+        ProjectOp::AddClip {
+            lane_id,
+            source_id,
+            placement: ClipPlacement {
+                anchor: TimeAnchor::Musical(musical(anchor)),
+                extent: ClipExtent::Musical(MusicalDuration::new(1_920).unwrap()),
+            },
+            playback: ClipPlayback {
+                source_region: SourceRange::try_new(
+                    SourceFrame::ZERO,
+                    SourceFrame::new(960).unwrap(),
+                )
+                .unwrap(),
+                mapping: PlaybackMapping::Natural,
+            },
+        },
+    );
+    *c.live().clips.keys().last().unwrap()
+}
+
+#[test]
+fn tim02_original_smf_velocity_candidate_changes_one_wire_event_through_transport() {
+    use synvelis_player::preview_smf_clip_velocity;
+    use synvelis_project::smf::SmfNoteOccurrence;
+
+    let data = smf_file(
+        0,
+        480,
+        &[smf_mtrk(&[
+            smf_ev(0, &smf_cc(3, 64, 127)),
+            smf_ev(0, &smf_note_on(3, 60, 100)),
+            smf_ev(0, &smf_note_on(7, 60, 90)),
+            smf_ev(240, &smf_note_off(3, 60, 0)),
+            smf_ev(0, &smf_cc(3, 64, 0)),
+            smf_ev(240, &smf_note_off(7, 60, 0)),
+            smf_ev(0, &smf_eot()),
+        ])],
+    );
+    let mut c = controller();
+    let document = parse_smf(&data).unwrap();
+    apply(&mut c, ProjectOp::ImportMidiSmf { document });
+    let source = *c.live().smf_documents.keys().next().unwrap();
+    let clip = smf_velocity_clip(&mut c, source, 0);
+    let sibling = smf_velocity_clip(&mut c, source, 1_920);
+    let before = c.live().clone();
+    let revision = c.live_revision();
+    let binding = c
+        .live()
+        .preview_smf_note_binding(
+            source,
+            SmfNoteOccurrence {
+                track: 0,
+                ordinal: 1,
+            },
+        )
+        .unwrap();
+    let preview = preview_smf_clip_velocity(c.live(), engine(), clip, &binding, 113).unwrap();
+    let expected_baseline = vec![
+        (0, cc(3, 64, 127)),
+        (0, note_on(3, 60, 100)),
+        (0, note_on(7, 60, 90)),
+        (12_000, note_off(3, 60)),
+        (12_000, cc(3, 64, 0)),
+        (24_000, note_off(7, 60)),
+        (48_000, cc(3, 123, 0)),
+        (48_000, cc(7, 123, 0)),
+    ];
+    let mut expected_candidate = expected_baseline.clone();
+    expected_candidate[1] = (0, note_on(3, 60, 113));
+    assert_eq!(preview.baseline_events, expected_baseline);
+    assert_eq!(preview.candidate_events, expected_candidate);
+    assert_eq!((preview.note_on_frame, preview.note_off_frame), (0, 12_000));
+    let sibling_unchanged =
+        preview_smf_clip_velocity(c.live(), engine(), sibling, &binding, 100).unwrap();
+    assert_eq!(
+        sibling_unchanged.baseline_events,
+        sibling_unchanged.candidate_events
+    );
+    assert_eq!(
+        sibling_unchanged.baseline_events[1],
+        (48_000, note_on(3, 60, 100))
+    );
+    assert_eq!(c.live(), &before);
+    assert_eq!(c.live_revision(), revision);
+    assert_eq!(
+        export_smf(
+            c.live(),
+            &source,
+            &SmfExportOptions {
+                format: SmfFormat::Format0,
+                division: 480
+            }
+        )
+        .unwrap()
+        .bytes,
+        data,
+    );
+
+    // The candidate is directly used by the existing real headless
+    // dispatcher + PluginNode. The fixture logs every delivered message.
+    let (mut driver, insert, delivered, _host) = driver_fixture(&c);
+    dispatch_midi(&mut driver, insert, &preview.candidate_events);
+    driver.run(376, PumpPolicy::Every(1)).unwrap();
+    let delivered_events: Vec<_> = delivered
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|event| (event.abs_frame, event.event))
+        .collect();
+    assert_eq!(delivered_events, expected_candidate);
+}
+
+#[test]
+fn tim02_original_smf_velocity_candidate_refuses_invalid_stale_or_ambiguous_binding() {
+    use synvelis_player::{SmfClipVelocityPreviewError as E, preview_smf_clip_velocity};
+    use synvelis_project::smf::{SmfNoteBindingError, SmfNoteOccurrence};
+
+    let mut c = controller();
+    apply(
+        &mut c,
+        ProjectOp::ImportMidiSmf {
+            document: parse_smf(&smf_two_channel_file()).unwrap(),
+        },
+    );
+    let source = *c.live().smf_documents.keys().next().unwrap();
+    let clip = smf_velocity_clip(&mut c, source, 0);
+    let binding = c
+        .live()
+        .preview_smf_note_binding(
+            source,
+            SmfNoteOccurrence {
+                track: 1,
+                ordinal: 1,
+            },
+        )
+        .unwrap();
+    for velocity in [0, 128] {
+        assert!(matches!(
+            preview_smf_clip_velocity(c.live(), engine(), clip, &binding, velocity),
+            Err(E::Velocity)
+        ));
+    }
+    let mut forged = binding.clone();
+    forged.note = NoteId::new(9000);
+    assert!(matches!(
+        preview_smf_clip_velocity(c.live(), engine(), clip, &forged, 113),
+        Err(E::StaleBinding)
+    ));
+    assert!(matches!(
+        preview_smf_clip_velocity(c.live(), engine(), ClipId::new(9001), &binding, 113),
+        Err(E::StaleBinding)
+    ));
+
+    let duplicate = smf_file(
+        0,
+        480,
+        &[smf_mtrk(&[
+            smf_ev(0, &smf_note_on(3, 60, 100)),
+            smf_ev(0, &smf_note_on(7, 60, 100)),
+            smf_ev(240, &smf_note_off(3, 60, 0)),
+            smf_ev(0, &smf_note_off(7, 60, 0)),
+            smf_ev(0, &smf_eot()),
+        ])],
+    );
+    apply(
+        &mut c,
+        ProjectOp::ImportMidiSmf {
+            document: parse_smf(&duplicate).unwrap(),
+        },
+    );
+    let source = *c.live().smf_documents.keys().last().unwrap();
+    let clip = smf_velocity_clip(&mut c, source, 1_920);
+    forged.source = source;
+    forged.onset = SmfNoteOccurrence {
+        track: 0,
+        ordinal: 0,
+    };
+    assert!(matches!(
+        preview_smf_clip_velocity(c.live(), engine(), clip, &forged, 113),
+        Err(E::Binding(SmfNoteBindingError::Ambiguous))
+    ));
+}

@@ -42,6 +42,12 @@ use synvelis_project::{
     TickTimeMapping,
 };
 
+mod clip_velocity;
+
+pub use clip_velocity::{
+    SmfClipVelocityPreview, SmfClipVelocityPreviewError, preview_smf_clip_velocity,
+};
+
 /// Typed failures of [`compile_midi_events`]. Every variant is a
 /// boundary refusal — nothing is silently coerced.
 #[derive(Debug)]
@@ -216,6 +222,27 @@ pub fn compile_midi_events(
     frame_base: TimeBase,
     fallback_channel: u8,
 ) -> Result<Vec<(i64, MidiEvent)>, MidiCompileError> {
+    compile_midi_events_with_override(project, plan, mapping, frame_base, fallback_channel, None)
+}
+
+// These overrides are minted only after resolving exactly one original
+// occurrence inside one real clip. They never enter the transport or ABI
+// domain as an alternate kind or as mutable RT state.
+#[derive(Clone, Copy)]
+struct NoteWireOverride {
+    note: (SourceId, NoteId),
+    channel: u8,
+    velocity: u8,
+}
+
+fn compile_midi_events_with_override(
+    project: &Project,
+    plan: &MidiPlaybackPlan,
+    mapping: &TickTimeMapping,
+    frame_base: TimeBase,
+    fallback_channel: u8,
+    note_override: Option<NoteWireOverride>,
+) -> Result<Vec<(i64, MidiEvent)>, MidiCompileError> {
     // Pass 1: resolve every note event's channel (building per-source
     // provenance maps lazily) and collect the channels that sounded
     // notes — the `AllNotesOff` expansion needs the complete set, so
@@ -231,10 +258,15 @@ pub fn compile_midi_events(
     for event in &plan.events {
         let channel = match event.action {
             MidiPlanAction::NoteOn { .. } | MidiPlanAction::NoteOff { .. } => {
-                let channel = match event.note {
-                    Some((source_id, note_id)) => resolver.channel(source_id, note_id)?,
-                    None => fallback_channel,
-                };
+                let channel =
+                    if let Some(pin) = note_override.filter(|pin| Some(pin.note) == event.note) {
+                        pin.channel
+                    } else {
+                        match event.note {
+                            Some((source_id, note_id)) => resolver.channel(source_id, note_id)?,
+                            None => fallback_channel,
+                        }
+                    };
                 sounded_channels.insert(channel);
                 channel
             }
@@ -252,6 +284,9 @@ pub fn compile_midi_events(
             .value();
         match event.action {
             MidiPlanAction::NoteOn { key, velocity } => {
+                let velocity = note_override
+                    .filter(|pin| Some(pin.note) == event.note)
+                    .map_or(velocity, |pin| pin.velocity);
                 // `from_u7` wraps above 127 — refuse instead of
                 // emitting a wrapped velocity.
                 if velocity > 0x7F {
