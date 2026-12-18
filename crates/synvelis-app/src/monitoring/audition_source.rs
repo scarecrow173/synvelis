@@ -58,7 +58,7 @@ pub struct AuditionSourceRequest<'a> {
 /// Source preparation refusal. None are an applied or zero-dB state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AuditionSourceRefusal {
-    /// A dedicated sink and matching rolling monitor session were not supplied.
+    /// The dedicated sink, rolling session, or verifiable bundle comparison is unavailable.
     Unavailable,
     /// Clock, project, revision, or ordered branch pins differ.
     Stale,

@@ -2,7 +2,7 @@
 //! session commands. The driver remains the source of block clock and
 //! validated monitor-route tiles; no audio backend is selected here.
 
-use std::{cell::OnceCell, ops::Range};
+use std::{cell::OnceCell, ops::Range, path::Path};
 
 use ruviform_audio_core::AudioFormat;
 
@@ -18,7 +18,10 @@ use synvelis_player::{
 };
 use synvelis_project::{
     ClockEpochId, MusicalTick, TempoMapData,
-    variant::match_audition::{MatchKey, MatchUnavailable},
+    variant::{
+        ComparisonFreshness, ComparisonOrchestrator, DirectoryBranchContentStore,
+        match_audition::{MatchKey, MatchUnavailable},
+    },
 };
 use synvelis_recording::GateSpec;
 
@@ -359,9 +362,11 @@ impl SynvelisApp {
     /// Prepare selected PCM for this exact negotiated monitor format.
     /// Does not open a sink, queue any audio, mutate Project/Undo or publish
     /// evidence of output. The render owner must supply current exact pins.
+    /// Rechecks the comparison against the open bundle before measuring PCM.
     ///
     /// # Errors
-    /// Unavailable or mismatched sink/policy/frame provenance/PCM.
+    /// An unavailable sink, bundle or comparison; mismatched pins,
+    /// policy, frame provenance or PCM.
     pub fn prepare_monitor_audition_source(
         &self,
         request: &AuditionSourceRequest<'_>,
@@ -382,6 +387,7 @@ impl SynvelisApp {
             || monitor.clock_epoch != request.clock
             || monitor.sample_rate != output.format.sample_rate.get()
             || monitor.cue_tempo_revision != controller.live().tempo_map.revision
+            || request.comparison.pinned_context.project_revision != controller.live_revision()
         {
             return Err(AuditionSourceRefusal::Stale);
         }
@@ -395,6 +401,23 @@ impl SynvelisApp {
         }
         let key = MatchKey::from_session(request.comparison, request.window)
             .map_err(AuditionSourceRefusal::Match)?;
+        let root = self
+            .bundle_path
+            .as_deref()
+            .ok_or(AuditionSourceRefusal::Unavailable)?;
+        let store = DirectoryBranchContentStore::for_bundle(Path::new(root));
+        // An earlier comparison and its PCM may still be internally
+        // consistent after the bundle can no longer prove the branches.
+        match ComparisonOrchestrator::new(0).freshness(
+            request.comparison,
+            controller.live(),
+            &store,
+            controller.live_revision(),
+        ) {
+            Ok(ComparisonFreshness::Current) => {}
+            Ok(ComparisonFreshness::Stale { .. }) => return Err(AuditionSourceRefusal::Stale),
+            Err(_) => return Err(AuditionSourceRefusal::Unavailable),
+        }
         let prepared = prepare_source(
             AuditionSourceContext {
                 project: controller.live().project_id,

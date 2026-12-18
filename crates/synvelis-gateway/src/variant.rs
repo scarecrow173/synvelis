@@ -296,9 +296,7 @@ impl VariantPorts {
             match content_root {
                 Some(root) => (
                     Arc::new(Mutex::new(Box::new(
-                        synvelis_project::variant::DirectoryBranchContentStore::new(
-                            root.join("branch-content"),
-                        ),
+                        synvelis_project::variant::DirectoryBranchContentStore::for_bundle(root),
                     )
                         as Box<dyn BranchContentStore + Send>)),
                     Arc::new(synvelis_project::variant::JournaledRuntimePublish::new(
