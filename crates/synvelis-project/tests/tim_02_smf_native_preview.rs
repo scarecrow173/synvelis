@@ -4,14 +4,16 @@ use std::num::NonZeroU32;
 
 use ruviform_io_smf::{ErrorKind, EventKind, Limit, SmfLimits};
 use synvelis_project::{
-    ClipExtent, Command, ContentDigest, CounterIdGenerator, MediaDuration, MediaTimeValue,
-    MidiTick, MusicalTick, PpqnConversionPolicy, Project, ProjectController, ProjectId, ProjectOp,
-    ProjectPpqn, ProjectRevision, SmfError, SmfExportOptions, SmfFormat, SnapshotCancel,
-    SnapshotError, SnapshotLimits, SnapshotResolver, TimeAnchor, export_smf, parse_smf,
+    Asset, AssetId, ClipExtent, Command, ContentDigest, CounterIdGenerator, MediaDuration,
+    MediaTimeValue, MidiTick, MusicalTick, PpqnConversionPolicy, Project, ProjectController,
+    ProjectId, ProjectOp, ProjectPpqn, ProjectRevision, SmfError, SmfExportOptions, SmfFormat,
+    SnapshotCancel, SnapshotError, SnapshotLimits, SnapshotResolver, TimeAnchor, export_smf,
+    parse_smf,
     smf::native_import::{
         MAX_NATIVE_SMF_IMPORT_BYTES, NativeSmfImportOrigin, NativeSmfPrepareError,
         NativeSmfPreparedPlacement, NativeSmfProjectIntent, NativeSmfProjectOrigin,
         NativeSmfProjectPlan, NativeSmfProjectPlanError, PreparedNativeSmfImport,
+        SmpteSmfCommitError, SmpteSmfSourceError, SmpteSmfSourceRef, commit_smpte_smf,
     },
     smf::native_preview::{
         NativeSmfError, NativeSmfFramePosition, NativeSmfPreview, NativeSmfSelection,
@@ -943,4 +945,387 @@ fn absolute_frame_projection_rejects_both_overflow_directions_without_partial_ev
         );
     }
     assert_eq!(src.export_original(LIMITS).unwrap(), bytes);
+}
+
+#[test]
+fn smpte_source_reference_roundtrips_raw_wire_and_absolute_origin() {
+    let original = anchor();
+    let asset_id = AssetId::new(19);
+    // Format 1 intentionally puts the shorter track first; max original EOT,
+    // not first track, voice events, Project tempo or SMPTE Offset is authoritative.
+    let tracks: [&[&[u8]]; 2] = [&[FIRST], &[SECOND, FIRST]];
+    for (number, format) in [(0, SmfFormat::Format0), (1, SmfFormat::Format1)] {
+        for raw in [0xe850, 0xe750, 0xe350, 0xe250] {
+            let bytes = smf(number, raw, tracks[usize::from(number)]);
+            let prepared = PreparedNativeSmfImport::prepare(
+                bytes.clone(),
+                NativeSmfSelection::Synchronous,
+                NativeSmfImportOrigin::Absolute(original),
+            )
+            .unwrap();
+            let reference = SmpteSmfSourceRef::from_prepared(asset_id, &prepared).unwrap();
+            let wire = serde_json::to_value(reference).unwrap();
+            assert_eq!(wire["format"], serde_json::to_value(format).unwrap());
+            assert_eq!(wire["division_raw"], raw);
+            assert_eq!(wire["native_end"], 2400);
+            let loaded: SmpteSmfSourceRef = serde_json::from_value(wire).unwrap();
+            assert_eq!(loaded, reference);
+            assert_eq!(loaded.asset_id(), asset_id);
+            assert_eq!(loaded.format(), format);
+            assert_eq!(loaded.division().to_raw(), raw);
+            assert_eq!(loaded.native_end().value(), 2400);
+            assert_eq!(loaded.absolute_origin(), original);
+            assert_eq!(loaded.original_digest(), ContentDigest::sha256(&bytes));
+            let asset = Asset {
+                id: asset_id,
+                digest: ContentDigest::sha256(&bytes).to_string(),
+            };
+            assert_eq!(loaded.verify_asset(&asset), Ok(()));
+            assert_eq!(loaded.verify_original(&bytes), Ok(()));
+        }
+    }
+}
+
+#[test]
+fn smpte_source_reference_refuses_both_preview_only_format2_cases() {
+    let asset = AssetId::new(19);
+    for (raw, origin) in [
+        (0xe350, NativeSmfImportOrigin::Absolute(anchor())),
+        (
+            480,
+            NativeSmfImportOrigin::Musical {
+                anchor: MusicalTick::new(50),
+                project_ppqn: ProjectPpqn(960),
+            },
+        ),
+    ] {
+        let bytes = smf(2, raw, &[FIRST, SECOND]);
+        let prepared = PreparedNativeSmfImport::prepare(
+            bytes.clone(),
+            NativeSmfSelection::Independent(1),
+            origin,
+        )
+        .unwrap();
+        assert_eq!(prepared.original_bytes(), bytes);
+        assert_eq!(
+            SmpteSmfSourceRef::from_prepared(asset, &prepared),
+            Err(SmpteSmfSourceError::UnsupportedFormat(2))
+        );
+    }
+}
+
+#[test]
+fn smpte_source_reference_rejects_forgery_and_wrong_readback() {
+    use serde_json::json;
+
+    let original = smf(0, 0xe350, &[FIRST]);
+    let prepared = PreparedNativeSmfImport::prepare(
+        original.clone(),
+        NativeSmfSelection::Synchronous,
+        NativeSmfImportOrigin::Absolute(anchor()),
+    )
+    .unwrap();
+    let id = AssetId::new(19);
+    let reference = SmpteSmfSourceRef::from_prepared(id, &prepared).unwrap();
+    let wire = serde_json::to_value(reference).unwrap();
+    for (name, invalid) in [
+        ("format", json!("format2")),
+        ("division_raw", json!(480)),
+        ("division_raw", json!(0xe300)),
+        ("division_raw", json!(0xe450)),
+        ("native_end", json!(0)),
+        ("native_end", json!(-1)),
+        ("original_digest", json!("deadbeefdeadbeef")),
+        ("unexpected", json!(true)),
+    ] {
+        let mut forged = wire.clone();
+        forged[name] = invalid;
+        assert!(
+            serde_json::from_value::<SmpteSmfSourceRef>(forged).is_err(),
+            "{name}"
+        );
+    }
+    let matching_digest = reference.original_digest().to_string();
+    for asset in [
+        Asset {
+            id: AssetId::new(20),
+            digest: matching_digest,
+        },
+        Asset {
+            id,
+            digest: ContentDigest::sha256(b"different").to_string(),
+        },
+        Asset {
+            id,
+            digest: "deadbeefdeadbeef".to_owned(),
+        },
+    ] {
+        assert_eq!(
+            reference.verify_asset(&asset),
+            Err(SmpteSmfSourceError::AssetMismatch)
+        );
+    }
+
+    let alternate = smf(0, 0xe350, &[SECOND]);
+    assert_eq!(
+        reference.verify_original(&alternate),
+        Err(SmpteSmfSourceError::DigestMismatch)
+    );
+    assert_eq!(
+        reference.verify_original(&vec![0; MAX_NATIVE_SMF_IMPORT_BYTES + 1]),
+        Err(SmpteSmfSourceError::OriginalTooLarge)
+    );
+
+    // A structurally valid reference can still lie about the original.
+    let mut forged = wire;
+    forged["native_end"] = json!(2399);
+    let forged: SmpteSmfSourceRef = serde_json::from_value(forged).unwrap();
+    assert_eq!(
+        forged.verify_original(&original),
+        Err(SmpteSmfSourceError::MetadataMismatch)
+    );
+
+    let format2 = smf(2, 0xe350, &[FIRST, SECOND]);
+    let mut forged = serde_json::to_value(reference).unwrap();
+    forged["original_digest"] = json!(ContentDigest::sha256(&format2));
+    let forged: SmpteSmfSourceRef = serde_json::from_value(forged).unwrap();
+    assert_eq!(
+        forged.verify_original(&format2),
+        Err(SmpteSmfSourceError::UnsupportedFormat(2))
+    );
+}
+
+fn smpte_registration_controller() -> ProjectController {
+    ProjectController::new(
+        Project::new(ProjectId::new(210), "synchronous SMPTE"),
+        Box::new(CounterIdGenerator::new(1)),
+    )
+}
+
+fn smpte_registration_plan(
+    c: &ProjectController,
+    resolver: &SnapshotResolver,
+    bytes: Vec<u8>,
+    origin: MediaTimeValue,
+    selection: NativeSmfSelection,
+) -> NativeSmfProjectPlan {
+    NativeSmfProjectPlan::prepare(
+        c,
+        resolver,
+        NativeSmfProjectIntent {
+            project_id: c.live().project_id,
+            expected_revision: c.live_revision(),
+            selection,
+            origin: NativeSmfProjectOrigin::Absolute(origin),
+        },
+        bytes,
+        &SnapshotCancel::new(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn smpte_registration_is_one_undo_and_two_origins_share_the_same_original() {
+    let resolver = SnapshotResolver::new();
+    let cancel = SnapshotCancel::new();
+    let original = smf(1, 0xe350, &[SECOND, FIRST]);
+    let mut live = smpte_registration_controller();
+    let plan = smpte_registration_plan(
+        &live,
+        &resolver,
+        original.clone(),
+        anchor(),
+        NativeSmfSelection::Synchronous,
+    );
+    let first = commit_smpte_smf(&mut live, &resolver, &plan, &original, &cancel).unwrap();
+    assert_eq!(first.revision, ProjectRevision(1));
+    let authored = live.live().smpte_smf_imports[&first.id];
+    assert_eq!(authored.verify_original(&original), Ok(()));
+    assert_eq!(live.live().assets.len(), 1);
+    assert!(live.live().sources.is_empty());
+    assert!(live.live().midi_sources.is_empty());
+    assert!(live.live().clips.is_empty());
+    assert_eq!(live.history_states().count(), 1);
+
+    let later = MediaTimeValue::new(43, 1, 1000).unwrap();
+    let plan = smpte_registration_plan(
+        &live,
+        &resolver,
+        original.clone(),
+        later,
+        NativeSmfSelection::Synchronous,
+    );
+    let second = commit_smpte_smf(&mut live, &resolver, &plan, &original, &cancel).unwrap();
+    assert_eq!(second.revision, ProjectRevision(2));
+    assert_ne!(first.id, second.id);
+    assert_eq!(first.asset_id, second.asset_id);
+    assert_eq!(
+        live.live().smpte_smf_imports[&second.id].absolute_origin(),
+        later
+    );
+    assert_eq!(live.live().assets.len(), 1);
+
+    assert!(live.undo().unwrap());
+    assert_eq!(live.live_revision(), ProjectRevision(3));
+    assert!(!live.live().smpte_smf_imports.contains_key(&second.id));
+    assert_eq!(live.live().smpte_smf_imports[&first.id], authored);
+    assert_eq!(live.live().assets.len(), 1);
+    assert!(live.undo().unwrap());
+    assert_eq!(live.live_revision(), ProjectRevision(4));
+    assert!(live.live().smpte_smf_imports.is_empty());
+    assert!(live.live().assets.is_empty());
+
+    assert!(live.redo().unwrap());
+    assert!(live.redo().unwrap());
+    assert_eq!(live.live_revision(), ProjectRevision(6));
+    assert_eq!(live.live().smpte_smf_imports[&first.id], authored);
+    assert_eq!(
+        live.live().smpte_smf_imports[&second.id].asset_id(),
+        first.asset_id
+    );
+    assert_eq!(
+        live.live().smpte_smf_imports[&second.id].verify_original(&original),
+        Ok(())
+    );
+}
+
+#[test]
+fn smpte_registration_refusals_leave_project_revision_and_id_watermark_intact() {
+    let mut live = smpte_registration_controller();
+    let before = live.live().clone();
+    let next_id = live.peek_raw_id();
+    let resolver = SnapshotResolver::new();
+    let cancel = SnapshotCancel::new();
+    let original = smf(1, 0xe350, &[FIRST, SECOND]);
+    let plan = smpte_registration_plan(
+        &live,
+        &resolver,
+        original.clone(),
+        anchor(),
+        NativeSmfSelection::Synchronous,
+    );
+    let alternate = smf(1, 0xe350, &[SECOND, FIRST]);
+    assert_eq!(
+        commit_smpte_smf(&mut live, &resolver, &plan, &alternate, &cancel),
+        Err(SmpteSmfCommitError::Source(
+            SmpteSmfSourceError::DigestMismatch
+        ))
+    );
+    let mut other = smpte_registration_controller();
+    // Identical Project, revision, and envelope are still a different owner.
+    assert_eq!(plan.check_current(&other, &resolver, &cancel), Ok(()));
+    assert_eq!(
+        commit_smpte_smf(&mut other, &resolver, &plan, &original, &cancel),
+        Err(SmpteSmfCommitError::WrongBaseline)
+    );
+    assert_eq!(other.live(), &before);
+
+    let format2 = smf(2, 0xe350, &[FIRST, SECOND]);
+    let unsupported = smpte_registration_plan(
+        &live,
+        &resolver,
+        format2.clone(),
+        anchor(),
+        NativeSmfSelection::Independent(1),
+    );
+    assert_eq!(
+        commit_smpte_smf(&mut live, &resolver, &unsupported, &format2, &cancel),
+        Err(SmpteSmfCommitError::Source(
+            SmpteSmfSourceError::UnsupportedFormat(2)
+        ))
+    );
+    cancel.cancel();
+    assert!(matches!(
+        commit_smpte_smf(&mut live, &resolver, &plan, &original, &cancel),
+        Err(SmpteSmfCommitError::Plan(
+            NativeSmfProjectPlanError::Snapshot(SnapshotError::Cancelled)
+        ))
+    ));
+    assert_eq!(live.live(), &before);
+    assert_eq!(live.live_revision(), ProjectRevision(0));
+    assert_eq!(live.peek_raw_id(), next_id);
+    assert_eq!(live.history_states().count(), 0);
+}
+
+#[test]
+fn smpte_registration_v21_reopens_v20_and_refuses_forged_old_schema() {
+    use synvelis_project::{InMemoryStore, ProjectStore, SCHEMA_VERSION};
+
+    let mut live = smpte_registration_controller();
+    let resolver = SnapshotResolver::new();
+    let cancel = SnapshotCancel::new();
+
+    let mut current = InMemoryStore::new();
+    let saved_empty = live.save(&mut current).unwrap();
+    let mut old_envelope: serde_json::Value =
+        serde_json::from_slice(&current.read_snapshot(&saved_empty.head).unwrap()).unwrap();
+    assert!(old_envelope["project"].get("smpte_smf_imports").is_none());
+    old_envelope["schema_version"] = 20.into();
+    let mut old = InMemoryStore::new();
+    old.save(
+        "v20",
+        live.live_revision(),
+        &serde_json::to_vec(&old_envelope).unwrap(),
+    )
+    .unwrap();
+    let mut migrated = smpte_registration_controller();
+    migrated.load(&old).unwrap();
+    assert_eq!(migrated.live(), live.live());
+    assert_eq!(migrated.live_revision(), ProjectRevision(1));
+
+    let before = resolver
+        .capture_live(&live, live.live_revision(), &cancel, None)
+        .unwrap();
+    let bytes = smf(0, 0xe350, &[FIRST]);
+    let plan = smpte_registration_plan(
+        &live,
+        &resolver,
+        bytes.clone(),
+        anchor(),
+        NativeSmfSelection::Synchronous,
+    );
+    let receipt = commit_smpte_smf(&mut live, &resolver, &plan, &bytes, &cancel).unwrap();
+    let saved = live.save(&mut current).unwrap();
+    let mut envelope: serde_json::Value =
+        serde_json::from_slice(&current.read_snapshot(&saved.head).unwrap()).unwrap();
+    assert_eq!(SCHEMA_VERSION, 21);
+    assert_eq!(envelope["schema_version"], 21);
+    assert!(envelope["project"]["smpte_smf_imports"][receipt.id.to_tagged()].is_object());
+
+    let mut reopened = smpte_registration_controller();
+    reopened.load(&current).unwrap();
+    let reference = reopened.live().smpte_smf_imports[&receipt.id];
+    assert_eq!(reference.verify_original(&bytes), Ok(()));
+    assert_eq!(reopened.live(), live.live());
+
+    let after = resolver
+        .capture_live(&live, live.live_revision(), &cancel, None)
+        .unwrap();
+    let spec = synvelis_project::diff::ComparisonSpec::new(
+        before.identity.clone(),
+        after.identity.clone(),
+    );
+    let diff = synvelis_project::diff::compare_snapshots(&before, &after, &spec, &cancel).unwrap();
+    assert!(diff.changes.iter().any(|change| {
+        change.object.kind == synvelis_project::diff::ObjectKind::SmpteSmfImport
+            && change.kind == synvelis_project::diff::ChangeKind::Added
+            && change.object.stable_id == receipt.id.to_tagged()
+    }));
+
+    envelope["schema_version"] = 20.into();
+    let mut forged = InMemoryStore::new();
+    forged
+        .save(
+            "forged-v20",
+            live.live_revision(),
+            &serde_json::to_vec(&envelope).unwrap(),
+        )
+        .unwrap();
+    let prior = reopened.live().clone();
+    assert!(matches!(
+        reopened.load(&forged),
+        Err(synvelis_project::Error::Validation(reason))
+            if reason.contains("SMPTE SMF references require schema v21")
+    ));
+    assert_eq!(reopened.live(), &prior);
 }

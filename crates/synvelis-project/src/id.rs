@@ -121,6 +121,11 @@ define_id!(
     "source"
 );
 define_id!(
+    /// Identifies an authored absolute SMPTE SMF reference.
+    SmpteSmfImportId,
+    "smpte-smf-import"
+);
+define_id!(
     /// Identifies a stored [`crate::Asset`].
     AssetId,
     "asset"

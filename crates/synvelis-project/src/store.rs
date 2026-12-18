@@ -98,7 +98,8 @@ pub mod raw_asset_roots;
 /// v18 adds project cues (#1056). Older snapshots have no cues.
 /// v19 adds an optional visual-only reference edition.
 /// v20 adds authored absolute-time `RandomHoldV1` modulation sources.
-pub const SCHEMA_VERSION: u32 = 20;
+/// v21 adds authored, non-playable SMPTE SMF original references.
+pub const SCHEMA_VERSION: u32 = 21;
 
 /// Versioned snapshot wrapper. Unknown fields are rejected on load so a
 /// newer format fails loudly instead of being silently degraded.

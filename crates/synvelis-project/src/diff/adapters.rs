@@ -495,6 +495,14 @@ impl DomainAdapter for MediaAdapter {
             no_range,
             true,
         )?;
+        diff_map(
+            ctx,
+            ObjectKind::SmpteSmfImport,
+            &ctx.before.smpte_smf_imports,
+            &ctx.after.smpte_smf_imports,
+            no_range,
+            true,
+        )?;
         Self::diff_midi_notes(ctx)
     }
 }

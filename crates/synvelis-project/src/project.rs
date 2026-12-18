@@ -11,8 +11,8 @@ use crate::{
     error::Error,
     id::{
         AssetId, CaptureSegmentId, CaptureStreamId, ClipId, ClockEpochId, ImportId, LaneId, NoteId,
-        ParameterTargetId, ProjectId, RecordingPassId, RecordingSessionId, SourceId, TakeId,
-        TrackId,
+        ParameterTargetId, ProjectId, RecordingPassId, RecordingSessionId, SmpteSmfImportId,
+        SourceId, TakeId, TrackId,
     },
     midi::MidiSource,
     monitoring_data::MonitoringData,
@@ -22,7 +22,7 @@ use crate::{
         CaptureSegment, CaptureStream, ClockEpoch, RecordingPass, RecordingSession, Take,
     },
     routing::{RoutingModel, WELL_KNOWN_BASE, is_issuable_raw},
-    smf::SmfDocument,
+    smf::{SmfDocument, native_import::SmpteSmfSourceRef},
     tempo::{ProjectPpqn, TempoMapData},
     time::ProjectTime,
 };
@@ -460,6 +460,9 @@ pub struct Project {
     /// keeps pre-v9 bodies loadable; `load()` still requires schema v9.
     #[serde(default)]
     pub smf_documents: BTreeMap<SourceId, SmfDocument>,
+    /// Authored synchronous SMPTE originals, not playable source IDs.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub smpte_smf_imports: BTreeMap<SmpteSmfImportId, SmpteSmfSourceRef>,
     /// Clock epochs by ID.
     pub clock_epochs: BTreeMap<ClockEpochId, ClockEpoch>,
     /// Recording registry.
@@ -559,6 +562,7 @@ impl Project {
             sources: BTreeMap::new(),
             midi_sources: BTreeMap::new(),
             smf_documents: BTreeMap::new(),
+            smpte_smf_imports: BTreeMap::new(),
             clock_epochs: BTreeMap::new(),
             recording: RecordingRegistry::default(),
             comp: CompRegistry::default(),
@@ -600,6 +604,22 @@ impl Project {
         // silently strand every musical-time consumer.
         let mapping = crate::tempo::TickTimeMapping::new(&self.tempo_map)?;
         self.validate_cues(&mapping)?;
+        for (id, source) in &self.smpte_smf_imports {
+            if !is_issuable_raw(id.raw()) {
+                return Err(Error::Validation(format!(
+                    "invalid SMPTE SMF reference {id}"
+                )));
+            }
+            let asset = self.assets.get(&source.asset_id()).ok_or_else(|| {
+                Error::NotFound(format!(
+                    "SMPTE SMF reference {id} asset {}",
+                    source.asset_id()
+                ))
+            })?;
+            source
+                .verify_asset(asset)
+                .map_err(|e| Error::Validation(format!("{id}: {e}")))?;
+        }
         if let Some(picture) = &self.picture {
             picture.validate(self)?;
         }
@@ -1098,6 +1118,7 @@ impl Project {
         fold!(max, self.assets);
         fold!(max, self.sources);
         fold!(max, self.midi_sources);
+        fold!(max, self.smpte_smf_imports);
         fold!(max, self.clock_epochs);
         fold!(max, self.applied_imports);
         fold!(max, self.recording.sessions);

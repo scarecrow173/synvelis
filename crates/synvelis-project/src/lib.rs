@@ -89,8 +89,8 @@ pub use id::{
     ClockEpochId, CompId, CompRegionId, CompTransitionId, CounterIdGenerator, CueId, IdGenerator,
     ImportId, LaneId, MidiCompRegionId, ModulationAssignmentId, ModulationSourceId, NoteId,
     ParameterTargetId, ProcessorId, ProjectId, RecordingPassId, RecordingSessionId,
-    RoutingConnectionId, SemanticPortId, SendId, SourceId, StripId, TakeGroupId, TakeId, TrackId,
-    VariantSetId,
+    RoutingConnectionId, SemanticPortId, SendId, SmpteSmfImportId, SourceId, StripId, TakeGroupId,
+    TakeId, TrackId, VariantSetId,
 };
 pub use midi::{MidiDivision, MidiNote, MidiSource};
 pub use midi_comp::{
