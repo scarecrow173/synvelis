@@ -79,6 +79,10 @@ COMMANDS:
                                    NUM/DEN seconds; musical ticks use project PPQN.
                                    An explicit sample rate reports SMPTE start/EOT
                                    frames and fractions (no playback scheduling).
+    project preview-smf-note --project <path> --source <id> --track <N> --ordinal <N>
+                                   Identify an original PPQN SMF Note On in the
+                                   saved project. Track/record indices start at
+                                   zero; includes meta/SysEx records. No write.
     render --project <path> --output <path>
                                    Render media (provider not wired —
                                    fails closed Unsupported)

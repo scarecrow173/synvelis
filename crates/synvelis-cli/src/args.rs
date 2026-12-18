@@ -22,6 +22,7 @@
 //!   workflow run   --file <path> --project <path>
 //!   script analyze --file <path> [--cursor <byte-offset>]
 //!   project info   --project <path>
+//!   project preview-smf-note --project <path> --source <id> --track <N> --ordinal <N>
 //!   project preview-native-smf --project <path> --selection <selection> --origin <origin> [--sample-rate <Hz>] < song.mid
 //!   render         --project <path> --output <path>
 //!   session issue [--ttl-ms <ms>] [--user <id>]
@@ -206,6 +207,13 @@ pub enum Command {
         /// If supplied, report the exact SMPTE start and EOT on this sample grid.
         sample_rate: Option<std::num::NonZeroU32>,
     },
+    /// Preview one original SMF note's binding in a saved Project.
+    PreviewSmfNote {
+        /// Imported PPQN MIDI source to inspect.
+        source: synvelis_project::SourceId,
+        /// File-order track and record ordinal, each zero-based.
+        onset: synvelis_project::smf::SmfNoteOccurrence,
+    },
     /// `render --output <path>`.
     Render {
         /// Output media path.
@@ -266,6 +274,9 @@ const COMMAND_VALUE_FLAGS: &[&str] = &[
     "selection",
     "origin",
     "sample-rate",
+    "source",
+    "track",
+    "ordinal",
     "ttl-ms",
     "user",
     "message",
@@ -758,9 +769,34 @@ fn parse_project(
                 flag_value(flags, "sample-rate"),
             )
         }
+        Some("preview-smf-note") => {
+            if positionals.len() != 2 {
+                return Err(CliError::Usage(
+                    "preview-smf-note takes no positional arguments".into(),
+                ));
+            }
+            take_flags(flags, &["source", "track", "ordinal"])?;
+            let source = flag_value(flags, "source")
+                .and_then(|id| synvelis_project::SourceId::from_tagged(id).ok())
+                .ok_or_else(|| {
+                    CliError::Usage("preview-smf-note requires a tagged --source ID".into())
+                })?;
+            let index = |name| {
+                flag_value(flags, name)
+                    .and_then(|v| v.parse::<usize>().ok())
+                    .ok_or_else(|| CliError::Usage(format!("--{name} must be a zero-based index")))
+            };
+            Ok(Command::PreviewSmfNote {
+                source,
+                onset: synvelis_project::smf::SmfNoteOccurrence {
+                    track: index("track")?,
+                    ordinal: index("ordinal")?,
+                },
+            })
+        }
         Some(other) => Err(CliError::Usage(format!("unknown project '{other}'"))),
         None => Err(CliError::Usage(
-            "project requires a subcommand (info|preview-native-smf)".to_owned(),
+            "project requires a subcommand (info|preview-native-smf|preview-smf-note)".to_owned(),
         )),
     }
 }

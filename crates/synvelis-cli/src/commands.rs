@@ -110,6 +110,7 @@ pub fn run(args: &Args) -> Result<CommandResult, CliError> {
             let probe = load_saved_project(args)?;
             crate::native_smf::preview(&probe, *selection, *origin, *sample_rate, input.lock())
         }
+        Command::PreviewSmfNote { source, onset } => preview_smf_note(args, *source, *onset),
         Command::Render { output } => render(args, output),
         Command::VcsCommit {
             message,
@@ -397,6 +398,51 @@ fn project_info(args: &Args) -> Result<CommandResult, CliError> {
         project.name,
         revision.0
     );
+    Ok(result(envelope, 0, Some(human)))
+}
+
+fn preview_smf_note(
+    args: &Args,
+    source: synvelis_project::SourceId,
+    onset: synvelis_project::smf::SmfNoteOccurrence,
+) -> Result<CommandResult, CliError> {
+    use synvelis_project::smf::SmfNoteBindingError;
+
+    reject_dry_run(args, "project preview-smf-note")?;
+    let probe = load_saved_project(args)?;
+    let saved = probe
+        .saved()
+        .ok_or_else(|| CliError::Setup("no saved bundle basis".into()))?;
+    let project = probe.live();
+    let binding = project
+        .preview_smf_note_binding(source, onset)
+        .map_err(|error| match error {
+            SmfNoteBindingError::NoOriginal | SmfNoteBindingError::Ambiguous => {
+                CliError::Unsupported(error.to_string())
+            }
+            _ => CliError::InvalidInput(error.to_string()),
+        })?;
+    let report = json!({
+        "operation": "preview-smf-note",
+        "project_id": project.project_id,
+        "saved_head": saved.head,
+        "saved_revision": saved.revision.0,
+        "source_id": source,
+        "note_id": binding.note,
+        "original_digest": binding.original_digest.to_string(),
+        "track": binding.onset.track,
+        "note_on_ordinal": binding.onset.ordinal,
+        "note_off_ordinal": binding.release_ordinal,
+        "channel": binding.spec.channel,
+        "key": binding.spec.key,
+        "velocity": binding.spec.velocity,
+        "native_start_tick": binding.spec.start.value(),
+        "native_len_tick": binding.spec.len.value(),
+    });
+    let human = format!("Original SMF note preview (no edit or playback):\n{report:#}\n");
+    let mut envelope = CliEnvelope::bare(EnvelopeStatus::Completed);
+    envelope.project_revision = Some(saved.revision.0);
+    envelope.result = Some(report);
     Ok(result(envelope, 0, Some(human)))
 }
 

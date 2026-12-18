@@ -244,6 +244,211 @@ fn midi_window() -> ClipPlayback {
     }
 }
 
+#[test]
+fn smf_note_preview_binds_fifo_ordinals_without_using_note_id_order() {
+    use synvelis_project::smf::{SmfNoteBindingError, SmfNoteOccurrence};
+
+    // Two overlapping same tick/key/channel/velocity onsets: FIFO releases
+    // are at different ticks. CC (and track metadata) count toward ordinals.
+    let original = smf_file(
+        1,
+        480,
+        &[
+            mtrk(&[ev(0, &tempo(500_000)), ev(0, &eot())]),
+            mtrk(&[
+                ev(0, &trackname("source")),
+                ev(0, &cc(3, 64, 127)),
+                ev(12, &note_on(3, 60, 90)),
+                ev(0, &[60, 90]), // Running Note On, distinct occurrence.
+                ev(24, &[60, 0]), // Running Note On 0 releases first.
+                ev(24, &note_off(3, 60, 7)),
+                ev(0, &eot()),
+            ]),
+        ],
+    );
+    let mut editor = controller();
+    let (_, source) = import_doc(&mut editor, &original);
+    let mut project = editor.live().clone();
+    // A legal snapshot whose stable IDs do not sort by allocation order.
+    // This is a validation fixture, not a product edit to the raw source.
+    let mut notes = std::mem::take(&mut project.midi_sources.get_mut(&source).unwrap().notes);
+    let mut short = notes.pop_first().unwrap().1;
+    let mut long = notes.pop_first().unwrap().1;
+    std::mem::swap(&mut short.id, &mut long.id);
+    let expected_short = short.id;
+    let expected_long = long.id;
+    assert!(expected_short > expected_long);
+    project.midi_sources.get_mut(&source).unwrap().notes =
+        BTreeMap::from([(short.id, short), (long.id, long)]);
+    project.validate_references().unwrap();
+
+    let mut memory = InMemoryStore::default();
+    let mut saved = ProjectController::new(
+        project,
+        Box::new(CounterIdGenerator::new(editor.snapshot_id_watermark())),
+    );
+    saved.save(&mut memory).unwrap();
+    let mut reopened = controller();
+    reopened.load(&memory).unwrap();
+    let project = reopened.live();
+    let before = serde_json::to_vec(project).unwrap();
+
+    let first = project
+        .preview_smf_note_binding(
+            source,
+            SmfNoteOccurrence {
+                track: 1,
+                ordinal: 2,
+            },
+        )
+        .unwrap();
+    let second = project
+        .preview_smf_note_binding(
+            source,
+            SmfNoteOccurrence {
+                track: 1,
+                ordinal: 3,
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        (first.note, first.release_ordinal, first.spec.len.value()),
+        (expected_short, 4, 24)
+    );
+    assert_eq!(
+        (second.note, second.release_ordinal, second.spec.len.value()),
+        (expected_long, 5, 48)
+    );
+    assert_eq!(
+        (
+            first.spec.channel,
+            first.spec.key,
+            first.spec.velocity,
+            first.spec.start.value()
+        ),
+        (3, 60, 90, 12)
+    );
+    assert_eq!(first.original_digest, ContentDigest::sha256(&original));
+
+    for ordinal in [0, 1, 4, 5, 6, 7] {
+        assert_eq!(
+            project.preview_smf_note_binding(source, SmfNoteOccurrence { track: 1, ordinal }),
+            Err(SmfNoteBindingError::NotProjected),
+        );
+    }
+    assert_eq!(
+        export_smf(
+            project,
+            &source,
+            &SmfExportOptions {
+                format: SmfFormat::Format1,
+                division: 480
+            }
+        )
+        .unwrap()
+        .bytes,
+        original,
+    );
+    assert_eq!(serde_json::to_vec(project).unwrap(), before);
+}
+
+#[test]
+fn smf_note_preview_refuses_identical_stored_fields_on_different_tracks_or_channels() {
+    use synvelis_project::smf::{SmfNoteBindingError, SmfNoteOccurrence};
+
+    let original = smf_file(
+        1,
+        480,
+        &[
+            mtrk(&[
+                ev(0, &note_on(2, 64, 97)),
+                ev(48, &note_off(2, 64, 0)),
+                ev(0, &eot()),
+            ]),
+            mtrk(&[
+                ev(0, &note_on(3, 64, 97)),
+                ev(48, &note_off(3, 64, 0)),
+                ev(0, &eot()),
+            ]),
+        ],
+    );
+    let mut editor = controller();
+    let (_, source) = import_doc(&mut editor, &original);
+    for track in [0, 1] {
+        assert_eq!(
+            editor
+                .live()
+                .preview_smf_note_binding(source, SmfNoteOccurrence { track, ordinal: 0 }),
+            Err(SmfNoteBindingError::Ambiguous),
+        );
+    }
+}
+
+#[test]
+fn smf_note_preview_refuses_changed_note_records_and_missing_original() {
+    use synvelis_project::smf::{SmfNoteBindingError, SmfNoteOccurrence};
+
+    let original = smf_file(
+        0,
+        480,
+        &[mtrk(&[
+            ev(0, &note_on(2, 64, 97)),
+            ev(48, &note_off(2, 64, 0)),
+            ev(0, &eot()),
+        ])],
+    );
+    let mut editor = controller();
+    let (_, source) = import_doc(&mut editor, &original);
+    let onset = SmfNoteOccurrence {
+        track: 0,
+        ordinal: 0,
+    };
+    let mut detached = editor.live().clone();
+    detached.smf_documents.get_mut(&source).unwrap().provenance = None;
+    assert_eq!(
+        detached.preview_smf_note_binding(source, onset),
+        Err(SmfNoteBindingError::NoOriginal),
+    );
+
+    let mut wrong_original = editor.live().clone();
+    let other = smf_file(
+        0,
+        480,
+        &[mtrk(&[
+            ev(0, &note_on(3, 64, 97)),
+            ev(48, &note_off(3, 64, 0)),
+            ev(0, &eot()),
+        ])],
+    );
+    wrong_original
+        .smf_documents
+        .get_mut(&source)
+        .unwrap()
+        .provenance
+        .as_mut()
+        .unwrap()
+        .bytes = other;
+    assert_eq!(
+        wrong_original.preview_smf_note_binding(source, onset),
+        Err(SmfNoteBindingError::OriginalMismatch),
+    );
+
+    let mut drifted = editor.live().clone();
+    drifted
+        .midi_sources
+        .get_mut(&source)
+        .unwrap()
+        .notes
+        .values_mut()
+        .next()
+        .unwrap()
+        .velocity = 98;
+    assert_eq!(
+        drifted.preview_smf_note_binding(source, onset),
+        Err(SmfNoteBindingError::ProjectionMismatch),
+    );
+}
+
 // ===========================================================================
 // Parse: structure, provenance, normalization
 // ===========================================================================
