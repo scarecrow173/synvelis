@@ -48,6 +48,9 @@ use crate::{
 /// Non-legacy SMF import provenance and placement preflight.
 pub mod native_import;
 pub mod native_preview;
+mod note_binding;
+
+pub use note_binding::{SmfNoteBinding, SmfNoteBindingError, SmfNoteOccurrence};
 
 /// SMF format selector — the only two formats this slice supports.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -362,10 +365,20 @@ impl SmfDocument {
     /// and the import must not silently auto-close them.
     pub fn paired_notes(&self) -> Result<Vec<SmfNoteSpec>, Error> {
         let mut specs = Vec::new();
-        for track in &self.tracks {
-            // (channel, key) → FIFO of pending onsets (tick, velocity).
-            let mut pending: BTreeMap<(u8, u8), VecDeque<(MidiTick, u8)>> = BTreeMap::new();
-            for event in &track.events {
+        self.visit_paired_notes(|spec, _, _| specs.push(spec))?;
+        specs.sort_by_key(|s| (s.start.value(), s.key, s.channel, s.velocity, s.len.value()));
+        Ok(specs)
+    }
+
+    fn visit_paired_notes(
+        &self,
+        mut visit: impl FnMut(SmfNoteSpec, SmfNoteOccurrence, usize),
+    ) -> Result<(), Error> {
+        for (track_idx, track) in self.tracks.iter().enumerate() {
+            // (channel, key) → FIFO of (tick, velocity, original ordinal).
+            type PendingOnset = (MidiTick, u8, usize);
+            let mut pending: BTreeMap<(u8, u8), VecDeque<PendingOnset>> = BTreeMap::new();
+            for (ordinal, event) in track.events.iter().enumerate() {
                 match event.kind {
                     SmfEventKind::NoteOn {
                         channel,
@@ -375,7 +388,7 @@ impl SmfDocument {
                         pending
                             .entry((channel, key))
                             .or_default()
-                            .push_back((event.tick, velocity));
+                            .push_back((event.tick, velocity, ordinal));
                     }
                     SmfEventKind::NoteOff { channel, key, .. } => {
                         if let Some(on) = pending
@@ -384,17 +397,24 @@ impl SmfDocument {
                         {
                             let len = event.tick.value() - on.0.value();
                             if len > 0 {
-                                specs.push(SmfNoteSpec {
-                                    channel,
-                                    key,
-                                    velocity: on.1,
-                                    start: on.0,
-                                    len: midi_tick(len).map_err(|e| {
-                                        Error::Validation(format!(
-                                            "smf note length {len} unrepresentable: {e}"
-                                        ))
-                                    })?,
-                                });
+                                visit(
+                                    SmfNoteSpec {
+                                        channel,
+                                        key,
+                                        velocity: on.1,
+                                        start: on.0,
+                                        len: midi_tick(len).map_err(|e| {
+                                            Error::Validation(format!(
+                                                "smf note length {len} unrepresentable: {e}"
+                                            ))
+                                        })?,
+                                    },
+                                    SmfNoteOccurrence {
+                                        track: track_idx,
+                                        ordinal: on.2,
+                                    },
+                                    ordinal,
+                                );
                             }
                         }
                     }
@@ -407,8 +427,7 @@ impl SmfDocument {
                 )));
             }
         }
-        specs.sort_by_key(|s| (s.start.value(), s.key, s.channel, s.velocity, s.len.value()));
-        Ok(specs)
+        Ok(())
     }
 
     /// Derives the controller projection consumed by

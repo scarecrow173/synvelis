@@ -1330,3 +1330,68 @@ fn session_credential_path_reports_unsupported() {
 
 #[path = "cli_e2e/native_smf.rs"]
 mod native_smf;
+
+#[test]
+fn cli_previews_one_original_smf_note_without_writing_the_bundle() {
+    use std::fs;
+    use synvelis_project::{parse_smf, snapshot_name};
+
+    // PPQN 480. Per-track ordinal 0 is a meta record, 1 the onset,
+    // 2 its velocity-0 Note Off and 3 EOT.
+    let smf = b"MThd\0\0\0\x06\0\0\0\x01\x01\xe0MTrk\0\0\0\x11\0\xff\x03\x01X\x0c\x95\x40\x64\x18\x95\x40\0\0\xff\x2f\0";
+    let bundle = scratch("smf-note-preview");
+    let mut store = DirectoryBundleStore::create(&bundle).unwrap();
+    let mut controller = ProjectController::new(
+        Project::new(ProjectId::new(7), "smf-note-cli-fixture"),
+        Box::new(CounterIdGenerator::new(9_000)),
+    );
+    controller
+        .apply(Command {
+            expected_revision: controller.live_revision(),
+            op: ProjectOp::ImportMidiSmf {
+                document: parse_smf(smf).unwrap(),
+            },
+        })
+        .unwrap();
+    let source = controller.live().midi_sources.values().next().unwrap();
+    let source_id = source.id.to_tagged();
+    let note_id = source.notes.keys().next().unwrap().to_tagged();
+    let saved = controller.save(&mut store).unwrap();
+    let snapshot = bundle.join("snapshots").join(snapshot_name(saved.revision));
+    let head = fs::read(bundle.join("HEAD")).unwrap();
+    let before = fs::read(&snapshot).unwrap();
+    let run = |ordinal| {
+        cli(&[
+            "--format",
+            "json",
+            "project",
+            "preview-smf-note",
+            "--project",
+            bundle.to_str().unwrap(),
+            "--source",
+            &source_id,
+            "--track",
+            "0",
+            "--ordinal",
+            ordinal,
+        ])
+    };
+    let out = run("1");
+    let report = stdout_json(&out)["result"].clone();
+    assert_eq!(exit_code(&out), 0, "{report}");
+    assert_eq!(report["source_id"], source_id);
+    assert_eq!(report["note_id"], note_id);
+    assert_eq!(report["saved_revision"], saved.revision.0);
+    assert_eq!(report["channel"], 5);
+    assert_eq!(report["native_start_tick"], 12);
+    assert_eq!(report["native_len_tick"], 24);
+    assert_eq!(report["note_on_ordinal"], 1);
+    assert_eq!(report["note_off_ordinal"], 2);
+
+    let rejected = run("0");
+    assert_eq!(exit_code(&rejected), 2);
+    assert_eq!(stdout_json(&rejected)["error"]["code"], "cli.invalid-input");
+    assert_eq!(fs::read(bundle.join("HEAD")).unwrap(), head);
+    assert_eq!(fs::read(snapshot).unwrap(), before);
+    assert!(!bundle.join("HEAD.lock").exists());
+}
