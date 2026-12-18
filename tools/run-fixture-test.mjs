@@ -12,8 +12,8 @@ const lanes = {
   "app-gpui": ["-p", "synvelis-app", "--features", "gpui-test"],
 };
 const fixtures = [
-  ["vst3", "RUVIFORM_PLUGIN_DOCK_TEST_VST3"],
-  ["clap", "RUVIFORM_PLUGIN_DOCK_TEST_CLAP"],
+  ["vst3", ["RUVIFORM_PLUGIN_DOCK_TEST_VST3", "SYNVELIS_TIM03_REAL_ABI_VST3"]],
+  ["clap", ["RUVIFORM_PLUGIN_DOCK_TEST_CLAP", "SYNVELIS_TIM03_REAL_ABI_CLAP"]],
 ];
 
 export function runFixtureTest(lane, profile, {
@@ -27,19 +27,21 @@ export function runFixtureTest(lane, profile, {
   if (profile !== undefined && profile !== "ci") throw new Error("expected default or ci profile");
   const profileArgs = profile === "ci" ? ["--profile", "ci"] : [];
   const childEnv = { ...env };
-  // Respect the existing explicit overrides, including an explicitly bad
-  // path which must fail in the test rather than finding another artifact.
-  const missing = fixtures.filter(([, variable]) => !Object.hasOwn(childEnv, variable));
+  // Preserve each suite's explicit override, even when it is invalid.
+  // A missing alias uses a locked artifact, never another suite's override.
+  const missing = fixtures
+    .map(([format, variables]) => [format, variables.filter((variable) => !Object.hasOwn(childEnv, variable))])
+    .filter(([, variables]) => variables.length > 0);
   if (missing.length > 0) {
     const revision = lockedRevision(readLock());
     const artifactMessages = buildFixtures([
       ...missing.flatMap(([format]) => ["-p", "ruviform-plugin-test-" + format]),
       ...profileArgs,
     ]);
-    for (const [format, variable] of missing) {
+    for (const [format, variables] of missing) {
       const artifact = fixturePath(artifactMessages, revision, format);
       if (!isFile(artifact)) throw new Error("expected locked fixture file: " + artifact);
-      childEnv[variable] = artifact;
+      for (const variable of variables) childEnv[variable] = artifact;
     }
   }
   return runTest(["test", "--locked", ...lanes[lane], ...profileArgs], childEnv);
