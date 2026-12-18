@@ -1,5 +1,5 @@
 //! Structurally checked, asset-backed metadata for a DAW SMPTE SMF source.
-//! This reference is not playable, a saved Project entry, or an apply token.
+//! This reference is not a playable clip or an apply token.
 
 use std::fmt;
 
@@ -10,7 +10,7 @@ use crate::{Asset, AssetId, ContentDigest, MediaTimeValue, MidiTick, TimeAnchor}
 
 use super::super::{
     SmfFormat,
-    native_preview::{NativeSmfError, NativeSmfPreview, NativeSmfSelection},
+    native_preview::{NativeSmfError, NativeSmfPlacement, NativeSmfPreview, NativeSmfSelection},
 };
 use super::{
     MAX_NATIVE_SMF_IMPORT_BYTES, NativeSmfPreparedPlacement, PROJECT_NATIVE_SMF_LIMITS,
@@ -19,7 +19,7 @@ use super::{
 
 /// The original asset and absolute origin of a synchronous Format 0/1 SMPTE file.
 ///
-/// The containing Project will own its durable identity. This value cannot
+/// The containing Project owns its durable identity. This value cannot
 /// create a normal media source, a MIDI clip, or a playback plan. Deserializing
 /// checks the wire fields only; verify the live asset and original bytes
 /// before a writer or restore accepts them.
@@ -228,6 +228,19 @@ impl SmpteSmfSourceRef {
     /// Over-limit or changed bytes, strict decoder/placement failures,
     /// unsupported formats, or a discrepancy in the saved native metadata.
     pub fn verify_original(&self, bytes: &[u8]) -> Result<(), SmpteSmfSourceError> {
+        self.verified_placement(bytes).map(|_| ())
+    }
+
+    /// Re-read the original and derive its exact authored absolute placement.
+    ///
+    /// No tempo map, sample rate, or playback policy is needed.
+    ///
+    /// # Errors
+    /// See [`Self::verify_original`].
+    pub fn verified_placement(
+        &self,
+        bytes: &[u8],
+    ) -> Result<NativeSmfPlacement, SmpteSmfSourceError> {
         if bytes.len() > MAX_NATIVE_SMF_IMPORT_BYTES {
             return Err(SmpteSmfSourceError::OriginalTooLarge);
         }
@@ -246,7 +259,12 @@ impl SmpteSmfSourceRef {
         {
             return Err(SmpteSmfSourceError::MetadataMismatch);
         }
-        Ok(())
+        Ok(placement)
+    }
+
+    pub(super) const fn with_absolute_origin(mut self, absolute_origin: MediaTimeValue) -> Self {
+        self.absolute_origin = absolute_origin;
+        self
     }
 }
 
