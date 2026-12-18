@@ -1039,7 +1039,21 @@ fn apply_create_connection(
         });
     }
     let (src, dst) = resolved_endpoints(staging, source, destination)?;
-    check_channel_policy(staging, src, dst, channel_map, approved)?;
+    if let Err(error) = check_channel_policy(staging, src, dst, channel_map, approved) {
+        // Do not request mapping consent for a redundant non-send connection.
+        // With an approved map, AddConnection already checks this same guard.
+        if channel_map.is_none() && matches!(&error, RoutingEditError::RequiresUserDecision { .. })
+        {
+            staging
+                .project
+                .routing
+                .check_new_non_send_endpoints(src, dst)
+                .map_err(|error| RoutingEditError::OracleRejected {
+                    detail: error.to_string(),
+                })?;
+        }
+        return Err(error);
+    }
     let before: BTreeSet<RoutingConnectionId> = staging
         .project
         .routing

@@ -315,6 +315,7 @@ fn routing_gesture_channel_mismatch_requires_explicit_consent() {
 
     let mut project = ws.session().project().clone();
     project.routing.ports.get_mut(&target).unwrap().channels = 1;
+    project.validate_references().unwrap();
     let session = ProjectSession::new(ProjectController::new(
         project,
         Box::new(CounterIdGenerator::new(ws.session().project().id_watermark)),
@@ -358,6 +359,34 @@ fn routing_gesture_channel_mismatch_requires_explicit_consent() {
         conn.channel_map,
         Some(ExplicitChannelMap { entries: vec![0] })
     );
+
+    // A committed mixed-layout pair is not another mapping opportunity.
+    let mapped = ws.session().project().clone();
+    let revision = ws.session().revision();
+    ws.routing_gesture_begin(view, source).unwrap();
+    let assessment = ws.routing_gesture_hover(view, Some(target)).unwrap();
+    let Some(RoutingPortAssessment::Prohibited { reason }) = assessment else {
+        panic!("duplicate route must be prohibited, got {assessment:?}");
+    };
+    assert!(reason.starts_with("routing-oracle-rejected:"), "{reason}");
+    assert!(
+        reason.contains(&format!("duplicate connection {source} -> {target}")),
+        "{reason}"
+    );
+    assert_eq!(ws.routing_gesture_drop(view).unwrap(), Some(target));
+    let error = ws
+        .routing_gesture_confirm(view, Some(&ExplicitChannelMap { entries: vec![0] }))
+        .unwrap_err();
+    assert!(
+        matches!(&error, WorkspaceError::Project(project) if project.to_string().contains(&reason)),
+        "{error:?}"
+    );
+    assert_eq!(ws.session().project(), &mapped);
+    assert_eq!(ws.session().revision(), revision);
+    assert_eq!(connections(&ws), before + 1);
+    ws.routing_gesture_cancel(view, CancelReason::Escape)
+        .unwrap();
+
     assert!(ws.session_mut().undo().unwrap());
     assert_eq!(connections(&ws), before);
 }
