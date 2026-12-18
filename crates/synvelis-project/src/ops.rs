@@ -645,6 +645,52 @@ pub enum ProjectOp {
     },
 }
 
+// Structural checks shared by direct and Composite member additions.
+// The full routing oracle still owns the candidate's final invariants.
+fn validate_connection_shape(
+    project: &Project,
+    source: SemanticPortId,
+    destination: SemanticPortId,
+    kind: ConnectionKind,
+    channel_map: Option<&ExplicitChannelMap>,
+) -> Result<(), Error> {
+    if matches!(kind, ConnectionKind::Send(_)) {
+        return Err(Error::Validation(
+            "send connections are created by AddSend".into(),
+        ));
+    }
+    let source_port = project
+        .routing
+        .ports
+        .get(&source)
+        .ok_or_else(|| Error::NotFound(format!("port {source}")))?;
+    let destination_port = project
+        .routing
+        .ports
+        .get(&destination)
+        .ok_or_else(|| Error::NotFound(format!("port {destination}")))?;
+    validate_connection_channel_shape(source_port.channels, destination_port.channels, channel_map)
+        .map_err(|shape| {
+            Error::Validation(format!("new connection {source} -> {destination} {shape}"))
+        })
+}
+
+fn validate_composite_member(op: &ProjectOp, project: &Project) -> Result<(), Error> {
+    // A Composite may add a replacement edge before deleting the previous
+    // one. Its intermediate states need not satisfy final pair uniqueness.
+    if let ProjectOp::AddConnection {
+        source,
+        destination,
+        kind,
+        channel_map,
+    } = op
+    {
+        validate_connection_shape(project, *source, *destination, *kind, channel_map.as_ref())
+    } else {
+        op.validate(project)
+    }
+}
+
 impl Operation for ProjectOp {
     #[allow(clippy::too_many_lines)] // flat match per op variant
     fn validate(&self, project: &Project) -> Result<(), Error> {
@@ -981,7 +1027,7 @@ impl Operation for ProjectOp {
                     if matches!(op, Self::Composite { .. }) {
                         return Err(Error::Validation("nested composite".into()));
                     }
-                    op.validate(&scratch)?;
+                    validate_composite_member(op, &scratch)?;
                     op.apply(&mut scratch, &mut dry)?;
                 }
                 Ok(())
@@ -1326,29 +1372,16 @@ impl Operation for ProjectOp {
                 kind,
                 channel_map,
             } => {
-                if matches!(kind, ConnectionKind::Send(_)) {
-                    return Err(Error::Validation(
-                        "send connections are created by AddSend".into(),
-                    ));
-                }
-                let source_port = project
-                    .routing
-                    .ports
-                    .get(source)
-                    .ok_or_else(|| Error::NotFound(format!("port {source}")))?;
-                let destination_port = project
-                    .routing
-                    .ports
-                    .get(destination)
-                    .ok_or_else(|| Error::NotFound(format!("port {destination}")))?;
-                validate_connection_channel_shape(
-                    source_port.channels,
-                    destination_port.channels,
+                validate_connection_shape(
+                    project,
+                    *source,
+                    *destination,
+                    *kind,
                     channel_map.as_ref(),
-                )
-                .map_err(|shape| {
-                    Error::Validation(format!("new connection {source} -> {destination} {shape}"))
-                })
+                )?;
+                project
+                    .routing
+                    .check_new_non_send_endpoints(*source, *destination)
             }
             Self::RemoveConnection { connection_id } => project
                 .routing
@@ -1959,7 +1992,7 @@ impl Operation for ProjectOp {
                 // `project` is the controller's scratch clone — a mid-way
                 // failure is discarded with it, keeping the commit atomic.
                 for op in ops {
-                    op.validate(project)?;
+                    validate_composite_member(op, project)?;
                     op.apply(project, ids)?;
                 }
             }
