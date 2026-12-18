@@ -28,7 +28,10 @@ use synvelis_project::{
 };
 use synvelis_render::render_job::{JobFailureReason, RenderJobState};
 use synvelis_workspace::job_system::JobSystem;
-use synvelis_workspace::vcs_commit::{CommitSurfaceRequest, ProjectSlot, run_commit_surface};
+use synvelis_workspace::vcs_commit::{
+    CommitFollowupPhase, CommitSurfaceError, CommitSurfaceRequest, ProjectSlot, run_commit_surface,
+    run_commit_surface_report,
+};
 
 fn git(repo: &Path, args: &[&str]) -> String {
     let output = Command::new("git")
@@ -160,6 +163,150 @@ fn commit_with_oncommit_produces_observable_render_job() {
         "job receipts must pin the original commit SHA {oid}: {:?}",
         outcome.job_receipts
     );
+}
+
+#[test]
+fn committed_git_head_remains_observable_without_scheduler() {
+    let (_temp, repo, bundle) = repo_with_bundle(Some(serde_json::json!({
+        "triggers": ["on-commit"]
+    })));
+    let before = git(&repo, &["rev-parse", "HEAD"]);
+    let slot: ProjectSlot = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let jobs = JobSystem::for_commit_surface(&slot);
+    jobs.scheduler().shutdown();
+    assert!(
+        jobs.scheduler().external_receipts().is_err(),
+        "observe that the scheduler cannot collect receipts before invoking Git"
+    );
+
+    let result = run_commit_surface_report(&request(&bundle, None), &jobs, &slot);
+
+    let after = git(&repo, &["rev-parse", "HEAD"]);
+    assert_ne!(
+        after, before,
+        "the real provider committed before scheduler I/O"
+    );
+    assert_eq!(git(&repo, &["rev-parse", "HEAD^"]), before);
+    assert_eq!(git(&repo, &["rev-list", "--count", "HEAD"]), "2");
+    assert_eq!(
+        git(&repo, &["show", "HEAD:bundle/main.json"]),
+        fs::read_to_string(bundle.join("main.json")).unwrap().trim()
+    );
+    let report = result.expect("a confirmed commit must remain observable");
+    let outcome = report.outcome;
+    assert_eq!(
+        outcome.commit_outcome,
+        Some(synvelis_project::vcs::write::CommitOutcome::Committed)
+    );
+    assert_eq!(outcome.commit_oid.as_deref(), Some(after.as_str()));
+    assert!(outcome.triggers.is_empty(), "no scheduler acknowledgement");
+    assert!(outcome.job.is_none(), "no manufactured terminal job");
+    assert_eq!(outcome.job_receipts, Vec::<String>::new());
+    assert_eq!(outcome.external_receipts, Vec::<String>::new());
+    assert_eq!(
+        report
+            .followup_failures
+            .iter()
+            .map(|f| f.phase)
+            .collect::<Vec<_>>(),
+        [
+            CommitFollowupPhase::OnCommitReport,
+            CommitFollowupPhase::ExternalReceipts
+        ]
+    );
+}
+
+fn add_local_bare_remote(temp: &Temp, repo: &Path, before: &str) -> PathBuf {
+    let remote = temp.0.join("local-remote.git");
+    let seed = temp.0.join("seed.bundle");
+    let seed = seed.to_str().unwrap();
+    fs::create_dir(&remote).unwrap();
+    git(&remote, &["init", "--bare", "--initial-branch=main"]);
+    // Seed using only local Git objects; no network transport in fixture setup.
+    git(repo, &["bundle", "create", seed, "refs/heads/main"]);
+    git(&remote, &["bundle", "unbundle", seed]);
+    git(&remote, &["update-ref", "refs/heads/main", before]);
+    git(repo, &["remote", "add", "origin", remote.to_str().unwrap()]);
+    assert_eq!(git(&remote, &["rev-parse", "refs/heads/main"]), before);
+    remote
+}
+
+#[test]
+fn only_reporting_entry_keeps_receipt_and_attempts_requested_local_push_after_scheduler_error() {
+    for preserve_commit in [false, true] {
+        let (temp, repo, bundle) = repo_with_bundle(Some(serde_json::json!({
+            "triggers": ["on-commit"]
+        })));
+        let before = git(&repo, &["rev-parse", "HEAD"]);
+        let remote = add_local_bare_remote(&temp, &repo, &before);
+        let slot: ProjectSlot = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let jobs = JobSystem::for_commit_surface(&slot);
+        jobs.scheduler().shutdown();
+        assert!(jobs.scheduler().external_receipts().is_err());
+        let request = request(&bundle, Some("origin"));
+        let expected_remote = if preserve_commit {
+            let report = run_commit_surface_report(&request, &jobs, &slot).unwrap();
+            assert_eq!(
+                report.followup_failures[0].phase,
+                CommitFollowupPhase::OnCommitReport
+            );
+            assert!(
+                !report
+                    .followup_failures
+                    .iter()
+                    .any(|f| f.phase == CommitFollowupPhase::PushFailureReport)
+            );
+            assert_eq!(git(&remote, &["rev-parse", "refs/heads/main^"]), before);
+            report.outcome.commit_oid.expect("confirmed local commit")
+        } else {
+            assert!(matches!(
+                run_commit_surface(&request, &jobs, &slot),
+                Err(CommitSurfaceError::Scheduler(_))
+            ));
+            before.clone()
+        };
+        let after = git(&repo, &["rev-parse", "HEAD"]);
+        assert_ne!(after, before);
+        assert_eq!(git(&repo, &["rev-parse", "HEAD^"]), before);
+        if preserve_commit {
+            assert_eq!(after, expected_remote);
+        }
+        assert_eq!(
+            git(&remote, &["rev-parse", "refs/heads/main"]),
+            expected_remote
+        );
+    }
+}
+
+#[test]
+fn reporting_and_legacy_agree_when_scheduler_is_healthy() {
+    for report_mode in [false, true] {
+        let (_temp, repo, bundle) = repo_with_bundle(None);
+        let slot: ProjectSlot = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let jobs = JobSystem::for_commit_surface(&slot);
+        let request = request(&bundle, None);
+        let outcome = if report_mode {
+            let report = run_commit_surface_report(&request, &jobs, &slot).unwrap();
+            assert_eq!(
+                report.followup_failures,
+                Vec::<synvelis_workspace::vcs_commit::CommitFollowupFailure>::new()
+            );
+            report.outcome
+        } else {
+            run_commit_surface(&request, &jobs, &slot).unwrap()
+        };
+        let head = git(&repo, &["rev-parse", "HEAD"]);
+        assert_eq!(outcome.commit_oid.as_deref(), Some(head.as_str()));
+        assert_eq!(
+            outcome.commit_outcome,
+            Some(synvelis_project::vcs::write::CommitOutcome::Committed)
+        );
+        assert_eq!(outcome.triggers.len(), 1);
+        assert_eq!(outcome.triggers[0].event, "committed");
+        assert!(outcome.triggers[0].outcome.contains("Inert"));
+        assert!(outcome.job.is_none());
+        assert_eq!(outcome.job_receipts, Vec::<String>::new());
+    }
 }
 
 #[test]

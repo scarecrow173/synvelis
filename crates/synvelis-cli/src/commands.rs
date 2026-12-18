@@ -501,9 +501,18 @@ fn vcs_commit(
         committer,
         remote: remote.map(str::to_owned),
     };
-    let outcome = synvelis_workspace::vcs_commit::run_commit_surface(&request, &jobs, &slot)
+    let report = synvelis_workspace::vcs_commit::run_commit_surface_report(&request, &jobs, &slot)
         .map_err(|e| CliError::Setup(format!("vcs commit failed: {e}")))?;
+    Ok(vcs_commit_result(
+        &report.outcome,
+        &report.followup_failures,
+    ))
+}
 
+fn vcs_commit_result(
+    outcome: &synvelis_workspace::vcs_commit::CommitSurfaceOutcome,
+    followup_failures: &[synvelis_workspace::vcs_commit::CommitFollowupFailure],
+) -> CommandResult {
     let triggers: Vec<Value> = outcome
         .triggers
         .iter()
@@ -524,7 +533,7 @@ fn vcs_commit(
         EnvelopeStatus::Failed
     };
     let mut envelope = CliEnvelope::bare(status);
-    envelope.result = Some(json!({
+    let mut payload = json!({
         "commit": {
             "state": if outcome.commit_oid.is_some() { "committed" }
                 else if outcome.commit_outcome == Some(synvelis_project::vcs::write::CommitOutcome::NothingToCommit) { "nothing-to-commit" }
@@ -539,8 +548,12 @@ fn vcs_commit(
         "job": outcome.job,
         "job_receipts": outcome.job_receipts,
         "external_receipts": outcome.external_receipts,
-    }));
-    let human = format!(
+    });
+    if !followup_failures.is_empty() {
+        payload["followup_failures"] = json!(followup_failures);
+    }
+    envelope.result = Some(payload);
+    let mut human = format!(
         "vcs commit: {}\n{}",
         outcome.commit_oid.as_deref().map_or_else(
             || {
@@ -558,7 +571,10 @@ fn vcs_commit(
             .collect::<Vec<_>>()
             .join("\n")
     );
-    Ok(result(envelope, u8::from(!commit_landed), Some(human)))
+    for failure in followup_failures {
+        let _ = write!(human, "\n  {:?} → {}", failure.phase, failure.detail);
+    }
+    result(envelope, u8::from(!commit_landed), Some(human))
 }
 
 // ── shared helpers ───────────────────────────────────────────────
@@ -832,4 +848,48 @@ pub fn cli_error_result(err: &CliError) -> CommandResult {
     let mut envelope = CliEnvelope::bare(EnvelopeStatus::Failed);
     envelope.error = Some(err.to_json());
     result(envelope, err.exit_code(), None)
+}
+
+#[cfg(test)]
+mod vcs_commit_tests {
+    use synvelis_project::vcs::write::CommitOutcome;
+    use synvelis_workspace::vcs_commit::{
+        CommitFollowupFailure, CommitFollowupPhase, CommitSurfaceOutcome,
+    };
+
+    use super::vcs_commit_result;
+
+    #[test]
+    fn confirmed_git_receipt_has_optional_scheduler_followup_diagnostics() {
+        let outcome = CommitSurfaceOutcome {
+            commit_outcome: Some(CommitOutcome::Committed),
+            commit_oid: Some("1000000000000000000000000000000000000001".into()),
+            ..CommitSurfaceOutcome::default()
+        };
+        let normal = vcs_commit_result(&outcome, &[]);
+        let normal_payload = normal.envelope.result.unwrap();
+        assert!(normal_payload.get("followup_failures").is_none());
+
+        let failures = [CommitFollowupFailure {
+            phase: CommitFollowupPhase::OnCommitReport,
+            detail: "scheduler: unavailable".into(),
+        }];
+        let observed = vcs_commit_result(&outcome, &failures);
+        assert_eq!(observed.exit_code, normal.exit_code);
+        assert_eq!(observed.envelope.status, "completed");
+        assert!(observed.envelope.error.is_none());
+        let mut payload = observed.envelope.result.unwrap();
+        let failure = payload.as_object_mut().unwrap().remove("followup_failures");
+        assert_eq!(
+            failure,
+            Some(serde_json::json!([{
+                "phase": "on-commit-report",
+                "detail": "scheduler: unavailable"
+            }]))
+        );
+        assert_eq!(payload, normal_payload);
+        let human = observed.human.unwrap();
+        assert!(human.contains(outcome.commit_oid.as_deref().unwrap()));
+        assert!(human.contains("OnCommitReport → scheduler: unavailable"));
+    }
 }
