@@ -514,6 +514,14 @@ impl DispatchTraceAdapter {
         cycle
     }
 
+    /// Applies the same attachment gate to scheduled and immediate writes.
+    pub(crate) fn check_binding_dispatch(
+        &self,
+        session: &PluginBindingSession,
+    ) -> Result<(), BindingError> {
+        session.check_dispatch(&self.dispatch)
+    }
+
     /// The graph node this dispatcher drives.
     #[must_use]
     pub const fn node(&self) -> ruviform_graph::NodeId {

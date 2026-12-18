@@ -21,7 +21,7 @@ use std::sync::Arc;
 
 use ruviform_audio_plugin_bridge::{
     DispatchStage, FrameBaseMismatch, InstallPlanError, InstallValidatedPlanError, NodeReport,
-    ParamBinding, ParamDispatchLedger, ParamPlanValidationError, ParamTargetTable,
+    NodeStatus, ParamBinding, ParamDispatchLedger, ParamPlanValidationError, ParamTargetTable,
     ParamValueObservation, ParamWriteToken, ParamWriteValidationError, ParameterObservationError,
     PluginNodeControl, ScheduledControlRejectionKind, TargetId, TargetResolution,
 };
@@ -434,6 +434,11 @@ impl ParamDispatch {
     #[must_use]
     pub const fn node(&self) -> NodeId {
         self.node
+    }
+
+    /// Attachment authority minted with the actual node control.
+    pub(crate) const fn node_status(&self) -> &Arc<NodeStatus> {
+        self.control.status()
     }
 
     /// The underlying node control handle for transport requests.
