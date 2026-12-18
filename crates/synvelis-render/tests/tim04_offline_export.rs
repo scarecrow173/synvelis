@@ -24,7 +24,7 @@ use ruviform_plugin_core::{
     PluginDescriptor, PluginFactory, PluginProcessor, PrepareError, ProcessConfig, ProcessContext,
     ProcessResult, StateCaptureAgreementCapability, TransportInfo, erase_sendable,
 };
-use ruviform_plugin_host::EndpointBounds;
+use ruviform_plugin_host::{EndpointBounds, PluginHandle};
 use ruviform_rt::RtContext;
 use synvelis_player::fixture::{fixture_sample_f32, write_fixture};
 use synvelis_player::host::AttestedProcessorConnection;
@@ -256,6 +256,9 @@ struct EventProbe {
 
 struct EventRecorder {
     probe: Arc<Mutex<EventProbe>>,
+    // Some is the explicit gain-processing/PCM oracle fixture. None
+    // preserves the original observation-only processor.
+    gain: Option<f32>,
 }
 
 impl PluginProcessor for EventRecorder {
@@ -269,8 +272,8 @@ impl PluginProcessor for EventRecorder {
 
     fn process<I, O>(
         &mut self,
-        _inputs: &[I],
-        _outputs: &mut [O],
+        inputs: &[I],
+        outputs: &mut [O],
         events: EventList<'_>,
         transport: Option<TransportInfo>,
         _context: &mut ProcessContext,
@@ -295,6 +298,39 @@ impl PluginProcessor for EventRecorder {
                 });
             }
         }
+        drop(probe);
+        if let Some(initial) = self.gain {
+            let src = &inputs[0];
+            let dst = &mut outputs[0];
+            for ch in 0..src.channels() {
+                let mut gain = initial;
+                let mut changes = events
+                    .iter()
+                    .filter_map(|event| match event.kind() {
+                        EventKind::ParamValue(param) if param.param_id == EVENT_PARAMS[0].id => {
+                            // The product retains f64 up to this fixture's PCM multiplication.
+                            #[allow(clippy::cast_possible_truncation)]
+                            let value = param.value.get() as f32;
+                            Some((event.frame_offset() as usize, value))
+                        }
+                        _ => None,
+                    })
+                    .peekable();
+                for (index, (input, output)) in src
+                    .channel(ch)
+                    .unwrap()
+                    .iter()
+                    .zip(dst.channel_mut(ch).unwrap())
+                    .enumerate()
+                {
+                    while changes.peek().is_some_and(|&(offset, _)| offset == index) {
+                        gain = changes.next().unwrap().1;
+                    }
+                    *output = input * gain;
+                }
+                self.gain = Some(gain);
+            }
+        }
         ProcessResult::CONTINUE
     }
 }
@@ -315,6 +351,7 @@ impl Plugin for EventRecorder {
 
 struct EventRecorderFactory {
     probe: Arc<Mutex<EventProbe>>,
+    gain: Option<f32>,
 }
 
 impl PluginFactory for EventRecorderFactory {
@@ -325,12 +362,14 @@ impl PluginFactory for EventRecorderFactory {
     fn create(&self) -> Box<dyn ErasedPlugin> {
         ruviform_plugin_core::erase(EventRecorder {
             probe: Arc::clone(&self.probe),
+            gain: self.gain,
         })
     }
 
     fn create_sendable(&self) -> Option<Box<dyn ErasedPlugin + Send>> {
         Some(erase_sendable(EventRecorder {
             probe: Arc::clone(&self.probe),
+            gain: self.gain,
         }))
     }
 }
@@ -413,18 +452,24 @@ fn headless_attestation(
     source_id: SourceId,
     content_digest: &str,
     wrong_plugin_scope: bool,
+    authored: Option<(String, TailSpec)>,
 ) -> OfflineRenderAttestation {
     let process_config =
         ProcessConfig::new(request.port_format.sample_rate, 1, request.max_frames).unwrap();
     let frame_base = TimeBase::sample_rate(RATE).unwrap();
-    let transport_digest = headless_runtime_digest(
-        request.processor.id,
-        range_start,
-        include_plan,
-        source_id,
-        content_digest,
-        frame_base,
-    );
+    let (transport_digest, tail) = authored.unwrap_or_else(|| {
+        (
+            headless_runtime_digest(
+                request.processor.id,
+                range_start,
+                include_plan,
+                source_id,
+                content_digest,
+                frame_base,
+            ),
+            TailSpec::Known(TAIL),
+        )
+    });
     let scope = OfflineRenderScope {
         plugin_id: EVENT_DESCRIPTOR.id.into(),
         plugin_version: if wrong_plugin_scope {
@@ -457,7 +502,7 @@ fn headless_attestation(
         },
         initial_state_sha256: sha256_hex(&[]),
         transport_program_sha256: transport_digest,
-        tail: TailSpec::Known(TAIL),
+        tail,
     };
     let evidence = OfflineRenderEvidenceRef {
         artifact: "headless-ac3-double://transport-digest".into(),
@@ -486,6 +531,8 @@ struct EventProgramHost {
     content_digest: String,
     digest_range_start: u64,
     digest_include_plan: bool,
+    authored_digest: Option<(String, TailSpec)>,
+    snapshot_available: bool,
     attestation_mode: EventAttestationMode,
 }
 
@@ -495,16 +542,19 @@ impl EventProgramHost {
         poison_seek_play: bool,
         source_id: SourceId,
         content_digest: String,
+        gain: Option<f32>,
     ) -> Self {
         Self {
             inner: PluginHostProcessors::product([
-                Box::new(EventRecorderFactory { probe }) as Box<dyn PluginFactory>
+                Box::new(EventRecorderFactory { probe, gain }) as Box<dyn PluginFactory>
             ]),
             poison_seek_play,
             source_id,
             content_digest,
             digest_range_start: 0,
             digest_include_plan: true,
+            authored_digest: None,
+            snapshot_available: true,
             attestation_mode: EventAttestationMode::Valid,
         }
     }
@@ -524,6 +574,16 @@ impl EventProgramHost {
 }
 
 impl ProcessorHost for EventProgramHost {
+    fn parameter_snapshot_endpoint(
+        &self,
+        handle: PluginHandle,
+    ) -> Option<synvelis_player::host::PluginParameterSnapshotEndpoint> {
+        if !self.snapshot_available {
+            return None;
+        }
+        self.inner.parameter_snapshot_endpoint(handle)
+    }
+
     fn connect(
         &mut self,
         request: ProcessorConnectRequest,
@@ -564,6 +624,7 @@ impl ProcessorHost for EventProgramHost {
                     self.source_id,
                     &self.content_digest,
                     self.attestation_mode == EventAttestationMode::WrongPluginScope,
+                    self.authored_digest.clone(),
                 )
             });
         Ok(AttestedProcessorConnection {
@@ -646,6 +707,7 @@ fn setup_event_program(
         poison_seek_play,
         source_id,
         content_digest,
+        None,
     );
     (
         RenderSnapshot::freeze(&controller, media_root),
@@ -1194,4 +1256,267 @@ fn independent_zero_and_seven_frame_latency_stems_share_the_master_impulse() {
     assert!(delivery.complete());
     assert_eq!(delivery.frames, 128);
     assert_eq!(*controller.live(), snapshot.project);
+}
+
+const HOLD_PLAY: u64 = 124;
+const HOLD_START: u64 = 126;
+const HOLD_END: u64 = 150;
+const HOLD_TAIL: u64 = 3;
+const HOLD_BLOCK: u32 = 13;
+const HOLD_CELL_0: u64 = 0x3fd4_50b3_9b93_839e;
+const HOLD_CELL_1: u64 = 0x3fd3_56f9_4c0a_ce30;
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "fixture independently seals the authored recipe and attestation"
+)]
+fn setup_authored_hold(
+    root: &Path,
+    stale_attestation: bool,
+) -> (
+    RenderSnapshot,
+    ExportRequest,
+    Arc<Mutex<EventProbe>>,
+    EventProgramHost,
+) {
+    use synvelis_project::{
+        AutomationTimeScope, ControlOwner, ParamMapping, ParameterRole, Polarity, SourceKind,
+        TargetCapability, Transform, ValueKind,
+    };
+    let (snapshot, processor, _, base_host) = setup_event_program(root, false);
+    let mut controller =
+        ProjectController::new(snapshot.project, Box::new(CounterIdGenerator::new(4_000)));
+    apply(
+        &mut controller,
+        ProjectOp::AddParameterTarget {
+            name: "Gain".into(),
+            owner: ControlOwner::Processor(processor),
+            role: ParameterRole::ProcessorParam,
+            time_scope: AutomationTimeScope::ProjectMusical,
+            kind: ValueKind::Continuous,
+            mapping: ParamMapping::Linear,
+            capability: Some(TargetCapability {
+                param_id: EVENT_PARAMS[0].id.0,
+                flags_bits: EVENT_PARAMS[0].flags.bits(),
+                min_value: 0.0,
+                max_value: 1.0,
+                default_value: 1.0,
+            }),
+            base: 0.0,
+        },
+    );
+    let target = controller
+        .live()
+        .control
+        .targets
+        .values()
+        .find(|target| target.owner == ControlOwner::Processor(processor))
+        .unwrap()
+        .id;
+    apply(
+        &mut controller,
+        ProjectOp::AddModulationSource {
+            owner: ControlOwner::Project,
+            kind: SourceKind::RandomHoldV1 {
+                seed: 0,
+                hold_frames: 64_u64.try_into().unwrap(),
+                frames_per_second: 24_000_u32.try_into().unwrap(),
+            },
+        },
+    );
+    let source = *controller
+        .live()
+        .control
+        .sources
+        .keys()
+        .next_back()
+        .unwrap();
+    apply(
+        &mut controller,
+        ProjectOp::AddModulationAssignment {
+            source,
+            target,
+            depth: 1.0,
+            depth_source: None,
+            polarity: Polarity::Bipolar,
+            transform: Transform::Identity,
+            enabled: true,
+        },
+    );
+    let mut request = request(root, vec![]);
+    request.max_block = HOLD_BLOCK;
+    request.range_start = HOLD_START;
+    request.range_end = HOLD_END;
+    request.tail = Some(TailPolicy::Known(HOLD_TAIL));
+    request.preroll = HOLD_START - HOLD_PLAY;
+
+    // The attestation independently describes the expected program;
+    // it is not used to produce the observed fixture gain or output.
+    // A different plan on the same processor must not be authorized.
+    let frame_base = event_frame_base();
+    let drive_end = HOLD_END + HOLD_TAIL;
+    let geometry = RuntimeDigestGeometry {
+        sample_rate: RATE,
+        graph_channels: 2,
+        output_layout: ChannelLayout::Stereo,
+        range_start: HOLD_START,
+        range_end: HOLD_END,
+        tail: TailPolicy::Known(HOLD_TAIL),
+        preroll: request.preroll,
+        max_block: HOLD_BLOCK,
+        play_pos: HOLD_PLAY,
+        job_start: 0,
+        job_end: drive_end - HOLD_PLAY,
+        total_latency: 0,
+        wire_format: "F32".into(),
+    };
+    let commands = offline_node_transport_commands(HOLD_PLAY, frame_base);
+    let mut builder = TransportPlanBuilder::new(frame_base, PlanGeneration::new(1));
+    for (sequence, (frame, bits)) in [(124, HOLD_CELL_0), (128, HOLD_CELL_1)]
+        .into_iter()
+        .enumerate()
+    {
+        builder
+            .event(
+                MediaTime::new(frame, frame_base),
+                u64::try_from(sequence).unwrap(),
+                EventKind::ParamValue(ParamEvent {
+                    param_id: EVENT_PARAMS[0].id,
+                    value: ParamValue::new(f64::from_bits(bits)).unwrap(),
+                }),
+            )
+            .unwrap();
+    }
+    let plan = builder.build();
+    let node = RuntimeDigestNode {
+        processor,
+        frame_base,
+        commands: &commands,
+        plan: (!stale_attestation).then_some(&plan),
+    };
+    let source = RuntimeDigestSource {
+        source_id: base_host.source_id,
+        content_digest: base_host.content_digest.clone(),
+        canonical: event_audio_format(),
+        window: ClipWindow {
+            engine_start: 0,
+            engine_len: SOURCE_FRAMES as u64,
+            source_start: 0,
+            source_len: SOURCE_FRAMES as u64,
+        },
+        decode_range: HOLD_PLAY..drive_end,
+    };
+    let digest = runtime_transport_program_digest(&geometry, &node, &[source]);
+    let probe = Arc::new(Mutex::new(EventProbe::default()));
+    let mut host = EventProgramHost::new(
+        Arc::clone(&probe),
+        false,
+        base_host.source_id,
+        base_host.content_digest,
+        Some(1.0),
+    );
+    host.authored_digest = Some((digest, TailSpec::Known(HOLD_TAIL)));
+    (
+        RenderSnapshot::freeze(&controller, snapshot.media_root),
+        request,
+        probe,
+        host,
+    )
+}
+
+#[test]
+fn standard_export_applies_authored_hold_at_absolute_frames_and_verifies_wav_pcm() {
+    let root = Scratch::new("authored-hold");
+    let (snapshot, request, probe, mut host) = setup_authored_hold(&root.0, false);
+    let hooks = OutputHooks {
+        expect_pcm: Some(Box::new(|planes| {
+            planes.len() == 2
+                && planes.iter().enumerate().all(|(channel, plane)| {
+                    plane.len() as u64 == HOLD_END + HOLD_TAIL - HOLD_START
+                        && plane.iter().enumerate().all(|(index, actual)| {
+                            let absolute = usize::try_from(HOLD_START).unwrap() + index;
+                            // Independent literal f64-bit oracle from the SDK law.
+                            // The boundary at 128 occurs inside the first callback.
+                            let bits = if absolute < 128 {
+                                HOLD_CELL_0
+                            } else {
+                                HOLD_CELL_1
+                            };
+                            #[allow(clippy::cast_possible_truncation)]
+                            let gain = f64::from_bits(bits) as f32;
+                            actual.to_bits()
+                                == (fixture_sample_f32(channel, absolute) * gain).to_bits()
+                        })
+                })
+        })),
+        ..OutputHooks::default()
+    };
+    let outcome = export_with_host(&snapshot, &request, hooks, &ExportJob::new(), &mut host);
+    let ExportOutcome::Completed { receipt } = outcome else {
+        panic!("normal export failed: {outcome:?}");
+    };
+    assert!(receipt.verified.pcm_checked && receipt.verified.reopened);
+    assert_eq!(
+        receipt.render.frames_emitted,
+        HOLD_END + HOLD_TAIL - HOLD_START
+    );
+    assert!(request.destination.exists());
+    let probe = probe.lock().unwrap();
+    assert_eq!(
+        probe.first_transport,
+        Some((HOLD_PLAY, TransportStatus::Playing))
+    );
+    assert_eq!(
+        probe
+            .delivered
+            .iter()
+            .map(|event| (event.abs_frame, event.param_id, event.value.to_bits()))
+            .collect::<Vec<_>>(),
+        [(124, 7, HOLD_CELL_0), (128, 7, HOLD_CELL_1)],
+    );
+}
+
+#[test]
+fn standard_export_refuses_stale_attestation_and_missing_parameter_snapshot_without_publish() {
+    for stale in [true, false] {
+        let root = Scratch::new(if stale {
+            "hold-stale"
+        } else {
+            "hold-no-registry"
+        });
+        let (snapshot, mut request, probe, mut host) = setup_authored_hold(&root.0, stale);
+        host.snapshot_available = stale;
+        request.replace_existing = true;
+        fs::write(&request.destination, b"previous destination").unwrap();
+        let outcome = export_with_host(
+            &snapshot,
+            &request,
+            OutputHooks::default(),
+            &ExportJob::new(),
+            &mut host,
+        );
+        let ExportOutcome::Failed {
+            stage: ExportStage::Preflight,
+            error,
+        } = outcome
+        else {
+            panic!("invalid authored hold export was not refused in preflight: {outcome:?}");
+        };
+        if stale {
+            assert!(matches!(
+                error,
+                ExportError::Preflight(PreflightError::OfflineTransportDigestMismatch { .. })
+            ));
+        } else {
+            assert!(matches!(
+                error,
+                ExportError::Preflight(PreflightError::TransportProgramInstall { .. })
+            ));
+        }
+        assert!(probe.lock().unwrap().first_transport.is_none());
+        assert_eq!(
+            fs::read(&request.destination).unwrap(),
+            b"previous destination"
+        );
+    }
 }
