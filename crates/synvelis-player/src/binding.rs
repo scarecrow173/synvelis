@@ -47,8 +47,9 @@ use ruviform_plugin_core::{
     EventKind, ParamId, ParamInfo, ParamWriteMeans, TimedParamEvent, check_param_write,
 };
 use synvelis_project::{
-    BeatPoint, ControlOwner, EvalPlan, EvalScratch, ParameterTargetId, PluginRef, ProcessorId,
-    Project, dispatch_check, lower_event, modulation_allowed, plugin_parameter_instance_binding,
+    BeatPoint, ControlOwner, ControlPosition, EvalPlan, EvalScratch, ParameterTargetId, PluginRef,
+    ProcessorId, Project, dispatch_check, lower_event, modulation_allowed,
+    plugin_parameter_instance_binding,
 };
 
 use crate::dispatch::{DispatchError, ParamDispatch};
@@ -842,7 +843,13 @@ impl PluginBindingSession {
             .get(&target)
             .ok_or(BindingError::UnknownTarget(target))?;
         let host_normalized = plan
-            .eval_rt(project, target, pos, manual, scratch)
+            .eval_rt_at(
+                project,
+                target,
+                ControlPosition::at(pos, position),
+                manual,
+                scratch,
+            )
             .map_err(BindingError::Project)?;
         lower_event(project_target, host_normalized, position, means).map_err(write_rejected)
     }

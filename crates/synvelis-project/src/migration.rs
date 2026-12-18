@@ -91,6 +91,10 @@ const STEPS: &[MigrationStep] = &[
         from: 18,
         migrate: migrate_v18_picture,
     },
+    MigrationStep {
+        from: 19,
+        migrate: migrate_v19_modulation,
+    },
 ];
 
 /// Runs the ordered ladder from `version` to [`SCHEMA_VERSION`].
@@ -573,6 +577,18 @@ fn migrate_v18_picture(project: Project) -> Result<Project, Error> {
 fn migrate_v17_cues(project: Project) -> Result<Project, Error> {
     if !project.cues.is_empty() {
         return Err(Error::Validation("cues require schema v18".into()));
+    }
+    Ok(project)
+}
+
+fn migrate_v19_modulation(project: Project) -> Result<Project, Error> {
+    if project
+        .control
+        .sources
+        .values()
+        .any(|source| matches!(source.kind, crate::SourceKind::RandomHoldV1 { .. }))
+    {
+        return Err(Error::Validation("RandomHoldV1 requires schema v20".into()));
     }
     Ok(project)
 }

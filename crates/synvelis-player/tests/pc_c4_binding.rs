@@ -1872,3 +1872,84 @@ fn pc_c4_02_dispatch_plugin_pin_and_last_good() {
         .dispatch(&mut dispatch, &[(binding.clone(), ev)])
         .unwrap();
 }
+
+#[test]
+fn authored_hold_reaches_recording_plugin_in_block_and_offline_drives() {
+    let gain = gain_target(1);
+    let mut project = project_with(vec![gain.clone()]);
+    let id = ModulationSourceId::new(12);
+    project.control.sources.insert(
+        id,
+        ModulationSource {
+            id,
+            owner: ControlOwner::Project,
+            kind: SourceKind::RandomHoldV1 {
+                seed: 0,
+                hold_frames: 128_u64.try_into().unwrap(),
+                frames_per_second: 48_000_u32.try_into().unwrap(),
+            },
+        },
+    );
+    let assignment = ModulationAssignmentId::new(14);
+    project.control.assignments.insert(
+        assignment,
+        ModulationAssignment {
+            id: assignment,
+            source: id,
+            target: gain.id,
+            depth: 1.0,
+            depth_source: None,
+            polarity: Polarity::Bipolar,
+            transform: Transform::Identity,
+            enabled: true,
+        },
+    );
+    let plan = ControlGraph::compile(&project).unwrap();
+    let cell0 = 0x3fd4_50b3_9b93_839e;
+    let cell1 = 0x3fd3_56f9_4c0a_ce30;
+    let want = [(64, cell0), (127, cell0), (128, cell1), (199, cell1)];
+    for offline in [false, true] {
+        let hosted = host_plugin(&PARAMS);
+        let (graph, proc, srcs, sinks) = build_graph(&hosted.attached);
+        let delivered = Arc::clone(&hosted.delivered);
+        let node = hosted.attached.node;
+        let (mut session, mut dispatch) = open(hosted.attached.control, proc, 1, 1, 1);
+        let binding = session
+            .bind(&mut dispatch, &project, gain.id, &PARAMS)
+            .unwrap();
+        let mut scratch = plan.scratch();
+        let events: Vec<_> = want
+            .iter()
+            .map(|&(frame, _)| {
+                let frame = i64::try_from(frame).unwrap();
+                let beat = BeatPoint::new(frame, 24_000).unwrap();
+                let ev = session
+                    .eval_event(
+                        &project,
+                        &plan,
+                        &mut scratch,
+                        gain.id,
+                        beat,
+                        None,
+                        MediaTime::new(frame, frame_base()),
+                        ParamWriteMeans::TimedEvent,
+                    )
+                    .unwrap();
+                (binding.clone(), ev)
+            })
+            .collect();
+        session.dispatch(&mut dispatch, &events).unwrap();
+        if offline {
+            offline_delivered(&graph, node, proc, sinks[0], 384);
+        } else {
+            playback_delivered(&graph, node, proc, srcs);
+        }
+        let observed: Vec<_> = delivered
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|o| (o.abs_frame, o.value.to_bits()))
+            .collect();
+        assert_eq!(observed, want);
+    }
+}
