@@ -2441,6 +2441,8 @@ impl SynvelisApp {
     /// unsupported / overflow) and file IO failures arrive as typed
     /// [`ErrorBody`]s — the kind rides in `details`, never a silent
     /// partial import.
+    /// Format 2 is not a DAW import format. Native SMF diagnostics
+    /// can inspect independent sequences but cannot create project sources.
     ///
     /// # Errors
     /// [`ErrorBody`] with `codes::INVALID_PARAMS` on malformed params,
@@ -2754,8 +2756,9 @@ impl SynvelisApp {
     /// (ruviform#253) の OS 別状態を正直に投影する: Windows は
     /// `WinMM` backend 実装済みだが実 port 検証は外部 gate
     /// (`not_run`)、macOS/Linux は backend 未実装で
-    /// `unsupported`。SMPTE division と Format 2 は synvelis#129、
-    /// MIDI 2.0 は synvelis#130/ruviform#317 で deferred。
+    /// `unsupported`。SMPTE division は synvelis#129、MIDI 2.0 は
+    /// synvelis#130/ruviform#317 で deferred。Format 2 は DAW の
+    /// 取り込み・配置・再生では非対応（読み取り専用診断とは別）。
     /// clip→MIDI は clip→plan→wire event の compile まで headless;
     /// instrument node への配送 seam は別 gate。
     fn midi_capabilities(&self) -> Value {
@@ -2803,7 +2806,7 @@ impl SynvelisApp {
             },
             "unsupported": [
                 { "feature": "smpte_division", "state": "unsupported", "reason": "deferred to synvelis#129" },
-                { "feature": "smf_format2", "state": "unsupported", "reason": "deferred to synvelis#129" },
+                { "feature": "smf_format2", "state": "unsupported", "reason": "not supported for DAW import, placement, or playback; native preview is read-only" },
                 { "feature": "midi2", "state": "unsupported", "reason": "future — synvelis#130 / ruviform#317" },
             ],
             "live_input": live_input,
