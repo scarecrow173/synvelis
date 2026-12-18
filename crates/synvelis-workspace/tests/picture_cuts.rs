@@ -9,8 +9,8 @@ use ruviform_video_core::{
     TransferCharacteristics, VideoFrame,
 };
 use synvelis_project::{
-    Asset, AssetId, CounterIdGenerator, Project, ProjectController, ProjectId, Source, SourceId,
-    SourceState,
+    Asset, AssetId, CounterIdGenerator, InMemoryStore, Project, ProjectController, ProjectId,
+    Source, SourceId, SourceState,
     cue::CueAnchor,
     picture::{
         PictureClock, PictureEditV1, PictureItem, PictureOrigin, PictureRef, PictureReview,
@@ -26,6 +26,14 @@ fn session(vfr: bool) -> ProjectController {
     session_for(vfr, 5, 8)
 }
 fn session_for(vfr: bool, start: i64, duration: i64) -> ProjectController {
+    session_for_clock(vfr, start, duration, PictureClock { num: 1, den: 25 })
+}
+fn session_for_clock(
+    vfr: bool,
+    start: i64,
+    duration: i64,
+    clock: PictureClock,
+) -> ProjectController {
     let mut p = Project::new(ProjectId::new(2), "cuts");
     let asset_id = AssetId::new(3);
     p.assets.insert(
@@ -46,7 +54,6 @@ fn session_for(vfr: bool, start: i64, duration: i64) -> ProjectController {
         },
     );
     let mut c = ProjectController::new(p, Box::new(CounterIdGenerator::new(5)));
-    let clock = PictureClock { num: 1, den: 25 };
     let clip = PictureRef {
         asset_id,
         asset_digest: digest(),
@@ -79,13 +86,10 @@ fn session_for(vfr: bool, start: i64, duration: i64) -> ProjectController {
 const DARK: [u8; 4] = [20, 20, 230, 230];
 const LIGHT: [u8; 4] = [230, 230, 20, 20];
 fn plane(t: i64, y: [u8; 4], range: ColorRange) -> VideoFrame {
-    let mut f = VideoFrame::new_owned(
-        PixelFormat::Yuv420p,
-        2,
-        2,
-        MediaTime::new(t, TimeBase::new(1, 25).unwrap()),
-    )
-    .unwrap();
+    plane_at(MediaTime::new(t, TimeBase::new(1, 25).unwrap()), y, range)
+}
+fn plane_at(pts: MediaTime, y: [u8; 4], range: ColorRange) -> VideoFrame {
+    let mut f = VideoFrame::new_owned(PixelFormat::Yuv420p, 2, 2, pts).unwrap();
     f.set_color(ColorInfo {
         primaries: ColorPrimaries::Bt709,
         transfer: TransferCharacteristics::Bt709,
@@ -389,4 +393,115 @@ fn session_notifies_only_after_the_guarded_cut_selection_commits() {
     assert!(session.undo().unwrap());
     assert_eq!(session.project(), &original);
     assert_eq!(session.engine().graph_builds(), 2);
+}
+
+#[test]
+fn saved_unreduced_cfr_clock_accepts_canonical_frames_but_not_another_grid() {
+    use synvelis_project::cue::CueOrigin;
+    use synvelis_workspace::ProjectSession;
+
+    let stored_clock = PictureClock {
+        num: 2002,
+        den: 60_000,
+    };
+    let mut authored = session_for_clock(false, 5, 8, stored_clock);
+    let edition = authored
+        .live()
+        .picture
+        .as_ref()
+        .unwrap()
+        .identity()
+        .unwrap();
+    let mut store = InMemoryStore::new();
+    authored.save(&mut store).unwrap();
+    let mut reopened = ProjectController::new(
+        Project::new(ProjectId::new(99), "before reopening"),
+        Box::new(CounterIdGenerator::new(1)),
+    );
+    reopened.load(&store).unwrap();
+    let saved_edit = reopened.live().picture.as_ref().unwrap();
+    assert_eq!(saved_edit.sequence_clock, stored_clock);
+    assert_eq!(saved_edit.identity().unwrap(), edition);
+    let [PictureItem::Clip(clip)] = saved_edit.items.as_slice() else {
+        panic!("the saved edition must still contain the approved clip");
+    };
+    assert_eq!(clip.source_time_base, stored_clock);
+
+    let mut session = ProjectSession::new(reopened);
+    let before = session.project().clone();
+    let epoch = 11;
+    let clock = TimeBase::new(1001, 30_000).unwrap();
+    let at = |tick| MediaTime::new(tick, clock);
+    let start = plane_at(at(5), DARK, ColorRange::Full);
+    let mut review = CutReview::begin(
+        session.controller(),
+        SourceId::new(4),
+        epoch,
+        48_000,
+        CutThreshold::default(),
+    )
+    .unwrap();
+
+    // A differently spaced grid can represent the same physical instant;
+    // it is not eligible evidence of distance between adjacent source ticks.
+    let other = MediaTime::new(12, TimeBase::new(1001, 60_000).unwrap());
+    assert_eq!(other, at(6));
+    assert_eq!(
+        review
+            .push(
+                digest(),
+                epoch,
+                Some(plane_at(other, LIGHT, ColorRange::Full))
+            )
+            .unwrap_err(),
+        CutError::Unknown
+    );
+    assert!(review.proposals().is_empty());
+
+    assert!(review.push(digest(), epoch, Some(start)).unwrap().is_none());
+    let delta = review
+        .push(
+            digest(),
+            epoch,
+            Some(plane_at(at(6), LIGHT, ColorRange::Full)),
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!((delta.anchor_pts, delta.current_pts), (at(5), at(6)));
+    assert_eq!(
+        (delta.raw_sad, delta.clipped_sad, delta.denominator),
+        (840, 840, 1020)
+    );
+    let page = review
+        .review_page(session.controller(), epoch, &(2002..2003), 0)
+        .unwrap();
+    assert_eq!(page.total(), 1); // 400 + ceil(48,000 × 1001 / 30,000).
+    assert_eq!(page.rows()[0].evidence.sample, 2002);
+    assert_eq!(page.rows()[0].evidence.edition, edition);
+    assert_eq!(session.project(), &before);
+    assert_eq!(session.engine().graph_builds(), 0);
+
+    let key = page.rows()[0].key;
+    session
+        .accept_picture_cut_candidates(&review, epoch, &[key])
+        .unwrap();
+    let cue = session.project().cues.values().next().unwrap();
+    assert_eq!(
+        cue.anchor,
+        CueAnchor::Absolute {
+            frame: 2002,
+            rate: 48_000
+        }
+    );
+    let CueOrigin::Analysis {
+        span, algorithm, ..
+    } = &cue.origin
+    else {
+        panic!("there must be a measured cut evidence pin");
+    };
+    assert_eq!((span.start().value(), span.end().value()), (5, 7));
+    assert!(algorithm.contains(&format!("edition={edition}")));
+    assert_eq!(session.engine().graph_builds(), 1);
+    assert!(session.undo().unwrap());
+    assert_eq!(session.project(), &before);
 }
