@@ -191,6 +191,22 @@ pub enum NativeSmfError {
     Project(crate::Error),
 }
 
+impl NativeSmfError {
+    /// Whether the input is outside this preview's format or event
+    /// capabilities, rather than malformed or an invalid placement.
+    #[must_use]
+    pub const fn is_unsupported_input(&self) -> bool {
+        matches!(
+            self,
+            Self::LegacyMetrical
+                | Self::Codec(ruviform_io_smf::SmfError {
+                    kind: ruviform_io_smf::ErrorKind::Unsupported,
+                    ..
+                })
+        )
+    }
+}
+
 impl fmt::Display for NativeSmfError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
