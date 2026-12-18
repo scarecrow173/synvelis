@@ -11,6 +11,7 @@ use std::{
 };
 use synvelis_project::{
     ProjectController, ProjectId, ProjectRevision, SourceFrame, SourceId, SourceRange, SourceState,
+    controller::ProjectBaselineIdentity,
     cue::{CueAnchor, CueExtent, CueOrigin, CueV1},
     picture::{PictureItem, PictureOrigin, PictureRef},
     snapshot::ContentDigest,
@@ -78,6 +79,7 @@ pub struct CutReview {
     id: u64,
     source: SourceId,
     owner: ProjectId,
+    baseline: ProjectBaselineIdentity,
     revision: ProjectRevision,
     edition: ContentDigest,
     clip: PictureRef,
@@ -128,6 +130,7 @@ impl CutReview {
             id: next_review_id()?,
             source,
             owner: c.live().project_id,
+            baseline: c.baseline_identity(),
             revision: c.live_revision(),
             edition: edit.identity().map_err(|_| CutError::Unknown)?,
             clip: clip.clone(),
@@ -238,7 +241,7 @@ impl CutReview {
         Ok(Some(delta))
     }
 
-    /// Whether this review still belongs to the installed project snapshot and analysis epoch.
+    /// Whether this review still belongs to the installed project baseline and analysis epoch.
     #[must_use]
     pub fn is_current(&self, c: &ProjectController, epoch: u64) -> bool {
         self.check_current(c, epoch).is_ok()
@@ -246,6 +249,7 @@ impl CutReview {
 
     fn check_current(&self, c: &ProjectController, epoch: u64) -> Result<(), CutError> {
         if self.epoch != epoch
+            || !self.baseline.matches(c)
             || self.owner != c.live().project_id
             || self.revision != c.live_revision()
             || c.live().picture.as_ref().and_then(|p| p.identity().ok()) != Some(self.edition)
