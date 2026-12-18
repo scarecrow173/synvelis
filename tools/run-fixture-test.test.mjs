@@ -7,6 +7,8 @@ const repo = "git+https://github.com/scarecrow173/ruviform.git#";
 const lock = 'source = "' + repo + rev + '"\n';
 const vst = "RUVIFORM_PLUGIN_DOCK_TEST_VST3";
 const clap = "RUVIFORM_PLUGIN_DOCK_TEST_CLAP";
+const timVst = "SYNVELIS_TIM03_REAL_ABI_VST3";
+const timClap = "SYNVELIS_TIM03_REAL_ABI_CLAP";
 
 function fixture(format, short = rev.slice(0, 7), prefix = "/build dir/custom/hash/out/") {
   const name = "ruviform_plugin_test_" + format;
@@ -46,15 +48,20 @@ test("workspace ci uses both locked fixtures and runs the same Cargo test scope"
   assert.deepEqual(calls, [
     ["-p", "ruviform-plugin-test-vst3", "-p", "ruviform-plugin-test-clap", "--profile", "ci"],
     ["test", "--locked", "--workspace", "--profile", "ci"],
-    { ...env, [vst]: known[0].artifact, [clap]: known[1].artifact },
+    {
+      ...env,
+      [vst]: known[0].artifact, [timVst]: known[0].artifact,
+      [clap]: known[1].artifact, [timClap]: known[1].artifact,
+    },
   ]);
   assert.deepEqual(env, { MISE_ENV: "ci", CUSTOM_VALUE: "keep" });
 });
 
-test("default GPUI lane preserves an explicit broken override, builds only the missing fixture", () => {
+test("default GPUI lane preserves explicit overrides and builds only the missing format", () => {
   const known = fixture("clap");
+  const env = { [vst]: "", [timVst]: "explicit-tim03-vst3", [timClap]: "" };
   runFixtureTest("app-gpui", undefined, {
-    env: { [vst]: "" },
+    env,
     readLock: () => lock,
     buildFixtures: (args) => {
       assert.deepEqual(args, ["-p", "ruviform-plugin-test-clap"]);
@@ -63,7 +70,24 @@ test("default GPUI lane preserves an explicit broken override, builds only the m
     isFile: (path) => path === known.artifact,
     runTest: (args, childEnv) => {
       assert.deepEqual(args, ["test", "--locked", "-p", "synvelis-app", "--features", "gpui-test"]);
-      assert.deepEqual(childEnv, { [vst]: "", [clap]: known.artifact });
+      assert.deepEqual(childEnv, { ...env, [clap]: known.artifact });
+    },
+  });
+});
+
+test("a missing alias must use a locked fixture, not the other suite's override", () => {
+  const known = [fixture("vst3"), fixture("clap")];
+  const env = { [vst]: "", [timClap]: "explicit-tim03-clap" };
+  runFixtureTest("workspace", undefined, {
+    env,
+    readLock: () => lock,
+    buildFixtures: (args) => {
+      assert.deepEqual(args, ["-p", "ruviform-plugin-test-vst3", "-p", "ruviform-plugin-test-clap"]);
+      return known.map((entry) => entry.message);
+    },
+    isFile: (path) => known.some((entry) => path === entry.artifact),
+    runTest: (_args, childEnv) => {
+      assert.deepEqual(childEnv, { ...env, [timVst]: known[0].artifact, [clap]: known[1].artifact });
     },
   });
 });
