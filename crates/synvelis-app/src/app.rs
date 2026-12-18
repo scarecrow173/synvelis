@@ -1362,6 +1362,7 @@ impl SynvelisApp {
     /// methodは `ui_pump` から駆動し、audio callbackや engine run loop
     /// に入れてはいけない。
     pub fn pump_live_midi_inputs(&mut self) -> LiveMidiInputPumpReport {
+        self.revalidate_midi_stage();
         let generation = self
             .routing_engine
             .as_ref()

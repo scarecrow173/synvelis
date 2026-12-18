@@ -1,14 +1,15 @@
-//! TIM-02 live MIDI input app composition acceptance (synvelis#126).
+//! Live MIDI subscription and opt-in stage app acceptance (#126, #1133).
 //!
 //! production composition (`compose_routing_engine_with_live_inputs`) が
 //! 明示 subscription を attach 前 registration・anchor publish・app-owned
 //! non-RT pump へ接続することを、fake instrument と mock MIDI backendで
-//! 検証する。real OS backend、OS port enumeration/open、GUI、MIDI 2.0、
-//! recording arm/monitor はこの slice の対象外。
+//! 検証する。実OS、GUI、MIDI 2.0、Take登録・保存は対象外。
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -305,6 +306,8 @@ struct Fixture {
     app: SynvelisApp,
     engine: SessionRoutingEngine,
     instrument: ProcessorId,
+    lane: synvelis_project::LaneId,
+    reads: Rc<Cell<usize>>,
     plain: ProcessorId,
     strip: StripId,
     instances: InstanceLogs,
@@ -314,22 +317,50 @@ struct Fixture {
 /// production composition 経路の fixture。subscription backend は caller が
 /// 明示注入し、composition は OS port を列挙・open しない。project revision
 /// notificationで publish/attach/sync を駆動する。
+struct CountReads {
+    inner: Box<dyn MidiInput>,
+    count: Rc<Cell<usize>>,
+}
+impl MidiInput for CountReads {
+    fn read(
+        &mut self,
+        out: &mut Vec<TimedMidiInput>,
+        max_events: usize,
+    ) -> ruviform_audio_core::device::DeviceResult<ruviform_audio_core::midi_input::MidiReadStats>
+    {
+        self.count.set(self.count.get() + 1);
+        self.inner.read(out, max_events)
+    }
+    fn close(&mut self) {
+        self.inner.close();
+    }
+}
 fn fixture() -> Fixture {
+    fixture_at(anchor())
+}
+fn fixture_at(clock: ClockAnchor) -> Fixture {
     let root = scratch("composition");
     fs::create_dir_all(root.join("media")).unwrap();
     let mut app = SynvelisApp::new(BackendReport::available("gpui", "test-0.1".into()));
-    let (strip, instrument, plain) = {
+    let (lane, strip, instrument, plain) = {
         let c = app.workspace_mut().session_mut().controller_mut();
-        let (_track, strip) = add_track_strip(c);
+        let (track, strip) = add_track_strip(c);
+        apply(c, ProjectOp::AddLane { track_id: track });
+        let lane = *c.live().lanes.keys().next_back().unwrap();
         let instrument = insert_processor(c, strip, 0, "instrument");
         let plain = insert_processor(c, strip, 1, "plain");
-        (strip, instrument, plain)
+        (lane, strip, instrument, plain)
     };
     let (_backend, port, input) = mock_input();
+    let reads = Rc::new(Cell::new(0));
+    let input = Box::new(CountReads {
+        inner: input,
+        count: Rc::clone(&reads),
+    });
     let mut subscriptions = BTreeMap::new();
     subscriptions.insert(
         instrument,
-        LiveMidiInput::new(input, InputConfig::new(8), anchor()),
+        LiveMidiInput::new(input, InputConfig::new(8), clock),
     );
     let instances = Arc::new(Mutex::new(Vec::new()));
     let engine = compose_routing_engine_with_live_inputs(
@@ -357,6 +388,8 @@ fn fixture() -> Fixture {
         app,
         engine,
         instrument,
+        lane,
+        reads,
         plain,
         strip,
         instances,
@@ -524,4 +557,211 @@ fn production_composition_drives_live_input_and_retires_stale_generation() {
         .expect("control surface attached by production rebuild");
     let handle1 = assert_first_generation_delivery(&mut fx, generation1);
     assert_generation_switch_fail_closed(&mut fx, generation1, handle1);
+}
+
+fn punch(fx: &Fixture, capacity: usize) -> synvelis_app::midi_input::MidiPunch {
+    use synvelis_project::MusicalTick;
+    synvelis_app::midi_input::MidiPunch {
+        lane: fx.lane,
+        transport_start: MusicalTick::new(-1),
+        punch_in: MusicalTick::new(0),
+        punch_out: MusicalTick::new(2),
+        engine_origin: EngineFrame::new(ClockEpochId::new(0), 256),
+        capacity,
+    }
+}
+
+#[test]
+fn app_pump_records_native_stamp_order_once_without_changing_monitor_or_project() {
+    let mut clock = anchor();
+    clock.stamp_base = TimeBase::sample_rate(96_000).unwrap();
+    let mut fx = fixture_at(clock);
+    let original = fx.app.workspace().session().controller().live().clone();
+    let rev = fx.app.workspace().session().revision();
+    fx.engine.run(1, PumpPolicy::Every(1)).unwrap();
+    let arm = punch(&fx, 4);
+    fx.app.start_live_midi_stage(fx.instrument, arm).unwrap();
+    assert_eq!(
+        fx.app
+            .start_live_midi_stage(fx.instrument, arm)
+            .unwrap_err(),
+        synvelis_app::midi_input::MidiStageError::Busy
+    );
+    let mut zero = note_on(64);
+    zero.kind = MidiKind::NoteOn {
+        key: NoteKey::new(64).unwrap(),
+        velocity: 0,
+    };
+    let cc = MidiEvent {
+        kind: MidiKind::ControlChange {
+            controller: ruviform_media_core::MidiController::new(64).unwrap(),
+            value: MidiValue::from_u7(127),
+        },
+        ..zero
+    };
+    let bend = MidiEvent {
+        kind: MidiKind::PitchBend { value: 7 },
+        ..zero
+    };
+    // 48k engine / 96k native stamp. Project default 960 PPQN at
+    // 120 BPM = 25 frames/tick. Pre-roll of one tick: gate [25,75).
+    let events = [
+        (560, zero),
+        (562, zero),
+        (563, cc),
+        (563, cc),
+        (660, bend),
+        (662, note_off(64)),
+    ]
+    .map(|(ticks, event)| TimedMidiInput {
+        event,
+        stamp: InputStamp {
+            ticks,
+            base: clock.stamp_base,
+            domain: DOMAIN,
+            provenance: TimestampProvenance::Carried,
+        },
+    });
+    fx.port.push_batch(events);
+    assert_eq!(fx.reads.get(), 0);
+    fx.app.ui_pump();
+    assert_eq!(fx.reads.get(), 1);
+    let recorded = fx.app.stop_live_midi_stage().unwrap();
+    assert_eq!(recorded.anchor, clock);
+    assert_eq!(recorded.punch.lane, fx.lane);
+    assert_eq!(recorded.frame_base, frame_base());
+    assert_eq!(fx.reads.get(), 1);
+    assert_eq!(recorded.outside_gate, 2);
+    assert_eq!(
+        recorded
+            .events
+            .iter()
+            .map(|v| (v.ordinal, v.original, v.session.value()))
+            .collect::<Vec<_>>(),
+        vec![
+            (1, events[1], 25),
+            (2, events[2], 26),
+            (3, events[3], 26),
+            (4, events[4], 74)
+        ]
+    );
+    fx.engine.run(1, PumpPolicy::Every(1)).unwrap();
+    assert_eq!(
+        delivered(&fx.instances, 0)
+            .iter()
+            .map(|v| (v.frame_offset, v.event))
+            .collect::<Vec<_>>(),
+        vec![
+            (24, zero),
+            (25, zero),
+            (26, cc),
+            (26, cc),
+            (74, bend),
+            (75, note_off(64))
+        ]
+    );
+    assert_eq!(fx.app.workspace().session().controller().live(), &original);
+    assert_eq!(fx.app.workspace().session().revision(), rev);
+}
+
+#[test]
+fn partial_input_never_seals_after_loss_overflow_or_project_change() {
+    use synvelis_app::midi_input::MidiStageError;
+    let mut fx = fixture();
+    let arm = punch(&fx, 1);
+    fx.app.ui_pump();
+    assert_eq!(
+        fx.app.stop_live_midi_stage().unwrap_err(),
+        MidiStageError::NotStarted
+    );
+    assert_eq!(
+        fx.app.start_live_midi_stage(fx.plain, arm).unwrap_err(),
+        MidiStageError::Stale
+    );
+    fx.app.start_live_midi_stage(fx.instrument, arm).unwrap();
+    fx.app.ui_pump();
+    assert_eq!(fx.app.stop_live_midi_stage().unwrap().events, []);
+    for reason in [
+        MidiStageError::Dropped,
+        MidiStageError::Unsupported,
+        MidiStageError::Capacity,
+        MidiStageError::Reversed,
+        MidiStageError::ReadFailed,
+        MidiStageError::Clock(ruviform_media_core::MapRejection::UnmappedDomain),
+    ] {
+        fx.app.start_live_midi_stage(fx.instrument, arm).unwrap();
+        let a = timed(291, note_on(69));
+        fx.port.push(a);
+        match reason {
+            MidiStageError::Dropped => fx.port.inject_dropped(1),
+            MidiStageError::Unsupported => fx.port.inject_unsupported(1),
+            MidiStageError::Capacity => fx.port.push(a),
+            MidiStageError::Reversed => fx.port.push(timed(289, note_off(69))),
+            MidiStageError::ReadFailed => fx
+                .port
+                .fail_next_read(ruviform_audio_core::device::DeviceError::DeviceBusy),
+            MidiStageError::Clock(_) => {
+                let mut b = a;
+                b.stamp.domain = ClockDomainId::UNKNOWN;
+                fx.port.push(b);
+            }
+            _ => unreachable!(),
+        }
+        fx.app.ui_pump();
+        assert_eq!(fx.app.stop_live_midi_stage().unwrap_err(), reason);
+        // Drain pending monitor traffic without reopening the recording stage.
+        fx.app.ui_pump();
+        fx.engine.run(1, PumpPolicy::Every(1)).unwrap();
+    }
+    fx.app.start_live_midi_stage(fx.instrument, arm).unwrap();
+    let revision = fx.app.workspace().session().revision();
+    fx.app
+        .workspace_mut()
+        .session_mut()
+        .apply(
+            ProjectOp::SetProjectName {
+                name: "changed".into(),
+            },
+            revision,
+        )
+        .unwrap();
+    assert_eq!(
+        fx.app.stop_live_midi_stage().unwrap_err(),
+        MidiStageError::Stale
+    );
+}
+
+#[test]
+fn deferred_monitor_prefix_is_not_recorded_on_second_read() {
+    let mut fx = fixture();
+    let arm = punch(&fx, 11);
+    fx.app.start_live_midi_stage(fx.instrument, arm).unwrap();
+    let events: Vec<_> = (0u8..11).map(|i| timed(291, note_on(40 + i))).collect();
+    fx.port.push_batch(events[..10].iter().copied());
+    fx.app.ui_pump();
+    let first = fx
+        .app
+        .live_midi_input_status(fx.instrument)
+        .unwrap()
+        .last_pump
+        .unwrap()
+        .unwrap();
+    assert_eq!(first.received, 10);
+    assert!(
+        first.deferred > 0,
+        "fixture must leave a prefix in the bridge's staging buffer"
+    );
+    fx.port.push(events[10]);
+    fx.app.ui_pump();
+    assert_eq!(fx.reads.get(), 2);
+    let recorded = fx.app.stop_live_midi_stage().unwrap();
+    assert_eq!(
+        recorded
+            .events
+            .iter()
+            .map(|e| e.original)
+            .collect::<Vec<_>>(),
+        events
+    );
+    assert_eq!(recorded.events.last().unwrap().ordinal, 10);
 }

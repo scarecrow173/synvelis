@@ -9,7 +9,10 @@
 //! stale generationが app layer経由で backendや channelを生かし続けることは
 //! ない。
 
+mod staging;
+use staging::{ActiveStage, ObservedRead};
 use std::collections::BTreeMap;
+pub use synvelis_recording::midi_stage::{MidiPunch, MidiStageError, StagedMidiInput};
 
 use ruviform_audio_core::midi_input::MidiInput;
 use ruviform_audio_plugin_bridge::{InputConfig, PumpStats};
@@ -59,6 +62,7 @@ impl LiveMidiInput {
 pub type LiveMidiInputSubscriptions = BTreeMap<ProcessorId, LiveMidiInput>;
 
 struct LiveMidiInputSlot {
+    anchor: ClockAnchor,
     input: Box<dyn MidiInput>,
     attempted: u64,
     succeeded: u64,
@@ -68,8 +72,9 @@ struct LiveMidiInputSlot {
 }
 
 impl LiveMidiInputSlot {
-    fn new(input: Box<dyn MidiInput>) -> Self {
+    fn new(input: Box<dyn MidiInput>, anchor: ClockAnchor) -> Self {
         Self {
+            anchor,
             input,
             attempted: 0,
             succeeded: 0,
@@ -123,6 +128,7 @@ pub struct LiveMidiInputPumpReport {
 /// loopから呼んではいけない。
 pub struct LiveMidiInputOwner {
     registry: LiveMidiInputRegistry,
+    active: Option<ActiveStage>,
     slots: BTreeMap<ProcessorId, LiveMidiInputSlot>,
 }
 
@@ -133,9 +139,15 @@ impl LiveMidiInputOwner {
     pub fn new(registry: LiveMidiInputRegistry, subscriptions: LiveMidiInputSubscriptions) -> Self {
         let slots = subscriptions
             .into_iter()
-            .map(|(processor, input)| (processor, LiveMidiInputSlot::new(input.input)))
+            .map(|(processor, input)| {
+                (processor, LiveMidiInputSlot::new(input.input, input.anchor))
+            })
             .collect();
-        Self { registry, slots }
+        Self {
+            registry,
+            slots,
+            active: None,
+        }
     }
 
     /// 全 subscriptionと registry pairingを外す。engine/session pairing
@@ -196,7 +208,19 @@ impl LiveMidiInputOwner {
                 continue;
             };
             slot.wired = true;
-            let result = self.registry.pump(handle, slot.input.as_mut());
+            let result = if let Some(active) = self.active.as_mut().filter(|s| s.handle == handle) {
+                let mut reader = ObservedRead {
+                    backend: slot.input.as_mut(),
+                    stage: &mut active.stage,
+                };
+                let result = self.registry.pump(handle, &mut reader);
+                if result.is_err() {
+                    active.stage.fail(MidiStageError::ReadFailed);
+                }
+                result
+            } else {
+                self.registry.pump(handle, slot.input.as_mut())
+            };
             if result.is_ok() {
                 slot.succeeded = slot.succeeded.saturating_add(1);
                 report.succeeded = report.succeeded.saturating_add(1);
@@ -229,6 +253,7 @@ impl Default for LiveMidiInputOwner {
     fn default() -> Self {
         Self {
             registry: LiveMidiInputRegistry::new(),
+            active: None,
             slots: BTreeMap::new(),
         }
     }
