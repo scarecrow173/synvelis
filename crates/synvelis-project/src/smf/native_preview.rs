@@ -1,12 +1,14 @@
 //! Provenance and placement preflight for non-legacy SMF import (#129).
 //! No project edit, source creation, event playback, or legacy parser replacement.
 
-use std::fmt;
+use std::{cmp::Ordering, fmt, num::NonZeroU32};
 
 use ruviform_io_smf::{
     ChunkData, Event, EventKind, Mode, SmfDocument, SmfLimits, encode_smf, parse_smf,
 };
-use ruviform_media_core::{SmfDivision, SmfTimeError, SmpteDivision};
+use ruviform_media_core::{
+    ExactTimeDelta, MediaTime, SmfDivision, SmfTimeError, SmpteDivision, TimeBase,
+};
 
 use crate::{ClipExtent, ClipPlacement, MediaDuration, MediaTimeValue, MidiTick, TimeAnchor};
 
@@ -32,6 +34,51 @@ pub struct NativeSmfPlacement {
     pub placement: ClipPlacement,
 }
 
+/// Exact signed position on a caller-supplied sample grid.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NativeSmfFramePosition {
+    /// Floor of the absolute frame coordinate, including signed preroll.
+    pub frame: i64,
+    /// Nonnegative fractional part, expressed in frames.
+    pub fraction_numerator: u64,
+    /// A positive denominator greater than the numerator; not necessarily reduced.
+    pub fraction_denominator: u64,
+}
+
+/// The exact projected start and selected end-of-track, not a playback interval.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NativeSmfFrameSpan {
+    /// User-supplied absolute origin on the sample grid.
+    pub start: NativeSmfFramePosition,
+    /// Absolute origin plus the selected native EOT duration.
+    pub end: NativeSmfFramePosition,
+}
+
+impl NativeSmfPlacement {
+    /// Project to a sample grid without discarding native or subframe timing.
+    ///
+    /// # Errors
+    /// A non-absolute placement or an out-of-range signed frame.
+    pub fn frame_span(self, rate: NonZeroU32) -> Result<NativeSmfFrameSpan, NativeSmfError> {
+        let (anchor, elapsed) = self.absolute_parts()?;
+        Ok(NativeSmfFrameSpan {
+            start: frame_position(anchor.delta_since(MediaTime::ZERO), rate)?,
+            end: project_elapsed(anchor, elapsed, rate)?,
+        })
+    }
+
+    fn absolute_parts(self) -> Result<(MediaTime, MediaDuration), NativeSmfError> {
+        let (TimeAnchor::Absolute(anchor), ClipExtent::Absolute(elapsed)) =
+            (self.placement.anchor, self.placement.extent)
+        else {
+            return Err(NativeSmfError::MetricalPlacementUnsupported);
+        };
+        let base = TimeBase::new(anchor.numerator(), anchor.denominator())
+            .map_err(|_| NativeSmfError::FrameOutOfRange)?;
+        Ok((MediaTime::new(anchor.value(), base), elapsed))
+    }
+}
+
 /// One native SMF record on the selected, source-relative SMPTE grid.
 ///
 /// This is file provenance, not a MIDI message scheduled for a player:
@@ -49,6 +96,15 @@ pub struct NativeSmfTimedEvent<'a> {
     pub elapsed: MediaDuration,
     /// Parsed kind and payload, borrowing the original file.
     pub kind: EventKind<'a>,
+}
+
+/// A projected SMF record, retaining the original kind, tick, track and ordinal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NativeSmfFrameEvent<'a> {
+    /// The original bounded timing record; not an executable MIDI message.
+    pub native: NativeSmfTimedEvent<'a>,
+    /// Its exact absolute position on the caller's sample grid.
+    pub position: NativeSmfFramePosition,
 }
 
 /// Immutable timing proposal with no sample-frame rounding or dispatch policy.
@@ -70,6 +126,33 @@ impl<'a> NativeSmfEventPlan<'a> {
     #[must_use]
     pub fn events(&self) -> &[NativeSmfTimedEvent<'a>] {
         &self.events
+    }
+
+    /// Project the selected records and keep their native order even when
+    /// multiple records land in the same frame. The input plan's event
+    /// budget still bounds the output; nothing is dispatched.
+    ///
+    /// # Errors
+    /// An out-of-range signed frame (including EOT) or failed allocation.
+    /// No partial event list is returned.
+    pub fn frame_events(
+        &self,
+        rate: NonZeroU32,
+    ) -> Result<Vec<NativeSmfFrameEvent<'a>>, NativeSmfError> {
+        let (anchor, end) = self.placement.absolute_parts()?;
+        frame_position(anchor.delta_since(MediaTime::ZERO), rate)?;
+        project_elapsed(anchor, end, rate)?;
+        let mut output = Vec::new();
+        output
+            .try_reserve_exact(self.events.len())
+            .map_err(|_| NativeSmfError::EventAllocation)?;
+        for &native in &self.events {
+            output.push(NativeSmfFrameEvent {
+                native,
+                position: project_elapsed(anchor, native.elapsed, rate)?,
+            });
+        }
+        Ok(output)
     }
 }
 
@@ -102,6 +185,8 @@ pub enum NativeSmfError {
     EventAllocation,
     /// Native time conversion failed without rounding.
     Clock(SmfTimeError),
+    /// The floored signed sample frame cannot be represented by i64.
+    FrameOutOfRange,
     /// A checked project value could not represent the proposed placement.
     Project(crate::Error),
 }
@@ -132,6 +217,7 @@ impl fmt::Display for NativeSmfError {
             }
             Self::EventAllocation => f.write_str("could not allocate SMF timing plan"),
             Self::Clock(e) => write!(f, "unrepresentable native SMPTE time: {e:?}"),
+            Self::FrameOutOfRange => f.write_str("native SMF frame coordinate out of range"),
             Self::Project(e) => fmt::Display::fmt(e, f),
         }
     }
@@ -325,4 +411,65 @@ fn smpte_elapsed(smpte: SmpteDivision, tick: MidiTick) -> Result<MediaDuration, 
         exact.base().denominator(),
     )
     .map_err(NativeSmfError::Project)
+}
+
+fn project_elapsed(
+    anchor: MediaTime,
+    elapsed: MediaDuration,
+    rate: NonZeroU32,
+) -> Result<NativeSmfFramePosition, NativeSmfError> {
+    let base = TimeBase::new(elapsed.numerator(), elapsed.denominator())
+        .map_err(|_| NativeSmfError::FrameOutOfRange)?;
+    // The duration is nonnegative; negating its value is always representable.
+    // RF adds the exact rationals through anchor - (-elapsed), so neither
+    // operand is independently rounded or converted to the other's grid.
+    let opposite = MediaTime::new(-elapsed.value(), base);
+    frame_position(anchor.delta_since(opposite), rate)
+}
+
+fn frame_position(
+    seconds: ExactTimeDelta,
+    rate: NonZeroU32,
+) -> Result<NativeSmfFramePosition, NativeSmfError> {
+    let rate = u128::from(rate.get());
+    let den = u128::from(seconds.denominator());
+    let num = seconds.numerator();
+    // Divide first: a full numerator times rate need not fit u128.
+    // The remainder times rate is bounded by u64 * u32.
+    let scaled = (num % den) * rate;
+    let whole = (num / den)
+        .checked_mul(rate)
+        .and_then(|value| value.checked_add(scaled / den))
+        .ok_or(NativeSmfError::FrameOutOfRange)?;
+    let fraction = scaled % den;
+    let (frame, remainder) = match (seconds.sign(), fraction) {
+        (Ordering::Less, 0) => (negative_frame(whole)?, 0),
+        (Ordering::Less, _) => (
+            negative_frame(
+                whole
+                    .checked_add(1)
+                    .ok_or(NativeSmfError::FrameOutOfRange)?,
+            )?,
+            den - fraction,
+        ),
+        _ => (
+            i64::try_from(whole).map_err(|_| NativeSmfError::FrameOutOfRange)?,
+            fraction,
+        ),
+    };
+    Ok(NativeSmfFramePosition {
+        frame,
+        fraction_numerator: u64::try_from(remainder)
+            .map_err(|_| NativeSmfError::FrameOutOfRange)?,
+        fraction_denominator: seconds.denominator(),
+    })
+}
+
+fn negative_frame(magnitude: u128) -> Result<i64, NativeSmfError> {
+    if magnitude == 1_u128 << 63 {
+        return Ok(i64::MIN);
+    }
+    i64::try_from(magnitude)
+        .map(|value| -value)
+        .map_err(|_| NativeSmfError::FrameOutOfRange)
 }

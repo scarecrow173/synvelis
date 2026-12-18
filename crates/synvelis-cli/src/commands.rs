@@ -96,7 +96,11 @@ pub fn run(args: &Args) -> Result<CommandResult, CliError> {
         Command::SessionList => session_list(args),
         Command::SessionRevoke { session } => session_revoke(args, session),
         Command::ProjectInfo => project_info(args),
-        Command::PreviewNativeSmf { selection, origin } => {
+        Command::PreviewNativeSmf {
+            selection,
+            origin,
+            sample_rate,
+        } => {
             let input = std::io::stdin();
             if input.is_terminal() {
                 return Err(CliError::Usage(
@@ -104,7 +108,7 @@ pub fn run(args: &Args) -> Result<CommandResult, CliError> {
                 ));
             }
             let probe = load_saved_project(args)?;
-            crate::native_smf::preview(&probe, *selection, *origin, input.lock())
+            crate::native_smf::preview(&probe, *selection, *origin, *sample_rate, input.lock())
         }
         Command::Render { output } => render(args, output),
         Command::VcsCommit {

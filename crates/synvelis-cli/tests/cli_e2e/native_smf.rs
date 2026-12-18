@@ -73,6 +73,7 @@ fn native_preview_reports_exact_selected_file_and_clock_without_writing() {
     let run = || preview(&bundle, &file, "track:0", "absolute:-3:1:48000");
     let first = report(&run());
     assert_eq!(first, report(&run()));
+    assert!(first.get("sample_grid").is_none());
     assert_eq!(
         first["original_digest"],
         "sha256:6616ae7bdb885420d8a4ad6b53c6a5b0983d63d2e871c641470f0250f5c30788"
@@ -220,5 +221,80 @@ fn aborting_native_preview_with_pending_stdin_never_changes_the_bundle() {
     let out = child.wait_with_output().unwrap();
     assert!(!out.status.success());
     assert_eq!(out.stdout, [] as [u8; 0]);
+    assert_eq!(tree(&bundle), before);
+}
+
+#[test]
+fn native_preview_frame_grid_applies_one_floor_to_the_signed_absolute_time() {
+    let bundle = project_dir("native-frame-grid");
+    let before = tree(&bundle);
+    let file = scratch("native-frame-grid-input").join("two.mid");
+    fs::write(&file, smf(2, 0xe350)).unwrap();
+    let run = |sel, origin| {
+        command(&bundle, sel, origin)
+            .args(["--sample-rate", "48000"])
+            .stdin(fs::File::open(&file).unwrap())
+            .output()
+            .unwrap()
+    };
+    let first = report(&run("track:0", "absolute:-1:1:4800000"));
+    let grid = &first["sample_grid"];
+    assert_eq!(grid["sample_rate"], 48_000);
+    assert_frame(&grid["start"], -1, 99, 100);
+    // Independent arithmetic: 10 × 1001 × 48000 / 2400000 = 200.2.
+    // Subtract 0.01 from the rational total, not from a rounded start.
+    assert_frame(&grid["end"], 200, 19, 100);
+    let second = report(&run("track:1", "absolute:0:1:1"));
+    assert_eq!(second["original_digest"], first["original_digest"]);
+    assert_eq!(second["native_end_tick"], 2400);
+    assert_frame(&second["sample_grid"]["end"], 48_048, 0, 1);
+    assert_eq!(tree(&bundle), before);
+}
+
+fn assert_frame(value: &Value, frame: i64, numerator: u64, denominator: u64) {
+    assert_eq!(value["frame"], frame);
+    let actual_num = value["fraction_numerator"].as_u64().unwrap();
+    let actual_den = value["fraction_denominator"].as_u64().unwrap();
+    assert!(actual_num < actual_den);
+    assert_eq!(
+        u128::from(actual_num) * u128::from(denominator),
+        u128::from(numerator) * u128::from(actual_den)
+    );
+}
+
+#[test]
+fn native_preview_frame_grid_refuses_out_of_range_or_metrical_without_writing() {
+    let bundle = project_dir("native-grid-failure");
+    let before = tree(&bundle);
+    let file = scratch("native-grid-failure-input").join("two.mid");
+    fs::write(&file, smf(2, 0xe350)).unwrap();
+    let run = |origin, rate| {
+        command(&bundle, "track:1", origin)
+            .args(["--sample-rate", rate])
+            .stdin(fs::File::open(&file).unwrap())
+            .output()
+            .unwrap()
+    };
+    let overflow = run("absolute:9223372036854775807:1:48000", "48000");
+    assert_eq!(exit_code(&overflow), 2);
+    let rejected = stdout_json(&overflow);
+    assert_eq!(rejected["error"]["code"], "cli.invalid-input");
+    assert_eq!(
+        rejected["error"]["message"],
+        "native SMF frame coordinate out of range"
+    );
+    assert!(rejected["result"].is_null());
+    assert_eq!(tree(&bundle), before);
+
+    let bad_rate = run("absolute:0:1:1", "0");
+    assert_eq!(stdout_json(&bad_rate)["error"]["code"], "cli.usage");
+    assert_eq!(tree(&bundle), before);
+
+    fs::write(&file, smf(2, 480)).unwrap();
+    let metrical = run("musical:0", "48000");
+    assert_eq!(exit_code(&metrical), 5);
+    let rejected = stdout_json(&metrical);
+    assert_eq!(rejected["error"]["code"], "cli.unsupported");
+    assert!(rejected["result"].is_null());
     assert_eq!(tree(&bundle), before);
 }
