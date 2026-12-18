@@ -36,6 +36,24 @@ impl ControlledFixture {
         }
     }
 
+    pub(super) fn duplicate_clap_from_build_receipt(&self) -> Self {
+        assert_eq!(self.format, PluginArtifactFormat::Clap);
+        let module = proof_path(
+            "SV1047_RF_CLAP_DUPLICATE_MODULE",
+            "libruviform_plugin_test_clap.so",
+        );
+        let module_digest = proof_digest("SV1047_RF_CLAP_DUPLICATE_MODULE_SHA256");
+        assert_ne!(module, self.module);
+        assert_ne!(module_digest, self.module_digest);
+        Self {
+            format: self.format,
+            module,
+            module_digest,
+            runner: self.runner.clone(),
+            runner_digest: self.runner_digest.clone(),
+        }
+    }
+
     pub(super) fn module(&self) -> &Path {
         &self.module
     }

@@ -1,7 +1,7 @@
 //! Explicit approval of isolated scan metadata, and separate off-UI revalidation.
 //! This is a trusted Rust boundary, not an IPC operation or module-load permit.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 use std::io::{self, Read};
 use std::path::Path;
 use std::sync::Arc;
@@ -141,7 +141,8 @@ impl PluginCatalog {
     ///
     /// Requires typed completions for the current Pending scan tickets before
     /// their deadline. A complete, authenticated batch with a failed scan
-    /// exposes its terminal candidate states but never yields a preview.
+    /// or conflicting class IDs exposes terminal candidate states but never
+    /// yields a preview.
     /// This performs no I/O and does not change last-good.
     ///
     /// # Errors
@@ -167,11 +168,15 @@ impl PluginCatalog {
         }
         let (artifacts, states) = collect_captures(batch, completions)?;
         let all_verified = artifacts.len() == states.len();
+        let duplicate = states.contains(&ScanStatus::Rejected(ScanRejection::DuplicatePluginId));
         if Instant::now() >= batch.deadline {
             return Err(ConfirmationError::TimedOut);
         }
         for ((_, status), terminal) in batch.results.iter_mut().zip(states) {
             *status = terminal;
+        }
+        if duplicate {
+            return Err(ConfirmationError::DuplicatePluginId);
         }
         if !all_verified {
             return Err(ConfirmationError::NotVerified);
@@ -287,10 +292,11 @@ fn collect_captures(
             return Err(ConfirmationError::NotVerified);
         }
     }
-    let mut ids = BTreeSet::new();
+    let mut first_by_id = BTreeMap::new();
+    let mut conflicts = BTreeSet::new();
     let mut artifacts = Vec::with_capacity(batch.results.len());
     let mut states = Vec::with_capacity(batch.results.len());
-    for (ticket, status) in &batch.results {
+    for (index, (ticket, status)) in batch.results.iter().enumerate() {
         let reserved = batch
             .isolation_reserved
             .get(ticket.approved_path())
@@ -319,12 +325,23 @@ fn collect_captures(
         }
         let a = decode_capture(completion)?;
         for row in &a.descriptors {
-            if !ids.insert(row.id.clone()) {
-                return Err(ConfirmationError::DuplicatePluginId);
+            match first_by_id.entry(row.id.clone()) {
+                Entry::Vacant(entry) => {
+                    entry.insert(index);
+                }
+                Entry::Occupied(entry) => {
+                    conflicts.insert(*entry.get());
+                    conflicts.insert(index);
+                }
             }
         }
         states.push(ScanStatus::Verified(a.descriptors.clone()));
         artifacts.push(a);
+    }
+    // Authenticate the entire batch before exposing any terminal row. Neither
+    // selection order nor completion order chooses which duplicate wins.
+    for index in conflicts {
+        states[index] = ScanStatus::Rejected(ScanRejection::DuplicatePluginId);
     }
     Ok((artifacts, states))
 }
