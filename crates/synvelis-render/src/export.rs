@@ -233,7 +233,7 @@ fn export_delivery_inner(
 
 mod tail_gate;
 
-use tail_gate::{ConnectedL1, TailGate};
+use tail_gate::{ConnectedL1, LiveTailHost, TailGate};
 pub use tail_gate::{L1TailExportCapture, L1TailExportError};
 
 /// Explicit single-processor L1 master export with a live tail gate.
@@ -257,6 +257,51 @@ pub fn export_master_with_l1_tail(
     job: &ExportJob,
     host: &mut PluginHostProcessors,
 ) -> ExportOutcome {
+    let gate = TailGate {
+        capture,
+        host: host.host(),
+    };
+    run_guarded_master(snapshot, request, event_programs, job, gate, host)
+}
+
+/// Export a master from one attested L1 processor with automatic live tail
+/// retrieval on its own control instance.
+///
+/// The caller supplies a host with its existing independent offline
+/// attestation source, not a second tail proof or intake callback. The
+/// publication gate uses the same lease for retrieval, Stop and
+/// revalidation. This does not grant scan/load authority, add a wire
+/// operation, or make an output automatically eligible for Exact cache.
+/// As with [`export_master_with_l1_tail`], only a Known tail, one L1
+/// processor, and no local inserts are supported.
+#[must_use]
+pub fn export_master_with_observed_l1_tail(
+    snapshot: &RenderSnapshot,
+    request: &ExportRequest,
+    event_programs: &[OfflineTransportEventProgram],
+    job: &ExportJob,
+    host: &mut PluginHostProcessors,
+) -> ExportOutcome {
+    let capture = L1TailExportCapture::default();
+    let gate = TailGate {
+        capture: capture.clone(),
+        host: host.host(),
+    };
+    let mut host = LiveTailHost {
+        inner: host,
+        capture,
+    };
+    run_guarded_master(snapshot, request, event_programs, job, gate, &mut host)
+}
+
+fn run_guarded_master(
+    snapshot: &RenderSnapshot,
+    request: &ExportRequest,
+    event_programs: &[OfflineTransportEventProgram],
+    job: &ExportJob,
+    gate: TailGate,
+    host: &mut dyn ProcessorHost,
+) -> ExportOutcome {
     if !matches!(request.tail, Some(TailPolicy::Known(_))) || !request.inserts.is_empty() {
         return failed(
             ExportStage::Preflight,
@@ -264,14 +309,10 @@ pub fn export_master_with_l1_tail(
         )
         .into_export_outcome();
     }
-    let control = host.host();
     let setup = OutputSetup {
         hooks: OutputHooks::default(),
         delivery: None,
-        tail_gate: Some(TailGate {
-            capture,
-            host: control,
-        }),
+        tail_gate: Some(gate),
     };
     export_outcome(run(
         snapshot,
@@ -408,6 +449,7 @@ const LOWER_MAX_CONNECTIONS: usize = 1 << 17;
 /// The offline build's single plan generation — a stateless export
 /// has no generation lineage; `1` is its first and only generation.
 const OFFLINE_GENERATION: u64 = 1;
+const OFFLINE_EXPORT_RUNTIME: RuntimeInstanceId = RuntimeInstanceId(0);
 
 fn graph_failure(detail: impl Into<String>) -> RunStop {
     failed(
@@ -638,7 +680,7 @@ fn dispatch(
         lowering_policy_version: LOWERING_POLICY_VERSION,
         build_mode: BuildMode::Offline,
         device_clock_epoch: RuntimeClockEpochRef(0),
-        runtime_instance: RuntimeInstanceId(0),
+        runtime_instance: OFFLINE_EXPORT_RUNTIME,
     };
     let budget = BuildBudget {
         max_nodes: LOWER_MAX_NODES,

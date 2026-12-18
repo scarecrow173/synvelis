@@ -10,10 +10,17 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use ruviform_audio_core::AudioFormat;
-use ruviform_audio_plugin_bridge::OfflineRenderAttestation;
+use ruviform_audio_plugin_bridge::{OfflineAttestationStatus, OfflineRenderAttestation};
 use ruviform_plugin_core::HostError;
 use ruviform_plugin_host::{HostCommand, HostReply, PluginHandle, PluginHost};
-use synvelis_project::{PluginRef, ProcessorId, RuntimeInstanceId};
+use synvelis_player::host::AttestedProcessorConnection;
+use synvelis_player::{
+    PluginHostProcessors, ProcessorConnectError, ProcessorConnectRequest, ProcessorConnection,
+    ProcessorHost,
+};
+use synvelis_project::{
+    ContentDigest, PluginRef, ProcessorBinding, ProcessorId, RuntimeInstanceId,
+};
 
 use crate::plugin_tail::{L1PluginTailError, L1PluginTailProof, PluginTailBinding, PluginTailKind};
 
@@ -93,6 +100,14 @@ impl L1TailExportCapture {
         host: &mut PluginHost,
         binding: PluginTailBinding,
     ) -> Result<(), L1TailExportError> {
+        self.record(host, Ok(binding))
+    }
+
+    fn record(
+        &self,
+        host: &mut PluginHost,
+        binding: Result<PluginTailBinding, L1TailExportError>,
+    ) -> Result<(), L1TailExportError> {
         let mut slot = self
             .0
             .try_borrow_mut()
@@ -101,15 +116,18 @@ impl L1TailExportCapture {
             *slot = CaptureSlot::Failed(L1TailExportError::ConflictingCapture);
             return Err(L1TailExportError::ConflictingCapture);
         }
-        match L1PluginTailProof::observe(host, binding.clone()) {
-            Ok(proof) => {
-                *slot = CaptureSlot::Ready(Box::new(Captured { binding, proof }));
+        let captured = binding.and_then(|binding| {
+            let proof = L1PluginTailProof::observe(host, binding.clone())?;
+            Ok(Captured { binding, proof })
+        });
+        match captured {
+            Ok(captured) => {
+                *slot = CaptureSlot::Ready(Box::new(captured));
                 Ok(())
             }
             Err(error) => {
-                let failure = error.into();
-                *slot = CaptureSlot::Failed(failure);
-                Err(failure)
+                *slot = CaptureSlot::Failed(error);
+                Err(error)
             }
         }
     }
@@ -126,6 +144,72 @@ impl L1TailExportCapture {
             CaptureSlot::Consumed => Err(L1TailExportError::ConflictingCapture),
         }
     }
+}
+
+/// Adapter private to the guarded export. No one supplies a synthetic
+/// observation, and an observer is never left installed on the owner.
+pub(super) struct LiveTailHost<'a> {
+    pub(super) inner: &'a mut PluginHostProcessors,
+    pub(super) capture: L1TailExportCapture,
+}
+
+impl ProcessorHost for LiveTailHost<'_> {
+    fn connect(
+        &mut self,
+        request: ProcessorConnectRequest,
+    ) -> Result<ProcessorConnection, ProcessorConnectError> {
+        self.connect_with_offline_attestation(request)
+            .map(|attested| attested.connection)
+    }
+
+    fn connect_with_offline_attestation(
+        &mut self,
+        request: ProcessorConnectRequest,
+    ) -> Result<AttestedProcessorConnection, ProcessorConnectError> {
+        let capture = &self.capture;
+        self.inner.connect_observing_offline_attestation(
+            &request,
+            |host, handle, request, attestation| {
+                // The result is saved once, including refusal. No caller
+                // supplied generation, state digest or tail substitutes.
+                let _ = capture.record(host, attested_binding(handle, request, attestation));
+            },
+        )
+    }
+}
+
+fn attested_binding(
+    handle: PluginHandle,
+    request: &ProcessorConnectRequest,
+    attestation: &OfflineRenderAttestation,
+) -> Result<PluginTailBinding, L1TailExportError> {
+    let mismatch = L1TailExportError::BindingMismatch;
+    let ProcessorBinding::Resolved(plugin) = &request.processor.binding else {
+        return Err(mismatch);
+    };
+    let scope = attestation.scope();
+    if attestation.status() != OfflineAttestationStatus::Verified
+        || scope.plugin_id != plugin.descriptor
+        || scope.plugin_version != plugin.version
+        || scope.port_format != request.port_format
+    {
+        return Err(mismatch);
+    }
+    let state_digest = format!("sha256:{}", scope.initial_state_sha256)
+        .parse::<ContentDigest>()
+        .map_err(|_| mismatch)?;
+    Ok(PluginTailBinding {
+        runtime: super::OFFLINE_EXPORT_RUNTIME,
+        binding_generation: request.generation,
+        processor: request.processor.id,
+        handle,
+        plugin: plugin.clone(),
+        artifact: scope.artifact.clone(),
+        abi: scope.abi,
+        host_mode: scope.host_mode,
+        state_digest,
+        format: request.port_format,
+    })
 }
 
 pub(super) struct TailGate {
