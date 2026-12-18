@@ -892,6 +892,46 @@ fn prepared_op_commits_through_controller_and_undoes() {
 }
 
 #[test]
+fn midi_note_resize_uses_source_ticks_and_keeps_linked_clip_effects() {
+    let mut rig = fixture_rig();
+    let note = NoteId::new(21);
+    let result = complete(
+        rig.gw
+            .handle(
+                &prepare_req(
+                    None,
+                    None,
+                    op(
+                        "synvelis.midi.note.resize",
+                        res_target("source", &source10()),
+                        json!({"note": note.to_tagged(), "native_length_ticks": 73}),
+                    ),
+                    expected(1),
+                ),
+                human(),
+            )
+            .unwrap(),
+    );
+    let record = record_for(&rig, &result);
+    let written = effect(&record, EffectKind::Write, &ResourceRef::Note(note));
+    let expected_range = |len| {
+        Some(TypedRange {
+            domain: TimeDomain::SourceNative,
+            start: 480,
+            len,
+        })
+    };
+    assert_eq!(written.before.as_ref().unwrap().range, expected_range(240));
+    assert_eq!(written.after.as_ref().unwrap().range, expected_range(73));
+    let source_write = effect(&record, EffectKind::Write, &source10());
+    assert!(source_write.references.contains(&clip12()));
+    assert!(source_write.references.contains(&clip13()));
+    assert!(
+        matches!(record.project_op().unwrap(), ProjectOp::ResizeMidiNote { note_id, len, .. } if *note_id == note && len.value() == 73)
+    );
+}
+
+#[test]
 fn retained_record_carries_revalidation_data() {
     // The proposal product is the GW-06 seam: base revision,
     // snapshot, normalized commands, preconditions, effects, and

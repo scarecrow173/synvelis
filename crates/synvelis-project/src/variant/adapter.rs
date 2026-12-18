@@ -1070,6 +1070,9 @@ fn check_op_targets(
         }
         | ProjectOp::MoveMidiNote {
             source_id, note_id, ..
+        }
+        | ProjectOp::ResizeMidiNote {
+            source_id, note_id, ..
         } => {
             require_scope(
                 project,

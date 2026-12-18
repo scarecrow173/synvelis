@@ -231,6 +231,15 @@ pub enum ProjectOp {
         /// New source-native start tick.
         start: MidiTick,
     },
+    /// Resize an editable MIDI note without moving its native start or changing identity.
+    ResizeMidiNote {
+        /// Owning MIDI source.
+        source_id: SourceId,
+        /// Target note.
+        note_id: NoteId,
+        /// New positive length in source-native ticks.
+        len: MidiTick,
+    },
     /// Import a parsed SMF document as a new MIDI source (issue
     /// #126): the document becomes the source's persisted
     /// provenance and its [`crate::SmfDocument::paired_notes`]
@@ -970,6 +979,15 @@ impl Operation for ProjectOp {
                 // The moved note must still have a representable end.
                 start.checked_add(note.len.value())?;
                 Ok(())
+            }
+            Self::ResizeMidiNote {
+                source_id,
+                note_id,
+                len,
+            } => {
+                let note = midi_note(project, source_id, note_id)?;
+                reject_smf_backed(project, source_id)?;
+                MidiNote::validate_fields(note.key, note.velocity, note.start, *len)
             }
             Self::ImportMidiSmf { document } => {
                 document.validate()?;
@@ -1866,6 +1884,19 @@ impl Operation for ProjectOp {
                     && let Some(note) = source.notes.get_mut(note_id)
                 {
                     note.start = *start;
+                }
+            }
+            Self::ResizeMidiNote {
+                source_id,
+                note_id,
+                len,
+            } => {
+                if let Some(note) = project
+                    .midi_sources
+                    .get_mut(source_id)
+                    .and_then(|source| source.notes.get_mut(note_id))
+                {
+                    note.len = *len;
                 }
             }
             Self::ImportMidiSmf { document } => {

@@ -21,8 +21,8 @@
 //!   owned set mid-branch, which the engine's no-removal invariant
 //!   rejects fail-closed).
 //! - **Honest capabilities**: [`MidiClipCapabilities`] reports the
-//!   same verdict `edit_candidate` enforces — add/move/velocity and
-//!   scoped removal on editable sources are `Supported`; key/len
+//!   same verdict `edit_candidate` enforces — add/move/resize/velocity and
+//!   scoped removal on editable sources are `Supported`; key
 //!   edits, CC/PitchBend/CC64, MIDI2 and unknown-event editing remain
 //!   `Unsupported` (CB-MIDI-06).
 //!
@@ -71,7 +71,7 @@ pub struct MidiClipCapabilities {
     pub note_remove: ProcessingCapability,
     /// Note key edits — no `ProjectOp` surface exists.
     pub note_key: ProcessingCapability,
-    /// Note length/resize edits — no `ProjectOp` surface exists.
+    /// Positive native-tick note length on an editable source.
     pub note_len: ProcessingCapability,
     /// CC edits (incl. CC64 sustain) — no project representation for
     /// candidate edits; the native stream lives only in
@@ -127,7 +127,7 @@ impl MidiClipAdapter {
             note_velocity: ProcessingCapability::Supported,
             note_remove: ProcessingCapability::Supported,
             note_key: ProcessingCapability::Unsupported,
-            note_len: ProcessingCapability::Unsupported,
+            note_len: ProcessingCapability::Supported,
             cc: ProcessingCapability::Unsupported,
             pitch_bend: ProcessingCapability::Unsupported,
             smf_backed_notes: ProcessingCapability::Unsupported,
@@ -155,6 +155,7 @@ fn is_midi_note_op(op: &ProjectOp) -> bool {
             | ProjectOp::RemoveMidiNote { .. }
             | ProjectOp::SetMidiNoteVelocity { .. }
             | ProjectOp::MoveMidiNote { .. }
+            | ProjectOp::ResizeMidiNote { .. }
     )
 }
 
