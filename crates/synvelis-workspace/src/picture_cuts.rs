@@ -1,5 +1,6 @@
 //! Visual-only cut proposals on one approved CFR trim. No scene edit
 //! or cue creation happens until a selection is explicitly accepted.
+use ruviform_media_core::TimeBase;
 use ruviform_video_core::{
     ColorPrimaries, ColorRange, MatrixCoefficients, TransferCharacteristics, VideoFrame,
 };
@@ -80,6 +81,7 @@ pub struct CutReview {
     revision: ProjectRevision,
     edition: ContentDigest,
     clip: PictureRef,
+    frame_base: TimeBase,
     origin: PictureOrigin,
     epoch: u64,
     rate: u32,
@@ -120,6 +122,8 @@ impl CutReview {
         {
             return Err(CutError::Unknown);
         }
+        let clock = clip.source_time_base;
+        let frame_base = TimeBase::new(clock.num, clock.den).map_err(|_| CutError::Unknown)?;
         Ok(Self {
             id: next_review_id()?,
             source,
@@ -127,6 +131,7 @@ impl CutReview {
             revision: c.live_revision(),
             edition: edit.identity().map_err(|_| CutError::Unknown)?,
             clip: clip.clone(),
+            frame_base,
             origin: edit.origin,
             epoch,
             rate,
@@ -144,10 +149,8 @@ impl CutReview {
 
     fn valid(&self, frame: &VideoFrame) -> bool {
         let t = frame.pts();
-        let b = self.clip.source_time_base;
         let color = frame.color();
-        t.base().numerator() == b.num
-            && t.base().denominator() == b.den
+        t.base() == self.frame_base
             && (self.clip.source_in..self.clip.source_in + self.clip.duration).contains(&t.value())
             && matches!(color.range, ColorRange::Full | ColorRange::Limited)
             && color.matrix != MatrixCoefficients::Unspecified
@@ -156,6 +159,8 @@ impl CutReview {
             && color.hdr.is_none()
     }
     /// Feed one progressive, 8-bit Y' frame, or None on an uncovered PTS.
+    /// The frame must use the same rational tick duration as the reviewed
+    /// CFR grid, even when the stored ratio is not in lowest terms.
     /// Returns the measured delta even when below the threshold. A seek
     /// requires a new review. Errors reset adjacency; discontinuities seed
     /// a new history but never become candidate pairs.
