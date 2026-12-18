@@ -542,3 +542,25 @@ fn invalid_pinned_selection_keeps_live_generation_and_wait_limit() {
     );
     assert_eq!(catalog.status(&current), None);
 }
+
+#[test]
+fn observing_an_overdue_isolated_ticket_does_not_retire_its_worker() {
+    let case = Case::new();
+    let deadline = Instant::now();
+    let started = deadline.checked_sub(WAIT).unwrap();
+    let mut catalog = PluginCatalog::default();
+    let ticket = catalog
+        .begin_isolated_scan(&[case.grant()], started, deadline)
+        .unwrap()
+        .remove(0);
+
+    assert_eq!(
+        catalog.projection()["candidate"]["results"][0]["result"]["state"],
+        "timed-out"
+    );
+    // The observer does not consume an outstanding ticket. The owner can
+    // still reconcile the deadline as a timeout instead of a stale packet.
+    assert_eq!(catalog.status(&ticket), Some(&ScanStatus::Pending));
+    catalog.expire(deadline);
+    assert_eq!(catalog.status(&ticket), Some(&ScanStatus::TimedOut));
+}
