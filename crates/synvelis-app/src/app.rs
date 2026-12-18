@@ -633,6 +633,9 @@ pub struct SynvelisApp {
     /// Scope of library staging and blob operations. Browse/stat/pin/preview
     /// still use the independent, host-level provider registry.
     pub(crate) library_import: LibraryImportBinding,
+    /// Binds wire edit bases to the actual loaded controller, not to
+    /// Project IDs and revisions that cloned snapshots may share.
+    smpte_placement_scope: smpte_import::SmptePlacementScope,
     /// The provider registry + principal bound via
     /// [`Self::set_library_backend`], retained so
     /// `project.new`/`project.open`/`project.reload` — which replace
@@ -772,6 +775,7 @@ impl SynvelisApp {
             automation_screens: Rc::new(RefCell::new(BTreeMap::new())),
             autx_publish_rev: Cell::new(0),
             library_import: LibraryImportBinding::Explicit(None),
+            smpte_placement_scope: smpte_import::SmptePlacementScope::default(),
             library_backend: None,
             credential_resolver: None,
         }
@@ -2827,7 +2831,10 @@ impl SynvelisApp {
                     "unavailable"
                 },
                 "op": "syn.project.import_smpte_smf",
+                "inspect_op": "syn.project.inspect_smpte_smf",
+                "relocate_op": "syn.project.relocate_smpte_smf",
                 "formats": ["format0", "format1"],
+                "arrangement_clip": false,
                 "playable": false,
             },
             "unsupported": [

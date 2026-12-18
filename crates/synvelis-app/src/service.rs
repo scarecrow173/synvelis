@@ -104,6 +104,14 @@ pub const OPS: &[OpInfo] = &[
         summary: "register a synchronous SMPTE SMF original (not playable) — params.path/absolute_origin/expected_revision?",
     },
     OpInfo {
+        name: "syn.project.inspect_smpte_smf",
+        summary: "read the verified original's exact placement and editable basis — params.import_id/frame_rate",
+    },
+    OpInfo {
+        name: "syn.project.relocate_smpte_smf",
+        summary: "reposition one registered SMPTE original in one undo step — params.basis/absolute_origin/frame_rate (no arrangement clip)",
+    },
+    OpInfo {
         name: "syn.project.export_smf",
         summary: "export a MIDI source to an SMF file — params.source_id/path, format?, division? → conversion report (read-only)",
     },
@@ -603,6 +611,8 @@ impl AppService {
             "syn.project.ppqn" => self.app.op_project_ppqn(params),
             "syn.project.import_smf" => self.app.project_import_smf(params),
             "syn.project.import_smpte_smf" => self.app.project_import_smpte_smf(params),
+            "syn.project.inspect_smpte_smf" => self.app.project_inspect_smpte_smf(params),
+            "syn.project.relocate_smpte_smf" => self.app.project_relocate_smpte_smf(params),
             "syn.project.export_smf" => self.app.project_export_smf(params),
             "syn.recording.info" => Ok(self.app.recording_info()),
             "syn.project.undo" => self.app.op_project_undo(),
