@@ -923,6 +923,123 @@ fn missing_lfs_object_is_degraded_never_pointer_bytes() {
 }
 
 #[test]
+fn strict_retry_cannot_replay_a_degraded_historical_copy_after_lfs_recovers() {
+    use synvelis_project::restore::RestoreError;
+
+    const MEDIA: &[u8] = b"late local LFS media";
+    let fx = fixture();
+    let hex = sha256_hex(MEDIA);
+    let digest = format!("sha256:{hex}");
+    let blob_path = format!("proj/blobs/sha256/{hex}");
+    let project_bytes = envelope_bytes(&controller_with_asset(&digest));
+    fx.write(
+        ".gitattributes",
+        b"proj/blobs/sha256/* filter=lfs diff=lfs merge=lfs -text\n",
+    );
+    fx.write(PROJECT_FILE, &project_bytes);
+    fx.write(
+        &blob_path,
+        VcsGitFixture::lfs_pointer(&hex, MEDIA.len()).as_bytes(),
+    );
+    let commit = fx.commit_all("save a snapshot with a missing local LFS object");
+    let oracle = || {
+        (
+            fx.head(),
+            fs::read(fx.git_common().join("index")).unwrap(),
+            fx.git(&["--no-optional-locks", "status", "--porcelain=v1", "-z"]),
+            fs::read(fx.repo.join(PROJECT_FILE)).unwrap(),
+            fs::read(fx.repo.join(&blob_path)).unwrap(),
+        )
+    };
+    let source_before = oracle();
+    let provider = fx.provider();
+    let repo = fx.repository_id();
+    let locator = committed_locator(&repo, &commit);
+    let resolver = SnapshotResolver::new();
+    let cancel = SnapshotCancel::new();
+    let absent = resolver.resolve_vcs(&provider, &locator, &cancel).unwrap();
+    assert_eq!(
+        absent.identity.digest,
+        ContentDigest::sha256(&project_bytes)
+    );
+    assert_eq!(absent.assets.entries[0].status, ContentStatus::Missing);
+    let blobs = PinnedGitRestoreBlobs {
+        provider: &provider,
+        locator: VcsLocator::Committed {
+            repository_id: repo,
+            project_path: PROJECT_FILE.into(),
+            fixed_revision: commit,
+        },
+    };
+    let ports = RestorePorts {
+        blobs: &blobs,
+        plugin_state: None,
+        storage: None,
+        branch_content: None,
+    };
+    let destination = fx.tmp.join("degraded-copy");
+    let mut req = RestoreRequest {
+        restore_id: "fixed-git-degraded-copy".into(),
+        snapshot: absent,
+        output_dir: destination.clone(),
+        new_project_id: ProjectId::new(43),
+        missing_assets: MissingAssetsPolicy::AllowDegraded,
+    };
+    let published = restore_as_copy(&req, &ports, &cancel).unwrap();
+    assert_eq!(published.outcome, RestoreOutcome::Published);
+    assert_eq!(published.assets.degraded, [digest]);
+    assert_eq!(published.assets.copied, 0);
+    assert!(published.effects.copy.degraded_copy);
+    let copy_bytes = || {
+        ["HEAD", "restore.json", "restore-receipt.json"]
+            .map(|name| fs::read(destination.join(name)).unwrap())
+    };
+    let copy_before = copy_bytes();
+    let dest_blob = destination.join(blob_path.strip_prefix("proj/").unwrap());
+    assert!(!dest_blob.exists());
+
+    // Local availability recovers without altering the fixed Git snapshot.
+    fx.write_lfs_object(&hex, MEDIA);
+    let available = resolver.resolve_vcs(&provider, &locator, &cancel).unwrap();
+    assert_eq!(available.identity.locator, req.snapshot.identity.locator);
+    assert_eq!(available.identity.digest, req.snapshot.identity.digest);
+    assert_eq!(available.assets.entries[0].status, ContentStatus::Present);
+    req.snapshot = available;
+    let mut expected = published;
+    expected.outcome = RestoreOutcome::Replayed;
+    assert_eq!(restore_as_copy(&req, &ports, &cancel).unwrap(), expected);
+
+    req.missing_assets = MissingAssetsPolicy::Fail;
+    assert!(matches!(
+        restore_as_copy(&req, &ports, &cancel),
+        Err(RestoreError::MissingAsset { .. })
+    ));
+    assert_eq!(copy_bytes(), copy_before);
+    assert!(!dest_blob.exists());
+
+    // A new, strict copy can actually read and materialize the recovered media.
+    req.restore_id = "fixed-git-complete-copy".into();
+    req.output_dir = fx.tmp.join("complete-copy");
+    req.new_project_id = ProjectId::new(44);
+    let complete = restore_as_copy(&req, &ports, &cancel).unwrap();
+    assert_eq!(complete.outcome, RestoreOutcome::Published);
+    assert_eq!(complete.assets.copied, 1);
+    assert_eq!(complete.assets.degraded, [] as [String; 0]);
+    assert_eq!(
+        fs::read(
+            req.output_dir
+                .join(blob_path.strip_prefix("proj/").unwrap())
+        )
+        .unwrap(),
+        MEDIA
+    );
+    let mut expected = complete;
+    expected.outcome = RestoreOutcome::Replayed;
+    assert_eq!(restore_as_copy(&req, &ports, &cancel).unwrap(), expected);
+    assert_eq!(oracle(), source_before);
+}
+
+#[test]
 fn gitlink_entries_are_reported_not_fetched() {
     let fx = fixture();
     fx.write("proj/file.txt", b"x\n");

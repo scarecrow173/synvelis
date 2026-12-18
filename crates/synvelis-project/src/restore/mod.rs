@@ -1143,10 +1143,18 @@ fn resume_destination(
             check_manifest_binding(&manifest, req, snapshot)?;
             validate_destination_bundle(&paths.dest)?;
             match (manifest.stage, manifest.receipt.take()) {
-                (RestoreStage::Published, Some(receipt)) => {
-                    let mut replayed = receipt;
-                    replayed.outcome = RestoreOutcome::Replayed;
-                    Ok(replayed)
+                (RestoreStage::Published, Some(mut receipt)) => {
+                    // Replay describes what the published copy actually received,
+                    // not which blobs the source can provide on this attempt.
+                    if req.missing_assets == MissingAssetsPolicy::Fail
+                        && let Some(digest) = receipt.assets.degraded.first()
+                    {
+                        return Err(RestoreError::MissingAsset {
+                            detail: format!("published copy lacks asset {digest}"),
+                        });
+                    }
+                    receipt.outcome = RestoreOutcome::Replayed;
+                    Ok(receipt)
                 }
                 (RestoreStage::Validated, _) => {
                     // Publish completed but bookkeeping did not —
