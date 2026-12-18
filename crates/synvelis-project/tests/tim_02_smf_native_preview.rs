@@ -1288,8 +1288,8 @@ fn smpte_registration_v21_reopens_v20_and_refuses_forged_old_schema() {
     let saved = live.save(&mut current).unwrap();
     let mut envelope: serde_json::Value =
         serde_json::from_slice(&current.read_snapshot(&saved.head).unwrap()).unwrap();
-    assert_eq!(SCHEMA_VERSION, 22);
-    assert_eq!(envelope["schema_version"], 22);
+    assert_eq!(SCHEMA_VERSION, 23);
+    assert_eq!(envelope["schema_version"], 23);
     assert!(envelope["project"]["smpte_smf_imports"][receipt.id.to_tagged()].is_object());
 
     let mut reopened = smpte_registration_controller();
@@ -1328,4 +1328,126 @@ fn smpte_registration_v21_reopens_v20_and_refuses_forged_old_schema() {
             if reason.contains("SMPTE SMF references require schema v21")
     ));
     assert_eq!(reopened.live(), &prior);
+}
+
+fn attach_smpte_test_lane(
+    controller: &mut synvelis_project::ProjectController,
+) -> (synvelis_project::TrackId, synvelis_project::LaneId) {
+    use synvelis_project::{Command, ProjectOp};
+    controller
+        .apply(Command {
+            expected_revision: controller.live_revision(),
+            op: ProjectOp::AddTrack {
+                name: "absolute".into(),
+            },
+        })
+        .unwrap();
+    let track = *controller.live().tracks.keys().next().unwrap();
+    controller
+        .apply(Command {
+            expected_revision: controller.live_revision(),
+            op: ProjectOp::AddLane { track_id: track },
+        })
+        .unwrap();
+    let lane = controller.live().tracks[&track].lane_ids[0];
+    (track, lane)
+}
+
+#[test]
+fn v23_placement_loads_v22_originals_and_rejects_clip_disguised_as_v22() {
+    use std::num::NonZeroU32;
+    use synvelis_project::{
+        InMemoryStore, ProjectStore,
+        smf::native_import::{SmpteSmfClipIntent, SmpteSmfPlacementBasis, place_smpte_smf_clip},
+    };
+
+    let mut controller = smpte_registration_controller();
+    let resolver = SnapshotResolver::new();
+    let cancel = SnapshotCancel::new();
+    let bytes = smf(0, 0xe350, &[FIRST]);
+    let plan = smpte_registration_plan(
+        &controller,
+        &resolver,
+        bytes.clone(),
+        anchor(),
+        NativeSmfSelection::Synchronous,
+    );
+    let registered = commit_smpte_smf(&mut controller, &resolver, &plan, &bytes, &cancel).unwrap();
+    let (track, lane) = attach_smpte_test_lane(&mut controller);
+
+    let mut store = InMemoryStore::new();
+    let original_saved = controller.save(&mut store).unwrap();
+    let mut old: serde_json::Value =
+        serde_json::from_slice(&store.read_snapshot(&original_saved.head).unwrap()).unwrap();
+    assert!(old["project"].get("smpte_smf_clips").is_none());
+    old["schema_version"] = 22.into();
+    let mut v22 = InMemoryStore::new();
+    v22.save(
+        "old-v22",
+        controller.live_revision(),
+        &serde_json::to_vec(&old).unwrap(),
+    )
+    .unwrap();
+    let mut migrated = smpte_registration_controller();
+    migrated.load(&v22).unwrap();
+    assert_eq!(migrated.live(), controller.live());
+    let before = resolver
+        .capture_live(&migrated, migrated.live_revision(), &cancel, None)
+        .unwrap();
+
+    let source = migrated.live().smpte_smf_imports[&registered.id];
+    let basis = SmpteSmfPlacementBasis {
+        project_id: migrated.live().project_id,
+        revision: migrated.live_revision().0,
+        import_id: registered.id,
+        original_digest: source.original_digest(),
+        absolute_origin: source.absolute_origin(),
+    };
+    let intent = SmpteSmfClipIntent {
+        basis,
+        track_id: track,
+        lane_id: lane,
+        absolute_origin: MediaTimeValue::new(-1, 1, 96_000).unwrap(),
+    };
+    let result = place_smpte_smf_clip(
+        &mut migrated,
+        intent,
+        &bytes,
+        NonZeroU32::new(48_000).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(migrated.live().lanes[&lane].clip_ids, vec![result.clip.id]);
+    let after = resolver
+        .capture_live(&migrated, migrated.live_revision(), &cancel, None)
+        .unwrap();
+    let spec = synvelis_project::diff::ComparisonSpec::new(
+        before.identity.clone(),
+        after.identity.clone(),
+    );
+    let diff = synvelis_project::diff::compare_snapshots(&before, &after, &spec, &cancel).unwrap();
+    assert!(diff.changes.iter().any(|change| {
+        change.object.kind == synvelis_project::diff::ObjectKind::SmpteSmfClip
+            && change.kind == synvelis_project::diff::ChangeKind::Added
+            && change.object.stable_id == result.clip.id.to_tagged()
+    }));
+
+    let saved = migrated.save(&mut store).unwrap();
+    let mut envelope: serde_json::Value =
+        serde_json::from_slice(&store.read_snapshot(&saved.head).unwrap()).unwrap();
+    let mut forged = InMemoryStore::new();
+    envelope["schema_version"] = 22.into();
+    forged
+        .save(
+            "forged-v22",
+            migrated.live_revision(),
+            &serde_json::to_vec(&envelope).unwrap(),
+        )
+        .unwrap();
+    let before = migrated.live().clone();
+    assert!(matches!(
+        migrated.load(&forged),
+        Err(synvelis_project::Error::Validation(reason))
+            if reason.contains("SMPTE SMF lane clips require schema v23")
+    ));
+    assert_eq!(migrated.live(), &before);
 }

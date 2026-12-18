@@ -884,6 +884,7 @@ impl Operation for ProjectOp {
                 validate_clip_contract(project, &clip.placement, playback)?;
                 validate_midi_clip_contract(project, &clip.source_id, &clip.placement, playback)
             }
+            Self::RemoveClip { clip_id } if project.smpte_smf_clips.contains_key(clip_id) => Ok(()),
             Self::RemoveClip { clip_id } | Self::SetClipMuted { clip_id, .. } => project
                 .clips
                 .contains_key(clip_id)
@@ -1794,9 +1795,17 @@ impl Operation for ProjectOp {
                 }
             }
             Self::RemoveClip { clip_id } => {
-                if let Some(clip) = project.clips.remove(clip_id)
-                    && let Some(lane) = project.lanes.get_mut(&clip.lane_id)
-                {
+                let lane_id = project
+                    .clips
+                    .remove(clip_id)
+                    .map(|clip| clip.lane_id)
+                    .or_else(|| {
+                        project
+                            .smpte_smf_clips
+                            .remove(clip_id)
+                            .map(|clip| clip.lane_id)
+                    });
+                if let Some(lane) = lane_id.and_then(|id| project.lanes.get_mut(&id)) {
                     lane.clip_ids.retain(|id| id != clip_id);
                 }
                 project.notes.retain(|_, note| note.clip != *clip_id);

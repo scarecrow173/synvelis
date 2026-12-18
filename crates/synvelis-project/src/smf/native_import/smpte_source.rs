@@ -10,7 +10,10 @@ use crate::{Asset, AssetId, ContentDigest, MediaTimeValue, MidiTick, TimeAnchor}
 
 use super::super::{
     SmfFormat,
-    native_preview::{NativeSmfError, NativeSmfPlacement, NativeSmfPreview, NativeSmfSelection},
+    native_preview::{
+        NativeSmfError, NativeSmfPlacement, NativeSmfPreview, NativeSmfSelection,
+        exact_smpte_placement,
+    },
 };
 use super::{
     MAX_NATIVE_SMF_IMPORT_BYTES, NativeSmfPreparedPlacement, PROJECT_NATIVE_SMF_LIMITS,
@@ -260,6 +263,22 @@ impl SmpteSmfSourceRef {
             return Err(SmpteSmfSourceError::MetadataMismatch);
         }
         Ok(placement)
+    }
+
+    pub(super) fn placement_at(
+        self,
+        origin: MediaTimeValue,
+    ) -> Result<NativeSmfPlacement, NativeSmfError> {
+        let division = self
+            .division
+            .smpte()
+            .ok_or(NativeSmfError::MetricalPlacementUnsupported)?;
+        exact_smpte_placement(
+            division,
+            NativeSmfSelection::Synchronous,
+            self.native_end,
+            origin,
+        )
     }
 
     pub(super) const fn with_absolute_origin(mut self, absolute_origin: MediaTimeValue) -> Self {

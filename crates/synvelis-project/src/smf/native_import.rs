@@ -15,6 +15,7 @@ use super::native_preview::{
 use crate::{ContentDigest, MediaTimeValue, MidiTick, MusicalTick, ProjectPpqn, ppqn_in_range};
 
 mod plan;
+mod smpte_clip;
 mod smpte_commit;
 mod smpte_placement;
 mod smpte_source;
@@ -23,6 +24,8 @@ pub use plan::{
     NativeSmfProjectIntent, NativeSmfProjectOrigin, NativeSmfProjectPlan, NativeSmfProjectPlanError,
 };
 
+pub(crate) use smpte_clip::validate_smpte_smf_clips;
+pub use smpte_clip::{SmpteSmfClip, SmpteSmfClipIntent, SmpteSmfClipReceipt, place_smpte_smf_clip};
 pub use smpte_commit::{SmpteSmfCommit, SmpteSmfCommitError, commit_smpte_smf};
 pub use smpte_placement::{
     SmpteSmfPlacementBasis, SmpteSmfPlacementError, SmpteSmfPlacementReceipt, relocate_smpte_smf,

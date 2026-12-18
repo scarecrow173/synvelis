@@ -56,17 +56,21 @@ pub fn arrangement_rows(session: &ProjectSession, media_rate: u32) -> Vec<Arrang
             .iter()
             .map(|item| (item.payload.clip.clone(), (item.start, item.end)))
             .collect();
-    let mut rows = Vec::with_capacity(project.clips.len());
+    let mut rows = Vec::with_capacity(project.clips.len() + project.smpte_smf_clips.len());
     for track in project.tracks.values() {
         for lane_id in &track.lane_ids {
             let Some(lane) = project.lanes.get(lane_id) else {
                 continue;
             };
             for clip_id in &lane.clip_ids {
-                let Some(clip) = project.clips.get(clip_id) else {
+                let (source, muted) = if let Some(clip) = project.clips.get(clip_id) {
+                    (clip.source_id.to_tagged(), clip.muted)
+                } else if let Some(clip) = project.smpte_smf_clips.get(clip_id) {
+                    (clip.import_id.to_tagged(), false)
+                } else {
                     continue;
                 };
-                let clip_tag = clip.id.to_tagged();
+                let clip_tag = clip_id.to_tagged();
                 let (start_seconds, end_seconds) = spans
                     .get(&clip_tag)
                     .map_or((None, None), |(s, e)| (Some(*s), Some(*e)));
@@ -74,10 +78,10 @@ pub fn arrangement_rows(session: &ProjectSession, media_rate: u32) -> Vec<Arrang
                     track: track.name.clone(),
                     lane: lane.id.to_tagged(),
                     clip: clip_tag,
-                    source: clip.source_id.to_tagged(),
+                    source,
                     start_seconds,
                     end_seconds,
-                    muted: clip.muted,
+                    muted,
                 });
             }
         }

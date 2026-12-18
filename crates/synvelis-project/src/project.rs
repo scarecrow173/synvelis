@@ -466,6 +466,10 @@ pub struct Project {
     /// Authored synchronous SMPTE originals, not playable source IDs.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub smpte_smf_imports: BTreeMap<SmpteSmfImportId, SmpteSmfSourceRef>,
+    /// Full-length absolute SMPTE clips in the existing lane clip order.
+    /// Separate from media/metrical playback: no source frames or PPQN.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub smpte_smf_clips: BTreeMap<ClipId, crate::smf::native_import::SmpteSmfClip>,
     /// Clock epochs by ID.
     pub clock_epochs: BTreeMap<ClockEpochId, ClockEpoch>,
     /// Recording registry.
@@ -566,6 +570,7 @@ impl Project {
             midi_sources: BTreeMap::new(),
             smf_documents: BTreeMap::new(),
             smpte_smf_imports: BTreeMap::new(),
+            smpte_smf_clips: BTreeMap::new(),
             clock_epochs: BTreeMap::new(),
             recording: RecordingRegistry::default(),
             comp: CompRegistry::default(),
@@ -685,6 +690,7 @@ impl Project {
                 &clip.playback,
             )?;
         }
+        crate::smf::native_import::validate_smpte_smf_clips(self)?;
         for (key, note) in &self.notes {
             if *key != note.id {
                 return Err(Error::WrongOwner(format!(
@@ -1123,6 +1129,7 @@ impl Project {
         fold!(max, self.sources);
         fold!(max, self.midi_sources);
         fold!(max, self.smpte_smf_imports);
+        fold!(max, self.smpte_smf_clips);
         fold!(max, self.clock_epochs);
         fold!(max, self.applied_imports);
         fold!(max, self.recording.sessions);

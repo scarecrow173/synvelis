@@ -2838,6 +2838,17 @@ impl SynvelisApp {
                 "arrangement_clip": false,
                 "playable": false,
             },
+            "smpte_lane_clip": {
+                "state": if matches!(&self.library_import, LibraryImportBinding::LocalBundle(Some(_))) {
+                    "available"
+                } else {
+                    "unavailable"
+                },
+                "place_op": "syn.project.place_smpte_clip",
+                "remove_op": "syn.project.remove_smpte_clip",
+                "timeline": "absolute",
+                "playable": false,
+            },
             "unsupported": [
                 { "feature": "smpte_division", "state": "unsupported", "reason": "legacy MIDI import and playback remain metrical; SMPTE original registration is separate" },
                 { "feature": "smf_format2", "state": "unsupported", "reason": "not supported for DAW import, placement, or playback; native preview is read-only" },

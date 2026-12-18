@@ -160,6 +160,11 @@ fn classify_arrangement(
             "clip_ids" => ordered_list_class(before, after),
             _ => FieldClass::Modified,
         },
+        ObjectKind::SmpteSmfClip => match top {
+            "lane_id" | "absolute_origin" => FieldClass::Moved,
+            "import_id" => FieldClass::Replaced,
+            _ => FieldClass::Modified,
+        },
         ObjectKind::Clip => {
             // Canonical-JSON paths are leaf-dotted (`placement.anchor.
             // musical`), so anchor changes are matched by prefix.
@@ -440,6 +445,14 @@ impl DomainAdapter for ArrangementAdapter {
             &ctx.before.clips,
             &ctx.after.clips,
             clip_range,
+            false,
+        )?;
+        diff_map(
+            ctx,
+            ObjectKind::SmpteSmfClip,
+            &ctx.before.smpte_smf_clips,
+            &ctx.after.smpte_smf_clips,
+            no_range,
             false,
         )?;
         diff_map(

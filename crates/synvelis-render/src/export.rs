@@ -761,6 +761,7 @@ fn dispatch(
             | SkippedPlayback::UnresolvableAnchor { clip_id }
             | SkippedPlayback::MissingSource { clip_id, .. }
             | SkippedPlayback::MidiClip { clip_id, .. }
+            | SkippedPlayback::UnsupportedSmpteSmf { clip_id }
             | SkippedPlayback::UnsupportedMapping { clip_id } => {
                 return Err(failed(
                     ExportStage::Preflight,

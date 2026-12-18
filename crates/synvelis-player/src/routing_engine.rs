@@ -2422,7 +2422,8 @@ fn skipped_fault(skipped: &[SkippedPlayback]) -> Option<RoutingFault> {
         SkippedPlayback::Muted { .. }
         | SkippedPlayback::SupersededByComp { .. }
         | SkippedPlayback::CompSilence { .. }
-        | SkippedPlayback::MidiClip { .. } => None,
+        | SkippedPlayback::MidiClip { .. }
+        | SkippedPlayback::UnsupportedSmpteSmf { .. } => None,
         SkippedPlayback::MissingSource { .. } => Some(RoutingFault::MissingSource),
         SkippedPlayback::RateMismatch { .. }
         | SkippedPlayback::UnresolvableAnchor { .. }

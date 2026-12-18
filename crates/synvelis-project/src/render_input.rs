@@ -330,6 +330,7 @@ fn arrangement_objects(project: &Project, out: &mut BTreeSet<SemanticObjectRef>)
     ins_map!(out, pid, ObjectKind::Track, project.tracks);
     ins_map!(out, pid, ObjectKind::Lane, project.lanes);
     ins_map!(out, pid, ObjectKind::Clip, project.clips);
+    ins_map!(out, pid, ObjectKind::SmpteSmfClip, project.smpte_smf_clips);
     ins_map!(out, pid, ObjectKind::Note, project.notes);
     ins_map!(out, pid, ObjectKind::SmfDocument, project.smf_documents);
 }
@@ -627,6 +628,7 @@ fn canonical_keyed_entity_value(
         ObjectKind::Track => keyed_value!(project.tracks, TrackId, object),
         ObjectKind::Lane => keyed_value!(project.lanes, LaneId, object),
         ObjectKind::Clip => keyed_value!(project.clips, ClipId, object),
+        ObjectKind::SmpteSmfClip => keyed_value!(project.smpte_smf_clips, ClipId, object),
         ObjectKind::Note => keyed_value!(project.notes, NoteId, object),
         ObjectKind::Asset => keyed_value!(project.assets, AssetId, object),
         ObjectKind::SmpteSmfImport => {
