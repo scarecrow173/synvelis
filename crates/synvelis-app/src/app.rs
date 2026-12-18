@@ -475,6 +475,7 @@ impl Default for ObservabilityOwner {
 /// tests/CLI.
 pub struct SynvelisApp {
     plugin_catalog: crate::plugin_catalog::PluginCatalog,
+    plugin_catalog_screen: crate::plugin_catalog::screen::ScreenCache,
     /// `pub(crate)` so `ui_ops` can borrow the session disjoint from
     /// the `ui` gateway state (method accessors would borrow all of
     /// `self`).
@@ -709,7 +710,16 @@ impl SynvelisApp {
     /// Catalog control for trusted Rust integrations, never an IPC receipt sink.
     #[must_use]
     pub const fn plugin_catalog_mut(&mut self) -> &mut crate::plugin_catalog::PluginCatalog {
+        self.plugin_catalog_screen.invalidate();
         &mut self.plugin_catalog
+    }
+
+    pub(crate) fn refresh_plugin_catalog_screen(&self, screen: &mut MainScreenState) {
+        self.plugin_catalog_screen.refresh(
+            &mut screen.plugin_catalog_panel,
+            &self.plugin_catalog,
+            std::time::Instant::now(),
+        );
     }
 
     /// Composes the app around a fresh untitled project; `backend` is
@@ -720,6 +730,7 @@ impl SynvelisApp {
     pub fn new(backend: BackendReport) -> Self {
         Self {
             plugin_catalog: crate::plugin_catalog::PluginCatalog::default(),
+            plugin_catalog_screen: crate::plugin_catalog::screen::ScreenCache::default(),
             workspace: WorkspaceManager::new(
                 ShellWindowHost::new(),
                 Self::fresh_session("untitled"),
@@ -1058,6 +1069,7 @@ impl SynvelisApp {
     /// (synvelis#112 slice 2).
     pub fn publish_project_length(&self) {
         let mut screen = self.main_screen.borrow_mut();
+        self.refresh_plugin_catalog_screen(&mut screen);
         screen.project_length_seconds = self.project_length_seconds();
         screen.arrangement_rows = self.arrangement_rows();
         screen.picture_cut_review = self.picture_cut_projection();

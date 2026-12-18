@@ -512,6 +512,8 @@ impl Default for PpqnScreenState {
 /// `ViewHost::update`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MainScreenState {
+    /// Read-only confirmed and candidate plugin metadata; neither grants a load.
+    pub plugin_catalog_panel: Option<Rc<ComponentSpec>>,
     /// Latest native Project bundle form outcome.
     pub bundle_feedback: String,
     /// Live project length in seconds — the Seek range source.
@@ -2115,6 +2117,7 @@ fn main_tabs(state: &MainScreenState, seek_range: f64) -> Vec<TabSpec> {
             title: "Appearance".to_owned(),
             child: Box::new(appearance_choices()),
         },
+        crate::plugin_catalog::screen::tab(state.plugin_catalog_panel.as_deref()),
     ]
 }
 
