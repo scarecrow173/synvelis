@@ -22,7 +22,7 @@
 //!   workflow run   --file <path> --project <path>
 //!   script analyze --file <path> [--cursor <byte-offset>]
 //!   project info   --project <path>
-//!   project preview-native-smf --project <path> --selection <selection> --origin <origin> < song.mid
+//!   project preview-native-smf --project <path> --selection <selection> --origin <origin> [--sample-rate <Hz>] < song.mid
 //!   render         --project <path> --output <path>
 //!   session issue [--ttl-ms <ms>] [--user <id>]
 //!   session list
@@ -203,6 +203,8 @@ pub enum Command {
         selection: synvelis_project::smf::native_preview::NativeSmfSelection,
         /// Absolute media origin or signed tick on the loaded Project grid.
         origin: synvelis_project::smf::native_import::NativeSmfProjectOrigin,
+        /// If supplied, report the exact SMPTE start and EOT on this sample grid.
+        sample_rate: Option<std::num::NonZeroU32>,
     },
     /// `render --output <path>`.
     Render {
@@ -263,6 +265,7 @@ const COMMAND_VALUE_FLAGS: &[&str] = &[
     "cursor",
     "selection",
     "origin",
+    "sample-rate",
     "ttl-ms",
     "user",
     "message",
@@ -748,8 +751,12 @@ fn parse_project(
                     "preview-native-smf reads SMF bytes from stdin".into(),
                 ));
             }
-            take_flags(flags, &["selection", "origin"])?;
-            crate::native_smf::command(flag_value(flags, "selection"), flag_value(flags, "origin"))
+            take_flags(flags, &["selection", "origin", "sample-rate"])?;
+            crate::native_smf::command(
+                flag_value(flags, "selection"),
+                flag_value(flags, "origin"),
+                flag_value(flags, "sample-rate"),
+            )
         }
         Some(other) => Err(CliError::Usage(format!("unknown project '{other}'"))),
         None => Err(CliError::Usage(

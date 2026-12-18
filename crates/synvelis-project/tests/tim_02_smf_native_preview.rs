@@ -1,5 +1,7 @@
 //! Source-native SMF provenance and absolute placement (#129), not playback.
 
+use std::num::NonZeroU32;
+
 use ruviform_io_smf::{ErrorKind, EventKind, Limit, SmfLimits};
 use synvelis_project::{
     ClipExtent, Command, ContentDigest, CounterIdGenerator, MediaDuration, MediaTimeValue,
@@ -11,7 +13,9 @@ use synvelis_project::{
         NativeSmfPreparedPlacement, NativeSmfProjectIntent, NativeSmfProjectOrigin,
         NativeSmfProjectPlan, NativeSmfProjectPlanError, PreparedNativeSmfImport,
     },
-    smf::native_preview::{NativeSmfError, NativeSmfPreview, NativeSmfSelection},
+    smf::native_preview::{
+        NativeSmfError, NativeSmfFramePosition, NativeSmfPreview, NativeSmfSelection,
+    },
 };
 
 const LIMITS: SmfLimits = SmfLimits {
@@ -833,4 +837,110 @@ fn native_smf_reader_rejects_stale_before_io_and_can_cancel_between_retries() {
         NativeSmfProjectPlanError::Snapshot(SnapshotError::Cancelled)
     );
     assert_eq!(source.position(), 0);
+}
+
+fn assert_projection(actual: NativeSmfFramePosition, frame: i64, numerator: u64, denominator: u64) {
+    assert_eq!(actual.frame, frame);
+    assert!(actual.fraction_numerator < actual.fraction_denominator);
+    assert_eq!(
+        u128::from(actual.fraction_numerator) * u128::from(denominator),
+        u128::from(numerator) * u128::from(actual.fraction_denominator)
+    );
+}
+
+#[test]
+fn absolute_frame_projection_keeps_the_selected_records_and_same_frame_native_order() {
+    let bytes = smf(1, 0xe350, &[FIRST, SECOND]);
+    let src = NativeSmfPreview::parse(&bytes, LIMITS).unwrap();
+    let plan = src
+        .absolute_event_plan(
+            NativeSmfSelection::Synchronous,
+            MediaTimeValue::new(-1, 1, 100).unwrap(),
+            LIMITS.events,
+        )
+        .unwrap();
+    let rate = NonZeroU32::new(1).unwrap();
+    let span = plan.placement().frame_span(rate).unwrap();
+    assert_projection(span.start, -1, 99, 100);
+    // At 1 Hz EOT is 1.001 - 0.01 seconds, hence floor = 0, fraction = 0.991.
+    assert_projection(span.end, 0, 991, 1000);
+    let synchronous = plan.frame_events(rate).unwrap();
+    let lineup: Vec<_> = synchronous
+        .iter()
+        .map(|e| {
+            (
+                e.native.native_tick.value(),
+                e.native.track,
+                e.native.ordinal,
+                e.position.frame,
+            )
+        })
+        .collect();
+    assert_eq!(
+        lineup,
+        [
+            (0, 0, 0, -1),
+            (0, 0, 1, -1),
+            (0, 0, 2, -1),
+            (0, 1, 0, -1),
+            (0, 1, 1, -1),
+            (480, 1, 2, 0),
+            (480, 1, 3, 0),
+            (2400, 0, 3, 0),
+            (2400, 0, 4, 0),
+        ]
+    );
+    assert_projection(synchronous[5].position, 0, 951, 5000);
+    assert_eq!(synchronous.last().unwrap().position, span.end);
+    for (original, projected) in plan.events().iter().zip(&synchronous) {
+        assert_eq!(*original, projected.native);
+    }
+    assert_eq!(src.export_original(LIMITS).unwrap(), bytes);
+
+    let independent = smf(2, 0xe350, &[FIRST, SECOND]);
+    let src = NativeSmfPreview::parse(&independent, LIMITS).unwrap();
+    let chosen = src
+        .absolute_event_plan(
+            NativeSmfSelection::Independent(1),
+            MediaTimeValue::new(99, 1, 4_800_000).unwrap(),
+            LIMITS.events,
+        )
+        .unwrap();
+    let chosen_events = chosen
+        .frame_events(NonZeroU32::new(48_000).unwrap())
+        .unwrap();
+    assert!(chosen_events.iter().all(|record| record.native.track == 1));
+    // 480 ticks at 20.02 frames per tick + 0.99 frame = 9610.59.
+    assert_projection(chosen_events.last().unwrap().position, 9_610, 59, 100);
+    assert_eq!(src.export_original(LIMITS).unwrap(), independent);
+}
+
+#[test]
+fn absolute_frame_projection_rejects_both_overflow_directions_without_partial_events() {
+    let bytes = smf(2, 0xe350, &[FIRST]);
+    let src = NativeSmfPreview::parse(&bytes, LIMITS).unwrap();
+    let rate = NonZeroU32::new(48_000).unwrap();
+    let plan = |value, den| {
+        src.absolute_event_plan(
+            NativeSmfSelection::Independent(0),
+            MediaTimeValue::new(value, 1, den).unwrap(),
+            LIMITS.events,
+        )
+        .unwrap()
+    };
+    let min = plan(i64::MIN, 48_000);
+    let span = min.placement().frame_span(rate).unwrap();
+    assert_projection(span.start, i64::MIN, 0, 1);
+    assert_projection(span.end, i64::MIN + 48_048, 0, 1);
+    for impossible in [plan(i64::MIN, 1), plan(i64::MAX, 48_000)] {
+        assert_eq!(
+            impossible.placement().frame_span(rate),
+            Err(NativeSmfError::FrameOutOfRange)
+        );
+        assert_eq!(
+            impossible.frame_events(rate),
+            Err(NativeSmfError::FrameOutOfRange)
+        );
+    }
+    assert_eq!(src.export_original(LIMITS).unwrap(), bytes);
 }
