@@ -83,11 +83,19 @@ pub trait Operation {
 #[derive(Clone, Debug)]
 pub struct ProjectBaselineIdentity(Arc<()>);
 
+impl PartialEq for ProjectBaselineIdentity {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for ProjectBaselineIdentity {}
+
 impl ProjectBaselineIdentity {
     /// Whether this is still the baseline of the given controller.
     #[must_use]
     pub fn matches(&self, controller: &ProjectController) -> bool {
-        Arc::ptr_eq(&self.0, &controller.baseline_identity.0)
+        self == &controller.baseline_identity
     }
 }
 

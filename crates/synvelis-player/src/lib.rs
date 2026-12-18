@@ -47,6 +47,7 @@ pub mod publish;
 pub mod rcp;
 pub mod resolver;
 pub mod routing_control;
+pub mod routing_conversion_probe;
 pub mod routing_engine;
 pub mod routing_input;
 pub mod routing_lower;
