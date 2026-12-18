@@ -1,5 +1,5 @@
-//! Product-owned registration, inspection, and repositioning of bounded SMPTE
-//! originals in a selected local Project bundle, without arrangement playback.
+//! Product-owned registration, inspection, origin edits, and original export
+//! of bounded SMPTE files in a selected Project bundle, without playback.
 
 use std::{
     cell::RefCell,
@@ -21,9 +21,10 @@ use synvelis_library::{
     ProviderErrorKind, PublishDurability, StagedBlobPublisher,
 };
 use synvelis_project::{
-    MediaTimeValue, ProjectController, SmpteSmfImportId, SnapshotCancel, SnapshotResolver,
+    MediaTimeValue, Project, ProjectController, SmpteSmfImportId, SnapshotCancel, SnapshotResolver,
     controller::ProjectBaselineIdentity,
     smf::{
+        SmfFormat,
         native_import::{
             MAX_NATIVE_SMF_IMPORT_BYTES, NativeSmfPrepareError, NativeSmfProjectIntent,
             NativeSmfProjectOrigin, NativeSmfProjectPlan, NativeSmfProjectPlanError,
@@ -36,7 +37,7 @@ use synvelis_project::{
 
 use super::{
     LibraryImportBinding, LibraryImportServices, SynvelisApp, expected_revision_param,
-    invalid_params, project_mutation_gate, string_param,
+    invalid_params, project_mutation_gate, publish_new_smf, smf_io_body, string_param,
 };
 
 static NEXT_SMPTE_PLACEMENT_EPOCH: AtomicU64 = AtomicU64::new(1);
@@ -144,12 +145,7 @@ impl SynvelisApp {
             .smpte_smf_imports
             .get(&import_id)
             .ok_or_else(|| smpte_placement_body("not_found", "SMPTE SMF not found"))?;
-        let asset = project
-            .assets
-            .get(&source.asset_id())
-            .ok_or_else(readback_error)?;
-        source.verify_asset(asset).map_err(|_| readback_error())?;
-        let bytes = read_registered_original(ports, source)?;
+        let bytes = read_project_original(ports, project, source)?;
         let placement = source
             .verified_placement(&bytes)
             .map_err(|_| readback_error())?;
@@ -179,33 +175,15 @@ impl SynvelisApp {
         &mut self,
         params: &Value,
     ) -> Result<Value, ErrorBody> {
-        let basis: SmpteAppPlacementBasis = serde_json::from_value(
-            params
-                .get("basis")
-                .cloned()
-                .ok_or_else(|| invalid_params("params.basis required"))?,
-        )
-        .map_err(|e| invalid_params(format!("invalid params.basis: {e}")))?;
+        let basis = placement_basis_param(params)?;
         let origin = absolute_origin_param(params)?;
         let rate = frame_rate_param(params)?;
         let ports = self.smpte_bundle_ports()?;
         let session = self.workspace.session();
-        if !self
-            .smpte_placement_scope
-            .matches(session.controller(), basis.owner_epoch)
-        {
-            return Err(smpte_placement_body(
-                "project_basis",
-                "SMPTE SMF placement belongs to another loaded project",
-            ));
-        }
         project_mutation_gate(session, "repositioning a SMPTE SMF original")?;
         self.ensure_project_import_idle()
             .map_err(crate::error::AppError::into_body)?;
-        let source = basis
-            .source
-            .current_source(session.controller())
-            .map_err(|error| smpte_placement_body("project_basis", error.to_string()))?;
+        let source = self.current_smpte_source(&basis)?;
         let bytes = read_registered_original(ports, source)?;
         let session = self.workspace.session_mut();
         let receipt =
@@ -225,6 +203,54 @@ impl SynvelisApp {
         Ok(placement_json(receipt, rate, basis.owner_epoch))
     }
 
+    pub(crate) fn project_export_smpte_original(&self, params: &Value) -> Result<Value, ErrorBody> {
+        let basis = placement_basis_param(params)?;
+        let path = string_param(params, "path")?;
+        let ports = self.smpte_bundle_ports()?;
+        let session = self.workspace.session();
+        let source = self.current_smpte_source(&basis)?;
+        let bytes = read_project_original(ports, session.project(), source)?;
+        source
+            .verify_original(&bytes)
+            .map_err(|_| readback_error())?;
+        publish_new_smf(Path::new(path), &bytes)
+            .map_err(|error| smf_io_body("write", path, &error))?;
+        let format = match source.format() {
+            SmfFormat::Format0 => 0,
+            SmfFormat::Format1 => 1,
+        };
+        Ok(json!({
+            "import_id": basis.source.import_id,
+            "format": format,
+            "division_raw": source.division().to_raw(),
+            "native_end": source.native_end(),
+            "original_digest": source.original_digest(),
+            "bytes": bytes.len(),
+            "state": "exported-original",
+            "absolute_origin_embedded": false,
+        }))
+    }
+
+    fn current_smpte_source(
+        &self,
+        basis: &SmpteAppPlacementBasis,
+    ) -> Result<SmpteSmfSourceRef, ErrorBody> {
+        let controller = self.workspace.session().controller();
+        if !self
+            .smpte_placement_scope
+            .matches(controller, basis.owner_epoch)
+        {
+            return Err(smpte_placement_body(
+                "project_basis",
+                "SMPTE SMF placement belongs to another loaded project",
+            ));
+        }
+        basis
+            .source
+            .current_source(controller)
+            .map_err(|error| smpte_placement_body("project_basis", error.to_string()))
+    }
+
     fn smpte_bundle_ports(&self) -> Result<&LibraryImportServices, ErrorBody> {
         let LibraryImportBinding::LocalBundle(Some(ports)) = &self.library_import else {
             return Err(ErrorBody::new(
@@ -234,6 +260,16 @@ impl SynvelisApp {
         };
         Ok(ports)
     }
+}
+
+fn placement_basis_param(params: &Value) -> Result<SmpteAppPlacementBasis, ErrorBody> {
+    serde_json::from_value(
+        params
+            .get("basis")
+            .cloned()
+            .ok_or_else(|| invalid_params("params.basis required"))?,
+    )
+    .map_err(|error| invalid_params(format!("invalid params.basis: {error}")))
 }
 
 fn absolute_origin_param(params: &Value) -> Result<MediaTimeValue, ErrorBody> {
@@ -380,6 +416,19 @@ fn publish_original(
         read_blob(blob, source.original_bytes().len())?,
         materialization,
     ))
+}
+
+fn read_project_original(
+    ports: &LibraryImportServices,
+    project: &Project,
+    source: SmpteSmfSourceRef,
+) -> Result<Vec<u8>, ErrorBody> {
+    let asset = project
+        .assets
+        .get(&source.asset_id())
+        .ok_or_else(readback_error)?;
+    source.verify_asset(asset).map_err(|_| readback_error())?;
+    read_registered_original(ports, source)
 }
 
 fn read_registered_original(

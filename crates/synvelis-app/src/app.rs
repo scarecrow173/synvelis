@@ -2833,6 +2833,7 @@ impl SynvelisApp {
                 "op": "syn.project.import_smpte_smf",
                 "inspect_op": "syn.project.inspect_smpte_smf",
                 "relocate_op": "syn.project.relocate_smpte_smf",
+                "export_original_op": "syn.project.export_smpte_original",
                 "formats": ["format0", "format1"],
                 "arrangement_clip": false,
                 "playable": false,
