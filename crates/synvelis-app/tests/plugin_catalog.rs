@@ -460,3 +460,169 @@ fn product_state_poll_reports_elapsed_pending_without_expiring_finished_rows() {
         );
     }
 }
+
+fn plugins_tab_index(host: &ruviform_ui::view::ViewHost) -> usize {
+    use ruviform_ui::view::{ComponentKey, ComponentSpec};
+    let key = |s: &str| ComponentKey(s.to_owned());
+    let ComponentSpec::Panel(root) = &host.spec().unwrap().root else {
+        panic!("main screen panel")
+    };
+    let ComponentSpec::Tabs(tabs) = root
+        .children
+        .iter()
+        .find(|child| child.key() == &key("screen.tabs"))
+        .unwrap()
+    else {
+        panic!("tab strip")
+    };
+    tabs.tabs
+        .iter()
+        .position(|tab| tab.key == key("tab.plugins"))
+        .unwrap()
+}
+
+#[test]
+fn mounted_plugins_tab_keeps_confirmed_and_candidate_metadata_separate_on_update() {
+    use ruviform_ui::view::{CellValue, ComponentKey, ViewHost};
+    use synvelis_app::{main_screen_spec, mount_main_view};
+
+    let key = |s: &str| ComponentKey(s.to_owned());
+    let cell = |host: &ViewHost, table: &str, row: usize, column: usize| {
+        let node = host.a11y_node(&key(table)).expect("mounted table");
+        node.children[row + 1].children[column].value.clone()
+    };
+    let text = |s: &str| Some(CellValue::Text(s.to_owned()));
+    let files = Files::new();
+    let now = Instant::now();
+    let mut app = SynvelisApp::new(BackendReport::available("test", "0".to_owned()));
+    let state = app.main_screen_cell();
+    let mut host = mount_main_view(&app.attach_epoch_allocator(), &state.borrow()).unwrap();
+    let original_project = app.project_info();
+    let index = plugins_tab_index(&host);
+    host.select_tab(host.generation(), &key("screen.tabs"), index)
+        .unwrap();
+    assert_eq!(
+        host.a11y_node(&key("plugins.confirmed.status"))
+            .unwrap()
+            .value,
+        text("No confirmed catalog")
+    );
+
+    let first_generation = seed_two(app.plugin_catalog_mut(), &files, now);
+    let selected = [
+        files.artifact(CLAP, "private-name-a"),
+        files.artifact(VST3, "private-name-b"),
+    ];
+    let fresh = app
+        .plugin_catalog_mut()
+        .begin(
+            selected.to_vec(),
+            &adapters(),
+            now,
+            now + Duration::from_secs(60),
+        )
+        .unwrap();
+    app.plugin_catalog_mut()
+        .complete(&fresh[1], verified(&fresh[1], &["only-a-candidate"]), now)
+        .unwrap();
+    app.ui_pump();
+    host.update(main_screen_spec(&state.borrow()), host.generation())
+        .unwrap();
+    assert_eq!(cell(&host, "plugins.candidate", 0, 2), text("pending"));
+    assert_eq!(cell(&host, "plugins.candidate", 1, 2), text("verified"));
+    assert_eq!(cell(&host, "plugins.confirmed", 0, 1), text("old-vst3"));
+    assert_eq!(cell(&host, "plugins.confirmed", 1, 1), text("old-clap"));
+    assert_eq!(
+        app.plugin_catalog().confirmed_generation(),
+        Some(first_generation)
+    );
+
+    let start = Instant::now().checked_sub(WINDOW * 2).unwrap();
+    let expired = begin(app.plugin_catalog_mut(), selected.to_vec(), start);
+    app.plugin_catalog_mut()
+        .complete(
+            &expired[1],
+            verified(&expired[1], &["only-a-candidate"]),
+            start,
+        )
+        .unwrap();
+    app.ui_pump();
+    host.update(main_screen_spec(&state.borrow()), host.generation())
+        .unwrap();
+    assert_eq!(cell(&host, "plugins.candidate", 0, 2), text("timed-out"));
+    assert_eq!(cell(&host, "plugins.candidate", 1, 2), text("verified"));
+    let node = host.a11y_node(&key("plugins.candidate")).unwrap();
+    let shown = serde_json::to_string(&node).unwrap();
+    assert!(!shown.contains("private-name"));
+    assert!(!shown.contains(files.0.to_str().unwrap()));
+    assert_eq!(
+        app.plugin_catalog().status(&expired[0]),
+        Some(&ScanStatus::Pending)
+    );
+    assert!(
+        host.select_row(host.generation(), &key("plugins.candidate"), 0)
+            .is_err()
+    );
+
+    app.plugin_catalog_mut()
+        .cancel(expired[0].generation())
+        .unwrap();
+    app.ui_pump();
+    host.update(main_screen_spec(&state.borrow()), host.generation())
+        .unwrap();
+    assert_eq!(app.project_info(), original_project);
+    assert_eq!(cell(&host, "plugins.candidate", 1, 2), text("cancelled"));
+    assert_eq!(cell(&host, "plugins.confirmed", 0, 1), text("old-vst3"));
+}
+
+#[test]
+fn mounted_plugins_tab_bounds_large_catalogs_without_claiming_all_rows_were_shown() {
+    use ruviform_ui::view::{CellValue, ComponentKey};
+    use synvelis_app::mount_main_view;
+
+    let files = Files::new();
+    let mut app = SynvelisApp::new(BackendReport::available("test", "0".to_owned()));
+    let now = Instant::now();
+    let catalog = app.plugin_catalog_mut();
+    let ticket = begin(
+        catalog,
+        vec![files.artifact(CLAP, "large-private.dll")],
+        now,
+    )
+    .remove(0);
+    let ids = (0..18).map(|n| format!("class-{n}")).collect::<Vec<_>>();
+    let borrowed = ids.iter().map(String::as_str).collect::<Vec<_>>();
+    catalog
+        .complete(&ticket, verified(&ticket, &borrowed), now)
+        .unwrap();
+    catalog.confirm(ticket.generation()).unwrap();
+
+    let state = app.main_screen_cell();
+    let host = mount_main_view(&app.attach_epoch_allocator(), &state.borrow()).unwrap();
+    let label = host
+        .a11y_node(&ComponentKey("plugins.confirmed.status".to_owned()))
+        .unwrap();
+    assert_eq!(
+        label.value,
+        Some(CellValue::Text(
+            "Confirmed catalog 1: showing 16 of 18 classes".to_owned()
+        ))
+    );
+    let table = host
+        .a11y_node(&ComponentKey("plugins.confirmed".to_owned()))
+        .unwrap();
+    assert_eq!(
+        table.children.len(),
+        17,
+        "header and sixteen visible classes"
+    );
+    assert_eq!(
+        table.children[16].children[1].value,
+        Some(CellValue::Text("class-15".to_owned()))
+    );
+    assert_eq!(
+        app.plugin_catalog().entries().len(),
+        18,
+        "display cap must not trim the catalog"
+    );
+}

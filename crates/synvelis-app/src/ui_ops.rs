@@ -3608,6 +3608,7 @@ impl SynvelisApp {
         let render_runtime =
             crate::render_availability::runtime_from_engine(session, self.routing_engine.as_ref());
         let mut screen = self.main_screen.borrow_mut();
+        self.refresh_plugin_catalog_screen(&mut screen);
         screen.transport = transport;
         screen.inspector = inspector;
         screen.mixer_delivery = mixer_delivery;

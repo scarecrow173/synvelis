@@ -3,6 +3,7 @@
 //! Only a trusted host integration can return scan observations.
 
 pub mod scanner;
+pub(crate) mod screen;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
