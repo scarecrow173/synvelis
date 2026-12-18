@@ -56,9 +56,17 @@ export function fixturePath(messages, revision, format, platform = process.platf
   return one(paths, crate);
 }
 
-function execute(lane) {
+export function tim04TestArgs(lane) {
   if (!Object.hasOwn(lanes, lane)) throw new Error("use real, l1 or offline");
   const [pkg, test] = lanes[lane];
+  // The legacy offline lane has no separate generic-runner or cross-source
+  // module receipts; it must not select the explicitly staged tail tests.
+  const scope = lane === "offline" ? ["--skip", "tail_gate::"] : [];
+  return ["test", "--locked", "-p", pkg, "--test", test, "--", "--ignored", "--test-threads=1", "--nocapture", ...scope];
+}
+
+function execute(lane) {
+  const testArgs = tim04TestArgs(lane);
   const env = { ...process.env };
   const revision = lockedRevision(readFileSync(resolve(root, "Cargo.lock"), "utf8"));
   const built = build(["-p", "ruviform-plugin-test-vst3", "-p", "ruviform-plugin-test-clap"]);
@@ -78,7 +86,7 @@ function execute(lane) {
     if (!statSync(executable).isFile()) throw new Error("missing " + executable);
     env.SYNVELIS_TIM04_RUNNER = executable;
   }
-  run(["test", "--locked", "-p", pkg, "--test", test, "--", "--ignored", "--test-threads=1", "--nocapture"], env);
+  run(testArgs, env);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) execute(process.argv[2]);
