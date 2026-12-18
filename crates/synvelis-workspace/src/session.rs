@@ -284,7 +284,23 @@ impl ProjectSession {
     ) -> Result<PreparedAutomationMerge, AutomationMergeError> {
         let revision = self.revision();
         self.control
-            .prepare_automation_merge(self.controller.live(), revision)
+            .prepare_automation_merge(self.controller.live(), revision, None)
+    }
+
+    /// Previews a comp of the selected pass and an explicitly named companion.
+    /// Each must supply one complete recorded interval on the same lane; the
+    /// intervals must not overlap. The interval between takes is not written.
+    /// Passes are kept and no project edit occurs until explicit confirmation.
+    ///
+    /// # Errors
+    /// Refuses an unsuitable pair, stale context or any single-take refusal.
+    pub fn control_prepare_disjoint_automation_comp(
+        &mut self,
+        companion: RecordingTransactionId,
+    ) -> Result<PreparedAutomationMerge, AutomationMergeError> {
+        let revision = self.revision();
+        self.control
+            .prepare_automation_merge(self.controller.live(), revision, Some(companion))
     }
 
     /// Explicitly confirms this exact preview as one project edit and one Undo.
@@ -301,13 +317,14 @@ impl ProjectSession {
         let pending =
             self.control
                 .take_automation_merge(self.controller.live(), revision, candidate)?;
-        let (take, pass, expected, op) = pending.into_op();
+        let (preview, op) = pending.into_parts();
         let revision = self
-            .apply(op, expected)
+            .apply(op, preview.revision)
             .map_err(AutomationMergeError::Rejected)?;
         Ok(AutomationMergeReceipt {
-            take,
-            pass,
+            take: preview.take,
+            pass: preview.pass,
+            companion: preview.companion,
             revision,
         })
     }
