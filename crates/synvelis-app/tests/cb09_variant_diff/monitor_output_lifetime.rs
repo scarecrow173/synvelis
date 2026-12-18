@@ -13,8 +13,8 @@ use synvelis_player::{
 use synvelis_project::{
     ClockEpochId, ContentDigest, ProjectId, ProjectOp,
     variant::{
-        AlignmentPolicy, CompareSide, ComparisonOrchestrator, ComparisonSession, MonitoringPolicy,
-        SessionOptions, SignalAlignment,
+        AlignmentPolicy, BranchContentRef, CompareSide, ComparisonOrchestrator, ComparisonSession,
+        MonitoringPolicy, SessionOptions, SignalAlignment,
         match_audition::{MatchKey, MonitorWindow},
     },
 };
@@ -295,6 +295,71 @@ fn prepared_audition_lifetime_retirement_preserves_queued_plain_monitor_pcm() {
     assert_eq!(capture, [[0.75; FRAMES], [-0.5; FRAMES]]);
     let bundle = f.bundle.clone();
     drop(callback);
+    drop(f);
+    std::fs::remove_dir_all(bundle).unwrap();
+}
+
+#[test]
+fn preparation_refuses_a_missing_bundle_candidate() {
+    check_candidate_payload(None);
+}
+
+#[test]
+fn preparation_refuses_a_corrupt_bundle_candidate() {
+    check_candidate_payload(Some(b"not the pinned candidate"));
+}
+
+fn check_candidate_payload(replacement: Option<&[u8]>) {
+    let mut f = fixture();
+    let (clock, _) = setup(&mut f);
+    let material = Material::new(&f, clock);
+    assert!(material.current(&material.prepare(&f)));
+
+    let session = f.app.workspace().session();
+    let revision = session.revision();
+    let project = serde_json::to_vec(session.project()).unwrap();
+    let history_count = session.controller().history_states().count();
+    let BranchContentRef::Captured { payload_digest, .. } =
+        &session.project().variant_sets[&f.variant_set].branches[&f.candidate].content
+    else {
+        panic!("fixture must reference a captured candidate");
+    };
+    let path = f
+        .bundle
+        .join("branch-content")
+        .join(synvelis_project::plugin_state::digest_hex(payload_digest));
+    let original = std::fs::read(&path).unwrap();
+    assert_eq!(ContentDigest::sha256(&original), *payload_digest);
+    let monitor = f.app.op_monitoring_state();
+
+    // The later caller still has byte-identical PCM, branch pins, clock,
+    // and a real earlier comparison. Only the bundle's authority changed.
+    if let Some(replacement) = replacement {
+        std::fs::write(&path, replacement).unwrap();
+    } else {
+        std::fs::remove_file(&path).unwrap();
+    }
+    assert_eq!(
+        material.prepare_on(&f, clock).err(),
+        Some(AuditionSourceRefusal::Unavailable)
+    );
+    if let Some(replacement) = replacement {
+        assert_eq!(std::fs::read(&path).unwrap(), replacement);
+    } else {
+        assert!(
+            !path.exists(),
+            "preparation must not recreate the candidate"
+        );
+    }
+
+    std::fs::write(&path, original).unwrap();
+    assert!(material.current(&material.prepare(&f)));
+    let session = f.app.workspace().session();
+    assert_eq!(session.revision(), revision);
+    assert_eq!(serde_json::to_vec(session.project()).unwrap(), project);
+    assert_eq!(session.controller().history_states().count(), history_count);
+    assert_eq!(f.app.op_monitoring_state(), monitor);
+    let bundle = f.bundle.clone();
     drop(f);
     std::fs::remove_dir_all(bundle).unwrap();
 }

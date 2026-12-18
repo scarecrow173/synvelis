@@ -160,6 +160,13 @@ impl DirectoryBranchContentStore {
         Self { root: root.into() }
     }
 
+    /// Root the standard branch-content port in an existing project bundle.
+    /// This does not create or validate the bundle or its content directory.
+    #[must_use]
+    pub fn for_bundle(root: &std::path::Path) -> Self {
+        Self::new(root.join("branch-content"))
+    }
+
     /// The root directory payloads live under.
     #[must_use]
     pub fn root(&self) -> &std::path::Path {
