@@ -17,6 +17,7 @@ synvelis-library = { path = "../synvelis-library" }
 synvelis-project = { path = "../synvelis-project" }
 synvelis-player = { path = "../synvelis-player" }
 synvelis-recording = { path = "../synvelis-recording" }
+synvelis-render = { path = "../synvelis-render" }
 synvelis-script-luau = { path = "../synvelis-script-luau" }
 synvelis-workspace = { path = "../synvelis-workspace" }
 ruviform-audio.workspace = true

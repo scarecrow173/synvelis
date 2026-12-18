@@ -64,6 +64,13 @@ impl PreparedBounceCopy {
         &self.audio
     }
 
+    /// Whether this is the same loaded controller, even after edits or save.
+    /// Not a revision check, authority to commit, or evidence about disk contents.
+    #[must_use]
+    pub fn same_baseline(&self, controller: &ProjectController) -> bool {
+        self.baseline.matches(controller)
+    }
+
     /// Check the live project identity and revision before showing an actionable preview.
     /// Does not attest to current on-disk media, publish a blob or commit an edit.
     #[must_use]
