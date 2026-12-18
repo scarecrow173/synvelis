@@ -457,6 +457,129 @@ fn smf_format0_export_downconversion_reimport_matches_report() {
     );
 }
 
+/// Both endpoints of a valid one-tick note land on output tick 1
+/// under 960 → 480 half-up. Output cannot preserve that duration.
+#[test]
+fn smf_format0_downconversion_rejects_collapsed_positive_duration() {
+    let input = smf_file(
+        0,
+        960,
+        &[mtrk(&[
+            ev(1, &note_on(0, 60, 100)),
+            ev(1, &note_off(0, 60, 64)),
+            ev(1, &eot()),
+        ])],
+    );
+    let mut c = controller();
+    let (_, source) = import_doc(&mut c, &input);
+    assert_eq!(
+        note_tuples(&c.live().midi_sources[&source]),
+        [(60, 100, 1, 1)],
+    );
+    assert_collapsed_note_is_rejected(c.live(), source);
+
+    // Same-format/division export remains the exact native bytes.
+    let identity = export(c.live(), &source, SmfFormat::Format0, 960);
+    assert_eq!(identity.bytes, input);
+    assert_eq!(identity.report.rounded_count, 0);
+    let (reloaded, _, source) = reimport(&identity.bytes);
+    assert_eq!(
+        note_tuples(&reloaded.live().midi_sources[&source]),
+        [(60, 100, 1, 1)],
+    );
+}
+
+fn assert_collapsed_note_is_rejected(project: &Project, source: SourceId) {
+    let result = export_smf(
+        project,
+        &source,
+        &SmfExportOptions {
+            format: SmfFormat::Format0,
+            division: 480,
+        },
+    );
+    if let Ok(file) = &result {
+        let paired = parse_smf(&file.bytes).unwrap().paired_notes();
+        panic!("writer accepted a collapsed positive note; reimport projection: {paired:?}");
+    }
+    assert_eq!(
+        result.unwrap_err(),
+        SmfError::Unsupported {
+            detail: "positive SMF note [1, 2) at division 960 collapses to tick 1 at division 480"
+                .into(),
+        },
+    );
+}
+
+/// Authorable sources do not carry an SMF document; their canonical
+/// synthesized note path must obey the same positive-range requirement.
+#[test]
+fn smf_authored_downconversion_rejects_collapsed_positive_duration() {
+    let mut c = controller();
+    apply(
+        &mut c,
+        ProjectOp::AddMidiSource {
+            division: MidiDivision::ppqn(960).unwrap(),
+        },
+    );
+    let source = *c.live().midi_sources.keys().next().unwrap();
+    apply(
+        &mut c,
+        ProjectOp::AddMidiNote {
+            source_id: source,
+            key: 60,
+            velocity: 100,
+            start: MidiTick::new(1).unwrap(),
+            len: MidiTick::new(1).unwrap(),
+        },
+    );
+    assert!(!c.live().smf_documents.contains_key(&source));
+    assert_collapsed_note_is_rejected(c.live(), source);
+}
+
+/// Two one-tick notes that survive the same conversion may touch on
+/// the output grid: keep the existing Off-before-On ordering.
+#[test]
+fn smf_downconversion_preserves_representable_touching_retrigger() {
+    let mut c = controller();
+    let (_, source) = import_doc(
+        &mut c,
+        &smf_file(
+            0,
+            960,
+            &[mtrk(&[
+                ev(0, &note_on(0, 60, 90)),
+                ev(1, &note_off(0, 60, 64)),
+                ev(1, &note_on(0, 60, 105)),
+                ev(1, &note_off(0, 60, 64)),
+                ev(1, &eot()),
+            ])],
+        ),
+    );
+    let file = export(c.live(), &source, SmfFormat::Format0, 480);
+    assert_eq!(file.report.exact_count, 3);
+    assert_eq!(file.report.rounded_count, 2);
+    assert_eq!(file.report.max_error, SmfRational::new(1, 2));
+    let (reloaded, doc, src) = reimport(&file.bytes);
+    let boundary: Vec<_> = doc.tracks[0]
+        .events
+        .iter()
+        .filter(|event| event.tick.value() == 1)
+        .map(|event| &event.kind)
+        .collect();
+    assert!(matches!(
+        boundary.as_slice(),
+        [
+            SmfEventKind::NoteOff { key: 60, .. },
+            SmfEventKind::NoteOn { key: 60, .. },
+        ],
+    ));
+    assert_eq!(
+        note_tuples(&reloaded.live().midi_sources[&src]),
+        [(60, 90, 0, 1), (60, 105, 1, 1)],
+    );
+}
+
 // ===========================================================================
 // Cross-format export → re-import
 // ===========================================================================
