@@ -954,7 +954,7 @@ fn smf_export_ppqn_down_reports_rounding_and_max_error() {
             ev(0, &note_on(0, 60, 100)),
             ev(1, &note_off(0, 60, 64)), // tick 1 → 0.5 → 1, err 1/2
             ev(2, &note_on(0, 62, 90)),  // tick 3 → 1.5 → 2, err 1/2
-            ev(1, &note_off(0, 62, 64)), // tick 4 → 2 exact
+            ev(3, &note_off(0, 62, 64)), // tick 6 → 3 exact, preserves positive output length
             ev(0, &eot()),
         ])],
     );
@@ -977,11 +977,11 @@ fn smf_export_ppqn_down_reports_rounding_and_max_error() {
     let r = &file.report;
     // 5 source events (note on/off ×2 + eot... eot is a source event).
     assert_eq!(r.event_count, 5);
-    assert_eq!(r.exact_count, 3); // tick0, tick4, eot@4
+    assert_eq!(r.exact_count, 3); // tick 0, tick 6, EOT at 6
     assert_eq!(r.rounded_count, 2); // ticks 1 and 3
     assert_eq!(r.max_error, SmfRational::new(1, 2));
 
-    // Reimported ticks: 0→0, 1→1 (half-up), 3→2, 4→2.
+    // Reimported ticks: 0→0, 1→1 (half-up), 3→2, 6→3.
     let reparsed = parse_smf(&file.bytes).unwrap();
     let ticks: Vec<i64> = reparsed.tracks[0]
         .events
@@ -989,8 +989,10 @@ fn smf_export_ppqn_down_reports_rounding_and_max_error() {
         .filter(|e| !matches!(e.kind, SmfEventKind::EndOfTrack))
         .map(|e| e.tick.value())
         .collect();
-    // Canonical order: note-offs before note-ons at equal ticks.
-    assert_eq!(ticks, vec![0, 1, 2, 2]);
+    assert_eq!(ticks, vec![0, 1, 2, 3]);
+    let paired = reparsed.paired_notes().unwrap();
+    assert_eq!(paired.len(), 2);
+    assert!(paired.iter().all(|note| note.len == mt(1)));
 }
 
 #[test]
@@ -1680,13 +1682,15 @@ fn smf_eot_with_payload_is_meta_other_and_roundtrips() {
 #[test]
 fn smf_division_boundaries_parse_and_export() {
     // PPQN domain edges: 1 and 32767 (0x7FFF) are the SMF extremes.
+    // A quarter note is representable even at 1 PPQN; a single source
+    // tick at 32767 PPQN intentionally is not.
     for division in [1u16, 0x7FFF] {
         let bytes = smf_file(
             0,
             division,
             &[mtrk(&[
                 ev(0, &note_on(0, 60, 100)),
-                ev(1, &note_off(0, 60, 64)),
+                ev(u64::from(division), &note_off(0, 60, 64)),
                 ev(0, &eot()),
             ])],
         );
@@ -1714,6 +1718,9 @@ fn smf_division_boundaries_parse_and_export() {
             .unwrap();
             let reparsed = parse_smf(&file.bytes).unwrap();
             assert_eq!(reparsed.division, out_div);
+            let paired = reparsed.paired_notes().unwrap();
+            assert_eq!(paired.len(), 1);
+            assert_eq!(paired[0].len, mt(i64::from(out_div)));
         }
     }
 }
