@@ -107,8 +107,10 @@ pub enum ScanRejection {
     ProvenanceMismatch,
     /// The selected file's bytes changed.
     ArtifactChanged,
-    /// Empty, duplicate, malformed or unbounded metadata.
+    /// Empty, duplicate, malformed or unbounded metadata from one artifact.
     InvalidDescriptors,
+    /// At least one class ID is also declared by another selected artifact.
+    DuplicatePluginId,
 }
 
 impl ScanRejection {
@@ -121,6 +123,7 @@ impl ScanRejection {
             Self::ProvenanceMismatch => "provenance-mismatch",
             Self::ArtifactChanged => "artifact-changed",
             Self::InvalidDescriptors => "invalid-descriptors",
+            Self::DuplicatePluginId => "duplicate-plugin-id",
         }
     }
 }

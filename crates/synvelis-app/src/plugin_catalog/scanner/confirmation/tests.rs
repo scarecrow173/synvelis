@@ -12,12 +12,18 @@ use ruviform_plugin_host::ArtifactScanReport;
 use super::ConfirmationError;
 use crate::plugin_catalog::scanner::{ApprovedScanGrant, ScanCompletion};
 use crate::plugin_catalog::{
-    CatalogError, PluginCatalog, ScanAdapters, ScanObservation, ScanStatus, ScanTicket,
+    CatalogError, PluginCatalog, ScanAdapters, ScanObservation, ScanRejection, ScanStatus,
+    ScanTicket,
 };
 use crate::plugin_registry::{ExplicitPluginArtifact, PluginArtifactFormat};
 
 const OLD: &[u8] = b"previous approved selection";
-const MODULES: [&[u8]; 2] = [b"owned module A bytes", b"owned module B bytes"];
+const MODULES: [&[u8]; 4] = [
+    b"owned module A bytes",
+    b"owned module B bytes",
+    b"owned module C bytes",
+    b"owned module D bytes",
+];
 const RUNNER: &[u8] = b"owned runner bytes; never executed in confirmation tests";
 const FORMAT: PluginArtifactFormat = PluginArtifactFormat::Vst3;
 const WAIT: Duration = Duration::from_secs(20);
@@ -25,7 +31,7 @@ static SERIAL: AtomicU64 = AtomicU64::new(0);
 
 struct Fixtures {
     root: PathBuf,
-    modules: [PathBuf; 2],
+    modules: [PathBuf; MODULES.len()],
     runner: PathBuf,
 }
 
@@ -41,7 +47,7 @@ impl Fixtures {
             std::process::id()
         ));
         std::fs::create_dir(&root).unwrap();
-        let modules = [root.join("approved-a"), root.join("approved-b")];
+        let modules = std::array::from_fn(|index| root.join(format!("approved-{index}")));
         for (path, bytes) in modules.iter().zip(MODULES) {
             std::fs::write(path, bytes).unwrap();
         }
@@ -222,7 +228,7 @@ fn preview_and_worker_result_only_publish_after_exact_owner_commit() {
 }
 
 #[test]
-fn partial_or_duplicate_class_sets_never_stage_one_row() {
+fn partial_class_sets_never_stage_one_row() {
     let f = Fixtures::new();
     let mut catalog = PluginCatalog::default();
     f.seed_prior(&mut catalog);
@@ -234,18 +240,74 @@ fn partial_or_duplicate_class_sets_never_stage_one_row() {
         Err(ConfirmationError::NotVerified)
     ));
     assert_eq!(catalog.status(&tickets[0]), Some(&ScanStatus::Pending));
+    assert_eq!(catalog.status(&tickets[1]), Some(&ScanStatus::Pending));
+    assert_eq!(catalog.entries(), prior.as_slice());
+}
 
-    let tickets = f.begin(&mut catalog, 2);
+#[test]
+fn authenticated_duplicate_marks_all_conflicts_without_hiding_other_terminals() {
+    let f = Fixtures::new();
+    let mut catalog = PluginCatalog::default();
+    f.seed_prior(&mut catalog);
+    let prior = catalog.entries().to_vec();
+    let prior_generation = catalog.confirmed_generation();
+    let now = Instant::now();
+    let deadline = now + WAIT;
+    let grants = (0..4).map(|index| f.grant(index)).collect::<Vec<_>>();
+    let tickets = catalog.begin_isolated_scan(&grants, now, deadline).unwrap();
     let a = f.completion(&mut catalog, &tickets[0], 0, "same-id");
-    let b = f.completion(&mut catalog, &tickets[1], 1, "same-id");
+    let other = f.completion(&mut catalog, &tickets[1], 1, "other-id");
+    let duplicate = f.completion(&mut catalog, &tickets[2], 2, "same-id");
+    // The real worker observes cancellation before reading or executing any test file.
+    let cancelled = catalog
+        .prepare_isolated_scan(&tickets[3], f.grant(3))
+        .unwrap()
+        .run(&AtomicBool::new(true));
     assert!(matches!(
-        catalog.capture_isolated_confirmation(vec![a, b]),
+        catalog.capture_isolated_confirmation(vec![cancelled, duplicate, other, a]),
         Err(ConfirmationError::DuplicatePluginId)
     ));
-    for ticket in &tickets {
-        assert_eq!(catalog.status(ticket), Some(&ScanStatus::Pending));
+
+    let rejected = ScanStatus::Rejected(ScanRejection::DuplicatePluginId);
+    for at in [now, deadline] {
+        catalog.expire(at);
+        assert_eq!(catalog.status(&tickets[0]), Some(&rejected));
+        assert_eq!(
+            catalog.status(&tickets[1]),
+            Some(&ScanStatus::Verified(vec![row("other-id")]))
+        );
+        assert_eq!(catalog.status(&tickets[2]), Some(&rejected));
+        assert_eq!(catalog.status(&tickets[3]), Some(&ScanStatus::Cancelled));
+        assert_eq!(catalog.entries(), prior.as_slice());
+        assert_eq!(catalog.confirmed_generation(), prior_generation);
     }
-    assert_eq!(catalog.entries(), prior.as_slice());
+    assert_eq!(
+        catalog.confirm(tickets[0].generation()),
+        Err(CatalogError::NotVerified)
+    );
+}
+
+#[test]
+fn duplicate_before_foreign_packet_does_not_expose_any_terminal_row() {
+    let f = Fixtures::new();
+    let mut owner = PluginCatalog::default();
+    let mut foreign = PluginCatalog::default();
+    let now = Instant::now();
+    let grants = (0..3).map(|index| f.grant(index)).collect::<Vec<_>>();
+    let own = owner.begin_isolated_scan(&grants, now, now + WAIT).unwrap();
+    let other = foreign
+        .begin_isolated_scan(&grants, now, now + WAIT)
+        .unwrap();
+    assert_eq!(own, other);
+    let a = f.completion(&mut owner, &own[0], 0, "same-id");
+    let b = f.completion(&mut owner, &own[1], 1, "same-id");
+    let wrong = f.completion(&mut foreign, &other[2], 2, "foreign");
+    let before = owner.projection();
+    assert!(matches!(
+        owner.capture_isolated_confirmation(vec![a, b, wrong]),
+        Err(ConfirmationError::Stale)
+    ));
+    assert_eq!(owner.projection(), before);
 }
 
 #[test]

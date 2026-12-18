@@ -1185,7 +1185,7 @@ fn switching_selection_revokes_only_the_preview_projection() {
             app,
             &view,
             json!({"action":"entry.select", "locator":locator}),
-        )
+        );
     };
     let fetch = |app: &mut SynvelisApp, locator| {
         action_json(
