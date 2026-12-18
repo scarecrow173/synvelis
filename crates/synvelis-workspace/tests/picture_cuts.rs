@@ -505,3 +505,109 @@ fn saved_unreduced_cfr_clock_accepts_canonical_frames_but_not_another_grid() {
     assert!(session.undo().unwrap());
     assert_eq!(session.project(), &before);
 }
+
+fn select_cut(
+    session: &synvelis_workspace::ProjectSession,
+    epoch: u64,
+) -> (CutReview, synvelis_workspace::picture_cuts::CutCandidateKey) {
+    let mut review = CutReview::begin(
+        session.controller(),
+        SourceId::new(4),
+        epoch,
+        48_000,
+        CutThreshold::default(),
+    )
+    .unwrap();
+    for (pts, y) in [(5, DARK), (6, LIGHT)] {
+        review
+            .push(digest(), epoch, Some(plane(pts, y, ColorRange::Full)))
+            .unwrap();
+    }
+    let page = review
+        .review_page(session.controller(), epoch, &(2320..2321), 0)
+        .unwrap();
+    assert_eq!(page.total(), 1);
+    (review, page.rows()[0].key)
+}
+
+#[test]
+fn a_saved_copy_does_not_inherit_an_old_cut_review_or_its_selection() {
+    use synvelis_workspace::ProjectSession;
+
+    let mut original = ProjectSession::new(session(false));
+    let epoch = 17;
+    let (review, selected) = select_cut(&original, epoch);
+    let mut store = InMemoryStore::new();
+    original.save_snapshot(&mut store).unwrap();
+    let mut replacement = ProjectController::new(
+        Project::new(ProjectId::new(99), "reopening the saved picture"),
+        Box::new(CounterIdGenerator::new(1)),
+    );
+    replacement.load(&store).unwrap();
+    let mut replacement = ProjectSession::new(replacement);
+    let revision = original.revision();
+    let saved = original.project().clone();
+    assert_eq!(replacement.revision(), revision);
+    assert_eq!(replacement.project(), &saved);
+
+    // The engine must not be notified, even if the old selection was
+    // captured against exactly the same saved media and analysis epoch.
+    assert_eq!(
+        replacement.accept_picture_cut_candidates(&review, epoch, &[selected]),
+        Err(CutError::Stale)
+    );
+    assert_eq!(replacement.revision(), revision);
+    assert_eq!(replacement.project(), &saved);
+    assert_eq!(replacement.engine().graph_builds(), 0);
+    assert!(matches!(
+        review.review_page(replacement.controller(), epoch, &(2320..2321), 0),
+        Err(CutError::Stale)
+    ));
+
+    // The original still owns its selection. The replacement can independently
+    // review, choose and commit the same detected position, not reuse its key.
+    original
+        .accept_picture_cut_candidates(&review, epoch, &[selected])
+        .unwrap();
+    let (fresh, new_key) = select_cut(&replacement, epoch);
+    replacement
+        .accept_picture_cut_candidates(&fresh, epoch, &[new_key])
+        .unwrap();
+    assert_eq!(original.project().cues.len(), 1);
+    assert_eq!(replacement.project().cues.len(), 1);
+    assert_eq!(replacement.engine().graph_builds(), 1);
+    assert!(replacement.undo().unwrap());
+    assert_eq!(replacement.project(), &saved);
+}
+
+#[test]
+fn reload_retires_cut_selections_while_save_and_failed_load_keep_them() {
+    use synvelis_workspace::ProjectSession;
+
+    let mut session = ProjectSession::new(session(false));
+    let epoch = 18;
+    let (review, selected) = select_cut(&session, epoch);
+    let (other_review, other_key) = select_cut(&session, epoch);
+    let mut store = InMemoryStore::new();
+    assert!(session.controller_mut().load(&store).is_err());
+    session.save_snapshot(&mut store).unwrap();
+    let saved = session.project().clone();
+    let revision = session.revision();
+
+    session
+        .accept_picture_cut_candidates(&review, epoch, &[selected])
+        .unwrap();
+    assert_eq!(session.engine().graph_builds(), 1);
+    assert!(session.undo().unwrap());
+    assert_eq!(session.engine().graph_builds(), 2);
+    session.controller_mut().load(&store).unwrap();
+    assert_eq!(session.revision(), revision);
+    assert_eq!(session.project(), &saved);
+    assert_eq!(
+        session.accept_picture_cut_candidates(&other_review, epoch, &[other_key]),
+        Err(CutError::Stale)
+    );
+    assert_eq!(session.revision(), revision);
+    assert_eq!(session.project(), &saved);
+    assert_eq!(session.engine().graph_builds(), 2);
+}
