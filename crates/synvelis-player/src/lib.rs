@@ -34,6 +34,7 @@ pub mod monitor_engine;
 pub mod monitor_rt;
 pub mod musical_transport;
 pub mod nonfinite_output;
+pub mod offline_instrument;
 pub mod picture;
 pub mod plugin_state;
 pub mod probe;
