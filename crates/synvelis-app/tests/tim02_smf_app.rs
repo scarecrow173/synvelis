@@ -728,6 +728,7 @@ fn sys_capabilities_lists_smf_ops() {
     assert!(ops.contains("syn.project.export_smf"), "{ops}");
     assert!(ops.contains("syn.project.inspect_smpte_smf"), "{ops}");
     assert!(ops.contains("syn.project.relocate_smpte_smf"), "{ops}");
+    assert!(ops.contains("syn.project.export_smpte_original"), "{ops}");
 }
 
 fn smpte_wire(format: u16, division: u16) -> Vec<u8> {
@@ -1143,5 +1144,125 @@ fn smpte_edit_basis_is_retired_even_when_reloaded_project_bytes_are_identical() 
     assert_eq!(
         relocate_smpte(&mut f, &current_basis, 2, 1)["changed"],
         true
+    );
+}
+
+#[test]
+fn smpte_original_export_round_trips_native_bytes_and_requires_a_new_project_origin() {
+    let (mut f, bundle) = selected_smpte_fixture("smpte-export-roundtrip");
+    let op = "syn.project.export_smpte_original";
+    for (format, division) in [(0, 0xe850), (1, 0xe750), (0, 0xe350), (1, 0xe250)] {
+        let original = smpte_wire(format, division);
+        let input = write_smf(&f.root, &format!("input-{division}.mid"), &original);
+        let imported = ok(
+            &mut f.rt,
+            "syn.project.import_smpte_smf",
+            smpte_params(&input),
+        );
+        let import_id = &imported["import_id"];
+        fs::remove_file(input).unwrap();
+        let inspection = inspect_smpte(&mut f, import_id);
+        let before = live_project(&f);
+        let revision = f.svc.borrow().app().workspace().session().revision();
+        let output = f.root.join(format!("out-{division}.mid"));
+        let exported = ok(
+            &mut f.rt,
+            op,
+            json!({ "basis": inspection["basis"], "path": output }),
+        );
+        assert_eq!(exported["import_id"], *import_id);
+        assert_eq!(exported["format"], format);
+        assert_eq!(exported["division_raw"], division);
+        assert_eq!(exported["bytes"], original.len());
+        assert_eq!(exported["state"], "exported-original");
+        assert_eq!(exported["absolute_origin_embedded"], false);
+        assert_eq!(exported["original_digest"], imported["original_digest"]);
+        assert_eq!(fs::read(&output).unwrap(), original);
+        assert_eq!(
+            fs::read(smpte_blob_path(&bundle, &original)).unwrap(),
+            original
+        );
+        assert_eq!(live_project(&f), before);
+        assert_eq!(
+            f.svc.borrow().app().workspace().session().revision(),
+            revision
+        );
+
+        // An export is just the raw SMF. Re-import requires an explicit
+        // timeline origin; it does not silently reuse the first Project's.
+        let (mut reopened, dest) = selected_smpte_fixture(&format!("smpte-reimport-{division}"));
+        let reimported = ok(
+            &mut reopened.rt,
+            "syn.project.import_smpte_smf",
+            json!({ "path": output, "absolute_origin": { "value": -1, "numerator": 1, "denominator": 96_000 } }),
+        );
+        assert_eq!(reimported["format"], format);
+        assert_eq!(reimported["division_raw"], division);
+        assert_eq!(reimported["original_digest"], imported["original_digest"]);
+        let reinspection = inspect_smpte(&mut reopened, &reimported["import_id"]);
+        assert_eq!(reinspection["native_end"], inspection["native_end"]);
+        assert_half_frame_at(&reinspection["frame_span"]["start"], -1);
+        assert_ne!(
+            reinspection["frame_span"]["start"],
+            inspection["frame_span"]["start"]
+        );
+        assert_eq!(
+            fs::read(smpte_blob_path(&dest, &original)).unwrap(),
+            original
+        );
+    }
+}
+
+#[test]
+fn smpte_original_export_never_overwrites_and_refuses_retired_or_corrupt_originals() {
+    let (mut f, bundle) = selected_smpte_fixture("smpte-export-refusal");
+    let original = smpte_wire(1, 0xe350);
+    let source_file = write_smf(&f.root, "input.mid", &original);
+    let imported = ok(
+        &mut f.rt,
+        "syn.project.import_smpte_smf",
+        smpte_params(&source_file),
+    );
+    let id = &imported["import_id"];
+    let op = "syn.project.export_smpte_original";
+    ok(&mut f.rt, "syn.project.save", json!({}));
+    let prior = inspect_smpte(&mut f, id)["basis"].clone();
+    ok(&mut f.rt, "syn.project.reload", json!({}));
+    let inspection = inspect_smpte(&mut f, id);
+    assert_eq!(inspection["basis"]["source"], prior["source"]);
+    let before = live_project(&f);
+    let revision = f.svc.borrow().app().workspace().session().revision();
+
+    let target = f.root.join("output.mid");
+    let err = fail(&mut f.rt, op, json!({ "basis": prior, "path": target }));
+    assert_eq!(err["details"]["smf_error"]["kind"], "project_basis");
+    assert!(!target.exists());
+
+    fs::write(&target, b"do not replace").unwrap();
+    let err = fail(
+        &mut f.rt,
+        op,
+        json!({ "basis": inspection["basis"], "path": target }),
+    );
+    assert_eq!(err["details"]["io_error"]["kind"], "AlreadyExists");
+    assert_eq!(fs::read(&target).unwrap(), b"do not replace");
+
+    let blob = smpte_blob_path(&bundle, &original);
+    let corrupt = vec![0x2b; original.len()];
+    fs::write(&blob, &corrupt).unwrap();
+    let absent = f.root.join("invalid.mid");
+    let err = fail(
+        &mut f.rt,
+        op,
+        json!({ "basis": inspection["basis"], "path": absent }),
+    );
+    assert_eq!(err["code"], "service_error");
+    assert!(!absent.exists());
+    assert_eq!(fs::read(blob).unwrap(), corrupt);
+    assert_eq!(fs::read(source_file).unwrap(), original);
+    assert_eq!(live_project(&f), before);
+    assert_eq!(
+        f.svc.borrow().app().workspace().session().revision(),
+        revision
     );
 }
