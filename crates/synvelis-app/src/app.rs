@@ -102,11 +102,11 @@ const SEEK_MEDIA_RATE: u32 = 48_000;
 /// endpoints resolve this repo-relative path through the bound
 /// [`VcsHistoryBackend`]; it is refreshed on every save/open so it
 /// can never lag the saved HEAD (VCS-04 backend wiring, synvelis#95).
-const VCS_PROJECT_FILE: &str = "main.json";
+pub(crate) const VCS_PROJECT_FILE: &str = "main.json";
 
 /// Bundle sidecar carrying the PD-07 logical plugin-dock panel state —
 /// the same HEAD-and-sidecar point-in-time pattern as `library-jobs.json`.
-const PLUGIN_DOCKS_SIDECAR: &str = "plugin-docks.json";
+pub(crate) const PLUGIN_DOCKS_SIDECAR: &str = "plugin-docks.json";
 const PLUGIN_DOCKS_FORMAT: &str = "synvelis-plugin-docks/1";
 
 #[derive(Serialize, Deserialize)]
@@ -118,7 +118,7 @@ struct PluginDockSidecarEntry {
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct PluginDocksSidecar {
+pub(crate) struct PluginDocksSidecar {
     format: String,
     project_id: String,
     panels: Vec<PluginDockSidecarEntry>,
@@ -484,6 +484,7 @@ pub struct SynvelisApp {
     /// `pub(crate)` so `ui_ops` can compose Saved-endpoint reads
     /// without borrowing all of `self`.
     pub(crate) store: Option<DirectoryBundleStore>,
+    pub(crate) frozen_saves: crate::frozen_save::FrozenSaves,
     audio: AudioRuntimeSlot,
     /// Recorder session owner (`syn.recorder.*` の lifecycle 状態)。
     /// `pub(crate)` so `ui_ops` can drive the ops disjoint from
@@ -721,6 +722,7 @@ impl SynvelisApp {
             picture_cut_surface: RefCell::default(),
             picture_cut_inbox: Rc::default(),
             store: None,
+            frozen_saves: crate::frozen_save::FrozenSaves::default(),
             audio: AudioRuntimeSlot::default(),
             recorder: crate::recording::RecorderOwner::default(),
             observability: ObservabilityOwner::new(),
@@ -1693,6 +1695,29 @@ impl SynvelisApp {
             .map_err(|e| AppError::store(e.to_string()))
     }
 
+    pub(crate) fn freeze_plugin_docks(&self) -> Result<PluginDocksSidecar, AppError> {
+        let mut panels = self
+            .ui
+            .plugin_docks
+            .iter()
+            .map(|(view, dock)| {
+                let snapshot = dock
+                    .save(&self.ui.plugin_sessions)
+                    .map_err(|_| AppError::store("plugin docks cannot be frozen"))?;
+                Ok(PluginDockSidecarEntry {
+                    view_id: format!("view-{}", view.get()),
+                    snapshot,
+                })
+            })
+            .collect::<Result<Vec<_>, AppError>>()?;
+        panels.sort_by(|a, b| a.view_id.cmp(&b.view_id));
+        Ok(PluginDocksSidecar {
+            format: PLUGIN_DOCKS_FORMAT.to_owned(),
+            project_id: self.workspace.session().project().project_id.to_tagged(),
+            panels,
+        })
+    }
+
     fn plugin_dock_sidecar_entries(&self) -> Vec<PluginDockSidecarEntry> {
         let mut rows: Vec<_> = self
             .ui
@@ -1845,6 +1870,7 @@ impl SynvelisApp {
         self.workspace = workspace;
         // Different bundles can carry the same project ID and revision.
         self.main_screen.borrow_mut().render_availability = None;
+        self.frozen_saves.retire_current_owner();
         self.store = Some(store);
         self.bundle_path = Some(path.to_string());
         self.library_import = imports;
@@ -1943,6 +1969,7 @@ impl SynvelisApp {
         self.workspace = workspace;
         // Different bundles can carry the same project ID and revision.
         self.main_screen.borrow_mut().render_availability = None;
+        self.frozen_saves.retire_current_owner();
         self.store = Some(store);
         self.bundle_path = Some(path.to_string());
         self.library_import = imports;
@@ -2279,6 +2306,12 @@ impl SynvelisApp {
                 PluginStateSaveReport::failed(saved, Some(generation), coverage_issues, &error)
             }
         }
+    }
+
+    pub(crate) fn clear_frozen_save_plugin_report(&mut self) {
+        // A report attached to the previous HEAD must not appear as
+        // evidence for a new frozen HEAD, which never captures live state.
+        self.last_plugin_state_save = None;
     }
 
     /// Current project summary for `syn.project.info` / save-open

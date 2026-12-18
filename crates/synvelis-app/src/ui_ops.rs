@@ -3002,6 +3002,7 @@ impl SynvelisApp {
     /// frames. Called by every UI op at its tail — the outbox always
     /// carries the full consequence of the op.
     pub fn ui_pump(&mut self) {
+        self.poll_frozen_save_jobs();
         let now = self.ui.clock.get();
         // The shared cell is the single clock source — the shell may
         // have advanced it since the last op, so re-sync the gateway

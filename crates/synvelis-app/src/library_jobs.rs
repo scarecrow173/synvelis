@@ -38,7 +38,7 @@ use crate::error::AppError;
 use crate::host::ShellWindowHost;
 
 /// The bundle sidecar file — flat under the bundle root, beside `HEAD`.
-const LIBRARY_JOBS_SIDECAR: &str = "library-jobs.json";
+pub(crate) const LIBRARY_JOBS_SIDECAR: &str = "library-jobs.json";
 
 /// Versioned format tag — a file written by a newer writer fails
 /// loudly instead of silently degrading (the snapshot envelope's
@@ -62,13 +62,23 @@ const IMPORT_MANIFEST_FORMAT: u32 = 1;
 /// sidecar is never restored).
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct LibraryJobsSidecar {
+pub(crate) struct LibraryJobsSidecar {
     format: String,
     project_id: String,
     jobs: Vec<LibraryJobWire>,
 }
 
 impl SynvelisApp {
+    pub(crate) fn freeze_library_jobs(
+        workspace: &synvelis_workspace::WorkspaceManager<ShellWindowHost>,
+    ) -> LibraryJobsSidecar {
+        LibraryJobsSidecar {
+            format: LIBRARY_JOBS_FORMAT.to_string(),
+            project_id: workspace.session().project().project_id.to_tagged(),
+            jobs: workspace.library().jobs_snapshot(),
+        }
+    }
+
     /// Writes the ledger snapshot of `workspace` into `store` — called
     /// at every successful `syn.project.new`/`save` so the sidecar and
     /// HEAD describe the same point in time (project authority stays
@@ -80,11 +90,7 @@ impl SynvelisApp {
         workspace: &synvelis_workspace::WorkspaceManager<ShellWindowHost>,
         store: &mut dyn ProjectStore,
     ) -> Result<(), AppError> {
-        let payload = LibraryJobsSidecar {
-            format: LIBRARY_JOBS_FORMAT.to_string(),
-            project_id: workspace.session().project().project_id.to_tagged(),
-            jobs: workspace.library().jobs_snapshot(),
-        };
+        let payload = Self::freeze_library_jobs(workspace);
         let bytes = serde_json::to_vec(&payload)
             .map_err(|e| AppError::store(format!("{LIBRARY_JOBS_SIDECAR}: {e}")))?;
         store

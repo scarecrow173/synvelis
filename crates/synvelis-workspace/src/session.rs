@@ -168,6 +168,18 @@ impl ProjectSession {
         result
     }
 
+    /// Accept a deferred save's durable receipt without changing Live control
+    /// or invalidating a take preview for a later Live revision.
+    ///
+    /// # Errors
+    /// The receipt does not advance the current controller's saved state.
+    pub fn adopt_frozen_head(
+        &mut self,
+        receipt: synvelis_project::store::FrozenSaveHead,
+    ) -> Result<SavedState, Error> {
+        self.controller.adopt_frozen_head(receipt)
+    }
+
     /// Annotates the exact saved head's history metadata without exposing
     /// a mutable controller. Neither automation points nor revisions change.
     #[must_use]
