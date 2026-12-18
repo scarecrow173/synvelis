@@ -197,8 +197,9 @@ impl ProjectRawAssetRootObservation {
         if project.project_id != self.project_id {
             return Err(RawAssetRootError::ForeignProject);
         }
-        // Playback resolves Source.content_digest, which need not equal
-        // the backing Asset.digest. Both can name namespace files.
+        // Playback and import replay use distinct references. Media may
+        // have been retargeted since an applied import recorded its
+        // original blob, so none of the three can stand in for another.
         let digests = project
             .assets
             .values()
@@ -208,6 +209,12 @@ impl ProjectRawAssetRootObservation {
                     .sources
                     .values()
                     .map(|source| source.content_digest.as_str()),
+            )
+            .chain(
+                project
+                    .applied_imports
+                    .values()
+                    .map(|applied| applied.content_hash.as_str()),
             );
         for raw in digests {
             if raw.starts_with("sha256:") {

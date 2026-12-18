@@ -131,6 +131,88 @@ fn observes_real_saved_and_redo_roots_without_touching_bundle() {
 }
 
 #[test]
+fn persisted_import_receipt_keeps_its_own_digest_after_media_retargeting() {
+    let tree = TempTree::new("raw-roots-import-receipt");
+    let old_bytes = b"original imported bytes";
+    let new_bytes = b"replacement imported bytes";
+    tree.write("provider/old", old_bytes);
+    tree.write("provider/new", new_bytes);
+    let provider = LocalFolderProvider::new(pid(1), tree.join("provider")).unwrap();
+    let bundle = tree.join("bundle");
+    let mut store = DirectoryBundleStore::create(&bundle).unwrap();
+    let imports = ImportStore::new(bundle.join("staging"), bundle.join("media"));
+    let blobs = LocalBlobDir::new(imports.blob_dir());
+    let project_id = ProjectId::new(1);
+    let mut editor = controller(project_id);
+    let mut import = |name, id| {
+        let pin = provider.pin(&aref(pid(1), name), &cx()).unwrap();
+        import_verified(
+            &provider,
+            &ImportIntent {
+                import_id: ImportId::new(id),
+                expected_project_revision: editor.live_revision(),
+                source: pin,
+                target: None,
+            },
+            &imports,
+            &blobs,
+            &StagedBlobPublisher,
+            &mut editor,
+            &cx(),
+        )
+        .unwrap()
+    };
+    let first = import("old", 77);
+    let second = import("new", 78);
+    let old = ContentDigest::sha256(old_bytes);
+    let new = ContentDigest::sha256(new_bytes);
+
+    // Build a valid saved project in which both current media records
+    // use the replacement; only the original applied-import receipt
+    // refers to the first blob. No edit history survives a fresh load.
+    let mut changed = editor.live().clone();
+    changed
+        .assets
+        .get_mut(&first.commit.asset_id)
+        .unwrap()
+        .digest = new.to_string();
+    changed
+        .sources
+        .get_mut(&first.commit.source_id)
+        .unwrap()
+        .content_digest = new.to_string();
+    let saved = ProjectController::new(
+        changed,
+        Box::new(CounterIdGenerator::new(editor.snapshot_id_watermark())),
+    )
+    .save(&mut store)
+    .unwrap();
+    let mut reopened = controller(project_id);
+    reopened.load(&store).unwrap();
+    assert!(!reopened.undo().unwrap());
+    assert_eq!(reopened.saved(), Some(&saved));
+    assert_eq!(
+        reopened.live().applied_imports[&ImportId::new(77)].content_hash,
+        old.to_string()
+    );
+    let report = store
+        .observe_project_raw_asset_roots(&bundle, project_id, &reopened)
+        .unwrap();
+    let live_saved = BTreeSet::from([Root::Live, Root::Saved]);
+    assert_eq!(report.sha256.get(&old), Some(&live_saved));
+    assert_eq!(report.sha256.get(&new), Some(&live_saved));
+    assert_eq!(report.sha256.len(), 2);
+    assert_eq!(
+        fs::read(imports.blob_path(&first.content_digest)).unwrap(),
+        old_bytes
+    );
+    assert_eq!(
+        fs::read(imports.blob_path(&second.content_digest)).unwrap(),
+        new_bytes
+    );
+}
+
+#[test]
 fn source_digest_and_canonical_asset_duplicates_are_independent_roots() {
     let tree = TempTree::new("raw-roots-source");
     let store = DirectoryBundleStore::create(tree.path()).unwrap();
