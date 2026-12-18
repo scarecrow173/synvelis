@@ -3,14 +3,21 @@ use ruviform_audio_core::SampleFormat;
 use sha2::{Digest, Sha256};
 use std::{fs, path::PathBuf};
 use synvelis_player::fixture::{fixture_sample_f32, write_fixture};
-use synvelis_project::{PlaybackMapping, ProjectController, ProjectOp};
-use synvelis_render::{ExportJob, ExportRequest, ExportStage, PcmExpect, TailPolicy};
+use synvelis_project::{
+    BusId, BusKind, ConnectionKind, ContentDigest, ControlOwner, ParameterRole, PlaybackMapping,
+    PortDirection, PortRole, ProjectController, ProjectId, ProjectOp, ProjectRevision,
+    SemanticPortId, SourceState, StripId,
+};
+use synvelis_render::{
+    ExportJob, ExportRequest, ExportStage, FrameInterval, PcmExpect, TailPolicy,
+};
 #[path = "support/delivery.rs"]
 mod delivery;
 use delivery::{
     add_clip, apply, controller, engine, freeze, import, leftover_temps, natural_playback, request,
     scratch,
 };
+use synvelis_render::export::bounce::{BounceRequest, seal_bus_bounce};
 use synvelis_render::export::stems::{Publication, Stem, StemError, StemSet, export_stems};
 
 fn fixture(label: &str) -> (PathBuf, ProjectController, Vec<Stem>, ExportRequest) {
@@ -232,4 +239,256 @@ fn rejects_duplicates_unknown_tail_or_changed_snapshot_before_output() {
         assert!((0..3).all(|i| !root.join(format!("stem{i}.wav")).exists()));
         assert_eq!(leftover_temps(&root), Vec::<PathBuf>::new());
     }
+}
+
+fn bounce_port(c: &ProjectController, strip: StripId, direction: PortDirection) -> SemanticPortId {
+    c.live().routing.strips[&strip]
+        .port_ids
+        .iter()
+        .copied()
+        .find(|id| {
+            let port = &c.live().routing.ports[id];
+            port.direction == direction && port.role == PortRole::Main
+        })
+        .unwrap()
+}
+
+fn bounce_input(label: &str) -> (PathBuf, ProjectController, BusId, PathBuf) {
+    let root = scratch(label);
+    let bytes = write_fixture(&root.join("source.wav"), 2, 48_000, 64).unwrap();
+    let digest = ContentDigest::sha256(&bytes).to_string();
+    let blob = root
+        .join("media/blobs/sha256")
+        .join(digest.strip_prefix("sha256:").unwrap());
+    fs::create_dir_all(blob.parent().unwrap()).unwrap();
+    fs::write(&blob, &bytes).unwrap();
+
+    let mut c = controller();
+    apply(
+        &mut c,
+        ProjectOp::RegisterAsset {
+            digest: digest.clone(),
+        },
+    );
+    let asset_id = *c.live().assets.keys().next_back().unwrap();
+    apply(
+        &mut c,
+        ProjectOp::RegisterSource {
+            asset_id,
+            content_digest: digest,
+        },
+    );
+    let source_id = *c.live().sources.keys().next_back().unwrap();
+    apply(
+        &mut c,
+        ProjectOp::SetSourceState {
+            source_id,
+            state: SourceState::Verified,
+        },
+    );
+    apply(
+        &mut c,
+        ProjectOp::AddBus {
+            kind: BusKind::Return,
+            name: "source-bus".into(),
+        },
+    );
+    let bus = c
+        .live()
+        .routing
+        .buses
+        .values()
+        .find(|b| b.kind == BusKind::Return)
+        .unwrap();
+    let (bus_id, bus_strip) = (bus.id, bus.strip);
+    let fader = c
+        .live()
+        .control
+        .targets
+        .values()
+        .find(|target| {
+            target.owner == ControlOwner::Strip(bus_strip) && target.role == ParameterRole::Fader
+        })
+        .unwrap()
+        .id;
+    apply(
+        &mut c,
+        ProjectOp::SetParameterBase {
+            target: fader,
+            value: 0.5,
+        },
+    );
+    let return_input_port = bounce_port(&c, bus_strip, PortDirection::Input);
+    for offset in [3, 17] {
+        apply(
+            &mut c,
+            ProjectOp::AddTrack {
+                name: format!("track-{offset}"),
+            },
+        );
+        let track_id = *c.live().tracks.keys().next_back().unwrap();
+        apply(&mut c, ProjectOp::AddTrackStrip { track_id });
+        apply(&mut c, ProjectOp::AddLane { track_id });
+        let lane = *c.live().tracks[&track_id].lane_ids.last().unwrap();
+        add_clip(&mut c, lane, source_id, 0, 16, 48_000, offset);
+        if offset == 3 {
+            let strip = c.live().routing.strip_of_track(track_id).unwrap().id;
+            let source = bounce_port(&c, strip, PortDirection::Output);
+            apply(
+                &mut c,
+                ProjectOp::AddConnection {
+                    source,
+                    destination: return_input_port,
+                    kind: ConnectionKind::Main,
+                    channel_map: None,
+                },
+            );
+        }
+    }
+    (root, c, bus_id, blob)
+}
+
+fn bounce_request(c: &ProjectController, bus: BusId) -> BounceRequest {
+    BounceRequest {
+        project: c.live().project_id,
+        revision: c.live_revision(),
+        bus,
+        range: FrameInterval::new(4, 9).unwrap(),
+        sample_rate: 48_000,
+        max_block: 2,
+    }
+}
+
+fn bounce_wav_data(mut wav: &[u8]) -> &[u8] {
+    assert_eq!(&wav[..4], b"RIFF");
+    let len = u32::from_le_bytes(wav[4..8].try_into().unwrap()) as usize;
+    assert_eq!(len + 8, wav.len());
+    assert_eq!(&wav[8..12], b"WAVE");
+    wav = &wav[12..];
+    while wav.len() >= 8 {
+        let len = u32::from_le_bytes(wav[4..8].try_into().unwrap()) as usize;
+        let data = &wav[8..8 + len];
+        if &wav[..4] == b"data" {
+            return data;
+        }
+        wav = &wav[8 + len + (len & 1)..];
+    }
+    panic!("missing data chunk");
+}
+
+#[test]
+fn detached_bounce_seals_only_the_named_post_fader_window() {
+    let (root, c, bus, blob) = bounce_input("bounce-window");
+    let input_bytes = fs::read(&blob).unwrap();
+    let snapshot = freeze(&c, &root);
+    let request = bounce_request(&c, bus);
+    let audio = seal_bus_bounce(&snapshot, request, &ExportJob::new()).unwrap();
+    let pcm = (4..9)
+        .flat_map(|frame| {
+            (0..2).flat_map(move |ch| (fixture_sample_f32(ch, frame + 3) * 0.5).to_le_bytes())
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(bounce_wav_data(audio.wav_bytes()), pcm);
+    let e = audio.evidence();
+    assert_eq!(e.project, request.project);
+    assert_eq!(e.snapshot, snapshot.ids);
+    assert_eq!(e.bus, bus);
+    assert_eq!(
+        e.port,
+        bounce_port(
+            &c,
+            c.live().routing.buses[&bus].strip,
+            PortDirection::Output
+        )
+    );
+    assert_eq!(e.recipe.temporal.interval, request.range);
+    assert_eq!(e.recipe.temporal.preroll_frames, 4);
+    assert_eq!(e.recipe.temporal.tail_frames, 0);
+    assert_eq!(e.recipe.temporal.pdc_frames, 0); // no hosted processors in this slice
+    assert_eq!(e.recipe.key().unwrap(), e.recipe_key);
+    assert_eq!(e.wav_sha256, ContentDigest::sha256(audio.wav_bytes()));
+    assert_eq!(e.pcm_sha256, <[u8; 32]>::from(Sha256::digest(&pcm)));
+    let other_blocks = seal_bus_bounce(
+        &snapshot,
+        BounceRequest {
+            max_block: 3,
+            ..request
+        },
+        &ExportJob::new(),
+    )
+    .unwrap();
+    assert_eq!(other_blocks.wav_bytes(), audio.wav_bytes());
+    assert_ne!(other_blocks.evidence().recipe_key, e.recipe_key);
+    let repeated = seal_bus_bounce(&snapshot, request, &ExportJob::new()).unwrap();
+    assert_eq!(repeated.evidence().recipe_key, e.recipe_key);
+    assert_eq!(repeated.wav_bytes(), audio.wav_bytes());
+    assert_eq!(c.live(), &snapshot.project);
+    assert_eq!(c.live_revision(), request.revision);
+    assert!(c.saved().is_none());
+    assert_eq!(fs::read(&blob).unwrap(), input_bytes);
+    assert_eq!(fs::read_dir(&root).unwrap().count(), 2);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn detached_bounce_refuses_wrong_or_unverified_cancelled_inputs() {
+    let (root, c, bus, blob) = bounce_input("bounce-refused");
+    let snapshot = freeze(&c, &root);
+    let request = bounce_request(&c, bus);
+    for bad in [
+        BounceRequest {
+            project: ProjectId::new(41),
+            ..request
+        },
+        BounceRequest {
+            revision: ProjectRevision(request.revision.0 + 1),
+            ..request
+        },
+        BounceRequest {
+            bus: c.live().routing.master,
+            ..request
+        },
+        BounceRequest {
+            range: FrameInterval { start: 4, end: 4 },
+            ..request
+        },
+        BounceRequest {
+            range: FrameInterval {
+                start: 4,
+                end: 9_000_000,
+            },
+            ..request
+        },
+        BounceRequest {
+            range: FrameInterval {
+                start: 40_000_000,
+                end: 40_000_005,
+            },
+            ..request
+        },
+    ] {
+        assert!(matches!(
+            seal_bus_bounce(&snapshot, bad, &ExportJob::new()),
+            Err(StemError::Failed(ExportStage::Preflight, _))
+        ));
+    }
+    let cancelled = ExportJob::new();
+    cancelled.cancel.cancel();
+    assert!(matches!(
+        seal_bus_bounce(&snapshot, request, &cancelled),
+        Err(StemError::Cancelled("preflight"))
+    ));
+    let mut bytes = fs::read(&blob).unwrap();
+    *bytes.last_mut().unwrap() ^= 1;
+    fs::write(&blob, &bytes).unwrap(); // synthetic fixture only
+    assert!(matches!(
+        seal_bus_bounce(&snapshot, request, &ExportJob::new()),
+        Err(StemError::Failed(ExportStage::Prepare, _))
+    ));
+    assert_eq!(fs::read(&blob).unwrap(), bytes);
+    assert_eq!(c.live_revision(), request.revision);
+    assert_eq!(c.live(), &snapshot.project);
+    assert_eq!(fs::read_dir(&root).unwrap().count(), 2);
+    assert!(c.saved().is_none());
+    fs::remove_dir_all(root).unwrap();
 }

@@ -30,6 +30,19 @@ pub fn preflight_static(
         snapshot,
         request,
         crate::delivery::DeliveryRecipe::default(),
+        true,
+    )
+}
+
+pub(crate) fn preflight_detached(
+    snapshot: &RenderSnapshot,
+    request: &ExportRequest,
+) -> Result<(), PreflightError> {
+    preflight_profile(
+        snapshot,
+        request,
+        crate::delivery::DeliveryRecipe::default(),
+        false,
     )
 }
 
@@ -37,6 +50,7 @@ fn preflight_profile(
     snapshot: &RenderSnapshot,
     request: &ExportRequest,
     recipe: crate::delivery::DeliveryRecipe,
+    filesystem_output: bool,
 ) -> Result<(), PreflightError> {
     // Request magnitudes must stay inside what the pipeline can
     // honestly allocate — an unbounded block or delay line aborts the
@@ -49,7 +63,7 @@ fn preflight_profile(
         });
     }
     let tail = request.tail.ok_or(PreflightError::UnknownTail)?.frames();
-    if request.destination.exists() && !request.replace_existing {
+    if filesystem_output && request.destination.exists() && !request.replace_existing {
         return Err(PreflightError::DestinationConflict {
             path: request.destination.clone(),
         });
@@ -170,7 +184,7 @@ pub(crate) fn preflight_delivery(
                 .into(),
         });
     }
-    preflight_profile(snapshot, request, recipe)?;
+    preflight_profile(snapshot, request, recipe, true)?;
     let Some(recipe) = plugin_state else {
         return Ok(());
     };

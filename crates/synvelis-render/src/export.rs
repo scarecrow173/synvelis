@@ -3,6 +3,7 @@
 //! `render()` over a real io-wav encoder/muxer → reopen verify →
 //! safe publish → typed outcome.
 
+pub mod bounce;
 pub mod stems;
 
 use std::collections::BTreeMap;
@@ -50,7 +51,7 @@ use crate::offline_attestation::{
     RuntimeDigestGeometry, RuntimeDigestNode, RuntimeDigestSource, offline_node_transport_commands,
     runtime_transport_program_digest_with_mapping,
 };
-use crate::preflight::{canonical_of, preflight_canonical, preflight_delivery};
+use crate::preflight::{canonical_of, preflight_canonical, preflight_delivery, preflight_detached};
 use crate::prepare::{decode_playback, open_sources};
 use crate::processor::{ClipRenderer, DelayProc, GainProc, OnePoleProc};
 use crate::snapshot::RenderSnapshot;
@@ -472,11 +473,13 @@ fn decode_latency(
 enum Target {
     Master(OutputSetup),
     Stems(stems::Targets),
+    Bounce(bounce::TargetTap),
 }
 
 enum Completed {
     Master(Box<RunCompleted>),
     Stems(stems::Delivery),
+    Bounce(Box<bounce::SealedBounceAudio>),
 }
 
 fn run(
@@ -498,7 +501,9 @@ fn run(
         host,
     )? {
         Completed::Master(result) => Ok(*result),
-        Completed::Stems(_) => Err(graph_failure("master dispatch returned a stem receipt")),
+        Completed::Stems(_) | Completed::Bounce(_) => {
+            Err(graph_failure("master dispatch returned a tap receipt"))
+        }
     }
 }
 
@@ -518,11 +523,15 @@ fn dispatch(
             .delivery
             .as_ref()
             .map_or_else(DeliveryRecipe::default, |d| d.recipe),
-        Target::Stems(_) => DeliveryRecipe::default(),
+        Target::Stems(_) | Target::Bounce(_) => DeliveryRecipe::default(),
     };
     let options = recipe.broadcast.options();
-    preflight_delivery(snapshot, request, plugin_state_evidence.as_ref(), recipe)
-        .map_err(|e| failed(ExportStage::Preflight, e))?;
+    if matches!(&mode, Target::Bounce(_)) {
+        preflight_detached(snapshot, request)
+    } else {
+        preflight_delivery(snapshot, request, plugin_state_evidence.as_ref(), recipe)
+    }
+    .map_err(|e| failed(ExportStage::Preflight, e))?;
 
     // Event-program scopes are explicit render input, so reject
     // duplicate or nonexistent semantic processor nodes before any
@@ -636,6 +645,7 @@ fn dispatch(
     let strips = match &mode {
         Target::Master(_) => Vec::new(),
         Target::Stems(set) => set.strips(),
+        Target::Bounce(tap) => vec![tap.strip],
     };
     let (lowered, tap_ports) = lower_semantic_taps(
         &snapshot.project,
@@ -661,6 +671,9 @@ fn dispatch(
             },
         )
     })?;
+    if let Target::Bounce(tap) = &mode {
+        tap.check_lowered(&lowered, &tap_ports)?;
+    }
     // Every skip is explicit: `Muted`, `CompSilence` and
     // `SupersededByComp` are intentional silence — anything else is a
     // refused render, never a silent drop. `MidiClip` refuses too:
@@ -1245,6 +1258,11 @@ fn dispatch(
         Target::Stems(set) => {
             return stems::deliver(set, prepared, &spec, &tap_ports, request, job)
                 .map(Completed::Stems);
+        }
+        Target::Bounce(tap) => {
+            return bounce::seal_tap(snapshot, &tap, prepared, &spec, &tap_ports, request, job)
+                .map(Box::new)
+                .map(Completed::Bounce);
         }
     };
     let OutputHooks {
