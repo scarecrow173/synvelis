@@ -995,7 +995,7 @@ fn review_discard(
 ///   を公開し `Adopted` を記録する。既に finalized 済みなら既存 ref
 ///   を返す（冪等・重複発行しない）。unverified tail は Complete に
 ///   ならない。
-/// - `Hold`: `Held` を記録するだけで file を変更しない。
+/// - `Hold`: `Held` を記録するだけで file を変更しない。破棄済みなら拒否する。
 /// - `Discard`: `MediaReferenceProbe` が `Clear` を返した場合のみ
 ///   media/journal/finalized/canonical を削除し `Discarded` を記録
 ///   する。`Referenced`/`Unknown`/probe 未指定・commit 済み manifest
@@ -1053,6 +1053,9 @@ pub fn review_stream(
 
     match action {
         ReviewAction::Adopt => review_adopt(area, s, stream_index, publish_faults),
+        ReviewAction::Hold if state == ReviewState::Discarded => Err(ReviewError::Refused(
+            format!("stream-{stream_index:04} is already discarded"),
+        )),
         ReviewAction::Hold => review_hold(area, stream_index, publish_faults),
         ReviewAction::Discard => {
             review_discard(area, s, stream_index, state, probe, publish_faults)
