@@ -1964,6 +1964,42 @@ impl RoutingEngine {
         {
             self.nonfinite_retired.insert(retired);
         }
+        // RT ran the published plan, not necessarily the latest attempt.
+        // A prepare or refusal can already have replaced its receipt. Keep
+        // that attempt's identity, milestone, fault and frame count; update
+        // only the independent observation of which generation actually ran.
+        if let Some(receipt) = &mut self.ledger.receipt {
+            let awaiting = match receipt.state {
+                RoutingActivationState::Published {
+                    generation: published,
+                    ..
+                } => published == generation,
+                RoutingActivationState::Blocked {
+                    fault: RoutingFault::ActivationNotObserved,
+                    ..
+                } => true,
+                _ => false,
+            };
+            if !awaiting
+                || receipt.request_id != Some(request_id)
+                || receipt.build_key.as_ref() != Some(&key)
+            {
+                receipt.observed_active_generation = Some(generation);
+                receipt.last_good_generation = Some(generation);
+                if let RoutingActivationState::Blocked {
+                    last_good_generation,
+                    ..
+                }
+                | RoutingActivationState::Failed {
+                    last_good_generation,
+                    ..
+                } = &mut receipt.state
+                {
+                    *last_good_generation = Some(generation);
+                }
+                return;
+            }
+        }
         self.record_state(
             Some(request_id),
             Some(key),

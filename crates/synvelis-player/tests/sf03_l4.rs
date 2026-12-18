@@ -1000,6 +1000,26 @@ fn sf03_l4_08_static_host_vends_no_control() {
     );
 }
 
+fn assert_short_burst_stale(eng: &mut RoutingEngine, c: &ProjectController) -> u64 {
+    // A short burst discards displaced install commands without filling
+    // the retire channel. Confirm EventStale before queue pressure can
+    // introduce the higher-precedence RetireOverflow fault.
+    let short = eng.rt_status();
+    assert!(short.stale_commands > 0);
+    assert_eq!(
+        (short.retire_overflows, short.plan_retire_overflows),
+        (0, 0)
+    );
+    let short_report = eng.reconcile(c.live(), c.live_revision(), 1, 1);
+    assert!(
+        short_report
+            .mismatches
+            .contains(&RoutingReconcileMismatch::RuntimeCounters)
+    );
+    assert_eq!(short_report.fault, Some(RoutingFault::EventStale));
+    short.stale_commands
+}
+
 /// Rule 8/Examples 8–9 — SF-ACT-05 headless: rapid R1/R2/R3 publishes
 /// record `Published` receipts without activation, the newest pending
 /// generation wins, `Superseded` rejects an older prepared plan,
@@ -1048,6 +1068,8 @@ fn sf03_l4_09_rapid_publishes_superseded_and_queue_full() {
         RoutingActivationState::Active { generation: 3, .. }
     ));
     assert_eq!(receipt.last_good_generation, Some(3));
+
+    let short_stale_commands = assert_short_burst_stale(&mut eng, &c);
 
     // Superseded: two same-revision prepares mint generations 4 and
     // 5; publishing the older one after the newer is rejected.
@@ -1102,19 +1124,113 @@ fn sf03_l4_09_rapid_publishes_superseded_and_queue_full() {
     assert_eq!(last_err, Some(RoutingFault::PublishQueueFull));
     assert!(eng.receipt().unwrap().last_good_generation.is_some());
 
-    // Stale install counters from the displaced pending generations
-    // reconcile as EventStale — the published plan stays live.
+    // The saturated burst also overflows processor retirement; both counters
+    // advance and the documented fault precedence must not hide the loss.
     eng.run(1, PumpPolicy::Every(1)).unwrap();
     eng.collect();
     let status = eng.rt_status();
-    assert!(status.stale_commands > 0 || status.stale_events > 0);
+    assert!(status.stale_commands > short_stale_commands);
+    assert!(status.retire_overflows > 0);
     let report = eng.reconcile(c.live(), rev, 1, 1);
     assert!(
         report
             .mismatches
             .contains(&RoutingReconcileMismatch::RuntimeCounters)
     );
-    assert_eq!(report.fault, Some(RoutingFault::EventStale));
+    assert_eq!(report.fault, Some(RoutingFault::RetireOverflow));
+}
+
+/// A late callback proves the *published* plan ran. It must not turn a
+/// later prepared or rejected request into an active plan, even at equal
+/// project revision.
+#[test]
+fn older_callback_keeps_newer_prepared_and_blocked_requests() {
+    for blocked in [false, true] {
+        let root = scratch("pending-receipt");
+        let (mut c, media) = minimal_project(&root);
+        let mut eng = new_engine();
+        let rev = c.live_revision();
+        let first = eng
+            .prepare(
+                &request(1, rev),
+                c.live(),
+                rev,
+                deps_default(c.live(), &media),
+            )
+            .unwrap()
+            .expect_built();
+        let published = eng.publish(first, c.live(), rev).unwrap();
+        let active = published.published_generation.unwrap();
+        let second = eng
+            .prepare(
+                &request(2, rev),
+                c.live(),
+                rev,
+                deps_default(c.live(), &media),
+            )
+            .unwrap()
+            .expect_built();
+        if blocked {
+            let (lane, source) = lane_and_source(&c);
+            add_clip(&mut c, lane, source, 480, 960, 0);
+            assert_eq!(
+                eng.publish(second, c.live(), c.live_revision())
+                    .unwrap_err(),
+                RoutingFault::StaleProjectSnapshot
+            );
+        }
+        let before = eng.receipt().unwrap().clone();
+        assert_eq!(before.request_id, Some(RoutingBuildRequestId(2)));
+        assert_eq!(before.last_good_generation, None);
+        eng.run(1, PumpPolicy::Every(1)).unwrap();
+        let after = eng.receipt().unwrap();
+        assert_eq!(after.request_id, before.request_id);
+        assert_eq!(after.build_key, before.build_key);
+        assert_eq!(after.planned_generation, before.planned_generation);
+        assert_eq!(after.frames_observed, before.frames_observed);
+        assert_eq!(after.last_good_generation, Some(active));
+        assert_eq!(after.observed_active_generation, Some(active));
+        if blocked {
+            assert_eq!(
+                after.state,
+                RoutingActivationState::Blocked {
+                    fault: RoutingFault::StaleProjectSnapshot,
+                    last_good_generation: Some(active),
+                }
+            );
+        } else {
+            assert!(matches!(
+                before.state,
+                RoutingActivationState::Prepared { .. }
+            ));
+            assert_eq!(after.state, before.state);
+        }
+
+        // A fresh successful publication is still allowed to become current.
+        let now = c.live_revision();
+        let next = eng
+            .prepare(
+                &request(3, now),
+                c.live(),
+                now,
+                deps_default(c.live(), &media),
+            )
+            .unwrap()
+            .expect_built();
+        let new_gen = eng
+            .publish(next, c.live(), now)
+            .unwrap()
+            .published_generation
+            .unwrap();
+        assert_ne!(new_gen, active);
+        eng.run(1, PumpPolicy::Every(1)).unwrap();
+        let recovered = eng.receipt().unwrap();
+        assert_eq!(recovered.request_id, Some(RoutingBuildRequestId(3)));
+        assert_eq!(recovered.last_good_generation, Some(new_gen));
+        assert!(matches!(recovered.state, RoutingActivationState::Active {
+            project_revision, generation, ..
+        } if project_revision == now && generation == new_gen));
+    }
 }
 
 /// Rule 8 — `DeviceEpochChanged` rejects a plan built for the wrong

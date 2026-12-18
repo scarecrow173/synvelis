@@ -150,6 +150,20 @@ fn fail_build_with_name(
     else {
         panic!("product routing must have actually activated R1");
     };
+    let configured = insert_missing_processor(app, processor);
+    assert!(matches!(
+        engine.receipt().unwrap().state,
+        RoutingActivationState::Failed {
+            fault: RoutingFault::PluginUnavailable,
+            last_good_generation: Some(good),
+        } if good == generation
+    ));
+    engine.run(1, PumpPolicy::Every(1)).unwrap();
+    assert_eq!(engine.rt_status().active_generation, generation);
+    (configured, last_good, generation)
+}
+
+fn insert_missing_processor(app: &mut SynvelisApp, processor: &str) -> ProjectRevision {
     let session = app.workspace_mut().session_mut();
     let track = *session.project().tracks.keys().next_back().unwrap();
     let strip_id = session.project().routing.strip_of_track(track).unwrap().id;
@@ -168,16 +182,65 @@ fn fail_build_with_name(
         )
         .unwrap();
     assert_eq!(configured, session.revision());
-    assert!(matches!(
-        engine.receipt().unwrap().state,
+    configured
+}
+
+#[test]
+fn older_activation_after_failed_build_keeps_configured_fault_and_proves_only_last_good() {
+    let tmp = FixtureDir::new();
+    let (mut app, engine) = fixture(&tmp.0);
+    let screen = app.main_screen_cell();
+    let RoutingActivationState::Published {
+        project_revision: earlier,
+        generation,
+    } = engine.receipt().unwrap().state
+    else {
+        panic!("first revision should be published, not active");
+    };
+
+    let configured = insert_missing_processor(&mut app, "Later missing processor");
+    let failed = engine.receipt().unwrap();
+    assert_eq!(
+        failed.build_key.as_ref().unwrap().project_revision,
+        configured
+    );
+    assert_eq!(
+        failed.state,
         RoutingActivationState::Failed {
             fault: RoutingFault::PluginUnavailable,
-            last_good_generation: Some(good),
-        } if good == generation
-    ));
+            last_good_generation: None,
+        }
+    );
+    // The first and only graph has not run. The later failed request
+    // cannot be called active, nor can the earlier graph be called last-good.
+    app.ui_pump();
+    assert!(!projection(&screen).contains("last-good revision"));
+    assert_ne!(engine.rt_status().active_generation, generation);
+
     engine.run(1, PumpPolicy::Every(1)).unwrap();
+    let observed = engine.receipt().unwrap();
     assert_eq!(engine.rt_status().active_generation, generation);
-    (configured, last_good, generation)
+    assert_eq!(observed.request_id, failed.request_id);
+    assert_eq!(observed.build_key, failed.build_key);
+    assert_eq!(
+        observed.state,
+        RoutingActivationState::Failed {
+            fault: RoutingFault::PluginUnavailable,
+            last_good_generation: Some(generation),
+        }
+    );
+    assert_eq!(observed.last_good_generation, Some(generation));
+    assert_eq!(observed.observed_active_generation, Some(generation));
+    assert_eq!(observed.frames_observed, failed.frames_observed);
+    app.ui_pump();
+    let readout = projection(&screen);
+    assert!(readout.contains(&format!("Configured revision {}", configured.0)));
+    assert!(readout.contains(&format!(
+        "last-good revision {} active (generation {generation}); configured build: PluginUnavailable",
+        earlier.0
+    )));
+    assert!(readout.contains("Later missing processor"));
+    assert!(!readout.contains("active configured revision"));
 }
 
 fn render_panel(spec: &ComponentSpec) -> Option<&ComponentSpec> {
