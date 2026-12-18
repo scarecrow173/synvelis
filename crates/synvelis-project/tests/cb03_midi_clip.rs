@@ -9,6 +9,8 @@
 //! unsupported/ambiguous ops. Real OS / plugin / RT / MIDI-device /
 //! GUI lanes are `NotRun`.
 
+use std::path::PathBuf;
+
 use synvelis_project::diff::{
     AmbiguityReason, ChangeKind, ComparisonSpec, ObjectKind, SemanticChange, compare_snapshots,
 };
@@ -17,12 +19,12 @@ use synvelis_project::snapshot::{
     ReadOnlyProjectProjection, SnapshotCancel, SnapshotCompleteness, SnapshotIdentity,
     SnapshotOrigin, SnapshotResolver, SnapshotValidation,
 };
-use synvelis_project::store::{InMemoryStore, SCHEMA_VERSION};
+use synvelis_project::store::{DirectoryBundleStore, InMemoryStore, SCHEMA_VERSION};
 use synvelis_project::variant::{
-    AdoptIntent, AdoptSources, BranchContentRef, BranchEditOp, BranchEditOpIntent,
-    InMemoryBranchContentStore, MidiClipAdapter, NoopRuntimePublish, ProcessingCapability,
-    VariantError, VariantScope, adopt_branch_adapted, decode_candidate, edit_branch_op,
-    fork_variant_set, scope_digest,
+    AdoptIntent, AdoptSources, Branch, BranchContentRef, BranchContentStore, BranchEditOp,
+    BranchEditOpIntent, DirectoryBranchContentStore, InMemoryBranchContentStore, MidiClipAdapter,
+    NoopRuntimePublish, ProcessingCapability, VariantError, VariantScope, adopt_branch_adapted,
+    decode_candidate, edit_branch_op, fork_variant_set, scope_digest,
 };
 use synvelis_project::{
     BranchId, ClipExtent, ClipId, ClipPlacement, ClipPlayback, Command, CounterIdGenerator, LaneId,
@@ -190,18 +192,24 @@ fn smf_format1_div96() -> Vec<u8> {
 
 // ---------- shared harness (cb02_audio_take.rs conventions) ────────
 
-struct Fx {
+struct Fx<S = InMemoryBranchContentStore> {
     controller: ProjectController,
-    store: InMemoryBranchContentStore,
+    store: S,
     resolver: SnapshotResolver,
     adapter: MidiClipAdapter,
 }
 
 impl Fx {
     fn new(controller: ProjectController) -> Self {
+        Self::with_store(controller, InMemoryBranchContentStore::default())
+    }
+}
+
+impl<S: BranchContentStore> Fx<S> {
+    fn with_store(controller: ProjectController, store: S) -> Self {
         Self {
             controller,
-            store: InMemoryBranchContentStore::default(),
+            store,
             resolver: SnapshotResolver::new(),
             adapter: MidiClipAdapter::new(),
         }
@@ -1675,8 +1683,8 @@ fn cb_midi_scope_validation_mirror_and_shared_source_reject() {
 // candidates in one set.
 // ===========================================================================
 
-struct ThreeCandidates {
-    h: Fx,
+struct ThreeCandidates<S = InMemoryBranchContentStore> {
+    h: Fx<S>,
     source: SourceId,
     note: NoteId,
     scope: VariantScope,
@@ -1690,10 +1698,10 @@ struct ThreeCandidates {
 
 /// fork yields adopted+A; `add_branch` twice yields B and C — three
 /// simultaneous non-adopted candidates in one set.
-fn three_candidate_setup() -> ThreeCandidates {
+fn three_candidate_setup<S: BranchContentStore>(store: S) -> ThreeCandidates<S> {
     let mut c = controller();
     let fx = midi_fixture(&mut c);
-    let mut h = Fx::new(c);
+    let mut h = Fx::with_store(c, store);
     let scope = midi_scope(fx.clip);
     let origin_digest = scope_digest(h.controller.live(), &scope).unwrap();
     let forked = h.fork(scope.clone());
@@ -1742,7 +1750,7 @@ fn candidate_velocity(t: &ThreeCandidates, branch: BranchId) -> u8 {
 
 #[test]
 fn cb_midi_01_literal_three_simultaneous_candidates() {
-    let mut t = three_candidate_setup();
+    let mut t = three_candidate_setup(InMemoryBranchContentStore::default());
     let live_before = midi_state_json(&t.h.controller);
 
     // Simultaneous N>2: adopted + three candidates, each non-adopted
@@ -1818,4 +1826,154 @@ fn cb_midi_01_literal_three_simultaneous_candidates() {
     // A/C candidates still decode to the origin content.
     assert_eq!(candidate_velocity(&t, t.cand_a), 100);
     assert_eq!(candidate_velocity(&t, t.cand_c), 100);
+}
+
+struct EditableMidiBundle(PathBuf);
+
+impl EditableMidiBundle {
+    fn new() -> Self {
+        let path = std::env::temp_dir().join(format!(
+            "synvelis-cb03-editable-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos(),
+        ));
+        std::fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+}
+
+impl Drop for EditableMidiBundle {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn stored_midi_candidate(
+    h: &Fx<DirectoryBranchContentStore>,
+    set: VariantSetId,
+    branch: BranchId,
+    scope: &VariantScope,
+) -> (Branch, Vec<u8>) {
+    let branch = h.controller.live().variant_sets[&set].branches[&branch].clone();
+    let BranchContentRef::Captured {
+        payload_digest,
+        scope_digest: captured_scope,
+        ..
+    } = &branch.content
+    else {
+        panic!("expected an on-disk candidate, not the live mirror");
+    };
+    let bytes = h.store.get(payload_digest).unwrap().unwrap();
+    assert_eq!(ContentDigest::sha256(&bytes), *payload_digest);
+    assert_eq!(
+        scope_digest(&h.candidate(set, branch.id), scope).unwrap(),
+        *captured_scope
+    );
+    (branch, bytes)
+}
+
+#[test]
+fn cb_midi_05_reopened_disk_candidate_keeps_lineage_and_adopts_once() {
+    let temp = EditableMidiBundle::new();
+    let (scope, set, [a, b, c], source, origin, chosen, proofs, saved_revision) = {
+        let mut bundle = DirectoryBundleStore::create(&temp.0).unwrap();
+        let mut t = three_candidate_setup(DirectoryBranchContentStore::for_bundle(&temp.0));
+        let origin = midi_state_json(&t.h.controller);
+        let siblings_before =
+            [t.cand_a, t.cand_c].map(|id| stored_midi_candidate(&t.h, t.set, id, &t.scope));
+        t.h.edit(
+            t.set,
+            t.cand_b,
+            ProjectOp::SetMidiNoteVelocity {
+                source_id: t.source,
+                note_id: t.note,
+                velocity: 90,
+            },
+        );
+        t.h.edit(
+            t.set,
+            t.cand_b,
+            ProjectOp::AddMidiNote {
+                source_id: t.source,
+                key: 67,
+                velocity: 70,
+                start: mt(720),
+                len: mt(48),
+            },
+        );
+        let candidate = t.h.candidate(t.set, t.cand_b);
+        let chosen = &candidate.midi_sources[&t.source];
+        assert_eq!(chosen.notes[&t.note].velocity, 90);
+        assert_eq!(chosen.notes.len(), 3);
+        let added = chosen.notes.values().find(|note| note.key == 67).unwrap();
+        assert_eq!(
+            (added.velocity, added.start, added.len),
+            (70, mt(720), mt(48))
+        );
+        let [a, b, c] = [t.cand_a, t.cand_b, t.cand_c]
+            .map(|id| stored_midi_candidate(&t.h, t.set, id, &t.scope));
+        assert_eq!([a.clone(), c.clone()], siblings_before);
+        assert_eq!(b.0.parent, Some(t.adopted));
+        assert_eq!(
+            b.0.lineage.local_ids.get(&tagged(added.id)),
+            Some(&b.0.content.revision()),
+        );
+        assert_eq!(midi_state_json(&t.h.controller), origin);
+        let saved = t.h.controller.save(&mut bundle).unwrap();
+        (
+            t.scope,
+            t.set,
+            [t.cand_a, t.cand_b, t.cand_c],
+            t.source,
+            origin,
+            chosen.clone(),
+            [a, b, c],
+            saved.revision,
+        )
+    };
+
+    let mut reopened = controller();
+    reopened
+        .load(&DirectoryBundleStore::open_existing(&temp.0).unwrap())
+        .unwrap();
+    let mut h = Fx::with_store(reopened, DirectoryBranchContentStore::for_bundle(&temp.0));
+    assert_eq!(h.controller.live_revision(), saved_revision);
+    assert_eq!(midi_state_json(&h.controller), origin);
+    assert_eq!(
+        [a, b, c].map(|id| stored_midi_candidate(&h, set, id, &scope)),
+        proofs,
+    );
+    assert_eq!(h.candidate(set, b).midi_sources[&source], chosen);
+
+    let retained = || [proofs[0].clone(), proofs[2].clone()];
+    let receipt = h.adopt(set, b, &scope);
+    assert_eq!(receipt.before_revision, saved_revision);
+    assert_eq!(receipt.after_revision.0, saved_revision.0 + 1);
+    assert_eq!(h.controller.history_states().count(), 1);
+    assert_eq!(h.controller.live().variant_sets[&set].adopted, b);
+    assert_eq!(h.controller.live().midi_sources[&source], chosen);
+    assert_eq!(
+        [a, c].map(|id| stored_midi_candidate(&h, set, id, &scope)),
+        retained()
+    );
+
+    assert!(h.controller.undo().unwrap());
+    assert!(
+        !h.controller.undo().unwrap(),
+        "reopened adopt created more than one Undo"
+    );
+    assert_eq!(midi_state_json(&h.controller), origin);
+    assert_eq!(
+        [a, b, c].map(|id| stored_midi_candidate(&h, set, id, &scope)),
+        proofs,
+    );
+    assert!(h.controller.redo().unwrap());
+    assert_eq!(h.controller.live().midi_sources[&source], chosen);
+    assert_eq!(
+        [a, c].map(|id| stored_midi_candidate(&h, set, id, &scope)),
+        retained()
+    );
 }
