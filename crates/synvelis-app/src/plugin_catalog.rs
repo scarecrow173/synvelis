@@ -166,6 +166,15 @@ pub enum ScanStatus {
 }
 
 impl ScanStatus {
+    // Observation is read-only. Retiring an active job belongs to its owner.
+    fn at_deadline(&self, elapsed: bool) -> &Self {
+        if elapsed && matches!(self, Self::Pending) {
+            &Self::TimedOut
+        } else {
+            self
+        }
+    }
+
     fn projection(&self) -> Value {
         match self {
             Self::Pending => json!({"state":"pending"}),
@@ -440,10 +449,11 @@ impl PluginCatalog {
             "ticket":ticket_projection(&row.ticket), "class":class_projection(&row.descriptor)
         })).collect::<Vec<_>>();
         let candidate = self.current.as_ref().map(|batch| {
+            let elapsed = Instant::now() >= batch.deadline;
             json!({
                 "generation":batch.generation, "cancelled":batch.cancelled,
                 "results":batch.results.iter().map(|(t,s)| json!({
-                    "ticket":ticket_projection(t), "result":s.projection()
+                    "ticket":ticket_projection(t), "result":s.at_deadline(elapsed).projection()
                 })).collect::<Vec<_>>(),
             })
         });

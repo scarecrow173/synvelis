@@ -412,3 +412,51 @@ fn product_without_isolation_fails_closed_without_mutating_project_or_catalog() 
         prior_catalog
     );
 }
+
+#[test]
+fn product_state_poll_reports_elapsed_pending_without_expiring_finished_rows() {
+    let files = Files::new();
+    let started = Instant::now().checked_sub(WINDOW * 2).unwrap();
+    for (age, pending) in [(Duration::ZERO, "pending"), (WINDOW * 2, "timed-out")] {
+        let mut app = SynvelisApp::new(BackendReport::available("test", "0".to_owned()));
+        let catalog = app.plugin_catalog_mut();
+        let confirmed = seed_two(catalog, &files, started);
+        let batch_start = Instant::now().checked_sub(age).unwrap();
+        let selected = vec![
+            files.artifact(VST3, "ready"),
+            files.artifact(CLAP, "silent"),
+            files.artifact(VST3, "failed"),
+        ];
+        let deadline = if age.is_zero() {
+            batch_start + Duration::from_secs(60)
+        } else {
+            batch_start + WINDOW
+        };
+        let tickets = catalog
+            .begin(selected, &adapters(), batch_start, deadline)
+            .unwrap();
+        catalog
+            .complete(&tickets[0], verified(&tickets[0], &["ready"]), batch_start)
+            .unwrap();
+        catalog
+            .complete(&tickets[2], ScanObservation::Rejected, batch_start)
+            .unwrap();
+
+        let mut rt = UiRuntime::new(DataRegistry::new());
+        rt.register_service(AppService::new(app)).unwrap();
+        let project = call(&mut rt, "syn.project.info", json!({})).unwrap();
+        let state = call(&mut rt, "syn.plugin.catalog.state", json!({})).unwrap();
+        let rows = &state["candidate"]["results"];
+        assert_eq!(rows[0]["result"]["state"], "verified");
+        assert_eq!(rows[1]["result"]["state"], pending);
+        assert_eq!(rows[2]["result"]["state"], "rejected");
+        assert_eq!(state["confirmed_generation"], confirmed);
+        assert_eq!(state["entries"][0]["class"]["id"], "old-vst3");
+        assert_eq!(state["entries"][1]["class"]["id"], "old-clap");
+        assert_eq!(state["scanner"], "unavailable");
+        assert_eq!(
+            call(&mut rt, "syn.project.info", json!({})).unwrap(),
+            project
+        );
+    }
+}
