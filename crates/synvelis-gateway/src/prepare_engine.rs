@@ -604,6 +604,21 @@ impl PrepareEngine {
                 ),
             ),
             (
+                "synvelis.midi.note.resize",
+                TargetContract::Resource {
+                    kind: ResourceKind::Source,
+                },
+                &[Write],
+                obj(
+                    &[
+                        ("note", note_ref()),
+                        ("native_length_ticks", int(1, i64::MAX)),
+                    ],
+                    &["note", "native_length_ticks"],
+                    true,
+                ),
+            ),
+            (
                 "synvelis.asset.register",
                 TargetContract::Create {
                     parent: ResourceKind::Project,

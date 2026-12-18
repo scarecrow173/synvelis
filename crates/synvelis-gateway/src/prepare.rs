@@ -758,6 +758,18 @@ fn lower_midi_note_move(target: &OperationTarget, args: &Value) -> Result<Projec
     })
 }
 
+fn lower_midi_note_resize(
+    target: &OperationTarget,
+    args: &Value,
+) -> Result<ProjectOp, GatewayError> {
+    Ok(ProjectOp::ResizeMidiNote {
+        source_id: target_source(target)?,
+        note_id: midi_note_id(args)?,
+        len: MidiTick::new(arg_i64(args, "native_length_ticks")?)
+            .map_err(|e| malformed(format!("args.native_length_ticks: {e}")))?,
+    })
+}
+
 fn lower_asset_register(target: &OperationTarget, args: &Value) -> Result<ProjectOp, GatewayError> {
     let _ = parent(target)?;
     Ok(ProjectOp::RegisterAsset {
@@ -947,6 +959,7 @@ pub(crate) fn lower_for(id: &str) -> Option<LowerFn> {
         "synvelis.midi.note.remove" => lower_midi_note_remove,
         "synvelis.midi.note.set-velocity" => lower_midi_note_set_velocity,
         "synvelis.midi.note.move" => lower_midi_note_move,
+        "synvelis.midi.note.resize" => lower_midi_note_resize,
         "synvelis.asset.register" => lower_asset_register,
         "synvelis.source.register" => lower_source_register,
         "synvelis.source.set-state" => lower_source_set_state,
@@ -997,6 +1010,7 @@ pub(crate) fn op_name(op: &ProjectOp) -> &'static str {
         ProjectOp::RemoveMidiNote { .. } => "remove-midi-note",
         ProjectOp::SetMidiNoteVelocity { .. } => "set-midi-note-velocity",
         ProjectOp::MoveMidiNote { .. } => "move-midi-note",
+        ProjectOp::ResizeMidiNote { .. } => "resize-midi-note",
         ProjectOp::ImportMidiSmf { .. } => "import-midi-smf",
         ProjectOp::DetachClipSource { .. } => "detach-clip-source",
         ProjectOp::RegisterAsset { .. } => "register-asset",
@@ -1267,7 +1281,8 @@ pub(crate) fn op_facts(op: &ProjectOp, project: &Project) -> OpFacts {
             preconditions.push(cond("note-fields-valid", None, ""));
         }
         ProjectOp::SetMidiNoteVelocity { source_id, .. }
-        | ProjectOp::MoveMidiNote { source_id, .. } => {
+        | ProjectOp::MoveMidiNote { source_id, .. }
+        | ProjectOp::ResizeMidiNote { source_id, .. } => {
             read(ResourceRef::Source(*source_id));
             impacted.insert(ResourceRef::Source(*source_id), linked_clips(*source_id));
             preconditions.push(cond(

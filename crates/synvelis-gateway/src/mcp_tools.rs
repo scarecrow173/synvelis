@@ -50,6 +50,7 @@ const MIDI_EDIT_OPS: &[&str] = &[
     "synvelis.midi.note.remove",
     "synvelis.midi.note.set-velocity",
     "synvelis.midi.note.move",
+    "synvelis.midi.note.resize",
     "synvelis.midi.source.remove",
 ];
 

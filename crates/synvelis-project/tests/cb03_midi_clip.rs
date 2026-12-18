@@ -824,6 +824,56 @@ fn cb_midi_02_note_diff_matches_stable_lineage() {
     assert_eq!(changes.len(), 3, "exactly three note changes");
 }
 
+#[test]
+fn cb_midi_02_resize_preserves_lineage_and_is_one_undo_on_adopt() {
+    let mut c = controller();
+    let fx = midi_fixture(&mut c);
+    let scope = midi_scope(fx.clip);
+    let mut h = Fx::new(c);
+    let forked = h.fork(scope.clone());
+    let set = forked.variant_set;
+    let candidate = forked.candidate;
+    let note_id = fx.notes[1];
+    let before = h.controller.live().midi_sources[&fx.source].clone();
+    let resize = |len| ProjectOp::ResizeMidiNote {
+        source_id: fx.source,
+        note_id,
+        len: mt(len),
+    };
+    let rev = h.controller.live_revision();
+    for bad in [0, i64::MAX] {
+        assert!(matches!(
+            h.try_edit(set, candidate, resize(bad)),
+            Err(VariantError::Project(_))
+        ));
+    }
+    assert_eq!(h.controller.live_revision(), rev);
+    assert_eq!(h.candidate(set, candidate).midi_sources[&fx.source], before);
+
+    h.edit(set, candidate, resize(51));
+    let edited = h.candidate(set, candidate);
+    let mut expected = before.clone();
+    expected.notes.get_mut(&note_id).unwrap().len = mt(51);
+    assert_eq!(edited.midi_sources[&fx.source], expected);
+    assert_eq!(h.controller.live().midi_sources[&fx.source], before);
+    let cs = compare(h.controller.live(), &edited);
+    let changes = midi_note_changes(&cs);
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].object.stable_id, tagged(note_id));
+    assert_eq!(changes[0].kind, ChangeKind::Modified);
+    assert_eq!(changes[0].evidence.fields.len(), 1);
+    assert_eq!(changes[0].evidence.fields[0].field, "len");
+
+    let rev = h.controller.live_revision();
+    let receipt = h.adopt(set, candidate, &scope);
+    assert_eq!(receipt.after_revision.0, rev.0 + 1);
+    assert_eq!(h.controller.live().midi_sources[&fx.source], expected);
+    assert!(h.controller.undo().unwrap());
+    assert_eq!(h.controller.live().midi_sources[&fx.source], before);
+    assert!(h.controller.redo().unwrap());
+    assert_eq!(h.controller.live().midi_sources[&fx.source], expected);
+}
+
 /// A delete+add pair (different `NoteId`s) surfaces as `Removed` +
 /// `Added` — it never collapses into a `Modified` on the old id.
 #[test]
@@ -1424,9 +1474,9 @@ fn cb_midi_06_capabilities_match_enforcement() {
     assert_eq!(caps.note_move, ProcessingCapability::Supported);
     assert_eq!(caps.note_velocity, ProcessingCapability::Supported);
     assert_eq!(caps.note_remove, ProcessingCapability::Supported);
+    assert_eq!(caps.note_len, ProcessingCapability::Supported);
     for unsupported in [
         caps.note_key,
-        caps.note_len,
         caps.cc,
         caps.pitch_bend,
         caps.smf_backed_notes,
@@ -1564,6 +1614,11 @@ fn cb_midi_06_smf_backed_source_rejects_candidate_note_ops() {
             source_id: source,
             note_id: note,
             start: mt(5),
+        },
+        ProjectOp::ResizeMidiNote {
+            source_id: source,
+            note_id: note,
+            len: mt(33),
         },
         ProjectOp::RemoveMidiNote {
             source_id: source,
