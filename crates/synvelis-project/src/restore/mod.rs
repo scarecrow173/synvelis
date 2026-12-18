@@ -1016,6 +1016,9 @@ fn stable_id_counts(project: &Project) -> BTreeMap<String, u64> {
     bump("capture-stream", project.recording.streams.len());
     bump("capture-segment", project.recording.segments.len());
     bump("take", project.recording.takes.len());
+    if !project.recording.midi_takes.is_empty() {
+        bump("recorded-midi-take", project.recording.midi_takes.len());
+    }
     bump("applied-commit", project.recording.applied_commits.len());
     bump("applied-import", project.applied_imports.len());
     bump("take-group", project.comp.take_groups.len());

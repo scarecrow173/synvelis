@@ -531,6 +531,9 @@ fn raw_kind_map(project: &Project) -> BTreeMap<u128, BTreeSet<ObjectKind>> {
     for id in rec.takes.keys() {
         add(ObjectKind::Take, id.raw());
     }
+    for id in rec.midi_takes.keys() {
+        add(ObjectKind::RecordedMidiTake, id.raw());
+    }
     for id in project.applied_imports.keys() {
         add(ObjectKind::AppliedImport, id.raw());
     }

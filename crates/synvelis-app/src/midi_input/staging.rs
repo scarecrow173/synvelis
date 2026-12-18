@@ -11,8 +11,8 @@ use crate::SynvelisApp;
 pub(super) struct ActiveStage {
     pub(super) handle: LiveMidiInputHandle,
     pub(super) stage: MidiInputStage,
-    baseline: ProjectBaselineIdentity,
-    revision: ProjectRevision,
+    pub(super) baseline: ProjectBaselineIdentity,
+    pub(super) revision: ProjectRevision,
     epoch: ClockEpochId,
 }
 

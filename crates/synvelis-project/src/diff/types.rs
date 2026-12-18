@@ -209,6 +209,8 @@ pub enum ObjectKind {
     VariantBranch,
     /// An authored synchronous SMPTE SMF original, distinct from playable sources.
     SmpteSmfImport,
+    /// A native live MIDI take in the recording registry.
+    RecordedMidiTake,
 }
 
 impl ObjectKind {
@@ -243,6 +245,7 @@ impl ObjectKind {
             | Self::CaptureStream
             | Self::CaptureSegment
             | Self::Take
+            | Self::RecordedMidiTake
             | Self::AppliedCommit
             | Self::AppliedImport
             | Self::TrackMonitorDecl
