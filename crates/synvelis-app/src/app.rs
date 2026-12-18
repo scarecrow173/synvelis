@@ -15,12 +15,17 @@
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::{self, Write};
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use ruviform_io_file::{
+    Durability, FileErrorKind, PublishEffect, PublishFailureKind, PublishMode, PublishOptions,
+    StagedFile,
+};
 use ruviform_media_core::Rounding;
 use ruviform_observability::logging::{HealthSnapshot, LoggingHealth, SinkDegraded};
 use ruviform_observability::source::{
@@ -2496,8 +2501,9 @@ impl SynvelisApp {
     /// file through [`export_smf`] (TIM-02 app slice, synvelis#126).
     ///
     /// Read-only on the project: no mutation gate applies — the
-    /// source/document is only read and the SMF bytes are written
-    /// at this headless boundary. `params.format` (`"format0"`/
+    /// source/document is only read. The SMF is atomically published
+    /// at a new destination; an existing file is never replaced.
+    /// `params.format` (`"format0"`/
     /// `"format1"`) and `params.division` (PPQN `1..=32767`) are
     /// optional; omitted values default to the source's provenance
     /// document (or the source's own division / Format 0 when none
@@ -2509,7 +2515,8 @@ impl SynvelisApp {
     /// [`ErrorBody`] with `codes::INVALID_PARAMS` on malformed params
     /// or an [`SmfError`] rejection (`NotFound`/`Unsupported`/
     /// `Malformed`/`Overflow` — the kind rides in `details`);
-    /// `codes::SERVICE_ERROR` when the output file cannot be written.
+    /// `codes::SERVICE_ERROR` when publication fails, including an
+    /// occupied destination (`io_error.kind = "AlreadyExists"`).
     pub fn project_export_smf(&mut self, params: &Value) -> Result<Value, ErrorBody> {
         let source_id = SourceId::from_tagged(string_param(params, "source_id")?)
             .map_err(|e| invalid_params(format!("params.source_id: {e}")))?;
@@ -2553,7 +2560,8 @@ impl SynvelisApp {
         };
         let file = export_smf(project, &source_id, &SmfExportOptions { format, division })
             .map_err(|e| smf_error_body(&e))?;
-        fs::write(path, &file.bytes).map_err(|e| smf_io_body("write", path, &e))?;
+        publish_new_smf(Path::new(path), &file.bytes)
+            .map_err(|e| smf_io_body("write", path, &e))?;
         let report = &file.report;
         Ok(json!({
             "source_id": source_id.to_tagged(),
@@ -2938,6 +2946,56 @@ fn smf_error_body(error: &SmfError) -> ErrorBody {
         "smf_error": { "kind": kind, "offset": offset, "detail": detail },
     }));
     body
+}
+
+/// Stages beside the requested destination and publishes using the
+/// existing no-replace filesystem operation. A failed write only
+/// affects the owned stage; ambiguous publication is never retried.
+fn publish_new_smf(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut staged = StagedFile::create(path).map_err(|error| {
+        let fallback = match error.kind() {
+            FileErrorKind::InvalidInput => io::ErrorKind::InvalidInput,
+            FileErrorKind::Unsupported => io::ErrorKind::Unsupported,
+            _ => io::ErrorKind::Other,
+        };
+        let kind = std::error::Error::source(&error)
+            .and_then(|source| source.downcast_ref::<io::Error>())
+            .map(io::Error::kind)
+            // Exhaustion of private stage names is not a destination conflict.
+            .filter(|kind| *kind != io::ErrorKind::AlreadyExists)
+            .unwrap_or(fallback);
+        io::Error::new(kind, error)
+    })?;
+    staged.write_all(bytes)?;
+
+    match staged.seal().publish(PublishOptions::new(
+        PublishMode::CreateNew,
+        Durability::BestEffort,
+    )) {
+        Ok(mut receipt) => {
+            if let Some(handle) = receipt.take_recovery_handle() {
+                let _ = handle.cleanup();
+            }
+            Ok(())
+        }
+        Err(mut failure) => {
+            // Only the library's classified collision means definite
+            // no-replace; don't reinterpret an ambiguous OS error.
+            let kind = match failure.kind() {
+                PublishFailureKind::DestinationExists => io::ErrorKind::AlreadyExists,
+                PublishFailureKind::Unsupported => io::ErrorKind::Unsupported,
+                _ => io::ErrorKind::Other,
+            };
+            if matches!(
+                failure.effect(),
+                PublishEffect::NotPublished | PublishEffect::Published
+            ) && let Some(handle) = failure.take_recovery_handle()
+            {
+                let _ = handle.cleanup();
+            }
+            Err(io::Error::new(kind, failure.to_string()))
+        }
+    }
 }
 
 /// Maps an SMF file IO failure onto a wire [`ErrorBody`] — file

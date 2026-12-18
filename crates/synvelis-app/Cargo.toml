@@ -36,7 +36,7 @@ ruviform-plugin-host.workspace = true
 ruviform-plugin-vst3 = { workspace = true, features = ["host"] }
 ruviform-plugin-clap = { workspace = true, features = ["host"] }
 ruviform-ui.workspace = true
-ruviform-io-file = { workspace = true, optional = true }
+ruviform-io-file.workspace = true
 ruviform-observability = { workspace = true, features = ["logging"] }
 tracing.workspace = true
 ruviform-ui-gpui = { workspace = true, optional = true }
@@ -79,7 +79,6 @@ ruviform-midi-device.workspace = true
 # OS-window types enter the tree. Non-default so `cargo check
 # --workspace` stays headless.
 native = [
-  "dep:ruviform-io-file",
   "dep:ruviform-ui-gpui",
   "ruviform-ui-gpui/gpui",
   "dep:synvelis-theme",
