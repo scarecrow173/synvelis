@@ -11,7 +11,7 @@ use ruviform_io_file::{
 };
 use ruviform_io_wav::{WavEncoder, WavMuxer, WavOutputSpec};
 use ruviform_media_core::{MediaDuration, MediaTime, MediaTimestamp};
-use ruviform_media_io::{AudioFrame, Encoder, Error as MediaError, Frame, Muxer};
+use ruviform_media_io::{AudioFrame, Encoder, Error as MediaError, Frame, MediaSink, Muxer};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeSet, path::PathBuf};
 use synvelis_player::ProcessorHost;
@@ -245,19 +245,21 @@ pub fn export_stems(
     set.validate(snapshot, &mut request)?;
     match dispatch(snapshot, &request, &[], None, Target::Stems(set), job, host)? {
         Completed::Stems(result) => Ok(result),
-        Completed::Master(_) => Err(graph_failure("unexpected master receipt").into()),
+        Completed::Master(_) | Completed::Bounce(_) => {
+            Err(graph_failure("unexpected non-stem receipt").into())
+        }
     }
 }
 
-struct Output {
+pub(super) struct Output<S: MediaSink> {
     encoder: WavEncoder,
-    muxer: WavMuxer<StagedFile>,
+    muxer: WavMuxer<S>,
 }
 fn output_error(source: MediaError) -> RenderError {
     RenderError::Output { source }
 }
 
-impl Output {
+impl Output<StagedFile> {
     fn open(path: &std::path::Path, spec: &RenderSpec) -> Result<Self, RunStop> {
         let info = WavOutputSpec {
             sample_rate: spec.sample_rate,
@@ -271,6 +273,25 @@ impl Output {
         Ok(Self { encoder, muxer })
     }
 
+    fn seal(self, path: &std::path::Path) -> Result<SealedFile, RunStop> {
+        Ok(self.finish(|stage, error| io(stage, path, error))?.seal())
+    }
+}
+
+impl<S: MediaSink> Output<S> {
+    pub(super) fn memory(sink: S, spec: &RenderSpec) -> Result<Self, MediaError> {
+        let info = WavOutputSpec {
+            sample_rate: spec.sample_rate,
+            layout: spec.layout,
+            sample_format: SampleFormat::F32,
+        }
+        .stream_info();
+        Ok(Self {
+            encoder: WavEncoder::new(&info)?,
+            muxer: WavMuxer::new(sink, &[info])?,
+        })
+    }
+
     fn pump(&mut self) -> Result<(), MediaError> {
         while let Some(packet) = self.encoder.receive_packet()? {
             self.muxer.write_packet(packet)?;
@@ -278,24 +299,28 @@ impl Output {
         Ok(())
     }
 
-    fn seal(mut self, path: &std::path::Path) -> Result<SealedFile, RunStop> {
+    pub(super) fn finish(
+        mut self,
+        report: impl Fn(ExportStage, MediaError) -> RunStop,
+    ) -> Result<S, RunStop> {
         self.encoder
             .drain()
-            .map_err(|e| io(ExportStage::Drain, path, e))?;
-        self.pump().map_err(|e| io(ExportStage::Output, path, e))?;
+            .map_err(|e| report(ExportStage::Drain, e))?;
+        self.pump().map_err(|e| report(ExportStage::Output, e))?;
         self.muxer
             .finalize()
-            .map_err(|e| io(ExportStage::Finalize, path, e))?;
-        Ok(self.muxer.into_sink().seal())
+            .map_err(|e| report(ExportStage::Finalize, e))?;
+        Ok(self.muxer.into_sink())
     }
 }
 
-struct Group<'a> {
-    common: &'a RenderSpec,
-    outputs: Vec<Output>,
+pub(super) struct Group<'a, S: MediaSink> {
+    pub(super) common: &'a RenderSpec,
+    pub(super) outputs: Vec<Output<S>>,
+    pub(super) first_tap_pcm: Option<Vec<Vec<f32>>>,
 }
 
-impl TapSink for Group<'_> {
+impl<S: MediaSink> TapSink for Group<'_, S> {
     fn write_group(
         &mut self,
         start: MediaTime,
@@ -307,7 +332,7 @@ impl TapSink for Group<'_> {
                 detail: "missing stem".into(),
             });
         }
-        for (output, view) in self.outputs.iter_mut().zip(planes) {
+        for (index, (output, view)) in self.outputs.iter_mut().zip(planes).enumerate() {
             let mut buffer = AudioBuffer::new(BufferSpec {
                 layout: self.common.layout,
                 frames: frames as usize,
@@ -326,6 +351,11 @@ impl TapSink for Group<'_> {
                     });
                 }
                 dst.copy_from_slice(src);
+                if index == 0
+                    && let Some(pcm) = &mut self.first_tap_pcm
+                {
+                    pcm[channel].extend_from_slice(src);
+                }
             }
             let mut frame = AudioFrame::new(buffer, MediaTimestamp::derived(start));
             frame.set_duration(Some(MediaDuration::new(
@@ -353,47 +383,17 @@ pub(super) fn deliver(
     if set.items.len() != ports.len() {
         return Err(graph_failure("missing boundary"));
     }
-    let taps: Vec<_> = ports
-        .iter()
-        .map(|port| TapSpec {
-            port: *port,
-            layout: common.layout,
-        })
-        .collect();
-    let spec = TapRenderSpec {
-        sample_rate: common.sample_rate,
-        range_start: common.range_start,
-        range_end: common.range_end,
-        tail: common.tail,
-        job_start: common.job_start,
-        job_end: common.job_end,
-        block_frames: request.max_block,
-        scratch_budget: 128 * 1024 * 1024,
-        taps: &taps,
-    };
     let outputs = set
         .items
         .iter()
         .map(|s| Output::open(&s.path, common))
         .collect::<Result<Vec<_>, _>>()?;
-    let mut group = Group { common, outputs };
-    let frames =
-        render_taps(prepared, &spec, &mut SilentFeeder, &mut group, &job.cancel).map_err(|e| {
-            match e {
-                RenderError::Cancelled { phase } => RunStop::Cancelled { phase },
-                other => failed(stage_of(&other), other),
-            }
-        })?;
-    let facts = OutputFacts {
-        sample_rate: spec.sample_rate,
-        layout: common.layout,
-        frames_emitted: frames,
-        range_start: spec.range_start,
-        range_end_with_tail: spec
-            .range_start
-            .checked_add(frames)
-            .ok_or_else(|| graph_failure("frame count overflow"))?,
+    let mut group = Group {
+        common,
+        outputs,
+        first_tap_pcm: None,
     };
+    let facts = render_group(prepared, &mut group, ports, request, job)?;
     let mut sealed = Vec::with_capacity(ports.len());
     for (stem, output) in set.items.into_iter().zip(group.outputs) {
         if job.cancel.is_cancelled() {
@@ -432,5 +432,52 @@ pub(super) fn deliver(
         };
         outcomes.push((strip, path, status, digest));
     }
-    Ok(Delivery { frames, outcomes })
+    Ok(Delivery {
+        frames: facts.frames_emitted,
+        outcomes,
+    })
+}
+
+pub(super) fn render_group<S: MediaSink>(
+    prepared: PreparedRender,
+    group: &mut Group<'_, S>,
+    ports: &[PortId],
+    request: &ExportRequest,
+    job: &ExportJob,
+) -> Result<OutputFacts, RunStop> {
+    let common = group.common;
+    let taps: Vec<_> = ports
+        .iter()
+        .map(|port| TapSpec {
+            port: *port,
+            layout: common.layout,
+        })
+        .collect();
+    let spec = TapRenderSpec {
+        sample_rate: common.sample_rate,
+        range_start: common.range_start,
+        range_end: common.range_end,
+        tail: common.tail,
+        job_start: common.job_start,
+        job_end: common.job_end,
+        block_frames: request.max_block,
+        scratch_budget: 128 * 1024 * 1024,
+        taps: &taps,
+    };
+    let frames = render_taps(prepared, &spec, &mut SilentFeeder, group, &job.cancel).map_err(
+        |e| match e {
+            RenderError::Cancelled { phase } => RunStop::Cancelled { phase },
+            other => failed(stage_of(&other), other),
+        },
+    )?;
+    Ok(OutputFacts {
+        sample_rate: spec.sample_rate,
+        layout: common.layout,
+        frames_emitted: frames,
+        range_start: spec.range_start,
+        range_end_with_tail: spec
+            .range_start
+            .checked_add(frames)
+            .ok_or_else(|| graph_failure("frame count overflow"))?,
+    })
 }

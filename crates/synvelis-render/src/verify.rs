@@ -208,6 +208,14 @@ pub(crate) fn check_freeze_snapshot(
     facts: &OutputFacts,
     expected: &[Vec<f32>],
 ) -> Result<(), MediaError> {
+    check_f32_wav(bytes, facts, expected)
+}
+
+pub(crate) fn check_f32_wav(
+    bytes: impl AsRef<[u8]> + Send + Sync + 'static,
+    facts: &OutputFacts,
+    expected: &[Vec<f32>],
+) -> Result<(), MediaError> {
     use ruviform_audio_core::SampleFormat;
     use ruviform_media_io::{CodecFormat, CodecId, ContainerFormat};
 
@@ -225,7 +233,7 @@ pub(crate) fn check_freeze_snapshot(
             || native.sample_rate != facts.sample_rate
             || native.layout.channels() != facts.layout.channels()
         {
-            return Err(invalid("unexpected staged freeze WAV wire format"));
+            return Err(invalid("unexpected staged WAV wire format"));
         }
         decode_borrowed(
             &mut demuxer,
@@ -238,13 +246,13 @@ pub(crate) fn check_freeze_snapshot(
     let actual = decoded
         .planes
         .as_deref()
-        .ok_or_else(|| invalid("missing decoded freeze PCM"))?;
+        .ok_or_else(|| invalid("missing decoded staged PCM"))?;
     if actual.len() != expected.len()
         || !actual.iter().zip(expected).all(|(a, b)| {
             a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits())
         })
     {
-        return Err(invalid("staged freeze PCM bit comparison failed"));
+        return Err(invalid("staged PCM bit comparison failed"));
     }
     Ok(())
 }
