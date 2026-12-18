@@ -100,7 +100,8 @@ pub mod raw_asset_roots;
 /// v20 adds authored absolute-time `RandomHoldV1` modulation sources.
 /// v21 adds authored, non-playable SMPTE SMF original references.
 /// v22 adds bounded, stamp-preserving live MIDI Takes (#1133).
-pub const SCHEMA_VERSION: u32 = 22;
+/// v23 adds full-length SMPTE clips in the normal arrangement lane order.
+pub const SCHEMA_VERSION: u32 = 23;
 
 /// Versioned snapshot wrapper. Unknown fields are rejected on load so a
 /// newer format fails loudly instead of being silently degraded.

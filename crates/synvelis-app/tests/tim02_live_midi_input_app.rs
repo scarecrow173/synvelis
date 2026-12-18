@@ -846,8 +846,8 @@ fn live_midi_capture_finalizes_once_and_roundtrips_the_take() {
         .unwrap();
     let serialized: serde_json::Value =
         serde_json::from_slice(&store.read_snapshot(&saved.head).unwrap()).unwrap();
-    assert_eq!(SCHEMA_VERSION, 22);
-    assert_eq!(serialized["schema_version"], 22);
+    assert_eq!(SCHEMA_VERSION, 23);
+    assert_eq!(serialized["schema_version"], SCHEMA_VERSION);
 
     let store = DirectoryBundleStore::open_existing(&bundle).unwrap();
     let mut reopened = fixture();

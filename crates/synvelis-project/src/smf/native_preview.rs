@@ -303,18 +303,7 @@ impl<'a> NativeSmfPreview<'a> {
             .ok_or(NativeSmfError::MetricalPlacementUnsupported)?;
         let native_end = MidiTick::new(tick.ok_or(NativeSmfError::EmptyPlacement)?)
             .map_err(NativeSmfError::Project)?;
-        if native_end.value() == 0 {
-            return Err(NativeSmfError::EmptyPlacement);
-        }
-        let duration = smpte_elapsed(smpte, native_end)?;
-        Ok(NativeSmfPlacement {
-            selection,
-            native_end,
-            placement: ClipPlacement {
-                anchor: TimeAnchor::Absolute(anchor),
-                extent: ClipExtent::Absolute(duration),
-            },
-        })
+        exact_smpte_placement(smpte, selection, native_end, anchor)
     }
 
     /// Build an exact, read-only event timing plan for the chosen SMPTE sequence(s).
@@ -415,6 +404,25 @@ impl<'a> NativeSmfPreview<'a> {
             }
         })
     }
+}
+
+pub(super) fn exact_smpte_placement(
+    division: SmpteDivision,
+    selection: NativeSmfSelection,
+    native_end: MidiTick,
+    anchor: MediaTimeValue,
+) -> Result<NativeSmfPlacement, NativeSmfError> {
+    if native_end == MidiTick::ZERO {
+        return Err(NativeSmfError::EmptyPlacement);
+    }
+    Ok(NativeSmfPlacement {
+        selection,
+        native_end,
+        placement: ClipPlacement {
+            anchor: TimeAnchor::Absolute(anchor),
+            extent: ClipExtent::Absolute(smpte_elapsed(division, native_end)?),
+        },
+    })
 }
 
 fn smpte_elapsed(smpte: SmpteDivision, tick: MidiTick) -> Result<MediaDuration, NativeSmfError> {

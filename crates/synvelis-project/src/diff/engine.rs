@@ -475,6 +475,9 @@ fn add_media_kind_ids(project: &Project, mut add: impl FnMut(ObjectKind, u128)) 
     for id in project.smpte_smf_imports.keys() {
         add(ObjectKind::SmpteSmfImport, id.raw());
     }
+    for id in project.smpte_smf_clips.keys() {
+        add(ObjectKind::SmpteSmfClip, id.raw());
+    }
     for id in project.sources.keys() {
         add(ObjectKind::MediaSource, id.raw());
     }

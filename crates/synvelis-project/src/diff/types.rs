@@ -211,6 +211,8 @@ pub enum ObjectKind {
     SmpteSmfImport,
     /// A native live MIDI take in the recording registry.
     RecordedMidiTake,
+    /// A full-length native SMPTE clip in the existing lane order.
+    SmpteSmfClip,
 }
 
 impl ObjectKind {
@@ -219,7 +221,9 @@ impl ObjectKind {
     pub const fn domain(self) -> ComparisonDomain {
         match self {
             Self::Project => ComparisonDomain::Project,
-            Self::Track | Self::Lane | Self::Clip | Self::Note => ComparisonDomain::Arrangement,
+            Self::Track | Self::Lane | Self::Clip | Self::Note | Self::SmpteSmfClip => {
+                ComparisonDomain::Arrangement
+            }
             Self::Asset
             | Self::MediaSource
             | Self::MidiSource
@@ -580,7 +584,8 @@ pub struct ComparisonSpec {
 /// v6 includes authored cue identities, bounds and provenance in Project.
 /// v7 adds the ordered reference picture and immutable stream pins.
 /// v8 includes authored SMPTE SMF original references in the media domain.
-pub const DIFF_POLICY_VERSION: u32 = 8;
+/// v9 includes native SMPTE lane clips in the arrangement domain.
+pub const DIFF_POLICY_VERSION: u32 = 9;
 
 impl ComparisonSpec {
     /// A spec comparing `before` → `after` over all domains.

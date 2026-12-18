@@ -103,6 +103,10 @@ const STEPS: &[MigrationStep] = &[
         from: 21,
         migrate: migrate_v21_midi_takes,
     },
+    MigrationStep {
+        from: 22,
+        migrate: migrate_v22_smpte_clips,
+    },
 ];
 
 /// Runs the ordered ladder from `version` to [`SCHEMA_VERSION`].
@@ -614,6 +618,15 @@ fn migrate_v21_midi_takes(project: Project) -> Result<Project, Error> {
     if !project.recording.midi_takes.is_empty() {
         return Err(Error::Validation(
             "live MIDI Takes require schema v22".into(),
+        ));
+    }
+    Ok(project)
+}
+
+fn migrate_v22_smpte_clips(project: Project) -> Result<Project, Error> {
+    if !project.smpte_smf_clips.is_empty() {
+        return Err(Error::Validation(
+            "SMPTE SMF lane clips require schema v23".into(),
         ));
     }
     Ok(project)
