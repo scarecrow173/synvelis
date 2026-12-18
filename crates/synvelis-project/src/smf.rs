@@ -39,6 +39,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     error::Error,
     id::SourceId,
+    midi::MidiSource,
     midi_comp::{MidiControllerEvent, MidiControllerKind},
     project::Project,
     time::MidiTick,
@@ -554,7 +555,8 @@ pub enum SmfError {
     },
     /// Well-formed SMF outside the supported subset (Format 2,
     /// SMPTE division, MIDI 2.0/MPE markers) or an export parameter
-    /// outside the SMF domain.
+    /// outside the SMF domain or unable to preserve a positive note
+    /// duration at the requested division.
     Unsupported {
         /// What was unsupported.
         detail: String,
@@ -1189,6 +1191,71 @@ fn emit_rank(kind: &SmfEventKind) -> u8 {
     }
 }
 
+fn rescale_tick_half_up(tick: i64, from_div: u32, to_div: u32) -> Result<(i64, i128), SmfError> {
+    let numerator = i128::from(tick) * i128::from(to_div);
+    let denominator = i128::from(from_div);
+    let rounded = (2 * numerator + denominator) / (2 * denominator);
+    let tick_out = i64::try_from(rounded).map_err(|_| {
+        overflow(format!(
+            "tick {tick} at division {from_div}→{to_div} exceeds i64"
+        ))
+    })?;
+    Ok((tick_out, numerator))
+}
+
+/// A positive source note must still occupy a positive output range.
+/// Otherwise canonical `NoteOff`-before-`NoteOn` ordering could emit an
+/// unclosed note, or a receiver could silently discard the zero-length pair.
+fn ensure_representable_note(
+    start: i64,
+    end: i64,
+    from_div: u32,
+    to_div: u32,
+) -> Result<(), SmfError> {
+    if to_div < from_div {
+        let (start_tick, _) = rescale_tick_half_up(start, from_div, to_div)?;
+        let (end_tick, _) = rescale_tick_half_up(end, from_div, to_div)?;
+        if start_tick == end_tick {
+            return Err(unsupported(format!(
+                "positive SMF note [{start}, {end}) at division {from_div} collapses to tick {start_tick} at division {to_div}"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Validate the paired notes before converting and ordering their wire events.
+fn ensure_representable_note_ranges(
+    doc: Option<&SmfDocument>,
+    source: &MidiSource,
+    from_div: u32,
+    to_div: u32,
+) -> Result<(), SmfError> {
+    if to_div >= from_div {
+        return Ok(());
+    }
+    let ensure = |start: MidiTick, len: MidiTick| {
+        let start = start.value();
+        let end = start
+            .checked_add(len.value())
+            .ok_or_else(|| overflow("smf note end overflows while converting its division"))?;
+        ensure_representable_note(start, end, from_div, to_div)
+    };
+    if let Some(doc) = doc {
+        let notes = doc
+            .paired_notes()
+            .map_err(|error| malformed(0, format!("smf document failed note pairing: {error}")))?;
+        for note in notes {
+            ensure(note.start, note.len)?;
+        }
+    } else {
+        for note in source.notes.values() {
+            ensure(note.start, note.len)?;
+        }
+    }
+    Ok(())
+}
+
 /// Converts one source tick to the target division with round-half-up
 /// and reports exactness + absolute error.
 fn convert_tick(
@@ -1198,14 +1265,8 @@ fn convert_tick(
     report: &mut SmfConversionReport,
 ) -> Result<i64, SmfError> {
     report.event_count += 1;
-    let num = i128::from(tick) * i128::from(to_div);
+    let (out, num) = rescale_tick_half_up(tick, from_div, to_div)?;
     let den = i128::from(from_div);
-    let rounded = (2 * num + den) / (2 * den);
-    let out = i64::try_from(rounded).map_err(|_| {
-        overflow(format!(
-            "tick {tick} at division {from_div}→{to_div} exceeds i64"
-        ))
-    })?;
     let rem = num % den;
     if rem == 0 {
         report.exact_count += 1;
@@ -1243,7 +1304,8 @@ fn midi_tick(v: i64) -> Result<MidiTick, Error> {
 ///
 /// # Errors
 /// [`SmfError::NotFound`] when `source_id` is not a MIDI source,
-/// [`SmfError::Unsupported`] for out-of-domain parameters,
+/// [`SmfError::Unsupported`] for out-of-domain parameters or a
+/// division conversion that collapses a positive note's duration,
 /// [`SmfError::Malformed`]/[`SmfError::Overflow`] for unrepresentable
 /// source data.
 pub fn export_smf(
@@ -1265,7 +1327,8 @@ pub fn export_smf(
 
     // (source tick, kind, track, seq) items awaiting conversion.
     let mut items: Vec<EmitItem> = Vec::new();
-    let from_div = if let Some(doc) = project.smf_documents.get(source_id) {
+    let doc = project.smf_documents.get(source_id);
+    let from_div = if let Some(doc) = doc {
         // Fail closed on a hand-built divergent project: the
         // document must satisfy its own domain contract before its
         // fields are trusted as wire bytes.
@@ -1342,6 +1405,8 @@ pub fn export_smf(
         return Err(malformed(0, "source division is zero"));
     }
 
+    ensure_representable_note_ranges(doc, source, from_div, options.division)?;
+
     // Convert every item tick into the target division, then shape
     // tracks per format.
     let mut converted: Vec<EmitItem> = Vec::with_capacity(items.len());
@@ -1349,7 +1414,6 @@ pub fn export_smf(
         let tick = convert_tick(item.tick, from_div, options.division, &mut report)?;
         converted.push(EmitItem { tick, ..item });
     }
-    let doc = project.smf_documents.get(source_id);
     let out_tracks = shape_tracks(options.format, doc.map(|d| d.tracks.len()), converted);
 
     let bytes = encode_smf(
