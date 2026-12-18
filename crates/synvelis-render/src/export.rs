@@ -14,7 +14,7 @@ use synvelis_player::routing_lower::{
     GainProcessor, SemanticNodeRole, SemanticOutput, StripProcessor, engine_format,
     lower_semantic_taps,
 };
-use synvelis_player::{ProcessorConnectRequest, ProcessorHost};
+use synvelis_player::{PluginHostProcessors, ProcessorConnectRequest, ProcessorHost};
 use synvelis_project::{
     BuildBudget, BuildMode, LOWERING_POLICY_VERSION, RoutingBuildKey, RoutingFault,
     RuntimeClockEpochRef, RuntimeInstanceId, SourceId, port_capability_generation,
@@ -22,8 +22,8 @@ use synvelis_project::{
 };
 
 use ruviform_audio::render::{
-    PreparedRender, RenderError, RenderOutput, RenderSpec, RenderTransport, SilentFeeder,
-    StagedCommand, TailSpec, render,
+    OutputFacts, PreparedRender, RenderError, RenderOutput, RenderSpec, RenderTransport,
+    SilentFeeder, StagedCommand, TailSpec, render,
 };
 use ruviform_audio::typed::{
     CompilerConfig, FactoryError, GraphProcessor, InstalledInfo, NodeEvent, OfflineRenderSupport,
@@ -213,6 +213,7 @@ fn export_delivery_inner(
         OutputSetup {
             hooks: OutputHooks::default(),
             delivery: Some(delivery.clone()),
+            tail_gate: None,
         },
         job,
         None,
@@ -229,15 +230,70 @@ fn export_delivery_inner(
     }
 }
 
+mod tail_gate;
+
+use tail_gate::{ConnectedL1, TailGate};
+pub use tail_gate::{L1TailExportCapture, L1TailExportError};
+
+/// Explicit single-processor L1 master export with a live tail gate.
+///
+/// The actual offline host's Activated callback must collect the observation
+/// in `capture` with the offline build runtime sentinel and connection
+/// generation. The opaque RF owner, not those numeric tags, proves instance
+/// identity. This entry never discovers a runner, accepts an output-hook
+/// substitute, grants Exact-cache eligibility or changes the normal exporter.
+/// It uses the normal sealed readback and only publishes after the same
+/// live control owner acknowledges Stop and revalidates the full proof.
+///
+/// Only a Known tail, one attested L1 processor and no local inserts are
+/// supported. This bounded proof expires after 60 seconds.
+#[must_use]
+pub fn export_master_with_l1_tail(
+    snapshot: &RenderSnapshot,
+    request: &ExportRequest,
+    event_programs: &[OfflineTransportEventProgram],
+    capture: L1TailExportCapture,
+    job: &ExportJob,
+    host: &mut PluginHostProcessors,
+) -> ExportOutcome {
+    if !matches!(request.tail, Some(TailPolicy::Known(_))) || !request.inserts.is_empty() {
+        return failed(
+            ExportStage::Preflight,
+            ExportError::L1Tail(L1TailExportError::UnsupportedShape),
+        )
+        .into_export_outcome();
+    }
+    let control = host.host();
+    let setup = OutputSetup {
+        hooks: OutputHooks::default(),
+        delivery: None,
+        tail_gate: Some(TailGate {
+            capture,
+            host: control,
+        }),
+    };
+    export_outcome(run(
+        snapshot,
+        request,
+        event_programs,
+        None,
+        setup,
+        job,
+        Some(host),
+    ))
+}
+
 struct OutputSetup {
     hooks: OutputHooks,
     delivery: Option<Delivery>,
+    tail_gate: Option<TailGate>,
 }
 impl From<OutputHooks> for OutputSetup {
     fn from(hooks: OutputHooks) -> Self {
         Self {
             hooks,
             delivery: None,
+            tail_gate: None,
         }
     }
 }
@@ -1144,8 +1200,47 @@ fn dispatch(
         }
     }
 
+    let armed_tail = match &mode {
+        Target::Master(OutputSetup {
+            tail_gate: Some(gate),
+            ..
+        }) => {
+            let refuse = |error| failed(ExportStage::Preflight, ExportError::L1Tail(error));
+            let [(processor, _, _, Some(handle), Some(attestation))] = held.as_slice() else {
+                return Err(refuse(L1TailExportError::UnsupportedShape));
+            };
+            let Some(synvelis_project::ProcessorBinding::Resolved(plugin)) = snapshot
+                .project
+                .routing
+                .processors
+                .get(processor)
+                .map(|entry| &entry.binding)
+            else {
+                return Err(refuse(L1TailExportError::BindingMismatch));
+            };
+            Some(
+                gate.admit(
+                    &ConnectedL1 {
+                        runtime: key.runtime_instance,
+                        generation: OFFLINE_GENERATION,
+                        processor: *processor,
+                        handle: *handle,
+                        plugin,
+                        format: graph_format,
+                        attestation,
+                    },
+                    tail.frames(),
+                )
+                .map_err(refuse)?,
+            )
+        }
+        _ => None,
+    };
+
     // ---- staged output + verify/publish --------------------------------
-    let OutputSetup { hooks, delivery } = match mode {
+    let OutputSetup {
+        hooks, delivery, ..
+    } = match mode {
         Target::Master(setup) => setup,
         Target::Stems(set) => {
             return stems::deliver(set, prepared, &spec, &tap_ports, request, job)
@@ -1223,6 +1318,19 @@ fn dispatch(
             },
         )
     })?;
+    let mut tail_failure = None;
+    // RF calls this synchronously after the last processed block and sealing.
+    // The public guarded entry has no replacement verify/publish hook.
+    let verify_before_publish = |sealed: &mut SealedFile, facts: &OutputFacts| {
+        verify_fn(sealed, facts)?;
+        if let Some(armed) = armed_tail
+            && let Err(error) = armed.verify()
+        {
+            tail_failure = Some(error);
+            return Err(MediaError::from_kind(ErrorKind::InvalidData));
+        }
+        Ok(())
+    };
     let output = RenderOutput {
         staged,
         make_muxer,
@@ -1239,7 +1347,7 @@ fn dispatch(
             },
             Durability::FileSync,
         ),
-        verify: Some(verify_fn),
+        verify: Some(verify_before_publish),
         publish: publish_fn,
     };
 
@@ -1297,6 +1405,9 @@ fn dispatch(
             })))
         }
         Err(RenderError::Cancelled { phase }) => Err(RunStop::Cancelled { phase }),
-        Err(e) => Err(failed(stage_of(&e), e)),
+        Err(e) => match tail_failure {
+            Some(error) => Err(failed(ExportStage::Verify, ExportError::L1Tail(error))),
+            None => Err(failed(stage_of(&e), e)),
+        },
     }
 }

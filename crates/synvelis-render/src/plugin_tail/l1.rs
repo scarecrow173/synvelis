@@ -12,7 +12,9 @@ use ruviform_plugin_core::{
 use ruviform_plugin_host::{HostCommand, HostReply, L1TailObservation, PluginHost};
 use synvelis_project::ContentDigest;
 
-use super::{FinitePluginTail, PluginTailBinding, PluginTailError, PluginTailProof};
+use super::{
+    FinitePluginTail, PluginTailBinding, PluginTailError, PluginTailKind, PluginTailProof,
+};
 
 /// Refusal to issue or revalidate live L1 tail evidence.
 #[non_exhaustive]
@@ -109,6 +111,23 @@ impl L1PluginTailProof {
         }
         // Waiting for the control reply may itself cross the deadline.
         self.require_fresh_finite(live, max_age)
+    }
+
+    pub(crate) fn observed_kind(&self) -> PluginTailKind {
+        self.proof.observed_kind()
+    }
+
+    // Metadata only: unlike the tail query, provenance is available while
+    // processing. Authenticate the handle before a terminal stop can touch it.
+    pub(crate) fn require_same_owner(
+        &self,
+        host: &mut PluginHost,
+        handle: ruviform_plugin_core::PluginHandle,
+    ) -> Result<(), L1PluginTailError> {
+        match host.execute(HostCommand::QueryProvenance { handle })? {
+            HostReply::Provenance { provenance } if *provenance == self.provenance => Ok(()),
+            _ => Err(L1PluginTailError::BindingMismatch),
+        }
     }
 
     fn require_fresh_finite(

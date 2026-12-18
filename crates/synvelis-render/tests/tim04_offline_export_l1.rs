@@ -742,6 +742,58 @@ fn execute_full_export(
     export_with_host_and_event_programs(snapshot, request, programs, hooks, &ExportJob::new(), host)
 }
 
+fn fixture_attestation(
+    format: Format,
+    cfg: &AttachConfig,
+    artifact_sha: &str,
+    initial_state: &[u8],
+    runtime_digest: &str,
+    instance_token: String,
+) -> OfflineRenderAttestation {
+    let d = descriptor(format);
+    let scope = OfflineRenderScope {
+        plugin_id: d.id.into(),
+        plugin_version: d.version.into(),
+        artifact: OfflinePluginArtifact::BinarySha256(artifact_sha.to_owned()),
+        abi: format.abi(),
+        host_mode: OfflineHostMode::L1,
+        adapter_revision: format.adapter_revision().into(),
+        buses: cfg.buses.clone(),
+        port_format: cfg.port_format,
+        bounds: cfg.bounds,
+        process_config: cfg.process_config,
+        frame_base: cfg.frame_base,
+        policy: cfg.policy,
+        budget: cfg.budget,
+        live_input: false,
+        latency_frames: PLUGIN_LATENCY,
+        capture: OfflineRenderCaptureScope {
+            capability: StateCaptureAgreementCapability::Declared,
+            mode: OfflineCaptureMode::Agreed,
+            provenance: OfflineCaptureProvenance::VerifiedAgreement,
+            lifecycle_boundary: LifecycleState::Activated,
+            initial_state_source: OfflineInitialStateSource::CoordinatedCapture,
+        },
+        initial_state_sha256: sha256_hex(initial_state),
+        transport_program_sha256: runtime_digest.to_owned(),
+        tail: TailSpec::Known(TAIL),
+    };
+    let evidence = OfflineRenderEvidenceRef {
+        artifact: format!(
+            "evidence/sv764/tim04-offline-export-l1.jsonl#{}-full-export",
+            format.label()
+        ),
+        oracle: "sv764-stateful-full-export-pcm-v1".into(),
+        capture: OfflineRenderCaptureEvidence {
+            token_outcome: OfflineCaptureTokenOutcome::ExactEchoConsumed,
+            save_state_oracle_byte_identical: Some(true),
+        },
+    };
+    OfflineRenderAttestation::verified(scope, evidence)
+        .unwrap()
+        .bind_instance(instance_token)
+}
+
 fn measure_full_export(format: Format) {
     let root = Scratch::new(format.label());
     let d = descriptor(format);
@@ -780,47 +832,9 @@ fn measure_full_export(format: Format) {
                 cfg.frame_base,
                 digest_plan.as_ref(),
             );
-            let scope = OfflineRenderScope {
-                plugin_id: d.id.into(),
-                plugin_version: d.version.into(),
-                artifact: OfflinePluginArtifact::BinarySha256(artifact_for_scope.clone()),
-                abi: format.abi(),
-                host_mode: OfflineHostMode::L1,
-                adapter_revision: format.adapter_revision().into(),
-                buses: cfg.buses.clone(),
-                port_format: cfg.port_format,
-                bounds: cfg.bounds,
-                process_config: cfg.process_config,
-                frame_base: cfg.frame_base,
-                policy: cfg.policy,
-                budget: cfg.budget,
-                live_input: false,
-                latency_frames: PLUGIN_LATENCY,
-                capture: OfflineRenderCaptureScope {
-                    capability: StateCaptureAgreementCapability::Declared,
-                    mode: OfflineCaptureMode::Agreed,
-                    provenance: OfflineCaptureProvenance::VerifiedAgreement,
-                    lifecycle_boundary: LifecycleState::Activated,
-                    initial_state_source: OfflineInitialStateSource::CoordinatedCapture,
-                },
-                initial_state_sha256: sha256_hex(&initial_state),
-                transport_program_sha256: runtime_digest.clone(),
-                tail: TailSpec::Known(TAIL),
-            };
-            let evidence = OfflineRenderEvidenceRef {
-                artifact: format!(
-                    "evidence/sv764/tim04-offline-export-l1.jsonl#{}-full-export",
-                    format.label()
-                ),
-                oracle: "sv764-stateful-full-export-pcm-v1".into(),
-                capture: OfflineRenderCaptureEvidence {
-                    token_outcome: OfflineCaptureTokenOutcome::ExactEchoConsumed,
-                    save_state_oracle_byte_identical: Some(true),
-                },
-            };
-            let attestation = OfflineRenderAttestation::verified(scope, evidence)
-                .unwrap()
-                .bind_instance(instance.token);
+            let attestation = fixture_attestation(
+                format, cfg, &artifact_for_scope, &initial_state, &runtime_digest, instance.token,
+            );
             *measurement_slot.borrow_mut() = Some(json!({
                 "attestation_issued": true,
                 "runtime_transport_program_sha256": runtime_digest,
@@ -851,3 +865,7 @@ fn vst3_stateful_full_export_matches_independent_pcm_oracle() {
 fn clap_stateful_full_export_matches_independent_pcm_oracle() {
     measure_full_export(Format::Clap);
 }
+
+#[cfg(target_os = "linux")]
+#[path = "tim04_offline_export_l1/tail_gate.rs"]
+mod tail_gate;

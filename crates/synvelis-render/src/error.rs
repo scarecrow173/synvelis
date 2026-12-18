@@ -268,6 +268,8 @@ pub enum ExportError {
     /// The sequential driver failed — one `RenderError` variant per
     /// ruviform pipeline stage.
     Render(RenderError),
+    /// Refused by the live L1 master tail admission or final evidence gate.
+    L1Tail(crate::export::L1TailExportError),
     /// Staging or scratch I/O failed before the driver ran.
     Io {
         /// Underlying diagnostic.
@@ -282,6 +284,7 @@ impl fmt::Display for ExportError {
             Self::Resolve(e) => write!(f, "source resolution failed: {e}"),
             Self::Graph { detail } => write!(f, "graph validation failed: {detail}"),
             Self::Render(e) => write!(f, "{e}"),
+            Self::L1Tail(e) => write!(f, "{e}"),
             Self::Io { detail } => write!(f, "I/O failure: {detail}"),
         }
     }
@@ -293,6 +296,7 @@ impl std::error::Error for ExportError {
             Self::Preflight(e) => Some(e),
             Self::Resolve(e) => Some(e),
             Self::Render(e) => Some(e),
+            Self::L1Tail(e) => Some(e),
             _ => None,
         }
     }
