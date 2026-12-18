@@ -37,9 +37,10 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Weak};
 
-use ruviform_audio_plugin_bridge::{FrameBaseMismatch, PluginNodeControl};
+use ruviform_audio_plugin_bridge::{FrameBaseMismatch, NodeStatus, PluginNodeControl};
 use ruviform_graph::NodeId;
 use ruviform_media_core::{MediaTime, TimeBase, TransportPlan};
 use ruviform_plugin_core::{
@@ -61,9 +62,8 @@ use crate::dispatch::{DispatchError, ParamDispatch};
 /// `PluginRef` (descriptor, version or `capability_revision` drift)
 /// is a different authored identity and mints a new id, so a binding
 /// record pinned to an old plugin identity is structurally stale.
-/// Staleness across generations is still detected by the
-/// capability/graph generation pins — the instance id alone no longer
-/// rotates per attach.
+/// Staleness is detected by the capability/graph pins and the live
+/// binding-session scope. This authored id does not rotate per attach.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct StablePluginInstanceId(u64);
 
@@ -91,10 +91,24 @@ impl StablePluginInstanceId {
 /// value obtained anywhere else must pass [`Self::check_frame_base`]
 /// before use. Clock epoch, transport generation and plan generation
 /// are independent axes and do not mutate this context.
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[derive(Copy, Clone, Debug)]
 pub struct AttachClockContext {
     frame_base: TimeBase,
+    // A record must stay a comparable value without retaining an audio
+    // node or changing the public record's fields. This is a session-local
+    // correlation tag, not an ABI token or proof of live host ownership.
+    binding_scope: u64,
 }
+
+impl PartialEq for AttachClockContext {
+    fn eq(&self, other: &Self) -> bool {
+        self.frame_base == other.frame_base
+    }
+}
+
+impl Eq for AttachClockContext {}
+
+static NEXT_BINDING_SCOPE: AtomicU64 = AtomicU64::new(1);
 
 impl AttachClockContext {
     /// Mints the verified context from the node's attach-time frame
@@ -103,6 +117,17 @@ impl AttachClockContext {
     pub fn of(control: &PluginNodeControl) -> Self {
         Self {
             frame_base: control.frame_base(),
+            binding_scope: 0,
+        }
+    }
+
+    fn for_binding_session(control: &PluginNodeControl) -> Self {
+        let binding_scope = NEXT_BINDING_SCOPE
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
+            .expect("plugin binding session identity exhausted");
+        Self {
+            binding_scope,
+            ..Self::of(control)
         }
     }
 
@@ -132,11 +157,10 @@ impl AttachClockContext {
 /// A bound project target → plugin parameter record with every
 /// generation pin the dispatch path must re-check.
 ///
-/// `PartialEq` compares the whole record — a record minted by one
-/// session never equals one minted by another (instance id, node and
-/// generations differ), which is exactly the stale/foreign-binding
-/// detection [`PluginBindingSession::dispatch`] performs.
-#[derive(Clone, Debug, PartialEq)]
+/// `PartialEq` compares the whole bound record, including the internal
+/// session scope. Distinct attachments may reuse every authored and
+/// graph-local label without accepting an old binding.
+#[derive(Clone, Debug)]
 pub struct PluginParameterBinding {
     /// The project control target this binding serves.
     pub synvelis_target: ParameterTargetId,
@@ -159,6 +183,20 @@ pub struct PluginParameterBinding {
     pub graph_generation: u64,
     /// The verified attach-time clock context.
     pub attach_clock_context: AttachClockContext,
+}
+
+impl PartialEq for PluginParameterBinding {
+    fn eq(&self, other: &Self) -> bool {
+        self.synvelis_target == other.synvelis_target
+            && self.plugin == other.plugin
+            && self.instance_id == other.instance_id
+            && self.node == other.node
+            && self.plugin_param == other.plugin_param
+            && self.capability_generation == other.capability_generation
+            && self.graph_generation == other.graph_generation
+            && self.attach_clock_context == other.attach_clock_context
+            && self.attach_clock_context.binding_scope == other.attach_clock_context.binding_scope
+    }
 }
 
 /// Typed failures of the binding/session surface. Upstream rejection
@@ -360,8 +398,12 @@ pub struct PluginBindingSession {
     /// [`crate::ProcessorControl::plugin`], never the live project's
     /// current claim (PC-C4-02).
     plugin: PluginRef,
-    /// Verified attach-time clock context.
+    /// Verified attach-time clock context, with a record scope.
     clock: AttachClockContext,
+    /// Authoritative status allocation minted together with the node
+    /// and its control channels by Ruviform. Do not keep a retired node
+    /// alive just because one of its sessions is still in scope.
+    attachment: Weak<NodeStatus>,
     /// Project port-capability fingerprint pinned at attach, not a host epoch.
     capability_generation: u64,
     /// Graph/control generation pinned at attach.
@@ -406,7 +448,8 @@ impl PluginBindingSession {
             node,
             processor,
             plugin,
-            clock: AttachClockContext::of(control),
+            clock: AttachClockContext::for_binding_session(control),
+            attachment: Arc::downgrade(control.status()),
             capability_generation,
             graph_generation,
             bindings: BTreeMap::new(),
@@ -483,16 +526,23 @@ impl PluginBindingSession {
         self.bindings.values()
     }
 
-    /// Verifies `dispatch` drives this session's node in the verified
-    /// frame base — the gate every method applies before touching the
-    /// binding table or staging anything.
-    fn check_dispatch(&self, dispatch: &ParamDispatch) -> Result<(), BindingError> {
+    /// Verifies the dispatcher's attachment, node and clock before any
+    /// table mutation or staging. The weak reference keeps the allocation
+    /// address from being reused, without keeping the live status alive.
+    pub(crate) fn check_dispatch(&self, dispatch: &ParamDispatch) -> Result<(), BindingError> {
         if dispatch.node() != self.node {
             return Err(BindingError::NodeMismatch);
         }
         self.clock
             .check_frame_base(dispatch.frame_base())
-            .map_err(BindingError::FrameBaseMismatch)
+            .map_err(BindingError::FrameBaseMismatch)?;
+        if !std::ptr::eq(
+            self.attachment.as_ptr(),
+            Arc::as_ptr(dispatch.node_status()),
+        ) {
+            return Err(BindingError::BindingDefunct);
+        }
+        Ok(())
     }
 
     /// Binds `target` to its declared plugin parameter, gated by the
@@ -659,9 +709,12 @@ impl PluginBindingSession {
     /// Invalidates every binding — pair with
     /// [`ParamDispatch::invalidate_node`] when the node is retired or
     /// the plugin re-attached. All recorded bindings become defunct;
-    /// a fresh [`Self::attach`] + [`Self::bind`] is required.
+    /// a fresh [`Self::attach`] + [`Self::bind`] is required. A foreign
+    /// dispatcher is never invalidated.
     pub fn invalidate(&mut self, dispatch: &mut ParamDispatch) {
-        dispatch.invalidate_node();
+        if self.check_dispatch(dispatch).is_ok() {
+            dispatch.invalidate_node();
+        }
         self.bindings.clear();
     }
 

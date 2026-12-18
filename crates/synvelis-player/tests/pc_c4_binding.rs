@@ -1141,6 +1141,109 @@ fn pc_c4_02_typed_rejects_no_misdelivery() {
     ));
 }
 
+/// A separately attached host can reuse every authored and graph-local
+/// label. A delayed binding from the dropped attachment must still never
+/// stage a write on its replacement. This is the player dispatch boundary,
+/// not the actual out-of-process VST3/CLAP restart covered by synvelis#1027.
+#[test]
+fn pc_c4_04_dropped_attachment_binding_never_dispatches_on_equal_local_ids() {
+    let target = gain_target(1);
+    let id = target.id;
+    let project = project_with(vec![target]);
+    let instance = instance_id_of(&project, processor(), &plugin_ref());
+    let event_at = |position, value| TimedParamEvent {
+        position: MediaTime::new(position, frame_base()),
+        event: ParamEvent {
+            param_id: ParamId(7),
+            value: ParamValue::new(value).unwrap(),
+        },
+    };
+    let (old_binding, mut old_session, old_status) = {
+        let old = host_plugin(&PARAMS);
+        let old_status = Arc::downgrade(old.attached.control.status());
+        let (graph, node, sources, _) = build_graph(&old.attached);
+        let (mut session, mut dispatch) = open(old.attached.control, node, instance, 1, 1);
+        let binding = session.bind(&mut dispatch, &project, id, &PARAMS).unwrap();
+        let baseline = event_at(64, 0.625);
+        session
+            .dispatch(&mut dispatch, &[(binding.clone(), baseline)])
+            .unwrap();
+        playback_delivered(&graph, old.attached.node, node, sources);
+        assert_eq!(*old.delivered.lock().unwrap(), expected(&[baseline]));
+        (binding, session, old_status)
+    };
+    assert!(
+        old_status.upgrade().is_none(),
+        "retired owner must not be retained"
+    );
+
+    let replacement = host_plugin(&PARAMS);
+    let (graph, node, sources, _) = build_graph(&replacement.attached);
+    let (mut session, mut dispatch) = open(replacement.attached.control, node, instance, 1, 1);
+    let binding = session.bind(&mut dispatch, &project, id, &PARAMS).unwrap();
+    assert_eq!(old_binding.synvelis_target, binding.synvelis_target);
+    assert_eq!(old_binding.plugin, binding.plugin);
+    assert_eq!(old_binding.plugin_param, binding.plugin_param);
+    assert_eq!(old_binding.instance_id, binding.instance_id);
+    assert_eq!(old_binding.node, binding.node);
+    assert_eq!(old_binding.graph_generation, binding.graph_generation);
+    assert_eq!(
+        old_binding.capability_generation,
+        binding.capability_generation
+    );
+    assert_eq!(
+        old_binding.attach_clock_context, binding.attach_clock_context,
+        "clock-context equality describes the clock, not physical identity",
+    );
+
+    let delayed = event_at(96, 0.625);
+    let reject = |result| {
+        assert!(
+            matches!(result, Err(BindingError::BindingDefunct)),
+            "retired attachment accepted or misclassified: {result:?}"
+        );
+    };
+    reject(session.dispatch(&mut dispatch, &[(old_binding.clone(), delayed)]));
+    assert_eq!(dispatch.last_plan_generation(), None, "no old plan staged");
+
+    // Pairing the stale session itself with the new dispatcher must
+    // fail too; matching authored/node/clock labels cannot establish
+    // that the supplied dispatcher terminates at this session's node.
+    reject(old_session.dispatch(&mut dispatch, &[(old_binding.clone(), delayed)]));
+    assert_eq!(
+        dispatch.last_plan_generation(),
+        None,
+        "no cross-paired plan staged"
+    );
+
+    let fresh = event_at(160, 0.375);
+    session
+        .dispatch(&mut dispatch, &[(binding, fresh)])
+        .unwrap();
+    let fresh_plan = dispatch.last_plan_generation();
+    assert!(fresh_plan.is_some());
+    for _ in 0..2 {
+        reject(session.dispatch(&mut dispatch, &[(old_binding.clone(), delayed)]));
+        assert_eq!(dispatch.last_plan_generation(), fresh_plan);
+    }
+
+    // Dropping an old session and its weak authority cannot affect
+    // the new node. A stale invalidate must not touch its binding table.
+    old_session.invalidate(&mut dispatch);
+    drop(old_session);
+    assert_eq!(dispatch.last_plan_generation(), fresh_plan);
+    assert!(
+        dispatch.resolve_write(id).is_ok(),
+        "old invalidation changed new bindings"
+    );
+    playback_delivered(&graph, replacement.attached.node, node, sources);
+    assert_eq!(
+        *replacement.delivered.lock().unwrap(),
+        expected(&[fresh]),
+        "only the fresh attachment writes to the replacement processor",
+    );
+}
+
 /// PC-C4-03 — composite control: automation + manual + LFO/Macro/
 /// `StepSeq` assignments + depth driver evaluate through `eval_rt` and
 /// reach the plugin; DAG cycles and discrete-kind modulation are

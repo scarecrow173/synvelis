@@ -3546,13 +3546,7 @@ impl RoutingControlDispatch {
         if writes.is_empty() {
             return Err(DispatchError::Empty.into());
         }
-        if node.dispatch.node() != node.session.node() {
-            return Err(BindingError::NodeMismatch);
-        }
-        node.session
-            .clock_context()
-            .check_frame_base(node.dispatch.frame_base())
-            .map_err(BindingError::FrameBaseMismatch)?;
+        node.dispatch.check_binding_dispatch(&node.session)?;
         for (binding, event, _) in writes {
             let recorded = node
                 .session
