@@ -94,6 +94,8 @@ impl SealedBounceAudio {
 }
 
 pub(super) struct TargetTap {
+    #[cfg(test)]
+    pub(super) measure_only: bool,
     bus: BusId,
     port: SemanticPortId,
     pub(super) strip: StripId,
@@ -157,11 +159,18 @@ fn validate(
     snapshot: &RenderSnapshot,
     request: BounceRequest,
 ) -> Result<(ExportRequest, TargetTap), RunStop> {
-    // A short selection cannot hide unbounded preroll. Independently
-    // bound staging and the accompanying captured/decoded PCM.
+    check_snapshot(snapshot, request)?;
+    select_bus(snapshot, request)
+}
+
+// Maps only an explicit bus to its owned native post-fader port. The public seal
+// always calls check_snapshot first; no hosted processor becomes Exact here.
+fn select_bus(
+    snapshot: &RenderSnapshot,
+    request: BounceRequest,
+) -> Result<(ExportRequest, TargetTap), RunStop> {
     const MAX_WAV_BYTES: u64 = 8 * 1024 * 1024;
     const MAX_PROCESSED_FRAMES: u64 = 48_000 * 60 * 10;
-    check_snapshot(snapshot, request)?;
     let routing = &snapshot.project.routing;
     let bus = routing
         .buses
@@ -229,6 +238,8 @@ fn validate(
     Ok((
         export,
         TargetTap {
+            #[cfg(test)]
+            measure_only: false,
             bus: bus.id,
             port: port.id,
             strip: strip.id,
@@ -257,9 +268,7 @@ pub fn seal_bus_bounce(
     let (export, tap) = validate(snapshot, request)?;
     match dispatch(snapshot, &export, &[], None, Target::Bounce(tap), job, None)? {
         Completed::Bounce(result) => Ok(*result),
-        Completed::Master(_) | Completed::Stems(_) => {
-            Err(graph_failure("unexpected non-bounce receipt").into())
-        }
+        _ => Err(graph_failure("unexpected non-bounce receipt").into()),
     }
 }
 
@@ -382,6 +391,38 @@ pub(super) fn seal_tap(
     job: &ExportJob,
 ) -> Result<SealedBounceAudio, RunStop> {
     let (recipe, recipe_key) = resolve(snapshot, tap, request, prepared.total_latency())?;
+    let CapturedTap { bytes, pcm_sha256 } = capture_tap(tap, prepared, spec, ports, request, job)?;
+    let wav_sha256 = ContentDigest::sha256(&bytes);
+    Ok(SealedBounceAudio {
+        bytes,
+        evidence: BounceEvidence {
+            project: snapshot.project.project_id,
+            snapshot: snapshot.ids.clone(),
+            bus: tap.bus,
+            port: tap.port,
+            recipe,
+            recipe_key,
+            wav_sha256,
+            pcm_sha256,
+        },
+    })
+}
+
+// Raw bytes independently re-read against the PCM emitted by this one graph run.
+// No binding, recipe or authority to create a SealedBounceAudio/Project edit.
+pub(super) struct CapturedTap {
+    pub(super) bytes: Arc<[u8]>,
+    pcm_sha256: [u8; 32],
+}
+
+pub(super) fn capture_tap(
+    tap: &TargetTap,
+    prepared: PreparedRender,
+    spec: &RenderSpec,
+    ports: &[PortId],
+    request: &ExportRequest,
+    job: &ExportJob,
+) -> Result<CapturedTap, RunStop> {
     if job.cancel.is_cancelled() {
         return Err(RunStop::Cancelled { phase: "output" });
     }
@@ -429,7 +470,6 @@ pub(super) fn seal_tap(
     }
     check_f32_wav(Arc::clone(&bytes), &facts, &pcm)
         .map_err(|e| output_error(ExportStage::Verify, &e))?;
-    let wav_sha256 = ContentDigest::sha256(&bytes);
     let mut hash = Sha256::new();
     for frame in 0..frames {
         for channel in &pcm {
@@ -440,17 +480,8 @@ pub(super) fn seal_tap(
     if job.cancel.is_cancelled() {
         return Err(RunStop::Cancelled { phase: "verify" });
     }
-    Ok(SealedBounceAudio {
-        bytes,
-        evidence: BounceEvidence {
-            project: snapshot.project.project_id,
-            snapshot: snapshot.ids.clone(),
-            bus: tap.bus,
-            port: tap.port,
-            recipe,
-            recipe_key,
-            wav_sha256,
-            pcm_sha256,
-        },
-    })
+    Ok(CapturedTap { bytes, pcm_sha256 })
 }
+
+#[cfg(test)]
+mod pdc_probe;

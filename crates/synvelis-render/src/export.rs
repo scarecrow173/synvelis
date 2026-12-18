@@ -480,6 +480,11 @@ enum Completed {
     Master(Box<RunCompleted>),
     Stems(stems::Delivery),
     Bounce(Box<bounce::SealedBounceAudio>),
+    #[cfg(test)]
+    Measured {
+        capture: bounce::CapturedTap,
+        latency: u64,
+    },
 }
 
 fn run(
@@ -501,9 +506,7 @@ fn run(
         host,
     )? {
         Completed::Master(result) => Ok(*result),
-        Completed::Stems(_) | Completed::Bounce(_) => {
-            Err(graph_failure("master dispatch returned a tap receipt"))
-        }
+        _ => Err(graph_failure("master dispatch returned a tap receipt")),
     }
 }
 
@@ -1260,6 +1263,15 @@ fn dispatch(
                 .map(Completed::Stems);
         }
         Target::Bounce(tap) => {
+            // Test-local DSP is not an exact-restored hosted plugin. Exercise this same
+            // preparation, resolved source-map check, PDC and capture; never mint an
+            // adoptable receipt for the diagnostic or ship an opt-in bypass to callers.
+            #[cfg(test)]
+            if tap.measure_only {
+                let latency = prepared.total_latency();
+                return bounce::capture_tap(&tap, prepared, &spec, &tap_ports, request, job)
+                    .map(|capture| Completed::Measured { capture, latency });
+            }
             return bounce::seal_tap(snapshot, &tap, prepared, &spec, &tap_ports, request, job)
                 .map(Box::new)
                 .map(Completed::Bounce);

@@ -245,9 +245,7 @@ pub fn export_stems(
     set.validate(snapshot, &mut request)?;
     match dispatch(snapshot, &request, &[], None, Target::Stems(set), job, host)? {
         Completed::Stems(result) => Ok(result),
-        Completed::Master(_) | Completed::Bounce(_) => {
-            Err(graph_failure("unexpected non-stem receipt").into())
-        }
+        _ => Err(graph_failure("unexpected non-stem receipt").into()),
     }
 }
 
