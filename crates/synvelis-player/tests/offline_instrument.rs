@@ -1,0 +1,189 @@
+//! Actual SF2 parser and product MIDI planning, not an audio-rendering test.
+//! The first-party 2.01 bank contains a 96-frame triangle, 46 guard samples,
+//! and two presets: 0:0 (Baseline), 7:18 (Audition triangle). No external bank.
+use ruviform_io_sf2::{BankIdentity, Error as BankError};
+use ruviform_media_core::{MidiChannel, MidiKind};
+use synvelis_player::offline_instrument::{AuditionError, AuditionInstrument, PreparedAudition};
+use synvelis_project::{
+    MidiCompRegionId, MidiCompSelection, MidiControllerEvent, MidiControllerKind,
+    MidiControllerLane, MidiControllerLanes, MidiDivision, MidiNote, MidiPhraseRegion, MidiRange,
+    MidiSource, MidiTick, MusicalRange, MusicalTick, NoteId, Project, ProjectId, SourceId,
+};
+
+const BANK: &[u8] = include_bytes!("fixtures/audition-triangle.sf2");
+const BANK_LEN: u64 = 776;
+const BANK_DIGEST: [u8; 32] = [
+    0xde, 0xb2, 0xf9, 0x46, 0x5c, 0x22, 0x39, 0xfe, 0x68, 0x45, 0xb5, 0x38, 0xe9, 0x7c, 0xfd, 0xa6,
+    0x15, 0xef, 0x86, 0x16, 0x38, 0x90, 0x7b, 0xaa, 0xcd, 0x02, 0x65, 0x35, 0x13, 0x01, 0x79, 0xaf,
+];
+const CH: u8 = 3;
+
+fn instrument() -> AuditionInstrument {
+    AuditionInstrument {
+        bank_identity: BankIdentity {
+            byte_len: BANK_LEN,
+            sha256: BANK_DIGEST,
+        },
+        bank: 7,
+        program: 18,
+    }
+}
+
+fn tick(value: i64) -> MidiTick {
+    MidiTick::new(value).unwrap()
+}
+
+fn material() -> (Project, MidiCompSelection, MidiControllerLanes) {
+    let mut prj = Project::new(ProjectId::new(1), "Explicit audition");
+    // 120 BPM, 24,000 ticks/quarter, 48 kHz: exactly one frame per tick.
+    prj.ppqn.0 = 24_000;
+    prj.tempo_map.ppqn = 24_000;
+    let id = SourceId::new(1);
+    let notes = [(0, 255), (255, 1)]
+        .into_iter()
+        .zip([5, 6])
+        .map(|((start, len), id)| {
+            let id = NoteId::new(id);
+            (
+                id,
+                MidiNote {
+                    id,
+                    key: 60,
+                    velocity: 100,
+                    start: tick(start),
+                    len: tick(len),
+                },
+            )
+        })
+        .collect();
+    prj.midi_sources.insert(
+        id,
+        MidiSource {
+            id,
+            division: MidiDivision::ppqn(24_000).unwrap(),
+            notes,
+        },
+    );
+    let selection = MidiCompSelection {
+        regions: vec![MidiPhraseRegion {
+            id: MidiCompRegionId::new(3),
+            source_id: id,
+            phrase: MidiRange::try_new(tick(0), tick(256)).unwrap(),
+            project_range: MusicalRange::try_new(MusicalTick::new(0), MusicalTick::new(256))
+                .unwrap(),
+        }],
+    };
+    let lanes = MidiControllerLanes {
+        lanes: vec![MidiControllerLane {
+            source_id: id,
+            events: vec![MidiControllerEvent {
+                tick: tick(0),
+                channel: CH,
+                kind: MidiControllerKind::Cc(11),
+                value: 76,
+            }],
+        }],
+    };
+    (prj, selection, lanes)
+}
+
+#[test]
+fn chosen_bank_and_ordered_midi_are_detached_from_master_state() {
+    let (project, selection, lanes) = material();
+    let before = project.clone();
+    let plan = PreparedAudition::prepare(
+        BANK,
+        instrument(),
+        &project,
+        &selection,
+        &lanes,
+        MidiChannel::new(CH).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(plan.instrument(), instrument());
+    assert_eq!(
+        (
+            plan.preset().bank,
+            plan.preset().program,
+            plan.preset().ordinal
+        ),
+        (7, 18, 1)
+    );
+    assert_eq!(plan.preset().name, "Audition triangle");
+    assert!(std::ptr::eq(plan.bank_bytes(), BANK));
+    let window = plan.events_in(0..257);
+    let observed: Vec<_> = window
+        .iter()
+        .map(|(frame, e)| {
+            assert_eq!(e.channel.get(), CH);
+            (
+                *frame,
+                match e.kind {
+                    MidiKind::ControlChange { controller, .. } => controller.get(),
+                    MidiKind::NoteOn { .. } => 0x90,
+                    MidiKind::NoteOff { .. } => 0x80,
+                    _ => panic!("unexpected fixture event"),
+                },
+            )
+        })
+        .collect();
+    assert_eq!(
+        observed,
+        [
+            (0, 11),
+            (0, 0x90),
+            (255, 0x80),
+            (255, 0x90),
+            (256, 0x80),
+            (256, 123)
+        ]
+    );
+    for width in [1, 31, 128, 255, 256] {
+        let mut split = Vec::new();
+        let mut start = 0;
+        while start < 257 {
+            let end = (start + width).min(257);
+            split.extend_from_slice(plan.events_in(start..end));
+            start = end;
+        }
+        assert_eq!(split.as_slice(), window);
+    }
+    assert_eq!(plan.events_in(255..255), []);
+    assert_eq!(project, before);
+}
+
+#[test]
+fn changed_bank_missing_preset_and_invalid_selection_do_not_fall_back() {
+    let (project, selection, lanes) = material();
+    let before = project.clone();
+    let ch = MidiChannel::new(0).unwrap();
+    let mut changed = BANK.to_vec();
+    let i = changed.windows(4).position(|id| id == b"smpl").unwrap() + 8;
+    changed[i] ^= 1;
+    let prepare =
+        |bytes, inst, sel| PreparedAudition::prepare(bytes, inst, &project, sel, &lanes, ch);
+    assert!(matches!(
+        prepare(&changed, instrument(), &selection),
+        Err(AuditionError::Bank(BankError::DigestMismatch))
+    ));
+    for (bank, program, err) in [
+        (7, 0, BankError::MissingPreset),
+        (0, 18, BankError::MissingPreset),
+        (16_384, 18, BankError::InvalidKey),
+        (7, 128, BankError::InvalidKey),
+    ] {
+        let request = AuditionInstrument {
+            bank,
+            program,
+            ..instrument()
+        };
+        assert!(matches!(prepare(BANK,request,&selection),Err(AuditionError::Bank(e)) if e==err));
+    }
+    let mut missing = selection.clone();
+    missing.regions[0].source_id = SourceId::new(99);
+    assert!(matches!(
+        prepare(BANK, instrument(), &missing),
+        Err(AuditionError::Selection(_))
+    ));
+    assert_eq!(project, before);
+}

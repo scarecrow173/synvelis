@@ -1419,6 +1419,11 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
+name = "rustysynth"
+version = "1.3.8"
+source = "git+https://github.com/sinshu/rustysynth?rev=8aa60afb3c14be0fd53d3ef40ef44a7ff8b72a45#8aa60afb3c14be0fd53d3ef40ef44a7ff8b72a45"
+
+[[package]]
 name = "ruviform-audio"
 version = "0.1.0"
 source = "git+https://github.com/scarecrow173/ruviform.git#d1604faabbbb1c66aaa4745aa42a55972c1e5e28"
@@ -1512,6 +1517,15 @@ source = "git+https://github.com/scarecrow173/ruviform.git#d1604faabbbb1c66aaa47
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "ruviform-io-sf2"
+version = "0.1.0"
+source = "git+https://github.com/scarecrow173/ruviform.git#d1604faabbbb1c66aaa4745aa42a55972c1e5e28"
+dependencies = [
+ "rustysynth",
+ "sha2 0.10.9",
 ]
 
 [[package]]
@@ -2184,6 +2198,7 @@ dependencies = [
  "ruviform-exec",
  "ruviform-graph",
  "ruviform-io-avi",
+ "ruviform-io-sf2",
  "ruviform-io-symphonia",
  "ruviform-io-wav",
  "ruviform-media-core",
