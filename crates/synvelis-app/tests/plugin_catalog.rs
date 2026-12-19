@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ruviform_plugin_core::{ArtifactSha256, OwnedPluginDescriptor};
-use ruviform_ui::ipc::{ErrorBody, Event, codes};
+use ruviform_ui::ipc::{ErrorBody, Event, JobState, codes};
 use ruviform_ui::{BackendReport, DataRegistry, UiRuntime};
 use serde_json::{Value, json};
 
@@ -15,12 +15,18 @@ use synvelis_app::plugin_catalog::{
     CatalogError, PluginCatalog, ScanAdapters, ScanObservation, ScanRejection, ScanStatus,
     ScanTicket,
 };
-use synvelis_app::{AppService, ExplicitPluginArtifact, PluginArtifactFormat, SynvelisApp};
+use synvelis_app::{
+    AppService, ExplicitPluginArtifact, PluginArtifactFormat, PluginScanRunners, SynvelisApp,
+};
 
 const VST3: PluginArtifactFormat = PluginArtifactFormat::Vst3;
 const CLAP: PluginArtifactFormat = PluginArtifactFormat::Clap;
 const WINDOW: Duration = Duration::from_secs(4);
 static NEXT: AtomicU64 = AtomicU64::new(0);
+
+#[cfg(any(target_os = "linux", windows))]
+#[path = "plugin_catalog/controlled_real_abi_production.rs"]
+mod controlled_real_abi_production;
 
 struct Files(PathBuf);
 

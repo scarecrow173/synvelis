@@ -2,6 +2,7 @@
 // modules and generic scan-only artifact runners, measure their digests
 // independently, then run only the controlled real-ABI tests. Mock catalog
 // tests are separate evidence and are never substituted for this lane.
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, copyFileSync, writeFileSync, statSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
@@ -40,6 +41,30 @@ function copyNamed(path, dir) {
 
 function parseMessages(stdout) {
   return stdout.split(/\r?\n/u).filter(Boolean).map((line) => JSON.parse(line));
+}
+
+function runCounted(args, env, expected, label) {
+  const result = spawnSync("cargo", args, {
+    cwd: root,
+    env,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "inherit"],
+    maxBuffer: 32 * 1024 * 1024,
+  });
+  if (result.error) throw result.error;
+  process.stdout.write(result.stdout);
+  if (result.status !== 0) {
+    throw new Error(label + " cargo test failed: " + (result.signal ?? result.status));
+  }
+  const summaries = [...result.stdout.matchAll(/test result: ok\. (\d+) passed;/gu)];
+  if (summaries.length !== 1) {
+    throw new Error(label + " expected exactly one passing cargo test summary; got " + summaries.length);
+  }
+  const passed = Number(summaries[0][1]);
+  if (passed !== expected) {
+    throw new Error(label + " expected " + expected + " passed tests; got " + passed);
+  }
+  return passed;
 }
 
 function main() {
@@ -92,16 +117,26 @@ function main() {
     SV1047_RF_CLAP_DUPLICATE_MODULE_SHA256: sha256(clapDuplicate),
   };
   Object.assign(env, entries);
-  run([
+  const controlledPassed = runCounted([
     "test", "--locked", "-p", "synvelis-app", "--lib", "controlled_real_abi", "--",
     "--ignored", "--test-threads=1", "--nocapture",
-  ], env);
+  ], env, 4, "controlled_real_abi");
+  const productionPassed = runCounted([
+    "test", "--locked", "-p", "synvelis-app", "--test", "plugin_catalog",
+    "controlled_real_abi_production", "--", "--ignored", "--test-threads=1", "--nocapture",
+  ], env, 4, "controlled_real_abi_production");
 
   const receipt = {
     lane: "real-abi",
     ruviform_revision: revision,
     platform: process.platform,
     test_filter: "controlled_real_abi",
+    production_test_filter: "controlled_real_abi_production",
+    test_counts: {
+      controlled_real_abi: { expected: 4, passed: controlledPassed },
+      controlled_real_abi_production: { expected: 4, passed: productionPassed },
+      total: { expected: 8, passed: controlledPassed + productionPassed },
+    },
     receipts: Object.fromEntries(Object.entries(entries).map(([key, value]) => [key, {
       value,
       sha256: key.endsWith("_SHA256") ? value : undefined,
