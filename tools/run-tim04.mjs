@@ -1,8 +1,10 @@
 // Opt-in real ABI tests must use artifacts produced by the exact locked
 // build. Cargo's layout is not an API: use compiler-artifact messages.
 import { spawnSync } from "node:child_process";
-import { readFileSync, statSync } from "node:fs";
-import { basename, resolve } from "node:path";
+import { createHash } from "node:crypto";
+import { copyFileSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -56,6 +58,37 @@ export function fixturePath(messages, revision, format, platform = process.platf
   return one(paths, crate);
 }
 
+export function sha256File(path) {
+  return createHash("sha256").update(readFileSync(path)).digest("hex");
+}
+
+// Bin executables are copied by cargo to the profile root under one
+// conventional path per target name, so a different-feature build of the
+// same package can overwrite the bytes at that path while a fresh
+// fingerprint keeps this build's compiler-artifact message pointing at
+// it. Resolution must therefore never trust the conventional location:
+// copy the exact executable cargo attributed to this build invocation
+// into a private per-invocation directory, verify the copy byte-for-byte,
+// and pass that path to the tests. The copy is byte transport only — the
+// resolution input stays the compiler-artifact message of the locked
+// build, never a directory scan or a previously staged copy.
+export function copyArtifactsPrivate(executablePaths) {
+  if (executablePaths.length === 0) throw new Error("expected executables to copy");
+  const dir = mkdtempSync(join(tmpdir(), "synvelis-locked-artifacts-"));
+  const copies = new Map();
+  for (const source of executablePaths) {
+    const target = join(dir, basename(source));
+    if (copies.has(source)) continue;
+    if ([...copies.values()].includes(target)) throw new Error("artifact basename collision: " + target);
+    copyFileSync(source, target);
+    if (sha256File(target) !== sha256File(source)) {
+      throw new Error("private artifact copy is not byte-identical: " + target);
+    }
+    copies.set(source, target);
+  }
+  return { dir, copies };
+}
+
 export function tim04TestArgs(lane) {
   if (!Object.hasOwn(lanes, lane)) throw new Error("use real, l1 or offline");
   const [pkg, test] = lanes[lane];
@@ -67,6 +100,7 @@ export function tim04TestArgs(lane) {
 
 function execute(lane) {
   const testArgs = tim04TestArgs(lane);
+  let privateDir;
   const env = { ...process.env };
   const revision = lockedRevision(readFileSync(resolve(root, "Cargo.lock"), "utf8"));
   const built = build(["-p", "ruviform-plugin-test-vst3", "-p", "ruviform-plugin-test-clap"]);
@@ -84,9 +118,23 @@ function execute(lane) {
     const executable = one(binaries.filter((m) => m.target.name === runner && m.target.kind.includes("bin") && m.executable)
       .map((m) => m.executable), runner);
     if (!statSync(executable).isFile()) throw new Error("missing " + executable);
-    env.SYNVELIS_TIM04_RUNNER = executable;
+    // The bin executable sits at one conventional profile-root path that a
+    // different-feature build can overwrite; pass a byte-verified private
+    // copy of the exact executable this invocation built.
+    const staged = copyArtifactsPrivate([executable]);
+    privateDir = staged.dir;
+    env.SYNVELIS_TIM04_RUNNER = staged.copies.get(executable);
+    console.error("[tim04] SYNVELIS_TIM04_RUNNER=" + env.SYNVELIS_TIM04_RUNNER + " sha256=" + sha256File(env.SYNVELIS_TIM04_RUNNER));
   }
-  run(testArgs, env);
+  try {
+    run(testArgs, env);
+  } finally {
+    if (privateDir) {
+      try {
+        rmSync(privateDir, { recursive: true, force: true });
+      } catch { /* a still-running child may lock the copy; the temp OS reaps it */ }
+    }
+  }
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) execute(process.argv[2]);

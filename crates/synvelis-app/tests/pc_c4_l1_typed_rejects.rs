@@ -790,10 +790,17 @@ fn assert_test_gain_catalog(catalog: &[ParamInfoOwned]) {
             && exact_param_value(param.max_value, 2.0)
             && exact_param_value(param.default_value, 1.0)
     }));
+    // Upstream declares the meter as a discrete enumeration (VST3
+    // `kIsList`, CLAP `IS_ENUM|IS_STEPPED` — rf#318 quantization
+    // evidence), so both host bridges report READONLY|STEPPED over the
+    // wire. The capability oracle is the READONLY bit and the absence of
+    // AUTOMATABLE, mirroring upstream's own rf#1089 surface oracle;
+    // exact flag equality can never hold for an enumerated parameter.
     assert!(catalog.iter().any(|param| {
         param.id == ParamId(READONLY_PARAM_ID)
             && param.name == "ReadOnlyMeter"
-            && param.flags == ParamFlags::READONLY
+            && param.flags.contains(ParamFlags::READONLY)
+            && !param.flags.contains(ParamFlags::AUTOMATABLE)
             && exact_param_value(param.min_value, 0.0)
             && exact_param_value(param.max_value, 1.0)
             && exact_param_value(param.default_value, 1.0)

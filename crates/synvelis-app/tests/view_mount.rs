@@ -50,6 +50,16 @@ fn key(name: &str) -> ComponentKey {
     ComponentKey(name.to_string())
 }
 
+fn projection_key(op: &ProjectionOp) -> Option<&ComponentKey> {
+    match op {
+        ProjectionOp::Mounted { key }
+        | ProjectionOp::Updated { key }
+        | ProjectionOp::Removed { key }
+        | ProjectionOp::Unmounted { key } => Some(key),
+        _ => None,
+    }
+}
+
 fn pump(shell: &mut NativeShell, driver: &mut FakeDriver) {
     driver.pump(&mut |ev, d| shell.handle(ev, d));
 }
@@ -116,7 +126,7 @@ fn fixture() -> MountedFixture {
         .attach_view(&mut driver, window, &view_id, &main_view_targets())
         .expect("attach_view ok");
     assert!(attach["generation"].as_u64().is_some_and(|g| g >= 1));
-    MountedFixture {
+    let mut fixture = MountedFixture {
         shell,
         driver,
         host,
@@ -124,7 +134,9 @@ fn fixture() -> MountedFixture {
         view_id,
         screen,
         inbox_cursor: 0,
-    }
+    };
+    fixture.push_screen_state();
+    fixture
 }
 
 impl MountedFixture {
@@ -1243,9 +1255,11 @@ fn arrangement_rows_follow_project_open_and_state_push() {
     let ops = f.push_screen_state();
     assert_eq!(f.host.generation(), generation, "push keeps generation");
     assert!(
-        ops.iter()
-            .all(|op| matches!(op, ProjectionOp::Updated { .. })),
-        "spec push updates in place, never remounts: {ops:?}"
+        ops.iter().all(|op| {
+            matches!(op, ProjectionOp::Updated { .. })
+                || projection_key(op).is_some_and(|key| key.0.starts_with("hold-recipe.create."))
+        }),
+        "stable spec regions update in place; only the generation-keyed recipe draft remounts: {ops:?}"
     );
     let spec = f.host.spec().expect("spec mounted");
     let table = spec_table(spec, "arrangement.table");
