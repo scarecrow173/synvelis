@@ -161,6 +161,11 @@ pub fn runner_program(env_name: &str, stem: &str) -> OsString {
         );
         return path.into_os_string();
     }
+    if let Some(path) =
+        super::cargo_artifacts::find_built_executable("synvelis-plugin-test-l1-runner", stem)
+    {
+        return path.into_os_string();
+    }
     let exe = env::current_exe().expect("current_exe");
     let deps = exe.parent().expect("test executable directory");
     let profile = deps.parent().expect("cargo profile directory");

@@ -1,4 +1,5 @@
 //! Cargo-built fixture artifact lookup shared by the real-ABI test lanes.
+#![allow(dead_code)]
 
 use std::env;
 use std::fs;
@@ -18,13 +19,17 @@ fn modified(path: &Path) -> Option<SystemTime> {
     fs::metadata(path).and_then(|m| m.modified()).ok()
 }
 
-fn newest_build_out_artifact(package_dir: &Path, lib_name: &str) -> Option<PathBuf> {
+fn newest_build_out_artifact(package_dir: &Path, artifact_names: &[&str]) -> Option<PathBuf> {
     let entries = fs::read_dir(package_dir).ok()?;
-    let candidates: Vec<PathBuf> = entries
-        .flatten()
-        .map(|entry| entry.path().join("out").join(lib_name))
-        .filter(|path| path.is_file())
-        .collect();
+    let mut candidates = Vec::new();
+    for entry in entries.flatten() {
+        for artifact_name in artifact_names {
+            let path = entry.path().join("out").join(artifact_name);
+            if path.is_file() {
+                candidates.push(path);
+            }
+        }
+    }
     candidates.into_iter().max_by(|left, right| {
         modified(left)
             .cmp(&modified(right))
@@ -32,12 +37,15 @@ fn newest_build_out_artifact(package_dir: &Path, lib_name: &str) -> Option<PathB
     })
 }
 
-fn cargo_build_layout_artifact(exe_dir: &Path, stem: &str, lib_name: &str) -> Option<PathBuf> {
-    let package = stem.replace('_', "-");
+fn cargo_build_layout_artifact(
+    exe_dir: &Path,
+    package: &str,
+    artifact_names: &[&str],
+) -> Option<PathBuf> {
     for ancestor in exe_dir.ancestors() {
-        let package_dir = ancestor.join("build").join(&package);
+        let package_dir = ancestor.join("build").join(package);
         if package_dir.is_dir()
-            && let Some(path) = newest_build_out_artifact(&package_dir, lib_name)
+            && let Some(path) = newest_build_out_artifact(&package_dir, artifact_names)
         {
             return Some(path);
         }
@@ -69,5 +77,22 @@ pub fn find_built_fixture(stem: &str) -> Option<PathBuf> {
     if let Some(name) = names.first() {
         return Some(dir.join(name));
     }
-    cargo_build_layout_artifact(&dir, stem, &name)
+    cargo_build_layout_artifact(&dir, &stem.replace('_', "-"), &[&name])
+}
+
+/// Finds a Cargo-built binary in Cargo 1.100's per-unit
+/// `build/<package>/<unit>/out` intermediate-artifact layout, then falls
+/// back to the legacy profile-root copy. Cargo normalizes binary target
+/// names to underscores in the per-unit layout while the profile-root
+/// copy keeps the manifest's hyphenated name.
+#[must_use]
+pub fn find_built_executable(package: &str, stem: &str) -> Option<PathBuf> {
+    let dir = env::current_exe().ok()?.parent()?.to_path_buf();
+    let profile_name = format!("{stem}{}", env::consts::EXE_SUFFIX);
+    let unit_name = format!("{}{}", stem.replace('-', "_"), env::consts::EXE_SUFFIX);
+    if let Some(path) = cargo_build_layout_artifact(&dir, package, &[&profile_name, &unit_name]) {
+        return Some(path);
+    }
+    let candidate = dir.parent()?.join(&profile_name);
+    candidate.is_file().then_some(candidate)
 }
