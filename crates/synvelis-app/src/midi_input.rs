@@ -16,9 +16,11 @@ use staging::{ActiveStage, ObservedRead};
 use std::collections::BTreeMap;
 pub use synvelis_recording::midi_stage::{MidiPunch, MidiStageError, StagedMidiInput};
 
-use ruviform_audio_core::midi_input::MidiInput;
+use crate::external_clock::{ExternalClock, MAX_EXTERNAL_CLOCK_BATCH};
+use ruviform_audio_core::device::{DeviceError, DeviceResult};
+use ruviform_audio_core::midi_input::{MidiInput, MidiLiveInput, MidiReadStats, TimedMidiInput};
 use ruviform_audio_plugin_bridge::{InputConfig, PumpStats};
-use ruviform_media_core::ClockAnchor;
+use ruviform_media_core::{ClockAnchor, EngineFrame, MidiLive1, TimedMidiLive1};
 use synvelis_player::{
     LiveMidiInputError, LiveMidiInputHandle, LiveMidiInputRegistry, LiveMidiInputSnapshot,
 };
@@ -28,7 +30,7 @@ use synvelis_project::ProcessorId;
 /// subscription は headless/backend-agnostic であり、この sliceの
 /// production compositionは OS portを列挙も open もしない。
 pub struct LiveMidiInput {
-    input: Box<dyn MidiInput>,
+    input: OwnedInput,
     config: InputConfig,
     anchor: ClockAnchor,
 }
@@ -40,7 +42,30 @@ impl LiveMidiInput {
     #[must_use]
     pub fn new(input: Box<dyn MidiInput>, config: InputConfig, anchor: ClockAnchor) -> Self {
         Self {
-            input,
+            input: OwnedInput::Voice(input),
+            config,
+            anchor,
+        }
+    }
+
+    /// Own an explicitly opened RF voice + sync subscription instead of a
+    /// second voice-only subscription. The same read feeds ordinary channel
+    /// voice delivery and, only after an App selection, external tempo.
+    /// Callers supply the stable backend port ID for this exact subscription.
+    #[must_use]
+    pub fn with_clock_port(
+        input: Box<dyn MidiLiveInput>,
+        port_id: String,
+        config: InputConfig,
+        anchor: ClockAnchor,
+    ) -> Self {
+        Self {
+            input: OwnedInput::WithClock {
+                input,
+                port_id,
+                batch: Vec::with_capacity(MAX_EXTERNAL_CLOCK_BATCH),
+                stats: None,
+            },
             config,
             anchor,
         }
@@ -63,9 +88,63 @@ impl LiveMidiInput {
 /// duplicate processor subscriptionを表現不能にする。
 pub type LiveMidiInputSubscriptions = BTreeMap<ProcessorId, LiveMidiInput>;
 
+enum OwnedInput {
+    Voice(Box<dyn MidiInput>),
+    WithClock {
+        input: Box<dyn MidiLiveInput>,
+        port_id: String,
+        batch: Vec<TimedMidiLive1>,
+        stats: Option<MidiReadStats>,
+    },
+}
+
+impl MidiInput for OwnedInput {
+    fn read(&mut self, out: &mut Vec<TimedMidiInput>, max: usize) -> DeviceResult<MidiReadStats> {
+        match self {
+            Self::Voice(input) => input.read(out, max),
+            Self::WithClock {
+                input,
+                batch,
+                stats,
+                ..
+            } => {
+                batch.clear();
+                *stats = None;
+                // Reuse the bridge's voice backpressure allowance. No second
+                // read (even to separate Sync from Voice or take statistics).
+                let bound = max.min(MAX_EXTERNAL_CLOCK_BATCH);
+                let read = input.read(batch, bound)?;
+                if batch.len() > bound {
+                    return Err(DeviceError::Backend("MIDI live input exceeded read bound"));
+                }
+                out.extend(batch.iter().filter_map(|record| {
+                    let MidiLive1::Voice(event) = record.event else {
+                        return None;
+                    };
+                    Some(TimedMidiInput {
+                        stamp: record.stamp,
+                        event,
+                    })
+                }));
+                *stats = Some(read);
+                Ok(read)
+            }
+        }
+    }
+
+    fn close(&mut self) {
+        match self {
+            Self::Voice(input) => input.close(),
+            Self::WithClock { input, .. } => input.close(),
+        }
+    }
+}
+
+type ClockRead<'a> = (LiveMidiInputHandle, EngineFrame, &'a mut ExternalClock);
+
 struct LiveMidiInputSlot {
     anchor: ClockAnchor,
-    input: Box<dyn MidiInput>,
+    input: OwnedInput,
     attempted: u64,
     succeeded: u64,
     wired: bool,
@@ -74,7 +153,7 @@ struct LiveMidiInputSlot {
 }
 
 impl LiveMidiInputSlot {
-    fn new(input: Box<dyn MidiInput>, anchor: ClockAnchor) -> Self {
+    fn new(input: OwnedInput, anchor: ClockAnchor) -> Self {
         Self {
             anchor,
             input,
@@ -178,6 +257,15 @@ impl LiveMidiInputOwner {
         self.registry.handle(generation, processor)
     }
 
+    /// The port/anchor are those used by this slot's single full-stream reader.
+    pub(crate) fn clock_port(&self, processor: ProcessorId) -> Option<(&str, ClockAnchor)> {
+        let slot = self.slots.get(&processor)?;
+        let OwnedInput::WithClock { port_id, .. } = &slot.input else {
+            return None;
+        };
+        Some((port_id, slot.anchor))
+    }
+
     /// subscribed processor 1件の copyable status。
     #[must_use]
     pub fn status(&self, processor: ProcessorId) -> Option<LiveMidiInputStatus> {
@@ -194,11 +282,22 @@ impl LiveMidiInputOwner {
     /// pumpを 1回行う。generationは cadence tickごとに attached control
     /// surfaceから供給され、handleは generation間で cacheしない。
     pub fn pump(&mut self, generation: Option<u64>) -> LiveMidiInputPumpReport {
+        self.pump_with_clock(generation, None)
+    }
+
+    pub(crate) fn pump_with_clock(
+        &mut self,
+        generation: Option<u64>,
+        mut clock_read: Option<ClockRead<'_>>,
+    ) -> LiveMidiInputPumpReport {
         let mut report = LiveMidiInputPumpReport {
             generation,
             ..LiveMidiInputPumpReport::default()
         };
         let Some(generation) = generation else {
+            if let Some((_, _, clock)) = clock_read {
+                clock.clear();
+            }
             return report;
         };
         for (&processor, slot) in &mut self.slots {
@@ -212,7 +311,7 @@ impl LiveMidiInputOwner {
             slot.wired = true;
             let result = if let Some(active) = self.active.as_mut().filter(|s| s.handle == handle) {
                 let mut reader = ObservedRead {
-                    backend: slot.input.as_mut(),
+                    backend: &mut slot.input,
                     stage: &mut active.stage,
                 };
                 let result = self.registry.pump(handle, &mut reader);
@@ -221,8 +320,27 @@ impl LiveMidiInputOwner {
                 }
                 result
             } else {
-                self.registry.pump(handle, slot.input.as_mut())
+                self.registry.pump(handle, &mut slot.input)
             };
+            if clock_read
+                .as_ref()
+                .is_some_and(|(selected, _, _)| *selected == handle)
+                && let Some((_, now, clock)) = clock_read.take()
+            {
+                if result.is_ok()
+                    && let OwnedInput::WithClock {
+                        port_id,
+                        batch,
+                        stats: Some(stats),
+                        ..
+                    } = &slot.input
+                {
+                    clock.ingest(port_id, batch, *stats, now);
+                } else {
+                    // A failed/missing read cannot be joined to the next one.
+                    clock.clear();
+                }
+            }
             if result.is_ok() {
                 slot.succeeded = slot.succeeded.saturating_add(1);
                 report.succeeded = report.succeeded.saturating_add(1);
@@ -231,6 +349,10 @@ impl LiveMidiInputOwner {
             }
             slot.last_pump = Some(result);
             slot.snapshot = self.registry.snapshot(handle);
+        }
+        if let Some((_, _, clock)) = clock_read {
+            // The selected handle disappeared before the read.
+            clock.clear();
         }
         report
     }
@@ -247,7 +369,7 @@ impl LiveMidiInputOwner {
         let Some(slot) = self.slots.get_mut(&processor) else {
             return Err(LiveMidiInputError::StaleGeneration);
         };
-        self.registry.pump(handle, slot.input.as_mut())
+        self.registry.pump(handle, &mut slot.input)
     }
 }
 

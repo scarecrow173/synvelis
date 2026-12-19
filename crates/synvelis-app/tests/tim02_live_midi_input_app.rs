@@ -5,6 +5,9 @@
 //! non-RT pump へ接続することを、fake instrument と mock MIDI backendで
 //! 検証する。実OS、GUI、MIDI 2.0、Take登録・保存は対象外。
 
+#[path = "tim02_live_midi_input_app/routed_clock.rs"]
+mod routed_clock;
+
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::fs;
@@ -339,6 +342,13 @@ fn fixture() -> Fixture {
     fixture_at(anchor())
 }
 fn fixture_at(clock: ClockAnchor) -> Fixture {
+    fixture_with(clock, |_, _| BTreeMap::new())
+}
+
+fn fixture_with(
+    clock: ClockAnchor,
+    additional: impl FnOnce(ProcessorId, ProcessorId) -> synvelis_app::LiveMidiInputSubscriptions,
+) -> Fixture {
     let root = scratch("composition");
     fs::create_dir_all(root.join("media")).unwrap();
     let mut app = SynvelisApp::new(BackendReport::available("gpui", "test-0.1".into()));
@@ -357,11 +367,10 @@ fn fixture_at(clock: ClockAnchor) -> Fixture {
         inner: input,
         count: Rc::clone(&reads),
     });
-    let mut subscriptions = BTreeMap::new();
-    subscriptions.insert(
-        instrument,
-        LiveMidiInput::new(input, InputConfig::new(8), clock),
-    );
+    let mut subscriptions = additional(instrument, plain);
+    subscriptions
+        .entry(instrument)
+        .or_insert_with(|| LiveMidiInput::new(input, InputConfig::new(8), clock));
     let instances = Arc::new(Mutex::new(Vec::new()));
     let engine = compose_routing_engine_with_live_inputs(
         &mut app,
