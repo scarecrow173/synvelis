@@ -8,7 +8,7 @@ use std::{
     sync::Arc,
 };
 
-use ruviform_media_core::MidiEvent;
+use ruviform_media_core::{MidiEvent, NOTE_LEDGER_CAPACITY, NoteLedger};
 use synvelis_library::{ImportStore, ProjectBlobStore};
 use synvelis_player::{
     MidiStageReport, instrument_node_for_clip,
@@ -41,6 +41,13 @@ pub enum SmpteUnsupported {
     /// Absolute and metrical streams share at least one MIDI channel on
     /// this instrument, including a channel used only by a controller.
     MixedMetricalAndAbsolute,
+    /// The authored streams would evict a sounding note from this node.
+    NoteLedgerCapacity {
+        /// Absolute frame of the first note that would exceed the ledger.
+        frame: i64,
+        /// Maximum distinct sounding identities the attached node tracks.
+        limit: usize,
+    },
     /// Unsupported original record (legacy variant name). Only inert
     /// meta, notes and allowlisted channel control changes are accepted.
     NonNoteRecord {
@@ -289,6 +296,7 @@ fn compose_absolute_group(
 ) -> Result<(), SmpteClipDelivery> {
     match entry {
         Entry::Vacant(slot) => {
+            check_authored_note_capacity(&[], &absolute)?;
             slot.insert(absolute);
         }
         Entry::Occupied(mut slot) => {
@@ -298,10 +306,51 @@ fn compose_absolute_group(
                     SmpteUnsupported::MixedMetricalAndAbsolute,
                 ));
             }
+            check_authored_note_capacity(metrical, &absolute)?;
             metrical.try_reserve_exact(absolute.len()).map_err(|_| {
                 SmpteClipDelivery::Invalid("unable to allocate mixed MIDI stream".into())
             })?;
             metrical.extend(absolute);
+        }
+    }
+    Ok(())
+}
+
+// Only the authored-plan contribution is checked here. The node still owns
+// live input and transport chase limits. Use the same ledger as the real
+// node to catch capacity-driven early releases before publishing any part
+// of the absolute cohort, and leave any existing PPQN arm unchanged.
+fn check_authored_note_capacity(
+    metrical: &[(i64, MidiEvent)],
+    absolute: &[(i64, MidiEvent)],
+) -> Result<(), SmpteClipDelivery> {
+    let notes = metrical
+        .iter()
+        .chain(absolute)
+        .enumerate()
+        .filter(|(_, (_, midi))| midi.effective_note_state().is_some());
+    let count = notes.clone().count();
+    if count <= NOTE_LEDGER_CAPACITY {
+        return Ok(());
+    }
+    let mut ordered = Vec::new();
+    ordered.try_reserve_exact(count).map_err(|_| {
+        SmpteClipDelivery::Invalid("unable to allocate authored note capacity check".into())
+    })?;
+    ordered.extend(notes);
+    // Same frame/insertion order as the wholesale node install, without
+    // changing the published stream or inventing note-off precedence.
+    ordered.sort_unstable_by_key(|&(sequence, (frame, _))| (*frame, sequence));
+    let mut ledger = NoteLedger::new();
+    for (_, (frame, midi)) in ordered {
+        ledger.feed(midi);
+        if ledger.take_overflow() {
+            return Err(SmpteClipDelivery::Unsupported(
+                SmpteUnsupported::NoteLedgerCapacity {
+                    frame: *frame,
+                    limit: NOTE_LEDGER_CAPACITY,
+                },
+            ));
         }
     }
     Ok(())
