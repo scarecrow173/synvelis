@@ -65,6 +65,7 @@ pub mod screens;
 pub mod script_editor;
 pub mod service;
 pub mod shell;
+mod smpte_delivery;
 pub mod ui_ops;
 #[cfg(feature = "uitest")]
 pub mod uitest;

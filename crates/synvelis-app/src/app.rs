@@ -84,7 +84,7 @@ use crate::ui_ops::UiOpsState;
 #[path = "random_hold_recipe.rs"]
 mod random_hold_recipe;
 #[path = "smpte_import.rs"]
-mod smpte_import;
+pub(crate) mod smpte_import;
 
 /// Crate version baked at build time — the app revision reported to
 /// the frontend.
@@ -1327,6 +1327,7 @@ impl SynvelisApp {
     /// ([`Self::set_control_report_drain`]; `compose_routing_engine`
     /// does, after attach).
     pub fn attach_routing_engine(&mut self, engine: SessionRoutingEngine) {
+        engine.bind_smpte_playback(self.smpte_playback_binding());
         self.routing_engine = Some(engine.clone());
         self.live_midi_inputs.clear();
         self.external_clock.clear();
@@ -1347,6 +1348,7 @@ impl SynvelisApp {
     /// surface. Session revision notifications and the returned control
     /// handle share the same state.
     pub fn attach_split_routing_control(&mut self, control: SessionRoutingControl) {
+        control.bind_smpte_playback(self.smpte_playback_binding());
         self.routing_engine = None;
         self.live_midi_inputs.clear();
         self.external_clock.clear();
@@ -2893,10 +2895,12 @@ impl SynvelisApp {
                 "place_op": "syn.project.place_smpte_clip",
                 "remove_op": "syn.project.remove_smpte_clip",
                 "timeline": "absolute",
-                "playable": false,
+                "playable": self.workspace.session().project().smpte_smf_clips.keys().any(|&clip|
+                    matches!(self.smpte_clip_status(clip), Some(crate::engine::SmpteClipDelivery::Staged(_)))),
+                "playback_scope": "single-absolute-note-clip-per-instrument",
             },
             "unsupported": [
-                { "feature": "smpte_division", "state": "unsupported", "reason": "legacy MIDI import and playback remain metrical; SMPTE original registration is separate" },
+                { "feature": "smpte_division", "state": "unsupported", "reason": "legacy MIDI import remains metrical; registered SMPTE note clips use the separate absolute playback path" },
                 { "feature": "smf_format2", "state": "unsupported", "reason": "not supported for DAW import, placement, or playback; native preview is read-only" },
                 { "feature": "midi2", "state": "unsupported", "reason": "future — synvelis#130 / ruviform#317" },
             ],
@@ -2906,6 +2910,15 @@ impl SynvelisApp {
                 "note": "midi-source clips compile to engine-frame MIDI event plans and stage onto the track strip's chain-head instrument node headless; real-plugin playback acceptance is an external gate",
             },
         })
+    }
+
+    pub(crate) fn smpte_clip_status(
+        &self,
+        clip: synvelis_project::ClipId,
+    ) -> Option<crate::engine::SmpteClipDelivery> {
+        self.routing_engine
+            .as_ref()?
+            .smpte_clip_status(clip, self.workspace.session().revision())
     }
 
     /// Capability report for `syn.app.capabilities` — every

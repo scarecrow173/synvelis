@@ -51,6 +51,18 @@ pub trait EnginePort {
     /// thread.
     fn on_project_revision(&mut self, project: &Project, revision: ProjectRevision);
 
+    /// Session-originated revision with the actual loaded project owner.
+    /// Legacy engines may ignore the owner; bundle readers must bind it
+    /// independently before treating the snapshot as read authority.
+    fn on_project_revision_for_owner(
+        &mut self,
+        project: &Project,
+        revision: ProjectRevision,
+        _owner: &synvelis_project::controller::ProjectBaselineIdentity,
+    ) {
+        self.on_project_revision(project, revision);
+    }
+
     /// Committed-revision notifications delivered so far — the
     /// WS-A "graph build" counter. This counts *notifications*, not
     /// activations: consult the engine's own receipt/source map for
@@ -534,9 +546,16 @@ impl ProjectSession {
             expected_revision,
             op,
         })?;
-        self.engine
-            .on_project_revision(self.controller.live(), revision);
+        self.notify_engine_revision(revision);
         Ok(revision)
+    }
+
+    fn notify_engine_revision(&mut self, revision: ProjectRevision) {
+        self.engine.on_project_revision_for_owner(
+            self.controller.live(),
+            revision,
+            &self.controller.baseline_identity(),
+        );
     }
 
     /// Notifies the engine port and control session that the project
@@ -550,8 +569,7 @@ impl ProjectSession {
     /// nothing must not notify.
     pub fn notify_committed_change(&mut self) {
         let revision = self.controller.live_revision();
-        self.engine
-            .on_project_revision(self.controller.live(), revision);
+        self.notify_engine_revision(revision);
         self.control.note_project_changed(self.controller.live());
     }
 
@@ -587,8 +605,7 @@ impl ProjectSession {
     pub fn undo(&mut self) -> Result<bool, Error> {
         if self.controller.undo()? {
             let revision = self.controller.live_revision();
-            self.engine
-                .on_project_revision(self.controller.live(), revision);
+            self.notify_engine_revision(revision);
             self.control.note_project_changed(self.controller.live());
             return Ok(true);
         }
@@ -604,8 +621,7 @@ impl ProjectSession {
     pub fn redo(&mut self) -> Result<bool, Error> {
         if self.controller.redo()? {
             let revision = self.controller.live_revision();
-            self.engine
-                .on_project_revision(self.controller.live(), revision);
+            self.notify_engine_revision(revision);
             self.control.note_project_changed(self.controller.live());
             return Ok(true);
         }

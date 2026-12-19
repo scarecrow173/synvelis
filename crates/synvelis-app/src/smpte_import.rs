@@ -1,5 +1,5 @@
 //! Product-owned registration, inspection, origin edits, and original export
-//! of bounded SMPTE files in a selected Project bundle, without playback.
+//! of bounded SMPTE files in a selected Project bundle.
 
 use std::{
     cell::RefCell,
@@ -255,6 +255,7 @@ impl SynvelisApp {
         )
         .map_err(app_placement_error)?;
         session.notify_committed_change();
+        let playback = self.smpte_clip_status(receipt.clip.id);
         Ok(json!({
             "clip_id": receipt.clip.id,
             "import_id": receipt.clip.import_id,
@@ -264,7 +265,8 @@ impl SynvelisApp {
             "revision": receipt.revision.0,
             "frame_span": frame_span_json(receipt.frame_span, rate),
             "state": "placed-absolute",
-            "playable": false,
+            "playable": matches!(playback, Some(crate::engine::SmpteClipDelivery::Staged(_))),
+            "playback": playback.as_ref().map_or("not-observed", crate::engine::SmpteClipDelivery::label),
         }))
     }
 
@@ -317,6 +319,17 @@ impl SynvelisApp {
             .source
             .current_source(controller)
             .map_err(|error| smpte_placement_body("project_basis", error.to_string()))
+    }
+
+    pub(crate) fn smpte_playback_binding(&self) -> Option<crate::smpte_delivery::SmpteBundleRead> {
+        let LibraryImportBinding::LocalBundle(Some(ports)) = &self.library_import else {
+            return None;
+        };
+        Some(crate::smpte_delivery::SmpteBundleRead {
+            owner: self.workspace.session().controller().baseline_identity(),
+            store: ports.store.clone(),
+            blobs: std::sync::Arc::clone(&ports.blobs),
+        })
     }
 
     fn smpte_bundle_ports(&self) -> Result<&LibraryImportServices, ErrorBody> {
@@ -519,9 +532,17 @@ fn read_registered_original(
     ports: &LibraryImportServices,
     source: SmpteSmfSourceRef,
 ) -> Result<Vec<u8>, ErrorBody> {
+    read_original_from_blob_port(&ports.store, ports.blobs.as_ref(), source)
+}
+
+pub(crate) fn read_original_from_blob_port(
+    store: &synvelis_library::ImportStore,
+    blobs: &dyn synvelis_library::ProjectBlobStore,
+    source: SmpteSmfSourceRef,
+) -> Result<Vec<u8>, ErrorBody> {
     let digest = ContentDigest::new(DigestAlgorithm::Sha256, source.original_digest().as_bytes());
-    let object = ports.store.blob_identity(&digest);
-    let blob = ports.blobs.open(&object).map_err(|_| readback_error())?;
+    let object = store.blob_identity(&digest);
+    let blob = blobs.open(&object).map_err(|_| readback_error())?;
     let len = usize::try_from(blob.byte_len)
         .ok()
         .filter(|&len| len <= MAX_NATIVE_SMF_IMPORT_BYTES)

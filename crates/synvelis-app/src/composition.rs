@@ -2438,7 +2438,11 @@ pub fn compose_product_routing_with_policy(
         .is_empty()
     {
         let session = app.workspace().session();
-        engine.on_project_revision(session.project(), session.revision());
+        engine.on_project_revision_for_owner(
+            session.project(),
+            session.revision(),
+            &session.controller().baseline_identity(),
+        );
     }
     let state_restore =
         restore_plugin_state_at_attach(app, ProjectEngineReattachOperation::Boot, registry_rebuild);
@@ -3353,7 +3357,11 @@ pub fn reattach_product_routing_after_project_switch(
     // state below never upgrades it to Active without RT observation.
     {
         let session = app.workspace().session();
-        engine.on_project_revision(session.project(), session.revision());
+        engine.on_project_revision_for_owner(
+            session.project(),
+            session.revision(),
+            &session.controller().baseline_identity(),
+        );
     }
     let state_restore = restore_plugin_state_at_attach(app, operation, registry_rebuild);
     app.set_last_plugin_state_restore(state_restore.clone());

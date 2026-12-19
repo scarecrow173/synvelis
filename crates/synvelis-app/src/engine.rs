@@ -66,6 +66,7 @@ use synvelis_player::{
     TerminalNonFiniteStats, TickReport, compile_midi_events_for_clip, instrument_node_for_clip,
 };
 use synvelis_player::{PortId, ProcessorControl};
+use synvelis_project::controller::ProjectBaselineIdentity;
 use synvelis_project::trace::ProbeObservation;
 use synvelis_project::{
     BeatPoint, BuildBudget, BuildMode, ClipId, ControlTrace, MidiCompSelection, MidiControllerLane,
@@ -181,6 +182,8 @@ pub struct MidiClipEvidence {
     /// Where the compiled events landed — [`MidiClipDelivery`].
     pub delivery: MidiClipDelivery,
 }
+
+pub use crate::smpte_delivery::{SmpteClipDelivery, SmpteClipEvidence, SmpteUnsupported};
 
 /// One transport intent the app-owned application seam converts and
 /// stages. Beat-domain positions are converted inside
@@ -553,6 +556,8 @@ struct Inner<B> {
     /// TIM-02: the last build's MIDI-clip compile evidence — the
     /// plan→compile result per MIDI-source clip (delivery unwired).
     midi_evidence: Vec<MidiClipEvidence>,
+    smpte_bundle: Option<crate::smpte_delivery::SmpteBundleRead>,
+    smpte_evidence: Vec<SmpteClipEvidence>,
     /// Last node-cursor window reported by `run_observed`. Transport
     /// application derives the next physical window from this observed
     /// series; it never substitutes the engine cursor.
@@ -831,6 +836,8 @@ fn new_inner<B>(bridge: B, config: SessionEngineConfig) -> Inner<B> {
         param_catalog: None,
         pending_observe_cycles: Vec::new(),
         midi_evidence: Vec::new(),
+        smpte_bundle: None,
+        smpte_evidence: Vec::new(),
         last_observed_window: None,
         inputs: Vec::new(),
     }
@@ -1026,6 +1033,8 @@ impl SessionRoutingEngine<ProbeTraceBridge> {
                 param_catalog: None,
                 pending_observe_cycles: Vec::new(),
                 midi_evidence: Vec::new(),
+                smpte_bundle: None,
+                smpte_evidence: Vec::new(),
                 last_observed_window: None,
                 inputs: Vec::new(),
             })),
@@ -1167,6 +1176,15 @@ impl<B: SessionRoutingBackend + ProbeTracePort> SessionRoutingEngine<B> {
     /// semantics as [`RoutingEngine::set_processor_host`].
     pub fn set_processor_host(&self, host: Box<dyn ProcessorHost>) {
         self.inner.borrow_mut().bridge.set_processor_host(host);
+    }
+
+    pub(crate) fn bind_smpte_playback(
+        &self,
+        bundle: Option<crate::smpte_delivery::SmpteBundleRead>,
+    ) {
+        let mut inner = self.inner.borrow_mut();
+        inner.smpte_bundle = bundle;
+        inner.smpte_evidence.clear();
     }
 
     /// Installs the shared catalog cell the control surface reads at
@@ -1393,6 +1411,29 @@ impl<B: SessionRoutingBackend + ProbeTracePort> SessionRoutingEngine<B> {
     #[must_use]
     pub fn midi_clip_evidence(&self) -> Vec<MidiClipEvidence> {
         self.inner.borrow().midi_evidence.clone()
+    }
+
+    pub(crate) fn smpte_clip_status(
+        &self,
+        clip: ClipId,
+        revision: ProjectRevision,
+    ) -> Option<SmpteClipDelivery> {
+        let inner = self.inner.borrow();
+        if inner.last_built_revision != revision {
+            return None;
+        }
+        inner
+            .smpte_evidence
+            .iter()
+            .find(|evidence| evidence.clip_id == clip)
+            .map(|evidence| evidence.delivery.clone())
+    }
+
+    /// Outcome of each absolute SMPTE clip in the last revision rebuild.
+    /// Staged means transport plan installation, not audio or an ABI pass.
+    #[must_use]
+    pub fn smpte_clip_evidence(&self) -> Vec<SmpteClipEvidence> {
+        self.inner.borrow().smpte_evidence.clone()
     }
 
     /// The attached control surface's evidence report — `None`
@@ -2086,7 +2127,16 @@ fn observed_active_generation(status: &SharedStatusSnapshot) -> Option<u64> {
 
 impl<B: SessionRoutingBackend + ProbeTracePort> EnginePort for SessionRoutingEngine<B> {
     fn on_project_revision(&mut self, project: &Project, revision: ProjectRevision) {
-        rebuild(&mut self.inner.borrow_mut(), project, revision);
+        rebuild(&mut self.inner.borrow_mut(), project, revision, None);
+    }
+
+    fn on_project_revision_for_owner(
+        &mut self,
+        project: &Project,
+        revision: ProjectRevision,
+        owner: &ProjectBaselineIdentity,
+    ) {
+        rebuild(&mut self.inner.borrow_mut(), project, revision, Some(owner));
     }
 
     fn graph_builds(&self) -> u64 {
@@ -2105,10 +2155,12 @@ fn rebuild<B: SessionRoutingBackend + ProbeTracePort>(
     inner: &mut Inner<B>,
     project: &Project,
     revision: ProjectRevision,
+    owner: Option<&ProjectBaselineIdentity>,
 ) {
     inner.graph_builds += 1;
     inner.last_built_revision = revision;
     inner.last_prepare_error = None;
+    inner.smpte_evidence = crate::smpte_delivery::not_reconciled(project);
 
     // Per-build canonical probe cache: `canonical_of` may be consulted
     // repeatedly for the same source within one build (multiple clips
@@ -2214,7 +2266,7 @@ fn rebuild<B: SessionRoutingBackend + ProbeTracePort>(
     // leaves routing unchanged must still restage) and on failed
     // builds (gates fail closed onto last-good or to typed
     // `Failed`/`Unresolved` evidence, never a silent skip).
-    stage_midi_delivery(inner, project);
+    stage_midi_delivery(inner, project, owner);
 }
 
 /// TIM-02 clip→MIDI pipeline (synvelis#126): each planned MIDI clip
@@ -2295,7 +2347,11 @@ fn compile_midi_clip_evidence(project: &Project, engine: &EngineConfig) -> Vec<M
 /// per-clip outcome lands back on the evidence. Clips the routing
 /// model cannot resolve stay `Unresolved`; clips the surface cannot
 /// stage land `Failed` — never a silent skip.
-fn stage_midi_delivery<B>(inner: &mut Inner<B>, project: &Project) {
+fn stage_midi_delivery<B>(
+    inner: &mut Inner<B>,
+    project: &Project,
+    owner: Option<&ProjectBaselineIdentity>,
+) {
     let mut per_node: BTreeMap<ProcessorId, Vec<(i64, MidiEvent)>> = BTreeMap::new();
     let mut resolved: Vec<Option<ProcessorId>> = Vec::with_capacity(inner.midi_evidence.len());
     for evidence in &inner.midi_evidence {
@@ -2312,10 +2368,18 @@ fn stage_midi_delivery<B>(inner: &mut Inner<B>, project: &Project) {
         }
         resolved.push(processor);
     }
+    let smpte = crate::smpte_delivery::prepare(
+        project,
+        inner.config.engine.sample_rate,
+        inner.smpte_bundle.as_ref(),
+        owner,
+        &mut per_node,
+    );
     let report = inner
         .dispatch
         .as_mut()
         .map(|dispatch| dispatch.sync_midi_plans(project, &per_node));
+    inner.smpte_evidence = smpte.finish(report.as_ref());
     for (evidence, processor) in inner.midi_evidence.iter_mut().zip(resolved) {
         if evidence.error.is_some() {
             continue; // delivery stays `NotCompiled`
