@@ -327,8 +327,8 @@ fn actual_rf_preflight_marks_missing_runner_unavailable_without_a_fixture_launch
     assert_eq!(catalog.entries(), []);
 }
 
-#[cfg(target_os = "linux")]
-mod controlled_linux {
+#[cfg(any(target_os = "linux", windows))]
+mod controlled_real_abi {
     use super::{
         AtomicBool, Duration, ExplicitPluginArtifact, Instant, PluginArtifactFormat, PluginCatalog,
         ScanAdapters, ScanObservation, ScanStatus,

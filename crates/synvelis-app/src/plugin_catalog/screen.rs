@@ -210,7 +210,11 @@ mod tests {
         let mut panel = None;
         cache.refresh(&mut panel, &catalog, now);
         let first = Rc::clone(panel.as_ref().unwrap());
-        cache.refresh(&mut panel, &catalog, deadline - Duration::from_nanos(1));
+        cache.refresh(
+            &mut panel,
+            &catalog,
+            deadline.checked_sub(Duration::from_nanos(1)).unwrap(),
+        );
         assert!(Rc::ptr_eq(panel.as_ref().unwrap(), &first));
         cache.refresh(&mut panel, &catalog, deadline);
         let expired = Rc::clone(panel.as_ref().unwrap());

@@ -1,4 +1,4 @@
-//! Linux real-ABI workflow for tracked RF fixtures only. The Rust test is
+//! Controlled real-ABI workflow for tracked RF fixtures only. The Rust test is
 //! the trusted owner; the runtime's test service receives no inputs and
 //! cannot create a grant. This is not a product UI or plugin-load test.
 //!

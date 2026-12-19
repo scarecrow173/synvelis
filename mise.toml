@@ -105,6 +105,13 @@ run = "cargo build --locked -p synvelis-plugin-test-l1-runner && cargo test --lo
 description = "Build the test-only TIM-03 L1 runners and run the CLAP frame-indexed shape probe"
 run = "cargo build --locked -p synvelis-plugin-test-l1-runner && cargo test --locked -p synvelis-app --test tim03_l1_frame_indexed_shape_probe -- --ignored --test-threads=1 --nocapture clap_frame_indexed_shape_probe"
 
+# synvelis#1047: build the pinned RF scan-only artifact runners and
+# controlled VST3/CLAP fixture modules, independently measure SHA-256, and
+# run only the real-ABI catalog tests. Mock catalog tests remain separate.
+[tasks.test-plugin-catalog-real-abi]
+description = "Build pinned RF scan fixtures/runners and run the controlled real-ABI plugin catalog tests"
+run = "node tools/run-sv1047-plugin-catalog-real-abi.mjs"
+
 [tasks.test-pd-native-dock-gate]
 description = "Run the PD-01/PD-02 native-dock blocker gate and write machine-readable evidence"
 run = "node tools/run-pd-native-dock-gate.mjs"

@@ -111,6 +111,7 @@ pub use midi_input::{
     LiveMidiInput, LiveMidiInputOwner, LiveMidiInputPumpReport, LiveMidiInputStatus,
     LiveMidiInputSubscriptions,
 };
+pub use plugin_catalog::service::{PluginScanRunners, ScanRunnerProvisionError, TrustedScanRunner};
 pub use plugin_dock::{
     PLUGIN_DOCK_PANEL_KEY, PLUGIN_DOCK_SLOT_KEY, PLUGIN_DOCK_STATUS_KEY, PluginDock,
     PluginDockBinding, PluginDockError, PluginDockPlacement, PluginDockReport, PluginDockSnapshot,

@@ -26,8 +26,8 @@ const OPS: &[OpInfo] = &[OpInfo {
 }];
 static SERIAL: AtomicU64 = AtomicU64::new(0);
 
-#[cfg(target_os = "linux")]
-mod controlled_linux;
+#[cfg(any(target_os = "linux", windows))]
+mod controlled_real_abi;
 
 struct Fixture {
     root: PathBuf,

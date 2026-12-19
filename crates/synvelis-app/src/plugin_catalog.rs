@@ -4,6 +4,7 @@
 
 pub mod scanner;
 pub(crate) mod screen;
+pub(crate) mod service;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
@@ -446,6 +447,10 @@ impl PluginCatalog {
     }
 
     pub(crate) fn projection(&self) -> Value {
+        self.projection_with_scanner(false)
+    }
+
+    pub(crate) fn projection_with_scanner(&self, scanner_available: bool) -> Value {
         let entries = self.entries.iter().map(|row| json!({
             "ticket":ticket_projection(&row.ticket), "class":class_projection(&row.descriptor)
         })).collect::<Vec<_>>();
@@ -459,7 +464,8 @@ impl PluginCatalog {
             })
         });
         json!({
-            "scanner":"unavailable", "confirmed_generation":self.confirmed_generation,
+            "scanner": if scanner_available { "available" } else { "unavailable" },
+            "confirmed_generation":self.confirmed_generation,
             "entries":entries,"candidate":candidate
         })
     }
@@ -608,7 +614,7 @@ struct Selection {
     path: PathBuf,
 }
 
-pub(crate) fn request_unavailable(params: &Value) -> Result<Value, ErrorBody> {
+pub(crate) fn parse_scan_request(params: &Value) -> Result<Vec<ExplicitPluginArtifact>, ErrorBody> {
     let invalid = || {
         ErrorBody::new(
             codes::INVALID_PARAMS,
@@ -628,8 +634,5 @@ pub(crate) fn request_unavailable(params: &Value) -> Result<Value, ErrorBody> {
         })
         .collect::<Result<Vec<_>, ErrorBody>>()?;
     validate_selection(&selection).map_err(|_| invalid())?;
-    Err(ErrorBody::new(
-        codes::UNAVAILABLE,
-        "Isolated plugin scanning is unavailable",
-    ))
+    Ok(selection)
 }

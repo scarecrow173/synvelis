@@ -23,25 +23,16 @@ impl ControlledFixture {
         let prefix = format!("SV1047_RF_{}", abi.to_ascii_uppercase());
         Self {
             format,
-            module: proof_path(
-                &format!("{prefix}_MODULE"),
-                &format!("libruviform_plugin_test_{abi}.so"),
-            ),
+            module: proof_path(&format!("{prefix}_MODULE"), &module_name(abi)),
             module_digest: proof_digest(&format!("{prefix}_MODULE_SHA256")),
-            runner: proof_path(
-                &format!("{prefix}_RUNNER"),
-                &format!("ruviform-plugin-{abi}-artifact-runner"),
-            ),
+            runner: proof_path(&format!("{prefix}_RUNNER"), &runner_name(abi)),
             runner_digest: proof_digest(&format!("{prefix}_RUNNER_SHA256")),
         }
     }
 
     pub(super) fn duplicate_clap_from_build_receipt(&self) -> Self {
         assert_eq!(self.format, PluginArtifactFormat::Clap);
-        let module = proof_path(
-            "SV1047_RF_CLAP_DUPLICATE_MODULE",
-            "libruviform_plugin_test_clap.so",
-        );
+        let module = proof_path("SV1047_RF_CLAP_DUPLICATE_MODULE", &module_name("clap"));
         let module_digest = proof_digest("SV1047_RF_CLAP_DUPLICATE_MODULE_SHA256");
         assert_ne!(module, self.module);
         assert_ne!(module_digest, self.module_digest);
@@ -71,6 +62,24 @@ impl ControlledFixture {
             self.runner_digest.clone(),
         )
         .unwrap()
+    }
+}
+
+fn module_name(abi: &str) -> String {
+    if cfg!(windows) {
+        format!("ruviform_plugin_test_{abi}.dll")
+    } else if cfg!(target_os = "macos") {
+        format!("libruviform_plugin_test_{abi}.dylib")
+    } else {
+        format!("libruviform_plugin_test_{abi}.so")
+    }
+}
+
+fn runner_name(abi: &str) -> String {
+    if cfg!(windows) {
+        format!("ruviform-plugin-{abi}-artifact-runner.exe")
+    } else {
+        format!("ruviform-plugin-{abi}-artifact-runner")
     }
 }
 
