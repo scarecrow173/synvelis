@@ -245,3 +245,84 @@ fn incorrect_loaded_owner_refuses_read_and_actual_missing_blob_is_distinct() {
     attach_and_rebuild(&mut f); // Authentic new owner binds its bundle, but readback now fails.
     expect(&f, clip, SmpteClipDelivery::ReadBackFailed);
 }
+
+#[test]
+fn absolute_and_metrical_clips_share_the_app_transport_without_sharing_an_instrument() {
+    let (mut f, root) = bundle_fixture("smpte-and-ppqn-isolated");
+    let bytes = absolute_smf(71);
+    let (original, _) = register(&mut f, &root, &bytes);
+    let metrical = import_midi(&mut f, &note_smf(60, 96));
+
+    let (absolute_track, absolute_strip, absolute_lane) = add_track_strip(&mut f);
+    let (_, metrical_strip, metrical_lane) = add_track_strip(&mut f);
+    let absolute_node = insert_instrument(&mut f, absolute_strip);
+    let metrical_node = insert_instrument(&mut f, metrical_strip);
+
+    // Make both onsets due at frame 600 independently: 120 + 10*48
+    // for SMPTE, and 24*25 for PPQN. Releases differ: 1080 and 3000.
+    let absolute_clip = place(&mut f, absolute_track, absolute_lane, original, &bytes, 120);
+    let metrical_clip = add_midi_clip(&mut f, metrical_lane, metrical, 24, 1_920);
+    let (mut processors, instances) = instrument_host();
+    processors.register_params(INSTRUMENT_DESCRIPTOR.id, INSTRUMENT_PARAMS.to_vec());
+    for processor in [metrical_node, absolute_node] {
+        processors.register_boundary(
+            processor,
+            BoundaryDeclaration {
+                precision: TimingPrecision::FrameAccurateEvents,
+                in_block: InBlockTransportSupport::Unknown,
+                consent: None,
+                budget: ScheduleBudget::new(64, 256, 16, 4096),
+            },
+        );
+    }
+    let catalog = processors.param_catalog_cell();
+    f.engine.set_processor_host(Box::new(processors));
+    f.engine.set_param_catalog(catalog);
+    attach_and_rebuild(&mut f);
+
+    expect(&f, absolute_clip, SmpteClipDelivery::Staged(absolute_node));
+    let metrical_evidence = evidence(&f);
+    assert_eq!(metrical_evidence.len(), 1);
+    assert_eq!(metrical_evidence[0].clip_id, metrical_clip);
+    assert_eq!(
+        metrical_evidence[0].delivery,
+        MidiClipDelivery::Staged(metrical_node)
+    );
+    f.engine.run(2, PumpPolicy::Every(1)).unwrap();
+    // Both Play commands are queued from the same App cursor before
+    // either node can process another block.
+    apply_play(&f, absolute_node);
+    apply_play(&f, metrical_node);
+    f.engine.run(16, PumpPolicy::Every(1)).unwrap();
+
+    // Use the two distinct node logs, NOT a global MIDI collection that
+    // could pass if both streams leaked into a single instrument.
+    let logs = instances.lock().unwrap();
+    assert_eq!(logs.len(), 2);
+    let mut note_tapes = logs
+        .iter()
+        .map(|log| {
+            log.lock()
+                .unwrap()
+                .iter()
+                .filter_map(|rec| match rec.event.kind {
+                    MidiKind::NoteOn { key, .. } => {
+                        Some((rec.abs_frame, key.get(), rec.event.channel.get(), true))
+                    }
+                    MidiKind::NoteOff { key, .. } => {
+                        Some((rec.abs_frame, key.get(), rec.event.channel.get(), false))
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>();
+    note_tapes.sort_unstable();
+    assert_eq!(
+        note_tapes,
+        [
+            vec![(600, 60, 0, true), (3_000, 60, 0, false)],
+            vec![(600, 71, 2, true), (1_080, 71, 2, false)]
+        ]
+    );
+}
