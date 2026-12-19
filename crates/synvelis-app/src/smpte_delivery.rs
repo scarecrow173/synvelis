@@ -2,7 +2,11 @@
 //! transport. The bundle bind carries no write port; a projected `ProjectId` or
 //! cloned snapshot cannot supply authority belonging to a new project owner.
 
-use std::{collections::BTreeMap, num::NonZeroU32, sync::Arc};
+use std::{
+    collections::{BTreeMap, btree_map::Entry},
+    num::NonZeroU32,
+    sync::Arc,
+};
 
 use ruviform_media_core::MidiEvent;
 use synvelis_library::{ImportStore, ProjectBlobStore};
@@ -26,7 +30,8 @@ pub(crate) struct SmpteBundleRead {
 pub enum SmpteUnsupported {
     /// More than one absolute clip would share the same instrument ledger.
     MultipleAbsoluteClips,
-    /// The same instrument still owns a metrical MIDI stream.
+    /// Absolute and metrical streams share at least one MIDI channel on
+    /// this instrument, including a channel used only by a controller.
     MixedMetricalAndAbsolute,
     /// An original record is not an inert meta event or a supported note.
     NonNoteRecord {
@@ -169,23 +174,18 @@ pub(crate) fn prepare(
         assignments.entry(processor).or_default().push(clip_id);
     }
     for (processor, clips) in assignments {
-        let blocked = if per_node.contains_key(&processor) {
-            Some(SmpteUnsupported::MixedMetricalAndAbsolute)
-        } else if clips.len() > 1 {
-            Some(SmpteUnsupported::MultipleAbsoluteClips)
-        } else {
-            None
-        };
+        let multiple = clips.len() > 1;
         for clip_id in clips {
-            let result = blocked.map_or_else(
-                || compile(project, clip_id, bundle, hz),
-                |reason| Err(SmpteClipDelivery::Unsupported(reason)),
-            );
+            let result = if multiple {
+                Err(SmpteClipDelivery::Unsupported(
+                    SmpteUnsupported::MultipleAbsoluteClips,
+                ))
+            } else {
+                compile(project, clip_id, bundle, hz)
+                    .and_then(|events| compose_note_clip(per_node.entry(processor), events))
+            };
             let (delivery, pending) = match result {
-                Ok(events) => {
-                    per_node.insert(processor, events);
-                    (SmpteClipDelivery::NotReconciled, true)
-                }
+                Ok(()) => (SmpteClipDelivery::NotReconciled, true),
                 Err(reason) => (reason, false),
             };
             evidence.push((
@@ -201,6 +201,44 @@ pub(crate) fn prepare(
     }
     evidence.sort_by_key(|(evidence, _, _)| evidence.clip_id);
     PreparedSmpteDelivery(evidence)
+}
+
+// Only channel-separated authored streams may share the same note ledger.
+// Include every compiled event, not only notes: a controller-chase or a
+// clip-terminal CC123 also owns its channel, even without a note at that frame.
+fn used_channels(events: &[(i64, MidiEvent)]) -> u16 {
+    events
+        .iter()
+        .fold(0, |mask, (_, event)| mask | (1 << event.channel.get()))
+}
+
+// On a shared node, retain every existing PPQN position and its relative
+// order. Append the native-ordered SMPTE events, so the existing dispatch
+// assigner and plan sort use (frame, insertion sequence) and PPQN comes
+// before SMPTE at equal authored frames. Transport discontinuity synthesis
+// (release/chase/panic) is unchanged and is not an authored event tie.
+fn compose_note_clip(
+    entry: Entry<'_, ProcessorId, Vec<(i64, MidiEvent)>>,
+    absolute: Vec<(i64, MidiEvent)>,
+) -> Result<(), SmpteClipDelivery> {
+    match entry {
+        Entry::Vacant(slot) => {
+            slot.insert(absolute);
+        }
+        Entry::Occupied(mut slot) => {
+            let metrical = slot.get_mut();
+            if used_channels(metrical) & used_channels(&absolute) != 0 {
+                return Err(SmpteClipDelivery::Unsupported(
+                    SmpteUnsupported::MixedMetricalAndAbsolute,
+                ));
+            }
+            metrical.try_reserve_exact(absolute.len()).map_err(|_| {
+                SmpteClipDelivery::Invalid("unable to allocate mixed MIDI stream".into())
+            })?;
+            metrical.extend(absolute);
+        }
+    }
+    Ok(())
 }
 
 fn compile(

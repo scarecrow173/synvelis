@@ -4,7 +4,7 @@ use super::*;
 use std::{num::NonZeroU32, path::Path};
 use synvelis_app::engine::{SmpteClipDelivery, SmpteClipEvidence, SmpteUnsupported};
 use synvelis_project::{
-    ContentDigest, MediaTimeValue, SmpteSmfImportId, SnapshotCancel, SnapshotResolver,
+    BeatPoint, ContentDigest, MediaTimeValue, SmpteSmfImportId, SnapshotCancel, SnapshotResolver,
     smf::{
         native_import::{
             NativeSmfProjectIntent, NativeSmfProjectOrigin, NativeSmfProjectPlan,
@@ -35,12 +35,16 @@ fn bundle_fixture(name: &str) -> (Fixture, PathBuf) {
 }
 
 fn absolute_smf(key: u8) -> Vec<u8> {
+    absolute_note_file(2, key, 10)
+}
+
+fn absolute_note_file(channel: u8, key: u8, duration: u64) -> Vec<u8> {
     // SMPTE 25 fps * 40 ticks/frame = 1000 ticks/s. Meta tempo is inert.
     let mut bytes = b"MThd\0\0\0\x06\0\0\0\x01\xe7\x28".to_vec();
     bytes.extend(mtrk(&[
         ev(0, &tempo(1_000_000)),
-        ev(10, &note_on(2, key, 90)),
-        ev(10, &note_off(2, key, 0)),
+        ev(10, &note_on(channel, key, 90)),
+        ev(duration, &note_off(channel, key, 0)),
         ev(0, &eot()),
     ]));
     bytes
@@ -148,9 +152,9 @@ fn selected_saved_bundle_drives_real_app_instrument_transport() {
 }
 
 #[test]
-fn mixed_instrument_keeps_ppqn_and_reports_absolute_refusal() {
-    let (mut f, root) = bundle_fixture("smpte-mixed");
-    let bytes = absolute_smf(71);
+fn shared_midi_channel_keeps_ppqn_and_reports_absolute_refusal() {
+    let (mut f, root) = bundle_fixture("smpte-overlap");
+    let bytes = absolute_note_file(0, 71, 10);
     let (original, _) = register(&mut f, &root, &bytes);
     let midi = import_midi(&mut f, &note_smf(60, 96));
     let (track, strip, lane) = add_track_strip(&mut f);
@@ -325,4 +329,182 @@ fn absolute_and_metrical_clips_share_the_app_transport_without_sharing_an_instru
             vec![(600, 71, 2, true), (1_080, 71, 2, false)]
         ]
     );
+}
+
+fn metrical_with_chase(controller_channel: u8) -> Vec<u8> {
+    let mut bytes = b"MThd\0\0\0\x06\0\0\0\x01\x03\xc0".to_vec();
+    bytes.extend(mtrk(&[
+        ev(0, &tempo(500_000)),
+        ev(0, &[0xb0 | controller_channel, 7, 20]),
+        ev(0, &note_on(0, 60, 100)),
+        ev(0, &note_on(0, 64, 100)),
+        ev(16, &[0xb0 | controller_channel, 7, 90]),
+        ev(72, &note_off(0, 60, 0)),
+        ev(0, &note_off(0, 64, 0)),
+        ev(8, &eot()),
+    ]));
+    bytes
+}
+
+fn mixed_fixture(name: &str, controller_channel: u8) -> (Fixture, ProcessorId, ClipId, ClipId) {
+    let (mut f, root) = bundle_fixture(name);
+    let bytes = absolute_note_file(2, 60, 140);
+    let (source, _) = register(&mut f, &root, &bytes);
+    let metrical = import_midi(&mut f, &metrical_with_chase(controller_channel));
+    let (track, strip, lane) = add_track_strip(&mut f);
+    let processor = insert_instrument(&mut f, strip);
+    let absolute_clip = place(&mut f, track, lane, source, &bytes, 120);
+    let metrical_clip = add_midi_clip(&mut f, lane, metrical, 24, 96);
+    bind_instrument_host(&mut f, processor);
+    attach_and_rebuild(&mut f);
+    (f, processor, absolute_clip, metrical_clip)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ObservedMidi {
+    On(u8, u8),
+    Off(u8, u8),
+    Cc(u8, u8, u32),
+}
+
+fn midi_event(rec: &Rec) -> Option<ObservedMidi> {
+    let channel = rec.event.channel.get();
+    match rec.event.kind {
+        MidiKind::NoteOn { key, .. } => Some(ObservedMidi::On(channel, key.get())),
+        MidiKind::NoteOff { key, .. } => Some(ObservedMidi::Off(channel, key.get())),
+        MidiKind::ControlChange { controller, value } => {
+            Some(ObservedMidi::Cc(channel, controller.get(), value))
+        }
+        _ => None,
+    }
+}
+
+fn at(log: &[Rec], frame: i64) -> Vec<ObservedMidi> {
+    log.iter()
+        .filter(|rec| rec.abs_frame == frame)
+        .filter_map(midi_event)
+        .collect()
+}
+
+fn control(f: &Fixture, processor: ProcessorId, command: TransportApplicationCommand) {
+    f.engine
+        .control_apply_transport(
+            f.app.workspace().session().project(),
+            processor,
+            &[command],
+            None,
+        )
+        .unwrap();
+}
+
+#[test]
+fn disjoint_channels_preserve_authored_order_chase_and_channel_panic_on_one_instrument() {
+    use ObservedMidi::{Cc, Off, On};
+    use ruviform_media_core::MidiValue;
+    let (f, processor, native, metrical) = mixed_fixture("smpte-disjoint", 0);
+    let instances = f.instances.as_ref().unwrap();
+    expect(&f, native, SmpteClipDelivery::Staged(processor));
+    assert_eq!(evidence(&f)[0].clip_id, metrical);
+    assert_eq!(
+        evidence(&f)[0].delivery,
+        MidiClipDelivery::Staged(processor)
+    );
+    f.engine.run(2, PumpPolicy::Every(1)).unwrap();
+    apply_play(&f, processor);
+    f.engine.run(3, PumpPolicy::Every(1)).unwrap();
+
+    // PPQN starts at tick 24*25 f/tick. SMPTE is 120+10*48.
+    // All events are in the same actual instrument callback log.
+    let log = delivered(instances, 0);
+    assert_eq!(
+        at(&log, 600),
+        [
+            Cc(0, 7, MidiValue::from_u7(20)),
+            On(0, 60),
+            On(0, 64),
+            On(2, 60)
+        ]
+    );
+    assert_eq!(instances.lock().unwrap().len(), 1);
+
+    // Seek over the native PPQN CC7=90 at project tick 40 to tick
+    // 48: both chan/key ledgers release and chase, preserving the
+    // controller lane on channel 0 and the same pitch on channel 2.
+    control(
+        &f,
+        processor,
+        TransportApplicationCommand::Seek(BeatPoint::new(1, 20).unwrap()),
+    );
+    f.engine.run(1, PumpPolicy::Every(1)).unwrap();
+    let seek = at(&delivered(instances, 0), 1_200);
+    let pos = |event| {
+        assert_eq!(
+            seek.iter().filter(|&&seen| seen == event).count(),
+            1,
+            "{seek:?}"
+        );
+        seek.iter().position(|&seen| seen == event).unwrap()
+    };
+    for (channel, key) in [(0, 60), (0, 64), (2, 60)] {
+        assert!(pos(Off(channel, key)) < pos(On(channel, key)), "{seek:?}");
+    }
+    assert!(
+        pos(Cc(0, 7, MidiValue::from_u7(90))) < pos(On(0, 60)),
+        "{seek:?}"
+    );
+    assert_eq!(seek.len(), 7);
+
+    f.engine.run(8, PumpPolicy::Every(1)).unwrap();
+    let log = delivered(instances, 0);
+    // Existing metrical terminal CC123 is at tick (24+96)*25.
+    // The absolute held note is not released by that channel's CC123.
+    assert_eq!(at(&log, 3_000), [Cc(0, 123, 0)]);
+    assert_eq!(
+        log.iter()
+            .filter_map(midi_event)
+            .filter(|&e| e == Off(2, 60))
+            .count(),
+        1
+    );
+    let before = log.len();
+    control(&f, processor, TransportApplicationCommand::Stop);
+    f.engine.run(3, PumpPolicy::Every(1)).unwrap();
+    let stopped = delivered(instances, 0);
+    let tail = &stopped[before..];
+    assert_eq!(
+        tail.iter().filter_map(midi_event).collect::<Vec<_>>(),
+        [Off(2, 60)]
+    );
+    assert_eq!(tail[0].abs_frame, 0);
+}
+
+#[test]
+fn a_ppqn_controller_only_channel_blocks_mixing_without_dropping_ppqn() {
+    use ObservedMidi::{Cc, On};
+    use ruviform_media_core::MidiValue;
+    let (f, processor, native, metrical) = mixed_fixture("smpte-controller-overlap", 2);
+    expect(
+        &f,
+        native,
+        SmpteClipDelivery::Unsupported(SmpteUnsupported::MixedMetricalAndAbsolute),
+    );
+    assert_eq!(evidence(&f)[0].clip_id, metrical);
+    assert_eq!(
+        evidence(&f)[0].delivery,
+        MidiClipDelivery::Staged(processor)
+    );
+    f.engine.run(2, PumpPolicy::Every(1)).unwrap();
+    apply_play(&f, processor);
+    f.engine.run(13, PumpPolicy::Every(1)).unwrap();
+    let log = delivered(f.instances.as_ref().unwrap(), 0);
+    assert_eq!(
+        at(&log, 600),
+        [Cc(2, 7, MidiValue::from_u7(20)), On(0, 60), On(0, 64)]
+    );
+    assert!(
+        log.iter()
+            .filter_map(midi_event)
+            .all(|event| event != On(2, 60))
+    );
+    assert_eq!(at(&log, 3_000), [Cc(0, 123, 0)]);
 }
