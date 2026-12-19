@@ -43,6 +43,30 @@ describe("CI workflow: Linux-only shared lint with native OS-L1 coverage", () =>
     }
   });
 
+  it("pins the direct Linux native build dependencies needed before check-app-native", () => {
+    const v = job("verify");
+    const installAt = v.indexOf("      - name: Install Linux audio/GPUI native dependencies\n");
+    const checkAt = v.indexOf("      - name: Check synvelis-app native feature (mise run check-app-native)\n");
+    assert.ok(installAt >= 0, "missing Linux native dependency install step");
+    assert.ok(checkAt >= 0, "missing check-app-native step");
+    assert.ok(installAt < checkAt, "native dependencies must install before check-app-native");
+    const next = v.indexOf("\n      - name:", installAt + 1);
+    const step = v.slice(installAt, next < 0 ? v.length : next);
+    assert.ok(step.includes("if: runner.os == 'Linux'"), "native dependency install is not Linux-only");
+    const normalized = step.replace(/\\r?\n\s*/g, " ");
+    const command = normalized.match(/sudo apt-get install -y --no-install-recommends ([^\n]+)/);
+    assert.ok(command, "native dependency install command changed shape");
+    assert.deepEqual(command[1].trim().split(/\s+/), [
+      "pkg-config",
+      "libfontconfig-dev",
+      "libxcb1-dev",
+      "libxkbcommon-dev",
+      "libxkbcommon-x11-dev",
+      "libasound2-dev",
+    ]);
+    assert.ok(!/RUST_FONTCONFIG_DLOPEN\s*[:=]/.test(v), "verify must use the upstream explicit-link fontconfig path, not the dlopen opt-in");
+  });
+
   it("pins Ubuntu-only sv895 telemetry around test-app-gpui and before the real-device lane", () => {
     const v = job("verify");
     const pre = v.indexOf("      - name: Capture pre-test-app-gpui resource snapshot (sv895)\n");

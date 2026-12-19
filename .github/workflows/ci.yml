@@ -208,14 +208,26 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # gpui(Linux)の link 依存は libxkbcommon / libxkbcommon-x11
-          # のみ — x11rb/wayland/fontconfig/vulkan は pure Rust か
-          # dlopen で -dev package を要求しない。real-device feature
-          # が引く cpal/ALSA compile には libasound2-dev が必要なため、
-          # runner image の同梱状況に依存しないよう必要最小限を明示
+          # gpui(Linux)の直接 link 依存は libxcb / libxkbcommon /
+          # libxkbcommon-x11。それに加えて zed-font-kit 経由の
+          # yeslogic-fontconfig-sys が build script で `pkg-config fontconfig`
+          # を必須 probe するため、libfontconfig-dev と probe 本体の pkg-config
+          # を明示 install する。
+          # x11rb の protocol 実装は pure Rust だが、gpui が enable する
+          # allow-unsafe-code では xcb FFI module が libxcb へ直接 link する
+          # (dl-libxcb は無効)。libxkbcommon-x11-dev も libxcb1-dev を依存に
+          # 持つが、直接 dependency は明示する。wayland-backend と Vulkan/EGL
+          # (ash/khronos-egl)は dlopen のため -dev package は不要。
+          # freetype-sys は pkg-config 不発時に vendored build へ fallback する。
+          # RUST_FONTCONFIG_DLOPEN は fontconfig 解決を実行時 dlopen へ変える
+          # opt-in であり、upstream zed/gpui の Linux build 手順は
+          # libfontconfig-dev の明示 install なので CI も link 経路に合わせる。
+          # real-device feature が引く cpal/ALSA compile には libasound2-dev
+          # が必要なため、runner image の同梱状況に依存しないよう必要最小限を
           # install する。
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libxkbcommon-dev libxkbcommon-x11-dev libasound2-dev
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libfontconfig-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libasound2-dev
 
       - name: Check synvelis-app native feature (mise run check-app-native)
         id: check-native
