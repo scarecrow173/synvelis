@@ -21,11 +21,13 @@ function profile(jobs) {
   const summary = names.has("ci-summary");
   const evidence = names.has("evidence");
   if ((v2 && (v1 || summary || evidence)) || (v1 && summary)) return "mixed";
+  if (v2) return "current";
   if (summary) return "summary";
   if (v1 || (evidence && names.size > 1 && [...names].every((name) => EVIDENCE_JOBS.includes(name)))) return "evidence";
-  // No old signature is not a legacy run. A v2 marker can be absent in
-  // a current run whose jobs were skipped or did not reach checkout.
-  return "current";
+  // A v2 job may not reach checkout, and a historical rerun may leave
+  // its distinct aggregate jobs in earlier attempts. Neither profile can
+  // be inferred from the unmarked real jobs alone.
+  return "unmarked";
 }
 
 function requiredJobs(profile) {
@@ -100,7 +102,9 @@ export async function readFullCiAttempt(requestPage, repo, run, { allowPriorAtte
   verifyScope(exact, run, true);
   if (!exact.length) throw new Error("Full CI attempt has no visible jobs");
   let result = exact;
-  if (allowPriorAttempts && run.attempt > 1 && !requiredJobs(profile(exact)).every((name) => exact.some((j) => j.name === name))) {
+  const exactProfile = profile(exact);
+  if (allowPriorAttempts && run.attempt > 1 && (exactProfile === "unmarked" ||
+      !requiredJobs(exactProfile).every((name) => exact.some((j) => j.name === name)))) {
     const all = await readJobs(requestPage, path + "/jobs?filter=all");
     verifyScope(all, run, false);
     const current = new Map(all.filter((j) => j.run_attempt === run.attempt).map((j) => [j.name, j]));
@@ -142,7 +146,7 @@ export function assessFullCiRun(run, rows) {
     const proof = job.steps.filter((step) => step?.name === stepName);
     return proof.length === 1 && proof[0].status === "completed" && proof[0].conclusion === "success";
   };
-  if (era !== "current") {
+  if (era === "summary" || era === "evidence") {
     // Historical aggregate failures are not failed product verification.
     // Native leg failures are still actionable, and a complete historical
     // green is only a boundary for suppressing already-resolved history.

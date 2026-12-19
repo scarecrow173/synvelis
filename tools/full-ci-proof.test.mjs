@@ -115,6 +115,25 @@ test("old 13-job partial rerun checks for evidence even if all 12 actual legs re
   assert.ok(looked.some((url) => url.includes("filter=all")));
 });
 
+test("unmarked 12 legs in a legacy partial rerun recover only the confirmed old fourteen-job shape", async () => {
+  const rerun = { ...run, attempt: 2 };
+  const old = withEvidence(rows(), null);
+  old.push({ ...old[0], id: 199, name: "ci-summary" });
+  const exact = rows(2).map((job) => ({ ...job, steps: [] }));
+  for (const [history, outcome] of [[old, "legacy-success"], [[], "failure"]]) {
+    const looked = [];
+    const request = async (url) => {
+      looked.push(url);
+      if (url.endsWith("/42")) return currentRun(rerun);
+      const jobs = url.includes("/attempts/2/") ? exact : [...history, ...exact];
+      return { total_count: jobs.length, jobs };
+    };
+    const assess = assessFullCiRun(rerun, await readFullCiAttempt(request, repo, rerun));
+    assert.equal(assess.outcome, outcome);
+    assert.ok(looked.some((url) => url.includes("filter=all")));
+  }
+});
+
 test("Jobs API rejects wrong run, wrong SHA, absent/duplicate rows and run-rerun races", async () => {
   for (const bad of [
     [{ ...rows()[0], head_sha: other }, ...rows().slice(1)],
