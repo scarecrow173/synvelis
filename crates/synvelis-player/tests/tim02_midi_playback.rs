@@ -50,6 +50,9 @@ use synvelis_player::{
 };
 use synvelis_project::*;
 
+#[path = "tim02_midi_playback/smpte.rs"]
+mod smpte;
+
 // ---------------------------------------------------------------------
 // Fixture plugin: records every delivered `EventKind::Midi` at its
 // position-domain frame (`transport.position` at call start + the
