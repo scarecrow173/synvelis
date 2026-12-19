@@ -150,11 +150,14 @@ pub fn load_clap() -> (FixtureProbe, ClapLibrary) {
 }
 
 pub fn runner_program(env_name: &str, stem: &str) -> OsString {
-    let path = env::var_os(env_name).map(PathBuf::from).unwrap_or_else(|| {
-        panic!(
-            "{env_name} is not set — run through the canonical mise L1 task, which passes the compiler-artifact path of the {stem} runner built in the same locked graph as the fixtures"
-        )
-    });
+    let path = env::var_os(env_name).map_or_else(
+        || {
+            panic!(
+                "{env_name} is not set — run through the canonical mise L1 task, which passes the compiler-artifact path of the {stem} runner built in the same locked graph as the fixtures"
+            )
+        },
+        PathBuf::from,
+    );
     assert!(
         path.is_file(),
         "{env_name} does not name a runner: {}",

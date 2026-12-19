@@ -108,9 +108,6 @@ fn resolve_fixture(explicit: Option<&Path>, lib_stem: &str) -> Result<PathBuf, S
     resolve_artifact_named(explicit, &lib_name)
 }
 
-/// Finds profile-root or hashed dep-edge artifacts, then Cargo 1.100's
-/// per-unit `build/<package>/<unit>/out` layout.
-
 fn view(n: u64) -> ViewInstanceId {
     ViewInstanceId::new(n).expect("view id non-zero")
 }
