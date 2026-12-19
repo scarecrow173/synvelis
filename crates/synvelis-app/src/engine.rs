@@ -1413,6 +1413,31 @@ impl<B: SessionRoutingBackend + ProbeTracePort> SessionRoutingEngine<B> {
         self.inner.borrow().dispatch.as_ref()?.generation()
     }
 
+    /// Node-cursor time from an actual block of the currently attached generation.
+    pub(crate) fn observed_live_input_clock(
+        &self,
+        handle: synvelis_player::LiveMidiInputHandle,
+    ) -> Option<(EngineFrame, u32)> {
+        let inner = self.inner.borrow();
+        let dispatch = inner.dispatch.as_ref()?;
+        let observed = inner.last_observed_window?;
+        if dispatch.clock_epoch_diverged()
+            || observed.generation != handle.generation()
+            || dispatch.generation() != Some(observed.generation)
+            || observed_active_generation(&inner.bridge.rt_status()) != Some(observed.generation)
+        {
+            return None;
+        }
+        let epoch = dispatch.clock_epoch(handle.processor())?;
+        let next_frame = observed
+            .call_start_frame
+            .checked_add(u64::from(observed.call_frames))?;
+        Some((
+            EngineFrame::new(epoch, next_frame),
+            inner.config.engine.sample_rate,
+        ))
+    }
+
     /// The most recent attach/sync failure rendered — `None` after a
     /// successful reconcile or before the first publish.
     #[must_use]

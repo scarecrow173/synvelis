@@ -11,7 +11,7 @@ use synvelis_app::{
     SynvelisApp,
     external_clock::{ClockGap, ClockStatus, ExternalClockError},
 };
-use synvelis_project::ProjectOp;
+use synvelis_project::{InMemoryStore, ProjectOp};
 
 const PORT: &str = "selected-test-port";
 const RATE: u32 = 48_000;
@@ -342,4 +342,48 @@ fn rf_calibration_maps_native_millisecond_stamps_before_estimation() {
     assert_eq!(estimate.as_of_frame, 32_640);
     assert_eq!(estimate.interval_twice, 1920);
     assert_eq!(estimate.bpm_milli(), Some(125_000));
+}
+
+#[test]
+fn a_same_snapshot_reload_revokes_a_retained_external_tempo_candidate() {
+    let mut app = app();
+    let mut store = InMemoryStore::new();
+    feed(&mut app, (0..=24).map(|n| n * 1_000));
+    let now = now(1, 24_000);
+    let candidate = app.preview_external_tempo(960, now).unwrap();
+    let revision = app.workspace().session().revision();
+
+    let controller = app.workspace_mut().session_mut().controller_mut();
+    let baseline = controller.baseline_identity();
+    assert!(controller.load(&store).is_err());
+    controller.save(&mut store).unwrap();
+    assert!(
+        baseline.matches(controller),
+        "failed load and save preserve authority"
+    );
+    assert_eq!(controller.live_revision(), revision);
+    let original = controller.live().clone();
+    controller.load(&store).unwrap();
+    assert!(
+        !baseline.matches(controller),
+        "successful load replaces authority"
+    );
+    assert_eq!(controller.live_revision(), revision);
+    assert_eq!(controller.live(), &original);
+    assert!(matches!(
+        app.external_clock_status(now),
+        ClockStatus::Stable(_)
+    ));
+
+    assert!(matches!(
+        app.confirm_external_tempo(&candidate, now),
+        Err(ExternalClockError::StaleCandidate)
+    ));
+    assert_eq!(app.workspace().session().project(), &original);
+    assert_eq!(app.workspace().session().revision(), revision);
+    let new_candidate = app.preview_external_tempo(960, now).unwrap();
+    assert_eq!(
+        app.confirm_external_tempo(&new_candidate, now).unwrap().0,
+        revision.0 + 1
+    );
 }

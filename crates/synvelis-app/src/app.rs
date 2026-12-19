@@ -1358,6 +1358,9 @@ impl SynvelisApp {
     /// する。attach自身に clear されないよう、
     /// [`Self::attach_routing_engine`] の後に呼ぶ。
     pub(crate) fn install_live_midi_inputs(&mut self, owner: LiveMidiInputOwner) {
+        if self.external_clock.routed_handle().is_some() {
+            self.external_clock.clear();
+        }
         self.live_midi_inputs = owner;
     }
 
@@ -1371,7 +1374,10 @@ impl SynvelisApp {
             .routing_engine
             .as_ref()
             .and_then(SessionRoutingEngine::control_generation);
-        self.live_midi_inputs.pump(generation)
+        let clock = self
+            .validate_routed_external_clock()
+            .map(|(handle, now)| (handle, now, &mut self.external_clock));
+        self.live_midi_inputs.pump_with_clock(generation, clock)
     }
 
     /// subscribed processor 1件の copyable live-input status。

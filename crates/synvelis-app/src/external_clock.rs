@@ -12,7 +12,9 @@ use ruviform_media_core::{
     ClockAnchor, ClockDomainId, ClockEpochId, EngineFrame, MapRejection, MidiLive1, MidiSync1,
     TimeBase, TimedMidiLive1, TimestampProvenance, map_stamp_to_frame,
 };
-use synvelis_project::{Error as ProjectError, ProjectId, ProjectRevision};
+use synvelis_player::LiveMidiInputHandle;
+use synvelis_project::controller::ProjectBaselineIdentity;
+use synvelis_project::{Error as ProjectError, ProcessorId, ProjectId, ProjectRevision};
 
 const PULSES_PER_BEAT: u8 = 24;
 const WINDOW: usize = PULSES_PER_BEAT as usize;
@@ -101,6 +103,7 @@ impl ClockEstimate {
 /// An opaque review receipt. Receiving MIDI cannot mint or execute a Project edit.
 #[derive(Debug, Clone)]
 pub struct ExternalTempoCandidate {
+    pub(crate) baseline: ProjectBaselineIdentity,
     pub(crate) run: u64,
     pub(crate) project: ProjectId,
     pub(crate) revision: ProjectRevision,
@@ -142,9 +145,15 @@ pub enum ExternalClockError {
     Project(ProjectError),
 }
 
+struct RoutedClock {
+    handle: LiveMidiInputHandle,
+    baseline: ProjectBaselineIdentity,
+}
+
 #[derive(Default)]
 pub(crate) struct ExternalClock {
     stream: Option<Stream>,
+    routed: Option<RoutedClock>,
 }
 
 impl ExternalClock {
@@ -185,6 +194,11 @@ impl ExternalClock {
 
     pub(crate) fn clear(&mut self) {
         self.stream = None;
+        self.routed = None;
+    }
+
+    pub(crate) fn routed_handle(&self) -> Option<LiveMidiInputHandle> {
+        Some(self.routed.as_ref()?.handle)
     }
 
     pub(crate) fn observe(
@@ -194,8 +208,21 @@ impl ExternalClock {
         stats: MidiReadStats,
         now: EngineFrame,
     ) -> ClockStatus {
+        self.ingest(port_id, batch, stats, now);
+        self.stream
+            .as_ref()
+            .map_or(ClockStatus::Unbound, Stream::status)
+    }
+
+    pub(crate) fn ingest(
+        &mut self,
+        port_id: &str,
+        batch: &[TimedMidiLive1],
+        stats: MidiReadStats,
+        now: EngineFrame,
+    ) {
         let Some(stream) = self.stream.as_mut() else {
-            return ClockStatus::Unbound;
+            return;
         };
         if stream.advance_now(now) {
             if port_id != stream.port_id.as_ref() {
@@ -211,7 +238,6 @@ impl ExternalClock {
                 stream.expire();
             }
         }
-        stream.status()
     }
 
     pub(crate) fn status(&mut self, now: EngineFrame) -> ClockStatus {
@@ -427,6 +453,94 @@ impl crate::SynvelisApp {
         self.external_clock.select(port_id, anchor, sample_rate)
     }
 
+    /// Select the specific composed live-input subscription for external MIDI clock.
+    /// Approval neither opens a device nor changes transport. A voice-only input
+    /// cannot be approved, and changing or revoking the route invalidates receipts.
+    ///
+    /// # Errors
+    /// The processor and port must identify one currently attached full-stream
+    /// subscription with a trusted anchor in an observed engine epoch. An old
+    /// selection is cleared even when this approval fails.
+    pub fn approve_routed_external_clock(
+        &mut self,
+        processor: ProcessorId,
+        port_id: &str,
+    ) -> Result<(), ExternalClockError> {
+        self.external_clock.clear();
+        let engine = self
+            .routing_engine
+            .as_ref()
+            .ok_or(ExternalClockError::InvalidSelection)?;
+        let generation = engine
+            .control_generation()
+            .ok_or(ExternalClockError::InvalidSelection)?;
+        let handle = self
+            .live_midi_inputs
+            .handle(generation, processor)
+            .ok_or(ExternalClockError::InvalidSelection)?;
+        let (routed_port, anchor) = self
+            .live_midi_inputs
+            .clock_port(processor)
+            .ok_or(ExternalClockError::InvalidSelection)?;
+        let (now, rate) = engine
+            .observed_live_input_clock(handle)
+            .ok_or(ExternalClockError::InvalidSelection)?;
+        if routed_port != port_id || !anchor.frame.same_epoch(now) {
+            return Err(ExternalClockError::InvalidSelection);
+        }
+        self.external_clock.select(routed_port, anchor, rate)?;
+        self.external_clock.routed = Some(RoutedClock {
+            handle,
+            baseline: self.workspace.session().controller().baseline_identity(),
+        });
+        Ok(())
+    }
+
+    fn routed_external_clock_observation(&self) -> Option<(LiveMidiInputHandle, EngineFrame)> {
+        let route = self.external_clock.routed.as_ref()?;
+        let handle = route.handle;
+        if !route
+            .baseline
+            .matches(self.workspace.session().controller())
+            || self
+                .live_midi_inputs
+                .handle(handle.generation(), handle.processor())
+                != Some(handle)
+        {
+            return None;
+        }
+        let (now, _) = self
+            .routing_engine
+            .as_ref()?
+            .observed_live_input_clock(handle)?;
+        Some((handle, now))
+    }
+
+    /// Current observed engine time of the explicitly approved App route. No
+    /// timestamp is manufactured before the route has an observed callback.
+    #[must_use]
+    pub fn routed_external_clock_frame(&self) -> Option<EngineFrame> {
+        self.routed_external_clock_observation().map(|(_, now)| now)
+    }
+
+    pub(crate) fn validate_routed_external_clock(
+        &mut self,
+    ) -> Option<(LiveMidiInputHandle, EngineFrame)> {
+        let observed = self.routed_external_clock_observation();
+        if observed.is_none() && self.external_clock.routed.is_some() {
+            self.external_clock.clear();
+        }
+        observed
+    }
+
+    fn external_clock_now(&mut self, provided: EngineFrame) -> Option<EngineFrame> {
+        if self.external_clock.routed.is_some() {
+            self.validate_routed_external_clock().map(|(_, now)| now)
+        } else {
+            Some(provided)
+        }
+    }
+
     /// Revoke the clock selection and all outstanding tempo candidates.
     pub fn clear_external_clock(&mut self) {
         self.external_clock.clear();
@@ -437,6 +551,8 @@ impl crate::SynvelisApp {
     /// Read errors/disconnects must call [`Self::clear_external_clock`]; this
     /// method accepts only explicit successful reads from the trusted host.
     /// Supply a fresh engine-frame observation, never a UI-provided timestamp.
+    /// When an App route is approved, only its owned read is accepted; this
+    /// entrypoint will report the current status without ingesting the batch.
     pub fn observe_external_clock(
         &mut self,
         port_id: &str,
@@ -444,11 +560,20 @@ impl crate::SynvelisApp {
         stats: MidiReadStats,
         now: EngineFrame,
     ) -> ClockStatus {
-        self.external_clock.observe(port_id, batch, stats, now)
+        if self.external_clock.routed.is_some() {
+            self.external_clock_status(now)
+        } else {
+            self.external_clock.observe(port_id, batch, stats, now)
+        }
     }
 
     /// Observe time passing with no new input, including while transport is stopped.
+    /// An approved App route uses its actual observed engine time instead of the
+    /// caller-supplied manual/replay timestamp.
     pub fn external_clock_status(&mut self, now: EngineFrame) -> ClockStatus {
+        let Some(now) = self.external_clock_now(now) else {
+            return ClockStatus::Unbound;
+        };
         self.external_clock.status(now)
     }
 
@@ -462,6 +587,9 @@ impl crate::SynvelisApp {
         target_tick: i64,
         now: EngineFrame,
     ) -> Result<ExternalTempoCandidate, ExternalClockError> {
+        let now = self
+            .external_clock_now(now)
+            .ok_or(ExternalClockError::NotStable)?;
         let (run, estimate) = self
             .external_clock
             .stable(now)
@@ -469,6 +597,7 @@ impl crate::SynvelisApp {
         let bpm_milli = estimate.bpm_milli().ok_or(ExternalClockError::NotStable)?;
         let session = self.workspace.session();
         Ok(ExternalTempoCandidate {
+            baseline: session.controller().baseline_identity(),
             run,
             project: session.project().project_id,
             revision: session.revision(),
@@ -491,12 +620,16 @@ impl crate::SynvelisApp {
         candidate: &ExternalTempoCandidate,
         now: EngineFrame,
     ) -> Result<ProjectRevision, ExternalClockError> {
+        let now = self
+            .external_clock_now(now)
+            .ok_or(ExternalClockError::StaleCandidate)?;
         let (run, estimate) = self
             .external_clock
             .stable(now)
             .ok_or(ExternalClockError::StaleCandidate)?;
         let session = self.workspace.session();
-        if run != candidate.run
+        if !candidate.baseline.matches(session.controller())
+            || run != candidate.run
             || estimate.interval_twice != candidate.estimate.interval_twice
             || session.project().project_id != candidate.project
             || session.revision() != candidate.revision
