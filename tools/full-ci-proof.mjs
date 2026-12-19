@@ -1,14 +1,38 @@
-// Synvelis Full CI evidence. The attempt reader follows Ruviform #1820;
-// Synvelis requires all three Mac legs and its separate evidence job.
-export const CHECKOUT_STEP = "Verify actual checkout SHA (v1)";
+// Current Full CI checks 12 real lanes. The checkout step is versioned
+// so a partial rerun cannot combine different historical job contracts.
+export const CHECKOUT_STEP = "Verify actual checkout SHA (v2)";
+const PREVIOUS_CHECKOUT_STEP = "Verify actual checkout SHA (v1)";
 export const FULL_CI_JOBS = Object.freeze([
   "verify (ubuntu-latest)", "verify (windows-latest)", "verify-macos",
   "rt-verify",
   "gw10-verify (ubuntu-latest)", "gw10-verify (windows-latest)", "gw10-verify-macos",
   "msrv-verify",
   "ui-verify (ubuntu-latest)", "ui-verify (windows-latest)", "ui-verify-macos",
-  "dep-guard", "evidence",
+  "dep-guard",
 ]);
+const EVIDENCE_JOBS = [...FULL_CI_JOBS, "evidence"];
+const SUMMARY_JOBS = [...EVIDENCE_JOBS, "ci-summary"];
+
+function profile(jobs) {
+  const names = new Set(jobs.map((job) => job.name));
+  const hasStep = (name) => jobs.some((job) => job.steps.some((step) => step?.name === name));
+  const v1 = hasStep(PREVIOUS_CHECKOUT_STEP);
+  const v2 = hasStep(CHECKOUT_STEP);
+  const summary = names.has("ci-summary");
+  const evidence = names.has("evidence");
+  if ((v2 && (v1 || summary || evidence)) || (v1 && summary)) return "mixed";
+  if (summary) return "summary";
+  if (v1 || (evidence && names.size > 1 && [...names].every((name) => EVIDENCE_JOBS.includes(name)))) return "evidence";
+  // No old signature is not a legacy run. A v2 marker can be absent in
+  // a current run whose jobs were skipped or did not reach checkout.
+  return "current";
+}
+
+function requiredJobs(profile) {
+  if (profile === "summary") return SUMMARY_JOBS;
+  if (profile === "evidence") return EVIDENCE_JOBS;
+  return FULL_CI_JOBS;
+}
 
 const SHA_RE = /^[0-9a-f]{40}$/;
 const PER_PAGE = 100;
@@ -76,7 +100,7 @@ export async function readFullCiAttempt(requestPage, repo, run, { allowPriorAtte
   verifyScope(exact, run, true);
   if (!exact.length) throw new Error("Full CI attempt has no visible jobs");
   let result = exact;
-  if (allowPriorAttempts && run.attempt > 1 && !FULL_CI_JOBS.every((name) => exact.some((j) => j.name === name))) {
+  if (allowPriorAttempts && run.attempt > 1 && !requiredJobs(profile(exact)).every((name) => exact.some((j) => j.name === name))) {
     const all = await readJobs(requestPage, path + "/jobs?filter=all");
     verifyScope(all, run, false);
     const current = new Map(all.filter((j) => j.run_attempt === run.attempt).map((j) => [j.name, j]));
@@ -110,19 +134,32 @@ export function assessFullCiRun(run, rows) {
   if (!["success", "failure"].includes(run.conclusion)) {
     return result("unverified", ["not a successful or failed terminal Full CI run"]);
   }
-  const guardPresent = jobs.some((job) => job.steps.some((step) => step?.name === CHECKOUT_STEP));
-  if (!guardPresent && latest.has("ci-summary")) {
+  const era = profile(jobs);
+  if (era === "mixed") {
+    return result("failure", ["mixed Full CI job or checkout-proof generations"]);
+  }
+  const checkoutPassed = (job, stepName) => {
+    const proof = job.steps.filter((step) => step?.name === stepName);
+    return proof.length === 1 && proof[0].status === "completed" && proof[0].conclusion === "success";
+  };
+  if (era !== "current") {
+    // Historical aggregate failures are not failed product verification.
+    // Native leg failures are still actionable, and a complete historical
+    // green is only a boundary for suppressing already-resolved history.
     const reasons = jobs.filter((job) => FULL_CI_JOBS.includes(job.name) &&
       (stepFailed(job) || negative.has(job.conclusion)))
       .map((job) => job.name + ": " + (stepFailed(job) ? "step failure" : job.conclusion));
     if (reasons.length) return result("failure", reasons, true);
-    if (run.conclusion === "success" && latest.get("ci-summary").conclusion === "success" &&
-        FULL_CI_JOBS.every((name) => latest.get(name)?.conclusion === "success")) {
-      // Old success is useful only as a historical resolution boundary,
-      // never as verified evidence for Daily or an Issue close.
-      return result("legacy-success", ["legacy summary, no per-lane checkout proof"], true);
+    const expected = requiredJobs(era);
+    if (run.conclusion === "success" && latest.size === expected.length &&
+        expected.every((name) => {
+          const job = latest.get(name);
+          return job?.conclusion === "success" && !stepFailed(job) &&
+            (era === "summary" || checkoutPassed(job, PREVIOUS_CHECKOUT_STEP));
+        })) {
+      return result("legacy-success", ["historical " + era + " workflow, not current 12-lane proof"], true);
     }
-    return result("unverified", ["legacy Full CI lacks per-lane checkout proof"], true);
+    return result("unverified", ["historical " + era + " workflow lacks complete success evidence"], true);
   }
   const reasons = [];
   for (const name of FULL_CI_JOBS) {
@@ -135,8 +172,7 @@ export function assessFullCiRun(run, rows) {
       reasons.push(name + ": " + (job.conclusion === "success" ? "step failure" : job.conclusion));
       continue;
     }
-    const proof = job.steps.filter((step) => step?.name === CHECKOUT_STEP);
-    if (proof.length !== 1 || proof[0].status !== "completed" || proof[0].conclusion !== "success") {
+    if (!checkoutPassed(job, CHECKOUT_STEP)) {
       reasons.push(name + ": successful checkout proof missing");
     }
   }

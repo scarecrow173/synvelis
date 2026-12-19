@@ -303,17 +303,9 @@ run = "cargo test -p synvelis-project --locked --test real_fs_probe -- --ignored
 description = "Lint GitHub Actions workflow files with actionlint"
 run = "actionlint"
 
-[tasks.ci-evidence-gate]
-description = "Retain the non-Mac evidence verdict and record observed Mac results"
-run = "node tools/ci-evidence.mjs gate"
-
-[tasks.test-ci-evidence]
-description = "Verify the existing evidence job contract"
-run = "node --test tools/ci-evidence.test.mjs"
-
 [tasks.test-ci-inputs]
 description = "Verify tracked inputs, document locations and Full CI provenance"
-run = "node --test tools/document-locations.test.mjs tools/tracked-inputs.test.mjs tools/full-ci-proof.test.mjs tools/ci-issue-tracker-reconcile.test.mjs"
+run = "node --test tools/document-locations.test.mjs tools/tracked-inputs.test.mjs tools/full-ci-proof.test.mjs tools/ci-issue-tracker-reconcile.test.mjs tools/ci-lane-policy.test.mjs"
 
 # Issue #167: consumer 側 reconcile 入口契約(共有 pin 単一性・mode 分離・
 # guard・入口 trigger・既存入口不変)を静的に pin する。

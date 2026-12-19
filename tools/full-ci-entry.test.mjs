@@ -3,6 +3,7 @@ import { test } from "node:test";
 import * as daily from "../.ci-shared/ruviform/ci/daily/decide.mjs";
 import * as tracker from "../.ci-shared/ruviform/ci/tracker/tracker.mjs";
 import { dailyClient, proofReader, runTracker } from "./full-ci-entry.mjs";
+import { CHECKOUT_STEP, FULL_CI_JOBS } from "./full-ci-proof.mjs";
 
 const repo = "scarecrow173/synvelis";
 const sha = "a".repeat(40);
@@ -264,4 +265,58 @@ test("Tracker still reports a real failure not covered by the verified success r
   });
   const created = writes.find((write) => write[0] === "create");
   assert.equal(tracker.parseMarker(created[2]).state.failure.sha, other);
+});
+
+
+function historyJobs(row, generation, failing) {
+  const jobs = [...FULL_CI_JOBS];
+  if (generation !== "v2") jobs.push("evidence");
+  if (generation === "summary") jobs.push("ci-summary");
+  const checks = generation === "summary" ? [] : [{
+    number: 2, name: generation === "v2" ? CHECKOUT_STEP : "Verify actual checkout SHA (v1)",
+    status: "completed", conclusion: "success",
+  }];
+  return jobs.map((name, index) => ({
+    id: row.id * 100 + index, run_id: row.id, run_attempt: row.run_attempt, head_sha: row.head_sha,
+    name, status: "completed", conclusion: name === failing ? "failure" : "success", steps: checks,
+  }));
+}
+
+function historicalProof(entries) {
+  const byId = new Map(entries.map(([row, profile, failed]) => [row.id, { row, jobs: historyJobs(row, profile, failed) }]));
+  return proofReader(repo, async (path) => {
+    const match = /\/actions\/runs\/(\d+)(.*)/.exec(path);
+    const entry = byId.get(Number(match?.[1]));
+    if (!entry) throw new Error("retired Jobs API entry is unavailable");
+    return match[2] ? { total_count: entry.jobs.length, jobs: entry.jobs } : entry.row;
+  });
+}
+
+test("Daily migration certifies current 12 jobs, not historical 13 and 14 green runs", async () => {
+  const row = raw(4);
+  for (const [generation, outcome] of [["v2", "skip-verified"], ["v1", "dry-run"], ["summary", "dry-run"]]) {
+    const proof = historicalProof([[row, generation]]);
+    assert.equal((await decide([row], sha, proof.verify)).outcome, outcome);
+  }
+});
+
+test("Tracker migration does not file old aggregate-only red or resurrect an old covered real failure", async () => {
+  const oldFailed = raw(2, other, "failure");
+  const oldRecovered = raw(3);
+  const retired = raw(4, sha, "failure");
+  const { client, writes } = trackerClient([retired, oldRecovered, oldFailed]);
+  const proof = historicalProof([[retired, "v1", "evidence"], [oldRecovered, "v1"], [oldFailed, "summary", "verify-macos"]]);
+  await runTracker(tracker, { payload: null, client, scope, reconcile: true, proof });
+  assert.deepEqual(proof.observations.map((event) => event.outcome), ["unverified", "legacy-success", "failure"]);
+  assert.deepEqual(writes, []);
+});
+
+test("Tracker migration recovers the stored old failure using verified new 12-job proof", async () => {
+  const oldFailed = raw(2, other, "failure");
+  const current = raw(4);
+  const { client, writes } = trackerClient([current, oldFailed], { issues: [marker(oldFailed)] });
+  const proof = historicalProof([[current, "v2"]]);
+  await runTracker(tracker, { payload: null, client, scope, reconcile: true, proof });
+  assert.ok(writes.some((write) => write[0] === "close" && write[1] === 1110));
+  assert.deepEqual(proof.observations.map((event) => event.outcome), ["verified"]);
 });
