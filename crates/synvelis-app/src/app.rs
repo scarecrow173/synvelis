@@ -487,6 +487,8 @@ pub struct SynvelisApp {
     pub(crate) workspace: WorkspaceManager<ShellWindowHost>,
     pub(crate) picture_cut_surface: RefCell<crate::picture_cut_surface::PictureCutSurface>,
     pub(crate) picture_cut_inbox: crate::picture_cut_surface::Inbox,
+    pub(crate) random_hold_screen: RefCell<crate::random_hold_screen::Screen>,
+    pub(crate) random_hold_inbox: crate::random_hold_screen::Inbox,
     pub(crate) script_editor_authority:
         Option<synvelis_workspace::script_editor::ScriptEditorAuthority>,
     pub(crate) script_editor_documents:
@@ -746,6 +748,8 @@ impl SynvelisApp {
             ),
             picture_cut_surface: RefCell::default(),
             picture_cut_inbox: Rc::default(),
+            random_hold_screen: RefCell::default(),
+            random_hold_inbox: Rc::default(),
             store: None,
             frozen_saves: crate::frozen_save::FrozenSaves::default(),
             audio: AudioRuntimeSlot::default(),
@@ -1084,6 +1088,7 @@ impl SynvelisApp {
         screen.project_length_seconds = self.project_length_seconds();
         screen.arrangement_rows = self.arrangement_rows();
         screen.picture_cut_review = self.picture_cut_projection();
+        screen.random_hold_entries = self.random_hold_projection();
         let anchor = screen.inspector.target.clone();
         screen.relations = Self::relation_view(self.workspace.session(), anchor.as_deref())
             .map_or_else(RelationScreenState::default, RelationScreenState::from_view);

@@ -356,6 +356,10 @@ pub const OPS: &[OpInfo] = &[
         summary: "observe one call window (processor/generation/call/span) → DispatchStage observations + Reported-only feed count",
     },
     OpInfo {
+        name: crate::random_hold_screen::OP,
+        summary: "consume one mounted sample-and-hold control action",
+    },
+    OpInfo {
         name: "syn.control.random_hold",
         summary: "list|inspect|create|apply a portable random-hold-v1 recipe (decimal seed/hold_frames strings); edits require observed project owner and revision",
     },
@@ -774,6 +778,10 @@ impl Service for AppService {
         } else if op == crate::picture_cut_surface::OP {
             self.app
                 .call_picture_cut(params, ctx.origin)
+                .map(CallOutcome::Result)
+        } else if op == crate::random_hold_screen::OP {
+            self.app
+                .call_random_hold_screen(params, ctx.origin)
                 .map(CallOutcome::Result)
         } else {
             self.dispatch(op, params).map(CallOutcome::Result)

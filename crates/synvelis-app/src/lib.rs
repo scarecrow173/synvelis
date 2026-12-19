@@ -57,6 +57,7 @@ mod picture_cut_surface;
 pub mod plugin_catalog;
 pub mod plugin_dock;
 pub mod plugin_registry;
+mod random_hold_screen;
 pub mod recording;
 pub mod render;
 mod render_availability;

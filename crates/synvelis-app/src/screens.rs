@@ -523,6 +523,8 @@ pub struct MainScreenState {
     pub arrangement_rows: Vec<ArrangementRow>,
     /// Optional typed cut review currently bound to the Arrangement mount.
     pub picture_cut_review: Option<Rc<ComponentSpec>>,
+    /// Mounted `RandomHoldV1` sources and portable recipe controls.
+    pub random_hold_entries: Vec<ComponentSpec>,
     /// Transport status/position/loop readout.
     pub transport: TransportScreenState,
     /// Inspector breakdown display.
@@ -2118,6 +2120,7 @@ fn main_tabs(state: &MainScreenState, seek_range: f64) -> Vec<TabSpec> {
             child: Box::new(appearance_choices()),
         },
         crate::plugin_catalog::screen::tab(state.plugin_catalog_panel.as_deref()),
+        crate::random_hold_screen::tab(&state.random_hold_entries),
     ]
 }
 
