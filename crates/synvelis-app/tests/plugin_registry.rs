@@ -73,10 +73,8 @@ fn invalid_binary_is_typed_load_rejection() {
 
 #[test]
 fn vst3_fixture_records_descriptors_and_provenance() {
-    let Some(path) = common::fixture_path("vst3").expect("fixture resolution is typed") else {
-        eprintln!("NotRun: ruviform#630 VST3 fixture artifact is not built");
-        return;
-    };
+    let path =
+        common::fixture_path("vst3").expect("fixture artifact resolves through the canonical lane");
     let sha = common::sha256_hex(&path).expect("fixture hashes");
     let registry =
         ExplicitPluginRegistry::load([artifact(PluginArtifactFormat::Vst3, path.clone())])
@@ -105,10 +103,8 @@ fn vst3_fixture_records_descriptors_and_provenance() {
 
 #[test]
 fn clap_fixture_records_descriptors_and_provenance() {
-    let Some(path) = common::fixture_path("clap").expect("fixture resolution is typed") else {
-        eprintln!("NotRun: ruviform#630 CLAP fixture artifact is not built");
-        return;
-    };
+    let path =
+        common::fixture_path("clap").expect("fixture artifact resolves through the canonical lane");
     let sha = common::sha256_hex(&path).expect("fixture hashes");
     let registry =
         ExplicitPluginRegistry::load([artifact(PluginArtifactFormat::Clap, path.clone())])
@@ -137,10 +133,8 @@ fn clap_fixture_records_descriptors_and_provenance() {
 
 #[test]
 fn scanned_factories_register_on_composition_host_type() {
-    let Some(path) = common::fixture_path("vst3").expect("fixture resolution is typed") else {
-        eprintln!("NotRun: ruviform#630 VST3 fixture artifact is not built");
-        return;
-    };
+    let path =
+        common::fixture_path("vst3").expect("fixture artifact resolves through the canonical lane");
     let expected: Vec<String> = {
         let registry =
             ExplicitPluginRegistry::load([artifact(PluginArtifactFormat::Vst3, path.clone())])
@@ -172,10 +166,8 @@ fn scanned_factories_register_on_composition_host_type() {
 
 #[test]
 fn duplicate_plugin_id_is_typed_rejection() {
-    let Some(path) = common::fixture_path("vst3").expect("fixture resolution is typed") else {
-        eprintln!("NotRun: ruviform#630 VST3 fixture artifact is not built");
-        return;
-    };
+    let path =
+        common::fixture_path("vst3").expect("fixture artifact resolves through the canonical lane");
     let error = ExplicitPluginRegistry::load([
         artifact(PluginArtifactFormat::Vst3, path.clone()),
         artifact(PluginArtifactFormat::Vst3, path),

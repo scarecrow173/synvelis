@@ -29,7 +29,6 @@ use std::rc::Rc;
 use ruviform_audio_core::SampleRate;
 use ruviform_plugin_clap::host::ClapLibrary;
 use ruviform_plugin_core::{PluginDescriptor, PluginFactory, PluginHandle, ProcessConfig};
-use ruviform_plugin_dock_test::artifact::resolve_artifact_named;
 use ruviform_plugin_dock_test::jsonl::{render_jsonl, repo_sha};
 use ruviform_plugin_dock_test::scenario::RUN_ID;
 use ruviform_plugin_dock_test::{
@@ -87,60 +86,30 @@ fn verdict_of<'a>(reports: &'a [ScenarioReport], case: &str) -> &'a ScenarioRepo
 fn lane_env() -> LaneEnvironment {
     LaneEnvironment {
         repo_sha: repo_sha(),
-        plugin_path: env::var_os(PLUGIN_PATH_ENV)
-            .map(PathBuf::from)
-            .or_else(|| find_built_fixture("ruviform_plugin_test_vst3")),
+        plugin_path: env::var_os(PLUGIN_PATH_ENV).map(PathBuf::from),
     }
 }
 
-/// The dev-dep edge lands the fixture cdylib as
-/// `deps/<prefix><stem>-<hash><suffix>` — upstream
-/// `resolve_artifact_named`'s `current_exe` candidates cover only the
-/// un-hashed `<prefix><stem><suffix>` (the `cargo build -p` layout the
-/// upstream lane binaries sit next to). This walks the same order —
-/// explicit env path verbatim → `deps/deps/<lib>` → `deps/<lib>` — then
-/// adds `deps/../<lib>` (profile-root `cargo build -p` output) and the
-/// hashed dep-artifact glob so the dev-dep edge resolves too. Every
-/// returned path is a real cargo-built artifact; the probe records its
-/// sha256 either way.
+/// Resolution input is the explicit environment path only. Without it
+/// the probe fails closed and names the canonical mise lane: no
+/// target-layout scan, no mtime or sort ordering, and no profile-root or
+/// `deps/` candidate may substitute for the locked compiler-artifact path
+/// the lane passes. Every returned path is a real cargo-built artifact;
+/// the probe records its sha256 either way.
 fn resolve_fixture(explicit: Option<&Path>, lib_stem: &str) -> Result<PathBuf, String> {
-    let lib_name = format!(
-        "{}{}{}",
-        env::consts::DLL_PREFIX,
-        lib_stem,
-        env::consts::DLL_SUFFIX
-    );
-    match resolve_artifact_named(explicit, &lib_name) {
-        Err(reason) if explicit.is_none() => find_built_fixture(lib_stem).ok_or(reason),
-        result => result,
+    let Some(path) = explicit else {
+        return Err(format!(
+            "{lib_stem} fixture artifact environment is unset — run the canonical mise lane (`mise run test synvelis-app`), which passes the compiler-artifact path of the locked fixture build"
+        ));
+    };
+    if path.is_file() {
+        Ok(path.to_path_buf())
+    } else {
+        Err(format!(
+            "explicit {lib_stem} fixture artifact is not a file: {}",
+            path.display()
+        ))
     }
-}
-
-/// `deps/../<lib>` (the `cargo build -p` profile-root artifact), then the
-/// sorted `deps/<stem>-*<suffix>` hashed dep-edge artifacts.
-fn find_built_fixture(lib_stem: &str) -> Option<PathBuf> {
-    let dir = env::current_exe().ok()?.parent()?.to_path_buf();
-    let lib_name = format!(
-        "{}{}{}",
-        env::consts::DLL_PREFIX,
-        lib_stem,
-        env::consts::DLL_SUFFIX
-    );
-    if let Some(root) = dir.parent() {
-        let candidate = root.join(&lib_name);
-        if candidate.is_file() {
-            return Some(candidate);
-        }
-    }
-    let prefix = format!("{}{}-", env::consts::DLL_PREFIX, lib_stem);
-    let mut names: Vec<String> = std::fs::read_dir(&dir)
-        .ok()?
-        .filter_map(Result::ok)
-        .filter_map(|entry| entry.file_name().to_str().map(str::to_owned))
-        .filter(|name| name.starts_with(&prefix) && name.ends_with(env::consts::DLL_SUFFIX))
-        .collect();
-    names.sort_unstable();
-    names.first().map(|name| dir.join(name))
 }
 
 fn view(n: u64) -> ViewInstanceId {
@@ -289,34 +258,27 @@ fn descriptor_id(descriptors: &[PluginDescriptor], name: &str) -> Option<&'stati
     descriptors.iter().find(|d| d.name == name).map(|d| d.id)
 }
 
-fn load_vst3() -> Option<Vst3Library> {
+fn load_vst3() -> Vst3Library {
     let explicit = env::var_os(PLUGIN_PATH_ENV).map(PathBuf::from);
-    match resolve_fixture(explicit.as_deref(), "ruviform_plugin_test_vst3") {
-        Ok(path) => match Vst3Library::load(&path) {
-            Ok(library) => Some(library),
-            Err(e) => panic!("VST3 artifact resolved but failed to load: {e}"),
-        },
-        Err(reason) => {
-            eprintln!(
-                "plugin_dock_probe: VST3 artifact unresolved — product leg skipped: {reason}"
-            );
-            None
-        }
+    // Non-ignored canonical-lane tests fail closed when the artifact is
+    // unresolved: the lane always passes the locked compiler-artifact
+    // path, so an unresolved artifact means the lane contract was
+    // bypassed — never an implicit NotRun.
+    let path = resolve_fixture(explicit.as_deref(), "ruviform_plugin_test_vst3")
+        .unwrap_or_else(|reason| panic!("VST3 fixture artifact unresolved: {reason}"));
+    match Vst3Library::load(&path) {
+        Ok(library) => library,
+        Err(e) => panic!("VST3 artifact resolved but failed to load: {e}"),
     }
 }
 
-fn load_clap() -> Option<(ClapLibrary, PathBuf, String)> {
+fn load_clap() -> (ClapLibrary, PathBuf, String) {
     let explicit = env::var_os(PLUGIN_PATH_ENV_CLAP).map(PathBuf::from);
-    let path = match resolve_fixture(explicit.as_deref(), "ruviform_plugin_test_clap") {
-        Ok(path) => path,
-        Err(reason) => {
-            eprintln!("plugin_dock_probe: CLAP artifact unresolved — NotRun: {reason}");
-            return None;
-        }
-    };
+    let path = resolve_fixture(explicit.as_deref(), "ruviform_plugin_test_clap")
+        .unwrap_or_else(|reason| panic!("CLAP fixture artifact unresolved: {reason}"));
     let sha = sha256_hex(&path).expect("sha256 the CLAP artifact");
     let library = ClapLibrary::load(&path).expect("ClapLibrary::load the resolved fixture");
-    Some((library, path, sha))
+    (library, path, sha)
 }
 
 /// One JSONL `case` line per product leg — the same field vocabulary
@@ -727,7 +689,7 @@ impl NativeSlotAuthority for TestSlotAuthority {
 /// deactivates/destroys).
 #[test]
 fn product_dock_vst3_test_gain_open_refused_is_honest() {
-    let Some(library) = load_vst3() else { return };
+    let library = load_vst3();
     let gain_id =
         descriptor_id(library.descriptors(), "test_gain").expect("test_gain descriptor present");
 
@@ -814,7 +776,7 @@ fn product_dock_vst3_test_gain_open_refused_is_honest() {
 /// is impossible at this seam).
 #[test]
 fn product_dock_vst3_test_editor_attach_observation() {
-    let Some(library) = load_vst3() else { return };
+    let library = load_vst3();
     let Some(editor_id) = descriptor_id(library.descriptors(), "test_editor") else {
         eprintln!("plugin_dock_probe: no test_editor descriptor — leg NotRun");
         return;
@@ -891,9 +853,7 @@ fn product_dock_vst3_test_editor_attach_observation() {
 /// recorded verbatim rather than asserted to one cause).
 #[test]
 fn clap_artifact_and_host_lifecycle_probe() {
-    let Some((library, path, sha)) = load_clap() else {
-        return;
-    };
+    let (library, path, sha) = load_clap();
     let gain_id =
         descriptor_id(library.descriptors(), "test_gain").expect("clap test_gain descriptor");
     record_leg(
@@ -972,16 +932,7 @@ fn clap_artifact_and_host_lifecycle_probe() {
 /// evidence only — the synthetic parent token is not an OS parent.
 #[test]
 fn product_app_pump_projects_vst3_test_gain_refusal_once() {
-    let Some(library) = load_vst3() else {
-        record_leg(
-            "product-app-pump-test-gain-open",
-            "synvelis-app+in-process-host/vst3",
-            "notrun",
-            "VST3 fixture artifact unresolved",
-            &serde_json::json!({}),
-        );
-        return;
-    };
+    let library = load_vst3();
     let gain_id =
         descriptor_id(library.descriptors(), "test_gain").expect("test_gain descriptor present");
 
@@ -1044,39 +995,33 @@ fn product_app_pump_projects_vst3_test_gain_refusal_once() {
 
 /// Test-only L1 runner resolution. Production registry input remains the
 /// explicit plugin artifact; the runner path is harness evidence wiring,
-/// never a production discovery rule.
+/// never a production discovery rule. Resolution input is the explicit
+/// environment path only — a conventionally constructed profile-root or
+/// `deps/` path could adopt bytes no current build unit produced, so the
+/// probe fails closed and names the canonical mise lane instead.
 fn l1_runner(env_name: &str, stem: &str) -> Result<PathBuf, String> {
-    if let Some(path) = env::var_os(env_name).map(PathBuf::from) {
-        return if path.is_file() {
-            Ok(path)
-        } else {
-            Err(format!(
-                "{env_name} is not a runner file: {}",
-                path.display()
-            ))
-        };
-    }
-    let exe = env::current_exe().map_err(|error| format!("current_exe failed: {error}"))?;
-    let deps = exe
-        .parent()
-        .ok_or_else(|| "test executable has no parent".to_owned())?;
-    let profile = deps
-        .parent()
-        .ok_or_else(|| "test executable is not under a cargo profile directory".to_owned())?;
-    let path = profile.join(format!("{stem}{}", env::consts::EXE_SUFFIX));
+    let Some(path) = env::var_os(env_name).map(PathBuf::from) else {
+        return Err(format!(
+            "{env_name} is not set — run `mise run test synvelis-app`, which passes the compiler-artifact executable of the {stem} runner built in the same locked invocation as the fixtures"
+        ));
+    };
     if path.is_file() {
         Ok(path)
     } else {
         Err(format!(
-            "L1 runner missing at {} — build synvelis-plugin-test-l1-runner first",
+            "{env_name} is not a runner file: {}",
             path.display()
         ))
     }
 }
 
-/// The runners dlopen the fixture beside themselves. Stage the explicitly
-/// resolved artifact there only when needed, and never overwrite a differing artifact.
+/// The runners dlopen the fixture beside themselves. The resolved
+/// compiler-artifact bytes are authoritative: a differing pre-existing
+/// sibling is a stale copy of a previous build, never evidence, so it is
+/// replaced and the copy is verified against the authoritative hash —
+/// the staged path is never a resolution input.
 fn stage_l1_fixture(format: &str, artifact: &Path, runner: &Path) -> Result<PathBuf, String> {
+    static STAGE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let stem = match format {
         "vst3" => "ruviform_plugin_test_vst3",
         "clap" => "ruviform_plugin_test_clap",
@@ -1095,18 +1040,18 @@ fn stage_l1_fixture(format: &str, artifact: &Path, runner: &Path) -> Result<Path
     if staged == artifact {
         return Ok(staged);
     }
+    // Parallel registry cases in this binary share the runner's private
+    // directory, and Windows locks a DLL while a runner child has it
+    // loaded: the check-copy-verify sequence must be serialized or two
+    // first-time copies collide with a sharing violation. The mutex
+    // serializes staging only; the runner processes themselves still
+    // execute in parallel.
+    let _guard = STAGE_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let source_sha = sha256_hex(artifact).map_err(|error| error.to_string())?;
-    if staged.exists() {
-        let staged_sha = sha256_hex(&staged).map_err(|error| error.to_string())?;
-        return if staged_sha == source_sha {
-            Ok(staged)
-        } else {
-            Err(format!(
-                "staged fixture {} conflicts with explicit artifact {}",
-                staged.display(),
-                artifact.display()
-            ))
-        };
+    if staged.exists() && sha256_hex(&staged).map_err(|error| error.to_string())? == source_sha {
+        return Ok(staged);
     }
     std::fs::copy(artifact, &staged).map_err(|error| {
         format!(
@@ -1115,6 +1060,13 @@ fn stage_l1_fixture(format: &str, artifact: &Path, runner: &Path) -> Result<Path
             staged.display()
         )
     })?;
+    if sha256_hex(&staged).map_err(|error| error.to_string())? != source_sha {
+        return Err(format!(
+            "staged fixture {} is not byte-identical to resolved artifact {}",
+            staged.display(),
+            artifact.display()
+        ));
+    }
     Ok(staged)
 }
 
@@ -1197,7 +1149,7 @@ struct RegistryL1Case {
     entry: synvelis_app::PluginRegistryEntry,
 }
 
-fn resolve_registry_l1_case(format: &str, plugin_name: &str) -> Option<RegistryL1Case> {
+fn resolve_registry_l1_case(format: &str, plugin_name: &str) -> RegistryL1Case {
     let (artifact_env, artifact_stem, runner_env, runner_stem) = match format {
         "vst3" => (
             PLUGIN_PATH_ENV,
@@ -1215,32 +1167,14 @@ fn resolve_registry_l1_case(format: &str, plugin_name: &str) -> Option<RegistryL
     };
     let case = format!("production-same-instance-{format}-{plugin_name}");
     let explicit = env::var_os(artifact_env).map(PathBuf::from);
-    let artifact = match resolve_fixture(explicit.as_deref(), artifact_stem) {
-        Ok(path) => path,
-        Err(reason) => {
-            record_leg(
-                &case,
-                "synvelis-app+production-l1",
-                "notrun",
-                "fixture artifact unresolved",
-                &serde_json::json!({ "reason": reason }),
-            );
-            return None;
-        }
-    };
-    let runner = match l1_runner(runner_env, runner_stem) {
-        Ok(path) => path,
-        Err(reason) => {
-            record_leg(
-                &case,
-                "synvelis-app+production-l1",
-                "notrun",
-                "test-only L1 runner unresolved",
-                &serde_json::json!({ "reason": reason }),
-            );
-            return None;
-        }
-    };
+    // These production-registry cases are non-ignored canonical-lane
+    // tests: the lane always supplies the locked compiler-artifact paths,
+    // so an unresolved artifact or runner is a lane-contract violation
+    // and must fail loudly instead of recording an implicit NotRun.
+    let artifact = resolve_fixture(explicit.as_deref(), artifact_stem)
+        .unwrap_or_else(|reason| panic!("{case}: fixture artifact unresolved: {reason}"));
+    let runner = l1_runner(runner_env, runner_stem)
+        .unwrap_or_else(|reason| panic!("{case}: test-only L1 runner unresolved: {reason}"));
     let staged = match stage_l1_fixture(format, &artifact, &runner) {
         Ok(path) => path,
         Err(reason) => panic!("fixture staging must fail closed: {reason}"),
@@ -1261,19 +1195,17 @@ fn resolve_registry_l1_case(format: &str, plugin_name: &str) -> Option<RegistryL
         .find(|entry| entry.descriptor.name == plugin_name)
         .unwrap_or_else(|| panic!("registry missing {plugin_name}"))
         .clone();
-    Some(RegistryL1Case {
+    RegistryL1Case {
         case,
         artifact,
         runner,
         staged,
         entry,
-    })
+    }
 }
 
 fn exercise_registry_same_instance(format: &str, plugin_name: &str) {
-    let Some(input) = resolve_registry_l1_case(format, plugin_name) else {
-        return;
-    };
+    let input = resolve_registry_l1_case(format, plugin_name);
     let root = env::temp_dir().join(format!(
         "sv176-registry-same-instance-{format}-{plugin_name}-{}",
         std::process::id()

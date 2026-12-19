@@ -27,7 +27,6 @@ use ruviform_plugin_core::{
     Event, EventKind, EventList, HostInput, HostOutput, ParamEvent, ParamFlags, ParamId, ParamInfo,
     ParamValue, PluginDescriptor, ProcessConfig, ProcessResult,
 };
-use ruviform_plugin_dock_test::artifact::resolve_artifact_named;
 use ruviform_plugin_dock_test::sha256_hex;
 use ruviform_plugin_host::{
     BusReport, EndpointBounds, HostCommand, HostError, HostReply, OutOfProcessSpec, PluginEndpoint,
@@ -79,32 +78,25 @@ fn lib_name(stem: &str) -> String {
     )
 }
 
+/// Resolution input is the explicit environment path only. Without it
+/// the harness fails closed and names the canonical mise lane: no
+/// target-layout scan, no mtime or sort ordering, and no profile-root or
+/// `deps/` candidate may substitute for the locked compiler-artifact path
+/// the lane passes.
 fn resolve_fixture(explicit: Option<&Path>, stem: &str) -> Result<PathBuf, String> {
-    let name = lib_name(stem);
-    match resolve_artifact_named(explicit, &name) {
-        Err(reason) if explicit.is_none() => find_built_fixture(stem).ok_or(reason),
-        result => result,
+    let Some(path) = explicit else {
+        return Err(format!(
+            "{stem} fixture artifact environment is unset — run the canonical mise lane (for example `mise run test-tim03-l1` or `mise run test-pc-c4-l1`), which passes the compiler-artifact path of the locked fixture build"
+        ));
+    };
+    if path.is_file() {
+        Ok(path.to_path_buf())
+    } else {
+        Err(format!(
+            "explicit {stem} fixture artifact is not a file: {}",
+            path.display()
+        ))
     }
-}
-
-fn find_built_fixture(stem: &str) -> Option<PathBuf> {
-    let dir = env::current_exe().ok()?.parent()?.to_path_buf();
-    let name = lib_name(stem);
-    if let Some(root) = dir.parent() {
-        let candidate = root.join(&name);
-        if candidate.is_file() {
-            return Some(candidate);
-        }
-    }
-    let prefix = format!("{}{}-", env::consts::DLL_PREFIX, stem);
-    let mut names: Vec<String> = fs::read_dir(&dir)
-        .ok()?
-        .filter_map(Result::ok)
-        .filter_map(|entry| entry.file_name().to_str().map(str::to_owned))
-        .filter(|name| name.starts_with(&prefix) && name.ends_with(env::consts::DLL_SUFFIX))
-        .collect();
-    names.sort_unstable();
-    names.first().map(|name| dir.join(name))
 }
 
 fn probe_fixture(
@@ -145,22 +137,24 @@ fn load_clap() -> (FixtureProbe, ClapLibrary) {
     (probe, library)
 }
 
+/// Runner resolution input is the explicit environment path only. The
+/// canonical lane builds `synvelis-plugin-test-l1-runner` in the same
+/// locked invocation as the fixtures and passes its compiler-artifact
+/// executable; a conventionally constructed profile-root or `deps/` path
+/// could adopt bytes no current build unit produced, so there is no such
+/// fallback — the harness fails closed and names the lane instead.
 fn runner_program(env_name: &str, stem: &str) -> OsString {
-    if let Some(path) = env::var_os(env_name).map(PathBuf::from) {
-        assert!(
-            path.is_file(),
-            "{env_name} does not name a runner: {}",
-            path.display()
-        );
-        return path.into_os_string();
-    }
-    let exe = env::current_exe().expect("current_exe");
-    let deps = exe.parent().expect("test executable directory");
-    let profile = deps.parent().expect("cargo profile directory");
-    let path = profile.join(format!("{stem}{}", env::consts::EXE_SUFFIX));
+    let path = env::var_os(env_name).map_or_else(
+        || {
+            panic!(
+                "{env_name} is not set — run `mise run test-tim03-l1`, which passes the compiler-artifact executable of the {stem} runner built in the same locked invocation as the fixtures"
+            )
+        },
+        PathBuf::from,
+    );
     assert!(
         path.is_file(),
-        "L1 runner missing at {} — run `mise run test-tim03-l1` (or build synvelis-plugin-test-l1-runner)",
+        "{env_name} does not name a runner: {}",
         path.display()
     );
     path.into_os_string()

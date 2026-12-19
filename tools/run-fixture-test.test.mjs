@@ -9,6 +9,10 @@ const vst = "RUVIFORM_PLUGIN_DOCK_TEST_VST3";
 const clap = "RUVIFORM_PLUGIN_DOCK_TEST_CLAP";
 const timVst = "SYNVELIS_TIM03_REAL_ABI_VST3";
 const timClap = "SYNVELIS_TIM03_REAL_ABI_CLAP";
+const regVst = "SYNVELIS_PLUGIN_REGISTRY_VST3";
+const regClap = "SYNVELIS_PLUGIN_REGISTRY_CLAP";
+const runVst = "SYNVELIS_TIM03_L1_VST3_RUNNER";
+const runClap = "SYNVELIS_TIM03_L1_CLAP_RUNNER";
 
 function fixture(format, short = rev.slice(0, 7), prefix = "/build dir/custom/hash/out/") {
   const name = "ruviform_plugin_test_" + format;
@@ -29,8 +33,39 @@ function fixture(format, short = rev.slice(0, 7), prefix = "/build dir/custom/ha
   };
 }
 
-test("workspace ci uses both locked fixtures and runs the same Cargo test scope", () => {
-  const known = [fixture("vst3"), fixture("clap")];
+function runner(format) {
+  const targetName = "synvelis-plugin-test-" + format + "-l1-runner";
+  const exe = "/build dir/runner/" + targetName + (process.platform === "win32" ? ".exe" : "");
+  return {
+    exe,
+    message: {
+      target: { name: targetName, kind: ["bin"] },
+      executable: exe,
+      filenames: [exe],
+    },
+  };
+}
+
+function messages() {
+  return [fixture("vst3").message, fixture("clap").message, runner("vst3").message, runner("clap").message];
+}
+
+function files() {
+  return [
+    fixture("vst3").artifact, fixture("clap").artifact,
+    runner("vst3").exe, runner("clap").exe,
+  ];
+}
+
+function fakeCopy(paths) {
+  return { dir: "/private", copies: new Map(paths.map((p) => [p, "/private/" + p.split(/[\/]/).pop()])) };
+}
+
+function privateExe(format) {
+  return "/private/" + runner(format).exe.split(/[\/]/).pop();
+}
+
+test("workspace ci uses both locked fixtures and runners and runs the same Cargo test scope", () => {
   const calls = [];
   const env = { MISE_ENV: "ci", CUSTOM_VALUE: "keep" };
   runFixtureTest("workspace", "ci", {
@@ -38,78 +73,139 @@ test("workspace ci uses both locked fixtures and runs the same Cargo test scope"
     readLock: () => lock,
     buildFixtures: (args) => {
       calls.push(args);
-      return known.map((entry) => entry.message);
+      return messages();
     },
-    isFile: (path) => known.some((entry) => path === entry.artifact),
+    isFile: (path) => files().includes(path),
+    copyArtifacts: fakeCopy,
     runTest: (args, childEnv) => {
       calls.push(args, childEnv);
     },
   });
   assert.deepEqual(calls, [
-    ["-p", "ruviform-plugin-test-vst3", "-p", "ruviform-plugin-test-clap", "--profile", "ci"],
+    ["-p", "synvelis-plugin-test-l1-runner", "--profile", "ci"],
     ["test", "--locked", "--workspace", "--profile", "ci"],
     {
       ...env,
-      [vst]: known[0].artifact, [timVst]: known[0].artifact,
-      [clap]: known[1].artifact, [timClap]: known[1].artifact,
+      [vst]: fixture("vst3").artifact, [timVst]: fixture("vst3").artifact, [regVst]: fixture("vst3").artifact,
+      [clap]: fixture("clap").artifact, [timClap]: fixture("clap").artifact, [regClap]: fixture("clap").artifact,
+      [runVst]: privateExe("vst3"), [runClap]: privateExe("clap"),
     },
   ]);
   assert.deepEqual(env, { MISE_ENV: "ci", CUSTOM_VALUE: "keep" });
 });
 
-test("default GPUI lane preserves explicit overrides and builds only the missing format", () => {
+test("default GPUI lane preserves explicit overrides and resolves only the missing artifacts", () => {
   const known = fixture("clap");
-  const env = { [vst]: "", [timVst]: "explicit-tim03-vst3", [timClap]: "" };
+  const env = {
+    [vst]: "", [timVst]: "explicit-tim03-vst3", [regVst]: "", [timClap]: "",
+    [runVst]: "explicit-vst3-runner", [runClap]: "explicit-clap-runner",
+  };
   runFixtureTest("app-gpui", undefined, {
     env,
     readLock: () => lock,
     buildFixtures: (args) => {
-      assert.deepEqual(args, ["-p", "ruviform-plugin-test-clap"]);
+      assert.deepEqual(args, ["-p", "synvelis-plugin-test-l1-runner"]);
       return [known.message];
     },
     isFile: (path) => path === known.artifact,
+    copyArtifacts: fakeCopy,
     runTest: (args, childEnv) => {
       assert.deepEqual(args, ["test", "--locked", "-p", "synvelis-app", "--features", "gpui-test"]);
-      assert.deepEqual(childEnv, { ...env, [clap]: known.artifact });
+      assert.deepEqual(childEnv, {
+        ...env,
+        [clap]: known.artifact, [regClap]: known.artifact,
+      });
     },
   });
 });
 
 test("a missing alias must use a locked fixture, not the other suite's override", () => {
-  const known = [fixture("vst3"), fixture("clap")];
-  const env = { [vst]: "", [timClap]: "explicit-tim03-clap" };
+  const env = {
+    [vst]: "", [timClap]: "explicit-tim03-clap",
+    [runVst]: "explicit-vst3-runner", [runClap]: "explicit-clap-runner",
+  };
   runFixtureTest("workspace", undefined, {
     env,
     readLock: () => lock,
     buildFixtures: (args) => {
-      assert.deepEqual(args, ["-p", "ruviform-plugin-test-vst3", "-p", "ruviform-plugin-test-clap"]);
-      return known.map((entry) => entry.message);
+      assert.deepEqual(args, ["-p", "synvelis-plugin-test-l1-runner"]);
+      return messages();
     },
-    isFile: (path) => known.some((entry) => path === entry.artifact),
+    isFile: (path) => files().includes(path),
+    copyArtifacts: fakeCopy,
     runTest: (_args, childEnv) => {
-      assert.deepEqual(childEnv, { ...env, [timVst]: known[0].artifact, [clap]: known[1].artifact });
+      assert.deepEqual(childEnv, {
+        ...env,
+        [timVst]: fixture("vst3").artifact, [regVst]: fixture("vst3").artifact,
+        [clap]: fixture("clap").artifact, [regClap]: fixture("clap").artifact,
+      });
     },
   });
+});
+
+test("explicit runner overrides are preserved verbatim and never copied", () => {
+  const env = {
+    [vst]: "x", [timVst]: "x", [regVst]: "x", [clap]: "x", [timClap]: "x", [regClap]: "x",
+    [runVst]: "explicit-vst3-runner", [runClap]: "explicit-clap-runner",
+  };
+  runFixtureTest("workspace", undefined, {
+    env,
+    readLock: () => assert.fail("lock read despite complete overrides"),
+    buildFixtures: () => assert.fail("build despite complete overrides"),
+    copyArtifacts: () => assert.fail("copy despite explicit runner overrides"),
+    runTest: (_args, childEnv) => {
+      assert.deepEqual(childEnv, env);
+    },
+  });
+});
+
+test("missing runners are resolved from the same locked build and privately copied", () => {
+  const env = {
+    [vst]: "x", [timVst]: "x", [regVst]: "x", [clap]: "x", [timClap]: "x", [regClap]: "x",
+  };
+  const copied = [];
+  runFixtureTest("app", undefined, {
+    env,
+    readLock: () => lock,
+    buildFixtures: (args) => {
+      assert.deepEqual(args, ["-p", "synvelis-plugin-test-l1-runner"]);
+      return messages();
+    },
+    isFile: (path) => files().includes(path),
+    copyArtifacts: (paths) => {
+      copied.push(paths);
+      return fakeCopy(paths);
+    },
+    runTest: (args, childEnv) => {
+      assert.deepEqual(args, ["test", "--locked", "-p", "synvelis-app"]);
+      assert.equal(childEnv[runVst], privateExe("vst3"));
+      assert.equal(childEnv[runClap], privateExe("clap"));
+    },
+  });
+  assert.deepEqual(copied, [[runner("vst3").exe, runner("clap").exe]]);
 });
 
 test("no test subprocess is launched for missing, ambiguous, stale or absent fixture output", () => {
   const v = fixture("vst3");
   const c = fixture("clap");
   const stale = fixture("clap", "f55f111");
-  for (const [messages, isFile] of [
-    [[v.message], () => true],
-    [[v.message, v.message, c.message], () => true],
-    [[v.message, stale.message], () => true],
-    [[v.message, c.message], () => false],
+  for (const [msgs, isFile] of [
+    [[v.message, runner("vst3").message, runner("clap").message], () => true],
+    [[v.message, v.message, c.message, runner("vst3").message, runner("clap").message], () => true],
+    [[v.message, stale.message, runner("vst3").message, runner("clap").message], () => true],
+    [[v.message, c.message, runner("vst3").message, runner("clap").message], () => false],
+    [[v.message, c.message], () => true],
+    [[v.message, c.message, runner("vst3").message, runner("vst3").message, runner("clap").message], () => true],
   ]) {
     let called = false;
     assert.throws(() => runFixtureTest("workspace", "ci", {
       env: {},
       readLock: () => lock,
-      buildFixtures: () => messages,
+      buildFixtures: () => msgs,
       isFile,
+      copyArtifacts: fakeCopy,
       runTest: () => { called = true; },
-    }), /locked fixture file|expected exactly one locked/u);
+    }), /locked fixture file|locked runner file|expected exactly one locked/u);
     assert.equal(called, false);
   }
 });
