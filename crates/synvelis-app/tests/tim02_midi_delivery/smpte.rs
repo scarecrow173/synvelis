@@ -39,8 +39,13 @@ fn absolute_smf(key: u8) -> Vec<u8> {
 }
 
 fn absolute_note_file(channel: u8, key: u8, duration: u64) -> Vec<u8> {
-    // SMPTE 25 fps * 40 ticks/frame = 1000 ticks/s. Meta tempo is inert.
-    let mut bytes = b"MThd\0\0\0\x06\0\0\0\x01\xe7\x28".to_vec();
+    absolute_note_file_on_grid(0xe728, channel, key, duration)
+}
+
+fn absolute_note_file_on_grid(division: u16, channel: u8, key: u8, duration: u64) -> Vec<u8> {
+    // Meta tempo is inert; each source explicitly declares its own SMPTE grid.
+    let mut bytes = b"MThd\0\0\0\x06\0\0\0\x01".to_vec();
+    bytes.extend(division.to_be_bytes());
     bytes.extend(mtrk(&[
         ev(0, &tempo(1_000_000)),
         ev(10, &note_on(channel, key, 90)),
@@ -192,7 +197,7 @@ fn shared_midi_channel_keeps_ppqn_and_reports_absolute_refusal() {
 }
 
 #[test]
-fn second_absolute_clip_is_refused_without_last_writer_wins() {
+fn overlapping_absolute_channels_are_refused_without_last_writer_wins() {
     let (mut f, root) = bundle_fixture("smpte-double");
     let bytes = absolute_smf(71);
     let (original, _) = register(&mut f, &root, &bytes);
@@ -209,7 +214,7 @@ fn second_absolute_clip_is_refused_without_last_writer_wins() {
         .notify_committed_change();
     let expected = [first, second].map(|clip_id| SmpteClipEvidence {
         clip_id,
-        delivery: SmpteClipDelivery::Unsupported(SmpteUnsupported::MultipleAbsoluteClips),
+        delivery: SmpteClipDelivery::Unsupported(SmpteUnsupported::SharedAbsoluteChannels),
         reconcile_error: None,
     });
     assert_eq!(f.engine.smpte_clip_evidence(), expected);
@@ -507,4 +512,212 @@ fn a_ppqn_controller_only_channel_blocks_mixing_without_dropping_ppqn() {
             .all(|event| event != On(2, 60))
     );
     assert_eq!(at(&log, 3_000), [Cc(0, 123, 0)]);
+}
+
+struct PairFixture {
+    fixture: Fixture,
+    root: PathBuf,
+    processor: ProcessorId,
+    clips: [ClipId; 2],
+    second_blob: PathBuf,
+}
+
+fn pair_fixture(name: &str) -> PairFixture {
+    let (mut f, root) = bundle_fixture(name);
+    // Deliberately use two distinct files / native grids, yet align their
+    // absolute onsets: 120+10*48 and 100+10*50. Higher channel is the
+    // first clip, proving the authored tie is not numeric channel order.
+    let first = absolute_note_file_on_grid(0xe728, 4, 60, 140);
+    let second = absolute_note_file_on_grid(0xe828, 2, 60, 90);
+    let (first_id, _) = register(&mut f, &root, &first);
+    let (second_id, second_blob) = register(&mut f, &root, &second);
+    let (track, strip, lane) = add_track_strip(&mut f);
+    let second_lane = add_lane(&mut f, track);
+    let processor = insert_instrument(&mut f, strip);
+    let first_clip = place(&mut f, track, lane, first_id, &first, 120);
+    let second_clip = place(&mut f, track, second_lane, second_id, &second, 100);
+    bind_instrument_host(&mut f, processor);
+    attach_and_rebuild(&mut f);
+    PairFixture {
+        fixture: f,
+        root,
+        processor,
+        clips: [first_clip, second_clip],
+        second_blob,
+    }
+}
+
+fn evidence_for(clip_id: ClipId, delivery: SmpteClipDelivery) -> SmpteClipEvidence {
+    SmpteClipEvidence {
+        clip_id,
+        delivery,
+        reconcile_error: None,
+    }
+}
+
+fn assert_two_channel_discontinuity(log: &[Rec], frame: i64) {
+    use ObservedMidi::{Off, On};
+    let observed = at(log, frame);
+    assert_eq!(observed.len(), 4, "{observed:?}");
+    for channel in [4, 2] {
+        let off = observed
+            .iter()
+            .position(|&item| item == Off(channel, 60))
+            .unwrap();
+        let on = observed
+            .iter()
+            .position(|&item| item == On(channel, 60))
+            .unwrap();
+        assert!(off < on, "{observed:?}");
+    }
+}
+
+#[test]
+fn two_absolute_clips_keep_independent_clock_order_and_notes_across_discontinuities() {
+    use ObservedMidi::{Off, On};
+    let PairFixture {
+        fixture: f,
+        processor,
+        clips,
+        ..
+    } = pair_fixture("two-smpte-clocks");
+    assert_eq!(
+        f.engine.smpte_clip_evidence(),
+        clips.map(|clip| evidence_for(clip, SmpteClipDelivery::Staged(processor)))
+    );
+    assert_eq!(
+        f.app.capabilities()["midi"]["smpte_lane_clip"]["maximum_absolute_clips_per_instrument"],
+        2
+    );
+    let instances = f.instances.as_ref().unwrap();
+    f.engine.run(2, PumpPolicy::Every(1)).unwrap();
+    f.engine
+        .control_apply_transport(
+            f.app.workspace().session().project(),
+            processor,
+            &[
+                TransportApplicationCommand::SetLoop {
+                    start: BeatPoint::new(1, 25).unwrap(), // 960
+                    end: BeatPoint::new(2, 25).unwrap(),   // 1920
+                },
+                TransportApplicationCommand::Play,
+            ],
+            None,
+        )
+        .unwrap();
+    f.engine.run(8, PumpPolicy::Every(1)).unwrap();
+    let looped = delivered(instances, 0);
+    assert_eq!(at(&looped, 600), [On(4, 60), On(2, 60)]);
+    assert_two_channel_discontinuity(&looped, 960);
+
+    control(&f, processor, TransportApplicationCommand::ClearLoop);
+    f.engine.run(1, PumpPolicy::Every(1)).unwrap();
+    control(
+        &f,
+        processor,
+        TransportApplicationCommand::Seek(BeatPoint::new(1, 16).unwrap()),
+    );
+    f.engine.run(1, PumpPolicy::Every(1)).unwrap();
+    let chased = delivered(instances, 0);
+    assert_two_channel_discontinuity(&chased, 1_500);
+    f.engine.run(15, PumpPolicy::Every(1)).unwrap();
+    let before_stop = delivered(instances, 0);
+    // The second source falls on 100+100*50 = 5100. The first
+    // remains held until its own 120+150*48 = 7320, beyond Stop.
+    assert_eq!(at(&before_stop, 5_100), [Off(2, 60)]);
+    assert!(
+        before_stop[chased.len()..]
+            .iter()
+            .filter_map(midi_event)
+            .all(|event| event != Off(4, 60))
+    );
+    control(&f, processor, TransportApplicationCommand::Stop);
+    f.engine.run(3, PumpPolicy::Every(1)).unwrap();
+    let stopped = delivered(instances, 0);
+    let tail = &stopped[before_stop.len()..];
+    assert_eq!(
+        tail.iter().filter_map(midi_event).collect::<Vec<_>>(),
+        [Off(4, 60)]
+    );
+    assert_eq!(tail[0].abs_frame, 0);
+}
+
+#[test]
+fn invalid_second_absolute_original_removes_old_cohort_and_does_not_publish_valid_peer() {
+    let PairFixture {
+        fixture: mut f,
+        processor,
+        clips: [valid, invalid],
+        second_blob,
+        ..
+    } = pair_fixture("two-smpte-corrupt-peer");
+    assert_eq!(
+        f.engine.smpte_clip_evidence(),
+        [valid, invalid].map(|clip| evidence_for(clip, SmpteClipDelivery::Staged(processor)))
+    );
+    // Both were genuinely staged before corruption. Rebuild must remove
+    // the old whole cohort; it must not stage just the still-valid file.
+    fs::write(second_blob, b"damaged").unwrap();
+    f.app
+        .workspace_mut()
+        .session_mut()
+        .notify_committed_change();
+    let result = f.engine.smpte_clip_evidence();
+    assert_eq!(
+        result[0],
+        evidence_for(valid, SmpteClipDelivery::PeerRefused { peer: invalid })
+    );
+    assert_eq!(result[1].clip_id, invalid);
+    assert!(
+        matches!(&result[1].delivery,SmpteClipDelivery::Invalid(message) if message.contains("digest mismatch"))
+    );
+    assert_eq!(result[1].reconcile_error, None);
+    f.engine.run(2, PumpPolicy::Every(1)).unwrap();
+    apply_play(&f, processor);
+    f.engine.run(26, PumpPolicy::Every(1)).unwrap();
+    let logs = f.instances.as_ref().unwrap().lock().unwrap();
+    assert_eq!(
+        logs.iter()
+            .map(|tape| tape.lock().unwrap().len())
+            .sum::<usize>(),
+        0
+    );
+}
+
+#[test]
+fn a_third_disjoint_absolute_clip_is_still_outside_the_bounded_contract() {
+    let PairFixture {
+        fixture: mut f,
+        root,
+        processor,
+        clips: pair,
+        ..
+    } = pair_fixture("three-smpte-clip-limit");
+    let bytes = absolute_note_file(7, 67, 10);
+    let (import, _) = register(&mut f, &root, &bytes);
+    let project = f.app.workspace().session().project();
+    let lane = project.smpte_smf_clips[&pair[0]].lane_id;
+    let track = project.lanes[&lane].track_id;
+    let third = place(&mut f, track, lane, import, &bytes, 0);
+    f.app
+        .workspace_mut()
+        .session_mut()
+        .notify_committed_change();
+    let expected = [pair[0], pair[1], third].map(|clip| {
+        evidence_for(
+            clip,
+            SmpteClipDelivery::Unsupported(SmpteUnsupported::MultipleAbsoluteClips),
+        )
+    });
+    assert_eq!(f.engine.smpte_clip_evidence(), expected);
+    f.engine.run(2, PumpPolicy::Every(1)).unwrap();
+    apply_play(&f, processor);
+    f.engine.run(8, PumpPolicy::Every(1)).unwrap();
+    let logs = f.instances.as_ref().unwrap().lock().unwrap();
+    assert_eq!(
+        logs.iter()
+            .map(|tape| tape.lock().unwrap().len())
+            .sum::<usize>(),
+        0
+    );
 }
