@@ -173,9 +173,7 @@ pub fn stage_fixture_sibling(probe: &FixtureProbe, runner: &Path) -> PathBuf {
     if staged == probe.path {
         return staged;
     }
-    if staged.exists()
-        && sha256_hex(&staged).expect("staged fixture must hash") == probe.sha256
-    {
+    if staged.exists() && sha256_hex(&staged).expect("staged fixture must hash") == probe.sha256 {
         return staged;
     }
     // A hash mismatch is a stale copy of a previous build, never evidence:
