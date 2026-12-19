@@ -51,10 +51,14 @@ function main() {
   const vst3Module = copyNamed(fixturePath(fixtureMessages, revision, "vst3"), resolve(out, "selected"));
   const clapModule = copyNamed(fixturePath(fixtureMessages, revision, "clap"), resolve(out, "selected"));
 
+  // Cargo refuses `--features` for a dependency package selected outside the
+  // workspace. Select the existing test-only workspace member whose dependency
+  // edges enable the adapters' `host` feature; feature unification then makes
+  // the pinned upstream artifact-runner bins eligible in this locked build.
   const runnerMessages = build([
+    "-p", "synvelis-plugin-test-l1-runner",
     "-p", "ruviform-plugin-vst3",
     "-p", "ruviform-plugin-clap",
-    "--features", "host",
   ]);
   const vst3Runner = copyNamed(executable(runnerMessages, "ruviform-plugin-vst3-artifact-runner", revision), resolve(out, "runners"));
   const clapRunner = copyNamed(executable(runnerMessages, "ruviform-plugin-clap-artifact-runner", revision), resolve(out, "runners"));

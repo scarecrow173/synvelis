@@ -510,7 +510,8 @@ fn rejection_tag(reason: ScanRejection) -> &'static str {
 impl PluginCatalog {
     pub(crate) fn has_expired_pending(&self, now: Instant) -> bool {
         self.current.as_ref().is_some_and(|batch| {
-            now >= batch.deadline
+            batch.isolated_only
+                && now >= batch.deadline
                 && batch
                     .results
                     .iter()
