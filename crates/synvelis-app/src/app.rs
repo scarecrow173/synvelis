@@ -2908,6 +2908,7 @@ impl SynvelisApp {
                 "playable": self.workspace.session().project().smpte_smf_clips.keys().any(|&clip|
                     matches!(self.smpte_clip_status(clip), Some(crate::engine::SmpteClipDelivery::Staged(_)))),
                 "playback_scope": "single-absolute-note-clip-per-instrument",
+                "metrical_composition": "disjoint-midi-channels",
             },
             "unsupported": [
                 { "feature": "smpte_division", "state": "unsupported", "reason": "legacy MIDI import remains metrical; registered SMPTE note clips use the separate absolute playback path" },
