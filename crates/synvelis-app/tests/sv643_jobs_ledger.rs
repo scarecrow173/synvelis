@@ -216,8 +216,8 @@ fn restart_replays_pending_commit_to_committed_live() {
     // reconcile: the ledger saved `pending_commit` while the durable
     // manifest carries the whole intent — so sv646 reinserts the job
     // live and the first `syn.library.*` read replays the owed commit
-    // (the sv643 `recoverable` degrade survives only when the manifest
-    // can no longer prove the intent — sv646 covers that path).
+    // (when the manifest can no longer prove that intent, sv646 covers
+    // the fail-closed interrupted terminal).
     let gate = Gate::new();
     let (mut app, dir) = app_with_import_gate(
         "sv643-park",
