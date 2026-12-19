@@ -69,6 +69,9 @@ use synvelis_project::variant::{
 };
 use synvelis_project::{BranchId, ProjectRevision, VariantSetId};
 
+mod native_smf_candidates;
+pub use native_smf_candidates::{NativeSmfCandidateCommand, NativeSmfCandidateReceipt};
+
 // ── reason codes ────────────────────────────────────────────────────
 
 /// Stable machine reason codes for the Difference Explorer. Labels are
@@ -2496,9 +2499,9 @@ pub fn variant_diff_context(
 /// store + runtime publish + asset/plugin probes) so callers —
 /// `synvelis-app` included — never name `synvelis-gateway` types.
 ///
-/// Every method takes live authority explicitly; the only mutating
-/// path is [`Self::adopt`], which runs the same CAS/approval dispatch
-/// the gateway commit gate uses.
+/// Every method takes live authority explicitly. [`Self::adopt`] runs
+/// the same CAS/approval dispatch the gateway commit gate uses; the
+/// typed native SMF candidate actions do not perform adoption.
 pub struct VariantDiffEngine {
     orchestrator: ComparisonOrchestrator,
     ports: synvelis_gateway::variant::VariantPorts,

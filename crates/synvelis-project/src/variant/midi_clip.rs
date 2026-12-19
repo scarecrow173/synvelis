@@ -69,6 +69,10 @@ pub struct MidiClipCapabilities {
     /// candidate lineage. SMF-backed and clip-local notes are not
     /// enabled for removal by this flag.
     pub note_remove: ProcessingCapability,
+    /// Clip-local velocity of a uniquely resolved original PPQN SMF note.
+    /// This is separate from editing the shared imported source; the
+    /// target still has to pass the note-occurrence proof.
+    pub native_smf_clip_velocity: ProcessingCapability,
     /// Note key edits — no `ProjectOp` surface exists.
     pub note_key: ProcessingCapability,
     /// Positive native-tick note length on an editable source.
@@ -126,6 +130,7 @@ impl MidiClipAdapter {
             note_move: ProcessingCapability::Supported,
             note_velocity: ProcessingCapability::Supported,
             note_remove: ProcessingCapability::Supported,
+            native_smf_clip_velocity: ProcessingCapability::Supported,
             note_key: ProcessingCapability::Unsupported,
             note_len: ProcessingCapability::Supported,
             cc: ProcessingCapability::Unsupported,
@@ -154,6 +159,7 @@ fn is_midi_note_op(op: &ProjectOp) -> bool {
         ProjectOp::AddMidiNote { .. }
             | ProjectOp::RemoveMidiNote { .. }
             | ProjectOp::SetMidiNoteVelocity { .. }
+            | ProjectOp::SetSmfClipNoteVelocity { .. }
             | ProjectOp::MoveMidiNote { .. }
             | ProjectOp::ResizeMidiNote { .. }
     )
@@ -220,6 +226,13 @@ impl DomainAdapter for MidiClipAdapter {
                 detail: format!("midi-clip candidates accept project ops only: {op:?}"),
             });
         };
+        if let ProjectOp::SetSmfClipNoteVelocity { clip_id, .. } = project_op
+            && !matches!(scope, VariantScope::MidiClip { clip } if clip == clip_id)
+        {
+            return Err(VariantError::Unsupported {
+                detail: "native velocity edit targets a clip outside the candidate scope".into(),
+            });
+        }
         // The op's own contract — including SMF-backed immutability —
         // runs here because the shared confined flow applies without
         // `Operation::validate` (the controller's validate-then-apply

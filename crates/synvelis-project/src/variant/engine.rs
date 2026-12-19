@@ -45,7 +45,7 @@ use crate::{
         plan::{self, PlannedWrite},
     },
     diff::ChangeId,
-    diff::{ChangeKind, ObjectKind},
+    diff::{ChangeKind, ObjectKind, SemanticObjectRef},
     id::{BranchId, VariantSetId},
     snapshot::{BlobProbe, ContentDigest, SnapshotCancel, SnapshotResolver},
     store::SCHEMA_VERSION,
@@ -894,6 +894,14 @@ pub(crate) fn plan_adopt_writes(
     }
 
     for cref in &cand_scope {
+        if cref.kind == ObjectKind::SmfClipVelocity {
+            if let Some(write) =
+                plan_smf_clip_velocity_adoption(live, candidate, scope, cref, writes.len())?
+            {
+                writes.push(write);
+            }
+            continue;
+        }
         if !entity::adopt_supported_kind(cref.kind) {
             return Err(VariantError::Unsupported {
                 detail: format!(
@@ -934,6 +942,58 @@ pub(crate) fn plan_adopt_writes(
         });
     }
     Ok(writes)
+}
+
+/// Plan an overlay replacement/clear only through the selected MIDI clip.
+fn plan_smf_clip_velocity_adoption(
+    live: &Project,
+    candidate: &Project,
+    scope: &VariantScope,
+    object: &SemanticObjectRef,
+    index: usize,
+) -> Result<Option<PlannedWrite>, VariantError> {
+    let VariantScope::MidiClip { clip } = scope else {
+        return Err(VariantError::Unsupported {
+            detail: "SMF velocity adoption requires a MIDI clip scope".into(),
+        });
+    };
+    if clip.to_tagged() != object.stable_id {
+        return Err(VariantError::Unsupported {
+            detail: "SMF velocity adoption points outside the MIDI clip scope".into(),
+        });
+    }
+    let before = scope::scope_value(live, object)?;
+    let after = scope::scope_value(candidate, object)?;
+    if before == after {
+        return Ok(None);
+    }
+    let source = live
+        .clips
+        .get(clip)
+        .map(|entry| entry.source_id)
+        .ok_or_else(|| Error::NotFound(format!("live clip {clip}")))?;
+    if candidate
+        .clips
+        .get(clip)
+        .is_none_or(|entry| entry.source_id != source)
+        || live
+            .smf_documents
+            .get(&source)
+            .is_none_or(|document| document.provenance.is_none())
+        || live.smf_documents.get(&source) != candidate.smf_documents.get(&source)
+        || live.midi_sources.get(&source) != candidate.midi_sources.get(&source)
+    {
+        return Err(VariantError::Unsupported {
+            detail: "candidate SMF original or projection differs from the live clip source".into(),
+        });
+    }
+    Ok(Some(PlannedWrite {
+        object: object.clone(),
+        change_id: ChangeId(format!("adopt-{index:04}")),
+        change_kind: ChangeKind::Modified,
+        // An absent map clears just the previous edit for this clip.
+        payload: after.unwrap_or(serde_json::Value::Null),
+    }))
 }
 
 /// Intent for [`edit_branch`].
@@ -1052,28 +1112,7 @@ pub fn edit_branch_op(
     }
     let rev = controller.live_revision();
     if is_adopted {
-        controller.apply(Command {
-            expected_revision: rev,
-            op: VariantOp::EditAdopted {
-                set: intent.variant_set,
-                branch: intent.branch,
-                expected_branch_revision: intent.expected_branch_revision,
-                scope,
-                inner: intent.op.clone(),
-            },
-        })?;
-        let new_rev = controller
-            .live()
-            .variant_sets
-            .get(&intent.variant_set)
-            .and_then(|s| s.branches.get(&intent.branch))
-            .map(|b| b.content.revision());
-        return Ok(EditReceipt {
-            variant_set: intent.variant_set,
-            branch: intent.branch,
-            content_revision: new_rev.filter(|&r| r != content_rev),
-            project_revision: controller.live_revision(),
-        });
+        return edit_adopted_branch(controller, intent, scope, content_rev, rev);
     }
 
     // Non-adopted: load candidate, edit inside the scope, store the new
@@ -1129,6 +1168,46 @@ pub fn edit_branch_op(
         variant_set: intent.variant_set,
         branch: intent.branch,
         content_revision: Some(new_revision),
+        project_revision: controller.live_revision(),
+    })
+}
+
+fn edit_adopted_branch(
+    controller: &mut ProjectController,
+    intent: &BranchEditOpIntent,
+    scope: VariantScope,
+    content_rev: BranchRevision,
+    rev: crate::ProjectRevision,
+) -> Result<EditReceipt, VariantError> {
+    if matches!(
+        &intent.op,
+        BranchEditOp::Project(ProjectOp::SetSmfClipNoteVelocity { .. })
+    ) {
+        return Err(VariantError::Unsupported {
+            detail: "native velocity edits through the branch port require a non-adopted candidate"
+                .into(),
+        });
+    }
+    controller.apply(Command {
+        expected_revision: rev,
+        op: VariantOp::EditAdopted {
+            set: intent.variant_set,
+            branch: intent.branch,
+            expected_branch_revision: intent.expected_branch_revision,
+            scope,
+            inner: intent.op.clone(),
+        },
+    })?;
+    let new_rev = controller
+        .live()
+        .variant_sets
+        .get(&intent.variant_set)
+        .and_then(|s| s.branches.get(&intent.branch))
+        .map(|b| b.content.revision());
+    Ok(EditReceipt {
+        variant_set: intent.variant_set,
+        branch: intent.branch,
+        content_revision: new_rev.filter(|&r| r != content_rev),
         project_revision: controller.live_revision(),
     })
 }

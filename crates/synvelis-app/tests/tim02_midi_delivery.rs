@@ -687,3 +687,6 @@ fn authored_smf_velocity_reaches_instrument_without_changing_linked_clip_or_peda
         ]
     );
 }
+
+#[path = "tim02_midi_delivery/smf_candidate.rs"]
+mod smf_candidate;

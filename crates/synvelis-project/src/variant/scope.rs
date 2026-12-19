@@ -115,8 +115,8 @@ fn control_closure(
 ///
 /// # Errors
 /// [`Error::NotFound`]/[`Error::Validation`] when the scope's root
-/// references do not resolve or a [`VariantScope::MidiClip`] source is
-/// shared with another clip (ambiguous ownership — rejected).
+/// references do not resolve or a [`VariantScope::MidiClip`] shares
+/// an editable source with another clip (ambiguous ownership).
 pub fn scope_objects(
     project: &Project,
     scope: &VariantScope,
@@ -215,9 +215,10 @@ fn take_usage_objects(
     Ok(())
 }
 
-/// One MIDI clip plus its exclusively-owned `MidiSource` note content
-/// and clip-local notes. A source shared with another clip makes
-/// ownership ambiguous — rejected, never guessed.
+/// One MIDI clip plus its clip-local notes and control closure. An
+/// exclusive source retains its legacy scope. A shared SMF original is
+/// read-only context, so the candidate can own only its clip's authored
+/// velocity overlay. Shared editable sources still fail closed.
 fn midi_clip_objects(
     project: &Project,
     clip: ClipId,
@@ -229,24 +230,33 @@ fn midi_clip_objects(
         .get(&clip)
         .ok_or_else(|| Error::NotFound(format!("clip {clip}")))?;
     out.insert(object(pid, ObjectKind::Clip, clip.to_tagged()));
+    let native_smf = project
+        .smf_documents
+        .get(&clip_entity.source_id)
+        .is_some_and(|document| document.provenance.is_some());
+    if native_smf {
+        out.insert(object(pid, ObjectKind::SmfClipVelocity, clip.to_tagged()));
+    }
     if let Some(source) = project.midi_sources.get(&clip_entity.source_id) {
         let shared = project
             .clips
             .values()
             .any(|c| c.id != clip && c.source_id == clip_entity.source_id);
-        if shared {
+        if shared && !native_smf {
             return Err(Error::Validation(format!(
                 "midi source {} is shared with another clip",
                 clip_entity.source_id
             )));
         }
-        out.insert(object(
-            pid,
-            ObjectKind::MidiSource,
-            clip_entity.source_id.to_tagged(),
-        ));
-        for note in source.notes.values() {
-            out.insert(object(pid, ObjectKind::MidiNote, note.id.to_tagged()));
+        if !shared {
+            out.insert(object(
+                pid,
+                ObjectKind::MidiSource,
+                clip_entity.source_id.to_tagged(),
+            ));
+            for note in source.notes.values() {
+                out.insert(object(pid, ObjectKind::MidiNote, note.id.to_tagged()));
+            }
         }
     }
     for note in project.notes.values().filter(|n| n.clip == clip) {
@@ -696,6 +706,14 @@ pub(crate) fn scope_value(
     object: &SemanticObjectRef,
 ) -> Result<Option<Value>, Error> {
     match object.kind {
+        ObjectKind::SmfClipVelocity => {
+            let clip = ClipId::from_tagged(&object.stable_id)?;
+            Ok(project
+                .smf_clip_note_velocities
+                .get(&clip)
+                .map(serde_json::to_value)
+                .transpose()?)
+        }
         ObjectKind::TakeGroup => {
             let id = TakeGroupId::from_tagged(&object.stable_id)?;
             Ok(project
@@ -751,6 +769,11 @@ pub(crate) fn scope_fingerprint(
     let mut parts = Vec::with_capacity(objects.len());
     for object in &objects {
         let value = scope_value(project, object)?;
+        // A clip with no edit retains the legacy scope digest, including
+        // v23 candidates now readable through the existing migration.
+        if object.kind == ObjectKind::SmfClipVelocity && value.is_none() {
+            continue;
+        }
         let kind =
             serde_json::to_string(&object.kind).map_err(|e| Error::Validation(e.to_string()))?;
         let text = match &value {
