@@ -143,6 +143,8 @@ describe("CI workflow: Linux-only shared lint with native OS-L1 coverage", () =>
       SYNVELIS_TIM03_REAL_ABI_CLAP: "clap",
       SYNVELIS_PLUGIN_REGISTRY_VST3: "vst3",
       SYNVELIS_PLUGIN_REGISTRY_CLAP: "clap",
+      SYNVELIS_TIM03_L1_VST3_RUNNER: "vst3-runner",
+      SYNVELIS_TIM03_L1_CLAP_RUNNER: "clap-runner",
     };
     for (const profile of [undefined, "ci"]) {
       let selectedArgs;
