@@ -111,23 +111,7 @@ pub fn resolve_fixture(explicit: Option<&Path>, stem: &str) -> Result<PathBuf, S
 }
 
 pub fn find_built_fixture(stem: &str) -> Option<PathBuf> {
-    let dir = env::current_exe().ok()?.parent()?.to_path_buf();
-    let name = lib_name(stem);
-    if let Some(root) = dir.parent() {
-        let candidate = root.join(&name);
-        if candidate.is_file() {
-            return Some(candidate);
-        }
-    }
-    let prefix = format!("{}{}-", env::consts::DLL_PREFIX, stem);
-    let mut names: Vec<String> = fs::read_dir(&dir)
-        .ok()?
-        .filter_map(Result::ok)
-        .filter_map(|entry| entry.file_name().to_str().map(str::to_owned))
-        .filter(|name| name.starts_with(&prefix) && name.ends_with(env::consts::DLL_SUFFIX))
-        .collect();
-    names.sort_unstable();
-    names.first().map(|name| dir.join(name))
+    super::cargo_artifacts::find_built_fixture(stem)
 }
 
 pub fn probe_fixture(
