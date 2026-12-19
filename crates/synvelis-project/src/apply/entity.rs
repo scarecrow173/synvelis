@@ -583,6 +583,17 @@ fn write_entity(
         ObjectKind::Track => keyed_insert!(project.tracks, Track),
         ObjectKind::Lane => keyed_insert!(project.lanes, Lane),
         ObjectKind::Clip => keyed_insert!(project.clips, crate::project::Clip),
+        // Only the variant adoption planner enables this sidecar write.
+        // The generic VCS apply surface does not accept this kind.
+        ObjectKind::SmfClipVelocity => {
+            let clip = ClipId::from_tagged(&object.stable_id)
+                .map_err(|e| Error::InvalidId(e.to_string()))?;
+            if let Some(edits) = from_value(payload, "SMF clip velocity edits")? {
+                project.smf_clip_note_velocities.insert(clip, edits);
+            } else {
+                project.smf_clip_note_velocities.remove(&clip);
+            }
+        }
         ObjectKind::Note => keyed_insert!(project.notes, Note),
         ObjectKind::Asset => keyed_insert!(project.assets, Asset),
         ObjectKind::MediaSource => keyed_insert!(project.sources, Source),

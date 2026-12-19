@@ -5,12 +5,12 @@
 //! engine stays domain-agnostic and Ruviform Graph/Media types are never
 //! touched.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 
 use crate::control::MASTER_FADER_RAW;
-use crate::id::{BranchId, NoteId, ParameterTargetId, SourceId, VariantSetId};
+use crate::id::{BranchId, ClipId, NoteId, ParameterTargetId, SourceId, VariantSetId};
 use crate::midi::MidiNote;
 use crate::monitoring_data::PunchMarks;
 use crate::placement::{ClipExtent, TimeAnchor};
@@ -447,15 +447,7 @@ impl DomainAdapter for ArrangementAdapter {
             clip_range,
             false,
         )?;
-        // A clip supplies the key; it is not a separately issued ID.
-        diff_map(
-            ctx,
-            ObjectKind::SmfClipVelocity,
-            &ctx.before.smf_clip_note_velocities,
-            &ctx.after.smf_clip_note_velocities,
-            no_range,
-            true,
-        )?;
+        diff_smf_clip_velocities(ctx)?;
         diff_map(
             ctx,
             ObjectKind::SmpteSmfClip,
@@ -474,6 +466,101 @@ impl DomainAdapter for ArrangementAdapter {
         )?;
         Ok(())
     }
+}
+
+#[derive(PartialEq, serde::Serialize)]
+struct SmfNoteVelocityField {
+    velocity: u8,
+}
+
+/// A first override (or its removal) changes a note's effective
+/// velocity, not the existence of the note. Retain the scoped `ClipId`
+/// as the object identity and the stable `NoteId` in each field path.
+fn diff_smf_clip_velocities(ctx: &mut DiffContext<'_>) -> Result<(), DiffError> {
+    let left = &ctx.before.smf_clip_note_velocities;
+    let right = &ctx.after.smf_clip_note_velocities;
+    let clip_ids: BTreeSet<_> = left.keys().chain(right.keys()).copied().collect();
+    ctx.tick(clip_ids.len())?;
+    ctx.entities += clip_ids.len();
+    for clip in clip_ids {
+        if ctx.cancel.is_cancelled() {
+            return Err(DiffError::Cancelled);
+        }
+        let clips = (left.get(&clip), right.get(&clip));
+        if clips.0 == clips.1 {
+            continue;
+        }
+        let identity = EntityId {
+            kind: ObjectKind::SmfClipVelocity,
+            stable_id: clip.to_tagged(),
+            raw: clip.raw(),
+        };
+        let notes: BTreeSet<_> = clips
+            .0
+            .iter()
+            .chain(clips.1.iter())
+            .flat_map(|map| map.keys().copied())
+            .collect();
+        ctx.tick(notes.len())?;
+        let matching = same_smf_velocity_source(ctx.before, ctx.after, clip);
+        let velocities = matching
+            .then(|| {
+                effective_velocity_fields(ctx.before, clip, &notes)
+                    .zip(effective_velocity_fields(ctx.after, clip, &notes))
+            })
+            .flatten();
+        if let Some((before, after)) = velocities {
+            ctx.diff_matched(identity, &before, &after, no_range, false)?;
+        } else {
+            // The clip or its note identity is genuinely absent on one
+            // side. Report the sidecar change without guessing lineage.
+            match clips {
+                (Some(before), Some(after)) => {
+                    ctx.diff_matched(identity, before, after, no_range, true)?;
+                }
+                (before, after) => {
+                    ctx.diff_presence(identity, before, after, no_range)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn same_smf_velocity_source(before: &Project, after: &Project, clip: ClipId) -> bool {
+    let Some(source) = before.clips.get(&clip).map(|entry| entry.source_id) else {
+        return false;
+    };
+    after
+        .clips
+        .get(&clip)
+        .is_some_and(|entry| entry.source_id == source)
+        && before
+            .smf_documents
+            .get(&source)
+            .is_some_and(|doc| doc.provenance.is_some())
+        && before.smf_documents.get(&source) == after.smf_documents.get(&source)
+        && before.midi_sources.get(&source) == after.midi_sources.get(&source)
+}
+
+fn effective_velocity_fields(
+    project: &Project,
+    clip: ClipId,
+    notes: &BTreeSet<NoteId>,
+) -> Option<BTreeMap<NoteId, SmfNoteVelocityField>> {
+    let source = project.clips.get(&clip)?.source_id;
+    let midi = project.midi_sources.get(&source)?;
+    let overrides = project.smf_clip_note_velocities.get(&clip);
+    notes
+        .iter()
+        .map(|&note| {
+            let original = midi.notes.get(&note)?.velocity;
+            let velocity = overrides
+                .and_then(|map| map.get(&note))
+                .map_or(original, |edit| edit.velocity);
+            Some((note, SmfNoteVelocityField { velocity }))
+        })
+        .collect()
 }
 
 struct MediaAdapter;

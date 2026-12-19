@@ -2032,3 +2032,6 @@ fn cb_midi_05_reopened_disk_candidate_keeps_lineage_and_adopts_once() {
         retained()
     );
 }
+
+#[path = "cb03_midi_clip/native_smf_velocity.rs"]
+mod native_smf_velocity;

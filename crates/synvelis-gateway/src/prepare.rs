@@ -1595,7 +1595,15 @@ fn detail_of(project: &Project, resource: &ResourceRef) -> Value {
         }),
         ResourceRef::Track(id) => project.tracks.get(id).map_or(Value::Null, to_detail),
         ResourceRef::Lane(id) => project.lanes.get(id).map_or(Value::Null, to_detail),
-        ResourceRef::Clip(id) => project.clips.get(id).map_or(Value::Null, to_detail),
+        ResourceRef::Clip(id) => {
+            let mut detail = project.clips.get(id).map_or(Value::Null, to_detail);
+            if let Some(edits) = project.smf_clip_note_velocities.get(id)
+                && let Value::Object(fields) = &mut detail
+            {
+                fields.insert("smf_note_velocities".into(), to_detail(edits));
+            }
+            detail
+        }
         ResourceRef::Source(id) => project.sources.get(id).map_or_else(
             || project.midi_sources.get(id).map_or(Value::Null, to_detail),
             to_detail,
@@ -1821,13 +1829,13 @@ pub(crate) fn emitted_classes(effects: &[DerivedEffect]) -> BTreeSet<DataAccessC
                     a.range
                         .is_some_and(|r| r.domain == TimeDomain::SourceNative)
                 })
-            // A `Source`-kind detail can embed the whole `MidiSource`
-            // notes map — structured content even though the resource
-            // itself is not a `Note` and carries no native range.
+            // A Source can embed the whole note map, and a Clip can
+            // include individual authored note values. Both are
+            // structured content, even without a Note resource.
             || [&effect.before_detail, &effect.after_detail]
                 .into_iter()
                 .flatten()
-                .any(|d| d.get("notes").is_some());
+                .any(|d| d.get("notes").is_some() || d.get("smf_note_velocities").is_some());
         if content {
             classes.insert(DataAccessClass::StructuredContentRead);
         }
@@ -2028,3 +2036,6 @@ pub(crate) fn result_json(proposal: &ProposalRef, prepared: &PreparedOperation) 
         "candidate": { "base_revision": prepared.base.revision.0 },
     })
 }
+
+#[cfg(test)]
+mod native_smf_effect;

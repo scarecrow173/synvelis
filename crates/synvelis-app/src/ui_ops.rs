@@ -7938,6 +7938,43 @@ impl SynvelisApp {
         })
     }
 
+    /// Runs a local host-only native SMF candidate action; no gateway
+    /// operation or grant is registered for this method.
+    ///
+    /// # Errors
+    /// Stale owner or revision, invalid clip/branch or note proof,
+    /// unavailable project bundle, or a branch-store failure.
+    pub fn native_smf_candidate(
+        &mut self,
+        owner: &synvelis_project::controller::ProjectBaselineIdentity,
+        expected_revision: synvelis_project::ProjectRevision,
+        command: &synvelis_workspace::variant_diff::NativeSmfCandidateCommand,
+    ) -> Result<synvelis_workspace::variant_diff::NativeSmfCandidateReceipt, ErrorBody> {
+        let session = self.workspace.session();
+        if !owner.matches(session.controller()) || expected_revision != session.revision() {
+            return Err(invalid(
+                "native SMF candidate belongs to an old project revision",
+            ));
+        }
+        if self.bundle_path.is_none() {
+            return Err(invalid(
+                "native SMF candidate requires a selected project bundle",
+            ));
+        }
+        self.variant_diff_ensure_engine();
+        let session = self.workspace.session_mut();
+        let receipt = self
+            .ui
+            .variant_diff
+            .engine
+            .native_smf_candidate(session.controller_mut(), owner, expected_revision, command)
+            .map_err(|error| variant_diff_dispatch_err(&error))?;
+        // These commands change branch metadata/candidate bytes only.
+        // Live clip playback is restaged by the existing Adopt/Undo/Redo
+        // path, not by inspecting or editing a candidate.
+        Ok(receipt)
+    }
+
     /// Rebuilds the dispatch engine when the session bundle root
     /// changed (`project.new`/`open`/`reload`) — candidate payloads
     /// and the runtime-publish journal must resolve against the live

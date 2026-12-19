@@ -1036,6 +1036,14 @@ fn check_op_targets(
         _ => {}
     }
     match op {
+        ProjectOp::SetSmfClipNoteVelocity { clip_id, .. } if matches!(scope, VariantScope::MidiClip { clip } if clip == clip_id) => {
+            require_scope(
+                project,
+                scope,
+                ObjectKind::SmfClipVelocity,
+                &clip_id.to_tagged(),
+            )
+        }
         ProjectOp::SetClipMuted { clip_id, .. }
         | ProjectOp::MoveClip { clip_id, .. }
         | ProjectOp::SetClipExtent { clip_id, .. }
