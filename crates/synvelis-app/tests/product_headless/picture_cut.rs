@@ -1,5 +1,5 @@
 //! Positive GPUI pointer/paint-to-Project proof for the existing Arrangement
-//! review. Only the typed fixture is synthetic; no raw intent or ViewHost
+//! review. Only the typed fixture is synthetic; no raw intent or `ViewHost`
 //! selector makes the adoption decisions on behalf of the user.
 
 use super::{ComponentKey, DrawnPlan, GpuiObserver, Mounted, SimulatedInput, picture_cut_review};
@@ -98,7 +98,7 @@ fn gpui_picture_cut_paints_exact_pts_and_only_pointer_adoption_creates_a_cue() {
     assert!(!mounted.has_arrangement_key(TABLE));
     mounted.click_arrangement_key("project.undo");
     assert_eq!(commits.borrow().len(), 2);
-    assert!(commits.borrow()[1].1.is_empty());
+    assert_eq!(commits.borrow()[1].1, [] as [i64; 0]);
     mounted.click_arrangement_key("project.redo");
     assert_eq!(commits.borrow().len(), 3);
     assert_eq!(commits.borrow()[2].1, [4240]);

@@ -1,4 +1,4 @@
-//! Shared deterministic Y′ inputs for the FakeDriver and GPUI picture-cut tests.
+//! Shared deterministic Y′ inputs for the `FakeDriver` and GPUI picture-cut tests.
 //! A typed input is not decoder or native-display evidence.
 
 use std::{cell::RefCell, rc::Rc};
