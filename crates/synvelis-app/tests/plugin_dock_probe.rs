@@ -1021,6 +1021,7 @@ fn l1_runner(env_name: &str, stem: &str) -> Result<PathBuf, String> {
 /// replaced and the copy is verified against the authoritative hash —
 /// the staged path is never a resolution input.
 fn stage_l1_fixture(format: &str, artifact: &Path, runner: &Path) -> Result<PathBuf, String> {
+    static STAGE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let stem = match format {
         "vst3" => "ruviform_plugin_test_vst3",
         "clap" => "ruviform_plugin_test_clap",
@@ -1045,10 +1046,9 @@ fn stage_l1_fixture(format: &str, artifact: &Path, runner: &Path) -> Result<Path
     // first-time copies collide with a sharing violation. The mutex
     // serializes staging only; the runner processes themselves still
     // execute in parallel.
-    static STAGE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _guard = STAGE_LOCK
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let source_sha = sha256_hex(artifact).map_err(|error| error.to_string())?;
     if staged.exists() && sha256_hex(&staged).map_err(|error| error.to_string())? == source_sha {
         return Ok(staged);
