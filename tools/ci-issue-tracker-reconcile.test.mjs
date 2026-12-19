@@ -296,7 +296,7 @@ test("ci.yml keeps every actual job without aggregators; each checkout is verifi
     "msrv-verify", "ui-verify", "ui-verify-macos", "dep-guard"];
   // Bounded to jobs/steps: a comment, later step, or the same guard in another job is not proof.
   const jobsBlock = ci.split(/^jobs:$/m)[1];
-  assert.deepEqual([...jobsBlock.matchAll(/^  ([\w-]+):$/gm)].map((m) => m[1]), jobs);
+  assert.deepEqual([...jobsBlock.matchAll(/^  ([\w-]+):(?=[ \t]|$)/gm)].map((m) => m[1]), jobs);
   const matrixJobs = new Set(["verify", "gw10-verify", "ui-verify"]);
   const guardAction = "scarecrow173/actions/actions/verify-checkout@5ba588fb775872704349a9bc9fa64fa353f0e487";
   for (const id of jobs) {
