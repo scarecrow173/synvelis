@@ -12,7 +12,7 @@ use ruviform_media_core::MidiEvent;
 use synvelis_library::{ImportStore, ProjectBlobStore};
 use synvelis_player::{
     MidiStageReport, instrument_node_for_clip,
-    midi::smpte::{NoteRefusal, SmptePlaybackError, compile_smpte_note_clip},
+    midi::smpte::{NoteRefusal, SmptePlaybackError, compile_smpte_transport_clip},
 };
 use synvelis_project::{ClipId, ProcessorId, Project, controller::ProjectBaselineIdentity};
 
@@ -30,7 +30,7 @@ pub(crate) struct SmpteBundleRead {
 /// General polyphony and processing-budget expansion are separate work.
 pub(crate) const MAX_ABSOLUTE_CLIPS_PER_INSTRUMENT: usize = 2;
 
-/// An absolute clip is outside the finite note-only App routing contract.
+/// An absolute clip is outside the finite App routing contract.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SmpteUnsupported {
@@ -41,7 +41,8 @@ pub enum SmpteUnsupported {
     /// Absolute and metrical streams share at least one MIDI channel on
     /// this instrument, including a channel used only by a controller.
     MixedMetricalAndAbsolute,
-    /// An original record is not an inert meta event or a supported note.
+    /// Unsupported original record (legacy variant name). Only inert
+    /// meta, notes and allowlisted channel control changes are accepted.
     NonNoteRecord {
         /// Source track, starting at zero.
         track: usize,
@@ -329,7 +330,7 @@ fn compile(
         .map_err(|_| SmpteClipDelivery::ReadBackFailed)?;
     let rate = NonZeroU32::new(hz)
         .ok_or_else(|| SmpteClipDelivery::Invalid("missing sample rate".into()))?;
-    compile_smpte_note_clip(project, clip_id, &raw, rate).map_err(|error| match error {
+    compile_smpte_transport_clip(project, clip_id, &raw, rate).map_err(|error| match error {
         SmptePlaybackError::Record {
             track,
             ordinal,

@@ -1,6 +1,9 @@
 //! The real selected bundle + App committed revision path, not a direct
 //! Player staging call. The processor is an in-process headless fixture.
 use super::*;
+
+#[path = "smpte/controllers.rs"]
+mod controllers;
 use std::{num::NonZeroU32, path::Path};
 use synvelis_app::engine::{SmpteClipDelivery, SmpteClipEvidence, SmpteUnsupported};
 use synvelis_project::{

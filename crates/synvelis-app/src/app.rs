@@ -2908,6 +2908,7 @@ impl SynvelisApp {
                 "playable": self.workspace.session().project().smpte_smf_clips.keys().any(|&clip|
                     matches!(self.smpte_clip_status(clip), Some(crate::engine::SmpteClipDelivery::Staged(_)))),
                 "playback_scope": "bounded-absolute-note-clips-per-instrument",
+                "supported_control_changes": synvelis_player::midi::smpte::SMPTE_TRANSPORT_CONTROL_CHANGES,
                 "maximum_absolute_clips_per_instrument": crate::smpte_delivery::MAX_ABSOLUTE_CLIPS_PER_INSTRUMENT,
                 "metrical_composition": "disjoint-midi-channels",
             },
