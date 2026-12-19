@@ -6,20 +6,24 @@ use std::{collections::BTreeMap, fmt, num::NonZeroU32};
 
 use ruviform_media_core::{MidiEvent, MidiKind, MidiValue};
 use synvelis_project::{
-    ClipId, Project,
+    ClipId, MidiControllerKind, Project,
     smf::{
         native_import::SmpteSmfSourceError,
         native_preview::{EventKind, NativeSmfError},
     },
 };
 
-use super::{MidiCompileError, note_key, voice_event};
+use super::{MidiCompileError, chase_kind, note_key, voice_event};
 use crate::{DispatchError, ParamDispatch};
 
-/// A source record the finite note-only transport cannot faithfully execute.
+/// The only authored MIDI 1.0 controllers in the finite absolute transport:
+/// channel volume (7) and pan (10). Neither changes the note ledger.
+pub const SMPTE_TRANSPORT_CONTROL_CHANGES: [u8; 2] = [7, 10];
+
+/// A source record the selected finite transport cannot faithfully execute.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NoteRefusal {
-    /// Non-note channel messages, routing meta, `SysEx` or unknown records.
+    /// Disallowed channel messages, routing meta, `SysEx` or unknown records.
     UnsupportedMessage,
     /// A second onset of the same channel/key precedes its release.
     OverlappingOn,
@@ -83,6 +87,41 @@ pub fn compile_smpte_note_clip(
     read_back: &[u8],
     rate: NonZeroU32,
 ) -> Result<Vec<(i64, MidiEvent)>, SmptePlaybackError> {
+    compile_smpte_clip(project, id, read_back, rate, &[])
+}
+
+/// Compile one authenticated absolute clip's notes and allowlisted CC7/CC10.
+/// Authored controller order is native order, just like note order. The
+/// existing node chases the most recent authored controller value before a
+/// discontinuity; values exactly on its new frame belong to normal playback.
+/// This does not seed values before the first authored CC, reset controllers
+/// on Stop or provide sustain/channel-mode/other MIDI state emulation.
+/// A complete, correctly paired note is still required.
+///
+/// # Errors
+/// Returns a typed refusal; no partial stream is returned.
+pub fn compile_smpte_transport_clip(
+    project: &Project,
+    id: ClipId,
+    read_back: &[u8],
+    rate: NonZeroU32,
+) -> Result<Vec<(i64, MidiEvent)>, SmptePlaybackError> {
+    compile_smpte_clip(
+        project,
+        id,
+        read_back,
+        rate,
+        &SMPTE_TRANSPORT_CONTROL_CHANGES,
+    )
+}
+
+fn compile_smpte_clip(
+    project: &Project,
+    id: ClipId,
+    read_back: &[u8],
+    rate: NonZeroU32,
+    supported_controls: &[u8],
+) -> Result<Vec<(i64, MidiEvent)>, SmptePlaybackError> {
     use SmptePlaybackError as E;
     let clip = project.smpte_smf_clips.get(&id).ok_or(E::Binding)?;
     let lane = project.lanes.get(&clip.lane_id).ok_or(E::Binding)?;
@@ -109,6 +148,7 @@ pub fn compile_smpte_note_clip(
     let frames = plan.frame_events(rate).map_err(E::Frame)?;
     let mut sounding = BTreeMap::new();
     let mut events = Vec::new();
+    let mut has_note = false;
     for event in frames {
         let record = event.native;
         let refuse = |reason| E::Record {
@@ -122,6 +162,18 @@ pub fn compile_smpte_note_clip(
                 status: s @ 0x80..=0x9f,
                 data: [key, velocity],
             } => (s, *key, *velocity),
+            EventKind::Channel {
+                status: s @ 0xb0..=0xbf,
+                data: [number, value],
+            } if supported_controls.contains(number) => {
+                let kind = chase_kind(MidiControllerKind::Cc(*number), i32::from(*value))
+                    .map_err(E::Wire)?;
+                events.push((
+                    event.position.frame,
+                    voice_event(s & 15, kind).map_err(E::Wire)?,
+                ));
+                continue;
+            }
             _ => return Err(refuse(NoteRefusal::UnsupportedMessage)),
         };
         let channel = status & 15;
@@ -129,6 +181,7 @@ pub fn compile_smpte_note_clip(
         let wire_velocity = MidiValue::from_u7(velocity);
         let frame = event.position.frame;
         let kind = if status >= 0x90 && velocity != 0 {
+            has_note = true;
             if sounding
                 .insert((channel, key), (frame, record.track, record.ordinal))
                 .is_some()
@@ -160,7 +213,7 @@ pub fn compile_smpte_note_clip(
             reason: NoteRefusal::Unreleased,
         });
     }
-    if events.is_empty() {
+    if !has_note {
         return Err(E::NoNotes);
     }
     Ok(events)
