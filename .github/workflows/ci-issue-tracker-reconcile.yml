@@ -133,13 +133,16 @@ jobs:
       - name: Self-test shared tracker evaluator
         run: mise exec -- node --test .ci-shared/ruviform/ci/tracker/
 
+      - name: Self-test Synvelis Full CI evidence adapter
+        run: mise exec -- node --test tools/full-ci-entry.test.mjs
+
       - name: Reconcile authoritative run history and update failure issue
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Deliberately NO TRACKER_EVENT_PATH: --reconcile never reads an
           # event payload (the ambient GITHUB_EVENT_PATH the runner always
           # sets is ignored by design — mode separation is explicit).
-        run: mise exec -- node .ci-shared/ruviform/ci/tracker/tracker.mjs --reconcile --report ci-issue-tracker-report.json
+        run: mise exec -- node tools/full-ci-entry.mjs tracker --reconcile --report ci-issue-tracker-report.json
 
       - name: Upload tracker report
         if: always()
