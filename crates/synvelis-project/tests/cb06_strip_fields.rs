@@ -1608,9 +1608,41 @@ fn h_send_connection(project: &Project, send: SendId) -> RoutingConnectionId {
     project.routing.sends[&send].connection
 }
 
+/// Append a sidechain-capable processor to the scoped strip chain in
+/// live project state and return its free sidechain input. Negative
+/// wiring fixtures use it so foreign-source ops are project-valid —
+/// only scope confinement can reject them.
+fn add_sidechain_input(c: &mut ProjectController, ids: &StripIds, name: &str) -> SemanticPortId {
+    let index = c.live().routing.chains[&ids.chain].processors.len();
+    apply_op(
+        c,
+        ProjectOp::InsertProcessor {
+            strip_id: ids.strip,
+            index,
+            name: name.into(),
+            binding: plugin_binding("plug-negative-sc"),
+            sidechain_input: true,
+        },
+    );
+    let processor = *c.live().routing.chains[&ids.chain]
+        .processors
+        .last()
+        .unwrap();
+    port_of(
+        c.live(),
+        PortOwner::Processor(processor),
+        PortDirection::Input,
+        PortRole::Sidechain,
+    )
+}
+
 /// Ops touching boundary connections, sends, taps and channel maps —
 /// plus new external wiring — must reject typed.
-fn boundary_wiring_reject_ops(project: &Project, ids: &StripIds) -> Vec<ProjectOp> {
+fn boundary_wiring_reject_ops(
+    project: &Project,
+    ids: &StripIds,
+    sidechain_input: SemanticPortId,
+) -> Vec<ProjectOp> {
     let strip_out = port_of(
         project,
         PortOwner::Strip(ids.strip),
@@ -1641,7 +1673,9 @@ fn boundary_wiring_reject_ops(project: &Project, ids: &StripIds) -> Vec<ProjectO
             connection_id: h_send_connection(project, ids.send),
             enabled: false,
         },
-        // New external wiring: sidechain, duplicate main, send.
+        // New external wiring on project-valid endpoint pairs: a
+        // foreign-source sidechain feed, a parallel main route whose
+        // pair is used only by a send, and a new send.
         ProjectOp::AddConnection {
             source: port_of(
                 project,
@@ -1649,18 +1683,18 @@ fn boundary_wiring_reject_ops(project: &Project, ids: &StripIds) -> Vec<ProjectO
                 PortDirection::Output,
                 PortRole::Main,
             ),
-            destination: port_of(
-                project,
-                PortOwner::Processor(ids.fx1),
-                PortDirection::Input,
-                PortRole::Main,
-            ),
+            destination: sidechain_input,
             kind: ConnectionKind::Sidechain,
             channel_map: None,
         },
         ProjectOp::AddConnection {
             source: strip_out,
-            destination: master_in,
+            destination: port_of(
+                project,
+                PortOwner::Strip(ids.bus_strip),
+                PortDirection::Input,
+                PortRole::Main,
+            ),
             kind: ConnectionKind::Main,
             channel_map: None,
         },
@@ -1726,12 +1760,13 @@ fn shared_context_reject_ops(ids: &StripIds) -> Vec<ProjectOp> {
 fn cb_strip_03_external_wiring_ops_reject_typed() {
     let mut c = controller();
     let ids = strip_fixture(&mut c);
+    let sidechain_input = add_sidechain_input(&mut c, &ids, "strip03-negative-key-in");
     let mut h = Strip::new(c);
     let scope = scope_of(&ids, &[StripField::Fader, StripField::Inserts]);
     let forked = h.fork(scope);
     let (set, candidate) = (forked.variant_set, forked.candidate);
 
-    for op in boundary_wiring_reject_ops(h.controller.live(), &ids)
+    for op in boundary_wiring_reject_ops(h.controller.live(), &ids, sidechain_input)
         .into_iter()
         .chain(shared_context_reject_ops(&ids))
     {
@@ -3099,6 +3134,7 @@ fn cb_strip_550_routing_confinement_and_mask_negatives() {
             .map(|t| t.id)
             .unwrap()
     };
+    let foreign_sidechain_input = add_sidechain_input(&mut c, &ids, "strip550-negative-key-in");
     let mut h = Strip::new(c);
     let scope = scope_of(&ids, &[StripField::Sends, StripField::Sidechain]);
     let forked = h.fork(scope);
@@ -3114,15 +3150,11 @@ fn cb_strip_550_routing_confinement_and_mask_negatives() {
             tap: SendTap::PostFader,
             gain_target: None,
         },
-        // Key-strip-sourced sidechain feed — same confinement.
+        // Key-strip-sourced sidechain feed on a free project-valid
+        // pair — same confinement.
         ProjectOp::AddConnection {
             source: strip_main_out(live, ids.key_strip),
-            destination: port_of(
-                live,
-                PortOwner::Processor(ids.fx2),
-                PortDirection::Input,
-                PortRole::Sidechain,
-            ),
+            destination: foreign_sidechain_input,
             kind: ConnectionKind::Sidechain,
             channel_map: None,
         },
