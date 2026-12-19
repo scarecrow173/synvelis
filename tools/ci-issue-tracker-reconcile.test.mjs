@@ -291,25 +291,30 @@ test("no workflow retains PR/push triggers (negative scan)", () => {
   }
 });
 
-test("ci.yml keeps every actual job and evidence; each checkout is verified before later steps", () => {
+test("ci.yml keeps every actual job without aggregators; each checkout is verified before later steps", () => {
   const jobs = ["verify", "verify-macos", "rt-verify", "gw10-verify", "gw10-verify-macos",
-    "msrv-verify", "ui-verify", "ui-verify-macos", "dep-guard", "evidence"];
+    "msrv-verify", "ui-verify", "ui-verify-macos", "dep-guard"];
   assert.deepEqual([...ci.matchAll(/^  ([\w-]+):\n/gm)].map((m) => m[1]).slice(-jobs.length), jobs);
-  assert.doesNotMatch(ci, /^  ci-summary:/m);
+  assert.doesNotMatch(ci, /^  (?:ci-summary|evidence):/m);
+  assert.equal([...ci.matchAll(/^        os: \[ubuntu-latest, windows-latest\]$/gm)].length, 3);
   for (const id of jobs) {
     const part = ci.split("\n  " + id + ":\n")[1].split(/\n  [\w-]+:\n/)[0];
     const [checkout, guard] = part.split("uses: actions/checkout")[1].split("\n      - name:");
     assert.match(checkout, /^\s+ref: \$\{\{ github\.sha \}\}\s*$/m, id);
     assert.doesNotMatch(checkout, /inputs\.expected_sha/, id);
-    assert.ok(guard.includes("Verify actual checkout SHA (v1)"), id);
+    assert.ok(guard.includes("Verify actual checkout SHA (v2)"), id);
     assert.ok(guard.includes("CI_EXPECTED_SHA: ${{ inputs.expected_sha }}"), id);
     assert.ok(guard.includes("run: bash tools/check-full-ci-checkout.sh"), id);
     assert.doesNotMatch(guard, /\bif:/);
   }
-  assert.match(ci, /CI_RUVIFORM_SHA: \$\{\{ needs\.dep-guard\.outputs\.ruviform_sha \}\}/);
-  assert.match(ci, /run: mise run ci-evidence-gate/);
-  assert.match(ci, /run: mise run test-ci-evidence/);
-  assert.match(ci, /mise run test-ci-inputs/);
+  const dep = ci.split("\n  dep-guard:\n")[1];
+  assert.match(dep, /ruviform_sha: \$\{\{ steps\.lockguard\.outputs\.ruviform_sha \}\}/);
+  assert.match(dep, /ruviform resolved SHA: \$\{\{ steps\.lockguard\.outputs\.ruviform_sha/);
+  assert.match(dep, /commit: \$\(git rev-parse HEAD/);
+  assert.match(dep, /workflow revision: %s/);
+  assert.match(dep, /expected SHA: %s/);
+  assert.match(ci.split("\n  verify-macos:")[0], /mise run test-ci-inputs/);
+  assert.doesNotMatch(ci, /tools\/ci-evidence\.mjs|mise run (?:ci-evidence-gate|test-ci-evidence)/);
 });
 
 test("all three management entries invoke the proven CI adapter", () => {
@@ -324,6 +329,7 @@ test("all three management entries invoke the proven CI adapter", () => {
 test("mise task entry point exists", () => {
   const mise = readFileSync(join(ROOT, "mise.toml"), "utf8")
     .replaceAll("\r\n", "\n");
+  assert.match(mise, /^\[tasks\.test-ci-inputs\][^\[]*tools\/ci-lane-policy\.test\.mjs/m);
   assert.match(
     mise,
     /\[tasks\.test-ci-tracker-entry\]/,
