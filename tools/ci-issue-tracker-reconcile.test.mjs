@@ -294,18 +294,38 @@ test("no workflow retains PR/push triggers (negative scan)", () => {
 test("ci.yml keeps every actual job without aggregators; each checkout is verified before later steps", () => {
   const jobs = ["verify", "verify-macos", "rt-verify", "gw10-verify", "gw10-verify-macos",
     "msrv-verify", "ui-verify", "ui-verify-macos", "dep-guard"];
-  assert.deepEqual([...ci.matchAll(/^  ([\w-]+):\n/gm)].map((m) => m[1]).slice(-jobs.length), jobs);
-  assert.doesNotMatch(ci, /^  (?:ci-summary|evidence):/m);
-  assert.equal([...ci.matchAll(/^        os: \[ubuntu-latest, windows-latest\]$/gm)].length, 3);
+  // Bounded to jobs/steps: a comment, later step, or the same guard in another job is not proof.
+  const jobsBlock = ci.split(/^jobs:$/m)[1];
+  assert.deepEqual([...jobsBlock.matchAll(/^  ([\w-]+):$/gm)].map((m) => m[1]), jobs);
+  const matrixJobs = new Set(["verify", "gw10-verify", "ui-verify"]);
+  const guardAction = "scarecrow173/actions/actions/verify-checkout@5ba588fb775872704349a9bc9fa64fa353f0e487";
   for (const id of jobs) {
-    const part = ci.split("\n  " + id + ":\n")[1].split(/\n  [\w-]+:\n/)[0];
-    const [checkout, guard] = part.split("uses: actions/checkout")[1].split("\n      - name:");
-    assert.match(checkout, /^\s+ref: \$\{\{ github\.sha \}\}\s*$/m, id);
-    assert.doesNotMatch(checkout, /inputs\.expected_sha/, id);
-    assert.ok(guard.includes("Verify actual checkout SHA (v2)"), id);
-    assert.ok(guard.includes("CI_EXPECTED_SHA: ${{ inputs.expected_sha }}"), id);
-    assert.ok(guard.includes("run: bash tools/check-full-ci-checkout.sh"), id);
-    assert.doesNotMatch(guard, /\bif:/);
+    const part = jobsBlock.split("\n  " + id + ":\n")[1].split(/\n  [\w-]+:\n/)[0];
+    const [job, steps] = part.split(/^    steps:$/m);
+    assert.doesNotMatch(job, /^    (?:if|continue-on-error):/m, id);
+    if (matrixJobs.has(id)) {
+      assert.match(job, /^    runs-on: \$\{\{ matrix\.os \}\}$/m, id);
+      assert.match(job, /^        os: \[ubuntu-latest, windows-latest\]$/m, id);
+      assert.doesNotMatch(job, /^        (?:include|exclude):/m, id);
+    } else {
+      const runner = id.endsWith("-macos") ? "macos-latest" : "ubuntu-latest";
+      assert.ok(job.split("\n").includes("    runs-on: " + runner), id);
+    }
+    const [checkout, guard] = steps.split(/^      - /m).slice(1, 3);
+    assert.match(checkout, /^name: Checkout repository\n/, id);
+    assert.match(checkout, /^        uses: actions\/checkout@\S+$/m, id);
+    assert.match(checkout, /^          ref: \$\{\{ github\.sha \}\}$/m, id);
+    assert.doesNotMatch(checkout, /inputs\.expected_sha|^        (?:if|continue-on-error):/m, id);
+    // The pinned action defaults event-sha to github.sha, expected-required to false,
+    // and working-directory to github.workspace. No override or skip is allowed.
+    assert.deepEqual(guard?.split("\n").filter((line) => line.trim() && !line.trimStart().startsWith("#")).sort(), [
+      "name: Verify actual checkout SHA (v2)",
+      "        id: checkout-proof",
+      "        uses: " + guardAction,
+      "        with:",
+      "          expected-sha: ${{ inputs.expected_sha }}",
+      "          expected-case-insensitive: 'true'",
+    ].sort(), id);
   }
   const dep = ci.split("\n  dep-guard:\n")[1];
   assert.match(dep, /ruviform_sha: \$\{\{ steps\.lockguard\.outputs\.ruviform_sha \}\}/);
