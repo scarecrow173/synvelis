@@ -26,6 +26,11 @@ use crate::{
     screens::{key, main_view_id, panel},
 };
 
+#[path = "native_smf_branch_velocity.rs"]
+mod velocity;
+
+use velocity::{EditAction, Editor, input_velocity};
+
 use super::{
     variant_diff_capabilities, variant_diff_compare_err, variant_diff_dispatch_err,
     variant_diff_reject_err,
@@ -46,6 +51,7 @@ enum Action {
     Preview,
     Confirm,
     Cancel,
+    Edit(EditAction),
 }
 
 pub(crate) type Inbox = Rc<RefCell<Option<Delivery>>>;
@@ -58,6 +64,7 @@ pub(crate) struct Delivery {
 pub(crate) struct Command {
     epoch: u64,
     control: String,
+    velocity: Option<u8>,
 }
 
 pub(crate) fn owns_target(target: &str) -> bool {
@@ -70,19 +77,41 @@ pub(crate) fn decode(
     action: &str,
     params: Option<&Value>,
 ) -> Option<Command> {
-    let hex = target.strip_prefix(PREFIX)?;
-    if action != "invoke"
-        || params.is_some()
-        || !control.starts_with("smf-branches.")
-        || hex.len() != 16
-    {
-        return None;
-    }
-    let epoch = u64::from_str_radix(hex, 16).ok().filter(|n| *n != 0)?;
+    let (epoch, velocity) = command_value(target, control, action, params)?;
     Some(Command {
         epoch,
         control: control.to_owned(),
+        velocity,
     })
+}
+
+pub(crate) fn valid_command(
+    target: &str,
+    control: &str,
+    action: &str,
+    params: Option<&Value>,
+) -> bool {
+    command_value(target, control, action, params).is_some()
+}
+
+fn command_value(
+    target: &str,
+    control: &str,
+    action: &str,
+    params: Option<&Value>,
+) -> Option<(u64, Option<u8>)> {
+    let hex = target.strip_prefix(PREFIX)?;
+    if !control.starts_with("smf-branches.") || hex.len() != 16 {
+        return None;
+    }
+    let epoch = u64::from_str_radix(hex, 16).ok().filter(|n| *n != 0)?;
+    if control.starts_with(velocity::INPUT_PREFIX) {
+        Some((epoch, Some(input_velocity(control, hex, action, params?)?)))
+    } else if action == "invoke" && params.is_none() {
+        Some((epoch, None))
+    } else {
+        None
+    }
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -108,6 +137,7 @@ pub(crate) struct Surface {
     exhausted: bool,
     open: bool,
     selected: Option<ClipId>,
+    editor: Option<Editor>,
     compared: Option<VariantDiffInput>,
     pending: Option<VariantDiffIntent>,
     feedback: Option<String>,
@@ -190,6 +220,7 @@ impl Surface {
         }
         self.compared = None;
         self.pending = None;
+        self.editor = None;
         self.owner = current;
         self.advance();
     }
@@ -231,7 +262,9 @@ impl Surface {
         } else {
             vec![self.button("smf-branches.open", "Open MIDI branches", Action::Open)]
         };
-        if self.open {
+        if let Some(editor) = self.editor.clone().filter(|_| self.open) {
+            self.draw_velocity(project, &editor, &mut rows);
+        } else if self.open {
             if clips.len() > LIMIT {
                 clips.truncate(LIMIT);
                 rows.push(label(
@@ -316,7 +349,16 @@ impl Surface {
                         branch.to_tagged(),
                         candidate.revision.raw()
                     ),
-                    Action::Compare(*id, candidate),
+                    Action::Compare(*id, candidate.clone()),
+                ));
+                rows.push(self.button(
+                    &format!("smf-branches.edit.{index}"),
+                    format!("Edit {} velocity", branch.to_tagged()),
+                    Action::Edit(EditAction::Begin {
+                        set: *id,
+                        clip,
+                        candidate,
+                    }),
                 ));
             }
         }
@@ -352,6 +394,7 @@ impl Surface {
         action: Action,
         owner: &Owner,
         epoch: u64,
+        velocity: Option<u8>,
     ) -> Result<Value, ErrorBody> {
         let result = match action {
             Action::Open => {
@@ -361,6 +404,7 @@ impl Surface {
             Action::Close => {
                 self.open = false;
                 self.selected = None;
+                self.editor = None;
                 self.compared = None;
                 self.pending = None;
                 json!({"closed": true})
@@ -406,6 +450,7 @@ impl Surface {
                 json!({"cancelled": true})
             }
             Action::Confirm => self.confirm(app, epoch)?,
+            Action::Edit(action) => return self.edit_velocity(app, owner, action, velocity),
         };
         self.feedback = None;
         Ok(result)
@@ -557,7 +602,13 @@ impl SynvelisApp {
         let result = if current {
             if let Some(action) = surface.commands.remove(&delivery.command.control) {
                 surface.advance();
-                surface.run(self, action, &owner, delivery.command.epoch)
+                surface.run(
+                    self,
+                    action,
+                    &owner,
+                    delivery.command.epoch,
+                    delivery.command.velocity,
+                )
             } else {
                 Err(reject("This MIDI branch action is no longer rendered."))
             }
