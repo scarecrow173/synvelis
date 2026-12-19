@@ -2529,6 +2529,42 @@ impl SynvelisApp {
         }))
     }
 
+    /// Author one clip's native SMF Note On velocity using a proof captured
+    /// on the current project owner. The session stages a single normal
+    /// project commit/Undo and refreshes the existing MIDI playback path.
+    /// This method is for the local application, not a new gateway grant.
+    ///
+    /// # Errors
+    /// An old loaded owner, stale revision, invalid edit target, or the
+    /// current transport/recording state forbids the project mutation.
+    pub fn set_smf_clip_note_velocity(
+        &mut self,
+        owner: &synvelis_project::controller::ProjectBaselineIdentity,
+        expected_revision: ProjectRevision,
+        clip_id: synvelis_project::ClipId,
+        target: synvelis_project::smf::SmfClipNoteVelocityTarget,
+        velocity: u8,
+    ) -> Result<ProjectRevision, ErrorBody> {
+        let session = self.workspace.session();
+        if !owner.matches(session.controller()) {
+            return Err(invalid_params(
+                "SMF note edit belongs to a stale project owner",
+            ));
+        }
+        project_mutation_gate(session, "editing an SMF clip note")?;
+        self.workspace
+            .session_mut()
+            .apply(
+                ProjectOp::SetSmfClipNoteVelocity {
+                    clip_id,
+                    target,
+                    velocity,
+                },
+                expected_revision,
+            )
+            .map_err(|e| invalid_params(format!("SMF clip velocity: {e}")))
+    }
+
     /// `syn.project.export_smf` — exports one MIDI source to an SMF
     /// file through [`export_smf`] (TIM-02 app slice, synvelis#126).
     ///

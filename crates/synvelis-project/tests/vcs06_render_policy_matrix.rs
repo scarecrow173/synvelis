@@ -302,7 +302,7 @@ fn render_policy_only_difference_is_typed_change() {
 
     assert_eq!(before.identity.schema_version, SCHEMA_VERSION);
     assert_eq!(after.identity.schema_version, SCHEMA_VERSION);
-    assert_eq!(SCHEMA_VERSION, 23);
+    assert_eq!(SCHEMA_VERSION, 24);
     assert_eq!(DIFF_POLICY_VERSION, 9);
     assert_eq!(before.projection.project().render_policy(), Some(&alpha));
     assert_eq!(after.projection.project().render_policy(), Some(&beta));

@@ -596,3 +596,91 @@ fn staging_without_control_surface_reports_failed() {
         delivery => panic!("expected Failed delivery evidence, got {delivery:?}"),
     }
 }
+
+/// Capture the real player's plugin event list, not the plan it was given.
+/// Both clips read the same raw SMF. Only the first clip has an authored edit.
+#[test]
+fn authored_smf_velocity_reaches_instrument_without_changing_linked_clip_or_pedal() {
+    use ruviform_media_core::MidiValue;
+    use synvelis_project::smf::{SmfClipNoteVelocityTarget, SmfNoteOccurrence};
+
+    let mut f = fixture("authored-note-and-pedal");
+    let mut original_smf = b"MThd\0\0\0\x06\0\0\0\x01\x03\xc0".to_vec();
+    original_smf.extend(mtrk(&[
+        ev(0, &[0xb3, 64, 127]),
+        ev(0, &note_on(3, 60, 100)),
+        ev(48, &note_off(3, 60, 0)),
+        ev(0, &[0xb3, 64, 0]),
+        ev(48, &eot()),
+    ]));
+    let source = import_midi(&mut f, &original_smf);
+    let (_, strip, lane) = add_track_strip(&mut f);
+    let processor = insert_instrument(&mut f, strip);
+    bind_instrument_host(&mut f, processor);
+    let edited = add_midi_clip(&mut f, lane, source, 0, 96);
+    let linked = add_midi_clip(&mut f, lane, source, 120, 96);
+    attach_and_rebuild(&mut f);
+    let session = f.app.workspace().session();
+    let target = SmfClipNoteVelocityTarget::from(
+        &session
+            .project()
+            .preview_smf_note_binding(
+                source,
+                SmfNoteOccurrence {
+                    track: 0,
+                    ordinal: 1,
+                },
+            )
+            .unwrap(),
+    );
+    let owner = session.controller().baseline_identity();
+    let revision = session.revision();
+    f.app
+        .set_smf_clip_note_velocity(&owner, revision, edited, target, 113)
+        .unwrap();
+    for clip in [edited, linked] {
+        let stage = evidence(&f)
+            .into_iter()
+            .find(|item| item.clip_id == clip)
+            .unwrap();
+        assert_eq!(stage.delivery, MidiClipDelivery::Staged(processor));
+    }
+    f.engine.run(2, PumpPolicy::Every(1)).unwrap();
+    apply_play(&f, processor);
+    f.engine.run(22, PumpPolicy::Every(1)).unwrap();
+
+    let wire: Vec<_> = delivered(f.instances.as_ref().unwrap(), 0)
+        .into_iter()
+        .map(|r| {
+            let channel = r.event.channel.get();
+            let (status, byte1, byte2) = match r.event.kind {
+                MidiKind::NoteOn { key, velocity } => (0x90, key.get(), MidiValue::as_u7(velocity)),
+                MidiKind::NoteOff { key, velocity } => {
+                    (0x80, key.get(), MidiValue::as_u7(velocity))
+                }
+                MidiKind::ControlChange { controller, value } => {
+                    (0xb0, controller.get(), MidiValue::as_u7(value))
+                }
+                ref other => panic!("unexpected MIDI event {other:?}"),
+            };
+            (r.abs_frame, [status | channel, byte1, byte2])
+        })
+        .collect();
+    // PPQN 960 @ 48 kHz/120 bpm -> 25 frames per tick. The second
+    // clip starts at 3000, independent of the event compiler's output.
+    assert_eq!(
+        wire,
+        [
+            (0, [0xb3, 64, 127]),
+            (0, [0x93, 60, 113]),
+            (1_200, [0x83, 60, 0]),
+            (1_200, [0xb3, 64, 0]),
+            (2_400, [0xb3, 123, 0]),
+            (3_000, [0xb3, 64, 127]),
+            (3_000, [0x93, 60, 100]),
+            (4_200, [0x83, 60, 0]),
+            (4_200, [0xb3, 64, 0]),
+            (5_400, [0xb3, 123, 0]),
+        ]
+    );
+}

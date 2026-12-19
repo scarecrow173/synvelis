@@ -240,6 +240,16 @@ pub enum ProjectOp {
         /// New positive length in source-native ticks.
         len: MidiTick,
     },
+    /// Author one clip's original SMF Note On velocity without editing the source.
+    /// Reapplying the original positive velocity removes the overlay.
+    SetSmfClipNoteVelocity {
+        /// Exactly the owning clip, not its linked siblings.
+        clip_id: ClipId,
+        /// Exact original occurrence, file digest, source and projected note.
+        target: crate::smf::SmfClipNoteVelocityTarget,
+        /// MIDI 1 Note On velocity, 1 through 127.
+        velocity: u8,
+    },
     /// Import a parsed SMF document as a new MIDI source (issue
     /// #126): the document becomes the source's persisted
     /// provenance and its [`crate::SmfDocument::paired_notes`]
@@ -990,6 +1000,11 @@ impl Operation for ProjectOp {
                 reject_smf_backed(project, source_id)?;
                 MidiNote::validate_fields(note.key, note.velocity, note.start, *len)
             }
+            Self::SetSmfClipNoteVelocity {
+                clip_id,
+                target,
+                velocity,
+            } => project.validate_smf_clip_velocity_edit(*clip_id, *target, *velocity),
             Self::ImportMidiSmf { document } => {
                 document.validate()?;
                 // The note projection must be derivable — an unclosed
@@ -998,6 +1013,12 @@ impl Operation for ProjectOp {
                 Ok(())
             }
             Self::DetachClipSource { clip_id } => {
+                if project.smf_clip_note_velocities.contains_key(clip_id) {
+                    return Err(Error::Validation(
+                        "clear the clip's original SMF velocity edits before detaching its source"
+                            .into(),
+                    ));
+                }
                 let clip = project
                     .clips
                     .get(clip_id)
@@ -1056,6 +1077,11 @@ impl Operation for ProjectOp {
                 at,
                 clip_b_source_offset,
             } => {
+                if project.smf_clip_note_velocities.contains_key(clip_id) {
+                    return Err(Error::Validation(
+                        "clear the clip's original SMF velocity edits before splitting".into(),
+                    ));
+                }
                 let clip = project
                     .clips
                     .get(clip_id)
@@ -1809,6 +1835,7 @@ impl Operation for ProjectOp {
                     lane.clip_ids.retain(|id| id != clip_id);
                 }
                 project.notes.retain(|_, note| note.clip != *clip_id);
+                project.smf_clip_note_velocities.remove(clip_id);
             }
             Self::AddNote {
                 clip,
@@ -1907,6 +1934,13 @@ impl Operation for ProjectOp {
                 {
                     note.len = *len;
                 }
+            }
+            Self::SetSmfClipNoteVelocity {
+                clip_id,
+                target,
+                velocity,
+            } => {
+                project.apply_smf_clip_velocity_edit(*clip_id, *target, *velocity)?;
             }
             Self::ImportMidiSmf { document } => {
                 let source_id = SourceId::new(ids.next());

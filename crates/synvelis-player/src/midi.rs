@@ -38,8 +38,8 @@ use ruviform_media_core::{
     NoteKey, TimeBase,
 };
 use synvelis_project::{
-    MidiControllerKind, MidiPlanAction, MidiPlaybackPlan, NoteId, Project, SourceId,
-    TickTimeMapping,
+    ClipId, MidiCompRegionId, MidiControllerKind, MidiPlanAction, MidiPlaybackPlan, NoteId,
+    Project, SourceId, TickTimeMapping,
 };
 
 mod clip_velocity;
@@ -225,15 +225,82 @@ pub fn compile_midi_events(
     compile_midi_events_with_override(project, plan, mapping, frame_base, fallback_channel, None)
 }
 
-// These overrides are minted only after resolving exactly one original
-// occurrence inside one real clip. They never enter the transport or ABI
-// domain as an alternate kind or as mutable RT state.
+/// Lower an actual clip's prepared musical plan, including any authored SMF
+/// Note On velocity edits. Only the clip route may consume its own overlays.
+///
+/// # Errors
+/// Invalid clip or original proof, a plan that is not this clip's region,
+/// or the same wire or musical errors as [`compile_midi_events`].
+pub fn compile_midi_events_for_clip(
+    project: &Project,
+    clip: ClipId,
+    plan: &MidiPlaybackPlan,
+    mapping: &TickTimeMapping,
+    frame_base: TimeBase,
+    fallback_channel: u8,
+) -> Result<Vec<(i64, MidiEvent)>, MidiCompileError> {
+    if !project.smf_clip_note_velocities.contains_key(&clip) {
+        return compile_midi_events(project, plan, mapping, frame_base, fallback_channel);
+    }
+    let source = project
+        .clips
+        .get(&clip)
+        .ok_or(MidiCompileError::Domain("SMF overlay clip missing"))?
+        .source_id;
+    let region = MidiCompRegionId::new(clip.raw());
+    if plan.regions.len() != 1
+        || plan.regions[0].region != region
+        || plan.events.iter().any(|event| {
+            event.region != region
+                || event
+                    .note
+                    .is_some_and(|(event_source, _)| event_source != source)
+        })
+    {
+        return Err(MidiCompileError::Domain(
+            "SMF overlay plan does not belong to clip",
+        ));
+    }
+    let edits = verified_clip_overrides(project, clip, source)?;
+    compile_midi_events_with_override(
+        project,
+        plan,
+        mapping,
+        frame_base,
+        fallback_channel,
+        Some(&edits),
+    )
+}
+
+fn verified_clip_overrides(
+    project: &Project,
+    clip: ClipId,
+    source: SourceId,
+) -> Result<NoteWireOverrides, MidiCompileError> {
+    Ok(project
+        .prepare_smf_clip_velocities(clip)?
+        .into_iter()
+        .map(|(note, edit)| {
+            (
+                (source, note),
+                NoteWireOverride {
+                    channel: edit.channel,
+                    velocity: edit.velocity,
+                },
+            )
+        })
+        .collect())
+}
+
+// These pins never enter the transport or ABI as an alternate kind
+// or as mutable RT state. Ordering remains that of the musical plan.
 #[derive(Clone, Copy)]
 struct NoteWireOverride {
-    note: (SourceId, NoteId),
     channel: u8,
     velocity: u8,
 }
+
+type NoteWireOverrides = BTreeMap<(SourceId, NoteId), NoteWireOverride>;
 
 fn compile_midi_events_with_override(
     project: &Project,
@@ -241,8 +308,11 @@ fn compile_midi_events_with_override(
     mapping: &TickTimeMapping,
     frame_base: TimeBase,
     fallback_channel: u8,
-    note_override: Option<NoteWireOverride>,
+    note_overrides: Option<&NoteWireOverrides>,
 ) -> Result<Vec<(i64, MidiEvent)>, MidiCompileError> {
+    let note_override = |note: Option<(SourceId, NoteId)>| {
+        note.and_then(|id| note_overrides.and_then(|map| map.get(&id)))
+    };
     // Pass 1: resolve every note event's channel (building per-source
     // provenance maps lazily) and collect the channels that sounded
     // notes — the `AllNotesOff` expansion needs the complete set, so
@@ -258,15 +328,14 @@ fn compile_midi_events_with_override(
     for event in &plan.events {
         let channel = match event.action {
             MidiPlanAction::NoteOn { .. } | MidiPlanAction::NoteOff { .. } => {
-                let channel =
-                    if let Some(pin) = note_override.filter(|pin| Some(pin.note) == event.note) {
-                        pin.channel
-                    } else {
-                        match event.note {
-                            Some((source_id, note_id)) => resolver.channel(source_id, note_id)?,
-                            None => fallback_channel,
-                        }
-                    };
+                let channel = if let Some(pin) = note_override(event.note) {
+                    pin.channel
+                } else {
+                    match event.note {
+                        Some((source_id, note_id)) => resolver.channel(source_id, note_id)?,
+                        None => fallback_channel,
+                    }
+                };
                 sounded_channels.insert(channel);
                 channel
             }
@@ -284,9 +353,7 @@ fn compile_midi_events_with_override(
             .value();
         match event.action {
             MidiPlanAction::NoteOn { key, velocity } => {
-                let velocity = note_override
-                    .filter(|pin| Some(pin.note) == event.note)
-                    .map_or(velocity, |pin| pin.velocity);
+                let velocity = note_override(event.note).map_or(velocity, |pin| pin.velocity);
                 // `from_u7` wraps above 127 — refuse instead of
                 // emitting a wrapped velocity.
                 if velocity > 0x7F {

@@ -135,6 +135,8 @@ pub enum ObjectKind {
     MidiNote,
     /// An SMF provenance document keyed by its MIDI source.
     SmfDocument,
+    /// The original SMF velocity overrides authored on one clip.
+    SmfClipVelocity,
     /// A clock epoch.
     ClockEpoch,
     /// A recording session.
@@ -221,9 +223,12 @@ impl ObjectKind {
     pub const fn domain(self) -> ComparisonDomain {
         match self {
             Self::Project => ComparisonDomain::Project,
-            Self::Track | Self::Lane | Self::Clip | Self::Note | Self::SmpteSmfClip => {
-                ComparisonDomain::Arrangement
-            }
+            Self::Track
+            | Self::Lane
+            | Self::Clip
+            | Self::Note
+            | Self::SmpteSmfClip
+            | Self::SmfClipVelocity => ComparisonDomain::Arrangement,
             Self::Asset
             | Self::MediaSource
             | Self::MidiSource

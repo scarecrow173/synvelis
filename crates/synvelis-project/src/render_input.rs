@@ -333,6 +333,12 @@ fn arrangement_objects(project: &Project, out: &mut BTreeSet<SemanticObjectRef>)
     ins_map!(out, pid, ObjectKind::SmpteSmfClip, project.smpte_smf_clips);
     ins_map!(out, pid, ObjectKind::Note, project.notes);
     ins_map!(out, pid, ObjectKind::SmfDocument, project.smf_documents);
+    ins_map!(
+        out,
+        pid,
+        ObjectKind::SmfClipVelocity,
+        project.smf_clip_note_velocities
+    );
 }
 
 fn media_objects(project: &Project, out: &mut BTreeSet<SemanticObjectRef>) {
@@ -618,6 +624,32 @@ fn canonical_special_entity_value(
     })
 }
 
+// Existing render recipes that depend on a Clip must see the change;
+// a sibling clip's canonical bytes remain unchanged. This value is a
+// fingerprint projection, not the persisted Clip wire shape.
+fn canonical_render_clip(
+    project: &Project,
+    object: &SemanticObjectRef,
+) -> Result<Option<Value>, RenderInputError> {
+    let clip_id =
+        ClipId::from_tagged(&object.stable_id).map_err(|e| RenderInputError::Canonical {
+            detail: format!("{}: {e}", object.stable_id),
+        })?;
+    let Some(clip) = project.clips.get(&clip_id) else {
+        return Ok(None);
+    };
+    let mut value = canonical_json(clip)?;
+    if let Some(edits) = project.smf_clip_note_velocities.get(&clip_id) {
+        let fields = value
+            .as_object_mut()
+            .ok_or_else(|| RenderInputError::Canonical {
+                detail: "clip canonical value is not an object".into(),
+            })?;
+        fields.insert("smf_note_velocities".into(), canonical_json(edits)?);
+    }
+    Ok(Some(value))
+}
+
 /// Canonical value for every keyed-map [`ObjectKind`] — resolved via
 /// [`keyed_value!`]. Callers must only pass non-special kinds.
 fn canonical_keyed_entity_value(
@@ -627,8 +659,11 @@ fn canonical_keyed_entity_value(
     Ok(match object.kind {
         ObjectKind::Track => keyed_value!(project.tracks, TrackId, object),
         ObjectKind::Lane => keyed_value!(project.lanes, LaneId, object),
-        ObjectKind::Clip => keyed_value!(project.clips, ClipId, object),
+        ObjectKind::Clip => canonical_render_clip(project, object)?,
         ObjectKind::SmpteSmfClip => keyed_value!(project.smpte_smf_clips, ClipId, object),
+        ObjectKind::SmfClipVelocity => {
+            keyed_value!(project.smf_clip_note_velocities, ClipId, object)
+        }
         ObjectKind::Note => keyed_value!(project.notes, NoteId, object),
         ObjectKind::Asset => keyed_value!(project.assets, AssetId, object),
         ObjectKind::SmpteSmfImport => {

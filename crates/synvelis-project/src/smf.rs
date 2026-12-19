@@ -49,6 +49,9 @@ use crate::{
 pub mod native_import;
 pub mod native_preview;
 mod note_binding;
+mod velocity_edit;
+
+pub use velocity_edit::{PreparedSmfClipVelocity, SmfClipNoteVelocity, SmfClipNoteVelocityTarget};
 
 pub use note_binding::{SmfNoteBinding, SmfNoteBindingError, SmfNoteOccurrence};
 

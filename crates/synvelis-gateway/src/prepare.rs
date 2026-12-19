@@ -1011,6 +1011,7 @@ pub(crate) fn op_name(op: &ProjectOp) -> &'static str {
         ProjectOp::SetMidiNoteVelocity { .. } => "set-midi-note-velocity",
         ProjectOp::MoveMidiNote { .. } => "move-midi-note",
         ProjectOp::ResizeMidiNote { .. } => "resize-midi-note",
+        ProjectOp::SetSmfClipNoteVelocity { .. } => "set-smf-clip-note-velocity",
         ProjectOp::ImportMidiSmf { .. } => "import-midi-smf",
         ProjectOp::DetachClipSource { .. } => "detach-clip-source",
         ProjectOp::RegisterAsset { .. } => "register-asset",
