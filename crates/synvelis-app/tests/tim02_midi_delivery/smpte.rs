@@ -2,6 +2,9 @@
 //! Player staging call. The processor is an in-process headless fixture.
 use super::*;
 
+#[path = "smpte/budget.rs"]
+mod budget;
+
 #[path = "smpte/controllers.rs"]
 mod controllers;
 use std::{num::NonZeroU32, path::Path};
