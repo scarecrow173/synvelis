@@ -78,18 +78,11 @@ fn status(fx: &mut Fixture) -> ClockStatus {
         .external_clock_status(EngineFrame::new(ClockEpochId::new(99), 0))
 }
 
-#[test]
-fn single_read_scoped_and_candidate_only() {
-    let (mut fx, selected, other) = full_fixture();
-    let before = fx.app.workspace().session().project().clone();
-    let transport = fx.app.workspace().session().transport().clone();
-    let rev = fx.app.workspace().session().revision();
-    assert!(matches!(
-        fx.app
-            .approve_routed_external_clock(fx.instrument, SELECTED),
-        Err(ExternalClockError::InvalidSelection)
-    ));
-
+fn assert_unapproved_clock_preserves_voice(
+    fx: &mut Fixture,
+    selected: &FullInput,
+    other: &FullInput,
+) {
     selected.0.borrow_mut().events.extend([
         sync(0, MidiSync1::Clock),
         live(288, MidiLive1::Voice(note_on(60))),
@@ -104,7 +97,7 @@ fn single_read_scoped_and_candidate_only() {
     fx.app.ui_pump();
     assert_eq!(selected.0.borrow().reads, 1);
     assert_eq!(other.0.borrow().reads, 1);
-    assert_eq!(status(&mut fx), ClockStatus::Unbound);
+    assert_eq!(status(fx), ClockStatus::Unbound);
     fx.engine.run(1, PumpPolicy::Every(1)).unwrap();
     assert_eq!(
         delivered(&fx.instances, 0),
@@ -120,6 +113,21 @@ fn single_read_scoped_and_candidate_only() {
         ],
         "ordinary note order and stamped offsets survive the same full read"
     );
+}
+
+#[test]
+fn single_read_scoped_and_candidate_only() {
+    let (mut fx, selected, other) = full_fixture();
+    let before = fx.app.workspace().session().project().clone();
+    let transport = fx.app.workspace().session().transport().clone();
+    let rev = fx.app.workspace().session().revision();
+    assert!(matches!(
+        fx.app
+            .approve_routed_external_clock(fx.instrument, SELECTED),
+        Err(ExternalClockError::InvalidSelection)
+    ));
+
+    assert_unapproved_clock_preserves_voice(&mut fx, &selected, &other);
 
     assert!(matches!(
         fx.app.approve_routed_external_clock(fx.instrument, OTHER),
@@ -214,7 +222,7 @@ fn disconnect_and_actual_clock_timeout_revoke_old_receipts() {
             .0
             .borrow_mut()
             .events
-            .extend((0..=24).map(|n| sync(n * 1_000, MidiSync1::Clock)))
+            .extend((0..=24).map(|n| sync(n * 1_000, MidiSync1::Clock)));
     };
     fill();
     fx.app.ui_pump();
