@@ -463,6 +463,11 @@ pub struct Project {
     /// keeps pre-v9 bodies loadable; `load()` still requires schema v9.
     #[serde(default)]
     pub smf_documents: BTreeMap<SourceId, SmfDocument>,
+    /// Authored velocity changes scoped to a single clip, never to its shared source.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub smf_clip_note_velocities:
+        BTreeMap<ClipId, BTreeMap<NoteId, crate::smf::SmfClipNoteVelocity>>,
+
     /// Authored synchronous SMPTE originals, not playable source IDs.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub smpte_smf_imports: BTreeMap<SmpteSmfImportId, SmpteSmfSourceRef>,
@@ -569,6 +574,7 @@ impl Project {
             sources: BTreeMap::new(),
             midi_sources: BTreeMap::new(),
             smf_documents: BTreeMap::new(),
+            smf_clip_note_velocities: BTreeMap::new(),
             smpte_smf_imports: BTreeMap::new(),
             smpte_smf_clips: BTreeMap::new(),
             clock_epochs: BTreeMap::new(),
@@ -791,6 +797,7 @@ impl Project {
             }
         }
         self.validate_recorded_midi()?;
+        self.validate_smf_clip_note_velocities()?;
         let rec = &self.recording;
         for pass in rec.passes.values() {
             if !rec.sessions.contains_key(&pass.session_id) {

@@ -1007,6 +1007,9 @@ fn stable_id_counts(project: &Project) -> BTreeMap<String, u64> {
         project.midi_sources.values().map(|s| s.notes.len()).sum(),
     );
     bump("smf-document", project.smf_documents.len());
+    if !project.smf_clip_note_velocities.is_empty() {
+        bump("smf-clip-velocity", project.smf_clip_note_velocities.len());
+    }
     if !project.smpte_smf_imports.is_empty() {
         bump("smpte-smf-import", project.smpte_smf_imports.len());
     }

@@ -63,7 +63,7 @@ use synvelis_player::routing_lower::{LiveInputBinding, SemanticInput};
 use synvelis_player::{
     DispatchCycle, DrainPassReport, FastControlOutcome, FastControlWrite, ParamCatalog,
     ParamNoticeDrainReport, PluginReportDrain, ProbeRequestError, ReportDrainReport, SurfaceReport,
-    TerminalNonFiniteStats, TickReport, compile_midi_events, instrument_node_for_clip,
+    TerminalNonFiniteStats, TickReport, compile_midi_events_for_clip, instrument_node_for_clip,
 };
 use synvelis_player::{PortId, ProcessorControl};
 use synvelis_project::trace::ProbeObservation;
@@ -164,7 +164,7 @@ pub enum MidiClipDelivery {
 /// TIM-02 clip→MIDI compile evidence (synvelis#126) — one entry per
 /// MIDI clip the plan pass resolved, recording whether the comp
 /// oracle (`compile_midi_comp`) and the wire compiler
-/// (`compile_midi_events`) accepted it, plus the instrument-node
+/// (`compile_midi_events_for_clip`) accepted it, plus the instrument-node
 /// delivery outcome the routing seam reported (synvelis#623).
 #[derive(Clone, Debug)]
 pub struct MidiClipEvidence {
@@ -2256,8 +2256,15 @@ fn compile_midi_clip_evidence(project: &Project, engine: &EngineConfig) -> Vec<M
                 else {
                     return Err("tempo map or frame base unresolvable".to_string());
                 };
-                compile_midi_events(project, &playback_plan, mapping, *frame_base, 0)
-                    .map_err(|error| error.to_string())
+                compile_midi_events_for_clip(
+                    project,
+                    clip_id,
+                    &playback_plan,
+                    mapping,
+                    *frame_base,
+                    0,
+                )
+                .map_err(|error| error.to_string())
             });
         let (events, error) = match compiled {
             Ok(events) => (events, None),

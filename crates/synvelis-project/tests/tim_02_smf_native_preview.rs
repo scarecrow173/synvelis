@@ -1288,8 +1288,8 @@ fn smpte_registration_v21_reopens_v20_and_refuses_forged_old_schema() {
     let saved = live.save(&mut current).unwrap();
     let mut envelope: serde_json::Value =
         serde_json::from_slice(&current.read_snapshot(&saved.head).unwrap()).unwrap();
-    assert_eq!(SCHEMA_VERSION, 23);
-    assert_eq!(envelope["schema_version"], 23);
+    assert_eq!(SCHEMA_VERSION, 24);
+    assert_eq!(envelope["schema_version"], 24);
     assert!(envelope["project"]["smpte_smf_imports"][receipt.id.to_tagged()].is_object());
 
     let mut reopened = smpte_registration_controller();
@@ -1434,6 +1434,7 @@ fn v23_placement_loads_v22_originals_and_rejects_clip_disguised_as_v22() {
     let saved = migrated.save(&mut store).unwrap();
     let mut envelope: serde_json::Value =
         serde_json::from_slice(&store.read_snapshot(&saved.head).unwrap()).unwrap();
+    assert_v23_smpte_placement_migrates(&envelope, &migrated, result, &bytes);
     let mut forged = InMemoryStore::new();
     envelope["schema_version"] = 22.into();
     forged
@@ -1450,4 +1451,41 @@ fn v23_placement_loads_v22_originals_and_rejects_clip_disguised_as_v22() {
             if reason.contains("SMPTE SMF lane clips require schema v23")
     ));
     assert_eq!(migrated.live(), &before);
+}
+
+fn assert_v23_smpte_placement_migrates(
+    current: &serde_json::Value,
+    previous: &ProjectController,
+    receipt: synvelis_project::smf::native_import::SmpteSmfClipReceipt,
+    original: &[u8],
+) {
+    use std::num::NonZeroU32;
+    use synvelis_project::{InMemoryStore, ProjectStore};
+    assert!(current["project"].get("smf_clip_note_velocities").is_none());
+    let mut v23 = current.clone();
+    v23["schema_version"] = 23.into();
+    let mut store = InMemoryStore::new();
+    store
+        .save(
+            "old-v23-smpte",
+            previous.live_revision(),
+            &serde_json::to_vec(&v23).unwrap(),
+        )
+        .unwrap();
+    let mut migrated = smpte_registration_controller();
+    migrated.load(&store).unwrap();
+    let project = migrated.live();
+    assert_eq!(project, previous.live());
+    assert_eq!(
+        project.smpte_smf_clips[&receipt.clip.id]
+            .placement(project)
+            .unwrap()
+            .frame_span(NonZeroU32::new(48_000).unwrap())
+            .unwrap(),
+        receipt.frame_span,
+    );
+    assert_eq!(
+        project.smpte_smf_imports[&receipt.clip.import_id].verify_original(original),
+        Ok(())
+    );
 }

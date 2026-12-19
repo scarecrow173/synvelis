@@ -1442,3 +1442,6 @@ fn smpte_lane_conflicts_fail_closed_and_remove_preserves_the_original() {
     assert_eq!(ok(&mut f.rt, "syn.project.undo", json!({}))["undone"], true);
     assert_eq!(live_project(&f), next);
 }
+
+#[path = "tim02_smf_app/smf_velocity.rs"]
+mod smf_velocity;

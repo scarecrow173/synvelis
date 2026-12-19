@@ -76,7 +76,7 @@ pub use lowering::{
 };
 pub use midi::{
     MidiCompileError, SmfClipVelocityPreview, SmfClipVelocityPreviewError, compile_midi_events,
-    preview_smf_clip_velocity,
+    compile_midi_events_for_clip, preview_smf_clip_velocity,
 };
 pub use monitor::{
     LatencyBasis, LatencyComponent, LatencyQuality, LatencyReport, LatencyResolution,

@@ -684,6 +684,7 @@ fn remove_entity(project: &mut Project, write: &PlannedWrite) -> Result<(), Erro
             // scope expansion (a `clips`-only mask owns no notes yet
             // the notes cannot survive their parent).
             project.clips.remove(&clip_id);
+            project.smf_clip_note_velocities.remove(&clip_id);
             for lane in project.lanes.values_mut() {
                 lane.clip_ids.retain(|c| *c != clip_id);
             }

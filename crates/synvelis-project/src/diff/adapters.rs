@@ -447,6 +447,15 @@ impl DomainAdapter for ArrangementAdapter {
             clip_range,
             false,
         )?;
+        // A clip supplies the key; it is not a separately issued ID.
+        diff_map(
+            ctx,
+            ObjectKind::SmfClipVelocity,
+            &ctx.before.smf_clip_note_velocities,
+            &ctx.after.smf_clip_note_velocities,
+            no_range,
+            true,
+        )?;
         diff_map(
             ctx,
             ObjectKind::SmpteSmfClip,

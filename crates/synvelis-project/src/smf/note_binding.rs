@@ -3,6 +3,7 @@
 use std::{collections::BTreeMap, fmt};
 
 use ruviform_io_smf::{ChunkData, EventKind, SmfLimits, parse_smf};
+use serde::{Deserialize, Serialize};
 
 use super::{SmfDocument, SmfEventKind, SmfFormat, SmfNoteSpec};
 use crate::{ContentDigest, MidiTick, NoteId, Project, SourceId};
@@ -19,7 +20,8 @@ const PREVIEW_LIMITS: SmfLimits = SmfLimits {
 /// A positive-velocity Note On address in one original Format 0/1 SMF.
 /// Ordinals count all decoded track records, including metadata and `SysEx`.
 /// The address is meaningful only with the source and its original bytes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SmfNoteOccurrence {
     /// Zero-based `MTrk` index; opaque chunks are not tracks.
     pub track: usize,
@@ -103,6 +105,13 @@ impl Project {
         source_id: SourceId,
         onset: SmfNoteOccurrence,
     ) -> Result<SmfNoteBinding, SmfNoteBindingError> {
+        self.smf_note_binding_index(source_id)?.lookup(onset)
+    }
+
+    pub(super) fn smf_note_binding_index(
+        &self,
+        source_id: SourceId,
+    ) -> Result<SmfNoteBindingIndex, SmfNoteBindingError> {
         let document = self
             .smf_documents
             .get(&source_id)
@@ -118,57 +127,83 @@ impl Project {
             .filter(|s| s.id == source_id && s.division.ticks_per_quarter() == document.division)
             .ok_or(SmfNoteBindingError::ProjectionMismatch)?;
 
-        let mut projected = BTreeMap::<_, usize>::new();
-        let mut target = None;
+        let mut groups = BTreeMap::<NoteFields, ProjectionGroup>::new();
+        let mut onsets = BTreeMap::new();
         document
             .visit_paired_notes(|spec, occurrence, release_ordinal| {
-                *projected
-                    .entry(note_fields(spec.key, spec.velocity, spec.start, spec.len))
-                    .or_default() += 1;
-                if occurrence == onset {
-                    target = Some((spec, release_ordinal));
-                }
+                let group = groups.entry(NoteFields::from(&spec)).or_default();
+                group.count += 1;
+                group.unmatched += 1;
+                onsets.insert(occurrence, (spec, release_ordinal));
             })
             .map_err(|_| SmfNoteBindingError::ProjectionMismatch)?;
-        let (spec, release_ordinal) = target.ok_or(SmfNoteBindingError::NotProjected)?;
-        let fields = note_fields(spec.key, spec.velocity, spec.start, spec.len);
-        let ambiguous = projected[&fields] != 1;
-        let mut bound = None;
         for (&note_id, note) in &source.notes {
-            let actual = note_fields(note.key, note.velocity, note.start, note.len);
-            let count = projected
-                .get_mut(&actual)
-                .filter(|value| **value != 0 && note_id == note.id)
+            let fields = NoteFields(note.key, note.velocity, note.start, note.len);
+            let group = groups
+                .get_mut(&fields)
+                .filter(|value| value.unmatched != 0 && note_id == note.id)
                 .ok_or(SmfNoteBindingError::ProjectionMismatch)?;
-            *count -= 1;
-            if actual == fields && !ambiguous {
-                bound = Some(note_id);
+            group.unmatched -= 1;
+            if group.count == 1 {
+                group.unique_id = Some(note_id);
             }
         }
-        if projected.values().any(|&count| count != 0) {
+        if groups.values().any(|group| group.unmatched != 0) {
             return Err(SmfNoteBindingError::ProjectionMismatch);
         }
-        if ambiguous {
-            return Err(SmfNoteBindingError::Ambiguous);
-        }
-        Ok(SmfNoteBinding {
+        Ok(SmfNoteBindingIndex {
             source: source_id,
-            note: bound.ok_or(SmfNoteBindingError::ProjectionMismatch)?,
             original_digest: ContentDigest::sha256(&original.bytes),
-            onset,
-            release_ordinal,
-            spec,
+            onsets,
+            groups,
         })
     }
 }
 
-fn note_fields(
-    key: u8,
-    velocity: u8,
-    start: MidiTick,
-    len: MidiTick,
-) -> (u8, u8, MidiTick, MidiTick) {
-    (key, velocity, start, len)
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct NoteFields(u8, u8, MidiTick, MidiTick);
+
+impl From<&SmfNoteSpec> for NoteFields {
+    fn from(spec: &SmfNoteSpec) -> Self {
+        Self(spec.key, spec.velocity, spec.start, spec.len)
+    }
+}
+
+#[derive(Default)]
+struct ProjectionGroup {
+    count: usize,
+    unmatched: usize,
+    unique_id: Option<NoteId>,
+}
+
+pub(super) struct SmfNoteBindingIndex {
+    source: SourceId,
+    original_digest: ContentDigest,
+    onsets: BTreeMap<SmfNoteOccurrence, (SmfNoteSpec, usize)>,
+    groups: BTreeMap<NoteFields, ProjectionGroup>,
+}
+
+impl SmfNoteBindingIndex {
+    pub(super) fn lookup(
+        &self,
+        onset: SmfNoteOccurrence,
+    ) -> Result<SmfNoteBinding, SmfNoteBindingError> {
+        let (spec, release_ordinal) = self
+            .onsets
+            .get(&onset)
+            .ok_or(SmfNoteBindingError::NotProjected)?;
+        let note = self.groups[&NoteFields::from(spec)]
+            .unique_id
+            .ok_or(SmfNoteBindingError::Ambiguous)?;
+        Ok(SmfNoteBinding {
+            source: self.source,
+            note,
+            original_digest: self.original_digest,
+            onset,
+            release_ordinal: *release_ordinal,
+            spec: spec.clone(),
+        })
+    }
 }
 
 /// Cross-check the full note stream before claiming an original occurrence.

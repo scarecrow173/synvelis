@@ -107,6 +107,10 @@ const STEPS: &[MigrationStep] = &[
         from: 22,
         migrate: migrate_v22_smpte_clips,
     },
+    MigrationStep {
+        from: 23,
+        migrate: migrate_v23_smf_clip_velocities,
+    },
 ];
 
 /// Runs the ordered ladder from `version` to [`SCHEMA_VERSION`].
@@ -627,6 +631,18 @@ fn migrate_v22_smpte_clips(project: Project) -> Result<Project, Error> {
     if !project.smpte_smf_clips.is_empty() {
         return Err(Error::Validation(
             "SMPTE SMF lane clips require schema v23".into(),
+        ));
+    }
+    Ok(project)
+}
+
+/// A v23 Project has no authored clip velocity state. Preserve v23
+/// media, lane placement and original note bytes; do not interpret an
+/// overlay relabelled as an older snapshot as previously approved state.
+fn migrate_v23_smf_clip_velocities(project: Project) -> Result<Project, Error> {
+    if !project.smf_clip_note_velocities.is_empty() {
+        return Err(Error::Validation(
+            "SMF clip note velocity edits require schema v24".into(),
         ));
     }
     Ok(project)

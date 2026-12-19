@@ -9,7 +9,9 @@ use synvelis_project::{
     Project, TickTimeMapping, compile_midi_comp,
 };
 
-use super::{MidiCompileError, NoteWireOverride, compile_midi_events_with_override};
+use super::{
+    MidiCompileError, NoteWireOverride, compile_midi_events_with_override, verified_clip_overrides,
+};
 use crate::lowering::{EngineConfig, plan_midi_clips};
 
 /// A non-RT pair of MIDI wire streams; neither is installed or rendered.
@@ -143,20 +145,18 @@ pub fn preview_smf_clip_velocity(
     };
     let note_on_frame = to_frame(on.ok_or(PreviewError::UnplayableClip)?)?;
     let note_off_frame = to_frame(off.ok_or(PreviewError::UnplayableClip)?)?;
-    let compile = |velocity| {
-        compile_midi_events_with_override(
-            project,
-            &plan,
-            &mapping,
-            frame_base,
-            0,
-            Some(NoteWireOverride {
-                note,
+    let mut overrides =
+        verified_clip_overrides(project, clip, binding.source).map_err(PreviewError::Wire)?;
+    let mut compile = |velocity| {
+        overrides.insert(
+            note,
+            NoteWireOverride {
                 channel: binding.spec.channel,
                 velocity,
-            }),
-        )
-        .map_err(PreviewError::Wire)
+            },
+        );
+        compile_midi_events_with_override(project, &plan, &mapping, frame_base, 0, Some(&overrides))
+            .map_err(PreviewError::Wire)
     };
     let baseline_events = compile(binding.spec.velocity)?;
     let candidate_events = compile(velocity)?;
