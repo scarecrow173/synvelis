@@ -25,6 +25,9 @@ use synvelis_theme::{ResolvedTheme, ThemePreferences};
 mod appearance;
 use appearance::LiveAppearance;
 
+#[path = "common/picture_cut_review.rs"]
+mod picture_cut_review;
+
 const DECK_PLAY: &str = "transport2.play";
 const DECK_STOP: &str = "transport2.stop";
 const STATUS: &str = "transport.status";
@@ -78,7 +81,7 @@ impl Mounted {
     }
 
     fn compose(
-        mut ui: GpuiObserver,
+        ui: GpuiObserver,
         theme: Option<&ResolvedTheme>,
         appearance: Option<LiveAppearance>,
     ) -> Self {
@@ -86,6 +89,15 @@ impl Mounted {
             "gpui",
             ruviform_ui_gpui::version().to_owned(),
         ));
+        Self::compose_app(ui, app, theme, appearance)
+    }
+
+    fn compose_app(
+        mut ui: GpuiObserver,
+        app: SynvelisApp,
+        theme: Option<&ResolvedTheme>,
+        appearance: Option<LiveAppearance>,
+    ) -> Self {
         let screen = app.main_screen_cell();
         let vcs = app.vcs_screen_cell();
         let automation = app.automation_screen_cell();
@@ -637,3 +649,6 @@ fn random_hold_recipe_view_applies_one_undoable_edit_with_simulated_gpui_input()
     mounted.settle();
     assert_eq!(paint_label(&mounted, "hold-recipe.selected"), original);
 }
+
+#[path = "product_headless/picture_cut.rs"]
+mod picture_cut;
