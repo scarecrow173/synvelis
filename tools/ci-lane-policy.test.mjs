@@ -156,4 +156,23 @@ describe("CI workflow: Linux-only shared lint with native OS-L1 coverage", () =>
     }
     assert.ok(task.includes("CARGO_INCREMENTAL"), "test-msrv must pin CI incremental compilation off");
   });
+
+  it("uses an sccache release that preserves Windows rustc response files", () => {
+    const versionAtLeast = (version, minimum) => {
+      for (let i = 0; i < minimum.length; i++) {
+        if (version[i] !== minimum[i]) return version[i] > minimum[i];
+      }
+      return true;
+    };
+    const minimum = [0, 20, 1];
+    for (const path of ["ci.yml", "virtual-endpoint-consumer-acceptance.yml"]) {
+      const workflow = readFileSync(new URL("../.github/workflows/" + path, import.meta.url), "utf8");
+      const pins = [...workflow.matchAll(/uses: mozilla-actions\/sccache-action@[^\n]+\r?\n\s+with:\r?\n\s+version: "([^"]+)"/g)].map((m) => m[1]);
+      assert.ok(pins.length > 0, path + " missing sccache setup");
+      for (const pin of pins) {
+        const version = pin.match(/^v?(\d+)\.(\d+)\.(\d+)$/)?.slice(1).map(Number);
+        assert.ok(version && versionAtLeast(version, minimum), path + " must use sccache v0.20.1 or newer so Windows rustc response-file spawns work");
+      }
+    }
+  });
 });
