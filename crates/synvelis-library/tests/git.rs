@@ -147,14 +147,40 @@ fn browse_root_lists_fixed_commit_tree() {
 #[cfg(unix)]
 #[test]
 fn browse_non_utf8_record_is_partial_without_losing_valid_neighbors() {
-    use std::ffi::OsString;
-    use std::os::unix::ffi::OsStringExt as _;
+    use std::process::Command;
 
     let Some(fix) = GitFixture::new() else { return };
-    let raw_name = OsString::from_vec(b"notes-\xff.txt".to_vec());
-    fs::write(fix.work.join(raw_name), b"cannot become a locator\n").unwrap();
-    fix.commit_all("add unaddressable entry");
-    fix.push();
+    // Git accepts byte names that some host filesystems cannot create. Extend
+    // HEAD's tree directly; the raw entry can share its valid neighbor's blob.
+    let parent = &fix.head_sha;
+    let blob = git_fixture::git(&fix.work, &["rev-parse", "HEAD:notes.txt"]);
+    let listing = git_fixture::git_allow_fail(&fix.work, &["ls-tree", "-z", parent]);
+    assert!(listing.status.success(), "git ls-tree failed");
+    let mut records = listing.stdout;
+    records.extend_from_slice(format!("100644 blob {blob}\t").as_bytes());
+    records.extend_from_slice(b"notes-\xff.txt\0");
+
+    let input = fs::File::open(fix.tmp.write("tree-input", &records)).unwrap();
+    let tree = Command::new("git")
+        .current_dir(&fix.work)
+        .args(["mktree", "-z"])
+        .stdin(input)
+        .output()
+        .unwrap();
+    assert!(
+        tree.status.success(),
+        "{}",
+        String::from_utf8_lossy(&tree.stderr)
+    );
+    let tree = std::str::from_utf8(&tree.stdout).unwrap().trim();
+    let commit = git_fixture::git(
+        &fix.work,
+        &["commit-tree", tree, "-p", parent, "-m", "raw entry"],
+    );
+    git_fixture::git(
+        &fix.work,
+        &["push", "origin", &format!("{commit}:refs/heads/main")],
+    );
 
     let provider = provider(&fix, "mirror");
     let page = provider.browse(&browse_req(100), &cx()).unwrap();
