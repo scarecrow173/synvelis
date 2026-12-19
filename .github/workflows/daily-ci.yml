@@ -59,6 +59,9 @@ jobs:
       - name: Self-test shared daily evaluator
         run: mise exec -- node --test .ci-shared/ruviform/ci/daily/
 
+      - name: Self-test Synvelis Full CI evidence adapter
+        run: mise exec -- node --test tools/full-ci-entry.test.mjs
+
       - name: Evaluate main verification state
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -66,7 +69,7 @@ jobs:
           DAILY_TARGET_WORKFLOW: ci.yml
           DAILY_MAIN_REF: main
           DAILY_MAX_AUTO_DISPATCHES: "2"
-        run: mise exec -- node .ci-shared/ruviform/ci/daily/decide.mjs --report daily-ci-report.json
+        run: mise exec -- node tools/full-ci-entry.mjs daily --report daily-ci-report.json
 
       - name: Upload daily-ci report
         if: always()

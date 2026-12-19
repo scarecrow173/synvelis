@@ -1,14 +1,7 @@
-// node --test tools/ci-summary.test.mjs
-// Issue #166: unit tests for the fail-closed ci-summary gate. These pin
-// the contract invariants under Full CI: every lane runs every time, so
-// skipped/cancelled/failure/timed_out/absent/unknown are never success;
-// `pr` scope keeps macOS legs observed-only while `full` scope promotes
-// them (and the `evidence` gate job itself) to required.
-
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { evaluateGate, expectedJobs, verifySha } from "./ci-summary.mjs";
+import { evaluateGate, expectedJobs } from "./ci-evidence.mjs";
 import { runFixtureTest } from "./run-fixture-test.mjs";
 
 const REQUIRED_LEG_NAMES = [
@@ -33,42 +26,10 @@ const job = (name, conclusion = "success", extra = {}) => ({
 
 const legs = () => [...REQUIRED_LEG_NAMES, ...MACOS_LEG_NAMES].map((n) => job(n));
 
-describe("gate: full CI pass conditions", () => {
-  it("all legs pass -> ok (pr and full)", () => {
-    // `pr` runs inside `evidence` itself (in_progress entry); `full` runs
-    // inside `ci-summary` with `evidence` already completed (it is in
-    // needs). Both model the real jobs-API view at gate time.
-    const cases = {
-      pr: [{ name: "evidence", status: "in_progress", conclusion: null, run_attempt: 1 }],
-      full: [
-        job("evidence"),
-        { name: "ci-summary", status: "in_progress", conclusion: null, run_attempt: 1 },
-      ],
-    };
-    for (const mode of ["pr", "full"]) {
-      const jobs = legs().concat(cases[mode]);
-      const v = evaluateGate({ jobs, mode });
-      assert.equal(v.ok, true, `${mode} violations: ${v.violations}`);
-      assert.equal(v.violations.length, 0);
-    }
-  });
-
-  it("a later attempt's success supersedes an earlier attempt's failure", () => {
-    const jobs = legs().concat([
-      job("verify (ubuntu-latest)", "failure", { run_attempt: 1 }),
-      job("verify (ubuntu-latest)", "success", { run_attempt: 2 }),
-      job("evidence", "success", { run_attempt: 2 }),
-    ]);
-    const v = evaluateGate({ jobs, attempt: 2, mode: "full" });
-    assert.equal(v.ok, true, `violations: ${v.violations}`);
-  });
-});
-
-describe("gate: fail-closed violations (both modes)", () => {
-  for (const mode of ["pr", "full"]) {
+describe("gate: fail-closed violations", () => {
+  for (const mode of ["pr"]) {
     it(`${mode}: required leg failure -> violation`, () => {
       const jobs = legs().map((j) => (j.name === "rt-verify" ? job("rt-verify", "failure") : j));
-      if (mode === "full") jobs.push(job("evidence"));
       const v = evaluateGate({ jobs, mode });
       assert.equal(v.ok, false);
       assert.ok(v.violations.some((x) => x.includes("rt-verify") && x.includes("failure")));
@@ -76,7 +37,6 @@ describe("gate: fail-closed violations (both modes)", () => {
 
     it(`${mode}: required leg cancelled -> violation`, () => {
       const jobs = legs().map((j) => (j.name === "dep-guard" ? job("dep-guard", "cancelled") : j));
-      if (mode === "full") jobs.push(job("evidence"));
       const v = evaluateGate({ jobs, mode });
       assert.equal(v.ok, false);
       assert.ok(v.violations.some((x) => x.includes("dep-guard") && x.includes("cancelled")));
@@ -84,7 +44,6 @@ describe("gate: fail-closed violations (both modes)", () => {
 
     it(`${mode}: required leg skipped -> violation (skipped is not Pass)`, () => {
       const jobs = legs().map((j) => (j.name === "msrv-verify" ? job("msrv-verify", "skipped") : j));
-      if (mode === "full") jobs.push(job("evidence"));
       const v = evaluateGate({ jobs, mode });
       assert.equal(v.ok, false);
       assert.ok(v.violations.some((x) => x.includes("msrv-verify") && x.includes("skipped")));
@@ -94,7 +53,6 @@ describe("gate: fail-closed violations (both modes)", () => {
       const jobs = legs().map((j) =>
         j.name === "verify (windows-latest)" ? { ...j, status: "in_progress", conclusion: null } : j,
       );
-      if (mode === "full") jobs.push(job("evidence"));
       const v = evaluateGate({ jobs, mode });
       assert.equal(v.ok, false);
       assert.ok(v.violations.some((x) => x.includes("verify (windows-latest)") && x.includes("not-run")));
@@ -102,7 +60,6 @@ describe("gate: fail-closed violations (both modes)", () => {
 
     it(`${mode}: required leg absent -> violation`, () => {
       const jobs = legs().filter((j) => j.name !== "gw10-verify (ubuntu-latest)");
-      if (mode === "full") jobs.push(job("evidence"));
       const v = evaluateGate({ jobs, mode });
       assert.equal(v.ok, false);
       assert.ok(v.violations.some((x) => x.includes("gw10-verify (ubuntu-latest)") && x.includes("absent")));
@@ -111,7 +68,6 @@ describe("gate: fail-closed violations (both modes)", () => {
     it(`${mode}: timed_out/unknown conclusion -> violation`, () => {
       for (const conclusion of ["timed_out", "action_required", "neutral", "stale", "mystery"]) {
         const jobs = legs().map((j) => (j.name === "ui-verify (ubuntu-latest)" ? job("ui-verify (ubuntu-latest)", conclusion) : j));
-        if (mode === "full") jobs.push(job("evidence"));
         const v = evaluateGate({ jobs, mode });
         assert.equal(v.ok, false, `conclusion ${conclusion}`);
         assert.ok(v.violations.some((x) => x.includes("ui-verify (ubuntu-latest)")));
@@ -120,7 +76,6 @@ describe("gate: fail-closed violations (both modes)", () => {
 
     it(`${mode}: unknown job name -> unclassified violation`, () => {
       const jobs = legs().concat([job("mystery-lane")]);
-      if (mode === "full") jobs.push(job("evidence"));
       const v = evaluateGate({ jobs, mode });
       assert.equal(v.ok, false);
       assert.ok(v.violations.some((x) => x.includes("mystery-lane") && x.includes("unclassified")));
@@ -132,7 +87,6 @@ describe("gate: fail-closed violations (both modes)", () => {
       const jobs = legs()
         .filter((j) => !j.name.startsWith("ui-verify"))
         .concat([{ name: "ui-verify (${{ matrix.os }})", status: "completed", conclusion: "skipped", run_attempt: 1 }]);
-      if (mode === "full") jobs.push(job("evidence"));
       const v = evaluateGate({ jobs, mode });
       assert.equal(v.ok, false);
       assert.ok(v.violations.some((x) => x.includes("unclassified")));
@@ -141,7 +95,8 @@ describe("gate: fail-closed violations (both modes)", () => {
   }
 });
 
-describe("gate: mode promotion boundary", () => {
+
+describe("evidence keeps Mac observed-only", () => {
   it("pr: macOS failure is observed, not a violation", () => {
     const jobs = legs().map((j) => (j.name === "verify-macos" ? job("verify-macos", "failure") : j));
     const v = evaluateGate({ jobs, mode: "pr" });
@@ -158,131 +113,29 @@ describe("gate: mode promotion boundary", () => {
     assert.equal(o.verdict, "pending");
   });
 
-  it("full: macOS failure/cancelled/absent is a violation", () => {
-    for (const [name, conclusion] of [["verify-macos", "failure"], ["gw10-verify-macos", "cancelled"]]) {
-      const jobs = legs().map((j) => (j.name === name ? job(name, conclusion) : j)).concat([job("evidence")]);
-      const v = evaluateGate({ jobs, mode: "full" });
-      assert.equal(v.ok, false, name);
-      assert.ok(v.violations.some((x) => x.includes(name)));
-    }
-    const absent = legs().filter((j) => j.name !== "ui-verify-macos").concat([job("evidence")]);
-    const v2 = evaluateGate({ jobs: absent, mode: "full" });
-    assert.equal(v2.ok, false);
-    assert.ok(v2.violations.some((x) => x.includes("ui-verify-macos")));
-  });
-
-  it("full: evidence gate job failure/absent is a violation", () => {
-    const failed = legs().concat([job("evidence", "failure")]);
-    const v1 = evaluateGate({ jobs: failed, mode: "full" });
-    assert.equal(v1.ok, false);
-    assert.ok(v1.violations.some((x) => x.includes("'evidence'") && x.includes("failure")));
-
-    const missing = legs();
-    const v2 = evaluateGate({ jobs: missing, mode: "full" });
-    assert.equal(v2.ok, false);
-    assert.ok(v2.violations.some((x) => x.includes("'evidence'") && x.includes("absent")));
-  });
-
-  it("full: evidence skipped is a violation", () => {
-    const jobs = legs().concat([job("evidence", "skipped")]);
-    const v = evaluateGate({ jobs, mode: "full" });
-    assert.equal(v.ok, false);
-    assert.ok(v.violations.some((x) => x.includes("'evidence'") && x.includes("skipped")));
-  });
-
-  it("pr: ci-summary job may be absent and is never unclassified", () => {
-    const withSummary = legs().concat([{ name: "ci-summary", status: "queued", conclusion: null, run_attempt: 1 }]);
-    const v1 = evaluateGate({ jobs: withSummary, mode: "pr" });
-    assert.equal(v1.ok, true, `violations: ${v1.violations}`);
-    const withoutSummary = legs();
-    const v2 = evaluateGate({ jobs: withoutSummary, mode: "pr" });
-    assert.equal(v2.ok, true, `violations: ${v2.violations}`);
-  });
 });
 
-describe("expected-jobs count", () => {
-  it("pr -> 13 (12 legs + evidence itself)", () => {
-    assert.equal(expectedJobs("pr"), 13);
+describe("evidence report compatibility", () => {
+  it("grades nine non-Mac jobs and keeps three Mac observations", () => {
+    const result = evaluateGate({ jobs: legs().concat(job("evidence", null, { status: "in_progress" })) });
+    assert.equal(result.ok, true);
+    assert.equal(result.rows.length, 9);
+    assert.equal(result.observed.length, 3);
+    assert.equal(expectedJobs(), 13);
   });
-  it("full -> 14 (12 legs + evidence + ci-summary itself)", () => {
-    assert.equal(expectedJobs("full"), 14);
+  it("the successful later attempt displaces an earlier failure", () => {
+    const jobs = legs().filter((j) => j.name !== "verify (ubuntu-latest)").concat([
+      job("verify (ubuntu-latest)", "failure"),
+      job("verify (ubuntu-latest)", "success", { run_attempt: 2 }),
+    ]);
+    assert.equal(evaluateGate({ jobs, attempt: 1 }).ok, false);
+    assert.equal(evaluateGate({ jobs, attempt: 2 }).ok, true);
   });
-  it("unknown mode falls back to the full universe floor", () => {
-    assert.equal(expectedJobs("bogus"), 14);
-  });
-});
-
-describe("verify-sha: expected_sha revision contract", () => {
-  const SHA_A = "a".repeat(40);
-  const SHA_B = "b".repeat(40);
-
-  it("unset expected_sha -> ok, contract not engaged", () => {
-    for (const expected of [undefined, null, "", "  "]) {
-      const r = verifySha({ expected, head: SHA_A, githubSha: SHA_A });
-      assert.equal(r.ok, true);
-      assert.equal(r.skipped, true);
-      assert.equal(r.errors.length, 0);
-    }
-  });
-
-  it("expected == head == github.sha -> ok", () => {
-    const r = verifySha({ expected: SHA_A, head: SHA_A, githubSha: SHA_A });
-    assert.equal(r.ok, true);
-    assert.equal(r.skipped, false);
-    assert.equal(r.errors.length, 0);
-  });
-
-  it("expected != github.sha -> revision mismatch error (stale dispatch)", () => {
-    // The ref moved after the scheduler computed the candidate SHA: the
-    // workflow file was loaded from github.sha's revision, so the run
-    // cannot certify expected_sha — fail closed, never a warning.
-    const r = verifySha({ expected: SHA_A, head: SHA_A, githubSha: SHA_B });
-    assert.equal(r.ok, false);
-    assert.equal(r.errors.length, 1);
-    assert.ok(r.errors[0].includes("workflow revision"));
-    assert.ok(r.errors[0].includes(SHA_B));
-  });
-
-  it("expected != checked-out HEAD -> checkout mismatch error", () => {
-    const r = verifySha({ expected: SHA_A, head: SHA_B, githubSha: SHA_A });
-    assert.equal(r.ok, false);
-    assert.equal(r.errors.length, 1);
-    assert.ok(r.errors[0].includes("checked-out HEAD"));
-  });
-
-  it("both mismatches are reported together", () => {
-    const SHA_C = "c".repeat(40);
-    const r = verifySha({ expected: SHA_A, head: SHA_B, githubSha: SHA_C });
-    assert.equal(r.ok, false);
-    assert.equal(r.errors.length, 2);
-  });
-
-  it("a ref name / short sha as expected_sha fails strict equality", () => {
-    for (const expected of ["main", SHA_A.slice(0, 7), "HEAD"]) {
-      const r = verifySha({ expected, head: SHA_A, githubSha: SHA_A });
-      assert.equal(r.ok, false, `input ${expected} must not pass`);
-      assert.ok(r.errors[0].includes("workflow revision"));
-    }
-  });
-
-  it("hex comparison is case-insensitive", () => {
-    const r = verifySha({ expected: SHA_A.toUpperCase(), head: SHA_A, githubSha: SHA_A });
-    assert.equal(r.ok, true);
+  it("empty required input and the retired full mode do not pass", () => {
+    assert.equal(evaluateGate({ jobs: [] }).ok, false);
+    assert.equal(evaluateGate({ jobs: legs(), mode: "full" }).ok, false);
   });
 });
-
-describe("gate: malformed inputs stay fail-closed", () => {
-  it("empty/missing jobs -> violations for every required leg", () => {
-    const v = evaluateGate({ jobs: [], mode: "full" });
-    assert.equal(v.ok, false);
-    assert.equal(v.violations.length, 12 + 1); // 12 legs + evidence
-  });
-  it("unknown mode -> not ok", () => {
-    const v = evaluateGate({ jobs: legs(), mode: "bogus" });
-    assert.equal(v.ok, false);
-  });
-});
-
 
 describe("CI workflow: Linux-only shared lint with native OS-L1 coverage", () => {
   const ci = readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
@@ -417,10 +270,18 @@ describe("CI workflow: Linux-only shared lint with native OS-L1 coverage", () =>
     assert.doesNotMatch(lane, /mise install [^\n]*rust@/, "do not install a second toolchain in the MSRV lane");
     assert.ok(task.includes("mise exec rust@" + pin + " -- node tools/run-fixture-test.mjs workspace"), "MSRV toolchain or workspace test entry changed");
     assert.ok(task.includes('{% if env.MISE_ENV is defined and env.MISE_ENV == "ci" %} ci{% endif %}'), "test-msrv must pass the CI profile only in CI");
-    const env = { RUVIFORM_PLUGIN_DOCK_TEST_VST3: "vst3", RUVIFORM_PLUGIN_DOCK_TEST_CLAP: "clap" };
+    const env = {
+      RUVIFORM_PLUGIN_DOCK_TEST_VST3: "vst3",
+      RUVIFORM_PLUGIN_DOCK_TEST_CLAP: "clap",
+      SYNVELIS_TIM03_REAL_ABI_VST3: "vst3",
+      SYNVELIS_TIM03_REAL_ABI_CLAP: "clap",
+    };
     for (const profile of [undefined, "ci"]) {
       let selectedArgs;
-      runFixtureTest("workspace", profile, { env, runTest: (args) => { selectedArgs = args; } });
+      runFixtureTest("workspace", profile, {
+        env, runTest: (args) => { selectedArgs = args; },
+        buildFixtures: () => assert.fail("workflow argument test must not build Rust fixtures"),
+      });
       assert.deepEqual(selectedArgs, ["test", "--locked", "--workspace", ...(profile ? ["--profile", "ci"] : [])]);
     }
     assert.ok(task.includes("CARGO_INCREMENTAL"), "test-msrv must pin CI incremental compilation off");

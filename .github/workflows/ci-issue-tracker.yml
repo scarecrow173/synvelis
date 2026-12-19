@@ -56,11 +56,14 @@ jobs:
       - name: Self-test shared tracker evaluator
         run: mise exec -- node --test .ci-shared/ruviform/ci/tracker/
 
+      - name: Self-test Synvelis Full CI evidence adapter
+        run: mise exec -- node --test tools/full-ci-entry.test.mjs
+
       - name: Evaluate completed run and update failure issue
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TRACKER_EVENT_PATH: ${{ github.event_path }}
-        run: mise exec -- node .ci-shared/ruviform/ci/tracker/tracker.mjs --report ci-issue-tracker-report.json
+        run: mise exec -- node tools/full-ci-entry.mjs tracker --report ci-issue-tracker-report.json
 
       - name: Upload tracker report
         if: always()

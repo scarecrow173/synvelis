@@ -1,0 +1,179 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import * as daily from "../.ci-shared/ruviform/ci/daily/decide.mjs";
+import * as tracker from "../.ci-shared/ruviform/ci/tracker/tracker.mjs";
+import { dailyClient, proofReader, runTracker } from "./full-ci-entry.mjs";
+
+const repo = "scarecrow173/synvelis";
+const sha = "a".repeat(40);
+const other = "b".repeat(40);
+const now = () => "2026-12-19T15:00:00Z";
+const scope = tracker.defaultScope(repo);
+const raw = (id, head_sha = sha, conclusion = "success", extra = {}) => ({
+  id, head_sha, conclusion, head_branch: "main", head_repository: { full_name: repo, fork: false },
+  repository: { full_name: repo }, name: "ci", path: ".github/workflows/ci.yml",
+  event: "workflow_dispatch", status: "completed", run_attempt: 1,
+  created_at: `2026-12-19T10:${String(id).padStart(2, "0")}:00Z`,
+  run_started_at: `2026-12-19T10:${String(id).padStart(2, "0")}:00Z`,
+  updated_at: `2026-12-19T10:${String(id).padStart(2, "0")}:30Z`,
+  actor: { login: "maintainer" }, triggering_actor: { login: "maintainer" },
+  html_url: "https://github.com/" + repo + "/actions/runs/" + id,
+  ...extra,
+});
+const terminal = (outcome, extra = {}) => ({ outcome, jobs: [], reasons: [], ...extra });
+
+async function decide(runs, mainSha, verify) {
+  const config = {
+    repo, workflow: "ci.yml", mainRef: "main", maxAutoDispatches: 2,
+    maxPages: 10, maxRechecks: 2, autoActors: ["github-actions[bot]"],
+    confirmTimeoutMs: 120_000, confirmIntervalMs: 15_000, dryRun: true,
+    now, sleep: async () => {},
+  };
+  const client = {
+    async getRefSha() { return mainSha; },
+    async listRuns() { return { runs, truncated: false }; },
+    async dispatch() { assert.fail("offline fixture must not dispatch"); },
+  };
+  return daily.execute({ ...config, client: dailyClient(daily, client, config, { verify }) });
+}
+
+test("Daily skips only a proven current SHA", async () => {
+  const current = raw(4);
+  const result = await decide([current], sha, async (row) => {
+    assert.equal(row, current);
+    return terminal("verified");
+  });
+  assert.equal(result.outcome, "skip-verified");
+  assert.equal(result.report.latestVerified.headSha, sha);
+});
+
+test("old-SHA green Jobs error does not block a new SHA dispatch", async () => {
+  const result = await decide([raw(4)], other, async () => {
+    assert.fail("an old SHA must not consume a proof request");
+  });
+  assert.equal(result.outcome, "dry-run");
+  assert.equal(result.report.latestVerified, null);
+  assert.equal(result.report.decisionSha, other);
+});
+
+test("Daily cannot skip on native green, legacy green or an unavailable Jobs result", async () => {
+  for (const [proof, expected] of [["failure", "dry-run"], ["legacy-success", "dry-run"], ["unknown", "hold-unknown"]]) {
+    const result = await decide([raw(4)], sha, async () => terminal(proof));
+    assert.equal(result.outcome, expected, proof);
+    assert.equal(result.report.latestVerified, null);
+  }
+});
+
+test("Jobs transport uncertainty stays unknown and cannot produce verification", async () => {
+  const proof = proofReader(repo, async () => { throw new Error("API temporarily unavailable"); });
+  const verdict = await proof.verify(raw(4), "main");
+  assert.equal(verdict.outcome, "unknown");
+  assert.deepEqual(proof.observations.map((row) => row.outcome), ["unknown"]);
+});
+
+function marker(failed) {
+  const ref = { runId: failed.id, attempt: failed.run_attempt, updatedAt: failed.updated_at };
+  return {
+    number: 1110,
+    body: tracker.renderMarker(scope, {
+      latest: ref,
+      failure: { ...ref, sha: failed.head_sha, runUrl: failed.html_url, conclusion: "failure",
+        firstSha: failed.head_sha, firstAt: failed.updated_at, lastAt: failed.updated_at, jobs: [] },
+      history: [], operationalNote: null,
+    }),
+  };
+}
+
+function trackerClient(runs, { issues = [], compare = (base, head) => base === head ? "identical" : "ahead" } = {}) {
+  const writes = [];
+  const client = {
+    async ensureLabel() {},
+    async listOpenIssues() { return issues; },
+    async getRunHistory() { return runs; },
+    async getBranchHead() { return { sha }; },
+    async compareCommits(base, head) { return compare(base, head); },
+    async getRunJobs() { return []; },
+    async createIssue({ title, body }) { writes.push(["create", title, body]); return { number: 1110 }; },
+    async updateIssue(issue, { body }) { writes.push(["update", issue, body]); },
+    async addComment(issue, body) { writes.push(["comment", issue, body]); },
+    async closeIssue(issue) { writes.push(["close", issue]); },
+  };
+  return { client, writes };
+}
+
+test("Tracker opens on a proven new failure without querying an older unavailable green", async () => {
+  const older = raw(3, other);
+  const current = raw(4, sha, "failure");
+  const { client, writes } = trackerClient([current, older]);
+  const result = await runTracker(tracker, { payload: null, client, scope, reconcile: true,
+    proof: { async verify(row) { assert.equal(row, current); return terminal("failure"); } },
+  });
+  assert.ok(result.actions.some((action) => action.type === "create"));
+  assert.equal(writes[0][0], "create");
+});
+
+test("Tracker does not reopen a failure covered by legacy success", async () => {
+  const problem = raw(3, other, "failure");
+  const oldSuccess = raw(4);
+  const { client, writes } = trackerClient([oldSuccess, problem]);
+  const result = await runTracker(tracker, { payload: null, client, scope, reconcile: true,
+    proof: { async verify(row) { return row === oldSuccess ? terminal("legacy-success", { legacy: true }) : terminal("failure", { legacy: true }); } },
+  });
+  assert.ok(result.actions.every((action) => action.type === "noop"));
+  assert.deepEqual(writes, []);
+});
+
+test("Tracker can close a stored failure on a proven main success without needing old jobs", async () => {
+  const problem = raw(3, other, "failure");
+  const current = raw(5);
+  const { client, writes } = trackerClient([current, problem], { issues: [marker(problem)] });
+  const result = await runTracker(tracker, { payload: null, client, scope, reconcile: true,
+    proof: { async verify(row) { assert.equal(row, current); return terminal("verified"); } },
+  });
+  assert.ok(result.actions.some((action) => action.type === "close-recovered"));
+  assert.ok(writes.some((write) => write[0] === "close" && write[1] === 1110));
+});
+
+test("Tracker cannot close on a legacy or ambiguous success", async () => {
+  for (const state of ["legacy-success", "unknown"]) {
+    const problem = raw(3, other, "failure");
+    const current = raw(5);
+    const { client, writes } = trackerClient([current, problem], { issues: [marker(problem)] });
+    await runTracker(tracker, { payload: null, client, scope, reconcile: true,
+      proof: { async verify(row) { assert.equal(row, current); return terminal(state); } },
+    });
+    assert.ok(!writes.some((write) => write[0] === "close"), state);
+  }
+});
+
+test("candidate branch event cannot touch the main failure Issue", async () => {
+  const current = raw(5, sha, "success", { head_branch: "candidate" });
+  const { client, writes } = trackerClient([]);
+  const result = await runTracker(tracker, {
+    payload: { action: "completed", workflow_run: current }, client, scope, reconcile: false,
+    proof: { async verify() { assert.fail("out-of-scope event"); } },
+  });
+  assert.equal(result.classified.kind, "skip");
+  assert.deepEqual(writes, []);
+});
+
+test("an unclassified attempt between the marker and a newer proven success prevents Close", async () => {
+  const problem = raw(2, other, "failure");
+  const uncertain = raw(3, other, "failure");
+  const recovered = raw(4);
+  const { client, writes } = trackerClient([recovered, uncertain, problem], { issues: [marker(problem)] });
+  await runTracker(tracker, { payload: null, client, scope, reconcile: true,
+    proof: { async verify(row) { return terminal(row === recovered ? "verified" : "unknown"); } },
+  });
+  assert.ok(!writes.some((write) => write[0] === "close"));
+});
+
+test("missing coverage for a legacy-only problem cannot create a new failure Issue", async () => {
+  const problem = raw(3, other, "failure");
+  const oldSuccess = raw(4);
+  const { client, writes } = trackerClient([oldSuccess, problem], { compare() { throw new Error("older compare unavailable"); } });
+  await runTracker(tracker, { payload: null, client, scope, reconcile: true,
+    proof: { async verify(row) { return terminal(row === oldSuccess ? "legacy-success" : "failure", { legacy: true }); } },
+  });
+  assert.deepEqual(writes, []);
+});

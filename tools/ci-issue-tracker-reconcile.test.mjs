@@ -184,13 +184,13 @@ test("reconcile entry: mode separation — no event path, explicit --reconcile",
   );
   assert.match(
     reconcile,
-    /run:\s*mise exec -- node \.ci-shared\/ruviform\/ci\/tracker\/tracker\.mjs --reconcile --report ci-issue-tracker-report\.json/,
+    /run:\s*mise exec -- node tools\/full-ci-entry\.mjs tracker --reconcile --report ci-issue-tracker-report\.json/,
     "must invoke the shared evaluator in reconcile mode with explicit report",
   );
   // The reconcile step's env must be GH_TOKEN only — no event path or
   // other ambient mode leaks into the evaluator.
   const envBlock = reconcile.match(
-    /env:\n((?:(?:\s+\w+:[^\n]*|\s+#[^\n]*)\n)+)\s*run:\s*mise exec -- node \.ci-shared\/ruviform\/ci\/tracker\/tracker\.mjs --reconcile/,
+    /env:\n((?:(?:\s+\w+:[^\n]*|\s+#[^\n]*)\n)+)\s*run:\s*mise exec -- node tools\/full-ci-entry\.mjs tracker --reconcile/,
   );
   assert.ok(envBlock, "reconcile step must declare an env block");
   const envKeys = [...envBlock[1].matchAll(/^\s+(\w+):/gm)].map((m) => m[1]);
@@ -211,7 +211,7 @@ test("reconcile entry: shared evaluator self-test runs before the reconcile", ()
     "run: mise exec -- node --test .ci-shared/ruviform/ci/tracker/",
   );
   const run = reconcile.indexOf(
-    "run: mise exec -- node .ci-shared/ruviform/ci/tracker/tracker.mjs --reconcile",
+    "run: mise exec -- node tools/full-ci-entry.mjs tracker --reconcile",
   );
   assert.ok(selfTest !== -1, "shared tracker self-test step must exist");
   assert.ok(run !== -1, "reconcile run step must exist");
@@ -291,37 +291,33 @@ test("no workflow retains PR/push triggers (negative scan)", () => {
   }
 });
 
-test("ci.yml lane structure and fail-closed gates are unchanged", () => {
-  for (const job of [
-    "verify",
-    "verify-macos",
-    "rt-verify",
-    "gw10-verify",
-    "gw10-verify-macos",
-    "msrv-verify",
-    "ui-verify",
-    "ui-verify-macos",
-    "dep-guard",
-    "evidence",
-    "ci-summary",
-  ]) {
-    assert.match(
-      ci,
-      new RegExp(`^  ${job}:\\n`, "m"),
-      `job ${job} must still exist`,
-    );
+test("ci.yml keeps every actual job and evidence; each checkout is verified before later steps", () => {
+  const jobs = ["verify", "verify-macos", "rt-verify", "gw10-verify", "gw10-verify-macos",
+    "msrv-verify", "ui-verify", "ui-verify-macos", "dep-guard", "evidence"];
+  assert.deepEqual([...ci.matchAll(/^  ([\w-]+):\n/gm)].map((m) => m[1]).slice(-jobs.length), jobs);
+  assert.doesNotMatch(ci, /^  ci-summary:/m);
+  for (const id of jobs) {
+    const part = ci.split("\n  " + id + ":\n")[1].split(/\n  [\w-]+:\n/)[0];
+    const checkout = part.split("uses: actions/checkout")[1];
+    assert.ok(checkout.includes("ref: ${{ inputs.expected_sha || github.sha }}"), id);
+    const guard = checkout.split("\n      - name:")[1];
+    assert.ok(guard.includes("Verify actual checkout SHA (v1)"), id);
+    assert.ok(guard.includes("run: bash tools/check-full-ci-checkout.sh"), id);
+    assert.doesNotMatch(guard, /\bif:/);
   }
-  // Aggregation modes: evidence keeps the non-macOS pr-mode gate,
-  // ci-summary keeps the full-universe verdict including evidence.
-  assert.match(ci, /CI_SUMMARY_MODE:\s*pr/);
-  assert.match(ci, /CI_SUMMARY_MODE:\s*full/);
-  assert.match(ci, /needs:\s*\[[^\]]*evidence[^\]]*\]/);
-  // expected_sha checkout pin + verify-sha contract must survive.
-  assert.match(
-    ci,
-    /ref:\s*\$\{\{\s*inputs\.expected_sha \|\| github\.sha\s*\}\}/,
-  );
-  assert.match(ci, /ci-summary\.mjs verify-sha/);
+  assert.match(ci, /CI_RUVIFORM_SHA: \$\{\{ needs\.dep-guard\.outputs\.ruviform_sha \}\}/);
+  assert.match(ci, /run: mise run ci-evidence-gate/);
+  assert.match(ci, /run: mise run test-ci-evidence/);
+  assert.match(ci, /mise run test-ci-inputs/);
+});
+
+test("all three management entries invoke the proven CI adapter", () => {
+  assert.match(daily, /node tools\/full-ci-entry\.mjs daily --report daily-ci-report\.json/);
+  assert.match(tracker, /node tools\/full-ci-entry\.mjs tracker --report ci-issue-tracker-report\.json/);
+  assert.match(reconcile, /node tools\/full-ci-entry\.mjs tracker --reconcile --report/);
+  for (const workflow of [daily, tracker, reconcile]) {
+    assert.match(workflow, /node --test tools\/full-ci-entry\.test\.mjs/);
+  }
 });
 
 test("mise task entry point exists", () => {
