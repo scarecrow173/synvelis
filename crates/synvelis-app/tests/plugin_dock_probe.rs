@@ -20,9 +20,6 @@
 //! Nothing here claims a real OS window, a child HWND, or a pixel oracle —
 //! acceptance rows 1/7 stay `NotRun`.
 
-#[path = "common/cargo_artifacts.rs"]
-mod cargo_artifacts;
-
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::env;
@@ -90,22 +87,17 @@ fn verdict_of<'a>(reports: &'a [ScenarioReport], case: &str) -> &'a ScenarioRepo
 fn lane_env() -> LaneEnvironment {
     LaneEnvironment {
         repo_sha: repo_sha(),
-        plugin_path: env::var_os(PLUGIN_PATH_ENV)
-            .map(PathBuf::from)
-            .or_else(|| find_built_fixture("ruviform_plugin_test_vst3")),
+        plugin_path: env::var_os(PLUGIN_PATH_ENV).map(PathBuf::from),
     }
 }
 
-/// The dev-dep edge lands the fixture cdylib as
-/// `deps/<prefix><stem>-<hash><suffix>` — upstream
-/// `resolve_artifact_named`'s `current_exe` candidates cover only the
-/// un-hashed `<prefix><stem><suffix>` (the `cargo build -p` layout the
-/// upstream lane binaries sit next to). This walks the same order —
-/// explicit env path verbatim → `deps/deps/<lib>` → `deps/<lib>` — then
-/// adds `deps/../<lib>` (profile-root `cargo build -p` output) and the
-/// hashed dep-artifact glob so the dev-dep edge resolves too. Every
-/// returned path is a real cargo-built artifact; the probe records its
-/// sha256 either way.
+/// Resolution is upstream `resolve_artifact_named` only: the explicit
+/// env path wins verbatim, otherwise the current test executable's own
+/// unit output is searched. No mtime scan, no profile-root copy, no
+/// hashed-name glob — the canonical lanes pass the exact
+/// compiler-artifact path of the locked fixture build. Every returned
+/// path is a real cargo-built artifact; the probe records its sha256
+/// either way.
 fn resolve_fixture(explicit: Option<&Path>, lib_stem: &str) -> Result<PathBuf, String> {
     let lib_name = format!(
         "{}{}{}",
@@ -113,17 +105,11 @@ fn resolve_fixture(explicit: Option<&Path>, lib_stem: &str) -> Result<PathBuf, S
         lib_stem,
         env::consts::DLL_SUFFIX
     );
-    match resolve_artifact_named(explicit, &lib_name) {
-        Err(reason) if explicit.is_none() => find_built_fixture(lib_stem).ok_or(reason),
-        result => result,
-    }
+    resolve_artifact_named(explicit, &lib_name)
 }
 
 /// Finds profile-root or hashed dep-edge artifacts, then Cargo 1.100's
 /// per-unit `build/<package>/<unit>/out` layout.
-fn find_built_fixture(lib_stem: &str) -> Option<PathBuf> {
-    cargo_artifacts::find_built_fixture(lib_stem)
-}
 
 fn view(n: u64) -> ViewInstanceId {
     ViewInstanceId::new(n).expect("view id non-zero")

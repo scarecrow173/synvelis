@@ -7,9 +7,6 @@
 //! normalized/plain PCM value oracle are in scope; the full automation,
 //! tempo/loop, GUI, fault, and RT/offline parity matrices are not.
 
-#[path = "common/cargo_artifacts.rs"]
-mod cargo_artifacts;
-
 use std::cell::RefCell;
 use std::env;
 use std::ffi::OsString;
@@ -107,14 +104,7 @@ fn lib_name(stem: &str) -> String {
 
 fn resolve_fixture(explicit: Option<&Path>, stem: &str) -> Result<PathBuf, String> {
     let name = lib_name(stem);
-    match resolve_artifact_named(explicit, &name) {
-        Err(reason) if explicit.is_none() => find_built_fixture(stem).ok_or(reason),
-        result => result,
-    }
-}
-
-fn find_built_fixture(stem: &str) -> Option<PathBuf> {
-    cargo_artifacts::find_built_fixture(stem)
+    resolve_artifact_named(explicit, &name)
 }
 
 fn probe_fixture(

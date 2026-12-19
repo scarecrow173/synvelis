@@ -141,6 +141,8 @@ describe("CI workflow: Linux-only shared lint with native OS-L1 coverage", () =>
       RUVIFORM_PLUGIN_DOCK_TEST_CLAP: "clap",
       SYNVELIS_TIM03_REAL_ABI_VST3: "vst3",
       SYNVELIS_TIM03_REAL_ABI_CLAP: "clap",
+      SYNVELIS_PLUGIN_REGISTRY_VST3: "vst3",
+      SYNVELIS_PLUGIN_REGISTRY_CLAP: "clap",
     };
     for (const profile of [undefined, "ci"]) {
       let selectedArgs;

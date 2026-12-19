@@ -9,6 +9,8 @@ const vst = "RUVIFORM_PLUGIN_DOCK_TEST_VST3";
 const clap = "RUVIFORM_PLUGIN_DOCK_TEST_CLAP";
 const timVst = "SYNVELIS_TIM03_REAL_ABI_VST3";
 const timClap = "SYNVELIS_TIM03_REAL_ABI_CLAP";
+const regVst = "SYNVELIS_PLUGIN_REGISTRY_VST3";
+const regClap = "SYNVELIS_PLUGIN_REGISTRY_CLAP";
 
 function fixture(format, short = rev.slice(0, 7), prefix = "/build dir/custom/hash/out/") {
   const name = "ruviform_plugin_test_" + format;
@@ -50,8 +52,8 @@ test("workspace ci uses both locked fixtures and runs the same Cargo test scope"
     ["test", "--locked", "--workspace", "--profile", "ci"],
     {
       ...env,
-      [vst]: known[0].artifact, [timVst]: known[0].artifact,
-      [clap]: known[1].artifact, [timClap]: known[1].artifact,
+      [vst]: known[0].artifact, [timVst]: known[0].artifact, [regVst]: known[0].artifact,
+      [clap]: known[1].artifact, [timClap]: known[1].artifact, [regClap]: known[1].artifact,
     },
   ]);
   assert.deepEqual(env, { MISE_ENV: "ci", CUSTOM_VALUE: "keep" });
@@ -59,7 +61,7 @@ test("workspace ci uses both locked fixtures and runs the same Cargo test scope"
 
 test("default GPUI lane preserves explicit overrides and builds only the missing format", () => {
   const known = fixture("clap");
-  const env = { [vst]: "", [timVst]: "explicit-tim03-vst3", [timClap]: "" };
+  const env = { [vst]: "", [timVst]: "explicit-tim03-vst3", [regVst]: "", [timClap]: "" };
   runFixtureTest("app-gpui", undefined, {
     env,
     readLock: () => lock,
@@ -70,7 +72,7 @@ test("default GPUI lane preserves explicit overrides and builds only the missing
     isFile: (path) => path === known.artifact,
     runTest: (args, childEnv) => {
       assert.deepEqual(args, ["test", "--locked", "-p", "synvelis-app", "--features", "gpui-test"]);
-      assert.deepEqual(childEnv, { ...env, [clap]: known.artifact });
+      assert.deepEqual(childEnv, { ...env, [clap]: known.artifact, [regClap]: known.artifact });
     },
   });
 });
@@ -87,7 +89,7 @@ test("a missing alias must use a locked fixture, not the other suite's override"
     },
     isFile: (path) => known.some((entry) => path === entry.artifact),
     runTest: (_args, childEnv) => {
-      assert.deepEqual(childEnv, { ...env, [timVst]: known[0].artifact, [clap]: known[1].artifact });
+      assert.deepEqual(childEnv, { ...env, [timVst]: known[0].artifact, [regVst]: known[0].artifact, [clap]: known[1].artifact, [regClap]: known[1].artifact });
     },
   });
 });

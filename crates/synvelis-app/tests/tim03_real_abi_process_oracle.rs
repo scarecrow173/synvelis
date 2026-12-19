@@ -7,9 +7,6 @@
 //! in-process real-ABI instances are `!Send`, so the typed-runtime endpoint is
 //! unavailable until Synvelis wires the upstream L1 out-of-process host path.
 
-#[path = "common/cargo_artifacts.rs"]
-mod cargo_artifacts;
-
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -104,14 +101,7 @@ fn lib_name(stem: &str) -> String {
 
 fn resolve_fixture(explicit: Option<&Path>, stem: &str) -> Result<PathBuf, String> {
     let name = lib_name(stem);
-    match resolve_artifact_named(explicit, &name) {
-        Err(reason) if explicit.is_none() => find_built_fixture(stem).ok_or(reason),
-        result => result,
-    }
-}
-
-fn find_built_fixture(stem: &str) -> Option<PathBuf> {
-    cargo_artifacts::find_built_fixture(stem)
+    resolve_artifact_named(explicit, &name)
 }
 
 fn artifact_probe(

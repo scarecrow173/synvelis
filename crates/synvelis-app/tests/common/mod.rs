@@ -4,7 +4,6 @@
 //! ここに現れない。
 #![allow(dead_code)]
 
-pub mod cargo_artifacts;
 pub mod library;
 pub mod mounted;
 pub mod scenario;

@@ -62,7 +62,16 @@ cargo clippy --locked --all-targets -p "$@" -- -D warnings
 [tasks.test]
 description = "Verify one Cargo package: mise run test <package> [cargo flags] (required package)"
 raw_args = true
-run = "cargo test --locked -p"
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+if [ "${1:-}" = "synvelis-app" ]; then
+  shift
+  node tools/run-fixture-test.mjs app "$@"
+else
+  cargo test --locked -p "$@"
+fi
+'''
 
 [tasks.test-rt]
 description = "Run the rt_ contract tests (RT no-alloc/no-block) against the locked dependency graph"
@@ -83,27 +92,27 @@ run = "cargo test --locked -p synvelis-library --test vcs_w06_git vcsw_fault_02_
 # fixture cdylib の両方を同一 locked graph で build する入口。
 [tasks.test-tim03-l1]
 description = "Build the test-only TIM-03 L1 runners and run the synvelis-app L1 process oracle"
-run = "cargo build --locked -p synvelis-plugin-test-l1-runner && cargo test --locked -p synvelis-app --test tim03_l1_process_oracle -- --ignored --test-threads=1 --nocapture"
+run = "node tools/run-l1-fixture-test.mjs -p synvelis-app --test tim03_l1_process_oracle -- --ignored --test-threads=1 --nocapture"
 
 # TIM-03 S1 (#127): arbitrary interior scheduling matrix を ABI ごとに独立実行する。
 # artifact-dependent test は runner/fixture build 後にのみ実走し、skip/ignored/artifact absent を Pass にしない。
 [tasks.test-tim03-s1-vst3]
 description = "Build the test-only TIM-03 L1 runners and run the S1 VST3 arbitrary-interior matrix"
-run = "cargo build --locked -p synvelis-plugin-test-l1-runner && cargo test --locked -p synvelis-app --test tim03_l1_arbitrary_interior_scheduling -- --ignored --test-threads=1 --nocapture vst3_arbitrary_interior_scheduling"
+run = "node tools/run-l1-fixture-test.mjs -p synvelis-app --test tim03_l1_arbitrary_interior_scheduling -- --ignored --test-threads=1 --nocapture vst3_arbitrary_interior_scheduling"
 
 [tasks.test-tim03-s1-clap]
 description = "Build the test-only TIM-03 L1 runners and run the S1 CLAP arbitrary-interior matrix"
-run = "cargo build --locked -p synvelis-plugin-test-l1-runner && cargo test --locked -p synvelis-app --test tim03_l1_arbitrary_interior_scheduling -- --ignored --test-threads=1 --nocapture clap_arbitrary_interior_scheduling"
+run = "node tools/run-l1-fixture-test.mjs -p synvelis-app --test tim03_l1_arbitrary_interior_scheduling -- --ignored --test-threads=1 --nocapture clap_arbitrary_interior_scheduling"
 
 # TIM-03 S1 frame-indexed shape isolation probe。exit 0 は click exactness ではなく、
 # production real-ABI matrix・rows/schema/control comparison の完走だけを示す観測 lane。
 [tasks.test-tim03-frame-indexed-shape-probe-vst3]
 description = "Build the test-only TIM-03 L1 runners and run the VST3 frame-indexed shape probe"
-run = "cargo build --locked -p synvelis-plugin-test-l1-runner && cargo test --locked -p synvelis-app --test tim03_l1_frame_indexed_shape_probe -- --ignored --test-threads=1 --nocapture vst3_frame_indexed_shape_probe"
+run = "node tools/run-l1-fixture-test.mjs -p synvelis-app --test tim03_l1_frame_indexed_shape_probe -- --ignored --test-threads=1 --nocapture vst3_frame_indexed_shape_probe"
 
 [tasks.test-tim03-frame-indexed-shape-probe-clap]
 description = "Build the test-only TIM-03 L1 runners and run the CLAP frame-indexed shape probe"
-run = "cargo build --locked -p synvelis-plugin-test-l1-runner && cargo test --locked -p synvelis-app --test tim03_l1_frame_indexed_shape_probe -- --ignored --test-threads=1 --nocapture clap_frame_indexed_shape_probe"
+run = "node tools/run-l1-fixture-test.mjs -p synvelis-app --test tim03_l1_frame_indexed_shape_probe -- --ignored --test-threads=1 --nocapture clap_frame_indexed_shape_probe"
 
 [tasks.test-pd-native-dock-gate]
 description = "Run the PD-01/PD-02 native-dock blocker gate and write machine-readable evidence"
@@ -118,8 +127,7 @@ description = "Verify the TIM-03 real-ABI stateful process boundary and State/Un
 run = '''
 #!/usr/bin/env bash
 set -euo pipefail
-cargo build --locked -p synvelis-plugin-test-l1-runner
-cargo test --locked -p synvelis-app --test tim03_l1_stateful_boundary -- --ignored --test-threads=1 --nocapture |
+node tools/run-l1-fixture-test.mjs -p synvelis-app --test tim03_l1_stateful_boundary -- --ignored --test-threads=1 --nocapture |
     awk '/^tim03-l1-stateful-boundary-complete clap$/ {clap++}
          /^tim03-l1-stateful-boundary-complete vst3$/ {vst3++}
          {print; fflush()}
@@ -128,7 +136,7 @@ cargo test --locked -p synvelis-app --test tim03_l1_stateful_boundary -- --ignor
 
 [tasks.test-pc-c4-l1]
 description = "Build the test-only L1 runners and run the PC-C4 real ABI binding tests"
-run = "cargo build --locked -p synvelis-plugin-test-l1-runner && cargo test --locked -p synvelis-app --test pc_c4_l1_real_abi_binding -- --ignored --test-threads=1 --nocapture && cargo test --locked -p synvelis-app --test pc_c4_l1_typed_rejects -- --ignored --test-threads=1 --nocapture && cargo test --locked -p synvelis-app --test pc_c4_l1_rt_contract -- --ignored --test-threads=1 --nocapture"
+run = "node tools/run-l1-fixture-test.mjs -p synvelis-app --test pc_c4_l1_real_abi_binding -- --ignored --test-threads=1 --nocapture && node tools/run-l1-fixture-test.mjs -p synvelis-app --test pc_c4_l1_typed_rejects -- --ignored --test-threads=1 --nocapture && node tools/run-l1-fixture-test.mjs -p synvelis-app --test pc_c4_l1_rt_contract -- --ignored --test-threads=1 --nocapture"
 
 # PC-C4 (#101) transport binding slice: production composition に
 # BoundaryDeclaration を供給し、SetLoop/Seek/Play/Stop/ClearLoop の各
@@ -138,14 +146,14 @@ run = "cargo build --locked -p synvelis-plugin-test-l1-runner && cargo test --lo
 # resolution contract は test-pc-c4-l1 / test-tim03-transport と同じ。
 [tasks.test-pc-c4-l1-transport]
 description = "Build the test-only L1 runners and run the PC-C4 transport binding tests"
-run = "cargo build --locked -p synvelis-plugin-test-l1-runner && cargo test --locked -p synvelis-app --test pc_c4_l1_transport_binding -- --ignored --test-threads=1 --nocapture"
+run = "node tools/run-l1-fixture-test.mjs -p synvelis-app --test pc_c4_l1_transport_binding -- --ignored --test-threads=1 --nocapture"
 
 # TIM-03 (#127) fault-isolation slice: dedicated real ABI test_fault rows
 # を production composition/control surface から実行する。runner は
 # test-only で、artifact hash/staging contract は既存 L1 lane と同じ。
 [tasks.test-tim03-fault-isolation]
 description = "Build the test-only TIM-03 L1 runners and run the dedicated fault isolation tests"
-run = "cargo build --locked -p synvelis-plugin-test-l1-runner && cargo test --locked -p synvelis-app --test tim03_l1_fault_isolation -- --ignored --test-threads=1 --nocapture"
+run = "node tools/run-l1-fixture-test.mjs -p synvelis-app --test tim03_l1_fault_isolation -- --ignored --test-threads=1 --nocapture"
 
 # TIM-03 (#127) transport application slice: production composition に
 # BoundaryDeclaration を供給し、tempo/loop/seek/automation を実 L1
@@ -153,7 +161,7 @@ run = "cargo build --locked -p synvelis-plugin-test-l1-runner && cargo test --lo
 # fixture artifact resolution contract は test-tim03-l1 / test-pc-c4-l1 と同じ。
 [tasks.test-tim03-transport]
 description = "Build the test-only TIM-03 L1 runners and run the transport application tests"
-run = "cargo build --locked -p synvelis-plugin-test-l1-runner && cargo test --locked -p synvelis-app --test tim03_l1_transport_application -- --ignored --test-threads=1 --nocapture"
+run = "node tools/run-l1-fixture-test.mjs -p synvelis-app --test tim03_l1_transport_application -- --ignored --test-threads=1 --nocapture"
 
 # TIM-03 (#127) automation/frame-offset matrix slice: production
 # project/automation path と control_apply_transport tick だけを使い、
@@ -162,11 +170,11 @@ run = "cargo build --locked -p synvelis-plugin-test-l1-runner && cargo test --lo
 # 既存 TIM-03 L1 lane と同じ。
 [tasks.test-tim03-automation-frame-matrix]
 description = "Build the test-only TIM-03 L1 runners and run the automation frame-offset matrix tests"
-run = "cargo build --locked -p synvelis-plugin-test-l1-runner && cargo test --locked -p synvelis-app --test tim03_l1_automation_frame_matrix -- --ignored --test-threads=1 --nocapture"
+run = "node tools/run-l1-fixture-test.mjs -p synvelis-app --test tim03_l1_automation_frame_matrix -- --ignored --test-threads=1 --nocapture"
 
 [tasks.test-tim03-capability-matrix]
 description = "Measure TIM-03 real-ABI timing and reattach with a scoped capability declaration"
-run = "cargo build --locked -p synvelis-plugin-test-l1-runner && cargo test --locked -p synvelis-app --test tim03_l1_capability_matrix -- --ignored --test-threads=1 --nocapture"
+run = "node tools/run-l1-fixture-test.mjs -p synvelis-app --test tim03_l1_capability_matrix -- --ignored --test-threads=1 --nocapture"
 
 # TIM-03 (#127) loop/transport + automation coexistence slice: 1 つの
 # production composition/run に独立した test_instrument/test_gain chainを
@@ -175,7 +183,7 @@ run = "cargo build --locked -p synvelis-plugin-test-l1-runner && cargo test --lo
 # runner は test-only で、artifact hash/staging contract は既存 TIM-03 L1 lane と同じ。
 [tasks.test-tim03-loop-automation-coexistence]
 description = "Build the test-only TIM-03 L1 runners and run the loop/transport automation coexistence matrix"
-run = "cargo build --locked -p synvelis-plugin-test-l1-runner && cargo test --locked -p synvelis-app --test tim03_l1_loop_automation_coexistence -- --ignored --test-threads=1 --nocapture"
+run = "node tools/run-l1-fixture-test.mjs -p synvelis-app --test tim03_l1_loop_automation_coexistence -- --ignored --test-threads=1 --nocapture"
 
 # TIM-03 (#127) instrument transport oracle slice: direct L1 endpoint に
 # caller supplied TransportInfo を供給し、ruviform#630 test_instrument の
@@ -183,14 +191,14 @@ run = "cargo build --locked -p synvelis-plugin-test-l1-runner && cargo test --lo
 # production graph end-to-end musical handoff は upstream gap のため対象外。
 [tasks.test-tim03-instrument-transport]
 description = "Build the test-only TIM-03 L1 runners and run the instrument transport oracle"
-run = "cargo build --locked -p synvelis-plugin-test-l1-runner && cargo test --locked -p synvelis-app --test tim03_l1_instrument_transport -- --ignored --test-threads=1 --nocapture"
+run = "node tools/run-l1-fixture-test.mjs -p synvelis-app --test tim03_l1_instrument_transport -- --ignored --test-threads=1 --nocapture"
 
 # TIM-03 (#127) production musical transport slice: production composition
 # → PluginNode → real ABI test_instrument を project-owned tempo map/PPQNで
 # 検証する dedicated lane。direct endpoint API は使わない。
 [tasks.test-tim03-production-transport]
 description = "Build the test-only TIM-03 L1 runners and run the production musical transport tests"
-run = "cargo build --locked -p synvelis-plugin-test-l1-runner && cargo test --locked -p synvelis-app --test tim03_l1_production_musical_transport -- --ignored --test-threads=1 --nocapture"
+run = "node tools/run-l1-fixture-test.mjs -p synvelis-app --test tim03_l1_production_musical_transport -- --ignored --test-threads=1 --nocapture"
 
 # TIM-03 (#127) representative dynamic musical transport refresh slice:
 # 同一 production oracle binary が baseline production evidence と dynamic
@@ -198,7 +206,7 @@ run = "cargo build --locked -p synvelis-plugin-test-l1-runner && cargo test --lo
 # direct endpoint API は使わない。
 [tasks.test-tim03-dynamic-musical-transport]
 description = "Build the test-only TIM-03 L1 runners and run the dynamic musical transport tests"
-run = "cargo build --locked -p synvelis-plugin-test-l1-runner && cargo test --locked -p synvelis-app --test tim03_l1_production_musical_transport -- --ignored --test-threads=1 --nocapture"
+run = "node tools/run-l1-fixture-test.mjs -p synvelis-app --test tim03_l1_production_musical_transport -- --ignored --test-threads=1 --nocapture"
 
 # TIM-03 (#127) frame/boundary/event-order matrix slice: headless exact
 # matrix oracleと production composition → PluginNode → real ABI
@@ -206,7 +214,7 @@ run = "cargo build --locked -p synvelis-plugin-test-l1-runner && cargo test --lo
 # ABI Pass に昇格しない。
 [tasks.test-tim03-frame-boundary-matrix]
 description = "Build the TIM-03 L1 runners and run the frame/boundary matrix tests"
-run = "cargo build --locked -p synvelis-plugin-test-l1-runner && cargo test --locked -p synvelis-player --test tim03_process_boundary --test tim03_request_plan --test tim03_loop_boundary --test tim03_driver_loop_boundary -- --test-threads=1 --nocapture && cargo test --locked -p synvelis-app --test tim03_l1_frame_boundary_matrix -- --ignored --test-threads=1 --nocapture"
+run = "cargo test --locked -p synvelis-player --test tim03_process_boundary --test tim03_request_plan --test tim03_loop_boundary --test tim03_driver_loop_boundary -- --test-threads=1 --nocapture && node tools/run-l1-fixture-test.mjs -p synvelis-app --test tim03_l1_frame_boundary_matrix -- --ignored --test-threads=1 --nocapture"
 
 # TIM-04 (#128) L1 state/fault slice: test-only tim04 runner と
 # VST3/CLAP fixture cdylib を先に build し、out-of-process real ABI
@@ -276,7 +284,7 @@ run = "cargo test -p synvelis-recording --locked --features real-device --test v
 # （fail-closed。Pass には provisioned endpoint が必要。CI 対象外）。
 [tasks.test-tim02-os-endpoint]
 description = "Build the test-only L1 runners and run the opt-in TIM-02 OS-endpoint live-input lane (requires provisioned endpoints for Pass; not in CI)"
-run = "cargo build --locked -p synvelis-plugin-test-l1-runner && cargo test --locked -p synvelis-app --test tim02_os_endpoint_midi_input -- --ignored --test-threads=1 --nocapture"
+run = "node tools/run-l1-fixture-test.mjs -p synvelis-app --test tim02_os_endpoint_midi_input -- --ignored --test-threads=1 --nocapture"
 
 # RCD-02 opt-in real-FS lane（CI 対象外・実 FS 実測）。
 # recording-poc tests/real_fs_probe.rs の #[ignore] test のみを実行し、
