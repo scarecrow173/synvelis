@@ -1039,6 +1039,16 @@ fn stage_l1_fixture(format: &str, artifact: &Path, runner: &Path) -> Result<Path
     if staged == artifact {
         return Ok(staged);
     }
+    // Parallel registry cases in this binary share the runner's private
+    // directory, and Windows locks a DLL while a runner child has it
+    // loaded: the check-copy-verify sequence must be serialized or two
+    // first-time copies collide with a sharing violation. The mutex
+    // serializes staging only; the runner processes themselves still
+    // execute in parallel.
+    static STAGE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = STAGE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let source_sha = sha256_hex(artifact).map_err(|error| error.to_string())?;
     if staged.exists() && sha256_hex(&staged).map_err(|error| error.to_string())? == source_sha {
         return Ok(staged);
