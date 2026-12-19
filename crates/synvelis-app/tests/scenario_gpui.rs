@@ -1080,7 +1080,8 @@ fn toolbar_opens_isolated_luau_drafts_and_displays_production_type_diagnostics()
             .any(|row| row[1].as_deref() == Some("type")),
         "{diagnostics:?}"
     );
-    assert!(drawn_table_rows(&fixture.gui, first, "svscript.diagnostics.table").is_empty());
+    let first_diagnostics = drawn_table_rows(&fixture.gui, first, "svscript.diagnostics.table");
+    assert_eq!(first_diagnostics, [] as [Vec<Option<String>>; 0]);
 }
 
 /// 同じ GPUI semantic lane で typed failure vocabulary を検証する。
