@@ -488,6 +488,13 @@ impl ParamDispatch {
         &self.staged_midi
     }
 
+    /// Staging immediately on top of a prepared/queued/scheduled replacement
+    /// can be undone when that pending plan is applied. The immediate,
+    /// single-clip admission path must leave that owner alone.
+    pub(crate) const fn has_pending_composition(&self) -> bool {
+        self.scheduled_composition.is_some()
+    }
+
     /// The last plan this dispatcher staged, if any. Test and evidence
     /// callers use this to inspect the exact generation, event payload,
     /// tempo revision, tempo map, and PPQN the node was given.

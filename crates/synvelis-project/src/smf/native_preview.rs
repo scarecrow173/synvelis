@@ -3,9 +3,9 @@
 
 use std::{cmp::Ordering, fmt, num::NonZeroU32};
 
-use ruviform_io_smf::{
-    ChunkData, Event, EventKind, Mode, SmfDocument, SmfLimits, encode_smf, parse_smf,
-};
+/// Original native SMF record kind, including non-playable provenance.
+pub use ruviform_io_smf::EventKind;
+use ruviform_io_smf::{ChunkData, Event, Mode, SmfDocument, SmfLimits, encode_smf, parse_smf};
 use ruviform_media_core::{
     ExactTimeDelta, MediaTime, SmfDivision, SmfTimeError, SmpteDivision, TimeBase,
 };

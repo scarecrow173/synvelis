@@ -241,7 +241,8 @@ pub enum CompSkipReason {
 /// explicit, never silent.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SkippedPlayback {
-    /// A placed native SMPTE clip, until a verified absolute MIDI scheduler is available.
+    /// This audio graph cannot implicitly route an absolute SMPTE MIDI clip;
+    /// note-only staging on a selected instrument is explicit in [`crate::midi::smpte`].
     UnsupportedSmpteSmf {
         /// The arrangement clip that was not played.
         clip_id: ClipId,

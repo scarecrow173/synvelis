@@ -43,6 +43,8 @@ use synvelis_project::{
 };
 
 mod clip_velocity;
+/// Single-clip synchronous SMPTE note playback.
+pub mod smpte;
 
 pub use clip_velocity::{
     SmfClipVelocityPreview, SmfClipVelocityPreviewError, preview_smf_clip_velocity,

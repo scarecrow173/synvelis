@@ -11,8 +11,8 @@ use crate::{Asset, AssetId, ContentDigest, MediaTimeValue, MidiTick, TimeAnchor}
 use super::super::{
     SmfFormat,
     native_preview::{
-        NativeSmfError, NativeSmfPlacement, NativeSmfPreview, NativeSmfSelection,
-        exact_smpte_placement,
+        NativeSmfError, NativeSmfEventPlan, NativeSmfPlacement, NativeSmfPreview,
+        NativeSmfSelection, exact_smpte_placement,
     },
 };
 use super::{
@@ -244,6 +244,33 @@ impl SmpteSmfSourceRef {
         &self,
         bytes: &[u8],
     ) -> Result<NativeSmfPlacement, SmpteSmfSourceError> {
+        self.verified_preview(bytes).map(|(_, placement)| placement)
+    }
+
+    /// Read the exact original once and project its native records from the
+    /// selected clip's anchor, not the original import's proposed origin.
+    ///
+    /// # Errors
+    /// Any original-byte or native metadata mismatch, or unrepresentable plan.
+    pub fn verified_event_plan_at<'a>(
+        &self,
+        bytes: &'a [u8],
+        origin: MediaTimeValue,
+    ) -> Result<NativeSmfEventPlan<'a>, SmpteSmfSourceError> {
+        self.verified_preview(bytes)?
+            .0
+            .absolute_event_plan(
+                NativeSmfSelection::Synchronous,
+                origin,
+                PROJECT_NATIVE_SMF_LIMITS.events,
+            )
+            .map_err(SmpteSmfSourceError::Preview)
+    }
+
+    fn verified_preview<'a>(
+        &self,
+        bytes: &'a [u8],
+    ) -> Result<(NativeSmfPreview<'a>, NativeSmfPlacement), SmpteSmfSourceError> {
         if bytes.len() > MAX_NATIVE_SMF_IMPORT_BYTES {
             return Err(SmpteSmfSourceError::OriginalTooLarge);
         }
@@ -262,7 +289,7 @@ impl SmpteSmfSourceRef {
         {
             return Err(SmpteSmfSourceError::MetadataMismatch);
         }
-        Ok(placement)
+        Ok((source, placement))
     }
 
     pub(super) fn placement_at(
