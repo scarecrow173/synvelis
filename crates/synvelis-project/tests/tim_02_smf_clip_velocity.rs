@@ -256,3 +256,94 @@ fn forged_v24_velocity_edits_never_replace_a_live_project() {
         assert!(owner.matches(&c));
     }
 }
+
+#[test]
+fn v23_candidate_reopens_without_rewriting_bytes_and_refuses_v24_payload_disguised_as_v23() {
+    use synvelis_project::variant::{
+        BranchContentRef, BranchContentStore, BranchRevision, DirectoryBranchContentStore,
+        VariantError, VariantScope, decode_candidate, scope_digest,
+    };
+
+    let (mut c, clip_id, note) = fixture();
+    let scope = VariantScope::MidiClip { clip: clip_id };
+    let initial = c.live().clone();
+    let raw = serde_json::to_vec(&initial).unwrap();
+    // v23 candidates used the same JSON, with no serialized empty overlay.
+    assert!(
+        serde_json::from_slice::<Value>(&raw)
+            .unwrap()
+            .get("smf_clip_note_velocities")
+            .is_none()
+    );
+    let hash = ContentDigest::sha256(&raw);
+    let scope_at_fork = scope_digest(&initial, &scope).unwrap();
+    let folder = std::env::temp_dir().join(format!(
+        "synvelis-v23-candidate-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos(),
+    ));
+    let capture = |payload_digest, schema_version| BranchContentRef::Captured {
+        revision: BranchRevision::new(7),
+        payload_digest,
+        scope_digest: scope_at_fork,
+        schema_version,
+    };
+    DirectoryBranchContentStore::new(&folder)
+        .put(&hash, &raw)
+        .unwrap();
+
+    let mut reopened = DirectoryBranchContentStore::new(folder);
+    let original_path = std::fs::read_dir(reopened.root())
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let candidate = decode_candidate(&reopened, &capture(hash, 23)).unwrap();
+    assert_eq!(candidate, initial);
+    assert_eq!(scope_digest(&candidate, &scope).unwrap(), scope_at_fork);
+    assert_eq!(reopened.get(&hash).unwrap(), Some(raw.clone()));
+
+    for version in [22, 25] {
+        assert!(matches!(
+            decode_candidate(&reopened, &capture(hash, version)),
+            Err(VariantError::CandidateUnavailable { .. })
+        ));
+    }
+    let missing = ContentDigest::sha256(b"missing");
+    assert!(matches!(
+        decode_candidate(&reopened, &capture(missing, 23)),
+        Err(VariantError::CandidateUnavailable { .. })
+    ));
+    apply(
+        &mut c,
+        ProjectOp::SetSmfClipNoteVelocity {
+            clip_id,
+            target: note,
+            velocity: 121,
+        },
+    )
+    .unwrap();
+    let authored = serde_json::to_vec(c.live()).unwrap();
+    let authored_hash = ContentDigest::sha256(&authored);
+    reopened.put(&authored_hash, &authored).unwrap();
+    assert!(matches!(
+        decode_candidate(&reopened, &capture(authored_hash, 23)),
+        Err(VariantError::CandidateUnavailable { detail })
+            if detail.contains("SMF clip note velocity edits require schema v24")
+    ));
+    let current = decode_candidate(&reopened, &capture(authored_hash, 24)).unwrap();
+    assert_eq!(current, *c.live());
+    assert_eq!(reopened.get(&hash).unwrap(), Some(raw));
+
+    // Corrupt only this scratch fixture after proving ordinary reads did
+    // not rewrite it. Reject even if the filename is the original digest.
+    std::fs::write(original_path, b"corrupted bytes").unwrap();
+    assert!(matches!(
+        decode_candidate(&reopened, &capture(hash, 23)),
+        Err(VariantError::CandidateUnavailable { detail }) if detail.contains("payload digest mismatch")
+    ));
+}

@@ -48,7 +48,9 @@ pub(crate) fn encode_candidate(project: &crate::Project) -> Result<Vec<u8>, Vari
 ///
 /// # Errors
 /// [`VariantError::CandidateUnavailable`] on missing bytes, digest
-/// mismatch, undecodable payload, or schema-version drift.
+/// mismatch, undecodable payload, or unsupported schema. A v23 candidate
+/// may be read through the v23 → v24 snapshot migration; the original
+/// content hash and the reference are not rewritten.
 pub fn decode_candidate(
     store: &dyn BranchContentStore,
     reference: &BranchContentRef,
@@ -64,11 +66,15 @@ pub fn decode_candidate(
             detail: "branch content is not a captured payload".into(),
         });
     };
-    if *schema_version != crate::store::SCHEMA_VERSION {
+    let current = crate::store::SCHEMA_VERSION;
+    // This one migration adds an optional clip-local overlay without
+    // changing an existing candidate's IDs, scope or effective values.
+    // Do not automatically accept other historical/future schemas.
+    let legacy_identity_migration = (*schema_version, current) == (23, 24);
+    if *schema_version != current && !legacy_identity_migration {
         return Err(VariantError::CandidateUnavailable {
             detail: format!(
-                "candidate schema {schema_version} != current {}",
-                crate::store::SCHEMA_VERSION
+                "candidate schema {schema_version} not supported with current {current}"
             ),
         });
     }
@@ -86,6 +92,15 @@ pub fn decode_candidate(
         serde_json::from_slice(&bytes).map_err(|e| VariantError::CandidateUnavailable {
             detail: format!("candidate decode: {e}"),
         })?;
+    let project = if legacy_identity_migration {
+        crate::migration::migrate_to_current(*schema_version, project).map_err(|error| {
+            VariantError::CandidateUnavailable {
+                detail: format!("candidate schema {schema_version} migration: {error}"),
+            }
+        })?
+    } else {
+        project
+    };
     project.validate_references()?;
     Ok(project)
 }
