@@ -24,12 +24,20 @@ pub(crate) struct SmpteBundleRead {
     pub blobs: Arc<dyn ProjectBlobStore>,
 }
 
+/// Current App verification envelope, not a hardware/ledger capacity claim.
+/// Two is the smallest complete multi-source slice: source ordering, a
+/// failed peer and shared-channel rejection all have two-source oracles.
+/// General polyphony and processing-budget expansion are separate work.
+pub(crate) const MAX_ABSOLUTE_CLIPS_PER_INSTRUMENT: usize = 2;
+
 /// An absolute clip is outside the finite note-only App routing contract.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SmpteUnsupported {
-    /// More than one absolute clip would share the same instrument ledger.
+    /// The number of absolute clips on one instrument exceeds the finite limit.
     MultipleAbsoluteClips,
+    /// The instrument's two absolute clips share at least one MIDI channel.
+    SharedAbsoluteChannels,
     /// Absolute and metrical streams share at least one MIDI channel on
     /// this instrument, including a channel used only by a controller.
     MixedMetricalAndAbsolute,
@@ -58,6 +66,12 @@ pub enum SmpteClipDelivery {
     ReadBackFailed,
     /// Transport compilation refused damaged or unrepresentable input.
     Invalid(String),
+    /// A peer absolute clip on this instrument was refused. Neither
+    /// absolute clip was admitted to the new instrument plan.
+    PeerRefused {
+        /// The first peer that failed in stable clip order.
+        peer: ClipId,
+    },
     /// The existing surface accepted a transport plan; not endpoint delivery.
     Staged(ProcessorId),
     /// The surface is missing, stale or refused staging.
@@ -78,6 +92,7 @@ impl SmpteClipDelivery {
             Self::Unsupported(_) => "unsupported",
             Self::ReadBackFailed => "readback-failed",
             Self::Invalid(_) => "invalid",
+            Self::PeerRefused { .. } => "peer-refused",
             Self::Staged(_) => "staged-notes",
             Self::Failed { .. } => "stage-failed",
         }
@@ -173,20 +188,20 @@ pub(crate) fn prepare(
         };
         assignments.entry(processor).or_default().push(clip_id);
     }
-    for (processor, clips) in assignments {
-        let multiple = clips.len() > 1;
+    for (processor, mut clips) in assignments {
+        clips.sort_unstable();
+        let result = compile_group(project, &clips, bundle, hz).and_then(|events| {
+            compose_absolute_group(per_node.entry(processor), events).map_err(GroupRefusal::All)
+        });
+        let pending = result.is_ok();
         for clip_id in clips {
-            let result = if multiple {
-                Err(SmpteClipDelivery::Unsupported(
-                    SmpteUnsupported::MultipleAbsoluteClips,
-                ))
-            } else {
-                compile(project, clip_id, bundle, hz)
-                    .and_then(|events| compose_note_clip(per_node.entry(processor), events))
-            };
-            let (delivery, pending) = match result {
-                Ok(()) => (SmpteClipDelivery::NotReconciled, true),
-                Err(reason) => (reason, false),
+            let delivery = match &result {
+                Ok(()) => SmpteClipDelivery::NotReconciled,
+                Err(GroupRefusal::All(reason)) => reason.clone(),
+                Err(GroupRefusal::Member { clip, reason }) if *clip == clip_id => reason.clone(),
+                Err(GroupRefusal::Member { clip, .. }) => {
+                    SmpteClipDelivery::PeerRefused { peer: *clip }
+                }
             };
             evidence.push((
                 SmpteClipEvidence {
@@ -203,6 +218,56 @@ pub(crate) fn prepare(
     PreparedSmpteDelivery(evidence)
 }
 
+enum GroupRefusal {
+    All(SmpteClipDelivery),
+    Member {
+        clip: ClipId,
+        reason: SmpteClipDelivery,
+    },
+}
+
+// Prepare the instrument's complete bounded cohort before exposing any of it
+// to the PPQN plan map. A failure cannot leave a partially edited plan. The
+// caller supplies ascending clip identity, and each stream remains in its
+// native (tick, track, ordinal) order.
+fn compile_group(
+    project: &Project,
+    clips: &[ClipId],
+    bundle: Option<&SmpteBundleRead>,
+    hz: u32,
+) -> Result<Vec<(i64, MidiEvent)>, GroupRefusal> {
+    if clips.len() > MAX_ABSOLUTE_CLIPS_PER_INSTRUMENT {
+        return Err(GroupRefusal::All(SmpteClipDelivery::Unsupported(
+            SmpteUnsupported::MultipleAbsoluteClips,
+        )));
+    }
+    let bundle = bundle.ok_or(GroupRefusal::All(SmpteClipDelivery::BundleUnavailable))?;
+    let mut combined = Vec::new();
+    let mut channels = 0;
+    for &clip in clips {
+        let events = compile(project, clip, bundle, hz)
+            .map_err(|reason| GroupRefusal::Member { clip, reason })?;
+        let used = used_channels(&events);
+        if channels & used != 0 {
+            return Err(GroupRefusal::All(SmpteClipDelivery::Unsupported(
+                SmpteUnsupported::SharedAbsoluteChannels,
+            )));
+        }
+        channels |= used;
+        if combined.is_empty() {
+            combined = events;
+        } else {
+            combined.try_reserve_exact(events.len()).map_err(|_| {
+                GroupRefusal::All(SmpteClipDelivery::Invalid(
+                    "unable to allocate combined absolute MIDI stream".into(),
+                ))
+            })?;
+            combined.extend(events);
+        }
+    }
+    Ok(combined)
+}
+
 // Only channel-separated authored streams may share the same note ledger.
 // Include every compiled event, not only notes: a controller-chase or a
 // clip-terminal CC123 also owns its channel, even without a note at that frame.
@@ -213,11 +278,11 @@ fn used_channels(events: &[(i64, MidiEvent)]) -> u16 {
 }
 
 // On a shared node, retain every existing PPQN position and its relative
-// order. Append the native-ordered SMPTE events, so the existing dispatch
-// assigner and plan sort use (frame, insertion sequence) and PPQN comes
-// before SMPTE at equal authored frames. Transport discontinuity synthesis
+// order. Append the prepared SMPTE cohort so dispatch's (frame, insertion
+// sequence) sorts equal authored frames as PPQN -> ascending absolute clip
+// identity -> each clip's native order. Transport discontinuity synthesis
 // (release/chase/panic) is unchanged and is not an authored event tie.
-fn compose_note_clip(
+fn compose_absolute_group(
     entry: Entry<'_, ProcessorId, Vec<(i64, MidiEvent)>>,
     absolute: Vec<(i64, MidiEvent)>,
 ) -> Result<(), SmpteClipDelivery> {
@@ -244,10 +309,9 @@ fn compose_note_clip(
 fn compile(
     project: &Project,
     clip_id: ClipId,
-    binding: Option<&SmpteBundleRead>,
+    binding: &SmpteBundleRead,
     hz: u32,
 ) -> Result<Vec<(i64, MidiEvent)>, SmpteClipDelivery> {
-    let binding = binding.ok_or(SmpteClipDelivery::BundleUnavailable)?;
     let source = project
         .smpte_smf_clips
         .get(&clip_id)
@@ -271,6 +335,7 @@ fn compile(
             ordinal,
             reason: NoteRefusal::UnsupportedMessage,
         } => SmpteClipDelivery::Unsupported(SmpteUnsupported::NonNoteRecord { track, ordinal }),
+        SmptePlaybackError::Original(error) => SmpteClipDelivery::Invalid(error.to_string()),
         other => SmpteClipDelivery::Invalid(other.to_string()),
     })
 }
