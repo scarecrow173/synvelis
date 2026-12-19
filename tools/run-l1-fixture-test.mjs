@@ -6,10 +6,10 @@
 // `cargo build -p synvelis-plugin-test-l1-runner` invocation and pass the
 // paths to the tests through the explicit environment contract.
 import { createHash } from "node:crypto";
-import { readFileSync, statSync } from "node:fs";
+import { readFileSync, rmSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { build, fixturePath, lockedRevision, run } from "./run-tim04.mjs";
+import { build, copyArtifactsPrivate, fixturePath, lockedRevision, run, sha256File } from "./run-tim04.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const runnerPackage = "synvelis-plugin-test-l1-runner";
@@ -37,9 +37,11 @@ export function runL1Test(testArgs, {
   readLock = () => readFileSync(resolve(root, "Cargo.lock"), "utf8"),
   buildRunner = build,
   isFile = (path) => statSync(path).isFile(),
+  copyArtifacts = copyArtifactsPrivate,
   runTest = run,
 } = {}) {
   if (!Array.isArray(testArgs) || testArgs.length === 0) throw new Error("expected cargo test arguments");
+  const privateDirs = [];
   const childEnv = { ...env };
   // Preserve every explicit override verbatim. Only missing variables are
   // filled, and only from the one locked build below — never from another
@@ -56,10 +58,21 @@ export function runL1Test(testArgs, {
       if (!isFile(artifact)) throw new Error("expected locked fixture file: " + artifact);
       for (const variable of variables) childEnv[variable] = artifact;
     }
-    for (const [targetName, variable] of missingRunners) {
-      const executable = runnerPath(messages, targetName);
-      if (!isFile(executable)) throw new Error("expected locked runner file: " + executable);
-      childEnv[variable] = executable;
+    if (missingRunners.length > 0) {
+      const resolved = new Map();
+      for (const [targetName, variable] of missingRunners) {
+        const executable = runnerPath(messages, targetName);
+        if (!isFile(executable)) throw new Error("expected locked runner file: " + executable);
+        resolved.set(variable, executable);
+      }
+      // Bin executables live at one conventional profile-root path per
+      // target name, which a different-feature build can overwrite while
+      // this build's fresh fingerprint still points at it. Hand the tests
+      // byte-verified private copies of the exact executables cargo
+      // attributed to this invocation instead.
+      const staged = copyArtifacts([...resolved.values()]);
+      privateDirs.push(staged.dir);
+      for (const [variable, executable] of resolved) childEnv[variable] = staged.copies.get(executable);
     }
     // Self-evidencing lane output: every resolved artifact is attributed
     // to the locked ruviform revision and its exact bytes. Hash failures
@@ -77,7 +90,15 @@ export function runL1Test(testArgs, {
       }
     }
   }
-  return runTest(["test", "--locked", ...testArgs], childEnv);
+  try {
+    return runTest(["test", "--locked", ...testArgs], childEnv);
+  } finally {
+    for (const dir of privateDirs) {
+      try {
+        rmSync(dir, { recursive: true, force: true });
+      } catch { /* a still-running child may lock the copy; the temp OS reaps it */ }
+    }
+  }
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

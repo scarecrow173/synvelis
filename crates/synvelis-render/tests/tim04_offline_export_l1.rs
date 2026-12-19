@@ -223,39 +223,12 @@ fn ruviform_revision() -> String {
         .expect("resolve ruviform revision from Cargo.lock")
 }
 
-fn depinfo_path(path: &Path) -> PathBuf {
-    let depinfo = path.with_extension("d");
-    let Some(file_name) = depinfo.file_name().and_then(|name| name.to_str()) else {
-        return depinfo;
-    };
-    let Some(unprefixed) = file_name.strip_prefix("lib") else {
-        return depinfo;
-    };
-    depinfo.with_file_name(unprefixed)
-}
-
-fn depinfo_proves_locked_ruviform(path: &Path, format: Format, revision: &str) -> bool {
-    let Ok(depinfo) = fs::read_to_string(depinfo_path(path)) else {
-        return false;
-    };
-    let normalized = depinfo.replace('\\', "/");
-    let crate_dir = match format {
-        Format::Vst3 => "ruviform-plugin-test-vst3",
-        Format::Clap => "ruviform-plugin-test-clap",
-    };
-    let source = format!("/crates/{crate_dir}/src/lib.rs");
-    let segments: Vec<_> = normalized.split('/').collect();
-    let locked_checkout = segments.windows(4).any(|window| {
-        window[0] == "checkouts"
-            && window[1].starts_with("ruviform-")
-            && window[2].len() >= 7
-            && revision.starts_with(window[2])
-            && window[3] == "crates"
-    });
-    locked_checkout && normalized.contains(&source)
-}
-
 fn resolve_artifact(format: Format) -> PathBuf {
+    // Resolution input is the explicit environment only — the canonical
+    // lane (`mise run test-tim04-offline-export-l1`) passes the compiler-artifact path of
+    // the locked fixture build. No target-layout scan, sort-order or
+    // hashed-name candidate, or profile-root copy may substitute: without
+    // the environment the harness fails closed and names the lane.
     if let Some(path) = env::var_os(format.artifact_env()) {
         let path = PathBuf::from(path);
         assert!(
@@ -267,56 +240,30 @@ fn resolve_artifact(format: Format) -> PathBuf {
         );
         return path;
     }
-    let exe = env::current_exe().expect("current_exe");
-    let deps = exe
-        .parent()
-        .expect("test executable lives in target deps")
-        .to_path_buf();
-    let revision = ruviform_revision();
-    let stem = format!("{}{}-", env::consts::DLL_PREFIX, format.artifact_file());
-    let suffix = env::consts::DLL_SUFFIX;
-    let mut matches: Vec<PathBuf> = fs::read_dir(&deps)
-        .unwrap()
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| {
-            path.file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| name.starts_with(&stem) && name.ends_with(suffix))
-        })
-        .collect();
-    matches.sort();
-    for candidate in &matches {
-        if depinfo_proves_locked_ruviform(candidate, format, &revision) {
-            return candidate.clone();
-        }
-    }
     panic!(
-        "no {} cdylib proven by dep-info to come from locked ruviform rev {}; checked {matches:?}",
+        "{} artifact environment {} is unset — run `mise run test-tim04-offline-export-l1`, which passes the compiler-artifact path of the locked fixture build",
         format.label(),
-        revision
+        format.artifact_env()
     );
 }
 
 fn runner_program() -> PathBuf {
+    // Resolution input is the explicit environment or the compile-time
+    // `CARGO_BIN_EXE` artifact path cargo binds to this test unit — never
+    // a conventionally constructed profile-root path, which could adopt
+    // bytes no current build unit produced. Without either, the harness
+    // fails closed and names the canonical lane.
     let path = env::var_os("SYNVELIS_TIM04_RUNNER")
         .map(PathBuf::from)
         .or_else(|| option_env!("CARGO_BIN_EXE_tim04-l1-plugin-runner").map(PathBuf::from))
         .unwrap_or_else(|| {
-            env::current_exe()
-                .expect("current_exe")
-                .parent()
-                .and_then(Path::parent)
-                .expect("test executable lives under target/<profile>/deps")
-                .join(if cfg!(windows) {
-                    "tim04-l1-plugin-runner.exe"
-                } else {
-                    "tim04-l1-plugin-runner"
-                })
+            panic!(
+                "SYNVELIS_TIM04_RUNNER is not set — run `mise run test-tim04-offline-export-l1`, which passes the compiler-artifact executable of the tim04-l1-plugin-runner built in the same locked invocation"
+            )
         });
     assert!(
         path.is_file(),
-        "TIM-04 L1 runner missing at {}; cargo must build the explicit bin target",
+        "TIM-04 L1 runner missing at {}; the canonical lane passes the compiler-artifact executable of the locked build",
         path.display()
     );
     path

@@ -50,6 +50,14 @@ function messages() {
   return [fixture("vst3").message, fixture("clap").message, runner("vst3").message, runner("clap").message];
 }
 
+function fakeCopy(paths) {
+  return { dir: "/private", copies: new Map(paths.map((p) => [p, "/private/" + p.split(/[\/]/).pop()])) };
+}
+
+function privateExe(format) {
+  return "/private/" + runner(format).exe.split(/[\/]/).pop();
+}
+
 function files() {
   return [
     fixture("vst3").artifact, fixture("clap").artifact,
@@ -68,6 +76,7 @@ test("one locked build supplies both fixtures and both runners", () => {
       return messages();
     },
     isFile: (path) => files().includes(path),
+    copyArtifacts: fakeCopy,
     runTest: (args, childEnv) => {
       calls.push(args, childEnv);
     },
@@ -83,8 +92,8 @@ test("one locked build supplies both fixtures and both runners", () => {
       RUVIFORM_PLUGIN_DOCK_TEST_CLAP: fixture("clap").artifact,
       SYNVELIS_TIM03_REAL_ABI_CLAP: fixture("clap").artifact,
       SYNVELIS_PLUGIN_REGISTRY_CLAP: fixture("clap").artifact,
-      SYNVELIS_TIM03_L1_VST3_RUNNER: runner("vst3").exe,
-      SYNVELIS_TIM03_L1_CLAP_RUNNER: runner("clap").exe,
+      SYNVELIS_TIM03_L1_VST3_RUNNER: privateExe("vst3"),
+      SYNVELIS_TIM03_L1_CLAP_RUNNER: privateExe("clap"),
     },
   ]);
   assert.deepEqual(env, { CUSTOM: "keep" });
@@ -120,6 +129,7 @@ test("no test subprocess is launched for ambiguous or missing artifacts", () => 
       readLock: () => lock,
       buildRunner: () => msgs,
       isFile: () => true,
+      copyArtifacts: fakeCopy,
       runTest: () => { called = true; },
     }), /expected exactly one locked/u);
     assert.equal(called, false);

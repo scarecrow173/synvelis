@@ -18,7 +18,6 @@ use ruviform_plugin_core::{
     BusDescriptor, BusDirection, BusRole, ParamFlags, ParamId, ParamInfo, PluginDescriptor,
     PluginFactory, ProcessConfig,
 };
-use ruviform_plugin_dock_test::artifact::resolve_artifact_named;
 use ruviform_plugin_dock_test::jsonl::repo_sha;
 use ruviform_plugin_dock_test::sha256_hex;
 use ruviform_plugin_host::{
@@ -90,18 +89,25 @@ struct ArtifactProbe {
     expected_descriptors: usize,
 }
 
-fn lib_name(stem: &str) -> String {
-    format!(
-        "{}{}{}",
-        env::consts::DLL_PREFIX,
-        stem,
-        env::consts::DLL_SUFFIX
-    )
-}
-
+/// Resolution input is the explicit environment path only. Without it
+/// the harness fails closed and names the canonical mise lane: no
+/// target-layout scan, no mtime or sort ordering, and no profile-root or
+/// `deps/` candidate may substitute for the locked compiler-artifact path
+/// the lane passes.
 fn resolve_fixture(explicit: Option<&Path>, stem: &str) -> Result<PathBuf, String> {
-    let name = lib_name(stem);
-    resolve_artifact_named(explicit, &name)
+    let Some(path) = explicit else {
+        return Err(format!(
+            "{stem} fixture artifact environment is unset — run the canonical mise lane (for example `mise run test-tim03-l1` or `mise run test-pc-c4-l1`), which passes the compiler-artifact path of the locked fixture build"
+        ));
+    };
+    if path.is_file() {
+        Ok(path.to_path_buf())
+    } else {
+        Err(format!(
+            "explicit {stem} fixture artifact is not a file: {}",
+            path.display()
+        ))
+    }
 }
 
 fn artifact_probe(

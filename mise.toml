@@ -460,7 +460,7 @@ run = "cargo clippy -p synvelis-app --all-targets --features webview -- -D warni
 
 [tasks.test-app-webview]
 description = "synvelis-app webview feature テスト"
-run = "cargo test -p synvelis-app --features webview"
+run = "node tools/run-fixture-test.mjs app --features webview"
 
 # synvelis-app `native` feature lane (SV-GPUI-01)。GPUI backend を
 # 引くため headless 既定 lane と分離する。build jobs はタスク制約に
@@ -532,7 +532,7 @@ run = "cargo clippy -p synvelis-app --all-targets --features uitest -- -D warnin
 
 [tasks.test-app-uitest]
 description = "synvelis-app uitest feature テスト(headless rvf.uitest.v1 seam)"
-run = "cargo test -p synvelis-app --features uitest"
+run = "node tools/run-fixture-test.mjs app --features uitest"
 
 [tasks.build-app-uitest]
 description = "synvelis-app uitest feature bin ビルド(rvf.uitest.v1 seam 付き実窓)"

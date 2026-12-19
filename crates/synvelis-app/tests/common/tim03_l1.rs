@@ -2,14 +2,15 @@
 //! integration tests.
 //!
 //! These helpers preserve the PR #668/#672 artifact contract: explicit
-//! fixture/runner environment overrides win verbatim. Without an explicit
-//! path the only in-process fallback is upstream's current-executable-unit
-//! lookup — never an mtime scan, a profile-root copy, or a sibling of a
-//! previously staged runner. The canonical mise lanes pass the exact
-//! compiler-artifact paths of one locked build graph, the fixture is
-//! staged beside the runner as a byte-verified copy of the resolved
-//! artifact, and a copy that cannot be verified fails closed. They are
-//! test harness code only; no production behavior lives here.
+//! fixture/runner environment paths are the only resolution input. There
+//! is no target-layout scan, no mtime or sort-order ordering, no
+//! profile-root or `deps/` candidate, and no sibling of a previously
+//! staged runner: without the explicit environment the harness fails
+//! closed and names the canonical mise lane. The canonical mise lanes
+//! pass the exact compiler-artifact paths of one locked build graph, the
+//! fixture is staged beside the runner as a byte-verified copy of the
+//! resolved artifact, and a copy that cannot be verified fails closed.
+//! They are test harness code only; no production behavior lives here.
 
 use std::env;
 use std::ffi::OsString;
@@ -23,7 +24,6 @@ use ruviform_audio_plugin_bridge::DispatchStage;
 use ruviform_media_core::TimeBase;
 use ruviform_plugin_clap::host::ClapLibrary;
 use ruviform_plugin_core::{ParamFlags, ParamId, ParamInfo, PluginDescriptor};
-use ruviform_plugin_dock_test::artifact::resolve_artifact_named;
 use ruviform_plugin_dock_test::sha256_hex;
 use ruviform_plugin_vst3::host::Vst3Library;
 use serde_json::json;
@@ -106,9 +106,27 @@ pub fn lib_name(stem: &str) -> String {
     )
 }
 
+/// Resolution input is the explicit environment path only. Without it
+/// the harness fails closed and names the canonical mise lane: no
+/// target-layout scan, no mtime or sort ordering, no profile-root or
+/// `deps/` candidate may ever substitute for the locked compiler-artifact
+/// path the lane passes.
 pub fn resolve_fixture(explicit: Option<&Path>, stem: &str) -> Result<PathBuf, String> {
-    let name = lib_name(stem);
-    resolve_artifact_named(explicit, &name)
+    let Some(path) = explicit else {
+        return Err(format!(
+            "{stem} fixture artifact environment is unset — run the canonical mise lane \
+             (for example `mise run test synvelis-app` or `mise run test-tim03-l1`), which passes \
+             the compiler-artifact path of the locked fixture build"
+        ));
+    };
+    if path.is_file() {
+        Ok(path.to_path_buf())
+    } else {
+        Err(format!(
+            "explicit {stem} fixture artifact is not a file: {}",
+            path.display()
+        ))
+    }
 }
 
 pub fn probe_fixture(

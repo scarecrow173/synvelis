@@ -168,20 +168,6 @@ impl Format {
         }
     }
 
-    const fn crate_stem(self) -> &'static str {
-        match self {
-            Self::Vst3 => "ruviform_plugin_test_vst3",
-            Self::Clap => "ruviform_plugin_test_clap",
-        }
-    }
-
-    const fn crate_dir(self) -> &'static str {
-        match self {
-            Self::Vst3 => "ruviform-plugin-test-vst3",
-            Self::Clap => "ruviform-plugin-test-clap",
-        }
-    }
-
     const fn explicit_env(self) -> &'static str {
         match self {
             Self::Vst3 => "SYNVELIS_TIM04_TEST_VST3_PATH",
@@ -216,88 +202,23 @@ fn artifact_from_path(path: PathBuf) -> Result<Artifact, String> {
     Ok(Artifact { path, sha256 })
 }
 
-fn depinfo_path(path: &Path) -> PathBuf {
-    let depinfo = path.with_extension("d");
-    let Some(file_name) = depinfo.file_name().and_then(|name| name.to_str()) else {
-        return depinfo;
-    };
-    let Some(unprefixed) = file_name.strip_prefix("lib") else {
-        return depinfo;
-    };
-    depinfo.with_file_name(unprefixed)
-}
-
-fn depinfo_proves_locked_ruviform(path: &Path, format: Format, revision: &str) -> bool {
-    let Ok(depinfo) = fs::read_to_string(depinfo_path(path)) else {
-        return false;
-    };
-    let normalized = depinfo.replace('\\', "/");
-    let source = format!("/crates/{}/src/lib.rs", format.crate_dir());
-    let segments: Vec<_> = normalized.split('/').collect();
-    let locked_checkout = segments.windows(4).any(|window| {
-        window[0] == "checkouts"
-            && window[1].starts_with("ruviform-")
-            && window[2].len() >= 7
-            && revision.starts_with(window[2])
-            && window[3] == "crates"
-    });
-    locked_checkout && normalized.contains(&source)
-}
-
 fn resolve_artifact(format: Format) -> Result<Artifact, String> {
+    // Resolution input is the explicit environment only — the canonical
+    // lane (`mise run test-tim04-real-abi`) passes the compiler-artifact
+    // path of the locked fixture build. No target-layout scan, sort-order
+    // candidate, or profile-root copy may substitute: without the
+    // environment, resolution fails closed and names the lane.
     for variable in [format.explicit_env(), format.upstream_env()] {
         if let Some(path) = env::var_os(variable).filter(|value| !value.is_empty()) {
             return artifact_from_path(PathBuf::from(path))
                 .map_err(|error| format!("{variable}: {error}"));
         }
     }
-
-    let executable = env::current_exe().map_err(|error| format!("current_exe: {error}"))?;
-    let deps_dir = executable
-        .parent()
-        .ok_or_else(|| format!("test executable has no parent: {}", executable.display()))?;
-    let revision = ruviform_revision()
-        .ok_or_else(|| "failed to resolve ruviform revision from Cargo.lock".to_owned())?;
-    let library_name = format!(
-        "{}{}{}",
-        env::consts::DLL_PREFIX,
-        format.crate_stem(),
-        env::consts::DLL_SUFFIX
-    );
-    let mut candidates = vec![deps_dir.join(&library_name)];
-    if let Some(profile_dir) = deps_dir.parent() {
-        candidates.push(profile_dir.join(&library_name));
-    }
-
-    let stem_prefix = format!("{}{}", env::consts::DLL_PREFIX, format.crate_stem());
-    let suffix = env::consts::DLL_SUFFIX.to_owned();
-    let mut hashed = Vec::new();
-    if let Ok(entries) = fs::read_dir(deps_dir) {
-        for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if name.starts_with(&stem_prefix) && name.ends_with(&suffix) {
-                hashed.push(entry.path());
-            }
-        }
-    }
-    hashed.sort();
-    candidates.extend(hashed);
-
-    for candidate in &candidates {
-        if candidate.is_file() && depinfo_proves_locked_ruviform(candidate, format, &revision) {
-            return artifact_from_path(candidate.clone());
-        }
-    }
-
     Err(format!(
-        "no {} cdylib proven by dep-info to come from locked ruviform rev {}; checked {}",
+        "{} artifact environment is unset — run `mise run test-tim04-real-abi`, which passes          the compiler-artifact path of the locked fixture build ({} or {})",
         format.label(),
-        revision,
-        candidates
-            .iter()
-            .map(|path| path.display().to_string())
-            .collect::<Vec<_>>()
-            .join(", "),
+        format.explicit_env(),
+        format.upstream_env(),
     ))
 }
 
@@ -925,69 +846,9 @@ fn record_endpoint_gap(fixture: &LoadedFixture, plugin: &RunningPlugin) {
 
 // ── Artifact and capability matrix cases ─────────────────────────
 
-fn assert_depinfo_provenance_filter() {
-    assert_eq!(
-        depinfo_path(Path::new("target/libruviform_plugin_test_vst3.so")),
-        Path::new("target/ruviform_plugin_test_vst3.d")
-    );
-    assert_eq!(
-        depinfo_path(Path::new("target/ruviform_plugin_test_vst3.dll")),
-        Path::new("target/ruviform_plugin_test_vst3.d")
-    );
-
-    let probe_root = temp_store_root("artifact-depinfo");
-    if probe_root.exists() {
-        fs::remove_dir_all(&probe_root).unwrap();
-    }
-    fs::create_dir_all(&probe_root).unwrap();
-    let probe_artifact = probe_root.join("ruviform_plugin_test_vst3.dll");
-    fs::write(&probe_artifact, b"probe").unwrap();
-    let probe_depinfo = probe_artifact.with_extension("d");
-    let probe_revision = "abcdef1234567890";
-    fs::write(
-        &probe_depinfo,
-        r"target: C:\Users\probe\.cargo\git\checkouts\ruviform-deadbeef\abcdef1\crates\ruviform-plugin-test-vst3\src\lib.rs",
-    )
-    .unwrap();
-    assert!(depinfo_proves_locked_ruviform(
-        &probe_artifact,
-        Format::Vst3,
-        probe_revision
-    ));
-    fs::write(
-        &probe_depinfo,
-        r"target: C:\Users\probe\.cargo\git\checkouts\ruviform-deadbeef\0000000\crates\ruviform-plugin-test-vst3\src\lib.rs",
-    )
-    .unwrap();
-    assert!(!depinfo_proves_locked_ruviform(
-        &probe_artifact,
-        Format::Vst3,
-        probe_revision
-    ));
-    fs::write(
-        &probe_depinfo,
-        r"target: G:\orca\workspaces\ruviform\rf253-midi-e2e\target\debug\deps\ruviform_plugin_test_vst3.d: crates\ruviform-plugin-test-vst3\src\lib.rs",
-    )
-    .unwrap();
-    assert!(!depinfo_proves_locked_ruviform(
-        &probe_artifact,
-        Format::Vst3,
-        probe_revision
-    ));
-    fs::remove_file(&probe_depinfo).unwrap();
-    assert!(!depinfo_proves_locked_ruviform(
-        &probe_artifact,
-        Format::Vst3,
-        probe_revision
-    ));
-    fs::remove_dir_all(&probe_root).unwrap();
-}
-
 #[test]
 #[ignore = "artifact-dependent real ABI lane: requires prebuilt fixture artifacts (run `mise run test-tim04-real-abi`)"]
 fn artifact_resolution_and_scan_surface_fail_closed() {
-    assert_depinfo_provenance_filter();
-
     for format in Format::ALL {
         let artifact = match resolve_artifact(format) {
             Ok(artifact) => artifact,
