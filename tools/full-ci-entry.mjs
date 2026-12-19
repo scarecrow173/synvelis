@@ -14,23 +14,44 @@ const neutral = (raw) => ({ ...raw, conclusion: "neutral" });
 
 export function proofReader(repo, requestPage) {
   const observations = [];
+  function identity(raw, branch) {
+    if (raw.head_repository?.full_name !== repo || raw.head_repository.fork === true ||
+        raw.head_branch !== branch || raw.path?.split("@")[0] !== PATH ||
+        raw.status !== "completed" || !SHA.test(raw.head_sha ?? "")) {
+      throw new Error("Full CI row has no trusted repository, ref, workflow or SHA");
+    }
+    return { id: raw.id, attempt: raw.run_attempt, sha: raw.head_sha, branch, conclusion: raw.conclusion };
+  }
+  const reason = (error) => String(error.message).split("\n")[0];
+  const observe = (raw, outcome, reasons) => observations.push({
+    id: raw.id, attempt: raw.run_attempt, sha: raw.head_sha, outcome, reasons,
+  });
   return {
     observations,
     async verify(raw, branch) {
       let verdict;
       try {
-        if (raw.head_repository?.full_name !== repo || raw.head_repository.fork === true ||
-            raw.head_branch !== branch || raw.path?.split("@")[0] !== PATH ||
-            !needsProof(raw) || !SHA.test(raw.head_sha ?? "")) {
-          throw new Error("Full CI row has no trusted repository, ref, workflow or SHA");
-        }
-        const run = { id: raw.id, attempt: raw.run_attempt, sha: raw.head_sha, branch, conclusion: raw.conclusion };
+        if (!needsProof(raw)) throw new Error("Full CI row has no admissible proof conclusion");
+        const run = identity(raw, branch);
         verdict = assessFullCiRun(run, await readFullCiAttempt(requestPage, repo, run));
       } catch (error) {
-        verdict = { outcome: "unknown", reasons: [String(error.message).split("\n")[0]], jobs: [] };
+        verdict = { outcome: "unknown", reasons: [reason(error)], jobs: [] };
       }
-      observations.push({ id: raw.id, attempt: raw.run_attempt, sha: raw.head_sha, outcome: verdict.outcome, reasons: verdict.reasons });
+      observe(raw, verdict.outcome, verdict.reasons);
       return verdict;
+    },
+    async failureJobs(raw, branch) {
+      // Optional diagnostics for a native timeout/startup failure. The
+      // terminal result remains valid if its exact Jobs view is unavailable.
+      try {
+        const run = identity(raw, branch);
+        const jobs = await readFullCiAttempt(requestPage, repo, run, { allowPriorAttempts: false });
+        observe(raw, "failure-jobs-exact", []);
+        return jobs;
+      } catch (error) {
+        observe(raw, "failure-jobs-unavailable", [reason(error)]);
+        return [];
+      }
     },
   };
 }
@@ -107,9 +128,11 @@ export async function runTracker(shared, { payload, client, scope, reconcile, pr
   const normalized = new Map();
   const uncertified = new Set();
   const jobsById = new Map();
+  const nativeFailures = new Map();
   const legacyRecoveries = [];
   let inspected = 0;
   let failureAt;
+  let newestVerified;
 
   for (const { row, run } of sorted) {
     if (failureAt != null && run.updatedAt < failureAt) break;
@@ -123,12 +146,23 @@ export async function runTracker(shared, { payload, client, scope, reconcile, pr
       continue;
     }
     if (!needsProof(row)) {
-      if (shared.kindOfConclusion(row.conclusion) === "failure") failureAt = run.updatedAt;
+      if (shared.kindOfConclusion(row.conclusion) === "failure") {
+        nativeFailures.set(row.id, row);
+        failureAt = run.updatedAt;
+      }
       continue;
     }
+    // A strictly older raw green cannot outrank a verified newer one. Keep
+    // it neutral, not unknown: a retired Jobs response for that green cannot
+    // invalidate coverage already established by the newer positive proof.
+    // Still inspect negative runs and ambiguous ordering; the shared tracker
+    // retains ancestry, pending-run, and current-main checks.
+    if (row.conclusion === "success" && newestVerified &&
+        shared.compareRunOrder(newestVerified, refOf(run)) === "newer") continue;
     if (++inspected > MAX_PROOFS) throw new Error("Full CI proof budget exhausted; no Issue action taken");
     const verdict = await proof.verify(row, scope.branch);
     normalized.set(attemptKey(row), normalize(row, verdict));
+    if (verdict.outcome === "verified" && newestVerified == null) newestVerified = run;
     if (verdict.outcome === "unknown") uncertified.add(attemptKey(row));
     if (verdict.outcome === "legacy-success") {
       legacyRecoveries.push(run);
@@ -186,7 +220,12 @@ export async function runTracker(shared, { payload, client, scope, reconcile, pr
       ...client,
       async listOpenIssues() { return issues; },
       async getRunHistory() { return projectedHistory; },
-      async getRunJobs(id) { return jobsById.get(id) ?? client.getRunJobs(id); },
+      async getRunJobs(id) {
+        const native = nativeFailures.get(id);
+        if (native && !jobsById.has(id)) return await proof.failureJobs?.(native, scope.branch) ?? [];
+        // Never fall back to the shared client's unpinned latest Jobs view.
+        return jobsById.get(id) ?? [];
+      },
     },
     scope, reconcile,
   });

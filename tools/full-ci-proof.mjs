@@ -67,7 +67,7 @@ function verifyScope(rows, run, exactAttempt) {
   }
 }
 
-export async function readFullCiAttempt(requestPage, repo, run) {
+export async function readFullCiAttempt(requestPage, repo, run, { allowPriorAttempts = true } = {}) {
   if (!validId(run.id) || !validId(run.attempt) || !SHA_RE.test(run.sha ?? "")) {
     throw new Error("Full CI run has no usable identity");
   }
@@ -76,7 +76,7 @@ export async function readFullCiAttempt(requestPage, repo, run) {
   verifyScope(exact, run, true);
   if (!exact.length) throw new Error("Full CI attempt has no visible jobs");
   let result = exact;
-  if (run.attempt > 1 && (!FULL_CI_JOBS.every((name) => exact.some((j) => j.name === name)))) {
+  if (allowPriorAttempts && run.attempt > 1 && !FULL_CI_JOBS.every((name) => exact.some((j) => j.name === name))) {
     const all = await readJobs(requestPage, path + "/jobs?filter=all");
     verifyScope(all, run, false);
     const current = new Map(all.filter((j) => j.run_attempt === run.attempt).map((j) => [j.name, j]));

@@ -177,3 +177,91 @@ test("missing coverage for a legacy-only problem cannot create a new failure Iss
   });
   assert.deepEqual(writes, []);
 });
+
+test("Tracker closes with the newest verified success without reading a long tail of older green attempts", async () => {
+  const problem = raw(2, other, "failure");
+  const green = Array.from({ length: 13 }, (_, i) => raw(i + 3));
+  const seen = [];
+  const { client, writes } = trackerClient([...green, problem], { issues: [marker(problem)] });
+  await runTracker(tracker, { payload: null, client, scope, reconcile: true,
+    proof: { async verify(row) { seen.push(row.id); return terminal("verified"); } },
+  });
+  assert.deepEqual(seen, [green.at(-1).id]);
+  assert.ok(writes.some((write) => write[0] === "close" && write[1] === 1110));
+});
+
+test("Tracker does not resurrect a covered failure because an older raw-green Jobs request is unavailable", async () => {
+  const problem = raw(2, other, "failure");
+  const retired = raw(3, other);
+  const current = raw(4);
+  const seen = [];
+  const { client, writes } = trackerClient([current, retired, problem]);
+  await runTracker(tracker, { payload: null, client, scope, reconcile: true,
+    proof: { async verify(row) {
+      seen.push(row.id);
+      return terminal(row === current ? "verified" : row === retired ? "unknown" : "failure");
+    } },
+  });
+  assert.deepEqual(seen, [current.id, problem.id]);
+  assert.deepEqual(writes, []);
+});
+
+test("Tracker keeps a native terminal failure summary without using Jobs from another attempt", async () => {
+  for (const conclusion of ["timed_out", "startup_failure"]) {
+    const failed = raw(4, sha, conclusion, { run_attempt: 2 });
+    const { client, writes } = trackerClient([failed]);
+    let broadCalls = 0;
+    client.getRunJobs = async () => {
+      broadCalls += 1;
+      return [{ name: "other-attempt-jobs", conclusion: "success", run_attempt: 3 }];
+    };
+    const paths = [];
+    const proof = proofReader(repo, async (path) => {
+      paths.push(path);
+      if (path.includes("/attempts/2/jobs")) {
+        return { total_count: 1, jobs: [{ id: 45, run_id: failed.id, run_attempt: 3, head_sha: sha,
+          name: "other-attempt-jobs", conclusion: "success", status: "completed", steps: [] }] };
+      }
+      assert.fail("must not read the latest attempt implicitly");
+    });
+    await runTracker(tracker, { payload: null, client, scope, reconcile: true, proof });
+    assert.equal(broadCalls, 0);
+    assert.equal(paths.length, 1);
+    const created = writes.find((write) => write[0] === "create");
+    assert.equal(tracker.parseMarker(created[2]).state.failure.conclusion, conclusion);
+    assert.doesNotMatch(created[2], /other-attempt-jobs/);
+  }
+});
+
+test("Tracker renders only verified exact-attempt Jobs for a native terminal failure", async () => {
+  const failed = raw(4, sha, "timed_out", { run_attempt: 2 });
+  const { client, writes } = trackerClient([failed]);
+  client.getRunJobs = async () => assert.fail("the generic Jobs API is not pinned to an attempt");
+  const proof = proofReader(repo, async (path) => {
+    if (path.includes("/attempts/2/jobs")) {
+      return { total_count: 1, jobs: [{ id: 45, run_id: failed.id, run_attempt: 2, head_sha: sha,
+        name: "rt-verify", conclusion: "timed_out", status: "completed", steps: [] }] };
+    }
+    assert.match(path, /actions\/runs\/4$/);
+    return failed;
+  });
+  await runTracker(tracker, { payload: null, client, scope, reconcile: true, proof });
+  const created = writes.find((write) => write[0] === "create");
+  assert.deepEqual(tracker.parseMarker(created[2]).state.failure.jobs, [
+    { name: "rt-verify", conclusion: "timed_out" },
+  ]);
+});
+
+test("Tracker still reports a real failure not covered by the verified success revision", async () => {
+  const problem = raw(2, other, "failure");
+  const olderGreen = raw(3, other);
+  const current = raw(4);
+  const { client, writes } = trackerClient([current, olderGreen, problem], {
+    compare: (base, head) => base === head ? "identical" : "diverged",
+  });
+  await runTracker(tracker, { payload: null, client, scope, reconcile: true,
+    proof: { async verify(row) { return terminal(row === current ? "verified" : "failure"); } },
+  });
+  const created = writes.find((write) => write[0] === "create");
+  assert.equal(tracker.parseMarker(created[2]).state.failure.sha, other);
+});
