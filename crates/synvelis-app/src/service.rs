@@ -52,6 +52,10 @@ pub const OPS: &[OpInfo] = &[
         summary: "open an existing project bundle at params.path",
     },
     OpInfo {
+        name: crate::ui_ops::native_smf_branch_surface::OP,
+        summary: "internal Arrangement MIDI branch dispatch; requires a live host action",
+    },
+    OpInfo {
         name: crate::picture_cut_surface::OP,
         summary: "consume one bound native Arrangement review action",
     },
@@ -775,6 +779,10 @@ impl Service for AppService {
         // typed terminal either way.
         let result = if op == "syn.library.action" {
             self.app.library_action_call(params)
+        } else if op == crate::ui_ops::native_smf_branch_surface::OP {
+            self.app
+                .call_native_branch(params, ctx.origin)
+                .map(CallOutcome::Result)
         } else if op == crate::picture_cut_surface::OP {
             self.app
                 .call_picture_cut(params, ctx.origin)
