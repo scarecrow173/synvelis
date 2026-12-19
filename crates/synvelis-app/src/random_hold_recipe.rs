@@ -166,7 +166,7 @@ impl SynvelisApp {
         }
     }
 
-    fn list_hold_recipes(&self, after: Option<&str>) -> Result<Value, ErrorBody> {
+    pub(crate) fn list_hold_recipes(&self, after: Option<&str>) -> Result<Value, ErrorBody> {
         let controller = self.workspace.session().controller();
         let basis = self.random_hold_owner.observe(controller)?;
         let lower = after
@@ -197,7 +197,7 @@ impl SynvelisApp {
         }))
     }
 
-    fn inspect_hold_recipe(
+    pub(crate) fn inspect_hold_recipe(
         &self,
         source_id: ModulationSourceId,
         changed: bool,

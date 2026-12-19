@@ -985,6 +985,21 @@ fn validate_picture_cut_action(w: &RvfActionIntent) -> Result<bool, WireTranslat
     Ok(picture_cut)
 }
 
+fn validate_random_hold_action(w: &RvfActionIntent) -> Result<bool, WireTranslateError> {
+    let random_hold = crate::random_hold_screen::owns_target(&w.target);
+    if random_hold
+        && !crate::random_hold_screen::valid_action(
+            &w.target,
+            &w.control_id,
+            &w.action,
+            w.params.as_ref(),
+        )
+    {
+        return Err(werr("invalid sample-and-hold view command"));
+    }
+    Ok(random_hold)
+}
+
 /// Decodes the `params` of a [`COMMAND_INTENT_OP`] intent. Strict:
 /// unknown envelope keys, unknown `kind`, missing fields, and wrong
 /// types all fail rather than defaulting.
@@ -1058,9 +1073,11 @@ pub fn decode_view_command(params: &Value) -> Result<ViewCommand, WireTranslateE
                 return Err(werr("invalid library listing command"));
             }
             let picture_cut = validate_picture_cut_action(&w)?;
+            let random_hold = validate_random_hold_action(&w)?;
             if w.params.is_some()
                 && !listing
                 && !picture_cut
+                && !random_hold
                 && w.target != VIEW_STATE_TARGET
                 && w.target != LIBRARY_TARGET
                 && w.target != crate::bundle_form::TARGET

@@ -69,7 +69,7 @@ struct Mounted {
 }
 
 impl Mounted {
-    fn new(ui: GpuiObserver, theme: Option<ResolvedTheme>) -> Self {
+    fn new(ui: GpuiObserver, theme: Option<&ResolvedTheme>) -> Self {
         Self::compose(ui, theme, None)
     }
 
@@ -79,7 +79,7 @@ impl Mounted {
 
     fn compose(
         mut ui: GpuiObserver,
-        theme: Option<ResolvedTheme>,
+        theme: Option<&ResolvedTheme>,
         appearance: Option<LiveAppearance>,
     ) -> Self {
         let app = SynvelisApp::new(BackendReport::available(
@@ -106,7 +106,7 @@ impl Mounted {
                     &spec,
                     ViewMount {
                         host,
-                        theme: theme.clone(),
+                        theme: theme.cloned(),
                     },
                 )
             }
@@ -343,7 +343,7 @@ mod offscreen {
                     .expect("complete product theme");
                 let mut mounted = Mounted::new(
                     GpuiObserver::offscreen().expect("offscreen renderer"),
-                    Some(theme),
+                    Some(&theme),
                 );
                 for window in [mounted.main, mounted.deck] {
                     for (scale, dimensions) in [(1.0, (960, 640)), (1.5, (1440, 960))] {
@@ -510,4 +510,130 @@ mod offscreen {
         let restored_play = reopened.ui.inspect_frame(&pin).unwrap().clipped[&button];
         assert_eq!(restored_play.height, after.height);
     }
+}
+
+fn paint_label(mounted: &Mounted, key: &str) -> String {
+    let draw = mounted.ui.drawn(mounted.main).expect("main view painted");
+    draw.components
+        .into_iter()
+        .find_map(|component| {
+            if component.key.0 == key
+                && let DrawnPlan::Label { text } = component.plan
+            {
+                Some(text)
+            } else {
+                None
+            }
+        })
+        .expect("visible label")
+}
+
+fn submit_hold_recipe(mounted: &mut Mounted, action: &str, value: &str) {
+    let prefix = format!("hold-recipe.{action}.");
+    let draw = mounted.ui.drawn(mounted.main).expect("mounted recipe spec");
+    let key = draw
+        .components
+        .into_iter()
+        .find(|part| part.key.0.starts_with(&prefix))
+        .expect("visible scoped input")
+        .key;
+    let target = mounted.target(mounted.main);
+    let frame = mounted.ui.inspect_frame(&target).unwrap();
+    mounted
+        .ui
+        .simulate(&frame, SimulatedInput::Click(key.clone()))
+        .expect("GPUI input click");
+    assert_eq!(mounted.ui.focused_input(mounted.main).as_ref(), Some(&key));
+    for glyph in value.chars() {
+        let frame = mounted.ui.inspect_frame(&target).unwrap();
+        mounted
+            .ui
+            .simulate(&frame, SimulatedInput::Character(glyph))
+            .expect("GPUI text key");
+    }
+    let draw = mounted
+        .ui
+        .drawn(mounted.main)
+        .expect("input draft rendered");
+    let plan = draw.components.iter().find(|part| part.key == key).unwrap();
+    assert!(
+        matches!(&plan.plan, DrawnPlan::Input { text, .. } if text == value),
+        "GPUI draft differs from simulated keys: {plan:?}"
+    );
+    let before = mounted.ui.intents().len();
+    let frame = mounted.ui.inspect_frame(&target).unwrap();
+    mounted
+        .ui
+        .simulate(&frame, SimulatedInput::Key("enter".to_owned()))
+        .expect("GPUI Enter");
+    mounted.settle();
+    let intents = mounted.ui.intents();
+    assert_eq!(intents.len(), before + 1, "exactly one form submission");
+    assert_eq!(intents[before].params["intent"]["action"], action);
+    assert_eq!(intents[before].params["intent"]["params"]["recipe"], value);
+}
+
+#[test]
+fn random_hold_recipe_view_applies_one_undoable_edit_with_simulated_gpui_input() {
+    use ruviform_ui::view::ComponentSpec;
+
+    let mut mounted = Mounted::new(GpuiObserver::new(), None);
+    let ComponentSpec::Panel(main) =
+        synvelis_app::screens::main_screen_spec(&mounted.screen.borrow()).root
+    else {
+        panic!("product root panel");
+    };
+    let ComponentSpec::Tabs(tabs) = &main.children[1] else {
+        panic!("main tabs")
+    };
+    let modulation = tabs
+        .tabs
+        .iter()
+        .position(|tab| tab.key.0 == "tab.modulation")
+        .expect("product Modulation tab");
+    // Select the tab at the semantic host level. Form focus, text, Enter and
+    // Undo below use GPUI events, not a direct call to the recipe service.
+    mounted
+        .ui
+        .try_select_tab(mounted.main, &tabs.key, modulation)
+        .unwrap();
+    mounted.settle();
+
+    submit_hold_recipe(&mut mounted, "create", "18446744073709551615,128,48000");
+    assert_eq!(
+        paint_label(&mounted, "hold-recipe.status"),
+        "Created source."
+    );
+    let original = paint_label(&mounted, "hold-recipe.selected");
+    assert!(
+        original.ends_with("(18446744073709551615, 128, 48000)"),
+        "{original}"
+    );
+
+    submit_hold_recipe(&mut mounted, "apply", "2,64,48000");
+    assert_eq!(
+        paint_label(&mounted, "hold-recipe.status"),
+        "Recipe applied."
+    );
+    let applied = paint_label(&mounted, "hold-recipe.selected");
+    let source = original.split_once(" (").unwrap().0;
+    assert_eq!(applied, format!("{source} (2, 64, 48000)"));
+
+    submit_hold_recipe(&mut mounted, "apply", "2,0,48000");
+    assert!(
+        paint_label(&mounted, "hold-recipe.status").contains("recipe.hold_frames must be positive")
+    );
+    assert_eq!(paint_label(&mounted, "hold-recipe.selected"), applied);
+
+    let target = mounted.target(mounted.main);
+    let frame = mounted.ui.inspect_frame(&target).unwrap();
+    mounted
+        .ui
+        .simulate(
+            &frame,
+            SimulatedInput::Click(ComponentKey::from("project.undo")),
+        )
+        .unwrap();
+    mounted.settle();
+    assert_eq!(paint_label(&mounted, "hold-recipe.selected"), original);
 }

@@ -168,6 +168,7 @@ pub struct NativeShell {
     script_editor_host: Option<Box<dyn ScriptEditorHost>>,
     appearance_host: Option<Box<dyn AppearanceHost>>,
     picture_cut_inbox: crate::picture_cut_surface::Inbox,
+    random_hold_inbox: crate::random_hold_screen::Inbox,
     script_editor_mounts: BTreeMap<ViewInstanceId, ScriptEditorMount>,
     pending_script_launches: BTreeMap<ViewInstanceId, ScriptLaunch>,
     /// Boot app-state push — delivered to each window on `Ready`.
@@ -282,6 +283,7 @@ impl NativeShell {
         let attach_epochs = app.attach_epoch_allocator();
         let script_editor_screens = Rc::clone(&app.script_editor_screens);
         let picture_cut_inbox = Rc::clone(&app.picture_cut_inbox);
+        let random_hold_inbox = Rc::clone(&app.random_hold_inbox);
         let initial_notify = app.app_state_notify();
         let mut rt = UiRuntime::new(data);
         rt.register_service(AppService::new(app))?;
@@ -297,6 +299,7 @@ impl NativeShell {
             script_editor_host: None,
             appearance_host: None,
             picture_cut_inbox,
+            random_hold_inbox,
             script_editor_mounts: BTreeMap::new(),
             pending_script_launches: BTreeMap::new(),
             initial_notify,
@@ -1243,6 +1246,10 @@ impl NativeShell {
                 self.dispatch_picture_cut_action(window, &view, &cmd, driver);
                 return;
             }
+            if crate::random_hold_screen::owns_target(target) {
+                self.dispatch_random_hold_action(window, &view, &cmd, driver);
+                return;
+            }
             if target == SCRIPT_LAUNCH_TARGET {
                 self.dispatch_script_launcher(driver, window, &view, action, &cmd);
                 return;
@@ -1371,6 +1378,47 @@ impl NativeShell {
         if let Err(e) = result {
             Self::reject_view_command(driver, window, cmd.command_id.clone(), e.to_string());
         }
+    }
+
+    fn dispatch_random_hold_action(
+        &mut self,
+        window: WindowId,
+        view: &str,
+        cmd: &ViewCommand,
+        driver: &mut dyn WindowDriver,
+    ) {
+        use crate::random_hold_screen::{Delivery, OP};
+        let CommandIntent::Action { target, action, .. } = &cmd.intent else {
+            return;
+        };
+        let delivery = (view == crate::screens::main_view_id()
+            && cmd.origin_view.as_deref() == Some(view)
+            && cmd.expect_receipt
+            && self.is_ready(window))
+        .then(|| self.view_generation.get(view).copied())
+        .flatten()
+        .map(|generation| Delivery {
+            window,
+            generation,
+            target: target.clone(),
+            action: action.clone(),
+            params: cmd.action_params.clone(),
+        });
+        let Some(delivery) = delivery.filter(|_| self.random_hold_inbox.borrow().is_none()) else {
+            Self::reject_view_command(
+                driver,
+                window,
+                cmd.command_id.clone(),
+                "Sample-and-hold controls require the attached main view.".to_owned(),
+            );
+            return;
+        };
+        self.random_hold_inbox.replace(Some(delivery));
+        let intent = ruviform_ui::ipc::Intent::new(cmd.command_id.clone(), OP, json!({}));
+        for result in self.rt.dispatch_window_intent(window, intent) {
+            self.post_routed(&result, driver);
+        }
+        self.random_hold_inbox.replace(None);
     }
 
     fn dispatch_picture_cut_action(
