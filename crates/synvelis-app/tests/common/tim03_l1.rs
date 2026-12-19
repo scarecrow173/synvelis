@@ -2,10 +2,15 @@
 //! integration tests.
 //!
 //! These helpers preserve the PR #668/#672 artifact contract: explicit
-//! fixture/runner environment overrides win verbatim, otherwise cargo's
-//! target-directory artifacts are resolved deterministically, the fixture
-//! is staged beside the runner, and hash mismatches fail closed. They are
-//! test harness code only; no production behavior lives here.
+//! fixture/runner environment paths are the only resolution input. There
+//! is no target-layout scan, no mtime or sort-order ordering, no
+//! profile-root or `deps/` candidate, and no sibling of a previously
+//! staged runner: without the explicit environment the harness fails
+//! closed and names the canonical mise lane. The canonical mise lanes
+//! pass the exact compiler-artifact paths of one locked build graph, the
+//! fixture is staged beside the runner as a byte-verified copy of the
+//! resolved artifact, and a copy that cannot be verified fails closed.
+//! They are test harness code only; no production behavior lives here.
 
 use std::env;
 use std::ffi::OsString;
@@ -19,7 +24,6 @@ use ruviform_audio_plugin_bridge::DispatchStage;
 use ruviform_media_core::TimeBase;
 use ruviform_plugin_clap::host::ClapLibrary;
 use ruviform_plugin_core::{ParamFlags, ParamId, ParamInfo, PluginDescriptor};
-use ruviform_plugin_dock_test::artifact::resolve_artifact_named;
 use ruviform_plugin_dock_test::sha256_hex;
 use ruviform_plugin_vst3::host::Vst3Library;
 use serde_json::json;
@@ -102,16 +106,27 @@ pub fn lib_name(stem: &str) -> String {
     )
 }
 
+/// Resolution input is the explicit environment path only. Without it
+/// the harness fails closed and names the canonical mise lane: no
+/// target-layout scan, no mtime or sort ordering, no profile-root or
+/// `deps/` candidate may ever substitute for the locked compiler-artifact
+/// path the lane passes.
 pub fn resolve_fixture(explicit: Option<&Path>, stem: &str) -> Result<PathBuf, String> {
-    let name = lib_name(stem);
-    match resolve_artifact_named(explicit, &name) {
-        Err(reason) if explicit.is_none() => find_built_fixture(stem).ok_or(reason),
-        result => result,
+    let Some(path) = explicit else {
+        return Err(format!(
+            "{stem} fixture artifact environment is unset — run the canonical mise lane \
+             (for example `mise run test synvelis-app` or `mise run test-tim03-l1`), which passes \
+             the compiler-artifact path of the locked fixture build"
+        ));
+    };
+    if path.is_file() {
+        Ok(path.to_path_buf())
+    } else {
+        Err(format!(
+            "explicit {stem} fixture artifact is not a file: {}",
+            path.display()
+        ))
     }
-}
-
-pub fn find_built_fixture(stem: &str) -> Option<PathBuf> {
-    super::cargo_artifacts::find_built_fixture(stem)
 }
 
 pub fn probe_fixture(
@@ -153,21 +168,17 @@ pub fn load_clap() -> (FixtureProbe, ClapLibrary) {
 }
 
 pub fn runner_program(env_name: &str, stem: &str) -> OsString {
-    if let Some(path) = env::var_os(env_name).map(PathBuf::from) {
-        assert!(
-            path.is_file(),
-            "{env_name} does not name a runner: {}",
-            path.display()
-        );
-        return path.into_os_string();
-    }
-    let exe = env::current_exe().expect("current_exe");
-    let deps = exe.parent().expect("test executable directory");
-    let profile = deps.parent().expect("cargo profile directory");
-    let path = profile.join(format!("{stem}{}", env::consts::EXE_SUFFIX));
+    let path = env::var_os(env_name).map_or_else(
+        || {
+            panic!(
+                "{env_name} is not set — run through the canonical mise L1 task, which passes the compiler-artifact path of the {stem} runner built in the same locked graph as the fixtures"
+            )
+        },
+        PathBuf::from,
+    );
     assert!(
         path.is_file(),
-        "L1 runner missing at {} — build `synvelis-plugin-test-l1-runner` through the canonical mise L1 task",
+        "{env_name} does not name a runner: {}",
         path.display()
     );
     path.into_os_string()
@@ -183,17 +194,13 @@ pub fn stage_fixture_sibling(probe: &FixtureProbe, runner: &Path) -> PathBuf {
     if staged == probe.path {
         return staged;
     }
-    if staged.exists() {
-        let existing = sha256_hex(&staged).expect("staged fixture must hash");
-        assert_eq!(
-            existing,
-            probe.sha256,
-            "stale staged fixture {} does not match resolved artifact {}",
-            staged.display(),
-            probe.path.display()
-        );
+    if staged.exists() && sha256_hex(&staged).expect("staged fixture must hash") == probe.sha256 {
         return staged;
     }
+    // A hash mismatch is a stale copy of a previous build, never evidence:
+    // resolution is bound to the current locked build's compiler-artifact
+    // path, so the resolved bytes are authoritative and replace it. The
+    // post-copy comparison below is what fails closed.
     fs::copy(&probe.path, &staged).unwrap_or_else(|error| {
         panic!(
             "failed to stage fixture {} as {}: {error}",
@@ -201,6 +208,13 @@ pub fn stage_fixture_sibling(probe: &FixtureProbe, runner: &Path) -> PathBuf {
             staged.display()
         )
     });
+    assert_eq!(
+        sha256_hex(&staged).expect("staged fixture must hash"),
+        probe.sha256,
+        "staged fixture {} is not byte-identical to resolved artifact {}",
+        staged.display(),
+        probe.path.display()
+    );
     staged
 }
 

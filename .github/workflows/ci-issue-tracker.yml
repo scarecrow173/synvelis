@@ -1,10 +1,17 @@
 name: ci-issue-tracker
 
+# Verify completed CI immediately. Reconcile history on schedule or on
+# default-branch manual dispatch to catch completions without notifications.
+# After inactivity, re-enable ci-issue-tracker if GitHub disables this
+# scheduled workflow: the event trigger is part of the same workflow.
 on:
   workflow_run:
     workflows: [ci]
     types: [completed]
     branches: [main]
+  schedule:
+    - cron: "47 */6 * * *"
+  workflow_dispatch:
 
 permissions: {}
 
@@ -17,6 +24,13 @@ env:
 
 jobs:
   track:
+    if: >-
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.name == 'ci' &&
+       github.event.workflow_run.head_branch == 'main') ||
+      github.event_name == 'schedule' ||
+      (github.event_name == 'workflow_dispatch' &&
+       github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -27,7 +41,9 @@ jobs:
       - name: Checkout trusted default-branch repository
         uses: actions/checkout@v7.0.1
         with:
-          ref: ${{ github.sha }}
+          # workflow_run uses the event-time default-branch SHA (not the CI
+          # run's head); schedule/dispatch retain the trusted default branch.
+          ref: ${{ github.event_name == 'workflow_run' && github.sha || github.event.repository.default_branch || 'main' }}
           persist-credentials: false
 
       - name: Checkout shared CI implementation
@@ -60,15 +76,22 @@ jobs:
         run: mise exec -- node --test tools/full-ci-entry.test.mjs
 
       - name: Evaluate completed run and update failure issue
+        if: github.event_name == 'workflow_run'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TRACKER_EVENT_PATH: ${{ github.event_path }}
         run: mise exec -- node tools/full-ci-entry.mjs tracker --report ci-issue-tracker-report.json
 
+      - name: Reconcile authoritative run history and update failure issue
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: mise exec -- node tools/full-ci-entry.mjs tracker --reconcile --report ci-issue-tracker-report.json
+
       - name: Upload tracker report
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ci-issue-tracker-report-attempt-${{ github.run_attempt }}
+          name: ${{ github.event_name == 'workflow_run' && 'ci-issue-tracker' || 'ci-issue-tracker-reconcile' }}-report-attempt-${{ github.run_attempt }}
           path: ci-issue-tracker-report.json
           if-no-files-found: warn

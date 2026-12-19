@@ -7,9 +7,6 @@
 //! normalized/plain PCM value oracle are in scope; the full automation,
 //! tempo/loop, GUI, fault, and RT/offline parity matrices are not.
 
-#[path = "common/cargo_artifacts.rs"]
-mod cargo_artifacts;
-
 use std::cell::RefCell;
 use std::env;
 use std::ffi::OsString;
@@ -27,7 +24,6 @@ use ruviform_media_core::{
 };
 use ruviform_plugin_clap::host::ClapLibrary;
 use ruviform_plugin_core::{ParamFlags, ParamId, ParamInfo, PluginDescriptor};
-use ruviform_plugin_dock_test::artifact::resolve_artifact_named;
 use ruviform_plugin_dock_test::sha256_hex;
 use ruviform_plugin_host::OutOfProcessSpec;
 use ruviform_plugin_vst3::host::Vst3Library;
@@ -105,16 +101,25 @@ fn lib_name(stem: &str) -> String {
     )
 }
 
+/// Resolution input is the explicit environment path only. Without it
+/// the harness fails closed and names the canonical mise lane: no
+/// target-layout scan, no mtime or sort ordering, and no profile-root or
+/// `deps/` candidate may substitute for the locked compiler-artifact path
+/// the lane passes.
 fn resolve_fixture(explicit: Option<&Path>, stem: &str) -> Result<PathBuf, String> {
-    let name = lib_name(stem);
-    match resolve_artifact_named(explicit, &name) {
-        Err(reason) if explicit.is_none() => find_built_fixture(stem).ok_or(reason),
-        result => result,
+    let Some(path) = explicit else {
+        return Err(format!(
+            "{stem} fixture artifact environment is unset — run the canonical mise lane (for example `mise run test-tim03-l1` or `mise run test-pc-c4-l1`), which passes the compiler-artifact path of the locked fixture build"
+        ));
+    };
+    if path.is_file() {
+        Ok(path.to_path_buf())
+    } else {
+        Err(format!(
+            "explicit {stem} fixture artifact is not a file: {}",
+            path.display()
+        ))
     }
-}
-
-fn find_built_fixture(stem: &str) -> Option<PathBuf> {
-    cargo_artifacts::find_built_fixture(stem)
 }
 
 fn probe_fixture(
@@ -155,22 +160,24 @@ fn load_clap() -> (FixtureProbe, ClapLibrary) {
     (probe, library)
 }
 
+/// Runner resolution input is the explicit environment path only. The
+/// canonical lane builds `synvelis-plugin-test-l1-runner` in the same
+/// locked invocation as the fixtures and passes its compiler-artifact
+/// executable; a conventionally constructed profile-root or `deps/` path
+/// could adopt bytes no current build unit produced, so there is no such
+/// fallback — the harness fails closed and names the lane instead.
 fn runner_program(env_name: &str, stem: &str) -> OsString {
-    if let Some(path) = env::var_os(env_name).map(PathBuf::from) {
-        assert!(
-            path.is_file(),
-            "{env_name} does not name a runner: {}",
-            path.display()
-        );
-        return path.into_os_string();
-    }
-    let exe = env::current_exe().expect("current_exe");
-    let deps = exe.parent().expect("test executable directory");
-    let profile = deps.parent().expect("cargo profile directory");
-    let path = profile.join(format!("{stem}{}", env::consts::EXE_SUFFIX));
+    let path = env::var_os(env_name).map_or_else(
+        || {
+            panic!(
+                "{env_name} is not set — run `mise run test-pc-c4-l1`, which passes the compiler-artifact executable of the {stem} runner built in the same locked invocation as the fixtures"
+            )
+        },
+        PathBuf::from,
+    );
     assert!(
         path.is_file(),
-        "L1 runner missing at {} — run `mise run test-pc-c4-l1` (or build synvelis-plugin-test-l1-runner)",
+        "{env_name} does not name a runner: {}",
         path.display()
     );
     path.into_os_string()
