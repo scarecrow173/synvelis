@@ -356,6 +356,10 @@ pub const OPS: &[OpInfo] = &[
         summary: "observe one call window (processor/generation/call/span) → DispatchStage observations + Reported-only feed count",
     },
     OpInfo {
+        name: "syn.control.random_hold",
+        summary: "list|inspect|create|apply a portable random-hold-v1 recipe (decimal seed/hold_frames strings); edits require observed project owner and revision",
+    },
+    OpInfo {
         name: "syn.control.relation",
         summary: "UI-C5 control relation inspection — view|inspect|set_mode|set_follow_source|back|forward → focus + RelationView",
     },
@@ -680,6 +684,7 @@ impl AppService {
             "syn.control.fast_control" => self.app.op_control_fast_control(params),
             "syn.control.status" => Ok(self.app.op_control_status()),
             "syn.control.observe" => self.app.op_control_observe(params),
+            "syn.control.random_hold" => self.app.op_random_hold_recipe(params),
             "syn.control.relation" => self.app.op_control_relation(params),
             "syn.control.edge" => self.app.op_control_edge(params),
             "syn.recording.status" => self.app.op_recording_status(params),

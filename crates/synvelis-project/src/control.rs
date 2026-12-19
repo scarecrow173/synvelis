@@ -46,6 +46,7 @@ use crate::{
 
 /// Bounded read-only modulation preview on the project sample grid.
 pub mod bake;
+pub mod random_hold_recipe;
 
 // ---------------------------------------------------------------------------
 // time wire types

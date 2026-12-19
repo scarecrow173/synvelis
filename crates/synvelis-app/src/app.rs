@@ -81,6 +81,8 @@ use crate::screens::{
 };
 use crate::ui_ops::UiOpsState;
 
+#[path = "random_hold_recipe.rs"]
+mod random_hold_recipe;
 #[path = "smpte_import.rs"]
 mod smpte_import;
 
@@ -636,6 +638,7 @@ pub struct SynvelisApp {
     /// Binds wire edit bases to the actual loaded controller, not to
     /// Project IDs and revisions that cloned snapshots may share.
     smpte_placement_scope: smpte_import::SmptePlacementScope,
+    random_hold_owner: random_hold_recipe::HoldRecipeOwner,
     /// The provider registry + principal bound via
     /// [`Self::set_library_backend`], retained so
     /// `project.new`/`project.open`/`project.reload` — which replace
@@ -776,6 +779,7 @@ impl SynvelisApp {
             autx_publish_rev: Cell::new(0),
             library_import: LibraryImportBinding::Explicit(None),
             smpte_placement_scope: smpte_import::SmptePlacementScope::default(),
+            random_hold_owner: random_hold_recipe::HoldRecipeOwner::default(),
             library_backend: None,
             credential_resolver: None,
         }
