@@ -3734,7 +3734,12 @@ impl RoutingControlDispatch {
 /// bound to the lane's track, or an empty chain.
 #[must_use]
 pub fn instrument_node_for_clip(project: &Project, clip: ClipId) -> Option<ProcessorId> {
-    let lane = project.lanes.get(&project.clips.get(&clip)?.lane_id)?;
+    let lane_id = project
+        .clips
+        .get(&clip)
+        .map(|clip| clip.lane_id)
+        .or_else(|| project.smpte_smf_clips.get(&clip).map(|clip| clip.lane_id))?;
+    let lane = project.lanes.get(&lane_id)?;
     let strip = project.routing.strip_of_track(lane.track_id)?;
     let chain = project.routing.chains.get(&strip.chain)?;
     chain.processors.first().copied()

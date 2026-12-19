@@ -2674,6 +2674,7 @@ fn semantic_inspector_rows(
     project: &Project,
     target: SemanticTarget,
     arrangement: &[ArrangementRow],
+    smpte_playback: Option<&'static str>,
 ) -> Vec<InspectorRow> {
     fn row(field: &str, value: impl Into<String>) -> InspectorRow {
         InspectorRow {
@@ -2689,7 +2690,7 @@ fn semantic_inspector_rows(
                     row("id", id.to_tagged()),
                     row("source", clip.import_id.to_tagged()),
                     row("lane", clip.lane_id.to_tagged()),
-                    row("playback", "unsupported"),
+                    row("playback", smpte_playback.unwrap_or("not-observed")),
                 ];
             }
             let Some(clip) = project.clips.get(&id) else {
@@ -3572,6 +3573,13 @@ impl SynvelisApp {
                 self.workspace.session().project(),
                 target,
                 &self.arrangement_rows(),
+                if let SemanticTarget::Clip(id) = target {
+                    self.smpte_clip_status(id)
+                        .as_ref()
+                        .map(crate::engine::SmpteClipDelivery::label)
+                } else {
+                    None
+                },
             );
         } else {
             // Boolean strip toggles (slice 3) are mixer controls, not

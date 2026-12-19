@@ -44,6 +44,9 @@ use synvelis_player::process_boundary::TimingPrecision;
 
 use ruviform_media_core::{InBlockTransportSupport, MidiEvent, MidiKind, ScheduleBudget};
 
+#[path = "tim02_midi_delivery/smpte.rs"]
+mod smpte;
+
 static TEST_SEQ: AtomicU64 = AtomicU64::new(0);
 
 fn scratch(name: &str) -> PathBuf {
