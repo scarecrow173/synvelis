@@ -1000,6 +1000,16 @@ fn validate_random_hold_action(w: &RvfActionIntent) -> Result<bool, WireTranslat
     Ok(random_hold)
 }
 
+fn validate_native_smf_branch_action(w: &RvfActionIntent) -> Result<bool, WireTranslateError> {
+    use crate::ui_ops::native_smf_branch_surface::{owns_target, valid_command};
+
+    let native = owns_target(&w.target);
+    if native && !valid_command(&w.target, &w.control_id, &w.action, w.params.as_ref()) {
+        return Err(werr("invalid Arrangement MIDI branch command"));
+    }
+    Ok(native)
+}
+
 /// Decodes the `params` of a [`COMMAND_INTENT_OP`] intent. Strict:
 /// unknown envelope keys, unknown `kind`, missing fields, and wrong
 /// types all fail rather than defaulting.
@@ -1074,10 +1084,12 @@ pub fn decode_view_command(params: &Value) -> Result<ViewCommand, WireTranslateE
             }
             let picture_cut = validate_picture_cut_action(&w)?;
             let random_hold = validate_random_hold_action(&w)?;
+            let native_smf_branch = validate_native_smf_branch_action(&w)?;
             if w.params.is_some()
                 && !listing
                 && !picture_cut
                 && !random_hold
+                && !native_smf_branch
                 && w.target != VIEW_STATE_TARGET
                 && w.target != LIBRARY_TARGET
                 && w.target != crate::bundle_form::TARGET

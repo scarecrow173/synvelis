@@ -1,6 +1,6 @@
 //! Production Arrangement/ViewHost/Shell on GPUI `TestAppContext`. The
 //! GPUI paints and routes simulated pointer input to mounted toolkit
-//! buttons; this is not real OS input, native placement, pixels or ABI.
+//! buttons and numeric entry; this is not real OS input, native pixels or ABI.
 
 #![cfg(all(feature = "gpui-test", feature = "uitest"))]
 
@@ -10,7 +10,7 @@ use ruviform_ui::{
     BackendReport, DriverEvent, WindowId, WindowLifecycle, WindowSpec, ipc::Intent,
     view::ComponentKey,
 };
-use ruviform_ui_gpui::{GpuiObserver, SimulatedInput, ViewMount};
+use ruviform_ui_gpui::{GpuiObserver, SimulatedFrame, SimulatedInput, ViewMount};
 use ruviform_ui_test::{ScenarioTarget, TestApp};
 use serde_json::json;
 use synvelis_app::{
@@ -19,17 +19,13 @@ use synvelis_app::{
     uitest::SynvelisTestApp,
 };
 use synvelis_project::{
-    ClipExtent, ClipId, ClipPlacement, ClipPlayback, MusicalDuration, MusicalTick, PlaybackMapping,
-    Project, ProjectOp, ProjectRevision, SourceFrame, SourceId, SourceRange, TimeAnchor, parse_smf,
-    smf::{SmfClipNoteVelocityTarget, SmfNoteOccurrence},
+    ClipExtent, ClipId, ClipPlacement, ClipPlayback, MusicalDuration, MusicalTick, NoteId,
+    PlaybackMapping, Project, ProjectOp, ProjectRevision, SourceFrame, SourceId, SourceRange,
+    TimeAnchor, parse_smf, smf::SmfNoteOccurrence,
 };
-use synvelis_workspace::{
-    session::EnginePort,
-    variant_diff::{BranchPin, NativeSmfCandidateCommand as Candidate, NativeSmfCandidateReceipt},
-};
+use synvelis_workspace::session::EnginePort;
 
-const RAW: &[u8] =
-    b"MThd\0\0\0\x06\0\0\0\x01\x03\xc0MTrk\0\0\0\x0c\0\x93\x3c\x64\x30\x83\x3c\0\0\xff\x2f\0";
+const RAW: &[u8] = b"MThd\0\0\0\x06\0\0\0\x01\x03\xc0MTrk\0\0\0\x19\0\xff\x03\x01N\0\x93\x3c\x64\0\x93\x40\x50\x30\x83\x3c\0\0\x83\x40\0\0\xff\x2f\0";
 
 #[derive(Debug, PartialEq, Eq)]
 struct Commit {
@@ -44,6 +40,7 @@ struct EngineProbe {
     clip: ClipId,
     linked: ClipId,
     source: SourceId,
+    selected_note: NoteId,
     commits: Commits,
 }
 
@@ -55,9 +52,14 @@ impl EnginePort for EngineProbe {
             .unwrap();
         assert_eq!(document.bytes, RAW);
         let edited = project.prepare_smf_clip_velocities(self.clip).unwrap();
+        assert!(edited.keys().all(|note| *note == self.selected_note));
+        assert_eq!(
+            project.midi_sources[&self.source].notes[&self.selected_note].velocity,
+            80
+        );
         self.commits.borrow_mut().push(Commit {
             revision,
-            velocity: edited.values().next().map(|value| value.velocity),
+            velocity: edited.get(&self.selected_note).map(|value| value.velocity),
             linked_edited: project.smf_clip_note_velocities.contains_key(&self.linked),
         });
     }
@@ -77,13 +79,6 @@ impl EnginePort for EngineProbe {
 fn apply(app: &mut SynvelisApp, op: ProjectOp) {
     let session = app.workspace_mut().session_mut();
     session.apply(op, session.revision()).unwrap();
-}
-
-fn candidate(app: &mut SynvelisApp, action: &Candidate) -> NativeSmfCandidateReceipt {
-    let session = app.workspace().session();
-    let owner = session.controller().baseline_identity();
-    app.native_smf_candidate(&owner, session.revision(), action)
-        .unwrap()
 }
 
 fn fixture() -> (SynvelisApp, Commits, ProjectRevision) {
@@ -143,36 +138,16 @@ fn fixture() -> (SynvelisApp, Commits, ProjectRevision) {
     let project = app.workspace().session().project();
     let clip = *project.clips.keys().next().unwrap();
     let linked = *project.clips.keys().next_back().unwrap();
-    let binding = project
+    let selected_note = project
         .preview_smf_note_binding(
             source_id,
             SmfNoteOccurrence {
                 track: 0,
-                ordinal: 0,
+                ordinal: 2, // Event 0 is metadata, event 1 is the other note.
             },
         )
-        .unwrap();
-    let NativeSmfCandidateReceipt::Forked(fork) = candidate(&mut app, &Candidate::Fork { clip })
-    else {
-        panic!("initial fork")
-    };
-    let revision = app.workspace().session().project().variant_sets[&fork.variant_set].branches
-        [&fork.candidate]
-        .content
-        .revision();
-    candidate(
-        &mut app,
-        &Candidate::EditVelocity {
-            set: fork.variant_set,
-            clip,
-            candidate: BranchPin {
-                branch: fork.candidate,
-                revision,
-            },
-            target: SmfClipNoteVelocityTarget::from(&binding),
-            velocity: 113,
-        },
-    );
+        .unwrap()
+        .note;
     let commits = Rc::default();
     let session = app.workspace_mut().session_mut();
     let snapshot = session.revision();
@@ -180,6 +155,7 @@ fn fixture() -> (SynvelisApp, Commits, ProjectRevision) {
         clip,
         linked,
         source: source_id,
+        selected_note,
         commits: Rc::clone(&commits),
     }));
     (app, commits, snapshot)
@@ -273,7 +249,7 @@ impl Mounted {
             .any(|component| component.key.0 == key)
     }
 
-    fn pointer_click(&mut self, component: &str) {
+    fn frame(&mut self) -> SimulatedFrame {
         let view = self.ui.observe(self.main).expect("known owning view");
         let target = ScenarioTarget {
             window: self.main,
@@ -282,7 +258,11 @@ impl Mounted {
             generation: view.generation,
             component: None,
         };
-        let frame = self.ui.inspect_frame(&target).expect("GPUI paint ledger");
+        self.ui.inspect_frame(&target).expect("GPUI paint ledger")
+    }
+
+    fn pointer_click(&mut self, component: &str) {
+        let frame = self.frame();
         let key = ComponentKey::from(component);
         assert!(frame.clipped.contains_key(&key));
         self.ui
@@ -299,10 +279,8 @@ impl Mounted {
         self.settle();
     }
 
-    fn capture_confirm(&mut self) -> Intent {
-        self.ui
-            .try_invoke(self.main, &ComponentKey::from("smf-branches.confirm"))
-            .unwrap();
+    fn capture_action(&mut self, control: &str) -> Option<Intent> {
+        let control = control.to_owned();
         let capture = Rc::new(RefCell::new(Vec::new()));
         let seen = capture.clone();
         let adapter = self.adapter.clone();
@@ -311,14 +289,60 @@ impl Mounted {
             DriverEvent::Windowed {
                 event: WindowLifecycle::Action(intent),
                 ..
-            } if intent.params["intent"]["control_id"] == "smf-branches.confirm" => {
+            } if intent.params["intent"]["control_id"] == control => {
                 seen.borrow_mut().push(intent);
             }
             other => adapter.borrow_mut().on_event(other, driver),
         });
         let mut intents = capture.borrow_mut();
-        assert_eq!(intents.len(), 1);
-        intents.pop().unwrap()
+        assert!(intents.len() <= 1);
+        intents.pop()
+    }
+
+    fn capture_confirm(&mut self) -> Intent {
+        self.ui
+            .try_invoke(self.main, &ComponentKey::from("smf-branches.confirm"))
+            .unwrap();
+        self.capture_action("smf-branches.confirm").unwrap()
+    }
+
+    fn velocity_key(&self) -> String {
+        self.ui
+            .observe(self.main)
+            .unwrap()
+            .components
+            .into_iter()
+            .find_map(|component| {
+                component
+                    .key
+                    .0
+                    .starts_with("smf-branches.velocity.")
+                    .then_some(component.key.0)
+            })
+            .expect("mounted note velocity editor")
+    }
+
+    fn enter_velocity(&mut self, text: &str) -> Option<Intent> {
+        let key = self.velocity_key();
+        self.pointer_click(&key);
+        assert_eq!(self.frame().focused, Some(ComponentKey::from(key.as_str())));
+        for ch in text.chars() {
+            let frame = self.frame();
+            self.ui
+                .simulate(&frame, SimulatedInput::Character(ch))
+                .unwrap();
+        }
+        let frame = self.frame();
+        self.ui
+            .simulate(&frame, SimulatedInput::Key("enter".into()))
+            .unwrap();
+        self.capture_action(&key)
+    }
+
+    fn begin_velocity(&mut self, branch_row: usize) {
+        self.pointer_click(&format!("smf-branches.edit.{branch_row}"));
+        self.pointer_click("smf-branches.edit-note.1");
+        assert!(self.has("smf-branches.edit-note"));
     }
 
     fn deliver(&mut self, window: WindowId, intent: Intent) {
@@ -333,12 +357,71 @@ impl Mounted {
     }
 }
 
+fn edit_from_arrangement(mounted: &mut Mounted) {
+    mounted.pointer_click("smf-branches.open");
+    mounted.pointer_click("smf-branches.clip.0");
+    mounted.pointer_click("smf-branches.fork");
+    mounted.pointer_click("smf-branches.add");
+    mounted.begin_velocity(0);
+    assert!(
+        mounted.enter_velocity("0").is_none(),
+        "the bounded GPUI input rejects zero"
+    );
+    mounted.pointer_click("smf-branches.edit-cancel");
+    mounted.begin_velocity(0);
+    let key = mounted.velocity_key();
+    let stale_from_b = mounted.enter_velocity("121").unwrap();
+    assert_eq!(stale_from_b.params["intent"]["params"]["velocity"], 121);
+    mounted.deliver(mounted.sibling, stale_from_b.clone());
+    assert_eq!(
+        mounted.velocity_key(),
+        key,
+        "foreign window did not commit the edit"
+    );
+
+    let mut forged = stale_from_b.clone();
+    forged.params["intent"]["params"]["candidate"] = json!("other-branch");
+    mounted.deliver(mounted.main, forged);
+    assert_eq!(
+        mounted.velocity_key(),
+        key,
+        "wire caller cannot choose a target"
+    );
+
+    mounted.pointer_click("smf-branches.edit-cancel");
+    mounted.begin_velocity(1);
+    let c_key = mounted.velocity_key();
+    mounted.deliver(mounted.main, stale_from_b);
+    assert_eq!(
+        mounted.velocity_key(),
+        c_key,
+        "delayed B cannot edit C's current form"
+    );
+    mounted.pointer_click("smf-branches.edit-cancel");
+
+    mounted.begin_velocity(0);
+    let b_edit = mounted.enter_velocity("113").unwrap();
+    mounted.deliver(mounted.main, b_edit);
+    assert!(
+        mounted.has("smf-branches.compare.0"),
+        "successful edit closes the editor"
+    );
+    mounted.pointer_click("smf-branches.compare.1");
+    assert!(
+        !mounted.has("variant-diff.semantic.detail.field.0"),
+        "candidate C and adopted A remain equal"
+    );
+}
+
 #[test]
 fn gpui_midi_candidate_compare_preview_cancel_and_adopt_stay_with_arrangement_owner() {
     let (app, commits, before) = fixture();
     let mut mounted = Mounted::new(app);
-    mounted.pointer_click("smf-branches.open");
-    mounted.pointer_click("smf-branches.clip.0");
+    edit_from_arrangement(&mut mounted);
+    assert!(
+        commits.borrow().is_empty(),
+        "candidate edits never notify Live playback"
+    );
     mounted.pointer_click("smf-branches.compare.0");
     assert!(mounted.has("variant-diff.semantic.detail.field.0"));
     mounted.invoke("smf-branches.preview");
@@ -363,13 +446,20 @@ fn gpui_midi_candidate_compare_preview_cancel_and_adopt_stay_with_arrangement_ow
     assert_eq!(
         *commits.borrow(),
         [Commit {
-            revision: ProjectRevision(before.0 + 1),
+            // Fork, add and candidate edit use existing metadata history;
+            // only adoption publishes one live effect.
+            revision: ProjectRevision(before.0 + 4),
             velocity: Some(113),
             linked_edited: false
         }]
     );
 
     mounted.invoke("project.undo");
+    mounted.pointer_click("smf-branches.compare.0");
+    assert!(
+        mounted.has("variant-diff.semantic.detail.field.0"),
+        "one Undo removes adoption but keeps the earlier edited candidate"
+    );
     mounted.invoke("project.redo");
     assert_eq!(
         commits
