@@ -298,10 +298,11 @@ test("ci.yml keeps every actual job and evidence; each checkout is verified befo
   assert.doesNotMatch(ci, /^  ci-summary:/m);
   for (const id of jobs) {
     const part = ci.split("\n  " + id + ":\n")[1].split(/\n  [\w-]+:\n/)[0];
-    const checkout = part.split("uses: actions/checkout")[1];
-    assert.ok(checkout.includes("ref: ${{ inputs.expected_sha || github.sha }}"), id);
-    const guard = checkout.split("\n      - name:")[1];
+    const [checkout, guard] = part.split("uses: actions/checkout")[1].split("\n      - name:");
+    assert.match(checkout, /^\s+ref: \$\{\{ github\.sha \}\}\s*$/m, id);
+    assert.doesNotMatch(checkout, /inputs\.expected_sha/, id);
     assert.ok(guard.includes("Verify actual checkout SHA (v1)"), id);
+    assert.ok(guard.includes("CI_EXPECTED_SHA: ${{ inputs.expected_sha }}"), id);
     assert.ok(guard.includes("run: bash tools/check-full-ci-checkout.sh"), id);
     assert.doesNotMatch(guard, /\bif:/);
   }

@@ -28,8 +28,8 @@ name: ci
 # workflow_dispatch.inputs.expected_sha: daily-ci(#167)が main 候補
 # SHA を pin して dispatch する契約の受け口。workflow 定義は dispatch
 # された ref の head revision (= github.sha)から読み込まれるため、
-# 各 job が実 checkout HEAD と github.sha (workflow revision) を照合し、
-# expected_sha 指定時は指定 SHA も一致させる。異なる ref は成功にならない。
+# 各 job は github.sha (workflow revision) をチェックアウトして実 HEAD を照合する。
+# expected_sha は比較専用。別 SHA を指定してもチェックアウト先は変わらず失敗する。
 
 on:
   workflow_dispatch:
@@ -86,7 +86,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7.0.1
         with:
-          ref: ${{ inputs.expected_sha || github.sha }}
+          ref: ${{ github.sha }}
           lfs: true
 
       - name: Verify actual checkout SHA (v1)
@@ -475,7 +475,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7.0.1
         with:
-          ref: ${{ inputs.expected_sha || github.sha }}
+          ref: ${{ github.sha }}
           lfs: true
 
       - name: Verify actual checkout SHA (v1)
@@ -656,7 +656,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7.0.1
         with:
-          ref: ${{ inputs.expected_sha || github.sha }}
+          ref: ${{ github.sha }}
 
       - name: Verify actual checkout SHA (v1)
         id: checkout-proof
@@ -753,7 +753,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7.0.1
         with:
-          ref: ${{ inputs.expected_sha || github.sha }}
+          ref: ${{ github.sha }}
           lfs: true
 
       - name: Verify actual checkout SHA (v1)
@@ -873,7 +873,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7.0.1
         with:
-          ref: ${{ inputs.expected_sha || github.sha }}
+          ref: ${{ github.sha }}
           lfs: true
 
       - name: Verify actual checkout SHA (v1)
@@ -988,7 +988,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7.0.1
         with:
-          ref: ${{ inputs.expected_sha || github.sha }}
+          ref: ${{ github.sha }}
 
       - name: Verify actual checkout SHA (v1)
         id: checkout-proof
@@ -1078,7 +1078,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7.0.1
         with:
-          ref: ${{ inputs.expected_sha || github.sha }}
+          ref: ${{ github.sha }}
 
       - name: Verify actual checkout SHA (v1)
         id: checkout-proof
@@ -1184,7 +1184,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7.0.1
         with:
-          ref: ${{ inputs.expected_sha || github.sha }}
+          ref: ${{ github.sha }}
 
       - name: Verify actual checkout SHA (v1)
         id: checkout-proof
@@ -1283,7 +1283,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7.0.1
         with:
-          ref: ${{ inputs.expected_sha || github.sha }}
+          ref: ${{ github.sha }}
 
       - name: Verify actual checkout SHA (v1)
         id: checkout-proof
@@ -1400,7 +1400,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7.0.1
         with:
-          ref: ${{ inputs.expected_sha || github.sha }}
+          ref: ${{ github.sha }}
 
       - name: Verify actual checkout SHA (v1)
         id: checkout-proof
