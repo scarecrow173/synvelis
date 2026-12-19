@@ -87,10 +87,10 @@ jobs:
 
       - name: Verify actual checkout SHA (v2)
         id: checkout-proof
-        shell: bash
-        env:
-          CI_EXPECTED_SHA: ${{ inputs.expected_sha }}
-        run: bash tools/check-full-ci-checkout.sh
+        uses: scarecrow173/actions/actions/verify-checkout@5ba588fb775872704349a9bc9fa64fa353f0e487
+        with:
+          expected-sha: ${{ inputs.expected_sha }}
+          expected-case-insensitive: 'true'
 
       - name: Set up mise
         uses: jdx/mise-action@v5.2.0
@@ -466,10 +466,10 @@ jobs:
 
       - name: Verify actual checkout SHA (v2)
         id: checkout-proof
-        shell: bash
-        env:
-          CI_EXPECTED_SHA: ${{ inputs.expected_sha }}
-        run: bash tools/check-full-ci-checkout.sh
+        uses: scarecrow173/actions/actions/verify-checkout@5ba588fb775872704349a9bc9fa64fa353f0e487
+        with:
+          expected-sha: ${{ inputs.expected_sha }}
+          expected-case-insensitive: 'true'
 
       - name: Set up mise
         uses: jdx/mise-action@v5.2.0
@@ -646,10 +646,10 @@ jobs:
 
       - name: Verify actual checkout SHA (v2)
         id: checkout-proof
-        shell: bash
-        env:
-          CI_EXPECTED_SHA: ${{ inputs.expected_sha }}
-        run: bash tools/check-full-ci-checkout.sh
+        uses: scarecrow173/actions/actions/verify-checkout@5ba588fb775872704349a9bc9fa64fa353f0e487
+        with:
+          expected-sha: ${{ inputs.expected_sha }}
+          expected-case-insensitive: 'true'
 
       - name: Set up mise
         uses: jdx/mise-action@v5.2.0
@@ -744,10 +744,10 @@ jobs:
 
       - name: Verify actual checkout SHA (v2)
         id: checkout-proof
-        shell: bash
-        env:
-          CI_EXPECTED_SHA: ${{ inputs.expected_sha }}
-        run: bash tools/check-full-ci-checkout.sh
+        uses: scarecrow173/actions/actions/verify-checkout@5ba588fb775872704349a9bc9fa64fa353f0e487
+        with:
+          expected-sha: ${{ inputs.expected_sha }}
+          expected-case-insensitive: 'true'
 
       - name: Set up mise
         uses: jdx/mise-action@v5.2.0
@@ -864,10 +864,10 @@ jobs:
 
       - name: Verify actual checkout SHA (v2)
         id: checkout-proof
-        shell: bash
-        env:
-          CI_EXPECTED_SHA: ${{ inputs.expected_sha }}
-        run: bash tools/check-full-ci-checkout.sh
+        uses: scarecrow173/actions/actions/verify-checkout@5ba588fb775872704349a9bc9fa64fa353f0e487
+        with:
+          expected-sha: ${{ inputs.expected_sha }}
+          expected-case-insensitive: 'true'
 
       - name: Set up mise
         uses: jdx/mise-action@v5.2.0
@@ -978,10 +978,10 @@ jobs:
 
       - name: Verify actual checkout SHA (v2)
         id: checkout-proof
-        shell: bash
-        env:
-          CI_EXPECTED_SHA: ${{ inputs.expected_sha }}
-        run: bash tools/check-full-ci-checkout.sh
+        uses: scarecrow173/actions/actions/verify-checkout@5ba588fb775872704349a9bc9fa64fa353f0e487
+        with:
+          expected-sha: ${{ inputs.expected_sha }}
+          expected-case-insensitive: 'true'
 
       - name: Set up mise
         uses: jdx/mise-action@v5.2.0
@@ -1068,10 +1068,10 @@ jobs:
 
       - name: Verify actual checkout SHA (v2)
         id: checkout-proof
-        shell: bash
-        env:
-          CI_EXPECTED_SHA: ${{ inputs.expected_sha }}
-        run: bash tools/check-full-ci-checkout.sh
+        uses: scarecrow173/actions/actions/verify-checkout@5ba588fb775872704349a9bc9fa64fa353f0e487
+        with:
+          expected-sha: ${{ inputs.expected_sha }}
+          expected-case-insensitive: 'true'
 
       - name: Set up mise
         uses: jdx/mise-action@v5.2.0
@@ -1174,10 +1174,10 @@ jobs:
 
       - name: Verify actual checkout SHA (v2)
         id: checkout-proof
-        shell: bash
-        env:
-          CI_EXPECTED_SHA: ${{ inputs.expected_sha }}
-        run: bash tools/check-full-ci-checkout.sh
+        uses: scarecrow173/actions/actions/verify-checkout@5ba588fb775872704349a9bc9fa64fa353f0e487
+        with:
+          expected-sha: ${{ inputs.expected_sha }}
+          expected-case-insensitive: 'true'
 
       - name: Set up mise
         uses: jdx/mise-action@v5.2.0
@@ -1273,10 +1273,10 @@ jobs:
 
       - name: Verify actual checkout SHA (v2)
         id: checkout-proof
-        shell: bash
-        env:
-          CI_EXPECTED_SHA: ${{ inputs.expected_sha }}
-        run: bash tools/check-full-ci-checkout.sh
+        uses: scarecrow173/actions/actions/verify-checkout@5ba588fb775872704349a9bc9fa64fa353f0e487
+        with:
+          expected-sha: ${{ inputs.expected_sha }}
+          expected-case-insensitive: 'true'
 
       - name: Set up mise
         uses: jdx/mise-action@v5.2.0
