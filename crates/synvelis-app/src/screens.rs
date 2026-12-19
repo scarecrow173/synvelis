@@ -521,6 +521,8 @@ pub struct MainScreenState {
     /// Arrangement table rows — the project-backed track/lane/clip
     /// read model (synvelis#112 slice 2).
     pub arrangement_rows: Vec<ArrangementRow>,
+    /// Local Creative Branch tools, mounted on the same Arrangement host.
+    pub native_smf_branches: Option<Rc<ComponentSpec>>,
     /// Optional typed cut review currently bound to the Arrangement mount.
     pub picture_cut_review: Option<Rc<ComponentSpec>>,
     /// Mounted `RandomHoldV1` sources and portable recipe controls.
@@ -2021,6 +2023,24 @@ pub fn main_screen_spec(state: &MainScreenState) -> ViewSpec {
     }
 }
 
+fn arrangement_panel(state: &MainScreenState) -> ComponentSpec {
+    panel(
+        "tab.arrangement.panel",
+        None,
+        state
+            .native_smf_branches
+            .as_deref()
+            .cloned()
+            .into_iter()
+            .chain([
+                arrangement_table(&state.arrangement_rows),
+                waveform_panel(&state.viz.waveform),
+            ])
+            .chain(state.picture_cut_review.as_deref().cloned())
+            .collect(),
+    )
+}
+
 /// The main screen's tab strip — Arrangement (table + waveform),
 /// Transport, Mixer (strips + meter), Inspector, Signal Flow.
 fn main_tabs(state: &MainScreenState, seek_range: f64) -> Vec<TabSpec> {
@@ -2046,17 +2066,7 @@ fn main_tabs(state: &MainScreenState, seek_range: f64) -> Vec<TabSpec> {
         TabSpec {
             key: key("tab.arrangement"),
             title: "Arrangement".to_string(),
-            child: Box::new(panel(
-                "tab.arrangement.panel",
-                None,
-                [
-                    arrangement_table(&state.arrangement_rows),
-                    waveform_panel(&state.viz.waveform),
-                ]
-                .into_iter()
-                .chain(state.picture_cut_review.as_deref().cloned())
-                .collect(),
-            )),
+            child: Box::new(arrangement_panel(state)),
         },
         TabSpec {
             key: key("tab.transport"),

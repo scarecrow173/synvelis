@@ -9,6 +9,9 @@
 //! (single-threaded app) drained by the webview host loop and by
 //! headless drivers identically.
 
+#[path = "native_smf_branch_surface.rs"]
+pub(crate) mod native_smf_branch_surface;
+
 use std::cell::{Cell, Ref, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
