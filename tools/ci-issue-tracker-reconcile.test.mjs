@@ -202,6 +202,10 @@ test("PR fast check is independent, trusted-only, read-only and runs the product
   assert.match(fast, /run: sudo apt-get .*Dir::Etc::sourceparts=- install --yes --no-install-recommends libasound2-dev/);
   assert.match(fast, /^          MISE_ENABLE_TOOLS: sccache$/m);
   assert.match(fast, /^          mise install --locked sccache$/m);
+  assert.match(fast, /PR_SCCACHE_BIN=%s\\n/);
+  assert.match(fast, /core\.exportVariable\('RUSTC_WRAPPER', binary\)/);
+  assert.match(fast, /"\$PR_SCCACHE_BIN" --show-stats/);
+  assert.doesNotMatch(fast, /exportVariable\('RUSTC_WRAPPER', 'sccache'\)/);
   assert.doesNotMatch(fast, /github\.com\/mozilla\/sccache\/releases\/download|\bSCCACHE_CACHE_SIZE\s*:/);
   const ciTools = readFileSync(join(ROOT, "mise.ci.toml"), "utf8");
   const ciLock = readFileSync(join(ROOT, "mise.ci.lock"), "utf8");
