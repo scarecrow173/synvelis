@@ -56,6 +56,7 @@
 //! `syn.app.quit`), `3` plugin-registry, service-registration,
 //! window-creation, or driver-loop failure, `4` logging configuration error.
 
+// Temporary hosted PR gate probe; no behavior change.
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
