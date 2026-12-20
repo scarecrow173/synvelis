@@ -46,6 +46,7 @@ jobs:
         uses: jdx/mise-action@v5.2.0
         with:
           install: false
+          cache_save: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Restore node toolchain from mise.lock
         run: |
