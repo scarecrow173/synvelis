@@ -146,6 +146,77 @@ fn jobs_ledger_survives_project_save_and_reopen() {
 }
 
 #[test]
+fn legacy_already_applied_sidecar_opens_as_migrated_receipt() {
+    let (mut app, dir) = app_with_import("sv643-legacy-applied");
+    let proj = project_dir("legacy-applied");
+    app.project_new(&proj.to_string_lossy(), Some("p"))
+        .expect("project_new");
+    let view = open_view(&mut app);
+    select_and_browse(&mut app, &view);
+    action_json(
+        &mut app,
+        &view,
+        json!({
+            "action": "import.submit",
+            "import_id": 15,
+            "locator": "loc-a",
+            "allow_full_object": true,
+        }),
+    );
+    let done = wait_job(&mut app, &import_key(15));
+    assert_eq!(done["terminal"]["kind"], "committed-live");
+    let legacy_import_id = done["terminal"]["import_id"].clone();
+    app.project_save().expect("project_save");
+
+    let sidecar_path = proj.join("library-jobs.json");
+    let mut sidecar: Value =
+        serde_json::from_str(&std::fs::read_to_string(&sidecar_path).unwrap()).unwrap();
+    let entry = sidecar["jobs"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|job| job["job_key"] == import_key(15))
+        .expect("saved import job");
+    let terminal = entry["terminal"].as_object_mut().unwrap();
+    terminal.clear();
+    terminal.insert("kind".to_string(), json!("already-applied"));
+    terminal.insert("import_id".to_string(), legacy_import_id);
+    std::fs::write(&sidecar_path, sidecar.to_string()).expect("plant legacy sidecar");
+    drop(app);
+
+    let mut app2 = reopen_import_app(&dir);
+    app2.project_open(&proj.to_string_lossy())
+        .expect("legacy already-applied sidecar must not block project_open");
+    let restored = job(&mut app2, &import_key(15)).expect("restored ledger entry");
+    assert_eq!(restored["state"], "done");
+    assert_eq!(
+        restored["import_id"],
+        "import-0000000000000000000000000000000f"
+    );
+    assert_eq!(restored["terminal"]["kind"], "failed");
+    assert_eq!(restored["terminal"]["reason"], "already-applied");
+    assert!(
+        restored["terminal"]["detail"]
+            .as_str()
+            .unwrap()
+            .contains("legacy already-applied")
+    );
+    let imports = app2
+        .op_library_imports(&json!({}))
+        .expect("syn.library.imports");
+    let row = imports["imports"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["import_id"] == restored["import_id"])
+        .expect("applied import row");
+    assert_eq!(row["applied"], true);
+
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&proj);
+}
+
+#[test]
 fn restart_restores_inflight_import_as_recoverable() {
     // Parked inside `publish`: the durable manifest sits at `verified`
     // — the restart receipt is `recoverable` at `materializing` (the
