@@ -30,7 +30,6 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
-      SCCACHE_CACHE_SIZE: 400M
       SCCACHE_GHA_RW_MODE: READ_ONLY
     steps:
       - name: Check out the PR merge commit
@@ -92,7 +91,7 @@ jobs:
             const local = { ...process.env };
             const remote = { ...local };
             for (const key of Object.keys(local)) {
-              if (key.startsWith('SCCACHE_') && !['SCCACHE_DIR', 'SCCACHE_CACHE_SIZE'].includes(key)) {
+              if (key.startsWith('SCCACHE_')) {
                 delete local[key];
                 delete remote[key];
               }
