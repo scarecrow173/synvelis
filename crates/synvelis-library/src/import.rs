@@ -77,6 +77,10 @@ const MANIFEST_NAME: &str = "import-manifest.json";
 /// Current manifest format version.
 const MANIFEST_FORMAT: u32 = 1;
 
+/// SHA-256 of the empty byte string — the only digest consistent with
+/// a measured zero byte length.
+const EMPTY_SHA256_HEX: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+
 /// Where an imported clip should land — recorded in the intent and
 /// enforced atomically at commit time.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -164,8 +168,11 @@ pub enum DirectorySync {
 /// `<staging_root>/import-<id>/import-manifest.json`.
 ///
 /// Written atomically at every stage transition; a crash at any
-/// point resumes from the last recorded stage.
+/// point resumes from the last recorded stage. Unknown fields are
+/// rejected: additive manifest changes must advance `format_version`
+/// rather than being silently dropped at this integrity boundary.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ImportManifest {
     /// Manifest format version.
     pub format_version: u32,
@@ -788,6 +795,320 @@ fn write_manifest(stage_dir: &Path, manifest: &ImportManifest) -> Result<(), Imp
         ))
         .map_err(|e| io_import("publish manifest", e))?;
     Ok(())
+}
+
+/// A validated durable import recovery record.
+///
+/// The manifest remains the authority; this type centralizes the one
+/// derivation recovery callers need — the exact [`ImportIntent`] the
+/// durable pin/revision/target evidence represents. It never mints a
+/// new pin, reserves no IDs, and performs no commit.
+#[derive(Clone, Debug)]
+pub struct ImportRecovery {
+    /// The validated manifest read from the requested import's staging
+    /// directory.
+    pub manifest: ImportManifest,
+}
+
+impl ImportRecovery {
+    /// The intent a user-targeted retry/rebase may adopt verbatim.
+    #[must_use]
+    pub fn intent(&self) -> ImportIntent {
+        ImportIntent {
+            import_id: self.manifest.import_id,
+            expected_project_revision: self.manifest.expected_project_revision,
+            source: self.manifest.source.clone(),
+            target: self.manifest.target,
+        }
+    }
+}
+
+/// Strict failure taxonomy for reading a durable recovery intent.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ImportRecoveryError {
+    /// No manifest exists for the requested import id.
+    Missing {
+        /// Requested import identity.
+        import_id: ImportId,
+    },
+    /// The manifest bytes or required v1 field relationships are invalid.
+    Corrupt {
+        /// Requested import identity.
+        import_id: ImportId,
+        /// Diagnostic detail.
+        detail: String,
+    },
+    /// The manifest contains a field this format does not define.
+    UnknownField {
+        /// Requested import identity.
+        import_id: ImportId,
+        /// The unknown field name.
+        field: String,
+    },
+    /// The manifest inside the requested id's directory names another id.
+    ForeignImportId {
+        /// Requested import identity.
+        requested: ImportId,
+        /// Identity inside the manifest.
+        found: ImportId,
+    },
+    /// The manifest format is not the version this reader understands.
+    UnknownFormat {
+        /// Requested import identity.
+        import_id: ImportId,
+        /// Format tag found in the manifest.
+        format_version: u32,
+    },
+    /// Filesystem failure while reading the manifest.
+    Io {
+        /// Operation tag.
+        op: &'static str,
+        /// Diagnostic detail.
+        detail: String,
+    },
+}
+
+impl fmt::Display for ImportRecoveryError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Missing { import_id } => write!(f, "no manifest for import {import_id}"),
+            Self::Corrupt { import_id, detail } => {
+                write!(f, "manifest for import {import_id} corrupt: {detail}")
+            }
+            Self::UnknownField { import_id, field } => write!(
+                f,
+                "manifest for import {import_id} contains unknown field `{field}`"
+            ),
+            Self::ForeignImportId { requested, found } => write!(
+                f,
+                "manifest for import {requested} names foreign import {found}"
+            ),
+            Self::UnknownFormat {
+                import_id,
+                format_version,
+            } => write!(
+                f,
+                "manifest for import {import_id} has unsupported format {format_version}"
+            ),
+            Self::Io { op, detail } => write!(f, "io {op}: {detail}"),
+        }
+    }
+}
+
+impl std::error::Error for ImportRecoveryError {}
+
+impl From<ImportRecoveryError> for ImportError {
+    fn from(e: ImportRecoveryError) -> Self {
+        match e {
+            ImportRecoveryError::Missing { import_id } => Self::JobState {
+                detail: format!("no manifest for import {import_id}"),
+            },
+            ImportRecoveryError::Corrupt { detail, .. } => Self::Corrupt { detail },
+            ImportRecoveryError::UnknownField { import_id, field } => Self::Corrupt {
+                detail: format!("manifest for import {import_id} contains unknown field `{field}`"),
+            },
+            ImportRecoveryError::ForeignImportId { requested, found } => Self::Corrupt {
+                detail: format!("manifest import_id {found} != requested {requested}"),
+            },
+            ImportRecoveryError::UnknownFormat { format_version, .. } => Self::Corrupt {
+                detail: format!("manifest format {format_version} unsupported"),
+            },
+            ImportRecoveryError::Io { op, detail } => Self::Io { op, detail },
+        }
+    }
+}
+
+fn recovery_corrupt(import_id: ImportId, detail: impl Into<String>) -> ImportRecoveryError {
+    ImportRecoveryError::Corrupt {
+        import_id,
+        detail: detail.into(),
+    }
+}
+
+/// Extracts the field name serde reported for a `deny_unknown_fields`
+/// violation. Serde carries this diagnosis in its display text rather
+/// than a structured accessor, so the strict reader isolates the one
+/// translation here instead of spreading string matching through callers.
+fn serde_unknown_field(error: &serde_json::Error) -> Option<String> {
+    let text = error.to_string();
+    let rest = text.strip_prefix("unknown field `")?;
+    let end = rest.find('`')?;
+    Some(rest[..end].to_string())
+}
+
+fn recovery_decode_error(
+    import_id: ImportId,
+    path: &Path,
+    error: &serde_json::Error,
+) -> ImportRecoveryError {
+    if let Some(field) = serde_unknown_field(error) {
+        return ImportRecoveryError::UnknownField { import_id, field };
+    }
+    ImportRecoveryError::Corrupt {
+        import_id,
+        detail: format!("manifest {}: {error}", path.display()),
+    }
+}
+
+/// Validates every digest/size relationship the pin itself makes
+/// objective. `object_identity` is provider-opaque and is deliberately
+/// not digest evidence; providers express content digests through
+/// `digest_hint` or a `ContentHash` proof. Pins without content-digest
+/// evidence cannot prove a coherent manifest substitution; callers
+/// must not claim otherwise.
+fn validate_pin_consistency(manifest: &ImportManifest) -> Result<(), ImportRecoveryError> {
+    let import_id = manifest.import_id;
+    let pin = &manifest.source;
+    let proof_digest = match &pin.proof {
+        crate::PinProof::ConditionalStrong {
+            token: crate::StrongRevisionToken::ContentHash { digest },
+        } => Some(digest),
+        _ => None,
+    };
+    if let (Some(hint), Some(proof)) = (&pin.digest_hint, proof_digest)
+        && hint != proof
+    {
+        return Err(recovery_corrupt(
+            import_id,
+            format!("pin digest hint {hint} disagrees with content-hash proof {proof}"),
+        ));
+    }
+    if let Some(measured) = &manifest.content_digest {
+        for expected in expected_digests(pin) {
+            if *measured != expected {
+                return Err(recovery_corrupt(
+                    import_id,
+                    format!("measured digest {measured} disagrees with pinned {expected}"),
+                ));
+            }
+        }
+    }
+    if manifest.stage >= ImportStage::Staged
+        && let Some(expected_size) = pin.expected_size
+        && manifest.byte_len != expected_size
+    {
+        return Err(recovery_corrupt(
+            import_id,
+            format!(
+                "byte length {} disagrees with pinned expected_size {expected_size}",
+                manifest.byte_len
+            ),
+        ));
+    }
+    Ok(())
+}
+
+/// Validates the field relationships a recovery caller may rely on.
+/// Stage evidence is checked only where the v1 pipeline makes it
+/// invariant; pin-carried digest/size evidence is checked wherever the
+/// v1 pin itself makes it objective. This is not a re-verification of
+/// blob bytes, which the import pipeline itself performs before use.
+fn validate_recovery_manifest(manifest: &ImportManifest) -> Result<(), ImportRecoveryError> {
+    let import_id = manifest.import_id;
+    if manifest.target.is_some() != manifest.clip_id.is_some() {
+        return Err(recovery_corrupt(
+            import_id,
+            "target and reserved clip id disagree",
+        ));
+    }
+    match manifest.stage {
+        ImportStage::Started => {
+            if manifest.content_digest.is_some() || manifest.byte_len != 0 {
+                return Err(recovery_corrupt(
+                    import_id,
+                    "started manifest already carries measured content",
+                ));
+            }
+        }
+        ImportStage::Staged
+        | ImportStage::Verified
+        | ImportStage::Published
+        | ImportStage::Committed => {
+            if manifest.content_digest.is_none() {
+                return Err(recovery_corrupt(
+                    import_id,
+                    format!("{:?} manifest has no measured digest", manifest.stage),
+                ));
+            }
+        }
+    }
+    if let Some(digest) = &manifest.content_digest {
+        let empty_digest = digest.hex() == EMPTY_SHA256_HEX;
+        if (manifest.byte_len == 0) != empty_digest {
+            return Err(recovery_corrupt(
+                import_id,
+                "byte length contradicts the measured digest",
+            ));
+        }
+    }
+
+    validate_pin_consistency(manifest)?;
+
+    if manifest.stage >= ImportStage::Published
+        && (manifest.materialized.is_none()
+            || manifest.durability.is_none()
+            || manifest.directory_sync.is_none())
+    {
+        return Err(recovery_corrupt(
+            import_id,
+            "published manifest lacks materialization or durability evidence",
+        ));
+    }
+    Ok(())
+}
+
+/// Reads and validates the durable recovery intent for exactly
+/// `import_id` — the explicit user-targeted recovery boundary.
+///
+/// The read is strict about identity, shape, and format: a missing
+/// file, invalid bytes or field relationships, an unknown field, a
+/// foreign embedded id, and an unknown format are distinct typed
+/// failures. No receipt is synthesized and no project mutation occurs
+/// here.
+///
+/// # Errors
+/// [`ImportRecoveryError`] for the typed failure taxonomy above.
+pub fn read_import_recovery(
+    store: &ImportStore,
+    import_id: ImportId,
+) -> Result<ImportRecovery, ImportRecoveryError> {
+    let path = manifest_path(&store.staging_dir(import_id));
+    let bytes = fs::read(&path).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            ImportRecoveryError::Missing { import_id }
+        } else {
+            ImportRecoveryError::Io {
+                op: "read recovery manifest",
+                detail: e.to_string(),
+            }
+        }
+    })?;
+    let value: serde_json::Value =
+        serde_json::from_slice(&bytes).map_err(|e| ImportRecoveryError::Corrupt {
+            import_id,
+            detail: format!("manifest {}: {e}", path.display()),
+        })?;
+    let format_version = value
+        .get("format_version")
+        .and_then(serde_json::Value::as_u64)
+        .and_then(|n| u32::try_from(n).ok())
+        .ok_or_else(|| recovery_corrupt(import_id, "format_version missing or malformed"))?;
+    if format_version != MANIFEST_FORMAT {
+        return Err(ImportRecoveryError::UnknownFormat {
+            import_id,
+            format_version,
+        });
+    }
+    let manifest: ImportManifest =
+        serde_json::from_value(value).map_err(|e| recovery_decode_error(import_id, &path, &e))?;
+    if manifest.import_id != import_id {
+        return Err(ImportRecoveryError::ForeignImportId {
+            requested: import_id,
+            found: manifest.import_id,
+        });
+    }
+    validate_recovery_manifest(&manifest)?;
+    Ok(ImportRecovery { manifest })
 }
 
 /// Scans every manifest under `staging_root` and returns the maximum
@@ -1506,15 +1827,14 @@ pub fn import_verified(
     let manifest_file = manifest_path(&stage_dir);
     let mut manifest = match fs::metadata(&manifest_file) {
         Ok(_) => {
-            let manifest = read_manifest(&manifest_file)?;
-            if manifest.import_id != intent.import_id {
-                return Err(ImportError::Corrupt {
-                    detail: format!(
-                        "manifest import_id {} != intent {}",
-                        manifest.import_id, intent.import_id
-                    ),
-                });
-            }
+            // Consumption is the strict boundary too: a caller-side
+            // recovery precheck can never vouch for the separate copy
+            // this pipeline is about to trust. In particular an unknown
+            // format must not become a v1 replay merely because every
+            // v1 field happens to decode.
+            let manifest = read_import_recovery(store, intent.import_id)
+                .map_err(ImportError::from)?
+                .manifest;
             // A replay must address the same object — a different pin
             // under the same ImportId is an integrity conflict.
             if manifest.source.object_identity != intent.source.object_identity
@@ -1678,15 +1998,9 @@ pub fn rebase_import(
         });
     }
     let stage_dir = store.staging_dir(import_id);
-    let manifest_file = manifest_path(&stage_dir);
-    let mut manifest = read_manifest(&manifest_file).map_err(|_| ImportError::JobState {
-        detail: format!("no manifest for import {import_id}"),
-    })?;
-    if manifest.import_id != import_id {
-        return Err(ImportError::Corrupt {
-            detail: "manifest import_id mismatch".into(),
-        });
-    }
+    let mut manifest = read_import_recovery(store, import_id)
+        .map_err(ImportError::from)?
+        .manifest;
     manifest.expected_project_revision = expected_project_revision;
     write_manifest(&stage_dir, &manifest)
 }
