@@ -17,8 +17,9 @@ use ruviform_ui::ipc::{ErrorBody, codes};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use synvelis_library::{
-    BlobObject, BlobPublishError, ContentDigest, DigestAlgorithm, PrincipalId, ProviderContext,
-    ProviderErrorKind, PublishDurability, StagedBlobPublisher,
+    BlobObject, BlobPublishError, BlobWriteLease, ContentDigest, DigestAlgorithm, PrincipalId,
+    ProviderContext, ProviderErrorKind, PublishDurability, StagedBlobPublisher,
+    commit_smpte_smf_with_blob_write_lease,
 };
 use synvelis_project::{
     ClipId, LaneId, MediaTimeValue, Project, ProjectController, ProjectOp, ProjectRevision,
@@ -30,8 +31,7 @@ use synvelis_project::{
             MAX_NATIVE_SMF_IMPORT_BYTES, NativeSmfPrepareError, NativeSmfProjectIntent,
             NativeSmfProjectOrigin, NativeSmfProjectPlan, NativeSmfProjectPlanError,
             SmpteSmfClipIntent, SmpteSmfPlacementBasis, SmpteSmfPlacementError,
-            SmpteSmfPlacementReceipt, SmpteSmfSourceRef, commit_smpte_smf, place_smpte_smf_clip,
-            relocate_smpte_smf,
+            SmpteSmfPlacementReceipt, SmpteSmfSourceRef, place_smpte_smf_clip, relocate_smpte_smf,
         },
         native_preview::{
             NativeSmfError, NativeSmfFramePosition, NativeSmfFrameSpan, NativeSmfSelection,
@@ -111,14 +111,22 @@ impl SynvelisApp {
         )
         .map_err(|e| preparation_body(&e))?;
 
+        // Hold the shared media-root writer lease from before publication
+        // through project commit completion; explicit GC takes the
+        // complementary exclusive lease and must refuse while the original
+        // is published but not yet rooted.
+        let blob_write_lease = BlobWriteLease::acquire(ports.store.media_root()).map_err(|e| {
+            ErrorBody::new(codes::SERVICE_ERROR, format!("SMPTE SMF writer lease: {e}"))
+        })?;
         let (read_back, materialization) = publish_original(ports, &plan)?;
         let session = self.workspace.session_mut();
-        let receipt = commit_smpte_smf(
+        let receipt = commit_smpte_smf_with_blob_write_lease(
             session.controller_mut(),
             &resolver,
             &plan,
             &read_back,
             &cancel,
+            blob_write_lease,
         )
         .map_err(|e| {
             ErrorBody::new(codes::SERVICE_ERROR, format!("SMPTE SMF registration: {e}"))

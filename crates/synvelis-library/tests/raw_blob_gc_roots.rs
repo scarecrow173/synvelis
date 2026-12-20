@@ -8,9 +8,9 @@ use std::fs;
 
 use sha2::Digest as _;
 use synvelis_library::{
-    AssetProvider, BlobRetainReason, ContentDigest, DigestAlgorithm, ImportError, ImportIntent,
-    ImportStore, LocalBlobDir, LocalFolderProvider, PublishDurability, StagedBlobPublisher,
-    gc_orphans_scoped, import_verified,
+    AssetProvider, BlobRetainReason, BlobWriteLease, ContentDigest, DigestAlgorithm, ImportError,
+    ImportIntent, ImportStore, LocalBlobDir, LocalFolderProvider, PublishDurability,
+    StagedBlobPublisher, gc_orphans_scoped, import_verified,
 };
 use synvelis_project::{
     Command, CounterIdGenerator, DirectoryBundleStore, Error, IdGenerator, ImportId, Operation,
@@ -200,6 +200,88 @@ fn gc_keeps_actual_saved_head_and_history_after_import_manifest_prune() {
     );
     assert_eq!(fs::read(&imported_path).unwrap().as_slice(), imported_bytes);
     assert_eq!(fs::read(bundle.join("HEAD")).unwrap(), head_bytes);
+}
+
+#[test]
+fn gc_refuses_when_rooted_or_manifest_blob_is_missing_or_corrupt() {
+    let (tree, bundle, snapshots, imports) = bundle_fixture("gc-reverse-live-root");
+    let blobs = LocalBlobDir::new(imports.blob_dir());
+    tree.write("provider/a.bin", b"rooted bytes");
+    let provider = LocalFolderProvider::new(pid(1), tree.join("provider")).unwrap();
+    let mut editor = controller(ProjectId::new(1));
+    let imported = import_file(
+        &provider,
+        &imports,
+        &blobs,
+        &mut editor,
+        ImportId::new(940),
+        "a.bin",
+    );
+    let blob_path = imports.blob_path(&imported.content_digest);
+    fs::write(&blob_path, b"externally corrupted").unwrap();
+    let error = gc_orphans_scoped(&imports, &bundle, &snapshots, &mut editor).unwrap_err();
+    assert_job_state(error, "root or manifest digest");
+    assert_eq!(fs::read(&blob_path).unwrap(), b"externally corrupted");
+    assert!(imports.staging_dir(ImportId::new(940)).exists());
+
+    let (tree, bundle, snapshots, imports) = bundle_fixture("gc-reverse-manifest-root");
+    let blobs = LocalBlobDir::new(imports.blob_dir());
+    tree.write("provider/manifest.bin", b"manifest-only bytes");
+    let provider = LocalFolderProvider::new(pid(1), tree.join("provider")).unwrap();
+    let mut owner = controller(ProjectId::new(1));
+    let imported = import_file(
+        &provider,
+        &imports,
+        &blobs,
+        &mut owner,
+        ImportId::new(941),
+        "manifest.bin",
+    );
+    drop(owner);
+    fs::remove_file(imports.blob_path(&imported.content_digest)).unwrap();
+    let mut empty_owner = controller(ProjectId::new(1));
+    let error = gc_orphans_scoped(&imports, &bundle, &snapshots, &mut empty_owner).unwrap_err();
+    assert_job_state(error, "root or manifest digest");
+    assert!(imports.staging_dir(ImportId::new(941)).exists());
+}
+
+#[test]
+fn gc_accepts_valid_app_sidecars_and_refuses_malformed_sidecars() {
+    let (_tree, bundle, mut snapshots, imports) = bundle_fixture("gc-app-sidecars");
+    let project_id = ProjectId::new(1);
+    let mut editor = controller(project_id);
+    editor.save(&mut snapshots).unwrap();
+    let head = fs::read_to_string(bundle.join("HEAD")).unwrap();
+    let head = head.trim();
+    fs::write(
+        bundle.join("main.json"),
+        fs::read(bundle.join("snapshots").join(head)).unwrap(),
+    )
+    .unwrap();
+    let tagged = project_id.to_tagged();
+    fs::write(
+        bundle.join("library-jobs.json"),
+        format!(r#"{{"format":"synvelis-library-jobs/1","project_id":"{tagged}","jobs":[]}}"#),
+    )
+    .unwrap();
+    fs::write(
+        bundle.join("plugin-docks.json"),
+        format!(r#"{{"format":"synvelis-plugin-docks/1","project_id":"{tagged}","panels":[]}}"#),
+    )
+    .unwrap();
+
+    let orphan = publish_blob(&imports, b"orphan beside app sidecars");
+    let report = gc_orphans_scoped(&imports, &bundle, &snapshots, &mut editor).unwrap();
+    assert_eq!(report.deleted_blobs, vec![orphan.to_string()]);
+
+    fs::write(bundle.join("plugin-docks.json"), b"{not-json").unwrap();
+    let survivor = publish_blob(&imports, b"must survive malformed sidecar");
+    let error = gc_orphans_scoped(&imports, &bundle, &snapshots, &mut editor).unwrap_err();
+    assert_job_state(error, "plugin-docks.json");
+    assert_eq!(
+        fs::read(imports.blob_path(&survivor)).unwrap(),
+        b"must survive malformed sidecar"
+    );
 }
 
 struct ReplaceAssetDigest(synvelis_project::AssetId, String);
@@ -404,19 +486,12 @@ fn corrupt_or_incomplete_roots_are_refused_without_mutation() {
     assert!(imports.blob_path(&orphan).exists());
     fs::remove_file(&lock).unwrap();
 
-    let import_guard = fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(imports.media_root().join(".synvelis-import-write.guard"))
-        .unwrap();
-    import_guard.lock_shared().unwrap();
+    let writer_lease = BlobWriteLease::acquire(imports.media_root()).unwrap();
     let error = gc_orphans_scoped(&imports, &bundle, &snapshots, &mut editor).unwrap_err();
     assert_job_state(error, "active verified-import writer");
     assert!(imports.blob_path(&imported.content_digest).exists());
     assert!(imports.blob_path(&orphan).exists());
-    drop(import_guard);
+    drop(writer_lease);
 
     let non_head_snapshot = bundle
         .join("snapshots")

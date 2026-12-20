@@ -22,14 +22,14 @@ use synvelis_player::lowering::{EngineConfig, NodeContent, lower};
 use synvelis_player::open_blob_verified;
 use synvelis_player::publish::publish_recorded;
 use synvelis_player::resolver::prepare;
-use synvelis_player::{HeadlessDriver, PumpPolicy};
+use synvelis_player::{BlobWriteLease, HeadlessDriver, PumpPolicy};
 use synvelis_project::{
     ClipExtent, ClipPlacement, ClipPlayback, ClockEpochId, Command, CounterIdGenerator,
     DirectoryBundleStore, LaneId, MusicalDuration, MusicalTick, Operation, PlaybackMapping,
     Project, ProjectController, ProjectId, ProjectOp, ProjectRevision, RecordingSessionId,
     SourceFrame, SourceId, TempoMapRef, TimeAnchor,
 };
-use synvelis_recording::commit::{commit_session, read_commit_manifest};
+use synvelis_recording::commit::{commit_session, commit_session_with_lease, read_commit_manifest};
 use synvelis_recording::mock::{MockInput, MockPcm, Scenario};
 use synvelis_recording::ops::RecordingOp;
 use synvelis_recording::plan::{
@@ -233,13 +233,14 @@ fn publish_and_commit(
         assert!(r.is_ok(), "finalize failed: {r:?}");
     }
     rop(c, RecordingOp::CloseSession { session_id });
-    let pub_report = publish_recorded(&area, media_root).expect("publish_recorded");
+    let write_lease = BlobWriteLease::acquire(media_root).expect("writer lease");
+    let pub_report = publish_recorded(&area, media_root, &write_lease).expect("publish_recorded");
     assert_eq!(
         pub_report.published.len(),
         cfgs.len(),
         "all streams publish"
     );
-    let report = commit_session(c, &area).expect("commit_session");
+    let report = commit_session_with_lease(c, &area, write_lease).expect("commit_session");
     assert!(matches!(report.outcome, CommitOutcome::Applied { .. }));
     (area, fin)
 }
@@ -466,11 +467,12 @@ fn x_01_recorded_playback_export_bit_exact() {
     // publish idempotency: a consistent receipt reuses — never
     // re-encodes; a missing blob re-materializes from durable raw
     // media with the identical canonical digest.
-    let again = publish_recorded(&area, &media_root).unwrap();
+    let write_lease = BlobWriteLease::acquire(&media_root).unwrap();
+    let again = publish_recorded(&area, &media_root, &write_lease).unwrap();
     assert_eq!(again.reused.len(), 1);
     assert_eq!(again.published, Vec::new());
     fs::remove_file(&blob).unwrap();
-    let again2 = publish_recorded(&area, &media_root).unwrap();
+    let again2 = publish_recorded(&area, &media_root, &write_lease).unwrap();
     assert_eq!(again2.reused.len(), 1);
     assert_eq!(again2.reused[0].digest, source.content_digest);
     assert!(blob.exists());
@@ -751,6 +753,36 @@ fn record_truncated(
     area
 }
 
+/// (a) crash-before-commit: canonical media is published under a writer
+/// lease but never committed. The unleased commit entry must refuse, the
+/// blob stays unrooted, and resolve/playback fail closed.
+fn crash_before_commit_stays_invisible(
+    c: &mut ProjectController,
+    root: &Path,
+    media_root: &Path,
+    lanes: &[LaneId],
+    epoch: ClockEpochId,
+) {
+    let (session_id, cfgs) = open_session(c, lanes, epoch);
+    let req = normal_req(lanes, epoch, 960);
+    let (area, fin) = record_and_finalize(c, root, session_id, &cfgs, req, epoch, 40_000);
+    assert!(fin.refs[0].1.is_ok());
+    rop(c, RecordingOp::CloseSession { session_id });
+    let write_lease = BlobWriteLease::acquire(media_root).unwrap();
+    let pub1 = publish_recorded(&area, media_root, &write_lease).expect("publish");
+    assert_eq!(pub1.published.len(), 1);
+    let unleased = commit_session(c, &area).expect_err("unleased canonical commit");
+    assert!(
+        unleased.to_string().contains("commit_session_with_lease"),
+        "unexpected refusal: {unleased}"
+    );
+    // blob exists, but no project source → resolve fails closed.
+    assert_eq!(c.live().sources.len(), 0);
+    let eng = engine(RATE, 2, 1024);
+    let lowered = lower(c.live(), &|_| Some(canonical()), &eng);
+    assert!(lowered.playbacks.is_empty(), "no clips without commit");
+}
+
 // ---------- X-04: finalized-only visibility + crash/truncation ----------
 
 /// X-04: nothing but finalized+published+committed media can resolve —
@@ -763,23 +795,13 @@ fn x_04_finalized_only_visibility() {
     let (mut c, lanes, epoch) = controller_with(1);
 
     // (a) crash-before-commit: media published but never committed.
-    let (session_id, cfgs) = open_session(&mut c, &lanes, epoch);
-    let req = normal_req(&lanes, epoch, 960);
-    let (area, fin) = record_and_finalize(&mut c, &root, session_id, &cfgs, req, epoch, 40_000);
-    assert!(fin.refs[0].1.is_ok());
-    rop(&mut c, RecordingOp::CloseSession { session_id });
-    let pub1 = publish_recorded(&area, &media_root).expect("publish");
-    assert_eq!(pub1.published.len(), 1);
-    // blob exists, but no project source → resolve fails closed.
-    assert_eq!(c.live().sources.len(), 0);
-    let eng = engine(RATE, 2, 1024);
-    let lowered = lower(c.live(), &|_| Some(canonical()), &eng);
-    assert!(lowered.playbacks.is_empty(), "no clips without commit");
+    crash_before_commit_stays_invisible(&mut c, &root, &media_root, &lanes, epoch);
 
     // (b) WIP stream: a second session is recorded but never finalized.
     let (session2, cfgs2) = open_session(&mut c, &lanes, epoch);
     let area2 = record_wip(&mut c, &root.join("wip"), session2, &cfgs2, &lanes, epoch);
-    let pub2 = publish_recorded(&area2, &media_root).expect("publish wip");
+    let write_lease = BlobWriteLease::acquire(&media_root).unwrap();
+    let pub2 = publish_recorded(&area2, &media_root, &write_lease).expect("publish wip");
     assert_eq!(
         pub2.published.len() + pub2.reused.len(),
         0,
@@ -795,7 +817,8 @@ fn x_04_finalized_only_visibility() {
     let (session3, cfgs3) = open_session(&mut c, &lanes, epoch);
     let req3 = normal_req(&lanes, epoch, 1920);
     let area3 = record_truncated(&mut c, &root.join("trunc"), session3, &cfgs3, req3, epoch);
-    let pub3 = publish_recorded(&area3, &media_root).expect("publish partial");
+    let write_lease = BlobWriteLease::acquire(&media_root).unwrap();
+    let pub3 = publish_recorded(&area3, &media_root, &write_lease).expect("publish partial");
     assert_eq!(
         pub3.published.len() + pub3.reused.len(),
         0,
@@ -823,7 +846,8 @@ fn x_04_finalized_only_visibility() {
     assert_eq!(c.live().sources.len(), 1);
     let c2 = &mut save_reload(&mut c, &root.join("c4"));
     fs::remove_file(synvelis_recording::commit::commit_marker_path(&area4)).unwrap();
-    let retry = commit_session(c2, &area4).expect("retry after reload");
+    let retry_lease = BlobWriteLease::acquire(&media_root).unwrap();
+    let retry = commit_session_with_lease(c2, &area4, retry_lease).expect("retry after reload");
     assert!(matches!(retry.outcome, CommitOutcome::AlreadyApplied));
     let got = play(c2, &media_root, 24_000);
     assert_planes(
@@ -888,7 +912,8 @@ fn x_05_fault_classes_separate() {
     area.record_capture_fault("synthetic-capture-fault")
         .unwrap();
     rop(&mut c, RecordingOp::CloseSession { session_id });
-    let pub_report = publish_recorded(&area, &media_root).expect("publish");
+    let write_lease = BlobWriteLease::acquire(&media_root).unwrap();
+    let pub_report = publish_recorded(&area, &media_root, &write_lease).expect("publish");
     assert_eq!(pub_report.published.len() + pub_report.reused.len(), 0);
     assert_eq!(pub_report.skipped.len(), 1);
     assert!(

@@ -81,11 +81,12 @@ pub use git::{
 pub use id::{CredentialKey, OpaqueCredential, OpaqueLocator, PrincipalId, ProviderId};
 pub use import::{
     BlobImportReceipt, BlobMaterialization, BlobPublishError, BlobPublishFailure,
-    BlobPublishReceipt, BlobPublisher, BlobRetainReason, CommitReceipt, CommitVerifiedImport,
-    DirectorySync, ImportError, ImportIntent, ImportJobInfo, ImportManifest, ImportOutcome,
-    ImportRecovery, ImportRecoveryError, ImportStage, ImportStore, ImportTarget, OrphanGcReport,
-    PublishDurability, StagedBlobPublisher, StagingRetainReason, gc_orphans, gc_orphans_scoped,
-    import_verified, inspect_imports, read_import_recovery, rebase_import,
+    BlobPublishReceipt, BlobPublisher, BlobRetainReason, BlobWriteLease, CommitReceipt,
+    CommitVerifiedImport, DirectorySync, ImportError, ImportIntent, ImportJobInfo, ImportManifest,
+    ImportOutcome, ImportRecovery, ImportRecoveryError, ImportStage, ImportStore, ImportTarget,
+    OrphanGcReport, PublishDurability, StagedBlobPublisher, StagingRetainReason,
+    commit_smpte_smf_with_blob_write_lease, gc_orphans, gc_orphans_scoped, import_verified,
+    inspect_imports, read_import_recovery, rebase_import,
 };
 pub use local::LocalFolderProvider;
 pub use notify::{

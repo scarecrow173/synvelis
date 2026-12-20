@@ -80,7 +80,8 @@ fn stretched_clip_export_reopens_the_exact_proxy_used_by_live_seek() {
     let clip = *c.live().clips.keys().next().unwrap();
     let original = c.live().clone();
     let intent = StretchIntent::capture(&c, clip, &media).unwrap();
-    let prepared = render_stretch(&c, &intent, &media, 127, &|| false).unwrap();
+    let write_lease = synvelis_player::BlobWriteLease::acquire(&media).unwrap();
+    let prepared = render_stretch(&c, &intent, &media, write_lease, 127, &|| false).unwrap();
     let snapshot = RenderSnapshot::freeze_stretched(&c, &media, &prepared).unwrap();
     let proxy = snapshot.project.clips[&clip].source_id;
     assert_eq!(snapshot.ids.source_digests[&proxy], prepared.blob().digest);
@@ -141,7 +142,8 @@ fn explicit_resampled_freeze_pins_verified_readback_and_rejects_stale_adoption()
     let clip = add_clip(&mut c, owner, source_id, 0, 1024, 48_000, 0);
     let original = c.live().clone();
     let intent = RateConversionIntent::capture(&c, source_id, &media, 48_000).unwrap();
-    let prepared = convert_rate(&c, &intent, &media, 127, &|| false)
+    let write_lease = synvelis_player::BlobWriteLease::acquire(&media).unwrap();
+    let prepared = convert_rate(&c, &intent, &media, write_lease, 127, &|| false)
         .unwrap()
         .unwrap();
     let snapshot = RenderSnapshot::freeze_resampled(&c, &media, clip, &prepared).unwrap();

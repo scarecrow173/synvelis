@@ -3,6 +3,7 @@ use ruviform_media_reader::PrefetchConfig;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use synvelis_player::BlobWriteLease;
 use synvelis_player::{
     EngineConfig, HeadlessDriver, PumpPolicy,
     fixture::wav_pcm16,
@@ -101,6 +102,22 @@ fn fixture(ratio: (u32, u32), frames: i64, impulse: i16) -> (ProjectController, 
     (c, clip, media_root)
 }
 
+fn render_with_lease(
+    c: &ProjectController,
+    intent: &StretchIntent,
+    media_root: &Path,
+) -> StretchReceipt {
+    render_stretch(
+        c,
+        intent,
+        media_root,
+        BlobWriteLease::acquire(media_root).unwrap(),
+        127,
+        &|| false,
+    )
+    .unwrap()
+}
+
 #[test]
 fn ratio_direction_and_linked_impulse_survive_partitioning_reuse_and_seek() {
     for (ratio, frames, impulse) in [
@@ -111,8 +128,16 @@ fn ratio_direction_and_linked_impulse_survive_partitioning_reuse_and_seek() {
         let (c, clip, root) = fixture(ratio, frames, impulse);
         let original = c.live().clone();
         let intent = StretchIntent::capture(&c, clip, &root).unwrap();
-        let first = render_stretch(&c, &intent, &root, 127, &|| false).unwrap();
-        let next = render_stretch(&c, &intent, &root, 48_000, &|| false).unwrap();
+        let first = render_with_lease(&c, &intent, &root);
+        let next = render_stretch(
+            &c,
+            &intent,
+            &root,
+            BlobWriteLease::acquire(&root).unwrap(),
+            48_000,
+            &|| false,
+        )
+        .unwrap();
         assert_eq!(first.key(), next.key());
         assert_eq!(first.key().source_frames, 48_000);
         assert_eq!(first.blob().frames, u64::try_from(frames).unwrap());
@@ -165,12 +190,37 @@ fn stale_cancelled_tampered_or_fractionally_inconsistent_results_never_rebind() 
     let original = c.live().clone();
     let mut intent = StretchIntent::capture(&c, clip, &root).unwrap();
     assert!(matches!(
-        render_stretch(&c, &intent, &root, 128, &|| true),
+        render_stretch(
+            &c,
+            &intent,
+            &root,
+            BlobWriteLease::acquire(&root).unwrap(),
+            128,
+            &|| true,
+        ),
         Err(ProxyError::Cancelled)
     ));
-    let receipt = render_stretch(&c, &intent, &root, 128, &|| false).unwrap();
+    let receipt = render_stretch(
+        &c,
+        &intent,
+        &root,
+        BlobWriteLease::acquire(&root).unwrap(),
+        128,
+        &|| false,
+    )
+    .unwrap();
     intent.key.algorithm_id = "unavailable";
-    assert!(render_stretch(&c, &intent, &root, 128, &|| false).is_err());
+    assert!(
+        render_stretch(
+            &c,
+            &intent,
+            &root,
+            BlobWriteLease::acquire(&root).unwrap(),
+            128,
+            &|| false,
+        )
+        .is_err()
+    );
     let path = open_blob_verified(&root, &receipt.blob().digest)
         .unwrap()
         .path;
@@ -244,7 +294,7 @@ fn routing_activation_reads_only_verified_proxy_and_rejects_a_late_undo() {
         RuntimeClockEpochRef(1),
     );
     let intent = StretchIntent::capture(&current, clip, &root).unwrap();
-    let receipt = render_stretch(&current, &intent, &root, 127, &|| false).unwrap();
+    let receipt = render_with_lease(&current, &intent, &root);
 
     // The authored reader has the same format but not the verified proxy bytes.
     let wrong = prepare(
@@ -298,7 +348,7 @@ fn routing_activation_reads_only_verified_proxy_and_rejects_a_late_undo() {
         },
     );
     let intent = StretchIntent::capture(&current, clip, &root).unwrap();
-    let receipt = render_stretch(&current, &intent, &root, 127, &|| false).unwrap();
+    let receipt = render_with_lease(&current, &intent, &root);
     let projection = receipt.adopt(&current, &root).unwrap();
     let reader = prepare(
         &projection,

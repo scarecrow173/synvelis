@@ -48,7 +48,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fmt;
 use std::fs::{self, File, OpenOptions, TryLockError};
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 use ruviform_io_file::{
@@ -60,7 +60,7 @@ use sha2::Digest as _;
 use synvelis_project::{
     AppliedImport, Asset, AssetId, Clip, ClipExtent, ClipId, ClipPlacement, ClipPlayback, Command,
     DirectoryBundleStore, IdGenerator, ImportId, LaneId, Operation, Project, ProjectController,
-    ProjectRevision, Source, SourceId, SourceState, TrackId,
+    ProjectId, ProjectRevision, Source, SourceId, SourceState, TrackId,
     store::raw_asset_roots::{ProjectRawAssetRoot, RawAssetMaintenanceLease},
 };
 
@@ -280,23 +280,19 @@ impl ImportStore {
     }
 }
 
-fn import_write_guard_path(store: &ImportStore) -> PathBuf {
-    store.media_root().join(IMPORT_WRITE_GUARD_NAME)
-}
-
-fn open_import_write_guard(store: &ImportStore) -> Result<File, ImportError> {
-    fs::create_dir_all(store.media_root())
-        .map_err(|e| io_import("create import write guard parent", e))?;
-    let path = import_write_guard_path(store);
+fn open_blob_write_guard(media_root: &Path) -> io::Result<File> {
+    fs::create_dir_all(media_root)?;
+    let path = media_root.join(IMPORT_WRITE_GUARD_NAME);
     if let Ok(metadata) = fs::symlink_metadata(&path)
         && !metadata.file_type().is_file()
     {
-        return Err(ImportError::JobState {
-            detail: format!(
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
                 "import write guard {} is not a regular file",
                 path.display()
             ),
-        });
+        ));
     }
     OpenOptions::new()
         .read(true)
@@ -304,15 +300,95 @@ fn open_import_write_guard(store: &ImportStore) -> Result<File, ImportError> {
         .create(true)
         .truncate(false)
         .open(&path)
-        .map_err(|e| io_import("open import write guard", e))
 }
 
-fn lock_import_write_shared(store: &ImportStore) -> Result<File, ImportError> {
-    let guard = open_import_write_guard(store)?;
-    guard
-        .lock_shared()
-        .map_err(|e| io_import("acquire shared import write lease", e))?;
-    Ok(guard)
+/// Shared writer lease over one media root's SHA-256 blob namespace.
+///
+/// Explicit orphan collection takes the complementary exclusive lock on
+/// the same permanent inode, so holding this lease from before a blob
+/// publish/adopt operation until its commit boundary prevents a concurrent
+/// sweep from classifying the not-yet-rooted bytes as orphaned. The lease is
+/// deliberately non-cloneable: the commit boundary must consume the same
+/// ownership token the publisher borrowed, making an accidentally dropped
+/// writer lease visible to the caller instead of silent.
+pub struct BlobWriteLease {
+    _guard: File,
+    media_root: PathBuf,
+}
+
+impl fmt::Debug for BlobWriteLease {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("BlobWriteLease")
+            .field("media_root", &self.media_root)
+            .finish_non_exhaustive()
+    }
+}
+
+impl BlobWriteLease {
+    /// Acquire a shared writer lease for `media_root`, creating the root
+    /// when needed. The caller is responsible for acquiring this before
+    /// publish/adopt starts and keeping it alive through commit completion.
+    ///
+    /// # Errors
+    /// Media-root or guard creation/opening/locking failure, including a
+    /// non-regular-file guard occupant.
+    pub fn acquire(media_root: &Path) -> io::Result<Self> {
+        fs::create_dir_all(media_root)?;
+        let canonical_root = fs::canonicalize(media_root)?;
+        let guard = open_blob_write_guard(&canonical_root)?;
+        guard.lock_shared()?;
+        Ok(Self {
+            _guard: guard,
+            media_root: canonical_root,
+        })
+    }
+
+    /// Canonical media root covered by this lease.
+    #[must_use]
+    pub fn media_root(&self) -> &Path {
+        &self.media_root
+    }
+
+    /// Whether this lease covers `media_root` after canonicalization.
+    #[must_use]
+    pub fn covers_media_root(&self, media_root: &Path) -> bool {
+        fs::canonicalize(media_root).is_ok_and(|path| path == self.media_root)
+    }
+}
+
+/// Commit a prepared SMPTE SMF while consuming the blob writer lease only
+/// after commit completion. This thin ownership boundary exists in the
+/// media-root-owning crate because [`synvelis_project::smf::native_import::commit_smpte_smf`]
+/// is deliberately storage-agnostic and cannot name the lease type without
+/// inverting the crate dependency. The lease is not interpreted here.
+///
+/// # Errors
+/// Same as [`synvelis_project::smf::native_import::commit_smpte_smf`].
+pub fn commit_smpte_smf_with_blob_write_lease(
+    controller: &mut ProjectController,
+    resolver: &synvelis_project::SnapshotResolver,
+    plan: &synvelis_project::smf::native_import::NativeSmfProjectPlan,
+    read_back: &[u8],
+    cancel: &synvelis_project::SnapshotCancel,
+    write_lease: BlobWriteLease,
+) -> Result<
+    synvelis_project::smf::native_import::SmpteSmfCommit,
+    synvelis_project::smf::native_import::SmpteSmfCommitError,
+> {
+    let result = synvelis_project::smf::native_import::commit_smpte_smf(
+        controller, resolver, plan, read_back, cancel,
+    );
+    drop(write_lease);
+    result
+}
+
+fn open_import_write_guard(store: &ImportStore) -> Result<File, ImportError> {
+    open_blob_write_guard(store.media_root()).map_err(|e| io_import("open import write guard", e))
+}
+
+fn lock_import_write_shared(store: &ImportStore) -> Result<BlobWriteLease, ImportError> {
+    BlobWriteLease::acquire(store.media_root())
+        .map_err(|e| io_import("acquire shared import write lease", e))
 }
 
 fn try_lock_import_write_exclusive(store: &ImportStore) -> Result<Option<File>, ImportError> {
@@ -2462,9 +2538,89 @@ fn scan_gc_blobs(
     Ok((blobs, skipped_foreign))
 }
 
+fn validate_required_blob_digests(
+    project_roots: &BTreeMap<String, BTreeSet<ProjectRawAssetRoot>>,
+    manifest_digests: &BTreeSet<String>,
+    blobs: &[GcBlob],
+) -> Result<(), ImportError> {
+    let verified: BTreeSet<&str> = blobs.iter().map(|blob| blob.identity.as_str()).collect();
+    for digest in project_roots.keys().chain(manifest_digests.iter()) {
+        if !verified.contains(digest.as_str()) {
+            return Err(gc_incomplete(format!(
+                "root or manifest digest `{digest}` has no verified canonical blob"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn validate_app_sidecar(
+    path: &Path,
+    name: &str,
+    project_id: ProjectId,
+    format: &str,
+    entries_key: &str,
+) -> Result<(), ImportError> {
+    let bytes = fs::read(path).map_err(|error| {
+        gc_incomplete(format!(
+            "known bundle sidecar `{name}` cannot be read: {error}"
+        ))
+    })?;
+    let value: serde_json::Value = serde_json::from_slice(&bytes).map_err(|error| {
+        gc_incomplete(format!(
+            "known bundle sidecar `{name}` is malformed: {error}"
+        ))
+    })?;
+    let valid = value.as_object().is_some_and(|object| {
+        object.len() == 3
+            && object.get("format").and_then(serde_json::Value::as_str) == Some(format)
+            && object.get("project_id").and_then(serde_json::Value::as_str)
+                == Some(project_id.to_tagged().as_str())
+            && object
+                .get(entries_key)
+                .is_some_and(serde_json::Value::is_array)
+    });
+    if !valid {
+        return Err(gc_incomplete(format!(
+            "known bundle sidecar `{name}` does not match its versioned ownership contract"
+        )));
+    }
+    Ok(())
+}
+
+fn validate_main_project_file(
+    path: &Path,
+    bundle_root: &Path,
+    saved_head: Option<&str>,
+) -> Result<(), ImportError> {
+    let Some(head) = saved_head else {
+        return Err(gc_incomplete(
+            "main.json is present without a saved HEAD snapshot",
+        ));
+    };
+    let main = fs::read(path).map_err(|error| {
+        gc_incomplete(format!(
+            "known bundle project file `main.json` cannot be read: {error}"
+        ))
+    })?;
+    let snapshot = fs::read(bundle_root.join("snapshots").join(head)).map_err(|error| {
+        gc_incomplete(format!(
+            "saved HEAD snapshot `{head}` for main.json validation cannot be read: {error}"
+        ))
+    })?;
+    if main != snapshot {
+        return Err(gc_incomplete(
+            "main.json does not carry the exact current saved HEAD snapshot bytes",
+        ));
+    }
+    Ok(())
+}
+
 fn reject_unknown_bundle_entries(
     store: &ImportStore,
     bundle_root: &Path,
+    project_id: ProjectId,
+    saved_head: Option<&str>,
 ) -> Result<(), ImportError> {
     let staging = resolve_scoped_path(store.staging_root())?;
     let media = resolve_scoped_path(store.media_root())?;
@@ -2490,9 +2646,40 @@ fn reject_unknown_bundle_entries(
         if resolved == staging || resolved == media {
             continue;
         }
-        return Err(gc_incomplete(format!(
-            "unknown bundle root `{name}` makes roots incomplete"
-        )));
+        let file_type = entry.file_type().map_err(|error| {
+            gc_incomplete(format!(
+                "bundle entry `{name}` cannot be inspected: {error}"
+            ))
+        })?;
+        match name {
+            "main.json" if file_type.is_file() => {
+                validate_main_project_file(&entry.path(), bundle_root, saved_head)?;
+            }
+            "library-jobs.json" if file_type.is_file() => {
+                validate_app_sidecar(
+                    &entry.path(),
+                    name,
+                    project_id,
+                    "synvelis-library-jobs/1",
+                    "jobs",
+                )?;
+            }
+            "plugin-docks.json" if file_type.is_file() => {
+                validate_app_sidecar(
+                    &entry.path(),
+                    name,
+                    project_id,
+                    "synvelis-plugin-docks/1",
+                    "panels",
+                )?;
+            }
+            "plugin-state" if file_type.is_dir() => {}
+            _ => {
+                return Err(gc_incomplete(format!(
+                    "unknown bundle root `{name}` makes roots incomplete"
+                )));
+            }
+        }
     }
     Ok(())
 }
@@ -2648,7 +2835,15 @@ pub fn gc_orphans_scoped(
         .observe_project_raw_asset_roots(bundle_root, project_id, controller)
         .map_err(|error| gc_incomplete(format!("project root observation failed: {error}")))?;
     reject_unknown_snapshot_history(bundle_root, &pre_lease_observation)?;
-    reject_unknown_bundle_entries(store, bundle_root)?;
+    reject_unknown_bundle_entries(
+        store,
+        bundle_root,
+        project_id,
+        pre_lease_observation
+            .saved
+            .as_ref()
+            .map(|saved| saved.state.head.as_str()),
+    )?;
     let bundle_lease = snapshots
         .try_acquire_raw_asset_maintenance_lease()
         .map_err(|error| gc_incomplete(format!("writer lease cannot be acquired: {error}")))?
@@ -2660,12 +2855,19 @@ pub fn gc_orphans_scoped(
             "writer lease was lost before root collection",
         ));
     }
-    reject_unknown_bundle_entries(store, bundle_root)?;
-
     let observed = snapshots
         .observe_project_raw_asset_roots(bundle_root, project_id, controller)
         .map_err(|error| gc_incomplete(format!("project root observation failed: {error}")))?;
     reject_unknown_snapshot_history(bundle_root, &observed)?;
+    reject_unknown_bundle_entries(
+        store,
+        bundle_root,
+        project_id,
+        observed
+            .saved
+            .as_ref()
+            .map(|saved| saved.state.head.as_str()),
+    )?;
     let jobs = scan_gc_jobs(store)?;
     let project_roots: BTreeMap<String, BTreeSet<ProjectRawAssetRoot>> = observed
         .sha256
@@ -2682,6 +2884,7 @@ pub fn gc_orphans_scoped(
         })
         .collect();
     let (blobs, skipped_foreign_blobs) = scan_gc_blobs(store, &project_roots, &manifest_digests)?;
+    validate_required_blob_digests(&project_roots, &manifest_digests, &blobs)?;
 
     let rechecked = snapshots
         .observe_project_raw_asset_roots(bundle_root, project_id, controller)
@@ -2690,7 +2893,15 @@ pub fn gc_orphans_scoped(
         return Err(gc_incomplete("project roots changed during collection"));
     }
     reject_unknown_snapshot_history(bundle_root, &rechecked)?;
-    reject_unknown_bundle_entries(store, bundle_root)?;
+    reject_unknown_bundle_entries(
+        store,
+        bundle_root,
+        project_id,
+        rechecked
+            .saved
+            .as_ref()
+            .map(|saved| saved.state.head.as_str()),
+    )?;
     assert_gc_jobs_unchanged(&jobs)?;
     if !bundle_lease.still_ours() {
         return Err(gc_incomplete("writer lease was lost before deletion"));

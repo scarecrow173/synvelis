@@ -8,7 +8,7 @@
 //! [`synvelis_library::BlobPublisher`] port (production:
 //! [`synvelis_library::StagedBlobPublisher`]), and a `canonical.json`
 //! receipt is atomically published into the session staging dir.
-//! `commit_session` then registers the canonical digest as
+//! `commit_session_with_lease` then registers the canonical digest as
 //! `Source.content_digest` (see `synvelis_recording::commit`).
 //!
 //! Receipts written before the SHA-256 promotion carry the legacy
@@ -35,8 +35,8 @@ use ruviform_media_core::{MediaTime, MediaTimestamp};
 use ruviform_media_io::{AudioFrame, Encoder, Frame, Muxer};
 use sha2::Digest as _;
 use synvelis_library::{
-    BlobPublishError, BlobPublisher, ContentDigest, DigestAlgorithm, PrincipalId, ProviderContext,
-    PublishDurability, StagedBlobPublisher,
+    BlobPublishError, BlobPublisher, BlobWriteLease, ContentDigest, DigestAlgorithm, PrincipalId,
+    ProviderContext, PublishDurability, StagedBlobPublisher,
 };
 use synvelis_project::project::{AssetDigest, DigestKind};
 use synvelis_recording::load_finalized;
@@ -514,8 +514,25 @@ fn map_publish_error(stream_index: u16, e: BlobPublishError) -> PublishError {
     }
 }
 
+fn validate_write_lease(media_root: &Path, lease: &BlobWriteLease) -> Result<(), PublishError> {
+    if lease.covers_media_root(media_root) {
+        Ok(())
+    } else {
+        Err(PublishError::Io {
+            op: "validate blob write lease",
+            detail: format!(
+                "lease media root {} does not cover {}",
+                lease.media_root().display(),
+                media_root.display()
+            ),
+        })
+    }
+}
+
 /// Finalized (Complete) な録音 media を canonical verified-media へ
-/// publish する。`finalize` 後・`commit_session` 前に呼ぶこと。
+/// publish する。`finalize` 後・`commit_session_with_lease` 前に呼ぶこと。
+/// `write_lease` は publish 開始前に取得し、commit 完了まで保持する
+/// media-root lease でなければならない。
 ///
 /// 冪等: 整合 receipt が残る stream は reused、receipt が無い/欠落
 /// blob のみ再公開する。session スコープの capture-fault marker が
@@ -528,6 +545,7 @@ fn map_publish_error(stream_index: u16, e: BlobPublishError) -> PublishError {
 pub fn publish_recorded(
     area: &StagingArea,
     media_root: &Path,
+    write_lease: &BlobWriteLease,
 ) -> Result<PublishReport, PublishError> {
     let principal =
         PrincipalId::new("synvelis-recording-publish").map_err(|e| PublishError::Io {
@@ -535,7 +553,7 @@ pub fn publish_recorded(
             detail: e.to_string(),
         })?;
     let cx = ProviderContext::new(principal);
-    publish_recorded_with(area, media_root, &StagedBlobPublisher, &cx)
+    publish_recorded_with(area, media_root, write_lease, &StagedBlobPublisher, &cx)
 }
 
 /// [`publish_recorded`] の port 注入版 — blob publish を
@@ -547,9 +565,11 @@ pub fn publish_recorded(
 pub fn publish_recorded_with(
     area: &StagingArea,
     media_root: &Path,
+    write_lease: &BlobWriteLease,
     publisher: &dyn BlobPublisher,
     cx: &ProviderContext,
 ) -> Result<PublishReport, PublishError> {
+    validate_write_lease(media_root, write_lease)?;
     let fins = load_finalized(area);
     let capture_fault = if area.capture_fault_marker_exists() {
         Some(

@@ -2,7 +2,7 @@
 //! the verified original intact; adopt a derived copy only when current.
 use super::{
     MAX_SAMPLES, ProxyBlob, ProxyError, check, io, media, open_blob_verified, publish_f32,
-    read_f32, sha256_stream,
+    read_f32, sha256_stream, validate_write_lease,
 };
 use crate::{
     resolver::canonical_format,
@@ -10,6 +10,8 @@ use crate::{
 };
 use ruviform_dsp::stretch::{StretchLimits, WsolaPlan, WsolaSpec};
 use std::path::Path;
+use std::sync::Arc;
+use synvelis_library::BlobWriteLease;
 use synvelis_project::{
     ClipId, ExecutionEquivalence, PlaybackMapping, Project, ProjectController, ProjectId,
     ProjectRevision, RoutingActivationReceipt, RoutingCompileRequest, RoutingFault, SourceFrame,
@@ -168,6 +170,7 @@ impl DerivedStretchKey {
 pub struct StretchReceipt {
     intent: StretchIntent,
     blob: ProxyBlob,
+    write_lease: Arc<BlobWriteLease>,
 }
 /// Refusal to prepare or publish a revision-checked stretch plan.
 #[derive(Debug)]
@@ -297,6 +300,7 @@ impl StretchReceipt {
         current: &ProjectController,
         media_root: &Path,
     ) -> Result<Project, ProxyError> {
+        validate_write_lease(media_root, &self.write_lease)?;
         self.intent.validate(current, media_root)?;
         let end = i64::try_from(self.blob.frames).map_err(|_| ProxyError::Invalid)?;
         let region = SourceRange::try_new(
@@ -319,10 +323,12 @@ pub fn render_stretch(
     current: &ProjectController,
     intent: &StretchIntent,
     media_root: &Path,
+    write_lease: BlobWriteLease,
     block_frames: usize,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<StretchReceipt, ProxyError> {
     check(cancelled)?;
+    validate_write_lease(media_root, &write_lease)?;
     if block_frames == 0 {
         return Err(ProxyError::Invalid);
     }
@@ -365,5 +371,6 @@ pub fn render_stretch(
     Ok(StretchReceipt {
         intent: intent.clone(),
         blob,
+        write_lease: Arc::new(write_lease),
     })
 }

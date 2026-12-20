@@ -7,7 +7,7 @@ use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use synvelis_library::{
-    BlobPublisher, ContentDigest, PrincipalId, ProviderContext, PublishDurability,
+    BlobPublisher, BlobWriteLease, ContentDigest, PrincipalId, ProviderContext, PublishDurability,
     StagedBlobPublisher,
 };
 use synvelis_project::{
@@ -60,6 +60,18 @@ fn check(cancelled: &dyn Fn() -> bool) -> Result<(), ProxyError> {
         Err(ProxyError::Cancelled)
     } else {
         Ok(())
+    }
+}
+
+fn validate_write_lease(media_root: &Path, lease: &BlobWriteLease) -> Result<(), ProxyError> {
+    if lease.covers_media_root(media_root) {
+        Ok(())
+    } else {
+        Err(ProxyError::Io(format!(
+            "blob write lease {} does not cover {}",
+            lease.media_root().display(),
+            media_root.display()
+        )))
     }
 }
 

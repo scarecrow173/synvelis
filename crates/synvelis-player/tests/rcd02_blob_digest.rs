@@ -17,6 +17,7 @@ use synvelis_library::{
     BlobPublishError, BlobPublishFailure, BlobPublisher, DirectorySync, PrincipalId,
     ProviderContext, PublishDurability,
 };
+use synvelis_player::BlobWriteLease;
 use synvelis_player::import::{blob_path, content_digest};
 use synvelis_player::publish::{PublishError, publish_recorded, publish_recorded_with};
 use synvelis_player::{PublishReport, ResolveError, open_blob_verified};
@@ -157,12 +158,34 @@ fn test_cx() -> ProviderContext {
 // ---------- E1: 新規 publish は sha256 content address ----------
 
 #[test]
+fn publish_rejects_a_lease_for_another_media_root() {
+    let dir = scratch("publish-wrong-lease");
+    let media_root = dir.join("media");
+    let other_root = dir.join("other-media");
+    let (area, _fin) = setup_session(&dir.join("staging"), 0);
+    let wrong_lease = BlobWriteLease::acquire(&other_root).unwrap();
+
+    let err = publish_recorded(&area, &media_root, &wrong_lease)
+        .expect_err("foreign media-root lease must fail");
+    assert!(
+        matches!(err, PublishError::Io { op, .. } if op == "validate blob write lease"),
+        "unexpected error: {err}"
+    );
+    assert!(!media_root.join("blobs").exists());
+}
+
+#[test]
 fn publish_writes_sha256_blob_and_receipt() {
     let dir = scratch("publish-sha256");
     let media_root = dir.join("media");
     let (area, fin) = setup_session(&dir.join("staging"), 0);
 
-    let report = publish_recorded(&area, &media_root).expect("publish_recorded");
+    let report = publish_recorded(
+        &area,
+        &media_root,
+        &BlobWriteLease::acquire(&media_root).unwrap(),
+    )
+    .expect("publish_recorded");
     assert_eq!(report.published.len(), 1);
     assert!(matches!(report.reused.as_slice(), []));
     assert!(matches!(report.skipped.as_slice(), []));
@@ -215,13 +238,23 @@ fn republish_is_idempotent_and_reuses_verified_blob() {
     let media_root = dir.join("media");
     let (area, _) = setup_session(&dir.join("staging"), 0);
 
-    let first = publish_recorded(&area, &media_root).expect("first publish");
+    let first = publish_recorded(
+        &area,
+        &media_root,
+        &BlobWriteLease::acquire(&media_root).unwrap(),
+    )
+    .expect("first publish");
     assert_eq!(first.published.len(), 1);
     let digest = first.published[0].digest.clone();
     let blob = first.published[0].blob.clone();
     let blob_bytes = fs::read(&blob).unwrap();
 
-    let second = publish_recorded(&area, &media_root).expect("second publish");
+    let second = publish_recorded(
+        &area,
+        &media_root,
+        &BlobWriteLease::acquire(&media_root).unwrap(),
+    )
+    .expect("second publish");
     assert!(matches!(second.published.as_slice(), []));
     assert_eq!(second.reused.len(), 1);
     assert_eq!(second.reused[0].digest, digest);
@@ -237,12 +270,22 @@ fn missing_sha256_blob_is_republished() {
     let media_root = dir.join("media");
     let (area, _) = setup_session(&dir.join("staging"), 0);
 
-    let first = publish_recorded(&area, &media_root).expect("first publish");
+    let first = publish_recorded(
+        &area,
+        &media_root,
+        &BlobWriteLease::acquire(&media_root).unwrap(),
+    )
+    .expect("first publish");
     let digest = first.published[0].digest.clone();
     let blob = first.published[0].blob.clone();
     fs::remove_file(&blob).unwrap();
 
-    let second = publish_recorded(&area, &media_root).expect("republish");
+    let second = publish_recorded(
+        &area,
+        &media_root,
+        &BlobWriteLease::acquire(&media_root).unwrap(),
+    )
+    .expect("republish");
     assert!(
         matches!(second.published.as_slice(), []),
         "receipt 整合 → reused"
@@ -261,7 +304,12 @@ fn tampered_sha256_blob_fails_closed() {
     let media_root = dir.join("media");
     let (area, _) = setup_session(&dir.join("staging"), 0);
 
-    let report = publish_recorded(&area, &media_root).expect("publish");
+    let report = publish_recorded(
+        &area,
+        &media_root,
+        &BlobWriteLease::acquire(&media_root).unwrap(),
+    )
+    .expect("publish");
     let p = &report.published[0];
 
     // blob bytes を改竄 → verified boundary が HashMismatch。
@@ -275,7 +323,12 @@ fn tampered_sha256_blob_fails_closed() {
     ));
 
     // publish 側も byte 再検証で fail-closed（別内容で上書きしない）。
-    let err = publish_recorded(&area, &media_root).expect_err("tampered blob must fail");
+    let err = publish_recorded(
+        &area,
+        &media_root,
+        &BlobWriteLease::acquire(&media_root).unwrap(),
+    )
+    .expect_err("tampered blob must fail");
     assert!(
         matches!(err, PublishError::CorruptMedia { .. }),
         "expected CorruptMedia, got {err:?}"
@@ -307,7 +360,12 @@ fn legacy_crc32_receipt_keeps_flat_blob() {
         &legacy_receipt(&fin, &digest, blob_bytes.len() as u64),
     );
 
-    let report = publish_recorded(&area, &media_root).expect("publish_recorded");
+    let report = publish_recorded(
+        &area,
+        &media_root,
+        &BlobWriteLease::acquire(&media_root).unwrap(),
+    )
+    .expect("publish_recorded");
     assert_eq!(report.reused.len(), 1);
     assert!(matches!(report.published.as_slice(), []));
     let p = &report.reused[0];
@@ -329,7 +387,12 @@ fn opaque_receipt_digest_fails_closed() {
     let (area, fin) = setup_session(&dir.join("staging"), 0);
 
     write_receipt(&area, 0, &legacy_receipt(&fin, "not-a-content-digest", 0));
-    let err = publish_recorded(&area, &media_root).expect_err("opaque digest must fail");
+    let err = publish_recorded(
+        &area,
+        &media_root,
+        &BlobWriteLease::acquire(&media_root).unwrap(),
+    )
+    .expect_err("opaque digest must fail");
     assert!(
         matches!(err, PublishError::CorruptMedia { .. }),
         "expected CorruptMedia, got {err:?}"
@@ -381,8 +444,14 @@ fn indeterminate_publish_is_reconciled_by_observation() {
         effect: PublishEffect::Indeterminate,
         calls: AtomicU64::new(0),
     };
-    let report = publish_recorded_with(&area, &media_root, &publisher, &test_cx())
-        .expect("indeterminate-but-landed publish reconciles");
+    let report = publish_recorded_with(
+        &area,
+        &media_root,
+        &BlobWriteLease::acquire(&media_root).unwrap(),
+        &publisher,
+        &test_cx(),
+    )
+    .expect("indeterminate-but-landed publish reconciles");
     assert_eq!(report.published.len(), 1);
     // 着地済み bytes は verified boundary で再検証できる。
     let p = &report.published[0];
@@ -401,8 +470,14 @@ fn published_effect_failure_is_reconciled_by_observation() {
         effect: PublishEffect::Published,
         calls: AtomicU64::new(0),
     };
-    let report = publish_recorded_with(&area, &media_root, &publisher, &test_cx())
-        .expect("published-effect failure reconciles");
+    let report = publish_recorded_with(
+        &area,
+        &media_root,
+        &BlobWriteLease::acquire(&media_root).unwrap(),
+        &publisher,
+        &test_cx(),
+    )
+    .expect("published-effect failure reconciles");
     assert_eq!(report.published.len(), 1);
     assert_eq!(publisher.calls.load(Ordering::Relaxed), 1);
 }
@@ -444,8 +519,14 @@ fn unlanded_publish_retries_once_then_fails_closed() {
     let publisher = AlwaysFail {
         calls: AtomicU64::new(0),
     };
-    let err = publish_recorded_with(&area, &media_root, &publisher, &test_cx())
-        .expect_err("unlanded publish must fail");
+    let err = publish_recorded_with(
+        &area,
+        &media_root,
+        &BlobWriteLease::acquire(&media_root).unwrap(),
+        &publisher,
+        &test_cx(),
+    )
+    .expect_err("unlanded publish must fail");
     assert!(
         matches!(err, PublishError::Io { .. }),
         "expected Io, got {err:?}"
@@ -467,7 +548,12 @@ fn report_carries_provenance_fields() {
     let media_root = dir.join("media");
     let (area, fin) = setup_session(&dir.join("staging"), 0);
 
-    let report: PublishReport = publish_recorded(&area, &media_root).expect("publish");
+    let report: PublishReport = publish_recorded(
+        &area,
+        &media_root,
+        &BlobWriteLease::acquire(&media_root).unwrap(),
+    )
+    .expect("publish");
     let p = &report.published[0];
     // raw media fold digest は canonical digest と別 namespace で保持。
     assert_eq!(p.raw_digest, fin.digest);

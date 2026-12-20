@@ -2,11 +2,13 @@
 //! projection. Source frame positions are never timeline positions.
 use super::{
     MAX_SAMPLES, ProxyBlob, ProxyError, check, io, media, open_blob_verified, publish_f32,
-    read_f32, sha256_stream,
+    read_f32, sha256_stream, validate_write_lease,
 };
 use crate::resolver::canonical_format;
 use ruviform_numeric::resample::{ResampleParams, ResamplePlan};
 use std::path::Path;
+use std::sync::Arc;
+use synvelis_library::BlobWriteLease;
 use synvelis_project::{
     ClipId, PlaybackMapping, Project, ProjectController, ProjectId, ProjectRevision, SourceFrame,
     SourceId, SourceRange, TickTimeMapping,
@@ -93,6 +95,7 @@ impl RateConversionIntent {
 pub struct RateConversionReceipt {
     intent: RateConversionIntent,
     blob: ProxyBlob,
+    write_lease: Arc<BlobWriteLease>,
     /// Whole source consumed, before mapping a clip's endpoints.
     pub input_frames: u64,
     /// Fractional end in units of `1/native_hz` output frames.
@@ -129,6 +132,7 @@ impl RateConversionReceipt {
         clip_id: ClipId,
         media_root: &Path,
     ) -> Result<Project, ProxyError> {
+        validate_write_lease(media_root, &self.write_lease)?;
         self.intent.validate(current, media_root)?;
         let clip = current
             .live()
@@ -213,10 +217,12 @@ pub fn convert_rate(
     current: &ProjectController,
     intent: &RateConversionIntent,
     media_root: &Path,
+    write_lease: BlobWriteLease,
     block_frames: usize,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Option<RateConversionReceipt>, ProxyError> {
     check(cancelled)?;
+    validate_write_lease(media_root, &write_lease)?;
     intent.validate(current, media_root)?;
     if block_frames == 0 {
         return Err(ProxyError::Invalid);
@@ -258,6 +264,7 @@ pub fn convert_rate(
     Ok(Some(RateConversionReceipt {
         intent: intent.clone(),
         blob,
+        write_lease: Arc::new(write_lease),
         input_frames: frames as u64,
         remainder,
         lookahead_frames: plan.radius(),

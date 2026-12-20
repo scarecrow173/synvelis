@@ -18,6 +18,8 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
+use synvelis_library::BlobWriteLease;
+use synvelis_project::project::{AssetDigest, DigestKind};
 use synvelis_project::{
     AppliedRecordingCommit, Asset, AssetId, CaptureSegment, CaptureSegmentId, CaptureStreamId,
     Clip, ClipExtent, ClipId, ClipPlacement, ClipPlayback, ClockEpochId, Command, Error,
@@ -1169,16 +1171,61 @@ pub fn commit_status(
     }
 }
 
+fn has_canonical_sha256_media(area: &StagingArea) -> bool {
+    load_canonical(area).iter().any(|receipt| {
+        receipt.canonical.as_ref().is_some_and(|canonical| {
+            matches!(
+                AssetDigest::parse(&canonical.digest).kind(),
+                DigestKind::Sha256
+            )
+        })
+    })
+}
+
 /// record → finalize 済み session を Project へ冪等 commit する。
 /// 全工程は非 RT。`AlreadyApplied`/`IntegrityConflict`/`NothingCommitted`
 /// は mutation を発行しない。`StaleRevision` は bounded retry する
 /// （recoverable conflict）。
+///
+/// canonical SHA-256 media を持つ session は shared blob namespace に
+/// rooted 前の publish→commit 窓があるため、この unleased entry は
+/// 拒否する。その session は publish 開始前に取得した lease を
+/// [`commit_session_with_lease`] へ渡すこと。
 ///
 /// # Errors
 /// [`CommitError`]: manifest・I/O・project 層の非 recoverable 失敗。
 pub fn commit_session(
     controller: &mut ProjectController,
     area: &StagingArea,
+) -> Result<CommitReport, CommitError> {
+    if has_canonical_sha256_media(area) {
+        return Err(CommitError::Manifest(
+            "canonical SHA-256 media requires commit_session_with_lease".into(),
+        ));
+    }
+    commit_session_inner(controller, area, None)
+}
+
+/// [`commit_session`] の canonical-media 版。`write_lease` は publish
+/// 開始前に取得した media-root lease で、commit が成功・失敗のどちらで
+/// 完了してもこの関数から戻る時点で保持を終える。lease は commit 中の
+/// explicit orphan sweep を拒否させる所有権 token であり、commit 自体は
+/// media root の意味を解釈しない。
+///
+/// # Errors
+/// [`CommitError`]: manifest・I/O・project 層の非 recoverable 失敗。
+pub fn commit_session_with_lease(
+    controller: &mut ProjectController,
+    area: &StagingArea,
+    write_lease: BlobWriteLease,
+) -> Result<CommitReport, CommitError> {
+    commit_session_inner(controller, area, Some(write_lease))
+}
+
+fn commit_session_inner(
+    controller: &mut ProjectController,
+    area: &StagingArea,
+    _write_lease: Option<BlobWriteLease>,
 ) -> Result<CommitReport, CommitError> {
     let session_id = RecordingSessionId::from_tagged(&area.manifest.session_id)
         .map_err(|_| CommitError::Manifest("bad session_id tag".into()))?;
