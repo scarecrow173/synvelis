@@ -19,9 +19,6 @@ concurrency:
   group: ci-issue-tracker-${{ github.repository }}
   cancel-in-progress: false
 
-env:
-  MISE_ENABLE_TOOLS: node
-
 jobs:
   track:
     if: >-
@@ -38,92 +35,29 @@ jobs:
       actions: read
       issues: write
     steps:
-      - name: Checkout trusted default-branch repository
-        uses: actions/checkout@v7.0.1
-        with:
-          # workflow_run uses the event-time default-branch SHA (not the CI
-          # run's head); schedule/dispatch retain the trusted default branch.
-          ref: ${{ github.event_name == 'workflow_run' && github.sha || github.event.repository.default_branch || 'main' }}
-          persist-credentials: false
-
-      - name: Checkout shared CI implementation
-        uses: actions/checkout@v7.0.1
-        with:
-          repository: scarecrow173/ruviform
-          ref: eed590e0a3837e61c943d9de1d3efcfd7df32cb0
-          path: .ci-shared/ruviform
-          ssh-key: ${{ secrets.CROSS_REPO_DEPLOY_KEY }}
-          persist-credentials: false
-
-      - name: Set up mise
-        uses: jdx/mise-action@v5.2.0
-        with:
-          install: false
-
-      - name: Restore node toolchain from mise.lock
-        run: |
-          mise trust
-          mise install --locked node
-
-      - name: Record shared CI implementation revision
-        run: |
-          echo "Shared CI revision: $(git -C .ci-shared/ruviform rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Self-test shared tracker evaluator
-        run: mise exec -- node --test .ci-shared/ruviform/ci/tracker/
-
-      - name: Self-test Synvelis Full CI evidence adapter
-        run: mise exec -- node --test tools/full-ci-entry.test.mjs
-
-      - name: Evaluate completed run and update failure issue
-        if: github.event_name == 'workflow_run'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TRACKER_EVENT_PATH: ${{ github.event_path }}
-        run: mise exec -- node tools/full-ci-entry.mjs tracker --report ci-issue-tracker-report.json
-
-      - name: Reconcile authoritative run history and update failure issue
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: mise exec -- node tools/full-ci-entry.mjs tracker --reconcile --report ci-issue-tracker-report.json
-
-      - name: Upload tracker report
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ github.event_name == 'workflow_run' && 'ci-issue-tracker' || 'ci-issue-tracker-reconcile' }}-report-attempt-${{ github.run_attempt }}
-          path: ci-issue-tracker-report.json
-          if-no-files-found: warn
-
-  # Temporary migration probe; track remains the sole writer.
-  shared-read-only:
-    if: >-
-      (github.event_name == 'workflow_run' &&
-       github.event.workflow_run.name == 'ci' &&
-       github.event.workflow_run.head_branch == 'main') ||
-      github.event_name == 'schedule' ||
-      (github.event_name == 'workflow_dispatch' &&
-       github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      actions: read
-      issues: read
-    steps:
-      - name: Plan Issue changes with shared Tracker
+      - name: Track Full CI failures
         id: shared-tracker
         uses: scarecrow173/actions/actions/track-ci@a4095aaad315b56347d6843be5e82d00d9d62a8f
         with:
           workflow-name: ci
           issue-subject: Full CI
-          dry-run: 'true'
+          issue-label: ci-failure
+          dry-run: 'false'
           history-policy: '{"frontier":"proof"}'
           profile: >-
             {"workflowFile":"ci.yml","checkoutStep":"Verify actual checkout SHA (v2)","requiredJobs":["verify (ubuntu-latest)","verify (windows-latest)","verify-macos","rt-verify","gw10-verify (ubuntu-latest)","gw10-verify (windows-latest)","gw10-verify-macos","msrv-verify","ui-verify (ubuntu-latest)","ui-verify (windows-latest)","ui-verify-macos","dep-guard"],"generations":{"observe":"latest-per-job","signals":[{"id":"v2","kind":"step","name":"Verify actual checkout SHA (v2)"},{"id":"v1","kind":"step","name":"Verify actual checkout SHA (v1)"},{"id":"summary","kind":"job","name":"ci-summary"},{"id":"evidence","kind":"job","name":"evidence"}],"conflicts":[["v2","v1"],["v2","summary"],["v1","summary"],["v2","evidence"]],"eras":[{"id":"current","anyOf":[{"allOf":["v2"]}],"requiredJobs":["verify (ubuntu-latest)","verify (windows-latest)","verify-macos","rt-verify","gw10-verify (ubuntu-latest)","gw10-verify (windows-latest)","gw10-verify-macos","msrv-verify","ui-verify (ubuntu-latest)","ui-verify (windows-latest)","ui-verify-macos","dep-guard"],"markers":[{"job":"verify (ubuntu-latest)","step":"Verify actual checkout SHA (v2)"},{"job":"verify (windows-latest)","step":"Verify actual checkout SHA (v2)"},{"job":"verify-macos","step":"Verify actual checkout SHA (v2)"},{"job":"rt-verify","step":"Verify actual checkout SHA (v2)"},{"job":"gw10-verify (ubuntu-latest)","step":"Verify actual checkout SHA (v2)"},{"job":"gw10-verify (windows-latest)","step":"Verify actual checkout SHA (v2)"},{"job":"gw10-verify-macos","step":"Verify actual checkout SHA (v2)"},{"job":"msrv-verify","step":"Verify actual checkout SHA (v2)"},{"job":"ui-verify (ubuntu-latest)","step":"Verify actual checkout SHA (v2)"},{"job":"ui-verify (windows-latest)","step":"Verify actual checkout SHA (v2)"},{"job":"ui-verify-macos","step":"Verify actual checkout SHA (v2)"},{"job":"dep-guard","step":"Verify actual checkout SHA (v2)"}],"stepFailures":["failure","timed_out"],"proofOnNativeFailure":"unverified"},{"id":"summary","anyOf":[{"allOf":["summary"]}],"requiredJobs":["verify (ubuntu-latest)","verify (windows-latest)","verify-macos","rt-verify","gw10-verify (ubuntu-latest)","gw10-verify (windows-latest)","gw10-verify-macos","msrv-verify","ui-verify (ubuntu-latest)","ui-verify (windows-latest)","ui-verify-macos","dep-guard","evidence","ci-summary"],"markers":[],"stepFailures":["failure","timed_out"],"proofOnNativeFailure":"unverified","coverOnly":true,"cover":{"markers":[],"stepFailures":["failure","timed_out"],"nativeFailureJobNames":["verify (ubuntu-latest)","verify (windows-latest)","verify-macos","rt-verify","gw10-verify (ubuntu-latest)","gw10-verify (windows-latest)","gw10-verify-macos","msrv-verify","ui-verify (ubuntu-latest)","ui-verify (windows-latest)","ui-verify-macos","dep-guard"],"nativeFailureConclusions":["failure","skipped","cancelled","abandoned","timed_out","startup_failure","action_required"]}},{"id":"evidence","anyOf":[{"allOf":["v1"]},{"allOf":["evidence"],"jobNamesSubset":["verify (ubuntu-latest)","verify (windows-latest)","verify-macos","rt-verify","gw10-verify (ubuntu-latest)","gw10-verify (windows-latest)","gw10-verify-macos","msrv-verify","ui-verify (ubuntu-latest)","ui-verify (windows-latest)","ui-verify-macos","dep-guard","evidence"],"minDistinctJobs":2}],"requiredJobs":["verify (ubuntu-latest)","verify (windows-latest)","verify-macos","rt-verify","gw10-verify (ubuntu-latest)","gw10-verify (windows-latest)","gw10-verify-macos","msrv-verify","ui-verify (ubuntu-latest)","ui-verify (windows-latest)","ui-verify-macos","dep-guard","evidence"],"markers":[{"job":"verify (ubuntu-latest)","step":"Verify actual checkout SHA (v1)"},{"job":"verify (windows-latest)","step":"Verify actual checkout SHA (v1)"},{"job":"verify-macos","step":"Verify actual checkout SHA (v1)"},{"job":"rt-verify","step":"Verify actual checkout SHA (v1)"},{"job":"gw10-verify (ubuntu-latest)","step":"Verify actual checkout SHA (v1)"},{"job":"gw10-verify (windows-latest)","step":"Verify actual checkout SHA (v1)"},{"job":"gw10-verify-macos","step":"Verify actual checkout SHA (v1)"},{"job":"msrv-verify","step":"Verify actual checkout SHA (v1)"},{"job":"ui-verify (ubuntu-latest)","step":"Verify actual checkout SHA (v1)"},{"job":"ui-verify (windows-latest)","step":"Verify actual checkout SHA (v1)"},{"job":"ui-verify-macos","step":"Verify actual checkout SHA (v1)"},{"job":"dep-guard","step":"Verify actual checkout SHA (v1)"},{"job":"evidence","step":"Verify actual checkout SHA (v1)"}],"stepFailures":["failure","timed_out"],"proofOnNativeFailure":"unverified","coverOnly":true,"cover":{"markers":[{"job":"verify (ubuntu-latest)","step":"Verify actual checkout SHA (v1)"},{"job":"verify (windows-latest)","step":"Verify actual checkout SHA (v1)"},{"job":"verify-macos","step":"Verify actual checkout SHA (v1)"},{"job":"rt-verify","step":"Verify actual checkout SHA (v1)"},{"job":"gw10-verify (ubuntu-latest)","step":"Verify actual checkout SHA (v1)"},{"job":"gw10-verify (windows-latest)","step":"Verify actual checkout SHA (v1)"},{"job":"gw10-verify-macos","step":"Verify actual checkout SHA (v1)"},{"job":"msrv-verify","step":"Verify actual checkout SHA (v1)"},{"job":"ui-verify (ubuntu-latest)","step":"Verify actual checkout SHA (v1)"},{"job":"ui-verify (windows-latest)","step":"Verify actual checkout SHA (v1)"},{"job":"ui-verify-macos","step":"Verify actual checkout SHA (v1)"},{"job":"dep-guard","step":"Verify actual checkout SHA (v1)"},{"job":"evidence","step":"Verify actual checkout SHA (v1)"}],"stepFailures":["failure","timed_out"],"nativeFailureJobNames":["verify (ubuntu-latest)","verify (windows-latest)","verify-macos","rt-verify","gw10-verify (ubuntu-latest)","gw10-verify (windows-latest)","gw10-verify-macos","msrv-verify","ui-verify (ubuntu-latest)","ui-verify (windows-latest)","ui-verify-macos","dep-guard"],"nativeFailureConclusions":["failure","skipped","cancelled","abandoned","timed_out","startup_failure","action_required"]}}],"mixed":"failure","unmarked":"current","mixedHistory":"always-read-history"}}
-      - name: Upload shared Tracker plan
+      # Preserve the artifact/file names, but publish the shared action's actual
+      # decision report. No report is synthesized if evaluation fails.
+      - name: Stage tracker report
+        env:
+          REPORT_PATH: ${{ steps.shared-tracker.outputs.report-path }}
+        run: |
+          test -s "$REPORT_PATH"
+          cp -- "$REPORT_PATH" ci-issue-tracker-report.json
+
+      - name: Upload tracker report
         uses: actions/upload-artifact@v4
         with:
-          name: shared-track-ci-read-only-attempt-${{ github.run_attempt }}
-          path: ${{ steps.shared-tracker.outputs.report-path }}
+          name: ${{ github.event_name == 'workflow_run' && 'ci-issue-tracker' || 'ci-issue-tracker-reconcile' }}-report-attempt-${{ github.run_attempt }}
+          path: ci-issue-tracker-report.json
           if-no-files-found: error
