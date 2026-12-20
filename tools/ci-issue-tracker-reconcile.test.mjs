@@ -108,7 +108,13 @@ test("one tracker: exact writer job, shared concurrency, and dispatch guard", ()
   assert.ok(tracker.includes("concurrency:\n  group: " + CONCURRENCY_GROUP +
     "\n  cancel-in-progress: false\n"));
   const jobs = tracker.split("\njobs:\n")[1] ?? "";
-  assert.deepEqual([...jobs.matchAll(/^  ([\w-]+):/gm)].map((m) => m[1]), ["track"]);
+  assert.deepEqual([...jobs.matchAll(/^  ([\w-]+):/gm)].map((m) => m[1]), ["track", "shared-read-only"]);
+  const [writer, shadow] = jobs.split("\n  shared-read-only:\n");
+  assert.match(writer, /^    permissions:\n      contents: read\n      actions: read\n      issues: write\n    steps:/m);
+  assert.match(shadow, /^    permissions:\n      actions: read\n      issues: read\n    steps:/m);
+  assert.match(shadow, /^        uses: scarecrow173\/actions\/actions\/track-ci@[0-9a-f]{40}$/m);
+  assert.match(shadow, /^          dry-run: 'true'$/m);
+  assert.doesNotMatch(shadow, /secrets\./);
   const guard = jobs.match(/    if: >-\n([\s\S]+?)\n    runs-on: ubuntu-latest\n    timeout-minutes: 15\n/);
   assert.ok(guard, "track job must gate each trigger before it gets write permissions");
   assert.equal(guard[1].trim().replace(/\s+/g, " "),
