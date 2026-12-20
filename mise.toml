@@ -332,7 +332,7 @@ run = "actionlint"
 
 [tasks.test-ci-inputs]
 description = "Verify tracked inputs, document locations and Full CI provenance"
-run = "node --test tools/document-locations.test.mjs tools/tracked-inputs.test.mjs tools/full-ci-proof.test.mjs tools/ci-issue-tracker-reconcile.test.mjs tools/ci-lane-policy.test.mjs"
+run = "node --test tools/document-locations.test.mjs tools/tracked-inputs.test.mjs tools/full-ci-proof.test.mjs tools/ci-issue-tracker-reconcile.test.mjs tools/ci-lane-policy.test.mjs tools/check-msrv-toolchain.test.mjs"
 
 # Issue #167: consumer 側 reconcile 入口契約(共有 pin 単一性・mode 分離・
 # guard・入口 trigger・既存入口不変)を静的に pin する。
@@ -514,9 +514,16 @@ run = [
 description = "Synvelis GPUI版をリリースビルド"
 run = "cargo build -p synvelis-app --features native --bin synvelis-native --release --locked"
 
+[tasks.check-msrv-toolchain]
+description = "Require active stable Rust to equal the workspace-declared minimum version"
+run = "node tools/check-msrv-toolchain.mjs"
+
 [tasks.test-msrv]
 description = "Compile and test under the declared MSRV toolchain"
-run = 'mise exec rust@1.100.0 -- node tools/run-fixture-test.mjs workspace{% if env.MISE_ENV is defined and env.MISE_ENV == "ci" %} ci{% endif %}'
+run = [
+  "mise exec rust@1.100.0 -- node tools/check-msrv-toolchain.mjs",
+  'mise exec rust@1.100.0 -- node tools/run-fixture-test.mjs workspace{% if env.MISE_ENV is defined and env.MISE_ENV == "ci" %} ci{% endif %}',
+]
 env = { CARGO_INCREMENTAL = '{% if env.MISE_ENV is defined and env.MISE_ENV == "ci" %}0{% else %}{{ env.CARGO_INCREMENTAL | default(value="1") }}{% endif %}' }
 
 # Issue #601 D-layer formal verification slice 1: journal wire codec
