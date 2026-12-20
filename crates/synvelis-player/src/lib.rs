@@ -131,6 +131,7 @@ pub use ruviform_audio::{
     TerminalNonFiniteStats,
 };
 pub use ruviform_graph::PortId;
+pub use synvelis_library::{BlobWriteLease, CanonicalPublication};
 pub use trace::{
     DispatchTraceAdapter, TraceAdapterConfig, TraceContext, TraceEvent, TraceEventKind,
     TraceMetrics,

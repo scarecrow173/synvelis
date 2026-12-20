@@ -9,6 +9,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+synvelis-library = { path = "../synvelis-library" }
 synvelis-project = { path = "../synvelis-project" }
 serde.workspace = true
 serde_json.workspace = true

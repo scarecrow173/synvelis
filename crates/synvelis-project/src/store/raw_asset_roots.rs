@@ -8,7 +8,7 @@ use std::{
 };
 
 use crate::{
-    Project, ProjectController, ProjectId, ProjectRevision, SavedState,
+    Error, Project, ProjectController, ProjectId, ProjectRevision, SavedState,
     snapshot::{ContentDigest, SnapshotCancel, SnapshotError, SnapshotLocator, SnapshotResolver},
 };
 
@@ -98,7 +98,48 @@ impl std::error::Error for RawAssetRootError {
     }
 }
 
+/// A held bundle maintenance lease.
+///
+/// The lease uses the same atomic `HEAD.lock` protocol as save CAS. It is
+/// proof only for cooperating Synvelis bundle writers and must be checked
+/// again before a destructive maintenance operation.
+pub struct RawAssetMaintenanceLease {
+    lock: super::HeadLock,
+}
+
+impl RawAssetMaintenanceLease {
+    /// Whether the lock file still carries this lease's fencing token.
+    #[must_use]
+    pub fn still_ours(&self) -> bool {
+        self.lock.still_ours()
+    }
+}
+
+impl fmt::Debug for RawAssetMaintenanceLease {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RawAssetMaintenanceLease")
+            .finish_non_exhaustive()
+    }
+}
+
 impl DirectoryBundleStore {
+    /// Attempts to acquire the bundle maintenance lease without waiting or
+    /// breaking an existing lock.
+    ///
+    /// `Ok(None)` means another writer may hold the lease. The returned
+    /// guard releases the lock on drop. This lease does not make arbitrary
+    /// external filesystem writers cooperate; callers must treat that
+    /// possibility as an incomplete maintenance scope.
+    ///
+    /// # Errors
+    /// [`Error::Store`] when the lock entry cannot be inspected or created.
+    pub fn try_acquire_raw_asset_maintenance_lease(
+        &self,
+    ) -> Result<Option<RawAssetMaintenanceLease>, Error> {
+        self.try_acquire_head_lock()
+            .map(|lock| lock.map(|lock| RawAssetMaintenanceLease { lock }))
+    }
+
     /// Observes Live, actual Undo/Redo, and the current durable Saved root.
     ///
     /// The caller explicitly specifies the known bundle and project. The

@@ -22,14 +22,16 @@ use synvelis_player::lowering::{EngineConfig, NodeContent, lower};
 use synvelis_player::open_blob_verified;
 use synvelis_player::publish::publish_recorded;
 use synvelis_player::resolver::prepare;
-use synvelis_player::{HeadlessDriver, PumpPolicy};
+use synvelis_player::{CanonicalPublication, HeadlessDriver, PumpPolicy};
 use synvelis_project::{
     ClipExtent, ClipPlacement, ClipPlayback, ClockEpochId, Command, CounterIdGenerator,
     DirectoryBundleStore, LaneId, MusicalDuration, MusicalTick, Operation, PlaybackMapping,
     Project, ProjectController, ProjectId, ProjectOp, ProjectRevision, RecordingSessionId,
     SourceFrame, SourceId, TempoMapRef, TimeAnchor,
 };
-use synvelis_recording::commit::{commit_session, read_commit_manifest};
+use synvelis_recording::commit::{
+    commit_session, commit_session_with_publication, read_commit_manifest,
+};
 use synvelis_recording::mock::{MockInput, MockPcm, Scenario};
 use synvelis_recording::ops::RecordingOp;
 use synvelis_recording::plan::{
@@ -227,21 +229,21 @@ fn publish_and_commit(
     cfgs: &[StagingStreamConfig],
     req: RecordingRequest,
     epoch: ClockEpochId,
-) -> (StagingArea, FinishReport) {
+) -> (StagingArea, FinishReport, CanonicalPublication) {
     let (area, fin) = record_and_finalize(c, root, session_id, cfgs, req, epoch, 40_000);
     for (_, r) in &fin.refs {
         assert!(r.is_ok(), "finalize failed: {r:?}");
     }
     rop(c, RecordingOp::CloseSession { session_id });
-    let pub_report = publish_recorded(&area, media_root).expect("publish_recorded");
+    let (publication, pub_report) = publish_recorded(&area, media_root).expect("publish_recorded");
     assert_eq!(
         pub_report.published.len(),
         cfgs.len(),
         "all streams publish"
     );
-    let report = commit_session(c, &area).expect("commit_session");
+    let report = commit_session_with_publication(c, &area, &publication).expect("commit_session");
     assert!(matches!(report.outcome, CommitOutcome::Applied { .. }));
-    (area, fin)
+    (area, fin, publication)
 }
 
 fn save_reload(c: &mut ProjectController, root: &Path) -> ProjectController {
@@ -429,7 +431,8 @@ fn x_01_recorded_playback_export_bit_exact() {
     let (mut c, lanes, epoch) = controller_with(1);
     let (session_id, cfgs) = open_session(&mut c, &lanes, epoch);
     let req = normal_req(&lanes, epoch, 1920);
-    let (area, fin) = publish_and_commit(&mut c, &root, &media_root, session_id, &cfgs, req, epoch);
+    let (area, fin, _pubcap) =
+        publish_and_commit(&mut c, &root, &media_root, session_id, &cfgs, req, epoch);
     let raw_digest = fin.refs[0].1.as_ref().unwrap().digest.clone();
 
     // X-03: stable IDs + digest identity — the registered source names
@@ -466,11 +469,11 @@ fn x_01_recorded_playback_export_bit_exact() {
     // publish idempotency: a consistent receipt reuses — never
     // re-encodes; a missing blob re-materializes from durable raw
     // media with the identical canonical digest.
-    let again = publish_recorded(&area, &media_root).unwrap();
+    let (_cap, again) = publish_recorded(&area, &media_root).unwrap();
     assert_eq!(again.reused.len(), 1);
     assert_eq!(again.published, Vec::new());
     fs::remove_file(&blob).unwrap();
-    let again2 = publish_recorded(&area, &media_root).unwrap();
+    let (_cap2, again2) = publish_recorded(&area, &media_root).unwrap();
     assert_eq!(again2.reused.len(), 1);
     assert_eq!(again2.reused[0].digest, source.content_digest);
     assert!(blob.exists());
@@ -549,7 +552,7 @@ fn x_02_punch_in_loop_per_segment_correspondence() {
         -384,
         46_080,
     );
-    let (_area, _fin) =
+    let (_area, _fin, _cap) =
         publish_and_commit(&mut c, &root, &media_root, session_id, &cfgs, req, epoch);
 
     // 1 source, 3 passes, 3 segments, 3 takes, auto-clip for pass 0.
@@ -650,7 +653,7 @@ fn x_03_identity_revision_undo_save_reload() {
     let (mut c, lanes, epoch) = controller_with(1);
     let (session_id, cfgs) = open_session(&mut c, &lanes, epoch);
     let req = normal_req(&lanes, epoch, 960);
-    let (_area, _fin) =
+    let (_area, _fin, _cap) =
         publish_and_commit(&mut c, &root, &media_root, session_id, &cfgs, req, epoch);
 
     let p = c.live();
@@ -751,6 +754,101 @@ fn record_truncated(
     area
 }
 
+/// (a) crash-before-commit: canonical media is published under a writer
+/// lease but never committed. The unleased commit entry must refuse, the
+/// blob stays unrooted, and resolve/playback fail closed.
+fn crash_before_commit_stays_invisible(
+    c: &mut ProjectController,
+    root: &Path,
+    media_root: &Path,
+    lanes: &[LaneId],
+    epoch: ClockEpochId,
+) {
+    let (session_id, cfgs) = open_session(c, lanes, epoch);
+    let req = normal_req(lanes, epoch, 960);
+    let (area, fin) = record_and_finalize(c, root, session_id, &cfgs, req, epoch, 40_000);
+    assert!(fin.refs[0].1.is_ok());
+    rop(c, RecordingOp::CloseSession { session_id });
+    let (publication, pub1) = publish_recorded(&area, media_root).expect("publish");
+    assert_eq!(pub1.published.len(), 1);
+    // substitution attack shape: the capability is dropped before commit.
+    // With continuity gone there is no leased commit path left to
+    // substitute into, and the unleased entry must fail closed against
+    // the exact payload that would be committed.
+    drop(publication);
+    let unleased = commit_session(c, &area).expect_err("unleased canonical commit");
+    assert!(
+        unleased
+            .to_string()
+            .contains("commit_session_with_publication"),
+        "unexpected refusal: {unleased}"
+    );
+    // blob exists, but no project source → resolve fails closed.
+    assert_eq!(c.live().sources.len(), 0);
+    let eng = engine(RATE, 2, 1024);
+    let lowered = lower(c.live(), &|_| Some(canonical()), &eng);
+    assert!(lowered.playbacks.is_empty(), "no clips without commit");
+}
+
+/// Substitution attack shape: dropping the publish capability before
+/// commit closes every commit path for canonical media — the unleased
+/// entry refuses the exact payload it would commit, and there is no
+/// lease parameter anywhere to substitute a re-acquired lease into.
+/// Only an explicit re-publish (idempotent) re-establishes protection
+/// and its fresh capability commits successfully.
+#[test]
+fn x_04_capability_substitution_fails_closed() {
+    let root = scratch("x04cap");
+    let media_root = root.join("media");
+    let (mut c, lanes, epoch) = controller_with(1);
+    let (session_id, cfgs) = open_session(&mut c, &lanes, epoch);
+    let req = normal_req(&lanes, epoch, 960);
+    let (area, fin) = record_and_finalize(&mut c, &root, session_id, &cfgs, req, epoch, 40_000);
+    assert!(fin.refs[0].1.is_ok());
+    rop(&mut c, RecordingOp::CloseSession { session_id });
+
+    let (publication, pub_report) = publish_recorded(&area, &media_root).expect("publish");
+    assert_eq!(pub_report.published.len(), 1);
+    assert!(publication.covers_media_root(&media_root));
+
+    // drop + silent re-acquire is the substitution shape: the capability
+    // is gone, and no commit entry accepts a bare or re-acquired lease.
+    drop(publication);
+    let refused = commit_session(&mut c, &area).expect_err("drop must close the unleased path");
+    assert!(
+        refused
+            .to_string()
+            .contains("commit_session_with_publication"),
+        "unexpected refusal: {refused}"
+    );
+    assert_eq!(
+        c.live().sources.len(),
+        0,
+        "nothing rooted without continuity"
+    );
+
+    // explicit recovery: re-publish re-establishes protection and the
+    // fresh capability commits — the same digest, never re-encoded.
+    let (recovered, republish) = publish_recorded(&area, &media_root).expect("re-publish");
+    assert_eq!(republish.reused.len(), 1, "consistent receipt reuses");
+    assert_eq!(republish.published, Vec::new());
+    let report = commit_session_with_publication(&mut c, &area, &recovered).expect("commit");
+    assert!(matches!(report.outcome, CommitOutcome::Applied { .. }));
+    assert_eq!(c.live().sources.len(), 1);
+    let digest = c
+        .live()
+        .sources
+        .values()
+        .next()
+        .unwrap()
+        .content_digest
+        .clone();
+    assert!(
+        digest.starts_with("sha256:"),
+        "rooted canonical digest: {digest}"
+    );
+}
+
 // ---------- X-04: finalized-only visibility + crash/truncation ----------
 
 /// X-04: nothing but finalized+published+committed media can resolve —
@@ -763,23 +861,12 @@ fn x_04_finalized_only_visibility() {
     let (mut c, lanes, epoch) = controller_with(1);
 
     // (a) crash-before-commit: media published but never committed.
-    let (session_id, cfgs) = open_session(&mut c, &lanes, epoch);
-    let req = normal_req(&lanes, epoch, 960);
-    let (area, fin) = record_and_finalize(&mut c, &root, session_id, &cfgs, req, epoch, 40_000);
-    assert!(fin.refs[0].1.is_ok());
-    rop(&mut c, RecordingOp::CloseSession { session_id });
-    let pub1 = publish_recorded(&area, &media_root).expect("publish");
-    assert_eq!(pub1.published.len(), 1);
-    // blob exists, but no project source → resolve fails closed.
-    assert_eq!(c.live().sources.len(), 0);
-    let eng = engine(RATE, 2, 1024);
-    let lowered = lower(c.live(), &|_| Some(canonical()), &eng);
-    assert!(lowered.playbacks.is_empty(), "no clips without commit");
+    crash_before_commit_stays_invisible(&mut c, &root, &media_root, &lanes, epoch);
 
     // (b) WIP stream: a second session is recorded but never finalized.
     let (session2, cfgs2) = open_session(&mut c, &lanes, epoch);
     let area2 = record_wip(&mut c, &root.join("wip"), session2, &cfgs2, &lanes, epoch);
-    let pub2 = publish_recorded(&area2, &media_root).expect("publish wip");
+    let (_cap2, pub2) = publish_recorded(&area2, &media_root).expect("publish wip");
     assert_eq!(
         pub2.published.len() + pub2.reused.len(),
         0,
@@ -795,7 +882,7 @@ fn x_04_finalized_only_visibility() {
     let (session3, cfgs3) = open_session(&mut c, &lanes, epoch);
     let req3 = normal_req(&lanes, epoch, 1920);
     let area3 = record_truncated(&mut c, &root.join("trunc"), session3, &cfgs3, req3, epoch);
-    let pub3 = publish_recorded(&area3, &media_root).expect("publish partial");
+    let (_cap3, pub3) = publish_recorded(&area3, &media_root).expect("publish partial");
     assert_eq!(
         pub3.published.len() + pub3.reused.len(),
         0,
@@ -811,7 +898,7 @@ fn x_04_finalized_only_visibility() {
     // commit retry is idempotent and playback still works.
     let (session4, cfgs4) = open_session(&mut c, &lanes, epoch);
     let req4 = normal_req(&lanes, epoch, 960);
-    let (area4, _fin4) = publish_and_commit(
+    let (area4, _fin4, publication4) = publish_and_commit(
         &mut c,
         &root.join("c4"),
         &media_root,
@@ -823,7 +910,10 @@ fn x_04_finalized_only_visibility() {
     assert_eq!(c.live().sources.len(), 1);
     let c2 = &mut save_reload(&mut c, &root.join("c4"));
     fs::remove_file(synvelis_recording::commit::commit_marker_path(&area4)).unwrap();
-    let retry = commit_session(c2, &area4).expect("retry after reload");
+    // retry reuses the same capability object — continuity survives
+    // retries by construction.
+    let retry =
+        commit_session_with_publication(c2, &area4, &publication4).expect("retry after reload");
     assert!(matches!(retry.outcome, CommitOutcome::AlreadyApplied));
     let got = play(c2, &media_root, 24_000);
     assert_planes(
@@ -888,7 +978,7 @@ fn x_05_fault_classes_separate() {
     area.record_capture_fault("synthetic-capture-fault")
         .unwrap();
     rop(&mut c, RecordingOp::CloseSession { session_id });
-    let pub_report = publish_recorded(&area, &media_root).expect("publish");
+    let (_cap, pub_report) = publish_recorded(&area, &media_root).expect("publish");
     assert_eq!(pub_report.published.len() + pub_report.reused.len(), 0);
     assert_eq!(pub_report.skipped.len(), 1);
     assert!(
@@ -904,7 +994,7 @@ fn x_05_fault_classes_separate() {
     // never a silent overwrite.
     let (session2, cfgs2) = open_session(&mut c, &lanes, epoch);
     let req2 = normal_req(&lanes, epoch, 480);
-    let (_area2, _fin2) = publish_and_commit(
+    let (_area2, _fin2, _cap2) = publish_and_commit(
         &mut c,
         &root.join("x5b"),
         &media_root,

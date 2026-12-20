@@ -18,6 +18,8 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
+use synvelis_library::{BlobWriteLease, CanonicalPublication};
+use synvelis_project::project::{AssetDigest, DigestKind};
 use synvelis_project::{
     AppliedRecordingCommit, Asset, AssetId, CaptureSegment, CaptureSegmentId, CaptureStreamId,
     Clip, ClipExtent, ClipId, ClipPlacement, ClipPlayback, ClockEpochId, Command, Error,
@@ -1169,10 +1171,29 @@ pub fn commit_status(
     }
 }
 
+/// Whether the constructed payload — exactly what would be committed —
+/// adopts a canonical SHA-256 digest for any stream. Validating the
+/// payload rather than the pre-commit staging state is race-free: the
+/// decision covers the same digests the mutation would root.
+fn payload_adopts_canonical_sha256(payload: &CommitPayload) -> bool {
+    payload.streams.iter().any(|stream| {
+        matches!(
+            AssetDigest::parse(&stream.digest).kind(),
+            DigestKind::Sha256
+        )
+    })
+}
+
 /// record → finalize 済み session を Project へ冪等 commit する。
 /// 全工程は非 RT。`AlreadyApplied`/`IntegrityConflict`/`NothingCommitted`
 /// は mutation を発行しない。`StaleRevision` は bounded retry する
 /// （recoverable conflict）。
+///
+/// canonical SHA-256 digest を adopt した payload は shared blob
+/// namespace に rooted 前の publish→commit 窓があるため、この
+/// unleased entry は拒否する。判定は構築済み payload（commit される
+/// ものそのもの）に対して行う。その session は publish が返した
+/// capability を [`commit_session_with_publication`] へ渡すこと。
 ///
 /// # Errors
 /// [`CommitError`]: manifest・I/O・project 層の非 recoverable 失敗。
@@ -1180,9 +1201,42 @@ pub fn commit_session(
     controller: &mut ProjectController,
     area: &StagingArea,
 ) -> Result<CommitReport, CommitError> {
+    commit_session_inner(controller, area, None)
+}
+
+/// [`commit_session`] の canonical-media 版。`publication` は publish
+/// 開始前に lease を内部取得して返した capability で、borrow が commit
+/// 完了（成功・失敗）まで lease を保持する。capability は retry 間で
+/// 保持し続けること — 同じ object を渡す限り continuity は構造的に
+/// 保たれる。commit 自体は media root の意味を解釈しない。
+///
+/// # Errors
+/// [`CommitError`]: manifest・I/O・project 層の非 recoverable 失敗。
+pub fn commit_session_with_publication(
+    controller: &mut ProjectController,
+    area: &StagingArea,
+    publication: &CanonicalPublication,
+) -> Result<CommitReport, CommitError> {
+    commit_session_inner(controller, area, Some(publication.write_lease()))
+}
+
+fn commit_session_inner(
+    controller: &mut ProjectController,
+    area: &StagingArea,
+    write_lease: Option<&BlobWriteLease>,
+) -> Result<CommitReport, CommitError> {
     let session_id = RecordingSessionId::from_tagged(&area.manifest.session_id)
         .map_err(|_| CommitError::Manifest("bad session_id tag".into()))?;
     let prepared = prepare_manifest(controller, area)?;
+    // commit 決定は構築済み payload に対して行う — pre-state の probe
+    // ではなく、まさに commit されようとする digest 集合を検査する。
+    // canonical SHA-256 adoption を lease 無しで commit する経路は
+    // publish→commit 窓を無防備にするため、mutation 発行前に拒否する。
+    if write_lease.is_none() && payload_adopts_canonical_sha256(&prepared.manifest.payload) {
+        return Err(CommitError::Manifest(
+            "canonical SHA-256 media requires commit_session_with_publication".into(),
+        ));
+    }
     let manifest = prepared.manifest;
     let hash = manifest.identity.content_hash.clone();
 

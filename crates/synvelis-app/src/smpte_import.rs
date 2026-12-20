@@ -17,8 +17,9 @@ use ruviform_ui::ipc::{ErrorBody, codes};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use synvelis_library::{
-    BlobObject, BlobPublishError, ContentDigest, DigestAlgorithm, PrincipalId, ProviderContext,
-    ProviderErrorKind, PublishDurability, StagedBlobPublisher,
+    BlobObject, BlobPublishError, CanonicalPublication, ContentDigest, DigestAlgorithm,
+    PrincipalId, ProviderContext, ProviderErrorKind, PublishDurability, StagedBlobPublisher,
+    commit_smpte_smf_with_canonical_publication,
 };
 use synvelis_project::{
     ClipId, LaneId, MediaTimeValue, Project, ProjectController, ProjectOp, ProjectRevision,
@@ -30,8 +31,7 @@ use synvelis_project::{
             MAX_NATIVE_SMF_IMPORT_BYTES, NativeSmfPrepareError, NativeSmfProjectIntent,
             NativeSmfProjectOrigin, NativeSmfProjectPlan, NativeSmfProjectPlanError,
             SmpteSmfClipIntent, SmpteSmfPlacementBasis, SmpteSmfPlacementError,
-            SmpteSmfPlacementReceipt, SmpteSmfSourceRef, commit_smpte_smf, place_smpte_smf_clip,
-            relocate_smpte_smf,
+            SmpteSmfPlacementReceipt, SmpteSmfSourceRef, place_smpte_smf_clip, relocate_smpte_smf,
         },
         native_preview::{
             NativeSmfError, NativeSmfFramePosition, NativeSmfFrameSpan, NativeSmfSelection,
@@ -111,14 +111,21 @@ impl SynvelisApp {
         )
         .map_err(|e| preparation_body(&e))?;
 
-        let (read_back, materialization) = publish_original(ports, &plan)?;
+        // publish_original acquires the media-root writer lease internally
+        // before its first write and returns it as a capability; commit
+        // borrows the same object, so lease continuity from before
+        // publication through project commit completion is structural.
+        // Explicit GC takes the complementary exclusive lease and must
+        // refuse while the original is published but not yet rooted.
+        let (publication, read_back, materialization) = publish_original(ports, &plan)?;
         let session = self.workspace.session_mut();
-        let receipt = commit_smpte_smf(
+        let receipt = commit_smpte_smf_with_canonical_publication(
             session.controller_mut(),
             &resolver,
             &plan,
             &read_back,
             &cancel,
+            &publication,
         )
         .map_err(|e| {
             ErrorBody::new(codes::SERVICE_ERROR, format!("SMPTE SMF registration: {e}"))
@@ -468,7 +475,13 @@ fn preparation_body(error: &NativeSmfProjectPlanError) -> ErrorBody {
 fn publish_original(
     ports: &LibraryImportServices,
     plan: &NativeSmfProjectPlan,
-) -> Result<(Vec<u8>, &'static str), ErrorBody> {
+) -> Result<(CanonicalPublication, Vec<u8>, &'static str), ErrorBody> {
+    // Acquire the writer lease before any write of this publication and
+    // return it inside the capability — the commit path borrows the same
+    // object, so continuity cannot be lost to a dropped/reacquired lease.
+    let publication = CanonicalPublication::acquire(ports.store.media_root()).map_err(|e| {
+        ErrorBody::new(codes::SERVICE_ERROR, format!("SMPTE SMF writer lease: {e}"))
+    })?;
     let source = plan.prepared();
     let digest = ContentDigest::new(DigestAlgorithm::Sha256, source.original_digest().as_bytes());
     let object = ports.store.blob_identity(&digest);
@@ -510,6 +523,7 @@ fn publish_original(
         Err(_) => return Err(readback_error()),
     };
     Ok((
+        publication,
         read_blob(blob, source.original_bytes().len())?,
         materialization,
     ))

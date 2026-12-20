@@ -5,6 +5,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
 };
+use synvelis_player::BlobWriteLease;
 use synvelis_player::{
     HeadlessDriver, PumpPolicy,
     fixture::wav_pcm16,
@@ -152,9 +153,16 @@ fn sweep(name: &str, rate: u32, target: u32, count: usize, remainder: u64) {
     );
     let mut digest = None;
     for block in [1, 127, 4096, count] {
-        let receipt = convert_rate(&c, &intent, &tmp.0, block, &|| false)
-            .unwrap()
-            .unwrap();
+        let receipt = convert_rate(
+            &c,
+            &intent,
+            &tmp.0,
+            BlobWriteLease::acquire(&tmp.0).unwrap(),
+            block,
+            &|| false,
+        )
+        .unwrap()
+        .unwrap();
         let blob = receipt.blob();
         assert_eq!(receipt.input_frames, count as u64);
         assert_eq!(receipt.remainder, remainder);
@@ -220,27 +228,58 @@ fn identity_rejection_interruption_and_stale_adoption() {
     let old = c.live().clone();
     let native = RateConversionIntent::capture(&c, id, &tmp.0, 48000).unwrap();
     assert!(
-        convert_rate(&c, &native, &tmp.0, 127, &|| false)
-            .unwrap()
-            .is_none()
+        convert_rate(
+            &c,
+            &native,
+            &tmp.0,
+            BlobWriteLease::acquire(&tmp.0).unwrap(),
+            127,
+            &|| false,
+        )
+        .unwrap()
+        .is_none()
     );
     assert!(RateConversionIntent::capture(&c, id, &tmp.0, 0).is_err());
     let intent = RateConversionIntent::capture(&c, id, &tmp.0, 44100).unwrap();
     let mut bad = intent.clone();
     bad.algorithm_id = "not-supported".into();
-    assert!(convert_rate(&c, &bad, &tmp.0, 127, &|| false).is_err());
+    assert!(
+        convert_rate(
+            &c,
+            &bad,
+            &tmp.0,
+            BlobWriteLease::acquire(&tmp.0).unwrap(),
+            127,
+            &|| false,
+        )
+        .is_err()
+    );
     let calls = Cell::new(0);
     assert!(matches!(
-        convert_rate(&c, &intent, &tmp.0, 127, &|| {
-            calls.set(calls.get() + 1);
-            calls.get() > 50
-        }),
+        convert_rate(
+            &c,
+            &intent,
+            &tmp.0,
+            BlobWriteLease::acquire(&tmp.0).unwrap(),
+            127,
+            &|| {
+                calls.set(calls.get() + 1);
+                calls.get() > 50
+            }
+        ),
         Err(ProxyError::Cancelled)
     ));
     assert!(!tmp.0.join("blobs/sha256").exists());
-    let receipt = convert_rate(&c, &intent, &tmp.0, 4096, &|| false)
-        .unwrap()
-        .unwrap();
+    let receipt = convert_rate(
+        &c,
+        &intent,
+        &tmp.0,
+        BlobWriteLease::acquire(&tmp.0).unwrap(),
+        4096,
+        &|| false,
+    )
+    .unwrap()
+    .unwrap();
     assert_eq!(c.live(), &old);
     apply(&mut c, ProjectOp::AddTrack { name: "new".into() });
     assert!(receipt.adopt(&c, clip, &tmp.0).is_err());
