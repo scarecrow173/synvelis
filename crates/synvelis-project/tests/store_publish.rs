@@ -11,7 +11,7 @@ use synvelis_project::*;
 
 /// Unique temp bundle root; cleaned by the guard on drop.
 fn workdir(tag: &str) -> PathBuf {
-    std::env::temp_dir().join(format!(
+    synvelis_test_support::test_tmp_dir().join(format!(
         "synvelis-store-publish-{tag}-{}-{:x}",
         std::process::id(),
         std::time::SystemTime::now()

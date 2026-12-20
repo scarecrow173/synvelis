@@ -20,6 +20,7 @@ synvelis-project = { path = "../synvelis-project" }
 synvelis-script = { path = "../synvelis-script" }
 
 [dev-dependencies]
+synvelis-test-support.workspace = true
 # Real-VM `.luau` resolver test (synvelis#273) — mlua stays inside
 # synvelis-script-luau; tests consume it through the port trait.
 synvelis-script-luau = { path = "../synvelis-script-luau" }

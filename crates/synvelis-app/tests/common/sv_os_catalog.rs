@@ -358,7 +358,7 @@ fn service_project_info(f: &mut MountedFixture) -> serde_json::Value {
 
 fn service_oracle_project_lifecycle() -> serde_json::Value {
     let mut f = fixture();
-    let dir = std::env::temp_dir().join(format!(
+    let dir = synvelis_test_support::test_tmp_dir().join(format!(
         "sv114-svos01-{}-{}",
         std::process::id(),
         oracle_unique()
@@ -511,7 +511,7 @@ fn service_oracle_transport_persistence() -> serde_json::Value {
         binding.state().last_receipt.expect("seek receipt").status,
         ReceiptStatus::Applied
     );
-    let dir = std::env::temp_dir().join(format!(
+    let dir = synvelis_test_support::test_tmp_dir().join(format!(
         "sv114-svos04-{}-{}",
         std::process::id(),
         oracle_unique()

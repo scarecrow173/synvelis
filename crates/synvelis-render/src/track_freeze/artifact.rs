@@ -820,7 +820,7 @@ mod tests {
     struct StageRoot(PathBuf);
     impl StageRoot {
         fn new() -> Self {
-            let root = std::env::temp_dir().join(format!(
+            let root = synvelis_test_support::test_tmp_dir().join(format!(
                 "freeze-mint-window-{}-{}",
                 std::process::id(),
                 NEXT.fetch_add(1, Ordering::Relaxed)

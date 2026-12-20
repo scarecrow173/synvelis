@@ -16,6 +16,7 @@ sha2.workspace = true
 rand.workspace = true
 
 [dev-dependencies]
+synvelis-test-support.workspace = true
 synvelis-automation = { path = "../synvelis-automation" }
 synvelis-script = { path = "../synvelis-script" }
 # - proptest: Issue #601 D層 formal verification slice 1 — journal wire

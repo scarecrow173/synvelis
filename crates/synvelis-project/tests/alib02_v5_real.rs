@@ -270,7 +270,7 @@ impl Drop for BundleGuard {
 }
 
 fn workdir(tag: &str) -> PathBuf {
-    std::env::temp_dir().join(format!(
+    synvelis_test_support::test_tmp_dir().join(format!(
         "synvelis-v5mig-{tag}-{}-{:x}",
         std::process::id(),
         std::time::SystemTime::now()

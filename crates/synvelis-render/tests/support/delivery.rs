@@ -17,7 +17,7 @@ use synvelis_render::{ExportRequest, Insert, OfflineRenderSupport, RenderSnapsho
 static TEST_SEQ: AtomicU64 = AtomicU64::new(0);
 
 pub(super) fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
+    let dir = synvelis_test_support::test_tmp_dir().join(format!(
         "synvelis-l2-{name}-{}-{}",
         std::process::id(),
         TEST_SEQ.fetch_add(1, Ordering::Relaxed)

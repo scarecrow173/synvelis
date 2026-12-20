@@ -41,8 +41,8 @@ fn app() -> SynvelisApp {
 fn dirty_app(saved: bool) -> SynvelisApp {
     let mut app = app();
     if saved {
-        let dir =
-            std::env::temp_dir().join(format!("sv113-close-veto-{}-saved", std::process::id()));
+        let dir = synvelis_test_support::test_tmp_dir()
+            .join(format!("sv113-close-veto-{}-saved", std::process::id()));
         let path = dir.to_string_lossy().to_string();
         let _ = std::fs::remove_dir_all(&dir);
         app.project_new(&path, Some("guard")).expect("project.new");

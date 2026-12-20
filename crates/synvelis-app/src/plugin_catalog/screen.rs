@@ -190,7 +190,7 @@ mod tests {
 
     #[test]
     fn silent_generation_refreshes_only_at_its_deadline_without_retiring_its_ticket() {
-        let root = std::env::temp_dir();
+        let root = synvelis_test_support::test_tmp_dir();
         let pin = ArtifactSha256::new("0".repeat(64)).unwrap();
         let grant = ApprovedScanGrant::new(
             PluginArtifactFormat::Clap,

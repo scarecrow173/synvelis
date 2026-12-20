@@ -54,7 +54,7 @@ mod tests {
     fn canonicalize_converges_alias_spellings() {
         // `foo/../foo` and the bare dir canonicalize identically, so
         // the derived identity is root-stable across env spellings.
-        let dir = std::env::temp_dir().join(format!(
+        let dir = synvelis_test_support::test_tmp_dir().join(format!(
             "sv89-pid-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()

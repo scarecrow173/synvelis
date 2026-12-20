@@ -16,7 +16,8 @@ struct Temp(PathBuf);
 
 impl Temp {
     fn new(name: &str) -> Self {
-        let path = std::env::temp_dir().join(format!("syn-local-{}-{name}", std::process::id()));
+        let path = synvelis_test_support::test_tmp_dir()
+            .join(format!("syn-local-{}-{name}", std::process::id()));
         fs::create_dir(&path).unwrap();
         Self(path)
     }

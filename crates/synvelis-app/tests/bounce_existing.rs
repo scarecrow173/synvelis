@@ -159,7 +159,7 @@ fn install(root: &Path, s: &mut ProjectSession) -> (PathBuf, synvelis_project::B
 }
 
 fn fixture() -> Fixture {
-    let root = Scratch(std::env::temp_dir().join(format!(
+    let root = Scratch(synvelis_test_support::test_tmp_dir().join(format!(
         "synvelis-existing-bounce-{}-{}",
         std::process::id(),
         SEQ.fetch_add(1, Ordering::Relaxed)

@@ -1887,7 +1887,7 @@ struct EditableMidiBundle(PathBuf);
 
 impl EditableMidiBundle {
     fn new() -> Self {
-        let path = std::env::temp_dir().join(format!(
+        let path = synvelis_test_support::test_tmp_dir().join(format!(
             "synvelis-cb03-editable-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()

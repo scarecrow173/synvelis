@@ -20,7 +20,7 @@ fn profile(container: Container) -> (ExportRequest, Delivery, WireEncoder, WavOu
         range_end: 3,
         tail: Some(TailPolicy::None),
         preroll: 0,
-        destination: std::env::temp_dir()
+        destination: synvelis_test_support::test_tmp_dir()
             .join(format!("sv-delivery-readback-{}.wav", std::process::id())),
         replace_existing: false,
         wire_format: SampleFormat::S16,

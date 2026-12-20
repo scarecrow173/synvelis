@@ -797,7 +797,7 @@ struct ScratchStateDir(PathBuf);
 impl ScratchStateDir {
     fn new() -> Self {
         let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
-        let root = env::temp_dir().join(format!(
+        let root = synvelis_test_support::test_tmp_dir().join(format!(
             "synvelis-tim04-reopen-{}-{}",
             std::process::id(),
             nonce.as_nanos()

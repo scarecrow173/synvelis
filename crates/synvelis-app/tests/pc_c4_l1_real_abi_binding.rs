@@ -81,7 +81,7 @@ struct FixtureProbe {
 }
 
 fn scratch(name: &str) -> PathBuf {
-    let dir = env::temp_dir().join(format!(
+    let dir = synvelis_test_support::test_tmp_dir().join(format!(
         "synvelis-pcc4l1-{}-{}-{}",
         name,
         std::process::id(),

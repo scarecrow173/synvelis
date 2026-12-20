@@ -1107,7 +1107,7 @@ fn ops_fixture_full(host: Option<FakeEditorHost>, with_authority: bool) -> OpFix
 
 fn sv176_engine_config() -> SessionEngineConfig {
     SessionEngineConfig {
-        media_root: std::env::temp_dir().join("synvelis-sv176-editor-host-media"),
+        media_root: synvelis_test_support::test_tmp_dir().join("synvelis-sv176-editor-host-media"),
         engine: synvelis_player::lowering::EngineConfig {
             sample_rate: 48_000,
             channels: 2,
@@ -2018,7 +2018,7 @@ impl SessionClock for ManualClock {
 }
 
 fn direct_temp_bundle(name: &str) -> std::path::PathBuf {
-    std::env::temp_dir().join(format!(
+    synvelis_test_support::test_tmp_dir().join(format!(
         "synvelis-sv176-{name}-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()

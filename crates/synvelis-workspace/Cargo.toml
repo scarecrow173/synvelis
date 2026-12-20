@@ -29,6 +29,7 @@ ruviform-audio-analysis = { git = "https://github.com/scarecrow173/ruviform.git"
 ruviform-audio-core.workspace = true
 
 [dev-dependencies]
+synvelis-test-support.workspace = true
 stats_alloc = "0.1.10"
 ruviform-exec.workspace = true
 synvelis-automation = { path = "../synvelis-automation" }

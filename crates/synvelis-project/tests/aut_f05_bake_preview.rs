@@ -611,7 +611,8 @@ fn authored_hold_persists_replays_and_uses_the_authored_grid() {
     assert!(c.live().control.assignments.is_empty());
     assert!(c.redo().unwrap());
     check(&c);
-    let temp = std::env::temp_dir().join(format!("synvelis-136-{}-roundtrip", std::process::id()));
+    let temp = synvelis_test_support::test_tmp_dir()
+        .join(format!("synvelis-136-{}-roundtrip", std::process::id()));
     std::fs::create_dir(&temp).unwrap();
     let mut store = DirectoryBundleStore::create(&temp).unwrap();
     c.save(&mut store).unwrap();

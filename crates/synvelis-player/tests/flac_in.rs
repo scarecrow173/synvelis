@@ -80,7 +80,8 @@ struct Temp(PathBuf);
 
 impl Temp {
     fn setup(name: &str, data: &[u8]) -> (Self, ProjectController, VerifiedImportRequest) {
-        let root = std::env::temp_dir().join(format!("syn-flac-{}-{name}", std::process::id()));
+        let root = synvelis_test_support::test_tmp_dir()
+            .join(format!("syn-flac-{}-{name}", std::process::id()));
         fs::create_dir(&root).unwrap();
         let path = root.join("source.bin");
         fs::write(&path, data).unwrap();

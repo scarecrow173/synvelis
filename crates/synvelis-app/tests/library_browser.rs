@@ -872,7 +872,7 @@ fn library_backend_survives_project_new() {
     // provider backend must be re-applied or every syn.library.* op
     // silently degrades to `unavailable`.
     let mut app = app();
-    let bundle = std::env::temp_dir().join(format!(
+    let bundle = synvelis_test_support::test_tmp_dir().join(format!(
         "sv89-libapp-projnew-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()

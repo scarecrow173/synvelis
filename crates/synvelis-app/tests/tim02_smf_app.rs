@@ -144,7 +144,8 @@ fn fail(rt: &mut UiRuntime, op: &str, params: Value) -> Value {
 }
 
 fn tmp_dir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("synvelis-tim02app-{}-{name}", std::process::id()));
+    let dir = synvelis_test_support::test_tmp_dir()
+        .join(format!("synvelis-tim02app-{}-{name}", std::process::id()));
     if dir.exists() {
         fs::remove_dir_all(&dir).unwrap();
     }

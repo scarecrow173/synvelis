@@ -28,7 +28,8 @@ fn session_id(n: u128) -> RecordingSessionId {
 }
 
 fn tmp_dir(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("synvelis-rcd02-{}-{name}", std::process::id()));
+    let d = synvelis_test_support::test_tmp_dir()
+        .join(format!("synvelis-rcd02-{}-{name}", std::process::id()));
     if d.exists() {
         fs::remove_dir_all(&d).unwrap();
     }

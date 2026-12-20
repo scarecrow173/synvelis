@@ -43,7 +43,7 @@ const MEASURED_BLOCKS: usize = 16;
 const PREFETCH_BLOCKS: usize = 32;
 
 fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
+    let dir = synvelis_test_support::test_tmp_dir().join(format!(
         "synvelis-clip-input-rt-{}-{}",
         name,
         std::process::id()

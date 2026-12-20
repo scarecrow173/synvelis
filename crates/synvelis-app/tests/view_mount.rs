@@ -633,7 +633,8 @@ fn reattach_bumps_generation_and_fresh_host_absorbs_stale_namespace() {
 #[test]
 fn save_and_reload_preserve_the_mounted_view() {
     let mut f = fixture();
-    let dir = std::env::temp_dir().join(format!("sv175-mount-{}-p1", std::process::id()));
+    let dir = synvelis_test_support::test_tmp_dir()
+        .join(format!("sv175-mount-{}-p1", std::process::id()));
     let path = dir.to_string_lossy().to_string();
     let _ = std::fs::remove_dir_all(&dir);
 
@@ -814,7 +815,8 @@ fn empty_project_keeps_the_default_seek_range() {
 #[test]
 fn project_buttons_save_and_reload_through_the_mounted_view() {
     let mut f = fixture();
-    let dir = std::env::temp_dir().join(format!("sv175-buttons-{}", std::process::id()));
+    let dir =
+        synvelis_test_support::test_tmp_dir().join(format!("sv175-buttons-{}", std::process::id()));
     let path = dir.to_string_lossy().to_string();
     let _ = std::fs::remove_dir_all(&dir);
 
@@ -1228,7 +1230,8 @@ fn main_spec_carries_arrangement_table_and_undo_redo_buttons() {
 #[test]
 fn arrangement_rows_follow_project_open_and_state_push() {
     let mut f = fixture();
-    let dir = std::env::temp_dir().join(format!("sv112-arr-{}", std::process::id()));
+    let dir =
+        synvelis_test_support::test_tmp_dir().join(format!("sv112-arr-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     write_clip_bundle(&dir);
     let path = dir.to_string_lossy().to_string();
@@ -1688,7 +1691,8 @@ fn main_spec_carries_waveform_and_meter_with_status_labels() {
 /// clip tagged id — shared setup for the slice-4 selection/viz cases.
 /// `tag` keeps each test's bundle dir distinct under parallel runs.
 fn open_clip_project(f: &mut MountedFixture, tag: &str) -> String {
-    let dir = std::env::temp_dir().join(format!("sv112-sel-{tag}-{}", std::process::id()));
+    let dir = synvelis_test_support::test_tmp_dir()
+        .join(format!("sv112-sel-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     write_clip_bundle(&dir);
     let path = dir.to_string_lossy().to_string();

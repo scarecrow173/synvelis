@@ -74,7 +74,8 @@ impl Scratch {
             .unwrap()
             .as_nanos();
         let serial = SCRATCH_SERIAL.fetch_add(1, Ordering::Relaxed);
-        let dir = env::temp_dir().join(format!("sv1065-{}-{nonce}-{serial}", std::process::id()));
+        let dir = synvelis_test_support::test_tmp_dir()
+            .join(format!("sv1065-{}-{nonce}-{serial}", std::process::id()));
         fs::create_dir(&dir).unwrap();
         Self(dir)
     }

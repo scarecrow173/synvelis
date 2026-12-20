@@ -21,7 +21,8 @@ impl Fixture {
         Self::with_source(name, rate, |_| {})
     }
     pub fn with_source(name: &str, rate: u32, write: impl FnOnce(&mut [u8])) -> Self {
-        let root = std::env::temp_dir().join(format!("delivery-{}-{name}", std::process::id()));
+        let root = synvelis_test_support::test_tmp_dir()
+            .join(format!("delivery-{}-{name}", std::process::id()));
         Self::with_placements(root, rate, 65_536, &[0], write)
     }
 

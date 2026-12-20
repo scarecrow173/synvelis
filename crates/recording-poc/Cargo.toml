@@ -12,3 +12,6 @@ workspace = true
 synvelis-project = { path = "../synvelis-project" }
 synvelis-recording = { path = "../synvelis-recording" }
 serde_json.workspace = true
+
+[dev-dependencies]
+synvelis-test-support.workspace = true

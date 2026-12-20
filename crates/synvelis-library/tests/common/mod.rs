@@ -1,7 +1,7 @@
 //! Shared test helpers: temp trees, contexts, fixture builders.
 //!
 //! The temp-dir convention mirrors the workspace tests
-//! (`std::env::temp_dir()` + pid-tagged name + `Drop` cleanup); no
+//! (`synvelis_test_support::test_tmp_dir()` + pid-tagged name + `Drop` cleanup); no
 //! `tempfile` dependency is introduced. The kept root is the
 //! *canonical* spelling of the created directory — see
 //! [`TempTree::new`].
@@ -33,8 +33,8 @@ impl TempTree {
         use std::sync::atomic::{AtomicU32, Ordering};
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let seq = NEXT.fetch_add(1, Ordering::SeqCst);
-        let root =
-            std::env::temp_dir().join(format!("synvelis-lib-{tag}-{}-{seq}", std::process::id()));
+        let root = synvelis_test_support::test_tmp_dir()
+            .join(format!("synvelis-lib-{tag}-{}-{seq}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).expect("temp root");
         // Keep the canonical spelling: ruviform `ruviform-io-file`

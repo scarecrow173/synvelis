@@ -233,7 +233,7 @@ mod tests {
     #[ignore = "explicit read request probe, independent of the codec"]
     fn meter_large_wav_copy_and_digest() {
         for mib in [64u32, 256] {
-            let path = std::env::temp_dir().join("meter");
+            let path = synvelis_test_support::test_tmp_dir().join("meter");
             let (_part, mut file) = pending(&path).unwrap();
             let size = mib * 1_048_576;
             let mut hdr = crate::fixture::wav_pcm16(2, 48_000, 0);

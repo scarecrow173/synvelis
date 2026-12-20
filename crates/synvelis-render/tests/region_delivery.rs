@@ -23,7 +23,8 @@ struct Session {
 }
 impl Session {
     fn new(tag: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("regions-{tag}-{}", std::process::id()));
+        let dir = synvelis_test_support::test_tmp_dir()
+            .join(format!("regions-{tag}-{}", std::process::id()));
         fs::create_dir(&dir).unwrap();
         fs::create_dir(dir.join("out")).unwrap();
         let path = dir.join("input.wav");

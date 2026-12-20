@@ -370,7 +370,7 @@ fn env_json() -> Value {
 static SEQ: AtomicU64 = AtomicU64::new(0);
 
 fn scratch(name: &str) -> PathBuf {
-    let dir = env::temp_dir().join(format!(
+    let dir = synvelis_test_support::test_tmp_dir().join(format!(
         "synvelis-sv602-bench-{name}-{}-{}",
         std::process::id(),
         SEQ.fetch_add(1, Ordering::Relaxed)

@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
   "crates/synvelis-theme",
+  "crates/synvelis-test-support",
   "crates/synvelis-project",
   "crates/synvelis-library",
   "crates/synvelis-recording",
@@ -108,4 +109,5 @@ ruviform-audio-test = { git = "https://github.com/scarecrow173/ruviform.git" }
 ruviform-midi-device = { git = "https://github.com/scarecrow173/ruviform.git" }
 ruviform-observability = { git = "https://github.com/scarecrow173/ruviform.git" }
 synvelis-theme = { path = "crates/synvelis-theme" }
+synvelis-test-support = { path = "crates/synvelis-test-support" }
 tracing = "0.1"

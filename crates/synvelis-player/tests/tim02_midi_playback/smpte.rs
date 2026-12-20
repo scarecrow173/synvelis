@@ -109,7 +109,8 @@ fn original_and_clip_anchor_drive_the_node_across_tracks() {
     let clip = c.live().smpte_smf_clips[&id];
     let original = c.live().smpte_smf_imports[&clip.import_id];
     let digest = &c.live().assets[&original.asset_id()].digest;
-    let root = std::env::temp_dir().join(format!("synvelis-129-smpte-{}", std::process::id()));
+    let root = synvelis_test_support::test_tmp_dir()
+        .join(format!("synvelis-129-smpte-{}", std::process::id()));
     let sha_dir = root.join("sha256");
     fs::create_dir_all(&sha_dir).unwrap();
     let path = sha_dir.join(digest.strip_prefix("sha256:").unwrap());

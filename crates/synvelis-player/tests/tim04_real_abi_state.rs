@@ -704,7 +704,7 @@ fn project_with_processor(reference: &PluginRef) -> (ProjectController, Processo
 
 fn temp_store_root(case: &str) -> PathBuf {
     let sequence = STORE_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-    env::temp_dir().join(format!(
+    synvelis_test_support::test_tmp_dir().join(format!(
         "synvelis-tim04-real-abi-{case}-{}-{sequence}",
         std::process::id()
     ))

@@ -269,7 +269,7 @@ fn failed_open_keeps_the_old_ports_and_ledger() {
 }
 
 fn fresh_dir(tag: &str) -> OwnedDir {
-    let path = std::env::temp_dir().join(format!(
+    let path = synvelis_test_support::test_tmp_dir().join(format!(
         "sv89-native-import-{tag}-{}-{}",
         std::process::id(),
         SystemTime::now()

@@ -31,7 +31,7 @@ fn active(
     block: usize,
 ) -> Result<HeadlessDriver, ActivateError> {
     static SEQ: AtomicU64 = AtomicU64::new(0);
-    let root = std::env::temp_dir().join(format!(
+    let root = synvelis_test_support::test_tmp_dir().join(format!(
         "sv-loop-{}-{}",
         std::process::id(),
         SEQ.fetch_add(1, Ordering::Relaxed)

@@ -56,7 +56,7 @@ static TEST_SEQ: AtomicU64 = AtomicU64::new(0);
 // ---------- helpers (recording side mirrors vs_d.rs) ----------
 
 fn scratch(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!(
+    let d = synvelis_test_support::test_tmp_dir().join(format!(
         "synvelis-x-{}-{}-{}",
         name,
         std::process::id(),

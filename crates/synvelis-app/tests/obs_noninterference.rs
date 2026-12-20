@@ -120,7 +120,7 @@ fn budget() -> BufferBudget {
 }
 
 fn tmp_dir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
+    let dir = synvelis_test_support::test_tmp_dir().join(format!(
         "synvelis-obs-noninterference-{}-{SENTINEL_PATH_COMPONENT}-{name}",
         std::process::id()
     ));

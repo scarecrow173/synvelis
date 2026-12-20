@@ -12,7 +12,8 @@ fn bin() -> PathBuf {
 }
 
 fn tmp(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("synvelis-poc-vsd-{}-{name}", std::process::id()));
+    let d = synvelis_test_support::test_tmp_dir()
+        .join(format!("synvelis-poc-vsd-{}-{name}", std::process::id()));
     if d.exists() {
         std::fs::remove_dir_all(&d).unwrap();
     }

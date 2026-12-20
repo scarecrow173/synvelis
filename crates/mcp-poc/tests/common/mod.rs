@@ -91,7 +91,8 @@ pub fn tool_error(resp: &Value) -> String {
 
 pub fn fresh_dir(tag: &str) -> PathBuf {
     let seq = HARNESS_SEQ.fetch_add(1, Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!("mcp-e2e-{}-{tag}-{seq}", std::process::id()));
+    let dir = synvelis_test_support::test_tmp_dir()
+        .join(format!("mcp-e2e-{}-{tag}-{seq}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir

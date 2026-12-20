@@ -24,7 +24,7 @@
 //! power-loss は引き続き `NotRun`。
 //!
 //! bundle を置く volume は `SYNVELIS_REALFS_ROOT` で固定できる
-//! （既定は `std::env::temp_dir()`）。NTFS 実測を主張する lane
+//! （既定は `synvelis_test_support::test_tmp_dir()`）。NTFS 実測を主張する lane
 //! なので、実行者は対象 volume が NTFS であることを別途確認し、
 //! 証拠に OS/FS/toolchain を記録すること。
 
@@ -112,8 +112,8 @@ fn unix_nanos() -> u128 {
 /// volume is `SYNVELIS_REALFS_ROOT` when set (pin the FS under
 /// test), else the platform temp dir.
 fn workdir(tag: &str) -> PathBuf {
-    let base =
-        std::env::var_os("SYNVELIS_REALFS_ROOT").map_or_else(std::env::temp_dir, PathBuf::from);
+    let base = std::env::var_os("SYNVELIS_REALFS_ROOT")
+        .map_or_else(synvelis_test_support::test_tmp_dir, PathBuf::from);
     base.join(format!(
         "synvelis-realfs-{tag}-{}-{:x}",
         std::process::id(),

@@ -25,7 +25,7 @@ use synvelis_project::ImportId;
 use synvelis_workspace::LibraryBackend;
 
 fn project_dir(tag: &str) -> PathBuf {
-    std::env::temp_dir().join(format!(
+    synvelis_test_support::test_tmp_dir().join(format!(
         "sv89-proj-{tag}-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()

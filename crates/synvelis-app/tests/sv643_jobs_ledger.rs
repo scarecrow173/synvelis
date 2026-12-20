@@ -39,7 +39,7 @@ use synvelis_workspace::{LibraryBackend, LibraryJobLedger};
 /// Fresh temp bundle dir for the *project* side (the fixture's `dir`
 /// is the import staging/media root — the project bundle is separate).
 fn project_dir(tag: &str) -> std::path::PathBuf {
-    std::env::temp_dir().join(format!(
+    synvelis_test_support::test_tmp_dir().join(format!(
         "sv643-proj-{tag}-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()

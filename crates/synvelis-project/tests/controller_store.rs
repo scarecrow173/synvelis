@@ -522,7 +522,11 @@ fn load_still_accepts_valid_snapshot() {
 
 #[test]
 fn directory_bundle_save_publishes_head_last() {
-    let dir = std::env::temp_dir().join(format!("synvelis-f0-{}-{}", std::process::id(), "bundle"));
+    let dir = synvelis_test_support::test_tmp_dir().join(format!(
+        "synvelis-f0-{}-{}",
+        std::process::id(),
+        "bundle"
+    ));
     let _ = std::fs::remove_dir_all(&dir);
     let mut store = DirectoryBundleStore::create(&dir).unwrap();
     let mut c = controller();

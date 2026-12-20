@@ -180,7 +180,8 @@ mod preference_tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let dir = std::env::temp_dir().join(format!("sv177-{label}-{}-{tag}", std::process::id()));
+        let dir = synvelis_test_support::test_tmp_dir()
+            .join(format!("sv177-{label}-{}-{tag}", std::process::id()));
         fs::create_dir(&dir).unwrap();
         dir
     }

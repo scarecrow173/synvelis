@@ -156,7 +156,7 @@ fn source_recipe(snapshot: &RenderSnapshot) -> super::RecipeKey {
 
 #[test]
 fn rcp07_tail_shape_and_pcm_have_separate_verdicts() {
-    let root = std::env::temp_dir().join(format!(
+    let root = synvelis_test_support::test_tmp_dir().join(format!(
         "sv-gate-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()

@@ -31,7 +31,8 @@ use synvelis_app::logging::{
 mod obs_cases;
 
 fn temp_dir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("synvelis-log-{}-{name}", std::process::id()));
+    let dir = synvelis_test_support::test_tmp_dir()
+        .join(format!("synvelis-log-{}-{name}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     dir
 }

@@ -298,7 +298,8 @@ static NEXT_DIR: AtomicUsize = AtomicUsize::new(0);
 
 pub(crate) fn tmpdir(tag: &str) -> PathBuf {
     let n = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!("synvelis-gw09-{tag}-{n}-{}", std::process::id()));
+    let dir = synvelis_test_support::test_tmp_dir()
+        .join(format!("synvelis-gw09-{tag}-{n}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     dir

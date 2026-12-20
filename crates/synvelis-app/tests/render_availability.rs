@@ -23,7 +23,7 @@ struct FixtureDir(PathBuf);
 impl FixtureDir {
     fn new() -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
-        let path = std::env::temp_dir().join(format!(
+        let path = synvelis_test_support::test_tmp_dir().join(format!(
             "synvelis-render-availability-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)

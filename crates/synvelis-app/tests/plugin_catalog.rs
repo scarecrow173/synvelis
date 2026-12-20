@@ -37,7 +37,8 @@ impl Files {
             .unwrap()
             .as_nanos();
         let key = NEXT.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!("syn-plugin-catalog-{nonce}-{key}"));
+        let path =
+            synvelis_test_support::test_tmp_dir().join(format!("syn-plugin-catalog-{nonce}-{key}"));
         fs::create_dir(&path).unwrap();
         Self(path)
     }

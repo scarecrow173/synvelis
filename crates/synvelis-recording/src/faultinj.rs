@@ -302,8 +302,11 @@ mod tests {
     use std::io::Read;
 
     fn tmp_file(name: &str) -> (std::path::PathBuf, File) {
-        let dir =
-            std::env::temp_dir().join(format!("vsc-faultinj-{}-{}", std::process::id(), name));
+        let dir = synvelis_test_support::test_tmp_dir().join(format!(
+            "vsc-faultinj-{}-{}",
+            std::process::id(),
+            name
+        ));
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join(name);
         let f = File::create(&p).unwrap();

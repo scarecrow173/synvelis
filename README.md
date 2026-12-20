@@ -116,6 +116,8 @@ mise run setup
 
 `mise run dev-ui` は GPUI 版を起動し、`mise run build-app` は `synvelis-native` をリリースビルドします。どちらも TypeScript のビルドは不要です。
 
+テスト fixture の出力先は `SYNVELIS_TEST_TMP` で変更できます。`mise run test <package> --test-tmp <dir>` は同じディレクトリをその実行へだけ適用し、環境変数より優先します。どちらも未指定なら従来どおり OS の一時ディレクトリを使います。
+
 [Rust クレート](crates/)・[ネイティブUI](crates/synvelis-app/src/bin/synvelis-native.rs)・[開発と検証](POLICIES.md)・[実行タスク](mise.toml) を参照してください。
 
 ## License and name

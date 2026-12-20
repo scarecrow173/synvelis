@@ -34,7 +34,7 @@ const FRAMES: usize = 100;
 static TEST_SEQ: AtomicU64 = AtomicU64::new(0);
 
 fn scratch(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!(
+    let d = synvelis_test_support::test_tmp_dir().join(format!(
         "synvelis-rcd02-{}-{}-{}",
         name,
         std::process::id(),

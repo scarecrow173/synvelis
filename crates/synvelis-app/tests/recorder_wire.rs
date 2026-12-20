@@ -367,7 +367,8 @@ fn project_new(f: &mut Fixture, dir: &std::path::Path) -> Value {
 }
 
 fn tmp_dir(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("synvelis-recwire-{}-{name}", std::process::id()));
+    let d = synvelis_test_support::test_tmp_dir()
+        .join(format!("synvelis-recwire-{}-{name}", std::process::id()));
     if d.exists() {
         std::fs::remove_dir_all(&d).unwrap();
     }

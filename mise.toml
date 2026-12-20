@@ -60,11 +60,52 @@ cargo clippy --locked --all-targets -p "$@" -- -D warnings
 '''
 
 [tasks.test]
-description = "Verify one Cargo package: mise run test <package> [cargo flags] (required package)"
+description = "Verify one Cargo package: mise run test <package> [--test-tmp <dir>] [cargo flags] (required package)"
 raw_args = true
 run = '''
 #!/usr/bin/env bash
 set -euo pipefail
+test_tmp=""
+args=()
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --test-tmp)
+      shift
+      if [ "$#" -eq 0 ]; then
+        echo "usage: mise run test <package> [--test-tmp <dir>] [cargo flags]" >&2
+        exit 2
+      fi
+      if [ -z "$1" ]; then
+        echo "error: --test-tmp requires a non-empty directory" >&2
+        exit 2
+      fi
+      test_tmp="$1"
+      ;;
+    --test-tmp=*)
+      test_tmp="${1#--test-tmp=}"
+      if [ -z "$test_tmp" ]; then
+        echo "error: --test-tmp requires a non-empty directory" >&2
+        exit 2
+      fi
+      ;;
+    *)
+      args+=("$1")
+      ;;
+  esac
+  shift
+done
+if [ -n "$test_tmp" ]; then
+  if command -v cygpath >/dev/null 2>&1; then
+    test_tmp="$(cygpath -w -a "$test_tmp")"
+  else
+    case "$test_tmp" in
+      /*) ;;
+      *) test_tmp="$PWD/$test_tmp" ;;
+    esac
+  fi
+  export SYNVELIS_TEST_TMP="$test_tmp"
+fi
+set -- "${args[@]}"
 if [ "${1:-}" = "synvelis-app" ]; then
   shift
   node tools/run-fixture-test.mjs app "$@"

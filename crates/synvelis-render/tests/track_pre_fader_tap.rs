@@ -121,7 +121,7 @@ struct Fixture {
 }
 impl Fixture {
     fn new() -> Self {
-        let root = std::env::temp_dir().join(format!(
+        let root = synvelis_test_support::test_tmp_dir().join(format!(
             "sv1046-prefader-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)

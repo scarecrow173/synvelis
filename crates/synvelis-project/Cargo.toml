@@ -23,4 +23,5 @@ ruviform-vcs.workspace = true
 num-traits = "0.2"
 
 [dev-dependencies]
+synvelis-test-support.workspace = true
 stats_alloc = "0.1.10"

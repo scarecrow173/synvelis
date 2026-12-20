@@ -49,7 +49,8 @@ impl Fixture {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let root = std::env::temp_dir().join(format!("sv1145-{}-{nonce}", std::process::id()));
+        let root = synvelis_test_support::test_tmp_dir()
+            .join(format!("sv1145-{}-{nonce}", std::process::id()));
         fs::create_dir(&root).unwrap();
         let bundle = root.join("bundle");
         let service = Rc::new(RefCell::new(AppService::new(SynvelisApp::new(

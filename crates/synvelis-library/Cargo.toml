@@ -19,5 +19,6 @@ rustls = { version = "0.23", default-features = false, features = ["std", "tls12
 rustls-native-certs = "0.8"
 
 [dev-dependencies]
+synvelis-test-support.workspace = true
 assert_no_alloc = "1.1"
 rcgen = "0.14"

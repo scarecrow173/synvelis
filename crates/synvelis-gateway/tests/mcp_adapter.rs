@@ -1133,7 +1133,8 @@ fn issue_permit_on_control_mints_a_working_credential() {
 fn file_store_survives_restart_and_never_leaks_secrets() {
     // The durable credential file stores digests only — a leak of the
     // file discloses no usable credential.
-    let dir = std::env::temp_dir().join(format!("mcp-permits-{}", std::process::id()));
+    let dir =
+        synvelis_test_support::test_tmp_dir().join(format!("mcp-permits-{}", std::process::id()));
     let path = dir.join("permits.json");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -1179,7 +1180,8 @@ fn file_store_survives_restart_and_never_leaks_secrets() {
 fn tampered_secret_hash_fails_closed() {
     // A credential file edited to point at a forged hash verifies
     // nothing — tampering breaks the credential, never grants it.
-    let dir = std::env::temp_dir().join(format!("mcp-tamper-{}", std::process::id()));
+    let dir =
+        synvelis_test_support::test_tmp_dir().join(format!("mcp-tamper-{}", std::process::id()));
     let path = dir.join("permits.json");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
