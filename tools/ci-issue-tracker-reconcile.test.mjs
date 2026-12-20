@@ -149,10 +149,20 @@ test("ci.yml is workflow_dispatch-only (Issue #145 trigger removal)", () => {
   assert.match(on, /required:\s*false/);
 });
 
-test("no workflow retains PR/push triggers (negative scan)", () => {
+const PR_FAST_CHECK_FILE = "pr-fast-check.yml";
+
+test("only the isolated fast check may have an ordinary PR trigger", () => {
+  assert.ok(workflowFiles.includes(PR_FAST_CHECK_FILE));
   for (const name of workflowFiles) {
     const on = onBlock(wf(name));
-    for (const banned of [/pull_request/, /pull_request_target/, /^\s+push:/m]) {
+    if (name === PR_FAST_CHECK_FILE) {
+      assert.equal(on.trimEnd(), [
+        "  pull_request:",
+        "    branches: [main]",
+        "    types: [opened, reopened, synchronize, ready_for_review]",
+      ].join("\n"));
+    }
+    for (const banned of [/pull_request_target/, /^\s+push:/m, ...(name === PR_FAST_CHECK_FILE ? [] : [/pull_request/])]) {
       assert.doesNotMatch(
         on,
         banned,
@@ -160,6 +170,33 @@ test("no workflow retains PR/push triggers (negative scan)", () => {
       );
     }
   }
+});
+
+test("PR fast check is independent, trusted-only, read-only and runs the product link", () => {
+  const fast = wf(PR_FAST_CHECK_FILE);
+  assert.match(fast, /^name: PR Fast Check$/m);
+  assert.deepEqual([...fast.matchAll(/^[ \t]*permissions:[ \t]*([^\n]*)\n((?:[ \t]+[\w-]+:[^\n]*\n)*)/gm)].map(m => [m[1], m[2]]), [["", "  contents: read\n"]]);
+  assert.doesNotMatch(fast, /\bsecrets\s*(?:\.|\[)|(?:key|token):\s*\$\{\{|\btrack-ci\b|rust-cache|\bmold\b/);
+  assert.match(fast, /^  group: pr-fast-check-\$\{\{ github\.event\.pull_request\.number \}\}\n  cancel-in-progress: true$/m);
+  assert.match(fast, /^  linux:\n    if: >-\n      github\.event\.pull_request\.head\.repo\.full_name == github\.repository &&\n      github\.event\.pull_request\.draft == false &&\n      vars\.PR_FAST_CHECK_DISABLED != '1'\n    runs-on: ubuntu-24\.04\n    timeout-minutes: 25$/m);
+  const pinnedActions = [...fast.matchAll(/^        uses: ([^@]+)@([0-9a-f]{40})(?: #.*)?$/gm)].map(m => m[1]);
+  assert.deepEqual(pinnedActions, ["actions/checkout", "jdx/mise-action", "actions/github-script"]);
+  assert.equal([...fast.matchAll(/^[ \t]+uses:/gm)].length, pinnedActions.length);
+  assert.match(fast, /^          ref: \$\{\{ github\.sha \}\}\n          persist-credentials: false\n          lfs: false$/m);
+  assert.match(fast, /git rev-parse HEAD\)" = "\$MERGE_SHA"/);
+  assert.match(fast, /^          cache: false$/m);
+  assert.match(fast, /remote\.SCCACHE_GHA_RW_MODE = 'READ_ONLY';/);
+  assert.match(fast, /s\.stats\.cache_writes !== 0/);
+  assert.doesNotMatch(fast, /exportVariable\(['"]ACTIONS_(?:RUNTIME_TOKEN|RESULTS_URL)/);
+  assert.match(fast, /cargo fetch --locked --target x86_64-unknown-linux-gnu/);
+  assert.match(fast, /run: mise run verify-pr-fast/);
+  assert.match(fast, /Linker: LLD/);
+  assert.match(fast, /^  CARGO_INCREMENTAL: "0"$/m);
+  const mise = readFileSync(join(ROOT, "mise.toml"), "utf8");
+  const task = mise.split("\n[tasks.verify-pr-fast]\n")[1]?.split("\n[tasks.")[0] ?? "";
+  assert.match(task, /mise run fmt-check/);
+  assert.match(task, /cargo clippy --locked --workspace --all-targets --features synvelis-app\/native[^\n]+-- -D warnings/);
+  assert.match(task, /cargo build --locked -p synvelis-app --features native --bin synvelis-native/);
 });
 
 test("ci.yml keeps every actual job without aggregators; each checkout is verified before later steps", () => {
