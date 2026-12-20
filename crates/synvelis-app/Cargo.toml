@@ -49,6 +49,9 @@ keyring.workspace = true
 
 [dev-dependencies]
 stats_alloc = "0.1"
+# Enables the player crate's feature-gated controlled binding replay seam
+# only for test builds. The feature is absent from production builds.
+synvelis-player = { path = "../synvelis-player", features = ["binding-replay-test"] }
 # Controlled typed Y-prime review fixture, no product decode edge.
 ruviform-video-core = { git = "https://github.com/scarecrow173/ruviform.git" }
 ruviform-ui-test.workspace = true

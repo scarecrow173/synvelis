@@ -43,11 +43,15 @@ use ruviform_media_core::{
 use ruviform_media_reader::PrefetchConfig;
 use ruviform_plugin_core::{
     BufferView, BufferViewMut, BusDescriptor, BusDirection, BusRole, ErasedPlugin, Event,
-    EventKind, EventList, ParamEvent, ParamFlags, ParamId, ParamInfo, ParamValue, Plugin,
-    PluginDescriptor, PluginFactory, PluginProcessor, PrepareError, ProcessConfig, ProcessContext,
-    ProcessResult, TimedParamEvent, TransportInfo, erase, erase_sendable,
+    EventKind, EventList, ParamFlags, ParamId, ParamInfo, Plugin, PluginDescriptor, PluginFactory,
+    PluginProcessor, PrepareError, ProcessConfig, ProcessContext, ProcessResult, TransportInfo,
+    erase, erase_sendable,
 };
+#[cfg(feature = "binding-replay-test")]
+use ruviform_plugin_core::{ParamEvent, ParamValue, TimedParamEvent};
 use ruviform_plugin_host::PluginHost;
+#[cfg(feature = "binding-replay-test")]
+use synvelis_player::BindingError;
 use synvelis_player::driver::PumpPolicy;
 use synvelis_player::fixture::write_fixture;
 use synvelis_player::host::PluginHostProcessors;
@@ -59,8 +63,8 @@ use synvelis_player::routing_control::{
 };
 use synvelis_player::routing_engine::{RoutingDeps, RoutingEngine};
 use synvelis_player::{
-    BindingError, BoundaryDeclaration, ProcessorConnectError, ProcessorConnectRequest,
-    ProcessorConnection, ProcessorHost, RoutingControlDispatch, SyncOutcome, TimingPrecision,
+    BoundaryDeclaration, ProcessorConnectError, ProcessorConnectRequest, ProcessorConnection,
+    ProcessorHost, RoutingControlDispatch, SyncOutcome, TimingPrecision,
 };
 use synvelis_project::{
     AutomationPoint, AutomationRegion, AutomationTimeScope, BeatPoint, BeatRange, BuildBudget,
@@ -602,6 +606,7 @@ fn boundary_decl() -> BoundaryDeclaration {
 /// a rebind: the stale record rejects before staging, a foreign active
 /// generation gates before validation, the fresh record stages once, and
 /// a corrupted generation pin fails closed typed.
+#[cfg(feature = "binding-replay-test")]
 fn assert_replay_rebinding(
     dispatch: &mut RoutingControlDispatch,
     processor_id: ProcessorId,
@@ -673,6 +678,7 @@ fn pc_c4_07_rebind_params_drift_junction() {
     publish_and_run(&mut eng, &c, &media, 1);
     let mut dispatch = attach_surface(&mut eng, &c, processor_id, 1);
     let gen1_binding = dispatch.binding(target).expect("gen-1 binding");
+    assert_eq!(gen1_binding.graph_generation, 1);
 
     // Semantic change → prepare gen 2 pins the CURRENT host
     // capability generation.
@@ -743,6 +749,7 @@ fn pc_c4_07_rebind_params_drift_junction() {
         "each prepare minted a fresh plugin instance"
     );
 
+    #[cfg(feature = "binding-replay-test")]
     assert_replay_rebinding(&mut dispatch, processor_id, &gen1_binding, &binding);
 
     // Stale-generation observation is gated fail-closed: gens 1 and 2

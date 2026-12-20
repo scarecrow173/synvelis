@@ -40,7 +40,7 @@ use synvelis_app::engine::{
 use synvelis_app::{ProductOutOfProcessPlugin, SynvelisApp};
 use synvelis_player::{
     BindingError, BoundaryDeclaration, FastControlOutcome, FastControlWrite,
-    PluginParameterBinding, TimingPrecision,
+    PluginParameterBinding, ReportDrainReport, TimingPrecision,
 };
 use synvelis_project::{
     AutomationPoint, AutomationRegion, AutomationTimeScope, BeatPoint, BeatRange, ConflictPolicy,
@@ -246,15 +246,42 @@ fn dispatched_positions(
         .collect()
 }
 
-fn distinct_dispatched_positions(
+fn dispatched_entry_revisions_positions(
+    cycles: &[synvelis_player::DispatchCycle],
+    target: ParameterTargetId,
+    value: f64,
+) -> Vec<(u64, i64)> {
+    let mut by_revision = std::collections::BTreeMap::new();
+    for (observed_target, observation) in cycles.iter().flat_map(|cycle| &cycle.observations) {
+        if *observed_target != target {
+            continue;
+        }
+        if observation.value.map(ruviform_plugin_core::ParamValue::get) != Some(value) {
+            continue;
+        }
+        if !matches!(observation.stage, DispatchStage::Dispatched { .. }) {
+            continue;
+        }
+        let position = observation.position.value();
+        if let Some(previous) = by_revision.insert(observation.revision, position) {
+            assert_eq!(
+                previous, position,
+                "one ledger revision changed its dispatched position across observation cycles"
+            );
+        }
+    }
+    by_revision.into_iter().collect()
+}
+
+fn dispatched_entry_positions(
     cycles: &[synvelis_player::DispatchCycle],
     target: ParameterTargetId,
     value: f64,
 ) -> Vec<i64> {
-    let mut positions = dispatched_positions(cycles, target, value);
-    positions.sort_unstable();
-    positions.dedup();
-    positions
+    dispatched_entry_revisions_positions(cycles, target, value)
+        .into_iter()
+        .map(|(_, position)| position)
+        .collect()
 }
 
 fn assert_binding_current(
@@ -1004,7 +1031,7 @@ fn replay_binding_write(
         .map(|plan| plan.is_some())
 }
 
-fn expect_replay_rejection(
+fn expect_graph_generation_rejection(
     engine: &synvelis_app::SessionRoutingEngine,
     processor: ProcessorId,
     binding: &PluginParameterBinding,
@@ -1014,6 +1041,14 @@ fn expect_replay_rejection(
 ) -> String {
     let error = replay_binding_write(engine, processor, binding, event, active_generation)
         .expect_err(context);
+    assert!(
+        matches!(
+            &error,
+            BindingError::GraphGeneration { expected, actual }
+                if *expected == active_generation && *actual == binding.graph_generation
+        ),
+        "{context}: rejection was not the typed graph-generation mismatch: {error:?}"
+    );
     format!("{error:?}")
 }
 
@@ -1150,7 +1185,7 @@ fn exercise_pre_reconnect(harness: &ReconnectHarness) -> PreReconnectEvidence {
     let pre_pcm = run_paced(engine, 10);
     let pre_cycles = engine.control_drain_observations();
     let ledger_positions =
-        distinct_dispatched_positions(&pre_cycles, harness.target, REBIND_OLD_NORMALIZED);
+        dispatched_entry_positions(&pre_cycles, harness.target, REBIND_OLD_NORMALIZED);
     assert_eq!(
         ledger_positions,
         vec![write_position],
@@ -1294,14 +1329,13 @@ fn expect_forged_rejection(
     let mut forged_before = before.binding.clone();
     forged_before.graph_generation = generation;
     forged_before.capability_generation = after.binding.capability_generation;
-    expect_replay_rejection(
-        engine,
-        processor,
-        &forged_before,
-        event,
-        generation,
-        "forged-generation pre-detach binding was accepted",
-    )
+    let error = replay_binding_write(engine, processor, &forged_before, event, generation)
+        .expect_err("forged-generation pre-detach binding was accepted");
+    assert!(
+        matches!(error, BindingError::BindingDefunct),
+        "forged-generation binding was not rejected as the scope-specific defunct record: {error:?}"
+    );
+    format!("{error:?}")
 }
 
 fn expect_generation_corruption(
@@ -1329,7 +1363,8 @@ fn expect_generation_corruption(
 }
 
 struct ControlledReplayRun {
-    base_position: i64,
+    new_write_position: i64,
+    replay_positions: [i64; 5],
     rejections: Vec<String>,
     pcm: synvelis_player::driver::PlayReport,
     cycles: Vec<synvelis_player::DispatchCycle>,
@@ -1352,23 +1387,16 @@ fn run_controlled_replay(
     let _ = engine.control_drain_observations();
     let base_position = fast_write_position(engine, harness.processor);
     let stale_event = rebind_event(base_position, REBIND_OLD_NORMALIZED);
-    let new_event = rebind_event(base_position + replay_event_stride(), REBIND_NEW_NORMALIZED);
-    let duplicate_event = rebind_event(
-        base_position + 2 * replay_event_stride(),
-        REBIND_OLD_NORMALIZED,
-    );
-    let forged_event = rebind_event(
-        base_position + 3 * replay_event_stride(),
-        REBIND_OLD_NORMALIZED,
-    );
+    let duplicate_event = stale_event;
+    let forged_event = rebind_event(base_position + replay_event_stride(), REBIND_OLD_NORMALIZED);
     let corrupted_event = rebind_event(
-        base_position + 4 * replay_event_stride(),
+        base_position + 2 * replay_event_stride(),
         REBIND_NEW_NORMALIZED,
     );
     let generation = replacement.generation_b;
 
     let mut rejections = Vec::new();
-    rejections.push(expect_replay_rejection(
+    rejections.push(expect_graph_generation_rejection(
         engine,
         harness.processor,
         &before.binding,
@@ -1376,23 +1404,24 @@ fn run_controlled_replay(
         generation,
         "stale-generation binding write was accepted",
     ));
-    match replay_binding_write(
+    let (new_outcome, new_write_position) = fast_write(
+        &harness.app,
         engine,
         harness.processor,
-        &replacement.after.binding,
-        &new_event,
-        generation,
-    ) {
-        Ok(true) => {}
-        other => panic!("new-generation binding write was not accepted exactly once: {other:?}"),
-    }
-    rejections.push(expect_replay_rejection(
+        harness.target,
+        REBIND_NEW_NORMALIZED,
+    );
+    assert!(
+        matches!(new_outcome, FastControlOutcome::Delivered),
+        "new-generation production fast write was not delivered: {new_outcome:?}"
+    );
+    rejections.push(expect_graph_generation_rejection(
         engine,
         harness.processor,
         &before.binding,
         &duplicate_event,
         generation,
-        "duplicate delayed stale-generation write was accepted",
+        "exact duplicate delayed stale-generation write was accepted",
     ));
     rejections.push(expect_forged_rejection(
         engine,
@@ -1411,7 +1440,14 @@ fn run_controlled_replay(
     ));
 
     ControlledReplayRun {
-        base_position,
+        new_write_position,
+        replay_positions: [
+            base_position,
+            new_write_position,
+            base_position,
+            base_position + replay_event_stride(),
+            base_position + 2 * replay_event_stride(),
+        ],
         rejections,
         pcm: run_paced(engine, 10),
         cycles: engine.control_drain_observations(),
@@ -1419,9 +1455,12 @@ fn run_controlled_replay(
 }
 
 struct ReconnectDeliveryEvidence {
-    base_position: i64,
+    new_write_position: i64,
+    replay_positions: [i64; 5],
     rejections: Vec<String>,
+    new_entries: Vec<(u64, i64)>,
     new_positions: Vec<i64>,
+    stale_entries: Vec<(u64, i64)>,
     stale_positions: Vec<i64>,
     wrong_target_observations: usize,
     new_gain_blocks: Vec<usize>,
@@ -1432,11 +1471,21 @@ fn verify_reconnect_delivery(
     run: ControlledReplayRun,
     target: ParameterTargetId,
 ) -> ReconnectDeliveryEvidence {
-    let new_positions = distinct_dispatched_positions(&run.cycles, target, REBIND_NEW_NORMALIZED);
-    let stale_positions = distinct_dispatched_positions(&run.cycles, target, REBIND_OLD_NORMALIZED);
+    let new_entries =
+        dispatched_entry_revisions_positions(&run.cycles, target, REBIND_NEW_NORMALIZED);
+    let stale_entries =
+        dispatched_entry_revisions_positions(&run.cycles, target, REBIND_OLD_NORMALIZED);
+    let new_positions = new_entries
+        .iter()
+        .map(|(_, position)| *position)
+        .collect::<Vec<_>>();
+    let stale_positions = stale_entries
+        .iter()
+        .map(|(_, position)| *position)
+        .collect::<Vec<_>>();
     assert_eq!(
         new_positions,
-        vec![run.base_position + replay_event_stride()],
+        vec![run.new_write_position],
         "new-generation write must reach the control ledger exactly once at its write position"
     );
     assert!(
@@ -1459,9 +1508,12 @@ fn verify_reconnect_delivery(
         "stale gain 1.25 reappeared after reconnect as input 0.25 × 1.25 = 0.3125"
     );
     ReconnectDeliveryEvidence {
-        base_position: run.base_position,
+        new_write_position: run.new_write_position,
+        replay_positions: run.replay_positions,
         rejections: run.rejections,
+        new_entries,
         new_positions,
+        stale_entries,
         stale_positions,
         wrong_target_observations,
         new_gain_blocks,
@@ -1488,7 +1540,7 @@ fn print_reconnect_evidence(input: &ReconnectEvidenceInput<'_>) {
     let delivery = input.delivery;
     let before = &pre.probe;
     let after = &replacement.after;
-    let expected_new_position = delivery.base_position + replay_event_stride();
+    let expected_new_position = delivery.new_write_position;
     let new_accepted = usize::from(delivery.new_positions.contains(&expected_new_position));
     let stale_or_corrupted_accepted = delivery.stale_positions.len()
         + delivery
@@ -1530,15 +1582,19 @@ fn print_reconnect_evidence(input: &ReconnectEvidenceInput<'_>) {
                 "replacement_pending_status": replacement.replacement_status,
             },
             "controlled_replay": {
-                "scope": "real production-minted binding records replayed through the production generation-scoped admission/staging seam; replay ordering is controlled evidence, not a mock host/plugin",
-                "order": ["stale A", "new B", "duplicate stale A", "forged-generation A", "generation-corrupted B"],
-                "positions": [
-                    delivery.base_position,
-                    delivery.base_position + replay_event_stride(),
-                    delivery.base_position + 2 * replay_event_stride(),
-                    delivery.base_position + 3 * replay_event_stride(),
-                    delivery.base_position + 4 * replay_event_stride(),
-                ],
+                "scope": "real production-minted binding records replayed through the feature-gated test-only generation-scoped admission seam; the accepted new write uses the production control_fast_control lowering path, and replay ordering is controlled evidence, not a mock host/plugin",
+                "token_architecture": "production asynchronous ParamNotice/output Event values carry no PluginParameterBinding token or graph generation; token admission rejection is therefore measured on the binding-write path, while asynchronous notification generation-gating is measured separately",
+                "seam_visibility": "synvelis-player/binding-replay-test feature enabled only by synvelis-app dev-dependency test builds",
+                "overlap_boundary": "pc_c4_binding's dropped-attachment case remains the same-generation ownership/defunct oracle; this lane measures real-ABI routing graph-generation replacement and does not treat that mock-free unit oracle as async production evidence",
+                "order": ["stale A", "new B (production fast write)", "exact duplicate stale A (same token/position)", "forged-generation A", "generation-corrupted B"],
+                "positions": delivery.replay_positions,
+                "exact_duplicate_shape": {
+                    "same_binding_token": true,
+                    "same_position": true,
+                    "same_value": true,
+                    "repeat_observation_dedup_key": "ledger revision only, never position/value; each admitted write dispatch mints a fresh plan and record_plan increments that revision",
+                    "separate_duplicate_deliveries_have_distinct_plan_revisions": true,
+                },
                 "pre_detach_write_position": pre.write_position,
                 "stale_or_corrupted_accepted": stale_or_corrupted_accepted,
                 "new_accepted": new_accepted,
@@ -1546,7 +1602,9 @@ fn print_reconnect_evidence(input: &ReconnectEvidenceInput<'_>) {
             },
             "ledger": {
                 "pre_detach_old_value_positions": pre.ledger_positions,
+                "new_value_dispatched_entries": delivery.new_entries,
                 "new_value_dispatched_positions": delivery.new_positions,
+                "stale_value_dispatched_entries": delivery.stale_entries,
                 "stale_value_dispatched_positions": delivery.stale_positions,
                 "wrong_target_observations": delivery.wrong_target_observations,
             },
@@ -1563,7 +1621,7 @@ fn print_reconnect_evidence(input: &ReconnectEvidenceInput<'_>) {
             },
             "not_run": [
                 "involuntary runner crash/restart (this lane exercises production graph-generation detach/reconnect, not crash recovery supervision)",
-                "host-generated duplicate ParamNotice injection (test_gain exposes no deterministic duplicate-notice control)",
+                "host-generated duplicate notification injection through this test_gain binding lane (the separate CLAP test_fault lane measures production async output-report generation gating)",
                 "plugin GUI/editor value change (test_gain ships no editor; external gate #114/#176)",
                 "production unresolved binding reload (an unresolved only-processor graph fails PluginUnavailable by design, so it is not a successful reconnect oracle)",
                 "provisioned endpoints, macOS/Linux runtime, commercial plugins"
@@ -1589,6 +1647,393 @@ fn exercise_reconnect_format(probe: &FixtureProbe, runner_env: &str, runner_stem
         replacement: &replacement,
         delivery: &delivery,
     });
+}
+
+fn add_fault_target(
+    controller: &mut ProjectController,
+    processor: ProcessorId,
+) -> ParameterTargetId {
+    let fault = fault_param();
+    apply(
+        controller,
+        ProjectOp::AddParameterTarget {
+            name: "fault".into(),
+            owner: ControlOwner::Processor(processor),
+            role: ParameterRole::ProcessorParam,
+            time_scope: AutomationTimeScope::ProjectMusical,
+            kind: ValueKind::Continuous,
+            mapping: ParamMapping::Linear,
+            capability: Some(TargetCapability {
+                param_id: fault.id.0,
+                flags_bits: fault.flags.bits(),
+                min_value: fault.min_value,
+                max_value: fault.max_value,
+                default_value: fault.default_value,
+            }),
+            base: 0.0,
+        },
+    );
+    let target = controller
+        .live()
+        .control
+        .targets
+        .values()
+        .find(|target| target.owner == ControlOwner::Processor(processor))
+        .expect("fault processor target")
+        .id;
+    apply(controller, ProjectOp::AddAutomationLane { target });
+    target
+}
+
+fn build_fault_project(
+    app: &mut SynvelisApp,
+    root: &std::path::Path,
+    descriptor: &str,
+) -> (ProcessorId, ParameterTargetId) {
+    let controller = app.workspace_mut().session_mut().controller_mut();
+    let (_, strip, lane) = add_track_strip(controller);
+    let processor = insert_processor(controller, strip, TEST_FAULT, descriptor);
+    let target = add_fault_target(controller, processor);
+    let imported = import_constant_stereo(controller, root);
+    add_clip(
+        controller,
+        lane,
+        imported.commit.source_id,
+        0,
+        FIRST_CLIP_END,
+        0,
+    );
+    (processor, target)
+}
+
+fn drain_report_pass(
+    engine: &synvelis_app::SessionRoutingEngine,
+    drain: &synvelis_player::PluginReportDrain,
+    endpoints: &[synvelis_player::plugin_state::PluginStateEndpoint],
+    generation: u64,
+    active_generation: Option<u64>,
+) -> ReportDrainReport {
+    engine
+        .with_control_dispatch(|dispatch| {
+            drain.drain(dispatch, endpoints, generation, active_generation)
+        })
+        .expect("attached production control surface")
+}
+
+fn activate_generation_cold_l1(engine: &synvelis_app::SessionRoutingEngine, context: &str) -> u64 {
+    for _ in 0..80 {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let _ = engine
+            .run(1, synvelis_player::driver::PumpPolicy::Every(1))
+            .unwrap();
+        if let Some(receipt) = engine.receipt() {
+            return match receipt.state {
+                synvelis_project::RoutingActivationState::Active { generation, .. } => generation,
+                other => panic!("{context}: {other:?}"),
+            };
+        }
+    }
+    panic!("{context}: routing activation receipt was not published within 80 paced blocks");
+}
+
+#[expect(clippy::too_many_lines)]
+fn exercise_clap_async_output_report_gate(
+    probe: &FixtureProbe,
+    runner_env: &str,
+    runner_stem: &str,
+) {
+    let artifacts = prepare_reconnect_artifacts(probe, runner_env, runner_stem);
+    let root = scratch("clap-reconnect-async-report-gate");
+    fs::create_dir_all(root.join("media")).unwrap();
+    let mut app = SynvelisApp::new(BackendReport::available(
+        "gpui",
+        "pc-c4-l1-clap-async-report-gate".to_owned(),
+    ));
+    let fault_descriptor = descriptor_named(probe, TEST_FAULT);
+    let (processor, target) = build_fault_project(&mut app, &root, fault_descriptor.id);
+    let composition = compose_routing_engine_with_out_of_process_and_boundaries_observed(
+        &mut app,
+        session_config(root.join("media")),
+        Vec::new(),
+        vec![ProductOutOfProcessPlugin {
+            spec: OutOfProcessSpec::new(fault_descriptor, artifacts.runner.clone()),
+            params: vec![fault_param()],
+        }],
+        vec![(processor, boundary_declaration())],
+    )
+    .expect("production observed CLAP fault route registration");
+    let revision = app.workspace().session().revision();
+    app.workspace_mut()
+        .session_mut()
+        .apply(
+            ProjectOp::SetProjectName {
+                name: "pc-c4-l1-clap-async-report-gate".into(),
+            },
+            revision,
+        )
+        .unwrap();
+    let engine = &composition.engine;
+    let generation_a =
+        activate_generation_cold_l1(engine, "async-report initial generation did not activate");
+    let endpoints_a = engine.plugin_state_handles(generation_a);
+    assert_eq!(endpoints_a.len(), 1);
+    assert_eq!(endpoints_a[0].processor, processor);
+    apply_transport(
+        &app,
+        engine,
+        processor,
+        &[TransportApplicationCommand::Play],
+        None,
+    );
+    let armed_normalized = 6.5 / 9.0;
+    let (armed_outcome, armed_position) =
+        fast_write(&app, engine, processor, target, armed_normalized);
+    assert!(
+        matches!(armed_outcome, FastControlOutcome::Delivered),
+        "fault-arming production fast write was not delivered: {armed_outcome:?}"
+    );
+    let armed_pcm = run_paced(engine, 6);
+    assert!(armed_pcm.frames >= 6 * BLOCK_FRAMES as u64);
+    let stimulus_pass = drain_report_pass(
+        engine,
+        &composition.report_drain,
+        &endpoints_a,
+        generation_a,
+        Some(generation_a),
+    );
+    assert!(
+        stimulus_pass.events >= 2,
+        "armed bad_time fixture did not emit duplicate real ABI output reports before reconnect: {stimulus_pass:?}"
+    );
+    assert_eq!(stimulus_pass.events, stimulus_pass.param_reports);
+    assert!(
+        stimulus_pass.reported >= 1,
+        "the armed production write was not reported through the production drain: {stimulus_pass:?}"
+    );
+    let delayed_pcm = run_paced(engine, 6);
+    assert!(delayed_pcm.frames >= 6 * BLOCK_FRAMES as u64);
+
+    add_reconnect_clip(&mut app);
+    let generation_b =
+        activate_generation_cold_l1(engine, "async-report reattach activation did not activate");
+    assert!(generation_b > generation_a);
+    let endpoints_b = engine.plugin_state_handles(generation_b);
+    assert_eq!(endpoints_b.len(), 1);
+    assert_eq!(endpoints_b[0].processor, processor);
+
+    let reactivation_pass = drain_report_pass(
+        engine,
+        &composition.report_drain,
+        &endpoints_b,
+        generation_b,
+        Some(generation_b),
+    );
+    assert!(reactivation_pass.attached);
+    assert!(!reactivation_pass.generation_gated);
+    assert!(!reactivation_pass.inactive_gated);
+    assert_eq!(reactivation_pass.drained, 1);
+    assert_eq!(
+        reactivation_pass.events, 0,
+        "pre-reconnect output reports survived reactivation into the routing drain: {reactivation_pass:?}"
+    );
+    assert_eq!(reactivation_pass.param_reports, 0);
+    assert_eq!(reactivation_pass.reported, 0);
+    assert_eq!(reactivation_pass.no_pending, 0);
+
+    apply_transport(
+        &app,
+        engine,
+        processor,
+        &[TransportApplicationCommand::Play],
+        None,
+    );
+    let (rearmed_outcome, rearmed_position) =
+        fast_write(&app, engine, processor, target, armed_normalized);
+    assert!(
+        matches!(rearmed_outcome, FastControlOutcome::Delivered),
+        "post-reconnect fault-arming production fast write was not delivered: {rearmed_outcome:?}"
+    );
+    let post_reconnect_pcm = run_paced(engine, 10);
+    assert!(post_reconnect_pcm.frames >= 10 * BLOCK_FRAMES as u64);
+
+    let stale_pass = drain_report_pass(
+        engine,
+        &composition.report_drain,
+        &endpoints_a,
+        generation_a,
+        Some(generation_a),
+    );
+    assert!(stale_pass.attached);
+    assert_eq!(stale_pass.generation, generation_b);
+    assert!(
+        stale_pass.generation_gated,
+        "stale-generation async drain was not generation-gated: {stale_pass:?}"
+    );
+    assert_eq!(stale_pass.drained, 0);
+    assert_eq!(stale_pass.events, 0);
+    assert_eq!(stale_pass.param_reports, 0);
+    assert_eq!(stale_pass.reported, 0);
+    assert_eq!(stale_pass.no_pending, 0);
+
+    let current_pass = drain_report_pass(
+        engine,
+        &composition.report_drain,
+        &endpoints_b,
+        generation_b,
+        Some(generation_b),
+    );
+    assert!(current_pass.attached);
+    assert!(!current_pass.generation_gated);
+    assert!(!current_pass.inactive_gated);
+    assert_eq!(current_pass.drained, 1);
+    assert!(
+        current_pass.events >= 2,
+        "post-reconnect bad_time fixture did not emit duplicate real ABI output reports: {current_pass:?}"
+    );
+    assert_eq!(
+        current_pass.events, current_pass.param_reports,
+        "bad_time output drain contained non-parameter events: {current_pass:?}"
+    );
+    assert!(
+        current_pass.reported >= 1,
+        "post-reconnect production write was not reported after the gated pass: {current_pass:?}"
+    );
+    assert_eq!(current_pass.unbound_param, 0);
+    let mut repeat_event_counts = Vec::new();
+    let mut repeat_param_report_counts = Vec::new();
+    let mut repeat_pass = drain_report_pass(
+        engine,
+        &composition.report_drain,
+        &endpoints_b,
+        generation_b,
+        Some(generation_b),
+    );
+    repeat_event_counts.push(repeat_pass.events);
+    repeat_param_report_counts.push(repeat_pass.param_reports);
+    for _ in 0..3 {
+        if repeat_pass.events == 0 {
+            break;
+        }
+        repeat_pass = drain_report_pass(
+            engine,
+            &composition.report_drain,
+            &endpoints_b,
+            generation_b,
+            Some(generation_b),
+        );
+        repeat_event_counts.push(repeat_pass.events);
+        repeat_param_report_counts.push(repeat_pass.param_reports);
+    }
+    assert_eq!(
+        repeat_pass.events, 0,
+        "post-reconnect report backlog never quiesced: {repeat_event_counts:?}"
+    );
+    assert_eq!(repeat_pass.param_reports, 0);
+
+    println!(
+        "pc-c4-l1-reconnect-async-report-gate {}",
+        json!({
+            "schema": "pc-c4-l1-reconnect-async-report-gate/v2",
+            "head": git_head(),
+            "format": probe.format,
+            "production_wiring": {
+                "seam": "PluginReportDrain::drain into RoutingControlDispatch::drain_output_reports",
+                "route": "L1 OutOfProcessSpec test_fault",
+                "generation_a": generation_a,
+                "generation_b": generation_b,
+            },
+            "artifacts": {
+                "fixture": {"path": probe.path, "size": fs::metadata(&probe.path).unwrap().len(), "sha256": probe.sha256},
+                "staged_fixture": {"path": artifacts.staged_fixture, "size": artifacts.staged_size, "sha256": artifacts.staged_sha256},
+                "runner": {"path": artifacts.runner_path, "size": artifacts.runner_size, "sha256": artifacts.runner_sha256, "resolution_env": runner_env},
+                "ruviform_resolved_revision": ruviform_revision(),
+            },
+            "architecture_facts": {
+                "output_event_carries_binding_token": false,
+                "output_event_carries_graph_generation": false,
+                "reactivation_pending_report_clear": "the pinned ruviform CLAP host adapter clears pending_reports in prepare_audio; reports emitted before detach therefore never reach the routing drain after reactivation",
+                "generation_gate_layer": "RoutingControlDispatch::drain_output_reports rejects the whole drain pass before endpoint drains when the caller presents a stale generation; this is a separate protection layer from the adapter's reactivation clear",
+                "measurement_decomposition": [
+                    "pre-reconnect fixture emission is measured directly",
+                    "reactivation drop before routing is measured directly",
+                    "the generation gate contrast is measured with post-reconnect fixture reports because pre-reconnect reports cannot survive reactivation in this architecture",
+                ],
+            },
+            "real_fixture_stimulus": {
+                "descriptor": fault_descriptor.id,
+                "arming_write_position": armed_position,
+                "rearming_write_position": rearmed_position,
+                "armed_normalized": armed_normalized,
+                "armed_plain_range": "[6.0,7.0)",
+                "law": "pinned CLAP test_fault bad_time mode emits one output ParamValue event for parameter id 0, value 0.0, frame offset u32::MAX on every armed process block",
+                "processed_blocks_before_stimulus_drain": 6,
+                "processed_blocks_left_undrained_before_reconnect": 6,
+                "processed_blocks_after_reconnect_before_gate_contrast": 10,
+            },
+            "pre_reconnect_fixture_emission": {
+                "generation": stimulus_pass.generation,
+                "generation_gated": stimulus_pass.generation_gated,
+                "drained": stimulus_pass.drained,
+                "events": stimulus_pass.events,
+                "param_reports": stimulus_pass.param_reports,
+                "reported": stimulus_pass.reported,
+                "no_pending": stimulus_pass.no_pending,
+                "unbound_param": stimulus_pass.unbound_param,
+                "duplicate_exact_shape": "events >= 2 and events == param_reports; the pinned fixture emits the same param/value/offset bad_time report on every armed process block",
+            },
+            "reactivation_drop_before_routing": {
+                "generation": reactivation_pass.generation,
+                "generation_gated": reactivation_pass.generation_gated,
+                "inactive_gated": reactivation_pass.inactive_gated,
+                "drained": reactivation_pass.drained,
+                "events": reactivation_pass.events,
+                "param_reports": reactivation_pass.param_reports,
+                "reported": reactivation_pass.reported,
+                "no_pending": reactivation_pass.no_pending,
+                "meaning": "six armed pre-reconnect blocks were intentionally left undrained; none reached the post-reconnect routing drain",
+            },
+            "generation_gate_contrast": {
+                "stale_generation_pass": {
+                    "requested_generation": generation_a,
+                    "surface_generation": stale_pass.generation,
+                    "generation_gated": stale_pass.generation_gated,
+                    "inactive_gated": stale_pass.inactive_gated,
+                    "drained": stale_pass.drained,
+                    "events": stale_pass.events,
+                    "param_reports": stale_pass.param_reports,
+                    "reported": stale_pass.reported,
+                    "no_pending": stale_pass.no_pending,
+                },
+                "current_generation_pass": {
+                    "requested_generation": generation_b,
+                    "surface_generation": current_pass.generation,
+                    "generation_gated": current_pass.generation_gated,
+                    "inactive_gated": current_pass.inactive_gated,
+                    "drained": current_pass.drained,
+                    "events": current_pass.events,
+                    "param_reports": current_pass.param_reports,
+                    "reported": current_pass.reported,
+                    "no_pending": current_pass.no_pending,
+                    "unbound_param": current_pass.unbound_param,
+                    "repeat_pass_events": repeat_event_counts,
+                    "repeat_pass_param_reports": repeat_param_report_counts,
+                },
+                "backlog_existence_proof": "the stale pass consumed zero events while the immediately following current pass consumed fixture reports that had remained queued; repeat drains then emptied the report pipeline",
+            },
+            "not_run": [
+                "VST3 real async output-report stimulus (the pinned VST3 test_fault bad_time mode claims an infinite tail but emits no output ParamValue report)",
+                "a pre-reconnect report reaching the post-reconnect generation gate (impossible in the current architecture because reactivation clears the adapter pending report backlog before routing)",
+                "plugin GUI/editor notification (external gate #114/#176)",
+            ],
+        })
+    );
+}
+
+#[test]
+#[ignore = "artifact-dependent L1 lane: requires prebuilt test-only runner (run `mise run test-pc-c4-l1-transport`)"]
+fn pc_c4_l1_clap_reconnect_async_output_report_gate() {
+    let (probe, _library) = load_clap();
+    exercise_clap_async_output_report_gate(&probe, CLAP_RUNNER_ENV, CLAP_RUNNER_STEM);
 }
 
 #[test]

@@ -1393,6 +1393,13 @@ impl RoutingControlDispatch {
     /// Replays one caller-held `(binding, event)` pair through the
     /// current surface's generation-scoped admission and staging path.
     ///
+    /// This is a feature-gated test-only oracle seam (`binding-replay-test`):
+    /// production asynchronous plugin notifications do not carry binding
+    /// tokens, so delayed/stale token admission cannot be stimulated through
+    /// their drain path. The seam exists only to replay production-minted
+    /// binding records through the same admission validation; it is compiled
+    /// out of production builds and must not gain production callers.
+    ///
     /// Asynchronous parameter-write responses can arrive after a
     /// detach or generation replacement. This seam applies the exact
     /// [`PluginBindingSession::dispatch`] validation before staging:
@@ -1404,6 +1411,7 @@ impl RoutingControlDispatch {
     /// # Errors
     /// [`BindingError::TargetNotBound`] when the surface or processor
     /// is absent; otherwise the first typed pin/staging violation.
+    #[cfg(feature = "binding-replay-test")]
     pub fn dispatch_binding_write(
         &mut self,
         processor: ProcessorId,
