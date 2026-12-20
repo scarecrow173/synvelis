@@ -3,7 +3,7 @@
 const { writeFileSync } = require('node:fs');
 const path = require('node:path');
 
-const inheritedSecretOrCache = /^(?:ACTIONS_|INPUT_|SCCACHE_|(?:MISE_GITHUB|GITHUB|GH)_TOKEN$)/i;
+const inheritedSecretOrCache = /^(?:ACTIONS_|INPUT_|SCCACHE_|(?:MISE_GITHUB|GITHUB|GH)_TOKEN$|GIT_SSH_COMMAND$|SSH_(?:AUTH_SOCK|AGENT_PID)$)/i;
 
 function cleanEnv(env) {
   return Object.fromEntries(Object.entries(env).filter(([key]) => !inheritedSecretOrCache.test(key)));
@@ -74,9 +74,13 @@ async function start({ core, exec, env = process.env }) {
 
 async function report({ core, exec, mode, env = process.env }) {
   const { RUSTC_WRAPPER: binary, SCCACHE_CONF: config } = env;
-  if (!['READ_ONLY', 'READ_WRITE', 'local'].includes(mode) || !path.isAbsolute(binary ?? '') || !config) {
+  if (!mode) {
     core.info('Compiler cache NotRun; see compilation and verification separately.');
     return;
+  }
+  if (!['READ_ONLY', 'READ_WRITE', 'local'].includes(mode) ||
+      !path.isAbsolute(binary ?? '') || !path.isAbsolute(config ?? '')) {
+    throw new Error('Active compiler cache is missing its verified executable or configuration.');
   }
   const local = { ...cleanEnv(env), SCCACHE_CONF: config };
   try {
