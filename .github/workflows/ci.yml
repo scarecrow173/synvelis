@@ -96,6 +96,7 @@ jobs:
         uses: jdx/mise-action@v5.2.0
         with:
           install: false
+          cache_save: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
 
       - name: Restore CI-required tools from mise.lock
         shell: bash
@@ -124,15 +125,15 @@ jobs:
       # (ACTIONS_RESULTS_URL/ACTIONS_RUNTIME_TOKEN) reach JS actions only, not
       # `run` steps — the github-script step re-exports them plus
       # RUSTC_WRAPPER/SCCACHE_* via GITHUB_ENV. Kill switch: repo variable
-      # CI_SCCACHE_DISABLE=1 skips every sccache step so cargo runs plain rustc.
+      # CI_SCCACHE_DISABLE=1 or any non-main dispatch keeps this compiler cache off.
       - name: Set up sccache
-        if: vars.CI_SCCACHE_DISABLE != '1'
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && vars.CI_SCCACHE_DISABLE != '1'
         uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
         with:
           version: "v0.20.1"
 
       - name: Export sccache GHA backend env
-        if: vars.CI_SCCACHE_DISABLE != '1'
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && vars.CI_SCCACHE_DISABLE != '1'
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
@@ -142,12 +143,15 @@ jobs:
             core.exportVariable('ACTIONS_RUNTIME_TOKEN', token);
             core.exportVariable('ACTIONS_RESULTS_URL', url);
             core.exportVariable('SCCACHE_GHA_ENABLED', gha ? 'true' : 'false');
-            core.exportVariable('SCCACHE_GHA_VERSION', `synvelis-v1-${process.env.RUNNER_OS || 'unknown'}`);
+            if (gha) {
+              core.exportVariable('SCCACHE_GHA_VERSION', `synvelis-v1-${process.env.RUNNER_OS || 'unknown'}`);
+              core.exportVariable('SCCACHE_GHA_RW_MODE', 'READ_WRITE');
+            }
             core.exportVariable('RUSTC_WRAPPER', 'sccache');
             core.info(`sccache GHA backend: ${gha ? 'enabled' : 'disabled (cache credentials absent)'}`);
 
       - name: Verify sccache environment
-        if: vars.CI_SCCACHE_DISABLE != '1'
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && vars.CI_SCCACHE_DISABLE != '1'
         shell: bash
         run: |
           set -euo pipefail
@@ -155,7 +159,7 @@ jobs:
           sccache --version
           echo "RUSTC_WRAPPER=$RUSTC_WRAPPER"
           echo "SCCACHE_GHA_ENABLED=$SCCACHE_GHA_ENABLED"
-          echo "SCCACHE_GHA_VERSION=$SCCACHE_GHA_VERSION"
+          echo "SCCACHE_GHA_VERSION=${SCCACHE_GHA_VERSION:-not configured}"
           if [ -n "${ACTIONS_RESULTS_URL:-}" ]; then echo "ACTIONS_RESULTS_URL: set"; else echo "::warning::ACTIONS_RESULTS_URL missing — sccache GHA backend disabled (local disk fallback)"; fi
           if [ -n "${ACTIONS_RUNTIME_TOKEN:-}" ]; then echo "ACTIONS_RUNTIME_TOKEN: set"; else echo "::warning::ACTIONS_RUNTIME_TOKEN missing — sccache GHA backend disabled (local disk fallback)"; fi
 
@@ -418,7 +422,7 @@ jobs:
         run: git diff --exit-code -- Cargo.lock
 
       - name: sccache statistics
-        if: always() && vars.CI_SCCACHE_DISABLE != '1'
+        if: always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && vars.CI_SCCACHE_DISABLE != '1'
         shell: bash
         run: sccache --show-stats || true
 
@@ -487,6 +491,7 @@ jobs:
         uses: jdx/mise-action@v5.2.0
         with:
           install: false
+          cache_save: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
 
       - name: Restore CI-required tools from mise.lock
         shell: bash
@@ -511,13 +516,13 @@ jobs:
           restore-keys: ${{ runner.os }}-cargo-
 
       - name: Set up sccache
-        if: vars.CI_SCCACHE_DISABLE != '1'
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && vars.CI_SCCACHE_DISABLE != '1'
         uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
         with:
           version: "v0.20.1"
 
       - name: Export sccache GHA backend env
-        if: vars.CI_SCCACHE_DISABLE != '1'
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && vars.CI_SCCACHE_DISABLE != '1'
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
@@ -527,12 +532,15 @@ jobs:
             core.exportVariable('ACTIONS_RUNTIME_TOKEN', token);
             core.exportVariable('ACTIONS_RESULTS_URL', url);
             core.exportVariable('SCCACHE_GHA_ENABLED', gha ? 'true' : 'false');
-            core.exportVariable('SCCACHE_GHA_VERSION', `synvelis-v1-${process.env.RUNNER_OS || 'unknown'}`);
+            if (gha) {
+              core.exportVariable('SCCACHE_GHA_VERSION', `synvelis-v1-${process.env.RUNNER_OS || 'unknown'}`);
+              core.exportVariable('SCCACHE_GHA_RW_MODE', 'READ_WRITE');
+            }
             core.exportVariable('RUSTC_WRAPPER', 'sccache');
             core.info(`sccache GHA backend: ${gha ? 'enabled' : 'disabled (cache credentials absent)'}`);
 
       - name: Verify sccache environment
-        if: vars.CI_SCCACHE_DISABLE != '1'
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && vars.CI_SCCACHE_DISABLE != '1'
         shell: bash
         run: |
           set -euo pipefail
@@ -540,7 +548,7 @@ jobs:
           sccache --version
           echo "RUSTC_WRAPPER=$RUSTC_WRAPPER"
           echo "SCCACHE_GHA_ENABLED=$SCCACHE_GHA_ENABLED"
-          echo "SCCACHE_GHA_VERSION=$SCCACHE_GHA_VERSION"
+          echo "SCCACHE_GHA_VERSION=${SCCACHE_GHA_VERSION:-not configured}"
           if [ -n "${ACTIONS_RESULTS_URL:-}" ]; then echo "ACTIONS_RESULTS_URL: set"; else echo "::warning::ACTIONS_RESULTS_URL missing — sccache GHA backend disabled (local disk fallback)"; fi
           if [ -n "${ACTIONS_RUNTIME_TOKEN:-}" ]; then echo "ACTIONS_RUNTIME_TOKEN: set"; else echo "::warning::ACTIONS_RUNTIME_TOKEN missing — sccache GHA backend disabled (local disk fallback)"; fi
 
@@ -602,7 +610,7 @@ jobs:
         run: git diff --exit-code -- Cargo.lock
 
       - name: sccache statistics
-        if: always() && vars.CI_SCCACHE_DISABLE != '1'
+        if: always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && vars.CI_SCCACHE_DISABLE != '1'
         shell: bash
         run: sccache --show-stats || true
 
@@ -667,6 +675,7 @@ jobs:
         uses: jdx/mise-action@v5.2.0
         with:
           install: false
+          cache_save: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
 
       - name: Restore CI-required tools from mise.lock
         shell: bash
@@ -765,6 +774,7 @@ jobs:
         uses: jdx/mise-action@v5.2.0
         with:
           install: false
+          cache_save: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
 
       - name: Restore CI-required tools from mise.lock
         shell: bash
@@ -793,13 +803,13 @@ jobs:
       # profile units as `verify`, so cross-lane hits are expected and
       # measured. Kill switch: repo variable CI_SCCACHE_DISABLE=1.
       - name: Set up sccache
-        if: vars.CI_SCCACHE_DISABLE != '1'
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && vars.CI_SCCACHE_DISABLE != '1'
         uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
         with:
           version: "v0.20.1"
 
       - name: Export sccache GHA backend env
-        if: vars.CI_SCCACHE_DISABLE != '1'
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && vars.CI_SCCACHE_DISABLE != '1'
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
@@ -809,12 +819,15 @@ jobs:
             core.exportVariable('ACTIONS_RUNTIME_TOKEN', token);
             core.exportVariable('ACTIONS_RESULTS_URL', url);
             core.exportVariable('SCCACHE_GHA_ENABLED', gha ? 'true' : 'false');
-            core.exportVariable('SCCACHE_GHA_VERSION', `synvelis-v1-${process.env.RUNNER_OS || 'unknown'}`);
+            if (gha) {
+              core.exportVariable('SCCACHE_GHA_VERSION', `synvelis-v1-${process.env.RUNNER_OS || 'unknown'}`);
+              core.exportVariable('SCCACHE_GHA_RW_MODE', 'READ_WRITE');
+            }
             core.exportVariable('RUSTC_WRAPPER', 'sccache');
             core.info(`sccache GHA backend: ${gha ? 'enabled' : 'disabled (cache credentials absent)'}`);
 
       - name: Verify sccache environment
-        if: vars.CI_SCCACHE_DISABLE != '1'
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && vars.CI_SCCACHE_DISABLE != '1'
         shell: bash
         run: |
           set -euo pipefail
@@ -822,7 +835,7 @@ jobs:
           sccache --version
           echo "RUSTC_WRAPPER=$RUSTC_WRAPPER"
           echo "SCCACHE_GHA_ENABLED=$SCCACHE_GHA_ENABLED"
-          echo "SCCACHE_GHA_VERSION=$SCCACHE_GHA_VERSION"
+          echo "SCCACHE_GHA_VERSION=${SCCACHE_GHA_VERSION:-not configured}"
           if [ -n "${ACTIONS_RESULTS_URL:-}" ]; then echo "ACTIONS_RESULTS_URL: set"; else echo "::warning::ACTIONS_RESULTS_URL missing — sccache GHA backend disabled (local disk fallback)"; fi
           if [ -n "${ACTIONS_RUNTIME_TOKEN:-}" ]; then echo "ACTIONS_RUNTIME_TOKEN: set"; else echo "::warning::ACTIONS_RUNTIME_TOKEN missing — sccache GHA backend disabled (local disk fallback)"; fi
 
@@ -831,7 +844,7 @@ jobs:
         run: mise run gw10
 
       - name: sccache statistics
-        if: always() && vars.CI_SCCACHE_DISABLE != '1'
+        if: always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && vars.CI_SCCACHE_DISABLE != '1'
         shell: bash
         run: sccache --show-stats || true
 
@@ -885,6 +898,7 @@ jobs:
         uses: jdx/mise-action@v5.2.0
         with:
           install: false
+          cache_save: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
 
       - name: Restore CI-required tools from mise.lock
         shell: bash
@@ -909,13 +923,13 @@ jobs:
           restore-keys: ${{ runner.os }}-cargo-
 
       - name: Set up sccache
-        if: vars.CI_SCCACHE_DISABLE != '1'
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && vars.CI_SCCACHE_DISABLE != '1'
         uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
         with:
           version: "v0.20.1"
 
       - name: Export sccache GHA backend env
-        if: vars.CI_SCCACHE_DISABLE != '1'
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && vars.CI_SCCACHE_DISABLE != '1'
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
@@ -925,12 +939,15 @@ jobs:
             core.exportVariable('ACTIONS_RUNTIME_TOKEN', token);
             core.exportVariable('ACTIONS_RESULTS_URL', url);
             core.exportVariable('SCCACHE_GHA_ENABLED', gha ? 'true' : 'false');
-            core.exportVariable('SCCACHE_GHA_VERSION', `synvelis-v1-${process.env.RUNNER_OS || 'unknown'}`);
+            if (gha) {
+              core.exportVariable('SCCACHE_GHA_VERSION', `synvelis-v1-${process.env.RUNNER_OS || 'unknown'}`);
+              core.exportVariable('SCCACHE_GHA_RW_MODE', 'READ_WRITE');
+            }
             core.exportVariable('RUSTC_WRAPPER', 'sccache');
             core.info(`sccache GHA backend: ${gha ? 'enabled' : 'disabled (cache credentials absent)'}`);
 
       - name: Verify sccache environment
-        if: vars.CI_SCCACHE_DISABLE != '1'
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && vars.CI_SCCACHE_DISABLE != '1'
         shell: bash
         run: |
           set -euo pipefail
@@ -938,7 +955,7 @@ jobs:
           sccache --version
           echo "RUSTC_WRAPPER=$RUSTC_WRAPPER"
           echo "SCCACHE_GHA_ENABLED=$SCCACHE_GHA_ENABLED"
-          echo "SCCACHE_GHA_VERSION=$SCCACHE_GHA_VERSION"
+          echo "SCCACHE_GHA_VERSION=${SCCACHE_GHA_VERSION:-not configured}"
           if [ -n "${ACTIONS_RESULTS_URL:-}" ]; then echo "ACTIONS_RESULTS_URL: set"; else echo "::warning::ACTIONS_RESULTS_URL missing — sccache GHA backend disabled (local disk fallback)"; fi
           if [ -n "${ACTIONS_RUNTIME_TOKEN:-}" ]; then echo "ACTIONS_RUNTIME_TOKEN: set"; else echo "::warning::ACTIONS_RUNTIME_TOKEN missing — sccache GHA backend disabled (local disk fallback)"; fi
 
@@ -947,7 +964,7 @@ jobs:
         run: mise run gw10
 
       - name: sccache statistics
-        if: always() && vars.CI_SCCACHE_DISABLE != '1'
+        if: always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && vars.CI_SCCACHE_DISABLE != '1'
         shell: bash
         run: sccache --show-stats || true
 
@@ -999,6 +1016,7 @@ jobs:
         uses: jdx/mise-action@v5.2.0
         with:
           install: false
+          cache_save: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
 
       - name: Restore CI-required tools from mise.lock
         shell: bash
@@ -1074,6 +1092,7 @@ jobs:
         uses: jdx/mise-action@v5.2.0
         with:
           install: false
+          cache_save: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
 
       - name: Restore CI-required tools from mise.lock
         shell: bash
