@@ -3461,8 +3461,11 @@ pub struct LibraryJobProgress {
 
 /// The terminal a `Done` entry recorded — the single receipt every
 /// view/window observes. `CommittedLive` is the project-commit receipt
-/// only; preview outcomes never claim it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// only; preview outcomes never claim it. Deserialization accepts the
+/// removed v1 `already-applied` receipt as a reader-side migration to
+/// `failed`/`already-applied`; serialization never writes that variant
+/// and no in-memory terminal represents it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[non_exhaustive]
 pub enum LibraryJobTerminal {
@@ -3531,6 +3534,97 @@ pub enum LibraryJobTerminal {
         /// Declared bytes when known.
         bytes: Option<u64>,
     },
+}
+
+impl<'de> serde::Deserialize<'de> for LibraryJobTerminal {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+        enum Repr {
+            CommittedLive {
+                import_id: String,
+                asset_id: String,
+                source_id: String,
+                clip_id: Option<String>,
+                revision: u64,
+                content_digest: String,
+                byte_len: u64,
+                reused: bool,
+            },
+            AlreadyApplied {
+                import_id: String,
+            },
+            Cancelled {
+                resumable: bool,
+                stage: Option<String>,
+            },
+            Failed {
+                reason: String,
+                detail: String,
+            },
+            Recoverable {
+                reason: String,
+                stage: String,
+                detail: String,
+            },
+            StaleRevision {
+                expected: u64,
+                actual: u64,
+            },
+            PreviewReady {
+                byte_len: u64,
+            },
+            PreviewPlan {
+                plan: String,
+                bytes: Option<u64>,
+            },
+        }
+
+        Ok(match Repr::deserialize(deserializer)? {
+            Repr::CommittedLive {
+                import_id,
+                asset_id,
+                source_id,
+                clip_id,
+                revision,
+                content_digest,
+                byte_len,
+                reused,
+            } => Self::CommittedLive {
+                import_id,
+                asset_id,
+                source_id,
+                clip_id,
+                revision,
+                content_digest,
+                byte_len,
+                reused,
+            },
+            Repr::AlreadyApplied { import_id } => Self::Failed {
+                reason: LibraryReason::AlreadyApplied.code().to_string(),
+                detail: format!(
+                    "legacy already-applied terminal for {import_id}; the applied-import registry is authoritative"
+                ),
+            },
+            Repr::Cancelled { resumable, stage } => Self::Cancelled { resumable, stage },
+            Repr::Failed { reason, detail } => Self::Failed { reason, detail },
+            Repr::Recoverable {
+                reason,
+                stage,
+                detail,
+            } => Self::Recoverable {
+                reason,
+                stage,
+                detail,
+            },
+            Repr::StaleRevision { expected, actual } => Self::StaleRevision { expected, actual },
+            Repr::PreviewReady { byte_len } => Self::PreviewReady { byte_len },
+            Repr::PreviewPlan { plan, bytes } => Self::PreviewPlan { plan, bytes },
+        })
+    }
 }
 
 /// One ledger entry — the single source `syn.library.jobs` projects.
