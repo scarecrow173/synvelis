@@ -188,13 +188,14 @@ fn compose_plugin_scan_runners() -> Result<PluginScanRunners, String> {
     ] {
         let path = std::env::var(path_var).ok();
         let digest = std::env::var(digest_var).ok();
-        let (Some(path), Some(digest)) = (path, digest) else {
-            if path.is_some() || digest.is_some() {
+        let (path, digest) = match (path, digest) {
+            (Some(path), Some(digest)) => (path, digest),
+            (None, None) => continue,
+            _ => {
                 return Err(format!(
                     "{path_var} and {digest_var} must be configured together"
                 ));
             }
-            continue;
         };
         let digest = ruviform_plugin_core::ArtifactSha256::new(digest)
             .map_err(|error| format!("{digest_var} is not a SHA-256 hex digest: {error}"))?;
