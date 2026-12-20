@@ -167,6 +167,7 @@ const TRIAL_GUARD = [
   "github.event.pull_request.head.repo.full_name == 'scarecrow173/synvelis'",
   "github.event.pull_request.base.ref == 'main'",
   "github.event.pull_request.head.ref == 'dot/synvelis-pr-gate-live-trial-20261221'",
+  "github.event.pull_request.head.sha == 'c152ffd1d9b049964bef77b69070eab956dad8e8'",
   "github.event.pull_request.draft == true",
   "github.event.pull_request.user.login == 'scarecrow173'",
   "github.actor == 'scarecrow173'",
@@ -185,7 +186,7 @@ function assertWorkflowTriggerBoundary(name, text) {
   assert.equal(on.trimEnd(), TRIAL_TRIGGER, "temporary pilot trigger broadened");
   assert.match(text, /^permissions:\n  contents: read\n/m);
   assert.equal([...text.matchAll(/^\s*permissions:/gm)].length, 1);
-  assert.doesNotMatch(text, /secrets\./);
+  assert.doesNotMatch(text, /\bsecrets\s*(?:\.|\[)/);
   const jobs = text.split("\njobs:\n")[1] ?? "";
   assert.deepEqual([...jobs.matchAll(/^  ([\w-]+):/gm)].map(m => m[1]), ["trial"]);
   const guard = jobs.match(/^    if: >-\n((?:      [^\n]+\n)+)/m);
@@ -210,10 +211,12 @@ test("temporary PR pilot exception rejects trigger, path, fork, actor and access
     ["      - crates/synvelis-app/src/bin/synvelis-native.rs", '      - "**"'],
     ["github.event.pull_request.head.repo.full_name == 'scarecrow173/synvelis'", "github.event.pull_request.head.repo.full_name != ''"],
     ["github.event.pull_request.head.ref == 'dot/synvelis-pr-gate-live-trial-20261221'", "github.event.pull_request.head.ref != ''"],
+    ["github.event.pull_request.head.sha == 'c152ffd1d9b049964bef77b69070eab956dad8e8'", "github.event.pull_request.head.sha != ''"],
     ["github.event.pull_request.draft == true", "github.event.pull_request.draft != null"],
     ["github.triggering_actor == 'scarecrow173'", "github.triggering_actor != ''"],
     ["github.run_attempt == '1'", "github.run_attempt != ''"],
     ["  contents: read", "  contents: write"],
+    ['  GIT_TERMINAL_PROMPT: "0"', "  UNEXPECTED: ${{ secrets['DEPLOY_KEY'] }}"],
   ]) {
     assert.ok(pilot.includes(before), `missing mutation surface: ${before}`);
     assert.throws(() => assertWorkflowTriggerBoundary(TRIAL_WORKFLOW, pilot.replace(before, after)));
