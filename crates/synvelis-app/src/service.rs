@@ -29,7 +29,11 @@ pub const OPS: &[OpInfo] = &[
     },
     OpInfo {
         name: "syn.plugin.catalog.scan",
-        summary: "explicit module scan availability; never loads the selection",
+        summary: "scan exact selected modules into a candidate; never loads them",
+    },
+    OpInfo {
+        name: "syn.plugin.catalog.confirm",
+        summary: "revalidate and publish one explicitly confirmed scan candidate",
     },
     OpInfo {
         name: "syn.app.info",
@@ -550,8 +554,11 @@ impl AppService {
         params: &Value,
     ) -> Option<Result<Value, ErrorBody>> {
         Some(match op {
-            "syn.plugin.catalog.state" => Ok(self.app.plugin_catalog().projection()),
-            "syn.plugin.catalog.scan" => crate::plugin_catalog::request_unavailable(params),
+            "syn.plugin.catalog.state" => Ok(if self.app.plugin_scanner_available() {
+                self.app.plugin_catalog().projection_with_scanner(true)
+            } else {
+                self.app.plugin_catalog().projection()
+            }),
             "syn.signal_flow.view" => self.app.op_signal_flow_view(params),
             "syn.signal_flow.visual" => self.app.op_signal_flow_visual(params),
             "syn.signal_flow.inspection" => self.app.op_signal_flow_inspection(params),
@@ -779,6 +786,10 @@ impl Service for AppService {
         // typed terminal either way.
         let result = if op == "syn.library.action" {
             self.app.library_action_call(params)
+        } else if op == "syn.plugin.catalog.scan" {
+            self.app.plugin_catalog_scan_call(params)
+        } else if op == "syn.plugin.catalog.confirm" {
+            self.app.plugin_catalog_confirm_call(params)
         } else if op == crate::ui_ops::native_smf_branch_surface::OP {
             self.app
                 .call_native_branch(params, ctx.origin)

@@ -91,9 +91,31 @@ impl Drop for ActiveScan {
     }
 }
 
-struct Packet {
-    completion: ScanCompletion,
+/// Terminal packet carrying a synchronous probe of the runtime cancellation
+/// token. The owner evaluates the probe only when draining on the UI thread;
+/// relay-thread timing cannot decide publication.
+pub(in crate::plugin_catalog) struct RuntimePacket<T> {
+    payload: T,
     runtime_cancelled: Box<dyn FnOnce() -> bool + Send>,
+}
+
+type Packet = RuntimePacket<ScanCompletion>;
+
+impl<T> RuntimePacket<T> {
+    pub(in crate::plugin_catalog) fn new(
+        payload: T,
+        runtime_cancelled: impl FnOnce() -> bool + Send + 'static,
+    ) -> Self {
+        Self {
+            payload,
+            runtime_cancelled: Box::new(runtime_cancelled),
+        }
+    }
+
+    pub(in crate::plugin_catalog) fn into_parts(self) -> (T, bool) {
+        let runtime_cancelled = (self.runtime_cancelled)();
+        (self.payload, runtime_cancelled)
+    }
 }
 
 impl ScanJobs {
@@ -180,12 +202,13 @@ impl ScanJobs {
             (Some(reason), _) => Err(reason),
             (None, None) => Err(ScanJobEnd::WorkerLost),
             (None, Some(packet)) => {
-                if (packet.runtime_cancelled)() {
+                let (completion, runtime_cancelled) = packet.into_parts();
+                if runtime_cancelled {
                     Err(ScanJobEnd::Cancelled)
-                } else if packet.completion.ticket() != &active.ticket {
+                } else if completion.ticket() != &active.ticket {
                     Err(ScanJobEnd::Stale)
                 } else {
-                    Ok(packet.completion)
+                    Ok(completion)
                 }
             }
         };
@@ -209,11 +232,16 @@ fn run_runtime_job(
         None
     } else {
         let relay_runtime = runtime.clone();
+        let relay_cancelled = Arc::clone(cancelled);
         Some(
-            CancelRelay::start(move || relay_runtime.is_cancelled(), Arc::clone(cancelled))
-                .map_err(|_| {
-                    ErrorBody::new(codes::WORKER_FAILED, "scan cancellation relay unavailable")
-                })?,
+            CancelRelay::start(
+                "synvelis-plugin-scan-cancel",
+                move || relay_runtime.is_cancelled(),
+                move || relay_cancelled.store(true, Ordering::Release),
+            )
+            .map_err(|_| {
+                ErrorBody::new(codes::WORKER_FAILED, "scan cancellation relay unavailable")
+            })?,
         )
     };
     let generation = plan.ticket.generation();
@@ -224,10 +252,9 @@ fn run_runtime_job(
     drop(relay);
     let stopped = cancelled.load(Ordering::Acquire) || runtime.is_cancelled();
     terminal
-        .try_send(Packet {
-            completion,
-            runtime_cancelled: Box::new(move || runtime.is_cancelled()),
-        })
+        .try_send(RuntimePacket::new(completion, move || {
+            runtime.is_cancelled()
+        }))
         .map_err(|_| ErrorBody::new(codes::CANCELLED, "scan result owner no longer present"))?;
     if stopped {
         Err(ErrorBody::new(codes::CANCELLED, "scan cancelled"))
@@ -238,24 +265,25 @@ fn run_runtime_job(
     }
 }
 
-struct CancelRelay {
+pub(in crate::plugin_catalog) struct CancelRelay {
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
 
 impl CancelRelay {
-    fn start(
+    pub(in crate::plugin_catalog) fn start(
+        name: &str,
         runtime_cancelled: impl Fn() -> bool + Send + 'static,
-        cancelled: Arc<AtomicBool>,
+        cancel: impl Fn() + Send + 'static,
     ) -> std::io::Result<Self> {
         let stop = Arc::new(AtomicBool::new(false));
         let thread_stop = Arc::clone(&stop);
         let thread = thread::Builder::new()
-            .name("synvelis-plugin-scan-cancel".to_owned())
+            .name(name.to_owned())
             .spawn(move || {
-                while !thread_stop.load(Ordering::Acquire) && !cancelled.load(Ordering::Acquire) {
+                while !thread_stop.load(Ordering::Acquire) {
                     if runtime_cancelled() {
-                        cancelled.store(true, Ordering::Release);
+                        cancel();
                         break;
                     }
                     thread::park_timeout(RELAY_TICK);

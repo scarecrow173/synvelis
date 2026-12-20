@@ -25,7 +25,10 @@
 //! `SYNVELIS_LOG_FORMAT`, `SYNVELIS_PROJECT_DIR`,
 //! `SYNVELIS_PLUGIN_ARTIFACTS` (sv#176 explicit plugin registry —
 //! `vst3=PATH|clap=PATH`; unset keeps the empty registry and malformed
-//! input fails startup closed),
+//! input fails startup closed), `SYNVELIS_PLUGIN_SCANNER_VST3` /
+//! `SYNVELIS_PLUGIN_SCANNER_VST3_SHA256` and the matching CLAP pair
+//! (optional exact scan-only runner pins; partial or mismatched
+//! configuration fails startup closed),
 //! `SYNVELIS_SECOND_WINDOW` (SV-GUI-04 slice 1 — `1`/`true`/`yes`/`on`
 //! mounts a second window carrying the transport-deck view `view-2`
 //! on the same app/session; unset keeps the single-window boot),
@@ -85,10 +88,10 @@ use synvelis_app::screens::mount_library_view;
 use synvelis_app::script_editor::ScriptEditorHost;
 use synvelis_app::{
     AssetCredentialResolver, AutomationScreenPublish, ExplicitPluginRegistry, LogSettings,
-    MainScreenState, MountSpec, NativeShell, PendingMount, SynvelisApp, VcsScreenState,
-    log_screen_state_update, main_view_id, main_view_targets, mount_automation_view,
-    mount_main_view, mount_secondary_view, mount_vcs_history_view, parse_artifact_specs,
-    secondary_view_id, secondary_view_targets,
+    MainScreenState, MountSpec, NativeShell, PendingMount, PluginScanRunners, SynvelisApp,
+    VcsScreenState, log_screen_state_update, main_view_id, main_view_targets,
+    mount_automation_view, mount_main_view, mount_secondary_view, mount_vcs_history_view,
+    parse_artifact_specs, secondary_view_id, secondary_view_targets,
 };
 
 /// UI tick cadence — job drain, outbox flush, and clock advance rate.
@@ -162,6 +165,44 @@ fn compose_product_routing(app: &mut SynvelisApp) -> Result<(), ExitCode> {
         tracing::error!(error = %error, "explicit plugin registry rejected");
         ExitCode::from(3)
     })
+}
+
+/// Resolve optional pinned scan-only runners. Each ABI requires both the
+/// exact runner path and its distribution-pinned SHA-256; partial or false
+/// configuration fails startup closed instead of scanning with a substitute.
+fn compose_plugin_scan_runners() -> Result<PluginScanRunners, String> {
+    use synvelis_app::PluginArtifactFormat;
+
+    let mut runners = PluginScanRunners::default();
+    for (format, path_var, digest_var) in [
+        (
+            PluginArtifactFormat::Vst3,
+            "SYNVELIS_PLUGIN_SCANNER_VST3",
+            "SYNVELIS_PLUGIN_SCANNER_VST3_SHA256",
+        ),
+        (
+            PluginArtifactFormat::Clap,
+            "SYNVELIS_PLUGIN_SCANNER_CLAP",
+            "SYNVELIS_PLUGIN_SCANNER_CLAP_SHA256",
+        ),
+    ] {
+        let path = std::env::var(path_var).ok();
+        let digest = std::env::var(digest_var).ok();
+        let (Some(path), Some(digest)) = (path, digest) else {
+            if path.is_some() || digest.is_some() {
+                return Err(format!(
+                    "{path_var} and {digest_var} must be configured together"
+                ));
+            }
+            continue;
+        };
+        let digest = ruviform_plugin_core::ArtifactSha256::new(digest)
+            .map_err(|error| format!("{digest_var} is not a SHA-256 hex digest: {error}"))?;
+        runners
+            .provision(format, PathBuf::from(&path), digest)
+            .map_err(|error| format!("{path_var} provisioning failed: {error:?}"))?;
+    }
+    Ok(runners)
 }
 
 /// `SYNVELIS_PLUGIN_ARTIFACTS` を process boundary で解釈する。
@@ -962,6 +1003,12 @@ fn compose_app(
 
     open_boot_project(&mut app);
     compose_product_routing(&mut app)?;
+    let plugin_scan_runners = compose_plugin_scan_runners().map_err(|error| {
+        eprintln!("synvelis-native: failed to compose plugin scan runners: {error}");
+        tracing::error!(error = %error, "plugin scan runner composition failed");
+        ExitCode::from(3)
+    })?;
+    app.set_plugin_scan_runners(plugin_scan_runners);
     app.set_credential_resolver(Arc::new(AssetCredentialResolver::system()));
     compose_library_backend(&mut app);
     let script_editor_authority = compose_script_editor_authority().map_err(|e| {

@@ -481,6 +481,7 @@ impl Default for ObservabilityOwner {
 pub struct SynvelisApp {
     plugin_catalog: crate::plugin_catalog::PluginCatalog,
     plugin_catalog_screen: crate::plugin_catalog::screen::ScreenCache,
+    pub(crate) plugin_scan: crate::plugin_catalog::service::PluginScanRuntime,
     /// `pub(crate)` so `ui_ops` can borrow the session disjoint from
     /// the `ui` gateway state (method accessors would borrow all of
     /// `self`).
@@ -744,6 +745,7 @@ impl SynvelisApp {
         Self {
             plugin_catalog: crate::plugin_catalog::PluginCatalog::default(),
             plugin_catalog_screen: crate::plugin_catalog::screen::ScreenCache::default(),
+            plugin_scan: crate::plugin_catalog::service::PluginScanRuntime::default(),
             workspace: WorkspaceManager::new(
                 ShellWindowHost::new(),
                 Self::fresh_session("untitled"),

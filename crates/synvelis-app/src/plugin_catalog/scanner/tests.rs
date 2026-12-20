@@ -327,8 +327,8 @@ fn actual_rf_preflight_marks_missing_runner_unavailable_without_a_fixture_launch
     assert_eq!(catalog.entries(), []);
 }
 
-#[cfg(target_os = "linux")]
-mod controlled_linux {
+#[cfg(any(target_os = "linux", windows))]
+mod controlled_real_abi {
     use super::{
         AtomicBool, Duration, ExplicitPluginArtifact, Instant, PluginArtifactFormat, PluginCatalog,
         ScanAdapters, ScanObservation, ScanStatus,
@@ -392,11 +392,13 @@ mod controlled_linux {
     #[test]
     #[ignore = "requires exact tracked Ruviform production runner and VST3 fixture build receipts"]
     fn controlled_vst3_metadata_is_unpublished() {
-        check(
-            PluginArtifactFormat::Vst3,
-            "6d4f8a213b7c9e05f1a24c68b9d37e51",
-            &["Fx"],
-        );
+        // `vst3::uid` byte order is platform-dependent, matching the upstream
+        // fixture suite's raw-TUID regression pin.
+        #[cfg(target_os = "windows")]
+        let gain_id = "218a4f6d7c3b059ef1a24c68b9d37e51";
+        #[cfg(not(target_os = "windows"))]
+        let gain_id = "6d4f8a213b7c9e05f1a24c68b9d37e51";
+        check(PluginArtifactFormat::Vst3, gain_id, &["Fx"]);
     }
 
     #[test]

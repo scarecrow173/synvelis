@@ -1,4 +1,4 @@
-//! Linux real-ABI workflow for tracked RF fixtures only. The Rust test is
+//! Controlled real-ABI workflow for tracked RF fixtures only. The Rust test is
 //! the trusted owner; the runtime's test service receives no inputs and
 //! cannot create a grant. This is not a product UI or plugin-load test.
 //!
@@ -29,6 +29,11 @@ use crate::plugin_catalog::{
 use crate::plugin_registry::PluginArtifactFormat;
 
 const DEADLINE: Duration = Duration::from_secs(30);
+// `vst3::uid` byte order is platform-dependent. This is the same raw-TUID
+// regression pin used by the upstream fixture's own real-ABI tests.
+#[cfg(target_os = "windows")]
+const VST3_GAIN_ID: &str = "218a4f6d7c3b059ef1a24c68b9d37e51";
+#[cfg(not(target_os = "windows"))]
 const VST3_GAIN_ID: &str = "6d4f8a213b7c9e05f1a24c68b9d37e51";
 const CLAP_GAIN_ID: &str = "org.ruviform-test.clap-test-gain";
 
