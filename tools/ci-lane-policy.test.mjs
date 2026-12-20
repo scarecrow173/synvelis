@@ -156,8 +156,8 @@ describe("CI workflow: Linux-only shared lint with native OS-L1 coverage", () =>
     const lock = read("mise.lock").split("[[tools.rust]]\n")[1]?.split("\n\n")[0];
     assert.ok(lock?.includes('version = "' + pin + '"') && lock.includes('specifiers = ["' + pin + '"]'), "mise.lock Rust drift");
     const lane = job("msrv-verify");
-    assert.ok(lane.includes("mise install --locked rust git-lfs") && lane.includes("run: mise run test-msrv"), "MSRV lane must use locked Rust and run test-msrv");
-    assert.doesNotMatch(lane, /mise install [^\n]*rust@/, "do not install a second toolchain in the MSRV lane");
+    assert.ok(lane.includes("install_args: --locked rust git-lfs node") && lane.includes("run: mise run test-msrv"), "MSRV lane must use locked Rust and run test-msrv");
+    assert.doesNotMatch(lane, /install_args:[^\n]*rust@/, "do not install a second toolchain in the MSRV lane");
     assert.ok(task.includes("mise exec rust@" + pin + " -- node tools/run-fixture-test.mjs workspace"), "MSRV toolchain or workspace test entry changed");
     assert.ok(task.includes('{% if env.MISE_ENV is defined and env.MISE_ENV == "ci" %} ci{% endif %}'), "test-msrv must pass the CI profile only in CI");
     const env = {
@@ -207,25 +207,73 @@ describe("CI workflow: Linux-only shared lint with native OS-L1 coverage", () =>
     const sccacheSteps = workflow.split(/^      - name: /m).filter(s =>
       /^(Set up sccache|Export sccache GHA backend env|Verify sccache environment|sccache statistics)\s*\r?\n/.test(s));
     assert.equal(sccacheSteps.length, 16);
-    for (const step of sccacheSteps) {
-      assert.equal(step.split(/\r?\n/)[1], "        if: " + (step.startsWith("sccache statistics") ? "always() && " : "") + gate);
+    for (const [index, step] of sccacheSteps.entries()) {
+      const fallback = index === 0 ? " && (matrix.os != 'ubuntu-latest' || steps.mise-linux-sccache.outcome != 'success')" : "";
+      assert.equal(step.split(/\r?\n/)[1], "        if: " + (step.startsWith("sccache statistics") ? "always() && " : "") + gate + fallback);
+    }
+    assert.match(workflow, /core\.exportVariable\('ACTIONS_CACHE_SERVICE_V2', 'on'\)/);
+    const [firstExporter] = sccacheSteps.filter(step => step.startsWith("Export sccache GHA backend env"));
+    const script = firstExporter.split("          script: |\n")[1].split("\n")
+      .filter(line => line.startsWith("            ")).map(line => line.slice(12)).join("\n");
+    const exportCache = new Function("process", "core", script);
+    // An optional Mise install can fail after installing shims; the original
+    // Mozilla fallback must give Cargo the real binary, not a hidden (invalid) shim.
+    for (const [env, binary] of [
+      [{ RUNNER_OS: "Linux", CI_SCCACHE_BIN: "/mise/sccache", SCCACHE_PATH: "/mozilla/sccache" }, "/mise/sccache"],
+      [{ RUNNER_OS: "Linux", SCCACHE_PATH: "/mozilla/sccache" }, "/mozilla/sccache"],
+      [{ RUNNER_OS: "Windows", SCCACHE_PATH: "C:/mozilla/sccache.exe" }, "sccache"],
+    ]) {
+      const values = Object.create(null);
+      exportCache({ env }, { info() {}, exportVariable(k, v) { values[k] = v; } });
+      assert.equal(values.RUSTC_WRAPPER, binary);
     }
     assert.equal(sccacheSteps.filter(s => s.includes("SCCACHE_GHA_RW_MODE', 'READ_WRITE'")).length, 4);
     const manual = readFileSync(new URL("../.github/workflows/virtual-endpoint-consumer-acceptance.yml", import.meta.url), "utf8");
     assert.doesNotMatch(manual, /mozilla-actions\/sccache-action|SCCACHE_GHA_|ACTIONS_RUNTIME_TOKEN|ACTIONS_RESULTS_URL/);
-    assert.match(manual, /mise install --locked sccache/);
+    assert.match(manual, /install_args: --locked sccache/);
     assert.match(manual, /\(& mise which sccache\)\.Trim\(\)/);
     assert.match(manual, /"RUSTC_WRAPPER=\$bin"/);
-    // install:false does not gate the action's separately cached executable.
-    for (const [name, count] of [["ci.yml", 7], ["daily-ci.yml", 1], ["virtual-endpoint-consumer-acceptance.yml", 1]]) {
-      const yaml = readFileSync(new URL("../.github/workflows/" + name, import.meta.url), "utf8");
-      const gates = [...yaml.matchAll(/uses: jdx\/mise-action@v5\.2\.0\r?\n        with:\r?\n          install: false\r?\n          cache_save: \$\{\{ ([^}]+) \}\}/g)];
-      assert.equal(gates.length, count, name);
-      for (const match of gates) {
-        assert.equal(match[1], (name === "ci.yml" ? "github.event_name == 'workflow_dispatch' && " : "") +
-          "github.ref == 'refs/heads/main'");
+  });
+  it("uses the standard Mise cache with matching Linux tools and only trusted Full saves", () => {
+    const load = name => readFileSync(new URL("../.github/workflows/" + name, import.meta.url), "utf8");
+    const setups = yaml => yaml.split(/^      - (?:name|uses): /m)
+      .filter(step => /^        uses: jdx\/mise-action@/m.test(step));
+    const saveMain = "${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}";
+    const full = load("ci.yml");
+    const fast = load("pr-fast-check.yml");
+    for (const [name, yaml, count, writers] of [
+      ["Full", full, 10, 8], ["PR", fast, 2, 0], ["Daily", load("daily-ci.yml"), 1, 0],
+      ["Windows acceptance", load("virtual-endpoint-consumer-acceptance.yml"), 2, 0],
+    ]) {
+      assert.doesNotMatch(yaml, /^ +(?:mise trust|mise install)\b/m, name);
+      assert.doesNotMatch(yaml, /downloads-cas|uses: actions\/cache\/(?:restore|save)/, name);
+      const parts = setups(yaml);
+      assert.equal(parts.length, count, name);
+      for (const step of parts) {
+        assert.match(step, /^        uses: jdx\/mise-action@[a-f0-9]{40} # v5\.2\.0$/m);
+        assert.match(step, /^          install: true$/m);
+        assert.match(step, /^          install_args: (?:--locked |\$\{\{ [^\n]+--locked )/m);
+        assert.match(step, /^          cache_save_post: false$/m);
+        assert.match(step, /^          github_token: ''\n          persist_github_token: false$/m);
+        assert.ok(step.includes("          cache_save: false\n") ||
+          (name === "Full" && step.includes("          cache_save: " + saveMain + "\n")), name);
       }
+      assert.equal(parts.filter(step => step.includes("          cache_save: " + saveMain + "\n")).length, writers, name);
     }
+    assert.match(full, /^        os: \[ubuntu-latest, windows-latest\]$/m);
+    assert.match(fast, /^    runs-on: ubuntu-latest$/m);
+    assert.match(full, /^  MISE_ENV: ci$/m);
+    assert.match(fast, /^  MISE_ENV: ci$/m);
+    const chooseShared = yaml => setups(yaml).find(step => step.includes("id: mise-shared"));
+    const matchInputs = /^ +(?:uses|MISE_ENABLE_TOOLS|working_directory|version|install|install_args|cache|mise_dir|cache_key_prefix|cache_max_age_days): .+$/gm;
+    assert.deepEqual(chooseShared(full).match(matchInputs), chooseShared(fast).match(matchInputs));
+    for (const yaml of [full, fast]) {
+      const fallback = setups(yaml).find(step => step.startsWith("Install required Rust and Node without the shared cache"));
+      assert.match(fallback, /^        if: (?:matrix\.os == 'ubuntu-latest' && )?steps\.mise-shared\.outcome == 'failure'$/m);
+      assert.match(fallback, /^          install_args: --locked rust node\n          cache: false\n          cache_save: false$/m);
+    }
+    const extra = setups(full).find(step => step.startsWith("Install Full-only Linux verification tools"));
+    assert.match(extra, /^          install_args: --locked prek git-lfs actionlint\n          cache: false\n          cache_save: false$/m);
   });
 
 });

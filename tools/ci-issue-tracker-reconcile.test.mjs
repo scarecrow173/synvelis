@@ -187,21 +187,25 @@ test("PR fast check is independent, trusted-only, read-only and runs the product
   assert.deepEqual([...fast.matchAll(/^[ \t]*permissions:[ \t]*([^\n]*)\n((?:[ \t]+[\w-]+:[^\n]*\n)*)/gm)].map(m => [m[1], m[2]]), [["", "  contents: read\n"]]);
   assert.doesNotMatch(fast, /\bsecrets\s*(?:\.|\[)|(?:key|token):\s*\$\{\{|\btrack-ci\b|rust-cache|\bmold\b/);
   assert.match(fast, /^  group: pr-fast-check-\$\{\{ github\.event\.pull_request\.number \}\}\n  cancel-in-progress: true$/m);
-  assert.match(fast, /^  linux:\n    if: >-\n      github\.event\.pull_request\.head\.repo\.full_name == github\.repository &&\n      github\.event\.pull_request\.draft == false &&\n      vars\.PR_FAST_CHECK_DISABLED != '1'\n    runs-on: ubuntu-24\.04\n    timeout-minutes: 25$/m);
+  assert.match(fast, /^  linux:\n    if: >-\n      github\.event\.pull_request\.head\.repo\.full_name == github\.repository &&\n      github\.event\.pull_request\.draft == false &&\n      vars\.PR_FAST_CHECK_DISABLED != '1'\n    # Match the designated Full CI cache producer image\.\n    runs-on: ubuntu-latest\n    timeout-minutes: 25$/m);
   const pinnedActions = [...fast.matchAll(/^        uses: ([^@]+)@([0-9a-f]{40})(?: #.*)?$/gm)].map(m => m[1]);
   assert.deepEqual(pinnedActions, [
-    "actions/checkout", "jdx/mise-action", "scarecrow173/actions/actions/setup-gpui-linux-deps",
+    "actions/checkout", "jdx/mise-action", "jdx/mise-action", "scarecrow173/actions/actions/setup-gpui-linux-deps",
     "actions/github-script",
   ]);
   assert.equal([...fast.matchAll(/^[ \t]+uses:/gm)].length, pinnedActions.length);
   assert.match(fast, /^          ref: \$\{\{ github\.sha \}\}\n          persist-credentials: false\n          lfs: false$/m);
   assert.match(fast, /git rev-parse HEAD\)" = "\$MERGE_SHA"/);
+  assert.match(fast, /^          cache: true$/m);
   assert.match(fast, /^          cache: false$/m);
+  assert.doesNotMatch(fast, /(^          cache_save: (?!false$)|^          cache_save_post: (?!false$))/m);
   assert.match(fast, /^  MISE_ENABLE_TOOLS: rust,node$/m);
   assert.match(fast, /^          profile: minimal-build$/m);
   assert.match(fast, /run: sudo apt-get .*Dir::Etc::sourceparts=- install --yes --no-install-recommends libasound2-dev/);
   assert.match(fast, /^          MISE_ENABLE_TOOLS: sccache$/m);
-  assert.match(fast, /^          mise install --locked sccache$/m);
+  assert.match(fast, /steps\.mise-shared\.outcome == 'success'/);
+  assert.match(fast, /sccache_bin="\$\(mise which sccache\)"/);
+  assert.doesNotMatch(fast, /^ +(?:mise trust|mise install)\b/m);
   assert.match(fast, /PR_SCCACHE_BIN=%s\\n/);
   assert.match(fast, /core\.exportVariable\('RUSTC_WRAPPER', binary\)/);
   assert.match(fast, /"\$PR_SCCACHE_BIN" --show-stats/);

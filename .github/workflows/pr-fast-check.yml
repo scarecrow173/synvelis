@@ -27,7 +27,8 @@ jobs:
       github.event.pull_request.head.repo.full_name == github.repository &&
       github.event.pull_request.draft == false &&
       vars.PR_FAST_CHECK_DISABLED != '1'
-    runs-on: ubuntu-24.04
+    # Match the designated Full CI cache producer image.
+    runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
       SCCACHE_GHA_RW_MODE: READ_ONLY
@@ -43,17 +44,42 @@ jobs:
           MERGE_SHA: ${{ github.sha }}
         run: test "$(git rev-parse HEAD)" = "$MERGE_SHA"
 
-      - name: Set up mise without a tool cache
+      # Restores the trusted main Full CI cache; this workflow never saves it.
+      - name: Restore and install the shared locked Linux Mise tools
+        id: mise-shared
+        continue-on-error: true
+        env:
+          MISE_ENABLE_TOOLS: ${{ vars.CI_SCCACHE_DISABLE == '1' && 'rust,node' || 'rust,node,sccache' }}
         uses: jdx/mise-action@9b200bcecbfd6303e69a4a261b2e09e3757440a7 # v5.2.0
         with:
-          install: false
+          version: 2026.12.13
+          working_directory: .
+          install: true
+          install_args: ${{ vars.CI_SCCACHE_DISABLE == '1' && '--locked rust node' || '--locked rust node sccache' }}
+          cache: true
+          cache_save: false
+          cache_save_post: false
+          github_token: ''
+          persist_github_token: false
+          mise_dir: ${{ runner.temp }}/synvelis-shared-mise-tools
+          cache_key_prefix: synvelis-mise-shared-v1
+          cache_max_age_days: 0
+      - name: Install required Rust and Node without the shared cache
+        if: steps.mise-shared.outcome == 'failure'
+        env:
+          MISE_ENABLE_TOOLS: rust,node
+        uses: jdx/mise-action@9b200bcecbfd6303e69a4a261b2e09e3757440a7 # v5.2.0
+        with:
+          version: 2026.12.13
+          working_directory: .
+          install: true
+          install_args: --locked rust node
           cache: false
-      - name: Install checked-in Rust and Node toolchain pins
-        shell: bash
-        run: |
-          set -euo pipefail
-          mise trust
-          mise install --locked rust node
+          cache_save: false
+          cache_save_post: false
+          github_token: ''
+          persist_github_token: false
+          mise_dir: ${{ runner.temp }}/synvelis-shared-mise-tools
       - name: Set up minimal Linux GPUI build dependencies
         uses: scarecrow173/actions/actions/setup-gpui-linux-deps@2d589051285ec30b35cc06298bc9b81ea36b7d78
         with:
@@ -64,17 +90,17 @@ jobs:
         run: mise exec -- cargo fetch --locked --target x86_64-unknown-linux-gnu
 
       # Never turn a cold or unavailable cache into a false lint/build result.
-      - name: Install the locked Linux sccache tool with mise
+      - name: Resolve the shared locked Linux compiler cache tool
         id: install-cache
-        if: vars.CI_SCCACHE_DISABLE != '1'
+        if: vars.CI_SCCACHE_DISABLE != '1' && steps.mise-shared.outcome == 'success'
         continue-on-error: true
         env:
           MISE_ENABLE_TOOLS: sccache
         shell: bash
         run: |
           set -euo pipefail
-          mise install --locked sccache
           sccache_bin="$(mise which sccache)"
+          [[ "$sccache_bin" == /* && -x "$sccache_bin" ]]
           "$sccache_bin" --version
           printf 'PR_SCCACHE_BIN=%s\n' "$sccache_bin" >> "$GITHUB_ENV"
       - name: Read existing Linux compiler cache without a new writer
@@ -84,14 +110,10 @@ jobs:
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
-            const local = { ...process.env };
-            const remote = { ...local };
-            for (const key of Object.keys(local)) {
-              if (key.startsWith('SCCACHE_')) {
-                delete local[key];
-                delete remote[key];
-              }
-            }
+            const { ACTIONS_RUNTIME_TOKEN: token, ACTIONS_RESULTS_URL: endpoint } = process.env;
+            const local = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+              !/^(?:ACTIONS_|INPUT_|SCCACHE_|(?:MISE_GITHUB|GITHUB|GH)_TOKEN$)/i.test(key)));
+            const remote = { ...local, ACTIONS_RUNTIME_TOKEN: token, ACTIONS_RESULTS_URL: endpoint };
             const fs = require('node:fs');
             const path = require('node:path');
             const binary = process.env.PR_SCCACHE_BIN;
@@ -104,10 +126,6 @@ jobs:
             local.SCCACHE_CONF = remote.SCCACHE_CONF = config;
             local.SCCACHE_DIR = remote.SCCACHE_DIR = path.join(local.RUNNER_TEMP, 'synvelis-pr-fast-cache');
             local.XDG_CONFIG_HOME = remote.XDG_CONFIG_HOME = local.RUNNER_TEMP;
-            const token = remote.ACTIONS_RUNTIME_TOKEN;
-            const endpoint = remote.ACTIONS_RESULTS_URL;
-            delete local.ACTIONS_RUNTIME_TOKEN;
-            delete local.ACTIONS_RESULTS_URL;
             remote.ACTIONS_CACHE_SERVICE_V2 = 'on';
             remote.SCCACHE_GHA_VERSION = 'synvelis-v1-Linux';
             remote.SCCACHE_GHA_RW_MODE = 'READ_ONLY';
@@ -115,7 +133,7 @@ jobs:
             async function tryStart(env, remoteReadOnly) {
               try {
                 await exec.exec(binary, ['--start-server'], { env });
-                const result = await exec.getExecOutput(binary, ['--show-stats', '--stats-format=json'], { env, silent: true });
+                const result = await exec.getExecOutput(binary, ['--show-stats', '--stats-format=json'], { env: local, silent: true });
                 const status = JSON.parse(result.stdout);
                 const location = status.cache_location;
                 return remoteReadOnly
