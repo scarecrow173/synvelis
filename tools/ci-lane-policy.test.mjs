@@ -212,7 +212,21 @@ describe("CI workflow: Linux-only shared lint with native OS-L1 coverage", () =>
       assert.equal(step.split(/\r?\n/)[1], "        if: " + (step.startsWith("sccache statistics") ? "always() && " : "") + gate + fallback);
     }
     assert.match(workflow, /core\.exportVariable\('ACTIONS_CACHE_SERVICE_V2', 'on'\)/);
-    assert.match(workflow, /core\.exportVariable\('RUSTC_WRAPPER', process\.env\.CI_SCCACHE_BIN \|\| 'sccache'\)/);
+    const [firstExporter] = sccacheSteps.filter(step => step.startsWith("Export sccache GHA backend env"));
+    const script = firstExporter.split("          script: |\n")[1].split("\n")
+      .filter(line => line.startsWith("            ")).map(line => line.slice(12)).join("\n");
+    const exportCache = new Function("process", "core", script);
+    // An optional Mise install can fail after installing shims; the original
+    // Mozilla fallback must give Cargo the real binary, not a hidden (invalid) shim.
+    for (const [env, binary] of [
+      [{ RUNNER_OS: "Linux", CI_SCCACHE_BIN: "/mise/sccache", SCCACHE_PATH: "/mozilla/sccache" }, "/mise/sccache"],
+      [{ RUNNER_OS: "Linux", SCCACHE_PATH: "/mozilla/sccache" }, "/mozilla/sccache"],
+      [{ RUNNER_OS: "Windows", SCCACHE_PATH: "C:/mozilla/sccache.exe" }, "sccache"],
+    ]) {
+      const values = Object.create(null);
+      exportCache({ env }, { info() {}, exportVariable(k, v) { values[k] = v; } });
+      assert.equal(values.RUSTC_WRAPPER, binary);
+    }
     assert.equal(sccacheSteps.filter(s => s.includes("SCCACHE_GHA_RW_MODE', 'READ_WRITE'")).length, 4);
     const manual = readFileSync(new URL("../.github/workflows/virtual-endpoint-consumer-acceptance.yml", import.meta.url), "utf8");
     assert.doesNotMatch(manual, /mozilla-actions\/sccache-action|SCCACHE_GHA_|ACTIONS_RUNTIME_TOKEN|ACTIONS_RESULTS_URL/);
