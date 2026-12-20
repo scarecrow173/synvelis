@@ -149,17 +149,80 @@ test("ci.yml is workflow_dispatch-only (Issue #145 trigger removal)", () => {
   assert.match(on, /required:\s*false/);
 });
 
-test("no workflow retains PR/push triggers (negative scan)", () => {
-  for (const name of workflowFiles) {
-    const on = onBlock(wf(name));
-    for (const banned of [/pull_request/, /pull_request_target/, /^\s+push:/m]) {
-      assert.doesNotMatch(
-        on,
-        banned,
-        `${name} must not carry trigger matching ${banned}`,
-      );
-    }
+// One exact-file exception, for the temporary owner-only draft PR trial.
+// The normal workflow deny-list still applies to every other file.
+const TRIAL_WORKFLOW = "synvelis-pr-gate-pr-trial.yml";
+const TRIAL_TRIGGER = [
+  "  pull_request:",
+  "    types: [opened]",
+  "    branches: [main]",
+  "    paths:",
+  "      - crates/synvelis-app/src/bin/synvelis-native.rs"
+].join("\n");
+const TRIAL_GUARD = [
+  "github.event_name == 'pull_request'",
+  "github.event.action == 'opened'",
+  "github.repository == 'scarecrow173/synvelis'",
+  "github.event.pull_request.base.repo.full_name == 'scarecrow173/synvelis'",
+  "github.event.pull_request.head.repo.full_name == 'scarecrow173/synvelis'",
+  "github.event.pull_request.base.ref == 'main'",
+  "github.event.pull_request.head.ref == 'dot/synvelis-pr-gate-live-trial-20261221'",
+  "github.event.pull_request.head.sha == 'c152ffd1d9b049964bef77b69070eab956dad8e8'",
+  "github.event.pull_request.draft == true",
+  "github.event.pull_request.user.login == 'scarecrow173'",
+  "github.actor == 'scarecrow173'",
+  "github.triggering_actor == 'scarecrow173'",
+  "github.ref == format('refs/pull/{0}/merge', github.event.pull_request.number)",
+  "github.run_attempt == '1'"
+].join(" && ");
+
+function assertWorkflowTriggerBoundary(name, text) {
+  const on = onBlock(text);
+  if (name !== TRIAL_WORKFLOW) {
+    assert.doesNotMatch(on, /\b(?:pull_request|pull_request_target|push)\b/,
+      `${name} must not carry PR or push triggers`);
+    return;
   }
+  assert.equal(on.trimEnd(), TRIAL_TRIGGER, "temporary pilot trigger broadened");
+  assert.match(text, /^permissions:\n  contents: read\n/m);
+  assert.equal([...text.matchAll(/^\s*permissions:/gm)].length, 1);
+  assert.doesNotMatch(text, /\bsecrets\s*(?:\.|\[)/);
+  const jobs = text.split("\njobs:\n")[1] ?? "";
+  assert.deepEqual([...jobs.matchAll(/^  ([\w-]+):/gm)].map(m => m[1]), ["trial"]);
+  const guard = jobs.match(/^    if: >-\n((?:      [^\n]+\n)+)/m);
+  assert.ok(guard, "temporary pilot must be fenced before any step runs");
+  assert.equal(guard[1].trim().replace(/\s+/g, " "), TRIAL_GUARD);
+}
+
+test("no workflow retains PR/push triggers except the one exact temporary pilot", () => {
+  for (const name of workflowFiles) {
+    assertWorkflowTriggerBoundary(name, wf(name));
+  }
+});
+
+test("temporary PR pilot exception rejects trigger, path, fork, actor and access widening", () => {
+  if (!workflowFiles.includes(TRIAL_WORKFLOW)) return;
+  const pilot = wf(TRIAL_WORKFLOW);
+  for (const [before, after] of [
+    ["  pull_request:", "  pull_request_target:"],
+    ["    types: [opened]", "    types: [opened, synchronize]"],
+    ["    branches: [main]", "    branches: [main, other]"],
+    ["    paths:", "  push:\n    branches: [main]\n    paths:"],
+    ["      - crates/synvelis-app/src/bin/synvelis-native.rs", '      - "**"'],
+    ["github.event.pull_request.head.repo.full_name == 'scarecrow173/synvelis'", "github.event.pull_request.head.repo.full_name != ''"],
+    ["github.event.pull_request.head.ref == 'dot/synvelis-pr-gate-live-trial-20261221'", "github.event.pull_request.head.ref != ''"],
+    ["github.event.pull_request.head.sha == 'c152ffd1d9b049964bef77b69070eab956dad8e8'", "github.event.pull_request.head.sha != ''"],
+    ["github.event.pull_request.draft == true", "github.event.pull_request.draft != null"],
+    ["github.triggering_actor == 'scarecrow173'", "github.triggering_actor != ''"],
+    ["github.run_attempt == '1'", "github.run_attempt != ''"],
+    ["  contents: read", "  contents: write"],
+    ['  GIT_TERMINAL_PROMPT: "0"', "  UNEXPECTED: ${{ secrets['DEPLOY_KEY'] }}"],
+  ]) {
+    assert.ok(pilot.includes(before), `missing mutation surface: ${before}`);
+    assert.throws(() => assertWorkflowTriggerBoundary(TRIAL_WORKFLOW, pilot.replace(before, after)));
+  }
+  assert.throws(() => assertWorkflowTriggerBoundary("other.yml", pilot));
+  assert.throws(() => assertWorkflowTriggerBoundary("other.yml", "on:\n  'push':\n    branches: [main]\n"));
 });
 
 test("ci.yml keeps every actual job without aggregators; each checkout is verified before later steps", () => {
