@@ -1,39 +1,49 @@
-# Temporary owner-approved experiment. Remove this file after the three comparisons.
+# Temporary owner-approved experiment. Remove this file after seed/verify.
 # This is not Full CI, a branch check, or an Issue Tracker producer.
 name: Synvelis PR gate pilot (manual only)
 on:
   workflow_dispatch:
     inputs:
-      condition:
-        description: Build workload and linker
+      phase:
+        description: Run seed once; wait for success, then run verify
         required: true
         type: choice
-        default: a-mold
+        default: verify
         options:
-          - a-mold
-          - a-standard-linker
-          - b
+          - seed
+          - verify
 permissions:
   contents: read
 concurrency:
   group: synvelis-pr-gate-pilot
   cancel-in-progress: false
+env:
+  SYNVELIS_SHA: d772a1aa4745f76ea4b89ed335c84cb2c59bcb09
+  BENCHMARK_EXPIRES_UTC: "2027-01-04T00:00:00Z"
+  GIT_TERMINAL_PROMPT: "0"
+  GIT_CONFIG_GLOBAL: /dev/null
+  GIT_CONFIG_SYSTEM: /dev/null
+  GIT_LFS_SKIP_SMUDGE: "1"
+  MISE_ENV: ci
+  CARGO_INCREMENTAL: "0"
+  PILOT_PHASE: ${{ inputs.phase }}
+  SCCACHE_GHA_ENABLED: "true"
+  ACTIONS_CACHE_SERVICE_V2: "on"
+  # Shared only by the two pilot runs; deliberately different from synvelis-v1-Linux.
+  SCCACHE_GHA_VERSION: synvelis-pilot-cross-run-20261220-d772a1aa-linux-x64-rust1100-sccache0201-ci-lld-v1
 jobs:
-  measure:
-    if: github.event_name == 'workflow_dispatch' && github.repository == 'scarecrow173/synvelis' && github.ref == 'refs/heads/main'
+  seed:
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'scarecrow173/synvelis' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor == 'scarecrow173' && github.triggering_actor == 'scarecrow173' &&
+      inputs.phase == 'seed'
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 25
     env:
-      SYNVELIS_SHA: d772a1aa4745f76ea4b89ed335c84cb2c59bcb09
-      CONDITION: ${{ inputs.condition }}
-      BENCHMARK_EXPIRES_UTC: "2027-01-04T00:00:00Z"
-      GIT_TERMINAL_PROMPT: "0"
-      GIT_CONFIG_GLOBAL: /dev/null
-      GIT_CONFIG_SYSTEM: /dev/null
-      GIT_LFS_SKIP_SMUDGE: "1"
-      MISE_ENV: ci
-      CARGO_INCREMENTAL: "0"
-    steps:
+      SCCACHE_GHA_RW_MODE: READ_WRITE
+    steps: &pilot_steps
       - name: Enforce the trial expiry
         shell: bash
         run: |
@@ -64,11 +74,6 @@ jobs:
           rustup toolchain install 1.100.0 --profile minimal --component clippy --component rustfmt
           printf 'RUSTUP_TOOLCHAIN=1.100.0\n' >> "$GITHUB_ENV"
           pkgs=(pkg-config libfontconfig-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libasound2-dev)
-          case "$CONDITION" in
-            a-mold) pkgs+=(mold) ;;
-            a-standard-linker|b) ;;
-            *) exit 2 ;;
-          esac
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends "${pkgs[@]}"
       - name: Set up sccache 0.20.1 from its checked release asset
@@ -89,93 +94,124 @@ jobs:
         run: |
           set -euo pipefail
           CARGO_NET_GIT_FETCH_WITH_CLI=true GIT_TERMINAL_PROMPT=0 cargo fetch --locked --target x86_64-unknown-linux-gnu
-      - name: Compare cold and warmed sccache with a fresh Cargo target each time
+      - name: Obtain only the job-scoped cache credentials
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const endpoint = process.env.ACTIONS_RESULTS_URL;
+            const token = process.env.ACTIONS_RUNTIME_TOKEN;
+            if (!endpoint || !token) {
+              core.setFailed("GitHub cache runtime is unavailable; the pilot must not fall back to disk");
+              return;
+            }
+            core.setSecret(token);
+            core.exportVariable("ACTIONS_RESULTS_URL", endpoint);
+            core.exportVariable("ACTIONS_RUNTIME_TOKEN", token);
+      - name: Measure a fresh-target standard LLD native build and check remote cache provenance
         shell: bash
         run: |
           set -euo pipefail
           pilot="$RUNNER_TEMP/synvelis-pr-gate"
           mkdir -p "$pilot/measurements"
           export CARGO_TARGET_DIR="$pilot/target" CARGO_NET_OFFLINE=true
-          export SCCACHE_DIR="$pilot/cache" SCCACHE_CACHE_SIZE=4G
-          export SCCACHE_GHA_ENABLED=false
-          unset CARGO_ENCODED_RUSTFLAGS RUSTFLAGS RUSTC_WRAPPER
-          if [[ "$CONDITION" == a-mold ]]; then
-            export RUSTFLAGS="-C linker-features=-lld -C link-arg=-fuse-ld=mold"
-            mold --version | tee "$pilot/measurements/linker.txt"
-            cc -fuse-ld=mold -Wl,--version 2>&1 | tee -a "$pilot/measurements/linker.txt"
-          fi
-          export RUSTC_WRAPPER=sccache
-          export CARGO_BUILD_JOBS=2
+          export SCCACHE_DIR="$pilot/cache" SCCACHE_CONF="$pilot/empty-sccache.toml"
+          export SCCACHE_SERVER_PORT=42557
+          unset CARGO_ENCODED_RUSTFLAGS CARGO_BUILD_RUSTFLAGS RUSTFLAGS \
+            CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER \
+            SCCACHE_MULTILEVEL_CHAIN
+          export RUSTC_WRAPPER=sccache CARGO_BUILD_JOBS=2
           test ! -e "$CARGO_TARGET_DIR"
           test ! -e "$SCCACHE_DIR"
-          # Dedicated port avoids a daemon potentially started by setup actions.
-          export SCCACHE_SERVER_PORT=42557
+          : > "$SCCACHE_CONF"
+          case "$PILOT_PHASE:$SCCACHE_GHA_RW_MODE" in
+            seed:READ_WRITE|verify:READ_ONLY) ;;
+            *) echo "::error::Unexpected cache phase or mode"; exit 2 ;;
+          esac
           sccache --start-server
           trap 'sccache --stop-server >/dev/null 2>&1 || true' EXIT
+          sccache --zero-stats
+          sccache --show-stats --stats-format=json > "$pilot/measurements/before-sccache.json"
+          node -e '
+            const {cache_location, stats, effective_cache_mode} = require(process.argv[1]);
+            const expectedMode = process.argv[2] === "seed" ? "ReadWrite" : "ReadOnly";
+            if (!/^ghac(?:,|$)/i.test(cache_location) || stats.compile_requests !== 0 ||
+                effective_cache_mode !== expectedMode) {
+              console.error("Expected the scoped GitHub cache backend, correct mode, and no previous compiler requests");
+              process.exit(1);
+            }' "$pilot/measurements/before-sccache.json" "$PILOT_PHASE"
           {
             git rev-parse HEAD; sha256sum Cargo.lock; rustc -Vv; rustfmt -V
             cargo -V; node -v; sccache --version; uname -a; nproc; df -h "$RUNNER_TEMP"
-            printf 'condition=%s linker-flags=%s\n' "$CONDITION" "${RUSTFLAGS:-none}"
+            printf 'phase=%s cache-version=%s cache-rw-mode=%s linker-flags=%s\n' \
+              "$PILOT_PHASE" "$SCCACHE_GHA_VERSION" "$SCCACHE_GHA_RW_MODE" "${RUSTFLAGS:-none}"
           } > "$pilot/measurements/environment.txt"
           total="$pilot/measurements/timings.tsv"
-          printf 'condition\trepeat\tstep\tms\texit\n' > "$total"
+          printf 'phase\tstep\tms\texit\n' > "$total"
           measure() {
             local step="$1" started status=0
             shift
             started=$(date +%s%N)
-            "$@" > "$pilot/measurements/$repeat-$step.log" 2>&1 || status=$?
-            printf '%s\t%s\t%s\t%s\t%s\n' "$CONDITION" "$repeat" "$step" \
+            "$@" > "$pilot/measurements/$step.log" 2>&1 || status=$?
+            printf '%s\t%s\t%s\t%s\n' "$PILOT_PHASE" "$step" \
               "$(( ($(date +%s%N) - started) / 1000000 ))" "$status" | tee -a "$total"
-            if (( status != 0 )); then tail -n 30 "$pilot/measurements/$repeat-$step.log"; fi
+            if (( status != 0 )); then tail -n 30 "$pilot/measurements/$step.log"; fi
             return "$status"
           }
-          for repeat in cold warm-1 warm-2 warm-3; do
-            # Delete only this workflow's disposable, runner-local target.
-            if [[ -d "$CARGO_TARGET_DIR" ]]; then
-              [[ "$CARGO_TARGET_DIR" == "$RUNNER_TEMP/synvelis-pr-gate/target" && ! -L "$CARGO_TARGET_DIR" ]]
-              find "$CARGO_TARGET_DIR" -mindepth 1 -delete
-            fi
-            test ! -d "$CARGO_TARGET_DIR" || test -z "$(find "$CARGO_TARGET_DIR" -mindepth 1 -print -quit)"
-            sccache --zero-stats
-            failed=0
-            measure fmt node tools/cargo-fmt-batched.mjs --check || failed=1
-            if (( failed == 0 )); then
-              measure clippy cargo clippy --locked --workspace --all-targets \
-                --features synvelis-app/native --profile ci -- -D warnings || failed=1
-            fi
-            if (( failed == 0 )) && [[ "$CONDITION" != b ]]; then
-              measure link cargo build --locked -p synvelis-app --features native \
-                --bin synvelis-native --profile ci || failed=1
-              if (( failed == 0 )); then
-                binary="$CARGO_TARGET_DIR/ci/synvelis-native"
-                test -x "$binary" || failed=1
-                if (( failed == 0 )); then
-                  file "$binary" | tee "$pilot/measurements/$repeat-binary.txt"
-                  readelf --string-dump=.comment "$binary" >> "$pilot/measurements/$repeat-binary.txt"
-                  if [[ "$CONDITION" == a-mold ]]; then
-                    grep -qi -F 'mold' "$pilot/measurements/$repeat-binary.txt" || failed=1
-                  fi
-                fi
-              fi
-            fi
-            sccache --show-stats | tee "$pilot/measurements/$repeat-sccache.txt"
-            sccache --show-stats --stats-format=json > "$pilot/measurements/$repeat-sccache.json"
-            if (( failed != 0 )); then exit 1; fi
-            if [[ "$repeat" != cold ]]; then
-              node -e '
-                const counts = require(process.argv[1]).stats.cache_hits.counts;
-                if (!counts || Object.values(counts).reduce((sum, n) => sum + n, 0) < 1) {
-                  console.error("Invalid warm trial: no observed sccache hits");
-                  process.exit(1);
-                }' "$pilot/measurements/$repeat-sccache.json"
-            fi
-            git diff --exit-code
-          done
-      - name: Retain benchmark logs even on failure
+          measure fmt node tools/cargo-fmt-batched.mjs --check
+          measure clippy cargo clippy --locked --workspace --all-targets \
+            --features synvelis-app/native --profile ci -- -D warnings
+          sccache --show-stats --stats-format=json > "$pilot/measurements/after-clippy-sccache.json"
+          measure link cargo build --locked -p synvelis-app --features native \
+            --bin synvelis-native --profile ci
+          binary="$CARGO_TARGET_DIR/ci/synvelis-native"
+          test -x "$binary"
+          file "$binary" | tee "$pilot/measurements/binary.txt"
+          readelf --string-dump=.comment "$binary" >> "$pilot/measurements/binary.txt"
+          grep -Eq 'Linker: LLD([[:space:]]|$)' "$pilot/measurements/binary.txt"
+          sccache --show-stats | tee "$pilot/measurements/final-sccache.txt"
+          sccache --show-stats --stats-format=json > "$pilot/measurements/final-sccache.json"
+          node -e '
+            const after = require(process.argv[1]);
+            const final = require(process.argv[2]);
+            const phase = process.argv[3];
+            const n = c => Object.values(c.counts).reduce((sum, x) => sum + x, 0);
+            const expectedMode = phase === "seed" ? "ReadWrite" : "ReadOnly";
+            const ok = result => /^ghac(?:,|$)/i.test(result.cache_location) &&
+              result.effective_cache_mode === expectedMode &&
+              result.stats.cache_timeouts === 0 && result.stats.cache_read_errors === 0 &&
+              result.stats.cache_write_errors === 0 && n(result.stats.cache_errors) === 0;
+            const pass = ok(after) && ok(final) && (phase === "seed"
+              ? n(after.stats.cache_misses) > 0 && final.stats.cache_writes > 0
+              : (after.stats.cache_hits.counts.Rust ?? 0) > 0 && final.stats.cache_writes === 0);
+            const result = {phase, passed: pass,
+              clippyHits: n(after.stats.cache_hits), clippyMisses: n(after.stats.cache_misses),
+              clippyRustHits: after.stats.cache_hits.counts.Rust ?? 0,
+              cacheMode: final.effective_cache_mode,
+              hits: n(final.stats.cache_hits), misses: n(final.stats.cache_misses),
+              writes: final.stats.cache_writes, requests: final.stats.compile_requests };
+            console.log(JSON.stringify(result));
+            if (!pass) process.exit(1);
+          ' "$pilot/measurements/after-clippy-sccache.json" "$pilot/measurements/final-sccache.json" \
+            "$PILOT_PHASE" | tee "$pilot/measurements/cache-proof.json"
+          git diff --exit-code
+      - name: Retain measurements even on failure where available
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: synvelis-pr-gate-pilot-${{ inputs.condition }}
+          name: synvelis-pr-gate-pilot-${{ inputs.phase }}
           path: ${{ runner.temp }}/synvelis-pr-gate/measurements/
           if-no-files-found: warn
           retention-days: 7
+  verify:
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'scarecrow173/synvelis' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor == 'scarecrow173' && github.triggering_actor == 'scarecrow173' &&
+      inputs.phase == 'verify'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      # sccache itself is read-only; the workflow checks its effective mode and zero writes.
+      SCCACHE_GHA_RW_MODE: READ_ONLY
+    steps: *pilot_steps
