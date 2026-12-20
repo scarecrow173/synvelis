@@ -1,4 +1,4 @@
-//! SV-48 acceptance tests — Ruviform `ui/viz` + `ui/binding` headless
+//! SV-48 acceptance tests — visualization and binding headless
 //! contract adopted into the Synvelis DAW view layer (issue #48).
 //!
 //! The headless contract is verified end to end against real session

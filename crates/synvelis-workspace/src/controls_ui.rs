@@ -1,9 +1,7 @@
 //! SV-47 — headless bridge from the Ruviform controls/binding contract
 //! into the Synvelis Mixer, Transport and parameter-editing surfaces.
 //!
-//! Upstream `ui/core` + `ui/components` own the generic gesture
-//! contract (`begin → preview* → commit|cancel`) and `ui/binding` owns
-//! the command lifecycle: an intent is *dispatched*, receipts report
+//! Gestures follow `begin → preview* → commit|cancel`. For commands, an intent is *dispatched*, receipts report
 //! `accepted`/`applied`/`rejected`/`unsupported`, and a value becomes
 //! displayed truth only when a [`StateProjection`] lands. Ids —
 //! `gestureId`, `controlId`, `target`, `originView` — are opaque
@@ -62,7 +60,7 @@ use crate::{
     session::ProjectSession,
 };
 
-// ── wire contract (upstream ui/core + ui/binding vocabulary) ──────────
+// ── wire contract (gesture and binding vocabulary) ──────────
 
 /// Opaque gesture id — consumer-owned in the upstream contract.
 pub type GestureId = String;
@@ -183,7 +181,7 @@ impl IntentKind {
     }
 }
 
-/// A generic command intent — the upstream `ui/binding` `CommandIntent`
+/// A generic command intent — the serialized `CommandIntent`
 /// union, discriminated by `kind`. Produced by controls/bindings,
 /// consumed by [`ControlsUi::dispatch`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
