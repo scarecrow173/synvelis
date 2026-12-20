@@ -49,6 +49,11 @@ jobs:
           restore_cargo_cache: 'false'
           mise_version: '2026.12.13'
 
+      - name: Verify public Ruviform dependency contract
+        uses: scarecrow173/actions/actions/ruviform-dep-access@eef6c516ba96260b43d04e9ddf339a047ac5e86e
+        with:
+          verify_lockfile: 'true'
+
       - name: Set up minimal Linux GPUI build dependencies
         uses: scarecrow173/actions/actions/setup-gpui-linux-deps@2d589051285ec30b35cc06298bc9b81ea36b7d78
         with:
