@@ -1,16 +1,8 @@
 //! Frontend bundle revision compatibility.
 //!
-//! The built frontend ships a manifest (`synvelis-assets.json`,
-//! [`MANIFEST_NAME`]) recording the schema, frontend, host, and IPC
-//! revisions it was built against plus a per-file digest table.
-//! [`check_bundle`] validates that manifest against the running binary:
-//! a mismatch means the bundle was built for a different host/IPC
-//! contract and serving it would violate the wire schema, so startup
-//! stops with an explainable [`AssetError`] instead.
-//!
-//! The frontend's manifest writer (`ui/scripts/write-manifest.mjs`)
-//! derives `host` from the same `Cargo.lock` source [`HOST_REVISION`]
-//! is baked from, so honest builds always agree.
+//! This optional utility validates a caller-supplied asset manifest
+//! against the host revision baked into this binary from Cargo.lock.
+//! The native GPUI product does not build or require a Web bundle.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -75,10 +67,7 @@ pub fn check_bundle(assets: &dyn AssetSource) -> Result<AssetManifest, AssetErro
     let manifest_asset = assets.get(MANIFEST_NAME).ok_or_else(|| {
         AssetError::new(
             AssetErrorKind::MissingManifest,
-            format!(
-                "{MANIFEST_NAME} not found in the asset bundle — build the frontend \
-                 (`mise run build-ui`) before launching"
-            ),
+            format!("{MANIFEST_NAME} not found in the supplied asset bundle"),
         )
     })?;
     let manifest: AssetManifest = serde_json::from_slice(&manifest_asset.bytes).map_err(|e| {
@@ -149,8 +138,7 @@ pub fn check_bundle(assets: &dyn AssetSource) -> Result<AssetManifest, AssetErro
     Ok(manifest)
 }
 
-/// Hex SHA-256 of `bytes` — used by the manifest writer side too
-/// (kept symmetric with `ui/scripts/write-manifest.mjs`).
+/// Hex SHA-256 of `bytes` in an asset manifest.
 #[must_use]
 pub fn sha256_hex(bytes: &[u8]) -> String {
     let digest = Sha256::digest(bytes);

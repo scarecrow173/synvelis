@@ -1,4 +1,4 @@
-//! SV-48 — Ruviform `ui/viz` + `ui/binding` headless contract adopted
+//! SV-48 — visualization and binding contracts adopted
 //! into the Synvelis DAW view layer (issue #48).
 //!
 //! Upstream vocabulary preserved: source ports (`meta`/`query`/
@@ -21,11 +21,9 @@
 //! frame; a producer-side bridge pushes frames into the port on a
 //! non-RT path and the UI never calls into engine code synchronously.
 //!
-//! The TS element (`customElements`) and renderer layers are not
-//! ported: upstream `ui/viz` reference code stays canonical; this
-//! module mirrors the *model + lifecycle* contract headlessly. All
-//! queries are synchronous — the upstream `AbortSignal` collapses to
-//! generation + query-sequence bookkeeping.
+//! This module implements the model and lifecycle, not a renderer.
+//! Queries are synchronous; cancellation is tracked by generation and
+//! query sequence.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex};
@@ -121,7 +119,7 @@ pub fn spectrum_probe_target(probe: &str) -> VizSourceId {
 }
 
 // ---------------------------------------------------------------------------
-// waveform contract (upstream ui/viz WaveformDataSource vocabulary)
+// waveform contract (WaveformDataSource vocabulary)
 // ---------------------------------------------------------------------------
 
 /// Axis unit for waveform queries and spans.
@@ -359,7 +357,7 @@ pub struct SpectrumFrame {
 }
 
 // ---------------------------------------------------------------------------
-// query binding wire (upstream ui/binding ViewportQuery/QueryReply)
+// query binding wire (ViewportQuery/QueryReply)
 // ---------------------------------------------------------------------------
 
 /// `ViewportQuery` — the binding-layer wire form of a waveform query.
@@ -915,7 +913,7 @@ enum Port {
 // fixtures — upstream MemoryWaveformSource / ManualSnapshotSource
 // equivalents. Also usable as real adapters: `MemoryWaveform` bridges
 // `ruviform_viz` (LOD pyramid / bounded on-demand reduction) onto the
-// ui/viz query contract exactly like the upstream bridge sources.
+// visualization query contract.
 // ---------------------------------------------------------------------------
 
 /// A `WaveformSource` sub-range — a clip reading only its source

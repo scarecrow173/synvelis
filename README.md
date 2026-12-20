@@ -116,7 +116,7 @@ mise run setup
 
 `mise run dev-ui` は GPUI 版を起動し、`mise run build-app` は `synvelis-native` をリリースビルドします。どちらも TypeScript のビルドは不要です。
 
-[Rust クレート](crates/)・[UI](ui/)・[開発と検証](POLICIES.md)・[実行タスク](mise.toml) を参照してください。
+[Rust クレート](crates/)・[ネイティブUI](crates/synvelis-app/src/bin/synvelis-native.rs)・[開発と検証](POLICIES.md)・[実行タスク](mise.toml) を参照してください。
 
 ## License and name
 

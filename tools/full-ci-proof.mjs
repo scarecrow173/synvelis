@@ -1,8 +1,9 @@
-// Current Full CI checks 12 real lanes. The checkout step is versioned
+// Current Full CI checks 9 native/dependency lanes. The checkout step is versioned
 // so a partial rerun cannot combine different historical job contracts.
-export const CHECKOUT_STEP = "Verify actual checkout SHA (v2)";
+export const CHECKOUT_STEP = "Verify actual checkout SHA (v3)";
+const V2_CHECKOUT_STEP = "Verify actual checkout SHA (v2)";
 const PREVIOUS_CHECKOUT_STEP = "Verify actual checkout SHA (v1)";
-export const FULL_CI_JOBS = Object.freeze([
+export const V2_JOBS = Object.freeze([
   "verify (ubuntu-latest)", "verify (windows-latest)", "verify-macos",
   "rt-verify",
   "gw10-verify (ubuntu-latest)", "gw10-verify (windows-latest)", "gw10-verify-macos",
@@ -10,18 +11,21 @@ export const FULL_CI_JOBS = Object.freeze([
   "ui-verify (ubuntu-latest)", "ui-verify (windows-latest)", "ui-verify-macos",
   "dep-guard",
 ]);
-const EVIDENCE_JOBS = [...FULL_CI_JOBS, "evidence"];
+export const FULL_CI_JOBS = Object.freeze(V2_JOBS.filter((name) => !name.startsWith("ui-verify")));
+const EVIDENCE_JOBS = [...V2_JOBS, "evidence"];
 const SUMMARY_JOBS = [...EVIDENCE_JOBS, "ci-summary"];
 
 function profile(jobs) {
   const names = new Set(jobs.map((job) => job.name));
   const hasStep = (name) => jobs.some((job) => job.steps.some((step) => step?.name === name));
   const v1 = hasStep(PREVIOUS_CHECKOUT_STEP);
-  const v2 = hasStep(CHECKOUT_STEP);
+  const v2 = hasStep(V2_CHECKOUT_STEP);
+  const v3 = hasStep(CHECKOUT_STEP);
   const summary = names.has("ci-summary");
   const evidence = names.has("evidence");
-  if ((v2 && (v1 || summary || evidence)) || (v1 && summary)) return "mixed";
-  if (v2) return "current";
+  if ((v3 && (v2 || v1 || summary || evidence)) || (v2 && (v1 || summary || evidence)) || (v1 && summary)) return "mixed";
+  if (v3) return "current";
+  if (v2) return "v2";
   if (summary) return "summary";
   if (v1 || (evidence && names.size > 1 && [...names].every((name) => EVIDENCE_JOBS.includes(name)))) return "evidence";
   // A v2 job may not reach checkout, and a historical rerun may leave
@@ -31,6 +35,7 @@ function profile(jobs) {
 }
 
 function requiredJobs(profile) {
+  if (profile === "v2") return V2_JOBS;
   if (profile === "summary") return SUMMARY_JOBS;
   if (profile === "evidence") return EVIDENCE_JOBS;
   return FULL_CI_JOBS;
@@ -138,7 +143,7 @@ export function assessFullCiRun(run, rows) {
   if (!["success", "failure"].includes(run.conclusion)) {
     return result("unverified", ["not a successful or failed terminal Full CI run"]);
   }
-  const era = profile(jobs);
+  const era = profile(rows);
   if (era === "mixed") {
     return result("failure", ["mixed Full CI job or checkout-proof generations"]);
   }
@@ -150,7 +155,7 @@ export function assessFullCiRun(run, rows) {
     // Historical aggregate failures are not failed product verification.
     // Native leg failures are still actionable, and a complete historical
     // green is only a boundary for suppressing already-resolved history.
-    const reasons = jobs.filter((job) => FULL_CI_JOBS.includes(job.name) &&
+    const reasons = jobs.filter((job) => V2_JOBS.includes(job.name) &&
       (stepFailed(job) || negative.has(job.conclusion)))
       .map((job) => job.name + ": " + (stepFailed(job) ? "step failure" : job.conclusion));
     if (reasons.length) return result("failure", reasons, true);
@@ -161,12 +166,13 @@ export function assessFullCiRun(run, rows) {
           return job?.conclusion === "success" && !stepFailed(job) &&
             (era === "summary" || checkoutPassed(job, PREVIOUS_CHECKOUT_STEP));
         })) {
-      return result("legacy-success", ["historical " + era + " workflow, not current 12-lane proof"], true);
+      return result("legacy-success", ["historical " + era + " workflow, not current Full CI proof"], true);
     }
     return result("unverified", ["historical " + era + " workflow lacks complete success evidence"], true);
   }
   const reasons = [];
-  for (const name of FULL_CI_JOBS) {
+  const required = requiredJobs(era);
+  for (const name of required) {
     const job = latest.get(name);
     if (job == null) {
       reasons.push(name + ": required lane missing");
@@ -176,12 +182,12 @@ export function assessFullCiRun(run, rows) {
       reasons.push(name + ": " + (job.conclusion === "success" ? "step failure" : job.conclusion));
       continue;
     }
-    if (!checkoutPassed(job, CHECKOUT_STEP)) {
+    if (!checkoutPassed(job, era === "v2" ? V2_CHECKOUT_STEP : CHECKOUT_STEP)) {
       reasons.push(name + ": successful checkout proof missing");
     }
   }
   for (const job of jobs) {
-    if (!FULL_CI_JOBS.includes(job.name)) reasons.push(job.name + ": unexpected Full CI lane");
+    if (!required.includes(job.name)) reasons.push(job.name + ": unexpected Full CI lane");
   }
   if (reasons.length) return result("failure", reasons);
   return run.conclusion === "success" ? result("verified", []) :

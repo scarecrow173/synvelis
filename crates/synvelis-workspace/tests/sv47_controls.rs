@@ -1,7 +1,7 @@
 //! SV-47 acceptance tests — Ruviform controls/binding contract
 //! adopted into Synvelis Mixer / Transport / parameter surfaces.
 //!
-//! The headless contract (`ui/core` gesture model + `ui/binding`
+//! The headless contract (gesture model + binding
 //! command lifecycle) is verified end to end against the real session
 //! semantics: intents dispatch onto `ProjectSession`, receipts report
 //! the command result, and only landed projections are truth —
