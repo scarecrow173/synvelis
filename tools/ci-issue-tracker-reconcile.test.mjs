@@ -189,11 +189,25 @@ test("PR fast check is independent, trusted-only, read-only and runs the product
   assert.match(fast, /^  group: pr-fast-check-\$\{\{ github\.event\.pull_request\.number \}\}\n  cancel-in-progress: true$/m);
   assert.match(fast, /^  linux:\n    if: >-\n      github\.event\.pull_request\.head\.repo\.full_name == github\.repository &&\n      github\.event\.pull_request\.draft == false &&\n      vars\.PR_FAST_CHECK_DISABLED != '1'\n    runs-on: ubuntu-24\.04\n    timeout-minutes: 25$/m);
   const pinnedActions = [...fast.matchAll(/^        uses: ([^@]+)@([0-9a-f]{40})(?: #.*)?$/gm)].map(m => m[1]);
-  assert.deepEqual(pinnedActions, ["actions/checkout", "jdx/mise-action", "actions/github-script"]);
+  assert.deepEqual(pinnedActions, [
+    "actions/checkout", "jdx/mise-action", "scarecrow173/actions/actions/setup-gpui-linux-deps",
+    "actions/github-script",
+  ]);
   assert.equal([...fast.matchAll(/^[ \t]+uses:/gm)].length, pinnedActions.length);
   assert.match(fast, /^          ref: \$\{\{ github\.sha \}\}\n          persist-credentials: false\n          lfs: false$/m);
   assert.match(fast, /git rev-parse HEAD\)" = "\$MERGE_SHA"/);
   assert.match(fast, /^          cache: false$/m);
+  assert.match(fast, /^  MISE_ENABLE_TOOLS: rust,node$/m);
+  assert.match(fast, /^          profile: minimal-build$/m);
+  assert.match(fast, /run: sudo apt-get .*Dir::Etc::sourceparts=- install --yes --no-install-recommends libasound2-dev/);
+  assert.match(fast, /^          MISE_ENABLE_TOOLS: sccache$/m);
+  assert.match(fast, /^          mise install --locked sccache$/m);
+  assert.doesNotMatch(fast, /github\.com\/mozilla\/sccache\/releases\/download|\bSCCACHE_CACHE_SIZE\s*:/);
+  const ciTools = readFileSync(join(ROOT, "mise.ci.toml"), "utf8");
+  const ciLock = readFileSync(join(ROOT, "mise.ci.lock"), "utf8");
+  assert.equal(ciTools.trimEnd(), '[tools]\nsccache = "0.20.1"');
+  assert.match(ciLock, /^backend = "aqua:mozilla\/sccache"$/m);
+  assert.match(ciLock, /^\[tools\.sccache\."platforms\.linux-x64"\]\nchecksum = "sha256:[0-9a-f]{64}"$/m);
   assert.match(fast, /remote\.SCCACHE_GHA_RW_MODE = 'READ_ONLY';/);
   assert.match(fast, /s\.stats\.cache_writes !== 0/);
   assert.doesNotMatch(fast, /exportVariable\(['"]ACTIONS_(?:RUNTIME_TOKEN|RESULTS_URL)/);
