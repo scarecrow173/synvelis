@@ -101,7 +101,7 @@ fn metering_on_dithered_final_samples_is_partition_invariant_with_tail() {
         ..DeliveryRecipe::default()
     };
     let run = |r: &synvelis_render::ExportRequest, p| {
-        export_delivery_qc(&f.1, r, recipe, p, &ExportJob::new())
+        export_delivery_qc(&f.1, r, recipe.clone(), p, &ExportJob::new())
     };
     let p = policy(QcMode::RequirePass);
     let first = run(&req, p);

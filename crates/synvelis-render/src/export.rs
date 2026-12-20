@@ -534,7 +534,7 @@ fn decode_latency(
 }
 
 enum Target {
-    Master(OutputSetup),
+    Master(Box<OutputSetup>),
     Stems(stems::Targets),
     Bounce(bounce::TargetTap),
 }
@@ -564,7 +564,7 @@ fn run(
         request,
         event_programs,
         plugin_state_evidence,
-        Target::Master(setup.into()),
+        Target::Master(Box::new(setup.into())),
         job,
         host,
     )? {
@@ -588,14 +588,17 @@ fn dispatch(
         Target::Master(setup) => setup
             .delivery
             .as_ref()
-            .map_or_else(DeliveryRecipe::default, |d| d.recipe),
+            .map_or_else(DeliveryRecipe::default, |d| d.recipe.clone()),
         Target::Stems(_) | Target::Bounce(_) => DeliveryRecipe::default(),
     };
-    let options = recipe.broadcast.options();
+    let options = recipe
+        .broadcast
+        .options()
+        .map_err(|e| failed(ExportStage::Preflight, e))?;
     if matches!(&mode, Target::Bounce(_)) {
         preflight_detached(snapshot, request)
     } else {
-        preflight_delivery(snapshot, request, plugin_state_evidence.as_ref(), recipe)
+        preflight_delivery(snapshot, request, plugin_state_evidence.as_ref(), &recipe)
     }
     .map_err(|e| failed(ExportStage::Preflight, e))?;
 
@@ -1365,11 +1368,8 @@ fn dispatch(
     }
 
     let armed_tail = match &mode {
-        Target::Master(OutputSetup {
-            tail_gate: Some(gate),
-            authored_hold: false,
-            ..
-        }) => {
+        Target::Master(setup) if setup.tail_gate.is_some() && !setup.authored_hold => {
+            let gate = setup.tail_gate.as_ref().expect("checked above");
             let refuse = |error| failed(ExportStage::Preflight, ExportError::L1Tail(error));
             let [(processor, _, _, Some(handle), Some(attestation))] = held.as_slice() else {
                 return Err(refuse(L1TailExportError::UnsupportedShape));
@@ -1406,7 +1406,7 @@ fn dispatch(
     let OutputSetup {
         hooks, delivery, ..
     } = match mode {
-        Target::Master(setup) => setup,
+        Target::Master(setup) => *setup,
         Target::Stems(set) => {
             return stems::deliver(set, prepared, &spec, &tap_ports, request, job)
                 .map(Completed::Stems);

@@ -2,7 +2,9 @@
 //! only a verified, published output has delivery evidence.
 use crate::{ExportOutcome, ExportRequest, PreflightError, RecipeKey};
 use ruviform_audio_core::{ChannelLayout, SampleFormat, SampleRate};
-use ruviform_io_wav::{BextTimeReference, WavOutputSpec, WavSizePlan, WavWriteOptions, plan_wav};
+use ruviform_io_wav::{
+    BextMetadata, BextTimeReference, WavOutputSpec, WavSizePlan, WavWriteOptions, plan_wav,
+};
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 use std::sync::{Arc, Mutex};
@@ -25,27 +27,119 @@ pub enum Container {
     Rf64,
 }
 
-/// Time-only v0 bext. No unapproved metadata, file names or machine identity.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// Caller-approved non-time broadcast metadata. Every field is explicit;
+/// Synvelis never infers personal information, dates, file names or machine
+/// identity. Values are validated by Ruviform's fail-closed `BextMetadata`
+/// boundary before any output is staged.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ApprovedFields {
+    /// BWF description, at most 256 printable ASCII bytes.
+    pub description: Option<String>,
+    /// BWF originator, at most 32 printable ASCII bytes.
+    pub originator: Option<String>,
+    /// BWF originator reference, at most 32 printable ASCII bytes.
+    pub originator_reference: Option<String>,
+    /// BWF origination date in `YYYY-MM-DD` form.
+    pub origination_date: Option<String>,
+    /// BWF origination time in `HH:MM:SS` form.
+    pub origination_time: Option<String>,
+    /// Complete opaque 64-byte UMID.
+    pub umid: Option<Vec<u8>>,
+    /// Printable ASCII coding history; CR, LF and tab are the only controls.
+    pub coding_history: Option<String>,
+}
+
+fn metadata_field(
+    result: Result<BextMetadata, ruviform_media_io::Error>,
+    field: &str,
+) -> Result<BextMetadata, PreflightError> {
+    result.map_err(|e| PreflightError::InvalidBroadcastMetadata {
+        detail: format!("{field} is not embeddable BWF metadata: {e}"),
+    })
+}
+
+impl ApprovedFields {
+    fn apply_to(&self, mut metadata: BextMetadata) -> Result<BextMetadata, PreflightError> {
+        if let Some(value) = &self.description {
+            metadata = metadata_field(metadata.with_description(value), "description")?;
+        }
+        if let Some(value) = &self.originator {
+            metadata = metadata_field(metadata.with_originator(value), "originator")?;
+        }
+        if let Some(value) = &self.originator_reference {
+            metadata = metadata_field(
+                metadata.with_originator_reference(value),
+                "originator_reference",
+            )?;
+        }
+        if let Some(value) = &self.origination_date {
+            metadata = metadata_field(metadata.with_origination_date(value), "origination_date")?;
+        }
+        if let Some(value) = &self.origination_time {
+            metadata = metadata_field(metadata.with_origination_time(value), "origination_time")?;
+        }
+        if let Some(value) = &self.umid {
+            let umid: [u8; 64] = value.as_slice().try_into().map_err(|_| {
+                PreflightError::InvalidBroadcastMetadata {
+                    detail: format!("umid is {} bytes, not 64", value.len()),
+                }
+            })?;
+            metadata = metadata.with_umid(umid);
+        }
+        if let Some(value) = &self.coding_history {
+            metadata = metadata_field(metadata.with_coding_history(value), "coding_history")?;
+        }
+        Ok(metadata)
+    }
+}
+
+/// Explicit broadcast timing and approved metadata. No unapproved metadata,
+/// file names or machine identity.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BroadcastOptions {
     /// Requested dialect.
     pub container: Container,
-    /// First sample since midnight, strictly less than one day at output rate.
+    /// First output sample's offset from the origin in sample frames. The wire
+    /// field is unsigned 64-bit; it is neither a byte position nor seconds.
     pub time_reference: Option<u64>,
+    /// Approved non-time BWF fields. Because bext always carries a time
+    /// reference, supplying fields without `time_reference` is rejected rather
+    /// than inventing zero.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<ApprovedFields>,
 }
 
 impl BroadcastOptions {
-    pub(crate) fn options(self) -> WavWriteOptions {
+    fn bext_metadata(&self) -> Result<Option<BextMetadata>, PreflightError> {
+        let Some(reference) = self.time_reference else {
+            return if self.metadata.is_some() {
+                Err(PreflightError::InvalidBroadcastMetadata {
+                    detail: "approved metadata requires an explicit time_reference".into(),
+                })
+            } else {
+                Ok(None)
+            };
+        };
+        let metadata = BextMetadata::new(BextTimeReference {
+            samples_since_midnight: reference,
+        });
+        match &self.metadata {
+            None => Ok(Some(metadata)),
+            Some(fields) => fields.apply_to(metadata).map(Some),
+        }
+    }
+
+    pub(crate) fn options(&self) -> Result<WavWriteOptions, PreflightError> {
         let options = match self.container {
             Container::Classic => WavWriteOptions::classic(),
             Container::Rf64 => WavWriteOptions::rf64(),
         };
-        self.time_reference.map_or(options, |n| {
-            options.with_bext_time_reference(BextTimeReference {
-                samples_since_midnight: n,
-            })
-        })
+        match self.bext_metadata()? {
+            None => Ok(options),
+            Some(metadata) => Ok(options.with_bext_metadata(metadata)),
+        }
     }
 }
 
@@ -64,7 +158,7 @@ pub enum DeliveryQuantization {
 }
 
 /// Companion to an existing `ExportRequest`, not a change to its literal shape.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DeliveryRecipe {
     /// Container selection.
@@ -77,7 +171,7 @@ impl DeliveryRecipe {
     /// Domain-separated delivery key given an existing resolved processing key.
     /// Explicit integer encoding never depends on serde's map ordering.
     #[must_use]
-    pub fn key(self, processing: RecipeKey) -> RecipeKey {
+    pub fn key(&self, processing: RecipeKey) -> RecipeKey {
         let mut bytes = b"synvelis/delivery/v1\0".to_vec();
         bytes.extend_from_slice(processing.digest().as_bytes());
         bytes.push(u8::from(self.broadcast.container == Container::Rf64));
@@ -96,6 +190,27 @@ impl DeliveryRecipe {
                 bytes.extend_from_slice(&seed.to_le_bytes());
             }
         }
+        if let Some(metadata) = &self.broadcast.metadata {
+            fn text(bytes: &mut Vec<u8>, value: Option<&str>) {
+                bytes.push(u8::from(value.is_some()));
+                if let Some(value) = value {
+                    bytes.extend_from_slice(&(value.len() as u64).to_le_bytes());
+                    bytes.extend_from_slice(value.as_bytes());
+                }
+            }
+            bytes.extend_from_slice(b"metadata/v1\0");
+            text(&mut bytes, metadata.description.as_deref());
+            text(&mut bytes, metadata.originator.as_deref());
+            text(&mut bytes, metadata.originator_reference.as_deref());
+            text(&mut bytes, metadata.origination_date.as_deref());
+            text(&mut bytes, metadata.origination_time.as_deref());
+            bytes.push(u8::from(metadata.umid.is_some()));
+            if let Some(umid) = &metadata.umid {
+                bytes.extend_from_slice(&(umid.len() as u64).to_le_bytes());
+                bytes.extend_from_slice(umid);
+            }
+            text(&mut bytes, metadata.coding_history.as_deref());
+        }
         RecipeKey(ContentDigest::sha256(&bytes))
     }
 
@@ -104,7 +219,7 @@ impl DeliveryRecipe {
     /// # Errors
     /// Unknown tail, empty/inverted range, invalid profile, overflow, or
     /// insufficient container capacity. No staging or destination mutation.
-    pub fn plan(self, request: &ExportRequest) -> Result<WavSizePlan, PreflightError> {
+    pub fn plan(&self, request: &ExportRequest) -> Result<WavSizePlan, PreflightError> {
         let fail = |detail: &str| PreflightError::InsufficientCapability {
             detail: detail.to_owned(),
         };
@@ -133,7 +248,7 @@ impl DeliveryRecipe {
             sample_format: request.wire_format,
         }
         .stream_info();
-        plan_wav(&stream, frames, &self.broadcast.options())
+        plan_wav(&stream, frames, &self.broadcast.options()?)
             .map_err(|e| fail(&format!("WAV delivery profile or RIFF size rejected: {e}")))
     }
 }
@@ -184,9 +299,10 @@ impl Delivery {
         recipe: DeliveryRecipe,
         request: &ExportRequest,
     ) -> Result<Self, PreflightError> {
+        let plan = recipe.plan(request)?;
         Ok(Self {
             recipe,
-            plan: recipe.plan(request)?,
+            plan,
             qc: None,
             format: request.wire_format,
             state: Arc::default(),

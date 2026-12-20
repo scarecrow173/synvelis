@@ -214,6 +214,7 @@ fn run(boundary: u64) {
         broadcast: BroadcastOptions {
             container: Container::Rf64,
             time_reference: Some(TIME_REFERENCE),
+            ..BroadcastOptions::default()
         },
         ..DeliveryRecipe::default()
     };
