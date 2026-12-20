@@ -98,6 +98,31 @@ jobs:
           install: false
           cache_save: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
 
+      - name: Restore exact locked Mise download archives
+        id: mise-cas-restore
+        if: matrix.os == 'ubuntu-latest'
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/synvelis-mise-cache/downloads-cas
+          key: synvelis-mise-downloads-v1-${{ runner.os }}-${{ runner.arch }}-${{ vars.CI_SCCACHE_DISABLE == '1' && 'node' || 'node-sccache' }}-${{ hashFiles('mise.toml', 'mise.lock', 'mise.ci.toml', 'mise.ci.lock') }}
+      - name: Discard a nonexact Mise archive restore
+        if: matrix.os == 'ubuntu-latest' && (steps.mise-cas-restore.outputs.cache-hit != 'true' || steps.mise-cas-restore.outputs.cache-matched-key != steps.mise-cas-restore.outputs.cache-primary-key)
+        shell: bash
+        run: rm -rf -- "$RUNNER_TEMP/synvelis-mise-cache/downloads-cas"
+
+      - name: Install locked Linux Node before the remaining tools
+        id: mise-linux-node
+        if: matrix.os == 'ubuntu-latest'
+        env:
+          MISE_CACHE_DIR: ${{ runner.temp }}/synvelis-mise-cache
+          MISE_ARCHIVE_CACHE_HIT: ${{ steps.mise-cas-restore.outputs.cache-hit == 'true' && steps.mise-cas-restore.outputs.cache-matched-key == steps.mise-cas-restore.outputs.cache-primary-key }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mise trust
+          bash tools/install-mise-cached-tool.sh node
+
       - name: Restore CI-required tools from mise.lock
         shell: bash
         run: |
@@ -126,8 +151,24 @@ jobs:
       # `run` steps — the github-script step re-exports them plus
       # RUSTC_WRAPPER/SCCACHE_* via GITHUB_ENV. Kill switch: repo variable
       # CI_SCCACHE_DISABLE=1 or any non-main dispatch keeps this compiler cache off.
+      - name: Install locked Linux sccache for the main compiler cache
+        id: mise-linux-sccache
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && vars.CI_SCCACHE_DISABLE != '1' && matrix.os == 'ubuntu-latest'
+        continue-on-error: true
+        env:
+          MISE_CACHE_DIR: ${{ runner.temp }}/synvelis-mise-cache
+          MISE_ARCHIVE_CACHE_HIT: ${{ steps.mise-cas-restore.outputs.cache-hit == 'true' && steps.mise-cas-restore.outputs.cache-matched-key == steps.mise-cas-restore.outputs.cache-primary-key }}
+          MISE_ENABLE_TOOLS: sccache
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash tools/install-mise-cached-tool.sh sccache
+          sccache_bin="$(mise which sccache)"
+          "$sccache_bin" --version
+          printf 'CI_SCCACHE_BIN=%s\n' "$sccache_bin" >> "$GITHUB_ENV"
+
       - name: Set up sccache
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && vars.CI_SCCACHE_DISABLE != '1'
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && vars.CI_SCCACHE_DISABLE != '1' && (matrix.os != 'ubuntu-latest' || steps.mise-linux-sccache.outcome != 'success')
         uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
         with:
           version: "v0.20.1"
@@ -146,8 +187,12 @@ jobs:
             if (gha) {
               core.exportVariable('SCCACHE_GHA_VERSION', `synvelis-v1-${process.env.RUNNER_OS || 'unknown'}`);
               core.exportVariable('SCCACHE_GHA_RW_MODE', 'READ_WRITE');
+              core.exportVariable('ACTIONS_CACHE_SERVICE_V2', 'on');
             }
-            core.exportVariable('RUSTC_WRAPPER', 'sccache');
+            const binary = process.env.RUNNER_OS === 'Linux'
+              ? (process.env.CI_SCCACHE_BIN || process.env.SCCACHE_PATH)
+              : '';
+            core.exportVariable('RUSTC_WRAPPER', binary || 'sccache');
             core.info(`sccache GHA backend: ${gha ? 'enabled' : 'disabled (cache credentials absent)'}`);
 
       - name: Verify sccache environment
@@ -155,13 +200,37 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          command -v sccache
-          sccache --version
+          command -v "$RUSTC_WRAPPER"
+          "$RUSTC_WRAPPER" --version
           echo "RUSTC_WRAPPER=$RUSTC_WRAPPER"
           echo "SCCACHE_GHA_ENABLED=$SCCACHE_GHA_ENABLED"
           echo "SCCACHE_GHA_VERSION=${SCCACHE_GHA_VERSION:-not configured}"
           if [ -n "${ACTIONS_RESULTS_URL:-}" ]; then echo "ACTIONS_RESULTS_URL: set"; else echo "::warning::ACTIONS_RESULTS_URL missing — sccache GHA backend disabled (local disk fallback)"; fi
           if [ -n "${ACTIONS_RUNTIME_TOKEN:-}" ]; then echo "ACTIONS_RUNTIME_TOKEN: set"; else echo "::warning::ACTIONS_RUNTIME_TOKEN missing — sccache GHA backend disabled (local disk fallback)"; fi
+
+      - name: Verify the primary Linux Mise archive seed
+        id: mise-cas-verify
+        if: >-
+          github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+          matrix.os == 'ubuntu-latest' && steps.mise-cas-restore.outputs.cache-hit != 'true' &&
+          steps.mise-linux-node.outcome == 'success' &&
+          (vars.CI_SCCACHE_DISABLE == '1' || steps.mise-linux-sccache.outcome == 'success')
+        continue-on-error: true
+        env:
+          MISE_CAS_PATH: ${{ runner.temp }}/synvelis-mise-cache/downloads-cas
+          MISE_CAS_TOOLSET: ${{ vars.CI_SCCACHE_DISABLE == '1' && 'node' || 'node-sccache' }}
+        run: python3 tools/check-mise-download-archives.py "$MISE_CAS_PATH" "$MISE_CAS_TOOLSET"
+
+      - name: Save verified Mise archives in the main cache
+        if: >-
+          github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+          matrix.os == 'ubuntu-latest' && steps.mise-cas-restore.outputs.cache-hit != 'true' &&
+          steps.mise-cas-verify.outcome == 'success'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/synvelis-mise-cache/downloads-cas
+          key: synvelis-mise-downloads-v1-${{ runner.os }}-${{ runner.arch }}-${{ vars.CI_SCCACHE_DISABLE == '1' && 'node' || 'node-sccache' }}-${{ hashFiles('mise.toml', 'mise.lock', 'mise.ci.toml', 'mise.ci.lock') }}
 
       - name: Check config files with prek
         if: matrix.os == 'ubuntu-latest'
@@ -424,7 +493,7 @@ jobs:
       - name: sccache statistics
         if: always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && vars.CI_SCCACHE_DISABLE != '1'
         shell: bash
-        run: sccache --show-stats || true
+        run: '"${RUSTC_WRAPPER:-sccache}" --show-stats || true'
 
       - name: Record lane evidence
         if: always()
