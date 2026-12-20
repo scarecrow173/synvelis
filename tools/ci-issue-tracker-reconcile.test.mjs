@@ -2,7 +2,7 @@
 // Run: mise run test-ci-tracker-entry
 
 import { test } from "node:test";
-import { CHECKOUT_STEP, FULL_CI_JOBS, V2_JOBS } from "./full-ci-proof.mjs";
+import { CHECKOUT_STEP, FULL_CI_JOBS, V2_JOBS, V4_CHECKOUT_STEP, V4_DEP_STEPS, V4_JOBS } from "./full-ci-proof.mjs";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -103,9 +103,18 @@ test("one shared action owns all writes and consumes trusted configuration", () 
   const profile = JSON.parse(step.match(/^          profile: >-\n            (.+)$/m)[1]);
   assert.equal(profile.workflowFile, "ci.yml");
   assert.equal(profile.checkoutStep, CHECKOUT_STEP);
-  assert.deepEqual(profile.requiredJobs, FULL_CI_JOBS);
-  const [current, v2, summary, evidence] = profile.generations.eras;
-  assert.deepEqual([current.id, v2.id, summary.id, evidence.id], ["current", "v2", "summary", "evidence"]);
+  // Shared proof starts from the job floor common to all close-authorizing layouts.
+  // The selected or unmarked v3 era still requires every v3 job.
+  assert.deepEqual(profile.requiredJobs, V4_JOBS);
+  const [v4, current, v2, summary, evidence] = profile.generations.eras;
+  assert.deepEqual([v4.id, current.id, v2.id, summary.id, evidence.id], ["v4", "current", "v2", "summary", "evidence"]);
+  assert.deepEqual(v4.requiredJobs, V4_JOBS);
+  assert.deepEqual(v4.markers, [
+    ...V4_JOBS.map(job => ({job, step: V4_CHECKOUT_STEP})),
+    ...V4_DEP_STEPS.map(step => ({job: "verify (ubuntu-latest)", step})),
+  ]);
+  assert.deepEqual(v4.anyOf, [{ allOf: ["v4"] }]);
+  assert.equal(profile.generations.unmarked, "current");
   assert.deepEqual(current.requiredJobs, FULL_CI_JOBS);
   assert.deepEqual(v2.requiredJobs, V2_JOBS);
   assert.deepEqual(v2.markers, V2_JOBS.map(job => ({job, step: "Verify actual checkout SHA (v2)"})));

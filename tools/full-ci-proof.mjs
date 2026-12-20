@@ -1,6 +1,7 @@
 // Current Full CI checks 9 native/dependency lanes. The checkout step is versioned
 // so a partial rerun cannot combine different historical job contracts.
 export const CHECKOUT_STEP = "Verify actual checkout SHA (v3)";
+export const V4_CHECKOUT_STEP = "Verify actual checkout SHA (v4)";
 const V2_CHECKOUT_STEP = "Verify actual checkout SHA (v2)";
 const PREVIOUS_CHECKOUT_STEP = "Verify actual checkout SHA (v1)";
 export const V2_JOBS = Object.freeze([
@@ -12,6 +13,14 @@ export const V2_JOBS = Object.freeze([
   "dep-guard",
 ]);
 export const FULL_CI_JOBS = Object.freeze(V2_JOBS.filter((name) => !name.startsWith("ui-verify")));
+// v4 is accepted before any workflow starts emitting it. The guard moves
+// into the Linux verify job; a green job without the guard steps is not proof.
+export const V4_JOBS = Object.freeze(FULL_CI_JOBS.filter((name) => name !== "dep-guard"));
+export const V4_DEP_STEPS = Object.freeze([
+  "Enforce branch-follow manifest for ruviform deps",
+  "Fetch deps with locked lockfile",
+  "Single-SHA ruviform lockfile guard",
+]);
 const EVIDENCE_JOBS = [...V2_JOBS, "evidence"];
 const SUMMARY_JOBS = [...EVIDENCE_JOBS, "ci-summary"];
 
@@ -21,9 +30,12 @@ function profile(jobs) {
   const v1 = hasStep(PREVIOUS_CHECKOUT_STEP);
   const v2 = hasStep(V2_CHECKOUT_STEP);
   const v3 = hasStep(CHECKOUT_STEP);
+  const v4 = hasStep(V4_CHECKOUT_STEP);
   const summary = names.has("ci-summary");
   const evidence = names.has("evidence");
   if ((v3 && (v2 || v1 || summary || evidence)) || (v2 && (v1 || summary || evidence)) || (v1 && summary)) return "mixed";
+  if (v4 && (v3 || v2 || v1 || summary || evidence)) return "mixed";
+  if (v4) return "v4";
   if (v3) return "current";
   if (v2) return "v2";
   if (summary) return "summary";
@@ -35,6 +47,7 @@ function profile(jobs) {
 }
 
 function requiredJobs(profile) {
+  if (profile === "v4") return V4_JOBS;
   if (profile === "v2") return V2_JOBS;
   if (profile === "summary") return SUMMARY_JOBS;
   if (profile === "evidence") return EVIDENCE_JOBS;
@@ -182,8 +195,14 @@ export function assessFullCiRun(run, rows) {
       reasons.push(name + ": " + (job.conclusion === "success" ? "step failure" : job.conclusion));
       continue;
     }
-    if (!checkoutPassed(job, era === "v2" ? V2_CHECKOUT_STEP : CHECKOUT_STEP)) {
+    const checkoutStep = era === "v4" ? V4_CHECKOUT_STEP : era === "v2" ? V2_CHECKOUT_STEP : CHECKOUT_STEP;
+    if (!checkoutPassed(job, checkoutStep)) {
       reasons.push(name + ": successful checkout proof missing");
+    }
+    if (era === "v4" && name === "verify (ubuntu-latest)") {
+      for (const depStep of V4_DEP_STEPS) {
+        if (!checkoutPassed(job, depStep)) reasons.push(name + ": required dependency step not successful: " + depStep);
+      }
     }
   }
   for (const job of jobs) {
