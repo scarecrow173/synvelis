@@ -192,7 +192,6 @@ describe("CI workflow: Linux-only shared lint with native OS-L1 coverage", () =>
       ...["verify", "verify-macos", "rt-verify", "gw10-verify", "gw10-verify-macos", "msrv-verify", "dep-guard"].map(id => [
         id, job(id), ["verify", "verify-macos"].includes(id), "Verify actual checkout SHA (v3)",
       ]),
-      ["Daily", load("daily-ci.yml"), false, "Verify actual dispatcher checkout"],
       ["Windows acceptance", load("virtual-endpoint-consumer-acceptance.yml"), false, "Verify target SHA fail-closed"],
     ];
     for (const [id, yaml, writer, guard] of targets) {
@@ -221,7 +220,14 @@ describe("CI workflow: Linux-only shared lint with native OS-L1 coverage", () =>
     assert.doesNotMatch(pr, /jdx\/mise-action|github-script|mise_dir|^ +mise install\b/m);
     assert.match(load("pr-fast-check.yml"), /^    runs-on: ubuntu-latest$/m);
     assert.match(load("daily-ci.yml"), /^    runs-on: ubuntu-latest$/m);
-    assert.match(load("daily-ci.yml"), /^(?:  MISE_ENV: ci\n  MISE_ENABLE_TOOLS: node)$/m);
+    const daily = load("daily-ci.yml");
+    const dailySteps = daily.split(/^      - name: /m);
+    const dailySetup = dailySteps.filter(step => /^        uses: scarecrow173\/actions\/actions\/setup-ci-toolchain@[a-f0-9]{40}$/m.test(step));
+    assert.equal(dailySetup.length, 1);
+    assert.equal(dailySetup[0], dailySteps[dailySteps.findIndex(step => step.startsWith("Verify actual dispatcher checkout\n")) + 1]);
+    assert.match(dailySetup[0], /^          tools: node\n          mise_version: '2026\.12\.13'\n          cache_save: 'false'\n          restore_cargo_cache: 'false'$/m);
+    assert.doesNotMatch(daily, /jdx\/mise-action|mise_dir|^ +mise install\b/m);
+    assert.match(daily, /^  MISE_ENV: ci$/m);
     assert.match(job("verify"), /--locked rust sccache git-lfs node prek actionlint/);
     assert.match(job("verify-macos"), /--locked rust sccache git-lfs node/);
     assert.match(job("gw10-verify"), /--locked rust sccache git-lfs\n/);

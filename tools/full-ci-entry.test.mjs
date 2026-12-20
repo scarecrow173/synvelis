@@ -25,7 +25,7 @@ const terminal = (outcome, extra = {}) => ({ outcome, jobs: [], reasons: [], ...
 
 async function decide(runs, mainSha, verify) {
   const config = {
-    repo, workflow: "ci.yml", mainRef: "main", maxAutoDispatches: 2,
+    repo, workflow: "ci.yml", proofSource: "validated-client", mainRef: "main", maxAutoDispatches: 2,
     maxPages: 10, maxRechecks: 2, autoActors: ["github-actions[bot]"],
     confirmTimeoutMs: 120_000, confirmIntervalMs: 15_000, dryRun: true,
     now, sleep: async () => {},
@@ -33,6 +33,7 @@ async function decide(runs, mainSha, verify) {
   const client = {
     async getRefSha() { return mainSha; },
     async listRuns() { return { runs, truncated: false }; },
+    async getFullCiAttempt() { assert.fail("do not recertify Synvelis rows against the Ruviform inventory"); },
     async dispatch() { assert.fail("offline fixture must not dispatch"); },
   };
   return daily.execute({ ...config, client: dailyClient(daily, client, config, { verify }) });
@@ -46,6 +47,22 @@ test("Daily skips only a proven current SHA", async () => {
   });
   assert.equal(result.outcome, "skip-verified");
   assert.equal(result.report.latestVerified.headSha, sha);
+});
+
+test("Daily skips a proven packed Mac-only failure without treating older unchecked greens as proof", async () => {
+  const current = raw(4, sha, "failure");
+  const result = await decide([raw(3), current], sha, async (row) => {
+    assert.equal(row, current);
+    return {
+      ...terminal("verified"),
+      generation: "v5",
+      observedJobs: [{ name: "verify-macos", conclusion: "failure", reportedConclusion: "failure" }],
+    };
+  });
+  assert.equal(result.outcome, "skip-verified");
+  assert.equal(result.report.latestVerified.headSha, sha);
+  const old = await decide([current], sha, async () => terminal("unverified"));
+  assert.notEqual(old.outcome, "skip-verified");
 });
 
 test("old-SHA green Jobs error does not block a new SHA dispatch", async () => {
