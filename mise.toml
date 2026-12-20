@@ -37,6 +37,14 @@ run = "node tools/cargo-fmt-batched.mjs"
 description = "Check formatting without rewriting"
 run = "node tools/cargo-fmt-batched.mjs --check"
 
+[tasks.verify-pr-fast]
+description = "Pre-merge formatting, strict workspace Clippy with native GPUI, and synvelis-native product link"
+run = [
+  "mise run fmt-check",
+  'cargo clippy --locked --workspace --all-targets --features synvelis-app/native{% if env.MISE_ENV is defined and env.MISE_ENV == "ci" %} --profile ci{% endif %} -- -D warnings',
+  'cargo build --locked -p synvelis-app --features native --bin synvelis-native{% if env.MISE_ENV is defined and env.MISE_ENV == "ci" %} --profile ci{% endif %}',
+]
+
 [tasks.test-fmt-batched]
 description = "Run the cargo-fmt-batched node:test suite"
 run = "node --test tools/cargo-fmt-batched.test.mjs"
