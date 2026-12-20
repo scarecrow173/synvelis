@@ -113,7 +113,7 @@ jobs:
     steps:
       - name: Plan Issue changes with shared Tracker
         id: shared-tracker
-        uses: scarecrow173/actions/actions/track-ci@432815852aa98d11a309fec3c5b865344d033a71
+        uses: scarecrow173/actions/actions/track-ci@78b8d193394a57d9271d159b08a21ae2954a3f38
         with:
           workflow-name: ci
           issue-subject: Full CI
