@@ -48,12 +48,28 @@ jobs:
         with:
           install: false
           cache: false
+      - name: Restore exact locked Mise download archives
+        id: mise-cas-restore
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/synvelis-mise-cache/downloads-cas
+          key: synvelis-mise-downloads-v1-${{ runner.os }}-${{ runner.arch }}-${{ vars.CI_SCCACHE_DISABLE == '1' && 'node' || 'node-sccache' }}-${{ hashFiles('mise.toml', 'mise.lock', 'mise.ci.toml', 'mise.ci.lock') }}
+      - name: Discard a nonexact Mise archive restore
+        if: steps.mise-cas-restore.outputs.cache-hit != 'true' || steps.mise-cas-restore.outputs.cache-matched-key != steps.mise-cas-restore.outputs.cache-primary-key
+        shell: bash
+        run: rm -rf -- "$RUNNER_TEMP/synvelis-mise-cache/downloads-cas"
+
       - name: Install checked-in Rust and Node toolchain pins
+        env:
+          MISE_CACHE_DIR: ${{ runner.temp }}/synvelis-mise-cache
+          MISE_ARCHIVE_CACHE_HIT: ${{ steps.mise-cas-restore.outputs.cache-hit == 'true' && steps.mise-cas-restore.outputs.cache-matched-key == steps.mise-cas-restore.outputs.cache-primary-key }}
         shell: bash
         run: |
           set -euo pipefail
           mise trust
-          mise install --locked rust node
+          mise install --locked rust
+          bash tools/install-mise-cached-tool.sh node
       - name: Set up minimal Linux GPUI build dependencies
         uses: scarecrow173/actions/actions/setup-gpui-linux-deps@2d589051285ec30b35cc06298bc9b81ea36b7d78
         with:
@@ -70,10 +86,12 @@ jobs:
         continue-on-error: true
         env:
           MISE_ENABLE_TOOLS: sccache
+          MISE_CACHE_DIR: ${{ runner.temp }}/synvelis-mise-cache
+          MISE_ARCHIVE_CACHE_HIT: ${{ steps.mise-cas-restore.outputs.cache-hit == 'true' && steps.mise-cas-restore.outputs.cache-matched-key == steps.mise-cas-restore.outputs.cache-primary-key }}
         shell: bash
         run: |
           set -euo pipefail
-          mise install --locked sccache
+          bash tools/install-mise-cached-tool.sh sccache
           sccache_bin="$(mise which sccache)"
           "$sccache_bin" --version
           printf 'PR_SCCACHE_BIN=%s\n' "$sccache_bin" >> "$GITHUB_ENV"
@@ -84,7 +102,9 @@ jobs:
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
-            const local = { ...process.env };
+            const { ACTIONS_RUNTIME_TOKEN: token, ACTIONS_RESULTS_URL: endpoint } = process.env;
+            const local = Object.fromEntries(Object.entries(process.env)
+              .filter(([key]) => !/^(ACTIONS_|INPUT_|(?:GITHUB|GH)_TOKEN$)/i.test(key)));
             const remote = { ...local };
             for (const key of Object.keys(local)) {
               if (key.startsWith('SCCACHE_')) {
@@ -104,10 +124,8 @@ jobs:
             local.SCCACHE_CONF = remote.SCCACHE_CONF = config;
             local.SCCACHE_DIR = remote.SCCACHE_DIR = path.join(local.RUNNER_TEMP, 'synvelis-pr-fast-cache');
             local.XDG_CONFIG_HOME = remote.XDG_CONFIG_HOME = local.RUNNER_TEMP;
-            const token = remote.ACTIONS_RUNTIME_TOKEN;
-            const endpoint = remote.ACTIONS_RESULTS_URL;
-            delete local.ACTIONS_RUNTIME_TOKEN;
-            delete local.ACTIONS_RESULTS_URL;
+            remote.ACTIONS_RUNTIME_TOKEN = token;
+            remote.ACTIONS_RESULTS_URL = endpoint;
             remote.ACTIONS_CACHE_SERVICE_V2 = 'on';
             remote.SCCACHE_GHA_VERSION = 'synvelis-v1-Linux';
             remote.SCCACHE_GHA_RW_MODE = 'READ_ONLY';
@@ -115,7 +133,7 @@ jobs:
             async function tryStart(env, remoteReadOnly) {
               try {
                 await exec.exec(binary, ['--start-server'], { env });
-                const result = await exec.getExecOutput(binary, ['--show-stats', '--stats-format=json'], { env, silent: true });
+                const result = await exec.getExecOutput(binary, ['--show-stats', '--stats-format=json'], { env: local, silent: true });
                 const status = JSON.parse(result.stdout);
                 const location = status.cache_location;
                 return remoteReadOnly
