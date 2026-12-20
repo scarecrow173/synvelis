@@ -34,7 +34,7 @@ fn apply(c: &mut ProjectController, op: ProjectOp) {
 
 fn fixture(ratio: (u32, u32), frames: i64, impulse: i16) -> (ProjectController, ClipId, PathBuf) {
     static SEQ: AtomicU64 = AtomicU64::new(0);
-    let root = std::env::temp_dir().join(format!(
+    let root = synvelis_test_support::test_tmp_dir().join(format!(
         "sv-stretch-{}-{}",
         std::process::id(),
         SEQ.fetch_add(1, Ordering::Relaxed)

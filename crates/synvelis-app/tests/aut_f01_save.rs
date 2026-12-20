@@ -83,7 +83,8 @@ fn selected(s: &mut ProjectSession) -> AutomationLaneId {
 
 #[test]
 fn fresh_preview_after_save_accepts_only_explicit_merge_and_round_trips_active_points() {
-    let dir = std::env::temp_dir().join(format!("sv-aut-f01-save-{}", std::process::id()));
+    let dir = synvelis_test_support::test_tmp_dir()
+        .join(format!("sv-aut-f01-save-{}", std::process::id()));
     let path = dir.to_str().unwrap();
     let mut a = app();
     a.project_new(path, Some("Take save")).unwrap();
@@ -157,7 +158,8 @@ fn fresh_preview_after_save_accepts_only_explicit_merge_and_round_trips_active_p
 
 #[test]
 fn failed_save_with_foreign_head_cannot_reauthorize_a_take() {
-    let dir = std::env::temp_dir().join(format!("sv-aut-f01-conflict-{}", std::process::id()));
+    let dir = synvelis_test_support::test_tmp_dir()
+        .join(format!("sv-aut-f01-conflict-{}", std::process::id()));
     let path = dir.to_str().unwrap();
     let mut a = app();
     a.project_new(path, Some("Local")).unwrap();

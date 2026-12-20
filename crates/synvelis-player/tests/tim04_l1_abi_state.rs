@@ -1412,7 +1412,8 @@ fn render_offline_measurement(
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    let destination = env::temp_dir().join(format!("synvelis-tim04-{}-{run}.wav", format.label()));
+    let destination = synvelis_test_support::test_tmp_dir()
+        .join(format!("synvelis-tim04-{}-{run}.wav", format.label()));
     let receipt = render_offline_wav(
         &mut prepared,
         &spec,
@@ -1526,7 +1527,8 @@ fn l1_stateful_offline_attestation() {
 }
 
 fn temp_store_root(case: &str) -> PathBuf {
-    env::temp_dir().join(format!("synvelis-tim04-l1-{case}-{}", std::process::id()))
+    synvelis_test_support::test_tmp_dir()
+        .join(format!("synvelis-tim04-l1-{case}-{}", std::process::id()))
 }
 fn session_for(
     root: &Path,

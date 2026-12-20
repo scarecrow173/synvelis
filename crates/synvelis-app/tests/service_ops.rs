@@ -16,7 +16,8 @@ use ruviform_ui::{BackendReport, DataRegistry, UiRuntime};
 use synvelis_app::{AppService, SynvelisApp};
 
 fn temp_dir(name: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("synvelis-app-{}-{name}", std::process::id()));
+    let dir = synvelis_test_support::test_tmp_dir()
+        .join(format!("synvelis-app-{}-{name}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     dir
 }

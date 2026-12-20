@@ -827,7 +827,7 @@ fn import_depth_exceeded_rejected() {
 
 #[test]
 fn file_resolver_path_escape_and_unsupported_source() {
-    let root = std::env::temp_dir();
+    let root = synvelis_test_support::test_tmp_dir();
     let resolver = FileWorkflowResolver::new(&root).expect("temp dir canonicalizes");
     let escape = ScriptWorkflowRef {
         language_id: LanguageId::Yaml,
@@ -855,7 +855,7 @@ fn file_resolver_path_escape_and_unsupported_source() {
 
 #[test]
 fn file_resolver_loads_yaml_and_verifies_digest() {
-    let dir = std::env::temp_dir().join(format!("sv273-{}", std::process::id()));
+    let dir = synvelis_test_support::test_tmp_dir().join(format!("sv273-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("leaf.yaml");
     std::fs::write(&file, LEAF_YAML).unwrap();
@@ -1004,7 +1004,8 @@ fn luau_build_context() -> ScriptBuildContext {
 }
 
 fn luau_test_dir(tag: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("sv273-luau-{tag}-{}", std::process::id()));
+    let dir = synvelis_test_support::test_tmp_dir()
+        .join(format!("sv273-luau-{tag}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }

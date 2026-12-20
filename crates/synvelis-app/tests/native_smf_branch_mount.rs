@@ -82,7 +82,7 @@ fn apply(app: &mut SynvelisApp, op: ProjectOp) {
 }
 
 fn fixture() -> (SynvelisApp, Commits, ProjectRevision) {
-    let bundle = std::env::temp_dir().join(format!(
+    let bundle = synvelis_test_support::test_tmp_dir().join(format!(
         "synvelis-native-midi-branches-{}-{:?}",
         std::process::id(),
         std::thread::current().id()

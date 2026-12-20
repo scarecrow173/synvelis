@@ -362,8 +362,11 @@ fn musical_refresh_preserves_event_payload_positions_and_order() {
 // -------------------------------------------------------------
 
 fn scratch(name: &str) -> PathBuf {
-    let dir =
-        std::env::temp_dir().join(format!("synvelis-tim03mt-{}-{}", name, std::process::id()));
+    let dir = synvelis_test_support::test_tmp_dir().join(format!(
+        "synvelis-tim03mt-{}-{}",
+        name,
+        std::process::id()
+    ));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     dir

@@ -205,7 +205,8 @@ fn write_odd_tick_bundle(dir: &std::path::Path) {
 /// Opens the odd-tick fixture bundle through `syn.project.open` —
 /// same as `open_clip_project` but anchored at tick 7.
 fn open_odd_tick_project(f: &mut MountedFixture, tag: &str) {
-    let dir = std::env::temp_dir().join(format!("sv125-ppqn-{tag}-{}", std::process::id()));
+    let dir = synvelis_test_support::test_tmp_dir()
+        .join(format!("sv125-ppqn-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     write_odd_tick_bundle(&dir);
     let path = dir.to_string_lossy().to_string();

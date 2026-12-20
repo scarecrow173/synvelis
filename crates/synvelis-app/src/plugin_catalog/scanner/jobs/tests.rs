@@ -41,10 +41,13 @@ impl Fixture {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let root = std::env::temp_dir().canonicalize().unwrap().join(format!(
-            "syn-catalog-job-{}-{epoch}-{serial}",
-            std::process::id()
-        ));
+        let root = synvelis_test_support::test_tmp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!(
+                "syn-catalog-job-{}-{epoch}-{serial}",
+                std::process::id()
+            ));
         std::fs::create_dir(&root).unwrap();
         let artifact = root.join("selected-test-data");
         std::fs::write(&artifact, BYTES).unwrap();

@@ -5103,7 +5103,7 @@ mod tests {
     /// A `LibraryCache` over a fresh temp root; returns the handle
     /// and the dir for cleanup.
     fn open_test_cache(tag: &str) -> (Arc<LibraryCache>, std::path::PathBuf) {
-        let dir = std::env::temp_dir().join(format!(
+        let dir = synvelis_test_support::test_tmp_dir().join(format!(
             "sv89-ws-cache-{tag}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
@@ -5644,7 +5644,7 @@ mod tests {
         // the import it watches. A parseable `Published` manifest under
         // another name must not arm an early commit park, and a canonical
         // file naming a foreign import must not count either.
-        let dir = std::env::temp_dir().join(format!(
+        let dir = synvelis_test_support::test_tmp_dir().join(format!(
             "sv1261-stray-manifest-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
@@ -5689,7 +5689,7 @@ mod tests {
         // A completed import is not a commit-pending recovery. Rebase
         // rejects the unnecessary mutation as `already-applied` and
         // leaves the manifest's original revision expectation intact.
-        let dir = std::env::temp_dir().join(format!(
+        let dir = synvelis_test_support::test_tmp_dir().join(format!(
             "sv1261-rebase-applied-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
@@ -5754,7 +5754,7 @@ mod tests {
     fn import_committed_live_with_receipt() {
         // Real ImportStore in a temp dir, real ProjectController,
         // in-memory blob store + StagedBlobPublisher.
-        let dir = std::env::temp_dir().join(format!(
+        let dir = synvelis_test_support::test_tmp_dir().join(format!(
             "sv89-libui-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
@@ -5931,7 +5931,7 @@ mod tests {
         ImportIntent,
         Project,
     ) {
-        let dir = std::env::temp_dir().join(format!(
+        let dir = synvelis_test_support::test_tmp_dir().join(format!(
             "sv646-libui-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()

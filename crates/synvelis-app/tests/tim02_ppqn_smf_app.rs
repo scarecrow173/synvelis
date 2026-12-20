@@ -57,7 +57,7 @@ struct Fixture {
 impl Fixture {
     fn new(label: &str) -> Self {
         let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
-        let root = std::env::temp_dir().join(format!(
+        let root = synvelis_test_support::test_tmp_dir().join(format!(
             "syn-tim02-cross-{label}-{}-{}",
             std::process::id(),
             nonce.as_nanos()

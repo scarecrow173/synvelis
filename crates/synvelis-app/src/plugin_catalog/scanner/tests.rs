@@ -29,10 +29,13 @@ impl Case {
             .unwrap()
             .as_nanos();
         let serial = NEXT.fetch_add(1, Ordering::Relaxed);
-        let root = std::env::temp_dir().canonicalize().unwrap().join(format!(
-            "svelis-catalog-worker-{}-{nonce}-{serial}",
-            std::process::id(),
-        ));
+        let root = synvelis_test_support::test_tmp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!(
+                "svelis-catalog-worker-{}-{nonce}-{serial}",
+                std::process::id(),
+            ));
         std::fs::create_dir(&root).unwrap();
         let artifact = root.join("selected-only.bin");
         std::fs::write(&artifact, FIXTURE_BYTES).unwrap();

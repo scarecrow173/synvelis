@@ -1706,7 +1706,8 @@ static ENGINE_DIR_SEQ: AtomicU64 = AtomicU64::new(0);
 
 fn engine_root() -> PathBuf {
     let seq = ENGINE_DIR_SEQ.fetch_add(1, Ordering::Relaxed);
-    std::env::temp_dir().join(format!("synvelis-cb09-engine-{}-{seq}", std::process::id()))
+    synvelis_test_support::test_tmp_dir()
+        .join(format!("synvelis-cb09-engine-{}-{seq}", std::process::id()))
 }
 
 struct EngineFixture {

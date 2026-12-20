@@ -899,7 +899,8 @@ fn monitoring_declarations_write_through_project() {
 #[test]
 fn monitoring_state_survives_project_save_open() {
     let mut app = SynvelisApp::new(backend());
-    let dir = std::env::temp_dir().join(format!("sv117-monitor-{}-roundtrip", std::process::id()));
+    let dir = synvelis_test_support::test_tmp_dir()
+        .join(format!("sv117-monitor-{}-roundtrip", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let path = dir.to_string_lossy().to_string();
     app.project_new(&path, Some("mon")).expect("project.new");
@@ -970,7 +971,8 @@ fn monitoring_state_survives_project_save_open() {
     );
 
     // project.new は新 project の空 monitoring を映す。
-    let dir2 = std::env::temp_dir().join(format!("sv117-monitor-{}-fresh", std::process::id()));
+    let dir2 = synvelis_test_support::test_tmp_dir()
+        .join(format!("sv117-monitor-{}-fresh", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir2);
     app.project_new(&dir2.to_string_lossy(), Some("fresh"))
         .expect("project.new");

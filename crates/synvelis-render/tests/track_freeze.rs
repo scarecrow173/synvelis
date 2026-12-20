@@ -29,7 +29,7 @@ static NEXT_ID: AtomicU64 = AtomicU64::new(0);
 struct Temp(PathBuf);
 impl Temp {
     fn new() -> Self {
-        let path = std::env::temp_dir().join(format!(
+        let path = synvelis_test_support::test_tmp_dir().join(format!(
             "synvelis-freeze-cut-{}-{}",
             std::process::id(),
             NEXT_ID.fetch_add(1, Ordering::Relaxed)

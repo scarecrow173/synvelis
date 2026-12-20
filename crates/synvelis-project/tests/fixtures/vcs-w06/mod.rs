@@ -107,7 +107,7 @@ pub struct Temp(pub PathBuf);
 impl Temp {
     pub fn new() -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let path = std::env::temp_dir().join(format!(
+        let path = synvelis_test_support::test_tmp_dir().join(format!(
             "synvelis-w06-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)

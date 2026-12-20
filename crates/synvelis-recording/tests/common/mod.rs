@@ -1321,7 +1321,8 @@ pub fn verify_capture_integrity(cap: &StreamCapture, channels: u32) -> usize {
 
 /// test 用一時 directory（process id + name で一意、事前に消す）。
 pub fn tmp_dir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("synvelis-rcd01-{}-{name}", std::process::id()));
+    let dir = synvelis_test_support::test_tmp_dir()
+        .join(format!("synvelis-rcd01-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     dir
 }

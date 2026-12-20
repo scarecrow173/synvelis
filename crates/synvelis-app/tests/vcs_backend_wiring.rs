@@ -37,7 +37,7 @@ impl TempTree {
     fn new(tag: &str) -> Self {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let seq = NEXT.fetch_add(1, Ordering::SeqCst);
-        let root = std::env::temp_dir().join(format!(
+        let root = synvelis_test_support::test_tmp_dir().join(format!(
             "synvelis-app-vcsw-{tag}-{}-{seq}",
             std::process::id()
         ));

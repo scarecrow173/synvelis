@@ -3538,6 +3538,7 @@ dependencies = [
  "sha2 0.10.9",
  "synvelis-gateway",
  "synvelis-project",
+ "synvelis-test-support",
  "synvelis-workspace",
 ]
 
@@ -5147,6 +5148,7 @@ dependencies = [
  "serde_json",
  "synvelis-project",
  "synvelis-recording",
+ "synvelis-test-support",
 ]
 
 [[package]]
@@ -6654,6 +6656,7 @@ dependencies = [
  "synvelis-recording",
  "synvelis-render",
  "synvelis-script-luau",
+ "synvelis-test-support",
  "synvelis-theme",
  "synvelis-workspace",
  "tracing",
@@ -6670,6 +6673,7 @@ dependencies = [
  "synvelis-project",
  "synvelis-script",
  "synvelis-script-luau",
+ "synvelis-test-support",
 ]
 
 [[package]]
@@ -6685,6 +6689,7 @@ dependencies = [
  "synvelis-project",
  "synvelis-script",
  "synvelis-script-luau",
+ "synvelis-test-support",
  "synvelis-workspace",
 ]
 
@@ -6700,6 +6705,7 @@ dependencies = [
  "synvelis-automation",
  "synvelis-project",
  "synvelis-script",
+ "synvelis-test-support",
 ]
 
 [[package]]
@@ -6716,6 +6722,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "synvelis-project",
+ "synvelis-test-support",
 ]
 
 [[package]]
@@ -6757,6 +6764,7 @@ dependencies = [
  "synvelis-library",
  "synvelis-project",
  "synvelis-recording",
+ "synvelis-test-support",
 ]
 
 [[package]]
@@ -6788,6 +6796,7 @@ dependencies = [
  "serde",
  "serde_json",
  "stats_alloc",
+ "synvelis-test-support",
 ]
 
 [[package]]
@@ -6807,6 +6816,7 @@ dependencies = [
  "stats_alloc",
  "synvelis-library",
  "synvelis-project",
+ "synvelis-test-support",
 ]
 
 [[package]]
@@ -6838,6 +6848,7 @@ dependencies = [
  "synvelis-player",
  "synvelis-project",
  "synvelis-recording",
+ "synvelis-test-support",
 ]
 
 [[package]]
@@ -6860,6 +6871,10 @@ dependencies = [
  "serde_json",
  "synvelis-script",
 ]
+
+[[package]]
+name = "synvelis-test-support"
+version = "0.1.0"
 
 [[package]]
 name = "synvelis-theme"
@@ -6895,6 +6910,7 @@ dependencies = [
  "synvelis-project",
  "synvelis-render",
  "synvelis-script",
+ "synvelis-test-support",
 ]
 
 [[package]]

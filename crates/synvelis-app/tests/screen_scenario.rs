@@ -338,8 +338,8 @@ fn fake_unrunnable_items_report_unsupported_not_run_not_pass() {
 
     assert_unclaimed_capabilities_rejected(&mut gui);
 
-    let baseline =
-        std::env::temp_dir().join(format!("sv112-scenario-golden-fake-{}", std::process::id()));
+    let baseline = synvelis_test_support::test_tmp_dir()
+        .join(format!("sv112-scenario-golden-fake-{}", std::process::id()));
     assert_visual_honesty(&mut gui, &target, "fake", &baseline);
 
     // ScenarioReport: driver=Fake・verdict=Unsupported のまま記録し、

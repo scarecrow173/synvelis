@@ -11,7 +11,7 @@ use synvelis_render::verify::reopen_check;
 fn sealed_readback_keeps_geometry_and_checks_the_last_frame() {
     for channels in [1_u16, 2] {
         for frames in [8191_usize, 8192, 8193, 65537] {
-            let dest = std::env::temp_dir().join(format!(
+            let dest = synvelis_test_support::test_tmp_dir().join(format!(
                 "sv-verify-{}-{channels}-{frames}.wav",
                 std::process::id()
             ));
@@ -66,7 +66,8 @@ fn sealed_readback_keeps_geometry_and_checks_the_last_frame() {
 
 #[test]
 fn last_frame_loss_rejects_without_replacing_destination() {
-    let dest = std::env::temp_dir().join(format!("sv-verify-{}-short.wav", std::process::id()));
+    let dest = synvelis_test_support::test_tmp_dir()
+        .join(format!("sv-verify-{}-short.wav", std::process::id()));
     let mut old = std::fs::File::create_new(&dest).unwrap();
     old.write_all(b"keep old export").unwrap();
     drop(old);

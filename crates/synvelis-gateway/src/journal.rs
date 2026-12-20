@@ -359,8 +359,8 @@ mod tests {
         // P0 regression: a write that dies mid-frame must not leave torn
         // bytes the *next* successful append stacks records behind —
         // replay would stop at the tear and lose confirmed records.
-        let path =
-            std::env::temp_dir().join(format!("synvelis-journal-rollback-{}", std::process::id()));
+        let path = synvelis_test_support::test_tmp_dir()
+            .join(format!("synvelis-journal-rollback-{}", std::process::id()));
         let _ = std::fs::remove_file(&path);
         let (mut journal, _) = FileJournal::open(&path).unwrap();
         journal.append(br#"{"ok":1}"#).unwrap();

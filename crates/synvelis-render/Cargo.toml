@@ -32,6 +32,7 @@ ruviform-audio-plugin-bridge.workspace = true
 ruviform-plugin-host.workspace = true
 
 [dev-dependencies]
+synvelis-test-support.workspace = true
 ruviform-plugin-vst3 = { workspace = true, features = ["host"] }
 ruviform-plugin-clap = { workspace = true, features = ["host"] }
 synvelis-recording = { path = "../synvelis-recording" }

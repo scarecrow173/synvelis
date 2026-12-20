@@ -65,8 +65,8 @@ struct Scratch(PathBuf);
 
 impl Scratch {
     fn new(case: &str) -> Self {
-        let root =
-            std::env::temp_dir().join(format!("synvelis-tim04-{}-{case}", std::process::id()));
+        let root = synvelis_test_support::test_tmp_dir()
+            .join(format!("synvelis-tim04-{}-{case}", std::process::id()));
         fs::create_dir(&root).unwrap();
         Self(root)
     }

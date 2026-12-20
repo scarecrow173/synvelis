@@ -619,7 +619,7 @@ impl Temp {
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         );
-        let path = std::env::temp_dir().join(name);
+        let path = synvelis_test_support::test_tmp_dir().join(name);
         std::fs::create_dir(&path).unwrap();
         Self(path)
     }

@@ -242,7 +242,7 @@ impl AssetProvider for CredentialProbeProvider {
 }
 
 fn temp_root(tag: &str) -> PathBuf {
-    let root = std::env::temp_dir().join(format!(
+    let root = synvelis_test_support::test_tmp_dir().join(format!(
         "sv781-{tag}-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()

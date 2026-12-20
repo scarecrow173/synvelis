@@ -886,9 +886,11 @@ pub(crate) fn effect<'a>(
 // injection (`CrashHook`) live in `synvelis_gateway::schedule` —
 // production seams the suites enumerate, not test-only doubles.
 
-/// Per-test temp dir under the OS temp root.
+/// Per-test temp dir under the shared test fixture root
+/// (`synvelis_test_support::test_tmp_dir`, configurable via `SYNVELIS_TEST_TMP`).
 pub(crate) fn tmpdir(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("synvelis-gw10-{tag}-{}", std::process::id()));
+    let dir = synvelis_test_support::test_tmp_dir()
+        .join(format!("synvelis-gw10-{tag}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     dir

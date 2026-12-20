@@ -419,7 +419,8 @@ pub fn write_clip_bundle(dir: &std::path::Path) {
 /// clip tagged id. `tag` keeps each test's bundle dir distinct under
 /// parallel runs.
 pub fn open_clip_project(f: &mut MountedFixture, tag: &str) -> String {
-    let dir = std::env::temp_dir().join(format!("sv114-sel-{tag}-{}", std::process::id()));
+    let dir = synvelis_test_support::test_tmp_dir()
+        .join(format!("sv114-sel-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     write_clip_bundle(&dir);
     let path = dir.to_string_lossy().to_string();

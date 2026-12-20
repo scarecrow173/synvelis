@@ -41,7 +41,7 @@ use synvelis_workspace::LibraryBackend;
 
 /// Fresh temp bundle dir for the *project* side.
 fn project_dir(tag: &str) -> std::path::PathBuf {
-    std::env::temp_dir().join(format!(
+    synvelis_test_support::test_tmp_dir().join(format!(
         "sv646-proj-{tag}-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()

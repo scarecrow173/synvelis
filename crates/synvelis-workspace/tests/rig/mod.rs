@@ -292,13 +292,15 @@ impl AdminPort for GatePorts {
 
 // ── project store + gate boot ────────────────────────────────
 
-/// Per-test temp dir under the OS temp root — unique per call so
+/// Per-test temp dir under the shared test fixture root
+/// (`SYNVELIS_TEST_TMP` when set, else the OS temp dir) — unique per call so
 /// parallel tests never share a bundle/journal path.
 static NEXT_DIR: AtomicUsize = AtomicUsize::new(0);
 
 pub(crate) fn tmpdir(tag: &str) -> PathBuf {
     let n = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!("synvelis-gw09-{tag}-{n}-{}", std::process::id()));
+    let dir = synvelis_test_support::test_tmp_dir()
+        .join(format!("synvelis-gw09-{tag}-{n}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     dir

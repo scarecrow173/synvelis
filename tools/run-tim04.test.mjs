@@ -47,10 +47,10 @@ test("legacy offline lane excludes opt-in generic runner cases", () => {
 
 test("private artifact copies are byte-identical and basename-preserving", async () => {
   const { copyArtifactsPrivate, sha256File } = await import("./run-tim04.mjs");
-  const { mkdtempSync, writeFileSync } = await import("node:fs");
-  const { tmpdir } = await import("node:os");
+  const { writeFileSync } = await import("node:fs");
   const { join } = await import("node:path");
-  const sourceDir = mkdtempSync(join(tmpdir(), "synvelis-copy-test-src-"));
+  const { mkdtempTestTmp } = await import("./test-tmp.mjs");
+  const sourceDir = mkdtempTestTmp("synvelis-copy-test-src-");
   const source = join(sourceDir, "runner.exe");
   writeFileSync(source, "locked-build-bytes");
   const { dir, copies } = copyArtifactsPrivate([source]);

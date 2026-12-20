@@ -21,3 +21,6 @@ synvelis-workspace = { path = "../synvelis-workspace" }
 
 [target.'cfg(windows)'.dependencies]
 keyring.workspace = true
+
+[dev-dependencies]
+synvelis-test-support.workspace = true

@@ -120,7 +120,7 @@ impl RestoreStorageProbe for LowDisk {
 }
 
 fn tmp_dir(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
+    let dir = synvelis_test_support::test_tmp_dir().join(format!(
         "synvelis-vcs05-{tag}-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()

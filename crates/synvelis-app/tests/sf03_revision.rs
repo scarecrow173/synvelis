@@ -46,7 +46,7 @@ use synvelis_workspace::EnginePort;
 static TEST_SEQ: AtomicU64 = AtomicU64::new(0);
 
 fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
+    let dir = synvelis_test_support::test_tmp_dir().join(format!(
         "synvelis-sf03s8-{}-{}-{}",
         name,
         std::process::id(),

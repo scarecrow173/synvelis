@@ -422,11 +422,12 @@ fn foreign_or_noncanonical_store_scope_is_refused_without_mutation() {
     let orphan = publish_blob(&imports, b"foreign-store orphan");
     let orphan_path = imports.blob_path(&orphan);
     let outside = ImportStore::new(
-        std::env::temp_dir().join(format!(
+        synvelis_test_support::test_tmp_dir().join(format!(
             "synvelis-gc-outside-staging-{}",
             std::process::id()
         )),
-        std::env::temp_dir().join(format!("synvelis-gc-outside-media-{}", std::process::id())),
+        synvelis_test_support::test_tmp_dir()
+            .join(format!("synvelis-gc-outside-media-{}", std::process::id())),
     );
     let mut editor = controller(ProjectId::new(1));
     let error = gc_orphans_scoped(&outside, &bundle, &snapshots, &mut editor).unwrap_err();

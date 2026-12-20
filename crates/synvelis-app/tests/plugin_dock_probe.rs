@@ -1206,7 +1206,7 @@ fn resolve_registry_l1_case(format: &str, plugin_name: &str) -> RegistryL1Case {
 
 fn exercise_registry_same_instance(format: &str, plugin_name: &str) {
     let input = resolve_registry_l1_case(format, plugin_name);
-    let root = env::temp_dir().join(format!(
+    let root = synvelis_test_support::test_tmp_dir().join(format!(
         "sv176-registry-same-instance-{format}-{plugin_name}-{}",
         std::process::id()
     ));

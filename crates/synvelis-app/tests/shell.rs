@@ -289,7 +289,11 @@ fn view_attach_gesture_and_receipt_projection_flow() {
 fn project_new_save_and_reload_roundtrip() {
     let (mut shell, mut driver) = harness();
     let window = ready_window(&mut shell, &mut driver);
-    let dir = std::env::temp_dir().join(format!("sv175-shell-{}-{}", std::process::id(), "p1"));
+    let dir = synvelis_test_support::test_tmp_dir().join(format!(
+        "sv175-shell-{}-{}",
+        std::process::id(),
+        "p1"
+    ));
     let path = dir.to_string_lossy().to_string();
     let _ = std::fs::remove_dir_all(&dir);
 

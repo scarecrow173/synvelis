@@ -77,7 +77,7 @@ struct Scratch(PathBuf);
 
 impl Scratch {
     fn new(case: &str) -> Self {
-        let root = std::env::temp_dir().join(format!(
+        let root = synvelis_test_support::test_tmp_dir().join(format!(
             "synvelis-tim04-full-export-{}-{case}",
             std::process::id()
         ));

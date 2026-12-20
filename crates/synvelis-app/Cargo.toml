@@ -48,6 +48,7 @@ synvelis-theme = { workspace = true, optional = true }
 keyring.workspace = true
 
 [dev-dependencies]
+synvelis-test-support.workspace = true
 stats_alloc = "0.1"
 # Enables the player crate's feature-gated controlled binding replay seam
 # only for test builds. The feature is absent from production builds.

@@ -78,7 +78,7 @@ static TEST_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// Creates a unique temporary scratch directory for one test.
 pub fn scratch(name: &str) -> PathBuf {
-    let dir = env::temp_dir().join(format!(
+    let dir = synvelis_test_support::test_tmp_dir().join(format!(
         "synvelis-tim03l1-{}-{}-{}",
         name,
         std::process::id(),

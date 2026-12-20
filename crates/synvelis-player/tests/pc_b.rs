@@ -570,8 +570,8 @@ fn pc_b_04_offline_render_matches_playback() {
         job_end: 384,
         callback_chunk: 64,
     };
-    let dest =
-        std::env::temp_dir().join(format!("synvelis-pc-b-parity-{}.wav", std::process::id()));
+    let dest = synvelis_test_support::test_tmp_dir()
+        .join(format!("synvelis-pc-b-parity-{}.wav", std::process::id()));
     let staged = StagedFile::create(&dest).expect("staged output");
     let info = WavOutputSpec {
         sample_rate: SampleRate::new(48_000).unwrap(),

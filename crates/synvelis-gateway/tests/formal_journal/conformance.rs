@@ -1286,7 +1286,7 @@ fn memory_and_file_stores_are_observably_equivalent_across_reopen() {
         .duration_since(UNIX_EPOCH)
         .expect("system clock after epoch")
         .as_nanos();
-    let path = std::env::temp_dir().join(format!(
+    let path = synvelis_test_support::test_tmp_dir().join(format!(
         "synvelis-sv659-store-conformance-{}-{nonce}.log",
         std::process::id(),
     ));

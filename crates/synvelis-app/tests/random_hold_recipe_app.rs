@@ -44,8 +44,8 @@ struct Fixture {
 
 impl Fixture {
     fn new(case: &str) -> Self {
-        let root =
-            std::env::temp_dir().join(format!("synvelis-hold-{}-{case}", std::process::id()));
+        let root = synvelis_test_support::test_tmp_dir()
+            .join(format!("synvelis-hold-{}-{case}", std::process::id()));
         fs::create_dir(&root).unwrap();
         let backend = BackendReport::available("headless", "test".into());
         let service = Rc::new(RefCell::new(AppService::new(SynvelisApp::new(backend))));

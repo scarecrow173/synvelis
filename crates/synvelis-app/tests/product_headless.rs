@@ -43,7 +43,8 @@ impl PreferenceFixture {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let dir = std::env::temp_dir().join(format!("sv177-{label}-{}-{tag}", std::process::id()));
+        let dir = synvelis_test_support::test_tmp_dir()
+            .join(format!("sv177-{label}-{}-{tag}", std::process::id()));
         std::fs::create_dir(&dir).unwrap();
         Self { dir }
     }

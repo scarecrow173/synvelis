@@ -81,7 +81,7 @@ fn op_on(
 #[test]
 fn svt01_project_new_keeps_view_composition_and_session_truth() {
     let mut f = fixture();
-    let dir = std::env::temp_dir().join(format!("svt01-{}", std::process::id()));
+    let dir = synvelis_test_support::test_tmp_dir().join(format!("svt01-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let path = dir.to_string_lossy().to_string();
 
@@ -590,7 +590,7 @@ fn svt07_two_window_ownership_close_and_project_lifetime() {
 #[test]
 fn svt08_save_reload_matches_independent_bundle_oracle() {
     let mut f = fixture();
-    let dir = std::env::temp_dir().join(format!("svt08-{}", std::process::id()));
+    let dir = synvelis_test_support::test_tmp_dir().join(format!("svt08-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     write_clip_bundle(&dir);
     let path = dir.to_string_lossy().to_string();

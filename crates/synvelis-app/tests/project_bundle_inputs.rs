@@ -31,7 +31,8 @@ fn submit(f: &mut MountedFixture, input: &str, text: &str, accepted: bool) -> Op
 #[test]
 fn main_tab_new_save_open_protects_existing_head_and_unsaved_work() {
     let mut f = fixture();
-    let root = std::env::temp_dir().join(format!("syn-project-tab-{}", std::process::id()));
+    let root = synvelis_test_support::test_tmp_dir()
+        .join(format!("syn-project-tab-{}", std::process::id()));
     std::fs::create_dir(&root).unwrap();
     let a = root.join("A bundle");
     let b = root.join("B");
@@ -97,7 +98,8 @@ fn project_forms_reject_unknown_view_fields_and_relative_paths() {
 #[test]
 fn rejected_sidecars_never_switch_the_save_destination() {
     let mut f = fixture();
-    let root = std::env::temp_dir().join(format!("syn-tab-sidecars-{}", std::process::id()));
+    let root = synvelis_test_support::test_tmp_dir()
+        .join(format!("syn-tab-sidecars-{}", std::process::id()));
     std::fs::create_dir(&root).unwrap();
     let bad = root.join("invalid");
     let live = root.join("live");

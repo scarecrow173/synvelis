@@ -715,7 +715,7 @@ fn native_smf_reader_accepts_exact_size_file_but_consumes_only_one_excess_byte()
     chunk(&mut bytes, *b"pad!", &vec![0x5a; pad]);
     assert_eq!(bytes.len(), MAX_NATIVE_SMF_IMPORT_BYTES);
 
-    let path = std::env::temp_dir().join(format!(
+    let path = synvelis_test_support::test_tmp_dir().join(format!(
         "sv129-native-reader-{}-{}.mid",
         std::process::id(),
         std::time::SystemTime::now()

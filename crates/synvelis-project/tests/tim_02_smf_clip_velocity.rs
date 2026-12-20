@@ -277,7 +277,7 @@ fn v23_candidate_reopens_without_rewriting_bytes_and_refuses_v24_payload_disguis
     );
     let hash = ContentDigest::sha256(&raw);
     let scope_at_fork = scope_digest(&initial, &scope).unwrap();
-    let folder = std::env::temp_dir().join(format!(
+    let folder = synvelis_test_support::test_tmp_dir().join(format!(
         "synvelis-v23-candidate-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()

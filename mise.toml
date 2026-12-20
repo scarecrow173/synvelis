@@ -45,10 +45,24 @@ run = [
   'cargo build --locked -p synvelis-app --features native --bin synvelis-native{% if env.MISE_ENV is defined and env.MISE_ENV == "ci" %} --profile ci{% endif %}',
 ]
 
+# tools/test-tmp.bash の直接回帰テスト。--test-tmp の parse/export 契約
+# (ゼロ引数・flag のみ・空白/glob・`--` 前後・継承 env との優先度)を
+# bash レベルで固定する。
+[tasks.test-test-tmp-parser]
+description = "Direct bash regression tests for the shared tools/test-tmp.bash --test-tmp parser"
+run = "bash tools/test-tmp.test.bash"
+
 [tasks.test-fmt-batched]
 description = "Run the cargo-fmt-batched node:test suite"
-run = "node --test tools/cargo-fmt-batched.test.mjs"
-
+raw_args = true
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+. tools/test-tmp.bash
+test_tmp_parse ${1+"$@"}
+set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
+node --test tools/cargo-fmt-batched.test.mjs ${1+"$@"}
+'''
 [tasks.check]
 description = "Verify one Cargo package: mise run check <package> [cargo flags] (required package)"
 raw_args = true
@@ -64,35 +78,68 @@ if [ "$#" -lt 1 ]; then
   echo "usage: mise run lint <package> [cargo flags]" >&2
   exit 2
 fi
-cargo clippy --locked --all-targets -p "$@" -- -D warnings
+cargo clippy --locked --all-targets -p ${1+"$@"} -- -D warnings
 '''
 
 [tasks.test]
-description = "Verify one Cargo package: mise run test <package> [cargo flags] (required package)"
+description = "Verify one Cargo package: mise run test <package> [--test-tmp <dir>] [cargo flags] (required package)"
 raw_args = true
 run = '''
 #!/usr/bin/env bash
 set -euo pipefail
-if [ "${1:-}" = "synvelis-app" ]; then
+. tools/test-tmp.bash
+test_tmp_parse ${1+"$@"}
+if [ "$TEST_TMP_COUNT" -lt 1 ]; then
+  echo "usage: mise run test <package> [--test-tmp <dir>] [cargo flags]" >&2
+  exit 2
+fi
+# bash 3.2-safe: ${arr[@]+"${arr[@]}"} expands to nothing for an empty
+# array under set -u, where a plain "${arr[@]}" is an unbound-variable error.
+set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
+if [ "$1" = "synvelis-app" ]; then
   shift
-  node tools/run-fixture-test.mjs app "$@"
+  node tools/run-fixture-test.mjs app ${1+"$@"}
 else
-  cargo test --locked -p "$@"
+  cargo test --locked -p ${1+"$@"}
 fi
 '''
 
 [tasks.test-rt]
 description = "Run the rt_ contract tests (RT no-alloc/no-block) against the locked dependency graph"
-run = 'cargo test --workspace --locked{% if env.MISE_ENV is defined and env.MISE_ENV == "ci" %} --profile ci{% endif %} rt_'
+raw_args = true
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+. tools/test-tmp.bash
+test_tmp_parse ${1+"$@"}
+set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
+cargo test --workspace --locked{% if env.MISE_ENV is defined and env.MISE_ENV == "ci" %} --profile ci{% endif %} rt_ ${1+"$@"}
+'''
 env = { CARGO_INCREMENTAL = '{% if env.MISE_ENV is defined and env.MISE_ENV == "ci" %}0{% else %}{{ env.CARGO_INCREMENTAL | default(value="1") }}{% endif %}' }
 
 [tasks.test-vcs-write]
 description = "VCS-W06 の実 Git 統合・故障テスト（deadline 長時間 Case は別 task）"
-run = "cargo test --locked -p synvelis-library --test vcs_w06_git -- --nocapture"
+raw_args = true
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+. tools/test-tmp.bash
+test_tmp_parse ${1+"$@"}
+set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
+cargo test --locked -p synvelis-library --test vcs_w06_git -- --nocapture ${1+"$@"}
+'''
 
 [tasks.test-vcs-write-timeout]
 description = "VCS-W06 の本番 60 秒 push deadline と公開後の読み取り再照合"
-run = "cargo test --locked -p synvelis-library --test vcs_w06_git vcsw_fault_02_deadline_rechecks_without_double_push -- --ignored --exact --nocapture"
+raw_args = true
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+. tools/test-tmp.bash
+test_tmp_parse ${1+"$@"}
+set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
+cargo test --locked -p synvelis-library --test vcs_w06_git vcsw_fault_02_deadline_rechecks_without_double_push -- --ignored --exact --nocapture ${1+"$@"}
+'''
 
 # TIM-03 (#127): Synvelis-owned test-only L1 runner を先に build し、
 # その artifact path を production composition seam 経由の L1 oracle が
@@ -100,49 +147,116 @@ run = "cargo test --locked -p synvelis-library --test vcs_w06_git vcsw_fault_02_
 # fixture cdylib の両方を同一 locked graph で build する入口。
 [tasks.test-tim03-l1]
 description = "Build the test-only TIM-03 L1 runners and run the synvelis-app L1 process oracle"
-run = "node tools/run-l1-fixture-test.mjs -p synvelis-app --test tim03_l1_process_oracle -- --ignored --test-threads=1 --nocapture"
+raw_args = true
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+. tools/test-tmp.bash
+test_tmp_parse ${1+"$@"}
+set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
+node tools/run-l1-fixture-test.mjs -p synvelis-app --test tim03_l1_process_oracle -- --ignored --test-threads=1 --nocapture ${1+"$@"}
+'''
 
 # TIM-03 S1 (#127): arbitrary interior scheduling matrix を ABI ごとに独立実行する。
 # artifact-dependent test は runner/fixture build 後にのみ実走し、skip/ignored/artifact absent を Pass にしない。
 [tasks.test-tim03-s1-vst3]
 description = "Build the test-only TIM-03 L1 runners and run the S1 VST3 arbitrary-interior matrix"
-run = "node tools/run-l1-fixture-test.mjs -p synvelis-app --test tim03_l1_arbitrary_interior_scheduling -- --ignored --test-threads=1 --nocapture vst3_arbitrary_interior_scheduling"
+raw_args = true
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+. tools/test-tmp.bash
+test_tmp_parse ${1+"$@"}
+set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
+node tools/run-l1-fixture-test.mjs -p synvelis-app --test tim03_l1_arbitrary_interior_scheduling -- --ignored --test-threads=1 --nocapture vst3_arbitrary_interior_scheduling ${1+"$@"}
+'''
 
 [tasks.test-tim03-s1-clap]
 description = "Build the test-only TIM-03 L1 runners and run the S1 CLAP arbitrary-interior matrix"
-run = "node tools/run-l1-fixture-test.mjs -p synvelis-app --test tim03_l1_arbitrary_interior_scheduling -- --ignored --test-threads=1 --nocapture clap_arbitrary_interior_scheduling"
+raw_args = true
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+. tools/test-tmp.bash
+test_tmp_parse ${1+"$@"}
+set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
+node tools/run-l1-fixture-test.mjs -p synvelis-app --test tim03_l1_arbitrary_interior_scheduling -- --ignored --test-threads=1 --nocapture clap_arbitrary_interior_scheduling ${1+"$@"}
+'''
 
 # TIM-03 S1 frame-indexed shape isolation probe。exit 0 は click exactness ではなく、
 # production real-ABI matrix・rows/schema/control comparison の完走だけを示す観測 lane。
 [tasks.test-tim03-frame-indexed-shape-probe-vst3]
 description = "Build the test-only TIM-03 L1 runners and run the VST3 frame-indexed shape probe"
-run = "node tools/run-l1-fixture-test.mjs -p synvelis-app --test tim03_l1_frame_indexed_shape_probe -- --ignored --test-threads=1 --nocapture vst3_frame_indexed_shape_probe"
+raw_args = true
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+. tools/test-tmp.bash
+test_tmp_parse ${1+"$@"}
+set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
+node tools/run-l1-fixture-test.mjs -p synvelis-app --test tim03_l1_frame_indexed_shape_probe -- --ignored --test-threads=1 --nocapture vst3_frame_indexed_shape_probe ${1+"$@"}
+'''
 
 [tasks.test-tim03-frame-indexed-shape-probe-clap]
 description = "Build the test-only TIM-03 L1 runners and run the CLAP frame-indexed shape probe"
-run = "node tools/run-l1-fixture-test.mjs -p synvelis-app --test tim03_l1_frame_indexed_shape_probe -- --ignored --test-threads=1 --nocapture clap_frame_indexed_shape_probe"
+raw_args = true
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+. tools/test-tmp.bash
+test_tmp_parse ${1+"$@"}
+set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
+node tools/run-l1-fixture-test.mjs -p synvelis-app --test tim03_l1_frame_indexed_shape_probe -- --ignored --test-threads=1 --nocapture clap_frame_indexed_shape_probe ${1+"$@"}
+'''
 
 # synvelis#1047: build the pinned RF scan-only artifact runners and
 # controlled VST3/CLAP fixture modules, independently measure SHA-256, and
 # run only the real-ABI catalog tests. Mock catalog tests remain separate.
 [tasks.test-plugin-catalog-real-abi]
 description = "Build pinned RF scan fixtures/runners and run the controlled real-ABI plugin catalog tests"
-run = "node tools/run-sv1047-plugin-catalog-real-abi.mjs"
-
-[tasks.test-pd-native-dock-gate]
-description = "Run the PD-01/PD-02 native-dock blocker gate and write machine-readable evidence"
-run = "node tools/run-pd-native-dock-gate.mjs"
-
-[tasks.test-pd-native-dock-gate-negative]
-description = "Run deterministic negative controls for the PD-01/PD-02 native-dock blocker gate oracle"
-run = "node --test tools/run-pd-native-dock-gate.test.mjs"
-
-[tasks.test-tim03-stateful-boundary]
-description = "Verify the TIM-03 real-ABI stateful process boundary and State/Unload lifecycle"
+raw_args = true
 run = '''
 #!/usr/bin/env bash
 set -euo pipefail
-node tools/run-l1-fixture-test.mjs -p synvelis-app --test tim03_l1_stateful_boundary -- --ignored --test-threads=1 --nocapture |
+. tools/test-tmp.bash
+test_tmp_parse ${1+"$@"}
+set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
+node tools/run-sv1047-plugin-catalog-real-abi.mjs ${1+"$@"}
+'''
+
+[tasks.test-pd-native-dock-gate]
+description = "Run the PD-01/PD-02 native-dock blocker gate and write machine-readable evidence"
+raw_args = true
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+. tools/test-tmp.bash
+test_tmp_parse ${1+"$@"}
+set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
+node tools/run-pd-native-dock-gate.mjs ${1+"$@"}
+'''
+
+[tasks.test-pd-native-dock-gate-negative]
+description = "Run deterministic negative controls for the PD-01/PD-02 native-dock blocker gate oracle"
+raw_args = true
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+. tools/test-tmp.bash
+test_tmp_parse ${1+"$@"}
+set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
+node --test tools/run-pd-native-dock-gate.test.mjs ${1+"$@"}
+'''
+[tasks.test-tim03-stateful-boundary]
+description = "Verify the TIM-03 real-ABI stateful process boundary and State/Unload lifecycle"
+raw_args = true
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+. tools/test-tmp.bash
+test_tmp_parse ${1+"$@"}
+set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
+node tools/run-l1-fixture-test.mjs -p synvelis-app --test tim03_l1_stateful_boundary -- --ignored --test-threads=1 --nocapture ${1+"$@"} |
     awk '/^tim03-l1-stateful-boundary-complete clap$/ {clap++}
          /^tim03-l1-stateful-boundary-complete vst3$/ {vst3++}
          {print; fflush()}
@@ -151,7 +265,15 @@ node tools/run-l1-fixture-test.mjs -p synvelis-app --test tim03_l1_stateful_boun
 
 [tasks.test-pc-c4-l1]
 description = "Build the test-only L1 runners and run the PC-C4 real ABI binding tests"
-run = "node tools/run-l1-fixture-test.mjs -p synvelis-app --test pc_c4_l1_real_abi_binding -- --ignored --test-threads=1 --nocapture && node tools/run-l1-fixture-test.mjs -p synvelis-app --test pc_c4_l1_typed_rejects -- --ignored --test-threads=1 --nocapture && node tools/run-l1-fixture-test.mjs -p synvelis-app --test pc_c4_l1_rt_contract -- --ignored --test-threads=1 --nocapture"
+raw_args = true
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+. tools/test-tmp.bash
+test_tmp_parse ${1+"$@"}
+set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
+node tools/run-l1-fixture-test.mjs -p synvelis-app --test pc_c4_l1_real_abi_binding -- --ignored --test-threads=1 --nocapture && node tools/run-l1-fixture-test.mjs -p synvelis-app --test pc_c4_l1_typed_rejects -- --ignored --test-threads=1 --nocapture && node tools/run-l1-fixture-test.mjs -p synvelis-app --test pc_c4_l1_rt_contract -- --ignored --test-threads=1 --nocapture ${1+"$@"}
+'''
 
 # PC-C4 (#101) transport binding slice: production composition に
 # BoundaryDeclaration を供給し、SetLoop/Seek/Play/Stop/ClearLoop の各
@@ -161,18 +283,42 @@ run = "node tools/run-l1-fixture-test.mjs -p synvelis-app --test pc_c4_l1_real_a
 # resolution contract は test-pc-c4-l1 / test-tim03-transport と同じ。
 [tasks.test-pc-c4-l1-transport]
 description = "Build the test-only L1 runners and run the PC-C4 transport binding tests"
-run = "node tools/run-l1-fixture-test.mjs -p synvelis-app --test pc_c4_l1_transport_binding -- --ignored --test-threads=1 --nocapture"
+raw_args = true
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+. tools/test-tmp.bash
+test_tmp_parse ${1+"$@"}
+set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
+node tools/run-l1-fixture-test.mjs -p synvelis-app --test pc_c4_l1_transport_binding -- --ignored --test-threads=1 --nocapture ${1+"$@"}
+'''
 
 [tasks.test-pc-c4-binding-negative-control]
 description = "Run independent PC-C4 binding admission-check mutation controls"
-run = "node tools/run-pc-c4-binding-negative-control.mjs"
+raw_args = true
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+. tools/test-tmp.bash
+test_tmp_parse ${1+"$@"}
+set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
+node tools/run-pc-c4-binding-negative-control.mjs ${1+"$@"}
+'''
 
 # TIM-03 (#127) fault-isolation slice: dedicated real ABI test_fault rows
 # を production composition/control surface から実行する。runner は
 # test-only で、artifact hash/staging contract は既存 L1 lane と同じ。
 [tasks.test-tim03-fault-isolation]
 description = "Build the test-only TIM-03 L1 runners and run the dedicated fault isolation tests"
-run = "node tools/run-l1-fixture-test.mjs -p synvelis-app --test tim03_l1_fault_isolation -- --ignored --test-threads=1 --nocapture"
+raw_args = true
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+. tools/test-tmp.bash
+test_tmp_parse ${1+"$@"}
+set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
+node tools/run-l1-fixture-test.mjs -p synvelis-app --test tim03_l1_fault_isolation -- --ignored --test-threads=1 --nocapture ${1+"$@"}
+'''
 
 # TIM-03 (#127) transport application slice: production composition に
 # BoundaryDeclaration を供給し、tempo/loop/seek/automation を実 L1
@@ -180,7 +326,15 @@ run = "node tools/run-l1-fixture-test.mjs -p synvelis-app --test tim03_l1_fault_
 # fixture artifact resolution contract は test-tim03-l1 / test-pc-c4-l1 と同じ。
 [tasks.test-tim03-transport]
 description = "Build the test-only TIM-03 L1 runners and run the transport application tests"
-run = "node tools/run-l1-fixture-test.mjs -p synvelis-app --test tim03_l1_transport_application -- --ignored --test-threads=1 --nocapture"
+raw_args = true
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+. tools/test-tmp.bash
+test_tmp_parse ${1+"$@"}
+set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
+node tools/run-l1-fixture-test.mjs -p synvelis-app --test tim03_l1_transport_application -- --ignored --test-threads=1 --nocapture ${1+"$@"}
+'''
 
 # TIM-03 (#127) automation/frame-offset matrix slice: production
 # project/automation path と control_apply_transport tick だけを使い、
@@ -189,11 +343,27 @@ run = "node tools/run-l1-fixture-test.mjs -p synvelis-app --test tim03_l1_transp
 # 既存 TIM-03 L1 lane と同じ。
 [tasks.test-tim03-automation-frame-matrix]
 description = "Build the test-only TIM-03 L1 runners and run the automation frame-offset matrix tests"
-run = "node tools/run-l1-fixture-test.mjs -p synvelis-app --test tim03_l1_automation_frame_matrix -- --ignored --test-threads=1 --nocapture"
+raw_args = true
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+. tools/test-tmp.bash
+test_tmp_parse ${1+"$@"}
+set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
+node tools/run-l1-fixture-test.mjs -p synvelis-app --test tim03_l1_automation_frame_matrix -- --ignored --test-threads=1 --nocapture ${1+"$@"}
+'''
 
 [tasks.test-tim03-capability-matrix]
 description = "Measure TIM-03 real-ABI timing and reattach with a scoped capability declaration"
-run = "node tools/run-l1-fixture-test.mjs -p synvelis-app --test tim03_l1_capability_matrix -- --ignored --test-threads=1 --nocapture"
+raw_args = true
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+. tools/test-tmp.bash
+test_tmp_parse ${1+"$@"}
+set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
+node tools/run-l1-fixture-test.mjs -p synvelis-app --test tim03_l1_capability_matrix -- --ignored --test-threads=1 --nocapture ${1+"$@"}
+'''
 
 # TIM-03 (#127) loop/transport + automation coexistence slice: 1 つの
 # production composition/run に独立した test_instrument/test_gain chainを
@@ -202,7 +372,15 @@ run = "node tools/run-l1-fixture-test.mjs -p synvelis-app --test tim03_l1_capabi
 # runner は test-only で、artifact hash/staging contract は既存 TIM-03 L1 lane と同じ。
 [tasks.test-tim03-loop-automation-coexistence]
 description = "Build the test-only TIM-03 L1 runners and run the loop/transport automation coexistence matrix"
-run = "node tools/run-l1-fixture-test.mjs -p synvelis-app --test tim03_l1_loop_automation_coexistence -- --ignored --test-threads=1 --nocapture"
+raw_args = true
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+. tools/test-tmp.bash
+test_tmp_parse ${1+"$@"}
+set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
+node tools/run-l1-fixture-test.mjs -p synvelis-app --test tim03_l1_loop_automation_coexistence -- --ignored --test-threads=1 --nocapture ${1+"$@"}
+'''
 
 # TIM-03 (#127) instrument transport oracle slice: direct L1 endpoint に
 # caller supplied TransportInfo を供給し、ruviform#630 test_instrument の
@@ -210,14 +388,30 @@ run = "node tools/run-l1-fixture-test.mjs -p synvelis-app --test tim03_l1_loop_a
 # production graph end-to-end musical handoff は upstream gap のため対象外。
 [tasks.test-tim03-instrument-transport]
 description = "Build the test-only TIM-03 L1 runners and run the instrument transport oracle"
-run = "node tools/run-l1-fixture-test.mjs -p synvelis-app --test tim03_l1_instrument_transport -- --ignored --test-threads=1 --nocapture"
+raw_args = true
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+. tools/test-tmp.bash
+test_tmp_parse ${1+"$@"}
+set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
+node tools/run-l1-fixture-test.mjs -p synvelis-app --test tim03_l1_instrument_transport -- --ignored --test-threads=1 --nocapture ${1+"$@"}
+'''
 
 # TIM-03 (#127) production musical transport slice: production composition
 # → PluginNode → real ABI test_instrument を project-owned tempo map/PPQNで
 # 検証する dedicated lane。direct endpoint API は使わない。
 [tasks.test-tim03-production-transport]
 description = "Build the test-only TIM-03 L1 runners and run the production musical transport tests"
-run = "node tools/run-l1-fixture-test.mjs -p synvelis-app --test tim03_l1_production_musical_transport -- --ignored --test-threads=1 --nocapture"
+raw_args = true
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+. tools/test-tmp.bash
+test_tmp_parse ${1+"$@"}
+set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
+node tools/run-l1-fixture-test.mjs -p synvelis-app --test tim03_l1_production_musical_transport -- --ignored --test-threads=1 --nocapture ${1+"$@"}
+'''
 
 # TIM-03 (#127) representative dynamic musical transport refresh slice:
 # 同一 production oracle binary が baseline production evidence と dynamic
@@ -225,7 +419,15 @@ run = "node tools/run-l1-fixture-test.mjs -p synvelis-app --test tim03_l1_produc
 # direct endpoint API は使わない。
 [tasks.test-tim03-dynamic-musical-transport]
 description = "Build the test-only TIM-03 L1 runners and run the dynamic musical transport tests"
-run = "node tools/run-l1-fixture-test.mjs -p synvelis-app --test tim03_l1_production_musical_transport -- --ignored --test-threads=1 --nocapture"
+raw_args = true
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+. tools/test-tmp.bash
+test_tmp_parse ${1+"$@"}
+set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
+node tools/run-l1-fixture-test.mjs -p synvelis-app --test tim03_l1_production_musical_transport -- --ignored --test-threads=1 --nocapture ${1+"$@"}
+'''
 
 # TIM-03 (#127) frame/boundary/event-order matrix slice: headless exact
 # matrix oracleと production composition → PluginNode → real ABI
@@ -233,7 +435,15 @@ run = "node tools/run-l1-fixture-test.mjs -p synvelis-app --test tim03_l1_produc
 # ABI Pass に昇格しない。
 [tasks.test-tim03-frame-boundary-matrix]
 description = "Build the TIM-03 L1 runners and run the frame/boundary matrix tests"
-run = "cargo test --locked -p synvelis-player --test tim03_process_boundary --test tim03_request_plan --test tim03_loop_boundary --test tim03_driver_loop_boundary -- --test-threads=1 --nocapture && node tools/run-l1-fixture-test.mjs -p synvelis-app --test tim03_l1_frame_boundary_matrix -- --ignored --test-threads=1 --nocapture"
+raw_args = true
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+. tools/test-tmp.bash
+test_tmp_parse ${1+"$@"}
+set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
+cargo test --locked -p synvelis-player --test tim03_process_boundary --test tim03_request_plan --test tim03_loop_boundary --test tim03_driver_loop_boundary -- --test-threads=1 --nocapture && node tools/run-l1-fixture-test.mjs -p synvelis-app --test tim03_l1_frame_boundary_matrix -- --ignored --test-threads=1 --nocapture ${1+"$@"}
+'''
 
 # TIM-04 (#128) L1 state/fault slice: test-only tim04 runner と
 # VST3/CLAP fixture cdylib を先に build し、out-of-process real ABI
@@ -242,19 +452,43 @@ run = "cargo test --locked -p synvelis-player --test tim03_process_boundary --te
 # これらを実行しない。
 [tasks.test-tim04-l1]
 description = "Build the TIM-04 L1 runner and fixture artifacts and run the L1 state/fault tests"
-run = "node tools/run-tim04.mjs l1"
+raw_args = true
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+. tools/test-tmp.bash
+test_tmp_parse ${1+"$@"}
+set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
+node tools/run-tim04.mjs l1 ${1+"$@"}
+'''
 
 # TIM-04 (#128) real ABI state slice: VST3/CLAP fixture cdylib を先に
 # build し、in-process production PluginHost 経由の artifact-dependent
 # state tests を opt-in で実行する。
 [tasks.test-tim04-real-abi]
 description = "Build the TIM-04 fixture artifacts and run the real ABI state tests"
-run = "node tools/run-tim04.mjs real"
+raw_args = true
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+. tools/test-tmp.bash
+test_tmp_parse ${1+"$@"}
+set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
+node tools/run-tim04.mjs real ${1+"$@"}
+'''
 
 [tasks.test-tim04-offline-export-l1]
 description = "Build the TIM-04 L1 runner/fixtures and run full offline export VST3/CLAP tests"
+raw_args = true
 env = { SYNVELIS_TIM04_OFFLINE_EXPORT_L1_EVIDENCE_DIR = "../../evidence/sv764" }
-run = "node tools/run-tim04.mjs offline"
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+. tools/test-tmp.bash
+test_tmp_parse ${1+"$@"}
+set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
+node tools/run-tim04.mjs offline ${1+"$@"}
+'''
 
 # RCD-01 opt-in 実機 lane（CI 対象外・hardware 依存）。
 # real-device feature で ruviform-audio-device/cpal を有効化し、
@@ -262,7 +496,15 @@ run = "node tools/run-tim04.mjs offline"
 # device 不在環境では test 内の loud SKIP で終了する。
 [tasks.test-recording-real-input]
 description = "Run the opt-in real audio device lane for synvelis-recording (requires hardware; not in CI)"
-run = "cargo test -p synvelis-recording --locked --features real-device --test real_input -- --ignored --test-threads=1"
+raw_args = true
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+. tools/test-tmp.bash
+test_tmp_parse ${1+"$@"}
+set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
+cargo test -p synvelis-recording --locked --features real-device --test real_input -- --ignored --test-threads=1 ${1+"$@"}
+'''
 
 # RCD-01 real-device OS-L1 lane（CI 対象）。compile、headless test
 # selection の非空 guard、headless test を一つの入口に束ねる。
@@ -271,16 +513,19 @@ run = "cargo test -p synvelis-recording --locked --features real-device --test r
 # hardware の有無・権限・物理特性を判定対象にしない。
 [tasks.test-recording-real-device-headless]
 description = "Compile synvelis-recording with real-device and run its non-empty headless real_input selection"
+raw_args = true
 run = '''
 #!/usr/bin/env bash
 set -euo pipefail
+. tools/test-tmp.bash
+test_tmp_parse ${1+"$@"}
+set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
 cargo check -p synvelis-recording --all-targets --locked --features real-device
 test_list="$(cargo test -p synvelis-recording --locked --features real-device --test real_input -- --list --skip 'real_lane::')"
 strict_count="$(printf '%s\n' "$test_list" | grep -Ec ': test$' || true)"
 echo "real-device headless real_input tests: $strict_count"
 test "$strict_count" -gt 0
-cargo test -p synvelis-recording --locked --features real-device --test real_input
-'''
+cargo test -p synvelis-recording --locked --features real-device --test real_input ${1+"$@"}'''
 
 # real-device feature 有効時の compile/lint を headless で検証する
 # 補助 lane（cpal/OS audio 依存の build を要求するため opt-in）。
@@ -293,7 +538,15 @@ run = "cargo clippy -p synvelis-recording --all-targets --locked --features real
 # `result=not-run` / `NOT_PROVISIONED` を出して exit 0 になる。
 [tasks.test-recording-virtual-endpoint]
 description = "Run the opt-in Ruviform virtual endpoint EXT-L3 lane for synvelis-recording (requires provisioned endpoints for Pass; not in CI)"
-run = "cargo test -p synvelis-recording --locked --features real-device --test virtual_endpoint -- --ignored --test-threads=1 --nocapture"
+raw_args = true
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+. tools/test-tmp.bash
+test_tmp_parse ${1+"$@"}
+set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
+cargo test -p synvelis-recording --locked --features real-device --test virtual_endpoint -- --ignored --test-threads=1 --nocapture ${1+"$@"}
+'''
 
 # TIM-02 (synvelis#126) OS-endpoint live-input lane: real OS MIDI backend
 # の名前一致 loopback candidate pair 経由で script 済みイベント列を送信し、
@@ -303,7 +556,15 @@ run = "cargo test -p synvelis-recording --locked --features real-device --test v
 # （fail-closed。Pass には provisioned endpoint が必要。CI 対象外）。
 [tasks.test-tim02-os-endpoint]
 description = "Build the test-only L1 runners and run the opt-in TIM-02 OS-endpoint live-input lane (requires provisioned endpoints for Pass; not in CI)"
-run = "node tools/run-l1-fixture-test.mjs -p synvelis-app --test tim02_os_endpoint_midi_input -- --ignored --test-threads=1 --nocapture"
+raw_args = true
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+. tools/test-tmp.bash
+test_tmp_parse ${1+"$@"}
+set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
+node tools/run-l1-fixture-test.mjs -p synvelis-app --test tim02_os_endpoint_midi_input -- --ignored --test-threads=1 --nocapture ${1+"$@"}
+'''
 
 # RCD-02 opt-in real-FS lane（CI 対象外・実 FS 実測）。
 # recording-poc tests/real_fs_probe.rs の #[ignore] test のみを実行し、
@@ -312,7 +573,15 @@ run = "node tools/run-l1-fixture-test.mjs -p synvelis-app --test tim02_os_endpoi
 # NotRun のまま残し、process kill で代替可能な範囲のみ実測する。
 [tasks.test-recording-real-fs]
 description = "Run the opt-in real-FS durability probe for RCD-02 (real FS; not in CI)"
-run = "cargo test -p recording-poc --locked --test real_fs_probe -- --ignored --test-threads=1"
+raw_args = true
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+. tools/test-tmp.bash
+test_tmp_parse ${1+"$@"}
+set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
+cargo test -p recording-poc --locked --test real_fs_probe -- --ignored --test-threads=1 ${1+"$@"}
+'''
 
 # SYN-IO-02 / synvelis#84 opt-in real-FS lane（CI 対象外・実 FS 実測）。
 # synvelis-project tests/real_fs_probe.rs の #[ignore] test のみを実行し、
@@ -323,8 +592,16 @@ run = "cargo test -p recording-poc --locked --test real_fs_probe -- --ignored --
 # 固定可能（既定 temp dir）。
 [tasks.test-project-real-fs]
 description = "Run the opt-in real-FS crash/recovery lane for SYN-IO-02 (real FS; not in CI)"
+raw_args = true
 # --nocapture: CASE=SV84-REAL-* の観測行を証拠転記用に stdout へ出す。
-run = "cargo test -p synvelis-project --locked --test real_fs_probe -- --ignored --test-threads=1 --nocapture"
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+. tools/test-tmp.bash
+test_tmp_parse ${1+"$@"}
+set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
+cargo test -p synvelis-project --locked --test real_fs_probe -- --ignored --test-threads=1 --nocapture ${1+"$@"}
+'''
 
 [tasks.lint-actions]
 description = "Lint GitHub Actions workflow files with actionlint"
@@ -332,14 +609,28 @@ run = "actionlint"
 
 [tasks.test-ci-inputs]
 description = "Verify tracked inputs, document locations and Full CI provenance"
-run = "node --test tools/document-locations.test.mjs tools/tracked-inputs.test.mjs tools/full-ci-proof.test.mjs tools/ci-issue-tracker-reconcile.test.mjs tools/ci-lane-policy.test.mjs tools/check-msrv-toolchain.test.mjs"
-
+raw_args = true
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+. tools/test-tmp.bash
+test_tmp_parse ${1+"$@"}
+set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
+node --test tools/document-locations.test.mjs tools/tracked-inputs.test.mjs tools/full-ci-proof.test.mjs tools/ci-issue-tracker-reconcile.test.mjs tools/ci-lane-policy.test.mjs tools/check-msrv-toolchain.test.mjs ${1+"$@"}
+'''
 # Issue #167: consumer 側 reconcile 入口契約(共有 pin 単一性・mode 分離・
 # guard・入口 trigger・既存入口不変)を静的に pin する。
 [tasks.test-ci-tracker-entry]
 description = "ci-issue-tracker reconcile 入口の consumer 契約 node:test スイート"
-run = "node --test tools/ci-issue-tracker-reconcile.test.mjs"
-
+raw_args = true
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+. tools/test-tmp.bash
+test_tmp_parse ${1+"$@"}
+set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
+node --test tools/ci-issue-tracker-reconcile.test.mjs ${1+"$@"}
+'''
 [tasks.build]
 description = "Verify one Cargo package: mise run build <package> [cargo flags] (required package)"
 raw_args = true
@@ -356,7 +647,15 @@ run = "cargo clippy --locked --all-targets -p synvelis-cli -- -D warnings"
 
 [tasks.test-cli]
 description = "Headless CLI crate tests incl. real-binary e2e: cargo test -p synvelis-cli --locked"
-run = "cargo test --locked -p synvelis-cli"
+raw_args = true
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+. tools/test-tmp.bash
+test_tmp_parse ${1+"$@"}
+set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
+cargo test --locked -p synvelis-cli ${1+"$@"}
+'''
 
 [tasks.build-cli]
 description = "Build the synvelis-cli binary without GUI deps: cargo build -p synvelis-cli --locked"
@@ -374,7 +673,15 @@ env = { CARGO_INCREMENTAL = '{% if env.MISE_ENV is defined and env.MISE_ENV == "
 
 [tasks.test-full]
 description = "Workspace-wide test; dev profile locally, CI Cargo profile when MISE_ENV=ci"
-run = 'node tools/run-fixture-test.mjs workspace{% if env.MISE_ENV is defined and env.MISE_ENV == "ci" %} ci{% endif %}'
+raw_args = true
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+. tools/test-tmp.bash
+test_tmp_parse ${1+"$@"}
+set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
+node tools/run-fixture-test.mjs workspace{% if env.MISE_ENV is defined and env.MISE_ENV == "ci" %} ci{% endif %} ${1+"$@"}
+'''
 env = { CARGO_INCREMENTAL = '{% if env.MISE_ENV is defined and env.MISE_ENV == "ci" %}0{% else %}{{ env.CARGO_INCREMENTAL | default(value="1") }}{% endif %}' }
 
 [tasks.build-full]
@@ -384,26 +691,55 @@ env = { CARGO_INCREMENTAL = '{% if env.MISE_ENV is defined and env.MISE_ENV == "
 
 [tasks.test-tracked-inputs]
 description = "Verify tracked lockfiles and local-only worktree boundaries"
-run = "node --test tools/tracked-inputs.test.mjs tools/document-locations.test.mjs"
-
+raw_args = true
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+. tools/test-tmp.bash
+test_tmp_parse ${1+"$@"}
+set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
+node --test tools/tracked-inputs.test.mjs tools/document-locations.test.mjs ${1+"$@"}
+'''
 [tasks.verify-full]
 description = "Standard workspace verification (current OS): format, check, lint, test"
-run = [
-  "mise run test-tracked-inputs",
-  "mise run fmt-check",
-  "mise run check-full",
-  "mise run lint-full",
-  "mise run test-full",
-]
+raw_args = true
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+. tools/test-tmp.bash
+test_tmp_parse ${1+"$@"}
+if [ "$TEST_TMP_COUNT" -gt 0 ]; then
+  echo "usage: mise run verify-full [--test-tmp <dir>]" >&2
+  exit 2
+fi
+# The exported SYNVELIS_TEST_TMP is inherited by every aggregated lane
+# through its `mise run` child — this is the forwarding path for the
+# aggregation lane; the flag does not need textual forwarding.
+mise run test-test-tmp-parser
+mise run test-tracked-inputs
+mise run fmt-check
+mise run check-full
+mise run lint-full
+mise run test-full
+'''
 
 [tasks.gw10]
 description = "Run the GW-10 gateway harness suites and emit the gate report"
-run = [
-  "cargo run -p synvelis-gateway --bin gw10_report -- --clean",
-  "cargo test -p synvelis-gateway --test gw10_harness --test gw10_contract --test gw10_authorization --test gw10_project --test gw10_concurrency --test gw10_persistence --test gw10_mcp --test gw10_job --test gw10_system",
-  "cargo test -p mcp-poc --test gw10_transport",
-  "cargo run -p synvelis-gateway --bin gw10_report -- --strict",
-]
+raw_args = true
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+. tools/test-tmp.bash
+test_tmp_parse ${1+"$@"}
+if [ "$TEST_TMP_COUNT" -gt 0 ]; then
+  echo "usage: mise run gw10 [--test-tmp <dir>]" >&2
+  exit 2
+fi
+cargo run -p synvelis-gateway --bin gw10_report -- --clean
+cargo test -p synvelis-gateway --test gw10_harness --test gw10_contract --test gw10_authorization --test gw10_project --test gw10_concurrency --test gw10_persistence --test gw10_mcp --test gw10_job --test gw10_system
+cargo test -p mcp-poc --test gw10_transport
+cargo run -p synvelis-gateway --bin gw10_report -- --strict
+'''
 
 [tasks.gw10-report]
 description = "Aggregate target/gw10-evidence into the per-gate verdict report"
@@ -460,7 +796,15 @@ env = { CARGO_INCREMENTAL = '{% if env.MISE_ENV is defined and env.MISE_ENV == "
 
 [tasks.test-app-gpui]
 description = "synvelis-app gpui-test feature テスト(GPUI-simulated scenario lane)"
-run = 'node tools/run-fixture-test.mjs app-gpui{% if env.MISE_ENV is defined and env.MISE_ENV == "ci" %} ci{% endif %}'
+raw_args = true
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+. tools/test-tmp.bash
+test_tmp_parse ${1+"$@"}
+set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
+node tools/run-fixture-test.mjs app-gpui{% if env.MISE_ENV is defined and env.MISE_ENV == "ci" %} ci{% endif %} ${1+"$@"}
+'''
 env = { CARGO_INCREMENTAL = '{% if env.MISE_ENV is defined and env.MISE_ENV == "ci" %}0{% else %}{{ env.CARGO_INCREMENTAL | default(value="1") }}{% endif %}' }
 
 # synvelis-app `uitest` feature lane (Issue #600 stage 1 slice 1,
@@ -471,11 +815,27 @@ env = { CARGO_INCREMENTAL = '{% if env.MISE_ENV is defined and env.MISE_ENV == "
 
 [tasks.test-app-product-headless]
 description = "Mounted Synvelis product actions using GPUI-simulated toolkit events"
-run = "cargo test --locked -p synvelis-app --features gpui-test,uitest --test product_headless"
+raw_args = true
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+. tools/test-tmp.bash
+test_tmp_parse ${1+"$@"}
+set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
+cargo test --locked -p synvelis-app --features gpui-test,uitest --test product_headless ${1+"$@"}
+'''
 
 [tasks.test-app-product-offscreen]
 description = "Synvelis product views with true offscreen framebuffer (Linux Vulkan / macOS Metal)"
-run = "cargo test --locked -p synvelis-app --features gpui-offscreen-test --test product_headless -- --include-ignored --test-threads=1"
+raw_args = true
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+. tools/test-tmp.bash
+test_tmp_parse ${1+"$@"}
+set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
+cargo test --locked -p synvelis-app --features gpui-offscreen-test --test product_headless -- --include-ignored --test-threads=1 ${1+"$@"}
+'''
 
 [tasks.check-app-uitest]
 description = "synvelis-app uitest feature 型チェック(rvf.uitest.v1 seam 含む)"
@@ -487,7 +847,15 @@ run = "cargo clippy -p synvelis-app --all-targets --features uitest -- -D warnin
 
 [tasks.test-app-uitest]
 description = "synvelis-app uitest feature テスト(headless rvf.uitest.v1 seam)"
-run = "node tools/run-fixture-test.mjs app --features uitest"
+raw_args = true
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+. tools/test-tmp.bash
+test_tmp_parse ${1+"$@"}
+set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
+node tools/run-fixture-test.mjs app --features uitest ${1+"$@"}
+'''
 
 [tasks.build-app-uitest]
 description = "synvelis-app uitest feature bin ビルド(rvf.uitest.v1 seam 付き実窓)"
@@ -520,10 +888,16 @@ run = "node tools/check-msrv-toolchain.mjs"
 
 [tasks.test-msrv]
 description = "Compile and test under the declared MSRV toolchain"
-run = [
-  "mise exec rust@1.100.0 -- node tools/check-msrv-toolchain.mjs",
-  'mise exec rust@1.100.0 -- node tools/run-fixture-test.mjs workspace{% if env.MISE_ENV is defined and env.MISE_ENV == "ci" %} ci{% endif %}',
-]
+raw_args = true
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+. tools/test-tmp.bash
+test_tmp_parse ${1+"$@"}
+set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
+mise exec rust@1.100.0 -- node tools/check-msrv-toolchain.mjs
+mise exec rust@1.100.0 -- node tools/run-fixture-test.mjs workspace{% if env.MISE_ENV is defined and env.MISE_ENV == "ci" %} ci{% endif %} ${1+"$@"}
+'''
 env = { CARGO_INCREMENTAL = '{% if env.MISE_ENV is defined and env.MISE_ENV == "ci" %}0{% else %}{{ env.CARGO_INCREMENTAL | default(value="1") }}{% endif %}' }
 
 # Issue #601 D-layer formal verification slice 1: journal wire codec
@@ -531,7 +905,15 @@ env = { CARGO_INCREMENTAL = '{% if env.MISE_ENV is defined and env.MISE_ENV == "
 # tests/formal_journal.rs）。native lane — 常時実行可能な入口。
 [tasks.test-formal]
 description = "Issue #601 D-layer journal wire codec property suites (proptest): cargo test --test formal_journal for synvelis-gateway + synvelis-recording"
-run = "cargo test --locked -p synvelis-gateway -p synvelis-recording --test formal_journal"
+raw_args = true
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+. tools/test-tmp.bash
+test_tmp_parse ${1+"$@"}
+set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
+cargo test --locked -p synvelis-gateway -p synvelis-recording --test formal_journal ${1+"$@"}
+'''
 
 # Issue #659 Recovery/ordering model lane: TLA+ ではなく、有限境界の
 # explicit-state checker で crash/interleaving を全探索する。codec byte
@@ -543,6 +925,9 @@ run = "node tools/check-recovery-ordering-model.mjs"
 
 # test-formal-kani は同 harness に同梱した #[cfg(kani)] bounded proof
 # を検証する手動/opt-in lane（CI-required gate ではない）。
+# --test-tmp 非対応の exempt lane: WSL2 distro 側で検証が走るため
+# native Windows パスの翻訳が意味を持たず、SYNVELIS_TEST_TMP を
+# 越境して転送できない（kani proof は fixture を生成しない）。
 # tools/run-formal-kani.mjs が native cargo kani → WSL2 distro の順で
 # 環境検出し、WSL 側は WSL native FS の CARGO_TARGET_DIR を使う
 # （/mnt 上の build は遅い・Windows 側 target dir は不変）。
@@ -564,4 +949,12 @@ run = "node tools/run-formal-kani.mjs"
 # `--baseline <path>`、`--help`。
 [tasks.bench-frozen]
 description = "Issue #602 E層 frozen 2-arm bench (opt-in): naive mixer vs HeadlessDriver in-process A/B + export() E2E + pinned ratio/fingerprint gate (fail-closed). 例: mise run bench-frozen -- --test / -- --selftest / -- mix/4x256"
-run = "cargo bench --locked -p synvelis-render --bench frozen_render --"
+raw_args = true
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+. tools/test-tmp.bash
+test_tmp_parse ${1+"$@"}
+set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
+cargo bench --locked -p synvelis-render --bench frozen_render -- ${1+"$@"}
+'''

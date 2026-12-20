@@ -495,7 +495,7 @@ pub fn app_with_local_provider(
     tag: &str,
     files: &[(&str, &[u8])],
 ) -> (SynvelisApp, std::path::PathBuf, std::path::PathBuf) {
-    let dir = std::env::temp_dir().join(format!(
+    let dir = synvelis_test_support::test_tmp_dir().join(format!(
         "sv89-local-{tag}-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
@@ -582,7 +582,7 @@ pub fn app_with_publisher_arcs(
     publisher: Arc<dyn synvelis_library::BlobPublisher>,
     providers: Vec<Arc<FakeProvider>>,
 ) -> (SynvelisApp, std::path::PathBuf) {
-    let dir = std::env::temp_dir().join(format!(
+    let dir = synvelis_test_support::test_tmp_dir().join(format!(
         "sv89-libapp-{tag}-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
@@ -628,7 +628,7 @@ pub fn app_with_cache(
     provider: Arc<FakeProvider>,
     policy: CachePolicy,
 ) -> (SynvelisApp, Arc<LibraryCache>, std::path::PathBuf) {
-    let dir = std::env::temp_dir().join(format!(
+    let dir = synvelis_test_support::test_tmp_dir().join(format!(
         "sv89-libcache-{tag}-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()

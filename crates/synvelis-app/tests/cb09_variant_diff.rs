@@ -42,7 +42,7 @@ struct DiffFixture {
 }
 
 fn bundle_dir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
+    let dir = synvelis_test_support::test_tmp_dir().join(format!(
         "sv286-cb09-{name}-{}-{:?}",
         std::process::id(),
         std::thread::current().id()

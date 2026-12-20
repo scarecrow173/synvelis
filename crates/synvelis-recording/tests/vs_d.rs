@@ -101,7 +101,8 @@ fn open_session(
 }
 
 fn tmp_dir(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("synvelis-vsd-{}-{name}", std::process::id()));
+    let d = synvelis_test_support::test_tmp_dir()
+        .join(format!("synvelis-vsd-{}-{name}", std::process::id()));
     if d.exists() {
         fs::remove_dir_all(&d).unwrap();
     }

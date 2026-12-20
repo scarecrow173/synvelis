@@ -42,7 +42,8 @@ fn setup(
     count: usize,
     target: u32,
 ) -> (Tmp, ProjectController, SourceId, ClipId) {
-    let root = std::env::temp_dir().join(format!("syn-src-{}-{name}", std::process::id()));
+    let root = synvelis_test_support::test_tmp_dir()
+        .join(format!("syn-src-{}-{name}", std::process::id()));
     fs::create_dir(&root).unwrap();
     let path = root.join("native.wav");
     let mut data = wav_pcm16(2, rate, count);

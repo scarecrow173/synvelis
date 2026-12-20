@@ -42,10 +42,13 @@ impl Fixtures {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let root = std::env::temp_dir().canonicalize().unwrap().join(format!(
-            "sv1047-confirm-{}-{now}-{serial}",
-            std::process::id()
-        ));
+        let root = synvelis_test_support::test_tmp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!(
+                "sv1047-confirm-{}-{now}-{serial}",
+                std::process::id()
+            ));
         std::fs::create_dir(&root).unwrap();
         let modules = std::array::from_fn(|index| root.join(format!("approved-{index}")));
         for (path, bytes) in modules.iter().zip(MODULES) {

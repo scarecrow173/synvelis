@@ -611,8 +611,8 @@ fn stores_enumerate_immutable_manifests_after_head_advances() {
         first
     );
 
-    let root =
-        std::env::temp_dir().join(format!("synvelis-plugin-state-list-{}", std::process::id()));
+    let root = synvelis_test_support::test_tmp_dir()
+        .join(format!("synvelis-plugin-state-list-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let mut directory = DirectoryPluginStateStore::create(&root).unwrap();
     directory.save_manifest(&first).unwrap();
@@ -2288,7 +2288,8 @@ fn indeterminate_head_update_with_denied_readback_never_becomes_success() {
 
 #[test]
 fn directory_store_roundtrip_and_head_file() {
-    let root = std::env::temp_dir().join(format!("synvelis-tim04-ps-{}-dir", std::process::id()));
+    let root = synvelis_test_support::test_tmp_dir()
+        .join(format!("synvelis-tim04-ps-{}-dir", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
 
     let mut c = controller();
@@ -3415,7 +3416,7 @@ fn copy_history_matrix_head_advance_preserves_old_immutable_manifest() {
 
 #[test]
 fn directory_store_blob_path_directory_fault_is_store_failed_not_missing() {
-    let root = std::env::temp_dir().join(format!(
+    let root = synvelis_test_support::test_tmp_dir().join(format!(
         "synvelis-tim04-ps-{}-blob-dir-fault",
         std::process::id()
     ));

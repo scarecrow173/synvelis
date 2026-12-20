@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { copyFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import test from "node:test";
+import { mkdtempTestTmp } from "./test-tmp.mjs";
 
 const git = "git+https://github.com/scarecrow173/ruviform.git";
 const sha = "a".repeat(40);
@@ -11,7 +11,7 @@ const other = "b".repeat(40);
 const canonical = git + "#" + sha;
 
 function run(t, sources, { unnamedIndex = -1 } = {}) {
-  const root = mkdtempSync(join(tmpdir(), "synvelis-lock-"));
+  const root = mkdtempTestTmp("synvelis-lock-");
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const cli = join(root, "tools", "check-ruviform-rev.mjs");
   mkdirSync(dirname(cli));

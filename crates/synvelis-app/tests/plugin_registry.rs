@@ -53,7 +53,7 @@ fn missing_explicit_artifact_is_typed_rejection() {
 
 #[test]
 fn invalid_binary_is_typed_load_rejection() {
-    let path = std::env::temp_dir().join(format!(
+    let path = synvelis_test_support::test_tmp_dir().join(format!(
         "sv176-invalid-plugin-{}-{}.bin",
         std::process::id(),
         "case"

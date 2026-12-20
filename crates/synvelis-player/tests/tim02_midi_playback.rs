@@ -1162,8 +1162,8 @@ fn tim02_rt_offline_parity() {
         job_end: range_end,
         callback_chunk: 64,
     };
-    let dest =
-        std::env::temp_dir().join(format!("synvelis-tim02-parity-{}.wav", std::process::id()));
+    let dest = synvelis_test_support::test_tmp_dir()
+        .join(format!("synvelis-tim02-parity-{}.wav", std::process::id()));
     let staged = StagedFile::create(&dest).expect("staged output");
     let info = WavOutputSpec {
         sample_rate: SampleRate::new(48_000).unwrap(),

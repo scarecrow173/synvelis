@@ -284,7 +284,13 @@ test("daily still validates and invokes its local Full CI adapter", () => {
 test("mise task entry point exists", () => {
   const mise = readFileSync(join(ROOT, "mise.toml"), "utf8")
     .replaceAll("\r\n", "\n");
-  assert.match(mise, /^\[tasks\.test-ci-inputs\][^\[]*tools\/ci-lane-policy\.test\.mjs/m);
+  const ciInputs = mise.match(
+    /^\[tasks\.test-ci-inputs\]\n([\s\S]*?)(?=^\[tasks\.)/m,
+  );
+  assert.ok(ciInputs, "mise.toml must define tasks.test-ci-inputs");
+  // Block-scoped match: the bash --test-tmp prelude legitimately contains
+  // `[` characters (array expansions), so a [^[]* shape match is wrong.
+  assert.match(ciInputs[1], /tools\/ci-lane-policy\.test\.mjs/);
   assert.match(
     mise,
     /\[tasks\.test-ci-tracker-entry\]/,
