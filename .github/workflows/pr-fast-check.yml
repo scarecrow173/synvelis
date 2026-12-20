@@ -14,7 +14,6 @@ concurrency:
 
 env:
   MISE_ENV: ci
-  MISE_ENABLE_TOOLS: ${{ vars.CI_SCCACHE_DISABLE == '1' && 'rust,node' || 'rust,node,sccache' }}
   CARGO_INCREMENTAL: "0"
   CARGO_BUILD_JOBS: "2"
   CARGO_NET_GIT_FETCH_WITH_CLI: "true"
@@ -30,8 +29,6 @@ jobs:
     # Match the designated Full CI cache producer image.
     runs-on: ubuntu-latest
     timeout-minutes: 25
-    env:
-      SCCACHE_GHA_RW_MODE: READ_ONLY
     steps:
       - name: Check out the PR merge commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -45,17 +42,12 @@ jobs:
         run: test "$(git rev-parse HEAD)" = "$MERGE_SHA"
 
       - name: Set up locked CI tools
-        uses: jdx/mise-action@9b200bcecbfd6303e69a4a261b2e09e3757440a7 # v5.2.0
+        uses: scarecrow173/actions/actions/setup-ci-toolchain@7843cc16f844cc8e4beed83d1e702df31e5518c3
         with:
-          version: 2026.12.13
-          install: true
-          install_args: ${{ vars.CI_SCCACHE_DISABLE == '1' && '--locked rust node' || '--locked rust node sccache' }}
-          cache: true
-          cache_key: mise-ci-v1-{{platform}}-{{version}}-${{ hashFiles('mise.toml', 'mise.lock', 'mise.ci.toml', 'mise.ci.lock') }}
-          cache_save: false
-          cache_save_post: false
-          github_token: ''
-          persist_github_token: false
+          tools: ${{ vars.CI_SCCACHE_DISABLE == '1' && 'rust node' || 'rust node sccache' }}
+          cache_save: 'false'
+          restore_cargo_cache: 'false'
+          mise_version: '2026.12.13'
 
       - name: Set up minimal Linux GPUI build dependencies
         uses: scarecrow173/actions/actions/setup-gpui-linux-deps@2d589051285ec30b35cc06298bc9b81ea36b7d78
@@ -67,13 +59,11 @@ jobs:
         run: cargo fetch --locked --target x86_64-unknown-linux-gnu
 
       - name: Start compiler cache
-        id: start-cache
         if: vars.CI_SCCACHE_DISABLE != '1'
-        continue-on-error: true
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        uses: scarecrow173/actions/actions/compiler-cache@7843cc16f844cc8e4beed83d1e702df31e5518c3
         with:
-          script: |
-            await require('./tools/ci/compiler-cache.cjs').start({ core, exec });
+          namespace: synvelis-v1-Linux
+          mode: read-only
 
       - name: Check formatting and strict native workspace Clippy, then link the product
         env:
@@ -86,11 +76,3 @@ jobs:
           binary=target/ci/synvelis-native
           test -x "$binary"
           readelf --string-dump=.comment "$binary" | grep -Eq 'Linker: LLD([[:space:]]|$)'
-      - name: Report compiler cache results
-        if: always()
-        env:
-          COMPILER_CACHE_MODE: ${{ steps.start-cache.outputs.mode }}
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        with:
-          script: |
-            await require('./tools/ci/compiler-cache.cjs').report({ core, exec, mode: process.env.COMPILER_CACHE_MODE });
