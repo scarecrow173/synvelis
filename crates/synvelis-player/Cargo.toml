@@ -9,6 +9,11 @@ autoexamples = false
 [lints]
 workspace = true
 
+[features]
+# Test-only controlled replay admission seam for the synvelis-app L1
+# binding evidence. Never enable from production crates or binaries.
+binding-replay-test = []
+
 [dependencies]
 synvelis-library = { path = "../synvelis-library" }
 synvelis-project = { path = "../synvelis-project" }

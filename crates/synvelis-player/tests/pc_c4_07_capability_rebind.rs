@@ -47,7 +47,11 @@ use ruviform_plugin_core::{
     PluginProcessor, PrepareError, ProcessConfig, ProcessContext, ProcessResult, TransportInfo,
     erase, erase_sendable,
 };
+#[cfg(feature = "binding-replay-test")]
+use ruviform_plugin_core::{ParamEvent, ParamValue, TimedParamEvent};
 use ruviform_plugin_host::PluginHost;
+#[cfg(feature = "binding-replay-test")]
+use synvelis_player::BindingError;
 use synvelis_player::driver::PumpPolicy;
 use synvelis_player::fixture::write_fixture;
 use synvelis_player::host::PluginHostProcessors;
@@ -598,6 +602,69 @@ fn boundary_decl() -> BoundaryDeclaration {
 
 // ---------------------------------------------------------------- tests
 
+/// Replayed caller-held bindings must retain their generation pins across
+/// a rebind: the stale graph-only record rejects with typed graph-generation
+/// evidence, a foreign active generation gates before validation, the fresh
+/// record stages once, and a corrupted generation pin fails closed typed.
+#[cfg(feature = "binding-replay-test")]
+fn assert_replay_rebinding(
+    dispatch: &mut RoutingControlDispatch,
+    processor_id: ProcessorId,
+    gen1_binding: &synvelis_player::PluginParameterBinding,
+    binding: &synvelis_player::PluginParameterBinding,
+) {
+    let replay_event = TimedParamEvent {
+        position: MediaTime::new(512, frame_base()),
+        event: ParamEvent {
+            param_id: ParamId(7),
+            value: ParamValue::new(0.5).unwrap(),
+        },
+    };
+    assert_eq!(
+        gen1_binding.capability_generation, binding.capability_generation,
+        "the project capability fingerprint is unchanged in this scenario, isolating the graph pin"
+    );
+    let stale_graph = dispatch
+        .dispatch_binding_write(processor_id, gen1_binding, &replay_event, Some(3))
+        .expect_err("stale graph generation binding must fail closed");
+    assert!(
+        matches!(
+            stale_graph,
+            BindingError::GraphGeneration {
+                expected: 3,
+                actual: 1
+            }
+        ),
+        "stale graph pin was not rejected as typed graph-generation evidence: {stale_graph:?}"
+    );
+    assert!(
+        dispatch
+            .dispatch_binding_write(processor_id, binding, &replay_event, Some(1))
+            .unwrap()
+            .is_none(),
+        "inactive-generation replay must gate before staging"
+    );
+    assert!(
+        dispatch
+            .dispatch_binding_write(processor_id, binding, &replay_event, Some(3))
+            .unwrap()
+            .is_some(),
+        "current generation binding must stage exactly once"
+    );
+    let mut corrupted = binding.clone();
+    corrupted.graph_generation = 4;
+    let err = dispatch
+        .dispatch_binding_write(processor_id, &corrupted, &replay_event, Some(3))
+        .expect_err("corrupted generation pin must fail closed");
+    assert!(matches!(
+        err,
+        BindingError::GraphGeneration {
+            expected: 3,
+            actual: 4
+        }
+    ));
+}
+
 /// PC-C4-07-RB-01: `register_params` drift between `prepare` and
 /// `publish` blocks the publish with `PluginCapabilityChanged`,
 /// `reconcile` reports `CapabilityGeneration`, a fresh `prepare`
@@ -620,7 +687,8 @@ fn pc_c4_07_rebind_params_drift_junction() {
 
     publish_and_run(&mut eng, &c, &media, 1);
     let mut dispatch = attach_surface(&mut eng, &c, processor_id, 1);
-    let _gen1_binding = dispatch.binding(target).expect("gen-1 binding");
+    let gen1_binding = dispatch.binding(target).expect("gen-1 binding");
+    assert_eq!(gen1_binding.graph_generation, 1);
 
     // Semantic change → prepare gen 2 pins the CURRENT host
     // capability generation.
@@ -690,6 +758,9 @@ fn pc_c4_07_rebind_params_drift_junction() {
         3,
         "each prepare minted a fresh plugin instance"
     );
+
+    #[cfg(feature = "binding-replay-test")]
+    assert_replay_rebinding(&mut dispatch, processor_id, &gen1_binding, &binding);
 
     // Stale-generation observation is gated fail-closed: gens 1 and 2
     // mint nothing; gen 3 observes its own node's cursor domain (one
