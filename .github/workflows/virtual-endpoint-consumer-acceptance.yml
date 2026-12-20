@@ -20,7 +20,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  MISE_ENABLE_TOOLS: rust,git-lfs
+  MISE_ENABLE_TOOLS: ${{ vars.CI_SCCACHE_DISABLE == '1' && 'rust,git-lfs' || 'rust,git-lfs,sccache' }}
   MISE_ENV: ci
   CARGO_NET_GIT_FETCH_WITH_CLI: "true"
   GIT_LFS_SKIP_SMUDGE: "1"
@@ -75,25 +75,25 @@ jobs:
           echo "target_sha=$target_sha" >> "$GITHUB_OUTPUT"
           echo "target_sha=$target_sha github_sha=$github_sha expected_sha=${EXPECTED_SHA_INPUT:-<omitted>}"
 
+      - name: Set up the locked acceptance tools
+        uses: jdx/mise-action@9b200bcecbfd6303e69a4a261b2e09e3757440a7 # v5.2.0
+        with:
+          version: 2026.12.13
+          install: true
+          install_args: ${{ vars.CI_SCCACHE_DISABLE == '1' && '--locked rust git-lfs' || '--locked rust git-lfs sccache' }}
+          cache: true
+          cache_key: mise-ci-v1-{{platform}}-{{version}}-${{ hashFiles('mise.toml', 'mise.lock', 'mise.ci.toml', 'mise.ci.lock') }}
+          cache_save: false
+          cache_save_post: false
+          github_token: ''
+          persist_github_token: false
+
       - name: Prepare evidence directories
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path $env:SV115_CONSUMER_EVIDENCE_DIR, $env:SV115_CLEANUP_EVIDENCE_DIR, $env:SV115_PROVISION_WORKSPACE | Out-Null
           New-Item -ItemType Directory -Force -Path (Join-Path $env:SV115_CONSUMER_EVIDENCE_DIR 'run-metadata') | Out-Null
           [IO.File]::WriteAllText((Join-Path $env:SV115_CLEANUP_EVIDENCE_DIR 'cleanup-pending.txt'), "cleanup has not run`n", [Text.UTF8Encoding]::new($false))
-
-      - name: Set up the locked acceptance tools
-        uses: jdx/mise-action@9b200bcecbfd6303e69a4a261b2e09e3757440a7 # v5.2.0
-        with:
-          version: 2026.12.13
-          working_directory: .
-          install: true
-          install_args: --locked rust git-lfs
-          cache: false
-          cache_save: false
-          cache_save_post: false
-          github_token: ''
-          persist_github_token: false
 
       - name: Resolve ruviform dep access
         id: dep-access
@@ -110,22 +110,6 @@ jobs:
             ~/.cargo/git/db/
           key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock') }}
           restore-keys: ${{ runner.os }}-cargo-
-
-      - name: Set up the locked local-only Windows compiler cache tool
-        if: vars.CI_SCCACHE_DISABLE != '1'
-        env:
-          MISE_ENABLE_TOOLS: sccache
-        uses: jdx/mise-action@9b200bcecbfd6303e69a4a261b2e09e3757440a7 # v5.2.0
-        with:
-          version: 2026.12.13
-          working_directory: .
-          install: true
-          install_args: --locked sccache
-          cache: false
-          cache_save: false
-          cache_save_post: false
-          github_token: ''
-          persist_github_token: false
 
       - name: Resolve locked local-only sccache for Windows compilation
         if: vars.CI_SCCACHE_DISABLE != '1'

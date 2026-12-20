@@ -46,9 +46,6 @@ permissions:
   contents: read
 
 env:
-  # CI は pinned Rust toolchain + 検証用補助ツールのみを有効化する。
-  # pipx:serena-agent 等の任意開発ツールは activate しない。
-  MISE_ENABLE_TOOLS: rust,prek,git-lfs,actionlint
   # Rust toolchain pin は mise.toml [tools] に一本化（synvelis#992）。
   # MISE_ENV=ci が切り替えるのは Cargo ci Profile 等であり、
   # toolchain 解決は通常開発と同一 pin で no-op。
@@ -76,7 +73,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     env:
-      MISE_ENABLE_TOOLS: rust,prek,git-lfs,actionlint,node
+      MISE_ENABLE_TOOLS: ${{ matrix.os == 'ubuntu-latest' && 'rust,sccache,git-lfs,node,prek,actionlint' || 'rust,sccache,git-lfs,node' }}
       CARGO_INCREMENTAL: "0"
     steps:
       - name: Checkout repository
@@ -92,77 +89,18 @@ jobs:
           expected-sha: ${{ inputs.expected_sha }}
           expected-case-insensitive: 'true'
 
-      # Keep this directory, prefix and locked install arguments identical to PR Fast Check.
-      - name: Set up the shared locked Linux Mise tools
-        id: mise-shared
-        if: matrix.os == 'ubuntu-latest'
-        continue-on-error: true
-        env:
-          MISE_ENABLE_TOOLS: ${{ vars.CI_SCCACHE_DISABLE == '1' && 'rust,node' || 'rust,node,sccache' }}
+      - name: Set up locked CI tools
         uses: jdx/mise-action@9b200bcecbfd6303e69a4a261b2e09e3757440a7 # v5.2.0
         with:
           version: 2026.12.13
-          working_directory: .
           install: true
-          install_args: ${{ vars.CI_SCCACHE_DISABLE == '1' && '--locked rust node' || '--locked rust node sccache' }}
+          install_args: ${{ matrix.os == 'ubuntu-latest' && '--locked rust sccache git-lfs node prek actionlint' || '--locked rust sccache git-lfs node' }}
           cache: true
+          cache_key: mise-ci-v1-{{platform}}-{{version}}-${{ hashFiles('mise.toml', 'mise.lock', 'mise.ci.toml', 'mise.ci.lock') }}
           cache_save: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
           cache_save_post: false
           github_token: ''
           persist_github_token: false
-          mise_dir: ${{ runner.temp }}/synvelis-shared-mise-tools
-          cache_key_prefix: synvelis-mise-shared-v1
-          cache_max_age_days: 0
-
-      - name: Install required Rust and Node without the shared cache
-        if: matrix.os == 'ubuntu-latest' && steps.mise-shared.outcome == 'failure'
-        env:
-          MISE_ENABLE_TOOLS: rust,node
-        uses: jdx/mise-action@9b200bcecbfd6303e69a4a261b2e09e3757440a7 # v5.2.0
-        with:
-          version: 2026.12.13
-          working_directory: .
-          install: true
-          install_args: --locked rust node
-          cache: false
-          cache_save: false
-          cache_save_post: false
-          github_token: ''
-          persist_github_token: false
-          mise_dir: ${{ runner.temp }}/synvelis-shared-mise-tools
-
-      - name: Install Full-only Linux verification tools without saving them in the PR cache
-        if: matrix.os == 'ubuntu-latest'
-        env:
-          MISE_ENABLE_TOOLS: prek,git-lfs,actionlint
-        uses: jdx/mise-action@9b200bcecbfd6303e69a4a261b2e09e3757440a7 # v5.2.0
-        with:
-          version: 2026.12.13
-          working_directory: .
-          install: true
-          install_args: --locked prek git-lfs actionlint
-          cache: false
-          cache_save: false
-          cache_save_post: false
-          github_token: ''
-          persist_github_token: false
-          mise_dir: ${{ runner.temp }}/synvelis-shared-mise-tools
-
-      - name: Set up the locked Windows verification tools
-        if: matrix.os == 'windows-latest'
-        uses: jdx/mise-action@9b200bcecbfd6303e69a4a261b2e09e3757440a7 # v5.2.0
-        with:
-          version: 2026.12.13
-          working_directory: .
-          install: true
-          install_args: --locked rust prek git-lfs actionlint node
-          cache: true
-          cache_save: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
-          cache_save_post: false
-          github_token: ''
-          persist_github_token: false
-          cache_key_prefix: synvelis-mise-full-v1
-          cache_max_age_days: 0
 
       - name: Resolve ruviform dep access
         id: dep-access
@@ -180,69 +118,18 @@ jobs:
           key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock') }}
           restore-keys: ${{ runner.os }}-cargo-
 
-      # Issue #147 (CI-OPT-01): sccache content-addressed compile cache on the
-      # GitHub Actions cache backend. The cache service credentials
-      # (ACTIONS_RESULTS_URL/ACTIONS_RUNTIME_TOKEN) reach JS actions only, not
-      # `run` steps — the github-script step re-exports them plus
-      # RUSTC_WRAPPER/SCCACHE_* via GITHUB_ENV. Kill switch: repo variable
-      # CI_SCCACHE_DISABLE=1 or any non-main dispatch keeps this compiler cache off.
-      - name: Resolve the shared locked Linux compiler cache tool
-        id: mise-linux-sccache
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && vars.CI_SCCACHE_DISABLE != '1' && matrix.os == 'ubuntu-latest' && steps.mise-shared.outcome == 'success'
+      - name: Start compiler cache
+        id: start-cache
+        if: vars.CI_SCCACHE_DISABLE != '1'
         continue-on-error: true
-        env:
-          MISE_ENABLE_TOOLS: sccache
-        shell: bash
-        run: |
-          set -euo pipefail
-          sccache_bin="$(mise which sccache)"
-          [[ "$sccache_bin" == /* && -x "$sccache_bin" ]]
-          "$sccache_bin" --version
-          printf 'CI_SCCACHE_BIN=%s\n' "$sccache_bin" >> "$GITHUB_ENV"
-
-      - name: Set up sccache
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && vars.CI_SCCACHE_DISABLE != '1' && (matrix.os != 'ubuntu-latest' || steps.mise-linux-sccache.outcome != 'success')
-        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
-        with:
-          version: "v0.20.1"
-
-      - name: Export sccache GHA backend env
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && vars.CI_SCCACHE_DISABLE != '1'
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
-            const token = process.env.ACTIONS_RUNTIME_TOKEN || '';
-            const url = process.env.ACTIONS_RESULTS_URL || '';
-            const gha = token !== '' && url !== '';
-            core.exportVariable('ACTIONS_RUNTIME_TOKEN', token);
-            core.exportVariable('ACTIONS_RESULTS_URL', url);
-            core.exportVariable('SCCACHE_GHA_ENABLED', gha ? 'true' : 'false');
-            if (gha) {
-              core.exportVariable('ACTIONS_CACHE_SERVICE_V2', 'on');
-              core.exportVariable('SCCACHE_GHA_VERSION', `synvelis-v1-${process.env.RUNNER_OS || 'unknown'}`);
-              core.exportVariable('SCCACHE_GHA_RW_MODE', 'READ_WRITE');
-            }
-            const binary = process.env.CI_SCCACHE_BIN ||
-              (process.env.RUNNER_OS === 'Linux' && process.env.SCCACHE_PATH) || 'sccache';
-            core.exportVariable('RUSTC_WRAPPER', binary);
-            core.info(`sccache GHA backend: ${gha ? 'enabled' : 'disabled (cache credentials absent)'}`);
-
-      - name: Verify sccache environment
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && vars.CI_SCCACHE_DISABLE != '1'
-        shell: bash
-        run: |
-          set -euo pipefail
-          command -v "$RUSTC_WRAPPER"
-          "$RUSTC_WRAPPER" --version
-          echo "RUSTC_WRAPPER=$RUSTC_WRAPPER"
-          echo "SCCACHE_GHA_ENABLED=$SCCACHE_GHA_ENABLED"
-          echo "SCCACHE_GHA_VERSION=${SCCACHE_GHA_VERSION:-not configured}"
-          if [ -n "${ACTIONS_RESULTS_URL:-}" ]; then echo "ACTIONS_RESULTS_URL: set"; else echo "::warning::ACTIONS_RESULTS_URL missing — sccache GHA backend disabled (local disk fallback)"; fi
-          if [ -n "${ACTIONS_RUNTIME_TOKEN:-}" ]; then echo "ACTIONS_RUNTIME_TOKEN: set"; else echo "::warning::ACTIONS_RUNTIME_TOKEN missing — sccache GHA backend disabled (local disk fallback)"; fi
+            await require('./tools/ci/compiler-cache.cjs').start({ core, exec });
 
       - name: Check config files with prek
         if: matrix.os == 'ubuntu-latest'
-        run: mise exec -- prek run --all-files
+        run: prek run --all-files
 
       - name: Lint workflows (mise run lint-actions)
         if: matrix.os == 'ubuntu-latest'
@@ -252,8 +139,6 @@ jobs:
       - name: Verify tracked inputs and Full CI proof
         if: matrix.os == 'ubuntu-latest'
         shell: bash
-        env:
-          MISE_ENABLE_TOOLS: node
         run: mise run test-ci-inputs
 
       - name: Check formatting (mise run fmt-check)
@@ -343,7 +228,7 @@ jobs:
           if [ "${MISE_ENV:-}" = "ci" ]; then
             cargo_profile_args+=(--profile ci)
           fi
-          test_list="$(mise exec -- cargo test -p synvelis-app --locked --features gpui-test "${cargo_profile_args[@]}" --test scenario_gpui -- --list)"
+          test_list="$(cargo test -p synvelis-app --locked --features gpui-test "${cargo_profile_args[@]}" --test scenario_gpui -- --list)"
           strict_count="$(printf '%s\n' "$test_list" | grep -Ec ': test$' || true)"
           echo "gpui-test scenario tests: $strict_count"
           test "$strict_count" -gt 0
@@ -496,10 +381,15 @@ jobs:
         id: lockdiff
         run: git diff --exit-code -- Cargo.lock
 
-      - name: sccache statistics
-        if: always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && vars.CI_SCCACHE_DISABLE != '1'
-        shell: bash
-        run: '"$RUSTC_WRAPPER" --show-stats || true'
+      - name: Report compiler cache results
+        if: always()
+        env:
+          COMPILER_CACHE_MODE: ${{ steps.start-cache.outputs.mode }}
+        continue-on-error: true
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            await require('./tools/ci/compiler-cache.cjs').report({ core, exec, mode: process.env.COMPILER_CACHE_MODE });
 
       - name: Record lane evidence
         if: always()
@@ -546,7 +436,7 @@ jobs:
     # Issue #377: verify と同じ feature lane 追加に伴い 60m へ。
     timeout-minutes: 60
     env:
-      MISE_ENABLE_TOOLS: rust,prek,git-lfs,actionlint,node
+      MISE_ENABLE_TOOLS: rust,sccache,git-lfs,node
       CARGO_INCREMENTAL: "0"
     steps:
       - name: Checkout repository
@@ -562,20 +452,18 @@ jobs:
           expected-sha: ${{ inputs.expected_sha }}
           expected-case-insensitive: 'true'
 
-      - name: Set up the locked CI tools
+      - name: Set up locked CI tools
         uses: jdx/mise-action@9b200bcecbfd6303e69a4a261b2e09e3757440a7 # v5.2.0
         with:
           version: 2026.12.13
-          working_directory: .
           install: true
-          install_args: --locked rust prek git-lfs actionlint node
+          install_args: --locked rust sccache git-lfs node
           cache: true
+          cache_key: mise-ci-v1-{{platform}}-{{version}}-${{ hashFiles('mise.toml', 'mise.lock', 'mise.ci.toml', 'mise.ci.lock') }}
           cache_save: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
           cache_save_post: false
           github_token: ''
           persist_github_token: false
-          cache_key_prefix: synvelis-mise-full-v1
-          cache_max_age_days: 0
 
       - name: Resolve ruviform dep access
         id: dep-access
@@ -593,45 +481,14 @@ jobs:
           key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock') }}
           restore-keys: ${{ runner.os }}-cargo-
 
-      - name: Set up sccache
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && vars.CI_SCCACHE_DISABLE != '1'
-        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
-        with:
-          version: "v0.20.1"
-
-      - name: Export sccache GHA backend env
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && vars.CI_SCCACHE_DISABLE != '1'
+      - name: Start compiler cache
+        id: start-cache
+        if: vars.CI_SCCACHE_DISABLE != '1'
+        continue-on-error: true
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
-            const token = process.env.ACTIONS_RUNTIME_TOKEN || '';
-            const url = process.env.ACTIONS_RESULTS_URL || '';
-            const gha = token !== '' && url !== '';
-            core.exportVariable('ACTIONS_RUNTIME_TOKEN', token);
-            core.exportVariable('ACTIONS_RESULTS_URL', url);
-            core.exportVariable('SCCACHE_GHA_ENABLED', gha ? 'true' : 'false');
-            if (gha) {
-              core.exportVariable('SCCACHE_GHA_VERSION', `synvelis-v1-${process.env.RUNNER_OS || 'unknown'}`);
-              core.exportVariable('SCCACHE_GHA_RW_MODE', 'READ_WRITE');
-            }
-            core.exportVariable('RUSTC_WRAPPER', 'sccache');
-            core.info(`sccache GHA backend: ${gha ? 'enabled' : 'disabled (cache credentials absent)'}`);
-
-      - name: Verify sccache environment
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && vars.CI_SCCACHE_DISABLE != '1'
-        shell: bash
-        run: |
-          set -euo pipefail
-          command -v sccache
-          sccache --version
-          echo "RUSTC_WRAPPER=$RUSTC_WRAPPER"
-          echo "SCCACHE_GHA_ENABLED=$SCCACHE_GHA_ENABLED"
-          echo "SCCACHE_GHA_VERSION=${SCCACHE_GHA_VERSION:-not configured}"
-          if [ -n "${ACTIONS_RESULTS_URL:-}" ]; then echo "ACTIONS_RESULTS_URL: set"; else echo "::warning::ACTIONS_RESULTS_URL missing — sccache GHA backend disabled (local disk fallback)"; fi
-          if [ -n "${ACTIONS_RUNTIME_TOKEN:-}" ]; then echo "ACTIONS_RUNTIME_TOKEN: set"; else echo "::warning::ACTIONS_RUNTIME_TOKEN missing — sccache GHA backend disabled (local disk fallback)"; fi
-
-
-
+            await require('./tools/ci/compiler-cache.cjs').start({ core, exec });
 
       - name: Type-check workspace (mise run check-full)
         id: check
@@ -668,7 +525,7 @@ jobs:
           if [ "${MISE_ENV:-}" = "ci" ]; then
             cargo_profile_args+=(--profile ci)
           fi
-          test_list="$(mise exec -- cargo test -p synvelis-app --locked --features gpui-test "${cargo_profile_args[@]}" --test scenario_gpui -- --list)"
+          test_list="$(cargo test -p synvelis-app --locked --features gpui-test "${cargo_profile_args[@]}" --test scenario_gpui -- --list)"
           strict_count="$(printf '%s\n' "$test_list" | grep -Ec ': test$' || true)"
           echo "gpui-test scenario tests: $strict_count"
           test "$strict_count" -gt 0
@@ -687,10 +544,15 @@ jobs:
         id: lockdiff
         run: git diff --exit-code -- Cargo.lock
 
-      - name: sccache statistics
-        if: always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && vars.CI_SCCACHE_DISABLE != '1'
-        shell: bash
-        run: sccache --show-stats || true
+      - name: Report compiler cache results
+        if: always()
+        env:
+          COMPILER_CACHE_MODE: ${{ steps.start-cache.outputs.mode }}
+        continue-on-error: true
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            await require('./tools/ci/compiler-cache.cjs').report({ core, exec, mode: process.env.COMPILER_CACHE_MODE });
 
       - name: Record lane evidence
         if: always()
@@ -735,6 +597,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
+      MISE_ENABLE_TOOLS: rust,git-lfs
       CARGO_INCREMENTAL: "0"
     steps:
       - name: Checkout repository
@@ -749,20 +612,18 @@ jobs:
           expected-sha: ${{ inputs.expected_sha }}
           expected-case-insensitive: 'true'
 
-      - name: Set up the locked CI tools
+      - name: Set up locked CI tools
         uses: jdx/mise-action@9b200bcecbfd6303e69a4a261b2e09e3757440a7 # v5.2.0
         with:
           version: 2026.12.13
-          working_directory: .
           install: true
           install_args: --locked rust git-lfs
           cache: true
-          cache_save: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+          cache_key: mise-ci-v1-{{platform}}-{{version}}-${{ hashFiles('mise.toml', 'mise.lock', 'mise.ci.toml', 'mise.ci.lock') }}
+          cache_save: false
           cache_save_post: false
           github_token: ''
           persist_github_token: false
-          cache_key_prefix: synvelis-mise-full-v1
-          cache_max_age_days: 0
 
       - name: Resolve ruviform dep access
         id: dep-access
@@ -791,7 +652,7 @@ jobs:
           if [ "${MISE_ENV:-}" = "ci" ]; then
             cargo_profile_args+=(--profile ci)
           fi
-          test_list="$(mise exec -- cargo test --workspace --locked "${cargo_profile_args[@]}" rt_ -- --list)"
+          test_list="$(cargo test --workspace --locked "${cargo_profile_args[@]}" rt_ -- --list)"
           strict_count="$(printf '%s\n' "$test_list" | grep -Ec '(^|::)rt_[^[:space:]]+: test$' || true)"
           echo "Strict rt_ contract tests: $strict_count"
           test "$strict_count" -gt 0
@@ -836,6 +697,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     env:
+      MISE_ENABLE_TOOLS: rust,sccache,git-lfs
       CARGO_INCREMENTAL: "0"
     steps:
       - name: Checkout repository
@@ -851,20 +713,18 @@ jobs:
           expected-sha: ${{ inputs.expected_sha }}
           expected-case-insensitive: 'true'
 
-      - name: Set up the locked CI tools
+      - name: Set up locked CI tools
         uses: jdx/mise-action@9b200bcecbfd6303e69a4a261b2e09e3757440a7 # v5.2.0
         with:
           version: 2026.12.13
-          working_directory: .
           install: true
-          install_args: --locked rust git-lfs
+          install_args: --locked rust sccache git-lfs
           cache: true
-          cache_save: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+          cache_key: mise-ci-v1-{{platform}}-{{version}}-${{ hashFiles('mise.toml', 'mise.lock', 'mise.ci.toml', 'mise.ci.lock') }}
+          cache_save: false
           cache_save_post: false
           github_token: ''
           persist_github_token: false
-          cache_key_prefix: synvelis-mise-full-v1
-          cache_max_age_days: 0
 
       - name: Resolve ruviform dep access
         id: dep-access
@@ -882,55 +742,28 @@ jobs:
           key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock') }}
           restore-keys: ${{ runner.os }}-cargo-
 
-      # Issue #147 (CI-OPT-01): same sccache setup as `verify`, sharing the
-      # synvelis-v1-<RUNNER_OS> namespace — the harness compiles the same dev
-      # profile units as `verify`, so cross-lane hits are expected and
-      # measured. Kill switch: repo variable CI_SCCACHE_DISABLE=1.
-      - name: Set up sccache
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && vars.CI_SCCACHE_DISABLE != '1'
-        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
-        with:
-          version: "v0.20.1"
-
-      - name: Export sccache GHA backend env
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && vars.CI_SCCACHE_DISABLE != '1'
+      - name: Start compiler cache
+        id: start-cache
+        if: vars.CI_SCCACHE_DISABLE != '1'
+        continue-on-error: true
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
-            const token = process.env.ACTIONS_RUNTIME_TOKEN || '';
-            const url = process.env.ACTIONS_RESULTS_URL || '';
-            const gha = token !== '' && url !== '';
-            core.exportVariable('ACTIONS_RUNTIME_TOKEN', token);
-            core.exportVariable('ACTIONS_RESULTS_URL', url);
-            core.exportVariable('SCCACHE_GHA_ENABLED', gha ? 'true' : 'false');
-            if (gha) {
-              core.exportVariable('SCCACHE_GHA_VERSION', `synvelis-v1-${process.env.RUNNER_OS || 'unknown'}`);
-              core.exportVariable('SCCACHE_GHA_RW_MODE', 'READ_WRITE');
-            }
-            core.exportVariable('RUSTC_WRAPPER', 'sccache');
-            core.info(`sccache GHA backend: ${gha ? 'enabled' : 'disabled (cache credentials absent)'}`);
-
-      - name: Verify sccache environment
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && vars.CI_SCCACHE_DISABLE != '1'
-        shell: bash
-        run: |
-          set -euo pipefail
-          command -v sccache
-          sccache --version
-          echo "RUSTC_WRAPPER=$RUSTC_WRAPPER"
-          echo "SCCACHE_GHA_ENABLED=$SCCACHE_GHA_ENABLED"
-          echo "SCCACHE_GHA_VERSION=${SCCACHE_GHA_VERSION:-not configured}"
-          if [ -n "${ACTIONS_RESULTS_URL:-}" ]; then echo "ACTIONS_RESULTS_URL: set"; else echo "::warning::ACTIONS_RESULTS_URL missing — sccache GHA backend disabled (local disk fallback)"; fi
-          if [ -n "${ACTIONS_RUNTIME_TOKEN:-}" ]; then echo "ACTIONS_RUNTIME_TOKEN: set"; else echo "::warning::ACTIONS_RUNTIME_TOKEN missing — sccache GHA backend disabled (local disk fallback)"; fi
+            await require('./tools/ci/compiler-cache.cjs').start({ core, exec });
 
       - name: Run GW-10 evidence-gated harness (mise run gw10)
         id: gw10
         run: mise run gw10
 
-      - name: sccache statistics
-        if: always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && vars.CI_SCCACHE_DISABLE != '1'
-        shell: bash
-        run: sccache --show-stats || true
+      - name: Report compiler cache results
+        if: always()
+        env:
+          COMPILER_CACHE_MODE: ${{ steps.start-cache.outputs.mode }}
+        continue-on-error: true
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            await require('./tools/ci/compiler-cache.cjs').report({ core, exec, mode: process.env.COMPILER_CACHE_MODE });
 
       - name: Record lane evidence
         if: always()
@@ -963,6 +796,7 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 40
     env:
+      MISE_ENABLE_TOOLS: rust,sccache,git-lfs
       CARGO_INCREMENTAL: "0"
     steps:
       - name: Checkout repository
@@ -978,20 +812,18 @@ jobs:
           expected-sha: ${{ inputs.expected_sha }}
           expected-case-insensitive: 'true'
 
-      - name: Set up the locked CI tools
+      - name: Set up locked CI tools
         uses: jdx/mise-action@9b200bcecbfd6303e69a4a261b2e09e3757440a7 # v5.2.0
         with:
           version: 2026.12.13
-          working_directory: .
           install: true
-          install_args: --locked rust git-lfs
+          install_args: --locked rust sccache git-lfs
           cache: true
-          cache_save: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+          cache_key: mise-ci-v1-{{platform}}-{{version}}-${{ hashFiles('mise.toml', 'mise.lock', 'mise.ci.toml', 'mise.ci.lock') }}
+          cache_save: false
           cache_save_post: false
           github_token: ''
           persist_github_token: false
-          cache_key_prefix: synvelis-mise-full-v1
-          cache_max_age_days: 0
 
       - name: Resolve ruviform dep access
         id: dep-access
@@ -1009,51 +841,28 @@ jobs:
           key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock') }}
           restore-keys: ${{ runner.os }}-cargo-
 
-      - name: Set up sccache
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && vars.CI_SCCACHE_DISABLE != '1'
-        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
-        with:
-          version: "v0.20.1"
-
-      - name: Export sccache GHA backend env
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && vars.CI_SCCACHE_DISABLE != '1'
+      - name: Start compiler cache
+        id: start-cache
+        if: vars.CI_SCCACHE_DISABLE != '1'
+        continue-on-error: true
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
-            const token = process.env.ACTIONS_RUNTIME_TOKEN || '';
-            const url = process.env.ACTIONS_RESULTS_URL || '';
-            const gha = token !== '' && url !== '';
-            core.exportVariable('ACTIONS_RUNTIME_TOKEN', token);
-            core.exportVariable('ACTIONS_RESULTS_URL', url);
-            core.exportVariable('SCCACHE_GHA_ENABLED', gha ? 'true' : 'false');
-            if (gha) {
-              core.exportVariable('SCCACHE_GHA_VERSION', `synvelis-v1-${process.env.RUNNER_OS || 'unknown'}`);
-              core.exportVariable('SCCACHE_GHA_RW_MODE', 'READ_WRITE');
-            }
-            core.exportVariable('RUSTC_WRAPPER', 'sccache');
-            core.info(`sccache GHA backend: ${gha ? 'enabled' : 'disabled (cache credentials absent)'}`);
-
-      - name: Verify sccache environment
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && vars.CI_SCCACHE_DISABLE != '1'
-        shell: bash
-        run: |
-          set -euo pipefail
-          command -v sccache
-          sccache --version
-          echo "RUSTC_WRAPPER=$RUSTC_WRAPPER"
-          echo "SCCACHE_GHA_ENABLED=$SCCACHE_GHA_ENABLED"
-          echo "SCCACHE_GHA_VERSION=${SCCACHE_GHA_VERSION:-not configured}"
-          if [ -n "${ACTIONS_RESULTS_URL:-}" ]; then echo "ACTIONS_RESULTS_URL: set"; else echo "::warning::ACTIONS_RESULTS_URL missing — sccache GHA backend disabled (local disk fallback)"; fi
-          if [ -n "${ACTIONS_RUNTIME_TOKEN:-}" ]; then echo "ACTIONS_RUNTIME_TOKEN: set"; else echo "::warning::ACTIONS_RUNTIME_TOKEN missing — sccache GHA backend disabled (local disk fallback)"; fi
+            await require('./tools/ci/compiler-cache.cjs').start({ core, exec });
 
       - name: Run GW-10 evidence-gated harness (mise run gw10)
         id: gw10
         run: mise run gw10
 
-      - name: sccache statistics
-        if: always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && vars.CI_SCCACHE_DISABLE != '1'
-        shell: bash
-        run: sccache --show-stats || true
+      - name: Report compiler cache results
+        if: always()
+        env:
+          COMPILER_CACHE_MODE: ${{ steps.start-cache.outputs.mode }}
+        continue-on-error: true
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            await require('./tools/ci/compiler-cache.cjs').report({ core, exec, mode: process.env.COMPILER_CACHE_MODE });
 
       - name: Record lane evidence
         if: always()
@@ -1099,20 +908,18 @@ jobs:
           expected-sha: ${{ inputs.expected_sha }}
           expected-case-insensitive: 'true'
 
-      - name: Set up the locked CI tools
+      - name: Set up locked CI tools
         uses: jdx/mise-action@9b200bcecbfd6303e69a4a261b2e09e3757440a7 # v5.2.0
         with:
           version: 2026.12.13
-          working_directory: .
           install: true
           install_args: --locked rust git-lfs node
           cache: true
-          cache_save: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+          cache_key: mise-ci-v1-{{platform}}-{{version}}-${{ hashFiles('mise.toml', 'mise.lock', 'mise.ci.toml', 'mise.ci.lock') }}
+          cache_save: false
           cache_save_post: false
           github_token: ''
           persist_github_token: false
-          cache_key_prefix: synvelis-mise-full-v1
-          cache_max_age_days: 0
 
       - name: Resolve ruviform dep access
         id: dep-access
@@ -1165,6 +972,8 @@ jobs:
     timeout-minutes: 20
     outputs:
       ruviform_sha: ${{ steps.lockguard.outputs.ruviform_sha }}
+    env:
+      MISE_ENABLE_TOOLS: rust,git-lfs
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7.0.1
@@ -1178,20 +987,18 @@ jobs:
           expected-sha: ${{ inputs.expected_sha }}
           expected-case-insensitive: 'true'
 
-      - name: Set up the locked CI tools
+      - name: Set up locked CI tools
         uses: jdx/mise-action@9b200bcecbfd6303e69a4a261b2e09e3757440a7 # v5.2.0
         with:
           version: 2026.12.13
-          working_directory: .
           install: true
           install_args: --locked rust git-lfs
           cache: true
-          cache_save: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+          cache_key: mise-ci-v1-{{platform}}-{{version}}-${{ hashFiles('mise.toml', 'mise.lock', 'mise.ci.toml', 'mise.ci.lock') }}
+          cache_save: false
           cache_save_post: false
           github_token: ''
           persist_github_token: false
-          cache_key_prefix: synvelis-mise-full-v1
-          cache_max_age_days: 0
 
       - name: Resolve ruviform dep access
         id: dep-access
@@ -1214,7 +1021,7 @@ jobs:
 
       - name: Fetch deps with locked lockfile
         id: fetch
-        run: mise exec -- cargo fetch --locked
+        run: cargo fetch --locked
 
       - name: Single-SHA ruviform lockfile guard
         id: lockguard

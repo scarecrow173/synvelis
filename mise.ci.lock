@@ -13,6 +13,16 @@ checksum_source = "mise-versions"
 url = "https://github.com/mozilla/sccache/releases/download/v0.20.1/sccache-v0.20.1-x86_64-unknown-linux-musl.tar.gz"
 url_api = "https://api.github.com/repos/mozilla/sccache/releases/assets/788078671"
 
+[tools.sccache."platforms.macos-arm64"]
+checksum = "sha256:d2658c9a24bab25a24fdc1917cb5b614b7c20a4ce8f363e5303d37b7e699d5ec"
+url = "https://github.com/mozilla/sccache/releases/download/v0.20.1/sccache-v0.20.1-aarch64-apple-darwin.tar.gz"
+url_api = "https://api.github.com/repos/mozilla/sccache/releases/assets/788075078"
+
+[tools.sccache."platforms.macos-x64"]
+checksum = "sha256:9e828824e52e12bd9c164859e893f0fb344cb3811faf7ea708f3c718d108c100"
+url = "https://github.com/mozilla/sccache/releases/download/v0.20.1/sccache-v0.20.1-x86_64-apple-darwin.tar.gz"
+url_api = "https://api.github.com/repos/mozilla/sccache/releases/assets/788078345"
+
 [tools.sccache."platforms.windows-x64"]
 checksum = "sha256:d96117e04c04449151a84818596356df7887026809f6fb988817ff76460d1073"
 url = "https://github.com/mozilla/sccache/releases/download/v0.20.1/sccache-v0.20.1-x86_64-pc-windows-msvc.tar.gz"
