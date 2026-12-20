@@ -27,3 +27,8 @@ path = "src/bin/vst3.rs"
 [[bin]]
 name = "synvelis-plugin-test-clap-l1-runner"
 path = "src/bin/clap.rs"
+
+# These two package edges build the real locked test cdylibs. The runner
+# opens them through the plugin host rather than importing their Rust API.
+[package.metadata.cargo-machete]
+ignored = ["ruviform-plugin-test-vst3", "ruviform-plugin-test-clap"]

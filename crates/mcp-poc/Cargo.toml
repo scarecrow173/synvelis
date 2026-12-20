@@ -12,9 +12,7 @@ workspace = true
 synvelis-project = { path = "../synvelis-project" }
 synvelis-gateway = { path = "../synvelis-gateway" }
 synvelis-workspace = { path = "../synvelis-workspace" }
-serde.workspace = true
 serde_json.workspace = true
-sha2.workspace = true
 
 [dev-dependencies]
 synvelis-test-support.workspace = true
