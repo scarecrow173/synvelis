@@ -1,10 +1,9 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { rmSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
+import { mkdtempTestTmp } from "./test-tmp.mjs";
 import { assessFullCiRun, CHECKOUT_STEP, FULL_CI_JOBS, V2_JOBS, readFullCiAttempt } from "./full-ci-proof.mjs";
 
 const sha = "a".repeat(40);
@@ -160,7 +159,7 @@ test("Jobs API reads every page and rejects missing rows and changed totals", as
 });
 
 test("real checkout on a candidate ref must match revision and optional expected SHA", () => {
-  const dir = mkdtempSync(join(tmpdir(), "sv-full-ci-checkout-"));
+  const dir = mkdtempTestTmp("sv-full-ci-checkout-");
   const script = fileURLToPath(new URL("./check-full-ci-checkout.sh", import.meta.url));
   try {
     execFileSync("git", ["init", "-q"], { cwd: dir });

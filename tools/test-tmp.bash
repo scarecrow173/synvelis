@@ -3,16 +3,28 @@
 # with the task arguments:
 #
 #   . tools/test-tmp.bash
-#   test_tmp_parse "$@"
+#   test_tmp_parse ${1+"$@"}
 #   set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
 #
-# test_tmp_parse strips every `--test-tmp <dir>` / `--test-tmp=<dir>` token,
-# exports SYNVELIS_TEST_TMP as an absolute native path when the flag is
-# present (the flag overrides an inherited SYNVELIS_TEST_TMP for that run;
-# with neither, tests keep the historical OS temp fallback), and leaves the
-# remaining arguments in the TEST_TMP_ARGS array. The
-# ${arr[@]+"${arr[@]}"} form is required for bash 3.2: a plain "${arr[@]}"
-# expansion of an empty array is an unbound-variable error under set -u.
+# test_tmp_parse strips every `--test-tmp <dir>` / `--test-tmp=<dir>` token
+# up to the first `--`, exports SYNVELIS_TEST_TMP as an absolute native path
+# when the flag is present (the flag overrides an inherited SYNVELIS_TEST_TMP
+# for that run; with neither, tests keep the historical OS temp fallback),
+# and leaves the remaining arguments in the TEST_TMP_ARGS array with their
+# count in TEST_TMP_COUNT. Option recognition stops at the first `--`: the
+# separator itself and every token after it are preserved verbatim and in
+# position, because these lanes forward opaque user arguments into
+# cargo/libtest positions where `--test-tmp` must reach the test harness
+# untouched.
+#
+# Two bash 3.2 (macOS stock) portability rules under set -u:
+# - a plain "${arr[@]}" expansion of an empty array is an unbound-variable
+#   error; use the ${arr[@]+"${arr[@]}"} form.
+# - a plain "$@" expansion with zero positional parameters is an
+#   unbound-variable error; use the ${1+"$@"} form at both the entry call
+#   and every forwarding site.
+# Use TEST_TMP_COUNT rather than a literal ${#arr[@]} inside a mise task
+# script: the `{#` sequence collides with the tera template comment tag.
 #
 # Lanes where this translation cannot apply (test-formal-kani crosses into
 # WSL, where a native Windows path means nothing) are exempt; see README.md.
@@ -23,6 +35,11 @@ test_tmp_parse() {
   local test_tmp=""
   while [ "$#" -gt 0 ]; do
     case "$1" in
+      --)
+        # Positionals here always include `--` itself, so "$@" is non-empty.
+        TEST_TMP_ARGS+=("$@")
+        break
+        ;;
       --test-tmp)
         shift
         if [ "$#" -eq 0 ] || [ -z "${1:-}" ]; then

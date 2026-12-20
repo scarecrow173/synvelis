@@ -6,14 +6,14 @@
 
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import {
   ARTIFACT_IDENTITY_CONTRACT,
   runPdNativeDockGate,
   SCHEMA,
 } from "./run-pd-native-dock-gate.mjs";
+import { mkdtempTestTmp } from "./test-tmp.mjs";
 
 const SYNVELIS_SHA = "0".repeat(40);
 const RUVIFORM_SHA = "1".repeat(40);
@@ -190,7 +190,7 @@ function withGate(rows, options, body) {
     body = options;
     options = {};
   }
-  const root = mkdtempSync(path.join(tmpdir(), "pd-gate-"));
+  const root = mkdtempTestTmp("pd-gate-");
   try {
     const workDir = path.join(root, "work");
     options.prepareWorkDir?.(workDir);

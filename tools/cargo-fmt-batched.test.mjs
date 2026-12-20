@@ -3,13 +3,11 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -25,11 +23,12 @@ import {
   compareTargetIdentity,
   parseCargoFmtVerboseTargets,
 } from "./cargo-fmt-target-identity.mjs";
+import { mkdtempTestTmp } from "./test-tmp.mjs";
 
 const scriptPath = fileURLToPath(new URL("./cargo-fmt-batched.mjs", import.meta.url));
 
 function tempDir() {
-  return mkdtempSync(path.join(tmpdir(), "cargo-fmt-batched-"));
+  return mkdtempTestTmp("cargo-fmt-batched-");
 }
 
 function writeRustFile(root, relativePath, contents = "pub fn value() {}\n") {

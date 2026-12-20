@@ -2,10 +2,10 @@
 // build. Cargo's layout is not an API: use compiler-artifact messages.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { copyFileSync, readFileSync, rmSync, statSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { mkdtempTestTmp } from "./test-tmp.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const lanes = {
@@ -71,10 +71,13 @@ export function sha256File(path) {
 // into a private per-invocation directory, verify the copy byte-for-byte,
 // and pass that path to the tests. The copy is byte transport only — the
 // resolution input stays the compiler-artifact message of the locked
-// build, never a directory scan or a previously staged copy.
+// build, never a directory scan or a previously staged copy. The staging
+// directory is transient harness fixture output, not a cross-boundary
+// artifact store: it follows the same SYNVELIS_TEST_TMP contract as the
+// test fixtures (tools/test-tmp.mjs).
 export function copyArtifactsPrivate(executablePaths) {
   if (executablePaths.length === 0) throw new Error("expected executables to copy");
-  const dir = mkdtempSync(join(tmpdir(), "synvelis-locked-artifacts-"));
+  const dir = mkdtempTestTmp("synvelis-locked-artifacts-");
   const copies = new Map();
   for (const source of executablePaths) {
     const target = join(dir, basename(source));
