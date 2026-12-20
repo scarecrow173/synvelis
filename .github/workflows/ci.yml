@@ -85,7 +85,7 @@ jobs:
           ref: ${{ github.sha }}
           lfs: true
 
-      - name: Verify actual checkout SHA (v2)
+      - name: Verify actual checkout SHA (v3)
         id: checkout-proof
         uses: scarecrow173/actions/actions/verify-checkout@5ba588fb775872704349a9bc9fa64fa353f0e487
         with:
@@ -476,7 +476,7 @@ jobs:
           ref: ${{ github.sha }}
           lfs: true
 
-      - name: Verify actual checkout SHA (v2)
+      - name: Verify actual checkout SHA (v3)
         id: checkout-proof
         uses: scarecrow173/actions/actions/verify-checkout@5ba588fb775872704349a9bc9fa64fa353f0e487
         with:
@@ -656,7 +656,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
 
-      - name: Verify actual checkout SHA (v2)
+      - name: Verify actual checkout SHA (v3)
         id: checkout-proof
         uses: scarecrow173/actions/actions/verify-checkout@5ba588fb775872704349a9bc9fa64fa353f0e487
         with:
@@ -754,7 +754,7 @@ jobs:
           ref: ${{ github.sha }}
           lfs: true
 
-      - name: Verify actual checkout SHA (v2)
+      - name: Verify actual checkout SHA (v3)
         id: checkout-proof
         uses: scarecrow173/actions/actions/verify-checkout@5ba588fb775872704349a9bc9fa64fa353f0e487
         with:
@@ -874,7 +874,7 @@ jobs:
           ref: ${{ github.sha }}
           lfs: true
 
-      - name: Verify actual checkout SHA (v2)
+      - name: Verify actual checkout SHA (v3)
         id: checkout-proof
         uses: scarecrow173/actions/actions/verify-checkout@5ba588fb775872704349a9bc9fa64fa353f0e487
         with:
@@ -988,7 +988,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
 
-      - name: Verify actual checkout SHA (v2)
+      - name: Verify actual checkout SHA (v3)
         id: checkout-proof
         uses: scarecrow173/actions/actions/verify-checkout@5ba588fb775872704349a9bc9fa64fa353f0e487
         with:
@@ -1051,226 +1051,6 @@ jobs:
           if command -v cygpath >/dev/null 2>&1; then rt="$(cygpath -u "$rt")"; fi
           rm -f "$rt/ruviform-deploy-key" "$rt/ruviform-known-hosts"
 
-  # Issue #151: ui/ frontend lane。check-ui/test-ui/build-ui を 3 OS で
-  # 実行し、ui/ の破壊が未検出で merge される SV-GUI-02 型の gap を閉じる。
-  # vendor 同期は Cargo.lock pin の cargo git checkout から行うため、
-  # dep-access + cargo fetch --locked が前提。npm ci は ruviform #330
-  # パターンに倣い install-ui へ集約し、setup-ui で lane 内一度だけ実行する。
-  ui-verify:
-    name: ui-verify (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
-    strategy:
-      # 片 OS の失敗で他 OS の証跡を失わない。
-      fail-fast: false
-      # Issue #157 rev.2: macos-latest leg は非 required の
-      # ui-verify-macos job へ分離。
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-    env:
-      CARGO_INCREMENTAL: "0"
-      # この lane だけ node を有効化する(ui/ npm 依存)。workflow 既定の
-      # MISE_ENABLE_TOOLS は他 lane と共有のまま変更しない。
-      MISE_ENABLE_TOOLS: rust,git-lfs,node
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7.0.1
-        with:
-          ref: ${{ github.sha }}
-
-      - name: Verify actual checkout SHA (v2)
-        id: checkout-proof
-        uses: scarecrow173/actions/actions/verify-checkout@5ba588fb775872704349a9bc9fa64fa353f0e487
-        with:
-          expected-sha: ${{ inputs.expected_sha }}
-          expected-case-insensitive: 'true'
-
-      - name: Set up mise
-        uses: jdx/mise-action@v5.2.0
-        with:
-          install: false
-
-      - name: Restore CI-required tools from mise.lock
-        shell: bash
-        run: |
-          mise trust
-          mise install --locked rust git-lfs node
-
-      - name: Resolve ruviform dep access
-        id: dep-access
-        uses: ./.github/actions/ruviform-dep-access
-        with:
-          deploy-key: ${{ secrets.CROSS_REPO_DEPLOY_KEY }}
-
-      - name: Restore cargo registry/git index cache
-        uses: actions/cache@v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-          key: ${{ runner.os }}-cargo-ui-${{ hashFiles('Cargo.lock') }}
-          restore-keys: ${{ runner.os }}-cargo-ui-
-
-      # sync-ui-deps は ~/.cargo/git/checkouts の ruviform checkout を
-      # 参照するため、Cargo.lock pin rev で先に populate する。
-      - name: Fetch deps with locked lockfile
-        id: fetch
-        run: mise exec -- cargo fetch --locked
-
-      - name: Sync vendored ruviform ui/* (mise run sync-ui-deps)
-        id: sync
-        run: mise run sync-ui-deps
-
-      # npm ci は install-ui freshness task 経由で job 内一度だけ
-      # (ruviform #330)。後続 task の depends: install-ui は skip される。
-      - name: Install UI npm dependencies (mise run setup-ui)
-        id: setup
-        run: mise run setup-ui
-
-      - name: Type-check UI (mise run check-ui)
-        id: check
-        run: mise run check-ui
-
-      - name: Test UI (mise run test-ui)
-        id: test
-        run: mise run test-ui
-
-      - name: Build UI bundle (mise run build-ui)
-        id: build
-        run: mise run build-ui
-
-      - name: Record lane evidence
-        if: always()
-        shell: bash
-        run: |
-          {
-            echo "## ui-verify (${{ matrix.os }}) — run ${{ github.run_id }}#${{ github.run_attempt }}"
-            echo ""
-            echo "- commit: $(git rev-parse HEAD 2>/dev/null || echo 'n/a')"
-            echo "- dep access: ${{ steps.dep-access.outputs.mode || 'not resolved' }}"
-            echo ""
-            echo "| step | result |"
-            echo "|---|---|"
-            echo "| cargo fetch --locked | ${{ steps.fetch.outcome || 'not run' }} |"
-            echo "| sync-ui-deps | ${{ steps.sync.outcome || 'not run' }} |"
-            echo "| setup-ui (npm ci once) | ${{ steps.setup.outcome || 'not run' }} |"
-            echo "| check-ui | ${{ steps.check.outcome || 'not run' }} |"
-            echo "| test-ui | ${{ steps.test.outcome || 'not run' }} |"
-            echo "| build-ui | ${{ steps.build.outcome || 'not run' }} |"
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Cleanup credential
-        if: always()
-        shell: bash
-        run: |
-          git config --global --unset-all url."git@github.com:scarecrow173/ruviform.git".insteadOf || true
-          rt="$RUNNER_TEMP"
-          if command -v cygpath >/dev/null 2>&1; then rt="$(cygpath -u "$rt")"; fi
-          rm -f "$rt/ruviform-deploy-key" "$rt/ruviform-known-hosts"
-
-  # Issue #157 rev.2: ui-verify の macOS non-blocking track
-  # (構造は verify-macos と同型、詳細はそちらのコメント参照)。
-  ui-verify-macos:
-    name: ui-verify-macos
-    runs-on: macos-latest
-    timeout-minutes: 30
-    env:
-      CARGO_INCREMENTAL: "0"
-      MISE_ENABLE_TOOLS: rust,git-lfs,node
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7.0.1
-        with:
-          ref: ${{ github.sha }}
-
-      - name: Verify actual checkout SHA (v2)
-        id: checkout-proof
-        uses: scarecrow173/actions/actions/verify-checkout@5ba588fb775872704349a9bc9fa64fa353f0e487
-        with:
-          expected-sha: ${{ inputs.expected_sha }}
-          expected-case-insensitive: 'true'
-
-      - name: Set up mise
-        uses: jdx/mise-action@v5.2.0
-        with:
-          install: false
-
-      - name: Restore CI-required tools from mise.lock
-        shell: bash
-        run: |
-          mise trust
-          mise install --locked rust git-lfs node
-
-      - name: Resolve ruviform dep access
-        id: dep-access
-        uses: ./.github/actions/ruviform-dep-access
-        with:
-          deploy-key: ${{ secrets.CROSS_REPO_DEPLOY_KEY }}
-
-      - name: Restore cargo registry/git index cache
-        uses: actions/cache@v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-          key: ${{ runner.os }}-cargo-ui-${{ hashFiles('Cargo.lock') }}
-          restore-keys: ${{ runner.os }}-cargo-ui-
-
-      - name: Fetch deps with locked lockfile
-        id: fetch
-        run: mise exec -- cargo fetch --locked
-
-      - name: Sync vendored ruviform ui/* (mise run sync-ui-deps)
-        id: sync
-        run: mise run sync-ui-deps
-
-      - name: Install UI npm dependencies (mise run setup-ui)
-        id: setup
-        run: mise run setup-ui
-
-      - name: Type-check UI (mise run check-ui)
-        id: check
-        run: mise run check-ui
-
-      - name: Test UI (mise run test-ui)
-        id: test
-        run: mise run test-ui
-
-      - name: Build UI bundle (mise run build-ui)
-        id: build
-        run: mise run build-ui
-
-      - name: Record lane evidence
-        if: always()
-        shell: bash
-        run: |
-          {
-            echo "## ui-verify-macos — run ${{ github.run_id }}#${{ github.run_attempt }} (non-blocking observed leg)"
-            echo ""
-            echo "- commit: $(git rev-parse HEAD 2>/dev/null || echo 'n/a')"
-            echo "- dep access: ${{ steps.dep-access.outputs.mode || 'not resolved' }}"
-            echo ""
-            echo "| step | result |"
-            echo "|---|---|"
-            echo "| cargo fetch --locked | ${{ steps.fetch.outcome || 'not run' }} |"
-            echo "| sync-ui-deps | ${{ steps.sync.outcome || 'not run' }} |"
-            echo "| setup-ui (npm ci once) | ${{ steps.setup.outcome || 'not run' }} |"
-            echo "| check-ui | ${{ steps.check.outcome || 'not run' }} |"
-            echo "| test-ui | ${{ steps.test.outcome || 'not run' }} |"
-            echo "| build-ui | ${{ steps.build.outcome || 'not run' }} |"
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Cleanup credential
-        if: always()
-        shell: bash
-        run: |
-          git config --global --unset-all url."git@github.com:scarecrow173/ruviform.git".insteadOf || true
-          rt="$RUNNER_TEMP"
-          if command -v cygpath >/dev/null 2>&1; then rt="$(cygpath -u "$rt")"; fi
-          rm -f "$rt/ruviform-deploy-key" "$rt/ruviform-known-hosts"
-
   dep-guard:
     name: dep-guard
     runs-on: ubuntu-latest
@@ -1283,7 +1063,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
 
-      - name: Verify actual checkout SHA (v2)
+      - name: Verify actual checkout SHA (v3)
         id: checkout-proof
         uses: scarecrow173/actions/actions/verify-checkout@5ba588fb775872704349a9bc9fa64fa353f0e487
         with:

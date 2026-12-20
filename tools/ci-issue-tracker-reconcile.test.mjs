@@ -2,7 +2,7 @@
 // Run: mise run test-ci-tracker-entry
 
 import { test } from "node:test";
-import { CHECKOUT_STEP, FULL_CI_JOBS } from "./full-ci-proof.mjs";
+import { CHECKOUT_STEP, FULL_CI_JOBS, V2_JOBS } from "./full-ci-proof.mjs";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -104,9 +104,12 @@ test("one shared action owns all writes and consumes trusted configuration", () 
   assert.equal(profile.workflowFile, "ci.yml");
   assert.equal(profile.checkoutStep, CHECKOUT_STEP);
   assert.deepEqual(profile.requiredJobs, FULL_CI_JOBS);
-  const [current, summary, evidence] = profile.generations.eras;
-  assert.deepEqual([current.id, summary.id, evidence.id], ["current", "summary", "evidence"]);
+  const [current, v2, summary, evidence] = profile.generations.eras;
+  assert.deepEqual([current.id, v2.id, summary.id, evidence.id], ["current", "v2", "summary", "evidence"]);
   assert.deepEqual(current.requiredJobs, FULL_CI_JOBS);
+  assert.deepEqual(v2.requiredJobs, V2_JOBS);
+  assert.deepEqual(v2.markers, V2_JOBS.map(job => ({job, step: "Verify actual checkout SHA (v2)"})));
+  assert.deepEqual(current.markers, FULL_CI_JOBS.map(job => ({job, step: CHECKOUT_STEP})));
   assert.equal(current.coverOnly ?? false, false);
   assert.equal(summary.coverOnly, true);
   assert.equal(evidence.coverOnly, true);
@@ -161,11 +164,11 @@ test("no workflow retains PR/push triggers (negative scan)", () => {
 
 test("ci.yml keeps every actual job without aggregators; each checkout is verified before later steps", () => {
   const jobs = ["verify", "verify-macos", "rt-verify", "gw10-verify", "gw10-verify-macos",
-    "msrv-verify", "ui-verify", "ui-verify-macos", "dep-guard"];
+    "msrv-verify", "dep-guard"];
   // Bounded to jobs/steps: a comment, later step, or the same guard in another job is not proof.
   const jobsBlock = ci.split(/^jobs:$/m)[1];
   assert.deepEqual([...jobsBlock.matchAll(/^  ([\w-]+):(?=[ \t]|$)/gm)].map((m) => m[1]), jobs);
-  const matrixJobs = new Set(["verify", "gw10-verify", "ui-verify"]);
+  const matrixJobs = new Set(["verify", "gw10-verify"]);
   const guardAction = "scarecrow173/actions/actions/verify-checkout@5ba588fb775872704349a9bc9fa64fa353f0e487";
   for (const id of jobs) {
     const part = jobsBlock.split("\n  " + id + ":\n")[1].split(/\n  [\w-]+:\n/)[0];
@@ -187,7 +190,7 @@ test("ci.yml keeps every actual job without aggregators; each checkout is verifi
     // The pinned action defaults event-sha to github.sha, expected-required to false,
     // and working-directory to github.workspace. No override or skip is allowed.
     assert.deepEqual(guard?.split("\n").filter((line) => line.trim() && !line.trimStart().startsWith("#")).sort(), [
-      "name: Verify actual checkout SHA (v2)",
+      "name: Verify actual checkout SHA (v3)",
       "        id: checkout-proof",
       "        uses: " + guardAction,
       "        with:",

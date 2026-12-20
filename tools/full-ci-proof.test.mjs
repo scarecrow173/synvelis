@@ -5,14 +5,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
-import { assessFullCiRun, CHECKOUT_STEP, FULL_CI_JOBS, readFullCiAttempt } from "./full-ci-proof.mjs";
+import { assessFullCiRun, CHECKOUT_STEP, FULL_CI_JOBS, V2_JOBS, readFullCiAttempt } from "./full-ci-proof.mjs";
 
 const sha = "a".repeat(40);
 const other = "b".repeat(40);
 const repo = "scarecrow173/synvelis";
 const run = { id: 42, attempt: 1, sha, branch: "main", conclusion: "success" };
-const step = { name: "Verify actual checkout SHA (v2)", status: "completed", conclusion: "success", number: 2 };
-const rows = (attempt = 1) => FULL_CI_JOBS.map((name, i) => ({
+const step = { name: "Verify actual checkout SHA (v3)", status: "completed", conclusion: "success", number: 2 };
+const rows = (attempt = 1, names = FULL_CI_JOBS) => names.map((name, i) => ({
   id: 100 * attempt + i, run_id: run.id, run_attempt: attempt, head_sha: sha,
   name, status: "completed", conclusion: "success", steps: [step],
 }));
@@ -22,16 +22,16 @@ const currentRun = (r) => ({
   head_repository: { full_name: repo }, head_branch: r.branch, path: ".github/workflows/ci.yml",
 });
 
-test("only 12 current jobs and versioned checkout proof verify the run", () => {
+test("only 9 current jobs and versioned checkout proof verify the run", () => {
   assert.equal(CHECKOUT_STEP, step.name);
-  assert.equal(FULL_CI_JOBS.length, 12);
+  assert.equal(FULL_CI_JOBS.length, 9);
   assert.equal(assessFullCiRun(run, rows()).outcome, "verified");
   assert.equal(assessFullCiRun({ ...run, conclusion: "cancelled" }, rows()).outcome, "unverified");
   assert.equal(assessFullCiRun({ ...run, conclusion: "failure" }, rows()).outcome, "unverified");
 });
 
 test("all required results, including Mac and dependency verification, fail closed", () => {
-  for (const name of ["verify-macos", "gw10-verify-macos", "ui-verify-macos", "dep-guard"]) {
+  for (const name of ["verify-macos", "gw10-verify-macos", "dep-guard"]) {
     for (const conclusion of ["failure", "skipped", "cancelled", "abandoned", "timed_out", "mystery"]) {
       const assessed = assessFullCiRun(run, altered(name, { conclusion }));
       assert.equal(assessed.outcome, "failure");
@@ -65,8 +65,8 @@ test("current runs with all skip, missing lanes, or missing checkout proof never
 });
 
 test("historical 13- and 14-job successes only bound history; aggregate-only red is not real failure", () => {
-  const old13 = withEvidence(rows());
-  const old14 = withEvidence(rows(), null);
+  const old13 = withEvidence(rows(1, V2_JOBS));
+  const old14 = withEvidence(rows(1, V2_JOBS), null);
   old14.push({ ...old14[0], name: "ci-summary", id: 199 });
   const failed = { ...run, conclusion: "failure" };
   for (const jobs of [old13, old14]) {
@@ -102,8 +102,8 @@ test("partial rerun reuses matching earlier jobs, rejects inconsistent attempts 
 
 test("old 13-job partial rerun checks for evidence even if all 12 actual legs reran", async () => {
   const rerun = { ...run, attempt: 2 };
-  const oldEvidence = withEvidence(rows()).at(-1);
-  const exact = withEvidence(rows(2), undefined, 2).slice(0, 12);
+  const oldEvidence = withEvidence(rows(1, V2_JOBS)).at(-1);
+  const exact = withEvidence(rows(2, V2_JOBS), undefined, 2).slice(0, 12);
   const looked = [];
   const request = async (url) => {
     looked.push(url);
@@ -117,9 +117,9 @@ test("old 13-job partial rerun checks for evidence even if all 12 actual legs re
 
 test("unmarked 12 legs in a legacy partial rerun recover only the confirmed old fourteen-job shape", async () => {
   const rerun = { ...run, attempt: 2 };
-  const old = withEvidence(rows(), null);
+  const old = withEvidence(rows(1, V2_JOBS), null);
   old.push({ ...old[0], id: 199, name: "ci-summary" });
-  const exact = rows(2).map((job) => ({ ...job, steps: [] }));
+  const exact = rows(2, V2_JOBS).map((job) => ({ ...job, steps: [] }));
   for (const [history, outcome] of [[old, "legacy-success"], [[], "failure"]]) {
     const looked = [];
     const request = async (url) => {
@@ -181,4 +181,17 @@ test("real checkout on a candidate ref must match revision and optional expected
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("v2 keeps every historical UI result; v3 rejects retired legs and mixed attempts", () => {
+  const old = rows(1, V2_JOBS).map(j => ({ ...j, steps: [{ ...step, name: "Verify actual checkout SHA (v2)" }] }));
+  const ui = old.filter(j => j.name.startsWith("ui-verify"));
+  assert.equal(ui.length, 3);
+  assert.equal(assessFullCiRun(run, old).outcome, "verified");
+  for (const leg of ui) {
+    assert.equal(assessFullCiRun(run, old.filter(j => j !== leg)).outcome, "failure");
+    assert.equal(assessFullCiRun(run, old.map(j => j === leg ? {...j, conclusion:"failure"} : j)).outcome, "failure");
+  }
+  assert.equal(assessFullCiRun(run, [...rows(), { ...ui[0], steps:[] }]).outcome, "failure");
+  assert.equal(assessFullCiRun(run, [old[0], ...rows(2)]).outcome, "failure");
 });

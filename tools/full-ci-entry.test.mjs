@@ -3,7 +3,7 @@ import { test } from "node:test";
 import * as daily from "../.ci-shared/ruviform/ci/daily/decide.mjs";
 import * as tracker from "../.ci-shared/ruviform/ci/tracker/tracker.mjs";
 import { dailyClient, proofReader, runTracker } from "./full-ci-entry.mjs";
-import { CHECKOUT_STEP, FULL_CI_JOBS } from "./full-ci-proof.mjs";
+import { CHECKOUT_STEP, FULL_CI_JOBS, V2_JOBS } from "./full-ci-proof.mjs";
 
 const repo = "scarecrow173/synvelis";
 const sha = "a".repeat(40);
@@ -269,11 +269,11 @@ test("Tracker still reports a real failure not covered by the verified success r
 
 
 function historyJobs(row, generation, failing) {
-  const jobs = [...FULL_CI_JOBS];
-  if (generation !== "v2") jobs.push("evidence");
+  const jobs = [...(generation === "v3" ? FULL_CI_JOBS : V2_JOBS)];
+  if (generation === "v1" || generation === "summary") jobs.push("evidence");
   if (generation === "summary") jobs.push("ci-summary");
   const checks = generation === "summary" ? [] : [{
-    number: 2, name: generation === "v2" ? CHECKOUT_STEP : "Verify actual checkout SHA (v1)",
+    number: 2, name: generation === "v3" ? CHECKOUT_STEP : `Verify actual checkout SHA (${generation})`,
     status: "completed", conclusion: "success",
   }];
   return jobs.map((name, index) => ({
@@ -292,9 +292,9 @@ function historicalProof(entries) {
   });
 }
 
-test("Daily migration certifies current 12 jobs, not historical 13 and 14 green runs", async () => {
+test("Daily migration certifies current 9 and prior 12 jobs, not historical 13 and 14 green runs", async () => {
   const row = raw(4);
-  for (const [generation, outcome] of [["v2", "skip-verified"], ["v1", "dry-run"], ["summary", "dry-run"]]) {
+  for (const [generation, outcome] of [["v3", "skip-verified"], ["v2", "skip-verified"], ["v1", "dry-run"], ["summary", "dry-run"]]) {
     const proof = historicalProof([[row, generation]]);
     assert.equal((await decide([row], sha, proof.verify)).outcome, outcome);
   }
@@ -311,11 +311,11 @@ test("Tracker migration does not file old aggregate-only red or resurrect an old
   assert.deepEqual(writes, []);
 });
 
-test("Tracker migration recovers the stored old failure using verified new 12-job proof", async () => {
+test("Tracker migration recovers the stored old failure using verified new 9-job proof", async () => {
   const oldFailed = raw(2, other, "failure");
   const current = raw(4);
   const { client, writes } = trackerClient([current, oldFailed], { issues: [marker(oldFailed)] });
-  const proof = historicalProof([[current, "v2"]]);
+  const proof = historicalProof([[current, "v3"]]);
   await runTracker(tracker, { payload: null, client, scope, reconcile: true, proof });
   assert.ok(writes.some((write) => write[0] === "close" && write[1] === 1110));
   assert.deepEqual(proof.observations.map((event) => event.outcome), ["verified"]);
