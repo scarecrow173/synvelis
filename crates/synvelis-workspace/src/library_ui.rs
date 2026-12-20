@@ -42,11 +42,11 @@ use synvelis_library::{
     AssetObservation, AssetProvider, Availability, BlobPublisher, BrowseEntry, BrowsePage,
     BrowseRequest, BrowseScope, CacheError, CatalogFetchMode, CatalogGeneration, Coverage,
     CredentialResolver, EntryFacts, EntryKind, FilterSpec, ImportError, ImportIntent,
-    ImportManifest, ImportOutcome, ImportRecoveryError, ImportStage, ImportStore, ImportTarget,
-    LibraryCache, ObservedAt, OpaqueLocator, OpaquePageCursor, PinnedAssetRef, PreviewPlan,
-    PrincipalId, ProjectBlobStore, ProvenanceRecord, ProviderCapabilities, ProviderContext,
-    ProviderError, ProviderErrorKind, ProviderId, ProviderKind, ProviderRegistry, RemoteAssetRef,
-    SearchQuery, SortSpec, import_verified, read_import_recovery, rebase_import,
+    ImportOutcome, ImportRecoveryError, ImportStage, ImportStore, ImportTarget, LibraryCache,
+    ObservedAt, OpaqueLocator, OpaquePageCursor, PinnedAssetRef, PreviewPlan, PrincipalId,
+    ProjectBlobStore, ProvenanceRecord, ProviderCapabilities, ProviderContext, ProviderError,
+    ProviderErrorKind, ProviderId, ProviderKind, ProviderRegistry, RemoteAssetRef, SearchQuery,
+    SortSpec, import_verified, read_import_recovery, rebase_import,
 };
 use synvelis_project::{ClipId, ImportId, ProjectController, ProjectRevision};
 
@@ -185,6 +185,9 @@ pub enum LibraryReason {
     Cancelled,
     /// The project revision moved under the import intent.
     StaleRevision,
+    /// The import is already fully applied, so the requested recovery
+    /// mutation is unnecessary.
+    AlreadyApplied,
     /// The import id replayed with a different intent digest.
     IntegrityConflict,
     /// The import target (track/lane/placement) is gone.
@@ -219,6 +222,7 @@ impl LibraryReason {
             Self::BudgetExceeded => "budget-exceeded",
             Self::Cancelled => "cancelled",
             Self::StaleRevision => "stale-revision",
+            Self::AlreadyApplied => "already-applied",
             Self::IntegrityConflict => "integrity-conflict",
             Self::TargetGone => "target-gone",
             Self::PublishIndeterminate => "publish-indeterminate",
@@ -1730,7 +1734,7 @@ impl LibraryViewModel {
                 self.state.fault = None;
             }
             Err(e) => {
-                let stage = read_manifest_stage(&ports.store.staging_dir(intent.import_id));
+                let stage = read_manifest_stage(ports.store, intent.import_id);
                 self.import_failed(e, stage);
             }
         }
@@ -1901,8 +1905,8 @@ impl LibraryViewModel {
         // An already-applied import cannot be rebased, so a failed
         // rebase must not adopt it as a pending retry either.
         let already_applied = controller.live().applied_imports.contains_key(&import_id);
-        match self.pending_import.as_ref().map(|(_, i)| i.import_id) {
-            Some(pending_id) if pending_id == import_id => {}
+        let adopt_intent = match self.pending_import.as_ref().map(|(_, i)| i.import_id) {
+            Some(pending_id) if pending_id == import_id => false,
             Some(_) => {
                 self.state.fault = Some(LibraryFault::new(
                     LibraryReason::Malformed,
@@ -1911,11 +1915,17 @@ impl LibraryViewModel {
                 ));
                 return;
             }
-            None => {
-                if !already_applied && self.adopt_recovery_intent(import_id, ports).is_err() {
-                    return;
-                }
-            }
+            None => true,
+        };
+        if already_applied {
+            self.state.import = ImportUiState::Failed {
+                reason: LibraryReason::AlreadyApplied.code().to_string(),
+                detail: format!("import {import_id} is already applied; rebase is unnecessary"),
+            };
+            return;
+        }
+        if adopt_intent && self.adopt_recovery_intent(import_id, ports).is_err() {
+            return;
         }
         match rebase_import(
             ports.store,
@@ -1930,7 +1940,7 @@ impl LibraryViewModel {
                 }
             }
             Err(e) => {
-                let stage = read_manifest_stage(&ports.store.staging_dir(import_id));
+                let stage = read_manifest_stage(ports.store, import_id);
                 self.import_failed(e, stage);
             }
         }
@@ -2267,23 +2277,6 @@ impl LibraryViewModel {
                     reason: reason.clone(),
                     stage: stage.clone(),
                     detail: detail.clone(),
-                };
-            }
-            (
-                LibraryJobKind::ImportSubmit | LibraryJobKind::ImportRetry,
-                LibraryJobTerminal::AlreadyApplied { import_id },
-            ) => {
-                // Registry replay — the receipt shows `reused` like the
-                // idempotent sync path.
-                self.state.import = ImportUiState::CommittedLive {
-                    import_id: import_id.clone(),
-                    asset_id: String::new(),
-                    source_id: String::new(),
-                    clip_id: None,
-                    revision: 0,
-                    content_digest: String::new(),
-                    byte_len: 0,
-                    reused: true,
                 };
             }
             (LibraryJobKind::PreviewFetch, LibraryJobTerminal::PreviewReady { byte_len }) => {
@@ -3011,7 +3004,6 @@ fn job_terminal_label(terminal: Option<&LibraryJobTerminal>) -> String {
         LibraryJobTerminal::CommittedLive {
             revision, reused, ..
         } => format!("committed-live rev={revision} reused={reused}"),
-        LibraryJobTerminal::AlreadyApplied { .. } => "already-applied".to_string(),
         LibraryJobTerminal::Cancelled { resumable, .. } => {
             format!("cancelled resumable={resumable}")
         }
@@ -3275,7 +3267,6 @@ impl LibraryViews {
                     let mut cx = ProviderContext::new(principal);
                     cx.credentials.clone_from(&self.credentials);
                     let rev_before = controller.live_revision();
-                    let stage_dir = ports.store.staging_dir(intent.import_id);
                     match import_verified(
                         provider.as_ref(),
                         &intent,
@@ -3299,7 +3290,7 @@ impl LibraryViews {
                             }
                         }
                         Err(e) => {
-                            let stage = read_manifest_stage(&stage_dir);
+                            let stage = read_manifest_stage(ports.store, intent.import_id);
                             job_terminal(&e, stage)
                         }
                     }
@@ -3417,23 +3408,15 @@ fn ux_stage_done(stage: ImportStage) -> u64 {
     }
 }
 
-/// Reads the durable manifest stage under `dir` — `None` when no
-/// manifest exists (nothing durable to resume from). Manifest writes
-/// are atomic publishes, never torn reads.
-fn read_manifest_stage(dir: &std::path::Path) -> Option<ImportStage> {
-    let entries = std::fs::read_dir(dir).ok()?;
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.extension().and_then(|e| e.to_str()) != Some("json") {
-            continue;
-        }
-        if let Ok(bytes) = std::fs::read(&path)
-            && let Ok(manifest) = serde_json::from_slice::<ImportManifest>(&bytes)
-        {
-            return Some(manifest.stage);
-        }
-    }
-    None
+/// Reads the durable manifest stage for exactly `import_id` through
+/// the library's strict recovery boundary — `None` when the canonical
+/// `import-manifest.json` is absent or cannot prove this import's
+/// recovery state. Other JSON files in the staging directory are not
+/// recovery evidence.
+fn read_manifest_stage(store: &ImportStore, import_id: ImportId) -> Option<ImportStage> {
+    read_import_recovery(store, import_id)
+        .ok()
+        .map(|recovery| recovery.manifest.stage)
 }
 
 /// What a ledger key names.
@@ -3501,11 +3484,6 @@ pub enum LibraryJobTerminal {
         byte_len: u64,
         /// `applied_replay` fired — idempotent replay, not a new commit.
         reused: bool,
-    },
-    /// The registry already holds the import — receipt without a run.
-    AlreadyApplied {
-        /// Tagged import id.
-        import_id: String,
     },
     /// Cooperative cancel landed mid-flight. `resumable` records
     /// whether a durable manifest survives for a retry to converge.
@@ -4342,10 +4320,11 @@ fn run_import_job(
             "import job missing durable ports or project",
         ));
     };
-    let dir = store.staging_dir(intent.import_id);
     let cancel = plan.cx.cancel.clone();
     let provider = plan.provider.clone();
     let cx = plan.cx.clone();
+    let watch_store = store.clone();
+    let watch_import_id = intent.import_id;
     let seed = plan.id_seed;
     let live_revision = plan.live_revision;
     let (tx, rx) = std::sync::mpsc::channel::<Result<ImportOutcome, ImportError>>();
@@ -4396,7 +4375,7 @@ fn run_import_job(
                 if drive.is_cancelled() {
                     cancel.cancel();
                 }
-                match read_manifest_stage(&dir) {
+                match read_manifest_stage(&watch_store, watch_import_id) {
                     Some(stage) => {
                         drive.report(ux_stage_done(stage), UX_STAGE_TOTAL, ux_stage(stage));
                         if stage >= ImportStage::Published {
@@ -4410,7 +4389,7 @@ fn run_import_job(
         }
     };
     let _ = worker.join();
-    let final_stage = read_manifest_stage(&dir);
+    let final_stage = read_manifest_stage(&watch_store, watch_import_id);
     let cancel_requested = ledger
         .lock()
         .ok()
@@ -4487,8 +4466,8 @@ mod tests {
     use std::sync::Mutex;
 
     use synvelis_library::{
-        AccessMode, AssetKind, AssetObservation, AssetStat, Capability, EntryFacts, MediaFacts,
-        PinCapability, PinProof, PinnedRead, ProviderCapabilities, ProviderDescriptor,
+        AccessMode, AssetKind, AssetObservation, AssetStat, Capability, EntryFacts, ImportManifest,
+        MediaFacts, PinCapability, PinProof, PinnedRead, ProviderCapabilities, ProviderDescriptor,
         ProviderKind, RevisionKey, UnavailableReason,
     };
     use synvelis_project::{CounterIdGenerator, Project, ProjectId};
@@ -5524,6 +5503,157 @@ mod tests {
             m.state().fault.as_ref().map(|f| f.reason),
             Some(LibraryReason::Malformed)
         );
+    }
+
+    /// A strictly valid `Published` manifest for the fake provider's
+    /// pinned bytes — recovery-stage evidence must have the same field
+    /// relationships the library boundary validates.
+    fn published_manifest(import_id: ImportId) -> ImportManifest {
+        let provider = FakeProvider::new(1, false, true, false);
+        let asset = RemoteAssetRef {
+            provider: provider.id,
+            locator: OpaqueLocator::new("loc-a").unwrap(),
+        };
+        let pin = provider
+            .pin(
+                &asset,
+                &ProviderContext::new(PrincipalId::new("test").unwrap()),
+            )
+            .unwrap();
+        ImportManifest {
+            format_version: 1,
+            import_id,
+            asset_id: synvelis_project::AssetId::new(0x101),
+            source_id: synvelis_project::SourceId::new(0x102),
+            clip_id: None,
+            expected_project_revision: ProjectRevision(0),
+            source: pin,
+            target: None,
+            content_digest: Some(
+                synvelis_library::ContentDigest::parse(
+                    "sha256:937cd8b0fb0bd6ea218feb0c8818a4b4f7728f00842c316bd5d97c0940a122b6",
+                )
+                .unwrap(),
+            ),
+            byte_len: PINNED_BYTES.len() as u64,
+            stage: ImportStage::Published,
+            publish_indeterminate: false,
+            materialized: Some(synvelis_library::BlobMaterialization::Created),
+            durability: Some("file-sync".to_string()),
+            directory_sync: Some(synvelis_library::DirectorySync::Supported),
+        }
+    }
+
+    #[test]
+    fn stray_well_formed_json_is_not_manifest_stage_evidence() {
+        // The watcher may use only the canonical manifest for exactly
+        // the import it watches. A parseable `Published` manifest under
+        // another name must not arm an early commit park, and a canonical
+        // file naming a foreign import must not count either.
+        let dir = std::env::temp_dir().join(format!(
+            "sv1261-stray-manifest-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let store = ImportStore::new(dir.join("staging"), dir.join("media"));
+        let import_id = ImportId::new(61);
+        let stage_dir = store.staging_dir(import_id);
+        std::fs::create_dir_all(&stage_dir).expect("create staging dir");
+        let manifest = published_manifest(import_id);
+        std::fs::write(
+            stage_dir.join("stray.json"),
+            serde_json::to_vec(&manifest).unwrap(),
+        )
+        .expect("write stray json");
+        assert_eq!(read_manifest_stage(&store, import_id), None);
+
+        std::fs::write(
+            stage_dir.join("import-manifest.json"),
+            serde_json::to_vec(&manifest).unwrap(),
+        )
+        .expect("write canonical manifest");
+        assert_eq!(
+            read_manifest_stage(&store, import_id),
+            Some(ImportStage::Published)
+        );
+
+        let foreign = published_manifest(ImportId::new(62));
+        std::fs::write(
+            stage_dir.join("import-manifest.json"),
+            serde_json::to_vec(&foreign).unwrap(),
+        )
+        .expect("write foreign-id manifest");
+        assert_eq!(read_manifest_stage(&store, import_id), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rebase_of_applied_import_is_already_applied_not_recoverable() {
+        // A completed import is not a commit-pending recovery. Rebase
+        // rejects the unnecessary mutation as `already-applied` and
+        // leaves the manifest's original revision expectation intact.
+        let dir = std::env::temp_dir().join(format!(
+            "sv1261-rebase-applied-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let store = ImportStore::new(dir.join("staging"), dir.join("media"));
+        let blobs = synvelis_library::LocalBlobDir::new(store.blob_dir());
+        let publisher = synvelis_library::StagedBlobPublisher;
+        let mut controller = ProjectController::new(
+            Project::new(ProjectId::new(1), "rebase-applied"),
+            Box::new(CounterIdGenerator::new(1)),
+        );
+        let mut m = model_with(FakeProvider::new(1, false, true, false).with_pinned_bytes(true));
+        select(&mut m);
+        let ports = LibraryImportPorts {
+            store: &store,
+            blobs: &blobs,
+            publisher: &publisher,
+        };
+        m.apply(
+            &LibraryAction::ImportSubmit {
+                import_id: serde_json::json!(77),
+                locator: "loc-a".to_string(),
+                expected_project_revision: Some(0),
+                allow_full_object: true,
+                target: None,
+            },
+            Some(&ports),
+            Some(&mut controller),
+        );
+        assert!(matches!(
+            m.state().import,
+            ImportUiState::CommittedLive { reused: false, .. }
+        ));
+
+        m.apply(
+            &LibraryAction::ImportRebase {
+                import_id: serde_json::json!(77),
+                expected_project_revision: controller.live_revision().0,
+            },
+            Some(&ports),
+            Some(&mut controller),
+        );
+        match &m.state().import {
+            ImportUiState::Failed { reason, detail } => {
+                assert_eq!(reason, LibraryReason::AlreadyApplied.code());
+                assert!(detail.contains("already applied"), "{detail}");
+            }
+            other => panic!("rebase of an applied import must not be recoverable: {other:?}"),
+        }
+        let recovery = read_import_recovery(&store, ImportId::new(77)).expect("valid manifest");
+        assert_eq!(
+            recovery.manifest.expected_project_revision,
+            ProjectRevision(0)
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
