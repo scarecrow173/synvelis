@@ -44,8 +44,10 @@
 //! Everything here is blocking, non-RT worker code: no Tokio, no
 //! callbacks into real-time threads.
 
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsString;
 use std::fmt;
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
@@ -57,8 +59,9 @@ use serde::{Deserialize, Serialize};
 use sha2::Digest as _;
 use synvelis_project::{
     AppliedImport, Asset, AssetId, Clip, ClipExtent, ClipId, ClipPlacement, ClipPlayback, Command,
-    IdGenerator, ImportId, LaneId, Operation, Project, ProjectController, ProjectRevision, Source,
-    SourceId, SourceState, TrackId,
+    DirectoryBundleStore, IdGenerator, ImportId, LaneId, Operation, Project, ProjectController,
+    ProjectRevision, Source, SourceId, SourceState, TrackId,
+    store::raw_asset_roots::{ProjectRawAssetRoot, RawAssetMaintenanceLease},
 };
 
 use crate::context::ProviderContext;
@@ -73,6 +76,10 @@ const COPY_CHUNK: usize = 1 << 16;
 
 /// Manifest file name inside each `import-<id>/` staging directory.
 const MANIFEST_NAME: &str = "import-manifest.json";
+
+/// Permanent lock inode coordinating verified-import writers with explicit
+/// orphan collection. The file itself is never a blob or job manifest.
+const IMPORT_WRITE_GUARD_NAME: &str = ".synvelis-import-write.guard";
 
 /// Current manifest format version.
 const MANIFEST_FORMAT: u32 = 1;
@@ -270,6 +277,52 @@ impl ImportStore {
     #[must_use]
     pub fn blob_identity(&self, digest: &ContentDigest) -> ObjectIdentity {
         ObjectIdentity::new(digest.to_string()).expect("digest display is non-empty")
+    }
+}
+
+fn import_write_guard_path(store: &ImportStore) -> PathBuf {
+    store.media_root().join(IMPORT_WRITE_GUARD_NAME)
+}
+
+fn open_import_write_guard(store: &ImportStore) -> Result<File, ImportError> {
+    fs::create_dir_all(store.media_root())
+        .map_err(|e| io_import("create import write guard parent", e))?;
+    let path = import_write_guard_path(store);
+    if let Ok(metadata) = fs::symlink_metadata(&path)
+        && !metadata.file_type().is_file()
+    {
+        return Err(ImportError::JobState {
+            detail: format!(
+                "import write guard {} is not a regular file",
+                path.display()
+            ),
+        });
+    }
+    OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&path)
+        .map_err(|e| io_import("open import write guard", e))
+}
+
+fn lock_import_write_shared(store: &ImportStore) -> Result<File, ImportError> {
+    let guard = open_import_write_guard(store)?;
+    guard
+        .lock_shared()
+        .map_err(|e| io_import("acquire shared import write lease", e))?;
+    Ok(guard)
+}
+
+fn try_lock_import_write_exclusive(store: &ImportStore) -> Result<Option<File>, ImportError> {
+    let guard = open_import_write_guard(store)?;
+    match guard.try_lock() {
+        Ok(()) => Ok(Some(guard)),
+        Err(TryLockError::WouldBlock) => Ok(None),
+        Err(TryLockError::Error(error)) => {
+            Err(io_import("acquire exclusive import write lease", error))
+        }
     }
 }
 
@@ -1823,6 +1876,10 @@ pub fn import_verified(
     cx.check_interrupts()?;
     validate_intent(provider, intent)?;
 
+    // Verified-import writers share one permanent inode. Explicit orphan
+    // collection must take the complementary exclusive lease before it may
+    // sweep, so a manifest/publish/commit sequence cannot race its root scan.
+    let _import_write_lease = lock_import_write_shared(store)?;
     let stage_dir = store.staging_dir(intent.import_id);
     let manifest_file = manifest_path(&stage_dir);
     let mut manifest = match fs::metadata(&manifest_file) {
@@ -1997,6 +2054,7 @@ pub fn rebase_import(
             detail: format!("import {import_id} already applied"),
         });
     }
+    let _import_write_lease = lock_import_write_shared(store)?;
     let stage_dir = store.staging_dir(import_id);
     let mut manifest = read_import_recovery(store, import_id)
         .map_err(ImportError::from)?
@@ -2072,11 +2130,15 @@ pub fn inspect_imports(
     Ok(jobs)
 }
 
-/// Legacy report reason for a retained blob.
+/// Report reason for a retained blob.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BlobRetainReason {
-    /// Referenced by a project asset digest.
+    /// Referenced by the controller's live project.
     ReferencedByProject,
+    /// Referenced by an undo/redo project snapshot still reachable in the controller.
+    ReferencedByHistory,
+    /// Referenced by the immutable snapshot named by the store's current HEAD.
+    ReferencedBySaved,
     /// Named by an active (non-deleted) import manifest.
     ActiveImport,
 }
@@ -2094,23 +2156,553 @@ pub enum StagingRetainReason {
     UnreadableManifest,
 }
 
-/// Legacy result schema for orphan collection.
-///
-/// Kept for callers of [`gc_orphans`]. That entry no longer runs a sweep
-/// or returns a success report; this type is not deletion authority.
+/// Result schema for orphan collection.
 #[derive(Clone, Debug, Default)]
 pub struct OrphanGcReport {
     /// Deleted blob identities in sha256-namespaced form.
     pub deleted_blobs: Vec<String>,
     /// Retained blobs with reasons.
     pub retained_blobs: Vec<(String, BlobRetainReason)>,
-    /// Entries under `blobs/sha256/` that are not `<64hex>` files —
-    /// never touched (foreign names, temps, dirs).
+    /// Entries under `blobs/sha256/` that are not canonical `<64hex>`
+    /// content-matching regular files — never touched (foreign names,
+    /// legacy objects, corrupt occupants, temps, links, dirs).
     pub skipped_foreign_blobs: usize,
     /// Deleted staging directories' import IDs.
     pub deleted_staging: Vec<ImportId>,
     /// Retained staging directories with reasons.
     pub retained_staging: Vec<(ImportId, StagingRetainReason)>,
+}
+
+fn gc_incomplete(detail: impl Into<String>) -> ImportError {
+    ImportError::JobState {
+        detail: format!("orphan GC incomplete: {}", detail.into()),
+    }
+}
+
+fn resolve_scoped_path(path: &Path) -> Result<PathBuf, ImportError> {
+    let mut missing = Vec::<OsString>::new();
+    let mut cursor = path.to_path_buf();
+    loop {
+        match cursor.canonicalize() {
+            Ok(mut resolved) => {
+                for component in missing.iter().rev() {
+                    resolved.push(component);
+                }
+                return Ok(resolved);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                let Some(component) = cursor.file_name() else {
+                    return Err(gc_incomplete(format!(
+                        "import store path {} does not have an existing anchor",
+                        path.display()
+                    )));
+                };
+                missing.push(component.to_os_string());
+                if !cursor.pop() {
+                    return Err(gc_incomplete(format!(
+                        "import store path {} does not have an existing anchor",
+                        path.display()
+                    )));
+                }
+            }
+            Err(error) => {
+                return Err(gc_incomplete(format!(
+                    "import store path {} cannot be inspected: {error}",
+                    path.display()
+                )));
+            }
+        }
+    }
+}
+
+fn validate_scope_paths(store: &ImportStore, bundle_root: &Path) -> Result<(), ImportError> {
+    let bundle = bundle_root
+        .canonicalize()
+        .map_err(|error| gc_incomplete(format!("selected bundle cannot be inspected: {error}")))?;
+    for (name, raw) in [
+        ("staging", store.staging_root()),
+        ("media", store.media_root()),
+    ] {
+        if raw.components().any(|component| {
+            matches!(
+                component,
+                std::path::Component::CurDir | std::path::Component::ParentDir
+            )
+        }) {
+            return Err(gc_incomplete(format!(
+                "import {name} root {} is not a canonical scoped path",
+                raw.display()
+            )));
+        }
+    }
+    let staging = resolve_scoped_path(store.staging_root())?;
+    let media = resolve_scoped_path(store.media_root())?;
+    for (name, raw, path) in [
+        ("staging", store.staging_root(), &staging),
+        ("media", store.media_root(), &media),
+    ] {
+        if *path == bundle || !path.starts_with(&bundle) {
+            return Err(gc_incomplete(format!(
+                "import {name} root {} is outside the selected bundle {}",
+                path.display(),
+                bundle.display()
+            )));
+        }
+        if let Ok(metadata) = fs::symlink_metadata(raw)
+            && !metadata.file_type().is_dir()
+        {
+            return Err(gc_incomplete(format!(
+                "import {name} root {} is not a regular directory",
+                raw.display()
+            )));
+        }
+    }
+    if staging.starts_with(&media) || media.starts_with(&staging) {
+        return Err(gc_incomplete(
+            "import staging and media roots overlap, so ownership is incomplete",
+        ));
+    }
+    Ok(())
+}
+
+struct GcJobDir {
+    import_id: ImportId,
+    path: PathBuf,
+    manifest: ImportManifest,
+    manifest_bytes: Vec<u8>,
+}
+
+fn scan_gc_jobs(store: &ImportStore) -> Result<Vec<GcJobDir>, ImportError> {
+    let metadata = match fs::symlink_metadata(store.staging_root()) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => {
+            return Err(gc_incomplete(format!(
+                "import staging root cannot be inspected: {error}"
+            )));
+        }
+    };
+    if !metadata.file_type().is_dir() {
+        return Err(gc_incomplete(
+            "import staging root is not a regular directory",
+        ));
+    }
+    let entries = fs::read_dir(store.staging_root())
+        .map_err(|error| gc_incomplete(format!("import staging root cannot be listed: {error}")))?;
+    let mut jobs = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|error| {
+            gc_incomplete(format!("import staging entry cannot be listed: {error}"))
+        })?;
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            return Err(gc_incomplete(
+                "foreign import staging entry has non-unicode name",
+            ));
+        };
+        let Some(hex) = name.strip_prefix("import-") else {
+            return Err(gc_incomplete(format!(
+                "foreign import staging entry `{name}` makes roots incomplete"
+            )));
+        };
+        if hex.len() != 32
+            || !hex
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        {
+            return Err(gc_incomplete(format!(
+                "foreign import staging entry `{name}` makes roots incomplete"
+            )));
+        }
+        let raw = u128::from_str_radix(hex, 16).map_err(|error| {
+            gc_incomplete(format!("import staging entry `{name}` is invalid: {error}"))
+        })?;
+        let import_id = ImportId::new(raw);
+        let file_type = entry.file_type().map_err(|error| {
+            gc_incomplete(format!(
+                "import staging entry `{name}` cannot be inspected: {error}"
+            ))
+        })?;
+        if !file_type.is_dir() {
+            return Err(gc_incomplete(format!(
+                "import staging entry `{name}` is not a regular directory"
+            )));
+        }
+        let recovery = read_import_recovery(store, import_id).map_err(|error| {
+            gc_incomplete(format!(
+                "import manifest for {import_id} cannot be read as a complete root: {error}"
+            ))
+        })?;
+        let manifest_file = manifest_path(&entry.path());
+        let manifest_bytes = fs::read(&manifest_file).map_err(|error| {
+            gc_incomplete(format!(
+                "import manifest {} cannot be re-read: {error}",
+                manifest_file.display()
+            ))
+        })?;
+        jobs.push(GcJobDir {
+            import_id,
+            path: entry.path(),
+            manifest: recovery.manifest,
+            manifest_bytes,
+        });
+    }
+    jobs.sort_by_key(|job| job.import_id.raw());
+    Ok(jobs)
+}
+
+fn assert_gc_jobs_unchanged(jobs: &[GcJobDir]) -> Result<(), ImportError> {
+    for job in jobs {
+        let path = manifest_path(&job.path);
+        let bytes = fs::read(&path).map_err(|error| {
+            gc_incomplete(format!(
+                "import manifest {} changed or became unreadable during collection: {error}",
+                path.display()
+            ))
+        })?;
+        if bytes != job.manifest_bytes {
+            return Err(gc_incomplete(format!(
+                "import manifest {} changed during collection",
+                path.display()
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn digest_file(path: &Path) -> std::io::Result<ContentDigest> {
+    let mut input = File::open(path)?;
+    let mut hasher = sha2::Sha256::new();
+    let mut buffer = [0_u8; 8192];
+    loop {
+        let read = input.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    Ok(ContentDigest::new(
+        DigestAlgorithm::Sha256,
+        &hasher.finalize(),
+    ))
+}
+
+struct GcBlob {
+    path: PathBuf,
+    identity: String,
+    roots: Option<BTreeSet<ProjectRawAssetRoot>>,
+    manifest_protected: bool,
+}
+
+fn scan_gc_blobs(
+    store: &ImportStore,
+    project_roots: &BTreeMap<String, BTreeSet<ProjectRawAssetRoot>>,
+    manifest_digests: &BTreeSet<String>,
+) -> Result<(Vec<GcBlob>, usize), ImportError> {
+    let sha_dir = store.blob_dir().join(DigestAlgorithm::Sha256.tag());
+    let metadata = match fs::symlink_metadata(&sha_dir) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok((Vec::new(), 0)),
+        Err(error) => {
+            return Err(gc_incomplete(format!(
+                "sha256 blob directory cannot be inspected: {error}"
+            )));
+        }
+    };
+    if !metadata.file_type().is_dir() {
+        return Err(gc_incomplete(
+            "sha256 blob directory is not a regular directory",
+        ));
+    }
+    let entries = fs::read_dir(&sha_dir).map_err(|error| {
+        gc_incomplete(format!("sha256 blob directory cannot be listed: {error}"))
+    })?;
+    let mut blobs = Vec::new();
+    let mut skipped_foreign = 0;
+    for entry in entries {
+        let entry = entry.map_err(|error| {
+            gc_incomplete(format!("sha256 blob entry cannot be listed: {error}"))
+        })?;
+        let name = entry.file_name();
+        let Some(hex) = name.to_str() else {
+            skipped_foreign += 1;
+            continue;
+        };
+        let canonical = hex.len() == 64
+            && hex
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
+        if !canonical {
+            skipped_foreign += 1;
+            continue;
+        }
+        let file_type = entry.file_type().map_err(|error| {
+            gc_incomplete(format!("sha256 blob `{hex}` cannot be inspected: {error}"))
+        })?;
+        if !file_type.is_file() {
+            skipped_foreign += 1;
+            continue;
+        }
+        let identity = format!("{}:{hex}", DigestAlgorithm::Sha256.tag());
+        let actual = digest_file(&entry.path()).map_err(|error| {
+            gc_incomplete(format!("sha256 blob `{hex}` cannot be read: {error}"))
+        })?;
+        if actual.hex() != hex {
+            skipped_foreign += 1;
+            continue;
+        }
+        blobs.push(GcBlob {
+            path: entry.path(),
+            roots: project_roots.get(&identity).cloned(),
+            manifest_protected: manifest_digests.contains(&identity),
+            identity,
+        });
+    }
+    blobs.sort_by(|left, right| left.identity.cmp(&right.identity));
+    Ok((blobs, skipped_foreign))
+}
+
+fn reject_unknown_bundle_entries(
+    store: &ImportStore,
+    bundle_root: &Path,
+) -> Result<(), ImportError> {
+    let staging = resolve_scoped_path(store.staging_root())?;
+    let media = resolve_scoped_path(store.media_root())?;
+    let entries = fs::read_dir(bundle_root).map_err(|error| {
+        gc_incomplete(format!(
+            "bundle root {} cannot be listed: {error}",
+            bundle_root.display()
+        ))
+    })?;
+    for entry in entries {
+        let entry = entry
+            .map_err(|error| gc_incomplete(format!("bundle entry cannot be listed: {error}")))?;
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            return Err(gc_incomplete(
+                "non-unicode bundle entry makes roots incomplete",
+            ));
+        };
+        if matches!(name, "HEAD" | "HEAD.lock" | "snapshots") {
+            continue;
+        }
+        let resolved = resolve_scoped_path(&entry.path())?;
+        if resolved == staging || resolved == media {
+            continue;
+        }
+        return Err(gc_incomplete(format!(
+            "unknown bundle root `{name}` makes roots incomplete"
+        )));
+    }
+    Ok(())
+}
+
+fn reject_unknown_snapshot_history(
+    bundle_root: &Path,
+    observation: &synvelis_project::store::raw_asset_roots::ProjectRawAssetRootObservation,
+) -> Result<(), ImportError> {
+    let snapshots = bundle_root.join("snapshots");
+    let expected = observation
+        .saved
+        .as_ref()
+        .map(|saved| saved.state.head.as_str());
+    let entries = match fs::read_dir(&snapshots) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            if expected.is_some() {
+                return Err(gc_incomplete("saved HEAD snapshot directory is missing"));
+            }
+            return Ok(());
+        }
+        Err(error) => {
+            return Err(gc_incomplete(format!(
+                "snapshot directory cannot be listed: {error}"
+            )));
+        }
+    };
+    for entry in entries {
+        let entry = entry
+            .map_err(|error| gc_incomplete(format!("snapshot entry cannot be listed: {error}")))?;
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            return Err(gc_incomplete(
+                "non-unicode snapshot history entry makes roots incomplete",
+            ));
+        };
+        if Some(name) == expected {
+            continue;
+        }
+        return Err(gc_incomplete(format!(
+            "non-HEAD snapshot history entry `{name}` makes roots incomplete"
+        )));
+    }
+    Ok(())
+}
+
+fn blob_retain_reason(
+    roots: Option<&BTreeSet<ProjectRawAssetRoot>>,
+    manifest_protected: bool,
+) -> Option<BlobRetainReason> {
+    if roots.is_some_and(|roots| roots.contains(&ProjectRawAssetRoot::Live)) {
+        Some(BlobRetainReason::ReferencedByProject)
+    } else if roots.is_some_and(|roots| roots.contains(&ProjectRawAssetRoot::History)) {
+        Some(BlobRetainReason::ReferencedByHistory)
+    } else if roots.is_some_and(|roots| roots.contains(&ProjectRawAssetRoot::Saved)) {
+        Some(BlobRetainReason::ReferencedBySaved)
+    } else if manifest_protected {
+        Some(BlobRetainReason::ActiveImport)
+    } else {
+        None
+    }
+}
+
+fn apply_gc_deletions(
+    blobs: Vec<GcBlob>,
+    jobs: &[GcJobDir],
+    project: &Project,
+    bundle_lease: &RawAssetMaintenanceLease,
+    skipped_foreign_blobs: usize,
+) -> Result<OrphanGcReport, ImportError> {
+    let mut report = OrphanGcReport {
+        skipped_foreign_blobs,
+        ..OrphanGcReport::default()
+    };
+    for blob in blobs {
+        if let Some(reason) = blob_retain_reason(blob.roots.as_ref(), blob.manifest_protected) {
+            report.retained_blobs.push((blob.identity, reason));
+        } else {
+            if !bundle_lease.still_ours() {
+                return Err(gc_incomplete("writer lease was lost before blob deletion"));
+            }
+            fs::remove_file(&blob.path).map_err(|e| io_import("delete orphan blob", e))?;
+            report.deleted_blobs.push(blob.identity);
+        }
+    }
+
+    for job in jobs {
+        if job.manifest.stage == ImportStage::Committed
+            && project.applied_imports.contains_key(&job.import_id)
+        {
+            if !bundle_lease.still_ours() {
+                return Err(gc_incomplete(
+                    "writer lease was lost before staging deletion",
+                ));
+            }
+            fs::remove_dir_all(&job.path).map_err(|e| io_import("delete staging dir", e))?;
+            report.deleted_staging.push(job.import_id);
+        } else {
+            report.retained_staging.push((
+                job.import_id,
+                if job.manifest.stage == ImportStage::Committed {
+                    StagingRetainReason::CommittedNotApplied
+                } else {
+                    StagingRetainReason::Incomplete
+                },
+            ));
+        }
+    }
+
+    report.deleted_blobs.sort();
+    report
+        .retained_blobs
+        .sort_by(|left, right| left.0.cmp(&right.0));
+    report.deleted_staging.sort_by_key(|id| id.raw());
+    report.retained_staging.sort_by_key(|(id, _)| id.raw());
+    if !bundle_lease.still_ours() {
+        return Err(gc_incomplete("writer lease was lost during deletion"));
+    }
+    Ok(report)
+}
+
+/// Explicit orphan collection for one already identified local owner.
+///
+/// The scope is complete only when `store` lives inside `bundle_root`,
+/// `snapshots` is that bundle's store, `controller` is the current project
+/// owner, both writer leases are held, and Live + every reachable
+/// Undo/Redo state + the immutable current Saved HEAD + every readable
+/// import manifest can be reconciled. Any foreign, corrupt, changing, or
+/// unknown root refuses the sweep before deletion. Only canonical regular
+/// files under `blobs/sha256/` whose bytes measure their SHA-256 name and
+/// which have no root are deleted.
+///
+/// The legacy [`gc_orphans`] entry remains rootless and refuses. This
+/// scoped entry is explicit caller-driven maintenance; no automatic or
+/// background collection is installed by calling it.
+///
+/// # Errors
+/// [`ImportError::JobState`] when roots, ownership, or the writer lease is
+/// incomplete; [`ImportError::Io`] when a selected deletion itself fails.
+pub fn gc_orphans_scoped(
+    store: &ImportStore,
+    bundle_root: &Path,
+    snapshots: &DirectoryBundleStore,
+    controller: &mut ProjectController,
+) -> Result<OrphanGcReport, ImportError> {
+    validate_scope_paths(store, bundle_root)?;
+    let project_id = controller.live().project_id;
+    // Validate the concrete store before taking either lease. In particular,
+    // a foreign `DirectoryBundleStore` must not receive even a transient
+    // `HEAD.lock` merely because the caller selected it by mistake. The
+    // authoritative observation is repeated after both leases are held.
+    let pre_lease_observation = snapshots
+        .observe_project_raw_asset_roots(bundle_root, project_id, controller)
+        .map_err(|error| gc_incomplete(format!("project root observation failed: {error}")))?;
+    reject_unknown_snapshot_history(bundle_root, &pre_lease_observation)?;
+    reject_unknown_bundle_entries(store, bundle_root)?;
+    let bundle_lease = snapshots
+        .try_acquire_raw_asset_maintenance_lease()
+        .map_err(|error| gc_incomplete(format!("writer lease cannot be acquired: {error}")))?
+        .ok_or_else(|| gc_incomplete("writer lease is held by another bundle writer"))?;
+    let _import_lease = try_lock_import_write_exclusive(store)?
+        .ok_or_else(|| gc_incomplete("writer lease is held by an active verified-import writer"))?;
+    if !bundle_lease.still_ours() {
+        return Err(gc_incomplete(
+            "writer lease was lost before root collection",
+        ));
+    }
+    reject_unknown_bundle_entries(store, bundle_root)?;
+
+    let observed = snapshots
+        .observe_project_raw_asset_roots(bundle_root, project_id, controller)
+        .map_err(|error| gc_incomplete(format!("project root observation failed: {error}")))?;
+    reject_unknown_snapshot_history(bundle_root, &observed)?;
+    let jobs = scan_gc_jobs(store)?;
+    let project_roots: BTreeMap<String, BTreeSet<ProjectRawAssetRoot>> = observed
+        .sha256
+        .iter()
+        .map(|(digest, roots)| (digest.to_string(), roots.clone()))
+        .collect();
+    let manifest_digests: BTreeSet<String> = jobs
+        .iter()
+        .filter_map(|job| {
+            job.manifest
+                .content_digest
+                .as_ref()
+                .map(ToString::to_string)
+        })
+        .collect();
+    let (blobs, skipped_foreign_blobs) = scan_gc_blobs(store, &project_roots, &manifest_digests)?;
+
+    let rechecked = snapshots
+        .observe_project_raw_asset_roots(bundle_root, project_id, controller)
+        .map_err(|error| gc_incomplete(format!("project root observation changed: {error}")))?;
+    if rechecked != observed {
+        return Err(gc_incomplete("project roots changed during collection"));
+    }
+    reject_unknown_snapshot_history(bundle_root, &rechecked)?;
+    reject_unknown_bundle_entries(store, bundle_root)?;
+    assert_gc_jobs_unchanged(&jobs)?;
+    if !bundle_lease.still_ours() {
+        return Err(gc_incomplete("writer lease was lost before deletion"));
+    }
+
+    apply_gc_deletions(
+        blobs,
+        &jobs,
+        controller.live(),
+        &bundle_lease,
+        skipped_foreign_blobs,
+    )
 }
 
 /// Refuses collection through the legacy rootless API.

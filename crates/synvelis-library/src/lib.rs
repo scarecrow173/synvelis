@@ -84,8 +84,8 @@ pub use import::{
     BlobPublishReceipt, BlobPublisher, BlobRetainReason, CommitReceipt, CommitVerifiedImport,
     DirectorySync, ImportError, ImportIntent, ImportJobInfo, ImportManifest, ImportOutcome,
     ImportRecovery, ImportRecoveryError, ImportStage, ImportStore, ImportTarget, OrphanGcReport,
-    PublishDurability, StagedBlobPublisher, StagingRetainReason, gc_orphans, import_verified,
-    inspect_imports, read_import_recovery, rebase_import,
+    PublishDurability, StagedBlobPublisher, StagingRetainReason, gc_orphans, gc_orphans_scoped,
+    import_verified, inspect_imports, read_import_recovery, rebase_import,
 };
 pub use local::LocalFolderProvider;
 pub use notify::{

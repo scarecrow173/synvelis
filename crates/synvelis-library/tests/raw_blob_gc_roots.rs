@@ -39,7 +39,14 @@ fn apply(controller: &mut ProjectController, op: ProjectOp) {
         .expect("project command");
 }
 
-fn bundle_fixture(tag: &str) -> (TempTree, std::path::PathBuf, DirectoryBundleStore, ImportStore) {
+fn bundle_fixture(
+    tag: &str,
+) -> (
+    TempTree,
+    std::path::PathBuf,
+    DirectoryBundleStore,
+    ImportStore,
+) {
     let tree = TempTree::new(tag);
     let bundle = tree.join("bundle");
     let snapshots = DirectoryBundleStore::create(&bundle).unwrap();
@@ -106,20 +113,19 @@ fn gc_keeps_actual_saved_head_and_history_after_import_manifest_prune() {
     let project_id = ProjectId::new(1);
     let mut editor = controller(project_id);
     let import_id = ImportId::new(501);
-    let imported = import_file(
-        &provider,
-        &imports,
-        &blobs,
-        &mut editor,
-        import_id,
-        "a.bin",
-    );
+    let imported = import_file(&provider, &imports, &blobs, &mut editor, import_id, "a.bin");
     let imported_bytes = b"imported A bytes";
     let imported_path = imports.blob_path(&imported.content_digest);
     let orphan = publish_blob(&imports, b"true orphan B bytes");
     let orphan_path = imports.blob_path(&orphan);
     let foreign = imports.blob_dir().join("sha256").join("foreign-note.txt");
     fs::write(&foreign, b"not a sha256 object").unwrap();
+    #[cfg(unix)]
+    let canonical_symlink = {
+        let link = imports.blob_dir().join("sha256").join("f".repeat(64));
+        std::os::unix::fs::symlink(&imported_path, &link).unwrap();
+        link
+    };
     let saved = editor.save(&mut snapshots).unwrap();
     let head_bytes = fs::read(bundle.join("HEAD")).unwrap();
     let live_revision = editor.live_revision();
@@ -136,6 +142,14 @@ fn gc_keeps_actual_saved_head_and_history_after_import_manifest_prune() {
     }));
     assert_eq!(fs::read(&imported_path).unwrap().as_slice(), imported_bytes);
     assert_eq!(fs::read(&foreign).unwrap(), b"not a sha256 object");
+    assert!(first.skipped_foreign_blobs >= 1);
+    #[cfg(unix)]
+    assert!(
+        fs::symlink_metadata(&canonical_symlink)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
     assert_eq!(editor.live_revision(), live_revision);
     assert_eq!(editor.saved(), Some(&saved));
     assert_eq!(fs::read(bundle.join("HEAD")).unwrap(), head_bytes);
@@ -144,8 +158,8 @@ fn gc_keeps_actual_saved_head_and_history_after_import_manifest_prune() {
     assert!(editor.live().assets.is_empty());
     let revision_before_gc = editor.live_revision();
     let second = gc_orphans_scoped(&imports, &bundle, &snapshots, &mut editor).unwrap();
-    assert!(second.deleted_blobs.is_empty());
-    assert!(second.deleted_staging.is_empty());
+    assert_eq!(second.deleted_blobs, Vec::<String>::new());
+    assert_eq!(second.deleted_staging, Vec::<ImportId>::new());
     assert!(second.retained_blobs.iter().any(|(identity, reason)| {
         *identity == imported.content_digest.to_string()
             && *reason == BlobRetainReason::ReferencedByHistory
@@ -173,7 +187,7 @@ fn gc_keeps_actual_saved_head_and_history_after_import_manifest_prune() {
     );
     assert!(!editor.redo().unwrap());
     let third = gc_orphans_scoped(&imports, &bundle, &snapshots, &mut editor).unwrap();
-    assert!(third.deleted_blobs.is_empty());
+    assert_eq!(third.deleted_blobs, Vec::<String>::new());
     assert!(third.retained_blobs.iter().any(|(identity, reason)| {
         *identity == imported.content_digest.to_string()
             && *reason == BlobRetainReason::ReferencedBySaved
@@ -256,6 +270,7 @@ fn gc_keeps_undo_only_and_shared_manifest_roots() {
     let (tree, bundle, snapshots, imports) = bundle_fixture("gc-manifest-shared");
     let blobs = LocalBlobDir::new(imports.blob_dir());
     tree.write("provider/shared.bin", b"shared manifest bytes");
+    tree.write("provider/other.bin", b"other manifest bytes");
     let provider = LocalFolderProvider::new(pid(1), tree.join("provider")).unwrap();
     let mut owner = controller(ProjectId::new(1));
     let first_import = import_file(
@@ -274,14 +289,24 @@ fn gc_keeps_undo_only_and_shared_manifest_roots() {
         ImportId::new(911),
         "shared.bin",
     );
+    let other_import = import_file(
+        &provider,
+        &imports,
+        &blobs,
+        &mut owner,
+        ImportId::new(912),
+        "other.bin",
+    );
     assert_eq!(first_import.content_digest, second_import.content_digest);
+    assert_ne!(first_import.content_digest, other_import.content_digest);
     let shared = first_import.content_digest.clone();
     let shared_path = imports.blob_path(&shared);
+    let other_path = imports.blob_path(&other_import.content_digest);
     drop(owner);
 
     let mut empty_owner = controller(ProjectId::new(1));
     let protected = gc_orphans_scoped(&imports, &bundle, &snapshots, &mut empty_owner).unwrap();
-    assert!(protected.deleted_blobs.is_empty());
+    assert_eq!(protected.deleted_blobs, Vec::<String>::new());
     assert!(protected.retained_blobs.iter().any(|(identity, reason)| {
         *identity == shared.to_string() && *reason == BlobRetainReason::ActiveImport
     }));
@@ -289,31 +314,62 @@ fn gc_keeps_undo_only_and_shared_manifest_roots() {
 
     fs::remove_dir_all(imports.staging_dir(ImportId::new(910))).unwrap();
     let still_shared = gc_orphans_scoped(&imports, &bundle, &snapshots, &mut empty_owner).unwrap();
-    assert!(still_shared.deleted_blobs.is_empty());
+    assert_eq!(still_shared.deleted_blobs, Vec::<String>::new());
     assert!(shared_path.exists());
     fs::remove_dir_all(imports.staging_dir(ImportId::new(911))).unwrap();
     let final_sweep = gc_orphans_scoped(&imports, &bundle, &snapshots, &mut empty_owner).unwrap();
     assert_eq!(final_sweep.deleted_blobs, vec![shared.to_string()]);
     assert!(!shared_path.exists());
+    assert!(final_sweep.retained_blobs.iter().any(|(identity, reason)| {
+        *identity == other_import.content_digest.to_string()
+            && *reason == BlobRetainReason::ActiveImport
+    }));
+    assert!(other_path.exists());
+
+    fs::remove_dir_all(imports.staging_dir(ImportId::new(912))).unwrap();
+    let closed = gc_orphans_scoped(&imports, &bundle, &snapshots, &mut empty_owner).unwrap();
+    assert_eq!(
+        closed.deleted_blobs,
+        vec![other_import.content_digest.to_string()]
+    );
+    assert!(!other_path.exists());
 }
 
-#[test]
-fn gc_refuses_incomplete_foreign_or_unowned_roots_without_mutation() {
+fn foreign_or_noncanonical_store_scope_is_refused_without_mutation() {
     let (_tree, bundle, snapshots, imports) = bundle_fixture("gc-refuse-foreign-store");
     let orphan = publish_blob(&imports, b"foreign-store orphan");
     let orphan_path = imports.blob_path(&orphan);
     let outside = ImportStore::new(
-        std::env::temp_dir().join(format!("synvelis-gc-outside-staging-{}", std::process::id())),
+        std::env::temp_dir().join(format!(
+            "synvelis-gc-outside-staging-{}",
+            std::process::id()
+        )),
         std::env::temp_dir().join(format!("synvelis-gc-outside-media-{}", std::process::id())),
     );
     let mut editor = controller(ProjectId::new(1));
     let error = gc_orphans_scoped(&outside, &bundle, &snapshots, &mut editor).unwrap_err();
     assert_job_state(error, "outside the selected bundle");
     assert_eq!(fs::read(&orphan_path).unwrap(), b"foreign-store orphan");
+    let dotdot = |leaf: &str| {
+        std::path::PathBuf::from(format!(
+            "{}{}{}{}{}",
+            bundle.join("media").display(),
+            std::path::MAIN_SEPARATOR,
+            "..",
+            std::path::MAIN_SEPARATOR,
+            leaf
+        ))
+    };
+    let traversing = ImportStore::new(dotdot("staging-copy"), dotdot("media-copy"));
+    let error = gc_orphans_scoped(&traversing, &bundle, &snapshots, &mut editor).unwrap_err();
+    assert_job_state(error, "canonical scoped path");
+    assert_eq!(fs::read(&orphan_path).unwrap(), b"foreign-store orphan");
 
     let collected = gc_orphans_scoped(&imports, &bundle, &snapshots, &mut editor).unwrap();
     assert_eq!(collected.deleted_blobs, vec![orphan.to_string()]);
+}
 
+fn corrupt_or_incomplete_roots_are_refused_without_mutation() {
     let (_tree, bundle, mut snapshots, imports) = bundle_fixture("gc-refuse-corrupt-manifest");
     let blobs = LocalBlobDir::new(imports.blob_dir());
     let tree = TempTree::new("gc-refuse-corrupt-provider");
@@ -348,9 +404,54 @@ fn gc_refuses_incomplete_foreign_or_unowned_roots_without_mutation() {
     assert!(imports.blob_path(&orphan).exists());
     fs::remove_file(&lock).unwrap();
 
+    let import_guard = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(imports.media_root().join(".synvelis-import-write.guard"))
+        .unwrap();
+    import_guard.lock_shared().unwrap();
+    let error = gc_orphans_scoped(&imports, &bundle, &snapshots, &mut editor).unwrap_err();
+    assert_job_state(error, "active verified-import writer");
+    assert!(imports.blob_path(&imported.content_digest).exists());
+    assert!(imports.blob_path(&orphan).exists());
+    drop(import_guard);
+
+    let non_head_snapshot = bundle
+        .join("snapshots")
+        .join("protective-non-head.snapshot");
+    fs::write(&non_head_snapshot, b"unclassified history").unwrap();
+    let error = gc_orphans_scoped(&imports, &bundle, &snapshots, &mut editor).unwrap_err();
+    assert_job_state(error, "non-HEAD snapshot history");
+    assert!(imports.blob_path(&imported.content_digest).exists());
+    assert!(imports.blob_path(&orphan).exists());
+    fs::remove_file(&non_head_snapshot).unwrap();
+
     let mut foreign_editor = controller(ProjectId::new(2));
     let error = gc_orphans_scoped(&imports, &bundle, &snapshots, &mut foreign_editor).unwrap_err();
     assert_job_state(error, "project");
     assert!(imports.blob_path(&imported.content_digest).exists());
     assert!(imports.blob_path(&orphan).exists());
+
+    let foreign_tree = TempTree::new("gc-refuse-foreign-snapshot-store");
+    let foreign_bundle = foreign_tree.join("foreign-bundle");
+    let foreign_snapshots = DirectoryBundleStore::create(&foreign_bundle).unwrap();
+    let error = gc_orphans_scoped(&imports, &bundle, &foreign_snapshots, &mut editor).unwrap_err();
+    assert_job_state(error, "store does not match");
+    assert!(!foreign_bundle.join("HEAD.lock").exists());
+    assert!(imports.blob_path(&imported.content_digest).exists());
+    assert!(imports.blob_path(&orphan).exists());
+
+    fs::create_dir(bundle.join("branch-content")).unwrap();
+    let error = gc_orphans_scoped(&imports, &bundle, &snapshots, &mut editor).unwrap_err();
+    assert_job_state(error, "unknown bundle root");
+    assert!(imports.blob_path(&imported.content_digest).exists());
+    assert!(imports.blob_path(&orphan).exists());
+}
+
+#[test]
+fn gc_refuses_incomplete_foreign_or_unowned_roots_without_mutation() {
+    foreign_or_noncanonical_store_scope_is_refused_without_mutation();
+    corrupt_or_incomplete_roots_are_refused_without_mutation();
 }
