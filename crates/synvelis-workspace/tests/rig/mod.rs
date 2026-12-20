@@ -292,7 +292,8 @@ impl AdminPort for GatePorts {
 
 // ── project store + gate boot ────────────────────────────────
 
-/// Per-test temp dir under the OS temp root — unique per call so
+/// Per-test temp dir under the shared test fixture root
+/// (`SYNVELIS_TEST_TMP` when set, else the OS temp dir) — unique per call so
 /// parallel tests never share a bundle/journal path.
 static NEXT_DIR: AtomicUsize = AtomicUsize::new(0);
 

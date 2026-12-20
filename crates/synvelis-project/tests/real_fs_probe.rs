@@ -110,7 +110,8 @@ fn unix_nanos() -> u128 {
 
 /// Unique temp bundle root; cleaned by the guard on drop. The base
 /// volume is `SYNVELIS_REALFS_ROOT` when set (pin the FS under
-/// test), else the platform temp dir.
+/// test), else the shared test fixture root (`SYNVELIS_TEST_TMP`
+/// when set, otherwise the platform temp dir).
 fn workdir(tag: &str) -> PathBuf {
     let base = std::env::var_os("SYNVELIS_REALFS_ROOT")
         .map_or_else(synvelis_test_support::test_tmp_dir, PathBuf::from);

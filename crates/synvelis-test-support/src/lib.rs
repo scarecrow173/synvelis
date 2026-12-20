@@ -11,7 +11,24 @@ fn resolve_test_tmp(configured: Option<OsString>) -> PathBuf {
         Some(value) if value.is_empty() => {
             panic!("{TEST_TMP_ENV} must name a non-empty directory")
         }
-        Some(value) => PathBuf::from(value),
+        Some(value) => {
+            let path = PathBuf::from(value);
+            if path.is_absolute() {
+                path
+            } else {
+                // A relative value is resolved once against the test
+                // process working directory so the returned root is always
+                // absolute. Under `cargo test` that directory is the package
+                // root, which differs per crate — pass an absolute path
+                // instead. `mise run` lanes normalize `--test-tmp` to an
+                // absolute native path before exporting the variable.
+                std::env::current_dir()
+                    .unwrap_or_else(|error| {
+                        panic!("failed to resolve the current directory: {error}")
+                    })
+                    .join(path)
+            }
+        }
         // Central fallback permitted by synvelis#1281: tests resolve the
         // legacy temporary root through this helper rather than calling it directly.
         None => std::env::temp_dir(),
@@ -20,8 +37,11 @@ fn resolve_test_tmp(configured: Option<OsString>) -> PathBuf {
 
 /// Return the root directory for test fixture output, creating it when needed.
 ///
-/// `SYNVELIS_TEST_TMP` controls the root. Without it, this preserves the
-/// historical OS temporary-directory destination.
+/// `SYNVELIS_TEST_TMP` controls the root. The value should be an absolute
+/// path; a relative value is resolved once against the test process working
+/// directory (the package root under `cargo test`, which differs per crate),
+/// so the returned root is always absolute. Without the variable, this
+/// preserves the historical OS temporary-directory destination.
 ///
 /// # Panics
 ///
@@ -108,9 +128,18 @@ mod tests {
     }
 
     #[test]
-    fn explicit_resolution_is_identifiable() {
-        let root = PathBuf::from("custom-root");
+    fn explicit_absolute_resolution_is_identifiable() {
+        let root = system_temp_root_for_oracle().join("custom-root");
         assert_eq!(resolve_test_tmp(Some(root.clone().into())), root);
+    }
+
+    #[test]
+    fn relative_resolution_is_normalized_against_the_process_directory() {
+        let root = PathBuf::from("custom-root");
+        assert_eq!(
+            resolve_test_tmp(Some(root.into())),
+            std::env::current_dir().unwrap().join("custom-root")
+        );
     }
 
     #[test]
