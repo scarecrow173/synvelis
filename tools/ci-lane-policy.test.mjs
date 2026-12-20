@@ -208,7 +208,13 @@ describe("CI workflow: Linux-only shared lint with native OS-L1 coverage", () =>
       /^(Set up sccache|Export sccache GHA backend env|Verify sccache environment|sccache statistics)\s*\r?\n/.test(s));
     assert.equal(sccacheSteps.length, 16);
     for (const step of sccacheSteps) {
-      assert.equal(step.split(/\r?\n/)[1], "        if: " + (step.startsWith("sccache statistics") ? "always() && " : "") + gate);
+      const conditional = step.split(/\r?\n/)[1];
+      const expected = "        if: " + (step.startsWith("sccache statistics") ? "always() && " : "") + gate;
+      if (step === sccacheSteps[0]) {
+        assert.equal(conditional, expected + " && (matrix.os != 'ubuntu-latest' || steps.mise-linux-sccache.outcome != 'success')");
+      } else {
+        assert.equal(conditional, expected);
+      }
     }
     assert.equal(sccacheSteps.filter(s => s.includes("SCCACHE_GHA_RW_MODE', 'READ_WRITE'")).length, 4);
     const manual = readFileSync(new URL("../.github/workflows/virtual-endpoint-consumer-acceptance.yml", import.meta.url), "utf8");
@@ -225,6 +231,35 @@ describe("CI workflow: Linux-only shared lint with native OS-L1 coverage", () =>
         assert.equal(match[1], (name === "ci.yml" ? "github.event_name == 'workflow_dispatch' && " : "") +
           "github.ref == 'refs/heads/main'");
       }
+    }
+  });
+
+  it("uses the same exact pinned download-cache key and archive path in Full and PR CI", () => {
+    const ci = readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
+    const pr = readFileSync(new URL("../.github/workflows/pr-fast-check.yml", import.meta.url), "utf8");
+    const restore = y => [...y.matchAll(/uses: actions\/cache\/restore@([a-f0-9]{40})[^\n]*\r?\n        with:\r?\n          path: ([^\n]+)\r?\n          key: ([^\n]+)/g)];
+    const [fullRestore] = restore(ci);
+    const [prRestore] = restore(pr);
+    assert.ok(fullRestore && prRestore);
+    assert.deepEqual(fullRestore.slice(1), prRestore.slice(1));
+    assert.match(fullRestore[2], /runner\.temp[^/]*\/synvelis-mise-cache\/downloads-cas/);
+    assert.match(fullRestore[3], /hashFiles\('mise\.toml', 'mise\.lock', 'mise\.ci\.toml', 'mise\.ci\.lock'\)/);
+    const save = [...ci.matchAll(/uses: actions\/cache\/save@([a-f0-9]{40})[^\n]*\r?\n        with:\r?\n          path: ([^\n]+)\r?\n          key: ([^\n]+)/g)];
+    assert.equal(save.length, 1);
+    assert.deepEqual(save[0].slice(1), fullRestore.slice(1));
+    assert.doesNotMatch(pr, /actions\/cache\/save@|restore-keys:/);
+    const mainSave = ci.split("      - name: Save verified Mise archives in the main cache\n")[1]?.split("      - name: ")[0] ?? "";
+    assert.match(mainSave, /github\.event_name == 'workflow_dispatch' && github\.ref == 'refs\/heads\/main'/);
+    assert.match(mainSave, /matrix\.os == 'ubuntu-latest' && steps\.mise-cas-restore\.outputs\.cache-hit != 'true'/);
+    assert.match(mainSave, /steps\.mise-cas-verify\.outcome == 'success'/);
+    const proof = ci.split("      - name: Verify the primary Linux Mise archive seed\n")[1]?.split("      - name: ")[0] ?? "";
+    assert.match(proof, /steps\.mise-linux-node\.outcome == 'success'/);
+    assert.match(proof, /steps\.mise-linux-sccache\.outcome == 'success'/);
+    assert.match(proof, /check-mise-download-archives\.py/);
+    for (const workflow of [ci, pr]) {
+      assert.match(workflow, /outputs\.cache-matched-key != steps\.mise-cas-restore\.outputs\.cache-primary-key/);
+      assert.match(workflow, /bash tools\/install-mise-cached-tool\.sh node/);
+      assert.match(workflow, /bash tools\/install-mise-cached-tool\.sh sccache/);
     }
   });
 
