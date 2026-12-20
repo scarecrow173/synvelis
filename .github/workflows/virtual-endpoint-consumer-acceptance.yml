@@ -82,16 +82,18 @@ jobs:
           New-Item -ItemType Directory -Force -Path (Join-Path $env:SV115_CONSUMER_EVIDENCE_DIR 'run-metadata') | Out-Null
           [IO.File]::WriteAllText((Join-Path $env:SV115_CLEANUP_EVIDENCE_DIR 'cleanup-pending.txt'), "cleanup has not run`n", [Text.UTF8Encoding]::new($false))
 
-      - name: Set up mise
-        uses: jdx/mise-action@v5.2.0
+      - name: Set up the locked acceptance tools
+        uses: jdx/mise-action@9b200bcecbfd6303e69a4a261b2e09e3757440a7 # v5.2.0
         with:
-          install: false
-
-      - name: Restore CI-required tools from mise.lock
-        shell: bash
-        run: |
-          mise trust
-          mise install --locked rust git-lfs
+          version: 2026.12.13
+          working_directory: .
+          install: true
+          install_args: --locked rust git-lfs
+          cache: false
+          cache_save: false
+          cache_save_post: false
+          github_token: ''
+          persist_github_token: false
 
       - name: Resolve ruviform dep access
         id: dep-access
@@ -109,26 +111,36 @@ jobs:
           key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock') }}
           restore-keys: ${{ runner.os }}-cargo-
 
-      - name: Set up sccache
+      - name: Set up the locked local-only Windows compiler cache tool
         if: vars.CI_SCCACHE_DISABLE != '1'
-        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+        env:
+          MISE_ENABLE_TOOLS: sccache
+        uses: jdx/mise-action@9b200bcecbfd6303e69a4a261b2e09e3757440a7 # v5.2.0
         with:
-          version: "v0.20.1"
+          version: 2026.12.13
+          working_directory: .
+          install: true
+          install_args: --locked sccache
+          cache: false
+          cache_save: false
+          cache_save_post: false
+          github_token: ''
+          persist_github_token: false
 
-      - name: Export sccache GHA backend env
+      - name: Resolve locked local-only sccache for Windows compilation
         if: vars.CI_SCCACHE_DISABLE != '1'
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        with:
-          script: |
-            const token = process.env.ACTIONS_RUNTIME_TOKEN || '';
-            const url = process.env.ACTIONS_RESULTS_URL || '';
-            const gha = token !== '' && url !== '';
-            core.exportVariable('ACTIONS_RUNTIME_TOKEN', token);
-            core.exportVariable('ACTIONS_RESULTS_URL', url);
-            core.exportVariable('SCCACHE_GHA_ENABLED', gha ? 'true' : 'false');
-            core.exportVariable('SCCACHE_GHA_VERSION', `synvelis-v1-${process.env.RUNNER_OS || 'unknown'}`);
-            core.exportVariable('RUSTC_WRAPPER', 'sccache');
-            core.info(`sccache GHA backend: ${gha ? 'enabled' : 'disabled (cache credentials absent)'}`);
+        env:
+          MISE_ENABLE_TOOLS: sccache
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $bin = (& mise which sccache).Trim()
+          if ($LASTEXITCODE -ne 0 -or -not [IO.Path]::IsPathRooted($bin)) {
+            throw 'Expected an absolute path to the locked sccache executable'
+          }
+          & $bin --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value "RUSTC_WRAPPER=$bin"
 
       - name: Extract single Ruviform lock revision
         id: lockrev

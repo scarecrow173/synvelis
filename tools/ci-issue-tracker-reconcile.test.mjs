@@ -2,7 +2,7 @@
 // Run: mise run test-ci-tracker-entry
 
 import { test } from "node:test";
-import { CHECKOUT_STEP, FULL_CI_JOBS, V2_JOBS } from "./full-ci-proof.mjs";
+import { CHECKOUT_STEP, FULL_CI_JOBS, V2_JOBS, V4_CHECKOUT_STEP, V4_DEP_STEPS, V4_JOBS } from "./full-ci-proof.mjs";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -103,9 +103,18 @@ test("one shared action owns all writes and consumes trusted configuration", () 
   const profile = JSON.parse(step.match(/^          profile: >-\n            (.+)$/m)[1]);
   assert.equal(profile.workflowFile, "ci.yml");
   assert.equal(profile.checkoutStep, CHECKOUT_STEP);
-  assert.deepEqual(profile.requiredJobs, FULL_CI_JOBS);
-  const [current, v2, summary, evidence] = profile.generations.eras;
-  assert.deepEqual([current.id, v2.id, summary.id, evidence.id], ["current", "v2", "summary", "evidence"]);
+  // Shared proof starts from the job floor common to all close-authorizing layouts.
+  // The selected or unmarked v3 era still requires every v3 job.
+  assert.deepEqual(profile.requiredJobs, V4_JOBS);
+  const [v4, current, v2, summary, evidence] = profile.generations.eras;
+  assert.deepEqual([v4.id, current.id, v2.id, summary.id, evidence.id], ["v4", "current", "v2", "summary", "evidence"]);
+  assert.deepEqual(v4.requiredJobs, V4_JOBS);
+  assert.deepEqual(v4.markers, [
+    ...V4_JOBS.map(job => ({job, step: V4_CHECKOUT_STEP})),
+    ...V4_DEP_STEPS.map(step => ({job: "verify (ubuntu-latest)", step})),
+  ]);
+  assert.deepEqual(v4.anyOf, [{ allOf: ["v4"] }]);
+  assert.equal(profile.generations.unmarked, "current");
   assert.deepEqual(current.requiredJobs, FULL_CI_JOBS);
   assert.deepEqual(v2.requiredJobs, V2_JOBS);
   assert.deepEqual(v2.markers, V2_JOBS.map(job => ({job, step: "Verify actual checkout SHA (v2)"})));
@@ -149,10 +158,20 @@ test("ci.yml is workflow_dispatch-only (Issue #145 trigger removal)", () => {
   assert.match(on, /required:\s*false/);
 });
 
-test("no workflow retains PR/push triggers (negative scan)", () => {
+const PR_FAST_CHECK_FILE = "pr-fast-check.yml";
+
+test("only the isolated fast check may have an ordinary PR trigger", () => {
+  assert.ok(workflowFiles.includes(PR_FAST_CHECK_FILE));
   for (const name of workflowFiles) {
     const on = onBlock(wf(name));
-    for (const banned of [/pull_request/, /pull_request_target/, /^\s+push:/m]) {
+    if (name === PR_FAST_CHECK_FILE) {
+      assert.equal(on.trimEnd(), [
+        "  pull_request:",
+        "    branches: [main]",
+        "    types: [opened, reopened, synchronize, ready_for_review]",
+      ].join("\n"));
+    }
+    for (const banned of [/pull_request_target/, /^\s+push:/m, ...(name === PR_FAST_CHECK_FILE ? [] : [/pull_request/])]) {
       assert.doesNotMatch(
         on,
         banned,
@@ -160,6 +179,55 @@ test("no workflow retains PR/push triggers (negative scan)", () => {
       );
     }
   }
+});
+
+test("PR fast check is independent, trusted-only, read-only and runs the product link", () => {
+  const fast = wf(PR_FAST_CHECK_FILE);
+  assert.match(fast, /^name: PR Fast Check$/m);
+  assert.deepEqual([...fast.matchAll(/^[ \t]*permissions:[ \t]*([^\n]*)\n((?:[ \t]+[\w-]+:[^\n]*\n)*)/gm)].map(m => [m[1], m[2]]), [["", "  contents: read\n"]]);
+  assert.doesNotMatch(fast, /\bsecrets\s*(?:\.|\[)|(?:key|token):\s*\$\{\{|\btrack-ci\b|rust-cache|\bmold\b/);
+  assert.match(fast, /^  group: pr-fast-check-\$\{\{ github\.event\.pull_request\.number \}\}\n  cancel-in-progress: true$/m);
+  assert.match(fast, /^  linux:\n    if: >-\n      github\.event\.pull_request\.head\.repo\.full_name == github\.repository &&\n      github\.event\.pull_request\.draft == false &&\n      vars\.PR_FAST_CHECK_DISABLED != '1'\n    # Match the designated Full CI cache producer image\.\n    runs-on: ubuntu-latest\n    timeout-minutes: 25$/m);
+  const pinnedActions = [...fast.matchAll(/^        uses: ([^@]+)@([0-9a-f]{40})(?: #.*)?$/gm)].map(m => m[1]);
+  assert.deepEqual(pinnedActions, [
+    "actions/checkout", "jdx/mise-action", "jdx/mise-action", "scarecrow173/actions/actions/setup-gpui-linux-deps",
+    "actions/github-script",
+  ]);
+  assert.equal([...fast.matchAll(/^[ \t]+uses:/gm)].length, pinnedActions.length);
+  assert.match(fast, /^          ref: \$\{\{ github\.sha \}\}\n          persist-credentials: false\n          lfs: false$/m);
+  assert.match(fast, /git rev-parse HEAD\)" = "\$MERGE_SHA"/);
+  assert.match(fast, /^          cache: true$/m);
+  assert.match(fast, /^          cache: false$/m);
+  assert.doesNotMatch(fast, /(^          cache_save: (?!false$)|^          cache_save_post: (?!false$))/m);
+  assert.match(fast, /^  MISE_ENABLE_TOOLS: rust,node$/m);
+  assert.match(fast, /^          profile: minimal-build$/m);
+  assert.match(fast, /run: sudo apt-get .*Dir::Etc::sourceparts=- install --yes --no-install-recommends libasound2-dev/);
+  assert.match(fast, /^          MISE_ENABLE_TOOLS: sccache$/m);
+  assert.match(fast, /steps\.mise-shared\.outcome == 'success'/);
+  assert.match(fast, /sccache_bin="\$\(mise which sccache\)"/);
+  assert.doesNotMatch(fast, /^ +(?:mise trust|mise install)\b/m);
+  assert.match(fast, /PR_SCCACHE_BIN=%s\\n/);
+  assert.match(fast, /core\.exportVariable\('RUSTC_WRAPPER', binary\)/);
+  assert.match(fast, /"\$PR_SCCACHE_BIN" --show-stats/);
+  assert.doesNotMatch(fast, /exportVariable\('RUSTC_WRAPPER', 'sccache'\)/);
+  assert.doesNotMatch(fast, /github\.com\/mozilla\/sccache\/releases\/download|\bSCCACHE_CACHE_SIZE\s*:/);
+  const ciTools = readFileSync(join(ROOT, "mise.ci.toml"), "utf8");
+  const ciLock = readFileSync(join(ROOT, "mise.ci.lock"), "utf8");
+  assert.equal(ciTools.trimEnd(), '[tools]\nsccache = "0.20.1"');
+  assert.match(ciLock, /^backend = "aqua:mozilla\/sccache"$/m);
+  assert.match(ciLock, /^\[tools\.sccache\."platforms\.linux-x64"\]\nchecksum = "sha256:[0-9a-f]{64}"$/m);
+  assert.match(fast, /remote\.SCCACHE_GHA_RW_MODE = 'READ_ONLY';/);
+  assert.match(fast, /s\.stats\.cache_writes !== 0/);
+  assert.doesNotMatch(fast, /exportVariable\(['"]ACTIONS_(?:RUNTIME_TOKEN|RESULTS_URL)/);
+  assert.match(fast, /cargo fetch --locked --target x86_64-unknown-linux-gnu/);
+  assert.match(fast, /run: mise run verify-pr-fast/);
+  assert.match(fast, /Linker: LLD/);
+  assert.match(fast, /^  CARGO_INCREMENTAL: "0"$/m);
+  const mise = readFileSync(join(ROOT, "mise.toml"), "utf8");
+  const task = mise.split("\n[tasks.verify-pr-fast]\n")[1]?.split("\n[tasks.")[0] ?? "";
+  assert.match(task, /mise run fmt-check/);
+  assert.match(task, /cargo clippy --locked --workspace --all-targets --features synvelis-app\/native[^\n]+-- -D warnings/);
+  assert.match(task, /cargo build --locked -p synvelis-app --features native --bin synvelis-native/);
 });
 
 test("ci.yml keeps every actual job without aggregators; each checkout is verified before later steps", () => {

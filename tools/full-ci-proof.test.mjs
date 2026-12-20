@@ -4,7 +4,7 @@ import { rmSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { mkdtempTestTmp } from "./test-tmp.mjs";
-import { assessFullCiRun, CHECKOUT_STEP, FULL_CI_JOBS, V2_JOBS, readFullCiAttempt } from "./full-ci-proof.mjs";
+import { assessFullCiRun, CHECKOUT_STEP, FULL_CI_JOBS, V2_JOBS, V4_CHECKOUT_STEP, V4_DEP_STEPS, V4_JOBS, readFullCiAttempt } from "./full-ci-proof.mjs";
 
 const sha = "a".repeat(40);
 const other = "b".repeat(40);
@@ -50,6 +50,42 @@ const withEvidence = (legs, stepName = "Verify actual checkout SHA (v1)", attemp
   return [...legs, { ...legs[0], name: "evidence", id: attempt * 100 + 98 }]
     .map((job) => ({ ...job, steps }));
 };
+
+const v4Rows = (attempt = 1) => rows(attempt, V4_JOBS).map((job) => ({
+  ...job, steps: [{ ...step, name: V4_CHECKOUT_STEP }, ...(job.name === "verify (ubuntu-latest)"
+    ? V4_DEP_STEPS.map((name, i) => ({ ...step, name, number: i + 3 })) : [])],
+}));
+
+test("v4 verifies exactly the eight lanes with the Linux dependency steps, while v3 remains valid", () => {
+  const valid = v4Rows();
+  assert.equal(V4_JOBS.length, 8);
+  assert.equal(assessFullCiRun(run, valid).outcome, "verified");
+  assert.equal(assessFullCiRun(run, rows()).outcome, "verified");
+  for (const name of V4_DEP_STEPS) {
+    for (const state of ["missing", "skipped", "failure", "duplicate"]) {
+      const steps = valid[0].steps.filter((s) => s.name !== name);
+      const target = valid[0].steps.find((s) => s.name === name);
+      if (state === "duplicate") steps.push(target, target);
+      else if (state !== "missing") steps.push({ ...target, conclusion: state });
+      const mutated = [{ ...valid[0], steps }, ...valid.slice(1)];
+      assert.equal(assessFullCiRun(run, mutated).outcome, "failure", name + ": " + state);
+    }
+  }
+  assert.equal(assessFullCiRun(run, [{ ...valid[0], steps: [step] }, ...valid.slice(1)]).outcome, "failure");
+  assert.equal(assessFullCiRun(run, [...valid, rows().at(-1)]).outcome, "failure");
+});
+
+test("v4 partial rerun keeps the exact verified dependency evidence from its own generation", async () => {
+  const rerun = { ...run, attempt: 2 };
+  const exact = [v4Rows(2)[1]];
+  const request = (earlier) => async (url) => {
+    if (url.endsWith("/42")) return currentRun(rerun);
+    const jobs = url.includes("/attempts/2/") ? exact : [...earlier, ...exact];
+    return { total_count: jobs.length, jobs };
+  };
+  assert.equal(assessFullCiRun(rerun, await readFullCiAttempt(request(v4Rows()), repo, rerun)).outcome, "verified");
+  assert.equal(assessFullCiRun(rerun, await readFullCiAttempt(request(rows()), repo, rerun)).outcome, "failure");
+});
 
 test("current runs with all skip, missing lanes, or missing checkout proof never adopt an old profile", () => {
   const absent = { ...run, conclusion: "failure" };
