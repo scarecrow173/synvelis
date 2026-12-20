@@ -1,0 +1,218 @@
+# One owner-approved trusted draft PR only. Remove this file and its tested
+# exception after measuring. Never use this workflow as a required check.
+name: Synvelis PR gate trial (temporary)
+on:
+  pull_request:
+    types: [opened]
+    branches: [main]
+    paths:
+      - crates/synvelis-app/src/bin/synvelis-native.rs
+permissions:
+  contents: read
+concurrency:
+  group: synvelis-single-pr-trial
+  cancel-in-progress: false
+env:
+  BENCHMARK_EXPIRES_UTC: "2027-01-04T00:00:00Z"
+  GIT_TERMINAL_PROMPT: "0"
+  GIT_CONFIG_GLOBAL: /dev/null
+  GIT_CONFIG_SYSTEM: /dev/null
+  GIT_LFS_SKIP_SMUDGE: "1"
+  MISE_ENV: ci
+  CARGO_INCREMENTAL: "0"
+  PILOT_PHASE: pr-trial
+  TRIAL_SOURCE: crates/synvelis-app/src/bin/synvelis-native.rs
+  TRIAL_MARKER: "// Temporary hosted PR gate probe; no behavior change."
+  PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+  PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+  TRIAL_HEAD_SHA: c152ffd1d9b049964bef77b69070eab956dad8e8
+  SCCACHE_GHA_ENABLED: "true"
+  ACTIONS_CACHE_SERVICE_V2: "on"
+  SCCACHE_GHA_RW_MODE: READ_ONLY
+  SCCACHE_GHA_VERSION: synvelis-pilot-cross-run-20261220-d772a1aa-linux-x64-rust1100-sccache0201-ci-lld-v1
+jobs:
+  trial:
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.action == 'opened' &&
+      github.repository == 'scarecrow173/synvelis' &&
+      github.event.pull_request.base.repo.full_name == 'scarecrow173/synvelis' &&
+      github.event.pull_request.head.repo.full_name == 'scarecrow173/synvelis' &&
+      github.event.pull_request.base.ref == 'main' &&
+      github.event.pull_request.head.ref == 'dot/synvelis-pr-gate-live-trial-20261221' &&
+      github.event.pull_request.head.sha == 'c152ffd1d9b049964bef77b69070eab956dad8e8' &&
+      github.event.pull_request.draft == true &&
+      github.event.pull_request.user.login == 'scarecrow173' &&
+      github.actor == 'scarecrow173' &&
+      github.triggering_actor == 'scarecrow173' &&
+      github.ref == format('refs/pull/{0}/merge', github.event.pull_request.number) &&
+      github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Enforce the trial expiry
+        shell: bash
+        run: |
+          set -euo pipefail
+          if (( $(date -u +%s) >= $(date -u -d "$BENCHMARK_EXPIRES_UTC" +%s) )); then
+            echo "::error::The temporary Synvelis PR-gate pilot has expired."
+            exit 1
+          fi
+      - name: Fetch the actual merge ref anonymously and accept only the expected trial diff
+        shell: bash
+        run: |
+          set -euo pipefail
+          test ! -e .git
+          [[ "$GITHUB_REF" =~ ^refs/pull/[1-9][0-9]*/merge$ ]]
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ && "$PR_BASE_SHA" =~ ^[0-9a-f]{40}$ && "$PR_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]
+          git init --quiet
+          git fetch --no-tags --depth 2 https://github.com/scarecrow173/synvelis.git "$GITHUB_REF"
+          git checkout --quiet --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          mapfile -t parents < <(git cat-file -p HEAD | sed -n '/^$/q; s/^parent //p')
+          test "${#parents[@]}" -eq 2
+          test "${parents[0]}" = "$PR_BASE_SHA"
+          test "${parents[1]}" = "$PR_HEAD_SHA"
+          test "$PR_HEAD_SHA" = "$TRIAL_HEAD_SHA"
+          test -z "$(git diff --no-ext-diff --summary "$PR_BASE_SHA" HEAD)"
+          test "$(git diff --no-ext-diff --no-textconv --numstat "$PR_BASE_SHA" HEAD)" = "$(printf '1\t0\t%s' "$TRIAL_SOURCE")"
+          test "$(git diff --no-ext-diff --no-textconv -U0 "$PR_BASE_SHA" HEAD -- "$TRIAL_SOURCE" | grep '^+[^+]')" = "+$TRIAL_MARKER"
+          git diff --exit-code
+          printf 'Verified merge %s; base %s; head %s\n' "$GITHUB_SHA" "$PR_BASE_SHA" "$PR_HEAD_SHA"
+      - name: Set up the pinned Node runtime
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 26.12.1
+          package-manager-cache: false
+      - name: Set up the pinned Rust toolchain and Linux native libraries
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.100.0 --profile minimal --component clippy --component rustfmt
+          printf 'RUSTUP_TOOLCHAIN=1.100.0\n' >> "$GITHUB_ENV"
+          pkgs=(pkg-config libfontconfig-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libasound2-dev)
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends "${pkgs[@]}"
+      - name: Set up sccache 0.20.1 from its checked release asset
+        shell: bash
+        run: |
+          set -euo pipefail
+          tool="$RUNNER_TEMP/synvelis-pr-gate-tool"
+          mkdir -p "$tool"
+          archive=sccache-v0.20.1-x86_64-unknown-linux-musl.tar.gz
+          curl --proto '=https' --fail --silent --show-error --location --retry 2 --connect-timeout 15 --max-time 120 \
+            "https://github.com/mozilla/sccache/releases/download/v0.20.1/$archive" -o "$tool/$archive"
+          printf '%s  %s\n' c9f6c5a3ae84d9da0956b28c357a365827bda33f3383647fc0b67484c74a5ea9 "$tool/$archive" | sha256sum -c
+          tar -xzf "$tool/$archive" --strip-components=1 -C "$tool" sccache-v0.20.1-x86_64-unknown-linux-musl/sccache
+          "$tool/sccache" --version
+          printf '%s\n' "$tool" >> "$GITHUB_PATH"
+      - name: Fetch exact dependencies without repository deploy keys
+        shell: bash
+        run: |
+          set -euo pipefail
+          CARGO_NET_GIT_FETCH_WITH_CLI=true GIT_TERMINAL_PROMPT=0 cargo fetch --locked --target x86_64-unknown-linux-gnu
+      - name: Obtain only the job-scoped cache credentials
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const endpoint = process.env.ACTIONS_RESULTS_URL;
+            const token = process.env.ACTIONS_RUNTIME_TOKEN;
+            if (!endpoint || !token) {
+              core.setFailed("GitHub cache runtime is unavailable; the pilot must not fall back to disk");
+              return;
+            }
+            core.setSecret(token);
+            core.exportVariable("ACTIONS_RESULTS_URL", endpoint);
+            core.exportVariable("ACTIONS_RUNTIME_TOKEN", token);
+      - name: Measure a fresh-target standard LLD native build and check remote cache provenance
+        shell: bash
+        run: |
+          set -euo pipefail
+          pilot="$RUNNER_TEMP/synvelis-pr-gate"
+          mkdir -p "$pilot/measurements"
+          export CARGO_TARGET_DIR="$pilot/target" CARGO_NET_OFFLINE=true
+          export SCCACHE_DIR="$pilot/cache" SCCACHE_CONF="$pilot/empty-sccache.toml"
+          export SCCACHE_SERVER_PORT=42557
+          unset CARGO_ENCODED_RUSTFLAGS CARGO_BUILD_RUSTFLAGS RUSTFLAGS \
+            CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER \
+            SCCACHE_MULTILEVEL_CHAIN
+          export RUSTC_WRAPPER=sccache CARGO_BUILD_JOBS=2
+          test ! -e "$CARGO_TARGET_DIR"
+          test ! -e "$SCCACHE_DIR"
+          : > "$SCCACHE_CONF"
+          test "$SCCACHE_GHA_RW_MODE" = READ_ONLY
+          sccache --start-server
+          trap 'sccache --stop-server >/dev/null 2>&1 || true' EXIT
+          sccache --zero-stats
+          sccache --show-stats --stats-format=json > "$pilot/measurements/before-sccache.json"
+          node -e '
+            const {cache_location, stats, effective_cache_mode} = require(process.argv[1]);
+            const expectedMode = "ReadOnly";
+            if (!/^ghac(?:,|$)/i.test(cache_location) || stats.compile_requests !== 0 ||
+                effective_cache_mode !== expectedMode) {
+              console.error("Expected the scoped GitHub cache backend, correct mode, and no previous compiler requests");
+              process.exit(1);
+            }' "$pilot/measurements/before-sccache.json"
+          {
+            printf 'ref=%s\nbase=%s\nhead=%s\nmerge=%s\n' "$GITHUB_REF" "$PR_BASE_SHA" "$PR_HEAD_SHA" "$GITHUB_SHA"
+            git rev-parse HEAD; sha256sum Cargo.lock; rustc -Vv; rustfmt -V
+            cargo -V; node -v; sccache --version; uname -a; nproc; df -h "$RUNNER_TEMP"
+            printf 'phase=%s cache-version=%s cache-rw-mode=%s linker-flags=%s\n' \
+              "$PILOT_PHASE" "$SCCACHE_GHA_VERSION" "$SCCACHE_GHA_RW_MODE" "${RUSTFLAGS:-none}"
+          } > "$pilot/measurements/environment.txt"
+          total="$pilot/measurements/timings.tsv"
+          printf 'phase\tstep\tms\texit\n' > "$total"
+          measure() {
+            local step="$1" started status=0
+            shift
+            started=$(date +%s%N)
+            "$@" > "$pilot/measurements/$step.log" 2>&1 || status=$?
+            printf '%s\t%s\t%s\t%s\n' "$PILOT_PHASE" "$step" \
+              "$(( ($(date +%s%N) - started) / 1000000 ))" "$status" | tee -a "$total"
+            if (( status != 0 )); then tail -n 30 "$pilot/measurements/$step.log"; fi
+            return "$status"
+          }
+          measure fmt node tools/cargo-fmt-batched.mjs --check
+          measure clippy cargo clippy --locked --workspace --all-targets \
+            --features synvelis-app/native --profile ci -- -D warnings
+          sccache --show-stats --stats-format=json > "$pilot/measurements/after-clippy-sccache.json"
+          measure link cargo build --locked -p synvelis-app --features native \
+            --bin synvelis-native --profile ci
+          binary="$CARGO_TARGET_DIR/ci/synvelis-native"
+          test -x "$binary"
+          file "$binary" | tee "$pilot/measurements/binary.txt"
+          readelf --string-dump=.comment "$binary" >> "$pilot/measurements/binary.txt"
+          grep -Eq 'Linker: LLD([[:space:]]|$)' "$pilot/measurements/binary.txt"
+          sccache --show-stats | tee "$pilot/measurements/final-sccache.txt"
+          sccache --show-stats --stats-format=json > "$pilot/measurements/final-sccache.json"
+          node -e '
+            const after = require(process.argv[1]);
+            const final = require(process.argv[2]);
+            const phase = process.argv[3];
+            const n = c => Object.values(c.counts).reduce((sum, x) => sum + x, 0);
+            const expectedMode = "ReadOnly";
+            const ok = result => /^ghac(?:,|$)/i.test(result.cache_location) &&
+              result.effective_cache_mode === expectedMode &&
+              result.stats.cache_timeouts === 0 && result.stats.cache_read_errors === 0 &&
+              result.stats.cache_write_errors === 0 && n(result.stats.cache_errors) === 0;
+            const pass = ok(after) && ok(final) &&
+              (after.stats.cache_hits.counts.Rust ?? 0) > 0 && final.stats.cache_writes === 0;
+            const result = {phase, passed: pass,
+              clippyHits: n(after.stats.cache_hits), clippyMisses: n(after.stats.cache_misses),
+              clippyRustHits: after.stats.cache_hits.counts.Rust ?? 0,
+              cacheMode: final.effective_cache_mode,
+              hits: n(final.stats.cache_hits), misses: n(final.stats.cache_misses),
+              writes: final.stats.cache_writes, requests: final.stats.compile_requests };
+            console.log(JSON.stringify(result));
+            if (!pass) process.exit(1);
+          ' "$pilot/measurements/after-clippy-sccache.json" "$pilot/measurements/final-sccache.json" \
+            "$PILOT_PHASE" | tee "$pilot/measurements/cache-proof.json"
+          git diff --exit-code
+      - name: Retain measurements even on failure where available
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: synvelis-pr-gate-single-pr-trial
+          path: ${{ runner.temp }}/synvelis-pr-gate/measurements/
+          if-no-files-found: warn
+          retention-days: 7
