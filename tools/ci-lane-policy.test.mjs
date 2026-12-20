@@ -252,12 +252,14 @@ describe("CI workflow: Linux-only shared lint with native OS-L1 coverage", () =>
           ACTIONS_RESULTS_URL: "https://example.invalid",
           GITHUB_TOKEN: "must-not-inherit", INPUT_GITHUB_TOKEN: "must-not-inherit",
           SCCACHE_GHA_RW_MODE: "must-not-inherit",
+          GIT_SSH_COMMAND: "must-not-inherit", SSH_AUTH_SOCK: "must-not-inherit", SSH_AGENT_PID: "must-not-inherit",
         };
         const noCredentials = (passed) => {
           assert.equal(passed.ACTIONS_RUNTIME_TOKEN, undefined);
           assert.equal(passed.ACTIONS_RESULTS_URL, undefined);
           assert.equal(passed.GITHUB_TOKEN, undefined);
           assert.equal(passed.INPUT_GITHUB_TOKEN, undefined);
+          for (const key of ["GIT_SSH_COMMAND", "SSH_AUTH_SOCK", "SSH_AGENT_PID"]) assert.equal(passed[key], undefined);
         };
         let effective;
         const core = {
@@ -270,6 +272,7 @@ describe("CI workflow: Linux-only shared lint with native OS-L1 coverage", () =>
             assert.equal(command, bin);
             assert.equal(passed.GITHUB_TOKEN, undefined);
             assert.equal(passed.INPUT_GITHUB_TOKEN, undefined);
+          for (const key of ["GIT_SSH_COMMAND", "SSH_AUTH_SOCK", "SSH_AGENT_PID"]) assert.equal(passed[key], undefined);
             if (argument === "--start-server" && passed.ACTIONS_RUNTIME_TOKEN) {
               assert.equal(passed.SCCACHE_GHA_VERSION, "synvelis-v1-" + os);
               assert.equal(passed.ACTIONS_CACHE_SERVICE_V2, "on");
@@ -302,6 +305,12 @@ describe("CI workflow: Linux-only shared lint with native OS-L1 coverage", () =>
           [expected === "READ_WRITE" ? "READ_WRITE" : "READ_ONLY"]);
         const res = compilerCache.report({ core, exec, mode: expected, env: { ...env, ...resulting } });
         if (fault === "write") await assert.rejects(res, /write count/); else await res;
+        if (expected) {
+          await assert.rejects(
+            compilerCache.report({ core, exec, mode: expected, env: { ...env, ...resulting, RUSTC_WRAPPER: "sccache" } }),
+            /missing its verified executable/,
+          );
+        }
       });
     }
   });
