@@ -39,6 +39,14 @@ pedantic = "warn"
 
 [profile.dev]
 incremental = true
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = "none"
+
+[profile.debugging]
+inherits = "dev"
+debug = true
 
 # CI: use a dedicated profile so CI artifacts do not invalidate local dev builds.
 # Match the shared Ruviform / AudioLens profile contract.
