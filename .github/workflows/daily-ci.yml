@@ -18,6 +18,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
+  MISE_ENV: ci
   MISE_ENABLE_TOOLS: node
 
 jobs:
@@ -33,6 +34,22 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Verify actual dispatcher checkout
+        uses: scarecrow173/actions/actions/verify-checkout@5ba588fb775872704349a9bc9fa64fa353f0e487
+
+      - name: Set up the locked Node dispatcher
+        uses: jdx/mise-action@9b200bcecbfd6303e69a4a261b2e09e3757440a7 # v5.2.0
+        with:
+          version: 2026.12.13
+          install: true
+          install_args: --locked node
+          cache: true
+          cache_key: mise-ci-v1-{{platform}}-{{version}}-${{ hashFiles('mise.toml', 'mise.lock', 'mise.ci.toml', 'mise.ci.lock') }}
+          cache_save: false
+          cache_save_post: false
+          github_token: ''
+          persist_github_token: false
+
       - name: Checkout shared CI implementation
         uses: actions/checkout@v7.0.1
         with:
@@ -42,28 +59,15 @@ jobs:
           ssh-key: ${{ secrets.CROSS_REPO_DEPLOY_KEY }}
           persist-credentials: false
 
-      - name: Set up the locked Node dispatcher
-        uses: jdx/mise-action@9b200bcecbfd6303e69a4a261b2e09e3757440a7 # v5.2.0
-        with:
-          version: 2026.12.13
-          working_directory: .
-          install: true
-          install_args: --locked node
-          cache: false
-          cache_save: false
-          cache_save_post: false
-          github_token: ''
-          persist_github_token: false
-
       - name: Record shared CI implementation revision
         run: |
           echo "Shared CI revision: $(git -C .ci-shared/ruviform rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Self-test shared daily evaluator
-        run: mise exec -- node --test .ci-shared/ruviform/ci/daily/
+        run: node --test .ci-shared/ruviform/ci/daily/
 
       - name: Self-test Synvelis Full CI evidence adapter
-        run: mise exec -- node --test tools/full-ci-entry.test.mjs
+        run: node --test tools/full-ci-entry.test.mjs
 
       - name: Evaluate main verification state
         env:
@@ -72,7 +76,7 @@ jobs:
           DAILY_TARGET_WORKFLOW: ci.yml
           DAILY_MAIN_REF: main
           DAILY_MAX_AUTO_DISPATCHES: "2"
-        run: mise exec -- node tools/full-ci-entry.mjs daily --report daily-ci-report.json
+        run: node tools/full-ci-entry.mjs daily --report daily-ci-report.json
 
       - name: Upload daily-ci report
         if: always()

@@ -14,7 +14,7 @@ concurrency:
 
 env:
   MISE_ENV: ci
-  MISE_ENABLE_TOOLS: rust,node
+  MISE_ENABLE_TOOLS: ${{ vars.CI_SCCACHE_DISABLE == '1' && 'rust,node' || 'rust,node,sccache' }}
   CARGO_INCREMENTAL: "0"
   CARGO_BUILD_JOBS: "2"
   CARGO_NET_GIT_FETCH_WITH_CLI: "true"
@@ -44,42 +44,19 @@ jobs:
           MERGE_SHA: ${{ github.sha }}
         run: test "$(git rev-parse HEAD)" = "$MERGE_SHA"
 
-      # Restores the trusted main Full CI cache; this workflow never saves it.
-      - name: Restore and install the shared locked Linux Mise tools
-        id: mise-shared
-        continue-on-error: true
-        env:
-          MISE_ENABLE_TOOLS: ${{ vars.CI_SCCACHE_DISABLE == '1' && 'rust,node' || 'rust,node,sccache' }}
+      - name: Set up locked CI tools
         uses: jdx/mise-action@9b200bcecbfd6303e69a4a261b2e09e3757440a7 # v5.2.0
         with:
           version: 2026.12.13
-          working_directory: .
           install: true
           install_args: ${{ vars.CI_SCCACHE_DISABLE == '1' && '--locked rust node' || '--locked rust node sccache' }}
           cache: true
+          cache_key: mise-ci-v1-{{platform}}-{{version}}-${{ hashFiles('mise.toml', 'mise.lock', 'mise.ci.toml', 'mise.ci.lock') }}
           cache_save: false
           cache_save_post: false
           github_token: ''
           persist_github_token: false
-          mise_dir: ${{ runner.temp }}/synvelis-shared-mise-tools
-          cache_key_prefix: synvelis-mise-shared-v1
-          cache_max_age_days: 0
-      - name: Install required Rust and Node without the shared cache
-        if: steps.mise-shared.outcome == 'failure'
-        env:
-          MISE_ENABLE_TOOLS: rust,node
-        uses: jdx/mise-action@9b200bcecbfd6303e69a4a261b2e09e3757440a7 # v5.2.0
-        with:
-          version: 2026.12.13
-          working_directory: .
-          install: true
-          install_args: --locked rust node
-          cache: false
-          cache_save: false
-          cache_save_post: false
-          github_token: ''
-          persist_github_token: false
-          mise_dir: ${{ runner.temp }}/synvelis-shared-mise-tools
+
       - name: Set up minimal Linux GPUI build dependencies
         uses: scarecrow173/actions/actions/setup-gpui-linux-deps@2d589051285ec30b35cc06298bc9b81ea36b7d78
         with:
@@ -87,81 +64,17 @@ jobs:
       - name: Install the Synvelis ALSA development dependency
         run: sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- install --yes --no-install-recommends libasound2-dev
       - name: Fetch the public locked dependency graph
-        run: mise exec -- cargo fetch --locked --target x86_64-unknown-linux-gnu
+        run: cargo fetch --locked --target x86_64-unknown-linux-gnu
 
-      # Never turn a cold or unavailable cache into a false lint/build result.
-      - name: Resolve the shared locked Linux compiler cache tool
-        id: install-cache
-        if: vars.CI_SCCACHE_DISABLE != '1' && steps.mise-shared.outcome == 'success'
-        continue-on-error: true
-        env:
-          MISE_ENABLE_TOOLS: sccache
-        shell: bash
-        run: |
-          set -euo pipefail
-          sccache_bin="$(mise which sccache)"
-          [[ "$sccache_bin" == /* && -x "$sccache_bin" ]]
-          "$sccache_bin" --version
-          printf 'PR_SCCACHE_BIN=%s\n' "$sccache_bin" >> "$GITHUB_ENV"
-      - name: Read existing Linux compiler cache without a new writer
+      - name: Start compiler cache
         id: start-cache
-        if: steps.install-cache.outcome == 'success'
+        if: vars.CI_SCCACHE_DISABLE != '1'
         continue-on-error: true
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
-            const { ACTIONS_RUNTIME_TOKEN: token, ACTIONS_RESULTS_URL: endpoint } = process.env;
-            const local = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
-              !/^(?:ACTIONS_|INPUT_|SCCACHE_|(?:MISE_GITHUB|GITHUB|GH)_TOKEN$)/i.test(key)));
-            const remote = { ...local, ACTIONS_RUNTIME_TOKEN: token, ACTIONS_RESULTS_URL: endpoint };
-            const fs = require('node:fs');
-            const path = require('node:path');
-            const binary = process.env.PR_SCCACHE_BIN;
-            if (!binary || !path.isAbsolute(binary)) {
-              core.warning('Compiler cache NotRun; no verified absolute sccache path.');
-              return;
-            }
-            const config = path.join(local.RUNNER_TEMP, 'synvelis-pr-fast-sccache.toml');
-            fs.writeFileSync(config, '');
-            local.SCCACHE_CONF = remote.SCCACHE_CONF = config;
-            local.SCCACHE_DIR = remote.SCCACHE_DIR = path.join(local.RUNNER_TEMP, 'synvelis-pr-fast-cache');
-            local.XDG_CONFIG_HOME = remote.XDG_CONFIG_HOME = local.RUNNER_TEMP;
-            remote.ACTIONS_CACHE_SERVICE_V2 = 'on';
-            remote.SCCACHE_GHA_VERSION = 'synvelis-v1-Linux';
-            remote.SCCACHE_GHA_RW_MODE = 'READ_ONLY';
+            await require('./tools/ci/compiler-cache.cjs').start({ core, exec });
 
-            async function tryStart(env, remoteReadOnly) {
-              try {
-                await exec.exec(binary, ['--start-server'], { env });
-                const result = await exec.getExecOutput(binary, ['--show-stats', '--stats-format=json'], { env: local, silent: true });
-                const status = JSON.parse(result.stdout);
-                const location = status.cache_location;
-                return remoteReadOnly
-                  ? /^ghac(?:,|$)/i.test(location) && status.effective_cache_mode === 'ReadOnly'
-                  : /^Local disk:/i.test(location);
-              } catch {
-                return false;
-              }
-            }
-            let mode;
-            if (token && endpoint) {
-              core.setSecret(token);
-              if (await tryStart(remote, true)) mode = 'remote-read-only';
-            }
-            if (!mode) {
-              await exec.exec(binary, ['--stop-server'], { env: local, ignoreReturnCode: true });
-              if (await tryStart(local, false)) mode = 'local';
-            }
-            if (!mode) {
-              core.warning('Compiler cache NotRun; the Rust checks will run uncached.');
-              return;
-            }
-            // Do not export the cache-service token or endpoint to build steps.
-            core.exportVariable('SCCACHE_CONF', config);
-            core.exportVariable('SCCACHE_DIR', local.SCCACHE_DIR);
-            core.exportVariable('RUSTC_WRAPPER', binary);
-            core.setOutput('mode', mode);
-            core.info(`Compiler cache mode: ${mode}`);
       - name: Check formatting and strict native workspace Clippy, then link the product
         env:
           CARGO_NET_OFFLINE: "true"
@@ -176,21 +89,8 @@ jobs:
       - name: Report compiler cache results
         if: always()
         env:
-          CACHE_MODE: ${{ steps.start-cache.outputs.mode }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [[ -z "$CACHE_MODE" ]]; then
-            echo "Compiler cache NotRun; see the Rust check outcome separately."
-            exit 0
-          fi
-          trap '"$PR_SCCACHE_BIN" --stop-server >/dev/null 2>&1 || true' EXIT
-          "$PR_SCCACHE_BIN" --show-stats
-          if [[ "$CACHE_MODE" == remote-read-only ]]; then
-            "$PR_SCCACHE_BIN" --show-stats --stats-format=json | node -e '
-              const s = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
-              if (!/^ghac(?:,|$)/i.test(s.cache_location) || s.effective_cache_mode !== "ReadOnly" || s.stats.cache_writes !== 0) {
-                console.error("Expected GitHub cache in effective ReadOnly mode with zero writes");
-                process.exit(1);
-              }'
-          fi
+          COMPILER_CACHE_MODE: ${{ steps.start-cache.outputs.mode }}
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            await require('./tools/ci/compiler-cache.cjs').report({ core, exec, mode: process.env.COMPILER_CACHE_MODE });
