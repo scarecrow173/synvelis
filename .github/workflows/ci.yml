@@ -222,7 +222,9 @@ jobs:
               core.exportVariable('SCCACHE_GHA_VERSION', `synvelis-v1-${process.env.RUNNER_OS || 'unknown'}`);
               core.exportVariable('SCCACHE_GHA_RW_MODE', 'READ_WRITE');
             }
-            core.exportVariable('RUSTC_WRAPPER', process.env.CI_SCCACHE_BIN || 'sccache');
+            const binary = process.env.CI_SCCACHE_BIN ||
+              (process.env.RUNNER_OS === 'Linux' && process.env.SCCACHE_PATH) || 'sccache';
+            core.exportVariable('RUSTC_WRAPPER', binary);
             core.info(`sccache GHA backend: ${gha ? 'enabled' : 'disabled (cache credentials absent)'}`);
 
       - name: Verify sccache environment
