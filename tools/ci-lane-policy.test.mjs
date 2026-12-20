@@ -192,7 +192,6 @@ describe("CI workflow: Linux-only shared lint with native OS-L1 coverage", () =>
       ...["verify", "verify-macos", "rt-verify", "gw10-verify", "gw10-verify-macos", "msrv-verify", "dep-guard"].map(id => [
         id, job(id), ["verify", "verify-macos"].includes(id), "Verify actual checkout SHA (v3)",
       ]),
-      ["PR", load("pr-fast-check.yml"), false, "Verify actual PR merge checkout"],
       ["Daily", load("daily-ci.yml"), false, "Verify actual dispatcher checkout"],
       ["Windows acceptance", load("virtual-endpoint-consumer-acceptance.yml"), false, "Verify target SHA fail-closed"],
     ];
@@ -212,6 +211,14 @@ describe("CI workflow: Linux-only shared lint with native OS-L1 coverage", () =>
       assert.match(install, /^          cache_save_post: false$/m, id);
       assert.match(install, /^          github_token: ''\n          persist_github_token: false$/m, id);
     }
+    const pr = load("pr-fast-check.yml");
+    const sharedSetups = pr.split(/^      - name: /m)
+      .filter(step => /^        uses: scarecrow173\/actions\/actions\/setup-ci-toolchain@[a-f0-9]{40}$/m.test(step));
+    assert.equal(sharedSetups.length, 1);
+    assert.equal(pr.split(/^      - name: /m).findIndex(step => step.startsWith("Verify actual PR merge checkout\n")) + 1,
+      pr.split(/^      - name: /m).indexOf(sharedSetups[0]));
+    assert.match(sharedSetups[0], /^          cache_save: 'false'\n          restore_cargo_cache: 'false'\n          mise_version: '2026\.12\.13'$/m);
+    assert.doesNotMatch(pr, /jdx\/mise-action|github-script|mise_dir|^ +mise install\b/m);
     assert.match(load("pr-fast-check.yml"), /^    runs-on: ubuntu-latest$/m);
     assert.match(load("daily-ci.yml"), /^    runs-on: ubuntu-latest$/m);
     assert.match(load("daily-ci.yml"), /^(?:  MISE_ENV: ci\n  MISE_ENABLE_TOOLS: node)$/m);

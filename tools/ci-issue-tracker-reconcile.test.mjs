@@ -190,22 +190,21 @@ test("PR fast check is independent, trusted-only, read-only and runs the product
   assert.match(fast, /^  linux:\n    if: >-\n      github\.event\.pull_request\.head\.repo\.full_name == github\.repository &&\n      github\.event\.pull_request\.draft == false &&\n      vars\.PR_FAST_CHECK_DISABLED != '1'\n    # Match the designated Full CI cache producer image\.\n    runs-on: ubuntu-latest\n    timeout-minutes: 25$/m);
   const pinnedActions = [...fast.matchAll(/^        uses: ([^@]+)@([0-9a-f]{40})(?: #.*)?$/gm)].map(m => m[1]);
   assert.deepEqual(pinnedActions, [
-    "actions/checkout", "jdx/mise-action", "scarecrow173/actions/actions/setup-gpui-linux-deps",
-    "actions/github-script", "actions/github-script",
+    "actions/checkout", "scarecrow173/actions/actions/setup-ci-toolchain",
+    "scarecrow173/actions/actions/setup-gpui-linux-deps", "scarecrow173/actions/actions/compiler-cache",
   ]);
   assert.equal([...fast.matchAll(/^[ \t]+uses:/gm)].length, pinnedActions.length);
   assert.match(fast, /^          ref: \$\{\{ github\.sha \}\}\n          persist-credentials: false\n          lfs: false$/m);
   assert.match(fast, /git rev-parse HEAD\)" = "\$MERGE_SHA"/);
-  assert.match(fast, /^          cache: true$/m);
-  assert.doesNotMatch(fast, /(^          cache_save: (?!false$)|^          cache_save_post: (?!false$))/m);
-  assert.match(fast, /^  MISE_ENABLE_TOOLS: .*'rust,node' \|\| 'rust,node,sccache'/m);
-  assert.match(fast, /^          install_args: .*'--locked rust node' \|\| '--locked rust node sccache'/m);
+  assert.match(fast, /^          cache_save: 'false'$/m);
+  assert.match(fast, /^          restore_cargo_cache: 'false'$/m);
+  assert.match(fast, /^          mise_version: '2026\.12\.13'$/m);
+  assert.match(fast, /^          tools: .*'rust node' \|\| 'rust node sccache'/m);
   assert.match(fast, /^          profile: minimal-build$/m);
   assert.match(fast, /run: sudo apt-get .*Dir::Etc::sourceparts=- install --yes --no-install-recommends libasound2-dev/);
-  assert.match(fast, /Start compiler cache\n        id: start-cache\n        if: .*\n        continue-on-error: true/);
-  assert.match(fast, /compiler-cache\.cjs'\)\.start\(/);
-  assert.match(fast, /compiler-cache\.cjs'\)\.report\(/);
-  assert.doesNotMatch(fast, /mozilla-actions\/sccache-action|github\.com\/mozilla\/sccache\/releases\/download|\bSCCACHE_CACHE_SIZE\s*:/);
+  assert.match(fast, /Start compiler cache\n        if: vars\.CI_SCCACHE_DISABLE != '1'\n        uses: scarecrow173\/actions\/actions\/compiler-cache@[a-f0-9]{40}/);
+  assert.match(fast, /^          namespace: synvelis-v1-Linux\n          mode: read-only$/m);
+  assert.doesNotMatch(fast, /continue-on-error|mozilla-actions\/sccache-action|\bSCCACHE_CACHE_SIZE\s*:/);
   const ciTools = readFileSync(join(ROOT, "mise.ci.toml"), "utf8");
   const ciLock = readFileSync(join(ROOT, "mise.ci.lock"), "utf8");
   assert.equal(ciTools.trimEnd(), '[tools]\nsccache = "0.20.1"');
