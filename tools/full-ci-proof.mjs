@@ -179,6 +179,14 @@ export async function readFullCiAttempt(requestPage, repo, run, { allowPriorAtte
       !requiredJobs(exactProfile).every((name) => exact.some((j) => j.name === name)))) {
     const all = await readJobs(requestPage, path + "/jobs?filter=all");
     verifyScope(all, run, false);
+    // A complete-looking latest view can omit an entire earlier attempt.
+    // For the opt-in packed generation, do not inherit older green jobs
+    // across such a gap: the missing attempt could contain a newer failure.
+    // verifyScope already guarantees every attempt is between 1 and current.
+    if (all.some(job => job.steps.some(step => step?.name === V5_CHECKOUT_STEP)) &&
+        new Set(all.map(job => job.run_attempt)).size !== run.attempt) {
+      throw new Error("packed Full CI history is missing an attempt");
+    }
     const current = new Map(all.filter((j) => j.run_attempt === run.attempt).map((j) => [j.name, j]));
     if (current.size !== exact.length || exact.some((j) => !sameJob(current.get(j.name), j))) {
       throw new Error("Full CI attempt and all-attempt views disagree");

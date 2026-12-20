@@ -173,6 +173,24 @@ test("packed reruns consult earlier jobs for a truthful observer but never accep
   assert.equal(mixed.outcome, "failure");
 });
 
+test("packed reruns cannot inherit stale successes across a missing attempt", async () => {
+  const rerun = { ...run, attempt: 3 };
+  const first = v5Rows(1, "cancelled");
+  const second = [v5Rows(2, null)[0]];
+  const currentMarked = [v5Rows(3, null)[0]];
+  const currentUnmarked = [v5Rows(3, "skipped").at(-1)];
+  for (const exact of [currentMarked, currentUnmarked]) {
+    const request = (prior) => async (url) => {
+      if (url.endsWith("/42")) return currentRun(rerun);
+      const jobs = url.includes("/attempts/3/") ? exact : [...prior, ...exact];
+      return { total_count: jobs.length, jobs };
+    };
+    await assert.rejects(readFullCiAttempt(request(first), repo, rerun), /packed Full CI history is missing an attempt/);
+    const complete = await readFullCiAttempt(request([...first, ...second]), repo, rerun);
+    assert.equal(evaluatePacked(complete, rerun).outcome, "verified");
+  }
+});
+
 test("current runs with all skip, missing lanes, or missing checkout proof never adopt an old profile", () => {
   const absent = { ...run, conclusion: "failure" };
   const noSteps = rows().map((job) => ({ ...job, steps: [] }));
