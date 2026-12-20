@@ -43,9 +43,9 @@ use ruviform_media_core::{
 use ruviform_media_reader::PrefetchConfig;
 use ruviform_plugin_core::{
     BufferView, BufferViewMut, BusDescriptor, BusDirection, BusRole, ErasedPlugin, Event,
-    EventKind, EventList, ParamFlags, ParamId, ParamInfo, Plugin, PluginDescriptor, PluginFactory,
-    PluginProcessor, PrepareError, ProcessConfig, ProcessContext, ProcessResult, TransportInfo,
-    erase, erase_sendable,
+    EventKind, EventList, ParamEvent, ParamFlags, ParamId, ParamInfo, ParamValue, Plugin,
+    PluginDescriptor, PluginFactory, PluginProcessor, PrepareError, ProcessConfig, ProcessContext,
+    ProcessResult, TimedParamEvent, TransportInfo, erase, erase_sendable,
 };
 use ruviform_plugin_host::PluginHost;
 use synvelis_player::driver::PumpPolicy;
@@ -59,8 +59,8 @@ use synvelis_player::routing_control::{
 };
 use synvelis_player::routing_engine::{RoutingDeps, RoutingEngine};
 use synvelis_player::{
-    BoundaryDeclaration, ProcessorConnectError, ProcessorConnectRequest, ProcessorConnection,
-    ProcessorHost, RoutingControlDispatch, SyncOutcome, TimingPrecision,
+    BindingError, BoundaryDeclaration, ProcessorConnectError, ProcessorConnectRequest,
+    ProcessorConnection, ProcessorHost, RoutingControlDispatch, SyncOutcome, TimingPrecision,
 };
 use synvelis_project::{
     AutomationPoint, AutomationRegion, AutomationTimeScope, BeatPoint, BeatRange, BuildBudget,
@@ -598,6 +598,58 @@ fn boundary_decl() -> BoundaryDeclaration {
 
 // ---------------------------------------------------------------- tests
 
+/// Replayed caller-held bindings must retain their generation pins across
+/// a rebind: the stale record rejects before staging, a foreign active
+/// generation gates before validation, the fresh record stages once, and
+/// a corrupted generation pin fails closed typed.
+fn assert_replay_rebinding(
+    dispatch: &mut RoutingControlDispatch,
+    processor_id: ProcessorId,
+    gen1_binding: &synvelis_player::PluginParameterBinding,
+    binding: &synvelis_player::PluginParameterBinding,
+) {
+    let replay_event = TimedParamEvent {
+        position: MediaTime::new(512, frame_base()),
+        event: ParamEvent {
+            param_id: ParamId(7),
+            value: ParamValue::new(0.5).unwrap(),
+        },
+    };
+    let stale = dispatch
+        .dispatch_binding_write(processor_id, gen1_binding, &replay_event, Some(3))
+        .expect_err("stale generation binding must fail closed");
+    assert!(matches!(
+        stale,
+        BindingError::CapabilityGeneration { .. } | BindingError::GraphGeneration { .. }
+    ));
+    assert!(
+        dispatch
+            .dispatch_binding_write(processor_id, binding, &replay_event, Some(1))
+            .unwrap()
+            .is_none(),
+        "inactive-generation replay must gate before staging"
+    );
+    assert!(
+        dispatch
+            .dispatch_binding_write(processor_id, binding, &replay_event, Some(3))
+            .unwrap()
+            .is_some(),
+        "current generation binding must stage exactly once"
+    );
+    let mut corrupted = binding.clone();
+    corrupted.graph_generation = 4;
+    let err = dispatch
+        .dispatch_binding_write(processor_id, &corrupted, &replay_event, Some(3))
+        .expect_err("corrupted generation pin must fail closed");
+    assert!(matches!(
+        err,
+        BindingError::GraphGeneration {
+            expected: 3,
+            actual: 4
+        }
+    ));
+}
+
 /// PC-C4-07-RB-01: `register_params` drift between `prepare` and
 /// `publish` blocks the publish with `PluginCapabilityChanged`,
 /// `reconcile` reports `CapabilityGeneration`, a fresh `prepare`
@@ -620,7 +672,7 @@ fn pc_c4_07_rebind_params_drift_junction() {
 
     publish_and_run(&mut eng, &c, &media, 1);
     let mut dispatch = attach_surface(&mut eng, &c, processor_id, 1);
-    let _gen1_binding = dispatch.binding(target).expect("gen-1 binding");
+    let gen1_binding = dispatch.binding(target).expect("gen-1 binding");
 
     // Semantic change → prepare gen 2 pins the CURRENT host
     // capability generation.
@@ -690,6 +742,8 @@ fn pc_c4_07_rebind_params_drift_junction() {
         3,
         "each prepare minted a fresh plugin instance"
     );
+
+    assert_replay_rebinding(&mut dispatch, processor_id, &gen1_binding, &binding);
 
     // Stale-generation observation is gated fail-closed: gens 1 and 2
     // mint nothing; gen 3 observes its own node's cursor domain (one

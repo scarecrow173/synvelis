@@ -1390,6 +1390,49 @@ impl RoutingControlDispatch {
             .find_map(|node| node.session.binding(target).cloned())
     }
 
+    /// Replays one caller-held `(binding, event)` pair through the
+    /// current surface's generation-scoped admission and staging path.
+    ///
+    /// Asynchronous parameter-write responses can arrive after a
+    /// detach or generation replacement. This seam applies the exact
+    /// [`PluginBindingSession::dispatch`] validation before staging:
+    /// a stale generation, foreign instance/node, clock mismatch, or
+    /// binding-scope drift rejects atomically and reaches neither the
+    /// dispatch ledger nor the plugin. `Ok(None)` means the surface is
+    /// not the RT-active generation, so nothing was staged.
+    ///
+    /// # Errors
+    /// [`BindingError::TargetNotBound`] when the surface or processor
+    /// is absent; otherwise the first typed pin/staging violation.
+    pub fn dispatch_binding_write(
+        &mut self,
+        processor: ProcessorId,
+        binding: &PluginParameterBinding,
+        event: &TimedParamEvent,
+        active_generation: Option<u64>,
+    ) -> Result<Option<Arc<TransportPlan<EventKind>>>, BindingError> {
+        let Some(surface) = self.surface.as_mut() else {
+            return Err(BindingError::TargetNotBound);
+        };
+        if active_generation != Some(surface.generation) {
+            return Ok(None);
+        }
+        if surface.clock_epoch_diverged {
+            return Err(BindingError::WriteRejected {
+                means: "clock_restart".into(),
+                rejection: "clock_epoch_diverged".into(),
+            });
+        }
+        let node = surface
+            .nodes
+            .get_mut(&processor)
+            .ok_or(BindingError::TargetNotBound)?;
+        let writes = [(binding.clone(), *event, None)];
+        let plan = Self::dispatch_batch(node, &writes)?;
+        node.staged_transport.push((TransportCommand::Play, 0));
+        Ok(Some(plan))
+    }
+
     /// The control trace for `target`, when this surface owns evidence
     /// for it. Traces are keyed by the same persisted
     /// [`ParameterTargetId`] the control model and probe subscriptions

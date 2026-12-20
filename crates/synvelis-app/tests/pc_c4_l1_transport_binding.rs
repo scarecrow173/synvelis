@@ -18,25 +18,29 @@
 
 mod common;
 
+use std::ffi::OsString;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use ruviform_audio_plugin_bridge::DispatchStage;
 use ruviform_media_core::{
     InBlockTransportSupport, MediaTime, ScheduleBudget, TransportSpan, TransportStatus,
 };
-use ruviform_plugin_core::{ParamId, ParamWriteMeans};
-use ruviform_plugin_host::OutOfProcessSpec;
+use ruviform_plugin_core::{ParamEvent, ParamId, ParamValue, ParamWriteMeans, TimedParamEvent};
+use ruviform_plugin_host::{EndpointDetachStatus, OutOfProcessSpec};
 use ruviform_ui::BackendReport;
 use serde_json::{Value, json};
-use synvelis_app::composition::compose_routing_engine_with_out_of_process_and_boundaries;
+use synvelis_app::composition::{
+    ObservedRoutingComposition, compose_routing_engine_with_out_of_process_and_boundaries,
+    compose_routing_engine_with_out_of_process_and_boundaries_observed,
+};
 use synvelis_app::engine::{
     TransportApplicationCommand, TransportApplicationReport, TransportConversionRole,
 };
 use synvelis_app::{ProductOutOfProcessPlugin, SynvelisApp};
 use synvelis_player::{
-    BoundaryDeclaration, FastControlOutcome, FastControlWrite, PluginParameterBinding,
-    TimingPrecision,
+    BindingError, BoundaryDeclaration, FastControlOutcome, FastControlWrite,
+    PluginParameterBinding, TimingPrecision,
 };
 use synvelis_project::{
     AutomationPoint, AutomationRegion, AutomationTimeScope, BeatPoint, BeatRange, ConflictPolicy,
@@ -240,6 +244,17 @@ fn dispatched_positions(
             }
         })
         .collect()
+}
+
+fn distinct_dispatched_positions(
+    cycles: &[synvelis_player::DispatchCycle],
+    target: ParameterTargetId,
+    value: f64,
+) -> Vec<i64> {
+    let mut positions = dispatched_positions(cycles, target, value);
+    positions.sort_unstable();
+    positions.dedup();
+    positions
 }
 
 fn assert_binding_current(
@@ -846,7 +861,7 @@ fn print_evidence(input: &EvidenceInput<'_>) {
             },
             "not_run": [
                 "plugin-side transport consumption (test_gain ignores TransportInfo; TIM-03 instrument lane owns that oracle)",
-                "plugin restart/re-attach binding re-mint (upstream detach/reattach contract not exposed on this seam)",
+                "involuntary runner crash/restart and physical editor operation (production graph-generation detach/reattach is covered by the reconnect-binding cases)",
                 "GraphPlan swap generation replacement (covered by pc_c4_l1_real_abi_binding generation evidence)",
                 "plugin GUI value change (external gate #114)",
                 "offline export parity on real ABI (TIM-04 lane)",
@@ -910,6 +925,684 @@ fn verify_baseline_pins(
         persisted_instance.get(),
         initial_transport_generation,
     )
+}
+
+const REBIND_OLD_NORMALIZED: f64 = 0.625;
+const REBIND_OLD_PLAIN_GAIN: f32 = 1.25;
+const REBIND_NEW_NORMALIZED: f64 = 0.375;
+const REBIND_NEW_PLAIN_GAIN: f32 = 0.75;
+fn replay_event_stride() -> i64 {
+    i64::try_from(BLOCK_FRAMES).unwrap()
+}
+
+struct BoundProbe {
+    binding: PluginParameterBinding,
+    clock_epoch: u64,
+    attach_generation: u16,
+    attach_sequence: u64,
+    detach_token: ruviform_audio_plugin_bridge::EndpointDetachToken,
+}
+
+fn capture_bound_probe(
+    engine: &synvelis_app::SessionRoutingEngine,
+    processor: ProcessorId,
+    target: ParameterTargetId,
+) -> BoundProbe {
+    let binding = bound_record(engine, target).expect("verified binding record");
+    let clock_epoch = engine
+        .with_control_dispatch(|dispatch| dispatch.clock_epoch(processor))
+        .flatten()
+        .expect("surface clock epoch")
+        .get();
+    let detach_token = engine
+        .control_endpoint_detach_token(processor)
+        .expect("L1 endpoint detach token");
+    BoundProbe {
+        binding,
+        clock_epoch,
+        attach_generation: detach_token.instance_generation(),
+        attach_sequence: detach_token.attach_sequence(),
+        detach_token,
+    }
+}
+
+fn bound_probe_json(probe: &BoundProbe) -> Value {
+    json!({
+        "instance": probe.binding.instance_id.get(),
+        "graph_generation": probe.binding.graph_generation,
+        "capability_generation": probe.binding.capability_generation,
+        "node": format!("{:?}", probe.binding.node),
+        "clock_epoch": probe.clock_epoch,
+        "attach_generation": probe.attach_generation,
+        "attach_sequence": probe.attach_sequence,
+        "param": probe.binding.plugin_param.0,
+    })
+}
+
+fn rebind_event(position: i64, value: f64) -> TimedParamEvent {
+    TimedParamEvent {
+        position: MediaTime::new(position, frame_base()),
+        event: ParamEvent {
+            param_id: ParamId(0),
+            value: ParamValue::new(value).unwrap(),
+        },
+    }
+}
+
+fn replay_binding_write(
+    engine: &synvelis_app::SessionRoutingEngine,
+    processor: ProcessorId,
+    binding: &PluginParameterBinding,
+    event: &TimedParamEvent,
+    active_generation: u64,
+) -> Result<bool, BindingError> {
+    engine
+        .with_control_dispatch(|dispatch| {
+            dispatch.dispatch_binding_write(processor, binding, event, Some(active_generation))
+        })
+        .expect("attached production control surface")
+        .map(|plan| plan.is_some())
+}
+
+fn expect_replay_rejection(
+    engine: &synvelis_app::SessionRoutingEngine,
+    processor: ProcessorId,
+    binding: &PluginParameterBinding,
+    event: &TimedParamEvent,
+    active_generation: u64,
+    context: &str,
+) -> String {
+    let error = replay_binding_write(engine, processor, binding, event, active_generation)
+        .expect_err(context);
+    format!("{error:?}")
+}
+
+struct ReconnectArtifacts {
+    runner: OsString,
+    runner_path: PathBuf,
+    staged_fixture: PathBuf,
+    runner_size: u64,
+    runner_sha256: String,
+    staged_size: u64,
+    staged_sha256: String,
+}
+
+fn prepare_reconnect_artifacts(
+    probe: &FixtureProbe,
+    runner_env: &str,
+    runner_stem: &str,
+) -> ReconnectArtifacts {
+    assert!(probe.path.is_file());
+    let runner = runner_program(runner_env, runner_stem);
+    let runner_path = PathBuf::from(&runner);
+    let staged_fixture = stage_fixture_sibling(probe, &runner_path);
+    let (runner_size, runner_sha256) = file_facts(&runner_path);
+    let (staged_size, staged_sha256) = file_facts(&staged_fixture);
+    assert_eq!(staged_sha256, probe.sha256);
+    ReconnectArtifacts {
+        runner,
+        runner_path,
+        staged_fixture,
+        runner_size,
+        runner_sha256,
+        staged_size,
+        staged_sha256,
+    }
+}
+
+struct ReconnectHarness {
+    app: SynvelisApp,
+    composition: ObservedRoutingComposition,
+    processor: ProcessorId,
+    target: ParameterTargetId,
+    generation_a: u64,
+    baseline: PluginParameterBinding,
+    persisted_instance: u64,
+}
+
+fn connect_reconnect_harness(
+    probe: &FixtureProbe,
+    artifacts: &ReconnectArtifacts,
+    root: &Path,
+) -> ReconnectHarness {
+    fs::create_dir_all(root.join("media")).unwrap();
+    let mut app = SynvelisApp::new(BackendReport::available(
+        "gpui",
+        "pc-c4-l1-reconnect-binding".to_owned(),
+    ));
+    let (processor, target) = build_project(&mut app, root, probe.gain.id);
+    let composition = compose_routing_engine_with_out_of_process_and_boundaries_observed(
+        &mut app,
+        session_config(root.join("media")),
+        Vec::new(),
+        vec![ProductOutOfProcessPlugin {
+            spec: OutOfProcessSpec::new(probe.gain, artifacts.runner.clone()),
+            params: vec![gain_param()],
+        }],
+        vec![(processor, boundary_declaration())],
+    )
+    .expect("production observed L1 route registration");
+    let revision = app.workspace().session().revision();
+    app.workspace_mut()
+        .session_mut()
+        .apply(
+            ProjectOp::SetProjectName {
+                name: "pc-c4-l1-reconnect-binding".into(),
+            },
+            revision,
+        )
+        .unwrap();
+
+    let engine = &composition.engine;
+    let (generation_a, _) =
+        activate_generation_paced(engine, "initial generation did not activate");
+    assert_eq!(engine.control_generation(), Some(generation_a));
+    assert_eq!(engine.control_frame_base(), Some(frame_base()));
+    let surface = engine.control_report().expect("control surface report");
+    assert_eq!(surface.bound_targets, 1, "target did not bind on publish");
+    assert!(
+        surface.unbound.is_empty(),
+        "target unexpectedly unbound: {:?}",
+        surface.unbound
+    );
+    let (baseline, persisted_instance, _) =
+        verify_baseline_pins(&app, engine, probe, processor, target, generation_a);
+    ReconnectHarness {
+        app,
+        composition,
+        processor,
+        target,
+        generation_a,
+        baseline,
+        persisted_instance,
+    }
+}
+
+struct PreReconnectEvidence {
+    write_position: i64,
+    ledger_positions: Vec<i64>,
+    old_gain_blocks: Vec<usize>,
+    probe: BoundProbe,
+    detach_pending_status: String,
+}
+
+fn exercise_pre_reconnect(harness: &ReconnectHarness) -> PreReconnectEvidence {
+    let engine = &harness.composition.engine;
+    apply_transport(
+        &harness.app,
+        engine,
+        harness.processor,
+        &[TransportApplicationCommand::Play],
+        None,
+    );
+    let _ = engine.control_drain_observations();
+    let (pre_outcome, write_position) = fast_write(
+        &harness.app,
+        engine,
+        harness.processor,
+        harness.target,
+        REBIND_OLD_NORMALIZED,
+    );
+    assert!(
+        matches!(pre_outcome, FastControlOutcome::Delivered),
+        "pre-detach production fast write was not delivered: {pre_outcome:?}"
+    );
+    let pre_pcm = run_paced(engine, 10);
+    let pre_cycles = engine.control_drain_observations();
+    let ledger_positions =
+        distinct_dispatched_positions(&pre_cycles, harness.target, REBIND_OLD_NORMALIZED);
+    assert_eq!(
+        ledger_positions,
+        vec![write_position],
+        "pre-detach write must reach the control ledger exactly once at its write position"
+    );
+    let old_gain_blocks = pcm_gain_blocks(&pre_pcm.pcm[0], &pre_pcm.pcm[1], REBIND_OLD_PLAIN_GAIN);
+    assert!(
+        !old_gain_blocks.is_empty(),
+        "pre-detach gain 1.25 oracle did not observe input*gain=0.3125"
+    );
+    assert_eq!(
+        harness.baseline.instance_id.get(),
+        harness.persisted_instance
+    );
+    let probe = capture_bound_probe(engine, harness.processor, harness.target);
+    assert_eq!(probe.binding, harness.baseline);
+    assert_eq!(probe.binding.graph_generation, harness.generation_a);
+    let pending = harness
+        .composition
+        .failure_observer
+        .endpoint_detach_receipt(probe.detach_token);
+    assert!(
+        matches!(pending.status, EndpointDetachStatus::Unobserved(_)),
+        "live endpoint receipt must still be pending before re-attach: {:?}",
+        pending.status
+    );
+    PreReconnectEvidence {
+        write_position,
+        ledger_positions,
+        old_gain_blocks,
+        probe,
+        detach_pending_status: format!("{:?}", pending.status),
+    }
+}
+
+fn add_reconnect_clip(app: &mut SynvelisApp) {
+    let (lane, source) = {
+        let clip = app
+            .workspace()
+            .session()
+            .project()
+            .clips
+            .values()
+            .next()
+            .expect("reconnect fixture clip");
+        (clip.lane_id, clip.source_id)
+    };
+    let session = app.workspace_mut().session_mut();
+    session
+        .apply(
+            ProjectOp::AddClip {
+                lane_id: lane,
+                source_id: source,
+                placement: media_placement(FIRST_CLIP_END, SOURCE_FRAMES as u64),
+                playback: natural_playback(
+                    0,
+                    i64::try_from(SOURCE_FRAMES as u64 - FIRST_CLIP_END).unwrap(),
+                ),
+            },
+            session.revision(),
+        )
+        .unwrap();
+}
+
+struct GenerationReplacement {
+    generation_b: u64,
+    after: BoundProbe,
+    retired_status: String,
+    replacement_status: String,
+}
+
+fn replace_generation(
+    harness: &mut ReconnectHarness,
+    before: &BoundProbe,
+) -> GenerationReplacement {
+    // A production committed revision rebuilds the routing generation.
+    // The rebuild retires the L1 endpoint and connects a fresh endpoint
+    // for the same authored processor/plugin pair; this is the honest
+    // detach/reconnect seam available on the production composition.
+    add_reconnect_clip(&mut harness.app);
+    let engine = &harness.composition.engine;
+    let (generation_b, _) = activate_generation_paced(engine, "reattach activation");
+    assert!(generation_b > harness.generation_a);
+    assert_eq!(engine.control_generation(), Some(generation_b));
+    assert!(engine.plugin_state_handles(harness.generation_a).is_empty());
+    assert_eq!(engine.plugin_state_handles(generation_b).len(), 1);
+    let retired = harness
+        .composition
+        .failure_observer
+        .endpoint_detach_receipt(before.detach_token);
+    assert!(
+        matches!(
+            retired.status,
+            EndpointDetachStatus::Success | EndpointDetachStatus::Failure(_)
+        ),
+        "retired endpoint receipt must close as typed success or failure: {:?}",
+        retired.status
+    );
+
+    let surface = engine.control_report().expect("reattached control report");
+    assert_eq!(surface.bound_targets, 1);
+    assert!(surface.unbound.is_empty());
+    let after = capture_bound_probe(engine, harness.processor, harness.target);
+    assert_eq!(after.binding.graph_generation, generation_b);
+    assert_ne!(before.binding, after.binding);
+    assert_ne!(before.detach_token, after.detach_token);
+    assert_ne!(
+        before.binding.graph_generation,
+        after.binding.graph_generation
+    );
+    assert_eq!(before.binding.instance_id, after.binding.instance_id);
+    assert_eq!(before.binding.plugin_param, after.binding.plugin_param);
+    let replacement_receipt = harness
+        .composition
+        .failure_observer
+        .endpoint_detach_receipt(after.detach_token);
+    assert!(
+        matches!(
+            replacement_receipt.status,
+            EndpointDetachStatus::Unobserved(_)
+        ),
+        "replacement endpoint must be the live attach generation: {:?}",
+        replacement_receipt.status
+    );
+    GenerationReplacement {
+        generation_b,
+        after,
+        retired_status: format!("{:?}", retired.status),
+        replacement_status: format!("{:?}", replacement_receipt.status),
+    }
+}
+
+fn expect_forged_rejection(
+    engine: &synvelis_app::SessionRoutingEngine,
+    processor: ProcessorId,
+    before: &BoundProbe,
+    after: &BoundProbe,
+    event: &TimedParamEvent,
+    generation: u64,
+) -> String {
+    let mut forged_before = before.binding.clone();
+    forged_before.graph_generation = generation;
+    forged_before.capability_generation = after.binding.capability_generation;
+    expect_replay_rejection(
+        engine,
+        processor,
+        &forged_before,
+        event,
+        generation,
+        "forged-generation pre-detach binding was accepted",
+    )
+}
+
+fn expect_generation_corruption(
+    engine: &synvelis_app::SessionRoutingEngine,
+    processor: ProcessorId,
+    after: &BoundProbe,
+    event: &TimedParamEvent,
+    generation: u64,
+) -> String {
+    let mut corrupted_after = after.binding.clone();
+    corrupted_after.graph_generation = generation + 1;
+    let corruption = replay_binding_write(engine, processor, &corrupted_after, event, generation)
+        .expect_err("generation-corrupted binding must fail closed");
+    assert!(
+        matches!(
+            &corruption,
+            BindingError::GraphGeneration {
+                expected,
+                actual
+            } if *expected == generation && *actual == generation + 1
+        ),
+        "generation corruption was not rejected as GraphGeneration: {corruption:?}"
+    );
+    format!("{corruption:?}")
+}
+
+struct ControlledReplayRun {
+    base_position: i64,
+    rejections: Vec<String>,
+    pcm: synvelis_player::driver::PlayReport,
+    cycles: Vec<synvelis_player::DispatchCycle>,
+}
+
+fn run_controlled_replay(
+    harness: &ReconnectHarness,
+    before: &BoundProbe,
+    replacement: &GenerationReplacement,
+) -> ControlledReplayRun {
+    let engine = &harness.composition.engine;
+    apply_transport(
+        &harness.app,
+        engine,
+        harness.processor,
+        &[TransportApplicationCommand::Play],
+        None,
+    );
+    let _ = run_paced(engine, 2);
+    let _ = engine.control_drain_observations();
+    let base_position = fast_write_position(engine, harness.processor);
+    let stale_event = rebind_event(base_position, REBIND_OLD_NORMALIZED);
+    let new_event = rebind_event(base_position + replay_event_stride(), REBIND_NEW_NORMALIZED);
+    let duplicate_event = rebind_event(
+        base_position + 2 * replay_event_stride(),
+        REBIND_OLD_NORMALIZED,
+    );
+    let forged_event = rebind_event(
+        base_position + 3 * replay_event_stride(),
+        REBIND_OLD_NORMALIZED,
+    );
+    let corrupted_event = rebind_event(
+        base_position + 4 * replay_event_stride(),
+        REBIND_NEW_NORMALIZED,
+    );
+    let generation = replacement.generation_b;
+
+    let mut rejections = Vec::new();
+    rejections.push(expect_replay_rejection(
+        engine,
+        harness.processor,
+        &before.binding,
+        &stale_event,
+        generation,
+        "stale-generation binding write was accepted",
+    ));
+    match replay_binding_write(
+        engine,
+        harness.processor,
+        &replacement.after.binding,
+        &new_event,
+        generation,
+    ) {
+        Ok(true) => {}
+        other => panic!("new-generation binding write was not accepted exactly once: {other:?}"),
+    }
+    rejections.push(expect_replay_rejection(
+        engine,
+        harness.processor,
+        &before.binding,
+        &duplicate_event,
+        generation,
+        "duplicate delayed stale-generation write was accepted",
+    ));
+    rejections.push(expect_forged_rejection(
+        engine,
+        harness.processor,
+        before,
+        &replacement.after,
+        &forged_event,
+        generation,
+    ));
+    rejections.push(expect_generation_corruption(
+        engine,
+        harness.processor,
+        &replacement.after,
+        &corrupted_event,
+        generation,
+    ));
+
+    ControlledReplayRun {
+        base_position,
+        rejections,
+        pcm: run_paced(engine, 10),
+        cycles: engine.control_drain_observations(),
+    }
+}
+
+struct ReconnectDeliveryEvidence {
+    base_position: i64,
+    rejections: Vec<String>,
+    new_positions: Vec<i64>,
+    stale_positions: Vec<i64>,
+    wrong_target_observations: usize,
+    new_gain_blocks: Vec<usize>,
+    old_gain_blocks: Vec<usize>,
+}
+
+fn verify_reconnect_delivery(
+    run: ControlledReplayRun,
+    target: ParameterTargetId,
+) -> ReconnectDeliveryEvidence {
+    let new_positions = distinct_dispatched_positions(&run.cycles, target, REBIND_NEW_NORMALIZED);
+    let stale_positions = distinct_dispatched_positions(&run.cycles, target, REBIND_OLD_NORMALIZED);
+    assert_eq!(
+        new_positions,
+        vec![run.base_position + replay_event_stride()],
+        "new-generation write must reach the control ledger exactly once at its write position"
+    );
+    assert!(
+        stale_positions.is_empty(),
+        "stale-generation write reached the post-reconnect ledger: {stale_positions:?}"
+    );
+    let wrong_target_observations = foreign_observations(&run.cycles, target);
+    assert_eq!(
+        wrong_target_observations, 0,
+        "wrong-target observations after reconnect"
+    );
+    let new_gain_blocks = pcm_gain_blocks(&run.pcm.pcm[0], &run.pcm.pcm[1], REBIND_NEW_PLAIN_GAIN);
+    let old_gain_blocks = pcm_gain_blocks(&run.pcm.pcm[0], &run.pcm.pcm[1], REBIND_OLD_PLAIN_GAIN);
+    assert!(
+        !new_gain_blocks.is_empty(),
+        "post-reconnect PCM missed input 0.25 × gain 0.75 = 0.1875"
+    );
+    assert!(
+        old_gain_blocks.is_empty(),
+        "stale gain 1.25 reappeared after reconnect as input 0.25 × 1.25 = 0.3125"
+    );
+    ReconnectDeliveryEvidence {
+        base_position: run.base_position,
+        rejections: run.rejections,
+        new_positions,
+        stale_positions,
+        wrong_target_observations,
+        new_gain_blocks,
+        old_gain_blocks,
+    }
+}
+
+struct ReconnectEvidenceInput<'a> {
+    probe: &'a FixtureProbe,
+    runner_env: &'a str,
+    artifacts: &'a ReconnectArtifacts,
+    harness: &'a ReconnectHarness,
+    pre: &'a PreReconnectEvidence,
+    replacement: &'a GenerationReplacement,
+    delivery: &'a ReconnectDeliveryEvidence,
+}
+
+fn print_reconnect_evidence(input: &ReconnectEvidenceInput<'_>) {
+    let probe = input.probe;
+    let artifacts = input.artifacts;
+    let harness = input.harness;
+    let pre = input.pre;
+    let replacement = input.replacement;
+    let delivery = input.delivery;
+    let before = &pre.probe;
+    let after = &replacement.after;
+    let expected_new_position = delivery.base_position + replay_event_stride();
+    let new_accepted = usize::from(delivery.new_positions.contains(&expected_new_position));
+    let stale_or_corrupted_accepted = delivery.stale_positions.len()
+        + delivery
+            .new_positions
+            .iter()
+            .filter(|position| **position != expected_new_position)
+            .count();
+    println!(
+        "pc-c4-l1-reconnect-binding {}",
+        json!({
+            "schema": "pc-c4-l1-reconnect-binding/v1",
+            "head": git_head(),
+            "format": probe.format,
+            "production_wiring": {
+                "seam": "compose_routing_engine_with_out_of_process_and_boundaries_observed",
+                "route": "L1 OutOfProcessSpec",
+                "detach_reconnect": "production committed AddClip revision causing routing-generation replacement",
+                "descriptor": probe.gain.id,
+                "generation_a": harness.generation_a,
+                "generation_b": replacement.generation_b,
+            },
+            "artifacts": {
+                "fixture": {"path": probe.path, "size": fs::metadata(&probe.path).unwrap().len(), "sha256": probe.sha256},
+                "staged_fixture": {"path": artifacts.staged_fixture, "size": artifacts.staged_size, "sha256": artifacts.staged_sha256},
+                "runner": {"path": artifacts.runner_path, "size": artifacts.runner_size, "sha256": artifacts.runner_sha256, "resolution_env": input.runner_env},
+                "ruviform_resolved_revision": ruviform_revision(),
+            },
+            "bound_probe_before": bound_probe_json(before),
+            "bound_probe_after": bound_probe_json(after),
+            "identity_change": {
+                "binding_record_changed": before.binding != after.binding,
+                "graph_generation_changed": before.binding.graph_generation != after.binding.graph_generation,
+                "attach_generation_changed": before.attach_generation != after.attach_generation,
+                "endpoint_token_changed": before.detach_token != after.detach_token,
+                "persisted_instance_stable": before.binding.instance_id == after.binding.instance_id
+                    && after.binding.instance_id.get() == harness.persisted_instance,
+                "detach_pending_status": pre.detach_pending_status,
+                "detach_retired_status": replacement.retired_status,
+                "replacement_pending_status": replacement.replacement_status,
+            },
+            "controlled_replay": {
+                "scope": "real production-minted binding records replayed through the production generation-scoped admission/staging seam; replay ordering is controlled evidence, not a mock host/plugin",
+                "order": ["stale A", "new B", "duplicate stale A", "forged-generation A", "generation-corrupted B"],
+                "positions": [
+                    delivery.base_position,
+                    delivery.base_position + replay_event_stride(),
+                    delivery.base_position + 2 * replay_event_stride(),
+                    delivery.base_position + 3 * replay_event_stride(),
+                    delivery.base_position + 4 * replay_event_stride(),
+                ],
+                "pre_detach_write_position": pre.write_position,
+                "stale_or_corrupted_accepted": stale_or_corrupted_accepted,
+                "new_accepted": new_accepted,
+                "rejections": delivery.rejections,
+            },
+            "ledger": {
+                "pre_detach_old_value_positions": pre.ledger_positions,
+                "new_value_dispatched_positions": delivery.new_positions,
+                "stale_value_dispatched_positions": delivery.stale_positions,
+                "wrong_target_observations": delivery.wrong_target_observations,
+            },
+            "pcm_oracle": {
+                "input": {"left": INPUT, "right": -INPUT},
+                "pre_reconnect_plain_gain": REBIND_OLD_PLAIN_GAIN,
+                "pre_reconnect_expected_sample": INPUT * REBIND_OLD_PLAIN_GAIN,
+                "post_reconnect_plain_gain": REBIND_NEW_PLAIN_GAIN,
+                "post_reconnect_expected_sample": INPUT * REBIND_NEW_PLAIN_GAIN,
+                "pre_reconnect_old_gain_blocks": pre.old_gain_blocks,
+                "post_reconnect_new_gain_blocks": delivery.new_gain_blocks,
+                "post_reconnect_old_gain_blocks": delivery.old_gain_blocks,
+                "lookahead_blocks": 2,
+            },
+            "not_run": [
+                "involuntary runner crash/restart (this lane exercises production graph-generation detach/reconnect, not crash recovery supervision)",
+                "host-generated duplicate ParamNotice injection (test_gain exposes no deterministic duplicate-notice control)",
+                "plugin GUI/editor value change (test_gain ships no editor; external gate #114/#176)",
+                "production unresolved binding reload (an unresolved only-processor graph fails PluginUnavailable by design, so it is not a successful reconnect oracle)",
+                "provisioned endpoints, macOS/Linux runtime, commercial plugins"
+            ],
+        })
+    );
+}
+
+fn exercise_reconnect_format(probe: &FixtureProbe, runner_env: &str, runner_stem: &str) {
+    let artifacts = prepare_reconnect_artifacts(probe, runner_env, runner_stem);
+    let root = scratch(&format!("{}-reconnect", probe.format));
+    let mut harness = connect_reconnect_harness(probe, &artifacts, &root);
+    let pre = exercise_pre_reconnect(&harness);
+    let replacement = replace_generation(&mut harness, &pre.probe);
+    let replay = run_controlled_replay(&harness, &pre.probe, &replacement);
+    let delivery = verify_reconnect_delivery(replay, harness.target);
+    print_reconnect_evidence(&ReconnectEvidenceInput {
+        probe,
+        runner_env,
+        artifacts: &artifacts,
+        harness: &harness,
+        pre: &pre,
+        replacement: &replacement,
+        delivery: &delivery,
+    });
+}
+
+#[test]
+#[ignore = "artifact-dependent L1 lane: requires prebuilt test-only runner (run `mise run test-pc-c4-l1-transport`)"]
+fn pc_c4_l1_vst3_reconnect_binding() {
+    let (probe, _library) = load_vst3();
+    exercise_reconnect_format(&probe, VST3_RUNNER_ENV, VST3_RUNNER_STEM);
+}
+
+#[test]
+#[ignore = "artifact-dependent L1 lane: requires prebuilt test-only runner (run `mise run test-pc-c4-l1-transport`)"]
+fn pc_c4_l1_clap_reconnect_binding() {
+    let (probe, _library) = load_clap();
+    exercise_reconnect_format(&probe, CLAP_RUNNER_ENV, CLAP_RUNNER_STEM);
 }
 
 fn exercise_format(probe: &FixtureProbe, runner_env: &str, runner_stem: &str) {
