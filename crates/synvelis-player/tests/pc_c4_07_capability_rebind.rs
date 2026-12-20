@@ -603,9 +603,9 @@ fn boundary_decl() -> BoundaryDeclaration {
 // ---------------------------------------------------------------- tests
 
 /// Replayed caller-held bindings must retain their generation pins across
-/// a rebind: the stale record rejects before staging, a foreign active
-/// generation gates before validation, the fresh record stages once, and
-/// a corrupted generation pin fails closed typed.
+/// a rebind: the stale graph-only record rejects with typed graph-generation
+/// evidence, a foreign active generation gates before validation, the fresh
+/// record stages once, and a corrupted generation pin fails closed typed.
 #[cfg(feature = "binding-replay-test")]
 fn assert_replay_rebinding(
     dispatch: &mut RoutingControlDispatch,
@@ -620,13 +620,23 @@ fn assert_replay_rebinding(
             value: ParamValue::new(0.5).unwrap(),
         },
     };
-    let stale = dispatch
+    assert_eq!(
+        gen1_binding.capability_generation, binding.capability_generation,
+        "the project capability fingerprint is unchanged in this scenario, isolating the graph pin"
+    );
+    let stale_graph = dispatch
         .dispatch_binding_write(processor_id, gen1_binding, &replay_event, Some(3))
-        .expect_err("stale generation binding must fail closed");
-    assert!(matches!(
-        stale,
-        BindingError::CapabilityGeneration { .. } | BindingError::GraphGeneration { .. }
-    ));
+        .expect_err("stale graph generation binding must fail closed");
+    assert!(
+        matches!(
+            stale_graph,
+            BindingError::GraphGeneration {
+                expected: 3,
+                actual: 1
+            }
+        ),
+        "stale graph pin was not rejected as typed graph-generation evidence: {stale_graph:?}"
+    );
     assert!(
         dispatch
             .dispatch_binding_write(processor_id, binding, &replay_event, Some(1))

@@ -1859,9 +1859,9 @@ fn exercise_clap_async_output_report_gate(
     let stale_pass = drain_report_pass(
         engine,
         &composition.report_drain,
-        &endpoints_a,
+        &endpoints_b,
         generation_a,
-        Some(generation_a),
+        Some(generation_b),
     );
     assert!(stale_pass.attached);
     assert_eq!(stale_pass.generation, generation_b);
@@ -1869,6 +1869,7 @@ fn exercise_clap_async_output_report_gate(
         stale_pass.generation_gated,
         "stale-generation async drain was not generation-gated: {stale_pass:?}"
     );
+    assert!(!stale_pass.inactive_gated);
     assert_eq!(stale_pass.drained, 0);
     assert_eq!(stale_pass.events, 0);
     assert_eq!(stale_pass.param_reports, 0);
@@ -1933,7 +1934,7 @@ fn exercise_clap_async_output_report_gate(
     println!(
         "pc-c4-l1-reconnect-async-report-gate {}",
         json!({
-            "schema": "pc-c4-l1-reconnect-async-report-gate/v2",
+            "schema": "pc-c4-l1-reconnect-async-report-gate/v3",
             "head": git_head(),
             "format": probe.format,
             "production_wiring": {
@@ -1993,8 +1994,11 @@ fn exercise_clap_async_output_report_gate(
                 "meaning": "six armed pre-reconnect blocks were intentionally left undrained; none reached the post-reconnect routing drain",
             },
             "generation_gate_contrast": {
+                "endpoint_identity": "both passes target the same post-reconnect endpoints_b backlog; only the presented generation credential changes",
                 "stale_generation_pass": {
+                    "endpoint_set": "endpoints_b",
                     "requested_generation": generation_a,
+                    "active_generation_argument": generation_b,
                     "surface_generation": stale_pass.generation,
                     "generation_gated": stale_pass.generation_gated,
                     "inactive_gated": stale_pass.inactive_gated,
@@ -2005,7 +2009,9 @@ fn exercise_clap_async_output_report_gate(
                     "no_pending": stale_pass.no_pending,
                 },
                 "current_generation_pass": {
+                    "endpoint_set": "endpoints_b",
                     "requested_generation": generation_b,
+                    "active_generation_argument": generation_b,
                     "surface_generation": current_pass.generation,
                     "generation_gated": current_pass.generation_gated,
                     "inactive_gated": current_pass.inactive_gated,
@@ -2018,7 +2024,7 @@ fn exercise_clap_async_output_report_gate(
                     "repeat_pass_events": repeat_event_counts,
                     "repeat_pass_param_reports": repeat_param_report_counts,
                 },
-                "backlog_existence_proof": "the stale pass consumed zero events while the immediately following current pass consumed fixture reports that had remained queued; repeat drains then emptied the report pipeline",
+                "backlog_existence_proof": "the stale-credential pass against endpoints_b consumed zero events while the immediately following current-credential pass against the same endpoints_b consumed fixture reports that had remained queued; repeat drains then emptied the report pipeline",
             },
             "not_run": [
                 "VST3 real async output-report stimulus (the pinned VST3 test_fault bad_time mode claims an infinite tail but emits no output ParamValue report)",

@@ -155,6 +155,10 @@ run = "node tools/run-l1-fixture-test.mjs -p synvelis-app --test pc_c4_l1_real_a
 description = "Build the test-only L1 runners and run the PC-C4 transport binding tests"
 run = "node tools/run-l1-fixture-test.mjs -p synvelis-app --test pc_c4_l1_transport_binding -- --ignored --test-threads=1 --nocapture"
 
+[tasks.test-pc-c4-binding-negative-control]
+description = "Run independent PC-C4 binding admission-check mutation controls"
+run = "node tools/run-pc-c4-binding-negative-control.mjs"
+
 # TIM-03 (#127) fault-isolation slice: dedicated real ABI test_fault rows
 # を production composition/control surface から実行する。runner は
 # test-only で、artifact hash/staging contract は既存 L1 lane と同じ。
