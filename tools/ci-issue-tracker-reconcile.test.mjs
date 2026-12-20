@@ -199,6 +199,7 @@ test("PR fast check is independent, trusted-only, read-only and runs the product
   const pinnedActions = [...fast.matchAll(/^        uses: ([^@]+)@([0-9a-f]{40})(?: #.*)?$/gm)].map(m => m[1]);
   assert.deepEqual(pinnedActions, [
     "actions/checkout", "scarecrow173/actions/actions/setup-ci-toolchain",
+    "scarecrow173/actions/actions/ruviform-dep-access",
     "scarecrow173/actions/actions/setup-gpui-linux-deps", "scarecrow173/actions/actions/compiler-cache",
   ]);
   assert.equal([...fast.matchAll(/^[ \t]+uses:/gm)].length, pinnedActions.length);
@@ -219,6 +220,16 @@ test("PR fast check is independent, trusted-only, read-only and runs the product
   assert.match(ciLock, /^backend = "aqua:mozilla\/sccache"$/m);
   assert.match(ciLock, /^\[tools\.sccache\."platforms\.linux-x64"\]\nchecksum = "sha256:[0-9a-f]{64}"$/m);
   assert.doesNotMatch(fast, /exportVariable\(['"]ACTIONS_(?:RUNTIME_TOKEN|RESULTS_URL)/);
+  const depSteps = fast.split(/^      - name: /m);
+  const contract = depSteps.find(step => step.startsWith("Verify public Ruviform dependency contract\n"));
+  assert.ok(contract);
+  assert.equal(contract.trimEnd(), [
+    "Verify public Ruviform dependency contract",
+    "        uses: scarecrow173/actions/actions/ruviform-dep-access@eef6c516ba96260b43d04e9ddf339a047ac5e86e",
+    "        with:",
+    "          verify_lockfile: 'true'",
+  ].join("\n"), "the shared lock probe must never receive a deploy key in a PR");
+  assert.ok(depSteps.indexOf(contract) < depSteps.findIndex(step => step.startsWith("Fetch the public locked dependency graph\n")));
   assert.match(fast, /cargo fetch --locked --target x86_64-unknown-linux-gnu/);
   assert.match(fast, /run: mise run verify-pr-fast/);
   assert.match(fast, /Linker: LLD/);
