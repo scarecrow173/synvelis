@@ -454,21 +454,6 @@ run = [
   "npm --prefix ui run build",
 ]
 
-# synvelis-app `webview` feature lane。既定 check/lint/test は headless
-# (lib + Service op 層)のまま、実窓 host 依存ターゲットはここで分離検証する。
-
-[tasks.check-app-webview]
-description = "synvelis-app webview feature 型チェック(実窓 host ターゲット含む)"
-run = "cargo check -p synvelis-app --features webview --all-targets"
-
-[tasks.lint-app-webview]
-description = "synvelis-app webview feature lint"
-run = "cargo clippy -p synvelis-app --all-targets --features webview -- -D warnings"
-
-[tasks.test-app-webview]
-description = "synvelis-app webview feature テスト"
-run = "node tools/run-fixture-test.mjs app --features webview"
-
 # synvelis-app `native` feature lane (SV-GPUI-01)。GPUI backend を
 # 引くため headless 既定 lane と分離する。build jobs はタスク制約に
 # 合わせ 1–2 に固定。
