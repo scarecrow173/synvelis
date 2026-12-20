@@ -76,7 +76,7 @@ jobs:
           mise install --locked sccache
           sccache_bin="$(mise which sccache)"
           "$sccache_bin" --version
-          dirname -- "$sccache_bin" >> "$GITHUB_PATH"
+          printf 'PR_SCCACHE_BIN=%s\n' "$sccache_bin" >> "$GITHUB_ENV"
       - name: Read existing Linux compiler cache without a new writer
         id: start-cache
         if: steps.install-cache.outcome == 'success'
@@ -94,6 +94,11 @@ jobs:
             }
             const fs = require('node:fs');
             const path = require('node:path');
+            const binary = process.env.PR_SCCACHE_BIN;
+            if (!binary || !path.isAbsolute(binary)) {
+              core.warning('Compiler cache NotRun; no verified absolute sccache path.');
+              return;
+            }
             const config = path.join(local.RUNNER_TEMP, 'synvelis-pr-fast-sccache.toml');
             fs.writeFileSync(config, '');
             local.SCCACHE_CONF = remote.SCCACHE_CONF = config;
@@ -109,8 +114,8 @@ jobs:
 
             async function tryStart(env, remoteReadOnly) {
               try {
-                await exec.exec('sccache', ['--start-server'], { env });
-                const result = await exec.getExecOutput('sccache', ['--show-stats', '--stats-format=json'], { env, silent: true });
+                await exec.exec(binary, ['--start-server'], { env });
+                const result = await exec.getExecOutput(binary, ['--show-stats', '--stats-format=json'], { env, silent: true });
                 const status = JSON.parse(result.stdout);
                 const location = status.cache_location;
                 return remoteReadOnly
@@ -126,7 +131,7 @@ jobs:
               if (await tryStart(remote, true)) mode = 'remote-read-only';
             }
             if (!mode) {
-              await exec.exec('sccache', ['--stop-server'], { env: local, ignoreReturnCode: true });
+              await exec.exec(binary, ['--stop-server'], { env: local, ignoreReturnCode: true });
               if (await tryStart(local, false)) mode = 'local';
             }
             if (!mode) {
@@ -136,7 +141,7 @@ jobs:
             // Do not export the cache-service token or endpoint to build steps.
             core.exportVariable('SCCACHE_CONF', config);
             core.exportVariable('SCCACHE_DIR', local.SCCACHE_DIR);
-            core.exportVariable('RUSTC_WRAPPER', 'sccache');
+            core.exportVariable('RUSTC_WRAPPER', binary);
             core.setOutput('mode', mode);
             core.info(`Compiler cache mode: ${mode}`);
       - name: Check formatting and strict native workspace Clippy, then link the product
@@ -161,10 +166,10 @@ jobs:
             echo "Compiler cache NotRun; see the Rust check outcome separately."
             exit 0
           fi
-          trap 'sccache --stop-server >/dev/null 2>&1 || true' EXIT
-          sccache --show-stats
+          trap '"$PR_SCCACHE_BIN" --stop-server >/dev/null 2>&1 || true' EXIT
+          "$PR_SCCACHE_BIN" --show-stats
           if [[ "$CACHE_MODE" == remote-read-only ]]; then
-            sccache --show-stats --stats-format=json | node -e '
+            "$PR_SCCACHE_BIN" --show-stats --stats-format=json | node -e '
               const s = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
               if (!/^ghac(?:,|$)/i.test(s.cache_location) || s.effective_cache_mode !== "ReadOnly" || s.stats.cache_writes !== 0) {
                 console.error("Expected GitHub cache in effective ReadOnly mode with zero writes");
