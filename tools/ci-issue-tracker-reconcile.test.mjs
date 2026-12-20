@@ -190,7 +190,7 @@ test("PR fast check is independent, trusted-only, read-only and runs the product
   assert.match(fast, /^  linux:\n    if: >-\n      github\.event\.pull_request\.head\.repo\.full_name == github\.repository &&\n      github\.event\.pull_request\.draft == false &&\n      vars\.PR_FAST_CHECK_DISABLED != '1'\n    runs-on: ubuntu-24\.04\n    timeout-minutes: 25$/m);
   const pinnedActions = [...fast.matchAll(/^        uses: ([^@]+)@([0-9a-f]{40})(?: #.*)?$/gm)].map(m => m[1]);
   assert.deepEqual(pinnedActions, [
-    "actions/checkout", "jdx/mise-action", "scarecrow173/actions/actions/setup-gpui-linux-deps",
+    "actions/checkout", "jdx/mise-action", "actions/cache/restore", "scarecrow173/actions/actions/setup-gpui-linux-deps",
     "actions/github-script",
   ]);
   assert.equal([...fast.matchAll(/^[ \t]+uses:/gm)].length, pinnedActions.length);
@@ -201,7 +201,7 @@ test("PR fast check is independent, trusted-only, read-only and runs the product
   assert.match(fast, /^          profile: minimal-build$/m);
   assert.match(fast, /run: sudo apt-get .*Dir::Etc::sourceparts=- install --yes --no-install-recommends libasound2-dev/);
   assert.match(fast, /^          MISE_ENABLE_TOOLS: sccache$/m);
-  assert.match(fast, /^          mise install --locked sccache$/m);
+  assert.match(fast, /^          bash tools\/install-mise-cached-tool\.sh sccache$/m);
   assert.match(fast, /PR_SCCACHE_BIN=%s\\n/);
   assert.match(fast, /core\.exportVariable\('RUSTC_WRAPPER', binary\)/);
   assert.match(fast, /"\$PR_SCCACHE_BIN" --show-stats/);
