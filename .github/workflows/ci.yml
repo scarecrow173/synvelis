@@ -92,17 +92,77 @@ jobs:
           expected-sha: ${{ inputs.expected_sha }}
           expected-case-insensitive: 'true'
 
-      - name: Set up mise
-        uses: jdx/mise-action@v5.2.0
+      # Keep this directory, prefix and locked install arguments identical to PR Fast Check.
+      - name: Set up the shared locked Linux Mise tools
+        id: mise-shared
+        if: matrix.os == 'ubuntu-latest'
+        continue-on-error: true
+        env:
+          MISE_ENABLE_TOOLS: ${{ vars.CI_SCCACHE_DISABLE == '1' && 'rust,node' || 'rust,node,sccache' }}
+        uses: jdx/mise-action@9b200bcecbfd6303e69a4a261b2e09e3757440a7 # v5.2.0
         with:
-          install: false
+          version: 2026.12.13
+          working_directory: .
+          install: true
+          install_args: ${{ vars.CI_SCCACHE_DISABLE == '1' && '--locked rust node' || '--locked rust node sccache' }}
+          cache: true
           cache_save: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+          cache_save_post: false
+          github_token: ''
+          persist_github_token: false
+          mise_dir: ${{ runner.temp }}/synvelis-shared-mise-tools
+          cache_key_prefix: synvelis-mise-shared-v1
+          cache_max_age_days: 0
 
-      - name: Restore CI-required tools from mise.lock
-        shell: bash
-        run: |
-          mise trust
-          mise install --locked rust prek git-lfs actionlint node
+      - name: Install required Rust and Node without the shared cache
+        if: matrix.os == 'ubuntu-latest' && steps.mise-shared.outcome == 'failure'
+        env:
+          MISE_ENABLE_TOOLS: rust,node
+        uses: jdx/mise-action@9b200bcecbfd6303e69a4a261b2e09e3757440a7 # v5.2.0
+        with:
+          version: 2026.12.13
+          working_directory: .
+          install: true
+          install_args: --locked rust node
+          cache: false
+          cache_save: false
+          cache_save_post: false
+          github_token: ''
+          persist_github_token: false
+          mise_dir: ${{ runner.temp }}/synvelis-shared-mise-tools
+
+      - name: Install Full-only Linux verification tools without saving them in the PR cache
+        if: matrix.os == 'ubuntu-latest'
+        env:
+          MISE_ENABLE_TOOLS: prek,git-lfs,actionlint
+        uses: jdx/mise-action@9b200bcecbfd6303e69a4a261b2e09e3757440a7 # v5.2.0
+        with:
+          version: 2026.12.13
+          working_directory: .
+          install: true
+          install_args: --locked prek git-lfs actionlint
+          cache: false
+          cache_save: false
+          cache_save_post: false
+          github_token: ''
+          persist_github_token: false
+          mise_dir: ${{ runner.temp }}/synvelis-shared-mise-tools
+
+      - name: Set up the locked Windows verification tools
+        if: matrix.os == 'windows-latest'
+        uses: jdx/mise-action@9b200bcecbfd6303e69a4a261b2e09e3757440a7 # v5.2.0
+        with:
+          version: 2026.12.13
+          working_directory: .
+          install: true
+          install_args: --locked rust prek git-lfs actionlint node
+          cache: true
+          cache_save: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+          cache_save_post: false
+          github_token: ''
+          persist_github_token: false
+          cache_key_prefix: synvelis-mise-full-v1
+          cache_max_age_days: 0
 
       - name: Resolve ruviform dep access
         id: dep-access
@@ -126,8 +186,22 @@ jobs:
       # `run` steps — the github-script step re-exports them plus
       # RUSTC_WRAPPER/SCCACHE_* via GITHUB_ENV. Kill switch: repo variable
       # CI_SCCACHE_DISABLE=1 or any non-main dispatch keeps this compiler cache off.
+      - name: Resolve the shared locked Linux compiler cache tool
+        id: mise-linux-sccache
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && vars.CI_SCCACHE_DISABLE != '1' && matrix.os == 'ubuntu-latest' && steps.mise-shared.outcome == 'success'
+        continue-on-error: true
+        env:
+          MISE_ENABLE_TOOLS: sccache
+        shell: bash
+        run: |
+          set -euo pipefail
+          sccache_bin="$(mise which sccache)"
+          [[ "$sccache_bin" == /* && -x "$sccache_bin" ]]
+          "$sccache_bin" --version
+          printf 'CI_SCCACHE_BIN=%s\n' "$sccache_bin" >> "$GITHUB_ENV"
+
       - name: Set up sccache
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && vars.CI_SCCACHE_DISABLE != '1'
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && vars.CI_SCCACHE_DISABLE != '1' && (matrix.os != 'ubuntu-latest' || steps.mise-linux-sccache.outcome != 'success')
         uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
         with:
           version: "v0.20.1"
@@ -144,10 +218,11 @@ jobs:
             core.exportVariable('ACTIONS_RESULTS_URL', url);
             core.exportVariable('SCCACHE_GHA_ENABLED', gha ? 'true' : 'false');
             if (gha) {
+              core.exportVariable('ACTIONS_CACHE_SERVICE_V2', 'on');
               core.exportVariable('SCCACHE_GHA_VERSION', `synvelis-v1-${process.env.RUNNER_OS || 'unknown'}`);
               core.exportVariable('SCCACHE_GHA_RW_MODE', 'READ_WRITE');
             }
-            core.exportVariable('RUSTC_WRAPPER', 'sccache');
+            core.exportVariable('RUSTC_WRAPPER', process.env.CI_SCCACHE_BIN || 'sccache');
             core.info(`sccache GHA backend: ${gha ? 'enabled' : 'disabled (cache credentials absent)'}`);
 
       - name: Verify sccache environment
@@ -155,8 +230,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          command -v sccache
-          sccache --version
+          command -v "$RUSTC_WRAPPER"
+          "$RUSTC_WRAPPER" --version
           echo "RUSTC_WRAPPER=$RUSTC_WRAPPER"
           echo "SCCACHE_GHA_ENABLED=$SCCACHE_GHA_ENABLED"
           echo "SCCACHE_GHA_VERSION=${SCCACHE_GHA_VERSION:-not configured}"
@@ -177,9 +252,7 @@ jobs:
         shell: bash
         env:
           MISE_ENABLE_TOOLS: node
-        run: |
-          mise install --locked node
-          mise run test-ci-inputs
+        run: mise run test-ci-inputs
 
       - name: Check formatting (mise run fmt-check)
         if: matrix.os == 'ubuntu-latest'
@@ -424,7 +497,7 @@ jobs:
       - name: sccache statistics
         if: always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && vars.CI_SCCACHE_DISABLE != '1'
         shell: bash
-        run: sccache --show-stats || true
+        run: '"$RUSTC_WRAPPER" --show-stats || true'
 
       - name: Record lane evidence
         if: always()
@@ -487,17 +560,20 @@ jobs:
           expected-sha: ${{ inputs.expected_sha }}
           expected-case-insensitive: 'true'
 
-      - name: Set up mise
-        uses: jdx/mise-action@v5.2.0
+      - name: Set up the locked CI tools
+        uses: jdx/mise-action@9b200bcecbfd6303e69a4a261b2e09e3757440a7 # v5.2.0
         with:
-          install: false
+          version: 2026.12.13
+          working_directory: .
+          install: true
+          install_args: --locked rust prek git-lfs actionlint node
+          cache: true
           cache_save: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
-
-      - name: Restore CI-required tools from mise.lock
-        shell: bash
-        run: |
-          mise trust
-          mise install --locked rust prek git-lfs actionlint node
+          cache_save_post: false
+          github_token: ''
+          persist_github_token: false
+          cache_key_prefix: synvelis-mise-full-v1
+          cache_max_age_days: 0
 
       - name: Resolve ruviform dep access
         id: dep-access
@@ -671,17 +747,20 @@ jobs:
           expected-sha: ${{ inputs.expected_sha }}
           expected-case-insensitive: 'true'
 
-      - name: Set up mise
-        uses: jdx/mise-action@v5.2.0
+      - name: Set up the locked CI tools
+        uses: jdx/mise-action@9b200bcecbfd6303e69a4a261b2e09e3757440a7 # v5.2.0
         with:
-          install: false
+          version: 2026.12.13
+          working_directory: .
+          install: true
+          install_args: --locked rust git-lfs
+          cache: true
           cache_save: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
-
-      - name: Restore CI-required tools from mise.lock
-        shell: bash
-        run: |
-          mise trust
-          mise install --locked rust git-lfs
+          cache_save_post: false
+          github_token: ''
+          persist_github_token: false
+          cache_key_prefix: synvelis-mise-full-v1
+          cache_max_age_days: 0
 
       - name: Resolve ruviform dep access
         id: dep-access
@@ -770,17 +849,20 @@ jobs:
           expected-sha: ${{ inputs.expected_sha }}
           expected-case-insensitive: 'true'
 
-      - name: Set up mise
-        uses: jdx/mise-action@v5.2.0
+      - name: Set up the locked CI tools
+        uses: jdx/mise-action@9b200bcecbfd6303e69a4a261b2e09e3757440a7 # v5.2.0
         with:
-          install: false
+          version: 2026.12.13
+          working_directory: .
+          install: true
+          install_args: --locked rust git-lfs
+          cache: true
           cache_save: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
-
-      - name: Restore CI-required tools from mise.lock
-        shell: bash
-        run: |
-          mise trust
-          mise install --locked rust git-lfs
+          cache_save_post: false
+          github_token: ''
+          persist_github_token: false
+          cache_key_prefix: synvelis-mise-full-v1
+          cache_max_age_days: 0
 
       - name: Resolve ruviform dep access
         id: dep-access
@@ -894,17 +976,20 @@ jobs:
           expected-sha: ${{ inputs.expected_sha }}
           expected-case-insensitive: 'true'
 
-      - name: Set up mise
-        uses: jdx/mise-action@v5.2.0
+      - name: Set up the locked CI tools
+        uses: jdx/mise-action@9b200bcecbfd6303e69a4a261b2e09e3757440a7 # v5.2.0
         with:
-          install: false
+          version: 2026.12.13
+          working_directory: .
+          install: true
+          install_args: --locked rust git-lfs
+          cache: true
           cache_save: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
-
-      - name: Restore CI-required tools from mise.lock
-        shell: bash
-        run: |
-          mise trust
-          mise install --locked rust git-lfs
+          cache_save_post: false
+          github_token: ''
+          persist_github_token: false
+          cache_key_prefix: synvelis-mise-full-v1
+          cache_max_age_days: 0
 
       - name: Resolve ruviform dep access
         id: dep-access
@@ -1012,17 +1097,20 @@ jobs:
           expected-sha: ${{ inputs.expected_sha }}
           expected-case-insensitive: 'true'
 
-      - name: Set up mise
-        uses: jdx/mise-action@v5.2.0
+      - name: Set up the locked CI tools
+        uses: jdx/mise-action@9b200bcecbfd6303e69a4a261b2e09e3757440a7 # v5.2.0
         with:
-          install: false
+          version: 2026.12.13
+          working_directory: .
+          install: true
+          install_args: --locked rust git-lfs node
+          cache: true
           cache_save: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
-
-      - name: Restore CI-required tools from mise.lock
-        shell: bash
-        run: |
-          mise trust
-          mise install --locked rust git-lfs node
+          cache_save_post: false
+          github_token: ''
+          persist_github_token: false
+          cache_key_prefix: synvelis-mise-full-v1
+          cache_max_age_days: 0
 
       - name: Resolve ruviform dep access
         id: dep-access
@@ -1088,17 +1176,20 @@ jobs:
           expected-sha: ${{ inputs.expected_sha }}
           expected-case-insensitive: 'true'
 
-      - name: Set up mise
-        uses: jdx/mise-action@v5.2.0
+      - name: Set up the locked CI tools
+        uses: jdx/mise-action@9b200bcecbfd6303e69a4a261b2e09e3757440a7 # v5.2.0
         with:
-          install: false
+          version: 2026.12.13
+          working_directory: .
+          install: true
+          install_args: --locked rust git-lfs
+          cache: true
           cache_save: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
-
-      - name: Restore CI-required tools from mise.lock
-        shell: bash
-        run: |
-          mise trust
-          mise install --locked rust git-lfs
+          cache_save_post: false
+          github_token: ''
+          persist_github_token: false
+          cache_key_prefix: synvelis-mise-full-v1
+          cache_max_age_days: 0
 
       - name: Resolve ruviform dep access
         id: dep-access

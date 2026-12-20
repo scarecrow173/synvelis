@@ -42,16 +42,18 @@ jobs:
           ssh-key: ${{ secrets.CROSS_REPO_DEPLOY_KEY }}
           persist-credentials: false
 
-      - name: Set up mise
-        uses: jdx/mise-action@v5.2.0
+      - name: Set up the locked Node dispatcher
+        uses: jdx/mise-action@9b200bcecbfd6303e69a4a261b2e09e3757440a7 # v5.2.0
         with:
-          install: false
-          cache_save: ${{ github.ref == 'refs/heads/main' }}
-
-      - name: Restore node toolchain from mise.lock
-        run: |
-          mise trust
-          mise install --locked node
+          version: 2026.12.13
+          working_directory: .
+          install: true
+          install_args: --locked node
+          cache: false
+          cache_save: false
+          cache_save_post: false
+          github_token: ''
+          persist_github_token: false
 
       - name: Record shared CI implementation revision
         run: |

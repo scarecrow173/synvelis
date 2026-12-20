@@ -82,17 +82,18 @@ jobs:
           New-Item -ItemType Directory -Force -Path (Join-Path $env:SV115_CONSUMER_EVIDENCE_DIR 'run-metadata') | Out-Null
           [IO.File]::WriteAllText((Join-Path $env:SV115_CLEANUP_EVIDENCE_DIR 'cleanup-pending.txt'), "cleanup has not run`n", [Text.UTF8Encoding]::new($false))
 
-      - name: Set up mise
-        uses: jdx/mise-action@v5.2.0
+      - name: Set up the locked acceptance tools
+        uses: jdx/mise-action@9b200bcecbfd6303e69a4a261b2e09e3757440a7 # v5.2.0
         with:
-          install: false
-          cache_save: ${{ github.ref == 'refs/heads/main' }}
-
-      - name: Restore CI-required tools from mise.lock
-        shell: bash
-        run: |
-          mise trust
-          mise install --locked rust git-lfs
+          version: 2026.12.13
+          working_directory: .
+          install: true
+          install_args: --locked rust git-lfs
+          cache: false
+          cache_save: false
+          cache_save_post: false
+          github_token: ''
+          persist_github_token: false
 
       - name: Resolve ruviform dep access
         id: dep-access
@@ -110,15 +111,29 @@ jobs:
           key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock') }}
           restore-keys: ${{ runner.os }}-cargo-
 
-      - name: Install locked local-only sccache for Windows compilation
+      - name: Set up the locked local-only Windows compiler cache tool
+        if: vars.CI_SCCACHE_DISABLE != '1'
+        env:
+          MISE_ENABLE_TOOLS: sccache
+        uses: jdx/mise-action@9b200bcecbfd6303e69a4a261b2e09e3757440a7 # v5.2.0
+        with:
+          version: 2026.12.13
+          working_directory: .
+          install: true
+          install_args: --locked sccache
+          cache: false
+          cache_save: false
+          cache_save_post: false
+          github_token: ''
+          persist_github_token: false
+
+      - name: Resolve locked local-only sccache for Windows compilation
         if: vars.CI_SCCACHE_DISABLE != '1'
         env:
           MISE_ENABLE_TOOLS: sccache
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          mise install --locked sccache
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $bin = (& mise which sccache).Trim()
           if ($LASTEXITCODE -ne 0 -or -not [IO.Path]::IsPathRooted($bin)) {
             throw 'Expected an absolute path to the locked sccache executable'
