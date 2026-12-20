@@ -1,14 +1,8 @@
-// Consumer-side contract test for the issue tracker and its reconcile mode.
-// Pins the workflow-level contract (shared pin / mode separation / guard /
-// entry triggers / unchanged daily + ci triggers) as structural
-// text assertions — no YAML parser dependency. The shared evaluator's own
-// judgement contract lives in Ruviform's ci/tracker tests (91 mock tests);
-// this suite only asserts that Synvelis invokes that implementation
-// correctly.
-//
+// Workflow boundary for the shared production tracker and its three triggers.
 // Run: mise run test-ci-tracker-entry
 
 import { test } from "node:test";
+import { CHECKOUT_STEP, FULL_CI_JOBS } from "./full-ci-proof.mjs";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -52,33 +46,12 @@ const workflowFiles = readdirSync(join(ROOT, ".github", "workflows")).filter(
   (f) => /\.ya?ml$/.test(f),
 );
 
-test("shared pin: both workflows pin ruviform checkout to eed590e", () => {
-  for (const [name, text] of [
-    ["daily-ci.yml", daily],
-    ["ci-issue-tracker.yml", tracker],
-  ]) {
-    const block = sharedCheckoutBlock(text);
-    assert.match(
-      block,
-      new RegExp(`ref:\\s*${SHARED_PIN}`),
-      `${name} must pin shared checkout to ${SHARED_PIN}`,
-    );
-    assert.match(
-      block,
-      new RegExp(`path:\\s*${SHARED_PATH.replaceAll("/", "\\/")}`),
-      `${name} must check shared impl out to ${SHARED_PATH}`,
-    );
-    assert.match(
-      block,
-      /ssh-key:\s*\$\{\{\s*secrets\.CROSS_REPO_DEPLOY_KEY\s*\}\}/,
-      `${name} must reuse CROSS_REPO_DEPLOY_KEY (no new secrets)`,
-    );
-    assert.match(
-      block,
-      /persist-credentials:\s*false/,
-      `${name} shared checkout must not persist credentials`,
-    );
-  }
+test("daily retains its pinned Ruviform checkout and credential boundary", () => {
+  const block = sharedCheckoutBlock(daily);
+  assert.ok(block.includes("ref: " + SHARED_PIN));
+  assert.ok(block.includes("path: " + SHARED_PATH));
+  assert.match(block, /ssh-key:\s*\$\{\{\s*secrets\.CROSS_REPO_DEPLOY_KEY\s*\}\}/);
+  assert.match(block, /persist-credentials:\s*false/);
 });
 
 test("shared pin: old 73d51d8 pin is gone from every workflow", () => {
@@ -108,65 +81,42 @@ test("one tracker: exact writer job, shared concurrency, and dispatch guard", ()
   assert.ok(tracker.includes("concurrency:\n  group: " + CONCURRENCY_GROUP +
     "\n  cancel-in-progress: false\n"));
   const jobs = tracker.split("\njobs:\n")[1] ?? "";
-  assert.deepEqual([...jobs.matchAll(/^  ([\w-]+):/gm)].map((m) => m[1]), ["track", "shared-read-only"]);
-  const [writer, shadow] = jobs.split("\n  shared-read-only:\n");
-  assert.match(writer, /^    permissions:\n      contents: read\n      actions: read\n      issues: write\n    steps:/m);
-  assert.match(shadow, /^    permissions:\n      actions: read\n      issues: read\n    steps:/m);
-  assert.match(shadow, /^        uses: scarecrow173\/actions\/actions\/track-ci@[0-9a-f]{40}$/m);
-  assert.match(shadow, /^          dry-run: 'true'$/m);
-  assert.doesNotMatch(shadow, /secrets\./);
+  assert.deepEqual([...jobs.matchAll(/^  ([\w-]+):/gm)].map(m => m[1]), ["track"]);
   const guard = jobs.match(/    if: >-\n([\s\S]+?)\n    runs-on: ubuntu-latest\n    timeout-minutes: 15\n/);
   assert.ok(guard, "track job must gate each trigger before it gets write permissions");
   assert.equal(guard[1].trim().replace(/\s+/g, " "),
     "(github.event_name == 'workflow_run' && github.event.workflow_run.name == 'ci' && github.event.workflow_run.head_branch == 'main') || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))");
 });
 
-test("one tracker: exact write-job permissions and trusted checkout", () => {
+test("one shared action owns all writes and consumes trusted configuration", () => {
   assert.match(tracker, /^permissions: \{\}$/m);
   assert.match(tracker, /^    permissions:\n      contents: read\n      actions: read\n      issues: write\n    steps:/m);
-  assert.doesNotMatch(tracker, /secrets\.(?!GITHUB_TOKEN\b|CROSS_REPO_DEPLOY_KEY\b)[A-Z_]+/);
-  const own = tracker.match(/- name: Checkout trusted default-branch repository\n([\s\S]+?)\n      - name:/);
-  assert.ok(own, "tracker must check out trusted default-branch code");
-  assert.match(own[1], /ref: \$\{\{ github\.event_name == 'workflow_run' && github\.sha \|\| github\.event\.repository\.default_branch \|\| 'main' \}\}/);
-  assert.match(own[1], /persist-credentials: false/);
+  assert.deepEqual([...tracker.matchAll(/^        uses: (.+)$/gm)].map(m => m[1]), [
+    "scarecrow173/actions/actions/track-ci@a4095aaad315b56347d6843be5e82d00d9d62a8f",
+    "actions/upload-artifact@v4",
+  ]);
+  assert.doesNotMatch(tracker, /secrets\.|tools\/full-ci-entry|github\.event_path/);
+  const step = tracker.split("      - name: Track Full CI failures\n")[1]?.split("      - name:")[0];
+  assert.ok(step);
+  assert.doesNotMatch(step, /^        (if|continue-on-error):/m);
+  assert.match(step, /^          workflow-name: ci\n          issue-subject: Full CI\n          issue-label: ci-failure\n          dry-run: 'false'\n          history-policy: '\{"frontier":"proof"\}'$/m);
+  const profile = JSON.parse(step.match(/^          profile: >-\n            (.+)$/m)[1]);
+  assert.equal(profile.workflowFile, "ci.yml");
+  assert.equal(profile.checkoutStep, CHECKOUT_STEP);
+  assert.deepEqual(profile.requiredJobs, FULL_CI_JOBS);
+  const [current, summary, evidence] = profile.generations.eras;
+  assert.deepEqual([current.id, summary.id, evidence.id], ["current", "summary", "evidence"]);
+  assert.deepEqual(current.requiredJobs, FULL_CI_JOBS);
+  assert.equal(current.coverOnly ?? false, false);
+  assert.equal(summary.coverOnly, true);
+  assert.equal(evidence.coverOnly, true);
 });
 
-test("one tracker: mutually exclusive modes, exact arguments and secrets", () => {
-  const eventStep = tracker.match(/- name: Evaluate completed run and update failure issue\n([\s\S]+?)\n\n      - name:/);
-  const reconcileStep = tracker.match(/- name: Reconcile authoritative run history and update failure issue\n([\s\S]+?)\n\n      - name:/);
-  assert.equal(eventStep?.[1], [
-    "        if: github.event_name == 'workflow_run'",
-    "        env:",
-    "          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}",
-    "          TRACKER_EVENT_PATH: ${{ github.event_path }}",
-    "        run: mise exec -- node tools/full-ci-entry.mjs tracker --report ci-issue-tracker-report.json",
-  ].join("\n"));
-  assert.equal(reconcileStep?.[1], [
-    "        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'",
-    "        env:",
-    "          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}",
-    "        run: mise exec -- node tools/full-ci-entry.mjs tracker --reconcile --report ci-issue-tracker-report.json",
-  ].join("\n"));
-  assert.equal((tracker.match(/tools\/full-ci-entry\.mjs tracker /g) ?? []).length, 2);
-  assert.equal((tracker.match(/TRACKER_EVENT_PATH:/g) ?? []).length, 1);
-});
-
-test("one tracker: self-test both evaluators before either issue-writing step", () => {
-  const run = tracker.indexOf("run: mise exec -- node tools/full-ci-entry.mjs tracker");
-  for (const testStep of [
-    "run: mise exec -- node --test .ci-shared/ruviform/ci/tracker/",
-    "run: mise exec -- node --test tools/full-ci-entry.test.mjs",
-  ]) {
-    const selfTest = tracker.indexOf(testStep);
-    assert.ok(selfTest !== -1 && selfTest < run);
-  }
-  assert.match(tracker, /git -C \.ci-shared\/ruviform rev-parse HEAD/);
-});
-
-test("one tracker: distinguish event and reconcile report artifacts", () => {
-  assert.match(tracker, /if: always\(\)\n\s+uses: actions\/upload-artifact@v4\n/);
-  assert.match(tracker, /name: \$\{\{ github\.event_name == 'workflow_run' && 'ci-issue-tracker' \|\| 'ci-issue-tracker-reconcile' \}\}-report-attempt-\$\{\{ github\.run_attempt \}\}/);
-  assert.match(tracker, /path: ci-issue-tracker-report\.json/);
+test("one tracker: preserve both artifact names and shared report bytes", () => {
+  assert.ok(tracker.includes("REPORT_PATH: ${{ steps.shared-tracker.outputs.report-path }}"));
+  assert.ok(tracker.includes('cp -- "$REPORT_PATH" ci-issue-tracker-report.json'));
+  assert.ok(tracker.includes("name: ${{ github.event_name == 'workflow_run' && 'ci-issue-tracker' || 'ci-issue-tracker-reconcile' }}-report-attempt-${{ github.run_attempt }}"));
+  assert.match(tracker, /^          path: ci-issue-tracker-report\.json\n          if-no-files-found: error$/m);
 });
 
 test("daily entry unchanged: no tracker responsibilities mixed in", () => {
@@ -255,13 +205,9 @@ test("ci.yml keeps every actual job without aggregators; each checkout is verifi
   assert.doesNotMatch(ci, /tools\/ci-evidence\.mjs|mise run (?:ci-evidence-gate|test-ci-evidence)/);
 });
 
-test("all three management modes invoke the proven CI adapter", () => {
+test("daily still validates and invokes its local Full CI adapter", () => {
   assert.match(daily, /node tools\/full-ci-entry\.mjs daily --report daily-ci-report\.json/);
-  assert.match(tracker, /node tools\/full-ci-entry\.mjs tracker --report ci-issue-tracker-report\.json/);
-  assert.match(tracker, /node tools\/full-ci-entry\.mjs tracker --reconcile --report/);
-  for (const workflow of [daily, tracker]) {
-    assert.match(workflow, /node --test tools\/full-ci-entry\.test\.mjs/);
-  }
+  assert.match(daily, /node --test tools\/full-ci-entry\.test\.mjs/);
 });
 
 test("mise task entry point exists", () => {
