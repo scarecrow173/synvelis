@@ -733,6 +733,58 @@ fn exact_param_value(actual: f64, expected: f64) -> bool {
     actual.to_bits() == expected.to_bits()
 }
 
+fn param_flags_label(flags: ParamFlags) -> String {
+    const NAMED_FLAGS: [(ParamFlags, &str); 6] = [
+        (ParamFlags::READONLY, "READONLY"),
+        (ParamFlags::AUTOMATABLE, "AUTOMATABLE"),
+        (ParamFlags::MODULATABLE, "MODULATABLE"),
+        (ParamFlags::STEPPED, "STEPPED"),
+        (ParamFlags::HIDDEN, "HIDDEN"),
+        (ParamFlags::BYPASS, "BYPASS"),
+    ];
+    let parts = NAMED_FLAGS
+        .into_iter()
+        .filter_map(|(flag, name)| flags.contains(flag).then_some(name))
+        .collect::<Vec<_>>();
+    if parts.is_empty() {
+        "NONE".to_owned()
+    } else {
+        parts.join("|")
+    }
+}
+
+fn current_params(node: &NodeBinding) -> &[ParamInfoOwned] {
+    let Some(ParameterEnumerationStatus::Current(snapshot)) = node.dispatch.parameter_status()
+    else {
+        panic!("fixture snapshot must be current");
+    };
+    snapshot.params()
+}
+
+fn observed_param_flags(node: &NodeBinding, param_id: u32) -> ParamFlags {
+    current_params(node)
+        .iter()
+        .find(|param| param.id == ParamId(param_id))
+        .unwrap_or_else(|| panic!("host snapshot must contain param {param_id}"))
+        .flags
+}
+
+fn host_snapshot_params(node: &NodeBinding) -> Vec<serde_json::Value> {
+    current_params(node)
+        .iter()
+        .map(|param| {
+            json!({
+                "id": param.id.0,
+                "name": param.name.as_str(),
+                "flags": param_flags_label(param.flags),
+                "min_value": param.min_value,
+                "max_value": param.max_value,
+                "default_value": param.default_value,
+            })
+        })
+        .collect()
+}
+
 fn observed_lineage_case(node: &mut NodeBinding) -> serde_json::Value {
     let Some(ParameterEnumerationStatus::Current(snapshot)) = node.dispatch.parameter_status()
     else {
@@ -830,6 +882,7 @@ fn readonly_capability_case(
     ));
     assert_eq!(node_a.dispatch.last_plan_generation(), None);
     assert!(node_a.session.binding(ids.target_readonly).is_none());
+    let fixture_flags = param_flags_label(observed_param_flags(node_a, READONLY_PARAM_ID));
     case(
         "readonly_capability",
         "param_readonly",
@@ -840,7 +893,7 @@ fn readonly_capability_case(
         &json!({
             "readonly_param_id": READONLY_PARAM_ID,
             "fixture_param_name": "ReadOnlyMeter",
-            "fixture_flags": "READONLY",
+            "fixture_flags": fixture_flags,
             "means": "bind",
             "cause_token": "param_readonly",
             "plan_staging": false,
@@ -1264,6 +1317,7 @@ fn matrix_result_json(
         .iter()
         .filter(|case| case["result"] == "Unsupported")
         .count();
+    let host_params = host_snapshot_params(input.node_a);
     json!({
         "schema": "pc-c4-l1-typed-rejects/v1",
         "format": probe.format,
@@ -1284,10 +1338,7 @@ fn matrix_result_json(
             "initial_generation": 1,
             "initial_revision": 1,
             "same_layout_rescan": input.node_a.scan,
-            "params": [
-                {"id": 0, "name": "Gain", "flags": "AUTOMATABLE", "min_value": 0.0, "max_value": 2.0, "default_value": 1.0},
-                {"id": READONLY_PARAM_ID, "name": "ReadOnlyMeter", "flags": "READONLY", "min_value": 0.0, "max_value": 1.0, "default_value": 1.0},
-            ],
+            "params": host_params,
             "missing_param_id": MISSING_PARAM_ID,
             "missing_param_in_catalog": false,
         },

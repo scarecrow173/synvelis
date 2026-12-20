@@ -10,10 +10,10 @@
 //! - Reinserted entries project honestly (`running`/`commit-pending`/
 //!   `pending_commit`, no runtime job) until the reconcile lands the
 //!   terminal; they never fake a queued/running worker.
-//! - A `commit-pending` entry whose manifest cannot prove the intent
-//!   (missing, unreadable, foreign `import_id`, unknown format, or
-//!   pre-`Published`) keeps the sv643 `recoverable` degrade — no
-//!   receipt is fabricated.
+//! - A `commit-pending` entry whose manifest cannot strictly prove the
+//!   intent (missing, unreadable, foreign `import_id`, unknown format,
+//!   unknown field, or pre-`Published`) degrades to `failed{interrupted}` —
+//!   no receipt or resumability is fabricated.
 //! - A recorded `import.cancel` restores on the reinserted job; the
 //!   owed commit still replays, identical to a live parked commit.
 //!
@@ -234,10 +234,10 @@ fn pending_commit_stale_revision_lands_typed_terminal() {
 }
 
 #[test]
-fn pending_commit_without_manifest_degrades_recoverable() {
+fn pending_commit_without_manifest_degrades_failed() {
     // The sidecar claims `commit-pending` but the durable manifest is
-    // gone — the intent can no longer be proven, so the entry keeps
-    // the sv643 `recoverable` degrade rather than inventing a replay.
+    // gone — the intent can no longer be proven, so the entry fails as
+    // interrupted rather than inventing a replay or resumability.
     let gate = Gate::new();
     let (mut app, dir) = app_with_import_gate(
         "sv646-missing",
@@ -260,10 +260,10 @@ fn pending_commit_without_manifest_degrades_recoverable() {
     let restored = job(&mut app2, &import_key(23)).expect("restored ledger entry");
     assert_eq!(restored["state"], "done");
     assert_eq!(restored["pending_commit"], false);
-    assert_eq!(restored["terminal"]["kind"], "recoverable");
+    assert_eq!(restored["terminal"]["kind"], "failed");
     assert_eq!(restored["terminal"]["reason"], "interrupted");
-    assert_eq!(restored["terminal"]["stage"], "commit-pending");
-    // Nothing was applied — no fabricated receipt.
+    assert!(restored["terminal"].get("stage").is_none());
+    // Nothing was applied — no fabricated receipt or resumability.
     let imports = app2
         .op_library_imports(&json!({}))
         .expect("syn.library.imports");
@@ -280,9 +280,9 @@ fn pending_commit_without_manifest_degrades_recoverable() {
 }
 
 #[test]
-fn pending_commit_unreadable_manifest_degrades_recoverable() {
-    // A torn/corrupt manifest cannot prove the intent — same degrade
-    // as the missing manifest (fail-closed, never a misread replay).
+fn pending_commit_unreadable_manifest_degrades_failed() {
+    // A torn/corrupt manifest cannot prove the intent — same fail-closed
+    // terminal as the missing manifest, never a misread replay.
     let gate = Gate::new();
     let (mut app, dir) = app_with_import_gate(
         "sv646-corrupt",
@@ -307,8 +307,58 @@ fn pending_commit_unreadable_manifest_degrades_recoverable() {
     app2.project_open(&proj.to_string_lossy())
         .expect("project_open");
     let restored = job(&mut app2, &import_key(24)).expect("restored ledger entry");
-    assert_eq!(restored["terminal"]["kind"], "recoverable");
-    assert_eq!(restored["terminal"]["stage"], "commit-pending");
+    assert_eq!(restored["terminal"]["kind"], "failed");
+    assert_eq!(restored["terminal"]["reason"], "interrupted");
+    assert!(restored["terminal"].get("stage").is_none());
+
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&proj);
+}
+
+#[test]
+fn pending_commit_pre_published_manifest_degrades_failed() {
+    // The sidecar's `pending_commit` is only a claim. A strictly valid
+    // manifest that never reached `Published` contradicts that claim, so
+    // the entry must fail closed rather than become a resumable verify/
+    // materialize job that skips the owed-commit proof.
+    let gate = Gate::new();
+    let (mut app, dir) = app_with_import_gate(
+        "sv646-pre-published",
+        gate.clone(),
+        vec![FakeProvider::new(1, true, true, true)],
+    );
+    let proj = project_dir("pre-published");
+    app.project_new(&proj.to_string_lossy(), Some("p"))
+        .expect("project_new");
+    submit_and_park(&mut app, &dir, &gate, 26);
+    app.project_save().expect("project_save");
+    drop(app);
+
+    let manifest_path = dir
+        .join("staging")
+        .join(format!("import-{:032x}", 26))
+        .join("import-manifest.json");
+    let mut manifest: Value =
+        serde_json::from_slice(&std::fs::read(&manifest_path).expect("read manifest"))
+            .expect("parse manifest");
+    manifest["stage"] = json!("verified");
+    let object = manifest.as_object_mut().expect("manifest object");
+    object.remove("materialized");
+    object.remove("durability");
+    object.remove("directory_sync");
+    std::fs::write(
+        &manifest_path,
+        serde_json::to_vec_pretty(&manifest).unwrap(),
+    )
+    .expect("write pre-published manifest");
+
+    let mut app2 = reopen_import_app(&dir);
+    app2.project_open(&proj.to_string_lossy())
+        .expect("project_open");
+    let restored = job(&mut app2, &import_key(26)).expect("restored ledger entry");
+    assert_eq!(restored["terminal"]["kind"], "failed");
+    assert_eq!(restored["terminal"]["reason"], "interrupted");
+    assert!(restored["terminal"].get("stage").is_none());
 
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&proj);

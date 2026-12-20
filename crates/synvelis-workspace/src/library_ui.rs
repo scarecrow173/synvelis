@@ -42,11 +42,11 @@ use synvelis_library::{
     AssetObservation, AssetProvider, Availability, BlobPublisher, BrowseEntry, BrowsePage,
     BrowseRequest, BrowseScope, CacheError, CatalogFetchMode, CatalogGeneration, Coverage,
     CredentialResolver, EntryFacts, EntryKind, FilterSpec, ImportError, ImportIntent,
-    ImportManifest, ImportOutcome, ImportStage, ImportStore, ImportTarget, LibraryCache,
-    ObservedAt, OpaqueLocator, OpaquePageCursor, PinnedAssetRef, PreviewPlan, PrincipalId,
-    ProjectBlobStore, ProvenanceRecord, ProviderCapabilities, ProviderContext, ProviderError,
-    ProviderErrorKind, ProviderId, ProviderKind, ProviderRegistry, RemoteAssetRef, SearchQuery,
-    SortSpec, import_verified, rebase_import,
+    ImportManifest, ImportOutcome, ImportRecoveryError, ImportStage, ImportStore, ImportTarget,
+    LibraryCache, ObservedAt, OpaqueLocator, OpaquePageCursor, PinnedAssetRef, PreviewPlan,
+    PrincipalId, ProjectBlobStore, ProvenanceRecord, ProviderCapabilities, ProviderContext,
+    ProviderError, ProviderErrorKind, ProviderId, ProviderKind, ProviderRegistry, RemoteAssetRef,
+    SearchQuery, SortSpec, import_verified, read_import_recovery, rebase_import,
 };
 use synvelis_project::{ClipId, ImportId, ProjectController, ProjectRevision};
 
@@ -670,9 +670,17 @@ pub enum LibraryAction {
         /// New expected project revision.
         expected_project_revision: u64,
     },
-    /// Retry the last failed/stale import intent.
+    /// Retry a failed/stale/recoverable import intent. `import_id` is
+    /// optional for backwards compatibility: absent means the view's
+    /// pending intent; present means adopt the validated durable
+    /// manifest for exactly that import after restart/provider switching.
     #[serde(rename = "import.retry")]
-    ImportRetry {},
+    ImportRetry {
+        /// Optional explicit import id — u64 raw or tagged
+        /// `"import-<32hex>"`.
+        #[serde(default)]
+        import_id: Option<serde_json::Value>,
+    },
     /// Dismiss the current import surface state.
     #[serde(rename = "import.dismiss")]
     ImportDismiss {},
@@ -879,7 +887,9 @@ impl LibraryViewModel {
                 import_id,
                 expected_project_revision,
             } => self.import_rebase(import_id, *expected_project_revision, ports, controller),
-            LibraryAction::ImportRetry {} => self.import_retry(ports, controller),
+            LibraryAction::ImportRetry { import_id } => {
+                self.import_retry(import_id.as_ref(), ports, controller);
+            }
             // Job cancel lives in the app-owned ledger (`LibraryViews
             // ::jobs`) — the op layer resolves the target and raises
             // the entry's cooperative token; the ledger terminal then
@@ -913,6 +923,14 @@ impl LibraryViewModel {
                 format!("stored provider id malformed: {e}"),
             ));
         })?;
+        self.provider_for(id)
+    }
+
+    /// Resolves a provider by the authoritative id carried in a pin or
+    /// selected state. Recovery intentionally uses the pin's provider,
+    /// never whatever provider happens to be selected after restart.
+    fn provider_for(&mut self, id: ProviderId) -> Result<Arc<dyn AssetProvider>, ()> {
+        let tagged = id.to_tagged();
         self.registry.get(&id).ok_or_else(|| {
             self.state.fault = Some(LibraryFault::new(
                 LibraryReason::UnknownProvider,
@@ -1662,7 +1680,7 @@ impl LibraryViewModel {
         // Record the pending intent before the call so a StaleRevision
         // failure still knows the digest it was rebased from.
         self.pending_import = Some((pin.clone(), intent.clone()));
-        self.run_import(ports, controller, &pin, &intent, &cx);
+        self.run_import(ports, controller, &provider, &intent, &cx);
     }
 
     fn decode_target(wire: &ImportTargetWire) -> Result<ImportTarget, LibraryFault> {
@@ -1693,13 +1711,10 @@ impl LibraryViewModel {
         &mut self,
         ports: &LibraryImportPorts<'_>,
         controller: &mut ProjectController,
-        pin: &PinnedAssetRef,
+        provider: &Arc<dyn AssetProvider>,
         intent: &ImportIntent,
         cx: &ProviderContext,
     ) {
-        let Ok(provider) = self.provider() else {
-            return;
-        };
         match import_verified(
             provider.as_ref(),
             intent,
@@ -1710,7 +1725,7 @@ impl LibraryViewModel {
             cx,
         ) {
             Ok(outcome) => {
-                self.pending_import = Some((pin.clone(), intent.clone()));
+                self.pending_import = Some((intent.source.clone(), intent.clone()));
                 self.state.import = import_outcome_state(&outcome);
                 self.state.fault = None;
             }
@@ -1803,6 +1818,61 @@ impl LibraryViewModel {
         }
     }
 
+    /// Stable machine tag for a strict manifest recovery-read failure.
+    fn recovery_error_tag(e: &ImportRecoveryError) -> &'static str {
+        match e {
+            ImportRecoveryError::Missing { .. } => "manifest-missing",
+            ImportRecoveryError::Corrupt { .. } => "manifest-corrupt",
+            ImportRecoveryError::UnknownField { .. } => "manifest-unknown-field",
+            ImportRecoveryError::ForeignImportId { .. } => "manifest-foreign-id",
+            ImportRecoveryError::UnknownFormat { .. } => "manifest-unknown-format",
+            ImportRecoveryError::Io { .. } => "io",
+        }
+    }
+
+    /// Surfaces a strict recovery-read failure without fabricating a
+    /// receipt, mutating pending state, or falling back to another
+    /// provider/import.
+    fn import_recovery_failed(&mut self, e: &ImportRecoveryError) {
+        let tag = Self::recovery_error_tag(e);
+        let detail = e.to_string();
+        self.state.import = ImportUiState::Failed {
+            reason: tag.to_string(),
+            detail: detail.clone(),
+        };
+        let reason = match e {
+            ImportRecoveryError::Missing { .. } => LibraryReason::Missing,
+            ImportRecoveryError::Corrupt { .. }
+            | ImportRecoveryError::UnknownField { .. }
+            | ImportRecoveryError::ForeignImportId { .. }
+            | ImportRecoveryError::UnknownFormat { .. }
+            | ImportRecoveryError::Io { .. } => LibraryReason::Internal,
+        };
+        self.state.fault = Some(LibraryFault::new(reason, Some(tag.to_string()), detail));
+    }
+
+    /// Reads the durable manifest for exactly `import_id` and adopts the
+    /// intent it proves. The manifest pin is authoritative: adoption
+    /// never calls `pin`, never derives the provider from ambient
+    /// selection, and never starts a worker by itself.
+    fn adopt_recovery_intent(
+        &mut self,
+        import_id: ImportId,
+        ports: &LibraryImportPorts<'_>,
+    ) -> Result<ImportIntent, ()> {
+        match read_import_recovery(ports.store, import_id) {
+            Ok(recovery) => {
+                let intent = recovery.intent();
+                self.pending_import = Some((intent.source.clone(), intent.clone()));
+                Ok(intent)
+            }
+            Err(e) => {
+                self.import_recovery_failed(&e);
+                Err(())
+            }
+        }
+    }
+
     fn import_rebase(
         &mut self,
         import_id: &serde_json::Value,
@@ -1825,18 +1895,27 @@ impl LibraryViewModel {
                 return;
             }
         };
-        // Rebase only ever applies to the pending intent — rebasing
-        // a different manifest id would rewrite the store while
-        // `import.retry` still replays the pending one, leaving the
-        // surface reporting revisions that match nothing real.
-        let pending_id = self.pending_import.as_ref().map(|(_, i)| i.import_id);
-        if pending_id != Some(import_id) {
-            self.state.fault = Some(LibraryFault::new(
-                LibraryReason::Malformed,
-                None,
-                "import.rebase target does not match the pending import",
-            ));
-            return;
+        // A pending intent for a different id may not be silently
+        // replaced. With no pending intent (the normal restart case),
+        // adopt the exact validated manifest intent before rebasing it.
+        // An already-applied import cannot be rebased, so a failed
+        // rebase must not adopt it as a pending retry either.
+        let already_applied = controller.live().applied_imports.contains_key(&import_id);
+        match self.pending_import.as_ref().map(|(_, i)| i.import_id) {
+            Some(pending_id) if pending_id == import_id => {}
+            Some(_) => {
+                self.state.fault = Some(LibraryFault::new(
+                    LibraryReason::Malformed,
+                    None,
+                    "import.rebase target does not match the pending import",
+                ));
+                return;
+            }
+            None => {
+                if !already_applied && self.adopt_recovery_intent(import_id, ports).is_err() {
+                    return;
+                }
+            }
         }
         match rebase_import(
             ports.store,
@@ -1859,21 +1938,50 @@ impl LibraryViewModel {
 
     fn import_retry(
         &mut self,
+        import_id: Option<&serde_json::Value>,
         ports: Option<&LibraryImportPorts<'_>>,
         controller: Option<&mut ProjectController>,
     ) {
-        let (Some(ports), Some(controller), Some((pin, intent))) =
-            (ports, controller, self.pending_import.clone())
-        else {
+        let (Some(ports), Some(controller)) = (ports, controller) else {
             self.state.fault = Some(LibraryFault::new(
                 LibraryReason::Malformed,
                 None,
-                "import.retry requires a pending import intent and ports",
+                "import.retry requires import ports and a project controller",
             ));
             return;
         };
+        let intent = match import_id {
+            Some(raw) => {
+                let import_id = match Self::parse_import_id(raw) {
+                    Ok(id) => id,
+                    Err(f) => {
+                        self.state.fault = Some(f);
+                        return;
+                    }
+                };
+                match self.adopt_recovery_intent(import_id, ports) {
+                    Ok(intent) => intent,
+                    Err(()) => return,
+                }
+            }
+            None => {
+                if let Some((_, intent)) = self.pending_import.clone() {
+                    intent
+                } else {
+                    self.state.fault = Some(LibraryFault::new(
+                        LibraryReason::Malformed,
+                        None,
+                        "import.retry requires a pending import intent or explicit import_id",
+                    ));
+                    return;
+                }
+            }
+        };
+        let Ok(provider) = self.provider_for(intent.source.asset.provider) else {
+            return;
+        };
         let cx = self.context();
-        self.run_import(ports, controller, &pin, &intent, &cx);
+        self.run_import(ports, controller, &provider, &intent, &cx);
     }
 
     // ── job preparation (ALIB-05 async lane) ────────────────────────
@@ -2021,8 +2129,11 @@ impl LibraryViewModel {
         Ok((provider, intent))
     }
 
-    /// Resolves an `import.retry` into its job inputs — the recorded
-    /// pending intent is the replay; nothing is re-pinned.
+    /// Resolves an `import.retry` into its job inputs. An explicit
+    /// `import_id` adopts the validated durable manifest intent — the
+    /// restart/provider-switch recovery path; absent `import_id` keeps
+    /// the legacy pending-intent replay. Either way nothing is
+    /// re-pinned and the provider comes from `intent.source.asset.provider`.
     ///
     /// # Errors
     /// `Err(())` with the typed fault recorded on the state.
@@ -2030,16 +2141,38 @@ impl LibraryViewModel {
     pub fn prepare_import_retry(
         &mut self,
         job_key: &str,
+        import_id: Option<&serde_json::Value>,
+        ports: Option<&LibraryImportPorts<'_>>,
     ) -> Result<(Arc<dyn AssetProvider>, ImportIntent), ()> {
-        let Some((_, intent)) = self.pending_import.clone() else {
-            self.state.fault = Some(LibraryFault::new(
-                LibraryReason::Malformed,
-                None,
-                "import.retry requires a pending import intent",
-            ));
-            return Err(());
+        let intent = match import_id {
+            Some(raw) => {
+                let import_id = Self::parse_import_id(raw).map_err(|f| {
+                    self.state.fault = Some(f);
+                })?;
+                let Some(ports) = ports else {
+                    self.state.fault = Some(LibraryFault::new(
+                        LibraryReason::Malformed,
+                        None,
+                        "targeted import.retry requires import ports",
+                    ));
+                    return Err(());
+                };
+                self.adopt_recovery_intent(import_id, ports)?
+            }
+            None => {
+                if let Some((_, intent)) = self.pending_import.clone() {
+                    intent
+                } else {
+                    self.state.fault = Some(LibraryFault::new(
+                        LibraryReason::Malformed,
+                        None,
+                        "import.retry requires a pending import intent or explicit import_id",
+                    ));
+                    return Err(());
+                }
+            }
         };
-        let provider = self.provider()?;
+        let provider = self.provider_for(intent.source.asset.provider)?;
         self.state.import = ImportUiState::InFlight {
             job_key: job_key.to_string(),
             import_id: intent.import_id.to_tagged(),
@@ -3655,6 +3788,16 @@ impl LibraryJobLedger {
     #[must_use]
     pub fn import_key(id: ImportId) -> String {
         format!("import:{}", id.to_tagged())
+    }
+
+    /// Whether `key` is owned by a non-terminal job. Action gates use
+    /// this read-only form when they must reject overlap without
+    /// registering or mutating a job.
+    #[must_use]
+    pub fn is_in_flight(&self, key: &str) -> bool {
+        self.entries
+            .get(key)
+            .is_some_and(|e| e.state != LibraryJobState::Done)
     }
 
     /// The job-key a view's preview fetch registers under.

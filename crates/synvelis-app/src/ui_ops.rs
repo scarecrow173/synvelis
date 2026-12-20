@@ -6802,11 +6802,21 @@ impl SynvelisApp {
                         .into_iter()
                         .map(|j| (j.job_key.clone(), j))
                         .collect();
+                let live_revision = session.controller().live_revision().0;
                 let imports: Vec<Value> = manifest_rows
                     .into_iter()
                     .map(|row| {
                         let job_key =
                             synvelis_workspace::LibraryJobLedger::import_key(row.import_id);
+                        let job = ledger.get(&job_key);
+                        let job_in_flight = job
+                            .is_some_and(|j| j.state != synvelis_workspace::LibraryJobState::Done);
+                        let manifest_valid =
+                            synvelis_library::read_import_recovery(&import.store, row.import_id)
+                                .is_ok();
+                        let rebase_required = manifest_valid
+                            && !row.applied
+                            && row.expected_project_revision.0 != live_revision;
                         json!({
                             "import_id": row.import_id.to_tagged(),
                             "stage": row.stage,
@@ -6816,7 +6826,14 @@ impl SynvelisApp {
                             "applied": row.applied,
                             "publish_indeterminate": row.publish_indeterminate,
                             "job_key": job_key,
-                            "job": ledger.get(&job_key),
+                            "job": job,
+                            "recovery": {
+                                "manifest_valid": manifest_valid,
+                                "targeted_retry": manifest_valid && !job_in_flight,
+                                "targeted_rebase": manifest_valid && !row.applied && !job_in_flight,
+                                "rebase_required": rebase_required,
+                                "job_in_flight": job_in_flight,
+                            },
                         })
                     })
                     .collect();
@@ -7156,27 +7173,69 @@ impl SynvelisApp {
                             Err(_) => return Err(internal("library job ledger lock poisoned")),
                         }
                     }
-                    synvelis_workspace::LibraryAction::ImportRetry {} => {
+                    synvelis_workspace::LibraryAction::ImportRebase { import_id, .. } => {
+                        let in_flight = if let Ok(target) =
+                            synvelis_workspace::LibraryViewModel::parse_import_id(import_id)
+                        {
+                            let key = LibraryJobLedger::import_key(target);
+                            let live = match ledger.lock() {
+                                Ok(l) => l.is_in_flight(&key),
+                                Err(_) => {
+                                    return Err(internal("library job ledger lock poisoned"));
+                                }
+                            };
+                            Some((key, live))
+                        } else {
+                            None
+                        };
+                        if let Some((key, true)) = in_flight {
+                            LibraryActionEffect::Result(
+                                json!({"ok": true, "view_id": view_name, "job_key": key,
+                                       "status": "in-flight"}),
+                            )
+                        } else {
+                            model.apply(&action, ports.as_ref(), Some(session.controller_mut()));
+                            LibraryActionEffect::Result(json!({ "ok": true, "view_id": view_name }))
+                        }
+                    }
+                    synvelis_workspace::LibraryAction::ImportRetry { import_id } => {
                         let Some(services) = import else {
                             model.apply(&action, None, Some(session.controller_mut()));
                             return Ok(LibraryActionEffect::Result(
                                 json!({ "ok": true, "view_id": view_name }),
                             ));
                         };
-                        let Some(pending) = model.pending_import_id() else {
-                            model.apply(&action, ports.as_ref(), Some(session.controller_mut()));
-                            return Ok(LibraryActionEffect::Result(
-                                json!({ "ok": true, "view_id": view_name }),
-                            ));
+                        let target = if let Some(raw) = import_id.as_ref() {
+                            match synvelis_workspace::LibraryViewModel::parse_import_id(raw) {
+                                Ok(id) => id,
+                                Err(f) => {
+                                    model.set_fault(f);
+                                    return Ok(LibraryActionEffect::Result(
+                                        json!({ "ok": true, "view_id": view_name }),
+                                    ));
+                                }
+                            }
+                        } else {
+                            let Some(pending) = model.pending_import_id() else {
+                                model.apply(
+                                    &action,
+                                    ports.as_ref(),
+                                    Some(session.controller_mut()),
+                                );
+                                return Ok(LibraryActionEffect::Result(
+                                    json!({ "ok": true, "view_id": view_name }),
+                                ));
+                            };
+                            pending
                         };
-                        let key = LibraryJobLedger::import_key(pending);
+                        let key = LibraryJobLedger::import_key(target);
                         match ledger.lock().map(|mut l| {
                             (
                                 l.begin(
                                     key.clone(),
                                     LibraryJobKind::ImportRetry,
                                     inst,
-                                    Some(pending.to_tagged()),
+                                    Some(target.to_tagged()),
                                     None,
                                 ),
                                 l.alloc_band(session.controller().peek_raw_id()),
@@ -7190,7 +7249,11 @@ impl SynvelisApp {
                                 while session.controller().peek_raw_id() <= seed + JOB_ID_BAND {
                                     let _ = session.controller_mut().draw_raw_id();
                                 }
-                                if let Ok((provider, intent)) = model.prepare_import_retry(&key) {
+                                if let Ok((provider, intent)) = model.prepare_import_retry(
+                                    &key,
+                                    import_id.as_ref(),
+                                    ports.as_ref(),
+                                ) {
                                     if let Ok(mut l) = ledger.lock() {
                                         l.set_intent(&key, intent.clone());
                                     }
