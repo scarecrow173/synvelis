@@ -2,14 +2,14 @@
 // Run: mise run test-ci-tracker-entry
 
 import { test } from "node:test";
-import { CHECKOUT_STEP, FULL_CI_JOBS, V2_JOBS, V4_CHECKOUT_STEP, V4_DEP_STEPS, V4_JOBS } from "./full-ci-proof.mjs";
+import { CHECKOUT_STEP, FULL_CI_JOBS, V2_JOBS, V4_CHECKOUT_STEP, V4_DEP_STEPS, V4_JOBS, V5_CHECKOUT_STEP, V5_OBSERVED_JOB, V5_PACKED_STEPS, V5_REQUIRED_JOBS } from "./full-ci-proof.mjs";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const SHARED_PIN = "eed590e0a3837e61c943d9de1d3efcfd7df32cb0";
+const SHARED_PIN = "c49dd2dedb0d1952ce1321a547c1511ffdd9d39b";
 const OLD_PIN = "73d51d875e2876a75fb2077c471ea8d04478c082";
 const SHARED_PATH = ".ci-shared/ruviform";
 const CONCURRENCY_GROUP = "ci-issue-tracker-${{ github.repository }}";
@@ -92,8 +92,8 @@ test("one shared action owns all writes and consumes trusted configuration", () 
   assert.match(tracker, /^permissions: \{\}$/m);
   assert.match(tracker, /^    permissions:\n      contents: read\n      actions: read\n      issues: write\n    steps:/m);
   assert.deepEqual([...tracker.matchAll(/^        uses: (.+)$/gm)].map(m => m[1]), [
-    "scarecrow173/actions/actions/track-ci@a4095aaad315b56347d6843be5e82d00d9d62a8f",
-    "actions/upload-artifact@v4",
+    "scarecrow173/actions/actions/track-ci@5329c6c8ba7504f4b2f6ce01c34c67d065927859",
+    "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2",
   ]);
   assert.doesNotMatch(tracker, /secrets\.|tools\/full-ci-entry|github\.event_path/);
   const step = tracker.split("      - name: Track Full CI failures\n")[1]?.split("      - name:")[0];
@@ -106,6 +106,14 @@ test("one shared action owns all writes and consumes trusted configuration", () 
   // Shared proof starts from the job floor common to all close-authorizing layouts.
   // The selected or unmarked v3 era still requires every v3 job.
   assert.deepEqual(profile.requiredJobs, V4_JOBS);
+  assert.deepEqual(profile.observedCheckoutInventory, {
+    generation: "v5",
+    checkoutStep: V5_CHECKOUT_STEP,
+    requiredJobs: V5_REQUIRED_JOBS,
+    observedJob: V5_OBSERVED_JOB,
+    markers: Object.entries(V5_PACKED_STEPS).flatMap(([job, steps]) => steps.map(step => ({ job, step }))),
+  });
+  assert.doesNotMatch(ci, /Verify actual checkout SHA \(v5\)/, "v5 stays dormant until the packed producer is validated");
   const [v4, current, v2, summary, evidence] = profile.generations.eras;
   assert.deepEqual([v4.id, current.id, v2.id, summary.id, evidence.id], ["v4", "current", "v2", "summary", "evidence"]);
   assert.deepEqual(v4.requiredJobs, V4_JOBS);
@@ -271,6 +279,13 @@ test("ci.yml keeps every actual job without aggregators; each checkout is verifi
 test("daily still validates and invokes its local Full CI adapter", () => {
   assert.match(daily, /node tools\/full-ci-entry\.mjs daily --report daily-ci-report\.json/);
   assert.match(daily, /node --test tools\/full-ci-entry\.test\.mjs/);
+  const toolchain = daily.slice(daily.indexOf("- name: Set up the locked Node dispatcher"), daily.indexOf("- name: Checkout shared CI implementation"));
+  assert.match(toolchain, /uses: scarecrow173\/actions\/actions\/setup-ci-toolchain@eef6c516ba96260b43d04e9ddf339a047ac5e86e/);
+  assert.match(toolchain, /^          tools: node$/m);
+  assert.match(toolchain, /^          mise_version: '2026\.12\.13'$/m);
+  assert.match(toolchain, /^          cache_save: 'false'$/m);
+  assert.match(toolchain, /^          restore_cargo_cache: 'false'$/m);
+  assert.doesNotMatch(toolchain, /github_token|persist_github_token|deploy_key/);
 });
 
 test("mise task entry point exists", () => {

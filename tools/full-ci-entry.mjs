@@ -12,7 +12,7 @@ const needsProof = (raw) => raw?.status === "completed" && ["success", "failure"
 const attemptKey = (raw) => [raw.id, raw.run_attempt, raw.head_sha].join(":");
 const neutral = (raw) => ({ ...raw, conclusion: "neutral" });
 
-export function proofReader(repo, requestPage) {
+export function proofReader(repo, requestPage, { assessObservedLeg } = {}) {
   const observations = [];
   function identity(raw, branch) {
     if (raw.head_repository?.full_name !== repo || raw.head_repository.fork === true ||
@@ -23,8 +23,9 @@ export function proofReader(repo, requestPage) {
     return { id: raw.id, attempt: raw.run_attempt, sha: raw.head_sha, branch, conclusion: raw.conclusion };
   }
   const reason = (error) => String(error.message).split("\n")[0];
-  const observe = (raw, outcome, reasons) => observations.push({
+  const observe = (raw, outcome, reasons, observedJobs) => observations.push({
     id: raw.id, attempt: raw.run_attempt, sha: raw.head_sha, outcome, reasons,
+    ...(observedJobs ? { nativeConclusion: raw.conclusion, observedJobs } : {}),
   });
   return {
     observations,
@@ -33,11 +34,11 @@ export function proofReader(repo, requestPage) {
       try {
         if (!needsProof(raw)) throw new Error("Full CI row has no admissible proof conclusion");
         const run = identity(raw, branch);
-        verdict = assessFullCiRun(run, await readFullCiAttempt(requestPage, repo, run));
+        verdict = assessFullCiRun(run, await readFullCiAttempt(requestPage, repo, run), { assessObservedLeg });
       } catch (error) {
         verdict = { outcome: "unknown", reasons: [reason(error)], jobs: [] };
       }
-      observe(raw, verdict.outcome, verdict.reasons);
+      observe(raw, verdict.outcome, verdict.reasons, verdict.observedJobs);
       return verdict;
     },
     async failureJobs(raw, branch) {
@@ -57,7 +58,11 @@ export function proofReader(repo, requestPage) {
 }
 
 function normalize(raw, verdict) {
-  if (verdict.outcome === "verified") return raw;
+  if (verdict.outcome === "verified") {
+    // Only the explicit packed generation may carry a proven observed-only
+    // failure through the shared Daily/Tracker success vocabulary.
+    return verdict.generation === "v5" && raw.conclusion === "failure" ? { ...raw, conclusion: "success" } : raw;
+  }
   if (verdict.outcome === "failure") return { ...raw, conclusion: "failure" };
   if (verdict.outcome === "unknown") return { ...raw, conclusion: null };
   return neutral(raw);
@@ -101,7 +106,7 @@ function refOf(run) {
 // ran. Once a proven failure is reached, an older success cannot cover it.
 export async function runTracker(shared, { payload, client, scope, reconcile, proof }) {
   const initial = reconcile ? null : shared.classifyRun(payload, scope);
-  if (initial?.kind === "skip") return shared.run({ payload, client, scope, reconcile });
+  if (initial?.kind === "skip") return shared.run({ payload, client, scope, reconcile, proofSource: "validated-client" });
   const issues = await client.listOpenIssues(scope.label);
   const marked = shared.mergeMarkerStates(issues.filter((issue) => issue.pull_request == null)
     .map((issue) => shared.parseMarker(issue.body))
@@ -215,6 +220,7 @@ export async function runTracker(shared, { payload, client, scope, reconcile, pr
       // operational result. Retain ordering and scope but withhold its SHA.
       ? { ...row, head_sha: null } : safeRow(row));
   return shared.run({
+    proofSource: "validated-client",
     payload: initial?.run ? { ...payload, workflow_run: safeRow(originalEvent) } : payload,
     client: {
       ...client,
@@ -271,15 +277,27 @@ async function main(argv, env) {
     if (cfg.fixture || cfg.help || !cfg.token || !cfg.repo || cfg.workflow !== "ci.yml") {
       throw new Error("Daily workflow requires its configured ci.yml, repository and GitHub auth");
     }
-    const proof = proofReader(cfg.repo, apiReader(env));
+    const { assessObservedLeg } = await import("../.ci-shared/ruviform/ci/provenance/full-ci.mjs");
+    const proof = proofReader(cfg.repo, apiReader(env), { assessObservedLeg });
     const result = await shared.execute({
       ...cfg,
+      // The programmatic upstream interface prevents applying Ruviform's
+      // job inventory to already checked Synvelis run rows.
+      proofSource: "validated-client",
       client: dailyClient(shared, shared.createGitHubClient(cfg), cfg, proof),
       sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
       now: () => new Date().toISOString(),
     });
     for (const warning of result.warnings) console.log("::warning::" + warning);
-    writeReport({ ...result.report, fullCiProof: proof.observations }, shared.markdownSummary(result.report), {
+    const macObservations = proof.observations.flatMap(({ id, attempt, observedJobs }) =>
+      (observedJobs ?? []).map((job) => ({ id, attempt, ...job })));
+    for (const mac of macObservations.filter((job) => job.conclusion !== "success")) {
+      console.log(`::warning::Observed ${mac.name}: ${mac.conclusion} (run ${mac.id}a${mac.attempt}).`);
+    }
+    const macSummary = macObservations.length
+      ? "\n### macOS observed (non-blocking)\n" + macObservations.map((mac) =>
+        `- Run ${mac.id}a${mac.attempt} · ${mac.name}: ${mac.conclusion}`).join("\n") : "";
+    writeReport({ ...result.report, fullCiProof: proof.observations }, shared.markdownSummary(result.report) + macSummary, {
       path: cfg.reportPath, summaryPath: cfg.summaryPath,
     });
     return result.exitCode;

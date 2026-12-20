@@ -19,7 +19,6 @@ concurrency:
 
 env:
   MISE_ENV: ci
-  MISE_ENABLE_TOOLS: node
 
 jobs:
   decide:
@@ -30,7 +29,7 @@ jobs:
       actions: write
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -38,23 +37,18 @@ jobs:
         uses: scarecrow173/actions/actions/verify-checkout@5ba588fb775872704349a9bc9fa64fa353f0e487
 
       - name: Set up the locked Node dispatcher
-        uses: jdx/mise-action@9b200bcecbfd6303e69a4a261b2e09e3757440a7 # v5.2.0
+        uses: scarecrow173/actions/actions/setup-ci-toolchain@eef6c516ba96260b43d04e9ddf339a047ac5e86e
         with:
-          version: 2026.12.13
-          install: true
-          install_args: --locked node
-          cache: true
-          cache_key: mise-ci-v1-{{platform}}-{{version}}-${{ hashFiles('mise.toml', 'mise.lock', 'mise.ci.toml', 'mise.ci.lock') }}
-          cache_save: false
-          cache_save_post: false
-          github_token: ''
-          persist_github_token: false
+          tools: node
+          mise_version: '2026.12.13'
+          cache_save: 'false'
+          restore_cargo_cache: 'false'
 
       - name: Checkout shared CI implementation
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: scarecrow173/ruviform
-          ref: eed590e0a3837e61c943d9de1d3efcfd7df32cb0
+          ref: c49dd2dedb0d1952ce1321a547c1511ffdd9d39b
           path: .ci-shared/ruviform
           ssh-key: ${{ secrets.CROSS_REPO_DEPLOY_KEY }}
           persist-credentials: false
@@ -80,7 +74,7 @@ jobs:
 
       - name: Upload daily-ci report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: daily-ci-report-attempt-${{ github.run_attempt }}
           path: daily-ci-report.json

@@ -4,7 +4,7 @@ import { rmSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { mkdtempTestTmp } from "./test-tmp.mjs";
-import { assessFullCiRun, CHECKOUT_STEP, FULL_CI_JOBS, V2_JOBS, V4_CHECKOUT_STEP, V4_DEP_STEPS, V4_JOBS, readFullCiAttempt } from "./full-ci-proof.mjs";
+import { assessFullCiRun, CHECKOUT_STEP, FULL_CI_JOBS, V2_JOBS, V4_CHECKOUT_STEP, V4_DEP_STEPS, V4_JOBS, V5_CHECKOUT_STEP, V5_REQUIRED_JOBS, V5_OBSERVED_JOB, V5_PACKED_STEPS, readFullCiAttempt } from "./full-ci-proof.mjs";
 
 const sha = "a".repeat(40);
 const other = "b".repeat(40);
@@ -85,6 +85,92 @@ test("v4 partial rerun keeps the exact verified dependency evidence from its own
   };
   assert.equal(assessFullCiRun(rerun, await readFullCiAttempt(request(v4Rows()), repo, rerun)).outcome, "verified");
   assert.equal(assessFullCiRun(rerun, await readFullCiAttempt(request(rows()), repo, rerun)).outcome, "failure");
+});
+
+const v5Rows = (attempt = 1, mac = "success") =>
+  rows(attempt, mac == null ? V5_REQUIRED_JOBS : [...V5_REQUIRED_JOBS, V5_OBSERVED_JOB]).map((job) => {
+    const observed = job.name === V5_OBSERVED_JOB;
+    const name = job.name;
+    const steps = [{ ...step, name: V5_CHECKOUT_STEP }, ...(V5_PACKED_STEPS[name] ?? [])
+      .map((name, index) => ({ ...step, name, number: 3 + index }))];
+    return observed ? { ...job, conclusion: mac, steps: mac === "skipped" ? [] : steps } : { ...job, steps };
+  });
+
+// This is the upstream reader interface seam, not a substitute for its later
+// installed-package/Hosted equivalence check.
+function observeMac(jobs, { name, checkoutStep }) {
+  assert.equal(name, V5_OBSERVED_JOB);
+  assert.equal(checkoutStep, V5_CHECKOUT_STEP);
+  const mac = jobs.find((job) => job.name === name);
+  return { name, conclusion: mac?.conclusion ?? "missing", reportedConclusion: mac?.conclusion ?? null };
+}
+const evaluatePacked = (j, r = run) => assessFullCiRun(r, j, { assessObservedLeg: observeMac });
+
+test("packed v5 is dormant without the pinned observer and older Mac obligations stay required", () => {
+  assert.equal(V5_REQUIRED_JOBS.length, 5);
+  assert.equal(assessFullCiRun(run, v5Rows()).outcome, "unverified");
+  assert.equal(evaluatePacked(v5Rows()).outcome, "verified");
+  for (const old of [altered("verify-macos", { conclusion: "failure" }),
+    v4Rows().map((job) => job.name === "verify-macos" ? { ...job, conclusion: "failure" } : job)]) {
+    assert.equal(evaluatePacked(old).outcome, "failure");
+  }
+});
+
+test("packed required checkout, retained RT/native/GW10/MSRV checks and exact job set fail closed", () => {
+  const all = v5Rows();
+  for (const [name, expected] of Object.entries(V5_PACKED_STEPS)) {
+    for (const proof of [V5_CHECKOUT_STEP, ...expected]) {
+      for (const state of ["missing", "duplicate", "failure", "skipped"]) {
+        const mutation = all.map((job) => {
+          if (job.name !== name) return job;
+          const steps = job.steps.filter((s) => s.name !== proof);
+          const target = job.steps.find((s) => s.name === proof);
+          if (state === "duplicate") steps.push(target, target);
+          else if (state !== "missing") steps.push({ ...target, conclusion: state });
+          return { ...job, steps };
+        });
+        assert.equal(evaluatePacked(mutation).outcome, "failure", [name, proof, state].join(" / "));
+      }
+    }
+    assert.equal(evaluatePacked(all.filter((job) => job.name !== name)).outcome, "failure");
+  }
+  assert.equal(evaluatePacked([...all, { ...all[0], name: "unexpected" }]).outcome, "failure");
+  assert.equal(evaluatePacked([...all, { ...rows().at(-1), run_attempt: 2 }]).outcome, "failure");
+});
+
+test("only a concrete matching Mac-only failure explains a failure aggregate in the packed era", () => {
+  for (const mac of ["success", "failure", "timed_out", "cancelled", "skipped", null]) {
+    const success = evaluatePacked(v5Rows(1, mac));
+    assert.equal(success.outcome, "verified");
+    assert.equal(success.observedJobs[0].conclusion, mac ?? "missing");
+    const failed = evaluatePacked(v5Rows(1, mac), { ...run, conclusion: "failure" });
+    assert.equal(failed.outcome, ["failure", "timed_out"].includes(mac) ? "verified" : "unverified");
+    assert.equal(evaluatePacked(v5Rows(1, mac), { ...run, conclusion: "cancelled" }).outcome, "unverified");
+  }
+  assert.equal(evaluatePacked(v5Rows(1, "failure").map((job) => job.name === "msrv-verify"
+    ? { ...job, conclusion: "failure" } : job), { ...run, conclusion: "failure" }).outcome, "failure");
+  const inconsistent = assessFullCiRun({ ...run, conclusion: "failure" }, v5Rows(1, "cancelled"), {
+    assessObservedLeg() { return { name: V5_OBSERVED_JOB, conclusion: "failure", reportedConclusion: "failure" }; },
+  });
+  assert.equal(inconsistent.outcome, "unverified");
+});
+
+test("packed reruns consult earlier jobs for a truthful observer but never accept mixed generations", async () => {
+  const rerun = { ...run, attempt: 2 };
+  const exact = v5Rows(2, null);
+  const request = (earlier) => async (url) => {
+    if (url.endsWith("/42")) return currentRun(rerun);
+    const jobs = url.includes("/attempts/2/") ? exact : [...earlier, ...exact];
+    return { total_count: jobs.length, jobs };
+  };
+  const preserved = evaluatePacked(await readFullCiAttempt(request(v5Rows(1, "cancelled")), repo, rerun), rerun);
+  assert.equal(preserved.outcome, "verified");
+  assert.equal(preserved.observedJobs[0].conclusion, "cancelled");
+  const failureRerun = { ...rerun, conclusion: "failure" };
+  const priorObserverFailure = evaluatePacked([...v5Rows(1, "failure"), ...exact], failureRerun);
+  assert.equal(priorObserverFailure.outcome, "unverified");
+  const mixed = evaluatePacked(await readFullCiAttempt(request(v4Rows()), repo, rerun), rerun);
+  assert.equal(mixed.outcome, "failure");
 });
 
 test("current runs with all skip, missing lanes, or missing checkout proof never adopt an old profile", () => {

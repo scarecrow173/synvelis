@@ -2,6 +2,7 @@
 // so a partial rerun cannot combine different historical job contracts.
 export const CHECKOUT_STEP = "Verify actual checkout SHA (v3)";
 export const V4_CHECKOUT_STEP = "Verify actual checkout SHA (v4)";
+export const V5_CHECKOUT_STEP = "Verify actual checkout SHA (v5)";
 const V2_CHECKOUT_STEP = "Verify actual checkout SHA (v2)";
 const PREVIOUS_CHECKOUT_STEP = "Verify actual checkout SHA (v1)";
 export const V2_JOBS = Object.freeze([
@@ -21,6 +22,55 @@ export const V4_DEP_STEPS = Object.freeze([
   "Fetch deps with locked lockfile",
   "Single-SHA ruviform lockfile guard",
 ]);
+// Dormant until the packed workflow marks itself v5 and the shared
+// observer reader is pinned. Older generations still require their Mac jobs.
+export const V5_REQUIRED_JOBS = Object.freeze([
+  "verify (ubuntu-latest)", "verify (windows-latest)",
+  "gw10-verify (ubuntu-latest)", "gw10-verify (windows-latest)", "msrv-verify",
+]);
+export const V5_OBSERVED_JOB = "verify-macos";
+const V5_VERIFY_CHECKS = Object.freeze([
+  "Verify shared Ruviform dependency contract",
+  "Type-check workspace (mise run check-full)",
+  "Test workspace (mise run test-full)",
+  "Check synvelis-app native feature (mise run check-app-native)",
+  "Build synvelis-native bin (mise run build-app-native)",
+  "Check synvelis-app gpui-test feature (mise run check-app-gpui)",
+  "Require non-empty gpui-test scenario selection",
+  "Test synvelis-app gpui-test feature (mise run test-app-gpui)",
+  "Test synvelis-recording real-device headless (mise run test-recording-real-device-headless)",
+  "Assert Cargo.lock unchanged",
+  "Record lane evidence",
+]);
+const V5_GW10_CHECKS = Object.freeze([
+  "Verify shared Ruviform dependency contract",
+  "Run GW-10 evidence-gated harness (mise run gw10)",
+  "Record lane evidence",
+]);
+export const V5_PACKED_STEPS = Object.freeze({
+  "verify (ubuntu-latest)": Object.freeze([
+    ...V5_VERIFY_CHECKS,
+    "Fetch deps with locked lockfile",
+    "Check config files with prek",
+    "Lint workflows (mise run lint-actions)",
+    "Verify tracked inputs and Full CI proof",
+    "Check formatting (mise run fmt-check)",
+    "Lint workspace (mise run lint-full)",
+    "Install Linux audio/GPUI native dependencies",
+    "Lint synvelis-app native feature (mise run lint-app-native)",
+    "Lint synvelis-app gpui-test feature (mise run lint-app-gpui)",
+    "Require non-empty rt_ contract test selection",
+    "Run RT contract tests (mise run test-rt)",
+  ]),
+  "verify (windows-latest)": V5_VERIFY_CHECKS,
+  "gw10-verify (ubuntu-latest)": V5_GW10_CHECKS,
+  "gw10-verify (windows-latest)": V5_GW10_CHECKS,
+  "msrv-verify": Object.freeze([
+    "Verify shared Ruviform dependency contract",
+    "Test workspace under MSRV (mise run test-msrv)",
+    "Record lane evidence",
+  ]),
+});
 const EVIDENCE_JOBS = [...V2_JOBS, "evidence"];
 const SUMMARY_JOBS = [...EVIDENCE_JOBS, "ci-summary"];
 
@@ -31,10 +81,13 @@ function profile(jobs) {
   const v2 = hasStep(V2_CHECKOUT_STEP);
   const v3 = hasStep(CHECKOUT_STEP);
   const v4 = hasStep(V4_CHECKOUT_STEP);
+  const v5 = hasStep(V5_CHECKOUT_STEP);
   const summary = names.has("ci-summary");
   const evidence = names.has("evidence");
   if ((v3 && (v2 || v1 || summary || evidence)) || (v2 && (v1 || summary || evidence)) || (v1 && summary)) return "mixed";
   if (v4 && (v3 || v2 || v1 || summary || evidence)) return "mixed";
+  if (v5 && (v4 || v3 || v2 || v1 || summary || evidence)) return "mixed";
+  if (v5) return "v5";
   if (v4) return "v4";
   if (v3) return "current";
   if (v2) return "v2";
@@ -47,6 +100,7 @@ function profile(jobs) {
 }
 
 function requiredJobs(profile) {
+  if (profile === "v5") return V5_REQUIRED_JOBS;
   if (profile === "v4") return V4_JOBS;
   if (profile === "v2") return V2_JOBS;
   if (profile === "summary") return SUMMARY_JOBS;
@@ -121,7 +175,7 @@ export async function readFullCiAttempt(requestPage, repo, run, { allowPriorAtte
   if (!exact.length) throw new Error("Full CI attempt has no visible jobs");
   let result = exact;
   const exactProfile = profile(exact);
-  if (allowPriorAttempts && run.attempt > 1 && (exactProfile === "unmarked" ||
+  if (allowPriorAttempts && run.attempt > 1 && (exactProfile === "unmarked" || exactProfile === "v5" ||
       !requiredJobs(exactProfile).every((name) => exact.some((j) => j.name === name)))) {
     const all = await readJobs(requestPage, path + "/jobs?filter=all");
     verifyScope(all, run, false);
@@ -145,7 +199,7 @@ export async function readFullCiAttempt(requestPage, repo, run, { allowPriorAtte
 const stepFailed = (job) => job.steps.some((step) => ["failure", "timed_out"].includes(step?.conclusion));
 const negative = new Set(["failure", "skipped", "cancelled", "abandoned", "timed_out", "startup_failure", "action_required"]);
 
-export function assessFullCiRun(run, rows) {
+export function assessFullCiRun(run, rows, { assessObservedLeg } = {}) {
   const latest = new Map();
   for (const job of rows) {
     const prior = latest.get(job.name);
@@ -185,6 +239,23 @@ export function assessFullCiRun(run, rows) {
   }
   const reasons = [];
   const required = requiredJobs(era);
+  const observedJobs = [];
+  if (era === "v5") {
+    if (typeof assessObservedLeg !== "function") {
+      return result("unverified", ["packed Full CI needs the pinned observed-leg evidence reader"]);
+    }
+    const mac = assessObservedLeg(jobs, { name: V5_OBSERVED_JOB, checkoutStep: V5_CHECKOUT_STEP });
+    const terminals = new Set(["success", "failure", "timed_out", "cancelled", "skipped", "abandoned",
+      "startup_failure", "action_required", "missing", "unverified"]);
+    if (mac?.name !== V5_OBSERVED_JOB || !terminals.has(mac.conclusion)) {
+      return result("unverified", ["packed Full CI has malformed observed-leg evidence"]);
+    }
+    observedJobs.push(mac);
+  }
+  const withObserved = (outcome, details) => era === "v5"
+    ? { ...result(outcome, details), generation: era, observedJobs }
+    : result(outcome, details);
+
   for (const name of required) {
     const job = latest.get(name);
     if (job == null) {
@@ -195,9 +266,14 @@ export function assessFullCiRun(run, rows) {
       reasons.push(name + ": " + (job.conclusion === "success" ? "step failure" : job.conclusion));
       continue;
     }
-    const checkoutStep = era === "v4" ? V4_CHECKOUT_STEP : era === "v2" ? V2_CHECKOUT_STEP : CHECKOUT_STEP;
+    const checkoutStep = era === "v5" ? V5_CHECKOUT_STEP : era === "v4" ? V4_CHECKOUT_STEP : era === "v2" ? V2_CHECKOUT_STEP : CHECKOUT_STEP;
     if (!checkoutPassed(job, checkoutStep)) {
       reasons.push(name + ": successful checkout proof missing");
+    }
+    if (era === "v5") {
+      for (const proofStep of V5_PACKED_STEPS[name]) {
+        if (!checkoutPassed(job, proofStep)) reasons.push(name + ": packed check not successful: " + proofStep);
+      }
     }
     if (era === "v4" && name === "verify (ubuntu-latest)") {
       for (const depStep of V4_DEP_STEPS) {
@@ -206,9 +282,20 @@ export function assessFullCiRun(run, rows) {
     }
   }
   for (const job of jobs) {
-    if (!required.includes(job.name)) reasons.push(job.name + ": unexpected Full CI lane");
+    if (!required.includes(job.name) && !(era === "v5" && job.name === V5_OBSERVED_JOB)) {
+      reasons.push(job.name + ": unexpected Full CI lane");
+    }
   }
-  if (reasons.length) return result("failure", reasons);
-  return run.conclusion === "success" ? result("verified", []) :
-    result("unverified", ["native failure did not identify a failed required lane"]);
+  if (reasons.length) return withObserved("failure", reasons);
+  if (run.conclusion === "success") return withObserved("verified", []);
+  // Do not infer a cause from absence, a skip, or a different outer result.
+  // The exact known Mac-only failure may explain an otherwise proven pack.
+  const mac = observedJobs[0];
+  if (era === "v5" && ["failure", "timed_out"].includes(mac?.conclusion) &&
+      mac.reportedConclusion === mac.conclusion &&
+      latest.get(V5_OBSERVED_JOB)?.run_attempt === run.attempt &&
+      latest.get(V5_OBSERVED_JOB)?.conclusion === mac.reportedConclusion) {
+    return withObserved("verified", []);
+  }
+  return withObserved("unverified", ["native failure did not identify a failed required lane"]);
 }
