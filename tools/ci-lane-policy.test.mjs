@@ -189,14 +189,43 @@ describe("CI workflow: Linux-only shared lint with native OS-L1 coverage", () =>
       return true;
     };
     const minimum = [0, 20, 1];
-    for (const path of ["ci.yml", "virtual-endpoint-consumer-acceptance.yml"]) {
-      const workflow = readFileSync(new URL("../.github/workflows/" + path, import.meta.url), "utf8");
-      const pins = [...workflow.matchAll(/uses: mozilla-actions\/sccache-action@[^\n]+\r?\n\s+with:\r?\n\s+version: "([^"]+)"/g)].map((m) => m[1]);
-      assert.ok(pins.length > 0, path + " missing sccache setup");
-      for (const pin of pins) {
-        const version = pin.match(/^v?(\d+)\.(\d+)\.(\d+)$/)?.slice(1).map(Number);
-        assert.ok(version && versionAtLeast(version, minimum), path + " must use sccache v0.20.1 or newer so Windows rustc response-file spawns work");
+    const workflow = readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
+    const pins = [...workflow.matchAll(/uses: mozilla-actions\/sccache-action@[^\n]+\r?\n\s+with:\r?\n\s+version: "([^"]+)"/g)]
+      .map((m) => m[1]);
+    const ciLock = readFileSync(new URL("../mise.ci.lock", import.meta.url), "utf8");
+    pins.push(ciLock.match(/^\[\[tools\.sccache\]\]\r?\nversion = "([^"]+)"/m)?.[1] ?? "");
+    assert.match(ciLock, /^\[tools\.sccache\."platforms\.windows-x64"\]\r?\nchecksum = "sha256:[0-9a-f]{64}"/m);
+    for (const pin of pins) {
+      const version = pin.match(/^v?(\d+)\.(\d+)\.(\d+)$/)?.slice(1).map(Number);
+      assert.ok(version && versionAtLeast(version, minimum), "Windows sccache must support rustc response files");
+    }
+    assert.equal(pins.length, 5);
+  });
+  it("permits remote compiler cache writes only from exact main Full CI", () => {
+    const workflow = readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
+    const gate = "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && vars.CI_SCCACHE_DISABLE != '1'";
+    const sccacheSteps = workflow.split(/^      - name: /m).filter(s =>
+      /^(Set up sccache|Export sccache GHA backend env|Verify sccache environment|sccache statistics)\s*\r?\n/.test(s));
+    assert.equal(sccacheSteps.length, 16);
+    for (const step of sccacheSteps) {
+      assert.equal(step.split(/\r?\n/)[1], "        if: " + (step.startsWith("sccache statistics") ? "always() && " : "") + gate);
+    }
+    assert.equal(sccacheSteps.filter(s => s.includes("SCCACHE_GHA_RW_MODE', 'READ_WRITE'")).length, 4);
+    const manual = readFileSync(new URL("../.github/workflows/virtual-endpoint-consumer-acceptance.yml", import.meta.url), "utf8");
+    assert.doesNotMatch(manual, /mozilla-actions\/sccache-action|SCCACHE_GHA_|ACTIONS_RUNTIME_TOKEN|ACTIONS_RESULTS_URL/);
+    assert.match(manual, /mise install --locked sccache/);
+    assert.match(manual, /\(& mise which sccache\)\.Trim\(\)/);
+    assert.match(manual, /"RUSTC_WRAPPER=\$bin"/);
+    // install:false does not gate the action's separately cached executable.
+    for (const [name, count] of [["ci.yml", 7], ["daily-ci.yml", 1], ["virtual-endpoint-consumer-acceptance.yml", 1]]) {
+      const yaml = readFileSync(new URL("../.github/workflows/" + name, import.meta.url), "utf8");
+      const gates = [...yaml.matchAll(/uses: jdx\/mise-action@v5\.2\.0\r?\n        with:\r?\n          install: false\r?\n          cache_save: \$\{\{ ([^}]+) \}\}/g)];
+      assert.equal(gates.length, count, name);
+      for (const match of gates) {
+        assert.equal(match[1], (name === "ci.yml" ? "github.event_name == 'workflow_dispatch' && " : "") +
+          "github.ref == 'refs/heads/main'");
       }
     }
   });
+
 });
