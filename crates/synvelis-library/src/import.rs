@@ -356,30 +356,90 @@ impl BlobWriteLease {
     }
 }
 
-/// Commit a prepared SMPTE SMF while consuming the blob writer lease only
-/// after commit completion. This thin ownership boundary exists in the
-/// media-root-owning crate because [`synvelis_project::smf::native_import::commit_smpte_smf`]
-/// is deliberately storage-agnostic and cannot name the lease type without
-/// inverting the crate dependency. The lease is not interpreted here.
+/// Capability proving writer-lease continuity over a canonical blob
+/// publication. The owning publish path acquires the lease internally
+/// before its first write and returns this object; the matching commit
+/// API consumes a borrow of the same object, so the lease held at commit
+/// is necessarily the lease born before the publish writes — continuity
+/// is structural, not a caller-instruction. The capability is
+/// deliberately non-cloneable and never exposes its lease by value:
+/// dropping it before commit leaves no commit path for canonical media
+/// (the unleased entry refuses a payload adopting canonical SHA-256
+/// digests), and keeping it alive across commit retries preserves
+/// continuity for free.
+pub struct CanonicalPublication {
+    write_lease: BlobWriteLease,
+}
+
+impl fmt::Debug for CanonicalPublication {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CanonicalPublication")
+            .field("media_root", &self.write_lease.media_root())
+            .finish_non_exhaustive()
+    }
+}
+
+impl CanonicalPublication {
+    /// Acquire the writer lease backing a canonical publication. This is
+    /// the publish-time primitive: it must be called before the first
+    /// write of the publication it will cover, and the returned object
+    /// must outlive every commit of that publication.
+    ///
+    /// # Errors
+    /// Same as [`BlobWriteLease::acquire`].
+    pub fn acquire(media_root: &Path) -> io::Result<Self> {
+        Ok(Self {
+            write_lease: BlobWriteLease::acquire(media_root)?,
+        })
+    }
+
+    /// The continuous writer lease. Shared borrows only — the lease
+    /// itself never leaves the capability.
+    #[must_use]
+    pub fn write_lease(&self) -> &BlobWriteLease {
+        &self.write_lease
+    }
+
+    /// Canonical media root covered by this publication.
+    #[must_use]
+    pub fn media_root(&self) -> &Path {
+        self.write_lease.media_root()
+    }
+
+    /// Whether this publication covers `media_root` after canonicalization.
+    #[must_use]
+    pub fn covers_media_root(&self, media_root: &Path) -> bool {
+        self.write_lease.covers_media_root(media_root)
+    }
+}
+
+/// Commit a prepared SMPTE SMF while borrowing the canonical-publication
+/// capability for the commit duration. This thin ownership boundary
+/// exists in the media-root-owning crate because
+/// [`synvelis_project::smf::native_import::commit_smpte_smf`] is
+/// deliberately storage-agnostic and cannot name the capability type
+/// without inverting the crate dependency. The capability is not
+/// interpreted here; the borrow keeps its writer lease alive through
+/// commit completion (success or failure), and the caller keeps
+/// continuity across retries by holding the same object.
 ///
 /// # Errors
 /// Same as [`synvelis_project::smf::native_import::commit_smpte_smf`].
-pub fn commit_smpte_smf_with_blob_write_lease(
+pub fn commit_smpte_smf_with_canonical_publication(
     controller: &mut ProjectController,
     resolver: &synvelis_project::SnapshotResolver,
     plan: &synvelis_project::smf::native_import::NativeSmfProjectPlan,
     read_back: &[u8],
     cancel: &synvelis_project::SnapshotCancel,
-    write_lease: BlobWriteLease,
+    publication: &CanonicalPublication,
 ) -> Result<
     synvelis_project::smf::native_import::SmpteSmfCommit,
     synvelis_project::smf::native_import::SmpteSmfCommitError,
 > {
-    let result = synvelis_project::smf::native_import::commit_smpte_smf(
+    let _write_lease = publication.write_lease();
+    synvelis_project::smf::native_import::commit_smpte_smf(
         controller, resolver, plan, read_back, cancel,
-    );
-    drop(write_lease);
-    result
+    )
 }
 
 fn open_import_write_guard(store: &ImportStore) -> Result<File, ImportError> {

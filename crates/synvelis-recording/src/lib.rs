@@ -39,7 +39,7 @@ pub use commit::{
     PreparedCommit, ReceiptStage, RecordingCommitManifest, RecoverableStream, SegmentEntry,
     StreamEntry, StreamFinalization, StreamFinalizeEvidence, TakeEntry, apply_commit,
     build_payload, commit_manifest_path, commit_marker_path, commit_receipt, commit_session,
-    commit_session_with_lease, commit_status, load_canonical, load_finalized, payload_hash,
+    commit_session_with_publication, commit_status, load_canonical, load_finalized, payload_hash,
     prepare_manifest, read_commit_manifest, read_commit_marker, reconcile_commit_receipt,
     validate_commit,
 };
