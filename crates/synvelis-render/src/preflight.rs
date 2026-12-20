@@ -29,7 +29,7 @@ pub fn preflight_static(
     preflight_profile(
         snapshot,
         request,
-        crate::delivery::DeliveryRecipe::default(),
+        &crate::delivery::DeliveryRecipe::default(),
         true,
     )
 }
@@ -41,7 +41,7 @@ pub(crate) fn preflight_detached(
     preflight_profile(
         snapshot,
         request,
-        crate::delivery::DeliveryRecipe::default(),
+        &crate::delivery::DeliveryRecipe::default(),
         false,
     )
 }
@@ -49,7 +49,7 @@ pub(crate) fn preflight_detached(
 fn preflight_profile(
     snapshot: &RenderSnapshot,
     request: &ExportRequest,
-    recipe: crate::delivery::DeliveryRecipe,
+    recipe: &crate::delivery::DeliveryRecipe,
     filesystem_output: bool,
 ) -> Result<(), PreflightError> {
     // Request magnitudes must stay inside what the pipeline can
@@ -167,7 +167,7 @@ pub fn preflight_static_with_plugin_state_evidence(
         snapshot,
         request,
         plugin_state,
-        crate::delivery::DeliveryRecipe::default(),
+        &crate::delivery::DeliveryRecipe::default(),
     )
 }
 
@@ -175,7 +175,7 @@ pub(crate) fn preflight_delivery(
     snapshot: &RenderSnapshot,
     request: &ExportRequest,
     plugin_state: Option<&PluginStateEvidenceRecipe>,
-    recipe: crate::delivery::DeliveryRecipe,
+    recipe: &crate::delivery::DeliveryRecipe,
 ) -> Result<(), PreflightError> {
     if plugin_state.is_some() && request.plugin_state.is_some() {
         return Err(PreflightError::PluginStateQuality {

@@ -50,7 +50,7 @@ impl RegionItem {
 }
 
 /// Fixed S16 master mix at one rate/layout. V1 supports known tails only.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct RegionRecipe {
     /// Sample rate for every file and loop endpoint.
     pub rate: u32,
@@ -207,7 +207,7 @@ impl RegionBatchV1 {
             item.loop_body()?;
         }
         let snapshot = identify(snapshot)?;
-        let data = serde_json::to_vec(&("region-batch/s16/v1", snapshot, recipe, &items))
+        let data = serde_json::to_vec(&("region-batch/s16/v1", snapshot, &recipe, &items))
             .map_err(|_| RegionFailure::Invalid)?;
         Ok(Self {
             snapshot,
@@ -293,7 +293,7 @@ impl RegionBatchV1 {
                 snapshot,
                 &self.request(item, &receipt.root),
                 None,
-                self.recipe.delivery,
+                &self.recipe.delivery,
             )
             .map_err(|_| RegionFailure::Invalid)?;
         }
@@ -332,7 +332,7 @@ impl RegionBatchV1 {
                     return Err(RegionFailure::Cancelled);
                 }
                 let req = self.request(item, root);
-                let result = export_delivery(snapshot, &req, self.recipe.delivery, job);
+                let result = export_delivery(snapshot, &req, self.recipe.delivery.clone(), job);
                 let Some(evidence) = result.evidence else {
                     return Err(if job.cancel.is_cancelled() {
                         RegionFailure::Cancelled
@@ -376,7 +376,7 @@ impl RegionBatchV1 {
             version: 1,
             snapshot: self.snapshot,
             pin: self.pin,
-            recipe: self.recipe,
+            recipe: self.recipe.clone(),
             files: &receipt.files,
         };
         let mut tmp = StagedFile::create(receipt.root.join("regions-v1.json"))

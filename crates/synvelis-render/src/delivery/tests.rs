@@ -33,6 +33,7 @@ fn profile(container: Container) -> (ExportRequest, Delivery, WireEncoder, WavOu
         broadcast: BroadcastOptions {
             container,
             time_reference: Some(7),
+            ..BroadcastOptions::default()
         },
         quantization: DeliveryQuantization::TpdfV1 { seed: 0 },
     };
@@ -113,7 +114,7 @@ fn staged_delivery(
         let mut mux = WavMuxer::with_options(
             &mut stage,
             &[spec.stream_info()],
-            delivery.recipe.broadcast.options(),
+            delivery.recipe.broadcast.options().unwrap(),
         )
         .unwrap();
         encoder.send_frame(audio(&[0.; 6])).unwrap();

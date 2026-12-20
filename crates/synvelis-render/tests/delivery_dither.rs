@@ -6,7 +6,7 @@ use std::fs;
 use synvelis_project::snapshot::ContentDigest;
 use synvelis_render::{
     ExportJob, ExportOutcome, ExportStage, RecipeKey,
-    delivery::{DeliveryQuantization, DeliveryRecipe},
+    delivery::{ApprovedFields, DeliveryQuantization, DeliveryRecipe},
     export_delivery,
 };
 
@@ -85,6 +85,17 @@ fn explicit_recipe_identity_and_float_guard() {
         recipe(0).key(processing),
         DeliveryRecipe::default().key(processing)
     );
+    let mut timed = DeliveryRecipe::default();
+    timed.broadcast.time_reference = Some(7);
+    let mut approved = timed.clone();
+    approved.broadcast.metadata = Some(ApprovedFields {
+        originator: Some("synvelis".to_owned()),
+        ..ApprovedFields::default()
+    });
+    assert_ne!(timed.key(processing), approved.key(processing));
+    let mut renamed = approved.clone();
+    renamed.broadcast.metadata.as_mut().unwrap().originator = Some("other".to_owned());
+    assert_ne!(approved.key(processing), renamed.key(processing));
     let f = Fixture::new("guard");
     let mut req = f.request("float.wav");
     req.wire_format = SampleFormat::F32;

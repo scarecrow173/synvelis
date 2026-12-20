@@ -57,6 +57,12 @@ pub enum PreflightError {
         /// Human-readable detail.
         detail: String,
     },
+    /// Explicit broadcast metadata is not embeddable in the bounded BWF
+    /// profile, or metadata was supplied without an explicit time reference.
+    InvalidBroadcastMetadata {
+        /// Human-readable detail.
+        detail: String,
+    },
     /// Destination exists and `replace_existing` is false — detected
     /// before the staged temp file is even created.
     DestinationConflict {
@@ -186,6 +192,9 @@ impl fmt::Display for PreflightError {
             Self::InvalidRange { detail } => write!(f, "invalid render range: {detail}"),
             Self::InsufficientCapability { detail } => {
                 write!(f, "insufficient output capability: {detail}")
+            }
+            Self::InvalidBroadcastMetadata { detail } => {
+                write!(f, "invalid broadcast metadata: {detail}")
             }
             Self::DestinationConflict { path } => {
                 write!(f, "destination exists: {}", path.display())
