@@ -401,62 +401,13 @@ run = [
 description = "Aggregate target/gw10-evidence into the per-gate verdict report"
 run = "cargo run -p synvelis-gateway --bin gw10_report"
 
-# Issue #110 / SV-GUI-01: ui/ frontend lane. The Cargo.lock ruviform rev is
-# the single source of truth — sync-ui-deps materializes the vendored
-# ui/* packages from the local cargo checkout at that rev, and
-# check-ruviform-rev verifies lock/vendor/manifest agree.
-
-[tasks.sync-ui-deps]
-description = "ruviform ui/*(TS)を Cargo.lock と同一 SHA で ui/vendor/ へ再生成"
-run = "node tools/sync-ruviform-ui.mjs"
-
-# Issue #151 / ruviform #330 整合: ui/package-lock.json への npm ci は
-# install-ui task のみが所有する。sources(lockfile + manifest)と
-# outputs(npm が install 時に必ず書く hidden lockfile)で mise の
-# freshness check が働き、入力不変の再実行は skip される。CI lane は
-# 前段で setup-ui を一度だけ実行し、後続の npm 消費 task は depends
-# 経由で同じ node_modules を再利用する。
-[tasks.install-ui]
-description = "Install ui deps via npm ci from package-lock (skipped while lockfile/manifest and node_modules marker are unchanged)"
-sources = ["ui/package-lock.json", "ui/package.json"]
-outputs = ["ui/node_modules/.package-lock.json"]
-run = "npm --prefix ui ci --no-audit --no-fund"
-
-[tasks.setup-ui]
-description = "ui/ npm deps の集約 install 入口(CI lane 前段で一度だけ実行; verify task は depends 経由で再利用)"
-depends = ["install-ui"]
-
 [tasks.check-ruviform-rev]
-description = "ruviform Git 依存の resolved SHA 単一性 + UI vendor REV + frontend manifest 整合を検証"
+description = "ruviform Git 依存の resolved SHA 単一性を検証"
 run = "node tools/check-ruviform-rev.mjs"
 
 [tasks.check-headless-deps]
 description = "headless crate の依存木に GUI/GPU/WebView framework crate が無いことを検証"
 run = "node tools/check-headless-deps.mjs"
-
-[tasks.check-ui]
-description = "ui/ frontend の型チェック(tsc --noEmit)+ vendor 同期照合"
-depends = ["install-ui"]
-run = [
-  "node tools/sync-ruviform-ui.mjs --check",
-  "npm --prefix ui run typecheck",
-]
-
-[tasks.test-ui]
-description = "ui/ frontend の vitest スイート(happy-dom、実 SolidJS client render)"
-depends = ["install-ui"]
-run = [
-  "node tools/sync-ruviform-ui.mjs --check",
-  "npm --prefix ui test",
-]
-
-[tasks.build-ui]
-description = "ui/ frontend を vite build し crates/synvelis-app/frontend/dist + manifest を生成"
-depends = ["install-ui"]
-run = [
-  "node tools/sync-ruviform-ui.mjs --check",
-  "npm --prefix ui run build",
-]
 
 # synvelis-app `native` feature lane (SV-GPUI-01)。GPUI backend を
 # 引くため headless 既定 lane と分離する。build jobs はタスク制約に

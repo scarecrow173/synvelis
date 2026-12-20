@@ -15,7 +15,7 @@ const tracked = new Set(
 
 test("reproducible tool and product inputs stay tracked", () => {
   for (const file of [
-    "mise.lock", "apm.lock.yaml", "Cargo.lock", "ui/package-lock.json",
+    "mise.lock", "apm.lock.yaml", "Cargo.lock",
     "crates/synvelis-project/tests/fixtures/alib02-v5-legacy.json",
     "crates/synvelis-project/tests/fixtures/alib02-v5-legacy.blob",
     "crates/synvelis-script/tests/fixtures/registry_snapshot.json",
@@ -37,8 +37,7 @@ function generated(path) {
   if (/^(?:docs\/)?evidence(?:\/|$)/i.test(path)) return true;
   if (/(^|\/)(apm_modules|\.serena)(\/|$)/.test(path)) return true;
   if (path.startsWith(".agents/skills/verify-synvelis/")) return false;
-  if (path === "crates/synvelis-app/frontend/dist/.gitkeep") return false;
-  if (path.startsWith("ui/node_modules/")) return true;
+  if (/^(?:ui|crates\/synvelis-app\/frontend\/dist)(?:\/|$)/.test(path)) return true;
   return local.some((entry) => entry.endsWith("/")
     ? path.startsWith(entry) || path === entry.slice(0, -1)
     : path === entry);
@@ -68,14 +67,12 @@ test("local verification output cannot be staged as authored input", () => {
   }
   for (const path of [
     ".agents/skills/verify-synvelis/SKILL.md",
-    "crates/synvelis-app/frontend/dist/.gitkeep",
     ".mise/locks/dependency.json",
     ".env.example",
     "crates/synvelis-gateway/src/evidence.rs",
     "crates/synvelis-render/benches/frozen/baseline.sv602.json",
     "docs/specs/formal-verification.md",
     ".github/workflows/ci.yml",
-    "ui/vendor-readme.md",
   ]) {
     assert.ok(!generated(path), path);
   }

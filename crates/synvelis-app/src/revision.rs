@@ -75,10 +75,7 @@ pub fn check_bundle(assets: &dyn AssetSource) -> Result<AssetManifest, AssetErro
     let manifest_asset = assets.get(MANIFEST_NAME).ok_or_else(|| {
         AssetError::new(
             AssetErrorKind::MissingManifest,
-            format!(
-                "{MANIFEST_NAME} not found in the asset bundle — build the frontend \
-                 (`mise run build-ui`) before launching"
-            ),
+            format!("{MANIFEST_NAME} not found in the supplied asset bundle"),
         )
     })?;
     let manifest: AssetManifest = serde_json::from_slice(&manifest_asset.bytes).map_err(|e| {
