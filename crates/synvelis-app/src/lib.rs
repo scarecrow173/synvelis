@@ -70,6 +70,7 @@ mod smpte_delivery;
 pub mod ui_ops;
 #[cfg(feature = "uitest")]
 pub mod uitest;
+pub mod vstpreset;
 
 pub use app::{
     AudioRuntimeSlot, LibraryImportServices, ObservabilityOwner, RecorderSlot, SynvelisApp,
